@@ -4,7 +4,7 @@ import { evalBsdf, layerF0, sampleBsdf, thinAlpha, type Surface } from './cpu/bs
 import { extractCamera, extractScene, type ObjectLike } from './extract.ts';
 import { renderCpu, type Strategy } from './cpu/render.ts';
 import { Tracer } from './cpu/trace.ts';
-import { FEATURE_COAT, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_TINT, LIGHT_WORDS, MATERIAL_WORDS, prepareScene, readTables, TRIANGLE_WORDS } from './prepare.ts';
+import { FEATURE_AREA, FEATURE_COAT, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_TINT, LIGHT_WORDS, MATERIAL_WORDS, prepareScene, readTables, TRIANGLE_WORDS } from './prepare.ts';
 import { punctualAt, spotShare } from './punctual.ts';
 import { hash32, independent as random, pixelKey, sobol } from './rng.ts';
 import type { Camera, RenderOptions, Scene, Wrap } from './scene.ts';
@@ -465,7 +465,7 @@ describe('taking a scene from three.js', () => {
     expect(extractScene(root, [0, 0, 0]).lights).toBeUndefined();
   });
 
-  it('reads a material\'s side, and a rectangular light as two triangles that emit from the front', () => {
+  it('reads a material\'s side, and a rectangular light as light without a surface', () => {
     const lit = { color: { r: 1, g: 1, b: 1 }, emissive: { r: 1, g: 1, b: 1 } };
     const glass = { transmission: 1, thickness: 1 };
     const sided: ObjectLike = {
@@ -482,24 +482,27 @@ describe('taking a scene from three.js', () => {
       ['back', true],
       [undefined, true],
       // Solid glass keeps both sides
-      [undefined, undefined],
-      ['front', undefined]
+      [undefined, undefined]
     ]);
-    expect(scene.materials[4]).toMatchObject({ baseColor: [0, 0, 0], emission: [4, 2, 1], specular: 0 });
-    // The light's two triangles come last: around (5, 6, 7), and their front faces -z
-    const positions = Array.from(scene.meshes[0]?.positions ?? []).slice(-18);
-    expect(positions.slice(0, 9)).toEqual([4, 3, 7, 4, 9, 7, 6, 9, 7]);
-    expect(positions.slice(9)).toEqual([4, 3, 7, 6, 9, 7, 6, 3, 7]);
+    // The light: around (5, 6, 7), 2 wide and 6 high, shining down -z; no surface
+    expect(scene.areaLights).toEqual([{ centre: [5, 6, 7], halfU: [1, 0, 0], halfV: [-0, -3, -0], radiance: [4, 2, 1] }]);
     const prepared = prepareScene(scene);
-    expect(prepared.features & FEATURE_SIDES).toBe(FEATURE_SIDES);
+    expect(prepared.features & (FEATURE_SIDES | FEATURE_AREA)).toBe(FEATURE_SIDES | FEATURE_AREA);
     const tables = readTables(prepared.tables);
+    // Its two triangles are the last of the lights, each half of the rectangle, with a material after the scene's
+    expect(tables.areaCount).toBe(1);
+    const record = (i: number, k: number): number[] => [0, 1, 2].map((c) => at(tables.floats, tables.lights + (tables.lightCount - 2 + i) * LIGHT_WORDS + k * 4 + c));
+    expect([record(0, 0), record(0, 1), record(0, 2), record(0, 3)]).toEqual([[4, 9, 7], [2, 0, 0], [-0, -6, -0], [4, 2, 1]]);
+    expect([record(1, 0), record(1, 1), record(1, 2)]).toEqual([[6, 3, 7], [-2, -0, -0], [0, 6, 0]]);
+    expect(at(tables.words, tables.lights + (tables.lightCount - 1) * LIGHT_WORDS + 15)).toBe(tables.materials + 4 * MATERIAL_WORDS);
+    expect(at(tables.floats, tables.lights + (tables.lightCount - 1) * LIGHT_WORDS + 3)).toBe(1);
     // The one side each has, and the sides it emits from
     expect([0, 1, 2, 3, 4].map((i) => [at(tables.floats, tables.materials + i * MATERIAL_WORDS + 22), at(tables.words, tables.materials + i * MATERIAL_WORDS + 23)])).toEqual([
       [1, 1],
       [-1, 2],
       [0, 3],
       [0, 0],
-      [1, 1]
+      [0, 1]
     ]);
     expect(prepareScene(extractScene(root, [0, 0, 0])).features & FEATURE_SIDES).toBe(0);
   });

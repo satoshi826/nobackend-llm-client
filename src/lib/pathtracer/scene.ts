@@ -152,6 +152,19 @@ export type PunctualLight =
       irradiance: Vec3;
     };
 
+/**
+ * A rectangle of light: around `centre`, half as wide as `halfU` and half as high as `halfV`, it shines to the side
+ * that halfU × halfV points to. It is light only, as in three.js, Cycles and three-gpu-pathtracer: no surface. The
+ * camera does not see it, rays cross it (shadow rays too), and a path that crosses it from the side it shines to
+ * takes its light.
+ */
+export interface AreaLight {
+  centre: Vec3;
+  halfU: Vec3;
+  halfV: Vec3;
+  radiance: Vec3;
+}
+
 export interface Scene {
   meshes: Mesh[];
   materials: Material[];
@@ -161,6 +174,7 @@ export interface Scene {
   environment: Vec3;
   environmentMap?: EnvironmentMap;
   lights?: PunctualLight[];
+  areaLights?: AreaLight[];
 }
 
 export interface Camera {

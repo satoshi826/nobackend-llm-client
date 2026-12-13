@@ -6,7 +6,7 @@
 // the maps for color, normal, roughness with metalness, and emission, and its side; point, spot and directional
 // lights (a point or spot light's decay is taken as 2, which is three.js's default) and rectangular area lights. Not
 // read yet: the background and environment maps, the other maps, texture transforms, skinning and morph targets.
-import type { Camera, Instance, Material, Mesh, PunctualLight, Scene, Texture, Wrap } from './scene.ts';
+import type { AreaLight, Camera, Instance, Material, Mesh, PunctualLight, Scene, Texture, Wrap } from './scene.ts';
 import type { Vec3 } from './vec.ts';
 
 interface AttributeLike {
@@ -75,7 +75,7 @@ export interface ObjectLike {
   isPointLight?: boolean;
   isSpotLight?: boolean;
   isDirectionalLight?: boolean;
-  /** A rectangle `width` by `height` that shines down its own -z; its intensity is its radiance */
+  /** A rectangle of light `width` by `height` that shines down its own -z; its intensity is its radiance */
   isRectAreaLight?: boolean;
   width?: number;
   height?: number;
@@ -257,11 +257,7 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
   /** What the scene holds: a part of a geometry, its material, and where it is (three.js's matrix, column by column) */
   const placed: { geometry: GeometryLike; group: number; start: number; count: number; material: number; matrix: ArrayLike<number> }[] = [];
   const lights: PunctualLight[] = [];
-  /** A rectangle in the plane z = 0 whose front faces -z, as two triangles */
-  const rectangle = (width: number, height: number): GeometryLike => {
-    const corners = [[-1, -1], [-1, 1], [1, 1], [-1, -1], [1, 1], [1, -1]];
-    return { attributes: { position: { count: 6, getX: (i) => ((corners[i]?.[0] ?? 0) * width) / 2, getY: (i) => ((corners[i]?.[1] ?? 0) * height) / 2, getZ: () => 0 } } };
-  };
+  const areaLights: AreaLight[] = [];
   const placeOf = (matrix: { elements: ArrayLike<number> }): Vec3 => [matrix.elements[12] ?? 0, matrix.elements[13] ?? 0, matrix.elements[14] ?? 0];
   const visit = (object: ObjectLike): void => {
     if (object.visible === false) return;
@@ -279,9 +275,16 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
       } else lights.push({ kind: 'directional', direction, irradiance: color });
     }
     if (object.isRectAreaLight && object.color) {
-      // A black surface that emits from its front. (three-gpu-pathtracer's stops no ray: light crosses it.)
-      const source: MaterialLike = { color: { r: 0, g: 0, b: 0 }, roughness: 1, metalness: 0, specularIntensity: 0, emissive: object.color, emissiveIntensity: object.intensity ?? 1, side: 0 };
-      placed.push({ geometry: rectangle(object.width ?? 10, object.height ?? 10), group: -1, start: 0, count: Infinity, material: material(source), matrix: object.matrixWorld.elements });
+      // In its own space the rectangle lies along x and y and shines down -z
+      const e = (i: number): number => object.matrixWorld.elements[i] ?? 0;
+      const power = object.intensity ?? 1;
+      const [w, h] = [(object.width ?? 10) / 2, (object.height ?? 10) / 2];
+      areaLights.push({
+        centre: placeOf(object.matrixWorld),
+        halfU: [e(0) * w, e(1) * w, e(2) * w],
+        halfV: [-e(4) * h, -e(5) * h, -e(6) * h],
+        radiance: [object.color.r * power, object.color.g * power, object.color.b * power]
+      });
     }
     if (object.isMesh && object.geometry && object.material) {
       const { geometry } = object;
@@ -300,6 +303,7 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
   };
   visit(root);
   if (lights.length > 0) scene.lights = lights;
+  if (areaLights.length > 0) scene.areaLights = areaLights;
 
   if (instances) {
     for (const { geometry, group, start, count, material: materialIndex, matrix: e } of placed) {

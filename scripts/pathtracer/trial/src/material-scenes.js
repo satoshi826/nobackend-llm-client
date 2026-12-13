@@ -126,9 +126,8 @@ function lampBalls( add ) {
 
 /**
  * A room seen from outside through its near wall: the walls have their inner side only, and so has a blue screen on
- * the near wall, which the camera sees only in the metal ball. Inside, a rectangular light under the ceiling (with a
- * black board behind it: three-gpu-pathtracer's area light stops no ray, ours is a black surface), a small panel
- * that emits both ways, and two balls. No shadow ray crosses a surface from the side it does not have: there
+ * the near wall, which the camera sees only in the metal ball. Inside, a rectangular light under the ceiling (light
+ * only: the camera does not see it), a small panel that emits both ways, and two balls. No shadow ray crosses a surface from the side it does not have: there
  * three-gpu-pathtracer stops the shadow ray and lets the path's ray through, and ours lets both through.
  */
 function openRoom( add ) {
@@ -136,13 +135,11 @@ function openRoom( add ) {
 	add( new THREE.BoxGeometry( 4, 3, 4 ), { type: 'diffuse', color: [ 0.75, 0.75, 0.7 ], side: 'back' } ).position.set( 0, 1.5, 0 );
 	add( quad( [ 1.5, 0.2, 1.995 ], [ 0.1, 0.2, 1.995 ], [ 0.1, 1.6, 1.995 ], [ 1.5, 1.6, 1.995 ] ), { type: 'diffuse', color: [ 0.1, 0.3, 0.8 ], side: 'front' } );
 	add( quad( [ - 1.4, 0.9, 0.6 ], [ - 1.4, 0.9, - 0.2 ], [ - 1.4, 1.7, - 0.2 ], [ - 1.4, 1.7, 0.6 ] ), { type: 'emitter', radiance: [ 6, 2.4, 1.2 ] } );
-	add( quad( [ - 0.8, 2.95, 0.6 ], [ 0.8, 2.95, 0.6 ], [ 0.8, 2.95, - 0.6 ], [ - 0.8, 2.95, - 0.6 ] ), { type: 'diffuse', color: [ 0, 0, 0 ] } );
 	const ball = new THREE.SphereGeometry( 0.4, 48, 24 );
 	add( ball, { type: 'diffuse', color: [ 0.8, 0.8, 0.8 ] } ).position.set( - 0.5, 0.4, - 0.8 );
 	add( ball, { type: 'metal', roughness: 0.1 } ).position.set( 0.9, 0.4, - 0.5 );
 	const lamp = new THREE.RectAreaLight( new THREE.Color( 1, 0.95, 0.85 ), 12, 1.6, 1.2 );
-	lamp.position.set( 0, 2.9, 0 ); lamp.lookAt( 0, 0, 0 );
-	lamp.visibleToCameraRays = true;
+	lamp.position.set( 0, 2.6, 0 ); lamp.lookAt( 0, 0, 0 );
 	return { env: [ 0.3, 0.35, 0.4 ], lights: [ lamp ], camera: { fov: 40, pos: [ 0, 2.4, 8 ], target: [ 0, 1.3, 0 ] } };
 
 }

@@ -7,7 +7,7 @@
 import { ALBEDO_SIZE, GLASS_IOR_STEP, GLASS_IORS, GLASS_SIZE } from '../albedo.ts';
 import { MAX_DEPTH } from '../bvh.ts';
 import { ENVIRONMENT_HEADER } from '../environment.ts';
-import { ATTRIBUTE_WORDS, FEATURE_COAT, FEATURE_ENVIRONMENT, FEATURE_MAPS, FEATURE_METAL, FEATURE_NORMALS, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_SPECULAR, FEATURE_TINT, FEATURE_TRANSMISSION, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL_WORDS, TEXTURE_WORDS, TRIANGLE_WORDS } from '../prepare.ts';
+import { ATTRIBUTE_WORDS, FEATURE_AREA, FEATURE_COAT, FEATURE_ENVIRONMENT, FEATURE_MAPS, FEATURE_METAL, FEATURE_NORMALS, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_SPECULAR, FEATURE_TINT, FEATURE_TRANSMISSION, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL_WORDS, TEXTURE_WORDS, TRIANGLE_WORDS } from '../prepare.ts';
 import * as rng from '../rng.ts';
 
 /** The most nodes a ray visits before it is given up (and counted): a broken tree must not hang the GPU */
@@ -837,6 +837,29 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32) -> bool {
   let origin = (*path).origin;
   let direction = (*path).direction;
   let hit = closest(origin, direction, INF, (*path).instance, (*path).triangle);
+  // The rectangles of light the ray crosses before its hit, from the side they shine to: no surface, so the ray goes
+  // on, and the camera's own ray does not see them. Weighed against finding the same point from the path's last
+  // point, as a hit on an emitting triangle is.
+  if (${has(FEATURE_AREA)} && (*path).lastPdf >= 0.0) {
+    let first = (tableWord(2u) >> 2u) + (tableWord(3u) - 2u * tableWord(11u)) * ${LIGHT_WORDS / 4}u;
+    for (var i = 0u; i < 2u * tableWord(11u); i++) {
+      let lb = first + i * ${LIGHT_WORDS / 4}u;
+      let e1 = tables[lb + 1u].xyz;
+      let e2 = tables[lb + 2u].xyz;
+      let pv = cross(direction, e2);
+      let det = dot(e1, pv);
+      if (!(det > 0.0)) { continue; }
+      let s = origin - tables[lb].xyz;
+      let u = dot(s, pv) / det;
+      let q = cross(s, e1);
+      let v = dot(direction, q) / det;
+      let t = dot(e2, q) / det;
+      if (!(u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > 0.0 && t < hit.t)) { continue; }
+      let emission = tables[lb + 3u].xyz;
+      let lightPdf = luminance(emission) * t * t / (tables[1].x * -dot(normalize(cross(e1, e2)), direction));
+      (*path).radiance += (*path).throughput * emission * powerHeuristic((*path).lastPdf, lightPdf);
+    }
+  }
   // The environment map, where the scene has one: a point on a light is looked for there with the chance skyShare
   var sky = 0u;
   var skyShare = 0.0;

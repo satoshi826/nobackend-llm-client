@@ -6,10 +6,10 @@ Ours against three-gpu-pathtracer 0.0.31 (TGP) and MuTracer 0.4.0 (MU), written 
 - Measured 2026-12-13 and 14 on an M2 Max, Chromium 159.0.8154.6 (headless, Metal), WebKit 27.2 (Playwright)
 - Code: the commit that holds this file
 - MuTracer is no longer measured: its numbers here are from 2026-12-13 (commit ad7ccace) and stay as they were
-- Stage: 3b, sixth part. Diffuse, emissive and rough-metal surfaces, the dielectric's shiny layer (with its
+- Stage: 3b, seventh part. Diffuse, emissive and rough-metal surfaces, the dielectric's shiny layer (with its
   index of refraction and a colour of its own), glass (solid and thin-walled) and a clear coat, none of them
   losing light; textures for color, normal, roughness with metalness, and emission;
-  alpha cutouts; surfaces with one side or two; triangle lights that emit one way or both, rectangular area lights,
+  alpha cutouts; surfaces with one side or two; triangle lights that emit one way or both, rectangles of light without a surface,
   point, spot and directional lights, and a sky that is one color or a picture (an equirectangular map, sampled by
   its brightness); scenes taken from three.js
 - How long things are measured: TGP's long renders are made once for a scene and its settings and kept
@@ -28,8 +28,7 @@ Ours against three-gpu-pathtracer 0.0.31 (TGP) and MuTracer 0.4.0 (MU), written 
 - Level: on balls of every kind under a picture of the sky with a small sun, and under a point, a spot and a
   directional light, time × relMSE is near TGP's (378 against 397, and 479 against 470 to 558). Sponza is ready in 0.6 to 0.7 s (taking it from three.js and preparing it), as TGP's is. MU's is ready in
   0.13 s.
-- Not there yet: sheen, iridescence, anisotropy and transparency by alpha; an area light that lets rays through, as TGP's
-  and Cycles's do (ours is a black surface that emits). TGP and MU have them.
+- Not there yet: sheen, iridescence, anisotropy and transparency by alpha. TGP and MU have them.
 - Not known: how it runs on a phone. No real device has drawn it; WebKit on the Mac is the check.
 
 ## Time × relMSE (lower is better): the number the experiments lower
@@ -331,7 +330,7 @@ Checks:
 What it costs a scene without them (64 samples, 1280×720, six runs each way against the commit before): Cornell box
 −0.1%, metal balls −0.7%, Sponza with its maps −0.2%, shiny balls +1.1% (the layer is now worked out for r, g and b).
 
-## One side or two, light from both sides, and rectangular lights
+## One side or two, light from both sides, and rectangles of light
 
 Added:
 
@@ -341,7 +340,13 @@ Added:
 - `extractScene` reads three.js's `side`: FrontSide and BackSide become one side (solid glass keeps both: light has
   to come out of it, and TGP does the same), and a surface emits on every side it has, as in three.js. Until now
   every surface taken from three.js had two sides and emitted from its front.
-- `extractScene` reads a RectAreaLight as two triangles that emit from their front: a black surface.
+- `scene.areaLights`: a rectangle of light that is light only, as three.js's RectAreaLight is in TGP and as
+  Cycles's area lamp is. It is no surface: the camera does not see it, every ray crosses it (shadow rays too), and
+  a path that crosses it from the side it shines to takes its light, weighed against finding that point from the
+  path's last point. It is looked for as the emitting triangles are (it is two of them in the list of lights);
+  crossings are found by testing each segment of a path against every such light, which suits a few of them.
+  `extractScene` reads a RectAreaLight as one. A panel that glows and can be seen is a mesh with an emissive
+  material.
 
 What this changes in what was measured before:
 
@@ -352,38 +357,37 @@ What this changes in what was measured before:
   relMSE on the dark rooms: 39 against TGP's 81, not 7.6.
 - The other scenes' numbers move by what the test costs: see below.
 
-Where ours differs from TGP, on purpose or not yet:
+Where ours differs from TGP, on purpose, and what was tried:
 
 - **A shadow ray and a surface's missing side.** In TGP a shadow ray stops at a one-sided surface from either side,
   while the path's own ray goes through from the side that is not there. So how much light crosses such a surface
   depends on which of the two found it. In ours no ray sees the missing side. Seen in a first version of the open
   room: the ground outside it was 20% to 47% brighter in ours, lit through the walls by the lamp inside.
-- **An area light stops rays in ours.** TGP's (and Cycles's) is no surface: a ray that crosses it takes its light
-  and goes on, and the camera sees it only if asked to. Ours is a black surface the camera sees. In the first
-  version of the open room that made the inside 4% darker in ours (the light hung under a pale ceiling and kept
-  the ceiling's light from the room). A light that lets rays through needs a path to go on through a surface
-  without a bounce, which transparency (alpha blending) needs too: not written yet.
+- A first version drew the area light as a black surface that emits and that the camera sees. In the open room
+  that made the inside 4% darker than TGP's (the light hung under a pale ceiling and kept the ceiling's light from
+  the room). The owner chose the light without a surface.
+- Not done: TGP's `visibleToCameraRays` (a light the camera does see) and its round area light.
 
 Check against TGP (`open_room`: a room whose walls have their inner side only, seen from outside through the near
-wall; inside a rectangular light with a black board behind it, a panel that emits both ways, a screen with one
-side that the camera sees only in a metal ball, and two balls; no shadow ray crosses a missing side):
+wall; inside a rectangle of light hanging under the ceiling, a panel that emits both ways, a screen with one side
+that the camera sees only in a metal ball, and two balls; no shadow ray crosses a missing side):
 
-- 512 samples at 640×360, 40×40 blocks: every block within 0.7% (two seeds of ours: within 0.3%) but the eight
-  that hold the lamp itself, which are 0.7% to 2.8% darker in ours: looking up at the lamp, TGP adds the ceiling
-  behind it to the lamp's own light.
-- Long renders: mean −0.24% (the lamp's pixels), relMSE between them 0.0004.
+- 512 samples at 640×360, 40×40 blocks: mean +0.01%, every block within 0.6% (two seeds of ours: within 0.3%;
+  TGP is the noisier).
+- Long renders: mean +0.01%, every 80×80 block within 0.2%, relMSE between them 0.0005.
 
 Time × relMSE × 1,000 on the open room (1280×720, 8 bounces, 64 samples, `measure.ts lights`):
 
 | | Open room |
 |---|---|
-| TGP | 25.8 (2.1 s, 0.0125) |
-| Ours | 2.6 (1.0 s, 0.0026) |
+| TGP | 24.2 (2.1 s, 0.0115) |
+| Ours | 3.2 (1.0 s, 0.0031) |
 
 What the test costs: a scene taken from three.js now has it wherever a material has one side or a light emits both
 ways, which is most scenes. 64 samples, 1280×720, six runs each way against the commit before: Cornell box −0.1%,
 Sponza without maps +0.1% (neither has such a material), shiny balls +1.9%, metal balls +2.0%, Sponza with its
-maps +2.9%.
+maps +2.9%. The rectangles of light cost a scene without them nothing (Cornell box 0.0%, shiny balls −0.1%, Sponza
+with its maps −0.1%).
 
 - The test is one multiplication and a comparison for each triangle a ray would hit (`det × side < 0`). Written as
   integers (`side != 0 && (det > 0) != (side == 1)`) the same test cost 8% to 13%, wherever the side was read

@@ -15,6 +15,8 @@ const root = resolve(import.meta.dirname, '..');
 
 export interface CarriedLibrary {
   name: string;
+  /** The name it goes by ('three.js') */
+  title: string;
   version: string;
   /** The package's folders whose .js files are carried ('build/') */
   dirs: string[];
@@ -74,6 +76,27 @@ export async function ownFiles(minify: boolean): Promise<OwnFiles> {
   const view = readFileSync(resolve(root, 'sandbox/view-3d.js'), 'utf8');
   const names = { gltfTransform: hashed('gltf-transform', chunk.code), view3d: hashed('view-3d', view) };
   return { files: new Map([[names.gltfTransform, chunk.code], [names.view3d, view]]), names };
+}
+
+/** What Settings → Running code lists of what is carried: each part with its files (paths from the app's base) and their sizes */
+export interface CarriedPart {
+  id: string;
+  name: string;
+  version: string;
+  files: [path: string, bytes: number][];
+}
+
+export function carriedParts({ files, names }: OwnFiles): CarriedPart[] {
+  const own = (path: string): [string, number] => [path, Buffer.byteLength(files.get(path) ?? '')];
+  const libraries = LIBRARIES.map((l) => ({
+    id: l.name,
+    name: l.title,
+    version: l.version,
+    files: libraryFiles(l).map((f): [string, number] => [`lib/${l.name}@${l.version}/${f}`, libraryFile(l, f).length])
+  }));
+  // The 3D view draws with three.js, and goes with it
+  for (const l of libraries) if (l.id === 'three') l.files.push(own(names.view3d));
+  return [...libraries, { id: 'gltf-transform', name: 'glTF-Transform', version: installedVersion('@gltf-transform/core'), files: [own(names.gltfTransform)] }];
 }
 
 /** The licenses of what is carried, as one text */

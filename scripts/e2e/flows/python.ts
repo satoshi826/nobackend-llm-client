@@ -122,7 +122,7 @@ export const python: Flow = {
     // Not installed yet: Settings says so, and what installing it takes
     const settings = page.getByRole('dialog', { name: 'Settings' });
     await openSettings(page, 'Running code');
-    await settings.getByText(/^Pyodide 314\.0\.8 · not installed \([\d.]+ MB\)$/).scrollIntoViewIfNeeded();
+    await settings.getByText(/^Pyodide 314\.0\.8 · [\d.]+ MB · not downloaded$/).scrollIntoViewIfNeeded();
     await a11y('python settings not installed');
     await shot('python settings not installed');
     await settings.getByRole('button', { name: 'Close' }).click();
@@ -289,22 +289,22 @@ export const python: Flow = {
     // Settings: Python installed, with the packages kept (folded at first); removed, the next line asks to install it
     // again, and a denied card leaves it so
     await openSettings(page, 'Running code');
-    await settings.getByText(/^Pyodide 314\.0\.8 · [\d.]+ MB · installed /).scrollIntoViewIfNeeded();
+    await settings.getByText(/^Pyodide 314\.0\.8 · [\d.]+ MB · downloaded$/).scrollIntoViewIfNeeded();
     const packages = settings.getByRole('list', { name: /^Packages/ });
     if (await packages.count()) throw new Error('The packages are not folded at first');
     await settings.getByRole('button', { name: /^Packages \(\d+\)$/ }).click();
     for (const name of ['numpy', 'lxml', 'xlsxwriter', 'openpyxl']) await packages.getByText(new RegExp(`^${name} `)).waitFor();
     await a11y('python settings installed');
     await shot('python settings installed');
-    await settings.getByRole('button', { name: 'Remove', exact: true }).click();
-    await settings.getByText(/^Pyodide 314\.0\.8 · not installed \(/).waitFor();
+    await settings.getByRole('button', { name: 'Remove Python', exact: true }).click();
+    await settings.getByText(/^Pyodide 314\.0\.8 · [\d.]+ MB · not downloaded$/).waitFor();
     await settings.getByRole('button', { name: 'Close' }).click();
     await send(page, bash("python3 -c 'print(1)'"));
     await installs.waitFor();
     await approval.getByRole('button', { name: 'Deny', exact: true }).click();
     await settled(page);
     await openSettings(page, 'Running code');
-    await settings.getByText(/^Pyodide 314\.0\.8 · not installed \(/).waitFor();
+    await settings.getByText(/^Pyodide 314\.0\.8 · [\d.]+ MB · not downloaded$/).waitFor();
     await settings.getByRole('button', { name: 'Close' }).click();
   }
 };
@@ -412,9 +412,9 @@ export const codeRun: Flow = {
     await page.keyboard.press('Escape');
     await layer.waitFor({ state: 'detached' });
 
-    // Python turned off, for models: it stays installed, in its row
+    // Python turned off, for models: it stays installed, in what this browser keeps
     const settings = page.getByRole('dialog', { name: 'Settings' });
-    const installed = settings.getByText(/^Pyodide 314\.0\.8 · [\d.]+ MB · installed /);
+    const installed = settings.getByText(/^Pyodide 314\.0\.8 · [\d.]+ MB · downloaded$/);
     await openSettings(page, 'Running code');
     const js = settings.getByRole('switch', { name: /^JavaScript/ });
     const py = settings.getByRole('switch', { name: /^Python/ });
@@ -446,8 +446,8 @@ export const codeRun: Flow = {
     await latest(page).getByText(/python3: not in this shell, which has file and text commands, node and curl only .*The user turned off Python \(Settings → Running code\)\. For code, use node/s).waitFor();
     await settled(page);
 
-    // JavaScript, the last one on, turned off: running code is "Don't use", the switches are gone and Python stays in
-    // its row, installed
+    // JavaScript, the last one on, turned off: running code is "Don't use", the switches are gone and Python stays
+    // installed, in what this browser keeps
     await openSettings(page, 'Running code');
     const permission = settings.getByRole('combobox', { name: 'Let models run code (JavaScript, Python)' });
     await js.click();
@@ -455,7 +455,7 @@ export const codeRun: Flow = {
     await js.waitFor({ state: 'detached' });
     await py.waitFor({ state: 'detached' });
     await installed.waitFor();
-    await settings.getByRole('button', { name: 'Remove', exact: true }).waitFor();
+    await settings.getByRole('button', { name: 'Remove Python', exact: true }).waitFor();
     await permission.scrollIntoViewIfNeeded();
     await a11y('running code both off');
     await shot('running code both off');

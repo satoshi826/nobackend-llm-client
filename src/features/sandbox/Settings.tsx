@@ -1,18 +1,14 @@
 // Settings → コードの実行: the sandbox, for chat (the shell's python3 and node, each language turned on or off for
-// models, "Run" on code blocks) and files (HTML / SVG), and the Python python3 runs, installed in this browser
-import { useEffect, useRef, useState } from 'preact/hooks';
+// models, "Run" on code blocks) and files (HTML / SVG), and what running code keeps in this browser (Python, the
+// libraries the app carries)
+import { useEffect, useState } from 'preact/hooks';
 import { saveSettings, settings, switchLanguage } from '../../state/settings';
-import { reflow } from '../../state/motion';
 import { allowSites, removeSite, sandboxSites, siteOf } from '../../state/sandbox-sites';
 import { SANDBOX_NETWORKS } from '../../lib/sandbox/client';
-import { installedPython, installPython, PYTHON_SIZE, removePython, type PythonInstall } from '../../lib/sandbox/python';
-import { onTableWrite } from '../../lib/db/changes';
-import { formatBytes, formatDate, formatNumber } from '../../lib/i18n';
-import { messageOf } from '../../lib/parse';
-import { PYODIDE_VERSION } from '../../../sandbox/shell-protocol';
-import { Button, Disclosure, Icon, IconButton, Segmented, Spinner, TextField } from '../../components/ui';
-import { Group, PermissionRow, Row, Switch, ToggleRow } from '../../components/settings/settings-ui';
+import { Bone, Button, Icon, IconButton, Later, Placeholder, Segmented, TextField } from '../../components/ui';
+import { Group, PermissionRow, Row, ToggleRow } from '../../components/settings/settings-ui';
 import { RUN_CODE } from '../files';
+import type { KeptGroup, KeptPart } from './kept/kept.on-use';
 import { t } from './messages';
 import { sentences } from '../../components/messages';
 
@@ -74,80 +70,35 @@ function Sites() {
 }
 
 /**
- * The Python python3 runs, in its row under the code permission: installed or not, installed now or removed, and the
- * packages kept with it (folded). switchable: models may run code, so its switch is there (else Run still uses it)
+ * What running code keeps in this browser (kept/kept.on-use.tsx), loaded with what each part keeps when this screen
+ * shows; a placeholder shaped like its group until then
  */
-function PythonRow({ switchable }: { switchable: boolean }) {
-  const s = settings.value;
-  const control = useRef<HTMLSpanElement>(null);
-  // undefined until read; null: not installed
-  const [python, setPython] = useState<PythonInstall | null | undefined>(undefined);
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState('');
+function KeptParts() {
+  const [kept, setKept] = useState<{ Shown: typeof KeptGroup; parts: KeptPart[] }>();
   useEffect(() => {
-    const read = () => void installedPython().then((p) => setPython(p ?? null));
-    read();
-    return onTableWrite((table) => table === 'python' && read());
+    let on = true;
+    void import('./kept/kept.on-use').then(async ({ KeptGroup, readKept }) => {
+      const parts = await readKept();
+      if (on) setKept({ Shown: KeptGroup, parts });
+    });
+    return () => void (on = false);
   }, []);
-  const install = () => {
-    setBusy(true);
-    setFailed('');
-    installPython()
-      .catch((e: unknown) => setFailed(messageOf(e)))
-      .finally(() => setBusy(false));
-  };
-  const packages = python?.packages ?? [];
-  const packagesLabel = t('settings.python.packages', { n: formatNumber(packages.length) });
+  if (kept) return <kept.Shown parts={kept.parts} />;
   return (
-    <Row
-      label="Python"
-      help={t('settings.python.help')}
-      hint={
-        python === undefined
-          ? undefined
-          : python
-            ? t('settings.python.installed', { version: PYODIDE_VERSION, size: formatBytes(python.bytes), date: formatDate(python.at) })
-            : t('settings.python.notInstalled', { version: PYODIDE_VERSION, size: formatBytes(PYTHON_SIZE) })
-      }
-      control={
-        switchable && (
-          // The last language turned off hides the JavaScript row, moving the rest (`reflow`)
-          <span ref={control} class="contents">
-            <Switch label="Python" checked={s.runPython} onChange={(v) => reflow(control.current, () => saveSettings(switchLanguage(s, 'python', v)))} />
-          </span>
-        )
-      }
-      below={
-        python !== undefined && (
-          <div class="space-y-2.5">
-            {python ? (
-              <Button variant="danger" onClick={() => void removePython()}>
-                <Icon name="trash" />
-                {t('settings.python.remove')}
-              </Button>
-            ) : (
-              <Button variant="outline" disabled={busy} onClick={install}>
-                {busy ? <Spinner class="size-4" /> : <Icon name="download" />}
-                {t('settings.python.install')}
-              </Button>
-            )}
-            {failed && <p class="text-xs leading-5 text-muted">{t('settings.python.failed', { detail: failed })}</p>}
-            {packages.length > 0 && (
-              <Disclosure class="text-xs" summary={packagesLabel}>
-                <ul aria-label={packagesLabel} class="mt-2 divide-y divide-line rounded-lg bg-glass">
-                  {packages.map((p) => (
-                    <li key={p.name} class="flex items-baseline justify-between gap-3 px-3 py-1.5">
-                      <span class="min-w-0 font-mono break-all">{`${p.name} ${p.version}`}</span>
-                      <span class="shrink-0 text-muted tabular-nums">{formatBytes(p.bytes)}</span>
-                    </li>
-                  ))}
-                </ul>
-              </Disclosure>
-            )}
-          </div>
-        )
-      }
-    />
+    <Later>
+      <Placeholder>
+        <Bone class="mx-1 h-4 w-40" />
+        <div class="mt-2.5 divide-y divide-line rounded-2xl border border-line">
+          {[0, 1, 2].map((i) => (
+            <div key={i} class="space-y-2 px-4 py-3">
+              <Bone class="h-4 w-24" />
+              <Bone class="h-3 w-48" />
+              <Bone class="h-9 w-36 rounded-[10px]" />
+            </div>
+          ))}
+        </div>
+      </Placeholder>
+    </Later>
   );
 }
 
@@ -158,14 +109,14 @@ export function SandboxSettings() {
     <div class="space-y-8">
       <Group>
         <PermissionRow label={t('settings.tool')} help={t('settings.desc')} tools={[RUN_CODE]}>
-          {/* The languages models may use, while they may run code: turning off the last one on sets "Don't use".
-              Python stays, for its install, which Run uses whatever models may */}
+          {/* The languages models may use, while they may run code: turning off the last one on sets "Don't use" */}
           {modelsRun && <ToggleRow checked={s.runJavaScript} onChange={(v) => saveSettings(switchLanguage(s, 'javascript', v))} label="JavaScript" />}
-          <PythonRow switchable={modelsRun} />
+          {modelsRun && <ToggleRow checked={s.runPython} onChange={(v) => saveSettings(switchLanguage(s, 'python', v))} label="Python" />}
         </PermissionRow>
         <ToggleRow checked={s.codeRunButtons} onChange={(v) => saveSettings({ codeRunButtons: v })} label={t('settings.runButtons')} help={t('settings.runButtonsHelp')} />
         <ToggleRow checked={s.htmlFilePreview} onChange={(v) => saveSettings({ htmlFilePreview: v })} label={t('settings.htmlPreview')} help={t('settings.htmlPreviewHelp')} />
       </Group>
+      <KeptParts />
       <Group title={t('settings.network')} footer={sentences(t(`settings.network.${s.sandboxNetwork}Desc`), s.sandboxNetwork !== 'none' && t('settings.network.models'))}>
         <Row
           below={

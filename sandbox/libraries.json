@@ -1,5 +1,6 @@
 {
   "three": {
+    "title": "three.js",
     "version": "0.187.0",
     "license": "LICENSE",
     "dirs": ["build/", "examples/jsm/"],

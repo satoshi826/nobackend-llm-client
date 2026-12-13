@@ -6,7 +6,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { execSync } from 'node:child_process';
 import { appHeadersFile, appPagePolicies, cspMetaTag, SANDBOX_NETWORKS, sandboxPage, sandboxPageCsp, separateOrigins, type SandboxNetwork } from './csp.config';
 import { PYTHON_PACKAGES_DIR, pythonLicenses, pythonWheels } from './scripts/python-packages';
-import { carriedLicenses, carriedPath, LIBRARIES, libraryFile, libraryFiles, ownFiles, sandboxLibraries, type OwnFiles } from './scripts/carried';
+import { carriedLicenses, carriedParts, carriedPath, LIBRARIES, libraryFile, libraryFiles, ownFiles, sandboxLibraries, type OwnFiles } from './scripts/carried';
 import { onUseFiles, serviceWorkerLists } from './scripts/sw-lists';
 import PAGE_CODE from './scripts/lint/page-code.json' with { type: 'json' };
 import { isOneOf, isRecord } from './src/lib/parse';
@@ -213,21 +213,23 @@ function serviceWorkerPlugin(base: string): Plugin {
 /**
  * The libraries the app carries and its own 3D files (scripts/carried.ts), served under lib/: a library's files at
  * lib/<name>@<version>/<path in its package>, the app's own by their hash, named to the app by `virtual:carried`
- * ({ gltfTransform, view3d }: their paths from the app's base). A build writes them all with their licenses
+ * ({ gltfTransform, view3d }: their paths from the app's base), and listed for Settings by `virtual:carried-parts` (each
+ * part with its files and their sizes). A build writes them all with their licenses
  * (licenses-libraries.txt); the dev server serves them as asked. Nothing loads them but a first use
  */
 function carriedPlugin(base: string, minify: boolean): Plugin {
   const ID = 'virtual:carried';
+  const PARTS = 'virtual:carried-parts';
   let own: Promise<OwnFiles> | undefined;
   const ownOnce = () => (own ??= ownFiles(minify));
   return {
     name: 'carried',
-    resolveId: (id) => (id === ID ? `\0${ID}` : undefined),
+    resolveId: (id) => (id === ID || id === PARTS ? `\0${id}` : undefined),
     async load(id) {
-      if (id !== `\0${ID}`) return;
-      const { names } = await ownOnce();
+      if (id !== `\0${ID}` && id !== `\0${PARTS}`) return;
       for (const f of ['sandbox/gltf-engine.ts', 'sandbox/view-3d.js']) this.addWatchFile(resolve(__dirname, f));
-      return `export default ${JSON.stringify(names)};`;
+      const files = await ownOnce();
+      return `export default ${JSON.stringify(id === `\0${ID}` ? files.names : carriedParts(files))};`;
     },
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {

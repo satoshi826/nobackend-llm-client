@@ -12,7 +12,9 @@
 //   view: *.on-use.ts, scripts/sw-lists.ts): cached as assets/ is, once used
 // - lib/ holds the libraries the app carries (three.js, glTF-Transform, the 3D view: scripts/sw-lists.ts): never cached
 //   at install, so no one downloads them before using them; cache-first once used (a folder names its version, a file
-//   its hash), and kept across updates while this build or the one before has them
+//   its hash), and kept across updates while this build or the one before has them. Settings → Running code shows how
+//   much of each is kept, fetches the rest through here, and removes them from the cache
+//   (src/lib/sandbox/installs.on-use.ts)
 // - a tab opened before an update keeps running its build, and may load more of that build's files later (PDF
 //   reading, code highlighting), which the host no longer has. So the files of the build before stay cached until
 //   the next update; only older ones are removed when a new worker activates
@@ -133,11 +135,13 @@ self.addEventListener('fetch', (event) => {
       caches.match(req).then(
         (hit) =>
           (hit && isAsset(hit) ? hit : null) ||
-          fetch(req).then((res) => {
-            if (isAsset(res)) {
-              const copy = res.clone();
-              caches.open(CACHE).then((c) => c.put(req, copy));
-            }
+          // Kept before it is answered, so what fetched it finds it kept (Settings → Running code)
+          fetch(req).then(async (res) => {
+            if (isAsset(res))
+              await caches
+                .open(CACHE)
+                .then((c) => c.put(req, res.clone()))
+                .catch(() => {});
             return res;
           })
       )

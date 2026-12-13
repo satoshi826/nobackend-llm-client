@@ -22,12 +22,21 @@ import { isRecord } from '../parse';
 import { dropSpares } from './client';
 import { PYTHON_PACKAGES, withPythonPackages } from './python-packages';
 
-/** A file of the app's, as a Blob of this type */
-export async function fetchBlob(url: string, type: string, init?: RequestInit): Promise<Blob> {
+/** A file of the app's, as a Blob of this type; onBytes is told of each part of it as it arrives */
+export async function fetchBlob(url: string, type: string, init?: RequestInit, onBytes?: (n: number) => void): Promise<Blob> {
   const r = await fetch(url, init);
   if (!r.ok) throw new Error(`${url}: ${r.status}`);
-  const b = await r.blob();
-  return b.type === type ? b : new Blob([b], { type });
+  if (!onBytes || !r.body) {
+    const b = await r.blob();
+    return b.type === type ? b : new Blob([b], { type });
+  }
+  const parts: Uint8Array<ArrayBuffer>[] = [];
+  const reader = r.body.getReader();
+  for (let part = await reader.read(); !part.done; part = await reader.read()) {
+    parts.push(part.value);
+    onBytes(part.value.byteLength);
+  }
+  return new Blob(parts, { type });
 }
 
 /** Pyodide's own files: what installing Python keeps, each with its size and sha256 (a test checks them against the package) */
@@ -84,10 +93,13 @@ export async function installedPython(): Promise<PythonInstall | undefined> {
 
 /**
  * Install Python: Pyodide's files, fetched from the app past the Service Worker's cache (they are kept here instead)
- * and checked, in place of whatever was kept before
+ * and checked, in place of whatever was kept before; onBytes is told of each part fetched, and signal stops it
  */
-export async function installPython(): Promise<void> {
-  const files = await Promise.all(PYODIDE_CORE.map(async (f) => ({ name: f.name, data: await checked(f.name, await fetchBlob(f.url, f.type, { cache: 'no-store' }), f.sha256), version: PYODIDE_VERSION, at: Date.now() })));
+export async function installPython({ signal, onBytes }: { signal?: AbortSignal; onBytes?: (n: number) => void } = {}): Promise<void> {
+  const files = await Promise.all(
+    PYODIDE_CORE.map(async (f) => ({ name: f.name, data: await checked(f.name, await fetchBlob(f.url, f.type, { cache: 'no-store', signal }, onBytes), f.sha256), version: PYODIDE_VERSION, at: Date.now() }))
+  );
+  signal?.throwIfAborted();
   const d = db();
   await d.transaction('rw', d.python, async () => {
     await d.python.clear();

@@ -104,3 +104,78 @@ export const model3d: Flow = {
     await card.locator('img').waitFor();
   }
 };
+
+/** The paths of three.js the browser's caches hold */
+const keptThree = (page: Parameters<Flow['run']>[0]['page']) =>
+  page.evaluate(async () => {
+    const paths: string[] = [];
+    for (const key of await caches.keys()) for (const req of await (await caches.open(key)).keys()) if (new URL(req.url).pathname.startsWith('/lib/three@')) paths.push(new URL(req.url).pathname);
+    return paths;
+  });
+
+export const keptLibraries: Flow = {
+  name: 'kept-libraries',
+  label:
+    'Settings → Running code lists three.js not downloaded → Download all counts up, and Cancel stops it, keeping what arrived → Download all again keeps the whole → with lib/ unreachable, a page importing three still renders, from what this browser keeps → Remove frees it, and the page then fetches three again',
+  async run({ page, url, a11y, shot }) {
+    await page.goto(url);
+    await addVenice(page);
+    await until('the Service Worker to control the page', () => page.evaluate(() => navigator.serviceWorker.ready.then(() => !!navigator.serviceWorker.controller)));
+    await openSettings(page, 'Running code');
+    const settings = page.getByRole('dialog', { name: 'Settings' });
+    const three = settings.getByText(/^0\.187\.0 · /);
+    await settings.getByText(/^0\.187\.0 · [\d.]+ MB · not downloaded$/).waitFor();
+
+    // Slowed down, so the download can be stopped partway (and seen to reach the network, as routes see it)
+    const slow = '**/lib/three@*/**';
+    let slowed = 0;
+    await page.context().route(slow, async (r) => {
+      slowed++;
+      await new Promise((ok) => setTimeout(ok, 40));
+      await r.continue();
+    });
+    await settings.getByRole('button', { name: 'Download all of three.js' }).click();
+    const cancel = settings.getByRole('button', { name: 'Cancel downloading three.js' });
+    await until('some of three.js to arrive', async () => /^0\.187\.0 · (?!0 B)[\d.]+ (KB|MB) of [\d.]+ MB downloaded$/.test((await three.textContent()) ?? ''));
+    await shot('kept downloading');
+    await cancel.click();
+    await cancel.waitFor({ state: 'detached' });
+    await settings.getByText(/^0\.187\.0 · [\d.]+ (KB|MB) of [\d.]+ MB downloaded$/).waitFor();
+    await settings.getByRole('button', { name: 'Remove three.js' }).waitFor();
+    await page.context().unroute(slow);
+    if (!slowed) throw new Error('The download reached the network unseen by routes, so a route cannot tell what is fetched');
+
+    await settings.getByRole('button', { name: 'Download all of three.js' }).click();
+    await settings.getByText(/^0\.187\.0 · [\d.]+ MB · downloaded$/).waitFor({ timeout: 60_000 });
+    await settings.getByRole('button', { name: 'Download all of three.js' }).waitFor({ state: 'detached' });
+    await a11y('kept in this browser');
+    await shot('kept in this browser');
+    await settings.getByRole('button', { name: 'Close' }).click();
+
+    // lib/ unreachable: the page's three and its addon come from what this browser keeps
+    const reached: string[] = [];
+    await page.context().route('**/lib/**', (r) => (reached.push(r.request().url()), r.abort()));
+    const PAGE = `<!doctype html><meta charset="utf-8"><title>Kept</title><h1 id="r">…</h1><script type="module">import * as THREE from 'three';\nimport { OrbitControls } from 'three/addons/controls/OrbitControls.js';\ndocument.getElementById('r').textContent = 'three ' + THREE.REVISION + ' ' + typeof OrbitControls;</script>`;
+    await openFilesTab(page);
+    const main = page.getByRole('main');
+    await main.locator('input[type="file"]').setInputFiles([{ name: 'kept.html', mimeType: 'text/html', buffer: Buffer.from(PAGE) }]);
+    const shown = page.frameLocator('iframe[src*="/sandbox/"]').getByText('three 187 function');
+    const layer = previewLayer(page);
+    await main.getByText('kept.html', { exact: true }).click();
+    await shown.waitFor({ timeout: 30_000 });
+    await page.keyboard.press('Escape');
+    await layer.waitFor({ state: 'detached' });
+    if (reached.length) throw new Error(`Kept files were fetched again: ${reached.join(', ')}`);
+    await page.context().unroute('**/lib/**');
+
+    // Removed: nothing of three is kept, and the next page fetches it again
+    await openSettings(page, 'Running code');
+    await settings.getByRole('button', { name: 'Remove three.js' }).click();
+    await settings.getByText(/^0\.187\.0 · [\d.]+ MB · not downloaded$/).waitFor();
+    if ((await keptThree(page)).length) throw new Error('three.js is still kept after Remove');
+    await settings.getByRole('button', { name: 'Close' }).click();
+    await main.getByText('kept.html', { exact: true }).click();
+    await shown.waitFor({ timeout: 30_000 });
+    if (!(await keptThree(page)).some((p) => p.endsWith('/build/three.module.js'))) throw new Error('three.js was not kept again once used');
+  }
+};

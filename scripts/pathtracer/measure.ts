@@ -1,5 +1,5 @@
-// Measures our path tracer in a real browser on this machine's GPU, beside three-gpu-pathtracer (TGP) and MuTracer
-// (MU), and writes out/measure.json; scoreboard.md is written from it by hand.
+// Measures our path tracer in a real browser on this machine's GPU, beside three-gpu-pathtracer (TGP), and writes
+// out/measure.json; scoreboard.md is written from it by hand.
 //
 //   node --no-warnings=ExperimentalWarning scripts/pathtracer/measure.ts [section ...]
 //
@@ -260,7 +260,6 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
     return rounds(browser, 256, {
       tgp: { ...common, renderer: 'tgp', checkEvery: 8 },
       tgpIndependent: { ...common, renderer: 'tgp', checkEvery: 8, random: 'pcg' },
-      mu: { ...common, renderer: 'mu' },
       ours: { ...common, renderer: 'ours' },
       oursRoulette: { ...common, renderer: 'ours', rrStart: 2 }
     });
@@ -275,7 +274,6 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
     const jobs: Record<string, Config> = {
       tgp: { ...base, renderer: 'tgp' },
       tgpIndependent: { ...base, renderer: 'tgp', random: 'pcg' },
-      mu: { ...base, renderer: 'mu' },
       ours: { ...base, renderer: 'ours' },
       oursRoulette: { ...base, renderer: 'ours', rrStart: 2 }
     };
@@ -299,7 +297,6 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
     const common = { scene: 'sponza_base', w: 1280, h: 720, bounces: 8, where: 'page', warmSpp: 2, timeoutMs: 400000 };
     const jobs: Record<string, Config> = {
       tgp: { ...common, renderer: 'tgp', checkEvery: 8, bvhWorker: true },
-      mu: { ...common, renderer: 'mu' },
       ours: { ...common, renderer: 'ours' },
       oursRoulette: { ...common, renderer: 'ours', rrStart: 2 }
     };
@@ -398,8 +395,7 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
    * Time × relMSE on the held-out scenes (trial/src/held-out.js), which are reported and never used to choose a
    * change. 1280×720, 64 samples, each renderer against its own long render (out/ref, rendered when missing; ours
    * with another seed), because the three do not draw metal alike and no reference from outside exists: the number
-   * is the noise alone, and how far the long renders are apart is reported beside it. Times are medians of 3
-   * (MuTracer: of 2).
+   * is the noise alone, and how far the long renders are apart is reported beside it. Times are medians of 3.
    */
   async heldOut(browser) {
     const scenes: Record<string, Config> = {
@@ -411,7 +407,6 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
     const ours = { renderer: 'ours', rrStart: 2 };
     const variants: Record<string, Config> = {
       TGP: { renderer: 'tgp' },
-      MU: { renderer: 'mu' },
       ours,
       'ours, independent random numbers': { ...ours, sampler: 'independent' },
       'ours, no roulette': { renderer: 'ours', rrStart: 64 },
@@ -429,16 +424,16 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
         writeFileSync(path, new Uint8Array(r.pixels.buffer));
         return r.pixels;
       };
-      const longs = { TGP: await long('tgp', { renderer: 'tgp' }), MU: await long('mu', { renderer: 'mu' }), ours: await long('ours_seed2', { ...ours, seed: 2 }) };
+      const longs = { TGP: await long('tgp', { renderer: 'tgp' }), ours: await long('ours_seed2', { ...ours, seed: 2 }) };
       const apart = (other: Float32Array): object => ({ relMse: relMse(longs.ours, other, 4), meanDiffPercent: (mean(longs.ours) / mean(other) - 1) * 100 });
-      const rows: Record<string, unknown> = { 'the long renders': { samples: HELD_OUT_LONG, 'ours against TGP': apart(longs.TGP), 'ours against MU': apart(longs.MU) } };
+      const rows: Record<string, unknown> = { 'the long renders': { samples: HELD_OUT_LONG, 'ours against TGP': apart(longs.TGP) } };
       for (const [name, variant] of Object.entries(variants)) {
-        // TGP and MU take no seed: two of their renders, compared, say whether a render is a new draw (then half
+        // TGP takes no seed: two of its renders, compared, say whether a render is a new draw (then half
         // their relMSE is one render's noise) or the same one again (then it is the start of the long render)
-        const others = name === 'TGP' || name === 'MU';
+        const others = name === 'TGP';
         const times: number[] = [];
         const images: Float32Array[] = [];
-        for (let i = 0; i < (name === 'MU' ? 2 : 3); i++) {
+        for (let i = 0; i < 3; i++) {
           const r = await run(browser, { ...shared, ...scene, ...variant, readback: i === 0 || (others && i === 1) });
           if (!r.ok) throw new Error(`${name}: ${r.error}`);
           times.push(num(field(r.report, 'run').ms));
@@ -446,7 +441,7 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
         }
         const [first, second] = images;
         if (!first) throw new Error(`${name}: no pixels`);
-        const error = relMse(first, name === 'TGP' ? longs.TGP : name === 'MU' ? longs.MU : longs.ours, 4);
+        const error = relMse(first, name === 'TGP' ? longs.TGP : longs.ours, 4);
         const ms = median(times);
         rows[name] = { ms: Math.round(ms), relMse: error, product: (ms / 1000) * error * 1000, ...(second ? { halfOfTwoRendersApart: relMse(first, second, 4) / 2 } : {}) };
       }

@@ -5,6 +5,7 @@ Ours against three-gpu-pathtracer 0.0.31 (TGP) and MuTracer 0.4.0 (MU), written 
 
 - Measured 2026-12-13 on an M2 Max, Chromium 159.0.8154.6 (headless, Metal), WebKit 27.2 (Playwright)
 - Code: the commit that holds this file
+- MuTracer is no longer measured: its numbers here are from 2026-12-13 (commit ad7ccace) and stay as they were
 - Stage: 3a (diffuse, emissive and rough-metal surfaces, triangle lights, a constant sky, color textures, alpha
   cutouts, scenes taken from three.js), and the four experiments after it (sampler, roulette, one tree, scene
   preparation)

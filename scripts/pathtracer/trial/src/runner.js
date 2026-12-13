@@ -1,5 +1,6 @@
 // Runs one renderer on one scene. Used from the page and from a dedicated worker.
 import * as THREE from 'three/webgpu';
+import { heldOut } from './held-out.js';
 
 const now = () => performance.now();
 
@@ -62,7 +63,7 @@ export async function adapterReport() {
 function meshMaterial( mat ) {
 
 	if ( mat.type === 'diffuse' ) return new THREE.MeshPhysicalMaterial( { color: new THREE.Color().setRGB( ...mat.color ), roughness: 1, metalness: 0, specularIntensity: 0, side: THREE.DoubleSide } );
-	if ( mat.type === 'metal' ) return new THREE.MeshPhysicalMaterial( { color: 0xffffff, roughness: mat.roughness, metalness: 1 } );
+	if ( mat.type === 'metal' ) return new THREE.MeshPhysicalMaterial( { color: new THREE.Color().setRGB( ...( mat.color ?? [ 1, 1, 1 ] ) ), roughness: mat.roughness, metalness: 1 } );
 	if ( mat.type === 'emitter' ) return new THREE.MeshPhysicalMaterial( { color: 0x000000, roughness: 1, metalness: 0, specularIntensity: 0, emissive: new THREE.Color().setRGB( ...mat.radiance.map( v => v / mat.radiance[ 0 ] ) ), emissiveIntensity: mat.radiance[ 0 ], side: THREE.DoubleSide } );
 	throw new Error( 'material ' + mat.type );
 
@@ -84,7 +85,7 @@ function constantEnv( rgb ) {
 export async function buildScene( cfg ) {
 
 	const scene = new THREE.Scene();
-	let camera;
+	let camera, environment = [ 1, 1, 1 ];
 	if ( cfg.scene === 'sponza' || cfg.scene === 'sponza_base' ) {
 
 		const { GLTFLoader } = await import( 'three/addons/loaders/GLTFLoader.js' );
@@ -119,8 +120,9 @@ export async function buildScene( cfg ) {
 
 	} else {
 
-		const js = await ( await fetch( `/public/scenes/${ cfg.scene }.json` ) ).json();
-		for ( const m of js.meshes ) {
+		const held = cfg.scene.startsWith( 'held_' );
+		const js = held ? heldOut( cfg.scene, scene, meshMaterial ) : await ( await fetch( `/public/scenes/${ cfg.scene }.json` ) ).json();
+		for ( const m of held ? [] : js.meshes ) {
 
 			const g = new THREE.BufferGeometry();
 			g.setAttribute( 'position', new THREE.BufferAttribute( new Float32Array( m.pos ), 3 ) );
@@ -133,6 +135,7 @@ export async function buildScene( cfg ) {
 		}
 
 		if ( js.env ) { const env = constantEnv( js.env ); scene.environment = env; scene.background = env; } else scene.background = new THREE.Color( 0x000000 );
+		environment = js.env ?? [ 0, 0, 0 ];
 		camera = new THREE.PerspectiveCamera( js.camera.fov, cfg.w / cfg.h, 0.01, 100 );
 		camera.position.set( ...js.camera.pos ); camera.lookAt( ...js.camera.target );
 
@@ -141,7 +144,7 @@ export async function buildScene( cfg ) {
 	camera.updateMatrixWorld(); scene.updateMatrixWorld( true );
 	let tris = 0;
 	scene.traverse( o => { if ( o.isMesh ) tris += ( o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count ) / 3; } );
-	return { scene, camera, tris };
+	return { scene, camera, tris, environment };
 
 }
 
@@ -319,7 +322,7 @@ async function runMU( cfg, canvas, out ) {
 
 // ---- our own path tracer (src/lib/pathtracer)
 // cfg: scene, w, h, spp, bounces, rrStart, seed, masking, sampler, schedule (how the work is cut up), steps,
-//   instances (Sponza as one instance for each object, not as one mesh),
+//   instances (a three.js scene as one instance for each object, not as one mesh),
 //   mode 'probe' (the shader's functions against TypeScript's), mode 'resume' (stop after cfg.stopAfter passes, read
 //   everything back, go on in a new renderer), where 'ours-worker' (through src/lib/pathtracer/gpu/worker.ts)
 async function runOurs( cfg, canvas, out ) {
@@ -337,13 +340,13 @@ async function runOurs( cfg, canvas, out ) {
 	}
 
 	let scene, camera;
-	if ( cfg.scene.startsWith( 'sponza' ) ) {
+	if ( cfg.scene.startsWith( 'sponza' ) || cfg.scene.startsWith( 'held_' ) ) {
 
 		// Through three.js, as the two other renderers get it
 		const { extractScene, extractCamera } = await import( '../../../../src/lib/pathtracer/extract.ts' );
 		const three = await buildScene( cfg );
 		const t0 = now();
-		scene = extractScene( three.scene, [ 1, 1, 1 ], { instances: cfg.instances } );
+		scene = extractScene( three.scene, three.environment, { instances: cfg.instances } );
 		camera = extractCamera( three.camera );
 		out.extractMs = now() - t0;
 		out.textures = scene.textures.length;

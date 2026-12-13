@@ -6,7 +6,20 @@ Ours against three-gpu-pathtracer 0.0.31 (TGP) and MuTracer 0.4.0 (MU), written 
 - Measured 2026-12-13 on an M2 Max, Chromium 159.0.8154.6 (headless, Metal), WebKit 27.2 (Playwright)
 - Code: the commit that holds this file
 - Stage: 3a (diffuse, emissive and rough-metal surfaces, triangle lights, a constant sky, color textures, alpha
-  cutouts, scenes taken from three.js)
+  cutouts, scenes taken from three.js), and the four experiments after it (sampler, roulette, one tree, scene
+  preparation)
+
+## Where ours stands
+
+- Ahead: least time to a given error on the Cornell box and on Sponza (0.30 and 0.31 of TGP's) and on the three
+  held-out scenes; the seed is an argument; runs on the default limits with 6 storage buffers and no optional
+  feature; no dependency; no bias switched on by default; within 0.003% of Mitsuba on the four scenes that have a
+  reference; checkpoint and resume give the same bits; least GPU memory.
+- Level: Sponza is ready in 0.6 to 0.7 s (taking it from three.js and preparing it), as TGP's is. MU's is ready in
+  0.13 s.
+- Not there yet: every material but the diffuse and the rough metal, the other maps (normal, roughness, emissive),
+  lights other than emitting triangles and a constant sky. TGP and MU have them.
+- Not known: how it runs on a phone. No real device has drawn it; WebKit on the Mac is the check.
 
 ## Time × relMSE (lower is better): the number the experiments lower
 
@@ -16,57 +29,105 @@ TGP against ours. Ours with Russian roulette from the second bounce, as TGP has 
 
 | | Cornell box | Sponza |
 |---|---|---|
-| TGP | 2.87 (4.1 s, 0.00070) | 3.06 (6.1 s, 0.00050) |
+| TGP | 2.79 (4.0 s, 0.00070) | 3.02 (6.1 s, 0.00050) |
 | Ours at stage 3a (independent numbers, roulette by the weight) | 1.73 (2.0 s, 0.00086) | 8.45 (5.2 s, 0.00162) |
 | + Sobol sequence, Owen-scrambled | 1.02 (2.1 s, 0.00048) | 5.71 (5.3 s, 0.00107) |
 | + roulette by the square root of the weight | 0.85 (2.5 s, 0.00034) | 2.71 (6.2 s, 0.00044) |
-| + the scene as one mesh under one tree (**ours now**) | 0.85 (2.5 s, 0.00034) | 0.97 (2.2 s, 0.00044) |
+| + the scene as one mesh under one tree (**ours now**) | 0.84 (2.5 s, 0.00034) | 0.94 (2.1 s, 0.00044) |
 
-- Ours now reaches a given error in 0.30 of TGP's time on the Cornell box and 0.32 on Sponza.
+The first and the last row are from the last full run; the three between were measured as each change was made.
+Ours now, with one thing switched back (the same run):
+
+| | Cornell box | Sponza |
+|---|---|---|
+| independent random numbers | 1.62 | 2.03 |
+| no roulette (every path to the last bounce) | 1.45 | 2.64 |
+| each object an instance with its own tree | 0.84 | 2.63 |
+
 - The Sobol sequence costs 2% of the time and roughly halves the error. The square root in the roulette keeps more
   paths: 15% more time, less than half the error on Sponza.
 - One tree: the three.js scene is taken as one mesh in world space, each triangle naming its material, in place of a
-  tree over 103 overlapping objects with a tree each. A sample of Sponza went from 96 ms to 35 ms. A scene that is
+  tree over 103 overlapping objects with a tree each. A sample of Sponza went from 96 ms to 33 ms. A scene that is
   to move keeps its instances (`extractScene(…, { instances: true })`) and the old speed.
 - Kernel split: not done, because it has nothing to win here. Sponza has no shadow rays (the sky is its only
   light), a dispatch advances every path by one segment so all invocations do the same work, and a path that ends is
   replaced at once by the pixel's next sample, so no slot idles. The node layout: the two children of a node already
   sit side by side (one fetch of 64 bytes holds both boxes), so the layout itself had little to give; the tree over
   the instances was the cost.
+- Scene preparation: the tree is built without a shared index helper in its loops. Sponza: 2.0 s at stage 3a, 0.43 to 0.59 s now,
+  and 0.15 s to take it from three.js.
 
-The tables below this section were measured before these experiments, except where they say otherwise.
+## Held-out scenes: measured, never used to choose a change
 
-## Where ours stands
+Three scenes that stress what the Cornell box and Sponza do not (`trial/src/held-out.js`). The changes above were
+chosen on the Cornell box and Sponza before these scenes existed, and no change is made, kept or dropped because of
+a number here. 1280×720, 64 samples, times as medians of 3 (MU: of 2), `measure.ts heldOut`.
 
-- Ahead: the seed is an argument; runs on the default limits with 6 storage buffers and no optional feature; no
-  dependency; no bias switched on by default; within 0.001% of Mitsuba on the Cornell box (TGP and MU: +0.56% to
-  +0.58% in the trial); checkpoint and resume give the same bits; least GPU memory; on the Cornell box, the least time
-  to a given error.
-- Behind: **on Sponza TGP reaches a given error in about 0.4 of our time** (below). A sample of ours costs less than
-  TGP's, but carries about 3 times the error: TGP uses a Sobol sequence and a gentler Russian roulette. Our scene
-  takes 2.0 s to get ready (TGP 0.6 s, MU 0.1 s).
-- Not there yet: every material but the diffuse and the rough metal, the other maps (normal, roughness, emissive),
-  lights other than emitting triangles and a constant sky. TGP and MU have them.
+- Dark rooms: two closed rooms and a doorway, one small light in the far room, the camera in the near one; 16
+  bounces. Everything seen is lit by light that bounced several times.
+- Metal balls: 15 metal balls from nearly smooth to rough on a metal floor, a lamp and a dim sky; 8 bounces.
+- Field: 1,000 balls (352,000 triangles) on a plane under a white sky, some of them metal; 8 bounces.
+
+Each renderer is held against its own render of 1,024 samples (ours: with another seed), so the number is noise
+alone. The reason: there is no reference from outside for these scenes, and the three do not draw metal alike
+(below), which a reference from another renderer would count as error. TGP and MU take no seed and their 64
+samples are the first 64 of their long render (two renders give the same bits), which makes their relMSE about 12%
+too low; the table has them corrected (× 17/15).
+
+Time × relMSE × 1,000 (time, relMSE):
+
+| | Dark rooms | Metal balls | Field |
+|---|---|---|---|
+| TGP | 35.9 (3.5 s, 0.0102) | 39.2 (2.6 s, 0.0153) | 4.2 (2.3 s, 0.0018) |
+| MU | 78.4 (6.4 s, 0.0123) | 54.4 (4.8 s, 0.0114) | 13.5 (5.9 s, 0.0023) |
+| **Ours** | 7.9 (1.5 s, 0.0054) | 15.6 (1.3 s, 0.0121) | 1.22 (0.74 s, 0.0016) |
+| Ours, independent random numbers | 8.4 | 18.4 | 2.45 |
+| Ours, roulette by the weight (the formula that was dropped) | 11.1 | 16.5 | 1.94 |
+| Ours, each object an instance | 13.7 | 24.3 | 2.04 |
+| Ours, no roulette | 10.5 | 14.4 | 0.70 |
+
+What each kept change does on them:
+
+- Sobol sequence: better on all three (by 6%, 15% and 50%).
+- Square root in the roulette, against the weight itself: better on all three (by 28%, 5% and 37%).
+- One tree: better on all three (by 42%, 36% and 40%).
+- **Roulette from the second bounce is worse than no roulette on two of the three**: by 8% on the metal balls and
+  by 75% on the field (1.22 against 0.70), where most paths leave for the sky after a bounce or two and ending the
+  others early saves little time for the noise it adds. It is better on the dark rooms (by 24%) and on the Cornell
+  box and Sponza. Where the roulette starts is an option (`rrStart`); its default is 8, and the rows called "ours"
+  start at 2 because TGP does. Nothing was changed for this.
+
+How far the long renders are apart (ours against TGP's; against MU's it is the same within 0.1%):
+
+| | Dark rooms | Metal balls | Field |
+|---|---|---|---|
+| Mean | −0.7% | −5.5% | −0.5% |
+| relMSE | 0.0009 | 0.0078 | 0.0007 |
+
+- On metal ours is darker: 5% on the rough floor and up to 25% on the roughest balls where they reflect each other.
+  Ours agrees with Mitsuba's rough conductor (below), which does not give back the energy lost between
+  microfacets; TGP and MU are brighter there. Which is right for glTF is a question for stage 3b; a Mitsuba
+  reference for these scenes would settle the rest.
+- The −0.5% to −0.7% on the diffuse scenes is the difference seen on the Cornell box in the trial (TGP and MU
+  +0.56% to +0.58% against Mitsuba).
 
 ## Sponza: 1280×720, at most 8 bounces
 
 262,267 triangles, 25 color textures. Drawn alike by all three (`sponza_base` in `trial/src/runner.js`): the white
 sky only, and of each material its color, its color texture and its alpha cutoff, on a diffuse surface.
 
-| | Ours | Ours, roulette from bounce 2 | TGP | MU |
+| | Ours, no roulette | Ours, roulette from bounce 2 | TGP | MU |
 |---|---|---|---|---|
-| Time for a sample, median of 5 (min to max), ms | 415 (414 to 419) | 80 (80 to 81) | 95 (94 to 99) | 480 (473 to 481) |
-| Scene ready, ms | 2,060 | 2,030 | 610 | 130 |
+| Time for a sample, median of 5 (min to max), ms | 124 (124 to 125) | 33 (33 to 34) | 95 (93 to 100) | 414 (412 to 430) |
+| Scene ready, ms | 430 to 580, and 150 to take it from three.js | the same | 610 to 620 | 130 to 140 |
 | Peak GPU memory, MiB | 203 | 203 | 425 | 253 |
-| 64 samples: time, ms | 26,630 | 5,260 | 6,130 | 32,380 |
-| 64 samples: relMSE against the other's 1,024 samples | 0.00083 | 0.00163 | 0.00058 | 0.00144 |
-| Time × relMSE (lower is better) | 22 | 8.6 | 3.5 | 47 |
+| 64 samples: time, ms | 7,890 | 2,130 | 5,950 | 27,170 |
+| 64 samples: relMSE against the other's 1,024 samples | 0.00030 | 0.00044 | 0.00050 | 0.00144 |
+| Time × relMSE (lower is better) | 2.4 | 0.94 | 3.0 | 39 |
 
 - There is no reference from outside for this scene. Ours and MU are held against TGP's render of 1,024 samples, TGP
-  against ours; the two long renders differ by 0.07% in the mean and by a relMSE of 0.00013, which is the floor of
+  against ours; the two long renders differ by 0.07% in the mean and by a relMSE of 0.00004, which is the floor of
   the row.
-- TGP has Russian roulette from the second bounce; ours without it follows every path to 8 bounces, which is why its
-  sample costs five times as much. With roulette our sample is cheaper than TGP's and noisier.
 - The same bits on this scene (320×180, 16 samples): a second run, in a worker, cut up differently, stopped and gone
   on. Dropped 0, cut off 0.
 
@@ -74,22 +135,21 @@ sky only, and of each material its color, its color texture and its alpha cutoff
 
 The renderers in turn, five rounds, 256 samples each after 4 warm-up samples, no read-back.
 
-| | Ours | Ours, roulette from bounce 2 | TGP | TGP, independent random numbers | MU |
+| | Ours, no roulette | Ours, roulette from bounce 2 | TGP | TGP, independent random numbers | MU |
 |---|---|---|---|---|---|
-| Time for a sample, median (min to max), ms | 23.9 (23.3 to 24.4) | 11.3 (11.0 to 11.6) | 25.4 (23.7 to 26.7) | 25.5 (22.4 to 26.4) | 38.7 (36.1 to 39.0) |
-| Peak GPU memory, MiB | 70 | 70 | 333 | 308 | 127 |
-| Scene ready, ms | 2 | 2 | 8 | 8 | 22 |
+| Time for a sample, median (min to max), ms | 26.3 (25.9 to 26.6) | 14.4 (14.3 to 14.9) | 24.2 (23.6 to 24.6) | 24.7 (22.8 to 25.0) | 36.4 (36.3 to 36.6) |
+| Peak GPU memory, MiB | 70 | 70 | 308 | 308 | 127 |
+| Scene ready, ms | 2 | 2 | 8 | 7 | 22 |
 
-- Our shader is ready in 10 to 14 ms. TGP's and MU's are not measured apart from their first samples.
-- With the limits and features faked down to the defaults: ours 25.0 ms a sample.
-- Our sample was 22.2 ms before textures; reading the material's texture number at each hit costs about 7%.
+- Our shader is ready in 11 to 15 ms. TGP's and MU's are not measured apart from their first samples.
+- With the limits and features faked down to the defaults: ours 26.5 ms a sample.
 
 What is matched and what is not:
 
-- Russian roulette: TGP's starts at the second bounce (the chance is not ours: its is Cycles', ours is the largest
-  channel of the path's weight, at most 0.95). "Ours, roulette from bounce 2" starts where TGP's does.
-- Random numbers: TGP's default is a Sobol sequence, ours are independent. "TGP, independent" switches TGP to its
-  PCG numbers.
+- Russian roulette: TGP's starts at the second bounce (the chance is not ours: its is Cycles', ours is the square
+  root of the largest channel of the path's weight, at most 0.95). "Ours, roulette from bounce 2" starts where
+  TGP's does.
+- Random numbers: both use a Sobol sequence by default. "TGP, independent" switches TGP to its PCG numbers.
 - Not matched: how often the canvas is drawn while rendering; MU's settings (its defaults).
 
 ## Time to the same error: Cornell box, 256×256, at most 32 bounces
@@ -97,35 +157,33 @@ What is matched and what is not:
 relMSE against Mitsuba 3 at 16,384 samples; time for the render alone. One run each, so differences under about 10%
 mean nothing.
 
-| Samples | | Ours | Ours, roulette | TGP | TGP, independent | MU |
+| Samples | | Ours, no roulette | Ours, roulette | TGP | TGP, independent | MU |
 |---|---|---|---|---|---|---|
-| 64 | ms | 272 | 138 | 408 | 395 | 390 |
-| | relMSE | 0.0084 | 0.0131 | 0.0104 | 0.0139 | 0.0084 |
-| 256 | ms | 1,063 | 518 | 1,103 | 1,045 | 1,547 |
-| | relMSE | 0.0021 | 0.0033 | 0.0025 | 0.0037 | 0.0019 |
-| 1,024 | ms | 4,190 | 1,985 | 4,135 | 3,845 | 6,186 |
-| | relMSE | 0.00055 | 0.00085 | 0.00070 | 0.00109 | 0.00054 |
-| 1,024 | time × relMSE | 2.3 | 1.7 | 2.9 | 4.2 | 3.4 |
-
-- TGP's Sobol sequence is worth a factor of 1.6 in error here (0.00070 against 0.00109): ours has that to gain.
+| 64 | ms | 294 | 165 | 338 | 318 | 371 |
+| | relMSE | 0.0038 | 0.0060 | 0.0104 | 0.0139 | 0.0084 |
+| 256 | ms | 1,160 | 631 | 1,043 | 996 | 1,493 |
+| | relMSE | 0.00077 | 0.0013 | 0.0025 | 0.0037 | 0.0019 |
+| 1,024 | ms | 4,525 | 2,447 | 3,698 | 3,686 | 5,857 |
+| | relMSE | 0.00020 | 0.00034 | 0.00070 | 0.00109 | 0.00054 |
+| 1,024 | time × relMSE | 0.91 | 0.83 | 2.6 | 4.0 | 3.2 |
 
 ## Accuracy against Mitsuba 3 and the CPU reference
 
 256×256, at most 64 bounces, Mitsuba's `roughconductor` masking. Ours: 16 seeds of 512 samples; the error bar is
-the spread of the seeds.
+the spread of the seeds together with Mitsuba's own error, which is taken from its two renders (4,096 and 16,384
+samples).
 
 | Scene | Mean | Against Mitsuba | Mitsuba against itself (4,096, other seed) | Blocks off | Against the CPU reference, same seed, 64 samples | Dropped, cut off |
 |---|---|---|---|---|---|---|
-| Cornell box | 0.41857 | +0.0004% (0.1 errors) | +0.005% | 1 of 256 | 7 pixels differ, mean −0.000003% | 0, 0 |
-| White furnace, diffuse | 0.999976 | −0.0005% | −0.0008% | 0 | 14 pixels, −0.0004% | 0, 0 |
-| White furnace, rough metal | 0.94475 | −0.0006% (0.6 errors) | −0.002% | 0 | 22 pixels, −0.0003% | 0, 0 |
-| Rough metal, lit | 0.26639 | +0.001% (0.2 errors) | +0.007% | 0 | 10 pixels, −0.0005% | 0, 0 |
-| Cornell box with textures | 0.36132 | no reference | | | 9 pixels, +0.00001% | 0, 0 |
+| Cornell box | 0.41856 | −0.0024% (0.6 errors) | +0.005% | 0 of 256 | 11 pixels differ, mean −0.00005% | 0, 0 |
+| White furnace, diffuse | 0.999976 | −0.0005% (1.0 errors) | −0.0008% | 0 | 18 pixels, −0.0004% | 0, 0 |
+| White furnace, rough metal | 0.94475 | −0.0002% (0.2 errors) | −0.002% | 0 | 27 pixels, −0.0004% | 0, 0 |
+| Rough metal, lit | 0.26639 | +0.0031% (0.6 errors) | +0.007% | 0 | 16 pixels, −0.0008% | 0, 0 |
+| Cornell box with textures | 0.36131 | no reference | | | 11 pixels, −0.00002% | 0, 0 |
 
 - All are inside ±0.1%, and nearer to Mitsuba than Mitsuba's second render is.
 - Blocks: the image in 16×16 blocks of 16×16 pixels. A block is off when its mean is further from Mitsuba's than 3.6
-  errors (what 3 errors are with a spread known from 16 seeds) and than 0.1% of the value. One block in a thousand is
-  expected off by chance; the one in the Cornell box is 3.9 errors and 0.16% off.
+  errors (what 3 errors are with a spread known from 16 seeds) and than 0.1% of the value.
 - Against the CPU reference: the same seed gives the same samples, so the images are compared pixel by pixel
   (65,536 pixels; "differ" is more than 0.1% of the larger of the value and 1). The few that differ are paths that
   32-bit and 64-bit arithmetic send two ways at an edge.
@@ -142,8 +200,8 @@ the spread of the seeds.
 |---|---|---|
 | Random numbers, 4,096 cases | 0 differ | 0 |
 | BSDF value and density, 4,096 cases | within 6e-5 | 1e-4 |
-| First hit, 65,536 pixels (with cutouts in the textured scene) | same triangle in all | 99.9% |
-| One whole sample of every pixel | 2 pixels differ by more than 1e-4 (Cornell box), 3 (with textures), 0 elsewhere | under 1% |
+| First hit, 65,536 pixels (with cutouts in the textured scene) | same triangle in all, or in all but one | 99.9% |
+| One whole sample of every pixel | 1 to 5 pixels of 65,536 differ by more than 1e-4 | under 1% |
 
 ## The same bits (Cornell box, 256×256, 64 samples)
 
@@ -163,13 +221,14 @@ Another seed gives another image.
 
 | | WebKit 27.2 | Chromium without a GPU (SwiftShader), 64×64 |
 |---|---|---|
-| Shader against TypeScript | as Chromium | BSDF sampling within 1.3e-3; one sample differs in 82 of 4,096 pixels (2%) |
+| Shader against TypeScript | as Chromium | BSDF sampling within 1.3e-3; one sample differs in 76 of 4,096 pixels (2%) |
 | Second run, in a worker, cut up differently, stopped and gone on | same bits | same bits |
 | Dropped, cut off | 0, 0 | 0, 0 |
 
-- A phone has not drawn it yet: `trial/phone.html` is the page for that (README.md).
+- Unverified on real devices: no phone has drawn it. `trial/phone.html` is the page for that (README.md); until
+  then WebKit on the Mac is the check.
 
 ## How the work is cut up (time only; the image is the same)
 
-Cornell box, 1280×720, ms a sample, median of 3: one segment a dispatch 24.1; two 28.3; eight 42.9; thirty-two 40.4;
-slices of 65,536 pixels 32.6; time budget of 30 ms 24.5. The renderer's defaults are one segment and the time budget.
+Cornell box, 1280×720, ms a sample, median of 3: one segment a dispatch 26.1; two 31.3; eight 45.5; thirty-two 39.5;
+slices of 65,536 pixels 34.4; time budget of 30 ms 26.4. The renderer's defaults are one segment and the time budget.

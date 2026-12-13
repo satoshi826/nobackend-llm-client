@@ -3,8 +3,8 @@
 //
 //   node --no-warnings=ExperimentalWarning scripts/pathtracer/measure.ts [section ...]
 //
-// Sections (all without arguments): probe, determinism, accuracy, speed, error, sponza, efficiency, schedule,
-// limits, webkit, software.
+// Sections (all without arguments): probe, determinism, accuracy, speed, error, sponza, efficiency, heldOut,
+// schedule, limits, webkit, software.
 // Needs: `npm ci` in trial/ (the page and the two other renderers), the Mitsuba references in trial/out/mitsuba
 // (py/refs.sh), and for the comparison with the CPU reference, out/cpu (cpu.ts).
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -16,6 +16,8 @@ import { SCENE_NAMES } from './scenes.ts';
 
 const OUT = join(import.meta.dirname, 'out');
 const URL = 'http://127.0.0.1:5199/';
+/** Samples of the long renders the held-out scenes are compared with */
+const HELD_OUT_LONG = 1024;
 
 type Config = Record<string, unknown>;
 interface Run {
@@ -386,6 +388,67 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
         }
         const ms = median(times);
         rows[name] = { ms: Math.round(ms), relMse: error, product: (ms / 1000) * error * 1000 };
+      }
+      out[sceneName] = rows;
+    }
+    return out;
+  },
+
+  /**
+   * Time × relMSE on the held-out scenes (trial/src/held-out.js), which are reported and never used to choose a
+   * change. 1280×720, 64 samples, each renderer against its own long render (out/ref, rendered when missing; ours
+   * with another seed), because the three do not draw metal alike and no reference from outside exists: the number
+   * is the noise alone, and how far the long renders are apart is reported beside it. Times are medians of 3
+   * (MuTracer: of 2).
+   */
+  async heldOut(browser) {
+    const scenes: Record<string, Config> = {
+      'dark rooms': { scene: 'held_dark', bounces: 16 },
+      'metal balls': { scene: 'held_metal', bounces: 8 },
+      field: { scene: 'held_field', bounces: 8 }
+    };
+    const shared = { w: 1280, h: 720, spp: 64, checkEvery: 8, warmSpp: 2, bvhWorker: true, where: 'page', timeoutMs: 900000 };
+    const ours = { renderer: 'ours', rrStart: 2 };
+    const variants: Record<string, Config> = {
+      TGP: { renderer: 'tgp' },
+      MU: { renderer: 'mu' },
+      ours,
+      'ours, independent random numbers': { ...ours, sampler: 'independent' },
+      'ours, no roulette': { renderer: 'ours', rrStart: 64 },
+      'ours, each object an instance': { ...ours, instances: true }
+    };
+    const mean = (image: Float32Array): number => image.reduce((a, x, i) => (i % 4 === 3 ? a : a + x), 0) / ((image.length / 4) * 3);
+    mkdirSync(join(OUT, 'ref'), { recursive: true });
+    const out: Record<string, unknown> = {};
+    for (const [sceneName, scene] of Object.entries(scenes)) {
+      const long = async (name: string, cfg: Config): Promise<Float32Array> => {
+        const path = join(OUT, 'ref', `${String(scene.scene)}_${name}_${HELD_OUT_LONG}.f32`);
+        if (existsSync(path)) return readFloats(path);
+        const r = await run(browser, { ...shared, ...scene, ...cfg, spp: HELD_OUT_LONG, checkEvery: 16 });
+        if (!r.pixels) throw new Error(`${name}: ${r.error}`);
+        writeFileSync(path, new Uint8Array(r.pixels.buffer));
+        return r.pixels;
+      };
+      const longs = { TGP: await long('tgp', { renderer: 'tgp' }), MU: await long('mu', { renderer: 'mu' }), ours: await long('ours_seed2', { ...ours, seed: 2 }) };
+      const apart = (other: Float32Array): object => ({ relMse: relMse(longs.ours, other, 4), meanDiffPercent: (mean(longs.ours) / mean(other) - 1) * 100 });
+      const rows: Record<string, unknown> = { 'the long renders': { samples: HELD_OUT_LONG, 'ours against TGP': apart(longs.TGP), 'ours against MU': apart(longs.MU) } };
+      for (const [name, variant] of Object.entries(variants)) {
+        // TGP and MU take no seed: two of their renders, compared, say whether a render is a new draw (then half
+        // their relMSE is one render's noise) or the same one again (then it is the start of the long render)
+        const others = name === 'TGP' || name === 'MU';
+        const times: number[] = [];
+        const images: Float32Array[] = [];
+        for (let i = 0; i < (name === 'MU' ? 2 : 3); i++) {
+          const r = await run(browser, { ...shared, ...scene, ...variant, readback: i === 0 || (others && i === 1) });
+          if (!r.ok) throw new Error(`${name}: ${r.error}`);
+          times.push(num(field(r.report, 'run').ms));
+          if (r.pixels) images.push(r.pixels);
+        }
+        const [first, second] = images;
+        if (!first) throw new Error(`${name}: no pixels`);
+        const error = relMse(first, name === 'TGP' ? longs.TGP : name === 'MU' ? longs.MU : longs.ours, 4);
+        const ms = median(times);
+        rows[name] = { ms: Math.round(ms), relMse: error, product: (ms / 1000) * error * 1000, ...(second ? { halfOfTwoRendersApart: relMse(first, second, 4) / 2 } : {}) };
       }
       out[sceneName] = rows;
     }

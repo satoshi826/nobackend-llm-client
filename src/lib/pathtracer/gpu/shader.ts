@@ -7,7 +7,7 @@
 import { ALBEDO_SIZE, GLASS_IOR_STEP, GLASS_IORS, GLASS_SIZE } from '../albedo.ts';
 import { MAX_DEPTH } from '../bvh.ts';
 import { ENVIRONMENT_HEADER } from '../environment.ts';
-import { ATTRIBUTE_WORDS, FEATURE_ENVIRONMENT, FEATURE_MAPS, FEATURE_METAL, FEATURE_NORMALS, FEATURE_SPECULAR, FEATURE_TRANSMISSION, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL_WORDS, TEXTURE_WORDS, TRIANGLE_WORDS } from '../prepare.ts';
+import { ATTRIBUTE_WORDS, FEATURE_ENVIRONMENT, FEATURE_MAPS, FEATURE_METAL, FEATURE_NORMALS, FEATURE_PUNCTUAL, FEATURE_SPECULAR, FEATURE_TRANSMISSION, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL_WORDS, TEXTURE_WORDS, TRIANGLE_WORDS } from '../prepare.ts';
 import * as rng from '../rng.ts';
 
 /** The most nodes a ray visits before it is given up (and counted): a broken tree must not hang the GPU */
@@ -659,6 +659,35 @@ fn skySample(sky: u32, u1: f32, u2: f32) -> vec4f {
   return vec4f(sine * cos(phi), cos(theta), sine * sin(phi), row.y * column.y * f32(size.x) * f32(size.y) / (2.0 * PI * PI * sine));
 }
 
+// ---- lights without a size (punctual.ts)
+
+struct Arriving {
+  // Towards the light, and how far it is
+  wi: vec3f,
+  dist: f32,
+  // What arrives on a surface that faces the light
+  irradiance: vec3f,
+}
+
+// What the light whose record starts at lb (in vec4s) sends to a point
+fn punctualAt(lb: u32, pos: vec3f) -> Arriving {
+  let axis = tables[lb + 1u];
+  let cone = tables[lb + 2u];
+  let color = tables[lb + 3u].xyz;
+  if (bitcast<u32>(cone.w) == 2u) { return Arriving(-axis.xyz, INF, color); }
+  let to = tables[lb].xyz - pos;
+  let dist = length(to);
+  let wi = to / dist;
+  var share = 1.0 / max(dist * dist, 0.01);
+  if (axis.w > 0.0) {
+    let fade = clamp(1.0 - pow(dist / axis.w, 4.0), 0.0, 1.0);
+    share *= fade * fade;
+  }
+  let cosine = -dot(wi, axis.xyz);
+  if (cone.y > cone.x) { share *= smoothstep(cone.x, cone.y, cosine); } else if (!(cosine > cone.x)) { share = 0.0; }
+  return Arriving(wi, dist, color * share);
+}
+
 fn cameraRay(pixel: u32, key: u32, index: u32) -> vec3f {
   let x = (f32(pixel % params.width) + random(key, index, ${rng.DIM_PIXEL_X}u)) / f32(params.width);
   let y = (f32(pixel / params.width) + random(key, index, ${rng.DIM_PIXEL_Y}u)) / f32(params.height);
@@ -848,6 +877,38 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32) -> bool {
       let lightPdf = luminance(tables[lb + 3u].xyz) * dist * dist / (totalPower * cosLight);
       if (bsdf.pdf > 0.0 && !occluded(pos, wi, dist * (1.0 - 1e-4), hit.instance, hit.triangle)) {
         (*path).radiance += (*path).throughput * bsdf.value * radiance * (powerHeuristic(lightPdf, bsdf.pdf) / lightPdf);
+      }
+    }
+  }
+
+  // A light without a size: nothing scatters into one, so the whole weight is here. One is picked by what each sends
+  // to this point (a chance by its power alone would seldom pick the lamp that lights the point most)
+  if (${has(FEATURE_PUNCTUAL)}) {
+    let first = (tableWord(2u) >> 2u) + lightCount * ${LIGHT_WORDS / 4}u;
+    let everyWay = ${has(FEATURE_TRANSMISSION)} && glass.w > 0.0;
+    var pick = random(key, index, dim + ${rng.DIM_LIGHT_V}u);
+    var total = 0.0;
+    var chosen = 0.0;
+    var light: Arriving;
+    for (var i = 0u; i < tableWord(7u); i++) {
+      let one = punctualAt(first + i * ${LIGHT_WORDS / 4}u, pos);
+      var weight = luminance(one.irradiance);
+      if (!everyWay) { weight *= max(dot(one.wi, ng), 0.0); }
+      if (!(weight > 0.0)) { continue; }
+      total += weight;
+      let share = weight / total;
+      if (pick < share) {
+        light = one;
+        chosen = weight;
+        pick /= share;
+      } else {
+        pick = (pick - share) / (1.0 - share);
+      }
+    }
+    if (chosen > 0.0) {
+      let bsdf = scatter(surface, tangent, bitangent, ns, ng, bent, wo, light.wi);
+      if (bsdf.pdf > 0.0 && !occluded(pos, light.wi, light.dist * (1.0 - 1e-4), hit.instance, hit.triangle)) {
+        (*path).radiance += (*path).throughput * bsdf.value * light.irradiance * (total / chosen);
       }
     }
   }

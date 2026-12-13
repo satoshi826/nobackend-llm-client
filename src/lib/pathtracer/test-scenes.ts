@@ -176,6 +176,28 @@ export function skyLit(segments = 256, rings = 128): TestScene {
   return { scene, camera };
 }
 
+/**
+ * The metal sphere over a white floor under a dim sky, lit by three lights without a size (gen.py has the same): a
+ * point light, a spot light with a hard edge and a directional light
+ */
+export function lampsLit(segments = 256, rings = 128): TestScene {
+  const { scene, camera } = build(
+    [
+      { triangles: sphere(1, segments, rings), material: METAL },
+      { triangles: quad([-2.5, -1.05, 2.5], [2.5, -1.05, 2.5], [2.5, -1.05, -2.5], [-2.5, -1.05, -2.5]), material: diffuse([0.8, 0.8, 0.8]) }
+    ],
+    [0.1, 0.1, 0.1],
+    SPHERE_CAMERA
+  );
+  const cone = Math.cos((20 * Math.PI) / 180);
+  scene.lights = [
+    { kind: 'point', position: [-2, 1.5, 1.5], intensity: [12, 9, 6] },
+    { kind: 'spot', position: [2.5, 3, 2], direction: [-2.2, -4.05, -1.5], intensity: [60, 60, 80], cosOuter: cone, cosInner: cone },
+    { kind: 'directional', direction: [-0.3, -1, -0.5], irradiance: [0.6, 0.7, 0.8] }
+  ];
+  return { scene, camera };
+}
+
 /** The metal sphere lit by a quad that faces it, under a dim sky */
 export function conductorLit(segments = 256, rings = 128): TestScene {
   return build(

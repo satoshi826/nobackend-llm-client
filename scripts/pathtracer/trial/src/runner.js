@@ -162,6 +162,7 @@ export async function buildScene( cfg ) {
 
 		}
 
+		for ( const light of js.lights ?? [] ) scene.add( light, ...( light.target ? [ light.target ] : [] ) );
 		if ( js.sky ) {
 
 			environmentMap = ( await import( '../../../../src/lib/pathtracer/test-scenes.ts' ) ).skyMap();

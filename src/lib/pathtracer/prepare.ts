@@ -14,7 +14,7 @@ import { environmentTable } from './environment.ts';
 import { ALBEDO_SIZE, ALBEDO_WORDS, albedoTable, glassTable } from './albedo.ts';
 import { buildBvh, NODE_WORDS } from './bvh.ts';
 import type { Mesh, Scene, Wrap } from './scene.ts';
-import { at, cross, dot, length, sub, type Vec3 } from './vec.ts';
+import { at, cross, dot, length, normalize, sub, type Vec3 } from './vec.ts';
 
 /**
  * Words of a triangle's corners: three of (x, y, z, w). The second w is the triangle's own material + 1 as an
@@ -43,18 +43,23 @@ export const FEATURE_METAL = 4;
 export const FEATURE_NORMALS = 8;
 export const FEATURE_TRANSMISSION = 16;
 export const FEATURE_ENVIRONMENT = 32;
-export const ALL_FEATURES = FEATURE_MAPS | FEATURE_SPECULAR | FEATURE_METAL | FEATURE_NORMALS | FEATURE_TRANSMISSION | FEATURE_ENVIRONMENT;
+/** Lights without a size */
+export const FEATURE_PUNCTUAL = 64;
+export const ALL_FEATURES = FEATURE_MAPS | FEATURE_SPECULAR | FEATURE_METAL | FEATURE_NORMALS | FEATURE_TRANSMISSION | FEATURE_ENVIRONMENT | FEATURE_PUNCTUAL;
 /** Words of a texture: width, height, and how it goes on outside 0..1 along u and along v (0 repeat, 1 clamp, 2 mirror) */
 export const TEXTURE_WORDS = 4;
 /**
  * Words of a light (one emitting triangle, in world space): corner, cdf | edge 1, area | edge 2, the triangle's
- * number | the material's emission, where the material's record starts (in words)
+ * number | the material's emission, where the material's record starts (in words).
+ * The lights without a size follow the emitting triangles, each as long: position, 1 unused | the way it shines, its
+ * range (0: none) | the cosines of the cone's half angle and of the angle the light is whole inside (a point light:
+ * both −2), 1 unused, 2 for a directional light and 1 for the others | intensity (directional: irradiance), 1 unused
  */
 export const LIGHT_WORDS = 16;
 /**
  * Words of the tables' header: where the instances, the materials and the lights start (in words) and the number of
- * lights; the lights' total power, epsilon, the chance that a point on a light is looked for in the environment map,
- * 1 unused; the environment's radiance, 1 unused; where the textures start, where the albedo table starts, where
+ * emitting triangles; their total power, epsilon, the chance that a point on a light is looked for in the
+ * environment map, the number of lights without a size; the environment's radiance, 1 unused; where the textures start, where the albedo table starts, where
  * the glass's table starts (0: the scene has no glass), where the environment map's starts (0: it has none)
  */
 export const HEADER_WORDS = 16;
@@ -93,6 +98,8 @@ export interface Tables {
   /** The chance that a point on a light is looked for in the environment map and not on an emitting triangle */
   skyChance: number;
   lightCount: number;
+  /** Lights without a size: their records follow the emitting triangles' */
+  punctualCount: number;
   /**
    * Sum over the lights of luminance × area, over the chance that a triangle is looked at: a light is chosen in
    * proportion to its share
@@ -118,6 +125,7 @@ export function readTables(tables: ArrayBuffer): Tables {
     sky: at(words, 15),
     skyChance: at(floats, 6),
     lightCount: at(words, 3),
+    punctualCount: at(words, 7),
     totalPower: at(floats, 4),
     epsilon: at(floats, 5),
     environment: [at(floats, 8), at(floats, 9), at(floats, 10)]
@@ -256,7 +264,7 @@ export function prepareScene(scene: Scene): PreparedScene {
   });
   const emits = scene.materials.map((material) => luminance(material.emission) > 0);
   const sceneTextures = scene.textures ?? [];
-  let features = scene.environmentMap ? FEATURE_ENVIRONMENT : 0;
+  let features = (scene.environmentMap ? FEATURE_ENVIRONMENT : 0) | (scene.lights?.length ? FEATURE_PUNCTUAL : 0);
   scene.materials.forEach((material, i) => {
     const maps = [material.normalTexture, material.metallicRoughnessTexture, material.emissiveTexture].filter((texture) => texture !== undefined);
     if ([material.baseColorTexture, ...maps].some((texture) => texture !== undefined && !sceneTextures[texture])) throw new Error(`Material ${i} names a texture the scene does not have`);
@@ -367,9 +375,20 @@ export function prepareScene(scene: Scene): PreparedScene {
   const lightCount = lightList.length / LIGHT_WORDS;
   // The running sums become chances; the last is exactly 1, so a random number below 1 always finds a light
   for (let i = 0; i < lightCount; i++) lightList[i * LIGHT_WORDS + 3] = i === lightCount - 1 ? 1 : at(lightList, i * LIGHT_WORDS + 3) / totalPower;
+  // The lights without a size: not among the lights a chance picks by their power, since what one sends depends on
+  // where the point is. The shader weighs them at each point.
+  const punctual = scene.lights ?? [];
+  for (const light of punctual) {
+    if (light.kind === 'directional') lightList.push(0, 0, 0, 0, ...normalize(light.direction), 0, 0, 0, 0, 0, ...light.irradiance, 0);
+    else {
+      const [axis, cosOuter, cosInner] = light.kind === 'spot' ? [normalize(light.direction), light.cosOuter, light.cosInner] : [[0, 0, 1], -2, -2];
+      lightList.push(...light.position, 0, ...axis, light.range ?? 0, cosOuter, cosInner, 0, 0, ...light.intensity, 0);
+    }
+    lightOwners.push(light.kind === 'directional' ? 2 : 1, 0);
+  }
 
   const lightsAt = materialsAt + scene.materials.length * MATERIAL_WORDS;
-  const texturesAt = lightsAt + lightCount * LIGHT_WORDS;
+  const texturesAt = lightsAt + (lightCount + punctual.length) * LIGHT_WORDS;
   const albedoAt = texturesAt + sceneTextures.length * TEXTURE_WORDS;
   const glassAt = albedoAt + ALBEDO_SIZE * ALBEDO_SIZE * ALBEDO_WORDS;
   const glass = (features & FEATURE_TRANSMISSION) !== 0 ? glassTable() : new Float32Array(0);
@@ -379,12 +398,13 @@ export function prepareScene(scene: Scene): PreparedScene {
   const floats = new Float32Array(tables);
   const words = new Uint32Array(tables);
   const extent = length([at(sceneBox, 3) - at(sceneBox, 0), at(sceneBox, 4) - at(sceneBox, 1), at(sceneBox, 5) - at(sceneBox, 2)]);
-  // The sky against the emitting triangles, by the light each sends into the scene: the sky through the sphere
-  // around the scene (in the units of the triangles' luminance × area)
-  const skyPower = sky ? luminance(scene.environment) * sky.mean * Math.PI * extent * extent : 0;
+  // The sky against the emitting triangles, by the light each sends into the scene: the sky through the disc the
+  // scene's sphere shows it (in the units of the triangles' luminance × area)
+  const skyPower = sky ? (luminance(scene.environment) * sky.mean * Math.PI * extent * extent) / 4 : 0;
   const skyChance = skyPower > 0 ? skyPower / (skyPower + totalPower) : 0;
   words.set([instancesAt, materialsAt, lightsAt, lightCount]);
   floats.set([totalPower / (1 - skyChance), extent * 1e-5, skyChance], 4);
+  words[7] = punctual.length;
   if (sky) {
     words[15] = skyAt;
     words.set(new Uint32Array(sky.table), skyAt);
@@ -413,7 +433,7 @@ export function prepareScene(scene: Scene): PreparedScene {
     words[b + 21] = material.thinWalled || ior < 1.0001 ? 1 : 0;
   });
   floats.set(lightList, lightsAt);
-  for (let i = 0; i < lightCount; i++) {
+  for (let i = 0; i < lightCount + punctual.length; i++) {
     words[lightsAt + i * LIGHT_WORDS + 11] = at(lightOwners, i * 2);
     words[lightsAt + i * LIGHT_WORDS + 15] = at(lightOwners, i * 2 + 1);
   }

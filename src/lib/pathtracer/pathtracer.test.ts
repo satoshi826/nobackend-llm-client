@@ -4,11 +4,12 @@ import { evalBsdf, sampleBsdf, thinAlpha, type Surface } from './cpu/bsdf.ts';
 import { extractCamera, extractScene, type ObjectLike } from './extract.ts';
 import { renderCpu, type Strategy } from './cpu/render.ts';
 import { Tracer } from './cpu/trace.ts';
-import { prepareScene, readTables, TRIANGLE_WORDS } from './prepare.ts';
+import { FEATURE_PUNCTUAL, LIGHT_WORDS, prepareScene, readTables, TRIANGLE_WORDS } from './prepare.ts';
+import { punctualAt, spotShare } from './punctual.ts';
 import { hash32, independent as random, pixelKey, sobol } from './rng.ts';
 import type { Camera, RenderOptions, Scene, Wrap } from './scene.ts';
 import { environmentPdf, environmentRadiance, environmentTable, packColor, sampleEnvironment, unpackColor } from './environment.ts';
-import { cornell, furnace, furnaceAll, materials, skyMap } from './test-scenes.ts';
+import { cornell, furnace, furnaceAll, lampsLit, materials, skyMap } from './test-scenes.ts';
 import { sampleTexture } from './texture.ts';
 import { at, type Vec3 } from './vec.ts';
 
@@ -431,6 +432,25 @@ describe('taking a scene from three.js', () => {
     ]
   };
 
+  it('reads point, spot and directional lights', () => {
+    const white = { r: 1, g: 0.5, b: 0.25 };
+    const lit: ObjectLike = {
+      matrixWorld: identity,
+      children: [
+        { isPointLight: true, color: white, intensity: 4, distance: 9, matrixWorld: moved, children: [] },
+        { isSpotLight: true, color: white, intensity: 2, distance: 0, angle: 0.5, penumbra: 0.4, target: { matrixWorld: identity }, matrixWorld: moved, children: [] },
+        { isDirectionalLight: true, color: white, intensity: 3, target: { matrixWorld: identity }, matrixWorld: moved, children: [] },
+        { isPointLight: true, visible: false, color: white, matrixWorld: moved, children: [] }
+      ]
+    };
+    expect(extractScene(lit, [0, 0, 0]).lights).toEqual([
+      { kind: 'point', position: [5, 6, 7], intensity: [4, 2, 1], range: 9 },
+      { kind: 'spot', position: [5, 6, 7], direction: [-5, -6, -7], intensity: [2, 1, 0.5], cosOuter: Math.cos(0.5), cosInner: Math.cos(0.3) },
+      { kind: 'directional', direction: [-5, -6, -7], irradiance: [3, 1.5, 0.75] }
+    ]);
+    expect(extractScene(root, [0, 0, 0]).lights).toBeUndefined();
+  });
+
   it('reads meshes, materials, textures and where things are, sharing what three.js shares', () => {
     const scene = extractScene(root, [1, 1, 1], { instances: true });
     // The two groups, then the whole geometry; the hidden mesh is left out
@@ -529,5 +549,51 @@ describe('the environment map', () => {
     }
     expect(Math.abs(picked - light) / light).toBeLessThan(0.01);
     expect(apart).toBeLessThan(n / 1000);
+  });
+});
+
+describe('lights without a size', () => {
+  it('sends a point light\'s light by the square of the distance, a spot\'s inside its cone, a directional light\'s the same everywhere', () => {
+    const point = punctualAt({ kind: 'point', position: [0, 2, 0], intensity: [8, 4, 2] }, [0, 0, 0]);
+    expect(point.direction).toEqual([0, 1, 0]);
+    expect(point.distance).toBe(2);
+    expect(point.irradiance).toEqual([2, 1, 0.5]);
+    // Never brighter than at a distance of 0.1, and nothing from a range on
+    expect(punctualAt({ kind: 'point', position: [0, 0.01, 0], intensity: [1, 1, 1] }, [0, 0, 0]).irradiance[0]).toBeCloseTo(100, 6);
+    expect(punctualAt({ kind: 'point', position: [0, 2, 0], intensity: [8, 4, 2], range: 2 }, [0, 0, 0]).irradiance[0]).toBe(0);
+    expect(punctualAt({ kind: 'point', position: [0, 1, 0], intensity: [1, 1, 1], range: 2 }, [0, 0, 0]).irradiance[0]).toBeCloseTo((1 - 1 / 16) ** 2, 6);
+
+    const spot = (x: number): number => punctualAt({ kind: 'spot', position: [0, 1, 0], direction: [0, -2, 0], intensity: [1, 1, 1], cosOuter: Math.cos(0.5), cosInner: Math.cos(0.3) }, [x, 0, 0]).irradiance[0];
+    expect(spot(0)).toBeCloseTo(1, 6);
+    expect(spot(Math.tan(0.29))).toBeCloseTo(Math.cos(0.29) ** 2, 6);
+    expect(spot(Math.tan(0.51))).toBe(0);
+    const between = spot(Math.tan(0.4)) / Math.cos(0.4) ** 2;
+    expect(between).toBeGreaterThan(0.3);
+    expect(between).toBeLessThan(0.7);
+    // A cone without a fade has a hard edge
+    expect(spotShare(0.8, 0.8, 0.81)).toBe(1);
+    expect(spotShare(0.8, 0.8, 0.79)).toBe(0);
+
+    const sun = punctualAt({ kind: 'directional', direction: [0, -3, 0], irradiance: [1, 2, 3] }, [5, 6, 7]);
+    expect(sun.direction[1]).toBe(1);
+    expect(sun.distance).toBe(Infinity);
+    expect(sun.irradiance).toEqual([1, 2, 3]);
+  });
+
+  it('writes them after the emitting triangles and builds the shader for them', () => {
+    const lit = lampsLit(8, 4).scene;
+    const prepared = prepareScene(lit);
+    const tables = readTables(prepared.tables);
+    expect(prepared.features & FEATURE_PUNCTUAL).toBe(FEATURE_PUNCTUAL);
+    expect([tables.lightCount, tables.punctualCount]).toEqual([0, 3]);
+    // The point light's place, the spot's cone, and which one is directional
+    expect([0, 1, 2].map((k) => at(tables.floats, tables.lights + k))).toEqual([-2, 1.5, 1.5]);
+    expect(at(tables.floats, tables.lights + LIGHT_WORDS + 8)).toBeCloseTo(Math.cos((20 * Math.PI) / 180), 6);
+    expect([0, 1, 2].map((i) => at(tables.words, tables.lights + i * LIGHT_WORDS + 11))).toEqual([1, 1, 2]);
+    // With an emitting triangle before them
+    const both = readTables(prepareScene({ ...cornell().scene, lights: lit.lights }).tables);
+    expect([both.lightCount, both.punctualCount]).toEqual([2, 3]);
+    expect(at(both.floats, both.lights + 2 * LIGHT_WORDS)).toBe(-2);
+    expect(prepareScene(cornell().scene).features & FEATURE_PUNCTUAL).toBe(0);
   });
 });

@@ -54,6 +54,31 @@ function glassBalls( add ) {
  */
 function skyBalls( add ) {
 
+	everyKind( add, 0.05 );
+	return { sky: true, camera: { fov: 40, pos: [ 0, 2.6, 4.8 ], target: [ 0, 0.3, 0 ] } };
+
+}
+
+/**
+ * The same balls under a dim sky and three lights without a size: a warm point light, a spot light whose edge
+ * fades, and a directional light. The glass is rougher: through nearly smooth glass a light without a size is found
+ * by a few samples in thousands, which leaves an image of fireflies in any renderer that looks for it this way.
+ */
+function lampBalls( add ) {
+
+	everyKind( add, 0.3 );
+	const point = new THREE.PointLight( new THREE.Color( 1, 0.8, 0.6 ), 40 );
+	point.position.set( - 2.5, 2.5, 1.5 );
+	const spot = new THREE.SpotLight( 0xffffff, 150, 0, 0.35, 0.5 );
+	spot.position.set( 2.5, 4, 2 ); spot.target.position.set( 0.5, 0, 0 );
+	const sun = new THREE.DirectionalLight( new THREE.Color( 0.8, 0.9, 1 ), 1.5 );
+	sun.position.set( - 2, 5, - 3 ); sun.target.position.set( 0, 0, 0 );
+	return { env: [ 0.05, 0.06, 0.08 ], lights: [ point, spot, sun ], camera: { fov: 40, pos: [ 0, 2.6, 4.8 ], target: [ 0, 0.3, 0 ] } };
+
+}
+
+function everyKind( add, glassRoughness ) {
+
 	const ball = new THREE.SphereGeometry( 0.4, 64, 32 );
 	add( quad( [ - 6, 0, 6 ], [ 6, 0, 6 ], [ 6, 0, - 6 ], [ - 6, 0, - 6 ] ), { type: 'dielectric', color: [ 0.5, 0.5, 0.5 ], roughness: 0.6 } );
 	const front = [
@@ -61,7 +86,7 @@ function skyBalls( add ) {
 		{ type: 'metal', roughness: 0.5 },
 		{ type: 'metal', roughness: 0.15, color: [ 0.9, 0.7, 0.3 ] },
 		{ type: 'dielectric', color: [ 0.8, 0.15, 0.1 ], roughness: 0.2 },
-		{ type: 'glass', color: [ 1, 1, 1 ], roughness: 0.05, ior: 1.5, transmission: 1 },
+		{ type: 'glass', color: [ 1, 1, 1 ], roughness: glassRoughness, ior: 1.5, transmission: 1 },
 	];
 	const back = [
 		{ type: 'dielectric', color: [ 0.1, 0.35, 0.8 ], roughness: 0.5 },
@@ -72,8 +97,7 @@ function skyBalls( add ) {
 	];
 	front.forEach( ( material, column ) => add( ball, material ).position.set( column - 2, 0.4, 0.6 ) );
 	back.forEach( ( material, column ) => add( ball, material ).position.set( column - 2, 0.4, - 0.6 ) );
-	return { sky: true, camera: { fov: 40, pos: [ 0, 2.6, 4.8 ], target: [ 0, 0.3, 0 ] } };
 
 }
 
-export const MATERIAL_SCENES = { shiny_balls: shinyBalls, glass_balls: glassBalls, sky_balls: skyBalls };
+export const MATERIAL_SCENES = { shiny_balls: shinyBalls, glass_balls: glassBalls, sky_balls: skyBalls, lamp_balls: lampBalls };

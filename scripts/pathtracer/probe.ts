@@ -7,9 +7,10 @@ import { NONE, Tracer } from '../../src/lib/pathtracer/cpu/trace.ts';
 import { Renderer, uploadTextures } from '../../src/lib/pathtracer/gpu/renderer.ts';
 import { FUNCTIONS, PARAMS_BYTES } from '../../src/lib/pathtracer/gpu/shader.ts';
 import { environmentPdf, environmentRadiance, sampleEnvironment } from '../../src/lib/pathtracer/environment.ts';
-import { ALL_FEATURES, FEATURE_ENVIRONMENT, FEATURE_TRANSMISSION, prepareScene, readTables } from '../../src/lib/pathtracer/prepare.ts';
+import { ALL_FEATURES, FEATURE_ENVIRONMENT, FEATURE_PUNCTUAL, FEATURE_TRANSMISSION, LIGHT_WORDS, prepareScene, readTables } from '../../src/lib/pathtracer/prepare.ts';
+import { punctualAt } from '../../src/lib/pathtracer/punctual.ts';
 import { independent, pixelKey, sobol } from '../../src/lib/pathtracer/rng.ts';
-import { cameraBasis, type RenderOptions } from '../../src/lib/pathtracer/scene.ts';
+import { cameraBasis, type PunctualLight, type RenderOptions } from '../../src/lib/pathtracer/scene.ts';
 import { skyMap } from '../../src/lib/pathtracer/test-scenes.ts';
 import { testScene } from './scenes.ts';
 
@@ -55,6 +56,16 @@ fn probeSky(@builtin(global_invocation_id) id: vec3u) {
 }
 
 @compute @workgroup_size(64)
+fn probePunctual(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x * 2u >= arrayLength(&output)) { return; }
+  // A point, and where the light's record starts (in vec4s)
+  let a = input[id.x];
+  let light = punctualAt(u32(a.w), a.xyz);
+  output[id.x * 2u] = vec4f(light.wi, light.dist);
+  output[id.x * 2u + 1u] = vec4f(light.irradiance, 0.0);
+}
+
+@compute @workgroup_size(64)
 fn probePrimary(@builtin(global_invocation_id) id: vec3u) {
   if (id.x * 2u >= arrayLength(&output)) { return; }
   let d = cameraRay(id.x, pixelKey(params.seed, params.frame, id.x), 0u);
@@ -78,10 +89,16 @@ export interface ProbeReport {
    * 32 bits put a direction in the texel next to the one 64 bits do)
    */
   sky: { cases: number; directionMax: number; pdfMax: number; radianceMax: number; edges: number };
+  /**
+   * Lights without a size: the direction to the light and what arrives from it at a point (largest differences, the
+   * second relative to the value), leaving out the `edges` cases where 32 bits put a point on the other side of a
+   * cone's hard edge
+   */
+  punctual: { cases: number; directionMax: number; irradianceMax: number; edges: number };
   /** The camera's ray and its first hit, for every pixel */
   primary: { pixels: number; sameTriangle: number; directionMax: number; distanceMax: number };
   /** One sample of every pixel, GPU against CPU: how many pixels differ by more than 1e-4 (relative to the larger of the value and 1) */
-  /** null on a scene with glass or an environment map, which the CPU reference does not draw */
+  /** null on a scene with glass, an environment map or lights without a size, which the CPU reference does not draw */
   oneSample: { pixels: number; different: number; meanGpu: number; meanCpu: number } | null;
 }
 
@@ -205,6 +222,37 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
     radiance.forEach((x, k) => (sky.radianceMax = Math.max(sky.radianceMax, Math.abs(g(4 + k) - x) / Math.max(x, 1e-3))));
   }
 
+  // Lights without a size, whatever the scene: of each kind, with and without a range and a fading edge
+  const lights: PunctualLight[] = [
+    { kind: 'point', position: [0.5, 2, -1], intensity: [3, 2, 1] },
+    { kind: 'point', position: [-1, 0.5, 1], intensity: [1, 2, 3], range: 4 },
+    { kind: 'spot', position: [2, 3, 1], direction: [-1, -2, -0.5], intensity: [9, 8, 7], cosOuter: Math.cos(0.6), cosInner: Math.cos(0.4) },
+    { kind: 'spot', position: [-2, 2, -2], direction: [1, -1, 1], intensity: [5, 6, 7], cosOuter: Math.cos(0.5), cosInner: Math.cos(0.5), range: 6 },
+    { kind: 'directional', direction: [0.3, -1, 0.2], irradiance: [1, 0.9, 0.8] }
+  ];
+  const withLights = prepareScene({ ...scene, lights });
+  const lightTables = readTables(withLights.tables);
+  const punctualIn = new Float32Array(cases * 4);
+  for (let i = 0; i < cases; i++) {
+    const record = lightTables.lights + (lightTables.lightCount + (i % lights.length)) * LIGHT_WORDS;
+    punctualIn.set([6 * u(i, 30) - 3, 6 * u(i, 31) - 3, 6 * u(i, 32) - 3, record / 4], i * 4);
+  }
+  const punctualOut = new Float32Array(await run('probePunctual', cases, cases * 8, { 4: buffer(withLights.tables), 8: buffer(punctualIn.buffer) }));
+  const punctual = { cases, directionMax: 0, irradianceMax: 0, edges: 0 };
+  for (let i = 0; i < cases; i++) {
+    const light = lights[i % lights.length];
+    if (!light) continue;
+    const g = (k: number): number => punctualOut[i * 8 + k] ?? 0;
+    const expected = punctualAt(light, [punctualIn[i * 4] ?? 0, punctualIn[i * 4 + 1] ?? 0, punctualIn[i * 4 + 2] ?? 0]);
+    if (g(4) > 0 !== expected.irradiance[0] > 0) {
+      punctual.edges++;
+      continue;
+    }
+    expected.direction.forEach((x, k) => (punctual.directionMax = Math.max(punctual.directionMax, Math.abs(g(k) - x))));
+    if (Number.isFinite(expected.distance)) punctual.directionMax = Math.max(punctual.directionMax, Math.abs(g(3) - expected.distance) / expected.distance);
+    expected.irradiance.forEach((x, k) => (punctual.irradianceMax = Math.max(punctual.irradianceMax, Math.abs(g(4 + k) - x) / Math.max(x, 1e-6))));
+  }
+
   // The camera's ray and its first hit
   const pixels = options.width * options.height;
   const basis = cameraBasis(camera, options.width, options.height);
@@ -245,7 +293,7 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
   const one = { ...options, samples: 1 };
   await renderer.render(scene, camera, one);
   const gpu = await renderer.read();
-  const cpu = (prepared.features & (FEATURE_TRANSMISSION | FEATURE_ENVIRONMENT)) === 0 ? renderCpu(prepared, camera, one).pixels : null;
+  const cpu = (prepared.features & (FEATURE_TRANSMISSION | FEATURE_ENVIRONMENT | FEATURE_PUNCTUAL)) === 0 ? renderCpu(prepared, camera, one).pixels : null;
   let differentPixels = 0;
   let meanGpu = 0;
   let meanCpu = 0;
@@ -265,6 +313,7 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
     random: { cases, different },
     bsdf: { cases, evalMax, sampleMax, noneMismatch },
     sky,
+    punctual,
     primary: { pixels, sameTriangle, directionMax, distanceMax },
     oneSample: cpu ? { pixels, different: differentPixels, meanGpu, meanCpu } : null
   };

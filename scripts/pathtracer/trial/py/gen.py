@@ -144,6 +144,13 @@ def scenes():
                    {'name': 'floor', 'mat': dif([0.8, 0.8, 0.8]),
                     **dict(zip(('pos', 'nor'), A([-2.5, -1.05, 2.5], [2.5, -1.05, 2.5], [2.5, -1.05, -2.5], [-2.5, -1.05, -2.5])))}],
         'env': 'sky', 'camera': cam}
+    out['lamps_lit'] = {
+        'meshes': out['sky_lit']['meshes'], 'env': [0.1, 0.1, 0.1], 'camera': cam,
+        'lights': [
+            {'type': 'point', 'position': [-2, 1.5, 1.5], 'intensity': [12, 9, 6]},
+            {'type': 'spot', 'position': [2.5, 3, 2], 'target': [0.3, -1.05, 0.5], 'intensity': [60, 60, 80], 'angle': 20},
+            {'type': 'directional', 'direction': [-0.3, -1, -0.5], 'irradiance': [0.6, 0.7, 0.8]},
+        ]}
     return out
 
 
@@ -196,6 +203,16 @@ def mitsuba(name, spp, seed=0, w=256, h=256, variant=None):
         d['env'] = {'type': 'envmap', 'bitmap': mi.Bitmap(sky_map())}
     elif sc['env']:
         d['env'] = {'type': 'constant', 'radiance': {'type': 'rgb', 'value': sc['env']}}
+    rgb = lambda value: {'type': 'rgb', 'value': value}
+    for i, light in enumerate(sc.get('lights', [])):
+        if light['type'] == 'point':
+            d[f'light{i}'] = {'type': 'point', 'position': light['position'], 'intensity': rgb(light['intensity'])}
+        elif light['type'] == 'spot':
+            # A hard edge: Mitsuba fades between the two angles by its own formula, so they are set 0.001° apart
+            d[f'light{i}'] = {'type': 'spot', 'intensity': rgb(light['intensity']), 'cutoff_angle': light['angle'], 'beam_width': light['angle'] - 0.001,
+                              'to_world': mi.ScalarTransform4f().look_at(origin=light['position'], target=light['target'], up=[0, 1, 0])}
+        else:
+            d[f'light{i}'] = {'type': 'directional', 'direction': light['direction'], 'irradiance': rgb(light['irradiance'])}
     for m in sc['meshes']:
         shape = {'type': 'obj', 'filename': f"{ROOT}/out/obj/{name}_{m['name']}.obj", 'face_normals': False}
         mat = m['mat']

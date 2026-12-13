@@ -160,11 +160,12 @@ async function againstOwnLong(browser: Browser, scenes: Record<string, Config>, 
       }
       const [first, second] = images;
       if (!first) throw new Error(`${name}: no pixels`);
-      // TGP takes no seed. When two of its renders are the same bits, a render is the start of its long render and
-      // not a draw of its own: it is held against the rest of the long render, which shares no sample with it, and
-      // the relMSE is scaled to what a long render of all its samples would give
-      const startOfLong = !!second && sameBits(first, second);
+      // TGP takes no seed. When two of its renders are the same samples (they agree a hundred times closer than
+      // one of them and the long render), a render is the start of its long render and not a draw of its own: it is
+      // held against the rest of the long render, which shares no sample with it, and the relMSE is scaled to what
+      // a long render of all its samples would give
       const whole = name === 'TGP' ? longs.TGP : longs.ours;
+      const startOfLong = !!second && relMse(first, second, 4) < 0.01 * relMse(first, whole, 4);
       const rest = startOfLong ? whole.map((x, i) => (x * HELD_OUT_LONG - (first[i] ?? 0) * samples) / (HELD_OUT_LONG - samples)) : whole;
       const error = relMse(first, rest, 4) * (startOfLong ? ((HELD_OUT_LONG + samples) * (HELD_OUT_LONG - samples)) / HELD_OUT_LONG ** 2 : 1);
       const ms = median(times);
@@ -507,9 +508,12 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
     return againstOwnLong(browser, { 'shiny balls': { scene: 'shiny_balls', bounces: 8 }, 'glass balls': { scene: 'glass_balls', bounces: 16 }, 'Sponza with its maps': { scene: 'sponza_maps', bounces: 8 } }, { TGP: { renderer: 'tgp' }, ours: OURS });
   },
 
-  /** Stage 3b's lights, measured as the materials are: balls of every kind under a picture of the sky with a small sun */
+  /**
+   * Stage 3b's lights, measured as the materials are: balls of every kind under a picture of the sky with a small
+   * sun, and under a point light, a spot light and a directional light
+   */
   async lights(browser) {
-    return againstOwnLong(browser, { 'sky balls': { scene: 'sky_balls', bounces: 8 } }, { TGP: { renderer: 'tgp' }, ours: OURS });
+    return againstOwnLong(browser, { 'sky balls': { scene: 'sky_balls', bounces: 8 }, 'lamp balls': { scene: 'lamp_balls', bounces: 8 } }, { TGP: { renderer: 'tgp' }, ours: OURS });
   },
 
   /** How the way the work is cut up changes the time (never the image): the renderer's defaults come from this */

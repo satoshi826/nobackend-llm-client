@@ -6,10 +6,10 @@ Ours against three-gpu-pathtracer 0.0.31 (TGP) and MuTracer 0.4.0 (MU), written 
 - Measured 2026-12-13 and 14 on an M2 Max, Chromium 159.0.8154.6 (headless, Metal), WebKit 27.2 (Playwright)
 - Code: the commit that holds this file
 - MuTracer is no longer measured: its numbers here are from 2026-12-13 (commit ad7ccace) and stay as they were
-- Stage: 3b, third part. Diffuse, emissive and rough-metal surfaces, the dielectric's shiny layer and glass (solid
+- Stage: 3b, fourth part. Diffuse, emissive and rough-metal surfaces, the dielectric's shiny layer and glass (solid
   and thin-walled), none of them losing light; textures for color, normal, roughness with metalness, and emission;
-  alpha cutouts; triangle lights and a sky that is one color or a picture (an equirectangular map, sampled by its
-  brightness); scenes taken from three.js
+  alpha cutouts; triangle lights, point, spot and directional lights, and a sky that is one color or a picture (an
+  equirectangular map, sampled by its brightness); scenes taken from three.js
 - How long things are measured: TGP's long renders are made once for a scene and its settings and kept
   (`out/ref`); the scoreboard's long references are 1,024 samples at 1280×720; a check or a search for a cause uses
   512 samples or fewer at 640×360 and medians over blocks; a timing run takes only the samples it needs to time one.
@@ -20,14 +20,13 @@ Ours against three-gpu-pathtracer 0.0.31 (TGP) and MuTracer 0.4.0 (MU), written 
 
 - Ahead: least time to a given error on the Cornell box and on Sponza (0.30 and 0.32 of TGP's), on the three
   held-out scenes and on the scenes with stage 3b's materials; the seed is an argument; runs on the default limits with 6 storage buffers and no optional
-  feature; no dependency; no bias switched on by default; within 0.01% of Mitsuba on the six scenes that have a
+  feature; no dependency; no bias switched on by default; within 0.03% of Mitsuba on the seven scenes that have a
   reference (drawn as Mitsuba draws surfaces); a white furnace of every kind of surface, glass among them, within
   0.02% of the sky; checkpoint and resume give the same bits; least GPU memory.
-- Level: under a picture of the sky with a small sun, on balls of every kind, time × relMSE is TGP's (377 against
-  393). Sponza is ready in 0.6 to 0.7 s (taking it from three.js and preparing it), as TGP's is. MU's is ready in
+- Level: on balls of every kind under a picture of the sky with a small sun, and under a point, a spot and a
+  directional light, time × relMSE is near TGP's (379 against 397, and 477 against 558). Sponza is ready in 0.6 to 0.7 s (taking it from three.js and preparing it), as TGP's is. MU's is ready in
   0.13 s.
-- Not there yet: clearcoat, sheen and the other glTF extensions, point, spot, directional and area lights, back
-  faces of one-sided materials. TGP and MU have them.
+- Not there yet: clearcoat, sheen and the other glTF extensions, area lights, back faces of one-sided materials. TGP and MU have them.
 - Not known: how it runs on a phone. No real device has drawn it; WebKit on the Mac is the check.
 
 ## Time × relMSE (lower is better): the number the experiments lower
@@ -212,7 +211,7 @@ lays it out, lighting the scene and seen behind it; `scene.environment` multipli
   the bilinear lookup spreads it, so no direction with light has a share of zero. Combined with the direction the
   surface scatters into by the power heuristic, as an emitting triangle is.
 - Which of the sky and the emitting triangles a point on a light is looked for in is drawn by the light each sends
-  into the scene.
+  into the scene (the sky through the disc the scene's sphere shows it).
 - Stored with the tables as 32 bits a texel (9 bits a color, 5 for a shared exponent): no new binding, 6 storage
   buffers as before. Values above 65,408 are cut off. A 2048×1024 map takes 16 MiB with its sums.
 - Not done: turning the map, a background other than the map that lights, filtering by the size of what is seen.
@@ -232,8 +231,8 @@ Time × relMSE × 1,000 on the sky balls (1280×720, 8 bounces, 64 samples, `mea
 
 | | Sky balls |
 |---|---|
-| TGP | 393 (2.0 s, 0.193) |
-| Ours | 377 (1.4 s, 0.264) |
+| TGP | 397 (2.1 s, 0.193) |
+| Ours | 379 (1.4 s, 0.264) |
 
 - The error of both is fireflies: the sun seen in the smooth metal and through the glass, found from the floor by
   scattering alone. Without the brightest 0.1% of the pixels the relMSE is 0.017 (ours) and 0.013 (TGP) at 640×360.
@@ -251,6 +250,48 @@ Time × relMSE × 1,000 on the sky balls (1280×720, 8 bounces, 64 samples, `mea
 What it costs a scene without a map: the shader before against the shader now, in turn, six rounds, 64 samples at
 1280×720: Cornell box 0.0%, metal balls +0.4%, Sponza base +1.4%, Sponza with its maps +0.1%, shiny balls −4.4%
 (faster; why is not known: no code that runs for it changed).
+
+## Lights without a size
+
+Added: point, spot and directional lights (`scene.lights`), with three.js's numbers: a point or spot light's
+intensity in candela falling by the square of the distance (never taken under 0.1 of a unit, and fading to
+nothing at the light's range where it has one), a spot's cone with an edge that fades by a smoothstep on the
+cosine, a directional light's color × intensity as what arrives on a surface facing it. `extractScene` reads them
+from a three.js scene. No ray sees such a light: it lights surfaces, and a mirror shows nothing of it.
+
+- At each point of a path one of them is picked by what each sends to that point (its light there, times the
+  cosine on an opaque surface), with one shadow ray; that is beside the ray to an emitting triangle or the sky, not
+  in place of it. Every light is looked at for each pick: fine for the handful a scene has, not for hundreds.
+- The first version put them among the emitting triangles and picked by power alone. On the lamp balls that was 8
+  times noisier than TGP (relMSE 1.58 against 0.21): the spot light gives 7% of the three lights' power
+  and most of the light inside its cone, so it was picked seldom where it mattered most. TGP weighs its lights at
+  the point; now ours does.
+- Not done: a decay other than 2; a spot light's radius and IES profile (TGP has them).
+
+Checks:
+
+- Against Mitsuba (`lamps_lit`: a rough metal ball over a white floor under a dim sky, a point light, a spot light
+  with a hard edge and a directional light; Mitsuba's `point`, `spot` and `directional`): the row in the accuracy
+  table below.
+- The formula, shader against TypeScript, 4,096 points and five lights (with and without a range and a fading
+  edge): direction within 2e-7, what arrives within 2e-4 of its value.
+- Against TGP on the lamp balls (the sky balls' ten balls, the glass at roughness 0.3, under a warm point light, a
+  spot light with a fading edge and a directional light): the long renders' means are 0.01% apart.
+- Through nearly smooth glass (roughness 0.05) a light without a size is found by a few samples in thousands, in
+  ours and in TGP alike: at 1,024 samples blocks beside the glass ball were 30% to 60% apart between two seeds of
+  ours. That is why the lamp balls' glass is rougher than the sky balls'.
+
+Time × relMSE × 1,000 on the lamp balls (1280×720, 8 bounces, 64 samples, `measure.ts lights`):
+
+| | Lamp balls |
+|---|---|
+| TGP | 558 (2.2 s, 0.257) |
+| Ours | 477 (1.4 s, 0.347) |
+
+- TGP's renders of this scene are not the same from run to run, so its 64 samples are held against its whole long
+  render, as ours are.
+
+What it costs a scene without such lights: nothing that shows: Cornell +0.2%, shiny balls 0.0%, metal balls +0.1%, Sponza 0.0% with and without its maps (64 samples, 1280×720, six runs each way against the commit before).
 
 ## A feature the scene does not use: what it costs before any is written
 
@@ -398,6 +439,7 @@ samples).
 | Rough metal, lit | 0.26639 | +0.0031% (0.6 errors) | +0.007% | 0 | 16 pixels, −0.0008% | 0, 0 |
 | Rough glass, lit | 0.26814 | −0.0080% (0.7 errors) | +0.026% | 0 | not drawn | 0, 0 |
 | Rough metal under a picture of the sky | 1.43047 | +0.0008% (0.2 errors) | +0.008% | 1 (+0.20%, a block of the floor beside the ball, where Mitsuba's two renders are 0.11% apart) | not drawn | 0, 0 |
+| Rough metal under a point, a spot and a directional light | 0.54960 | +0.017% (1.9 errors) | +0.017% | 0 | not drawn | 0, 0 |
 | Cornell box with textures | 0.36131 | no reference | | | 11 pixels, −0.00002% | 0, 0 |
 | Cornell box with stage 3b's materials | 0.43667 | no reference | | | 53 pixels, +0.00001% | 0, 0 |
 | White furnace, every kind of surface | 1.00012 | no reference; the sky is 1 | | | not drawn (glass) | 0, 0 |
@@ -415,15 +457,16 @@ samples).
 - Textures and cutouts have no Mitsuba reference yet. They are checked against the CPU reference (above and below)
   and, on Sponza, against TGP (means 0.01% apart).
 
-## The shader against TypeScript (Chromium; the nine scenes)
+## The shader against TypeScript (Chromium; the ten scenes)
 
 | Check | Result | Limit |
 |---|---|---|
 | Random numbers, 4,096 cases | 0 differ | 0 |
 | BSDF value and density, 4,096 cases, a third of them glass | within 3e-4 | 1e-3 |
 | The sky as a picture, 4,096 directions: the direction picked, its density, the radiance | within 4e-7, 4e-7 and 5e-6 | 1e-4 |
+| Lights without a size, 4,096 points: the direction to the light, what arrives | within 2e-7 and 2e-4 | 1e-3 |
 | First hit, 65,536 pixels (with cutouts in the textured scene) | same triangle in all, or in all but one | 99.9% |
-| One whole sample of every pixel (not the scenes with glass or a picture of the sky) | 1 to 10 pixels of 65,536 differ by more than 1e-4; 93 on the scene with stage 3b's materials | under 1% |
+| One whole sample of every pixel (not the scenes with glass, a picture of the sky or lights without a size) | 1 to 10 pixels of 65,536 differ by more than 1e-4; 93 on the scene with stage 3b's materials | under 1% |
 
 ## The same bits (Cornell box, 256×256, 64 samples)
 

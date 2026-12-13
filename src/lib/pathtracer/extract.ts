@@ -3,9 +3,10 @@
 //
 // Read for now: meshes (positions, normals, the first uvs, the index, material groups), world matrices, and of a
 // material its color, metalness, roughness, emissive color and intensity, specularIntensity, alphaTest, opacity and
-// the maps for color, normal, roughness with metalness, and emission. Not read yet: lights, the background and
+// the maps for color, normal, roughness with metalness, and emission; point, spot and directional lights (a point or
+// spot light's decay is taken as 2, which is three.js's default). Not read yet: area lights, the background and
 // environment maps, the other maps, texture transforms, skinning and morph targets.
-import type { Camera, Instance, Material, Mesh, Scene, Texture, Wrap } from './scene.ts';
+import type { Camera, Instance, Material, Mesh, PunctualLight, Scene, Texture, Wrap } from './scene.ts';
 import type { Vec3 } from './vec.ts';
 
 interface AttributeLike {
@@ -65,6 +66,19 @@ export interface ObjectLike {
   material?: MaterialLike | MaterialLike[];
   matrixWorld: { elements: ArrayLike<number> };
   children: ObjectLike[];
+  // Of a light
+  isPointLight?: boolean;
+  isSpotLight?: boolean;
+  isDirectionalLight?: boolean;
+  color?: ColorLike;
+  intensity?: number;
+  /** Where a point or spot light's light ends; 0: nowhere */
+  distance?: number;
+  /** A spot light's half angle, and the part of it over which the light fades out at the edge */
+  angle?: number;
+  penumbra?: number;
+  /** What a spot or directional light shines towards */
+  target?: { matrixWorld: { elements: ArrayLike<number> } };
 }
 
 export interface CameraLike {
@@ -219,8 +233,23 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
 
   /** What the scene holds: a part of a geometry, its material, and where it is (three.js's matrix, column by column) */
   const placed: { geometry: GeometryLike; group: number; start: number; count: number; material: number; matrix: ArrayLike<number> }[] = [];
+  const lights: PunctualLight[] = [];
+  const placeOf = (matrix: { elements: ArrayLike<number> }): Vec3 => [matrix.elements[12] ?? 0, matrix.elements[13] ?? 0, matrix.elements[14] ?? 0];
   const visit = (object: ObjectLike): void => {
     if (object.visible === false) return;
+    if (object.color && (object.isPointLight || object.isSpotLight || object.isDirectionalLight)) {
+      const power = object.intensity ?? 1;
+      const color: Vec3 = [object.color.r * power, object.color.g * power, object.color.b * power];
+      const position = placeOf(object.matrixWorld);
+      const towards = object.target ? placeOf(object.target.matrixWorld) : position;
+      const direction: Vec3 = [towards[0] - position[0], towards[1] - position[1], towards[2] - position[2]];
+      const range = object.distance ? { range: object.distance } : {};
+      if (object.isPointLight) lights.push({ kind: 'point', position, intensity: color, ...range });
+      else if (object.isSpotLight) {
+        const angle = object.angle ?? Math.PI / 3;
+        lights.push({ kind: 'spot', position, direction, intensity: color, cosOuter: Math.cos(angle), cosInner: Math.cos(angle * (1 - (object.penumbra ?? 0))), ...range });
+      } else lights.push({ kind: 'directional', direction, irradiance: color });
+    }
     if (object.isMesh && object.geometry && object.material) {
       const { geometry } = object;
       const matrix = object.matrixWorld.elements;
@@ -237,6 +266,7 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
     object.children.forEach(visit);
   };
   visit(root);
+  if (lights.length > 0) scene.lights = lights;
 
   if (instances) {
     for (const { geometry, group, start, count, material: materialIndex, matrix: e } of placed) {

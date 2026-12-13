@@ -99,6 +99,38 @@ export interface EnvironmentMap {
   data: Float32Array;
 }
 
+/**
+ * A light without a size (glTF's punctual lights, with three.js's numbers). No ray sees it: it lights surfaces, and
+ * a mirror shows nothing of it.
+ */
+export type PunctualLight =
+  | {
+      kind: 'point';
+      position: Vec3;
+      /** Radiant intensity, for r, g and b (three.js: color × intensity, in candela) */
+      intensity: Vec3;
+      /** Where its light ends, fading towards it (three.js's distance); without one it never ends */
+      range?: number;
+    }
+  | {
+      kind: 'spot';
+      position: Vec3;
+      /** The way it shines */
+      direction: Vec3;
+      intensity: Vec3;
+      /** Cosine of the cone's half angle, and of the angle inside which the light is whole */
+      cosOuter: number;
+      cosInner: number;
+      range?: number;
+    }
+  | {
+      kind: 'directional';
+      /** The way its light travels */
+      direction: Vec3;
+      /** What arrives on a surface that faces it (three.js: color × intensity, in lux) */
+      irradiance: Vec3;
+    };
+
 export interface Scene {
   meshes: Mesh[];
   materials: Material[];
@@ -107,6 +139,7 @@ export interface Scene {
   /** Radiance arriving from every direction that leaves the scene; with a map, what multiplies the map */
   environment: Vec3;
   environmentMap?: EnvironmentMap;
+  lights?: PunctualLight[];
 }
 
 export interface Camera {

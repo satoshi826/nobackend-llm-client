@@ -81,7 +81,7 @@ function constantEnv( rgb ) {
 
 }
 
-async function buildScene( cfg ) {
+export async function buildScene( cfg ) {
 
 	const scene = new THREE.Scene();
 	let camera;
@@ -318,7 +318,7 @@ async function runMU( cfg, canvas, out ) {
 }
 
 // ---- our own path tracer (src/lib/pathtracer)
-// cfg: scene, w, h, spp, bounces, rrStart, seed, masking, schedule (how the work is cut up),
+// cfg: scene, w, h, spp, bounces, rrStart, seed, masking, schedule (how the work is cut up), steps,
 //   mode 'probe' (the shader's functions against TypeScript's), mode 'resume' (stop after cfg.stopAfter passes, read
 //   everything back, go on in a new renderer), where 'ours-worker' (through src/lib/pathtracer/gpu/worker.ts)
 async function runOurs( cfg, canvas, out ) {
@@ -393,6 +393,8 @@ async function runOurs( cfg, canvas, out ) {
 		out.warm = await renderer.render( scene, camera, { ...options, samples: cfg.warmSpp || 2, seed: options.seed + 1000 }, cfg.schedule );
 		out.warmMs = now() - t;
 		t = now();
+		// cfg.steps: the samples are reached a few at a time, as a page that shows the picture while it renders does
+		for ( let n = cfg.steps; cfg.steps && n < cfg.spp; n += cfg.steps ) await renderer.render( scene, camera, { ...options, samples: n }, cfg.schedule );
 		const result = await renderer.render( scene, camera, options, cfg.schedule );
 		await renderer.device.queue.onSubmittedWorkDone();
 		out.run = { ms: now() - t, ...result };

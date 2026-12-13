@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Path tracer on this device</title>
+    <style>
+      body {
+        font: 15px/1.5 system-ui, sans-serif;
+        margin: 12px;
+      }
+      canvas {
+        width: 100%;
+        max-width: 640px;
+        background: #000;
+        display: block;
+        margin: 12px 0;
+      }
+      select,
+      button {
+        font: inherit;
+        padding: 6px 10px;
+        margin-right: 6px;
+      }
+      pre {
+        white-space: pre-wrap;
+        word-break: break-word;
+        background: #f2f2f2;
+        padding: 8px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Path tracer on this device</h1>
+    <p>Pick a scene and start. The picture gets cleaner as samples add up. When it has run a while, copy the report.</p>
+    <select id="scene">
+      <option value="cornell">Cornell box</option>
+      <option value="textured">Cornell box with textures</option>
+      <option value="sponza_base">Sponza</option>
+    </select>
+    <select id="size">
+      <option value="320x180">320 × 180</option>
+      <option value="640x360" selected>640 × 360</option>
+      <option value="1280x720">1280 × 720</option>
+    </select>
+    <button id="start">Start</button>
+    <button id="stop" disabled>Stop</button>
+    <button id="copy">Copy the report</button>
+    <div id="view"></div>
+    <pre id="report">Not started.</pre>
+    <script type="module" src="/src/phone.js"></script>
+  </body>
+</html>

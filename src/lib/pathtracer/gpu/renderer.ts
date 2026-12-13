@@ -88,7 +88,7 @@ export class Renderer {
   private context: GPUCanvasContext | null = null;
   private presentPipeline: GPURenderPipeline | null = null;
   // The render in progress: what it renders, its buffers and how far it is
-  private current: { key: string; scene: Scene; pixels: number; tilePixels: number; accum: GPUBuffer; paths: GPUBuffer; bindings: GPUBindGroup; tile: number } | null = null;
+  private current: { key: string; scene: Scene; pixels: number; tilePixels: number; accum: GPUBuffer; paths: GPUBuffer; bindings: GPUBindGroup; tile: number; samples: number } | null = null;
   private slicePixels = 65536;
 
   private constructor(device: GPUDevice, pipeline: GPUComputePipeline) {
@@ -168,9 +168,12 @@ export class Renderer {
         layout: this.pipeline.getBindGroupLayout(0),
         entries: [...[this.params, ...this.upload(scene).buffers, paths, accum].map((buffer, binding) => ({ binding, resource: { buffer } })), { binding: 7, resource: this.upload(scene).textures }]
       });
-      this.current = { key, scene, pixels, tilePixels, accum, paths, bindings, tile: from?.tile ?? 0 };
+      this.current = { key, scene, pixels, tilePixels, accum, paths, bindings, tile: from?.tile ?? 0, samples: options.samples };
     }
     const current = this.current;
+    // More samples than the render was going for: every tile has work again
+    if (current.samples !== options.samples) current.tile = 0;
+    current.samples = options.samples;
 
     const basis = cameraBasis(camera, options.width, options.height);
     const block = new ArrayBuffer(PARAMS_BYTES);

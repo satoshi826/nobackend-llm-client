@@ -3,6 +3,30 @@
 A GPU path tracer of our own (WebGPU, WGSL compute) in `src/lib/pathtracer/`, built as research and measured against
 two off-the-shelf renderers. Nothing here is part of the app.
 
+## Measuring ours
+
+| Path | What it is |
+|---|---|
+| `scoreboard.md` | Where ours stands against TGP and MU, written from the last run of `measure.ts` |
+| `measure.ts` | Every check in a real browser on this machine's GPU: the shader against TypeScript, the same bits however the work is cut up, accuracy against Mitsuba and the CPU reference, speed and time to the same error beside TGP and MU, Sponza, default limits, WebKit, Chromium without a GPU |
+| `cpu.ts`, `cpu-worker.ts` | Renders the test scenes with the CPU reference on every core (`out/cpu/`), for `measure.ts` to compare |
+| `probe.ts` | Calls the shader's functions one by one and compares them with TypeScript's |
+| `scenes.ts`, `common.ts` | The test scenes by name; reading the references and the statistics |
+
+`node --no-warnings=ExperimentalWarning scripts/pathtracer/cpu.ts --seeds 1`, then the same with `measure.ts`
+(about 25 minutes; `measure.ts speed` for one section). They need `trial/` set up as below.
+
+## On a phone
+
+`trial/phone.html` draws a scene with our renderer sample after sample and shows a report to copy (the device, its
+limits, the time for a sample, errors). WebGPU needs a secure page, so the phone cannot use plain http:
+
+1. In `trial/`: `mkdir -p local && openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=pathtracer" -keyout local/phone-key.pem -out local/phone-cert.pem`
+2. `PT_PHONE=1 npx vite` (it then listens on every address of this machine, and serves `scripts/pathtracer` and
+   `src/lib/pathtracer` to whoever is on the same network: stop it when done)
+3. On the phone, on the same network: `https://<this machine's address>:5199/phone.html`, and accept the warning
+   about the certificate.
+
 ## trial/
 
 The harness of the trial that measured three-gpu-pathtracer 0.0.31 (TGP) and MuTracer 0.4.0 (MU). Their numbers are the

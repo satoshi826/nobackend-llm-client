@@ -125,6 +125,8 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
       'tiles of 7,777 pixels, slices of 1,024, 3 segments': { ...base, schedule: { tilePixels: 7777, slicePixels: 1024, segments: 3 } },
       'a time budget of 2 ms a dispatch': { ...base, schedule: { budgetMs: 2 } },
       'stopped after 5 passes, read back, gone on in a new device': { ...base, mode: 'resume', stopAfter: 5, schedule: { tilePixels: 30000 } },
+      'reached 16 samples at a time': { ...base, steps: 16 },
+      'reached 5 samples at a time, in tiles of 10,000 pixels': { ...base, steps: 5, schedule: { tilePixels: 10000 } },
       'faked default limits': { ...base, lowLimits: 'default' }
     };
     const out: Record<string, unknown> = {};

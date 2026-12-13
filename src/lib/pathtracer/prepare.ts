@@ -10,7 +10,7 @@
 //               what the microfacets send back (albedo.ts)
 // Every record is a multiple of four 32-bit words. The textures' pixels are apart, one layer for each texture, all
 // layers as large as the largest texture (a texture fills its layer from the top left).
-import { ALBEDO_SIZE, ALBEDO_WORDS, albedoTable } from './albedo.ts';
+import { ALBEDO_SIZE, ALBEDO_WORDS, albedoTable, glassTable } from './albedo.ts';
 import { buildBvh, NODE_WORDS } from './bvh.ts';
 import type { Mesh, Scene, Wrap } from './scene.ts';
 import { at, cross, dot, length, sub, type Vec3 } from './vec.ts';
@@ -30,16 +30,18 @@ export const INSTANCE_WORDS = 28;
 /**
  * Words of a material: base color, metallic | emission, roughness | the base color texture's number + 1 (0: none),
  * alpha cutoff (0: the surface is whole), alpha, specular | the numbers + 1 of the normal, the metallic-roughness
- * and the emissive texture, the normal texture's scale
+ * and the emissive texture, the normal texture's scale | what solid glass takes from light for each unit of length
+ * (r, g, b), transmission | the index of refraction, 1 for a thin wall (an integer), 2 unused
  */
-export const MATERIAL_WORDS = 16;
+export const MATERIAL_WORDS = 24;
 /** What a scene can use that costs shader code: the renderer leaves out what the scene does not use */
 export const FEATURE_MAPS = 1;
 export const FEATURE_SPECULAR = 2;
 export const FEATURE_METAL = 4;
 /** Shading normals that are not the triangles' own: smooth meshes and normal textures */
 export const FEATURE_NORMALS = 8;
-export const ALL_FEATURES = FEATURE_MAPS | FEATURE_SPECULAR | FEATURE_METAL | FEATURE_NORMALS;
+export const FEATURE_TRANSMISSION = 16;
+export const ALL_FEATURES = FEATURE_MAPS | FEATURE_SPECULAR | FEATURE_METAL | FEATURE_NORMALS | FEATURE_TRANSMISSION;
 /** Words of a texture: width, height, and how it goes on outside 0..1 along u and along v (0 repeat, 1 clamp, 2 mirror) */
 export const TEXTURE_WORDS = 4;
 /**
@@ -50,7 +52,7 @@ export const LIGHT_WORDS = 16;
 /**
  * Words of the tables' header: where the instances, the materials and the lights start (in words) and the number of
  * lights; the lights' total power, epsilon, 2 unused; the environment's radiance, 1 unused; where the textures
- * start, where the albedo table starts, 2 unused
+ * start, where the albedo table starts, where the glass's table starts (0: the scene has no glass), 1 unused
  */
 export const HEADER_WORDS = 16;
 
@@ -82,6 +84,7 @@ export interface Tables {
   lights: number;
   textures: number;
   albedo: number;
+  glass: number;
   lightCount: number;
   /** Sum over the lights of luminance × area: a light is chosen in proportion to its share */
   totalPower: number;
@@ -101,6 +104,7 @@ export function readTables(tables: ArrayBuffer): Tables {
     lights: at(words, 2),
     textures: at(words, 12),
     albedo: at(words, 13),
+    glass: at(words, 14),
     lightCount: at(words, 3),
     totalPower: at(floats, 4),
     epsilon: at(floats, 5),
@@ -247,6 +251,8 @@ export function prepareScene(scene: Scene): PreparedScene {
     if (maps.length > 0) features |= FEATURE_MAPS;
     if (material.normalTexture !== undefined) features |= FEATURE_NORMALS;
     if (material.metallic > 0) features |= FEATURE_METAL;
+    if ((material.transmission ?? 0) > 0) features |= FEATURE_TRANSMISSION;
+    if (!((material.ior ?? 1.5) >= 1)) throw new Error(`Material ${i} has an index of refraction below 1`);
     if ((material.specular ?? 1) > 0 && (material.metallic < 1 || material.metallicRoughnessTexture !== undefined)) features |= FEATURE_SPECULAR;
     // A light is sampled over its whole triangle: one with holes is not supported yet
     if (material.alphaCutoff !== undefined && luminance(material.emission) > 0) throw new Error(`Material ${i} emits and has an alpha cutoff: not supported`);
@@ -353,7 +359,9 @@ export function prepareScene(scene: Scene): PreparedScene {
   const lightsAt = materialsAt + scene.materials.length * MATERIAL_WORDS;
   const texturesAt = lightsAt + lightCount * LIGHT_WORDS;
   const albedoAt = texturesAt + sceneTextures.length * TEXTURE_WORDS;
-  const tables = new ArrayBuffer((albedoAt + ALBEDO_SIZE * ALBEDO_SIZE * ALBEDO_WORDS) * 4);
+  const glassAt = albedoAt + ALBEDO_SIZE * ALBEDO_SIZE * ALBEDO_WORDS;
+  const glass = (features & FEATURE_TRANSMISSION) !== 0 ? glassTable() : new Float32Array(0);
+  const tables = new ArrayBuffer((glassAt + glass.length) * 4);
   const floats = new Float32Array(tables);
   const words = new Uint32Array(tables);
   const extent = length([at(sceneBox, 3) - at(sceneBox, 0), at(sceneBox, 4) - at(sceneBox, 1), at(sceneBox, 5) - at(sceneBox, 2)]);
@@ -362,6 +370,10 @@ export function prepareScene(scene: Scene): PreparedScene {
   floats.set(scene.environment, 8);
   words.set([texturesAt, albedoAt], 12);
   floats.set(albedoTable(), albedoAt);
+  if (glass.length > 0) {
+    words[14] = glassAt;
+    floats.set(glass, glassAt);
+  }
   words.set(instanceWords, instancesAt);
   scene.materials.forEach((material, i) => {
     const b = materialsAt + i * MATERIAL_WORDS;
@@ -370,6 +382,13 @@ export function prepareScene(scene: Scene): PreparedScene {
     floats.set([material.alphaCutoff ?? 0, material.alpha ?? 1, material.specular ?? 1], b + 9);
     words.set([material.normalTexture, material.metallicRoughnessTexture, material.emissiveTexture].map((texture) => (texture === undefined ? 0 : texture + 1)), b + 12);
     floats[b + 15] = material.normalScale ?? 1;
+    // Beer's law: the colour left after the distance, as what is taken for each unit of length
+    const distance = material.attenuationDistance ?? Infinity;
+    const taken = (material.attenuationColor ?? [1, 1, 1]).map((c) => (Number.isFinite(distance) ? -Math.log(Math.max(c, 1e-6)) / distance : 0));
+    const ior = material.ior ?? 1.5;
+    floats.set([...taken, material.transmission ?? 0, ior], b + 16);
+    // At an index of 1 light does not bend: a thin wall is the same, and has no direction that divides by zero
+    words[b + 21] = material.thinWalled || ior < 1.0001 ? 1 : 0;
   });
   floats.set(lightList, lightsAt);
   for (let i = 0; i < lightCount; i++) {

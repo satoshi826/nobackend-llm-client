@@ -62,6 +62,23 @@ export interface Material {
   normalScale?: number;
   /** The texture whose colour multiplies emission */
   emissiveTexture?: number;
+  /**
+   * The share of the dielectric that is glass (glTF's transmission): light goes through, tinted by baseColor, where
+   * the diffuse part would scatter it back. 0 without it. Glass reflects what Fresnel's formulas give for its index
+   * of refraction, whatever `specular` is. Shadow rays do not pass it: what lies behind glass is lit by paths that
+   * find the light.
+   */
+  transmission?: number;
+  /** The glass's index of refraction; 1.5 without it */
+  ior?: number;
+  /**
+   * Glass that is a thin wall (glTF without a volume): light crosses it without bending. Without it the surface
+   * bounds a solid whose triangles' fronts face outwards: light bends going in and coming out.
+   */
+  thinWalled?: boolean;
+  /** Solid glass: the colour white light has left after `attenuationDistance` inside it (glTF's volume); without them it takes nothing */
+  attenuationColor?: Vec3;
+  attenuationDistance?: number;
 }
 
 export interface Instance {

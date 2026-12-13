@@ -69,6 +69,7 @@ function meshMaterial( mat ) {
 	if ( mat.type === 'diffuse' ) return new THREE.MeshPhysicalMaterial( { color: new THREE.Color().setRGB( ...mat.color ), roughness: 1, metalness: 0, specularIntensity: 0, side: THREE.DoubleSide } );
 	if ( mat.type === 'metal' ) return new THREE.MeshPhysicalMaterial( { color: new THREE.Color().setRGB( ...( mat.color ?? [ 1, 1, 1 ] ) ), roughness: mat.roughness, metalness: 1 } );
 	if ( mat.type === 'dielectric' ) return new THREE.MeshPhysicalMaterial( { color: new THREE.Color().setRGB( ...mat.color ), roughness: mat.roughness, metalness: 0, side: THREE.DoubleSide } );
+	if ( mat.type === 'glass' ) return new THREE.MeshPhysicalMaterial( { color: new THREE.Color().setRGB( ...mat.color ), roughness: mat.roughness, metalness: 0, transmission: mat.transmission, ior: mat.ior, thickness: mat.thin ? 0 : 1, attenuationColor: new THREE.Color().setRGB( ...( mat.attenuationColor ?? [ 1, 1, 1 ] ) ), attenuationDistance: mat.attenuationDistance ?? Infinity } );
 	if ( mat.type === 'emitter' ) return new THREE.MeshPhysicalMaterial( { color: 0x000000, roughness: 1, metalness: 0, specularIntensity: 0, emissive: new THREE.Color().setRGB( ...mat.radiance.map( v => v / mat.radiance[ 0 ] ) ), emissiveIntensity: mat.radiance[ 0 ], side: THREE.DoubleSide } );
 	throw new Error( 'material ' + mat.type );
 

@@ -1,12 +1,12 @@
 // Runs the shader's functions one by one on the GPU and compares each with the TypeScript function it copies, on the
 // same inputs: when an image differs, this says which function does. Runs in the browser (trial/src/runner.js).
-import { albedoAt, albedoTable } from '../../src/lib/pathtracer/albedo.ts';
-import { evalBsdf, sampleBsdf } from '../../src/lib/pathtracer/cpu/bsdf.ts';
+import { albedoAt, albedoTable, glassAt, glassTable } from '../../src/lib/pathtracer/albedo.ts';
+import { evalBsdf, sampleBsdf, thinAlpha } from '../../src/lib/pathtracer/cpu/bsdf.ts';
 import { cameraRay, renderCpu } from '../../src/lib/pathtracer/cpu/render.ts';
 import { NONE, Tracer } from '../../src/lib/pathtracer/cpu/trace.ts';
 import { Renderer, uploadTextures } from '../../src/lib/pathtracer/gpu/renderer.ts';
 import { FUNCTIONS, PARAMS_BYTES } from '../../src/lib/pathtracer/gpu/shader.ts';
-import { ALL_FEATURES, prepareScene } from '../../src/lib/pathtracer/prepare.ts';
+import { ALL_FEATURES, FEATURE_TRANSMISSION, prepareScene } from '../../src/lib/pathtracer/prepare.ts';
 import { independent, pixelKey, sobol } from '../../src/lib/pathtracer/rng.ts';
 import { cameraBasis, type RenderOptions } from '../../src/lib/pathtracer/scene.ts';
 import { testScene } from './scenes.ts';
@@ -27,12 +27,15 @@ fn probeRandom(@builtin(global_invocation_id) id: vec3u) {
 @compute @workgroup_size(64)
 fn probeBsdf(@builtin(global_invocation_id) id: vec3u) {
   if (id.x * 2u >= arrayLength(&output)) { return; }
-  let a = input[id.x * 4u];
-  let b = input[id.x * 4u + 1u];
-  let wo = input[id.x * 4u + 2u];
-  let wi = input[id.x * 4u + 3u];
+  let a = input[id.x * 5u];
+  let b = input[id.x * 5u + 1u];
+  let wo = input[id.x * 5u + 2u];
+  let wi = input[id.x * 5u + 3u];
+  // transmission, eta, whether a thin wall
+  let g = input[id.x * 5u + 4u];
   let albedo = albedoAt(wo.z, sqrt(b.x));
-  let surface = Surface(a.xyz, a.w, b.x, wi.w, albedo.x, albedo.y, b.y != 0.0);
+  let through = select(glassAt(wo.z, sqrt(b.x), max(g.y, 1.0 / g.y), g.y < 1.0), albedoAt(wo.z, sqrt(thinAlpha(b.x, g.y))).x, g.z != 0.0);
+  let surface = Surface(a.xyz, a.w, b.x, wi.w, albedo.x, albedo.y, b.y != 0.0, g.x, g.y, g.z != 0.0, through);
   let e = evalBsdf(surface, wo.xyz, wi.xyz);
   output[id.x * 2u] = vec4f(e.value, e.pdf);
   output[id.x * 2u + 1u] = vec4f(sampleBsdf(surface, wo.xyz, b.z, b.w, wo.w), 0.0);
@@ -59,7 +62,8 @@ export interface ProbeReport {
   /** The camera's ray and its first hit, for every pixel */
   primary: { pixels: number; sameTriangle: number; directionMax: number; distanceMax: number };
   /** One sample of every pixel, GPU against CPU: how many pixels differ by more than 1e-4 (relative to the larger of the value and 1) */
-  oneSample: { pixels: number; different: number; meanGpu: number; meanCpu: number };
+  /** null on a scene with glass, which the CPU reference does not draw */
+  oneSample: { pixels: number; different: number; meanGpu: number; meanCpu: number } | null;
 }
 
 export async function probe(sceneName: string, options: RenderOptions): Promise<ProbeReport> {
@@ -106,30 +110,42 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
     if (randomOut[i * 4] !== key || randomOut[i * 4 + 1] !== independent(key, i % 97, i % 61) * 0x1000000 || randomOut[i * 4 + 2] !== sobol(key, i % 97, i % 61) * 0x1000000) different++;
   }
 
-  // The BSDF: surfaces from diffuse to metal, rough to nearly smooth, with and without the shiny layer, both
-  // surface models; directions all over the hemisphere
+  // The BSDF: surfaces from diffuse to metal, rough to nearly smooth, with and without the shiny layer, a third of
+  // them glass (solid seen from outside and from inside, and thin), both surface models; directions all over the
+  // hemisphere, for glass all around
   const u = (i: number, d: number): number => independent(1234, i, d);
   const hemisphere = (a: number, b: number): [number, number, number] => {
     const z = 0.02 + 0.98 * a;
     const r = Math.sqrt(1 - z * z);
     return [r * Math.cos(2 * Math.PI * b), r * Math.sin(2 * Math.PI * b), z];
   };
-  const bsdfIn = new Float32Array(cases * 16);
+  // The tables with the glass's table in them, whatever the scene: a material of glass that nothing uses
+  const withGlass = prepareScene({ ...scene, materials: [...scene.materials, { baseColor: [1, 1, 1], metallic: 0, roughness: 0, emission: [0, 0, 0], transmission: 1 }] });
+  const bsdfIn = new Float32Array(cases * 20);
   for (let i = 0; i < cases; i++) {
     const metallic = [0, 1, u(i, 0)][i % 3] ?? 0;
     const alpha = Math.max((0.05 + 0.95 * u(i, 1)) ** 2, 1e-3);
-    bsdfIn.set([u(i, 2), u(i, 3), u(i, 4), metallic, alpha, i % 2, u(i, 5), u(i, 6), ...hemisphere(u(i, 7), u(i, 8)), u(i, 9), ...hemisphere(u(i, 10), u(i, 11)), [0, 1, u(i, 12)][i % 4] ?? 0], i * 16);
+    const transmission = i % 3 === 2 ? ([1, u(i, 13)][i % 2] ?? 0) : 0;
+    const ior = 1.05 + 1.2 * u(i, 14);
+    const [x, y, z] = hemisphere(u(i, 10), u(i, 11));
+    const wi = [x, y, transmission > 0 && u(i, 15) < 0.5 ? -z : z];
+    bsdfIn.set([u(i, 2), u(i, 3), u(i, 4), metallic, alpha, i % 2, u(i, 5), u(i, 6), ...hemisphere(u(i, 7), u(i, 8)), u(i, 9), ...wi, [0, 1, u(i, 12)][i % 4] ?? 0, transmission, ior, i % 7 === 0 ? 1 : 0, 0], i * 20);
+    // A thin wall is seen from outside only
+    if (i % 5 < 2 && i % 7 !== 0) bsdfIn[i * 20 + 17] = 1 / ior;
   }
-  const bsdfOut = new Float32Array(await run('probeBsdf', cases, cases * 8, { 4: buffer(prepared.tables), 8: buffer(bsdfIn.buffer) }));
+  const bsdfOut = new Float32Array(await run('probeBsdf', cases, cases * 8, { 4: buffer(withGlass.tables), 8: buffer(bsdfIn.buffer) }));
   const f = (i: number): number => bsdfIn[i] ?? 0;
   let evalMax = 0;
   let sampleMax = 0;
   let noneMismatch = 0;
   for (let i = 0; i < cases; i++) {
-    const b = i * 16;
+    const b = i * 20;
     const wo = [f(b + 8), f(b + 9), f(b + 10)] as const;
     const [once, edge] = albedoAt(albedoTable(), 0, wo[2], Math.sqrt(f(b + 4)));
-    const surface = { baseColor: [f(b), f(b + 1), f(b + 2)] as const, metallic: f(b + 3), alpha: f(b + 4), specular: f(b + 15), once, edge, mitsuba: f(b + 5) !== 0 };
+    const eta = f(b + 17);
+    const thin = f(b + 18) !== 0;
+    const through = thin ? albedoAt(albedoTable(), 0, wo[2], Math.sqrt(thinAlpha(f(b + 4), eta)))[0] : glassAt(glassTable(), 0, wo[2], Math.sqrt(f(b + 4)), Math.max(eta, 1 / eta), eta < 1);
+    const surface = { baseColor: [f(b), f(b + 1), f(b + 2)] as const, metallic: f(b + 3), alpha: f(b + 4), specular: f(b + 15), once, edge, mitsuba: f(b + 5) !== 0, transmission: f(b + 16), eta, thin, through };
     const expected = evalBsdf(surface, wo, [f(b + 12), f(b + 13), f(b + 14)]);
     [...expected.value, expected.pdf].forEach((x, k) => {
       evalMax = Math.max(evalMax, Math.abs((bsdfOut[i * 8 + k] ?? 0) - x) / Math.max(Math.abs(x), 1e-3));
@@ -137,7 +153,7 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
     const wi = sampleBsdf(surface, wo, f(b + 6), f(b + 7), f(b + 11));
     const gotZ = bsdfOut[i * 8 + 6] ?? 0;
     // Directions that graze the surface may fall on either side of it in 32 bits
-    if (!wi || !(gotZ > 0)) noneMismatch += (wi ? Math.abs(wi[2]) > 1e-4 : gotZ > 1e-4) ? 1 : 0;
+    if (!wi || gotZ === 0) noneMismatch += Math.abs(wi ? wi[2] : gotZ) > 1e-4 ? 1 : 0;
     else wi.forEach((x, k) => (sampleMax = Math.max(sampleMax, Math.abs((bsdfOut[i * 8 + 4 + k] ?? 0) - x))));
   }
 
@@ -181,7 +197,7 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
   const one = { ...options, samples: 1 };
   await renderer.render(scene, camera, one);
   const gpu = await renderer.read();
-  const cpu = renderCpu(prepared, camera, one).pixels;
+  const cpu = (prepared.features & FEATURE_TRANSMISSION) === 0 ? renderCpu(prepared, camera, one).pixels : null;
   let differentPixels = 0;
   let meanGpu = 0;
   let meanCpu = 0;
@@ -189,7 +205,7 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
     let far = false;
     for (let c = 0; c < 3; c++) {
       const g = gpu[pixel * 4 + c] ?? 0;
-      const e = cpu[pixel * 4 + c] ?? 0;
+      const e = cpu?.[pixel * 4 + c] ?? 0;
       meanGpu += g / (pixels * 3);
       meanCpu += e / (pixels * 3);
       if (Math.abs(g - e) > 1e-4 * Math.max(1, Math.abs(e))) far = true;
@@ -201,6 +217,6 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
     random: { cases, different },
     bsdf: { cases, evalMax, sampleMax, noneMismatch },
     primary: { pixels, sameTriangle, directionMax, distanceMax },
-    oneSample: { pixels, different: differentPixels, meanGpu, meanCpu }
+    oneSample: cpu ? { pixels, different: differentPixels, meanGpu, meanCpu } : null
   };
 }

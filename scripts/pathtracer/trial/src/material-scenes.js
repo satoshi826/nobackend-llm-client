@@ -23,4 +23,29 @@ function shinyBalls( add ) {
 
 }
 
-export const MATERIAL_SCENES = { shiny_balls: shinyBalls };
+/**
+ * Balls of glass on a white floor under a lamp and a dim sky. Front row: solid, clear, from smooth to rough. Back
+ * row: solid and smooth with the index of water, solid that takes blue and green from the light on its way through,
+ * rough with a tinted surface, a thin-walled bubble, and half glass over red.
+ */
+function glassBalls( add ) {
+
+	const ball = new THREE.SphereGeometry( 0.4, 64, 32 );
+	const glass = { type: 'glass', color: [ 1, 1, 1 ], roughness: 0, ior: 1.5, transmission: 1 };
+	add( quad( [ - 6, 0, 6 ], [ 6, 0, 6 ], [ 6, 0, - 6 ], [ - 6, 0, - 6 ] ), { type: 'diffuse', color: [ 0.7, 0.7, 0.7 ] } );
+	add( quad( [ - 1.5, 4, - 1.5 ], [ 1.5, 4, - 1.5 ], [ 1.5, 4, 1.5 ], [ - 1.5, 4, 1.5 ] ), { type: 'emitter', radiance: [ 8, 8, 8 ] } );
+	const front = [ 0, 0.15, 0.3, 0.5, 0.8 ].map( roughness => ( { ...glass, roughness } ) );
+	const back = [
+		{ ...glass, ior: 1.33 },
+		{ ...glass, attenuationColor: [ 0.9, 0.3, 0.15 ], attenuationDistance: 0.4 },
+		{ ...glass, color: [ 0.2, 0.6, 0.9 ], roughness: 0.3 },
+		{ ...glass, roughness: 0.1, thin: true },
+		{ ...glass, color: [ 0.8, 0.15, 0.1 ], roughness: 0.2, transmission: 0.5 },
+	];
+	front.forEach( ( material, column ) => add( ball, material ).position.set( column - 2, 0.4, 0.6 ) );
+	back.forEach( ( material, column ) => add( ball, material ).position.set( column - 2, 0.4, - 0.6 ) );
+	return { env: [ 0.3, 0.35, 0.4 ], camera: { fov: 40, pos: [ 0, 2.6, 4.8 ], target: [ 0, 0.3, 0 ] } };
+
+}
+
+export const MATERIAL_SCENES = { shiny_balls: shinyBalls, glass_balls: glassBalls };

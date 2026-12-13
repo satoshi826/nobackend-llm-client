@@ -6,9 +6,9 @@ Ours against three-gpu-pathtracer 0.0.31 (TGP) and MuTracer 0.4.0 (MU), written 
 - Measured 2026-12-13 and 14 on an M2 Max, Chromium 159.0.8154.6 (headless, Metal), WebKit 27.2 (Playwright)
 - Code: the commit that holds this file
 - MuTracer is no longer measured: its numbers here are from 2026-12-13 (commit ad7ccace) and stay as they were
-- Stage: 3b, first part. Diffuse, emissive and rough-metal surfaces, the dielectric's shiny layer, none of them
-  losing light; textures for color, normal, roughness with metalness, and emission; alpha cutouts; triangle lights
-  and a constant sky; scenes taken from three.js
+- Stage: 3b, second part. Diffuse, emissive and rough-metal surfaces, the dielectric's shiny layer and glass (solid
+  and thin-walled), none of them losing light; textures for color, normal, roughness with metalness, and emission;
+  alpha cutouts; triangle lights and a constant sky; scenes taken from three.js
 - How long things are measured: TGP's long renders are made once for a scene and its settings and kept
   (`out/ref`); the scoreboard's long references are 1,024 samples at 1280×720; a check or a search for a cause uses
   512 samples or fewer at 640×360 and medians over blocks; a timing run takes only the samples it needs to time one.
@@ -18,11 +18,12 @@ Ours against three-gpu-pathtracer 0.0.31 (TGP) and MuTracer 0.4.0 (MU), written 
 
 - Ahead: least time to a given error on the Cornell box and on Sponza (0.30 and 0.32 of TGP's) and on the three
   held-out scenes; the seed is an argument; runs on the default limits with 6 storage buffers and no optional
-  feature; no dependency; no bias switched on by default; within 0.003% of Mitsuba on the four scenes that have a
-  reference (drawn as Mitsuba draws surfaces); a white furnace of every kind of surface within 0.02% of the sky; checkpoint and resume give the same bits; least GPU memory.
+  feature; no dependency; no bias switched on by default; within 0.01% of Mitsuba on the five scenes that have a
+  reference (drawn as Mitsuba draws surfaces); a white furnace of every kind of surface, glass among them, within
+  0.02% of the sky; checkpoint and resume give the same bits; least GPU memory.
 - Level: Sponza is ready in 0.6 to 0.7 s (taking it from three.js and preparing it), as TGP's is. MU's is ready in
   0.13 s.
-- Not there yet: transmission, clearcoat, sheen and the other glTF extensions, lights other than emitting triangles
+- Not there yet: clearcoat, sheen and the other glTF extensions, lights other than emitting triangles
   and a constant sky, back faces of one-sided materials. TGP and MU have them.
 - Not known: how it runs on a phone. No real device has drawn it; WebKit on the Mac is the check.
 
@@ -73,15 +74,16 @@ light (the next section).
 On scenes that use them (1280×720, 8 bounces, 64 samples, each renderer against its own 1,024 samples, as the
 held-out scenes are measured; `measure.ts materials`):
 
-| | Shiny balls | Sponza with the materials its file has |
-|---|---|---|
-| TGP: time × relMSE × 1,000 (time, relMSE) | 3.8 (2.0 s, 0.0019) | 6.5 (6.6 s, 0.00098) |
-| Ours | 0.92 (0.96 s, 0.0010) | 2.5 (2.4 s, 0.0011) |
-| The long renders, ours against TGP: mean | +0.002% | +0.02% |
-| The long renders: relMSE | 0.00014 | 0.00015 |
-| The long renders in 80×80 blocks: the block furthest off | 0.1% | +14.9% (a dark one; half the blocks within 1.0%) |
+| | Shiny balls | Glass balls (16 bounces) | Sponza with the materials its file has |
+|---|---|---|---|
+| TGP: time × relMSE × 1,000 (time, relMSE) | 3.6 (1.9 s, 0.0019) | 26.8 (3.4 s, 0.0080) | 6.3 (6.4 s, 0.00098) |
+| Ours | 0.91 (0.95 s, 0.0010) | 15.3 (1.9 s, 0.0081) | 2.5 (2.3 s, 0.0011) |
+| The long renders, ours against TGP: mean | +0.01% | −0.16% | +0.02% |
+| The long renders: relMSE | 0.00014 | 0.00098 | 0.00015 |
+| The long renders in 80×80 blocks: the block furthest off | 0.1% | −2.0% (the thin-walled ball) | +14.9% (a dark one; half the blocks within 1.0%) |
 
 - Shiny balls (`trial/src/material-scenes.js`): 15 dielectric balls from nearly smooth to rough on a shiny floor.
+  Glass balls: ten balls of glass on a white floor (the section on glass below).
   Sponza with its maps: 69 textures (color, normal, roughness with metalness), 379 MiB of GPU memory at the peak
   against 203 MiB with the color textures only: every texture takes a layer as large as the largest.
 On scenes that do not use them, the shader before against the shader now, in turn, six rounds, time for a sample:
@@ -135,10 +137,15 @@ Three places lost light that a real surface, and three.js-style renderers, do no
   built, so their speed is not measured here.
 - `surface: 'mitsuba'` switches all three off and takes Mitsuba's masking: the Mitsuba comparisons below use it.
 
-The furnace (`furnace_all`: white spheres of diffuse, rough metal, smoother metal and layered dielectric over a
-floor whose normal texture tilts it by 64°, under a sky of 1; 256×256): mean 0.99980 over 16 seeds of 512 samples;
-at 256 samples every 16×16 block is between 0.9975 and 1.0013. Drawn as Mitsuba draws surfaces the mean is 0.866.
-What is left of the 0.02% is the table's 32×32 entries.
+The furnace (`furnace_all`: white spheres of diffuse, rough metal, smoother metal, layered dielectric, rough solid
+glass and thin-walled glass over a floor whose normal texture tilts it by 64°, under a sky of 1; 256×256): mean
+1.00009 at 256 samples, every 16×16 block between 0.9963 and 1.0031 (the noise of 256 samples through glass). Drawn
+as Mitsuba draws surfaces the mean is 0.851.
+
+The table (32×32 entries over the cosine and the roughness) is within 0.2% of the exact value except at the corner
+of the roughest surface seen head-on (0.35%). Its entries were 0.4% to 0.6% too high around a roughness of 0.3
+while each was summed over a 48×48 grid of directions; the same number of directions spread by the golden ratio
+gives 0.02%. That had cost the metal balls a part of their difference to TGP (below: −0.5% then, −0.24% now).
 
 What it costs: time for 64 samples at 1280×720, roulette from bounce 2, each variant in turn, five rounds, medians.
 A part's cost is the shader now against the shader with that one part taken out: its own code and the longer paths
@@ -154,6 +161,43 @@ it keeps alive.
 
 - Rounds of one variant spread by 1% to 3%, so the Cornell box's +1.2% and the negative numbers are noise.
 - Time × relMSE did not get worse with it (the tables above and below): the paths that now go on carry light.
+
+## Glass
+
+Added: glTF's transmission, index of refraction and volume. A material's `transmission` is the share of its
+dielectric part that is glass in place of the diffuse part under the shiny layer.
+
+- Solid glass: a rough boundary between two indices (Walter 2007) with Fresnel's exact formula on both sides, total
+  reflection inside, and Beer's law along the way through (`attenuationColor`, `attenuationDistance`). Each crossing
+  tints by the square root of the base color, so a ball tints once (as Cycles and TGP have it).
+- Thin-walled glass (three.js: thickness 0 and no attenuation distance): light crosses without bending. It
+  reflects and lets through what a smooth wall would, and what it lets through is blurred less than what it
+  reflects (the roughness remapped as in Cycles and TGP).
+- Neither loses light: solid glass is scaled by a second table (cosine × roughness × index, from outside and from
+  inside), a thin wall by the first table at each of its two roughnesses. The furnace above has both.
+- Light through glass reaches a surface by the paths that cross the glass; a shadow ray stops at glass, in TGP too.
+  The roulette judges a path inside glass by the weight it will have outside (inside it is smaller by the index
+  squared), which keeps a path from being ended for being inside.
+- Not done: the index of refraction does not change the opaque dielectric's layer (4% as before); glass ignores
+  the specular factor; a ball of glass inside another medium takes the indices as if in air.
+
+Checks:
+
+- Against Mitsuba (`glass_lit`: a ball of rough solid glass, index 1.5, over a white floor under a lamp and a dim
+  sky; Mitsuba's `roughdielectric`): −0.008% over 16 seeds of 512 samples, 0 of 256 blocks off (the table below).
+- The formulas, shader against TypeScript, glass in a third of the 4,096 cases (solid from outside and from inside,
+  thin): within 3e-4. Without glass it was 6e-5; refraction divides by a small number where the index is near 1.
+- The CPU reference does not draw glass (it holds the formulas only from here on): whole scenes with glass are
+  checked against Mitsuba on the GPU.
+- Against TGP on the glass balls (front row: solid and clear, roughness 0 to 0.8; back row: the index of water,
+  attenuation, a tinted rough ball, a thin-walled ball, half glass over red): the means are 0.16% apart; in 40×40
+  blocks half are within 0.03%, the balls within 1%, the thin-walled ball 2% to 4% darker in ours. Known
+  differences: TGP takes Schlick's formula for the reflection from outside, ours Fresnel's.
+
+What it costs a scene without glass: nothing measurable. The shader before against the shader now, in turn, six
+rounds, 64 samples at 1280×720: Cornell box +0.1%, Sponza base +0.1%, Sponza with its maps −0.1%, shiny balls
++0.3%, metal balls −0.2% (rounds spread by 0.5%). The path's record stays 64 bytes: glass needed no new field,
+since a hit from behind says the path is inside.
 
 ## A feature the scene does not use: what it costs before any is written
 
@@ -222,10 +266,10 @@ How far the long renders are apart (ours against TGP's):
 
 | | Dark rooms | Metal balls | Field |
 |---|---|---|---|
-| Mean | −0.7% | −0.5% | +0.01% |
+| Mean | −0.7% | −0.24% | +0.01% |
 | relMSE | 0.0009 | 0.0014 | 0.0002 |
 
-- Metal: 5.5% apart while ours lost the light between microfacets, 0.5% now; in 80×80 blocks ours is 0 to 1.9%
+- Metal: 5.5% apart while ours lost the light between microfacets, 0.24% now; in 80×80 blocks ours is 0 to 1.1%
   darker, most on the roughest balls.
 - The −0.7% on the dark rooms is the difference seen on the Cornell box in the trial (TGP +0.56% against Mitsuba).
 
@@ -298,9 +342,10 @@ samples).
 | White furnace, diffuse | 0.999976 | −0.0005% (1.0 errors) | −0.0008% | 0 | 18 pixels, −0.0004% | 0, 0 |
 | White furnace, rough metal | 0.94475 | −0.0002% (0.2 errors) | −0.002% | 0 | 27 pixels, −0.0004% | 0, 0 |
 | Rough metal, lit | 0.26639 | +0.0031% (0.6 errors) | +0.007% | 0 | 16 pixels, −0.0008% | 0, 0 |
+| Rough glass, lit | 0.26814 | −0.0080% (0.7 errors) | +0.026% | 0 | not drawn | 0, 0 |
 | Cornell box with textures | 0.36131 | no reference | | | 11 pixels, −0.00002% | 0, 0 |
-| Cornell box with stage 3b's materials | 0.43666 | no reference | | | 54 pixels, +0.000004% | 0, 0 |
-| White furnace, every kind of surface | 0.99980 | no reference; the sky is 1 | | | 51 pixels, −0.0006% | 0, 0 |
+| Cornell box with stage 3b's materials | 0.43667 | no reference | | | 53 pixels, +0.00001% | 0, 0 |
+| White furnace, every kind of surface | 1.00012 | no reference; the sky is 1 | | | not drawn (glass) | 0, 0 |
 
 - All are inside ±0.1%, and nearer to Mitsuba than Mitsuba's second render is.
 - Blocks: the image in 16×16 blocks of 16×16 pixels. A block is off when its mean is further from Mitsuba's than 3.6
@@ -315,14 +360,14 @@ samples).
 - Textures and cutouts have no Mitsuba reference yet. They are checked against the CPU reference (above and below)
   and, on Sponza, against TGP (means 0.01% apart).
 
-## The shader against TypeScript (Chromium; the seven scenes)
+## The shader against TypeScript (Chromium; the eight scenes)
 
 | Check | Result | Limit |
 |---|---|---|
 | Random numbers, 4,096 cases | 0 differ | 0 |
-| BSDF value and density, 4,096 cases | within 6e-5 | 1e-4 |
+| BSDF value and density, 4,096 cases, a third of them glass | within 3e-4 | 1e-3 |
 | First hit, 65,536 pixels (with cutouts in the textured scene) | same triangle in all, or in all but one | 99.9% |
-| One whole sample of every pixel | 1 to 10 pixels of 65,536 differ by more than 1e-4; 93 on the scene with stage 3b's materials | under 1% |
+| One whole sample of every pixel (not the two scenes with glass) | 1 to 10 pixels of 65,536 differ by more than 1e-4; 93 on the scene with stage 3b's materials | under 1% |
 
 ## The same bits (Cornell box, 256×256, 64 samples)
 

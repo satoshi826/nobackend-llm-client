@@ -1,12 +1,13 @@
 // The test scenes by the names the Mitsuba references carry. No Node API here: the browser's page loads it too.
 import type { RenderOptions } from '../../src/lib/pathtracer/scene.ts';
-import { conductorLit, cornell, furnace, furnaceAll, materials, textured, type TestScene } from '../../src/lib/pathtracer/test-scenes.ts';
+import { conductorLit, cornell, furnace, furnaceAll, glassLit, materials, textured, type TestScene } from '../../src/lib/pathtracer/test-scenes.ts';
 
 const SCENES: Record<string, () => TestScene> = {
   cornell,
   furnace_diffuse: () => furnace('diffuse'),
   furnace_metal: () => furnace('metal'),
   conductor_lit: () => conductorLit(),
+  glass_lit: () => glassLit(),
   textured,
   materials,
   furnace_all: () => furnaceAll()

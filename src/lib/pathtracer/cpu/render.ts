@@ -1,7 +1,7 @@
 // The reference renderer: a path tracer in plain TypeScript, slow and easy to check. The GPU renderer is tested
 // against it. A path goes on one segment at a time (advance), as the shader's does.
 import { albedoAt } from '../albedo.ts';
-import { asWords, ATTRIBUTE_WORDS, FEATURE_NORMALS, INSTANCE_WORDS, LIGHT_WORDS, luminance, materialAt, readTables, TRIANGLE_WORDS, UV_WORDS, type PreparedScene, type Tables } from '../prepare.ts';
+import { asWords, ATTRIBUTE_WORDS, FEATURE_NORMALS, FEATURE_TRANSMISSION, INSTANCE_WORDS, LIGHT_WORDS, luminance, materialAt, readTables, TRIANGLE_WORDS, UV_WORDS, type PreparedScene, type Tables } from '../prepare.ts';
 import * as rng from '../rng.ts';
 import { cameraBasis, type Camera, type CameraBasis, type RenderOptions } from '../scene.ts';
 import { add, at, cross, dot, length, madd, maxComponent, mul, normalize, scale, sub, type Vec3 } from '../vec.ts';
@@ -204,7 +204,7 @@ function advance(ctx: Context, path: Path, key: number, sample: number): boolean
   if (!(wo[2] > 0)) return false;
   const alpha = surfaceAlpha(point.roughness);
   const [once, edge] = albedoAt(tables.floats, tables.albedo, wo[2], Math.sqrt(alpha));
-  const surface: Surface = { baseColor: point.baseColor, metallic: point.metallic, alpha, specular: point.specular, once, edge, mitsuba };
+  const surface: Surface = { baseColor: point.baseColor, metallic: point.metallic, alpha, specular: point.specular, once, edge, mitsuba, transmission: 0, eta: 1.5, thin: false, through: 1 };
   /** What the surface sends towards wo of the light from wi (above the true surface), and the density of wi */
   const scatter = (wi: Vec3): { value: Vec3; pdf: number } => {
     const direct = evalBsdf(surface, wo, toLocal(wi));
@@ -283,6 +283,9 @@ export interface CpuResult {
 
 /** Renders the pixels from `first` up to `end` (numbered row by row from the top left); the whole image without them */
 export function renderCpu(scene: PreparedScene, camera: Camera, options: RenderOptions, strategy: Strategy = 'mis', first = 0, end = options.width * options.height): CpuResult {
+  // The reference keeps to what it had when whole scenes were checked against it. Glass is checked formula by
+  // formula (cpu/bsdf.ts against the shader) and as whole scenes against Mitsuba.
+  if ((scene.features & FEATURE_TRANSMISSION) !== 0) throw new Error('The CPU reference does not draw glass');
   const ctx: Context = { scene, tables: readTables(scene.tables), tracer: new Tracer(scene), triangleWords: asWords(scene.triangles), options, strategy };
   const basis = cameraBasis(camera, options.width, options.height);
   const pixels = new Float32Array((end - first) * 4);

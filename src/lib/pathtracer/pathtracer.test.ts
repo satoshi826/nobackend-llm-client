@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { albedoAt, albedoTable } from './albedo.ts';
-import { evalBsdf, sampleBsdf, type Surface } from './cpu/bsdf.ts';
+import { albedoAt, albedoTable, glassAt, glassTable } from './albedo.ts';
+import { evalBsdf, sampleBsdf, thinAlpha, type Surface } from './cpu/bsdf.ts';
 import { extractCamera, extractScene, type ObjectLike } from './extract.ts';
 import { renderCpu, type Strategy } from './cpu/render.ts';
 import { Tracer } from './cpu/trace.ts';
@@ -137,7 +137,8 @@ describe('traversal', () => {
 });
 
 describe('the surface', () => {
-  const surfaces: Omit<Surface, 'once' | 'edge'>[] = [
+  const opaque = { transmission: 0, eta: 1.5, thin: false };
+  const listed: (Partial<Surface> & Pick<Surface, 'baseColor' | 'metallic' | 'alpha' | 'specular' | 'mitsuba'>)[] = [
     { baseColor: [1, 1, 1], metallic: 1, alpha: 0.25, specular: 0, mitsuba: false },
     { baseColor: [1, 1, 1], metallic: 1, alpha: 0.25, specular: 0, mitsuba: true },
     { baseColor: [0.9, 0.5, 0.2], metallic: 1, alpha: 0.04, specular: 0, mitsuba: false },
@@ -146,17 +147,25 @@ describe('the surface', () => {
     // With the shiny layer over the diffuse part
     { baseColor: [1, 1, 1], metallic: 0, alpha: 0.09, specular: 1, mitsuba: false },
     { baseColor: [0.2, 0.5, 0.8], metallic: 0.3, alpha: 0.25, specular: 1, mitsuba: false },
-    { baseColor: [0, 0, 0], metallic: 0, alpha: 0.5, specular: 0.5, mitsuba: false }
+    { baseColor: [0, 0, 0], metallic: 0, alpha: 0.5, specular: 0.5, mitsuba: false },
+    // Glass: seen from outside and from inside, a thin wall, as Mitsuba draws it, and mixed with the other parts
+    { baseColor: [1, 1, 1], metallic: 0, alpha: 0.25, specular: 1, mitsuba: false, transmission: 1, eta: 1.5, thin: false },
+    { baseColor: [1, 1, 1], metallic: 0, alpha: 0.64, specular: 1, mitsuba: false, transmission: 1, eta: 1 / 1.5, thin: false },
+    { baseColor: [1, 1, 1], metallic: 0, alpha: 0.25, specular: 1, mitsuba: false, transmission: 1, eta: 1.5, thin: true },
+    { baseColor: [1, 1, 1], metallic: 0, alpha: 0.25, specular: 1, mitsuba: true, transmission: 1, eta: 1.33, thin: false },
+    { baseColor: [0.9, 0.6, 0.3], metallic: 0.2, alpha: 0.36, specular: 1, mitsuba: false, transmission: 0.6, eta: 1 / 1.7, thin: false }
   ];
+  const surfaces = listed.map((surface) => ({ ...opaque, ...surface }));
   const directions: Vec3[] = [
     [0, 0, 1],
     [0.6, 0, 0.8],
     [0.3, -0.9, Math.sqrt(1 - 0.09 - 0.81)]
   ];
   /** The surface with what its facets send back towards wo */
-  const seen = (material: Omit<Surface, 'once' | 'edge'>, wo: Vec3): Surface => {
+  const seen = (material: Omit<Surface, 'once' | 'edge' | 'through'>, wo: Vec3): Surface => {
     const [once, edge] = albedoAt(albedoTable(), 0, wo[2], Math.sqrt(material.alpha));
-    return { ...material, once, edge };
+    const ior = Math.max(material.eta, 1 / material.eta);
+    return { ...material, once, edge, through: material.thin ? at(albedoAt(albedoTable(), 0, wo[2], Math.sqrt(thinAlpha(material.alpha, material.eta))), 0) : glassAt(glassTable(), 0, wo[2], Math.sqrt(material.alpha), ior, material.eta < 1) };
   };
   it('is sampled with the density it reports, and reflects no more than it gets', () => {
     const n = 60000;
@@ -167,26 +176,32 @@ describe('the surface', () => {
         let even = 0;
         let sampled = 0;
         let density = 0;
+        // What comes back of the light: through glass radiance scales by the square of the indices' ratio, undone here
+        let back = 0;
         for (let i = 0; i < n; i++) {
           const key = pixelKey(si, di, i);
-          const z = random(key, 0, 0);
+          const z = 2 * random(key, 0, 0) - 1;
           const r = Math.sqrt(1 - z * z);
           const phi = 2 * Math.PI * random(key, 0, 1);
           const e = evalBsdf(s, wo, [r * Math.cos(phi), r * Math.sin(phi), z]);
-          even += e.value[1] * 2 * Math.PI;
-          density += e.pdf * 2 * Math.PI;
+          even += e.value[1] * 4 * Math.PI;
+          density += e.pdf * 4 * Math.PI;
           const wi = sampleBsdf(s, wo, random(key, 0, 2), random(key, 0, 3), random(key, 0, 4));
           if (!wi) continue;
           const b = evalBsdf(s, wo, wi);
           if (b.pdf > 0) sampled += b.value[1] / b.pdf;
+          if (b.pdf > 0) back += (b.value[1] / b.pdf) * (wi[2] < 0 && !s.thin ? s.eta * s.eta : 1);
         }
         even /= n;
         sampled /= n;
         density /= n;
-        expect(Math.abs(even - sampled) / sampled, `surface ${si}, direction ${di}`).toBeLessThan(s.alpha < 0.1 ? 0.2 : 0.02);
-        expect(sampled).toBeLessThanOrEqual(1.005);
+        back /= n;
+        expect(Math.abs(even - sampled) / sampled, `surface ${si}, direction ${di}`).toBeLessThan(s.alpha < 0.1 || s.transmission > 0 ? 0.2 : 0.02);
+        expect(back, `surface ${si}, direction ${di}`).toBeLessThanOrEqual(1.01);
+        // White glass gives back all it gets
+        if (s.transmission === 1 && !s.mitsuba) expect(back, `surface ${si}, direction ${di}`).toBeGreaterThan(0.99);
         // The density sums to the share of sampled directions that stay above the surface: at most 1
-        expect(density).toBeLessThanOrEqual(s.alpha < 0.1 ? 1.2 : 1.02);
+        expect(density).toBeLessThanOrEqual(s.alpha < 0.1 || s.transmission > 0 ? 1.2 : 1.02);
       }
     }
     // A white diffuse surface gives back everything
@@ -214,6 +229,8 @@ describe('the reference renderer', () => {
 
   it('loses no light and gains none: white spheres of every kind and a floor with a tilted normal are the white sky', () => {
     const { scene, camera } = furnaceAll(48, 24);
+    // The two glass spheres made opaque: the reference does not draw glass
+    scene.materials = scene.materials.map((material) => ({ ...material, transmission: 0 }));
     const options = { ...OPTIONS, width: 32, height: 32, samples: 64 };
     const kept = renderCpu(prepareScene(scene), camera, options).pixels;
     expect(Math.abs(mean(kept) - 1)).toBeLessThan(0.003);

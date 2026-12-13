@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import type { CpuResult } from '../../src/lib/pathtracer/cpu/render.ts';
 import type { RenderOptions } from '../../src/lib/pathtracer/scene.ts';
-import { REFERENCE_OPTIONS, SCENE_NAMES, surfaceOf } from './scenes.ts';
+import { REFERENCE_OPTIONS, SCENE_NAMES, surfaceOf, testScene } from './scenes.ts';
 
 const OUT = join(import.meta.dirname, 'out/cpu');
 
@@ -46,7 +46,9 @@ const option = (name: string, fallback: number): number => {
 const samples = option('--samples', 64);
 const seeds = option('--seeds', 4);
 mkdirSync(OUT, { recursive: true });
-for (const name of args.length ? args : SCENE_NAMES) {
+// Without the scenes that have glass, which the CPU reference does not draw
+const drawn = SCENE_NAMES.filter((name) => !testScene(name).scene.materials.some((material) => material.transmission));
+for (const name of args.length ? args : drawn) {
   for (let seed = 1; seed <= seeds; seed++) {
     const start = performance.now();
     const { pixels, dropped } = await renderOnAllCores(name, { ...REFERENCE_OPTIONS, surface: surfaceOf(name), samples, seed });

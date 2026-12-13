@@ -501,7 +501,7 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
    * roughness and metalness textures)
    */
   async materials(browser) {
-    return againstOwnLong(browser, { 'shiny balls': { scene: 'shiny_balls', bounces: 8 }, 'Sponza with its maps': { scene: 'sponza_maps', bounces: 8 } }, { TGP: { renderer: 'tgp' }, ours: OURS });
+    return againstOwnLong(browser, { 'shiny balls': { scene: 'shiny_balls', bounces: 8 }, 'glass balls': { scene: 'glass_balls', bounces: 16 }, 'Sponza with its maps': { scene: 'sponza_maps', bounces: 8 } }, { TGP: { renderer: 'tgp' }, ours: OURS });
   },
 
   /** How the way the work is cut up changes the time (never the image): the renderer's defaults come from this */

@@ -4,9 +4,9 @@
 // Storage buffers: the four of prepare.ts, the paths and the accumulated image — six, under the 8 a device gives a
 // shader stage by default. The textures' pixels are one array texture, read pixel by pixel (textureLoad), so no
 // sampler and no optional feature is needed and the CPU reference can do exactly the same (texture.ts).
-import { ALBEDO_SIZE } from '../albedo.ts';
+import { ALBEDO_SIZE, GLASS_IOR_STEP, GLASS_IORS, GLASS_SIZE } from '../albedo.ts';
 import { MAX_DEPTH } from '../bvh.ts';
-import { ATTRIBUTE_WORDS, FEATURE_MAPS, FEATURE_METAL, FEATURE_NORMALS, FEATURE_SPECULAR, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL_WORDS, TEXTURE_WORDS, TRIANGLE_WORDS } from '../prepare.ts';
+import { ATTRIBUTE_WORDS, FEATURE_MAPS, FEATURE_METAL, FEATURE_NORMALS, FEATURE_SPECULAR, FEATURE_TRANSMISSION, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL_WORDS, TEXTURE_WORDS, TRIANGLE_WORDS } from '../prepare.ts';
 import * as rng from '../rng.ts';
 
 /** The most nodes a ray visits before it is given up (and counted): a broken tree must not hang the GPU */
@@ -358,6 +358,50 @@ struct Surface {
   edge: f32,
   // Mitsuba's surface: its masking-shadowing, and the light that meets a second facet lost
   mitsuba: bool,
+  // The share of the dielectric that is glass
+  transmission: f32,
+  // Glass: the index of refraction on the far side over the one on wo's side
+  eta: f32,
+  // Glass: a thin wall, which light crosses without bending
+  thin: bool,
+  // Glass: of the light from wo, the share its facets reflect or let through at the first one they meet; for a thin
+  // wall, 'once' of the facets that let through (thinAlpha) (albedo.ts)
+  through: f32,
+}
+
+// The alpha of the facets with which a thin wall of glass lets light through (cpu/bsdf.ts)
+fn thinAlpha(alpha: f32, ior: f32) -> f32 {
+  return clamp(alpha * sqrt(3.4 * (ior - 1.0) * (ior - 0.5) * (ior - 0.5) / (ior * ior * ior)), 1e-3, 1.0);
+}
+
+// What a smooth boundary reflects of unpolarized light that meets it at 'cosine' (Fresnel); eta: the far side's index
+// over the near side's
+fn dielectric(cosine: f32, eta: f32) -> f32 {
+  let k = 1.0 - (1.0 - cosine * cosine) / (eta * eta);
+  if (!(k > 0.0)) { return 1.0; }
+  let far = sqrt(k);
+  let s = (cosine - eta * far) / (cosine + eta * far);
+  let p = (eta * cosine - far) / (eta * cosine + far);
+  return (s * s + p * p) / 2.0;
+}
+
+// The glass's share for a cosine, a roughness and an index of refraction, seen from inside it or from outside,
+// weighed from the eight entries around (albedo.ts)
+fn glassAt(cosine: f32, roughness: f32, ior: f32, inside: bool) -> f32 {
+  let at = max(vec2f(cosine, roughness) * ${GLASS_SIZE}.0 - 0.5, vec2f(0.0));
+  let corner = min(floor(at), vec2f(${GLASS_SIZE - 2}.0));
+  let f = at - corner;
+  let depth = clamp((ior - 1.0) / ${GLASS_IOR_STEP}, 0.0, ${GLASS_IORS - 1}.0);
+  let level = min(floor(depth), ${GLASS_IORS - 2}.0);
+  let fz = depth - level;
+  let side = select(0u, 1u, inside);
+  var sum = 0.0;
+  for (var n = 0u; n < 2u; n++) {
+    let p = (tableWord(14u) >> 2u) + ((u32(level) + n) * ${GLASS_SIZE}u + u32(corner.y)) * ${GLASS_SIZE}u + u32(corner.x);
+    let layer = (tables[p][side] * (1.0 - f.x) + tables[p + 1u][side] * f.x) * (1.0 - f.y) + (tables[p + ${GLASS_SIZE}u][side] * (1.0 - f.x) + tables[p + ${GLASS_SIZE + 1}u][side] * f.x) * f.y;
+    sum += layer * select(1.0 - fz, fz, n == 1u);
+  }
+  return sum;
 }
 
 // once and edge for a cosine and a roughness, weighed from the four entries around (albedo.ts)
@@ -383,72 +427,146 @@ fn lambda(alpha: f32, v: vec3f) -> f32 {
 
 fn luminance(c: vec3f) -> f32 { return dot(c, vec3f(0.2126, 0.7152, 0.0722)); }
 
-// The chance that sampleBsdf takes the mirror direction of a microfacet and not a diffuse one
-fn specularChance(s: Surface) -> f32 {
+// The chances with which sampleBsdf takes a part: x the mirror direction of a microfacet (metal, the dielectric's
+// layer), y a microfacet of the glass, which reflects or lets through; a diffuse direction otherwise
+fn chances(s: Surface) -> vec2f {
+  var opaque = 1.0 - s.metallic;
+  var glass = 0.0;
+  if (${has(FEATURE_TRANSMISSION)}) {
+    glass = opaque * s.transmission;
+    opaque *= 1.0 - s.transmission;
+  }
   if (${has(FEATURE_SPECULAR)} && s.specular > 0.0) {
     let layer = layerAlbedo(s);
-    return s.metallic + (1.0 - s.metallic) * (layer / (layer + (1.0 - layer) * luminance(s.base)));
+    return vec2f(s.metallic + opaque * (layer / (layer + (1.0 - layer) * luminance(s.base))), glass);
   }
-  return s.metallic;
+  return vec2f(s.metallic, glass);
 }
 
-// f(wo, wi)·cos(wi) and the density with which sampleBsdf picks wi
+// f(wo, wi)·cos(wi) and the density with which sampleBsdf picks wi. wi.z < 0: through glass.
 fn evalBsdf(s: Surface, wo: vec3f, wi: vec3f) -> Bsdf {
-  if (!(wo.z > 0.0 && wi.z > 0.0)) { return Bsdf(vec3f(0.0), 0.0); }
+  if (!(wo.z > 0.0) || wi.z == 0.0) { return Bsdf(vec3f(0.0), 0.0); }
   let base = s.base;
   let metallic = s.metallic;
-  let diffuse = wi.z / PI;
-  let h = normalize(wo + wi);
   let a2 = s.alpha * s.alpha;
-  let k = h.z * h.z * (a2 - 1.0) + 1.0;
-  let d = a2 / (PI * k * k);
   let lo = lambda(s.alpha, wo);
   let li = lambda(s.alpha, wi);
   let g1 = 1.0 / (1.0 + lo);
   let g2 = select(1.0 / (1.0 + lo + li), g1 / (1.0 + li), s.mitsuba);
+  let chance = chances(s);
+  var opaque = 1.0 - metallic;
+  var glass = 0.0;
+  // The glass gives back the light its facets lose, on both sides alike
+  var kept = 1.0;
+  if (${has(FEATURE_TRANSMISSION)}) {
+    glass = opaque * s.transmission;
+    opaque *= 1.0 - s.transmission;
+    if (!s.mitsuba) { kept = 1.0 / s.through; }
+  }
+
+  if (wi.z < 0.0) {
+    if (!(${has(FEATURE_TRANSMISSION)} && glass > 0.0)) { return Bsdf(vec3f(0.0), 0.0); }
+    if (s.thin) {
+      // A thin wall lets through what a smooth one would, into the mirror direction of a facet carried to the other
+      // side, tinted once
+      let alpha = thinAlpha(s.alpha, s.eta);
+      let h = normalize(wo + vec3f(wi.xy, -wi.z));
+      let k = h.z * h.z * (alpha * alpha - 1.0) + 1.0;
+      let d = alpha * alpha / (PI * k * k);
+      let seen = 1.0 + lambda(alpha, wo);
+      let shadowed = select(1.0 / (seen + lambda(alpha, wi)), 1.0 / (seen * (1.0 + lambda(alpha, wi))), s.mitsuba);
+      let through = 1.0 - dielectric(wo.z, s.eta);
+      return Bsdf(base * (glass * through * d * shadowed * kept / (4.0 * wo.z)), chance.y * through * d / (seen * 4.0 * wo.z));
+    }
+    // Refraction at a facet (Walter et al. 2007). Radiance is carried against the light, so it scales by the
+    // square of the indices' ratio, which cancels the eta² of the formula.
+    let sum = wo + wi * s.eta;
+    let h = normalize(select(sum, -sum, sum.z < 0.0));
+    let oh = dot(wo, h);
+    let ih = dot(wi, h);
+    if (!(oh > 0.0 && ih < 0.0)) { return Bsdf(vec3f(0.0), 0.0); }
+    let k = h.z * h.z * (a2 - 1.0) + 1.0;
+    let d = a2 / (PI * k * k);
+    let through = 1.0 - dielectric(oh, s.eta);
+    let bend = oh + s.eta * ih;
+    let facets = oh * -ih * d / (wo.z * bend * bend);
+    // Solid glass is entered and left: each crossing tints by the root of the colour
+    return Bsdf(sqrt(base) * (glass * through * facets * g2 * kept), chance.y * through * facets * g1 * s.eta * s.eta);
+  }
+
+  let diffuse = wi.z / PI;
+  let h = normalize(wo + wi);
+  let k = h.z * h.z * (a2 - 1.0) + 1.0;
+  let d = a2 / (PI * k * k);
   let fresnel = pow(max(1.0 - dot(wo, h), 0.0), 5.0);
   let facets = d * g2 / (4.0 * wo.z);
-  var conductor = metallic * (base + (vec3f(1.0) - base) * fresnel) * facets;
-  if (${has(FEATURE_METAL)} && !s.mitsuba) { conductor *= vec3f(1.0) + base * ((1.0 - s.once) / s.once); }
-  let chance = specularChance(s);
-  let pdf = (1.0 - chance) * diffuse + chance * g1 * d / (4.0 * wo.z);
+  var mirrors = metallic * (base + (vec3f(1.0) - base) * fresnel) * facets;
+  if (${has(FEATURE_METAL)} && !s.mitsuba) { mirrors *= vec3f(1.0) + base * ((1.0 - s.once) / s.once); }
+  var mirrored = 0.0;
+  if (${has(FEATURE_TRANSMISSION)} && glass > 0.0) {
+    // Glass reflects by the facet the light meets, a thin wall of it as a smooth one would
+    mirrored = dielectric(select(dot(wo, h), wo.z, s.thin), s.eta);
+    mirrors += vec3f(glass * mirrored * facets * select(1.0 / select(s.through, s.once, s.thin), 1.0, s.mitsuba));
+  }
+  let pdf = (1.0 - chance.x - chance.y) * diffuse + (chance.x + chance.y * mirrored) * g1 * d / (4.0 * wo.z);
   if (${has(FEATURE_SPECULAR)} && s.specular > 0.0) {
     // The dielectric's layer reflects 'layer' of the light that meets a facet. The diffuse part under it gets what
     // the layer does not reflect of all the light from wo, so the two together give back what they get. (Mitsuba's
     // surface: glTF's mix as written, the rest by the facet the light meets.)
     let layer = s.specular * (0.04 + 0.96 * fresnel);
     let under = select(1.0 - layerAlbedo(s), 1.0 - layer, s.mitsuba);
-    return Bsdf((1.0 - metallic) * (base * (diffuse * under) + vec3f(layer * facets * regain(s, 0.04 * s.specular))) + conductor, pdf);
+    return Bsdf(opaque * (base * (diffuse * under) + vec3f(layer * facets * regain(s, 0.04 * s.specular))) + mirrors, pdf);
   }
-  return Bsdf((1.0 - metallic) * base * diffuse + conductor, pdf);
+  return Bsdf(opaque * base * diffuse + mirrors, pdf);
 }
 
-// A direction to go on in; z is not above 0 when there is none
+// A direction to go on in; all zero when there is none
 fn sampleBsdf(s: Surface, wo: vec3f, uLobe: f32, u1: f32, u2: f32) -> vec3f {
-  let alpha = s.alpha;
-  if (uLobe < specularChance(s)) {
+  let chance = chances(s);
+  if (uLobe < chance.x + chance.y) {
+    // Glass reflects with Fresnel's chance and lets through otherwise: a thin wall as a smooth one would, with its
+    // own facets for what it lets through; solid glass by the facet
+    var pick = -1.0;
+    var crosses = false;
+    var alpha = s.alpha;
+    if (${has(FEATURE_TRANSMISSION)} && uLobe >= chance.x) {
+      pick = (uLobe - chance.x) / chance.y;
+      crosses = s.thin && pick >= dielectric(wo.z, s.eta);
+      if (crosses) { alpha = thinAlpha(alpha, s.eta); }
+    }
     // A visible normal of the GGX distribution (spherical caps), then the mirror direction
     let stretched = normalize(vec3f(wo.x * alpha, wo.y * alpha, wo.z));
     let phi = 2.0 * PI * u1;
     let z = (1.0 - u2) * (1.0 + stretched.z) - stretched.z;
     let r = sqrt(max(0.0, 1.0 - z * z));
     let m = normalize(vec3f((r * cos(phi) + stretched.x) * alpha, (r * sin(phi) + stretched.y) * alpha, z + stretched.z));
-    return m * (2.0 * dot(wo, m)) - wo;
+    let cosine = dot(wo, m);
+    let mirror = m * (2.0 * cosine) - wo;
+    if (crosses) { return select(vec3f(0.0), vec3f(mirror.xy, -mirror.z), mirror.z > 0.0); }
+    if (${has(FEATURE_TRANSMISSION)} && !s.thin && pick >= dielectric(cosine, s.eta)) {
+      let wi = wo * (-1.0 / s.eta) + m * (cosine / s.eta - sqrt(max(0.0, 1.0 - (1.0 - cosine * cosine) / (s.eta * s.eta))));
+      return select(vec3f(0.0), wi, wi.z < 0.0);
+    }
+    return select(vec3f(0.0), mirror, mirror.z > 0.0);
   }
   let r = sqrt(u1);
   let phi = 2.0 * PI * u2;
   return vec3f(r * cos(phi), r * sin(phi), sqrt(max(0.0, 1.0 - u1)));
 }
 
-// What the surface sends towards wo of the light from wi (above the true surface, in world space), and the density
-// of wi: with 'bent', the direction under the surface that is mirrored to wi counts too
+// What the surface sends towards wo of the light from wi (in world space), and the density of wi. A direction counts
+// where it leaves on wi's side of the true surface; with 'bent', the direction on the other side that is mirrored to
+// wi counts too.
 fn scatter(s: Surface, tangent: vec3f, bitangent: vec3f, ns: vec3f, ng: vec3f, bent: bool, wo: vec3f, wi: vec3f) -> Bsdf {
-  var bsdf = evalBsdf(s, wo, vec3f(dot(wi, tangent), dot(wi, bitangent), dot(wi, ns)));
+  let side = dot(wi, ng);
+  let local = vec3f(dot(wi, tangent), dot(wi, bitangent), dot(wi, ns));
+  var bsdf = Bsdf(vec3f(0.0), 0.0);
+  if (local.z * side > 0.0) { bsdf = evalBsdf(s, wo, local); }
   if (${has(FEATURE_NORMALS)} && bent) {
-    let under = wi - ng * (2.0 * dot(wi, ng));
-    let local = vec3f(dot(under, tangent), dot(under, bitangent), dot(under, ns));
-    if (local.z > 0.0) {
-      let mirrored = evalBsdf(s, wo, local);
+    let across = wi - ng * (2.0 * side);
+    let other = vec3f(dot(across, tangent), dot(across, bitangent), dot(across, ns));
+    if (other.z * side > 0.0) {
+      let mirrored = evalBsdf(s, wo, other);
       bsdf = Bsdf(bsdf.value + mirrored.value, bsdf.pdf + mirrored.pdf);
     }
   }
@@ -560,6 +678,17 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32) -> bool {
     }
     (*path).radiance += (*path).throughput * sp.emission * weight;
   }
+  // Solid glass takes from the light that crosses it, by the length of the way inside (Beer's law). A ray that meets
+  // the glass from behind has come that way.
+  var glass = vec4f(0.0);
+  var ior = 1.5;
+  var thin = true;
+  if (${has(FEATURE_TRANSMISSION)}) {
+    glass = tables[sp.material + 4u];
+    ior = tables[sp.material + 5u].x;
+    thin = bitcast<u32>(tables[sp.material + 5u].y) != 0u;
+    if (glass.w > 0.0 && !thin && !sp.front) { (*path).throughput *= exp(-glass.xyz * hit.t); }
+  }
   if ((*path).bounce >= params.maxBounces) { return false; }
 
   // Where the shading normal is not the triangle's own it may face away from where the path came, or send the path
@@ -578,8 +707,13 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32) -> bool {
   if (!(wo.z > 0.0)) { return false; }
   let alpha = max(sp.roughness * sp.roughness, 1e-3);
   var albedo = vec2f(1.0, 0.0);
-  if (${has(FEATURE_SPECULAR | FEATURE_METAL)}) { albedo = albedoAt(wo.z, sqrt(alpha)); }
-  let surface = Surface(sp.base, sp.metallic, alpha, tables[sp.material + 2u].w, albedo.x, albedo.y, mitsuba);
+  if (${has(FEATURE_SPECULAR | FEATURE_METAL | FEATURE_TRANSMISSION)}) { albedo = albedoAt(wo.z, sqrt(alpha)); }
+  let inside = !thin && !sp.front;
+  var through = albedo.x;
+  if (${has(FEATURE_TRANSMISSION)} && glass.w > 0.0) {
+    if (thin) { through = albedoAt(wo.z, sqrt(thinAlpha(alpha, ior))).x; } else { through = glassAt(wo.z, sqrt(alpha), ior, inside); }
+  }
+  let surface = Surface(sp.base, sp.metallic, alpha, tables[sp.material + 2u].w, albedo.x, albedo.y, mitsuba, glass.w, select(ior, 1.0 / ior, inside), thin, through);
   let pos = origin + direction * hit.t;
   let dim = ${rng.DIM_BOUNCE}u + (*path).bounce * ${rng.DIMS_PER_BOUNCE}u;
 
@@ -604,7 +738,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32) -> bool {
     let dist = length(toLight);
     let wi = toLight / dist;
     let cosLight = -dot(normalize(cross(le1, le2)), wi);
-    if (cosLight > 0.0 && dot(wi, ng) > 0.0) {
+    if (cosLight > 0.0 && (dot(wi, ng) > 0.0 || (${has(FEATURE_TRANSMISSION)} && glass.w > 0.0))) {
       let bsdf = scatter(surface, tangent, bitangent, ns, ng, bent, wo, wi);
       let lightPdf = luminance(tables[lb + 3u].xyz) * dist * dist / (totalPower * cosLight);
       if (bsdf.pdf > 0.0 && !occluded(pos, wi, dist * (1.0 - 1e-4), hit.instance, hit.triangle)) {
@@ -615,11 +749,12 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32) -> bool {
 
   // The direction to go on in
   let wiLocal = sampleBsdf(surface, wo, random(key, index, dim + ${rng.DIM_LOBE}u), random(key, index, dim + ${rng.DIM_BSDF_U}u), random(key, index, dim + ${rng.DIM_BSDF_V}u));
-  if (!(wiLocal.z > 0.0)) { return false; }
+  if (wiLocal.z == 0.0) { return false; }
   var wi = tangent * wiLocal.x + bitangent * wiLocal.y + ns * wiLocal.z;
+  // A reflected direction leaves above the true surface, one through glass below it
   let above = dot(wi, ng);
-  if (!(above > 0.0)) {
-    if (!(bent && above < 0.0)) { return false; }
+  if (!(above * wiLocal.z > 0.0)) {
+    if (!(bent && above != 0.0)) { return false; }
     wi -= ng * (2.0 * above);
   }
   let bsdf = scatter(surface, tangent, bitangent, ns, ng, bent, wo, wi);
@@ -628,7 +763,11 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32) -> bool {
   (*path).bounce += 1u;
   if ((*path).bounce >= params.rrStart) {
     let t = (*path).throughput;
-    let survive = min(sqrt(max(max(t.x, t.y), t.z)), 0.95);
+    // Inside solid glass radiance is larger by the square of the index and the weight smaller: the roulette judges
+    // the weight as it will be outside again
+    var outside = 1.0;
+    if (${has(FEATURE_TRANSMISSION)} && glass.w > 0.0 && !thin && (sp.front == (wiLocal.z < 0.0))) { outside = ior * ior; }
+    let survive = min(sqrt(max(max(t.x, t.y), t.z) * outside), 0.95);
     if (!(random(key, index, dim + ${rng.DIM_ROULETTE}u) < survive)) { return false; }
     (*path).throughput = t / survive;
   }

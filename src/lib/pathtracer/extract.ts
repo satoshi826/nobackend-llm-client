@@ -50,6 +50,12 @@ interface MaterialLike {
   roughnessMap?: TextureLike | null;
   metalnessMap?: TextureLike | null;
   emissiveMap?: TextureLike | null;
+  /** MeshPhysicalMaterial's glass: thickness 0 with no attenuation distance is a thin wall */
+  transmission?: number;
+  ior?: number;
+  thickness?: number;
+  attenuationColor?: ColorLike;
+  attenuationDistance?: number;
 }
 
 export interface ObjectLike {
@@ -166,6 +172,16 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
       normalScale: source.normalMap ? (source.normalScale?.x ?? 1) : undefined,
       emissiveTexture: source.emissiveMap ? texture(source.emissiveMap) : undefined
     };
+    if ((source.transmission ?? 0) > 0) {
+      made.transmission = source.transmission;
+      made.ior = source.ior ?? 1.5;
+      const attenuates = Number.isFinite(source.attenuationDistance ?? Infinity);
+      made.thinWalled = !((source.thickness ?? 0) > 0) && !attenuates;
+      if (source.attenuationColor && attenuates) {
+        made.attenuationColor = [source.attenuationColor.r, source.attenuationColor.g, source.attenuationColor.b];
+        made.attenuationDistance = source.attenuationDistance;
+      }
+    }
     const index = scene.materials.push(made) - 1;
     materialOf.set(source, index);
     return index;

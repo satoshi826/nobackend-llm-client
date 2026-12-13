@@ -117,6 +117,12 @@ def scenes():
         'meshes': [{'name': 'sphere', 'pos': sph[0], 'nor': sph[1], 'mat': metal},
                    {'name': 'light', 'pos': lq[0], 'nor': lq[1], 'mat': {'type': 'emitter', 'radiance': [10, 10, 10]}}],
         'env': [0.2, 0.2, 0.2], 'camera': cam}
+    out['glass_lit'] = {
+        'meshes': [{'name': 'sphere', 'pos': sph[0], 'nor': sph[1], 'mat': {'type': 'glass', 'roughness': 0.3, 'ior': 1.5}},
+                   {'name': 'floor', 'mat': dif([0.8, 0.8, 0.8]),
+                    **dict(zip(('pos', 'nor'), A([-2.5, -1.05, 2.5], [2.5, -1.05, 2.5], [2.5, -1.05, -2.5], [-2.5, -1.05, -2.5])))},
+                   {'name': 'light', 'pos': lq[0], 'nor': lq[1], 'mat': {'type': 'emitter', 'radiance': [10, 10, 10]}}],
+        'env': [0.2, 0.2, 0.2], 'camera': cam}
     return out
 
 
@@ -175,6 +181,9 @@ def mitsuba(name, spp, seed=0, w=256, h=256, variant=None):
         elif mat['type'] == 'metal':
             shape['bsdf'] = {'type': 'roughconductor', 'material': 'none', 'distribution': 'ggx',
                              'alpha': mat['roughness'] ** 2}
+        elif mat['type'] == 'glass':
+            shape['bsdf'] = {'type': 'roughdielectric', 'distribution': 'ggx', 'alpha': mat['roughness'] ** 2,
+                             'int_ior': mat['ior'], 'ext_ior': 1.0}
         elif mat['type'] == 'emitter':
             shape['bsdf'] = {'type': 'diffuse', 'reflectance': {'type': 'rgb', 'value': [0, 0, 0]}}
             shape['emitter'] = {'type': 'area', 'radiance': {'type': 'rgb', 'value': mat['radiance']}}

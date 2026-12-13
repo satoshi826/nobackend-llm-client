@@ -96,27 +96,45 @@ export function furnace(material: 'diffuse' | 'metal', segments = 256, rings = 1
 }
 
 /**
- * The furnace for every part of the surface at once (not in gen.py): white spheres under a sky of radiance 1, one
- * diffuse, one of rough metal, one of smoother metal, one diffuse under the dielectric's shiny layer, over a floor
- * whose normal texture tilts it by 64°. Nothing loses light, so the whole image is the sky's 1.
+ * The furnace for every part of the surface at once (not in gen.py): white spheres under a sky of radiance 1 —
+ * diffuse, rough metal, smoother metal; diffuse under the dielectric's shiny layer, solid rough glass, thin-walled
+ * glass — over a floor whose normal texture tilts it by 64°. Nothing loses light, so the whole image is the sky's 1.
  */
 export function furnaceAll(segments = 256, rings = 128): TestScene {
-  const layered: Material = { ...diffuse([1, 1, 1]), roughness: 0.5, specular: 1 };
+  const white = diffuse([1, 1, 1]);
+  const ball = (x: number, y: number, material: Material): { triangles: ReturnType<typeof sphere>; material: Material } => ({ triangles: sphere(0.38, segments, rings, [x, y, 0]), material });
   const { scene, camera } = build(
     [
-      { triangles: sphere(0.45, segments, rings, [-0.5, 0.5, 0]), material: diffuse([1, 1, 1]) },
-      { triangles: sphere(0.45, segments, rings, [0.5, 0.5, 0]), material: METAL },
-      { triangles: sphere(0.45, segments, rings, [-0.5, -0.5, 0]), material: { ...METAL, roughness: 0.2 } },
-      { triangles: sphere(0.45, segments, rings, [0.5, -0.5, 0]), material: layered },
-      { triangles: quad([-1.2, -1, 1.2], [1.2, -1, 1.2], [1.2, -1, -1.2], [-1.2, -1, -1.2]), material: { ...diffuse([1, 1, 1]), normalTexture: 0 } }
+      ball(-0.85, 0.45, white),
+      ball(0, 0.45, METAL),
+      ball(0.85, 0.45, { ...METAL, roughness: 0.2 }),
+      ball(-0.85, -0.45, { ...white, roughness: 0.5, specular: 1 }),
+      ball(0, -0.45, { ...white, roughness: 0.5, specular: 1, transmission: 1 }),
+      ball(0.85, -0.45, { ...white, roughness: 0.3, specular: 1, transmission: 1, thinWalled: true }),
+      { triangles: quad([-1.3, -0.95, 1.2], [1.3, -0.95, 1.2], [1.3, -0.95, -1.2], [-1.3, -0.95, -1.2]), material: { ...white, normalTexture: 0 } }
     ],
     [1, 1, 1],
     SPHERE_CAMERA
   );
-  const floor = scene.meshes[4];
+  const floor = scene.meshes[6];
   if (floor) floor.uvs = quadUvs(1, 1);
   scene.textures = [{ width: 1, height: 1, data: new Uint8Array([242, 128, 183, 255]) }];
   return { scene, camera };
+}
+
+const LAMP = quad([1.2, 2.2, 1.0], [1.2, 3.0, -0.4], [2.6, 2.4, -0.4], [2.6, 1.6, 1.0]);
+
+/** A sphere of rough solid glass over a white floor, lit by a quad that faces it, under a dim sky */
+export function glassLit(segments = 256, rings = 128): TestScene {
+  return build(
+    [
+      { triangles: sphere(1, segments, rings), material: { ...diffuse([1, 1, 1]), roughness: 0.3, specular: 1, transmission: 1, ior: 1.5 } },
+      { triangles: quad([-2.5, -1.05, 2.5], [2.5, -1.05, 2.5], [2.5, -1.05, -2.5], [-2.5, -1.05, -2.5]), material: diffuse([0.8, 0.8, 0.8]) },
+      { triangles: LAMP, material: emitter([10, 10, 10]) }
+    ],
+    [0.2, 0.2, 0.2],
+    SPHERE_CAMERA
+  );
 }
 
 /** The metal sphere lit by a quad that faces it, under a dim sky */
@@ -125,7 +143,7 @@ export function conductorLit(segments = 256, rings = 128): TestScene {
     [
       { triangles: sphere(1, segments, rings), material: METAL },
       // Wound so that its front faces the sphere
-      { triangles: quad([1.2, 2.2, 1.0], [1.2, 3.0, -0.4], [2.6, 2.4, -0.4], [2.6, 1.6, 1.0]), material: emitter([10, 10, 10]) }
+      { triangles: LAMP, material: emitter([10, 10, 10]) }
     ],
     [0.2, 0.2, 0.2],
     SPHERE_CAMERA

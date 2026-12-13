@@ -1,0 +1,218 @@
+// The reference renderer: a path tracer in plain TypeScript, slow and easy to check. The GPU renderer is tested
+// against it. A path goes on one segment at a time (advance), as the shader's does.
+import { ATTRIBUTE_WORDS, INSTANCE_WORDS, LIGHT_WORDS, luminance, MATERIAL_WORDS, readTables, TRIANGLE_WORDS, type PreparedScene, type Tables } from '../prepare.ts';
+import * as rng from '../rng.ts';
+import { cameraBasis, type Camera, type CameraBasis, type RenderOptions } from '../scene.ts';
+import { add, at, cross, dot, length, madd, maxComponent, mul, normalize, scale, sub, type Vec3 } from '../vec.ts';
+import { evalBsdf, sampleBsdf, surfaceAlpha, type Surface } from './bsdf.ts';
+import { NONE, Tracer, type Hit } from './trace.ts';
+
+/**
+ * How light is gathered: 'mis' samples the lights and the surface and weighs the two (what the GPU does); 'bsdf'
+ * only finds lights by scattering into them, 'light' only by sampling them. All three give the same image once
+ * converged, which the tests use.
+ */
+export type Strategy = 'mis' | 'bsdf' | 'light';
+
+interface Path {
+  origin: Vec3;
+  direction: Vec3;
+  throughput: Vec3;
+  radiance: Vec3;
+  bounce: number;
+  /** The density the surface gave the direction the path now travels in; negative for the camera's ray */
+  lastPdf: number;
+  /** The triangle the ray starts on */
+  instance: number;
+  triangle: number;
+}
+
+interface Context {
+  scene: PreparedScene;
+  tables: Tables;
+  tracer: Tracer;
+  options: RenderOptions;
+  strategy: Strategy;
+}
+
+const vec = (array: ArrayLike<number>, index: number): Vec3 => [at(array, index), at(array, index + 1), at(array, index + 2)];
+
+/** rows (3 of 4 numbers, from `base`) applied to a point */
+const transformPoint = (m: ArrayLike<number>, base: number, p: Vec3): Vec3 => [
+  at(m, base) * p[0] + at(m, base + 1) * p[1] + at(m, base + 2) * p[2] + at(m, base + 3),
+  at(m, base + 4) * p[0] + at(m, base + 5) * p[1] + at(m, base + 6) * p[2] + at(m, base + 7),
+  at(m, base + 8) * p[0] + at(m, base + 9) * p[1] + at(m, base + 10) * p[2] + at(m, base + 11)
+];
+
+/** Two unit vectors that make a right-handed frame with n (Duff et al. 2017) */
+function frame(n: Vec3): [Vec3, Vec3] {
+  const sign = n[2] >= 0 ? 1 : -1;
+  const a = -1 / (sign + n[2]);
+  const b = n[0] * n[1] * a;
+  return [
+    [1 + sign * n[0] * n[0] * a, sign * b, -sign * n[0]],
+    [b, sign + n[1] * n[1] * a, -n[1]]
+  ];
+}
+
+const powerHeuristic = (a: number, b: number): number => (a * a) / (a * a + b * b);
+
+/** The direction of the camera's ray for a sample of a pixel */
+export function cameraRay(basis: CameraBasis, options: RenderOptions, pixel: number, key: number, sample: number): Vec3 {
+  const x = ((pixel % options.width) + rng.random(key, sample, rng.DIM_PIXEL_X)) / options.width;
+  const y = (Math.floor(pixel / options.width) + rng.random(key, sample, rng.DIM_PIXEL_Y)) / options.height;
+  return normalize(add(basis.forward, add(scale(basis.right, 2 * x - 1), scale(basis.up, 1 - 2 * y))));
+}
+
+/** What shading knows of the point a ray hit. Only this function knows how the buffers hold it. */
+interface SurfacePoint {
+  /** The geometric normal, on the side the ray came from */
+  ng: Vec3;
+  /** The shading normal, on the same side */
+  ns: Vec3;
+  /** Whether the ray met the side the triangle winds counter-clockwise */
+  front: boolean;
+  /** Where the material's record starts in the tables */
+  material: number;
+}
+
+function surfaceAt(ctx: Context, hit: Hit, direction: Vec3): SurfacePoint {
+  const { scene, tables } = ctx;
+  const m = tables.floats;
+  const ib = tables.instances + hit.instance * INSTANCE_WORDS;
+  const tb = hit.triangle * TRIANGLE_WORDS;
+  const ab = hit.triangle * ATTRIBUTE_WORDS;
+  const p0 = transformPoint(m, ib + 12, vec(scene.triangles, tb));
+  const e1 = sub(transformPoint(m, ib + 12, vec(scene.triangles, tb + 4)), p0);
+  const e2 = sub(transformPoint(m, ib + 12, vec(scene.triangles, tb + 8)), p0);
+  const face = cross(e1, e2);
+  const front = dot(face, direction) < 0;
+  const ng = scale(normalize(face), front ? 1 : -1);
+  // The corners' normals weighed, then taken to world space (by the transpose of world-to-object)
+  const w = 1 - hit.u - hit.v;
+  const local = add(add(scale(vec(scene.attributes, ab), w), scale(vec(scene.attributes, ab + 4), hit.u)), scale(vec(scene.attributes, ab + 8), hit.v));
+  const ns = normalize([
+    at(m, ib) * local[0] + at(m, ib + 4) * local[1] + at(m, ib + 8) * local[2],
+    at(m, ib + 1) * local[0] + at(m, ib + 5) * local[1] + at(m, ib + 9) * local[2],
+    at(m, ib + 2) * local[0] + at(m, ib + 6) * local[1] + at(m, ib + 10) * local[2]
+  ]);
+  return { ng, ns: dot(ns, ng) < 0 ? scale(ns, -1) : ns, front, material: tables.materials + at(tables.words, ib + 25) * MATERIAL_WORDS };
+}
+
+/** Takes the path one segment further. False when the path has ended (its radiance is then final). */
+function advance(ctx: Context, path: Path, key: number, sample: number): boolean {
+  const { tables, tracer, options, strategy } = ctx;
+  const hit = tracer.closest(path.origin, path.direction, Infinity, path.instance, path.triangle);
+  if (!hit) {
+    path.radiance = add(path.radiance, mul(path.throughput, tables.environment));
+    return false;
+  }
+  const { ng, ns, front, material } = surfaceAt(ctx, hit, path.direction);
+  const emission = vec(tables.floats, material + 4);
+
+  if (front && luminance(emission) > 0) {
+    let weight = 1;
+    if (path.lastPdf >= 0) {
+      if (strategy === 'light') weight = 0;
+      else if (strategy === 'mis') {
+        const lightPdf = (luminance(emission) * hit.t * hit.t) / (tables.totalPower * -dot(ng, path.direction));
+        weight = powerHeuristic(path.lastPdf, lightPdf);
+      }
+    }
+    path.radiance = madd(path.radiance, mul(path.throughput, emission), weight);
+  }
+  if (path.bounce >= options.maxBounces) return false;
+
+  const [tangent, bitangent] = frame(ns);
+  const toLocal = (v: Vec3): Vec3 => [dot(v, tangent), dot(v, bitangent), dot(v, ns)];
+  const wo = toLocal(scale(path.direction, -1));
+  if (!(wo[2] > 0)) return false;
+  const surface: Surface = {
+    baseColor: vec(tables.floats, material),
+    metallic: at(tables.floats, material + 3),
+    alpha: surfaceAlpha(at(tables.floats, material + 7)),
+    separable: options.masking === 'separable'
+  };
+  const position = madd(path.origin, path.direction, hit.t);
+  const dim = rng.DIM_BOUNCE + path.bounce * rng.DIMS_PER_BOUNCE;
+  const random = (dimension: number): number => rng.random(key, sample, dim + dimension);
+
+  // A point on a light
+  if (tables.lightCount > 0 && strategy !== 'bsdf') {
+    const u = random(rng.DIM_LIGHT);
+    let lo = 0;
+    let hi = tables.lightCount - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (u < at(tables.floats, tables.lights + mid * LIGHT_WORDS + 3)) hi = mid;
+      else lo = mid + 1;
+    }
+    const lb = tables.lights + lo * LIGHT_WORDS;
+    const le1 = vec(tables.floats, lb + 4);
+    const le2 = vec(tables.floats, lb + 8);
+    const radiance = vec(tables.floats, lb + 12);
+    const su = Math.sqrt(random(rng.DIM_LIGHT_U));
+    const sv = random(rng.DIM_LIGHT_V);
+    const point = add(vec(tables.floats, lb), add(scale(le1, su * (1 - sv)), scale(le2, su * sv)));
+    const toLight = sub(point, position);
+    const distance = length(toLight);
+    const wi = scale(toLight, 1 / distance);
+    const cosLight = -dot(normalize(cross(le1, le2)), wi);
+    if (cosLight > 0 && dot(wi, ng) > 0) {
+      const bsdf = evalBsdf(surface, wo, toLocal(wi));
+      const lightPdf = (luminance(radiance) * distance * distance) / (tables.totalPower * cosLight);
+      if (bsdf.pdf > 0 && !tracer.occluded(position, wi, distance * (1 - 1e-4), hit.instance, hit.triangle)) {
+        const weight = strategy === 'mis' ? powerHeuristic(lightPdf, bsdf.pdf) : 1;
+        path.radiance = madd(path.radiance, mul(path.throughput, mul(bsdf.value, radiance)), weight / lightPdf);
+      }
+    }
+  }
+
+  // The direction to go on in
+  const wiLocal = sampleBsdf(surface, wo, random(rng.DIM_LOBE), random(rng.DIM_BSDF_U), random(rng.DIM_BSDF_V));
+  if (!wiLocal) return false;
+  const wi = add(add(scale(tangent, wiLocal[0]), scale(bitangent, wiLocal[1])), scale(ns, wiLocal[2]));
+  if (!(dot(wi, ng) > 0)) return false;
+  const bsdf = evalBsdf(surface, wo, wiLocal);
+  if (!(bsdf.pdf > 0)) return false;
+  path.throughput = mul(path.throughput, scale(bsdf.value, 1 / bsdf.pdf));
+  path.bounce++;
+  if (path.bounce >= options.rrStart) {
+    const survive = Math.min(maxComponent(path.throughput), 0.95);
+    if (!(random(rng.DIM_ROULETTE) < survive)) return false;
+    path.throughput = scale(path.throughput, 1 / survive);
+  }
+  path.origin = position;
+  path.direction = wi;
+  path.lastPdf = bsdf.pdf;
+  path.instance = hit.instance;
+  path.triangle = hit.triangle;
+  return true;
+}
+
+export interface CpuResult {
+  /** r, g, b, 1 for each pixel rendered, rows from the top: the mean of the samples */
+  pixels: Float32Array;
+  /** Samples left out because they were not finite */
+  dropped: number;
+}
+
+/** Renders the pixels from `first` up to `end` (numbered row by row from the top left); the whole image without them */
+export function renderCpu(scene: PreparedScene, camera: Camera, options: RenderOptions, strategy: Strategy = 'mis', first = 0, end = options.width * options.height): CpuResult {
+  const ctx: Context = { scene, tables: readTables(scene.tables), tracer: new Tracer(scene), options, strategy };
+  const basis = cameraBasis(camera, options.width, options.height);
+  const pixels = new Float32Array((end - first) * 4);
+  let dropped = 0;
+  for (let pixel = first; pixel < end; pixel++) {
+    const key = rng.pixelKey(options.seed, options.frame, pixel);
+    let sum: Vec3 = [0, 0, 0];
+    for (let sample = 0; sample < options.samples; sample++) {
+      const path: Path = { origin: basis.position, direction: cameraRay(basis, options, pixel, key, sample), throughput: [1, 1, 1], radiance: [0, 0, 0], bounce: 0, lastPdf: -1, instance: NONE, triangle: NONE };
+      while (advance(ctx, path, key, sample));
+      if (path.radiance.every(Number.isFinite)) sum = add(sum, path.radiance);
+      else dropped++;
+    }
+    pixels.set([...scale(sum, 1 / options.samples), 1], (pixel - first) * 4);
+  }
+  return { pixels, dropped };
+}

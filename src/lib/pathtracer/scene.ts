@@ -1,0 +1,82 @@
+// The scene description: what the renderers are given. Typed arrays and small values only, so it crosses to a worker
+// as it is, and nothing in it knows three.js.
+import { cross, normalize, scale, sub, type Vec3 } from './vec.ts';
+
+export interface Mesh {
+  /** x, y, z of each vertex, in the mesh's own space */
+  positions: Float32Array;
+  /** The normal of each vertex; without them a triangle is shaded flat */
+  normals?: Float32Array;
+  /** Three vertex numbers for each triangle; without them the vertices are taken three by three */
+  indices?: Uint32Array;
+}
+
+/**
+ * glTF's metallic-roughness material, in linear sRGB. For now a mix of a diffuse surface (metallic 0) and a rough
+ * conductor whose reflectance at normal incidence is baseColor (metallic 1): no specular layer on the diffuse part.
+ * Surfaces reflect on both sides; emission leaves the front side only (the side the triangle winds counter-clockwise).
+ */
+export interface Material {
+  baseColor: Vec3;
+  metallic: number;
+  roughness: number;
+  /** Radiance emitted */
+  emission: Vec3;
+}
+
+export interface Instance {
+  mesh: number;
+  material: number;
+  /** Object space to world, the upper three rows of the 4×4 matrix, row by row (12 numbers); identity without it */
+  transform?: Float32Array;
+}
+
+export interface Scene {
+  meshes: Mesh[];
+  materials: Material[];
+  instances: Instance[];
+  /** Radiance arriving from every direction that leaves the scene */
+  environment: Vec3;
+}
+
+export interface Camera {
+  position: Vec3;
+  target: Vec3;
+  up: Vec3;
+  /** Vertical field of view, in degrees */
+  fovY: number;
+}
+
+export interface RenderOptions {
+  width: number;
+  height: number;
+  /** Samples for each pixel */
+  samples: number;
+  /** The most surfaces a path scatters at */
+  maxBounces: number;
+  /** The bounce from which a path may be ended at random (Russian roulette) */
+  rrStart: number;
+  seed: number;
+  frame: number;
+  /**
+   * The masking-shadowing term of the conductor: 'correlated' is glTF's (height-correlated Smith); 'separable' is
+   * the one Mitsuba's roughconductor uses, to compare with it
+   */
+  masking: 'correlated' | 'separable';
+}
+
+/** Rays through the image plane: direction = normalize(forward + x·right + y·up) for x, y in [-1, 1], y up */
+export interface CameraBasis {
+  position: Vec3;
+  forward: Vec3;
+  right: Vec3;
+  up: Vec3;
+}
+
+export function cameraBasis(camera: Camera, width: number, height: number): CameraBasis {
+  const forward = normalize(sub(camera.target, camera.position));
+  const right = normalize(cross(forward, camera.up));
+  const up = cross(right, forward);
+  const tan = Math.tan((camera.fovY * Math.PI) / 360);
+  return { position: camera.position, forward, right: scale(right, (tan * width) / height), up: scale(up, tan) };
+}

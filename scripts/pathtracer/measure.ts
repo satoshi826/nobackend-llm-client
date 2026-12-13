@@ -1,9 +1,9 @@
 // Measures our path tracer in a real browser on this machine's GPU, beside three-gpu-pathtracer (TGP) and MuTracer
-// (MU), and writes out/measure.json; scoreboard.ts turns that into scoreboard.md.
+// (MU), and writes out/measure.json; scoreboard.md is written from it by hand.
 //
 //   node --no-warnings=ExperimentalWarning scripts/pathtracer/measure.ts [section ...]
 //
-// Sections (all without arguments): probe, determinism, accuracy, speed, error, limits, webkit, software.
+// Sections (all without arguments): probe, determinism, accuracy, speed, error, schedule, limits, webkit, software.
 // Needs: `npm ci` in trial/ (the page and the two other renderers), the Mitsuba references in trial/out/mitsuba
 // (py/refs.sh), and for the comparison with the CPU reference, out/cpu (cpu.ts).
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -212,6 +212,31 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
         points.push({ samples: spp, ms: num(field(r.report, 'run').ms), relMse: relMse(r.pixels, ref) });
       }
       out[renderer] = points;
+    }
+    return out;
+  },
+
+  /** How the way the work is cut up changes the time (never the image): the renderer's defaults come from this */
+  async schedule(browser) {
+    const out: Record<string, number> = {};
+    const base = { renderer: 'ours', scene: 'cornell', w: 1280, h: 720, bounces: 8, spp: 128, where: 'page', readback: false, warmSpp: 4, timeoutMs: 300000 };
+    const cuts: Record<string, object> = {
+      'the whole image, 1 segment a dispatch': { slicePixels: 1280 * 720, segments: 1 },
+      'the whole image, 1 segment, finished looked at every 4 passes': { slicePixels: 1280 * 720, segments: 1, checkEvery: 4 },
+      'the whole image, 1 segment, finished looked at every 16 passes': { slicePixels: 1280 * 720, segments: 1, checkEvery: 16 },
+      'the whole image, 2 segments': { slicePixels: 1280 * 720, segments: 2 },
+      'the whole image, 8 segments': { slicePixels: 1280 * 720, segments: 8 },
+      'the whole image, 32 segments': { slicePixels: 1280 * 720, segments: 32 },
+      'time budget 30 ms, 1 segment': { segments: 1 },
+      'slices of 65,536 pixels, 1 segment': { slicePixels: 65536, segments: 1 }
+    };
+    for (const [name, schedule] of Object.entries(cuts)) {
+      const times: number[] = [];
+      for (let i = 0; i < 3; i++) {
+        const r = await run(browser, { ...base, schedule });
+        times.push(r.ok ? num(field(r.report, 'run').ms) / 128 : NaN);
+      }
+      out[name] = median(times);
     }
     return out;
   },

@@ -12,6 +12,12 @@ import { FUNCTIONS, KERNEL, PARAMS_BYTES, PATH_BYTES, PATH_HEADER_BYTES, PRESENT
 /** The most samples a pixel takes: its sum is a 32-bit float, and past this the last samples would be rounded away */
 export const MAX_SAMPLES = 65536;
 
+// Measured on the Cornell box at 1280×720 (scripts/pathtracer/measure.ts schedule): one segment a dispatch keeps
+// every invocation doing the same work and is the fastest; asking whether a tile is finished costs a read-back, so
+// it is asked every few passes
+const DEFAULT_SEGMENTS = 1;
+const DEFAULT_CHECK_EVERY = 8;
+
 /** How the work is cut up. None of it changes the image. */
 export interface Schedule {
   /** Pixels whose paths are held at once; the device's limits may make it fewer */
@@ -20,6 +26,8 @@ export interface Schedule {
   slicePixels?: number;
   /** Segments a dispatch takes each path further, at most */
   segments?: number;
+  /** Passes over a tile between two looks at whether the tile is finished */
+  checkEvery?: number;
   /** The time one dispatch should take, in milliseconds */
   budgetMs?: number;
   /** Stop after this many passes over a tile, finished or not (to take the render up again later) */
@@ -163,7 +171,7 @@ export class Renderer {
     words[11] = options.samples;
     words[15] = options.maxBounces;
     words.set([options.rrStart, options.seed, options.frame, options.masking === 'separable' ? 1 : 0], 16);
-    words[24] = schedule.segments ?? 8;
+    words[24] = schedule.segments ?? DEFAULT_SEGMENTS;
 
     const result: RenderResult = { done: false, passes: 0, dispatches: 0, dropped: 0, cutoff: 0 };
     const budget = schedule.budgetMs ?? 30;
@@ -184,18 +192,22 @@ export class Renderer {
           pass.setBindGroup(0, current.bindings);
           pass.dispatchWorkgroups(Math.ceil(sliceCount / 64));
           pass.end();
+          // Keep each dispatch near the budget: long ones stall the page and can lose the device. A dispatch is
+          // timed alone, after the ones before it are done; once a dispatch covers the whole tile, one in eight is
+          const timed = schedule.slicePixels === undefined && (sliceCount < tileCount || result.dispatches % 8 === 0);
+          if (timed) await device.queue.onSubmittedWorkDone();
           const start = performance.now();
           device.queue.submit([encoder.finish()]);
           result.dispatches++;
           sliceStart += sliceCount;
-          if (schedule.slicePixels === undefined) {
-            // Keep each dispatch near the budget: long ones stall the page and can lose the device
+          if (timed) {
             await device.queue.onSubmittedWorkDone();
             const took = Math.max(performance.now() - start, 0.5);
-            if (sliceCount === this.slicePixels) this.slicePixels = Math.max(4096, Math.min(64 * 65535, Math.round((this.slicePixels * Math.min(4, Math.max(0.25, budget / took))) / 64) * 64));
+            if (sliceCount === this.slicePixels || sliceCount === tileCount) this.slicePixels = Math.max(4096, Math.min(64 * 65535, Math.round((sliceCount * Math.min(4, Math.max(0.25, budget / took))) / 64) * 64));
           }
         }
         result.passes++;
+        if (result.passes % (schedule.checkEvery ?? DEFAULT_CHECK_EVERY) !== 0 && result.passes !== schedule.maxPasses) continue;
         const counters = await this.readCounters(current.paths);
         result.dropped = at(counters, 1);
         result.cutoff = at(counters, 2);

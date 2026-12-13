@@ -59,10 +59,24 @@ const COPY_DST = 0x8;
 const UNIFORM = 0x40;
 const STORAGE = 0x80;
 const MAP_MODE_READ = 0x1;
+// GPUTextureUsage
+const TEXTURE_COPY_DST = 0x2;
+const TEXTURE_BINDING = 0x4;
 
 interface GpuScene {
   prepared: PreparedScene;
   buffers: GPUBuffer[];
+  textures: GPUTextureView;
+}
+
+/** The scene's textures as the shader reads them: one layer each, refused with a reason when the device cannot hold them */
+export function uploadTextures(device: GPUDevice, { width, height, layers, data }: PreparedScene['textures']): GPUTextureView {
+  const { maxTextureDimension2D, maxTextureArrayLayers } = device.limits;
+  if (width > maxTextureDimension2D || height > maxTextureDimension2D) throw new Error(`Too large for this device: a texture of ${width} × ${height}, and a side is at most ${maxTextureDimension2D}`);
+  if (layers > maxTextureArrayLayers) throw new Error(`Too many for this device: ${layers} textures, and it holds ${maxTextureArrayLayers}`);
+  const texture = device.createTexture({ size: [width, height, layers], format: 'rgba8unorm', usage: TEXTURE_BINDING | TEXTURE_COPY_DST });
+  device.queue.writeTexture({ texture }, data, { bytesPerRow: width * 4, rowsPerImage: height }, [width, height, layers]);
+  return texture.createView({ dimension: '2d-array' });
 }
 
 export class Renderer {
@@ -127,7 +141,7 @@ export class Renderer {
       this.storage("the triangles' attributes", prepared.attributes.byteLength, prepared.attributes),
       this.storage('the instances, materials and lights', prepared.tables.byteLength, prepared.tables)
     ];
-    const uploaded = { prepared, buffers };
+    const uploaded = { prepared, buffers, textures: uploadTextures(this.device, prepared.textures) };
     this.scenes.set(scene, uploaded);
     return uploaded;
   }
@@ -152,7 +166,7 @@ export class Renderer {
       if (from && from.paths.byteLength !== PATH_HEADER_BYTES + tilePixels * PATH_BYTES) throw new Error('The checkpoint was made with another tile size');
       const bindings = device.createBindGroup({
         layout: this.pipeline.getBindGroupLayout(0),
-        entries: [this.params, ...this.upload(scene).buffers, paths, accum].map((buffer, binding) => ({ binding, resource: { buffer } }))
+        entries: [...[this.params, ...this.upload(scene).buffers, paths, accum].map((buffer, binding) => ({ binding, resource: { buffer } })), { binding: 7, resource: this.upload(scene).textures }]
       });
       this.current = { key, scene, pixels, tilePixels, accum, paths, bindings, tile: from?.tile ?? 0 };
     }

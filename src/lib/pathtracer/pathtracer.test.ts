@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { evalBsdf, sampleBsdf, type Surface } from './cpu/bsdf.ts';
+import { extractCamera, extractScene, type ObjectLike } from './extract.ts';
 import { renderCpu, type Strategy } from './cpu/render.ts';
 import { Tracer } from './cpu/trace.ts';
 import { prepareScene, readTables, TRIANGLE_WORDS } from './prepare.ts';
 import { hash32, pixelKey, random } from './rng.ts';
-import type { RenderOptions, Scene } from './scene.ts';
+import type { RenderOptions, Scene, Wrap } from './scene.ts';
 import { cornell, furnace } from './test-scenes.ts';
+import { sampleTexture } from './texture.ts';
 import { at, type Vec3 } from './vec.ts';
 
 // The statistical checks pass with other seeds too (tried: 1, 100, 200, 300)
@@ -220,5 +222,112 @@ describe('the reference renderer', () => {
     const a = mean(renderCpu(prepareScene(scene), camera, options).pixels);
     const b = mean(renderCpu(prepareScene(moved), camera, options).pixels);
     expect(Math.abs(a - b) / a).toBeLessThan(0.01);
+  });
+});
+
+describe('textures', () => {
+  /** A square before the origin (z = -1, x and y in 0..1, u = x, v = 1 - y) carrying a 2×2 texture */
+  const square = (wrap: Wrap, alphaCutoff?: number): Scene => ({
+    meshes: [{ positions: new Float32Array([0, 0, -1, 1, 0, -1, 1, 1, -1, 0, 0, -1, 1, 1, -1, 0, 1, -1]), uvs: new Float32Array([0, 1, 1, 1, 1, 0, 0, 1, 1, 0, 0, 0]) }],
+    materials: [{ baseColor: [1, 1, 1], metallic: 0, roughness: 1, emission: [0, 0, 0], baseColorTexture: 0, alphaCutoff }],
+    instances: [{ mesh: 0, material: 0 }],
+    // Top row: black, white. Bottom row: sRGB 188 (half as bright as white), white with alpha 0.
+    textures: [{ width: 2, height: 2, data: new Uint8Array([0, 0, 0, 255, 255, 255, 255, 255, 188, 188, 188, 255, 255, 255, 255, 0]), wrapU: wrap, wrapV: wrap }],
+    environment: [0, 0, 0]
+  });
+
+  it("gives a pixel's own colour at its middle, decoded from sRGB, and weighs the four around a point", () => {
+    const prepared = prepareScene(square('clamp'));
+    const tables = readTables(prepared.tables);
+    expect(sampleTexture(prepared, tables, 0, 0.25, 0.25)).toEqual([0, 0, 0, 1]);
+    expect(sampleTexture(prepared, tables, 0, 0.75, 0.25)).toEqual([1, 1, 1, 1]);
+    expect(sampleTexture(prepared, tables, 0, 0.25, 0.75)[0]).toBeCloseTo(0.5, 2);
+    // Half-way between black and white the light is halved, not the byte
+    expect(sampleTexture(prepared, tables, 0, 0.5, 0.25)[0]).toBeCloseTo(0.5, 6);
+    expect(sampleTexture(prepared, tables, 0, 0.75, 0.5)[3]).toBeCloseTo(0.5, 6);
+  });
+
+  it('goes on outside 0..1 as the texture says', () => {
+    const red = (wrap: Wrap, u: number): number => {
+      const prepared = prepareScene(square(wrap));
+      return at(sampleTexture(prepared, readTables(prepared.tables), 0, u, 0.25), 0);
+    };
+    // u = 1.25: the first pixel again when repeated, the last when clamped or mirrored
+    expect(red('repeat', 1.25)).toBe(0);
+    expect(red('clamp', 1.25)).toBe(1);
+    expect(red('mirror', 1.25)).toBe(1);
+    expect(red('mirror', 1.75)).toBe(0);
+    expect(red('repeat', -0.25)).toBe(1);
+  });
+
+  it('lets a ray through where alpha is below the cutoff, and only there', () => {
+    const NO = 0xffffffff;
+    const hits = (scene: Scene, x: number, y: number): boolean => new Tracer(prepareScene(scene)).closest([x, y, 0], [0, 0, -1], Infinity, NO, NO) !== null;
+    // The pixel with alpha 0 is the bottom right one: v > 0.5, so y < 0.5
+    expect(hits(square('clamp', 0.5), 0.9, 0.1)).toBe(false);
+    expect(hits(square('clamp', 0.5), 0.1, 0.1)).toBe(true);
+    expect(hits(square('clamp', 0.5), 0.9, 0.9)).toBe(true);
+    expect(hits(square('clamp'), 0.9, 0.1)).toBe(true);
+    expect(new Tracer(prepareScene(square('clamp', 0.5))).occluded([0.9, 0.1, 0], [0, 0, -1], 10, NO, NO)).toBe(false);
+  });
+});
+
+describe('taking a scene from three.js', () => {
+  // Objects shaped as three.js's are, holding only what is read of them
+  const attribute = (values: number[], itemSize: number) => ({
+    count: values.length / itemSize,
+    getX: (i: number) => values[i * itemSize] ?? 0,
+    getY: (i: number) => values[i * itemSize + 1] ?? 0,
+    getZ: (i: number) => values[i * itemSize + 2] ?? 0
+  });
+  const geometry = {
+    attributes: { position: attribute([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0], 3), uv: attribute([0, 0, 1, 0, 1, 1, 0, 1], 2) },
+    index: attribute([0, 1, 2, 0, 2, 3], 1),
+    groups: [
+      { start: 0, count: 3, materialIndex: 0 },
+      { start: 3, count: 3, materialIndex: 1 }
+    ]
+  };
+  // Two rows: red over green; three.js would flip it on upload
+  const map = { image: { width: 1, height: 2, data: new Uint8Array([255, 0, 0, 255, 0, 255, 0, 255]) }, wrapS: 1000, wrapT: 1002, flipY: true };
+  const red = { color: { r: 1, g: 0.5, b: 0.25 }, metalness: 0.2, roughness: 0.7, emissive: { r: 1, g: 1, b: 0 }, emissiveIntensity: 3, map };
+  const cut = { map, alphaTest: 0.5, opacity: 0.8 };
+  // Column by column: moved by (5, 6, 7)
+  const moved = { elements: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 6, 7, 1] };
+  const identity = { elements: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] };
+  const root: ObjectLike = {
+    matrixWorld: identity,
+    children: [
+      { isMesh: true, geometry, material: [red, cut], matrixWorld: moved, children: [] },
+      { isMesh: true, geometry, material: red, matrixWorld: identity, children: [] },
+      { isMesh: true, visible: false, geometry, material: cut, matrixWorld: identity, children: [] }
+    ]
+  };
+
+  it('reads meshes, materials, textures and where things are, sharing what three.js shares', () => {
+    const scene = extractScene(root, [1, 1, 1]);
+    // The two groups, then the whole geometry; the hidden mesh is left out
+    expect(scene.instances.map((i) => [i.mesh, i.material])).toEqual([
+      [0, 0],
+      [1, 1],
+      [2, 0]
+    ]);
+    expect(Array.from(scene.meshes[1]?.indices ?? [])).toEqual([0, 2, 3]);
+    expect(Array.from(scene.meshes[2]?.indices ?? [])).toEqual([0, 1, 2, 0, 2, 3]);
+    expect(Array.from(scene.instances[0]?.transform ?? [])).toEqual([1, 0, 0, 5, 0, 1, 0, 6, 0, 0, 1, 7]);
+    expect(scene.materials).toEqual([
+      { baseColor: [1, 0.5, 0.25], metallic: 0.2, roughness: 0.7, emission: [3, 3, 0], baseColorTexture: 0, alpha: 1, alphaCutoff: undefined },
+      { baseColor: [1, 1, 1], metallic: 0, roughness: 1, emission: [0, 0, 0], baseColorTexture: 0, alpha: 0.8, alphaCutoff: 0.5 }
+    ]);
+    // One texture for the one map, its rows turned over (flipY), so that v = 0 is three.js's bottom row
+    expect(scene.textures).toEqual([{ width: 1, height: 2, data: new Uint8Array([0, 255, 0, 255, 255, 0, 0, 255]), wrapU: 'repeat', wrapV: 'mirror' }]);
+    // And it is a scene the renderers take
+    expect(prepareScene(scene).textures.layers).toBe(1);
+  });
+
+  it('reads a camera from its world matrix', () => {
+    // At (1, 2, 3), turned to look down +x: its own -z is world +x, its own +y stays up
+    const camera = extractCamera({ fov: 40, matrixWorld: { elements: [0, 0, 1, 0, 0, 1, 0, 0, -1, 0, 0, 0, 1, 2, 3, 1] } });
+    expect(camera).toEqual({ position: [1, 2, 3], target: [2, 2, 3], up: [0, 1, 0], fovY: 40 });
   });
 });

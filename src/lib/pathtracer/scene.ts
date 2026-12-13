@@ -7,8 +7,23 @@ export interface Mesh {
   positions: Float32Array;
   /** The normal of each vertex; without them a triangle is shaded flat */
   normals?: Float32Array;
+  /** Where each vertex is in the textures (u, v; v runs down the image, as in glTF); without them (0, 0) */
+  uvs?: Float32Array;
   /** Three vertex numbers for each triangle; without them the vertices are taken three by three */
   indices?: Uint32Array;
+}
+
+/** How a texture goes on outside 0..1 */
+export type Wrap = 'repeat' | 'clamp' | 'mirror';
+
+/** An image: 8 bits each of r, g, b, a for each pixel, rows from the top. Colour is sRGB-encoded, alpha is not. */
+export interface Texture {
+  width: number;
+  height: number;
+  data: Uint8Array;
+  /** 'repeat' without them */
+  wrapU?: Wrap;
+  wrapV?: Wrap;
 }
 
 /**
@@ -22,6 +37,12 @@ export interface Material {
   roughness: number;
   /** Radiance emitted */
   emission: Vec3;
+  /** The texture (its number in the scene) whose colour multiplies baseColor and whose alpha multiplies alpha */
+  baseColorTexture?: number;
+  /** 1 without it */
+  alpha?: number;
+  /** Where alpha is below this the surface is not there (glTF's MASK); without it the surface is whole */
+  alphaCutoff?: number;
 }
 
 export interface Instance {
@@ -35,6 +56,7 @@ export interface Scene {
   meshes: Mesh[];
   materials: Material[];
   instances: Instance[];
+  textures?: Texture[];
   /** Radiance arriving from every direction that leaves the scene */
   environment: Vec3;
 }

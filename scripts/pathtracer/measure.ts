@@ -3,7 +3,8 @@
 //
 //   node --no-warnings=ExperimentalWarning scripts/pathtracer/measure.ts [section ...]
 //
-// Sections (all without arguments): probe, determinism, accuracy, speed, error, schedule, limits, webkit, software.
+// Sections (all without arguments): probe, determinism, accuracy, speed, error, sponza, schedule, limits, webkit,
+// software.
 // Needs: `npm ci` in trial/ (the page and the two other renderers), the Mitsuba references in trial/out/mitsuba
 // (py/refs.sh), and for the comparison with the CPU reference, out/cpu (cpu.ts).
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -75,6 +76,31 @@ const record = (value: unknown): Record<string, unknown> => (typeof value === 'o
 const field = (report: Record<string, unknown>, name: string): Record<string, unknown> => record(report[name]);
 const sameBits = (a: Float32Array | null, b: Float32Array | null): boolean => !!a && !!b && Buffer.from(a.buffer).equals(Buffer.from(b.buffer));
 
+/** Each job in turn, `count` rounds: the time for a sample (median, min, max), the memory, and our shader's compile time */
+async function rounds(browser: Browser, samples: number, jobs: Record<string, Config>, count = 5): Promise<unknown> {
+  const times: Record<string, number[]> = {};
+  const memory: Record<string, number> = {};
+  const scene: Record<string, number> = {};
+  const compile: number[] = [];
+  for (let round = 0; round < count; round++) {
+    for (const [name, cfg] of Object.entries(jobs)) {
+      const r = await run(browser, cfg);
+      if (!r.ok) throw new Error(`${name}: ${r.error}`);
+      (times[name] ??= []).push(num(field(r.report, 'run').ms) / samples);
+      memory[name] = num(field(r.report, 'mem').peak) / 2 ** 20;
+      scene[name] = num(r.report.sceneMs) + (typeof r.report.extractMs === 'number' ? r.report.extractMs : 0);
+      if (name === 'ours') compile.push(num(r.report.compileMs));
+    }
+  }
+  const summary = (values: number[]): object => ({ median: median(values), min: Math.min(...values), max: Math.max(...values) });
+  return {
+    msPerSample: Object.fromEntries(Object.entries(times).map(([name, values]) => [name, summary(values)])),
+    oursCompileMs: { first: compile[0], later: summary(compile.slice(1)) },
+    peakMiB: memory,
+    sceneMs: scene
+  };
+}
+
 /** Our renderer with the settings of the Mitsuba references */
 const REF = { renderer: 'ours', w: 256, h: 256, bounces: 64, rrStart: 8, masking: 'separable', where: 'page' };
 
@@ -111,18 +137,21 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
     return out;
   },
 
-  /** Against Mitsuba 3 and against the CPU reference: 8 seeds of 1,024 samples, whose spread is the error bar */
+  /**
+   * Against Mitsuba 3 and against the CPU reference. 16 seeds of 512 samples: the spread of the seeds is the error
+   * bar, and with 16 of them a value is "off" past 3.6 errors (the chance 3 errors have with a known spread).
+   */
   async accuracy(browser) {
     const out: Record<string, unknown> = {};
-    const seeds = 8;
-    const samples = 1024;
+    const seeds = 16;
+    const samples = 512;
+    const T = 3.6;
     for (const scene of SCENE_NAMES) {
       const whole: number[] = [];
       const blocks: Float64Array[] = [];
       const sum = new Float32Array(256 * 256 * 4);
       let dropped = 0;
       let cutoff = 0;
-      let ms = 0;
       for (let seed = 1; seed <= seeds; seed++) {
         const r = await run(browser, { ...REF, scene, spp: samples, seed });
         if (!r.pixels) throw new Error(`${scene}: ${r.error}`);
@@ -133,10 +162,9 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
         const result = field(r.report, 'run');
         dropped += num(result.dropped);
         cutoff += num(result.cutoff);
-        ms += num(result.ms);
       }
       const gpu = meanAndError(whole);
-      const entry: Record<string, unknown> = { seeds, samples, mean: gpu.mean, error: gpu.error, dropped, cutoff, msPerSample: ms / (seeds * samples) };
+      const entry: Record<string, unknown> = { seeds, samples, mean: gpu.mean, error: gpu.error, dropped, cutoff };
       const centre = means(sum, 4).blocks;
       // The four blocks in the middle: the sphere's face in the furnace scenes
       entry.centre = [119, 120, 135, 136].reduce((a, b) => a + (centre[b] ?? 0), 0) / 4;
@@ -145,58 +173,76 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
       const ref4 = reference(scene, 4096);
       if (ref) {
         const r = means(ref, 3);
-        // Mitsuba's own error is taken from our spread: its 16,384 samples against our 1,024 a seed
+        // The error of the difference: ours from the seeds' spread, and Mitsuba's taken as the same for a sample
+        // (its 16,384 samples against our 512 a seed)
         const sigma = (values: number[]): number => meanAndError(values).error * Math.sqrt(seeds) * Math.sqrt(1 / seeds + samples / 16384);
-        const z: number[] = [];
+        // A block is off when it is past T errors and also past 0.1% of the value: where the spread is almost
+        // nothing (the furnace) the error bar alone says nothing
+        let off = 0;
+        let worst = { block: -1, ours: 0, mitsuba: 0, errors: 0 };
         for (let b = 0; b < 256; b++) {
           const values = blocks.map((m) => m[b] ?? 0);
+          const mean = meanAndError(values).mean;
+          const theirs = r.blocks[b] ?? 0;
           const s = sigma(values);
-          z.push(s > 0 ? (meanAndError(values).mean - (r.blocks[b] ?? 0)) / s : 0);
+          const errors = s > 0 ? Math.abs(mean - theirs) / s : 0;
+          if (errors > T && Math.abs(mean - theirs) > 0.001 * theirs + 1e-5) {
+            off++;
+            if (errors > worst.errors) worst = { block: b, ours: mean, mitsuba: theirs, errors };
+          }
         }
         entry.mitsuba = {
           mean: r.whole,
           diffPercent: (100 * (gpu.mean - r.whole)) / r.whole,
-          z: (gpu.mean - r.whole) / sigma(whole),
+          errors: (gpu.mean - r.whole) / sigma(whole),
           // Mitsuba at 4,096 samples with another seed against itself at 16,384: how far the reference moves
           referenceOwnDiffPercent: ref4 ? (100 * (means(ref4, 3).whole - r.whole)) / r.whole : null,
-          blocksBeyond3: z.filter((x) => Math.abs(x) > 3).length,
-          blockMaxZ: Math.max(...z.map(Math.abs)),
+          blocksOff: off,
+          worstBlock: off > 0 ? worst : null,
           relMse: relMse(sum, ref),
           centre: [119, 120, 135, 136].reduce((a, b) => a + (r.blocks[b] ?? 0), 0) / 4
         };
       }
-      const cpuFiles = [1, 2, 3, 4].map((seed) => join(OUT, 'cpu', `${scene}_s${seed}.f32`)).filter((path) => existsSync(path));
-      if (cpuFiles.length > 1) {
-        const cpu = meanAndError(cpuFiles.map((path) => means(readFloats(path), 4).whole));
-        entry.cpu = { seeds: cpuFiles.length, mean: cpu.mean, error: cpu.error, diffPercent: (100 * (gpu.mean - cpu.mean)) / cpu.mean, z: (gpu.mean - cpu.mean) / Math.hypot(gpu.error, cpu.error) };
+
+      // The CPU reference with the same seed gives the same samples, so the two images are compared pixel by pixel
+      const cpuFile = join(OUT, 'cpu', `${scene}_s1.f32`);
+      if (existsSync(cpuFile)) {
+        const cpu = readFloats(cpuFile);
+        const gpu64 = await run(browser, { ...REF, scene, spp: 64, seed: 1 });
+        if (!gpu64.pixels) throw new Error(`${scene}: ${gpu64.error}`);
+        let different = 0;
+        for (let p = 0; p < 65536; p++) {
+          let far = false;
+          for (let c = 0; c < 3; c++) {
+            const x = gpu64.pixels[p * 4 + c] ?? 0;
+            const y = cpu[p * 4 + c] ?? 0;
+            if (Math.abs(x - y) > 1e-3 * Math.max(1, Math.abs(y))) far = true;
+          }
+          if (far) different++;
+        }
+        const a = means(gpu64.pixels, 4).whole;
+        const b = means(cpu, 4).whole;
+        entry.cpu = { samples: 64, pixelsDifferent: different, diffPercent: (100 * (a - b)) / b };
       }
       out[scene] = entry;
     }
     return out;
   },
 
-  /** Time for a sample at 1280×720, 8 bounces, the three renderers in turn, five rounds */
+  /**
+   * Time for a sample at 1280×720, 8 bounces, the renderers in turn, five rounds. Ours and TGP twice, to match what
+   * can be matched: ours with Russian roulette from the second bounce (as TGP has it), TGP with independent random
+   * numbers (as ours has them).
+   */
   async speed(browser) {
     const common = { scene: 'cornell', w: 1280, h: 720, bounces: 8, spp: 256, where: 'page', readback: false, warmSpp: 4, timeoutMs: 400000 };
-    const jobs: Record<string, Config> = {
+    return rounds(browser, 256, {
       tgp: { ...common, renderer: 'tgp', checkEvery: 8 },
+      tgpIndependent: { ...common, renderer: 'tgp', checkEvery: 8, random: 'pcg' },
       mu: { ...common, renderer: 'mu' },
-      ours: { ...common, renderer: 'ours' }
-    };
-    const times: Record<string, number[]> = { tgp: [], mu: [], ours: [] };
-    const compile: number[] = [];
-    const memory: Record<string, number> = {};
-    for (let round = 0; round < 5; round++) {
-      for (const [name, cfg] of Object.entries(jobs)) {
-        const r = await run(browser, cfg);
-        if (!r.ok) throw new Error(`${name}: ${r.error}`);
-        times[name]?.push(num(field(r.report, 'run').ms) / 256);
-        memory[name] = num(field(r.report, 'mem').peak) / 2 ** 20;
-        if (name === 'ours') compile.push(num(r.report.compileMs));
-      }
-    }
-    const summary = (values: number[]): object => ({ median: median(values), min: Math.min(...values), max: Math.max(...values) });
-    return { msPerSample: Object.fromEntries(Object.entries(times).map(([name, values]) => [name, summary(values)])), oursCompileMs: { first: compile[0], later: summary(compile.slice(1)) }, peakMiB: memory };
+      ours: { ...common, renderer: 'ours' },
+      oursRoulette: { ...common, renderer: 'ours', rrStart: 2 }
+    });
   },
 
   /** Time to reach the same error: Cornell box, 256×256, against Mitsuba, at rising sample counts */
@@ -204,15 +250,75 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
     const ref = reference('cornell');
     if (!ref) return 'no Mitsuba reference';
     const out: Record<string, unknown> = {};
-    for (const renderer of ['tgp', 'mu', 'ours']) {
+    const base = { scene: 'cornell', w: 256, h: 256, bounces: 32, where: 'page', timeoutMs: 400000 };
+    const jobs: Record<string, Config> = {
+      tgp: { ...base, renderer: 'tgp' },
+      tgpIndependent: { ...base, renderer: 'tgp', random: 'pcg' },
+      mu: { ...base, renderer: 'mu' },
+      ours: { ...base, renderer: 'ours' },
+      oursRoulette: { ...base, renderer: 'ours', rrStart: 2 }
+    };
+    for (const [name, cfg] of Object.entries(jobs)) {
       const points: { samples: number; ms: number; relMse: number }[] = [];
       for (const spp of [64, 256, 1024]) {
-        const r = await run(browser, { renderer, scene: 'cornell', w: 256, h: 256, bounces: 32, spp, where: 'page', checkEvery: spp >= 1024 ? 16 : 2, timeoutMs: 400000 });
-        if (!r.pixels) throw new Error(`${renderer}: ${r.error}`);
+        const r = await run(browser, { ...cfg, spp, checkEvery: spp >= 1024 ? 16 : 2 });
+        if (!r.pixels) throw new Error(`${name}: ${r.error}`);
         points.push({ samples: spp, ms: num(field(r.report, 'run').ms), relMse: relMse(r.pixels, ref) });
       }
-      out[renderer] = points;
+      out[name] = points;
     }
+    return out;
+  },
+
+  /**
+   * Sponza (262,267 triangles, 25 textures) as all three draw it alike: the white sky only, and of each material its
+   * color, color texture and alpha cutoff on a diffuse surface (trial/src/runner.js, 'sponza_base').
+   */
+  async sponza(browser) {
+    const common = { scene: 'sponza_base', w: 1280, h: 720, bounces: 8, where: 'page', warmSpp: 2, timeoutMs: 400000 };
+    const jobs: Record<string, Config> = {
+      tgp: { ...common, renderer: 'tgp', checkEvery: 8, bvhWorker: true },
+      mu: { ...common, renderer: 'mu' },
+      ours: { ...common, renderer: 'ours' },
+      oursRoulette: { ...common, renderer: 'ours', rrStart: 2 }
+    };
+    const out: Record<string, unknown> = { speed: await rounds(browser, 32, Object.fromEntries(Object.entries(jobs).map(([name, cfg]) => [name, { ...cfg, spp: 32, readback: false }]))) };
+
+    // No reference from outside here, so each of TGP and ours is held against the other's long render
+    const long: Record<string, Float32Array> = {};
+    for (const name of ['tgp', 'oursRoulette']) {
+      const r = await run(browser, { ...jobs[name], spp: 1024, checkEvery: 16 });
+      if (!r.pixels) throw new Error(`${name}: ${r.error}`);
+      long[name] = r.pixels;
+    }
+    const mean = (image: Float32Array): number => image.reduce((a, x, i) => (i % 4 === 3 ? a : a + x), 0) / ((image.length / 4) * 3);
+    const [tgpLong, oursLong] = [long.tgp, long.oursRoulette];
+    if (!tgpLong || !oursLong) throw new Error('no long render');
+    out.long = { samples: 1024, tgpMean: mean(tgpLong), oursMean: mean(oursLong), diffPercent: (100 * (mean(oursLong) - mean(tgpLong))) / mean(tgpLong), relMseBetween: relMse(oursLong, tgpLong, 4) };
+    const error: Record<string, unknown> = {};
+    for (const [name, cfg] of Object.entries(jobs)) {
+      const r = await run(browser, { ...cfg, spp: 64, checkEvery: 8 });
+      if (!r.pixels) throw new Error(`${name}: ${r.error}`);
+      error[name] = { samples: 64, ms: num(field(r.report, 'run').ms), relMseAgainstTgp: relMse(r.pixels, tgpLong, 4), relMseAgainstOurs: relMse(r.pixels, oursLong, 4), sceneMs: num(r.report.sceneMs), extractMs: num(r.report.extractMs) };
+    }
+    out.error = error;
+
+    // The same bits on a scene with textures and cutouts
+    const small = { ...common, renderer: 'ours', w: 320, h: 180, spp: 16 };
+    const first = await run(browser, small);
+    const variants: Record<string, Config> = {
+      'a second run': small,
+      'in a worker': { ...small, where: 'ours-worker' },
+      'cut up differently': { ...small, schedule: { tilePixels: 20000, slicePixels: 4096, segments: 3 } },
+      'stopped and gone on': { ...small, mode: 'resume', stopAfter: 9, schedule: { tilePixels: 30000 } }
+    };
+    const bits: Record<string, unknown> = {};
+    for (const [name, cfg] of Object.entries(variants)) {
+      const other = await run(browser, cfg);
+      bits[name] = other.ok ? sameBits(first.pixels, other.pixels) : `failed: ${other.error}`;
+    }
+    out.sameBits = bits;
+    out.counters = { dropped: num(field(first.report, 'run').dropped), cutoff: num(field(first.report, 'run').cutoff) };
     return out;
   },
 

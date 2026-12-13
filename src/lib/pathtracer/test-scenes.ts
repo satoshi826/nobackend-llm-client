@@ -107,3 +107,43 @@ export function conductorLit(segments = 256, rings = 128): TestScene {
     SPHERE_CAMERA
   );
 }
+
+/**
+ * The Cornell box with a textured floor (a texture of odd size, repeated) and, standing before the camera, a screen
+ * whose texture cuts holes in it (alpha cutoff, mirrored): what textures add to the renderers
+ */
+export function textured(): TestScene {
+  const { scene, camera } = cornell();
+  const floor = scene.meshes[0];
+  const floorMaterial = scene.materials[0];
+  if (!floor || !floorMaterial) throw new Error('The Cornell box has a floor');
+  floor.uvs = new Float32Array([0, 2.5, 2.5, 2.5, 2.5, 0, 0, 2.5, 2.5, 0, 0, 0]);
+  floorMaterial.baseColor = [1, 1, 1];
+  floorMaterial.baseColorTexture = 0;
+
+  const checker = new Uint8Array(37 * 23 * 4);
+  for (let y = 0; y < 23; y++) {
+    for (let x = 0; x < 37; x++) {
+      const light = ((x >> 2) + (y >> 2)) % 2 === 0;
+      checker.set([light ? 230 : 40 + x * 4, light ? 200 : 60, light ? 180 - y * 5 : 90 + y * 6, 255], (y * 37 + x) * 4);
+    }
+  }
+  const holes = new Uint8Array(32 * 32 * 4);
+  for (let y = 0; y < 32; y++) {
+    for (let x = 0; x < 32; x++) {
+      const distance = Math.hypot(x - 20, y - 12);
+      holes.set([120 + x * 4, 200 - y * 3, 90, Math.max(0, Math.min(255, Math.round(255 * (1.3 - distance / 12))))], (y * 32 + x) * 4);
+    }
+  }
+  scene.textures = [
+    { width: 37, height: 23, data: checker },
+    { width: 32, height: 32, data: holes, wrapU: 'mirror', wrapV: 'mirror' }
+  ];
+  scene.meshes.push({
+    positions: new Float32Array(quad([-0.9, 0.2, 0.75], [0.9, 0.2, 0.75], [0.9, 1.6, 0.75], [-0.9, 1.6, 0.75]).flat()),
+    uvs: new Float32Array([-0.5, 1.5, 1.5, 1.5, 1.5, -0.5, -0.5, 1.5, 1.5, -0.5, -0.5, -0.5])
+  });
+  scene.materials.push({ ...diffuse([1, 1, 1]), baseColorTexture: 1, alpha: 0.9, alphaCutoff: 0.5 });
+  scene.instances.push({ mesh: scene.meshes.length - 1, material: scene.materials.length - 1 });
+  return { scene, camera };
+}

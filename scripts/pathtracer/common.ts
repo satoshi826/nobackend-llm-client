@@ -29,16 +29,18 @@ export function means(image: Float32Array, channels: number): { whole: number; b
   return { whole: blocks.reduce((a, b) => a + b) / 256, blocks };
 }
 
-/** Mean of (x - ref)² / (ref² + 0.01) over r, g, b (image: 4 channels, ref: 3) */
-export function relMse(image: Float32Array, ref: Float32Array): number {
+/** Mean of (x - ref)² / (ref² + 0.01) over r, g, b (image: 4 channels; ref: 3, or 4 when it is a renderer's own) */
+export function relMse(image: Float32Array, ref: Float32Array, refChannels = 3): number {
   let error = 0;
-  for (let p = 0; p < ref.length / 3; p++) {
+  const pixels = ref.length / refChannels;
+  for (let p = 0; p < pixels; p++) {
     for (let c = 0; c < 3; c++) {
-      const d = (image[p * 4 + c] ?? 0) - (ref[p * 3 + c] ?? 0);
-      error += (d * d) / ((ref[p * 3 + c] ?? 0) ** 2 + 0.01);
+      const r = ref[p * refChannels + c] ?? 0;
+      const d = (image[p * 4 + c] ?? 0) - r;
+      error += (d * d) / (r * r + 0.01);
     }
   }
-  return error / ref.length;
+  return error / (pixels * 3);
 }
 
 /** The mean of several values and the standard error of that mean, from their spread */

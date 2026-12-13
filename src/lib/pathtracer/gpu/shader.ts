@@ -2,9 +2,10 @@
 // function for function: a change to one is made to the other, and scripts/pathtracer compares them.
 //
 // Storage buffers: the four of prepare.ts, the paths and the accumulated image — six, under the 8 a device gives a
-// shader stage by default.
+// shader stage by default. The textures' pixels are one array texture, read pixel by pixel (textureLoad), so no
+// sampler and no optional feature is needed and the CPU reference can do exactly the same (texture.ts).
 import { MAX_DEPTH } from '../bvh.ts';
-import { ATTRIBUTE_WORDS, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL_WORDS, TRIANGLE_WORDS } from '../prepare.ts';
+import { ATTRIBUTE_WORDS, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL_WORDS, TEXTURE_WORDS, TRIANGLE_WORDS } from '../prepare.ts';
 import * as rng from '../rng.ts';
 
 /** The most nodes a ray visits before it is given up (and counted): a broken tree must not hang the GPU */
@@ -60,6 +61,8 @@ struct PathBuffer {
 @group(0) @binding(5) var<storage, read_write> state: PathBuffer;
 // r, g, b summed over the samples done, and their number
 @group(0) @binding(6) var<storage, read_write> accum: array<vec4f>;
+// One layer for each texture, 8 bits a channel, colour sRGB-encoded
+@group(0) @binding(7) var textures: texture_2d_array<f32>;
 
 const NONE = 0xffffffffu;
 const INF = 3.0e38;
@@ -96,6 +99,50 @@ fn random(key: u32, index: u32, dimension: u32) -> f32 {
 fn tableWord(at: u32) -> u32 { return bitcast<u32>(tables[at >> 2u][at & 3u]); }
 fn instanceAt(instance: u32) -> u32 { return (tableWord(0u) + instance * ${INSTANCE_WORDS}u) >> 2u; }
 
+fn materialOf(ib: u32) -> u32 { return (tableWord(1u) + bitcast<u32>(tables[ib + 6u].y) * ${MATERIAL_WORDS}u) >> 2u; }
+
+// ---- textures (texture.ts)
+
+fn wrapPixel(i: i32, n: i32, mode: u32) -> i32 {
+  if (mode == 1u) { return clamp(i, 0, n - 1); }
+  if (mode == 2u) {
+    let m = ((i % (2 * n)) + 2 * n) % (2 * n);
+    return select(m, 2 * n - 1 - m, m >= n);
+  }
+  return ((i % n) + n) % n;
+}
+
+fn pixelAt(texture: u32, x: i32, y: i32) -> vec4f {
+  let p = textureLoad(textures, vec2i(x, y), texture, 0);
+  return vec4f(select(pow((p.rgb + 0.055) / 1.055, vec3f(2.4)), p.rgb / 12.92, p.rgb <= vec3f(0.04045)), p.a);
+}
+
+// Linear r, g, b and alpha of a texture at uv
+fn sampleTexture(texture: u32, uv: vec2f) -> vec4f {
+  let record = bitcast<vec4u>(tables[(tableWord(12u) + texture * ${TEXTURE_WORDS}u) >> 2u]);
+  let size = vec2i(record.xy);
+  let at = uv * vec2f(size) - 0.5;
+  let corner = floor(at);
+  let f = at - corner;
+  let x0 = wrapPixel(i32(corner.x), size.x, record.z);
+  let x1 = wrapPixel(i32(corner.x) + 1, size.x, record.z);
+  let y0 = wrapPixel(i32(corner.y), size.y, record.w);
+  let y1 = wrapPixel(i32(corner.y) + 1, size.y, record.w);
+  return pixelAt(texture, x0, y0) * ((1.0 - f.x) * (1.0 - f.y)) + pixelAt(texture, x1, y0) * (f.x * (1.0 - f.y))
+    + pixelAt(texture, x0, y1) * ((1.0 - f.x) * f.y) + pixelAt(texture, x1, y1) * (f.x * f.y);
+}
+
+// A material's base color and alpha at a point of a triangle (u, v: the weights of its second and third corners)
+fn baseColorAt(material: u32, triangle: u32, u: f32, v: f32) -> vec4f {
+  let color = vec4f(tables[material].xyz, tables[material + 2u].z);
+  let texture = bitcast<u32>(tables[material + 2u].x);
+  if (texture == 0u) { return color; }
+  let ab = triangle * ${ATTRIBUTE_WORDS / 4}u;
+  let last = attributes[ab + 3u];
+  let uv = vec2f(attributes[ab].w, attributes[ab + 1u].w) * (1.0 - u - v) + vec2f(attributes[ab + 2u].w, last.x) * u + last.yz * v;
+  return color * sampleTexture(texture - 1u, uv);
+}
+
 // ---- traversal (cpu/trace.ts)
 
 struct Hit { t: f32, u: f32, v: f32, instance: u32, triangle: u32 }
@@ -121,6 +168,9 @@ fn traverseMesh(instance: u32, o: vec3f, d: vec3f, hit: ptr<function, Hit>, skip
   let dm = vec3f(dot(tables[ib].xyz, d), dot(tables[ib + 1u].xyz, d), dot(tables[ib + 2u].xyz, d));
   let inv = inverse(dm);
   let epsilon = tables[1].y;
+  // Where the material's alpha is below its cutoff the surface is not there
+  let material = materialOf(ib);
+  let cutoff = tables[material + 2u].y;
   var stack: array<u32, ${MAX_DEPTH}>;
   var top = 0u;
   var node = bitcast<u32>(tables[ib + 6u].x);
@@ -150,6 +200,7 @@ fn traverseMesh(instance: u32, o: vec3f, d: vec3f, hit: ptr<function, Hit>, skip
         if (!(v >= 0.0 && u + v <= 1.0)) { continue; }
         let t = dot(e2, q) * invDet;
         if (!(t > epsilon && t < (*hit).t)) { continue; }
+        if (cutoff > 0.0 && baseColorAt(material, triangle, u, v).a < cutoff) { continue; }
         (*hit).t = t;
         (*hit).u = u;
         (*hit).v = v;
@@ -295,6 +346,7 @@ struct SurfacePoint {
   front: bool,
   // Where the material's record starts in the tables, in vec4s
   material: u32,
+  base: vec3f,
 }
 
 fn surfaceAt(hit: Hit, direction: vec3f) -> SurfacePoint {
@@ -317,8 +369,8 @@ fn surfaceAt(hit: Hit, direction: vec3f) -> SurfacePoint {
   // To world space by the transpose of world-to-object
   var ns = normalize(tables[ib].xyz * nLocal.x + tables[ib + 1u].xyz * nLocal.y + tables[ib + 2u].xyz * nLocal.z);
   if (dot(ns, ng) < 0.0) { ns = -ns; }
-  let material = (tableWord(1u) + bitcast<u32>(tables[ib + 6u].y) * ${MATERIAL_WORDS}u) >> 2u;
-  return SurfacePoint(ng, ns, front, material);
+  let material = materialOf(ib);
+  return SurfacePoint(ng, ns, front, material, baseColorAt(material, hit.triangle, hit.u, hit.v).rgb);
 }
 
 // Takes the path one segment further. False when the path has ended (its radiance is then final).
@@ -354,7 +406,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32) -> bool {
   let bitangent = vec3f(fb, sgn + ns.y * ns.y * fa, -ns.y);
   let wo = vec3f(dot(-direction, tangent), dot(-direction, bitangent), dot(-direction, ns));
   if (!(wo.z > 0.0)) { return false; }
-  let base = tables[sp.material].xyz;
+  let base = sp.base;
   let metallic = tables[sp.material].w;
   let roughness = tables[sp.material + 1u].w;
   let alpha = max(roughness * roughness, 1e-3);

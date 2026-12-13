@@ -5,26 +5,36 @@
 // renderer adds two of its own):
 //   nodes       the tree over the instances (root: node 0), then one tree for each mesh over its triangles
 //   triangles   corners in the mesh's space, in the order the mesh's tree holds the triangles
-//   attributes  what shading reads at a hit, for each triangle in the same order (for now the corners' normals)
-//   tables      a header, then the instances (in their tree's order), the materials and the lights
-// Every record is a multiple of four 32-bit words.
+//   attributes  what shading reads at a hit, for each triangle in the same order (the corners' normals and uvs)
+//   tables      a header, then the instances (in their tree's order), the materials, the lights and the textures
+// Every record is a multiple of four 32-bit words. The textures' pixels are apart, one layer for each texture, all
+// layers as large as the largest texture (a texture fills its layer from the top left).
 import { buildBvh, NODE_WORDS } from './bvh.ts';
-import type { Mesh, Scene } from './scene.ts';
+import type { Mesh, Scene, Wrap } from './scene.ts';
 import { at, cross, length, sub, type Vec3 } from './vec.ts';
 
 /** Words of a triangle's corners: three of (x, y, z, w). The first w is kept for the triangle's flags (alpha test). */
 export const TRIANGLE_WORDS = 12;
-/** Words of a triangle's attributes: three normals (x, y, z, unused) */
-export const ATTRIBUTE_WORDS = 12;
+/**
+ * Words of a triangle's attributes: the three normals, with the uvs in the words left over:
+ * n0 xyz, u0 | n1 xyz, v0 | n2 xyz, u1 | v1, u2, v2, unused
+ */
+export const ATTRIBUTE_WORDS = 16;
 /** Words of an instance: world-to-object (3 rows of 4), object-to-world (3 rows of 4), BLAS root, material, 2 unused */
 export const INSTANCE_WORDS = 28;
-/** Words of a material: base color, metallic, emission, roughness */
-export const MATERIAL_WORDS = 8;
+/**
+ * Words of a material: base color, metallic | emission, roughness | the base color texture's number + 1 (0: none),
+ * alpha cutoff (0: the surface is whole), alpha, unused
+ */
+export const MATERIAL_WORDS = 12;
+/** Words of a texture: width, height, and how it goes on outside 0..1 along u and along v (0 repeat, 1 clamp, 2 mirror) */
+export const TEXTURE_WORDS = 4;
 /** Words of a light (one emitting triangle, in world space): corner, cdf, edge 1, area, edge 2, unused, emission, unused */
 export const LIGHT_WORDS = 16;
 /**
  * Words of the tables' header: where the instances, the materials and the lights start (in words) and the number of
- * lights; the lights' total power, epsilon, 2 unused; the environment's radiance, 1 unused; 4 unused
+ * lights; the lights' total power, epsilon, 2 unused; the environment's radiance, 1 unused; where the textures
+ * start, 3 unused
  */
 export const HEADER_WORDS = 16;
 
@@ -33,6 +43,15 @@ export interface PreparedScene {
   triangles: Float32Array;
   attributes: Float32Array;
   tables: ArrayBuffer;
+  textures: TexturePixels;
+}
+
+/** The textures' pixels: `layers` images of width × height, r, g, b, a bytes, one after the other (at least one) */
+export interface TexturePixels {
+  width: number;
+  height: number;
+  layers: number;
+  data: Uint8Array;
 }
 
 /** The tables as the CPU reads them */
@@ -43,6 +62,7 @@ export interface Tables {
   instances: number;
   materials: number;
   lights: number;
+  textures: number;
   lightCount: number;
   /** Sum over the lights of luminance × area: a light is chosen in proportion to its share */
   totalPower: number;
@@ -60,6 +80,7 @@ export function readTables(tables: ArrayBuffer): Tables {
     instances: at(words, 0),
     materials: at(words, 1),
     lights: at(words, 2),
+    textures: at(words, 12),
     lightCount: at(words, 3),
     totalPower: at(floats, 4),
     epsilon: at(floats, 5),
@@ -99,6 +120,10 @@ function invert(m: ArrayLike<number>): Float32Array {
   });
   return out;
 }
+
+/** Where u0, v0, u1, v1, u2, v2 are in a triangle's attributes */
+export const UV_WORDS = [3, 7, 11, 12, 13, 14] as const;
+const WRAPS: Record<Wrap, number> = { repeat: 0, clamp: 1, mirror: 2 };
 
 /** A mesh's own part: its tree, and its triangles and their attributes in the tree's order */
 interface PreparedMesh {
@@ -146,6 +171,10 @@ function prepareMesh(mesh: Mesh): PreparedMesh {
       triangles.set(corner(source, k), i * TRIANGLE_WORDS + k * 4);
       const v = mesh.indices ? at(mesh.indices, source * 3 + k) : source * 3 + k;
       attributes.set(mesh.normals ? mesh.normals.subarray(v * 3, v * 3 + 3) : flat, i * ATTRIBUTE_WORDS + k * 4);
+      if (mesh.uvs) {
+        attributes[i * ATTRIBUTE_WORDS + at(UV_WORDS, k * 2)] = at(mesh.uvs, v * 2);
+        attributes[i * ATTRIBUTE_WORDS + at(UV_WORDS, k * 2 + 1)] = at(mesh.uvs, v * 2 + 1);
+      }
     }
   }
   const prepared = { count, box, nodes: new Uint32Array(bvh?.nodes ?? new ArrayBuffer(0)), triangles, attributes };
@@ -157,6 +186,12 @@ export function prepareScene(scene: Scene): PreparedScene {
   const meshes = scene.meshes.map(prepareMesh);
   scene.instances.forEach((instance, i) => {
     if (!meshes[instance.mesh] || !scene.materials[instance.material]) throw new Error(`Instance ${i} names a mesh or a material the scene does not have`);
+  });
+  const sceneTextures = scene.textures ?? [];
+  scene.materials.forEach((material, i) => {
+    if (material.baseColorTexture !== undefined && !sceneTextures[material.baseColorTexture]) throw new Error(`Material ${i} names a texture the scene does not have`);
+    // A light is sampled over its whole triangle: one with holes is not supported yet
+    if (material.alphaCutoff !== undefined && luminance(material.emission) > 0) throw new Error(`Material ${i} emits and has an alpha cutoff: not supported`);
   });
   // An instance of a mesh without triangles is left out
   const placed = scene.instances.filter((instance) => (meshes[instance.mesh]?.count ?? 0) > 0);
@@ -250,17 +285,32 @@ export function prepareScene(scene: Scene): PreparedScene {
   const instancesAt = HEADER_WORDS;
   const materialsAt = instancesAt + placed.length * INSTANCE_WORDS;
   const lightsAt = materialsAt + scene.materials.length * MATERIAL_WORDS;
-  const tables = new ArrayBuffer((lightsAt + lightCount * LIGHT_WORDS) * 4);
+  const texturesAt = lightsAt + lightCount * LIGHT_WORDS;
+  const tables = new ArrayBuffer((texturesAt + sceneTextures.length * TEXTURE_WORDS) * 4);
   const floats = new Float32Array(tables);
   const words = new Uint32Array(tables);
   const extent = length([at(sceneBox, 3) - at(sceneBox, 0), at(sceneBox, 4) - at(sceneBox, 1), at(sceneBox, 5) - at(sceneBox, 2)]);
   words.set([instancesAt, materialsAt, lightsAt, lightCount]);
   floats.set([totalPower, extent * 1e-5], 4);
   floats.set(scene.environment, 8);
+  words[12] = texturesAt;
   words.set(instanceWords, instancesAt);
   scene.materials.forEach((material, i) => {
-    floats.set([...material.baseColor, material.metallic, ...material.emission, material.roughness], materialsAt + i * MATERIAL_WORDS);
+    const b = materialsAt + i * MATERIAL_WORDS;
+    floats.set([...material.baseColor, material.metallic, ...material.emission, material.roughness], b);
+    words[b + 8] = material.baseColorTexture === undefined ? 0 : material.baseColorTexture + 1;
+    floats.set([material.alphaCutoff ?? 0, material.alpha ?? 1], b + 9);
   });
   floats.set(lightList, lightsAt);
-  return { nodes, triangles, attributes, tables };
+
+  const width = Math.max(1, ...sceneTextures.map((t) => t.width));
+  const height = Math.max(1, ...sceneTextures.map((t) => t.height));
+  const layers = Math.max(1, sceneTextures.length);
+  const data = new Uint8Array(width * height * 4 * layers);
+  sceneTextures.forEach((texture, i) => {
+    if (texture.data.length !== texture.width * texture.height * 4 || texture.width < 1 || texture.height < 1) throw new Error(`Texture ${i} does not hold width × height pixels`);
+    words.set([texture.width, texture.height, WRAPS[texture.wrapU ?? 'repeat'], WRAPS[texture.wrapV ?? 'repeat']], texturesAt + i * TEXTURE_WORDS);
+    for (let y = 0; y < texture.height; y++) data.set(texture.data.subarray(y * texture.width * 4, (y + 1) * texture.width * 4), ((i * height + y) * width) * 4);
+  });
+  return { nodes, triangles, attributes, tables, textures: { width, height, layers, data } };
 }

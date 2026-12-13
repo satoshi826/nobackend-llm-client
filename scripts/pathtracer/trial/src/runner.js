@@ -85,16 +85,35 @@ async function buildScene( cfg ) {
 
 	const scene = new THREE.Scene();
 	let camera;
-	if ( cfg.scene === 'sponza' ) {
+	if ( cfg.scene === 'sponza' || cfg.scene === 'sponza_base' ) {
 
 		const { GLTFLoader } = await import( 'three/addons/loaders/GLTFLoader.js' );
 		const gltf = await new GLTFLoader().loadAsync( '/public/sponza/Sponza.gltf' );
 		scene.add( gltf.scene );
 		const env = constantEnv( [ 1, 1, 1 ] );
 		scene.environment = env; scene.background = env;
-		const sun = new THREE.DirectionalLight( 0xffffff, 5 );
-		sun.position.set( 2, 20, 3 ); sun.target.position.set( 0, 0, 0 );
-		scene.add( sun, sun.target );
+		if ( cfg.scene === 'sponza_base' ) {
+
+			// What all three renderers draw alike: the white sky only, and of each material only its color, its color
+			// texture and its alpha cutoff, on a diffuse surface with two sides
+			const simple = new Map();
+			gltf.scene.traverse( o => {
+
+				if ( ! o.isMesh ) return;
+				const m = o.material;
+				if ( ! simple.has( m ) ) simple.set( m, new THREE.MeshPhysicalMaterial( { map: m.map, color: m.color, alphaTest: m.alphaTest, opacity: m.opacity, roughness: 1, metalness: 0, specularIntensity: 0, side: THREE.DoubleSide } ) );
+				o.material = simple.get( m );
+
+			} );
+
+		} else {
+
+			const sun = new THREE.DirectionalLight( 0xffffff, 5 );
+			sun.position.set( 2, 20, 3 ); sun.target.position.set( 0, 0, 0 );
+			scene.add( sun, sun.target );
+
+		}
+
 		camera = new THREE.PerspectiveCamera( 60, cfg.w / cfg.h, 0.05, 200 );
 		camera.position.set( - 8, 2, - 0.5 ); camera.lookAt( 4, 4, 0 );
 
@@ -316,7 +335,19 @@ async function runOurs( cfg, canvas, out ) {
 
 	}
 
-	const { scene, camera } = testScene( cfg.scene );
+	let scene, camera;
+	if ( cfg.scene.startsWith( 'sponza' ) ) {
+
+		// Through three.js, as the two other renderers get it
+		const { extractScene, extractCamera } = await import( '../../../../src/lib/pathtracer/extract.ts' );
+		const three = await buildScene( cfg );
+		const t0 = now();
+		scene = extractScene( three.scene, [ 1, 1, 1 ] );
+		camera = extractCamera( three.camera );
+		out.extractMs = now() - t0;
+		out.textures = scene.textures.length;
+
+	} else ( { scene, camera } = testScene( cfg.scene ) );
 	if ( cfg.where === 'ours-worker' ) {
 
 		const worker = new Worker( new URL( '../../../../src/lib/pathtracer/gpu/worker.ts', import.meta.url ), { type: 'module' } );

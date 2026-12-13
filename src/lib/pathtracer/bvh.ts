@@ -31,7 +31,12 @@ export function buildBvh(boxes: ArrayLike<number>): Bvh {
   // Six numbers for each node's box, and (left-or-first, count)
   const bounds: number[] = [];
   const links: number[] = [0, 0];
-  const centroid = (prim: number, axis: number): number => (at(boxes, prim * 6 + axis) + at(boxes, prim * 6 + 3 + axis)) / 2;
+  const centroids = new Float64Array(total * 3);
+  for (let i = 0; i < total * 3; i++) centroids[i] = (at(boxes, Math.floor(i / 3) * 6 + (i % 3)) + at(boxes, Math.floor(i / 3) * 6 + 3 + (i % 3))) / 2;
+  const centroid = (prim: number, axis: number): number => at(centroids, prim * 3 + axis);
+  const binBox = new Float64Array(BINS * 6);
+  const binCount = new Uint32Array(BINS);
+  const rightCost = new Float64Array(BINS);
 
   const subdivide = (node: number, first: number, count: number, depth: number): void => {
     if (depth > MAX_DEPTH) throw new Error(`BVH deeper than ${MAX_DEPTH}`);
@@ -56,23 +61,25 @@ export function buildBvh(boxes: ArrayLike<number>): Bvh {
     let bestAxis = -1;
     let bestPlane = 0;
     let bestCost = Infinity;
+    // The same arithmetic as the binning below, so a box lands on the side of the plane its bin is on
     const binOf = (prim: number, axis: number): number =>
-      Math.min(BINS - 1, Math.floor(((centroid(prim, axis) - at(cmin, axis)) / (at(cmax, axis) - at(cmin, axis))) * BINS));
+      Math.min(BINS - 1, Math.floor((centroid(prim, axis) - at(cmin, axis)) * (BINS / (at(cmax, axis) - at(cmin, axis)))));
     for (let axis = 0; axis < 3; axis++) {
       if (!(at(cmax, axis) - at(cmin, axis) > 0)) continue;
-      const binBox = new Float64Array(BINS * 6);
-      const binCount = new Uint32Array(BINS);
+      binCount.fill(0);
       for (let b = 0; b < BINS; b++) binBox.set(emptyBox(), b * 6);
+      const scale = BINS / (at(cmax, axis) - at(cmin, axis));
+      const low = at(cmin, axis);
       for (let i = first; i < first + count; i++) {
         const prim = at(order, i);
-        const b = binOf(prim, axis);
+        const b = Math.min(BINS - 1, Math.floor((at(centroids, prim * 3 + axis) - low) * scale));
         binCount[b] = at(binCount, b) + 1;
-        const one = Array.from(binBox.subarray(b * 6, b * 6 + 6));
-        grow(one, boxes, prim);
-        binBox.set(one, b * 6);
+        for (let k = 0; k < 3; k++) {
+          binBox[b * 6 + k] = Math.min(at(binBox, b * 6 + k), at(boxes, prim * 6 + k));
+          binBox[b * 6 + 3 + k] = Math.max(at(binBox, b * 6 + 3 + k), at(boxes, prim * 6 + 3 + k));
+        }
       }
       // Area × count of everything right of each plane, then sweep from the left
-      const rightCost = new Float64Array(BINS);
       let sweep = emptyBox();
       let n = 0;
       for (let b = BINS - 1; b > 0; b--) {

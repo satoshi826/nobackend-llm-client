@@ -4,6 +4,7 @@ import { ATTRIBUTE_WORDS, INSTANCE_WORDS, LIGHT_WORDS, luminance, MATERIAL_WORDS
 import * as rng from '../rng.ts';
 import { cameraBasis, type Camera, type CameraBasis, type RenderOptions } from '../scene.ts';
 import { add, at, cross, dot, length, madd, maxComponent, mul, normalize, scale, sub, type Vec3 } from '../vec.ts';
+import { baseColorAt } from '../texture.ts';
 import { evalBsdf, sampleBsdf, surfaceAlpha, type Surface } from './bsdf.ts';
 import { NONE, Tracer, type Hit } from './trace.ts';
 
@@ -74,6 +75,7 @@ interface SurfacePoint {
   front: boolean;
   /** Where the material's record starts in the tables */
   material: number;
+  baseColor: Vec3;
 }
 
 function surfaceAt(ctx: Context, hit: Hit, direction: Vec3): SurfacePoint {
@@ -96,7 +98,9 @@ function surfaceAt(ctx: Context, hit: Hit, direction: Vec3): SurfacePoint {
     at(m, ib + 1) * local[0] + at(m, ib + 5) * local[1] + at(m, ib + 9) * local[2],
     at(m, ib + 2) * local[0] + at(m, ib + 6) * local[1] + at(m, ib + 10) * local[2]
   ]);
-  return { ng, ns: dot(ns, ng) < 0 ? scale(ns, -1) : ns, front, material: tables.materials + at(tables.words, ib + 25) * MATERIAL_WORDS };
+  const material = tables.materials + at(tables.words, ib + 25) * MATERIAL_WORDS;
+  const [r, g, b] = baseColorAt(scene, tables, material, hit.triangle, hit.u, hit.v);
+  return { ng, ns: dot(ns, ng) < 0 ? scale(ns, -1) : ns, front, material, baseColor: [r, g, b] };
 }
 
 /** Takes the path one segment further. False when the path has ended (its radiance is then final). */
@@ -107,7 +111,7 @@ function advance(ctx: Context, path: Path, key: number, sample: number): boolean
     path.radiance = add(path.radiance, mul(path.throughput, tables.environment));
     return false;
   }
-  const { ng, ns, front, material } = surfaceAt(ctx, hit, path.direction);
+  const { ng, ns, front, material, baseColor } = surfaceAt(ctx, hit, path.direction);
   const emission = vec(tables.floats, material + 4);
 
   if (front && luminance(emission) > 0) {
@@ -128,7 +132,7 @@ function advance(ctx: Context, path: Path, key: number, sample: number): boolean
   const wo = toLocal(scale(path.direction, -1));
   if (!(wo[2] > 0)) return false;
   const surface: Surface = {
-    baseColor: vec(tables.floats, material),
+    baseColor,
     metallic: at(tables.floats, material + 3),
     alpha: surfaceAlpha(at(tables.floats, material + 7)),
     separable: options.masking === 'separable'

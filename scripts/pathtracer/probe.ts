@@ -3,7 +3,7 @@
 import { evalBsdf, sampleBsdf } from '../../src/lib/pathtracer/cpu/bsdf.ts';
 import { cameraRay, renderCpu } from '../../src/lib/pathtracer/cpu/render.ts';
 import { NONE, Tracer } from '../../src/lib/pathtracer/cpu/trace.ts';
-import { Renderer } from '../../src/lib/pathtracer/gpu/renderer.ts';
+import { Renderer, uploadTextures } from '../../src/lib/pathtracer/gpu/renderer.ts';
 import { FUNCTIONS, PARAMS_BYTES } from '../../src/lib/pathtracer/gpu/shader.ts';
 import { prepareScene } from '../../src/lib/pathtracer/prepare.ts';
 import { pixelKey, random } from '../../src/lib/pathtracer/rng.ts';
@@ -11,8 +11,8 @@ import { cameraBasis, type RenderOptions } from '../../src/lib/pathtracer/scene.
 import { testScene } from './scenes.ts';
 
 const PROBES = /* wgsl */ `
-@group(0) @binding(7) var<storage, read> input: array<vec4f>;
-@group(0) @binding(8) var<storage, read_write> output: array<vec4f>;
+@group(0) @binding(8) var<storage, read> input: array<vec4f>;
+@group(0) @binding(9) var<storage, read_write> output: array<vec4f>;
 
 @compute @workgroup_size(64)
 fn probeRandom(@builtin(global_invocation_id) id: vec3u) {
@@ -72,12 +72,12 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
     return made;
   };
   /** Runs one entry point over `count` cases and gives back what it wrote */
-  const run = async (entryPoint: string, count: number, outputFloats: number, resources: Record<number, GPUBuffer>): Promise<ArrayBuffer> => {
+  const run = async (entryPoint: string, count: number, outputFloats: number, resources: Record<number, GPUBuffer | GPUTextureView>): Promise<ArrayBuffer> => {
     const pipeline = await device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint } });
     const out = buffer(outputFloats * 4);
     const bindings = device.createBindGroup({
       layout: pipeline.getBindGroupLayout(0),
-      entries: Object.entries({ ...resources, 8: out }).map(([binding, resource]) => ({ binding: Number(binding), resource: { buffer: resource } }))
+      entries: Object.entries({ ...resources, 9: out }).map(([binding, resource]) => ({ binding: Number(binding), resource: resource instanceof GPUBuffer ? { buffer: resource } : resource }))
     });
     const encoder = device.createCommandEncoder();
     const pass = encoder.beginComputePass();
@@ -96,7 +96,7 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
   const cases = 4096;
   const randomIn = new Uint32Array(cases * 8);
   for (let i = 0; i < cases; i++) randomIn.set([i * 7919, i % 5, i * 31 + 1, i % 97, i % 61], i * 8);
-  const randomOut = new Uint32Array(await run('probeRandom', cases, cases * 4, { 7: buffer(randomIn.buffer) }));
+  const randomOut = new Uint32Array(await run('probeRandom', cases, cases * 4, { 8: buffer(randomIn.buffer) }));
   let different = 0;
   for (let i = 0; i < cases; i++) {
     const key = pixelKey(i * 7919, i % 5, i * 31 + 1);
@@ -116,7 +116,7 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
     const alpha = Math.max((0.05 + 0.95 * u(i, 1)) ** 2, 1e-3);
     bsdfIn.set([u(i, 2), u(i, 3), u(i, 4), metallic, alpha, i % 2, u(i, 5), u(i, 6), ...hemisphere(u(i, 7), u(i, 8)), u(i, 9), ...hemisphere(u(i, 10), u(i, 11)), 0], i * 16);
   }
-  const bsdfOut = new Float32Array(await run('probeBsdf', cases, cases * 8, { 7: buffer(bsdfIn.buffer) }));
+  const bsdfOut = new Float32Array(await run('probeBsdf', cases, cases * 8, { 8: buffer(bsdfIn.buffer) }));
   const f = (i: number): number => bsdfIn[i] ?? 0;
   let evalMax = 0;
   let sampleMax = 0;
@@ -153,6 +153,8 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
     0: buffer(block, 0x40 | 0x8),
     1: buffer(prepared.nodes),
     2: buffer(new Float32Array(prepared.triangles).buffer),
+    3: buffer(new Float32Array(prepared.attributes).buffer),
+    7: uploadTextures(device, prepared.textures),
     4: buffer(prepared.tables)
   });
   const primaryFloats = new Float32Array(primaryOut);

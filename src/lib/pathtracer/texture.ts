@@ -1,0 +1,61 @@
+// Reading textures on the CPU: four pixels and the weights between them, with sRGB decoded before the weighing.
+// gpu/shader.ts does the same with textureLoad, so the two agree and no optional GPU feature is needed.
+import { ATTRIBUTE_WORDS, TEXTURE_WORDS, UV_WORDS, type PreparedScene, type Tables } from './prepare.ts';
+import { at } from './vec.ts';
+
+const DECODE = Float32Array.from({ length: 256 }, (_, byte) => {
+  const c = byte / 255;
+  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+});
+
+/** The pixel a coordinate lands on, by the texture's way of going on outside its edges (prepare.ts) */
+function wrap(i: number, n: number, mode: number): number {
+  if (mode === 1) return Math.min(Math.max(i, 0), n - 1);
+  if (mode === 2) {
+    const m = ((i % (2 * n)) + 2 * n) % (2 * n);
+    return m >= n ? 2 * n - 1 - m : m;
+  }
+  return ((i % n) + n) % n;
+}
+
+/** Linear r, g, b and alpha of a texture at (u, v) */
+export function sampleTexture(scene: PreparedScene, tables: Tables, texture: number, u: number, v: number): [number, number, number, number] {
+  const record = tables.textures + texture * TEXTURE_WORDS;
+  const width = at(tables.words, record);
+  const height = at(tables.words, record + 1);
+  const x = Math.fround(Math.fround(u * width) - 0.5);
+  const y = Math.fround(Math.fround(v * height) - 0.5);
+  const x0 = Math.floor(x);
+  const y0 = Math.floor(y);
+  const fx = Math.fround(x - x0);
+  const fy = Math.fround(y - y0);
+  const { data } = scene.textures;
+  const layer = texture * scene.textures.height;
+  const out: [number, number, number, number] = [0, 0, 0, 0];
+  for (let corner = 0; corner < 4; corner++) {
+    const px = wrap(x0 + (corner & 1), width, at(tables.words, record + 2));
+    const py = wrap(y0 + (corner >> 1), height, at(tables.words, record + 3));
+    const weight = (corner & 1 ? fx : 1 - fx) * (corner >> 1 ? fy : 1 - fy);
+    const p = ((layer + py) * scene.textures.width + px) * 4;
+    out[0] += weight * at(DECODE, at(data, p));
+    out[1] += weight * at(DECODE, at(data, p + 1));
+    out[2] += weight * at(DECODE, at(data, p + 2));
+    out[3] += (weight * at(data, p + 3)) / 255;
+  }
+  return out;
+}
+
+/** A material's base color and alpha at a point of a triangle (u, v: the weights of its second and third corners) */
+export function baseColorAt(scene: PreparedScene, tables: Tables, material: number, triangle: number, u: number, v: number): [number, number, number, number] {
+  const f = tables.floats;
+  const texture = at(tables.words, material + 8);
+  const out: [number, number, number, number] = [at(f, material), at(f, material + 1), at(f, material + 2), at(f, material + 10)];
+  if (texture === 0) return out;
+  const a = scene.attributes;
+  const b = triangle * ATTRIBUTE_WORDS;
+  const w = 1 - u - v;
+  const tu = at(a, b + UV_WORDS[0]) * w + at(a, b + UV_WORDS[2]) * u + at(a, b + UV_WORDS[4]) * v;
+  const tv = at(a, b + UV_WORDS[1]) * w + at(a, b + UV_WORDS[3]) * u + at(a, b + UV_WORDS[5]) * v;
+  const sampled = sampleTexture(scene, tables, texture - 1, tu, tv);
+  return [out[0] * sampled[0], out[1] * sampled[1], out[2] * sampled[2], out[3] * sampled[3]];
+}

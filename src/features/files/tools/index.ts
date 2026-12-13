@@ -11,6 +11,7 @@ import { readTool } from './read';
 import { writeTool } from './write';
 import { editTool } from './edit';
 import { previewTool } from './preview';
+import { preview3dTool } from './preview3d';
 import { fetchTool } from './fetch';
 import { madeFolderNote } from './notes';
 import { bashTool } from './bash';
@@ -27,7 +28,8 @@ export { pathContext } from './context';
 /**
  * The file tools: bash (whose cp or mv can bring a file in, making the working folder) and write_file (whose first file
  * makes it, at the path the model gives) always, fetch_file while models may use the web; read_file, edit_file and
- * preview_page once the working folder is made, so a conversation that never works on files is not sent them. Their
+ * preview_page once the working folder is made, so a conversation that never works on files is not sent them, and
+ * preview_3d with them, deferred (sent as its line in load_tools until loaded). Their
  * definitions do not depend on settings or on the files there are (a call on what is not there or turned off is
  * refused, saying why), and those that come with the folder go after the others: making it moves the start of what is
  * sent once, keeping the tools before them. sees: the conversation's model sees images (preview_page offers a
@@ -37,7 +39,7 @@ export { pathContext } from './context';
 export function makeFileTools(deps: FileToolDeps, { sees, refetch = false, scale }: { sees: boolean; refetch?: boolean; scale?: number }): Tool[] {
   const c = toolContext(deps, scale);
   const always: Tool[] = [bashTool(c, refetch), writeTool(c, refetch), ...(deps.webUse() ? [fetchTool(c)] : [])];
-  const withFolder = [readTool(c, sees), editTool(c), previewTool(c, sees)];
+  const withFolder = [readTool(c, sees), editTool(c), previewTool(c, sees), preview3dTool(c, sees)];
   if (deps.workDir()) return [...always, ...withFolder];
   // A call that makes the working folder says so, with the tools that come with it: the note sent with the user's
   // message says there is none

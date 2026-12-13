@@ -3,7 +3,7 @@
 // only, a site it asks for that is not on the list is asked about over the page: allowed, the page loads again.
 // A page that stops answering (an endless loop) is removed, so it cannot keep a CPU busy.
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { renderInFrame, SANDBOX_FLAGS, sandboxUrl, type PageLog, type SandboxPage, type SiteAnswer } from '../lib/sandbox/client';
+import { renderInFrame, SANDBOX_FLAGS, sandboxUrl, type PageLog, type SandboxPage, type SandboxReach, type SiteAnswer } from '../lib/sandbox/client';
 import { answerSites, sandboxReach } from '../state/sandbox-sites';
 import { SiteAsk } from './SiteAsk';
 import { Button, Icon, cx } from './ui';
@@ -25,16 +25,31 @@ function pageId(page: SandboxPage): number {
 /**
  * page: the project files the html may use; a new object renders again, so keep the same one while the files stay.
  * onLog: the page's console output and errors as they come, with the render they belong to (each render starts with
- * an empty call, so what an earlier one logged can be dropped). class: the frame's size and edge
+ * an empty call, so what an earlier one logged can be dropped). reach: what it reaches whatever the setting says (a
+ * 3D model's view: nothing). class: the frame's size and edge
  */
-export function SandboxFrame({ html, page, title, class: className, onLog }: { html: string; page?: SandboxPage; title: string; class?: string; onLog?(logs: PageLog[], render: string): void }) {
+export function SandboxFrame({
+  html,
+  page,
+  title,
+  reach: fixed,
+  class: className,
+  onLog
+}: {
+  html: string;
+  page?: SandboxPage;
+  title: string;
+  reach?: SandboxReach;
+  class?: string;
+  onLog?(logs: PageLog[], render: string): void;
+}) {
   const ref = useRef<HTMLIFrameElement>(null);
   const log = useRef(onLog);
   log.current = onLog;
   const [round, setRound] = useState(0);
   // Sites allowed for this showing only
   const [once, setOnce] = useState<string[]>([]);
-  const reach = sandboxReach(undefined, once);
+  const reach = fixed ?? sandboxReach(undefined, once);
   // Which render got stuck: new html, a new page, another reach or "show again" starts a fresh one
   const key = `${round}:${typeof reach === 'string' ? reach : reach.join(' ')}:${page ? pageId(page) : 0}:${html}`;
   const [stuckKey, setStuckKey] = useState<string | null>(null);

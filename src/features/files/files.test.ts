@@ -16,6 +16,7 @@ registerMessageTransform(attachmentsTransform);
 import { parseDelimited } from './csv';
 import { filesNote, layoutText, logText, makeFileTools, NO_FOLDER_NOTE, type FileToolDeps } from './tools';
 import { READ_CHUNK, READ_LINES } from '../../lib/tools/lines';
+import { loadedTools, stepTools } from '../../lib/tools/deferred';
 import { missError } from '../../lib/fetcher/miss';
 import type { SiteAnswer } from '../../lib/sandbox/client';
 import { t as tm } from '../../lib/fetcher/messages';
@@ -136,6 +137,8 @@ function memDeps(scope = new Set<string>(), folder = 'work/') {
     syntax: async (path, text) => (path.endsWith('.js') && text.includes('oops') ? { line: 1, col: 5, message: "Unexpected identifier 'oops'" } : undefined),
     // The user does not allow a site a tried page asked for
     askSites: async () => 'deny',
+    // As the sandbox would draw a model: its report, and an image when views were asked for
+    view3d: async (_f, o) => ({ report: '# OVERVIEW\nmeshes 1', missing: [], ...(o.views.length ? { image: new Blob(['v'], { type: 'image/webp' }) } : {}) }),
     // As the sandbox would report a page that throws while it starts
     // The text shows whether it started with the folder's localStorage or the one given
     inspect: async (_f, { script, layout, images, storage }) => ({
@@ -644,7 +647,7 @@ describe('file tools', () => {
   it('offers bash, write_file and fetch_file until the working folder is made, the others after them with it, defined the same whatever the settings are', () => {
     const made = (folder: string, d: Partial<FileToolDeps> = {}) => makeFileTools({ ...memDeps(new Set(), folder).deps, ...d }, { sees: false }).map(toDefinition);
     const all = made('work/');
-    expect(all.map((t) => t.name)).toEqual(['bash', 'write_file', 'fetch_file', 'read_file', 'edit_file', 'preview_page']);
+    expect(all.map((t) => t.name)).toEqual(['bash', 'write_file', 'fetch_file', 'read_file', 'edit_file', 'preview_page', 'preview_3d']);
     // Making the folder adds tools after those there were, which stay as they were
     expect(made('')).toEqual(all.slice(0, 3));
     expect(made('work/', { deletesFreely: () => true, codeLanguages: () => [], pageApi: () => true })).toEqual(all);
@@ -1004,7 +1007,62 @@ describe('fetch_file', () => {
       'There is no working folder yet: give path "/user/<folder>/three.module.js" (a library under /user/<folder>/vendor/), naming <folder> after what you are making.'
     );
     expect((await run(none, 'fetch_file', { url: 'https://example.com/a', path: '/user/prices/list.csv' })).content).toMatch(
-      /^Saved "\/user\/prices\/list.csv" from .*Read it with read_file\.\nThis made the working folder \/user\/prices\/; from your next step on you also have read_file, edit_file and preview_page\.$/
+      /^Saved "\/user\/prices\/list.csv" from .*Read it with read_file\.\nThis made the working folder \/user\/prices\/; from your next step on you also have read_file, edit_file, preview_page and preview_3d\.$/
     );
+  });
+});
+
+describe('preview_3d', () => {
+  const model = (sees: boolean) => {
+    const { deps, images } = memDeps(new Set(), 'work/');
+    images.set('m1', { file: binary('m1', 'work/table.glb', 'model/gltf-binary', 'other'), inFolder: true });
+    const asked: { views: string[]; style: string; size: number }[] = [];
+    const tools = makeFileTools(
+      { ...deps, view3d: async (f, o) => (asked.push(o), { report: `${f.path} WARNINGS\nNone`, missing: [], ...(o.views.length ? { image: new Blob(['v'], { type: 'image/webp' }) } : {}) }) },
+      { sees }
+    );
+    const call = async (raw: unknown) => {
+      const t = tools.find((x) => x.name === 'preview_3d')!;
+      return t.execute(t.prepare(raw), ctx);
+    };
+    return { tools, asked, call };
+  };
+  it('is sent as its line in load_tools until it is loaded, and then after the rest, which stay as they were', () => {
+    const { tools } = model(true);
+    const before = stepTools(tools, new Set());
+    const sent = before.sent.map((t) => JSON.stringify(toDefinition(t)));
+    expect(before.sent.map((t) => t.name)).not.toContain('preview_3d');
+    expect(before.sent.find((t) => t.name === 'load_tools')?.description).toBe('Load these tools before using them; each can then be called from your next step on:\n- preview_3d: see and check a 3D model (.glb, .gltf)');
+    expect(before.callable.map((t) => t.name)).toContain('preview_3d');
+    const m: MessageRecord = {
+      id: 'a',
+      conversationId: 'c',
+      parentId: null,
+      role: 'assistant',
+      parts: [{ type: 'tool', toolCallId: 't', name: 'load_tools', argsText: '', input: { names: ['preview_3d'] }, state: 'output-available' }],
+      createdAt: 0,
+      status: 'done'
+    };
+    const loaded = loadedTools([m]);
+    const after = stepTools(tools, loaded).sent.map((t) => JSON.stringify(toDefinition(t)));
+    // The start of the request, a prompt cache's, is the same: the tool comes last, with the hand-off convention
+    expect(after.slice(0, sent.length)).toEqual(sent);
+    expect(after).toHaveLength(sent.length + 1);
+    expect(after.at(-1)).toContain('meters, +Y up, with the origin at the bottom centre');
+  });
+  it('shows a model that sees images its views with the numbers, and one that does not only the numbers', async () => {
+    const seeing = model(true);
+    const r = await seeing.call({ path: 'table.glb', mode: 'points', size: 9999 });
+    expect(seeing.asked).toEqual([{ views: ['front', 'right', 'back', 'top'], style: 'points', size: 768 }]);
+    expect(r.content).toContain('work/table.glb WARNINGS\nNone');
+    expect(r.content).toContain('The views follow in one image, each named in its corner (points, 768 px each');
+    expect(r.media).toHaveLength(1);
+    const blind = model(false);
+    const b = await blind.call({ path: 'table.glb' });
+    expect(blind.asked).toEqual([{ views: [], style: 'shaded', size: 384 }]);
+    expect(b.content).not.toContain('views');
+    expect(b.media).toBeUndefined();
+    await expect(blind.call({ path: 'table.glb', views: ['top'] })).rejects.toThrow();
+    await expect(seeing.call({ path: 'nothing.txt' })).rejects.toThrow();
   });
 });

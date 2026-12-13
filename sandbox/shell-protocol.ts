@@ -133,12 +133,20 @@ export interface SqliteFiles {
   wasm: Blob;
 }
 
+/** Worker → app over the job's port, when gltf-transform first runs: its module (sandbox/gltf-engine.ts, bundled) */
+export interface GltfRequest {
+  n: number;
+  gltf: true;
+}
+export type GltfAnswer = { n: number; gltf: Blob } | { n: number; error: string };
+
 /** What the worker asks the app over the job's port, as the app takes it: undefined when it is not one */
-export function parseWorkerAsk(v: unknown): ReadRequest | PyodideRequest | SqliteRequest | undefined {
+export function parseWorkerAsk(v: unknown): ReadRequest | PyodideRequest | SqliteRequest | GltfRequest | undefined {
   if (!isRecord(v) || typeof v.n !== 'number') return undefined;
-  const { n, id, pyodide, sqlite } = v;
+  const { n, id, pyodide, sqlite, gltf } = v;
   if (pyodide === true) return { n, pyodide };
   if (sqlite === true) return { n, sqlite };
+  if (gltf === true) return { n, gltf };
   return typeof id === 'string' ? { n, id } : undefined;
 }
 
@@ -150,9 +158,10 @@ export function parsePyodideFiles(v: unknown): Omit<PyodideFiles, 'worker'> | un
 }
 
 /** The app's answer to what the worker asked, as the worker takes it: undefined when it is not one */
-export function parseHostAnswer(v: unknown): ReadAnswer | PyodideAnswer | SqliteAnswer | undefined {
+export function parseHostAnswer(v: unknown): ReadAnswer | PyodideAnswer | SqliteAnswer | GltfAnswer | undefined {
   if (!isRecord(v) || typeof v.n !== 'number') return undefined;
-  const { n, data, code, message, pyodide, sqlite, error } = v;
+  const { n, data, code, message, pyodide, sqlite, gltf, error } = v;
+  if (gltf instanceof Blob) return { n, gltf };
   if (data instanceof Uint8Array) return { n, data };
   if (isErrno(code)) return message === undefined ? { n, code } : typeof message === 'string' ? { n, code, message } : undefined;
   if (typeof error === 'string') return { n, error };

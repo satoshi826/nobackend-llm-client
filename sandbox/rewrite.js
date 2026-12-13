@@ -6,11 +6,14 @@
 //   pageToWrite(html): the html with its doctype first, then a meta that asks DNS prefetch off.
 //   inlineScriptsFromBlobs(html, inline): the html with its inline classic scripts run from blob: URLs of their text;
 //   inline (a Map) gets each URL made, with the script's number among the page's scripts with no src (1-based).
-//   openSite(path, files, names, root) (async): path is the page's own project path ('site/index.html'); files maps
-//   project paths (no leading slash, e.g. 'site/css/style.css') to text or a Blob. names (a Map, optional) gets each
-//   blob: URL made, with the path it stands for. root (optional) is what the site's files are named under in what the
-//   sandbox tells of the page ('/user/game/'); without it, they are named from the page ('../css/style.css'). Its
-//   page(html) returns the html to write, serve(window, notLoaded) answers the page's requests for site files as it
+//   openSite(path, files, names, root, libraries) (async): path is the page's own project path ('site/index.html');
+//   files maps project paths (no leading slash, e.g. 'site/css/style.css') to text or a Blob. names (a Map, optional)
+//   gets each blob: URL made, with the path it stands for. root (optional) is what the site's files are named under in
+//   what the sandbox tells of the page ('/user/game/'); without it, they are named from the page ('../css/style.css').
+//   libraries (optional): the libraries the app carries (sandbox/libraries.js), as { file(spec): the file a bare
+//   specifier names or null, load(files) (async): those files and what they import, { file: text } }. Its
+//   prepare(html) (async) loads the carried libraries the page's modules import, page(html) returns the html to
+//   write, serve(window, notLoaded) answers the page's requests for site files as it
 //   runs (fetch, XMLHttpRequest, Worker, FontFace, the media sources and scripts it sets, and the HTML it puts in as
 //   text), missingImport(url) tells which site file that is not there a module imports at that URL, unmappedImport(text)
 //   which bare specifier that no import map maps a text (the browser's error) names, and the first file importing it, nameOf(ref) names
@@ -33,7 +36,9 @@
 // - A specifier resolves through the page's import maps (<script type="importmap">: imports, prefix keys ending in
 //   '/', scopes), as a browser resolves it from the module's own path, since a blob: URL has no path the browser could
 //   match. A specifier mapped to an absolute URL gets that URL; a bare one that is not mapped stays as it is, and the
-//   browser fails on it (unmappedImport). The maps stay in the page, for what is left to the browser.
+//   browser fails on it (unmappedImport), unless it names a file of a library the app carries (libraries), which
+//   prepare loaded: that file's rewritten module, its own imports resolved from it as a site file's are. The maps stay
+//   in the page, for what is left to the browser.
 // Only files given as text are rewritten (stylesheets, modules); a Blob is used as it is.
 
 const TYPES = {
@@ -202,7 +207,10 @@ function importMaps(scripts, path) {
  * site files find them as it runs. Its URL is this document's (the sandbox's), so a URL on its origin names a site
  * file the way a relative reference from the page does, but for the URLs made for site files (siteUrl)
  */
-async function openSite(path, files, names = new Map(), root) {
+/** Where a carried library's files are among a site's: a name no file of the app can have (':' is not allowed in one) */
+const LIBRARY_AT = ':lib/';
+
+async function openSite(path, files, names = new Map(), root, libraries) {
   const assets = new Map(); // path → blob: URL of the file as it is
   const modules = new Map(); // path → blob: URL of the rewritten module
   const inProgress = new Set(); // modules and stylesheets being rewritten: a reference back to one is a cycle
@@ -251,7 +259,7 @@ async function openSite(path, files, names = new Map(), root) {
   const top = here.pathname.replace(/[^/]*$/, '/');
   const siteUrl = (p) => here.origin + top + p.split('/').map(encodeURIComponent).join('/');
   /** How what the sandbox tells of the page names a site file: under root ('/user/game/js/a.js'), else from the page */
-  const fileName = (p) => (root === undefined ? siteRel(p) : root + p);
+  const fileName = (p) => (p.startsWith(LIBRARY_AT) ? p.slice(LIBRARY_AT.length) : root === undefined ? siteRel(p) : root + p);
   /**
    * The site path a reference or URL names, whether or not the file exists: a URL made for a site file from the project
    * root, anything else from the page; null when it is not on the page's origin
@@ -301,6 +309,9 @@ async function openSite(path, files, names = new Map(), root) {
     return code.replace(IMPORT, (all, head, q, spec) => {
       const r = resolve(spec, from);
       if (r === null) {
+        const lib = libraries?.file(spec);
+        const url = lib && has(LIBRARY_AT + lib) ? moduleUrl(LIBRARY_AT + lib) : null;
+        if (url) return head + q + url + q;
         if (!unmapped.has(spec)) unmapped.set(spec, fileName(from));
         return all;
       }
@@ -347,6 +358,45 @@ async function openSite(path, files, names = new Map(), root) {
   const isModule = (script) => (script.getAttribute('type') || '').trim().toLowerCase() === 'module';
   /** A script's src: the rewritten module for a module script, else the file as it is */
   const scriptSrc = (v, script) => ref(String(v), isModule(script) ? moduleUrl : asset);
+
+  /**
+   * Load the files of carried libraries that the page's module scripts import, with all they import in turn: the
+   * page's import maps first (a name they map is theirs), then the site's modules followed from the page's
+   */
+  async function prepare(html) {
+    if (!libraries) return;
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const scripts = [...doc.querySelectorAll('script')];
+    const resolveIn = importMaps(scripts, path);
+    const wanted = new Set();
+    const walked = new Set();
+    const walk = (code, from) => {
+      for (const m of code.matchAll(IMPORT)) {
+        const r = resolveIn(m[3], from);
+        const lib = r === null ? libraries.file(m[3]) : null;
+        if (lib) wanted.add(lib);
+        const p = r !== null && /^\/(?!\/)/.test(r) ? find(r.slice(1)) : null;
+        if (p !== null && !walked.has(p) && text(p) !== null && typeOf(p) === 'text/javascript') {
+          walked.add(p);
+          walk(text(p), p);
+        }
+      }
+    };
+    for (const s of scripts) {
+      if (!isModule(s)) continue;
+      const p = s.hasAttribute('src') ? siteRef(s.getAttribute('src')) : null;
+      if (!s.hasAttribute('src')) walk(s.textContent, path);
+      else if (has(p) && text(p) !== null && !walked.has(p)) {
+        walked.add(p);
+        walk(text(p), p);
+      }
+    }
+    if (!wanted.size) return;
+    for (const [f, code] of Object.entries(await libraries.load([...wanted]))) {
+      files[LIBRARY_AT + f] = code;
+      keys.set((LIBRARY_AT + f).normalize('NFC').toLowerCase(), LIBRARY_AT + f);
+    }
+  }
 
   function page(html) {
     const doc = new DOMParser().parseFromString(html, 'text/html');
@@ -674,5 +724,5 @@ async function openSite(path, files, names = new Map(), root) {
       return name === null ? u : name + at;
     });
 
-  return { page, serve, missingImport, unmappedImport, nameOf, named, name: fileName(path) };
+  return { prepare, page, serve, missingImport, unmappedImport, nameOf, named, name: fileName(path) };
 }

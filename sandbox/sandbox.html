@@ -84,12 +84,17 @@
                                            one of Pyodide's the app does not keep yet, which the worker fetches from
                                            Pyodide's CDN) or { type: 'callResult', id, error }
     { type: 'pythonKeep', name, data }     (sent) a wheel the worker fetched from Pyodide's CDN, for the app to keep
+    { type: 'library', id, path }          (sent) a file of a library the app carries (sandbox/libraries.js) that a page
+                                           or a node run imports, by its path ('three@0.187.0/build/three.module.js'),
+                                           answered with { type: 'callResult', id, value } (a Blob, or null when there
+                                           is no such file) or { type: 'callResult', id, error }
     { type: 'ping', n }                    answered with { type: 'pong', n } while this page is not stuck
   A page without an origin has no localStorage or sessionStorage of its own: sandbox/storage.js stands in for both
   (in memory; a shown page's localStorage is kept by the app when the render gives storage).
   The script is inline: a page without an origin cannot load module scripts from the server. The build puts
-  sandbox/rewrite.js, sandbox/storage.js, sandbox/node.js, sandbox/node-test.js and sandbox/net.js into it at REWRITE,
-  STORAGE, NODE, NODETEST and NET (vite.config.ts), inside its function, so the shown page finds no names of ours, and at NETWORK what its CSP lets it reach:
+  sandbox/rewrite.js, sandbox/storage.js, sandbox/node.js, sandbox/node-test.js, sandbox/net.js and sandbox/libraries.js
+  (after the list of sandbox/libraries.json, as LIBRARIES) into it at REWRITE, STORAGE, NODE, NODETEST, NET and
+  LIBRARIES (vite.config.ts), inside its function, so the shown page finds no names of ours, and at NETWORK what its CSP lets it reach:
   NETWORK = { network: 'web' | 'allowlist' | 'none', hosts: [] }, hosts filled with the allowed ones at connect, and on the
   page of no network webOff set at connect when that is because the user turned off models' use of the web.
 -->
@@ -117,6 +122,7 @@
         /*NODE*/
         /*NODETEST*/
         /*NET*/
+        /*LIBRARIES*/
         // ---- parsing scripts without running them: what a model writes (the app checks it) and node --check. Each script
         // goes in as a <script> from a blob: URL whose first line throws, so it is parsed whole and none of it runs: a
         // module ('module') also imports first a bare name that nothing maps, so it fails before any of its imports is
@@ -225,6 +231,9 @@ const refetched = (a) => {
         // its lines; an ES module is a blob: URL that this classic worker imports (a module worker cannot start from a
         // blob: URL in a page with no origin), and the URLs it imports must stay until the run ends
         const nodeWorker = () => `${WATCH_WORKER}\n${netForWorker()}\n${REFETCH_WORKER}\nconst nodeTestKit = ${nodeTestKit};\nconst nodeScript = ${nodeScript};
+const LIBRARIES = ${JSON.stringify(LIBRARIES)};\nconst libraryFile = ${libraryFile};
+const loading = new Map();
+let lastLoad = 0;
 const host = {
   compile(code) {
     const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
@@ -238,9 +247,24 @@ const host = {
   module: (code) => URL.createObjectURL(new Blob([code], { type: 'text/javascript' })),
   load: (url) => import(url),
   blocked: (url) => postMessage({ blocked: url }),
-  out: (stream, text) => postMessage({ out: [stream, text] })
+  out: (stream, text) => postMessage({ out: [stream, text] }),
+  libraryFile,
+  libraryNames: Object.keys(LIBRARIES),
+  libraries: (files) => new Promise((resolve) => {
+    const n = ++lastLoad;
+    loading.set(n, resolve);
+    postMessage({ libraries: { n, files } });
+  })
 };
-onmessage = async (e) => (e.data.refetched ? refetched(e.data.refetched) : postMessage(await nodeScript(e.data, host)));`;
+onmessage = async (e) => {
+  if (e.data.refetched) return refetched(e.data.refetched);
+  if (e.data.libraries) {
+    const done = loading.get(e.data.libraries.n);
+    loading.delete(e.data.libraries.n);
+    return done && done(e.data.libraries.files);
+  }
+  postMessage(await nodeScript(e.data, host));
+};`;
         let port = null;
 
         // ---- what this page asks the app, answered by id: a call of the shown page's api, a request fetched again
@@ -281,6 +305,46 @@ onmessage = async (e) => (e.data.refetched ? refetched(e.data.refetched) : postM
             for (const [k, v] of Object.entries(d.errorFields)) if (typeof v === 'string' || typeof v === 'number') err[k] = v;
           c.reject(err);
         }
+        // ---- the libraries the app carries (sandbox/libraries.js): each file asked of the app once, as it is first
+        // imported, and kept for this page's later pages and runs
+        const libraryTexts = new Map();
+        function libraryText(file) {
+          if (!libraryTexts.has(file))
+            libraryTexts.set(
+              file,
+              askApp({ type: 'library', path: file }).then(
+                (b) => (b instanceof Blob ? b.text() : null),
+                () => (libraryTexts.delete(file), null)
+              )
+            );
+          return libraryTexts.get(file);
+        }
+        /** Files of carried libraries, with all they import in turn: { file: text } of those there are */
+        async function loadLibraries(wanted) {
+          const out = {};
+          const seen = new Set(wanted);
+          let next = [...seen];
+          while (next.length) {
+            const got = await Promise.all(next.map((f) => libraryText(f).then((text) => [f, text])));
+            next = [];
+            for (const [f, text] of got) {
+              if (typeof text !== 'string') continue;
+              out[f] = text;
+              for (const i of libraryImports(f, text)) if (!seen.has(i)) (seen.add(i), next.push(i));
+            }
+          }
+          return out;
+        }
+        const LIBRARY_LOADER = { file: libraryFile, load: loadLibraries };
+        /** The bare name of a carried library that names none of its files, with what does */
+        function notInLibrary(spec) {
+          const name = Object.keys(LIBRARIES).find((n) => spec === n || spec.startsWith(n + '/'));
+          if (!name) return '';
+          const lib = LIBRARIES[name];
+          const names = Object.keys(lib.exports).map((k) => name + k.slice(1).replace(/\*$/, '…'));
+          return ' → "' + spec + '" names no file of ' + name + ' ' + lib.version + ', which the sandbox carries: it has ' + names.join(', ') + ' (an addon by its path with .js)';
+        }
+
         // A streamed completion: once its first chunk comes (an error before it rejects), an async iterable of its
         // chunks, as the openai package's Stream (leaving the loop early, or controller.abort(), stops it)
         function streamed(args, signal) {
@@ -498,6 +562,15 @@ onmessage = async (e) => (e.data.refetched ? refetched(e.data.refetched) : postM
               const data = m.data && typeof m.data === 'object' ? m.data : null;
               if (data && 'refetch' in data) return refetchForWorker(w, data.refetch, d.id, time);
               if (data && 'blocked' in data) return noteBlocked(data.blocked);
+              // Carried libraries its modules import: the run's time stops while they come
+              if (data && 'libraries' in data) {
+                const l = data.libraries;
+                time.hold();
+                void loadLibraries(Array.isArray(l && l.files) ? l.files.filter((f) => typeof f === 'string') : [])
+                  .then((files) => w.postMessage({ libraries: { n: l.n, files } }))
+                  .finally(() => time.release());
+                return;
+              }
               if (data && 'out' in data) return worker.postMessage({ nodeOut: p.n, out: data.out });
               ended(data);
             };
@@ -658,6 +731,7 @@ onmessage = async (e) => (e.data.refetched ? refetched(e.data.refetched) : postM
           // A module that imports a bare name no import map maps: the browser's error, with the next step
           const nextStep = (text) => {
             const u = site?.unmappedImport(text);
+            if (u && notInLibrary(u.spec)) return notInLibrary(u.spec);
             return u ? ' → "' + u.spec + '" (imported by ' + u.by + ') is a bare module name that no import map of the page maps: map it to its file in the page\'s import map, e.g. <script type="importmap">{"imports": {"' + u.spec + '": "./<path of its file from the page>"}}</script> before the page\'s module scripts (save that file in the site first if it is not there)' : '';
           };
           const note = (level, text) => {
@@ -847,7 +921,8 @@ onmessage = async (e) => (e.data.refetched ? refetched(e.data.refetched) : postM
           noPeers();
           const names = new Map();
           const page = pageToWrite(d.html);
-          const site = d.files && typeof d.files === 'object' && typeof d.path === 'string' ? await openSite(d.path, d.files, names, typeof d.root === 'string' ? d.root : undefined) : null;
+          const site = d.files && typeof d.files === 'object' && typeof d.path === 'string' ? await openSite(d.path, d.files, names, typeof d.root === 'string' ? d.root : undefined, LIBRARY_LOADER) : null;
+          await site?.prepare(page);
           // With no site, a reference resolves against this page's own address: named as the reference
           const base = location.href.replace(/[^/]*$/, '');
           const inline = new Map();

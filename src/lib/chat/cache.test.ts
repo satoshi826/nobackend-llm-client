@@ -429,7 +429,18 @@ describe.each(KINDS)('every request %s is sent starts with the whole request bef
     await chat.turn('Read it back.', [{ calls: [['read_file', { path: 'a.md' }]] }, { text: 'It says A.' }]);
     // Once: at the step after the call that made it, where read_file is first
     expect(moved(kind, chat.sent)).toEqual([matching(/^turn 2 step 2, piece \d+: .* → tool .*Read a file\./)]);
-    expect(moved(kind, chat.sent, { tools: ['"name":"read_file"', '"name":"edit_file"', '"name":"preview_page"'] })).toEqual([]);
+    // With them load_tools, which lists preview_3d until it is loaded
+    expect(moved(kind, chat.sent, { tools: ['"name":"read_file"', '"name":"edit_file"', '"name":"preview_page"', '"name":"load_tools"'] })).toEqual([]);
+  });
+
+  it('preview_3d loaded: the start moves once, where its definition joins after the others', async () => {
+    const chat = chatOf(kind);
+    await chat.turn('Hello.', [{ text: 'Hi.' }]);
+    await chat.turn('Check the model.', [{ calls: [['load_tools', { names: ['preview_3d'] }]] }, { text: 'Loaded.' }]);
+    await chat.turn('Thanks.', [{ text: 'Sure.' }]);
+    // Once: at the step after the load, where preview_3d is first; load_tools' own text stays as it was
+    expect(moved(kind, chat.sent)).toEqual([matching(/^turn 2 step 2, piece \d+: .* → tool .*See a 3D model/)]);
+    expect(moved(kind, chat.sent, { tools: ['"name":"preview_3d"'] })).toEqual([]);
   });
 
   it('a skill loaded in a turn, with no working folder', async () => {

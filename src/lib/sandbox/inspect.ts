@@ -1,6 +1,7 @@
 // Trying a page (preview_page): shown in a hidden sandbox frame, its log, text, layout and picture read back. Apart
 // from client.ts so that the first screen does not load it: its caller imports it when a page is first tried.
 import {
+  answerLibrary,
   answerRefetch,
   apiNames,
   arrivedShot,
@@ -256,6 +257,7 @@ export async function inspectPage(
         if (forFile) picturing = pictureForFile(port, forFile, done.signal);
       } else if (d.type === 'blocked') cleanHosts([d.host]).forEach((h) => blocked.add(h));
       else if (d.type === 'refetch') void answerRefetch(port, reach, d, done.signal, clock, conversationId);
+      else if (d.type === 'library') answerLibrary(port, d.id, d.path);
       else if (d.type === 'log') logs.push(...d.entries);
       else if (d.type === 'evalResult' || d.type === 'shotResult') answers.get(d.id)?.(d);
     };

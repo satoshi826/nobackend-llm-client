@@ -5,6 +5,7 @@ export const WRITE_FILE = 'write_file';
 export const EDIT_FILE = 'edit_file';
 export const FETCH_FILE = 'fetch_file';
 export const PREVIEW_PAGE = 'preview_page';
+export const PREVIEW_3D = 'preview_3d';
 export const BASH = 'bash';
 /**
  * Not tools: settings beside theirs, of what the user may let go without asking, allow or forbid. Running code (a bash
@@ -13,7 +14,7 @@ export const BASH = 'bash';
 export const RUN_CODE = 'run_code';
 export const DELETE_FILES = 'delete_files';
 /** The file tools whose cards show a file (bash's shows its command line) */
-const ON_FILES = [READ_FILE, WRITE_FILE, EDIT_FILE, FETCH_FILE];
+const ON_FILES = [READ_FILE, WRITE_FILE, EDIT_FILE, FETCH_FILE, PREVIEW_3D];
 /**
  * The tools that work on files, set together in settings and allowed until the user chooses otherwise (a delete asks
  * as DELETE_FILES says, any change under /skills or to an AGENTS.md every time; fetch_file is confirmed in the fetch page)
@@ -29,7 +30,8 @@ const LABEL_KEYS = {
   create_file: 'tool.create',
   [EDIT_FILE]: 'tool.edit',
   [FETCH_FILE]: 'tool.fetch',
-  [PREVIEW_PAGE]: 'tool.preview'
+  [PREVIEW_PAGE]: 'tool.preview',
+  [PREVIEW_3D]: 'tool.preview3d'
 } as const;
 /** Tool card title for a file tool (undefined for other tools) */
 export function fileToolLabel(name: string): string | undefined {

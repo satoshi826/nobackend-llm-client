@@ -9,6 +9,9 @@
 //   vite.config.ts serviceWorkerPlugin), so screens that load their code later (components/lazy.tsx)
 //   also open offline, and look the same (the first visit loads its fonts before the worker controls the page).
 //   Files that did not change keep their cached copy across updates.
+// - lib/ holds the libraries the app carries (three.js, glTF-Transform, the 3D view: scripts/sw-lists.ts): never cached
+//   at install, so no one downloads them before using them; cache-first once used (a folder names its version, a file
+//   its hash), and kept across updates while this build or the one before has them
 // - a tab opened before an update keeps running its build, and may load more of that build's files later (PDF
 //   reading, code highlighting), which the host no longer has. So the files of the build before stay cached until
 //   the next update; only older ones are removed when a new worker activates
@@ -24,6 +27,7 @@ const CACHE = 'app-shell-v3';
 const SHARED = 'shared-v1';
 const BASE = new URL(self.registration.scope).pathname;
 const ASSETS = `${BASE}assets/`;
+const LIB = `${BASE}lib/`;
 /** The pages it serves (filled in by the build) */
 const PAGES = self.__PAGES__ ?? [BASE];
 const SHELL = [...PAGES, `${BASE}favicon.svg`, `${BASE}manifest.webmanifest`];
@@ -31,6 +35,8 @@ const SHELL = [...PAGES, `${BASE}favicon.svg`, `${BASE}manifest.webmanifest`];
 const PRECACHE = self.__PRECACHE__ ?? [];
 /** Every file under assets/ in this build, including ones only cached when used (the image tag list) */
 const KNOWN = new Set(self.__ASSETS__ ?? []);
+/** The carried libraries of this build: each one's folder under lib/ (ending in /) or its file (filled in by the build) */
+const LIBS = self.__LIBS__ ?? [];
 /** Where the cache keeps the asset list of the build that activated last, for the next one to read */
 const LISTED = `${BASE}sw-assets.json`;
 /** A real asset, not a page some host returns for a missing file (that must never be cached as a script) */
@@ -84,13 +90,15 @@ self.addEventListener('activate', (event) => {
         const cache = await caches.open(CACHE);
         const before = await cache.match(LISTED).then((r) => r?.json()).catch(() => null);
         if (Array.isArray(before)) {
-          const keep = new Set([...KNOWN, ...before]);
+          const keep = new Set([...KNOWN, ...LIBS, ...before]);
+          const libs = [...keep].filter((k) => typeof k === 'string' && k.startsWith(LIB));
           for (const req of await cache.keys()) {
             const path = new URL(req.url).pathname;
             if (path.startsWith(ASSETS) && !keep.has(path)) await cache.delete(req);
+            else if (path.startsWith(LIB) && !libs.some((k) => (k.endsWith('/') ? path.startsWith(k) : path === k))) await cache.delete(req);
           }
         }
-        await cache.put(LISTED, new Response(JSON.stringify([...KNOWN]), { headers: { 'Content-Type': 'application/json' } }));
+        await cache.put(LISTED, new Response(JSON.stringify([...KNOWN, ...LIBS]), { headers: { 'Content-Type': 'application/json' } }));
       }
       await self.clients.claim();
     })()
@@ -119,7 +127,7 @@ self.addEventListener('fetch', (event) => {
     );
     return;
   }
-  if (url.pathname.startsWith(ASSETS)) {
+  if (url.pathname.startsWith(ASSETS) || url.pathname.startsWith(LIB)) {
     event.respondWith(
       caches.match(req).then(
         (hit) =>

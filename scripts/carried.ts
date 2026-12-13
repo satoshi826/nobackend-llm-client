@@ -1,0 +1,86 @@
+// The libraries the app carries (sandbox/libraries.json; the sandbox resolves them in sandbox/libraries.js), and the
+// app's own 3D files that go with them: glTF-Transform's command line (sandbox/gltf-engine.ts, bundled into one ES
+// module) and the 3D view (sandbox/view-3d.js, as it is). All are served under lib/ (vite.config.ts carriedPlugin), out
+// of the files the Service Worker caches at install (scripts/sw-lists.ts): fetched by the app on first use and handed to
+// the sandbox, never loaded at startup. A library's files are its package's, at lib/<name>@<version>/<path>; the app's
+// own are named by their hash.
+import { createHash } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { build } from 'vite';
+import LIBRARY_LIST from '../sandbox/libraries.json' with { type: 'json' };
+import { isRecord } from '../src/lib/parse';
+
+const root = resolve(import.meta.dirname, '..');
+
+export interface CarriedLibrary {
+  name: string;
+  version: string;
+  /** The package's folders whose .js files are carried ('build/') */
+  dirs: string[];
+  /** Its license file in the package */
+  license: string;
+  exports: Record<string, string>;
+}
+
+export const LIBRARIES: CarriedLibrary[] = Object.entries(LIBRARY_LIST).map(([name, l]) => ({ name, ...l }));
+
+/** What the sandbox page is given of each: its version and exports (sandbox/libraries.js) */
+export const sandboxLibraries = () => Object.fromEntries(LIBRARIES.map((l) => [l.name, { version: l.version, exports: l.exports }]));
+
+/** The version installed of a package */
+export function installedVersion(name: string): string {
+  const pkg: unknown = JSON.parse(readFileSync(resolve(root, 'node_modules', name, 'package.json'), 'utf8'));
+  if (!isRecord(pkg) || typeof pkg.version !== 'string') throw new Error(`${name}: no version in its package.json`);
+  return pkg.version;
+}
+
+/** A carried file's path in its package ('build/three.module.js') when it is one the app serves, else null */
+export function carriedPath(lib: CarriedLibrary, rel: string): string | null {
+  if (!/^(?:[\w.-]+\/)*[\w.-]+\.js$/.test(rel) || rel.split('/').some((s) => s === '.' || s === '..')) return null;
+  return lib.dirs.some((d) => rel.startsWith(d)) ? rel : null;
+}
+
+/** Every file of a library the app serves, by its path in the package */
+export function libraryFiles(lib: CarriedLibrary): string[] {
+  if (installedVersion(lib.name) !== lib.version) throw new Error(`sandbox/libraries.json names ${lib.name} ${lib.version}, but ${installedVersion(lib.name)} is installed`);
+  const dir = resolve(root, 'node_modules', lib.name);
+  return lib.dirs
+    .flatMap((d) => readdirSync(resolve(dir, d), { recursive: true, encoding: 'utf8' }).map((f) => `${d}${f.split('\\').join('/')}`))
+    .filter((f) => carriedPath(lib, f) !== null)
+    .sort();
+}
+
+export const libraryFile = (lib: CarriedLibrary, rel: string) => readFileSync(resolve(root, 'node_modules', lib.name, rel));
+
+/** The app's own 3D files, each under its hashed name ('lib/gltf-transform-1a2b3c4d.js'), and those names */
+export interface OwnFiles {
+  files: Map<string, string>;
+  names: { gltfTransform: string; view3d: string };
+}
+
+const hashed = (name: string, code: string) => `lib/${name}-${createHash('sha256').update(code).digest('hex').slice(0, 8)}.js`;
+
+export async function ownFiles(minify: boolean): Promise<OwnFiles> {
+  const out = await build({
+    configFile: false,
+    // glTF-Transform's NodeIO names node:fs and node:path, which the bundle leaves empty: its PlatformIO is the one used
+    logLevel: 'error',
+    build: { write: false, minify, target: 'es2022', copyPublicDir: false, modulePreload: false, lib: { entry: resolve(root, 'sandbox/gltf-engine.ts'), formats: ['es'], fileName: 'gltf-transform' } }
+  });
+  const chunks = (Array.isArray(out) ? out : [out]).flatMap((o) => ('output' in o ? o.output : [])).filter((c) => c.type === 'chunk');
+  const [chunk, ...more] = chunks;
+  if (!chunk || more.length) throw new Error(`sandbox/gltf-engine.ts: bundled into ${chunks.length} scripts, not one`);
+  const view = readFileSync(resolve(root, 'sandbox/view-3d.js'), 'utf8');
+  const names = { gltfTransform: hashed('gltf-transform', chunk.code), view3d: hashed('view-3d', view) };
+  return { files: new Map([[names.gltfTransform, chunk.code], [names.view3d, view]]), names };
+}
+
+/** The licenses of what is carried, as one text */
+export function carriedLicenses(): string {
+  const parts = LIBRARIES.map((l) => `${l.name} ${l.version}\n\n${readFileSync(resolve(root, 'node_modules', l.name, l.license), 'utf8').trim()}`);
+  // What the bundled gltf-transform holds, with their license files
+  for (const [p, file] of [['@gltf-transform/core', 'LICENSE.md'], ['@gltf-transform/extensions', 'LICENSE.md'], ['property-graph', 'LICENSE'], ['ktx-parse', 'LICENSE']] as const)
+    parts.push(`${p} ${installedVersion(p)}\n\n${readFileSync(resolve(root, 'node_modules', p, file), 'utf8').trim()}`);
+  return `${parts.join('\n\n---\n\n')}\n`;
+}

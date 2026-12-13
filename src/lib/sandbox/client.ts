@@ -144,6 +144,7 @@ export type FromSandbox =
   | { type: 'storage'; items: Record<string, string> }
   | { type: 'pythonFile'; id: number; name: string }
   | { type: 'pythonKeep'; name: string; data: Blob }
+  | { type: 'library'; id: number; path: string }
   | { type: 'hold'; job: string; on: boolean }
   | { type: 'evalResult'; id: string; result?: string; error?: string }
   | { type: 'shotResult'; id: string; image: unknown; error?: string }
@@ -174,6 +175,8 @@ export function parseFromSandbox(raw: unknown): FromSandbox | undefined {
     }
     case 'pythonFile':
       return typeof id === 'number' && typeof name === 'string' ? { type, id, name } : undefined;
+    case 'library':
+      return typeof id === 'number' && typeof raw.path === 'string' ? { type, id, path: raw.path } : undefined;
     case 'pythonKeep':
       return typeof name === 'string' && raw.data instanceof Blob ? { type, name, data: raw.data } : undefined;
     case 'hold':
@@ -328,6 +331,21 @@ function answerPythonFile(port: MessagePort, id: number, name: string) {
   );
 }
 
+/**
+ * Answer the sandbox's asking for a file of a library the app carries ({ type: 'library', id, path }), which a page or
+ * a node run imports: a Blob, or null when no carried library has it
+ */
+export function answerLibrary(port: MessagePort, id: number, path: string) {
+  import('./carried').then(({ libraryBlob }) => libraryBlob(path)).then(
+    (value) => {
+      port.postMessage({ type: 'callResult', id, value });
+    },
+    (err: unknown) => {
+      port.postMessage({ type: 'callResult', id, error: messageOf(err) });
+    }
+  );
+}
+
 /** A line of a shown page's console, or something that went wrong on it (sandbox/sandbox.html, watchPage) */
 export interface PageLog {
   level: (typeof LOG_LEVELS)[number];
@@ -396,6 +414,7 @@ export function renderInFrame(
       else if (d.type === 'started' && picture) void pictureForFile(port, picture, ctrl.signal);
       else if (d.type === 'blocked') cleanHosts([d.host]).forEach((h) => onBlocked?.(h));
       else if (d.type === 'refetch') void answerRefetch(port, reach, d, ctrl.signal);
+      else if (d.type === 'library') answerLibrary(port, d.id, d.path);
       else if (calls && calls(d)) return;
       else if (d.type === 'log') onLog?.(d.entries);
       // What the shown page sent: kept only in the shape storage has
@@ -607,6 +626,8 @@ function hiddenFrame(reach: SandboxReach): Hidden {
       }
       // A shell's Python loading a package: its wheel, if kept or shipped; one it fetched from Pyodide's CDN, to keep
       else if (d?.type === 'pythonFile') answerPythonFile(port, d.id, d.name);
+      // A node run importing a carried library: its files
+      else if (d?.type === 'library') answerLibrary(port, d.id, d.path);
       else if (d?.type === 'pythonKeep') void import('./python').then(({ keepPythonPackage }) => keepPythonPackage(d.name, d.data)).catch(() => {});
       // A shell's Python starting or loading its packages: its time does not count meanwhile
       else if (d?.type === 'hold') {

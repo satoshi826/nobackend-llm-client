@@ -1,0 +1,84 @@
+// A 3D model shown in the sandbox (sandbox/view-3d.js, with three.js the app carries): to the user to turn in the file
+// preview, or to a model as views from its sides with its numbers (preview_3d). The page is made here, with the model
+// and its resources as its site's files; it reaches no address. Loaded only when a model is shown.
+import { fromBase64 } from '../base64';
+import { isRecord } from '../parse';
+import { gltfEngineFile, view3dSource } from './carried';
+import { inspectPage } from './inspect';
+import type { SandboxPage } from './client';
+import type { Side, Style } from './view-3d-options';
+
+/** A model and what it needs: its path in its files ('table.glb'), and its files (it, and a .gltf's .bin and images) */
+export interface ModelFiles {
+  path: string;
+  files: Record<string, string | Blob>;
+}
+
+/** The labels of the user's view, in their language */
+export interface OrbitLabels {
+  view: string;
+  front: string;
+  right: string;
+  back: string;
+  top: string;
+  reset: string;
+  failed: string;
+}
+
+const VIEW_FILE = 'view-3d.js';
+const ENGINE_FILE = 'gltf-transform.js';
+
+/** The page that starts the view with `o`; '<' escaped, so no text in o ends its script */
+const pageHtml = (o: Record<string, unknown>) =>
+  `<!doctype html><meta charset="utf-8"><title>3D</title><script type="module">import { start } from './${VIEW_FILE}';\nstart(${JSON.stringify(o).replace(/</g, '\\u003c')});</script>`;
+
+/** A path the view's own files do not take */
+const siteFiles = (model: ModelFiles, own: Record<string, string>) => ({ ...model.files, ...own });
+
+/** The user's view of a model, to turn: the page and its files, for SandboxFrame */
+export async function orbitPage(model: ModelFiles, labels: OrbitLabels, picture?: SandboxPage['picture']): Promise<{ html: string; page: SandboxPage }> {
+  const view = await view3dSource();
+  return { html: pageHtml({ mode: 'orbit', model: model.path, labels }), page: { path: 'index.html', files: siteFiles(model, { [VIEW_FILE]: view }), ...(picture ? { picture } : {}) } };
+}
+
+export interface ModelViews {
+  /** The views in one image, each named, when they were drawn */
+  image?: Blob;
+  /** gltf-transform inspect's report, when the model could be read */
+  report: string;
+  /** Resources the model names that were not there */
+  missing: string[];
+  /** Why the model could not be drawn */
+  error?: string;
+}
+
+/** Time to draw the views at most, in the sandbox's script time */
+const VIEWS_SCRIPT = 'for (let i = 0; i < 360 && !window.view3dResult; i++) await new Promise((r) => setTimeout(r, 25));\nreturn window.view3dResult ? await window.view3dResult : JSON.stringify({ error: "the 3D view did not start" });';
+
+/** A model seen from `views`, drawn in `style`, each view `size` px square, with its numbers */
+export async function viewModel(model: ModelFiles, o: { views: Side[]; style: Style; size: number }, signal: AbortSignal): Promise<ModelViews> {
+  const [view, engine] = await Promise.all([view3dSource(), gltfEngineFile().then((b) => b.text())]);
+  const html = pageHtml({ mode: 'views', model: model.path, views: o.views, style: o.style, size: o.size, engine: true });
+  const r = await inspectPage(html, { path: 'index.html', files: siteFiles(model, { [VIEW_FILE]: view, [ENGINE_FILE]: engine }) }, { waitMs: 0, script: VIEWS_SCRIPT, reach: 'none', signal });
+  const problems = r.logs.filter((l) => l.level === 'error' || l.level === 'exception').map((l) => l.text);
+  if (r.scriptError || r.scriptResult === undefined)
+    return { report: '', missing: [], error: r.scriptError ?? (r.scriptTimedOut ? 'drawing the views took too long' : r.closed ? 'the 3D view stopped answering' : (problems[0] ?? 'the 3D view did not answer')) };
+  return parseViews(r.scriptResult);
+}
+
+/** What the view sent back, taken only in its shape */
+export function parseViews(text: string): ModelViews {
+  let v: unknown;
+  try {
+    v = JSON.parse(text);
+  } catch {
+    return { report: '', missing: [], error: 'the 3D view sent back something else' };
+  }
+  if (!isRecord(v)) return { report: '', missing: [], error: 'the 3D view sent back something else' };
+  const report = typeof v.report === 'string' ? v.report : '';
+  const missing = Array.isArray(v.missing) ? v.missing.filter((m): m is string => typeof m === 'string').slice(0, 20) : [];
+  const error = typeof v.error === 'string' ? v.error : undefined;
+  const m = typeof v.image === 'string' ? /^data:(image\/(?:webp|png));base64,([A-Za-z0-9+/=]+)$/.exec(v.image) : null;
+  const image = m?.[1] && m[2] ? new Blob([fromBase64(m[2])], { type: m[1] }) : undefined;
+  return { report, missing, ...(image ? { image } : {}), ...(error ? { error } : {}) };
+}

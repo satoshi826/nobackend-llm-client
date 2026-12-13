@@ -8,7 +8,7 @@ import { Icon } from '../../../components/ui';
 import { MediaThumb } from '../../../components/media/Thumb';
 import { openPreview } from '../../../state/preview';
 import { filesVersion } from '../../../state/stored';
-import { parseFileToolDetails, PREVIEW_PAGE } from '../tools';
+import { parseFileToolDetails, PREVIEW_3D, PREVIEW_PAGE } from '../tools';
 import { INSPECT_VIEWS } from '../../../lib/sandbox/client';
 import { SitesQuestion } from './Sites';
 import { formatBytes } from '../../../lib/i18n';
@@ -75,15 +75,15 @@ function FileCard({ p }: { p: ToolPart }) {
 }
 
 /**
- * The screenshot preview_page showed the model, in the shape of the view it was taken in; it opens in the preview. It
- * holds its own data: no file, so the preview only shows it
+ * The picture preview_page or preview_3d showed the model, in its shape (the view a screenshot was taken in, the grid
+ * of a model's views); it opens in the preview. It holds its own data: no file, so the preview only shows it
  */
 function PageShot({ p, name }: { p: ToolPart; name: string }) {
-  const shot = p.name === PREVIEW_PAGE ? p.modelMedia?.find((m) => m.fileId === undefined && m.data) : undefined;
+  const shot = p.name === PREVIEW_PAGE || p.name === PREVIEW_3D ? p.modelMedia?.find((m) => m.fileId === undefined && m.data) : undefined;
   if (!shot) return null;
-  const { width, height } = INSPECT_VIEWS[fieldsOf(p.input).viewport === 'phone' ? 'phone' : 'desktop'];
+  const { width, height } = p.name === PREVIEW_3D ? viewsGrid(fieldsOf(p.input).views) : INSPECT_VIEWS[fieldsOf(p.input).viewport === 'phone' ? 'phone' : 'desktop'];
   const src = `data:${shot.mimeType};base64,${shot.data}`;
-  const alt = t('msg.screenshot', { name });
+  const alt = t(p.name === PREVIEW_3D ? 'msg.views3d' : 'msg.screenshot', { name });
   return (
     <MediaThumb
       src={src}
@@ -94,6 +94,13 @@ function PageShot({ p, name }: { p: ToolPart; name: string }) {
       onOpen={() => openPreview([{ src, name: alt }])}
     />
   );
+}
+
+/** The grid preview_3d draws a model's views in, as the view does (sandbox/view-3d.js): its columns and rows */
+function viewsGrid(views: unknown): { width: number; height: number } {
+  const n = Array.isArray(views) && views.length ? new Set(views).size : 4;
+  const width = n <= 1 ? 1 : n <= 4 ? 2 : 3;
+  return { width, height: Math.ceil(n / width) };
 }
 
 export function UserAttachments({ m }: { m: MessageRecord }) {

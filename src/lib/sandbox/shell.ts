@@ -2,7 +2,7 @@
 // (sandbox/shell-host.ts), gives it a file's content when a command reads it, and gives back what the line printed and
 // what it changed, checked: every change names a node of the tree or one made before it, and its paths are worked out
 // here from the tree, not taken from the sandbox. Nothing is changed here: the caller checks and makes the changes.
-import { isErrno, MAX_READ_BYTES, MAX_READ_FILES, parseWireChange, parseWorkerAsk, WRITE_MAX, type Gap, type PyodideAnswer, type CodeScript, type ReadAnswer, type SqliteAnswer, type ShellEntry, type ShellJob, type WireChange } from '../../../sandbox/shell-protocol';
+import { isErrno, MAX_READ_BYTES, MAX_READ_FILES, parseWireChange, parseWorkerAsk, WRITE_MAX, type Gap, type PyodideAnswer, type CodeScript, type GltfAnswer, type ReadAnswer, type SqliteAnswer, type ShellEntry, type ShellJob, type WireChange } from '../../../sandbox/shell-protocol';
 import { cleanHosts, dropSpares, RUN_TIMEOUT_MS, sandboxJob, stoppedOf, type SandboxReach, type Stopped } from './client';
 import { pyodideFiles } from './python';
 import { sqliteFiles } from './sqlite';
@@ -78,7 +78,7 @@ export async function runShell(
 ): Promise<ShellRun> {
   const tree = new Tree(job.tree);
   const ch = new MessageChannel();
-  const served = serveReads(ch.port1, tree, read, { pyodide: job.code === 'run' ? pyodideFiles : undefined, sqlite: sqliteFiles });
+  const served = serveReads(ch.port1, tree, read, { pyodide: job.code === 'run' ? pyodideFiles : undefined, sqlite: sqliteFiles, gltf: gltfEngine });
   const limitMs = job.code === 'run' ? CODE_RUN_MS : RUN_TIMEOUT_MS;
   if (job.code === 'run') dropSpares(reach ?? 'none');
   try {
@@ -89,11 +89,20 @@ export async function runShell(
   }
 }
 
+/** gltf-transform's module, loaded with what fetches it (carried.ts) when a line first runs it */
+const gltfEngine = () => import('./carried').then((c) => c.gltfEngineFile());
+
 /**
  * Answer the worker's reads of the tree's files, within MAX_READ_FILES and MAX_READ_BYTES, and its asking for
- * Pyodide's files and SQLite's with `files`' (none: they are not for this line); returns the ids served
+ * Pyodide's files, SQLite's and gltf-transform's module with `files`' (none: they are not for this line); returns the
+ * ids served
  */
-export function serveReads(port: MessagePort, tree: Tree, read: (entry: ShellEntry) => Promise<Uint8Array>, files: { pyodide?: typeof pyodideFiles; sqlite?: typeof sqliteFiles } = {}): Set<string> {
+export function serveReads(
+  port: MessagePort,
+  tree: Tree,
+  read: (entry: ShellEntry) => Promise<Uint8Array>,
+  files: { pyodide?: typeof pyodideFiles; sqlite?: typeof sqliteFiles; gltf?: typeof gltfEngine } = {}
+): Set<string> {
   const served = new Set<string>();
   let bytes = 0;
   const tooMuch = `more than ${MAX_READ_FILES} files or ${MAX_READ_BYTES / 1024 / 1024} MB read by one command line`;
@@ -109,6 +118,11 @@ export function serveReads(port: MessagePort, tree: Tree, read: (entry: ShellEnt
     }
     if ('sqlite' in d) {
       const a: SqliteAnswer = files.sqlite ? await files.sqlite().then((s) => ({ n, sqlite: s }), failed) : { n, error: 'SQLite is not here' };
+      port.postMessage(a);
+      return;
+    }
+    if ('gltf' in d) {
+      const a: GltfAnswer = files.gltf ? await files.gltf().then((gltf) => ({ n, gltf }), failed) : { n, error: 'gltf-transform is not here' };
       port.postMessage(a);
       return;
     }

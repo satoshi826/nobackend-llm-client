@@ -148,11 +148,11 @@ async function thumbOf(mime: string, data: string | Blob, poster?: Blob): Promis
   return thumb ? { thumb } : {};
 }
 
-/** Whether a text file's thumbnail is a picture of its current version */
+/** Whether a file's thumbnail is a picture of the view of its current version (an HTML page's, a 3D model's) */
 export const hasPageThumb = (f: FileRecord | FileEntry): boolean => f.thumbOf === f.current.at;
 
 /**
- * Keep a picture of an HTML page's view (from the sandbox: drawn again here, at most THUMB_SIZE long) as its file's
+ * Keep a picture of an HTML page's or a 3D model's view (from the sandbox: drawn again here, at most THUMB_SIZE long) as its file's
  * thumbnail, for the version shown (its current stamp's time). Not when the file changed since, or is gone; its
  * record's times stay, as its content did not change
  */
@@ -240,12 +240,12 @@ export async function readBytes(id: string, which: 'current' | 'previous' = 'cur
 
 /**
  * A file's thumbnail: an image's (made when first needed for an image stored without one), a video's, or a picture of
- * an HTML page of its current version; null when there is none
+ * the view of an HTML page or a 3D model of its current version; null when there is none
  */
 export async function readThumb(id: string): Promise<Blob | null> {
   await ensureCatalog();
   const f = catalogFile(id);
-  if (!f || (f.kind === 'text' ? !hasPageThumb(f) : f.kind !== 'image' && f.kind !== 'video')) return null;
+  if (!f || (!hasPageThumb(f) && f.kind !== 'image' && f.kind !== 'video')) return null;
   const had = await content(id, 'thumb');
   if (had instanceof Blob) return had;
   if (f.kind !== 'image') return null;

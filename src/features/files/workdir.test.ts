@@ -98,7 +98,7 @@ describe('working folder', () => {
       return (await saved).content;
     };
     const first = await fetchAt('/user/prices/list.csv');
-    expect(first).toMatch(/^Saved "\/user\/prices\/list.csv" from https:\/\/files.example\/data.csv \(text\/csv, 8 bytes\)\. Read it with read_file\.\nThis made the working folder \/user\/prices\/; from your next step on you also have read_file, edit_file and preview_page\.$/);
+    expect(first).toMatch(/^Saved "\/user\/prices\/list.csv" from https:\/\/files.example\/data.csv \(text\/csv, 8 bytes\)\. Read it with read_file\.\nThis made the working folder \/user\/prices\/; from your next step on you also have read_file, edit_file, preview_page and preview_3d\.$/);
     expect(workDirOf('cp')).toBe('prices/');
     expect(await fetchAt('list.csv')).toMatch(/^Saved "\/user\/prices\/list \(2\).csv" from [^\n]*$/);
   });
@@ -110,7 +110,7 @@ describe('working folder', () => {
     const saved = toolsFor(c).run('fetch_file', { url: 'https://cdn.example/three.min.js', path: '/user/scene/vendor/three.min.js' });
     await until(() => fetchRequest.value);
     fetchRequest.value!.done({ name: 'three.min.js', mime: 'application/javascript', data: new TextEncoder().encode('var THREE = {};\n').buffer, url: 'https://cdn.example/three.min.js', via: 'direct', asked: true });
-    expect((await saved).content).toBe('Saved "/user/scene/vendor/three.min.js" from https://cdn.example/three.min.js (application/javascript, 16 bytes). Read it with read_file.\nThis made the working folder /user/scene/; from your next step on you also have read_file, edit_file and preview_page.');
+    expect((await saved).content).toBe('Saved "/user/scene/vendor/three.min.js" from https://cdn.example/three.min.js (application/javascript, 16 bytes). Read it with read_file.\nThis made the working folder /user/scene/; from your next step on you also have read_file, edit_file, preview_page and preview_3d.');
     const f = (await listFiles()).find((x) => x.path === 'scene/vendor/three.min.js')!;
     expect(f.kind).toBe('text');
     expect(await readText(f.id)).toBe('var THREE = {};\n');

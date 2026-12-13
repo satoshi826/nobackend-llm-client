@@ -6,10 +6,10 @@ Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it 
 
 | Sent with every request | Tokens |
 | --- | --- |
-| Tool definitions (8) | 2255 |
+| Tool definitions (9) | 2334 |
 | System prompt | 159 |
 | Messages (text) | 221 |
-| Total | 2635 |
+| Total | 2714 |
 
 ## System prompt
 
@@ -45,7 +45,7 @@ Today's date: 2026-11-30 (Monday).
 [REQUEST]
 ```
 
-## Tools sent (8)
+## Tools sent (9)
 
 ### fetch_url (208 tokens)
 
@@ -315,6 +315,86 @@ Open an .html page of the working folder as the user would see it, in the sandbo
       "type": "array",
       "items": {},
       "description": "Optional. Replies for the stand-in of a page's window.nbl, as the skill page-api says."
+    }
+  },
+  "required": [
+    "path"
+  ]
+}
+```
+
+### load_tools (79 tokens)
+
+```
+Load these tools before using them; each can then be called from your next step on:
+- preview_3d: see and check a 3D model (.glb, .gltf)
+```
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "names": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "preview_3d"
+        ]
+      }
+    }
+  },
+  "required": [
+    "names"
+  ]
+}
+```
+
+## Deferred tools (1)
+
+Not sent until the model loads them with load_tools (or calls one); then sent with every request after that.
+
+### preview_3d (271 tokens)
+
+```
+See a 3D model (.glb, .gltf) from its sides, in one image, with its meshes, triangles, materials, textures, animations and bounds, and warnings for what is off. Models here are in meters, +Y up, with the origin at the bottom centre (standing on the ground at 0, centred on x and z). Use it on a model you made or changed before telling the user it is done; fix what it warns of with bash (the script that made it, or gltf-transform).
+```
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "path": {
+      "type": "string",
+      "description": "The file's path."
+    },
+    "views": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "front",
+          "right",
+          "back",
+          "left",
+          "top",
+          "bottom"
+        ]
+      },
+      "description": "Optional. The sides to see it from; default [\"front\",\"right\",\"back\",\"top\"]."
+    },
+    "mode": {
+      "type": "string",
+      "enum": [
+        "shaded",
+        "wireframe",
+        "points"
+      ],
+      "description": "Optional. \"wireframe\" shows its triangles, \"points\" its vertices; default \"shaded\"."
+    },
+    "size": {
+      "type": "number",
+      "description": "Optional. Each view's width and height in px, 128 to 768; default 384."
     }
   },
   "required": [

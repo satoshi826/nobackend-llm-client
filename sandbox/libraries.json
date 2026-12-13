@@ -1,0 +1,15 @@
+{
+  "three": {
+    "version": "0.187.0",
+    "license": "LICENSE",
+    "dirs": ["build/", "examples/jsm/"],
+    "exports": {
+      ".": "build/three.module.js",
+      "./addons": "examples/jsm/Addons.js",
+      "./addons/*": "examples/jsm/*",
+      "./examples/jsm/*": "examples/jsm/*",
+      "./webgpu": "build/three.webgpu.js",
+      "./tsl": "build/three.tsl.js"
+    }
+  }
+}

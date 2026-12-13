@@ -6,6 +6,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { execSync } from 'node:child_process';
 import { appHeadersFile, appPagePolicies, cspMetaTag, SANDBOX_NETWORKS, sandboxPage, sandboxPageCsp, separateOrigins, type SandboxNetwork } from './csp.config';
 import { PYTHON_PACKAGES_DIR, pythonLicenses, pythonWheels } from './scripts/python-packages';
+import { carriedLicenses, carriedPath, LIBRARIES, libraryFile, libraryFiles, ownFiles, sandboxLibraries, type OwnFiles } from './scripts/carried';
+import { serviceWorkerLists } from './scripts/sw-lists';
 import PAGE_CODE from './scripts/lint/page-code.json' with { type: 'json' };
 import { isOneOf, isRecord } from './src/lib/parse';
 
@@ -43,8 +45,9 @@ function cspMetaPlugin(policies: Record<string, string>): Plugin {
 
 /**
  * The sandbox pages (sandbox/sandbox.html → /sandbox/, /sandbox/allowlist/, /sandbox/web/: csp.config.ts sandboxPage),
- * one for each network, with its CSP and what it reaches put in, and sandbox/rewrite.js, storage.js, node.js, node-test.js
- * and net.js (into its inline script: the page has no origin to load scripts from); served by the dev server too
+ * one for each network, with its CSP and what it reaches put in, and sandbox/rewrite.js, storage.js, node.js, node-test.js,
+ * net.js and libraries.js with the list of the libraries the app carries (into its inline script: the page has no
+ * origin to load scripts from); served by the dev server too
  */
 function sandboxPagePlugin(base: string): Plugin {
   const part = (name: string) => {
@@ -60,7 +63,8 @@ function sandboxPagePlugin(base: string): Plugin {
       .replace('/*STORAGE*/', () => part('storage.js'))
       .replace('/*NODE*/', () => part('node.js'))
       .replace('/*NODETEST*/', () => part('node-test.js'))
-      .replace('/*NET*/', () => part('net.js'));
+      .replace('/*NET*/', () => part('net.js'))
+      .replace('/*LIBRARIES*/', () => `const LIBRARIES = ${JSON.stringify(sandboxLibraries())};\n${part('libraries.js')}`);
   return {
     name: 'sandbox-page',
     configureServer(server) {
@@ -191,19 +195,60 @@ function serviceWorkerPlugin(base: string): Plugin {
     // After Vite's own plugins: it drops the empty JS chunks of CSS-only imports late in generateBundle, and a listed
     // file that is never written makes the worker's install (cache.addAll) fail
     generateBundle: { order: 'post', handler(_options, bundle) {
-      const assets = Object.keys(bundle)
-        .filter((f) => f.startsWith('assets/'))
-        .map((f) => `${base}${f}`)
-        .sort();
-      const precache = assets.filter((f) => /\.(js|css|woff2)$/.test(f));
+      const { precache, assets, libs } = serviceWorkerLists(Object.keys(bundle), base);
       const pages = [base, ...('vault/index.html' in bundle ? [`${base}vault/`] : [])];
       const source =
         `self.__PAGES__ = ${JSON.stringify(pages)};\n` +
         `self.__PRECACHE__ = ${JSON.stringify(precache)};\n` +
         `self.__ASSETS__ = ${JSON.stringify(assets)};\n` +
+        `self.__LIBS__ = ${JSON.stringify(libs)};\n` +
         readFileSync(resolve(__dirname, 'sw/sw.js'), 'utf8');
       this.emitFile({ type: 'asset', fileName: 'sw.js', source });
     } }
+  };
+}
+
+/**
+ * The libraries the app carries and its own 3D files (scripts/carried.ts), served under lib/: a library's files at
+ * lib/<name>@<version>/<path in its package>, the app's own by their hash, named to the app by `virtual:carried`
+ * ({ gltfTransform, view3d }: their paths from the app's base). A build writes them all with their licenses
+ * (licenses-libraries.txt); the dev server serves them as asked. Nothing loads them but a first use
+ */
+function carriedPlugin(base: string, minify: boolean): Plugin {
+  const ID = 'virtual:carried';
+  let own: Promise<OwnFiles> | undefined;
+  const ownOnce = () => (own ??= ownFiles(minify));
+  return {
+    name: 'carried',
+    resolveId: (id) => (id === ID ? `\0${ID}` : undefined),
+    async load(id) {
+      if (id !== `\0${ID}`) return;
+      const { names } = await ownOnce();
+      for (const f of ['sandbox/gltf-engine.ts', 'sandbox/view-3d.js']) this.addWatchFile(resolve(__dirname, f));
+      return `export default ${JSON.stringify(names)};`;
+    },
+    configureServer(server) {
+      server.middlewares.use(async (req, res, next) => {
+        const path = decodeURIComponent((req.url ?? '').split('?')[0] ?? '');
+        if (!path.startsWith(`${base}lib/`)) return next();
+        const rel = path.slice(base.length);
+        const lib = LIBRARIES.find((l) => rel.startsWith(`lib/${l.name}@${l.version}/`));
+        const inLib = lib && carriedPath(lib, rel.slice(`lib/${lib.name}@${lib.version}/`.length));
+        const ownFile = lib ? undefined : (await ownOnce()).files.get(rel);
+        if (!inLib && ownFile === undefined) return next();
+        res.setHeader('Content-Type', 'text/javascript');
+        try {
+          res.end(lib && inLib ? libraryFile(lib, inLib) : ownFile);
+        } catch {
+          next();
+        }
+      });
+    },
+    async generateBundle() {
+      for (const lib of LIBRARIES) for (const f of libraryFiles(lib)) this.emitFile({ type: 'asset', fileName: `lib/${lib.name}@${lib.version}/${f}`, source: libraryFile(lib, f) });
+      for (const [fileName, source] of (await ownOnce()).files) this.emitFile({ type: 'asset', fileName, source });
+      this.emitFile({ type: 'asset', fileName: 'licenses-libraries.txt', source: carriedLicenses() });
+    }
   };
 }
 
@@ -352,7 +397,7 @@ export default defineConfig(({ mode, command }) => {
     base,
     define: { __APP_BUILD__: JSON.stringify(info) },
     resolve: { alias: platformModules(env) },
-    plugins: [languageChunksPlugin(), preact(), tailwindcss(), headersPlugin(env, base), cspMetaPlugin(appPagePolicies(env)), sandboxPagePlugin(base), sandboxWorkerPlugin(command === 'build'), pdfCmapsPlugin(base), sandboxModulesRawPlugin(), pythonPackagesPlugin(), serviceWorkerPlugin(base), versionFilePlugin(info), fontLicensePlugin()],
+    plugins: [languageChunksPlugin(), preact(), tailwindcss(), headersPlugin(env, base), cspMetaPlugin(appPagePolicies(env)), sandboxPagePlugin(base), sandboxWorkerPlugin(command === 'build'), pdfCmapsPlugin(base), sandboxModulesRawPlugin(), pythonPackagesPlugin(), carriedPlugin(base, command === 'build'), serviceWorkerPlugin(base), versionFilePlugin(info), fontLicensePlugin()],
     build: {
       target: 'es2022',
       emptyOutDir: true,
@@ -387,7 +432,7 @@ export default defineConfig(({ mode, command }) => {
       setupFiles: ['src/test-setup.ts'],
       globalSetup: ['scripts/python-packages.ts'],
       // Not scripts/shell-diff, which holds only on one system's programs (npm run shell-diff runs it there)
-      include: ['src/**/*.test.ts', 'src/**/*.test.tsx', 'vault/**/*.test.ts', 'fetch/**/*.test.ts', 'relay/**/*.test.ts', 'sandbox/**/*.test.ts', 'scripts/ax/**/*.test.ts', 'scripts/variants.test.ts']
+      include: ['src/**/*.test.ts', 'src/**/*.test.tsx', 'vault/**/*.test.ts', 'fetch/**/*.test.ts', 'relay/**/*.test.ts', 'sandbox/**/*.test.ts', 'scripts/ax/**/*.test.ts', 'scripts/variants.test.ts', 'scripts/sw-lists.test.ts']
     }
   };
 });

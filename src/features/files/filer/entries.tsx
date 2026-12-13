@@ -199,11 +199,15 @@ export const FolderTile = memo(function FolderTile({ f, picked, api }: { f: Fold
   );
 });
 
+/** The files a card shows a picture of their view of, once one is taken: pages, and 3D models */
+const PICTURED = new Set(['html', 'htm', 'glb', 'gltf']);
+
 /** An entry as a card; drawn again only when it or its check changes */
 export const Card = memo(function Card({ it, picked, api }: { it: FilerItem; picked: boolean; api: EntryApi }) {
   const entry = useEntry(it.key, api);
-  // An HTML page shows a picture of its view once it has one of its current version (taken as it is shown), else its code
-  const page = it.file.kind === 'text' && (it.ext === 'html' || it.ext === 'htm') && hasPageThumb(it.file);
+  // An HTML page or a 3D model shows a picture of its view once it has one of its current version (taken as it is
+  // shown), else its code or its kind
+  const page = PICTURED.has(it.ext) && hasPageThumb(it.file);
   return (
     <div
       data-entry={it.key}
@@ -222,7 +226,7 @@ export const Card = memo(function Card({ it, picked, api }: { it: FilerItem; pic
           readers the name below is the card's one control */}
       <div aria-hidden="true" class={cx('relative aspect-[4/3] w-full cursor-pointer overflow-hidden', it.file.kind === 'text' && !page ? 'bg-sunken px-3 pt-3' : 'bg-glass-strong')} onClick={entry.click}>
         {page ? (
-          <MediaImage fileId={it.id} alt="" version={it.file.current.at} top />
+          <MediaImage fileId={it.id} alt="" version={it.file.current.at} top={it.ext === 'html' || it.ext === 'htm'} />
         ) : it.file.kind === 'text' ? (
           <pre
             class={cx(

@@ -19,7 +19,11 @@
 //   host: host.compile(code) runs a classic script and returns the name its stack frames carry (a blob: URL in the
 //   worker); host.module(code) returns a URL that an import loads JavaScript code from, and host.load(url) imports it;
 //   host.blocked(url) is told of an address refused because its site is not among the allowed ones; host.out(stream,
-//   text) of each write to stdout or stderr as it is made (what the run printed is kept, should it be stopped).
+//   text) of each write to stdout or stderr as it is made (what the run printed is kept, should it be stopped);
+//   host.libraryFile(spec) is the file of a library the sandbox carries that a bare specifier names, or null
+//   (sandbox/libraries.js), host.libraryNames those libraries' names, and host.libraries(files) resolves to those files
+//   and all they import, { file: text }: before a run starts, the files its modules import are loaded, and its
+//   imports of them get them, as Node's of a package installed.
 //   Resolves to { code, stdout, stderr, stdoutChars, stderrChars, written, removed, dirs }: the exit code, what it
 //   printed (past OUT_MAX, its first and its last OUT_MAX / 2 characters; the *Chars say how much there was),
 //   { absolute path: text or Uint8Array } of every file it wrote that still exists, the paths of the files it was given
@@ -943,9 +947,10 @@ function nodeScript(job, host) {
     };
     const builtins = { fs, 'fs/promises': fs.promises, path, 'path/posix': path, util, process, timers, url, buffer: bufferModule, assert: kit.assert, 'assert/strict': kit.assert.strict };
     builtins.module = { builtinModules: Object.keys(builtins), createRequire: (f) => requireFrom(path.dirname(String(f).startsWith('file:') ? url.fileURLToPath(f) : String(f))) };
+    const carried = host.libraryNames && host.libraryNames.length ? `, import the libraries the sandbox carries (${host.libraryNames.join(', ')})` : '';
     const notFound = (id) => {
       const e = new Error(
-        `Cannot find module '${id}'. A script here can require or import fs, path, util, url, buffer, module, assert, node:test and its skill's own .js, .mjs and .json files by a relative path: this is not Node, and no other package is installed.`
+        `Cannot find module '${id}'. A script here can require or import fs, path, util, url, buffer, module, assert, node:test and its skill's own .js, .mjs and .json files by a relative path${carried}: this is not Node, and no other package is installed.`
       );
       e.code = 'MODULE_NOT_FOUND';
       return e;
@@ -1098,6 +1103,8 @@ function nodeScript(job, host) {
         if (why) throw new Error(`Cannot import ${spec}: ${why}`);
         return spec;
       }
+      const lib = host.libraryFile ? host.libraryFile(spec) : null;
+      if (lib && libs.has(lib)) return libraryUrl(lib);
       if (!/^(\.{0,2}\/|file:)/.test(spec)) throw notFound(spec);
       const file = resolveFile(spec.startsWith('file:') ? url.fileURLToPath(spec) : spec, path.dirname(from));
       if (file.endsWith('.json')) {
@@ -1107,6 +1114,50 @@ function nodeScript(job, host) {
       }
       return isModule(file) ? moduleUrl(file) : valueModule(file, load(file));
     }
+    // ---- the libraries the sandbox carries: their files, loaded before the run, each a module of its own whose
+    // imports name the others ----
+    const libs = new Map();
+    /** A carried library's module's URL, or null while it is being rewritten (a cycle) */
+    function libraryUrl(file) {
+      const key = 'library:' + file;
+      if (moduleUrls.has(key)) return moduleUrls.get(key);
+      if (inProgress.has(key)) return null;
+      inProgress.add(key);
+      const code = libs.get(file).replace(IMPORT, (all, lead, q, spec) => {
+        let target = null;
+        if (/^\.{1,2}\//.test(spec)) target = path.join(path.dirname(file), spec);
+        else if (host.libraryFile) target = host.libraryFile(spec);
+        const u = target && libs.has(target) ? libraryUrl(target) : null;
+        return u ? lead + q + u + q : all;
+      });
+      const u = host.module(code);
+      urls.set(u, file);
+      inProgress.delete(key);
+      moduleUrls.set(key, u);
+      return u;
+    }
+    /** Load the carried libraries the modules from these files import, following their relative imports */
+    async function loadLibraries(entries) {
+      if (!host.libraries || !host.libraryFile) return;
+      const wanted = new Set();
+      const walked = new Set();
+      const walk = (file) => {
+        if (walked.has(file) || (file !== EVAL && !isFile(file))) return;
+        walked.add(file);
+        for (const m of textOf(file).matchAll(IMPORT)) {
+          const lib = host.libraryFile(m[3]);
+          if (lib) wanted.add(lib);
+          else if (/^\.{0,2}\//.test(m[3]))
+            try {
+              walk(resolveFile(m[3], file === EVAL ? cwd : path.dirname(file)));
+            } catch {}
+        }
+      };
+      for (const f of entries) walk(f);
+      if (!wanted.size) return;
+      for (const [f, text] of Object.entries(await host.libraries([...wanted]))) libs.set(f, text);
+    }
+
     /** An ES module's URL, or null while it is being rewritten (a cycle) */
     function moduleUrl(file) {
       if (moduleUrls.has(file)) return moduleUrls.get(file);
@@ -1174,7 +1225,7 @@ function nodeScript(job, host) {
       }
       then();
     };
-    if (!job.tests) return start(main, () => settled(end));
+    if (!job.tests) return void loadLibraries([main]).then(() => start(main, () => settled(end)), crash);
     // Test files: each with modules of its own; one that fails as it runs (it throws, or exits but with 0) is a failed
     // test, as in Node, where each runs in a process of its own
     const next = (i) => {
@@ -1198,6 +1249,6 @@ function nodeScript(job, host) {
       testing = run;
       start(file, () => settled(() => run.end(false)));
     };
-    next(0);
+    void loadLibraries(job.tests).then(() => next(0), crash);
   });
 }

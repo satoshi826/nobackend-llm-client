@@ -5,6 +5,8 @@ import type { Origin } from '../../../lib/db/schema';
 import type { SkillFile } from '../../../lib/skills/files';
 import type { SkillDraft } from '../../../lib/skills/skill';
 import type { InspectView, PageInspection, SiteAnswer } from '../../../lib/sandbox/client';
+import type { ModelViews } from '../../../lib/sandbox/view-3d';
+import type { Side, Style } from '../../../lib/sandbox/view-3d-options';
 import type { StandInReply } from '../../../lib/chat/completions';
 import type { MovedName } from '../../../lib/model-path';
 import type { SyntaxProblem } from '../syntax';
@@ -91,6 +93,11 @@ export interface FileToolDeps {
     o: { waitMs: number; script?: string; layout?: boolean; screenshot?: boolean; view: InspectView; selector?: string; images?: boolean; storage?: Record<string, string>; replies?: StandInReply[] },
     signal: AbortSignal
   ): Promise<PageInspection & { nblCalls?: string[]; nblUnused?: string }>;
+  /**
+   * A 3D model seen from `views` (none: only its numbers) in the sandbox, which reaches no address for it, with
+   * gltf-transform inspect's report
+   */
+  view3d(f: FileEntry, o: { views: Side[]; style: Style; size: number }, signal: AbortSignal): Promise<ModelViews>;
   /**
    * Ask the user, on the call's card, about sites not allowed that a tried page asked for, and do as they answer (for
    * the next run, or added to the list): their answer, or null when stopped

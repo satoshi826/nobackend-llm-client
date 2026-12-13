@@ -35,10 +35,12 @@ export async function answerWithTools({ body, sys, told, last, ownIndex, send, f
   const at = (folder, name) => (hasFolder ? name : `/user/${folder}/${name}`);
   // The skills the latest list of them names
   const skillNames = [...(told.split('## Skills').at(-1) ?? '').matchAll(/^- ([a-z0-9-]+): /gm)].map((m) => m[1]);
-  // "#call <tool> <JSON arguments>": calls that tool with those arguments, then answers with the start of its result
+  // "#call <tool> <JSON arguments>": calls that tool with those arguments, then answers with the start of its result (the
+  // images a result has come after it, in a message of their own)
   const byHand = /^#call (\w+) (\{[\s\S]*\})$/.exec(userText.trim());
-  if (byHand && lastMsg?.role === 'user') return finishTools(byHand[1], JSON.parse(byHand[2]));
-  if (byHand && lastMsg?.role === 'tool') return finishText(`結果: ${String(lastMsg.content ?? '').slice(0, 200)}`);
+  const result = msgs.slice(ownIndex + 1).findLast((m) => m.role === 'tool');
+  if (byHand && !result) return finishTools(byHand[1], JSON.parse(byHand[2]));
+  if (byHand) return finishText(`結果: ${String(result.content ?? '').slice(0, 200)}`);
   // "ページの見た目を確かめて" (a model that sees): write_file makes a page with a WebGL canvas drawn red once and a
   // heading, preview_page tries it with a screenshot, and the answer gives the size and type of the image that came
   // with the result (or says none came)

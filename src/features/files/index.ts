@@ -15,7 +15,7 @@ import { draftOf } from '../../state/drafts';
 import { settings } from '../../state/settings';
 import { pendingApprovals } from '../../state/approvals';
 import { sentences } from '../../components/messages';
-import { BASH, DELETE_FILES, EDIT_FILE, FILE_TOOL_NAMES, fileToolLabel, parseFileToolDetails, parseShellDetails, PREVIEW_PAGE, READ_FILE, RUN_CODE, WRITE_FILE } from './tools';
+import { BASH, DELETE_FILES, EDIT_FILE, FILE_TOOL_NAMES, fileToolLabel, parseFileToolDetails, parseShellDetails, PREVIEW_3D, PREVIEW_PAGE, READ_FILE, RUN_CODE, WRITE_FILE } from './tools';
 import { PlannedFiles } from './components/PlannedChange';
 import { skillOfPath } from '../../lib/model-path';
 import { ShellRun } from './components/ShellRun';
@@ -103,4 +103,4 @@ registerMessageTransform(attachmentsTransform);
 registerMessageMedia(attachmentsMedia);
 // What these give, the same call gets again: their old results may be left out of what is sent (not those of the tools
 // that change files, nor fetch_file's, which tells where it saved a file and would save another copy if called again)
-registerRepeatable(READ_FILE, PREVIEW_PAGE);
+registerRepeatable(READ_FILE, PREVIEW_PAGE, PREVIEW_3D);

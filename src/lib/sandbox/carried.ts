@@ -1,0 +1,43 @@
+// The app's side of the libraries it carries (sandbox/libraries.json, served under lib/: scripts/carried.ts) and of
+// its own 3D files: each fetched from the app's own files when the sandbox first asks for it, and handed over as a
+// Blob, as SQLite's and Python's are; the Service Worker keeps what was fetched (sw/sw.js). Loaded only then: the first
+// screen never imports this.
+import carried from 'virtual:carried';
+import LIBRARIES from '../../../sandbox/libraries.json';
+import { fetchBlob } from './python';
+
+const at = (path: string) => `${import.meta.env.BASE_URL}${path}`;
+
+/**
+ * A file of a carried library the sandbox asked for, by its path ('three@0.187.0/build/three.module.js'): a Blob, or
+ * null when no carried library has it (the sandbox tells the page's log). Only a library of the list, at its version,
+ * in its carried folders, as a .js file of plain names
+ */
+export async function libraryBlob(path: string): Promise<Blob | null> {
+  const lib = Object.entries(LIBRARIES).find(([name, l]) => path.startsWith(`${name}@${l.version}/`));
+  if (!lib) return null;
+  const [name, l] = lib;
+  const rel = path.slice(`${name}@${l.version}/`.length);
+  if (!/^(?:[\w.-]+\/)*[\w.-]+\.js$/.test(rel) || rel.split('/').some((s) => s === '.' || s === '..') || !l.dirs.some((d) => rel.startsWith(d))) return null;
+  const r = await fetch(at(`lib/${path}`));
+  if (r.status === 404) return null;
+  if (!r.ok || (r.headers.get('content-type') ?? '').includes('text/html')) throw new Error(`${path}: ${r.status}`);
+  const b = await r.blob();
+  return new Blob([b], { type: 'text/javascript' });
+}
+
+let engine: Promise<Blob> | undefined;
+/** gltf-transform's module (sandbox/gltf-engine.ts, bundled), for the shell's command and the 3D view's numbers */
+export function gltfEngineFile(): Promise<Blob> {
+  engine ??= fetchBlob(at(carried.gltfTransform), 'text/javascript');
+  engine.catch(() => (engine = undefined));
+  return engine;
+}
+
+let view: Promise<string> | undefined;
+/** The 3D view's module (sandbox/view-3d.js), as text */
+export function view3dSource(): Promise<string> {
+  view ??= fetchBlob(at(carried.view3d), 'text/javascript').then((b) => b.text());
+  view.catch(() => (view = undefined));
+  return view;
+}

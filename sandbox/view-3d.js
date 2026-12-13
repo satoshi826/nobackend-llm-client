@@ -1,0 +1,277 @@
+// The 3D view: a glTF model (.glb, .gltf) shown in the sandbox with three.js, which the app carries (sandbox/
+// libraries.js), framed on a neutral ground with a 1 m grid (meters, +Y up). The app serves this file as it is under lib/
+// (scripts/carried.ts) and hands it to a page it makes (src/lib/sandbox/view-3d.ts) with the model and its resources as
+// the page's site files; it reaches no address (a resource at one is refused) and loads nothing until a model is shown.
+//   start(o): o = { model: the model's path in the site ('table.glb'), mode: 'orbit' | 'views', labels? }
+//   - 'orbit' (the file preview): the model to turn by drag or touch, zoom by wheel or pinch, the keyboard (arrows turn,
+//     + and - zoom, 0 resets), and buttons for the views and a reset (labels: { front, right, back, top, reset, failed,
+//     view }, in the user's language).
+//   - 'views' (preview_3d): the model from the sides asked (views: of 'front', 'right', 'back', 'left', 'top',
+//     'bottom'; none: only its numbers), drawn in style ('shaded', 'wireframe' or 'points'), each size px square, in one image with each view
+//     named, and its numbers (engine: gltf-transform's module, sandbox/gltf-engine.ts, is the site's gltf-transform.js).
+//     window.view3dResult resolves to JSON: { image (a data: URL), report, missing }, or { error, report? }.
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+const BACKGROUND = 0xc4c7cd;
+const GRID = 0x8d929b;
+const AXES = 0x5f646d;
+
+/** Where each view looks from: the camera's direction from the model, and its up */
+const SIDES = {
+  front: { from: [0, 0, 1], up: [0, 1, 0] },
+  right: { from: [1, 0, 0], up: [0, 1, 0] },
+  back: { from: [0, 0, -1], up: [0, 1, 0] },
+  left: { from: [-1, 0, 0], up: [0, 1, 0] },
+  top: { from: [0, 1, 0], up: [0, 0, -1] },
+  bottom: { from: [0, -1, 0], up: [0, 0, 1] }
+};
+
+/** The model's file and its resources, from the site: an address is refused, so nothing leaves the sandbox */
+async function loadModel(path, missing) {
+  const manager = new THREE.LoadingManager();
+  manager.setURLModifier((url) => (/^(?:https?:|\/\/)/i.test(url) ? 'data:,' : url));
+  manager.onError = (url) => missing.push(url.startsWith('blob:') ? 'a texture' : decodeURIComponent(url.replace(/^.*\/sandbox\/+/, '')));
+  const res = await fetch('/' + path);
+  if (!res.ok) throw new Error(path + ': no such file');
+  const data = await res.arrayBuffer();
+  const base = '/' + path.replace(/[^/]*$/, '');
+  return new Promise((resolve, reject) => new GLTFLoader(manager).parse(data, base, resolve, (e) => reject(new Error(String((e && e.message) || e)))));
+}
+
+/** The model's box, with what to draw it on: a ground of 1 m cells around it, and the axes through the origin */
+function stage(scene, model) {
+  const box = new THREE.Box3().setFromObject(model);
+  const size = box.isEmpty() ? new THREE.Vector3(1, 1, 1) : box.getSize(new THREE.Vector3());
+  const reach = Math.max(Math.abs(box.min.x), Math.abs(box.max.x), Math.abs(box.min.z), Math.abs(box.max.z), size.x, size.z, 1);
+  const cells = Math.min(200, 2 * Math.ceil(reach + 1));
+  const grid = new THREE.GridHelper(cells, cells, AXES, GRID);
+  grid.material.transparent = true;
+  grid.material.opacity = 0.8;
+  scene.add(grid);
+  return { box, size };
+}
+
+/** Light from the sky and the ground, and a sun from the front right: cheap to draw, also on a software GPU */
+function lit(scene) {
+  scene.background = new THREE.Color(BACKGROUND);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x8d929b, 2));
+  const sun = new THREE.DirectionalLight(0xffffff, 1.5);
+  sun.position.set(3, 6, 4);
+  scene.add(sun);
+}
+
+/** The model as drawn in a style: as it is, its triangles' edges, or its vertices over a pale copy of it */
+function styled(model, style) {
+  if (style === 'shaded') return model;
+  model.traverse((o) => {
+    if (!o.isMesh) return;
+    if (style === 'wireframe') o.material = new THREE.MeshBasicMaterial({ color: 0x1f2329, wireframe: true });
+    else {
+      o.material = new THREE.MeshBasicMaterial({ color: 0xf2f3f5, transparent: true, opacity: 0.55, depthWrite: false });
+      const points = new THREE.Points(o.geometry, new THREE.PointsMaterial({ color: 0xc0262d, size: 4, sizeAttenuation: false }));
+      o.add(points);
+    }
+  });
+  return model;
+}
+
+/** An orthographic camera that frames the box from a side, with a margin */
+function sideCamera(box, side) {
+  const s = SIDES[side];
+  const center = box.getCenter(new THREE.Vector3());
+  const size = box.getSize(new THREE.Vector3());
+  const from = new THREE.Vector3(...s.from);
+  const up = new THREE.Vector3(...s.up);
+  const right = new THREE.Vector3().crossVectors(up, from).normalize();
+  const extent = (v) => Math.abs(v.x) * size.x + Math.abs(v.y) * size.y + Math.abs(v.z) * size.z;
+  const half = (Math.max(extent(right), extent(up), 0.01) / 2) * 1.2;
+  const cam = new THREE.OrthographicCamera(-half, half, half, -half, 0.001, 1e5);
+  const dist = Math.max(size.length(), 1) * 4;
+  cam.position.copy(center).addScaledVector(from, dist);
+  cam.up.copy(up);
+  cam.lookAt(center);
+  cam.updateProjectionMatrix();
+  return cam;
+}
+
+async function views(o) {
+  const want = (Array.isArray(o.views) ? o.views : ['front', 'right', 'back', 'top']).filter((v) => SIDES[v]);
+  const px = Math.max(128, Math.min(768, Math.round(o.size || 384)));
+  const missing = [];
+  const engine = o.engine ? await import('./gltf-transform.js') : null;
+  const files = { read: async (p) => new Uint8Array(await (await fetchOk(p)).arrayBuffer()) };
+  const numbers = engine ? engine.inspectModel('/' + o.model, files).then((r) => ({ report: engine.reportText(r) }), (e) => ({ report: 'gltf-transform inspect: ' + message(e) })) : Promise.resolve({ report: '' });
+  if (!want.length) return { ...(await numbers), missing: [] };
+  let gltf;
+  try {
+    gltf = await loadModel(o.model, missing);
+  } catch (e) {
+    return { error: message(e), ...(await numbers) };
+  }
+  const model = styled(gltf.scene, o.style || 'shaded');
+  const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+  renderer.setPixelRatio(1);
+  renderer.setSize(px, px);
+  const scene = new THREE.Scene();
+  lit(scene);
+  scene.add(model);
+  const { box, size } = stage(scene, model);
+  const cols = want.length <= 1 ? 1 : want.length <= 4 ? 2 : 3;
+  const rows = Math.ceil(want.length / cols);
+  const out = document.createElement('canvas');
+  out.width = cols * px;
+  out.height = rows * px;
+  const g = out.getContext('2d');
+  const scale = `1 m grid · ${round(size.x)} × ${round(size.y)} × ${round(size.z)} m (x × y × z)`;
+  want.forEach((side, i) => {
+    renderer.render(scene, sideCamera(box, side));
+    const x = (i % cols) * px;
+    const y = Math.floor(i / cols) * px;
+    g.drawImage(renderer.domElement, x, y);
+    g.font = '600 15px sans-serif';
+    g.fillStyle = 'rgba(255,255,255,0.85)';
+    g.fillRect(x + 6, y + 6, g.measureText(side).width + 12, 22);
+    g.fillStyle = '#1f2329';
+    g.fillText(side, x + 12, y + 22);
+    g.strokeStyle = 'rgba(31,35,41,0.5)';
+    g.strokeRect(x + 0.5, y + 0.5, px - 1, px - 1);
+  });
+  g.font = '12px sans-serif';
+  g.fillStyle = 'rgba(255,255,255,0.85)';
+  g.fillRect(0, out.height - 20, g.measureText(scale).width + 12, 20);
+  g.fillStyle = '#1f2329';
+  g.fillText(scale, 6, out.height - 6);
+  renderer.dispose();
+  const n = await numbers;
+  return { image: out.toDataURL('image/webp', 0.85), views: want, size: px, ...n, missing: [...new Set(missing)] };
+}
+
+async function fetchOk(p) {
+  const r = await fetch(p);
+  if (!r.ok) throw new Error(p + ': no such file');
+  return r;
+}
+
+const round = (v) => Math.round(v * 1000) / 1000;
+const message = (e) => String((e && e.message) || e);
+
+async function orbit(o) {
+  const L = o.labels || {};
+  document.documentElement.style.cssText = 'height:100%;margin:0;background:#' + BACKGROUND.toString(16);
+  document.body.style.cssText = 'height:100%;margin:0;overflow:hidden;font:13px system-ui,sans-serif';
+  const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+  renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1));
+  const canvas = renderer.domElement;
+  canvas.tabIndex = 0;
+  canvas.setAttribute('role', 'img');
+  canvas.setAttribute('aria-label', L.view || '3D');
+  canvas.style.cssText = 'display:block;width:100%;height:100%;touch-action:none;outline:none';
+  document.body.append(canvas);
+  const scene = new THREE.Scene();
+  lit(scene);
+  const camera = new THREE.PerspectiveCamera(40, 1, 0.01, 1e5);
+  const controls = new OrbitControls(camera, canvas);
+  controls.enableDamping = true;
+  let box = new THREE.Box3(new THREE.Vector3(-0.5, 0, -0.5), new THREE.Vector3(0.5, 1, 0.5));
+  /** The camera looking at the model from a direction, far enough to see all of it */
+  const look = (dir, up = [0, 1, 0]) => {
+    const center = box.getCenter(new THREE.Vector3());
+    const radius = Math.max(box.getSize(new THREE.Vector3()).length() / 2, 0.05);
+    const dist = radius / Math.sin((camera.fov * Math.PI) / 360) / Math.min(1, camera.aspect) * 1.1;
+    camera.up.set(...up);
+    camera.position.copy(center).addScaledVector(new THREE.Vector3(...dir).normalize(), dist);
+    camera.near = dist / 100;
+    camera.far = dist * 100;
+    camera.updateProjectionMatrix();
+    controls.target.copy(center);
+    controls.update();
+  };
+  // Framed again when the view changes size, until the user turns or zooms it
+  let turned = false;
+  controls.addEventListener('start', () => (turned = true));
+  const home = () => {
+    turned = false;
+    look([1, 0.8, 1.6]);
+  };
+  const resize = () => {
+    const w = innerWidth;
+    const h = innerHeight;
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    if (!turned) look([1, 0.8, 1.6]);
+  };
+  addEventListener('resize', resize);
+  resize();
+  // Buttons for the views and a reset, the keyboard's and the gesture's alternatives
+  const bar = document.createElement('div');
+  bar.style.cssText = 'position:fixed;left:8px;bottom:8px;display:flex;flex-wrap:wrap;gap:4px';
+  const button = (label, act) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = label;
+    b.style.cssText = 'min-height:32px;padding:0 12px;border:1px solid rgba(31,35,41,.25);border-radius:10px;background:rgba(255,255,255,.85);color:#1f2329;font:inherit;cursor:pointer';
+    b.addEventListener('click', () => {
+      turned = true;
+      act();
+    });
+    bar.append(b);
+  };
+  button(L.front || 'front', () => look(SIDES.front.from));
+  button(L.right || 'right', () => look(SIDES.right.from));
+  button(L.back || 'back', () => look(SIDES.back.from));
+  button(L.top || 'top', () => look([0, 1, 0.0001], [0, 0, -1]));
+  button(L.reset || 'reset', home);
+  document.body.append(bar);
+  canvas.addEventListener('keydown', (e) => {
+    const turn = (az, pol) => {
+      const off = camera.position.clone().sub(controls.target);
+      const sph = new THREE.Spherical().setFromVector3(off);
+      sph.theta += az;
+      sph.phi = Math.min(Math.PI - 0.01, Math.max(0.01, sph.phi + pol));
+      camera.position.copy(controls.target).add(new THREE.Vector3().setFromSpherical(sph));
+      controls.update();
+    };
+    const zoom = (k) => {
+      camera.position.copy(controls.target).add(camera.position.clone().sub(controls.target).multiplyScalar(k));
+      controls.update();
+    };
+    const keys = { ArrowLeft: () => turn(-0.26, 0), ArrowRight: () => turn(0.26, 0), ArrowUp: () => turn(0, -0.2), ArrowDown: () => turn(0, 0.2), '+': () => zoom(0.85), '=': () => zoom(0.85), '-': () => zoom(1 / 0.85), 0: home, Home: home };
+    const act = keys[e.key];
+    if (!act) return;
+    e.preventDefault();
+    turned = true;
+    act();
+  });
+  const draw = () => {
+    controls.update();
+    renderer.render(scene, camera);
+    requestAnimationFrame(draw);
+  };
+  try {
+    const gltf = await loadModel(o.model, []);
+    scene.add(gltf.scene);
+    box = stage(scene, gltf.scene).box;
+    if (box.isEmpty()) box = new THREE.Box3(new THREE.Vector3(-0.5, 0, -0.5), new THREE.Vector3(0.5, 1, 0.5));
+  } catch (e) {
+    console.error(message(e));
+    const p = document.createElement('p');
+    p.setAttribute('role', 'alert');
+    p.textContent = L.failed || 'The model could not be shown.';
+    p.style.cssText = 'position:fixed;inset:0;display:grid;place-items:center;margin:0;padding:16px;text-align:center;color:#1f2329';
+    document.body.append(p);
+  }
+  home();
+  draw();
+}
+
+export function start(o) {
+  if (o.mode === 'views')
+    window.view3dResult = views(o).then(
+      (r) => JSON.stringify(r),
+      (e) => JSON.stringify({ error: message(e) })
+    );
+  else void orbit(o);
+}

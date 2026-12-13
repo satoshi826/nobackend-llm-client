@@ -6,7 +6,7 @@ import path from 'node:path';
 
 const [ , , browserName, planArg ] = process.argv;
 const plan = JSON.parse( fs.existsSync( planArg ) ? fs.readFileSync( planArg, 'utf8' ) : planArg );
-const outDir = path.join( import.meta.dirname, 'out', browserName );
+const outDir = process.env.PT_OUT || path.join( import.meta.dirname, 'out', browserName );
 fs.mkdirSync( outDir, { recursive: true } );
 
 const launch = browserName === 'webkit'
@@ -59,6 +59,7 @@ for ( const { id, cfg } of plan ) {
 	rec.logs = logs.slice( 0, 12 );
 	fs.appendFileSync( path.join( outDir, 'results.jsonl' ), JSON.stringify( rec ) + '\n' );
 	const r = rec.run || {};
+	if ( rec.probe ) console.log( id, JSON.stringify( rec.probe ) );
 	console.log( id, rec.ok ? 'ok' : 'FAIL ' + rec.error, 'scene', Math.round( rec.sceneMs || 0 ), 'warm', Math.round( rec.warmMs || 0 ), 'run', Math.round( r.ms || 0 ), JSON.stringify( r.counts || r.samples || '' ), 'memPeakMB', rec.mem ? Math.round( rec.mem.peak / 1048576 ) : '', rec.logs.length ? '\n   ' + rec.logs.slice( 0, 4 ).join( '\n   ' ) : '' );
 	await context.close();
 

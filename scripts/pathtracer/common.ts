@@ -1,67 +1,54 @@
-// What the measuring scripts share: the scenes by the names the Mitsuba references carry, and the comparisons.
+// What the measuring scripts share on the Node side: the Mitsuba references and the comparisons with them.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { RenderOptions } from '../../src/lib/pathtracer/scene.ts';
-import { conductorLit, cornell, furnace, type TestScene } from '../../src/lib/pathtracer/test-scenes.ts';
 
-export const SCENES: Record<string, () => TestScene> = {
-  cornell,
-  furnace_diffuse: () => furnace('diffuse'),
-  furnace_metal: () => furnace('metal'),
-  conductor_lit: () => conductorLit()
-};
-export const SCENE_NAMES = Object.keys(SCENES);
+export const TRIAL = join(import.meta.dirname, 'trial');
 
-export function testScene(name: string): TestScene {
-  const make = SCENES[name];
-  if (!make) throw new Error(`No scene "${name}" (${SCENE_NAMES.join(', ')})`);
-  return make();
+export function readFloats(path: string): Float32Array {
+  return new Float32Array(new Uint8Array(readFileSync(path)).buffer);
 }
 
-/** The settings the Mitsuba references were rendered with (gen.py): paths end by roulette only, Mitsuba's masking */
-export const REFERENCE_OPTIONS: RenderOptions = { width: 256, height: 256, samples: 64, maxBounces: 64, rrStart: 8, seed: 1, frame: 0, masking: 'separable' };
-
-const TRIAL = join(import.meta.dirname, 'trial');
-
-/** The Mitsuba reference of a scene (r, g, b for each pixel), or null where the references are not on this machine */
-export function reference(name: string): Float32Array | null {
-  for (const dir of ['out/mitsuba', 'local/mitsuba']) {
-    const path = join(TRIAL, dir, `${name}_256x256_16384_s3.f32`);
-    if (existsSync(path)) return new Float32Array(new Uint8Array(readFileSync(path)).buffer);
-  }
-  return null;
+/**
+ * The Mitsuba reference of a scene at 16,384 samples (r, g, b for each pixel of 256×256), or the one at 4,096 with
+ * another seed; null where the references are not on this machine (py/refs.sh makes them)
+ */
+export function reference(name: string, samples: 16384 | 4096 = 16384): Float32Array | null {
+  const path = join(TRIAL, 'out/mitsuba', `${name}_256x256_${samples}_s${samples === 16384 ? 3 : 2}.f32`);
+  return existsSync(path) ? readFloats(path) : null;
 }
 
-export interface Comparison {
-  mean: number;
-  referenceMean: number;
-  /** (mean - reference mean) / reference mean, in percent */
-  meanDiffPercent: number;
-  /** Mean of (x - ref)² / (ref² + 0.01) */
-  relMse: number;
-}
-
-/** image: r, g, b, a for each pixel; ref: r, g, b */
-export function compare(image: Float32Array, ref: Float32Array): Comparison {
-  let sum = 0;
-  let refSum = 0;
-  let error = 0;
-  const pixels = ref.length / 3;
-  for (let p = 0; p < pixels; p++) {
-    for (let c = 0; c < 3; c++) {
-      const x = image[p * 4 + c] ?? 0;
-      const r = ref[p * 3 + c] ?? 0;
-      sum += x;
-      refSum += r;
-      error += ((x - r) * (x - r)) / (r * r + 0.01);
+/** The mean of r, g, b over the whole image and over each of its 16×16 blocks of 16×16 pixels (256×256 images) */
+export function means(image: Float32Array, channels: number): { whole: number; blocks: Float64Array } {
+  const blocks = new Float64Array(256);
+  for (let y = 0; y < 256; y++) {
+    for (let x = 0; x < 256; x++) {
+      const b = (y >> 4) * 16 + (x >> 4);
+      for (let c = 0; c < 3; c++) blocks[b] = (blocks[b] ?? 0) + (image[(y * 256 + x) * channels + c] ?? 0) / (256 * 3);
     }
   }
-  return { mean: sum / (pixels * 3), referenceMean: refSum / (pixels * 3), meanDiffPercent: (100 * (sum - refSum)) / refSum, relMse: error / (pixels * 3) };
+  return { whole: blocks.reduce((a, b) => a + b) / 256, blocks };
 }
 
-/** The mean of the middle quarter of a 256×256 image: the sphere's face in the furnace scenes */
-export function centreMean(image: Float32Array, channels: number): number {
-  let sum = 0;
-  for (let y = 96; y < 160; y++) for (let x = 96; x < 160; x++) for (let c = 0; c < 3; c++) sum += image[(y * 256 + x) * channels + c] ?? 0;
-  return sum / (64 * 64 * 3);
+/** Mean of (x - ref)² / (ref² + 0.01) over r, g, b (image: 4 channels, ref: 3) */
+export function relMse(image: Float32Array, ref: Float32Array): number {
+  let error = 0;
+  for (let p = 0; p < ref.length / 3; p++) {
+    for (let c = 0; c < 3; c++) {
+      const d = (image[p * 4 + c] ?? 0) - (ref[p * 3 + c] ?? 0);
+      error += (d * d) / ((ref[p * 3 + c] ?? 0) ** 2 + 0.01);
+    }
+  }
+  return error / ref.length;
 }
+
+/** The mean of several values and the standard error of that mean, from their spread */
+export function meanAndError(values: number[]): { mean: number; error: number } {
+  const mean = values.reduce((a, b) => a + b, 0) / values.length;
+  const variance = values.reduce((a, b) => a + (b - mean) ** 2, 0) / Math.max(1, values.length - 1);
+  return { mean, error: Math.sqrt(variance / values.length) };
+}
+
+export const median = (values: number[]): number => {
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[sorted.length >> 1] ?? NaN;
+};

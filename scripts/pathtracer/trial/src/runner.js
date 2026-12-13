@@ -298,6 +298,83 @@ async function runMU( cfg, canvas, out ) {
 
 }
 
+// ---- our own path tracer (src/lib/pathtracer)
+// cfg: scene, w, h, spp, bounces, rrStart, seed, masking, schedule (how the work is cut up),
+//   mode 'probe' (the shader's functions against TypeScript's), mode 'resume' (stop after cfg.stopAfter passes, read
+//   everything back, go on in a new renderer), where 'ours-worker' (through src/lib/pathtracer/gpu/worker.ts)
+async function runOurs( cfg, canvas, out ) {
+
+	const { Renderer } = await import( '../../../../src/lib/pathtracer/index.ts' );
+	const { prepareScene } = await import( '../../../../src/lib/pathtracer/prepare.ts' );
+	const { testScene } = await import( '../../scenes.ts' );
+	const options = { width: cfg.w, height: cfg.h, samples: cfg.spp, maxBounces: cfg.bounces, rrStart: cfg.rrStart ?? 8, seed: cfg.seed ?? 1, frame: cfg.frame ?? 0, masking: cfg.masking ?? 'correlated' };
+	if ( cfg.mode === 'probe' ) {
+
+		const { probe } = await import( '../../probe.ts' );
+		out.probe = await probe( cfg.scene, options );
+		return;
+
+	}
+
+	const { scene, camera } = testScene( cfg.scene );
+	if ( cfg.where === 'ours-worker' ) {
+
+		const worker = new Worker( new URL( '../../../../src/lib/pathtracer/gpu/worker.ts', import.meta.url ), { type: 'module' } );
+		const offscreen = canvas.transferControlToOffscreen();
+		const t = now();
+		const reply = await new Promise( ( resolve, reject ) => {
+
+			worker.onmessage = e => resolve( e.data );
+			worker.onerror = e => reject( new Error( 'worker error: ' + ( e.message || e ) ) );
+			worker.postMessage( { scene, camera, options, schedule: cfg.schedule, canvas: offscreen }, [ offscreen ] );
+
+		} );
+		worker.terminate();
+		if ( reply.error ) throw new Error( reply.error );
+		out.run = { ms: now() - t, ...reply.result };
+		out.pixels = reply.pixels;
+		return;
+
+	}
+
+	let t = now();
+	let renderer = await Renderer.create( canvas );
+	out.compileMs = now() - t;
+	out.limits = { maxStorageBufferBindingSize: renderer.device.limits.maxStorageBufferBindingSize, maxStorageBuffersPerShaderStage: renderer.device.limits.maxStorageBuffersPerShaderStage };
+	renderer.device.lost.then( i => { out.lost = i.message || String( i.reason ); } );
+	t = now();
+	const prepared = prepareScene( scene );
+	out.sceneMs = now() - t;
+	out.tris = prepared.triangles.length / 12;
+
+	if ( cfg.mode === 'resume' ) {
+
+		const first = await renderer.render( scene, camera, options, { ...cfg.schedule, maxPasses: cfg.stopAfter } );
+		const checkpoint = await renderer.checkpoint();
+		renderer.destroy();
+		renderer = await Renderer.create();
+		out.run = { first, ...await renderer.render( scene, camera, options, cfg.schedule, checkpoint ) };
+
+	} else {
+
+		// warm-up, then the timed run from the start
+		t = now();
+		out.warm = await renderer.render( scene, camera, { ...options, samples: cfg.warmSpp || 2, seed: options.seed + 1000 }, cfg.schedule );
+		out.warmMs = now() - t;
+		t = now();
+		const result = await renderer.render( scene, camera, options, cfg.schedule );
+		await renderer.device.queue.onSubmittedWorkDone();
+		out.run = { ms: now() - t, ...result };
+		if ( cfg.present !== false && canvas.getContext ) renderer.present( cfg.w, cfg.h );
+
+	}
+
+	if ( cfg.readback !== false ) out.pixels = await renderer.read();
+	out.mem = { ...mem };
+	renderer.destroy();
+
+}
+
 // Makes the adapter look like a device with only the spec-default limits and no optional features.
 async function forceDefaultLimits( out, mode ) {
 
@@ -350,7 +427,7 @@ export async function run( cfg, canvas ) {
 	const out = { cfg, hasDocument: typeof document !== 'undefined', canvasType: canvas.constructor.name };
 	if ( cfg.lowLimits ) await forceDefaultLimits( out, cfg.lowLimits );
 	const t = now();
-	if ( cfg.renderer === 'tgp' ) await runTGP( cfg, canvas, out ); else await runMU( cfg, canvas, out );
+	if ( cfg.renderer === 'ours' ) await runOurs( cfg, canvas, out ); else if ( cfg.renderer === 'tgp' ) await runTGP( cfg, canvas, out ); else await runMU( cfg, canvas, out );
 	out.totalMs = now() - t;
 	return out;
 

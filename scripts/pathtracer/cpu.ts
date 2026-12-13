@@ -1,19 +1,20 @@
-// Renders the test scenes with the CPU reference (src/lib/pathtracer/cpu), on every core, and compares them with the
-// Mitsuba references. It writes out/cpu/<scene>.f32 (r, g, b, a as float32) and out/cpu/results.json.
+// Renders the test scenes with the CPU reference (src/lib/pathtracer/cpu) on every core, with the settings of the
+// Mitsuba references, once for each seed. It writes out/cpu/<scene>_s<seed>.f32 (r, g, b, a as float32);
+// measure.ts compares them with the GPU's renders and with Mitsuba's.
 //
-//   node --no-warnings=ExperimentalWarning scripts/pathtracer/cpu.ts [--samples 256] [scene ...]
+//   node --no-warnings=ExperimentalWarning scripts/pathtracer/cpu.ts [--samples 64] [--seeds 4] [scene ...]
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import type { CpuResult } from '../../src/lib/pathtracer/cpu/render.ts';
 import type { RenderOptions } from '../../src/lib/pathtracer/scene.ts';
-import { centreMean, compare, reference, REFERENCE_OPTIONS, SCENE_NAMES } from './common.ts';
+import { REFERENCE_OPTIONS, SCENE_NAMES } from './scenes.ts';
 
 const OUT = join(import.meta.dirname, 'out/cpu');
 
-/** The whole image, the rows shared out over the cores in small pieces so that all end at about the same time */
-export async function renderOnAllCores(name: string, options: RenderOptions): Promise<CpuResult> {
+/** The whole image, shared out over the cores in small pieces so that all end at about the same time */
+async function renderOnAllCores(name: string, options: RenderOptions): Promise<CpuResult> {
   const total = options.width * options.height;
   const pixels = new Float32Array(total * 4);
   let dropped = 0;
@@ -37,23 +38,19 @@ export async function renderOnAllCores(name: string, options: RenderOptions): Pr
   return { pixels, dropped };
 }
 
-async function main(): Promise<void> {
-  const args = process.argv.slice(2);
-  const at = args.indexOf('--samples');
-  const samples = at >= 0 ? Number(args.splice(at, 2)[1]) : 256;
-  const names = args.length ? args : SCENE_NAMES;
-  mkdirSync(OUT, { recursive: true });
-  const results: Record<string, unknown> = {};
-  for (const name of names) {
+const args = process.argv.slice(2);
+const option = (name: string, fallback: number): number => {
+  const at = args.indexOf(name);
+  return at >= 0 ? Number(args.splice(at, 2)[1]) : fallback;
+};
+const samples = option('--samples', 64);
+const seeds = option('--seeds', 4);
+mkdirSync(OUT, { recursive: true });
+for (const name of args.length ? args : SCENE_NAMES) {
+  for (let seed = 1; seed <= seeds; seed++) {
     const start = performance.now();
-    const { pixels, dropped } = await renderOnAllCores(name, { ...REFERENCE_OPTIONS, samples });
-    const seconds = (performance.now() - start) / 1000;
-    writeFileSync(join(OUT, `${name}.f32`), new Uint8Array(pixels.buffer));
-    const ref = reference(name);
-    results[name] = { samples, seconds, dropped, centre: centreMean(pixels, 4), ...(ref ? { ...compare(pixels, ref), referenceCentre: centreMean(ref, 3) } : {}) };
-    console.log(name, JSON.stringify(results[name]));
+    const { pixels, dropped } = await renderOnAllCores(name, { ...REFERENCE_OPTIONS, samples, seed });
+    writeFileSync(join(OUT, `${name}_s${seed}.f32`), new Uint8Array(pixels.buffer));
+    console.log(`${name} seed ${seed}: ${samples} samples in ${((performance.now() - start) / 1000).toFixed(1)} s, ${dropped} dropped`);
   }
-  writeFileSync(join(OUT, 'results.json'), JSON.stringify(results, null, 1));
 }
-
-if (process.argv[1] === import.meta.filename) await main();

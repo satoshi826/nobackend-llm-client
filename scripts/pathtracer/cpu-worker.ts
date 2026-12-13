@@ -3,7 +3,7 @@ import { parentPort, workerData } from 'node:worker_threads';
 import { renderCpu } from '../../src/lib/pathtracer/cpu/render.ts';
 import { prepareScene } from '../../src/lib/pathtracer/prepare.ts';
 import type { RenderOptions } from '../../src/lib/pathtracer/scene.ts';
-import { testScene } from './common.ts';
+import { testScene } from './scenes.ts';
 
 interface Job {
   name: string;

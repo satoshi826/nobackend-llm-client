@@ -1,0 +1,199 @@
+// Runs the shader's functions one by one on the GPU and compares each with the TypeScript function it copies, on the
+// same inputs: when an image differs, this says which function does. Runs in the browser (trial/src/runner.js).
+import { evalBsdf, sampleBsdf } from '../../src/lib/pathtracer/cpu/bsdf.ts';
+import { cameraRay, renderCpu } from '../../src/lib/pathtracer/cpu/render.ts';
+import { NONE, Tracer } from '../../src/lib/pathtracer/cpu/trace.ts';
+import { Renderer } from '../../src/lib/pathtracer/gpu/renderer.ts';
+import { FUNCTIONS, PARAMS_BYTES } from '../../src/lib/pathtracer/gpu/shader.ts';
+import { prepareScene } from '../../src/lib/pathtracer/prepare.ts';
+import { pixelKey, random } from '../../src/lib/pathtracer/rng.ts';
+import { cameraBasis, type RenderOptions } from '../../src/lib/pathtracer/scene.ts';
+import { testScene } from './scenes.ts';
+
+const PROBES = /* wgsl */ `
+@group(0) @binding(7) var<storage, read> input: array<vec4f>;
+@group(0) @binding(8) var<storage, read_write> output: array<vec4f>;
+
+@compute @workgroup_size(64)
+fn probeRandom(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x >= arrayLength(&output)) { return; }
+  let a = bitcast<vec4u>(input[id.x * 2u]);
+  let b = bitcast<vec4u>(input[id.x * 2u + 1u]);
+  let key = pixelKey(a.x, a.y, a.z);
+  output[id.x] = bitcast<vec4f>(vec4u(key, u32(random(key, a.w, b.x) * 16777216.0), 0u, 0u));
+}
+
+@compute @workgroup_size(64)
+fn probeBsdf(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x * 2u >= arrayLength(&output)) { return; }
+  let a = input[id.x * 4u];
+  let b = input[id.x * 4u + 1u];
+  let wo = input[id.x * 4u + 2u];
+  let wi = input[id.x * 4u + 3u];
+  let e = evalBsdf(a.xyz, a.w, b.x, b.y != 0.0, wo.xyz, wi.xyz);
+  output[id.x * 2u] = vec4f(e.value, e.pdf);
+  output[id.x * 2u + 1u] = vec4f(sampleBsdf(a.w, b.x, wo.xyz, b.z, b.w, wo.w), 0.0);
+}
+
+@compute @workgroup_size(64)
+fn probePrimary(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x * 2u >= arrayLength(&output)) { return; }
+  let d = cameraRay(id.x, pixelKey(params.seed, params.frame, id.x), 0u);
+  let hit = closest(params.camPos, d, INF, NONE, NONE);
+  output[id.x * 2u] = vec4f(d, hit.t);
+  output[id.x * 2u + 1u] = bitcast<vec4f>(vec4u(hit.instance, hit.triangle, 0u, 0u));
+}
+`;
+
+const STORAGE = 0x80;
+const COPY = 0x4 | 0x8;
+
+export interface ProbeReport {
+  /** Random numbers and pixel keys that differ from TypeScript's, of `cases` (must be 0) */
+  random: { cases: number; different: number };
+  /** The largest difference of the BSDF's value and density, relative to the larger of the value and 1e-3, and of the sampled direction */
+  bsdf: { cases: number; evalMax: number; sampleMax: number; noneMismatch: number };
+  /** The camera's ray and its first hit, for every pixel */
+  primary: { pixels: number; sameTriangle: number; directionMax: number; distanceMax: number };
+  /** One sample of every pixel, GPU against CPU: how many pixels differ by more than 1e-4 (relative to the larger of the value and 1) */
+  oneSample: { pixels: number; different: number; meanGpu: number; meanCpu: number };
+}
+
+export async function probe(sceneName: string, options: RenderOptions): Promise<ProbeReport> {
+  const { scene, camera } = testScene(sceneName);
+  const prepared = prepareScene(scene);
+  const renderer = await Renderer.create();
+  const { device } = renderer;
+  const module = device.createShaderModule({ code: FUNCTIONS + PROBES });
+
+  const buffer = (data: ArrayBuffer | Float32Array<ArrayBuffer> | number, usage = STORAGE | COPY): GPUBuffer => {
+    const made = device.createBuffer({ size: typeof data === 'number' ? data : Math.max(16, data.byteLength), usage });
+    if (typeof data !== 'number') device.queue.writeBuffer(made, 0, data);
+    return made;
+  };
+  /** Runs one entry point over `count` cases and gives back what it wrote */
+  const run = async (entryPoint: string, count: number, outputFloats: number, resources: Record<number, GPUBuffer>): Promise<ArrayBuffer> => {
+    const pipeline = await device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint } });
+    const out = buffer(outputFloats * 4);
+    const bindings = device.createBindGroup({
+      layout: pipeline.getBindGroupLayout(0),
+      entries: Object.entries({ ...resources, 8: out }).map(([binding, resource]) => ({ binding: Number(binding), resource: { buffer: resource } }))
+    });
+    const encoder = device.createCommandEncoder();
+    const pass = encoder.beginComputePass();
+    pass.setPipeline(pipeline);
+    pass.setBindGroup(0, bindings);
+    pass.dispatchWorkgroups(Math.ceil(count / 64));
+    pass.end();
+    const read = buffer(outputFloats * 4, 0x1 | 0x8);
+    encoder.copyBufferToBuffer(out, 0, read, 0, outputFloats * 4);
+    device.queue.submit([encoder.finish()]);
+    await read.mapAsync(0x1);
+    return read.getMappedRange().slice(0);
+  };
+
+  // Random numbers
+  const cases = 4096;
+  const randomIn = new Uint32Array(cases * 8);
+  for (let i = 0; i < cases; i++) randomIn.set([i * 7919, i % 5, i * 31 + 1, i % 97, i % 61], i * 8);
+  const randomOut = new Uint32Array(await run('probeRandom', cases, cases * 4, { 7: buffer(randomIn.buffer) }));
+  let different = 0;
+  for (let i = 0; i < cases; i++) {
+    const key = pixelKey(i * 7919, i % 5, i * 31 + 1);
+    if (randomOut[i * 4] !== key || randomOut[i * 4 + 1] !== random(key, i % 97, i % 61) * 0x1000000) different++;
+  }
+
+  // The BSDF: surfaces from diffuse to metal, rough to nearly smooth, both maskings; directions all over the hemisphere
+  const u = (i: number, d: number): number => random(1234, i, d);
+  const hemisphere = (a: number, b: number): [number, number, number] => {
+    const z = 0.02 + 0.98 * a;
+    const r = Math.sqrt(1 - z * z);
+    return [r * Math.cos(2 * Math.PI * b), r * Math.sin(2 * Math.PI * b), z];
+  };
+  const bsdfIn = new Float32Array(cases * 16);
+  for (let i = 0; i < cases; i++) {
+    const metallic = [0, 1, u(i, 0)][i % 3] ?? 0;
+    const alpha = Math.max((0.05 + 0.95 * u(i, 1)) ** 2, 1e-3);
+    bsdfIn.set([u(i, 2), u(i, 3), u(i, 4), metallic, alpha, i % 2, u(i, 5), u(i, 6), ...hemisphere(u(i, 7), u(i, 8)), u(i, 9), ...hemisphere(u(i, 10), u(i, 11)), 0], i * 16);
+  }
+  const bsdfOut = new Float32Array(await run('probeBsdf', cases, cases * 8, { 7: buffer(bsdfIn.buffer) }));
+  const f = (i: number): number => bsdfIn[i] ?? 0;
+  let evalMax = 0;
+  let sampleMax = 0;
+  let noneMismatch = 0;
+  for (let i = 0; i < cases; i++) {
+    const b = i * 16;
+    const surface = { baseColor: [f(b), f(b + 1), f(b + 2)] as const, metallic: f(b + 3), alpha: f(b + 4), separable: f(b + 5) !== 0 };
+    const wo = [f(b + 8), f(b + 9), f(b + 10)] as const;
+    const expected = evalBsdf(surface, wo, [f(b + 12), f(b + 13), f(b + 14)]);
+    [...expected.value, expected.pdf].forEach((x, k) => {
+      evalMax = Math.max(evalMax, Math.abs((bsdfOut[i * 8 + k] ?? 0) - x) / Math.max(Math.abs(x), 1e-3));
+    });
+    const wi = sampleBsdf(surface, wo, f(b + 6), f(b + 7), f(b + 11));
+    const gotZ = bsdfOut[i * 8 + 6] ?? 0;
+    // Directions that graze the surface may fall on either side of it in 32 bits
+    if (!wi || !(gotZ > 0)) noneMismatch += (wi ? Math.abs(wi[2]) > 1e-4 : gotZ > 1e-4) ? 1 : 0;
+    else wi.forEach((x, k) => (sampleMax = Math.max(sampleMax, Math.abs((bsdfOut[i * 8 + 4 + k] ?? 0) - x))));
+  }
+
+  // The camera's ray and its first hit
+  const pixels = options.width * options.height;
+  const basis = cameraBasis(camera, options.width, options.height);
+  const block = new ArrayBuffer(PARAMS_BYTES);
+  const floats = new Float32Array(block);
+  const words = new Uint32Array(block);
+  floats.set(basis.position, 0);
+  floats.set(basis.right, 4);
+  floats.set(basis.up, 8);
+  floats.set(basis.forward, 12);
+  words[3] = options.width;
+  words[7] = options.height;
+  words.set([options.seed, options.frame], 17);
+  const primaryOut = await run('probePrimary', pixels, pixels * 8, {
+    0: buffer(block, 0x40 | 0x8),
+    1: buffer(prepared.nodes),
+    2: buffer(new Float32Array(prepared.triangles).buffer),
+    4: buffer(prepared.tables)
+  });
+  const primaryFloats = new Float32Array(primaryOut);
+  const primaryWords = new Uint32Array(primaryOut);
+  const tracer = new Tracer(prepared);
+  let sameTriangle = 0;
+  let directionMax = 0;
+  let distanceMax = 0;
+  for (let pixel = 0; pixel < pixels; pixel++) {
+    const d = cameraRay(basis, options, pixel, pixelKey(options.seed, options.frame, pixel), 0);
+    d.forEach((x, k) => (directionMax = Math.max(directionMax, Math.abs((primaryFloats[pixel * 8 + k] ?? 0) - x))));
+    const hit = tracer.closest(basis.position, d, Infinity, NONE, NONE);
+    if ((hit?.instance ?? NONE) !== primaryWords[pixel * 8 + 4] || (hit?.triangle ?? NONE) !== primaryWords[pixel * 8 + 5]) continue;
+    sameTriangle++;
+    if (hit) distanceMax = Math.max(distanceMax, Math.abs((primaryFloats[pixel * 8 + 3] ?? 0) - hit.t) / hit.t);
+  }
+
+  // One whole sample of every pixel
+  const one = { ...options, samples: 1 };
+  await renderer.render(scene, camera, one);
+  const gpu = await renderer.read();
+  const cpu = renderCpu(prepared, camera, one).pixels;
+  let differentPixels = 0;
+  let meanGpu = 0;
+  let meanCpu = 0;
+  for (let pixel = 0; pixel < pixels; pixel++) {
+    let far = false;
+    for (let c = 0; c < 3; c++) {
+      const g = gpu[pixel * 4 + c] ?? 0;
+      const e = cpu[pixel * 4 + c] ?? 0;
+      meanGpu += g / (pixels * 3);
+      meanCpu += e / (pixels * 3);
+      if (Math.abs(g - e) > 1e-4 * Math.max(1, Math.abs(e))) far = true;
+    }
+    if (far) differentPixels++;
+  }
+  renderer.destroy();
+  return {
+    random: { cases, different },
+    bsdf: { cases, evalMax, sampleMax, noneMismatch },
+    primary: { pixels, sameTriangle, directionMax, distanceMax },
+    oneSample: { pixels, different: differentPixels, meanGpu, meanCpu }
+  };
+}

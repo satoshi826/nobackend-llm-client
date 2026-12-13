@@ -164,15 +164,18 @@ function prepareMesh(mesh: Mesh): PreparedMesh {
   };
   const boxes = new Float64Array(count * 6);
   const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+  const { positions, indices } = mesh;
   for (let t = 0; t < count; t++) {
-    const corners = [corner(t, 0), corner(t, 1), corner(t, 2)];
+    const a = (indices ? (indices[t * 3] ?? 0) : t * 3) * 3;
+    const b = (indices ? (indices[t * 3 + 1] ?? 0) : t * 3 + 1) * 3;
+    const c = (indices ? (indices[t * 3 + 2] ?? 0) : t * 3 + 2) * 3;
     for (let k = 0; k < 3; k++) {
-      const lo = Math.min(...corners.map((p) => p[k] ?? 0));
-      const hi = Math.max(...corners.map((p) => p[k] ?? 0));
+      const lo = Math.min(positions[a + k] ?? 0, positions[b + k] ?? 0, positions[c + k] ?? 0);
+      const hi = Math.max(positions[a + k] ?? 0, positions[b + k] ?? 0, positions[c + k] ?? 0);
       boxes[t * 6 + k] = lo;
       boxes[t * 6 + 3 + k] = hi;
-      box[k] = Math.min(at(box, k), lo);
-      box[3 + k] = Math.max(at(box, 3 + k), hi);
+      box[k] = Math.min(box[k] ?? 0, lo);
+      box[3 + k] = Math.max(box[3 + k] ?? 0, hi);
     }
   }
   const triangles = new Float32Array(count * TRIANGLE_WORDS);

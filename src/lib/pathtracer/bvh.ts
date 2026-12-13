@@ -1,6 +1,5 @@
 // Builds a binary BVH over boxes (binned SAH). The same builder makes the tree over a mesh's triangles and the tree
 // over the scene's instances; what a leaf's boxes stand for is the caller's to know.
-import { at } from './vec.ts';
 
 /** Words (32 bits) of a node: min x y z, left-or-first, max x y z, count */
 export const NODE_WORDS = 8;
@@ -24,7 +23,7 @@ export interface Bvh {
 const emptyBox = (): number[] => [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
 
 /** boxes: min x y z, max x y z for each (6 numbers); at least one */
-export function buildBvh(boxes: ArrayLike<number>): Bvh {
+export function buildBvh(boxes: Float64Array): Bvh {
   const total = boxes.length / 6;
   const order = new Uint32Array(total);
   for (let i = 0; i < total; i++) order[i] = i;
@@ -32,8 +31,8 @@ export function buildBvh(boxes: ArrayLike<number>): Bvh {
   const bounds: number[] = [];
   const links: number[] = [0, 0];
   const centroids = new Float64Array(total * 3);
-  for (let i = 0; i < total * 3; i++) centroids[i] = (at(boxes, Math.floor(i / 3) * 6 + (i % 3)) + at(boxes, Math.floor(i / 3) * 6 + 3 + (i % 3))) / 2;
-  const centroid = (prim: number, axis: number): number => at(centroids, prim * 3 + axis);
+  for (let i = 0; i < total * 3; i++) centroids[i] = ((boxes[Math.floor(i / 3) * 6 + (i % 3)] ?? 0) + (boxes[Math.floor(i / 3) * 6 + 3 + (i % 3)] ?? 0)) / 2;
+  const centroid = (prim: number, axis: number): number => (centroids[prim * 3 + axis] ?? 0);
   const binBox = new Float64Array(BINS * 6);
   const binCount = new Uint32Array(BINS);
   const rightCost = new Float64Array(BINS);
@@ -44,15 +43,15 @@ export function buildBvh(boxes: ArrayLike<number>): Bvh {
     const cmin = [Infinity, Infinity, Infinity];
     const cmax = [-Infinity, -Infinity, -Infinity];
     for (let i = first; i < first + count; i++) {
-      const prim = at(order, i);
+      const prim = order[i] ?? 0;
       grow(box, boxes, prim);
       for (let axis = 0; axis < 3; axis++) {
         const c = centroid(prim, axis);
-        cmin[axis] = Math.min(at(cmin, axis), c);
-        cmax[axis] = Math.max(at(cmax, axis), c);
+        cmin[axis] = Math.min(cmin[axis] ?? 0, c);
+        cmax[axis] = Math.max(cmax[axis] ?? 0, c);
       }
     }
-    for (let k = 0; k < 6; k++) bounds[node * 6 + k] = at(box, k);
+    for (let k = 0; k < 6; k++) bounds[node * 6 + k] = box[k] ?? 0;
     links[node * 2] = first;
     links[node * 2 + 1] = count;
     if (count <= LEAF_SIZE) return;
@@ -63,37 +62,37 @@ export function buildBvh(boxes: ArrayLike<number>): Bvh {
     let bestCost = Infinity;
     // The same arithmetic as the binning below, so a box lands on the side of the plane its bin is on
     const binOf = (prim: number, axis: number): number =>
-      Math.min(BINS - 1, Math.floor((centroid(prim, axis) - at(cmin, axis)) * (BINS / (at(cmax, axis) - at(cmin, axis)))));
+      Math.min(BINS - 1, Math.floor((centroid(prim, axis) - (cmin[axis] ?? 0)) * (BINS / ((cmax[axis] ?? 0) - (cmin[axis] ?? 0)))));
     for (let axis = 0; axis < 3; axis++) {
-      if (!(at(cmax, axis) - at(cmin, axis) > 0)) continue;
+      if (!((cmax[axis] ?? 0) - (cmin[axis] ?? 0) > 0)) continue;
       binCount.fill(0);
       for (let b = 0; b < BINS; b++) binBox.set(emptyBox(), b * 6);
-      const scale = BINS / (at(cmax, axis) - at(cmin, axis));
-      const low = at(cmin, axis);
+      const scale = BINS / ((cmax[axis] ?? 0) - (cmin[axis] ?? 0));
+      const low = cmin[axis] ?? 0;
       for (let i = first; i < first + count; i++) {
-        const prim = at(order, i);
-        const b = Math.min(BINS - 1, Math.floor((at(centroids, prim * 3 + axis) - low) * scale));
-        binCount[b] = at(binCount, b) + 1;
+        const prim = order[i] ?? 0;
+        const b = Math.min(BINS - 1, Math.floor(((centroids[prim * 3 + axis] ?? 0) - low) * scale));
+        binCount[b] = (binCount[b] ?? 0) + 1;
         for (let k = 0; k < 3; k++) {
-          binBox[b * 6 + k] = Math.min(at(binBox, b * 6 + k), at(boxes, prim * 6 + k));
-          binBox[b * 6 + 3 + k] = Math.max(at(binBox, b * 6 + 3 + k), at(boxes, prim * 6 + 3 + k));
+          binBox[b * 6 + k] = Math.min(binBox[b * 6 + k] ?? 0, boxes[prim * 6 + k] ?? 0);
+          binBox[b * 6 + 3 + k] = Math.max(binBox[b * 6 + 3 + k] ?? 0, boxes[prim * 6 + 3 + k] ?? 0);
         }
       }
       // Area × count of everything right of each plane, then sweep from the left
       let sweep = emptyBox();
       let n = 0;
       for (let b = BINS - 1; b > 0; b--) {
-        n += at(binCount, b);
+        n += binCount[b] ?? 0;
         grow(sweep, binBox, b);
         rightCost[b] = n * halfArea(sweep);
       }
       sweep = emptyBox();
       n = 0;
       for (let b = 0; b < BINS - 1; b++) {
-        n += at(binCount, b);
+        n += binCount[b] ?? 0;
         grow(sweep, binBox, b);
         if (n === 0 || n === count) continue;
-        const cost = n * halfArea(sweep) + at(rightCost, b + 1);
+        const cost = n * halfArea(sweep) + (rightCost[b + 1] ?? 0);
         if (cost < bestCost) {
           bestCost = cost;
           bestAxis = axis;
@@ -108,10 +107,10 @@ export function buildBvh(boxes: ArrayLike<number>): Bvh {
       let i = first;
       let j = first + count - 1;
       while (i <= j) {
-        const prim = at(order, i);
+        const prim = order[i] ?? 0;
         if (binOf(prim, bestAxis) < bestPlane) i++;
         else {
-          order[i] = at(order, j);
+          order[i] = order[j] ?? 0;
           order[j] = prim;
           j--;
         }
@@ -138,27 +137,27 @@ export function buildBvh(boxes: ArrayLike<number>): Bvh {
   const u32 = new Uint32Array(nodes);
   for (let node = 0; node < nodeCount; node++) {
     for (let k = 0; k < 3; k++) {
-      f32[node * NODE_WORDS + k] = roundDown(at(bounds, node * 6 + k));
-      f32[node * NODE_WORDS + 4 + k] = roundUp(at(bounds, node * 6 + 3 + k));
+      f32[node * NODE_WORDS + k] = roundDown(bounds[node * 6 + k] ?? 0);
+      f32[node * NODE_WORDS + 4 + k] = roundUp(bounds[node * 6 + 3 + k] ?? 0);
     }
-    u32[node * NODE_WORDS + 3] = at(links, node * 2);
-    u32[node * NODE_WORDS + 7] = at(links, node * 2 + 1);
+    u32[node * NODE_WORDS + 3] = links[node * 2] ?? 0;
+    u32[node * NODE_WORDS + 7] = links[node * 2 + 1] ?? 0;
   }
   return { nodes, nodeCount, order };
 }
 
 /** Widens box by the index-th of boxes */
-function grow(box: number[], boxes: ArrayLike<number>, index: number): void {
+function grow(box: number[], boxes: Float64Array, index: number): void {
   for (let k = 0; k < 3; k++) {
-    box[k] = Math.min(at(box, k), at(boxes, index * 6 + k));
-    box[3 + k] = Math.max(at(box, 3 + k), at(boxes, index * 6 + 3 + k));
+    box[k] = Math.min(box[k] ?? 0, boxes[index * 6 + k] ?? 0);
+    box[3 + k] = Math.max(box[3 + k] ?? 0, boxes[index * 6 + 3 + k] ?? 0);
   }
 }
 
 function halfArea(box: ArrayLike<number>): number {
-  const x = at(box, 3) - at(box, 0);
-  const y = at(box, 4) - at(box, 1);
-  const z = at(box, 5) - at(box, 2);
+  const x = (box[3] ?? 0) - (box[0] ?? 0);
+  const y = (box[4] ?? 0) - (box[1] ?? 0);
+  const z = (box[5] ?? 0) - (box[2] ?? 0);
   return x * y + y * z + z * x;
 }
 

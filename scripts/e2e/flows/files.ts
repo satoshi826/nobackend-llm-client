@@ -370,8 +370,8 @@ export const triedPage: Flow = {
   label: "a model tries a page with preview_page whose module imports a saved library that imports another by a bare name no import map maps, and that warns and makes a sound, with a script that waits past its time limit → the result tells the warning, that its AudioContext stays suspended (its resume() does not end), the browser's error on that name with the import map to add, and says the script had not ended after 10 s while the page answered, with what the script logged and the page's text as it was then → it tries a page whose module imports a saved library that imports a file not saved beside it, and whose classic script has a syntax error → the result tells that file by its /user path and its importer's, and nothing for the module script that failed with it, and the syntax error as it is, with the page's /user path, which inline script and the line in it",
   expected: [
     // The browser's own error on the bare name (Chromium's words, and WebKit's)
-    'Failed to resolve module specifier "three"',
-    "Module name, 'three' does not resolve",
+    'Failed to resolve module specifier "lil-gui"',
+    "Module name, 'lil-gui' does not resolve",
     // The sandbox's CSP refuses the missing file's URL, and the browser says so; the page's syntax error is the
     // browser's too (in Chromium's words, and WebKit's)
     "vendor/three.core.js' violates",
@@ -389,13 +389,13 @@ export const triedPage: Flow = {
     await settled(page);
     const text = (await result.textContent()) ?? '';
     const lines = [
-      ' → "three" (imported by /user/long-wait/vendor/addon.js) is a bare module name that no import map of the page maps: map it to its file in the page\'s import map, e.g. <script type="importmap">{"imports": {"three": "./<path of its file from the page>"}}</script> before the page\'s module scripts',
+      ' → "lil-gui" (imported by /user/long-wait/vendor/addon.js) is a bare module name that no import map of the page maps: map it to its file in the page\'s import map, e.g. <script type="importmap">{"imports": {"lil-gui": "./<path of its file from the page>"}}</script> before the page\'s module scripts',
       '[warn] low on memory',
       '[info] Sound: an AudioContext is "suspended" (sound starts only after a click or key press of the user',
       '[log] waiting', 'The script had not ended after 10 s, its time limit', 'The page answered all along', 'Text on the page:\nready'];
     for (const line of lines) if (!text.includes(line)) throw new Error(`The result did not say ${JSON.stringify(line)}: ${text}`);
     // The error on the bare name is placed by its importer, in the next step: not at a line of the page's module script
-    if (/line \d+\) → "three"/.test(text)) throw new Error(`The result placed the error on the bare name at a line: ${text}`);
+    if (/line \d+\) → "lil-gui"/.test(text)) throw new Error(`The result placed the error on the bare name at a line: ${text}`);
     // Nothing of its sound starts: its resume() does not end
     if (text.includes('[log] resumed')) throw new Error(`The tried page's sound started: ${text}`);
 

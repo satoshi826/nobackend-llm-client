@@ -86,9 +86,9 @@ export async function answerWithTools({ body, sys, told, last, ownIndex, send, f
     const turn = msgs.slice(ownIndex + 1);
     const writes = turn.filter((m) => m.tool_calls?.some((c) => c.function?.name === 'write_file')).length;
     const pageFiles = [
-      { name: 'vendor/three.module.js', content: 'export class Scene {}\n' },
-      { name: 'vendor/addon.js', content: "import { Scene } from 'three';\nexport const scene = new Scene();\n" },
-      { name: 'index.html', content: '<!doctype html>\n<html><body>\n<p id="out">ready</p>\n<script>\nconsole.warn(\'low on memory\');\nconst sound = new AudioContext();\nconst tone = sound.createOscillator();\ntone.connect(sound.destination);\ntone.start();\nsound.resume().then(() => console.log(\'resumed\'));\n</script>\n<script type="module">\nimport { scene } from \'./vendor/addon.js\';\n</script>\n</body></html>\n' }
+      { name: 'vendor/lil-gui.module.js', content: 'export class GUI {}\n' },
+      { name: 'vendor/addon.js', content: "import { GUI } from 'lil-gui';\nexport const gui = new GUI();\n" },
+      { name: 'index.html', content: '<!doctype html>\n<html><body>\n<p id="out">ready</p>\n<script>\nconsole.warn(\'low on memory\');\nconst sound = new AudioContext();\nconst tone = sound.createOscillator();\ntone.connect(sound.destination);\ntone.start();\nsound.resume().then(() => console.log(\'resumed\'));\n</script>\n<script type="module">\nimport { gui } from \'./vendor/addon.js\';\n</script>\n</body></html>\n' }
     ];
     if (writes < pageFiles.length) return finishTools('write_file', { path: at('long-wait', pageFiles[writes].name), content: pageFiles[writes].content });
     if (lastCallName === 'write_file') return finishTools('preview_page', { path: 'index.html', wait_ms: 500, script: "console.log('waiting');\nawait new Promise((r) => setTimeout(r, 60000));" });

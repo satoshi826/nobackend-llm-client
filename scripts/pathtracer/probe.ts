@@ -1,7 +1,7 @@
 // Runs the shader's functions one by one on the GPU and compares each with the TypeScript function it copies, on the
 // same inputs: when an image differs, this says which function does. Runs in the browser (trial/src/runner.js).
 import { albedoAt, albedoTable, glassAt, glassTable } from '../../src/lib/pathtracer/albedo.ts';
-import { evalBsdf, sampleBsdf, thinAlpha } from '../../src/lib/pathtracer/cpu/bsdf.ts';
+import { evalBsdf, layerF0, sampleBsdf, thinAlpha } from '../../src/lib/pathtracer/cpu/bsdf.ts';
 import { cameraRay, renderCpu } from '../../src/lib/pathtracer/cpu/render.ts';
 import { NONE, Tracer } from '../../src/lib/pathtracer/cpu/trace.ts';
 import { Renderer, uploadTextures } from '../../src/lib/pathtracer/gpu/renderer.ts';
@@ -30,15 +30,20 @@ fn probeRandom(@builtin(global_invocation_id) id: vec3u) {
 @compute @workgroup_size(64)
 fn probeBsdf(@builtin(global_invocation_id) id: vec3u) {
   if (id.x * 2u >= arrayLength(&output)) { return; }
-  let a = input[id.x * 5u];
-  let b = input[id.x * 5u + 1u];
-  let wo = input[id.x * 5u + 2u];
-  let wi = input[id.x * 5u + 3u];
+  let a = input[id.x * 6u];
+  let b = input[id.x * 6u + 1u];
+  let wo = input[id.x * 6u + 2u];
+  let wi = input[id.x * 6u + 3u];
   // transmission, eta, whether a thin wall
-  let g = input[id.x * 5u + 4u];
+  let g = input[id.x * 6u + 4u];
+  // What the layer reflects head-on
+  let f0 = input[id.x * 6u + 5u].xyz;
   let albedo = albedoAt(wo.z, sqrt(b.x));
   let through = select(glassAt(wo.z, sqrt(b.x), max(g.y, 1.0 / g.y), g.y < 1.0), albedoAt(wo.z, sqrt(thinAlpha(b.x, g.y))).x, g.z != 0.0);
-  let surface = Surface(a.xyz, a.w, b.x, wi.w, albedo.x, albedo.y, b.y != 0.0, g.x, g.y, g.z != 0.0, through);
+  // The clear coat: its strength and its facets' alpha
+  let coat = vec2f(g.w, input[id.x * 6u + 5u].w);
+  let coated = albedoAt(wo.z, sqrt(coat.y));
+  let surface = Surface(a.xyz, a.w, b.x, wi.w, f0, albedo.x, albedo.y, b.y != 0.0, g.x, g.y, g.z != 0.0, through, coat.x, coat.y, coated.x, coated.y);
   let e = evalBsdf(surface, wo.xyz, wi.xyz);
   output[id.x * 2u] = vec4f(e.value, e.pdf);
   output[id.x * 2u + 1u] = vec4f(sampleBsdf(surface, wo.xyz, b.z, b.w, wo.w), 0.0);
@@ -157,7 +162,7 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
   };
   // The tables with the glass's table in them, whatever the scene: a material of glass that nothing uses
   const withGlass = prepareScene({ ...scene, materials: [...scene.materials, { baseColor: [1, 1, 1], metallic: 0, roughness: 0, emission: [0, 0, 0], transmission: 1 }] });
-  const bsdfIn = new Float32Array(cases * 20);
+  const bsdfIn = new Float32Array(cases * 24);
   for (let i = 0; i < cases; i++) {
     const metallic = [0, 1, u(i, 0)][i % 3] ?? 0;
     const alpha = Math.max((0.05 + 0.95 * u(i, 1)) ** 2, 1e-3);
@@ -165,9 +170,15 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
     const ior = 1.05 + 1.2 * u(i, 14);
     const [x, y, z] = hemisphere(u(i, 10), u(i, 11));
     const wi = [x, y, transmission > 0 && u(i, 15) < 0.5 ? -z : z];
-    bsdfIn.set([u(i, 2), u(i, 3), u(i, 4), metallic, alpha, i % 2, u(i, 5), u(i, 6), ...hemisphere(u(i, 7), u(i, 8)), u(i, 9), ...wi, [0, 1, u(i, 12)][i % 4] ?? 0, transmission, ior, i % 7 === 0 ? 1 : 0, 0], i * 20);
+    bsdfIn.set([u(i, 2), u(i, 3), u(i, 4), metallic, alpha, i % 2, u(i, 5), u(i, 6), ...hemisphere(u(i, 7), u(i, 8)), u(i, 9), ...wi, [0, 1, u(i, 12)][i % 4] ?? 0, transmission, ior, i % 7 === 0 ? 1 : 0, 0], i * 24);
     // A thin wall is seen from outside only
-    if (i % 5 < 2 && i % 7 !== 0) bsdfIn[i * 20 + 17] = 1 / ior;
+    if (i % 5 < 2 && i % 7 !== 0) bsdfIn[i * 24 + 17] = 1 / ior;
+    // The layer: as the index of refraction and a colour make it, the colour white for half of them
+    const tint = (d: number): number => (i % 2 === 0 ? 1 : 2 * u(i, d));
+    bsdfIn.set(layerF0(bsdfIn[i * 24 + 15] ?? 0, ior, [tint(16), tint(17), tint(18)]), i * 24 + 20);
+    // A clear coat on one in three
+    bsdfIn[i * 24 + 19] = i % 3 === 1 ? u(i, 19) : 0;
+    bsdfIn[i * 24 + 23] = Math.max((0.03 + 0.97 * u(i, 20)) ** 2, 1e-3);
   }
   const bsdfOut = new Float32Array(await run('probeBsdf', cases, cases * 8, { 4: buffer(withGlass.tables), 8: buffer(bsdfIn.buffer) }));
   const f = (i: number): number => bsdfIn[i] ?? 0;
@@ -175,13 +186,15 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
   let sampleMax = 0;
   let noneMismatch = 0;
   for (let i = 0; i < cases; i++) {
-    const b = i * 20;
+    const b = i * 24;
     const wo = [f(b + 8), f(b + 9), f(b + 10)] as const;
     const [once, edge] = albedoAt(albedoTable(), 0, wo[2], Math.sqrt(f(b + 4)));
     const eta = f(b + 17);
     const thin = f(b + 18) !== 0;
     const through = thin ? albedoAt(albedoTable(), 0, wo[2], Math.sqrt(thinAlpha(f(b + 4), eta)))[0] : glassAt(glassTable(), 0, wo[2], Math.sqrt(f(b + 4)), Math.max(eta, 1 / eta), eta < 1);
-    const surface = { baseColor: [f(b), f(b + 1), f(b + 2)] as const, metallic: f(b + 3), alpha: f(b + 4), specular: f(b + 15), once, edge, mitsuba: f(b + 5) !== 0, transmission: f(b + 16), eta, thin, through };
+    const [coatOnce, coatEdge] = albedoAt(albedoTable(), 0, wo[2], Math.sqrt(f(b + 23)));
+    const coat = { strength: f(b + 19), alpha: f(b + 23), once: coatOnce, edge: coatEdge };
+    const surface = { coat, baseColor: [f(b), f(b + 1), f(b + 2)] as const, metallic: f(b + 3), alpha: f(b + 4), specular: f(b + 15), f0: [f(b + 20), f(b + 21), f(b + 22)] as const, once, edge, mitsuba: f(b + 5) !== 0, transmission: f(b + 16), eta, thin, through };
     const expected = evalBsdf(surface, wo, [f(b + 12), f(b + 13), f(b + 14)]);
     [...expected.value, expected.pdf].forEach((x, k) => {
       evalMax = Math.max(evalMax, Math.abs((bsdfOut[i * 8 + k] ?? 0) - x) / Math.max(Math.abs(x), 1e-3));

@@ -33,9 +33,10 @@ export const INSTANCE_WORDS = 28;
  * alpha cutoff (0: the surface is whole), alpha, specular | the numbers + 1 of the normal, the metallic-roughness
  * and the emissive texture, the normal texture's scale | what solid glass takes from light for each unit of length
  * (r, g, b), transmission | the index of refraction, 1 for a thin wall (an integer), the one side it has (1: the
- * front, −1: the back, 0: both), the sides emission leaves (an integer; 1: the front, 2: the back, added)
+ * front, −1: the back, 0: both), the sides emission leaves (an integer; 1: the front, 2: the back, added) | the
+ * specular colour, the clear coat's strength | the clear coat's roughness, 3 unused
  */
-export const MATERIAL_WORDS = 24;
+export const MATERIAL_WORDS = 32;
 /** What a scene can use that costs shader code: the renderer leaves out what the scene does not use */
 export const FEATURE_MAPS = 1;
 export const FEATURE_SPECULAR = 2;
@@ -47,7 +48,10 @@ export const FEATURE_ENVIRONMENT = 32;
 /** Lights without a size */
 export const FEATURE_PUNCTUAL = 64;
 export const FEATURE_SIDES = 128;
-export const ALL_FEATURES = FEATURE_MAPS | FEATURE_SPECULAR | FEATURE_METAL | FEATURE_NORMALS | FEATURE_TRANSMISSION | FEATURE_ENVIRONMENT | FEATURE_PUNCTUAL | FEATURE_SIDES;
+/** The dielectric's layer with a colour or an index of refraction of its own */
+export const FEATURE_TINT = 256;
+export const FEATURE_COAT = 512;
+export const ALL_FEATURES = FEATURE_MAPS | FEATURE_SPECULAR | FEATURE_METAL | FEATURE_NORMALS | FEATURE_TRANSMISSION | FEATURE_ENVIRONMENT | FEATURE_PUNCTUAL | FEATURE_SIDES | FEATURE_TINT | FEATURE_COAT;
 
 /** The sides emission leaves: 1 for the front, 2 for the back, added */
 const emittingSides = (material: Material): number =>
@@ -279,6 +283,8 @@ export function prepareScene(scene: Scene): PreparedScene {
     if (material.metallic > 0) features |= FEATURE_METAL;
     if ((material.transmission ?? 0) > 0) features |= FEATURE_TRANSMISSION;
     if (material.side || material.emitsBothWays) features |= FEATURE_SIDES;
+    if (material.specularColor || (material.ior ?? 1.5) !== 1.5) features |= FEATURE_TINT;
+    if ((material.clearcoat ?? 0) > 0) features |= FEATURE_COAT;
     if (!((material.ior ?? 1.5) >= 1)) throw new Error(`Material ${i} has an index of refraction below 1`);
     if ((material.specular ?? 1) > 0 && (material.metallic < 1 || material.metallicRoughnessTexture !== undefined)) features |= FEATURE_SPECULAR;
     // A light is sampled over its whole triangle: one with holes is not supported yet
@@ -440,6 +446,7 @@ export function prepareScene(scene: Scene): PreparedScene {
     words[b + 21] = material.thinWalled || ior < 1.0001 ? 1 : 0;
     floats[b + 22] = material.side === 'front' ? 1 : material.side === 'back' ? -1 : 0;
     words[b + 23] = emittingSides(material);
+    floats.set([...(material.specularColor ?? [1, 1, 1]), material.clearcoat ?? 0, material.clearcoatRoughness ?? 0], b + 24);
   });
   floats.set(lightList, lightsAt);
   for (let i = 0; i < lightCount + punctual.length; i++) {

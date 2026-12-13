@@ -24,6 +24,53 @@ function shinyBalls( add ) {
 }
 
 /**
+ * Balls whose shiny layer has an index of refraction or a colour of its own, on the shiny balls' floor under their
+ * lamp. Front row: grey, the index from 1.2 to 2.4. Back row: the layer tinted (orange on grey, blue on black,
+ * green at half strength on red, orange on a rough white, and a tint of 0, which leaves the edge's shine only).
+ */
+function layerBalls( add ) {
+
+	const ball = new THREE.SphereGeometry( 0.4, 48, 24 );
+	add( quad( [ - 6, 0, 6 ], [ 6, 0, 6 ], [ 6, 0, - 6 ], [ - 6, 0, - 6 ] ), { type: 'dielectric', color: [ 0.5, 0.5, 0.5 ], roughness: 0.2 } );
+	add( quad( [ - 1, 4, - 1 ], [ 1, 4, - 1 ], [ 1, 4, 1 ], [ - 1, 4, 1 ] ), { type: 'emitter', radiance: [ 12, 12, 12 ] } );
+	const grey = { type: 'dielectric', color: [ 0.4, 0.4, 0.4 ], roughness: 0.25 };
+	const back = [
+		{ ...grey, specularColor: [ 1, 0.5, 0.1 ] },
+		{ ...grey, color: [ 0.02, 0.02, 0.02 ], specularColor: [ 0.2, 0.4, 1 ], ior: 2 },
+		{ ...grey, color: [ 0.8, 0.15, 0.1 ], specularColor: [ 0.3, 1, 0.3 ], specular: 0.5 },
+		{ ...grey, color: [ 0.9, 0.9, 0.9 ], roughness: 0.6, specularColor: [ 1, 0.5, 0.1 ], ior: 2.4 },
+		{ ...grey, specularColor: [ 0, 0, 0 ] },
+	];
+	[ 1.2, 1.35, 1.5, 1.9, 2.4 ].forEach( ( ior, column ) => add( ball, { ...grey, ior } ).position.set( column - 2, 0.4, 0.6 ) );
+	back.forEach( ( material, column ) => add( ball, material ).position.set( column - 2, 0.4, - 0.6 ) );
+	return { env: [ 0.3, 0.35, 0.4 ], camera: { fov: 40, pos: [ 0, 2.6, 4.8 ], target: [ 0, 0.3, 0 ] } };
+
+}
+
+/**
+ * Balls under a clear coat, on the shiny balls' floor under their lamp. Front row: a smooth coat over black, over
+ * red, over rough gold, over a rougher blue at half strength, over rough glass. Back row: the coat from smooth to
+ * rough over a dark grey.
+ */
+function coatBalls( add ) {
+
+	const ball = new THREE.SphereGeometry( 0.4, 48, 24 );
+	add( quad( [ - 6, 0, 6 ], [ 6, 0, 6 ], [ 6, 0, - 6 ], [ - 6, 0, - 6 ] ), { type: 'dielectric', color: [ 0.5, 0.5, 0.5 ], roughness: 0.2 } );
+	add( quad( [ - 1, 4, - 1 ], [ 1, 4, - 1 ], [ 1, 4, 1 ], [ - 1, 4, 1 ] ), { type: 'emitter', radiance: [ 12, 12, 12 ] } );
+	const front = [
+		{ type: 'dielectric', color: [ 0.02, 0.02, 0.02 ], roughness: 0.6, clearcoat: 1, clearcoatRoughness: 0.05 },
+		{ type: 'dielectric', color: [ 0.8, 0.15, 0.1 ], roughness: 0.5, clearcoat: 1, clearcoatRoughness: 0.1 },
+		{ type: 'metal', color: [ 0.9, 0.7, 0.3 ], roughness: 0.5, clearcoat: 1, clearcoatRoughness: 0.05 },
+		{ type: 'dielectric', color: [ 0.1, 0.35, 0.8 ], roughness: 0.7, clearcoat: 0.5, clearcoatRoughness: 0.3 },
+		{ type: 'glass', color: [ 1, 1, 1 ], roughness: 0.4, ior: 1.5, transmission: 1, clearcoat: 1, clearcoatRoughness: 0.1 },
+	];
+	front.forEach( ( material, column ) => add( ball, material ).position.set( column - 2, 0.4, 0.6 ) );
+	[ 0.05, 0.2, 0.4, 0.7, 1 ].forEach( ( clearcoatRoughness, column ) => add( ball, { type: 'dielectric', color: [ 0.15, 0.15, 0.15 ], roughness: 0.8, clearcoat: 1, clearcoatRoughness } ).position.set( column - 2, 0.4, - 0.6 ) );
+	return { env: [ 0.3, 0.35, 0.4 ], camera: { fov: 40, pos: [ 0, 2.6, 4.8 ], target: [ 0, 0.3, 0 ] } };
+
+}
+
+/**
  * Balls of glass on a white floor under a lamp and a dim sky. Front row: solid, clear, from smooth to rough. Back
  * row: solid and smooth with the index of water, solid that takes blue and green from the light on its way through,
  * rough with a tinted surface, a thin-walled bubble, and half glass over red.
@@ -123,4 +170,4 @@ function everyKind( add, glassRoughness ) {
 
 }
 
-export const MATERIAL_SCENES = { shiny_balls: shinyBalls, glass_balls: glassBalls, sky_balls: skyBalls, lamp_balls: lampBalls, open_room: openRoom };
+export const MATERIAL_SCENES = { shiny_balls: shinyBalls, glass_balls: glassBalls, sky_balls: skyBalls, lamp_balls: lampBalls, open_room: openRoom, layer_balls: layerBalls, coat_balls: coatBalls };

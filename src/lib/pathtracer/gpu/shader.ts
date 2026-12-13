@@ -7,7 +7,7 @@
 import { ALBEDO_SIZE, GLASS_IOR_STEP, GLASS_IORS, GLASS_SIZE } from '../albedo.ts';
 import { MAX_DEPTH } from '../bvh.ts';
 import { ENVIRONMENT_HEADER } from '../environment.ts';
-import { ATTRIBUTE_WORDS, FEATURE_ENVIRONMENT, FEATURE_MAPS, FEATURE_METAL, FEATURE_NORMALS, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_SPECULAR, FEATURE_TRANSMISSION, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL_WORDS, TEXTURE_WORDS, TRIANGLE_WORDS } from '../prepare.ts';
+import { ATTRIBUTE_WORDS, FEATURE_COAT, FEATURE_ENVIRONMENT, FEATURE_MAPS, FEATURE_METAL, FEATURE_NORMALS, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_SPECULAR, FEATURE_TINT, FEATURE_TRANSMISSION, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL_WORDS, TEXTURE_WORDS, TRIANGLE_WORDS } from '../prepare.ts';
 import * as rng from '../rng.ts';
 
 /** The most nodes a ray visits before it is given up (and counted): a broken tree must not hang the GPU */
@@ -357,7 +357,9 @@ struct Surface {
   base: vec3f,
   metallic: f32,
   alpha: f32,
+  // The dielectric's layer reflects f0 head-on and 'specular' at grazing angles
   specular: f32,
+  f0: vec3f,
   // Of the light from wo, the share that facets of this roughness send back after one reflection, and that share
   // weighed by (1 - cos)^5 at the facet (albedo.ts)
   once: f32,
@@ -373,6 +375,11 @@ struct Surface {
   // Glass: of the light from wo, the share its facets reflect or let through at the first one they meet; for a thin
   // wall, 'once' of the facets that let through (thinAlpha) (albedo.ts)
   through: f32,
+  // A clear coat over all of it: its strength (0: none), its facets' alpha, and 'once' and 'edge' for those facets
+  coat: f32,
+  coatAlpha: f32,
+  coatOnce: f32,
+  coatEdge: f32,
 }
 
 // The alpha of the facets with which a thin wall of glass lets light through (cpu/bsdf.ts)
@@ -424,7 +431,10 @@ fn albedoAt(cosine: f32, roughness: f32) -> vec2f {
 fn regain(s: Surface, f0: f32) -> f32 { return select(1.0 + f0 * (1.0 - s.once) / s.once, 1.0, s.mitsuba); }
 
 // The share of the light from wo that the dielectric's shiny layer reflects, over all directions
-fn layerAlbedo(s: Surface) -> f32 { return s.specular * (0.04 * (s.once - s.edge) + s.edge) * regain(s, 0.04 * s.specular); }
+fn layerAlbedo(s: Surface) -> vec3f {
+  let once = s.f0 * (s.once - s.edge) + vec3f(s.specular * s.edge);
+  return vec3f(once.x * regain(s, s.f0.x), once.y * regain(s, s.f0.y), once.z * regain(s, s.f0.z));
+}
 
 fn lambda(alpha: f32, v: vec3f) -> f32 {
   let z2 = v.z * v.z;
@@ -444,13 +454,50 @@ fn chances(s: Surface) -> vec2f {
   }
   if (${has(FEATURE_SPECULAR)} && s.specular > 0.0) {
     let layer = layerAlbedo(s);
-    return vec2f(s.metallic + opaque * (layer / (layer + (1.0 - layer) * luminance(s.base))), glass);
+    let shiny = luminance(layer);
+    return vec2f(s.metallic + opaque * (shiny / (shiny + luminance((vec3f(1.0) - layer) * s.base))), glass);
   }
   return vec2f(s.metallic, glass);
 }
 
+// What gives back the light that meets a second facet of the clear coat, which reflects 4% head-on
+fn coatRegain(s: Surface) -> f32 { return select(1.0 + 0.04 * s.coat * (1.0 - s.coatOnce) / s.coatOnce, 1.0, s.mitsuba); }
+
+// The share of the light from wo that the clear coat reflects, over all directions
+fn coatAlbedo(s: Surface) -> f32 { return s.coat * (0.04 * (s.coatOnce - s.coatEdge) + s.coatEdge) * coatRegain(s); }
+
+// The chance with which sampleBsdf takes the coat: what it reflects against what the surface under it gives back
+// of the rest, put at its colour's brightness (glass: all of it), and at 5% where it is darker
+fn coatChance(s: Surface) -> f32 {
+  let albedo = coatAlbedo(s);
+  let colour = luminance(s.base);
+  let under = max(colour + (1.0 - colour) * (1.0 - s.metallic) * s.transmission, 0.05);
+  return albedo / (albedo + (1.0 - albedo) * under);
+}
+
 // f(wo, wi)·cos(wi) and the density with which sampleBsdf picks wi. wi.z < 0: through glass.
 fn evalBsdf(s: Surface, wo: vec3f, wi: vec3f) -> Bsdf {
+  let under = evalUnder(s, wo, wi);
+  if (!(${has(FEATURE_COAT)} && s.coat > 0.0 && wo.z > 0.0 && wi.z != 0.0)) { return under; }
+  let chance = coatChance(s);
+  var shine = 0.0;
+  var pdf = 0.0;
+  if (wi.z > 0.0) {
+    let h = normalize(wo + wi);
+    let k = h.z * h.z * (s.coatAlpha * s.coatAlpha - 1.0) + 1.0;
+    let d = s.coatAlpha * s.coatAlpha / (PI * k * k);
+    let lo = lambda(s.coatAlpha, wo);
+    let li = lambda(s.coatAlpha, wi);
+    let g2 = select(1.0 / (1.0 + lo + li), 1.0 / ((1.0 + lo) * (1.0 + li)), s.mitsuba);
+    let fresnel = pow(max(1.0 - dot(wo, h), 0.0), 5.0);
+    shine = s.coat * (0.04 + 0.96 * fresnel) * d * g2 * coatRegain(s) / (4.0 * wo.z);
+    pdf = d / ((1.0 + lo) * 4.0 * wo.z);
+  }
+  return Bsdf(under.value * (1.0 - coatAlbedo(s)) + vec3f(shine), chance * pdf + (1.0 - chance) * under.pdf);
+}
+
+// The surface without its clear coat
+fn evalUnder(s: Surface, wo: vec3f, wi: vec3f) -> Bsdf {
   if (!(wo.z > 0.0) || wi.z == 0.0) { return Bsdf(vec3f(0.0), 0.0); }
   let base = s.base;
   let metallic = s.metallic;
@@ -519,15 +566,34 @@ fn evalBsdf(s: Surface, wo: vec3f, wi: vec3f) -> Bsdf {
     // The dielectric's layer reflects 'layer' of the light that meets a facet. The diffuse part under it gets what
     // the layer does not reflect of all the light from wo, so the two together give back what they get. (Mitsuba's
     // surface: glTF's mix as written, the rest by the facet the light meets.)
-    let layer = s.specular * (0.04 + 0.96 * fresnel);
-    let under = select(1.0 - layerAlbedo(s), 1.0 - layer, s.mitsuba);
-    return Bsdf(opaque * (base * (diffuse * under) + vec3f(layer * facets * regain(s, 0.04 * s.specular))) + mirrors, pdf);
+    let layer = s.f0 + (vec3f(s.specular) - s.f0) * fresnel;
+    let under = select(vec3f(1.0) - layerAlbedo(s), vec3f(1.0) - layer, s.mitsuba);
+    let regained = vec3f(regain(s, s.f0.x), regain(s, s.f0.y), regain(s, s.f0.z));
+    return Bsdf(opaque * (base * under * diffuse + layer * regained * facets) + mirrors, pdf);
   }
   return Bsdf(opaque * base * diffuse + mirrors, pdf);
 }
 
+// A visible normal of the GGX distribution (Dupuy & Benyoub 2023, spherical caps)
+fn facet(alpha: f32, wo: vec3f, u1: f32, u2: f32) -> vec3f {
+  let stretched = normalize(vec3f(wo.x * alpha, wo.y * alpha, wo.z));
+  let phi = 2.0 * PI * u1;
+  let z = (1.0 - u2) * (1.0 + stretched.z) - stretched.z;
+  let r = sqrt(max(0.0, 1.0 - z * z));
+  return normalize(vec3f((r * cos(phi) + stretched.x) * alpha, (r * sin(phi) + stretched.y) * alpha, z + stretched.z));
+}
+
 // A direction to go on in; all zero when there is none
 fn sampleBsdf(s: Surface, wo: vec3f, uLobe: f32, u1: f32, u2: f32) -> vec3f {
+  if (!(${has(FEATURE_COAT)} && s.coat > 0.0)) { return sampleUnder(s, wo, uLobe, u1, u2); }
+  let chance = coatChance(s);
+  if (uLobe >= chance) { return sampleUnder(s, wo, (uLobe - chance) / (1.0 - chance), u1, u2); }
+  let m = facet(s.coatAlpha, wo, u1, u2);
+  let mirror = m * (2.0 * dot(wo, m)) - wo;
+  return select(vec3f(0.0), mirror, mirror.z > 0.0);
+}
+
+fn sampleUnder(s: Surface, wo: vec3f, uLobe: f32, u1: f32, u2: f32) -> vec3f {
   let chance = chances(s);
   if (uLobe < chance.x + chance.y) {
     // Glass reflects with Fresnel's chance and lets through otherwise: a thin wall as a smooth one would, with its
@@ -540,12 +606,8 @@ fn sampleBsdf(s: Surface, wo: vec3f, uLobe: f32, u1: f32, u2: f32) -> vec3f {
       crosses = s.thin && pick >= dielectric(wo.z, s.eta);
       if (crosses) { alpha = thinAlpha(alpha, s.eta); }
     }
-    // A visible normal of the GGX distribution (spherical caps), then the mirror direction
-    let stretched = normalize(vec3f(wo.x * alpha, wo.y * alpha, wo.z));
-    let phi = 2.0 * PI * u1;
-    let z = (1.0 - u2) * (1.0 + stretched.z) - stretched.z;
-    let r = sqrt(max(0.0, 1.0 - z * z));
-    let m = normalize(vec3f((r * cos(phi) + stretched.x) * alpha, (r * sin(phi) + stretched.y) * alpha, z + stretched.z));
+    // A facet, then the mirror direction
+    let m = facet(alpha, wo, u1, u2);
     let cosine = dot(wo, m);
     let mirror = m * (2.0 * cosine) - wo;
     if (crosses) { return select(vec3f(0.0), vec3f(mirror.xy, -mirror.z), mirror.z > 0.0); }
@@ -843,7 +905,19 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32) -> bool {
   if (${has(FEATURE_TRANSMISSION)} && glass.w > 0.0) {
     if (thin) { through = albedoAt(wo.z, sqrt(thinAlpha(alpha, ior))).x; } else { through = glassAt(wo.z, sqrt(alpha), ior, inside); }
   }
-  let surface = Surface(sp.base, sp.metallic, alpha, tables[sp.material + 2u].w, albedo.x, albedo.y, mitsuba, glass.w, select(ior, 1.0 / ior, inside), thin, through);
+  let specular = tables[sp.material + 2u].w;
+  var f0 = vec3f(0.04 * specular);
+  if (${has(FEATURE_TINT)}) {
+    let head = (tables[sp.material + 5u].x - 1.0) / (tables[sp.material + 5u].x + 1.0);
+    f0 = min(tables[sp.material + 6u].xyz * (head * head), vec3f(1.0)) * specular;
+  }
+  var coat = vec4f(0.0, 1.0, 1.0, 0.0);
+  if (${has(FEATURE_COAT)}) {
+    let rough = tables[sp.material + 7u].x;
+    let coatAlpha = max(rough * rough, 1e-3);
+    coat = vec4f(tables[sp.material + 6u].w, coatAlpha, albedoAt(wo.z, sqrt(coatAlpha)));
+  }
+  let surface = Surface(sp.base, sp.metallic, alpha, specular, f0, albedo.x, albedo.y, mitsuba, glass.w, select(ior, 1.0 / ior, inside), thin, through, coat.x, coat.y, coat.z, coat.w);
   let pos = origin + direction * hit.t;
   let dim = ${rng.DIM_BOUNCE}u + (*path).bounce * ${rng.DIMS_PER_BOUNCE}u;
 

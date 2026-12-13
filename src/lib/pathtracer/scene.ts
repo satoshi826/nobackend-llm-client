@@ -52,6 +52,12 @@ export interface Material {
   emitsBothWays?: boolean;
   /** How strong the dielectric's shiny layer is (glTF's specular factor): 1 without it, 0 for a plain diffuse surface */
   specular?: number;
+  /**
+   * The colour of what the dielectric's layer reflects head-on (glTF's specular colour factor): white without it.
+   * Head-on the layer reflects specular × min(((ior − 1) / (ior + 1))² × specularColor, 1), at grazing angles
+   * `specular` whatever the colour. Not applied to what glass reflects.
+   */
+  specularColor?: Vec3;
   /** The texture (its number in the scene) whose colour multiplies baseColor and whose alpha multiplies alpha */
   baseColorTexture?: number;
   /** 1 without it */
@@ -76,7 +82,15 @@ export interface Material {
    * find the light.
    */
   transmission?: number;
-  /** The glass's index of refraction; 1.5 without it */
+  /**
+   * A clear coat over all the rest (glTF's clearcoat): a shiny layer of its own roughness that reflects 4% head-on,
+   * times this strength; what it does not reflect of the light reaches the surface under it. 0 without it. It
+   * takes the surface's shading normal, not one of its own.
+   */
+  clearcoat?: number;
+  /** 0 without it */
+  clearcoatRoughness?: number;
+  /** The index of refraction, of the glass and of the dielectric's layer; 1.5 without it */
   ior?: number;
   /**
    * Glass that is a thin wall (glTF without a volume): light crosses it without bending. Without it the surface

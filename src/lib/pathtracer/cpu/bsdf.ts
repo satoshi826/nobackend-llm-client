@@ -3,15 +3,19 @@
 // lets the light through. gpu/shader.ts holds the same formulas in WGSL.
 import { dielectric } from '../albedo.ts';
 import { luminance } from '../prepare.ts';
-import { add, dot, normalize, scale, type Vec3 } from '../vec.ts';
+import { add, at, dot, normalize, scale, type Vec3 } from '../vec.ts';
 
 export interface Surface {
   baseColor: Vec3;
   metallic: number;
   /** GGX α = roughness² */
   alpha: number;
-  /** The strength of the dielectric's shiny layer: it reflects specular × (0.04 + 0.96 (1 − cos)⁵) */
+  /**
+   * The dielectric's shiny layer: it reflects f0 + (specular − f0) (1 − cos)⁵ of the light that meets a facet, f0
+   * head-on (layerF0) and `specular` at grazing angles
+   */
   specular: number;
+  f0: Vec3;
   /**
    * Of the light from wo, the share that facets of this roughness send back after one reflection, and that share
    * weighed by (1 − cos)⁵ at the facet (albedo.ts)
@@ -34,6 +38,11 @@ export interface Surface {
    * wall, `once` of the facets that let through (thinAlpha) (albedo.ts)
    */
   through: number;
+  /**
+   * A clear coat over all of it: its strength, its facets' α, and `once` and `edge` for those facets. Without it:
+   * none.
+   */
+  coat?: { strength: number; alpha: number; once: number; edge: number };
 }
 
 /**
@@ -42,8 +51,11 @@ export interface Surface {
  */
 export const thinAlpha = (alpha: number, ior: number): number => Math.min(Math.max(alpha * Math.sqrt((3.4 * (ior - 1) * (ior - 0.5) * (ior - 0.5)) / (ior * ior * ior)), 1e-3), 1);
 
-/** What the dielectric's layer reflects head-on, of its strength */
-const F0 = 0.04;
+/** What the dielectric's layer reflects head-on: Fresnel's share for its index of refraction, tinted, of its strength */
+export function layerF0(specular: number, ior = 1.5, color: Vec3 = [1, 1, 1]): Vec3 {
+  const r = ((ior - 1) / (ior + 1)) ** 2;
+  return [Math.min(r * color[0], 1) * specular, Math.min(r * color[1], 1) * specular, Math.min(r * color[2], 1) * specular];
+}
 
 /**
  * What gives back the light that meets a second facet (Turquin 2019): the single reflection times this, for facets
@@ -51,8 +63,11 @@ const F0 = 0.04;
  */
 const regain = (s: Surface, f0: number): number => (s.mitsuba ? 1 : 1 + (f0 * (1 - s.once)) / s.once);
 
-/** The share of the light from wo that the dielectric's shiny layer reflects, over all directions */
-const layerAlbedo = (s: Surface): number => s.specular * (F0 * (s.once - s.edge) + s.edge) * regain(s, F0 * s.specular);
+/** The share of the light from wo that the dielectric's shiny layer reflects, over all directions, for r, g and b */
+function layerAlbedo(s: Surface): Vec3 {
+  const channel = (f0: number): number => (f0 * (s.once - s.edge) + s.specular * s.edge) * regain(s, f0);
+  return [channel(s.f0[0]), channel(s.f0[1]), channel(s.f0[2])];
+}
 
 export const surfaceAlpha = (roughness: number): number => Math.max(roughness * roughness, 1e-3);
 
@@ -71,11 +86,58 @@ export function chances(s: Surface): { facets: number; glass: number } {
   const opaque = (1 - s.metallic) * (1 - s.transmission);
   if (!(s.specular > 0)) return { facets: s.metallic, glass: (1 - s.metallic) * s.transmission };
   const layer = layerAlbedo(s);
-  return { facets: s.metallic + opaque * (layer / (layer + (1 - layer) * luminance(s.baseColor))), glass: (1 - s.metallic) * s.transmission };
+  const shiny = luminance(layer);
+  const under = luminance([(1 - layer[0]) * s.baseColor[0], (1 - layer[1]) * s.baseColor[1], (1 - layer[2]) * s.baseColor[2]]);
+  return { facets: s.metallic + opaque * (shiny / (shiny + under)), glass: (1 - s.metallic) * s.transmission };
+}
+
+/** What a clear coat reflects head-on, of its strength */
+const COAT_F0 = 0.04;
+
+type Coat = NonNullable<Surface['coat']>;
+
+/** What gives back the light that meets a second facet of the coat */
+const coatRegain = (s: Surface, coat: Coat): number => (s.mitsuba ? 1 : 1 + (COAT_F0 * coat.strength * (1 - coat.once)) / coat.once);
+
+/** The share of the light from wo that the clear coat reflects, over all directions: the rest reaches what is under it */
+const coatAlbedo = (s: Surface, coat: Coat): number => coat.strength * (COAT_F0 * (coat.once - coat.edge) + coat.edge) * coatRegain(s, coat);
+
+/**
+ * The chance with which sampleBsdf takes the coat: what it reflects against what the surface under it gives back
+ * of the rest, which is put at its colour's brightness (glass: all of it), and at 5% where it is darker
+ */
+function coatChance(s: Surface, coat: Coat): number {
+  const albedo = coatAlbedo(s, coat);
+  const colour = luminance(s.baseColor);
+  const under = Math.max(colour + (1 - colour) * (1 - s.metallic) * s.transmission, 0.05);
+  return albedo / (albedo + (1 - albedo) * under);
 }
 
 /** f(wo, wi)·cos(wi) and the density with which sampleBsdf picks wi (per solid angle) */
 export function evalBsdf(s: Surface, wo: Vec3, wi: Vec3): { value: Vec3; pdf: number } {
+  const under = evalUnder(s, wo, wi);
+  const coat = s.coat;
+  if (!coat || !(coat.strength > 0) || !(wo[2] > 0) || wi[2] === 0) return under;
+  const chance = coatChance(s, coat);
+  let shine = 0;
+  let pdf = 0;
+  if (wi[2] > 0) {
+    const h = normalize(add(wo, wi));
+    const k = h[2] * h[2] * (coat.alpha * coat.alpha - 1) + 1;
+    const d = (coat.alpha * coat.alpha) / (Math.PI * k * k);
+    const lo = lambda(coat.alpha, wo);
+    const li = lambda(coat.alpha, wi);
+    const g2 = s.mitsuba ? 1 / ((1 + lo) * (1 + li)) : 1 / (1 + lo + li);
+    const fresnel = Math.pow(Math.max(1 - dot(wo, h), 0), 5);
+    shine = (coat.strength * (COAT_F0 + (1 - COAT_F0) * fresnel) * d * g2 * coatRegain(s, coat)) / (4 * wo[2]);
+    pdf = d / ((1 + lo) * 4 * wo[2]);
+  }
+  const rest = 1 - coatAlbedo(s, coat);
+  return { value: [under.value[0] * rest + shine, under.value[1] * rest + shine, under.value[2] * rest + shine], pdf: chance * pdf + (1 - chance) * under.pdf };
+}
+
+/** The surface without its clear coat */
+function evalUnder(s: Surface, wo: Vec3, wi: Vec3): { value: Vec3; pdf: number } {
   const none: { value: Vec3; pdf: number } = { value: [0, 0, 0], pdf: 0 };
   if (!(wo[2] > 0) || wi[2] === 0) return none;
   const a2 = s.alpha * s.alpha;
@@ -129,16 +191,19 @@ export function evalBsdf(s: Surface, wo: Vec3, wi: Vec3): { value: Vec3; pdf: nu
   // The dielectric's layer reflects `layer` of the light that meets a facet. The diffuse part under it gets what the
   // layer does not reflect of all the light from wo, so the two together give back no more and no less than they
   // get. (Mitsuba's surface: glTF's mix as written, the rest by the facet the light meets.)
-  const layer = s.specular * (F0 + (1 - F0) * fresnel);
-  const under = s.mitsuba ? 1 - layer : 1 - layerAlbedo(s);
-  const shiny = layer * specular * regain(s, F0 * s.specular);
+  const whole = layerAlbedo(s);
   const opaque = (1 - s.metallic) * (1 - s.transmission);
   // Glass reflects by the facet the light meets, a thin wall of it as a smooth one would
   const mirrored = glass > 0 ? dielectric(s.thin ? wo[2] : dot(wo, h), s.eta) : 0;
   const glossy = glass * mirrored * specular * (s.mitsuba ? 1 : 1 / (s.thin ? s.once : s.through));
-  const channel = (base: number): number =>
-    opaque * (base * diffuse * under + shiny) + s.metallic * (base + (1 - base) * fresnel) * specular * regain(s, base) + glossy;
-  const value: Vec3 = [channel(s.baseColor[0]), channel(s.baseColor[1]), channel(s.baseColor[2])];
+  const channel = (c: number): number => {
+    const base = at(s.baseColor, c);
+    const f0 = at(s.f0, c);
+    const layer = f0 + (s.specular - f0) * fresnel;
+    const under = s.mitsuba ? 1 - layer : 1 - at(whole, c);
+    return opaque * (base * diffuse * under + layer * specular * regain(s, f0)) + s.metallic * (base + (1 - base) * fresnel) * specular * regain(s, base) + glossy;
+  };
+  const value: Vec3 = [channel(0), channel(1), channel(2)];
   return { value, pdf: (1 - chance.facets - chance.glass) * diffuse + ((chance.facets + chance.glass * mirrored) * g1 * d) / (4 * wo[2]) };
 }
 
@@ -153,6 +218,16 @@ function facet(alpha: number, wo: Vec3, u1: number, u2: number): Vec3 {
 
 /** A direction to go on in, chosen by uLobe (which part) and u1, u2 (where); null when there is none */
 export function sampleBsdf(s: Surface, wo: Vec3, uLobe: number, u1: number, u2: number): Vec3 | null {
+  const coat = s.coat;
+  if (!coat || !(coat.strength > 0)) return sampleUnder(s, wo, uLobe, u1, u2);
+  const chance = coatChance(s, coat);
+  if (uLobe >= chance) return sampleUnder(s, wo, (uLobe - chance) / (1 - chance), u1, u2);
+  const m = facet(coat.alpha, wo, u1, u2);
+  const mirror = add(scale(m, 2 * dot(wo, m)), scale(wo, -1));
+  return mirror[2] > 0 ? mirror : null;
+}
+
+function sampleUnder(s: Surface, wo: Vec3, uLobe: number, u1: number, u2: number): Vec3 | null {
   const chance = chances(s);
   if (uLobe < chance.facets + chance.glass) {
     // Glass reflects with Fresnel's chance and lets through otherwise: a thin wall as a smooth one would, with its

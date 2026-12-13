@@ -6,8 +6,9 @@ Ours against three-gpu-pathtracer 0.0.31 (TGP) and MuTracer 0.4.0 (MU), written 
 - Measured 2026-12-13 and 14 on an M2 Max, Chromium 159.0.8154.6 (headless, Metal), WebKit 27.2 (Playwright)
 - Code: the commit that holds this file
 - MuTracer is no longer measured: its numbers here are from 2026-12-13 (commit ad7ccace) and stay as they were
-- Stage: 3b, fifth part. Diffuse, emissive and rough-metal surfaces, the dielectric's shiny layer and glass (solid
-  and thin-walled), none of them losing light; textures for color, normal, roughness with metalness, and emission;
+- Stage: 3b, sixth part. Diffuse, emissive and rough-metal surfaces, the dielectric's shiny layer (with its
+  index of refraction and a colour of its own), glass (solid and thin-walled) and a clear coat, none of them
+  losing light; textures for color, normal, roughness with metalness, and emission;
   alpha cutouts; surfaces with one side or two; triangle lights that emit one way or both, rectangular area lights,
   point, spot and directional lights, and a sky that is one color or a picture (an equirectangular map, sampled by
   its brightness); scenes taken from three.js
@@ -27,7 +28,7 @@ Ours against three-gpu-pathtracer 0.0.31 (TGP) and MuTracer 0.4.0 (MU), written 
 - Level: on balls of every kind under a picture of the sky with a small sun, and under a point, a spot and a
   directional light, time × relMSE is near TGP's (378 against 397, and 479 against 470 to 558). Sponza is ready in 0.6 to 0.7 s (taking it from three.js and preparing it), as TGP's is. MU's is ready in
   0.13 s.
-- Not there yet: clearcoat, sheen and the other glTF extensions; an area light that lets rays through, as TGP's
+- Not there yet: sheen, iridescence, anisotropy and transparency by alpha; an area light that lets rays through, as TGP's
   and Cycles's do (ours is a black surface that emits). TGP and MU have them.
 - Not known: how it runs on a phone. No real device has drawn it; WebKit on the Mac is the check.
 
@@ -78,13 +79,13 @@ light (the next section).
 On scenes that use them (1280×720, 8 bounces, 64 samples, each renderer against its own 1,024 samples, as the
 held-out scenes are measured; `measure.ts materials`):
 
-| | Shiny balls | Glass balls (16 bounces) | Sponza with the materials its file has |
-|---|---|---|---|
-| TGP: time × relMSE × 1,000 (time, relMSE) | 3.8 (1.9 s, 0.0019) | 28.3 (3.4 s, 0.0083) | 6.4 (6.5 s, 0.00098) |
-| Ours | 0.88 (0.93 s, 0.00095) | 15.1 (1.9 s, 0.0080) | 2.6 (2.4 s, 0.0011) |
-| The long renders, ours against TGP: mean | +0.01% | −0.16% | +0.02% |
-| The long renders: relMSE | 0.00014 | 0.00098 | 0.00015 |
-| The long renders in 80×80 blocks: the block furthest off | 0.1% | −2.0% (the thin-walled ball) | +14.9% (a dark one; half the blocks within 1.0%) |
+| | Shiny balls | Glass balls (16 bounces) | Layer balls | Coat balls | Sponza with the materials its file has |
+|---|---|---|---|---|---|
+| TGP: time × relMSE × 1,000 (time, relMSE) | 3.8 (2.0 s, 0.0019) | 28.9 (3.5 s, 0.0083) | 3.5 (1.8 s, 0.0020) | 11.8 (2.2 s, 0.0053) | 6.3 (6.5 s, 0.00098) |
+| Ours | 0.89 (0.94 s, 0.00095) | 15.4 (1.9 s, 0.0080) | 1.17 (0.85 s, 0.0014) | 3.1 (1.1 s, 0.0029) | 2.6 (2.4 s, 0.0011) |
+| The long renders, ours against TGP: mean | +0.01% | −0.14% | +0.02% | −0.45% | +0.03% |
+| The long renders: relMSE | 0.00014 | 0.00096 | 0.00018 | 0.00076 | 0.00015 |
+| The long renders in 80×80 blocks: the block furthest off | 0.1% | −2.0% (the thin-walled ball) | +0.15% | −11.2% (the coated glass ball: see the section on the layer and the coat; the others within 0.2%) | +14.9% (a dark one; half the blocks within 1.0%) |
 
 - Shiny balls (`trial/src/material-scenes.js`): 15 dielectric balls from nearly smooth to rough on a shiny floor.
   Glass balls: ten balls of glass on a white floor (the section on glass below).
@@ -141,9 +142,9 @@ Three places lost light that a real surface, and three.js-style renderers, do no
   built, so their speed is not measured here.
 - `surface: 'mitsuba'` switches all three off and takes Mitsuba's masking: the Mitsuba comparisons below use it.
 
-The furnace (`furnace_all`: white spheres of diffuse, rough metal, smoother metal, layered dielectric, rough solid
-glass and thin-walled glass over a floor whose normal texture tilts it by 64°, under a sky of 1; 256×256): mean
-1.00009 at 256 samples, every 16×16 block between 0.9963 and 1.0031 (the noise of 256 samples through glass). Drawn
+The furnace (`furnace_all`: white spheres of diffuse, rough metal, smoother metal under a clear coat, a layered
+dielectric with a tinted layer, rough solid glass and thin-walled glass over a floor whose normal texture tilts it
+by 64°, under a sky of 1; 256×256): mean 1.0001 at 1,024 samples, every 16×16 block between 0.9982 and 1.0018. Drawn
 as Mitsuba draws surfaces the mean is 0.851.
 
 The table (32×32 entries over the cosine and the roughness) is within 0.2% of the exact value except at the corner
@@ -294,6 +295,41 @@ Time × relMSE × 1,000 on the lamp balls (1280×720, 8 bounces, 64 samples, `me
   render, as ours are, and its number moves from one measurement to the next.
 
 What it costs a scene without such lights: nothing that shows: Cornell +0.2%, shiny balls 0.0%, metal balls +0.1%, Sponza 0.0% with and without its maps (64 samples, 1280×720, six runs each way against the commit before).
+
+## The layer's index of refraction and colour, and a clear coat
+
+Added:
+
+- The dielectric's layer reflects head-on what Fresnel gives for the material's index of refraction (it was 4%,
+  the value for 1.5, whatever the index), times `specularColor` (glTF's specular colour factor), never above 1,
+  times the specular factor; at grazing angles the specular factor alone. The diffuse part under it gets, colour by
+  colour, what the layer does not reflect.
+- `clearcoat` and `clearcoatRoughness` (glTF's clearcoat): a layer of its own roughness over everything else, 4%
+  head-on times its strength. What is under it gets what the coat does not reflect of the light from the viewer's
+  side; the coat is picked for a sample by what it reflects against the brightness of what is under it.
+- `extractScene` reads them from three.js (`ior`, `specularColor`, `clearcoat`, `clearcoatRoughness`). glTF's
+  emissive strength needs nothing: three.js holds it as the emissive intensity, which was read already.
+- Not done: the coat's own normal (it takes the surface's shading normal, so a normal map bends the coat too), the
+  coat's textures, the specular textures.
+
+Checks:
+
+- Against TGP, 512 samples at 640×360 in 40×40 blocks. Layer balls (five indices from 1.2 to 2.4 and five tints):
+  mean +0.02%, every block within 0.26% for r, g and b alike (two seeds of ours: 0.22%). Coat balls (the coat over
+  black, red, gold, blue at half strength and glass, and from smooth to rough over grey): every block within 0.6%
+  but those of the coated glass ball.
+- **Coated glass is 2% to 11% darker in ours, on purpose.** TGP adds the coat's reflection and lets the light
+  through the glass as if there were no coat, so coated glass gives back more light than it gets. In ours what the
+  coat reflects is taken from what goes through.
+- The furnace (`furnace_all`) now has the tinted layer with an index of 1.8 and a coat over the smoother metal:
+  mean 1.0001 at 1,024 samples, every 16×16 block between 0.9982 and 1.0018.
+- The formulas, shader against TypeScript: the row for the BSDF in the table below now has tinted layers in half
+  of its cases and a coat on a third.
+- The sampling test (`pathtracer.test.ts`): the density a direction is drawn with is the one reported, and a coat
+  over white gives back between 99% and 101% of the light.
+
+What it costs a scene without them (64 samples, 1280×720, six runs each way against the commit before): Cornell box
+−0.1%, metal balls −0.7%, Sponza with its maps −0.2%, shiny balls +1.1% (the layer is now worked out for r, g and b).
 
 ## One side or two, light from both sides, and rectangular lights
 
@@ -529,7 +565,7 @@ samples).
 | Check | Result | Limit |
 |---|---|---|
 | Random numbers, 4,096 cases | 0 differ | 0 |
-| BSDF value and density, 4,096 cases, a third of them glass | within 3e-4 | 1e-3 |
+| BSDF value and density, 4,096 cases: a third glass, half with a tinted layer, a third under a clear coat | within 4e-4 | 1e-3 |
 | The sky as a picture, 4,096 directions: the direction picked, its density, the radiance | within 4e-7, 4e-7 and 5e-6 | 1e-4 |
 | Lights without a size, 4,096 points: the direction to the light, what arrives | within 2e-7 and 2e-4 | 1e-3 |
 | First hit, 65,536 pixels (with cutouts in the textured scene) | same triangle in all, or in all but one | 99.9% |

@@ -2,7 +2,7 @@
 // of its objects is written down here, so the path tracer does not depend on a version of it.
 //
 // Read for now: meshes (positions, normals, the first uvs, the index, material groups), world matrices, and of a
-// material its color, metalness, roughness, emissive color and intensity, specularIntensity, alphaTest, opacity and
+// material its color, metalness, roughness, emissive color and intensity, specularIntensity and specularColor, ior, clearcoat and its roughness, alphaTest, opacity and
 // the maps for color, normal, roughness with metalness, and emission, and its side; point, spot and directional
 // lights (a point or spot light's decay is taken as 2, which is three.js's default) and rectangular area lights. Not
 // read yet: the background and environment maps, the other maps, texture transforms, skinning and morph targets.
@@ -56,6 +56,9 @@ interface MaterialLike {
   /** MeshPhysicalMaterial's glass: thickness 0 with no attenuation distance is a thin wall */
   transmission?: number;
   ior?: number;
+  specularColor?: ColorLike;
+  clearcoat?: number;
+  clearcoatRoughness?: number;
   thickness?: number;
   attenuationColor?: ColorLike;
   attenuationDistance?: number;
@@ -192,6 +195,13 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
       normalScale: source.normalMap ? (source.normalScale?.x ?? 1) : undefined,
       emissiveTexture: source.emissiveMap ? texture(source.emissiveMap) : undefined
     };
+    const tint = source.specularColor;
+    if (tint && (tint.r !== 1 || tint.g !== 1 || tint.b !== 1)) made.specularColor = [tint.r, tint.g, tint.b];
+    if (source.ior !== undefined && source.ior !== 1.5) made.ior = source.ior;
+    if ((source.clearcoat ?? 0) > 0) {
+      made.clearcoat = source.clearcoat;
+      made.clearcoatRoughness = source.clearcoatRoughness ?? 0;
+    }
     if ((source.transmission ?? 0) > 0) {
       made.transmission = source.transmission;
       made.ior = source.ior ?? 1.5;

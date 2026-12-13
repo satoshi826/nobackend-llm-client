@@ -1,6 +1,7 @@
 // The reference renderer: a path tracer in plain TypeScript, slow and easy to check. The GPU renderer is tested
 // against it. A path goes on one segment at a time (advance), as the shader's does.
-import { asWords, ATTRIBUTE_WORDS, INSTANCE_WORDS, LIGHT_WORDS, luminance, materialAt, readTables, TRIANGLE_WORDS, UV_WORDS, type PreparedScene, type Tables } from '../prepare.ts';
+import { albedoAt } from '../albedo.ts';
+import { asWords, ATTRIBUTE_WORDS, FEATURE_NORMALS, INSTANCE_WORDS, LIGHT_WORDS, luminance, materialAt, readTables, TRIANGLE_WORDS, UV_WORDS, type PreparedScene, type Tables } from '../prepare.ts';
 import * as rng from '../rng.ts';
 import { cameraBasis, type Camera, type CameraBasis, type RenderOptions } from '../scene.ts';
 import { add, at, cross, dot, length, madd, maxComponent, mul, normalize, scale, sub, type Vec3 } from '../vec.ts';
@@ -172,7 +173,7 @@ function advance(ctx: Context, path: Path, key: number, sample: number): boolean
     return false;
   }
   const point = surfaceAt(ctx, hit, path.direction);
-  const { ng, ns, front, material } = point;
+  const { ng, front, material } = point;
   // A light is chosen by what its material emits without the texture, so that is what its density is made of
   const power = luminance(vec(tables.floats, material + 4));
 
@@ -190,16 +191,29 @@ function advance(ctx: Context, path: Path, key: number, sample: number): boolean
   }
   if (path.bounce >= options.maxBounces) return false;
 
+  // Where the shading normal is not the triangle's own it may face away from where the path came, or send the path
+  // under the true surface. Ending the path there darkens bumpy and smooth surfaces. Instead the normal that faces
+  // away is mirrored in the true surface, and so is a direction that goes under it: no light is lost.
+  const mitsuba = options.surface === 'mitsuba';
+  const bent = !mitsuba && (ctx.scene.features & FEATURE_NORMALS) !== 0;
+  const out = scale(path.direction, -1);
+  const ns = bent && !(dot(out, point.ns) > 0) ? madd(scale(point.ns, -1), ng, 2 * dot(point.ns, ng)) : point.ns;
   const [tangent, bitangent] = frame(ns);
   const toLocal = (v: Vec3): Vec3 => [dot(v, tangent), dot(v, bitangent), dot(v, ns)];
-  const wo = toLocal(scale(path.direction, -1));
+  const wo = toLocal(out);
   if (!(wo[2] > 0)) return false;
-  const surface: Surface = {
-    baseColor: point.baseColor,
-    metallic: point.metallic,
-    alpha: surfaceAlpha(point.roughness),
-    specular: point.specular,
-    separable: options.masking === 'separable'
+  const alpha = surfaceAlpha(point.roughness);
+  const [once, edge] = albedoAt(tables.floats, tables.albedo, wo[2], Math.sqrt(alpha));
+  const surface: Surface = { baseColor: point.baseColor, metallic: point.metallic, alpha, specular: point.specular, once, edge, mitsuba };
+  /** What the surface sends towards wo of the light from wi (above the true surface), and the density of wi */
+  const scatter = (wi: Vec3): { value: Vec3; pdf: number } => {
+    const direct = evalBsdf(surface, wo, toLocal(wi));
+    if (!bent) return direct;
+    // The direction under the surface that is mirrored to wi
+    const under = toLocal(madd(wi, ng, -2 * dot(wi, ng)));
+    if (!(under[2] > 0)) return direct;
+    const mirrored = evalBsdf(surface, wo, under);
+    return { value: add(direct.value, mirrored.value), pdf: direct.pdf + mirrored.pdf };
   };
   const position = madd(path.origin, path.direction, hit.t);
   const dim = rng.DIM_BOUNCE + path.bounce * rng.DIMS_PER_BOUNCE;
@@ -227,7 +241,7 @@ function advance(ctx: Context, path: Path, key: number, sample: number): boolean
     const wi = scale(toLight, 1 / distance);
     const cosLight = -dot(normalize(cross(le1, le2)), wi);
     if (cosLight > 0 && dot(wi, ng) > 0) {
-      const bsdf = evalBsdf(surface, wo, toLocal(wi));
+      const bsdf = scatter(wi);
       const lightPdf = (luminance(vec(tables.floats, lb + 12)) * distance * distance) / (tables.totalPower * cosLight);
       if (bsdf.pdf > 0 && !tracer.occluded(position, wi, distance * (1 - 1e-4), hit.instance, hit.triangle)) {
         const weight = strategy === 'mis' ? powerHeuristic(lightPdf, bsdf.pdf) : 1;
@@ -239,9 +253,11 @@ function advance(ctx: Context, path: Path, key: number, sample: number): boolean
   // The direction to go on in
   const wiLocal = sampleBsdf(surface, wo, random(rng.DIM_LOBE), random(rng.DIM_BSDF_U), random(rng.DIM_BSDF_V));
   if (!wiLocal) return false;
-  const wi = add(add(scale(tangent, wiLocal[0]), scale(bitangent, wiLocal[1])), scale(ns, wiLocal[2]));
-  if (!(dot(wi, ng) > 0)) return false;
-  const bsdf = evalBsdf(surface, wo, wiLocal);
+  const sampled = add(add(scale(tangent, wiLocal[0]), scale(bitangent, wiLocal[1])), scale(ns, wiLocal[2]));
+  const above = dot(sampled, ng);
+  if (!(above > 0) && !(bent && above < 0)) return false;
+  const wi = above > 0 ? sampled : madd(sampled, ng, -2 * above);
+  const bsdf = scatter(wi);
   if (!(bsdf.pdf > 0)) return false;
   path.throughput = mul(path.throughput, scale(bsdf.value, 1 / bsdf.pdf));
   path.bounce++;

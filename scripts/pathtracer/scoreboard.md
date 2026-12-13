@@ -6,16 +6,20 @@ Ours against three-gpu-pathtracer 0.0.31 (TGP) and MuTracer 0.4.0 (MU), written 
 - Measured 2026-12-13 and 14 on an M2 Max, Chromium 159.0.8154.6 (headless, Metal), WebKit 27.2 (Playwright)
 - Code: the commit that holds this file
 - MuTracer is no longer measured: its numbers here are from 2026-12-13 (commit ad7ccace) and stay as they were
-- Stage: 3b, first part. Diffuse, emissive and rough-metal surfaces, the dielectric's shiny layer; textures for
-  color, normal, roughness with metalness, and emission; alpha cutouts; triangle lights and a constant sky; scenes
-  taken from three.js
+- Stage: 3b, first part. Diffuse, emissive and rough-metal surfaces, the dielectric's shiny layer, none of them
+  losing light; textures for color, normal, roughness with metalness, and emission; alpha cutouts; triangle lights
+  and a constant sky; scenes taken from three.js
+- How long things are measured: TGP's long renders are made once for a scene and its settings and kept
+  (`out/ref`); the scoreboard's long references are 1,024 samples at 1280×720; a check or a search for a cause uses
+  512 samples or fewer at 640×360 and medians over blocks; a timing run takes only the samples it needs to time one.
+  Where a renderer's short render is the start of its long one, its relMSE is corrected (× (N + n) / (N − n))
 
 ## Where ours stands
 
 - Ahead: least time to a given error on the Cornell box and on Sponza (0.30 and 0.32 of TGP's) and on the three
   held-out scenes; the seed is an argument; runs on the default limits with 6 storage buffers and no optional
   feature; no dependency; no bias switched on by default; within 0.003% of Mitsuba on the four scenes that have a
-  reference; checkpoint and resume give the same bits; least GPU memory.
+  reference (drawn as Mitsuba draws surfaces); a white furnace of every kind of surface within 0.02% of the sky; checkpoint and resume give the same bits; least GPU memory.
 - Level: Sponza is ready in 0.6 to 0.7 s (taking it from three.js and preparing it), as TGP's is. MU's is ready in
   0.13 s.
 - Not there yet: transmission, clearcoat, sheen and the other glTF extensions, lights other than emitting triangles
@@ -30,20 +34,21 @@ TGP against ours. Ours with Russian roulette from the second bounce, as TGP has 
 
 | | Cornell box | Sponza |
 |---|---|---|
-| TGP | 2.88 (4.1 s, 0.00070) | 3.00 (6.0 s, 0.00050) |
+| TGP | 2.61 (3.7 s, 0.00070) | 2.99 (6.0 s, 0.00050) |
 | Ours at stage 3a (independent numbers, roulette by the weight) | 1.73 (2.0 s, 0.00086) | 8.45 (5.2 s, 0.00162) |
 | + Sobol sequence, Owen-scrambled | 1.02 (2.1 s, 0.00048) | 5.71 (5.3 s, 0.00107) |
 | + roulette by the square root of the weight | 0.85 (2.5 s, 0.00034) | 2.71 (6.2 s, 0.00044) |
-| + the scene as one mesh under one tree (**ours now**) | 0.85 (2.5 s, 0.00034) | 0.96 (2.2 s, 0.00044) |
+| + the scene as one mesh under one tree | 0.85 (2.5 s, 0.00034) | 0.96 (2.2 s, 0.00044) |
+| + no light lost at surfaces (**ours now**) | 0.84 (2.5 s, 0.00034) | 0.96 (2.2 s, 0.00044) |
 
-The first and the last row are from the last full run; the three between were measured as each change was made.
+The first and the last row are from the last run; the four between were measured as each change was made.
 Ours now, with one thing switched back (the same run):
 
 | | Cornell box | Sponza |
 |---|---|---|
-| independent random numbers | 1.67 | 2.08 |
-| no roulette (every path to the last bounce) | 1.49 | 2.72 |
-| each object an instance with its own tree | 0.85 | 2.73 |
+| independent random numbers | 1.65 | 2.09 |
+| no roulette (every path to the last bounce) | 1.47 | 2.77 |
+| each object an instance with its own tree | 0.84 | 2.68 |
 
 - The Sobol sequence costs 2% of the time and roughly halves the error. The square root in the roulette keeps more
   paths: 15% more time, less than half the error on Sponza.
@@ -62,26 +67,23 @@ Ours now, with one thing switched back (the same run):
 
 Added: the normal texture (its frame made from each triangle's uvs), the metallic-roughness texture, the emissive
 texture (a textured light is still sampled as a light), and glTF's dielectric: a shiny layer over the diffuse part
-that reflects 4% at normal incidence, with the specular factor to weaken it or switch it off.
+that reflects 4% at normal incidence, with the specular factor to weaken it or switch it off. No surface loses
+light (the next section).
 
 On scenes that use them (1280×720, 8 bounces, 64 samples, each renderer against its own 1,024 samples, as the
 held-out scenes are measured; `measure.ts materials`):
 
 | | Shiny balls | Sponza with the materials its file has |
 |---|---|---|
-| TGP: time × relMSE × 1,000 (time, relMSE) | 3.8 (2.0 s, 0.0019) | 6.6 (6.7 s, 0.00098) |
-| Ours | 0.93 (0.92 s, 0.0010) | 2.4 (2.2 s, 0.0011) |
-| The long renders, ours against TGP: mean | +3.6% | −0.9% |
-| The long renders: relMSE | 0.0045 | 0.0002 |
+| TGP: time × relMSE × 1,000 (time, relMSE) | 3.8 (2.0 s, 0.0019) | 6.5 (6.6 s, 0.00098) |
+| Ours | 0.92 (0.96 s, 0.0010) | 2.5 (2.4 s, 0.0011) |
+| The long renders, ours against TGP: mean | +0.002% | +0.02% |
+| The long renders: relMSE | 0.00014 | 0.00015 |
+| The long renders in 80×80 blocks: the block furthest off | 0.1% | +14.9% (a dark one; half the blocks within 1.0%) |
 
 - Shiny balls (`trial/src/material-scenes.js`): 15 dielectric balls from nearly smooth to rough on a shiny floor.
   Sponza with its maps: 69 textures (color, normal, roughness with metalness), 379 MiB of GPU memory at the peak
   against 203 MiB with the color textures only: every texture takes a layer as large as the largest.
-- Ours is 3.6% brighter than TGP on the shiny balls. Ours takes glTF's formula as the specification writes it (the
-  layer's share and the diffuse part's share are split by the microfacet the light meets), and that formula gives
-  back up to 11% more than a white surface gets at low angles (`pathtracer.test.ts`). TGP is darker there. No
-  reference from outside yet.
-
 On scenes that do not use them, the shader before against the shader now, in turn, six rounds, time for a sample:
 
 | | Before | Now | |
@@ -98,8 +100,8 @@ Checks of the new code:
 
 - The shader against TypeScript on the scene that has all of it (`materials` in `test-scenes.ts`: bumps, a
   roughness texture, metal in stripes, the shiny layer, a textured light): random numbers 0 differ, BSDF within
-  6e-5, first hit the same triangle in every pixel, one whole sample differs in 73 of 65,536 pixels. With the CPU
-  reference at the same seed and 64 samples: 45 pixels differ, means +0.00002% apart. Dropped 0, cut off 0.
+  6e-5, first hit the same triangle in every pixel, one whole sample differs in 93 of 65,536 pixels. With the CPU
+  reference at the same seed and 64 samples: 54 pixels differ, means +0.000004% apart. Dropped 0, cut off 0.
 - The lights are found alike by sampling them, by scattering into them and by both, on that scene too
   (`pathtracer.test.ts`); the normal texture's x bends the normal along u and its y up the image.
 - No Mitsuba reference for these yet.
@@ -115,31 +117,43 @@ The owner settled it so: the override constants stay, and the rule is "one scene
 (cut up differently, stopped and gone on, in a worker). A difference no person can see is no reason to give up
 speed.
 
-**Where ours and TGP differ on Sponza with its maps.** The two long renders have means 0.9% apart, but away from
-the sky ours is darker: in 80×80 blocks by 5% to 10% on most indirectly lit surfaces, 18.7% in the worst block
-(a dark one). Taking the features off both renderers in turn (640×360, 256 samples, blocks of 40×40, median over
-the blocks):
+## No light lost at surfaces
 
-| Sponza with | ours against TGP, median block |
-|---|---|
-| color textures and cutouts only, diffuse | −0.5% |
-| + normal, roughness and metalness textures (no shiny layer) | −3.5% |
-| + shiny layer, roughness and metalness textures (no normal texture) | −3.3% |
-| + shiny layer and normal texture, roughness 1 everywhere | −7.7% |
-| all of it | −6.6% |
+Three places lost light that a real surface, and three.js-style renderers, do not lose. All three now keep it:
 
-- Without the new features the two agree, so it is not the textures' reading, the cutouts or the tree.
-- The shiny layer: ours is glTF's formula as written (Lambert under the layer, facets that scatter once), which
-  loses light on a rough surface. TGP gives it back: a rough diffuse model that keeps its energy, the facets'
-  lost light added again, the layer weighed by a table. TGP is nearer to what a real surface does here; this is
-  the same question as the metal's lost energy, to be decided with it.
-- The normal texture: a scattered direction that the bent normal sends under the true surface ends the path in
-  ours (as Mitsuba does); TGP mirrors it back above the surface and bends the normal toward the viewer, so no
-  light is lost. Neither is the physical answer; ours is the one a Mitsuba reference will agree with.
-- The normal texture's direction is the same in both: where the sky lights the floor directly, what the texture
-  changes in each pixel goes the same way in the two renderers (correlation 0.46, against 0.04 for noise).
-- Each bounce loses a few percent, so the difference grows where the light arrives after many bounces: the dark
-  blocks are the worst ones.
+- Metal: light that meets a second microfacet was lost (a third of it on the roughest metal). The single reflection
+  is scaled up by what a table says is missing (Turquin 2019): white metal sends back everything.
+- The dielectric's layer: glTF's formula as written lost light on rough surfaces and gained up to 11% at low
+  angles. The layer gets the same scaling, and the diffuse part under it gets exactly what the layer does not
+  reflect of the light from the viewer's side (from the same table), as TGP and OpenPBR do.
+- Shading normals (smooth meshes, normal textures): a path ended when the normal faced away from where it came, or
+  sent it under the true surface. Now a normal that faces away is mirrored in the true surface, and so is a
+  direction that goes under it. Chosen over bending the normal (Cycles, TGP) and over microfacet-based normal
+  mapping (Schüssler 2017) because it is exact in the furnace, needs no second random walk, and costs one more
+  BSDF evaluation only where the mirrored direction is above the shading horizon; against TGP's bending it leaves
+  0.1% on the shiny balls and a few percent on Sponza's bumpiest walls (the table above). The two others were not
+  built, so their speed is not measured here.
+- `surface: 'mitsuba'` switches all three off and takes Mitsuba's masking: the Mitsuba comparisons below use it.
+
+The furnace (`furnace_all`: white spheres of diffuse, rough metal, smoother metal and layered dielectric over a
+floor whose normal texture tilts it by 64°, under a sky of 1; 256×256): mean 0.99980 over 16 seeds of 512 samples;
+at 256 samples every 16×16 block is between 0.9975 and 1.0013. Drawn as Mitsuba draws surfaces the mean is 0.866.
+What is left of the 0.02% is the table's 32×32 entries.
+
+What it costs: time for 64 samples at 1280×720, roulette from bounce 2, each variant in turn, five rounds, medians.
+A part's cost is the shader now against the shader with that one part taken out: its own code and the longer paths
+it keeps alive.
+
+| | Before | Now | | metal's part | the layer's part | the normals' part |
+|---|---|---|---|---|---|---|
+| Cornell box (uses none) | 951 ms | 962 ms | +1.2% | | | |
+| Sponza, base | 2,134 ms | 2,177 ms | +2.0% | −0.5% | −0.4% | +3.0% |
+| Sponza with its maps | 2,169 ms | 2,360 ms | +8.8% | +0.7% | +0.8% | +3.8% |
+| Shiny balls | 907 ms | 967 ms | +6.6% | +1.3% | +3.4% | +9.0% |
+| Metal balls | 1,278 ms | 1,342 ms | +5.0% | +3.4% | −1.3% | −1.4% |
+
+- Rounds of one variant spread by 1% to 3%, so the Cornell box's +1.2% and the negative numbers are noise.
+- Time × relMSE did not get worse with it (the tables above and below): the paths that now go on carry light.
 
 ## A feature the scene does not use: what it costs before any is written
 
@@ -174,8 +188,8 @@ a number here. 1280×720, 64 samples, times as medians of 3 (MU: of 2), `measure
 - Field: 1,000 balls (352,000 triangles) on a plane under a white sky, some of them metal; 8 bounces.
 
 Each renderer is held against its own render of 1,024 samples (ours: with another seed), so the number is noise
-alone. The reason: there is no reference from outside for these scenes, and the three do not draw metal alike
-(below), which a reference from another renderer would count as error. TGP and MU take no seed and their 64
+alone. The reason: there is no reference from outside for these scenes, and a reference from another renderer
+would count as error what the renderers draw differently. TGP and MU take no seed and their 64
 samples are the first 64 of their long render (two renders give the same bits), which makes their relMSE about 12%
 too low; the table has them corrected (× 17/15).
 
@@ -183,38 +197,37 @@ Time × relMSE × 1,000 (time, relMSE):
 
 | | Dark rooms | Metal balls | Field |
 |---|---|---|---|
-| TGP | 35.9 (3.5 s, 0.0102) | 39.2 (2.6 s, 0.0153) | 4.2 (2.3 s, 0.0018) |
+| TGP | 33.7 (3.3 s, 0.0102) | 38.2 (2.5 s, 0.0153) | 4.4 (2.4 s, 0.0018) |
 | MU | 78.4 (6.4 s, 0.0123) | 54.4 (4.8 s, 0.0114) | 13.5 (5.9 s, 0.0023) |
-| **Ours** | 7.9 (1.5 s, 0.0054) | 15.6 (1.3 s, 0.0121) | 1.22 (0.74 s, 0.0016) |
-| Ours, independent random numbers | 8.4 | 18.4 | 2.45 |
-| Ours, roulette by the weight (the formula that was dropped) | 11.1 | 16.5 | 1.94 |
-| Ours, each object an instance | 13.7 | 24.3 | 2.04 |
-| Ours, no roulette | 10.5 | 14.4 | 0.70 |
+| **Ours** | 7.5 (1.4 s, 0.0054) | 16.2 (1.3 s, 0.0121) | 1.21 (0.76 s, 0.0016) |
+| Ours, independent random numbers | 8.0 | 19.0 | 2.44 |
+| Ours, roulette by the weight (the formula that was dropped; measured before light was kept) | 11.1 | 16.5 | 1.94 |
+| Ours, each object an instance | 13.1 | 25.1 | 2.02 |
+| Ours, no roulette | 10.0 | 15.3 | 0.68 |
 
 What each kept change does on them:
 
+- Keeping the light at surfaces: 7.9 to 7.5 on the dark rooms, 1.22 to 1.21 on the field, and worse on the metal
+  balls, 15.6 to 16.2 (5% more time for the same noise).
 - Sobol sequence: better on all three (by 6%, 15% and 50%).
 - Square root in the roulette, against the weight itself: better on all three (by 28%, 5% and 37%).
-- One tree: better on all three (by 42%, 36% and 40%).
-- **Roulette from the second bounce is worse than no roulette on two of the three**: by 8% on the metal balls and
-  by 75% on the field (1.22 against 0.70), where most paths leave for the sky after a bounce or two and ending the
-  others early saves little time for the noise it adds. It is better on the dark rooms (by 24%) and on the Cornell
+- One tree: better on all three (by 43%, 36% and 40%).
+- **Roulette from the second bounce is worse than no roulette on two of the three**: by 6% on the metal balls and
+  by 78% on the field (1.21 against 0.68), where most paths leave for the sky after a bounce or two and ending the
+  others early saves little time for the noise it adds. It is better on the dark rooms (by 25%) and on the Cornell
   box and Sponza. Where the roulette starts is an option (`rrStart`); its default is 8, and the rows called "ours"
   start at 2 because TGP does. Nothing was changed for this.
 
-How far the long renders are apart (ours against TGP's; against MU's it is the same within 0.1%):
+How far the long renders are apart (ours against TGP's):
 
 | | Dark rooms | Metal balls | Field |
 |---|---|---|---|
-| Mean | −0.7% | −5.5% | −0.5% |
-| relMSE | 0.0009 | 0.0078 | 0.0007 |
+| Mean | −0.7% | −0.5% | +0.01% |
+| relMSE | 0.0009 | 0.0014 | 0.0002 |
 
-- On metal ours is darker: 5% on the rough floor and up to 25% on the roughest balls where they reflect each other.
-  Ours agrees with Mitsuba's rough conductor (below), which does not give back the energy lost between
-  microfacets; TGP and MU are brighter there. Which is right for glTF is a question for stage 3b; a Mitsuba
-  reference for these scenes would settle the rest.
-- The −0.5% to −0.7% on the diffuse scenes is the difference seen on the Cornell box in the trial (TGP and MU
-  +0.56% to +0.58% against Mitsuba).
+- Metal: 5.5% apart while ours lost the light between microfacets, 0.5% now; in 80×80 blocks ours is 0 to 1.9%
+  darker, most on the roughest balls.
+- The −0.7% on the dark rooms is the difference seen on the Cornell box in the trial (TGP +0.56% against Mitsuba).
 
 ## Sponza: 1280×720, at most 8 bounces
 
@@ -223,15 +236,15 @@ sky only, and of each material its color, its color texture and its alpha cutoff
 
 | | Ours, no roulette | Ours, roulette from bounce 2 | TGP | MU |
 |---|---|---|---|---|
-| Time for a sample, median of 5, ms | 128 | 34 | 94 | 414 |
+| Time for a sample, median of 5, ms | 129 | 34 | 96 | 414 |
 | Scene ready, ms | 430 to 580, and 150 to take it from three.js | the same | 610 to 620 | 130 to 140 |
-| Peak GPU memory, MiB | 203 | 203 | 425 | 253 |
-| 64 samples: time, ms | 8,150 | 2,180 | 6,190 | 27,170 |
+| Peak GPU memory, MiB | 203 | 203 | 450 | 253 |
+| 64 samples: time, ms | 8,270 | 2,180 | 6,060 | 27,170 |
 | 64 samples: relMSE against the other's 1,024 samples | 0.00030 | 0.00044 | 0.00050 | 0.00144 |
-| Time × relMSE (lower is better) | 2.5 | 0.96 | 3.1 | 39 |
+| Time × relMSE (lower is better) | 2.5 | 0.96 | 3.0 | 39 |
 
 - There is no reference from outside for this scene. Ours and MU are held against TGP's render of 1,024 samples, TGP
-  against ours; the two long renders differ by 0.07% in the mean and by a relMSE of 0.00004, which is the floor of
+  against ours; the two long renders differ by 0.01% in the mean and by a relMSE of 0.00004, which is the floor of
   the row.
 - The same bits on this scene (320×180, 16 samples): a second run, in a worker, cut up differently, stopped and gone
   on. Dropped 0, cut off 0.
@@ -274,7 +287,8 @@ mean nothing.
 
 ## Accuracy against Mitsuba 3 and the CPU reference
 
-256×256, at most 64 bounces, Mitsuba's `roughconductor` masking. Ours: 16 seeds of 512 samples; the error bar is
+256×256, at most 64 bounces, surfaces drawn as Mitsuba draws them (`surface: 'mitsuba'`) on the scenes that have a
+reference and on the textured Cornell box, as the renderer draws by default on the last two. Ours: 16 seeds of 512 samples; the error bar is
 the spread of the seeds together with Mitsuba's own error, which is taken from its two renders (4,096 and 16,384
 samples).
 
@@ -285,7 +299,8 @@ samples).
 | White furnace, rough metal | 0.94475 | −0.0002% (0.2 errors) | −0.002% | 0 | 27 pixels, −0.0004% | 0, 0 |
 | Rough metal, lit | 0.26639 | +0.0031% (0.6 errors) | +0.007% | 0 | 16 pixels, −0.0008% | 0, 0 |
 | Cornell box with textures | 0.36131 | no reference | | | 11 pixels, −0.00002% | 0, 0 |
-| Cornell box with stage 3b's materials | 0.43563 | no reference | | | 45 pixels, +0.00002% | 0, 0 |
+| Cornell box with stage 3b's materials | 0.43666 | no reference | | | 54 pixels, +0.000004% | 0, 0 |
+| White furnace, every kind of surface | 0.99980 | no reference; the sky is 1 | | | 51 pixels, −0.0006% | 0, 0 |
 
 - All are inside ±0.1%, and nearer to Mitsuba than Mitsuba's second render is.
 - Blocks: the image in 16×16 blocks of 16×16 pixels. A block is off when its mean is further from Mitsuba's than 3.6
@@ -293,21 +308,21 @@ samples).
 - Against the CPU reference: the same seed gives the same samples, so the images are compared pixel by pixel
   (65,536 pixels; "differ" is more than 0.1% of the larger of the value and 1). The few that differ are paths that
   32-bit and 64-bit arithmetic send two ways at an edge.
-- The diffuse furnace is 0.99997 and not 1, here and in Mitsuba (0.99992 at the sphere's face): where the direction
-  sampled about the smoothed normal falls below the real surface of a triangle the path ends, and that happens at
-  the sphere's edge. On a sphere shaded flat it is exactly 1 (`pathtracer.test.ts`).
-- The rough-metal furnace is 0.915 at the sphere's face in both: neither adds the energy lost between microfacets.
+- Drawn as Mitsuba draws it, the diffuse furnace is 0.99997 and not 1, here and in Mitsuba (0.99992 at the sphere's
+  face): where the direction sampled about the smoothed normal falls below the real surface of a triangle the path
+  ends. The rough-metal furnace is 0.915 at the sphere's face in both: the light lost between microfacets. As the
+  renderer draws by default both are 1 (`pathtracer.test.ts`, and the furnace of every kind of surface).
 - Textures and cutouts have no Mitsuba reference yet. They are checked against the CPU reference (above and below)
-  and, on Sponza, against TGP (means 0.07% apart).
+  and, on Sponza, against TGP (means 0.01% apart).
 
-## The shader against TypeScript (Chromium; the six scenes)
+## The shader against TypeScript (Chromium; the seven scenes)
 
 | Check | Result | Limit |
 |---|---|---|
 | Random numbers, 4,096 cases | 0 differ | 0 |
 | BSDF value and density, 4,096 cases | within 6e-5 | 1e-4 |
 | First hit, 65,536 pixels (with cutouts in the textured scene) | same triangle in all, or in all but one | 99.9% |
-| One whole sample of every pixel | 1 to 5 pixels of 65,536 differ by more than 1e-4; 73 on the scene with stage 3b's materials | under 1% |
+| One whole sample of every pixel | 1 to 10 pixels of 65,536 differ by more than 1e-4; 93 on the scene with stage 3b's materials | under 1% |
 
 ## The same bits (Cornell box, 256×256, 64 samples)
 

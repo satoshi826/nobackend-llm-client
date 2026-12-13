@@ -104,10 +104,12 @@ export interface RenderOptions {
   seed: number;
   frame: number;
   /**
-   * The masking-shadowing term of the conductor: 'correlated' is glTF's (height-correlated Smith); 'separable' is
-   * the one Mitsuba's roughconductor uses, to compare with it
+   * 'mitsuba' draws surfaces as Mitsuba's roughconductor and diffuse do, to compare with it: the masking-shadowing
+   * term is the product of two G1 (not glTF's height-correlated Smith), the light that meets a second microfacet is
+   * lost, the shiny layer is glTF's mix as written, and a path ends where the shading normal sends it under the
+   * surface. Without it a surface gives back all the light a real one would.
    */
-  masking: 'correlated' | 'separable';
+  surface?: 'mitsuba';
   /** How a pixel's samples are spread: the Sobol sequence without it; 'independent' to compare */
   sampler?: 'sobol' | 'independent';
   /**

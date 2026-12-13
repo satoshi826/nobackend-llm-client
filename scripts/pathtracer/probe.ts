@@ -1,5 +1,6 @@
 // Runs the shader's functions one by one on the GPU and compares each with the TypeScript function it copies, on the
 // same inputs: when an image differs, this says which function does. Runs in the browser (trial/src/runner.js).
+import { albedoAt, albedoTable } from '../../src/lib/pathtracer/albedo.ts';
 import { evalBsdf, sampleBsdf } from '../../src/lib/pathtracer/cpu/bsdf.ts';
 import { cameraRay, renderCpu } from '../../src/lib/pathtracer/cpu/render.ts';
 import { NONE, Tracer } from '../../src/lib/pathtracer/cpu/trace.ts';
@@ -30,9 +31,11 @@ fn probeBsdf(@builtin(global_invocation_id) id: vec3u) {
   let b = input[id.x * 4u + 1u];
   let wo = input[id.x * 4u + 2u];
   let wi = input[id.x * 4u + 3u];
-  let e = evalBsdf(a.xyz, a.w, b.x, wi.w, b.y != 0.0, wo.xyz, wi.xyz);
+  let albedo = albedoAt(wo.z, sqrt(b.x));
+  let surface = Surface(a.xyz, a.w, b.x, wi.w, albedo.x, albedo.y, b.y != 0.0);
+  let e = evalBsdf(surface, wo.xyz, wi.xyz);
   output[id.x * 2u] = vec4f(e.value, e.pdf);
-  output[id.x * 2u + 1u] = vec4f(sampleBsdf(a.xyz, a.w, b.x, wi.w, wo.xyz, b.z, b.w, wo.w), 0.0);
+  output[id.x * 2u + 1u] = vec4f(sampleBsdf(surface, wo.xyz, b.z, b.w, wo.w), 0.0);
 }
 
 @compute @workgroup_size(64)
@@ -104,7 +107,7 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
   }
 
   // The BSDF: surfaces from diffuse to metal, rough to nearly smooth, with and without the shiny layer, both
-  // maskings; directions all over the hemisphere
+  // surface models; directions all over the hemisphere
   const u = (i: number, d: number): number => independent(1234, i, d);
   const hemisphere = (a: number, b: number): [number, number, number] => {
     const z = 0.02 + 0.98 * a;
@@ -117,15 +120,16 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
     const alpha = Math.max((0.05 + 0.95 * u(i, 1)) ** 2, 1e-3);
     bsdfIn.set([u(i, 2), u(i, 3), u(i, 4), metallic, alpha, i % 2, u(i, 5), u(i, 6), ...hemisphere(u(i, 7), u(i, 8)), u(i, 9), ...hemisphere(u(i, 10), u(i, 11)), [0, 1, u(i, 12)][i % 4] ?? 0], i * 16);
   }
-  const bsdfOut = new Float32Array(await run('probeBsdf', cases, cases * 8, { 8: buffer(bsdfIn.buffer) }));
+  const bsdfOut = new Float32Array(await run('probeBsdf', cases, cases * 8, { 4: buffer(prepared.tables), 8: buffer(bsdfIn.buffer) }));
   const f = (i: number): number => bsdfIn[i] ?? 0;
   let evalMax = 0;
   let sampleMax = 0;
   let noneMismatch = 0;
   for (let i = 0; i < cases; i++) {
     const b = i * 16;
-    const surface = { baseColor: [f(b), f(b + 1), f(b + 2)] as const, metallic: f(b + 3), alpha: f(b + 4), specular: f(b + 15), separable: f(b + 5) !== 0 };
     const wo = [f(b + 8), f(b + 9), f(b + 10)] as const;
+    const [once, edge] = albedoAt(albedoTable(), 0, wo[2], Math.sqrt(f(b + 4)));
+    const surface = { baseColor: [f(b), f(b + 1), f(b + 2)] as const, metallic: f(b + 3), alpha: f(b + 4), specular: f(b + 15), once, edge, mitsuba: f(b + 5) !== 0 };
     const expected = evalBsdf(surface, wo, [f(b + 12), f(b + 13), f(b + 14)]);
     [...expected.value, expected.pdf].forEach((x, k) => {
       evalMax = Math.max(evalMax, Math.abs((bsdfOut[i * 8 + k] ?? 0) - x) / Math.max(Math.abs(x), 1e-3));

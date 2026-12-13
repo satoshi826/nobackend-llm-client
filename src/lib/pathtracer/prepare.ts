@@ -6,12 +6,14 @@
 //   nodes       the tree over the instances (root: node 0), then one tree for each mesh over its triangles
 //   triangles   corners in the mesh's space, in the order the mesh's tree holds the triangles
 //   attributes  what shading reads at a hit, for each triangle in the same order (the corners' normals and uvs)
-//   tables      a header, then the instances (in their tree's order), the materials, the lights and the textures
+//   tables      a header, then the instances (in their tree's order), the materials, the lights, the textures and
+//               what the microfacets send back (albedo.ts)
 // Every record is a multiple of four 32-bit words. The textures' pixels are apart, one layer for each texture, all
 // layers as large as the largest texture (a texture fills its layer from the top left).
+import { ALBEDO_SIZE, ALBEDO_WORDS, albedoTable } from './albedo.ts';
 import { buildBvh, NODE_WORDS } from './bvh.ts';
 import type { Mesh, Scene, Wrap } from './scene.ts';
-import { at, cross, length, sub, type Vec3 } from './vec.ts';
+import { at, cross, dot, length, sub, type Vec3 } from './vec.ts';
 
 /**
  * Words of a triangle's corners: three of (x, y, z, w). The second w is the triangle's own material + 1 as an
@@ -34,7 +36,10 @@ export const MATERIAL_WORDS = 16;
 /** What a scene can use that costs shader code: the renderer leaves out what the scene does not use */
 export const FEATURE_MAPS = 1;
 export const FEATURE_SPECULAR = 2;
-export const ALL_FEATURES = FEATURE_MAPS | FEATURE_SPECULAR;
+export const FEATURE_METAL = 4;
+/** Shading normals that are not the triangles' own: smooth meshes and normal textures */
+export const FEATURE_NORMALS = 8;
+export const ALL_FEATURES = FEATURE_MAPS | FEATURE_SPECULAR | FEATURE_METAL | FEATURE_NORMALS;
 /** Words of a texture: width, height, and how it goes on outside 0..1 along u and along v (0 repeat, 1 clamp, 2 mirror) */
 export const TEXTURE_WORDS = 4;
 /**
@@ -45,7 +50,7 @@ export const LIGHT_WORDS = 16;
 /**
  * Words of the tables' header: where the instances, the materials and the lights start (in words) and the number of
  * lights; the lights' total power, epsilon, 2 unused; the environment's radiance, 1 unused; where the textures
- * start, 3 unused
+ * start, where the albedo table starts, 2 unused
  */
 export const HEADER_WORDS = 16;
 
@@ -76,6 +81,7 @@ export interface Tables {
   materials: number;
   lights: number;
   textures: number;
+  albedo: number;
   lightCount: number;
   /** Sum over the lights of luminance × area: a light is chosen in proportion to its share */
   totalPower: number;
@@ -94,6 +100,7 @@ export function readTables(tables: ArrayBuffer): Tables {
     materials: at(words, 1),
     lights: at(words, 2),
     textures: at(words, 12),
+    albedo: at(words, 13),
     lightCount: at(words, 3),
     totalPower: at(floats, 4),
     epsilon: at(floats, 5),
@@ -150,6 +157,8 @@ interface PreparedMesh {
   /** Whether triangles name their own materials, and the largest they name */
   ownMaterials: boolean;
   lastMaterial: number;
+  /** Whether a corner's normal is not its triangle's own */
+  smooth: boolean;
 }
 
 /** Where a triangle's material starts in the tables: its own, or else its instance's (instance: where its record starts) */
@@ -193,6 +202,7 @@ function prepareMesh(mesh: Mesh): PreparedMesh {
   const attributes = new Float32Array(count * ATTRIBUTE_WORDS);
   const bvh = count > 0 ? buildBvh(boxes) : null;
   let lastMaterial = 0;
+  let smooth = false;
   for (let i = 0; i < count; i++) {
     const source = at(bvh?.order ?? [], i);
     if (mesh.materials) {
@@ -205,13 +215,17 @@ function prepareMesh(mesh: Mesh): PreparedMesh {
       triangles.set(corner(source, k), i * TRIANGLE_WORDS + k * 4);
       const v = mesh.indices ? at(mesh.indices, source * 3 + k) : source * 3 + k;
       attributes.set(mesh.normals ? mesh.normals.subarray(v * 3, v * 3 + 3) : flat, i * ATTRIBUTE_WORDS + k * 4);
+      if (mesh.normals && !smooth) {
+        const n: Vec3 = [at(mesh.normals, v * 3), at(mesh.normals, v * 3 + 1), at(mesh.normals, v * 3 + 2)];
+        smooth = length(flat) > 0 && !(Math.abs(dot(n, flat)) > (1 - 1e-6) * length(n) * length(flat));
+      }
       if (mesh.uvs) {
         attributes[i * ATTRIBUTE_WORDS + at(UV_WORDS, k * 2)] = at(mesh.uvs, v * 2);
         attributes[i * ATTRIBUTE_WORDS + at(UV_WORDS, k * 2 + 1)] = at(mesh.uvs, v * 2 + 1);
       }
     }
   }
-  const prepared = { count, box, nodes: new Uint32Array(bvh?.nodes ?? new ArrayBuffer(0)), triangles, attributes, ownMaterials: !!mesh.materials, lastMaterial };
+  const prepared = { count, box, nodes: new Uint32Array(bvh?.nodes ?? new ArrayBuffer(0)), triangles, attributes, ownMaterials: !!mesh.materials, lastMaterial, smooth };
   preparedMeshes.set(mesh, prepared);
   return prepared;
 }
@@ -231,6 +245,8 @@ export function prepareScene(scene: Scene): PreparedScene {
     const maps = [material.normalTexture, material.metallicRoughnessTexture, material.emissiveTexture].filter((texture) => texture !== undefined);
     if ([material.baseColorTexture, ...maps].some((texture) => texture !== undefined && !sceneTextures[texture])) throw new Error(`Material ${i} names a texture the scene does not have`);
     if (maps.length > 0) features |= FEATURE_MAPS;
+    if (material.normalTexture !== undefined) features |= FEATURE_NORMALS;
+    if (material.metallic > 0) features |= FEATURE_METAL;
     if ((material.specular ?? 1) > 0 && (material.metallic < 1 || material.metallicRoughnessTexture !== undefined)) features |= FEATURE_SPECULAR;
     // A light is sampled over its whole triangle: one with holes is not supported yet
     if (material.alphaCutoff !== undefined && luminance(material.emission) > 0) throw new Error(`Material ${i} emits and has an alpha cutoff: not supported`);
@@ -238,6 +254,7 @@ export function prepareScene(scene: Scene): PreparedScene {
   // An instance of a mesh without triangles is left out
   const placed = scene.instances.filter((instance) => (meshes[instance.mesh]?.count ?? 0) > 0);
   if (placed.length === 0) throw new Error('The scene has no triangles');
+  if (placed.some((instance) => meshes[instance.mesh]?.smooth)) features |= FEATURE_NORMALS;
 
   // The instances' boxes in world space: the corners of the mesh's box, transformed, and a little more, since the
   // renderers take rays into the mesh's space with 32-bit floats
@@ -335,14 +352,16 @@ export function prepareScene(scene: Scene): PreparedScene {
 
   const lightsAt = materialsAt + scene.materials.length * MATERIAL_WORDS;
   const texturesAt = lightsAt + lightCount * LIGHT_WORDS;
-  const tables = new ArrayBuffer((texturesAt + sceneTextures.length * TEXTURE_WORDS) * 4);
+  const albedoAt = texturesAt + sceneTextures.length * TEXTURE_WORDS;
+  const tables = new ArrayBuffer((albedoAt + ALBEDO_SIZE * ALBEDO_SIZE * ALBEDO_WORDS) * 4);
   const floats = new Float32Array(tables);
   const words = new Uint32Array(tables);
   const extent = length([at(sceneBox, 3) - at(sceneBox, 0), at(sceneBox, 4) - at(sceneBox, 1), at(sceneBox, 5) - at(sceneBox, 2)]);
   words.set([instancesAt, materialsAt, lightsAt, lightCount]);
   floats.set([totalPower, extent * 1e-5], 4);
   floats.set(scene.environment, 8);
-  words[12] = texturesAt;
+  words.set([texturesAt, albedoAt], 12);
+  floats.set(albedoTable(), albedoAt);
   words.set(instanceWords, instancesAt);
   scene.materials.forEach((material, i) => {
     const b = materialsAt + i * MATERIAL_WORDS;

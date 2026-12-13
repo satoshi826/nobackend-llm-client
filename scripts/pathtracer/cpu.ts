@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import type { CpuResult } from '../../src/lib/pathtracer/cpu/render.ts';
 import type { RenderOptions } from '../../src/lib/pathtracer/scene.ts';
-import { REFERENCE_OPTIONS, SCENE_NAMES } from './scenes.ts';
+import { REFERENCE_OPTIONS, SCENE_NAMES, surfaceOf } from './scenes.ts';
 
 const OUT = join(import.meta.dirname, 'out/cpu');
 
@@ -49,7 +49,7 @@ mkdirSync(OUT, { recursive: true });
 for (const name of args.length ? args : SCENE_NAMES) {
   for (let seed = 1; seed <= seeds; seed++) {
     const start = performance.now();
-    const { pixels, dropped } = await renderOnAllCores(name, { ...REFERENCE_OPTIONS, samples, seed });
+    const { pixels, dropped } = await renderOnAllCores(name, { ...REFERENCE_OPTIONS, surface: surfaceOf(name), samples, seed });
     writeFileSync(join(OUT, `${name}_s${seed}.f32`), new Uint8Array(pixels.buffer));
     console.log(`${name} seed ${seed}: ${samples} samples in ${((performance.now() - start) / 1000).toFixed(1)} s, ${dropped} dropped`);
   }

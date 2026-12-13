@@ -11,9 +11,30 @@ export interface Surface {
   alpha: number;
   /** The strength of the dielectric's shiny layer: it reflects specular × (0.04 + 0.96 (1 − cos)⁵) */
   specular: number;
-  /** Mitsuba's masking-shadowing (the product of two G1) in place of glTF's height-correlated one */
-  separable: boolean;
+  /**
+   * Of the light from wo, the share that facets of this roughness send back after one reflection, and that share
+   * weighed by (1 − cos)⁵ at the facet (albedo.ts)
+   */
+  once: number;
+  edge: number;
+  /**
+   * Mitsuba's surface, to compare with it: its masking-shadowing (the product of two G1) in place of glTF's
+   * height-correlated one, and the light that meets a second facet lost
+   */
+  mitsuba: boolean;
 }
+
+/** What the dielectric's layer reflects head-on, of its strength */
+const F0 = 0.04;
+
+/**
+ * What gives back the light that meets a second facet (Turquin 2019): the single reflection times this, for facets
+ * that reflect f0 head-on. Facets that reflect everything then send back everything.
+ */
+const regain = (s: Surface, f0: number): number => (s.mitsuba ? 1 : 1 + (f0 * (1 - s.once)) / s.once);
+
+/** The share of the light from wo that the dielectric's shiny layer reflects, over all directions */
+const layerAlbedo = (s: Surface): number => s.specular * (F0 * (s.once - s.edge) + s.edge) * regain(s, F0 * s.specular);
 
 export const surfaceAlpha = (roughness: number): number => Math.max(roughness * roughness, 1e-3);
 
@@ -25,11 +46,12 @@ function lambda(alpha: number, v: Vec3): number {
 
 /**
  * The chance that sampleBsdf takes the mirror direction of a microfacet and not a diffuse one: the metal part always,
- * and the dielectric part by how much its shiny layer reflects towards wo against what its diffuse part gives back
+ * and the dielectric part by how much its shiny layer reflects of the light from wo against what its diffuse part
+ * gives back
  */
-export function specularChance(s: Surface, wo: Vec3): number {
+export function specularChance(s: Surface): number {
   if (!(s.specular > 0)) return s.metallic;
-  const layer = s.specular * (0.04 + 0.96 * Math.pow(Math.max(1 - wo[2], 0), 5));
+  const layer = layerAlbedo(s);
   return s.metallic + (1 - s.metallic) * (layer / (layer + (1 - layer) * luminance(s.baseColor)));
 }
 
@@ -44,20 +66,24 @@ export function evalBsdf(s: Surface, wo: Vec3, wi: Vec3): { value: Vec3; pdf: nu
   const lo = lambda(s.alpha, wo);
   const li = lambda(s.alpha, wi);
   const g1 = 1 / (1 + lo);
-  const g2 = s.separable ? g1 / (1 + li) : 1 / (1 + lo + li);
+  const g2 = s.mitsuba ? g1 / (1 + li) : 1 / (1 + lo + li);
   const fresnel = Math.pow(Math.max(1 - dot(wo, h), 0), 5);
   const specular = (d * g2) / (4 * wo[2]);
-  // glTF's mix: the dielectric's layer reflects `layer` of the light and lets the rest through to the diffuse part
-  const layer = s.specular * (0.04 + 0.96 * fresnel);
-  const channel = (base: number): number => (1 - s.metallic) * (base * diffuse * (1 - layer) + layer * specular) + s.metallic * (base + (1 - base) * fresnel) * specular;
+  // The dielectric's layer reflects `layer` of the light that meets a facet. The diffuse part under it gets what the
+  // layer does not reflect of all the light from wo, so the two together give back no more and no less than they
+  // get. (Mitsuba's surface: glTF's mix as written, the rest by the facet the light meets.)
+  const layer = s.specular * (F0 + (1 - F0) * fresnel);
+  const under = s.mitsuba ? 1 - layer : 1 - layerAlbedo(s);
+  const shiny = layer * specular * regain(s, F0 * s.specular);
+  const channel = (base: number): number => (1 - s.metallic) * (base * diffuse * under + shiny) + s.metallic * (base + (1 - base) * fresnel) * specular * regain(s, base);
   const value: Vec3 = [channel(s.baseColor[0]), channel(s.baseColor[1]), channel(s.baseColor[2])];
-  const chance = specularChance(s, wo);
+  const chance = specularChance(s);
   return { value, pdf: (1 - chance) * diffuse + (chance * g1 * d) / (4 * wo[2]) };
 }
 
 /** A direction to go on in, chosen by uLobe (which part) and u1, u2 (where); null when it ends below the surface */
 export function sampleBsdf(s: Surface, wo: Vec3, uLobe: number, u1: number, u2: number): Vec3 | null {
-  if (uLobe < specularChance(s, wo)) {
+  if (uLobe < specularChance(s)) {
     // A visible normal of the GGX distribution (Dupuy & Benyoub 2023, spherical caps), then the mirror direction
     const std = normalize([wo[0] * s.alpha, wo[1] * s.alpha, wo[2]]);
     const phi = 2 * Math.PI * u1;

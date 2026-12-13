@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { albedoAt, albedoTable } from './albedo.ts';
 import { evalBsdf, sampleBsdf, type Surface } from './cpu/bsdf.ts';
 import { extractCamera, extractScene, type ObjectLike } from './extract.ts';
 import { renderCpu, type Strategy } from './cpu/render.ts';
@@ -6,13 +7,13 @@ import { Tracer } from './cpu/trace.ts';
 import { prepareScene, readTables, TRIANGLE_WORDS } from './prepare.ts';
 import { hash32, independent as random, pixelKey, sobol } from './rng.ts';
 import type { Camera, RenderOptions, Scene, Wrap } from './scene.ts';
-import { cornell, furnace, materials } from './test-scenes.ts';
+import { cornell, furnace, furnaceAll, materials } from './test-scenes.ts';
 import { sampleTexture } from './texture.ts';
 import { at, type Vec3 } from './vec.ts';
 
 // The statistical checks pass with other seeds too (tried: 1, 100, 200, 300)
 const SEED = 1;
-const OPTIONS: RenderOptions = { width: 24, height: 24, samples: 16, maxBounces: 16, rrStart: 8, seed: SEED, frame: 0, masking: 'correlated' };
+const OPTIONS: RenderOptions = { width: 24, height: 24, samples: 16, maxBounces: 16, rrStart: 8, seed: SEED, frame: 0 };
 
 /** The mean of r, g and b over the image */
 function mean(pixels: Float32Array): number {
@@ -136,27 +137,32 @@ describe('traversal', () => {
 });
 
 describe('the surface', () => {
-  const surfaces: Surface[] = [
-    { baseColor: [1, 1, 1], metallic: 1, alpha: 0.25, specular: 0, separable: false },
-    { baseColor: [1, 1, 1], metallic: 1, alpha: 0.25, specular: 0, separable: true },
-    { baseColor: [0.9, 0.5, 0.2], metallic: 1, alpha: 0.04, specular: 0, separable: false },
-    { baseColor: [0.8, 0.6, 0.4], metallic: 0.4, alpha: 0.5, specular: 0, separable: false },
-    { baseColor: [1, 1, 1], metallic: 0, alpha: 1, specular: 0, separable: false },
+  const surfaces: Omit<Surface, 'once' | 'edge'>[] = [
+    { baseColor: [1, 1, 1], metallic: 1, alpha: 0.25, specular: 0, mitsuba: false },
+    { baseColor: [1, 1, 1], metallic: 1, alpha: 0.25, specular: 0, mitsuba: true },
+    { baseColor: [0.9, 0.5, 0.2], metallic: 1, alpha: 0.04, specular: 0, mitsuba: false },
+    { baseColor: [0.8, 0.6, 0.4], metallic: 0.4, alpha: 0.5, specular: 0, mitsuba: false },
+    { baseColor: [1, 1, 1], metallic: 0, alpha: 1, specular: 0, mitsuba: false },
     // With the shiny layer over the diffuse part
-    { baseColor: [1, 1, 1], metallic: 0, alpha: 0.09, specular: 1, separable: false },
-    { baseColor: [0.2, 0.5, 0.8], metallic: 0.3, alpha: 0.25, specular: 1, separable: false },
-    { baseColor: [0, 0, 0], metallic: 0, alpha: 0.5, specular: 0.5, separable: false }
+    { baseColor: [1, 1, 1], metallic: 0, alpha: 0.09, specular: 1, mitsuba: false },
+    { baseColor: [0.2, 0.5, 0.8], metallic: 0.3, alpha: 0.25, specular: 1, mitsuba: false },
+    { baseColor: [0, 0, 0], metallic: 0, alpha: 0.5, specular: 0.5, mitsuba: false }
   ];
   const directions: Vec3[] = [
     [0, 0, 1],
     [0.6, 0, 0.8],
     [0.3, -0.9, Math.sqrt(1 - 0.09 - 0.81)]
   ];
-
+  /** The surface with what its facets send back towards wo */
+  const seen = (material: Omit<Surface, 'once' | 'edge'>, wo: Vec3): Surface => {
+    const [once, edge] = albedoAt(albedoTable(), 0, wo[2], Math.sqrt(material.alpha));
+    return { ...material, once, edge };
+  };
   it('is sampled with the density it reports, and reflects no more than it gets', () => {
     const n = 60000;
-    for (const [si, s] of surfaces.entries()) {
+    for (const [si, material] of surfaces.entries()) {
       for (const [di, wo] of directions.entries()) {
+        const s = seen(material, wo);
         // The reflectance two ways: directions drawn evenly, and directions drawn by sampleBsdf
         let even = 0;
         let sampled = 0;
@@ -178,15 +184,13 @@ describe('the surface', () => {
         sampled /= n;
         density /= n;
         expect(Math.abs(even - sampled) / sampled, `surface ${si}, direction ${di}`).toBeLessThan(s.alpha < 0.1 ? 0.2 : 0.02);
-        // glTF's mix of the shiny layer and the diffuse part takes each one's share by the microfacet the light meets,
-        // which lets a white surface seen at a low angle give back up to a tenth more than it gets
-        expect(sampled).toBeLessThanOrEqual(s.specular > 0 ? 1.12 : 1.0001);
+        expect(sampled).toBeLessThanOrEqual(1.005);
         // The density sums to the share of sampled directions that stay above the surface: at most 1
         expect(density).toBeLessThanOrEqual(s.alpha < 0.1 ? 1.2 : 1.02);
       }
     }
     // A white diffuse surface gives back everything
-    const white = evalBsdf(surfaces[4]!, [0, 0, 1], [0.6, 0, 0.8]);
+    const white = evalBsdf(seen(surfaces[4]!, [0, 0, 1]), [0, 0, 1], [0.6, 0, 0.8]);
     expect(white.value[0] / white.pdf).toBeCloseTo(1, 12);
   });
 });
@@ -194,24 +198,33 @@ describe('the surface', () => {
 describe('the reference renderer', () => {
   it('cannot tell a white sphere from the white sky around it', () => {
     const { scene, camera } = furnace('diffuse', 64, 32);
-    // Shaded flat, every path leaves the sphere for the sky: each sample is 1
+    // Shaded flat or with the sphere's own normals, every path leaves the sphere for the sky: each sample is 1
     const flat: Scene = { ...scene, meshes: scene.meshes.map((mesh) => ({ positions: mesh.positions })) };
-    const { pixels, dropped } = renderCpu(prepareScene(flat), camera, OPTIONS);
-    expect(dropped).toBe(0);
-    for (let i = 0; i < pixels.length; i++) expect(at(pixels, i)).toBeCloseTo(1, 6);
-    // With the sphere's own normals a direction chosen about the normal can point below the triangle; the path ends
-    // there, as Mitsuba's does in effect, and that light is lost: a little, and never a gain
-    const smooth = mean(renderCpu(prepareScene(scene), camera, OPTIONS).pixels);
-    expect(smooth).toBeGreaterThan(0.995);
-    expect(smooth).toBeLessThanOrEqual(1 + 1e-6);
+    for (const each of [flat, scene]) {
+      const { pixels, dropped } = renderCpu(prepareScene(each), camera, OPTIONS);
+      expect(dropped).toBe(0);
+      for (let i = 0; i < pixels.length; i++) expect(at(pixels, i)).toBeCloseTo(1, 6);
+    }
+    // As Mitsuba draws it, a direction chosen about the sphere's own normal that points below the triangle ends the
+    // path, and that light is lost: a little, and never a gain
+    const lossy = mean(renderCpu(prepareScene(scene), camera, { ...OPTIONS, surface: 'mitsuba' }).pixels);
+    expect(lossy).toBeGreaterThan(0.995);
+    expect(lossy).toBeLessThan(1);
   });
 
-  it('loses some light on a white metal sphere, and never gains any', () => {
-    const { scene, camera } = furnace('metal', 64, 32);
-    const { pixels } = renderCpu(prepareScene(scene), camera, OPTIONS);
-    const centre = at(pixels, (12 * 24 + 12) * 4);
-    expect(centre).toBeGreaterThan(0.8);
-    expect(centre).toBeLessThan(1);
+  it('loses no light and gains none: white spheres of every kind and a floor with a tilted normal are the white sky', () => {
+    const { scene, camera } = furnaceAll(48, 24);
+    const options = { ...OPTIONS, width: 32, height: 32, samples: 64 };
+    const kept = renderCpu(prepareScene(scene), camera, options).pixels;
+    expect(Math.abs(mean(kept) - 1)).toBeLessThan(0.003);
+    // Each sphere and the floor, as blocks of 8×8 pixels: none darker or brighter than noise allows
+    for (let block = 0; block < 16; block++) {
+      let sum = 0;
+      for (let p = 0; p < 64; p++) sum += at(kept, (((block >> 2) * 8 + (p >> 3)) * 32 + (block & 3) * 8 + (p & 7)) * 4);
+      expect(Math.abs(sum / 64 - 1), `block ${block}`).toBeLessThan(0.02);
+    }
+    // As Mitsuba draws surfaces, light is lost
+    expect(mean(renderCpu(prepareScene(scene), camera, { ...options, surface: 'mitsuba' }).pixels)).toBeLessThan(0.99);
   });
 
   it.each([

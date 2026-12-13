@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { chromium, webkit, type Browser } from 'playwright';
 import { meanAndError, means, median, readFloats, reference, relMse, TRIAL } from './common.ts';
-import { SCENE_NAMES } from './scenes.ts';
+import { SCENE_NAMES, surfaceOf } from './scenes.ts';
 
 const OUT = join(import.meta.dirname, 'out');
 const URL = 'http://127.0.0.1:5199/';
@@ -121,7 +121,7 @@ async function rounds(browser: Browser, samples: number, jobs: Record<string, Co
 }
 
 /** Our renderer with the settings of the Mitsuba references */
-const REF = { renderer: 'ours', w: 256, h: 256, bounces: 64, rrStart: 8, masking: 'separable', where: 'page' };
+const REF = { renderer: 'ours', w: 256, h: 256, bounces: 64, rrStart: 8, surface: 'mitsuba', where: 'page' };
 
 /** Ours as it is compared with TGP: Russian roulette from the second bounce, as TGP has it */
 const OURS = { renderer: 'ours', rrStart: 2 };
@@ -176,7 +176,7 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
   /** The shader's functions against TypeScript's, and one sample of every pixel against the CPU reference */
   async probe(browser) {
     const out: Record<string, unknown> = {};
-    for (const scene of SCENE_NAMES) out[scene] = (await run(browser, { ...REF, scene, spp: 1, mode: 'probe' })).report.probe ?? 'failed';
+    for (const scene of SCENE_NAMES) out[scene] = (await run(browser, { ...REF, surface: surfaceOf(scene), scene, spp: 1, mode: 'probe' })).report.probe ?? 'failed';
     return out;
   },
 
@@ -231,7 +231,7 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
       let dropped = 0;
       let cutoff = 0;
       for (let seed = 1; seed <= seeds; seed++) {
-        const r = await run(browser, { ...REF, scene, spp: samples, seed });
+        const r = await run(browser, { ...REF, surface: surfaceOf(scene), scene, spp: samples, seed });
         if (!r.pixels) throw new Error(`${scene}: ${r.error}`);
         const m = means(r.pixels, 4);
         whole.push(m.whole);
@@ -303,7 +303,7 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
       const cpuFile = join(OUT, 'cpu', `${scene}_s1.f32`);
       if (existsSync(cpuFile)) {
         const cpu = readFloats(cpuFile);
-        const gpu64 = await run(browser, { ...REF, scene, spp: 64, seed: 1 });
+        const gpu64 = await run(browser, { ...REF, surface: surfaceOf(scene), scene, spp: 64, seed: 1 });
         if (!gpu64.pixels) throw new Error(`${scene}: ${gpu64.error}`);
         let different = 0;
         for (let p = 0; p < 65536; p++) {
@@ -378,10 +378,20 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
 
     // No reference from outside here, so each of TGP and ours is held against the other's long render
     const long: Record<string, Float32Array> = {};
+    // TGP does not change: its long render is made once and kept (out/ref)
+    const kept = join(OUT, 'ref', 'sponza_base_tgp_1024.f32');
     for (const name of ['tgp', 'oursRoulette']) {
+      if (name === 'tgp' && existsSync(kept)) {
+        long[name] = readFloats(kept);
+        continue;
+      }
       const r = await run(browser, { ...jobs[name], spp: 1024, checkEvery: 16 });
       if (!r.pixels) throw new Error(`${name}: ${r.error}`);
       long[name] = r.pixels;
+      if (name === 'tgp') {
+        mkdirSync(join(OUT, 'ref'), { recursive: true });
+        writeFileSync(kept, new Uint8Array(r.pixels.buffer));
+      }
     }
     const mean = (image: Float32Array): number => image.reduce((a, x, i) => (i % 4 === 3 ? a : a + x), 0) / ((image.length / 4) * 3);
     const [tgpLong, oursLong] = [long.tgp, long.oursRoulette];

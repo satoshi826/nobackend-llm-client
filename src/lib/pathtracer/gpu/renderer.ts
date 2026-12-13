@@ -219,7 +219,7 @@ export class Renderer {
     words[7] = options.height;
     words[11] = options.samples;
     words[15] = options.maxBounces;
-    words.set([options.rrStart, options.seed, options.frame, options.masking === 'separable' ? 1 : 0], 16);
+    words.set([options.rrStart, options.seed, options.frame, options.surface === 'mitsuba' ? 1 : 0], 16);
     words[24] = schedule.segments ?? DEFAULT_SEGMENTS;
     words[25] = options.sampler === 'independent' ? 1 : 0;
 

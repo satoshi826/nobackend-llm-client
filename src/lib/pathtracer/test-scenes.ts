@@ -33,8 +33,8 @@ function box(cx: number, cz: number, sx: number, sy: number, sz: number, angle: 
   return [...quad(ltf, rtf, rtn, ltn), ...quad(lbf, rbf, rtf, ltf), ...quad(rbn, lbn, ltn, rtn), ...quad(rbf, rbn, rtn, rtf), ...quad(lbn, lbf, ltf, ltn)];
 }
 
-/** A sphere of latitude rings and longitude segments about the origin, with its true normals */
-function sphere(radius: number, segments: number, rings: number): { positions: Float32Array; normals: Float32Array } {
+/** A sphere of latitude rings and longitude segments about a centre (the origin without one), with its true normals */
+function sphere(radius: number, segments: number, rings: number, centre: Vec3 = [0, 0, 0]): { positions: Float32Array; normals: Float32Array } {
   const normal = (ring: number, segment: number): Vec3 => {
     const theta = (Math.PI * ring) / rings;
     const phi = (2 * Math.PI * segment) / segments;
@@ -52,7 +52,7 @@ function sphere(radius: number, segments: number, rings: number): { positions: F
       if (ring !== rings - 1) triangle(normal(ring, segment + 1), normal(ring + 1, segment + 1), normal(ring + 1, segment));
     }
   }
-  return { positions: new Float32Array(normals.map((n) => n * radius)), normals: new Float32Array(normals) };
+  return { positions: new Float32Array(normals.map((n, i) => n * radius + (centre[i % 3] ?? 0))), normals: new Float32Array(normals) };
 }
 
 function build(parts: { triangles: Vec3[] | { positions: Float32Array; normals: Float32Array }; material: Material }[], environment: Vec3, camera: Camera): TestScene {
@@ -89,10 +89,34 @@ const SPHERE_CAMERA: Camera = { position: [0, 0, 5], target: [0, 0, 0], up: [0, 
 
 /**
  * The furnace: a unit sphere under a sky of radiance 1. A white diffuse sphere gives back all it gets, so it cannot
- * be told from the sky; a white metal one loses what its microfacets do not pass on.
+ * be told from the sky; a white metal one, drawn as Mitsuba draws it, loses what its microfacets do not pass on.
  */
 export function furnace(material: 'diffuse' | 'metal', segments = 256, rings = 128): TestScene {
   return build([{ triangles: sphere(1, segments, rings), material: material === 'metal' ? METAL : diffuse([1, 1, 1]) }], [1, 1, 1], SPHERE_CAMERA);
+}
+
+/**
+ * The furnace for every part of the surface at once (not in gen.py): white spheres under a sky of radiance 1, one
+ * diffuse, one of rough metal, one of smoother metal, one diffuse under the dielectric's shiny layer, over a floor
+ * whose normal texture tilts it by 64°. Nothing loses light, so the whole image is the sky's 1.
+ */
+export function furnaceAll(segments = 256, rings = 128): TestScene {
+  const layered: Material = { ...diffuse([1, 1, 1]), roughness: 0.5, specular: 1 };
+  const { scene, camera } = build(
+    [
+      { triangles: sphere(0.45, segments, rings, [-0.5, 0.5, 0]), material: diffuse([1, 1, 1]) },
+      { triangles: sphere(0.45, segments, rings, [0.5, 0.5, 0]), material: METAL },
+      { triangles: sphere(0.45, segments, rings, [-0.5, -0.5, 0]), material: { ...METAL, roughness: 0.2 } },
+      { triangles: sphere(0.45, segments, rings, [0.5, -0.5, 0]), material: layered },
+      { triangles: quad([-1.2, -1, 1.2], [1.2, -1, 1.2], [1.2, -1, -1.2], [-1.2, -1, -1.2]), material: { ...diffuse([1, 1, 1]), normalTexture: 0 } }
+    ],
+    [1, 1, 1],
+    SPHERE_CAMERA
+  );
+  const floor = scene.meshes[4];
+  if (floor) floor.uvs = quadUvs(1, 1);
+  scene.textures = [{ width: 1, height: 1, data: new Uint8Array([242, 128, 183, 255]) }];
+  return { scene, camera };
 }
 
 /** The metal sphere lit by a quad that faces it, under a dim sky */

@@ -4,8 +4,9 @@
 // Storage buffers: the four of prepare.ts, the paths and the accumulated image — six, under the 8 a device gives a
 // shader stage by default. The textures' pixels are one array texture, read pixel by pixel (textureLoad), so no
 // sampler and no optional feature is needed and the CPU reference can do exactly the same (texture.ts).
+import { ALBEDO_SIZE } from '../albedo.ts';
 import { MAX_DEPTH } from '../bvh.ts';
-import { ATTRIBUTE_WORDS, FEATURE_MAPS, FEATURE_SPECULAR, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL_WORDS, TEXTURE_WORDS, TRIANGLE_WORDS } from '../prepare.ts';
+import { ATTRIBUTE_WORDS, FEATURE_MAPS, FEATURE_METAL, FEATURE_NORMALS, FEATURE_SPECULAR, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL_WORDS, TEXTURE_WORDS, TRIANGLE_WORDS } from '../prepare.ts';
 import * as rng from '../rng.ts';
 
 /** The most nodes a ray visits before it is given up (and counted): a broken tree must not hang the GPU */
@@ -34,7 +35,7 @@ struct Params {
   camRight: vec3f, height: u32,
   camUp: vec3f, samples: u32,
   camForward: vec3f, maxBounces: u32,
-  rrStart: u32, seed: u32, frame: u32, separable: u32,
+  rrStart: u32, seed: u32, frame: u32, mitsuba: u32,
   // The tile: the pixels whose paths the path buffer holds now, slot 0 being pixel tileStart
   tileStart: u32, tileCount: u32,
   // The slots this dispatch advances, each by at most 'segments' segments
@@ -346,6 +347,35 @@ fn occluded(o: vec3f, d: vec3f, tMax: f32, skipInstance: u32, skipTriangle: u32)
 
 struct Bsdf { value: vec3f, pdf: f32 }
 
+struct Surface {
+  base: vec3f,
+  metallic: f32,
+  alpha: f32,
+  specular: f32,
+  // Of the light from wo, the share that facets of this roughness send back after one reflection, and that share
+  // weighed by (1 - cos)^5 at the facet (albedo.ts)
+  once: f32,
+  edge: f32,
+  // Mitsuba's surface: its masking-shadowing, and the light that meets a second facet lost
+  mitsuba: bool,
+}
+
+// once and edge for a cosine and a roughness, weighed from the four entries around (albedo.ts)
+fn albedoAt(cosine: f32, roughness: f32) -> vec2f {
+  let at = max(vec2f(cosine, roughness) * ${ALBEDO_SIZE}.0 - 0.5, vec2f(0.0));
+  let corner = min(floor(at), vec2f(${ALBEDO_SIZE - 2}.0));
+  let f = at - corner;
+  let p = (tableWord(13u) >> 2u) + u32(corner.y) * ${ALBEDO_SIZE}u + u32(corner.x);
+  return (tables[p].xy * (1.0 - f.x) + tables[p + 1u].xy * f.x) * (1.0 - f.y) + (tables[p + ${ALBEDO_SIZE}u].xy * (1.0 - f.x) + tables[p + ${ALBEDO_SIZE + 1}u].xy * f.x) * f.y;
+}
+
+// What gives back the light that meets a second facet: the single reflection times this, for facets that reflect
+// f0 head-on
+fn regain(s: Surface, f0: f32) -> f32 { return select(1.0 + f0 * (1.0 - s.once) / s.once, 1.0, s.mitsuba); }
+
+// The share of the light from wo that the dielectric's shiny layer reflects, over all directions
+fn layerAlbedo(s: Surface) -> f32 { return s.specular * (0.04 * (s.once - s.edge) + s.edge) * regain(s, 0.04 * s.specular); }
+
 fn lambda(alpha: f32, v: vec3f) -> f32 {
   let z2 = v.z * v.z;
   return (sqrt(1.0 + alpha * alpha * (1.0 - z2) / z2) - 1.0) / 2.0;
@@ -354,42 +384,49 @@ fn lambda(alpha: f32, v: vec3f) -> f32 {
 fn luminance(c: vec3f) -> f32 { return dot(c, vec3f(0.2126, 0.7152, 0.0722)); }
 
 // The chance that sampleBsdf takes the mirror direction of a microfacet and not a diffuse one
-fn specularChance(base: vec3f, metallic: f32, specular: f32, wo: vec3f) -> f32 {
-  if (${has(FEATURE_SPECULAR)} && specular > 0.0) {
-    let layer = specular * (0.04 + 0.96 * pow(max(1.0 - wo.z, 0.0), 5.0));
-    return metallic + (1.0 - metallic) * (layer / (layer + (1.0 - layer) * luminance(base)));
+fn specularChance(s: Surface) -> f32 {
+  if (${has(FEATURE_SPECULAR)} && s.specular > 0.0) {
+    let layer = layerAlbedo(s);
+    return s.metallic + (1.0 - s.metallic) * (layer / (layer + (1.0 - layer) * luminance(s.base)));
   }
-  return metallic;
+  return s.metallic;
 }
 
 // f(wo, wi)·cos(wi) and the density with which sampleBsdf picks wi
-fn evalBsdf(base: vec3f, metallic: f32, alpha: f32, specular: f32, separable: bool, wo: vec3f, wi: vec3f) -> Bsdf {
+fn evalBsdf(s: Surface, wo: vec3f, wi: vec3f) -> Bsdf {
   if (!(wo.z > 0.0 && wi.z > 0.0)) { return Bsdf(vec3f(0.0), 0.0); }
+  let base = s.base;
+  let metallic = s.metallic;
   let diffuse = wi.z / PI;
   let h = normalize(wo + wi);
-  let a2 = alpha * alpha;
+  let a2 = s.alpha * s.alpha;
   let k = h.z * h.z * (a2 - 1.0) + 1.0;
   let d = a2 / (PI * k * k);
-  let lo = lambda(alpha, wo);
-  let li = lambda(alpha, wi);
+  let lo = lambda(s.alpha, wo);
+  let li = lambda(s.alpha, wi);
   let g1 = 1.0 / (1.0 + lo);
-  let g2 = select(1.0 / (1.0 + lo + li), g1 / (1.0 + li), separable);
+  let g2 = select(1.0 / (1.0 + lo + li), g1 / (1.0 + li), s.mitsuba);
   let fresnel = pow(max(1.0 - dot(wo, h), 0.0), 5.0);
   let facets = d * g2 / (4.0 * wo.z);
-  let conductor = metallic * (base + (vec3f(1.0) - base) * fresnel) * facets;
-  let chance = specularChance(base, metallic, specular, wo);
+  var conductor = metallic * (base + (vec3f(1.0) - base) * fresnel) * facets;
+  if (${has(FEATURE_METAL)} && !s.mitsuba) { conductor *= vec3f(1.0) + base * ((1.0 - s.once) / s.once); }
+  let chance = specularChance(s);
   let pdf = (1.0 - chance) * diffuse + chance * g1 * d / (4.0 * wo.z);
-  if (${has(FEATURE_SPECULAR)} && specular > 0.0) {
-    // glTF's mix: the dielectric's layer reflects 'layer' of the light and lets the rest through to the diffuse part
-    let layer = specular * (0.04 + 0.96 * fresnel);
-    return Bsdf((1.0 - metallic) * (base * (diffuse * (1.0 - layer)) + vec3f(layer * facets)) + conductor, pdf);
+  if (${has(FEATURE_SPECULAR)} && s.specular > 0.0) {
+    // The dielectric's layer reflects 'layer' of the light that meets a facet. The diffuse part under it gets what
+    // the layer does not reflect of all the light from wo, so the two together give back what they get. (Mitsuba's
+    // surface: glTF's mix as written, the rest by the facet the light meets.)
+    let layer = s.specular * (0.04 + 0.96 * fresnel);
+    let under = select(1.0 - layerAlbedo(s), 1.0 - layer, s.mitsuba);
+    return Bsdf((1.0 - metallic) * (base * (diffuse * under) + vec3f(layer * facets * regain(s, 0.04 * s.specular))) + conductor, pdf);
   }
   return Bsdf((1.0 - metallic) * base * diffuse + conductor, pdf);
 }
 
 // A direction to go on in; z is not above 0 when there is none
-fn sampleBsdf(base: vec3f, metallic: f32, alpha: f32, specular: f32, wo: vec3f, uLobe: f32, u1: f32, u2: f32) -> vec3f {
-  if (uLobe < specularChance(base, metallic, specular, wo)) {
+fn sampleBsdf(s: Surface, wo: vec3f, uLobe: f32, u1: f32, u2: f32) -> vec3f {
+  let alpha = s.alpha;
+  if (uLobe < specularChance(s)) {
     // A visible normal of the GGX distribution (spherical caps), then the mirror direction
     let stretched = normalize(vec3f(wo.x * alpha, wo.y * alpha, wo.z));
     let phi = 2.0 * PI * u1;
@@ -401,6 +438,21 @@ fn sampleBsdf(base: vec3f, metallic: f32, alpha: f32, specular: f32, wo: vec3f, 
   let r = sqrt(u1);
   let phi = 2.0 * PI * u2;
   return vec3f(r * cos(phi), r * sin(phi), sqrt(max(0.0, 1.0 - u1)));
+}
+
+// What the surface sends towards wo of the light from wi (above the true surface, in world space), and the density
+// of wi: with 'bent', the direction under the surface that is mirrored to wi counts too
+fn scatter(s: Surface, tangent: vec3f, bitangent: vec3f, ns: vec3f, ng: vec3f, bent: bool, wo: vec3f, wi: vec3f) -> Bsdf {
+  var bsdf = evalBsdf(s, wo, vec3f(dot(wi, tangent), dot(wi, bitangent), dot(wi, ns)));
+  if (${has(FEATURE_NORMALS)} && bent) {
+    let under = wi - ng * (2.0 * dot(wi, ng));
+    let local = vec3f(dot(under, tangent), dot(under, bitangent), dot(under, ns));
+    if (local.z > 0.0) {
+      let mirrored = evalBsdf(s, wo, local);
+      bsdf = Bsdf(bsdf.value + mirrored.value, bsdf.pdf + mirrored.pdf);
+    }
+  }
+  return bsdf;
 }
 
 // ---- a path (cpu/render.ts)
@@ -495,7 +547,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32) -> bool {
   }
   let sp = surfaceAt(hit, direction);
   let ng = sp.ng;
-  let ns = sp.ns;
+  var ns = sp.ns;
   // A light is chosen by what its material emits without the texture, so that is what its density is made of
   let power = luminance(tables[sp.material + 1u].xyz);
   let totalPower = tables[1].x;
@@ -510,6 +562,12 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32) -> bool {
   }
   if ((*path).bounce >= params.maxBounces) { return false; }
 
+  // Where the shading normal is not the triangle's own it may face away from where the path came, or send the path
+  // under the true surface. Ending the path there darkens bumpy and smooth surfaces. Instead the normal that faces
+  // away is mirrored in the true surface, and so is a direction that goes under it: no light is lost.
+  let mitsuba = params.mitsuba != 0u;
+  let bent = ${has(FEATURE_NORMALS)} && !mitsuba;
+  if (bent && !(dot(-direction, ns) > 0.0)) { ns = ng * (2.0 * dot(ns, ng)) - ns; }
   // Two unit vectors that make a right-handed frame with ns (Duff et al. 2017)
   let sgn = select(-1.0, 1.0, ns.z >= 0.0);
   let fa = -1.0 / (sgn + ns.z);
@@ -518,11 +576,10 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32) -> bool {
   let bitangent = vec3f(fb, sgn + ns.y * ns.y * fa, -ns.y);
   let wo = vec3f(dot(-direction, tangent), dot(-direction, bitangent), dot(-direction, ns));
   if (!(wo.z > 0.0)) { return false; }
-  let base = sp.base;
-  let metallic = sp.metallic;
-  let specular = tables[sp.material + 2u].w;
   let alpha = max(sp.roughness * sp.roughness, 1e-3);
-  let separable = params.separable != 0u;
+  var albedo = vec2f(1.0, 0.0);
+  if (${has(FEATURE_SPECULAR | FEATURE_METAL)}) { albedo = albedoAt(wo.z, sqrt(alpha)); }
+  let surface = Surface(sp.base, sp.metallic, alpha, tables[sp.material + 2u].w, albedo.x, albedo.y, mitsuba);
   let pos = origin + direction * hit.t;
   let dim = ${rng.DIM_BOUNCE}u + (*path).bounce * ${rng.DIMS_PER_BOUNCE}u;
 
@@ -548,7 +605,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32) -> bool {
     let wi = toLight / dist;
     let cosLight = -dot(normalize(cross(le1, le2)), wi);
     if (cosLight > 0.0 && dot(wi, ng) > 0.0) {
-      let bsdf = evalBsdf(base, metallic, alpha, specular, separable, wo, vec3f(dot(wi, tangent), dot(wi, bitangent), dot(wi, ns)));
+      let bsdf = scatter(surface, tangent, bitangent, ns, ng, bent, wo, wi);
       let lightPdf = luminance(tables[lb + 3u].xyz) * dist * dist / (totalPower * cosLight);
       if (bsdf.pdf > 0.0 && !occluded(pos, wi, dist * (1.0 - 1e-4), hit.instance, hit.triangle)) {
         (*path).radiance += (*path).throughput * bsdf.value * radiance * (powerHeuristic(lightPdf, bsdf.pdf) / lightPdf);
@@ -557,11 +614,15 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32) -> bool {
   }
 
   // The direction to go on in
-  let wiLocal = sampleBsdf(base, metallic, alpha, specular, wo, random(key, index, dim + ${rng.DIM_LOBE}u), random(key, index, dim + ${rng.DIM_BSDF_U}u), random(key, index, dim + ${rng.DIM_BSDF_V}u));
+  let wiLocal = sampleBsdf(surface, wo, random(key, index, dim + ${rng.DIM_LOBE}u), random(key, index, dim + ${rng.DIM_BSDF_U}u), random(key, index, dim + ${rng.DIM_BSDF_V}u));
   if (!(wiLocal.z > 0.0)) { return false; }
-  let wi = tangent * wiLocal.x + bitangent * wiLocal.y + ns * wiLocal.z;
-  if (!(dot(wi, ng) > 0.0)) { return false; }
-  let bsdf = evalBsdf(base, metallic, alpha, specular, separable, wo, wiLocal);
+  var wi = tangent * wiLocal.x + bitangent * wiLocal.y + ns * wiLocal.z;
+  let above = dot(wi, ng);
+  if (!(above > 0.0)) {
+    if (!(bent && above < 0.0)) { return false; }
+    wi -= ng * (2.0 * above);
+  }
+  let bsdf = scatter(surface, tangent, bitangent, ns, ng, bent, wo, wi);
   if (!(bsdf.pdf > 0.0)) { return false; }
   (*path).throughput *= bsdf.value / bsdf.pdf;
   (*path).bounce += 1u;

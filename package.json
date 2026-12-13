@@ -23,6 +23,7 @@
     "lint:deps": "node scripts/lint/deps.mjs",
     "perf": "node --no-warnings=ExperimentalWarning scripts/perf/run.ts",
     "e2e": "node --no-warnings=ExperimentalWarning scripts/e2e/run.ts",
+    "sizes": "node --no-warnings=ExperimentalWarning scripts/sizes.ts",
     "tags:update": "node --no-warnings=ExperimentalWarning scripts/update-tags.ts"
   },
   "dependencies": {

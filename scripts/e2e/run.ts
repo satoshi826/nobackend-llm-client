@@ -3,6 +3,7 @@
 // uncaught error or request to another origin than the app's and the mock's allowed in any of its pages (the app, the
 // key vault, the fetch page, the sandbox) and workers, and keyboard focus checks (focus.ts) on the screens they reach;
 // in Chromium, accessibility checks (a11y.ts) there too (in other engines a11y() does nothing and no report is written).
+// The build's sizes are compared with scripts/sizes.json (scripts/sizes.ts): one that moved fails the run.
 //
 //   npm run e2e                       every flow
 //   npm run e2e -- --flows chat,lock  some of them
@@ -26,20 +27,14 @@ import { availableParallelism } from 'node:os';
 import { join, resolve } from 'node:path';
 import { chromium, devices, firefox, webkit, type Browser, type BrowserContext, type BrowserContextOptions, type ConsoleMessage, type Page, type Request } from 'playwright';
 import { isOneOf, messageOf } from '../../src/lib/parse.ts';
+import { mockEnv } from '../mock/env.ts';
+import { checkSizes } from '../sizes.ts';
 import { check, describe, failing, report, type Finding } from './a11y.ts';
 import { checkFocus } from './focus.ts';
 import { FLOWS, type Flow } from './flows/index.ts';
 
 const ROOT = resolve(import.meta.dirname, '../..');
 const TMP = join(ROOT, 'tmp/e2e');
-/** The providers the flows use, answered by the mock (README "Try it without real APIs") */
-const mockEnv = (mock: string) => ({
-  VITE_VENICE_BASE_URL: `${mock}/api/v1`,
-  VITE_ANTHROPIC_BASE_URL: `${mock}/anthropic/v1`,
-  VITE_OPENAI_BASE_URL: `${mock}/openai/v1`,
-  VITE_TAVILY_BASE_URL: `${mock}/tavily`,
-  VITE_JINA_BASE_URL: `${mock}/jina`
-});
 
 /** The longest any mock wait lasts (scripts/mock/http.mjs): the flows wait for what they check, not for the pace */
 const MOCK_MAX_WAIT_MS = '2';
@@ -246,6 +241,7 @@ async function main() {
     console.error('Building the app against the mock providers…');
     const app = join(TMP, 'app');
     await build(mock, app);
+    const sizes = checkSizes(app);
     const shared = await serve(app, children);
     /** Builds made with a flow's own values (Flow.env), and their servers, by those values */
     const built = new Map<string, Promise<string>>();
@@ -384,10 +380,11 @@ async function main() {
     const flaky = first.filter((name) => !failed.includes(name));
     if (o.browser === chromium) for (const line of report(findings, join(screens, 'a11y-report.json'), flows.length === FLOWS.length)) console.error(line);
     else console.error('Accessibility: not checked (Chromium only).');
+    console.error(sizes.lines.join('\n'));
     console.error(
       `${flows.length - failed.length}/${flows.length} flows passed in ${Math.round((Date.now() - started) / 1000)} s, ${Math.min(o.workers, flows.length)} at a time.${flaky.length ? ` Passed only when run again: ${flaky.join(', ')}.` : ''}${failed.length ? ` Failed: ${failed.join(', ')}.` : ''} Screenshots: ${screens}`
     );
-    if (failed.length) process.exitCode = 1;
+    if (failed.length || !sizes.ok) process.exitCode = 1;
   } finally {
     stop();
     rmSync(TMP, { recursive: true, force: true });

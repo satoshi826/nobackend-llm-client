@@ -1,0 +1,357 @@
+// Runs one renderer on one scene. Used from the page and from a dedicated worker.
+import * as THREE from 'three/webgpu';
+
+const now = () => performance.now();
+
+// ---- GPU memory accounting: sum of live buffer and texture bytes created through WebGPU
+const mem = { live: 0, peak: 0, buffers: 0, textures: 0 };
+const BPP = { rgba8unorm: 4, 'rgba8unorm-srgb': 4, bgra8unorm: 4, rgba16float: 8, rgba32float: 16, r32float: 4, r32uint: 4, rg32float: 8, rg16float: 4, r16float: 2, r8unorm: 1, rg8unorm: 2, rgba32uint: 16, rg32uint: 8, depth24plus: 4, depth32float: 4, 'depth24plus-stencil8': 4, rgba16uint: 8, r16uint: 2, rg16uint: 4, rg11b10ufloat: 4, rgb9e5ufloat: 4, rgba8uint: 4 };
+let patched = false;
+function patchDevice() {
+
+	if ( patched || typeof GPUDevice === 'undefined' ) return;
+	patched = true;
+	const add = n => { mem.live += n; mem.peak = Math.max( mem.peak, mem.live ); };
+	const cb = GPUDevice.prototype.createBuffer;
+	GPUDevice.prototype.createBuffer = function ( d ) {
+
+		const b = cb.call( this, d );
+		const n = d.size; add( n ); mem.buffers += n;
+		const destroy = b.destroy.bind( b );
+		let done = false;
+		b.destroy = () => { if ( ! done ) { done = true; mem.live -= n; mem.buffers -= n; } destroy(); };
+		return b;
+
+	};
+
+	const ct = GPUDevice.prototype.createTexture;
+	GPUDevice.prototype.createTexture = function ( d ) {
+
+		const t = ct.call( this, d );
+		const size = Array.isArray( d.size ) ? d.size : [ d.size.width, d.size.height ?? 1, d.size.depthOrArrayLayers ?? 1 ];
+		let n = ( size[ 0 ] || 1 ) * ( size[ 1 ] || 1 ) * ( size[ 2 ] || 1 ) * ( BPP[ d.format ] ?? 4 ) * ( d.sampleCount || 1 );
+		if ( ( d.mipLevelCount || 1 ) > 1 ) n *= 4 / 3;
+		add( n ); mem.textures += n;
+		const destroy = t.destroy.bind( t );
+		let done = false;
+		t.destroy = () => { if ( ! done ) { done = true; mem.live -= n; mem.textures -= n; } destroy(); };
+		return t;
+
+	};
+
+}
+
+export async function adapterReport() {
+
+	const adapter = await navigator.gpu?.requestAdapter();
+	if ( ! adapter ) return { webgpu: false };
+	const info = adapter.info || {};
+	return {
+		webgpu: true, vendor: info.vendor, architecture: info.architecture, device: info.device, description: info.description,
+		isFallbackAdapter: adapter.isFallbackAdapter ?? info.isFallbackAdapter,
+		features: [ ...adapter.features ].sort(),
+		maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize,
+		maxBufferSize: adapter.limits.maxBufferSize,
+		maxStorageBuffersPerShaderStage: adapter.limits.maxStorageBuffersPerShaderStage,
+		ua: navigator.userAgent,
+	};
+
+}
+
+// ---- scene
+function meshMaterial( mat ) {
+
+	if ( mat.type === 'diffuse' ) return new THREE.MeshPhysicalMaterial( { color: new THREE.Color().setRGB( ...mat.color ), roughness: 1, metalness: 0, specularIntensity: 0, side: THREE.DoubleSide } );
+	if ( mat.type === 'metal' ) return new THREE.MeshPhysicalMaterial( { color: 0xffffff, roughness: mat.roughness, metalness: 1 } );
+	if ( mat.type === 'emitter' ) return new THREE.MeshPhysicalMaterial( { color: 0x000000, roughness: 1, metalness: 0, specularIntensity: 0, emissive: new THREE.Color().setRGB( ...mat.radiance.map( v => v / mat.radiance[ 0 ] ) ), emissiveIntensity: mat.radiance[ 0 ], side: THREE.DoubleSide } );
+	throw new Error( 'material ' + mat.type );
+
+}
+
+function constantEnv( rgb ) {
+
+	const w = 16, h = 8, data = new Float32Array( w * h * 4 );
+	for ( let i = 0; i < w * h; i ++ ) data.set( [ rgb[ 0 ], rgb[ 1 ], rgb[ 2 ], 1 ], i * 4 );
+	const tex = new THREE.DataTexture( data, w, h, THREE.RGBAFormat, THREE.FloatType );
+	tex.mapping = THREE.EquirectangularReflectionMapping;
+	tex.minFilter = tex.magFilter = THREE.LinearFilter;
+	tex.colorSpace = THREE.LinearSRGBColorSpace;
+	tex.needsUpdate = true;
+	return tex;
+
+}
+
+async function buildScene( cfg ) {
+
+	const scene = new THREE.Scene();
+	let camera;
+	if ( cfg.scene === 'sponza' ) {
+
+		const { GLTFLoader } = await import( 'three/addons/loaders/GLTFLoader.js' );
+		const gltf = await new GLTFLoader().loadAsync( '/public/sponza/Sponza.gltf' );
+		scene.add( gltf.scene );
+		const env = constantEnv( [ 1, 1, 1 ] );
+		scene.environment = env; scene.background = env;
+		const sun = new THREE.DirectionalLight( 0xffffff, 5 );
+		sun.position.set( 2, 20, 3 ); sun.target.position.set( 0, 0, 0 );
+		scene.add( sun, sun.target );
+		camera = new THREE.PerspectiveCamera( 60, cfg.w / cfg.h, 0.05, 200 );
+		camera.position.set( - 8, 2, - 0.5 ); camera.lookAt( 4, 4, 0 );
+
+	} else {
+
+		const js = await ( await fetch( `/public/scenes/${ cfg.scene }.json` ) ).json();
+		for ( const m of js.meshes ) {
+
+			const g = new THREE.BufferGeometry();
+			g.setAttribute( 'position', new THREE.BufferAttribute( new Float32Array( m.pos ), 3 ) );
+			g.setAttribute( 'normal', new THREE.BufferAttribute( new Float32Array( m.nor ), 3 ) );
+			g.setAttribute( 'uv', new THREE.BufferAttribute( new Float32Array( m.pos.length / 3 * 2 ), 2 ) );
+			const mesh = new THREE.Mesh( g, meshMaterial( m.mat ) );
+			mesh.name = m.name;
+			scene.add( mesh );
+
+		}
+
+		if ( js.env ) { const env = constantEnv( js.env ); scene.environment = env; scene.background = env; } else scene.background = new THREE.Color( 0x000000 );
+		camera = new THREE.PerspectiveCamera( js.camera.fov, cfg.w / cfg.h, 0.01, 100 );
+		camera.position.set( ...js.camera.pos ); camera.lookAt( ...js.camera.target );
+
+	}
+
+	camera.updateMatrixWorld(); scene.updateMatrixWorld( true );
+	let tris = 0;
+	scene.traverse( o => { if ( o.isMesh ) tris += ( o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count ) / 3; } );
+	return { scene, camera, tris };
+
+}
+
+// ---- three-gpu-pathtracer
+async function runTGP( cfg, canvas, out ) {
+
+	const { WebGPUPathTracer, RANDOM_PCG, RANDOM_SOBOL } = await import( 'three-gpu-pathtracer/webgpu' );
+	const renderer = new THREE.WebGPURenderer( { canvas, antialias: false, trackTimestamp: true } );
+	await renderer.init();
+	renderer.setPixelRatio( 1 );
+	renderer.setSize( cfg.w, cfg.h, false );
+	renderer.toneMapping = THREE.NoToneMapping;
+	const device = renderer.backend.device;
+	out.lost = null;
+	device.lost.then( i => { out.lost = i.message || String( i.reason ); } );
+
+	const { scene, camera, tris } = await buildScene( cfg );
+	out.tris = tris;
+	const pt = new WebGPUPathTracer( renderer );
+	pt.maxBounces = cfg.bounces;
+	pt.clampIndirect = 0; pt.clampDirect = 0; pt.filterGlossyFactor = 0;
+	pt.renderDelay = 0; pt.fadeDuration = 0; pt.dynamicLowRes = false; pt.minSamples = 0;
+	pt.renderToCanvas = cfg.toCanvas !== false;
+	if ( cfg.frameBudget ) { pt.adaptiveFrameBudget = false; pt.frameBudget = cfg.frameBudget; }
+	if ( cfg.megakernel ) pt.useMegakernel( true );
+	if ( cfg.random === 'pcg' ) pt.setRandom( RANDOM_PCG );
+	if ( cfg.random === 'sobol' ) pt.setRandom( RANDOM_SOBOL );
+	if ( cfg.bvhWorker ) {
+
+		const { GenerateMeshBVHWorker } = await import( 'three-mesh-bvh/worker' );
+		pt.setBVHWorker( GenerateMeshBVHWorker );
+
+	}
+
+	let t = now();
+	await pt.setScene( scene, camera );
+	out.sceneMs = now() - t;
+
+	const renderTo = async spp => {
+
+		pt.maxSamples = spp;
+		let calls = 0, counts = null;
+		const t0 = now();
+		for ( ;; ) {
+
+			pt.renderSample();
+			calls ++;
+			await device.queue.onSubmittedWorkDone();
+			if ( pt.compiling ) await new Promise( r => setTimeout( r, 5 ) );
+			if ( calls % ( cfg.checkEvery || 2 ) === 0 ) {
+
+				counts = await pt.getSampleCountsAsync();
+				if ( counts.min >= spp ) break;
+
+			}
+
+			if ( now() - t0 > ( cfg.timeoutMs || 240000 ) ) throw new Error( 'timeout: counts=' + JSON.stringify( counts ) + ' compiling=' + pt.compiling + ' lost=' + out.lost );
+			if ( out.lost ) throw new Error( 'device lost: ' + out.lost );
+
+		}
+
+		return { ms: now() - t0, calls, counts: { min: counts.min, max: counts.max, avg: counts.avg } };
+
+	};
+
+	// warm-up (compiles the kernels), then the timed run from a reset
+	if ( cfg.seedHack !== undefined ) { pt.stableNoise = false; }
+	t = now();
+	out.warm = await renderTo( cfg.warmSpp || 2 );
+	out.warmMs = now() - t;
+	if ( cfg.seedHack !== undefined ) pt._pathTracer.globalSeed = cfg.seedHack - 1;
+	pt.reset();
+	out.run = await renderTo( cfg.spp );
+	out.frameBudgetEnd = pt.frameBudget;
+	out.globalSeed = pt._pathTracer?.globalSeed;
+
+	if ( cfg.readback !== false ) {
+
+		const rt = new THREE.RenderTarget( cfg.w, cfg.h, { type: THREE.FloatType, format: THREE.RGBAFormat, depthBuffer: false } );
+		pt.renderTo( rt, { output: 'accumulated', resize: false } );
+		const px = await renderer.readRenderTargetPixelsAsync( rt, 0, 0, cfg.w, cfg.h );
+		out.pixels = new Float32Array( px.buffer.slice( px.byteOffset, px.byteOffset + cfg.w * cfg.h * 16 ) );
+		out.pixelType = px.constructor.name; out.pixelLen = px.length;
+
+	}
+
+	out.mem = { ...mem };
+	pt.dispose(); renderer.dispose();
+
+}
+
+// ---- MuTracer
+async function runMU( cfg, canvas, out ) {
+
+	const { Engine, Render } = await import( '@meimu/mutracer' );
+	const { THREESync } = await import( '@meimu/mutracer/three' );
+	const engine = new Engine( { canvas, backend: 'webgpu' } );
+	const errors = [];
+	engine.on( 'error', e => errors.push( String( e ) ) );
+	engine.on( 'devicelost', e => { out.lost = JSON.stringify( e ); } );
+	out.info = await engine.init();
+	engine.display.setSize( cfg.w, cfg.h );
+	if ( cfg.bvhBuilder ) engine.bvhBuilder = cfg.bvhBuilder;
+	if ( cfg.bvhLayout ) engine.bvhLayout = cfg.bvhLayout;
+
+	const { scene, camera, tris } = await buildScene( cfg );
+	out.tris = tris;
+	let t = now();
+	const sync = new THREESync( engine, { scene, camera } );
+	sync.update();
+	out.syncMs = now() - t;
+	t = now();
+	if ( engine.scene ) await engine.prepare( engine.scene );
+	engine.update();
+	out.sceneMs = now() - t + out.syncMs;
+
+	const opts = { width: cfg.w, height: cfg.h, bounces: cfg.bounces, bevel: false, maxSamples: Math.max( cfg.spp, 16 ) };
+	if ( cfg.random === 'pcg' ) opts.samplingPattern = 'random';
+	if ( cfg.random === 'sobol' ) opts.samplingPattern = 'sobol';
+	if ( cfg.directLightCandidates ) opts.directLightCandidates = cfg.directLightCandidates;
+	const render = new Render( engine, opts );
+
+	const conv = { samples: 0, sampleSequenceOffset: cfg.seedOffset || 0, timeoutMs: cfg.timeoutMs || 240000 };
+	if ( cfg.samplesPerBatch ) conv.samplesPerBatch = cfg.samplesPerBatch;
+	t = now();
+	out.warm = await render.converge( { ...conv, samples: cfg.warmSpp || 2 } );
+	out.warmMs = now() - t;
+	render.restart();
+	t = now();
+	if ( cfg.refineLoop ) {
+
+		// progressive path: refine() until the sample count is reached
+		let calls = 0;
+		while ( render.samples < cfg.spp ) {
+
+			const st = render.refine();
+			calls ++;
+			if ( st === 'error' ) throw new Error( 'refine error ' + errors.join( '|' ) );
+			await engine.device.queue.onSubmittedWorkDone();
+			if ( now() - t > conv.timeoutMs ) throw new Error( 'timeout samples=' + render.samples + ' status=' + render.status );
+
+		}
+
+		out.run = { ms: now() - t, calls, samples: render.samples };
+
+	} else {
+
+		const r = await render.converge( { ...conv, samples: cfg.spp } );
+		await engine.device.queue.onSubmittedWorkDone();
+		out.run = { ms: now() - t, samples: r.samples, avg: r.averageSamplesPerPixel };
+
+	}
+
+	if ( cfg.readback !== false ) {
+
+		const px = await render.readPixels( 'hdr' );
+		out.pixels = new Float32Array( px.data.buffer.slice( px.data.byteOffset, px.data.byteOffset + px.data.byteLength ) );
+		out.pw = px.width; out.ph = px.height;
+
+	}
+
+	if ( cfg.present !== false ) engine.display.present( render );
+	try {
+
+		const d = engine.getDiagnostics();
+		out.diag = JSON.parse( JSON.stringify( d, ( k, v ) => ( typeof v === 'bigint' ? Number( v ) : v ) ) );
+
+	} catch ( e ) { out.diagError = String( e ); }
+
+	out.errors = errors;
+	out.mem = { ...mem };
+	render.dispose(); engine.dispose();
+
+}
+
+// Makes the adapter look like a device with only the spec-default limits and no optional features.
+async function forceDefaultLimits( out, mode ) {
+
+	// mode 'default': spec-default limits, no optional feature.
+	// mode 'android': no optional feature; limits as requested but capped at 256 MiB buffers/bindings and 10 storage buffers per stage.
+	const adapter = await navigator.gpu.requestAdapter();
+	const realLimits = adapter.limits, realFeatures = adapter.features;
+	let core = realFeatures.has( 'core-features-and-limits' ) ? [ 'core-features-and-limits' ] : [];
+	// mode 'nofloatfilter': everything the adapter has except float32-filterable
+	if ( mode === 'nofloatfilter' ) core = [ ...realFeatures ].filter( f => f !== 'float32-filterable' );
+	const d0 = await adapter.requestDevice( { requiredFeatures: core } );
+	const limits = {};
+	for ( const k in d0.limits ) limits[ k ] = d0.limits[ k ];
+	d0.destroy();
+	if ( mode !== 'default' ) {
+
+		for ( const k in realLimits ) limits[ k ] = realLimits[ k ];
+		if ( mode !== 'android' ) { /* keep real limits */ } else {
+		limits.maxStorageBufferBindingSize = limits.maxBufferSize = 268435456;
+		limits.maxStorageBuffersPerShaderStage = 10;
+		limits.maxStorageBuffersInFragmentStage = Math.min( limits.maxStorageBuffersInFragmentStage ?? 10, 10 );
+		limits.maxStorageBuffersInVertexStage = Math.min( limits.maxStorageBuffersInVertexStage ?? 10, 10 );
+		}
+
+	}
+
+	Object.defineProperty( GPUAdapter.prototype, 'features', { get() { return new Set( core ); } } );
+	Object.defineProperty( GPUAdapter.prototype, 'limits', { get() { return limits; } } );
+	const rd = GPUAdapter.prototype.requestDevice;
+	out.requested = [];
+	GPUAdapter.prototype.requestDevice = function ( desc = {} ) {
+
+		out.requested.push( { features: [ ...( desc.requiredFeatures || [] ) ], limits: Object.keys( desc.requiredLimits || {} ).length } );
+		const requiredLimits = {};
+		if ( mode !== 'default' ) for ( const k in ( desc.requiredLimits || {} ) ) if ( k in limits ) requiredLimits[ k ] = Math.min( desc.requiredLimits[ k ], limits[ k ] );
+		// alignment limits are "lower is better": keep the device default for those
+		for ( const k of Object.keys( requiredLimits ) ) if ( k.startsWith( 'min' ) ) delete requiredLimits[ k ];
+		return rd.call( this, { label: desc.label, requiredFeatures: core, requiredLimits } );
+
+	};
+
+	out.forcedLimits = { mode, maxStorageBufferBindingSize: limits.maxStorageBufferBindingSize, maxBufferSize: limits.maxBufferSize, maxStorageBuffersPerShaderStage: limits.maxStorageBuffersPerShaderStage, maxComputeInvocationsPerWorkgroup: limits.maxComputeInvocationsPerWorkgroup, maxTextureDimension2D: limits.maxTextureDimension2D, maxTextureArrayLayers: limits.maxTextureArrayLayers };
+
+}
+
+export async function run( cfg, canvas ) {
+
+	patchDevice();
+	mem.live = mem.peak = mem.buffers = mem.textures = 0;
+	const out = { cfg, hasDocument: typeof document !== 'undefined', canvasType: canvas.constructor.name };
+	if ( cfg.lowLimits ) await forceDefaultLimits( out, cfg.lowLimits );
+	const t = now();
+	if ( cfg.renderer === 'tgp' ) await runTGP( cfg, canvas, out ); else await runMU( cfg, canvas, out );
+	out.totalMs = now() - t;
+	return out;
+
+}

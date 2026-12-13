@@ -1,0 +1,1 @@
+{"name":"renderer-trial","private":true,"type":"module","version":"0.0.0","dependencies":{"@meimu/mutracer":"^0.4.0","esbuild":"^0.28.2","oidn-webgpu":"^0.7.1","playwright":"^1.65.1","three":"^0.187.0","three-gpu-pathtracer":"^0.0.31","three-mesh-bvh":"^0.10.1","vite":"^8.4.2"}}

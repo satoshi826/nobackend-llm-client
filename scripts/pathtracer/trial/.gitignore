@@ -1,0 +1,8 @@
+local/
+node_modules/
+venv/
+public/
+out/mitsuba/
+out/png/
+out/obj/
+*.f32

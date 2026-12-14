@@ -42,6 +42,7 @@ window.runTrial = async cfg => {
 	}
 
 	if ( res.pixels ) { res.pixelsB64 = toB64( res.pixels ); delete res.pixels; }
+	if ( res.arrays ) { res.arraysB64 = Object.fromEntries( Object.entries( res.arrays ).map( ( [ name, a ] ) => [ name, toB64( a ) ] ) ); delete res.arrays; }
 	return res;
 
 };

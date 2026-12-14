@@ -6,7 +6,7 @@ Ours against three-gpu-pathtracer 0.0.31 (TGP) and MuTracer 0.4.0 (MU), written 
 - Measured 2026-12-13 and 14 on an M2 Max, Chromium 159.0.8154.6 (headless, Metal), WebKit 27.2 (Playwright)
 - Code: the commit that holds this file
 - MuTracer is no longer measured: its numbers here are from 2026-12-13 (commit ad7ccace) and stay as they were
-- Stage: 3b, twelfth part. Diffuse, emissive and rough-metal surfaces, the dielectric's shiny layer (with its
+- Stage: denoising (after 3b, twelfth part). Diffuse, emissive and rough-metal surfaces, the dielectric's shiny layer (with its
   index of refraction and a colour of its own), glass (solid and thin-walled), sheen and a clear coat, none of them
   losing light; textures for color, normal, roughness with metalness, and emission;
   alpha cutouts; surfaces with one side or two; triangle lights that emit one way or both, rectangles of light without a surface,
@@ -68,6 +68,60 @@ Ours now, with one thing switched back (the same run):
   the instances was the cost.
 - Scene preparation: the tree is built without a shared index helper in its loops. Sponza: 2.0 s at stage 3a, 0.43 to 0.59 s now,
   and 0.15 s to take it from three.js.
+
+## Denoising
+
+`measure.ts denoise`, 1280×720. Two steps after a render: the guides (`Renderer.guides`, an entry point of its own
+in the shader, so a render that is not denoised runs none of it): for each pixel the colour and the normal of the
+first surface that is not a mirror or clear glass, found through those, 16 rays a pixel; then
+[oidn-webgpu](https://github.com/pissang/oidn-webgpu) 0.7.1 (MIT) on the renderer's own device (default limits, no
+optional feature, 32-bit floats) with OIDN's weights `rt_hdr_alb_nrm_small.tza` (Apache 2.0, 641 KB; not in the npm
+package: taken from MuTracer's). The error is against the long render (1,024 samples of another seed), whose own
+noise is the floor in the last column: an error near it cannot be told from none.
+
+| Scene | Samples | Render ms | Guides ms | Denoise ms | relMSE before | relMSE after | Mean after / before | Floor |
+|---|---|---|---|---|---|---|---|---|
+| Sponza with its maps | 1 | 50 | 120 | 195 | 0.1022 | 0.00221 | 1.0008 | 0.00005 |
+| | 4 | 163 | 114 | 201 | 0.0227 | 0.00093 | 0.9997 | |
+| | 16 | 623 | 125 | 204 | 0.0048 | 0.00039 | 0.9996 | |
+| | 64 | 2,428 | 117 | 229 | 0.0011 | 0.00022 | 1.0010 | |
+| | 256 | 9,601 | 114 | 213 | 0.0003 | 0.00014 | 1.0003 | |
+| Open room | 1 | 29 | 23 | 217 | 0.2597 | 0.00079 | 0.9989 | 0.00017 |
+| | 4 | 77 | 19 | 205 | 0.0518 | 0.00040 | 0.9976 | |
+| | 16 | 277 | 21 | 212 | 0.0124 | 0.00028 | 0.9990 | |
+| | 64 | 1,053 | 20 | 209 | 0.0031 | 0.00024 | 1.0002 | |
+| | 256 | 4,111 | 19 | 210 | 0.0009 | 0.00021 | 0.9996 | |
+| Glass balls | 1 | 50 | 41 | 208 | 0.6160 | 0.00276 | 0.9919 | 0.00045 |
+| | 4 | 148 | 39 | 220 | 0.1424 | 0.00143 | 0.9961 | |
+| | 16 | 510 | 40 | 210 | 0.0322 | 0.00090 | 0.9967 | |
+| | 64 | 1,922 | 38 | 205 | 0.0080 | 0.00074 | 0.9990 | |
+| | 256 | 7,497 | 45 | 212 | 0.0023 | 0.00060 | 0.9999 | |
+| Sky balls | 1 | 45 | 44 | 205 | 10.08 | 0.00622 | 0.9874 | 0.00835 |
+| | 16 | 380 | 38 | 206 | 0.7277 | 0.00428 | 0.9926 | |
+| | 256 | 5,843 | 39 | 217 | 0.0572 | 0.00458 | 0.9966 | |
+| Lamp balls | 1 | 33 | 41 | 199 | 5.959 | 0.00892 | 0.9684 | 0.02084 |
+| | 16 | 364 | 30 | 221 | 1.1725 | 0.00495 | 0.9846 | |
+| | 256 | 5,613 | 33 | 202 | 0.1447 | 0.00483 | 0.9929 | |
+
+- **Time to a quality.** Sponza: 4 samples denoised (0.48 s in all) are where 64 samples are without (2.4 s), and
+  16 denoised (0.95 s) where 256 are (9.6 s). Open room: 1 sample denoised (0.27 s) is where 256 are (4.1 s).
+- **Brightness.** Kept within 0.4% where the render has no fireflies (Sponza, the open room, the glass balls from 4
+  samples). Where it has (the sky and lamp balls: light that reaches the floor through glass and off mirrors, as
+  rare bright samples) the denoiser takes them for noise: 0.7% darker at 16 samples on the sky balls, 1.5% on the
+  lamp balls, 3.2% at 1 sample. The denoised image is not one that loses no light; the render under it still is.
+- **Caustics** become a faint smooth patch, and the sparkle around them goes (`out/show/denoise/lamp_balls_*`): the
+  denoiser cannot give back what the samples did not find. That is the work of the next step.
+- **Fine detail** (Sponza's textures; the brightness less its 5×5 mean, the part that goes with the long render's
+  over the long render's own): 0.61 denoised at 16 samples, 0.66 at 64, 0.73 at 256, where the render itself has
+  0.80, 0.85 and 0.86. The albedo guide keeps the textures' edges; the finest grain is smoothed, at every count.
+- **The same bits**: the guides and the denoised image, made twice, in every row.
+- **The larger weights** (`rt_hdr_alb_nrm.tza`, 1.84 MB, 430–470 ms) are worse here in every scene at 16 samples,
+  and fail on Sponza: the image right of the bright opening comes out black (relMSE 0.059, 11% darker), on the
+  renderer's device and on the device the library asks for itself alike, and it moves with the input scale. Not
+  looked into further: the small weights are the ones used.
+- MuTracer's own denoised output was not measured (its denoiser is not wired into the harness).
+
+Pictures (noisy, denoised, the long render; and the guides): `out/show/denoise/`.
 
 ## Stage 3b, first part: texture maps and the dielectric's shiny layer
 

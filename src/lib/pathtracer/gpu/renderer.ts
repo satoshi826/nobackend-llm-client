@@ -7,7 +7,7 @@
 import { ALL_FEATURES, prepareScene, type PreparedScene } from '../prepare.ts';
 import { cameraBasis, type Camera, type RenderOptions, type Scene } from '../scene.ts';
 import { at } from '../vec.ts';
-import { FUNCTIONS, KERNEL, PARAMS_BYTES, PATH_BYTES, PATH_HEADER_BYTES, PRESENT } from './shader.ts';
+import { FUNCTIONS, GUIDES, KERNEL, PARAMS_BYTES, PATH_BYTES, PATH_HEADER_BYTES, PRESENT } from './shader.ts';
 
 /** The most samples a pixel takes: its sum is a 32-bit float, and past this the last samples would be rounded away */
 export const MAX_SAMPLES = 65536;
@@ -85,12 +85,35 @@ export function uploadTextures(device: GPUDevice, { width, height, layers, data 
   return texture.createView({ dimension: '2d-array' });
 }
 
+/** The uniform block for a camera and options; the tile and the slice are filled in for each dispatch */
+function paramsBlock(camera: Camera, options: RenderOptions, segments: number): ArrayBuffer {
+  const basis = cameraBasis(camera, options.width, options.height);
+  const block = new ArrayBuffer(PARAMS_BYTES);
+  const floats = new Float32Array(block);
+  const words = new Uint32Array(block);
+  floats.set(basis.position, 0);
+  floats.set(basis.right, 4);
+  floats.set(basis.up, 8);
+  floats.set(basis.forward, 12);
+  words[3] = options.width;
+  words[7] = options.height;
+  words[11] = options.samples;
+  words[15] = options.maxBounces;
+  words.set([options.rrStart, options.seed, options.frame, options.surface === 'mitsuba' ? 1 : 0], 16);
+  words[24] = segments;
+  words[25] = options.sampler === 'independent' ? 1 : 0;
+  return block;
+}
+
 export class Renderer {
   readonly device: GPUDevice;
   private readonly module: GPUShaderModule;
   private readonly layout: GPUBindGroupLayout;
   // One pipeline for each set of features (prepare.ts) scenes have used: the shader without what a scene does not use
   private readonly pipelines = new Map<number, Promise<GPUComputePipeline>>();
+  // The guides' shader and pipelines, made when guides are first asked for
+  private guideModule: GPUShaderModule | null = null;
+  private readonly guidePipelines = new Map<number, Promise<GPUComputePipeline>>();
   private readonly params: GPUBuffer;
   private readonly counters: GPUBuffer;
   private readonly scenes = new WeakMap<Scene, GpuScene>();
@@ -207,21 +230,8 @@ export class Renderer {
     if (current.samples !== options.samples) current.tile = 0;
     current.samples = options.samples;
 
-    const basis = cameraBasis(camera, options.width, options.height);
-    const block = new ArrayBuffer(PARAMS_BYTES);
-    const floats = new Float32Array(block);
+    const block = paramsBlock(camera, options, schedule.segments ?? DEFAULT_SEGMENTS);
     const words = new Uint32Array(block);
-    floats.set(basis.position, 0);
-    floats.set(basis.right, 4);
-    floats.set(basis.up, 8);
-    floats.set(basis.forward, 12);
-    words[3] = options.width;
-    words[7] = options.height;
-    words[11] = options.samples;
-    words[15] = options.maxBounces;
-    words.set([options.rrStart, options.seed, options.frame, options.surface === 'mitsuba' ? 1 : 0], 16);
-    words[24] = schedule.segments ?? DEFAULT_SEGMENTS;
-    words[25] = options.sampler === 'independent' ? 1 : 0;
 
     const result: RenderResult = { done: false, passes: 0, dispatches: 0, dropped: 0, cutoff: 0 };
     const budget = schedule.budgetMs ?? 30;
@@ -266,6 +276,55 @@ export class Renderer {
     }
     result.done = true;
     return result;
+  }
+
+  /**
+   * What a denoiser is given beside the image (shader.ts GUIDES): r, g, b, 1 for each pixel of the first surface's
+   * colour, then of its normal, each the mean of `samples` rays through the pixel. The same bits every time for the
+   * same scene, camera, options and samples.
+   */
+  async guides(scene: Scene, camera: Camera, options: RenderOptions, samples = 16): Promise<{ albedo: Float32Array; normal: Float32Array }> {
+    const { device } = this;
+    const pixels = options.width * options.height;
+    const features = options.features === 'all' ? ALL_FEATURES : this.upload(scene).prepared.features;
+    let made = this.guidePipelines.get(features);
+    if (!made) {
+      this.guideModule ??= device.createShaderModule({ code: FUNCTIONS + GUIDES });
+      made = device.createComputePipelineAsync({
+        layout: device.createPipelineLayout({ bindGroupLayouts: [this.layout] }),
+        compute: { module: this.guideModule, entryPoint: 'guides', constants: { FEATURES: features } }
+      });
+      this.guidePipelines.set(features, made);
+    }
+    const pipeline = await made;
+    const out = this.storage('the guides', pixels * 32);
+    // The layout's path buffer: the guides keep no paths, only its counters
+    const paths = this.storage('the counters', PATH_HEADER_BYTES + PATH_BYTES);
+    const bindings = device.createBindGroup({
+      layout: this.layout,
+      entries: [...[this.params, ...this.upload(scene).buffers, paths, out].map((buffer, binding) => ({ binding, resource: { buffer } })), { binding: 7, resource: this.upload(scene).textures }]
+    });
+    const block = paramsBlock(camera, { ...options, samples }, 1);
+    const words = new Uint32Array(block);
+    for (let sliceStart = 0; sliceStart < pixels; ) {
+      const sliceCount = Math.min(this.slicePixels, pixels - sliceStart);
+      words.set([0, pixels, sliceStart, sliceCount], 20);
+      device.queue.writeBuffer(this.params, 0, block);
+      const encoder = device.createCommandEncoder();
+      const pass = encoder.beginComputePass();
+      pass.setPipeline(pipeline);
+      pass.setBindGroup(0, bindings);
+      pass.dispatchWorkgroups(Math.ceil(sliceCount / 64));
+      pass.end();
+      device.queue.submit([encoder.finish()]);
+      sliceStart += sliceCount;
+      // One at a time, as the render's dispatches: many queued at once can lose the device
+      await device.queue.onSubmittedWorkDone();
+    }
+    const both = new Float32Array(await this.readBuffer(out));
+    out.destroy();
+    paths.destroy();
+    return { albedo: both.slice(0, pixels * 4), normal: both.slice(pixels * 4, pixels * 8) };
   }
 
   private async readCounters(paths: GPUBuffer): Promise<Uint32Array> {

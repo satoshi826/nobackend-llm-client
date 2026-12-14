@@ -1290,6 +1290,87 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 }
 `;
 
+/**
+ * What a denoiser is given beside the image: for each pixel the colour and the normal of the first surface that is
+ * not a mirror or clear glass, found through those (their colour tints it), the mean of params.samples rays. An entry
+ * point of its own, so a render that is not denoised runs none of it. It writes where the kernel keeps the image's
+ * sums: the colours of every pixel, then the normals.
+ */
+export const GUIDES = /* wgsl */ `
+// Smoother than this, a metal or a glass is looked through: what it shows is what the denoiser must keep
+const GUIDE_ROUGHNESS = 0.1;
+
+@compute @workgroup_size(64)
+fn guides(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x >= params.sliceCount) { return; }
+  let pixel = params.tileStart + params.sliceStart + id.x;
+  let key = pixelKey(params.seed, params.frame, pixel);
+  cutoffs = 0u;
+  var albedo = vec3f(0.0);
+  var normal = vec3f(0.0);
+  for (var index = 0u; index < params.samples; index++) {
+    var origin = params.camPos;
+    var direction = cameraRay(pixel, key, index);
+    var tint = vec3f(1.0);
+    var skipInstance = NONE;
+    var skipTriangle = NONE;
+    var found = false;
+    for (var bounce = 0u; bounce < 8u; bounce++) {
+      rayKey = hash32(key ^ hash32(index + bounce * 0x9e3779b9u)) & 0xfffffffcu;
+      let hit = closest(origin, direction, INF, skipInstance, skipTriangle);
+      if (hit.instance == NONE) {
+        var arriving = tables[2].xyz;
+        if (${has(FEATURE_ENVIRONMENT)} && tableWord(15u) != 0u) { arriving *= skyRadiance(tableWord(15u), direction); }
+        albedo += tint * min(arriving, vec3f(1.0));
+        found = true;
+        break;
+      }
+      let sp = surfaceAt(hit, direction);
+      var transmission = 0.0;
+      var ior = 1.5;
+      var thin = true;
+      if (${has(FEATURE_TRANSMISSION)}) {
+        transmission = tables[sp.material + 4u].w;
+        ior = tables[sp.material + 5u].x;
+        thin = bitcast<u32>(tables[sp.material + 5u].y) != 0u;
+      }
+      let mirror = sp.metallic > 0.5;
+      if (sp.roughness < GUIDE_ROUGHNESS && (mirror || transmission > 0.5)) {
+        var ns = sp.ns;
+        if (!(dot(-direction, ns) > 0.0)) { ns = sp.ng; }
+        var next = reflect(direction, ns);
+        if (mirror) {
+          tint *= sp.base;
+        } else {
+          let eta = select(1.0 / ior, ior, sp.front || thin);
+          // Reflected or let through, by the share the boundary reflects: over the samples, both in that measure
+          if (f32(hash32(rayKey ^ 0x5bd1e995u) >> 8u) / 16777216.0 >= dielectric(dot(-direction, ns), eta)) {
+            tint *= sp.base;
+            let bent = refract(direction, ns, 1.0 / eta);
+            if (thin) { next = direction; } else if (dot(bent, bent) > 0.0) { next = bent; }
+          }
+        }
+        origin += direction * hit.t;
+        direction = next;
+        skipInstance = hit.instance;
+        skipTriangle = hit.triangle;
+        continue;
+      }
+      albedo += tint * min(sp.base + sp.emission, vec3f(1.0));
+      normal += sp.ns;
+      found = true;
+      break;
+    }
+    // Mirrors facing mirrors: what is seen there is only their tint
+    if (!found) { albedo += tint; }
+  }
+  let n = f32(max(params.samples, 1u));
+  accum[pixel] = vec4f(albedo / n, 1.0);
+  accum[params.width * params.height + pixel] = vec4f(normal / n, 1.0);
+  if (cutoffs > 0u) { atomicAdd(&state.cutoff, cutoffs); }
+}
+`;
+
 /** Shows the accumulated image on a canvas: the mean of each pixel's samples, as sRGB */
 export const PRESENT = /* wgsl */ `
 struct Size { width: u32, height: u32 }

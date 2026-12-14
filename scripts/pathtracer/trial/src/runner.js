@@ -487,8 +487,57 @@ async function runOurs( cfg, canvas, out ) {
 	}
 
 	if ( cfg.readback !== false ) out.pixels = await renderer.read();
+	if ( cfg.denoise ) await denoiseOurs( cfg, renderer, scene, camera, options, out );
 	out.mem = { ...mem };
 	renderer.destroy();
+
+}
+
+// cfg.denoise: { guideSpp, weights ('rt_hdr_alb_nrm' | 'rt_hdr_alb_nrm_small'), times }. The guides (the first
+// surface's colour and normal) from our renderer, then oidn-webgpu on the renderer's own device (default limits, no
+// optional feature), with the weights MuTracer's package carries. out.arrays: denoised, albedo, normal.
+async function denoiseOurs( cfg, renderer, scene, camera, options, out ) {
+
+	const d = cfg.denoise;
+	let t = now();
+	const guides = await renderer.guides( scene, camera, options, d.guideSpp ?? 16 );
+	out.guidesMs = now() - t;
+	t = now();
+	const again = await renderer.guides( scene, camera, options, d.guideSpp ?? 16 );
+	out.guidesAgainMs = now() - t;
+	out.guidesSame = same( guides.albedo, again.albedo ) && same( guides.normal, again.normal );
+	const { loadDenoiser } = await import( 'oidn-webgpu' );
+	t = now();
+	const weights = await ( await fetch( '/node_modules/@meimu/mutracer/oidn/weights/' + ( d.weights ?? 'rt_hdr_alb_nrm' ) + '.tza' ) ).arrayBuffer();
+	out.weightBytes = weights.byteLength;
+	// d.ownDevice: the device oidn-webgpu asks for itself (every feature it can use, a larger workgroup storage)
+	const denoiser = await loadDenoiser( weights, { ...( d.ownDevice ? {} : { device: renderer.device } ), hdr: true, ...d.options } );
+	out.denoiserInfo = JSON.parse( JSON.stringify( denoiser.getRuntimeInfo() ) );
+	out.denoiserLoadMs = now() - t;
+	const image = data => ( { data, width: cfg.w, height: cfg.h } );
+	const inputs = () => ( { color: image( out.pixels.slice() ), albedo: image( guides.albedo.slice() ), normal: image( guides.normal.slice() ) } );
+	out.denoiseMs = [];
+	let first;
+	for ( let i = 0; i < ( d.times ?? 3 ); i ++ ) {
+
+		t = now();
+		const { output, stats } = await denoiser.denoise( inputs(), { priority: d.priority ?? 'throughput', ...d.run } );
+		out.denoiseMs.push( now() - t );
+		if ( ! first ) { first = output.data; out.denoiseStats = JSON.parse( JSON.stringify( stats ) ); }
+		else out.denoiseSame = ( out.denoiseSame ?? true ) && same( first, output.data );
+
+	}
+
+	out.arrays = { denoised: first, albedo: guides.albedo, normal: guides.normal };
+
+}
+
+function same( a, b ) {
+
+	if ( a.length !== b.length ) return false;
+	const x = new Uint32Array( a.buffer, a.byteOffset, a.length ), y = new Uint32Array( b.buffer, b.byteOffset, b.length );
+	for ( let i = 0; i < x.length; i ++ ) if ( x[ i ] !== y[ i ] ) return false;
+	return true;
 
 }
 

@@ -48,6 +48,8 @@ for ( const { id, cfg } of plan ) {
 
 		}
 
+		for ( const [ name, b64 ] of Object.entries( res.arraysB64 ?? {} ) ) fs.writeFileSync( path.join( outDir, id + '.' + name + '.f32' ), Buffer.from( b64, 'base64' ) );
+		delete res.arraysB64;
 		rec = { ...rec, ok: true, wallMs: Date.now() - t, ...res };
 
 	} catch ( e ) {

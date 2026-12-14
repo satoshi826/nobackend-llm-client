@@ -4,7 +4,7 @@
 //   node --no-warnings=ExperimentalWarning scripts/pathtracer/measure.ts [section ...]
 //
 // Sections (all without arguments): probe, determinism, accuracy, speed, error, sponza, efficiency, heldOut,
-// materials, lights, schedule, limits, webkit, software.
+// materials, lights, denoise, schedule, limits, webkit, software.
 // Needs: `npm ci` in trial/ (the page and the two other renderers), the Mitsuba references in trial/out/mitsuba
 // (py/refs.sh), and for the comparison with the CPU reference, out/cpu (cpu.ts).
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -26,6 +26,8 @@ interface Run {
   /** What the page reported (trial/src/runner.js) */
   report: Record<string, unknown>;
   pixels: Float32Array | null;
+  /** Other images the page sent, by name (a denoised render and its guides) */
+  arrays: Record<string, Float32Array>;
   logs: string[];
 }
 
@@ -65,9 +67,12 @@ async function run(browser: Browser, cfg: Config): Promise<Run> {
       pixels = new Float32Array(new Uint8Array(Buffer.from(report.pixelsB64, 'base64')).buffer);
       delete report.pixelsB64;
     }
-    return { ok: true, report, pixels, logs };
+    const arrays: Record<string, Float32Array> = {};
+    for (const [name, b64] of Object.entries(record(report.arraysB64))) if (typeof b64 === 'string') arrays[name] = new Float32Array(new Uint8Array(Buffer.from(b64, 'base64')).buffer);
+    delete report.arraysB64;
+    return { ok: true, report, pixels, arrays, logs };
   } catch (error) {
-    return { ok: false, error: String(error).slice(0, 600), report: {}, pixels: null, logs };
+    return { ok: false, error: String(error).slice(0, 600), report: {}, pixels: null, arrays: {}, logs };
   } finally {
     await context.close();
   }
@@ -542,12 +547,105 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
     return out;
   },
 
+  /**
+   * Denoising (the guides of our renderer, then oidn-webgpu on the same device, with OIDN's small weights; the
+   * larger ones at 16 samples beside them): a render of N samples, denoised,
+   * against the long render (out/ref, 1,024 samples of another seed, so the error has a floor of its own noise:
+   * the row 'floor' is a 1,024-sample render of a third seed against it, halved). For each N: the error before and
+   * after, the mean brightness after over before, the fine detail kept (below), and the times. Then the same bits
+   * twice. The images of out/show/denoise are written from here.
+   */
+  async denoise(browser) {
+    const shared = { ...OURS, w: 1280, h: 720, checkEvery: 8, warmSpp: 2, bvhWorker: true, where: 'page', timeoutMs: 900000 };
+    const scenes: Record<string, Config> = {
+      'Sponza with its maps': { scene: 'sponza_maps', bounces: 8 },
+      'sky balls': { scene: 'sky_balls', bounces: 8 },
+      'lamp balls': { scene: 'lamp_balls', bounces: 8 },
+      'glass balls': { scene: 'glass_balls', bounces: 16 },
+      'open room': { scene: 'open_room', bounces: 8 }
+    };
+    const counts = wantedCounts ?? [1, 4, 16, 64, 256];
+    const mean = (image: Float32Array): number => image.reduce((a, x, i) => (i % 4 === 3 ? a : a + x), 0) / ((image.length / 4) * 3);
+    const show = join(OUT, 'show', 'denoise');
+    mkdirSync(show, { recursive: true });
+    const out: Record<string, unknown> = {};
+    for (const [sceneName, scene] of Object.entries(scenes)) {
+      const path = join(OUT, 'ref', `${String(scene.scene)}_ours_seed2_${HELD_OUT_LONG}.f32`);
+      if (!existsSync(path)) throw new Error(`No long render ${path}: run the materials and lights sections first`);
+      const long = readFloats(path);
+      const rows: Record<string, unknown> = {};
+      const third = await run(browser, { ...shared, ...scene, spp: HELD_OUT_LONG, seed: 3, checkEvery: 16 });
+      rows.floor = third.pixels ? relMse(third.pixels, long, 4) / 2 : third.error;
+      for (const weights of ['rt_hdr_alb_nrm_small', 'rt_hdr_alb_nrm']) {
+        for (const spp of counts) {
+          if (weights !== 'rt_hdr_alb_nrm_small' && spp !== 16) continue;
+          const r = await run(browser, { ...shared, ...scene, spp, denoise: { guideSpp: 16, weights, times: 3 } });
+          const denoised = r.arrays.denoised;
+          if (!r.pixels || !denoised) throw new Error(`${sceneName} ${spp}: ${r.error ?? 'no denoised image'}`);
+          const times = Array.isArray(r.report.denoiseMs) ? r.report.denoiseMs.map(num) : [];
+          rows[`${spp} samples${weights === 'rt_hdr_alb_nrm_small' ? '' : ', the larger weights'}`] = {
+            renderMs: Math.round(num(field(r.report, 'run').ms)),
+            guidesMs: Math.round(num(r.report.guidesAgainMs)),
+            denoiseMs: Math.round(median(times.slice(1))),
+            denoiseFirstMs: Math.round(times[0] ?? NaN),
+            relMse: relMse(r.pixels, long, 4),
+            relMseDenoised: relMse(denoised, long, 4),
+            meanAfterOverBefore: mean(denoised) / mean(r.pixels),
+            meanAfterOverLong: mean(denoised) / mean(long),
+            detailKept: detailKept(denoised, long, 1280, 720),
+            detailBefore: detailKept(r.pixels, long, 1280, 720),
+            sameBits: r.report.guidesSame === true && r.report.denoiseSame === true,
+            dropped: num(field(r.report, 'run').dropped)
+          };
+          if (weights === 'rt_hdr_alb_nrm_small' && [4, 16, 64].includes(spp)) {
+            const name = `${String(scene.scene)}_${spp}`;
+            writeFileSync(join(show, `${name}.f32`), new Uint8Array(r.pixels.buffer));
+            writeFileSync(join(show, `${name}_denoised.f32`), new Uint8Array(denoised.buffer));
+            if (spp === 16) for (const guide of ['albedo', 'normal'] as const) if (r.arrays[guide]) writeFileSync(join(show, `${String(scene.scene)}_${guide}.f32`), new Uint8Array(r.arrays[guide].buffer));
+          }
+        }
+      }
+      out[sceneName] = rows;
+    }
+    return out;
+  },
+
   /** A device with only the limits and features every WebGPU device has (faked: trial/src/runner.js) */
   async limits(browser) {
     const r = await run(browser, { renderer: 'ours', scene: 'cornell', w: 1280, h: 720, bounces: 8, spp: 64, where: 'page', lowLimits: 'default', timeoutMs: 300000 });
     return r.ok ? { ok: true, msPerSample: num(field(r.report, 'run').ms) / 64, limits: r.report.limits, forced: r.report.forcedLimits } : { ok: false, error: r.error };
   }
 };
+
+/**
+ * How much of the long render's fine detail an image keeps: both brightnesses less their own 5×5 means (what is left
+ * is edges and texture), and the image's part that goes with the long render's, over the long render's own. 1: all
+ * of it; less: blurred away. Noise of the image's own does not go with the long render's, so it does not count.
+ */
+function detailKept(image: Float32Array, long: Float32Array, width: number, height: number): number {
+  const fine = (a: Float32Array): Float32Array => {
+    const lum = new Float32Array(width * height);
+    for (let p = 0; p < lum.length; p++) lum[p] = Math.log(1e-2 + 0.2126 * (a[p * 4] ?? 0) + 0.7152 * (a[p * 4 + 1] ?? 0) + 0.0722 * (a[p * 4 + 2] ?? 0));
+    const out = new Float32Array(width * height);
+    for (let y = 2; y < height - 2; y++) {
+      for (let x = 2; x < width - 2; x++) {
+        let sum = 0;
+        for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) sum += lum[(y + dy) * width + x + dx] ?? 0;
+        out[y * width + x] = (lum[y * width + x] ?? 0) - sum / 25;
+      }
+    }
+    return out;
+  };
+  const a = fine(image);
+  const b = fine(long);
+  let ab = 0;
+  let bb = 0;
+  for (let p = 0; p < a.length; p++) {
+    ab += (a[p] ?? 0) * (b[p] ?? 0);
+    bb += (b[p] ?? 0) * (b[p] ?? 0);
+  }
+  return ab / bb;
+}
 
 /** What is checked in the other engines: the functions, the bits, one accuracy point and one timing */
 async function elsewhere(browser: Browser, size: number): Promise<unknown> {
@@ -573,7 +671,9 @@ async function elsewhere(browser: Browser, size: number): Promise<unknown> {
   return out;
 }
 
-const wanted = process.argv.slice(2);
+const wanted = process.argv.slice(2).filter((a) => !a.startsWith('--'));
+/** --counts=1,4: the sample counts of the denoise section, in place of its own */
+const wantedCounts = process.argv.find((a) => a.startsWith('--counts='))?.slice(9).split(',').map(Number);
 const want = (name: string): boolean => wanted.length === 0 || wanted.includes(name);
 mkdirSync(OUT, { recursive: true });
 const file = join(OUT, 'measure.json');

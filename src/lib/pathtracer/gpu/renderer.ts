@@ -231,13 +231,16 @@ export class Renderer {
     const { device } = this;
     if (options.samples > MAX_SAMPLES) throw new Error(`At most ${MAX_SAMPLES} samples for a pixel`);
     const pixels = options.width * options.height;
+    // The places the kernel keeps paths for: 64 for each 8×8 block of pixels, the blocks at the edges whole
+    const places = Math.ceil(options.width / 8) * Math.ceil(options.height / 8) * 64;
     const key = JSON.stringify([camera, { ...options, samples: 0 }]);
     if (!this.current || this.current.key !== key || this.current.scene !== scene || from) {
       this.current?.accum.destroy();
       this.current?.paths.destroy();
       this.current?.light?.sums.destroy();
       const limit = Math.min(device.limits.maxStorageBufferBindingSize, device.limits.maxBufferSize);
-      const tilePixels = Math.max(1, Math.min(pixels, schedule.tilePixels ?? pixels, Math.floor((limit - PATH_HEADER_BYTES) / PATH_BYTES)));
+      // Whole groups of 64 places, so that a group of threads is one 8×8 block of pixels in every tile
+      const tilePixels = Math.max(64, Math.floor(Math.min(places, schedule.tilePixels ?? places, (limit - PATH_HEADER_BYTES) / PATH_BYTES) / 64) * 64);
       const accum = this.storage('the image', pixels * 16, from?.accum);
       const paths = this.storage('the paths', PATH_HEADER_BYTES + tilePixels * PATH_BYTES, from?.paths);
       if (from && from.paths.byteLength !== PATH_HEADER_BYTES + tilePixels * PATH_BYTES) throw new Error('The checkpoint was made with another tile size');
@@ -260,9 +263,9 @@ export class Renderer {
 
     const result: RenderResult = { done: false, passes: 0, dispatches: 0, dropped: 0, cutoff: 0 };
     const budget = schedule.budgetMs ?? 30;
-    for (; current.tile * current.tilePixels < pixels; current.tile++) {
+    for (; current.tile * current.tilePixels < places; current.tile++) {
       const tileStart = current.tile * current.tilePixels;
-      const tileCount = Math.min(current.tilePixels, pixels - tileStart);
+      const tileCount = Math.min(current.tilePixels, places - tileStart);
       for (;;) {
         if (schedule.maxPasses !== undefined && result.passes >= schedule.maxPasses) return result;
         // The count of pixels with work left starts each pass at zero; the other counters keep adding up

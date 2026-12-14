@@ -112,7 +112,8 @@ struct Params {
   camUp: vec3f, samples: u32,
   camForward: vec3f, maxBounces: u32,
   rrStart: u32, seed: u32, frame: u32, mitsuba: u32,
-  // The tile: the pixels whose paths the path buffer holds now, slot 0 being pixel tileStart
+  // The tile: the places (pixels in the order of their 8×8 blocks) whose paths the path buffer holds now, slot 0
+  // being place tileStart
   tileStart: u32, tileCount: u32,
   // The slots this dispatch advances, each by at most 'segments' segments
   sliceStart: u32, sliceCount: u32,
@@ -1317,7 +1318,15 @@ export const KERNEL = /* wgsl */ `
 fn main(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= params.sliceCount) { return; }
   let slot = params.sliceStart + id.x;
-  let pixel = params.tileStart + slot;
+  // The paths are kept block by block of 8×8 pixels, so that the 64 threads of a group work on neighbours: rays
+  // that meet much the same boxes and triangles keep the group's threads from waiting for each other. A block at
+  // the right or lower edge has places outside the image.
+  let place = params.tileStart + slot;
+  let across = (params.width + 7u) / 8u;
+  let x = ((place / 64u) % across) * 8u + (place & 7u);
+  let y = ((place / 64u) / across) * 8u + ((place >> 3u) & 7u);
+  if (x >= params.width || y >= params.height) { return; }
+  let pixel = y * params.width + x;
   var sum = accum[pixel];
   var index = u32(sum.w);
   if (index >= params.samples) { return; }

@@ -1,7 +1,7 @@
 // The inner loop of speed work: a few scenes with our renderer in one browser page that stays open, the time for a
 // sample (the median of some runs) and a hash of the image's bits, beside the ones kept from an earlier run.
 //
-//   node --no-warnings=ExperimentalWarning scripts/pathtracer/bench.ts [scene ...] [--keep] [--runs=3] [--spp=N]
+//   node --no-warnings=ExperimentalWarning scripts/pathtracer/bench.ts [scene ...] [--keep] [--runs=3] [--spp=N] [--bounces=N] [--segments=N]
 //
 // --keep writes this run's numbers to out/bench.json as the ones to compare with. A change meant only for speed
 // shows "same" bits and a smaller time; a change of the image needs measure.ts for its error.
@@ -44,7 +44,7 @@ const browser = await chromium.launch({ channel: 'chromium', headless: true, arg
 const page = await browser.newPage();
 page.on('pageerror', (e) => console.log('pageerror', String(e).slice(0, 400)));
 page.on('console', (m) => {
-  if (m.type() === 'error') console.log('error', m.text().slice(0, 400));
+  if (m.type() === 'error' || m.type() === 'warning') console.log(m.type(), m.text().slice(0, 1200));
 });
 await page.goto('http://127.0.0.1:5199/', { waitUntil: 'load' });
 await page.waitForFunction('window.ready === true', null, { timeout: 60000 });
@@ -54,12 +54,15 @@ for (const name of names.length ? names : Object.keys(SCENES)) {
   const scene = SCENES[name];
   if (!scene) throw new Error(`no scene ${name}`);
   const spp = Number(option('spp') ?? scene.spp);
-  const cfg = { renderer: 'ours', rrStart: 2, scene: name, w: 1280, h: 720, bounces: scene.bounces, spp, warmSpp: 2, where: 'page', present: false, ...scene.more };
+  const cfg = { renderer: 'ours', rrStart: 2, scene: name, w: 1280, h: 720, bounces: Number(option('bounces') ?? scene.bounces), spp, warmSpp: 2, where: 'page', present: false, schedule: option('segments') ? { segments: Number(option('segments')), budgetMs: 2000 } : undefined, ...scene.more };
   const times: number[] = [];
   let hash = '';
   for (let i = 0; i < runs; i++) {
     // The page hashes nothing: the bits come back once, on the first run
-    const answer: { run: { ms: number }; pixelsB64?: string } = await page.evaluate(`window.runTrial(${JSON.stringify({ ...cfg, readback: i === 0 })})`);
+    const answer = await Promise.race([
+      page.evaluate<{ run: { ms: number }; pixelsB64?: string }>(`window.runTrial(${JSON.stringify({ ...cfg, readback: i === 0 })})`),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`${name}: no answer in two minutes`)), 120000))
+    ]);
     times.push(answer.run.ms / spp);
     if (answer.pixelsB64) hash = createHash('sha256').update(answer.pixelsB64).digest('hex').slice(0, 12);
   }

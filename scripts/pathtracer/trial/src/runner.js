@@ -178,6 +178,17 @@ export async function buildScene( cfg ) {
 
 			} );
 
+		} else if ( cfg.scene === 'sponza_smooth' || cfg.scene === 'sponza_dull' ) {
+
+			// The file's materials without their normal textures, or without the shiny layer of what is not metal:
+			// which of the two a difference from another renderer comes from
+			gltf.scene.traverse( o => {
+
+				if ( ! o.isMesh ) return;
+				if ( cfg.scene === 'sponza_smooth' ) o.material.normalMap = null; else o.material.specularIntensity = 0;
+
+			} );
+
 		} else if ( cfg.scene === 'sponza' ) {
 
 			// 'sponza_maps' is neither: the materials as the file has them (normal, roughness and metalness textures, the
@@ -224,6 +235,77 @@ export async function buildScene( cfg ) {
 	let tris = 0;
 	scene.traverse( o => { if ( o.isMesh ) tris += ( o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count ) / 3; } );
 	return { scene, camera, tris, environment, environmentMap };
+
+}
+
+// ---- the scene as a glTF file, for a renderer outside the browser (Blender's Cycles: ../../cycles.ts)
+// out.glbB64: the file (cfg.file === false: none, for a scene that is a glTF file already); out.camera;
+// out.environment (the sky's colour) or out.arrays.sky with out.sky (its picture: r, g, b, rows from the top);
+// out.areaLights (glTF has none: each one's matrix, size and radiance)
+async function exportGltf( cfg, out ) {
+
+	const { scene, camera, environment, environmentMap } = await buildScene( cfg );
+	const forward = camera.getWorldDirection( new THREE.Vector3() );
+	out.camera = { pos: camera.position.toArray(), target: camera.position.clone().add( forward ).toArray(), fov: camera.fov };
+	if ( environmentMap ) { out.sky = { width: environmentMap.width, height: environmentMap.height }; out.arrays = { sky: environmentMap.data }; } else out.environment = environment;
+	if ( cfg.file === false ) return;
+	// glTF's lights shine along their own -z: turn each light to its target
+	const aimed = [];
+	out.areaLights = [];
+	scene.traverse( o => {
+
+		if ( o.isDirectionalLight || o.isSpotLight ) aimed.push( o );
+		if ( o.isRectAreaLight ) out.areaLights.push( { matrix: o.matrixWorld.toArray(), width: o.width, height: o.height, radiance: o.color.toArray().map( v => v * o.intensity ) } );
+		// glTF has no surface with its back side only: the triangles are turned over
+		if ( o.isMesh && o.material.side === THREE.BackSide ) {
+
+			const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
+			for ( const name of Object.keys( g.attributes ) ) {
+
+				const a = g.attributes[ name ], n = a.itemSize, d = a.array;
+				for ( let t = 0; t < a.count; t += 3 ) for ( let k = 0; k < n; k ++ ) {
+
+					const keep = d[ ( t + 1 ) * n + k ]; d[ ( t + 1 ) * n + k ] = d[ ( t + 2 ) * n + k ]; d[ ( t + 2 ) * n + k ] = keep;
+
+				}
+
+				if ( name === 'normal' ) for ( let i = 0; i < d.length; i ++ ) d[ i ] = - d[ i ];
+
+			}
+
+			o.geometry = g;
+			o.material = o.material.clone(); o.material.side = THREE.FrontSide;
+
+		}
+
+	} );
+	for ( const light of aimed ) {
+
+		light.lookAt( light.target.getWorldPosition( new THREE.Vector3() ) );
+		light.add( light.target );
+		light.target.position.set( 0, 0, - 1 );
+
+	}
+
+	// The exporter leaves out the point a texture turns about: it goes into the offset. And each material gets a
+	// name, for cycles.py to find it in the file
+	const materials = new Set();
+	scene.traverse( o => { if ( o.isMesh ) materials.add( o.material ); } );
+	[ ...materials ].forEach( ( material, i ) => {
+
+		material.name = 'm' + i;
+		const map = material.map;
+		if ( ! map ) return;
+		map.updateMatrix();
+		map.offset.set( map.matrix.elements[ 6 ], map.matrix.elements[ 7 ] ); map.center.set( 0, 0 );
+
+	} );
+	scene.environment = null; scene.background = null;
+	const { GLTFExporter } = await import( 'three/addons/exporters/GLTFExporter.js' );
+	const bytes = new Uint8Array( await new GLTFExporter().parseAsync( scene, { binary: true } ) );
+	let text = '';
+	for ( let i = 0; i < bytes.length; i += 0x8000 ) text += String.fromCharCode.apply( null, bytes.subarray( i, i + 0x8000 ) );
+	out.glbB64 = btoa( text );
 
 }
 
@@ -593,7 +675,7 @@ export async function run( cfg, canvas ) {
 	const out = { cfg, hasDocument: typeof document !== 'undefined', canvasType: canvas.constructor.name };
 	if ( cfg.lowLimits ) await forceDefaultLimits( out, cfg.lowLimits );
 	const t = now();
-	if ( cfg.renderer === 'ours' ) await runOurs( cfg, canvas, out ); else if ( cfg.renderer === 'tgp' ) await runTGP( cfg, canvas, out ); else await runMU( cfg, canvas, out );
+	if ( cfg.renderer === 'gltf' ) await exportGltf( cfg, out ); else if ( cfg.renderer === 'ours' ) await runOurs( cfg, canvas, out ); else if ( cfg.renderer === 'tgp' ) await runTGP( cfg, canvas, out ); else await runMU( cfg, canvas, out );
 	out.totalMs = now() - t;
 	return out;
 

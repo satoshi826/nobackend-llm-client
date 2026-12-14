@@ -4,17 +4,43 @@
 //   node --no-warnings=ExperimentalWarning scripts/pathtracer/measure.ts [section ...]
 //
 // Sections (all without arguments): probe, determinism, accuracy, speed, error, sponza, efficiency, heldOut,
-// materials, lights, denoise, schedule, limits, webkit, software.
+// materials, lights, denoise, caustics, cycles, schedule, limits, webkit, software.
 // Needs: `npm ci` in trial/ (the page and the two other renderers), the Mitsuba references in trial/out/mitsuba
 // (py/refs.sh), and for the comparison with the CPU reference, out/cpu (cpu.ts).
-import { spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { chromium, webkit, type Browser } from 'playwright';
 import { meanAndError, means, median, readFloats, reference, relMse, TRIAL } from './common.ts';
 import { SCENE_NAMES, surfaceOf } from './scenes.ts';
 
 const OUT = join(import.meta.dirname, 'out');
+/** The Blender whose Cycles is the reference: another version may draw another picture */
+const BLENDER_VERSION = 'Blender 5.3.0';
+/** The scenes Cycles draws too, with the most surfaces a path of ours scatters at */
+const CYCLES_SCENES: Record<string, number> = {
+  open_room: 13,
+  held_dark: 13,
+  held_metal: 13,
+  held_field: 13,
+  shiny_balls: 13,
+  layer_balls: 13,
+  glass_balls: 17,
+  coat_balls: 13,
+  sheen_balls: 13,
+  brushed_balls: 13,
+  film_balls: 13,
+  blend_panes: 13,
+  board_panels: 13,
+  lamp_balls: 13,
+  sky_balls: 13,
+  sponza_base: 13,
+  sponza_smooth: 13,
+  sponza_dull: 13,
+  sponza_maps: 13
+};
 const URL = 'http://127.0.0.1:5199/';
 /** Samples of the long renders the held-out scenes are compared with */
 const HELD_OUT_LONG = 1024;
@@ -736,6 +762,118 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
       return sum / ((x1 - x0) * (y1 - y0));
     };
     out['the sun in a mirror: the patch over the floor beside it (2 is right)'] = box(310, 165, 370, 205) / box(150, 250, 300, 300);
+    return out;
+  },
+
+  /**
+   * Against Blender's Cycles (cycles.py; the pinned Blender at BLENDER or in ~/Applications). Each scene goes to
+   * Cycles as a glTF file (three.js's exporter writes the scenes built in the page; Sponza is one already), two seeds
+   * each, kept in out/cycles by a hash of the file and the settings. Ours: two seeds of the same count. 640×360, in
+   * blocks of 40×40: the mean of each renderer's two, and the noise of that mean from how far its two seeds are
+   * apart pixel by pixel. Reported: Cycles over ours on the whole image; over the blocks, the difference's root mean
+   * square, the part of it noise does not explain, how many blocks are more than three errors and 0.5% apart, and the worst.
+   * Cycles counts bounces after the first surface, ours counts surfaces: ours has one more.
+   * --only=scene,scene for some; --samples=N; --ours={"surface":"mitsuba"} for other settings of ours.
+   */
+  async cycles(browser) {
+    const only = process.argv.find((a) => a.startsWith('--only='))?.slice(7).split(',');
+    const samples = Number(process.argv.find((a) => a.startsWith('--samples='))?.slice(10) ?? 1024);
+    const oursToo = record(JSON.parse(process.argv.find((a) => a.startsWith('--ours='))?.slice(7) ?? '{}'));
+    const [w, h, block] = [640, 360, 40];
+    const blender = process.env.BLENDER ?? join(homedir(), 'Applications/Blender-5.3.0.app/Contents/MacOS/Blender');
+    const version = execFileSync(blender, ['--version'], { encoding: 'utf8' }).split('\n')[0];
+    if (version !== BLENDER_VERSION) throw new Error(`${blender} is "${version}", not ${BLENDER_VERSION}`);
+    const kept = join(OUT, 'cycles');
+    const show = join(OUT, 'show', 'cycles');
+    mkdirSync(kept, { recursive: true });
+    mkdirSync(show, { recursive: true });
+    const out: Record<string, unknown> = { blender: version, samples };
+    for (const [scene, bounces] of Object.entries(CYCLES_SCENES)) {
+      if (only && !only.includes(scene)) continue;
+      const sponza = scene.startsWith('sponza');
+      const exported = await run(browser, { renderer: 'gltf', scene, w, h, file: !sponza, where: 'page' });
+      if (!exported.ok) throw new Error(`${scene}: ${exported.error}`);
+      const glb = sponza ? null : Buffer.from(String(exported.report.glbB64), 'base64');
+      const job = { plain: sponza && scene !== 'sponza_maps' ? scene.slice(7) : undefined, width: w, height: h, samples, bounces: bounces - 1, camera: exported.report.camera, areaLights: exported.report.areaLights, world: exported.report.environment, sky: exported.arrays.sky ? { ...record(exported.report.sky) } : undefined };
+      const hash = createHash('sha256')
+        .update(glb ?? 'sponza')
+        .update(readFileSync(join(import.meta.dirname, 'cycles.py')))
+        .update(exported.arrays.sky ? Buffer.from(exported.arrays.sky.buffer) : '')
+        .update(JSON.stringify(job))
+        .digest('hex')
+        .slice(0, 12);
+      const theirs: Float32Array[] = [];
+      const seconds: number[] = [];
+      for (const seed of [1, 2]) {
+        const path = join(kept, `${scene}_${hash}_s${seed}.f32`);
+        if (!existsSync(path)) {
+          const src = glb ? join(kept, `${scene}_${hash}.glb`) : join(TRIAL, 'public/sponza/Sponza.gltf');
+          if (glb) writeFileSync(src, glb);
+          const sky = join(kept, `${scene}_${hash}_sky.f32`);
+          if (exported.arrays.sky) writeFileSync(sky, new Uint8Array(exported.arrays.sky.buffer));
+          const jobFile = join(kept, `${scene}_${hash}_s${seed}.json`);
+          writeFileSync(jobFile, JSON.stringify({ ...job, src, out: path, seed, sky: job.sky && { ...job.sky, path: sky } }));
+          const t = Date.now();
+          execFileSync(blender, ['-b', '--factory-startup', '-P', join(import.meta.dirname, 'cycles.py'), '--', jobFile], { stdio: 'ignore', timeout: 3600000 });
+          seconds.push((Date.now() - t) / 1000);
+        }
+        theirs.push(readFloats(path));
+      }
+      const ours: Float32Array[] = [];
+      for (const seed of [1, 2]) {
+        const r = await run(browser, { ...OURS, scene, w, h, bounces, spp: samples, seed, warmSpp: 2, where: 'page', timeoutMs: 900000, ...oursToo });
+        if (!r.pixels) throw new Error(`${scene}: ${r.error}`);
+        ours.push(r.pixels);
+      }
+      // For each block: the mean of the two seeds, and the variance of that mean from the two seeds' difference
+      const blocks = (pair: Float32Array[]): { mean: Float64Array; variance: Float64Array } => {
+        const [a, b] = [pair[0] ?? new Float32Array(), pair[1] ?? new Float32Array()];
+        const across = w / block;
+        const count = block * block;
+        const mean = new Float64Array(across * (h / block));
+        const variance = new Float64Array(mean.length);
+        for (let y = 0; y < h; y++) {
+          for (let x = 0; x < w; x++) {
+            const i = (y * w + x) * 4;
+            const at = Math.floor(y / block) * across + Math.floor(x / block);
+            const [pa, pb] = [((a[i] ?? 0) + (a[i + 1] ?? 0) + (a[i + 2] ?? 0)) / 3, ((b[i] ?? 0) + (b[i + 1] ?? 0) + (b[i + 2] ?? 0)) / 3];
+            mean[at] = (mean[at] ?? 0) + (pa + pb) / 2 / count;
+            variance[at] = (variance[at] ?? 0) + (pa - pb) ** 2 / 4 / count ** 2;
+          }
+        }
+        return { mean, variance };
+      };
+      const [o, c] = [blocks(ours), blocks(theirs)];
+      const total = (values: Float64Array): number => values.reduce((x, y) => x + y, 0);
+      let [square, noise, far] = [0, 0, 0];
+      let worst = { block: [0, 0], ours: 0, cycles: 0, percent: 0, errors: 0 };
+      o.mean.forEach((mine, i) => {
+        const [their, variance] = [c.mean[i] ?? 0, (o.variance[i] ?? 0) + (c.variance[i] ?? 0)];
+        const scale = Math.max((mine + their) / 2, 1e-6);
+        square += ((their - mine) / scale) ** 2;
+        noise += variance / scale ** 2;
+        const errors = Math.abs(their - mine) / Math.sqrt(variance + 1e-20);
+        if (errors > 3 && Math.abs(their - mine) > 0.005 * scale) far++;
+        if (errors > worst.errors && Math.abs(their - mine) > 0.005 * scale) worst = { block: [i % (w / block), Math.floor(i / (w / block))], ours: mine, cycles: their, percent: (their / mine - 1) * 100, errors };
+      });
+      const count = o.mean.length;
+      out[scene] = {
+        bounces,
+        cyclesSeconds: seconds,
+        cyclesOverOurs: total(c.mean) / total(o.mean),
+        wholeError: Math.sqrt(total(o.variance) + total(c.variance)) / total(o.mean),
+        blocksRmsPercent: 100 * Math.sqrt(square / count),
+        blocksNoisePercent: 100 * Math.sqrt(noise / count),
+        blocksBeyondNoisePercent: 100 * Math.sqrt(Math.max(0, square - noise) / count),
+        blocksOverThreeErrors: far,
+        blocks: count,
+        worst
+      };
+      console.log(scene, JSON.stringify(out[scene]));
+      const average = (pair: Float32Array[]): Float32Array => (pair[0] ?? new Float32Array()).map((v, i) => (v + (pair[1]?.[i] ?? 0)) / 2);
+      writeFileSync(join(show, `${scene}_ours.f32`), new Uint8Array(average(ours).buffer));
+      writeFileSync(join(show, `${scene}_cycles.f32`), new Uint8Array(average(theirs).buffer));
+    }
     return out;
   },
 

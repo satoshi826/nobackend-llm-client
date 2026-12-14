@@ -24,7 +24,8 @@ Ours against three-gpu-pathtracer 0.0.31 (TGP) and MuTracer 0.4.0 (MU), written 
   held-out scenes and on the scenes with stage 3b's materials; the seed is an argument; runs on the default limits with 6 storage buffers (7 where the light's kernel works) and no optional
   feature; no dependency; no bias switched on by default; within 0.03% of Mitsuba on the seven scenes that have a
   reference (drawn as Mitsuba draws surfaces); a white furnace of every kind of surface, glass among them, within
-  0.02% of the sky; checkpoint and resume give the same bits; least GPU memory.
+  0.02% of the sky; within 0.3% a block of Blender's Cycles on diffuse and metal surfaces, lights, textures and
+  BLEND (the section on Cycles has where the two differ, and why); checkpoint and resume give the same bits; least GPU memory.
 - Level: on balls of every kind under a picture of the sky with a small sun, and under a point, a spot and a
   directional light, time × relMSE is near TGP's (378 against 397, and 479 against 470 to 558). Sponza is ready in 0.6 to 0.7 s (taking it from three.js and preparing it), as TGP's is. MU's is ready in
   0.13 s.
@@ -206,6 +207,77 @@ the floor seen directly around the ball's and the ring's caustics, the part this
 
 Pictures (16 samples off, on, the long render; under them both denoised and 64 samples on; close-ups; beside
 three-gpu-pathtracer): `out/show/caustics/`.
+
+## Against Blender's Cycles
+
+`measure.ts cycles` (Blender 5.3.0, Cycles on Metal; `cycles.py`). A third reference beside Mitsuba and
+three-gpu-pathtracer, and the only one that reads the scenes from a glTF file with an importer of its own: three.js's
+exporter writes the scenes built in the page, Sponza is a file already. 640×360, 1,024 samples, two seeds of each
+renderer; Cycles with 12 bounces, ours with 13 surfaces (the same paths), nothing in Cycles that trades exactness
+for speed (no adaptive sampling, clamping or blurring of glossy paths, a box filter, lights without a size). In
+blocks of 40×40 pixels: the noise of a block's mean is taken from how far each renderer's two seeds are apart, and
+"beyond noise" is what is left of the blocks' root-mean-square difference after it.
+
+| Scene | Cycles over ours, whole image | Blocks: difference (rms) | of it noise | beyond noise | Worst block |
+|---|---|---|---|---|---|
+| Open room (one-sided walls, a rectangle light, an emitting panel, a metal ball) | −0.00% | 0.03% | 0.03% | 0.00% | within noise |
+| Dark rooms (diffuse, light through doorways) | −0.02% | 0.82% | 0.88% | 0.00% | within noise |
+| Metal balls, smooth to rough | −0.08% | 0.16% | 0.06% | 0.15% | −0.5% |
+| Field of instances (diffuse) | −0.12% | 0.24% | 0.02% | 0.24% | −0.5% |
+| Panes that are partly there (BLEND) | −0.06% | 0.22% | 0.02% | 0.22% | +0.6% |
+| Textured panels (placed, turned, repeated) | +0.03% | 0.30% | 0.02% | 0.30% | +1.4% |
+| Sky balls (a picture of the sky with a sun) | −0.35% | 0.74% | 0.19% | 0.71% | −0.9% |
+| Lamp balls (a point, a spot, a directional light) | +0.12% | 1.14% | 0.50% | 1.03% | +3.5% |
+| Shiny balls (the dielectric's layer) | +0.04% | 1.28% | 0.02% | 1.28% | +2.6% |
+| Layer balls (specular factor and colour) | −0.30% | 0.84% | 0.02% | 0.84% | −6.2% |
+| Coat balls | +0.03% | 0.99% | 0.04% | 0.99% | +6.2% |
+| Glass balls | +0.47% | 1.27% | 0.05% | 1.27% | +10.2% |
+| Film balls (iridescence) | −0.18% | 2.23% | 0.02% | 2.23% | −10.2% |
+| Brushed balls (anisotropy) | −0.23% | 2.94% | 0.06% | 2.94% | −15.1% |
+| Sheen balls | +0.39% | 8.04% | 0.04% | 8.04% | +58% |
+| Sponza, colour textures on diffuse surfaces only | −0.06% | 1.50% | 0.62% | 1.36% | −4.2% |
+| Sponza without its normal textures | +0.51% | 4.21% | 0.62% | 4.16% | +11.6% |
+| Sponza without the shiny layer | −0.32% | 5.52% | 0.68% | 5.48% | −16.0% |
+| Sponza with its maps | +0.13% | 3.35% | 0.64% | 3.29% | +3.2% |
+
+- **Agree** (within 0.3% a block, or within noise): diffuse and metal surfaces, light through many bounces,
+  emitting surfaces, the rectangle light, one-sided surfaces, BLEND, textures and where they are placed, the sky as
+  one colour. Under a picture of the sky and under lights without a size the difference is the next point's.
+- **Sponza** (the question this started from: the image means agree within 0.1%, one block 17% apart at 256
+  samples). The image mean says little: most of it is the sky seen through the roof. The dark blocks at 256 samples
+  have a noise of several percent, and under it two differences that are real and meant, with opposite signs:
+  - Normal textures: where the texture's normal faces away from the ray, or sends the path under the true surface,
+    Cycles ends the path. Ours mirrors it in the true surface, so that no light is lost (the header of the shader's
+    surface setup). Cycles is darker by up to 16% of a block. With ours set to end those paths too
+    (`--ours={"surface":"mitsuba"}` on the scene without the shiny layer) the difference beyond noise falls from
+    5.5% to 1.9%.
+  - The shiny layer of what is not metal: glTF gives its reflection by Schlick's formula from 4% head-on; Cycles
+    uses Fresnel's own for the index 1.5, which reflects more at slanted angles. On the shiny balls that is a ring
+    at each ball's rim (up to +2.6% a block), and it goes away with Fresnel's formula in ours (tried, not kept). In
+    Sponza, lit by bounces only, it adds up to +12% of a block.
+  With diffuse surfaces only the two renderers agree within 1.4% a block, without a pattern.
+- **Where the two mean different things**, not chased: sheen (Cycles has a fibre model of its own, glTF Charlie's
+  distribution), iridescence (Cycles's thin film is a formula of its own), anisotropy (the highlights have
+  another shape; which side of the import that comes from was not looked into), the clear coat's and the specular layer's Fresnel
+  (as the shiny layer above).
+- **Open: rough glass.** Glass of roughness 0.5 and 0.8 is up to 10% brighter in Cycles, the ball and the floor
+  beside it. Both keep all light (ours within 0.02% in the white furnace), so they differ in where the light lost
+  between facets is put back, and no reference here says which is nearer the truth.
+- **What `cycles.py` sets right in Cycles or its importer**, each seen as a difference first: lights without units
+  (three.js's 1 is the importer's unitless mode, not its watts); a spot's fade (the importer sets it from the
+  angles' ratio, glTF fades between their cosines); a one-sided surface is not there from behind (Cycles draws both
+  sides); glass without a thickness is a thin wall (the importer leaves it solid); a solid's absorption
+  (glTF: the colour after the distance; the importer's numbers mean another curve, which left red glass pale);
+  colour textures of 8 bits (Cycles mixes neighbours before taking the colour out of its sRGB coding, which
+  darkened the board texture by 3.4%; they go in decoded). And what three.js's exporter leaves out: a surface with
+  its back side only (the triangles are turned), the point a texture turns about (goes into the offset), rectangle
+  lights (passed beside the file). A point light's range is not in the comparison (no scene here
+  uses one).
+- Not compared: the caustic scenes (Cycles finds those paths from the eye only), and anything with a second set of
+  uvs.
+
+Pictures (ours, Cycles, where they differ by block: red where Cycles is brighter, full colour at 20%):
+`out/show/cycles/`.
 
 ## Stage 3b, first part: texture maps and the dielectric's shiny layer
 

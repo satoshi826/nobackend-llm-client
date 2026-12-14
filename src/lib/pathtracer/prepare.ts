@@ -37,7 +37,7 @@ export const INSTANCE_WORDS = 28;
  * front, −1: the back, 0: both), the sides emission leaves (an integer; 1: the front, 2: the back, added) | the
  * specular colour, the clear coat's strength | the clear coat's roughness, the sheen's colour | the sheen's
  * roughness, 1 where alpha is the share of rays the surface is there for (an integer), iridescence, the film's
- * index of refraction | the film's thickness, 3 unused
+ * index of refraction | the film's thickness, anisotropy, its direction's angle, 1 unused
  */
 export const MATERIAL_WORDS = 40;
 /** What a scene can use that costs shader code: the renderer leaves out what the scene does not use */
@@ -59,8 +59,9 @@ export const FEATURE_SHEEN = 2048;
 export const FEATURE_BLEND = 4096;
 export const FEATURE_IRIDESCENCE = 8192;
 export const FEATURE_UV_TRANSFORM = 16384;
+export const FEATURE_ANISOTROPY = 32768;
 export const ALL_FEATURES =
-  FEATURE_MAPS | FEATURE_SPECULAR | FEATURE_METAL | FEATURE_NORMALS | FEATURE_TRANSMISSION | FEATURE_ENVIRONMENT | FEATURE_PUNCTUAL | FEATURE_SIDES | FEATURE_TINT | FEATURE_COAT | FEATURE_AREA | FEATURE_SHEEN | FEATURE_BLEND | FEATURE_IRIDESCENCE | FEATURE_UV_TRANSFORM;
+  FEATURE_MAPS | FEATURE_SPECULAR | FEATURE_METAL | FEATURE_NORMALS | FEATURE_TRANSMISSION | FEATURE_ENVIRONMENT | FEATURE_PUNCTUAL | FEATURE_SIDES | FEATURE_TINT | FEATURE_COAT | FEATURE_AREA | FEATURE_SHEEN | FEATURE_BLEND | FEATURE_IRIDESCENCE | FEATURE_UV_TRANSFORM | FEATURE_ANISOTROPY;
 
 /** The sides emission leaves: 1 for the front, 2 for the back, added */
 const emittingSides = (material: Material): number =>
@@ -310,6 +311,7 @@ export function prepareScene(scene: Scene): PreparedScene {
     if ((material.alphaCutoff !== undefined || material.blend) && luminance(material.emission) > 0) throw new Error(`Material ${i} emits and has an alpha cutoff or is partly there: not supported`);
     if (material.blend) features |= FEATURE_BLEND;
     if ((material.iridescence ?? 0) > 0) features |= FEATURE_IRIDESCENCE;
+    if ((material.anisotropy ?? 0) > 0) features |= FEATURE_ANISOTROPY;
   });
   // An instance of a mesh without triangles is left out
   const placed = scene.instances.filter((instance) => (meshes[instance.mesh]?.count ?? 0) > 0);
@@ -482,7 +484,7 @@ export function prepareScene(scene: Scene): PreparedScene {
     floats[b + 22] = material.side === 'front' ? 1 : material.side === 'back' ? -1 : 0;
     words[b + 23] = emittingSides(material);
     words[b + 33] = material.blend ? 1 : 0;
-    floats.set([material.iridescence ?? 0, material.iridescenceIor ?? 1.3, material.iridescenceThickness ?? 400], b + 34);
+    floats.set([material.iridescence ?? 0, material.iridescenceIor ?? 1.3, material.iridescenceThickness ?? 400, material.anisotropy ?? 0, material.anisotropyRotation ?? 0], b + 34);
     floats.set([...(material.specularColor ?? [1, 1, 1]), material.clearcoat ?? 0, material.clearcoatRoughness ?? 0, ...(material.sheenColor ?? [0, 0, 0]), material.sheenRoughness ?? 0], b + 24);
   });
   floats.set(lightList, lightsAt);

@@ -46,7 +46,7 @@ fn probeBsdf(@builtin(global_invocation_id) id: vec3u) {
   let coated = albedoAt(wo.z, sqrt(coat.y));
   // The sheen: its colour and roughness
   let sheen = input[id.x * 8u + 6u];
-  let surface = Surface(a.xyz, a.w, b.x, wi.w, f0, albedo.x, albedo.y, b.y != 0.0, g.x, g.y, g.z != 0.0, through, coat.x, coat.y, coated.x, coated.y, sheen, entriesAt(wo.z, max(sheen.w, 0.07)).z, input[id.x * 8u + 7u].xyz);
+  let surface = Surface(a.xyz, a.w, b.x, wi.w, f0, albedo.x, albedo.y, b.y != 0.0, g.x, g.y, g.z != 0.0, through, coat.x, coat.y, coated.x, coated.y, sheen, entriesAt(wo.z, max(sheen.w, 0.07)).z, input[id.x * 8u + 7u].xyz, input[id.x * 8u + 7u].w);
   let e = evalBsdf(surface, wo.xyz, wi.xyz);
   output[id.x * 2u] = vec4f(e.value, e.pdf);
   output[id.x * 2u + 1u] = vec4f(sampleBsdf(surface, wo.xyz, b.z, b.w, wo.w), 0.0);
@@ -195,6 +195,8 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
     bsdfIn[i * 32 + 23] = Math.max((0.03 + 0.97 * u(i, 20)) ** 2, 1e-3);
     // Sheen on one in four
     if (i % 4 === 2) bsdfIn.set([u(i, 21), u(i, 22), u(i, 23), u(i, 24)], i * 32 + 24);
+    // The facets' alpha along x: the same, or up to four times as much (anisotropy) on one in six that is not a thin wall
+    bsdfIn[i * 32 + 31] = i % 6 === 4 && i % 7 !== 0 ? Math.min(alpha * (1 + 3 * u(i, 28)), 1) : alpha;
     // The metal's reflection: the base colour, or another on one in five
     bsdfIn.set(i % 5 === 3 ? [u(i, 25), u(i, 26), u(i, 27)] : [u(i, 2), u(i, 3), u(i, 4)], i * 32 + 28);
   }
@@ -214,7 +216,8 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
     const coat = { strength: f(b + 19), alpha: f(b + 23), once: coatOnce, edge: coatEdge };
     const sheen = { color: [f(b + 24), f(b + 25), f(b + 26)] as const, roughness: f(b + 27), albedo: sheenAlbedoAt(albedoTable(), 0, wo[2], Math.max(f(b + 27), 0.07)) };
     const mirror = [f(b + 28), f(b + 29), f(b + 30)] as const;
-    const surface = { coat, sheen, mirror, baseColor: [f(b), f(b + 1), f(b + 2)] as const, metallic: f(b + 3), alpha: f(b + 4), specular: f(b + 15), f0: [f(b + 20), f(b + 21), f(b + 22)] as const, once, edge, mitsuba: f(b + 5) !== 0, transmission: f(b + 16), eta, thin, through };
+    const alphaX = f(b + 31) === f(b + 4) ? undefined : f(b + 31);
+    const surface = { coat, sheen, mirror, alphaX, baseColor: [f(b), f(b + 1), f(b + 2)] as const, metallic: f(b + 3), alpha: f(b + 4), specular: f(b + 15), f0: [f(b + 20), f(b + 21), f(b + 22)] as const, once, edge, mitsuba: f(b + 5) !== 0, transmission: f(b + 16), eta, thin, through };
     const expected = evalBsdf(surface, wo, [f(b + 12), f(b + 13), f(b + 14)]);
     [...expected.value, expected.pdf].forEach((x, k) => {
       evalMax = Math.max(evalMax, Math.abs((bsdfOut[i * 8 + k] ?? 0) - x) / Math.max(Math.abs(x), 1e-3));

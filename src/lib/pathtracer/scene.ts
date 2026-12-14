@@ -101,6 +101,14 @@ export interface Material {
   /** 0 without it */
   clearcoatRoughness?: number;
   /**
+   * Anisotropy (glTF's), 0 to 1: the facets are rougher along one direction on the surface, which draws highlights
+   * out across it. Along that direction their α is roughness² carried towards 1 by anisotropy²; across it,
+   * roughness². For the metal, the dielectric's layer and solid glass; not the clear coat. 0 without it.
+   */
+  anisotropy?: number;
+  /** The direction, as an angle in radians from the texture's u towards up the image; 0 without it */
+  anisotropyRotation?: number;
+  /**
    * Iridescence (glTF's): how much of a thin film there is over the surface, 0 to 1, which colours what the metal
    * and the dielectric's layer reflect by the angle they are seen from (iridescence.ts). Not on glass. 0 without it.
    */

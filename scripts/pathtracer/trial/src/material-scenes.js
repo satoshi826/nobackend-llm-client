@@ -171,6 +171,29 @@ function uvs( geometry, values ) {
 }
 
 /**
+ * Balls whose facets are rougher one way (anisotropy) on a grey floor under a small lamp and a dim sky. Front row:
+ * steel with an anisotropy from 0.2 to 1. Back row: the direction turned by 0.8 and by a quarter turn, on gold, on
+ * a red dielectric, and on solid glass.
+ */
+function brushedBalls( add ) {
+
+	const ball = new THREE.SphereGeometry( 0.4, 64, 32 );
+	add( quad( [ - 6, 0, 6 ], [ 6, 0, 6 ], [ 6, 0, - 6 ], [ - 6, 0, - 6 ] ), { type: 'diffuse', color: [ 0.5, 0.5, 0.5 ] } );
+	add( quad( [ - 0.5, 4, - 0.5 ], [ 0.5, 4, - 0.5 ], [ 0.5, 4, 0.5 ], [ - 0.5, 4, 0.5 ] ), { type: 'emitter', radiance: [ 60, 60, 60 ] } );
+	[ 0.2, 0.4, 0.6, 0.8, 1 ].forEach( ( anisotropy, column ) => add( ball, { type: 'metal', color: [ 0.8, 0.8, 0.85 ], roughness: 0.3, anisotropy } ).position.set( column - 2, 0.4, 0.6 ) );
+	const back = [
+		{ type: 'metal', color: [ 0.8, 0.8, 0.85 ], roughness: 0.3, anisotropy: 0.8, anisotropyRotation: 0.8 },
+		{ type: 'metal', color: [ 0.8, 0.8, 0.85 ], roughness: 0.3, anisotropy: 0.8, anisotropyRotation: Math.PI / 2 },
+		{ type: 'metal', color: [ 0.9, 0.7, 0.3 ], roughness: 0.5, anisotropy: 0.7 },
+		{ type: 'dielectric', color: [ 0.7, 0.1, 0.1 ], roughness: 0.3, anisotropy: 0.8 },
+		{ type: 'glass', color: [ 1, 1, 1 ], roughness: 0.3, ior: 1.5, transmission: 1, anisotropy: 0.7 },
+	];
+	back.forEach( ( material, column ) => add( ball, material ).position.set( column - 2, 0.4, - 0.6 ) );
+	return { env: [ 0.3, 0.35, 0.4 ], camera: { fov: 40, pos: [ 0, 2.6, 4.8 ], target: [ 0, 0.3, 0 ] } };
+
+}
+
+/**
  * Balls of glass on a white floor under a lamp and a dim sky. Front row: solid, clear, from smooth to rough. Back
  * row: solid and smooth with the index of water, solid that takes blue and green from the light on its way through,
  * rough with a tinted surface, a thin-walled bubble, and half glass over red.
@@ -267,4 +290,4 @@ function everyKind( add, glassRoughness ) {
 
 }
 
-export const MATERIAL_SCENES = { shiny_balls: shinyBalls, glass_balls: glassBalls, sky_balls: skyBalls, lamp_balls: lampBalls, open_room: openRoom, layer_balls: layerBalls, coat_balls: coatBalls, sheen_balls: sheenBalls, blend_panes: blendPanes, film_balls: filmBalls, board_panels: boardPanels };
+export const MATERIAL_SCENES = { shiny_balls: shinyBalls, glass_balls: glassBalls, sky_balls: skyBalls, lamp_balls: lampBalls, open_room: openRoom, layer_balls: layerBalls, coat_balls: coatBalls, sheen_balls: sheenBalls, blend_panes: blendPanes, film_balls: filmBalls, board_panels: boardPanels, brushed_balls: brushedBalls };

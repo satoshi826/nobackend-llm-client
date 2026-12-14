@@ -69,6 +69,7 @@ const layersOf = mat => ( {
 	clearcoat: mat.clearcoat ?? 0, clearcoatRoughness: mat.clearcoatRoughness ?? 0,
 	sheen: mat.sheenColor ? 1 : 0, sheenColor: new THREE.Color().setRGB( ...( mat.sheenColor ?? [ 0, 0, 0 ] ) ), sheenRoughness: mat.sheenRoughness ?? 1,
 	transparent: mat.opacity !== undefined, opacity: mat.opacity ?? 1,
+	anisotropy: mat.anisotropy ?? 0, anisotropyRotation: mat.anisotropyRotation ?? 0,
 	iridescence: mat.iridescence ?? 0, iridescenceIOR: mat.iridescenceIor ?? 1.3, iridescenceThicknessMaximum: mat.iridescenceThickness ?? 400,
 } );
 

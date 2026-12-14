@@ -43,6 +43,11 @@ export interface Surface {
    * none.
    */
   coat?: { strength: number; alpha: number; once: number; edge: number };
+  /**
+   * The facets' α along the surface's x where it is not `alpha` (anisotropy): `alpha` is then the α along y. Not
+   * for a thin wall's way through.
+   */
+  alphaX?: number;
   /** What the metal reflects head-on, where a thin film makes it another colour than baseColor (iridescence.ts) */
   mirror?: Vec3;
   /**
@@ -185,11 +190,18 @@ function evalUnder(s: Surface, wo: Vec3, wi: Vec3): { value: Vec3; pdf: number }
   const none: { value: Vec3; pdf: number } = { value: [0, 0, 0], pdf: 0 };
   if (!(wo[2] > 0) || wi[2] === 0) return none;
   const a2 = s.alpha * s.alpha;
-  const lo = lambda(s.alpha, wo);
-  const li = lambda(s.alpha, wi);
+  const ax = s.alphaX;
+  // Smith's Λ and the facets' density, for facets with one α or with two
+  const shadow = (v: Vec3): number => (ax === undefined ? lambda(s.alpha, v) : (Math.sqrt(1 + (ax * ax * v[0] * v[0] + a2 * v[1] * v[1]) / (v[2] * v[2])) - 1) / 2);
+  const lo = shadow(wo);
+  const li = shadow(wi);
   const g1 = 1 / (1 + lo);
   const g2 = s.mitsuba ? g1 / (1 + li) : 1 / (1 + lo + li);
   const density = (h: Vec3): number => {
+    if (ax !== undefined) {
+      const stretched = (h[0] * h[0]) / (ax * ax) + (h[1] * h[1]) / a2 + h[2] * h[2];
+      return 1 / (Math.PI * ax * s.alpha * stretched * stretched);
+    }
     const k = h[2] * h[2] * (a2 - 1) + 1;
     return a2 / (Math.PI * k * k);
   };
@@ -253,12 +265,12 @@ function evalUnder(s: Surface, wo: Vec3, wi: Vec3): { value: Vec3; pdf: number }
 }
 
 /** A facet as wo sees them: a visible normal of the GGX distribution (Dupuy & Benyoub 2023, spherical caps) */
-function facet(alpha: number, wo: Vec3, u1: number, u2: number): Vec3 {
-  const std = normalize([wo[0] * alpha, wo[1] * alpha, wo[2]]);
+function facet(alpha: number, wo: Vec3, u1: number, u2: number, alphaX = alpha): Vec3 {
+  const std = normalize([wo[0] * alphaX, wo[1] * alpha, wo[2]]);
   const phi = 2 * Math.PI * u1;
   const z = (1 - u2) * (1 + std[2]) - std[2];
   const r = Math.sqrt(Math.max(0, 1 - z * z));
-  return normalize([(r * Math.cos(phi) + std[0]) * alpha, (r * Math.sin(phi) + std[1]) * alpha, z + std[2]]);
+  return normalize([(r * Math.cos(phi) + std[0]) * alphaX, (r * Math.sin(phi) + std[1]) * alpha, z + std[2]]);
 }
 
 /** A direction to go on in, chosen by uLobe (which part) and u1, u2 (where); null when there is none */
@@ -293,7 +305,7 @@ function sampleUnder(s: Surface, wo: Vec3, uLobe: number, u1: number, u2: number
     // own facets for what it lets through; solid glass by the facet
     const pick = uLobe < chance.facets ? -1 : (uLobe - chance.facets) / chance.glass;
     const crosses = s.thin && pick >= dielectric(wo[2], s.eta);
-    const m = facet(crosses ? thinAlpha(s.alpha, s.eta) : s.alpha, wo, u1, u2);
+    const m = crosses ? facet(thinAlpha(s.alpha, s.eta), wo, u1, u2) : facet(s.alpha, wo, u1, u2, s.alphaX);
     const cos = dot(wo, m);
     const mirror = add(scale(m, 2 * cos), scale(wo, -1));
     if (crosses) return mirror[2] > 0 ? [mirror[0], mirror[1], -mirror[2]] : null;

@@ -7,7 +7,7 @@
 import { ALBEDO_SIZE, GLASS_IOR_STEP, GLASS_IORS, GLASS_SIZE } from '../albedo.ts';
 import { MAX_DEPTH } from '../bvh.ts';
 import { ENVIRONMENT_HEADER } from '../environment.ts';
-import { ATTRIBUTE_WORDS, FEATURE_AREA, FEATURE_BLEND, FEATURE_COAT, FEATURE_IRIDESCENCE, FEATURE_UV_TRANSFORM, FEATURE_SHEEN, FEATURE_ENVIRONMENT, FEATURE_MAPS, FEATURE_METAL, FEATURE_NORMALS, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_SPECULAR, FEATURE_TINT, FEATURE_TRANSMISSION, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL_WORDS, TEXTURE_WORDS, TRIANGLE_WORDS } from '../prepare.ts';
+import { ATTRIBUTE_WORDS, FEATURE_ANISOTROPY, FEATURE_AREA, FEATURE_BLEND, FEATURE_COAT, FEATURE_IRIDESCENCE, FEATURE_UV_TRANSFORM, FEATURE_SHEEN, FEATURE_ENVIRONMENT, FEATURE_MAPS, FEATURE_METAL, FEATURE_NORMALS, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_SPECULAR, FEATURE_TINT, FEATURE_TRANSMISSION, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL_WORDS, TEXTURE_WORDS, TRIANGLE_WORDS } from '../prepare.ts';
 import * as rng from '../rng.ts';
 
 /** The most nodes a ray visits before it is given up (and counted): a broken tree must not hang the GPU */
@@ -401,6 +401,8 @@ struct Surface {
   sheenAlbedo: f32,
   // What the metal reflects head-on: base, or what a thin film makes of it (iridescence.ts)
   mirror: vec3f,
+  // The facets' alpha along the surface's x: 'alpha', or more with anisotropy ('alpha' is then the one along y)
+  alphaX: f32,
 }
 
 // The alpha of the facets with which a thin wall of glass lets light through (cpu/bsdf.ts)
@@ -520,6 +522,24 @@ fn filmF0(cosine: f32, base: vec3f, ior: f32, thickness: f32) -> vec3f {
   return clamp((max(reflected, vec3f(0.0)) - vec3f(edge)) / max(1.0 - edge, 1e-4), vec3f(0.0), vec3f(1.0));
 }
 
+// Smith's lambda and the facets' density for the surface's own facets, which anisotropy gives two alphas
+fn lambdaOf(s: Surface, v: vec3f) -> f32 {
+  if (${has(FEATURE_ANISOTROPY)} && s.alphaX != s.alpha) {
+    return (sqrt(1.0 + (s.alphaX * s.alphaX * v.x * v.x + s.alpha * s.alpha * v.y * v.y) / (v.z * v.z)) - 1.0) / 2.0;
+  }
+  return lambda(s.alpha, v);
+}
+
+fn densityOf(s: Surface, h: vec3f) -> f32 {
+  let a2 = s.alpha * s.alpha;
+  if (${has(FEATURE_ANISOTROPY)} && s.alphaX != s.alpha) {
+    let stretched = h.x * h.x / (s.alphaX * s.alphaX) + h.y * h.y / a2 + h.z * h.z;
+    return 1.0 / (PI * s.alphaX * s.alpha * stretched * stretched);
+  }
+  let k = h.z * h.z * (a2 - 1.0) + 1.0;
+  return a2 / (PI * k * k);
+}
+
 fn lambda(alpha: f32, v: vec3f) -> f32 {
   let z2 = v.z * v.z;
   return (sqrt(1.0 + alpha * alpha * (1.0 - z2) / z2) - 1.0) / 2.0;
@@ -611,9 +631,8 @@ fn evalUnder(s: Surface, wo: vec3f, wi: vec3f) -> Bsdf {
   if (!(wo.z > 0.0) || wi.z == 0.0) { return Bsdf(vec3f(0.0), 0.0); }
   let base = s.base;
   let metallic = s.metallic;
-  let a2 = s.alpha * s.alpha;
-  let lo = lambda(s.alpha, wo);
-  let li = lambda(s.alpha, wi);
+  let lo = lambdaOf(s, wo);
+  let li = lambdaOf(s, wi);
   let g1 = 1.0 / (1.0 + lo);
   let g2 = select(1.0 / (1.0 + lo + li), g1 / (1.0 + li), s.mitsuba);
   let chance = chances(s);
@@ -648,8 +667,7 @@ fn evalUnder(s: Surface, wo: vec3f, wi: vec3f) -> Bsdf {
     let oh = dot(wo, h);
     let ih = dot(wi, h);
     if (!(oh > 0.0 && ih < 0.0)) { return Bsdf(vec3f(0.0), 0.0); }
-    let k = h.z * h.z * (a2 - 1.0) + 1.0;
-    let d = a2 / (PI * k * k);
+    let d = densityOf(s, h);
     let through = 1.0 - dielectric(oh, s.eta);
     let bend = oh + s.eta * ih;
     let facets = oh * -ih * d / (wo.z * bend * bend);
@@ -659,8 +677,7 @@ fn evalUnder(s: Surface, wo: vec3f, wi: vec3f) -> Bsdf {
 
   let diffuse = wi.z / PI;
   let h = normalize(wo + wi);
-  let k = h.z * h.z * (a2 - 1.0) + 1.0;
-  let d = a2 / (PI * k * k);
+  let d = densityOf(s, h);
   let fresnel = pow(max(1.0 - dot(wo, h), 0.0), 5.0);
   let facets = d * g2 / (4.0 * wo.z);
   var mirrors = metallic * (s.mirror + (vec3f(1.0) - s.mirror) * fresnel) * facets;
@@ -685,12 +702,12 @@ fn evalUnder(s: Surface, wo: vec3f, wi: vec3f) -> Bsdf {
 }
 
 // A visible normal of the GGX distribution (Dupuy & Benyoub 2023, spherical caps)
-fn facet(alpha: f32, wo: vec3f, u1: f32, u2: f32) -> vec3f {
-  let stretched = normalize(vec3f(wo.x * alpha, wo.y * alpha, wo.z));
+fn facet(alphaX: f32, alpha: f32, wo: vec3f, u1: f32, u2: f32) -> vec3f {
+  let stretched = normalize(vec3f(wo.x * alphaX, wo.y * alpha, wo.z));
   let phi = 2.0 * PI * u1;
   let z = (1.0 - u2) * (1.0 + stretched.z) - stretched.z;
   let r = sqrt(max(0.0, 1.0 - z * z));
-  return normalize(vec3f((r * cos(phi) + stretched.x) * alpha, (r * sin(phi) + stretched.y) * alpha, z + stretched.z));
+  return normalize(vec3f((r * cos(phi) + stretched.x) * alphaX, (r * sin(phi) + stretched.y) * alpha, z + stretched.z));
 }
 
 // A direction to go on in; all zero when there is none
@@ -698,7 +715,7 @@ fn sampleBsdf(s: Surface, wo: vec3f, uLobe: f32, u1: f32, u2: f32) -> vec3f {
   if (!(${has(FEATURE_COAT)} && s.coat > 0.0)) { return sampleUnderCoat(s, wo, uLobe, u1, u2); }
   let chance = coatChance(s);
   if (uLobe >= chance) { return sampleUnderCoat(s, wo, (uLobe - chance) / (1.0 - chance), u1, u2); }
-  let m = facet(s.coatAlpha, wo, u1, u2);
+  let m = facet(s.coatAlpha, s.coatAlpha, wo, u1, u2);
   let mirror = m * (2.0 * dot(wo, m)) - wo;
   return select(vec3f(0.0), mirror, mirror.z > 0.0);
 }
@@ -730,7 +747,7 @@ fn sampleUnder(s: Surface, wo: vec3f, uLobe: f32, u1: f32, u2: f32) -> vec3f {
       if (crosses) { alpha = thinAlpha(alpha, s.eta); }
     }
     // A facet, then the mirror direction
-    let m = facet(alpha, wo, u1, u2);
+    let m = facet(select(s.alphaX, alpha, crosses), alpha, wo, u1, u2);
     let cosine = dot(wo, m);
     let mirror = m * (2.0 * cosine) - wo;
     if (crosses) { return select(vec3f(0.0), vec3f(mirror.xy, -mirror.z), mirror.z > 0.0); }
@@ -894,6 +911,8 @@ struct SurfacePoint {
   roughness: f32,
   // Radiance the point emits
   emission: vec3f,
+  // Along the texture's u on the surface (not of length 1; all zero where the material has no anisotropy)
+  along: vec3f,
 }
 
 fn surfaceAt(hit: Hit, direction: vec3f) -> SurfacePoint {
@@ -958,7 +977,15 @@ fn surfaceAt(hit: Hit, direction: vec3f) -> SurfacePoint {
       }
     }
   }
-  return SurfacePoint(ng, ns, front, material, baseColorAt(material, hit.triangle, hit.u, hit.v).rgb, metallic, roughness, emissionAt(material, hit.triangle, hit.u, hit.v));
+  var along = vec3f(0.0);
+  if (${has(FEATURE_ANISOTROPY)}) {
+    if (tables[material + 9u].y > 0.0) {
+      let last = attributes[ab + 3u];
+      let uv0 = vec2f(attributes[ab].w, attributes[ab + 1u].w);
+      along = e1 * (last.z - uv0.y) - e2 * (last.x - uv0.y);
+    }
+  }
+  return SurfacePoint(ng, ns, front, material, baseColorAt(material, hit.triangle, hit.u, hit.v).rgb, metallic, roughness, emissionAt(material, hit.triangle, hit.u, hit.v), along);
 }
 
 // Takes the path one segment further. False when the path has ended (its radiance is then final).
@@ -1048,17 +1075,33 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32) -> bool {
   let sgn = select(-1.0, 1.0, ns.z >= 0.0);
   let fa = -1.0 / (sgn + ns.z);
   let fb = ns.x * ns.y * fa;
-  let tangent = vec3f(1.0 + sgn * ns.x * ns.x * fa, sgn * fb, -sgn * ns.x);
-  let bitangent = vec3f(fb, sgn + ns.y * ns.y * fa, -ns.y);
+  var tangent = vec3f(1.0 + sgn * ns.x * ns.x * fa, sgn * fb, -sgn * ns.x);
+  var bitangent = vec3f(fb, sgn + ns.y * ns.y * fa, -ns.y);
+  let alpha = max(sp.roughness * sp.roughness, 1e-3);
+  var alphaX = alpha;
+  // The roughness the tables are read at: with two alphas, the one whose alpha squared is the mean of their squares
+  var rough = sqrt(alpha);
+  if (${has(FEATURE_ANISOTROPY)}) {
+    let strength = tables[sp.material + 9u].y;
+    let t = sp.along - ns * dot(sp.along, ns);
+    if (strength > 0.0 && dot(t, t) > 0.0) {
+      // The frame's x along the direction the facets are rougher in: the texture's u turned by the material's angle
+      let u = normalize(t);
+      let angle = tables[sp.material + 9u].z;
+      tangent = u * cos(angle) + cross(ns, u) * sin(angle);
+      bitangent = cross(ns, tangent);
+      alphaX = mix(alpha, 1.0, strength * strength);
+      rough = sqrt(sqrt(0.5 * (alphaX * alphaX + alpha * alpha)));
+    }
+  }
   let wo = vec3f(dot(-direction, tangent), dot(-direction, bitangent), dot(-direction, ns));
   if (!(wo.z > 0.0)) { return false; }
-  let alpha = max(sp.roughness * sp.roughness, 1e-3);
   var albedo = vec2f(1.0, 0.0);
-  if (${has(FEATURE_SPECULAR | FEATURE_METAL | FEATURE_TRANSMISSION)}) { albedo = albedoAt(wo.z, sqrt(alpha)); }
+  if (${has(FEATURE_SPECULAR | FEATURE_METAL | FEATURE_TRANSMISSION)}) { albedo = albedoAt(wo.z, rough); }
   let inside = !thin && !sp.front;
   var through = albedo.x;
   if (${has(FEATURE_TRANSMISSION)} && glass.w > 0.0) {
-    if (thin) { through = albedoAt(wo.z, sqrt(thinAlpha(alpha, ior))).x; } else { through = glassAt(wo.z, sqrt(alpha), ior, inside); }
+    if (thin) { through = albedoAt(wo.z, sqrt(thinAlpha(alpha, ior))).x; } else { through = glassAt(wo.z, rough, ior, inside); }
   }
   let specular = tables[sp.material + 2u].w;
   var f0 = vec3f(0.04 * specular);
@@ -1087,7 +1130,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32) -> bool {
     sheen = vec4f(tables[sp.material + 7u].yzw, tables[sp.material + 8u].x);
     sheenAlbedo = entriesAt(wo.z, max(sheen.w, 0.07)).z;
   }
-  let surface = Surface(sp.base, sp.metallic, alpha, specular, f0, albedo.x, albedo.y, mitsuba, glass.w, select(ior, 1.0 / ior, inside), thin, through, coat.x, coat.y, coat.z, coat.w, sheen, sheenAlbedo, mirror);
+  let surface = Surface(sp.base, sp.metallic, alpha, specular, f0, albedo.x, albedo.y, mitsuba, glass.w, select(ior, 1.0 / ior, inside), thin, through, coat.x, coat.y, coat.z, coat.w, sheen, sheenAlbedo, mirror, alphaX);
   let pos = origin + direction * hit.t;
   let dim = ${rng.DIM_BOUNCE}u + (*path).bounce * ${rng.DIMS_PER_BOUNCE}u;
 

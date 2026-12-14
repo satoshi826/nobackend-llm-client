@@ -2,7 +2,7 @@
 // of its objects is written down here, so the path tracer does not depend on a version of it.
 //
 // Read for now: meshes (positions, normals, the first uvs, the index, material groups), world matrices, and of a
-// material its color, metalness, roughness, emissive color and intensity, specularIntensity and specularColor, ior, clearcoat and its roughness, sheen with its colour and roughness, iridescence with its film's index and thickness, alphaTest, opacity and
+// material its color, metalness, roughness, emissive color and intensity, specularIntensity and specularColor, ior, clearcoat and its roughness, sheen with its colour and roughness, iridescence with its film's index and thickness, anisotropy and its rotation, alphaTest, opacity and
 // the maps for color, normal, roughness with metalness, and emission, and its side; point, spot and directional
 // lights (a point or spot light's decay is taken as 2, which is three.js's default) and rectangular area lights. Not
 // read yet: the background and environment maps, the other maps, texture transforms, skinning and morph targets.
@@ -87,6 +87,8 @@ interface MaterialLike {
   specularColor?: ColorLike;
   clearcoat?: number;
   clearcoatRoughness?: number;
+  anisotropy?: number;
+  anisotropyRotation?: number;
   iridescence?: number;
   iridescenceIOR?: number;
   /** The film's thickness in nm without a map of it (with one, the most it is) */
@@ -242,6 +244,10 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
     if ((source.clearcoat ?? 0) > 0) {
       made.clearcoat = source.clearcoat;
       made.clearcoatRoughness = source.clearcoatRoughness ?? 0;
+    }
+    if ((source.anisotropy ?? 0) > 0) {
+      made.anisotropy = source.anisotropy;
+      made.anisotropyRotation = source.anisotropyRotation ?? 0;
     }
     if ((source.iridescence ?? 0) > 0) {
       made.iridescence = source.iridescence;

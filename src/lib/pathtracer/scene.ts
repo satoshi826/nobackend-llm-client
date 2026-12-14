@@ -248,6 +248,12 @@ export interface RenderOptions {
    * to measure how far the two images are apart (the last bits, by the compiler's rounding).
    */
   features?: 'all';
+  /**
+   * Light that reaches a surface from a lamp by way of mirrors and clear glass only (a caustic) is found from the
+   * lamp's side too, and the two ways share it so that no light is counted twice or lost. For lamps that are
+   * surfaces, rectangles of light, and point and spot lights; not the sky or a directional light (GPU only).
+   */
+  caustics?: boolean;
 }
 
 /** Rays through the image plane: direction = normalize(forward + x·right + y·up) for x, y in [-1, 1], y up */

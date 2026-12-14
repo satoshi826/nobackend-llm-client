@@ -290,4 +290,65 @@ function everyKind( add, glassRoughness ) {
 
 }
 
-export const MATERIAL_SCENES = { shiny_balls: shinyBalls, glass_balls: glassBalls, sky_balls: skyBalls, lamp_balls: lampBalls, open_room: openRoom, layer_balls: layerBalls, coat_balls: coatBalls, sheen_balls: sheenBalls, blend_panes: blendPanes, film_balls: filmBalls, board_panels: boardPanels, brushed_balls: brushedBalls };
+/**
+ * Caustics: a clear glass ball and a polished metal ring on a grey floor before a grey wall, in a dark room. What
+ * the ball gathers on the floor and what the ring's inside throws there (a heart-shaped curve) reach the camera only
+ * as light → smooth surface → floor → eye. `light`: 'small' (a 10 cm square lamp), 'large' (a 1.5 m one of the same
+ * power, where every renderer finds the patches), 'point' (a light without a size: no path from the eye finds its
+ * caustics at all), 'tiny' (a 2 cm ball that sends what the point does, to check the point against). `extra`: 'mirror' (a mirror on the wall, in which the floor shows) or
+ * 'water' (the ball and ring gone; a rippled water surface over the floor, which is seen only through it).
+ */
+function caustics( light, extra ) {
+
+	return add => {
+
+		const floor = { type: 'diffuse', color: [ 0.7, 0.7, 0.7 ] };
+		add( quad( [ - 4, 0, 4 ], [ 4, 0, 4 ], [ 4, 0, - 4 ], [ - 4, 0, - 4 ] ), floor );
+		add( quad( [ - 4, 0, - 2 ], [ 4, 0, - 2 ], [ 4, 4, - 2 ], [ - 4, 4, - 2 ] ), { type: 'diffuse', color: [ 0.6, 0.6, 0.65 ] } );
+		if ( extra === 'water' ) {
+
+			// Ripples: two crossing waves, 6 cm high, on a 3 m square 40 cm over the floor
+			const water = new THREE.PlaneGeometry( 3, 3, 96, 96 );
+			water.rotateX( - Math.PI / 2 );
+			const at = water.attributes.position;
+			for ( let i = 0; i < at.count; i ++ ) at.setY( i, 0.4 + 0.03 * ( Math.sin( at.getX( i ) * 7 ) + Math.sin( at.getZ( i ) * 9 + at.getX( i ) * 3 ) ) );
+			water.computeVertexNormals();
+			add( water, { type: 'glass', color: [ 1, 1, 1 ], roughness: 0, ior: 1.33, transmission: 1 } );
+
+		} else {
+
+			add( new THREE.SphereGeometry( 0.5, 96, 48 ), { type: 'glass', color: [ 1, 1, 1 ], roughness: 0, ior: 1.5, transmission: 1 } ).position.set( - 0.9, 0.5, 0.2 );
+			add( new THREE.CylinderGeometry( 0.55, 0.55, 0.3, 128, 1, true ), { type: 'metal', roughness: 0.03, color: [ 0.95, 0.75, 0.4 ] } ).position.set( 0.9, 0.15, 0.3 );
+
+		}
+
+		if ( extra === 'mirror' ) add( quad( [ - 1.8, 0.05, - 1.99 ], [ 1.8, 0.05, - 1.99 ], [ 1.8, 2.2, - 1.99 ], [ - 1.8, 2.2, - 1.99 ] ), { type: 'metal', roughness: 0, color: [ 0.95, 0.95, 0.95 ] } );
+		// The lamp: over the right, towards the camera, shining down. 18 W a colour channel either way.
+		const [ x, y, z ] = [ 1.6, 3, 1.4 ];
+		const lights = [];
+		if ( light === 'point' ) {
+
+			const lamp = new THREE.PointLight( 0xffffff, 18 / Math.PI );
+			lamp.position.set( x, y, z );
+			lights.push( lamp );
+
+		} else if ( light === 'tiny' ) {
+
+			const radiance = 18 / Math.PI / ( Math.PI * 0.02 * 0.02 );
+			add( new THREE.SphereGeometry( 0.02, 32, 16 ), { type: 'emitter', radiance: [ radiance, radiance, radiance ] } ).position.set( x, y, z );
+
+		} else {
+
+			const h = light === 'small' ? 0.05 : 0.75;
+			const radiance = 18 / ( Math.PI * 4 * h * h );
+			add( quad( [ x - h, y, z - h ], [ x + h, y, z - h ], [ x + h, y, z + h ], [ x - h, y, z + h ] ), { type: 'emitter', radiance: [ radiance, radiance, radiance ] } );
+
+		}
+
+		return { env: [ 0.02, 0.02, 0.025 ], lights, camera: extra === 'water' ? { fov: 40, pos: [ 0, 3.2, 3.6 ], target: [ 0, 0.2, 0 ] } : { fov: 40, pos: [ 0, 2.4, 4.6 ], target: [ 0, 0.5, 0 ] } };
+
+	};
+
+}
+
+export const MATERIAL_SCENES = { caustic_small: caustics( 'small' ), caustic_large: caustics( 'large' ), caustic_point: caustics( 'point' ), caustic_tiny: caustics( 'tiny' ), caustic_mirror: caustics( 'small', 'mirror' ), caustic_water: caustics( 'small', 'water' ), shiny_balls: shinyBalls, glass_balls: glassBalls, sky_balls: skyBalls, lamp_balls: lampBalls, open_room: openRoom, layer_balls: layerBalls, coat_balls: coatBalls, sheen_balls: sheenBalls, blend_panes: blendPanes, film_balls: filmBalls, board_panels: boardPanels, brushed_balls: brushedBalls };

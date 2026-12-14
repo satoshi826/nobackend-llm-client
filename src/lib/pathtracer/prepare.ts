@@ -60,6 +60,11 @@ export const FEATURE_BLEND = 4096;
 export const FEATURE_IRIDESCENCE = 8192;
 export const FEATURE_UV_TRANSFORM = 16384;
 export const FEATURE_ANISOTROPY = 32768;
+/**
+ * Not a scene's own: asked for with a render (RenderOptions.caustics). The light's kernel (gpu/shader.ts LIGHT) finds
+ * the light that reaches a surface by way of mirrors and clear glass, and the path's kernel leaves it that share.
+ */
+export const FEATURE_CAUSTICS = 65536;
 export const ALL_FEATURES =
   FEATURE_MAPS | FEATURE_SPECULAR | FEATURE_METAL | FEATURE_NORMALS | FEATURE_TRANSMISSION | FEATURE_ENVIRONMENT | FEATURE_PUNCTUAL | FEATURE_SIDES | FEATURE_TINT | FEATURE_COAT | FEATURE_AREA | FEATURE_SHEEN | FEATURE_BLEND | FEATURE_IRIDESCENCE | FEATURE_UV_TRANSFORM | FEATURE_ANISOTROPY;
 

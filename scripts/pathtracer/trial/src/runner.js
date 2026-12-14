@@ -409,7 +409,7 @@ async function runOurs( cfg, canvas, out ) {
 	const { Renderer } = await import( '../../../../src/lib/pathtracer/index.ts' );
 	const { prepareScene } = await import( '../../../../src/lib/pathtracer/prepare.ts' );
 	const { testScene } = await import( '../../scenes.ts' );
-	const options = { width: cfg.w, height: cfg.h, samples: cfg.spp, maxBounces: cfg.bounces, rrStart: cfg.rrStart ?? 8, seed: cfg.seed ?? 1, frame: cfg.frame ?? 0, surface: cfg.surface, sampler: cfg.sampler, features: cfg.features };
+	const options = { width: cfg.w, height: cfg.h, samples: cfg.spp, maxBounces: cfg.bounces, rrStart: cfg.rrStart ?? 8, seed: cfg.seed ?? 1, frame: cfg.frame ?? 0, surface: cfg.surface, sampler: cfg.sampler, features: cfg.features, caustics: cfg.caustics ? true : undefined };
 	if ( cfg.mode === 'probe' ) {
 
 		const { probe } = await import( '../../probe.ts' );
@@ -487,6 +487,22 @@ async function runOurs( cfg, canvas, out ) {
 	}
 
 	if ( cfg.readback !== false ) out.pixels = await renderer.read();
+	if ( cfg.caustics ) {
+
+		// The light's kernel: its image is added to the render's, which was made to leave it that share
+		const { passes, paths, onlyLight } = cfg.caustics;
+		const t = performance.now();
+		const light = await renderer.caustics( scene, camera, options, passes, paths );
+		out.causticsMs = performance.now() - t;
+		const t2 = performance.now();
+		const again = await renderer.caustics( scene, camera, options, passes, paths );
+		out.causticsAgainMs = performance.now() - t2;
+		out.causticsSame = same( light, again );
+		out.arrays = { ...out.arrays, light };
+		if ( out.pixels ) for ( let i = 0; i < light.length; i ++ ) if ( i % 4 !== 3 ) out.pixels[ i ] = ( onlyLight ? 0 : out.pixels[ i ] ) + light[ i ];
+
+	}
+
 	if ( cfg.denoise ) await denoiseOurs( cfg, renderer, scene, camera, options, out );
 	out.mem = { ...mem };
 	renderer.destroy();
@@ -528,7 +544,7 @@ async function denoiseOurs( cfg, renderer, scene, camera, options, out ) {
 
 	}
 
-	out.arrays = { denoised: first, albedo: guides.albedo, normal: guides.normal };
+	out.arrays = { ...out.arrays, denoised: first, albedo: guides.albedo, normal: guides.normal };
 
 }
 

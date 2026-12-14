@@ -7,7 +7,7 @@
 import { ALBEDO_SIZE, GLASS_IOR_STEP, GLASS_IORS, GLASS_SIZE } from '../albedo.ts';
 import { MAX_DEPTH } from '../bvh.ts';
 import { ENVIRONMENT_HEADER } from '../environment.ts';
-import { ATTRIBUTE_WORDS, FEATURE_ANISOTROPY, FEATURE_AREA, FEATURE_BLEND, FEATURE_COAT, FEATURE_IRIDESCENCE, FEATURE_UV_TRANSFORM, FEATURE_SHEEN, FEATURE_ENVIRONMENT, FEATURE_MAPS, FEATURE_METAL, FEATURE_NORMALS, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_SPECULAR, FEATURE_TINT, FEATURE_TRANSMISSION, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL_WORDS, TEXTURE_WORDS, TRIANGLE_WORDS } from '../prepare.ts';
+import { ATTRIBUTE_WORDS, FEATURE_ANISOTROPY, FEATURE_AREA, FEATURE_CAUSTICS, FEATURE_BLEND, FEATURE_COAT, FEATURE_IRIDESCENCE, FEATURE_UV_TRANSFORM, FEATURE_SHEEN, FEATURE_ENVIRONMENT, FEATURE_MAPS, FEATURE_METAL, FEATURE_NORMALS, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_SPECULAR, FEATURE_TINT, FEATURE_TRANSMISSION, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL_WORDS, TEXTURE_WORDS, TRIANGLE_WORDS } from '../prepare.ts';
 import * as rng from '../rng.ts';
 
 /** The most nodes a ray visits before it is given up (and counted): a broken tree must not hang the GPU */
@@ -26,6 +26,81 @@ export const PARAMS_BYTES = 112;
 // code runs only for a material that uses it, but the compiler rounds the rest differently once it is there: built
 // with more features a scene's image differs in the last bits (measure.ts determinism says by how much).
 const has = (feature: number): string => `(FEATURES & ${feature}u) != 0u`;
+
+/**
+ * From a point a ray hit (sp, with its normals ns and ng, and its glass: glass, ior, thin) and the ray's direction:
+ * the surface as the lobes take it (surface), its frame (tangent, bitangent, ns) and the direction back along the ray
+ * in that frame (wo). Text, not a function: the path's kernel has it in place, and the light's kernel (LIGHT) in a
+ * function of its own. `fail` is what to do where the ray came from under the surface.
+ */
+const SHADING = (fail: string): string => /* wgsl */ `
+  // Where the shading normal is not the triangle's own it may face away from where the path came, or send the path
+  // under the true surface. Ending the path there darkens bumpy and smooth surfaces. Instead the normal that faces
+  // away is mirrored in the true surface, and so is a direction that goes under it: no light is lost.
+  let mitsuba = params.mitsuba != 0u;
+  let bent = ${has(FEATURE_NORMALS)} && !mitsuba;
+  if (bent && !(dot(-direction, ns) > 0.0)) { ns = ng * (2.0 * dot(ns, ng)) - ns; }
+  // Two unit vectors that make a right-handed frame with ns (Duff et al. 2017)
+  let sgn = select(-1.0, 1.0, ns.z >= 0.0);
+  let fa = -1.0 / (sgn + ns.z);
+  let fb = ns.x * ns.y * fa;
+  var tangent = vec3f(1.0 + sgn * ns.x * ns.x * fa, sgn * fb, -sgn * ns.x);
+  var bitangent = vec3f(fb, sgn + ns.y * ns.y * fa, -ns.y);
+  let alpha = max(sp.roughness * sp.roughness, 1e-3);
+  var alphaX = alpha;
+  // The roughness the tables are read at: with two alphas, the one whose alpha squared is the mean of their squares
+  var rough = sqrt(alpha);
+  if (${has(FEATURE_ANISOTROPY)}) {
+    let strength = tables[sp.material + 9u].y;
+    let t = sp.along - ns * dot(sp.along, ns);
+    if (strength > 0.0 && dot(t, t) > 0.0) {
+      // The frame's x along the direction the facets are rougher in: the texture's u turned by the material's angle
+      let u = normalize(t);
+      let angle = tables[sp.material + 9u].z;
+      tangent = u * cos(angle) + cross(ns, u) * sin(angle);
+      bitangent = cross(ns, tangent);
+      alphaX = mix(alpha, 1.0, strength * strength);
+      rough = sqrt(sqrt(0.5 * (alphaX * alphaX + alpha * alpha)));
+    }
+  }
+  let wo = vec3f(dot(-direction, tangent), dot(-direction, bitangent), dot(-direction, ns));
+  if (!(wo.z > 0.0)) { ${fail} }
+  var albedo = vec2f(1.0, 0.0);
+  if (${has(FEATURE_SPECULAR | FEATURE_METAL | FEATURE_TRANSMISSION)}) { albedo = albedoAt(wo.z, rough); }
+  let inside = !thin && !sp.front;
+  var through = albedo.x;
+  if (${has(FEATURE_TRANSMISSION)} && glass.w > 0.0) {
+    if (thin) { through = albedoAt(wo.z, sqrt(thinAlpha(alpha, ior))).x; } else { through = glassAt(wo.z, rough, ior, inside); }
+  }
+  let specular = tables[sp.material + 2u].w;
+  var f0 = vec3f(0.04 * specular);
+  if (${has(FEATURE_TINT)}) {
+    let head = (tables[sp.material + 5u].x - 1.0) / (tables[sp.material + 5u].x + 1.0);
+    f0 = min(tables[sp.material + 6u].xyz * (head * head), vec3f(1.0)) * specular;
+  }
+  var coat = vec4f(0.0, 1.0, 1.0, 0.0);
+  if (${has(FEATURE_COAT)}) {
+    let rough = tables[sp.material + 7u].x;
+    let coatAlpha = max(rough * rough, 1e-3);
+    coat = vec4f(tables[sp.material + 6u].w, coatAlpha, albedoAt(wo.z, sqrt(coatAlpha)));
+  }
+  var mirror = sp.base;
+  if (${has(FEATURE_IRIDESCENCE)}) {
+    let film = tables[sp.material + 8u].zw;
+    if (film.x > 0.0) {
+      let thickness = tables[sp.material + 9u].x;
+      if (sp.metallic < 1.0) { f0 = mix(f0, filmF0(wo.z, f0, film.y, thickness), film.x); }
+      if (sp.metallic > 0.0) { mirror = mix(mirror, filmF0(wo.z, mirror, film.y, thickness), film.x); }
+    }
+  }
+  var sheen = vec4f(0.0);
+  var sheenAlbedo = 0.0;
+  if (${has(FEATURE_SHEEN)}) {
+    sheen = vec4f(tables[sp.material + 7u].yzw, tables[sp.material + 8u].x);
+    sheenAlbedo = entriesAt(wo.z, max(sheen.w, 0.07)).z;
+  }
+  let surface = Surface(sp.base, sp.metallic, alpha, specular, f0, albedo.x, albedo.y, mitsuba, glass.w, select(ior, 1.0 / ior, inside), thin, through, coat.x, coat.y, coat.z, coat.w, sheen, sheenAlbedo, mirror, alphaX);
+`;
 
 export const FUNCTIONS = /* wgsl */ `
 // The FEATURE_ bits (prepare.ts) the shader is built with
@@ -779,6 +854,23 @@ fn scatter(s: Surface, tangent: vec3f, bitangent: vec3f, ns: vec3f, ng: vec3f, b
   return bsdf;
 }
 
+// ---- caustics: the light that leaves a lamp, meets a mirror or clear glass first (a link) and reaches the eye
+// Two kernels find it: the path's, which must find the lamp from the link, and the light's (LIGHT), which follows it
+// from the lamp and joins every surface after the link to the eye. For each such path the light's kernel takes
+// causticShare of it and the path's kernel the rest, both from the same numbers, so none is counted twice or lost.
+
+// A surface is a link of the chain when it is smooth and a metal or glass
+const CAUSTIC_ROUGHNESS = 0.25;
+fn causticLink(roughness: f32, metallic: f32, transmission: f32) -> bool {
+  return roughness < CAUSTIC_ROUGHNESS && (metallic > 0.5 || transmission > 0.5);
+}
+
+// The light's kernel's share, in 32767ths, where the path's kernel left the surface seen in a direction it chose
+// with the density pdf: all on a rough surface (a small density), none in a mirror
+fn causticShare(pdf: f32) -> u32 {
+  return u32(32767.0 * (1.0 - smoothstep(0.5, 2.0, pdf)) + 0.5);
+}
+
 // ---- a path (cpu/render.ts)
 
 fn powerHeuristic(a: f32, b: f32) -> f32 { return a * a / (a * a + b * b); }
@@ -993,7 +1085,17 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32) -> bool {
   let origin = (*path).origin;
   let direction = (*path).direction;
   // This segment's ray, and after it (+ 1, 2, 3) the shadow rays from its end
-  let segmentKey = hash32(key ^ hash32(index + (*path).bounce * 0x9e3779b9u)) & 0xfffffffcu;
+  // The scatterings so far. Above them, where the light's kernel works too (FEATURE_CAUSTICS): the share that kernel
+  // takes of a lamp this path finds by way of a link, in 32767ths (causticShare), and in the top bit whether the
+  // surface the path is leaving is a link
+  let bounce = (*path).bounce & 0xffffu;
+  var share = ((*path).bounce >> 16u) & 0x7fffu;
+  var link = false;
+  // What is this kernel's of a lamp the path's own ray finds, and of one looked for from this point
+  var own = 1.0;
+  var ownLamp = 1.0;
+  if (${has(FEATURE_CAUSTICS)} && bounce >= 2u && ((*path).bounce >> 31u) != 0u) { own = 1.0 - f32(share) / 32767.0; }
+  let segmentKey = hash32(key ^ hash32(index + bounce * 0x9e3779b9u)) & 0xfffffffcu;
   rayKey = segmentKey;
   let hit = closest(origin, direction, INF, (*path).instance, (*path).triangle);
   // The rectangles of light the ray crosses before its hit, from the side they shine to: no surface, so the ray goes
@@ -1016,7 +1118,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32) -> bool {
       if (!(u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > 0.0 && t < hit.t)) { continue; }
       let emission = tables[lb + 3u].xyz;
       let lightPdf = luminance(emission) * t * t / (tables[1].x * -dot(normalize(cross(e1, e2)), direction));
-      (*path).radiance += (*path).throughput * emission * powerHeuristic((*path).lastPdf, lightPdf);
+      (*path).radiance += (*path).throughput * emission * (own * powerHeuristic((*path).lastPdf, lightPdf));
     }
   }
   // The environment map, where the scene has one: a point on a light is looked for there with the chance skyShare
@@ -1050,7 +1152,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32) -> bool {
       let lightPdf = power * hit.t * hit.t / (totalPower * -dot(ng, direction));
       weight = powerHeuristic((*path).lastPdf, lightPdf);
     }
-    (*path).radiance += (*path).throughput * sp.emission * weight;
+    (*path).radiance += (*path).throughput * sp.emission * (weight * own);
   }
   // Solid glass takes from the light that crosses it, by the length of the way inside (Beer's law). A ray that meets
   // the glass from behind has come that way.
@@ -1063,76 +1165,14 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32) -> bool {
     thin = bitcast<u32>(tables[sp.material + 5u].y) != 0u;
     if (glass.w > 0.0 && !thin && !sp.front) { (*path).throughput *= exp(-glass.xyz * hit.t); }
   }
-  if ((*path).bounce >= params.maxBounces) { return false; }
+  if (bounce >= params.maxBounces) { return false; }
+  if (${has(FEATURE_CAUSTICS)} && bounce >= 1u) {
+    link = causticLink(sp.roughness, sp.metallic, glass.w);
+    if (link) { ownLamp = 1.0 - f32(share) / 32767.0; }
+  }
 
-  // Where the shading normal is not the triangle's own it may face away from where the path came, or send the path
-  // under the true surface. Ending the path there darkens bumpy and smooth surfaces. Instead the normal that faces
-  // away is mirrored in the true surface, and so is a direction that goes under it: no light is lost.
-  let mitsuba = params.mitsuba != 0u;
-  let bent = ${has(FEATURE_NORMALS)} && !mitsuba;
-  if (bent && !(dot(-direction, ns) > 0.0)) { ns = ng * (2.0 * dot(ns, ng)) - ns; }
-  // Two unit vectors that make a right-handed frame with ns (Duff et al. 2017)
-  let sgn = select(-1.0, 1.0, ns.z >= 0.0);
-  let fa = -1.0 / (sgn + ns.z);
-  let fb = ns.x * ns.y * fa;
-  var tangent = vec3f(1.0 + sgn * ns.x * ns.x * fa, sgn * fb, -sgn * ns.x);
-  var bitangent = vec3f(fb, sgn + ns.y * ns.y * fa, -ns.y);
-  let alpha = max(sp.roughness * sp.roughness, 1e-3);
-  var alphaX = alpha;
-  // The roughness the tables are read at: with two alphas, the one whose alpha squared is the mean of their squares
-  var rough = sqrt(alpha);
-  if (${has(FEATURE_ANISOTROPY)}) {
-    let strength = tables[sp.material + 9u].y;
-    let t = sp.along - ns * dot(sp.along, ns);
-    if (strength > 0.0 && dot(t, t) > 0.0) {
-      // The frame's x along the direction the facets are rougher in: the texture's u turned by the material's angle
-      let u = normalize(t);
-      let angle = tables[sp.material + 9u].z;
-      tangent = u * cos(angle) + cross(ns, u) * sin(angle);
-      bitangent = cross(ns, tangent);
-      alphaX = mix(alpha, 1.0, strength * strength);
-      rough = sqrt(sqrt(0.5 * (alphaX * alphaX + alpha * alpha)));
-    }
-  }
-  let wo = vec3f(dot(-direction, tangent), dot(-direction, bitangent), dot(-direction, ns));
-  if (!(wo.z > 0.0)) { return false; }
-  var albedo = vec2f(1.0, 0.0);
-  if (${has(FEATURE_SPECULAR | FEATURE_METAL | FEATURE_TRANSMISSION)}) { albedo = albedoAt(wo.z, rough); }
-  let inside = !thin && !sp.front;
-  var through = albedo.x;
-  if (${has(FEATURE_TRANSMISSION)} && glass.w > 0.0) {
-    if (thin) { through = albedoAt(wo.z, sqrt(thinAlpha(alpha, ior))).x; } else { through = glassAt(wo.z, rough, ior, inside); }
-  }
-  let specular = tables[sp.material + 2u].w;
-  var f0 = vec3f(0.04 * specular);
-  if (${has(FEATURE_TINT)}) {
-    let head = (tables[sp.material + 5u].x - 1.0) / (tables[sp.material + 5u].x + 1.0);
-    f0 = min(tables[sp.material + 6u].xyz * (head * head), vec3f(1.0)) * specular;
-  }
-  var coat = vec4f(0.0, 1.0, 1.0, 0.0);
-  if (${has(FEATURE_COAT)}) {
-    let rough = tables[sp.material + 7u].x;
-    let coatAlpha = max(rough * rough, 1e-3);
-    coat = vec4f(tables[sp.material + 6u].w, coatAlpha, albedoAt(wo.z, sqrt(coatAlpha)));
-  }
-  var mirror = sp.base;
-  if (${has(FEATURE_IRIDESCENCE)}) {
-    let film = tables[sp.material + 8u].zw;
-    if (film.x > 0.0) {
-      let thickness = tables[sp.material + 9u].x;
-      if (sp.metallic < 1.0) { f0 = mix(f0, filmF0(wo.z, f0, film.y, thickness), film.x); }
-      if (sp.metallic > 0.0) { mirror = mix(mirror, filmF0(wo.z, mirror, film.y, thickness), film.x); }
-    }
-  }
-  var sheen = vec4f(0.0);
-  var sheenAlbedo = 0.0;
-  if (${has(FEATURE_SHEEN)}) {
-    sheen = vec4f(tables[sp.material + 7u].yzw, tables[sp.material + 8u].x);
-    sheenAlbedo = entriesAt(wo.z, max(sheen.w, 0.07)).z;
-  }
-  let surface = Surface(sp.base, sp.metallic, alpha, specular, f0, albedo.x, albedo.y, mitsuba, glass.w, select(ior, 1.0 / ior, inside), thin, through, coat.x, coat.y, coat.z, coat.w, sheen, sheenAlbedo, mirror, alphaX);
-  let pos = origin + direction * hit.t;
-  let dim = ${rng.DIM_BOUNCE}u + (*path).bounce * ${rng.DIMS_PER_BOUNCE}u;
+${SHADING('return false;')}  let pos = origin + direction * hit.t;
+  let dim = ${rng.DIM_BOUNCE}u + bounce * ${rng.DIMS_PER_BOUNCE}u;
 
   // A point on a light: in the sky or on an emitting triangle
   let lightCount = tableWord(3u);
@@ -1177,7 +1217,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32) -> bool {
       let lightPdf = luminance(tables[lb + 3u].xyz) * dist * dist / (totalPower * cosLight);
       rayKey = segmentKey + 2u;
       if (bsdf.pdf > 0.0 && !occluded(pos, wi, dist * (1.0 - 1e-4), hit.instance, hit.triangle)) {
-        (*path).radiance += (*path).throughput * bsdf.value * radiance * (powerHeuristic(lightPdf, bsdf.pdf) / lightPdf);
+        (*path).radiance += (*path).throughput * bsdf.value * radiance * (ownLamp * powerHeuristic(lightPdf, bsdf.pdf) / lightPdf);
       }
     }
   }
@@ -1210,7 +1250,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32) -> bool {
       let bsdf = scatter(surface, tangent, bitangent, ns, ng, bent, wo, light.wi);
       rayKey = segmentKey + 3u;
       if (bsdf.pdf > 0.0 && !occluded(pos, light.wi, light.dist * (1.0 - 1e-4), hit.instance, hit.triangle)) {
-        (*path).radiance += (*path).throughput * bsdf.value * light.irradiance * (total / chosen);
+        (*path).radiance += (*path).throughput * bsdf.value * light.irradiance * (total / chosen * select(ownLamp, 1.0, light.dist == INF));
       }
     }
   }
@@ -1228,8 +1268,10 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32) -> bool {
   let bsdf = scatter(surface, tangent, bitangent, ns, ng, bent, wo, wi);
   if (!(bsdf.pdf > 0.0)) { return false; }
   (*path).throughput *= bsdf.value / bsdf.pdf;
-  (*path).bounce += 1u;
-  if ((*path).bounce >= params.rrStart) {
+  // From the first surface on, the light's kernel takes the less of a lamp found the better this direction was chosen
+  if (${has(FEATURE_CAUSTICS)} && bounce == 0u) { share = causticShare(bsdf.pdf); }
+  (*path).bounce = (bounce + 1u) | (share << 16u) | (u32(link) << 31u);
+  if (bounce + 1u >= params.rrStart) {
     let t = (*path).throughput;
     // Inside solid glass radiance is larger by the square of the index and the weight smaller: the roulette judges
     // the weight as it will be outside again
@@ -1368,6 +1410,232 @@ fn guides(@builtin(global_invocation_id) id: vec3u) {
   accum[pixel] = vec4f(albedo / n, 1.0);
   accum[params.width * params.height + pixel] = vec4f(normal / n, 1.0);
   if (cutoffs > 0u) { atomicAdd(&state.cutoff, cutoffs); }
+}
+`;
+
+/**
+ * The light's kernel (RenderOptions.caustics): a path from a lamp through the chain of mirrors and clear glass; at
+ * the first surface after at least one link it is joined to the eye and added to the pixel it shows in. The sums are
+ * whole numbers (SPLAT_UNIT to a unit of radiance, rounded up or down by chance so that nothing is lost), added
+ * atomically: the order paths arrive in does not change them, so the image is the same bits every time. 'settle'
+ * moves a pass's sums into the image's own.
+ *
+ * It is given the uniform block with other meanings: tileStart is the pass, sliceStart the first path of the
+ * dispatch. The image's sums (binding 6) are the light's own image here.
+ */
+export const LIGHT = /* wgsl */ `
+@group(1) @binding(0) var<storage, read_write> splats: array<atomic<u32>>;
+const SPLAT_UNIT = 1024.0;
+
+// A surface as the path's kernel would have it for a ray that arrived along 'direction'
+struct Shaded {
+  ok: bool,
+  surface: Surface,
+  tangent: vec3f,
+  bitangent: vec3f,
+  ns: vec3f,
+  ng: vec3f,
+  wo: vec3f,
+  bent: bool,
+  link: bool,
+  glass: vec4f,
+  thin: bool,
+  front: bool,
+}
+
+fn shadeFor(hit: Hit, direction: vec3f) -> Shaded {
+  var out: Shaded;
+  out.ok = false;
+  let sp = surfaceAt(hit, direction);
+  let ng = sp.ng;
+  var ns = sp.ns;
+  var glass = vec4f(0.0);
+  var ior = 1.5;
+  var thin = true;
+  if (${has(FEATURE_TRANSMISSION)}) {
+    glass = tables[sp.material + 4u];
+    ior = tables[sp.material + 5u].x;
+    thin = bitcast<u32>(tables[sp.material + 5u].y) != 0u;
+  }
+  out.ng = ng;
+  out.glass = glass;
+  out.thin = thin;
+  out.front = sp.front;
+  out.link = causticLink(sp.roughness, sp.metallic, glass.w);
+${SHADING('return out;')}
+  out.ok = true;
+  out.surface = surface;
+  out.tangent = tangent;
+  out.bitangent = bitangent;
+  out.ns = ns;
+  out.wo = wo;
+  out.bent = bent;
+  return out;
+}
+
+fn splat(pixel: u32, value: vec3f, noise: u32) {
+  for (var c = 0u; c < 3u; c++) {
+    let v = min(value[c] * SPLAT_UNIT, 1.0e9) + f32(hash32(noise + c) >> 8u) / 16777216.0;
+    atomicAdd(&splats[pixel * 4u + c], u32(v));
+  }
+}
+
+@compute @workgroup_size(64)
+fn light(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x >= params.sliceCount) { return; }
+  let round = params.tileStart;
+  let key = pixelKey(params.seed ^ 0x6c696768u, params.frame, params.sliceStart + id.x);
+  cutoffs = 0u;
+
+  // A lamp, by the light it sends out: an emitting triangle or a light without a size (not a directional one)
+  let lightCount = tableWord(3u);
+  let lights = tableWord(2u) >> 2u;
+  let triangleShare = tables[1].x * (1.0 - tables[1].z);
+  let trianglePower = select(0.0, PI * triangleShare, lightCount > 0u);
+  var pointPower = 0.0;
+  if (${has(FEATURE_PUNCTUAL)}) {
+    for (var i = 0u; i < tableWord(7u); i++) {
+      let lb = lights + (lightCount + i) * ${LIGHT_WORDS / 4}u;
+      if (bitcast<u32>(tables[lb + 2u].w) != 2u) { pointPower += 4.0 * PI * luminance(tables[lb + 3u].xyz); }
+    }
+  }
+  let total = trianglePower + pointPower;
+  if (!(total > 0.0)) { return; }
+  let u = independent(key, round, 0u) * total;
+  let u1 = independent(key, round, 1u);
+  let u2 = independent(key, round, 2u);
+  var origin: vec3f;
+  var direction: vec3f;
+  var beta: vec3f;
+  if (u < pointPower) {
+    var left = u;
+    var lb = 0u;
+    for (var i = 0u; i < tableWord(7u); i++) {
+      let at = lights + (lightCount + i) * ${LIGHT_WORDS / 4}u;
+      if (bitcast<u32>(tables[at + 2u].w) == 2u) { continue; }
+      lb = at;
+      let power = 4.0 * PI * luminance(tables[at + 3u].xyz);
+      if (left < power) { break; }
+      left -= power;
+    }
+    origin = tables[lb].xyz;
+    let z = 1.0 - 2.0 * u1;
+    let ring = sqrt(max(0.0, 1.0 - z * z));
+    direction = vec3f(ring * cos(2.0 * PI * u2), ring * sin(2.0 * PI * u2), z);
+    let cone = tables[lb + 2u];
+    let cosine = dot(direction, tables[lb + 1u].xyz);
+    var intensity = tables[lb + 3u].xyz;
+    if (cone.y > cone.x) { intensity *= smoothstep(cone.x, cone.y, cosine); } else if (!(cosine > cone.x)) { intensity = vec3f(0.0); }
+    beta = intensity * (total / luminance(tables[lb + 3u].xyz));
+  } else {
+    let chance = (u - pointPower) / trianglePower;
+    var lo = 0u;
+    var hi = lightCount - 1u;
+    while (lo < hi) {
+      let mid = (lo + hi) >> 1u;
+      if (chance < tables[lights + mid * ${LIGHT_WORDS / 4}u].w) { hi = mid; } else { lo = mid + 1u; }
+    }
+    let lb = lights + lo * ${LIGHT_WORDS / 4}u;
+    let le1 = tables[lb + 1u].xyz;
+    let le2 = tables[lb + 2u].xyz;
+    let su = sqrt(u1);
+    let material = bitcast<u32>(tables[lb + 3u].w) >> 2u;
+    let radiance = emissionAt(material, bitcast<u32>(tables[lb + 2u].w), su * (1.0 - u2), su * u2);
+    var n = normalize(cross(le1, le2));
+    var ways = 1.0;
+    if (${has(FEATURE_SIDES)}) {
+      let sides = bitcast<u32>(tables[material + 5u].w);
+      if (sides == 3u) {
+        ways = 2.0;
+        if (independent(key, round, 5u) < 0.5) { n = -n; }
+      } else if (sides == 2u) { n = -n; }
+    }
+    origin = tables[lb].xyz + le1 * (su * (1.0 - u2)) + le2 * (su * u2) + n * tables[1].y;
+    let local = cosineWeighted(independent(key, round, 3u), independent(key, round, 4u));
+    let sgn = select(-1.0, 1.0, n.z >= 0.0);
+    let fa = -1.0 / (sgn + n.z);
+    let fb = n.x * n.y * fa;
+    direction = vec3f(1.0 + sgn * n.x * n.x * fa, sgn * fb, -sgn * n.x) * local.x + vec3f(fb, sgn + n.y * n.y * fa, -n.y) * local.y + n * local.z;
+    beta = radiance * (ways * PI * triangleShare / luminance(tables[lb + 3u].xyz) * (total / trianglePower));
+  }
+
+  var skipInstance = NONE;
+  var skipTriangle = NONE;
+  let film = 4.0 * length(params.camRight) * length(params.camUp);
+  // links: the surfaces passed so far
+  for (var links = 0u; links < params.maxBounces; links++) {
+    rayKey = hash32(key ^ hash32(round + (links + 1u) * 0x9e3779b9u)) & 0xfffffffcu;
+    let hit = closest(origin, direction, INF, skipInstance, skipTriangle);
+    if (hit.instance == NONE) { break; }
+    let pos = origin + direction * hit.t;
+    let toLight = -direction;
+    let a = shadeFor(hit, direction);
+    if (a.glass.w > 0.0 && !a.thin && !a.front) { beta *= exp(-a.glass.xyz * hit.t); }
+    let cosIn = max(abs(dot(toLight, a.ng)), 1e-4);
+    if (links >= 1u) {
+      // Joined to the eye: the pixel the point shows in, and what the path's kernel would make of this light there
+      let toEye = params.camPos - pos;
+      let dist = length(toEye);
+      let we = toEye / dist;
+      let depth = -dot(toEye, params.camForward);
+      if (depth > 0.0) {
+        let px = (-dot(toEye, params.camRight) / (dot(params.camRight, params.camRight) * depth) + 1.0) * 0.5;
+        let py = (1.0 + dot(toEye, params.camUp) / (dot(params.camUp, params.camUp) * depth)) * 0.5;
+        if (px >= 0.0 && px < 1.0 && py >= 0.0 && py < 1.0) {
+          let c = shadeFor(hit, -we);
+          if (c.ok) {
+            let bsdf = scatter(c.surface, c.tangent, c.bitangent, c.ns, c.ng, c.bent, c.wo, toLight);
+            rayKey += 1u;
+            if (bsdf.pdf > 0.0 && !occluded(pos, we, dist * (1.0 - 1e-4), hit.instance, hit.triangle)) {
+              let cosEye = depth / dist;
+              let weight = f32(causticShare(bsdf.pdf)) / 32767.0;
+              let value = beta * bsdf.value * (abs(dot(we, c.ng)) * weight / (cosIn * dist * dist * cosEye * cosEye * cosEye * film));
+              let pixel = min(u32(py * f32(params.height)), params.height - 1u) * params.width + min(u32(px * f32(params.width)), params.width - 1u);
+              if (finite(value)) { splat(pixel, value, rayKey ^ 0x51ed27u); }
+            }
+          }
+        }
+      }
+    }
+    // A lamp's light that meets a rough surface first is the path's kernel's alone
+    if (!a.ok || (links == 0u && !a.link)) { break; }
+    let dim = 8u + links * 8u;
+    let wiLocal = sampleBsdf(a.surface, a.wo, independent(key, round, dim), independent(key, round, dim + 1u), independent(key, round, dim + 2u));
+    if (wiLocal.z == 0.0) { break; }
+    var wi = a.tangent * wiLocal.x + a.bitangent * wiLocal.y + a.ns * wiLocal.z;
+    let above = dot(wi, a.ng);
+    if (!(above * wiLocal.z > 0.0)) {
+      if (!(a.bent && above != 0.0)) { break; }
+      wi -= a.ng * (2.0 * above);
+    }
+    let sampled = scatter(a.surface, a.tangent, a.bitangent, a.ns, a.ng, a.bent, a.wo, wi);
+    if (!(sampled.pdf > 0.0)) { break; }
+    // What the path's kernel makes of light from toLight for a ray that arrived against wi: its own surface there
+    let b = shadeFor(hit, -wi);
+    if (!b.ok) { break; }
+    let back = scatter(b.surface, b.tangent, b.bitangent, b.ns, b.ng, b.bent, b.wo, toLight);
+    let before = max(beta.x, max(beta.y, beta.z));
+    beta *= back.value * (abs(dot(wi, b.ng)) / (cosIn * sampled.pdf));
+    // Past the first link a path goes on with the chance its light is kept at
+    if (links >= 1u) {
+      let keep = clamp(max(beta.x, max(beta.y, beta.z)) / before, 0.05, 1.0);
+      if (!(independent(key, round, dim + 3u) < keep)) { break; }
+      beta /= keep;
+    }
+    origin = pos;
+    direction = wi;
+    skipInstance = hit.instance;
+    skipTriangle = hit.triangle;
+  }
+  if (cutoffs > 0u) { atomicAdd(&state.cutoff, cutoffs); }
+}
+
+@compute @workgroup_size(64)
+fn settle(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x >= params.sliceCount) { return; }
+  let pixel = params.sliceStart + id.x;
+  let sum = vec3f(f32(atomicExchange(&splats[pixel * 4u], 0u)), f32(atomicExchange(&splats[pixel * 4u + 1u], 0u)), f32(atomicExchange(&splats[pixel * 4u + 2u], 0u)));
+  accum[pixel] = vec4f(accum[pixel].xyz + sum / SPLAT_UNIT, 1.0);
 }
 `;
 

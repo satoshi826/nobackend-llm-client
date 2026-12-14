@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { albedoAt, albedoTable, glassAt, glassTable } from './albedo.ts';
+import { albedoAt, albedoTable, glassAt, glassTable, sheenAlbedoAt } from './albedo.ts';
 import { evalBsdf, layerF0, sampleBsdf, thinAlpha, type Surface } from './cpu/bsdf.ts';
 import { extractCamera, extractScene, type ObjectLike } from './extract.ts';
 import { renderCpu, type Strategy } from './cpu/render.ts';
@@ -155,6 +155,11 @@ describe('the surface', () => {
     { baseColor: [1, 1, 1], metallic: 1, alpha: 0.25, specular: 0, mitsuba: false, coat: { strength: 1, alpha: 0.36, once: 0, edge: 0 } },
     { baseColor: [0.1, 0.1, 0.1], metallic: 0, alpha: 0.3, specular: 1, f0: layerF0(1, 1.5, [1, 0.5, 0.2]), mitsuba: false, coat: { strength: 0.5, alpha: 0.16, once: 0, edge: 0 } },
     { baseColor: [1, 1, 1], metallic: 0, alpha: 0.25, specular: 1, mitsuba: false, transmission: 1, eta: 1.5, thin: false, coat: { strength: 1, alpha: 0.09, once: 0, edge: 0 } },
+    // Sheen: white over white, tinted over a dark layered surface, smooth over a metal, under a coat
+    { baseColor: [1, 1, 1], metallic: 0, alpha: 1, specular: 0, mitsuba: false, sheen: { color: [1, 1, 1], roughness: 0.5, albedo: 0 } },
+    { baseColor: [0.1, 0.2, 0.3], metallic: 0, alpha: 0.25, specular: 1, mitsuba: false, sheen: { color: [0.9, 0.5, 0.2], roughness: 0.9, albedo: 0 } },
+    { baseColor: [1, 1, 1], metallic: 1, alpha: 0.25, specular: 0, mitsuba: false, sheen: { color: [1, 1, 1], roughness: 0.2, albedo: 0 } },
+    { baseColor: [1, 1, 1], metallic: 0, alpha: 1, specular: 0, mitsuba: false, sheen: { color: [1, 1, 1], roughness: 0.7, albedo: 0 }, coat: { strength: 1, alpha: 0.16, once: 0, edge: 0 } },
     // The layer tinted, with an index of refraction of its own, and both on Mitsuba's surface
     { baseColor: [0.7, 0.7, 0.7], metallic: 0, alpha: 0.16, specular: 1, f0: layerF0(1, 1.5, [1, 0.4, 0.1]), mitsuba: false },
     { baseColor: [0.3, 0.6, 0.9], metallic: 0.2, alpha: 0.36, specular: 0.8, f0: layerF0(0.8, 2.2), mitsuba: false },
@@ -178,7 +183,8 @@ describe('the surface', () => {
     const ior = Math.max(material.eta, 1 / material.eta);
     const [coatOnce, coatEdge] = albedoAt(albedoTable(), 0, wo[2], Math.sqrt(material.coat?.alpha ?? 1));
     const coat = material.coat && { ...material.coat, once: coatOnce, edge: coatEdge };
-    return { ...material, coat, once, edge, through: material.thin ? at(albedoAt(albedoTable(), 0, wo[2], Math.sqrt(thinAlpha(material.alpha, material.eta))), 0) : glassAt(glassTable(), 0, wo[2], Math.sqrt(material.alpha), ior, material.eta < 1) };
+    const sheen = material.sheen && { ...material.sheen, albedo: sheenAlbedoAt(albedoTable(), 0, wo[2], Math.max(material.sheen.roughness, 0.07)) };
+    return { ...material, coat, sheen, once, edge, through: material.thin ? at(albedoAt(albedoTable(), 0, wo[2], Math.sqrt(thinAlpha(material.alpha, material.eta))), 0) : glassAt(glassTable(), 0, wo[2], Math.sqrt(material.alpha), ior, material.eta < 1) };
   };
   it('is sampled with the density it reports, and reflects no more than it gets', () => {
     const n = 60000;
@@ -216,6 +222,8 @@ describe('the surface', () => {
         if (s.transmission === 1 && !s.mitsuba) expect(back, `surface ${si}, direction ${di}`).toBeGreaterThan(0.99);
         // And so does a clear coat over white
         if (s.coat && s.baseColor[1] === 1) expect(back, `surface ${si}, direction ${di}`).toBeGreaterThan(0.99);
+        // And white sheen over white that is not a metal (the table's sheen is weighed between its entries)
+        if (s.sheen && s.metallic === 0 && s.baseColor[1] === 1) expect(back, `surface ${si}, direction ${di}`).toBeGreaterThan(0.98);
         // The density sums to the share of sampled directions that stay above the surface: at most 1
         expect(density).toBeLessThanOrEqual(sharp ? 1.2 : 1.02);
       }
@@ -246,7 +254,7 @@ describe('the reference renderer', () => {
   it('loses no light and gains none: white spheres of every kind and a floor with a tilted normal are the white sky', () => {
     const { scene, camera } = furnaceAll(48, 24);
     // The two glass spheres made opaque, the layer plain and no clear coat: the reference draws none of these
-    scene.materials = scene.materials.map((material) => ({ ...material, transmission: 0, specularColor: undefined, ior: undefined, clearcoat: undefined }));
+    scene.materials = scene.materials.map((material) => ({ ...material, transmission: 0, specularColor: undefined, ior: undefined, clearcoat: undefined, sheenColor: undefined }));
     const options = { ...OPTIONS, width: 32, height: 32, samples: 64 };
     const kept = renderCpu(prepareScene(scene), camera, options).pixels;
     expect(Math.abs(mean(kept) - 1)).toBeLessThan(0.003);
@@ -508,7 +516,7 @@ describe('taking a scene from three.js', () => {
   });
 
   it('reads the layer\'s colour and index of refraction, and builds the shader for them only then', () => {
-    const tinted = { specularColor: { r: 1, g: 0.5, b: 0.25 }, ior: 1.8, clearcoat: 0.5, clearcoatRoughness: 0.2 };
+    const tinted = { specularColor: { r: 1, g: 0.5, b: 0.25 }, ior: 1.8, clearcoat: 0.5, clearcoatRoughness: 0.2, sheen: 0.5, sheenColor: { r: 1, g: 0.5, b: 0 }, sheenRoughness: 0.3 };
     const plain = { specularColor: { r: 1, g: 1, b: 1 }, ior: 1.5 };
     const scene = extractScene({ matrixWorld: identity, children: [{ isMesh: true, geometry, material: [tinted, plain], matrixWorld: identity, children: [] }] }, [0, 0, 0]);
     expect(scene.materials.map((m) => [m.specularColor, m.ior])).toEqual([
@@ -517,6 +525,7 @@ describe('taking a scene from three.js', () => {
     ]);
     const prepared = prepareScene(scene);
     expect([scene.materials[0]?.clearcoat, scene.materials[0]?.clearcoatRoughness, scene.materials[1]?.clearcoat]).toEqual([0.5, 0.2, undefined]);
+    expect([scene.materials[0]?.sheenColor, scene.materials[0]?.sheenRoughness, scene.materials[1]?.sheenColor]).toEqual([[0.5, 0.25, 0], 0.3, undefined]);
     expect(prepared.features & (FEATURE_TINT | FEATURE_COAT)).toBe(FEATURE_TINT | FEATURE_COAT);
     const tables = readTables(prepared.tables);
     expect([24, 25, 26, 27].map((k) => at(tables.floats, tables.materials + k))).toEqual([1, 0.5, 0.25, 0.5]);

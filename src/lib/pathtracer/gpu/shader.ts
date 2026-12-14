@@ -7,7 +7,7 @@
 import { ALBEDO_SIZE, GLASS_IOR_STEP, GLASS_IORS, GLASS_SIZE } from '../albedo.ts';
 import { MAX_DEPTH } from '../bvh.ts';
 import { ENVIRONMENT_HEADER } from '../environment.ts';
-import { ATTRIBUTE_WORDS, FEATURE_AREA, FEATURE_COAT, FEATURE_ENVIRONMENT, FEATURE_MAPS, FEATURE_METAL, FEATURE_NORMALS, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_SPECULAR, FEATURE_TINT, FEATURE_TRANSMISSION, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL_WORDS, TEXTURE_WORDS, TRIANGLE_WORDS } from '../prepare.ts';
+import { ATTRIBUTE_WORDS, FEATURE_AREA, FEATURE_COAT, FEATURE_SHEEN, FEATURE_ENVIRONMENT, FEATURE_MAPS, FEATURE_METAL, FEATURE_NORMALS, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_SPECULAR, FEATURE_TINT, FEATURE_TRANSMISSION, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL_WORDS, TEXTURE_WORDS, TRIANGLE_WORDS } from '../prepare.ts';
 import * as rng from '../rng.ts';
 
 /** The most nodes a ray visits before it is given up (and counted): a broken tree must not hang the GPU */
@@ -380,6 +380,10 @@ struct Surface {
   coatAlpha: f32,
   coatOnce: f32,
   coatEdge: f32,
+  // Sheen over the surface and under the coat: its colour and roughness, and the table's sheen for wo and that
+  // roughness (albedo.ts)
+  sheen: vec4f,
+  sheenAlbedo: f32,
 }
 
 // The alpha of the facets with which a thin wall of glass lets light through (cpu/bsdf.ts)
@@ -418,12 +422,35 @@ fn glassAt(cosine: f32, roughness: f32, ior: f32, inside: bool) -> f32 {
 }
 
 // once and edge for a cosine and a roughness, weighed from the four entries around (albedo.ts)
-fn albedoAt(cosine: f32, roughness: f32) -> vec2f {
+fn albedoAt(cosine: f32, roughness: f32) -> vec2f { return entriesAt(cosine, roughness).xy; }
+
+// once, edge and sheen
+fn entriesAt(cosine: f32, roughness: f32) -> vec3f {
   let at = max(vec2f(cosine, roughness) * ${ALBEDO_SIZE}.0 - 0.5, vec2f(0.0));
   let corner = min(floor(at), vec2f(${ALBEDO_SIZE - 2}.0));
   let f = at - corner;
   let p = (tableWord(13u) >> 2u) + u32(corner.y) * ${ALBEDO_SIZE}u + u32(corner.x);
-  return (tables[p].xy * (1.0 - f.x) + tables[p + 1u].xy * f.x) * (1.0 - f.y) + (tables[p + ${ALBEDO_SIZE}u].xy * (1.0 - f.x) + tables[p + ${ALBEDO_SIZE + 1}u].xy * f.x) * f.y;
+  return (tables[p].xyz * (1.0 - f.x) + tables[p + 1u].xyz * f.x) * (1.0 - f.y) + (tables[p + ${ALBEDO_SIZE}u].xyz * (1.0 - f.x) + tables[p + ${ALBEDO_SIZE + 1}u].xyz * f.x) * f.y;
+}
+
+// The sheen's lobe (albedo.ts): the fit of its shadowing, then f·cos(wi) for a sheen colour of 1
+fn sheenLambda(cosine: f32, alpha: f32) -> f32 {
+  let t = (1.0 - alpha) * (1.0 - alpha);
+  let a = mix(21.5473, 25.3245, t);
+  let b = mix(3.82987, 3.32435, t);
+  let c = mix(0.19823, 0.16801, t);
+  let d = mix(-1.9776, -1.27393, t);
+  let e = mix(-4.32054, -4.85967, t);
+  if (cosine < 0.5) { return exp(a / (1.0 + b * pow(cosine, c)) + d * cosine + e); }
+  let x = max(1.0 - cosine, 0.0);
+  return exp(2.0 * (a / (1.0 + b * pow(0.5, c)) + d * 0.5 + e) - (a / (1.0 + b * pow(x, c)) + d * x + e));
+}
+
+fn sheenLobe(roughness: f32, cosO: f32, cosI: f32, cosH: f32) -> f32 {
+  let rough = max(roughness, 0.07);
+  let alpha = rough * rough;
+  let d = (2.0 + 1.0 / alpha) * pow(max(1.0 - cosH * cosH, 0.001), 0.5 / alpha) / (2.0 * PI);
+  return d / ((1.0 + sheenLambda(cosO, alpha) + sheenLambda(cosI, alpha)) * 4.0 * cosO);
 }
 
 // What gives back the light that meets a second facet: the single reflection times this, for facets that reflect
@@ -470,14 +497,28 @@ fn coatAlbedo(s: Surface) -> f32 { return s.coat * (0.04 * (s.coatOnce - s.coatE
 // of the rest, put at its colour's brightness (glass: all of it), and at 5% where it is darker
 fn coatChance(s: Surface) -> f32 {
   let albedo = coatAlbedo(s);
+  return albedo / (albedo + (1.0 - albedo) * brightness(s));
+}
+
+// What a surface gives back of the light, roughly: its colour's brightness (glass: all of it), 5% at least
+fn brightness(s: Surface) -> f32 {
   let colour = luminance(s.base);
-  let under = max(colour + (1.0 - colour) * (1.0 - s.metallic) * s.transmission, 0.05);
-  return albedo / (albedo + (1.0 - albedo) * under);
+  return max(colour + (1.0 - colour) * (1.0 - s.metallic) * s.transmission, 0.05);
+}
+
+fn sheenTop(s: Surface) -> f32 { return max(s.sheen.x, max(s.sheen.y, s.sheen.z)); }
+
+// The chance with which sampleBsdf takes the sheen: what it reflects against what the surface under it gives back
+// of the rest
+fn sheenChance(s: Surface) -> f32 {
+  let albedo = min(s.sheenAlbedo, 1.0);
+  let reflected = luminance(s.sheen.xyz) * albedo;
+  return reflected / (reflected + (1.0 - sheenTop(s) * albedo) * brightness(s));
 }
 
 // f(wo, wi)·cos(wi) and the density with which sampleBsdf picks wi. wi.z < 0: through glass.
 fn evalBsdf(s: Surface, wo: vec3f, wi: vec3f) -> Bsdf {
-  let under = evalUnder(s, wo, wi);
+  let under = evalUnderCoat(s, wo, wi);
   if (!(${has(FEATURE_COAT)} && s.coat > 0.0 && wo.z > 0.0 && wi.z != 0.0)) { return under; }
   let chance = coatChance(s);
   var shine = 0.0;
@@ -496,7 +537,19 @@ fn evalBsdf(s: Surface, wo: vec3f, wi: vec3f) -> Bsdf {
   return Bsdf(under.value * (1.0 - coatAlbedo(s)) + vec3f(shine), chance * pdf + (1.0 - chance) * under.pdf);
 }
 
-// The surface without its clear coat
+// The surface without its clear coat: the sheen over the rest, which gets what the sheen does not reflect of the
+// light from wo. The lobe is scaled so that it never reflects more than all of it.
+fn evalUnderCoat(s: Surface, wo: vec3f, wi: vec3f) -> Bsdf {
+  let under = evalUnder(s, wo, wi);
+  if (!(${has(FEATURE_SHEEN)} && sheenTop(s) > 0.0 && wo.z > 0.0 && wi.z != 0.0)) { return under; }
+  let chance = sheenChance(s);
+  var lobe = 0.0;
+  if (wi.z > 0.0) { lobe = sheenLobe(s.sheen.w, wo.z, wi.z, normalize(wo + wi).z) / max(s.sheenAlbedo, 1.0); }
+  let rest = 1.0 - sheenTop(s) * min(s.sheenAlbedo, 1.0);
+  return Bsdf(under.value * rest + s.sheen.xyz * lobe, chance * (max(wi.z, 0.0) / PI) + (1.0 - chance) * under.pdf);
+}
+
+// The surface without its clear coat and its sheen
 fn evalUnder(s: Surface, wo: vec3f, wi: vec3f) -> Bsdf {
   if (!(wo.z > 0.0) || wi.z == 0.0) { return Bsdf(vec3f(0.0), 0.0); }
   let base = s.base;
@@ -585,12 +638,25 @@ fn facet(alpha: f32, wo: vec3f, u1: f32, u2: f32) -> vec3f {
 
 // A direction to go on in; all zero when there is none
 fn sampleBsdf(s: Surface, wo: vec3f, uLobe: f32, u1: f32, u2: f32) -> vec3f {
-  if (!(${has(FEATURE_COAT)} && s.coat > 0.0)) { return sampleUnder(s, wo, uLobe, u1, u2); }
+  if (!(${has(FEATURE_COAT)} && s.coat > 0.0)) { return sampleUnderCoat(s, wo, uLobe, u1, u2); }
   let chance = coatChance(s);
-  if (uLobe >= chance) { return sampleUnder(s, wo, (uLobe - chance) / (1.0 - chance), u1, u2); }
+  if (uLobe >= chance) { return sampleUnderCoat(s, wo, (uLobe - chance) / (1.0 - chance), u1, u2); }
   let m = facet(s.coatAlpha, wo, u1, u2);
   let mirror = m * (2.0 * dot(wo, m)) - wo;
   return select(vec3f(0.0), mirror, mirror.z > 0.0);
+}
+
+fn sampleUnderCoat(s: Surface, wo: vec3f, uLobe: f32, u1: f32, u2: f32) -> vec3f {
+  if (!(${has(FEATURE_SHEEN)} && sheenTop(s) > 0.0)) { return sampleUnder(s, wo, uLobe, u1, u2); }
+  let chance = sheenChance(s);
+  if (uLobe >= chance) { return sampleUnder(s, wo, (uLobe - chance) / (1.0 - chance), u1, u2); }
+  return cosineWeighted(u1, u2);
+}
+
+fn cosineWeighted(u1: f32, u2: f32) -> vec3f {
+  let r = sqrt(u1);
+  let phi = 2.0 * PI * u2;
+  return vec3f(r * cos(phi), r * sin(phi), sqrt(max(0.0, 1.0 - u1)));
 }
 
 fn sampleUnder(s: Surface, wo: vec3f, uLobe: f32, u1: f32, u2: f32) -> vec3f {
@@ -617,9 +683,7 @@ fn sampleUnder(s: Surface, wo: vec3f, uLobe: f32, u1: f32, u2: f32) -> vec3f {
     }
     return select(vec3f(0.0), mirror, mirror.z > 0.0);
   }
-  let r = sqrt(u1);
-  let phi = 2.0 * PI * u2;
-  return vec3f(r * cos(phi), r * sin(phi), sqrt(max(0.0, 1.0 - u1)));
+  return cosineWeighted(u1, u2);
 }
 
 // What the surface sends towards wo of the light from wi (in world space), and the density of wi. A direction counts
@@ -940,7 +1004,13 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32) -> bool {
     let coatAlpha = max(rough * rough, 1e-3);
     coat = vec4f(tables[sp.material + 6u].w, coatAlpha, albedoAt(wo.z, sqrt(coatAlpha)));
   }
-  let surface = Surface(sp.base, sp.metallic, alpha, specular, f0, albedo.x, albedo.y, mitsuba, glass.w, select(ior, 1.0 / ior, inside), thin, through, coat.x, coat.y, coat.z, coat.w);
+  var sheen = vec4f(0.0);
+  var sheenAlbedo = 0.0;
+  if (${has(FEATURE_SHEEN)}) {
+    sheen = vec4f(tables[sp.material + 7u].yzw, tables[sp.material + 8u].x);
+    sheenAlbedo = entriesAt(wo.z, max(sheen.w, 0.07)).z;
+  }
+  let surface = Surface(sp.base, sp.metallic, alpha, specular, f0, albedo.x, albedo.y, mitsuba, glass.w, select(ior, 1.0 / ior, inside), thin, through, coat.x, coat.y, coat.z, coat.w, sheen, sheenAlbedo);
   let pos = origin + direction * hit.t;
   let dim = ${rng.DIM_BOUNCE}u + (*path).bounce * ${rng.DIMS_PER_BOUNCE}u;
 

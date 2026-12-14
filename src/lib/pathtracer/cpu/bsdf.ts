@@ -1,7 +1,7 @@
 // The surface's scattering, in the frame where the shading normal is +z. wo points away from the surface towards
 // where the path came from (z > 0), wi towards where it goes: z > 0 where the surface reflects, z < 0 where glass
 // lets the light through. gpu/shader.ts holds the same formulas in WGSL.
-import { dielectric } from '../albedo.ts';
+import { dielectric, sheenLobe } from '../albedo.ts';
 import { luminance } from '../prepare.ts';
 import { add, at, dot, normalize, scale, type Vec3 } from '../vec.ts';
 
@@ -43,6 +43,11 @@ export interface Surface {
    * none.
    */
   coat?: { strength: number; alpha: number; once: number; edge: number };
+  /**
+   * Sheen over the surface and under the coat: its colour, its roughness, and `albedo`, the table's sheen for wo and
+   * that roughness (albedo.ts). Without it: none.
+   */
+  sheen?: { color: Vec3; roughness: number; albedo: number };
 }
 
 /**
@@ -108,14 +113,33 @@ const coatAlbedo = (s: Surface, coat: Coat): number => coat.strength * (COAT_F0 
  */
 function coatChance(s: Surface, coat: Coat): number {
   const albedo = coatAlbedo(s, coat);
+  return albedo / (albedo + (1 - albedo) * brightness(s));
+}
+
+/** What a surface gives back of the light, roughly: its colour's brightness (glass: all of it), 5% at least */
+function brightness(s: Surface): number {
   const colour = luminance(s.baseColor);
-  const under = Math.max(colour + (1 - colour) * (1 - s.metallic) * s.transmission, 0.05);
-  return albedo / (albedo + (1 - albedo) * under);
+  return Math.max(colour + (1 - colour) * (1 - s.metallic) * s.transmission, 0.05);
+}
+
+type Sheen = NonNullable<Surface['sheen']>;
+
+/**
+ * Of the light from wo: the share the sheen reflects for a colour of 1, and what the lobe is multiplied by so
+ * that this is never more than all of it (the lobe alone gives more at grazing angles when it is smooth)
+ */
+const sheenShare = (sheen: Sheen): { albedo: number; fit: number } => ({ albedo: Math.min(sheen.albedo, 1), fit: 1 / Math.max(sheen.albedo, 1) });
+
+/** The chance with which sampleBsdf takes the sheen: what it reflects against what the surface under it gives back of the rest */
+function sheenChance(s: Surface, sheen: Sheen): number {
+  const { albedo } = sheenShare(sheen);
+  const reflected = luminance(sheen.color) * albedo;
+  return reflected / (reflected + (1 - Math.max(...sheen.color) * albedo) * brightness(s));
 }
 
 /** f(wo, wi)·cos(wi) and the density with which sampleBsdf picks wi (per solid angle) */
 export function evalBsdf(s: Surface, wo: Vec3, wi: Vec3): { value: Vec3; pdf: number } {
-  const under = evalUnder(s, wo, wi);
+  const under = evalUnderCoat(s, wo, wi);
   const coat = s.coat;
   if (!coat || !(coat.strength > 0) || !(wo[2] > 0) || wi[2] === 0) return under;
   const chance = coatChance(s, coat);
@@ -136,7 +160,25 @@ export function evalBsdf(s: Surface, wo: Vec3, wi: Vec3): { value: Vec3; pdf: nu
   return { value: [under.value[0] * rest + shine, under.value[1] * rest + shine, under.value[2] * rest + shine], pdf: chance * pdf + (1 - chance) * under.pdf };
 }
 
-/** The surface without its clear coat */
+/**
+ * The surface without its clear coat: the sheen over the rest. The rest gets what the sheen does not reflect of the
+ * light from wo, by the brightest of the sheen colour's three (three.js's rule, with the lobe's own albedo).
+ */
+function evalUnderCoat(s: Surface, wo: Vec3, wi: Vec3): { value: Vec3; pdf: number } {
+  const under = evalUnder(s, wo, wi);
+  const sheen = s.sheen;
+  if (!sheen || !(Math.max(...sheen.color) > 0) || !(wo[2] > 0) || wi[2] === 0) return under;
+  const { albedo, fit } = sheenShare(sheen);
+  const chance = sheenChance(s, sheen);
+  const lobe = wi[2] > 0 ? sheenLobe(sheen.roughness, wo[2], wi[2], normalize(add(wo, wi))[2]) * fit : 0;
+  const rest = 1 - Math.max(...sheen.color) * albedo;
+  return {
+    value: [under.value[0] * rest + sheen.color[0] * lobe, under.value[1] * rest + sheen.color[1] * lobe, under.value[2] * rest + sheen.color[2] * lobe],
+    pdf: chance * (Math.max(wi[2], 0) / Math.PI) + (1 - chance) * under.pdf
+  };
+}
+
+/** The surface without its clear coat and its sheen */
 function evalUnder(s: Surface, wo: Vec3, wi: Vec3): { value: Vec3; pdf: number } {
   const none: { value: Vec3; pdf: number } = { value: [0, 0, 0], pdf: 0 };
   if (!(wo[2] > 0) || wi[2] === 0) return none;
@@ -219,12 +261,26 @@ function facet(alpha: number, wo: Vec3, u1: number, u2: number): Vec3 {
 /** A direction to go on in, chosen by uLobe (which part) and u1, u2 (where); null when there is none */
 export function sampleBsdf(s: Surface, wo: Vec3, uLobe: number, u1: number, u2: number): Vec3 | null {
   const coat = s.coat;
-  if (!coat || !(coat.strength > 0)) return sampleUnder(s, wo, uLobe, u1, u2);
+  if (!coat || !(coat.strength > 0)) return sampleUnderCoat(s, wo, uLobe, u1, u2);
   const chance = coatChance(s, coat);
-  if (uLobe >= chance) return sampleUnder(s, wo, (uLobe - chance) / (1 - chance), u1, u2);
+  if (uLobe >= chance) return sampleUnderCoat(s, wo, (uLobe - chance) / (1 - chance), u1, u2);
   const m = facet(coat.alpha, wo, u1, u2);
   const mirror = add(scale(m, 2 * dot(wo, m)), scale(wo, -1));
   return mirror[2] > 0 ? mirror : null;
+}
+
+function sampleUnderCoat(s: Surface, wo: Vec3, uLobe: number, u1: number, u2: number): Vec3 | null {
+  const sheen = s.sheen;
+  if (!sheen || !(Math.max(...sheen.color) > 0)) return sampleUnder(s, wo, uLobe, u1, u2);
+  const chance = sheenChance(s, sheen);
+  if (uLobe >= chance) return sampleUnder(s, wo, (uLobe - chance) / (1 - chance), u1, u2);
+  return cosineWeighted(u1, u2);
+}
+
+function cosineWeighted(u1: number, u2: number): Vec3 {
+  const r = Math.sqrt(u1);
+  const phi = 2 * Math.PI * u2;
+  return [r * Math.cos(phi), r * Math.sin(phi), Math.sqrt(Math.max(0, 1 - u1))];
 }
 
 function sampleUnder(s: Surface, wo: Vec3, uLobe: number, u1: number, u2: number): Vec3 | null {
@@ -242,8 +298,5 @@ function sampleUnder(s: Surface, wo: Vec3, uLobe: number, u1: number, u2: number
     const wi = add(scale(wo, -1 / s.eta), scale(m, cos / s.eta - Math.sqrt(Math.max(0, 1 - (1 - cos * cos) / (s.eta * s.eta)))));
     return wi[2] < 0 ? wi : null;
   }
-  // Cosine-weighted
-  const r = Math.sqrt(u1);
-  const phi = 2 * Math.PI * u2;
-  return [r * Math.cos(phi), r * Math.sin(phi), Math.sqrt(Math.max(0, 1 - u1))];
+  return cosineWeighted(u1, u2);
 }

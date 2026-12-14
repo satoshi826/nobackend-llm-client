@@ -7,13 +7,15 @@
 //   once  the share of the light that leaves after one reflection
 //   edge  that share weighed by (1 − cos θ)⁵ at the facet, the part of Schlick's Fresnel that does not depend on the
 //         material, so that facets reflecting f0 + (1 − f0)(1 − cos θ)⁵ send back f0·(once − edge) + edge
+// and a third for the sheen (below):
+//   sheen the share of the light from the direction that the sheen's lobe reflects, for a sheen colour of 1
 // The table is the same for every scene; prepare.ts puts it at the end of the tables, where both renderers read it
 // with the same weights.
 import { at } from './vec.ts';
 
 /** Entries along each axis; entry i stands at (i + 0.5) / ALBEDO_SIZE of the cosine, and of the roughness */
 export const ALBEDO_SIZE = 32;
-/** Words of an entry: once, edge, 2 unused */
+/** Words of an entry: once, edge, sheen, 1 unused */
 export const ALBEDO_WORDS = 4;
 /** Directions tried for an entry */
 const TRIES = 2304;
@@ -57,15 +59,51 @@ export function albedoTable(): Float32Array {
         once += share;
         edge += share * Math.pow(Math.max(1 - cos, 0), 5);
       }
-      made.set([once / TRIES, edge / TRIES], (j * ALBEDO_SIZE + i) * ALBEDO_WORDS);
+      // The sheen's lobe over directions spread evenly over the hemisphere
+      let sheen = 0;
+      for (let n = 0; n < TRIES; n++) {
+        const phi = 2 * Math.PI * ((n * GOLDEN) % 1);
+        const wz = (n + 0.5) / TRIES;
+        const wx = Math.sqrt(1 - wz * wz) * Math.cos(phi);
+        sheen += sheenLobe(roughness, z, wz, (z + wz) / Math.sqrt(2 + 2 * (x * wx + z * wz)));
+      }
+      made.set([once / TRIES, edge / TRIES, (sheen / TRIES) * 2 * Math.PI], (j * ALBEDO_SIZE + i) * ALBEDO_WORDS);
     }
   }
   table = made;
   return made;
 }
 
+// Sheen (glTF's): the lobe of a cloth's fibres, brightest where the light skims the surface. "Charlie", Estevez &
+// Kulla 2017, with the numbers three.js and three-gpu-pathtracer give it: a roughness of 0.07 at least, and the
+// roughness squared where the paper's fit of the shadowing takes the roughness.
+const SHEEN_FIT_ROUGH = [21.5473, 3.82987, 0.19823, -1.9776, -4.32054];
+const SHEEN_FIT_SMOOTH = [25.3245, 3.32435, 0.16801, -1.27393, -4.85967];
+
+function sheenLambda(cos: number, alpha: number): number {
+  const t = (1 - alpha) * (1 - alpha);
+  const p = (i: number): number => at(SHEEN_FIT_ROUGH, i) * (1 - t) + at(SHEEN_FIT_SMOOTH, i) * t;
+  const l = (x: number): number => p(0) / (1 + p(1) * Math.pow(x, p(2))) + p(3) * x + p(4);
+  return cos < 0.5 ? Math.exp(l(cos)) : Math.exp(2 * l(0.5) - l(Math.max(1 - cos, 0)));
+}
+
+/** The sheen's f·cos(wi) for a sheen colour of 1, from the cosines of wo, wi and the direction halfway between them */
+export function sheenLobe(roughness: number, cosO: number, cosI: number, cosH: number): number {
+  const alpha = Math.max(roughness, 0.07) ** 2;
+  const d = ((2 + 1 / alpha) * Math.pow(Math.max(1 - cosH * cosH, 0.001), 0.5 / alpha)) / (2 * Math.PI);
+  return d / ((1 + sheenLambda(cosO, alpha) + sheenLambda(cosI, alpha)) * 4 * cosO);
+}
+
+/** The table's sheen for a cosine and the sheen's roughness, weighed as albedoAt weighs */
+export const sheenAlbedoAt = (floats: Float32Array, start: number, cos: number, roughness: number): number => entriesAt(floats, start, cos, roughness)[2];
+
 /** once and edge for a cosine and a roughness, weighed from the four entries around (floats: the tables, start: where the table is in them, in words) */
 export function albedoAt(floats: Float32Array, start: number, cos: number, roughness: number): [number, number] {
+  const [once, edge] = entriesAt(floats, start, cos, roughness);
+  return [once, edge];
+}
+
+function entriesAt(floats: Float32Array, start: number, cos: number, roughness: number): [number, number, number] {
   const last = ALBEDO_SIZE - 1;
   // Past the last entry (a cosine or a roughness of nearly 1) the line through the last two goes on
   const x = Math.max(cos * ALBEDO_SIZE - 0.5, 0);
@@ -77,7 +115,7 @@ export function albedoAt(floats: Float32Array, start: number, cos: number, rough
   const entry = (i: number, j: number, k: number): number => at(floats, start + (j * ALBEDO_SIZE + i) * ALBEDO_WORDS + k);
   const weigh = (k: number): number =>
     (entry(x0, y0, k) * (1 - fx) + entry(x0 + 1, y0, k) * fx) * (1 - fy) + (entry(x0, y0 + 1, k) * (1 - fx) + entry(x0 + 1, y0 + 1, k) * fx) * fy;
-  return [weigh(0), weigh(1)];
+  return [weigh(0), weigh(1), weigh(2)];
 }
 
 // Glass (a rough boundary between two indices of refraction) loses light the same way: what meets a second facet.

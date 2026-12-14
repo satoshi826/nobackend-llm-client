@@ -6,8 +6,8 @@ Ours against three-gpu-pathtracer 0.0.31 (TGP) and MuTracer 0.4.0 (MU), written 
 - Measured 2026-12-13 and 14 on an M2 Max, Chromium 159.0.8154.6 (headless, Metal), WebKit 27.2 (Playwright)
 - Code: the commit that holds this file
 - MuTracer is no longer measured: its numbers here are from 2026-12-13 (commit ad7ccace) and stay as they were
-- Stage: 3b, seventh part. Diffuse, emissive and rough-metal surfaces, the dielectric's shiny layer (with its
-  index of refraction and a colour of its own), glass (solid and thin-walled) and a clear coat, none of them
+- Stage: 3b, eighth part. Diffuse, emissive and rough-metal surfaces, the dielectric's shiny layer (with its
+  index of refraction and a colour of its own), glass (solid and thin-walled), sheen and a clear coat, none of them
   losing light; textures for color, normal, roughness with metalness, and emission;
   alpha cutouts; surfaces with one side or two; triangle lights that emit one way or both, rectangles of light without a surface,
   point, spot and directional lights, and a sky that is one color or a picture (an equirectangular map, sampled by
@@ -28,7 +28,7 @@ Ours against three-gpu-pathtracer 0.0.31 (TGP) and MuTracer 0.4.0 (MU), written 
 - Level: on balls of every kind under a picture of the sky with a small sun, and under a point, a spot and a
   directional light, time × relMSE is near TGP's (378 against 397, and 479 against 470 to 558). Sponza is ready in 0.6 to 0.7 s (taking it from three.js and preparing it), as TGP's is. MU's is ready in
   0.13 s.
-- Not there yet: sheen, iridescence, anisotropy and transparency by alpha. TGP and MU have them.
+- Not there yet: iridescence, anisotropy and transparency by alpha. TGP and MU have them.
 - Not known: how it runs on a phone. No real device has drawn it; WebKit on the Mac is the check.
 
 ## Time × relMSE (lower is better): the number the experiments lower
@@ -78,13 +78,13 @@ light (the next section).
 On scenes that use them (1280×720, 8 bounces, 64 samples, each renderer against its own 1,024 samples, as the
 held-out scenes are measured; `measure.ts materials`):
 
-| | Shiny balls | Glass balls (16 bounces) | Layer balls | Coat balls | Sponza with the materials its file has |
-|---|---|---|---|---|---|
-| TGP: time × relMSE × 1,000 (time, relMSE) | 3.8 (2.0 s, 0.0019) | 28.9 (3.5 s, 0.0083) | 3.5 (1.8 s, 0.0020) | 11.8 (2.2 s, 0.0053) | 6.3 (6.5 s, 0.00098) |
-| Ours | 0.89 (0.94 s, 0.00095) | 15.4 (1.9 s, 0.0080) | 1.17 (0.85 s, 0.0014) | 3.1 (1.1 s, 0.0029) | 2.6 (2.4 s, 0.0011) |
-| The long renders, ours against TGP: mean | +0.01% | −0.14% | +0.02% | −0.45% | +0.03% |
-| The long renders: relMSE | 0.00014 | 0.00096 | 0.00018 | 0.00076 | 0.00015 |
-| The long renders in 80×80 blocks: the block furthest off | 0.1% | −2.0% (the thin-walled ball) | +0.15% | −11.2% (the coated glass ball: see the section on the layer and the coat; the others within 0.2%) | +14.9% (a dark one; half the blocks within 1.0%) |
+| | Shiny balls | Glass balls (16 bounces) | Layer balls | Coat balls | Sheen balls | Sponza with the materials its file has |
+|---|---|---|---|---|---|---|
+| TGP: time × relMSE × 1,000 (time, relMSE) | 3.9 (2.0 s, 0.0019) | 29.0 (3.5 s, 0.0083) | 3.5 (1.8 s, 0.0020) | 11.6 (2.2 s, 0.0053) | 8.1 (2.1 s, 0.0038) in one run, 9,677 (relMSE 4.5) in another: see the section on sheen | 6.3 (6.4 s, 0.00098) |
+| Ours | 0.89 (0.94 s, 0.00095) | 15.2 (1.9 s, 0.0080) | 1.16 (0.83 s, 0.0014) | 3.1 (1.1 s, 0.0029) | 1.26 (1.1 s, 0.0012) | 2.6 (2.4 s, 0.0011) |
+| The long renders, ours against TGP: mean | +0.01% | −0.14% | +0.02% | −0.45% | −0.11% | +0.03% |
+| The long renders: relMSE | 0.00014 | 0.00096 | 0.00018 | 0.00076 | 0.00056 | 0.00015 |
+| The long renders in 80×80 blocks: the block furthest off | 0.1% | −2.0% (the thin-walled ball) | +0.15% | −11.2% (the coated glass ball: see the section on the layer and the coat; the others within 0.2%) | −10.3% (glass under sheen) and +6.5% (smooth sheen): see the section on sheen | +14.9% (a dark one; half the blocks within 1.0%) |
 
 - Shiny balls (`trial/src/material-scenes.js`): 15 dielectric balls from nearly smooth to rough on a shiny floor.
   Glass balls: ten balls of glass on a white floor (the section on glass below).
@@ -141,9 +141,9 @@ Three places lost light that a real surface, and three.js-style renderers, do no
   built, so their speed is not measured here.
 - `surface: 'mitsuba'` switches all three off and takes Mitsuba's masking: the Mitsuba comparisons below use it.
 
-The furnace (`furnace_all`: white spheres of diffuse, rough metal, smoother metal under a clear coat, a layered
-dielectric with a tinted layer, rough solid glass and thin-walled glass over a floor whose normal texture tilts it
-by 64°, under a sky of 1; 256×256): mean 1.0001 at 1,024 samples, every 16×16 block between 0.9982 and 1.0018. Drawn
+The furnace (`furnace_all`: white spheres of diffuse, rough metal, smoother metal under white sheen and a clear
+coat, a layered dielectric with a tinted layer, rough solid glass and thin-walled glass over a floor whose normal texture tilts it
+by 64°, under a sky of 1; 256×256): mean 1.0001 at 1,024 samples, every 16×16 block between 0.9980 and 1.0020. Drawn
 as Mitsuba draws surfaces the mean is 0.851.
 
 The table (32×32 entries over the cosine and the roughness) is within 0.2% of the exact value except at the corner
@@ -321,7 +321,7 @@ Checks:
   through the glass as if there were no coat, so coated glass gives back more light than it gets. In ours what the
   coat reflects is taken from what goes through.
 - The furnace (`furnace_all`) now has the tinted layer with an index of 1.8 and a coat over the smoother metal:
-  mean 1.0001 at 1,024 samples, every 16×16 block between 0.9982 and 1.0018.
+  mean 1.0001 at 1,024 samples, every 16×16 block between 0.9980 and 1.0020.
 - The formulas, shader against TypeScript: the row for the BSDF in the table below now has tinted layers in half
   of its cases and a coat on a third.
 - The sampling test (`pathtracer.test.ts`): the density a direction is drawn with is the one reported, and a coat
@@ -329,6 +329,44 @@ Checks:
 
 What it costs a scene without them (64 samples, 1280×720, six runs each way against the commit before): Cornell box
 −0.1%, metal balls −0.7%, Sponza with its maps −0.2%, shiny balls +1.1% (the layer is now worked out for r, g and b).
+
+## Sheen
+
+Added: `sheenColor` and `sheenRoughness` (glTF's sheen): the glow of a cloth's fibres where light skims the surface,
+over the surface and under the clear coat. The lobe is the one three.js and TGP have ("Charlie", Estevez & Kulla
+2017, with their numbers). `extractScene` reads it (three.js's sheen times its sheen colour). Not done: its textures.
+
+How much reaches the surface under the sheen is where ours leaves TGP, on purpose:
+
+- **Ours takes from the surface under it what the sheen reflects, by a table of the lobe's own albedo** (a third
+  number in the table the facets have, for the view direction and the sheen's roughness; for a tinted sheen the
+  brightest of its three). White sheen over a white surface gives back all the light: the furnace holds.
+- **TGP (as three.js) takes a fitted formula's value, and the smaller of what it gives for the view direction and
+  for the light's.** The fit is up to 0.07 off the lobe's albedo either way (0.2 off for a smooth sheen seen
+  head-on), and taking the smaller of the two darkens the surface under the sheen further. So TGP's sheen balls
+  lose light: ours are 1% to 6% brighter (the 6% on the smoothest sheen).
+- With TGP's rule put into our shader for a trial, ours and TGP agree in every block within 1.1% (512 samples,
+  640×360, 40×40 blocks; TGP's noise), so the lobe itself is the same in both.
+- **Glass under sheen is 3% to 10% darker in ours**, as glass under a coat is: TGP lets the light through the glass
+  as if there were no sheen.
+- Where the lobe alone would reflect more than all the light (smooth sheen at grazing angles), ours scales it down
+  to all of it.
+
+Checks:
+
+- The furnace (`furnace_all`) has white sheen over the smoother metal under its coat: mean 1.0001, every 16×16
+  block between 0.9980 and 1.0020 at 1,024 samples; no sample dropped.
+- The formulas, shader against TypeScript: a quarter of the BSDF cases have sheen; within 4e-4 as before.
+- The sampling test: the density is the one reported; white sheen over white gives back 98% to 101% (the table is
+  weighed between its entries).
+
+TGP's noise on the sheen balls: it does not pick directions by the sheen, and single pixels come out hundreds of
+times too bright (one of 787 where the long render's brightest is 50). One run of 64 samples had relMSE 0.0038
+(0.0029 without its ten worst pixels), the run `measure.ts` made 4.5. Ours picks the sheen with a cosine-weighted
+direction by the share it reflects: relMSE 0.0012.
+
+What it costs a scene without it (64 samples, 1280×720, six runs each way): Cornell box −0.5%, shiny balls −0.7%,
+Sponza with its maps 0.0%.
 
 ## One side or two, light from both sides, and rectangles of light
 
@@ -569,7 +607,7 @@ samples).
 | Check | Result | Limit |
 |---|---|---|
 | Random numbers, 4,096 cases | 0 differ | 0 |
-| BSDF value and density, 4,096 cases: a third glass, half with a tinted layer, a third under a clear coat | within 4e-4 | 1e-3 |
+| BSDF value and density, 4,096 cases: a third glass, half with a tinted layer, a third under a clear coat, a quarter with sheen | within 4e-4 | 1e-3 |
 | The sky as a picture, 4,096 directions: the direction picked, its density, the radiance | within 4e-7, 4e-7 and 5e-6 | 1e-4 |
 | Lights without a size, 4,096 points: the direction to the light, what arrives | within 2e-7 and 2e-4 | 1e-3 |
 | First hit, 65,536 pixels (with cutouts in the textured scene) | same triangle in all, or in all but one | 99.9% |

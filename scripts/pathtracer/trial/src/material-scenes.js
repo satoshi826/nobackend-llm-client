@@ -71,6 +71,30 @@ function coatBalls( add ) {
 }
 
 /**
+ * Balls with sheen on a grey floor under a lamp and a dim sky. Front row: white sheen from smooth to rough over a
+ * dark cloth. Back row: a tinted sheen over a red cloth, at half strength over blue, over rough gold, under a
+ * clear coat, over rough glass.
+ */
+function sheenBalls( add ) {
+
+	const ball = new THREE.SphereGeometry( 0.4, 48, 24 );
+	const cloth = { type: 'dielectric', roughness: 1, specular: 0 };
+	add( quad( [ - 6, 0, 6 ], [ 6, 0, 6 ], [ 6, 0, - 6 ], [ - 6, 0, - 6 ] ), { type: 'diffuse', color: [ 0.5, 0.5, 0.5 ] } );
+	add( quad( [ - 1, 4, - 1 ], [ 1, 4, - 1 ], [ 1, 4, 1 ], [ - 1, 4, 1 ] ), { type: 'emitter', radiance: [ 12, 12, 12 ] } );
+	[ 0.1, 0.3, 0.5, 0.75, 1 ].forEach( ( sheenRoughness, column ) => add( ball, { ...cloth, color: [ 0.03, 0.03, 0.05 ], sheenColor: [ 1, 1, 1 ], sheenRoughness } ).position.set( column - 2, 0.4, 0.6 ) );
+	const back = [
+		{ ...cloth, color: [ 0.6, 0.1, 0.1 ], sheenColor: [ 1, 0.6, 0.3 ], sheenRoughness: 0.5 },
+		{ ...cloth, color: [ 0.1, 0.2, 0.7 ], sheenColor: [ 0.5, 0.5, 0.5 ], sheenRoughness: 0.8 },
+		{ type: 'metal', color: [ 0.9, 0.7, 0.3 ], roughness: 0.5, sheenColor: [ 1, 1, 1 ], sheenRoughness: 0.5 },
+		{ type: 'dielectric', color: [ 0.05, 0.3, 0.1 ], roughness: 0.6, sheenColor: [ 1, 1, 1 ], sheenRoughness: 0.4, clearcoat: 1, clearcoatRoughness: 0.1 },
+		{ type: 'glass', color: [ 1, 1, 1 ], roughness: 0.4, ior: 1.5, transmission: 1, sheenColor: [ 1, 1, 1 ], sheenRoughness: 0.5 },
+	];
+	back.forEach( ( material, column ) => add( ball, material ).position.set( column - 2, 0.4, - 0.6 ) );
+	return { env: [ 0.3, 0.35, 0.4 ], camera: { fov: 40, pos: [ 0, 2.6, 4.8 ], target: [ 0, 0.3, 0 ] } };
+
+}
+
+/**
  * Balls of glass on a white floor under a lamp and a dim sky. Front row: solid, clear, from smooth to rough. Back
  * row: solid and smooth with the index of water, solid that takes blue and green from the light on its way through,
  * rough with a tinted surface, a thin-walled bubble, and half glass over red.
@@ -167,4 +191,4 @@ function everyKind( add, glassRoughness ) {
 
 }
 
-export const MATERIAL_SCENES = { shiny_balls: shinyBalls, glass_balls: glassBalls, sky_balls: skyBalls, lamp_balls: lampBalls, open_room: openRoom, layer_balls: layerBalls, coat_balls: coatBalls };
+export const MATERIAL_SCENES = { shiny_balls: shinyBalls, glass_balls: glassBalls, sky_balls: skyBalls, lamp_balls: lampBalls, open_room: openRoom, layer_balls: layerBalls, coat_balls: coatBalls, sheen_balls: sheenBalls };

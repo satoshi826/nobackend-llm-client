@@ -97,7 +97,7 @@ export function furnace(material: 'diffuse' | 'metal', segments = 256, rings = 1
 
 /**
  * The furnace for every part of the surface at once (not in gen.py): white spheres under a sky of radiance 1 —
- * diffuse, rough metal, smoother metal under a clear coat; diffuse under the dielectric's shiny layer (tinted, with an index of
+ * diffuse, rough metal, smoother metal under white sheen and a clear coat; diffuse under the dielectric's shiny layer (tinted, with an index of
  * refraction of 1.8), solid rough glass, thin-walled glass — over a floor whose normal texture tilts it by 64°. Nothing loses light, so the whole image is the sky's 1.
  */
 export function furnaceAll(segments = 256, rings = 128): TestScene {
@@ -107,7 +107,7 @@ export function furnaceAll(segments = 256, rings = 128): TestScene {
     [
       ball(-0.85, 0.45, white),
       ball(0, 0.45, METAL),
-      ball(0.85, 0.45, { ...METAL, roughness: 0.2, clearcoat: 1, clearcoatRoughness: 0.3 }),
+      ball(0.85, 0.45, { ...METAL, roughness: 0.2, clearcoat: 1, clearcoatRoughness: 0.3, sheenColor: [1, 1, 1], sheenRoughness: 0.4 }),
       ball(-0.85, -0.45, { ...white, roughness: 0.5, specular: 1, specularColor: [1, 0.5, 0.2], ior: 1.8 }),
       ball(0, -0.45, { ...white, roughness: 0.5, specular: 1, transmission: 1 }),
       ball(0.85, -0.45, { ...white, roughness: 0.3, specular: 1, transmission: 1, thinWalled: true }),

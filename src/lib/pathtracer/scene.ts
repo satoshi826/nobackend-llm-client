@@ -90,6 +90,13 @@ export interface Material {
   clearcoat?: number;
   /** 0 without it */
   clearcoatRoughness?: number;
+  /**
+   * Sheen (glTF's): the glow of a cloth's fibres where light skims it, in this colour, over the surface and under
+   * the clear coat; what it does not reflect of the light reaches the surface under it. Black without it.
+   */
+  sheenColor?: Vec3;
+  /** 0 without it */
+  sheenRoughness?: number;
   /** The index of refraction, of the glass and of the dielectric's layer; 1.5 without it */
   ior?: number;
   /**

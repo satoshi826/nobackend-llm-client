@@ -16,6 +16,14 @@ export interface Hit {
   triangle: number;
 }
 
+/**
+ * On which side of the line from p to q the origin lies, seen along the ray: the same number with the other sign for
+ * the line from q to p, to the last bit (the two points are put in one order before anything is multiplied)
+ */
+function side(px: number, py: number, qx: number, qy: number): number {
+  return px > qx || (px === qx && py > qy) ? -(qx * py - qy * px) : px * qy - py * qx;
+}
+
 /** 1 / x, finite where x is 0 */
 const inverse = (x: number): number => (Math.abs(x) > 1e-30 ? 1 / x : 1e30);
 
@@ -122,6 +130,25 @@ export class Tracer {
     const ix = inverse(dx);
     const iy = inverse(dy);
     const iz = inverse(dz);
+    // Two directions across the ray, for the triangles' test: each has a 1 and a 0, and what makes it lie across the
+    // ray on the axis the ray runs along most. With the ray they turn the way x, y, z do.
+    let across: Vec3 = [1, 0, -dx / dz];
+    let up: Vec3 = [0, 1, -dy / dz];
+    let most = dz;
+    if (Math.abs(dx) >= Math.abs(dy) && Math.abs(dx) >= Math.abs(dz)) {
+      across = [-dy / dx, 1, 0];
+      up = [-dz / dx, 0, 1];
+      most = dx;
+    } else if (Math.abs(dy) >= Math.abs(dz)) {
+      across = [0, -dz / dy, 1];
+      up = [1, -dx / dy, 0];
+      most = dy;
+    }
+    if (most < 0) [across, up] = [up, across];
+    const dd = dx * dx + dy * dy + dz * dz;
+    const lx = dx / dd;
+    const ly = dy / dd;
+    const lz = dz / dd;
     const tri = this.triangles;
     const stack = new Uint32Array(MAX_DEPTH);
     let top = 0;
@@ -132,35 +159,36 @@ export class Tracer {
       if (count > 0) {
         for (const triangle of leafItems(link, count)) {
           if (triangle === skipTriangle) continue;
-          // Möller–Trumbore
+          // The corners seen along the ray, and on which side of each edge the ray passes (Woop et al. 2013). An
+          // edge's number is made from its two corners alone, so the two triangles that share an edge get the same
+          // number with the other sign: no ray passes between them.
           const p = triangle * TRIANGLE_WORDS;
-          const ax = at(tri, p);
-          const ay = at(tri, p + 1);
-          const az = at(tri, p + 2);
-          const e1x = at(tri, p + 4) - ax;
-          const e1y = at(tri, p + 5) - ay;
-          const e1z = at(tri, p + 6) - az;
-          const e2x = at(tri, p + 8) - ax;
-          const e2y = at(tri, p + 9) - ay;
-          const e2z = at(tri, p + 10) - az;
-          const px = dy * e2z - dz * e2y;
-          const py = dz * e2x - dx * e2z;
-          const pz = dx * e2y - dy * e2x;
-          const det = e1x * px + e1y * py + e1z * pz;
+          const ax = at(tri, p) - ox;
+          const ay = at(tri, p + 1) - oy;
+          const az = at(tri, p + 2) - oz;
+          const bx = at(tri, p + 4) - ox;
+          const by = at(tri, p + 5) - oy;
+          const bz = at(tri, p + 6) - oz;
+          const cx = at(tri, p + 8) - ox;
+          const cy = at(tri, p + 9) - oy;
+          const cz = at(tri, p + 10) - oz;
+          const a2x = across[0] * ax + across[1] * ay + across[2] * az;
+          const a2y = up[0] * ax + up[1] * ay + up[2] * az;
+          const b2x = across[0] * bx + across[1] * by + across[2] * bz;
+          const b2y = up[0] * bx + up[1] * by + up[2] * bz;
+          const c2x = across[0] * cx + across[1] * cy + across[2] * cz;
+          const c2y = up[0] * cx + up[1] * cy + up[2] * cz;
+          const wa = side(c2x, c2y, b2x, b2y);
+          const wb = side(a2x, a2y, c2x, c2y);
+          const wc = side(b2x, b2y, a2x, a2y);
+          if (Math.min(wa, wb, wc) < 0 && Math.max(wa, wb, wc) > 0) continue;
+          const det = wa + wb + wc;
           if (det === 0) continue;
           const inv = 1 / det;
-          const sx = ox - ax;
-          const sy = oy - ay;
-          const sz = oz - az;
-          const u = (sx * px + sy * py + sz * pz) * inv;
-          if (!(u >= 0 && u <= 1)) continue;
-          const qx = sy * e1z - sz * e1y;
-          const qy = sz * e1x - sx * e1z;
-          const qz = sx * e1y - sy * e1x;
-          const v = (dx * qx + dy * qy + dz * qz) * inv;
-          if (!(v >= 0 && u + v <= 1)) continue;
-          const t = (e2x * qx + e2y * qy + e2z * qz) * inv;
+          const t = (wa * (lx * ax + ly * ay + lz * az) + wb * (lx * bx + ly * by + lz * bz) + wc * (lx * cx + ly * cy + lz * cz)) * inv;
           if (!(t > this.epsilon && t < hit.t)) continue;
+          const u = wb * inv;
+          const v = wc * inv;
           // Where the material's alpha is below its cutoff the surface is not there
           const material = materialAt(this.tables, this.triangleWords, b, triangle);
           const cutoff = at(m, material + 9);

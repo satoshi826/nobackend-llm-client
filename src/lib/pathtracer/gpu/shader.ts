@@ -13,6 +13,11 @@ import * as rng from '../rng.ts';
 /** The most nodes a ray visits before it is given up (and counted): a broken tree must not hang the GPU */
 export const MAX_STEPS = 16384;
 /**
+ * A ray this near an edge, as a share of the two products whose difference tells the side, has the side told by a
+ * difference that is the same for both triangles at the edge; the plain one is off by less than a fifth of this
+ */
+const NEAR_EDGE = 1e-6;
+/**
  * The side, in pixels, of the square blocks the path kernel keeps its paths by, and the threads of a group: one
  * block. 64 is a whole number of the units every GPU runs threads in (16, 32 or 64 at a time); a GPU that runs
  * 128 at a time may do better with another size, so the two numbers are here and nowhere else.
@@ -325,6 +330,16 @@ fn enter(node: u32, o: vec3f, inv: vec3f, tBest: f32) -> f32 {
   return INF;
 }
 
+// On which side of the line from p to q the origin lies, seen along the ray: the same number with the other sign
+// for the line from q to p, to the last bit (the two points are put in one order before anything is multiplied)
+fn side(p: vec2f, q: vec2f) -> f32 {
+  let turned = p.x > q.x || (p.x == q.x && p.y > q.y);
+  let first = select(p, q, turned);
+  let second = select(q, p, turned);
+  let area = first.x * second.y - first.y * second.x;
+  return select(area, -area, turned);
+}
+
 fn traverseMesh(instance: u32, o: vec3f, d: vec3f, hit: ptr<function, Hit>, skipTriangle: u32, anyHit: bool) {
   let ib = instanceAt(instance);
   // The ray in the mesh's space; the direction keeps its length there, so t means the same in both spaces
@@ -332,6 +347,23 @@ fn traverseMesh(instance: u32, o: vec3f, d: vec3f, hit: ptr<function, Hit>, skip
   let dm = vec3f(dot(tables[ib].xyz, d), dot(tables[ib + 1u].xyz, d), dot(tables[ib + 2u].xyz, d));
   let inv = inverse(dm);
   let epsilon = tables[1].y;
+  // Two directions across the ray, for the triangles' test: each has a 1 and a 0, and what makes it lie across the
+  // ray on the axis the ray runs along most. With the ray they turn the way x, y, z do.
+  let size = abs(dm);
+  var across = vec3f(1.0, 0.0, -dm.x / dm.z);
+  var up = vec3f(0.0, 1.0, -dm.y / dm.z);
+  var most = dm.z;
+  if (size.x >= size.y && size.x >= size.z) {
+    across = vec3f(-dm.y / dm.x, 1.0, 0.0);
+    up = vec3f(-dm.z / dm.x, 0.0, 1.0);
+    most = dm.x;
+  } else if (size.y >= size.z) {
+    across = vec3f(0.0, -dm.z / dm.y, 1.0);
+    up = vec3f(1.0, -dm.x / dm.y, 0.0);
+    most = dm.y;
+  }
+  if (most < 0.0) { let other = across; across = up; up = other; }
+  let along = dm / dot(dm, dm);
   var stack: array<u32, ${MAX_DEPTH}>;
   var top = 0u;
   var node = bitcast<u32>(tables[ib + 6u].x);
@@ -352,23 +384,29 @@ fn traverseMesh(instance: u32, o: vec3f, d: vec3f, hit: ptr<function, Hit>, skip
           triangle = count - 2u;
         }
         if (triangle == skipTriangle) { continue; }
-        // Möller–Trumbore
+        // The corners seen along the ray, and on which side of each edge the ray passes (Woop et al. 2013). An
+        // edge's number is made from its two corners alone, so the two triangles that share an edge get the same
+        // number with the other sign: no ray passes between them.
         let p = triangle * ${TRIANGLE_WORDS / 4}u;
-        let a = triangles[p].xyz;
-        let e1 = triangles[p + 1u].xyz - a;
-        let e2 = triangles[p + 2u].xyz - a;
-        let pv = cross(dm, e2);
-        let det = dot(e1, pv);
+        let a = triangles[p].xyz - om;
+        let b = triangles[p + 1u].xyz - om;
+        let c = triangles[p + 2u].xyz - om;
+        let a2 = vec2f(dot(across, a), dot(up, a));
+        let b2 = vec2f(dot(across, b), dot(up, b));
+        let c2 = vec2f(dot(across, c), dot(up, c));
+        let one = vec3f(c2.x, a2.x, b2.x) * vec3f(b2.y, c2.y, a2.y);
+        let other = vec3f(c2.y, a2.y, b2.y) * vec3f(b2.x, c2.x, a2.x);
+        var w = one - other;
+        // Too near an edge for the plain difference to tell the side
+        if (any(abs(w) <= ${NEAR_EDGE} * (abs(one) + abs(other)))) { w = vec3f(side(c2, b2), side(a2, c2), side(b2, a2)); }
+        if (min(w.x, min(w.y, w.z)) < 0.0 && max(w.x, max(w.y, w.z)) > 0.0) { continue; }
+        let det = w.x + w.y + w.z;
         if (det == 0.0) { continue; }
         let invDet = 1.0 / det;
-        let s = om - a;
-        let u = dot(s, pv) * invDet;
-        if (!(u >= 0.0 && u <= 1.0)) { continue; }
-        let q = cross(s, e1);
-        let v = dot(dm, q) * invDet;
-        if (!(v >= 0.0 && u + v <= 1.0)) { continue; }
-        let t = dot(e2, q) * invDet;
+        let t = dot(w, vec3f(dot(along, a), dot(along, b), dot(along, c))) * invDet;
         if (!(t > epsilon && t < (*hit).t)) { continue; }
+        let u = w.y * invDet;
+        let v = w.z * invDet;
         // Where the material's alpha is below its cutoff the surface is not there
         let material = materialAt(ib, triangle);
         if (${has(FEATURE_SIDES)}) {

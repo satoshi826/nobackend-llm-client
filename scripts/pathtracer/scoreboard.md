@@ -226,6 +226,23 @@ What was kept, each with the same bits run to run (`measure.ts determinism`: all
   was reported to cost a kernel like ours a factor of three on Direct3D with an NVIDIA GPU (pmndrs' WebGPU path
   tracer, 2026); not measured by us.
 
+- **A triangle test that lets no ray through between two triangles** (+3.5% time; taken for what it keeps out,
+  not for speed). Of 262,144 rays aimed at the edges and corners that the triangles of a bumpy sheet share
+  (`measure.ts probe`, "edges"), the test before (Möller–Trumbore) let 30,414 through, 11.6%, on this GPU too:
+  each triangle told the side of the shared edge from numbers of its own. Such rays are about one in ten million
+  of a render's, which no table here shows; it would show as bright dots where a wall has much more light behind
+  it than before it. Now none get through, here or on another GPU:
+  - The corners are seen along the ray (Woop et al. 2013), and the side of an edge is told from its two corners
+    alone, put in one order before anything is multiplied: the two triangles get the same number with the other
+    sign, whatever the compiler does with the products.
+  - That ordering is done only for a ray within a millionth of an edge (`NEAR_EDGE`); the plain difference is
+    right about the side by a wide margin otherwise. With the ordering always: +7%. Without it: +2.4%, and 15 of
+    the 262,144 got through (the compiler joins a product and the difference into one step in one triangle and
+    not in the other).
+  - The images change in their last bits (the distance and the place on the triangle are worked out another way).
+    The rectangles of light keep their own test: a ray along a rectangle's diagonal can miss it, which loses one
+    part in ten million of its light and lets nothing through.
+
 Where the time goes (the numbers behind what was tried):
 
 - Time follows the nodes visited: about 5 G nodes a second on Sponza, 77 nodes a camera ray. Doubling the nearest
@@ -268,9 +285,6 @@ Not tried, and why:
   it back, since every path has a ray. A sort costs a pass over the paths each segment.
 - **Other GPUs**: every number here is of one Apple GPU. The same bits in both forms and in every group size make
   the choice safe anywhere; whether the three kernels or another group size win elsewhere is not known.
-  One report is of light as well as speed: a triangle test like ours (Möller–Trumbore) let rays aimed at shared
-  edges through on an NVIDIA GPU. Ours shows no such loss here (the white furnace, Cycles); elsewhere it is
-  not checked.
 - **A cache of the light at surfaces, path guiding**: a stage of their own. Both change the error of a sample,
   not its time, and the first changes the converged image by a little, so they need a long reference and the
   error tables of this file, not the bench.

@@ -90,6 +90,13 @@ fn probePrimary(@builtin(global_invocation_id) id: vec3u) {
   output[id.x * 2u] = vec4f(d, hit.t);
   output[id.x * 2u + 1u] = bitcast<vec4f>(vec4u(hit.instance, hit.triangle, 0u, 0u));
 }
+
+@compute @workgroup_size(64)
+fn probeEdges(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x >= arrayLength(&output)) { return; }
+  let hit = closest(input[id.x * 2u].xyz, input[id.x * 2u + 1u].xyz, INF, NONE, NONE);
+  output[id.x] = bitcast<vec4f>(vec4u(hit.instance, hit.triangle, 0u, 0u));
+}
 `;
 
 const STORAGE = 0x80;
@@ -116,6 +123,11 @@ export interface ProbeReport {
   film: { cases: number; max: number };
   /** The camera's ray and its first hit, for every pixel */
   primary: { pixels: number; sameTriangle: number; directionMax: number; distanceMax: number };
+  /**
+   * Rays aimed at the edges and the corners that the triangles of a bumpy sheet share (a mesh of its own, turned):
+   * how many go through the sheet (must be 0)
+   */
+  edges: { rays: number; missed: number };
   /** One sample of every pixel, GPU against CPU: how many pixels differ by more than 1e-4 (relative to the larger of the value and 1) */
   /** null on a scene with glass, an environment map or lights without a size, which the CPU reference does not draw */
   oneSample: { pixels: number; different: number; meanGpu: number; meanCpu: number } | null;
@@ -335,6 +347,63 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
     if (hit) distanceMax = Math.max(distanceMax, Math.abs((primaryFloats[pixel * 8 + 3] ?? 0) - hit.t) / hit.t);
   }
 
+  // Rays at shared edges and corners: a sheet of 64 × 64 squares, its corners moved about, turned in space. It is
+  // nearly flat and the rays come from well above it, so every ray meets the front of every triangle near its aim:
+  // a ray that hits nothing went between two triangles.
+  const side = 65;
+  const sheet = new Float32Array(side * side * 3);
+  for (let j = 0; j < side; j++) {
+    for (let i = 0; i < side; i++) {
+      const n = j * side + i;
+      const inner = i > 0 && j > 0 && i < side - 1 && j < side - 1 ? 1 : 0;
+      sheet.set([(i + inner * 0.6 * (u(n, 40) - 0.5)) / 32 - 1, 0.01 * (u(n, 41) - 0.5), (j + inner * 0.6 * (u(n, 42) - 0.5)) / 32 - 1], n * 3);
+    }
+  }
+  const sheetIndices = new Uint32Array((side - 1) * (side - 1) * 6);
+  for (let j = 0; j < side - 1; j++) {
+    for (let i = 0; i < side - 1; i++) {
+      const n = j * side + i;
+      sheetIndices.set((i + j) % 2 === 0 ? [n, n + side, n + 1, n + 1, n + side, n + side + 1] : [n, n + side, n + side + 1, n, n + side + 1, n + 1], (j * (side - 1) + i) * 6);
+    }
+  }
+  // A turn about an axis that is none of x, y, z, and a move
+  const turn = new Float32Array([0.8047379, -0.3106172, 0.5058793, 0.37, 0.5058793, 0.8047379, -0.3106172, -0.21, -0.3106172, 0.5058793, 0.8047379, 0.13]);
+  const placed = (n: number): number[] => {
+    const [x = 0, y = 0, z = 0] = sheet.subarray(n * 3, n * 3 + 3);
+    return [0, 4, 8].map((row) => Math.fround((turn[row] ?? 0) * x + (turn[row + 1] ?? 0) * y + (turn[row + 2] ?? 0) * z + (turn[row + 3] ?? 0)));
+  };
+  const sheetScene = prepareScene({ meshes: [{ positions: sheet, indices: sheetIndices }], materials: [{ baseColor: [1, 1, 1], metallic: 0, roughness: 1, emission: [0, 0, 0] }], instances: [{ mesh: 0, material: 0, transform: turn }], environment: [0, 0, 0] });
+  const rays = 1 << 18;
+  const edgesIn = new Float32Array(rays * 8);
+  for (let r = 0; r < rays; r++) {
+    // An inner corner and one of its neighbours along a row, a column or a square's diagonal; one ray in four at the corner itself
+    const i = 2 + Math.floor(u(r, 50) * (side - 4));
+    const j = 2 + Math.floor(u(r, 51) * (side - 4));
+    const n = j * side + i;
+    const other = [n + 1, n + side, (i + j) % 2 === 0 ? n + side - 1 : n + side + 1][r % 3] ?? n;
+    const along = r % 4 === 0 ? 0 : u(r, 52);
+    const [a, b] = [placed(n), placed(other)];
+    const target = a.map((x, k) => x + along * ((b[k] ?? 0) - x));
+    // From 2 to 4 above the sheet (its own +y, turned), from all over it
+    const [ax, ay, az] = [2 * (u(r, 53) - 0.5), 2 + 2 * u(r, 54), 2 * (u(r, 55) - 0.5)];
+    const origin = [0, 4, 8].map((row) => (turn[row] ?? 0) * ax + (turn[row + 1] ?? 0) * ay + (turn[row + 2] ?? 0) * az + (turn[row + 3] ?? 0));
+    const d = target.map((x, k) => x - (origin[k] ?? 0));
+    const length = Math.hypot(...d);
+    edgesIn.set([...origin, 0, ...d.map((x) => x / length), 0], r * 8);
+  }
+  const edgesOut = new Uint32Array(
+    await run('probeEdges', rays, rays * 4, {
+      1: buffer(sheetScene.nodes),
+      2: buffer(new Float32Array(sheetScene.triangles).buffer),
+      3: buffer(new Float32Array(sheetScene.attributes).buffer),
+      7: uploadTextures(device, sheetScene.textures),
+      4: buffer(sheetScene.tables),
+      8: buffer(edgesIn.buffer)
+    })
+  );
+  let missed = 0;
+  for (let r = 0; r < rays; r++) if (edgesOut[r * 4] === NONE) missed++;
+
   // One whole sample of every pixel
   const one = { ...options, samples: 1 };
   await renderer.render(scene, camera, one);
@@ -362,6 +431,7 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
     punctual,
     film,
     primary: { pixels, sameTriangle, directionMax, distanceMax },
+    edges: { rays, missed },
     oneSample: cpu ? { pixels, different: differentPixels, meanGpu, meanCpu } : null
   };
 }

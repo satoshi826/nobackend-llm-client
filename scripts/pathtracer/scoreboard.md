@@ -129,31 +129,31 @@ Pictures (noisy, denoised, the long render; and the guides): `out/show/denoise/`
 `bench.ts` (one page kept open; 1,280×720, 13 surfaces, 17 for glass and the dark rooms; median of 3 runs; M2 Max,
 Chromium on Metal). ms a sample:
 
-| Scene | Before | Before the cuts in the tree | Now | |
-|---|---|---|---|---|
-| Sponza with its maps (sky of one colour, a sun) | 39.7 | 33.4 | 27.7 | −30% |
-| Sponza, plain surfaces | 75.3 | 60.9 | 54.2 | −28% |
-| Sponza under a white picture of the sky | 132.5 | 70.8 | 55.6 | −58% |
-| Glass balls | 31.8 | 28.7 | 28.3 | −11% |
-| Caustics: a small lamp | 20.1 | 19.4 | 21.8 | +8% |
-| Caustics: the sun | 17.5 | 16.6 | 16.5 | −6% |
-| Lamp balls | 25.7 | 23.8 | 22.9 | −11% |
-| Sky balls | 24.1 | 21.0 | 20.8 | −14% |
-| Shiny balls | 15.1 | 13.9 | 13.6 | −10% |
-| Coat balls | 20.2 | 18.8 | 18.5 | −9% |
-| Open room | | 15.7 | 15.8 | |
-| Panes that are partly there | | 14.4 | 15.5 | |
-| Textured panels | | 4.83 | 4.86 | |
-| Caustics: water over the floor | | 29.3 | 28.9 | |
-| Dark rooms (held out) | 25.0 | 21.7 | 20.7 | −17% |
-| Field of instances (held out) | 12.8 | 11.2 | 11.1 | −14% |
+| Scene | Before | Before the cuts in the tree | Before the three kernels | Now | |
+|---|---|---|---|---|---|
+| Sponza with its maps (sky of one colour, a sun) | 39.7 | 33.4 | 27.7 | 19.2 | −52% |
+| Sponza, plain surfaces | 75.3 | 60.9 | 54.2 | 25.9 | −66% |
+| Sponza under a white picture of the sky | 132.5 | 70.8 | 55.6 | 26.0 | −80% |
+| Glass balls | 31.8 | 28.7 | 28.3 | 16.2 | −49% |
+| Caustics: a small lamp | 20.1 | 19.4 | 21.8 | 12.1 | −40% |
+| Caustics: the sun | 17.5 | 16.6 | 16.5 | 11.6 | −34% |
+| Lamp balls | 25.7 | 23.8 | 22.9 | 13.8 | −46% |
+| Sky balls | 24.1 | 21.0 | 20.8 | 11.4 | −53% |
+| Shiny balls | 15.1 | 13.9 | 13.6 | 8.73 | −42% |
+| Coat balls | 20.2 | 18.8 | 18.5 | 9.84 | −51% |
+| Open room |  | 15.7 | 15.8 | 10.1 |  |
+| Panes that are partly there |  | 14.4 | 15.5 | 8.34 |  |
+| Textured panels |  | 4.83 | 4.86 | 4.53 |  |
+| Caustics: water over the floor |  | 29.3 | 28.9 | 15.7 |  |
+| Dark rooms (held out) | 25.0 | 21.7 | 20.7 | 13.8 | −45% |
+| Field of instances (held out) | 12.8 | 11.2 | 11.1 | 8.84 | −31% |
 
 The error of a sample is what it was, but under a picture of the sky (below). The two held-out scenes are shown
 and not in the mean a change is chosen by (they were in it for the first three changes below; each also won
 without them). Against Cycles after the stage (the sky balls, the lamp balls, the glass balls, the open room, the
-panes, the dark rooms, the field of instances, Sponza with its maps and with diffuse surfaces): the numbers of
-the table in "Against Blender's Cycles" to the last digit shown. `measure.ts caustics`: the errors of its table
-as they were, the mirror's patch 2.0003. `measure.ts materials`: ours against three-gpu-pathtracer's long renders as in its
+panes, the dark rooms, the field of instances, Sponza with its maps and with diffuse surfaces; again with the
+three kernels): the numbers of the table in "Against Blender's Cycles" to 0.01 point. `measure.ts caustics`: the errors of its table
+as they were (its times are from before the stage), the mirror's patch 2.0003. `measure.ts materials`: ours against three-gpu-pathtracer's long renders as in its
 table (means and relMSE to the digits shown), the row of ours there is of this state.
 
 What was kept, each with the same bits run to run (`measure.ts determinism`: all true):
@@ -183,9 +183,48 @@ What was kept, each with the same bits run to run (`measure.ts determinism`: all
     its tree has more nodes (with every cut taken, its 262,267 triangles were held 336,466 times). Cuts are tried across a node's longest side only and where the list's
     sides overlap by more than 0.1% of the root's area; with all three axes and no such limit the build took 5 to
     13 s for 4 points more.
+  - No switch for a quicker build: the tree is made once for a mesh, and the app is to make it in a worker.
   - The same steps, more time, in two scenes: the small-lamp caustics +12% and the panes +8% visit the same nodes
     as before (counted) and take longer: the compiler's choices again (the leaf's loop was written three ways;
     each moves other scenes by as much).
+
+- **A segment's work as three kernels, the faster form found by timing** (−40% over the scenes: −18% from
+  the one kernel's new form, a further −27% from the three). The walk through the trees for the paths' rays, the surfaces, the walk for the ways
+  to a light: each a kernel over the paths (`trace`, `shade`, `shadow` in `gpu/shader.ts`), 96 bytes a path
+  between them.
+  - Small kernels: the walk's loop has few values to keep alive around it. The one kernel gained 18% from the
+    same cause when the ways to a light were followed after the surface's code and not inside it (most images
+    changed in their last bits there: the light is summed in another order).
+  - The third kernel works only on the paths that have a way to follow, packed into a line: its groups of
+    threads are full of work or have none (8% less time than with all paths in it; that walk is a fifth to a third of the time where
+    the scene has lamps to look for). The order in the line is not the same run to run; a path's result does
+    not depend on it.
+  - The one kernel stays, written as the same three steps, and the two forms give the same bits (`measure.ts
+    determinism`; all sixteen scenes of the bench) and leave the paths and the image in the same state after a
+    dispatch. So the renderer takes dispatches by turns, times them and keeps the faster form for the scene:
+    no table of GPUs, nothing to see in the image, and what is safe can be checked on one machine. The render
+    does not wait for the three kernels' compile; the one kernel works until they are there. Here the three win
+    in fourteen scenes and are level in two (the textured panels, the field of instances: little walking, much
+    shading).
+  - The trial is of 100 ms of each form, or 25 ms where one is faster by a fifth, once for a scene and its
+    features (kept with the scene in the renderer). It leaves out a render's first three passes and weighs by
+    time: timed over four dispatches from the start, it took the slower form in two scenes whenever the page
+    was new (the dispatches at a short render's end have little to do and say nothing). While it lasts the
+    render runs between the two forms' speeds, each dispatch waited for (the textured panels: 5.3 ms a sample,
+    not 4.5). The table's last column is `--kernels=three`, the panels `one`: the speed after the trial. The
+    bench's page makes a new renderer for each run, so its own-choice runs hold a trial each (−24.5% over the
+    scenes against −27.5%).
+  - What it costs: two forms to keep the same (one test compares them), three more kernels to compile for a
+    scene's features, and while the three work 96 bytes more a path (88 MB at 1,280×720 beside the paths'
+    59 MB; a tile holds two thirds of the pixels where a buffer's limit sets its size).
+  - The size of a group of threads is as invisible in the image (16, 64 and 256 give the same bits). With the
+    three kernels 16 takes 45% longer than 64 here and 256 takes 5% longer, so 64 stays; a choice by timing
+    would need the kernels compiled once for each size and is not built.
+
+- **The hot loops have a constant bound** (the walks through the trees, the searches in the lights' tables): the
+  same bits and the same time here. Chrome adds a counter of its own to a loop it cannot prove finite, and that
+  was reported to cost a kernel like ours a factor of three on Direct3D with an NVIDIA GPU (pmndrs' WebGPU path
+  tracer, 2026); not measured by us.
 
 Where the time goes (the numbers behind what was tried):
 
@@ -203,7 +242,7 @@ Where the time goes (the numbers behind what was tried):
 - One scene's time moves by 10% to 17% with changes that do no other work (Sponza under the white sky 70.8 → 61.2
   with the stacks declared elsewhere; the coat balls −14% and plain Sponza +17% with the shadow rays traced at
   one place in the code): the Metal compiler's choices, not ours. Each scene has its own kernel (the features it
-  uses), so one scene's few percent say little; the bench's mean over twelve is what a change is judged by.
+  uses), so one scene's few percent say little; the bench's mean over fourteen is what a change is judged by.
 
 Tried and not kept:
 
@@ -215,7 +254,7 @@ Tried and not kept:
 | A node with both children's boxes (64 bytes) | +1%, same bits | the time is not in the reads |
 | A tree of four children a node, not compressed | +3% (Sponza with maps −10%, glass and dark rooms +11% to +21%) | sorting four costs more than it saves |
 | A stack of 64 | as now | — |
-| Shadow rays traced at one place in the code | 0% (scenes ±15%) | compiler's choices only |
+| Shadow rays traced at one place inside the surface's code | 0% (scenes ±15%) | compiler's choices only (after that code, not inside it: kept, above) |
 | The stacks as module variables | −2% (two scenes −10% to −14%) | compiler's choices only: no less work |
 | One instance in each leaf of the scene's tree | 0% | the scenes have few instances |
 | More than one segment a dispatch | +15% (two) to +40% (four) | not explained; one segment stays |
@@ -224,10 +263,17 @@ Tried and not kept:
 
 Not tried, and why:
 
-- **Traversal and shading as kernels of their own, paths sorted or packed between**: the way to stop the waiting
-  and to keep the traversal kernel small. It moves more bytes of path state a segment, which this machine's
-  memory forgives more than a phone's; the pass-by-pass trial above lost to that traffic already. Worth it only
-  with a second GPU to measure on.
+- **Paths sorted before the walk** (by where they are or how long their rays will be), so that a group's threads
+  finish together: the waiting in the first kernel is still there (the numbers above), and packing gets none of
+  it back, since every path has a ray. A sort costs a pass over the paths each segment.
+- **Other GPUs**: every number here is of one Apple GPU. The same bits in both forms and in every group size make
+  the choice safe anywhere; whether the three kernels or another group size win elsewhere is not known.
+  One report is of light as well as speed: a triangle test like ours (Möller–Trumbore) let rays aimed at shared
+  edges through on an NVIDIA GPU. Ours shows no such loss here (the white furnace, Cycles); elsewhere it is
+  not checked.
+- **A cache of the light at surfaces, path guiding**: a stage of their own. Both change the error of a sample,
+  not its time, and the first changes the converged image by a little, so they need a long reference and the
+  error tables of this file, not the bench.
 - A tree of light sources, adaptive sampling: no scene here needs the first; the second changes what "a sample"
   means in every table of this file.
 
@@ -402,7 +448,7 @@ held-out scenes are measured; `measure.ts materials`):
 | | Shiny balls | Glass balls (16 bounces) | Layer balls | Coat balls | Sheen balls | Blend panes | Film balls | Board panels | Brushed balls | Sponza with the materials its file has |
 |---|---|---|---|---|---|---|---|---|---|---|
 | TGP: time × relMSE × 1,000 (time, relMSE) | 3.9 (2.0 s, 0.0019) | 29.0 (3.5 s, 0.0083) | 3.5 (1.8 s, 0.0020) | 11.6 (2.2 s, 0.0053) | 8.1 (2.1 s, 0.0038) in one run, 9,677 (relMSE 4.5) in another: see the section on sheen | 3.8 (2.1 s, 0.0018) | 5.6 (2.0 s, 0.0029) | 1.42 (1.2 s, 0.0012) | 24.7 (2.2 s, 0.0114) | 6.3 (6.4 s, 0.00098) |
-| Ours | 0.82 (0.86 s, 0.00095) | 14.0 (1.8 s, 0.0080) | 1.12 (0.81 s, 0.0014) | 3.3 (1.1 s, 0.0029) | 1.20 (1.0 s, 0.0012) | 2.1 (0.97 s, 0.0022) | 0.89 (0.84 s, 0.0011) | 0.19 (0.30 s, 0.00062) | 8.7 (1.1 s, 0.0080) | 1.85 (1.7 s, 0.0011) |
+| Ours | 0.53 (0.55 s, 0.00095) | 8.0 (1.0 s, 0.0080) | 0.71 (0.51 s, 0.0014) | 1.77 (0.61 s, 0.0029) | 0.63 (0.54 s, 0.0012) | 1.16 (0.53 s, 0.0022) | 0.56 (0.53 s, 0.0011) | 0.19 (0.31 s, 0.00062) | 4.8 (0.61 s, 0.0080) | 1.28 (1.2 s, 0.0011) |
 | The long renders, ours against TGP: mean | +0.01% | −0.14% | +0.02% | −0.45% | −0.11% | −0.005% | +0.04% | −0.001% | −0.02% | +0.03% |
 | The long renders: relMSE | 0.00014 | 0.00096 | 0.00018 | 0.00076 | 0.00056 | 0.00022 | 0.00062 | 0.00008 | 0.00096 | 0.00015 |
 | The long renders in 80×80 blocks: the block furthest off | 0.1% | −2.0% (the thin-walled ball) | +0.15% | −11.2% (the coated glass ball: see the section on the layer and the coat; the others within 0.2%) | −10.3% (glass under sheen) and +6.5% (smooth sheen): see the section on sheen | 0.16% | +3.7% (see the section on iridescence) | 0.06% | −0.37% | +14.9% (a dark one; half the blocks within 1.0%) |

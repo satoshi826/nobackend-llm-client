@@ -20,8 +20,22 @@ const DEFAULT_CHECK_EVERY = 8;
 
 export type Kernels = 'one' | 'three';
 
-/** Dispatches of each kind that are timed before one kind is kept, after one of each that is not counted */
+/**
+ * What is timed of each kind before one kind is kept: this many dispatches, after one that is not counted, and this
+ * many milliseconds of them (the time, so that dispatches with little left to do, at the end of a render, do not
+ * decide); a quarter of the time is enough where one kind is faster by this share. A render's first passes are left
+ * out: all its paths are as many surfaces along then, so one dispatch's work is not like the next one's.
+ */
 const TRIAL = 4;
+const TRIAL_MS = 100;
+const TRIAL_CLEAR = 0.2;
+const TRIAL_AFTER = 3;
+
+/** The trial of the two kinds of kernels, for a scene and a set of features: what was timed, and the kind kept */
+interface Choice {
+  kept: Kernels | null;
+  tried: Record<Kernels, { ms: number; places: number; count: number }>;
+}
 
 /** How the work is cut up. None of it changes the image. */
 export interface Schedule {
@@ -40,7 +54,8 @@ export interface Schedule {
   /**
    * One kernel that does a segment's whole work, or three that each do a part of it over all the paths (the walk
    * through the trees for the paths' rays, the surfaces, the walk for the ways to a light). Which is faster depends
-   * on the GPU and the scene; without this the renderer takes the first dispatches by turns and keeps the faster.
+   * on the GPU and the scene; without this the renderer takes dispatches by turns, times them and keeps the faster
+   * kind for the scene.
    * More than one segment a dispatch is the one kernel's.
    */
   kernels?: Kernels;
@@ -108,8 +123,8 @@ interface GpuScene {
   prepared: PreparedScene;
   buffers: GPUBuffer[];
   textures: GPUTextureView;
-  /** The faster kernels for a set of features, once a render has found them */
-  kernels: Map<number, Kernels>;
+  /** The trial of the kernels for each set of features the scene was rendered with */
+  choices: Map<number, Choice>;
 }
 
 /** The scene's textures as the shader reads them: one layer each, refused with a reason when the device cannot hold them */
@@ -167,7 +182,7 @@ export class Renderer {
   private context: GPUCanvasContext | null = null;
   private presentPipeline: GPURenderPipeline | null = null;
   // The render in progress: what it renders, its buffers and how far it is
-  private current: { key: string; scene: Scene; pixels: number; tilePixels: number; accum: GPUBuffer; paths: GPUBuffer; bindings: GPUBindGroup; pipeline: GPUComputePipeline; features: number; three: Three | null; kernels: Kernels | null; making: Promise<void> | null; trial: { ms: number; places: number; count: number }[]; tile: number; samples: number; light: LightWork | null } | null = null;
+  private current: { key: string; scene: Scene; pixels: number; tilePixels: number; accum: GPUBuffer; paths: GPUBuffer; bindings: GPUBindGroup; pipeline: GPUComputePipeline; features: number; three: Three | null; choice: Choice; making: Promise<void> | null; passes: number; tile: number; samples: number; light: LightWork | null } | null = null;
   private slicePixels = 65536;
 
   private constructor(device: GPUDevice) {
@@ -254,7 +269,7 @@ export class Renderer {
       this.storage("the triangles' attributes", prepared.attributes.byteLength, prepared.attributes),
       this.storage('the instances, materials and lights', prepared.tables.byteLength, prepared.tables)
     ];
-    const uploaded = { prepared, buffers, textures: uploadTextures(this.device, prepared.textures), kernels: new Map<number, Kernels>() };
+    const uploaded = { prepared, buffers, textures: uploadTextures(this.device, prepared.textures), choices: new Map<number, Choice>() };
     this.scenes.set(scene, uploaded);
     return uploaded;
   }
@@ -289,7 +304,10 @@ export class Renderer {
       const features = this.features(scene, options);
       const pipeline = await this.pipeline(features);
       const light = (features & FEATURE_CAUSTICS) !== 0 ? await this.lightWork(scene, options, features, from?.light) : null;
-      this.current = { key, scene, pixels, tilePixels, accum, paths, bindings, pipeline, features, three: null, kernels: this.upload(scene).kernels.get(features) ?? null, making: null, trial: [], tile: from?.tile ?? 0, samples: options.samples, light };
+      const choices = this.upload(scene).choices;
+      const choice = choices.get(features) ?? { kept: null, tried: { one: { ms: 0, places: 0, count: -1 }, three: { ms: 0, places: 0, count: -1 } } };
+      choices.set(features, choice);
+      this.current = { key, scene, pixels, tilePixels, accum, paths, bindings, pipeline, features, three: null, choice, making: null, passes: 0, tile: from?.tile ?? 0, samples: options.samples, light };
     }
     const current = this.current;
     // More samples than the render was going for: every tile has work again
@@ -301,7 +319,8 @@ export class Renderer {
     // leave the paths and the image in the same state after a dispatch, so the turns cost nothing; and the render
     // does not wait for the three kernels: until they are compiled, the one kernel works.
     const asked = schedule.kernels ?? ((schedule.segments ?? DEFAULT_SEGMENTS) > 1 ? 'one' : undefined);
-    if (!current.three && (asked ?? current.kernels) !== 'one') {
+    const { choice } = current;
+    if (!current.three && (asked ?? choice.kept) !== 'one') {
       const made = (current.making ??= this.three(current.features).then((pipelines) => {
         if (this.current !== current) return;
         const work = this.storage('what the kernels leave for each other', current.tilePixels * WORK_BYTES);
@@ -311,7 +330,7 @@ export class Renderer {
     }
     const words = new Uint32Array(block);
 
-    const result: RenderResult = { done: false, passes: 0, dispatches: 0, dropped: 0, cutoff: 0, kernels: asked ?? current.kernels ?? 'one' };
+    const result: RenderResult = { done: false, passes: 0, dispatches: 0, dropped: 0, cutoff: 0, kernels: asked ?? choice.kept ?? 'one' };
     const budget = schedule.budgetMs ?? 30;
     for (; current.tile * current.tilePixels < places; current.tile++) {
       const tileStart = current.tile * current.tilePixels;
@@ -325,8 +344,8 @@ export class Renderer {
           words.set([tileStart, tileCount, sliceStart, sliceCount], 20);
           device.queue.writeBuffer(this.params, 0, block);
           const three = current.three;
-          const trying = !asked && !current.kernels && three !== null;
-          const kernels = !three ? 'one' : (asked ?? current.kernels ?? ((current.trial[0]?.count ?? -1) <= (current.trial[1]?.count ?? -1) ? 'one' : 'three'));
+          const trying = !asked && !choice.kept && three !== null && current.passes >= TRIAL_AFTER;
+          const kernels = !three ? 'one' : (asked ?? choice.kept ?? (choice.tried.one.count <= choice.tried.three.count ? 'one' : 'three'));
           result.kernels = kernels;
           const encoder = device.createCommandEncoder();
           // The line of paths for the third kernel starts each dispatch empty
@@ -354,22 +373,24 @@ export class Renderer {
           sliceStart += sliceCount;
           if (timed) {
             await device.queue.onSubmittedWorkDone();
-            const took = Math.max(performance.now() - start, 0.5);
+            const ended = performance.now() - start;
+            const took = Math.max(ended, 0.5);
             if (schedule.slicePixels === undefined && (sliceCount === this.slicePixels || sliceCount === tileCount)) this.slicePixels = Math.max(4096, Math.min(GROUP * 65535, Math.round((sliceCount * Math.min(4, Math.max(0.25, budget / took))) / GROUP) * GROUP));
             if (trying) {
               // The first dispatch of each kind is not counted: its pipeline is used for the first time
-              const tried = (current.trial[kernels === 'one' ? 0 : 1] ??= { ms: 0, places: 0, count: -1 });
+              const tried = choice.tried[kernels];
               if (tried.count >= 0) {
-                tried.ms += took;
+                tried.ms += ended;
                 tried.places += sliceCount;
               }
               tried.count++;
-              const [one, other] = current.trial;
-              if (one && other && one.count >= TRIAL && other.count >= TRIAL) {
-                current.kernels = one.ms / one.places <= other.ms / other.places ? 'one' : 'three';
-                this.upload(scene).kernels.set(current.features, current.kernels);
+              const { one, three: other } = choice.tried;
+              const [a, b] = [one.ms / one.places, other.ms / other.places];
+              const least = Math.min(one.ms, other.ms);
+              if (Math.min(one.count, other.count) >= TRIAL && (least >= TRIAL_MS || (least >= TRIAL_MS / 4 && Math.abs(a - b) > TRIAL_CLEAR * Math.max(a, b)))) {
+                choice.kept = a <= b ? 'one' : 'three';
                 // The one kernel has no use for what the three leave for each other
-                if (current.kernels === 'one') {
+                if (choice.kept === 'one') {
                   three.work.destroy();
                   current.three = null;
                   current.making = null;
@@ -379,6 +400,7 @@ export class Renderer {
           }
         }
         result.passes++;
+        current.passes++;
         if (result.passes % (schedule.checkEvery ?? DEFAULT_CHECK_EVERY) !== 0 && result.passes !== schedule.maxPasses) continue;
         const counters = await this.readCounters(current.paths);
         result.dropped = at(counters, 1);

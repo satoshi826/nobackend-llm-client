@@ -335,7 +335,9 @@ fn traverseMesh(instance: u32, o: vec3f, d: vec3f, hit: ptr<function, Hit>, skip
   var stack: array<u32, ${MAX_DEPTH}>;
   var top = 0u;
   var node = bitcast<u32>(tables[ib + 6u].x);
-  loop {
+  // A loop with a constant bound, here and in the other hot loops: to one the compiler cannot prove finite, the
+  // browser adds a counter of its own, which some GPUs' compilers handle badly. The bound is never what ends it.
+  for (var step = 0u; step < ${MAX_STEPS}u; step++) {
     steps += 1u;
     if (steps > ${MAX_STEPS}u) { return; }
     let count = nodes[node].count;
@@ -419,7 +421,7 @@ fn traverse(o: vec3f, d: vec3f, hit: ptr<function, Hit>, skipInstance: u32, skip
   var top = 0u;
   var node = 0u;
   steps = 0u;
-  loop {
+  for (var step = 0u; step < ${MAX_STEPS}u; step++) {
     steps += 1u;
     if (steps > ${MAX_STEPS}u) { cutoffs += 1u; return; }
     let count = nodes[node].count;
@@ -975,7 +977,7 @@ fn skyPdf(sky: u32, d: vec3f) -> f32 {
 fn skyFind(first: u32, count: u32, u: f32) -> vec3f {
   var lo = 0u;
   var hi = count - 1u;
-  while (lo < hi) {
+  for (var halving = 0u; halving < 32u && lo < hi; halving++) {
     let mid = (lo + hi) >> 1u;
     if (u < tableFloat(first + mid)) { hi = mid; } else { lo = mid + 1u; }
   }
@@ -1244,7 +1246,7 @@ ${SHADING('return false;')}  let pos = origin + direction * hit.t;
     let lights = tableWord(2u) >> 2u;
     var lo = 0u;
     var hi = lightCount - 1u;
-    while (lo < hi) {
+    for (var halving = 0u; halving < 32u && lo < hi; halving++) {
       let mid = (lo + hi) >> 1u;
       if (u < tables[lights + mid * ${LIGHT_WORDS / 4}u].w) { hi = mid; } else { lo = mid + 1u; }
     }
@@ -1749,7 +1751,7 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
     let chance = (u - pointPower) / trianglePower;
     var lo = 0u;
     var hi = lightCount - 1u;
-    while (lo < hi) {
+    for (var halving = 0u; halving < 32u && lo < hi; halving++) {
       let mid = (lo + hi) >> 1u;
       if (chance < tables[lights + mid * ${LIGHT_WORDS / 4}u].w) { hi = mid; } else { lo = mid + 1u; }
     }

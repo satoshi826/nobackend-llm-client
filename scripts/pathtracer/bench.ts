@@ -1,8 +1,10 @@
 // The inner loop of speed work: a few scenes with our renderer in one browser page that stays open, the time for a
 // sample (the median of some runs) and a hash of the image's bits, beside the ones kept from an earlier run.
 //
-//   node --no-warnings=ExperimentalWarning scripts/pathtracer/bench.ts [scene ...] [--keep] [--runs=3] [--spp=N] [--bounces=N] [--segments=N]
+//   node --no-warnings=ExperimentalWarning scripts/pathtracer/bench.ts [scene ...] [--keep] [--runs=3] [--spp=N] [--bounces=N] [--segments=N] [--kernels=one|three]
 //
+// --kernels asks for one form of the kernels; without it the renderer finds the faster one itself, in every run
+// anew (the page makes a new renderer each time), so the time holds the trial.
 // --keep writes this run's numbers to out/bench.json as the ones to compare with. A change meant only for speed
 // shows "same" bits and a smaller time; a change of the image needs measure.ts for its error.
 // Needs the page of trial/ on 127.0.0.1:5199 (measure.ts starts it; `npx vite` in trial/).

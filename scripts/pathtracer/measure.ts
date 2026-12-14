@@ -505,7 +505,7 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
    * roughness and metalness textures)
    */
   async materials(browser) {
-    return againstOwnLong(browser, { 'shiny balls': { scene: 'shiny_balls', bounces: 8 }, 'glass balls': { scene: 'glass_balls', bounces: 16 }, 'layer balls': { scene: 'layer_balls', bounces: 8 }, 'coat balls': { scene: 'coat_balls', bounces: 8 }, 'sheen balls': { scene: 'sheen_balls', bounces: 8 }, 'Sponza with its maps': { scene: 'sponza_maps', bounces: 8 } }, { TGP: { renderer: 'tgp' }, ours: OURS });
+    return againstOwnLong(browser, { 'shiny balls': { scene: 'shiny_balls', bounces: 8 }, 'glass balls': { scene: 'glass_balls', bounces: 16 }, 'layer balls': { scene: 'layer_balls', bounces: 8 }, 'coat balls': { scene: 'coat_balls', bounces: 8 }, 'sheen balls': { scene: 'sheen_balls', bounces: 8 }, 'blend panes': { scene: 'blend_panes', bounces: 8 }, 'Sponza with its maps': { scene: 'sponza_maps', bounces: 8 } }, { TGP: { renderer: 'tgp' }, ours: OURS });
   },
 
   /**

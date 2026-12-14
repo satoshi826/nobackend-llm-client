@@ -64,6 +64,11 @@ export interface Material {
   alpha?: number;
   /** Where alpha is below this the surface is not there (glTF's MASK); without it the surface is whole */
   alphaCutoff?: number;
+  /**
+   * The surface is there for the share `alpha` of the rays that meet it and not there for the rest (glTF's BLEND):
+   * over many samples what is behind it shows through by 1 − alpha. Shadow rays too.
+   */
+  blend?: boolean;
   /** The texture whose green multiplies roughness and whose blue multiplies metallic (numbers, not colours) */
   metallicRoughnessTexture?: number;
   /**

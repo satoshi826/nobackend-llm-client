@@ -95,6 +95,29 @@ function sheenBalls( add ) {
 }
 
 /**
+ * Surfaces that are partly there (glTF's BLEND) on a grey floor under a lamp and a dim sky: three upright panes,
+ * red, green and blue, a quarter, a half and three quarters there, one behind the other and each further right, with
+ * a white ball and a gold one behind them; in front a ball of blue that is half there and a white one a third there. (Every one of them has both sides: a
+ * shadow ray of three-gpu-pathtracer's stops at a missing side, ours does not.)
+ */
+function blendPanes( add ) {
+
+	const ball = new THREE.SphereGeometry( 0.4, 48, 24 );
+	add( quad( [ - 6, 0, 6 ], [ 6, 0, 6 ], [ 6, 0, - 6 ], [ - 6, 0, - 6 ] ), { type: 'dielectric', color: [ 0.5, 0.5, 0.5 ], roughness: 0.6 } );
+	add( quad( [ - 1, 4, - 1 ], [ 1, 4, - 1 ], [ 1, 4, 1 ], [ - 1, 4, 1 ] ), { type: 'emitter', radiance: [ 12, 12, 12 ] } );
+	const pane = ( x, z, color, opacity ) => add( quad( [ x - 0.8, 0, z ], [ x + 0.8, 0, z ], [ x + 0.8, 1.2, z ], [ x - 0.8, 1.2, z ] ), { type: 'dielectric', color, roughness: 0.5, opacity } );
+	pane( - 0.7, 0.3, [ 0.8, 0.1, 0.1 ], 0.25 );
+	pane( 0, 0, [ 0.1, 0.7, 0.1 ], 0.5 );
+	pane( 0.7, - 0.3, [ 0.1, 0.2, 0.8 ], 0.75 );
+	add( ball, { type: 'diffuse', color: [ 0.8, 0.8, 0.8 ] } ).position.set( - 0.6, 0.4, - 1 );
+	add( ball, { type: 'metal', color: [ 0.9, 0.7, 0.3 ], roughness: 0.3 } ).position.set( 0.6, 0.4, - 1 );
+	add( ball, { type: 'dielectric', color: [ 0.1, 0.3, 0.8 ], roughness: 0.3, opacity: 0.5 } ).position.set( - 1.6, 0.4, 1 );
+	add( ball, { type: 'dielectric', color: [ 0.9, 0.9, 0.9 ], roughness: 0.2, opacity: 0.33 } ).position.set( 1.6, 0.4, 1 );
+	return { env: [ 0.3, 0.35, 0.4 ], camera: { fov: 40, pos: [ 0, 2.2, 4.8 ], target: [ 0, 0.5, 0 ] } };
+
+}
+
+/**
  * Balls of glass on a white floor under a lamp and a dim sky. Front row: solid, clear, from smooth to rough. Back
  * row: solid and smooth with the index of water, solid that takes blue and green from the light on its way through,
  * rough with a tinted surface, a thin-walled bubble, and half glass over red.
@@ -191,4 +214,4 @@ function everyKind( add, glassRoughness ) {
 
 }
 
-export const MATERIAL_SCENES = { shiny_balls: shinyBalls, glass_balls: glassBalls, sky_balls: skyBalls, lamp_balls: lampBalls, open_room: openRoom, layer_balls: layerBalls, coat_balls: coatBalls, sheen_balls: sheenBalls };
+export const MATERIAL_SCENES = { shiny_balls: shinyBalls, glass_balls: glassBalls, sky_balls: skyBalls, lamp_balls: lampBalls, open_room: openRoom, layer_balls: layerBalls, coat_balls: coatBalls, sheen_balls: sheenBalls, blend_panes: blendPanes };

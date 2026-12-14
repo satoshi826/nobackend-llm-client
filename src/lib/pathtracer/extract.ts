@@ -46,6 +46,8 @@ interface MaterialLike {
   map?: TextureLike | null;
   alphaTest?: number;
   opacity?: number;
+  /** With it the opacity (times the map's alpha) is the share of the surface that is there */
+  transparent?: boolean;
   /** MeshPhysicalMaterial's; a material without it has the full shiny layer */
   specularIntensity?: number;
   normalMap?: TextureLike | null;
@@ -191,6 +193,7 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
       baseColorTexture: source.map ? texture(source.map) : undefined,
       alpha: source.opacity ?? 1,
       alphaCutoff: source.alphaTest ? source.alphaTest : undefined,
+      blend: source.transparent ? true : undefined,
       specular: source.specularIntensity ?? 1,
       // glTF keeps roughness and metalness in one texture, and so do we: the roughness map is read for both
       metallicRoughnessTexture: surfaceMap ? texture(surfaceMap) : undefined,

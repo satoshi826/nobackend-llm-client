@@ -7,7 +7,7 @@
 import { ALBEDO_SIZE, GLASS_IOR_STEP, GLASS_IORS, GLASS_SIZE } from '../albedo.ts';
 import { MAX_DEPTH } from '../bvh.ts';
 import { ENVIRONMENT_HEADER } from '../environment.ts';
-import { ATTRIBUTE_WORDS, FEATURE_AREA, FEATURE_COAT, FEATURE_SHEEN, FEATURE_ENVIRONMENT, FEATURE_MAPS, FEATURE_METAL, FEATURE_NORMALS, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_SPECULAR, FEATURE_TINT, FEATURE_TRANSMISSION, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL_WORDS, TEXTURE_WORDS, TRIANGLE_WORDS } from '../prepare.ts';
+import { ATTRIBUTE_WORDS, FEATURE_AREA, FEATURE_BLEND, FEATURE_COAT, FEATURE_SHEEN, FEATURE_ENVIRONMENT, FEATURE_MAPS, FEATURE_METAL, FEATURE_NORMALS, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_SPECULAR, FEATURE_TINT, FEATURE_TRANSMISSION, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL_WORDS, TEXTURE_WORDS, TRIANGLE_WORDS } from '../prepare.ts';
 import * as rng from '../rng.ts';
 
 /** The most nodes a ray visits before it is given up (and counted): a broken tree must not hang the GPU */
@@ -84,6 +84,8 @@ const PI = 3.14159265358979;
 
 var<private> steps: u32;
 var<private> cutoffs: u32;
+// What tells a ray's random numbers from another's, for surfaces that are there for a share of the rays
+var<private> rayKey: u32;
 
 // ---- random numbers (rng.ts)
 
@@ -265,6 +267,13 @@ fn traverseMesh(instance: u32, o: vec3f, d: vec3f, hit: ptr<function, Hit>, skip
         }
         let cutoff = tables[material + 2u].y;
         if (cutoff > 0.0 && baseColorAt(material, triangle, u, v).a < cutoff) { continue; }
+        if (${has(FEATURE_BLEND)}) {
+          // A surface that is there for the share alpha of the rays: a random number of this ray and this triangle
+          if (bitcast<u32>(tables[material + 8u].y) != 0u) {
+            let chance = f32(hash32(rayKey ^ hash32(triangle + instance * 0x9e3779b9u)) >> 8u) * ${1 / 16777216};
+            if (chance >= baseColorAt(material, triangle, u, v).a) { continue; }
+          }
+        }
         (*hit).t = t;
         (*hit).u = u;
         (*hit).v = v;
@@ -900,6 +909,9 @@ fn surfaceAt(hit: Hit, direction: vec3f) -> SurfacePoint {
 fn advance(path: ptr<function, Path>, key: u32, index: u32) -> bool {
   let origin = (*path).origin;
   let direction = (*path).direction;
+  // This segment's ray, and after it (+ 1, 2, 3) the shadow rays from its end
+  let segmentKey = hash32(key ^ hash32(index + (*path).bounce * 0x9e3779b9u)) & 0xfffffffcu;
+  rayKey = segmentKey;
   let hit = closest(origin, direction, INF, (*path).instance, (*path).triangle);
   // The rectangles of light the ray crosses before its hit, from the side they shine to: no surface, so the ray goes
   // on, and the camera's own ray does not see them. Weighed against finding the same point from the path's last
@@ -1023,6 +1035,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32) -> bool {
     if (picked.w > 0.0 && (dot(wi, ng) > 0.0 || (${has(FEATURE_TRANSMISSION)} && glass.w > 0.0))) {
       let bsdf = scatter(surface, tangent, bitangent, ns, ng, bent, wo, wi);
       let lightPdf = picked.w * skyShare;
+      rayKey = segmentKey + 1u;
       if (bsdf.pdf > 0.0 && !occluded(pos, wi, INF, hit.instance, hit.triangle)) {
         (*path).radiance += (*path).throughput * bsdf.value * tables[2].xyz * skyRadiance(sky, wi) * (powerHeuristic(lightPdf, bsdf.pdf) / lightPdf);
       }
@@ -1054,6 +1067,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32) -> bool {
     if (cosLight > 0.0 && (dot(wi, ng) > 0.0 || (${has(FEATURE_TRANSMISSION)} && glass.w > 0.0))) {
       let bsdf = scatter(surface, tangent, bitangent, ns, ng, bent, wo, wi);
       let lightPdf = luminance(tables[lb + 3u].xyz) * dist * dist / (totalPower * cosLight);
+      rayKey = segmentKey + 2u;
       if (bsdf.pdf > 0.0 && !occluded(pos, wi, dist * (1.0 - 1e-4), hit.instance, hit.triangle)) {
         (*path).radiance += (*path).throughput * bsdf.value * radiance * (powerHeuristic(lightPdf, bsdf.pdf) / lightPdf);
       }
@@ -1086,6 +1100,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32) -> bool {
     }
     if (chosen > 0.0) {
       let bsdf = scatter(surface, tangent, bitangent, ns, ng, bent, wo, light.wi);
+      rayKey = segmentKey + 3u;
       if (bsdf.pdf > 0.0 && !occluded(pos, light.wi, light.dist * (1.0 - 1e-4), hit.instance, hit.triangle)) {
         (*path).radiance += (*path).throughput * bsdf.value * light.irradiance * (total / chosen);
       }

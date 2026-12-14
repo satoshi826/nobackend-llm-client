@@ -68,6 +68,7 @@ export async function adapterReport() {
 const layersOf = mat => ( {
 	clearcoat: mat.clearcoat ?? 0, clearcoatRoughness: mat.clearcoatRoughness ?? 0,
 	sheen: mat.sheenColor ? 1 : 0, sheenColor: new THREE.Color().setRGB( ...( mat.sheenColor ?? [ 0, 0, 0 ] ) ), sheenRoughness: mat.sheenRoughness ?? 1,
+	transparent: mat.opacity !== undefined, opacity: mat.opacity ?? 1,
 } );
 
 /** A description's side ('front', 'back'; without it both) as three.js names it */

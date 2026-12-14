@@ -516,7 +516,7 @@ describe('taking a scene from three.js', () => {
   });
 
   it('reads the layer\'s colour and index of refraction, and builds the shader for them only then', () => {
-    const tinted = { specularColor: { r: 1, g: 0.5, b: 0.25 }, ior: 1.8, clearcoat: 0.5, clearcoatRoughness: 0.2, sheen: 0.5, sheenColor: { r: 1, g: 0.5, b: 0 }, sheenRoughness: 0.3 };
+    const tinted = { specularColor: { r: 1, g: 0.5, b: 0.25 }, ior: 1.8, clearcoat: 0.5, clearcoatRoughness: 0.2, sheen: 0.5, sheenColor: { r: 1, g: 0.5, b: 0 }, sheenRoughness: 0.3, transparent: true, opacity: 0.4 };
     const plain = { specularColor: { r: 1, g: 1, b: 1 }, ior: 1.5 };
     const scene = extractScene({ matrixWorld: identity, children: [{ isMesh: true, geometry, material: [tinted, plain], matrixWorld: identity, children: [] }] }, [0, 0, 0]);
     expect(scene.materials.map((m) => [m.specularColor, m.ior])).toEqual([
@@ -526,6 +526,7 @@ describe('taking a scene from three.js', () => {
     const prepared = prepareScene(scene);
     expect([scene.materials[0]?.clearcoat, scene.materials[0]?.clearcoatRoughness, scene.materials[1]?.clearcoat]).toEqual([0.5, 0.2, undefined]);
     expect([scene.materials[0]?.sheenColor, scene.materials[0]?.sheenRoughness, scene.materials[1]?.sheenColor]).toEqual([[0.5, 0.25, 0], 0.3, undefined]);
+    expect([scene.materials[0]?.blend, scene.materials[0]?.alpha, scene.materials[1]?.blend]).toEqual([true, 0.4, undefined]);
     expect(prepared.features & (FEATURE_TINT | FEATURE_COAT)).toBe(FEATURE_TINT | FEATURE_COAT);
     const tables = readTables(prepared.tables);
     expect([24, 25, 26, 27].map((k) => at(tables.floats, tables.materials + k))).toEqual([1, 0.5, 0.25, 0.5]);

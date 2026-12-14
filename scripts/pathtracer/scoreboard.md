@@ -6,7 +6,7 @@ Ours against three-gpu-pathtracer 0.0.31 (TGP) and MuTracer 0.4.0 (MU), written 
 - Measured 2026-12-13 and 14 on an M2 Max, Chromium 159.0.8154.6 (headless, Metal), WebKit 27.2 (Playwright)
 - Code: the commit that holds this file
 - MuTracer is no longer measured: its numbers here are from 2026-12-13 (commit ad7ccace) and stay as they were
-- Stage: 3b, eighth part. Diffuse, emissive and rough-metal surfaces, the dielectric's shiny layer (with its
+- Stage: 3b, ninth part. Diffuse, emissive and rough-metal surfaces, the dielectric's shiny layer (with its
   index of refraction and a colour of its own), glass (solid and thin-walled), sheen and a clear coat, none of them
   losing light; textures for color, normal, roughness with metalness, and emission;
   alpha cutouts; surfaces with one side or two; triangle lights that emit one way or both, rectangles of light without a surface,
@@ -28,7 +28,7 @@ Ours against three-gpu-pathtracer 0.0.31 (TGP) and MuTracer 0.4.0 (MU), written 
 - Level: on balls of every kind under a picture of the sky with a small sun, and under a point, a spot and a
   directional light, time × relMSE is near TGP's (378 against 397, and 479 against 470 to 558). Sponza is ready in 0.6 to 0.7 s (taking it from three.js and preparing it), as TGP's is. MU's is ready in
   0.13 s.
-- Not there yet: iridescence, anisotropy and transparency by alpha. TGP and MU have them.
+- Not there yet: iridescence and anisotropy. TGP and MU have them.
 - Not known: how it runs on a phone. No real device has drawn it; WebKit on the Mac is the check.
 
 ## Time × relMSE (lower is better): the number the experiments lower
@@ -78,13 +78,13 @@ light (the next section).
 On scenes that use them (1280×720, 8 bounces, 64 samples, each renderer against its own 1,024 samples, as the
 held-out scenes are measured; `measure.ts materials`):
 
-| | Shiny balls | Glass balls (16 bounces) | Layer balls | Coat balls | Sheen balls | Sponza with the materials its file has |
-|---|---|---|---|---|---|---|
-| TGP: time × relMSE × 1,000 (time, relMSE) | 3.9 (2.0 s, 0.0019) | 29.0 (3.5 s, 0.0083) | 3.5 (1.8 s, 0.0020) | 11.6 (2.2 s, 0.0053) | 8.1 (2.1 s, 0.0038) in one run, 9,677 (relMSE 4.5) in another: see the section on sheen | 6.3 (6.4 s, 0.00098) |
-| Ours | 0.89 (0.94 s, 0.00095) | 15.2 (1.9 s, 0.0080) | 1.16 (0.83 s, 0.0014) | 3.1 (1.1 s, 0.0029) | 1.26 (1.1 s, 0.0012) | 2.6 (2.4 s, 0.0011) |
-| The long renders, ours against TGP: mean | +0.01% | −0.14% | +0.02% | −0.45% | −0.11% | +0.03% |
-| The long renders: relMSE | 0.00014 | 0.00096 | 0.00018 | 0.00076 | 0.00056 | 0.00015 |
-| The long renders in 80×80 blocks: the block furthest off | 0.1% | −2.0% (the thin-walled ball) | +0.15% | −11.2% (the coated glass ball: see the section on the layer and the coat; the others within 0.2%) | −10.3% (glass under sheen) and +6.5% (smooth sheen): see the section on sheen | +14.9% (a dark one; half the blocks within 1.0%) |
+| | Shiny balls | Glass balls (16 bounces) | Layer balls | Coat balls | Sheen balls | Blend panes | Sponza with the materials its file has |
+|---|---|---|---|---|---|---|---|
+| TGP: time × relMSE × 1,000 (time, relMSE) | 3.9 (2.0 s, 0.0019) | 29.0 (3.5 s, 0.0083) | 3.5 (1.8 s, 0.0020) | 11.6 (2.2 s, 0.0053) | 8.1 (2.1 s, 0.0038) in one run, 9,677 (relMSE 4.5) in another: see the section on sheen | 3.8 (2.1 s, 0.0018) | 6.3 (6.4 s, 0.00098) |
+| Ours | 0.89 (0.94 s, 0.00095) | 15.2 (1.9 s, 0.0080) | 1.16 (0.83 s, 0.0014) | 3.1 (1.1 s, 0.0029) | 1.26 (1.1 s, 0.0012) | 2.1 (0.95 s, 0.0022) | 2.6 (2.4 s, 0.0011) |
+| The long renders, ours against TGP: mean | +0.01% | −0.14% | +0.02% | −0.45% | −0.11% | −0.005% | +0.03% |
+| The long renders: relMSE | 0.00014 | 0.00096 | 0.00018 | 0.00076 | 0.00056 | 0.00022 | 0.00015 |
+| The long renders in 80×80 blocks: the block furthest off | 0.1% | −2.0% (the thin-walled ball) | +0.15% | −11.2% (the coated glass ball: see the section on the layer and the coat; the others within 0.2%) | −10.3% (glass under sheen) and +6.5% (smooth sheen): see the section on sheen | 0.16% | +14.9% (a dark one; half the blocks within 1.0%) |
 
 - Shiny balls (`trial/src/material-scenes.js`): 15 dielectric balls from nearly smooth to rough on a shiny floor.
   Glass balls: ten balls of glass on a white floor (the section on glass below).
@@ -329,6 +329,31 @@ Checks:
 
 What it costs a scene without them (64 samples, 1280×720, six runs each way against the commit before): Cornell box
 −0.1%, metal balls −0.7%, Sponza with its maps −0.2%, shiny balls +1.1% (the layer is now worked out for r, g and b).
+
+## Surfaces that are partly there (glTF's BLEND)
+
+Added: `blend` on a material. Its alpha (the material's times its texture's) is the share of rays the surface is
+there for; for the rest it is not there, shadow rays included, so over many samples what is behind shows through by
+1 − alpha. `extractScene` reads it from three.js's `transparent` and `opacity`.
+
+- It is decided where a ray meets the triangle, in the search for the hit, as the alpha cutoff is: one random number
+  for the ray and the triangle. The path takes no step for a surface it goes through, so going through costs no
+  bounce and no extra pass over the paths.
+- TGP dims a shadow ray by 1 − alpha for each such surface it crosses; ours lets it through or stops it. The mean is
+  the same; ours is noisier in such shadows (relMSE 0.0022 against TGP's 0.0018 at 64 samples) and still ahead in
+  time × relMSE (2.1 against 3.8).
+- Not done: a surface that emits and is partly there (`prepareScene` refuses it, as it does with an alpha cutoff).
+
+Check against TGP (`blend_panes`: three panes a quarter, a half and three quarters there, one behind the other, two
+balls behind them, two balls that are partly there in front): 512 samples at 640×360 in 40×40 blocks, mean −0.001%,
+every block within 0.6%; the long renders, every 80×80 block within 0.16%.
+
+A first version of the scene had a ball with its front side only, a third there. Its shadow was 7% to 13% brighter
+in ours: the difference that is already written down (in TGP a shadow ray stops at a missing side; here it stops
+with the chance alpha at a side that for ours is not there). With both sides on every surface the two agree.
+
+What it costs a scene without it (64 samples, 1280×720, six runs each way): Cornell box +0.2%, shiny balls 0.0%,
+Sponza with its maps 0.0%.
 
 ## Sheen
 

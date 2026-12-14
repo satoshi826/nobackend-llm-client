@@ -36,7 +36,7 @@ export const INSTANCE_WORDS = 28;
  * (r, g, b), transmission | the index of refraction, 1 for a thin wall (an integer), the one side it has (1: the
  * front, −1: the back, 0: both), the sides emission leaves (an integer; 1: the front, 2: the back, added) | the
  * specular colour, the clear coat's strength | the clear coat's roughness, the sheen's colour | the sheen's
- * roughness, 3 unused
+ * roughness, 1 where alpha is the share of rays the surface is there for (an integer), 2 unused
  */
 export const MATERIAL_WORDS = 36;
 /** What a scene can use that costs shader code: the renderer leaves out what the scene does not use */
@@ -55,8 +55,9 @@ export const FEATURE_TINT = 256;
 export const FEATURE_COAT = 512;
 export const FEATURE_AREA = 1024;
 export const FEATURE_SHEEN = 2048;
+export const FEATURE_BLEND = 4096;
 export const ALL_FEATURES =
-  FEATURE_MAPS | FEATURE_SPECULAR | FEATURE_METAL | FEATURE_NORMALS | FEATURE_TRANSMISSION | FEATURE_ENVIRONMENT | FEATURE_PUNCTUAL | FEATURE_SIDES | FEATURE_TINT | FEATURE_COAT | FEATURE_AREA | FEATURE_SHEEN;
+  FEATURE_MAPS | FEATURE_SPECULAR | FEATURE_METAL | FEATURE_NORMALS | FEATURE_TRANSMISSION | FEATURE_ENVIRONMENT | FEATURE_PUNCTUAL | FEATURE_SIDES | FEATURE_TINT | FEATURE_COAT | FEATURE_AREA | FEATURE_SHEEN | FEATURE_BLEND;
 
 /** The sides emission leaves: 1 for the front, 2 for the back, added */
 const emittingSides = (material: Material): number =>
@@ -299,7 +300,8 @@ export function prepareScene(scene: Scene): PreparedScene {
     if (!((material.ior ?? 1.5) >= 1)) throw new Error(`Material ${i} has an index of refraction below 1`);
     if ((material.specular ?? 1) > 0 && (material.metallic < 1 || material.metallicRoughnessTexture !== undefined)) features |= FEATURE_SPECULAR;
     // A light is sampled over its whole triangle: one with holes is not supported yet
-    if (material.alphaCutoff !== undefined && luminance(material.emission) > 0) throw new Error(`Material ${i} emits and has an alpha cutoff: not supported`);
+    if ((material.alphaCutoff !== undefined || material.blend) && luminance(material.emission) > 0) throw new Error(`Material ${i} emits and has an alpha cutoff or is partly there: not supported`);
+    if (material.blend) features |= FEATURE_BLEND;
   });
   // An instance of a mesh without triangles is left out
   const placed = scene.instances.filter((instance) => (meshes[instance.mesh]?.count ?? 0) > 0);
@@ -471,6 +473,7 @@ export function prepareScene(scene: Scene): PreparedScene {
     words[b + 21] = material.thinWalled || ior < 1.0001 ? 1 : 0;
     floats[b + 22] = material.side === 'front' ? 1 : material.side === 'back' ? -1 : 0;
     words[b + 23] = emittingSides(material);
+    words[b + 33] = material.blend ? 1 : 0;
     floats.set([...(material.specularColor ?? [1, 1, 1]), material.clearcoat ?? 0, material.clearcoatRoughness ?? 0, ...(material.sheenColor ?? [0, 0, 0]), material.sheenRoughness ?? 0], b + 24);
   });
   floats.set(lightList, lightsAt);

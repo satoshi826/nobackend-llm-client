@@ -12,6 +12,13 @@ import * as rng from '../rng.ts';
 
 /** The most nodes a ray visits before it is given up (and counted): a broken tree must not hang the GPU */
 export const MAX_STEPS = 16384;
+/**
+ * The side, in pixels, of the square blocks the path kernel keeps its paths by, and the threads of a group: one
+ * block. 64 is a whole number of the units every GPU runs threads in (16, 32 or 64 at a time); a GPU that runs
+ * 128 at a time may do better with another size, so the two numbers are here and nowhere else.
+ */
+export const BLOCK = 8;
+export const GROUP = BLOCK * BLOCK;
 /** Bytes of a path's state */
 export const PATH_BYTES = 64;
 /** Bytes before the paths in their buffer: the counters */
@@ -1314,17 +1321,17 @@ fn finite(v: vec3f) -> bool {
  * depend on how the work is cut up.
  */
 export const KERNEL = /* wgsl */ `
-@compute @workgroup_size(64)
+@compute @workgroup_size(${GROUP})
 fn main(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= params.sliceCount) { return; }
   let slot = params.sliceStart + id.x;
-  // The paths are kept block by block of 8×8 pixels, so that the 64 threads of a group work on neighbours: rays
+  // The paths are kept block by block of pixels, so that the threads of a group work on neighbours: rays
   // that meet much the same boxes and triangles keep the group's threads from waiting for each other. A block at
   // the right or lower edge has places outside the image.
   let place = params.tileStart + slot;
-  let across = (params.width + 7u) / 8u;
-  let x = ((place / 64u) % across) * 8u + (place & 7u);
-  let y = ((place / 64u) / across) * 8u + ((place >> 3u) & 7u);
+  let across = (params.width + ${BLOCK - 1}u) / ${BLOCK}u;
+  let x = ((place / ${GROUP}u) % across) * ${BLOCK}u + place % ${BLOCK}u;
+  let y = ((place / ${GROUP}u) / across) * ${BLOCK}u + (place / ${BLOCK}u) % ${BLOCK}u;
   if (x >= params.width || y >= params.height) { return; }
   let pixel = y * params.width + x;
   var sum = accum[pixel];
@@ -1363,7 +1370,7 @@ export const GUIDES = /* wgsl */ `
 // Smoother than this, a metal or a glass is looked through: what it shows is what the denoiser must keep
 const GUIDE_ROUGHNESS = 0.1;
 
-@compute @workgroup_size(64)
+@compute @workgroup_size(${GROUP})
 fn guides(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= params.sliceCount) { return; }
   let pixel = params.tileStart + params.sliceStart + id.x;
@@ -1548,7 +1555,7 @@ fn lampPower(lb: u32, extent: f32) -> f32 {
   return color * 4.0 * PI;
 }
 
-@compute @workgroup_size(64)
+@compute @workgroup_size(${GROUP})
 fn light(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= params.sliceCount) { return; }
   let nth = params.sliceStart + id.x;

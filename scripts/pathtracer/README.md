@@ -9,6 +9,7 @@ two off-the-shelf renderers. Nothing here is part of the app.
 |---|---|
 | `scoreboard.md` | Where ours stands against TGP and MU, written from the last run of `measure.ts` |
 | `measure.ts` | Every check in a real browser on this machine's GPU: the shader against TypeScript, the same bits however the work is cut up, accuracy against Mitsuba and the CPU reference, speed and time to the same error beside TGP and MU, Sponza, default limits, WebKit, Chromium without a GPU |
+| `bench.ts` | The speed work's inner loop: twelve scenes in one page that stays open, ms a sample beside the numbers kept in `out/bench.json` (`--keep` writes them), and whether the bits are the same |
 | `cycles.py` | Renders a glTF file with Blender's Cycles as a reference (`measure.ts cycles` writes the files and calls it; needs Blender 5.3.0 in `~/Applications`, or its path in `BLENDER`) |
 | `cpu.ts`, `cpu-worker.ts` | Renders the test scenes with the CPU reference on every core (`out/cpu/`), for `measure.ts` to compare |
 | `probe.ts` | Calls the shader's functions one by one and compares them with TypeScript's |

@@ -124,6 +124,91 @@ noise is the floor in the last column: an error near it cannot be told from none
 
 Pictures (noisy, denoised, the long render; and the guides): `out/show/denoise/`.
 
+## Stage 4: speed
+
+`bench.ts` (one page kept open; 1,280×720, 13 surfaces, 17 for glass and the dark rooms; median of 3 runs; M2 Max,
+Chromium on Metal). ms a sample:
+
+| Scene | Before | Now | |
+|---|---|---|---|
+| Sponza with its maps (sky of one colour, a sun) | 39.7 | 33.4 | −16% |
+| Sponza, plain surfaces | 75.3 | 60.9 | −19% |
+| Sponza under a white picture of the sky | 132.5 | 70.8 | −47% |
+| Glass balls | 31.8 | 28.7 | −10% |
+| Caustics: a small lamp | 20.1 | 19.4 | −4% |
+| Caustics: the sun | 17.5 | 16.6 | −5% |
+| Lamp balls | 25.7 | 23.8 | −7% |
+| Sky balls | 24.1 | 21.0 | −13% |
+| Shiny balls | 15.1 | 13.9 | −8% |
+| Coat balls | 20.2 | 18.8 | −7% |
+| Dark rooms (held out) | 25.0 | 21.7 | −13% |
+| Field of instances (held out) | 12.8 | 11.2 | −13% |
+
+The error of a sample is what it was, but under a picture of the sky (below). The two held-out scenes were in the
+bench's mean; each change that was kept also won without them. Against Cycles after the stage (the sky balls, the
+lamp balls, the glass balls, the field of instances, Sponza with its maps): the numbers of the table in "Against
+Blender's Cycles" to the last digit shown.
+
+What was kept, each with the same bits run to run (`measure.ts determinism`: all true):
+
+- **Leaves of two triangles, not four** (−7% over the scenes, −13% on Sponza): fewer triangle tests, a few more
+  nodes. The triangles' order is scene data, so some images changed in their last bits.
+- **Paths kept block by block of 8×8 pixels** (−4.5%, the same bits): a group's 64 threads trace neighbours.
+  Camera rays of one block take about the same number of nodes, so the threads wait less for each other (pixels
+  shuffled: 14.5 ms a pass of camera rays; rows: 8.4; blocks: 7.3). The two sizes are constants in one place
+  (`BLOCK`, `GROUP` in `gpu/shader.ts`).
+- **Sky directions picked only where the sky is brighter than its mean** (Karlík et al. 2019). The directions a
+  surface scatters into find the even part of a sky; an even sky is not picked from at all and costs no shadow
+  ray. Sponza under a white picture: 109.5 → 70.8 ms with 8% more noise a pixel (time × variance −25%); the sky
+  balls: 6% less time, 9% less noise (−22%). The image means stay (0.04113 both; 1.0776 against 1.0775).
+
+Where the time goes (the numbers behind what was tried):
+
+- Time follows the nodes visited: about 5 G nodes a second on Sponza, 77 nodes a camera ray. Doubling the nearest
+  hit's walk doubles the render. A shadow ray to a lamp costs about as many nodes as the ray before it: without
+  those rays the ball scenes take half the time.
+- It is not memory: nodes padded to 64 bytes cost 1% to 2.5%; a node that holds both children's boxes (one read a
+  step, not two that depend on each other) +1%.
+- **The threads of a group wait for each other**: a group runs as long as its longest ray. Nodes visited over the
+  group's longest × 64: 0.90 for camera rays in Sponza, 0.56 and 0.48 for the first and second bounce; 0.80, 0.41
+  and 0.16 on the glass balls. Leaving out every second thread saves 18%, every second group 50%. Up to half the
+  time is waiting, on any GPU that runs threads in groups; nothing tried so far gets it back (below).
+- The kernel without its shading code traces camera rays 23% faster (4.8 against 6.2 ms a sample on Sponza): the
+  size of the kernel costs traversal speed on this GPU.
+- One scene's time moves by 10% to 17% with changes that do no other work (Sponza under the white sky 70.8 → 61.2
+  with the stacks declared elsewhere; the coat balls −14% and plain Sponza +17% with the shadow rays traced at
+  one place in the code): the Metal compiler's choices, not ours. Each scene has its own kernel (the features it
+  uses), so one scene's few percent say little; the bench's mean over twelve is what a change is judged by.
+
+Tried and not kept:
+
+| What | Result | Why not |
+|---|---|---|
+| One loop for the scene's tree and the meshes' trees | +8% | more state in the loop |
+| Leaves of up to four by a cost of a step in the tree builder | as leaves of two | nothing gained |
+| 32 bins in the tree builder | −1% | twice the time to build |
+| A node with both children's boxes (64 bytes) | +1%, same bits | the time is not in the reads |
+| A tree of four children a node, not compressed | +3% (Sponza with maps −10%, glass and dark rooms +11% to +21%) | sorting four costs more than it saves |
+| A stack of 64 | as now | — |
+| Shadow rays traced at one place in the code | 0% (scenes ±15%) | compiler's choices only |
+| The stacks as module variables | −2% (two scenes −10% to −14%) | compiler's choices only: no less work |
+| One instance in each leaf of the scene's tree | 0% | the scenes have few instances |
+| More than one segment a dispatch | +15% (two) to +40% (four) | not explained; one segment stays |
+| A ray's walk cut into passes of 8 to 64 nodes, its state kept in the path (so threads stop waiting) | +31% to +130% | the path grows from 64 to 160 bytes and is read and written more often; the path at 128 bytes alone costs 13% |
+| Random numbers by hashing, not Sobol' | −8% time | Sobol' has less error a sample: not the same picture quality |
+
+Not tried, and why:
+
+- **Spatial splits in the tree builder**: fewer nodes on Sponza's long triangles (16% to 30% in the papers); the
+  triangles' numbers name materials and the triangle a ray starts on, so references that are doubled need a
+  table between. The next candidate with a general reason.
+- **Traversal and shading as kernels of their own, paths sorted or packed between**: the way to stop the waiting
+  and to keep the traversal kernel small. It moves more bytes of path state a segment, which this machine's
+  memory forgives more than a phone's; the pass-by-pass trial above lost to that traffic already. Worth it only
+  with a second GPU to measure on.
+- A tree of light sources, adaptive sampling: no scene here needs the first; the second changes what "a sample"
+  means in every table of this file.
+
 ## Caustics
 
 `measure.ts caustics`, 1280×720, at most 12 bounces. Light that leaves a lamp, meets a mirror or clear glass first
@@ -260,9 +345,12 @@ blocks of 40×40 pixels: the noise of a block's mean is taken from how far each 
   distribution), iridescence (Cycles's thin film is a formula of its own), anisotropy (the highlights have
   another shape; which side of the import that comes from was not looked into), the clear coat's and the specular layer's Fresnel
   (as the shiny layer above).
-- **Open: rough glass.** Glass of roughness 0.5 and 0.8 is up to 10% brighter in Cycles, the ball and the floor
-  beside it. Both keep all light (ours within 0.02% in the white furnace), so they differ in where the light lost
-  between facets is put back, and no reference here says which is nearer the truth.
+- **Kept: Schlick's formula for the shiny layer.** glTF is the reference for what a material means, and three.js
+  and three-gpu-pathtracer read it the same way.
+- **Open, after the speed stage: rough glass.** Glass of roughness 0.5 and 0.8 is up to 10% brighter in Cycles, the
+  ball and the floor beside it. Both keep all light (ours within 0.02% in the white furnace), so they differ in
+  where the light lost between facets is put back. The lead: Cycles follows the light from facet to facet (a
+  random walk over the microfacets), so it may be the nearer one.
 - **What `cycles.py` sets right in Cycles or its importer**, each seen as a difference first: lights without units
   (three.js's 1 is the importer's unitless mode, not its watts); a spot's fade (the importer sets it from the
   angles' ratio, glTF fades between their cosines); a one-sided surface is not there from behind (Cycles draws both
@@ -419,12 +507,13 @@ since a hit from behind says the path is inside.
 Added: an environment map (`scene.environmentMap`: width, height, linear RGB as floats), equirectangular as three.js
 lays it out, lighting the scene and seen behind it; `scene.environment` multiplies it.
 
-- Sampled by its brightness: a row is picked by its share of the light (with the sine of its height), then a
-  column in the row, by two tables of running sums. A texel's share is its brightness spread over its neighbours as
-  the bilinear lookup spreads it, so no direction with light has a share of zero. Combined with the direction the
-  surface scatters into by the power heuristic, as an emitting triangle is.
+- Sampled by what it has above its mean brightness: a row is picked by its share of that (with the sine of its
+  height), then a column in the row, by two tables of running sums. A texel's brightness is spread over its
+  neighbours as the bilinear lookup spreads it. Combined with the direction the surface scatters into by the power
+  heuristic, as an emitting triangle is: the scattered directions bring the light of the texels at or below the
+  mean, which are never picked ("Stage 4: speed" has what that gains).
 - Which of the sky and the emitting triangles a point on a light is looked for in is drawn by the light each sends
-  into the scene (the sky through the disc the scene's sphere shows it).
+  into the scene (the sky: what it has above its mean, through the disc the scene's sphere shows it).
 - Stored with the tables as 32 bits a texel (9 bits a color, 5 for a shared exponent): no new binding, 6 storage
   buffers as before. Values above 65,408 are cut off. A 2048×1024 map takes 16 MiB with its sums.
 - Not done: turning the map, a background other than the map that lights, filtering by the size of what is seen.

@@ -7,7 +7,7 @@
 import { ALL_FEATURES, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, prepareScene, type PreparedScene } from '../prepare.ts';
 import { cameraBasis, type Camera, type RenderOptions, type Scene } from '../scene.ts';
 import { at } from '../vec.ts';
-import { FUNCTIONS, GUIDES, KERNEL, LIGHT, SPLAT_UNIT, PARAMS_BYTES, PATH_BYTES, PATH_HEADER_BYTES, PRESENT } from './shader.ts';
+import { BLOCK, FUNCTIONS, GROUP, GUIDES, KERNEL, LIGHT, SPLAT_UNIT, PARAMS_BYTES, PATH_BYTES, PATH_HEADER_BYTES, PRESENT } from './shader.ts';
 
 /** The most samples a pixel takes: its sum is a 32-bit float, and past this the last samples would be rounded away */
 export const MAX_SAMPLES = 65536;
@@ -231,8 +231,8 @@ export class Renderer {
     const { device } = this;
     if (options.samples > MAX_SAMPLES) throw new Error(`At most ${MAX_SAMPLES} samples for a pixel`);
     const pixels = options.width * options.height;
-    // The places the kernel keeps paths for: 64 for each 8×8 block of pixels, the blocks at the edges whole
-    const places = Math.ceil(options.width / 8) * Math.ceil(options.height / 8) * 64;
+    // The places the kernel keeps paths for: one for each pixel of each block, the blocks at the edges whole
+    const places = Math.ceil(options.width / BLOCK) * Math.ceil(options.height / BLOCK) * GROUP;
     const key = JSON.stringify([camera, { ...options, samples: 0 }]);
     if (!this.current || this.current.key !== key || this.current.scene !== scene || from) {
       this.current?.accum.destroy();
@@ -240,7 +240,7 @@ export class Renderer {
       this.current?.light?.sums.destroy();
       const limit = Math.min(device.limits.maxStorageBufferBindingSize, device.limits.maxBufferSize);
       // Whole groups of 64 places, so that a group of threads is one 8×8 block of pixels in every tile
-      const tilePixels = Math.max(64, Math.floor(Math.min(places, schedule.tilePixels ?? places, (limit - PATH_HEADER_BYTES) / PATH_BYTES) / 64) * 64);
+      const tilePixels = Math.max(GROUP, Math.floor(Math.min(places, schedule.tilePixels ?? places, (limit - PATH_HEADER_BYTES) / PATH_BYTES) / GROUP) * GROUP);
       const accum = this.storage('the image', pixels * 16, from?.accum);
       const paths = this.storage('the paths', PATH_HEADER_BYTES + tilePixels * PATH_BYTES, from?.paths);
       if (from && from.paths.byteLength !== PATH_HEADER_BYTES + tilePixels * PATH_BYTES) throw new Error('The checkpoint was made with another tile size');
@@ -278,7 +278,7 @@ export class Renderer {
           const pass = encoder.beginComputePass();
           pass.setPipeline(current.pipeline);
           pass.setBindGroup(0, current.bindings);
-          pass.dispatchWorkgroups(Math.ceil(sliceCount / 64));
+          pass.dispatchWorkgroups(Math.ceil(sliceCount / GROUP));
           pass.end();
           // Keep each dispatch near the budget: long ones stall the page and can lose the device. A dispatch is
           // timed alone, after the ones before it are done; once a dispatch covers the whole tile, one in eight is
@@ -291,7 +291,7 @@ export class Renderer {
           if (timed) {
             await device.queue.onSubmittedWorkDone();
             const took = Math.max(performance.now() - start, 0.5);
-            if (sliceCount === this.slicePixels || sliceCount === tileCount) this.slicePixels = Math.max(4096, Math.min(64 * 65535, Math.round((sliceCount * Math.min(4, Math.max(0.25, budget / took))) / 64) * 64));
+            if (sliceCount === this.slicePixels || sliceCount === tileCount) this.slicePixels = Math.max(4096, Math.min(GROUP * 65535, Math.round((sliceCount * Math.min(4, Math.max(0.25, budget / took))) / 64) * 64));
           }
         }
         result.passes++;
@@ -315,7 +315,7 @@ export class Renderer {
         pass.setPipeline(light.pipeline);
         pass.setBindGroup(0, current.bindings);
         pass.setBindGroup(1, light.bindings);
-        pass.dispatchWorkgroups(Math.ceil(sliceCount / 64));
+        pass.dispatchWorkgroups(Math.ceil(sliceCount / GROUP));
         pass.end();
         device.queue.submit([encoder.finish()]);
         result.dispatches++;
@@ -407,7 +407,7 @@ export class Renderer {
       const pass = encoder.beginComputePass();
       pass.setPipeline(pipeline);
       pass.setBindGroup(0, bindings);
-      pass.dispatchWorkgroups(Math.ceil(sliceCount / 64));
+      pass.dispatchWorkgroups(Math.ceil(sliceCount / GROUP));
       pass.end();
       device.queue.submit([encoder.finish()]);
       sliceStart += sliceCount;

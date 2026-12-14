@@ -491,7 +491,7 @@ async function runOurs( cfg, canvas, out ) {
 	const { Renderer } = await import( '../../../../src/lib/pathtracer/index.ts' );
 	const { prepareScene } = await import( '../../../../src/lib/pathtracer/prepare.ts' );
 	const { testScene } = await import( '../../scenes.ts' );
-	const options = { width: cfg.w, height: cfg.h, samples: cfg.spp, maxBounces: cfg.bounces, rrStart: cfg.rrStart ?? 8, seed: cfg.seed ?? 1, frame: cfg.frame ?? 0, surface: cfg.surface, sampler: cfg.sampler, features: cfg.features, caustics: cfg.caustics };
+	const options = { width: cfg.w, height: cfg.h, samples: cfg.spp, maxBounces: cfg.bounces, rrStart: cfg.rrStart ?? 8, seed: cfg.seed ?? 1, frame: cfg.frame ?? 0, surface: cfg.surface, sampler: cfg.sampler, features: cfg.features, caustics: cfg.caustics, cache: cfg.cache };
 	if ( cfg.mode === 'probe' ) {
 
 		const { probe } = await import( '../../probe.ts' );

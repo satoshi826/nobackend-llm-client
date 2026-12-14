@@ -4,10 +4,10 @@
 // The image depends only on (scene, camera, options): not on the tile, the slice, the segments or the time budget of
 // the schedule, nor on where a render was stopped and taken up again. Within one device, browser version and build
 // of this code it is the same bits every time.
-import { ALL_FEATURES, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, prepareScene, type PreparedScene } from '../prepare.ts';
+import { ALL_FEATURES, FEATURE_CACHE, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, prepareScene, type PreparedScene } from '../prepare.ts';
 import { cameraBasis, type Camera, type RenderOptions, type Scene } from '../scene.ts';
 import { at } from '../vec.ts';
-import { BLOCK, FUNCTIONS, GROUP, GUIDES, KERNEL, LIGHT, SPLAT_UNIT, PARAMS_BYTES, PATH_BYTES, PATH_HEADER_BYTES, PRESENT, QUEUED_OFFSET, WORK_BYTES } from './shader.ts';
+import { BLOCK, CACHE_CELLS, CELL_BYTES, FUNCTIONS, GROUP, GUIDES, KERNEL, LIGHT, SPLAT_UNIT, PARAMS_BYTES, PATH_BYTES, PATH_HEADER_BYTES, PRESENT, QUEUED_OFFSET, WORK_BYTES } from './shader.ts';
 
 /** The most samples a pixel takes: its sum is a 32-bit float, and past this the last samples would be rounded away */
 export const MAX_SAMPLES = 65536;
@@ -17,6 +17,8 @@ export const MAX_SAMPLES = 65536;
 // it is asked every few passes
 const DEFAULT_SEGMENTS = 1;
 const DEFAULT_CHECK_EVERY = 8;
+/** Passes between two times the cache takes in what the samples left */
+const CACHE_EVERY = 8;
 
 export type Kernels = 'one' | 'three';
 
@@ -175,6 +177,8 @@ export class Renderer {
   private lightLayout: GPUBindGroupLayout | null = null;
   private readonly lightPipelines = new Map<number, Promise<GPUComputePipeline>>();
   private readonly workLayout: GPUBindGroupLayout;
+  private readonly noCache: GPUBuffer;
+  private readonly noWork: GPUBindGroup;
   private readonly threePipelines = new Map<number, Promise<GPUComputePipeline[]>>();
   private readonly params: GPUBuffer;
   private readonly counters: GPUBuffer;
@@ -182,7 +186,7 @@ export class Renderer {
   private context: GPUCanvasContext | null = null;
   private presentPipeline: GPURenderPipeline | null = null;
   // The render in progress: what it renders, its buffers and how far it is
-  private current: { key: string; scene: Scene; pixels: number; tilePixels: number; accum: GPUBuffer; paths: GPUBuffer; bindings: GPUBindGroup; pipeline: GPUComputePipeline; features: number; three: Three | null; choice: Choice; making: Promise<void> | null; passes: number; tile: number; samples: number; light: LightWork | null } | null = null;
+  private current: { key: string; scene: Scene; pixels: number; tilePixels: number; accum: GPUBuffer; paths: GPUBuffer; bindings: GPUBindGroup; pipeline: GPUComputePipeline; features: number; three: Three | null; choice: Choice; making: Promise<void> | null; cache: GPUBuffer | null; passes: number; tile: number; samples: number; light: LightWork | null } | null = null;
   private slicePixels = 65536;
 
   private constructor(device: GPUDevice) {
@@ -198,7 +202,10 @@ export class Renderer {
         { binding: 7, visibility: COMPUTE, texture: { sampleType: 'float', viewDimension: '2d-array' } }
       ]
     });
-    this.workLayout = device.createBindGroupLayout({ entries: [storage(0, 'storage')] });
+    this.workLayout = device.createBindGroupLayout({ entries: [storage(0, 'storage'), storage(2, 'storage')] });
+    // The one kernel has nothing in that group; the three have no cache of light where the render keeps none
+    this.noCache = device.createBuffer({ size: CELL_BYTES, usage: STORAGE });
+    this.noWork = device.createBindGroup({ layout: this.workLayout, entries: [{ binding: 0, resource: { buffer: device.createBuffer({ size: WORK_BYTES, usage: STORAGE }) } }, { binding: 2, resource: { buffer: this.noCache } }] });
     this.params = device.createBuffer({ size: PARAMS_BYTES, usage: UNIFORM | COPY_DST });
     this.counters = device.createBuffer({ size: PATH_HEADER_BYTES, usage: MAP_READ | COPY_DST });
   }
@@ -231,7 +238,7 @@ export class Renderer {
     let made = this.pipelines.get(features);
     if (!made) {
       made = this.device.createComputePipelineAsync({
-        layout: this.device.createPipelineLayout({ bindGroupLayouts: [this.layout] }),
+        layout: this.device.createPipelineLayout({ bindGroupLayouts: [this.layout, this.workLayout] }),
         compute: { module: this.module, entryPoint: 'main', constants: { FEATURES: features } }
       });
       this.pipelines.set(features, made);
@@ -239,12 +246,12 @@ export class Renderer {
     return made;
   }
 
-  /** The three kernels for the features */
+  /** The three kernels for the features, and the one by which the cache of light takes in what the samples left */
   private three(features: number): Promise<GPUComputePipeline[]> {
     let made = this.threePipelines.get(features);
     if (!made) {
       const layout = this.device.createPipelineLayout({ bindGroupLayouts: [this.layout, this.workLayout] });
-      made = Promise.all(['trace', 'shade', 'shadow'].map((entryPoint) => this.device.createComputePipelineAsync({ layout, compute: { module: this.module, entryPoint, constants: { FEATURES: features } } })));
+      made = Promise.all(['trace', 'shade', 'shadow', 'merge'].map((entryPoint) => this.device.createComputePipelineAsync({ layout, compute: { module: this.module, entryPoint, constants: { FEATURES: features } } })));
       this.threePipelines.set(features, made);
     }
     return made;
@@ -290,6 +297,7 @@ export class Renderer {
       this.current?.accum.destroy();
       this.current?.paths.destroy();
       this.current?.three?.work.destroy();
+      this.current?.cache?.destroy();
       this.current?.light?.sums.destroy();
       const limit = Math.min(device.limits.maxStorageBufferBindingSize, device.limits.maxBufferSize);
       // Whole groups of 64 places, so that a group of threads is one 8×8 block of pixels in every tile
@@ -307,7 +315,7 @@ export class Renderer {
       const choices = this.upload(scene).choices;
       const choice = choices.get(features) ?? { kept: null, tried: { one: { ms: 0, places: 0, count: -1 }, three: { ms: 0, places: 0, count: -1 } } };
       choices.set(features, choice);
-      this.current = { key, scene, pixels, tilePixels, accum, paths, bindings, pipeline, features, three: null, choice, making: null, passes: 0, tile: from?.tile ?? 0, samples: options.samples, light };
+      this.current = { key, scene, pixels, tilePixels, accum, paths, bindings, pipeline, features, three: null, choice, making: null, cache: (features & FEATURE_CACHE) !== 0 ? this.storage('the cache of light', (CACHE_CELLS + tilePixels) * CELL_BYTES) : null, passes: 0, tile: from?.tile ?? 0, samples: options.samples, light };
     }
     const current = this.current;
     // More samples than the render was going for: every tile has work again
@@ -318,13 +326,15 @@ export class Renderer {
     // The kernels: as asked for, or else the faster of the two kinds, found by taking dispatches by turns. Both
     // leave the paths and the image in the same state after a dispatch, so the turns cost nothing; and the render
     // does not wait for the three kernels: until they are compiled, the one kernel works.
-    const asked = schedule.kernels ?? ((schedule.segments ?? DEFAULT_SEGMENTS) > 1 ? 'one' : undefined);
+    // The cache of light is the three kernels'
+    const asked = current.cache ? 'three' : (schedule.kernels ?? ((schedule.segments ?? DEFAULT_SEGMENTS) > 1 ? 'one' : undefined));
+    if (current.cache && from) throw new Error('A render with the cache of light is not taken up from a checkpoint');
     const { choice } = current;
     if (!current.three && (asked ?? choice.kept) !== 'one') {
       const made = (current.making ??= this.three(current.features).then((pipelines) => {
         if (this.current !== current) return;
         const work = this.storage('what the kernels leave for each other', current.tilePixels * WORK_BYTES);
-        current.three = { pipelines, work, bindings: device.createBindGroup({ layout: this.workLayout, entries: [{ binding: 0, resource: { buffer: work } }] }) };
+        current.three = { pipelines, work, bindings: device.createBindGroup({ layout: this.workLayout, entries: [{ binding: 0, resource: { buffer: work } }, { binding: 2, resource: { buffer: current.cache ?? this.noCache } }] }) };
       }));
       if (asked === 'three') await made;
     }
@@ -354,11 +364,12 @@ export class Renderer {
           pass.setBindGroup(0, current.bindings);
           if (kernels === 'three' && three) {
             pass.setBindGroup(1, three.bindings);
-            for (const pipeline of three.pipelines) {
+            for (const pipeline of three.pipelines.slice(0, 3)) {
               pass.setPipeline(pipeline);
               pass.dispatchWorkgroups(Math.ceil(sliceCount / GROUP));
             }
           } else {
+            pass.setBindGroup(1, this.noWork);
             pass.setPipeline(current.pipeline);
             pass.dispatchWorkgroups(Math.ceil(sliceCount / GROUP));
           }
@@ -398,6 +409,18 @@ export class Renderer {
               }
             }
           }
+        }
+        if (current.cache && current.three && current.passes % CACHE_EVERY === CACHE_EVERY - 1) {
+          // What these passes' samples left in the cells goes to what a path may end with: between passes, so every
+          // path of a pass reads the same, however the pass is cut into dispatches
+          const encoder = device.createCommandEncoder();
+          const pass = encoder.beginComputePass();
+          pass.setBindGroup(0, current.bindings);
+          pass.setBindGroup(1, current.three.bindings);
+          pass.setPipeline(current.three.pipelines[3] ?? current.pipeline);
+          pass.dispatchWorkgroups(CACHE_CELLS / GROUP);
+          pass.end();
+          device.queue.submit([encoder.finish()]);
         }
         result.passes++;
         current.passes++;
@@ -530,7 +553,7 @@ export class Renderer {
   private features(scene: Scene, options: RenderOptions): number {
     const own = this.upload(scene).prepared.features;
     const caustics = FEATURE_CAUSTICS | FEATURE_CAUSTIC_LAMPS;
-    const features = options.features === 'all' ? ALL_FEATURES | (own & caustics) : own;
+    const features = (options.features === 'all' ? ALL_FEATURES | (own & caustics) : own) | (options.cache ? FEATURE_CACHE : 0);
     return options.caustics === false ? features & ~caustics : features;
   }
 

@@ -69,6 +69,12 @@ export const FEATURE_ANISOTROPY = 32768;
 export const FEATURE_CAUSTICS = 65536;
 export const FEATURE_CAUSTIC_LAMPS = 131072;
 /**
+ * The render keeps the light that leaves rough surfaces, cell by cell of space, and a path that has scattered
+ * widely ends at such a surface with the cell's light (RenderOptions.cache). Not among ALL_FEATURES: it changes the
+ * image.
+ */
+export const FEATURE_CACHE = 262144;
+/**
  * The surfaces that emit are covered when, seen from the middle of the links, they fill no more than this solid
  * angle (steradians): larger lamps the paths from the eye find well, and the light's kernel only costs (measured:
  * scripts/pathtracer/scoreboard.md).

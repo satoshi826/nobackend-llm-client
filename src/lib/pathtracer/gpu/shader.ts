@@ -7,7 +7,7 @@
 import { ALBEDO_SIZE, GLASS_IOR_STEP, GLASS_IORS, GLASS_SIZE } from '../albedo.ts';
 import { MAX_DEPTH } from '../bvh.ts';
 import { ENVIRONMENT_HEADER } from '../environment.ts';
-import { ATTRIBUTE_WORDS, CAUSTIC_ROUGHNESS, FEATURE_ANISOTROPY, FEATURE_AREA, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, FEATURE_BLEND, FEATURE_COAT, FEATURE_IRIDESCENCE, FEATURE_UV_TRANSFORM, FEATURE_SHEEN, FEATURE_ENVIRONMENT, FEATURE_MAPS, FEATURE_METAL, FEATURE_NORMALS, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_SPECULAR, FEATURE_TINT, FEATURE_TRANSMISSION, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL_WORDS, TEXTURE_WORDS, TRIANGLE_WORDS } from '../prepare.ts';
+import { ATTRIBUTE_WORDS, CAUSTIC_ROUGHNESS, FEATURE_ANISOTROPY, FEATURE_AREA, FEATURE_CACHE, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, FEATURE_BLEND, FEATURE_COAT, FEATURE_IRIDESCENCE, FEATURE_UV_TRANSFORM, FEATURE_SHEEN, FEATURE_ENVIRONMENT, FEATURE_MAPS, FEATURE_METAL, FEATURE_NORMALS, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_SPECULAR, FEATURE_TINT, FEATURE_TRANSMISSION, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL_WORDS, TEXTURE_WORDS, TRIANGLE_WORDS } from '../prepare.ts';
 import * as rng from '../rng.ts';
 
 /** The most nodes a ray visits before it is given up (and counted): a broken tree must not hang the GPU */
@@ -28,6 +28,25 @@ export const GROUP = BLOCK * BLOCK;
 export const PATH_BYTES = 64;
 /** Bytes of what the three kernels leave for each other, for a path */
 export const WORK_BYTES = 96;
+/** Bytes of a cell of the cache of light (FEATURE_CACHE) */
+export const CELL_BYTES = 48;
+/** Cells of the cache of light (RenderOptions.cache); after them in the buffer, what each path keeps for its sample */
+export const CACHE_CELLS = 1 << 20;
+/** The side of a cell over its distance from the camera, before it is rounded down to a power of two */
+const CACHE_CELL = 1 / 32;
+/** Samples a cell has before a path ends in it */
+const CACHE_MIN = 32;
+/** A path ends in a cell after a ray at least this many cell sides long */
+const CACHE_REACH = 2;
+/** ... and after a scattering no narrower than this (the density of the direction taken, per steradian) */
+const CACHE_WIDE = 1;
+/** Rougher than this, and not a metal or glass, a surface's light is kept and used */
+const CACHE_ROUGHNESS = 0.3;
+/** What is kept of one sample: radiance up to CACHE_MOST, in steps of 1 / CACHE_UNIT */
+const CACHE_UNIT = 1024;
+const CACHE_MOST = 64;
+/** One sample in this many goes on past a cell it could end in, to the next: so the cells' light keeps being added to */
+const CACHE_TRAIN = 4;
 /** Bytes before the paths in their buffer: the counters */
 export const PATH_HEADER_BYTES = 16;
 /** Where among them the count of paths left for the third kernel is */
@@ -1173,7 +1192,83 @@ fn nearest(path: Path, key: u32, index: u32) -> Hit {
 
 // Takes the path over the surface its ray has hit. lamps: the ways to a light from there (lit() looks along them):
 // to a point on a light, in the sky or on an emitting triangle, and to a light without a size.
-fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr<function, array<Shadow, 2>>) -> bool {
+// A cell of the cache of light: what the samples have left in it since the cells last took in (whole numbers, added
+// in any order: the same bits run to run), and what they had left before (sum: the light and, in w, the samples).
+// A cell belongs to one place in space; where two places fall on one cell (high is not the reverse of low) it is
+// not used (owner).
+struct Cell {
+  high: atomic<u32>,
+  low: atomic<u32>,
+  count: atomic<u32>,
+  owner: u32,
+  red: atomic<u32>,
+  green: atomic<u32>,
+  blue: atomic<u32>,
+  // A path's (keptOf)
+  unused: u32,
+  sum: vec4f,
+}
+@group(1) @binding(2) var<storage, read_write> cache: array<Cell>;
+const MIXED = 0xffffffffu;
+
+// The cell of a point on a surface that faces n: its number, the place's own mark, and the cell's side
+struct CellAt { cell: u32, mark: u32, side: f32 }
+fn cellAt(pos: vec3f, n: vec3f) -> CellAt {
+  let level = floor(log2(max(distance(pos, params.camPos), 1e-6) * ${CACHE_CELL}));
+  let side = exp2(level);
+  let at = bitcast<vec3u>(vec3i(floor(pos / side)));
+  let size = abs(n);
+  var face = select(4u, 5u, n.z < 0.0);
+  if (size.x >= size.y && size.x >= size.z) { face = select(0u, 1u, n.x < 0.0); } else if (size.y >= size.z) { face = select(2u, 3u, n.y < 0.0); }
+  let tag = bitcast<u32>(i32(level)) * 8u + face;
+  let cell = hash32(at.x ^ hash32(at.y ^ hash32(at.z ^ hash32(tag))));
+  let mark = hash32(at.z + 0x9e3779b9u * hash32(at.x + 0x85ebca6bu * hash32(tag + 0xc2b2ae35u * hash32(at.y))));
+  return CellAt(cell % ${CACHE_CELLS}u, (mark >> 1u) | 1u, side);
+}
+
+// The two surfaces a sample leaves light for in the cache: the first the camera's ray met, and the one after it.
+// For each its cell and the place's mark (0: none); for the second, what the path had gathered when it left it and
+// what its light was worth to the pixel there.
+struct Kept {
+  gathered: vec3f,
+  first: u32,
+  worth: vec3f,
+  firstMark: u32,
+  second: vec2u,
+}
+
+// A path's Kept from one kernel to the next: in the cache's buffer after the cells, in a cell's fields (so the
+// renders without the cache carry nothing for it)
+fn keptOf(slot: u32) -> Kept {
+  let at = ${CACHE_CELLS}u + slot;
+  let worth = bitcast<vec3f>(vec3u(atomicLoad(&cache[at].red), atomicLoad(&cache[at].green), atomicLoad(&cache[at].blue)));
+  return Kept(cache[at].sum.xyz, cache[at].owner, worth, cache[at].unused, vec2u(atomicLoad(&cache[at].high), atomicLoad(&cache[at].low)));
+}
+fn keepFor(slot: u32, kept: Kept) {
+  let at = ${CACHE_CELLS}u + slot;
+  let worth = bitcast<vec3u>(kept.worth);
+  cache[at].sum = vec4f(kept.gathered, 0.0);
+  cache[at].owner = kept.first;
+  cache[at].unused = kept.firstMark;
+  atomicStore(&cache[at].red, worth.x);
+  atomicStore(&cache[at].green, worth.y);
+  atomicStore(&cache[at].blue, worth.z);
+  atomicStore(&cache[at].high, kept.second.x);
+  atomicStore(&cache[at].low, kept.second.y);
+}
+
+// Adds a sample of the light that leaves a place to its cell, as whole numbers rounded up or down by chance
+fn keep(cell: u32, mark: u32, light: vec3f, chance: u32) {
+  let steps = clamp(light, vec3f(0.0), vec3f(${CACHE_MOST}.0)) * ${CACHE_UNIT}.0 + vec3f(vec3u(chance, hash32(chance), hash32(chance + 1u)) >> vec3u(8u)) * ${1 / 16777216};
+  atomicMax(&cache[cell].high, mark);
+  atomicMax(&cache[cell].low, ~mark);
+  atomicAdd(&cache[cell].count, 1u);
+  atomicAdd(&cache[cell].red, u32(steps.x));
+  atomicAdd(&cache[cell].green, u32(steps.y));
+  atomicAdd(&cache[cell].blue, u32(steps.z));
+}
+
+fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr<function, array<Shadow, 2>>, kept: ptr<function, Kept>) -> bool {
   let origin = (*path).origin;
   let direction = (*path).direction;
   // This segment's ray, and after it (+ 1, 2, 3) the shadow rays from its end
@@ -1252,6 +1347,33 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
     ior = tables[sp.material + 5u].x;
     thin = bitcast<u32>(tables[sp.material + 5u].y) != 0u;
     if (glass.w > 0.0 && !thin && !sp.front) { (*path).throughput *= exp(-glass.xyz * hit.t); }
+  }
+  if (${has(FEATURE_CACHE)}) {
+    if (bounce == 0u) { (*kept) = Kept(); }
+    // One sample in ${CACHE_TRAIN} leaves light in the cells and ends in none (what the cells hold is then no cell's
+    // light passed on, which adds up what a cell is off by); the others end in a cell and leave nothing
+    let training = index % ${CACHE_TRAIN}u == 0u;
+    var wanted = training;
+    if (bounce > 0u) { wanted = select((*path).lastPdf >= 0.0 && (*path).lastPdf < ${CACHE_WIDE}.0, (*kept).second.y == 0u && all((*path).throughput > vec3f(0.0)), training); }
+    if (wanted && sp.roughness >= ${CACHE_ROUGHNESS} && sp.metallic < 0.5 && glass.w == 0.0 && !(emits && power > 0.0)) {
+      let found = cellAt(origin + direction * hit.t, ng);
+      if (bounce == 0u) {
+        (*kept).first = found.cell;
+        (*kept).firstMark = found.mark;
+      } else if (training) {
+        (*kept).second = vec2u(found.cell, found.mark);
+        (*kept).gathered = (*path).radiance;
+        (*kept).worth = (*path).throughput;
+      } else if (hit.t >= ${CACHE_REACH}.0 * found.side) {
+        // The path ends here with the cell's light where the cell has enough of it, the path has scattered widely
+        // and come far enough for the cell's size not to show
+        let light = cache[found.cell].sum;
+        if (cache[found.cell].owner == found.mark && light.w >= ${CACHE_MIN}.0) {
+          (*path).radiance += (*path).throughput * light.xyz / light.w;
+          return false;
+        }
+      }
+    }
   }
   if (bounce >= params.maxBounces) { return false; }
   if (${has(FEATURE_CAUSTICS)} && bounce >= 1u) {
@@ -1427,7 +1549,9 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
       path = Path(params.camPos, 0u, cameraRay(pixel, key, index), -1.0, vec3f(1.0), NONE, vec3f(0.0), NONE);
     }
     var lamps = array<Shadow, 2>();
-    let goes = advance(&path, key, index, nearest(path, key, index), &lamps);
+    // The cache of light is the three kernels'
+    var kept = Kept();
+    let goes = advance(&path, key, index, nearest(path, key, index), &lamps, &kept);
     lit(&path, lamps);
     if (goes) { continue; }
     if (finite(path.radiance)) { sum = vec4f(sum.xyz + path.radiance, sum.w); } else { dropped++; }
@@ -1486,7 +1610,14 @@ fn settle(slot: u32, pixel: u32, path: Path) {
   var sum = accum[pixel];
   var index = u32(sum.w);
   if (path.bounce == 0u) {
-    if (finite(path.radiance)) { sum = vec4f(sum.xyz + path.radiance, sum.w); } else { atomicAdd(&state.dropped, 1u); }
+    if (finite(path.radiance)) {
+      sum = vec4f(sum.xyz + path.radiance, sum.w);
+    } else {
+      atomicAdd(&state.dropped, 1u);
+    }
+    // The sample, for the cache of light: where the ways to a light were, which are done with (shade leaves it in
+    // the cells when the pixel's next sample starts: this kernel may be the one that walks the trees)
+    if (${has(FEATURE_CACHE)}) { work[slot].lamps[0].brings = path.radiance; }
     sum.w += 1.0;
     index++;
     accum[pixel] = sum;
@@ -1509,7 +1640,22 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
   var path = state.paths[slot];
   let key = pixelKey(params.seed, params.frame, pixel);
   var lamps = array<Shadow, 2>();
-  if (!advance(&path, key, index, work[slot].hit, &lamps)) { path.bounce = 0u; }
+  var kept = Kept();
+  if (${has(FEATURE_CACHE)}) {
+    kept = keptOf(slot);
+    if (path.bounce == 0u && (kept.firstMark != 0u || kept.second.y != 0u)) {
+      // The sample before this one is the light that left its first surface towards the camera; what its path
+      // gathered after the second, over what light was worth there, is the light that left the second
+      let sample = work[slot].lamps[0].brings;
+      if (finite(sample)) {
+        let chance = hash32(key ^ hash32(index + 0x68bc21ebu));
+        if (kept.firstMark != 0u) { keep(kept.first, kept.firstMark, sample, chance); }
+        if (kept.second.y != 0u) { keep(kept.second.x, kept.second.y, (sample - kept.gathered) / kept.worth, hash32(chance + 2u)); }
+      }
+    }
+  }
+  if (!advance(&path, key, index, work[slot].hit, &lamps, &kept)) { path.bounce = 0u; }
+  if (${has(FEATURE_CACHE)}) { keepFor(slot, kept); }
   state.paths[slot] = path;
   if (lamps[0].key == 0u && lamps[1].key == 0u) {
     settle(slot, pixel, path);
@@ -1528,6 +1674,28 @@ fn shadow(@builtin(global_invocation_id) id: vec3u) {
   lit(&path, work[slot].lamps);
   settle(slot, placePixel(params.tileStart + slot), path);
   if (cutoffs > 0u) { atomicAdd(&state.cutoff, cutoffs); }
+}
+
+// What the samples left in the cells since the last time goes to what a path may end with
+@compute @workgroup_size(${GROUP})
+fn merge(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x >= ${CACHE_CELLS}u) { return; }
+  let count = atomicLoad(&cache[id.x].count);
+  if (count == 0u) { return; }
+  let mark = atomicLoad(&cache[id.x].high);
+  let owner = cache[id.x].owner;
+  if (mark != ~atomicLoad(&cache[id.x].low) || (owner != 0u && owner != mark)) {
+    cache[id.x].owner = MIXED;
+  } else {
+    cache[id.x].owner = mark;
+    cache[id.x].sum += vec4f(vec3f(f32(atomicLoad(&cache[id.x].red)), f32(atomicLoad(&cache[id.x].green)), f32(atomicLoad(&cache[id.x].blue))) * ${1 / CACHE_UNIT}, f32(count));
+  }
+  atomicStore(&cache[id.x].high, 0u);
+  atomicStore(&cache[id.x].low, 0u);
+  atomicStore(&cache[id.x].count, 0u);
+  atomicStore(&cache[id.x].red, 0u);
+  atomicStore(&cache[id.x].green, 0u);
+  atomicStore(&cache[id.x].blue, 0u);
 }
 `;
 

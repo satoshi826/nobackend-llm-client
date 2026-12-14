@@ -129,24 +129,24 @@ Pictures (noisy, denoised, the long render; and the guides): `out/show/denoise/`
 `bench.ts` (one page kept open; 1,280×720, 13 surfaces, 17 for glass and the dark rooms; median of 3 runs; M2 Max,
 Chromium on Metal). ms a sample:
 
-| Scene | Before | Before the cuts in the tree | Before the three kernels | Now | |
+| Scene | Before | Before the cuts in the tree | Before the three kernels | Now (with the triangle test below, which costs 3.5%) | |
 |---|---|---|---|---|---|
-| Sponza with its maps (sky of one colour, a sun) | 39.7 | 33.4 | 27.7 | 19.2 | −52% |
-| Sponza, plain surfaces | 75.3 | 60.9 | 54.2 | 25.9 | −66% |
-| Sponza under a white picture of the sky | 132.5 | 70.8 | 55.6 | 26.0 | −80% |
-| Glass balls | 31.8 | 28.7 | 28.3 | 16.2 | −49% |
-| Caustics: a small lamp | 20.1 | 19.4 | 21.8 | 12.1 | −40% |
-| Caustics: the sun | 17.5 | 16.6 | 16.5 | 11.6 | −34% |
-| Lamp balls | 25.7 | 23.8 | 22.9 | 13.8 | −46% |
-| Sky balls | 24.1 | 21.0 | 20.8 | 11.4 | −53% |
-| Shiny balls | 15.1 | 13.9 | 13.6 | 8.73 | −42% |
-| Coat balls | 20.2 | 18.8 | 18.5 | 9.84 | −51% |
-| Open room |  | 15.7 | 15.8 | 10.1 |  |
-| Panes that are partly there |  | 14.4 | 15.5 | 8.34 |  |
-| Textured panels |  | 4.83 | 4.86 | 4.53 |  |
-| Caustics: water over the floor |  | 29.3 | 28.9 | 15.7 |  |
-| Dark rooms (held out) | 25.0 | 21.7 | 20.7 | 13.8 | −45% |
-| Field of instances (held out) | 12.8 | 11.2 | 11.1 | 8.84 | −31% |
+| Sponza with its maps (sky of one colour, a sun) | 39.7 | 33.4 | 27.7 | 20.0 | −50% |
+| Sponza, plain surfaces | 75.3 | 60.9 | 54.2 | 27.3 | −64% |
+| Sponza under a white picture of the sky | 132.5 | 70.8 | 55.6 | 27.4 | −79% |
+| Glass balls | 31.8 | 28.7 | 28.3 | 16.8 | −47% |
+| Caustics: a small lamp | 20.1 | 19.4 | 21.8 | 12.9 | −36% |
+| Caustics: the sun | 17.5 | 16.6 | 16.5 | 12.4 | −29% |
+| Lamp balls | 25.7 | 23.8 | 22.9 | 14.7 | −43% |
+| Sky balls | 24.1 | 21.0 | 20.8 | 11.8 | −51% |
+| Shiny balls | 15.1 | 13.9 | 13.6 | 9.11 | −40% |
+| Coat balls | 20.2 | 18.8 | 18.5 | 10.2 | −50% |
+| Open room |  | 15.7 | 15.8 | 10.7 |  |
+| Panes that are partly there |  | 14.4 | 15.5 | 8.62 |  |
+| Textured panels |  | 4.83 | 4.86 | 4.70 |  |
+| Caustics: water over the floor |  | 29.3 | 28.9 | 16.9 |  |
+| Dark rooms (held out) | 25.0 | 21.7 | 20.7 | 15.0 | −40% |
+| Field of instances (held out) | 12.8 | 11.2 | 11.1 | 9.14 | −29% |
 
 The error of a sample is what it was, but under a picture of the sky (below). The two held-out scenes are shown
 and not in the mean a change is chosen by (they were in it for the first three changes below; each also won
@@ -154,7 +154,8 @@ without them). Against Cycles after the stage (the sky balls, the lamp balls, th
 panes, the dark rooms, the field of instances, Sponza with its maps and with diffuse surfaces; again with the
 three kernels): the numbers of the table in "Against Blender's Cycles" to 0.01 point. `measure.ts caustics`: the errors of its table
 as they were (its times are from before the stage), the mirror's patch 2.0003. `measure.ts materials`: ours against three-gpu-pathtracer's long renders as in its
-table (means and relMSE to the digits shown), the row of ours there is of this state.
+table (means and relMSE to the digits shown), the row of ours there is of the state before the triangle test
+(its times are 3.5% longer now).
 
 What was kept, each with the same bits run to run (`measure.ts determinism`: all true):
 
@@ -243,6 +244,40 @@ What was kept, each with the same bits run to run (`measure.ts determinism`: all
     The rectangles of light keep their own test: a ray along a rectangle's diagonal can miss it, which loses one
     part in ten million of its light and lets nothing through.
 
+Tried and set beside the renderer, off unless asked for: **a cache of light** (`RenderOptions.cache`, a trial; a
+hash grid as in SHaRC). It is the one thing here that changes the converged image, so it is not the default.
+
+- What it does: the scene's surfaces are cut into cells (a grid whose side grows with the distance to the
+  camera, one cell for each side a surface faces). One sample in four is followed as without the cache and
+  leaves in two cells what light left the surface there (the first surface and the next). The other three end,
+  after a wide scatter and a ray longer than two cells, at the first rough surface whose cell holds 32 samples
+  or more, with the cell's mean light. Cells take in what was left every 8 passes, in a kernel of their own, so
+  the bits are the same run to run (`measure.ts cache`: every pair of runs the same). The cells learn only from
+  samples that end in no cell, so a cell's error is not passed on to other cells.
+- Against a render of 4,096 samples without it (1,280×720; ms and relMSE at 256 samples; "off by" is a
+  4,096-sample render with the cache against that one: the image's mean, and relMSE beside what two renders
+  without the cache differ by, which is noise alone):
+
+| Scene | ms, without → with | relMSE, without → with | time × relMSE | The converged image is off by: mean | relMSE (noise alone) |
+|---|---|---|---|---|---|
+| Sponza with its maps | 4,793 → 4,909 | 0.000237 → 0.000213 | −8% | +0.73% | 0.000048 (0.000026) |
+| Sponza, plain surfaces | 6,646 → 6,186 | 0.00195 → 0.00134 | −36% | +0.41% | 0.00029 (0.00014) |
+| Open room | 2,355 → 1,723 | 0.00075 → 0.00042 | −59% | +0.37% | 0.00011 (0.00008) |
+| Dark rooms (held out) | 3,439 → 2,716 | 0.0060 → 0.0023 | −70% | −0.44% | 0.00042 (0.00071) |
+
+- So: the same quality in 0.3 to 0.65 of the time where light comes by many bounces, next to nothing in Sponza
+  with its maps (0.92), for an image whose mean is off by under one percent and whose pixels are off by about
+  what 4,096 samples of noise are. At 16 samples the dark rooms' mean is 2.3% low and the open room's 1.0% low
+  (cells still filling); at 256 samples all four are within 0.8%.
+- A form in which every sample ended in a cell and every sample fed the cells gave much more in the dark rooms
+  (time × relMSE −91%) and a mean 3.5% high in the open room, growing with the samples: cells learning from
+  cells. Not kept.
+- What it costs and what is missing: three kernels only (no trial of the forms); 48 MB of cells and 48 bytes a
+  path; no checkpoints; a fixed number of cells (2^20: two places that fall on one cell are found out and the
+  cell is not used); the same bits were checked for a render run twice, not for one cut into tiles or slices
+  another way; light that the caustics' kernel brings is not in the cells; a camera that moves starts the cells
+  again. Renders without it: the same bits, and the bench's times within its spread (+0.5%).
+
 Where the time goes (the numbers behind what was tried):
 
 - Time follows the nodes visited: about 5 G nodes a second on Sponza, 77 nodes a camera ray. Doubling the nearest
@@ -276,6 +311,7 @@ Tried and not kept:
 | One instance in each leaf of the scene's tree | 0% | the scenes have few instances |
 | More than one segment a dispatch | +15% (two) to +40% (four) | not explained; one segment stays |
 | A ray's walk cut into passes of 8 to 64 nodes, its state kept in the path (so threads stop waiting) | +31% to +130% | the path grows from 64 to 160 bytes and is read and written more often; the path at 128 bytes alone costs 13% |
+| The walk for a way to a light enters the child with the larger box first, not the nearer (the larger put first by the builder) | +0.7%, same bits but where two children are as near | nothing gained |
 | Random numbers by hashing, not Sobol' | −8% time | Sobol' has less error a sample: not the same picture quality |
 
 Not tried, and why:

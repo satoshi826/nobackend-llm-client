@@ -1,7 +1,7 @@
 // The inner loop of speed work: a few scenes with our renderer in one browser page that stays open, the time for a
 // sample (the median of some runs) and a hash of the image's bits, beside the ones kept from an earlier run.
 //
-//   node --no-warnings=ExperimentalWarning scripts/pathtracer/bench.ts [scene ...] [--keep] [--runs=3] [--spp=N] [--bounces=N] [--segments=N] [--kernels=one|three]
+//   node --no-warnings=ExperimentalWarning scripts/pathtracer/bench.ts [scene ...] [--keep] [--runs=3] [--spp=N] [--bounces=N] [--segments=N] [--kernels=one|three] [--cache]
 //
 // --kernels asks for one form of the kernels; without it the renderer finds the faster one itself, in every run
 // anew (the page makes a new renderer each time), so the time holds the trial.
@@ -60,7 +60,7 @@ for (const name of names.length ? names : Object.keys(SCENES)) {
   const scene = SCENES[name];
   if (!scene) throw new Error(`no scene ${name}`);
   const spp = Number(option('spp') ?? scene.spp);
-  const cfg = { renderer: 'ours', rrStart: 2, scene: name, w: 1280, h: 720, bounces: Number(option('bounces') ?? scene.bounces), spp, warmSpp: 2, where: 'page', present: false, schedule: option('kernels') ? { kernels: option('kernels') } : option('segments') ? { segments: Number(option('segments')), budgetMs: 2000 } : undefined, ...scene.more };
+  const cfg = { renderer: 'ours', rrStart: 2, scene: name, w: 1280, h: 720, bounces: Number(option('bounces') ?? scene.bounces), spp, warmSpp: 2, where: 'page', present: false, cache: process.argv.includes('--cache') || undefined, schedule: option('kernels') ? { kernels: option('kernels') } : option('segments') ? { segments: Number(option('segments')), budgetMs: 2000 } : undefined, ...scene.more };
   const times: number[] = [];
   let hash = '';
   let kernels = '';

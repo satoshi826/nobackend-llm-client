@@ -553,6 +553,64 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
     return againstOwnLong(browser, { 'sky balls': { scene: 'sky_balls', bounces: 8 }, 'lamp balls': { scene: 'lamp_balls', bounces: 8 }, 'open room': { scene: 'open_room', bounces: 8 } }, { TGP: { renderer: 'tgp' }, ours: OURS });
   },
 
+  /**
+   * The cache of light (RenderOptions.cache), a trial: time and relMSE with and without it against a long render
+   * without it, and how far a long render with it is from that one (what the cache changes in the converged image)
+   * beside how far two long renders without it are apart (noise alone). --counts=16,64 for other sample counts.
+   */
+  async cache(browser) {
+    const shared = { ...OURS, w: 1280, h: 720, checkEvery: 8, warmSpp: 2, bvhWorker: true, where: 'page', timeoutMs: 900000 };
+    const scenes: Record<string, Config> = {
+      'Sponza with its maps': { scene: 'sponza_maps', bounces: 13 },
+      'Sponza, plain surfaces': { scene: 'sponza', bounces: 13 },
+      'dark rooms': { scene: 'held_dark', bounces: 16 },
+      'open room': { scene: 'open_room', bounces: 8 }
+    };
+    const longSamples = 4096;
+    const mean = (image: Float32Array): number => image.reduce((a, x, i) => (i % 4 === 3 ? a : a + x), 0) / ((image.length / 4) * 3);
+    mkdirSync(join(OUT, 'ref'), { recursive: true });
+    const out: Record<string, unknown> = {};
+    for (const [sceneName, scene] of Object.entries(scenes)) {
+      if (wantedScenes && !wantedScenes.includes(String(scene.scene))) continue;
+      const long = async (name: string, cfg: Config, keep: boolean): Promise<Float32Array> => {
+        const path = join(OUT, 'ref', `${String(scene.scene)}_${name}_${longSamples}.f32`);
+        if (keep && existsSync(path)) return readFloats(path);
+        const r = await run(browser, { ...shared, ...scene, ...cfg, spp: longSamples, checkEvery: 16 });
+        if (!r.pixels) throw new Error(`${name}: ${r.error}`);
+        if (keep) writeFileSync(path, new Uint8Array(r.pixels.buffer));
+        return r.pixels;
+      };
+      const exact = await long('exact_seed2', { seed: 2 }, true);
+      const again = await long('exact_seed3', { seed: 3 }, true);
+      const cached = await long('cache_seed4', { seed: 4, cache: true }, false);
+      const rows: Record<string, unknown> = {
+        'two long renders without it': { samples: longSamples, relMse: relMse(again, exact, 4), meanDiffPercent: (mean(again) / mean(exact) - 1) * 100 },
+        'a long render with it against one without': { samples: longSamples, relMse: relMse(cached, exact, 4), meanDiffPercent: (mean(cached) / mean(exact) - 1) * 100 }
+      };
+      for (const samples of wantedCounts ?? [16, 64, 256]) {
+        for (const [name, cache] of Object.entries({ without: undefined, with: true })) {
+          const times: number[] = [];
+          let image: Float32Array | null = null;
+          let sameBits = true;
+          for (let i = 0; i < 2; i++) {
+            const r = await run(browser, { ...shared, ...scene, cache, spp: samples });
+            if (!r.pixels) throw new Error(`${name}: ${r.error}`);
+            times.push(num(field(r.report, 'run').ms));
+            const first = image;
+            if (first) sameBits = r.pixels.every((x, at) => Object.is(x, first[at]));
+            image ??= r.pixels;
+          }
+          if (!image) throw new Error(`${name}: no pixels`);
+          const ms = Math.min(...times);
+          const error = relMse(image, exact, 4);
+          rows[`${samples} samples, ${name}`] = { ms: Math.round(ms), relMse: error, product: (ms / 1000) * error * 1000, meanOverLong: mean(image) / mean(exact), sameBits };
+        }
+      }
+      out[sceneName] = rows;
+    }
+    return out;
+  },
+
   /** How the way the work is cut up changes the time (never the image): the renderer's defaults come from this */
   async schedule(browser) {
     const out: Record<string, number> = {};
@@ -945,6 +1003,7 @@ async function elsewhere(browser: Browser, size: number): Promise<unknown> {
 const wanted = process.argv.slice(2).filter((a) => !a.startsWith('--'));
 /** --counts=1,4: the sample counts of the denoise section, in place of its own */
 const wantedCounts = process.argv.find((a) => a.startsWith('--counts='))?.slice(9).split(',').map(Number);
+const wantedScenes = process.argv.find((a) => a.startsWith('--scenes='))?.slice(9).split(',');
 const want = (name: string): boolean => wanted.length === 0 || wanted.includes(name);
 mkdirSync(OUT, { recursive: true });
 const file = join(OUT, 'measure.json');

@@ -129,25 +129,32 @@ Pictures (noisy, denoised, the long render; and the guides): `out/show/denoise/`
 `bench.ts` (one page kept open; 1,280×720, 13 surfaces, 17 for glass and the dark rooms; median of 3 runs; M2 Max,
 Chromium on Metal). ms a sample:
 
-| Scene | Before | Now | |
-|---|---|---|---|
-| Sponza with its maps (sky of one colour, a sun) | 39.7 | 33.4 | −16% |
-| Sponza, plain surfaces | 75.3 | 60.9 | −19% |
-| Sponza under a white picture of the sky | 132.5 | 70.8 | −47% |
-| Glass balls | 31.8 | 28.7 | −10% |
-| Caustics: a small lamp | 20.1 | 19.4 | −4% |
-| Caustics: the sun | 17.5 | 16.6 | −5% |
-| Lamp balls | 25.7 | 23.8 | −7% |
-| Sky balls | 24.1 | 21.0 | −13% |
-| Shiny balls | 15.1 | 13.9 | −8% |
-| Coat balls | 20.2 | 18.8 | −7% |
-| Dark rooms (held out) | 25.0 | 21.7 | −13% |
-| Field of instances (held out) | 12.8 | 11.2 | −13% |
+| Scene | Before | Before the cuts in the tree | Now | |
+|---|---|---|---|---|
+| Sponza with its maps (sky of one colour, a sun) | 39.7 | 33.4 | 27.7 | −30% |
+| Sponza, plain surfaces | 75.3 | 60.9 | 54.2 | −28% |
+| Sponza under a white picture of the sky | 132.5 | 70.8 | 55.6 | −58% |
+| Glass balls | 31.8 | 28.7 | 28.3 | −11% |
+| Caustics: a small lamp | 20.1 | 19.4 | 21.8 | +8% |
+| Caustics: the sun | 17.5 | 16.6 | 16.5 | −6% |
+| Lamp balls | 25.7 | 23.8 | 22.9 | −11% |
+| Sky balls | 24.1 | 21.0 | 20.8 | −14% |
+| Shiny balls | 15.1 | 13.9 | 13.6 | −10% |
+| Coat balls | 20.2 | 18.8 | 18.5 | −9% |
+| Open room | | 15.7 | 15.8 | |
+| Panes that are partly there | | 14.4 | 15.5 | |
+| Textured panels | | 4.83 | 4.86 | |
+| Caustics: water over the floor | | 29.3 | 28.9 | |
+| Dark rooms (held out) | 25.0 | 21.7 | 20.7 | −17% |
+| Field of instances (held out) | 12.8 | 11.2 | 11.1 | −14% |
 
-The error of a sample is what it was, but under a picture of the sky (below). The two held-out scenes were in the
-bench's mean; each change that was kept also won without them. Against Cycles after the stage (the sky balls, the
-lamp balls, the glass balls, the field of instances, Sponza with its maps): the numbers of the table in "Against
-Blender's Cycles" to the last digit shown.
+The error of a sample is what it was, but under a picture of the sky (below). The two held-out scenes are shown
+and not in the mean a change is chosen by (they were in it for the first three changes below; each also won
+without them). Against Cycles after the stage (the sky balls, the lamp balls, the glass balls, the open room, the
+panes, the dark rooms, the field of instances, Sponza with its maps and with diffuse surfaces): the numbers of
+the table in "Against Blender's Cycles" to the last digit shown. `measure.ts caustics`: the errors of its table
+as they were, the mirror's patch 2.0003. `measure.ts materials`: ours against three-gpu-pathtracer's long renders as in its
+table (means and relMSE to the digits shown), the row of ours there is of this state.
 
 What was kept, each with the same bits run to run (`measure.ts determinism`: all true):
 
@@ -161,6 +168,24 @@ What was kept, each with the same bits run to run (`measure.ts determinism`: all
   surface scatters into find the even part of a sky; an even sky is not picked from at all and costs no shadow
   ray. Sponza under a white picture: 109.5 → 70.8 ms with 8% more noise a pixel (time × variance −25%); the sky
   balls: 6% less time, 9% less noise (−22%). The image means stay (0.04113 both; 1.0776 against 1.0775).
+
+- **The tree's builder may cut the space, not only the list** ("spatial splits", Stich et al. 2009): a long
+  triangle among small ones is held by leaves on both sides of a plane, each with the box of its part, so its
+  neighbours' boxes no longer overlap. Sponza: nodes visited by a ray after
+  the first bounce 71.8 → 46.2; the three Sponza renders −11% to −21%. The other scenes have little to cut:
+  the nodes they visit stay.
+  - A leaf names its one or two items in the node itself (no table between, no triangle stored twice), so a
+    triangle keeps its number: materials, lights and the triangle a ray starts on are as before.
+  - A cut must cost under 0.95 of the list's best cut (`CUT_WORTH` in `bvh.ts`). Without that margin the open
+    room took 8% longer (nodes visited 4.0 → 4.4 a bounce ray): cuts that win by a hair make more nodes than the
+    cost counts.
+  - What it costs: Sponza is ready after 1.8 to 2.1 s, not 0.8 to 1.4 s (the tree is made once for a mesh), and
+    its tree has more nodes (with every cut taken, its 262,267 triangles were held 336,466 times). Cuts are tried across a node's longest side only and where the list's
+    sides overlap by more than 0.1% of the root's area; with all three axes and no such limit the build took 5 to
+    13 s for 4 points more.
+  - The same steps, more time, in two scenes: the small-lamp caustics +12% and the panes +8% visit the same nodes
+    as before (counted) and take longer: the compiler's choices again (the leaf's loop was written three ways;
+    each moves other scenes by as much).
 
 Where the time goes (the numbers behind what was tried):
 
@@ -199,9 +224,6 @@ Tried and not kept:
 
 Not tried, and why:
 
-- **Spatial splits in the tree builder**: fewer nodes on Sponza's long triangles (16% to 30% in the papers); the
-  triangles' numbers name materials and the triangle a ray starts on, so references that are doubled need a
-  table between. The next candidate with a general reason.
 - **Traversal and shading as kernels of their own, paths sorted or packed between**: the way to stop the waiting
   and to keep the traversal kernel small. It moves more bytes of path state a segment, which this machine's
   memory forgives more than a phone's; the pass-by-pass trial above lost to that traffic already. Worth it only
@@ -380,7 +402,7 @@ held-out scenes are measured; `measure.ts materials`):
 | | Shiny balls | Glass balls (16 bounces) | Layer balls | Coat balls | Sheen balls | Blend panes | Film balls | Board panels | Brushed balls | Sponza with the materials its file has |
 |---|---|---|---|---|---|---|---|---|---|---|
 | TGP: time × relMSE × 1,000 (time, relMSE) | 3.9 (2.0 s, 0.0019) | 29.0 (3.5 s, 0.0083) | 3.5 (1.8 s, 0.0020) | 11.6 (2.2 s, 0.0053) | 8.1 (2.1 s, 0.0038) in one run, 9,677 (relMSE 4.5) in another: see the section on sheen | 3.8 (2.1 s, 0.0018) | 5.6 (2.0 s, 0.0029) | 1.42 (1.2 s, 0.0012) | 24.7 (2.2 s, 0.0114) | 6.3 (6.4 s, 0.00098) |
-| Ours | 0.89 (0.94 s, 0.00095) | 15.2 (1.9 s, 0.0080) | 1.16 (0.83 s, 0.0014) | 3.1 (1.1 s, 0.0029) | 1.26 (1.1 s, 0.0012) | 2.1 (0.95 s, 0.0022) | 0.94 (0.89 s, 0.0011) | 0.18 (0.30 s, 0.00062) | 9.7 (1.2 s, 0.0080) | 2.6 (2.4 s, 0.0011) |
+| Ours | 0.82 (0.86 s, 0.00095) | 14.0 (1.8 s, 0.0080) | 1.12 (0.81 s, 0.0014) | 3.3 (1.1 s, 0.0029) | 1.20 (1.0 s, 0.0012) | 2.1 (0.97 s, 0.0022) | 0.89 (0.84 s, 0.0011) | 0.19 (0.30 s, 0.00062) | 8.7 (1.1 s, 0.0080) | 1.85 (1.7 s, 0.0011) |
 | The long renders, ours against TGP: mean | +0.01% | −0.14% | +0.02% | −0.45% | −0.11% | −0.005% | +0.04% | −0.001% | −0.02% | +0.03% |
 | The long renders: relMSE | 0.00014 | 0.00096 | 0.00018 | 0.00076 | 0.00056 | 0.00022 | 0.00062 | 0.00008 | 0.00096 | 0.00015 |
 | The long renders in 80×80 blocks: the block furthest off | 0.1% | −2.0% (the thin-walled ball) | +0.15% | −11.2% (the coated glass ball: see the section on the layer and the coat; the others within 0.2%) | −10.3% (glass under sheen) and +6.5% (smooth sheen): see the section on sheen | 0.16% | +3.7% (see the section on iridescence) | 0.06% | −0.37% | +14.9% (a dark one; half the blocks within 1.0%) |

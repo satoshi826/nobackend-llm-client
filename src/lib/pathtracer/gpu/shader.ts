@@ -328,7 +328,13 @@ fn traverseMesh(instance: u32, o: vec3f, d: vec3f, hit: ptr<function, Hit>, skip
     let link = nodes[node].link;
     var descend = false;
     if (count > 0u) {
-      for (var triangle = link; triangle < link + count; triangle++) {
+      // A leaf holds one triangle (count 1: link) or two (link and count - 2)
+      var triangle = link;
+      for (var item = 0u; item < 2u; item++) {
+        if (item == 1u) {
+          if (count == 1u) { break; }
+          triangle = count - 2u;
+        }
         if (triangle == skipTriangle) { continue; }
         // Möller–Trumbore
         let p = triangle * ${TRIANGLE_WORDS / 4}u;
@@ -406,7 +412,12 @@ fn traverse(o: vec3f, d: vec3f, hit: ptr<function, Hit>, skipInstance: u32, skip
     let link = nodes[node].link;
     var descend = false;
     if (count > 0u) {
-      for (var instance = link; instance < link + count; instance++) {
+      var instance = link;
+      for (var item = 0u; item < 2u; item++) {
+        if (item == 1u) {
+          if (count == 1u) { break; }
+          instance = count - 2u;
+        }
         traverseMesh(instance, o, d, hit, select(NONE, skipTriangle, instance == skipInstance), anyHit);
         if (anyHit && (*hit).instance != NONE) { return; }
       }

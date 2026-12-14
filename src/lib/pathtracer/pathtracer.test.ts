@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { filmF0 } from './iridescence.ts';
 import { albedoAt, albedoTable, glassAt, glassTable, sheenAlbedoAt } from './albedo.ts';
 import { evalBsdf, layerF0, sampleBsdf, thinAlpha, type Surface } from './cpu/bsdf.ts';
+import { leafItems, NODE_WORDS } from './bvh.ts';
 import { extractCamera, extractScene, type ObjectLike } from './extract.ts';
 import { renderCpu, type Strategy } from './cpu/render.ts';
 import { Tracer } from './cpu/trace.ts';
@@ -69,17 +70,23 @@ describe('random numbers', () => {
 });
 
 describe('traversal', () => {
-  // Random triangles in two meshes; the second is placed twice, once turned and moved
+  // Random triangles in three meshes; the second is placed twice, once turned and moved; the third has long
+  // triangles among small ones, which its tree cuts
   const u = (i: number): number => random(99, 0, i);
   const mesh = (seed: number, count: number): Float32Array => Float32Array.from({ length: count * 9 }, (_, i) => u(seed + Math.floor(i / 9) * 3 + (i % 3)) * 4 - 2 + (u(seed + 7919 + i) - 0.5) * 0.6);
+  const mixed = Float32Array.from({ length: 200 * 9 }, (_, i) => {
+    const t = Math.floor(i / 9);
+    return u(9000 + t * 3 + (i % 3)) * 4 - 2 + (u(9000 + 7919 + i) - 0.5) * (t % 10 === 0 ? 5 : 0.2);
+  });
   const turned = new Float32Array([0, -1, 0, 3, 1, 0, 0, -1, 0, 0, 1, 0.5]);
   const scene: Scene = {
-    meshes: [{ positions: mesh(0, 300) }, { positions: mesh(5000, 40) }],
+    meshes: [{ positions: mesh(0, 300) }, { positions: mesh(5000, 40) }, { positions: mixed }],
     materials: [{ baseColor: [1, 1, 1], metallic: 0, roughness: 1, emission: [0, 0, 0] }],
     instances: [
       { mesh: 0, material: 0 },
       { mesh: 1, material: 0 },
-      { mesh: 1, material: 0, transform: turned }
+      { mesh: 1, material: 0, transform: turned },
+      { mesh: 2, material: 0 }
     ],
     environment: [0, 0, 0]
   };
@@ -134,8 +141,16 @@ describe('traversal', () => {
     expect(hits).toBeGreaterThan(200);
   });
 
-  it('holds every triangle once', () => {
-    expect(prepared.triangles.length / TRIANGLE_WORDS).toBe(340);
+  it('holds every triangle once, and the leaves name a long one more than once', () => {
+    expect(prepared.triangles.length / TRIANGLE_WORDS).toBe(540);
+    const words = new Uint32Array(prepared.nodes);
+    let named = 0;
+    for (let node = 0; node < words.length / NODE_WORDS; node++) {
+      const count = at(words, node * NODE_WORDS + 7);
+      if (count > 0) named += leafItems(at(words, node * NODE_WORDS + 3), count).length;
+    }
+    // The four instances in the scene's tree, the triangles in the meshes' trees
+    expect(named).toBeGreaterThan(4 + 540);
   });
 });
 

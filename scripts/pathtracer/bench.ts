@@ -24,6 +24,10 @@ const SCENES: Record<string, { bounces: number; spp: number; more?: Record<strin
   sky_balls: { bounces: 13, spp: 32 },
   shiny_balls: { bounces: 13, spp: 32 },
   coat_balls: { bounces: 13, spp: 32 },
+  open_room: { bounces: 13, spp: 32 },
+  blend_panes: { bounces: 13, spp: 32 },
+  board_panels: { bounces: 13, spp: 32 },
+  caustic_water: { bounces: 13, spp: 32 },
   held_dark: { bounces: 17, spp: 32 },
   held_field: { bounces: 13, spp: 32 }
 };
@@ -68,7 +72,8 @@ for (const name of names.length ? names : Object.keys(SCENES)) {
   }
   const ms = [...times].sort((a, b) => a - b)[times.length >> 1] ?? NaN;
   const before = kept[name];
-  if (before) {
+  // The held-out scenes are shown, and kept out of the mean a change is chosen by
+  if (before && !name.startsWith('held_')) {
     product *= ms / before.ms;
     count++;
   }
@@ -78,7 +83,7 @@ for (const name of names.length ? names : Object.keys(SCENES)) {
   );
   if (args.includes('--keep')) kept[name] = { ms, hash };
 }
-if (count > 1) console.log(`all: ${((product ** (1 / count) - 1) * 100).toFixed(1)}% (geometric mean)`);
+if (count > 1) console.log(`all: ${((product ** (1 / count) - 1) * 100).toFixed(1)}% (geometric mean, without the held-out scenes)`);
 if (args.includes('--keep')) {
   mkdirSync(OUT, { recursive: true });
   writeFileSync(file, JSON.stringify(kept, null, 1));

@@ -1,6 +1,6 @@
 // Ray traversal on the CPU, behind two functions: the nearest hit, and whether anything is in the way.
 // gpu/shader.ts holds the same steps in WGSL.
-import { MAX_DEPTH, NODE_WORDS } from '../bvh.ts';
+import { leafItems, MAX_DEPTH, NODE_WORDS } from '../bvh.ts';
 import { asWords, INSTANCE_WORDS, materialAt, readTables, TRIANGLE_WORDS, type PreparedScene, type Tables } from '../prepare.ts';
 import { baseColorAt } from '../texture.ts';
 import { at, type Vec3 } from '../vec.ts';
@@ -85,7 +85,7 @@ export class Tracer {
       const count = at(this.nodeWords, node * NODE_WORDS + 7);
       const link = at(this.nodeWords, node * NODE_WORDS + 3);
       if (count > 0) {
-        for (let instance = link; instance < link + count; instance++) {
+        for (const instance of leafItems(link, count)) {
           this.traverseMesh(instance, o, d, hit, instance === skipInstance ? skipTriangle : NONE, any);
           if (any && hit.instance !== NONE) return;
         }
@@ -130,7 +130,7 @@ export class Tracer {
       const count = at(this.nodeWords, node * NODE_WORDS + 7);
       const link = at(this.nodeWords, node * NODE_WORDS + 3);
       if (count > 0) {
-        for (let triangle = link; triangle < link + count; triangle++) {
+        for (const triangle of leafItems(link, count)) {
           if (triangle === skipTriangle) continue;
           // Möller–Trumbore
           const p = triangle * TRIANGLE_WORDS;

@@ -12,7 +12,7 @@
 // layers as large as the largest texture (a texture fills its layer from the top left).
 import { environmentTable } from './environment.ts';
 import { ALBEDO_SIZE, ALBEDO_WORDS, albedoTable, glassTable } from './albedo.ts';
-import { buildBvh, NODE_WORDS } from './bvh.ts';
+import { buildBvh, type Clip, NODE_WORDS } from './bvh.ts';
 import type { Material, Mesh, Scene, Wrap } from './scene.ts';
 import { add, scale } from './vec.ts';
 import { at, cross, dot, length, normalize, sub, type Vec3 } from './vec.ts';
@@ -245,6 +245,50 @@ export function materialAt(tables: Tables, triangleWords: Uint32Array, instance:
 /** A buffer of 32-bit floats read as integers */
 export const asWords = (floats: Float32Array): Uint32Array => new Uint32Array(floats.buffer, floats.byteOffset, floats.length);
 
+/** For the tree's builder: the box of the part of a triangle (nine numbers each in `corners`) between two planes */
+function triangleClip(corners: Float64Array): Clip {
+  // The triangle cut by two planes has at most five corners; each cut reads one list and writes the other
+  const a = new Float64Array(24);
+  const b = new Float64Array(24);
+  /** Keeps what of the polygon is on the plane's side `sign`; the corners it has then */
+  const cut = (from: Float64Array, count: number, to: Float64Array, axis: number, plane: number, sign: number): number => {
+    let made = 0;
+    for (let i = 0; i < count; i++) {
+      const j = (i + 1) % count;
+      const di = sign * (at(from, i * 3 + axis) - plane);
+      const dj = sign * (at(from, j * 3 + axis) - plane);
+      if (di >= 0) {
+        for (let k = 0; k < 3; k++) to[made * 3 + k] = at(from, i * 3 + k);
+        made++;
+      }
+      if (di >= 0 !== dj >= 0) {
+        const t = di / (di - dj);
+        for (let k = 0; k < 3; k++) to[made * 3 + k] = k === axis ? plane : at(from, i * 3 + k) + t * (at(from, j * 3 + k) - at(from, i * 3 + k));
+        made++;
+      }
+    }
+    return made;
+  };
+  return (item, axis, low, high, out) => {
+    for (let k = 0; k < 9; k++) a[k] = at(corners, item * 9 + k);
+    let count = 3;
+    if (low > -Infinity) count = cut(a, count, b, axis, low, 1);
+    else for (let k = 0; k < 9; k++) b[k] = at(a, k);
+    if (high < Infinity) count = cut(b, count, a, axis, high, -1);
+    else for (let k = 0; k < count * 3; k++) a[k] = at(b, k);
+    if (count === 0) return false;
+    out[0] = out[1] = out[2] = Infinity;
+    out[3] = out[4] = out[5] = -Infinity;
+    for (let i = 0; i < count; i++) {
+      for (let k = 0; k < 3; k++) {
+        out[k] = Math.min(at(out, k), at(a, i * 3 + k));
+        out[3 + k] = Math.max(at(out, 3 + k), at(a, i * 3 + k));
+      }
+    }
+    return true;
+  };
+}
+
 // A mesh that stays the same object between frames is prepared once: only what moves is made again
 const preparedMeshes = new WeakMap<Mesh, PreparedMesh>();
 
@@ -257,6 +301,7 @@ function prepareMesh(mesh: Mesh): PreparedMesh {
     return [at(mesh.positions, v * 3), at(mesh.positions, v * 3 + 1), at(mesh.positions, v * 3 + 2)];
   };
   const boxes = new Float64Array(count * 6);
+  const corners = new Float64Array(count * 9);
   const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
   const { positions, indices } = mesh;
   for (let t = 0; t < count; t++) {
@@ -264,6 +309,9 @@ function prepareMesh(mesh: Mesh): PreparedMesh {
     const b = (indices ? (indices[t * 3 + 1] ?? 0) : t * 3 + 1) * 3;
     const c = (indices ? (indices[t * 3 + 2] ?? 0) : t * 3 + 2) * 3;
     for (let k = 0; k < 3; k++) {
+      corners[t * 9 + k] = positions[a + k] ?? 0;
+      corners[t * 9 + 3 + k] = positions[b + k] ?? 0;
+      corners[t * 9 + 6 + k] = positions[c + k] ?? 0;
       const lo = Math.min(positions[a + k] ?? 0, positions[b + k] ?? 0, positions[c + k] ?? 0);
       const hi = Math.max(positions[a + k] ?? 0, positions[b + k] ?? 0, positions[c + k] ?? 0);
       boxes[t * 6 + k] = lo;
@@ -275,7 +323,7 @@ function prepareMesh(mesh: Mesh): PreparedMesh {
   const triangles = new Float32Array(count * TRIANGLE_WORDS);
   const triangleWords = asWords(triangles);
   const attributes = new Float32Array(count * ATTRIBUTE_WORDS);
-  const bvh = count > 0 ? buildBvh(boxes) : null;
+  const bvh = count > 0 ? buildBvh(boxes, triangleClip(corners)) : null;
   let lastMaterial = 0;
   let smooth = false;
   for (let i = 0; i < count; i++) {
@@ -385,8 +433,10 @@ export function prepareScene(scene: Scene): PreparedScene {
     const { root, firstTriangle } = placement[i] ?? { root: 0, firstTriangle: 0 };
     nodeWords.set(m.nodes, root * NODE_WORDS);
     for (let node = root; node < root + m.nodes.length / NODE_WORDS; node++) {
-      const leaf = at(nodeWords, node * NODE_WORDS + 7) > 0;
-      nodeWords[node * NODE_WORDS + 3] = at(nodeWords, node * NODE_WORDS + 3) + (leaf ? firstTriangle : root);
+      // A leaf names one triangle or two (bvh.ts), a node its children
+      const count = at(nodeWords, node * NODE_WORDS + 7);
+      nodeWords[node * NODE_WORDS + 3] = at(nodeWords, node * NODE_WORDS + 3) + (count > 0 ? firstTriangle : root);
+      if (count > 1) nodeWords[node * NODE_WORDS + 7] = count + firstTriangle;
     }
     triangles.set(m.triangles, firstTriangle * TRIANGLE_WORDS);
     attributes.set(m.attributes, firstTriangle * ATTRIBUTE_WORDS);

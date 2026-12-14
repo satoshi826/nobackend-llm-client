@@ -7,7 +7,7 @@ export const NODE_WORDS = 8;
 export const MAX_DEPTH = 32;
 
 const BINS = 16;
-const LEAF_SIZE = 4;
+const LEAF_SIZE = 2;
 
 export interface Bvh {
   /**

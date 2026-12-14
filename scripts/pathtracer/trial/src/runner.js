@@ -509,6 +509,8 @@ async function runOurs( cfg, canvas, out ) {
 		const t0 = now();
 		scene = extractScene( three.scene, three.environment, { instances: cfg.instances } );
 		if ( three.environmentMap ) scene.environmentMap = three.environmentMap;
+		// cfg.whiteMap: the sky as a white picture of that width, in place of one colour
+		if ( cfg.whiteMap ) scene.environmentMap = { width: cfg.whiteMap, height: cfg.whiteMap / 2, data: new Float32Array( cfg.whiteMap * cfg.whiteMap / 2 * 3 ).fill( 1 ) };
 		camera = extractCamera( three.camera );
 		out.extractMs = now() - t0;
 		out.textures = scene.textures.length;

@@ -37,11 +37,13 @@ export function unpackColor(word: number): Vec3 {
 const luminance = (c: Vec3): number => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
 
 /**
- * The table for a picture, and the picture's mean luminance over the sphere. A direction's chance follows the
- * radiance as it is read (weighed from four texels), summed over each texel's area: where the sky gives light, a
- * direction can be picked.
+ * The table for a picture, and the mean over the sphere of what directions are picked by. A direction's chance
+ * follows what the radiance as it is read (weighed from four texels), summed over each texel's area, has above the
+ * picture's mean: the directions a surface scatters into find the even part of a sky well, so the picked ones go
+ * where the sky is brighter than that (Karlík et al. 2019, "MIS compensation"). An even sky has nothing to pick:
+ * picked is 0 then, and the table's chances are not to be used.
  */
-export function environmentTable(map: EnvironmentMap): { table: ArrayBuffer; mean: number } {
+export function environmentTable(map: EnvironmentMap): { table: ArrayBuffer; picked: number } {
   const { width, height, data } = map;
   if (!(width >= 2 && height >= 2) || data.length < width * height * 3) throw new Error('The environment map needs at least 2×2 texels of r, g, b');
   const table = new ArrayBuffer((ENVIRONMENT_HEADER + height + 2 * width * height) * 4);
@@ -66,25 +68,36 @@ export function environmentTable(map: EnvironmentMap): { table: ArrayBuffer; mea
     }
     return sum;
   };
-  const rows = new Float64Array(height);
-  let total = 0;
+  // A row's share of the sphere
+  const band = (y: number): number => Math.sin((Math.PI * (y + 0.5)) / height);
+  const read = new Float64Array(width * height);
+  let light = 0;
   let solid = 0;
   for (let y = 0; y < height; y++) {
-    // A row's share of the sphere
-    const band = Math.sin((Math.PI * (y + 0.5)) / height);
+    for (let x = 0; x < width; x++) {
+      read[y * width + x] = spread(x, y);
+      light += at(read, y * width + x) * band(y);
+    }
+    solid += width * band(y);
+  }
+  const mean = light / solid;
+  const rows = new Float64Array(height);
+  let total = 0;
+  for (let y = 0; y < height; y++) {
     let sum = 0;
     for (let x = 0; x < width; x++) {
-      sum += spread(x, y);
+      // Above the mean by more than the numbers' own error, or not at all
+      const above = at(read, y * width + x) - mean;
+      sum += above > mean * 1e-6 ? above : 0;
       floats[columnsAt + y * width + x] = sum;
     }
     // The running sums become chances; the last is exactly 1, so a random number below 1 always finds a column
     for (let x = 0; x < width; x++) floats[columnsAt + y * width + x] = x === width - 1 || !(sum > 0) ? 1 : at(floats, columnsAt + y * width + x) / sum;
-    total += sum * band;
-    solid += width * band;
+    total += sum * band(y);
     rows[y] = total;
   }
   for (let y = 0; y < height; y++) floats[rowsAt + y] = y === height - 1 || !(total > 0) ? 1 : at(rows, y) / total;
-  return { table, mean: total / solid };
+  return { table, picked: total / solid };
 }
 
 /** The table where the tables have it */

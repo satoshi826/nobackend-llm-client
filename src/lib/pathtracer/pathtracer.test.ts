@@ -664,11 +664,12 @@ describe('the environment map', () => {
     }
   });
 
-  it('picks directions by the light they bring: the densities sum to 1, and the sky is found alike evenly and by picking', () => {
+  it('picks directions where the sky is brighter than its mean: the densities sum to 1, and that part of the sky is found alike evenly and by picking', () => {
     const { table } = environmentTable(skyMap(64, 32));
     const e = { floats: new Float32Array(table), words: new Uint32Array(table), start: 0 };
     // Evenly: the middles of a fine grid over the picture
     let light = 0;
+    let whole = 0;
     let density = 0;
     const [w, h] = [512, 256];
     for (let y = 0; y < h; y++) {
@@ -677,11 +678,15 @@ describe('the environment map', () => {
       for (let x = 0; x < w; x++) {
         const phi = 2 * Math.PI * ((x + 0.5) / w - 0.5);
         const d: Vec3 = [Math.sin(theta) * Math.cos(phi), Math.cos(theta), Math.sin(theta) * Math.sin(phi)];
-        light += environmentRadiance(e, d)[1] * solid;
+        whole += environmentRadiance(e, d)[1] * solid;
+        if (environmentPdf(e, d) > 0) light += environmentRadiance(e, d)[1] * solid;
         density += environmentPdf(e, d) * solid;
       }
     }
     expect(density).toBeCloseTo(1, 3);
+    // The rest of the sky is left to the directions a surface scatters into
+    expect(light).toBeLessThan(0.9 * whole);
+    expect(light).toBeGreaterThan(0.1 * whole);
     // By picking
     let picked = 0;
     let apart = 0;

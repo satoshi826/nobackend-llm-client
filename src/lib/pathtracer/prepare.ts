@@ -472,7 +472,7 @@ export function prepareScene(scene: Scene): PreparedScene {
   const extent = length([at(sceneBox, 3) - at(sceneBox, 0), at(sceneBox, 4) - at(sceneBox, 1), at(sceneBox, 5) - at(sceneBox, 2)]);
   // The sky against the emitting triangles, by the light each sends into the scene: the sky through the disc the
   // scene's sphere shows it (in the units of the triangles' luminance × area)
-  const skyPower = sky ? (luminance(scene.environment) * sky.mean * Math.PI * extent * extent) / 4 : 0;
+  const skyPower = sky ? (luminance(scene.environment) * sky.picked * Math.PI * extent * extent) / 4 : 0;
   const skyChance = skyPower > 0 ? skyPower / (skyPower + totalPower) : 0;
   words.set([instancesAt, materialsAt, lightsAt, lightCount]);
   floats.set([totalPower / (1 - skyChance), extent * 1e-5, skyChance], 4);

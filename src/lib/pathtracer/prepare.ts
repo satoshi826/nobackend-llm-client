@@ -58,14 +58,18 @@ export const FEATURE_AREA = 1024;
 export const FEATURE_SHEEN = 2048;
 export const FEATURE_BLEND = 4096;
 export const FEATURE_IRIDESCENCE = 8192;
+export const FEATURE_UV_TRANSFORM = 16384;
 export const ALL_FEATURES =
-  FEATURE_MAPS | FEATURE_SPECULAR | FEATURE_METAL | FEATURE_NORMALS | FEATURE_TRANSMISSION | FEATURE_ENVIRONMENT | FEATURE_PUNCTUAL | FEATURE_SIDES | FEATURE_TINT | FEATURE_COAT | FEATURE_AREA | FEATURE_SHEEN | FEATURE_BLEND | FEATURE_IRIDESCENCE;
+  FEATURE_MAPS | FEATURE_SPECULAR | FEATURE_METAL | FEATURE_NORMALS | FEATURE_TRANSMISSION | FEATURE_ENVIRONMENT | FEATURE_PUNCTUAL | FEATURE_SIDES | FEATURE_TINT | FEATURE_COAT | FEATURE_AREA | FEATURE_SHEEN | FEATURE_BLEND | FEATURE_IRIDESCENCE | FEATURE_UV_TRANSFORM;
 
 /** The sides emission leaves: 1 for the front, 2 for the back, added */
 const emittingSides = (material: Material): number =>
   luminance(material.emission) > 0 ? (material.side !== 'back' ? 1 : 0) | (material.emitsBothWays && material.side !== 'front' ? 2 : 0) : 0;
-/** Words of a texture: width, height, and how it goes on outside 0..1 along u and along v (0 repeat, 1 clamp, 2 mirror) */
-export const TEXTURE_WORDS = 4;
+/**
+ * Words of a texture: width, height, and how it goes on outside 0..1 along u and along v (0 repeat, 1 clamp,
+ * 2 mirror) | its transform's a, b, c, d | e, f, 2 unused
+ */
+export const TEXTURE_WORDS = 12;
 /**
  * Words of a light (one emitting triangle, in world space): corner, cdf | edge 1, area | edge 2, the triangle's
  * number | the material's emission, where the material's record starts (in words).
@@ -292,6 +296,7 @@ export function prepareScene(scene: Scene): PreparedScene {
     const maps = [material.normalTexture, material.metallicRoughnessTexture, material.emissiveTexture].filter((texture) => texture !== undefined);
     if ([material.baseColorTexture, ...maps].some((texture) => texture !== undefined && !sceneTextures[texture])) throw new Error(`Material ${i} names a texture the scene does not have`);
     if (maps.length > 0) features |= FEATURE_MAPS;
+    if ([material.baseColorTexture, ...maps].some((texture) => texture !== undefined && sceneTextures[texture]?.transform)) features |= FEATURE_UV_TRANSFORM;
     if (material.normalTexture !== undefined) features |= FEATURE_NORMALS;
     if (material.metallic > 0) features |= FEATURE_METAL;
     if ((material.transmission ?? 0) > 0) features |= FEATURE_TRANSMISSION;
@@ -493,6 +498,7 @@ export function prepareScene(scene: Scene): PreparedScene {
   sceneTextures.forEach((texture, i) => {
     if (texture.data.length !== texture.width * texture.height * 4 || texture.width < 1 || texture.height < 1) throw new Error(`Texture ${i} does not hold width × height pixels`);
     words.set([texture.width, texture.height, WRAPS[texture.wrapU ?? 'repeat'], WRAPS[texture.wrapV ?? 'repeat']], texturesAt + i * TEXTURE_WORDS);
+    floats.set(texture.transform ?? [1, 0, 0, 0, 1, 0], texturesAt + i * TEXTURE_WORDS + 4);
     for (let y = 0; y < texture.height; y++) data.set(texture.data.subarray(y * texture.width * 4, (y + 1) * texture.width * 4), ((i * height + y) * width) * 4);
   });
   return { nodes, triangles, attributes, tables, textures: { width, height, layers, data }, features };

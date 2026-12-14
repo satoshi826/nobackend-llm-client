@@ -23,8 +23,11 @@ export function sampleTexture(scene: PreparedScene, tables: Tables, texture: num
   const record = tables.textures + texture * TEXTURE_WORDS;
   const width = at(tables.words, record);
   const height = at(tables.words, record + 1);
-  const x = Math.fround(Math.fround(u * width) - 0.5);
-  const y = Math.fround(Math.fround(v * height) - 0.5);
+  const m = (k: number): number => at(tables.floats, record + 4 + k);
+  const tu = Math.fround(Math.fround(Math.fround(m(0) * u) + Math.fround(m(1) * v)) + m(2));
+  const tv = Math.fround(Math.fround(Math.fround(m(3) * u) + Math.fround(m(4) * v)) + m(5));
+  const x = Math.fround(Math.fround(tu * width) - 0.5);
+  const y = Math.fround(Math.fround(tv * height) - 0.5);
   const x0 = Math.floor(x);
   const y0 = Math.floor(y);
   const fx = Math.fround(x - x0);

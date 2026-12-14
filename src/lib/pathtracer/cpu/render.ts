@@ -1,7 +1,7 @@
 // The reference renderer: a path tracer in plain TypeScript, slow and easy to check. The GPU renderer is tested
 // against it. A path goes on one segment at a time (advance), as the shader's does.
 import { albedoAt } from '../albedo.ts';
-import { asWords, ATTRIBUTE_WORDS, FEATURE_ENVIRONMENT, FEATURE_NORMALS, FEATURE_AREA, FEATURE_BLEND, FEATURE_IRIDESCENCE, FEATURE_COAT, FEATURE_SHEEN, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_TINT, FEATURE_TRANSMISSION, INSTANCE_WORDS, LIGHT_WORDS, luminance, materialAt, readTables, TRIANGLE_WORDS, UV_WORDS, type PreparedScene, type Tables } from '../prepare.ts';
+import { asWords, ATTRIBUTE_WORDS, FEATURE_ENVIRONMENT, FEATURE_NORMALS, FEATURE_AREA, FEATURE_BLEND, FEATURE_IRIDESCENCE, TEXTURE_WORDS, FEATURE_COAT, FEATURE_SHEEN, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_TINT, FEATURE_TRANSMISSION, INSTANCE_WORDS, LIGHT_WORDS, luminance, materialAt, readTables, TRIANGLE_WORDS, UV_WORDS, type PreparedScene, type Tables } from '../prepare.ts';
 import * as rng from '../rng.ts';
 import { cameraBasis, type Camera, type CameraBasis, type RenderOptions } from '../scene.ts';
 import { add, at, cross, dot, length, madd, maxComponent, mul, normalize, scale, sub, type Vec3 } from '../vec.ts';
@@ -142,10 +142,13 @@ function surfaceAt(ctx: Context, hit: Hit, direction: Vec3): SurfacePoint {
   if (normalTexture > 0) {
     // The frame of the texture on this triangle: along u, and up the image (against v), both made square to ns
     const uv = (k: number): number => at(scene.attributes, ab + at(UV_WORDS, k));
-    const du1 = uv(2) - uv(0);
-    const dv1 = uv(3) - uv(1);
-    const du2 = uv(4) - uv(0);
-    const dv2 = uv(5) - uv(1);
+    // (in the texture's own u and v: its transform turns and stretches the triangle's)
+    const turn = (k: number): number => at(tables.floats, tables.textures + (normalTexture - 1) * TEXTURE_WORDS + 4 + k);
+    const [x1, y1, x2, y2] = [uv(2) - uv(0), uv(3) - uv(1), uv(4) - uv(0), uv(5) - uv(1)];
+    const du1 = turn(0) * x1 + turn(1) * y1;
+    const dv1 = turn(3) * x1 + turn(4) * y1;
+    const du2 = turn(0) * x2 + turn(1) * y2;
+    const dv2 = turn(3) * x2 + turn(4) * y2;
     const alongU = sub(scale(e1, dv2), scale(e2, dv1));
     const alongV = sub(scale(e2, du1), scale(e1, du2));
     const side = du1 * dv2 - du2 * dv1 < 0 ? -1 : 1;

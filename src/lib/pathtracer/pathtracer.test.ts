@@ -5,7 +5,7 @@ import { evalBsdf, layerF0, sampleBsdf, thinAlpha, type Surface } from './cpu/bs
 import { extractCamera, extractScene, type ObjectLike } from './extract.ts';
 import { renderCpu, type Strategy } from './cpu/render.ts';
 import { Tracer } from './cpu/trace.ts';
-import { FEATURE_AREA, FEATURE_COAT, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_TINT, LIGHT_WORDS, MATERIAL_WORDS, prepareScene, readTables, TRIANGLE_WORDS } from './prepare.ts';
+import { FEATURE_AREA, FEATURE_COAT, FEATURE_UV_TRANSFORM, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_TINT, LIGHT_WORDS, MATERIAL_WORDS, prepareScene, readTables, TRIANGLE_WORDS } from './prepare.ts';
 import { punctualAt, spotShare } from './punctual.ts';
 import { hash32, independent as random, pixelKey, sobol } from './rng.ts';
 import type { Camera, RenderOptions, Scene, Wrap } from './scene.ts';
@@ -353,6 +353,17 @@ describe('textures', () => {
     expect(sampleTexture(prepared, tables, 0, 0.75, 0.5)[3]).toBeCloseTo(0.5, 6);
   });
 
+  it('is read where its transform puts a point', () => {
+    // u and v swapped, then moved half a pixel's width along u
+    const scene = square('clamp');
+    scene.textures = scene.textures?.map((texture) => ({ ...texture, transform: [0, 1, 0.5, 1, 0, 0] as const }));
+    const prepared = prepareScene(scene);
+    expect(prepared.features & FEATURE_UV_TRANSFORM).toBe(FEATURE_UV_TRANSFORM);
+    expect(prepareScene(square('clamp')).features & FEATURE_UV_TRANSFORM).toBe(0);
+    // (0.25, 0.25) is read at (0.75, 0.25): white
+    expect(sampleTexture(prepared, readTables(prepared.tables), 0, 0.25, 0.25)).toEqual([1, 1, 1, 1]);
+  });
+
   it('goes on outside 0..1 as the texture says', () => {
     const red = (wrap: Wrap, u: number): number => {
       const prepared = prepareScene(square(wrap));
@@ -582,6 +593,20 @@ describe('taking a scene from three.js', () => {
     expect(scene.textures).toEqual([{ width: 1, height: 2, data: new Uint8Array([0, 255, 0, 255, 255, 0, 0, 255]), wrapU: 'repeat', wrapV: 'mirror' }]);
     // And it is a scene the renderers take
     expect(prepareScene(scene).textures.layers).toBe(1);
+  });
+
+  it('reads where a texture is placed as three.js places it, and refuses one on the second set of uvs', () => {
+    const image = { width: 1, height: 1, data: new Uint8Array([255, 255, 255, 255]) };
+    const read = (map: object): Scene => extractScene({ matrixWorld: identity, children: [{ isMesh: true, geometry, material: { map: { image, ...map } }, matrixWorld: identity, children: [] }] }, [0, 0, 0]);
+    expect(read({}).textures?.[0]?.transform).toBeUndefined();
+    // Repeated 2 by 3 and moved
+    expect(read({ repeat: { x: 2, y: 3 }, offset: { x: 0.25, y: 0.5 } }).textures?.[0]?.transform).toEqual([2, 0, 0.25, -0, 3, 0.5]);
+    // A quarter turn about the middle: (0, 0) is read at (0, 1)
+    const turned = read({ rotation: Math.PI / 2, center: { x: 0.5, y: 0.5 } }).textures?.[0]?.transform ?? [];
+    [0, 1, 0, -1, 0, 1].forEach((x, i) => expect(turned[i]).toBeCloseTo(x, 12));
+    // The matrix itself where three.js is told not to make it (held column by column)
+    expect(read({ matrixAutoUpdate: false, repeat: { x: 9, y: 9 }, matrix: { elements: [1, 4, 0, 2, 5, 0, 3, 6, 1] } }).textures?.[0]?.transform).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(() => read({ channel: 1 })).toThrow(/set 1 is not supported/);
   });
 
   it('makes one mesh in world space of the whole scene, each triangle naming its material', () => {

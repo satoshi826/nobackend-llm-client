@@ -7,7 +7,7 @@
 import { ALBEDO_SIZE, GLASS_IOR_STEP, GLASS_IORS, GLASS_SIZE } from '../albedo.ts';
 import { MAX_DEPTH } from '../bvh.ts';
 import { ENVIRONMENT_HEADER } from '../environment.ts';
-import { ATTRIBUTE_WORDS, FEATURE_AREA, FEATURE_BLEND, FEATURE_COAT, FEATURE_IRIDESCENCE, FEATURE_SHEEN, FEATURE_ENVIRONMENT, FEATURE_MAPS, FEATURE_METAL, FEATURE_NORMALS, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_SPECULAR, FEATURE_TINT, FEATURE_TRANSMISSION, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL_WORDS, TEXTURE_WORDS, TRIANGLE_WORDS } from '../prepare.ts';
+import { ATTRIBUTE_WORDS, FEATURE_AREA, FEATURE_BLEND, FEATURE_COAT, FEATURE_IRIDESCENCE, FEATURE_UV_TRANSFORM, FEATURE_SHEEN, FEATURE_ENVIRONMENT, FEATURE_MAPS, FEATURE_METAL, FEATURE_NORMALS, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_SPECULAR, FEATURE_TINT, FEATURE_TRANSMISSION, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL_WORDS, TEXTURE_WORDS, TRIANGLE_WORDS } from '../prepare.ts';
 import * as rng from '../rng.ts';
 
 /** The most nodes a ray visits before it is given up (and counted): a broken tree must not hang the GPU */
@@ -166,9 +166,15 @@ fn pixelAt(texture: u32, x: i32, y: i32, numbers: bool) -> vec4f {
 
 // r, g, b and alpha of a texture at uv: linear colour, or with 'numbers' the stored values as they are
 fn sampleTexture(texture: u32, uv: vec2f, numbers: bool) -> vec4f {
-  let record = bitcast<vec4u>(tables[(tableWord(12u) + texture * ${TEXTURE_WORDS}u) >> 2u]);
+  let rb = (tableWord(12u) + texture * ${TEXTURE_WORDS}u) >> 2u;
+  let record = bitcast<vec4u>(tables[rb]);
   let size = vec2i(record.xy);
-  let at = uv * vec2f(size) - 0.5;
+  var placed = uv;
+  if (${has(FEATURE_UV_TRANSFORM)}) {
+    let m = tables[rb + 1u];
+    placed = vec2f(m.x * uv.x + m.y * uv.y + m.z, m.w * uv.x + tables[rb + 2u].x * uv.y + tables[rb + 2u].y);
+  }
+  let at = placed * vec2f(size) - 0.5;
   let corner = floor(at);
   let f = at - corner;
   let x0 = wrapPixel(i32(corner.x), size.x, record.z);
@@ -927,8 +933,16 @@ fn surfaceAt(hit: Hit, direction: vec3f) -> SurfacePoint {
         // The frame of the texture on this triangle: along u, and up the image (against v), both made square to ns
         let last = attributes[ab + 3u];
         let uv0 = vec2f(attributes[ab].w, attributes[ab + 1u].w);
-        let d1 = vec2f(attributes[ab + 2u].w, last.x) - uv0;
-        let d2 = last.yz - uv0;
+        var d1 = vec2f(attributes[ab + 2u].w, last.x) - uv0;
+        var d2 = last.yz - uv0;
+        if (${has(FEATURE_UV_TRANSFORM)}) {
+          // In the texture's own u and v: its transform turns and stretches the triangle's
+          let rb = (tableWord(12u) + (maps.x - 1u) * ${TEXTURE_WORDS}u) >> 2u;
+          let m = tables[rb + 1u];
+          let e = tables[rb + 2u].x;
+          d1 = vec2f(m.x * d1.x + m.y * d1.y, m.w * d1.x + e * d1.y);
+          d2 = vec2f(m.x * d2.x + m.y * d2.y, m.w * d2.x + e * d2.y);
+        }
         let alongU = e1 * d2.y - e2 * d1.y;
         let alongV = e2 * d1.x - e1 * d2.x;
         let side = select(1.0, -1.0, d1.x * d2.y - d2.x * d1.y < 0.0);

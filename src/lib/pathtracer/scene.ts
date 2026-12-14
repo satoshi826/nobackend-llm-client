@@ -29,6 +29,11 @@ export interface Texture {
   /** 'repeat' without them */
   wrapU?: Wrap;
   wrapV?: Wrap;
+  /**
+   * Where the texture is read for a point's (u, v): at (a·u + b·v + c, d·u + e·v + f), given as [a, b, c, d, e, f]
+   * (glTF's texture transform); without it at (u, v)
+   */
+  transform?: readonly [number, number, number, number, number, number];
 }
 
 /**

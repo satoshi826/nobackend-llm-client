@@ -141,6 +141,36 @@ function filmBalls( add ) {
 }
 
 /**
+ * A board of squares as a texture, placed four ways (glTF's texture transform): on the floor repeated 6 by 6 and
+ * turned by 0.3; on three upright panels as it is, repeated 2 by 3 with an offset, and turned by 0.8 about its middle.
+ */
+function boardPanels( add ) {
+
+	const floor = add( quad( [ - 6, 0, 6 ], [ 6, 0, 6 ], [ 6, 0, - 6 ], [ - 6, 0, - 6 ] ), { type: 'dielectric', color: [ 1, 1, 1 ], roughness: 0.5, board: { repeat: [ 6, 6 ], rotation: 0.3 } } );
+	uvs( floor.geometry, [ 0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1 ] );
+	add( quad( [ - 1.5, 4, - 1.5 ], [ 1.5, 4, - 1.5 ], [ 1.5, 4, 1.5 ], [ - 1.5, 4, 1.5 ] ), { type: 'emitter', radiance: [ 8, 8, 8 ] } );
+	const panel = ( x, board ) => {
+
+		const mesh = add( quad( [ x - 0.6, 0.1, 0 ], [ x + 0.6, 0.1, 0 ], [ x + 0.6, 1.3, 0 ], [ x - 0.6, 1.3, 0 ] ), { type: 'dielectric', color: [ 1, 1, 1 ], roughness: 0.6, board } );
+		uvs( mesh.geometry, [ 0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1 ] );
+
+	};
+
+	panel( - 1.4, {} );
+	panel( 0, { repeat: [ 2, 3 ], offset: [ 0.25, 0.1 ] } );
+	panel( 1.4, { rotation: 0.8, center: [ 0.5, 0.5 ] } );
+	return { env: [ 0.3, 0.35, 0.4 ], camera: { fov: 40, pos: [ 0, 2.2, 4.8 ], target: [ 0, 0.5, 0 ] } };
+
+}
+
+/** Gives a geometry of separate triangles its uvs, two numbers for each corner */
+function uvs( geometry, values ) {
+
+	geometry.setAttribute( 'uv', new THREE.BufferAttribute( new Float32Array( values ), 2 ) );
+
+}
+
+/**
  * Balls of glass on a white floor under a lamp and a dim sky. Front row: solid, clear, from smooth to rough. Back
  * row: solid and smooth with the index of water, solid that takes blue and green from the light on its way through,
  * rough with a tinted surface, a thin-walled bubble, and half glass over red.
@@ -237,4 +267,4 @@ function everyKind( add, glassRoughness ) {
 
 }
 
-export const MATERIAL_SCENES = { shiny_balls: shinyBalls, glass_balls: glassBalls, sky_balls: skyBalls, lamp_balls: lampBalls, open_room: openRoom, layer_balls: layerBalls, coat_balls: coatBalls, sheen_balls: sheenBalls, blend_panes: blendPanes, film_balls: filmBalls };
+export const MATERIAL_SCENES = { shiny_balls: shinyBalls, glass_balls: glassBalls, sky_balls: skyBalls, lamp_balls: lampBalls, open_room: openRoom, layer_balls: layerBalls, coat_balls: coatBalls, sheen_balls: sheenBalls, blend_panes: blendPanes, film_balls: filmBalls, board_panels: boardPanels };

@@ -33,6 +33,32 @@ interface TextureLike {
   wrapS?: number;
   wrapT?: number;
   flipY?: boolean;
+  /** The set of uvs it is read with: only the first (0) is supported */
+  channel?: number;
+  /** Where it is read for a (u, v): by offset, repeat, rotation and center, or by `matrix` when three.js is told not to make that from them */
+  offset?: { x: number; y: number };
+  repeat?: { x: number; y: number };
+  rotation?: number;
+  center?: { x: number; y: number };
+  matrixAutoUpdate?: boolean;
+  matrix?: { elements: ArrayLike<number> };
+}
+
+/** A texture's transform as three.js makes it (Matrix3.setUvTransform), or none when it changes nothing */
+function uvTransform(source: TextureLike): Texture['transform'] {
+  let made: NonNullable<Texture['transform']>;
+  if (source.matrixAutoUpdate === false && source.matrix) {
+    const e = (i: number): number => source.matrix?.elements[i] ?? 0;
+    made = [e(0), e(3), e(6), e(1), e(4), e(7)];
+  } else {
+    const [tx, ty] = [source.offset?.x ?? 0, source.offset?.y ?? 0];
+    const [sx, sy] = [source.repeat?.x ?? 1, source.repeat?.y ?? 1];
+    const [cx, cy] = [source.center?.x ?? 0, source.center?.y ?? 0];
+    const c = Math.cos(source.rotation ?? 0);
+    const s = Math.sin(source.rotation ?? 0);
+    made = [sx * c, sx * s, -sx * (c * cx + s * cy) + cx + tx, -sy * s, sy * c, -sy * (-s * cx + c * cy) + cy + ty];
+  }
+  return made.every((x, i) => x === (i === 0 || i === 4 ? 1 : 0)) ? undefined : made;
 }
 
 interface MaterialLike {
@@ -167,6 +193,8 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
 
   const texture = (source: TextureLike): number | undefined => {
     if (textureOf.has(source)) return textureOf.get(source);
+    // Reading it with the first set would put it elsewhere on the surface without a word
+    if ((source.channel ?? 0) !== 0) throw new Error(`A texture read with the uvs of set ${source.channel} is not supported: only the first set of uvs is read`);
     const image = pixels(source.image);
     let made: number | undefined;
     if (image && image.width > 0 && image.height > 0) {
@@ -175,6 +203,8 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
       // Our v runs down from the image's top row; with flipY three.js's runs up from its bottom row
       for (let y = 0; y < image.height; y++) data.set(image.data.subarray(y * row, (y + 1) * row), (source.flipY ? image.height - 1 - y : y) * row);
       const entry: Texture = { width: image.width, height: image.height, data, wrapU: WRAPS[source.wrapS ?? 1001] ?? 'clamp', wrapV: WRAPS[source.wrapT ?? 1001] ?? 'clamp' };
+      const transform = uvTransform(source);
+      if (transform) entry.transform = transform;
       made = textures.push(entry) - 1;
     }
     textureOf.set(source, made);

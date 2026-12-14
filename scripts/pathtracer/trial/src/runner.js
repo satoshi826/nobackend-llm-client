@@ -75,7 +75,40 @@ const layersOf = mat => ( {
 /** A description's side ('front', 'back'; without it both) as three.js names it */
 const sideOf = mat => mat.side === 'front' ? THREE.FrontSide : mat.side === 'back' ? THREE.BackSide : THREE.DoubleSide;
 
+/**
+ * A picture for a material's colour, 64×64: an 8×8 board of dark and light squares with one red and one blue corner
+ * square (so that a turn or a flip shows), placed by `repeat`, `rotation`, `offset` and `center` as three.js has them
+ */
+function boardTexture( { repeat = [ 1, 1 ], rotation = 0, offset = [ 0, 0 ], center = [ 0, 0 ] } ) {
+
+	const data = new Uint8Array( 64 * 64 * 4 );
+	for ( let y = 0; y < 64; y ++ ) for ( let x = 0; x < 64; x ++ ) {
+
+		const [ bx, by ] = [ x >> 3, y >> 3 ];
+		const color = bx === 0 && by === 0 ? [ 230, 40, 40 ] : bx === 7 && by === 0 ? [ 40, 60, 230 ] : ( bx + by ) % 2 ? [ 60, 60, 60 ] : [ 220, 220, 220 ];
+		data.set( [ ...color, 255 ], ( y * 64 + x ) * 4 );
+
+	}
+
+	const tex = new THREE.DataTexture( data, 64, 64, THREE.RGBAFormat, THREE.UnsignedByteType );
+	tex.colorSpace = THREE.SRGBColorSpace;
+	tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+	tex.magFilter = tex.minFilter = THREE.LinearFilter;
+	tex.repeat.set( ...repeat ); tex.rotation = rotation; tex.offset.set( ...offset ); tex.center.set( ...center );
+	tex.needsUpdate = true;
+	return tex;
+
+}
+
 function meshMaterial( mat ) {
+
+	const material = plainMaterial( mat );
+	if ( mat.board ) material.map = boardTexture( mat.board );
+	return material;
+
+}
+
+function plainMaterial( mat ) {
 
 	if ( mat.type === 'diffuse' ) return new THREE.MeshPhysicalMaterial( { color: new THREE.Color().setRGB( ...mat.color ), roughness: 1, metalness: 0, specularIntensity: 0, side: sideOf( mat ) } );
 	if ( mat.type === 'metal' ) return new THREE.MeshPhysicalMaterial( { ...layersOf( mat ), color: new THREE.Color().setRGB( ...( mat.color ?? [ 1, 1, 1 ] ) ), roughness: mat.roughness, metalness: 1 } );

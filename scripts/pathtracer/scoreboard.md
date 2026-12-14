@@ -6,7 +6,7 @@ Ours against three-gpu-pathtracer 0.0.31 (TGP) and MuTracer 0.4.0 (MU), written 
 - Measured 2026-12-13 and 14 on an M2 Max, Chromium 159.0.8154.6 (headless, Metal), WebKit 27.2 (Playwright)
 - Code: the commit that holds this file
 - MuTracer is no longer measured: its numbers here are from 2026-12-13 (commit ad7ccace) and stay as they were
-- Stage: 3b, tenth part. Diffuse, emissive and rough-metal surfaces, the dielectric's shiny layer (with its
+- Stage: 3b, eleventh part. Diffuse, emissive and rough-metal surfaces, the dielectric's shiny layer (with its
   index of refraction and a colour of its own), glass (solid and thin-walled), sheen and a clear coat, none of them
   losing light; textures for color, normal, roughness with metalness, and emission;
   alpha cutouts; surfaces with one side or two; triangle lights that emit one way or both, rectangles of light without a surface,
@@ -28,7 +28,8 @@ Ours against three-gpu-pathtracer 0.0.31 (TGP) and MuTracer 0.4.0 (MU), written 
 - Level: on balls of every kind under a picture of the sky with a small sun, and under a point, a spot and a
   directional light, time × relMSE is near TGP's (378 against 397, and 479 against 470 to 558). Sponza is ready in 0.6 to 0.7 s (taking it from three.js and preparing it), as TGP's is. MU's is ready in
   0.13 s.
-- Not there yet: anisotropy; iridescence on glass. TGP and MU have them.
+- Not there yet: anisotropy; iridescence on glass; a second set of uvs (`extractScene` refuses a texture that asks
+  for it, so that nothing is drawn in the wrong place without a word). TGP and MU have them.
 - Not known: how it runs on a phone. No real device has drawn it; WebKit on the Mac is the check.
 
 ## Time × relMSE (lower is better): the number the experiments lower
@@ -78,13 +79,13 @@ light (the next section).
 On scenes that use them (1280×720, 8 bounces, 64 samples, each renderer against its own 1,024 samples, as the
 held-out scenes are measured; `measure.ts materials`):
 
-| | Shiny balls | Glass balls (16 bounces) | Layer balls | Coat balls | Sheen balls | Blend panes | Film balls | Sponza with the materials its file has |
-|---|---|---|---|---|---|---|---|---|
-| TGP: time × relMSE × 1,000 (time, relMSE) | 3.9 (2.0 s, 0.0019) | 29.0 (3.5 s, 0.0083) | 3.5 (1.8 s, 0.0020) | 11.6 (2.2 s, 0.0053) | 8.1 (2.1 s, 0.0038) in one run, 9,677 (relMSE 4.5) in another: see the section on sheen | 3.8 (2.1 s, 0.0018) | 5.6 (2.0 s, 0.0029) | 6.3 (6.4 s, 0.00098) |
-| Ours | 0.89 (0.94 s, 0.00095) | 15.2 (1.9 s, 0.0080) | 1.16 (0.83 s, 0.0014) | 3.1 (1.1 s, 0.0029) | 1.26 (1.1 s, 0.0012) | 2.1 (0.95 s, 0.0022) | 0.94 (0.89 s, 0.0011) | 2.6 (2.4 s, 0.0011) |
-| The long renders, ours against TGP: mean | +0.01% | −0.14% | +0.02% | −0.45% | −0.11% | −0.005% | +0.04% | +0.03% |
-| The long renders: relMSE | 0.00014 | 0.00096 | 0.00018 | 0.00076 | 0.00056 | 0.00022 | 0.00062 | 0.00015 |
-| The long renders in 80×80 blocks: the block furthest off | 0.1% | −2.0% (the thin-walled ball) | +0.15% | −11.2% (the coated glass ball: see the section on the layer and the coat; the others within 0.2%) | −10.3% (glass under sheen) and +6.5% (smooth sheen): see the section on sheen | 0.16% | +3.7% (see the section on iridescence) | +14.9% (a dark one; half the blocks within 1.0%) |
+| | Shiny balls | Glass balls (16 bounces) | Layer balls | Coat balls | Sheen balls | Blend panes | Film balls | Board panels | Sponza with the materials its file has |
+|---|---|---|---|---|---|---|---|---|---|
+| TGP: time × relMSE × 1,000 (time, relMSE) | 3.9 (2.0 s, 0.0019) | 29.0 (3.5 s, 0.0083) | 3.5 (1.8 s, 0.0020) | 11.6 (2.2 s, 0.0053) | 8.1 (2.1 s, 0.0038) in one run, 9,677 (relMSE 4.5) in another: see the section on sheen | 3.8 (2.1 s, 0.0018) | 5.6 (2.0 s, 0.0029) | 1.42 (1.2 s, 0.0012) | 6.3 (6.4 s, 0.00098) |
+| Ours | 0.89 (0.94 s, 0.00095) | 15.2 (1.9 s, 0.0080) | 1.16 (0.83 s, 0.0014) | 3.1 (1.1 s, 0.0029) | 1.26 (1.1 s, 0.0012) | 2.1 (0.95 s, 0.0022) | 0.94 (0.89 s, 0.0011) | 0.18 (0.30 s, 0.00062) | 2.6 (2.4 s, 0.0011) |
+| The long renders, ours against TGP: mean | +0.01% | −0.14% | +0.02% | −0.45% | −0.11% | −0.005% | +0.04% | −0.001% | +0.03% |
+| The long renders: relMSE | 0.00014 | 0.00096 | 0.00018 | 0.00076 | 0.00056 | 0.00022 | 0.00062 | 0.00008 | 0.00015 |
+| The long renders in 80×80 blocks: the block furthest off | 0.1% | −2.0% (the thin-walled ball) | +0.15% | −11.2% (the coated glass ball: see the section on the layer and the coat; the others within 0.2%) | −10.3% (glass under sheen) and +6.5% (smooth sheen): see the section on sheen | 0.16% | +3.7% (see the section on iridescence) | 0.06% | +14.9% (a dark one; half the blocks within 1.0%) |
 
 - Shiny balls (`trial/src/material-scenes.js`): 15 dielectric balls from nearly smooth to rough on a shiny floor.
   Glass balls: ten balls of glass on a white floor (the section on glass below).
@@ -329,6 +330,25 @@ Checks:
 
 What it costs a scene without them (64 samples, 1280×720, six runs each way against the commit before): Cornell box
 −0.1%, metal balls −0.7%, Sponza with its maps −0.2%, shiny balls +1.1% (the layer is now worked out for r, g and b).
+
+## Where a texture is placed (glTF's texture transform), and the second set of uvs
+
+Added: `transform` on a texture: the six numbers that take a point's (u, v) to where the texture is read (repeat,
+offset, a turn about a centre). `extractScene` makes them as three.js does from a texture's offset, repeat, rotation
+and center, or takes its matrix. A normal texture's frame turns with it.
+
+- Check against TGP (`board_panels`: a board of squares with two coloured corners, on the floor repeated 6 by 6 and
+  turned by 0.3, and on three panels as it is, repeated 2 by 3 with an offset, turned by 0.8 about its middle): 512
+  samples at 640×360 in 40×40 blocks, every block within 0.24%; the long renders, every 80×80 block within 0.06%.
+- A turned normal texture is not in a scene measured against TGP; the one sample of every pixel on the textured
+  scenes (shader against TypeScript) is as before.
+- What it costs a scene without it (64 samples, 1280×720, six runs each way): Cornell box −0.4%, shiny balls −0.6%,
+  Sponza with its maps 0.0%.
+
+**The second set of uvs is not read**, on purpose: in glTF it serves the occlusion texture and light maps, which a
+path tracer does not use, and it would add six numbers to every triangle of every scene. Where a texture that is
+used (base colour, normal, metallic-roughness, emissive) asks for the second set, `extractScene` throws and says
+so, rather than read the first set and draw the texture in the wrong place.
 
 ## Iridescence
 

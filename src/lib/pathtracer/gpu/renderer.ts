@@ -7,7 +7,7 @@
 import { ALL_FEATURES, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, prepareScene, type PreparedScene } from '../prepare.ts';
 import { cameraBasis, type Camera, type RenderOptions, type Scene } from '../scene.ts';
 import { at } from '../vec.ts';
-import { BLOCK, FUNCTIONS, GROUP, GUIDES, KERNEL, LIGHT, SPLAT_UNIT, PARAMS_BYTES, PATH_BYTES, PATH_HEADER_BYTES, PRESENT } from './shader.ts';
+import { BLOCK, FUNCTIONS, GROUP, GUIDES, KERNEL, LIGHT, SPLAT_UNIT, PARAMS_BYTES, PATH_BYTES, PATH_HEADER_BYTES, PRESENT, QUEUED_OFFSET, WORK_BYTES } from './shader.ts';
 
 /** The most samples a pixel takes: its sum is a 32-bit float, and past this the last samples would be rounded away */
 export const MAX_SAMPLES = 65536;
@@ -17,6 +17,11 @@ export const MAX_SAMPLES = 65536;
 // it is asked every few passes
 const DEFAULT_SEGMENTS = 1;
 const DEFAULT_CHECK_EVERY = 8;
+
+export type Kernels = 'one' | 'three';
+
+/** Dispatches of each kind that are timed before one kind is kept, after one of each that is not counted */
+const TRIAL = 4;
 
 /** How the work is cut up. None of it changes the image. */
 export interface Schedule {
@@ -32,6 +37,13 @@ export interface Schedule {
   budgetMs?: number;
   /** Stop after this many passes over a tile, finished or not (to take the render up again later) */
   maxPasses?: number;
+  /**
+   * One kernel that does a segment's whole work, or three that each do a part of it over all the paths (the walk
+   * through the trees for the paths' rays, the surfaces, the walk for the ways to a light). Which is faster depends
+   * on the GPU and the scene; without this the renderer takes the first dispatches by turns and keeps the faster.
+   * More than one segment a dispatch is the one kernel's.
+   */
+  kernels?: Kernels;
 }
 
 /**
@@ -68,6 +80,15 @@ export interface RenderResult {
   dropped: number;
   /** Rays given up because they visited too many nodes */
   cutoff: number;
+  /** The kernels the last dispatch ran with */
+  kernels: Kernels;
+}
+
+/** The three kernels of a render, and what they leave for each other */
+interface Three {
+  pipelines: GPUComputePipeline[];
+  work: GPUBuffer;
+  bindings: GPUBindGroup;
 }
 
 // GPUBufferUsage and GPUMapMode, by their values in the specification: TypeScript's DOM types name only their types
@@ -87,6 +108,8 @@ interface GpuScene {
   prepared: PreparedScene;
   buffers: GPUBuffer[];
   textures: GPUTextureView;
+  /** The faster kernels for a set of features, once a render has found them */
+  kernels: Map<number, Kernels>;
 }
 
 /** The scene's textures as the shader reads them: one layer each, refused with a reason when the device cannot hold them */
@@ -136,13 +159,15 @@ export class Renderer {
   private lightModule: GPUShaderModule | null = null;
   private lightLayout: GPUBindGroupLayout | null = null;
   private readonly lightPipelines = new Map<number, Promise<GPUComputePipeline>>();
+  private readonly workLayout: GPUBindGroupLayout;
+  private readonly threePipelines = new Map<number, Promise<GPUComputePipeline[]>>();
   private readonly params: GPUBuffer;
   private readonly counters: GPUBuffer;
   private readonly scenes = new WeakMap<Scene, GpuScene>();
   private context: GPUCanvasContext | null = null;
   private presentPipeline: GPURenderPipeline | null = null;
   // The render in progress: what it renders, its buffers and how far it is
-  private current: { key: string; scene: Scene; pixels: number; tilePixels: number; accum: GPUBuffer; paths: GPUBuffer; bindings: GPUBindGroup; pipeline: GPUComputePipeline; tile: number; samples: number; light: LightWork | null } | null = null;
+  private current: { key: string; scene: Scene; pixels: number; tilePixels: number; accum: GPUBuffer; paths: GPUBuffer; bindings: GPUBindGroup; pipeline: GPUComputePipeline; features: number; three: Three | null; kernels: Kernels | null; making: Promise<void> | null; trial: { ms: number; places: number; count: number }[]; tile: number; samples: number; light: LightWork | null } | null = null;
   private slicePixels = 65536;
 
   private constructor(device: GPUDevice) {
@@ -158,6 +183,7 @@ export class Renderer {
         { binding: 7, visibility: COMPUTE, texture: { sampleType: 'float', viewDimension: '2d-array' } }
       ]
     });
+    this.workLayout = device.createBindGroupLayout({ entries: [storage(0, 'storage')] });
     this.params = device.createBuffer({ size: PARAMS_BYTES, usage: UNIFORM | COPY_DST });
     this.counters = device.createBuffer({ size: PATH_HEADER_BYTES, usage: MAP_READ | COPY_DST });
   }
@@ -198,6 +224,17 @@ export class Renderer {
     return made;
   }
 
+  /** The three kernels for the features */
+  private three(features: number): Promise<GPUComputePipeline[]> {
+    let made = this.threePipelines.get(features);
+    if (!made) {
+      const layout = this.device.createPipelineLayout({ bindGroupLayouts: [this.layout, this.workLayout] });
+      made = Promise.all(['trace', 'shade', 'shadow'].map((entryPoint) => this.device.createComputePipelineAsync({ layout, compute: { module: this.module, entryPoint, constants: { FEATURES: features } } })));
+      this.threePipelines.set(features, made);
+    }
+    return made;
+  }
+
   /** A storage buffer holding the data, refused with a reason when the device cannot hold it */
   private storage(what: string, size: number, data?: AllowSharedBufferSource): GPUBuffer {
     const limit = Math.min(this.device.limits.maxStorageBufferBindingSize, this.device.limits.maxBufferSize);
@@ -217,7 +254,7 @@ export class Renderer {
       this.storage("the triangles' attributes", prepared.attributes.byteLength, prepared.attributes),
       this.storage('the instances, materials and lights', prepared.tables.byteLength, prepared.tables)
     ];
-    const uploaded = { prepared, buffers, textures: uploadTextures(this.device, prepared.textures) };
+    const uploaded = { prepared, buffers, textures: uploadTextures(this.device, prepared.textures), kernels: new Map<number, Kernels>() };
     this.scenes.set(scene, uploaded);
     return uploaded;
   }
@@ -237,10 +274,11 @@ export class Renderer {
     if (!this.current || this.current.key !== key || this.current.scene !== scene || from) {
       this.current?.accum.destroy();
       this.current?.paths.destroy();
+      this.current?.three?.work.destroy();
       this.current?.light?.sums.destroy();
       const limit = Math.min(device.limits.maxStorageBufferBindingSize, device.limits.maxBufferSize);
       // Whole groups of 64 places, so that a group of threads is one 8×8 block of pixels in every tile
-      const tilePixels = Math.max(GROUP, Math.floor(Math.min(places, schedule.tilePixels ?? places, (limit - PATH_HEADER_BYTES) / PATH_BYTES) / GROUP) * GROUP);
+      const tilePixels = Math.max(GROUP, Math.floor(Math.min(places, schedule.tilePixels ?? places, (limit - PATH_HEADER_BYTES) / Math.max(PATH_BYTES, WORK_BYTES)) / GROUP) * GROUP);
       const accum = this.storage('the image', pixels * 16, from?.accum);
       const paths = this.storage('the paths', PATH_HEADER_BYTES + tilePixels * PATH_BYTES, from?.paths);
       if (from && from.paths.byteLength !== PATH_HEADER_BYTES + tilePixels * PATH_BYTES) throw new Error('The checkpoint was made with another tile size');
@@ -251,7 +289,7 @@ export class Renderer {
       const features = this.features(scene, options);
       const pipeline = await this.pipeline(features);
       const light = (features & FEATURE_CAUSTICS) !== 0 ? await this.lightWork(scene, options, features, from?.light) : null;
-      this.current = { key, scene, pixels, tilePixels, accum, paths, bindings, pipeline, tile: from?.tile ?? 0, samples: options.samples, light };
+      this.current = { key, scene, pixels, tilePixels, accum, paths, bindings, pipeline, features, three: null, kernels: this.upload(scene).kernels.get(features) ?? null, making: null, trial: [], tile: from?.tile ?? 0, samples: options.samples, light };
     }
     const current = this.current;
     // More samples than the render was going for: every tile has work again
@@ -259,9 +297,21 @@ export class Renderer {
     current.samples = options.samples;
 
     const block = paramsBlock(camera, options, schedule.segments ?? DEFAULT_SEGMENTS);
+    // The kernels: as asked for, or else the faster of the two kinds, found by taking dispatches by turns. Both
+    // leave the paths and the image in the same state after a dispatch, so the turns cost nothing; and the render
+    // does not wait for the three kernels: until they are compiled, the one kernel works.
+    const asked = schedule.kernels ?? ((schedule.segments ?? DEFAULT_SEGMENTS) > 1 ? 'one' : undefined);
+    if (!current.three && (asked ?? current.kernels) !== 'one') {
+      const made = (current.making ??= this.three(current.features).then((pipelines) => {
+        if (this.current !== current) return;
+        const work = this.storage('what the kernels leave for each other', current.tilePixels * WORK_BYTES);
+        current.three = { pipelines, work, bindings: device.createBindGroup({ layout: this.workLayout, entries: [{ binding: 0, resource: { buffer: work } }] }) };
+      }));
+      if (asked === 'three') await made;
+    }
     const words = new Uint32Array(block);
 
-    const result: RenderResult = { done: false, passes: 0, dispatches: 0, dropped: 0, cutoff: 0 };
+    const result: RenderResult = { done: false, passes: 0, dispatches: 0, dropped: 0, cutoff: 0, kernels: asked ?? current.kernels ?? 'one' };
     const budget = schedule.budgetMs ?? 30;
     for (; current.tile * current.tilePixels < places; current.tile++) {
       const tileStart = current.tile * current.tilePixels;
@@ -274,15 +324,29 @@ export class Renderer {
           const sliceCount = Math.min(schedule.slicePixels ?? this.slicePixels, tileCount - sliceStart);
           words.set([tileStart, tileCount, sliceStart, sliceCount], 20);
           device.queue.writeBuffer(this.params, 0, block);
+          const three = current.three;
+          const trying = !asked && !current.kernels && three !== null;
+          const kernels = !three ? 'one' : (asked ?? current.kernels ?? ((current.trial[0]?.count ?? -1) <= (current.trial[1]?.count ?? -1) ? 'one' : 'three'));
+          result.kernels = kernels;
           const encoder = device.createCommandEncoder();
+          // The line of paths for the third kernel starts each dispatch empty
+          if (kernels === 'three') encoder.clearBuffer(current.paths, QUEUED_OFFSET, 4);
           const pass = encoder.beginComputePass();
-          pass.setPipeline(current.pipeline);
           pass.setBindGroup(0, current.bindings);
-          pass.dispatchWorkgroups(Math.ceil(sliceCount / GROUP));
+          if (kernels === 'three' && three) {
+            pass.setBindGroup(1, three.bindings);
+            for (const pipeline of three.pipelines) {
+              pass.setPipeline(pipeline);
+              pass.dispatchWorkgroups(Math.ceil(sliceCount / GROUP));
+            }
+          } else {
+            pass.setPipeline(current.pipeline);
+            pass.dispatchWorkgroups(Math.ceil(sliceCount / GROUP));
+          }
           pass.end();
           // Keep each dispatch near the budget: long ones stall the page and can lose the device. A dispatch is
           // timed alone, after the ones before it are done; once a dispatch covers the whole tile, one in eight is
-          const timed = schedule.slicePixels === undefined && (sliceCount < tileCount || result.dispatches % 8 === 0);
+          const timed = trying || (schedule.slicePixels === undefined && (sliceCount < tileCount || result.dispatches % 8 === 0));
           if (timed) await device.queue.onSubmittedWorkDone();
           const start = performance.now();
           device.queue.submit([encoder.finish()]);
@@ -291,7 +355,27 @@ export class Renderer {
           if (timed) {
             await device.queue.onSubmittedWorkDone();
             const took = Math.max(performance.now() - start, 0.5);
-            if (sliceCount === this.slicePixels || sliceCount === tileCount) this.slicePixels = Math.max(4096, Math.min(GROUP * 65535, Math.round((sliceCount * Math.min(4, Math.max(0.25, budget / took))) / 64) * 64));
+            if (schedule.slicePixels === undefined && (sliceCount === this.slicePixels || sliceCount === tileCount)) this.slicePixels = Math.max(4096, Math.min(GROUP * 65535, Math.round((sliceCount * Math.min(4, Math.max(0.25, budget / took))) / GROUP) * GROUP));
+            if (trying) {
+              // The first dispatch of each kind is not counted: its pipeline is used for the first time
+              const tried = (current.trial[kernels === 'one' ? 0 : 1] ??= { ms: 0, places: 0, count: -1 });
+              if (tried.count >= 0) {
+                tried.ms += took;
+                tried.places += sliceCount;
+              }
+              tried.count++;
+              const [one, other] = current.trial;
+              if (one && other && one.count >= TRIAL && other.count >= TRIAL) {
+                current.kernels = one.ms / one.places <= other.ms / other.places ? 'one' : 'three';
+                this.upload(scene).kernels.set(current.features, current.kernels);
+                // The one kernel has no use for what the three leave for each other
+                if (current.kernels === 'one') {
+                  three.work.destroy();
+                  current.three = null;
+                  current.making = null;
+                }
+              }
+            }
           }
         }
         result.passes++;

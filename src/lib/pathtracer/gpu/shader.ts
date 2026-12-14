@@ -21,8 +21,12 @@ export const BLOCK = 8;
 export const GROUP = BLOCK * BLOCK;
 /** Bytes of a path's state */
 export const PATH_BYTES = 64;
+/** Bytes of what the three kernels leave for each other, for a path */
+export const WORK_BYTES = 96;
 /** Bytes before the paths in their buffer: the counters */
 export const PATH_HEADER_BYTES = 16;
+/** Where among them the count of paths left for the third kernel is */
+export const QUEUED_OFFSET = 12;
 /** Bytes of the uniform block */
 export const PARAMS_BYTES = 112;
 
@@ -131,6 +135,15 @@ struct Params {
 
 struct Node { lo: vec3f, link: u32, hi: vec3f, count: u32 }
 
+// A way from the end of a path's segment to a light, and what it brings where nothing is in the way. key: the
+// ray's own number for what is drawn by chance along it; 0, there is no such way
+struct Shadow {
+  wi: vec3f,
+  dist: f32,
+  brings: vec3f,
+  key: u32,
+}
+
 // One path for each pixel of the tile. bounce 0: the next sample of the pixel has not started.
 struct Path {
   origin: vec3f, bounce: u32,
@@ -146,7 +159,8 @@ struct PathBuffer {
   dropped: atomic<u32>,
   // Rays given up after MAX_STEPS nodes
   cutoff: atomic<u32>,
-  unused: u32,
+  // Paths with a way to a light to follow in this dispatch (the three kernels)
+  queued: atomic<u32>,
   paths: array<Path>,
 }
 
@@ -1111,7 +1125,15 @@ fn surfaceAt(hit: Hit, direction: vec3f) -> SurfacePoint {
 }
 
 // Takes the path one segment further. False when the path has ended (its radiance is then final).
-fn advance(path: ptr<function, Path>, key: u32, index: u32) -> bool {
+// The nearest hit of the path's ray
+fn nearest(path: Path, key: u32, index: u32) -> Hit {
+  rayKey = hash32(key ^ hash32(index + (path.bounce & 0xffffu) * 0x9e3779b9u)) & 0xfffffffcu;
+  return closest(path.origin, path.direction, INF, path.instance, path.triangle);
+}
+
+// Takes the path over the surface its ray has hit. lamps: the ways to a light from there (lit() looks along them):
+// to a point on a light, in the sky or on an emitting triangle, and to a light without a size.
+fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr<function, array<Shadow, 2>>) -> bool {
   let origin = (*path).origin;
   let direction = (*path).direction;
   // This segment's ray, and after it (+ 1, 2, 3) the shadow rays from its end
@@ -1124,8 +1146,6 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32) -> bool {
   // What is this kernel's of a lamp looked for from this point (of one the path's own ray finds: causticOwn)
   var ownLamp = 1.0;
   let segmentKey = hash32(key ^ hash32(index + bounce * 0x9e3779b9u)) & 0xfffffffcu;
-  rayKey = segmentKey;
-  let hit = closest(origin, direction, INF, (*path).instance, (*path).triangle);
   // The rectangles of light the ray crosses before its hit, from the side they shine to: no surface, so the ray goes
   // on, and the camera's own ray does not see them. Weighed against finding the same point from the path's last
   // point, as a hit on an emitting triangle is.
@@ -1201,6 +1221,10 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32) -> bool {
 
 ${SHADING('return false;')}  let pos = origin + direction * hit.t;
   let dim = ${rng.DIM_BOUNCE}u + bounce * ${rng.DIMS_PER_BOUNCE}u;
+  // Where the path is now, whether it goes on or not: the ways to a light start here too
+  (*path).origin = pos;
+  (*path).instance = hit.instance;
+  (*path).triangle = hit.triangle;
 
   // A point on a light: in the sky or on an emitting triangle
   let lightCount = tableWord(3u);
@@ -1211,9 +1235,8 @@ ${SHADING('return false;')}  let pos = origin + direction * hit.t;
     if (picked.w > 0.0 && (dot(wi, ng) > 0.0 || (${has(FEATURE_TRANSMISSION)} && glass.w > 0.0))) {
       let bsdf = scatter(surface, tangent, bitangent, ns, ng, bent, wo, wi);
       let lightPdf = picked.w * skyShare;
-      rayKey = segmentKey + 1u;
-      if (bsdf.pdf > 0.0 && !occluded(pos, wi, INF, hit.instance, hit.triangle)) {
-        (*path).radiance += (*path).throughput * bsdf.value * tables[2].xyz * skyRadiance(sky, wi) * (powerHeuristic(lightPdf, bsdf.pdf) / lightPdf);
+      if (bsdf.pdf > 0.0) {
+        (*lamps)[0] = Shadow(wi, INF, (*path).throughput * bsdf.value * tables[2].xyz * skyRadiance(sky, wi) * (powerHeuristic(lightPdf, bsdf.pdf) / lightPdf), segmentKey + 1u);
       }
     }
   } else if (lightCount > 0u) {
@@ -1243,12 +1266,11 @@ ${SHADING('return false;')}  let pos = origin + direction * hit.t;
     if (cosLight > 0.0 && (dot(wi, ng) > 0.0 || (${has(FEATURE_TRANSMISSION)} && glass.w > 0.0))) {
       let bsdf = scatter(surface, tangent, bitangent, ns, ng, bent, wo, wi);
       let lightPdf = luminance(tables[lb + 3u].xyz) * dist * dist / (totalPower * cosLight);
-      rayKey = segmentKey + 2u;
       // The light's kernel has a share of a lamp that is a surface only where it covers those
       var ownSurface = 1.0;
       if (${has(FEATURE_CAUSTIC_LAMPS)}) { ownSurface = ownLamp; }
-      if (bsdf.pdf > 0.0 && ownSurface > 0.0 && !occluded(pos, wi, dist * (1.0 - 1e-4), hit.instance, hit.triangle)) {
-        (*path).radiance += (*path).throughput * bsdf.value * radiance * (ownSurface * powerHeuristic(lightPdf, bsdf.pdf) / lightPdf);
+      if (bsdf.pdf > 0.0 && ownSurface > 0.0) {
+        (*lamps)[0] = Shadow(wi, dist * (1.0 - 1e-4), (*path).throughput * bsdf.value * radiance * (ownSurface * powerHeuristic(lightPdf, bsdf.pdf) / lightPdf), segmentKey + 2u);
       }
     }
   }
@@ -1279,9 +1301,8 @@ ${SHADING('return false;')}  let pos = origin + direction * hit.t;
     }
     if (chosen > 0.0) {
       let bsdf = scatter(surface, tangent, bitangent, ns, ng, bent, wo, light.wi);
-      rayKey = segmentKey + 3u;
-      if (bsdf.pdf > 0.0 && ownLamp > 0.0 && !occluded(pos, light.wi, light.dist * (1.0 - 1e-4), hit.instance, hit.triangle)) {
-        (*path).radiance += (*path).throughput * bsdf.value * light.irradiance * (total / chosen * ownLamp);
+      if (bsdf.pdf > 0.0 && ownLamp > 0.0) {
+        (*lamps)[1] = Shadow(light.wi, light.dist * (1.0 - 1e-4), (*path).throughput * bsdf.value * light.irradiance * (total / chosen * ownLamp), segmentKey + 3u);
       }
     }
   }
@@ -1312,12 +1333,21 @@ ${SHADING('return false;')}  let pos = origin + direction * hit.t;
     if (!(random(key, index, dim + ${rng.DIM_ROULETTE}u) < survive)) { return false; }
     (*path).throughput = t / survive;
   }
-  (*path).origin = pos;
   (*path).direction = wi;
   (*path).lastPdf = bsdf.pdf;
-  (*path).instance = hit.instance;
-  (*path).triangle = hit.triangle;
   return true;
+}
+
+// Adds what the ways to a light bring where nothing is in the way, from where advance() has left the path
+fn lit(path: ptr<function, Path>, lamps: array<Shadow, 2>) {
+  var ways = 1u;
+  if (${has(FEATURE_PUNCTUAL)}) { ways = 2u; }
+  for (var way = 0u; way < ways; way++) {
+    let lamp = lamps[way];
+    if (lamp.key == 0u) { continue; }
+    rayKey = lamp.key;
+    if (!occluded((*path).origin, lamp.wi, lamp.dist, (*path).instance, (*path).triangle)) { (*path).radiance += lamp.brings; }
+  }
 }
 
 fn finite(v: vec3f) -> bool {
@@ -1356,7 +1386,10 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     if (path.bounce == 0u) {
       path = Path(params.camPos, 0u, cameraRay(pixel, key, index), -1.0, vec3f(1.0), NONE, vec3f(0.0), NONE);
     }
-    if (advance(&path, key, index)) { continue; }
+    var lamps = array<Shadow, 2>();
+    let goes = advance(&path, key, index, nearest(path, key, index), &lamps);
+    lit(&path, lamps);
+    if (goes) { continue; }
     if (finite(path.radiance)) { sum = vec4f(sum.xyz + path.radiance, sum.w); } else { dropped++; }
     sum.w += 1.0;
     index++;
@@ -1367,6 +1400,93 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   accum[pixel] = sum;
   if (index < params.samples) { atomicAdd(&state.busy, 1u); }
   if (dropped > 0u) { atomicAdd(&state.dropped, dropped); }
+  if (cutoffs > 0u) { atomicAdd(&state.cutoff, cutoffs); }
+}
+
+// The same work as three kernels, each over all the paths: the walk through the trees for the paths' rays, the
+// surfaces, the walk for the ways to a light. What one leaves for the next is in work.
+struct Work {
+  hit: Hit,
+  // Not this path's: the path that is this far along the line of those with a way to a light to follow
+  queued: u32,
+  lamps: array<Shadow, 2>,
+}
+@group(1) @binding(0) var<storage, read_write> work: array<Work>;
+
+// The pixel of a place, or NONE outside the image
+fn placePixel(place: u32) -> u32 {
+  let across = (params.width + ${BLOCK - 1}u) / ${BLOCK}u;
+  let x = ((place / ${GROUP}u) % across) * ${BLOCK}u + place % ${BLOCK}u;
+  let y = ((place / ${GROUP}u) / across) * ${BLOCK}u + (place / ${BLOCK}u) % ${BLOCK}u;
+  if (x >= params.width || y >= params.height) { return NONE; }
+  return y * params.width + x;
+}
+
+@compute @workgroup_size(${GROUP})
+fn trace(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x >= params.sliceCount) { return; }
+  let slot = params.sliceStart + id.x;
+  let pixel = placePixel(params.tileStart + slot);
+  if (pixel == NONE) { return; }
+  let index = u32(accum[pixel].w);
+  if (index >= params.samples) { return; }
+  var path = state.paths[slot];
+  let key = pixelKey(params.seed, params.frame, pixel);
+  if (path.bounce == 0u) {
+    path = Path(params.camPos, 0u, cameraRay(pixel, key, index), -1.0, vec3f(1.0), NONE, vec3f(0.0), NONE);
+    state.paths[slot] = path;
+  }
+  cutoffs = 0u;
+  work[slot].hit = nearest(path, key, index);
+  if (cutoffs > 0u) { atomicAdd(&state.cutoff, cutoffs); }
+}
+
+// The end of a path's segment: a path that ended (bounce 0) goes into its pixel's sum
+fn settle(slot: u32, pixel: u32, path: Path) {
+  var sum = accum[pixel];
+  var index = u32(sum.w);
+  if (path.bounce == 0u) {
+    if (finite(path.radiance)) { sum = vec4f(sum.xyz + path.radiance, sum.w); } else { atomicAdd(&state.dropped, 1u); }
+    sum.w += 1.0;
+    index++;
+    accum[pixel] = sum;
+  } else {
+    state.paths[slot].radiance = path.radiance;
+  }
+  if (index < params.samples) { atomicAdd(&state.busy, 1u); }
+}
+
+// Only the paths with a way to a light to follow are left for the third kernel, in a line: its groups of threads
+// are full of work or have none
+@compute @workgroup_size(${GROUP})
+fn shade(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x >= params.sliceCount) { return; }
+  let slot = params.sliceStart + id.x;
+  let pixel = placePixel(params.tileStart + slot);
+  if (pixel == NONE) { return; }
+  let index = u32(accum[pixel].w);
+  if (index >= params.samples) { return; }
+  var path = state.paths[slot];
+  let key = pixelKey(params.seed, params.frame, pixel);
+  var lamps = array<Shadow, 2>();
+  if (!advance(&path, key, index, work[slot].hit, &lamps)) { path.bounce = 0u; }
+  state.paths[slot] = path;
+  if (lamps[0].key == 0u && lamps[1].key == 0u) {
+    settle(slot, pixel, path);
+    return;
+  }
+  work[slot].lamps = lamps;
+  work[atomicAdd(&state.queued, 1u)].queued = slot;
+}
+
+@compute @workgroup_size(${GROUP})
+fn shadow(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x >= atomicLoad(&state.queued)) { return; }
+  let slot = work[id.x].queued;
+  var path = state.paths[slot];
+  cutoffs = 0u;
+  lit(&path, work[slot].lamps);
+  settle(slot, placePixel(params.tileStart + slot), path);
   if (cutoffs > 0u) { atomicAdd(&state.cutoff, cutoffs); }
 }
 `;

@@ -312,7 +312,8 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
       const cpuFile = join(OUT, 'cpu', `${scene}_s1.f32`);
       if (existsSync(cpuFile)) {
         const cpu = readFloats(cpuFile);
-        const gpu64 = await run(browser, { ...REF, surface: surfaceOf(scene), scene, spp: 64, seed: 1 });
+        // Without the light's kernel, which the CPU reference does not have
+        const gpu64 = await run(browser, { ...REF, surface: surfaceOf(scene), scene, spp: 64, seed: 1, caustics: false });
         if (!gpu64.pixels) throw new Error(`${scene}: ${gpu64.error}`);
         let different = 0;
         for (let p = 0; p < 65536; p++) {
@@ -607,6 +608,134 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
       }
       out[sceneName] = rows;
     }
+    return out;
+  },
+
+  /**
+   * Caustics: the light's kernel (gpu/shader.ts LIGHT) on and off, on scenes made for it (a glass ball and a metal
+   * ring under a small lamp, a large one, a point light; the same with a mirror on the wall; a rippled water surface;
+   * cut glass in the sun) and on the lamp, sky and glass balls. For each count of samples: the time, the error
+   * against a long render (the caustic scenes: two of 2,048 samples with the kernel at one path a pixel, averaged;
+   * the balls: out/ref) on the whole image and, where the camera is the ball-and-ring one, on the floor seen directly
+   * around the caustics; the mean over the long render's; the error after denoising. Then the same bits twice, the
+   * mirror check of the sun, and three-gpu-pathtracer at 64 samples. The images of out/show/caustics are from here.
+   */
+  async caustics(browser) {
+    const shared = { ...OURS, w: 1280, h: 720, checkEvery: 8, warmSpp: 2, bvhWorker: true, where: 'page', timeoutMs: 900000 };
+    const own = { bounces: 12 };
+    const scenes: Record<string, Config & { floor?: boolean; long?: string; tgp?: boolean }> = {
+      'a small lamp': { scene: 'caustic_small', ...own, floor: true, tgp: true },
+      'a large lamp': { scene: 'caustic_large', ...own, floor: true },
+      'a point light': { scene: 'caustic_point', ...own, floor: true },
+      'a mirror on the wall': { scene: 'caustic_mirror', ...own, floor: true },
+      'water over the floor': { scene: 'caustic_water', ...own },
+      'cut glass in the sun': { scene: 'caustic_sun', ...own, tgp: true },
+      'lamp balls': { scene: 'lamp_balls', bounces: 8, long: 'lamp_balls' },
+      'glass balls': { scene: 'glass_balls', bounces: 16, long: 'glass_balls' },
+      'sky balls': { scene: 'sky_balls', bounces: 8, long: 'sky_balls' }
+    };
+    const counts = wantedCounts ?? [4, 16, 64, 256];
+    // The floor seen directly, around the ball's and the ring's caustics (1280 × 720, the ball-and-ring camera)
+    const rects = [
+      [200, 392, 348, 500],
+      [348, 448, 372, 500],
+      [950, 440, 1040, 560],
+      [700, 545, 1040, 580]
+    ];
+    const onFloor = (image: Float32Array, long: Float32Array): { relMse: number; meanOverLong: number } => {
+      let error = 0;
+      let count = 0;
+      let sum = 0;
+      let sumLong = 0;
+      for (const [x0 = 0, y0 = 0, x1 = 0, y1 = 0] of rects) {
+        for (let y = y0; y < y1; y++) {
+          for (let x = x0; x < x1; x++) {
+            for (let c = 0; c < 3; c++) {
+              const a = image[(y * 1280 + x) * 4 + c] ?? 0;
+              const b = long[(y * 1280 + x) * 4 + c] ?? 0;
+              error += (a - b) ** 2 / (b * b + 1e-2);
+              sum += a;
+              sumLong += b;
+              count++;
+            }
+          }
+        }
+      }
+      return { relMse: error / count, meanOverLong: sum / sumLong };
+    };
+    const mean = (image: Float32Array): number => image.reduce((a, x, i) => (i % 4 === 3 ? a : a + x), 0) / ((image.length / 4) * 3);
+    const show = join(OUT, 'show', 'caustics');
+    mkdirSync(show, { recursive: true });
+    const out: Record<string, unknown> = {};
+    for (const [sceneName, { floor, long: kept, tgp, ...scene }] of Object.entries(scenes)) {
+      const name = String(scene.scene);
+      const path = join(OUT, 'ref', kept ? `${kept}_ours_seed2_${HELD_OUT_LONG}.f32` : `${name}_caustics_long.f32`);
+      const rows: Record<string, unknown> = {};
+      if (!existsSync(path)) {
+        if (kept) throw new Error(`No long render ${path}: run the materials and lights sections first`);
+        const halves: Float32Array[] = [];
+        for (const seed of [2, 3]) {
+          const r = await run(browser, { ...shared, ...scene, spp: 2048, seed, caustics: 1, checkEvery: 16 });
+          if (!r.pixels) throw new Error(`${name}: ${r.error}`);
+          halves.push(r.pixels);
+        }
+        const [a, b] = halves;
+        if (!a || !b) throw new Error('no long render');
+        writeFileSync(path, new Uint8Array(a.map((x, i) => (x + (b[i] ?? 0)) / 2).buffer));
+        writeFileSync(join(show, `${name}_long.f32`), readFileSync(path));
+        // Two halves that differ by e have a mean that is e / 4 from the truth
+        rows.floor = relMse(a, b, 4) / 4;
+      }
+      const long = readFloats(path);
+      for (const spp of counts) {
+        for (const [way, caustics] of [
+          ['off', false],
+          ['on', undefined]
+        ] as const) {
+          const r = await run(browser, { ...shared, ...scene, spp, ...(caustics === false ? { caustics } : {}), denoise: { guideSpp: 16, weights: 'rt_hdr_alb_nrm_small', times: 1 } });
+          const denoised = r.arrays.denoised;
+          if (!r.pixels || !denoised) throw new Error(`${sceneName} ${spp}: ${r.error ?? 'no denoised image'}`);
+          rows[`${spp} samples, ${way}`] = {
+            renderMs: Math.round(num(field(r.report, 'run').ms)),
+            relMse: relMse(r.pixels, long, 4),
+            relMseDenoised: relMse(denoised, long, 4),
+            meanOverLong: mean(r.pixels) / mean(long),
+            ...(floor ? { floor: onFloor(r.pixels, long), floorDenoised: onFloor(denoised, long) } : {}),
+            peakMiB: num(field(r.report, 'mem').peak) / 2 ** 20,
+            dropped: num(field(r.report, 'run').dropped),
+            cutoff: num(field(r.report, 'run').cutoff)
+          };
+          if ([16, 64].includes(spp)) {
+            writeFileSync(join(show, `${name}_${spp}_${way}.f32`), new Uint8Array(r.pixels.buffer));
+            writeFileSync(join(show, `${name}_${spp}_${way}_denoised.f32`), new Uint8Array(denoised.buffer));
+          }
+        }
+      }
+      const once = await run(browser, { ...shared, ...scene, spp: 16 });
+      // Again in another order: smaller tiles, and four samples at a time
+      const again = await run(browser, { ...shared, ...scene, spp: 16, steps: 4, schedule: { tilePixels: 300000 } });
+      const off = await run(browser, { ...shared, ...scene, spp: 16, caustics: false });
+      rows.sameBitsTwice = sameBits(once.pixels, again.pixels);
+      // Whether the scene has anything for the light's kernel: without it on and off are one shader
+      rows.kernelWorks = !sameBits(once.pixels, off.pixels);
+      if (tgp) {
+        const theirs = await run(browser, { ...shared, renderer: 'tgp', ...scene, spp: 64 });
+        rows['three-gpu-pathtracer, 64 samples'] = theirs.pixels
+          ? { renderMs: Math.round(num(field(theirs.report, 'run').ms)), relMse: relMse(theirs.pixels, long, 4), meanOverLong: mean(theirs.pixels) / mean(long), ...(floor ? { floor: onFloor(theirs.pixels, long) } : {}) }
+          : theirs.error;
+        if (theirs.pixels) writeFileSync(join(show, `${name}_64_tgp.f32`), new Uint8Array(theirs.pixels.buffer));
+      }
+      out[sceneName] = rows;
+    }
+    // The sun in a mirror at 45°: the patch it throws on the floor is lit as the floor beside it, once more
+    const check = await run(browser, { ...OURS, w: 640, h: 360, bounces: 12, scene: 'caustic_sun_mirror', spp: 256, where: 'page' });
+    if (!check.pixels) throw new Error(`the mirror check: ${check.error}`);
+    const box = (x0: number, y0: number, x1: number, y1: number): number => {
+      let sum = 0;
+      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) sum += check.pixels?.[(y * 640 + x) * 4 + 1] ?? 0;
+      return sum / ((x1 - x0) * (y1 - y0));
+    };
+    out['the sun in a mirror: the patch over the floor beside it (2 is right)'] = box(310, 165, 370, 205) / box(150, 250, 300, 300);
     return out;
   },
 

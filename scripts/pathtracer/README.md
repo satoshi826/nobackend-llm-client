@@ -14,7 +14,7 @@ two off-the-shelf renderers. Nothing here is part of the app.
 | `sandbox-probe/probe.ts` | Whether WebGPU and the renderer work in the app's sandbox pages, on a production build (`npx vite build` first): the bits and the times against the top level, main thread and worker |
 | `integration-plan.md` | The plan for putting the renderer in the app, with what that probe found |
 | `scenes.ts`, `common.ts` | The test scenes by name; reading the references and the statistics |
-| `trial/src/material-scenes.js` | Scenes for the materials of stage 3b, as three.js scenes, so TGP draws them too (`measure.ts materials`) |
+| `trial/src/material-scenes.js` | Scenes for the materials of stage 3b, as three.js scenes, so TGP draws them too (`measure.ts materials`), and the scenes with caustics (`measure.ts caustics`) |
 | `trial/src/held-out.js` | Three scenes that are measured (`measure.ts heldOut`) and never used to choose a change: no change is made, kept or dropped because of a number from them |
 
 `node --no-warnings=ExperimentalWarning scripts/pathtracer/cpu.ts --seeds 1`, then the same with `measure.ts`

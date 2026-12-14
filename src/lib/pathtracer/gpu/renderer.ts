@@ -4,10 +4,10 @@
 // The image depends only on (scene, camera, options): not on the tile, the slice, the segments or the time budget of
 // the schedule, nor on where a render was stopped and taken up again. Within one device, browser version and build
 // of this code it is the same bits every time.
-import { ALL_FEATURES, FEATURE_CAUSTICS, prepareScene, type PreparedScene } from '../prepare.ts';
+import { ALL_FEATURES, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, prepareScene, type PreparedScene } from '../prepare.ts';
 import { cameraBasis, type Camera, type RenderOptions, type Scene } from '../scene.ts';
 import { at } from '../vec.ts';
-import { FUNCTIONS, GUIDES, KERNEL, LIGHT, PARAMS_BYTES, PATH_BYTES, PATH_HEADER_BYTES, PRESENT } from './shader.ts';
+import { FUNCTIONS, GUIDES, KERNEL, LIGHT, SPLAT_UNIT, PARAMS_BYTES, PATH_BYTES, PATH_HEADER_BYTES, PRESENT } from './shader.ts';
 
 /** The most samples a pixel takes: its sum is a 32-bit float, and past this the last samples would be rounded away */
 export const MAX_SAMPLES = 65536;
@@ -34,11 +34,29 @@ export interface Schedule {
   maxPasses?: number;
 }
 
+/**
+ * Paths that leave the lamps for each pixel and sample, where the light's kernel works (RenderOptions.caustics).
+ * Measured on the caustic scenes (scripts/pathtracer/scoreboard.md): more makes the caustics on a floor cleaner
+ * for their time, fewer costs the rest of the picture less.
+ */
+export const CAUSTIC_PATHS = 0.0625;
+
 /** A render stopped part-way: everything needed to take it up again, on this device or another */
 export interface Checkpoint {
   accum: Float32Array;
   paths: Uint8Array;
   tile: number;
+  /** The light's kernel's sums and the rounds they hold, where it works */
+  light?: { sums: Uint32Array; rounds: number };
+}
+
+/** The light's kernel's part of a render: its sums (8 words a pixel), the rounds done, and the paths of a round */
+interface LightWork {
+  sums: GPUBuffer;
+  bindings: GPUBindGroup;
+  pipeline: GPUComputePipeline;
+  rounds: number;
+  paths: number;
 }
 
 export interface RenderResult {
@@ -116,15 +134,15 @@ export class Renderer {
   private readonly guidePipelines = new Map<number, Promise<GPUComputePipeline>>();
   // The light's kernel (caustics), made when first asked for
   private lightModule: GPUShaderModule | null = null;
-  private splatLayout: GPUBindGroupLayout | null = null;
-  private readonly lightPipelines = new Map<string, Promise<GPUComputePipeline>>();
+  private lightLayout: GPUBindGroupLayout | null = null;
+  private readonly lightPipelines = new Map<number, Promise<GPUComputePipeline>>();
   private readonly params: GPUBuffer;
   private readonly counters: GPUBuffer;
   private readonly scenes = new WeakMap<Scene, GpuScene>();
   private context: GPUCanvasContext | null = null;
   private presentPipeline: GPURenderPipeline | null = null;
   // The render in progress: what it renders, its buffers and how far it is
-  private current: { key: string; scene: Scene; pixels: number; tilePixels: number; accum: GPUBuffer; paths: GPUBuffer; bindings: GPUBindGroup; pipeline: GPUComputePipeline; tile: number; samples: number } | null = null;
+  private current: { key: string; scene: Scene; pixels: number; tilePixels: number; accum: GPUBuffer; paths: GPUBuffer; bindings: GPUBindGroup; pipeline: GPUComputePipeline; tile: number; samples: number; light: LightWork | null } | null = null;
   private slicePixels = 65536;
 
   private constructor(device: GPUDevice) {
@@ -217,6 +235,7 @@ export class Renderer {
     if (!this.current || this.current.key !== key || this.current.scene !== scene || from) {
       this.current?.accum.destroy();
       this.current?.paths.destroy();
+      this.current?.light?.sums.destroy();
       const limit = Math.min(device.limits.maxStorageBufferBindingSize, device.limits.maxBufferSize);
       const tilePixels = Math.max(1, Math.min(pixels, schedule.tilePixels ?? pixels, Math.floor((limit - PATH_HEADER_BYTES) / PATH_BYTES)));
       const accum = this.storage('the image', pixels * 16, from?.accum);
@@ -226,8 +245,10 @@ export class Renderer {
         layout: this.layout,
         entries: [...[this.params, ...this.upload(scene).buffers, paths, accum].map((buffer, binding) => ({ binding, resource: { buffer } })), { binding: 7, resource: this.upload(scene).textures }]
       });
-      const pipeline = await this.pipeline(this.features(scene, options));
-      this.current = { key, scene, pixels, tilePixels, accum, paths, bindings, pipeline, tile: from?.tile ?? 0, samples: options.samples };
+      const features = this.features(scene, options);
+      const pipeline = await this.pipeline(features);
+      const light = (features & FEATURE_CAUSTICS) !== 0 ? await this.lightWork(scene, options, features, from?.light) : null;
+      this.current = { key, scene, pixels, tilePixels, accum, paths, bindings, pipeline, tile: from?.tile ?? 0, samples: options.samples, light };
     }
     const current = this.current;
     // More samples than the render was going for: every tile has work again
@@ -278,8 +299,73 @@ export class Renderer {
         if (at(counters, 0) === 0) break;
       }
     }
+    // The light's kernel: a round for each sample, once the paths from the eye are done
+    const light = current.light;
+    if (light && light.rounds < options.samples) {
+      const count = (options.samples - light.rounds) * light.paths;
+      for (let sliceStart = 0; sliceStart < count; ) {
+        const sliceCount = Math.min(schedule.slicePixels ?? this.slicePixels, count - sliceStart);
+        words.set([light.rounds, count, sliceStart, sliceCount], 20);
+        device.queue.writeBuffer(this.params, 0, block);
+        const encoder = device.createCommandEncoder();
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(light.pipeline);
+        pass.setBindGroup(0, current.bindings);
+        pass.setBindGroup(1, light.bindings);
+        pass.dispatchWorkgroups(Math.ceil(sliceCount / 64));
+        pass.end();
+        device.queue.submit([encoder.finish()]);
+        result.dispatches++;
+        sliceStart += sliceCount;
+        // One at a time: many queued at once can lose the device
+        await device.queue.onSubmittedWorkDone();
+      }
+      light.rounds = options.samples;
+      result.cutoff = at(await this.readCounters(current.paths), 2);
+    }
     result.done = true;
     return result;
+  }
+
+  /** The light's kernel's buffers and pipeline for a render (shader.ts LIGHT) */
+  private async lightWork(scene: Scene, options: RenderOptions, features: number, from?: Checkpoint['light']): Promise<LightWork> {
+    const { device } = this;
+    const pixels = options.width * options.height;
+    const paths = Math.max(64, Math.round(pixels * (typeof options.caustics === 'number' ? options.caustics : CAUSTIC_PATHS)));
+    const layout = (this.lightLayout ??= device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: COMPUTE, buffer: { type: 'storage' } },
+        { binding: 1, visibility: COMPUTE, buffer: { type: 'uniform' } }
+      ]
+    }));
+    let made = this.lightPipelines.get(features);
+    if (!made) {
+      const module = (this.lightModule ??= device.createShaderModule({ code: FUNCTIONS + LIGHT }));
+      made = device.createComputePipelineAsync({
+        layout: device.createPipelineLayout({ bindGroupLayouts: [this.layout, layout] }),
+        compute: { module, entryPoint: 'light', constants: { FEATURES: features } }
+      });
+      this.lightPipelines.set(features, made);
+    }
+    const sums = this.storage("the light's sums", pixels * 32, from?.sums);
+    const aim = device.createBuffer({ size: 32, usage: UNIFORM | COPY_DST });
+    const block = new ArrayBuffer(32);
+    new Float32Array(block).set(this.upload(scene).prepared.links);
+    new Uint32Array(block)[4] = paths;
+    device.queue.writeBuffer(aim, 0, block);
+    return {
+      sums,
+      bindings: device.createBindGroup({
+        layout,
+        entries: [
+          { binding: 0, resource: { buffer: sums } },
+          { binding: 1, resource: { buffer: aim } }
+        ]
+      }),
+      pipeline: await made,
+      rounds: from?.rounds ?? 0,
+      paths
+    };
   }
 
   /**
@@ -290,7 +376,7 @@ export class Renderer {
   async guides(scene: Scene, camera: Camera, options: RenderOptions, samples = 16): Promise<{ albedo: Float32Array; normal: Float32Array }> {
     const { device } = this;
     const pixels = options.width * options.height;
-    const features = this.features(scene, options) & ~FEATURE_CAUSTICS;
+    const features = this.features(scene, options) & ~(FEATURE_CAUSTICS | FEATURE_CAUSTIC_LAMPS);
     let made = this.guidePipelines.get(features);
     if (!made) {
       this.guideModule ??= device.createShaderModule({ code: FUNCTIONS + GUIDES });
@@ -331,75 +417,12 @@ export class Renderer {
     return { albedo: both.slice(0, pixels * 4), normal: both.slice(pixels * 4, pixels * 8) };
   }
 
-  /** The features a render's shader is built with: the scene's, and what the options ask for */
+  /** The features a render's shader is built with: the scene's, or what the options ask for in their place */
   private features(scene: Scene, options: RenderOptions): number {
-    return (options.features === 'all' ? ALL_FEATURES : this.upload(scene).prepared.features) | (options.caustics ? FEATURE_CAUSTICS : 0);
-  }
-
-  /**
-   * The light a render with options.caustics leaves to the light's kernel (shader.ts LIGHT): r, g, b, 1 for each
-   * pixel, to add to that render's image. `passes` times `paths` paths leave the lamps. The same bits every time.
-   */
-  async caustics(scene: Scene, camera: Camera, options: RenderOptions, passes: number, paths: number): Promise<Float32Array> {
-    const { device } = this;
-    const pixels = options.width * options.height;
-    const features = this.features(scene, { ...options, caustics: true });
-    this.lightModule ??= device.createShaderModule({ code: FUNCTIONS + LIGHT });
-    const splatLayout = (this.splatLayout ??= device.createBindGroupLayout({ entries: [{ binding: 0, visibility: COMPUTE, buffer: { type: 'storage' } }] }));
-    const pipeline = (entryPoint: string): Promise<GPUComputePipeline> => {
-      const key = `${entryPoint} ${features}`;
-      let made = this.lightPipelines.get(key);
-      if (!made) {
-        made = device.createComputePipelineAsync({
-          layout: device.createPipelineLayout({ bindGroupLayouts: [this.layout, splatLayout] }),
-          compute: { module: this.lightModule ?? device.createShaderModule({ code: FUNCTIONS + LIGHT }), entryPoint, constants: { FEATURES: features } }
-        });
-        this.lightPipelines.set(key, made);
-      }
-      return made;
-    };
-    const [light, settle] = [await pipeline('light'), await pipeline('settle')];
-    const out = this.storage("the light's image", pixels * 16);
-    const splats = this.storage('the sums', pixels * 16);
-    const counters = this.storage('the counters', PATH_HEADER_BYTES + PATH_BYTES);
-    const bindings = device.createBindGroup({
-      layout: this.layout,
-      entries: [...[this.params, ...this.upload(scene).buffers, counters, out].map((buffer, binding) => ({ binding, resource: { buffer } })), { binding: 7, resource: this.upload(scene).textures }]
-    });
-    const splatBindings = device.createBindGroup({ layout: splatLayout, entries: [{ binding: 0, resource: { buffer: splats } }] });
-    const block = paramsBlock(camera, options, 1);
-    const words = new Uint32Array(block);
-    const run = async (which: GPUComputePipeline, pass: number, count: number): Promise<void> => {
-      for (let sliceStart = 0; sliceStart < count; ) {
-        const sliceCount = Math.min(this.slicePixels, count - sliceStart);
-        words.set([pass, count, sliceStart, sliceCount], 20);
-        device.queue.writeBuffer(this.params, 0, block);
-        const encoder = device.createCommandEncoder();
-        const compute = encoder.beginComputePass();
-        compute.setPipeline(which);
-        compute.setBindGroup(0, bindings);
-        compute.setBindGroup(1, splatBindings);
-        compute.dispatchWorkgroups(Math.ceil(sliceCount / 64));
-        compute.end();
-        device.queue.submit([encoder.finish()]);
-        sliceStart += sliceCount;
-        await device.queue.onSubmittedWorkDone();
-      }
-    };
-    for (let pass = 0; pass < passes; pass++) {
-      await run(light, pass, paths);
-      await run(settle, pass, pixels);
-    }
-    const image = new Float32Array(await this.readBuffer(out));
-    for (const buffer of [out, splats, counters]) buffer.destroy();
-    const scale = pixels / (passes * paths);
-    for (let i = 0; i < image.length; i += 4) {
-      image[i] = at(image, i) * scale;
-      image[i + 1] = at(image, i + 1) * scale;
-      image[i + 2] = at(image, i + 2) * scale;
-      image[i + 3] = 1;
-    }
-    return image;
+    const own = this.upload(scene).prepared.features;
+    const caustics = FEATURE_CAUSTICS | FEATURE_CAUSTIC_LAMPS;
+    const features = options.features === 'all' ? ALL_FEATURES | (own & caustics) : own;
+    return options.caustics === false ? features & ~caustics : features;
   }
 
   private async readCounters(paths: GPUBuffer): Promise<Uint32Array> {
@@ -434,20 +457,39 @@ export class Renderer {
       image[i + 2] = at(image, i + 2) / n;
       image[i + 3] = 1;
     }
+    const light = this.current.light;
+    if (light && light.rounds > 0) {
+      // The light's kernel's sums: 64 bits for each colour, the low words first
+      const sums = new Uint32Array(await this.readBuffer(light.sums));
+      const perUnit = this.current.pixels / (light.paths * light.rounds * SPLAT_UNIT);
+      for (let i = 0; i < image.length; i += 4) {
+        for (let c = 0; c < 3; c++) image[i + c] = at(image, i + c) + (at(sums, i * 2 + c) + at(sums, i * 2 + 4 + c) * 4294967296) * perUnit;
+      }
+    }
     return image;
   }
 
   /** The render as it stands, to take up again with render(…, from) */
   async checkpoint(): Promise<Checkpoint> {
     if (!this.current) throw new Error('Nothing has been rendered');
-    return { accum: new Float32Array(await this.readBuffer(this.current.accum)), paths: new Uint8Array(await this.readBuffer(this.current.paths)), tile: this.current.tile };
+    const light = this.current.light;
+    return {
+      accum: new Float32Array(await this.readBuffer(this.current.accum)),
+      paths: new Uint8Array(await this.readBuffer(this.current.paths)),
+      tile: this.current.tile,
+      ...(light ? { light: { sums: new Uint32Array(await this.readBuffer(light.sums)), rounds: light.rounds } } : {})
+    };
   }
 
   /** Shows the image so far on the canvas the renderer was made with (sRGB, no tone mapping) */
   present(width: number, height: number): void {
     if (!this.current || !this.context || !this.presentPipeline) throw new Error('present needs a canvas and a render');
-    const size = this.device.createBuffer({ size: 8, usage: UNIFORM | COPY_DST });
-    this.device.queue.writeBuffer(size, 0, new Uint32Array([width, height]));
+    const size = this.device.createBuffer({ size: 16, usage: UNIFORM | COPY_DST });
+    const light = this.current.light;
+    const block = new ArrayBuffer(16);
+    new Uint32Array(block).set([width, height]);
+    new Float32Array(block)[2] = light && light.rounds > 0 ? this.current.pixels / (light.paths * light.rounds * SPLAT_UNIT) : 0;
+    this.device.queue.writeBuffer(size, 0, block);
     const encoder = this.device.createCommandEncoder();
     const pass = encoder.beginRenderPass({ colorAttachments: [{ view: this.context.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store' }] });
     pass.setPipeline(this.presentPipeline);
@@ -457,7 +499,9 @@ export class Renderer {
         layout: this.presentPipeline.getBindGroupLayout(0),
         entries: [
           { binding: 0, resource: { buffer: size } },
-          { binding: 1, resource: { buffer: this.current.accum } }
+          { binding: 1, resource: { buffer: this.current.accum } },
+          // Without the light's kernel the sums are not read: any buffer stands in
+          { binding: 2, resource: { buffer: light?.sums ?? this.current.accum } }
         ]
       })
     );

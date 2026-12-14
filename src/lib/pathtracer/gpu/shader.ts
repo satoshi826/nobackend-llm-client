@@ -1,13 +1,13 @@
 // The path tracer in WGSL. The same steps as the CPU reference (cpu/render.ts, cpu/trace.ts, cpu/bsdf.ts, rng.ts),
 // function for function: a change to one is made to the other, and scripts/pathtracer compares them.
 //
-// Storage buffers: the four of prepare.ts, the paths and the accumulated image — six, under the 8 a device gives a
-// shader stage by default. The textures' pixels are one array texture, read pixel by pixel (textureLoad), so no
+// Storage buffers: the four of prepare.ts, the paths and the accumulated image — six, and the light's kernel's sums
+// a seventh, under the 8 a device gives a shader stage by default. The textures' pixels are one array texture, read pixel by pixel (textureLoad), so no
 // sampler and no optional feature is needed and the CPU reference can do exactly the same (texture.ts).
 import { ALBEDO_SIZE, GLASS_IOR_STEP, GLASS_IORS, GLASS_SIZE } from '../albedo.ts';
 import { MAX_DEPTH } from '../bvh.ts';
 import { ENVIRONMENT_HEADER } from '../environment.ts';
-import { ATTRIBUTE_WORDS, FEATURE_ANISOTROPY, FEATURE_AREA, FEATURE_CAUSTICS, FEATURE_BLEND, FEATURE_COAT, FEATURE_IRIDESCENCE, FEATURE_UV_TRANSFORM, FEATURE_SHEEN, FEATURE_ENVIRONMENT, FEATURE_MAPS, FEATURE_METAL, FEATURE_NORMALS, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_SPECULAR, FEATURE_TINT, FEATURE_TRANSMISSION, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL_WORDS, TEXTURE_WORDS, TRIANGLE_WORDS } from '../prepare.ts';
+import { ATTRIBUTE_WORDS, CAUSTIC_ROUGHNESS, FEATURE_ANISOTROPY, FEATURE_AREA, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, FEATURE_BLEND, FEATURE_COAT, FEATURE_IRIDESCENCE, FEATURE_UV_TRANSFORM, FEATURE_SHEEN, FEATURE_ENVIRONMENT, FEATURE_MAPS, FEATURE_METAL, FEATURE_NORMALS, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_SPECULAR, FEATURE_TINT, FEATURE_TRANSMISSION, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL_WORDS, TEXTURE_WORDS, TRIANGLE_WORDS } from '../prepare.ts';
 import * as rng from '../rng.ts';
 
 /** The most nodes a ray visits before it is given up (and counted): a broken tree must not hang the GPU */
@@ -859,10 +859,21 @@ fn scatter(s: Surface, tangent: vec3f, bitangent: vec3f, ns: vec3f, ng: vec3f, b
 // from the lamp and joins every surface after the link to the eye. For each such path the light's kernel takes
 // causticShare of it and the path's kernel the rest, both from the same numbers, so none is counted twice or lost.
 
-// A surface is a link of the chain when it is smooth and a metal or glass
-const CAUSTIC_ROUGHNESS = 0.25;
-fn causticLink(roughness: f32, metallic: f32, transmission: f32) -> bool {
-  return roughness < CAUSTIC_ROUGHNESS && (metallic > 0.5 || transmission > 0.5);
+// A surface is a link when its material is smooth and a metal or glass, by the material's own numbers and not its
+// textures: prepare.ts (causticLink) says the same, and tells the light's kernel where the links are
+fn causticLink(material: u32) -> bool {
+  var clear = false;
+  if (${has(FEATURE_TRANSMISSION)}) { clear = tables[material + 4u].w > 0.5; }
+  return tables[material + 1u].w < ${CAUSTIC_ROUGHNESS} && (tables[material].w > 0.5 || clear);
+}
+
+// The path's kernel's share of a lamp its own ray finds, from a path's bounce word: its scatterings so far, above
+// them the light's kernel's share (causticShare), and in the top bit whether the surface it left is a link. All of
+// it, but where the light's kernel finds the path too: after a link, two scatterings or more from the eye.
+fn causticOwn(word: u32) -> f32 {
+  if (!(${has(FEATURE_CAUSTIC_LAMPS)})) { return 1.0; }
+  let taken = ((word >> 16u) & 0x7fffu) * (word >> 31u) * u32((word & 0xffffu) >= 2u);
+  return f32(32767u - taken) * ${1 / 32767};
 }
 
 // The light's kernel's share, in 32767ths, where the path's kernel left the surface seen in a direction it chose
@@ -1091,10 +1102,8 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32) -> bool {
   let bounce = (*path).bounce & 0xffffu;
   var share = ((*path).bounce >> 16u) & 0x7fffu;
   var link = false;
-  // What is this kernel's of a lamp the path's own ray finds, and of one looked for from this point
-  var own = 1.0;
+  // What is this kernel's of a lamp looked for from this point (of one the path's own ray finds: causticOwn)
   var ownLamp = 1.0;
-  if (${has(FEATURE_CAUSTICS)} && bounce >= 2u && ((*path).bounce >> 31u) != 0u) { own = 1.0 - f32(share) / 32767.0; }
   let segmentKey = hash32(key ^ hash32(index + bounce * 0x9e3779b9u)) & 0xfffffffcu;
   rayKey = segmentKey;
   let hit = closest(origin, direction, INF, (*path).instance, (*path).triangle);
@@ -1118,7 +1127,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32) -> bool {
       if (!(u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > 0.0 && t < hit.t)) { continue; }
       let emission = tables[lb + 3u].xyz;
       let lightPdf = luminance(emission) * t * t / (tables[1].x * -dot(normalize(cross(e1, e2)), direction));
-      (*path).radiance += (*path).throughput * emission * (own * powerHeuristic((*path).lastPdf, lightPdf));
+      (*path).radiance += (*path).throughput * emission * (causticOwn((*path).bounce) * powerHeuristic((*path).lastPdf, lightPdf));
     }
   }
   // The environment map, where the scene has one: a point on a light is looked for there with the chance skyShare
@@ -1152,7 +1161,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32) -> bool {
       let lightPdf = power * hit.t * hit.t / (totalPower * -dot(ng, direction));
       weight = powerHeuristic((*path).lastPdf, lightPdf);
     }
-    (*path).radiance += (*path).throughput * sp.emission * (weight * own);
+    (*path).radiance += (*path).throughput * sp.emission * (weight * causticOwn((*path).bounce));
   }
   // Solid glass takes from the light that crosses it, by the length of the way inside (Beer's law). A ray that meets
   // the glass from behind has come that way.
@@ -1167,7 +1176,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32) -> bool {
   }
   if (bounce >= params.maxBounces) { return false; }
   if (${has(FEATURE_CAUSTICS)} && bounce >= 1u) {
-    link = causticLink(sp.roughness, sp.metallic, glass.w);
+    link = causticLink(sp.material);
     if (link) { ownLamp = 1.0 - f32(share) / 32767.0; }
   }
 
@@ -1216,8 +1225,11 @@ ${SHADING('return false;')}  let pos = origin + direction * hit.t;
       let bsdf = scatter(surface, tangent, bitangent, ns, ng, bent, wo, wi);
       let lightPdf = luminance(tables[lb + 3u].xyz) * dist * dist / (totalPower * cosLight);
       rayKey = segmentKey + 2u;
-      if (bsdf.pdf > 0.0 && !occluded(pos, wi, dist * (1.0 - 1e-4), hit.instance, hit.triangle)) {
-        (*path).radiance += (*path).throughput * bsdf.value * radiance * (ownLamp * powerHeuristic(lightPdf, bsdf.pdf) / lightPdf);
+      // The light's kernel has a share of a lamp that is a surface only where it covers those
+      var ownSurface = 1.0;
+      if (${has(FEATURE_CAUSTIC_LAMPS)}) { ownSurface = ownLamp; }
+      if (bsdf.pdf > 0.0 && ownSurface > 0.0 && !occluded(pos, wi, dist * (1.0 - 1e-4), hit.instance, hit.triangle)) {
+        (*path).radiance += (*path).throughput * bsdf.value * radiance * (ownSurface * powerHeuristic(lightPdf, bsdf.pdf) / lightPdf);
       }
     }
   }
@@ -1249,8 +1261,8 @@ ${SHADING('return false;')}  let pos = origin + direction * hit.t;
     if (chosen > 0.0) {
       let bsdf = scatter(surface, tangent, bitangent, ns, ng, bent, wo, light.wi);
       rayKey = segmentKey + 3u;
-      if (bsdf.pdf > 0.0 && !occluded(pos, light.wi, light.dist * (1.0 - 1e-4), hit.instance, hit.triangle)) {
-        (*path).radiance += (*path).throughput * bsdf.value * light.irradiance * (total / chosen * select(ownLamp, 1.0, light.dist == INF));
+      if (bsdf.pdf > 0.0 && ownLamp > 0.0 && !occluded(pos, light.wi, light.dist * (1.0 - 1e-4), hit.instance, hit.triangle)) {
+        (*path).radiance += (*path).throughput * bsdf.value * light.irradiance * (total / chosen * ownLamp);
       }
     }
   }
@@ -1414,18 +1426,57 @@ fn guides(@builtin(global_invocation_id) id: vec3u) {
 `;
 
 /**
- * The light's kernel (RenderOptions.caustics): a path from a lamp through the chain of mirrors and clear glass; at
- * the first surface after at least one link it is joined to the eye and added to the pixel it shows in. The sums are
- * whole numbers (SPLAT_UNIT to a unit of radiance, rounded up or down by chance so that nothing is lost), added
- * atomically: the order paths arrive in does not change them, so the image is the same bits every time. 'settle'
- * moves a pass's sums into the image's own.
+ * The light's kernel: a path from a lamp towards the links (mirrors and clear glass); every surface it meets after
+ * the first link is joined to the eye and added to the pixel it shows in. The sums are whole numbers (SPLAT_UNIT to a
+ * unit of radiance, rounded up or down by chance so that nothing is lost, 64 bits for each colour), added atomically:
+ * the order paths arrive in does not change them, so the image is the same bits every time.
  *
- * It is given the uniform block with other meanings: tileStart is the pass, sliceStart the first path of the
- * dispatch. The image's sums (binding 6) are the light's own image here.
+ * It is given the uniform block with other meanings: tileStart is the first round of the dispatch, sliceStart its
+ * first path; a round is aim.paths paths.
  */
+/** Units of the light's kernel's sums to a unit of radiance */
+export const SPLAT_UNIT = 1024;
+
 export const LIGHT = /* wgsl */ `
+struct Aim {
+  // The ball around the scene's links: its centre and its radius
+  links: vec4f,
+  paths: u32,
+}
 @group(1) @binding(0) var<storage, read_write> splats: array<atomic<u32>>;
-const SPLAT_UNIT = 1024.0;
+@group(1) @binding(1) var<uniform> aim: Aim;
+const SPLAT_UNIT = ${SPLAT_UNIT}.0;
+
+// The vector with the coordinates 'local' in a frame around n
+fn around(n: vec3f, local: vec3f) -> vec3f {
+  let sgn = select(-1.0, 1.0, n.z >= 0.0);
+  let fa = -1.0 / (sgn + n.z);
+  let fb = n.x * n.y * fa;
+  return vec3f(1.0 + sgn * n.x * n.x * fa, sgn * fb, -sgn * n.x) * local.x + vec3f(fb, sgn + n.y * n.y * fa, -n.y) * local.y + n * local.z;
+}
+
+// A direction from a point towards the links' ball, each as likely as another, and the solid angle they fill (from
+// inside the ball: every direction)
+struct Aimed {
+  direction: vec3f,
+  solid: f32,
+}
+fn aimFrom(start: vec3f, u1: f32, u2: f32) -> Aimed {
+  let to = aim.links.xyz - start;
+  let d2 = dot(to, to);
+  let r2 = aim.links.w * aim.links.w;
+  var axis = vec3f(0.0, 0.0, 1.0);
+  var spread = 2.0;
+  if (d2 > r2) {
+    axis = to / sqrt(d2);
+    // 1 − the cosine of the cone's half angle, without the loss of 1 − sqrt(1 − x) for a small ball
+    let x = r2 / d2;
+    spread = x / (1.0 + sqrt(1.0 - x));
+  }
+  let z = 1.0 - u1 * spread;
+  let ring = sqrt(max(0.0, 1.0 - z * z));
+  return Aimed(around(axis, vec3f(ring * cos(2.0 * PI * u2), ring * sin(2.0 * PI * u2), z)), 2.0 * PI * spread);
+}
 
 // A surface as the path's kernel would have it for a ray that arrived along 'direction'
 struct Shaded {
@@ -1461,7 +1512,7 @@ fn shadeFor(hit: Hit, direction: vec3f) -> Shaded {
   out.glass = glass;
   out.thin = thin;
   out.front = sp.front;
-  out.link = causticLink(sp.roughness, sp.metallic, glass.w);
+  out.link = causticLink(sp.material);
 ${SHADING('return out;')}
   out.ok = true;
   out.surface = surface;
@@ -1475,29 +1526,36 @@ ${SHADING('return out;')}
 
 fn splat(pixel: u32, value: vec3f, noise: u32) {
   for (var c = 0u; c < 3u; c++) {
-    let v = min(value[c] * SPLAT_UNIT, 1.0e9) + f32(hash32(noise + c) >> 8u) / 16777216.0;
-    atomicAdd(&splats[pixel * 4u + c], u32(v));
+    let v = u32(min(value[c] * SPLAT_UNIT, 4.0e9) + f32(hash32(noise + c) >> 8u) / 16777216.0);
+    let before = atomicAdd(&splats[pixel * 8u + c], v);
+    if (before + v < before) { atomicAdd(&splats[pixel * 8u + 4u + c], 1u); }
   }
+}
+
+// What a lamp is chosen by: about the light it sends out. The sun's by the disc the scene shows it.
+fn lampPower(lb: u32, extent: f32) -> f32 {
+  let color = luminance(tables[lb + 3u].xyz);
+  if (bitcast<u32>(tables[lb + 2u].w) == 2u) { return color * PI * extent * extent / 4.0; }
+  return color * 4.0 * PI;
 }
 
 @compute @workgroup_size(64)
 fn light(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= params.sliceCount) { return; }
-  let round = params.tileStart;
-  let key = pixelKey(params.seed ^ 0x6c696768u, params.frame, params.sliceStart + id.x);
+  let nth = params.sliceStart + id.x;
+  let round = params.tileStart + nth / aim.paths;
+  let key = pixelKey(params.seed ^ 0x6c696768u, params.frame, nth % aim.paths);
   cutoffs = 0u;
 
-  // A lamp, by the light it sends out: an emitting triangle or a light without a size (not a directional one)
+  // A lamp: a light without a size, or where those are covered an emitting triangle (a rectangle of light is two)
   let lightCount = tableWord(3u);
   let lights = tableWord(2u) >> 2u;
+  let extent = tables[1].y * 1.0e5;
   let triangleShare = tables[1].x * (1.0 - tables[1].z);
-  let trianglePower = select(0.0, PI * triangleShare, lightCount > 0u);
+  let trianglePower = select(0.0, PI * triangleShare, lightCount > 0u && ${has(FEATURE_CAUSTIC_LAMPS)});
   var pointPower = 0.0;
   if (${has(FEATURE_PUNCTUAL)}) {
-    for (var i = 0u; i < tableWord(7u); i++) {
-      let lb = lights + (lightCount + i) * ${LIGHT_WORDS / 4}u;
-      if (bitcast<u32>(tables[lb + 2u].w) != 2u) { pointPower += 4.0 * PI * luminance(tables[lb + 3u].xyz); }
-    }
+    for (var i = 0u; i < tableWord(7u); i++) { pointPower += lampPower(lights + (lightCount + i) * ${LIGHT_WORDS / 4}u, extent); }
   }
   let total = trianglePower + pointPower;
   if (!(total > 0.0)) { return; }
@@ -1507,26 +1565,39 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
   var origin: vec3f;
   var direction: vec3f;
   var beta: vec3f;
+  // A point or spot light's range (0: none), and whether the lamp is one
+  var range = 0.0;
+  var point = false;
   if (u < pointPower) {
     var left = u;
     var lb = 0u;
+    var power = 0.0;
     for (var i = 0u; i < tableWord(7u); i++) {
-      let at = lights + (lightCount + i) * ${LIGHT_WORDS / 4}u;
-      if (bitcast<u32>(tables[at + 2u].w) == 2u) { continue; }
-      lb = at;
-      let power = 4.0 * PI * luminance(tables[at + 3u].xyz);
+      lb = lights + (lightCount + i) * ${LIGHT_WORDS / 4}u;
+      power = lampPower(lb, extent);
       if (left < power) { break; }
       left -= power;
     }
-    origin = tables[lb].xyz;
-    let z = 1.0 - 2.0 * u1;
-    let ring = sqrt(max(0.0, 1.0 - z * z));
-    direction = vec3f(ring * cos(2.0 * PI * u2), ring * sin(2.0 * PI * u2), z);
+    let axis = tables[lb + 1u];
     let cone = tables[lb + 2u];
-    let cosine = dot(direction, tables[lb + 1u].xyz);
-    var intensity = tables[lb + 3u].xyz;
-    if (cone.y > cone.x) { intensity *= smoothstep(cone.x, cone.y, cosine); } else if (!(cosine > cone.x)) { intensity = vec3f(0.0); }
-    beta = intensity * (total / luminance(tables[lb + 3u].xyz));
+    let color = tables[lb + 3u].xyz * (total / power);
+    if (bitcast<u32>(cone.w) == 2u) {
+      // The sun: from outside the scene, through the disc the links' ball shows it
+      let r = aim.links.w * sqrt(u1);
+      direction = axis.xyz;
+      origin = aim.links.xyz + around(direction, vec3f(r * cos(2.0 * PI * u2), r * sin(2.0 * PI * u2), 0.0)) - direction * (extent + aim.links.w);
+      beta = color * (PI * aim.links.w * aim.links.w);
+    } else {
+      origin = tables[lb].xyz;
+      let aimed = aimFrom(origin, u1, u2);
+      direction = aimed.direction;
+      let cosine = dot(direction, axis.xyz);
+      var share = aimed.solid;
+      if (cone.y > cone.x) { share *= smoothstep(cone.x, cone.y, cosine); } else if (!(cosine > cone.x)) { share = 0.0; }
+      beta = color * share;
+      range = axis.w;
+      point = true;
+    }
   } else {
     let chance = (u - pointPower) / trianglePower;
     var lo = 0u;
@@ -1541,23 +1612,18 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
     let su = sqrt(u1);
     let material = bitcast<u32>(tables[lb + 3u].w) >> 2u;
     let radiance = emissionAt(material, bitcast<u32>(tables[lb + 2u].w), su * (1.0 - u2), su * u2);
-    var n = normalize(cross(le1, le2));
-    var ways = 1.0;
-    if (${has(FEATURE_SIDES)}) {
-      let sides = bitcast<u32>(tables[material + 5u].w);
-      if (sides == 3u) {
-        ways = 2.0;
-        if (independent(key, round, 5u) < 0.5) { n = -n; }
-      } else if (sides == 2u) { n = -n; }
-    }
-    origin = tables[lb].xyz + le1 * (su * (1.0 - u2)) + le2 * (su * u2) + n * tables[1].y;
-    let local = cosineWeighted(independent(key, round, 3u), independent(key, round, 4u));
-    let sgn = select(-1.0, 1.0, n.z >= 0.0);
-    let fa = -1.0 / (sgn + n.z);
-    let fb = n.x * n.y * fa;
-    direction = vec3f(1.0 + sgn * n.x * n.x * fa, sgn * fb, -sgn * n.x) * local.x + vec3f(fb, sgn + n.y * n.y * fa, -n.y) * local.y + n * local.z;
-    beta = radiance * (ways * PI * triangleShare / luminance(tables[lb + 3u].xyz) * (total / trianglePower));
+    let on = tables[lb].xyz + le1 * (su * (1.0 - u2)) + le2 * (su * u2);
+    let aimed = aimFrom(on, independent(key, round, 3u), independent(key, round, 4u));
+    direction = aimed.direction;
+    let n = normalize(cross(le1, le2));
+    let cosine = dot(n, direction);
+    var sides = 1u;
+    if (${has(FEATURE_SIDES)}) { sides = bitcast<u32>(tables[material + 5u].w); }
+    if ((sides & select(2u, 1u, cosine > 0.0)) == 0u) { return; }
+    origin = on + n * (sign(cosine) * tables[1].y);
+    beta = radiance * (abs(cosine) * aimed.solid * triangleShare / luminance(tables[lb + 3u].xyz) * (total / trianglePower));
   }
+  if (!(max(beta.x, max(beta.y, beta.z)) > 0.0)) { return; }
 
   var skipInstance = NONE;
   var skipTriangle = NONE;
@@ -1572,6 +1638,14 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
     let a = shadeFor(hit, direction);
     if (a.glass.w > 0.0 && !a.thin && !a.front) { beta *= exp(-a.glass.xyz * hit.t); }
     let cosIn = max(abs(dot(toLight, a.ng)), 1e-4);
+    if (links == 0u && point) {
+      // As punctualAt has a point's light: none past its range, and no brighter than at 10 cm
+      if (range > 0.0) {
+        let fade = clamp(1.0 - pow(hit.t / range, 4.0), 0.0, 1.0);
+        beta *= fade * fade;
+      }
+      beta *= min(1.0, hit.t * hit.t / 0.01);
+    }
     if (links >= 1u) {
       // Joined to the eye: the pixel the point shows in, and what the path's kernel would make of this light there
       let toEye = params.camPos - pos;
@@ -1629,21 +1703,15 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
   }
   if (cutoffs > 0u) { atomicAdd(&state.cutoff, cutoffs); }
 }
-
-@compute @workgroup_size(64)
-fn settle(@builtin(global_invocation_id) id: vec3u) {
-  if (id.x >= params.sliceCount) { return; }
-  let pixel = params.sliceStart + id.x;
-  let sum = vec3f(f32(atomicExchange(&splats[pixel * 4u], 0u)), f32(atomicExchange(&splats[pixel * 4u + 1u], 0u)), f32(atomicExchange(&splats[pixel * 4u + 2u], 0u)));
-  accum[pixel] = vec4f(accum[pixel].xyz + sum / SPLAT_UNIT, 1.0);
-}
 `;
 
 /** Shows the accumulated image on a canvas: the mean of each pixel's samples, as sRGB */
 export const PRESENT = /* wgsl */ `
-struct Size { width: u32, height: u32 }
+// perUnit: what a unit of the light's kernel's sums adds to a pixel (0: the render has none)
+struct Size { width: u32, height: u32, perUnit: f32 }
 @group(0) @binding(0) var<uniform> size: Size;
 @group(0) @binding(1) var<storage, read> accum: array<vec4f>;
+@group(0) @binding(2) var<storage, read> sums: array<u32>;
 
 @vertex
 fn corner(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
@@ -1652,8 +1720,14 @@ fn corner(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
 
 @fragment
 fn show(@builtin(position) at: vec4f) -> @location(0) vec4f {
-  let sum = accum[u32(at.y) * size.width + u32(at.x)];
-  let c = clamp(sum.xyz / max(sum.w, 1.0), vec3f(0.0), vec3f(1.0));
+  let pixel = u32(at.y) * size.width + u32(at.x);
+  let sum = accum[pixel];
+  var mean = sum.xyz / max(sum.w, 1.0);
+  if (size.perUnit > 0.0) {
+    let s = pixel * 8u;
+    mean += (vec3f(f32(sums[s]), f32(sums[s + 1u]), f32(sums[s + 2u])) + vec3f(f32(sums[s + 4u]), f32(sums[s + 5u]), f32(sums[s + 6u])) * 4294967296.0) * size.perUnit;
+  }
+  let c = clamp(mean, vec3f(0.0), vec3f(1.0));
   return vec4f(select(1.055 * pow(c, vec3f(1.0 / 2.4)) - 0.055, 12.92 * c, c <= vec3f(0.0031308)), 1.0);
 }
 `;

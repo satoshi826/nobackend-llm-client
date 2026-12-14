@@ -61,10 +61,26 @@ export const FEATURE_IRIDESCENCE = 8192;
 export const FEATURE_UV_TRANSFORM = 16384;
 export const FEATURE_ANISOTROPY = 32768;
 /**
- * Not a scene's own: asked for with a render (RenderOptions.caustics). The light's kernel (gpu/shader.ts LIGHT) finds
- * the light that reaches a surface by way of mirrors and clear glass, and the path's kernel leaves it that share.
+ * The scene has links (causticLink) and a lamp the light's kernel covers (gpu/shader.ts LIGHT): that kernel finds
+ * the light that meets a link first, and the path's kernel leaves it its share. The lamps it covers: every light
+ * without a size, and with FEATURE_CAUSTIC_LAMPS the surfaces that emit. Not among ALL_FEATURES: a scene without
+ * links has nothing for them.
  */
 export const FEATURE_CAUSTICS = 65536;
+export const FEATURE_CAUSTIC_LAMPS = 131072;
+/**
+ * The surfaces that emit are covered when, seen from the middle of the links, they fill no more than this solid
+ * angle (steradians): larger lamps the paths from the eye find well, and the light's kernel only costs (measured:
+ * scripts/pathtracer/scoreboard.md).
+ */
+export const CAUSTIC_LAMP_ANGLE = 0.25;
+/** Below this roughness a metal or clear glass is a link (causticLink) */
+export const CAUSTIC_ROUGHNESS = 0.25;
+/**
+ * Whether light that meets the material is followed from the lamp's side: a smooth metal or clear glass, by the
+ * material's own numbers and not its textures (the shader's causticLink is the same test)
+ */
+export const causticLink = (material: Material): boolean => material.roughness < CAUSTIC_ROUGHNESS && (material.metallic > 0.5 || (material.transmission ?? 0) > 0.5);
 export const ALL_FEATURES =
   FEATURE_MAPS | FEATURE_SPECULAR | FEATURE_METAL | FEATURE_NORMALS | FEATURE_TRANSMISSION | FEATURE_ENVIRONMENT | FEATURE_PUNCTUAL | FEATURE_SIDES | FEATURE_TINT | FEATURE_COAT | FEATURE_AREA | FEATURE_SHEEN | FEATURE_BLEND | FEATURE_IRIDESCENCE | FEATURE_UV_TRANSFORM | FEATURE_ANISOTROPY;
 
@@ -102,6 +118,8 @@ export interface PreparedScene {
   textures: TexturePixels;
   /** The FEATURE_ bits of what the scene uses */
   features: number;
+  /** The ball around the surfaces that are links (causticLink): its centre and radius; all zero without FEATURE_CAUSTICS */
+  links: [number, number, number, number];
 }
 
 /** The textures' pixels: `layers` images of width × height, r, g, b, a bytes, one after the other (at least one) */
@@ -508,5 +526,39 @@ export function prepareScene(scene: Scene): PreparedScene {
     floats.set(texture.transform ?? [1, 0, 0, 0, 1, 0], texturesAt + i * TEXTURE_WORDS + 4);
     for (let y = 0; y < texture.height; y++) data.set(texture.data.subarray(y * texture.width * 4, (y + 1) * texture.width * 4), ((i * height + y) * width) * 4);
   });
-  return { nodes, triangles, attributes, tables, textures: { width, height, layers, data }, features };
+  // The links: the triangles with a material that is one, in a ball
+  const linkBox = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+  const isLink = scene.materials.map(causticLink);
+  placed.forEach((instance) => {
+    const m = meshes[instance.mesh];
+    if (!m || !(m.ownMaterials ? isLink.slice(0, m.lastMaterial + 1).some(Boolean) : isLink[instance.material])) return;
+    const own = asWords(m.triangles);
+    for (let t = 0; t < m.count; t++) {
+      const named = at(own, t * TRIANGLE_WORDS + 7);
+      if (!isLink[named > 0 ? named - 1 : instance.material]) continue;
+      for (let corner = 0; corner < 3; corner++) {
+        const point = transformPoint(instance.transform ?? IDENTITY, [at(m.triangles, t * TRIANGLE_WORDS + corner * 4), at(m.triangles, t * TRIANGLE_WORDS + corner * 4 + 1), at(m.triangles, t * TRIANGLE_WORDS + corner * 4 + 2)]);
+        for (let k = 0; k < 3; k++) {
+          linkBox[k] = Math.min(at(linkBox, k), at(point, k));
+          linkBox[3 + k] = Math.max(at(linkBox, 3 + k), at(point, k));
+        }
+      }
+    }
+  });
+  const half = [0, 1, 2].map((k) => (at(linkBox, 3 + k) - at(linkBox, k)) / 2);
+  const middle: Vec3 = [at(linkBox, 0) + at(half, 0), at(linkBox, 1) + at(half, 1), at(linkBox, 2) + at(half, 2)];
+  // The solid angle the emitting triangles fill from there: each one's area, turned and at its distance
+  let lampAngle = 0;
+  for (let i = 0; i < lightCount; i++) {
+    const [corner, e1, e2] = [0, 4, 8].map((k): Vec3 => [at(lightList, i * LIGHT_WORDS + k), at(lightList, i * LIGHT_WORDS + k + 1), at(lightList, i * LIGHT_WORDS + k + 2)]);
+    if (!corner || !e1 || !e2) continue;
+    const to = sub(middle, add(corner, scale(add(e1, e2), 1 / 3)));
+    const distance = length(to);
+    lampAngle += distance > 0 ? Math.abs(dot(cross(e1, e2), to)) / (2 * distance ** 3) : Infinity;
+  }
+  const lamps = lightCount > 0 && lampAngle <= CAUSTIC_LAMP_ANGLE;
+  const caustics = at(linkBox, 0) <= at(linkBox, 3) && (lamps || punctual.length > 0);
+  const links: PreparedScene['links'] = caustics ? [...middle, Math.hypot(...half) * 1.0001] : [0, 0, 0, 0];
+  if (caustics) features |= FEATURE_CAUSTICS | (lamps ? FEATURE_CAUSTIC_LAMPS : 0);
+  return { nodes, triangles, attributes, tables, textures: { width, height, layers, data }, features, links };
 }

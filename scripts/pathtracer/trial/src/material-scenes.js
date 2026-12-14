@@ -351,4 +351,39 @@ function caustics( light, extra ) {
 
 }
 
-export const MATERIAL_SCENES = { caustic_small: caustics( 'small' ), caustic_large: caustics( 'large' ), caustic_point: caustics( 'point' ), caustic_tiny: caustics( 'tiny' ), caustic_mirror: caustics( 'small', 'mirror' ), caustic_water: caustics( 'small', 'water' ), shiny_balls: shinyBalls, glass_balls: glassBalls, sky_balls: skyBalls, lamp_balls: lampBalls, open_room: openRoom, layer_balls: layerBalls, coat_balls: coatBalls, sheen_balls: sheenBalls, blend_panes: blendPanes, film_balls: filmBalls, board_panels: boardPanels, brushed_balls: brushedBalls };
+/**
+ * Cut glass in sunlight: a faceted glass ball (flat faces, a little green) and a low twelve-sided glass on a wooden
+ * table, the sun from the upper left behind, a dim sky. The sun has no size, so only the light's kernel finds what
+ * the facets throw on the table.
+ */
+function causticSun( add ) {
+
+	add( quad( [ - 4, 0, 4 ], [ 4, 0, 4 ], [ 4, 0, - 4 ], [ - 4, 0, - 4 ] ), { type: 'diffuse', color: [ 0.55, 0.4, 0.27 ] } );
+	const glass = { type: 'glass', color: [ 1, 1, 1 ], roughness: 0, ior: 1.5, transmission: 1 };
+	// Flat faces: each triangle with corners and normals of its own
+	const faceted = geometry => { const flat = geometry.toNonIndexed(); flat.computeVertexNormals(); return flat; };
+	add( faceted( new THREE.IcosahedronGeometry( 0.5, 1 ) ), { ...glass, color: [ 0.85, 1, 0.9 ] } ).position.set( - 0.7, 0.5, 0 );
+	add( faceted( new THREE.CylinderGeometry( 0.42, 0.3, 0.6, 12, 1, false ) ), glass ).position.set( 0.8, 0.3, 0.3 );
+	const sun = new THREE.DirectionalLight( 0xfff1dd, 4 );
+	sun.position.set( - 2, 4, - 2.5 );
+	sun.target.position.set( 0, 0, 0 );
+	return { env: [ 0.12, 0.15, 0.2 ], lights: [ sun ], camera: { fov: 40, pos: [ 0, 2.6, 4.4 ], target: [ 0, 0.3, 0 ] } };
+
+}
+
+/**
+ * A check of the sun in the light's kernel: a dark floor, an upright mirror (its front to the sun, at 45°), no sky.
+ * The patch the mirror throws on the floor is lit as the floor around it is, once more.
+ */
+function causticSunMirror( add ) {
+
+	add( quad( [ - 6, 0, 6 ], [ 6, 0, 6 ], [ 6, 0, - 6 ], [ - 6, 0, - 6 ] ), { type: 'diffuse', color: [ 0.2, 0.2, 0.2 ] } );
+	add( quad( [ 2, 0.5, - 1 ], [ 2, 0.5, 1 ], [ 2, 2.5, 1 ], [ 2, 2.5, - 1 ] ), { type: 'metal', roughness: 0, color: [ 1, 1, 1 ] } );
+	const sun = new THREE.DirectionalLight( 0xffffff, 3 );
+	sun.position.set( - 3, 3, 0 );
+	sun.target.position.set( 0, 0, 0 );
+	return { env: [ 0, 0, 0 ], lights: [ sun ], camera: { fov: 50, pos: [ - 1, 7, 5 ], target: [ 0, 0, 0 ] } };
+
+}
+
+export const MATERIAL_SCENES = { caustic_sun: causticSun, caustic_sun_mirror: causticSunMirror, caustic_small: caustics( 'small' ), caustic_large: caustics( 'large' ), caustic_point: caustics( 'point' ), caustic_tiny: caustics( 'tiny' ), caustic_mirror: caustics( 'small', 'mirror' ), caustic_water: caustics( 'small', 'water' ), shiny_balls: shinyBalls, glass_balls: glassBalls, sky_balls: skyBalls, lamp_balls: lampBalls, open_room: openRoom, layer_balls: layerBalls, coat_balls: coatBalls, sheen_balls: sheenBalls, blend_panes: blendPanes, film_balls: filmBalls, board_panels: boardPanels, brushed_balls: brushedBalls };

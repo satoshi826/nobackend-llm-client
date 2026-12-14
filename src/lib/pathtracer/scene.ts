@@ -249,11 +249,12 @@ export interface RenderOptions {
    */
   features?: 'all';
   /**
-   * Light that reaches a surface from a lamp by way of mirrors and clear glass only (a caustic) is found from the
-   * lamp's side too, and the two ways share it so that no light is counted twice or lost. For lamps that are
-   * surfaces, rectangles of light, and point and spot lights; not the sky or a directional light (GPU only).
+   * Where a scene has mirrors or clear glass and a lamp that is small or has no size (not the sky), the GPU renderer
+   * follows the light that meets them from the lamp's side too (caustics), and the two sides share it so that none
+   * is counted twice or lost. false leaves it all to the paths from the eye, to compare. A number: the paths that leave the lamps for
+   * each pixel and sample (without it CAUSTIC_PATHS).
    */
-  caustics?: boolean;
+  caustics?: false | number;
 }
 
 /** Rays through the image plane: direction = normalize(forward + x·right + y·up) for x, y in [-1, 1], y up */

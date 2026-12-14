@@ -21,7 +21,7 @@ Ours against three-gpu-pathtracer 0.0.31 (TGP) and MuTracer 0.4.0 (MU), written 
 ## Where ours stands
 
 - Ahead: least time to a given error on the Cornell box and on Sponza (0.30 and 0.32 of TGP's), on the three
-  held-out scenes and on the scenes with stage 3b's materials; the seed is an argument; runs on the default limits with 6 storage buffers and no optional
+  held-out scenes and on the scenes with stage 3b's materials; the seed is an argument; runs on the default limits with 6 storage buffers (7 where the light's kernel works) and no optional
   feature; no dependency; no bias switched on by default; within 0.03% of Mitsuba on the seven scenes that have a
   reference (drawn as Mitsuba draws surfaces); a white furnace of every kind of surface, glass among them, within
   0.02% of the sky; checkpoint and resume give the same bits; least GPU memory.
@@ -122,6 +122,90 @@ noise is the floor in the last column: an error near it cannot be told from none
 - MuTracer's own denoised output was not measured (its denoiser is not wired into the harness).
 
 Pictures (noisy, denoised, the long render; and the guides): `out/show/denoise/`.
+
+## Caustics
+
+`measure.ts caustics`, 1280×720, at most 12 bounces. Light that leaves a lamp, meets a mirror or clear glass first
+(a link: a metal or clear glass with a roughness under 0.25) and then reaches the eye is found from the lamp's side
+too: a second kernel (`LIGHT` in the shader) sends paths from the lamps towards a ball around the links and joins
+every surface after the first link to the eye. Each such path is shared between the two kernels by one number both
+can work out, the density with which the path from the eye left the first surface it saw: the light's kernel takes
+all of it on a rough surface, none in a mirror. So nothing is counted twice or lost. The kernel works where the
+scene has a link and a light without a size (point, spot, the sun) or emitting surfaces that fill no more than
+0.25 sr from the middle of the links; `caustics: false` leaves everything to the paths from the eye. One path
+leaves the lamps for every 16 pixels and sample.
+
+The error is against a long render (two of 2,048 samples with the kernel at one path a pixel, averaged). "Floor":
+the floor seen directly around the ball's and the ring's caustics, the part this is for.
+
+| Scene | Samples | ms off | ms on | Floor relMSE off | on | Floor, denoised: off | on | Whole image relMSE off | on |
+|---|---|---|---|---|---|---|---|---|---|
+| A glass ball and a metal ring, a 10 cm lamp | 4 | 86 | 90 | 25.4 | 0.0088 | 0.0023 | 0.00011 | 6.28 | 0.43 |
+| | 16 | 296 | 321 | 1.59 | 0.0022 | 0.0024 | 0.00004 | 1.23 | 0.11 |
+| | 64 | 1,132 | 1,227 | 1.02 | 0.00053 | 0.0018 | 0.00002 | 0.28 | 0.062 |
+| | 256 | 4,445 | 4,834 | 0.24 | 0.00014 | 0.0017 | 0.00001 | 0.069 | 0.013 |
+| The same, a 1.5 m lamp | 16 | 311 | 331 | 0.0196 | 0.0028 | 0.00023 | 0.00005 | 0.0051 | 0.0018 |
+| | 256 | 4,575 | 4,951 | 0.00096 | 0.00017 | 0.00003 | 0.00001 | 0.0003 | 0.0001 |
+| The same, a point light | 16 | 338 | 381 | no caustic | 0.0041 | 0.0034 | 0.00014 | 64 | 0.021 |
+| | 256 | 5,132 | 5,830 | no caustic | 0.00025 | 0.0027 | 0.00003 | 6.5 | 2.8 |
+| The same, a mirror on the wall | 16 | 294 | 314 | 7.44 | 0.0135 | 0.0045 | 0.00013 | 6.86 | 2.11 |
+| | 256 | 4,517 | 4,819 | 0.69 | 0.00082 | 0.0028 | 0.00003 | 0.36 | 0.11 |
+
+- **Time to a quality, the small lamp:** 4 samples with the kernel (90 ms) are 27 times nearer the long render on
+  that floor than 256 without (4.4 s). three-gpu-pathtracer at 64 samples: 2.2 s, floor relMSE 1.31 (ours with the
+  kernel at 64: 1.2 s, 0.00053).
+- **A point light and the sun** throw no caustic at all without the kernel (no path from the eye can find a light
+  without a size through glass): the floor is 2% too dark there, and stays so after denoising. With it the floor's
+  mean is within 0.05% of the long render.
+- **After denoising** the caustics stay: the floor's mean is within 0.2% of the long render at 16 samples (without
+  the kernel 1.9% to 6.6% darker: the denoiser takes the bright dots away with their light).
+- **No light lost or gained:** the whole image's mean is within 0.1% of the long render's at 16 samples and more on
+  the four scenes above; a long render with the kernel against one without, small and large lamp: 1.0002 and 0.9999.
+  A point light against a 2 cm ball that sends the same light: 0.7% apart (the ball's triangles are that much less
+  than a ball). The sun in an upright mirror at 45°: the patch on the floor is 2.0003 times the floor beside it
+  (2 is right).
+- **The same bits** twice, also with other tiles and four samples at a time, in all nine scenes: the kernel's sums
+  are whole numbers (1/1024 of a unit, rounded up or down by chance), 64 bits a colour, added atomically.
+- **What it costs.** Nothing where it has nothing to do: without a link, or with only the sky or large lamps, the
+  scene's shader is the one it had (sky balls and glass balls: the same bits and times on and off). Where it works:
+  5% to 14% more time on the ball-and-ring scenes, 10% to 12% on lamp balls, about 35% on cut glass in the sun, 26%
+  on the water (many links, long paths from the lamp), and 32 bytes a pixel (28 MiB here). A seventh storage buffer
+  in the kernel's stage, under the default 8.
+
+| Other scenes | Samples | ms off | ms on | relMSE off | on | Denoised: off | on | Mean over long: off | on |
+|---|---|---|---|---|---|---|---|---|---|
+| Cut glass in the sun (a faceted ball and a twelve-sided glass on a table) | 16 | 205 | 273 | 7.5 | 7.0 | 0.0058 | 0.0011 | 0.968 | 0.989 |
+| | 256 | 3,105 | 4,150 | 63 | 47 | 0.0052 | 0.0009 | 0.985 | 0.993 |
+| Rippled water over the floor (all of it seen through the water) | 16 | 447 | 546 | 66 | 46 | 0.061 | 0.046 | 1.017 | 1.014 |
+| | 256 | 6,458 | 8,144 | 3.9 | 2.7 | 0.088 | 0.083 | 1.002 | 1.000 |
+| Lamp balls (a point, a spot and a directional light) | 16 | 356 | 396 | 1.17 | 0.70 | 0.0050 | 0.0052 | 0.998 | 1.000 |
+| | 256 | 5,456 | 6,100 | 0.145 | 0.092 | 0.0048 | 0.0050 | 1.000 | 1.000 |
+| Glass balls (a 3 m lamp: left to the paths from the eye) | 256 | 7,480 | 7,476 | 0.0023 | 0.0023 | 0.0006 | 0.0006 | 1.000 | 1.000 |
+| Sky balls (the sky alone) | 256 | 5,800 | 5,805 | 0.057 | 0.057 | 0.0046 | 0.0046 | 1.000 | 1.000 |
+
+- **Cut glass in the sun:** the bright patches under the glass are there with the kernel and not without (the
+  mean without is 1.5% to 3% under the long render; three-gpu-pathtracer's is 3.2% under, it has none either). The
+  whole-image errors are large both ways and say little: they are a few very bright dots where the sun is found
+  through glass by chance, in the long render too.
+- **Not helped: caustics seen through glass or water, or in a mirror.** A point on the floor under water cannot be
+  joined to the eye in a straight line, so these stay with the paths from the eye: bright dots at low counts, gone
+  after denoising with some of their light (the water: 14% dark at 16 samples denoised, either way). They need
+  photons kept where they land, or a search for the bent path. The kernel's first half, a path from a lamp towards
+  the links with what it carries, is what a photon pass would start from.
+- **Known costs, not yet looked into further:** weighing a lamp the path's own ray hits costs the path kernel 13%
+  to 16% in scenes with much glass when written the plain way (the compiler's doing: the same arithmetic on other
+  bits of the same word costs nothing). It is paid only where emitting surfaces are covered, which is why large
+  lamps are left out; skipping the shadow ray where the light's kernel has the whole share took the same cost out
+  of the other weight.
+- **Choices measured.** Paths aimed at the ball around the links against paths sent every way: the same floor
+  error with a sixteenth of the paths. Paths a pixel and sample, small lamp, 16 samples (floor relMSE, ms): 1:
+  0.0004, 770; 1/4: 0.0008, 451; 1/16: 0.0022, 321 to 368. 1/16 is the default: more is cleaner on that floor for
+  its time, but the rest of the picture pays for it. A lamp of 0.69 sr (glass balls) gained nothing for 27% more
+  time and is left out by the 0.25 sr rule; one of 0.16 sr (the 1.5 m lamp) is 7 times better on the floor for 6%
+  to 8%.
+
+Pictures (16 samples off, on, the long render; under them both denoised and 64 samples on; close-ups; beside
+three-gpu-pathtracer): `out/show/caustics/`.
 
 ## Stage 3b, first part: texture maps and the dielectric's shiny layer
 

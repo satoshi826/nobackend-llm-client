@@ -5,7 +5,7 @@ import { evalBsdf, layerF0, sampleBsdf, thinAlpha, type Surface } from './cpu/bs
 import { extractCamera, extractScene, type ObjectLike } from './extract.ts';
 import { renderCpu, type Strategy } from './cpu/render.ts';
 import { Tracer } from './cpu/trace.ts';
-import { FEATURE_AREA, FEATURE_COAT, FEATURE_UV_TRANSFORM, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_TINT, LIGHT_WORDS, MATERIAL_WORDS, prepareScene, readTables, TRIANGLE_WORDS } from './prepare.ts';
+import { FEATURE_AREA, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, FEATURE_COAT, FEATURE_UV_TRANSFORM, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_TINT, LIGHT_WORDS, MATERIAL_WORDS, prepareScene, readTables, TRIANGLE_WORDS } from './prepare.ts';
 import { punctualAt, spotShare } from './punctual.ts';
 import { hash32, independent as random, pixelKey, sobol } from './rng.ts';
 import type { Camera, RenderOptions, Scene, Wrap } from './scene.ts';
@@ -741,5 +741,45 @@ describe('lights without a size', () => {
     expect([both.lightCount, both.punctualCount]).toEqual([2, 3]);
     expect(at(both.floats, both.lights + 2 * LIGHT_WORDS)).toBe(-2);
     expect(prepareScene(cornell().scene).features & FEATURE_PUNCTUAL).toBe(0);
+  });
+});
+
+describe('caustics', () => {
+  // A floor, a small triangle two units up that the material given is on, and a third triangle that may emit
+  const scene = (link: Scene['materials'][number], lamp: boolean, lights?: Scene['lights'], size = 1): Scene => ({
+    meshes: [{ positions: new Float32Array([-9, 0, -9, 9, 0, -9, 0, 0, 9, 1, 2, 1, 2, 2, 1, 1, 2, 2, 0, 5, 0, size, 5, 0, 0, 5, size]), materials: new Uint32Array([0, 1, 2]) }],
+    materials: [{ baseColor: [1, 1, 1], metallic: 0, roughness: 1, emission: [0, 0, 0] }, link, { baseColor: [0, 0, 0], metallic: 0, roughness: 1, emission: lamp ? [5, 5, 5] : [0, 0, 0] }],
+    instances: [{ mesh: 0, material: 0 }],
+    environment: [1, 1, 1],
+    ...(lights ? { lights } : {})
+  });
+  const mirror = { baseColor: [1, 1, 1], metallic: 1, roughness: 0.1, emission: [0, 0, 0] } as const;
+
+  it('are looked for from the lamps where a scene has a smooth metal or clear glass and a lamp that is not the sky', () => {
+    const glass = { baseColor: [1, 1, 1], metallic: 0, roughness: 0, emission: [0, 0, 0], transmission: 1 } as const;
+    const on = (s: Scene): boolean => (prepareScene(s).features & FEATURE_CAUSTICS) !== 0;
+    expect(on(scene(mirror, true))).toBe(true);
+    expect(on(scene(glass, true))).toBe(true);
+    expect(on(scene(mirror, false, [{ kind: 'directional', direction: [0, -1, 0], irradiance: [1, 1, 1] }]))).toBe(true);
+    // The sky alone; a rough metal; frosted glass
+    expect(on(scene(mirror, false))).toBe(false);
+    expect(on(scene({ ...mirror, roughness: 0.3 }, true))).toBe(false);
+    expect(on(scene({ ...glass, roughness: 0.5 }, true))).toBe(false);
+    expect(prepareScene(scene(mirror, false)).links).toEqual([0, 0, 0, 0]);
+  });
+
+  it('leave a lamp that is large from where the mirrors are to the paths from the eye', () => {
+    const sun: Scene['lights'] = [{ kind: 'directional', direction: [0, -1, 0], irradiance: [1, 1, 1] }];
+    expect(prepareScene(scene(mirror, true)).features & FEATURE_CAUSTIC_LAMPS).not.toBe(0);
+    expect(prepareScene(scene(mirror, true, undefined, 6)).features & (FEATURE_CAUSTICS | FEATURE_CAUSTIC_LAMPS)).toBe(0);
+    // With a light without a size beside it the kernel works for that one alone
+    expect(prepareScene(scene(mirror, true, sun, 6)).features & (FEATURE_CAUSTICS | FEATURE_CAUSTIC_LAMPS)).toBe(FEATURE_CAUSTICS);
+  });
+
+  it('are aimed at a ball that holds the triangles of those materials and no more', () => {
+    const [x, y, z, r] = prepareScene(scene(mirror, true)).links;
+    expect([x, y, z]).toEqual([1.5, 2, 1.5]);
+    expect(r).toBeCloseTo(Math.SQRT1_2, 3);
+    expect(r).toBeGreaterThanOrEqual(Math.SQRT1_2);
   });
 });

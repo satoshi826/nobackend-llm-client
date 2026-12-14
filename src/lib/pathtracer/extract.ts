@@ -62,6 +62,18 @@ function uvTransform(source: TextureLike): Texture['transform'] {
   return made.every((x, i) => x === (i === 0 || i === 4 ? 1 : 0)) ? undefined : made;
 }
 
+/**
+ * Whether two maps read the same picture at the same places. (three.js's glTF loader makes a texture object of its
+ * own for each map that has a transform, so one picture of roughness and metalness comes as two objects.)
+ */
+function sameTexture(a: TextureLike | null | undefined, b: TextureLike | null | undefined): boolean {
+  if (!a || !b) return !a && !b;
+  if (a === b) return true;
+  const [ta, tb] = [uvTransform(a), uvTransform(b)];
+  const placed = ta === undefined || tb === undefined ? ta === tb : ta.every((x, i) => x === tb[i]);
+  return placed && a.image === b.image && (a.wrapS ?? 1001) === (b.wrapS ?? 1001) && (a.wrapT ?? 1001) === (b.wrapT ?? 1001) && (a.flipY ?? false) === (b.flipY ?? false) && (a.channel ?? 0) === (b.channel ?? 0);
+}
+
 interface MaterialLike {
   /** three.js's numbers: 0 the front only, 1 the back only, 2 both. Without it: both. */
   side?: number;
@@ -221,7 +233,7 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
     const emissive = source.emissive ?? { r: 0, g: 0, b: 0 };
     const intensity = source.emissiveIntensity ?? 1;
     const surfaceMap = source.roughnessMap ?? source.metalnessMap;
-    if ((source.roughnessMap ?? null) !== (source.metalnessMap ?? null)) throw new Error('A material whose roughness and metalness are not in one texture (as glTF has them) is not supported');
+    if (!sameTexture(source.roughnessMap, source.metalnessMap)) throw new Error('A material whose roughness and metalness are not in one texture (as glTF has them) is not supported');
     const made: Material = {
       baseColor: [color.r, color.g, color.b],
       metallic: source.metalness ?? 0,

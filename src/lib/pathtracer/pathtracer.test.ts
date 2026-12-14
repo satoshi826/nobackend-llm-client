@@ -618,6 +618,18 @@ describe('taking a scene from three.js', () => {
     expect(() => read({ channel: 1 })).toThrow(/set 1 is not supported/);
   });
 
+  it('takes roughness and metalness from one picture, also where each map is an object of its own', () => {
+    const image = { width: 1, height: 1, data: new Uint8Array([255, 128, 64, 255]) };
+    const read = (material: object): Scene => extractScene({ matrixWorld: identity, children: [{ isMesh: true, geometry, material, matrixWorld: identity, children: [] }] }, [0, 0, 0]);
+    const placed = { image, repeat: { x: 2, y: 2 } };
+    const scene = read({ roughnessMap: { ...placed }, metalnessMap: { ...placed } });
+    expect(scene.textures?.length).toBe(1);
+    expect(scene.materials[0]?.metallicRoughnessTexture).toBe(0);
+    expect(() => read({ roughnessMap: { ...placed }, metalnessMap: { image } })).toThrow(/not in one texture/);
+    expect(() => read({ roughnessMap: { ...placed }, metalnessMap: { ...placed, image: { ...image } } })).toThrow(/not in one texture/);
+    expect(() => read({ roughnessMap: { ...placed } })).toThrow(/not in one texture/);
+  });
+
   it('makes one mesh in world space of the whole scene, each triangle naming its material', () => {
     const scene = extractScene(root, [1, 1, 1]);
     expect(scene.instances).toEqual([{ mesh: 0, material: 0 }]);

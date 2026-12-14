@@ -5,7 +5,8 @@
 // material its color, metalness, roughness, emissive color and intensity, specularIntensity and specularColor, ior, clearcoat and its roughness, sheen with its colour and roughness, iridescence with its film's index and thickness, anisotropy and its rotation, alphaTest, opacity and
 // the maps for color, normal, roughness with metalness, and emission, and its side; point, spot and directional
 // lights (a point or spot light's decay is taken as 2, which is three.js's default) and rectangular area lights. Not
-// read yet: the background and environment maps, the other maps, texture transforms, skinning and morph targets.
+// read yet: the background and environment maps, the other maps, the second set of uvs (a texture on it is refused),
+// skinning and morph targets.
 import type { AreaLight, Camera, Instance, Material, Mesh, PunctualLight, Scene, Texture, Wrap } from './scene.ts';
 import type { Vec3 } from './vec.ts';
 

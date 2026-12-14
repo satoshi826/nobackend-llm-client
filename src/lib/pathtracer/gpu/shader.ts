@@ -45,8 +45,11 @@ const CACHE_ROUGHNESS = 0.3;
 /** What is kept of one sample: radiance up to CACHE_MOST, in steps of 1 / CACHE_UNIT */
 const CACHE_UNIT = 1024;
 const CACHE_MOST = 64;
-/** One sample in this many goes on past a cell it could end in, to the next: so the cells' light keeps being added to */
-const CACHE_TRAIN = 4;
+/**
+ * One sample in this many leaves light in the cells and ends in none: the last but one of each four, so that none
+ * is the last before the cells take in (renderer.ts CACHE_STRETCH)
+ */
+export const CACHE_LEAVES = 4;
 /** Bytes before the paths in their buffer: the counters */
 export const PATH_HEADER_BYTES = 16;
 /** Where among them the count of paths left for the third kernel is */
@@ -1350,9 +1353,9 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
   }
   if (${has(FEATURE_CACHE)}) {
     if (bounce == 0u) { (*kept) = Kept(); }
-    // One sample in ${CACHE_TRAIN} leaves light in the cells and ends in none (what the cells hold is then no cell's
+    // One sample in ${CACHE_LEAVES} leaves light in the cells and ends in none (what the cells hold is then no cell's
     // light passed on, which adds up what a cell is off by); the others end in a cell and leave nothing
-    let training = index % ${CACHE_TRAIN}u == 0u;
+    let training = index % ${CACHE_LEAVES}u == ${CACHE_LEAVES - 2}u;
     var wanted = training;
     if (bounce > 0u) { wanted = select((*path).lastPdf >= 0.0 && (*path).lastPdf < ${CACHE_WIDE}.0, (*kept).second.y == 0u && all((*path).throughput > vec3f(0.0)), training); }
     if (wanted && sp.roughness >= ${CACHE_ROUGHNESS} && sp.metallic < 0.5 && glass.w == 0.0 && !(emits && power > 0.0)) {
@@ -1629,6 +1632,18 @@ fn settle(slot: u32, pixel: u32, path: Path) {
 
 // Only the paths with a way to a light to follow are left for the third kernel, in a line: its groups of threads
 // are full of work or have none
+// The sample before the one with this index goes into the cells: it is the light that left its first surface towards
+// the camera; what its path gathered after the second, over what light was worth there, is the light that left the
+// second
+fn leave(slot: u32, key: u32, index: u32, kept: Kept) {
+  if (kept.firstMark == 0u && kept.second.y == 0u) { return; }
+  let sample = work[slot].lamps[0].brings;
+  if (!finite(sample)) { return; }
+  let chance = hash32(key ^ hash32(index + 0x68bc21ebu));
+  if (kept.firstMark != 0u) { keep(kept.first, kept.firstMark, sample, chance); }
+  if (kept.second.y != 0u) { keep(kept.second.x, kept.second.y, (sample - kept.gathered) / kept.worth, hash32(chance + 2u)); }
+}
+
 @compute @workgroup_size(${GROUP})
 fn shade(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= params.sliceCount) { return; }
@@ -1641,21 +1656,18 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
   let key = pixelKey(params.seed, params.frame, pixel);
   var lamps = array<Shadow, 2>();
   var kept = Kept();
-  if (${has(FEATURE_CACHE)}) {
+  // Only the samples that leave light in the cells (advance) have a Kept to carry
+  let leaves = index % ${CACHE_LEAVES}u == ${CACHE_LEAVES - 2}u;
+  if (${has(FEATURE_CACHE)} && ((leaves && path.bounce != 0u) || (path.bounce == 0u && index % ${CACHE_LEAVES}u == ${CACHE_LEAVES - 1}u))) {
     kept = keptOf(slot);
-    if (path.bounce == 0u && (kept.firstMark != 0u || kept.second.y != 0u)) {
-      // The sample before this one is the light that left its first surface towards the camera; what its path
-      // gathered after the second, over what light was worth there, is the light that left the second
-      let sample = work[slot].lamps[0].brings;
-      if (finite(sample)) {
-        let chance = hash32(key ^ hash32(index + 0x68bc21ebu));
-        if (kept.firstMark != 0u) { keep(kept.first, kept.firstMark, sample, chance); }
-        if (kept.second.y != 0u) { keep(kept.second.x, kept.second.y, (sample - kept.gathered) / kept.worth, hash32(chance + 2u)); }
-      }
+    if (path.bounce == 0u) {
+      // A Kept is used once: the slot is another tile's paths' too
+      leave(slot, key, index, kept);
+      keepFor(slot, Kept());
     }
   }
   if (!advance(&path, key, index, work[slot].hit, &lamps, &kept)) { path.bounce = 0u; }
-  if (${has(FEATURE_CACHE)}) { keepFor(slot, kept); }
+  if (${has(FEATURE_CACHE)} && leaves) { keepFor(slot, kept); }
   state.paths[slot] = path;
   if (lamps[0].key == 0u && lamps[1].key == 0u) {
     settle(slot, pixel, path);
@@ -1674,6 +1686,18 @@ fn shadow(@builtin(global_invocation_id) id: vec3u) {
   lit(&path, work[slot].lamps);
   settle(slot, placePixel(params.tileStart + slot), path);
   if (cutoffs > 0u) { atomicAdd(&state.cutoff, cutoffs); }
+}
+
+// Where a render stops after a sample that leaves light in the cells, no next sample starts to do it: this does,
+// for a tile's paths, before another tile's take their place
+@compute @workgroup_size(${GROUP})
+fn flush(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x >= params.sliceCount) { return; }
+  let slot = params.sliceStart + id.x;
+  let pixel = placePixel(params.tileStart + slot);
+  if (pixel == NONE) { return; }
+  leave(slot, pixelKey(params.seed, params.frame, pixel), u32(accum[pixel].w), keptOf(slot));
+  keepFor(slot, Kept());
 }
 
 // What the samples left in the cells since the last time goes to what a path may end with

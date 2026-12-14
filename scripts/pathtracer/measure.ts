@@ -249,6 +249,25 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
       out[`${scene}: every feature built into the shader`] = own.pixels && all.pixels ? apart(own.pixels, all.pixels) : `failed: ${own.error ?? all.error}`;
       out[`${scene}: cut up differently`] = own.ok && cut.ok ? sameBits(own.pixels, cut.pixels) : `failed: ${own.error ?? cut.error}`;
     }
+    // The cache of light (a trial): which ways of cutting the work up leave its image the same
+    const cached = { ...base, cache: true };
+    const firstCached = await run(browser, cached);
+    const cachedVariants: Record<string, Config> = {
+      'a second run': cached,
+      'in a worker, with an OffscreenCanvas': { ...cached, where: 'ours-worker' },
+      'slices of 4,096 pixels': { ...cached, schedule: { slicePixels: 4096 } },
+      'a time budget of 2 ms a dispatch': { ...cached, schedule: { budgetMs: 2 } },
+      'faked default limits': { ...cached, lowLimits: 'default' },
+      'tiles of 10,000 pixels': { ...cached, schedule: { tilePixels: 10000 } },
+      'reached 16 samples at a time': { ...cached, steps: 16 },
+      'reached 5 samples at a time, in tiles of 10,000 pixels': { ...cached, steps: 5, schedule: { tilePixels: 10000 } },
+      'reached 7 samples at a time': { ...cached, steps: 7 },
+      'reached 7 samples at a time, in tiles of 10,000 pixels': { ...cached, steps: 7, schedule: { tilePixels: 10000 } }
+    };
+    for (const [name, cfg] of Object.entries(cachedVariants)) {
+      const other = await run(browser, cfg);
+      out[`with the cache of light: ${name}`] = other.ok ? sameBits(firstCached.pixels, other.pixels) : `failed: ${other.error}`;
+    }
     const seed = await run(browser, { ...base, seed: 2 });
     out['another seed (must differ)'] = seed.ok ? !sameBits(first.pixels, seed.pixels) : `failed: ${seed.error}`;
     return out;
@@ -564,16 +583,28 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
       'Sponza with its maps': { scene: 'sponza_maps', bounces: 13 },
       'Sponza, plain surfaces': { scene: 'sponza', bounces: 13 },
       'dark rooms': { scene: 'held_dark', bounces: 16 },
-      'open room': { scene: 'open_room', bounces: 8 }
+      'open room': { scene: 'open_room', bounces: 8 },
+      'glass balls': { scene: 'glass_balls', bounces: 17 },
+      'caustics: a small lamp': { scene: 'caustic_small', bounces: 13 },
+      'caustics: the sun': { scene: 'caustic_sun', bounces: 13 },
+      'lamp balls': { scene: 'lamp_balls', bounces: 13 },
+      'sky balls': { scene: 'sky_balls', bounces: 13 },
+      'shiny balls': { scene: 'shiny_balls', bounces: 13 },
+      'coat balls': { scene: 'coat_balls', bounces: 13 },
+      'panes that are partly there': { scene: 'blend_panes', bounces: 13 },
+      'textured panels': { scene: 'board_panels', bounces: 13 },
+      'caustics: water over the floor': { scene: 'caustic_water', bounces: 13 },
+      'field of instances': { scene: 'held_field', bounces: 13 }
     };
     const longSamples = 4096;
     const mean = (image: Float32Array): number => image.reduce((a, x, i) => (i % 4 === 3 ? a : a + x), 0) / ((image.length / 4) * 3);
     mkdirSync(join(OUT, 'ref'), { recursive: true });
     const out: Record<string, unknown> = {};
     for (const [sceneName, scene] of Object.entries(scenes)) {
-      if (wantedScenes && !wantedScenes.includes(String(scene.scene))) continue;
+      const id = String(scene.scene);
+      if (wantedScenes && !wantedScenes.includes(id)) continue;
       const long = async (name: string, cfg: Config, keep: boolean): Promise<Float32Array> => {
-        const path = join(OUT, 'ref', `${String(scene.scene)}_${name}_${longSamples}.f32`);
+        const path = join(OUT, 'ref', `${id}_${name}_${longSamples}.f32`);
         if (keep && existsSync(path)) return readFloats(path);
         const r = await run(browser, { ...shared, ...scene, ...cfg, spp: longSamples, checkEvery: 16 });
         if (!r.pixels) throw new Error(`${name}: ${r.error}`);

@@ -244,39 +244,56 @@ What was kept, each with the same bits run to run (`measure.ts determinism`: all
     The rectangles of light keep their own test: a ray along a rectangle's diagonal can miss it, which loses one
     part in ten million of its light and lets nothing through.
 
-Tried and set beside the renderer, off unless asked for: **a cache of light** (`RenderOptions.cache`, a trial; a
-hash grid as in SHaRC). It is the one thing here that changes the converged image, so it is not the default.
+Beside the renderer, off unless asked for: **a cache of light** (`RenderOptions.cache`, a trial; a hash grid as
+in SHaRC). It is the one thing here that changes the converged image, and it does not pay in every scene, so it
+is not the default.
 
 - What it does: the scene's surfaces are cut into cells (a grid whose side grows with the distance to the
   camera, one cell for each side a surface faces). One sample in four is followed as without the cache and
   leaves in two cells what light left the surface there (the first surface and the next). The other three end,
   after a wide scatter and a ray longer than two cells, at the first rough surface whose cell holds 32 samples
-  or more, with the cell's mean light. Cells take in what was left every 8 passes, in a kernel of their own, so
-  the bits are the same run to run (`measure.ts cache`: every pair of runs the same). The cells learn only from
-  samples that end in no cell, so a cell's error is not passed on to other cells.
-- Against a render of 4,096 samples without it (1,280×720; ms and relMSE at 256 samples; "off by" is a
-  4,096-sample render with the cache against that one: the image's mean, and relMSE beside what two renders
-  without the cache differ by, which is noise alone):
+  or more, with the cell's mean light. The cells learn only from samples that end in no cell, so a cell's error
+  is not passed on to other cells.
+- The same bits run to run and however the work is cut up (`measure.ts determinism`, its lines "with the cache of
+  light": a worker, slices, a time budget, tiles, 5, 7 or 16 samples at a time, tiles with 5 or 7 at a time: all
+  the same image). For that the cells take in what the samples left when every pixel has 4, 8 and 16 samples
+  and then every 16: a sample reads only what the stretches of samples before its own left.
+- Against a render of 4,096 samples without it (1,280×720, `measure.ts cache`; ms and relMSE at 256 samples;
+  "off by" is a 4,096-sample render with the cache against that one: the image's mean, and relMSE beside what
+  two renders without the cache differ by, which is noise alone):
 
 | Scene | ms, without → with | relMSE, without → with | time × relMSE | The converged image is off by: mean | relMSE (noise alone) |
 |---|---|---|---|---|---|
-| Sponza with its maps | 4,793 → 4,909 | 0.000237 → 0.000213 | −8% | +0.73% | 0.000048 (0.000026) |
-| Sponza, plain surfaces | 6,646 → 6,186 | 0.00195 → 0.00134 | −36% | +0.41% | 0.00029 (0.00014) |
-| Open room | 2,355 → 1,723 | 0.00075 → 0.00042 | −59% | +0.37% | 0.00011 (0.00008) |
-| Dark rooms (held out) | 3,439 → 2,716 | 0.0060 → 0.0023 | −70% | −0.44% | 0.00042 (0.00071) |
+| Dark rooms (held out) | 3,332 → 2,652 | 0.0060 → 0.0023 | −70% | −0.37% | 0.00043 (0.00071) |
+| Open room | 2,273 → 1,728 | 0.00075 → 0.00045 | −54% | +0.46% | 0.00012 (0.00008) |
+| Sponza, plain surfaces | 6,494 → 6,032 | 0.00195 → 0.00134 | −36% | −0.02% | 0.00026 (0.00014) |
+| Textured panels | 1,140 → 1,224 | 0.000133 → 0.000085 | −31% | −0.05% | 0.000012 (0.000011) |
+| Sponza with its maps | 4,673 → 4,725 | 0.000237 → 0.000195 | −16% | +0.07% | 0.000024 (0.000026) |
+| Field of instances (held out) | 2,168 → 2,309 | 0.00037 → 0.00031 | −12% | 0.00% | 0.000038 (0.000041) |
+| Sky balls | 2,803 → 3,137 | 0.041 → 0.034 | −9% | −0.15% | 0.0032 (0.0036) |
+| Panes that are partly there | 2,023 → 2,063 | 0.00054 → 0.00050 | −6% | −0.04% | 0.000064 (0.000062) |
+| Coat balls | 2,380 → 2,630 | 0.00079 → 0.00070 | −2% | −0.14% | 0.000095 (0.000087) |
+| Shiny balls | 2,147 → 2,257 | 0.000216 → 0.000204 | 0% | −0.06% | 0.000023 (0.000022) |
+| Caustics: a small lamp | 3,013 → 3,152 | 0.0128 → 0.0126 | +3% | +0.01% | 0.00064 (0.00071) |
+| Caustics: water over the floor | 3,916 → 4,247 | 2.68 → 2.65 | +7% | −0.15% | 0.21 (0.21) |
+| Caustics: the sun | 2,838 → 3,090 | 49 → 49 | +9% | +0.15% | 19 (29) |
+| Lamp balls | 3,427 → 3,791 | 0.083 → 0.082 | +9% | 0.00% | 0.0088 (0.0053) |
+| Glass balls | 3,878 → 4,494 | 0.00196 → 0.00188 | +11% | 0.00% | 0.00022 (0.00023) |
 
-- So: the same quality in 0.3 to 0.65 of the time where light comes by many bounces, next to nothing in Sponza
-  with its maps (0.92), for an image whose mean is off by under one percent and whose pixels are off by about
-  what 4,096 samples of noise are. At 16 samples the dark rooms' mean is 2.3% low and the open room's 1.0% low
-  (cells still filling); at 256 samples all four are within 0.8%.
+- So: where light comes by many bounces between rough surfaces (rooms, Sponza) the same quality takes 0.3 to
+  0.65 of the time; where the noise is of glass, small lamps or caustics the cache finds little to end paths
+  with and its own work costs 3% to 16% of time. The converged image's mean is within 0.5% everywhere; pixel by
+  pixel it is off by about what 4,096 samples of noise are (twice that in plain Sponza). At 16 samples the
+  means are within 0.4% too, but for the two noisy caustics.
 - A form in which every sample ended in a cell and every sample fed the cells gave much more in the dark rooms
   (time × relMSE −91%) and a mean 3.5% high in the open room, growing with the samples: cells learning from
-  cells. Not kept.
-- What it costs and what is missing: three kernels only (no trial of the forms); 48 MB of cells and 48 bytes a
-  path; no checkpoints; a fixed number of cells (2^20: two places that fall on one cell are found out and the
-  cell is not used); the same bits were checked for a render run twice, not for one cut into tiles or slices
-  another way; light that the caustics' kernel brings is not in the cells; a camera that moves starts the cells
-  again. Renders without it: the same bits, and the bench's times within its spread (+0.5%).
+  cells. Not kept. Nor a form in which the cells took in every 8 passes (a little faster, and the image changed
+  with the tiles and with the samples reached at a time).
+- What it costs and what is missing: three kernels only (no trial of the forms) and two small ones more to
+  compile; 48 MB of cells and 48 bytes a path; no checkpoints; a fixed number of cells (2^20: two places that
+  fall on one cell are found out and the cell is not used); light that the caustics' kernel brings is not in
+  the cells; a camera that moves starts the cells again; nothing yet tells for a scene whether it pays. Renders
+  without it: the same bits, and the bench's times within its spread (±2% from one session to another).
 
 Where the time goes (the numbers behind what was tried):
 

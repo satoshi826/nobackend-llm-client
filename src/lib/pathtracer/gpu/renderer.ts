@@ -7,7 +7,7 @@
 import { ALL_FEATURES, FEATURE_CACHE, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, prepareScene, type PreparedScene } from '../prepare.ts';
 import { cameraBasis, type Camera, type RenderOptions, type Scene } from '../scene.ts';
 import { at } from '../vec.ts';
-import { BLOCK, CACHE_CELLS, CELL_BYTES, FUNCTIONS, GROUP, GUIDES, KERNEL, LIGHT, SPLAT_UNIT, PARAMS_BYTES, PATH_BYTES, PATH_HEADER_BYTES, PRESENT, QUEUED_OFFSET, WORK_BYTES } from './shader.ts';
+import { BLOCK, CACHE_CELLS, CACHE_LEAVES, CELL_BYTES, FUNCTIONS, GROUP, GUIDES, KERNEL, LIGHT, SPLAT_UNIT, PARAMS_BYTES, PATH_BYTES, PATH_HEADER_BYTES, PRESENT, QUEUED_OFFSET, WORK_BYTES } from './shader.ts';
 
 /** The most samples a pixel takes: its sum is a 32-bit float, and past this the last samples would be rounded away */
 export const MAX_SAMPLES = 65536;
@@ -17,8 +17,12 @@ export const MAX_SAMPLES = 65536;
 // it is asked every few passes
 const DEFAULT_SEGMENTS = 1;
 const DEFAULT_CHECK_EVERY = 8;
-/** Passes between two times the cache takes in what the samples left */
-const CACHE_EVERY = 8;
+/**
+ * The cache of light takes in what the samples left when every pixel has 4, 8 and 16 samples and then every so many:
+ * a sample reads only what the stretches of samples before its own left, so the image does not depend on how the
+ * work is cut up
+ */
+const CACHE_STRETCH = 16;
 
 export type Kernels = 'one' | 'three';
 
@@ -186,7 +190,7 @@ export class Renderer {
   private context: GPUCanvasContext | null = null;
   private presentPipeline: GPURenderPipeline | null = null;
   // The render in progress: what it renders, its buffers and how far it is
-  private current: { key: string; scene: Scene; pixels: number; tilePixels: number; accum: GPUBuffer; paths: GPUBuffer; bindings: GPUBindGroup; pipeline: GPUComputePipeline; features: number; three: Three | null; choice: Choice; making: Promise<void> | null; cache: GPUBuffer | null; passes: number; tile: number; samples: number; light: LightWork | null } | null = null;
+  private current: { key: string; scene: Scene; pixels: number; tilePixels: number; accum: GPUBuffer; paths: GPUBuffer; bindings: GPUBindGroup; pipeline: GPUComputePipeline; features: number; three: Three | null; choice: Choice; making: Promise<void> | null; cache: GPUBuffer | null; merged: number; passes: number; tile: number; samples: number; light: LightWork | null } | null = null;
   private slicePixels = 65536;
 
   private constructor(device: GPUDevice) {
@@ -251,7 +255,7 @@ export class Renderer {
     let made = this.threePipelines.get(features);
     if (!made) {
       const layout = this.device.createPipelineLayout({ bindGroupLayouts: [this.layout, this.workLayout] });
-      made = Promise.all(['trace', 'shade', 'shadow', 'merge'].map((entryPoint) => this.device.createComputePipelineAsync({ layout, compute: { module: this.module, entryPoint, constants: { FEATURES: features } } })));
+      made = Promise.all(['trace', 'shade', 'shadow', 'merge', 'flush'].map((entryPoint) => this.device.createComputePipelineAsync({ layout, compute: { module: this.module, entryPoint, constants: { FEATURES: features } } })));
       this.threePipelines.set(features, made);
     }
     return made;
@@ -287,6 +291,43 @@ export class Renderer {
    * another renderer stopped.
    */
   async render(scene: Scene, camera: Camera, options: RenderOptions, schedule: Schedule = {}, from?: Checkpoint): Promise<RenderResult> {
+    if (!options.cache) return this.reach(scene, camera, options, schedule, from);
+    if (from) throw new Error('A render with the cache of light is not taken up from a checkpoint');
+    const { device } = this;
+    const key = JSON.stringify([camera, { ...options, samples: 0 }]);
+    const total: RenderResult = { done: false, passes: 0, dispatches: 0, dropped: 0, cutoff: 0, kernels: 'three' };
+    for (;;) {
+      const before = this.current;
+      const merged = before && before.key === key && before.scene === scene ? before.merged : 0;
+      const stretch = merged < 4 ? 4 : merged < CACHE_STRETCH ? merged * 2 : merged + CACHE_STRETCH;
+      const end = Math.min(options.samples, stretch);
+      const left = schedule.maxPasses === undefined ? undefined : schedule.maxPasses - total.passes;
+      const part = await this.reach(scene, camera, { ...options, samples: end }, { ...schedule, kernels: 'three', maxPasses: left });
+      total.passes += part.passes;
+      total.dispatches += part.dispatches;
+      total.dropped = part.dropped;
+      total.cutoff = part.cutoff;
+      if (!part.done) return total;
+      const current = this.current;
+      if (end === stretch && current?.three) {
+        const encoder = device.createCommandEncoder();
+        const pass = encoder.beginComputePass();
+        pass.setBindGroup(0, current.bindings);
+        pass.setBindGroup(1, current.three.bindings);
+        pass.setPipeline(current.three.pipelines[3] ?? current.pipeline);
+        pass.dispatchWorkgroups(CACHE_CELLS / GROUP);
+        pass.end();
+        device.queue.submit([encoder.finish()]);
+        current.merged = end;
+      }
+      if (end >= options.samples) break;
+    }
+    total.done = true;
+    return total;
+  }
+
+  /** The render up to options.samples, with the kernels as they are */
+  private async reach(scene: Scene, camera: Camera, options: RenderOptions, schedule: Schedule, from?: Checkpoint): Promise<RenderResult> {
     const { device } = this;
     if (options.samples > MAX_SAMPLES) throw new Error(`At most ${MAX_SAMPLES} samples for a pixel`);
     const pixels = options.width * options.height;
@@ -315,7 +356,7 @@ export class Renderer {
       const choices = this.upload(scene).choices;
       const choice = choices.get(features) ?? { kept: null, tried: { one: { ms: 0, places: 0, count: -1 }, three: { ms: 0, places: 0, count: -1 } } };
       choices.set(features, choice);
-      this.current = { key, scene, pixels, tilePixels, accum, paths, bindings, pipeline, features, three: null, choice, making: null, cache: (features & FEATURE_CACHE) !== 0 ? this.storage('the cache of light', (CACHE_CELLS + tilePixels) * CELL_BYTES) : null, passes: 0, tile: from?.tile ?? 0, samples: options.samples, light };
+      this.current = { key, scene, pixels, tilePixels, accum, paths, bindings, pipeline, features, three: null, choice, making: null, cache: (features & FEATURE_CACHE) !== 0 ? this.storage('the cache of light', (CACHE_CELLS + tilePixels) * CELL_BYTES) : null, merged: 0, passes: 0, tile: from?.tile ?? 0, samples: options.samples, light };
     }
     const current = this.current;
     // More samples than the render was going for: every tile has work again
@@ -328,7 +369,6 @@ export class Renderer {
     // does not wait for the three kernels: until they are compiled, the one kernel works.
     // The cache of light is the three kernels'
     const asked = current.cache ? 'three' : (schedule.kernels ?? ((schedule.segments ?? DEFAULT_SEGMENTS) > 1 ? 'one' : undefined));
-    if (current.cache && from) throw new Error('A render with the cache of light is not taken up from a checkpoint');
     const { choice } = current;
     if (!current.three && (asked ?? choice.kept) !== 'one') {
       const made = (current.making ??= this.three(current.features).then((pipelines) => {
@@ -410,18 +450,6 @@ export class Renderer {
             }
           }
         }
-        if (current.cache && current.three && current.passes % CACHE_EVERY === CACHE_EVERY - 1) {
-          // What these passes' samples left in the cells goes to what a path may end with: between passes, so every
-          // path of a pass reads the same, however the pass is cut into dispatches
-          const encoder = device.createCommandEncoder();
-          const pass = encoder.beginComputePass();
-          pass.setBindGroup(0, current.bindings);
-          pass.setBindGroup(1, current.three.bindings);
-          pass.setPipeline(current.three.pipelines[3] ?? current.pipeline);
-          pass.dispatchWorkgroups(CACHE_CELLS / GROUP);
-          pass.end();
-          device.queue.submit([encoder.finish()]);
-        }
         result.passes++;
         current.passes++;
         if (result.passes % (schedule.checkEvery ?? DEFAULT_CHECK_EVERY) !== 0 && result.passes !== schedule.maxPasses) continue;
@@ -429,6 +457,20 @@ export class Renderer {
         result.dropped = at(counters, 1);
         result.cutoff = at(counters, 2);
         if (at(counters, 0) === 0) break;
+      }
+      const flush = current.three?.pipelines[4];
+      if (current.cache && current.three && flush && options.samples % CACHE_LEAVES === CACHE_LEAVES - 1) {
+        // The tile's last sample left light for the cells that no next sample is there to put in them
+        words.set([tileStart, tileCount, 0, tileCount], 20);
+        device.queue.writeBuffer(this.params, 0, block);
+        const encoder = device.createCommandEncoder();
+        const pass = encoder.beginComputePass();
+        pass.setBindGroup(0, current.bindings);
+        pass.setBindGroup(1, current.three.bindings);
+        pass.setPipeline(flush);
+        pass.dispatchWorkgroups(Math.ceil(tileCount / GROUP));
+        pass.end();
+        device.queue.submit([encoder.finish()]);
       }
     }
     // The light's kernel: a round for each sample, once the paths from the eye are done

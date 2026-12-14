@@ -43,6 +43,8 @@ export interface Surface {
    * none.
    */
   coat?: { strength: number; alpha: number; once: number; edge: number };
+  /** What the metal reflects head-on, where a thin film makes it another colour than baseColor (iridescence.ts) */
+  mirror?: Vec3;
   /**
    * Sheen over the surface and under the coat: its colour, its roughness, and `albedo`, the table's sheen for wo and
    * that roughness (albedo.ts). Without it: none.
@@ -243,7 +245,8 @@ function evalUnder(s: Surface, wo: Vec3, wi: Vec3): { value: Vec3; pdf: number }
     const f0 = at(s.f0, c);
     const layer = f0 + (s.specular - f0) * fresnel;
     const under = s.mitsuba ? 1 - layer : 1 - at(whole, c);
-    return opaque * (base * diffuse * under + layer * specular * regain(s, f0)) + s.metallic * (base + (1 - base) * fresnel) * specular * regain(s, base) + glossy;
+    const mirror = at(s.mirror ?? s.baseColor, c);
+    return opaque * (base * diffuse * under + layer * specular * regain(s, f0)) + s.metallic * (mirror + (1 - mirror) * fresnel) * specular * regain(s, mirror) + glossy;
   };
   const value: Vec3 = [channel(0), channel(1), channel(2)];
   return { value, pdf: (1 - chance.facets - chance.glass) * diffuse + ((chance.facets + chance.glass * mirrored) * g1 * d) / (4 * wo[2]) };

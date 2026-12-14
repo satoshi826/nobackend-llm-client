@@ -8,6 +8,7 @@ import { Renderer, uploadTextures } from '../../src/lib/pathtracer/gpu/renderer.
 import { FUNCTIONS, PARAMS_BYTES } from '../../src/lib/pathtracer/gpu/shader.ts';
 import { environmentPdf, environmentRadiance, sampleEnvironment } from '../../src/lib/pathtracer/environment.ts';
 import { ALL_FEATURES, FEATURE_ENVIRONMENT, FEATURE_PUNCTUAL, FEATURE_TRANSMISSION, LIGHT_WORDS, prepareScene, readTables } from '../../src/lib/pathtracer/prepare.ts';
+import { filmF0 } from '../../src/lib/pathtracer/iridescence.ts';
 import { punctualAt } from '../../src/lib/pathtracer/punctual.ts';
 import { independent, pixelKey, sobol } from '../../src/lib/pathtracer/rng.ts';
 import { cameraBasis, type PunctualLight, type RenderOptions } from '../../src/lib/pathtracer/scene.ts';
@@ -45,7 +46,7 @@ fn probeBsdf(@builtin(global_invocation_id) id: vec3u) {
   let coated = albedoAt(wo.z, sqrt(coat.y));
   // The sheen: its colour and roughness
   let sheen = input[id.x * 8u + 6u];
-  let surface = Surface(a.xyz, a.w, b.x, wi.w, f0, albedo.x, albedo.y, b.y != 0.0, g.x, g.y, g.z != 0.0, through, coat.x, coat.y, coated.x, coated.y, sheen, entriesAt(wo.z, max(sheen.w, 0.07)).z);
+  let surface = Surface(a.xyz, a.w, b.x, wi.w, f0, albedo.x, albedo.y, b.y != 0.0, g.x, g.y, g.z != 0.0, through, coat.x, coat.y, coated.x, coated.y, sheen, entriesAt(wo.z, max(sheen.w, 0.07)).z, input[id.x * 8u + 7u].xyz);
   let e = evalBsdf(surface, wo.xyz, wi.xyz);
   output[id.x * 2u] = vec4f(e.value, e.pdf);
   output[id.x * 2u + 1u] = vec4f(sampleBsdf(surface, wo.xyz, b.z, b.w, wo.w), 0.0);
@@ -60,6 +61,15 @@ fn probeSky(@builtin(global_invocation_id) id: vec3u) {
   let sky = tableWord(15u);
   output[id.x * 2u] = skySample(sky, a.x, a.y);
   output[id.x * 2u + 1u] = vec4f(skyRadiance(sky, d), skyPdf(sky, d));
+}
+
+@compute @workgroup_size(64)
+fn probeFilm(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x * 2u >= arrayLength(&output)) { return; }
+  // The cosine, the film's index and thickness; what the surface reflects head-on without it
+  let a = input[id.x * 2u];
+  output[id.x * 2u] = vec4f(filmF0(a.x, input[id.x * 2u + 1u].xyz, a.y, a.z), 0.0);
+  output[id.x * 2u + 1u] = vec4f(0.0);
 }
 
 @compute @workgroup_size(64)
@@ -102,6 +112,8 @@ export interface ProbeReport {
    * cone's hard edge
    */
   punctual: { cases: number; directionMax: number; irradianceMax: number; edges: number };
+  /** The thin film: what it makes the surface reflect head-on (largest difference) */
+  film: { cases: number; max: number };
   /** The camera's ray and its first hit, for every pixel */
   primary: { pixels: number; sameTriangle: number; directionMax: number; distanceMax: number };
   /** One sample of every pixel, GPU against CPU: how many pixels differ by more than 1e-4 (relative to the larger of the value and 1) */
@@ -183,6 +195,8 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
     bsdfIn[i * 32 + 23] = Math.max((0.03 + 0.97 * u(i, 20)) ** 2, 1e-3);
     // Sheen on one in four
     if (i % 4 === 2) bsdfIn.set([u(i, 21), u(i, 22), u(i, 23), u(i, 24)], i * 32 + 24);
+    // The metal's reflection: the base colour, or another on one in five
+    bsdfIn.set(i % 5 === 3 ? [u(i, 25), u(i, 26), u(i, 27)] : [u(i, 2), u(i, 3), u(i, 4)], i * 32 + 28);
   }
   const bsdfOut = new Float32Array(await run('probeBsdf', cases, cases * 8, { 4: buffer(withGlass.tables), 8: buffer(bsdfIn.buffer) }));
   const f = (i: number): number => bsdfIn[i] ?? 0;
@@ -199,7 +213,8 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
     const [coatOnce, coatEdge] = albedoAt(albedoTable(), 0, wo[2], Math.sqrt(f(b + 23)));
     const coat = { strength: f(b + 19), alpha: f(b + 23), once: coatOnce, edge: coatEdge };
     const sheen = { color: [f(b + 24), f(b + 25), f(b + 26)] as const, roughness: f(b + 27), albedo: sheenAlbedoAt(albedoTable(), 0, wo[2], Math.max(f(b + 27), 0.07)) };
-    const surface = { coat, sheen, baseColor: [f(b), f(b + 1), f(b + 2)] as const, metallic: f(b + 3), alpha: f(b + 4), specular: f(b + 15), f0: [f(b + 20), f(b + 21), f(b + 22)] as const, once, edge, mitsuba: f(b + 5) !== 0, transmission: f(b + 16), eta, thin, through };
+    const mirror = [f(b + 28), f(b + 29), f(b + 30)] as const;
+    const surface = { coat, sheen, mirror, baseColor: [f(b), f(b + 1), f(b + 2)] as const, metallic: f(b + 3), alpha: f(b + 4), specular: f(b + 15), f0: [f(b + 20), f(b + 21), f(b + 22)] as const, once, edge, mitsuba: f(b + 5) !== 0, transmission: f(b + 16), eta, thin, through };
     const expected = evalBsdf(surface, wo, [f(b + 12), f(b + 13), f(b + 14)]);
     [...expected.value, expected.pdf].forEach((x, k) => {
       evalMax = Math.max(evalMax, Math.abs((bsdfOut[i * 8 + k] ?? 0) - x) / Math.max(Math.abs(x), 1e-3));
@@ -238,6 +253,16 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
     sky.pdfMax = Math.max(sky.pdfMax, apart);
     picked.direction.forEach((x, k) => (sky.directionMax = Math.max(sky.directionMax, Math.abs(g(k) - x))));
     radiance.forEach((x, k) => (sky.radianceMax = Math.max(sky.radianceMax, Math.abs(g(4 + k) - x) / Math.max(x, 1e-3))));
+  }
+
+  // The thin film: cosines, colours under it, indices from 1.1 to 2.3 and thicknesses up to 800 nm (one in eight thin enough to fade)
+  const filmIn = new Float32Array(cases * 8);
+  for (let i = 0; i < cases; i++) filmIn.set([0.02 + 0.98 * u(i, 40), 1.1 + 1.2 * u(i, 41), (i % 8 === 0 ? 0.03 : 800) * u(i, 42), 0, u(i, 43), u(i, 44), u(i, 45), 0], i * 8);
+  const filmOut = new Float32Array(await run('probeFilm', cases, cases * 8, { 8: buffer(filmIn.buffer) }));
+  const film = { cases, max: 0 };
+  for (let i = 0; i < cases; i++) {
+    const g = (k: number): number => filmIn[i * 8 + k] ?? 0;
+    filmF0(g(0), [g(4), g(5), g(6)], g(1), g(2)).forEach((x, k) => (film.max = Math.max(film.max, Math.abs((filmOut[i * 8 + k] ?? 0) - x))));
   }
 
   // Lights without a size, whatever the scene: of each kind, with and without a range and a fading edge
@@ -332,6 +357,7 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
     bsdf: { cases, evalMax, sampleMax, noneMismatch },
     sky,
     punctual,
+    film,
     primary: { pixels, sameTriangle, directionMax, distanceMax },
     oneSample: cpu ? { pixels, different: differentPixels, meanGpu, meanCpu } : null
   };

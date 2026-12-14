@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { filmF0 } from './iridescence.ts';
 import { albedoAt, albedoTable, glassAt, glassTable, sheenAlbedoAt } from './albedo.ts';
 import { evalBsdf, layerF0, sampleBsdf, thinAlpha, type Surface } from './cpu/bsdf.ts';
 import { extractCamera, extractScene, type ObjectLike } from './extract.ts';
@@ -138,6 +139,22 @@ describe('traversal', () => {
   });
 });
 
+describe('the thin film', () => {
+  it('leaves the surface as it is where it has no thickness, and stays between nothing and everything', () => {
+    // Seen head-on (within 0.01: the formula keeps a trace of the film's far side)
+    filmF0(1, [0.04, 0.5, 0.9], 1.3, 0).forEach((x, c) => expect(Math.abs(x - ([0.04, 0.5, 0.9][c] ?? 0))).toBeLessThan(0.01));
+    for (const cos of [1, 0.7, 0.3]) {
+      for (const thickness of [100, 250, 400, 700]) {
+        const made = filmF0(cos, [0.04, 0.04, 0.04], 1.3, thickness);
+        made.forEach((x) => expect(x >= 0 && x <= 1).toBe(true));
+      }
+    }
+    // A film of 400 nm colours a surface that reflects 4%: its three differ
+    const [r, g, b] = filmF0(1, [0.04, 0.04, 0.04], 1.3, 400);
+    expect(Math.max(r, g, b) - Math.min(r, g, b)).toBeGreaterThan(0.01);
+  });
+});
+
 describe('the surface', () => {
   const opaque = { transmission: 0, eta: 1.5, thin: false };
   const listed: (Partial<Surface> & Pick<Surface, 'baseColor' | 'metallic' | 'alpha' | 'specular' | 'mitsuba'>)[] = [
@@ -160,6 +177,8 @@ describe('the surface', () => {
     { baseColor: [0.1, 0.2, 0.3], metallic: 0, alpha: 0.25, specular: 1, mitsuba: false, sheen: { color: [0.9, 0.5, 0.2], roughness: 0.9, albedo: 0 } },
     { baseColor: [1, 1, 1], metallic: 1, alpha: 0.25, specular: 0, mitsuba: false, sheen: { color: [1, 1, 1], roughness: 0.2, albedo: 0 } },
     { baseColor: [1, 1, 1], metallic: 0, alpha: 1, specular: 0, mitsuba: false, sheen: { color: [1, 1, 1], roughness: 0.7, albedo: 0 }, coat: { strength: 1, alpha: 0.16, once: 0, edge: 0 } },
+    // A metal whose reflection a thin film has made another colour than its base
+    { baseColor: [1, 1, 1], metallic: 1, alpha: 0.5, specular: 0, mitsuba: false, mirror: [0.9, 0.3, 0.6] },
     // The layer tinted, with an index of refraction of its own, and both on Mitsuba's surface
     { baseColor: [0.7, 0.7, 0.7], metallic: 0, alpha: 0.16, specular: 1, f0: layerF0(1, 1.5, [1, 0.4, 0.1]), mitsuba: false },
     { baseColor: [0.3, 0.6, 0.9], metallic: 0.2, alpha: 0.36, specular: 0.8, f0: layerF0(0.8, 2.2), mitsuba: false },
@@ -516,7 +535,7 @@ describe('taking a scene from three.js', () => {
   });
 
   it('reads the layer\'s colour and index of refraction, and builds the shader for them only then', () => {
-    const tinted = { specularColor: { r: 1, g: 0.5, b: 0.25 }, ior: 1.8, clearcoat: 0.5, clearcoatRoughness: 0.2, sheen: 0.5, sheenColor: { r: 1, g: 0.5, b: 0 }, sheenRoughness: 0.3, transparent: true, opacity: 0.4 };
+    const tinted = { specularColor: { r: 1, g: 0.5, b: 0.25 }, ior: 1.8, clearcoat: 0.5, clearcoatRoughness: 0.2, sheen: 0.5, sheenColor: { r: 1, g: 0.5, b: 0 }, sheenRoughness: 0.3, transparent: true, opacity: 0.4, iridescence: 0.7, iridescenceIOR: 1.6, iridescenceThicknessMaximum: 350 };
     const plain = { specularColor: { r: 1, g: 1, b: 1 }, ior: 1.5 };
     const scene = extractScene({ matrixWorld: identity, children: [{ isMesh: true, geometry, material: [tinted, plain], matrixWorld: identity, children: [] }] }, [0, 0, 0]);
     expect(scene.materials.map((m) => [m.specularColor, m.ior])).toEqual([
@@ -527,6 +546,7 @@ describe('taking a scene from three.js', () => {
     expect([scene.materials[0]?.clearcoat, scene.materials[0]?.clearcoatRoughness, scene.materials[1]?.clearcoat]).toEqual([0.5, 0.2, undefined]);
     expect([scene.materials[0]?.sheenColor, scene.materials[0]?.sheenRoughness, scene.materials[1]?.sheenColor]).toEqual([[0.5, 0.25, 0], 0.3, undefined]);
     expect([scene.materials[0]?.blend, scene.materials[0]?.alpha, scene.materials[1]?.blend]).toEqual([true, 0.4, undefined]);
+    expect([scene.materials[0]?.iridescence, scene.materials[0]?.iridescenceIor, scene.materials[0]?.iridescenceThickness, scene.materials[1]?.iridescence]).toEqual([0.7, 1.6, 350, undefined]);
     expect(prepared.features & (FEATURE_TINT | FEATURE_COAT)).toBe(FEATURE_TINT | FEATURE_COAT);
     const tables = readTables(prepared.tables);
     expect([24, 25, 26, 27].map((k) => at(tables.floats, tables.materials + k))).toEqual([1, 0.5, 0.25, 0.5]);

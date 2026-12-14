@@ -96,6 +96,15 @@ export interface Material {
   /** 0 without it */
   clearcoatRoughness?: number;
   /**
+   * Iridescence (glTF's): how much of a thin film there is over the surface, 0 to 1, which colours what the metal
+   * and the dielectric's layer reflect by the angle they are seen from (iridescence.ts). Not on glass. 0 without it.
+   */
+  iridescence?: number;
+  /** The film's index of refraction; 1.3 without it */
+  iridescenceIor?: number;
+  /** The film's thickness in nm; 400 without it */
+  iridescenceThickness?: number;
+  /**
    * Sheen (glTF's): the glow of a cloth's fibres where light skims it, in this colour, over the surface and under
    * the clear coat; what it does not reflect of the light reaches the surface under it. Black without it.
    */

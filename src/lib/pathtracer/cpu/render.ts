@@ -1,7 +1,7 @@
 // The reference renderer: a path tracer in plain TypeScript, slow and easy to check. The GPU renderer is tested
 // against it. A path goes on one segment at a time (advance), as the shader's does.
 import { albedoAt } from '../albedo.ts';
-import { asWords, ATTRIBUTE_WORDS, FEATURE_ENVIRONMENT, FEATURE_NORMALS, FEATURE_AREA, FEATURE_BLEND, FEATURE_COAT, FEATURE_SHEEN, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_TINT, FEATURE_TRANSMISSION, INSTANCE_WORDS, LIGHT_WORDS, luminance, materialAt, readTables, TRIANGLE_WORDS, UV_WORDS, type PreparedScene, type Tables } from '../prepare.ts';
+import { asWords, ATTRIBUTE_WORDS, FEATURE_ENVIRONMENT, FEATURE_NORMALS, FEATURE_AREA, FEATURE_BLEND, FEATURE_IRIDESCENCE, FEATURE_COAT, FEATURE_SHEEN, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_TINT, FEATURE_TRANSMISSION, INSTANCE_WORDS, LIGHT_WORDS, luminance, materialAt, readTables, TRIANGLE_WORDS, UV_WORDS, type PreparedScene, type Tables } from '../prepare.ts';
 import * as rng from '../rng.ts';
 import { cameraBasis, type Camera, type CameraBasis, type RenderOptions } from '../scene.ts';
 import { add, at, cross, dot, length, madd, maxComponent, mul, normalize, scale, sub, type Vec3 } from '../vec.ts';
@@ -292,6 +292,7 @@ export function renderCpu(scene: PreparedScene, camera: Camera, options: RenderO
   if ((scene.features & FEATURE_TINT) !== 0) throw new Error('The CPU reference does not draw a layer with a colour or an index of refraction of its own');
   if ((scene.features & FEATURE_AREA) !== 0) throw new Error('The CPU reference does not draw rectangles of light');
   if ((scene.features & FEATURE_BLEND) !== 0) throw new Error('The CPU reference does not draw surfaces that are there for a share of the rays');
+  if ((scene.features & FEATURE_IRIDESCENCE) !== 0) throw new Error('The CPU reference does not draw iridescence');
   if ((scene.features & FEATURE_SHEEN) !== 0) throw new Error('The CPU reference does not draw sheen');
   if ((scene.features & FEATURE_COAT) !== 0) throw new Error('The CPU reference does not draw a clear coat');
   if ((scene.features & FEATURE_SIDES) !== 0) throw new Error('The CPU reference does not draw surfaces with one side or lights that emit both ways');

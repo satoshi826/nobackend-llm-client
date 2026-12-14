@@ -7,7 +7,7 @@
 import { ALBEDO_SIZE, GLASS_IOR_STEP, GLASS_IORS, GLASS_SIZE } from '../albedo.ts';
 import { MAX_DEPTH } from '../bvh.ts';
 import { ENVIRONMENT_HEADER } from '../environment.ts';
-import { ATTRIBUTE_WORDS, FEATURE_AREA, FEATURE_BLEND, FEATURE_COAT, FEATURE_SHEEN, FEATURE_ENVIRONMENT, FEATURE_MAPS, FEATURE_METAL, FEATURE_NORMALS, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_SPECULAR, FEATURE_TINT, FEATURE_TRANSMISSION, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL_WORDS, TEXTURE_WORDS, TRIANGLE_WORDS } from '../prepare.ts';
+import { ATTRIBUTE_WORDS, FEATURE_AREA, FEATURE_BLEND, FEATURE_COAT, FEATURE_IRIDESCENCE, FEATURE_SHEEN, FEATURE_ENVIRONMENT, FEATURE_MAPS, FEATURE_METAL, FEATURE_NORMALS, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_SPECULAR, FEATURE_TINT, FEATURE_TRANSMISSION, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL_WORDS, TEXTURE_WORDS, TRIANGLE_WORDS } from '../prepare.ts';
 import * as rng from '../rng.ts';
 
 /** The most nodes a ray visits before it is given up (and counted): a broken tree must not hang the GPU */
@@ -393,6 +393,8 @@ struct Surface {
   // roughness (albedo.ts)
   sheen: vec4f,
   sheenAlbedo: f32,
+  // What the metal reflects head-on: base, or what a thin film makes of it (iridescence.ts)
+  mirror: vec3f,
 }
 
 // The alpha of the facets with which a thin wall of glass lets light through (cpu/bsdf.ts)
@@ -470,6 +472,46 @@ fn regain(s: Surface, f0: f32) -> f32 { return select(1.0 + f0 * (1.0 - s.once) 
 fn layerAlbedo(s: Surface) -> vec3f {
   let once = s.f0 * (s.once - s.edge) + vec3f(s.specular * s.edge);
   return vec3f(once.x * regain(s, s.f0.x), once.y * regain(s, s.f0.y), once.z * regain(s, s.f0.z));
+}
+
+// A thin film over the surface (iridescence.ts): how much of r, g and b a path difference with a phase shift
+// leaves, then what the surface must reflect head-on for Schlick's formula to give the film's reflection
+fn filmSensitivity(opd: f32, shift: vec3f) -> vec3f {
+  let phase = 2.0 * PI * opd * 1e-9;
+  let value = vec3f(5.4856e-13, 4.4201e-13, 5.2481e-13);
+  let position = vec3f(1.681e6, 1.7953e6, 2.2084e6);
+  let variance = vec3f(4.3278e9, 9.3046e9, 6.6121e9);
+  var xyz = value * sqrt(2.0 * PI * variance) * cos(position * phase + shift) * exp(-phase * phase * variance);
+  xyz.x += 9.747e-14 * sqrt(2.0 * PI * 4.5282e9) * cos(2.2399e6 * phase + shift.x) * exp(-4.5282e9 * phase * phase);
+  xyz /= 1.0685e-7;
+  return vec3f(
+    3.2404542 * xyz.x - 1.5371385 * xyz.y - 0.4985314 * xyz.z,
+    -0.969266 * xyz.x + 1.8760108 * xyz.y + 0.041556 * xyz.z,
+    0.0556434 * xyz.x - 0.2040259 * xyz.y + 1.0572252 * xyz.z);
+}
+
+fn filmF0(cosine: f32, base: vec3f, ior: f32, thickness: f32) -> vec3f {
+  let fade = clamp(thickness / 0.03, 0.0, 1.0);
+  let film = 1.0 + (ior - 1.0) * fade * fade * (3.0 - 2.0 * fade);
+  let edge = pow(max(1.0 - cosine, 0.0), 5.0);
+  let cos2Squared = 1.0 - (1.0 - cosine * cosine) / (film * film);
+  if (cos2Squared < 0.0) { return vec3f(1.0); }
+  let cos2 = sqrt(cos2Squared);
+  let r0 = (film - 1.0) / (film + 1.0);
+  let r12 = r0 * r0 + (1.0 - r0 * r0) * edge;
+  let t121 = 1.0 - r12;
+  let phi21 = select(PI, 0.0, film < 1.0);
+  let opd = 2.0 * film * thickness * cos2;
+  let root = sqrt(clamp(base, vec3f(0.0), vec3f(0.9999)));
+  let under = (vec3f(1.0) + root) / (vec3f(1.0) - root);
+  let head = (under - vec3f(film)) / (under + vec3f(film));
+  let r23 = head * head + (vec3f(1.0) - head * head) * pow(max(1.0 - cos2, 0.0), 5.0);
+  let r123 = clamp(r12 * r23, vec3f(1e-5), vec3f(0.9999));
+  let rs = t121 * t121 * r23 / (vec3f(1.0) - r123);
+  let phi = vec3f(phi21) + select(vec3f(0.0), vec3f(PI), under < vec3f(film));
+  let first = (rs - vec3f(t121)) * sqrt(r123);
+  let reflected = vec3f(r12) + rs + first * 2.0 * filmSensitivity(opd, phi) + first * sqrt(r123) * 2.0 * filmSensitivity(2.0 * opd, 2.0 * phi);
+  return clamp((max(reflected, vec3f(0.0)) - vec3f(edge)) / max(1.0 - edge, 1e-4), vec3f(0.0), vec3f(1.0));
 }
 
 fn lambda(alpha: f32, v: vec3f) -> f32 {
@@ -615,8 +657,8 @@ fn evalUnder(s: Surface, wo: vec3f, wi: vec3f) -> Bsdf {
   let d = a2 / (PI * k * k);
   let fresnel = pow(max(1.0 - dot(wo, h), 0.0), 5.0);
   let facets = d * g2 / (4.0 * wo.z);
-  var mirrors = metallic * (base + (vec3f(1.0) - base) * fresnel) * facets;
-  if (${has(FEATURE_METAL)} && !s.mitsuba) { mirrors *= vec3f(1.0) + base * ((1.0 - s.once) / s.once); }
+  var mirrors = metallic * (s.mirror + (vec3f(1.0) - s.mirror) * fresnel) * facets;
+  if (${has(FEATURE_METAL)} && !s.mitsuba) { mirrors *= vec3f(1.0) + s.mirror * ((1.0 - s.once) / s.once); }
   var mirrored = 0.0;
   if (${has(FEATURE_TRANSMISSION)} && glass > 0.0) {
     // Glass reflects by the facet the light meets, a thin wall of it as a smooth one would
@@ -1016,13 +1058,22 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32) -> bool {
     let coatAlpha = max(rough * rough, 1e-3);
     coat = vec4f(tables[sp.material + 6u].w, coatAlpha, albedoAt(wo.z, sqrt(coatAlpha)));
   }
+  var mirror = sp.base;
+  if (${has(FEATURE_IRIDESCENCE)}) {
+    let film = tables[sp.material + 8u].zw;
+    if (film.x > 0.0) {
+      let thickness = tables[sp.material + 9u].x;
+      if (sp.metallic < 1.0) { f0 = mix(f0, filmF0(wo.z, f0, film.y, thickness), film.x); }
+      if (sp.metallic > 0.0) { mirror = mix(mirror, filmF0(wo.z, mirror, film.y, thickness), film.x); }
+    }
+  }
   var sheen = vec4f(0.0);
   var sheenAlbedo = 0.0;
   if (${has(FEATURE_SHEEN)}) {
     sheen = vec4f(tables[sp.material + 7u].yzw, tables[sp.material + 8u].x);
     sheenAlbedo = entriesAt(wo.z, max(sheen.w, 0.07)).z;
   }
-  let surface = Surface(sp.base, sp.metallic, alpha, specular, f0, albedo.x, albedo.y, mitsuba, glass.w, select(ior, 1.0 / ior, inside), thin, through, coat.x, coat.y, coat.z, coat.w, sheen, sheenAlbedo);
+  let surface = Surface(sp.base, sp.metallic, alpha, specular, f0, albedo.x, albedo.y, mitsuba, glass.w, select(ior, 1.0 / ior, inside), thin, through, coat.x, coat.y, coat.z, coat.w, sheen, sheenAlbedo, mirror);
   let pos = origin + direction * hit.t;
   let dim = ${rng.DIM_BOUNCE}u + (*path).bounce * ${rng.DIMS_PER_BOUNCE}u;
 

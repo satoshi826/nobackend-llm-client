@@ -22,6 +22,8 @@ export interface Surface {
    */
   once: number;
   edge: number;
+  /** 'once' over all the directions light may come from, for this roughness (albedo.ts) */
+  mean: number;
   /**
    * Mitsuba's surface, to compare with it: its masking-shadowing (the product of two G1) in place of glTF's
    * height-correlated one, and the light that meets a second facet lost
@@ -70,10 +72,18 @@ export function layerF0(specular: number, ior = 1.5, color: Vec3 = [1, 1, 1]): V
 }
 
 /**
- * What gives back the light that meets a second facet (Turquin 2019): the single reflection times this, for facets
- * that reflect f0 head-on. Facets that reflect everything then send back everything.
+ * What gives back the light that meets a second facet: the single reflection times this, for facets that reflect f0
+ * head-on. Each further facet the light meets takes its share again (Kulla & Conty 2017, as Cycles has it): of the
+ * light that did not leave after one facet, `again` does in the end. Facets that reflect everything send back
+ * everything.
  */
-const regain = (s: Surface, f0: number): number => (s.mitsuba ? 1 : 1 + (f0 * (1 - s.once)) / s.once);
+const regain = (s: Surface, f0: number): number => {
+  if (s.mitsuba) return 1;
+  // What a facet reflects over all the angles light meets it at (Schlick's Fresnel)
+  const each = f0 + (1 - f0) / 21;
+  const again = (each * s.mean) / (1 - each * (1 - s.mean));
+  return 1 + (again * (1 - s.once)) / s.once;
+};
 
 /** The share of the light from wo that the dielectric's shiny layer reflects, over all directions, for r, g and b */
 function layerAlbedo(s: Surface): Vec3 {

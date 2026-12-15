@@ -7,15 +7,18 @@
 //   once  the share of the light that leaves after one reflection
 //   edge  that share weighed by (1 − cos θ)⁵ at the facet, the part of Schlick's Fresnel that does not depend on the
 //         material, so that facets reflecting f0 + (1 − f0)(1 − cos θ)⁵ send back f0·(once − edge) + edge
-// and a third for the sheen (below):
+// a third for the sheen (below):
 //   sheen the share of the light from the direction that the sheen's lobe reflects, for a sheen colour of 1
+// and a fourth that is the same along a row:
+//   mean  'once' over all directions the light may come from, each weighed by its cosine: of the light that has met
+//         one facet and not left, the share that leaves after the next (Kulla & Conty 2017)
 // The table is the same for every scene; prepare.ts puts it at the end of the tables, where both renderers read it
 // with the same weights.
 import { at } from './vec.ts';
 
 /** Entries along each axis; entry i stands at (i + 0.5) / ALBEDO_SIZE of the cosine, and of the roughness */
 export const ALBEDO_SIZE = 32;
-/** Words of an entry: once, edge, sheen, 1 unused */
+/** Words of an entry: once, edge, sheen, mean */
 export const ALBEDO_WORDS = 4;
 /** Directions tried for an entry */
 const TRIES = 2304;
@@ -69,6 +72,9 @@ export function albedoTable(): Float32Array {
       }
       made.set([once / TRIES, edge / TRIES, (sheen / TRIES) * 2 * Math.PI], (j * ALBEDO_SIZE + i) * ALBEDO_WORDS);
     }
+    let mean = 0;
+    for (let i = 0; i < ALBEDO_SIZE; i++) mean += (at(made, (j * ALBEDO_SIZE + i) * ALBEDO_WORDS) * 2 * (i + 0.5)) / (ALBEDO_SIZE * ALBEDO_SIZE);
+    for (let i = 0; i < ALBEDO_SIZE; i++) made[(j * ALBEDO_SIZE + i) * ALBEDO_WORDS + 3] = mean;
   }
   table = made;
   return made;
@@ -97,13 +103,13 @@ export function sheenLobe(roughness: number, cosO: number, cosI: number, cosH: n
 /** The table's sheen for a cosine and the sheen's roughness, weighed as albedoAt weighs */
 export const sheenAlbedoAt = (floats: Float32Array, start: number, cos: number, roughness: number): number => entriesAt(floats, start, cos, roughness)[2];
 
-/** once and edge for a cosine and a roughness, weighed from the four entries around (floats: the tables, start: where the table is in them, in words) */
-export function albedoAt(floats: Float32Array, start: number, cos: number, roughness: number): [number, number] {
-  const [once, edge] = entriesAt(floats, start, cos, roughness);
-  return [once, edge];
+/** once, edge and mean for a cosine and a roughness, weighed from the four entries around (floats: the tables, start: where the table is in them, in words) */
+export function albedoAt(floats: Float32Array, start: number, cos: number, roughness: number): [number, number, number] {
+  const [once, edge, , mean] = entriesAt(floats, start, cos, roughness);
+  return [once, edge, mean];
 }
 
-function entriesAt(floats: Float32Array, start: number, cos: number, roughness: number): [number, number, number] {
+function entriesAt(floats: Float32Array, start: number, cos: number, roughness: number): [number, number, number, number] {
   const last = ALBEDO_SIZE - 1;
   // Past the last entry (a cosine or a roughness of nearly 1) the line through the last two goes on
   const x = Math.max(cos * ALBEDO_SIZE - 0.5, 0);
@@ -115,7 +121,7 @@ function entriesAt(floats: Float32Array, start: number, cos: number, roughness: 
   const entry = (i: number, j: number, k: number): number => at(floats, start + (j * ALBEDO_SIZE + i) * ALBEDO_WORDS + k);
   const weigh = (k: number): number =>
     (entry(x0, y0, k) * (1 - fx) + entry(x0 + 1, y0, k) * fx) * (1 - fy) + (entry(x0, y0 + 1, k) * (1 - fx) + entry(x0 + 1, y0 + 1, k) * fx) * fy;
-  return [weigh(0), weigh(1), weigh(2)];
+  return [weigh(0), weigh(1), weigh(2), weigh(3)];
 }
 
 // Glass (a rough boundary between two indices of refraction) loses light the same way: what meets a second facet.

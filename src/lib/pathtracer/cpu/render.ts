@@ -207,8 +207,8 @@ function advance(ctx: Context, path: Path, key: number, sample: number): boolean
   const wo = toLocal(out);
   if (!(wo[2] > 0)) return false;
   const alpha = surfaceAlpha(point.roughness);
-  const [once, edge] = albedoAt(tables.floats, tables.albedo, wo[2], Math.sqrt(alpha));
-  const surface: Surface = { baseColor: point.baseColor, metallic: point.metallic, alpha, specular: point.specular, f0: layerF0(point.specular), once, edge, mitsuba, transmission: 0, eta: 1.5, thin: false, through: 1 };
+  const [once, edge, mean] = albedoAt(tables.floats, tables.albedo, wo[2], Math.sqrt(alpha));
+  const surface: Surface = { baseColor: point.baseColor, metallic: point.metallic, alpha, specular: point.specular, f0: layerF0(point.specular), once, edge, mean, mitsuba, transmission: 0, eta: 1.5, thin: false, through: 1 };
   /** What the surface sends towards wo of the light from wi (above the true surface), and the density of wi */
   const scatter = (wi: Vec3): { value: Vec3; pdf: number } => {
     const direct = evalBsdf(surface, wo, toLocal(wi));

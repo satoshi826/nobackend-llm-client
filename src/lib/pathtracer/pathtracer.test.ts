@@ -216,15 +216,15 @@ describe('the surface', () => {
     [0.3, -0.9, Math.sqrt(1 - 0.09 - 0.81)]
   ];
   /** The surface with what its facets send back towards wo */
-  const seen = (material: Omit<Surface, 'once' | 'edge' | 'through'>, wo: Vec3): Surface => {
+  const seen = (material: Omit<Surface, 'once' | 'edge' | 'mean' | 'through'>, wo: Vec3): Surface => {
     // With two alphas the tables are read at the roughness whose alpha squared is the mean of their squares
     const rough = material.alphaX === undefined ? Math.sqrt(material.alpha) : Math.sqrt(Math.sqrt(0.5 * (material.alphaX ** 2 + material.alpha ** 2)));
-    const [once, edge] = albedoAt(albedoTable(), 0, wo[2], rough);
+    const [once, edge, mean] = albedoAt(albedoTable(), 0, wo[2], rough);
     const ior = Math.max(material.eta, 1 / material.eta);
     const [coatOnce, coatEdge] = albedoAt(albedoTable(), 0, wo[2], Math.sqrt(material.coat?.alpha ?? 1));
     const coat = material.coat && { ...material.coat, once: coatOnce, edge: coatEdge };
     const sheen = material.sheen && { ...material.sheen, albedo: sheenAlbedoAt(albedoTable(), 0, wo[2], Math.max(material.sheen.roughness, 0.07)) };
-    return { ...material, coat, sheen, once, edge, through: material.thin ? at(albedoAt(albedoTable(), 0, wo[2], Math.sqrt(thinAlpha(material.alpha, material.eta))), 0) : glassAt(glassTable(), 0, wo[2], rough, ior, material.eta < 1) };
+    return { ...material, coat, sheen, once, edge, mean, through: material.thin ? at(albedoAt(albedoTable(), 0, wo[2], Math.sqrt(thinAlpha(material.alpha, material.eta))), 0) : glassAt(glassTable(), 0, wo[2], rough, ior, material.eta < 1) };
   };
   it('is sampled with the density it reports, and reflects no more than it gets', () => {
     const n = 60000;

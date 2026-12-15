@@ -122,8 +122,9 @@ const SHADING = (fail: string): string => /* wgsl */ `
   }
   let wo = vec3f(dot(-direction, tangent), dot(-direction, bitangent), dot(-direction, ns));
   if (!(wo.z > 0.0)) { ${fail} }
-  var albedo = vec2f(1.0, 0.0);
-  if (${has(FEATURE_SPECULAR | FEATURE_METAL | FEATURE_TRANSMISSION)}) { albedo = albedoAt(wo.z, rough); }
+  // once, edge and mean
+  var albedo = vec3f(1.0, 0.0, 1.0);
+  if (${has(FEATURE_SPECULAR | FEATURE_METAL | FEATURE_TRANSMISSION)}) { albedo = entriesAt(wo.z, rough).xyw; }
   let inside = !thin && !sp.front;
   var through = albedo.x;
   if (${has(FEATURE_TRANSMISSION)} && glass.w > 0.0) {
@@ -176,7 +177,7 @@ const SHADING = (fail: string): string => /* wgsl */ `
     if (coatMaps.w != 0u) { sheen.w *= layerAt(coatMaps.w, sp, true).a; }
     sheenAlbedo = entriesAt(wo.z, max(sheen.w, 0.07)).z;
   }
-  let surface = Surface(sp.base, sp.metallic, alpha, specular, f0, albedo.x, albedo.y, mitsuba, glass.w, select(ior, 1.0 / ior, inside), thin, through, coat.x, coat.y, coat.z, coat.w, sheen, sheenAlbedo, mirror, alphaX);
+  let surface = Surface(sp.base, sp.metallic, alpha, specular, f0, albedo.x, albedo.y, mitsuba, glass.w, select(ior, 1.0 / ior, inside), thin, through, coat.x, coat.y, coat.z, coat.w, sheen, sheenAlbedo, mirror, alphaX, albedo.z);
 `;
 
 export const FUNCTIONS = /* wgsl */ `
@@ -658,6 +659,8 @@ struct Surface {
   mirror: vec3f,
   // The facets' alpha along the surface's x: 'alpha', or more with anisotropy ('alpha' is then the one along y)
   alphaX: f32,
+  // 'once' over all the directions light may come from, for this roughness (albedo.ts)
+  mean: f32,
 }
 
 // The alpha of the facets with which a thin wall of glass lets light through (cpu/bsdf.ts)
@@ -698,13 +701,13 @@ fn glassAt(cosine: f32, roughness: f32, ior: f32, inside: bool) -> f32 {
 // once and edge for a cosine and a roughness, weighed from the four entries around (albedo.ts)
 fn albedoAt(cosine: f32, roughness: f32) -> vec2f { return entriesAt(cosine, roughness).xy; }
 
-// once, edge and sheen
-fn entriesAt(cosine: f32, roughness: f32) -> vec3f {
+// once, edge, sheen and mean
+fn entriesAt(cosine: f32, roughness: f32) -> vec4f {
   let at = max(vec2f(cosine, roughness) * ${ALBEDO_SIZE}.0 - 0.5, vec2f(0.0));
   let corner = min(floor(at), vec2f(${ALBEDO_SIZE - 2}.0));
   let f = at - corner;
   let p = (tableWord(13u) >> 2u) + u32(corner.y) * ${ALBEDO_SIZE}u + u32(corner.x);
-  return (tables[p].xyz * (1.0 - f.x) + tables[p + 1u].xyz * f.x) * (1.0 - f.y) + (tables[p + ${ALBEDO_SIZE}u].xyz * (1.0 - f.x) + tables[p + ${ALBEDO_SIZE + 1}u].xyz * f.x) * f.y;
+  return (tables[p] * (1.0 - f.x) + tables[p + 1u] * f.x) * (1.0 - f.y) + (tables[p + ${ALBEDO_SIZE}u] * (1.0 - f.x) + tables[p + ${ALBEDO_SIZE + 1}u] * f.x) * f.y;
 }
 
 // The sheen's lobe (albedo.ts): the fit of its shadowing, then f·cos(wi) for a sheen colour of 1
@@ -728,8 +731,12 @@ fn sheenLobe(roughness: f32, cosO: f32, cosI: f32, cosH: f32) -> f32 {
 }
 
 // What gives back the light that meets a second facet: the single reflection times this, for facets that reflect
-// f0 head-on
-fn regain(s: Surface, f0: f32) -> f32 { return select(1.0 + f0 * (1.0 - s.once) / s.once, 1.0, s.mitsuba); }
+// f0 head-on. Each further facet takes its share again (cpu/bsdf.ts).
+fn regain(s: Surface, f0: f32) -> f32 {
+  let each = f0 + (1.0 - f0) / 21.0;
+  let again = each * s.mean / (1.0 - each * (1.0 - s.mean));
+  return select(1.0 + again * (1.0 - s.once) / s.once, 1.0, s.mitsuba);
+}
 
 // The share of the light from wo that the dielectric's shiny layer reflects, over all directions
 fn layerAlbedo(s: Surface) -> vec3f {
@@ -936,7 +943,7 @@ fn evalUnder(s: Surface, wo: vec3f, wi: vec3f) -> Bsdf {
   let fresnel = pow(max(1.0 - dot(wo, h), 0.0), 5.0);
   let facets = d * g2 / (4.0 * wo.z);
   var mirrors = metallic * (s.mirror + (vec3f(1.0) - s.mirror) * fresnel) * facets;
-  if (${has(FEATURE_METAL)} && !s.mitsuba) { mirrors *= vec3f(1.0) + s.mirror * ((1.0 - s.once) / s.once); }
+  if (${has(FEATURE_METAL)} && !s.mitsuba) { mirrors *= vec3f(regain(s, s.mirror.x), regain(s, s.mirror.y), regain(s, s.mirror.z)); }
   var mirrored = 0.0;
   if (${has(FEATURE_TRANSMISSION)} && glass > 0.0) {
     // Glass reflects by the facet the light meets, a thin wall of it as a smooth one would

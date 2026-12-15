@@ -39,14 +39,14 @@ fn probeBsdf(@builtin(global_invocation_id) id: vec3u) {
   let g = input[id.x * 8u + 4u];
   // What the layer reflects head-on
   let f0 = input[id.x * 8u + 5u].xyz;
-  let albedo = albedoAt(wo.z, sqrt(b.x));
+  let albedo = entriesAt(wo.z, sqrt(b.x)).xyw;
   let through = select(glassAt(wo.z, sqrt(b.x), max(g.y, 1.0 / g.y), g.y < 1.0), albedoAt(wo.z, sqrt(thinAlpha(b.x, g.y))).x, g.z != 0.0);
   // The clear coat: its strength and its facets' alpha
   let coat = vec2f(g.w, input[id.x * 8u + 5u].w);
   let coated = albedoAt(wo.z, sqrt(coat.y));
   // The sheen: its colour and roughness
   let sheen = input[id.x * 8u + 6u];
-  let surface = Surface(a.xyz, a.w, b.x, wi.w, f0, albedo.x, albedo.y, b.y != 0.0, g.x, g.y, g.z != 0.0, through, coat.x, coat.y, coated.x, coated.y, sheen, entriesAt(wo.z, max(sheen.w, 0.07)).z, input[id.x * 8u + 7u].xyz, input[id.x * 8u + 7u].w);
+  let surface = Surface(a.xyz, a.w, b.x, wi.w, f0, albedo.x, albedo.y, b.y != 0.0, g.x, g.y, g.z != 0.0, through, coat.x, coat.y, coated.x, coated.y, sheen, entriesAt(wo.z, max(sheen.w, 0.07)).z, input[id.x * 8u + 7u].xyz, input[id.x * 8u + 7u].w, albedo.z);
   let e = evalBsdf(surface, wo.xyz, wi.xyz);
   output[id.x * 2u] = vec4f(e.value, e.pdf);
   output[id.x * 2u + 1u] = vec4f(sampleBsdf(surface, wo.xyz, b.z, b.w, wo.w), 0.0);
@@ -220,7 +220,7 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
   for (let i = 0; i < cases; i++) {
     const b = i * 32;
     const wo = [f(b + 8), f(b + 9), f(b + 10)] as const;
-    const [once, edge] = albedoAt(albedoTable(), 0, wo[2], Math.sqrt(f(b + 4)));
+    const [once, edge, mean] = albedoAt(albedoTable(), 0, wo[2], Math.sqrt(f(b + 4)));
     const eta = f(b + 17);
     const thin = f(b + 18) !== 0;
     const through = thin ? albedoAt(albedoTable(), 0, wo[2], Math.sqrt(thinAlpha(f(b + 4), eta)))[0] : glassAt(glassTable(), 0, wo[2], Math.sqrt(f(b + 4)), Math.max(eta, 1 / eta), eta < 1);
@@ -229,7 +229,7 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
     const sheen = { color: [f(b + 24), f(b + 25), f(b + 26)] as const, roughness: f(b + 27), albedo: sheenAlbedoAt(albedoTable(), 0, wo[2], Math.max(f(b + 27), 0.07)) };
     const mirror = [f(b + 28), f(b + 29), f(b + 30)] as const;
     const alphaX = f(b + 31) === f(b + 4) ? undefined : f(b + 31);
-    const surface = { coat, sheen, mirror, alphaX, baseColor: [f(b), f(b + 1), f(b + 2)] as const, metallic: f(b + 3), alpha: f(b + 4), specular: f(b + 15), f0: [f(b + 20), f(b + 21), f(b + 22)] as const, once, edge, mitsuba: f(b + 5) !== 0, transmission: f(b + 16), eta, thin, through };
+    const surface = { coat, sheen, mirror, alphaX, baseColor: [f(b), f(b + 1), f(b + 2)] as const, metallic: f(b + 3), alpha: f(b + 4), specular: f(b + 15), f0: [f(b + 20), f(b + 21), f(b + 22)] as const, once, edge, mean, mitsuba: f(b + 5) !== 0, transmission: f(b + 16), eta, thin, through };
     const expected = evalBsdf(surface, wo, [f(b + 12), f(b + 13), f(b + 14)]);
     [...expected.value, expected.pdf].forEach((x, k) => {
       evalMax = Math.max(evalMax, Math.abs((bsdfOut[i * 8 + k] ?? 0) - x) / Math.max(Math.abs(x), 1e-3));

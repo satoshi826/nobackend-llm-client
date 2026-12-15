@@ -7,7 +7,7 @@
 import { ALBEDO_SIZE, GLASS_IOR_STEP, GLASS_IORS, GLASS_SIZE } from '../albedo.ts';
 import { MAX_DEPTH } from '../bvh.ts';
 import { ENVIRONMENT_HEADER } from '../environment.ts';
-import { ATTRIBUTE_WORDS, CAUSTIC_ROUGHNESS, EXTRA_WORDS, FEATURE_ANISOTROPY, FEATURE_AREA, FEATURE_CACHE, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, FEATURE_BLEND, FEATURE_COAT, FEATURE_COLORS, FEATURE_UV2, FEATURE_IRIDESCENCE, FEATURE_LAYER_MAPS, FEATURE_LIGHT_HOLES, FEATURE_UV_TRANSFORM, FEATURE_SHEEN, FEATURE_ENVIRONMENT, FEATURE_MAPS, FEATURE_METAL, FEATURE_NORMALS, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_SPECULAR, FEATURE_TINT, FEATURE_TRANSMISSION, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL_WORDS, TEXTURE_WORDS, TRIANGLE_WORDS } from '../prepare.ts';
+import { ATTRIBUTE_WORDS, CAUSTIC_ROUGHNESS, EXTRA_WORDS, FEATURE_ANISOTROPY, FEATURE_AREA, FEATURE_BACKGROUND, FEATURE_CACHE, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, FEATURE_BLEND, FEATURE_COAT, FEATURE_COAT_NORMAL, FEATURE_COLORS, FEATURE_UV2, FEATURE_IRIDESCENCE, FEATURE_LAYER_MAPS, FEATURE_LENS, FEATURE_LIGHT_HOLES, FEATURE_UV_TRANSFORM, FEATURE_SHEEN, FEATURE_ENVIRONMENT, FEATURE_MAPS, FEATURE_METAL, FEATURE_NORMALS, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_SKY_TURN, FEATURE_SPECULAR, FEATURE_TINT, FEATURE_TRANSMISSION, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL_WORDS, TEXTURE_WORDS, TRIANGLE_WORDS } from '../prepare.ts';
 import * as rng from '../rng.ts';
 
 /** The most nodes a ray visits before it is given up (and counted): a broken tree must not hang the GPU */
@@ -147,15 +147,30 @@ const SHADING = (fail: string): string => /* wgsl */ `
     f0 = min(tables[sp.material + 6u].xyz * tint * (head * head), vec3f(1.0)) * specular;
   }
   var coat = vec4f(0.0, 1.0, 1.0, 0.0);
+  var coatNormal = vec3f(0.0, 0.0, 1.0);
   if (${has(FEATURE_COAT)}) {
     var strength = tables[sp.material + 6u].w;
     var rough = tables[sp.material + 7u].x;
     if (coatMaps.x != 0u) { strength *= layerAt(coatMaps.x, sp, true).r; }
     if (coatMaps.y != 0u) { rough *= layerAt(coatMaps.y, sp, true).g; }
     let coatAlpha = max(rough * rough, 1e-3);
-    coat = vec4f(strength, coatAlpha, albedoAt(wo.z, sqrt(coatAlpha)));
+    var coatCos = wo.z;
+    if (${has(FEATURE_COAT_NORMAL)}) {
+      // The coat's own normal in the frame, mirrored in the true surface as ns is where it faces away; no coat
+      // where it still does
+      var n = sp.coatNormal;
+      if (!mitsuba && !(dot(-direction, n) > 0.0)) { n = ng * (2.0 * dot(n, ng)) - n; }
+      coatNormal = vec3f(dot(n, tangent), dot(n, bitangent), dot(n, ns));
+      coatCos = dot(wo, coatNormal);
+      if (!(coatCos > 0.0)) {
+        strength = 0.0;
+        coatCos = 1.0;
+      }
+    }
+    coat = vec4f(strength, coatAlpha, albedoAt(coatCos, sqrt(coatAlpha)));
   }
   var mirror = sp.base;
+  var glassFilm = vec4f(0.0);
   if (${has(FEATURE_IRIDESCENCE)}) {
     var film = tables[sp.material + 8u].zw;
     if (layerMaps.w != 0u) { film.x *= layerAt(layerMaps.w, sp, true).r; }
@@ -167,6 +182,11 @@ const SHADING = (fail: string): string => /* wgsl */ `
       }
       if (sp.metallic < 1.0) { f0 = mix(f0, filmF0(wo.z, f0, film.y, thickness), film.x); }
       if (sp.metallic > 0.0) { mirror = mix(mirror, filmF0(wo.z, mirror, film.y, thickness), film.x); }
+      // Over glass, seen from outside: what the glass reflects head-on, made over by the film
+      if (${has(FEATURE_TRANSMISSION)} && glass.w > 0.0 && sp.metallic < 1.0 && !inside) {
+        let head = (ior - 1.0) / (ior + 1.0);
+        glassFilm = vec4f(filmF0(wo.z, vec3f(head * head), film.y, thickness), film.x);
+      }
     }
   }
   var sheen = vec4f(0.0);
@@ -177,7 +197,7 @@ const SHADING = (fail: string): string => /* wgsl */ `
     if (coatMaps.w != 0u) { sheen.w *= layerAt(coatMaps.w, sp, true).a; }
     sheenAlbedo = entriesAt(wo.z, max(sheen.w, 0.07)).z;
   }
-  let surface = Surface(sp.base, sp.metallic, alpha, specular, f0, albedo.x, albedo.y, mitsuba, glass.w, select(ior, 1.0 / ior, inside), thin, through, coat.x, coat.y, coat.z, coat.w, sheen, sheenAlbedo, mirror, alphaX, albedo.z);
+  let surface = Surface(sp.base, sp.metallic, alpha, specular, f0, albedo.x, albedo.y, mitsuba, glass.w, select(ior, 1.0 / ior, inside), thin, through, coat.x, coat.y, coat.z, coat.w, coatNormal, sheen, sheenAlbedo, mirror, glassFilm, alphaX, albedo.z);
 `;
 
 export const FUNCTIONS = /* wgsl */ `
@@ -198,6 +218,8 @@ struct Params {
   segments: u32,
   // bit 0: independent random numbers (not the Sobol sequence)
   flags: u32,
+  // The lens' radius and the distance of the plane it keeps sharp (FEATURE_LENS)
+  lens: f32, focus: f32,
 }
 
 struct Node { lo: vec3f, link: u32, hi: vec3f, count: u32 }
@@ -651,12 +673,16 @@ struct Surface {
   coatAlpha: f32,
   coatOnce: f32,
   coatEdge: f32,
+  // The coat's normal in the surface's frame (FEATURE_COAT_NORMAL; else (0, 0, 1))
+  coatNormal: vec3f,
   // Sheen over the surface and under the coat: its colour and roughness, and the table's sheen for wo and that
   // roughness (albedo.ts)
   sheen: vec4f,
   sheenAlbedo: f32,
   // What the metal reflects head-on: base, or what a thin film makes of it (iridescence.ts)
   mirror: vec3f,
+  // Glass under a thin film: what it reflects head-on with the film (r, g, b), and the film's strength (0: none)
+  glassFilm: vec4f,
   // The facets' alpha along the surface's x: 'alpha', or more with anisotropy ('alpha' is then the one along y)
   alphaX: f32,
   // 'once' over all the directions light may come from, for this roughness (albedo.ts)
@@ -862,16 +888,25 @@ fn evalBsdf(s: Surface, wo: vec3f, wi: vec3f) -> Bsdf {
   let chance = coatChance(s);
   var shine = 0.0;
   var pdf = 0.0;
-  if (wi.z > 0.0) {
+  // The cosines with the coat's normal
+  var co = wo.z;
+  var ci = wi.z;
+  if (${has(FEATURE_COAT_NORMAL)}) {
+    co = dot(wo, s.coatNormal);
+    ci = dot(wi, s.coatNormal);
+  }
+  if (wi.z > 0.0 && ci > 0.0) {
     let h = normalize(wo + wi);
-    let k = h.z * h.z * (s.coatAlpha * s.coatAlpha - 1.0) + 1.0;
+    var hz = h.z;
+    if (${has(FEATURE_COAT_NORMAL)}) { hz = dot(h, s.coatNormal); }
+    let k = hz * hz * (s.coatAlpha * s.coatAlpha - 1.0) + 1.0;
     let d = s.coatAlpha * s.coatAlpha / (PI * k * k);
-    let lo = lambda(s.coatAlpha, wo);
-    let li = lambda(s.coatAlpha, wi);
+    let lo = lambda(s.coatAlpha, vec3f(0.0, 0.0, co));
+    let li = lambda(s.coatAlpha, vec3f(0.0, 0.0, ci));
     let g2 = select(1.0 / (1.0 + lo + li), 1.0 / ((1.0 + lo) * (1.0 + li)), s.mitsuba);
     let fresnel = pow(max(1.0 - dot(wo, h), 0.0), 5.0);
-    shine = s.coat * (0.04 + 0.96 * fresnel) * d * g2 * coatRegain(s) / (4.0 * wo.z);
-    pdf = d / ((1.0 + lo) * 4.0 * wo.z);
+    shine = s.coat * (0.04 + 0.96 * fresnel) * d * g2 * coatRegain(s) / (4.0 * co);
+    pdf = d / ((1.0 + lo) * 4.0 * co);
   }
   return Bsdf(under.value * (1.0 - coatAlbedo(s)) + vec3f(shine), chance * pdf + (1.0 - chance) * under.pdf);
 }
@@ -919,6 +954,10 @@ fn evalUnder(s: Surface, wo: vec3f, wi: vec3f) -> Bsdf {
       let d = alpha * alpha / (PI * k * k);
       let seen = 1.0 + lambda(alpha, wo);
       let shadowed = select(1.0 / (seen + lambda(alpha, wi)), 1.0 / (seen * (1.0 + lambda(alpha, wi))), s.mitsuba);
+      if (${has(FEATURE_IRIDESCENCE)} && s.glassFilm.w > 0.0) {
+        let filmed = vec4f(1.0) - filmedGlass(s, wo.z);
+        return Bsdf(base * (glass * filmed.xyz * d * shadowed * kept / (4.0 * wo.z)), chance.y * filmed.w * d / (seen * 4.0 * wo.z));
+      }
       let through = 1.0 - dielectric(wo.z, s.eta);
       return Bsdf(base * (glass * through * d * shadowed * kept / (4.0 * wo.z)), chance.y * through * d / (seen * 4.0 * wo.z));
     }
@@ -930,10 +969,14 @@ fn evalUnder(s: Surface, wo: vec3f, wi: vec3f) -> Bsdf {
     let ih = dot(wi, h);
     if (!(oh > 0.0 && ih < 0.0)) { return Bsdf(vec3f(0.0), 0.0); }
     let d = densityOf(s, h);
-    let through = 1.0 - dielectric(oh, s.eta);
     let bend = oh + s.eta * ih;
     let facets = oh * -ih * d / (wo.z * bend * bend);
     // Solid glass is entered and left: each crossing tints by the root of the colour
+    if (${has(FEATURE_IRIDESCENCE)} && s.glassFilm.w > 0.0) {
+      let filmed = vec4f(1.0) - filmedGlass(s, oh);
+      return Bsdf(sqrt(base) * (glass * filmed.xyz * facets * g2 * kept), chance.y * filmed.w * facets * g1 * s.eta * s.eta);
+    }
+    let through = 1.0 - dielectric(oh, s.eta);
     return Bsdf(sqrt(base) * (glass * through * facets * g2 * kept), chance.y * through * facets * g1 * s.eta * s.eta);
   }
 
@@ -947,8 +990,16 @@ fn evalUnder(s: Surface, wo: vec3f, wi: vec3f) -> Bsdf {
   var mirrored = 0.0;
   if (${has(FEATURE_TRANSMISSION)} && glass > 0.0) {
     // Glass reflects by the facet the light meets, a thin wall of it as a smooth one would
-    mirrored = dielectric(select(dot(wo, h), wo.z, s.thin), s.eta);
-    mirrors += vec3f(glass * mirrored * facets * select(1.0 / select(s.through, s.once, s.thin), 1.0, s.mitsuba));
+    let cosine = select(dot(wo, h), wo.z, s.thin);
+    let regained = select(1.0 / select(s.through, s.once, s.thin), 1.0, s.mitsuba);
+    if (${has(FEATURE_IRIDESCENCE)} && s.glassFilm.w > 0.0) {
+      let filmed = filmedGlass(s, cosine);
+      mirrored = filmed.w;
+      mirrors += glass * filmed.xyz * facets * regained;
+    } else {
+      mirrored = dielectric(cosine, s.eta);
+      mirrors += vec3f(glass * mirrored * facets * regained);
+    }
   }
   let pdf = (1.0 - chance.x - chance.y) * diffuse + (chance.x + chance.y * mirrored) * g1 * d / (4.0 * wo.z);
   if (${has(FEATURE_SPECULAR)} && s.specular > 0.0) {
@@ -961,6 +1012,20 @@ fn evalUnder(s: Surface, wo: vec3f, wi: vec3f) -> Bsdf {
     return Bsdf(opaque * (base * under * diffuse + layer * regained * facets) + mirrors, pdf);
   }
   return Bsdf(opaque * base * diffuse + mirrors, pdf);
+}
+
+// What glass under a film (Surface.glassFilm) reflects of the light that meets it at 'cosine', for r, g and b, and
+// the chance with which a path is reflected there (their mean); what it does not reflect it lets through
+fn filmedGlass(s: Surface, cosine: f32) -> vec4f {
+  let film = s.glassFilm.xyz + (vec3f(1.0) - s.glassFilm.xyz) * pow(max(1.0 - cosine, 0.0), 5.0);
+  let reflected = mix(vec3f(dielectric(cosine, s.eta)), film, s.glassFilm.w);
+  return vec4f(reflected, (reflected.x + reflected.y + reflected.z) / 3.0);
+}
+
+// The chance with which a path is reflected by glass it meets at 'cosine' (with a film: filmedGlass)
+fn glassChance(s: Surface, cosine: f32) -> f32 {
+  if (${has(FEATURE_IRIDESCENCE)} && s.glassFilm.w > 0.0) { return filmedGlass(s, cosine).w; }
+  return dielectric(cosine, s.eta);
 }
 
 // A visible normal of the GGX distribution (Dupuy & Benyoub 2023, spherical caps)
@@ -977,6 +1042,20 @@ fn sampleBsdf(s: Surface, wo: vec3f, uLobe: f32, u1: f32, u2: f32) -> vec3f {
   if (!(${has(FEATURE_COAT)} && s.coat > 0.0)) { return sampleUnderCoat(s, wo, uLobe, u1, u2); }
   let chance = coatChance(s);
   if (uLobe >= chance) { return sampleUnderCoat(s, wo, (uLobe - chance) / (1.0 - chance), u1, u2); }
+  if (${has(FEATURE_COAT_NORMAL)}) {
+    // In a frame about the coat's normal, as SHADING makes one about ns
+    let n = s.coatNormal;
+    let sgn = select(-1.0, 1.0, n.z >= 0.0);
+    let fa = -1.0 / (sgn + n.z);
+    let fb = n.x * n.y * fa;
+    let t = vec3f(1.0 + sgn * n.x * n.x * fa, sgn * fb, -sgn * n.x);
+    let b = vec3f(fb, sgn + n.y * n.y * fa, -n.y);
+    let local = vec3f(dot(wo, t), dot(wo, b), dot(wo, n));
+    let m = facet(s.coatAlpha, s.coatAlpha, local, u1, u2);
+    let mirror = m * (2.0 * dot(local, m)) - local;
+    let back = t * mirror.x + b * mirror.y + n * mirror.z;
+    return select(vec3f(0.0), back, mirror.z > 0.0 && back.z > 0.0);
+  }
   let m = facet(s.coatAlpha, s.coatAlpha, wo, u1, u2);
   let mirror = m * (2.0 * dot(wo, m)) - wo;
   return select(vec3f(0.0), mirror, mirror.z > 0.0);
@@ -1005,7 +1084,7 @@ fn sampleUnder(s: Surface, wo: vec3f, uLobe: f32, u1: f32, u2: f32) -> vec3f {
     var alpha = s.alpha;
     if (${has(FEATURE_TRANSMISSION)} && uLobe >= chance.x) {
       pick = (uLobe - chance.x) / chance.y;
-      crosses = s.thin && pick >= dielectric(wo.z, s.eta);
+      crosses = s.thin && pick >= glassChance(s, wo.z);
       if (crosses) { alpha = thinAlpha(alpha, s.eta); }
     }
     // A facet, then the mirror direction
@@ -1013,7 +1092,7 @@ fn sampleUnder(s: Surface, wo: vec3f, uLobe: f32, u1: f32, u2: f32) -> vec3f {
     let cosine = dot(wo, m);
     let mirror = m * (2.0 * cosine) - wo;
     if (crosses) { return select(vec3f(0.0), vec3f(mirror.xy, -mirror.z), mirror.z > 0.0); }
-    if (${has(FEATURE_TRANSMISSION)} && !s.thin && pick >= dielectric(cosine, s.eta)) {
+    if (${has(FEATURE_TRANSMISSION)} && !s.thin && pick >= glassChance(s, cosine)) {
       let wi = wo * (-1.0 / s.eta) + m * (cosine / s.eta - sqrt(max(0.0, 1.0 - (1.0 - cosine * cosine) / (s.eta * s.eta))));
       return select(vec3f(0.0), wi, wi.z < 0.0);
     }
@@ -1059,7 +1138,7 @@ fn causticLink(material: u32) -> bool {
 // it, but where the light's kernel finds the path too: after a link, two scatterings or more from the eye.
 fn causticOwn(word: u32) -> f32 {
   if (!(${has(FEATURE_CAUSTIC_LAMPS)})) { return 1.0; }
-  let taken = ((word >> 16u) & 0x7fffu) * (word >> 31u) * u32((word & 0xffffu) >= 2u);
+  let taken = ((word >> 16u) & 0x7fffu) * (word >> 31u) * u32((word & 0x7fffu) >= 2u);
   return f32(32767u - taken) * ${1 / 32767};
 }
 
@@ -1075,9 +1154,9 @@ fn powerHeuristic(a: f32, b: f32) -> f32 { return a * a / (a * a + b * b); }
 
 // ---- the environment map (environment.ts); sky: where its table starts, in words
 
-fn skyTexel(sky: u32, size: vec2u, x: i32, y: u32) -> vec3f {
+fn skyTexel(texels: u32, size: vec2u, x: i32, y: u32) -> vec3f {
   let column = u32((x + i32(size.x)) % i32(size.x));
-  let word = tableWord(sky + ${ENVIRONMENT_HEADER}u + size.y + size.x * size.y + y * size.x + column);
+  let word = tableWord(texels + y * size.x + column);
   return vec3f(vec3u(word, word >> 9u, word >> 18u) & vec3u(0x1ffu)) * ldexp(1.0, i32(word >> 27u) - 24);
 }
 
@@ -1089,18 +1168,49 @@ fn skyPlace(d: vec3f) -> vec2f {
   return vec2f(around / (2.0 * PI) + 0.5, acos(clamp(d.y, -1.0, 1.0)) / PI);
 }
 
-// The picture's radiance from a direction, weighed from the four texels around
+// The environment map's radiance from a direction (in the picture's frame: skyward)
 fn skyRadiance(sky: u32, d: vec3f) -> vec3f {
   let size = vec2u(tableWord(sky), tableWord(sky + 1u));
+  return pictureAt(size, sky + ${ENVIRONMENT_HEADER}u + size.y + size.x * size.y, d);
+}
+
+// A picture's radiance from a direction, weighed from the four texels around: its size, and where its texels start
+fn pictureAt(size: vec2u, texels: u32, d: vec3f) -> vec3f {
   let at = skyPlace(d) * vec2f(size) - 0.5;
   let y = clamp(at.y, 0.0, f32(size.y - 1u));
   let x0 = floor(at.x);
   let y0 = min(floor(y), f32(size.y - 2u));
   let fx = at.x - x0;
   let fy = y - y0;
-  let top = skyTexel(sky, size, i32(x0), u32(y0)) * (1.0 - fx) + skyTexel(sky, size, i32(x0) + 1, u32(y0)) * fx;
-  let bottom = skyTexel(sky, size, i32(x0), u32(y0) + 1u) * (1.0 - fx) + skyTexel(sky, size, i32(x0) + 1, u32(y0) + 1u) * fx;
+  let top = skyTexel(texels, size, i32(x0), u32(y0)) * (1.0 - fx) + skyTexel(texels, size, i32(x0) + 1, u32(y0)) * fx;
+  let bottom = skyTexel(texels, size, i32(x0), u32(y0) + 1u) * (1.0 - fx) + skyTexel(texels, size, i32(x0) + 1, u32(y0) + 1u) * fx;
   return top * (1.0 - fy) + bottom * fy;
+}
+
+// A direction in the scene as the environment map's picture has it, and back (FEATURE_SKY_TURN; prepare.ts
+// BACKDROP_WORDS)
+fn skyward(d: vec3f) -> vec3f {
+  if (!(${has(FEATURE_SKY_TURN)})) { return d; }
+  let r = tableWord(17u) >> 2u;
+  if (r == 0u) { return d; }
+  return vec3f(dot(tables[r].xyz, d), dot(tables[r + 1u].xyz, d), dot(tables[r + 2u].xyz, d));
+}
+fn fromSky(p: vec3f) -> vec3f {
+  if (!(${has(FEATURE_SKY_TURN)})) { return p; }
+  let r = tableWord(17u) >> 2u;
+  if (r == 0u) { return p; }
+  return tables[r].xyz * p.x + tables[r + 1u].xyz * p.y + tables[r + 2u].xyz * p.z;
+}
+
+// What the camera's rays see where they leave the scene (FEATURE_BACKGROUND): the background's colour, times its
+// picture, turned, where it has one
+fn backgroundAt(d: vec3f) -> vec3f {
+  let r = tableWord(17u) >> 2u;
+  let colour = tables[r + 6u];
+  let picture = bitcast<u32>(colour.w);
+  if (picture == 0u) { return colour.xyz; }
+  let p = vec3f(dot(tables[r + 3u].xyz, d), dot(tables[r + 4u].xyz, d), dot(tables[r + 5u].xyz, d));
+  return colour.xyz * pictureAt(vec2u(tableWord(picture), tableWord(picture + 1u)), picture + ${ENVIRONMENT_HEADER}u, p);
 }
 
 fn tableFloat(at: u32) -> f32 { return tables[at >> 2u][at & 3u]; }
@@ -1183,10 +1293,26 @@ fn punctualAt(lb: u32, pos: vec3f) -> Arriving {
   return Arriving(wi, dist, color * share);
 }
 
-fn cameraRay(pixel: u32, key: u32, index: u32) -> vec3f {
+// Where a camera's ray starts, and its direction
+struct Ray { origin: vec3f, direction: vec3f }
+
+// A point of the lens, from its centre (FEATURE_LENS): even over the disc for two random numbers
+fn lensPoint(u1: f32, u2: f32) -> vec3f {
+  let r = params.lens * sqrt(u1);
+  let phi = 2.0 * PI * u2;
+  return normalize(params.camRight) * (r * cos(phi)) + normalize(params.camUp) * (r * sin(phi));
+}
+
+fn cameraRay(pixel: u32, key: u32, index: u32) -> Ray {
   let x = (f32(pixel % params.width) + random(key, index, ${rng.DIM_PIXEL_X}u)) / f32(params.width);
   let y = (f32(pixel / params.width) + random(key, index, ${rng.DIM_PIXEL_Y}u)) / f32(params.height);
-  return normalize(params.camForward + params.camRight * (2.0 * x - 1.0) + params.camUp * (1.0 - 2.0 * y));
+  let film = params.camForward + params.camRight * (2.0 * x - 1.0) + params.camUp * (1.0 - 2.0 * y);
+  if (${has(FEATURE_LENS)}) {
+    // A thin lens: from a point of it through the point the pinhole's ray meets in the plane kept sharp
+    let offset = lensPoint(random(key, index, ${rng.DIM_LENS_U}u), random(key, index, ${rng.DIM_LENS_V}u));
+    return Ray(params.camPos + offset, normalize(film * params.focus - offset));
+  }
+  return Ray(params.camPos, normalize(film));
 }
 
 // What shading knows of the point a ray hit. Only this function knows how the buffers hold it.
@@ -1203,6 +1329,8 @@ struct SurfacePoint {
   emission: vec3f,
   // Along the texture's u on the surface (not of length 1; all zero where the material has no anisotropy)
   along: vec3f,
+  // The clear coat's normal (FEATURE_COAT_NORMAL; else all zero)
+  coatNormal: vec3f,
   // The triangle, and where the point is on it (the weights of its second and third corners)
   triangle: u32,
   on: vec2f,
@@ -1243,6 +1371,7 @@ fn surfaceAt(hit: Hit, direction: vec3f) -> SurfacePoint {
   // To world space by the transpose of world-to-object
   var ns = normalize(tables[ib].xyz * nLocal.x + tables[ib + 1u].xyz * nLocal.y + tables[ib + 2u].xyz * nLocal.z);
   if (dot(ns, ng) < 0.0) { ns = -ns; }
+  let unbent = ns;
   let material = materialAt(ib, hit.triangle);
   var metallic = tables[material].w;
   var roughness = tables[material + 1u].w;
@@ -1258,42 +1387,14 @@ fn surfaceAt(hit: Hit, direction: vec3f) -> SurfacePoint {
         if (${has(FEATURE_LAYER_MAPS)}) { alone = bitcast<u32>(tables[material + 13u].x) != 0u; }
         if (!alone) { metallic *= sampled.b; }
       }
-      if (maps.x != 0u) {
-        // The frame of the texture on this triangle: along u, and up the image (against v), both made square to ns
-        var d1: vec2f;
-        var d2: vec2f;
-        if (${has(FEATURE_UV2)}) {
-          let corners = cornersFor(maps.x - 1u, hit.triangle);
-          d1 = corners.b - corners.a;
-          d2 = corners.c - corners.a;
-        } else {
-          let last = attributes[ab + 3u];
-          let uv0 = vec2f(attributes[ab].w, attributes[ab + 1u].w);
-          d1 = vec2f(attributes[ab + 2u].w, last.x) - uv0;
-          d2 = last.yz - uv0;
-        }
-        if (${has(FEATURE_UV_TRANSFORM)}) {
-          // In the texture's own u and v: its transform turns and stretches the triangle's
-          let rb = (tableWord(12u) + (maps.x - 1u) * ${TEXTURE_WORDS}u) >> 2u;
-          let m = tables[rb + 1u];
-          let e = tables[rb + 2u].x;
-          d1 = vec2f(m.x * d1.x + m.y * d1.y, m.w * d1.x + e * d1.y);
-          d2 = vec2f(m.x * d2.x + m.y * d2.y, m.w * d2.x + e * d2.y);
-        }
-        let alongU = e1 * d2.y - e2 * d1.y;
-        let alongV = e2 * d1.x - e1 * d2.x;
-        let side = select(1.0, -1.0, d1.x * d2.y - d2.x * d1.y < 0.0);
-        let t = alongU - ns * dot(alongU, ns);
-        if (dot(t, t) > 0.0) {
-          let tangent = normalize(t) * side;
-          let across = cross(ns, tangent);
-          let bitangent = across * select(1.0, -1.0, dot(across, alongV) * side > 0.0);
-          let sampled = sampleTexture(maps.x - 1u, uvFor(maps.x - 1u, hit.triangle, hit.u, hit.v), true).xyz * 2.0 - 1.0;
-          let strength = tables[material + 3u].w;
-          ns = normalize(tangent * (sampled.x * strength) + bitangent * (sampled.y * strength) + ns * sampled.z);
-        }
-      }
+      if (maps.x != 0u) { ns = normalMapped(maps.x - 1u, tables[material + 3u].w, ns, e1, e2, hit); }
     }
+  }
+  var coatNormal = vec3f(0.0);
+  if (${has(FEATURE_COAT_NORMAL)}) {
+    coatNormal = unbent;
+    let coatMap = bitcast<u32>(tables[material + 13u].y);
+    if (coatMap != 0u) { coatNormal = normalMapped(coatMap - 1u, tables[material + 13u].z, unbent, e1, e2, hit); }
   }
   if (${has(FEATURE_LAYER_MAPS)}) {
     let own = bitcast<u32>(tables[material + 12u].w);
@@ -1307,13 +1408,49 @@ fn surfaceAt(hit: Hit, direction: vec3f) -> SurfacePoint {
       along = e1 * (last.z - uv0.y) - e2 * (last.x - uv0.y);
     }
   }
-  return SurfacePoint(ng, ns, front, material, baseColorAt(material, hit.triangle, hit.u, hit.v).rgb, metallic, roughness, emissionAt(material, hit.triangle, hit.u, hit.v), along, hit.triangle, vec2f(hit.u, hit.v));
+  return SurfacePoint(ng, ns, front, material, baseColorAt(material, hit.triangle, hit.u, hit.v).rgb, metallic, roughness, emissionAt(material, hit.triangle, hit.u, hit.v), along, coatNormal, hit.triangle, vec2f(hit.u, hit.v));
+}
+
+// A normal texture's normal at a hit, the texture's x and y scaled: in the frame of the texture on the triangle
+// (edges e1, e2), along u and up the image (against v), both made square to n; n where the triangle has no such frame
+fn normalMapped(texture: u32, scale: f32, n: vec3f, e1: vec3f, e2: vec3f, hit: Hit) -> vec3f {
+  var d1: vec2f;
+  var d2: vec2f;
+  if (${has(FEATURE_UV2)}) {
+    let corners = cornersFor(texture, hit.triangle);
+    d1 = corners.b - corners.a;
+    d2 = corners.c - corners.a;
+  } else {
+    let ab = hit.triangle * ${ATTRIBUTE_WORDS / 4}u;
+    let last = attributes[ab + 3u];
+    let uv0 = vec2f(attributes[ab].w, attributes[ab + 1u].w);
+    d1 = vec2f(attributes[ab + 2u].w, last.x) - uv0;
+    d2 = last.yz - uv0;
+  }
+  if (${has(FEATURE_UV_TRANSFORM)}) {
+    // In the texture's own u and v: its transform turns and stretches the triangle's
+    let rb = (tableWord(12u) + texture * ${TEXTURE_WORDS}u) >> 2u;
+    let m = tables[rb + 1u];
+    let e = tables[rb + 2u].x;
+    d1 = vec2f(m.x * d1.x + m.y * d1.y, m.w * d1.x + e * d1.y);
+    d2 = vec2f(m.x * d2.x + m.y * d2.y, m.w * d2.x + e * d2.y);
+  }
+  let alongU = e1 * d2.y - e2 * d1.y;
+  let alongV = e2 * d1.x - e1 * d2.x;
+  let side = select(1.0, -1.0, d1.x * d2.y - d2.x * d1.y < 0.0);
+  let t = alongU - n * dot(alongU, n);
+  if (!(dot(t, t) > 0.0)) { return n; }
+  let tangent = normalize(t) * side;
+  let across = cross(n, tangent);
+  let bitangent = across * select(1.0, -1.0, dot(across, alongV) * side > 0.0);
+  let sampled = sampleTexture(texture, uvFor(texture, hit.triangle, hit.u, hit.v), true).xyz * 2.0 - 1.0;
+  return normalize(tangent * (sampled.x * scale) + bitangent * (sampled.y * scale) + n * sampled.z);
 }
 
 // Takes the path one segment further. False when the path has ended (its radiance is then final).
 // The nearest hit of the path's ray
 fn nearest(path: Path, key: u32, index: u32) -> Hit {
-  rayKey = hash32(key ^ hash32(index + (path.bounce & 0xffffu) * 0x9e3779b9u)) & 0xfffffffcu;
+  rayKey = hash32(key ^ hash32(index + (path.bounce & 0x7fffu) * 0x9e3779b9u)) & 0xfffffffcu;
   return closest(path.origin, path.direction, INF, path.instance, path.triangle);
 }
 
@@ -1399,10 +1536,11 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
   let origin = (*path).origin;
   let direction = (*path).direction;
   // This segment's ray, and after it (+ 1, 2, 3) the shadow rays from its end
-  // The scatterings so far. Above them, where the light's kernel works too (FEATURE_CAUSTICS): the share that kernel
+  // The scatterings so far; above them whether the path has only gone through glass since the camera (bit 15,
+  // FEATURE_BACKGROUND). Above those, where the light's kernel works too (FEATURE_CAUSTICS): the share that kernel
   // takes of a lamp this path finds by way of a link, in 32767ths (causticShare), and in the top bit whether the
   // surface the path is leaving is a link
-  let bounce = (*path).bounce & 0xffffu;
+  let bounce = (*path).bounce & 0x7fffu;
   var share = ((*path).bounce >> 16u) & 0x7fffu;
   var link = false;
   // What is this kernel's of a lamp looked for from this point (of one the path's own ray finds: causticOwn)
@@ -1440,9 +1578,14 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
   }
   if (hit.instance == NONE) {
     var arriving = tables[2].xyz;
+    // The camera's rays, and those that have only gone through glass since, see the background where there is one
+    var backdrop = false;
+    if (${has(FEATURE_BACKGROUND)}) { backdrop = tableWord(17u) != 0u && (bounce == 0u || ((*path).bounce & 0x8000u) != 0u); }
+    if (backdrop) { arriving = backgroundAt(direction); }
     if (${has(FEATURE_ENVIRONMENT)} && sky != 0u) {
-      arriving *= skyRadiance(sky, direction);
-      if ((*path).lastPdf >= 0.0) { arriving *= powerHeuristic((*path).lastPdf, skyPdf(sky, direction) * skyShare); }
+      let toSky = skyward(direction);
+      if (!backdrop) { arriving *= skyRadiance(sky, toSky); }
+      if ((*path).lastPdf >= 0.0) { arriving *= powerHeuristic((*path).lastPdf, skyPdf(sky, toSky) * skyShare); }
     }
     (*path).radiance += (*path).throughput * arriving;
     return false;
@@ -1520,12 +1663,12 @@ ${SHADING('return false;')}  let pos = origin + direction * hit.t;
   var u = random(key, index, dim + ${rng.DIM_LIGHT}u);
   if (${has(FEATURE_ENVIRONMENT)} && u < skyShare) {
     let picked = skySample(sky, random(key, index, dim + ${rng.DIM_LIGHT_U}u), random(key, index, dim + ${rng.DIM_LIGHT_V}u));
-    let wi = picked.xyz;
+    let wi = fromSky(picked.xyz);
     if (picked.w > 0.0 && (dot(wi, ng) > 0.0 || (${has(FEATURE_TRANSMISSION)} && glass.w > 0.0))) {
       let bsdf = scatter(surface, tangent, bitangent, ns, ng, bent, wo, wi);
       let lightPdf = picked.w * skyShare;
       if (bsdf.pdf > 0.0) {
-        (*lamps)[0] = Shadow(wi, INF, (*path).throughput * bsdf.value * tables[2].xyz * skyRadiance(sky, wi) * (powerHeuristic(lightPdf, bsdf.pdf) / lightPdf), segmentKey + 1u);
+        (*lamps)[0] = Shadow(wi, INF, (*path).throughput * bsdf.value * tables[2].xyz * skyRadiance(sky, picked.xyz) * (powerHeuristic(lightPdf, bsdf.pdf) / lightPdf), segmentKey + 1u);
       }
     }
   } else if (lightCount > 0u) {
@@ -1611,7 +1754,10 @@ ${SHADING('return false;')}  let pos = origin + direction * hit.t;
   (*path).throughput *= bsdf.value / bsdf.pdf;
   // From the first surface on, the light's kernel takes the less of a lamp found the better this direction was chosen
   if (${has(FEATURE_CAUSTICS)} && bounce == 0u) { share = causticShare(bsdf.pdf); }
-  (*path).bounce = (bounce + 1u) | (share << 16u) | (u32(link) << 31u);
+  // A path that goes on through glass from the camera, or from glass it reached so, still sees the background
+  var seen = 0u;
+  if (${has(FEATURE_BACKGROUND)} && wiLocal.z < 0.0 && (bounce == 0u || ((*path).bounce & 0x8000u) != 0u)) { seen = 0x8000u; }
+  (*path).bounce = (bounce + 1u) | seen | (share << 16u) | (u32(link) << 31u);
   if (bounce + 1u >= params.rrStart) {
     let t = (*path).throughput;
     // Inside solid glass radiance is larger by the square of the index and the weight smaller: the roulette judges
@@ -1673,7 +1819,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   var dropped = 0u;
   for (var segment = 0u; segment < params.segments; segment++) {
     if (path.bounce == 0u) {
-      path = Path(params.camPos, 0u, cameraRay(pixel, key, index), -1.0, vec3f(1.0), NONE, vec3f(0.0), NONE);
+      let ray = cameraRay(pixel, key, index);
+      path = Path(ray.origin, 0u, ray.direction, -1.0, vec3f(1.0), NONE, vec3f(0.0), NONE);
     }
     var lamps = array<Shadow, 2>();
     // The cache of light is the three kernels'
@@ -1724,7 +1871,8 @@ fn trace(@builtin(global_invocation_id) id: vec3u) {
   var path = state.paths[slot];
   let key = pixelKey(params.seed, params.frame, pixel);
   if (path.bounce == 0u) {
-    path = Path(params.camPos, 0u, cameraRay(pixel, key, index), -1.0, vec3f(1.0), NONE, vec3f(0.0), NONE);
+    let ray = cameraRay(pixel, key, index);
+    path = Path(ray.origin, 0u, ray.direction, -1.0, vec3f(1.0), NONE, vec3f(0.0), NONE);
     state.paths[slot] = path;
   }
   cutoffs = 0u;
@@ -1800,7 +1948,7 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
       keepFor(slot, Kept());
     }
   }
-  let segments = (path.bounce & 0xffffu) + 1u;
+  let segments = (path.bounce & 0x7fffu) + 1u;
   if (!advance(&path, key, index, work[slot].hit, &lamps, &kept)) {
     path.bounce = 0u;
     if (${has(FEATURE_CACHE)} && index >= ${CACHE_JUDGED[0]}u && index < ${CACHE_JUDGED[1]}u) {
@@ -1883,18 +2031,22 @@ fn guides(@builtin(global_invocation_id) id: vec3u) {
   var albedo = vec3f(0.0);
   var normal = vec3f(0.0);
   for (var index = 0u; index < params.samples; index++) {
-    var origin = params.camPos;
-    var direction = cameraRay(pixel, key, index);
+    let ray = cameraRay(pixel, key, index);
+    var origin = ray.origin;
+    var direction = ray.direction;
     var tint = vec3f(1.0);
     var skipInstance = NONE;
     var skipTriangle = NONE;
     var found = false;
+    // Whether the ray has only gone through glass since the camera: it sees the background, where there is one
+    var seen = true;
     for (var bounce = 0u; bounce < 8u; bounce++) {
       rayKey = hash32(key ^ hash32(index + bounce * 0x9e3779b9u)) & 0xfffffffcu;
       let hit = closest(origin, direction, INF, skipInstance, skipTriangle);
       if (hit.instance == NONE) {
         var arriving = tables[2].xyz;
-        if (${has(FEATURE_ENVIRONMENT)} && tableWord(15u) != 0u) { arriving *= skyRadiance(tableWord(15u), direction); }
+        if (${has(FEATURE_ENVIRONMENT)} && tableWord(15u) != 0u) { arriving *= skyRadiance(tableWord(15u), skyward(direction)); }
+        if (${has(FEATURE_BACKGROUND)} && seen && tableWord(17u) != 0u) { arriving = backgroundAt(direction); }
         albedo += tint * min(arriving, vec3f(1.0));
         found = true;
         break;
@@ -1913,6 +2065,8 @@ fn guides(@builtin(global_invocation_id) id: vec3u) {
         var ns = sp.ns;
         if (!(dot(-direction, ns) > 0.0)) { ns = sp.ng; }
         var next = reflect(direction, ns);
+        let through = seen;
+        seen = false;
         if (mirror) {
           tint *= sp.base;
         } else {
@@ -1922,6 +2076,7 @@ fn guides(@builtin(global_invocation_id) id: vec3u) {
             tint *= sp.base;
             let bent = refract(direction, ns, 1.0 / eta);
             if (thin) { next = direction; } else if (dot(bent, bent) > 0.0) { next = bent; }
+            seen = through;
           }
         }
         origin += direction * hit.t;
@@ -2167,14 +2322,28 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
       beta *= min(1.0, hit.t * hit.t / 0.01);
     }
     if (links >= 1u) {
-      // Joined to the eye: the pixel the point shows in, and what the path's kernel would make of this light there
-      let toEye = params.camPos - pos;
+      // Joined to the eye: the pixel the point shows in, and what the path's kernel would make of this light there.
+      // With a lens, to a point of it: the pixel is where the ray from there through the point meets the plane kept
+      // sharp, as the pinhole sees that place.
+      var eye = params.camPos;
+      var offset = vec3f(0.0);
+      if (${has(FEATURE_LENS)}) {
+        offset = lensPoint(independent(key, round, 12u + links * 8u), independent(key, round, 13u + links * 8u));
+        eye += offset;
+      }
+      let toEye = eye - pos;
       let dist = length(toEye);
       let we = toEye / dist;
       let depth = -dot(toEye, params.camForward);
       if (depth > 0.0) {
-        let px = (-dot(toEye, params.camRight) / (dot(params.camRight, params.camRight) * depth) + 1.0) * 0.5;
-        let py = (1.0 + dot(toEye, params.camUp) / (dot(params.camUp, params.camUp) * depth)) * 0.5;
+        var across = -dot(toEye, params.camRight) / (dot(params.camRight, params.camRight) * depth);
+        var down = dot(toEye, params.camUp) / (dot(params.camUp, params.camUp) * depth);
+        if (${has(FEATURE_LENS)}) {
+          across += dot(offset, params.camRight) / (dot(params.camRight, params.camRight) * params.focus);
+          down -= dot(offset, params.camUp) / (dot(params.camUp, params.camUp) * params.focus);
+        }
+        let px = (across + 1.0) * 0.5;
+        let py = (1.0 + down) * 0.5;
         if (px >= 0.0 && px < 1.0 && py >= 0.0 && py < 1.0) {
           let c = shadeFor(hit, -we);
           if (c.ok) {

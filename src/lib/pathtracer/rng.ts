@@ -91,7 +91,7 @@ export const random = (sampler: Sampler, key: number, sample: number, dimension:
   sampler === 'sobol' ? sobol(key, sample, dimension) : independent(key, sample, dimension);
 
 // Dimensions, in groups of four (the Sobol sequence spreads the first two of a group best over a square). The camera
-// takes the first two groups (the lens and the time are not used yet); each bounce takes two more from DIM_BOUNCE on.
+// takes the first two groups (the time is not used yet); each bounce takes two more from DIM_BOUNCE on.
 export const DIM_PIXEL_X = 0;
 export const DIM_PIXEL_Y = 1;
 export const DIM_LENS_U = 2;

@@ -2,7 +2,9 @@
 # path tracer's .f32 layout). `measure.ts cycles` calls it; by hand:
 #   Blender -b --factory-startup -P cycles.py -- JOB.json
 # JOB.json: { src, out, width, height, samples, seed, bounces,
-#   camera: { pos, target, fov, near, far } (three.js / glTF space: y up, vertical fov in degrees),
+#   camera: { pos, target, fov, near, far, lens } (three.js / glTF space: y up, vertical fov in degrees; lens: { radius,
+#   focus }, a thin lens of that radius keeping the plane at that distance along the view sharp, as Camera.lensRadius
+#   and Camera.focusDistance),
 #   world: [r, g, b] (a sky of one colour), or sky: { path, width, height } (a picture of the sky as three.js maps it:
 #   float32 r, g, b, rows from the top),
 #   plain: 'base' (of each material only its colour, its colour texture and its alpha, on a diffuse surface with two
@@ -42,6 +44,12 @@ scene.collection.objects.link(cam_obj)
 cam_obj.location = to_blender(cam['pos'])
 cam_obj.rotation_euler = (to_blender(cam['target']) - cam_obj.location).to_track_quat('-Z', 'Y').to_euler()
 scene.camera = cam_obj
+if cam.get('lens'):
+    # Cycles' aperture radius is the focal length over twice the f-number: the f-number that gives this radius
+    cam_data.dof.use_dof = True
+    cam_data.dof.focus_distance = cam['lens']['focus']
+    cam_data.dof.aperture_blades = 0
+    cam_data.dof.aperture_fstop = cam_data.lens * 1e-3 / (2 * cam['lens']['radius'])
 
 # The file's own words for each material, by the name the importer gives it (Material_<i> without one; .001 and
 # on for a second material of a name)

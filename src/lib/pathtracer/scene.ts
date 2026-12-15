@@ -1,6 +1,6 @@
 // The scene description: what the renderers are given. Typed arrays and small values only, so it crosses to a worker
 // as it is, and nothing in it knows three.js.
-import { cross, normalize, scale, sub, type Vec3 } from './vec.ts';
+import { cross, length, normalize, scale, sub, type Vec3 } from './vec.ts';
 
 export interface Mesh {
   /** x, y, z of each vertex, in the mesh's own space */
@@ -113,7 +113,7 @@ export interface Material {
   /**
    * A clear coat over all the rest (glTF's clearcoat): a shiny layer of its own roughness that reflects 4% head-on,
    * times this strength; what it does not reflect of the light reaches the surface under it. 0 without it. It
-   * takes the surface's shading normal, not one of its own.
+   * takes the normal of clearcoatNormalTexture, else the surface's normal without normalTexture.
    */
   clearcoat?: number;
   /** 0 without it */
@@ -121,6 +121,9 @@ export interface Material {
   /** The texture whose red multiplies clearcoat, and the one whose green multiplies clearcoatRoughness */
   clearcoatTexture?: number;
   clearcoatRoughnessTexture?: number;
+  /** The clear coat's normal texture, as normalTexture is the surface's, and its scale (1 without it) */
+  clearcoatNormalTexture?: number;
+  clearcoatNormalScale?: number;
   /**
    * Anisotropy (glTF's), 0 to 1: the facets are rougher along one direction on the surface, which draws highlights
    * out across it. Along that direction their α is roughness² carried towards 1 by anisotropy²; across it,
@@ -135,8 +138,9 @@ export interface Material {
    */
   anisotropyTexture?: number;
   /**
-   * Iridescence (glTF's): how much of a thin film there is over the surface, 0 to 1, which colours what the metal
-   * and the dielectric's layer reflect by the angle they are seen from (iridescence.ts). Not on glass. 0 without it.
+   * Iridescence (glTF's): how much of a thin film there is over the surface, 0 to 1, which colours what the metal,
+   * the dielectric's layer and glass reflect by the angle they are seen from (iridescence.ts); glass lets through
+   * what it does not reflect, and from inside has no film. 0 without it.
    */
   iridescence?: number;
   /** The film's index of refraction; 1.3 without it */
@@ -188,6 +192,12 @@ export interface EnvironmentMap {
   height: number;
   data: Float32Array;
 }
+
+/**
+ * A turn: the matrix of a rotation, row by row (9 numbers). A picture of the sky turned by R shows towards R·d what
+ * it showed towards d unturned.
+ */
+export type Rotation = readonly [number, number, number, number, number, number, number, number, number];
 
 /**
  * A light without a size (glTF's punctual lights, with three.js's numbers). No ray sees it: it lights surfaces, and
@@ -242,6 +252,18 @@ export interface Scene {
   /** Radiance arriving from every direction that leaves the scene; with a map, what multiplies the map */
   environment: Vec3;
   environmentMap?: EnvironmentMap;
+  /** How the environment map is turned; without it as it is */
+  environmentRotation?: Rotation;
+  /**
+   * What the camera's rays see where they leave the scene, in place of the environment, which still lights it: a
+   * radiance, or with backgroundMap what multiplies the map (white without it). Rays that have only gone through
+   * glass since the camera see it too (where the glass is rough, partly: they are weighed against the environment
+   * found from the glass). Without both, the camera sees the environment.
+   */
+  background?: Vec3;
+  backgroundMap?: EnvironmentMap;
+  /** How the background map is turned; without it as it is */
+  backgroundRotation?: Rotation;
   lights?: PunctualLight[];
   areaLights?: AreaLight[];
 }
@@ -252,6 +274,13 @@ export interface Camera {
   up: Vec3;
   /** Vertical field of view, in degrees */
   fovY: number;
+  /**
+   * A thin lens: its radius, in the scene's units. Rays start across a disc of this radius around `position`, square
+   * to the view, so that only the plane at focusDistance is sharp. Without it (or 0) every distance is sharp.
+   */
+  lensRadius?: number;
+  /** The distance from `position` along the view of the plane the lens keeps sharp; without it the distance to `target` */
+  focusDistance?: number;
 }
 
 export interface RenderOptions {
@@ -300,12 +329,18 @@ export interface RenderOptions {
   cache?: boolean | 'auto';
 }
 
-/** Rays through the image plane: direction = normalize(forward + x·right + y·up) for x, y in [-1, 1], y up */
+/**
+ * Rays through the image plane: direction = normalize(forward + x·right + y·up) for x, y in [-1, 1], y up. With a
+ * lens (lens > 0) a ray starts at a point of the disc and goes through position + (forward + x·right + y·up) · focus.
+ */
 export interface CameraBasis {
   position: Vec3;
   forward: Vec3;
   right: Vec3;
   up: Vec3;
+  /** The lens' radius (0: none) and the distance of the plane it keeps sharp */
+  lens: number;
+  focus: number;
 }
 
 export function cameraBasis(camera: Camera, width: number, height: number): CameraBasis {
@@ -313,5 +348,7 @@ export function cameraBasis(camera: Camera, width: number, height: number): Came
   const right = normalize(cross(forward, camera.up));
   const up = cross(right, forward);
   const tan = Math.tan((camera.fovY * Math.PI) / 360);
-  return { position: camera.position, forward, right: scale(right, (tan * width) / height), up: scale(up, tan) };
+  const lens = camera.lensRadius ?? 0;
+  const focus = camera.focusDistance ?? length(sub(camera.target, camera.position));
+  return { position: camera.position, forward, right: scale(right, (tan * width) / height), up: scale(up, tan), lens: lens > 0 ? lens : 0, focus };
 }

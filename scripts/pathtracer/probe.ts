@@ -46,7 +46,7 @@ fn probeBsdf(@builtin(global_invocation_id) id: vec3u) {
   let coated = albedoAt(wo.z, sqrt(coat.y));
   // The sheen: its colour and roughness
   let sheen = input[id.x * 8u + 6u];
-  let surface = Surface(a.xyz, a.w, b.x, wi.w, f0, albedo.x, albedo.y, b.y != 0.0, g.x, g.y, g.z != 0.0, through, coat.x, coat.y, coated.x, coated.y, sheen, entriesAt(wo.z, max(sheen.w, 0.07)).z, input[id.x * 8u + 7u].xyz, input[id.x * 8u + 7u].w, albedo.z);
+  let surface = Surface(a.xyz, a.w, b.x, wi.w, f0, albedo.x, albedo.y, b.y != 0.0, g.x, g.y, g.z != 0.0, through, coat.x, coat.y, coated.x, coated.y, vec3f(0.0, 0.0, 1.0), sheen, entriesAt(wo.z, max(sheen.w, 0.07)).z, input[id.x * 8u + 7u].xyz, vec4f(0.0), input[id.x * 8u + 7u].w, albedo.z);
   let e = evalBsdf(surface, wo.xyz, wi.xyz);
   output[id.x * 2u] = vec4f(e.value, e.pdf);
   output[id.x * 2u + 1u] = vec4f(sampleBsdf(surface, wo.xyz, b.z, b.w, wo.w), 0.0);
@@ -85,7 +85,7 @@ fn probePunctual(@builtin(global_invocation_id) id: vec3u) {
 @compute @workgroup_size(64)
 fn probePrimary(@builtin(global_invocation_id) id: vec3u) {
   if (id.x * 2u >= arrayLength(&output)) { return; }
-  let d = cameraRay(id.x, pixelKey(params.seed, params.frame, id.x), 0u);
+  let d = cameraRay(id.x, pixelKey(params.seed, params.frame, id.x), 0u).direction;
   let hit = closest(params.camPos, d, INF, NONE, NONE);
   output[id.x * 2u] = vec4f(d, hit.t);
   output[id.x * 2u + 1u] = bitcast<vec4f>(vec4u(hit.instance, hit.triangle, 0u, 0u));
@@ -339,7 +339,7 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
   let directionMax = 0;
   let distanceMax = 0;
   for (let pixel = 0; pixel < pixels; pixel++) {
-    const d = cameraRay(basis, options, pixel, pixelKey(options.seed, options.frame, pixel), 0);
+    const d = cameraRay(basis, options, pixel, pixelKey(options.seed, options.frame, pixel), 0).direction;
     d.forEach((x, k) => (directionMax = Math.max(directionMax, Math.abs((primaryFloats[pixel * 8 + k] ?? 0) - x))));
     const hit = tracer.closest(basis.position, d, Infinity, NONE, NONE);
     if ((hit?.instance ?? NONE) !== primaryWords[pixel * 8 + 4] || (hit?.triangle ?? NONE) !== primaryWords[pixel * 8 + 5]) continue;

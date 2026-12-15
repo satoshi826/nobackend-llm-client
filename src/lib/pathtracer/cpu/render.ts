@@ -1,7 +1,7 @@
 // The reference renderer: a path tracer in plain TypeScript, slow and easy to check. The GPU renderer is tested
 // against it. A path goes on one segment at a time (advance), as the shader's does.
 import { albedoAt } from '../albedo.ts';
-import { asWords, ATTRIBUTE_WORDS, EXTRA_WORDS, FEATURE_ENVIRONMENT, FEATURE_NORMALS, FEATURE_ANISOTROPY, FEATURE_AREA, FEATURE_BLEND, FEATURE_IRIDESCENCE, TEXTURE_WORDS, FEATURE_COAT, FEATURE_SHEEN, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_TINT, FEATURE_TRANSMISSION, INSTANCE_WORDS, LIGHT_WORDS, luminance, materialAt, readTables, TRIANGLE_WORDS, UV_WORDS, type PreparedScene, type Tables } from '../prepare.ts';
+import { asWords, ATTRIBUTE_WORDS, EXTRA_WORDS, FEATURE_BACKGROUND, FEATURE_ENVIRONMENT, FEATURE_NORMALS, FEATURE_ANISOTROPY, FEATURE_AREA, FEATURE_BLEND, FEATURE_IRIDESCENCE, TEXTURE_WORDS, FEATURE_COAT, FEATURE_SHEEN, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_TINT, FEATURE_TRANSMISSION, INSTANCE_WORDS, LIGHT_WORDS, luminance, materialAt, readTables, TRIANGLE_WORDS, UV_WORDS, type PreparedScene, type Tables } from '../prepare.ts';
 import * as rng from '../rng.ts';
 import { cameraBasis, type Camera, type CameraBasis, type RenderOptions } from '../scene.ts';
 import { add, at, cross, dot, length, madd, maxComponent, mul, normalize, scale, sub, type Vec3 } from '../vec.ts';
@@ -60,12 +60,18 @@ function frame(n: Vec3): [Vec3, Vec3] {
 
 const powerHeuristic = (a: number, b: number): number => (a * a) / (a * a + b * b);
 
-/** The direction of the camera's ray for a sample of a pixel */
-export function cameraRay(basis: CameraBasis, options: RenderOptions, pixel: number, key: number, sample: number): Vec3 {
+/** Where the camera's ray for a sample of a pixel starts, and its direction */
+export function cameraRay(basis: CameraBasis, options: RenderOptions, pixel: number, key: number, sample: number): { origin: Vec3; direction: Vec3 } {
   const sampler = options.sampler ?? 'sobol';
   const x = ((pixel % options.width) + rng.random(sampler, key, sample, rng.DIM_PIXEL_X)) / options.width;
   const y = (Math.floor(pixel / options.width) + rng.random(sampler, key, sample, rng.DIM_PIXEL_Y)) / options.height;
-  return normalize(add(basis.forward, add(scale(basis.right, 2 * x - 1), scale(basis.up, 1 - 2 * y))));
+  const film = add(basis.forward, add(scale(basis.right, 2 * x - 1), scale(basis.up, 1 - 2 * y)));
+  if (!(basis.lens > 0)) return { origin: basis.position, direction: normalize(film) };
+  // A thin lens: from a point of it, even over the disc, through the point the pinhole's ray meets in the plane kept sharp
+  const r = basis.lens * Math.sqrt(rng.random(sampler, key, sample, rng.DIM_LENS_U));
+  const phi = 2 * Math.PI * rng.random(sampler, key, sample, rng.DIM_LENS_V);
+  const offset = add(scale(normalize(basis.right), r * Math.cos(phi)), scale(normalize(basis.up), r * Math.sin(phi)));
+  return { origin: add(basis.position, offset), direction: normalize(sub(scale(film, basis.focus), offset)) };
 }
 
 /** What shading knows of the point a ray hit. Only this function knows how the buffers hold it. */
@@ -296,6 +302,7 @@ export function renderCpu(scene: PreparedScene, camera: Camera, options: RenderO
   // Mitsuba.
   if ((scene.features & FEATURE_TRANSMISSION) !== 0) throw new Error('The CPU reference does not draw glass');
   if ((scene.features & FEATURE_ENVIRONMENT) !== 0) throw new Error('The CPU reference does not draw an environment map');
+  if ((scene.features & FEATURE_BACKGROUND) !== 0) throw new Error('The CPU reference does not draw a background');
   if ((scene.features & FEATURE_PUNCTUAL) !== 0) throw new Error('The CPU reference does not draw lights without a size');
   if ((scene.features & FEATURE_TINT) !== 0) throw new Error('The CPU reference does not draw a layer with a colour or an index of refraction of its own');
   if ((scene.features & FEATURE_AREA) !== 0) throw new Error('The CPU reference does not draw rectangles of light');
@@ -313,7 +320,7 @@ export function renderCpu(scene: PreparedScene, camera: Camera, options: RenderO
     const key = rng.pixelKey(options.seed, options.frame, pixel);
     let sum: Vec3 = [0, 0, 0];
     for (let sample = 0; sample < options.samples; sample++) {
-      const path: Path = { origin: basis.position, direction: cameraRay(basis, options, pixel, key, sample), throughput: [1, 1, 1], radiance: [0, 0, 0], bounce: 0, lastPdf: -1, instance: NONE, triangle: NONE };
+      const path: Path = { ...cameraRay(basis, options, pixel, key, sample), throughput: [1, 1, 1], radiance: [0, 0, 0], bounce: 0, lastPdf: -1, instance: NONE, triangle: NONE };
       while (advance(ctx, path, key, sample));
       if (path.radiance.every(Number.isFinite)) sum = add(sum, path.radiance);
       else dropped++;

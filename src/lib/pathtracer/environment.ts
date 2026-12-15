@@ -100,6 +100,19 @@ export function environmentTable(map: EnvironmentMap): { table: ArrayBuffer; pic
   return { table, picked: total / solid };
 }
 
+/**
+ * A picture alone, for what is only looked at (Scene.backgroundMap): width, height, 2 unused, then the texels as in
+ * the environment map's table
+ */
+export function pictureTable(map: EnvironmentMap): ArrayBuffer {
+  const { width, height, data } = map;
+  if (!(width >= 2 && height >= 2) || data.length < width * height * 3) throw new Error('The background map needs at least 2×2 texels of r, g, b');
+  const words = new Uint32Array(ENVIRONMENT_HEADER + width * height);
+  words.set([width, height]);
+  for (let i = 0; i < width * height; i++) words[ENVIRONMENT_HEADER + i] = packColor(at(data, i * 3), at(data, i * 3 + 1), at(data, i * 3 + 2));
+  return words.buffer;
+}
+
 /** The table where the tables have it */
 export interface EnvironmentAt {
   floats: Float32Array;

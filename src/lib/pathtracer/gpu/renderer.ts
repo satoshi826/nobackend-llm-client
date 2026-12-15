@@ -4,7 +4,7 @@
 // The image depends only on (scene, camera, options): not on the tile, the slice, the segments or the time budget of
 // the schedule, nor on where a render was stopped and taken up again. Within one device, browser version and build
 // of this code it is the same bits every time.
-import { ALL_FEATURES, FEATURE_CACHE, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, prepareScene, type PreparedScene } from '../prepare.ts';
+import { ALL_FEATURES, FEATURE_CACHE, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, FEATURE_LENS, prepareScene, type PreparedScene } from '../prepare.ts';
 import { cameraBasis, type Camera, type RenderOptions, type Scene } from '../scene.ts';
 import { at } from '../vec.ts';
 import { BLOCK, CACHE_CELLS, CACHE_JUDGED, CACHE_JUDGE_PIXELS, CACHE_JUDGE_UNIT, CACHE_LEAVES, CELL_BYTES, FUNCTIONS, GROUP, GUIDES, KERNEL, LIGHT, SPLAT_UNIT, PARAMS_BYTES, PATH_BYTES, PATH_HEADER_BYTES, PRESENT, QUEUED_OFFSET, WORK_BYTES } from './shader.ts';
@@ -174,6 +174,7 @@ function paramsBlock(camera: Camera, options: RenderOptions, segments: number): 
   words.set([options.rrStart, options.seed, options.frame, options.surface === 'mitsuba' ? 1 : 0], 16);
   words[24] = segments;
   words[25] = options.sampler === 'independent' ? 1 : 0;
+  floats.set([basis.lens, basis.focus], 26);
   return block;
 }
 
@@ -308,7 +309,7 @@ export class Renderer {
     const total: RenderResult = { done: false, passes: 0, dispatches: 0, dropped: 0, cutoff: 0, kernels: 'three' };
     if (options.cache === 'auto') {
       // The kernels without the cache are compiled meanwhile: there when the render chooses against it
-      const plain = this.features(scene, options) & ~FEATURE_CACHE;
+      const plain = this.features(scene, camera, options) & ~FEATURE_CACHE;
       void this.pipeline(plain);
       void this.three(plain);
     }
@@ -427,7 +428,7 @@ export class Renderer {
         layout: this.layout,
         entries: [...[this.params, ...this.upload(scene).buffers, paths, accum].map((buffer, binding) => ({ binding, resource: { buffer } })), { binding: 7, resource: this.upload(scene).textures }]
       });
-      const features = this.features(scene, options);
+      const features = this.features(scene, camera, options);
       const pipeline = await this.pipeline(features);
       const light = (features & FEATURE_CAUSTICS) !== 0 ? await this.lightWork(scene, options, features, from?.light) : null;
       const choice = this.choice(scene, features);
@@ -625,7 +626,7 @@ export class Renderer {
   async guides(scene: Scene, camera: Camera, options: RenderOptions, samples = 16): Promise<{ albedo: Float32Array; normal: Float32Array }> {
     const { device } = this;
     const pixels = options.width * options.height;
-    const features = this.features(scene, options) & ~(FEATURE_CAUSTICS | FEATURE_CAUSTIC_LAMPS);
+    const features = this.features(scene, camera, options) & ~(FEATURE_CAUSTICS | FEATURE_CAUSTIC_LAMPS);
     let made = this.guidePipelines.get(features);
     if (!made) {
       this.guideModule ??= device.createShaderModule({ code: FUNCTIONS + GUIDES });
@@ -666,11 +667,11 @@ export class Renderer {
     return { albedo: both.slice(0, pixels * 4), normal: both.slice(pixels * 4, pixels * 8) };
   }
 
-  /** The features a render's shader is built with: the scene's, or what the options ask for in their place */
-  private features(scene: Scene, options: RenderOptions): number {
+  /** The features a render's shader is built with: the scene's, or what the options ask for in their place, and the camera's */
+  private features(scene: Scene, camera: Camera, options: RenderOptions): number {
     const own = this.upload(scene).prepared.features;
     const caustics = FEATURE_CAUSTICS | FEATURE_CAUSTIC_LAMPS;
-    const features = (options.features === 'all' ? ALL_FEATURES | (own & caustics) : own) | (options.cache ? FEATURE_CACHE : 0);
+    const features = (options.features === 'all' ? ALL_FEATURES | (own & caustics) : own) | (options.cache ? FEATURE_CACHE : 0) | ((camera.lensRadius ?? 0) > 0 ? FEATURE_LENS : 0);
     return options.caustics === false ? features & ~caustics : features;
   }
 

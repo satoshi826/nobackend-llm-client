@@ -41,9 +41,10 @@ const luminance = (c: Vec3): number => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * 
  * follows what the radiance as it is read (weighed from four texels), summed over each texel's area, has above the
  * picture's mean: the directions a surface scatters into find the even part of a sky well, so the picked ones go
  * where the sky is brighter than that (Karlík et al. 2019, "MIS compensation"). An even sky has nothing to pick:
- * picked is 0 then, and the table's chances are not to be used.
+ * picked is 0 then, and the table's chances are not to be used. Also how many times the mean the brightest radiance
+ * as it is read is (peak; 0 for a black picture).
  */
-export function environmentTable(map: EnvironmentMap): { table: ArrayBuffer; picked: number } {
+export function environmentTable(map: EnvironmentMap): { table: ArrayBuffer; picked: number; peak: number } {
   const { width, height, data } = map;
   if (!(width >= 2 && height >= 2) || data.length < width * height * 3) throw new Error('The environment map needs at least 2×2 texels of r, g, b');
   const table = new ArrayBuffer((ENVIRONMENT_HEADER + height + 2 * width * height) * 4);
@@ -73,10 +74,12 @@ export function environmentTable(map: EnvironmentMap): { table: ArrayBuffer; pic
   const read = new Float64Array(width * height);
   let light = 0;
   let solid = 0;
+  let brightest = 0;
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       read[y * width + x] = spread(x, y);
       light += at(read, y * width + x) * band(y);
+      brightest = Math.max(brightest, at(read, y * width + x));
     }
     solid += width * band(y);
   }
@@ -97,7 +100,7 @@ export function environmentTable(map: EnvironmentMap): { table: ArrayBuffer; pic
     rows[y] = total;
   }
   for (let y = 0; y < height; y++) floats[rowsAt + y] = y === height - 1 || !(total > 0) ? 1 : at(rows, y) / total;
-  return { table, picked: total / solid };
+  return { table, picked: total / solid, peak: mean > 0 ? brightest / mean : 0 };
 }
 
 /**

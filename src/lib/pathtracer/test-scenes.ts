@@ -351,16 +351,19 @@ export function mediumBall(segments = 128, rings = 64): TestScene {
 /**
  * A room without a ceiling in fog, lit by a panel above and a dim sky (not in gen.py): a grey floor, a white box and
  * a red wall. The fog takes 0.15 of the light for each unit of length and scatters (0.9, 0.8, 0.7) of it on.
+ * `pane`: a pane of thin green glass also stands in the fog, under the panel's right half and before the box's left.
  * measure.ts media draws it with Cycles too.
  */
-export function fogRoom(): TestScene {
+export function fogRoom(pane = false): TestScene {
   const grey = diffuse([0.6, 0.6, 0.6]);
+  const glass: Material = { baseColor: [0.8, 0.95, 0.85], metallic: 0, roughness: 0, emission: [0, 0, 0], transmission: 1, thinWalled: true };
   const { scene, camera } = build(
     [
       { triangles: quad([-3, 0, 3], [3, 0, 3], [3, 0, -3], [-3, 0, -3]), material: grey },
       { triangles: quad([-3, 0, -3], [3, 0, -3], [3, 3, -3], [-3, 3, -3]), material: diffuse([0.7, 0.2, 0.15]) },
       { triangles: box(-0.8, -0.6, 1.2, 1.4, 1.2, 0.4), material: diffuse([0.8, 0.8, 0.8]) },
-      { triangles: quad([0.2, 3, -0.6], [1.6, 3, -0.6], [1.6, 3, 0.8], [0.2, 3, 0.8]), material: emitter([12, 11, 10]) }
+      { triangles: quad([0.2, 3, -0.6], [1.6, 3, -0.6], [1.6, 3, 0.8], [0.2, 3, 0.8]), material: emitter([12, 11, 10]) },
+      ...(pane ? [{ triangles: quad([-1.6, 0, 2], [0.4, 0, 1.2], [0.4, 2.4, 1.2], [-1.6, 2.4, 2]), material: glass }] : [])
     ],
     [0.15, 0.17, 0.2],
     { position: [0.5, 1.6, 6], target: [0, 1, 0], up: [0, 1, 0], fovY: 50 }

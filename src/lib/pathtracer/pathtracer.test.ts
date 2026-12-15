@@ -7,12 +7,13 @@ import { extractCamera, extractScene, type ObjectLike } from './extract.ts';
 import { diffuseTransmission, nodeVisibility, roughnessOf, scatter, specularGlossiness, type ParserLike } from './gltf-plugins.ts';
 import { renderCpu, type Strategy } from './cpu/render.ts';
 import { Tracer } from './cpu/trace.ts';
-import { ballsAround, CAUSTIC_BALLS, FEATURE_AREA, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, FEATURE_COAT, FEATURE_PANES, FEATURE_UV_TRANSFORM, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_TINT, LIGHT_WORDS, MATERIAL_WORDS, prepareScene, readTables, TRIANGLE_WORDS } from './prepare.ts';
+import { ballsAround, CAUSTIC_BALLS, FEATURE_AREA, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, FEATURE_COAT, FEATURE_PANES, FEATURE_UV_TRANSFORM, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_TINT, LIGHT_WORDS, MATERIAL_WORDS, prepareScene, readTables, SKY_LAMP_PEAK, TRIANGLE_WORDS } from './prepare.ts';
 import { punctualAt, spotShare } from './punctual.ts';
 import { hash32, independent as random, pixelKey, sobol } from './rng.ts';
 import type { Camera, RenderOptions, Scene, Wrap } from './scene.ts';
 import { environmentPdf, environmentRadiance, environmentTable, packColor, sampleEnvironment, unpackColor } from './environment.ts';
 import { cornell, furnace, furnaceAll, lampsLit, materials, skyMap } from './test-scenes.ts';
+import { WAVELENGTHS } from './spectrum.ts';
 import { sampleTexture } from './texture.ts';
 import { at, type Vec3 } from './vec.ts';
 
@@ -1038,7 +1039,7 @@ describe('caustics', () => {
   });
   const mirror = { baseColor: [1, 1, 1], metallic: 1, roughness: 0.1, emission: [0, 0, 0] } as const;
 
-  it('are looked for from the lamps where a scene has a smooth metal or clear glass and a lamp that is not the sky', () => {
+  it('are looked for from the lamps where a scene has a smooth metal or clear glass and a lamp that is not an even sky', () => {
     const glass = { baseColor: [1, 1, 1], metallic: 0, roughness: 0, emission: [0, 0, 0], transmission: 1 } as const;
     const on = (s: Scene): boolean => (prepareScene(s).features & FEATURE_CAUSTICS) !== 0;
     expect(on(scene(mirror, true))).toBe(true);
@@ -1051,6 +1052,15 @@ describe('caustics', () => {
     expect(prepareScene(scene(mirror, false)).links).toEqual([]);
   });
 
+  it('are looked for from the sky where its picture has a sun far brighter than the rest of it', () => {
+    const on = (s: Scene): boolean => (prepareScene(s).features & FEATURE_CAUSTICS) !== 0;
+    const even = { width: 8, height: 4, data: new Float32Array(8 * 4 * 3).fill(1) };
+    expect(on({ ...scene(mirror, false), environmentMap: skyMap(256, 128) })).toBe(true);
+    expect(on({ ...scene(mirror, false), environmentMap: even })).toBe(false);
+    expect(environmentTable(skyMap(256, 128)).peak).toBeGreaterThan(SKY_LAMP_PEAK);
+    expect(environmentTable(even).peak).toBeCloseTo(1, 6);
+  });
+
   it('leave a lamp that is large from where the mirrors are to the paths from the eye', () => {
     const sun: Scene['lights'] = [{ kind: 'directional', direction: [0, -1, 0], irradiance: [1, 1, 1] }];
     expect(prepareScene(scene(mirror, true)).features & FEATURE_CAUSTIC_LAMPS).not.toBe(0);
@@ -1059,7 +1069,7 @@ describe('caustics', () => {
     expect(prepareScene(scene(mirror, true, sun, 6)).features & (FEATURE_CAUSTICS | FEATURE_CAUSTIC_LAMPS)).toBe(FEATURE_CAUSTICS);
   });
 
-  it('cross a pane, thin smooth glass with nothing else on it, as though it were not there, but not in fog', () => {
+  it('cross a pane, thin smooth glass with nothing else on it, as though it were not there, in fog too', () => {
     const glass = { baseColor: [1, 1, 1], metallic: 0, roughness: 0, emission: [0, 0, 0], transmission: 1, thinWalled: true } as const;
     // Whether the scene has panes, and what the glass's material says it is (0 solid, 1 a thin wall, 2 a pane)
     const kind = (s: Scene): [boolean, number] => {
@@ -1071,7 +1081,7 @@ describe('caustics', () => {
     expect(kind(scene({ ...glass, thinWalled: false }, true))).toEqual([false, 0]);
     expect(kind(scene({ ...glass, roughness: 0.1 }, true))).toEqual([false, 1]);
     expect(kind(scene({ ...glass, clearcoat: 1 }, true))).toEqual([false, 1]);
-    expect(kind({ ...scene(glass, true), fog: { density: 0.1, color: [1, 1, 1] } })).toEqual([false, 1]);
+    expect(kind({ ...scene(glass, true), fog: { density: 0.1, color: [1, 1, 1] } })).toEqual([true, 2]);
   });
 
   it('are aimed at a ball that holds the triangles of those materials and no more', () => {
@@ -1099,5 +1109,44 @@ describe('caustics', () => {
     for (let c = 0; c < many.length; c += 3) {
       expect(balls.some(([cx, cy, cz, r]) => Math.hypot((many[c] ?? 0) - cx, (many[c + 1] ?? 0) - cy, (many[c + 2] ?? 0) - cz) <= r)).toBe(true);
     }
+  });
+});
+
+describe('the wavelengths of glass that bends colours apart', () => {
+  // As spectrum.ts says they are made: CIE 1931 by Wyman et al. 2013, to linear sRGB, the density by r + g + b
+  const lobe = (x: number, mu: number, s1: number, s2: number): number => Math.exp(-0.5 * ((x - mu) / (x < mu ? s1 : s2)) ** 2);
+  const rgb = (l: number): number[] => {
+    const x = 1.056 * lobe(l, 599.8, 37.9, 31.0) + 0.362 * lobe(l, 442.0, 16.0, 26.7) - 0.065 * lobe(l, 501.1, 20.4, 26.2);
+    const y = 0.821 * lobe(l, 568.8, 46.9, 40.5) + 0.286 * lobe(l, 530.9, 16.3, 31.1);
+    const z = 1.217 * lobe(l, 437.0, 11.8, 36.0) + 0.681 * lobe(l, 459.0, 26.0, 13.8);
+    return [3.2406 * x - 1.5372 * y - 0.4986 * z, -0.9689 * x + 1.8758 * y + 0.0415 * z, 0.0557 * x - 0.204 * y + 1.057 * z].map((v) => Math.max(v, 0));
+  };
+
+  it('keep white white and weigh no colour below 0', () => {
+    for (let c = 0; c < 3; c++) expect(WAVELENGTHS.reduce((sum, row) => sum + (row[c] ?? 0), 0) / WAVELENGTHS.length).toBeCloseTo(1, 5);
+    for (const row of WAVELENGTHS) expect(Math.min(row[0], row[1], row[2])).toBeGreaterThanOrEqual(0);
+  });
+
+  it('are the rows the formulas give, placed by their density', () => {
+    const [lo, hi, fine] = [380, 730, 20000];
+    const sums = Array.from({ length: fine }, (_, i) => rgb(lo + ((i + 0.5) / fine) * (hi - lo)).reduce((a, b) => a + b));
+    const floor = 0.02 * Math.max(...sums);
+    const cdf = [0];
+    for (const s of sums) cdf.push((cdf.at(-1) ?? 0) + s + floor);
+    const total = cdf.at(-1) ?? 1;
+    const [lF, lC, lD] = [486.13, 656.27, 587.56];
+    const rows = WAVELENGTHS.map((_, i) => {
+      const u = ((i + 0.5) / WAVELENGTHS.length) * total;
+      let j = 0;
+      while ((cdf[j + 1] ?? total) < u) j++;
+      const l = lo + ((j + (u - (cdf[j] ?? 0)) / ((cdf[j + 1] ?? 0) - (cdf[j] ?? 0))) / fine) * (hi - lo);
+      const density = (rgb(l).reduce((a, b) => a + b) + floor) / (total / fine);
+      return [...rgb(l).map((v) => v / density), (l ** -2 - lD ** -2) / (lF ** -2 - lC ** -2)];
+    });
+    const means = [0, 1, 2].map((c) => rows.reduce((sum, row) => sum + (row[c] ?? 0), 0) / rows.length);
+    rows.forEach((row, i) => {
+      for (let c = 0; c < 3; c++) expect(at(WAVELENGTHS[i] ?? [], c)).toBeCloseTo((row[c] ?? 0) / (means[c] ?? 1), 5);
+      expect(at(WAVELENGTHS[i] ?? [], 3)).toBeCloseTo(row[3] ?? 0, 5);
+    });
   });
 });

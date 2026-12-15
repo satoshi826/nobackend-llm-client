@@ -41,8 +41,8 @@ export const INSTANCE_WORDS = 28;
  * numbers + 1 of the textures of the clear coat, the clear coat's roughness, the sheen's colour, the sheen's
  * roughness | of specular, the specular colour, transmission, iridescence | of the film's thickness, anisotropy, the
  * film's least thickness, the number + 1 of a metallic texture of its own | 1 where the metallic-roughness texture
- * gives roughness only (an integer), the number + 1 of the clear coat's normal texture, its scale, half the spread
- * of the index of refraction from green to red and to blue (dispersionSpread; 0: none) | the
+ * gives roughness only (an integer), the number + 1 of the clear coat's normal texture, its scale, half of n_F − n_C
+ * (dispersionSpread; 0: none) | the
  * colour of what leaves on the far side, the share of the diffuse part that does (diffuse transmission) | the
  * numbers + 1 of the textures of that share and that colour, of the scattering's colour and of its strength | the
  * colour after many scatterings, the strength of the scattering (0: none)
@@ -99,8 +99,8 @@ export const FEATURE_DISPERSION = 536870912;
 /** Fog fills the scene (Scene.fog) */
 export const FEATURE_FOG = 1073741824;
 /**
- * The scene has panes (paneOf) and no fog: paths, ways to a light and the light's kernel cross a pane as though it
- * were not there, by the share it lets through
+ * The scene has panes (paneOf): paths, ways to a light and the light's kernel cross a pane as though it were not
+ * there, by the share it lets through
  */
 export const FEATURE_PANES = 2 ** 31;
 /**
@@ -129,6 +129,11 @@ export const FEATURE_CACHE = 262144;
  * scripts/pathtracer/scoreboard.md).
  */
 export const CAUSTIC_LAMP_ANGLE = 0.25;
+/**
+ * The environment map is a lamp of the light's kernel when its brightest texels are at least this many times its
+ * mean: a sun in the picture throws caustics through the links. The rest of a sky the paths from the eye find well.
+ */
+export const SKY_LAMP_PEAK = 100;
 /** Below this roughness a metal or clear glass is a link (causticLink) */
 export const CAUSTIC_ROUGHNESS = 0.25;
 /** The most balls the links are gathered in: the light's kernel aims at each */
@@ -137,11 +142,10 @@ export const CAUSTIC_BALLS = 8;
  * Whether light that meets the material is followed from the lamp's side: a smooth metal or clear glass, by the
  * material's own numbers and not its textures (the shader's causticLink is the same test)
  */
-export const causticLink = (material: Material): boolean => material.roughness < CAUSTIC_ROUGHNESS && (material.metallic > 0.5 || ((material.transmission ?? 0) > 0.5 && !(scatterStrength(material) > 0 && !thinOf(material)) && dispersionSpread(material) === 0));
+export const causticLink = (material: Material): boolean => material.roughness < CAUSTIC_ROUGHNESS && (material.metallic > 0.5 || ((material.transmission ?? 0) > 0.5 && !(scatterStrength(material) > 0 && !thinOf(material))));
 /**
- * Half the spread of solid glass's index of refraction from green to red (less) and to blue (more), by glTF's
- * dispersion: (ior − 1) / Abbe number, the Abbe number 20 / dispersion, split as Cauchy's formula splits it over the
- * three; 0 for none. Glass that bends colours apart is not a link: the light's kernel carries all three.
+ * Half of n_F − n_C of solid glass, by glTF's dispersion: (ior − 1) / Abbe number, the Abbe number 20 / dispersion;
+ * 0 for none. The index at a wavelength is ior + 2 × this × where the wavelength puts it (spectrum.ts).
  */
 const dispersionSpread = (material: Material): number => ((material.transmission ?? 0) > 0 && !thinOf(material) && (material.dispersion ?? 0) > 0 ? ((material.ior ?? 1.5) - 1) * 0.025 * (material.dispersion ?? 0) : 0);
 /** Whether glass is a thin wall: light leaves it where it came in */
@@ -229,8 +233,8 @@ export const BACKDROP_WORDS = 28;
  * the glass's table starts (0: the scene has no glass), where the environment map's starts (0: it has none); where
  * the triangles' extras start (EXTRA_WORDS; 0: the scene has none), where the backdrop starts (BACKDROP_WORDS; 0:
  * the scene has none), where the fog's words start (FOG_WORDS; 0: the scene has none), where the links' balls start
- * (0: the scene has no FEATURE_CAUSTICS): their number, the power the light's kernel picks its lamps by, 2 unused,
- * then the centre and radius of each
+ * (0: the scene has no FEATURE_CAUSTICS): their number, the power the light's kernel picks its lamps by, the
+ * environment map's part of it (SKY_LAMP_PEAK; 0: none), 1 unused, then the centre and radius of each
  */
 export const HEADER_WORDS = 20;
 /**
@@ -608,7 +612,7 @@ export function prepareScene(scene: Scene): PreparedScene {
     if ((material.diffuseTransmission ?? 0) > 0) features |= FEATURE_DIFFUSE_TRANSMISSION;
     if (scatterStrength(material) > 0) features |= FEATURE_SCATTER | (thinOf(material) ? FEATURE_DIFFUSE_TRANSMISSION : 0);
     if (dispersionSpread(material) > 0) features |= FEATURE_DISPERSION;
-    if (paneOf(material) && (features & FEATURE_FOG) === 0) features |= FEATURE_PANES;
+    if (paneOf(material)) features |= FEATURE_PANES;
   });
   // An instance of a mesh without triangles is left out
   const placed = scene.instances.filter((instance) => (meshes[instance.mesh]?.count ?? 0) > 0);
@@ -770,8 +774,10 @@ export function prepareScene(scene: Scene): PreparedScene {
     lampAngle += distance > 0 ? Math.abs(dot(cross(e1, e2), to)) / (2 * distance ** 3) : Infinity;
   }
   const lamps = lightCount > 0 && lampAngle <= CAUSTIC_LAMP_ANGLE;
+  const sky = scene.environmentMap && environmentTable(scene.environmentMap);
+  const skyLamp = !!sky && sky.peak >= SKY_LAMP_PEAK && sky.picked > 0 && luminance(scene.environment) > 0;
   // (the light's kernel has no fog)
-  const caustics = at(linkBox, 0) <= at(linkBox, 3) && (lamps || punctual.length > 0) && (features & FEATURE_FOG) === 0;
+  const caustics = at(linkBox, 0) <= at(linkBox, 3) && (lamps || punctual.length > 0 || skyLamp) && (features & FEATURE_FOG) === 0;
   const links = caustics ? ballsAround(Float64Array.from(linkCorners)) : [];
   if (caustics) features |= FEATURE_CAUSTICS | (lamps ? FEATURE_CAUSTIC_LAMPS : 0);
 
@@ -781,7 +787,6 @@ export function prepareScene(scene: Scene): PreparedScene {
   const glassAt = albedoAt + ALBEDO_SIZE * ALBEDO_SIZE * ALBEDO_WORDS;
   const glass = (features & FEATURE_TRANSMISSION) !== 0 ? glassTable() : new Float32Array(0);
   const skyAt = glassAt + glass.length;
-  const sky = scene.environmentMap && environmentTable(scene.environmentMap);
   // What the triangles have beyond their attributes, where a mesh has any: from a multiple of four words on
   const extrasAt = meshes.some((m) => m.extras) ? Math.ceil((skyAt + (sky?.table.byteLength ?? 0) / 4) / 4) * 4 : 0;
   // Then what camera rays see and how the skies are turned, where the scene has it, and the background's picture
@@ -841,7 +846,10 @@ export function prepareScene(scene: Scene): PreparedScene {
     // As the shader's lampPower has it: a point or spot light by what it sends all round, the sun by the disc the
     // scene shows it; the emitting triangles where they are covered
     const lampPower = punctual.reduce((sum, light) => sum + (light.kind === 'directional' ? (luminance(light.irradiance) * Math.PI * extent * extent) / 4 : luminance(light.intensity) * 4 * Math.PI), 0);
-    floats[ballsAt + 1] = lampPower + ((features & FEATURE_CAUSTIC_LAMPS) !== 0 ? Math.PI * totalPower : 0);
+    // The sky's picture by what it sends through that disc from all round
+    const skyLampPower = skyLamp ? 4 * Math.PI * skyPower : 0;
+    floats[ballsAt + 1] = lampPower + ((features & FEATURE_CAUSTIC_LAMPS) !== 0 ? Math.PI * totalPower : 0) + skyLampPower;
+    floats[ballsAt + 2] = skyLampPower;
     floats.set(links.flat(), ballsAt + 4);
   }
   words.set(instanceWords, instancesAt);

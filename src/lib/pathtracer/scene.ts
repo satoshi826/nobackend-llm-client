@@ -329,7 +329,7 @@ export interface RenderOptions {
   height: number;
   /** Samples for each pixel */
   samples: number;
-  /** The most surfaces a path scatters at */
+  /** The most surfaces a path scatters at (at most 127: gpu/shader.ts MAX_BOUNCES) */
   maxBounces: number;
   /**
    * The bounce from which a path may be ended at random (Russian roulette). It goes on with a chance of the square

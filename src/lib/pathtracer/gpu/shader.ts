@@ -9,6 +9,7 @@ import { MAX_DEPTH } from '../bvh.ts';
 import { ENVIRONMENT_HEADER } from '../environment.ts';
 import { ATTRIBUTE_WORDS, CAUSTIC_BALLS, CAUSTIC_ROUGHNESS, EXTRA_WORDS, FEATURE_ANISOTROPY, FEATURE_AREA, FEATURE_BACKGROUND, FEATURE_CACHE, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, FEATURE_BLEND, FEATURE_COAT, FEATURE_COAT_NORMAL, FEATURE_COLORS, FEATURE_DIFFUSE_TRANSMISSION, FEATURE_DISPERSION, FEATURE_FOG, FEATURE_PANES, FEATURE_UV2, FEATURE_IRIDESCENCE, FEATURE_LAYER_MAPS, FEATURE_LENS, FEATURE_LIGHT_HOLES, FEATURE_UV_TRANSFORM, FEATURE_SHEEN, FEATURE_ENVIRONMENT, FEATURE_MAPS, FEATURE_METAL, FEATURE_NORMALS, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_SCATTER, FEATURE_SKY_TURN, FEATURE_SPECULAR, FEATURE_TINT, FEATURE_TRANSMISSION, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL_WORDS, TEXTURE_WORDS, TRIANGLE_WORDS } from '../prepare.ts';
 import * as rng from '../rng.ts';
+import { WAVELENGTHS } from '../spectrum.ts';
 
 /** The most nodes a ray visits before it is given up (and counted): a broken tree must not hang the GPU */
 export const MAX_STEPS = 16384;
@@ -72,6 +73,8 @@ export const PARAMS_BYTES = 128;
  * maxBounces, roulette ends almost every path well before this, and a path that gets here ends
  */
 export const MEDIUM_EVENTS = 1024;
+/** The most surfaces a path scatters at (RenderOptions.maxBounces): its count has 7 bits of the path's state */
+export const MAX_BOUNCES = 127;
 
 /** Declarations and functions: everything but the entry point, so that a test can call the functions one by one */
 // A feature a scene may not use stands behind this test. FEATURES is set when the pipeline is made, so what the test
@@ -320,6 +323,9 @@ var<private> rayKey: u32;
 var<private> rayStart: f32;
 var<private> passPanes: bool;
 var<private> passed: vec3f;
+// The light's kernel: the row of WAVELENGTHS + 1 its path carries since it met glass that bends colours apart (0: all
+// colours; FEATURE_DISPERSION), by which shadeFor bends it
+var<private> lightWave: u32;
 
 // ---- random numbers (rng.ts)
 
@@ -343,6 +349,9 @@ fn independent(key: u32, index: u32, dimension: u32) -> f32 {
   let h = hash32(key ^ ((index + 1u) * 0x9e3779b9u));
   return f32(hash32(h ^ ((dimension + 1u) * 0x85ebca6bu)) >> 8u) * (1.0 / 16777216.0);
 }
+
+// The wavelengths of glass that bends colours apart (spectrum.ts): weight r, g, b and where the index is
+const WAVELENGTHS = array<vec4f, ${WAVELENGTHS.length}>(${WAVELENGTHS.map((row) => `vec4f(${row.join(', ')})`).join(', ')});
 
 const SOBOL_DIRECTIONS = array<u32, 128>(${Array.from(rng.SOBOL_DIRECTIONS, (v) => `${v}u`).join(', ')});
 
@@ -1248,8 +1257,6 @@ fn causticLink(material: u32) -> bool {
   if (${has(FEATURE_TRANSMISSION)}) { clear = tables[material + 4u].w > 0.5; }
   // Glass that scatters inside is not one: the light's kernel has no medium
   if (${has(FEATURE_SCATTER)}) { clear = clear && !(tables[material + 16u].w > 0.0 && bitcast<u32>(tables[material + 5u].y) == 0u); }
-  // Nor is glass that bends colours apart: the light's kernel carries all three
-  if (${has(FEATURE_DISPERSION)}) { clear = clear && tables[material + 13u].w == 0.0; }
   return tables[material + 1u].w < ${CAUSTIC_ROUGHNESS} && (tables[material].w > 0.5 || clear);
 }
 
@@ -1324,6 +1331,21 @@ fn sunDensity(at: vec3f, along: vec3f) -> f32 {
   return f32(count) / (PI * area);
 }
 
+// The density with which the light's kernel starts a path from the environment map's picture (SKY_LAMP_PEAK) on
+// the line through a point, going 'along': the picture's chance among the lamps, the direction's over solid angle,
+// and the point's over the plane across it (sunDensity)
+fn skyLampDensity(sky: u32, at: vec3f, along: vec3f) -> f32 {
+  let header = tables[tableWord(19u) >> 2u];
+  return header.z / header.y * skyPdf(sky, skyward(-along)) * sunDensity(at, along);
+}
+
+// The path's kernel's share of the sky's picture its own ray finds after leaving a point, from the path's bounce
+// word, as causticOwn has it for an emitting triangle
+fn causticSkyOwn(word: u32, sky: u32, at: vec3f, toward: vec3f) -> f32 {
+  if ((word >> 31u) == 0u || (word & 0x7fu) < 2u || !(tables[tableWord(19u) >> 2u].z > 0.0)) { return 1.0; }
+  return 1.0 - causticWeight((word >> 16u) & 0x7fffu, skyLampDensity(sky, at, -toward));
+}
+
 // The density with which the path's kernel sees a point first and leaves it towards the light (pdf: the direction's),
 // over the area across its way to the camera and for the whole film (causticWeight counts the light's paths for each
 // pixel): as a number of 15 bits, of its logarithm, so that it fits in the bounce word. From the camera's centre, also
@@ -1349,7 +1371,7 @@ fn causticWeight(bits: u32, lamp: f32) -> f32 {
 // link. All of it, but where the light's kernel finds the path too: after a link, two scatterings or more from the
 // eye.
 fn causticOwn(word: u32, at: vec3f, toward: vec3f, cosine: f32, emitted: f32) -> f32 {
-  if (!(${has(FEATURE_CAUSTIC_LAMPS)}) || (word >> 31u) == 0u || (word & 0x1fffu) < 2u) { return 1.0; }
+  if (!(${has(FEATURE_CAUSTIC_LAMPS)}) || (word >> 31u) == 0u || (word & 0x7fu) < 2u) { return 1.0; }
   return 1.0 - causticWeight((word >> 16u) & 0x7fffu, lampDensity(at, toward, cosine, emitted));
 }
 
@@ -1773,7 +1795,7 @@ fn normalMapped(texture: u32, scale: f32, n: vec3f, e1: vec3f, e2: vec3f, hit: H
 // Takes the path one segment further. False when the path has ended (its radiance is then final).
 // The nearest hit of the path's ray
 fn nearest(path: Path, key: u32, index: u32) -> Hit {
-  rayKey = hash32(key ^ hash32(index + (path.bounce & 0x1fffu) * 0x9e3779b9u)) & 0xfffffffcu;
+  rayKey = hash32(key ^ hash32(index + (path.bounce & 0x7fu) * 0x9e3779b9u)) & 0xfffffffcu;
   // A path that crossed a pane goes on beyond it, from where it came
   if (${has(FEATURE_PANES)} && path.instance == PANE) { rayStart = bitcast<f32>(path.triangle) + tables[1].y; }
   let hit = closest(path.origin, path.direction, INF, path.instance, path.triangle);
@@ -1863,12 +1885,12 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
   let origin = (*path).origin;
   let direction = (*path).direction;
   // This segment's ray, and after it (+ 1, 2, 3) the shadow rays from its end
-  // The scatterings so far (13 bits); above them which of red, green and blue the path carries (bits 13 and 14: 1, 2,
-  // 3; 0 all three; FEATURE_DISPERSION), and whether the path has only gone through glass since the camera (bit 15,
-  // FEATURE_BACKGROUND). Above those, where the light's kernel works too (FEATURE_CAUSTICS): the density with which
+  // The scatterings so far (7 bits, MAX_BOUNCES); above them the wavelength the path carries (bits 7 to 14: its row
+  // of WAVELENGTHS + 1; 0 all; FEATURE_DISPERSION), and whether the path has only gone through glass since the camera
+  // (bit 15, FEATURE_BACKGROUND). Above those, where the light's kernel works too (FEATURE_CAUSTICS): the density with which
   // the path saw its first surface and left it (eyeBits), and in the top bit whether the surface the path is leaving
   // is a link
-  let bounce = (*path).bounce & 0x1fffu;
+  let bounce = (*path).bounce & 0x7fu;
   var share = ((*path).bounce >> 16u) & 0x7fffu;
   var link = false;
   let segmentKey = hash32(key ^ hash32(index + bounce * 0x9e3779b9u)) & 0xfffffffcu;
@@ -1960,7 +1982,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
     (*path).lastPdf = phase;
     // A scattering: it counts against maxBounces; not a link (there are none with fog), and no longer seeing the
     // background
-    (*path).bounce = (bounce + 1u) | ((*path).bounce & 0x6000u);
+    (*path).bounce = (bounce + 1u) | ((*path).bounce & 0x7f80u);
     if (bounce + 1u >= params.rrStart) {
       let t = (*path).throughput;
       let survive = min(sqrt(max(max(t.x, t.y), t.z)), 0.95);
@@ -1979,6 +2001,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
       let toSky = skyward(direction);
       if (!backdrop) { arriving *= skyRadiance(sky, toSky); }
       if ((*path).lastPdf >= 0.0) { arriving *= powerHeuristic((*path).lastPdf, skyPdf(sky, toSky) * skyShare); }
+      if (${has(FEATURE_CAUSTICS)}) { arriving *= causticSkyOwn((*path).bounce, sky, origin, direction); }
     }
     (*path).radiance += (*path).throughput * arriving;
     return false;
@@ -2031,7 +2054,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
         (*path).lastPdf = -3.0 - f32(events);
         // Not a surface: the count of those stays (at least 1, since 0 is a path not started); not a link, and no
         // longer seeing the background
-        (*path).bounce = ((*path).bounce & 0x7fff6000u) | max(bounce, 1u);
+        (*path).bounce = ((*path).bounce & 0x7fff7f80u) | max(bounce, 1u);
         return true;
       }
       let fall = exp(-sigma * hit.t);
@@ -2080,17 +2103,17 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
     pane = true;
   }
   if (${has(FEATURE_DISPERSION)}) {
-    // Glass that bends colours apart: from the first such glass on, the path carries one of red, green and blue,
-    // picked alike and weighed 3 for the other two, and each such glass bends it by that colour's index
+    // Glass that bends colours apart: from the first such glass on, the path carries one wavelength, a row of
+    // WAVELENGTHS picked alike, and takes its weight; each such glass bends it by its index there
     let spread = tables[sp.material + 13u].w;
     if (glass.w > 0.0 && !thin && spread > 0.0) {
-      var channel = ((*path).bounce >> 13u) & 3u;
-      if (channel == 0u) {
-        channel = 1u + min(u32(random(key, index, ${rng.DIM_BOUNCE}u + bounce * ${rng.DIMS_PER_BOUNCE}u + ${rng.DIM_CHANNEL}u) * 3.0), 2u);
-        (*path).throughput *= select(vec3f(0.0), vec3f(3.0), vec3u(1u, 2u, 3u) == vec3u(channel));
-        (*path).bounce |= channel << 13u;
+      var wave = ((*path).bounce >> 7u) & 0xffu;
+      if (wave == 0u) {
+        wave = 1u + min(u32(random(key, index, ${rng.DIM_BOUNCE}u + bounce * ${rng.DIMS_PER_BOUNCE}u + ${rng.DIM_CHANNEL}u) * ${WAVELENGTHS.length}.0), ${WAVELENGTHS.length - 1}u);
+        (*path).throughput *= WAVELENGTHS[wave - 1u].xyz;
+        (*path).bounce |= wave << 7u;
       }
-      ior = max(ior + (f32(channel) - 2.0) * spread, 1.0001);
+      ior = max(ior + 2.0 * spread * WAVELENGTHS[wave - 1u].w, 1.0001);
     }
   }
   if (${has(FEATURE_CACHE)}) {
@@ -2145,8 +2168,11 @@ ${SHADING('return false;')}  let pos = origin + direction * hit.t;
     if (picked.w > 0.0 && (dot(wi, ng) > 0.0 || farSide)) {
       let bsdf = scatter(surface, tangent, bitangent, ns, ng, bent, wo, wi);
       let lightPdf = picked.w * skyShare;
+      // After a link the light's kernel has a share of it, where it covers the sky
+      var own = 1.0;
+      if (${has(FEATURE_CAUSTICS)} && link && tables[tableWord(19u) >> 2u].z > 0.0) { own = 1.0 - causticWeight(share, skyLampDensity(sky, pos, -wi)); }
       if (bsdf.pdf > 0.0) {
-        (*lamps)[0] = Shadow(wi, INF, (*path).throughput * bsdf.value * tables[2].xyz * skyRadiance(sky, picked.xyz) * (powerHeuristic(lightPdf, bsdf.pdf) / lightPdf), segmentKey + 1u);
+        (*lamps)[0] = Shadow(wi, INF, (*path).throughput * bsdf.value * tables[2].xyz * skyRadiance(sky, picked.xyz) * (powerHeuristic(lightPdf, bsdf.pdf) * own / lightPdf), segmentKey + 1u);
       }
     }
   } else if (lightCount > 0u) {
@@ -2238,7 +2264,7 @@ ${SHADING('return false;')}  let pos = origin + direction * hit.t;
   var seen = 0u;
   if (${has(FEATURE_BACKGROUND)} && wiLocal.z < 0.0 && (bounce == 0u || ((*path).bounce & 0x8000u) != 0u)) { seen = 0x8000u; }
   var colour = 0u;
-  if (${has(FEATURE_DISPERSION)}) { colour = (*path).bounce & 0x6000u; }
+  if (${has(FEATURE_DISPERSION)}) { colour = (*path).bounce & 0x7f80u; }
   (*path).bounce = (bounce + 1u) | colour | seen | (share << 16u) | (u32(link) << 31u);
   if (bounce + 1u >= params.rrStart) {
     let t = (*path).throughput;
@@ -2436,7 +2462,7 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
       keepFor(slot, Kept());
     }
   }
-  let segments = (path.bounce & 0x1fffu) + 1u;
+  let segments = (path.bounce & 0x7fu) + 1u;
   if (!advance(&path, key, index, work[slot].hit, &lamps, &kept)) {
     path.bounce = 0u;
     if (${has(FEATURE_CACHE)} && index >= ${CACHE_JUDGED[0]}u && index < ${CACHE_JUDGED[1]}u) {
@@ -2676,6 +2702,10 @@ fn shadeFor(hit: Hit, direction: vec3f) -> Shaded {
     ior = tables[sp.material + 5u].x;
     thin = bitcast<u32>(tables[sp.material + 5u].y) != 0u;
   }
+  if (${has(FEATURE_DISPERSION)} && lightWave > 0u) {
+    let spread = tables[sp.material + 13u].w;
+    if (spread > 0.0) { ior = max(ior + 2.0 * spread * WAVELENGTHS[lightWave - 1u].w, 1.0001); }
+  }
   out.ng = ng;
   out.glass = glass;
   out.thin = thin;
@@ -2707,6 +2737,31 @@ fn lampPower(lb: u32, extent: f32) -> f32 {
   return color * 4.0 * PI;
 }
 
+// A line from outside the scene going 'direction' through the disc a links' ball shows it, the ball picked by its
+// area: where it starts (xyz), and the area over the number of the discs it passes through (w; 1 / sunDensity)
+fn acrossBalls(direction: vec3f, pick: f32, u1: f32, u2: f32) -> vec4f {
+  let balls = linkBalls();
+  var area = 0.0;
+  for (var i = 0u; i < balls.x; i++) { area += tables[balls.y + i].w * tables[balls.y + i].w; }
+  var left = pick * area;
+  var picked = 0u;
+  for (; picked + 1u < balls.x; picked++) {
+    let r = tables[balls.y + picked].w;
+    if (left < r * r) { break; }
+    left -= r * r;
+  }
+  let ball = tables[balls.y + picked];
+  let r = ball.w * sqrt(u1);
+  let on = ball.xyz + around(direction, vec3f(r * cos(2.0 * PI * u2), r * sin(2.0 * PI * u2), 0.0));
+  var count = 0u;
+  for (var i = 0u; i < balls.x; i++) {
+    let off = on - tables[balls.y + i].xyz;
+    let across = off - direction * dot(off, direction);
+    count += u32(i == picked || dot(across, across) <= tables[balls.y + i].w * tables[balls.y + i].w);
+  }
+  return vec4f(on - direction * (tables[1].y * 1.0e5 + ball.w), PI * area / f32(count));
+}
+
 @compute @workgroup_size(${GROUP})
 fn light(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= params.sliceCount) { return; }
@@ -2717,12 +2772,13 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
   // in it its index: the paths of a round, and the rounds, fill the lamps and the directions evenly. By dimension:
   // the point on the lamp or the direction from a point (0, 1), the lamp (2), the ball (3; from an emitting
   // triangle 6), the direction from an emitting triangle (4, 5); then at each link a direction (+ 0, 1), the lobe
-  // (+ 2), whether the path goes on (+ 3) and a point on the lens (+ 4, 5).
+  // (+ 2), whether the path goes on (+ 3), a point on the lens (+ 4, 5) and the wavelength (+ 6).
   let sequence = pixelKey(params.seed ^ 0x6c696768u, params.frame, NONE);
   let sample = round * aim.paths + nth % aim.paths;
   cutoffs = 0u;
 
-  // A lamp: a light without a size, or where those are covered an emitting triangle (a rectangle of light is two)
+  // A lamp: a light without a size, the environment map's picture where it is one (SKY_LAMP_PEAK), or where those
+  // are covered an emitting triangle (a rectangle of light is two)
   let lightCount = tableWord(3u);
   let lights = tableWord(2u) >> 2u;
   let extent = tables[1].y * 1.0e5;
@@ -2732,7 +2788,13 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
   if (${has(FEATURE_PUNCTUAL)}) {
     for (var i = 0u; i < tableWord(7u); i++) { pointPower += lampPower(lights + (lightCount + i) * ${LIGHT_WORDS / 4}u, extent); }
   }
-  let total = trianglePower + pointPower;
+  var sky = 0u;
+  var skyPower = 0.0;
+  if (${has(FEATURE_ENVIRONMENT)}) {
+    sky = tableWord(15u);
+    if (sky != 0u) { skyPower = tables[tableWord(19u) >> 2u].z; }
+  }
+  let total = trianglePower + pointPower + skyPower;
   if (!(total > 0.0)) { return; }
   let u = random(sequence, sample, 2u) * total;
   let u1 = random(sequence, sample, 0u);
@@ -2762,30 +2824,11 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
     let cone = tables[lb + 2u];
     let color = tables[lb + 3u].xyz * (total / power);
     if (bitcast<u32>(cone.w) == 2u) {
-      // The sun: from outside the scene, through the disc a links' ball shows it, picked by its area. A point's
-      // density over the plane across the sun is the number of discs it is in over their areas.
+      // The sun: from outside the scene, through the disc a links' ball shows it
       direction = axis.xyz;
-      let balls = linkBalls();
-      var area = 0.0;
-      for (var i = 0u; i < balls.x; i++) { area += tables[balls.y + i].w * tables[balls.y + i].w; }
-      var left = random(sequence, sample, 3u) * area;
-      var picked = 0u;
-      for (; picked + 1u < balls.x; picked++) {
-        let r = tables[balls.y + picked].w;
-        if (left < r * r) { break; }
-        left -= r * r;
-      }
-      let ball = tables[balls.y + picked];
-      let r = ball.w * sqrt(u1);
-      let on = ball.xyz + around(direction, vec3f(r * cos(2.0 * PI * u2), r * sin(2.0 * PI * u2), 0.0));
-      var count = 0u;
-      for (var i = 0u; i < balls.x; i++) {
-        let off = on - tables[balls.y + i].xyz;
-        let across = off - direction * dot(off, direction);
-        count += u32(i == picked || dot(across, across) <= tables[balls.y + i].w * tables[balls.y + i].w);
-      }
-      origin = on - direction * (extent + ball.w);
-      beta = color * (PI * area / f32(count));
+      let line = acrossBalls(direction, random(sequence, sample, 3u), u1, u2);
+      origin = line.xyz;
+      beta = color * line.w;
     } else {
       origin = tables[lb].xyz;
       let aimed = aimFrom(origin, random(sequence, sample, 3u), u1, u2);
@@ -2797,8 +2840,18 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
       range = axis.w;
       point = true;
     }
+  } else if (${has(FEATURE_ENVIRONMENT)} && u < pointPower + skyPower) {
+    // The sky's picture: a direction by its table (4, 5), then as the sun
+    let picked = skySample(sky, random(sequence, sample, 4u), random(sequence, sample, 5u));
+    if (!(picked.w > 0.0)) { return; }
+    direction = -fromSky(picked.xyz);
+    let line = acrossBalls(direction, random(sequence, sample, 3u), u1, u2);
+    origin = line.xyz;
+    let chance = picked.w * skyPower / total;
+    density = chance / line.w;
+    beta = tables[2].xyz * skyRadiance(sky, picked.xyz) * (line.w / chance);
   } else {
-    let chance = (u - pointPower) / trianglePower;
+    let chance = (u - pointPower - skyPower) / trianglePower;
     var lo = 0u;
     var hi = lightCount - 1u;
     for (var halving = 0u; halving < 32u && lo < hi; halving++) {
@@ -2852,6 +2905,12 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
       }
     }
     if (hit.instance == NONE) { break; }
+    if (${has(FEATURE_DISPERSION)} && lightWave == 0u && tables[materialAt(instanceAt(hit.instance), hit.triangle) + 13u].w > 0.0) {
+      // Glass that bends colours apart: from here on the path carries one wavelength, picked as the path's kernel
+      // picks it, and its weight
+      lightWave = 1u + min(u32(random(sequence, sample, 14u + links * 8u) * ${WAVELENGTHS.length}.0), ${WAVELENGTHS.length - 1}u);
+      beta *= WAVELENGTHS[lightWave - 1u].xyz;
+    }
     let pos = origin + direction * hit.t;
     let toLight = -direction;
     let a = shadeFor(hit, direction);

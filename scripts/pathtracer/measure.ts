@@ -1022,6 +1022,88 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
   },
 
   /**
+   * Dispersion, step by step: Khronos' three models of it (320 × 240, as khronos draws them) and dispersion_glass
+   * (640 × 360). Each at 128 samples against ours at 2,048 of the same code (the noise), the mean of r, g and b of
+   * those 2,048 (kept as <name>_long.f32, to hold against another step's), and against three-gpu-pathtracer at 2,048
+   * (kept in out/ref; its seed does not change its picture): the ratio of the means, and the rms over blocks of
+   * 16 × 16 of the difference of red − blue, in % of the mean (the same between two seeds of ours: the noise). Kept in
+   * out/show/caustics2/<step>/ (--step=name), dispersion_glass also at 1280 × 720 and 256 samples. --scenes=a,b for some.
+   */
+  async dispersion(browser) {
+    const step = process.argv.find((a) => a.startsWith('--step='))?.slice(7) ?? 'now';
+    const show = join(OUT, 'show', 'caustics2', step);
+    mkdirSync(show, { recursive: true });
+    const index: unknown = JSON.parse(readFileSync(join(TRIAL, 'public/khronos/model-index.json'), 'utf8'));
+    const scenes: Record<string, { cfg: Config; w: number; h: number }> = {};
+    for (const model of listed(index)) {
+      if (!['CompareDispersion', 'DragonDispersion', 'DispersionTest'].includes(model.name)) continue;
+      const { variant, file } = chosen(model);
+      scenes[model.name] = { cfg: { scene: `khronos:${model.name}`, file: `${model.name}/${variant}/${file}`, bounces: 8 }, w: 320, h: 240 };
+    }
+    scenes.dispersion_glass = { cfg: { scene: 'dispersion_glass', bounces: 12 }, w: 640, h: 360 };
+    const channelMeans = (image: Float32Array): number[] => [0, 1, 2].map((c) => image.reduce((sum, v, i) => (i % 4 === c ? sum + v : sum), 0) / (image.length / 4));
+    // The rms over blocks of the difference of red − blue, in % of the mean of the second
+    const redBlue = (a: Float32Array, b: Float32Array, w: number, h: number): number => {
+      const block = 16;
+      let sum = 0;
+      let count = 0;
+      for (let by = 0; by + block <= h; by += block) {
+        for (let bx = 0; bx + block <= w; bx += block) {
+          let d = 0;
+          for (let y = by; y < by + block; y++) {
+            for (let x = bx; x < bx + block; x++) {
+              const p = (y * w + x) * 4;
+              d += (a[p] ?? 0) - (a[p + 2] ?? 0) - ((b[p] ?? 0) - (b[p + 2] ?? 0));
+            }
+          }
+          sum += (d / (block * block)) ** 2;
+          count++;
+        }
+      }
+      const m = channelMeans(b);
+      return (100 * Math.sqrt(sum / count)) / (((m[0] ?? 0) + (m[1] ?? 0) + (m[2] ?? 0)) / 3);
+    };
+    const out: Record<string, unknown> = {};
+    for (const [name, { cfg, w, h }] of Object.entries(scenes)) {
+      if (wantedScenes && !wantedScenes.includes(name)) continue;
+      const shared = { ...cfg, w, h, where: 'page' as const, timeoutMs: 900000 };
+      const kept = join(OUT, 'ref', `${name}_tgp_s1_2048.f32`);
+      if (!existsSync(kept)) {
+        const r = await run(browser, { ...shared, renderer: 'tgp', spp: 2048, seed: 1 });
+        if (!r.pixels) throw new Error(`${name} tgp: ${r.error}`);
+        writeFileSync(kept, new Uint8Array(r.pixels.buffer));
+      }
+      const theirs = readFloats(kept);
+      const long = await run(browser, { ...OURS, ...shared, spp: 2048, seed: 2, checkEvery: 16 });
+      if (!long.pixels) throw new Error(`${name} long: ${long.error}`);
+      const other = await run(browser, { ...OURS, ...shared, spp: 2048, seed: 3, checkEvery: 16 });
+      if (!other.pixels) throw new Error(`${name} long: ${other.error}`);
+      writeFileSync(join(show, `${name}_long.f32`), new Uint8Array(long.pixels.buffer));
+      writeFileSync(join(show, `${name}_long.png`), png(long.pixels, w, h));
+      const r = await run(browser, { ...OURS, ...shared, spp: 128, seed: 1, checkEvery: 8 });
+      if (!r.pixels) throw new Error(`${name} 128: ${r.error}`);
+      writeFileSync(join(show, `${name}_128.png`), png(r.pixels, w, h));
+      const ours = channelMeans(long.pixels);
+      const tm = channelMeans(theirs);
+      out[name] = {
+        msPerSample: num(field(r.report, 'run').ms) / 128,
+        relMse128: relMse(r.pixels, long.pixels, 4),
+        means: ours,
+        overTgp: ours.map((v, c) => v / (tm[c] ?? 1)),
+        redBlueAgainstTgp: redBlue(long.pixels, theirs, w, h),
+        redBlueOursSeeds: redBlue(other.pixels, long.pixels, w, h)
+      };
+      console.log(name, JSON.stringify(out[name]));
+      if (name === 'dispersion_glass') {
+        const big = await run(browser, { ...OURS, ...shared, w: 1280, h: 720, spp: 256, seed: 1, checkEvery: 16 });
+        if (big.pixels) writeFileSync(join(show, `${name}_256_big.png`), png(big.pixels, 1280, 720));
+      }
+    }
+    writeFileSync(join(show, 'dispersion.json'), JSON.stringify(out, null, 1));
+    return out;
+  },
+
+  /**
    * The caustics, step by step: each scene where caustics matter at 16 and 64 samples (1280 × 720, as the section
    * above), its time and image kept in out/show/caustics2/<step>/ (--step=name; 'now' without it), and the errors
    * against a long render: on the whole image and on the part where the caustics are. A long render is made where
@@ -1051,6 +1133,11 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
       caustic_glossy_small: { cfg: { scene: 'caustic_glossy_small', bounces: 12 }, spp: 8192, region: floor },
       caustic_window: { cfg: { scene: 'caustic_window', bounces: 12 }, region: [[260, 20, 960, 420]] },
       caustic_window_inside: { cfg: { scene: 'caustic_window_inside', bounces: 12 }, region: [[300, 300, 1280, 640]] },
+      caustic_prism_small: { cfg: { scene: 'caustic_prism_small', bounces: 12 }, spp: 16384, region: [[300, 360, 620, 560], [660, 380, 980, 560]] },
+      caustic_prism_point: { cfg: { scene: 'caustic_prism_point', bounces: 12 }, ref: 'none' },
+      caustic_prism_sun: { cfg: { scene: 'caustic_prism_sun', bounces: 12 }, ref: 'none' },
+      caustic_sky: { cfg: { scene: 'caustic_sky', bounces: 12 }, spp: 16384, region: [[270, 380, 560, 500], [650, 400, 940, 530]] },
+      caustic_prism_sky: { cfg: { scene: 'caustic_prism_sky', bounces: 12 }, spp: 16384, region: [[320, 360, 600, 540], [620, 390, 900, 480]] },
       lamp_balls: { cfg: { scene: 'lamp_balls', bounces: 8 }, long: 'lamp_balls' },
       glass_balls: { cfg: { scene: 'glass_balls', bounces: 16 }, long: 'glass_balls', region: [[700, 420, 1000, 600]] },
       sky_balls: { cfg: { scene: 'sky_balls', bounces: 8 }, long: 'sky_balls', region: [[700, 420, 1000, 600]] }

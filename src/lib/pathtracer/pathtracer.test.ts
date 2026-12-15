@@ -1,9 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { filmF0 } from './iridescence.ts';
 import { albedoAt, albedoTable, glassAt, glassTable, sheenAlbedoAt } from './albedo.ts';
 import { evalBsdf, layerF0, sampleBsdf, thinAlpha, type Surface } from './cpu/bsdf.ts';
 import { leafItems, NODE_WORDS } from './bvh.ts';
 import { extractCamera, extractScene, type ObjectLike } from './extract.ts';
+import { nodeVisibility, roughnessOf, specularGlossiness, type ParserLike } from './gltf-plugins.ts';
 import { renderCpu, type Strategy } from './cpu/render.ts';
 import { Tracer } from './cpu/trace.ts';
 import { FEATURE_AREA, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, FEATURE_COAT, FEATURE_UV_TRANSFORM, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_TINT, LIGHT_WORDS, MATERIAL_WORDS, prepareScene, readTables, TRIANGLE_WORDS } from './prepare.ts';
@@ -669,6 +670,35 @@ describe('taking a scene from three.js', () => {
     expect(mean(merged)).toBeCloseTo(mean(apart), 5);
   });
 
+  it('makes an unlit material a surface that only emits its colour, its map\'s alpha still cutting it', () => {
+    const unlit = { isMeshBasicMaterial: true, color: { r: 1, g: 0.5, b: 0.25 }, map, alphaTest: 0.5, opacity: 0.8, side: 2 };
+    const scene = extractScene({ matrixWorld: identity, children: [{ isMesh: true, geometry, material: unlit, matrixWorld: identity, children: [] }] }, [0, 0, 0]);
+    expect(scene.materials).toEqual([{ baseColor: [0, 0, 0], metallic: 0, roughness: 1, specular: 0, emission: [1, 0.5, 0.25], emissiveTexture: 0, baseColorTexture: 0, alpha: 0.8, alphaCutoff: 0.5, emitsBothWays: true }]);
+    expect(scene.textures).toHaveLength(1);
+  });
+
+  it('gives each colour of an InstancedMesh\'s copies a material of its own', () => {
+    const colors = attribute([1, 1, 1, 0.5, 1, 0.25, 0.5, 1, 0.25], 3);
+    const unlit = { isMeshBasicMaterial: true, color: { r: 0.5, g: 0.5, b: 0.5 } };
+    const copies = (material: object): ObjectLike => ({
+      matrixWorld: identity,
+      children: [{ isMesh: true, isInstancedMesh: true, count: 3, instanceMatrix: { array: [...identity.elements, ...moved.elements, ...identity.elements] }, instanceColor: colors, geometry, material, matrixWorld: identity, children: [] }]
+    });
+    const apart = extractScene(copies(red), [0, 0, 0], { instances: true });
+    // White leaves the material as it is; the two copies of the same colour share one
+    expect(apart.instances.map((i) => i.material)).toEqual([0, 1, 1]);
+    expect(apart.materials.map((m) => m.baseColor)).toEqual([
+      [1, 0.5, 0.25],
+      [0.5, 0.5, 0.0625]
+    ]);
+    // The same in one mesh, each triangle naming its material; an unlit material's colour is its emission
+    expect(Array.from(extractScene(copies(red), [0, 0, 0]).meshes[0]?.materials ?? [])).toEqual([0, 0, 1, 1, 1, 1]);
+    expect(extractScene(copies(unlit), [0, 0, 0]).materials.map((m) => m.emission)).toEqual([
+      [0.5, 0.5, 0.5],
+      [0.25, 0.5, 0.125]
+    ]);
+  });
+
   it('keeps a triangle\'s front where a matrix mirrors', () => {
     const mirrored: ObjectLike = { matrixWorld: identity, children: [{ isMesh: true, geometry, material: red, matrixWorld: { elements: [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] }, children: [] }] };
     const whole = extractScene(mirrored, [0, 0, 0]).meshes[0];
@@ -681,6 +711,73 @@ describe('taking a scene from three.js', () => {
     // At (1, 2, 3), turned to look down +x: its own -z is world +x, its own +y stays up
     const camera = extractCamera({ fov: 40, matrixWorld: { elements: [0, 0, 1, 0, 0, 1, 0, 0, -1, 0, 0, 0, 1, 2, 3, 1] } });
     expect(camera).toEqual({ position: [1, 2, 3], target: [2, 2, 3], up: [0, 1, 0], fovY: 40 });
+  });
+});
+
+describe('plugins for three.js\'s glTF loader', () => {
+  it('hides the objects of nodes that are not visible', () => {
+    const [hidden, shown, unsaid, material] = [{ visible: true }, { visible: true }, { visible: true }, {}];
+    const parser: ParserLike = {
+      json: { nodes: [{ extensions: { KHR_node_visibility: { visible: false } } }, { extensions: { KHR_node_visibility: { visible: true } } }, { extensions: { KHR_node_visibility: {} } }] },
+      associations: new Map([
+        [hidden, { nodes: 0 }],
+        [shown, { nodes: 1 }],
+        [unsaid, { nodes: 2 }],
+        [material, undefined]
+      ]),
+      assignTexture: () => Promise.resolve(null)
+    };
+    nodeVisibility(parser).afterRoot();
+    expect([hidden.visible, shown.visible, unsaid.visible]).toEqual([false, true, true]);
+  });
+
+  it('writes a specular-glossiness material as metallic-roughness with a specular colour, and makes its roughness texture', async () => {
+    const pixels = { width: 2, height: 1, data: new Uint8Array([10, 20, 30, 255, 40, 50, 60, 0]) };
+    expect(Array.from(roughnessOf(pixels, 0.5))).toEqual([0, 128, 0, 255, 0, 255, 0, 255]);
+    const info = { index: 3, texCoord: 1 };
+    const json = {
+      materials: [
+        { extensions: { KHR_materials_pbrSpecularGlossiness: { diffuseFactor: [1, 0.5, 0.25, 0.5], diffuseTexture: { index: 2 }, specularFactor: [0.02, 0.04, 1], glossinessFactor: 0.25 } } },
+        { pbrMetallicRoughness: { metallicFactor: 1 }, extensions: { KHR_materials_pbrSpecularGlossiness: { specularGlossinessTexture: info }, KHR_materials_emissive_strength: { emissiveStrength: 2 } } },
+        { pbrMetallicRoughness: { metallicFactor: 1 } }
+      ]
+    };
+    class Source {
+      data: unknown;
+      constructor(data: unknown) {
+        this.data = data;
+      }
+    }
+    const texture = { image: pixels, source: { data: pixels, constructor: Source }, clone: () => ({ ...texture }) };
+    const parser: ParserLike = { json, associations: new Map(), assignTexture: () => Promise.resolve(texture) };
+    const plugin = specularGlossiness(parser);
+    plugin.beforeRoot();
+    expect(json.materials).toEqual([
+      { pbrMetallicRoughness: { baseColorFactor: [1, 0.5, 0.25, 0.5], baseColorTexture: { index: 2 }, metallicFactor: 0, roughnessFactor: 0.75 }, extensions: { KHR_materials_specular: { specularColorFactor: [0.5, 1, 25] } } },
+      { pbrMetallicRoughness: { baseColorFactor: [1, 1, 1, 1], metallicFactor: 0, roughnessFactor: 1 }, extensions: { KHR_materials_emissive_strength: { emissiveStrength: 2 }, KHR_materials_specular: { specularColorFactor: [25, 25, 25], specularColorTexture: info } } },
+      { pbrMetallicRoughness: { metallicFactor: 1 } }
+    ]);
+    // The roughness of the second, from its texture's alpha, as a texture placed as that one with a picture of its own
+    expect(plugin.extendMaterialParams(0, {})).toBeNull();
+    const params: Record<string, unknown> = {};
+    vi.stubGlobal(
+      'ImageData',
+      class {
+        data: Uint8ClampedArray;
+        width: number;
+        height: number;
+        constructor(data: Uint8ClampedArray, width: number, height: number) {
+          [this.data, this.width, this.height] = [data, width, height];
+        }
+      }
+    );
+    try {
+      await plugin.extendMaterialParams(1, params);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(params.roughnessMap).toMatchObject({ colorSpace: '', needsUpdate: true, source: { data: { width: 2, height: 1, data: new Uint8ClampedArray([0, 0, 0, 255, 0, 255, 0, 255]) } } });
+    expect(texture.source.data).toBe(pixels);
   });
 });
 

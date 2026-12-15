@@ -205,9 +205,12 @@ export async function buildScene( cfg ) {
 	} else if ( cfg.scene.startsWith( 'khronos:' ) ) {
 
 		// A model of Khronos' glTF-Sample-Assets (assets.ts fetches them; cfg.file: its path under public/khronos),
-		// as it stands in the file, under the sky's picture (test-scenes.ts), seen from the front, a little from the right and from above
+		// as it stands in the file, under the sky's picture (test-scenes.ts), seen from the front, a little from the right and from above;
+		// with our plugins for the extensions three.js's loader leaves out (gltf-plugins.ts)
 		const { GLTFLoader } = await import( 'three/addons/loaders/GLTFLoader.js' );
-		const gltf = await new GLTFLoader().loadAsync( '/public/khronos/' + cfg.file.split( '/' ).map( encodeURIComponent ).join( '/' ) );
+		const { nodeVisibility, specularGlossiness } = await import( '../../../../src/lib/pathtracer/gltf-plugins.ts' );
+		const loader = new GLTFLoader().register( nodeVisibility ).register( specularGlossiness );
+		const gltf = await loader.loadAsync( '/public/khronos/' + cfg.file.split( '/' ).map( encodeURIComponent ).join( '/' ) );
 		scene.add( gltf.scene );
 		scene.updateMatrixWorld( true );
 		environmentMap = ( await import( '../../../../src/lib/pathtracer/test-scenes.ts' ) ).skyMap();

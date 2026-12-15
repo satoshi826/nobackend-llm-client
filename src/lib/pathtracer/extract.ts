@@ -2,12 +2,13 @@
 // of its objects is written down here, so the path tracer does not depend on a version of it.
 //
 // Read for now: meshes (positions, normals, two sets of uvs, the colours of vertices, the index, material groups;
-// a skinned or morphed mesh as it is posed now; an InstancedMesh's copies), world matrices, and of a
+// a skinned or morphed mesh as it is posed now; an InstancedMesh's copies and their colours), world matrices, and of a
 // material its color, metalness, roughness, emissive color and intensity, specularIntensity and specularColor, ior, clearcoat and its roughness, sheen with its colour and roughness, iridescence with its film's index and thickness, anisotropy and its rotation, alphaTest, opacity and
-// the maps for color, normal, roughness and metalness, emission and each of those layers, and its side; point, spot and directional
+// the maps for color, normal, roughness and metalness, emission and each of those layers, and its side; an unlit
+// material (MeshBasicMaterial) as a surface that only emits its colour; point, spot and directional
 // lights (a point or spot light's decay is taken as 2, which is three.js's default) and rectangular area lights. Not
 // read yet: the background and environment maps, the clear coat's normal map, a third set of uvs (a texture on it is refused),
-// the colours of an InstancedMesh's copies.
+// the colours of the vertices of an unlit mesh. Points and lines are not drawn.
 import type { AreaLight, Camera, Instance, Material, Mesh, PunctualLight, Scene, Texture, Wrap } from './scene.ts';
 import type { Vec3 } from './vec.ts';
 
@@ -171,6 +172,8 @@ function sameTexture(a: TextureLike | null | undefined, b: TextureLike | null | 
 }
 
 interface MaterialLike {
+  /** Unlit (glTF's KHR_materials_unlit): color times map, whatever the light */
+  isMeshBasicMaterial?: boolean;
   /** three.js's numbers: 0 the front only, 1 the back only, 2 both. Without it: both. */
   side?: number;
   color?: ColorLike;
@@ -242,10 +245,12 @@ export interface ObjectLike {
   skeleton?: { bones: { matrixWorld: MatrixLike }[]; boneInverses: MatrixLike[] };
   bindMatrix?: MatrixLike;
   bindMatrixInverse?: MatrixLike;
-  // Of a mesh drawn `count` times, each by a matrix of its own (16 numbers each) after the mesh's
+  // Of a mesh drawn `count` times, each by a matrix of its own (16 numbers each) after the mesh's, and with a colour
+  // of its own that multiplies the material's
   isInstancedMesh?: boolean;
   count?: number;
   instanceMatrix?: { array: ArrayLike<number> };
+  instanceColor?: AttributeLike | null;
   // Of a light
   isPointLight?: boolean;
   isSpotLight?: boolean;
@@ -287,9 +292,46 @@ const WRAPS: Record<number, Wrap> = { 1000: 'repeat', 1001: 'clamp', 1002: 'mirr
 const isPixels = (image: object): image is ImagePixels =>
   'width' in image && typeof image.width === 'number' && 'height' in image && typeof image.height === 'number' && 'data' in image && (image.data instanceof Uint8Array || image.data instanceof Uint8ClampedArray);
 
+/** The WebGL 2 context images are read with: made on first use, again if it is lost; null where there is none */
+let reader: WebGL2RenderingContext | null | undefined;
+
 /**
- * The pixels of a texture's image: of raw data as it is, of a decoded image by drawing it on a canvas (in a page or a
- * worker). Drawing rounds the colour of pixels that are partly transparent; such pixels are few.
+ * The bytes of a decoded image as WebGL 2 is given them, without multiplying colour by alpha or converting colour
+ * spaces. An ImageBitmap gives its bytes as it was made (three.js's loaders make them so, unmultiplied).
+ */
+function readByWebgl(image: TexImageSource, width: number, height: number): ImagePixels | null {
+  if (reader === undefined || reader?.isContextLost()) reader = typeof OffscreenCanvas === 'undefined' ? null : new OffscreenCanvas(1, 1).getContext('webgl2');
+  const gl = reader;
+  if (!gl) return null;
+  const largest = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE));
+  if (width > largest || height > largest) return null;
+  const texture = gl.createTexture();
+  const framebuffer = gl.createFramebuffer();
+  try {
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, image);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) return null;
+    // The texture's first row is the image's top row, and readPixels starts from it
+    const data = new Uint8Array(width * height * 4);
+    gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    return gl.getError() === gl.NO_ERROR ? { width, height, data } : null;
+  } finally {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.deleteFramebuffer(framebuffer);
+    gl.deleteTexture(texture);
+  }
+}
+
+/**
+ * The pixels of a texture's image: of raw data as it is, of a decoded image by WebGL 2 (in a page or a worker), as
+ * the bytes of the image. Where WebGL 2 is not there, by drawing it on a canvas, which rounds the colour of pixels
+ * that are partly transparent and loses it where they are not there at all.
  */
 export function readImage(image: unknown): ImagePixels | null {
   if (typeof image !== 'object' || image === null) return null;
@@ -300,10 +342,14 @@ export function readImage(image: unknown): ImagePixels | null {
     (typeof HTMLCanvasElement !== 'undefined' && image instanceof HTMLCanvasElement) ||
     (typeof OffscreenCanvas !== 'undefined' && image instanceof OffscreenCanvas);
   if (!drawable) return null;
-  const context = new OffscreenCanvas(image.width, image.height).getContext('2d', { colorSpace: 'srgb' });
+  // An image's own size, not the size it is shown at in a page
+  const [width, height] = typeof HTMLImageElement !== 'undefined' && image instanceof HTMLImageElement ? [image.naturalWidth, image.naturalHeight] : [image.width, image.height];
+  const exact = readByWebgl(image, width, height);
+  if (exact) return exact;
+  const context = new OffscreenCanvas(width, height).getContext('2d', { colorSpace: 'srgb' });
   if (!context) return null;
   context.drawImage(image, 0, 0);
-  return context.getImageData(0, 0, image.width, image.height, { colorSpace: 'srgb' });
+  return context.getImageData(0, 0, width, height, { colorSpace: 'srgb' });
 }
 
 export function extractCamera(camera: CameraLike): Camera {
@@ -330,7 +376,8 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
   const textures = scene.textures ?? [];
   // What was made of an object of three.js, so that what is shared there is shared here
   const meshesOf = new Map<GeometryLike, Map<string, number>>();
-  const materialOf = new Map<MaterialLike, number>();
+  // A material for each colour its InstancedMesh's copies multiply it by ('' for none)
+  const materialOf = new Map<MaterialLike, Map<string, number>>();
   const textureOf = new Map<TextureLike, number | undefined>();
 
   const texture = (source: TextureLike): number | undefined => {
@@ -355,33 +402,45 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
     return made;
   };
 
-  const material = (source: MaterialLike): number => {
-    const known = materialOf.get(source);
+  /** The material of `source`, its colour multiplied by `by` (an InstancedMesh's copy's colour) */
+  const material = (source: MaterialLike, by?: Vec3): number => {
+    const times = by?.some((c) => c !== 1) ? by : undefined;
+    const key = times ? times.join(' ') : '';
+    const known = materialOf.get(source)?.get(key);
     if (known !== undefined) return known;
     const color = source.color ?? { r: 1, g: 1, b: 1 };
+    const [r, g, b] = times ?? [1, 1, 1];
+    const colour: Vec3 = [color.r * r, color.g * g, color.b * b];
     const emissive = source.emissive ?? { r: 0, g: 0, b: 0 };
     const intensity = source.emissiveIntensity ?? 1;
     // glTF keeps roughness and metalness in one texture; where three.js has two, or one of the two, each is read from its own
     const together = sameTexture(source.roughnessMap, source.metalnessMap);
     const optional = (map: TextureLike | null | undefined): number | undefined => (map ? texture(map) : undefined);
-    const made: Material = {
-      baseColor: [color.r, color.g, color.b],
-      metallic: source.metalness ?? 0,
-      roughness: source.roughness ?? 1,
-      emission: [emissive.r * intensity, emissive.g * intensity, emissive.b * intensity],
-      baseColorTexture: source.map ? texture(source.map) : undefined,
+    const shared = {
+      baseColorTexture: optional(source.map),
       alpha: source.opacity ?? 1,
       alphaCutoff: source.alphaTest ? source.alphaTest : undefined,
-      blend: source.transparent ? true : undefined,
-      specular: source.specularIntensity ?? 1,
-      metallicRoughnessTexture: together ? optional(source.roughnessMap) : undefined,
-      roughnessTexture: together ? undefined : optional(source.roughnessMap),
-      metallicTexture: together ? undefined : optional(source.metalnessMap),
-      normalTexture: source.normalMap ? texture(source.normalMap) : undefined,
-      // GLTFLoader turns y around for three.js's own convention; ours is glTF's
-      normalScale: source.normalMap ? (source.normalScale?.x ?? 1) : undefined,
-      emissiveTexture: source.emissiveMap ? texture(source.emissiveMap) : undefined
+      blend: source.transparent ? true : undefined
     };
+    // An unlit surface shows its colour whatever the light: it emits it and reflects nothing; the map's alpha still
+    // cuts it
+    const made: Material = source.isMeshBasicMaterial
+      ? { baseColor: [0, 0, 0], metallic: 0, roughness: 1, specular: 0, emission: colour, emissiveTexture: shared.baseColorTexture, ...shared }
+      : {
+          baseColor: colour,
+          metallic: source.metalness ?? 0,
+          roughness: source.roughness ?? 1,
+          emission: [emissive.r * intensity, emissive.g * intensity, emissive.b * intensity],
+          ...shared,
+          specular: source.specularIntensity ?? 1,
+          metallicRoughnessTexture: together ? optional(source.roughnessMap) : undefined,
+          roughnessTexture: together ? undefined : optional(source.roughnessMap),
+          metallicTexture: together ? undefined : optional(source.metalnessMap),
+          normalTexture: optional(source.normalMap),
+          // GLTFLoader turns y around for three.js's own convention; ours is glTF's
+          normalScale: source.normalMap ? (source.normalScale?.x ?? 1) : undefined,
+          emissiveTexture: optional(source.emissiveMap)
+        };
     const tint = source.specularColor;
     if (tint && (tint.r !== 1 || tint.g !== 1 || tint.b !== 1)) made.specularColor = [tint.r, tint.g, tint.b];
     made.specularTexture = optional(source.specularIntensityMap);
@@ -434,7 +493,9 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
     // A surface of three.js emits on every side it has
     if ((source.side === 1 || source.side === 2 || (source.side === 0 && solid)) && made.emission.some((v) => v > 0)) made.emitsBothWays = true;
     const index = scene.materials.push(made) - 1;
-    materialOf.set(source, index);
+    const tints = materialOf.get(source) ?? new Map<string, number>();
+    tints.set(key, index);
+    materialOf.set(source, tints);
     return index;
   };
 
@@ -514,18 +575,22 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
       const geometry = posed(object, object.geometry);
       // An InstancedMesh is drawn once for each of its matrices, after its own
       const copies = object.isInstancedMesh && object.instanceMatrix ? object.instanceMatrix.array : undefined;
-      const matrices = copies
-        ? Array.from({ length: object.count ?? 0 }, (_, i) => product(object.matrixWorld.elements, Array.from({ length: 16 }, (_, k) => copies[i * 16 + k] ?? 0)))
-        : [object.matrixWorld.elements];
-      for (const matrix of matrices) {
+      const colors = copies ? object.instanceColor : undefined;
+      const drawn = copies
+        ? Array.from({ length: object.count ?? 0 }, (_, i) => ({
+            matrix: product(object.matrixWorld.elements, Array.from({ length: 16 }, (_, k) => copies[i * 16 + k] ?? 0)),
+            tint: colors ? ([colors.getX(i), colors.getY(i), colors.getZ(i)] satisfies Vec3) : undefined
+          }))
+        : [{ matrix: object.matrixWorld.elements, tint: undefined }];
+      for (const { matrix, tint } of drawn) {
         if (Array.isArray(object.material)) {
           const materials = object.material;
           (geometry.groups ?? []).forEach((group, i) => {
             const source = materials[group.materialIndex ?? 0];
-            if (source) placed.push({ geometry, group: i, start: group.start, count: group.count, material: material(source), colored: !!source.vertexColors, matrix });
+            if (source) placed.push({ geometry, group: i, start: group.start, count: group.count, material: material(source, tint), colored: !!source.vertexColors, matrix });
           });
         } else {
-          placed.push({ geometry, group: -1, start: 0, count: Infinity, material: material(object.material), colored: !!object.material.vertexColors, matrix });
+          placed.push({ geometry, group: -1, start: 0, count: Infinity, material: material(object.material, tint), colored: !!object.material.vertexColors, matrix });
         }
       }
     }

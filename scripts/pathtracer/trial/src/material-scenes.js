@@ -307,6 +307,18 @@ function sunDisc( add, from, irradiance ) {
 }
 
 /**
+ * The floors of caustics: grey, and polished ones that gather the caustics with a highlight but are not smooth enough
+ * to be followed from the lamp's side ('glossy', 'gloss', 'coat' a clear coat over a rough grey, 'metal' a rough one)
+ */
+const CAUSTIC_FLOORS = {
+	diffuse: { type: 'diffuse', color: [ 0.7, 0.7, 0.7 ] },
+	glossy: { type: 'dielectric', color: [ 0.7, 0.7, 0.7 ], roughness: 0.2 },
+	gloss: { type: 'dielectric', color: [ 0.7, 0.7, 0.7 ], roughness: 0.3 },
+	coat: { type: 'dielectric', color: [ 0.7, 0.7, 0.7 ], roughness: 0.8, clearcoat: 1, clearcoatRoughness: 0.05 },
+	metal: { type: 'metal', color: [ 0.8, 0.8, 0.8 ], roughness: 0.35 }
+};
+
+/**
  * Caustics: a clear glass ball and a polished metal ring on a grey floor before a grey wall, in a dark room. What
  * the ball gathers on the floor and what the ring's inside throws there (a heart-shaped curve) reach the camera only
  * as light → smooth surface → floor → eye. `light`: 'small' (a 10 cm square lamp), 'large' (a 1.5 m one of the same
@@ -316,13 +328,13 @@ function sunDisc( add, from, irradiance ) {
  * 'water' (the ball and ring gone; a rippled water surface over the floor, which is seen only through it), 'glossy'
  * (the floor a shiny dielectric of roughness 0.2, on which the caustics have a highlight) or 'prism' (the ball and ring
  * gone; a three-sided prism and a cut ball of glass that bends colours apart, index 1.62 and KHR dispersion 2).
+ * `floor`: what the floor is where not 'glossy' (CAUSTIC_FLOORS).
  */
-function caustics( light, extra ) {
+function caustics( light, extra, floor = extra === 'glossy' ? 'glossy' : 'diffuse' ) {
 
 	return add => {
 
-		const floor = extra === 'glossy' ? { type: 'dielectric', color: [ 0.7, 0.7, 0.7 ], roughness: 0.2 } : { type: 'diffuse', color: [ 0.7, 0.7, 0.7 ] };
-		add( quad( [ - 4, 0, 4 ], [ 4, 0, 4 ], [ 4, 0, - 4 ], [ - 4, 0, - 4 ] ), floor );
+		add( quad( [ - 4, 0, 4 ], [ 4, 0, 4 ], [ 4, 0, - 4 ], [ - 4, 0, - 4 ] ), CAUSTIC_FLOORS[ floor ] );
 		add( quad( [ - 4, 0, - 2 ], [ 4, 0, - 2 ], [ 4, 4, - 2 ], [ - 4, 4, - 2 ] ), { type: 'diffuse', color: [ 0.6, 0.6, 0.65 ] } );
 		if ( extra === 'water' ) {
 
@@ -506,4 +518,4 @@ function dispersionGlass( add ) {
 
 }
 
-export const MATERIAL_SCENES = { dispersion_glass: dispersionGlass, caustic_prism_point: caustics( 'point', 'prism' ), caustic_prism_sun: caustics( 'sun', 'prism' ), caustic_prism_small: caustics( 'small', 'prism' ), caustic_prism_tiny: caustics( 'tiny', 'prism' ), caustic_sky: caustics( 'sky' ), caustic_prism_sky: caustics( 'sky', 'prism' ), caustic_water_point: caustics( 'point', 'water' ), caustic_water_tiny: caustics( 'tiny', 'water' ), caustic_water_sun: caustics( 'sun', 'water' ), caustic_glossy_point: caustics( 'point', 'glossy' ), caustic_glossy_tiny: caustics( 'tiny', 'glossy' ), caustic_glossy_small: caustics( 'small', 'glossy' ), caustic_window: causticWindow( false ), caustic_window_inside: causticWindow( true ), caustic_sun: causticSun, caustic_sun_disc: add => causticSun( add, true ), caustic_sun_mirror: causticSunMirror, caustic_sun_mirror_disc: add => causticSunMirror( add, true ), caustic_water_sundisc: caustics( 'sundisc', 'water' ), caustic_small: caustics( 'small' ), caustic_large: caustics( 'large' ), caustic_huge: caustics( 'huge' ), caustic_point: caustics( 'point' ), caustic_tiny: caustics( 'tiny' ), caustic_mirror: caustics( 'small', 'mirror' ), caustic_water: caustics( 'small', 'water' ), shiny_balls: shinyBalls, glass_balls: glassBalls, sky_balls: skyBalls, lamp_balls: lampBalls, open_room: openRoom, layer_balls: layerBalls, coat_balls: coatBalls, sheen_balls: sheenBalls, blend_panes: blendPanes, film_balls: filmBalls, board_panels: boardPanels, brushed_balls: brushedBalls };
+export const MATERIAL_SCENES = { dispersion_glass: dispersionGlass, caustic_prism_point: caustics( 'point', 'prism' ), caustic_prism_sun: caustics( 'sun', 'prism' ), caustic_prism_small: caustics( 'small', 'prism' ), caustic_prism_tiny: caustics( 'tiny', 'prism' ), caustic_sky: caustics( 'sky' ), caustic_prism_sky: caustics( 'sky', 'prism' ), caustic_water_point: caustics( 'point', 'water' ), caustic_water_tiny: caustics( 'tiny', 'water' ), caustic_water_sun: caustics( 'sun', 'water' ), caustic_glossy_point: caustics( 'point', 'glossy' ), caustic_glossy_tiny: caustics( 'tiny', 'glossy' ), caustic_glossy_small: caustics( 'small', 'glossy' ), caustic_window: causticWindow( false ), caustic_window_inside: causticWindow( true ), caustic_sun: causticSun, caustic_sun_disc: add => causticSun( add, true ), caustic_sun_mirror: causticSunMirror, caustic_sun_mirror_disc: add => causticSunMirror( add, true ), caustic_water_sundisc: caustics( 'sundisc', 'water' ), caustic_small: caustics( 'small' ), caustic_large: caustics( 'large' ), caustic_huge: caustics( 'huge' ), caustic_point: caustics( 'point' ), caustic_tiny: caustics( 'tiny' ), caustic_mirror: caustics( 'small', 'mirror' ), caustic_water: caustics( 'small', 'water' ), caustic_water_gloss: caustics( 'small', 'water', 'gloss' ), caustic_water_coat: caustics( 'small', 'water', 'coat' ), caustic_water_metal: caustics( 'small', 'water', 'metal' ), shiny_balls: shinyBalls, glass_balls: glassBalls, sky_balls: skyBalls, lamp_balls: lampBalls, open_room: openRoom, layer_balls: layerBalls, coat_balls: coatBalls, sheen_balls: sheenBalls, blend_panes: blendPanes, film_balls: filmBalls, board_panels: boardPanels, brushed_balls: brushedBalls };

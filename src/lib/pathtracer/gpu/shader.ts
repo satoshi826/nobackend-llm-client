@@ -76,10 +76,10 @@ export const PARAMS_BYTES = 128;
  */
 export const GATHER_CELLS = 9 * 8192;
 /**
- * Rounds of the light's kernel whose photons go into the grid at once, before the samples with their numbers: the
- * render waits for each stretch's samples to be done everywhere, and longer stretches wait less often
+ * The photons the grid holds at once, for each pixel: the rounds of the light's kernel that make them (a stretch) go
+ * before the samples with their numbers, and the render waits for each stretch's samples to be done everywhere
  */
-export const GATHER_ROUNDS = 8;
+export const GATHER_PHOTONS = 0.5;
 /** A photon is gathered only at a surface that faces as the one it was left on: their normals at least this near */
 const GATHER_FACING = 0.9;
 /**
@@ -1914,11 +1914,11 @@ fn fromOct(packed: u32) -> vec3f {
 // The light the photons of the sample's stretch (the light's kernel's rounds with the numbers of its samples) bring
 // to a rough surface at pos, sent towards wo: those within the radius, on a surface that faces as this one, each
 // slot's photon for all of its slot's. A path carrying a wavelength (wave) takes only photons of the same one, or of
-// none.
-fn gathered(pos: vec3f, ng: vec3f, surface: Surface, tangent: vec3f, bitangent: vec3f, ns: vec3f, bent: bool, wo: vec3f, wave: u32, index: u32) -> vec3f {
+// none; a path that has scattered 'bounce' times only photons whose links leave the whole path within maxBounces, as
+// the path's kernel would find it.
+fn gathered(pos: vec3f, ng: vec3f, surface: Surface, tangent: vec3f, bitangent: vec3f, ns: vec3f, bent: bool, wo: vec3f, wave: u32, bounce: u32) -> vec3f {
   let r = params.radius;
   let here = vec3i(floor(pos / r));
-  let salt = hash32(index - index % ${GATHER_ROUNDS}u + 0x9e3779b9u);
   var sum = vec3f(0.0);
   for (var i = 0u; i < 27u; i++) {
     let cube = here + vec3i(i32(i % 3u) - 1, i32((i / 3u) % 3u) - 1, i32(i / 9u) - 1);
@@ -1927,12 +1927,13 @@ fn gathered(pos: vec3f, ng: vec3f, surface: Surface, tangent: vec3f, bitangent: 
     if (dot(near, near) > r * r) { continue; }
     let kept = slotAt(gatherSlot(cube));
     if (kept.y == 0u) { continue; }
-    let at = params.gridBase + ${GATHER_CELLS}u + (unhash32(kept.x) ^ salt);
+    let at = params.gridBase + ${GATHER_CELLS}u + unhash32(kept.x);
     let photon = cache[at].sum;
     let off = photon.xyz - pos;
     if (!(dot(off, off) < r * r) || abs(dot(fromOct(cache[at].unused), ng)) < ${GATHER_FACING}) { continue; }
+    let carried = bitcast<u32>(photon.w) & 0xffu;
+    if (bounce + 1u + (bitcast<u32>(photon.w) >> 8u) > params.maxBounces) { continue; }
     var flux = bitcast<vec3f>(vec3u(atomicLoad(&cache[at].red), atomicLoad(&cache[at].green), atomicLoad(&cache[at].blue)));
-    let carried = bitcast<u32>(photon.w);
     if (${has(FEATURE_DISPERSION)} && wave != 0u && carried != 0u) {
       // Both carry one: the photon's is the path's with the chance 1 / ${WAVELENGTHS.length}, and the path has its
       // weight already
@@ -2294,7 +2295,7 @@ ${SHADING('return false;')}  let pos = origin + direction * hit.t;
   // (gathered), and so is what the path finds from here through links only to a lamp they cover. Past another rough
   // surface the path's own again.
   if (${has(FEATURE_CAUSTICS)} && !link && share == ${GATHERING}u) {
-    (*path).radiance += (*path).throughput * gathered(pos, ng, surface, tangent, bitangent, ns, bent, wo, ((*path).bounce >> 7u) & 0xffu, index);
+    (*path).radiance += (*path).throughput * gathered(pos, ng, surface, tangent, bitangent, ns, bent, wo, ((*path).bounce >> 7u) & 0xffu, bounce);
     share = ${GATHERED}u;
   } else if (${has(FEATURE_CAUSTICS)} && !link && share == ${GATHERED}u) {
     share = 0x7fffu;
@@ -2784,8 +2785,8 @@ fn guides(@builtin(global_invocation_id) id: vec3u) {
  * the order paths arrive in does not change them, so the image is the same bits every time.
  *
  * At the first rough surface after links it leaves a photon (leavePhoton), which the paths of the eye gather. A round
- * is aim.paths paths; a stretch of GATHER_ROUNDS rounds goes before the samples with their numbers, which gather its
- * photons, and the photons' grid is emptied for each.
+ * is aim.paths paths; a stretch of rounds (GATHER_PHOTONS) goes before the samples with their numbers, which gather
+ * its photons, and the photons' grid is emptied for each.
  *
  * It is given the uniform block with other meanings: tileStart is the stretch's first round, sliceStart the
  * dispatch's first path, counted from the stretch's.
@@ -2812,16 +2813,16 @@ fn octOf(direction: vec3f) -> u32 {
 // green, blue, unused, sum
 @group(1) @binding(2) var<storage, read_write> cellWords: array<atomic<u32>>;
 
-// Leaves the photon of the stretch's path 'nth' at a rough surface (gathered): in the slot of its cube, with a key
-// that is the same for none of the stretch's others and as likely as another to be its slot's largest, and in its own
-// cell
-fn leavePhoton(nth: u32, first: u32, pos: vec3f, toLight: vec3f, ng: vec3f, flux: vec3f) {
+// Leaves the photon of the stretch's path 'nth' at a rough surface (gathered), after 'links' links: in the slot of its
+// cube, with a key that is the same for none of the stretch's others, and in its own cell. Where a path lands has
+// nothing to do with its number, so each photon in a slot is as likely as another to have the largest key.
+fn leavePhoton(nth: u32, pos: vec3f, toLight: vec3f, ng: vec3f, flux: vec3f, links: u32) {
   let slot = gatherSlot(vec3i(floor(pos / params.radius)));
   let cell = (params.gridBase + slot / 3u) * 12u;
   // The slot's two words: sum.xy, sum.zw, or owner and unused
   var pair = vec2u(8u, 9u);
   if (slot % 3u == 1u) { pair = vec2u(10u, 11u); } else if (slot % 3u == 2u) { pair = vec2u(3u, 7u); }
-  atomicMax(&cellWords[cell + pair.x], hash32(nth ^ hash32(first + 0x9e3779b9u)));
+  atomicMax(&cellWords[cell + pair.x], hash32(nth));
   atomicAdd(&cellWords[cell + pair.y], 1u);
   let at = (params.gridBase + ${GATHER_CELLS}u + nth) * 12u;
   atomicStore(&cellWords[at + 3u], octOf(toLight));
@@ -2832,7 +2833,7 @@ fn leavePhoton(nth: u32, first: u32, pos: vec3f, toLight: vec3f, ng: vec3f, flux
   atomicStore(&cellWords[at + 8u], bitcast<u32>(pos.x));
   atomicStore(&cellWords[at + 9u], bitcast<u32>(pos.y));
   atomicStore(&cellWords[at + 10u], bitcast<u32>(pos.z));
-  atomicStore(&cellWords[at + 11u], lightWave);
+  atomicStore(&cellWords[at + 11u], lightWave | (links << 8u));
 }
 
 // The vector with the coordinates 'local' in a frame around n
@@ -2973,9 +2974,11 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
   // in it its index: the paths of a round, and the rounds, fill the lamps and the directions evenly. By dimension:
   // the point on the lamp or the direction from a point (0, 1), the lamp (2), the ball (3; from an emitting
   // triangle 6), the direction from an emitting triangle (4, 5); then at each link a direction (+ 0, 1), the lobe
-  // (+ 2), whether the path goes on (+ 3), a point on the lens (+ 4, 5) and the wavelength (+ 6).
-  let sequence = pixelKey(params.seed ^ 0x6c696768u, params.frame, NONE);
-  let sample = round * aim.paths + nth % aim.paths;
+  // (+ 2), whether the path goes on (+ 3), a point on the lens (+ 4, 5) and the wavelength (+ 6). The numbers are
+  // 32 bits: each block of rounds that fills them draws from a sequence of its own.
+  let block = 0xffffffffu / aim.paths;
+  let sequence = pixelKey(params.seed ^ 0x6c696768u, params.frame, NONE - round / block);
+  let sample = round % block * aim.paths + nth % aim.paths;
   cutoffs = 0u;
 
   // A lamp: a light without a size, the environment map's picture where it is one (SKY_LAMP_PEAK), or where those
@@ -3189,7 +3192,7 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
     }
     if (!a.link) {
       // The first rough surface after links: the photon is left here for the paths that see it through links
-      if (straight && links >= 1u && a.ok) { leavePhoton(nth, params.tileStart, pos, toLight, a.ng, beta * gather); }
+      if (straight && links >= 1u && a.ok) { leavePhoton(nth, pos, toLight, a.ng, beta * gather, links); }
       straight = false;
     }
     // A lamp's light that meets a rough surface first is the path's kernel's alone

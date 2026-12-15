@@ -292,6 +292,39 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
         out[`${scene}, the cache of light chosen by the render: ${name}`] = other.ok ? sameBits(firstChosen.pixels, other.pixels) : `failed: ${other.error}`;
       }
     }
+    // The light's photons gathered (caustics through water): with an eighth of the paths a stretch is 8 rounds of the
+    // light's kernel before the samples that gather them, so a render stopped or reached a few samples at a time
+    // starts and ends within them
+    const gathered = { ...base, scene: 'caustic_water', bounces: 12, spp: 40, caustics: 0.0625 };
+    const firstGathered = await run(browser, gathered);
+    const gatheredVariants: Record<string, [Config, Config | null]> = {
+      'a second run': [gathered, null],
+      'a stretch a sample (the paths of the default): a second run': [{ ...gathered, caustics: undefined }, { ...gathered, caustics: undefined }],
+      'a stretch a sample: stopped after 7 passes, read back, gone on in a new device': [{ ...gathered, caustics: undefined }, { ...gathered, caustics: undefined, mode: 'resume', stopAfter: 7, schedule: { tilePixels: 30000 } }],
+      'in a worker, with an OffscreenCanvas': [{ ...gathered, where: 'ours-worker' }, null],
+      'one kernel': [{ ...gathered, schedule: { kernels: 'one' } }, null],
+      'one kernel, against itself': [{ ...gathered, schedule: { kernels: 'one' } }, { ...gathered, schedule: { kernels: 'one' } }],
+      'three kernels': [{ ...gathered, schedule: { kernels: 'three' } }, null],
+      'three kernels, against themselves': [{ ...gathered, schedule: { kernels: 'three' } }, { ...gathered, schedule: { kernels: 'three' } }],
+      'tiles of 7,777 pixels, slices of 1,024, 3 segments': [{ ...gathered, schedule: { tilePixels: 7777, slicePixels: 1024, segments: 3 } }, null],
+      'a time budget of 2 ms a dispatch': [{ ...gathered, schedule: { budgetMs: 2 } }, null],
+      'faked default limits': [{ ...gathered, lowLimits: 'default' }, null],
+      'stopped after 5 passes (in the first stretch), read back, gone on in a new device': [{ ...gathered, mode: 'resume', stopAfter: 5, schedule: { tilePixels: 30000 } }, null],
+      'stopped after 60 passes, read back, gone on in a new device': [{ ...gathered, mode: 'resume', stopAfter: 60, schedule: { tilePixels: 30000 } }, null],
+      'three kernels, stopped after 37 passes, read back, gone on in a new device': [{ ...gathered, mode: 'resume', stopAfter: 37, schedule: { kernels: 'three', tilePixels: 30000 } }, null],
+      'reached 3 samples at a time': [{ ...gathered, steps: 3 }, null],
+      'reached 5 samples at a time, in tiles of 10,000 pixels': [{ ...gathered, steps: 5, schedule: { tilePixels: 10000 } }, null],
+      'reached 16 samples at a time': [{ ...gathered, steps: 16 }, null],
+      'with the cache of light: a second run': [{ ...gathered, cache: true }, { ...gathered, cache: true }],
+      'with the cache of light: reached 5 samples at a time': [{ ...gathered, cache: true }, { ...gathered, cache: true, steps: 5 }],
+      'with the cache of light: reached 7 samples at a time, in tiles of 10,000 pixels': [{ ...gathered, cache: true }, { ...gathered, cache: true, steps: 7, schedule: { tilePixels: 10000 } }],
+      'the cache of light chosen by the render: reached 5 samples at a time': [{ ...gathered, cache: 'auto' }, { ...gathered, cache: 'auto', steps: 5 }]
+    };
+    for (const [name, [a, b]] of Object.entries(gatheredVariants)) {
+      const one = b ? await run(browser, a) : firstGathered;
+      const other = await run(browser, b ?? a);
+      out[`caustic_water, the photons gathered: ${name}`] = one.ok && other.ok ? sameBits(one.pixels, other.pixels) : `failed: ${one.error ?? other.error}`;
+    }
     const seed = await run(browser, { ...base, seed: 2 });
     out['another seed (must differ)'] = seed.ok ? !sameBits(first.pixels, seed.pixels) : `failed: ${seed.error}`;
     return out;
@@ -1108,10 +1141,14 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
    * above), its time and image kept in out/show/caustics2/<step>/ (--step=name; 'now' without it), and the errors
    * against a long render: on the whole image and on the part where the caustics are. A long render is made where
    * one is missing, as the section above makes them, of the scene named as its reference (a 2 cm ball that sends
-   * what a point light does, where nothing converges with the point light itself). --scenes=a,b for some.
+   * what a point light does, where nothing converges with the point light itself). --scenes=a,b for some;
+   * --caustics=x for the light's kernel's paths for each pixel and sample in the renders compared, --seed=n for their
+   * seed.
    */
   async caustics2(browser) {
     const step = process.argv.find((a) => a.startsWith('--step='))?.slice(7) ?? 'now';
+    const lightPaths = Number(process.argv.find((a) => a.startsWith('--caustics='))?.slice(11) ?? 0);
+    const askedSeed = Number(process.argv.find((a) => a.startsWith('--seed='))?.slice(7) ?? 0);
     const shared = { ...OURS, w: 1280, h: 720, checkEvery: 8, warmSpp: 2, bvhWorker: true, where: 'page', timeoutMs: 900000 };
     // The floor seen directly around the ball's and the ring's caustics, as in the section above
     const floor = [
@@ -1136,6 +1173,9 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
       caustic_water_tiny: { cfg: { scene: 'caustic_water_tiny', bounces: 12 }, ref: 'none', region: [[230, 170, 1030, 590]] },
       caustic_water_sun: { cfg: { scene: 'caustic_water_sun', bounces: 12 }, ref: 'none', region: [[230, 170, 1030, 590]] },
       caustic_water_sundisc: { cfg: { scene: 'caustic_water_sundisc', bounces: 12 }, ref: 'none', region: [[230, 170, 1030, 590]] },
+      caustic_water_gloss: { cfg: { scene: 'caustic_water_gloss', bounces: 12 }, ref: 'none', region: [[230, 170, 1030, 590]] },
+      caustic_water_coat: { cfg: { scene: 'caustic_water_coat', bounces: 12 }, ref: 'none', region: [[230, 170, 1030, 590]] },
+      caustic_water_metal: { cfg: { scene: 'caustic_water_metal', bounces: 12 }, ref: 'none', region: [[230, 170, 1030, 590]] },
       caustic_glossy_point: { cfg: { scene: 'caustic_glossy_point', bounces: 12 }, ref: 'caustic_glossy_tiny', spp: 8192, region: floor },
       caustic_glossy_tiny: { cfg: { scene: 'caustic_glossy_tiny', bounces: 12 }, ref: 'none', region: floor },
       caustic_glossy_small: { cfg: { scene: 'caustic_glossy_small', bounces: 12 }, spp: 8192, region: floor },
@@ -1185,10 +1225,10 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
         const source = ref ?? name;
         const path = join(OUT, 'ref', `${source}_caustics_long.f32`);
         if (!existsSync(path)) {
-          // Halves of at most 2,048 samples each (the light's kernel numbers its paths across the rounds in 32 bits)
-          const halves = Math.max(2, Math.round((longSpp ?? 4096) / 2048));
+          // Parts of 2,048 samples each, each well inside a run's time limit
+          const parts = Math.max(2, Math.round((longSpp ?? 4096) / 2048));
           let sum: Float32Array | null = null;
-          for (let seed = 2; seed < 2 + halves; seed++) {
+          for (let seed = 2; seed < 2 + parts; seed++) {
             const r = await run(browser, { ...shared, ...cfg, scene: source, spp: 2048, seed, caustics: 1, checkEvery: 16 });
             if (!r.pixels) throw new Error(`${source}: ${r.error}`);
             const pixels = r.pixels;
@@ -1196,14 +1236,14 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
           }
           if (!sum) throw new Error('no long render');
           const total = sum;
-          writeFileSync(path, new Uint8Array(total.map((x) => x / halves).buffer));
+          writeFileSync(path, new Uint8Array(total.map((x) => x / parts).buffer));
         }
         long = readFloats(path);
         writeFileSync(join(show, `${name}_long.png`), png(long, 1280, 720));
       }
       const rows: Record<string, unknown> = {};
       for (const spp of wantedCounts ?? [16, 64]) {
-        const r = await run(browser, { ...shared, ...cfg, spp });
+        const r = await run(browser, { ...shared, ...cfg, spp, ...(lightPaths ? { caustics: lightPaths } : {}), ...(askedSeed ? { seed: askedSeed } : {}) });
         if (!r.pixels) throw new Error(`${name} ${spp}: ${r.error}`);
         writeFileSync(join(show, `${name}_${spp}.f32`), new Uint8Array(r.pixels.buffer));
         writeFileSync(join(show, `${name}_${spp}.png`), png(r.pixels, 1280, 720));

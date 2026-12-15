@@ -7,7 +7,7 @@
 import { ALL_FEATURES, FEATURE_CACHE, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, FEATURE_LENS, prepareScene, type PreparedScene } from '../prepare.ts';
 import { cameraBasis, type Camera, type RenderOptions, type Scene } from '../scene.ts';
 import { at } from '../vec.ts';
-import { BLOCK, CACHE_CELLS, CACHE_JUDGED, CACHE_JUDGE_PIXELS, CACHE_JUDGE_UNIT, CACHE_LEAVES, CELL_BYTES, FUNCTIONS, GATHER_CELLS, GATHER_ROUNDS, GROUP, GUIDES, KERNEL, LIGHT, MAX_BOUNCES, SPLAT_UNIT, PARAMS_BYTES, PATH_BYTES, PATH_HEADER_BYTES, PRESENT, QUEUED_OFFSET, WORK_BYTES } from './shader.ts';
+import { BLOCK, CACHE_CELLS, CACHE_JUDGED, CACHE_JUDGE_PIXELS, CACHE_JUDGE_UNIT, CACHE_LEAVES, CELL_BYTES, FUNCTIONS, GATHER_CELLS, GATHER_PHOTONS, GROUP, GUIDES, KERNEL, LIGHT, MAX_BOUNCES, SPLAT_UNIT, PARAMS_BYTES, PATH_BYTES, PATH_HEADER_BYTES, PRESENT, QUEUED_OFFSET, WORK_BYTES } from './shader.ts';
 
 /** The most samples a pixel takes: its sum is a 32-bit float, and past this the last samples would be rounded away */
 export const MAX_SAMPLES = 65536;
@@ -74,17 +74,20 @@ export interface Schedule {
 
 /**
  * Paths that leave the lamps for each pixel and sample, where the light's kernel works (RenderOptions.caustics).
- * Measured on the caustic scenes (scripts/pathtracer/scoreboard.md): more makes the caustics on a floor cleaner
- * for their time, fewer costs the rest of the picture less.
+ * Measured on the caustic scenes (scripts/pathtracer/scoreboard.md): with this many each sample has photons of its own
+ * (GATHER_PHOTONS), and the gathered caustics have a sixth to an eighth of the blotches they had with an eighth as
+ * many, for twice the time a sample; more fill the grid no better.
  */
-export const CAUSTIC_PATHS = 0.0625;
+export const CAUSTIC_PATHS = 0.5;
 /**
  * The radius the paths of the eye gather photons in (shader.ts gathered) in the first stretch of rounds: this many
  * pixels as wide as one is at the distance of the nearest links' middle. Stretch by stretch its square shrinks by
  * (i + GATHER_SHRINK) / (i + 1) after stretch i (Knaus and Zwicker 2011, a radius for all): the light it moves about
- * goes to nothing, and the image to the exact one.
+ * goes to nothing, and the image to the exact one. With a stretch a sample (CAUSTIC_PATHS) a focused caustic is as
+ * sharp at each count of samples as it was with 2 and stretches of 8; 4 has a third less noise at 16 samples and
+ * blurs more.
  */
-const GATHER_START = 2;
+const GATHER_START = 3;
 const GATHER_SHRINK = 2 / 3;
 
 /** A render stopped part-way: everything needed to take it up again, on this device or another */
@@ -97,10 +100,10 @@ export interface Checkpoint {
 }
 
 /**
- * The light's kernel's part of a render: its sums (8 words a pixel), the rounds done, and the paths of a round; the
- * samples every tile goes to with the last stretch's photons (goal); the buffer its photons are in (from the cell 'base'
- * on: after the cache of light's, where the render has one), the one kernel's bindings with it, and the radius of the
- * first stretch
+ * The light's kernel's part of a render: its sums (8 words a pixel), the rounds done, the paths of a round and the
+ * rounds of a stretch; the samples every tile goes to with the last stretch's photons (goal); the buffer its photons
+ * are in (from the cell 'base' on: after the cache of light's, where the render has one), the one kernel's bindings
+ * with it, and the radius of the first stretch
  */
 interface LightWork {
   sums: GPUBuffer;
@@ -109,6 +112,7 @@ interface LightWork {
   rounds: number;
   goal: number;
   paths: number;
+  stretch: number;
   cells: GPUBuffer;
   base: number;
   one: GPUBindGroup;
@@ -199,6 +203,11 @@ function paramsBlock(camera: Camera, options: RenderOptions, segments: number): 
 /** The paths the light's kernel sends for each sample, where it works */
 function lightPaths(options: RenderOptions): number {
   return Math.max(64, Math.round(options.width * options.height * (typeof options.caustics === 'number' ? options.caustics : CAUSTIC_PATHS)));
+}
+
+/** The rounds of the light's kernel in a stretch: as many as make the photons the grid holds (GATHER_PHOTONS) */
+function stretchRounds(options: RenderOptions): number {
+  return Math.max(1, Math.round((GATHER_PHOTONS * options.width * options.height) / lightPaths(options)));
 }
 
 /** The radius photons are gathered in in a stretch of rounds, from the first stretch's (GATHER_SHRINK) */
@@ -383,8 +392,15 @@ export class Renderer {
             current.pipeline = await this.pipeline(current.features);
             current.choice = this.choice(scene, current.features);
             // What the three kernels leave for each other is as it was; they are bound without the cache
-            // The photons are made anew for the next stretch of samples: they move to a buffer of their own
-            if (current.light) this.bindLight(current.light, this.storage('the photons', (GATHER_CELLS + GATHER_ROUNDS * current.light.paths) * CELL_BYTES), 0);
+            // The photons move to a buffer of their own, for the samples of their stretch still to come
+            if (current.light) {
+              const size = (GATHER_CELLS + current.light.stretch * current.light.paths) * CELL_BYTES;
+              const photons = this.storage('the photons', size);
+              const copy = device.createCommandEncoder();
+              copy.copyBufferToBuffer(current.light.cells, current.light.base * CELL_BYTES, photons, 0, size);
+              device.queue.submit([copy.finish()]);
+              this.bindLight(current.light, photons, 0);
+            }
             const work = current.three.work;
             const pipelines = await this.three(current.features);
             current.three = { pipelines, work, bindings: device.createBindGroup({ layout: this.workLayout, entries: [{ binding: 0, resource: { buffer: work } }, { binding: 2, resource: { buffer: current.light?.cells ?? this.noCache } }] }) };
@@ -467,7 +483,7 @@ export class Renderer {
       const pipeline = await this.pipeline(features);
       // The cache of light's buffer: its cells and what each path keeps, the light's kernel's photons where it works,
       // and the cell the cache is judged by
-      const photons = (features & FEATURE_CAUSTICS) !== 0 ? GATHER_CELLS + GATHER_ROUNDS * lightPaths(options) : 0;
+      const photons = (features & FEATURE_CAUSTICS) !== 0 ? GATHER_CELLS + stretchRounds(options) * lightPaths(options) : 0;
       const cache = (features & FEATURE_CACHE) !== 0 ? this.storage('the cache of light', (CACHE_CELLS + tilePixels + photons + 1) * CELL_BYTES) : null;
       const light = photons > 0 ? await this.lightWork(scene, camera, options, features, cache, CACHE_CELLS + tilePixels, from?.light) : null;
       const choice = this.choice(scene, features);
@@ -508,14 +524,14 @@ export class Renderer {
         const done = light.rounds === 0 || current.tile * current.tilePixels >= places;
         if (done && light.goal >= options.samples) break;
         const fresh = done && light.goal >= light.rounds;
-        const first = fresh ? light.rounds : light.rounds - GATHER_ROUNDS;
-        const radius = gatherRadius(light.start, first / GATHER_ROUNDS);
+        const first = fresh ? light.rounds : light.rounds - light.stretch;
+        const radius = gatherRadius(light.start, first / light.stretch);
         floats[29] = radius;
         words[30] = light.base;
-        floats[31] = 1 / (Math.PI * radius * radius * GATHER_ROUNDS * light.paths);
+        floats[31] = 1 / (Math.PI * radius * radius * light.stretch * light.paths);
         if (fresh) {
           result.dispatches += await this.photons(current.bindings, light, block, first, schedule);
-          light.rounds = first + GATHER_ROUNDS;
+          light.rounds = first + light.stretch;
         }
         if (done) {
           light.goal = Math.min(options.samples, light.rounds);
@@ -633,7 +649,7 @@ export class Renderer {
     clear.clearBuffer(light.cells, light.base * CELL_BYTES, GATHER_CELLS * CELL_BYTES);
     device.queue.submit([clear.finish()]);
     let dispatches = 0;
-    const count = GATHER_ROUNDS * light.paths;
+    const count = light.stretch * light.paths;
     for (let sliceStart = 0; sliceStart < count; ) {
       const sliceCount = Math.min(schedule.slicePixels ?? this.slicePixels, count - sliceStart);
       words.set([first, count, sliceStart, sliceCount], 20);
@@ -662,6 +678,7 @@ export class Renderer {
     const { device } = this;
     const pixels = options.width * options.height;
     const paths = lightPaths(options);
+    const stretch = stretchRounds(options);
     const layout = (this.lightLayout ??= device.createBindGroupLayout({
       entries: [
         { binding: 0, visibility: COMPUTE, buffer: { type: 'storage' } },
@@ -682,8 +699,8 @@ export class Renderer {
     // The first round's radius: GATHER_START pixels at the distance of the nearest links' middle
     const basis = cameraBasis(camera, options.width, options.height);
     const nearest = Math.min(...this.upload(scene).prepared.links.map(([x, y, z]) => Math.hypot(x - basis.position[0], y - basis.position[1], z - basis.position[2])));
-    const light: LightWork = { sums, bindings: this.noWork, pipeline: await made, rounds: from?.rounds ?? 0, goal: from?.goal ?? 0, paths, cells: this.noCache, base: 0, one: this.noWork, start: (GATHER_START * 2 * Math.hypot(...basis.right) * nearest) / options.width };
-    this.bindLight(light, cells ?? this.storage('the photons', (GATHER_CELLS + GATHER_ROUNDS * paths) * CELL_BYTES, from?.photons), cells ? base : 0);
+    const light: LightWork = { sums, bindings: this.noWork, pipeline: await made, rounds: from?.rounds ?? 0, goal: from?.goal ?? 0, paths, stretch, cells: this.noCache, base: 0, one: this.noWork, start: (GATHER_START * 2 * Math.hypot(...basis.right) * nearest) / options.width };
+    this.bindLight(light, cells ?? this.storage('the photons', (GATHER_CELLS + stretch * paths) * CELL_BYTES, from?.photons), cells ? base : 0);
     return light;
   }
 

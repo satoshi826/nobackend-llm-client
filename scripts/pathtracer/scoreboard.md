@@ -536,10 +536,23 @@ lights without a size a small disc or ball stands in, or the gather itself at 4,
   (about 10% of it is running the frame in steps of 8 samples); about 25 MiB. Scenes without caustics keep
   their bits and times.
 - The single bright pixels of the round before are gone (they were these paths).
-- Still wrong or not known: at 16 samples the gathered light is mottled where there are few photons (the floor
-  under water in the sun); a focused spot of a point light seen through a glass ball is 2% low (14% for a very
-  small lamp at 1,024 samples: blur at a point); the prism under a small lamp has one sparkling block and reads
-  +1.4% against a truth that is itself noisy.
+- **More photons** (after the table above): the light's kernel sends 1/2 path a pixel and sample where it was
+  1/16, and the radius starts 3 pixels wide. The gathered light's error against itself at 4,096 samples (water's
+  region): the sun over water at 16 samples 0.158 → 0.025, at 64 0.048 → 0.0095; the mottle at 16 samples is gone.
+  Time to a fixed error of the gathered light (the sun over water, 0.016): 5.9 s → 0.9 s. A sample costs more:
+  `caustic_water` 24.4 → 46.2 ms (+89%), `caustic_small` +163%, `caustic_sun` +199%, `lamp_balls` +143%,
+  `sky_balls` +185%. The other setting measured: 1/4 path and a start of 4 pixels has the same error at 16 and 64
+  samples for 23% less time (35.9 ms on water), and draws focused caustics 1.6 times as wide.
+- Two faults of the gather found by running it: it counted paths longer than the bounce limit (the prism's
+  sparkling block: 1.93 → 0.97 of the truth); photons were made again inside a stretch when the render dropped
+  the cache. `measure.ts determinism` now has a scene with the gather: the same bits run to run, resumed inside a
+  stretch, and in steps (21 variants).
+- Glossy surfaces under the gather (roughness 0.3, a clear coat, rough metal): region means 0.996 to 0.997 of the
+  truth at 1,024 samples.
+- The focused spot and the prism read low or high only against noisy truths: with 32,768 and 49,152 samples for
+  the truth they are within 0.7% over ±10 pixels and 1.0005 over the region.
+- Still there: the eye's glints on water under a light without a size (rare, very bright samples; before the
+  gather too); beside the glass ball the light kernel's joined caustic is +2.5% over ±2 pixels (+0.6% over ±40).
 
 ## Against Blender's Cycles
 

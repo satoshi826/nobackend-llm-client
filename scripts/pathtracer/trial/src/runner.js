@@ -257,16 +257,16 @@ export async function buildScene( cfg ) {
 }
 
 // ---- the scene as a glTF file, for a renderer outside the browser (Blender's Cycles: ../../cycles.ts)
-// out.glbB64: the file (cfg.file === false: none, for a scene that is a glTF file already); out.camera;
-// out.environment (the sky's colour) or out.arrays.sky with out.sky (its picture: r, g, b, rows from the top);
-// out.areaLights (glTF has none: each one's matrix, size and radiance)
+// out.glbB64: the file (none for a scene that is a glTF file already: cfg.file === false, or a Khronos model);
+// out.camera; out.environment (the sky's colour) or out.arrays.sky with out.sky (its picture: r, g, b, rows from the
+// top); out.areaLights (glTF has none: each one's matrix, size and radiance)
 async function exportGltf( cfg, out ) {
 
 	const { scene, camera, environment, environmentMap } = await buildScene( cfg );
 	const forward = camera.getWorldDirection( new THREE.Vector3() );
-	out.camera = { pos: camera.position.toArray(), target: camera.position.clone().add( forward ).toArray(), fov: camera.fov };
+	out.camera = { pos: camera.position.toArray(), target: camera.position.clone().add( forward ).toArray(), fov: camera.fov, near: camera.near, far: camera.far };
 	if ( environmentMap ) { out.sky = { width: environmentMap.width, height: environmentMap.height }; out.arrays = { sky: environmentMap.data }; } else out.environment = environment;
-	if ( cfg.file === false ) return;
+	if ( cfg.file === false || cfg.scene.startsWith( 'khronos:' ) ) return;
 	// glTF's lights shine along their own -z: turn each light to its target
 	const aimed = [];
 	out.areaLights = [];

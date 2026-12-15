@@ -469,6 +469,37 @@ the floor seen directly around the ball's and the ring's caustics, the part this
 Pictures (16 samples off, on, the long render; under them both denoised and 64 samples on; close-ups; beside
 three-gpu-pathtracer): `out/show/caustics/`.
 
+## Caustics, second round: groups of links, densities, panes, the spectrum, the sky
+
+`measure.ts caustics2`, 1280×720; relMSE over the caustic's region against 2×2,048 samples, at 64 samples unless
+said; time for a sample from `bench.ts`. Measured 2026-12-15 and 16. Pictures: `out/show/caustics2/<step>/`.
+
+| Step | What | Where it shows | Cost |
+|---|---|---|---|
+| E | The light's kernel aims at up to 8 balls around groups of links, not one ball around all | small lamp 0.00056 → 0.00015; point light 0.0011 → 0.00029 | caustic_small +13% a sample |
+| D | Sobol numbers for the light's paths | small lamp at 16 samples 0.00064 → 0.00060 | +2% |
+| A | The two kernels share a path by the power heuristic of their densities (lights without a size too); the light's kernel joins the eye at rough surfaces only | no less noise here; the light's kernel 10% faster; a glossy floor 0.00040 → 0.00057 | caustic_small ends at +4.6%, caustic_sun +8.9%, lamp_balls +6.9% |
+| B | A pane (thin smooth glass with nothing else on it) lets shadow rays and the kernel's joins through; paths cross it without a bounce | a sunlit room through a window: region mean 0.88 → 0.999 of the reference, relMSE 1040 → 0.024; from inside, whole image 207 → 0.025 | none without panes; 10% faster with |
+| S | Dispersion: one wavelength of 255 for a path, weights never negative that average to white | cut glass against three-gpu-pathtracer, red − blue over blocks 32.6% → 3.75%; DispersionTest relMSE at 128 samples 0.42 → 0.13, CompareDispersion 0.40 → 0.53 | at most 127 bounces; time within 5% |
+| N | Dispersive glass is a link | a prism under a small lamp, 16 samples: 15.9 → 7.9; under a point light or the sun the rainbow was not there | that scene 12.2 → 20.2 ms a sample at 16 |
+| G | Where the sky's picture has a texel 100× its mean, the light's kernel sends light from the picture at the links | sky_balls 1.43 → 0.125 (16 samples: 6.13 → 0.18) | sky_balls +37% a sample, 178 → 221 MiB |
+
+- Scenes without caustics keep their bits and times through every step (12 of the bench's 16; `caustic_small`,
+  `caustic_sun`, `lamp_balls`, `caustic_water` and, with G, `sky_balls` change).
+- The window seen from outside has a reference made with B itself (nothing before B converges on it); from inside,
+  B agrees with the reference from before B within 0.13%.
+- **Not done, and still wrong:**
+  - Caustics seen through water or glass, or in a mirror: `caustic_water` region relMSE 29 (122 at 16 samples); a
+    point light over water gives the floor 0.62 of its light (the rest needs a path through glass, a rough surface,
+    then glass, which neither kernel finds); `caustic_sun_mirror` 0.45. Photon cells with a shrinking radius would
+    find them; they blur within the radius, which the energy rule as read today does not allow at 16 samples.
+  - One-sided faces seen from behind: the light kernel's share comes out low (`caustic_sky`'s region −0.76% at 1,024
+    samples; the floor behind the ring's far wall 12% to 22% low). Not found yet.
+  - Large lamps: raising the 0.25 sr limit to 1 sr makes `glass_balls` worse (mean +1.6%): the light kernel's
+    sampling of large lamps is off, so the limit stays.
+  - Single bright pixels from the eye's paths in `caustic_point` and `caustic_sun` (there before this round).
+  - The floor seen through a pane in fog is 6% brighter than Cycles' (`fog_pane` 1.4% beyond noise; `fog_room` 0.32%).
+
 ## Against Blender's Cycles
 
 `measure.ts cycles` (Blender 5.3.0, Cycles on Metal; `cycles.py`). A third reference beside Mitsuba and

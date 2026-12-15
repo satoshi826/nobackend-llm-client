@@ -9,6 +9,13 @@ export interface Mesh {
   normals?: Float32Array;
   /** Where each vertex is in the textures (u, v; v runs down the image, as in glTF); without them (0, 0) */
   uvs?: Float32Array;
+  /** A second set of places in the textures, for the textures that are read with it (Texture.set); without them (0, 0) */
+  uvs2?: Float32Array;
+  /**
+   * r, g, b and alpha of each vertex (glTF's COLOR_0): linear colour that multiplies the material's base colour, and
+   * an alpha that multiplies its alpha; without them 1
+   */
+  colors?: Float32Array;
   /** Three vertex numbers for each triangle; without them the vertices are taken three by three */
   indices?: Uint32Array;
   /**
@@ -34,6 +41,8 @@ export interface Texture {
    * (glTF's texture transform); without it at (u, v)
    */
   transform?: readonly [number, number, number, number, number, number];
+  /** 1: the texture is read with the mesh's second set of uvs (Mesh.uvs2); without it with the first */
+  set?: 0 | 1;
 }
 
 /**
@@ -57,6 +66,10 @@ export interface Material {
   emitsBothWays?: boolean;
   /** How strong the dielectric's shiny layer is (glTF's specular factor): 1 without it, 0 for a plain diffuse surface */
   specular?: number;
+  /** The texture whose alpha multiplies specular */
+  specularTexture?: number;
+  /** The texture whose colour multiplies specularColor */
+  specularColorTexture?: number;
   /**
    * The colour of what the dielectric's layer reflects head-on (glTF's specular colour factor): white without it.
    * Head-on the layer reflects specular × min(((ior − 1) / (ior + 1))² × specularColor, 1), at grazing angles
@@ -76,6 +89,9 @@ export interface Material {
   blend?: boolean;
   /** The texture whose green multiplies roughness and whose blue multiplies metallic (numbers, not colours) */
   metallicRoughnessTexture?: number;
+  /** In place of metallicRoughnessTexture: a texture whose green multiplies roughness, and one whose blue multiplies metallic */
+  roughnessTexture?: number;
+  metallicTexture?: number;
   /**
    * The texture that bends the shading normal: r, g, b are x, y, z from -1 to 1 in the frame of the surface, x along
    * the texture's u and y up the image (glTF's convention). The frame comes from each triangle's uvs.
@@ -92,6 +108,8 @@ export interface Material {
    * find the light.
    */
   transmission?: number;
+  /** The texture whose red multiplies transmission */
+  transmissionTexture?: number;
   /**
    * A clear coat over all the rest (glTF's clearcoat): a shiny layer of its own roughness that reflects 4% head-on,
    * times this strength; what it does not reflect of the light reaches the surface under it. 0 without it. It
@@ -100,6 +118,9 @@ export interface Material {
   clearcoat?: number;
   /** 0 without it */
   clearcoatRoughness?: number;
+  /** The texture whose red multiplies clearcoat, and the one whose green multiplies clearcoatRoughness */
+  clearcoatTexture?: number;
+  clearcoatRoughnessTexture?: number;
   /**
    * Anisotropy (glTF's), 0 to 1: the facets are rougher along one direction on the surface, which draws highlights
    * out across it. Along that direction their α is roughness² carried towards 1 by anisotropy²; across it,
@@ -109,6 +130,11 @@ export interface Material {
   /** The direction, as an angle in radians from the texture's u towards up the image; 0 without it */
   anisotropyRotation?: number;
   /**
+   * The texture whose blue multiplies anisotropy and whose red and green (from −1 to 1) are a direction that the
+   * angle then turns further
+   */
+  anisotropyTexture?: number;
+  /**
    * Iridescence (glTF's): how much of a thin film there is over the surface, 0 to 1, which colours what the metal
    * and the dielectric's layer reflect by the angle they are seen from (iridescence.ts). Not on glass. 0 without it.
    */
@@ -117,6 +143,12 @@ export interface Material {
   iridescenceIor?: number;
   /** The film's thickness in nm; 400 without it */
   iridescenceThickness?: number;
+  /** The texture whose red multiplies iridescence */
+  iridescenceTexture?: number;
+  /** The texture whose green takes the thickness from iridescenceThicknessMinimum (0) to iridescenceThickness (1) */
+  iridescenceThicknessTexture?: number;
+  /** 100 without it */
+  iridescenceThicknessMinimum?: number;
   /**
    * Sheen (glTF's): the glow of a cloth's fibres where light skims it, in this colour, over the surface and under
    * the clear coat; what it does not reflect of the light reaches the surface under it. Black without it.
@@ -124,6 +156,9 @@ export interface Material {
   sheenColor?: Vec3;
   /** 0 without it */
   sheenRoughness?: number;
+  /** The texture whose colour multiplies sheenColor, and the one whose alpha multiplies sheenRoughness */
+  sheenColorTexture?: number;
+  sheenRoughnessTexture?: number;
   /** The index of refraction, of the glass and of the dielectric's layer; 1.5 without it */
   ior?: number;
   /**

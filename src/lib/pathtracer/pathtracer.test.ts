@@ -619,7 +619,7 @@ describe('taking a scene from three.js', () => {
     expect(prepareScene(scene).textures.layers).toBe(1);
   });
 
-  it('reads where a texture is placed as three.js places it, and refuses one on the second set of uvs', () => {
+  it('reads where a texture is placed as three.js places it, and the set of uvs it is read with', () => {
     const image = { width: 1, height: 1, data: new Uint8Array([255, 255, 255, 255]) };
     const read = (map: object): Scene => extractScene({ matrixWorld: identity, children: [{ isMesh: true, geometry, material: { map: { image, ...map } }, matrixWorld: identity, children: [] }] }, [0, 0, 0]);
     expect(read({}).textures?.[0]?.transform).toBeUndefined();
@@ -630,7 +630,8 @@ describe('taking a scene from three.js', () => {
     [0, 1, 0, -1, 0, 1].forEach((x, i) => expect(turned[i]).toBeCloseTo(x, 12));
     // The matrix itself where three.js is told not to make it (held column by column)
     expect(read({ matrixAutoUpdate: false, repeat: { x: 9, y: 9 }, matrix: { elements: [1, 4, 0, 2, 5, 0, 3, 6, 1] } }).textures?.[0]?.transform).toEqual([1, 2, 3, 4, 5, 6]);
-    expect(() => read({ channel: 1 })).toThrow(/set 1 is not supported/);
+    expect(read({ channel: 1 }).textures?.[0]?.set).toBe(1);
+    expect(() => read({ channel: 2 })).toThrow(/set 2 is not supported/);
   });
 
   it('takes roughness and metalness from one picture, also where each map is an object of its own', () => {
@@ -640,9 +641,11 @@ describe('taking a scene from three.js', () => {
     const scene = read({ roughnessMap: { ...placed }, metalnessMap: { ...placed } });
     expect(scene.textures?.length).toBe(1);
     expect(scene.materials[0]?.metallicRoughnessTexture).toBe(0);
-    expect(() => read({ roughnessMap: { ...placed }, metalnessMap: { image } })).toThrow(/not in one texture/);
-    expect(() => read({ roughnessMap: { ...placed }, metalnessMap: { ...placed, image: { ...image } } })).toThrow(/not in one texture/);
-    expect(() => read({ roughnessMap: { ...placed } })).toThrow(/not in one texture/);
+    // Two pictures, or one map alone: each is read from its own
+    const apart = read({ roughnessMap: { ...placed }, metalnessMap: { image } }).materials[0];
+    expect([apart?.metallicRoughnessTexture, apart?.roughnessTexture, apart?.metallicTexture]).toEqual([undefined, 0, 1]);
+    const alone = read({ roughnessMap: { ...placed } }).materials[0];
+    expect([alone?.metallicRoughnessTexture, alone?.roughnessTexture, alone?.metallicTexture]).toEqual([undefined, 0, undefined]);
   });
 
   it('makes one mesh in world space of the whole scene, each triangle naming its material', () => {

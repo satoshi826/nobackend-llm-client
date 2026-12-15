@@ -37,9 +37,13 @@ export const INSTANCE_WORDS = 28;
  * front, −1: the back, 0: both), the sides emission leaves (an integer; 1: the front, 2: the back, added) | the
  * specular colour, the clear coat's strength | the clear coat's roughness, the sheen's colour | the sheen's
  * roughness, 1 where alpha is the share of rays the surface is there for (an integer), iridescence, the film's
- * index of refraction | the film's thickness, anisotropy, its direction's angle, 1 unused
+ * index of refraction | the film's thickness, anisotropy, its direction's angle, 1 unused | the numbers + 1 of the
+ * textures of the clear coat, the clear coat's roughness, the sheen's colour, the sheen's roughness | of specular,
+ * the specular colour, transmission, iridescence | of the film's thickness, anisotropy, the film's least thickness,
+ * the number + 1 of a metallic texture of its own | 1 where the metallic-roughness texture gives roughness only (an
+ * integer), 3 unused
  */
-export const MATERIAL_WORDS = 40;
+export const MATERIAL_WORDS = 56;
 /** What a scene can use that costs shader code: the renderer leaves out what the scene does not use */
 export const FEATURE_MAPS = 1;
 export const FEATURE_SPECULAR = 2;
@@ -60,6 +64,20 @@ export const FEATURE_BLEND = 4096;
 export const FEATURE_IRIDESCENCE = 8192;
 export const FEATURE_UV_TRANSFORM = 16384;
 export const FEATURE_ANISOTROPY = 32768;
+/** A material that emits is not there everywhere (an alpha cutoff, or partly there) */
+export const FEATURE_LIGHT_HOLES = 524288;
+/** A texture is read with the second set of uvs */
+export const FEATURE_UV2 = 1048576;
+/** A mesh has colours at its vertices */
+export const FEATURE_COLORS = 2097152;
+/** A material has a texture for one of its layers (the coat, sheen, specular, transmission, iridescence, anisotropy) or a metallic texture of its own */
+export const FEATURE_LAYER_MAPS = 4194304;
+/**
+ * Words of what a triangle has beyond its attributes, in a scene where a mesh has any of it (after the other tables):
+ * the second uvs of its corners (u0, v0, u1, v1 | u2, v2, 2 unused), then r, g, b, alpha of each corner (1 where the
+ * mesh has no colours)
+ */
+export const EXTRA_WORDS = 20;
 /**
  * The scene has links (causticLink) and a lamp the light's kernel covers (gpu/shader.ts LIGHT): that kernel finds
  * the light that meets a link first, and the path's kernel leaves it its share. The lamps it covers: every light
@@ -88,14 +106,28 @@ export const CAUSTIC_ROUGHNESS = 0.25;
  */
 export const causticLink = (material: Material): boolean => material.roughness < CAUSTIC_ROUGHNESS && (material.metallic > 0.5 || (material.transmission ?? 0) > 0.5);
 export const ALL_FEATURES =
-  FEATURE_MAPS | FEATURE_SPECULAR | FEATURE_METAL | FEATURE_NORMALS | FEATURE_TRANSMISSION | FEATURE_ENVIRONMENT | FEATURE_PUNCTUAL | FEATURE_SIDES | FEATURE_TINT | FEATURE_COAT | FEATURE_AREA | FEATURE_SHEEN | FEATURE_BLEND | FEATURE_IRIDESCENCE | FEATURE_UV_TRANSFORM | FEATURE_ANISOTROPY;
+  FEATURE_MAPS | FEATURE_SPECULAR | FEATURE_METAL | FEATURE_NORMALS | FEATURE_TRANSMISSION | FEATURE_ENVIRONMENT | FEATURE_PUNCTUAL | FEATURE_SIDES | FEATURE_TINT | FEATURE_COAT | FEATURE_AREA | FEATURE_SHEEN | FEATURE_BLEND | FEATURE_IRIDESCENCE | FEATURE_UV_TRANSFORM | FEATURE_ANISOTROPY | FEATURE_LIGHT_HOLES | FEATURE_UV2 | FEATURE_COLORS | FEATURE_LAYER_MAPS;
+
+/** The textures of a material's layers, in the order of their words in its record */
+const layerTextures = (material: Material): (number | undefined)[] => [
+  material.clearcoatTexture,
+  material.clearcoatRoughnessTexture,
+  material.sheenColorTexture,
+  material.sheenRoughnessTexture,
+  material.specularTexture,
+  material.specularColorTexture,
+  material.transmissionTexture,
+  material.iridescenceTexture,
+  material.iridescenceThicknessTexture,
+  material.anisotropyTexture
+];
 
 /** The sides emission leaves: 1 for the front, 2 for the back, added */
 const emittingSides = (material: Material): number =>
   luminance(material.emission) > 0 ? (material.side !== 'back' ? 1 : 0) | (material.emitsBothWays && material.side !== 'front' ? 2 : 0) : 0;
 /**
  * Words of a texture: width, height, and how it goes on outside 0..1 along u and along v (0 repeat, 1 clamp,
- * 2 mirror) | its transform's a, b, c, d | e, f, 2 unused
+ * 2 mirror) | its transform's a, b, c, d | e, f, the set of uvs it is read with (0 or 1), 1 unused
  */
 export const TEXTURE_WORDS = 12;
 /**
@@ -112,9 +144,10 @@ export const LIGHT_WORDS = 16;
  * emitting triangles; their total power, epsilon, the chance that a point on a light is looked for in the
  * environment map, the number of lights without a size; the environment's radiance, the number of rectangles of
  * light; where the textures start, where the albedo table starts, where
- * the glass's table starts (0: the scene has no glass), where the environment map's starts (0: it has none)
+ * the glass's table starts (0: the scene has no glass), where the environment map's starts (0: it has none); where
+ * the triangles' extras start (EXTRA_WORDS; 0: the scene has none), 3 unused
  */
-export const HEADER_WORDS = 16;
+export const HEADER_WORDS = 20;
 
 export interface PreparedScene {
   nodes: ArrayBuffer;
@@ -149,6 +182,8 @@ export interface Tables {
   glass: number;
   /** The environment map's table (environment.ts); 0 without a map */
   sky: number;
+  /** What the triangles have beyond their attributes (EXTRA_WORDS each); 0 without any */
+  extras: number;
   /** The chance that a point on a light is looked for in the environment map and not on an emitting triangle */
   skyChance: number;
   lightCount: number;
@@ -179,6 +214,7 @@ export function readTables(tables: ArrayBuffer): Tables {
     albedo: at(words, 13),
     glass: at(words, 14),
     sky: at(words, 15),
+    extras: at(words, 16),
     skyChance: at(floats, 6),
     lightCount: at(words, 3),
     punctualCount: at(words, 7),
@@ -240,6 +276,9 @@ interface PreparedMesh {
   lastMaterial: number;
   /** Whether a corner's normal is not its triangle's own */
   smooth: boolean;
+  /** EXTRA_WORDS for each triangle, where the mesh has second uvs or colours */
+  extras?: Float32Array;
+  colored: boolean;
 }
 
 /** Where a triangle's material starts in the tables: its own, or else its instance's (instance: where its record starts) */
@@ -329,6 +368,7 @@ function prepareMesh(mesh: Mesh): PreparedMesh {
   const triangles = new Float32Array(count * TRIANGLE_WORDS);
   const triangleWords = asWords(triangles);
   const attributes = new Float32Array(count * ATTRIBUTE_WORDS);
+  const extras = mesh.uvs2 || mesh.colors ? new Float32Array(count * EXTRA_WORDS).fill(1) : undefined;
   const bvh = count > 0 ? buildBvh(boxes, triangleClip(corners)) : null;
   let lastMaterial = 0;
   let smooth = false;
@@ -352,9 +392,14 @@ function prepareMesh(mesh: Mesh): PreparedMesh {
         attributes[i * ATTRIBUTE_WORDS + at(UV_WORDS, k * 2)] = at(mesh.uvs, v * 2);
         attributes[i * ATTRIBUTE_WORDS + at(UV_WORDS, k * 2 + 1)] = at(mesh.uvs, v * 2 + 1);
       }
+      if (extras) {
+        extras[i * EXTRA_WORDS + k * 2] = mesh.uvs2 ? at(mesh.uvs2, v * 2) : 0;
+        extras[i * EXTRA_WORDS + k * 2 + 1] = mesh.uvs2 ? at(mesh.uvs2, v * 2 + 1) : 0;
+        if (mesh.colors) extras.set(mesh.colors.subarray(v * 4, v * 4 + 4), i * EXTRA_WORDS + 8 + k * 4);
+      }
     }
   }
-  const prepared = { count, box, nodes: new Uint32Array(bvh?.nodes ?? new ArrayBuffer(0)), triangles, attributes, ownMaterials: !!mesh.materials, lastMaterial, smooth };
+  const prepared = { count, box, nodes: new Uint32Array(bvh?.nodes ?? new ArrayBuffer(0)), triangles, attributes, ownMaterials: !!mesh.materials, lastMaterial, smooth, extras, colored: !!mesh.colors };
   preparedMeshes.set(mesh, prepared);
   return prepared;
 }
@@ -371,21 +416,23 @@ export function prepareScene(scene: Scene): PreparedScene {
   const sceneTextures = scene.textures ?? [];
   let features = (scene.environmentMap ? FEATURE_ENVIRONMENT : 0) | (scene.lights?.length ? FEATURE_PUNCTUAL : 0) | (scene.areaLights?.length ? FEATURE_AREA : 0);
   scene.materials.forEach((material, i) => {
-    const maps = [material.normalTexture, material.metallicRoughnessTexture, material.emissiveTexture].filter((texture) => texture !== undefined);
-    if ([material.baseColorTexture, ...maps].some((texture) => texture !== undefined && !sceneTextures[texture])) throw new Error(`Material ${i} names a texture the scene does not have`);
+    const maps = [material.normalTexture, material.metallicRoughnessTexture ?? material.roughnessTexture, material.emissiveTexture].filter((texture) => texture !== undefined);
+    const layers = [...layerTextures(material), material.metallicTexture].filter((texture) => texture !== undefined);
+    if (material.metallicRoughnessTexture !== undefined && (material.roughnessTexture !== undefined || material.metallicTexture !== undefined)) throw new Error(`Material ${i} has a metallic-roughness texture and one of roughness or metallic alone`);
+    if ([material.baseColorTexture, ...maps, ...layers].some((texture) => texture !== undefined && !sceneTextures[texture])) throw new Error(`Material ${i} names a texture the scene does not have`);
     if (maps.length > 0) features |= FEATURE_MAPS;
-    if ([material.baseColorTexture, ...maps].some((texture) => texture !== undefined && sceneTextures[texture]?.transform)) features |= FEATURE_UV_TRANSFORM;
+    if (layers.length > 0 || material.roughnessTexture !== undefined) features |= FEATURE_LAYER_MAPS;
+    if ([material.baseColorTexture, ...maps, ...layers].some((texture) => texture !== undefined && sceneTextures[texture]?.transform)) features |= FEATURE_UV_TRANSFORM;
     if (material.normalTexture !== undefined) features |= FEATURE_NORMALS;
     if (material.metallic > 0) features |= FEATURE_METAL;
     if ((material.transmission ?? 0) > 0) features |= FEATURE_TRANSMISSION;
     if (material.side || material.emitsBothWays) features |= FEATURE_SIDES;
-    if (material.specularColor || (material.ior ?? 1.5) !== 1.5) features |= FEATURE_TINT;
+    if (material.specularColor || material.specularColorTexture !== undefined || (material.ior ?? 1.5) !== 1.5) features |= FEATURE_TINT;
     if ((material.clearcoat ?? 0) > 0) features |= FEATURE_COAT;
     if (material.sheenColor && Math.max(...material.sheenColor) > 0) features |= FEATURE_SHEEN;
     if (!((material.ior ?? 1.5) >= 1)) throw new Error(`Material ${i} has an index of refraction below 1`);
     if ((material.specular ?? 1) > 0 && (material.metallic < 1 || material.metallicRoughnessTexture !== undefined)) features |= FEATURE_SPECULAR;
-    // A light is sampled over its whole triangle: one with holes is not supported yet
-    if ((material.alphaCutoff !== undefined || material.blend) && luminance(material.emission) > 0) throw new Error(`Material ${i} emits and has an alpha cutoff or is partly there: not supported`);
+    if ((material.alphaCutoff !== undefined || material.blend) && luminance(material.emission) > 0) features |= FEATURE_LIGHT_HOLES;
     if (material.blend) features |= FEATURE_BLEND;
     if ((material.iridescence ?? 0) > 0) features |= FEATURE_IRIDESCENCE;
     if ((material.anisotropy ?? 0) > 0) features |= FEATURE_ANISOTROPY;
@@ -394,6 +441,8 @@ export function prepareScene(scene: Scene): PreparedScene {
   const placed = scene.instances.filter((instance) => (meshes[instance.mesh]?.count ?? 0) > 0);
   if (placed.length === 0) throw new Error('The scene has no triangles');
   if (placed.some((instance) => meshes[instance.mesh]?.smooth)) features |= FEATURE_NORMALS;
+  if (placed.some((instance) => meshes[instance.mesh]?.colored)) features |= FEATURE_COLORS;
+  if (sceneTextures.some((texture) => texture.set === 1)) features |= FEATURE_UV2;
 
   // The instances' boxes in world space: the corners of the mesh's box, transformed, and a little more, since the
   // renderers take rays into the mesh's space with 32-bit floats
@@ -522,7 +571,9 @@ export function prepareScene(scene: Scene): PreparedScene {
   const glass = (features & FEATURE_TRANSMISSION) !== 0 ? glassTable() : new Float32Array(0);
   const skyAt = glassAt + glass.length;
   const sky = scene.environmentMap && environmentTable(scene.environmentMap);
-  const tables = new ArrayBuffer(skyAt * 4 + (sky?.table.byteLength ?? 0));
+  // What the triangles have beyond their attributes, where a mesh has any: from a multiple of four words on
+  const extrasAt = meshes.some((m) => m.extras) ? Math.ceil((skyAt + (sky?.table.byteLength ?? 0) / 4) / 4) * 4 : 0;
+  const tables = new ArrayBuffer(extrasAt > 0 ? (extrasAt + triangleCount * EXTRA_WORDS) * 4 : skyAt * 4 + (sky?.table.byteLength ?? 0));
   const floats = new Float32Array(tables);
   const words = new Uint32Array(tables);
   const extent = length([at(sceneBox, 3) - at(sceneBox, 0), at(sceneBox, 4) - at(sceneBox, 1), at(sceneBox, 5) - at(sceneBox, 2)]);
@@ -541,6 +592,13 @@ export function prepareScene(scene: Scene): PreparedScene {
   floats.set(scene.environment, 8);
   words.set([texturesAt, albedoAt], 12);
   floats.set(albedoTable(), albedoAt);
+  if (extrasAt > 0) {
+    words[16] = extrasAt;
+    floats.fill(1, extrasAt);
+    meshes.forEach((m, i) => {
+      if (m.extras) floats.set(m.extras, extrasAt + (placement[i]?.firstTriangle ?? 0) * EXTRA_WORDS);
+    });
+  }
   if (glass.length > 0) {
     words[14] = glassAt;
     floats.set(glass, glassAt);
@@ -551,7 +609,8 @@ export function prepareScene(scene: Scene): PreparedScene {
     floats.set([...material.baseColor, material.metallic, ...material.emission, material.roughness], b);
     words[b + 8] = material.baseColorTexture === undefined ? 0 : material.baseColorTexture + 1;
     floats.set([material.alphaCutoff ?? 0, material.alpha ?? 1, material.specular ?? 1], b + 9);
-    words.set([material.normalTexture, material.metallicRoughnessTexture, material.emissiveTexture].map((texture) => (texture === undefined ? 0 : texture + 1)), b + 12);
+    words.set([material.normalTexture, material.metallicRoughnessTexture ?? material.roughnessTexture, material.emissiveTexture].map((texture) => (texture === undefined ? 0 : texture + 1)), b + 12);
+    words[b + 52] = material.metallicRoughnessTexture === undefined && material.roughnessTexture !== undefined ? 1 : 0;
     floats[b + 15] = material.normalScale ?? 1;
     // Beer's law: the colour left after the distance, as what is taken for each unit of length
     const distance = material.attenuationDistance ?? Infinity;
@@ -563,6 +622,9 @@ export function prepareScene(scene: Scene): PreparedScene {
     floats[b + 22] = material.side === 'front' ? 1 : material.side === 'back' ? -1 : 0;
     words[b + 23] = emittingSides(material);
     words[b + 33] = material.blend ? 1 : 0;
+    words.set(layerTextures(material).map((texture) => (texture === undefined ? 0 : texture + 1)), b + 40);
+    floats[b + 50] = material.iridescenceThicknessMinimum ?? 100;
+    words[b + 51] = material.metallicTexture === undefined ? 0 : material.metallicTexture + 1;
     floats.set([material.iridescence ?? 0, material.iridescenceIor ?? 1.3, material.iridescenceThickness ?? 400, material.anisotropy ?? 0, material.anisotropyRotation ?? 0], b + 34);
     floats.set([...(material.specularColor ?? [1, 1, 1]), material.clearcoat ?? 0, material.clearcoatRoughness ?? 0, ...(material.sheenColor ?? [0, 0, 0]), material.sheenRoughness ?? 0], b + 24);
   });
@@ -580,6 +642,7 @@ export function prepareScene(scene: Scene): PreparedScene {
     if (texture.data.length !== texture.width * texture.height * 4 || texture.width < 1 || texture.height < 1) throw new Error(`Texture ${i} does not hold width × height pixels`);
     words.set([texture.width, texture.height, WRAPS[texture.wrapU ?? 'repeat'], WRAPS[texture.wrapV ?? 'repeat']], texturesAt + i * TEXTURE_WORDS);
     floats.set(texture.transform ?? [1, 0, 0, 0, 1, 0], texturesAt + i * TEXTURE_WORDS + 4);
+    words[texturesAt + i * TEXTURE_WORDS + 10] = texture.set ?? 0;
     for (let y = 0; y < texture.height; y++) data.set(texture.data.subarray(y * texture.width * 4, (y + 1) * texture.width * 4), ((i * height + y) * width) * 4);
   });
   // The links: the triangles with a material that is one, in a ball

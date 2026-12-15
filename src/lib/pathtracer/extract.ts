@@ -1,12 +1,13 @@
 // From a three.js scene to the scene description. Nothing of three.js is imported, not even its types: what is read
 // of its objects is written down here, so the path tracer does not depend on a version of it.
 //
-// Read for now: meshes (positions, normals, the first uvs, the index, material groups), world matrices, and of a
+// Read for now: meshes (positions, normals, two sets of uvs, the colours of vertices, the index, material groups;
+// a skinned or morphed mesh as it is posed now; an InstancedMesh's copies), world matrices, and of a
 // material its color, metalness, roughness, emissive color and intensity, specularIntensity and specularColor, ior, clearcoat and its roughness, sheen with its colour and roughness, iridescence with its film's index and thickness, anisotropy and its rotation, alphaTest, opacity and
-// the maps for color, normal, roughness with metalness, and emission, and its side; point, spot and directional
+// the maps for color, normal, roughness and metalness, emission and each of those layers, and its side; point, spot and directional
 // lights (a point or spot light's decay is taken as 2, which is three.js's default) and rectangular area lights. Not
-// read yet: the background and environment maps, the other maps, the second set of uvs (a texture on it is refused),
-// skinning and morph targets.
+// read yet: the background and environment maps, the clear coat's normal map, a third set of uvs (a texture on it is refused),
+// the colours of an InstancedMesh's copies.
 import type { AreaLight, Camera, Instance, Material, Mesh, PunctualLight, Scene, Texture, Wrap } from './scene.ts';
 import type { Vec3 } from './vec.ts';
 
@@ -15,12 +16,107 @@ interface AttributeLike {
   getX(index: number): number;
   getY(index: number): number;
   getZ(index: number): number;
+  getW?(index: number): number;
+  /** Numbers for each vertex */
+  itemSize?: number;
 }
 
 interface GeometryLike {
   attributes: Record<string, AttributeLike | undefined>;
   index?: AttributeLike | null;
   groups?: { start: number; count: number; materialIndex?: number }[];
+  /** Morph targets: for each, what is added to a vertex's position or normal (or, not relative, what it becomes) */
+  morphAttributes?: Record<string, AttributeLike[] | undefined>;
+  morphTargetsRelative?: boolean;
+}
+
+interface MatrixLike {
+  elements: ArrayLike<number>;
+}
+
+/** Three numbers for each vertex, as an attribute */
+const baked = (values: Float32Array): AttributeLike => ({
+  count: values.length / 3,
+  itemSize: 3,
+  getX: (i) => values[i * 3] ?? 0,
+  getY: (i) => values[i * 3 + 1] ?? 0,
+  getZ: (i) => values[i * 3 + 2] ?? 0
+});
+
+/** a × b, of 4 × 4 matrices held column by column as three.js holds them */
+function product(a: ArrayLike<number>, b: ArrayLike<number>): number[] {
+  const out = Array.from({ length: 16 }, () => 0);
+  for (let column = 0; column < 4; column++)
+    for (let row = 0; row < 4; row++) {
+      let sum = 0;
+      for (let k = 0; k < 4; k++) sum += (a[k * 4 + row] ?? 0) * (b[column * 4 + k] ?? 0);
+      out[column * 4 + row] = sum;
+    }
+  return out;
+}
+
+/**
+ * The geometry of a mesh as it is posed now: its morph targets weighed by the mesh's influences, then its vertices
+ * carried by the bones (three.js's skinning). The geometry itself where the mesh has neither.
+ */
+function posed(object: ObjectLike, geometry: GeometryLike): GeometryLike {
+  const position = geometry.attributes.position;
+  if (!position) return geometry;
+  const influences = object.morphTargetInfluences ?? [];
+  const targets = geometry.morphAttributes?.position ?? [];
+  const morphed = targets.length > 0 && influences.some((x) => x !== 0);
+  const { skinIndex, skinWeight } = geometry.attributes;
+  const skeleton = object.isSkinnedMesh ? object.skeleton : undefined;
+  const skinned = skeleton && skinIndex && skinWeight;
+  if (!morphed && !skinned) return geometry;
+  const { normal } = geometry.attributes;
+  const positions = new Float32Array(position.count * 3);
+  const normals = normal ? new Float32Array(position.count * 3) : undefined;
+  const total = influences.reduce((sum, x) => sum + x, 0);
+  const morph = (base: AttributeLike, deltas: AttributeLike[], out: Float32Array): void => {
+    const keep = morphed && !geometry.morphTargetsRelative ? 1 - total : 1;
+    for (let i = 0; i < position.count; i++) {
+      let [x, y, z] = [base.getX(i) * keep, base.getY(i) * keep, base.getZ(i) * keep];
+      if (morphed)
+        deltas.forEach((delta, k) => {
+          const weight = influences[k] ?? 0;
+          if (weight === 0) return;
+          x += delta.getX(i) * weight;
+          y += delta.getY(i) * weight;
+          z += delta.getZ(i) * weight;
+        });
+      out.set([x, y, z], i * 3);
+    }
+  };
+  morph(position, targets, positions);
+  if (normal && normals) morph(normal, geometry.morphAttributes?.normal ?? [], normals);
+  if (skinned) {
+    // Each bone's matrix: where the bone is now, after where the vertex was for the bone when it was bound
+    const bones = skeleton.bones.map((bone, i) => product(bone.matrixWorld.elements, skeleton.boneInverses[i]?.elements ?? []));
+    const bind = object.bindMatrix?.elements ?? [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    const back = object.bindMatrixInverse?.elements ?? [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    const blended = new Float64Array(16);
+    for (let i = 0; i < position.count; i++) {
+      blended.fill(0);
+      const weights = [skinWeight.getX(i), skinWeight.getY(i), skinWeight.getZ(i), skinWeight.getW?.(i) ?? 0];
+      const joints = [skinIndex.getX(i), skinIndex.getY(i), skinIndex.getZ(i), skinIndex.getW?.(i) ?? 0];
+      weights.forEach((weight, k) => {
+        const bone = bones[joints[k] ?? 0];
+        if (weight !== 0 && bone) for (let e = 0; e < 16; e++) blended[e] = (blended[e] ?? 0) + weight * (bone[e] ?? 0);
+      });
+      // A vertex no bone holds stays where it is
+      if (weights.every((weight) => weight === 0)) continue;
+      const whole = product(back, product(blended, bind));
+      const m = (e: number): number => whole[e] ?? 0;
+      const [x, y, z] = [positions[i * 3] ?? 0, positions[i * 3 + 1] ?? 0, positions[i * 3 + 2] ?? 0];
+      positions.set([m(0) * x + m(4) * y + m(8) * z + m(12), m(1) * x + m(5) * y + m(9) * z + m(13), m(2) * x + m(6) * y + m(10) * z + m(14)], i * 3);
+      if (normals) {
+        const [nx, ny, nz] = [normals[i * 3] ?? 0, normals[i * 3 + 1] ?? 0, normals[i * 3 + 2] ?? 0];
+        normals.set([m(0) * nx + m(4) * ny + m(8) * nz, m(1) * nx + m(5) * ny + m(9) * nz, m(2) * nx + m(6) * ny + m(10) * nz], i * 3);
+      }
+    }
+  }
+  return { ...geometry, attributes: { ...geometry.attributes, position: baked(positions), normal: normals ? baked(normals) : undefined } };
 }
 
 interface ColorLike {
@@ -34,7 +130,7 @@ interface TextureLike {
   wrapS?: number;
   wrapT?: number;
   flipY?: boolean;
-  /** The set of uvs it is read with: only the first (0) is supported */
+  /** The set of uvs it is read with: the first (0) or the second (1) */
   channel?: number;
   /** Where it is read for a (u, v): by offset, repeat, rotation and center, or by `matrix` when three.js is told not to make that from them */
   offset?: { x: number; y: number };
@@ -113,6 +209,23 @@ interface MaterialLike {
   thickness?: number;
   attenuationColor?: ColorLike;
   attenuationDistance?: number;
+  // The layers' maps, in the channels glTF keeps them in
+  clearcoatMap?: TextureLike | null;
+  clearcoatRoughnessMap?: TextureLike | null;
+  sheenColorMap?: TextureLike | null;
+  sheenRoughnessMap?: TextureLike | null;
+  specularIntensityMap?: TextureLike | null;
+  specularColorMap?: TextureLike | null;
+  transmissionMap?: TextureLike | null;
+  iridescenceMap?: TextureLike | null;
+  iridescenceThicknessMap?: TextureLike | null;
+  /** The film's thickness in nm where the map's green is 0 (where it is 1: iridescenceThicknessMaximum) */
+  iridescenceThicknessMinimum?: number;
+  /** The same two, as three.js had them before r187 */
+  iridescenceThicknessRange?: number[];
+  anisotropyMap?: TextureLike | null;
+  /** The colours of the geometry's vertices multiply the colour */
+  vertexColors?: boolean;
 }
 
 export interface ObjectLike {
@@ -120,8 +233,19 @@ export interface ObjectLike {
   isMesh?: boolean;
   geometry?: GeometryLike;
   material?: MaterialLike | MaterialLike[];
-  matrixWorld: { elements: ArrayLike<number> };
+  matrixWorld: MatrixLike;
   children: ObjectLike[];
+  /** How much of each morph target of the geometry the mesh has now */
+  morphTargetInfluences?: number[];
+  // Of a mesh carried by bones
+  isSkinnedMesh?: boolean;
+  skeleton?: { bones: { matrixWorld: MatrixLike }[]; boneInverses: MatrixLike[] };
+  bindMatrix?: MatrixLike;
+  bindMatrixInverse?: MatrixLike;
+  // Of a mesh drawn `count` times, each by a matrix of its own (16 numbers each) after the mesh's
+  isInstancedMesh?: boolean;
+  count?: number;
+  instanceMatrix?: { array: ArrayLike<number> };
   // Of a light
   isPointLight?: boolean;
   isSpotLight?: boolean;
@@ -140,6 +264,9 @@ export interface ObjectLike {
   /** What a spot or directional light shines towards */
   target?: { matrixWorld: { elements: ArrayLike<number> } };
 }
+
+/** r, g, b and alpha of a vertex; alpha 1 where the attribute has three numbers */
+const colorOf = (color: AttributeLike, i: number): [number, number, number, number] => [color.getX(i), color.getY(i), color.getZ(i), color.itemSize === 4 && color.getW ? color.getW(i) : 1];
 
 export interface CameraLike {
   /** Vertical field of view, in degrees */
@@ -202,14 +329,15 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
   const scene: Scene = { meshes: [], materials: [], instances: [], textures: [], environment };
   const textures = scene.textures ?? [];
   // What was made of an object of three.js, so that what is shared there is shared here
-  const meshesOf = new Map<GeometryLike, Map<number, number>>();
+  const meshesOf = new Map<GeometryLike, Map<string, number>>();
   const materialOf = new Map<MaterialLike, number>();
   const textureOf = new Map<TextureLike, number | undefined>();
 
   const texture = (source: TextureLike): number | undefined => {
     if (textureOf.has(source)) return textureOf.get(source);
-    // Reading it with the first set would put it elsewhere on the surface without a word
-    if ((source.channel ?? 0) !== 0) throw new Error(`A texture read with the uvs of set ${source.channel} is not supported: only the first set of uvs is read`);
+    // Reading it with another set would put it elsewhere on the surface without a word
+    const set = source.channel ?? 0;
+    if (set !== 0 && set !== 1) throw new Error(`A texture read with the uvs of set ${set} is not supported: only the first two sets of uvs are read`);
     const image = pixels(source.image);
     let made: number | undefined;
     if (image && image.width > 0 && image.height > 0) {
@@ -220,6 +348,7 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
       const entry: Texture = { width: image.width, height: image.height, data, wrapU: WRAPS[source.wrapS ?? 1001] ?? 'clamp', wrapV: WRAPS[source.wrapT ?? 1001] ?? 'clamp' };
       const transform = uvTransform(source);
       if (transform) entry.transform = transform;
+      if (set === 1) entry.set = 1;
       made = textures.push(entry) - 1;
     }
     textureOf.set(source, made);
@@ -232,8 +361,9 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
     const color = source.color ?? { r: 1, g: 1, b: 1 };
     const emissive = source.emissive ?? { r: 0, g: 0, b: 0 };
     const intensity = source.emissiveIntensity ?? 1;
-    const surfaceMap = source.roughnessMap ?? source.metalnessMap;
-    if (!sameTexture(source.roughnessMap, source.metalnessMap)) throw new Error('A material whose roughness and metalness are not in one texture (as glTF has them) is not supported');
+    // glTF keeps roughness and metalness in one texture; where three.js has two, or one of the two, each is read from its own
+    const together = sameTexture(source.roughnessMap, source.metalnessMap);
+    const optional = (map: TextureLike | null | undefined): number | undefined => (map ? texture(map) : undefined);
     const made: Material = {
       baseColor: [color.r, color.g, color.b],
       metallic: source.metalness ?? 0,
@@ -244,8 +374,9 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
       alphaCutoff: source.alphaTest ? source.alphaTest : undefined,
       blend: source.transparent ? true : undefined,
       specular: source.specularIntensity ?? 1,
-      // glTF keeps roughness and metalness in one texture, and so do we: the roughness map is read for both
-      metallicRoughnessTexture: surfaceMap ? texture(surfaceMap) : undefined,
+      metallicRoughnessTexture: together ? optional(source.roughnessMap) : undefined,
+      roughnessTexture: together ? undefined : optional(source.roughnessMap),
+      metallicTexture: together ? undefined : optional(source.metalnessMap),
       normalTexture: source.normalMap ? texture(source.normalMap) : undefined,
       // GLTFLoader turns y around for three.js's own convention; ours is glTF's
       normalScale: source.normalMap ? (source.normalScale?.x ?? 1) : undefined,
@@ -253,27 +384,40 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
     };
     const tint = source.specularColor;
     if (tint && (tint.r !== 1 || tint.g !== 1 || tint.b !== 1)) made.specularColor = [tint.r, tint.g, tint.b];
+    made.specularTexture = optional(source.specularIntensityMap);
+    made.specularColorTexture = optional(source.specularColorMap);
     if (source.ior !== undefined && source.ior !== 1.5) made.ior = source.ior;
     if ((source.clearcoat ?? 0) > 0) {
       made.clearcoat = source.clearcoat;
       made.clearcoatRoughness = source.clearcoatRoughness ?? 0;
+      made.clearcoatTexture = optional(source.clearcoatMap);
+      made.clearcoatRoughnessTexture = optional(source.clearcoatRoughnessMap);
     }
     if ((source.anisotropy ?? 0) > 0) {
       made.anisotropy = source.anisotropy;
       made.anisotropyRotation = source.anisotropyRotation ?? 0;
+      made.anisotropyTexture = optional(source.anisotropyMap);
     }
     if ((source.iridescence ?? 0) > 0) {
       made.iridescence = source.iridescence;
       made.iridescenceIor = source.iridescenceIOR ?? 1.3;
-      made.iridescenceThickness = source.iridescenceThicknessMaximum ?? 400;
+      made.iridescenceThickness = source.iridescenceThicknessMaximum ?? source.iridescenceThicknessRange?.[1] ?? 400;
+      made.iridescenceTexture = optional(source.iridescenceMap);
+      if (source.iridescenceThicknessMap) {
+        made.iridescenceThicknessTexture = texture(source.iridescenceThicknessMap);
+        made.iridescenceThicknessMinimum = source.iridescenceThicknessMinimum ?? source.iridescenceThicknessRange?.[0] ?? 100;
+      }
     }
     const sheen = source.sheen ?? 0;
     if (sheen > 0 && source.sheenColor) {
       made.sheenColor = [source.sheenColor.r * sheen, source.sheenColor.g * sheen, source.sheenColor.b * sheen];
       made.sheenRoughness = source.sheenRoughness ?? 1;
+      made.sheenColorTexture = optional(source.sheenColorMap);
+      made.sheenRoughnessTexture = optional(source.sheenRoughnessMap);
     }
     if ((source.transmission ?? 0) > 0) {
       made.transmission = source.transmission;
+      made.transmissionTexture = optional(source.transmissionMap);
       made.ior = source.ior ?? 1.5;
       const attenuates = Number.isFinite(source.attenuationDistance ?? Infinity);
       made.thinWalled = !((source.thickness ?? 0) > 0) && !attenuates;
@@ -295,12 +439,14 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
   };
 
   /** The part of a geometry from index `start` on, `count` long, as a mesh (the whole geometry: group -1) */
-  const mesh = (geometry: GeometryLike, group: number, start: number, count: number): number | undefined => {
-    const known = meshesOf.get(geometry)?.get(group);
+  const mesh = (geometry: GeometryLike, group: number, start: number, count: number, colored: boolean): number | undefined => {
+    const key = `${group} ${colored}`;
+    const known = meshesOf.get(geometry)?.get(key);
     if (known !== undefined) return known;
     const position = geometry.attributes.position;
     if (!position) return undefined;
-    const { normal, uv } = geometry.attributes;
+    const { normal, uv, uv1 } = geometry.attributes;
+    const color = colored ? geometry.attributes.color : undefined;
     const made: Mesh = { positions: new Float32Array(position.count * 3) };
     for (let i = 0; i < position.count; i++) made.positions.set([position.getX(i), position.getY(i), position.getZ(i)], i * 3);
     if (normal) {
@@ -312,20 +458,28 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
       // three.js's v is ours: both count from the row the image's data starts with, once flipY is undone above
       for (let i = 0; i < position.count; i++) made.uvs.set([uv.getX(i), uv.getY(i)], i * 2);
     }
+    if (uv1) {
+      made.uvs2 = new Float32Array(position.count * 2);
+      for (let i = 0; i < position.count; i++) made.uvs2.set([uv1.getX(i), uv1.getY(i)], i * 2);
+    }
+    if (color) {
+      made.colors = new Float32Array(position.count * 4);
+      for (let i = 0; i < position.count; i++) made.colors.set(colorOf(color, i), i * 4);
+    }
     const index = geometry.index;
     const end = Math.min(start + count, index ? index.count : position.count);
     const triangles = Math.max(0, Math.floor((end - start) / 3));
     made.indices = new Uint32Array(triangles * 3);
     for (let i = 0; i < triangles * 3; i++) made.indices[i] = index ? index.getX(start + i) : start + i;
     const at = scene.meshes.push(made) - 1;
-    const parts = meshesOf.get(geometry) ?? new Map<number, number>();
-    parts.set(group, at);
+    const parts = meshesOf.get(geometry) ?? new Map<string, number>();
+    parts.set(key, at);
     meshesOf.set(geometry, parts);
     return at;
   };
 
   /** What the scene holds: a part of a geometry, its material, and where it is (three.js's matrix, column by column) */
-  const placed: { geometry: GeometryLike; group: number; start: number; count: number; material: number; matrix: ArrayLike<number> }[] = [];
+  const placed: { geometry: GeometryLike; group: number; start: number; count: number; material: number; colored: boolean; matrix: ArrayLike<number> }[] = [];
   const lights: PunctualLight[] = [];
   const areaLights: AreaLight[] = [];
   const placeOf = (matrix: { elements: ArrayLike<number> }): Vec3 => [matrix.elements[12] ?? 0, matrix.elements[13] ?? 0, matrix.elements[14] ?? 0];
@@ -357,16 +511,22 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
       });
     }
     if (object.isMesh && object.geometry && object.material) {
-      const { geometry } = object;
-      const matrix = object.matrixWorld.elements;
-      if (Array.isArray(object.material)) {
-        const materials = object.material;
-        (geometry.groups ?? []).forEach((group, i) => {
-          const source = materials[group.materialIndex ?? 0];
-          if (source) placed.push({ geometry, group: i, start: group.start, count: group.count, material: material(source), matrix });
-        });
-      } else {
-        placed.push({ geometry, group: -1, start: 0, count: Infinity, material: material(object.material), matrix });
+      const geometry = posed(object, object.geometry);
+      // An InstancedMesh is drawn once for each of its matrices, after its own
+      const copies = object.isInstancedMesh && object.instanceMatrix ? object.instanceMatrix.array : undefined;
+      const matrices = copies
+        ? Array.from({ length: object.count ?? 0 }, (_, i) => product(object.matrixWorld.elements, Array.from({ length: 16 }, (_, k) => copies[i * 16 + k] ?? 0)))
+        : [object.matrixWorld.elements];
+      for (const matrix of matrices) {
+        if (Array.isArray(object.material)) {
+          const materials = object.material;
+          (geometry.groups ?? []).forEach((group, i) => {
+            const source = materials[group.materialIndex ?? 0];
+            if (source) placed.push({ geometry, group: i, start: group.start, count: group.count, material: material(source), colored: !!source.vertexColors, matrix });
+          });
+        } else {
+          placed.push({ geometry, group: -1, start: 0, count: Infinity, material: material(object.material), colored: !!object.material.vertexColors, matrix });
+        }
       }
     }
     object.children.forEach(visit);
@@ -376,8 +536,8 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
   if (areaLights.length > 0) scene.areaLights = areaLights;
 
   if (instances) {
-    for (const { geometry, group, start, count, material: materialIndex, matrix: e } of placed) {
-      const meshIndex = mesh(geometry, group, start, count);
+    for (const { geometry, group, start, count, material: materialIndex, colored, matrix: e } of placed) {
+      const meshIndex = mesh(geometry, group, start, count, colored);
       if (meshIndex === undefined) continue;
       // three.js holds a matrix column by column; ours is the upper three rows, row by row
       const instance: Instance = { mesh: meshIndex, material: materialIndex, transform: Float32Array.from({ length: 12 }, (_, i) => e[(i % 4) * 4 + Math.floor(i / 4)] ?? 0) };
@@ -395,9 +555,13 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
     return [{ ...part, position, index, triangles: Math.max(0, Math.floor((end - part.start) / 3)) }];
   });
   const total = parts.reduce((sum, part) => sum + part.triangles, 0);
-  const whole = { positions: new Float32Array(total * 9), normals: new Float32Array(total * 9), uvs: new Float32Array(total * 6), materials: new Uint32Array(total) };
+  const whole: Mesh & { positions: Float32Array; normals: Float32Array; uvs: Float32Array; materials: Uint32Array } = { positions: new Float32Array(total * 9), normals: new Float32Array(total * 9), uvs: new Float32Array(total * 6), materials: new Uint32Array(total) };
+  const uvs2 = parts.some((part) => part.geometry.attributes.uv1) ? new Float32Array(total * 6) : undefined;
+  const colors = parts.some((part) => part.colored && part.geometry.attributes.color) ? new Float32Array(total * 12).fill(1) : undefined;
+  if (uvs2) whole.uvs2 = uvs2;
+  if (colors) whole.colors = colors;
   let triangle = 0;
-  for (const { geometry, position, index, start, triangles, material: materialIndex, matrix } of parts) {
+  for (const { geometry, position, index, start, triangles, material: materialIndex, colored, matrix } of parts) {
     const e = (i: number): number => matrix[i] ?? 0;
     // Normals go to world space by the matrix of cofactors (the inverse transposed, but for a factor)
     const cofactors = [
@@ -408,7 +572,8 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
     const c = (i: number): number => cofactors[i] ?? 0;
     // A matrix that mirrors turns a triangle's front to its back: two corners change places to keep it
     const mirrors = e(0) * c(0) + e(1) * c(1) + e(2) * c(2) < 0;
-    const { normal, uv } = geometry.attributes;
+    const { normal, uv, uv1 } = geometry.attributes;
+    const color = colored ? geometry.attributes.color : undefined;
     for (let t = 0; t < triangles; t++, triangle++) {
       whole.materials[triangle] = materialIndex;
       const corners: Vec3[] = [];
@@ -422,6 +587,8 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
         corners.push(world);
         whole.positions.set(world, triangle * 9 + k * 3);
         if (uv) whole.uvs.set([uv.getX(v), uv.getY(v)], triangle * 6 + k * 2);
+        if (uv1 && uvs2) uvs2.set([uv1.getX(v), uv1.getY(v)], triangle * 6 + k * 2);
+        if (color && colors) colors.set(colorOf(color, v), triangle * 12 + k * 4);
         if (normal) {
           const nx = normal.getX(v);
           const ny = normal.getY(v);

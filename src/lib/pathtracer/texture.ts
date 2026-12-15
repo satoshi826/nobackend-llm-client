@@ -1,6 +1,6 @@
 // Reading textures on the CPU: four pixels and the weights between them, with sRGB decoded before the weighing.
 // gpu/shader.ts does the same with textureLoad, so the two agree and no optional GPU feature is needed.
-import { ATTRIBUTE_WORDS, TEXTURE_WORDS, UV_WORDS, type PreparedScene, type Tables } from './prepare.ts';
+import { ATTRIBUTE_WORDS, EXTRA_WORDS, TEXTURE_WORDS, UV_WORDS, type PreparedScene, type Tables } from './prepare.ts';
 import { at } from './vec.ts';
 
 const DECODE = Float32Array.from({ length: 256 }, (_, byte) => {
@@ -54,13 +54,27 @@ export function uvAt(scene: PreparedScene, triangle: number, u: number, v: numbe
   return [at(a, b + UV_WORDS[0]) * w + at(a, b + UV_WORDS[2]) * u + at(a, b + UV_WORDS[4]) * v, at(a, b + UV_WORDS[1]) * w + at(a, b + UV_WORDS[3]) * u + at(a, b + UV_WORDS[5]) * v];
 }
 
+/** Where a point of a triangle is in a texture: by the set of uvs the texture is read with */
+export function uvFor(scene: PreparedScene, tables: Tables, texture: number, triangle: number, u: number, v: number): [number, number] {
+  if (tables.extras === 0 || at(tables.words, tables.textures + texture * TEXTURE_WORDS + 10) === 0) return uvAt(scene, triangle, u, v);
+  const f = tables.floats;
+  const b = tables.extras + triangle * EXTRA_WORDS;
+  const w = 1 - u - v;
+  return [at(f, b) * w + at(f, b + 2) * u + at(f, b + 4) * v, at(f, b + 1) * w + at(f, b + 3) * u + at(f, b + 5) * v];
+}
+
 /** A material's base color and alpha at a point of a triangle (u, v: the weights of its second and third corners) */
 export function baseColorAt(scene: PreparedScene, tables: Tables, material: number, triangle: number, u: number, v: number): [number, number, number, number] {
   const f = tables.floats;
   const texture = at(tables.words, material + 8);
   const out: [number, number, number, number] = [at(f, material), at(f, material + 1), at(f, material + 2), at(f, material + 10)];
+  if (tables.extras > 0) {
+    // The colours of the triangle's corners
+    const b = tables.extras + triangle * EXTRA_WORDS + 8;
+    for (let k = 0; k < 4; k++) out[k] = (out[k] ?? 0) * (at(f, b + k) * (1 - u - v) + at(f, b + 4 + k) * u + at(f, b + 8 + k) * v);
+  }
   if (texture === 0) return out;
-  const [tu, tv] = uvAt(scene, triangle, u, v);
+  const [tu, tv] = uvFor(scene, tables, texture - 1, triangle, u, v);
   const sampled = sampleTexture(scene, tables, texture - 1, tu, tv);
   return [out[0] * sampled[0], out[1] * sampled[1], out[2] * sampled[2], out[3] * sampled[3]];
 }

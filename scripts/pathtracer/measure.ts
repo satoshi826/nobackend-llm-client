@@ -593,7 +593,8 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
   /**
    * Khronos' glTF-Sample-Assets (assets.ts fetches them): each model through three.js's loader and extract.ts, drawn
    * as it stands in the file under a white sky. What is refused and why; the pictures as out/khronos/<model>.png and,
-   * thirty to a sheet, out/khronos/sheet<n>.png. --scenes=Box,Duck for some.
+   * thirty to a sheet, out/khronos/sheet<n>.png. --scenes=Box,Duck for some. --tgp: three-gpu-pathtracer draws each
+   * too (sheets pair<n>.png: ours on the left of each pair, the furthest apart first), and how far ours is from it: the ratio of the means, and relMSE.
    */
   async khronos(browser) {
     const index: unknown = JSON.parse(readFileSync(join(TRIAL, 'public/khronos/model-index.json'), 'utf8'));
@@ -603,28 +604,46 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
     const out: Record<string, unknown> = {};
     const refused: Record<string, string> = {};
     const drawn: { name: string; pixels: Float32Array }[] = [];
+    // Ours beside theirs, the furthest apart first
+    const pairs: { far: number; ours: { name: string; pixels: Float32Array }; theirs: { name: string; pixels: Float32Array } }[] = [];
+    const tgp = process.argv.includes('--tgp');
     for (const model of listed(index)) {
       if (wantedScenes && !wantedScenes.includes(model.name)) continue;
       const { variant, file } = chosen(model);
-      const r = await run(browser, { ...OURS, scene: `khronos:${model.name}`, file: `${model.name}/${variant}/${file}`, w, h, bounces: 8, spp: 32, where: 'page', timeoutMs: 120000 });
+      const shared = { scene: `khronos:${model.name}`, file: `${model.name}/${variant}/${file}`, w, h, bounces: 8, where: 'page', timeoutMs: 120000 };
+      const r = await run(browser, { ...OURS, ...shared, spp: tgp ? 128 : 32 });
       if (!r.ok || !r.pixels) {
         refused[model.name] = (r.error ?? 'no picture').slice(0, 200);
         continue;
       }
-      out[model.name] = { triangles: r.report.tris, ms: Math.round(num(field(r.report, 'run').ms)), ...(r.logs.length ? { logs: r.logs.slice(0, 3) } : {}) };
+      const entry: Record<string, unknown> = { triangles: r.report.tris, ms: Math.round(num(field(r.report, 'run').ms)), ...(r.logs.length ? { logs: r.logs.slice(0, 3) } : {}) };
+      out[model.name] = entry;
+      if (tgp) {
+        const t = await run(browser, { renderer: 'tgp', ...shared, spp: 128 });
+        if (t.ok && t.pixels) {
+          const far = relMse(r.pixels, t.pixels, 4);
+          pairs.push({ far, ours: { name: model.name, pixels: r.pixels }, theirs: { name: `${model.name} (three-gpu-pathtracer) ${far.toFixed(3)}`, pixels: t.pixels } });
+          entry.mean = +(means(r.pixels, 4).whole / means(t.pixels, 4).whole).toFixed(3);
+          entry.relMse = +far.toFixed(4);
+        } else entry.tgp = (t.error ?? 'no picture').slice(0, 120);
+      }
       writeFileSync(join(dir, `${model.name}.png`), png(r.pixels, w, h));
       drawn.push({ name: model.name, pixels: r.pixels });
     }
     const [across, down] = [6, 5];
-    for (let sheet = 0; sheet * across * down < drawn.length; sheet++) {
-      const whole = new Float32Array(across * w * down * h * 4);
-      drawn.slice(sheet * across * down, (sheet + 1) * across * down).forEach(({ pixels }, i) => {
-        const [left, top] = [(i % across) * w, Math.floor(i / across) * h];
-        for (let y = 0; y < h; y++) whole.set(pixels.subarray(y * w * 4, (y + 1) * w * 4), ((top + y) * across * w + left) * 4);
-      });
-      writeFileSync(join(dir, `sheet${sheet}.png`), png(whole, across * w, down * h));
-      writeFileSync(join(dir, `sheet${sheet}.txt`), drawn.slice(sheet * across * down, (sheet + 1) * across * down).map(({ name }, i) => `${Math.floor(i / across)},${i % across} ${name}`).join('\n'));
-    }
+    const sheets = (pictures: { name: string; pixels: Float32Array }[], name: string): void => {
+      for (let sheet = 0; sheet * across * down < pictures.length; sheet++) {
+        const whole = new Float32Array(across * w * down * h * 4);
+        pictures.slice(sheet * across * down, (sheet + 1) * across * down).forEach(({ pixels }, i) => {
+          const [left, top] = [(i % across) * w, Math.floor(i / across) * h];
+          for (let y = 0; y < h; y++) whole.set(pixels.subarray(y * w * 4, (y + 1) * w * 4), ((top + y) * across * w + left) * 4);
+        });
+        writeFileSync(join(dir, `${name}${sheet}.png`), png(whole, across * w, down * h));
+        writeFileSync(join(dir, `${name}${sheet}.txt`), pictures.slice(sheet * across * down, (sheet + 1) * across * down).map(({ name: model }, i) => `${Math.floor(i / across)},${i % across} ${model}`).join('\n'));
+      }
+    };
+    sheets(drawn, 'sheet');
+    sheets(pairs.sort((a, b) => b.far - a.far).flatMap((pair) => [pair.ours, pair.theirs]), 'pair');
     return { drawn: drawn.length, refused, models: out };
   },
 

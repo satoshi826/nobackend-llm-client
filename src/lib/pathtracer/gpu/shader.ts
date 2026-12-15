@@ -7,7 +7,7 @@
 import { ALBEDO_SIZE, GLASS_IOR_STEP, GLASS_IORS, GLASS_SIZE } from '../albedo.ts';
 import { MAX_DEPTH } from '../bvh.ts';
 import { ENVIRONMENT_HEADER } from '../environment.ts';
-import { ATTRIBUTE_WORDS, CAUSTIC_ROUGHNESS, FEATURE_ANISOTROPY, FEATURE_AREA, FEATURE_CACHE, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, FEATURE_BLEND, FEATURE_COAT, FEATURE_IRIDESCENCE, FEATURE_UV_TRANSFORM, FEATURE_SHEEN, FEATURE_ENVIRONMENT, FEATURE_MAPS, FEATURE_METAL, FEATURE_NORMALS, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_SPECULAR, FEATURE_TINT, FEATURE_TRANSMISSION, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL_WORDS, TEXTURE_WORDS, TRIANGLE_WORDS } from '../prepare.ts';
+import { ATTRIBUTE_WORDS, CAUSTIC_ROUGHNESS, EXTRA_WORDS, FEATURE_ANISOTROPY, FEATURE_AREA, FEATURE_CACHE, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, FEATURE_BLEND, FEATURE_COAT, FEATURE_COLORS, FEATURE_UV2, FEATURE_IRIDESCENCE, FEATURE_LAYER_MAPS, FEATURE_LIGHT_HOLES, FEATURE_UV_TRANSFORM, FEATURE_SHEEN, FEATURE_ENVIRONMENT, FEATURE_MAPS, FEATURE_METAL, FEATURE_NORMALS, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_SPECULAR, FEATURE_TINT, FEATURE_TRANSMISSION, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL_WORDS, TEXTURE_WORDS, TRIANGLE_WORDS } from '../prepare.ts';
 import * as rng from '../rng.ts';
 
 /** The most nodes a ray visits before it is given up (and counted): a broken tree must not hang the GPU */
@@ -100,12 +100,20 @@ const SHADING = (fail: string): string => /* wgsl */ `
   // The roughness the tables are read at: with two alphas, the one whose alpha squared is the mean of their squares
   var rough = sqrt(alpha);
   if (${has(FEATURE_ANISOTROPY)}) {
-    let strength = tables[sp.material + 9u].y;
+    var strength = tables[sp.material + 9u].y;
+    var angle = tables[sp.material + 9u].z;
+    if (${has(FEATURE_LAYER_MAPS)}) {
+      let texture = bitcast<u32>(tables[sp.material + 12u].y);
+      if (texture != 0u) {
+        let sampled = layerAt(texture, sp, true).rgb;
+        strength *= sampled.b;
+        angle += atan2(sampled.g * 2.0 - 1.0, sampled.r * 2.0 - 1.0);
+      }
+    }
     let t = sp.along - ns * dot(sp.along, ns);
     if (strength > 0.0 && dot(t, t) > 0.0) {
       // The frame's x along the direction the facets are rougher in: the texture's u turned by the material's angle
       let u = normalize(t);
-      let angle = tables[sp.material + 9u].z;
       tangent = u * cos(angle) + cross(ns, u) * sin(angle);
       bitangent = cross(ns, tangent);
       alphaX = mix(alpha, 1.0, strength * strength);
@@ -121,23 +129,41 @@ const SHADING = (fail: string): string => /* wgsl */ `
   if (${has(FEATURE_TRANSMISSION)} && glass.w > 0.0) {
     if (thin) { through = albedoAt(wo.z, sqrt(thinAlpha(alpha, ior))).x; } else { through = glassAt(wo.z, rough, ior, inside); }
   }
-  let specular = tables[sp.material + 2u].w;
+  var specular = tables[sp.material + 2u].w;
+  var tint = vec3f(1.0);
+  // The numbers + 1 of the layers' textures
+  var coatMaps = vec4u(0u);
+  var layerMaps = vec4u(0u);
+  if (${has(FEATURE_LAYER_MAPS)}) {
+    coatMaps = bitcast<vec4u>(tables[sp.material + 10u]);
+    layerMaps = bitcast<vec4u>(tables[sp.material + 11u]);
+    if (layerMaps.x != 0u) { specular *= layerAt(layerMaps.x, sp, true).a; }
+    if (layerMaps.y != 0u) { tint = layerAt(layerMaps.y, sp, false).rgb; }
+  }
   var f0 = vec3f(0.04 * specular);
   if (${has(FEATURE_TINT)}) {
     let head = (tables[sp.material + 5u].x - 1.0) / (tables[sp.material + 5u].x + 1.0);
-    f0 = min(tables[sp.material + 6u].xyz * (head * head), vec3f(1.0)) * specular;
+    f0 = min(tables[sp.material + 6u].xyz * tint * (head * head), vec3f(1.0)) * specular;
   }
   var coat = vec4f(0.0, 1.0, 1.0, 0.0);
   if (${has(FEATURE_COAT)}) {
-    let rough = tables[sp.material + 7u].x;
+    var strength = tables[sp.material + 6u].w;
+    var rough = tables[sp.material + 7u].x;
+    if (coatMaps.x != 0u) { strength *= layerAt(coatMaps.x, sp, true).r; }
+    if (coatMaps.y != 0u) { rough *= layerAt(coatMaps.y, sp, true).g; }
     let coatAlpha = max(rough * rough, 1e-3);
-    coat = vec4f(tables[sp.material + 6u].w, coatAlpha, albedoAt(wo.z, sqrt(coatAlpha)));
+    coat = vec4f(strength, coatAlpha, albedoAt(wo.z, sqrt(coatAlpha)));
   }
   var mirror = sp.base;
   if (${has(FEATURE_IRIDESCENCE)}) {
-    let film = tables[sp.material + 8u].zw;
+    var film = tables[sp.material + 8u].zw;
+    if (layerMaps.w != 0u) { film.x *= layerAt(layerMaps.w, sp, true).r; }
     if (film.x > 0.0) {
-      let thickness = tables[sp.material + 9u].x;
+      var thickness = tables[sp.material + 9u].x;
+      if (${has(FEATURE_LAYER_MAPS)}) {
+        let texture = bitcast<u32>(tables[sp.material + 12u].x);
+        if (texture != 0u) { thickness = mix(tables[sp.material + 12u].z, thickness, layerAt(texture, sp, true).g); }
+      }
       if (sp.metallic < 1.0) { f0 = mix(f0, filmF0(wo.z, f0, film.y, thickness), film.x); }
       if (sp.metallic > 0.0) { mirror = mix(mirror, filmF0(wo.z, mirror, film.y, thickness), film.x); }
     }
@@ -146,6 +172,8 @@ const SHADING = (fail: string): string => /* wgsl */ `
   var sheenAlbedo = 0.0;
   if (${has(FEATURE_SHEEN)}) {
     sheen = vec4f(tables[sp.material + 7u].yzw, tables[sp.material + 8u].x);
+    if (coatMaps.z != 0u) { sheen = vec4f(sheen.rgb * layerAt(coatMaps.z, sp, false).rgb, sheen.w); }
+    if (coatMaps.w != 0u) { sheen.w *= layerAt(coatMaps.w, sp, true).a; }
     sheenAlbedo = entriesAt(wo.z, max(sheen.w, 0.07)).z;
   }
   let surface = Surface(sp.base, sp.metallic, alpha, specular, f0, albedo.x, albedo.y, mitsuba, glass.w, select(ior, 1.0 / ior, inside), thin, through, coat.x, coat.y, coat.z, coat.w, sheen, sheenAlbedo, mirror, alphaX);
@@ -327,22 +355,68 @@ fn uvAt(triangle: u32, u: f32, v: f32) -> vec2f {
   return vec2f(attributes[ab].w, attributes[ab + 1u].w) * (1.0 - u - v) + vec2f(attributes[ab + 2u].w, last.x) * u + last.yz * v;
 }
 
+// The places in a texture of a triangle's three corners: by the set of uvs the texture is read with
+struct Corners { a: vec2f, b: vec2f, c: vec2f }
+fn cornersFor(texture: u32, triangle: u32) -> Corners {
+  if (${has(FEATURE_UV2)}) {
+    if (bitcast<u32>(tables[((tableWord(12u) + texture * ${TEXTURE_WORDS}u) >> 2u) + 2u].z) != 0u) {
+      let eb = (tableWord(16u) >> 2u) + triangle * ${EXTRA_WORDS / 4}u;
+      return Corners(tables[eb].xy, tables[eb].zw, tables[eb + 1u].xy);
+    }
+  }
+  let ab = triangle * ${ATTRIBUTE_WORDS / 4}u;
+  let last = attributes[ab + 3u];
+  return Corners(vec2f(attributes[ab].w, attributes[ab + 1u].w), vec2f(attributes[ab + 2u].w, last.x), last.yz);
+}
+
+// Where a point of a triangle is in a texture
+fn uvFor(texture: u32, triangle: u32, u: f32, v: f32) -> vec2f {
+  if (${has(FEATURE_UV2)}) {
+    let corners = cornersFor(texture, triangle);
+    return corners.a * (1.0 - u - v) + corners.b * u + corners.c * v;
+  }
+  return uvAt(triangle, u, v);
+}
+
 // What a material emits at a point of a triangle
 fn emissionAt(material: u32, triangle: u32, u: f32, v: f32) -> vec3f {
   let emission = tables[material + 1u].xyz;
   if (${has(FEATURE_MAPS)}) {
     let texture = bitcast<u32>(tables[material + 3u].z);
-    if (texture != 0u) { return emission * sampleTexture(texture - 1u, uvAt(triangle, u, v), false).rgb; }
+    if (texture != 0u) { return emission * sampleTexture(texture - 1u, uvFor(texture - 1u, triangle, u, v), false).rgb; }
+  }
+  return emission;
+}
+
+// What a point picked on a light's triangle sends: nothing where the material is not there
+fn lampAt(material: u32, triangle: u32, u: f32, v: f32) -> vec3f {
+  let emission = emissionAt(material, triangle, u, v);
+  if (${has(FEATURE_LIGHT_HOLES)}) {
+    let cutoff = tables[material + 2u].y;
+    let partly = bitcast<u32>(tables[material + 8u].y) != 0u;
+    if (cutoff > 0.0 || partly) {
+      let alpha = baseColorAt(material, triangle, u, v).a;
+      if (alpha < cutoff) { return vec3f(0.0); }
+      if (partly) { return emission * alpha; }
+    }
   }
   return emission;
 }
 
 // A material's base color and alpha at a point of a triangle (u, v: the weights of its second and third corners)
 fn baseColorAt(material: u32, triangle: u32, u: f32, v: f32) -> vec4f {
-  let color = vec4f(tables[material].xyz, tables[material + 2u].z);
+  var color = vec4f(tables[material].xyz, tables[material + 2u].z);
+  if (${has(FEATURE_COLORS)}) {
+    // The colours of the triangle's corners (no extras: the shader was built with every feature for a scene without)
+    let extras = tableWord(16u) >> 2u;
+    if (extras != 0u) {
+      let eb = extras + triangle * ${EXTRA_WORDS / 4}u;
+      color *= tables[eb + 2u] * (1.0 - u - v) + tables[eb + 3u] * u + tables[eb + 4u] * v;
+    }
+  }
   let texture = bitcast<u32>(tables[material + 2u].x);
   if (texture == 0u) { return color; }
-  return color * sampleTexture(texture - 1u, uvAt(triangle, u, v), false);
+  return color * sampleTexture(texture - 1u, uvFor(texture - 1u, triangle, u, v), false);
 }
 
 // ---- traversal (cpu/trace.ts)
@@ -1122,6 +1196,24 @@ struct SurfacePoint {
   emission: vec3f,
   // Along the texture's u on the surface (not of length 1; all zero where the material has no anisotropy)
   along: vec3f,
+  // The triangle, and where the point is on it (the weights of its second and third corners)
+  triangle: u32,
+  on: vec2f,
+}
+
+// One of the textures of a material's layers (its number + 1) at a surface point
+fn layerAt(texture: u32, sp: SurfacePoint, numbers: bool) -> vec4f {
+  return sampleTexture(texture - 1u, uvFor(texture - 1u, sp.triangle, sp.on.x, sp.on.y), numbers);
+}
+
+// What a point's material has of glass: what it takes from light for each unit of length, and its transmission
+fn glassOf(sp: SurfacePoint) -> vec4f {
+  var glass = tables[sp.material + 4u];
+  if (${has(FEATURE_LAYER_MAPS)}) {
+    let texture = bitcast<u32>(tables[sp.material + 11u].z);
+    if (texture != 0u) { glass.w *= layerAt(texture, sp, true).r; }
+  }
+  return glass;
 }
 
 fn surfaceAt(hit: Hit, direction: vec3f) -> SurfacePoint {
@@ -1151,18 +1243,28 @@ fn surfaceAt(hit: Hit, direction: vec3f) -> SurfacePoint {
     // The numbers + 1 of the normal and the metallic-roughness texture
     let maps = bitcast<vec4u>(tables[material + 3u]).xy;
     if (maps.x != 0u || maps.y != 0u) {
-      let uv = uvAt(hit.triangle, hit.u, hit.v);
       if (maps.y != 0u) {
-        let sampled = sampleTexture(maps.y - 1u, uv, true);
+        let sampled = sampleTexture(maps.y - 1u, uvFor(maps.y - 1u, hit.triangle, hit.u, hit.v), true);
         roughness *= sampled.g;
-        metallic *= sampled.b;
+        // (but for a texture of roughness alone)
+        var alone = false;
+        if (${has(FEATURE_LAYER_MAPS)}) { alone = bitcast<u32>(tables[material + 13u].x) != 0u; }
+        if (!alone) { metallic *= sampled.b; }
       }
       if (maps.x != 0u) {
         // The frame of the texture on this triangle: along u, and up the image (against v), both made square to ns
-        let last = attributes[ab + 3u];
-        let uv0 = vec2f(attributes[ab].w, attributes[ab + 1u].w);
-        var d1 = vec2f(attributes[ab + 2u].w, last.x) - uv0;
-        var d2 = last.yz - uv0;
+        var d1: vec2f;
+        var d2: vec2f;
+        if (${has(FEATURE_UV2)}) {
+          let corners = cornersFor(maps.x - 1u, hit.triangle);
+          d1 = corners.b - corners.a;
+          d2 = corners.c - corners.a;
+        } else {
+          let last = attributes[ab + 3u];
+          let uv0 = vec2f(attributes[ab].w, attributes[ab + 1u].w);
+          d1 = vec2f(attributes[ab + 2u].w, last.x) - uv0;
+          d2 = last.yz - uv0;
+        }
         if (${has(FEATURE_UV_TRANSFORM)}) {
           // In the texture's own u and v: its transform turns and stretches the triangle's
           let rb = (tableWord(12u) + (maps.x - 1u) * ${TEXTURE_WORDS}u) >> 2u;
@@ -1179,12 +1281,16 @@ fn surfaceAt(hit: Hit, direction: vec3f) -> SurfacePoint {
           let tangent = normalize(t) * side;
           let across = cross(ns, tangent);
           let bitangent = across * select(1.0, -1.0, dot(across, alongV) * side > 0.0);
-          let sampled = sampleTexture(maps.x - 1u, uv, true).xyz * 2.0 - 1.0;
+          let sampled = sampleTexture(maps.x - 1u, uvFor(maps.x - 1u, hit.triangle, hit.u, hit.v), true).xyz * 2.0 - 1.0;
           let strength = tables[material + 3u].w;
           ns = normalize(tangent * (sampled.x * strength) + bitangent * (sampled.y * strength) + ns * sampled.z);
         }
       }
     }
+  }
+  if (${has(FEATURE_LAYER_MAPS)}) {
+    let own = bitcast<u32>(tables[material + 12u].w);
+    if (own != 0u) { metallic *= sampleTexture(own - 1u, uvFor(own - 1u, hit.triangle, hit.u, hit.v), true).b; }
   }
   var along = vec3f(0.0);
   if (${has(FEATURE_ANISOTROPY)}) {
@@ -1194,7 +1300,7 @@ fn surfaceAt(hit: Hit, direction: vec3f) -> SurfacePoint {
       along = e1 * (last.z - uv0.y) - e2 * (last.x - uv0.y);
     }
   }
-  return SurfacePoint(ng, ns, front, material, baseColorAt(material, hit.triangle, hit.u, hit.v).rgb, metallic, roughness, emissionAt(material, hit.triangle, hit.u, hit.v), along);
+  return SurfacePoint(ng, ns, front, material, baseColorAt(material, hit.triangle, hit.u, hit.v).rgb, metallic, roughness, emissionAt(material, hit.triangle, hit.u, hit.v), along, hit.triangle, vec2f(hit.u, hit.v));
 }
 
 // Takes the path one segment further. False when the path has ended (its radiance is then final).
@@ -1357,7 +1463,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
   var ior = 1.5;
   var thin = true;
   if (${has(FEATURE_TRANSMISSION)}) {
-    glass = tables[sp.material + 4u];
+    glass = glassOf(sp);
     ior = tables[sp.material + 5u].x;
     thin = bitcast<u32>(tables[sp.material + 5u].y) != 0u;
     if (glass.w > 0.0 && !thin && !sp.front) { (*path).throughput *= exp(-glass.xyz * hit.t); }
@@ -1429,7 +1535,7 @@ ${SHADING('return false;')}  let pos = origin + direction * hit.t;
     let le2 = tables[lb + 2u].xyz;
     let su = sqrt(random(key, index, dim + ${rng.DIM_LIGHT_U}u));
     let sv = random(key, index, dim + ${rng.DIM_LIGHT_V}u);
-    let radiance = emissionAt(bitcast<u32>(tables[lb + 3u].w) >> 2u, bitcast<u32>(tables[lb + 2u].w), su * (1.0 - sv), su * sv);
+    let radiance = lampAt(bitcast<u32>(tables[lb + 3u].w) >> 2u, bitcast<u32>(tables[lb + 2u].w), su * (1.0 - sv), su * sv);
     let toLight = tables[lb].xyz + le1 * (su * (1.0 - sv)) + le2 * (su * sv) - pos;
     let dist = length(toLight);
     let wi = toLight / dist;
@@ -1791,7 +1897,7 @@ fn guides(@builtin(global_invocation_id) id: vec3u) {
       var ior = 1.5;
       var thin = true;
       if (${has(FEATURE_TRANSMISSION)}) {
-        transmission = tables[sp.material + 4u].w;
+        transmission = glassOf(sp).w;
         ior = tables[sp.material + 5u].x;
         thin = bitcast<u32>(tables[sp.material + 5u].y) != 0u;
       }
@@ -1911,7 +2017,7 @@ fn shadeFor(hit: Hit, direction: vec3f) -> Shaded {
   var ior = 1.5;
   var thin = true;
   if (${has(FEATURE_TRANSMISSION)}) {
-    glass = tables[sp.material + 4u];
+    glass = glassOf(sp);
     ior = tables[sp.material + 5u].x;
     thin = bitcast<u32>(tables[sp.material + 5u].y) != 0u;
   }
@@ -2018,7 +2124,7 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
     let le2 = tables[lb + 2u].xyz;
     let su = sqrt(u1);
     let material = bitcast<u32>(tables[lb + 3u].w) >> 2u;
-    let radiance = emissionAt(material, bitcast<u32>(tables[lb + 2u].w), su * (1.0 - u2), su * u2);
+    let radiance = lampAt(material, bitcast<u32>(tables[lb + 2u].w), su * (1.0 - u2), su * u2);
     let on = tables[lb].xyz + le1 * (su * (1.0 - u2)) + le2 * (su * u2);
     let aimed = aimFrom(on, independent(key, round, 3u), independent(key, round, 4u));
     direction = aimed.direction;

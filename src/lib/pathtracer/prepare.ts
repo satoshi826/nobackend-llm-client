@@ -111,7 +111,8 @@ export const FEATURE_PANES = 2 ** 31;
 export const EXTRA_WORDS = 20;
 /**
  * The scene has links (causticLink) and a lamp the light's kernel covers (gpu/shader.ts LIGHT): that kernel finds
- * the light that meets a link first, and the path's kernel leaves it its share. The lamps it covers: every light
+ * the light that meets a link first, and the path's kernel leaves it its share; it leaves photons at the first rough
+ * surface after links, which the paths that see that surface through links gather. The lamps it covers: every light
  * without a size, and with FEATURE_CAUSTIC_LAMPS the surfaces that emit. Not among ALL_FEATURES: a scene without
  * links has nothing for them.
  */

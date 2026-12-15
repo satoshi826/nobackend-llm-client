@@ -7,7 +7,7 @@
 import { ALL_FEATURES, FEATURE_CACHE, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, FEATURE_LENS, prepareScene, type PreparedScene } from '../prepare.ts';
 import { cameraBasis, type Camera, type RenderOptions, type Scene } from '../scene.ts';
 import { at } from '../vec.ts';
-import { BLOCK, CACHE_CELLS, CACHE_JUDGED, CACHE_JUDGE_PIXELS, CACHE_JUDGE_UNIT, CACHE_LEAVES, CELL_BYTES, FUNCTIONS, GROUP, GUIDES, KERNEL, LIGHT, MAX_BOUNCES, SPLAT_UNIT, PARAMS_BYTES, PATH_BYTES, PATH_HEADER_BYTES, PRESENT, QUEUED_OFFSET, WORK_BYTES } from './shader.ts';
+import { BLOCK, CACHE_CELLS, CACHE_JUDGED, CACHE_JUDGE_PIXELS, CACHE_JUDGE_UNIT, CACHE_LEAVES, CELL_BYTES, FUNCTIONS, GATHER_CELLS, GATHER_ROUNDS, GROUP, GUIDES, KERNEL, LIGHT, MAX_BOUNCES, SPLAT_UNIT, PARAMS_BYTES, PATH_BYTES, PATH_HEADER_BYTES, PRESENT, QUEUED_OFFSET, WORK_BYTES } from './shader.ts';
 
 /** The most samples a pixel takes: its sum is a 32-bit float, and past this the last samples would be rounded away */
 export const MAX_SAMPLES = 65536;
@@ -78,23 +78,41 @@ export interface Schedule {
  * for their time, fewer costs the rest of the picture less.
  */
 export const CAUSTIC_PATHS = 0.0625;
+/**
+ * The radius the paths of the eye gather photons in (shader.ts gathered) in the first stretch of rounds: this many
+ * pixels as wide as one is at the distance of the nearest links' middle. Stretch by stretch its square shrinks by
+ * (i + GATHER_SHRINK) / (i + 1) after stretch i (Knaus and Zwicker 2011, a radius for all): the light it moves about
+ * goes to nothing, and the image to the exact one.
+ */
+const GATHER_START = 2;
+const GATHER_SHRINK = 2 / 3;
 
 /** A render stopped part-way: everything needed to take it up again, on this device or another */
 export interface Checkpoint {
   accum: Float32Array;
   paths: Uint8Array;
   tile: number;
-  /** The light's kernel's sums and the rounds they hold, where it works */
-  light?: { sums: Uint32Array; rounds: number };
+  /** The light's kernel's sums and the rounds they hold, where it works; the samples its photons were for, and the last stretch's photons */
+  light?: { sums: Uint32Array; rounds: number; goal: number; photons?: Uint8Array };
 }
 
-/** The light's kernel's part of a render: its sums (8 words a pixel), the rounds done, and the paths of a round */
+/**
+ * The light's kernel's part of a render: its sums (8 words a pixel), the rounds done, and the paths of a round; the
+ * samples every tile goes to with the last stretch's photons (goal); the buffer its photons are in (from the cell 'base'
+ * on: after the cache of light's, where the render has one), the one kernel's bindings with it, and the radius of the
+ * first stretch
+ */
 interface LightWork {
   sums: GPUBuffer;
   bindings: GPUBindGroup;
   pipeline: GPUComputePipeline;
   rounds: number;
+  goal: number;
   paths: number;
+  cells: GPUBuffer;
+  base: number;
+  one: GPUBindGroup;
+  start: number;
 }
 
 export interface RenderResult {
@@ -183,6 +201,13 @@ function lightPaths(options: RenderOptions): number {
   return Math.max(64, Math.round(options.width * options.height * (typeof options.caustics === 'number' ? options.caustics : CAUSTIC_PATHS)));
 }
 
+/** The radius photons are gathered in in a stretch of rounds, from the first stretch's (GATHER_SHRINK) */
+function gatherRadius(start: number, stretch: number): number {
+  let square = 1;
+  for (let i = 1; i <= stretch; i++) square *= (i + GATHER_SHRINK) / (i + 1);
+  return start * Math.sqrt(square);
+}
+
 export class Renderer {
   readonly device: GPUDevice;
   private readonly module: GPUShaderModule;
@@ -198,6 +223,7 @@ export class Renderer {
   private readonly lightPipelines = new Map<number, Promise<GPUComputePipeline>>();
   private readonly workLayout: GPUBindGroupLayout;
   private readonly noCache: GPUBuffer;
+  private readonly noWorkBuffer: GPUBuffer;
   private readonly noWork: GPUBindGroup;
   private readonly threePipelines = new Map<number, Promise<GPUComputePipeline[]>>();
   private readonly params: GPUBuffer;
@@ -225,7 +251,8 @@ export class Renderer {
     this.workLayout = device.createBindGroupLayout({ entries: [storage(0, 'storage'), storage(2, 'storage')] });
     // The one kernel has nothing in that group; the three have no cache of light where the render keeps none
     this.noCache = device.createBuffer({ size: CELL_BYTES, usage: STORAGE });
-    this.noWork = device.createBindGroup({ layout: this.workLayout, entries: [{ binding: 0, resource: { buffer: device.createBuffer({ size: WORK_BYTES, usage: STORAGE }) } }, { binding: 2, resource: { buffer: this.noCache } }] });
+    this.noWorkBuffer = device.createBuffer({ size: WORK_BYTES, usage: STORAGE });
+    this.noWork = device.createBindGroup({ layout: this.workLayout, entries: [{ binding: 0, resource: { buffer: this.noWorkBuffer } }, { binding: 2, resource: { buffer: this.noCache } }] });
     this.params = device.createBuffer({ size: PARAMS_BYTES, usage: UNIFORM | COPY_DST });
     this.counters = device.createBuffer({ size: PATH_HEADER_BYTES, usage: MAP_READ | COPY_DST });
   }
@@ -356,9 +383,11 @@ export class Renderer {
             current.pipeline = await this.pipeline(current.features);
             current.choice = this.choice(scene, current.features);
             // What the three kernels leave for each other is as it was; they are bound without the cache
+            // The photons are made anew for the next stretch of samples: they move to a buffer of their own
+            if (current.light) this.bindLight(current.light, this.storage('the photons', (GATHER_CELLS + GATHER_ROUNDS * current.light.paths) * CELL_BYTES), 0);
             const work = current.three.work;
             const pipelines = await this.three(current.features);
-            current.three = { pipelines, work, bindings: device.createBindGroup({ layout: this.workLayout, entries: [{ binding: 0, resource: { buffer: work } }, { binding: 2, resource: { buffer: this.noCache } }] }) };
+            current.three = { pipelines, work, bindings: device.createBindGroup({ layout: this.workLayout, entries: [{ binding: 0, resource: { buffer: work } }, { binding: 2, resource: { buffer: current.light?.cells ?? this.noCache } }] }) };
             current.making = Promise.resolve();
             current.cache.destroy();
             current.cache = null;
@@ -423,6 +452,7 @@ export class Renderer {
       this.current?.three?.work.destroy();
       this.current?.cache?.destroy();
       this.current?.light?.sums.destroy();
+      if (this.current?.light && this.current.light.cells !== this.current.cache) this.current.light.cells.destroy();
       const limit = Math.min(device.limits.maxStorageBufferBindingSize, device.limits.maxBufferSize);
       // Whole groups of 64 places, so that a group of threads is one 8×8 block of pixels in every tile
       const tilePixels = Math.max(GROUP, Math.floor(Math.min(places, schedule.tilePixels ?? places, (limit - PATH_HEADER_BYTES) / Math.max(PATH_BYTES, WORK_BYTES)) / GROUP) * GROUP);
@@ -435,13 +465,19 @@ export class Renderer {
       });
       const features = this.features(scene, camera, options);
       const pipeline = await this.pipeline(features);
-      const light = (features & FEATURE_CAUSTICS) !== 0 ? await this.lightWork(options, features, from?.light) : null;
+      // The cache of light's buffer: its cells and what each path keeps, the light's kernel's photons where it works,
+      // and the cell the cache is judged by
+      const photons = (features & FEATURE_CAUSTICS) !== 0 ? GATHER_CELLS + GATHER_ROUNDS * lightPaths(options) : 0;
+      const cache = (features & FEATURE_CACHE) !== 0 ? this.storage('the cache of light', (CACHE_CELLS + tilePixels + photons + 1) * CELL_BYTES) : null;
+      const light = photons > 0 ? await this.lightWork(scene, camera, options, features, cache, CACHE_CELLS + tilePixels, from?.light) : null;
       const choice = this.choice(scene, features);
-      this.current = { key, scene, pixels, tilePixels, accum, paths, bindings, pipeline, features, three: null, choice, making: null, cache: (features & FEATURE_CACHE) !== 0 ? this.storage('the cache of light', (CACHE_CELLS + tilePixels + 1) * CELL_BYTES) : null, merged: 0, judged: null, passes: 0, tile: from?.tile ?? 0, samples: options.samples, light };
+      this.current = { key, scene, pixels, tilePixels, accum, paths, bindings, pipeline, features, three: null, choice, making: null, cache, merged: 0, judged: null, passes: 0, tile: from?.tile ?? 0, samples: options.samples, light };
     }
     const current = this.current;
-    // More samples than the render was going for: every tile has work again
-    if (current.samples !== options.samples) current.tile = 0;
+    const light = current.light;
+    // More samples than the render was going for: every tile has work again (with the light's kernel, below, a
+    // stretch of samples at a time)
+    if (!light && current.samples !== options.samples) current.tile = 0;
     current.samples = options.samples;
 
     const block = paramsBlock(camera, options, schedule.segments ?? DEFAULT_SEGMENTS);
@@ -455,142 +491,182 @@ export class Renderer {
       const made = (current.making ??= this.three(current.features).then((pipelines) => {
         if (this.current !== current) return;
         const work = this.storage('what the kernels leave for each other', current.tilePixels * WORK_BYTES);
-        current.three = { pipelines, work, bindings: device.createBindGroup({ layout: this.workLayout, entries: [{ binding: 0, resource: { buffer: work } }, { binding: 2, resource: { buffer: current.cache ?? this.noCache } }] }) };
+        current.three = { pipelines, work, bindings: device.createBindGroup({ layout: this.workLayout, entries: [{ binding: 0, resource: { buffer: work } }, { binding: 2, resource: { buffer: current.cache ?? current.light?.cells ?? this.noCache } }] }) };
       }));
       if (asked === 'three') await made;
     }
     const words = new Uint32Array(block);
+    const floats = new Float32Array(block);
 
     const result: RenderResult = { done: false, passes: 0, dispatches: 0, dropped: 0, cutoff: 0, kernels: asked ?? choice.kept ?? 'one' };
     const budget = schedule.budgetMs ?? 30;
-    for (; current.tile * current.tilePixels < places; current.tile++) {
-      const tileStart = current.tile * current.tilePixels;
-      const tileCount = Math.min(current.tilePixels, places - tileStart);
-      for (;;) {
-        if (schedule.maxPasses !== undefined && result.passes >= schedule.maxPasses) return result;
-        // The count of pixels with work left starts each pass at zero; the other counters keep adding up
-        device.queue.writeBuffer(current.paths, 0, new Uint32Array(1));
-        for (let sliceStart = 0; sliceStart < tileCount; ) {
-          const sliceCount = Math.min(schedule.slicePixels ?? this.slicePixels, tileCount - sliceStart);
-          words.set([tileStart, tileCount, sliceStart, sliceCount], 20);
-          device.queue.writeBuffer(this.params, 0, block);
-          const three = current.three;
-          const trying = !asked && !choice.kept && three !== null && current.passes >= TRIAL_AFTER;
-          const kernels = !three ? 'one' : (asked ?? choice.kept ?? (choice.tried.one.count <= choice.tried.three.count ? 'one' : 'three'));
-          result.kernels = kernels;
-          const encoder = device.createCommandEncoder();
-          // The line of paths for the third kernel starts each dispatch empty
-          if (kernels === 'three') encoder.clearBuffer(current.paths, QUEUED_OFFSET, 4);
-          const pass = encoder.beginComputePass();
-          pass.setBindGroup(0, current.bindings);
-          if (kernels === 'three' && three) {
-            pass.setBindGroup(1, three.bindings);
-            for (const pipeline of three.pipelines.slice(0, 3)) {
-              pass.setPipeline(pipeline);
+    for (;;) {
+      // The samples every tile goes to. With the light's kernel a stretch of its rounds goes before the samples with
+      // their numbers, which gather its photons; a render that stops within a stretch has its rounds all the same.
+      let goal = options.samples;
+      if (light) {
+        const done = light.rounds === 0 || current.tile * current.tilePixels >= places;
+        if (done && light.goal >= options.samples) break;
+        const fresh = done && light.goal >= light.rounds;
+        const first = fresh ? light.rounds : light.rounds - GATHER_ROUNDS;
+        const radius = gatherRadius(light.start, first / GATHER_ROUNDS);
+        floats[29] = radius;
+        words[30] = light.base;
+        floats[31] = 1 / (Math.PI * radius * radius * GATHER_ROUNDS * light.paths);
+        if (fresh) {
+          result.dispatches += await this.photons(current.bindings, light, block, first, schedule);
+          light.rounds = first + GATHER_ROUNDS;
+        }
+        if (done) {
+          light.goal = Math.min(options.samples, light.rounds);
+          current.tile = 0;
+        }
+        goal = light.goal;
+        words[11] = goal;
+      }
+      for (; current.tile * current.tilePixels < places; current.tile++) {
+        const tileStart = current.tile * current.tilePixels;
+        const tileCount = Math.min(current.tilePixels, places - tileStart);
+        for (;;) {
+          if (schedule.maxPasses !== undefined && result.passes >= schedule.maxPasses) return result;
+          // The count of pixels with work left starts each pass at zero; the other counters keep adding up
+          device.queue.writeBuffer(current.paths, 0, new Uint32Array(1));
+          for (let sliceStart = 0; sliceStart < tileCount; ) {
+            const sliceCount = Math.min(schedule.slicePixels ?? this.slicePixels, tileCount - sliceStart);
+            words.set([tileStart, tileCount, sliceStart, sliceCount], 20);
+            device.queue.writeBuffer(this.params, 0, block);
+            const three = current.three;
+            const trying = !asked && !choice.kept && three !== null && current.passes >= TRIAL_AFTER;
+            const kernels = !three ? 'one' : (asked ?? choice.kept ?? (choice.tried.one.count <= choice.tried.three.count ? 'one' : 'three'));
+            result.kernels = kernels;
+            const encoder = device.createCommandEncoder();
+            // The line of paths for the third kernel starts each dispatch empty
+            if (kernels === 'three') encoder.clearBuffer(current.paths, QUEUED_OFFSET, 4);
+            const pass = encoder.beginComputePass();
+            pass.setBindGroup(0, current.bindings);
+            if (kernels === 'three' && three) {
+              pass.setBindGroup(1, three.bindings);
+              for (const pipeline of three.pipelines.slice(0, 3)) {
+                pass.setPipeline(pipeline);
+                pass.dispatchWorkgroups(Math.ceil(sliceCount / GROUP));
+              }
+            } else {
+              pass.setBindGroup(1, light?.one ?? this.noWork);
+              pass.setPipeline(current.pipeline);
               pass.dispatchWorkgroups(Math.ceil(sliceCount / GROUP));
             }
-          } else {
-            pass.setBindGroup(1, this.noWork);
-            pass.setPipeline(current.pipeline);
-            pass.dispatchWorkgroups(Math.ceil(sliceCount / GROUP));
-          }
-          pass.end();
-          // Keep each dispatch near the budget: long ones stall the page and can lose the device. A dispatch is
-          // timed alone, after the ones before it are done; once a dispatch covers the whole tile, one in eight is
-          const timed = trying || (schedule.slicePixels === undefined && (sliceCount < tileCount || result.dispatches % 8 === 0));
-          if (timed) await device.queue.onSubmittedWorkDone();
-          const start = performance.now();
-          device.queue.submit([encoder.finish()]);
-          result.dispatches++;
-          sliceStart += sliceCount;
-          if (timed) {
-            await device.queue.onSubmittedWorkDone();
-            const ended = performance.now() - start;
-            const took = Math.max(ended, 0.5);
-            if (schedule.slicePixels === undefined && (sliceCount === this.slicePixels || sliceCount === tileCount)) this.slicePixels = Math.max(4096, Math.min(GROUP * 65535, Math.round((sliceCount * Math.min(4, Math.max(0.25, budget / took))) / GROUP) * GROUP));
-            if (trying) {
-              // The first dispatch of each kind is not counted: its pipeline is used for the first time
-              const tried = choice.tried[kernels];
-              if (tried.count >= 0) {
-                tried.ms += ended;
-                tried.places += sliceCount;
-              }
-              tried.count++;
-              const { one, three: other } = choice.tried;
-              const [a, b] = [one.ms / one.places, other.ms / other.places];
-              const least = Math.min(one.ms, other.ms);
-              if (Math.min(one.count, other.count) >= TRIAL && (least >= TRIAL_MS || (least >= TRIAL_MS / 4 && Math.abs(a - b) > TRIAL_CLEAR * Math.max(a, b)))) {
-                choice.kept = a <= b ? 'one' : 'three';
-                // The one kernel has no use for what the three leave for each other
-                if (choice.kept === 'one') {
-                  three.work.destroy();
-                  current.three = null;
-                  current.making = null;
+            pass.end();
+            // Keep each dispatch near the budget: long ones stall the page and can lose the device. A dispatch is
+            // timed alone, after the ones before it are done; once a dispatch covers the whole tile, one in eight is
+            const timed = trying || (schedule.slicePixels === undefined && (sliceCount < tileCount || result.dispatches % 8 === 0));
+            if (timed) await device.queue.onSubmittedWorkDone();
+            const start = performance.now();
+            device.queue.submit([encoder.finish()]);
+            result.dispatches++;
+            sliceStart += sliceCount;
+            if (timed) {
+              await device.queue.onSubmittedWorkDone();
+              const ended = performance.now() - start;
+              const took = Math.max(ended, 0.5);
+              if (schedule.slicePixels === undefined && (sliceCount === this.slicePixels || sliceCount === tileCount)) this.slicePixels = Math.max(4096, Math.min(GROUP * 65535, Math.round((sliceCount * Math.min(4, Math.max(0.25, budget / took))) / GROUP) * GROUP));
+              if (trying) {
+                // The first dispatch of each kind is not counted: its pipeline is used for the first time
+                const tried = choice.tried[kernels];
+                if (tried.count >= 0) {
+                  tried.ms += ended;
+                  tried.places += sliceCount;
+                }
+                tried.count++;
+                const { one, three: other } = choice.tried;
+                const [a, b] = [one.ms / one.places, other.ms / other.places];
+                const least = Math.min(one.ms, other.ms);
+                if (Math.min(one.count, other.count) >= TRIAL && (least >= TRIAL_MS || (least >= TRIAL_MS / 4 && Math.abs(a - b) > TRIAL_CLEAR * Math.max(a, b)))) {
+                  choice.kept = a <= b ? 'one' : 'three';
+                  // The one kernel has no use for what the three leave for each other
+                  if (choice.kept === 'one') {
+                    three.work.destroy();
+                    current.three = null;
+                    current.making = null;
+                  }
                 }
               }
             }
           }
+          result.passes++;
+          current.passes++;
+          if (result.passes % (schedule.checkEvery ?? DEFAULT_CHECK_EVERY) !== 0 && result.passes !== schedule.maxPasses) continue;
+          const counters = await this.readCounters(current.paths);
+          result.dropped = at(counters, 1);
+          result.cutoff = at(counters, 2);
+          if (at(counters, 0) === 0) break;
         }
-        result.passes++;
-        current.passes++;
-        if (result.passes % (schedule.checkEvery ?? DEFAULT_CHECK_EVERY) !== 0 && result.passes !== schedule.maxPasses) continue;
-        const counters = await this.readCounters(current.paths);
-        result.dropped = at(counters, 1);
-        result.cutoff = at(counters, 2);
-        if (at(counters, 0) === 0) break;
+        const flush = current.three?.pipelines[4];
+        if (current.cache && current.three && flush && goal % CACHE_LEAVES === CACHE_LEAVES - 1) {
+          // The tile's last sample left light for the cells that no next sample is there to put in them
+          words.set([tileStart, tileCount, 0, tileCount], 20);
+          device.queue.writeBuffer(this.params, 0, block);
+          const encoder = device.createCommandEncoder();
+          const pass = encoder.beginComputePass();
+          pass.setBindGroup(0, current.bindings);
+          pass.setBindGroup(1, current.three.bindings);
+          pass.setPipeline(flush);
+          pass.dispatchWorkgroups(Math.ceil(tileCount / GROUP));
+          pass.end();
+          device.queue.submit([encoder.finish()]);
+        }
       }
-      const flush = current.three?.pipelines[4];
-      if (current.cache && current.three && flush && options.samples % CACHE_LEAVES === CACHE_LEAVES - 1) {
-        // The tile's last sample left light for the cells that no next sample is there to put in them
-        words.set([tileStart, tileCount, 0, tileCount], 20);
-        device.queue.writeBuffer(this.params, 0, block);
-        const encoder = device.createCommandEncoder();
-        const pass = encoder.beginComputePass();
-        pass.setBindGroup(0, current.bindings);
-        pass.setBindGroup(1, current.three.bindings);
-        pass.setPipeline(flush);
-        pass.dispatchWorkgroups(Math.ceil(tileCount / GROUP));
-        pass.end();
-        device.queue.submit([encoder.finish()]);
-      }
-    }
-    // The light's kernel: a round for each sample, once the paths from the eye are done
-    const light = current.light;
-    if (light && light.rounds < options.samples) {
-      const count = (options.samples - light.rounds) * light.paths;
-      for (let sliceStart = 0; sliceStart < count; ) {
-        const sliceCount = Math.min(schedule.slicePixels ?? this.slicePixels, count - sliceStart);
-        words.set([light.rounds, count, sliceStart, sliceCount], 20);
-        device.queue.writeBuffer(this.params, 0, block);
-        const encoder = device.createCommandEncoder();
-        const pass = encoder.beginComputePass();
-        pass.setPipeline(light.pipeline);
-        pass.setBindGroup(0, current.bindings);
-        pass.setBindGroup(1, light.bindings);
-        pass.dispatchWorkgroups(Math.ceil(sliceCount / GROUP));
-        pass.end();
-        device.queue.submit([encoder.finish()]);
-        result.dispatches++;
-        sliceStart += sliceCount;
-        // One at a time: many queued at once can lose the device
-        await device.queue.onSubmittedWorkDone();
-      }
-      light.rounds = options.samples;
-      result.cutoff = at(await this.readCounters(current.paths), 2);
+      if (!light) break;
     }
     result.done = true;
     return result;
   }
 
-  /** The light's kernel's buffers and pipeline for a render (shader.ts LIGHT) */
-  private async lightWork(options: RenderOptions, features: number, from?: Checkpoint['light']): Promise<LightWork> {
+  /**
+   * A stretch of rounds of the light's kernel from round 'first': its paths join the surfaces they light to the eye, and
+   * leave their photons for the stretch's samples to gather. The dispatches it took.
+   */
+  private async photons(bindings: GPUBindGroup, light: LightWork, block: ArrayBuffer, first: number, schedule: Schedule): Promise<number> {
+    const { device } = this;
+    const words = new Uint32Array(block);
+    // The grid is emptied; the photons' own cells are written over
+    const clear = device.createCommandEncoder();
+    clear.clearBuffer(light.cells, light.base * CELL_BYTES, GATHER_CELLS * CELL_BYTES);
+    device.queue.submit([clear.finish()]);
+    let dispatches = 0;
+    const count = GATHER_ROUNDS * light.paths;
+    for (let sliceStart = 0; sliceStart < count; ) {
+      const sliceCount = Math.min(schedule.slicePixels ?? this.slicePixels, count - sliceStart);
+      words.set([first, count, sliceStart, sliceCount], 20);
+      device.queue.writeBuffer(this.params, 0, block);
+      const encoder = device.createCommandEncoder();
+      const pass = encoder.beginComputePass();
+      pass.setPipeline(light.pipeline);
+      pass.setBindGroup(0, bindings);
+      pass.setBindGroup(1, light.bindings);
+      pass.dispatchWorkgroups(Math.ceil(sliceCount / GROUP));
+      pass.end();
+      device.queue.submit([encoder.finish()]);
+      dispatches++;
+      sliceStart += sliceCount;
+      // One at a time: many queued at once can lose the device
+      await device.queue.onSubmittedWorkDone();
+    }
+    return dispatches;
+  }
+
+  /**
+   * The light's kernel's buffers and pipeline for a render (shader.ts LIGHT). Its photons go into 'cells' from the cell
+   * 'base' on where the render has the cache of light's buffer, else into a buffer of their own.
+   */
+  private async lightWork(scene: Scene, camera: Camera, options: RenderOptions, features: number, cells: GPUBuffer | null, base: number, from?: Checkpoint['light']): Promise<LightWork> {
     const { device } = this;
     const pixels = options.width * options.height;
     const paths = lightPaths(options);
     const layout = (this.lightLayout ??= device.createBindGroupLayout({
       entries: [
         { binding: 0, visibility: COMPUTE, buffer: { type: 'storage' } },
-        { binding: 1, visibility: COMPUTE, buffer: { type: 'uniform' } }
+        { binding: 1, visibility: COMPUTE, buffer: { type: 'uniform' } },
+        { binding: 2, visibility: COMPUTE, buffer: { type: 'storage' } }
       ]
     }));
     let made = this.lightPipelines.get(features);
@@ -603,21 +679,32 @@ export class Renderer {
       this.lightPipelines.set(features, made);
     }
     const sums = this.storage("the light's sums", pixels * 32, from?.sums);
+    // The first round's radius: GATHER_START pixels at the distance of the nearest links' middle
+    const basis = cameraBasis(camera, options.width, options.height);
+    const nearest = Math.min(...this.upload(scene).prepared.links.map(([x, y, z]) => Math.hypot(x - basis.position[0], y - basis.position[1], z - basis.position[2])));
+    const light: LightWork = { sums, bindings: this.noWork, pipeline: await made, rounds: from?.rounds ?? 0, goal: from?.goal ?? 0, paths, cells: this.noCache, base: 0, one: this.noWork, start: (GATHER_START * 2 * Math.hypot(...basis.right) * nearest) / options.width };
+    this.bindLight(light, cells ?? this.storage('the photons', (GATHER_CELLS + GATHER_ROUNDS * paths) * CELL_BYTES, from?.photons), cells ? base : 0);
+    return light;
+  }
+
+  /** Puts the light's kernel's photons in 'cells' from the cell 'base' on, and binds the kernels to them there */
+  private bindLight(light: LightWork, cells: GPUBuffer, base: number): void {
+    const { device } = this;
+    const layout = this.lightLayout;
+    if (!layout) throw new Error("The light's kernel has no layout yet");
     const aim = device.createBuffer({ size: 16, usage: UNIFORM | COPY_DST });
-    device.queue.writeBuffer(aim, 0, new Uint32Array([paths, 0, 0, 0]));
-    return {
-      sums,
-      bindings: device.createBindGroup({
-        layout,
-        entries: [
-          { binding: 0, resource: { buffer: sums } },
-          { binding: 1, resource: { buffer: aim } }
-        ]
-      }),
-      pipeline: await made,
-      rounds: from?.rounds ?? 0,
-      paths
-    };
+    device.queue.writeBuffer(aim, 0, new Uint32Array([light.paths, 0, 0, 0]));
+    light.cells = cells;
+    light.base = base;
+    light.bindings = device.createBindGroup({
+      layout,
+      entries: [
+        { binding: 0, resource: { buffer: light.sums } },
+        { binding: 1, resource: { buffer: aim } },
+        { binding: 2, resource: { buffer: cells } }
+      ]
+    });
+    light.one = device.createBindGroup({ layout: this.workLayout, entries: [{ binding: 0, resource: { buffer: this.noWorkBuffer } }, { binding: 2, resource: { buffer: cells } }] });
   }
 
   /**
@@ -729,7 +816,7 @@ export class Renderer {
       accum: new Float32Array(await this.readBuffer(this.current.accum)),
       paths: new Uint8Array(await this.readBuffer(this.current.paths)),
       tile: this.current.tile,
-      ...(light ? { light: { sums: new Uint32Array(await this.readBuffer(light.sums)), rounds: light.rounds } } : {})
+      ...(light ? { light: { sums: new Uint32Array(await this.readBuffer(light.sums)), rounds: light.rounds, goal: light.goal, ...(light.base === 0 ? { photons: new Uint8Array(await this.readBuffer(light.cells)) } : {}) } } : {})
     };
   }
 

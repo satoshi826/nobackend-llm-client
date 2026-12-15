@@ -69,6 +69,26 @@ export const QUEUED_OFFSET = 12;
 /** Bytes of the uniform block */
 export const PARAMS_BYTES = 128;
 /**
+ * The photons of the light's kernel (FEATURE_CAUSTICS), in the cells' buffer: first the grid's slots, three to a cell,
+ * then a cell for each path of a stretch of rounds. A slot keeps one of the photons that fell in it, each as likely as
+ * another, and their count, in words of a cell that are not atomic (sum, owner, unused). A block of 3 × 3 × 3 cubes
+ * has 27 slots side by side (gatherSlot): the cubes about a point are in different slots, and near each other.
+ */
+export const GATHER_CELLS = 9 * 8192;
+/**
+ * Rounds of the light's kernel whose photons go into the grid at once, before the samples with their numbers: the
+ * render waits for each stretch's samples to be done everywhere, and longer stretches wait less often
+ */
+export const GATHER_ROUNDS = 8;
+/** A photon is gathered only at a surface that faces as the one it was left on: their normals at least this near */
+const GATHER_FACING = 0.9;
+/**
+ * The bounce word's share (above the largest eyeBits gives) of a path that has met only links since the camera, and of
+ * one that has gathered at a rough surface after them and met only links since
+ */
+const GATHERING = 32766;
+const GATHERED = 32765;
+/**
  * The most scatterings in a row inside a solid (FEATURE_SCATTER) between two surfaces: they do not count against
  * maxBounces, roulette ends almost every path well before this, and a path that gets here ends
  */
@@ -264,6 +284,10 @@ struct Params {
   lens: f32, focus: f32,
   // The paths the light's kernel sends for each pixel and sample (FEATURE_CAUSTICS)
   lightPaths: f32,
+  // The photons of the sample's stretch of rounds (FEATURE_CAUSTICS): the radius they are gathered in, the cell of
+  // the cells' buffer their grid starts at, and what a photon's light is worth there, 1 / (π radius² × the stretch's
+  // paths)
+  radius: f32, gridBase: u32, gatherScale: f32,
 }
 
 struct Node { lo: vec3f, link: u32, hi: vec3f, count: u32 }
@@ -1260,6 +1284,10 @@ fn scatter(s: Surface, tangent: vec3f, bitangent: vec3f, ns: vec3f, ng: vec3f, b
 // picked the point on the lamp and the direction to the first link (lampDensity; punctualDensity for a light without
 // a size). A path whose first surface is a link is the path's kernel's alone: joined there the light's kernel would
 // weigh a surface that sends light almost one way only. So is one that passed a surface with one side (sideAt).
+// But one more kind of path belongs to the light's kernel whole: camera, one or more links, a rough surface, one or
+// more links, a lamp it covers. The light's kernel leaves a photon at the first rough surface after its links; a path
+// from the camera that met only links before a rough surface gathers there the photons of its sample's stretch of
+// rounds within a radius (gathered), and leaves to them what it finds from there through links only to such a lamp.
 
 // A surface is a link when its material is smooth and a metal or glass, by the material's own numbers and not its
 // textures: prepare.ts (causticLink) says the same, and tells the light's kernel where the links are
@@ -1350,11 +1378,20 @@ fn skyLampDensity(sky: u32, at: vec3f, along: vec3f) -> f32 {
   return header.z / header.y * skyPdf(sky, skyward(-along)) * sunDensity(at, along);
 }
 
+// The photons' share of the sky's picture in a direction the table picks with the density pdf (gathered): all of
+// it where the picture is far brighter than its mean, none where the table never picks it. The rest is the path's
+// kernel's, and a photon carries no more than 4π times the radiance over its chance.
+fn gatherSkyShare(pdf: f32) -> f32 {
+  return pdf / (pdf + ${1 / (4 * Math.PI)});
+}
+
 // The path's kernel's share of the sky's picture its own ray finds after leaving a point, from the path's bounce
 // word, as causticOwn has it for an emitting triangle
 fn causticSkyOwn(word: u32, sky: u32, at: vec3f, toward: vec3f) -> f32 {
   if ((word >> 31u) == 0u || (word & 0x7fu) < 2u || !(tables[tableWord(19u) >> 2u].z > 0.0)) { return 1.0; }
-  return 1.0 - causticWeight((word >> 16u) & 0x7fffu, skyLampDensity(sky, at, -toward));
+  let share = (word >> 16u) & 0x7fffu;
+  if (share == ${GATHERED}u) { return 1.0 - gatherSkyShare(skyPdf(sky, skyward(toward))); }
+  return 1.0 - causticWeight(share, skyLampDensity(sky, at, -toward));
 }
 
 // The density with which the path's kernel sees a point first and leaves it towards the light (pdf: the direction's),
@@ -1367,7 +1404,7 @@ fn eyeBits(at: vec3f, pdf: f32) -> u32 {
   let cosine = dot(to, params.camForward) / sqrt(d2);
   let film = 4.0 * length(params.camRight) * length(params.camUp);
   let density = pdf / (film * cosine * cosine * cosine * d2);
-  return u32(clamp((log2(density) + 64.0) * 256.0, 0.0, 32767.0));
+  return u32(clamp((log2(density) + 64.0) * 256.0, 0.0, ${GATHERED - 1}.0));
 }
 
 // The light's kernel's share of a path, from the two densities (power heuristic), its paths for each of the path's
@@ -1380,10 +1417,12 @@ fn causticWeight(bits: u32, lamp: f32) -> f32 {
 // The path's kernel's share of an emitting triangle its own ray finds at a point, from a path's bounce word: its
 // scatterings so far, above them the eye's density (eyeBits), and in the top bit whether the surface it left is a
 // link. All of it, but where the light's kernel finds the path too: after a link, two scatterings or more from the
-// eye.
+// eye; none after links that follow a rough surface the path gathered at.
 fn causticOwn(word: u32, at: vec3f, toward: vec3f, cosine: f32, emitted: f32) -> f32 {
   if (!(${has(FEATURE_CAUSTIC_LAMPS)}) || (word >> 31u) == 0u || (word & 0x7fu) < 2u) { return 1.0; }
-  return 1.0 - causticWeight((word >> 16u) & 0x7fffu, lampDensity(at, toward, cosine, emitted));
+  let share = (word >> 16u) & 0x7fffu;
+  if (share == ${GATHERED}u) { return 0.0; }
+  return 1.0 - causticWeight(share, lampDensity(at, toward, cosine, emitted));
 }
 
 // ---- fog (FEATURE_FOG)
@@ -1835,6 +1874,79 @@ struct Cell {
 @group(1) @binding(2) var<storage, read_write> cache: array<Cell>;
 const MIXED = 0xffffffffu;
 
+// The slot of the photons' grid (GATHER_CELLS) for a cube of space, its side the radius: its block of 3 × 3 × 3 cubes
+// by chance, and its place in the block
+fn gatherSlot(cube: vec3i) -> u32 {
+  let place = ((cube % 3) + 3) % 3;
+  let block = bitcast<vec3u>((cube - place) / 3);
+  return (hash32(block.x ^ hash32(block.y ^ hash32(block.z))) % ${GATHER_CELLS / 9}u) * 27u + u32(place.x + 3 * place.y + 9 * place.z);
+}
+
+// A slot's largest key and count of photons
+fn slotAt(slot: u32) -> vec2u {
+  let cell = params.gridBase + slot / 3u;
+  switch (slot % 3u) {
+    case 0u: { return bitcast<vec2u>(cache[cell].sum.xy); }
+    case 1u: { return bitcast<vec2u>(cache[cell].sum.zw); }
+    default: { return vec2u(cache[cell].owner, cache[cell].unused); }
+  }
+}
+
+// The number hash32 made this from
+fn unhash32(value: u32) -> u32 {
+  var x = value;
+  x ^= (x >> 15u) ^ (x >> 30u);
+  x *= 0x97132227u;
+  x ^= (x >> 15u) ^ (x >> 30u);
+  x *= 0x333c4925u;
+  x ^= x >> 16u;
+  return x;
+}
+
+// A direction from its octahedral coordinates, two 16-bit numbers
+fn fromOct(packed: u32) -> vec3f {
+  let e = unpack2x16snorm(packed);
+  var v = vec3f(e, 1.0 - abs(e.x) - abs(e.y));
+  if (v.z < 0.0) { v = vec3f((1.0 - abs(v.yx)) * select(vec2f(-1.0), vec2f(1.0), v.xy >= vec2f(0.0)), v.z); }
+  return normalize(v);
+}
+
+// The light the photons of the sample's stretch (the light's kernel's rounds with the numbers of its samples) bring
+// to a rough surface at pos, sent towards wo: those within the radius, on a surface that faces as this one, each
+// slot's photon for all of its slot's. A path carrying a wavelength (wave) takes only photons of the same one, or of
+// none.
+fn gathered(pos: vec3f, ng: vec3f, surface: Surface, tangent: vec3f, bitangent: vec3f, ns: vec3f, bent: bool, wo: vec3f, wave: u32, index: u32) -> vec3f {
+  let r = params.radius;
+  let here = vec3i(floor(pos / r));
+  let salt = hash32(index - index % ${GATHER_ROUNDS}u + 0x9e3779b9u);
+  var sum = vec3f(0.0);
+  for (var i = 0u; i < 27u; i++) {
+    let cube = here + vec3i(i32(i % 3u) - 1, i32((i / 3u) % 3u) - 1, i32(i / 9u) - 1);
+    let low = vec3f(cube) * r;
+    let near = clamp(pos, low, low + vec3f(r)) - pos;
+    if (dot(near, near) > r * r) { continue; }
+    let kept = slotAt(gatherSlot(cube));
+    if (kept.y == 0u) { continue; }
+    let at = params.gridBase + ${GATHER_CELLS}u + (unhash32(kept.x) ^ salt);
+    let photon = cache[at].sum;
+    let off = photon.xyz - pos;
+    if (!(dot(off, off) < r * r) || abs(dot(fromOct(cache[at].unused), ng)) < ${GATHER_FACING}) { continue; }
+    var flux = bitcast<vec3f>(vec3u(atomicLoad(&cache[at].red), atomicLoad(&cache[at].green), atomicLoad(&cache[at].blue)));
+    let carried = bitcast<u32>(photon.w);
+    if (${has(FEATURE_DISPERSION)} && wave != 0u && carried != 0u) {
+      // Both carry one: the photon's is the path's with the chance 1 / ${WAVELENGTHS.length}, and the path has its
+      // weight already
+      if (carried != wave) { continue; }
+      let weight = WAVELENGTHS[wave - 1u].xyz;
+      flux = select(vec3f(0.0), flux * ${WAVELENGTHS.length}.0 / weight, weight > vec3f(0.0));
+    }
+    let wi = fromOct(cache[at].owner);
+    let bsdf = scatter(surface, tangent, bitangent, ns, ng, bent, wo, wi);
+    sum += flux * bsdf.value * (f32(kept.y) / max(abs(dot(wi, ng)), 1e-4));
+  }
+  return sum * params.gatherScale;
+}
+
 // The cell of a point on a surface that faces n: its number, the place's own mark, and the cell's side
 struct CellAt { cell: u32, mark: u32, side: f32 }
 fn cellAt(pos: vec3f, n: vec3f) -> CellAt {
@@ -2178,6 +2290,16 @@ ${SHADING('return false;')}  let pos = origin + direction * hit.t;
   if (${has(FEATURE_DIFFUSE_TRANSMISSION)}) { farSide = farSide || luminance(surface.crosses) > 0.0; }
   if (${has(FEATURE_PANES)} && pane) { farSide = false; }
 
+  // The first rough surface after links only: the light that came to it from a lamp through links is the photons'
+  // (gathered), and so is what the path finds from here through links only to a lamp they cover. Past another rough
+  // surface the path's own again.
+  if (${has(FEATURE_CAUSTICS)} && !link && share == ${GATHERING}u) {
+    (*path).radiance += (*path).throughput * gathered(pos, ng, surface, tangent, bitangent, ns, bent, wo, ((*path).bounce >> 7u) & 0xffu, index);
+    share = ${GATHERED}u;
+  } else if (${has(FEATURE_CAUSTICS)} && !link && share == ${GATHERED}u) {
+    share = 0x7fffu;
+  }
+
   // A point on a light: in the sky or on an emitting triangle
   let lightCount = tableWord(3u);
   var u = random(key, index, dim + ${rng.DIM_LIGHT}u);
@@ -2189,7 +2311,7 @@ ${SHADING('return false;')}  let pos = origin + direction * hit.t;
       let lightPdf = picked.w * skyShare;
       // After a link the light's kernel has a share of it, where it covers the sky
       var own = 1.0;
-      if (${has(FEATURE_CAUSTICS)} && link && tables[tableWord(19u) >> 2u].z > 0.0) { own = 1.0 - causticWeight(share, skyLampDensity(sky, pos, -wi)); }
+      if (${has(FEATURE_CAUSTICS)} && link && tables[tableWord(19u) >> 2u].z > 0.0) { own = select(1.0 - causticWeight(share, skyLampDensity(sky, pos, -wi)), 1.0 - gatherSkyShare(picked.w), share == ${GATHERED}u); }
       if (bsdf.pdf > 0.0) {
         if (${has(FEATURE_CAUSTICS)} && ${has(FEATURE_SIDES)}) {
           lampOwns.x = own;
@@ -2227,7 +2349,7 @@ ${SHADING('return false;')}  let pos = origin + direction * hit.t;
       let lightPdf = luminance(tables[lb + 3u].xyz) * dist * dist / (totalPower * cosLight);
       // After a link the light's kernel has a share of an emitting triangle, where it covers those
       var ownSurface = 1.0;
-      if (${has(FEATURE_CAUSTIC_LAMPS)} && link) { ownSurface = 1.0 - causticWeight(share, lampDensity(pos + toLight, -wi, cosLight, luminance(tables[lb + 3u].xyz))); }
+      if (${has(FEATURE_CAUSTIC_LAMPS)} && link) { ownSurface = select(1.0 - causticWeight(share, lampDensity(pos + toLight, -wi, cosLight, luminance(tables[lb + 3u].xyz))), 0.0, share == ${GATHERED}u); }
       if (${has(FEATURE_CAUSTICS)} && ${has(FEATURE_SIDES)}) {
         lampOwns.x = ownSurface;
         ownSurface = 1.0;
@@ -2265,7 +2387,7 @@ ${SHADING('return false;')}  let pos = origin + direction * hit.t;
       let bsdf = scatter(surface, tangent, bitangent, ns, ng, bent, wo, light.wi);
       // After a link the light's kernel has a share of it
       var own = 1.0;
-      if (link) { own = 1.0 - causticWeight(share, bsdf.pdf * punctualDensity(pos, light.wi, light.dist)); }
+      if (link) { own = select(1.0 - causticWeight(share, bsdf.pdf * punctualDensity(pos, light.wi, light.dist)), 0.0, share == ${GATHERED}u); }
       if (${has(FEATURE_CAUSTICS)} && ${has(FEATURE_SIDES)}) {
         lampOwns.y = own;
         own = 1.0;
@@ -2289,8 +2411,9 @@ ${SHADING('return false;')}  let pos = origin + direction * hit.t;
   let bsdf = scatter(surface, tangent, bitangent, ns, ng, bent, wo, wi);
   if (!(bsdf.pdf > 0.0)) { return false; }
   (*path).throughput *= bsdf.value / bsdf.pdf;
-  // The density the light's kernel's share of what is found after a link is weighed against
-  if (${has(FEATURE_CAUSTICS)} && bounce == 0u) { share = select(eyeBits(pos, bsdf.pdf), 32767u, causticLink(sp.material) || share == 32767u); }
+  // The density the light's kernel's share of what is found after a link is weighed against; after a link, that the
+  // path has met only links
+  if (${has(FEATURE_CAUSTICS)} && bounce == 0u && share != 0x7fffu) { share = select(eyeBits(pos, bsdf.pdf), ${GATHERING}u, causticLink(sp.material)); }
   // A path that goes on through glass from the camera, or from glass it reached so, still sees the background
   var seen = 0u;
   if (${has(FEATURE_BACKGROUND)} && wiLocal.z < 0.0 && (bounce == 0u || ((*path).bounce & 0x8000u) != 0u)) { seen = 0x8000u; }
@@ -2660,8 +2783,12 @@ fn guides(@builtin(global_invocation_id) id: vec3u) {
  * unit of radiance, rounded up or down by chance so that nothing is lost, 64 bits for each colour), added atomically:
  * the order paths arrive in does not change them, so the image is the same bits every time.
  *
- * It is given the uniform block with other meanings: tileStart is the first round of the dispatch, sliceStart its
- * first path; a round is aim.paths paths.
+ * At the first rough surface after links it leaves a photon (leavePhoton), which the paths of the eye gather. A round
+ * is aim.paths paths; a stretch of GATHER_ROUNDS rounds goes before the samples with their numbers, which gather its
+ * photons, and the photons' grid is emptied for each.
+ *
+ * It is given the uniform block with other meanings: tileStart is the stretch's first round, sliceStart the
+ * dispatch's first path, counted from the stretch's.
  */
 /** Units of the light's kernel's sums to a unit of radiance */
 export const SPLAT_UNIT = 1024;
@@ -2673,6 +2800,40 @@ struct Aim {
 @group(1) @binding(0) var<storage, read_write> splats: array<atomic<u32>>;
 @group(1) @binding(1) var<uniform> aim: Aim;
 const SPLAT_UNIT = ${SPLAT_UNIT}.0;
+
+// A direction as octahedral coordinates, two 16-bit numbers
+fn octOf(direction: vec3f) -> u32 {
+  var e = direction.xy / (abs(direction.x) + abs(direction.y) + abs(direction.z));
+  if (direction.z < 0.0) { e = (1.0 - abs(e.yx)) * select(vec2f(-1.0), vec2f(1.0), e >= vec2f(0.0)); }
+  return pack2x16snorm(e);
+}
+
+// The cells' buffer word by word, for the photons (GATHER_CELLS): the words of a cell are high, low, count, owner, red,
+// green, blue, unused, sum
+@group(1) @binding(2) var<storage, read_write> cellWords: array<atomic<u32>>;
+
+// Leaves the photon of the stretch's path 'nth' at a rough surface (gathered): in the slot of its cube, with a key
+// that is the same for none of the stretch's others and as likely as another to be its slot's largest, and in its own
+// cell
+fn leavePhoton(nth: u32, first: u32, pos: vec3f, toLight: vec3f, ng: vec3f, flux: vec3f) {
+  let slot = gatherSlot(vec3i(floor(pos / params.radius)));
+  let cell = (params.gridBase + slot / 3u) * 12u;
+  // The slot's two words: sum.xy, sum.zw, or owner and unused
+  var pair = vec2u(8u, 9u);
+  if (slot % 3u == 1u) { pair = vec2u(10u, 11u); } else if (slot % 3u == 2u) { pair = vec2u(3u, 7u); }
+  atomicMax(&cellWords[cell + pair.x], hash32(nth ^ hash32(first + 0x9e3779b9u)));
+  atomicAdd(&cellWords[cell + pair.y], 1u);
+  let at = (params.gridBase + ${GATHER_CELLS}u + nth) * 12u;
+  atomicStore(&cellWords[at + 3u], octOf(toLight));
+  atomicStore(&cellWords[at + 4u], bitcast<u32>(flux.x));
+  atomicStore(&cellWords[at + 5u], bitcast<u32>(flux.y));
+  atomicStore(&cellWords[at + 6u], bitcast<u32>(flux.z));
+  atomicStore(&cellWords[at + 7u], octOf(ng));
+  atomicStore(&cellWords[at + 8u], bitcast<u32>(pos.x));
+  atomicStore(&cellWords[at + 9u], bitcast<u32>(pos.y));
+  atomicStore(&cellWords[at + 10u], bitcast<u32>(pos.z));
+  atomicStore(&cellWords[at + 11u], lightWave);
+}
 
 // The vector with the coordinates 'local' in a frame around n
 fn around(n: vec3f, local: vec3f) -> vec3f {
@@ -2849,6 +3010,8 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
   // The density with which the path is made (lampDensity; from a light without a size, punctualDensity times the
   // density of looking for the light from the first link)
   var density = 0.0;
+  // The share of the lamp's light the photons carry (gatherSkyShare)
+  var gather = 1.0;
   if (u < pointPower) {
     punctual = true;
     var left = u;
@@ -2890,6 +3053,7 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
     let chance = picked.w * skyPower / total;
     density = chance / line.w;
     beta = tables[2].xyz * skyRadiance(sky, picked.xyz) * (line.w / chance);
+    gather = gatherSkyShare(picked.w);
   } else {
     let chance = (u - pointPower - skyPower) / trianglePower;
     var lo = 0u;
@@ -2924,6 +3088,8 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
   let start = origin;
   // Whether a ray of the path passed a surface with one side (sideAt): then the path is not in the picture
   var sided = false;
+  // Whether the path has met only links so far
+  var straight = true;
   // links: the surfaces passed so far
   for (var links = 0u; links < params.maxBounces; links++) {
     rayKey = hash32(key ^ hash32(round + (links + 1u) * 0x9e3779b9u)) & 0xfffffffcu;
@@ -3020,6 +3186,11 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
           }
         }
       }
+    }
+    if (!a.link) {
+      // The first rough surface after links: the photon is left here for the paths that see it through links
+      if (straight && links >= 1u && a.ok) { leavePhoton(nth, params.tileStart, pos, toLight, a.ng, beta * gather); }
+      straight = false;
     }
     // A lamp's light that meets a rough surface first is the path's kernel's alone
     if (!a.ok || (links == 0u && !a.link)) { break; }

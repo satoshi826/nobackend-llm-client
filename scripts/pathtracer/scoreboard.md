@@ -489,10 +489,7 @@ said; time for a sample from `bench.ts`. Measured 2026-12-15 and 16. Pictures: `
 - The window seen from outside has a reference made with B itself (nothing before B converges on it); from inside,
   B agrees with the reference from before B within 0.13%.
 - **Not done, and still wrong:**
-  - Caustics seen through water or glass, or in a mirror: `caustic_water` region relMSE 29 (122 at 16 samples); a
-    point light over water gives the floor 0.62 of its light (the rest needs a path through glass, a rough surface,
-    then glass, which neither kernel finds); `caustic_sun_mirror` 0.45. Photon cells with a shrinking radius would
-    find them; they blur within the radius, which the energy rule as read today does not allow at 16 samples.
+  - Caustics seen through water or glass, or in a mirror: the next section.
   - Large lamps stay out above 0.25 sr: with them `glass_balls` is as good at 16 samples and a third slower for the
     same error at 64 (the means hold: 1.0000 at 1,024 samples with the limit at 1 sr).
   - Single bright pixels in `caustic_point` and `caustic_sun` (relMSE 188 at 1,024 samples): a caustic seen in a
@@ -506,6 +503,43 @@ said; time for a sample from `bench.ts`. Measured 2026-12-15 and 16. Pictures: `
   16,384 samples, region means at 1,024 samples: `caustic_mirror` 1.0120 → 0.9998, `caustic_sky` 0.9925 → 0.9998.
   `caustic_small` +7.4% a sample. The long references of `caustics2` made with the light's kernel before this
   carry that error (`caustic_mirror`'s region +1.19%).
+
+## Caustics seen through glass or water, or in a mirror: photons gathered
+
+`measure.ts caustics2`, 1280×720, measured 2026-12-16. The paths no other part finds: from the camera through
+links to a rough surface, and from there through links to a lamp the light's kernel covers. The light's kernel
+leaves a photon at the first rough surface after links; an eye path that came through links gathers there, and
+gives up its own way to those lamps through links, so nothing is counted twice (the parts add up to the eye-only
+truth: `caustic_sky` 1.0001). One radius for the image, 2 pixels wide at the links at first, shrinking by Knaus and
+Zwicker's sequence (α = 2/3) every 8 samples, so the limit is the exact image; within the radius light is blurred
+(README, "What an image may change"). A grid of 73,728 cells keeps one photon a cell, chosen evenly by a seeded
+key, with the count of those that fell there: no light is lost and the bits are the same run to run.
+
+Region relMSE before → after, and the region's mean against the truth after (eye-only at 16,384 samples; for
+lights without a size a small disc or ball stands in, or the gather itself at 4,096 samples):
+
+| Scene | 16 samples | 64 | 256 | Mean at 16 / 256 |
+|---|---|---|---|---|
+| Water over the floor, a lamp | 82.9 → 9.72 | 20.4 → 2.81 | 4.95 → 0.74 | 0.9944 / 1.0011 |
+| Water, the sun | 11,000 → 0.26 | | 4,900 → 0.019 | 0.94 at 16 (the eye's glints on the water, there before too) |
+| Water, a point light | 652 → 0.29 | | | |
+| The caustic in the mirror | 6.08 → 0.84 | 1.40 → 0.23 | 0.35 → 0.069 | 0.996 / 1.003 |
+| The sun, seen through the cut glass | 17.7 → 0.011 | | | 0.993 |
+| The sun's caustic in a mirror | 60 → 0.0004 | | | 1.0004 |
+| A point light, seen in the ring | 0.14 → 0.002 | | 22 → 0.003 | 1.006 / 0.9995 |
+| The sky's picture, through glass | 1.07 → 0.36 | | 0.062 → 0.012 | 1.006 / 1.0005 |
+
+- The gather's own shift of the mean (the eye's noise taken out with the same seeds) is at most 0.04%, whole image
+  and region, at 16, 64 and 256 samples in every scene. The worst blocks at receivers' edges: water 0.68 to 0.72
+  of the truth, the mirror 0.57 to 0.74, a point light 1.17.
+- Cost: `caustic_water` +43% a sample, `caustic_small` and `caustic_sun` +18%, `lamp_balls` and `sky_balls` +11%
+  (about 10% of it is running the frame in steps of 8 samples); about 25 MiB. Scenes without caustics keep
+  their bits and times.
+- The single bright pixels of the round before are gone (they were these paths).
+- Still wrong or not known: at 16 samples the gathered light is mottled where there are few photons (the floor
+  under water in the sun); a focused spot of a point light seen through a glass ball is 2% low (14% for a very
+  small lamp at 1,024 samples: blur at a point); the prism under a small lamp has one sparkling block and reads
+  +1.4% against a truth that is itself noisy.
 
 ## Against Blender's Cycles
 

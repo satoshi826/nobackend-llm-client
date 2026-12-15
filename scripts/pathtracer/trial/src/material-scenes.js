@@ -291,12 +291,28 @@ function everyKind( add, glassRoughness ) {
 }
 
 /**
+ * A sun with a size, in place of a directional light without one: a disc 50 m away in the light's direction, 0.05
+ * rad across its half, as bright as gives the same irradiance. The eye's paths find it after glass and mirrors, where
+ * they cannot find a sun without a size; it stands in for one when an image is checked against them.
+ */
+function sunDisc( add, from, irradiance ) {
+
+	const direction = new THREE.Vector3( ...from ).normalize();
+	const half = 0.05;
+	const radiance = irradiance.map( c => c / ( Math.PI * Math.sin( half ) ** 2 ) );
+	const disc = add( new THREE.CircleGeometry( 50 * Math.tan( half ), 48 ), { type: 'emitter', radiance } );
+	disc.position.copy( direction.multiplyScalar( 50 ) );
+	disc.lookAt( 0, 0, 0 );
+
+}
+
+/**
  * Caustics: a clear glass ball and a polished metal ring on a grey floor before a grey wall, in a dark room. What
  * the ball gathers on the floor and what the ring's inside throws there (a heart-shaped curve) reach the camera only
  * as light → smooth surface → floor → eye. `light`: 'small' (a 10 cm square lamp), 'large' (a 1.5 m one of the same
  * power, where every renderer finds the patches), 'huge' (a 6 m one of the same power, about 2 sr from the links), 'point' (a light without a size: no path from the eye finds its
  * caustics at all), 'tiny' (a 2 cm ball that sends what the point does, to check the point against), 'sun' (a
- * directional light from the lamp's side), 'sky' (no lamp: the sky's picture of test-scenes.ts, with its sun). `extra`: 'mirror' (a mirror on the wall, in which the floor shows),
+ * directional light from the lamp's side), 'sundisc' (the sun as a disc: sunDisc), 'sky' (no lamp: the sky's picture of test-scenes.ts, with its sun). `extra`: 'mirror' (a mirror on the wall, in which the floor shows),
  * 'water' (the ball and ring gone; a rippled water surface over the floor, which is seen only through it), 'glossy'
  * (the floor a shiny dielectric of roughness 0.2, on which the caustics have a highlight) or 'prism' (the ball and ring
  * gone; a three-sided prism and a cut ball of glass that bends colours apart, index 1.62 and KHR dispersion 2).
@@ -352,6 +368,10 @@ function caustics( light, extra ) {
 			sun.target.position.set( 0, 0, 0 );
 			lights.push( sun );
 
+		} else if ( light === 'sundisc' ) {
+
+			sunDisc( add, [ x, y, z ], [ 0.5, 0.5, 0.5 ] );
+
 		} else if ( light === 'sky' ) {
 
 			// The sky's picture (test-scenes.ts skyMap) with its sun, and no lamp
@@ -380,7 +400,7 @@ function caustics( light, extra ) {
  * table, the sun from the upper left behind, a dim sky. The sun has no size, so only the light's kernel finds what
  * the facets throw on the table.
  */
-function causticSun( add ) {
+function causticSun( add, disc = false ) {
 
 	add( quad( [ - 4, 0, 4 ], [ 4, 0, 4 ], [ 4, 0, - 4 ], [ - 4, 0, - 4 ] ), { type: 'diffuse', color: [ 0.55, 0.4, 0.27 ] } );
 	const glass = { type: 'glass', color: [ 1, 1, 1 ], roughness: 0, ior: 1.5, transmission: 1 };
@@ -391,7 +411,8 @@ function causticSun( add ) {
 	const sun = new THREE.DirectionalLight( 0xfff1dd, 4 );
 	sun.position.set( - 2, 4, - 2.5 );
 	sun.target.position.set( 0, 0, 0 );
-	return { env: [ 0.12, 0.15, 0.2 ], lights: [ sun ], camera: { fov: 40, pos: [ 0, 2.6, 4.4 ], target: [ 0, 0.3, 0 ] } };
+	if ( disc ) sunDisc( add, [ - 2, 4, - 2.5 ], [ sun.color.r * 4, sun.color.g * 4, sun.color.b * 4 ] );
+	return { env: [ 0.12, 0.15, 0.2 ], lights: disc ? [] : [ sun ], camera: { fov: 40, pos: [ 0, 2.6, 4.4 ], target: [ 0, 0.3, 0 ] } };
 
 }
 
@@ -399,14 +420,15 @@ function causticSun( add ) {
  * A check of the sun in the light's kernel: a dark floor, an upright mirror (its front to the sun, at 45°), no sky.
  * The patch the mirror throws on the floor is lit as the floor around it is, once more.
  */
-function causticSunMirror( add ) {
+function causticSunMirror( add, disc = false ) {
 
 	add( quad( [ - 6, 0, 6 ], [ 6, 0, 6 ], [ 6, 0, - 6 ], [ - 6, 0, - 6 ] ), { type: 'diffuse', color: [ 0.2, 0.2, 0.2 ] } );
 	add( quad( [ 2, 0.5, - 1 ], [ 2, 0.5, 1 ], [ 2, 2.5, 1 ], [ 2, 2.5, - 1 ] ), { type: 'metal', roughness: 0, color: [ 1, 1, 1 ] } );
 	const sun = new THREE.DirectionalLight( 0xffffff, 3 );
 	sun.position.set( - 3, 3, 0 );
 	sun.target.position.set( 0, 0, 0 );
-	return { env: [ 0, 0, 0 ], lights: [ sun ], camera: { fov: 50, pos: [ - 1, 7, 5 ], target: [ 0, 0, 0 ] } };
+	if ( disc ) sunDisc( add, [ - 3, 3, 0 ], [ 3, 3, 3 ] );
+	return { env: [ 0, 0, 0 ], lights: disc ? [] : [ sun ], camera: { fov: 50, pos: [ - 1, 7, 5 ], target: [ 0, 0, 0 ] } };
 
 }
 
@@ -484,4 +506,4 @@ function dispersionGlass( add ) {
 
 }
 
-export const MATERIAL_SCENES = { dispersion_glass: dispersionGlass, caustic_prism_point: caustics( 'point', 'prism' ), caustic_prism_sun: caustics( 'sun', 'prism' ), caustic_prism_small: caustics( 'small', 'prism' ), caustic_prism_tiny: caustics( 'tiny', 'prism' ), caustic_sky: caustics( 'sky' ), caustic_prism_sky: caustics( 'sky', 'prism' ), caustic_water_point: caustics( 'point', 'water' ), caustic_water_tiny: caustics( 'tiny', 'water' ), caustic_water_sun: caustics( 'sun', 'water' ), caustic_glossy_point: caustics( 'point', 'glossy' ), caustic_glossy_tiny: caustics( 'tiny', 'glossy' ), caustic_glossy_small: caustics( 'small', 'glossy' ), caustic_window: causticWindow( false ), caustic_window_inside: causticWindow( true ), caustic_sun: causticSun, caustic_sun_mirror: causticSunMirror, caustic_small: caustics( 'small' ), caustic_large: caustics( 'large' ), caustic_huge: caustics( 'huge' ), caustic_point: caustics( 'point' ), caustic_tiny: caustics( 'tiny' ), caustic_mirror: caustics( 'small', 'mirror' ), caustic_water: caustics( 'small', 'water' ), shiny_balls: shinyBalls, glass_balls: glassBalls, sky_balls: skyBalls, lamp_balls: lampBalls, open_room: openRoom, layer_balls: layerBalls, coat_balls: coatBalls, sheen_balls: sheenBalls, blend_panes: blendPanes, film_balls: filmBalls, board_panels: boardPanels, brushed_balls: brushedBalls };
+export const MATERIAL_SCENES = { dispersion_glass: dispersionGlass, caustic_prism_point: caustics( 'point', 'prism' ), caustic_prism_sun: caustics( 'sun', 'prism' ), caustic_prism_small: caustics( 'small', 'prism' ), caustic_prism_tiny: caustics( 'tiny', 'prism' ), caustic_sky: caustics( 'sky' ), caustic_prism_sky: caustics( 'sky', 'prism' ), caustic_water_point: caustics( 'point', 'water' ), caustic_water_tiny: caustics( 'tiny', 'water' ), caustic_water_sun: caustics( 'sun', 'water' ), caustic_glossy_point: caustics( 'point', 'glossy' ), caustic_glossy_tiny: caustics( 'tiny', 'glossy' ), caustic_glossy_small: caustics( 'small', 'glossy' ), caustic_window: causticWindow( false ), caustic_window_inside: causticWindow( true ), caustic_sun: causticSun, caustic_sun_disc: add => causticSun( add, true ), caustic_sun_mirror: causticSunMirror, caustic_sun_mirror_disc: add => causticSunMirror( add, true ), caustic_water_sundisc: caustics( 'sundisc', 'water' ), caustic_small: caustics( 'small' ), caustic_large: caustics( 'large' ), caustic_huge: caustics( 'huge' ), caustic_point: caustics( 'point' ), caustic_tiny: caustics( 'tiny' ), caustic_mirror: caustics( 'small', 'mirror' ), caustic_water: caustics( 'small', 'water' ), shiny_balls: shinyBalls, glass_balls: glassBalls, sky_balls: skyBalls, lamp_balls: lampBalls, open_room: openRoom, layer_balls: layerBalls, coat_balls: coatBalls, sheen_balls: sheenBalls, blend_panes: blendPanes, film_balls: filmBalls, board_panels: boardPanels, brushed_balls: brushedBalls };

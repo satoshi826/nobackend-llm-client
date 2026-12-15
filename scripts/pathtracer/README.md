@@ -22,6 +22,19 @@ two off-the-shelf renderers. Nothing here is part of the app.
 `node --no-warnings=ExperimentalWarning scripts/pathtracer/cpu.ts --seeds 1`, then the same with `measure.ts`
 (about 40 minutes; `measure.ts speed` for one section). They need `trial/` set up as below.
 
+## What an image may change
+
+- The mean over the whole image, and over a region where the change moves light, may differ from the exact image's by
+  about 0.7% at most, and only where that buys speed.
+- Caustics seen through glass or water or in a mirror (light the kernels without bias cannot find: from the camera
+  through links to a rough surface, and from there through links to a lamp) may be blurred within the radius the
+  light is gathered in:
+  - The radius shrinks as samples go on, and the limit is the exact image.
+  - The mean over the whole image and over the caustic's region stays within 0.7% of the exact image's at 16, 64
+    and 256 samples.
+  - The block of 16 × 16 pixels that is off most at the edge of a surface the caustic falls on is reported, not
+    bound.
+
 ## On a phone
 
 `trial/phone.html` draws a scene with our renderer sample after sample and shows a report to copy (the device, its

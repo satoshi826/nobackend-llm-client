@@ -202,6 +202,24 @@ export async function buildScene( cfg ) {
 		camera = new THREE.PerspectiveCamera( 60, cfg.w / cfg.h, 0.05, 200 );
 		camera.position.set( - 8, 2, - 0.5 ); camera.lookAt( 4, 4, 0 );
 
+	} else if ( cfg.scene.startsWith( 'khronos:' ) ) {
+
+		// A model of Khronos' glTF-Sample-Assets (assets.ts fetches them; cfg.file: its path under public/khronos),
+		// as it stands in the file, under the sky's picture (test-scenes.ts), seen from the front, a little from the right and from above
+		const { GLTFLoader } = await import( 'three/addons/loaders/GLTFLoader.js' );
+		const gltf = await new GLTFLoader().loadAsync( '/public/khronos/' + cfg.file.split( '/' ).map( encodeURIComponent ).join( '/' ) );
+		scene.add( gltf.scene );
+		scene.updateMatrixWorld( true );
+		environmentMap = ( await import( '../../../../src/lib/pathtracer/test-scenes.ts' ) ).skyMap();
+		const env = mapEnv( environmentMap ); scene.environment = env; scene.background = env;
+		const box = new THREE.Box3().setFromObject( gltf.scene );
+		const ball = box.getBoundingSphere( new THREE.Sphere() );
+		const radius = ball.radius > 0 && Number.isFinite( ball.radius ) ? ball.radius : 1;
+		const centre = Number.isFinite( ball.center.x ) ? ball.center : new THREE.Vector3();
+		camera = new THREE.PerspectiveCamera( 40, cfg.w / cfg.h, radius / 100, radius * 100 );
+		camera.position.copy( centre ).add( new THREE.Vector3( 0.45, 0.3, 1 ).normalize().multiplyScalar( radius / Math.sin( 20 * Math.PI / 180 ) * 1.05 ) );
+		camera.lookAt( centre );
+
 	} else {
 
 		const build = BUILT[ cfg.scene ];
@@ -501,7 +519,7 @@ async function runOurs( cfg, canvas, out ) {
 	}
 
 	let scene, camera;
-	if ( cfg.scene.startsWith( 'sponza' ) || BUILT[ cfg.scene ] ) {
+	if ( cfg.scene.startsWith( 'sponza' ) || cfg.scene.startsWith( 'khronos:' ) || BUILT[ cfg.scene ] ) {
 
 		// Through three.js, as the two other renderers get it
 		const { extractScene, extractCamera } = await import( '../../../../src/lib/pathtracer/extract.ts' );

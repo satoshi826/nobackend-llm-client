@@ -13,7 +13,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { chromium, webkit, type Browser } from 'playwright';
-import { meanAndError, means, median, readFloats, reference, relMse, TRIAL } from './common.ts';
+import { chosen, listed } from './assets.ts';
+import { meanAndError, means, median, png, readFloats, reference, relMse, TRIAL } from './common.ts';
 import { SCENE_NAMES, surfaceOf } from './scenes.ts';
 
 const OUT = join(import.meta.dirname, 'out');
@@ -587,6 +588,44 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
    */
   async lights(browser) {
     return againstOwnLong(browser, { 'sky balls': { scene: 'sky_balls', bounces: 8 }, 'lamp balls': { scene: 'lamp_balls', bounces: 8 }, 'open room': { scene: 'open_room', bounces: 8 } }, { TGP: { renderer: 'tgp' }, ours: OURS });
+  },
+
+  /**
+   * Khronos' glTF-Sample-Assets (assets.ts fetches them): each model through three.js's loader and extract.ts, drawn
+   * as it stands in the file under a white sky. What is refused and why; the pictures as out/khronos/<model>.png and,
+   * thirty to a sheet, out/khronos/sheet<n>.png. --scenes=Box,Duck for some.
+   */
+  async khronos(browser) {
+    const index: unknown = JSON.parse(readFileSync(join(TRIAL, 'public/khronos/model-index.json'), 'utf8'));
+    const [w, h] = [320, 240];
+    const dir = join(OUT, 'khronos');
+    mkdirSync(dir, { recursive: true });
+    const out: Record<string, unknown> = {};
+    const refused: Record<string, string> = {};
+    const drawn: { name: string; pixels: Float32Array }[] = [];
+    for (const model of listed(index)) {
+      if (wantedScenes && !wantedScenes.includes(model.name)) continue;
+      const { variant, file } = chosen(model);
+      const r = await run(browser, { ...OURS, scene: `khronos:${model.name}`, file: `${model.name}/${variant}/${file}`, w, h, bounces: 8, spp: 32, where: 'page', timeoutMs: 120000 });
+      if (!r.ok || !r.pixels) {
+        refused[model.name] = (r.error ?? 'no picture').slice(0, 200);
+        continue;
+      }
+      out[model.name] = { triangles: r.report.tris, ms: Math.round(num(field(r.report, 'run').ms)), ...(r.logs.length ? { logs: r.logs.slice(0, 3) } : {}) };
+      writeFileSync(join(dir, `${model.name}.png`), png(r.pixels, w, h));
+      drawn.push({ name: model.name, pixels: r.pixels });
+    }
+    const [across, down] = [6, 5];
+    for (let sheet = 0; sheet * across * down < drawn.length; sheet++) {
+      const whole = new Float32Array(across * w * down * h * 4);
+      drawn.slice(sheet * across * down, (sheet + 1) * across * down).forEach(({ pixels }, i) => {
+        const [left, top] = [(i % across) * w, Math.floor(i / across) * h];
+        for (let y = 0; y < h; y++) whole.set(pixels.subarray(y * w * 4, (y + 1) * w * 4), ((top + y) * across * w + left) * 4);
+      });
+      writeFileSync(join(dir, `sheet${sheet}.png`), png(whole, across * w, down * h));
+      writeFileSync(join(dir, `sheet${sheet}.txt`), drawn.slice(sheet * across * down, (sheet + 1) * across * down).map(({ name }, i) => `${Math.floor(i / across)},${i % across} ${name}`).join('\n'));
+    }
+    return { drawn: drawn.length, refused, models: out };
   },
 
   /**

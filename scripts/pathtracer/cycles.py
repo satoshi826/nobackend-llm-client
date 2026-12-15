@@ -17,7 +17,7 @@
 #   light meets it, and it scatters the share `color` on, every way alike) }
 # Everything that trades exactness for speed or looks is off: no adaptive sampling, denoising, clamping or blurring
 # of glossy paths, a box filter one pixel wide, lights without a size.
-import bpy, sys, json, math, os, re, struct, tempfile
+import bpy, sys, json, math, os, re, struct, tempfile, urllib.parse
 import numpy as np
 from mathutils import Matrix, Vector
 
@@ -62,10 +62,24 @@ def gltf_json(path):
 gltf = gltf_json(job['src'])
 described = {m.get('name', f'Material_{i}'): m for i, m in enumerate(gltf.get('materials', []))}
 
-def texture_node(tree, info):
+def texture_node(tree, info, colour=True):
     # An image texture node for a glTF textureInfo, by the name the importer gives the image (Image_<i> without one)
     source = gltf['textures'][info['index']]['source']
-    image = bpy.data.images.get(gltf['images'][source].get('name') or f'Image_{source}')
+    described_image = gltf['images'][source]
+    image = bpy.data.images.get(described_image.get('name') or f'Image_{source}')
+    if image is None and 'uri' in described_image and not described_image['uri'].startswith('data:'):
+        # The importer leaves out an image that only an extension it does not read asks for
+        image = bpy.data.images.load(os.path.join(os.path.dirname(job['src']), urllib.parse.unquote(described_image['uri'])))
+        image.colorspace_settings.name = 'sRGB' if colour else 'Non-Color'
+    if image is None and 'bufferView' in described_image:
+        view, data = gltf['bufferViews'][described_image['bufferView']], open(job['src'], 'rb').read()
+        start = 20 + struct.unpack('<I', data[12:16])[0] + 8 + view.get('byteOffset', 0)
+        kept = os.path.join(tempfile.mkdtemp(), f'image{source}.' + described_image.get('mimeType', 'image/png').split('/')[1])
+        open(kept, 'wb').write(data[start:start + view['byteLength']])
+        image = bpy.data.images.load(kept)
+        image.pack()
+        image.colorspace_settings.name = 'sRGB' if colour else 'Non-Color'
+    if image is None: raise RuntimeError(f'image {source} is not in the scene')
     node = tree.nodes.new('ShaderNodeTexImage')
     node.image = image
     if info.get('texCoord', 0):
@@ -121,7 +135,7 @@ def far_side(tree, principled, share, share_texture, far, texture, back):
     if share_texture:
         scaled = tree.nodes.new('ShaderNodeMath')
         scaled.operation, scaled.inputs[1].default_value = 'MULTIPLY', share
-        tree.links.new(texture_node(tree, share_texture).outputs['Alpha'], scaled.inputs[0])
+        tree.links.new(texture_node(tree, share_texture, False).outputs['Alpha'], scaled.inputs[0])
         tree.links.new(scaled.outputs[0], mix.inputs[0])
     for link in list(principled.outputs[0].links):
         tree.links.new(mix.outputs[0], link.to_socket)

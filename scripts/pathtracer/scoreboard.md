@@ -29,8 +29,8 @@ Ours against three-gpu-pathtracer 0.0.31 (TGP) and MuTracer 0.4.0 (MU), written 
 - Level: on balls of every kind under a picture of the sky with a small sun, and under a point, a spot and a
   directional light, time × relMSE is near TGP's (378 against 397, and 479 against 470 to 558). Sponza is ready in 0.6 to 0.7 s (taking it from three.js and preparing it), as TGP's is. MU's is ready in
   0.13 s.
-- Not there yet: iridescence on glass; the textures of the clear coat, sheen, iridescence and anisotropy; a second set of uvs (`extractScene` refuses a texture that asks
-  for it, so that nothing is drawn in the wrong place without a word). TGP and MU have them.
+- Drawn, none refused: all 157 of Khronos' glTF sample models (the section on extensions has how each stands
+  against Cycles, and what is not drawn: points and lines, retroreflection).
 - Not known: how it runs on a phone. No real device has drawn it; WebKit on the Mac is the check.
 
 ## Time × relMSE (lower is better): the number the experiments lower
@@ -998,6 +998,81 @@ with its maps −0.1%).
 - The test is one multiplication and a comparison for each triangle a ray would hit (`det × side < 0`). Written as
   integers (`side != 0 && (det > 0) != (side == 1)`) the same test cost 8% to 13%, wherever the side was read
   from.
+
+## Extensions: every Khronos sample model, three.js scenes, a lens, volumes
+
+`measure.ts khronos` (each model drawn, beside three-gpu-pathtracer with `--tgp`), `measure.ts khronosCycles` (each
+model against Blender 5.3's Cycles: the same camera and sky, 320×240, 256 samples, two seeds each, at most 8
+bounces; the distance is how far 16×16 blocks are apart beyond what the two seeds' noise explains, in % of the
+mean), `measure.ts media` (our own scenes of a medium against Cycles). The models are Khronos' glTF-Sample-Assets,
+fetched by `assets.ts` and kept out of git. Measured 2026-12-15.
+
+- **None refused.** All 157 models are drawn. Skinned and morphed meshes are drawn in the pose they stand in;
+  an InstancedMesh as its copies, with their colours.
+- **Not drawn:** points and lines (three-gpu-pathtracer and Cycles leave them out too); KHR_materials_retroreflection
+  (TrafficCone is drawn without it; no reference draws it); a linear three.js `Fog` (no medium behaves so); a sky or
+  background given as a cube or PMREM texture (the colour is used); `backgroundBlurriness`.
+- **Against Cycles**, 154 models (Blender's importer cannot read three: CubeVisibility, LightVisibility,
+  AnimationPointerUVs):
+
+| Blocks beyond noise | Models at or under it |
+|---|---|
+| 0.5% | 72 |
+| 1% | 86 |
+| 2% | 107 |
+| 5% | 130 |
+| 10% | 146 |
+
+- **Where the two are far apart, and why** (the model, % beyond noise):
+  - Cycles or Blender's importer is not a reference there: iridescence (another formula for the film:
+    CompareIridescence 27.3, SunglassesKhronos 13.2, IridescenceMetallicSpheres 10.0), anisotropy (another mapping of
+    strength to the two roughnesses: CompareAnisotropy 11.9, AnisotropyStrengthTest 11.5, AnisotropyDiscTest 11.1,
+    AnisotropyBarnLamp 8.6, CarbonFibre 8.1), sheen (microfibre against glTF's Charlie: ToyCar 10.1,
+    ChairDamaskPurplegold 9.9, CompareSheen 8.9, SheenWoodLeatherSofa 7.1), KHR_node_visibility (not read:
+    NodeVisibilityTest 27.1), the strength texture of scattering (not read: ScatterStrength 11.3), a point light's
+    caustic through glass that Cycles does not find (LightsPunctualLamp 5.9), morphed normals
+    (MorphPrimitivesTest 4.1), meshopt's colours (MeshoptCubeTest 5.0).
+  - Ours differs by choice: where a normal map turns the shading normal far from the surface's, ours loses no light
+    and Cycles does (NormalTangentMirrorTest 6.2, NormalTangentTest 5.0, CompareAlphaCoverage 6.1, MandarinOrange
+    6.2: ours 2% to 4% brighter).
+  - Not explained: CarConcept 5.6 (the windshield), VirtualCity 5.2 (rims of the towers), PrimitiveModeNormalsTest
+    5.2 (besides its points and lines).
+- **What was wrong and is now right** (before → after): a second set of uvs and vertex colours (BoxInterleaved 6.80
+  → 0.07, MultiUVTest 2.79 → 0.08), colour under low alpha lost by the 2D canvas (CompareAlphaCoverage 10.5 → 6.1),
+  unlit materials (UnlitTest 37.6 → 0.006), specular-glossiness (SpecGlossVsMetalRough 50.2 → 1.3), coloured rough
+  metal's further bounces between facets as Cycles has them, the clear coat's own normal (ClearCoatCarPaint 1.11 →
+  0.27, ClearcoatWicker 6.26 → 3.79), a film on glass (SunglassesKhronos 47.4 → 13.2), diffuse transmission
+  (DiffuseTransmissionTest 15.1 → 0.46, Teacup 13.8 → 3.1, Plant 1.3 → 0.86).
+- **Beyond glTF**, each against a Cycles scene made for it:
+
+| | Against Cycles |
+|---|---|
+| A thin lens (`Camera.lensRadius`, `focusDistance`; three-gpu-pathtracer's PhysicalCamera is read) | 0.04% beyond noise |
+| A background apart from the light; a turned sky (three.js's `background`, `environmentRotation`) | 0.00% against the scene turned the other way |
+| Scattering inside a solid (`medium_ball`, 512 samples) | ratio 1.0001, 0% beyond noise |
+| Fog that fills the scene's box (`fog_room`, 1,024 samples; three.js's FogExp2) | ratio 1.002, 0.32% beyond noise |
+| Diffuse transmission and scattering walls in a furnace (`far_furnace`) | mean 1.0001, blocks 0.9986 to 1.0030 |
+
+- **Dispersion** has no reference in Cycles. Against three-gpu-pathtracer at 2,048 samples (rms of the blocks'
+  red − blue differences, % of the mean; noise between seeds 1.8 to 2.5): CompareDispersion 10.4 without → 4.4
+  with, DragonDispersion 1.7 → 2.5, DispersionTest 1.4 → 2.7; mean brightness within 0.3%. Ours follows the
+  extension's three indices for r, g and b; three-gpu-pathtracer samples the spectrum, so fringes differ in colour.
+- **Limits of what is drawn:**
+  - Scattering solids: no light is looked for inside the medium, so dense media are grainy (256 samples show it);
+    an object inside the medium is reached as through clear space; scattering events do not count as bounces (at
+    most 1,024 between two surfaces).
+  - Diffuse transmission: shadow rays do not pass such a surface; what lies behind a leaf is lit by paths that
+    cross it.
+  - Fog: ends at the scene's box grown by 1% of its diagonal (light from the sky must get in); three.js's
+    exp(−(density·d)²) is drawn as exp(−density·d); the light's kernel for caustics is off in fog.
+  - Dispersion: a path carries one of r, g, b after the first dispersive glass, so colour noise is higher
+    (CompareDispersion at 128 samples: relMSE 0.61 → 1.28).
+- **What a scene that uses none of it pays:** each feature is behind a bit of `FEATURES`. The bench's 16 scenes
+  (`bench.ts`, 5 runs each) keep their bits through diffuse transmission, scattering, dispersion and fog, and
+  through the lens, background, turned sky, coat normal and film on glass before them (each scene rendered by the
+  renderer before and after in one page); the time for a sample is +0.4% as a geometric mean, single scenes −1.2%
+  to +2.8%, which is what two takes of one build differ by. Sponza's bits changed once, with its texels: textures
+  are now read through WebGL2, exact, where the 2D canvas lost colour under low alpha.
 
 ## A feature the scene does not use: what it costs before any is written
 

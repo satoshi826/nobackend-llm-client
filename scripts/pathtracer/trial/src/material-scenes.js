@@ -295,14 +295,16 @@ function everyKind( add, glassRoughness ) {
  * the ball gathers on the floor and what the ring's inside throws there (a heart-shaped curve) reach the camera only
  * as light → smooth surface → floor → eye. `light`: 'small' (a 10 cm square lamp), 'large' (a 1.5 m one of the same
  * power, where every renderer finds the patches), 'point' (a light without a size: no path from the eye finds its
- * caustics at all), 'tiny' (a 2 cm ball that sends what the point does, to check the point against). `extra`: 'mirror' (a mirror on the wall, in which the floor shows) or
- * 'water' (the ball and ring gone; a rippled water surface over the floor, which is seen only through it).
+ * caustics at all), 'tiny' (a 2 cm ball that sends what the point does, to check the point against), 'sun' (a
+ * directional light from the lamp's side). `extra`: 'mirror' (a mirror on the wall, in which the floor shows),
+ * 'water' (the ball and ring gone; a rippled water surface over the floor, which is seen only through it) or 'glossy'
+ * (the floor a shiny dielectric of roughness 0.2, on which the caustics have a highlight).
  */
 function caustics( light, extra ) {
 
 	return add => {
 
-		const floor = { type: 'diffuse', color: [ 0.7, 0.7, 0.7 ] };
+		const floor = extra === 'glossy' ? { type: 'dielectric', color: [ 0.7, 0.7, 0.7 ], roughness: 0.2 } : { type: 'diffuse', color: [ 0.7, 0.7, 0.7 ] };
 		add( quad( [ - 4, 0, 4 ], [ 4, 0, 4 ], [ 4, 0, - 4 ], [ - 4, 0, - 4 ] ), floor );
 		add( quad( [ - 4, 0, - 2 ], [ 4, 0, - 2 ], [ 4, 4, - 2 ], [ - 4, 4, - 2 ] ), { type: 'diffuse', color: [ 0.6, 0.6, 0.65 ] } );
 		if ( extra === 'water' ) {
@@ -331,6 +333,14 @@ function caustics( light, extra ) {
 			const lamp = new THREE.PointLight( 0xffffff, 18 / Math.PI );
 			lamp.position.set( x, y, z );
 			lights.push( lamp );
+
+		} else if ( light === 'sun' ) {
+
+			// About what the point light gives the middle of the floor
+			const sun = new THREE.DirectionalLight( 0xffffff, 0.5 );
+			sun.position.set( x, y, z );
+			sun.target.position.set( 0, 0, 0 );
+			lights.push( sun );
 
 		} else if ( light === 'tiny' ) {
 
@@ -386,4 +396,36 @@ function causticSunMirror( add ) {
 
 }
 
-export const MATERIAL_SCENES = { caustic_sun: causticSun, caustic_sun_mirror: causticSunMirror, caustic_small: caustics( 'small' ), caustic_large: caustics( 'large' ), caustic_point: caustics( 'point' ), caustic_tiny: caustics( 'tiny' ), caustic_mirror: caustics( 'small', 'mirror' ), caustic_water: caustics( 'small', 'water' ), shiny_balls: shinyBalls, glass_balls: glassBalls, sky_balls: skyBalls, lamp_balls: lampBalls, open_room: openRoom, layer_balls: layerBalls, coat_balls: coatBalls, sheen_balls: sheenBalls, blend_panes: blendPanes, film_balls: filmBalls, board_panels: boardPanels, brushed_balls: brushedBalls };
+/**
+ * A room lit by the sun through a window of thin glass (glTF's glass without a volume). `inside`: false, the camera
+ * stands outside and sees the room through the pane, so the patch of sun on the floor reaches it only by way of the
+ * glass twice; true, it stands inside and sees the patch directly.
+ */
+function causticWindow( inside ) {
+
+	return add => {
+
+		const wall = { type: 'diffuse', color: [ 0.7, 0.68, 0.62 ] };
+		// The room: x from -2 to 2, y from 0 to 2.5, z from -4 to 0; the front wall (z = 0) has a window 2.4 m wide
+		add( quad( [ - 2, 0, 0 ], [ 2, 0, 0 ], [ 2, 0, - 4 ], [ - 2, 0, - 4 ] ), { type: 'diffuse', color: [ 0.6, 0.5, 0.4 ] } );
+		add( quad( [ - 2, 2.5, - 4 ], [ 2, 2.5, - 4 ], [ 2, 2.5, 0 ], [ - 2, 2.5, 0 ] ), wall );
+		add( quad( [ - 2, 0, - 4 ], [ 2, 0, - 4 ], [ 2, 2.5, - 4 ], [ - 2, 2.5, - 4 ] ), wall );
+		add( quad( [ - 2, 0, 0 ], [ - 2, 0, - 4 ], [ - 2, 2.5, - 4 ], [ - 2, 2.5, 0 ] ), wall );
+		add( quad( [ 2, 0, - 4 ], [ 2, 0, 0 ], [ 2, 2.5, 0 ], [ 2, 2.5, - 4 ] ), wall );
+		add( quad( [ - 2, 0, 0 ], [ 2, 0, 0 ], [ 2, 0.6, 0 ], [ - 2, 0.6, 0 ] ), wall );
+		add( quad( [ - 2, 2, 0 ], [ 2, 2, 0 ], [ 2, 2.5, 0 ], [ - 2, 2.5, 0 ] ), wall );
+		add( quad( [ - 2, 0.6, 0 ], [ - 1.2, 0.6, 0 ], [ - 1.2, 2, 0 ], [ - 2, 2, 0 ] ), wall );
+		add( quad( [ 1.2, 0.6, 0 ], [ 2, 0.6, 0 ], [ 2, 2, 0 ], [ 1.2, 2, 0 ] ), wall );
+		add( quad( [ - 1.2, 0.6, 0 ], [ 1.2, 0.6, 0 ], [ 1.2, 2, 0 ], [ - 1.2, 2, 0 ] ), { type: 'glass', color: [ 1, 1, 1 ], roughness: 0, ior: 1.5, transmission: 1, thin: true, side: 'both' } );
+		// A metal ball inside, a mirror besides the pane
+		add( new THREE.SphereGeometry( 0.3, 48, 24 ), { type: 'metal', roughness: 0.05, color: [ 0.9, 0.9, 0.9 ] } ).position.set( 1.1, 0.3, - 3 );
+		const sun = new THREE.DirectionalLight( 0xfff4e0, 3 );
+		sun.position.set( 0.5, 3, 4 );
+		sun.target.position.set( 0, 0, - 2 );
+		return { env: [ 0.1, 0.12, 0.16 ], lights: [ sun ], camera: inside ? { fov: 50, pos: [ 1.6, 1.7, - 3.7 ], target: [ - 0.2, 0.2, - 1.6 ] } : { fov: 40, pos: [ 0.3, 1.4, 3.5 ], target: [ 0, 0.4, - 2.5 ] } };
+
+	};
+
+}
+
+export const MATERIAL_SCENES = { caustic_water_point: caustics( 'point', 'water' ), caustic_water_tiny: caustics( 'tiny', 'water' ), caustic_water_sun: caustics( 'sun', 'water' ), caustic_glossy_point: caustics( 'point', 'glossy' ), caustic_glossy_tiny: caustics( 'tiny', 'glossy' ), caustic_glossy_small: caustics( 'small', 'glossy' ), caustic_window: causticWindow( false ), caustic_window_inside: causticWindow( true ), caustic_sun: causticSun, caustic_sun_mirror: causticSunMirror, caustic_small: caustics( 'small' ), caustic_large: caustics( 'large' ), caustic_point: caustics( 'point' ), caustic_tiny: caustics( 'tiny' ), caustic_mirror: caustics( 'small', 'mirror' ), caustic_water: caustics( 'small', 'water' ), shiny_balls: shinyBalls, glass_balls: glassBalls, sky_balls: skyBalls, lamp_balls: lampBalls, open_room: openRoom, layer_balls: layerBalls, coat_balls: coatBalls, sheen_balls: sheenBalls, blend_panes: blendPanes, film_balls: filmBalls, board_panels: boardPanels, brushed_balls: brushedBalls };

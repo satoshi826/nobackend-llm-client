@@ -33,7 +33,7 @@ export const INSTANCE_WORDS = 28;
  * Words of a material: base color, metallic | emission, roughness | the base color texture's number + 1 (0: none),
  * alpha cutoff (0: the surface is whole), alpha, specular | the numbers + 1 of the normal, the metallic-roughness
  * and the emissive texture, the normal texture's scale | what solid glass takes from light for each unit of length
- * (r, g, b), transmission | the index of refraction, 1 for a thin wall (an integer), the one side it has (1: the
+ * (r, g, b), transmission | the index of refraction, 1 for a thin wall and 2 for a pane (an integer), the one side it has (1: the
  * front, −1: the back, 0: both), the sides emission leaves (an integer; 1: the front, 2: the back, added) | the
  * specular colour, the clear coat's strength | the clear coat's roughness, the sheen's colour | the sheen's
  * roughness, 1 where alpha is the share of rays the surface is there for (an integer), iridescence, the film's
@@ -99,6 +99,11 @@ export const FEATURE_DISPERSION = 536870912;
 /** Fog fills the scene (Scene.fog) */
 export const FEATURE_FOG = 1073741824;
 /**
+ * The scene has panes (paneOf) and no fog: paths, ways to a light and the light's kernel cross a pane as though it
+ * were not there, by the share it lets through
+ */
+export const FEATURE_PANES = 2 ** 31;
+/**
  * Words of what a triangle has beyond its attributes, in a scene where a mesh has any of it (after the other tables):
  * the second uvs of its corners (u0, v0, u1, v1 | u2, v2, 2 unused), then r, g, b, alpha of each corner (1 where the
  * mesh has no colours)
@@ -126,6 +131,8 @@ export const FEATURE_CACHE = 262144;
 export const CAUSTIC_LAMP_ANGLE = 0.25;
 /** Below this roughness a metal or clear glass is a link (causticLink) */
 export const CAUSTIC_ROUGHNESS = 0.25;
+/** The most balls the links are gathered in: the light's kernel aims at each */
+export const CAUSTIC_BALLS = 8;
 /**
  * Whether light that meets the material is followed from the lamp's side: a smooth metal or clear glass, by the
  * material's own numbers and not its textures (the shader's causticLink is the same test)
@@ -139,6 +146,21 @@ export const causticLink = (material: Material): boolean => material.roughness <
 const dispersionSpread = (material: Material): number => ((material.transmission ?? 0) > 0 && !thinOf(material) && (material.dispersion ?? 0) > 0 ? ((material.ior ?? 1.5) - 1) * 0.025 * (material.dispersion ?? 0) : 0);
 /** Whether glass is a thin wall: light leaves it where it came in */
 const thinOf = (material: Material): boolean => material.thinWalled === true || (material.ior ?? 1.5) < 1.0001;
+/**
+ * Whether glass is a pane: a smooth thin wall with nothing on it that bends or scatters light, so that what crosses
+ * it keeps its direction and only takes its colour and what it reflects (FEATURE_PANES). Its base colour may have a
+ * texture.
+ */
+const paneOf = (material: Material): boolean =>
+  thinOf(material) &&
+  (material.transmission ?? 0) > 0 &&
+  material.roughness * material.roughness <= 1e-3 &&
+  [material.normalTexture, material.metallicRoughnessTexture, material.roughnessTexture, material.metallicTexture, material.transmissionTexture].every((texture) => texture === undefined) &&
+  !((material.clearcoat ?? 0) > 0 || (material.sheenColor !== undefined && Math.max(...material.sheenColor) > 0) || (material.iridescence ?? 0) > 0 || (material.anisotropy ?? 0) > 0 || (material.diffuseTransmission ?? 0) > 0) &&
+  luminance(material.emission) === 0 &&
+  scatterStrength(material) === 0 &&
+  material.alphaCutoff === undefined &&
+  !material.blend;
 /**
  * The strength of a material's scattering: 0 where it has none (no colour, a black one, or no glass). Glass that
  * scatters inside is not a link: the light's kernel has no medium.
@@ -154,8 +176,9 @@ export function singleScatterAlbedo(albedo: number, anisotropy: number): number 
   const s = Math.min(Math.max(4.09712 + 4.20863 * albedo - Math.sqrt(9.59217 + 41.6808 * albedo + 17.7126 * albedo * albedo), 0), 1);
   return (1 - s * s) / (1 - anisotropy * s * s);
 }
+/** As a u32: FEATURE_PANES is the top bit, which JavaScript's bitwise operators give a minus sign */
 export const ALL_FEATURES =
-  FEATURE_MAPS | FEATURE_SPECULAR | FEATURE_METAL | FEATURE_NORMALS | FEATURE_TRANSMISSION | FEATURE_ENVIRONMENT | FEATURE_PUNCTUAL | FEATURE_SIDES | FEATURE_TINT | FEATURE_COAT | FEATURE_AREA | FEATURE_SHEEN | FEATURE_BLEND | FEATURE_IRIDESCENCE | FEATURE_UV_TRANSFORM | FEATURE_ANISOTROPY | FEATURE_LIGHT_HOLES | FEATURE_UV2 | FEATURE_COLORS | FEATURE_LAYER_MAPS | FEATURE_BACKGROUND | FEATURE_SKY_TURN | FEATURE_COAT_NORMAL | FEATURE_DIFFUSE_TRANSMISSION | FEATURE_SCATTER | FEATURE_DISPERSION | FEATURE_FOG;
+  (FEATURE_MAPS | FEATURE_SPECULAR | FEATURE_METAL | FEATURE_NORMALS | FEATURE_TRANSMISSION | FEATURE_ENVIRONMENT | FEATURE_PUNCTUAL | FEATURE_SIDES | FEATURE_TINT | FEATURE_COAT | FEATURE_AREA | FEATURE_SHEEN | FEATURE_BLEND | FEATURE_IRIDESCENCE | FEATURE_UV_TRANSFORM | FEATURE_ANISOTROPY | FEATURE_LIGHT_HOLES | FEATURE_UV2 | FEATURE_COLORS | FEATURE_LAYER_MAPS | FEATURE_BACKGROUND | FEATURE_SKY_TURN | FEATURE_COAT_NORMAL | FEATURE_DIFFUSE_TRANSMISSION | FEATURE_SCATTER | FEATURE_DISPERSION | FEATURE_FOG | FEATURE_PANES) >>> 0;
 
 /** The textures of a material's layers, in the order of their words in its record */
 const layerTextures = (material: Material): (number | undefined)[] => [
@@ -205,7 +228,9 @@ export const BACKDROP_WORDS = 28;
  * light; where the textures start, where the albedo table starts, where
  * the glass's table starts (0: the scene has no glass), where the environment map's starts (0: it has none); where
  * the triangles' extras start (EXTRA_WORDS; 0: the scene has none), where the backdrop starts (BACKDROP_WORDS; 0:
- * the scene has none), where the fog's words start (FOG_WORDS; 0: the scene has none), 1 unused
+ * the scene has none), where the fog's words start (FOG_WORDS; 0: the scene has none), where the links' balls start
+ * (0: the scene has no FEATURE_CAUSTICS): their number, the power the light's kernel picks its lamps by, 2 unused,
+ * then the centre and radius of each
  */
 export const HEADER_WORDS = 20;
 /**
@@ -223,8 +248,8 @@ export interface PreparedScene {
   textures: TexturePixels;
   /** The FEATURE_ bits of what the scene uses */
   features: number;
-  /** The ball around the surfaces that are links (causticLink): its centre and radius; all zero without FEATURE_CAUSTICS */
-  links: [number, number, number, number];
+  /** Balls around the surfaces that are links (causticLink): the centre and radius of each; none without FEATURE_CAUSTICS */
+  links: [number, number, number, number][];
 }
 
 /** The textures' pixels: `layers` images of width × height, r, g, b, a bytes, one after the other (at least one) */
@@ -473,6 +498,76 @@ function prepareMesh(mesh: Mesh): PreparedMesh {
   return prepared;
 }
 
+/**
+ * Balls around triangles (nine numbers each: the three corners), at most CAUSTIC_BALLS. The triangles are cut in two
+ * by their middles along an axis, again and again where that makes the squares of the boxes' half diagonals add up to
+ * less: from afar the solid angle a ball fills goes with its radius squared. A ball's centre is its box's, its radius
+ * the distance to the farthest corner.
+ */
+export function ballsAround(corners: Float64Array): [number, number, number, number][] {
+  const count = corners.length / 9;
+  const middles = new Float64Array(count * 3);
+  for (let t = 0; t < count; t++) {
+    for (let k = 0; k < 3; k++) middles[t * 3 + k] = at(corners, t * 9 + k) + at(corners, t * 9 + 3 + k) + at(corners, t * 9 + 6 + k);
+  }
+  // The triangles in the order of their middles along each axis, and the group each is in
+  const orders = [0, 1, 2].map((k) => Array.from({ length: count }, (_, t) => t).sort((a, b) => at(middles, a * 3 + k) - at(middles, b * 3 + k) || a - b));
+  const groupOf = new Uint8Array(count);
+  const empty = (): number[] => [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+  const grow = (box: number[], t: number): void => {
+    for (let c = 0; c < 9; c++) {
+      const v = at(corners, t * 9 + c);
+      box[c % 3] = Math.min(at(box, c % 3), v);
+      box[3 + (c % 3)] = Math.max(at(box, 3 + (c % 3)), v);
+    }
+  };
+  const squared = (box: number[]): number => ((at(box, 3) - at(box, 0)) ** 2 + (at(box, 4) - at(box, 1)) ** 2 + (at(box, 5) - at(box, 2)) ** 2) / 4;
+  // A group's best cut: what it takes from the sum, and the triangles that go to a new group
+  const bestCut = (group: number): { gain: number; moved: number[] } => {
+    let best: { gain: number; moved: number[] } = { gain: 0, moved: [] };
+    for (const order of orders) {
+      const members = order.filter((t) => groupOf[t] === group);
+      // The box of the first i + 1 members, for each i; then the box of the rest, from the end
+      const before: number[] = [];
+      const box = empty();
+      for (const t of members) {
+        grow(box, t);
+        before.push(squared(box));
+      }
+      const after = empty();
+      for (let i = members.length - 1; i > 0; i--) {
+        grow(after, at(members, i));
+        const gain = at(before, members.length - 1) - at(before, i - 1) - squared(after);
+        if (gain > best.gain) best = { gain, moved: members.slice(i) };
+      }
+    }
+    return best;
+  };
+  const cuts = [bestCut(0)];
+  while (cuts.length < CAUSTIC_BALLS) {
+    let chosen = -1;
+    cuts.forEach((cut, g) => {
+      if (cut.gain > (cuts[chosen]?.gain ?? 0)) chosen = g;
+    });
+    const cut = cuts[chosen];
+    if (!cut) break;
+    for (const t of cut.moved) groupOf[t] = cuts.length;
+    cuts[chosen] = bestCut(chosen);
+    cuts.push(bestCut(cuts.length));
+  }
+  return cuts.map((_, g) => {
+    const box = empty();
+    for (let t = 0; t < count; t++) if (groupOf[t] === g) grow(box, t);
+    const centre: Vec3 = [(at(box, 0) + at(box, 3)) / 2, (at(box, 1) + at(box, 4)) / 2, (at(box, 2) + at(box, 5)) / 2];
+    let radius = 0;
+    for (let t = 0; t < count; t++) {
+      if (groupOf[t] !== g) continue;
+      for (let c = 0; c < 9; c += 3) radius = Math.max(radius, length(sub([at(corners, t * 9 + c), at(corners, t * 9 + c + 1), at(corners, t * 9 + c + 2)], centre)));
+    }
+    return [...centre, radius * 1.0001];
+  });
+}
+
 export function prepareScene(scene: Scene): PreparedScene {
   const meshes = scene.meshes.map(prepareMesh);
   scene.instances.forEach((instance, i) => {
@@ -513,6 +608,7 @@ export function prepareScene(scene: Scene): PreparedScene {
     if ((material.diffuseTransmission ?? 0) > 0) features |= FEATURE_DIFFUSE_TRANSMISSION;
     if (scatterStrength(material) > 0) features |= FEATURE_SCATTER | (thinOf(material) ? FEATURE_DIFFUSE_TRANSMISSION : 0);
     if (dispersionSpread(material) > 0) features |= FEATURE_DISPERSION;
+    if (paneOf(material) && (features & FEATURE_FOG) === 0) features |= FEATURE_PANES;
   });
   // An instance of a mesh without triangles is left out
   const placed = scene.instances.filter((instance) => (meshes[instance.mesh]?.count ?? 0) > 0);
@@ -641,6 +737,44 @@ export function prepareScene(scene: Scene): PreparedScene {
     lightOwners.push(light.kind === 'directional' ? 2 : 1, 0);
   }
 
+  // The links: the triangles with a material that is one, in balls
+  const linkBox = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+  const linkCorners: number[] = [];
+  const isLink = scene.materials.map(causticLink);
+  placed.forEach((instance) => {
+    const m = meshes[instance.mesh];
+    if (!m || !(m.ownMaterials ? isLink.slice(0, m.lastMaterial + 1).some(Boolean) : isLink[instance.material])) return;
+    const own = asWords(m.triangles);
+    for (let t = 0; t < m.count; t++) {
+      const named = at(own, t * TRIANGLE_WORDS + 7);
+      if (!isLink[named > 0 ? named - 1 : instance.material]) continue;
+      for (let corner = 0; corner < 3; corner++) {
+        const point = transformPoint(instance.transform ?? IDENTITY, [at(m.triangles, t * TRIANGLE_WORDS + corner * 4), at(m.triangles, t * TRIANGLE_WORDS + corner * 4 + 1), at(m.triangles, t * TRIANGLE_WORDS + corner * 4 + 2)]);
+        linkCorners.push(...point);
+        for (let k = 0; k < 3; k++) {
+          linkBox[k] = Math.min(at(linkBox, k), at(point, k));
+          linkBox[3 + k] = Math.max(at(linkBox, 3 + k), at(point, k));
+        }
+      }
+    }
+  });
+  const half = [0, 1, 2].map((k) => (at(linkBox, 3 + k) - at(linkBox, k)) / 2);
+  const middle: Vec3 = [at(linkBox, 0) + at(half, 0), at(linkBox, 1) + at(half, 1), at(linkBox, 2) + at(half, 2)];
+  // The solid angle the emitting triangles fill from there: each one's area, turned and at its distance
+  let lampAngle = 0;
+  for (let i = 0; i < lightCount; i++) {
+    const [corner, e1, e2] = [0, 4, 8].map((k): Vec3 => [at(lightList, i * LIGHT_WORDS + k), at(lightList, i * LIGHT_WORDS + k + 1), at(lightList, i * LIGHT_WORDS + k + 2)]);
+    if (!corner || !e1 || !e2) continue;
+    const to = sub(middle, add(corner, scale(add(e1, e2), 1 / 3)));
+    const distance = length(to);
+    lampAngle += distance > 0 ? Math.abs(dot(cross(e1, e2), to)) / (2 * distance ** 3) : Infinity;
+  }
+  const lamps = lightCount > 0 && lampAngle <= CAUSTIC_LAMP_ANGLE;
+  // (the light's kernel has no fog)
+  const caustics = at(linkBox, 0) <= at(linkBox, 3) && (lamps || punctual.length > 0) && (features & FEATURE_FOG) === 0;
+  const links = caustics ? ballsAround(Float64Array.from(linkCorners)) : [];
+  if (caustics) features |= FEATURE_CAUSTICS | (lamps ? FEATURE_CAUSTIC_LAMPS : 0);
+
   const lightsAt = materialsAt + materials.length * MATERIAL_WORDS;
   const texturesAt = lightsAt + (lightCount + punctual.length) * LIGHT_WORDS;
   const albedoAt = texturesAt + sceneTextures.length * TEXTURE_WORDS;
@@ -656,7 +790,9 @@ export function prepareScene(scene: Scene): PreparedScene {
   const fogEnd = fogAt > 0 ? fogAt + FOG_WORDS : extrasEnd;
   const picture = scene.backgroundMap && pictureTable(scene.backgroundMap);
   const backdropAt = (features & (FEATURE_BACKGROUND | FEATURE_SKY_TURN)) !== 0 ? Math.ceil(fogEnd / 4) * 4 : 0;
-  const tables = new ArrayBuffer(backdropAt > 0 ? (backdropAt + BACKDROP_WORDS) * 4 + (picture?.byteLength ?? 0) : fogEnd * 4);
+  const backdropEnd = backdropAt > 0 ? backdropAt + BACKDROP_WORDS + (picture?.byteLength ?? 0) / 4 : fogEnd;
+  const ballsAt = links.length > 0 ? Math.ceil(backdropEnd / 4) * 4 : 0;
+  const tables = new ArrayBuffer((ballsAt > 0 ? ballsAt + 4 + links.length * 4 : backdropEnd) * 4);
   const floats = new Float32Array(tables);
   const words = new Uint32Array(tables);
   const extent = length([at(sceneBox, 3) - at(sceneBox, 0), at(sceneBox, 4) - at(sceneBox, 1), at(sceneBox, 5) - at(sceneBox, 2)]);
@@ -699,6 +835,15 @@ export function prepareScene(scene: Scene): PreparedScene {
       words.set(new Uint32Array(picture), backdropAt + BACKDROP_WORDS);
     }
   }
+  if (ballsAt > 0) {
+    words[19] = ballsAt;
+    words[ballsAt] = links.length;
+    // As the shader's lampPower has it: a point or spot light by what it sends all round, the sun by the disc the
+    // scene shows it; the emitting triangles where they are covered
+    const lampPower = punctual.reduce((sum, light) => sum + (light.kind === 'directional' ? (luminance(light.irradiance) * Math.PI * extent * extent) / 4 : luminance(light.intensity) * 4 * Math.PI), 0);
+    floats[ballsAt + 1] = lampPower + ((features & FEATURE_CAUSTIC_LAMPS) !== 0 ? Math.PI * totalPower : 0);
+    floats.set(links.flat(), ballsAt + 4);
+  }
   words.set(instanceWords, instancesAt);
   materials.forEach((material, i) => {
     const b = materialsAt + i * MATERIAL_WORDS;
@@ -717,7 +862,7 @@ export function prepareScene(scene: Scene): PreparedScene {
     const ior = material.ior ?? 1.5;
     floats.set([...taken, material.transmission ?? 0, ior], b + 16);
     // At an index of 1 light does not bend: a thin wall is the same, and has no direction that divides by zero
-    words[b + 21] = material.thinWalled || ior < 1.0001 ? 1 : 0;
+    words[b + 21] = (features & FEATURE_PANES) !== 0 && paneOf(material) ? 2 : material.thinWalled || ior < 1.0001 ? 1 : 0;
     floats[b + 22] = material.side === 'front' ? 1 : material.side === 'back' ? -1 : 0;
     words[b + 23] = emittingSides(material);
     words[b + 33] = material.blend ? 1 : 0;
@@ -747,40 +892,5 @@ export function prepareScene(scene: Scene): PreparedScene {
     words[texturesAt + i * TEXTURE_WORDS + 10] = texture.set ?? 0;
     for (let y = 0; y < texture.height; y++) data.set(texture.data.subarray(y * texture.width * 4, (y + 1) * texture.width * 4), ((i * height + y) * width) * 4);
   });
-  // The links: the triangles with a material that is one, in a ball
-  const linkBox = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
-  const isLink = scene.materials.map(causticLink);
-  placed.forEach((instance) => {
-    const m = meshes[instance.mesh];
-    if (!m || !(m.ownMaterials ? isLink.slice(0, m.lastMaterial + 1).some(Boolean) : isLink[instance.material])) return;
-    const own = asWords(m.triangles);
-    for (let t = 0; t < m.count; t++) {
-      const named = at(own, t * TRIANGLE_WORDS + 7);
-      if (!isLink[named > 0 ? named - 1 : instance.material]) continue;
-      for (let corner = 0; corner < 3; corner++) {
-        const point = transformPoint(instance.transform ?? IDENTITY, [at(m.triangles, t * TRIANGLE_WORDS + corner * 4), at(m.triangles, t * TRIANGLE_WORDS + corner * 4 + 1), at(m.triangles, t * TRIANGLE_WORDS + corner * 4 + 2)]);
-        for (let k = 0; k < 3; k++) {
-          linkBox[k] = Math.min(at(linkBox, k), at(point, k));
-          linkBox[3 + k] = Math.max(at(linkBox, 3 + k), at(point, k));
-        }
-      }
-    }
-  });
-  const half = [0, 1, 2].map((k) => (at(linkBox, 3 + k) - at(linkBox, k)) / 2);
-  const middle: Vec3 = [at(linkBox, 0) + at(half, 0), at(linkBox, 1) + at(half, 1), at(linkBox, 2) + at(half, 2)];
-  // The solid angle the emitting triangles fill from there: each one's area, turned and at its distance
-  let lampAngle = 0;
-  for (let i = 0; i < lightCount; i++) {
-    const [corner, e1, e2] = [0, 4, 8].map((k): Vec3 => [at(lightList, i * LIGHT_WORDS + k), at(lightList, i * LIGHT_WORDS + k + 1), at(lightList, i * LIGHT_WORDS + k + 2)]);
-    if (!corner || !e1 || !e2) continue;
-    const to = sub(middle, add(corner, scale(add(e1, e2), 1 / 3)));
-    const distance = length(to);
-    lampAngle += distance > 0 ? Math.abs(dot(cross(e1, e2), to)) / (2 * distance ** 3) : Infinity;
-  }
-  const lamps = lightCount > 0 && lampAngle <= CAUSTIC_LAMP_ANGLE;
-  // (the light's kernel has no fog)
-  const caustics = at(linkBox, 0) <= at(linkBox, 3) && (lamps || punctual.length > 0) && (features & FEATURE_FOG) === 0;
-  const links: PreparedScene['links'] = caustics ? [...middle, Math.hypot(...half) * 1.0001] : [0, 0, 0, 0];
-  if (caustics) features |= FEATURE_CAUSTICS | (lamps ? FEATURE_CAUSTIC_LAMPS : 0);
   return { nodes, triangles, attributes, tables, textures: { width, height, layers, data }, features, links };
 }

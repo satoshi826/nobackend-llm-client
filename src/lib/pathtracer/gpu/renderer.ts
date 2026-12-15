@@ -174,8 +174,13 @@ function paramsBlock(camera: Camera, options: RenderOptions, segments: number): 
   words.set([options.rrStart, options.seed, options.frame, options.surface === 'mitsuba' ? 1 : 0], 16);
   words[24] = segments;
   words[25] = options.sampler === 'independent' ? 1 : 0;
-  floats.set([basis.lens, basis.focus], 26);
+  floats.set([basis.lens, basis.focus, lightPaths(options) / (options.width * options.height)], 26);
   return block;
+}
+
+/** The paths the light's kernel sends for each sample, where it works */
+function lightPaths(options: RenderOptions): number {
+  return Math.max(64, Math.round(options.width * options.height * (typeof options.caustics === 'number' ? options.caustics : CAUSTIC_PATHS)));
 }
 
 export class Renderer {
@@ -254,7 +259,7 @@ export class Renderer {
     if (!made) {
       made = this.device.createComputePipelineAsync({
         layout: this.device.createPipelineLayout({ bindGroupLayouts: [this.layout, this.workLayout] }),
-        compute: { module: this.module, entryPoint: 'main', constants: { FEATURES: features } }
+        compute: { module: this.module, entryPoint: 'main', constants: { FEATURES: features >>> 0 } }
       });
       this.pipelines.set(features, made);
     }
@@ -266,7 +271,7 @@ export class Renderer {
     let made = this.threePipelines.get(features);
     if (!made) {
       const layout = this.device.createPipelineLayout({ bindGroupLayouts: [this.layout, this.workLayout] });
-      made = Promise.all(['trace', 'shade', 'shadow', 'merge', 'flush'].map((entryPoint) => this.device.createComputePipelineAsync({ layout, compute: { module: this.module, entryPoint, constants: { FEATURES: features } } })));
+      made = Promise.all(['trace', 'shade', 'shadow', 'merge', 'flush'].map((entryPoint) => this.device.createComputePipelineAsync({ layout, compute: { module: this.module, entryPoint, constants: { FEATURES: features >>> 0 } } })));
       this.threePipelines.set(features, made);
     }
     return made;
@@ -430,7 +435,7 @@ export class Renderer {
       });
       const features = this.features(scene, camera, options);
       const pipeline = await this.pipeline(features);
-      const light = (features & FEATURE_CAUSTICS) !== 0 ? await this.lightWork(scene, options, features, from?.light) : null;
+      const light = (features & FEATURE_CAUSTICS) !== 0 ? await this.lightWork(options, features, from?.light) : null;
       const choice = this.choice(scene, features);
       this.current = { key, scene, pixels, tilePixels, accum, paths, bindings, pipeline, features, three: null, choice, making: null, cache: (features & FEATURE_CACHE) !== 0 ? this.storage('the cache of light', (CACHE_CELLS + tilePixels + 1) * CELL_BYTES) : null, merged: 0, judged: null, passes: 0, tile: from?.tile ?? 0, samples: options.samples, light };
     }
@@ -578,10 +583,10 @@ export class Renderer {
   }
 
   /** The light's kernel's buffers and pipeline for a render (shader.ts LIGHT) */
-  private async lightWork(scene: Scene, options: RenderOptions, features: number, from?: Checkpoint['light']): Promise<LightWork> {
+  private async lightWork(options: RenderOptions, features: number, from?: Checkpoint['light']): Promise<LightWork> {
     const { device } = this;
     const pixels = options.width * options.height;
-    const paths = Math.max(64, Math.round(pixels * (typeof options.caustics === 'number' ? options.caustics : CAUSTIC_PATHS)));
+    const paths = lightPaths(options);
     const layout = (this.lightLayout ??= device.createBindGroupLayout({
       entries: [
         { binding: 0, visibility: COMPUTE, buffer: { type: 'storage' } },
@@ -593,16 +598,13 @@ export class Renderer {
       const module = (this.lightModule ??= device.createShaderModule({ code: FUNCTIONS + LIGHT }));
       made = device.createComputePipelineAsync({
         layout: device.createPipelineLayout({ bindGroupLayouts: [this.layout, layout] }),
-        compute: { module, entryPoint: 'light', constants: { FEATURES: features } }
+        compute: { module, entryPoint: 'light', constants: { FEATURES: features >>> 0 } }
       });
       this.lightPipelines.set(features, made);
     }
     const sums = this.storage("the light's sums", pixels * 32, from?.sums);
-    const aim = device.createBuffer({ size: 32, usage: UNIFORM | COPY_DST });
-    const block = new ArrayBuffer(32);
-    new Float32Array(block).set(this.upload(scene).prepared.links);
-    new Uint32Array(block)[4] = paths;
-    device.queue.writeBuffer(aim, 0, block);
+    const aim = device.createBuffer({ size: 16, usage: UNIFORM | COPY_DST });
+    device.queue.writeBuffer(aim, 0, new Uint32Array([paths, 0, 0, 0]));
     return {
       sums,
       bindings: device.createBindGroup({
@@ -632,7 +634,7 @@ export class Renderer {
       this.guideModule ??= device.createShaderModule({ code: FUNCTIONS + GUIDES });
       made = device.createComputePipelineAsync({
         layout: device.createPipelineLayout({ bindGroupLayouts: [this.layout] }),
-        compute: { module: this.guideModule, entryPoint: 'guides', constants: { FEATURES: features } }
+        compute: { module: this.guideModule, entryPoint: 'guides', constants: { FEATURES: features >>> 0 } }
       });
       this.guidePipelines.set(features, made);
     }

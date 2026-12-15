@@ -7,7 +7,7 @@
 import { ALBEDO_SIZE, GLASS_IOR_STEP, GLASS_IORS, GLASS_SIZE } from '../albedo.ts';
 import { MAX_DEPTH } from '../bvh.ts';
 import { ENVIRONMENT_HEADER } from '../environment.ts';
-import { ATTRIBUTE_WORDS, CAUSTIC_ROUGHNESS, EXTRA_WORDS, FEATURE_ANISOTROPY, FEATURE_AREA, FEATURE_BACKGROUND, FEATURE_CACHE, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, FEATURE_BLEND, FEATURE_COAT, FEATURE_COAT_NORMAL, FEATURE_COLORS, FEATURE_DIFFUSE_TRANSMISSION, FEATURE_DISPERSION, FEATURE_FOG, FEATURE_UV2, FEATURE_IRIDESCENCE, FEATURE_LAYER_MAPS, FEATURE_LENS, FEATURE_LIGHT_HOLES, FEATURE_UV_TRANSFORM, FEATURE_SHEEN, FEATURE_ENVIRONMENT, FEATURE_MAPS, FEATURE_METAL, FEATURE_NORMALS, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_SCATTER, FEATURE_SKY_TURN, FEATURE_SPECULAR, FEATURE_TINT, FEATURE_TRANSMISSION, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL_WORDS, TEXTURE_WORDS, TRIANGLE_WORDS } from '../prepare.ts';
+import { ATTRIBUTE_WORDS, CAUSTIC_BALLS, CAUSTIC_ROUGHNESS, EXTRA_WORDS, FEATURE_ANISOTROPY, FEATURE_AREA, FEATURE_BACKGROUND, FEATURE_CACHE, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, FEATURE_BLEND, FEATURE_COAT, FEATURE_COAT_NORMAL, FEATURE_COLORS, FEATURE_DIFFUSE_TRANSMISSION, FEATURE_DISPERSION, FEATURE_FOG, FEATURE_PANES, FEATURE_UV2, FEATURE_IRIDESCENCE, FEATURE_LAYER_MAPS, FEATURE_LENS, FEATURE_LIGHT_HOLES, FEATURE_UV_TRANSFORM, FEATURE_SHEEN, FEATURE_ENVIRONMENT, FEATURE_MAPS, FEATURE_METAL, FEATURE_NORMALS, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_SCATTER, FEATURE_SKY_TURN, FEATURE_SPECULAR, FEATURE_TINT, FEATURE_TRANSMISSION, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL_WORDS, TEXTURE_WORDS, TRIANGLE_WORDS } from '../prepare.ts';
 import * as rng from '../rng.ts';
 
 /** The most nodes a ray visits before it is given up (and counted): a broken tree must not hang the GPU */
@@ -66,7 +66,7 @@ export const PATH_HEADER_BYTES = 16;
 /** Where among them the count of paths left for the third kernel is */
 export const QUEUED_OFFSET = 12;
 /** Bytes of the uniform block */
-export const PARAMS_BYTES = 112;
+export const PARAMS_BYTES = 128;
 /**
  * The most scatterings in a row inside a solid (FEATURE_SCATTER) between two surfaces: they do not count against
  * maxBounces, roulette ends almost every path well before this, and a path that gets here ends
@@ -259,6 +259,8 @@ struct Params {
   flags: u32,
   // The lens' radius and the distance of the plane it keeps sharp (FEATURE_LENS)
   lens: f32, focus: f32,
+  // The paths the light's kernel sends for each pixel and sample (FEATURE_CAUSTICS)
+  lightPaths: f32,
 }
 
 struct Node { lo: vec3f, link: u32, hi: vec3f, count: u32 }
@@ -306,11 +308,18 @@ struct PathBuffer {
 const NONE = 0xffffffffu;
 const INF = 3.0e38;
 const PI = 3.14159265358979;
+// A path's instance after it crossed a pane (FEATURE_PANES): its triangle then holds how far along its ray the pane is
+const PANE = 0xfffffffeu;
 
 var<private> steps: u32;
 var<private> cutoffs: u32;
 // What tells a ray's random numbers from another's, for surfaces that are there for a share of the rays
 var<private> rayKey: u32;
+// Panes (FEATURE_PANES): how far along the ray a hit must be at least (a path that crossed one goes on beyond it),
+// and, on a way to a light, whether a pane lets the way go on, and what the panes passed let through
+var<private> rayStart: f32;
+var<private> passPanes: bool;
+var<private> passed: vec3f;
 
 // ---- random numbers (rng.ts)
 
@@ -515,7 +524,8 @@ fn traverseMesh(instance: u32, o: vec3f, d: vec3f, hit: ptr<function, Hit>, skip
   let om = vec3f(dot(tables[ib].xyz, o) + tables[ib].w, dot(tables[ib + 1u].xyz, o) + tables[ib + 1u].w, dot(tables[ib + 2u].xyz, o) + tables[ib + 2u].w);
   let dm = vec3f(dot(tables[ib].xyz, d), dot(tables[ib + 1u].xyz, d), dot(tables[ib + 2u].xyz, d));
   let inv = inverse(dm);
-  let epsilon = tables[1].y;
+  var epsilon = tables[1].y;
+  if (${has(FEATURE_PANES)}) { epsilon = max(epsilon, rayStart); }
   // Two directions across the ray, for the triangles' test: each has a 1 and a 0, and what makes it lie across the
   // ray on the axis the ray runs along most. With the ray they turn the way x, y, z do.
   let size = abs(dm);
@@ -591,6 +601,10 @@ fn traverseMesh(instance: u32, o: vec3f, d: vec3f, hit: ptr<function, Hit>, skip
             let chance = f32(hash32(rayKey ^ hash32(triangle + instance * 0x9e3779b9u)) >> 8u) * ${1 / 16777216};
             if (chance >= baseColorAt(material, triangle, u, v).a) { continue; }
           }
+        }
+        if (${has(FEATURE_PANES)} && passPanes && bitcast<u32>(tables[material + 5u].y) == 2u) {
+          passed *= paneThrough(material, baseColorAt(material, triangle, u, v).rgb, abs(dot(normalize(cross(b - a, c - a)), normalize(dm))));
+          continue;
         }
         (*hit).t = t;
         (*hit).u = u;
@@ -679,6 +693,21 @@ fn occluded(o: vec3f, d: vec3f, tMax: f32, skipInstance: u32, skipTriangle: u32)
   var hit = Hit(tMax, 0.0, 0.0, NONE, NONE);
   traverse(o, d, &hit, skipInstance, skipTriangle, true);
   return hit.instance != NONE;
+}
+
+// What reaches tMax (FEATURE_PANES): nothing where a surface lies before, else what the panes on the way let through
+fn through(o: vec3f, d: vec3f, tMax: f32, skipInstance: u32, skipTriangle: u32) -> vec3f {
+  passPanes = true;
+  passed = vec3f(1.0);
+  let blocked = occluded(o, d, tMax, skipInstance, skipTriangle);
+  passPanes = false;
+  return select(passed, vec3f(0.0), blocked);
+}
+
+// What a pane lets through of the light that meets it at 'cosine', of the colour 'base': what its glass does not
+// reflect, all of it, since a smooth thin wall gives back what its facets lose (the surface's 'through')
+fn paneThrough(material: u32, base: vec3f, cosine: f32) -> vec3f {
+  return base * ((1.0 - tables[material].w) * tables[material + 4u].w * (1.0 - dielectric(cosine, tables[material + 5u].x)));
 }
 
 // ---- the surface (cpu/bsdf.ts)
@@ -1205,8 +1234,12 @@ fn scatter(s: Surface, tangent: vec3f, bitangent: vec3f, ns: vec3f, ng: vec3f, b
 
 // ---- caustics: the light that leaves a lamp, meets a mirror or clear glass first (a link) and reaches the eye
 // Two kernels find it: the path's, which must find the lamp from the link, and the light's (LIGHT), which follows it
-// from the lamp and joins every surface after the link to the eye. For each such path the light's kernel takes
-// causticShare of it and the path's kernel the rest, both from the same numbers, so none is counted twice or lost.
+// from the lamp and joins every rough surface after the link to the eye. Each such path is shared by the densities
+// with which the two would make it, both worked out from the same numbers, so none is counted twice or lost: the
+// eye's, with which it saw the first surface and left it (eyeBits), and the lamp's, with which the light's kernel
+// picked the point on the lamp and the direction to the first link (lampDensity; punctualDensity for a light without
+// a size). A path whose first surface is a link is the path's kernel's alone: joined there the light's kernel would
+// weigh a surface that sends light almost one way only.
 
 // A surface is a link when its material is smooth and a metal or glass, by the material's own numbers and not its
 // textures: prepare.ts (causticLink) says the same, and tells the light's kernel where the links are
@@ -1220,19 +1253,104 @@ fn causticLink(material: u32) -> bool {
   return tables[material + 1u].w < ${CAUSTIC_ROUGHNESS} && (tables[material].w > 0.5 || clear);
 }
 
-// The path's kernel's share of a lamp its own ray finds, from a path's bounce word: its scatterings so far, above
-// them the light's kernel's share (causticShare), and in the top bit whether the surface it left is a link. All of
-// it, but where the light's kernel finds the path too: after a link, two scatterings or more from the eye.
-fn causticOwn(word: u32) -> f32 {
-  if (!(${has(FEATURE_CAUSTIC_LAMPS)})) { return 1.0; }
-  let taken = ((word >> 16u) & 0x7fffu) * (word >> 31u) * u32((word & 0x1fffu) >= 2u);
-  return f32(32767u - taken) * ${1 / 32767};
+// The balls around the links (prepare.ts): how many there are, and where the first is in the tables. Before them:
+// the power the light's kernel picks its lamps by.
+fn linkBalls() -> vec2u {
+  let at = tableWord(19u) >> 2u;
+  return vec2u(bitcast<u32>(tables[at].x), at + 1u);
 }
 
-// The light's kernel's share, in 32767ths, where the path's kernel left the surface seen in a direction it chose
-// with the density pdf: all on a rough surface (a small density), none in a mirror
-fn causticShare(pdf: f32) -> u32 {
-  return u32(32767.0 * (1.0 - smoothstep(0.5, 2.0, pdf)) + 0.5);
+// The cone of directions from a point to a ball: its axis, and 1 − the cosine of its half angle (2 from inside the
+// ball: every direction)
+fn coneTo(start: vec3f, ball: vec4f) -> vec4f {
+  let to = ball.xyz - start;
+  let d2 = dot(to, to);
+  let r2 = ball.w * ball.w;
+  if (!(d2 > r2)) { return vec4f(0.0, 0.0, 1.0, 2.0); }
+  // (without the loss of 1 − sqrt(1 − x) for a small ball)
+  let x = r2 / d2;
+  return vec4f(to / sqrt(d2), x / (1.0 + sqrt(1.0 - x)));
+}
+
+// Whether a direction is in a cone: by the sine, which keeps its digits in a narrow one
+fn inCone(direction: vec3f, cone: vec4f) -> bool {
+  let across = cross(direction, cone.xyz);
+  return cone.w >= 2.0 || (dot(direction, cone.xyz) > 0.0 && dot(across, across) <= cone.w * (2.0 - cone.w));
+}
+
+// The density over solid angle with which the light's kernel aims from a point in a direction (LIGHT, aimFrom): the
+// number of the balls' cones it is in over the sum of their solid angles
+fn aimDensity(start: vec3f, direction: vec3f) -> f32 {
+  let balls = linkBalls();
+  var sum = 0.0;
+  var count = 0u;
+  for (var i = 0u; i < balls.x; i++) {
+    let cone = coneTo(start, tables[balls.y + i]);
+    sum += cone.w;
+    count += u32(inCone(direction, cone));
+  }
+  return f32(count) / (2.0 * PI * sum);
+}
+
+// The density with which the light's kernel leaves an emitting triangle at a point, towards a direction at 'cosine'
+// to its normal: the point's over the area (by the luminance its material emits), the direction's over solid angle,
+// turned into one over the area across the direction
+fn lampDensity(at: vec3f, toward: vec3f, cosine: f32, emitted: f32) -> f32 {
+  return PI * emitted / tables[(tableWord(19u) >> 2u)].y * aimDensity(at, toward) / abs(cosine);
+}
+
+// The density with which the light's kernel reaches a point on a link from a light without a size (but for its
+// density of leaving the link, which the path's kernel's of looking for the light from there stands for): from a
+// point or spot light at 'dist' the direction's over the area across it, from the sun (dist INF) the point's over
+// the plane across the sun
+fn punctualDensity(at: vec3f, wi: vec3f, dist: f32) -> f32 {
+  if (dist == INF) { return sunDensity(at, -wi); }
+  return aimDensity(at + wi * dist, -wi) / (dist * dist);
+}
+
+// The density over the plane across the sun ('along': its direction) with which the light's kernel starts a path on
+// the line through a point (LIGHT): the number of the balls' discs the line passes through over their areas
+fn sunDensity(at: vec3f, along: vec3f) -> f32 {
+  let balls = linkBalls();
+  var area = 0.0;
+  var count = 0u;
+  for (var i = 0u; i < balls.x; i++) {
+    let ball = tables[balls.y + i];
+    let off = at - ball.xyz;
+    let across = off - along * dot(off, along);
+    area += ball.w * ball.w;
+    count += u32(dot(across, across) <= ball.w * ball.w);
+  }
+  return f32(count) / (PI * area);
+}
+
+// The density with which the path's kernel sees a point first and leaves it towards the light (pdf: the direction's),
+// over the area across its way to the camera and for the whole film (causticWeight counts the light's paths for each
+// pixel): as a number of 15 bits, of its logarithm, so that it fits in the bounce word. From the camera's centre, also
+// with a lens.
+fn eyeBits(at: vec3f, pdf: f32) -> u32 {
+  let to = at - params.camPos;
+  let d2 = dot(to, to);
+  let cosine = dot(to, params.camForward) / sqrt(d2);
+  let film = 4.0 * length(params.camRight) * length(params.camUp);
+  let density = pdf / (film * cosine * cosine * cosine * d2);
+  return u32(clamp((log2(density) + 64.0) * 256.0, 0.0, 32767.0));
+}
+
+// The light's kernel's share of a path, from the two densities (power heuristic), its paths for each of the path's
+// kernel's counted
+fn causticWeight(bits: u32, lamp: f32) -> f32 {
+  let ratio = params.lightPaths * lamp / exp2(f32(bits) * ${1 / 256} - 64.0);
+  return select(1.0 / (1.0 + 1.0 / (ratio * ratio)), 0.0, !(ratio > 0.0));
+}
+
+// The path's kernel's share of an emitting triangle its own ray finds at a point, from a path's bounce word: its
+// scatterings so far, above them the eye's density (eyeBits), and in the top bit whether the surface it left is a
+// link. All of it, but where the light's kernel finds the path too: after a link, two scatterings or more from the
+// eye.
+fn causticOwn(word: u32, at: vec3f, toward: vec3f, cosine: f32, emitted: f32) -> f32 {
+  if (!(${has(FEATURE_CAUSTIC_LAMPS)}) || (word >> 31u) == 0u || (word & 0x1fffu) < 2u) { return 1.0; }
+  return 1.0 - causticWeight((word >> 16u) & 0x7fffu, lampDensity(at, toward, cosine, emitted));
 }
 
 // ---- fog (FEATURE_FOG)
@@ -1656,7 +1774,11 @@ fn normalMapped(texture: u32, scale: f32, n: vec3f, e1: vec3f, e2: vec3f, hit: H
 // The nearest hit of the path's ray
 fn nearest(path: Path, key: u32, index: u32) -> Hit {
   rayKey = hash32(key ^ hash32(index + (path.bounce & 0x1fffu) * 0x9e3779b9u)) & 0xfffffffcu;
-  return closest(path.origin, path.direction, INF, path.instance, path.triangle);
+  // A path that crossed a pane goes on beyond it, from where it came
+  if (${has(FEATURE_PANES)} && path.instance == PANE) { rayStart = bitcast<f32>(path.triangle) + tables[1].y; }
+  let hit = closest(path.origin, path.direction, INF, path.instance, path.triangle);
+  rayStart = 0.0;
+  return hit;
 }
 
 // Takes the path over the surface its ray has hit. lamps: the ways to a light from there (lit() looks along them):
@@ -1743,14 +1865,12 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
   // This segment's ray, and after it (+ 1, 2, 3) the shadow rays from its end
   // The scatterings so far (13 bits); above them which of red, green and blue the path carries (bits 13 and 14: 1, 2,
   // 3; 0 all three; FEATURE_DISPERSION), and whether the path has only gone through glass since the camera (bit 15,
-  // FEATURE_BACKGROUND). Above those, where the light's kernel works too (FEATURE_CAUSTICS): the share that kernel
-  // takes of a lamp this path finds by way of a link, in 32767ths (causticShare), and in the top bit whether the
-  // surface the path is leaving is a link
+  // FEATURE_BACKGROUND). Above those, where the light's kernel works too (FEATURE_CAUSTICS): the density with which
+  // the path saw its first surface and left it (eyeBits), and in the top bit whether the surface the path is leaving
+  // is a link
   let bounce = (*path).bounce & 0x1fffu;
   var share = ((*path).bounce >> 16u) & 0x7fffu;
   var link = false;
-  // What is this kernel's of a lamp looked for from this point (of one the path's own ray finds: causticOwn)
-  var ownLamp = 1.0;
   let segmentKey = hash32(key ^ hash32(index + bounce * 0x9e3779b9u)) & 0xfffffffcu;
   // Fog: inside its box, and not inside solid glass, the path may scatter on the way at 'reach' instead of meeting
   // what it hit. It is free to go every way alike; what arrives there is looked for as at a surface.
@@ -1771,6 +1891,9 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
   // on, and the camera's own ray does not see them. Weighed against finding the same point from the path's last
   // point, as a hit on an emitting triangle is.
   if (${has(FEATURE_AREA)} && (*path).lastPdf >= 0.0) {
+    // Beyond a pane the path crossed: those before it were found then
+    var start = 0.0;
+    if (${has(FEATURE_PANES)} && (*path).instance == PANE) { start = bitcast<f32>((*path).triangle); }
     let first = (tableWord(2u) >> 2u) + (tableWord(3u) - 2u * tableWord(11u)) * ${LIGHT_WORDS / 4}u;
     for (var i = 0u; i < 2u * tableWord(11u); i++) {
       let lb = first + i * ${LIGHT_WORDS / 4}u;
@@ -1784,10 +1907,11 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
       let q = cross(s, e1);
       let v = dot(direction, q) / det;
       let t = dot(e2, q) / det;
-      if (!(u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > 0.0 && t < reach)) { continue; }
+      if (!(u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > start && t < reach)) { continue; }
       let emission = tables[lb + 3u].xyz;
       let lightPdf = luminance(emission) * t * t / (tables[1].x * -dot(normalize(cross(e1, e2)), direction));
-      (*path).radiance += (*path).throughput * emission * (causticOwn((*path).bounce) * powerHeuristic((*path).lastPdf, lightPdf));
+      let own = causticOwn((*path).bounce, origin + direction * t, -direction, dot(normalize(cross(e1, e2)), direction), luminance(emission));
+      (*path).radiance += (*path).throughput * emission * (own * powerHeuristic((*path).lastPdf, lightPdf));
     }
   }
   // The environment map, where the scene has one: a point on a light is looked for there with the chance skyShare
@@ -1926,7 +2050,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
       let lightPdf = power * hit.t * hit.t / (totalPower * -dot(ng, direction));
       weight = powerHeuristic((*path).lastPdf, lightPdf);
     }
-    (*path).radiance += (*path).throughput * sp.emission * (weight * causticOwn((*path).bounce));
+    (*path).radiance += (*path).throughput * sp.emission * (weight * causticOwn((*path).bounce, origin + direction * hit.t, -direction, dot(ng, direction), power));
   }
   // Solid glass takes from the light that crosses it, by the length of the way inside (Beer's law). A ray that meets
   // the glass from behind has come that way.
@@ -1938,6 +2062,22 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
     ior = tables[sp.material + 5u].x;
     thin = bitcast<u32>(tables[sp.material + 5u].y) != 0u;
     if (glass.w > 0.0 && !thin && !sp.front && !scattering) { (*path).throughput *= exp(-glass.xyz * hit.t); }
+  }
+  // A pane (FEATURE_PANES): the path crosses it as though it were not there, with the chance it lets light through,
+  // and goes on from where it came, beyond it (nearest); else it meets only what the pane reflects. A word of 0 would
+  // start the path again: at the first segment it says the path has only gone through glass.
+  var pane = false;
+  if (${has(FEATURE_PANES)} && bitcast<u32>(tables[sp.material + 5u].y) == 2u) {
+    let chance = paneThrough(sp.material, vec3f(1.0), abs(dot(direction, ng))).x;
+    if (independent(hash32(key ^ hash32(hit.triangle + hit.instance * 0x9e3779b9u)), index, bounce) < chance) {
+      (*path).throughput *= sp.base;
+      (*path).instance = PANE;
+      (*path).triangle = bitcast<u32>(hit.t);
+      if (bounce == 0u) { (*path).bounce |= 0x8000u; }
+      return true;
+    }
+    (*path).throughput /= 1.0 - chance;
+    pane = true;
   }
   if (${has(FEATURE_DISPERSION)}) {
     // Glass that bends colours apart: from the first such glass on, the path carries one of red, green and blue,
@@ -1983,7 +2123,6 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
   if (bounce >= params.maxBounces) { return false; }
   if (${has(FEATURE_CAUSTICS)} && bounce >= 1u) {
     link = causticLink(sp.material);
-    if (link) { ownLamp = 1.0 - f32(share) / 32767.0; }
   }
 
 ${SHADING('return false;')}  let pos = origin + direction * hit.t;
@@ -1995,6 +2134,7 @@ ${SHADING('return false;')}  let pos = origin + direction * hit.t;
   // Whether light from the far side of the surface counts: glass lets it through, and so may the diffuse part
   var farSide = ${has(FEATURE_TRANSMISSION)} && glass.w > 0.0;
   if (${has(FEATURE_DIFFUSE_TRANSMISSION)}) { farSide = farSide || luminance(surface.crosses) > 0.0; }
+  if (${has(FEATURE_PANES)} && pane) { farSide = false; }
 
   // A point on a light: in the sky or on an emitting triangle
   let lightCount = tableWord(3u);
@@ -2036,9 +2176,9 @@ ${SHADING('return false;')}  let pos = origin + direction * hit.t;
     if (cosLight > 0.0 && (dot(wi, ng) > 0.0 || farSide)) {
       let bsdf = scatter(surface, tangent, bitangent, ns, ng, bent, wo, wi);
       let lightPdf = luminance(tables[lb + 3u].xyz) * dist * dist / (totalPower * cosLight);
-      // The light's kernel has a share of a lamp that is a surface only where it covers those
+      // After a link the light's kernel has a share of an emitting triangle, where it covers those
       var ownSurface = 1.0;
-      if (${has(FEATURE_CAUSTIC_LAMPS)}) { ownSurface = ownLamp; }
+      if (${has(FEATURE_CAUSTIC_LAMPS)} && link) { ownSurface = 1.0 - causticWeight(share, lampDensity(pos + toLight, -wi, cosLight, luminance(tables[lb + 3u].xyz))); }
       if (bsdf.pdf > 0.0 && ownSurface > 0.0) {
         (*lamps)[0] = Shadow(wi, dist * (1.0 - 1e-4), (*path).throughput * bsdf.value * radiance * (ownSurface * powerHeuristic(lightPdf, bsdf.pdf) / lightPdf), segmentKey + 2u);
       }
@@ -2070,15 +2210,18 @@ ${SHADING('return false;')}  let pos = origin + direction * hit.t;
     }
     if (chosen > 0.0) {
       let bsdf = scatter(surface, tangent, bitangent, ns, ng, bent, wo, light.wi);
-      if (bsdf.pdf > 0.0 && ownLamp > 0.0) {
-        (*lamps)[1] = Shadow(light.wi, light.dist * (1.0 - 1e-4), (*path).throughput * bsdf.value * light.irradiance * (total / chosen * ownLamp), segmentKey + 3u);
+      // After a link the light's kernel has a share of it
+      var own = 1.0;
+      if (link) { own = 1.0 - causticWeight(share, bsdf.pdf * punctualDensity(pos, light.wi, light.dist)); }
+      if (bsdf.pdf > 0.0 && own > 0.0) {
+        (*lamps)[1] = Shadow(light.wi, light.dist * (1.0 - 1e-4), (*path).throughput * bsdf.value * light.irradiance * (total / chosen * own), segmentKey + 3u);
       }
     }
   }
 
   // The direction to go on in
   let wiLocal = sampleBsdf(surface, wo, random(key, index, dim + ${rng.DIM_LOBE}u), random(key, index, dim + ${rng.DIM_BSDF_U}u), random(key, index, dim + ${rng.DIM_BSDF_V}u));
-  if (wiLocal.z == 0.0) { return false; }
+  if (wiLocal.z == 0.0 || (${has(FEATURE_PANES)} && pane && wiLocal.z < 0.0)) { return false; }
   var wi = tangent * wiLocal.x + bitangent * wiLocal.y + ns * wiLocal.z;
   // A reflected direction leaves above the true surface, one through glass below it
   let above = dot(wi, ng);
@@ -2089,8 +2232,8 @@ ${SHADING('return false;')}  let pos = origin + direction * hit.t;
   let bsdf = scatter(surface, tangent, bitangent, ns, ng, bent, wo, wi);
   if (!(bsdf.pdf > 0.0)) { return false; }
   (*path).throughput *= bsdf.value / bsdf.pdf;
-  // From the first surface on, the light's kernel takes the less of a lamp found the better this direction was chosen
-  if (${has(FEATURE_CAUSTICS)} && bounce == 0u) { share = causticShare(bsdf.pdf); }
+  // The density the light's kernel's share of what is found after a link is weighed against
+  if (${has(FEATURE_CAUSTICS)} && bounce == 0u) { share = select(eyeBits(pos, bsdf.pdf), 32767u, causticLink(sp.material)); }
   // A path that goes on through glass from the camera, or from glass it reached so, still sees the background
   var seen = 0u;
   if (${has(FEATURE_BACKGROUND)} && wiLocal.z < 0.0 && (bounce == 0u || ((*path).bounce & 0x8000u) != 0u)) { seen = 0x8000u; }
@@ -2122,7 +2265,11 @@ fn lit(path: ptr<function, Path>, lamps: array<Shadow, 2>) {
     rayKey = lamp.key;
     var brings = lamp.brings;
     if (${has(FEATURE_FOG)}) { brings *= fogThrough((*path).origin, lamp.wi, lamp.dist); }
-    if (!occluded((*path).origin, lamp.wi, lamp.dist, (*path).instance, (*path).triangle)) { (*path).radiance += brings; }
+    if (${has(FEATURE_PANES)}) {
+      (*path).radiance += brings * through((*path).origin, lamp.wi, lamp.dist, (*path).instance, (*path).triangle);
+    } else if (!occluded((*path).origin, lamp.wi, lamp.dist, (*path).instance, (*path).triangle)) {
+      (*path).radiance += brings;
+    }
   }
 }
 
@@ -2455,8 +2602,6 @@ export const SPLAT_UNIT = 1024;
 
 export const LIGHT = /* wgsl */ `
 struct Aim {
-  // The ball around the scene's links: its centre and its radius
-  links: vec4f,
   paths: u32,
 }
 @group(1) @binding(0) var<storage, read_write> splats: array<atomic<u32>>;
@@ -2471,27 +2616,34 @@ fn around(n: vec3f, local: vec3f) -> vec3f {
   return vec3f(1.0 + sgn * n.x * n.x * fa, sgn * fb, -sgn * n.x) * local.x + vec3f(fb, sgn + n.y * n.y * fa, -n.y) * local.y + n * local.z;
 }
 
-// A direction from a point towards the links' ball, each as likely as another, and the solid angle they fill (from
-// inside the ball: every direction)
+// A direction from a point towards the links: a ball picked by the solid angle it fills and a direction in its cone,
+// each as likely as another. The direction's density is the number of cones it is in over the sum of their solid
+// angles; solid is 1 over that.
 struct Aimed {
   direction: vec3f,
   solid: f32,
 }
-fn aimFrom(start: vec3f, u1: f32, u2: f32) -> Aimed {
-  let to = aim.links.xyz - start;
-  let d2 = dot(to, to);
-  let r2 = aim.links.w * aim.links.w;
-  var axis = vec3f(0.0, 0.0, 1.0);
-  var spread = 2.0;
-  if (d2 > r2) {
-    axis = to / sqrt(d2);
-    // 1 − the cosine of the cone's half angle, without the loss of 1 − sqrt(1 − x) for a small ball
-    let x = r2 / d2;
-    spread = x / (1.0 + sqrt(1.0 - x));
+fn aimFrom(start: vec3f, pick: f32, u1: f32, u2: f32) -> Aimed {
+  let balls = linkBalls();
+  var cones: array<vec4f, ${CAUSTIC_BALLS}>;
+  var sum = 0.0;
+  for (var i = 0u; i < balls.x; i++) {
+    cones[i] = coneTo(start, tables[balls.y + i]);
+    sum += cones[i].w;
   }
-  let z = 1.0 - u1 * spread;
+  var left = pick * sum;
+  var picked = 0u;
+  for (; picked + 1u < balls.x; picked++) {
+    if (left < cones[picked].w) { break; }
+    left -= cones[picked].w;
+  }
+  let cone = cones[picked];
+  let z = 1.0 - u1 * cone.w;
   let ring = sqrt(max(0.0, 1.0 - z * z));
-  return Aimed(around(axis, vec3f(ring * cos(2.0 * PI * u2), ring * sin(2.0 * PI * u2), z)), 2.0 * PI * spread);
+  let direction = around(cone.xyz, vec3f(ring * cos(2.0 * PI * u2), ring * sin(2.0 * PI * u2), z));
+  var count = 0u;
+  for (var i = 0u; i < balls.x; i++) { count += u32(i == picked || inCone(direction, cones[i])); }
+  return Aimed(direction, 2.0 * PI * sum / f32(count));
 }
 
 // A surface as the path's kernel would have it for a ray that arrived along 'direction'
@@ -2561,6 +2713,13 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
   let nth = params.sliceStart + id.x;
   let round = params.tileStart + nth / aim.paths;
   let key = pixelKey(params.seed ^ 0x6c696768u, params.frame, nth % aim.paths);
+  // What the path is made of is drawn from one sequence (random) for all the paths of all rounds, the path's number
+  // in it its index: the paths of a round, and the rounds, fill the lamps and the directions evenly. By dimension:
+  // the point on the lamp or the direction from a point (0, 1), the lamp (2), the ball (3; from an emitting
+  // triangle 6), the direction from an emitting triangle (4, 5); then at each link a direction (+ 0, 1), the lobe
+  // (+ 2), whether the path goes on (+ 3) and a point on the lens (+ 4, 5).
+  let sequence = pixelKey(params.seed ^ 0x6c696768u, params.frame, NONE);
+  let sample = round * aim.paths + nth % aim.paths;
   cutoffs = 0u;
 
   // A lamp: a light without a size, or where those are covered an emitting triangle (a rectangle of light is two)
@@ -2575,16 +2734,21 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
   }
   let total = trianglePower + pointPower;
   if (!(total > 0.0)) { return; }
-  let u = independent(key, round, 0u) * total;
-  let u1 = independent(key, round, 1u);
-  let u2 = independent(key, round, 2u);
+  let u = random(sequence, sample, 2u) * total;
+  let u1 = random(sequence, sample, 0u);
+  let u2 = random(sequence, sample, 1u);
   var origin: vec3f;
   var direction: vec3f;
   var beta: vec3f;
-  // A point or spot light's range (0: none), and whether the lamp is one
+  // A point or spot light's range (0: none), whether the lamp is one, and whether it is a light without a size
   var range = 0.0;
   var point = false;
+  var punctual = false;
+  // The density with which the path is made (lampDensity; from a light without a size, punctualDensity times the
+  // density of looking for the light from the first link)
+  var density = 0.0;
   if (u < pointPower) {
+    punctual = true;
     var left = u;
     var lb = 0u;
     var power = 0.0;
@@ -2598,14 +2762,33 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
     let cone = tables[lb + 2u];
     let color = tables[lb + 3u].xyz * (total / power);
     if (bitcast<u32>(cone.w) == 2u) {
-      // The sun: from outside the scene, through the disc the links' ball shows it
-      let r = aim.links.w * sqrt(u1);
+      // The sun: from outside the scene, through the disc a links' ball shows it, picked by its area. A point's
+      // density over the plane across the sun is the number of discs it is in over their areas.
       direction = axis.xyz;
-      origin = aim.links.xyz + around(direction, vec3f(r * cos(2.0 * PI * u2), r * sin(2.0 * PI * u2), 0.0)) - direction * (extent + aim.links.w);
-      beta = color * (PI * aim.links.w * aim.links.w);
+      let balls = linkBalls();
+      var area = 0.0;
+      for (var i = 0u; i < balls.x; i++) { area += tables[balls.y + i].w * tables[balls.y + i].w; }
+      var left = random(sequence, sample, 3u) * area;
+      var picked = 0u;
+      for (; picked + 1u < balls.x; picked++) {
+        let r = tables[balls.y + picked].w;
+        if (left < r * r) { break; }
+        left -= r * r;
+      }
+      let ball = tables[balls.y + picked];
+      let r = ball.w * sqrt(u1);
+      let on = ball.xyz + around(direction, vec3f(r * cos(2.0 * PI * u2), r * sin(2.0 * PI * u2), 0.0));
+      var count = 0u;
+      for (var i = 0u; i < balls.x; i++) {
+        let off = on - tables[balls.y + i].xyz;
+        let across = off - direction * dot(off, direction);
+        count += u32(i == picked || dot(across, across) <= tables[balls.y + i].w * tables[balls.y + i].w);
+      }
+      origin = on - direction * (extent + ball.w);
+      beta = color * (PI * area / f32(count));
     } else {
       origin = tables[lb].xyz;
-      let aimed = aimFrom(origin, u1, u2);
+      let aimed = aimFrom(origin, random(sequence, sample, 3u), u1, u2);
       direction = aimed.direction;
       let cosine = dot(direction, axis.xyz);
       var share = aimed.solid;
@@ -2629,10 +2812,11 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
     let material = bitcast<u32>(tables[lb + 3u].w) >> 2u;
     let radiance = lampAt(material, bitcast<u32>(tables[lb + 2u].w), su * (1.0 - u2), su * u2);
     let on = tables[lb].xyz + le1 * (su * (1.0 - u2)) + le2 * (su * u2);
-    let aimed = aimFrom(on, independent(key, round, 3u), independent(key, round, 4u));
+    let aimed = aimFrom(on, random(sequence, sample, 6u), random(sequence, sample, 4u), random(sequence, sample, 5u));
     direction = aimed.direction;
     let n = normalize(cross(le1, le2));
     let cosine = dot(n, direction);
+    density = lampDensity(on, direction, cosine, luminance(tables[lb + 3u].xyz));
     var sides = 1u;
     if (${has(FEATURE_SIDES)}) { sides = bitcast<u32>(tables[material + 5u].w); }
     if ((sides & select(2u, 1u, cosine > 0.0)) == 0u) { return; }
@@ -2644,10 +2828,29 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
   var skipInstance = NONE;
   var skipTriangle = NONE;
   let film = 4.0 * length(params.camRight) * length(params.camUp);
+  let start = origin;
   // links: the surfaces passed so far
   for (var links = 0u; links < params.maxBounces; links++) {
     rayKey = hash32(key ^ hash32(round + (links + 1u) * 0x9e3779b9u)) & 0xfffffffcu;
-    let hit = closest(origin, direction, INF, skipInstance, skipTriangle);
+    var hit = closest(origin, direction, INF, skipInstance, skipTriangle);
+    // Panes (FEATURE_PANES), as the path's kernel takes them: crossed as though they were not there, with the chance
+    // each lets light through; one not crossed only reflects
+    var pane = false;
+    if (${has(FEATURE_PANES)}) {
+      for (var crossed = 0u; crossed < 16u && hit.instance != NONE; crossed++) {
+        let sp = surfaceAt(hit, direction);
+        if (bitcast<u32>(tables[sp.material + 5u].y) != 2u) { break; }
+        let chance = paneThrough(sp.material, vec3f(1.0), abs(dot(direction, sp.ng))).x;
+        if (!(independent(hash32(key ^ hash32(hit.triangle + hit.instance * 0x9e3779b9u)), sample, links) < chance)) {
+          beta /= 1.0 - chance;
+          pane = true;
+          break;
+        }
+        beta *= sp.base;
+        origin += direction * hit.t;
+        hit = closest(origin, direction, INF, hit.instance, hit.triangle);
+      }
+    }
     if (hit.instance == NONE) { break; }
     let pos = origin + direction * hit.t;
     let toLight = -direction;
@@ -2656,20 +2859,21 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
     let cosIn = max(abs(dot(toLight, a.ng)), 1e-4);
     if (links == 0u && point) {
       // As punctualAt has a point's light: none past its range, and no brighter than at 10 cm
+      let far = distance(start, pos);
       if (range > 0.0) {
-        let fade = clamp(1.0 - pow(hit.t / range, 4.0), 0.0, 1.0);
+        let fade = clamp(1.0 - pow(far / range, 4.0), 0.0, 1.0);
         beta *= fade * fade;
       }
-      beta *= min(1.0, hit.t * hit.t / 0.01);
+      beta *= min(1.0, far * far / 0.01);
     }
-    if (links >= 1u) {
+    if (links >= 1u && !a.link) {
       // Joined to the eye: the pixel the point shows in, and what the path's kernel would make of this light there.
       // With a lens, to a point of it: the pixel is where the ray from there through the point meets the plane kept
       // sharp, as the pinhole sees that place.
       var eye = params.camPos;
       var offset = vec3f(0.0);
       if (${has(FEATURE_LENS)}) {
-        offset = lensPoint(independent(key, round, 12u + links * 8u), independent(key, round, 13u + links * 8u));
+        offset = lensPoint(random(sequence, sample, 12u + links * 8u), random(sequence, sample, 13u + links * 8u));
         eye += offset;
       }
       let toEye = eye - pos;
@@ -2690,10 +2894,21 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
           if (c.ok) {
             let bsdf = scatter(c.surface, c.tangent, c.bitangent, c.ns, c.ng, c.bent, c.wo, toLight);
             rayKey += 1u;
-            if (bsdf.pdf > 0.0 && !occluded(pos, we, dist * (1.0 - 1e-4), hit.instance, hit.triangle)) {
+            var open = false;
+            var panes = vec3f(1.0);
+            if (bsdf.pdf > 0.0) {
+              if (${has(FEATURE_PANES)}) {
+                panes = through(pos, we, dist * (1.0 - 1e-4), hit.instance, hit.triangle);
+                open = any(panes > vec3f(0.0));
+              } else {
+                open = !occluded(pos, we, dist * (1.0 - 1e-4), hit.instance, hit.triangle);
+              }
+            }
+            if (open) {
               let cosEye = depth / dist;
-              let weight = f32(causticShare(bsdf.pdf)) / 32767.0;
-              let value = beta * bsdf.value * (abs(dot(we, c.ng)) * weight / (cosIn * dist * dist * cosEye * cosEye * cosEye * film));
+              let weight = causticWeight(eyeBits(pos, bsdf.pdf), density);
+              var value = beta * bsdf.value * (abs(dot(we, c.ng)) * weight / (cosIn * dist * dist * cosEye * cosEye * cosEye * film));
+              if (${has(FEATURE_PANES)}) { value *= panes; }
               let pixel = min(u32(py * f32(params.height)), params.height - 1u) * params.width + min(u32(px * f32(params.width)), params.width - 1u);
               if (finite(value)) { splat(pixel, value, rayKey ^ 0x51ed27u); }
             }
@@ -2704,8 +2919,8 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
     // A lamp's light that meets a rough surface first is the path's kernel's alone
     if (!a.ok || (links == 0u && !a.link)) { break; }
     let dim = 8u + links * 8u;
-    let wiLocal = sampleBsdf(a.surface, a.wo, independent(key, round, dim), independent(key, round, dim + 1u), independent(key, round, dim + 2u));
-    if (wiLocal.z == 0.0) { break; }
+    let wiLocal = sampleBsdf(a.surface, a.wo, random(sequence, sample, dim + 2u), random(sequence, sample, dim), random(sequence, sample, dim + 1u));
+    if (wiLocal.z == 0.0 || (${has(FEATURE_PANES)} && pane && wiLocal.z < 0.0)) { break; }
     var wi = a.tangent * wiLocal.x + a.bitangent * wiLocal.y + a.ns * wiLocal.z;
     let above = dot(wi, a.ng);
     if (!(above * wiLocal.z > 0.0)) {
@@ -2718,12 +2933,15 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
     let b = shadeFor(hit, -wi);
     if (!b.ok) { break; }
     let back = scatter(b.surface, b.tangent, b.bitangent, b.ns, b.ng, b.bent, b.wo, toLight);
+    // From a light without a size: what the path's kernel's density of looking for it from this first link is
+    // weighed against (punctualDensity)
+    if (links == 0u && punctual) { density = back.pdf * select(sunDensity(pos, direction), aimDensity(start, direction) / dot(pos - start, pos - start), point); }
     let before = max(beta.x, max(beta.y, beta.z));
     beta *= back.value * (abs(dot(wi, b.ng)) / (cosIn * sampled.pdf));
     // Past the first link a path goes on with the chance its light is kept at
     if (links >= 1u) {
       let keep = clamp(max(beta.x, max(beta.y, beta.z)) / before, 0.05, 1.0);
-      if (!(independent(key, round, dim + 3u) < keep)) { break; }
+      if (!(random(sequence, sample, dim + 3u) < keep)) { break; }
       beta /= keep;
     }
     origin = pos;

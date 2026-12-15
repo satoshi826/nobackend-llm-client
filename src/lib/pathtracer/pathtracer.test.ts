@@ -7,7 +7,7 @@ import { extractCamera, extractScene, type ObjectLike } from './extract.ts';
 import { diffuseTransmission, nodeVisibility, roughnessOf, scatter, specularGlossiness, type ParserLike } from './gltf-plugins.ts';
 import { renderCpu, type Strategy } from './cpu/render.ts';
 import { Tracer } from './cpu/trace.ts';
-import { FEATURE_AREA, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, FEATURE_COAT, FEATURE_UV_TRANSFORM, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_TINT, LIGHT_WORDS, MATERIAL_WORDS, prepareScene, readTables, TRIANGLE_WORDS } from './prepare.ts';
+import { ballsAround, CAUSTIC_BALLS, FEATURE_AREA, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, FEATURE_COAT, FEATURE_PANES, FEATURE_UV_TRANSFORM, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_TINT, LIGHT_WORDS, MATERIAL_WORDS, prepareScene, readTables, TRIANGLE_WORDS } from './prepare.ts';
 import { punctualAt, spotShare } from './punctual.ts';
 import { hash32, independent as random, pixelKey, sobol } from './rng.ts';
 import type { Camera, RenderOptions, Scene, Wrap } from './scene.ts';
@@ -1048,7 +1048,7 @@ describe('caustics', () => {
     expect(on(scene(mirror, false))).toBe(false);
     expect(on(scene({ ...mirror, roughness: 0.3 }, true))).toBe(false);
     expect(on(scene({ ...glass, roughness: 0.5 }, true))).toBe(false);
-    expect(prepareScene(scene(mirror, false)).links).toEqual([0, 0, 0, 0]);
+    expect(prepareScene(scene(mirror, false)).links).toEqual([]);
   });
 
   it('leave a lamp that is large from where the mirrors are to the paths from the eye', () => {
@@ -1059,10 +1059,45 @@ describe('caustics', () => {
     expect(prepareScene(scene(mirror, true, sun, 6)).features & (FEATURE_CAUSTICS | FEATURE_CAUSTIC_LAMPS)).toBe(FEATURE_CAUSTICS);
   });
 
+  it('cross a pane, thin smooth glass with nothing else on it, as though it were not there, but not in fog', () => {
+    const glass = { baseColor: [1, 1, 1], metallic: 0, roughness: 0, emission: [0, 0, 0], transmission: 1, thinWalled: true } as const;
+    // Whether the scene has panes, and what the glass's material says it is (0 solid, 1 a thin wall, 2 a pane)
+    const kind = (s: Scene): [boolean, number] => {
+      const prepared = prepareScene(s);
+      const tables = readTables(prepared.tables);
+      return [(prepared.features & FEATURE_PANES) !== 0, at(tables.words, tables.materials + MATERIAL_WORDS + 21)];
+    };
+    expect(kind(scene(glass, true))).toEqual([true, 2]);
+    expect(kind(scene({ ...glass, thinWalled: false }, true))).toEqual([false, 0]);
+    expect(kind(scene({ ...glass, roughness: 0.1 }, true))).toEqual([false, 1]);
+    expect(kind(scene({ ...glass, clearcoat: 1 }, true))).toEqual([false, 1]);
+    expect(kind({ ...scene(glass, true), fog: { density: 0.1, color: [1, 1, 1] } })).toEqual([false, 1]);
+  });
+
   it('are aimed at a ball that holds the triangles of those materials and no more', () => {
-    const [x, y, z, r] = prepareScene(scene(mirror, true)).links;
+    const [ball, ...others] = prepareScene(scene(mirror, true)).links;
+    const [x, y, z, r] = ball ?? [];
+    expect(others).toEqual([]);
     expect([x, y, z]).toEqual([1.5, 2, 1.5]);
     expect(r).toBeCloseTo(Math.SQRT1_2, 3);
     expect(r).toBeGreaterThanOrEqual(Math.SQRT1_2);
+  });
+
+  it('are aimed at a ball for each group of links far apart, and at one ball where that fills less', () => {
+    const triangle = (x: number, size: number): number[] => [x, 0, 0, x + size, 0, 0, x, size, 0];
+    // Two small triangles 10 apart: two balls, each around its own
+    const apart = ballsAround(Float64Array.from([...triangle(0, 1), ...triangle(10, 1)]));
+    expect(apart.length).toBe(2);
+    for (const [, , , r] of apart) expect(r).toBeLessThan(1);
+    expect(apart.map(([cx]) => Math.round(cx ?? 0)).sort((a, b) => a - b)).toEqual([1, 11]);
+    // The halves of a square are not cut apart: two balls would fill more than one
+    expect(ballsAround(Float64Array.from([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 0, 0, 1, 1, 0, 0, 1, 0])).length).toBe(1);
+    // Never more than CAUSTIC_BALLS, and every corner is in a ball
+    const many = Array.from({ length: 20 }, (_, i) => triangle(i * 10, 1)).flat();
+    const balls = ballsAround(Float64Array.from(many));
+    expect(balls.length).toBe(CAUSTIC_BALLS);
+    for (let c = 0; c < many.length; c += 3) {
+      expect(balls.some(([cx, cy, cz, r]) => Math.hypot((many[c] ?? 0) - cx, (many[c + 1] ?? 0) - cy, (many[c + 2] ?? 0) - cz) <= r)).toBe(true);
+    }
   });
 });

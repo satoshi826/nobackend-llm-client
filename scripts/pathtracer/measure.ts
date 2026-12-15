@@ -1022,6 +1022,107 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
   },
 
   /**
+   * The caustics, step by step: each scene where caustics matter at 16 and 64 samples (1280 × 720, as the section
+   * above), its time and image kept in out/show/caustics2/<step>/ (--step=name; 'now' without it), and the errors
+   * against a long render: on the whole image and on the part where the caustics are. A long render is made where
+   * one is missing, as the section above makes them, of the scene named as its reference (a 2 cm ball that sends
+   * what a point light does, where nothing converges with the point light itself). --scenes=a,b for some.
+   */
+  async caustics2(browser) {
+    const step = process.argv.find((a) => a.startsWith('--step='))?.slice(7) ?? 'now';
+    const shared = { ...OURS, w: 1280, h: 720, checkEvery: 8, warmSpp: 2, bvhWorker: true, where: 'page', timeoutMs: 900000 };
+    // The floor seen directly around the ball's and the ring's caustics, as in the section above
+    const floor = [
+      [200, 392, 348, 500],
+      [348, 448, 372, 500],
+      [950, 440, 1040, 560],
+      [700, 545, 1040, 580]
+    ];
+    const scenes: Record<string, { cfg: Config; ref?: string; long?: string; spp?: number; region?: number[][] }> = {
+      caustic_small: { cfg: { scene: 'caustic_small', bounces: 12 }, region: floor },
+      caustic_point: { cfg: { scene: 'caustic_point', bounces: 12 }, region: floor },
+      caustic_mirror: { cfg: { scene: 'caustic_mirror', bounces: 12 }, region: floor },
+      caustic_water: { cfg: { scene: 'caustic_water', bounces: 12 }, region: [[230, 170, 1030, 590]] },
+      caustic_sun: { cfg: { scene: 'caustic_sun', bounces: 12 }, region: [[260, 400, 1100, 640]] },
+      caustic_sun_mirror: { cfg: { scene: 'caustic_sun_mirror', bounces: 12 } },
+      caustic_water_point: { cfg: { scene: 'caustic_water_point', bounces: 12 }, ref: 'caustic_water_tiny', spp: 8192, region: [[230, 170, 1030, 590]] },
+      caustic_water_sun: { cfg: { scene: 'caustic_water_sun', bounces: 12 }, ref: 'none' },
+      caustic_glossy_point: { cfg: { scene: 'caustic_glossy_point', bounces: 12 }, ref: 'caustic_glossy_tiny', spp: 8192, region: floor },
+      caustic_glossy_small: { cfg: { scene: 'caustic_glossy_small', bounces: 12 }, spp: 8192, region: floor },
+      caustic_window: { cfg: { scene: 'caustic_window', bounces: 12 }, region: [[260, 20, 960, 420]] },
+      caustic_window_inside: { cfg: { scene: 'caustic_window_inside', bounces: 12 }, region: [[300, 300, 1280, 640]] },
+      lamp_balls: { cfg: { scene: 'lamp_balls', bounces: 8 }, long: 'lamp_balls' },
+      glass_balls: { cfg: { scene: 'glass_balls', bounces: 16 }, long: 'glass_balls', region: [[700, 420, 1000, 600]] },
+      sky_balls: { cfg: { scene: 'sky_balls', bounces: 8 }, long: 'sky_balls', region: [[700, 420, 1000, 600]] }
+    };
+    const inside = (region: number[][] | undefined, x: number, y: number): boolean => !region || region.some(([x0 = 0, y0 = 0, x1 = 0, y1 = 0]) => x >= x0 && x < x1 && y >= y0 && y < y1);
+    // relMSE and the mean over the long render's, on the whole image and on the region
+    const compare = (image: Float32Array, long: Float32Array, region: number[][] | undefined): Record<string, number> => {
+      const sums = { whole: [0, 0, 0, 0], region: [0, 0, 0, 0] };
+      for (let y = 0; y < 720; y++) {
+        for (let x = 0; x < 1280; x++) {
+          const parts = inside(region, x, y) ? [sums.whole, sums.region] : [sums.whole];
+          for (let c = 0; c < 3; c++) {
+            const a = image[(y * 1280 + x) * 4 + c] ?? 0;
+            const b = long[(y * 1280 + x) * 4 + c] ?? 0;
+            for (const s of parts) {
+              s[0] = (s[0] ?? 0) + (a - b) ** 2 / (b * b + 1e-2);
+              s[1] = (s[1] ?? 0) + a;
+              s[2] = (s[2] ?? 0) + b;
+              s[3] = (s[3] ?? 0) + 1;
+            }
+          }
+        }
+      }
+      const [we = 0, wa = 0, wb = 0, wn = 1] = sums.whole;
+      const [re = 0, ra = 0, rb = 0, rn = 1] = sums.region;
+      return { relMse: we / wn, meanOverLong: wa / wb, regionRelMse: re / rn, regionMeanOverLong: ra / rb };
+    };
+    const show = join(OUT, 'show', 'caustics2', step);
+    mkdirSync(show, { recursive: true });
+    mkdirSync(join(OUT, 'ref'), { recursive: true });
+    const out: Record<string, unknown> = {};
+    for (const [name, { cfg, ref, long: kept, spp: longSpp, region }] of Object.entries(scenes)) {
+      if (wantedScenes && !wantedScenes.includes(name)) continue;
+      let long: Float32Array | null = null;
+      if (kept) long = readFloats(join(OUT, 'ref', `${kept}_ours_seed2_${HELD_OUT_LONG}.f32`));
+      else if (ref !== 'none') {
+        const source = ref ?? name;
+        const path = join(OUT, 'ref', `${source}_caustics_long.f32`);
+        if (!existsSync(path)) {
+          // Halves of at most 2,048 samples each (the light's kernel numbers its paths across the rounds in 32 bits)
+          const halves = Math.max(2, Math.round((longSpp ?? 4096) / 2048));
+          let sum: Float32Array | null = null;
+          for (let seed = 2; seed < 2 + halves; seed++) {
+            const r = await run(browser, { ...shared, ...cfg, scene: source, spp: 2048, seed, caustics: 1, checkEvery: 16 });
+            if (!r.pixels) throw new Error(`${source}: ${r.error}`);
+            const pixels = r.pixels;
+            sum = sum ? sum.map((x, i) => x + (pixels[i] ?? 0)) : pixels;
+          }
+          if (!sum) throw new Error('no long render');
+          const total = sum;
+          writeFileSync(path, new Uint8Array(total.map((x) => x / halves).buffer));
+        }
+        long = readFloats(path);
+        writeFileSync(join(show, `${name}_long.png`), png(long, 1280, 720));
+      }
+      const rows: Record<string, unknown> = {};
+      for (const spp of wantedCounts ?? [16, 64]) {
+        const r = await run(browser, { ...shared, ...cfg, spp });
+        if (!r.pixels) throw new Error(`${name} ${spp}: ${r.error}`);
+        writeFileSync(join(show, `${name}_${spp}.f32`), new Uint8Array(r.pixels.buffer));
+        writeFileSync(join(show, `${name}_${spp}.png`), png(r.pixels, 1280, 720));
+        const ms = num(field(r.report, 'run').ms);
+        rows[`${spp} samples`] = { msPerSample: ms / spp, peakMiB: num(field(r.report, 'mem').peak) / 2 ** 20, ...(long ? compare(r.pixels, long, region) : {}) };
+      }
+      out[name] = rows;
+      console.log(name, JSON.stringify(rows));
+    }
+    writeFileSync(join(show, 'table.json'), JSON.stringify(out, null, 1));
+    return out;
+  },
+
+  /**
    * Against Blender's Cycles (cycles.py; the pinned Blender at BLENDER or in ~/Applications). Each scene goes to
    * Cycles as a glTF file (three.js's exporter writes the scenes built in the page; Sponza is one already), two seeds
    * each, kept in out/cycles by a hash of the file and the settings. Ours: two seeds of the same count. 640×360, in

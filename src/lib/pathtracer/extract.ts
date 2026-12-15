@@ -3,13 +3,27 @@
 //
 // Read for now: meshes (positions, normals, two sets of uvs, the colours of vertices, the index, material groups;
 // a skinned or morphed mesh as it is posed now; an InstancedMesh's copies and their colours), world matrices, and of a
-// material its color, metalness, roughness, emissive color and intensity, specularIntensity and specularColor, ior, clearcoat and its roughness, sheen with its colour and roughness, iridescence with its film's index and thickness, anisotropy and its rotation, alphaTest, opacity and
-// the maps for color, normal, roughness and metalness, emission and each of those layers, and its side; an unlit
+// material its color, metalness, roughness, emissive color and intensity, specularIntensity and specularColor, ior, clearcoat and its roughness, sheen with its colour and roughness, iridescence with its film's index and thickness, anisotropy and its rotation, dispersion, the volume (thickness, attenuation), alphaTest, opacity and
+// the maps for color, normal, roughness and metalness, emission and each of those layers (the clear coat's normal
+// map too), and its side; diffuse transmission and scattering as gltf-plugins.ts leaves them in userData; an unlit
 // material (MeshBasicMaterial) as a surface that only emits its colour; point, spot and directional
-// lights (a point or spot light's decay is taken as 2, which is three.js's default) and rectangular area lights. Not
-// read yet: the background and environment maps, the clear coat's normal map, a third set of uvs (a texture on it is refused),
-// the colours of the vertices of an unlit mesh. Points and lines are not drawn.
-import type { AreaLight, Camera, Instance, Material, Mesh, PunctualLight, Scene, Texture, Wrap } from './scene.ts';
+// lights (a point or spot light's decay is taken as 2, which is three.js's default) and rectangular area lights.
+//
+// Of a three.js Scene: its environment (an equirectangular texture of floats, half floats or bytes, RGB or RGBA,
+// times environmentIntensity, turned by environmentRotation), its background (a colour, or such a texture times
+// backgroundIntensity, turned by backgroundRotation) and its fog (FogExp2 only). A picture of one colour becomes that
+// colour. What is not read is left out, never refused: a cube texture or a render target (a PMREM's, which lives on
+// the GPU only) as the environment leaves the `environment` colour given to extractScene; as the background, the
+// camera sees the environment. A scene without a background shows the environment (three.js shows the renderer's
+// clear colour, which the scene does not hold). backgroundBlurriness is not read: the background is sharp. A linear
+// Fog (near, far) is not read: it has no physical counterpart.
+//
+// Of a camera: three-gpu-pathtracer's PhysicalCamera's lens (bokehSize, focusDistance), round whatever its blades
+// and anamorphic ratio; a plain PerspectiveCamera has no lens (its `focus` is for stereo only).
+//
+// Not read yet: a third set of uvs (a texture on it is refused), the colours of the vertices of an unlit mesh.
+// Points and lines are not drawn.
+import type { AreaLight, Camera, EnvironmentMap, Instance, Material, Mesh, PunctualLight, Rotation, Scene, Texture, Wrap } from './scene.ts';
 import type { Vec3 } from './vec.ts';
 
 interface AttributeLike {
@@ -227,8 +241,18 @@ interface MaterialLike {
   /** The same two, as three.js had them before r187 */
   iridescenceThicknessRange?: number[];
   anisotropyMap?: TextureLike | null;
+  clearcoatNormalMap?: TextureLike | null;
+  clearcoatNormalScale?: { x: number; y: number };
+  /** 20 over the glass's Abbe number (glTF's dispersion) */
+  dispersion?: number;
   /** The colours of the geometry's vertices multiply the colour */
   vertexColors?: boolean;
+  /**
+   * Where gltf-plugins.ts leaves what three.js does not read: diffuseTransmission, diffuseTransmissionColor ([r, g,
+   * b]), diffuseTransmissionMap, diffuseTransmissionColorMap; scatterColor ([r, g, b]), scatterStrength,
+   * scatterColorMap, scatterStrengthMap, scatterAnisotropy. Anything else in it is not read.
+   */
+  userData?: Record<string, unknown>;
 }
 
 export interface ObjectLike {
@@ -268,6 +292,178 @@ export interface ObjectLike {
   penumbra?: number;
   /** What a spot or directional light shines towards */
   target?: { matrixWorld: { elements: ArrayLike<number> } };
+  // Of a three.js Scene
+  environment?: SkyTextureLike | null;
+  environmentIntensity?: number;
+  environmentRotation?: EulerLike;
+  /** A colour, or a texture */
+  background?: (SkyTextureLike & { isColor?: boolean; r?: number; g?: number; b?: number }) | null;
+  backgroundIntensity?: number;
+  backgroundRotation?: EulerLike;
+  /** FogExp2 is read; a linear Fog (isFog without isFogExp2) is not */
+  fog?: { isFogExp2?: boolean; density?: number; color: ColorLike } | null;
+}
+
+/** three.js's Euler: turned about x, y and z by these angles, in this order (as Matrix4.makeRotationFromEuler has it) */
+interface EulerLike {
+  x: number;
+  y: number;
+  z: number;
+  order?: string;
+}
+
+/** A texture as a sky or a background */
+interface SkyTextureLike {
+  isTexture?: boolean;
+  isCubeTexture?: boolean;
+  isRenderTargetTexture?: boolean;
+  /** A DataTexture's { data, width, height }, or a decoded image */
+  image?: unknown;
+  mapping?: number;
+  flipY?: boolean;
+  colorSpace?: string;
+}
+
+// three.js's EquirectangularReflectionMapping and EquirectangularRefractionMapping
+const EQUIRECTANGULAR = [303, 304];
+
+/** Linear values of sRGB-encoded bytes */
+const SRGB = Array.from({ length: 256 }, (_, i) => (i <= 10 ? i / 255 / 12.92 : ((i / 255 + 0.055) / 1.055) ** 2.4));
+
+/** A float of 16 bits (three.js keeps HalfFloatType data in a Uint16Array) */
+function fromHalf(bits: number): number {
+  const sign = bits & 0x8000 ? -1 : 1;
+  const exponent = (bits >> 10) & 0x1f;
+  const fraction = bits & 0x3ff;
+  if (exponent === 0) return sign * fraction * 2 ** -24;
+  if (exponent === 31) return fraction ? NaN : sign * Infinity;
+  return sign * (1 + fraction / 1024) * 2 ** (exponent - 15);
+}
+
+/**
+ * The picture of an equirectangular texture of three.js as EnvironmentMap has it (negative and NaN values as 0), or
+ * null where it is not such a texture or its image cannot be read. three.js puts the first row of the image (turned
+ * over first where flipY) at the bottom of the sky.
+ */
+function skyPicture(source: SkyTextureLike, pixels: (image: unknown) => ImagePixels | null): EnvironmentMap | null {
+  if (!source.isTexture || source.isCubeTexture || source.isRenderTargetTexture || !EQUIRECTANGULAR.includes(source.mapping ?? 300)) return null;
+  const image = source.image;
+  const srgb = source.colorSpace === 'srgb';
+  let read: { width: number; height: number; data: ArrayLike<number>; value: (stored: number) => number } | null = null;
+  if (typeof image === 'object' && image !== null && 'data' in image && 'width' in image && 'height' in image && typeof image.width === 'number' && typeof image.height === 'number') {
+    const { data, width, height } = image;
+    if (data instanceof Float32Array) read = { width, height, data, value: (v) => v };
+    else if (data instanceof Uint16Array) read = { width, height, data, value: fromHalf };
+    else if (data instanceof Uint8Array || data instanceof Uint8ClampedArray) read = { width, height, data, value: (v) => (srgb ? (SRGB[v] ?? 0) : v / 255) };
+  } else {
+    const decoded = pixels(image);
+    if (decoded) read = { ...decoded, value: (v) => (srgb ? (SRGB[v] ?? 0) : v / 255) };
+  }
+  if (!read || read.width <= 0 || read.height <= 0) return null;
+  const { width, height, data, value } = read;
+  const channels = data.length / (width * height);
+  if (channels !== 3 && channels !== 4) return null;
+  const out = new Float32Array(width * height * 3);
+  for (let y = 0; y < height; y++) {
+    const from = source.flipY ? y : height - 1 - y;
+    for (let x = 0; x < width; x++)
+      for (let c = 0; c < 3; c++) {
+        const v = value(data[(from * width + x) * channels + c] ?? 0);
+        out[(y * width + x) * 3 + c] = v > 0 ? v : 0;
+      }
+  }
+  return { width, height, data: out };
+}
+
+/** The one colour of a picture that is that colour everywhere */
+function oneColour({ data }: EnvironmentMap): Vec3 | undefined {
+  const [r, g, b] = [data[0] ?? 0, data[1] ?? 0, data[2] ?? 0];
+  for (let i = 3; i < data.length; i += 3) if (data[i] !== r || data[i + 1] !== g || data[i + 2] !== b) return undefined;
+  return [r, g, b];
+}
+
+/** The matrix of three.js's Matrix4.makeRotationFromEuler, row by row; none where the angles are 0 */
+function rotationOf(euler: EulerLike | undefined): Rotation | undefined {
+  if (!euler || (euler.x === 0 && euler.y === 0 && euler.z === 0)) return undefined;
+  const [a, b] = [Math.cos(euler.x), Math.sin(euler.x)];
+  const [c, d] = [Math.cos(euler.y), Math.sin(euler.y)];
+  const [e, f] = [Math.cos(euler.z), Math.sin(euler.z)];
+  switch (euler.order ?? 'XYZ') {
+    case 'YXZ': {
+      const [ce, cf, de, df] = [c * e, c * f, d * e, d * f];
+      return [ce + df * b, de * b - cf, a * d, a * f, a * e, -b, cf * b - de, df + ce * b, a * c];
+    }
+    case 'ZXY': {
+      const [ce, cf, de, df] = [c * e, c * f, d * e, d * f];
+      return [ce - df * b, -a * f, de + cf * b, cf + de * b, a * e, df - ce * b, -a * d, b, a * c];
+    }
+    case 'ZYX': {
+      const [ae, af, be, bf] = [a * e, a * f, b * e, b * f];
+      return [c * e, be * d - af, ae * d + bf, c * f, bf * d + ae, af * d - be, -d, b * c, a * c];
+    }
+    case 'YZX': {
+      const [ac, ad, bc, bd] = [a * c, a * d, b * c, b * d];
+      return [c * e, bd - ac * f, bc * f + ad, f, a * e, -b * e, -d * e, ad * f + bc, ac - bd * f];
+    }
+    case 'XZY': {
+      const [ac, ad, bc, bd] = [a * c, a * d, b * c, b * d];
+      return [c * e, -f, d * e, ac * f + bd, a * e, ad * f - bc, bc * f - ad, b * e, bd * f + ac];
+    }
+    default: {
+      // 'XYZ'
+      const [ae, af, be, bf] = [a * e, a * f, b * e, b * f];
+      return [c * e, -c * f, d, af + be * d, ae - bf * d, -b * c, bf - ae * d, be + af * d, a * c];
+    }
+  }
+}
+
+const sameRotation = (p: Rotation | undefined, q: Rotation | undefined): boolean => (p && q ? p.every((x, i) => x === q[i]) : p === q);
+
+/**
+ * The environment, background and fog of a three.js Scene (the head of this file says what is read), over a scene
+ * whose `environment` is the colour to keep where `root` has no environment that is read
+ */
+function readBackdrop(root: ObjectLike, scene: Scene, pixels: (image: unknown) => ImagePixels | null): void {
+  const sky = root.environment ? skyPicture(root.environment, pixels) : null;
+  const intensity = root.environmentIntensity ?? 1;
+  const turn = rotationOf(root.environmentRotation);
+  if (sky) {
+    const one = oneColour(sky);
+    if (one) scene.environment = [one[0] * intensity, one[1] * intensity, one[2] * intensity];
+    else {
+      scene.environment = [intensity, intensity, intensity];
+      scene.environmentMap = sky;
+      if (turn) scene.environmentRotation = turn;
+    }
+  }
+  // A colour the camera would see anyway is left out
+  const shown = (colour: Vec3): void => {
+    if (scene.environmentMap || colour.some((v, i) => v !== scene.environment[i])) scene.background = colour;
+  };
+  const background = root.background;
+  if (background?.isColor) {
+    // three.js clears to the colour as it is: backgroundIntensity is for textures only
+    shown([background.r ?? 0, background.g ?? 0, background.b ?? 0]);
+  } else if (background) {
+    const strength = root.backgroundIntensity ?? 1;
+    const backgroundTurn = rotationOf(root.backgroundRotation);
+    const own = background === root.environment;
+    // The environment's own picture, as bright and turned as the environment, is what the camera sees without a background
+    const seen = own && scene.environmentMap === sky && strength === intensity && sameRotation(backgroundTurn, turn);
+    const picture = seen ? null : own ? sky : skyPicture(background, pixels);
+    const one = picture && oneColour(picture);
+    if (one) shown([one[0] * strength, one[1] * strength, one[2] * strength]);
+    else if (picture) {
+      scene.background = [strength, strength, strength];
+      scene.backgroundMap = picture;
+      if (backgroundTurn) scene.backgroundRotation = backgroundTurn;
+    }
+  }
+  // three.js's FogExp2 lets through exp(−(density·d)²) of what lies d away, a medium of extinction σ lets through
+  // exp(−σ·d): with σ = density both let through 1/e at the distance 1/density. The fog's colour, which three.js
+  // blends towards, is the share of the light the medium scatters on.
+  const fog = root.fog;
+  if (fog?.isFogExp2 && (fog.density ?? 0) > 0) scene.fog = { density: fog.density ?? 0, color: [fog.color.r, fog.color.g, fog.color.b] };
 }
 
 /** r, g, b and alpha of a vertex; alpha 1 where the attribute has three numbers */
@@ -277,6 +473,12 @@ export interface CameraLike {
   /** Vertical field of view, in degrees */
   fov: number;
   matrixWorld: { elements: ArrayLike<number> };
+  /**
+   * three-gpu-pathtracer's PhysicalCamera: the lens' diameter in mm (its focal length over its f-number), and the
+   * distance along the view that it keeps sharp, in the scene's units
+   */
+  bokehSize?: number;
+  focusDistance?: number;
 }
 
 /** An image's pixels: r, g, b, a bytes, rows from the top */
@@ -356,7 +558,15 @@ export function extractCamera(camera: CameraLike): Camera {
   const e = (i: number): number => camera.matrixWorld.elements[i] ?? 0;
   const position: Vec3 = [e(12), e(13), e(14)];
   // A three.js camera looks down its own -z, with +y up
-  return { position, target: [position[0] - e(8), position[1] - e(9), position[2] - e(10)], up: [e(4), e(5), e(6)], fovY: camera.fov };
+  const made: Camera = { position, target: [position[0] - e(8), position[1] - e(9), position[2] - e(10)], up: [e(4), e(5), e(6)], fovY: camera.fov };
+  // As three-gpu-pathtracer takes it: the diameter in mm as metres of the scene, halved, carried by the camera's
+  // matrix (its scale too)
+  const bokeh = camera.bokehSize ?? 0;
+  if (bokeh > 0 && Number.isFinite(bokeh) && camera.focusDistance !== undefined) {
+    made.lensRadius = bokeh * 0.5 * 1e-3 * Math.hypot(e(0), e(1), e(2));
+    made.focusDistance = camera.focusDistance;
+  }
+  return made;
 }
 
 export interface ExtractOptions {
@@ -370,9 +580,13 @@ export interface ExtractOptions {
   instances?: boolean;
 }
 
-/** The scene under `root` (its world matrices up to date), lit by `environment` (radiance from every direction) */
+/**
+ * The scene under `root` (its world matrices up to date), lit by the environment `root` has where it is a three.js
+ * Scene with one that is read, else by `environment` (radiance from every direction)
+ */
 export function extractScene(root: ObjectLike, environment: Vec3, { pixels = readImage, instances = false }: ExtractOptions = {}): Scene {
   const scene: Scene = { meshes: [], materials: [], instances: [], textures: [], environment };
+  readBackdrop(root, scene, pixels);
   const textures = scene.textures ?? [];
   // What was made of an object of three.js, so that what is shared there is shared here
   const meshesOf = new Map<GeometryLike, Map<string, number>>();
@@ -451,6 +665,11 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
       made.clearcoatRoughness = source.clearcoatRoughness ?? 0;
       made.clearcoatTexture = optional(source.clearcoatMap);
       made.clearcoatRoughnessTexture = optional(source.clearcoatRoughnessMap);
+      if (source.clearcoatNormalMap) {
+        made.clearcoatNormalTexture = texture(source.clearcoatNormalMap);
+        // As normalScale: GLTFLoader turns y around for three.js's own convention
+        made.clearcoatNormalScale = source.clearcoatNormalScale?.x ?? 1;
+      }
     }
     if ((source.anisotropy ?? 0) > 0) {
       made.anisotropy = source.anisotropy;
@@ -474,10 +693,47 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
       made.sheenColorTexture = optional(source.sheenColorMap);
       made.sheenRoughnessTexture = optional(source.sheenRoughnessMap);
     }
+    // What gltf-plugins.ts leaves in userData
+    const data = source.userData ?? {};
+    const amount = (key: string): number | undefined => {
+      const value = data[key];
+      return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+    };
+    const colourOf = (key: string): Vec3 | undefined => {
+      const value = data[key];
+      return Array.isArray(value) && value.length === 3 && value.every((v) => typeof v === 'number') ? [value[0] ?? 0, value[1] ?? 0, value[2] ?? 0] : undefined;
+    };
+    const mapOf = (key: string): number | undefined => {
+      const value = data[key];
+      return typeof value === 'object' && value !== null && 'image' in value ? texture(value) : undefined;
+    };
+    const diffuseTransmission = amount('diffuseTransmission') ?? 0;
+    if (diffuseTransmission > 0) {
+      made.diffuseTransmission = diffuseTransmission;
+      const tinted = colourOf('diffuseTransmissionColor');
+      if (tinted?.some((v) => v !== 1)) made.diffuseTransmissionColor = tinted;
+      made.diffuseTransmissionTexture = mapOf('diffuseTransmissionMap');
+      made.diffuseTransmissionColorTexture = mapOf('diffuseTransmissionColorMap');
+    }
+    const scatterColor = colourOf('scatterColor');
+    if (scatterColor) {
+      made.scatterColor = scatterColor;
+      const strength = amount('scatterStrength');
+      if (strength !== undefined && strength !== 1) made.scatterStrength = strength;
+      made.scatterColorTexture = mapOf('scatterColorMap');
+      made.scatterStrengthTexture = mapOf('scatterStrengthMap');
+      const anisotropy = amount('scatterAnisotropy');
+      if (anisotropy) made.scatterAnisotropy = anisotropy;
+    }
     if ((source.transmission ?? 0) > 0) {
       made.transmission = source.transmission;
       made.transmissionTexture = optional(source.transmissionMap);
       made.ior = source.ior ?? 1.5;
+    }
+    if ((source.dispersion ?? 0) > 0) made.dispersion = source.dispersion;
+    // The volume, of what lets light through to the far side: without a thickness or an attenuation, a thin wall
+    const through = (made.transmission ?? 0) > 0 || diffuseTransmission > 0;
+    if (through) {
       const attenuates = Number.isFinite(source.attenuationDistance ?? Infinity);
       made.thinWalled = !((source.thickness ?? 0) > 0) && !attenuates;
       if (source.attenuationColor && attenuates) {
@@ -485,9 +741,9 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
         made.attenuationDistance = source.attenuationDistance;
       }
     }
-    // Solid glass keeps both sides whatever three.js's side is: light has to come out of it (three-gpu-pathtracer
-    // does the same)
-    const solid = (made.transmission ?? 0) > 0 && !made.thinWalled;
+    // A solid keeps both sides whatever three.js's side is: light has to come out of it (three-gpu-pathtracer does
+    // the same for glass)
+    const solid = through && !made.thinWalled;
     if (source.side === 1) made.side = 'back';
     else if (source.side === 0 && !solid) made.side = 'front';
     // A surface of three.js emits on every side it has

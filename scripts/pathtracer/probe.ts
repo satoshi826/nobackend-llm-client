@@ -46,7 +46,7 @@ fn probeBsdf(@builtin(global_invocation_id) id: vec3u) {
   let coated = albedoAt(wo.z, sqrt(coat.y));
   // The sheen: its colour and roughness
   let sheen = input[id.x * 8u + 6u];
-  let surface = Surface(a.xyz, a.w, b.x, wi.w, f0, albedo.x, albedo.y, b.y != 0.0, g.x, g.y, g.z != 0.0, through, coat.x, coat.y, coated.x, coated.y, vec3f(0.0, 0.0, 1.0), sheen, entriesAt(wo.z, max(sheen.w, 0.07)).z, input[id.x * 8u + 7u].xyz, vec4f(0.0), input[id.x * 8u + 7u].w, albedo.z);
+  let surface = Surface(a.xyz, a.w, b.x, wi.w, f0, albedo.x, albedo.y, b.y != 0.0, g.x, g.y, g.z != 0.0, through, coat.x, coat.y, coated.x, coated.y, vec3f(0.0, 0.0, 1.0), sheen, entriesAt(wo.z, max(sheen.w, 0.07)).z, input[id.x * 8u + 7u].xyz, vec4f(0.0), input[id.x * 8u + 7u].w, albedo.z, a.xyz, vec3f(0.0));
   let e = evalBsdf(surface, wo.xyz, wi.xyz);
   output[id.x * 2u] = vec4f(e.value, e.pdf);
   output[id.x * 2u + 1u] = vec4f(sampleBsdf(surface, wo.xyz, b.z, b.w, wo.w), 0.0);

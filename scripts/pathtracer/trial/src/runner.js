@@ -208,8 +208,8 @@ export async function buildScene( cfg ) {
 		// as it stands in the file, under the sky's picture (test-scenes.ts), seen from the front, a little from the right and from above;
 		// with our plugins for the extensions three.js's loader leaves out (gltf-plugins.ts)
 		const { GLTFLoader } = await import( 'three/addons/loaders/GLTFLoader.js' );
-		const { nodeVisibility, specularGlossiness } = await import( '../../../../src/lib/pathtracer/gltf-plugins.ts' );
-		const loader = new GLTFLoader().register( nodeVisibility ).register( specularGlossiness );
+		const { nodeVisibility, specularGlossiness, diffuseTransmission, scatter } = await import( '../../../../src/lib/pathtracer/gltf-plugins.ts' );
+		const loader = new GLTFLoader().register( nodeVisibility ).register( specularGlossiness ).register( diffuseTransmission ).register( scatter );
 		const gltf = await loader.loadAsync( '/public/khronos/' + cfg.file.split( '/' ).map( encodeURIComponent ).join( '/' ) );
 		scene.add( gltf.scene );
 		scene.updateMatrixWorld( true );
@@ -261,13 +261,13 @@ export async function buildScene( cfg ) {
 
 // ---- the scene as a glTF file, for a renderer outside the browser (Blender's Cycles: ../../cycles.ts)
 // out.glbB64: the file (none for a scene that is a glTF file already: cfg.file === false, or a Khronos model);
-// out.camera; out.environment (the sky's colour) or out.arrays.sky with out.sky (its picture: r, g, b, rows from the
+// out.camera (with cfg.lens as `lens`); out.environment (the sky's colour) or out.arrays.sky with out.sky (its picture: r, g, b, rows from the
 // top); out.areaLights (glTF has none: each one's matrix, size and radiance)
 async function exportGltf( cfg, out ) {
 
 	const { scene, camera, environment, environmentMap } = await buildScene( cfg );
 	const forward = camera.getWorldDirection( new THREE.Vector3() );
-	out.camera = { pos: camera.position.toArray(), target: camera.position.clone().add( forward ).toArray(), fov: camera.fov, near: camera.near, far: camera.far };
+	out.camera = { pos: camera.position.toArray(), target: camera.position.clone().add( forward ).toArray(), fov: camera.fov, near: camera.near, far: camera.far, ...( cfg.lens ? { lens: cfg.lens } : {} ) };
 	if ( environmentMap ) { out.sky = { width: environmentMap.width, height: environmentMap.height }; out.arrays = { sky: environmentMap.data }; } else out.environment = environment;
 	if ( cfg.file === false || cfg.scene.startsWith( 'khronos:' ) ) return;
 	// glTF's lights shine along their own -z: turn each light to its target
@@ -504,7 +504,8 @@ async function runMU( cfg, canvas, out ) {
 
 // ---- our own path tracer (src/lib/pathtracer)
 // cfg: scene, w, h, spp, bounces, rrStart, seed, surface, sampler, features, schedule (how the work is cut up), steps,
-//   instances (a three.js scene as one instance for each object, not as one mesh),
+//   instances (a three.js scene as one instance for each object, not as one mesh), lens ({ radius, focus }: a thin
+//   lens on the camera of a three.js scene, as Camera.lensRadius and focusDistance; three-gpu-pathtracer is not given it),
 //   mode 'probe' (the shader's functions against TypeScript's), mode 'resume' (stop after cfg.stopAfter passes, read
 //   everything back, go on in a new renderer), where 'ours-worker' (through src/lib/pathtracer/gpu/worker.ts)
 async function runOurs( cfg, canvas, out ) {
@@ -528,11 +529,12 @@ async function runOurs( cfg, canvas, out ) {
 		const { extractScene, extractCamera } = await import( '../../../../src/lib/pathtracer/extract.ts' );
 		const three = await buildScene( cfg );
 		const t0 = now();
+		// The sky and the background come with the three.js scene
 		scene = extractScene( three.scene, three.environment, { instances: cfg.instances } );
-		if ( three.environmentMap ) scene.environmentMap = three.environmentMap;
 		// cfg.whiteMap: the sky as a white picture of that width, in place of one colour
 		if ( cfg.whiteMap ) scene.environmentMap = { width: cfg.whiteMap, height: cfg.whiteMap / 2, data: new Float32Array( cfg.whiteMap * cfg.whiteMap / 2 * 3 ).fill( 1 ) };
 		camera = extractCamera( three.camera );
+		if ( cfg.lens ) camera = { ...camera, lensRadius: cfg.lens.radius, focusDistance: cfg.lens.focus };
 		out.extractMs = now() - t0;
 		out.textures = scene.textures.length;
 

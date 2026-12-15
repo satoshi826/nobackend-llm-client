@@ -173,6 +173,40 @@ export interface Material {
   /** Solid glass: the colour white light has left after `attenuationDistance` inside it (glTF's volume); without them it takes nothing */
   attenuationColor?: Vec3;
   attenuationDistance?: number;
+  /**
+   * The share of the diffuse part's light that leaves on the far side of the surface, spread as the diffuse part
+   * spreads it (glTF's diffuse transmission: leaves, paper, wax); 0 without it. Lamps on the far side light the
+   * surface; shadow rays do not pass it, so what lies behind it is lit by paths that cross it.
+   */
+  diffuseTransmission?: number;
+  /** Tints what leaves on the far side; white without it */
+  diffuseTransmissionColor?: Vec3;
+  /** The texture whose alpha multiplies diffuseTransmission, and the one whose colour multiplies diffuseTransmissionColor */
+  diffuseTransmissionTexture?: number;
+  diffuseTransmissionColorTexture?: number;
+  /**
+   * How much the glass's index of refraction changes with the colour of light (glTF's dispersion: 20 over the Abbe
+   * number); 0 without it. Solid glass only: red, green and blue each bend by an index of their own, ior ∓ (ior − 1)
+   * × dispersion / 40 for red and blue.
+   */
+  dispersion?: number;
+  /**
+   * Glass that scatters light (glTF's KHR_materials_scatter, as its draft has it): the colour shown after many
+   * scatterings (its multiscatter colour). A solid with an attenuation scatters inside: what attenuationColor and
+   * attenuationDistance give is what light meets for each unit of length, and of what it meets one scattering
+   * passes on the share that the extension's inversion gives for this colour times scatterStrength (every way, as
+   * scatterAnisotropy says); the rest is taken. A thin wall sends the share scatterStrength of what its glass lets
+   * through on as a diffuse surface would, (1 + scatterAnisotropy) / 2 of it to the far side, in this colour.
+   * Without it, or black, glass does not scatter. An object inside the solid is not: the way to it is clear.
+   */
+  scatterColor?: Vec3;
+  /** How much of the scattering there is, 0 to 1; 1 without it */
+  scatterStrength?: number;
+  /** The texture whose colour multiplies scatterColor, and the one whose alpha multiplies scatterStrength (inside a solid: where the path's way meets the surface) */
+  scatterColorTexture?: number;
+  scatterStrengthTexture?: number;
+  /** Which way the light scatters, -1 (back) to 1 (on), as Henyey and Greenstein's g; 0 without it: every way alike */
+  scatterAnisotropy?: number;
 }
 
 export interface Instance {
@@ -266,6 +300,13 @@ export interface Scene {
   backgroundRotation?: Rotation;
   lights?: PunctualLight[];
   areaLights?: AreaLight[];
+  /**
+   * Fog that fills the scene evenly: over each unit of length `density` of the light meets it, and it scatters the
+   * share `color` of that light on, every way alike. It fills the box of the scene's surfaces grown on each side by a
+   * hundredth of its diagonal (rays that leave the box see the sky, and a camera outside it sees clear air up to it),
+   * but not solid glass.
+   */
+  fog?: { density: number; color: Vec3 };
 }
 
 export interface Camera {

@@ -4,7 +4,7 @@
 //   node --no-warnings=ExperimentalWarning scripts/pathtracer/measure.ts [section ...]
 //
 // Sections (all without arguments): probe, determinism, accuracy, speed, error, sponza, efficiency, heldOut,
-// materials, lights, khronos, khronosCycles, cache, denoise, caustics, cycles, schedule, limits, webkit, software.
+// materials, lights, khronos, khronosCycles, cache, denoise, caustics, cycles, media, schedule, limits, webkit, software.
 // Needs: `npm ci` in trial/ (the page and the two other renderers), the Mitsuba references in trial/out/mitsuba
 // (py/refs.sh), and for the comparison with the CPU reference, out/cpu (cpu.ts).
 import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
@@ -16,7 +16,11 @@ import { promisify } from 'node:util';
 import { chromium, webkit, type Browser } from 'playwright';
 import { chosen, listed } from './assets.ts';
 import { meanAndError, means, median, png, readFloats, reference, relMse, TRIAL } from './common.ts';
-import { SCENE_NAMES, surfaceOf } from './scenes.ts';
+import { CYCLES_TEST_SCENES, SCENE_NAMES, surfaceOf, testScene } from './scenes.ts';
+import { MEDIUM_EVENTS } from '../../src/lib/pathtracer/gpu/shader.ts';
+import { prepareScene } from '../../src/lib/pathtracer/prepare.ts';
+import type { Scene } from '../../src/lib/pathtracer/scene.ts';
+import { at } from '../../src/lib/pathtracer/vec.ts';
 
 const OUT = join(import.meta.dirname, 'out');
 const execFileAsync = promisify(execFile);
@@ -675,7 +679,9 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
       if (!existsSync(skyPath)) writeFileSync(skyPath, new Uint8Array(sky.buffer));
       const src = join(TRIAL, 'public/khronos', shared.file);
       // Cycles counts bounces after the first surface, ours counts surfaces
-      const job = { src, width: w, height: h, samples, bounces: bounces - 1, camera: framed.report.camera, sky: { ...record(framed.report.sky), path: skyPath } };
+      // Scatterings inside solids do not count against our bounces: Cycles may take as many as ours takes in a row
+      const scatters = readFileSync(src).includes('KHR_materials_scatter');
+      const job = { src, width: w, height: h, samples, bounces: bounces - 1, camera: framed.report.camera, sky: { ...record(framed.report.sky), path: skyPath }, ...(scatters ? { volumeBounces: MEDIUM_EVENTS } : {}) };
       const hash = createHash('sha256').update(readFileSync(src)).update(script).update(JSON.stringify(job)).digest('hex').slice(0, 12);
       // Cycles in the background while ours renders
       const seconds: number[] = [];
@@ -1081,12 +1087,149 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
     return out;
   },
 
+  /**
+   * Test scenes against Cycles that Cycles cannot be given as they are (scenes.ts CYCLES_TEST_SCENES): glass that
+   * scatters inside, fog. Each goes to Cycles as a glTF file (glbOf) with the glTF extensions cycles.py reads, and the
+   * fog as a box of the same numbers where prepare.ts puts it. Two seeds of
+   * --samples=N (1024) for both, 320×240, blocks of 16×16. out/media/<scene>.png: ours left, Cycles right.
+   */
+  async media(browser) {
+    const samples = Number(process.argv.find((a) => a.startsWith('--samples='))?.slice(10) ?? 1024);
+    const [w, h, block] = [320, 240, 16];
+    const { path: blenderPath, version } = blender();
+    const kept = join(OUT, 'cycles', 'media');
+    const dir = join(OUT, 'media');
+    mkdirSync(kept, { recursive: true });
+    mkdirSync(dir, { recursive: true });
+    const out: Record<string, unknown> = { blender: version, samples };
+    for (const [name, bounces] of Object.entries(CYCLES_TEST_SCENES)) {
+      if (wantedScenes && !wantedScenes.includes(name)) continue;
+      const { scene, camera } = testScene(name);
+      const glb = glbOf(scene);
+      // Scatterings inside solids do not count against our bounces: as many as ours may take in a row. The fog fills
+      // the box whose corners prepare.ts writes in its words.
+      const tables = prepareScene(scene).tables;
+      const fogAt = new Uint32Array(tables)[18] ?? 0;
+      const corners = new Float32Array(tables, fogAt * 4, fogAt > 0 ? 8 : 0);
+      const fog = scene.fog && { min: [...corners.subarray(0, 3)], max: [...corners.subarray(4, 7)], density: scene.fog.density, color: scene.fog.color };
+      const job = { width: w, height: h, samples, bounces: bounces - 1, camera: { pos: camera.position, target: camera.target, fov: camera.fovY }, world: scene.environment, ...(scene.materials.some((m) => m.scatterColor) ? { volumeBounces: MEDIUM_EVENTS } : {}), ...(fog ? { fog } : {}) };
+      const hash = createHash('sha256').update(glb).update(readFileSync(join(import.meta.dirname, 'cycles.py'))).update(JSON.stringify(job)).digest('hex').slice(0, 12);
+      const theirs: Float32Array[] = [];
+      const seconds: number[] = [];
+      for (const seed of [1, 2]) {
+        const path = join(kept, `${name}_${hash}_s${seed}.f32`);
+        if (!existsSync(path)) {
+          const src = join(kept, `${name}_${hash}.glb`);
+          writeFileSync(src, glb);
+          const jobFile = join(kept, `${name}_${hash}_s${seed}.json`);
+          writeFileSync(jobFile, JSON.stringify({ ...job, src, out: path, seed }));
+          const t = Date.now();
+          execFileSync(blenderPath, ['-b', '--factory-startup', '--python-exit-code', '1', '-P', join(import.meta.dirname, 'cycles.py'), '--', jobFile], { stdio: 'ignore', timeout: 3600000 });
+          seconds.push(Math.round((Date.now() - t) / 1000));
+        }
+        theirs.push(readFloats(path));
+      }
+      const ours: Float32Array[] = [];
+      for (const seed of [1, 2]) {
+        const r = await run(browser, { ...OURS, scene: name, w, h, bounces, spp: samples, seed, where: 'page', timeoutMs: 1800000 });
+        if (!r.pixels) throw new Error(`${name}: ${r.error}`);
+        ours.push(r.pixels);
+      }
+      out[name] = { bounces, ...(seconds.length ? { cyclesSeconds: seconds } : {}), ...againstCycles(ours, theirs, w, h, block) };
+      console.log(name, JSON.stringify(out[name]));
+      const [mine, their] = [average(ours), average(theirs)];
+      const both = new Float32Array(2 * w * h * 4);
+      for (let y = 0; y < h; y++) {
+        both.set(mine.subarray(y * w * 4, (y + 1) * w * 4), y * 2 * w * 4);
+        both.set(their.subarray(y * w * 4, (y + 1) * w * 4), (y * 2 + 1) * w * 4);
+      }
+      writeFileSync(join(dir, `${name}.png`), png(both, 2 * w, h));
+    }
+    return out;
+  },
+
   /** A device with only the limits and features every WebGPU device has (faked: trial/src/runner.js) */
   async limits(browser) {
     const r = await run(browser, { renderer: 'ours', scene: 'cornell', w: 1280, h: 720, bounces: 8, spp: 64, where: 'page', lowLimits: 'default', timeoutMs: 300000 });
     return r.ok ? { ok: true, msPerSample: num(field(r.report, 'run').ms) / 64, limits: r.report.limits, forced: r.report.forcedLimits } : { ok: false, error: r.error };
   }
 };
+
+/**
+ * A test scene as a glTF file (binary): each instance a node with its mesh, each material with the glTF extensions
+ * for what it has (transmission, volume, index of refraction, specular, emission above 1, diffuse transmission,
+ * scattering). Surfaces have both sides; lights, textures and the sky are not in it.
+ */
+function glbOf(scene: Scene): Buffer {
+  const chunks: Buffer[] = [];
+  let length = 0;
+  const views: Record<string, unknown>[] = [];
+  const accessors: Record<string, unknown>[] = [];
+  const add = (data: Float32Array | Uint32Array, type: 'VEC3' | 'SCALAR', bounds: boolean): number => {
+    const bytes = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+    views.push({ buffer: 0, byteOffset: length, byteLength: bytes.length });
+    chunks.push(bytes);
+    length += bytes.length;
+    const count = type === 'VEC3' ? data.length / 3 : data.length;
+    const accessor: Record<string, unknown> = { bufferView: views.length - 1, componentType: data instanceof Float32Array ? 5126 : 5125, count, type };
+    if (bounds) {
+      const lo = [Infinity, Infinity, Infinity];
+      const hi = [-Infinity, -Infinity, -Infinity];
+      data.forEach((v, i) => {
+        lo[i % 3] = Math.min(lo[i % 3] ?? 0, v);
+        hi[i % 3] = Math.max(hi[i % 3] ?? 0, v);
+      });
+      Object.assign(accessor, { min: lo, max: hi });
+    }
+    accessors.push(accessor);
+    return accessors.length - 1;
+  };
+  const meshes = scene.instances.map((instance) => {
+    const mesh = scene.meshes[instance.mesh];
+    if (!mesh) throw new Error('An instance names a mesh the scene does not have');
+    const attributes: Record<string, number> = { POSITION: add(mesh.positions, 'VEC3', true) };
+    if (mesh.normals) attributes.NORMAL = add(mesh.normals, 'VEC3', false);
+    return { primitives: [{ attributes, material: instance.material, ...(mesh.indices ? { indices: add(mesh.indices, 'SCALAR', false) } : {}) }] };
+  });
+  const materials = scene.materials.map((m, i) => {
+    const extensions: Record<string, unknown> = {};
+    const brightest = Math.max(...m.emission);
+    if (brightest > 1) extensions.KHR_materials_emissive_strength = { emissiveStrength: brightest };
+    if (m.specular !== undefined) extensions.KHR_materials_specular = { specularFactor: m.specular };
+    if (m.ior !== undefined) extensions.KHR_materials_ior = { ior: m.ior };
+    if ((m.transmission ?? 0) > 0) extensions.KHR_materials_transmission = { transmissionFactor: m.transmission };
+    if ((m.transmission ?? 0) > 0 && !m.thinWalled) extensions.KHR_materials_volume = { thicknessFactor: 1, ...(m.attenuationColor ? { attenuationColor: m.attenuationColor, attenuationDistance: m.attenuationDistance } : {}) };
+    if ((m.diffuseTransmission ?? 0) > 0) extensions.KHR_materials_diffuse_transmission = { diffuseTransmissionFactor: m.diffuseTransmission, diffuseTransmissionColorFactor: m.diffuseTransmissionColor ?? [1, 1, 1] };
+    if (m.scatterColor) extensions.KHR_materials_scatter = { multiscatterColorFactor: m.scatterColor, scatterStrengthFactor: m.scatterStrength ?? 1, scatterAnisotropy: m.scatterAnisotropy ?? 0 };
+    return {
+      name: `m${i}`,
+      doubleSided: true,
+      pbrMetallicRoughness: { baseColorFactor: [...m.baseColor, 1], metallicFactor: m.metallic, roughnessFactor: m.roughness },
+      ...(brightest > 0 ? { emissiveFactor: m.emission.map((c) => c / Math.max(brightest, 1)) } : {}),
+      extensions
+    };
+  });
+  const nodes = scene.instances.map((instance, i) => {
+    const t = instance.transform;
+    return { mesh: i, ...(t ? { matrix: [0, 1, 2, 3].flatMap((c) => (c < 3 ? [at(t, c), at(t, 4 + c), at(t, 8 + c), 0] : [at(t, 3), at(t, 7), at(t, 11), 1])) } : {}) };
+  });
+  const used = [...new Set(materials.flatMap((m) => Object.keys(m.extensions)))];
+  const json = { asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: nodes.map((_, i) => i) }], nodes, meshes, materials, accessors, bufferViews: views, buffers: [{ byteLength: length }], extensionsUsed: used };
+  const pad = (b: Buffer, fill: number): Buffer => Buffer.concat([b, Buffer.alloc((4 - (b.length % 4)) % 4, fill)]);
+  const text = pad(Buffer.from(JSON.stringify(json)), 0x20);
+  const binary = pad(Buffer.concat(chunks), 0);
+  const header = Buffer.alloc(12);
+  header.writeUInt32LE(0x46546c67, 0);
+  header.writeUInt32LE(2, 4);
+  header.writeUInt32LE(12 + 8 + text.length + 8 + binary.length, 8);
+  const head = (size: number, type: number): Buffer => {
+    const b = Buffer.alloc(8);
+    b.writeUInt32LE(size, 0);
+    b.writeUInt32LE(type, 4);
+    return b;
+  };
+  return Buffer.concat([header, head(text.length, 0x4e4f534a), text, head(binary.length, 0x004e4942), binary]);
+}
 
 /** The pinned Blender (BLENDER or in ~/Applications), and its version line */
 function blender(): { path: string; version: string } {

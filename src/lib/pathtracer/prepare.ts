@@ -37,13 +37,17 @@ export const INSTANCE_WORDS = 28;
  * front, −1: the back, 0: both), the sides emission leaves (an integer; 1: the front, 2: the back, added) | the
  * specular colour, the clear coat's strength | the clear coat's roughness, the sheen's colour | the sheen's
  * roughness, 1 where alpha is the share of rays the surface is there for (an integer), iridescence, the film's
- * index of refraction | the film's thickness, anisotropy, its direction's angle, 1 unused | the numbers + 1 of the
- * textures of the clear coat, the clear coat's roughness, the sheen's colour, the sheen's roughness | of specular,
- * the specular colour, transmission, iridescence | of the film's thickness, anisotropy, the film's least thickness,
- * the number + 1 of a metallic texture of its own | 1 where the metallic-roughness texture gives roughness only (an
- * integer), the number + 1 of the clear coat's normal texture, its scale, 1 unused
+ * index of refraction | the film's thickness, anisotropy, its direction's angle, the scattering's anisotropy | the
+ * numbers + 1 of the textures of the clear coat, the clear coat's roughness, the sheen's colour, the sheen's
+ * roughness | of specular, the specular colour, transmission, iridescence | of the film's thickness, anisotropy, the
+ * film's least thickness, the number + 1 of a metallic texture of its own | 1 where the metallic-roughness texture
+ * gives roughness only (an integer), the number + 1 of the clear coat's normal texture, its scale, half the spread
+ * of the index of refraction from green to red and to blue (dispersionSpread; 0: none) | the
+ * colour of what leaves on the far side, the share of the diffuse part that does (diffuse transmission) | the
+ * numbers + 1 of the textures of that share and that colour, of the scattering's colour and of its strength | the
+ * colour after many scatterings, the strength of the scattering (0: none)
  */
-export const MATERIAL_WORDS = 56;
+export const MATERIAL_WORDS = 68;
 /** What a scene can use that costs shader code: the renderer leaves out what the scene does not use */
 export const FEATURE_MAPS = 1;
 export const FEATURE_SPECULAR = 2;
@@ -84,6 +88,17 @@ export const FEATURE_SKY_TURN = 33554432;
 /** A clear coat has a normal of its own: that of its normal texture, or the surface's without its normal texture */
 export const FEATURE_COAT_NORMAL = 67108864;
 /**
+ * Some of a surface's light leaves on its far side spread as the diffuse part spreads it: diffuse transmission, and
+ * a thin wall of glass that scatters (Material.scatterColor)
+ */
+export const FEATURE_DIFFUSE_TRANSMISSION = 134217728;
+/** Glass scatters: a thin wall as FEATURE_DIFFUSE_TRANSMISSION says, a solid inside (Material.scatterColor) */
+export const FEATURE_SCATTER = 268435456;
+/** Solid glass bends red, green and blue apart (Material.dispersion) */
+export const FEATURE_DISPERSION = 536870912;
+/** Fog fills the scene (Scene.fog) */
+export const FEATURE_FOG = 1073741824;
+/**
  * Words of what a triangle has beyond its attributes, in a scene where a mesh has any of it (after the other tables):
  * the second uvs of its corners (u0, v0, u1, v1 | u2, v2, 2 unused), then r, g, b, alpha of each corner (1 where the
  * mesh has no colours)
@@ -115,9 +130,32 @@ export const CAUSTIC_ROUGHNESS = 0.25;
  * Whether light that meets the material is followed from the lamp's side: a smooth metal or clear glass, by the
  * material's own numbers and not its textures (the shader's causticLink is the same test)
  */
-export const causticLink = (material: Material): boolean => material.roughness < CAUSTIC_ROUGHNESS && (material.metallic > 0.5 || (material.transmission ?? 0) > 0.5);
+export const causticLink = (material: Material): boolean => material.roughness < CAUSTIC_ROUGHNESS && (material.metallic > 0.5 || ((material.transmission ?? 0) > 0.5 && !(scatterStrength(material) > 0 && !thinOf(material)) && dispersionSpread(material) === 0));
+/**
+ * Half the spread of solid glass's index of refraction from green to red (less) and to blue (more), by glTF's
+ * dispersion: (ior − 1) / Abbe number, the Abbe number 20 / dispersion, split as Cauchy's formula splits it over the
+ * three; 0 for none. Glass that bends colours apart is not a link: the light's kernel carries all three.
+ */
+const dispersionSpread = (material: Material): number => ((material.transmission ?? 0) > 0 && !thinOf(material) && (material.dispersion ?? 0) > 0 ? ((material.ior ?? 1.5) - 1) * 0.025 * (material.dispersion ?? 0) : 0);
+/** Whether glass is a thin wall: light leaves it where it came in */
+const thinOf = (material: Material): boolean => material.thinWalled === true || (material.ior ?? 1.5) < 1.0001;
+/**
+ * The strength of a material's scattering: 0 where it has none (no colour, a black one, or no glass). Glass that
+ * scatters inside is not a link: the light's kernel has no medium.
+ */
+const scatterStrength = (material: Material): number => (material.scatterColor && Math.max(...material.scatterColor) > 0 && (material.transmission ?? 0) > 0 ? (material.scatterStrength ?? 1) : 0);
+/**
+ * The share of the light one scattering passes on, from the share the solid shows after many (the multiscatter
+ * colour times the strength) and the anisotropy: KHR_materials_scatter's inversion, after Kulla and Conty 2017
+ * (gpu/shader.ts singleScatter)
+ */
+export function singleScatterAlbedo(albedo: number, anisotropy: number): number {
+  if (!(albedo > 0)) return 0;
+  const s = Math.min(Math.max(4.09712 + 4.20863 * albedo - Math.sqrt(9.59217 + 41.6808 * albedo + 17.7126 * albedo * albedo), 0), 1);
+  return (1 - s * s) / (1 - anisotropy * s * s);
+}
 export const ALL_FEATURES =
-  FEATURE_MAPS | FEATURE_SPECULAR | FEATURE_METAL | FEATURE_NORMALS | FEATURE_TRANSMISSION | FEATURE_ENVIRONMENT | FEATURE_PUNCTUAL | FEATURE_SIDES | FEATURE_TINT | FEATURE_COAT | FEATURE_AREA | FEATURE_SHEEN | FEATURE_BLEND | FEATURE_IRIDESCENCE | FEATURE_UV_TRANSFORM | FEATURE_ANISOTROPY | FEATURE_LIGHT_HOLES | FEATURE_UV2 | FEATURE_COLORS | FEATURE_LAYER_MAPS | FEATURE_BACKGROUND | FEATURE_SKY_TURN | FEATURE_COAT_NORMAL;
+  FEATURE_MAPS | FEATURE_SPECULAR | FEATURE_METAL | FEATURE_NORMALS | FEATURE_TRANSMISSION | FEATURE_ENVIRONMENT | FEATURE_PUNCTUAL | FEATURE_SIDES | FEATURE_TINT | FEATURE_COAT | FEATURE_AREA | FEATURE_SHEEN | FEATURE_BLEND | FEATURE_IRIDESCENCE | FEATURE_UV_TRANSFORM | FEATURE_ANISOTROPY | FEATURE_LIGHT_HOLES | FEATURE_UV2 | FEATURE_COLORS | FEATURE_LAYER_MAPS | FEATURE_BACKGROUND | FEATURE_SKY_TURN | FEATURE_COAT_NORMAL | FEATURE_DIFFUSE_TRANSMISSION | FEATURE_SCATTER | FEATURE_DISPERSION | FEATURE_FOG;
 
 /** The textures of a material's layers, in the order of their words in its record */
 const layerTextures = (material: Material): (number | undefined)[] => [
@@ -132,6 +170,8 @@ const layerTextures = (material: Material): (number | undefined)[] => [
   material.iridescenceThicknessTexture,
   material.anisotropyTexture
 ];
+/** The textures of what leaves on the far side, in the order of their words in its record */
+const farTextures = (material: Material): (number | undefined)[] => [material.diffuseTransmissionTexture, material.diffuseTransmissionColorTexture, material.scatterColorTexture, material.scatterStrengthTexture];
 
 /** The sides emission leaves: 1 for the front, 2 for the back, added */
 const emittingSides = (material: Material): number =>
@@ -165,9 +205,15 @@ export const BACKDROP_WORDS = 28;
  * light; where the textures start, where the albedo table starts, where
  * the glass's table starts (0: the scene has no glass), where the environment map's starts (0: it has none); where
  * the triangles' extras start (EXTRA_WORDS; 0: the scene has none), where the backdrop starts (BACKDROP_WORDS; 0:
- * the scene has none), 2 unused
+ * the scene has none), where the fog's words start (FOG_WORDS; 0: the scene has none), 1 unused
  */
 export const HEADER_WORDS = 20;
+/**
+ * Words of the fog: the least corner of the box it fills, what it takes from light for each unit of length | the
+ * greatest corner, 1 unused | the share of what it takes that it scatters on (r, g, b), 1 unused. The box is the
+ * scene's surfaces' box grown on each side by a hundredth of its diagonal: rays that leave it see the sky.
+ */
+export const FOG_WORDS = 12;
 
 export interface PreparedScene {
   nodes: ArrayBuffer;
@@ -440,14 +486,16 @@ export function prepareScene(scene: Scene): PreparedScene {
   let features = (scene.environmentMap ? FEATURE_ENVIRONMENT : 0) | (scene.lights?.length ? FEATURE_PUNCTUAL : 0) | (scene.areaLights?.length ? FEATURE_AREA : 0);
   if (scene.background || scene.backgroundMap) features |= FEATURE_BACKGROUND;
   if (scene.environmentMap && scene.environmentRotation && scene.environmentRotation.some((x, i) => x !== UNTURNED[i])) features |= FEATURE_SKY_TURN;
+  if ((scene.fog?.density ?? 0) > 0) features |= FEATURE_FOG;
   scene.materials.forEach((material, i) => {
     const maps = [material.normalTexture, material.metallicRoughnessTexture ?? material.roughnessTexture, material.emissiveTexture].filter((texture) => texture !== undefined);
     const layers = [...layerTextures(material), material.metallicTexture].filter((texture) => texture !== undefined);
+    const far = farTextures(material).filter((texture) => texture !== undefined);
     if (material.metallicRoughnessTexture !== undefined && (material.roughnessTexture !== undefined || material.metallicTexture !== undefined)) throw new Error(`Material ${i} has a metallic-roughness texture and one of roughness or metallic alone`);
-    if ([material.baseColorTexture, material.clearcoatNormalTexture, ...maps, ...layers].some((texture) => texture !== undefined && !sceneTextures[texture])) throw new Error(`Material ${i} names a texture the scene does not have`);
+    if ([material.baseColorTexture, material.clearcoatNormalTexture, ...maps, ...layers, ...far].some((texture) => texture !== undefined && !sceneTextures[texture])) throw new Error(`Material ${i} names a texture the scene does not have`);
     if (maps.length > 0) features |= FEATURE_MAPS;
     if (layers.length > 0 || material.roughnessTexture !== undefined) features |= FEATURE_LAYER_MAPS;
-    if ([material.baseColorTexture, material.clearcoatNormalTexture, ...maps, ...layers].some((texture) => texture !== undefined && sceneTextures[texture]?.transform)) features |= FEATURE_UV_TRANSFORM;
+    if ([material.baseColorTexture, material.clearcoatNormalTexture, ...maps, ...layers, ...far].some((texture) => texture !== undefined && sceneTextures[texture]?.transform)) features |= FEATURE_UV_TRANSFORM;
     if (material.normalTexture !== undefined) features |= FEATURE_NORMALS;
     if (material.metallic > 0) features |= FEATURE_METAL;
     if ((material.transmission ?? 0) > 0) features |= FEATURE_TRANSMISSION;
@@ -462,6 +510,9 @@ export function prepareScene(scene: Scene): PreparedScene {
     if (material.blend) features |= FEATURE_BLEND;
     if ((material.iridescence ?? 0) > 0) features |= FEATURE_IRIDESCENCE;
     if ((material.anisotropy ?? 0) > 0) features |= FEATURE_ANISOTROPY;
+    if ((material.diffuseTransmission ?? 0) > 0) features |= FEATURE_DIFFUSE_TRANSMISSION;
+    if (scatterStrength(material) > 0) features |= FEATURE_SCATTER | (thinOf(material) ? FEATURE_DIFFUSE_TRANSMISSION : 0);
+    if (dispersionSpread(material) > 0) features |= FEATURE_DISPERSION;
   });
   // An instance of a mesh without triangles is left out
   const placed = scene.instances.filter((instance) => (meshes[instance.mesh]?.count ?? 0) > 0);
@@ -601,9 +652,11 @@ export function prepareScene(scene: Scene): PreparedScene {
   const extrasAt = meshes.some((m) => m.extras) ? Math.ceil((skyAt + (sky?.table.byteLength ?? 0) / 4) / 4) * 4 : 0;
   // Then what camera rays see and how the skies are turned, where the scene has it, and the background's picture
   const extrasEnd = extrasAt > 0 ? extrasAt + triangleCount * EXTRA_WORDS : skyAt + (sky?.table.byteLength ?? 0) / 4;
+  const fogAt = (features & FEATURE_FOG) !== 0 ? Math.ceil(extrasEnd / 4) * 4 : 0;
+  const fogEnd = fogAt > 0 ? fogAt + FOG_WORDS : extrasEnd;
   const picture = scene.backgroundMap && pictureTable(scene.backgroundMap);
-  const backdropAt = (features & (FEATURE_BACKGROUND | FEATURE_SKY_TURN)) !== 0 ? Math.ceil(extrasEnd / 4) * 4 : 0;
-  const tables = new ArrayBuffer(backdropAt > 0 ? (backdropAt + BACKDROP_WORDS) * 4 + (picture?.byteLength ?? 0) : extrasEnd * 4);
+  const backdropAt = (features & (FEATURE_BACKGROUND | FEATURE_SKY_TURN)) !== 0 ? Math.ceil(fogEnd / 4) * 4 : 0;
+  const tables = new ArrayBuffer(backdropAt > 0 ? (backdropAt + BACKDROP_WORDS) * 4 + (picture?.byteLength ?? 0) : fogEnd * 4);
   const floats = new Float32Array(tables);
   const words = new Uint32Array(tables);
   const extent = length([at(sceneBox, 3) - at(sceneBox, 0), at(sceneBox, 4) - at(sceneBox, 1), at(sceneBox, 5) - at(sceneBox, 2)]);
@@ -633,6 +686,11 @@ export function prepareScene(scene: Scene): PreparedScene {
     words[14] = glassAt;
     floats.set(glass, glassAt);
   }
+  if (fogAt > 0 && scene.fog) {
+    words[18] = fogAt;
+    const grow = extent * 0.01;
+    floats.set([...[0, 1, 2].map((k) => at(sceneBox, k) - grow), scene.fog.density, ...[3, 4, 5].map((k) => at(sceneBox, k) + grow), 0, ...scene.fog.color, 0], fogAt);
+  }
   if (backdropAt > 0) {
     words[17] = backdropAt;
     floats.set([...lookup((features & FEATURE_SKY_TURN) !== 0 ? (scene.environmentRotation ?? UNTURNED) : UNTURNED), ...lookup(scene.backgroundRotation ?? UNTURNED), ...(scene.background ?? [1, 1, 1])], backdropAt);
@@ -651,6 +709,7 @@ export function prepareScene(scene: Scene): PreparedScene {
     words[b + 52] = material.metallicRoughnessTexture === undefined && material.roughnessTexture !== undefined ? 1 : 0;
     words[b + 53] = material.clearcoatNormalTexture === undefined ? 0 : material.clearcoatNormalTexture + 1;
     floats[b + 54] = material.clearcoatNormalScale ?? 1;
+    floats[b + 55] = dispersionSpread(material);
     floats[b + 15] = material.normalScale ?? 1;
     // Beer's law: the colour left after the distance, as what is taken for each unit of length
     const distance = material.attenuationDistance ?? Infinity;
@@ -665,7 +724,10 @@ export function prepareScene(scene: Scene): PreparedScene {
     words.set(layerTextures(material).map((texture) => (texture === undefined ? 0 : texture + 1)), b + 40);
     floats[b + 50] = material.iridescenceThicknessMinimum ?? 100;
     words[b + 51] = material.metallicTexture === undefined ? 0 : material.metallicTexture + 1;
-    floats.set([material.iridescence ?? 0, material.iridescenceIor ?? 1.3, material.iridescenceThickness ?? 400, material.anisotropy ?? 0, material.anisotropyRotation ?? 0], b + 34);
+    floats.set([material.iridescence ?? 0, material.iridescenceIor ?? 1.3, material.iridescenceThickness ?? 400, material.anisotropy ?? 0, material.anisotropyRotation ?? 0, material.scatterAnisotropy ?? 0], b + 34);
+    floats.set([...(material.scatterColor ?? [0, 0, 0]), scatterStrength(material)], b + 64);
+    floats.set([...(material.diffuseTransmissionColor ?? [1, 1, 1]), material.diffuseTransmission ?? 0], b + 56);
+    words.set(farTextures(material).map((texture) => (texture === undefined ? 0 : texture + 1)), b + 60);
     floats.set([...(material.specularColor ?? [1, 1, 1]), material.clearcoat ?? 0, material.clearcoatRoughness ?? 0, ...(material.sheenColor ?? [0, 0, 0]), material.sheenRoughness ?? 0], b + 24);
   });
   floats.set(lightList, lightsAt);
@@ -716,7 +778,8 @@ export function prepareScene(scene: Scene): PreparedScene {
     lampAngle += distance > 0 ? Math.abs(dot(cross(e1, e2), to)) / (2 * distance ** 3) : Infinity;
   }
   const lamps = lightCount > 0 && lampAngle <= CAUSTIC_LAMP_ANGLE;
-  const caustics = at(linkBox, 0) <= at(linkBox, 3) && (lamps || punctual.length > 0);
+  // (the light's kernel has no fog)
+  const caustics = at(linkBox, 0) <= at(linkBox, 3) && (lamps || punctual.length > 0) && (features & FEATURE_FOG) === 0;
   const links: PreparedScene['links'] = caustics ? [...middle, Math.hypot(...half) * 1.0001] : [0, 0, 0, 0];
   if (caustics) features |= FEATURE_CAUSTICS | (lamps ? FEATURE_CAUSTIC_LAMPS : 0);
   return { nodes, triangles, attributes, tables, textures: { width, height, layers, data }, features, links };

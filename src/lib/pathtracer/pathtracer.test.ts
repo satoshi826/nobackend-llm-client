@@ -4,7 +4,7 @@ import { albedoAt, albedoTable, glassAt, glassTable, sheenAlbedoAt } from './alb
 import { evalBsdf, layerF0, sampleBsdf, thinAlpha, type Surface } from './cpu/bsdf.ts';
 import { leafItems, NODE_WORDS } from './bvh.ts';
 import { extractCamera, extractScene, type ObjectLike } from './extract.ts';
-import { nodeVisibility, roughnessOf, specularGlossiness, type ParserLike } from './gltf-plugins.ts';
+import { diffuseTransmission, nodeVisibility, roughnessOf, scatter, specularGlossiness, type ParserLike } from './gltf-plugins.ts';
 import { renderCpu, type Strategy } from './cpu/render.ts';
 import { Tracer } from './cpu/trace.ts';
 import { FEATURE_AREA, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, FEATURE_COAT, FEATURE_UV_TRANSFORM, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_TINT, LIGHT_WORDS, MATERIAL_WORDS, prepareScene, readTables, TRIANGLE_WORDS } from './prepare.ts';
@@ -707,10 +707,116 @@ describe('taking a scene from three.js', () => {
     expect(Array.from(whole?.normals?.subarray(0, 3) ?? [])).toEqual([0, 0, 1]);
   });
 
-  it('reads a camera from its world matrix', () => {
+  it('reads the clear coat\'s normal map and its scale as glTF has it', () => {
+    const coat = (more: object) => extractScene({ matrixWorld: identity, children: [{ isMesh: true, geometry, material: { clearcoat: 1, ...more }, matrixWorld: identity, children: [] }] }, [0, 0, 0]).materials[0];
+    // GLTFLoader turns y around (for meshes without tangents); x is glTF's scale
+    const mapped = coat({ clearcoatNormalMap: map, clearcoatNormalScale: { x: 0.5, y: -0.5 } });
+    expect([mapped?.clearcoatNormalTexture, mapped?.clearcoatNormalScale]).toEqual([0, 0.5]);
+    const plain = coat({ clearcoatNormalScale: { x: 0.5, y: -0.5 } });
+    expect([plain?.clearcoatNormalTexture, plain?.clearcoatNormalScale]).toEqual([undefined, undefined]);
+  });
+
+  it('reads diffuse transmission, scattering and dispersion, and the volume of what lets light through', () => {
+    const read = (material: object) => extractScene({ matrixWorld: identity, children: [{ isMesh: true, geometry, material, matrixWorld: identity, children: [] }] }, [0, 0, 0]);
+    const volume = { thickness: 1, attenuationColor: { r: 1, g: 0.5, b: 0.25 }, attenuationDistance: 2 };
+    // Diffuse transmission in a volume, without `transmission`: a solid with its attenuation, both sides kept
+    const leaf = read({ ...volume, side: 0, userData: { diffuseTransmission: 0.5, diffuseTransmissionColor: [1, 0.5, 0], diffuseTransmissionMap: map, diffuseTransmissionColorMap: { ...map } } });
+    expect(leaf.materials[0]).toMatchObject({ diffuseTransmission: 0.5, diffuseTransmissionColor: [1, 0.5, 0], diffuseTransmissionTexture: 0, diffuseTransmissionColorTexture: 1, thinWalled: false, attenuationColor: [1, 0.5, 0.25], attenuationDistance: 2 });
+    expect(leaf.materials[0]?.side).toBeUndefined();
+    // Without a volume a thin wall; white and nothing are left out
+    const paper = read({ side: 0, userData: { diffuseTransmission: 1, diffuseTransmissionColor: [1, 1, 1] } }).materials[0];
+    expect([paper?.thinWalled, paper?.diffuseTransmissionColor, paper?.side]).toEqual([true, undefined, 'front']);
+    expect(read({ userData: { diffuseTransmission: 0, scatterAnisotropy: 0.5, other: 'x' } }).materials[0]).toEqual({ baseColor: [1, 1, 1], metallic: 0, roughness: 1, emission: [0, 0, 0], alpha: 1, specular: 1 });
+    // Glass that scatters inside, in a volume: solid
+    const skull = read({ ...volume, transmission: 1, dispersion: 0.5, userData: { scatterColor: [0.2, 0.5, 0.6], scatterStrength: 0.5, scatterAnisotropy: -0.3, scatterColorMap: map, scatterStrengthMap: { ...map } } }).materials[0];
+    expect(skull).toMatchObject({ transmission: 1, thinWalled: false, dispersion: 0.5, scatterColor: [0.2, 0.5, 0.6], scatterStrength: 0.5, scatterAnisotropy: -0.3, scatterColorTexture: 0, scatterStrengthTexture: 1, attenuationDistance: 2 });
+    // Full strength and no anisotropy are left out
+    const thin = read({ transmission: 1, userData: { scatterColor: [1, 1, 1], scatterStrength: 1, scatterAnisotropy: 0 } }).materials[0];
+    expect([thin?.scatterColor, thin?.scatterStrength, thin?.scatterAnisotropy, thin?.thinWalled]).toEqual([[1, 1, 1], undefined, undefined, true]);
+  });
+
+  describe('the sky, the background and the fog of a three.js Scene', () => {
+    // A picture 2 wide and 2 high as three.js holds it: rows from the bottom of the sky
+    const texture = (data: Float32Array | Uint16Array | Uint8Array, more: object = {}) => ({ isTexture: true, mapping: 303, image: { width: 2, height: 2, data }, ...more });
+    const sky = texture(new Float32Array([1, 2, 3, 1, 4, 5, 6, 1, 7, 8, 9, 1, 10, 11, 12, 1]));
+    const withRoot = (more: Partial<ObjectLike>): Scene => extractScene({ matrixWorld: identity, children: [], ...more }, [0.5, 0.5, 0.5]);
+
+    it('reads an equirectangular texture of floats, half floats or bytes as the sky, its top row first', () => {
+      const scene = withRoot({ environment: sky, environmentIntensity: 2 });
+      expect(scene.environment).toEqual([2, 2, 2]);
+      expect(scene.environmentMap).toEqual({ width: 2, height: 2, data: new Float32Array([7, 8, 9, 10, 11, 12, 1, 2, 3, 4, 5, 6]) });
+      expect(scene.environmentRotation).toBeUndefined();
+      // Half floats (1, 2, 0.5, 65504), RGB; turned over by flipY; negative values as 0
+      const half = new Uint16Array([0x3c00, 0x4000, 0x3800, 0x7bff, 0xbc00, 0, 0, 0, 0, 0, 0, 0]);
+      expect(Array.from(withRoot({ environment: texture(half, { flipY: true }) }).environmentMap?.data ?? [])).toEqual([1, 2, 0.5, 65504, 0, 0, 0, 0, 0, 0, 0, 0]);
+      // Bytes: sRGB decoded where the texture says so, else as numbers
+      const bytes = new Uint8Array([255, 128, 0, 255, 255, 255, 255, 255, 0, 0, 0, 255, 0, 0, 0, 255]);
+      const decoded = withRoot({ environment: texture(bytes, { colorSpace: 'srgb' }) }).environmentMap?.data ?? [];
+      [0, 0, 0, 0, 0, 0, 1, 0.2158605, 0, 1, 1, 1].forEach((v, i) => expect(decoded[i]).toBeCloseTo(v, 6));
+      expect(withRoot({ environment: texture(bytes) }).environmentMap?.data[7]).toBeCloseTo(128 / 255, 6);
+    });
+
+    it('turns the sky as three.js does: the matrix of the Euler angles, row by row', () => {
+      // three.js's Matrix4.makeRotationFromEuler is the product of the turns about the axes, in the order's letters
+      // (and extract.ts's numbers are its own, bit for bit: checked against three.js 0.187 over many angles)
+      const angles = { X: 0.3, Y: -1.1, Z: 2 };
+      const about = (axis: string): number[] => {
+        const angle = axis === 'X' ? angles.X : axis === 'Y' ? angles.Y : angles.Z;
+        const [c, s] = [Math.cos(angle), Math.sin(angle)];
+        return axis === 'X' ? [1, 0, 0, 0, c, -s, 0, s, c] : axis === 'Y' ? [c, 0, s, 0, 1, 0, -s, 0, c] : [c, -s, 0, s, c, 0, 0, 0, 1];
+      };
+      const times = (a: number[], b: number[]): number[] => Array.from({ length: 9 }, (_, i) => [0, 1, 2].reduce((sum, k) => sum + at(a, Math.floor(i / 3) * 3 + k) * at(b, k * 3 + (i % 3)), 0));
+      for (const order of ['XYZ', 'YXZ', 'ZXY', 'ZYX', 'YZX', 'XZY']) {
+        const turn = withRoot({ environment: sky, environmentRotation: { x: angles.X, y: angles.Y, z: angles.Z, order } }).environmentRotation ?? [];
+        [...order].map(about).reduce(times).forEach((x, i) => expect(turn[i]).toBeCloseTo(x, 12));
+      }
+      expect(withRoot({ environment: sky, environmentRotation: { x: 0, y: 0, z: 0, order: 'XYZ' } }).environmentRotation).toBeUndefined();
+    });
+
+    it('makes a picture of one colour that colour, and leaves out a background the camera would see anyway', () => {
+      const white = texture(new Float32Array(16).fill(0.25));
+      const plain = withRoot({ environment: white, environmentIntensity: 4, background: white, backgroundIntensity: 4 });
+      expect([plain.environment, plain.environmentMap, plain.background]).toEqual([[1, 1, 1], undefined, undefined]);
+      // The background has an intensity of its own
+      expect(withRoot({ environment: white, environmentIntensity: 4, background: white }).background).toEqual([0.25, 0.25, 0.25]);
+      // The environment's own picture, as bright and as turned
+      const rotation = { x: 0, y: 1, z: 0 };
+      const same = withRoot({ environment: sky, background: sky, environmentRotation: rotation, backgroundRotation: { ...rotation } });
+      expect([same.background, same.backgroundMap, same.backgroundRotation]).toEqual([undefined, undefined, undefined]);
+      // Brighter, or turned otherwise: a background of its own
+      const brighter = withRoot({ environment: sky, background: sky, backgroundIntensity: 3, backgroundRotation: rotation });
+      expect(brighter.background).toEqual([3, 3, 3]);
+      expect(brighter.backgroundMap).toBe(brighter.environmentMap);
+      expect(brighter.backgroundRotation).toEqual(withRoot({ environment: sky, environmentRotation: rotation }).environmentRotation);
+      // A colour as it is, whatever backgroundIntensity is (three.js clears to it); the environment's colour is left out
+      expect(withRoot({ environment: sky, background: { isColor: true, r: 0.1, g: 0.2, b: 0.3 }, backgroundIntensity: 5 }).background).toEqual([0.1, 0.2, 0.3]);
+      expect(withRoot({ background: { isColor: true, r: 0.5, g: 0.5, b: 0.5 } }).background).toBeUndefined();
+      // A background texture alone does not light the scene
+      const backdrop = withRoot({ background: sky });
+      expect([backdrop.environment, backdrop.environmentMap, backdrop.background, backdrop.backgroundMap?.width]).toEqual([[0.5, 0.5, 0.5], undefined, [1, 1, 1], 2]);
+    });
+
+    it('leaves out what it does not read, and refuses nothing', () => {
+      const unread = [{ ...sky, isCubeTexture: true }, { ...sky, isRenderTargetTexture: true }, { ...sky, mapping: 300 }, texture(new Float32Array(8)), { isTexture: true, mapping: 303, image: {} }];
+      for (const odd of unread) {
+        const scene = withRoot({ environment: odd, background: odd, environmentIntensity: 3 });
+        expect([scene.environment, scene.environmentMap, scene.background, scene.backgroundMap]).toEqual([[0.5, 0.5, 0.5], undefined, undefined, undefined]);
+      }
+    });
+
+    it('reads FogExp2 as a medium that lets through as much at 1 / density, and leaves out a linear Fog', () => {
+      expect(withRoot({ fog: { isFogExp2: true, density: 0.2, color: { r: 0.9, g: 0.8, b: 0.7 } } }).fog).toEqual({ density: 0.2, color: [0.9, 0.8, 0.7] });
+      expect(withRoot({ fog: { density: 0.2, color: { r: 1, g: 1, b: 1 } } }).fog).toBeUndefined();
+    });
+  });
+
+  it('reads a camera from its world matrix, and a PhysicalCamera\'s lens as three-gpu-pathtracer does', () => {
     // At (1, 2, 3), turned to look down +x: its own -z is world +x, its own +y stays up
-    const camera = extractCamera({ fov: 40, matrixWorld: { elements: [0, 0, 1, 0, 0, 1, 0, 0, -1, 0, 0, 0, 1, 2, 3, 1] } });
+    const matrixWorld = { elements: [0, 0, 1, 0, 0, 1, 0, 0, -1, 0, 0, 0, 1, 2, 3, 1] };
+    const camera = extractCamera({ fov: 40, matrixWorld });
     expect(camera).toEqual({ position: [1, 2, 3], target: [2, 2, 3], up: [0, 1, 0], fovY: 40 });
+    // bokehSize: the lens' diameter in mm, as metres
+    expect(extractCamera({ fov: 40, matrixWorld, bokehSize: 20, focusDistance: 3 })).toMatchObject({ lensRadius: 0.01, focusDistance: 3 });
   });
 });
 
@@ -778,6 +884,51 @@ describe('plugins for three.js\'s glTF loader', () => {
     }
     expect(params.roughnessMap).toMatchObject({ colorSpace: '', needsUpdate: true, source: { data: { width: 2, height: 1, data: new Uint8ClampedArray([0, 0, 0, 255, 0, 255, 0, 255]) } } });
     expect(texture.source.data).toBe(pixels);
+  });
+
+  it('leaves diffuse transmission and scattering in the userData of each material and of its copies, with their textures', async () => {
+    const json = {
+      materials: [
+        { extensions: { KHR_materials_diffuse_transmission: { diffuseTransmissionFactor: 0.5, diffuseTransmissionTexture: { index: 1 }, diffuseTransmissionColorTexture: { index: 2, texCoord: 1 } } } },
+        { extensions: { KHR_materials_scatter: { multiscatterColorFactor: [0.8, 0.8, 0.1], scatterAnisotropy: -0.5, scatterStrengthTexture: { index: 3 }, multiscatterColorTexture: { index: 4 } } } },
+        { extensions: { KHR_materials_diffuse_transmission: {} } },
+        {}
+      ]
+    };
+    const material = (userData: Record<string, unknown> = {}) => ({ userData });
+    const [leaf, copy, glass, plain, empty, node] = [material({ kept: 1 }), material(), material(), material(), material(), material()];
+    const loaded: [string, number, string | undefined][] = [];
+    const parser: ParserLike = {
+      json,
+      associations: new Map([
+        [leaf, { materials: 0 }],
+        [copy, { materials: 0 }],
+        [glass, { materials: 1 }],
+        [empty, { materials: 2 }],
+        [plain, { materials: 3 }],
+        [node, { nodes: 0 }]
+      ]),
+      assignTexture: (params, name, info, colorSpace) => {
+        loaded.push([name, info.index, colorSpace]);
+        const texture = { image: info.index, source: { constructor: Object }, clone: () => ({ source: {} }) };
+        params[name] = texture;
+        return Promise.resolve(texture);
+      }
+    };
+    await Promise.all([diffuseTransmission(parser).afterRoot(), scatter(parser).afterRoot()]);
+    expect(leaf.userData).toMatchObject({ kept: 1, diffuseTransmission: 0.5, diffuseTransmissionColor: [1, 1, 1], diffuseTransmissionMap: { image: 1 }, diffuseTransmissionColorMap: { image: 2 } });
+    // The copy shares the material's textures: they are loaded once
+    expect(copy.userData).toEqual({ ...leaf.userData, kept: undefined });
+    expect(copy.userData.diffuseTransmissionMap).toBe(leaf.userData.diffuseTransmissionMap);
+    expect(glass.userData).toMatchObject({ scatterColor: [0.8, 0.8, 0.1], scatterStrength: 0, scatterAnisotropy: -0.5, scatterStrengthMap: { image: 3 }, scatterColorMap: { image: 4 } });
+    expect(empty.userData).toEqual({ diffuseTransmission: 0, diffuseTransmissionColor: [1, 1, 1] });
+    expect([plain.userData, node.userData]).toEqual([{}, {}]);
+    expect(loaded.sort((a, b) => a[0].localeCompare(b[0]))).toEqual([
+      ['diffuseTransmissionColorMap', 2, 'srgb'],
+      ['diffuseTransmissionMap', 1, undefined],
+      ['scatterColorMap', 4, 'srgb'],
+      ['scatterStrengthMap', 3, undefined]
+    ]);
   });
 });
 

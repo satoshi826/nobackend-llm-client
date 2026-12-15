@@ -106,3 +106,5 @@ export const DIM_ROULETTE = 3;
 export const DIM_BSDF_U = 4;
 export const DIM_BSDF_V = 5;
 export const DIM_LOBE = 6;
+/** Which of red, green and blue a path carries from the first glass that bends them apart (FEATURE_DISPERSION) */
+export const DIM_CHANNEL = 7;

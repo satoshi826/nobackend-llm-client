@@ -1,6 +1,6 @@
 // The test scenes by the names the Mitsuba references carry. No Node API here: the browser's page loads it too.
 import type { RenderOptions } from '../../src/lib/pathtracer/scene.ts';
-import { conductorLit, cornell, furnace, furnaceAll, glassLit, lampsLit, materials, skyLit, textured, type TestScene } from '../../src/lib/pathtracer/test-scenes.ts';
+import { conductorLit, cornell, farFurnace, fogRoom, furnace, furnaceAll, glassLit, mediumBall, lampsLit, materials, skyLit, textured, type TestScene } from '../../src/lib/pathtracer/test-scenes.ts';
 
 const SCENES: Record<string, () => TestScene> = {
   cornell,
@@ -15,9 +15,17 @@ const SCENES: Record<string, () => TestScene> = {
   furnace_all: () => furnaceAll()
 };
 export const SCENE_NAMES = Object.keys(SCENES);
+/** Scenes without a Mitsuba reference, checked otherwise (measure.ts) */
+const MORE: Record<string, () => TestScene> = {
+  far_furnace: () => farFurnace(),
+  medium_ball: () => mediumBall(),
+  fog_room: () => fogRoom()
+};
+/** Those that measure.ts media draws with Cycles, with the most surfaces a path of ours scatters at */
+export const CYCLES_TEST_SCENES: Record<string, number> = { medium_ball: 64, fog_room: 32 };
 
 export function testScene(name: string): TestScene {
-  const make = SCENES[name];
+  const make = SCENES[name] ?? MORE[name];
   if (!make) throw new Error(`No scene "${name}" (${SCENE_NAMES.join(', ')})`);
   return make();
 }

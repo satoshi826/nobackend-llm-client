@@ -11,7 +11,10 @@
 #   sides), 'smooth' (no normal textures) or 'dull' (no shiny layer on what is not metal): the Sponza scenes of
 #   those names,
 #   areaLights: [{ matrix (three.js's, 16 numbers by columns), width, height, radiance }] (rectangles that shine
-#   down their own -z and that the camera does not see) }
+#   down their own -z and that the camera does not see),
+#   volumeBounces: the most scatterings inside volumes, beside the bounces (without it: the bounces),
+#   fog: { min, max, density, color } (a box of even fog in glTF space: over each unit of length `density` of the
+#   light meets it, and it scatters the share `color` on, every way alike) }
 # Everything that trades exactness for speed or looks is off: no adaptive sampling, denoising, clamping or blurring
 # of glossy paths, a box filter one pixel wide, lights without a size.
 import bpy, sys, json, math, os, re, struct, tempfile
@@ -56,7 +59,80 @@ if cam.get('lens'):
 def gltf_json(path):
     data = open(path, 'rb').read()
     return json.loads(data[20:20 + struct.unpack('<I', data[12:16])[0]] if data[:4] == b'glTF' else data)
-described = {m.get('name', f'Material_{i}'): m for i, m in enumerate(gltf_json(job['src']).get('materials', []))}
+gltf = gltf_json(job['src'])
+described = {m.get('name', f'Material_{i}'): m for i, m in enumerate(gltf.get('materials', []))}
+
+def texture_node(tree, info):
+    # An image texture node for a glTF textureInfo, by the name the importer gives the image (Image_<i> without one)
+    source = gltf['textures'][info['index']]['source']
+    image = bpy.data.images.get(gltf['images'][source].get('name') or f'Image_{source}')
+    node = tree.nodes.new('ShaderNodeTexImage')
+    node.image = image
+    if info.get('texCoord', 0):
+        uv = tree.nodes.new('ShaderNodeUVMap')
+        uv.uv_map = f'UVMap.{info["texCoord"]:03d}'
+        tree.links.new(uv.outputs['UV'], node.inputs['Vector'])
+    return node
+
+def far_side(tree, principled, share, share_texture, far, texture, back):
+    # What the importer does not read: of the surface the share `share` (a number or a socket; times the alpha of
+    # share_texture) is a
+    # diffuse part that lets light through to the far side (Translucent BSDF, colour `far`) and reflects `back`
+    # (none: black), both times the colour of `texture`, under the same shiny layer. Mixed with a copy of the surface whose diffuse part is
+    # black and that lets nothing through, the share takes what the layer does not reflect (Fresnel's formulas at the
+    # surface's index, for its roughness's albedo).
+    copy = tree.nodes.new('ShaderNodeBsdfPrincipled')
+    for socket, mine in zip(principled.inputs, copy.inputs):
+        if socket.links: tree.links.new(socket.links[0].from_socket, mine)
+        elif hasattr(socket, 'default_value'): mine.default_value = socket.default_value
+    for name, value in (('Base Color', (0, 0, 0, 1)), ('Transmission Weight', 0)):
+        for link in list(copy.inputs[name].links): tree.links.remove(link)
+        copy.inputs[name].default_value = value
+    translucent, fresnel = tree.nodes.new('ShaderNodeBsdfTranslucent'), tree.nodes.new('ShaderNodeFresnel')
+    lobes = [(translucent, far)]
+    if back: lobes.append((tree.nodes.new('ShaderNodeBsdfDiffuse'), back))
+    image = texture and texture_node(tree, texture)
+    for lobe, colour in lobes:
+        lobe.inputs['Color'].default_value = (*colour, 1)
+        if image:
+            tinted = tree.nodes.new('ShaderNodeMix')
+            tinted.data_type, tinted.blend_type, tinted.inputs['Factor'].default_value = 'RGBA', 'MULTIPLY', 1
+            # The colour sockets of a mix node of colours (A and B are there for floats and vectors too)
+            tinted.inputs[6].default_value = (*colour, 1)
+            tree.links.new(image.outputs['Color'], tinted.inputs[7])
+            tree.links.new(tinted.outputs[2], lobe.inputs['Color'])
+    lobes = [lobe for lobe, _ in lobes]
+    for node in [*lobes, fresnel]:
+        if principled.inputs['Normal'].links: tree.links.new(principled.inputs['Normal'].links[0].from_socket, node.inputs['Normal'])
+    fresnel.inputs['IOR'].default_value = principled.inputs['IOR'].default_value
+    both = lobes[0].outputs[0]
+    if back:
+        summed = tree.nodes.new('ShaderNodeAddShader')
+        tree.links.new(lobes[0].outputs[0], summed.inputs[0])
+        tree.links.new(lobes[1].outputs[0], summed.inputs[1])
+        both = summed.outputs[0]
+    dim, whole, mix = tree.nodes.new('ShaderNodeMixShader'), tree.nodes.new('ShaderNodeAddShader'), tree.nodes.new('ShaderNodeMixShader')
+    tree.links.new(fresnel.outputs[0], dim.inputs[0])
+    tree.links.new(both, dim.inputs[1])
+    tree.links.new(copy.outputs[0], whole.inputs[0])
+    tree.links.new(dim.outputs[0], whole.inputs[1])
+    if isinstance(share, (int, float)): mix.inputs[0].default_value = share
+    else: tree.links.new(share, mix.inputs[0])
+    if share_texture:
+        scaled = tree.nodes.new('ShaderNodeMath')
+        scaled.operation, scaled.inputs[1].default_value = 'MULTIPLY', share
+        tree.links.new(texture_node(tree, share_texture).outputs['Alpha'], scaled.inputs[0])
+        tree.links.new(scaled.outputs[0], mix.inputs[0])
+    for link in list(principled.outputs[0].links):
+        tree.links.new(mix.outputs[0], link.to_socket)
+    tree.links.new(principled.outputs[0], mix.inputs[1])
+    tree.links.new(whole.outputs[0], mix.inputs[2])
+
+def single_scatter(albedo, g):
+    # KHR_materials_scatter's inversion (gpu/shader.ts singleScatter)
+    if not albedo > 0: return 0
+    s = min(max(4.09712 + 4.20863 * albedo - math.sqrt(9.59217 + 41.6808 * albedo + 17.7126 * albedo * albedo), 0), 1)
+    return (1 - s * s) / (1 - g * s * s)
 
 # A primitive without a material has glTF's default one: white (times COLOR_0), metal, rough, with one side. The
 # importer gives one with COLOR_0 Blender's (DefaultMaterial, which reads COLOR_0), the others none
@@ -77,6 +153,33 @@ for material in bpy.data.materials:
         principled.inputs['Base Color'].default_value = (1, 1, 1, 1)
         principled.inputs['Metallic'].default_value = principled.inputs['Roughness'].default_value = 1
         material.use_backface_culling = True
+    through = extensions.get('KHR_materials_diffuse_transmission', {})
+    if principled and through.get('diffuseTransmissionFactor', 0) > 0:
+        far_side(tree, principled, through['diffuseTransmissionFactor'], through.get('diffuseTransmissionTexture'), through.get('diffuseTransmissionColorFactor', [1, 1, 1]), through.get('diffuseTransmissionColorTexture'), None)
+    # KHR_materials_scatter, which the importer does not read (its strength's texture is not): a thin wall sends
+    # the share scatterStrength of what its glass lets through on as a diffuse surface would, (1 + g) / 2 of it to the
+    # far side, in the multiscatter colour; a solid with an attenuation scatters inside (below, by the factors only)
+    scatter = extensions.get('KHR_materials_scatter', {})
+    colour, strength, g = scatter.get('multiscatterColorFactor', [1, 1, 1]), scatter.get('scatterStrengthFactor', 0), scatter.get('scatterAnisotropy', 0)
+    if principled and glass and thin and strength > 0 and max(colour) > 0:
+        # Of the glass's share t the share strength scatters: what is left for the glass is t (1 − strength) over
+        # what the scattering leaves of the surface, 1 − t strength
+        socket = principled.inputs['Transmission Weight']
+        if socket.links:
+            def node(operation, a, b):
+                made = tree.nodes.new('ShaderNodeMath')
+                made.operation = operation
+                for k, v in enumerate((a, b)):
+                    if isinstance(v, (int, float)): made.inputs[k].default_value = v
+                    else: tree.links.new(v, made.inputs[k])
+                return made.outputs[0]
+            weight = socket.links[0].from_socket
+            moved = node('MULTIPLY', weight, strength)
+            tree.links.new(node('DIVIDE', node('SUBTRACT', weight, moved), node('MAXIMUM', node('SUBTRACT', 1, moved), 1e-6)), socket)
+        else:
+            moved = socket.default_value * strength
+            if moved < 1: socket.default_value = (socket.default_value - moved) / (1 - moved)
+        far_side(tree, principled, moved, None, [c * (1 + g) / 2 for c in colour], scatter.get('multiscatterColorTexture'), [c * (1 - g) / 2 for c in colour])
     # A clear coat without a roughness is smooth (the importer makes it 0.03)
     coat = extensions.get('KHR_materials_clearcoat', {})
     if principled and coat and 'clearcoatRoughnessFactor' not in coat and 'clearcoatRoughnessTexture' not in coat:
@@ -97,6 +200,21 @@ for material in bpy.data.materials:
         density = max(max(rates), 1e-9)
         absorb.inputs['Color'].default_value = (*[1 - rate / density for rate in rates], 1)
         absorb.inputs['Density'].default_value = density
+        if glass and strength > 0 and max(colour) > 0:
+            # A solid that scatters: of what light meets, one scattering passes on the share the inversion gives
+            single = [single_scatter(c * strength, g) for c in colour]
+            scattered, taken = [r * a for r, a in zip(rates, single)], [r * (1 - a) for r, a in zip(rates, single)]
+            spread = tree.nodes.new('ShaderNodeVolumeScatter')
+            spread.inputs['Density'].default_value = max(max(scattered), 1e-9)
+            spread.inputs['Color'].default_value = (*[v / spread.inputs['Density'].default_value for v in scattered], 1)
+            spread.inputs['Anisotropy'].default_value = g
+            absorb.inputs['Density'].default_value = max(max(taken), 1e-9)
+            absorb.inputs['Color'].default_value = (*[1 - v / absorb.inputs['Density'].default_value for v in taken], 1)
+            output = next(n for n in tree.nodes if n.type == 'OUTPUT_MATERIAL' and n.is_active_output)
+            both = tree.nodes.new('ShaderNodeAddShader')
+            tree.links.new(spread.outputs[0], both.inputs[0])
+            tree.links.new(absorb.outputs[0], both.inputs[1])
+            tree.links.new(both.outputs[0], output.inputs['Volume'])
     # A surface with one side is not there from behind (Cycles draws both sides of everything). Solid glass keeps
     # both: light has to come out of it
     if not material.use_backface_culling or (glass and not thin): continue
@@ -150,6 +268,28 @@ for i, area in enumerate(job.get('areaLights', [])):
     obj.matrix_world = TO_BLENDER @ Matrix([[m[c * 4 + r] for c in range(4)] for r in range(4)])
     obj.visible_camera = False
 
+if 'fog' in job:
+    fog = job['fog']
+    # The corners in Blender's space, least and greatest again (glTF's z is Blender's −y), so that the faces face out
+    a, b = to_blender(fog['min']), to_blender(fog['max'])
+    lo, hi = Vector([min(p, q) for p, q in zip(a, b)]), Vector([max(p, q) for p, q in zip(a, b)])
+    mesh = bpy.data.meshes.new('fog')
+    mesh.from_pydata([(x, y, z) for x in (lo.x, hi.x) for y in (lo.y, hi.y) for z in (lo.z, hi.z)], [], [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)])
+    box = bpy.data.objects.new('fog', mesh)
+    scene.collection.objects.link(box)
+    material = bpy.data.materials.new('fog')
+    material.use_nodes = True
+    tree = material.node_tree
+    tree.nodes.remove(tree.nodes['Principled BSDF'])
+    spread, absorb, both = tree.nodes.new('ShaderNodeVolumeScatter'), tree.nodes.new('ShaderNodeVolumeAbsorption'), tree.nodes.new('ShaderNodeAddShader')
+    for node in (spread, absorb):
+        node.inputs['Color'].default_value = (*fog['color'], 1)
+        node.inputs['Density'].default_value = fog['density']
+    tree.links.new(spread.outputs[0], both.inputs[0])
+    tree.links.new(absorb.outputs[0], both.inputs[1])
+    tree.links.new(both.outputs[0], tree.nodes['Material Output'].inputs['Volume'])
+    mesh.materials.append(material)
+
 world = bpy.data.worlds.new('ref')
 world.use_nodes = True
 bg = world.node_tree.nodes['Background']
@@ -183,6 +323,10 @@ c.use_adaptive_sampling = False
 c.use_denoising = False
 c.max_bounces = job['bounces']
 c.diffuse_bounces = c.glossy_bounces = c.transmission_bounces = c.volume_bounces = job['bounces']
+if job.get('volumeBounces'):
+    # Scatterings inside volumes, which do not count against the bounces of the surfaces
+    c.volume_bounces = job['volumeBounces']
+    c.max_bounces = job['bounces'] + job['volumeBounces']
 # What is not there (alpha, the back of a surface with one side) a ray goes through without counting it, as ours does
 c.transparent_max_bounces = 1024
 c.sample_clamp_direct = c.sample_clamp_indirect = 0

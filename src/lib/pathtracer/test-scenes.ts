@@ -304,3 +304,66 @@ export function materials(): TestScene {
   scene.instances.push({ mesh: scene.meshes.length - 1, material: scene.materials.length - 1 });
   return { scene, camera };
 }
+
+/**
+ * The furnace for what leaves a surface on its far side (not in gen.py): white spheres under a sky of radiance 1,
+ * given as a picture so that light from the far side is looked for in it too, over a white floor that lets light
+ * through as well. Above, thin spheres whose diffuse part lets light through, under the dielectric's shiny layer and
+ * without it; below, glass that scatters: a thin wall, and a solid that scatters inside and takes nothing. Nothing
+ * loses light, so the whole image is the sky's 1.
+ */
+export function farFurnace(segments = 128, rings = 64): TestScene {
+  const white = diffuse([1, 1, 1]);
+  const ball = (x: number, y: number): ReturnType<typeof sphere> => sphere(0.38, segments, rings, [x, y, 0]);
+  const glass: Material = { ...white, roughness: 0.2, specular: 1, transmission: 1, scatterColor: [1, 1, 1], scatterAnisotropy: 0.3 };
+  const { scene, camera } = build(
+    [
+      { triangles: ball(-0.45, 0.45), material: { ...white, roughness: 0.5, specular: 1, diffuseTransmission: 0.6, thinWalled: true } },
+      { triangles: ball(0.45, 0.45), material: { ...white, diffuseTransmission: 1, thinWalled: true } },
+      { triangles: ball(-0.45, -0.45), material: { ...glass, scatterStrength: 0.7, thinWalled: true } },
+      { triangles: ball(0.45, -0.45), material: { ...glass, attenuationColor: [0.05, 0.05, 0.05], attenuationDistance: 0.25 } },
+      { triangles: quad([-1.6, -0.95, 1.2], [1.6, -0.95, 1.2], [1.6, -0.95, -1.2], [-1.6, -0.95, -1.2]), material: { ...white, diffuseTransmission: 0.3, thinWalled: true } }
+    ],
+    [1, 1, 1],
+    SPHERE_CAMERA
+  );
+  scene.environmentMap = { width: 64, height: 32, data: new Float32Array(64 * 32 * 3).fill(1) };
+  return { scene, camera };
+}
+
+/**
+ * A solid ball of smooth glass that scatters inside, over a grey floor under a white sky (not in gen.py): what light
+ * meets inside is (3, 5, 8) for each unit of length, the colour after many scatterings (0.9, 0.7, 0.4), its
+ * scatterings lean onwards (g = 0.4). measure.ts media draws it with Cycles too.
+ */
+export function mediumBall(segments = 128, rings = 64): TestScene {
+  const ball: Material = { baseColor: [1, 1, 1], metallic: 0, roughness: 0, emission: [0, 0, 0], transmission: 1, attenuationColor: [Math.exp(-3), Math.exp(-5), Math.exp(-8)], attenuationDistance: 1, scatterColor: [0.9, 0.7, 0.4], scatterAnisotropy: 0.4 };
+  return build(
+    [
+      { triangles: sphere(1, segments, rings), material: ball },
+      { triangles: quad([-4, -1, 4], [4, -1, 4], [4, -1, -4], [-4, -1, -4]), material: diffuse([0.5, 0.5, 0.5]) }
+    ],
+    [1, 1, 1],
+    { position: [0, 1.2, 4.5], target: [0, -0.1, 0], up: [0, 1, 0], fovY: 35 }
+  );
+}
+
+/**
+ * A room without a ceiling in fog, lit by a panel above and a dim sky (not in gen.py): a grey floor, a white box and
+ * a red wall. The fog takes 0.15 of the light for each unit of length and scatters (0.9, 0.8, 0.7) of it on.
+ * measure.ts media draws it with Cycles too.
+ */
+export function fogRoom(): TestScene {
+  const grey = diffuse([0.6, 0.6, 0.6]);
+  const { scene, camera } = build(
+    [
+      { triangles: quad([-3, 0, 3], [3, 0, 3], [3, 0, -3], [-3, 0, -3]), material: grey },
+      { triangles: quad([-3, 0, -3], [3, 0, -3], [3, 3, -3], [-3, 3, -3]), material: diffuse([0.7, 0.2, 0.15]) },
+      { triangles: box(-0.8, -0.6, 1.2, 1.4, 1.2, 0.4), material: diffuse([0.8, 0.8, 0.8]) },
+      { triangles: quad([0.2, 3, -0.6], [1.6, 3, -0.6], [1.6, 3, 0.8], [0.2, 3, 0.8]), material: emitter([12, 11, 10]) }
+    ],
+    [0.15, 0.17, 0.2],
+    { position: [0.5, 1.6, 6], target: [0, 1, 0], up: [0, 1, 0], fovY: 50 }
+  );
+  return { scene: { ...scene, fog: { density: 0.15, color: [0.9, 0.8, 0.7] } }, camera };
+}

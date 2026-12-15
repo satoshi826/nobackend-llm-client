@@ -1,6 +1,7 @@
-// Plugins for three.js's GLTFLoader, for two glTF extensions its loader leaves out (loader.register(nodeVisibility)).
+// Plugins for three.js's GLTFLoader, for glTF extensions its loader leaves out (loader.register(nodeVisibility)).
 // A plugin is a plain object with a name and the loader's hooks, as three.js's own are: nothing of three.js is
-// imported, and what is read of the loader's parser is written down here.
+// imported, and what is read of the loader's parser is written down here. Extensions three.js has no field for are
+// left in each material's userData, where extract.ts reads them.
 import { readImage, type ImagePixels } from './extract.ts';
 
 interface TextureInfo {
@@ -31,8 +32,11 @@ interface TextureLike {
 
 export interface ParserLike {
   json: { nodes?: { extensions?: Record<string, unknown> }[]; materials?: MaterialDef[] };
-  /** What each object, material and texture the loader made came from: a node's object has `nodes` */
-  associations: Map<{ visible?: boolean }, { nodes?: number } | undefined>;
+  /**
+   * What each object, material and texture the loader made came from: a node's object has `nodes`, a material
+   * `materials` (also each copy the loader makes of a material for a mesh)
+   */
+  associations: Map<{ visible?: boolean; userData?: Record<string, unknown> }, { nodes?: number; materials?: number } | undefined>;
   assignTexture(params: Record<string, unknown>, name: string, info: TextureInfo, colorSpace?: string): Promise<TextureLike | null>;
 }
 
@@ -115,4 +119,72 @@ export function specularGlossiness(parser: ParserLike) {
       });
     }
   };
+}
+
+const numberOf = (value: unknown): number | undefined => (typeof value === 'number' && Number.isFinite(value) ? value : undefined);
+const colourOf = (value: unknown): number[] | undefined => (Array.isArray(value) && value.length === 3 && value.every((v) => typeof v === 'number') ? value : undefined);
+const infoOf = (value: unknown): TextureInfo | undefined => (typeof value === 'object' && value !== null && 'index' in value && typeof value.index === 'number' ? { ...value, index: value.index } : undefined);
+
+/**
+ * A plugin that puts in each material's userData what `read` makes of the material's extension `name`: values, and
+ * the textures the loader makes, under the names `read` gives them. It does so once the file is read, since the
+ * loader copies a material for some meshes and copies its userData as JSON, which a texture does not survive.
+ */
+function intoUserData(parser: ParserLike, name: string, read: (extension: Record<string, unknown>, made: Record<string, unknown>) => (Promise<unknown> | undefined)[]) {
+  const made = new Map<number, Promise<Record<string, unknown>>>();
+  const of = (index: number): Promise<Record<string, unknown>> | undefined => {
+    const extension = parser.json.materials?.[index]?.extensions?.[name];
+    if (typeof extension !== 'object' || extension === null) return undefined;
+    const known = made.get(index);
+    if (known) return known;
+    const values: Record<string, unknown> = {};
+    const reading = Promise.all(read({ ...extension }, values).filter((loading) => loading !== undefined)).then(() => values);
+    made.set(index, reading);
+    return reading;
+  };
+  return {
+    name,
+    afterRoot(): Promise<void> {
+      const pending: Promise<void>[] = [];
+      // A copy: loading the textures adds to the associations
+      for (const [object, from] of Array.from(parser.associations)) {
+        const values = from?.materials === undefined ? undefined : of(from.materials);
+        if (values)
+          pending.push(
+            values.then((found) => {
+              object.userData = { ...object.userData, ...found };
+            })
+          );
+      }
+      return Promise.all(pending).then(() => undefined);
+    }
+  };
+}
+
+/**
+ * KHR_materials_diffuse_transmission: diffuseTransmission (0 without it), diffuseTransmissionColor ([r, g, b], white
+ * without it), diffuseTransmissionMap (its alpha multiplies diffuseTransmission), diffuseTransmissionColorMap
+ */
+export function diffuseTransmission(parser: ParserLike) {
+  return intoUserData(parser, 'KHR_materials_diffuse_transmission', (found, made) => {
+    made.diffuseTransmission = numberOf(found.diffuseTransmissionFactor) ?? 0;
+    made.diffuseTransmissionColor = colourOf(found.diffuseTransmissionColorFactor) ?? [1, 1, 1];
+    const [strength, colour] = [infoOf(found.diffuseTransmissionTexture), infoOf(found.diffuseTransmissionColorTexture)];
+    return [strength && parser.assignTexture(made, 'diffuseTransmissionMap', strength), colour && parser.assignTexture(made, 'diffuseTransmissionColorMap', colour, 'srgb')];
+  });
+}
+
+/**
+ * KHR_materials_scatter (a draft, as the sample models have it): scatterColor (multiscatterColorFactor, [r, g, b],
+ * white without it), scatterStrength (scatterStrengthFactor, 0 without it), scatterAnisotropy (0 without it),
+ * scatterColorMap (multiscatterColorTexture), scatterStrengthMap (scatterStrengthTexture)
+ */
+export function scatter(parser: ParserLike) {
+  return intoUserData(parser, 'KHR_materials_scatter', (found, made) => {
+    made.scatterColor = colourOf(found.multiscatterColorFactor) ?? [1, 1, 1];
+    made.scatterStrength = numberOf(found.scatterStrengthFactor) ?? 0;
+    made.scatterAnisotropy = numberOf(found.scatterAnisotropy) ?? 0;
+    const [colour, strength] = [infoOf(found.multiscatterColorTexture), infoOf(found.scatterStrengthTexture)];
+    return [colour && parser.assignTexture(made, 'scatterColorMap', colour, 'srgb'), strength && parser.assignTexture(made, 'scatterStrengthMap', strength)];
+  });
 }

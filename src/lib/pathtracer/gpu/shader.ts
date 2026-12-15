@@ -326,6 +326,13 @@ var<private> passed: vec3f;
 // The light's kernel: the row of WAVELENGTHS + 1 its path carries since it met glass that bends colours apart (0: all
 // colours; FEATURE_DISPERSION), by which shadeFor bends it
 var<private> lightWave: u32;
+// Surfaces with one side (FEATURE_SIDES) are not there for a ray that meets them from the other, and a ray back the
+// same way meets that side: the picture is what the path's kernel sees, so a path of the light's kernel that passed
+// one is not in it, and one of the path's kernel is its own alone (FEATURE_CAUSTICS). sideAt: how far along the last
+// walk through the trees the nearest such surface lies (INF: none). lampOwns: the path's kernel's shares of the light
+// its two ways to a light bring (lit), where a way that passes such a surface brings all of it.
+var<private> sideAt: f32;
+var<private> lampOwns: vec2f;
 
 // ---- random numbers (rng.ts)
 
@@ -600,7 +607,10 @@ fn traverseMesh(instance: u32, o: vec3f, d: vec3f, hit: ptr<function, Hit>, skip
         if (${has(FEATURE_SIDES)}) {
           // A material with one side is not there for a ray that meets the other; the ray meets the front where
           // det > 0. (One product compared: telling the sides apart as integers cost 8% to 13% of a render.)
-          if (det * tables[material + 5u].z < 0.0) { continue; }
+          if (det * tables[material + 5u].z < 0.0) {
+            sideAt = min(sideAt, t);
+            continue;
+          }
         }
         let cutoff = tables[material + 2u].y;
         if (cutoff > 0.0 && baseColorAt(material, triangle, u, v).a < cutoff) { continue; }
@@ -651,6 +661,7 @@ fn traverse(o: vec3f, d: vec3f, hit: ptr<function, Hit>, skipInstance: u32, skip
   var top = 0u;
   var node = 0u;
   steps = 0u;
+  sideAt = INF;
   for (var step = 0u; step < ${MAX_STEPS}u; step++) {
     steps += 1u;
     if (steps > ${MAX_STEPS}u) { cutoffs += 1u; return; }
@@ -1248,7 +1259,7 @@ fn scatter(s: Surface, tangent: vec3f, bitangent: vec3f, ns: vec3f, ng: vec3f, b
 // eye's, with which it saw the first surface and left it (eyeBits), and the lamp's, with which the light's kernel
 // picked the point on the lamp and the direction to the first link (lampDensity; punctualDensity for a light without
 // a size). A path whose first surface is a link is the path's kernel's alone: joined there the light's kernel would
-// weigh a surface that sends light almost one way only.
+// weigh a surface that sends light almost one way only. So is one that passed a surface with one side (sideAt).
 
 // A surface is a link when its material is smooth and a metal or glass, by the material's own numbers and not its
 // textures: prepare.ts (causticLink) says the same, and tells the light's kernel where the links are
@@ -1932,10 +1943,18 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
       if (!(u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > start && t < reach)) { continue; }
       let emission = tables[lb + 3u].xyz;
       let lightPdf = luminance(emission) * t * t / (tables[1].x * -dot(normalize(cross(e1, e2)), direction));
-      let own = causticOwn((*path).bounce, origin + direction * t, -direction, dot(normalize(cross(e1, e2)), direction), luminance(emission));
+      var word = (*path).bounce;
+      if (${has(FEATURE_CAUSTICS)} && ${has(FEATURE_SIDES)} && sideAt < t) { word |= 0x7fff0000u; }
+      let own = causticOwn(word, origin + direction * t, -direction, dot(normalize(cross(e1, e2)), direction), luminance(emission));
       (*path).radiance += (*path).throughput * emission * (own * powerHeuristic((*path).lastPdf, lightPdf));
     }
   }
+  // A segment that passed a surface with one side: what the path finds from here on is its own alone
+  if (${has(FEATURE_CAUSTICS)} && ${has(FEATURE_SIDES)} && sideAt < reach) {
+    (*path).bounce |= 0x7fff0000u;
+    share = 0x7fffu;
+  }
+  lampOwns = vec2f(1.0);
   // The environment map, where the scene has one: a point on a light is looked for there with the chance skyShare
   var sky = 0u;
   var skyShare = 0.0;
@@ -2172,6 +2191,10 @@ ${SHADING('return false;')}  let pos = origin + direction * hit.t;
       var own = 1.0;
       if (${has(FEATURE_CAUSTICS)} && link && tables[tableWord(19u) >> 2u].z > 0.0) { own = 1.0 - causticWeight(share, skyLampDensity(sky, pos, -wi)); }
       if (bsdf.pdf > 0.0) {
+        if (${has(FEATURE_CAUSTICS)} && ${has(FEATURE_SIDES)}) {
+          lampOwns.x = own;
+          own = 1.0;
+        }
         (*lamps)[0] = Shadow(wi, INF, (*path).throughput * bsdf.value * tables[2].xyz * skyRadiance(sky, picked.xyz) * (powerHeuristic(lightPdf, bsdf.pdf) * own / lightPdf), segmentKey + 1u);
       }
     }
@@ -2205,6 +2228,10 @@ ${SHADING('return false;')}  let pos = origin + direction * hit.t;
       // After a link the light's kernel has a share of an emitting triangle, where it covers those
       var ownSurface = 1.0;
       if (${has(FEATURE_CAUSTIC_LAMPS)} && link) { ownSurface = 1.0 - causticWeight(share, lampDensity(pos + toLight, -wi, cosLight, luminance(tables[lb + 3u].xyz))); }
+      if (${has(FEATURE_CAUSTICS)} && ${has(FEATURE_SIDES)}) {
+        lampOwns.x = ownSurface;
+        ownSurface = 1.0;
+      }
       if (bsdf.pdf > 0.0 && ownSurface > 0.0) {
         (*lamps)[0] = Shadow(wi, dist * (1.0 - 1e-4), (*path).throughput * bsdf.value * radiance * (ownSurface * powerHeuristic(lightPdf, bsdf.pdf) / lightPdf), segmentKey + 2u);
       }
@@ -2239,6 +2266,10 @@ ${SHADING('return false;')}  let pos = origin + direction * hit.t;
       // After a link the light's kernel has a share of it
       var own = 1.0;
       if (link) { own = 1.0 - causticWeight(share, bsdf.pdf * punctualDensity(pos, light.wi, light.dist)); }
+      if (${has(FEATURE_CAUSTICS)} && ${has(FEATURE_SIDES)}) {
+        lampOwns.y = own;
+        own = 1.0;
+      }
       if (bsdf.pdf > 0.0 && own > 0.0) {
         (*lamps)[1] = Shadow(light.wi, light.dist * (1.0 - 1e-4), (*path).throughput * bsdf.value * light.irradiance * (total / chosen * own), segmentKey + 3u);
       }
@@ -2259,7 +2290,7 @@ ${SHADING('return false;')}  let pos = origin + direction * hit.t;
   if (!(bsdf.pdf > 0.0)) { return false; }
   (*path).throughput *= bsdf.value / bsdf.pdf;
   // The density the light's kernel's share of what is found after a link is weighed against
-  if (${has(FEATURE_CAUSTICS)} && bounce == 0u) { share = select(eyeBits(pos, bsdf.pdf), 32767u, causticLink(sp.material)); }
+  if (${has(FEATURE_CAUSTICS)} && bounce == 0u) { share = select(eyeBits(pos, bsdf.pdf), 32767u, causticLink(sp.material) || share == 32767u); }
   // A path that goes on through glass from the camera, or from glass it reached so, still sees the background
   var seen = 0u;
   if (${has(FEATURE_BACKGROUND)} && wiLocal.z < 0.0 && (bounce == 0u || ((*path).bounce & 0x8000u) != 0u)) { seen = 0x8000u; }
@@ -2291,11 +2322,14 @@ fn lit(path: ptr<function, Path>, lamps: array<Shadow, 2>) {
     rayKey = lamp.key;
     var brings = lamp.brings;
     if (${has(FEATURE_FOG)}) { brings *= fogThrough((*path).origin, lamp.wi, lamp.dist); }
+    var open = vec3f(1.0);
     if (${has(FEATURE_PANES)}) {
-      (*path).radiance += brings * through((*path).origin, lamp.wi, lamp.dist, (*path).instance, (*path).triangle);
-    } else if (!occluded((*path).origin, lamp.wi, lamp.dist, (*path).instance, (*path).triangle)) {
-      (*path).radiance += brings;
+      open = through((*path).origin, lamp.wi, lamp.dist, (*path).instance, (*path).triangle);
+    } else if (occluded((*path).origin, lamp.wi, lamp.dist, (*path).instance, (*path).triangle)) {
+      open = vec3f(0.0);
     }
+    if (${has(FEATURE_CAUSTICS)} && ${has(FEATURE_SIDES)} && !(sideAt < lamp.dist)) { brings *= lampOwns[way]; }
+    if (${has(FEATURE_PANES)}) { (*path).radiance += brings * open; } else if (open.x > 0.0) { (*path).radiance += brings; }
   }
 }
 
@@ -2361,6 +2395,8 @@ struct Work {
   hit: Hit,
   // Not this path's: the path that is this far along the line of those with a way to a light to follow
   queued: u32,
+  // From the first kernel to the second: the hit's sideAt; from the second to the third: lampOwns
+  between: vec2f,
   lamps: array<Shadow, 2>,
 }
 @group(1) @binding(0) var<storage, read_write> work: array<Work>;
@@ -2391,6 +2427,7 @@ fn trace(@builtin(global_invocation_id) id: vec3u) {
   }
   cutoffs = 0u;
   work[slot].hit = nearest(path, key, index);
+  if (${has(FEATURE_CAUSTICS)} && ${has(FEATURE_SIDES)}) { work[slot].between.x = sideAt; }
   if (cutoffs > 0u) { atomicAdd(&state.cutoff, cutoffs); }
 }
 
@@ -2463,6 +2500,7 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
     }
   }
   let segments = (path.bounce & 0x7fu) + 1u;
+  if (${has(FEATURE_CAUSTICS)} && ${has(FEATURE_SIDES)}) { sideAt = work[slot].between.x; }
   if (!advance(&path, key, index, work[slot].hit, &lamps, &kept)) {
     path.bounce = 0u;
     if (${has(FEATURE_CACHE)} && index >= ${CACHE_JUDGED[0]}u && index < ${CACHE_JUDGED[1]}u) {
@@ -2477,6 +2515,7 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
     return;
   }
   work[slot].lamps = lamps;
+  if (${has(FEATURE_CAUSTICS)} && ${has(FEATURE_SIDES)}) { work[slot].between = lampOwns; }
   work[atomicAdd(&state.queued, 1u)].queued = slot;
 }
 
@@ -2486,6 +2525,7 @@ fn shadow(@builtin(global_invocation_id) id: vec3u) {
   let slot = work[id.x].queued;
   var path = state.paths[slot];
   cutoffs = 0u;
+  if (${has(FEATURE_CAUSTICS)} && ${has(FEATURE_SIDES)}) { lampOwns = work[slot].between; }
   lit(&path, work[slot].lamps);
   settle(slot, placePixel(params.tileStart + slot), path);
   if (cutoffs > 0u) { atomicAdd(&state.cutoff, cutoffs); }
@@ -2882,10 +2922,13 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
   var skipTriangle = NONE;
   let film = 4.0 * length(params.camRight) * length(params.camUp);
   let start = origin;
+  // Whether a ray of the path passed a surface with one side (sideAt): then the path is not in the picture
+  var sided = false;
   // links: the surfaces passed so far
   for (var links = 0u; links < params.maxBounces; links++) {
     rayKey = hash32(key ^ hash32(round + (links + 1u) * 0x9e3779b9u)) & 0xfffffffcu;
     var hit = closest(origin, direction, INF, skipInstance, skipTriangle);
+    if (${has(FEATURE_SIDES)}) { sided = sideAt < hit.t; }
     // Panes (FEATURE_PANES), as the path's kernel takes them: crossed as though they were not there, with the chance
     // each lets light through; one not crossed only reflects
     var pane = false;
@@ -2902,9 +2945,10 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
         beta *= sp.base;
         origin += direction * hit.t;
         hit = closest(origin, direction, INF, hit.instance, hit.triangle);
+        if (${has(FEATURE_SIDES)}) { sided = sided || sideAt < hit.t; }
       }
     }
-    if (hit.instance == NONE) { break; }
+    if (hit.instance == NONE || sided) { break; }
     if (${has(FEATURE_DISPERSION)} && lightWave == 0u && tables[materialAt(instanceAt(hit.instance), hit.triangle) + 13u].w > 0.0) {
       // Glass that bends colours apart: from here on the path carries one wavelength, picked as the path's kernel
       // picks it, and its weight
@@ -2963,6 +3007,8 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
                 open = !occluded(pos, we, dist * (1.0 - 1e-4), hit.instance, hit.triangle);
               }
             }
+            // The way to the eye passed a surface with one side: as a ray of the path that did
+            if (${has(FEATURE_SIDES)} && sideAt < dist * (1.0 - 1e-4)) { open = false; }
             if (open) {
               let cosEye = depth / dist;
               let weight = causticWeight(eyeBits(pos, bsdf.pdf), density);

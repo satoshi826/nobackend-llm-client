@@ -1123,6 +1123,8 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
     const scenes: Record<string, { cfg: Config; ref?: string; long?: string; spp?: number; region?: number[][] }> = {
       caustic_small: { cfg: { scene: 'caustic_small', bounces: 12 }, region: floor },
       caustic_point: { cfg: { scene: 'caustic_point', bounces: 12 }, region: floor },
+      caustic_large: { cfg: { scene: 'caustic_large', bounces: 12 }, region: floor },
+      caustic_huge: { cfg: { scene: 'caustic_huge', bounces: 12 }, ref: 'none', region: floor },
       caustic_mirror: { cfg: { scene: 'caustic_mirror', bounces: 12 }, region: floor },
       caustic_water: { cfg: { scene: 'caustic_water', bounces: 12 }, region: [[230, 170, 1030, 590]] },
       caustic_sun: { cfg: { scene: 'caustic_sun', bounces: 12 }, region: [[260, 400, 1100, 640]] },

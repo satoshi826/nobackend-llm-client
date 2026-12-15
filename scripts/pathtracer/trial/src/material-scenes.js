@@ -294,7 +294,7 @@ function everyKind( add, glassRoughness ) {
  * Caustics: a clear glass ball and a polished metal ring on a grey floor before a grey wall, in a dark room. What
  * the ball gathers on the floor and what the ring's inside throws there (a heart-shaped curve) reach the camera only
  * as light → smooth surface → floor → eye. `light`: 'small' (a 10 cm square lamp), 'large' (a 1.5 m one of the same
- * power, where every renderer finds the patches), 'point' (a light without a size: no path from the eye finds its
+ * power, where every renderer finds the patches), 'huge' (a 6 m one of the same power, about 2 sr from the links), 'point' (a light without a size: no path from the eye finds its
  * caustics at all), 'tiny' (a 2 cm ball that sends what the point does, to check the point against), 'sun' (a
  * directional light from the lamp's side), 'sky' (no lamp: the sky's picture of test-scenes.ts, with its sun). `extra`: 'mirror' (a mirror on the wall, in which the floor shows),
  * 'water' (the ball and ring gone; a rippled water surface over the floor, which is seen only through it), 'glossy'
@@ -363,7 +363,7 @@ function caustics( light, extra ) {
 
 		} else {
 
-			const h = light === 'small' ? 0.05 : 0.75;
+			const h = light === 'small' ? 0.05 : light === 'huge' ? 3 : 0.75;
 			const radiance = 18 / ( Math.PI * 4 * h * h );
 			add( quad( [ x - h, y, z - h ], [ x + h, y, z - h ], [ x + h, y, z + h ], [ x - h, y, z + h ] ), { type: 'emitter', radiance: [ radiance, radiance, radiance ] } );
 
@@ -484,4 +484,4 @@ function dispersionGlass( add ) {
 
 }
 
-export const MATERIAL_SCENES = { dispersion_glass: dispersionGlass, caustic_prism_point: caustics( 'point', 'prism' ), caustic_prism_sun: caustics( 'sun', 'prism' ), caustic_prism_small: caustics( 'small', 'prism' ), caustic_prism_tiny: caustics( 'tiny', 'prism' ), caustic_sky: caustics( 'sky' ), caustic_prism_sky: caustics( 'sky', 'prism' ), caustic_water_point: caustics( 'point', 'water' ), caustic_water_tiny: caustics( 'tiny', 'water' ), caustic_water_sun: caustics( 'sun', 'water' ), caustic_glossy_point: caustics( 'point', 'glossy' ), caustic_glossy_tiny: caustics( 'tiny', 'glossy' ), caustic_glossy_small: caustics( 'small', 'glossy' ), caustic_window: causticWindow( false ), caustic_window_inside: causticWindow( true ), caustic_sun: causticSun, caustic_sun_mirror: causticSunMirror, caustic_small: caustics( 'small' ), caustic_large: caustics( 'large' ), caustic_point: caustics( 'point' ), caustic_tiny: caustics( 'tiny' ), caustic_mirror: caustics( 'small', 'mirror' ), caustic_water: caustics( 'small', 'water' ), shiny_balls: shinyBalls, glass_balls: glassBalls, sky_balls: skyBalls, lamp_balls: lampBalls, open_room: openRoom, layer_balls: layerBalls, coat_balls: coatBalls, sheen_balls: sheenBalls, blend_panes: blendPanes, film_balls: filmBalls, board_panels: boardPanels, brushed_balls: brushedBalls };
+export const MATERIAL_SCENES = { dispersion_glass: dispersionGlass, caustic_prism_point: caustics( 'point', 'prism' ), caustic_prism_sun: caustics( 'sun', 'prism' ), caustic_prism_small: caustics( 'small', 'prism' ), caustic_prism_tiny: caustics( 'tiny', 'prism' ), caustic_sky: caustics( 'sky' ), caustic_prism_sky: caustics( 'sky', 'prism' ), caustic_water_point: caustics( 'point', 'water' ), caustic_water_tiny: caustics( 'tiny', 'water' ), caustic_water_sun: caustics( 'sun', 'water' ), caustic_glossy_point: caustics( 'point', 'glossy' ), caustic_glossy_tiny: caustics( 'tiny', 'glossy' ), caustic_glossy_small: caustics( 'small', 'glossy' ), caustic_window: causticWindow( false ), caustic_window_inside: causticWindow( true ), caustic_sun: causticSun, caustic_sun_mirror: causticSunMirror, caustic_small: caustics( 'small' ), caustic_large: caustics( 'large' ), caustic_huge: caustics( 'huge' ), caustic_point: caustics( 'point' ), caustic_tiny: caustics( 'tiny' ), caustic_mirror: caustics( 'small', 'mirror' ), caustic_water: caustics( 'small', 'water' ), shiny_balls: shinyBalls, glass_balls: glassBalls, sky_balls: skyBalls, lamp_balls: lampBalls, open_room: openRoom, layer_balls: layerBalls, coat_balls: coatBalls, sheen_balls: sheenBalls, blend_panes: blendPanes, film_balls: filmBalls, board_panels: boardPanels, brushed_balls: brushedBalls };

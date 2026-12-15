@@ -20,10 +20,11 @@ const MORE: Record<string, () => TestScene> = {
   far_furnace: () => farFurnace(),
   medium_ball: () => mediumBall(),
   fog_room: () => fogRoom(),
-  fog_pane: () => fogRoom(true)
+  fog_pane: () => fogRoom(true),
+  pane_room: () => fogRoom(true, false)
 };
 /** Those that measure.ts media draws with Cycles, with the most surfaces a path of ours scatters at */
-export const CYCLES_TEST_SCENES: Record<string, number> = { medium_ball: 64, fog_room: 32, fog_pane: 32 };
+export const CYCLES_TEST_SCENES: Record<string, number> = { medium_ball: 64, fog_room: 32, fog_pane: 32, pane_room: 32 };
 
 export function testScene(name: string): TestScene {
   const make = SCENES[name] ?? MORE[name];

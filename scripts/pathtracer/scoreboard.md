@@ -493,12 +493,19 @@ said; time for a sample from `bench.ts`. Measured 2026-12-15 and 16. Pictures: `
     point light over water gives the floor 0.62 of its light (the rest needs a path through glass, a rough surface,
     then glass, which neither kernel finds); `caustic_sun_mirror` 0.45. Photon cells with a shrinking radius would
     find them; they blur within the radius, which the energy rule as read today does not allow at 16 samples.
-  - One-sided faces seen from behind: the light kernel's share comes out low (`caustic_sky`'s region −0.76% at 1,024
-    samples; the floor behind the ring's far wall 12% to 22% low). Not found yet.
-  - Large lamps: raising the 0.25 sr limit to 1 sr makes `glass_balls` worse (mean +1.6%): the light kernel's
-    sampling of large lamps is off, so the limit stays.
-  - Single bright pixels from the eye's paths in `caustic_point` and `caustic_sun` (there before this round).
-  - The floor seen through a pane in fog is 6% brighter than Cycles' (`fog_pane` 1.4% beyond noise; `fog_room` 0.32%).
+  - Large lamps stay out above 0.25 sr: with them `glass_balls` is as good at 16 samples and a third slower for the
+    same error at 64 (the means hold: 1.0000 at 1,024 samples with the limit at 1 sr).
+  - Single bright pixels in `caustic_point` and `caustic_sun` (relMSE 188 at 1,024 samples): a caustic seen in a
+    mirror or through glass, lit by a light without a size. Without those paths (1.2% of the sun scene's light) the
+    relMSE is 0.0016. They are the same paths as the first item's.
+  - The floor seen through a pane is 6% to 8% darker in Cycles (`pane_room` 1.8% beyond noise): ours lets 1 − F
+    through, one interface as glTF's thin wall has it; Cycles' thin wall is a slab of two.
+- **One-sided faces** (found after the round): the light's kernel tested from the lamp's side whether a face is
+  there, so behind a one-sided face it counted light the eye's picture does not have. Now a ray that passed such a
+  face from behind keeps its path with the eye, and ends a light path or its join. Against eye-only renders of
+  16,384 samples, region means at 1,024 samples: `caustic_mirror` 1.0120 → 0.9998, `caustic_sky` 0.9925 → 0.9998.
+  `caustic_small` +7.4% a sample. The long references of `caustics2` made with the light's kernel before this
+  carry that error (`caustic_mirror`'s region +1.19%).
 
 ## Against Blender's Cycles
 

@@ -50,6 +50,17 @@ const CACHE_MOST = 64;
  * is the last before the cells take in (renderer.ts CACHE_STRETCH)
  */
 export const CACHE_LEAVES = 4;
+/**
+ * The samples of each pixel over which the cache of light is judged (renderer.ts): how far each is from the pixel's
+ * mean so far and how many segments its path took, summed apart for the samples that end in no cell and for the
+ * others, in the buffer's last cell. Whole numbers, so the sums are the same run to run.
+ */
+export const CACHE_JUDGED = [8, 16] as const;
+/** What 1 is in the sums of how far the samples are from the mean, and the most one sample adds */
+export const CACHE_JUDGE_UNIT = 4;
+const CACHE_JUDGE_MOST = 128;
+/** At most this many pixels are in those sums (every second, third... of a larger image): a sum stays under 2^32 */
+export const CACHE_JUDGE_PIXELS = 1 << 19;
 /** Bytes before the paths in their buffer: the counters */
 export const PATH_HEADER_BYTES = 16;
 /** Where among them the count of paths left for the third kernel is */
@@ -1618,6 +1629,16 @@ fn settle(slot: u32, pixel: u32, path: Path) {
     } else {
       atomicAdd(&state.dropped, 1u);
     }
+    if (${has(FEATURE_CACHE)} && index >= ${CACHE_JUDGED[0]}u && index < ${CACHE_JUDGED[1]}u && pixel % ((params.width * params.height + ${CACHE_JUDGE_PIXELS - 1}u) / ${CACHE_JUDGE_PIXELS}u) == 0u && finite(path.radiance)) {
+      // How far the sample is from the mean of those before it, as relMSE counts it; rounded up or down by chance
+      // to a whole number of steps
+      let mean = sum.xyz / sum.w;
+      let off = path.radiance - mean;
+      let far = min(dot(off * off / (mean * mean + vec3f(0.01)), vec3f(${1 / 3})), ${CACHE_JUDGE_MOST}.0);
+      let steps = u32(far * ${CACHE_JUDGE_UNIT}.0 + f32(hash32(pixel ^ hash32(index + 0x2545f491u)) >> 8u) * ${1 / 16777216});
+      let last = arrayLength(&cache) - 1u;
+      if (index % ${CACHE_LEAVES}u == ${CACHE_LEAVES - 2}u) { atomicAdd(&cache[last].red, steps); } else { atomicAdd(&cache[last].green, steps); }
+    }
     // The sample, for the cache of light: where the ways to a light were, which are done with (shade leaves it in
     // the cells when the pixel's next sample starts: this kernel may be the one that walks the trees)
     if (${has(FEATURE_CACHE)}) { work[slot].lamps[0].brings = path.radiance; }
@@ -1666,7 +1687,14 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
       keepFor(slot, Kept());
     }
   }
-  if (!advance(&path, key, index, work[slot].hit, &lamps, &kept)) { path.bounce = 0u; }
+  let segments = (path.bounce & 0xffffu) + 1u;
+  if (!advance(&path, key, index, work[slot].hit, &lamps, &kept)) {
+    path.bounce = 0u;
+    if (${has(FEATURE_CACHE)} && index >= ${CACHE_JUDGED[0]}u && index < ${CACHE_JUDGED[1]}u) {
+      let last = arrayLength(&cache) - 1u;
+      if (leaves) { atomicAdd(&cache[last].blue, segments); } else { atomicAdd(&cache[last].count, segments); }
+    }
+  }
   if (${has(FEATURE_CACHE)} && leaves) { keepFor(slot, kept); }
   state.paths[slot] = path;
   if (lamps[0].key == 0u && lamps[1].key == 0u) {

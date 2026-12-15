@@ -259,8 +259,10 @@ export interface RenderOptions {
    * A trial (GPU renderer, the three kernels): the light that leaves rough surfaces is kept in cells
    * of space, and a path that has scattered widely and meets such a surface ends there with the cell's light. Faster
    * and less noisy; the converged image differs a little from the exact one (scripts/pathtracer/scoreboard.md).
+   * 'auto': the render starts with it and, when every pixel has 16 samples, goes on with it only if the samples so
+   * far say it pays in this scene (the same choice run to run: it is made from counts of the samples themselves).
    */
-  cache?: boolean;
+  cache?: boolean | 'auto';
 }
 
 /** Rays through the image plane: direction = normalize(forward + x·right + y·up) for x, y in [-1, 1], y up */

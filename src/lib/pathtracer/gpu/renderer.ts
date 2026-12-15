@@ -7,7 +7,7 @@
 import { ALL_FEATURES, FEATURE_CACHE, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, prepareScene, type PreparedScene } from '../prepare.ts';
 import { cameraBasis, type Camera, type RenderOptions, type Scene } from '../scene.ts';
 import { at } from '../vec.ts';
-import { BLOCK, CACHE_CELLS, CACHE_LEAVES, CELL_BYTES, FUNCTIONS, GROUP, GUIDES, KERNEL, LIGHT, SPLAT_UNIT, PARAMS_BYTES, PATH_BYTES, PATH_HEADER_BYTES, PRESENT, QUEUED_OFFSET, WORK_BYTES } from './shader.ts';
+import { BLOCK, CACHE_CELLS, CACHE_JUDGED, CACHE_JUDGE_PIXELS, CACHE_JUDGE_UNIT, CACHE_LEAVES, CELL_BYTES, FUNCTIONS, GROUP, GUIDES, KERNEL, LIGHT, SPLAT_UNIT, PARAMS_BYTES, PATH_BYTES, PATH_HEADER_BYTES, PRESENT, QUEUED_OFFSET, WORK_BYTES } from './shader.ts';
 
 /** The most samples a pixel takes: its sum is a 32-bit float, and past this the last samples would be rounded away */
 export const MAX_SAMPLES = 65536;
@@ -23,6 +23,11 @@ const DEFAULT_CHECK_EVERY = 8;
  * work is cut up
  */
 const CACHE_STRETCH = 16;
+/**
+ * The cache of light's own work, as a factor on a sample's time where it ends no path (measured: 1.09 to 1.16 on an
+ * M2 Max; scripts/pathtracer/scoreboard.md). With cache 'auto' it stays only where it gains more than this.
+ */
+const CACHE_COST = 1.1;
 
 export type Kernels = 'one' | 'three';
 
@@ -103,6 +108,11 @@ export interface RenderResult {
   cutoff: number;
   /** The kernels the last dispatch ran with */
   kernels: Kernels;
+  /**
+   * With cache 'auto', once chosen: whether the cache of light stays, and what the choice was made from. noise: the
+   * samples' spread with the cache over that without; work: the segments of a path, likewise.
+   */
+  cache?: { kept: boolean; noise: number; work: number };
 }
 
 /** The three kernels of a render, and what they leave for each other */
@@ -190,7 +200,7 @@ export class Renderer {
   private context: GPUCanvasContext | null = null;
   private presentPipeline: GPURenderPipeline | null = null;
   // The render in progress: what it renders, its buffers and how far it is
-  private current: { key: string; scene: Scene; pixels: number; tilePixels: number; accum: GPUBuffer; paths: GPUBuffer; bindings: GPUBindGroup; pipeline: GPUComputePipeline; features: number; three: Three | null; choice: Choice; making: Promise<void> | null; cache: GPUBuffer | null; merged: number; passes: number; tile: number; samples: number; light: LightWork | null } | null = null;
+  private current: { key: string; scene: Scene; pixels: number; tilePixels: number; accum: GPUBuffer; paths: GPUBuffer; bindings: GPUBindGroup; pipeline: GPUComputePipeline; features: number; three: Three | null; choice: Choice; making: Promise<void> | null; cache: GPUBuffer | null; merged: number; judged: RenderResult['cache'] | null; passes: number; tile: number; samples: number; light: LightWork | null } | null = null;
   private slicePixels = 65536;
 
   private constructor(device: GPUDevice) {
@@ -296,9 +306,22 @@ export class Renderer {
     const { device } = this;
     const key = JSON.stringify([camera, { ...options, samples: 0 }]);
     const total: RenderResult = { done: false, passes: 0, dispatches: 0, dropped: 0, cutoff: 0, kernels: 'three' };
+    if (options.cache === 'auto') {
+      // The kernels without the cache are compiled meanwhile: there when the render chooses against it
+      const plain = this.features(scene, options) & ~FEATURE_CACHE;
+      void this.pipeline(plain);
+      void this.three(plain);
+    }
     for (;;) {
       const before = this.current;
-      const merged = before && before.key === key && before.scene === scene ? before.merged : 0;
+      const same = before && before.key === key && before.scene === scene ? before : null;
+      if (same && !same.cache) {
+        // 'auto' chose against the cache: the render goes on without it
+        const left = schedule.maxPasses === undefined ? undefined : schedule.maxPasses - total.passes;
+        const rest = await this.reach(scene, camera, options, { ...schedule, maxPasses: left });
+        return { ...rest, passes: total.passes + rest.passes, dispatches: total.dispatches + rest.dispatches, cache: same.judged ?? undefined };
+      }
+      const merged = same ? same.merged : 0;
       const stretch = merged < 4 ? 4 : merged < CACHE_STRETCH ? merged * 2 : merged + CACHE_STRETCH;
       const end = Math.min(options.samples, stretch);
       const left = schedule.maxPasses === undefined ? undefined : schedule.maxPasses - total.passes;
@@ -319,11 +342,65 @@ export class Renderer {
         pass.end();
         device.queue.submit([encoder.finish()]);
         current.merged = end;
+        if (options.cache === 'auto' && end === CACHE_JUDGED[1] && current.cache) {
+          current.judged = await this.judge(current.cache, options.width * options.height);
+          if (!current.judged.kept) {
+            // The same render without the cache's code: the paths are all at a sample's start
+            current.features &= ~FEATURE_CACHE;
+            current.pipeline = await this.pipeline(current.features);
+            current.choice = this.choice(scene, current.features);
+            // What the three kernels leave for each other is as it was; they are bound without the cache
+            const work = current.three.work;
+            const pipelines = await this.three(current.features);
+            current.three = { pipelines, work, bindings: device.createBindGroup({ layout: this.workLayout, entries: [{ binding: 0, resource: { buffer: work } }, { binding: 2, resource: { buffer: this.noCache } }] }) };
+            current.making = Promise.resolve();
+            current.cache.destroy();
+            current.cache = null;
+          }
+        }
       }
+      total.cache = this.current?.judged ?? undefined;
       if (end >= options.samples) break;
     }
     total.done = true;
     return total;
+  }
+
+  /** Whether the cache of light pays in this render, from the sums its kernels kept (shader.ts CACHE_JUDGED) */
+  private async judge(cache: GPUBuffer, pixels: number): Promise<{ kept: boolean; noise: number; work: number }> {
+    const copy = this.device.createBuffer({ size: CELL_BYTES, usage: MAP_READ | COPY_DST });
+    const encoder = this.device.createCommandEncoder();
+    encoder.copyBufferToBuffer(cache, cache.size - CELL_BYTES, copy, 0, CELL_BYTES);
+    this.device.queue.submit([encoder.finish()]);
+    await copy.mapAsync(MAP_MODE_READ);
+    const sums = new Uint32Array(copy.getMappedRange().slice(0));
+    copy.destroy();
+    const [from, to] = CACHE_JUDGED;
+    // Samples of a pixel among those judged that end in no cell, and the others
+    let whole = 0;
+    for (let index = from; index < to; index++) if (index % CACHE_LEAVES === CACHE_LEAVES - 2) whole++;
+    const ended = to - from - whole;
+    // How far a sample is from the mean of those before it: its own spread and the mean's. The mean is of about
+    // `before` samples of the mix, so the mix's spread is in all of them 1/before times.
+    const before = (from + to - 1) / 2;
+    const judged = Math.ceil(pixels / Math.ceil(pixels / CACHE_JUDGE_PIXELS));
+    const farWhole = at(sums, 4) / (CACHE_JUDGE_UNIT * whole * judged);
+    const farEnded = at(sums, 5) / (CACHE_JUDGE_UNIT * ended * judged);
+    const mix = (whole * farWhole + ended * farEnded) / (to - from) / (1 + 1 / before);
+    const plain = Math.max(farWhole - mix / before, 0);
+    const workWhole = at(sums, 6) / (whole * pixels);
+    const workMix = (at(sums, 6) + at(sums, 2)) / ((to - from) * pixels);
+    const noise = plain > 0 ? mix / plain : 1;
+    const work = workWhole > 0 ? workMix / workWhole : 1;
+    return { kept: noise * work * CACHE_COST < 1, noise, work };
+  }
+
+  /** Which kernels a scene with these features is rendered with: found once, kept with the scene */
+  private choice(scene: Scene, features: number): Choice {
+    const choices = this.upload(scene).choices;
+    const choice = choices.get(features) ?? { kept: null, tried: { one: { ms: 0, places: 0, count: -1 }, three: { ms: 0, places: 0, count: -1 } } };
+    choices.set(features, choice);
+    return choice;
   }
 
   /** The render up to options.samples, with the kernels as they are */
@@ -353,10 +430,8 @@ export class Renderer {
       const features = this.features(scene, options);
       const pipeline = await this.pipeline(features);
       const light = (features & FEATURE_CAUSTICS) !== 0 ? await this.lightWork(scene, options, features, from?.light) : null;
-      const choices = this.upload(scene).choices;
-      const choice = choices.get(features) ?? { kept: null, tried: { one: { ms: 0, places: 0, count: -1 }, three: { ms: 0, places: 0, count: -1 } } };
-      choices.set(features, choice);
-      this.current = { key, scene, pixels, tilePixels, accum, paths, bindings, pipeline, features, three: null, choice, making: null, cache: (features & FEATURE_CACHE) !== 0 ? this.storage('the cache of light', (CACHE_CELLS + tilePixels) * CELL_BYTES) : null, merged: 0, passes: 0, tile: from?.tile ?? 0, samples: options.samples, light };
+      const choice = this.choice(scene, features);
+      this.current = { key, scene, pixels, tilePixels, accum, paths, bindings, pipeline, features, three: null, choice, making: null, cache: (features & FEATURE_CACHE) !== 0 ? this.storage('the cache of light', (CACHE_CELLS + tilePixels + 1) * CELL_BYTES) : null, merged: 0, judged: null, passes: 0, tile: from?.tile ?? 0, samples: options.samples, light };
     }
     const current = this.current;
     // More samples than the render was going for: every tile has work again

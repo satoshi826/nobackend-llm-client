@@ -244,9 +244,9 @@ What was kept, each with the same bits run to run (`measure.ts determinism`: all
     The rectangles of light keep their own test: a ray along a rectangle's diagonal can miss it, which loses one
     part in ten million of its light and lets nothing through.
 
-Beside the renderer, off unless asked for: **a cache of light** (`RenderOptions.cache`, a trial; a hash grid as
-in SHaRC). It is the one thing here that changes the converged image, and it does not pay in every scene, so it
-is not the default.
+Beside the renderer, off unless asked for: **a cache of light** (`RenderOptions.cache`; a hash grid as in
+SHaRC). It is the one thing here that changes the converged image, and it does not pay in every scene: with
+`cache: 'auto'` the render itself finds out whether it does (below).
 
 - What it does: the scene's surfaces are cut into cells (a grid whose side grows with the distance to the
   camera, one cell for each side a surface faces). One sample in four is followed as without the cache and
@@ -292,8 +292,49 @@ is not the default.
 - What it costs and what is missing: three kernels only (no trial of the forms) and two small ones more to
   compile; 48 MB of cells and 48 bytes a path; no checkpoints; a fixed number of cells (2^20: two places that
   fall on one cell are found out and the cell is not used); light that the caustics' kernel brings is not in
-  the cells; a camera that moves starts the cells again; nothing yet tells for a scene whether it pays. Renders
-  without it: the same bits, and the bench's times within its spread (±2% from one session to another).
+  the cells; a camera that moves starts the cells again. Renders without it: the same bits, and the bench's
+  times within its spread (±2% from one session to another).
+
+**The render chooses** (`cache: 'auto'`). It starts with the cache. Over each pixel's samples 8 to 15 the kernels
+sum, apart for the samples that end in no cell and for the others, how far a sample is from the pixel's mean so
+far (as relMSE counts it) and how many segments its path took. When every pixel has 16 samples the cache stays
+if (spread with it over spread without) × (segments with it over segments without) × 1.1 is under 1, and else
+the render goes on with the kernels that have none of its code. The sums are whole numbers of the samples
+themselves, so the choice, and the image, are the same run to run and however the work is cut up (`measure.ts
+determinism`: a scene where it stays and one where it goes, each run twice, in tiles, 5 and 7 samples at a time).
+1.1 is the cache's own work where it ends no path, measured here (1.09 to 1.16 on an M2 Max; `CACHE_COST`).
+
+Time × relMSE against the render without the cache (`measure.ts cache`, a new page for each render):
+
+| Scene | The cache always, 256 samples | The render chooses: | 64 samples | 256 samples |
+|---|---|---|---|---|
+| Dark rooms (held out) | −70% | stays | −58% | −70% |
+| Open room | −53% | stays | −56% | −53% |
+| Sponza, plain surfaces | −35% | stays | −22% | −35% |
+| Textured panels | −29% | stays | −30% | −28% |
+| Sponza with its maps | −16% | stays | −12% | −16% |
+| Field of instances (held out) | −11% | stays | −10% | −11% |
+| Caustics: a small lamp | +4% | stays | +6% | +4% |
+| Caustics: water over the floor | +7% | stays | +6% | +7% |
+| Sky balls | −8% | goes | +7% | +3% |
+| Panes that are partly there | −5% | goes | +3% | +1% |
+| Coat balls | −1% | goes | +6% | +1% |
+| Shiny balls | 0% | goes | +4% | +1% |
+| Glass balls | +11% | goes | +7% | +2% |
+| Lamp balls | +11% | goes | +7% | +2% |
+| Caustics: the sun | +15% | goes | +8% | +2% |
+
+- Where it goes, the render has paid for the cache over 16 samples and for finding its kernels again (the two
+  forms are timed anew): 1% to 3% of a render of 256 samples, 3% to 8% of one of 64. The kernels without the
+  cache are compiled from the render's start, so the switch does not wait for them.
+- Where it is wrong: it keeps the cache in the two caustics scenes whose noise is the light's kernel's, which the
+  samples judged do not hold (+4%, +7%), and lets it go where it gained a little (the sky balls −8%, the panes
+  −5%). Every large gain is kept and every large loss let go.
+- The image: where the cache stays, that of `cache: true` (relMSE and mean the same to the digits measured; the
+  table above: the mean within 0.5%); where it
+  goes, the first 16 samples are the cache's and the rest exact (at 256 samples the mean of the render without
+  it, to 0.01%).
+- Not the default: a render without `cache` is as before. With 'auto', as with the cache, no checkpoints.
 
 Where the time goes (the numbers behind what was tried):
 

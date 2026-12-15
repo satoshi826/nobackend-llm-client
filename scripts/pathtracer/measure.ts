@@ -268,6 +268,23 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
       const other = await run(browser, cfg);
       out[`with the cache of light: ${name}`] = other.ok ? sameBits(firstCached.pixels, other.pixels) : `failed: ${other.error}`;
     }
+    // The cache of light where the render chooses: the same choice and the same image however the work is cut up.
+    // With paths of one scattering there is nothing for it to end, and it goes.
+    for (const [scene, more] of Object.entries({ cornell: {}, 'cornell, paths of one scattering': { scene: 'cornell', bounces: 1 } })) {
+      const chosen = { ...base, scene, ...more, cache: 'auto' };
+      const firstChosen = await run(browser, chosen);
+      out[`${scene}, the cache of light chosen by the render: it stays`] = field(field(firstChosen.report, 'run'), 'cache').kept;
+      const chosenVariants: Record<string, Config> = {
+        'a second run': chosen,
+        'tiles of 10,000 pixels': { ...chosen, schedule: { tilePixels: 10000 } },
+        'reached 5 samples at a time, in tiles of 10,000 pixels': { ...chosen, steps: 5, schedule: { tilePixels: 10000 } },
+        'reached 7 samples at a time, a time budget of 2 ms a dispatch': { ...chosen, steps: 7, schedule: { budgetMs: 2 } }
+      };
+      for (const [name, cfg] of Object.entries(chosenVariants)) {
+        const other = await run(browser, cfg);
+        out[`${scene}, the cache of light chosen by the render: ${name}`] = other.ok ? sameBits(firstChosen.pixels, other.pixels) : `failed: ${other.error}`;
+      }
+    }
     const seed = await run(browser, { ...base, seed: 2 });
     out['another seed (must differ)'] = seed.ok ? !sameBits(first.pixels, seed.pixels) : `failed: ${seed.error}`;
     return out;
@@ -619,14 +636,16 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
         'a long render with it against one without': { samples: longSamples, relMse: relMse(cached, exact, 4), meanDiffPercent: (mean(cached) / mean(exact) - 1) * 100 }
       };
       for (const samples of wantedCounts ?? [16, 64, 256]) {
-        for (const [name, cache] of Object.entries({ without: undefined, with: true })) {
+        for (const [name, cache] of Object.entries({ without: undefined, with: true, 'chosen by the render': 'auto' })) {
           const times: number[] = [];
           let image: Float32Array | null = null;
           let sameBits = true;
+          let lastReport: Record<string, unknown> = {};
           for (let i = 0; i < 2; i++) {
             const r = await run(browser, { ...shared, ...scene, cache, spp: samples });
             if (!r.pixels) throw new Error(`${name}: ${r.error}`);
             times.push(num(field(r.report, 'run').ms));
+            lastReport = r.report;
             const first = image;
             if (first) sameBits = r.pixels.every((x, at) => Object.is(x, first[at]));
             image ??= r.pixels;
@@ -634,7 +653,7 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
           if (!image) throw new Error(`${name}: no pixels`);
           const ms = Math.min(...times);
           const error = relMse(image, exact, 4);
-          rows[`${samples} samples, ${name}`] = { ms: Math.round(ms), relMse: error, product: (ms / 1000) * error * 1000, meanOverLong: mean(image) / mean(exact), sameBits };
+          rows[`${samples} samples, ${name}`] = { ms: Math.round(ms), relMse: error, product: (ms / 1000) * error * 1000, meanOverLong: mean(image) / mean(exact), sameBits, ...(cache === 'auto' ? { choice: field(lastReport, 'run').cache } : {}) };
         }
       }
       out[sceneName] = rows;

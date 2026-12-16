@@ -495,8 +495,7 @@ said; time for a sample from `bench.ts`. Measured 2026-12-15 and 16. Pictures: `
   - Single bright pixels in `caustic_point` and `caustic_sun` (relMSE 188 at 1,024 samples): a caustic seen in a
     mirror or through glass, lit by a light without a size. Without those paths (1.2% of the sun scene's light) the
     relMSE is 0.0016. They are the same paths as the first item's.
-  - The floor seen through a pane is 6% to 8% darker in Cycles (`pane_room` 1.8% beyond noise): ours lets 1 − F
-    through, one interface as glTF's thin wall has it; Cycles' thin wall is a slab of two.
+  - The floor seen through a pane was 6% to 8% darker in Cycles: the section on thin-walled glass.
 - **One-sided faces** (found after the round): the light's kernel tested from the lamp's side whether a face is
   there, so behind a one-sided face it counted light the eye's picture does not have. Now a ray that passed such a
   face from behind keeps its path with the eye, and ends a light path or its join. Against eye-only renders of
@@ -553,6 +552,68 @@ lights without a size a small disc or ball stands in, or the gather itself at 4,
   the truth they are within 0.7% over ±10 pixels and 1.0005 over the region.
 - Still there: the eye's glints on water under a light without a size (rare, very bright samples; before the
   gather too); beside the glass ball the light kernel's joined caustic is +2.5% over ±2 pixels (+0.6% over ±40).
+
+## Caustics as they stand: every scene against an eye-only reference
+
+`measure.ts caustics2 --counts=16,64,256`, 1280×720, measured 2026-12-16 with the code of this commit (thin glass
+as a slab among it). References as the README's "Long references" says: the eye's paths alone where they converge;
+for a light without a size a stand-in of the same power the eye converges on, named here. "Before" is the renderer
+before the two rounds of caustics, against the same references; scenes whose glass changed with the slab, or that
+no earlier renderer drew, have no before. Region relMSE; means are whole image / region at 256 samples; time for
+a sample at 64.
+
+| Scene | Reference (samples) | 16 samples | 64 | 256 | Means at 256 | ms a sample |
+|---|---|---|---|---|---|---|
+| `caustic_small` | eye, 16384 | 0.0053 → 0.0034 | 0.0036 → 0.0031 | 0.0031 | 1.0002 / 1.0005 | 43.9 |
+| `caustic_point` | stand-in `caustic_tiny`, eye, 65536 | 0.0103 → 0.0067 | 0.0071 → 0.0062 | 0.0061 | 1.0061 / 1.0075 | 43.9 |
+| `caustic_glossy_small` | eye, 16384 | 0.005 → 0.0033 | 0.0034 → 0.003 | 0.0029 | 1.0002 / 1.0007 | 44.3 |
+| `caustic_mirror` | eye, 16384 | 0.0214 → 0.0091 | 0.0111 → 0.008 | 0.0077 | 1.0007 / 1.0022 | 31.1 |
+| `caustic_water` | eye, 16384 | 110 → 13.6 | 26.9 → 4.02 | 1.09 | 1.0010 / 1.0023 | 46.3 |
+| `caustic_water_point` | stand-in `caustic_water_tiny`, eye, 65536 | 484 → 10.3 | 1,658 → 106 | 961 | 1.0274 / 1.0726 | 45.9 |
+| `caustic_water_sun` | stand-in `caustic_water_sundisc`, eye, 65536 | 10,433 → 1.22 | 46,256 → 0.241 | 46.5 | 0.9734 / 0.9589 | 47.3 |
+| `caustic_sun` | stand-in `caustic_sun_disc`, eye, 65536 | 0.0485 → 0.0203 | 0.403 → 0.0183 | 0.0178 | 0.9999 / 1.0269 | 46.5 |
+| `caustic_sun_mirror` | stand-in `caustic_sun_mirror_disc`, eye, 65536 | 2.92 → 0.0117 | 0.213 → 0.0116 | 0.0116 | 0.9948 / 0.9948 | 8.0 |
+| `caustic_window` | eye, 16384 | 0.0871 | 0.0225 | 0.0068 | 0.9999 / 0.9992 | 24.3 |
+| `caustic_window_inside` | eye, 16384 | 0.0073 | 0.0026 | 0.0015 | 0.9997 / 0.9998 | 35.9 |
+| `caustic_sky` | eye, 32768 | 0.287 | 0.0416 | 0.0109 | 1.0001 / 1.0004 | 46.7 |
+| `caustic_prism_small` | eye, 32768 | 2.49 | 1.36 | 0.234 | 1.0010 / 1.0054 | 49.5 |
+| `sky_balls` | eye, 16384 | 3.88 → 0.0514 | 0.87 → 0.0211 | 0.0081 | 1.0000 / 0.9998 | 50.3 |
+| `lamp_balls` | eye, 16384 | 0.679 → 0.594 | 0.114 → 0.102 | 0.077 | 1.0001 / 1.0001 | 41.3 |
+| `glass_balls` | eye, 16384 | 0.0813 | 0.0198 | 0.0047 | 1.0000 / 1.0000 | 15.9 |
+
+- Against a stand-in the means carry the stand-in's own offset (a disc of 0.05 rad blurs across the region's edge
+  in `caustic_sun`: region 1.027, whole 0.9999; `caustic_point` +0.6% to +0.75%, the same before the work).
+- Still wrong: water under a light without a size at 256 samples (`caustic_water_point` region relMSE 961, mean
+  1.07; `caustic_water_sun` 46, mean 0.96): the eye's rare, very bright glints, there before the gather too.
+- The sections above keep their numbers as measured then; their references made with the light's kernel before
+  one-sided faces were put right carry that error (`caustic_mirror`'s region +1.19%). This table replaces them.
+
+## Thin-walled glass is a slab of two interfaces
+
+A thin wall lets through (1 − F)/(1 + F) and reflects 2F/(1 + F), every bounce inside summed, as Cycles' thin
+wall; tinted, rough and filmed thin glass follow Cycles' formulas too. glTF and three-gpu-pathtracer count one
+interface (1 − F). It holds for the eye's paths, the light's kernel, panes and the shadow rays through them, and
+the gather. A furnace of every surface: 1.000119.
+
+| Against Cycles, % beyond noise | Before | After |
+|---|---|---|
+| `pane_room` (worst block −7.8% → −0.6%) | 1.81 | 0.05 |
+| `fog_pane` (worst block −6.3% → +1.8%) | 1.40 | 0.32 |
+| LightsPunctualLamp | 5.89 | 2.49 |
+| CarConcept | 5.26 | 1.75 |
+| CompareVolume | 2.39 | 1.37 |
+| TransmissionThinwallTestGrid | 2.26 | 0.68 |
+| CompareTransmission | 1.58 | 0.00 |
+| CompareIor | 1.28 | 0.00 |
+| TransmissionRoughnessTest (its sample of index 1.0 is thin for us, solid in Cycles) | 1.73 | 2.30 |
+| SunglassesKhronos | 13.23 | 13.78 |
+
+- Against three-gpu-pathtracer, which follows glTF, most models stay within 0.1% to 0.6% in the mean;
+  LightsPunctualLamp goes from 1.012 to 0.916 of it.
+- A sunlit room through a window, region mean against the eye-only reference: from outside 0.990 → 0.999, from
+  inside 1.041 → 1.000 (the references before were made with one interface).
+- Time: the same (+0.2% over the bench). Bits change in `glass_balls` (its thin ball) and, through the shader's
+  compile alone, in `sky_balls` and `coat_balls` (code they never run changed; their times did not).
 
 ## Against Blender's Cycles
 

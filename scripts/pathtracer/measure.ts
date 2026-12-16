@@ -214,6 +214,83 @@ async function againstOwnLong(browser: Browser, scenes: Record<string, Config>, 
   return out;
 }
 
+/**
+ * The samples of the long reference of each scene `caustics` and `caustics2` measure (README: long references): the
+ * eye's paths alone, unless `full` says the full renderer (a scene the eye's paths cannot converge on that has no
+ * stand-in). 1280 × 720, with the scene's bounces as the sections give them.
+ */
+const TRUTHS: Record<string, { spp: number; full?: boolean }> = {
+  caustic_small: { spp: 16384 },
+  caustic_large: { spp: 16384 },
+  caustic_huge: { spp: 16384 },
+  caustic_tiny: { spp: 65536 },
+  caustic_mirror: { spp: 16384 },
+  caustic_water: { spp: 16384 },
+  caustic_water_tiny: { spp: 65536 },
+  caustic_water_sundisc: { spp: 65536 },
+  caustic_water_gloss: { spp: 16384 },
+  caustic_water_coat: { spp: 16384 },
+  caustic_water_metal: { spp: 16384 },
+  caustic_glossy_tiny: { spp: 65536 },
+  caustic_glossy_small: { spp: 16384 },
+  caustic_sun_disc: { spp: 65536 },
+  caustic_sun_mirror_disc: { spp: 65536 },
+  caustic_window: { spp: 16384 },
+  caustic_window_inside: { spp: 16384 },
+  caustic_prism_small: { spp: 32768 },
+  caustic_prism_tiny: { spp: 65536 },
+  caustic_prism_sun: { spp: 16384, full: true },
+  caustic_sky: { spp: 32768 },
+  caustic_prism_sky: { spp: 32768 },
+  lamp_balls: { spp: 16384 },
+  glass_balls: { spp: 16384 },
+  sky_balls: { spp: 16384 }
+};
+/**
+ * Scenes lit by a light without a size through links, which the eye's paths cannot converge on: the stand-in of each,
+ * the same scene with a small ball or disc of the same power in the light's place
+ */
+const STAND_INS: Record<string, string> = {
+  caustic_point: 'caustic_tiny',
+  caustic_water_point: 'caustic_water_tiny',
+  caustic_glossy_point: 'caustic_glossy_tiny',
+  caustic_prism_point: 'caustic_prism_tiny',
+  caustic_sun: 'caustic_sun_disc',
+  caustic_sun_mirror: 'caustic_sun_mirror_disc',
+  caustic_water_sun: 'caustic_water_sundisc'
+};
+
+/**
+ * The long reference of a scene (TRUTHS, STAND_INS), made where it is missing in parts of 2,048 samples (seeds 2 on)
+ * and kept in out/ref as two halves. Returns the reference, one half (how far it is from the reference is the
+ * reference's own error from noise), and what the reference is.
+ */
+async function truthOf(browser: Browser, name: string, cfg: Config): Promise<{ truth: Float32Array; half: Float32Array; kind: string }> {
+  const source = STAND_INS[name] ?? name;
+  const made = TRUTHS[source];
+  if (!made) throw new Error(`${name}: no long reference in TRUTHS`);
+  const way = made.full ? 'full' : 'eye';
+  const halves = ['a', 'b'].map((half) => join(OUT, 'ref', `${source}_${way}${made.spp}_${half}.f32`));
+  if (halves.some((path) => !existsSync(path))) {
+    const parts = made.spp / 2048;
+    const sums: Float32Array[] = [];
+    for (let part = 0; part < parts; part++) {
+      const r = await run(browser, { ...OURS, w: 1280, h: 720, checkEvery: 16, warmSpp: 2, bvhWorker: true, where: 'page', timeoutMs: 900000, ...cfg, scene: source, spp: 2048, seed: 2 + part, ...(made.full ? {} : { caustics: false }) });
+      if (!r.pixels) throw new Error(`${source}: ${r.error}`);
+      const pixels = r.pixels;
+      const half = part < parts / 2 ? 0 : 1;
+      const sum = sums[half];
+      sums[half] = sum ? sum.map((x, i) => x + (pixels[i] ?? 0)) : pixels;
+    }
+    mkdirSync(join(OUT, 'ref'), { recursive: true });
+    halves.forEach((path, i) => writeFileSync(path, new Uint8Array((sums[i] ?? new Float32Array()).map((x) => x / (parts / 2)).buffer)));
+  }
+  const [a, b] = halves.map(readFloats);
+  if (!a || !b) throw new Error(`${source}: no long reference`);
+  const kind = `${source === name ? '' : `stand-in ${source}, `}${made.full ? 'full renderer' : 'eye only'}, ${made.spp} samples`;
+  return { truth: a.map((x, i) => (x + (b[i] ?? 0)) / 2), half: a, kind };
+}
+
 const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
   /** The shader's functions against TypeScript's, and one sample of every pixel against the CPU reference */
   async probe(browser) {
@@ -930,24 +1007,24 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
    * Caustics: the light's kernel (gpu/shader.ts LIGHT) on and off, on scenes made for it (a glass ball and a metal
    * ring under a small lamp, a large one, a point light; the same with a mirror on the wall; a rippled water surface;
    * cut glass in the sun) and on the lamp, sky and glass balls. For each count of samples: the time, the error
-   * against a long render (the caustic scenes: two of 2,048 samples with the kernel at one path a pixel, averaged;
-   * the balls: out/ref) on the whole image and, where the camera is the ball-and-ring one, on the floor seen directly
-   * around the caustics; the mean over the long render's; the error after denoising. Then the same bits twice, the
+   * against the scene's long reference (truthOf; what it is, and its own error from noise) on the whole image and,
+   * where the camera is the ball-and-ring one, on the floor seen directly around the caustics; the mean over the long
+   * reference's; the error after denoising. Then the same bits twice, the
    * mirror check of the sun, and three-gpu-pathtracer at 64 samples. The images of out/show/caustics are from here.
    */
   async caustics(browser) {
     const shared = { ...OURS, w: 1280, h: 720, checkEvery: 8, warmSpp: 2, bvhWorker: true, where: 'page', timeoutMs: 900000 };
     const own = { bounces: 12 };
-    const scenes: Record<string, Config & { floor?: boolean; long?: string; tgp?: boolean }> = {
+    const scenes: Record<string, Config & { floor?: boolean; tgp?: boolean }> = {
       'a small lamp': { scene: 'caustic_small', ...own, floor: true, tgp: true },
       'a large lamp': { scene: 'caustic_large', ...own, floor: true },
       'a point light': { scene: 'caustic_point', ...own, floor: true },
       'a mirror on the wall': { scene: 'caustic_mirror', ...own, floor: true },
       'water over the floor': { scene: 'caustic_water', ...own },
       'cut glass in the sun': { scene: 'caustic_sun', ...own, tgp: true },
-      'lamp balls': { scene: 'lamp_balls', bounces: 8, long: 'lamp_balls' },
-      'glass balls': { scene: 'glass_balls', bounces: 16, long: 'glass_balls' },
-      'sky balls': { scene: 'sky_balls', bounces: 8, long: 'sky_balls' }
+      'lamp balls': { scene: 'lamp_balls', bounces: 8 },
+      'glass balls': { scene: 'glass_balls', bounces: 16 },
+      'sky balls': { scene: 'sky_balls', bounces: 8 }
     };
     const counts = wantedCounts ?? [4, 16, 64, 256];
     // The floor seen directly, around the ball's and the ring's caustics (1280 × 720, the ball-and-ring camera)
@@ -982,26 +1059,12 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
     const show = join(OUT, 'show', 'caustics');
     mkdirSync(show, { recursive: true });
     const out: Record<string, unknown> = {};
-    for (const [sceneName, { floor, long: kept, tgp, ...scene }] of Object.entries(scenes)) {
+    for (const [sceneName, { floor, tgp, ...scene }] of Object.entries(scenes)) {
       const name = String(scene.scene);
-      const path = join(OUT, 'ref', kept ? `${kept}_ours_seed2_${HELD_OUT_LONG}.f32` : `${name}_caustics_long.f32`);
-      const rows: Record<string, unknown> = {};
-      if (!existsSync(path)) {
-        if (kept) throw new Error(`No long render ${path}: run the materials and lights sections first`);
-        const halves: Float32Array[] = [];
-        for (const seed of [2, 3]) {
-          const r = await run(browser, { ...shared, ...scene, spp: 2048, seed, caustics: 1, checkEvery: 16 });
-          if (!r.pixels) throw new Error(`${name}: ${r.error}`);
-          halves.push(r.pixels);
-        }
-        const [a, b] = halves;
-        if (!a || !b) throw new Error('no long render');
-        writeFileSync(path, new Uint8Array(a.map((x, i) => (x + (b[i] ?? 0)) / 2).buffer));
-        writeFileSync(join(show, `${name}_long.f32`), readFileSync(path));
-        // Two halves that differ by e have a mean that is e / 4 from the truth
-        rows.floor = relMse(a, b, 4) / 4;
-      }
-      const long = readFloats(path);
+      const { truth: long, half, kind } = await truthOf(browser, name, scene);
+      writeFileSync(join(show, `${name}_long.f32`), new Uint8Array(long.buffer));
+      // The reference's own error from noise, which every error below has in it
+      const rows: Record<string, unknown> = { truth: kind, floor: relMse(half, long, 4) };
       for (const spp of counts) {
         for (const [way, caustics] of [
           ['off', false],
@@ -1137,11 +1200,10 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
   },
 
   /**
-   * The caustics, step by step: each scene where caustics matter at 16 and 64 samples (1280 × 720, as the section
-   * above), its time and image kept in out/show/caustics2/<step>/ (--step=name; 'now' without it), and the errors
-   * against a long render: on the whole image and on the part where the caustics are. A long render is made where
-   * one is missing, as the section above makes them, of the scene named as its reference (a 2 cm ball that sends
-   * what a point light does, where nothing converges with the point light itself). --scenes=a,b for some;
+   * The caustics, step by step: each scene where caustics matter at 16, 64 and 256 samples (1280 × 720, as the
+   * section above), its time and image kept in out/show/caustics2/<step>/ (--step=name; 'now' without it), and the
+   * errors against the scene's long reference (truthOf; what it is, and its own error from noise): on the whole image
+   * and on the part where the caustics are. --scenes=a,b for some; --counts=a,b for other counts;
    * --caustics=x for the light's kernel's paths for each pixel and sample in the renders compared, --seed=n for their
    * seed.
    */
@@ -1157,38 +1219,38 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
       [950, 440, 1040, 560],
       [700, 545, 1040, 580]
     ];
-    const scenes: Record<string, { cfg: Config; ref?: string; long?: string; spp?: number; region?: number[][] }> = {
+    const scenes: Record<string, { cfg: Config; region?: number[][] }> = {
       caustic_small: { cfg: { scene: 'caustic_small', bounces: 12 }, region: floor },
       caustic_point: { cfg: { scene: 'caustic_point', bounces: 12 }, region: floor },
       caustic_large: { cfg: { scene: 'caustic_large', bounces: 12 }, region: floor },
-      caustic_huge: { cfg: { scene: 'caustic_huge', bounces: 12 }, ref: 'none', region: floor },
+      caustic_huge: { cfg: { scene: 'caustic_huge', bounces: 12 }, region: floor },
       caustic_mirror: { cfg: { scene: 'caustic_mirror', bounces: 12 }, region: floor },
       caustic_water: { cfg: { scene: 'caustic_water', bounces: 12 }, region: [[230, 170, 1030, 590]] },
       caustic_sun: { cfg: { scene: 'caustic_sun', bounces: 12 }, region: [[260, 400, 1100, 640]] },
-      caustic_sun_disc: { cfg: { scene: 'caustic_sun_disc', bounces: 12 }, ref: 'none', region: [[260, 400, 1100, 640]] },
+      caustic_sun_disc: { cfg: { scene: 'caustic_sun_disc', bounces: 12 }, region: [[260, 400, 1100, 640]] },
       caustic_sun_mirror: { cfg: { scene: 'caustic_sun_mirror', bounces: 12 } },
-      caustic_sun_mirror_disc: { cfg: { scene: 'caustic_sun_mirror_disc', bounces: 12 }, ref: 'none' },
-      caustic_tiny: { cfg: { scene: 'caustic_tiny', bounces: 12 }, ref: 'none', region: floor },
-      caustic_water_point: { cfg: { scene: 'caustic_water_point', bounces: 12 }, ref: 'caustic_water_tiny', spp: 8192, region: [[230, 170, 1030, 590]] },
-      caustic_water_tiny: { cfg: { scene: 'caustic_water_tiny', bounces: 12 }, ref: 'none', region: [[230, 170, 1030, 590]] },
-      caustic_water_sun: { cfg: { scene: 'caustic_water_sun', bounces: 12 }, ref: 'none', region: [[230, 170, 1030, 590]] },
-      caustic_water_sundisc: { cfg: { scene: 'caustic_water_sundisc', bounces: 12 }, ref: 'none', region: [[230, 170, 1030, 590]] },
-      caustic_water_gloss: { cfg: { scene: 'caustic_water_gloss', bounces: 12 }, ref: 'none', region: [[230, 170, 1030, 590]] },
-      caustic_water_coat: { cfg: { scene: 'caustic_water_coat', bounces: 12 }, ref: 'none', region: [[230, 170, 1030, 590]] },
-      caustic_water_metal: { cfg: { scene: 'caustic_water_metal', bounces: 12 }, ref: 'none', region: [[230, 170, 1030, 590]] },
-      caustic_glossy_point: { cfg: { scene: 'caustic_glossy_point', bounces: 12 }, ref: 'caustic_glossy_tiny', spp: 8192, region: floor },
-      caustic_glossy_tiny: { cfg: { scene: 'caustic_glossy_tiny', bounces: 12 }, ref: 'none', region: floor },
-      caustic_glossy_small: { cfg: { scene: 'caustic_glossy_small', bounces: 12 }, spp: 8192, region: floor },
+      caustic_sun_mirror_disc: { cfg: { scene: 'caustic_sun_mirror_disc', bounces: 12 } },
+      caustic_tiny: { cfg: { scene: 'caustic_tiny', bounces: 12 }, region: floor },
+      caustic_water_point: { cfg: { scene: 'caustic_water_point', bounces: 12 }, region: [[230, 170, 1030, 590]] },
+      caustic_water_tiny: { cfg: { scene: 'caustic_water_tiny', bounces: 12 }, region: [[230, 170, 1030, 590]] },
+      caustic_water_sun: { cfg: { scene: 'caustic_water_sun', bounces: 12 }, region: [[230, 170, 1030, 590]] },
+      caustic_water_sundisc: { cfg: { scene: 'caustic_water_sundisc', bounces: 12 }, region: [[230, 170, 1030, 590]] },
+      caustic_water_gloss: { cfg: { scene: 'caustic_water_gloss', bounces: 12 }, region: [[230, 170, 1030, 590]] },
+      caustic_water_coat: { cfg: { scene: 'caustic_water_coat', bounces: 12 }, region: [[230, 170, 1030, 590]] },
+      caustic_water_metal: { cfg: { scene: 'caustic_water_metal', bounces: 12 }, region: [[230, 170, 1030, 590]] },
+      caustic_glossy_point: { cfg: { scene: 'caustic_glossy_point', bounces: 12 }, region: floor },
+      caustic_glossy_tiny: { cfg: { scene: 'caustic_glossy_tiny', bounces: 12 }, region: floor },
+      caustic_glossy_small: { cfg: { scene: 'caustic_glossy_small', bounces: 12 }, region: floor },
       caustic_window: { cfg: { scene: 'caustic_window', bounces: 12 }, region: [[260, 20, 960, 420]] },
       caustic_window_inside: { cfg: { scene: 'caustic_window_inside', bounces: 12 }, region: [[300, 300, 1280, 640]] },
-      caustic_prism_small: { cfg: { scene: 'caustic_prism_small', bounces: 12 }, spp: 16384, region: [[300, 360, 620, 560], [660, 380, 980, 560]] },
-      caustic_prism_point: { cfg: { scene: 'caustic_prism_point', bounces: 12 }, ref: 'none' },
-      caustic_prism_sun: { cfg: { scene: 'caustic_prism_sun', bounces: 12 }, ref: 'none' },
-      caustic_sky: { cfg: { scene: 'caustic_sky', bounces: 12 }, spp: 16384, region: [[270, 380, 560, 500], [650, 400, 940, 530]] },
-      caustic_prism_sky: { cfg: { scene: 'caustic_prism_sky', bounces: 12 }, spp: 16384, region: [[320, 360, 600, 540], [620, 390, 900, 480]] },
-      lamp_balls: { cfg: { scene: 'lamp_balls', bounces: 8 }, long: 'lamp_balls' },
-      glass_balls: { cfg: { scene: 'glass_balls', bounces: 16 }, long: 'glass_balls', region: [[700, 420, 1000, 600]] },
-      sky_balls: { cfg: { scene: 'sky_balls', bounces: 8 }, long: 'sky_balls', region: [[700, 420, 1000, 600]] }
+      caustic_prism_small: { cfg: { scene: 'caustic_prism_small', bounces: 12 }, region: [[300, 360, 620, 560], [660, 380, 980, 560]] },
+      caustic_prism_point: { cfg: { scene: 'caustic_prism_point', bounces: 12 }, region: [[300, 360, 620, 560], [660, 380, 980, 560]] },
+      caustic_prism_sun: { cfg: { scene: 'caustic_prism_sun', bounces: 12 } },
+      caustic_sky: { cfg: { scene: 'caustic_sky', bounces: 12 }, region: [[270, 380, 560, 500], [650, 400, 940, 530]] },
+      caustic_prism_sky: { cfg: { scene: 'caustic_prism_sky', bounces: 12 }, region: [[320, 360, 600, 540], [620, 390, 900, 480]] },
+      lamp_balls: { cfg: { scene: 'lamp_balls', bounces: 8 } },
+      glass_balls: { cfg: { scene: 'glass_balls', bounces: 16 }, region: [[700, 420, 1000, 600]] },
+      sky_balls: { cfg: { scene: 'sky_balls', bounces: 8 }, region: [[700, 420, 1000, 600]] }
     };
     const inside = (region: number[][] | undefined, x: number, y: number): boolean => !region || region.some(([x0 = 0, y0 = 0, x1 = 0, y1 = 0]) => x >= x0 && x < x1 && y >= y0 && y < y1);
     // relMSE and the mean over the long render's, on the whole image and on the region
@@ -1215,40 +1277,21 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
     };
     const show = join(OUT, 'show', 'caustics2', step);
     mkdirSync(show, { recursive: true });
-    mkdirSync(join(OUT, 'ref'), { recursive: true });
     const out: Record<string, unknown> = {};
-    for (const [name, { cfg, ref, long: kept, spp: longSpp, region }] of Object.entries(scenes)) {
+    for (const [name, { cfg, region }] of Object.entries(scenes)) {
       if (wantedScenes && !wantedScenes.includes(name)) continue;
-      let long: Float32Array | null = null;
-      if (kept) long = readFloats(join(OUT, 'ref', `${kept}_ours_seed2_${HELD_OUT_LONG}.f32`));
-      else if (ref !== 'none') {
-        const source = ref ?? name;
-        const path = join(OUT, 'ref', `${source}_caustics_long.f32`);
-        if (!existsSync(path)) {
-          // Parts of 2,048 samples each, each well inside a run's time limit
-          const parts = Math.max(2, Math.round((longSpp ?? 4096) / 2048));
-          let sum: Float32Array | null = null;
-          for (let seed = 2; seed < 2 + parts; seed++) {
-            const r = await run(browser, { ...shared, ...cfg, scene: source, spp: 2048, seed, caustics: 1, checkEvery: 16 });
-            if (!r.pixels) throw new Error(`${source}: ${r.error}`);
-            const pixels = r.pixels;
-            sum = sum ? sum.map((x, i) => x + (pixels[i] ?? 0)) : pixels;
-          }
-          if (!sum) throw new Error('no long render');
-          const total = sum;
-          writeFileSync(path, new Uint8Array(total.map((x) => x / parts).buffer));
-        }
-        long = readFloats(path);
-        writeFileSync(join(show, `${name}_long.png`), png(long, 1280, 720));
-      }
-      const rows: Record<string, unknown> = {};
-      for (const spp of wantedCounts ?? [16, 64]) {
+      const { truth: long, half, kind } = await truthOf(browser, name, cfg);
+      writeFileSync(join(show, `${name}_long.png`), png(long, 1280, 720));
+      // The reference's own error from noise, which every error below has in it
+      const floor = compare(half, long, region);
+      const rows: Record<string, unknown> = { truth: kind, floor: { relMse: floor.relMse, regionRelMse: floor.regionRelMse } };
+      for (const spp of wantedCounts ?? [16, 64, 256]) {
         const r = await run(browser, { ...shared, ...cfg, spp, ...(lightPaths ? { caustics: lightPaths } : {}), ...(askedSeed ? { seed: askedSeed } : {}) });
         if (!r.pixels) throw new Error(`${name} ${spp}: ${r.error}`);
         writeFileSync(join(show, `${name}_${spp}.f32`), new Uint8Array(r.pixels.buffer));
         writeFileSync(join(show, `${name}_${spp}.png`), png(r.pixels, 1280, 720));
         const ms = num(field(r.report, 'run').ms);
-        rows[`${spp} samples`] = { msPerSample: ms / spp, peakMiB: num(field(r.report, 'mem').peak) / 2 ** 20, ...(long ? compare(r.pixels, long, region) : {}) };
+        rows[`${spp} samples`] = { msPerSample: ms / spp, peakMiB: num(field(r.report, 'mem').peak) / 2 ** 20, ...compare(r.pixels, long, region) };
       }
       out[name] = rows;
       console.log(name, JSON.stringify(rows));

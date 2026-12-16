@@ -35,6 +35,15 @@ two off-the-shelf renderers. Nothing here is part of the app.
   - The block of 16 × 16 pixels that is off most at the edge of a surface the caustic falls on is reported, not
     bound.
 
+## Long references
+
+- A long reference (the exact image a render is held against) is rendered by the eye's paths alone, with the
+  light's kernel and the gather off, wherever the eye's paths converge.
+- Where they cannot (a light without a size seen through links), it is one of these, and is named as such:
+  - the same, of a stand-in the eye's paths converge on: the scene with a small disc or ball of the same power in
+    the light's place;
+  - the full renderer at very many samples.
+
 ## On a phone
 
 `trial/phone.html` draws a scene with our renderer sample after sample and shows a report to copy (the device, its

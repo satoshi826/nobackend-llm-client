@@ -748,10 +748,11 @@ fn through(o: vec3f, d: vec3f, tMax: f32, skipInstance: u32, skipTriangle: u32) 
   return select(passed, vec3f(0.0), blocked);
 }
 
-// What a pane lets through of the light that meets it at 'cosine', of the colour 'base': what its glass does not
-// reflect, all of it, since a smooth thin wall gives back what its facets lose (the surface's 'through')
+// What a pane lets through of the light that meets it at 'cosine', of the colour 'base': what its glass lets through
+// (slab), all of it, since a smooth thin wall gives back what its facets lose (the surface's 'through')
 fn paneThrough(material: u32, base: vec3f, cosine: f32) -> vec3f {
-  return base * ((1.0 - tables[material].w) * tables[material + 4u].w * (1.0 - dielectric(cosine, tables[material + 5u].x)));
+  let ior = tables[material + 5u].x;
+  return slab(vec3f(dielectric(cosine, ior)), base, cosine, ior).through * ((1.0 - tables[material].w) * tables[material + 4u].w);
 }
 
 // ---- the surface (cpu/bsdf.ts)
@@ -807,7 +808,26 @@ struct Surface {
 
 // The alpha of the facets with which a thin wall of glass lets light through (cpu/bsdf.ts)
 fn thinAlpha(alpha: f32, ior: f32) -> f32 {
-  return clamp(alpha * sqrt(3.4 * (ior - 1.0) * (ior - 0.5) * (ior - 0.5) / (ior * ior * ior)), 1e-3, 1.0);
+  return clamp(alpha * 3.4 * (ior - 1.0) * (ior - 0.5) * (ior - 0.5) / (ior * ior * ior), 1e-3, 1.0);
+}
+
+// A thin wall of glass: a slab of two boundaries, with all the bounces between them (Cycles' thin wall). Of the light
+// that meets it at 'cosine', for r, g and b: what it reflects and what it lets through, where each boundary reflects
+// 'reflected' and each way through the inside leaves 'base' at its slant there; and the chance with which a path
+// is reflected, what the slab reflects without a colour
+struct Slab {
+  reflected: vec3f,
+  through: vec3f,
+  chance: f32,
+}
+
+fn slab(reflected: vec3f, base: vec3f, cosine: f32, eta: f32) -> Slab {
+  let inside = sqrt(max(1.0 - (1.0 - cosine * cosine) / (eta * eta), 1e-4));
+  let tint = pow(base, vec3f(1.0 / inside));
+  let kept = vec3f(1.0) - reflected;
+  let through = tint * kept * kept / max(vec3f(1.0) - reflected * reflected * tint * tint, vec3f(1e-6));
+  let clear = 2.0 * reflected / (vec3f(1.0) + reflected);
+  return Slab(reflected + through * reflected * tint, through, (clear.x + clear.y + clear.z) / 3.0);
 }
 
 // What a smooth boundary reflects of unpolarized light that meets it at 'cosine' (Fresnel); eta: the far side's index
@@ -1068,20 +1088,16 @@ fn evalUnder(s: Surface, wo: vec3f, wi: vec3f) -> Bsdf {
   if (wi.z < 0.0) {
     if (!(${has(FEATURE_TRANSMISSION)} && glass > 0.0)) { return Bsdf(vec3f(0.0), 0.0); }
     if (s.thin) {
-      // A thin wall lets through what a smooth one would, into the mirror direction of a facet carried to the other
-      // side, tinted once
+      // A thin wall lets through what a smooth one would (thinWall), into the mirror direction of a facet carried to
+      // the other side
       let alpha = thinAlpha(s.alpha, s.eta);
       let h = normalize(wo + vec3f(wi.xy, -wi.z));
       let k = h.z * h.z * (alpha * alpha - 1.0) + 1.0;
       let d = alpha * alpha / (PI * k * k);
       let seen = 1.0 + lambda(alpha, wo);
       let shadowed = select(1.0 / (seen + lambda(alpha, wi)), 1.0 / (seen * (1.0 + lambda(alpha, wi))), s.mitsuba);
-      if (${has(FEATURE_IRIDESCENCE)} && s.glassFilm.w > 0.0) {
-        let filmed = vec4f(1.0) - filmedGlass(s, wo.z);
-        return Bsdf(base * (glass * filmed.xyz * d * shadowed * kept / (4.0 * wo.z)), chance.y * filmed.w * d / (seen * 4.0 * wo.z));
-      }
-      let through = 1.0 - dielectric(wo.z, s.eta);
-      return Bsdf(base * (glass * through * d * shadowed * kept / (4.0 * wo.z)), chance.y * through * d / (seen * 4.0 * wo.z));
+      let wall = thinWall(s, wo.z);
+      return Bsdf(wall.through * (glass * d * shadowed * kept / (4.0 * wo.z)), chance.y * (1.0 - wall.chance) * d / (seen * 4.0 * wo.z));
     }
     // Refraction at a facet (Walter et al. 2007). Radiance is carried against the light, so it scales by the
     // square of the indices' ratio, which cancels the eta² of the formula.
@@ -1118,10 +1134,14 @@ fn evalUnder(s: Surface, wo: vec3f, wi: vec3f) -> Bsdf {
   if (${has(FEATURE_METAL)} && !s.mitsuba) { mirrors *= vec3f(regain(s, s.mirror.x), regain(s, s.mirror.y), regain(s, s.mirror.z)); }
   var mirrored = 0.0;
   if (${has(FEATURE_TRANSMISSION)} && glass > 0.0) {
-    // Glass reflects by the facet the light meets, a thin wall of it as a smooth one would
-    let cosine = select(dot(wo, h), wo.z, s.thin);
+    // Glass reflects by the facet the light meets, a thin wall of it as a smooth one would (thinWall)
     let regained = select(1.0 / select(s.through, s.once, s.thin), 1.0, s.mitsuba);
-    if (${has(FEATURE_IRIDESCENCE)} && s.glassFilm.w > 0.0) {
+    let cosine = dot(wo, h);
+    if (s.thin) {
+      let wall = thinWall(s, wo.z);
+      mirrored = wall.chance;
+      mirrors += glass * wall.reflected * facets * regained;
+    } else if (${has(FEATURE_IRIDESCENCE)} && s.glassFilm.w > 0.0) {
       let filmed = filmedGlass(s, cosine);
       mirrored = filmed.w;
       mirrors += glass * filmed.xyz * facets * regained;
@@ -1171,10 +1191,18 @@ fn filmedGlass(s: Surface, cosine: f32) -> vec4f {
   return vec4f(reflected, (reflected.x + reflected.y + reflected.z) / 3.0);
 }
 
-// The chance with which a path is reflected by glass it meets at 'cosine' (with a film: filmedGlass)
+// The chance with which a path is reflected by solid glass it meets at 'cosine' (with a film: filmedGlass)
 fn glassChance(s: Surface, cosine: f32) -> f32 {
   if (${has(FEATURE_IRIDESCENCE)} && s.glassFilm.w > 0.0) { return filmedGlass(s, cosine).w; }
   return dielectric(cosine, s.eta);
+}
+
+// What a thin wall of glass reflects and lets through of the light that meets it at 'cosine' (slab), each of its
+// boundaries as a smooth one, under a film as filmedGlass says
+fn thinWall(s: Surface, cosine: f32) -> Slab {
+  var reflected = vec3f(dielectric(cosine, s.eta));
+  if (${has(FEATURE_IRIDESCENCE)} && s.glassFilm.w > 0.0) { reflected = filmedGlass(s, cosine).xyz; }
+  return slab(reflected, s.base, cosine, s.eta);
 }
 
 // A visible normal of the GGX distribution (Dupuy & Benyoub 2023, spherical caps)
@@ -1226,14 +1254,14 @@ fn cosineWeighted(u1: f32, u2: f32) -> vec3f {
 fn sampleUnder(s: Surface, wo: vec3f, uLobe: f32, u1: f32, u2: f32) -> vec3f {
   let chance = chances(s);
   if (uLobe < chance.x + chance.y) {
-    // Glass reflects with Fresnel's chance and lets through otherwise: a thin wall as a smooth one would, with its
-    // own facets for what it lets through; solid glass by the facet
+    // Glass reflects with Fresnel's chance and lets through otherwise: a thin wall as a smooth one would (thinWall),
+    // with its own facets for what it lets through; solid glass by the facet
     var pick = -1.0;
     var crosses = false;
     var alpha = s.alpha;
     if (${has(FEATURE_TRANSMISSION)} && uLobe >= chance.x) {
       pick = (uLobe - chance.x) / chance.y;
-      crosses = s.thin && pick >= glassChance(s, wo.z);
+      crosses = s.thin && pick >= thinWall(s, wo.z).chance;
       if (crosses) { alpha = thinAlpha(alpha, s.eta); }
     }
     // A facet, then the mirror direction
@@ -2223,9 +2251,10 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
   // start the path again: at the first segment it says the path has only gone through glass.
   var pane = false;
   if (${has(FEATURE_PANES)} && bitcast<u32>(tables[sp.material + 5u].y) == 2u) {
-    let chance = paneThrough(sp.material, vec3f(1.0), abs(dot(direction, ng))).x;
+    let cosine = abs(dot(direction, ng));
+    let chance = paneThrough(sp.material, vec3f(1.0), cosine).x;
     if (independent(hash32(key ^ hash32(hit.triangle + hit.instance * 0x9e3779b9u)), index, bounce) < chance) {
-      (*path).throughput *= sp.base;
+      (*path).throughput *= paneThrough(sp.material, sp.base, cosine) / chance;
       (*path).instance = PANE;
       (*path).triangle = bitcast<u32>(hit.t);
       if (bounce == 0u) { (*path).bounce |= 0x8000u; }
@@ -2749,8 +2778,11 @@ fn guides(@builtin(global_invocation_id) id: vec3u) {
           tint *= sp.base;
         } else {
           let eta = select(1.0 / ior, ior, sp.front || thin);
-          // Reflected or let through, by the share the boundary reflects: over the samples, both in that measure
-          if (f32(hash32(rayKey ^ 0x5bd1e995u) >> 8u) / 16777216.0 >= dielectric(dot(-direction, ns), eta)) {
+          // Reflected or let through, by the share the boundary reflects (a thin wall: slab, without its colour):
+          // over the samples, both in that measure
+          var reflected = dielectric(dot(-direction, ns), eta);
+          if (thin) { reflected = 2.0 * reflected / (1.0 + reflected); }
+          if (f32(hash32(rayKey ^ 0x5bd1e995u) >> 8u) / 16777216.0 >= reflected) {
             tint *= sp.base;
             let bent = refract(direction, ns, 1.0 / eta);
             if (thin) { next = direction; } else if (dot(bent, bent) > 0.0) { next = bent; }
@@ -3105,13 +3137,14 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
       for (var crossed = 0u; crossed < 16u && hit.instance != NONE; crossed++) {
         let sp = surfaceAt(hit, direction);
         if (bitcast<u32>(tables[sp.material + 5u].y) != 2u) { break; }
-        let chance = paneThrough(sp.material, vec3f(1.0), abs(dot(direction, sp.ng))).x;
+        let cosine = abs(dot(direction, sp.ng));
+        let chance = paneThrough(sp.material, vec3f(1.0), cosine).x;
         if (!(independent(hash32(key ^ hash32(hit.triangle + hit.instance * 0x9e3779b9u)), sample, links) < chance)) {
           beta /= 1.0 - chance;
           pane = true;
           break;
         }
-        beta *= sp.base;
+        beta *= paneThrough(sp.material, sp.base, cosine) / chance;
         origin += direction * hit.t;
         hit = closest(origin, direction, INF, hit.instance, hit.triangle);
         if (${has(FEATURE_SIDES)}) { sided = sided || sideAt < hit.t; }

@@ -166,8 +166,10 @@ export interface Material {
   /** The index of refraction, of the glass and of the dielectric's layer; 1.5 without it */
   ior?: number;
   /**
-   * Glass that is a thin wall (glTF without a volume): light crosses it without bending. Without it the surface
-   * bounds a solid whose triangles' fronts face outwards: light bends going in and coming out.
+   * Glass that is a thin wall (glTF without a volume): light crosses it without bending, as it crosses a slab with
+   * two boundaries and bounces between them (Cycles' thin wall; glTF's has one boundary), tinted by the base colour
+   * on each way through. Without it the surface bounds a solid whose triangles' fronts face outwards: light bends
+   * going in and coming out.
    */
   thinWalled?: boolean;
   /** Solid glass: the colour white light has left after `attenuationDistance` inside it (glTF's volume); without them it takes nothing */

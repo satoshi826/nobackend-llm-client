@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { filmF0 } from './iridescence.ts';
-import { albedoAt, albedoTable, glassAt, glassTable, sheenAlbedoAt } from './albedo.ts';
-import { evalBsdf, layerF0, sampleBsdf, thinAlpha, type Surface } from './cpu/bsdf.ts';
+import { albedoAt, albedoTable, dielectric, glassAt, glassTable, sheenAlbedoAt } from './albedo.ts';
+import { evalBsdf, layerF0, sampleBsdf, thinAlpha, thinWall, type Surface } from './cpu/bsdf.ts';
 import { leafItems, NODE_WORDS } from './bvh.ts';
 import { extractCamera, extractScene, type ObjectLike } from './extract.ts';
 import { diffuseTransmission, nodeVisibility, roughnessOf, scatter, specularGlossiness, type ParserLike } from './gltf-plugins.ts';
@@ -169,6 +169,29 @@ describe('the thin film', () => {
     // A film of 400 nm colours a surface that reflects 4%: its three differ
     const [r, g, b] = filmF0(1, [0.04, 0.04, 0.04], 1.3, 400);
     expect(Math.max(r, g, b) - Math.min(r, g, b)).toBeGreaterThan(0.01);
+  });
+});
+
+describe('a thin wall of glass', () => {
+  it('reflects and lets through what a slab of two boundaries does, with the bounces between them', () => {
+    for (const cos of [1, 0.5, 0.1]) {
+      // Clear: 2F / (1 + F) and (1 − F) / (1 + F), all of the light
+      const f = dielectric(cos, 1.5);
+      const clear = thinWall([1, 1, 1], cos, 1.5);
+      expect(clear.reflected[0]).toBeCloseTo((2 * f) / (1 + f), 6);
+      expect(clear.through[0]).toBeCloseTo((1 - f) / (1 + f), 6);
+      expect(clear.chance).toBeCloseTo((2 * f) / (1 + f), 6);
+      // Tinted: less of both, and never more than the clear slab's share over the chance it is picked with
+      const tinted = thinWall([0.2, 0.5, 0.9], cos, 1.5);
+      tinted.through.forEach((t, c) => {
+        expect(t + (tinted.reflected[c] ?? 0)).toBeLessThan(1);
+        expect(t / (1 - tinted.chance)).toBeLessThanOrEqual(1);
+        expect((tinted.reflected[c] ?? 0) / tinted.chance).toBeLessThanOrEqual(1);
+      });
+    }
+    // Head-on, the light that crosses once is tinted by the base colour
+    const f = dielectric(1, 1.5);
+    expect(thinWall([0.5, 0.5, 0.5], 1, 1.5).through[0]).toBeCloseTo((0.5 * (1 - f) * (1 - f)) / (1 - f * f * 0.25), 6);
   });
 });
 

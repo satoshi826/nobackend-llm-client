@@ -61,9 +61,28 @@ export interface Surface {
 
 /**
  * The α of the facets with which a thin wall of glass lets light through: the two refractions nearly undo each
- * other, so it blurs less than it does in reflection (Kulla & Conty 2017, as Cycles and three-gpu-pathtracer have it)
+ * other, so it blurs less than it does in reflection (Kulla & Conty 2017, on α as Cycles has it)
  */
-export const thinAlpha = (alpha: number, ior: number): number => Math.min(Math.max(alpha * Math.sqrt((3.4 * (ior - 1) * (ior - 0.5) * (ior - 0.5)) / (ior * ior * ior)), 1e-3), 1);
+export const thinAlpha = (alpha: number, ior: number): number => Math.min(Math.max((alpha * 3.4 * (ior - 1) * (ior - 0.5) * (ior - 0.5)) / (ior * ior * ior), 1e-3), 1);
+
+/**
+ * A thin wall of glass: a slab of two boundaries, with all the bounces between them (Cycles' thin wall). Of the light
+ * that meets it at `cosine`, each boundary reflecting Fresnel's share and each way through the inside leaving
+ * baseColor at its slant there: what it reflects and what it lets through, for r, g and b, and the chance with which
+ * a path is reflected, what the slab reflects without a colour.
+ */
+export function thinWall(baseColor: Vec3, cosine: number, eta: number): { reflected: Vec3; through: Vec3; chance: number } {
+  const f = dielectric(cosine, eta);
+  const inside = Math.sqrt(Math.max(1 - (1 - cosine * cosine) / (eta * eta), 1e-4));
+  // What one colour of the light that meets it is reflected and let through
+  const channel = (c: number): [number, number] => {
+    const tint = Math.pow(c, 1 / inside);
+    const through = (tint * (1 - f) * (1 - f)) / Math.max(1 - f * f * tint * tint, 1e-6);
+    return [f + through * f * tint, through];
+  };
+  const [r, g, b] = [channel(baseColor[0]), channel(baseColor[1]), channel(baseColor[2])];
+  return { reflected: [r[0], g[0], b[0]], through: [r[1], g[1], b[1]], chance: (2 * f) / (1 + f) };
+}
 
 /** What the dielectric's layer reflects head-on: Fresnel's share for its index of refraction, tinted, of its strength */
 export function layerF0(specular: number, ior = 1.5, color: Vec3 = [1, 1, 1]): Vec3 {
@@ -223,16 +242,16 @@ function evalUnder(s: Surface, wo: Vec3, wi: Vec3): { value: Vec3; pdf: number }
   if (wi[2] < 0) {
     if (!(glass > 0)) return none;
     if (s.thin) {
-      // A thin wall lets through what a smooth one would, into the mirror direction of a facet carried to the other
-      // side, tinted once
+      // A thin wall lets through what a smooth one would (thinWall), into the mirror direction of a facet carried to
+      // the other side
       const alpha = thinAlpha(s.alpha, s.eta);
       const h = normalize(add(wo, [wi[0], wi[1], -wi[2]]));
       const k = h[2] * h[2] * (alpha * alpha - 1) + 1;
       const d = (alpha * alpha) / (Math.PI * k * k);
       const from = 1 + lambda(alpha, wo);
       const shadowed = s.mitsuba ? 1 / (from * (1 + lambda(alpha, wi))) : 1 / (from + lambda(alpha, wi));
-      const through = glass * (1 - dielectric(wo[2], s.eta));
-      return { value: scale(s.baseColor, (through * d * shadowed * kept) / (4 * wo[2])), pdf: (chance.glass * (1 - dielectric(wo[2], s.eta)) * d) / (from * 4 * wo[2]) };
+      const wall = thinWall(s.baseColor, wo[2], s.eta);
+      return { value: scale(wall.through, (glass * d * shadowed * kept) / (4 * wo[2])), pdf: (chance.glass * (1 - wall.chance) * d) / (from * 4 * wo[2]) };
     }
     // Refraction at a facet (Walter et al. 2007). Radiance is carried against the light, so it scales by the
     // square of the indices' ratio, which cancels the η² of the formula.
@@ -259,16 +278,17 @@ function evalUnder(s: Surface, wo: Vec3, wi: Vec3): { value: Vec3; pdf: number }
   // get. (Mitsuba's surface: glTF's mix as written, the rest by the facet the light meets.)
   const whole = layerAlbedo(s);
   const opaque = (1 - s.metallic) * (1 - s.transmission);
-  // Glass reflects by the facet the light meets, a thin wall of it as a smooth one would
-  const mirrored = glass > 0 ? dielectric(s.thin ? wo[2] : dot(wo, h), s.eta) : 0;
-  const glossy = glass * mirrored * specular * (s.mitsuba ? 1 : 1 / (s.thin ? s.once : s.through));
+  // Glass reflects by the facet the light meets, a thin wall of it as a smooth one would (thinWall)
+  const wall = s.thin ? thinWall(s.baseColor, wo[2], s.eta) : undefined;
+  const mirrored = glass > 0 ? (wall?.chance ?? dielectric(dot(wo, h), s.eta)) : 0;
+  const glossy = glass * specular * (s.mitsuba ? 1 : 1 / (s.thin ? s.once : s.through));
   const channel = (c: number): number => {
     const base = at(s.baseColor, c);
     const f0 = at(s.f0, c);
     const layer = f0 + (s.specular - f0) * fresnel;
     const under = s.mitsuba ? 1 - layer : 1 - at(whole, c);
     const mirror = at(s.mirror ?? s.baseColor, c);
-    return opaque * (base * diffuse * under + layer * specular * regain(s, f0)) + s.metallic * (mirror + (1 - mirror) * fresnel) * specular * regain(s, mirror) + glossy;
+    return opaque * (base * diffuse * under + layer * specular * regain(s, f0)) + s.metallic * (mirror + (1 - mirror) * fresnel) * specular * regain(s, mirror) + glossy * (wall ? at(wall.reflected, c) : mirrored);
   };
   const value: Vec3 = [channel(0), channel(1), channel(2)];
   return { value, pdf: (1 - chance.facets - chance.glass) * diffuse + ((chance.facets + chance.glass * mirrored) * g1 * d) / (4 * wo[2]) };
@@ -311,10 +331,10 @@ function cosineWeighted(u1: number, u2: number): Vec3 {
 function sampleUnder(s: Surface, wo: Vec3, uLobe: number, u1: number, u2: number): Vec3 | null {
   const chance = chances(s);
   if (uLobe < chance.facets + chance.glass) {
-    // Glass reflects with Fresnel's chance and lets through otherwise: a thin wall as a smooth one would, with its
-    // own facets for what it lets through; solid glass by the facet
+    // Glass reflects with Fresnel's chance and lets through otherwise: a thin wall as a smooth one would (thinWall),
+    // with its own facets for what it lets through; solid glass by the facet
     const pick = uLobe < chance.facets ? -1 : (uLobe - chance.facets) / chance.glass;
-    const crosses = s.thin && pick >= dielectric(wo[2], s.eta);
+    const crosses = s.thin && pick >= thinWall(s.baseColor, wo[2], s.eta).chance;
     const m = crosses ? facet(thinAlpha(s.alpha, s.eta), wo, u1, u2) : facet(s.alpha, wo, u1, u2, s.alphaX);
     const cos = dot(wo, m);
     const mirror = add(scale(m, 2 * cos), scale(wo, -1));

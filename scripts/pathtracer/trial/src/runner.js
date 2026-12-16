@@ -240,6 +240,7 @@ export async function buildScene( cfg ) {
 		}
 
 		for ( const light of js.lights ?? [] ) scene.add( light, ...( light.target ? [ light.target ] : [] ) );
+		if ( js.fog ) scene.fog = new THREE.FogExp2( new THREE.Color( ...js.fog.color ), js.fog.density );
 		if ( js.sky ) {
 
 			environmentMap = ( await import( '../../../../src/lib/pathtracer/test-scenes.ts' ) ).skyMap();

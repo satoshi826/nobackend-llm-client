@@ -224,6 +224,11 @@ async function againstOwnLong(browser: Browser, scenes: Record<string, Config>, 
 const TRUTHS: Record<string, { spp: number; full?: boolean }> = {
   caustic_small: { spp: 16384 },
   caustic_close: { spp: 16384 },
+  caustic_fog_large: { spp: 16384 },
+  caustic_fog_small: { spp: 16384 },
+  caustic_fog_point: { spp: 4096, full: true },
+  caustic_fog_sun: { spp: 4096, full: true },
+  caustic_fog_sun_wide: { spp: 16384 },
   caustic_water_close: { spp: 16384 },
   caustic_large: { spp: 16384 },
   caustic_huge: { spp: 16384 },
@@ -412,6 +417,19 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
       const one = b ? await run(browser, a) : firstGathered;
       const other = await run(browser, b ?? a);
       out[`caustic_water, the photons gathered: ${name}`] = one.ok && other.ok ? sameBits(one.pixels, other.pixels) : `failed: ${one.error ?? other.error}`;
+    }
+    // The light's kernel in fog: its paths scatter in the air and are joined to the eye there
+    const fogged = { ...gathered, scene: 'caustic_fog_small' };
+    const firstFogged = await run(browser, fogged);
+    const foggedVariants: Record<string, Config> = {
+      'a second run': {},
+      'three kernels': { schedule: { kernels: 'three' } },
+      'tiles of 7,777 pixels, slices of 1,024, 3 segments': { schedule: { tilePixels: 7777, slicePixels: 1024, segments: 3 } },
+      'stopped after 5 passes, read back, gone on in a new device': { mode: 'resume', stopAfter: 5, schedule: { tilePixels: 30000 } }
+    };
+    for (const [name, more] of Object.entries(foggedVariants)) {
+      const other = await run(browser, { ...fogged, ...more });
+      out[`caustic_fog_small, the light's kernel in fog: ${name}`] = firstFogged.ok && other.ok ? sameBits(firstFogged.pixels, other.pixels) : `failed: ${firstFogged.error ?? other.error}`;
     }
     const seed = await run(browser, { ...base, seed: 2 });
     out['another seed (must differ)'] = seed.ok ? !sameBits(first.pixels, seed.pixels) : `failed: ${seed.error}`;
@@ -1235,6 +1253,11 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
     const scenes: Record<string, { cfg: Config; region?: number[][] }> = {
       caustic_small: { cfg: { scene: 'caustic_small', bounces: 12 }, region: floor },
       caustic_close: { cfg: { scene: 'caustic_close', bounces: 12 } },
+      caustic_fog_large: { cfg: { scene: 'caustic_fog_large', bounces: 12 } },
+      caustic_fog_small: { cfg: { scene: 'caustic_fog_small', bounces: 12 } },
+      caustic_fog_point: { cfg: { scene: 'caustic_fog_point', bounces: 12 } },
+      caustic_fog_sun: { cfg: { scene: 'caustic_fog_sun', bounces: 12 } },
+      caustic_fog_sun_wide: { cfg: { scene: 'caustic_fog_sun', sunAngle: WIDE_SUN, bounces: 12 } },
       caustic_water_close: { cfg: { scene: 'caustic_water_close', bounces: 12 } },
       caustic_point: { cfg: { scene: 'caustic_point', bounces: 12 }, region: floor },
       caustic_large: { cfg: { scene: 'caustic_large', bounces: 12 }, region: floor },

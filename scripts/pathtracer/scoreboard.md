@@ -1210,7 +1210,8 @@ fetched by `assets.ts` and kept out of git. Measured 2026-12-15.
   - Diffuse transmission: shadow rays do not pass such a surface; what lies behind a leaf is lit by paths that
     cross it.
   - Fog: ends at the scene's box grown by 1% of its diagonal (light from the sky must get in); three.js's
-    exp(−(density·d)²) is drawn as exp(−density·d); the light's kernel for caustics is off in fog.
+    exp(−(density·d)²) is drawn as exp(−density·d); the fog gathers no photons, so under a light without a size
+    a shaft of light seen through glass or in a mirror is not drawn.
   - Dispersion: a path carries one of r, g, b after the first dispersive glass, so colour noise is higher
     (CompareDispersion at 128 samples: relMSE 0.61 → 1.28).
 - **What a scene that uses none of it pays:** each feature is behind a bit of `FEATURES`. The bench's 16 scenes

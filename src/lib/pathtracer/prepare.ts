@@ -779,8 +779,7 @@ export function prepareScene(scene: Scene): PreparedScene {
   const lamps = lightCount > 0 && lampAngle <= CAUSTIC_LAMP_ANGLE;
   const sky = scene.environmentMap && environmentTable(scene.environmentMap);
   const skyLamp = !!sky && sky.peak >= SKY_LAMP_PEAK && sky.picked > 0 && luminance(scene.environment) > 0;
-  // (the light's kernel has no fog)
-  const caustics = at(linkBox, 0) <= at(linkBox, 3) && (lamps || punctual.length > 0 || skyLamp) && (features & FEATURE_FOG) === 0;
+  const caustics = at(linkBox, 0) <= at(linkBox, 3) && (lamps || punctual.length > 0 || skyLamp);
   const links = caustics ? ballsAround(Float64Array.from(linkCorners)) : [];
   if (caustics) features |= FEATURE_CAUSTICS | (lamps ? FEATURE_CAUSTIC_LAMPS : 0);
 

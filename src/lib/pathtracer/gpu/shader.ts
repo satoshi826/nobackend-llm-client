@@ -2216,9 +2216,15 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
     let phi = 2.0 * PI * random(key, index, dim + ${rng.DIM_BSDF_V}u);
     (*path).direction = vec3f(r * cos(phi), r * sin(phi), z);
     (*path).lastPdf = phase;
-    // A scattering: it counts against maxBounces; not a link (there are none with fog), and no longer seeing the
-    // background
-    (*path).bounce = (bounce + 1u) | ((*path).bounce & 0x7f80u);
+    // A scattering: it counts against maxBounces; not a link, and no longer seeing the background. To the light's
+    // kernel it is a rough surface: the camera's first sets the density its share is weighed against. The fog gathers
+    // no photons, so a path that gathers them is from here on the eye's alone.
+    var word = (bounce + 1u) | ((*path).bounce & 0x7f80u);
+    if (${has(FEATURE_CAUSTICS)}) {
+      if (share == ${GATHERING}u || share == ${GATHERED}u) { share = 0x7fffu; } else if (bounce == 0u && share != 0x7fffu) { share = eyeBits(pos, phase); }
+      word |= share << 16u;
+    }
+    (*path).bounce = word;
     if (bounce + 1u >= params.rrStart) {
       let t = (*path).throughput;
       let survive = min(sqrt(max(max(t.x, t.y), t.z)), 0.95);
@@ -3084,7 +3090,8 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
   // in it its index: the paths of a round, and the rounds, fill the lamps and the directions evenly. By dimension:
   // the point on the lamp or the direction from a point (0, 1), the lamp (2), the ball (3; from an emitting
   // triangle 6), the direction from an emitting triangle (4, 5); then at each link a direction (+ 0, 1), the lobe
-  // (+ 2), whether the path goes on (+ 3), a point on the lens (+ 4, 5) and the wavelength (+ 6). The numbers are
+  // (+ 2), whether the path goes on (+ 3), a point on the lens (+ 4, 5), the wavelength (+ 6) and where the fog
+  // scatters the path before it (+ 7; from there a direction + 0, 1). The numbers are
   // 32 bits: each block of rounds that fills them draws from a sequence of its own.
   let block = 0xffffffffu / aim.paths;
   let sequence = pixelKey(params.seed ^ 0x6c696768u, params.frame, NONE - round / block);
@@ -3215,11 +3222,26 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
     rayKey = hash32(key ^ hash32(round + (links + 1u) * 0x9e3779b9u)) & 0xfffffffcu;
     var hit = closest(origin, direction, INF, skipInstance, skipTriangle);
     if (${has(FEATURE_SIDES)}) { sided = sideAt < hit.t; }
+    // Fog (FEATURE_FOG), as the path's kernel takes it: the path may scatter at 'meet' along the ray instead of meeting
+    // what it hit. gone: how far along the ray the last pane crossed is; earlier: whether a surface with one side was
+    // passed before that pane.
+    var meet = INF;
+    var gone = 0.0;
+    var earlier = false;
+    if (${has(FEATURE_FOG)}) {
+      let f = tableWord(18u) >> 2u;
+      let span = fogSpan(f, origin, direction);
+      if (span.x < span.y) {
+        let at = span.x - log(1.0 - random(sequence, sample, 15u + links * 8u)) / tables[f].w;
+        if (at < span.y) { meet = at; }
+      }
+    }
     // Panes (FEATURE_PANES), as the path's kernel takes them: crossed as though they were not there, with the chance
     // each lets light through; one not crossed only reflects
     var pane = false;
     if (${has(FEATURE_PANES)}) {
       for (var crossed = 0u; crossed < 16u && hit.instance != NONE; crossed++) {
+        if (${has(FEATURE_FOG)} && meet < gone + hit.t) { break; }
         let sp = surfaceAt(hit, direction);
         if (bitcast<u32>(tables[sp.material + 5u].y) != 2u) { break; }
         let cosine = abs(dot(direction, sp.ng));
@@ -3230,10 +3252,80 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
           break;
         }
         beta *= paneThrough(sp.material, sp.base, cosine) / chance;
+        if (${has(FEATURE_FOG)}) {
+          gone += hit.t;
+          earlier = sided;
+        }
         origin += direction * hit.t;
         hit = closest(origin, direction, INF, hit.instance, hit.triangle);
         if (${has(FEATURE_SIDES)}) { sided = sided || sideAt < hit.t; }
       }
+    }
+    if (${has(FEATURE_FOG)} && meet < gone + hit.t && !insideGlass(hit, direction)) {
+      // A scattering in the fog: a rough surface that sends light every way alike (1 / 4π for each unit of solid
+      // angle) and passes on the fog's colour. Not where a surface with one side was passed before it, and a lamp's
+      // light that scatters before any link is the path's kernel's alone.
+      if (${has(FEATURE_SIDES)} && (earlier || sideAt < meet - gone)) { break; }
+      if (links == 0u) { break; }
+      let f = tableWord(18u) >> 2u;
+      let pos = origin + direction * (meet - gone);
+      let before = max(beta.x, max(beta.y, beta.z));
+      beta *= tables[f + 2u].xyz;
+      let phase = 0.25 / PI;
+      // Joined to the eye, as at a surface below: the light shafts
+      var eye = params.camPos;
+      var offset = vec3f(0.0);
+      if (${has(FEATURE_LENS)}) {
+        offset = lensPoint(random(sequence, sample, 12u + links * 8u), random(sequence, sample, 13u + links * 8u));
+        eye += offset;
+      }
+      let toEye = eye - pos;
+      let dist = length(toEye);
+      let we = toEye / dist;
+      let depth = -dot(toEye, params.camForward);
+      if (depth > 0.0) {
+        var across = -dot(toEye, params.camRight) / (dot(params.camRight, params.camRight) * depth);
+        var down = dot(toEye, params.camUp) / (dot(params.camUp, params.camUp) * depth);
+        if (${has(FEATURE_LENS)}) {
+          across += dot(offset, params.camRight) / (dot(params.camRight, params.camRight) * params.focus);
+          down -= dot(offset, params.camUp) / (dot(params.camUp, params.camUp) * params.focus);
+        }
+        let px = (across + 1.0) * 0.5;
+        let py = (1.0 + down) * 0.5;
+        if (px >= 0.0 && px < 1.0 && py >= 0.0 && py < 1.0) {
+          rayKey += 1u;
+          var open = false;
+          var panes = vec3f(1.0);
+          if (${has(FEATURE_PANES)}) {
+            panes = through(pos, we, dist * (1.0 - 1e-4), NONE, NONE);
+            open = any(panes > vec3f(0.0));
+          } else {
+            open = !occluded(pos, we, dist * (1.0 - 1e-4), NONE, NONE);
+          }
+          if (${has(FEATURE_SIDES)} && sideAt < dist * (1.0 - 1e-4)) { open = false; }
+          if (open) {
+            let cosEye = depth / dist;
+            let weight = causticWeight(eyeBits(pos, phase), density);
+            let value = beta * panes * (phase * weight * fogThrough(pos, we, dist) / (dist * dist * cosEye * cosEye * cosEye * film));
+            let pixel = min(u32(py * f32(params.height)), params.height - 1u) * params.width + min(u32(px * f32(params.width)), params.width - 1u);
+            if (finite(value)) { splat(pixel, value, rayKey ^ 0x51ed27u); }
+          }
+        }
+      }
+      straight = false;
+      // It goes on with the chance its light is kept at, every way alike
+      let dim = 8u + links * 8u;
+      let keep = clamp(max(beta.x, max(beta.y, beta.z)) / before, 0.05, 1.0);
+      if (!(random(sequence, sample, dim + 3u) < keep)) { break; }
+      beta /= keep;
+      let z = 1.0 - 2.0 * random(sequence, sample, dim);
+      let r = sqrt(max(0.0, 1.0 - z * z));
+      let phi = 2.0 * PI * random(sequence, sample, dim + 1u);
+      origin = pos;
+      direction = vec3f(r * cos(phi), r * sin(phi), z);
+      skipInstance = NONE;
+      skipTriangle = NONE;
+      continue;
     }
     if (hit.instance == NONE || sided) { break; }
     if (${has(FEATURE_DISPERSION)} && lightWave == 0u && tables[materialAt(instanceAt(hit.instance), hit.triangle) + 13u].w > 0.0) {
@@ -3301,6 +3393,7 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
               let weight = causticWeight(eyeBits(pos, bsdf.pdf), density);
               var value = beta * bsdf.value * (abs(dot(we, c.ng)) * weight / (cosIn * dist * dist * cosEye * cosEye * cosEye * film));
               if (${has(FEATURE_PANES)}) { value *= panes; }
+              if (${has(FEATURE_FOG)}) { value *= fogThrough(pos, we, dist); }
               let pixel = min(u32(py * f32(params.height)), params.height - 1u) * params.width + min(u32(px * f32(params.width)), params.width - 1u);
               if (finite(value)) { splat(pixel, value, rayKey ^ 0x51ed27u); }
             }

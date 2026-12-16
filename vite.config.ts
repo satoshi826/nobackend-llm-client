@@ -410,11 +410,13 @@ export default defineConfig(({ mode, command }) => {
       // The licenses of the bundled packages, served next to the app (their terms ask for them to go with copies)
       license: { fileName: 'licenses.md' },
       rollupOptions: {
-        // The app, and the key vault and the fetch page on the same origin (/vault/, /fetch/) unless they have their own
+        // The app, and the key vault and the fetch page on the same origin (/vault/, /fetch/) unless they have their own;
+        // a perf build also has the scene editor's dev page, for its scenarios (/scripts/scene-editor/)
         input: {
           main: resolve(__dirname, 'index.html'),
           ...(separateOrigins(env).vaultOrigin ? {} : { vault: resolve(__dirname, 'vault/index.html') }),
-          ...(separateOrigins(env).fetchOrigin ? {} : { fetch: resolve(__dirname, 'fetch/index.html') })
+          ...(separateOrigins(env).fetchOrigin ? {} : { fetch: resolve(__dirname, 'fetch/index.html') }),
+          ...(env.VITE_PERF === '1' ? { editor: resolve(__dirname, 'scripts/scene-editor/index.html') } : {})
         },
         // Emit .mjs assets (the pdf.js worker) as .js so every static host serves them as JavaScript. Not the
         // sandbox's (SANDBOX_MODULES): the app fetches them as data, and as .mjs they stay out of the files cached at

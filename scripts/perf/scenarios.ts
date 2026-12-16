@@ -319,6 +319,35 @@ export const SCENARIOS: Scenario[] = [
       return out;
     }
   },
+  {
+    name: 'editorModes',
+    label: "The scene editor opened, and its modes switched (the animation mode's timeline loads the first time)",
+    async run(probe, base, cpu) {
+      const { page } = probe;
+      await probe.throttle(cpu);
+      const out: Record<string, Metrics> = {};
+      out.open = await probe.load(`${base}/scripts/scene-editor/?lang=en`, `[...document.querySelectorAll('button')].some((b) => b.textContent === 'Add sphere')`);
+      await page.getByRole('button', { name: 'Add sphere', exact: true }).first().click();
+      await page.waitForFunction(`!!document.querySelector('[data-field="object.position"]')`, undefined, { timeout: 60_000 });
+      // A phone has the modes in a menu (the button names the mode open), a wider screen in tabs; selected: the mode
+      // shows as chosen; ready: its dock (the timeline; on a phone its line) is there, or gone
+      const phone = width(page) < 768;
+      const modeButton = `[...document.querySelectorAll('button[aria-haspopup="menu"]')].find((b) => b.textContent === 'Layout' || b.textContent === 'Animation')`;
+      const chosenMode = (name: string) => (phone ? `${modeButton}?.textContent === ${JSON.stringify(name)}` : `document.querySelector('[role="tab"][aria-selected="true"]')?.textContent === ${JSON.stringify(name)}`);
+      const timeline = phone ? `document.querySelector('[role="slider"][aria-label="Timeline"]')` : `document.querySelector('[aria-label="Animated values"]')`;
+      const to = async (name: string, ready: string) => {
+        if (!phone) return probe.action(() => page.getByRole('tab', { name, exact: true }).click(), ready, { selected: chosenMode(name) });
+        const current = name === 'Animation' ? 'Layout' : 'Animation';
+        out[`menu${name}`] = await probe.action(() => page.getByRole('button', { name: current, exact: true }).click(), `!!document.querySelector('[role="menu"]')`, { selected: `${modeButton}?.getAttribute('aria-expanded') === 'true'` });
+        return probe.action(() => page.getByRole('menuitem', { name, exact: true }).click(), ready, { selected: chosenMode(name) });
+      };
+      out.toAnimation = await to('Animation', `!!${timeline}`);
+      out.toLayout = await to('Layout', `!${timeline}`);
+      out.toAnimationAgain = await to('Animation', `!!${timeline}`);
+      out.heap = { heap: await probe.heap() };
+      return out;
+    }
+  },
   ...[500, 2000, 10_000].flatMap((n) => [openScenario(n, false), openScenario(n, true)]),
   viewsScenario(2000),
   viewsScenario(10_000),

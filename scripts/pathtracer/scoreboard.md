@@ -606,6 +606,18 @@ and 256 samples, then the reference).
     1.5 m lamp that is more time to the same error over the whole image, whose noise is the fog's own (on the floor
     beside the ball: 0.038 / 0.0092 / 0.0024 → 0.015 / 0.0040 / 0.0011). Scenes without fog, and fog without links,
     keep their bits.
+- **Photons of near wavelengths.** Where the eye's path and the photon each carry one wavelength, the path gathers
+  the photons within a span of its own: 8 rows of the table of 255 either way in the first stretch, shrinking with
+  the radius (README, "What an image may change"). Before, only its own: one photon in 255. Region relMSE at 16 /
+  64 / 256 samples:
+  - `caustic_prism_sky` 0.471 / 0.139 / 0.050 → 0.081 / 0.034 / 0.023; region mean 1.0035 / 1.0003 / 1.0021 (before
+    1.0037 / 1.0009 / 1.0024); the colour channels' means at 256 samples 1.0021, 1.0041, 1.0002 (before 1.0025,
+    1.0051, 0.9999).
+  - `caustic_prism_sun_wide` 0.0138 / 0.0045 / 0.0015 → 0.0038 / 0.0020 / 0.0009; mean 1.0002 at every count, each
+    colour channel within 0.05%.
+  - `caustic_prism_sun` (against the full renderer) 0.0114 / 0.0030 → 0.0029 / 0.0007 at 16 / 64.
+  - `caustic_prism_small` the same (1.85 → 1.80 at 16 samples): its error is the eye's glints of the lamp.
+  - Time and memory: the same. Bits change where dispersive glass is seen through links.
 - **Measured and not taken** (the gathered light's error against itself at 4,096 samples, `caustic_water`, 16 / 64
   samples, before the larger grid: relMSE 0.0042 / 0.0013, blocks 1.73% / 0.86%, 50.1 ms a sample):
   - Four photons a slot: 0.0031 / 0.00087, blocks 1.23% / 0.60%, 60.1 ms (+20%), +10 MiB: 12% less time to an
@@ -618,16 +630,13 @@ and 256 samples, then the reference).
   - Aiming the light's kernel by a table of the directions whose photons were gathered (three quarters of the
     paths, 256 directions a ball of links): `caustic_water_close` relMSE −28% (−33% with the larger grid), its
     blocks the same, `caustic_close` the same, +13% to +15% a sample in every scene with caustics.
-  - Photons of the wavelengths within 8 rows of the path's own (it needs a rule in the README: a blur across the
-    spectrum): `caustic_prism_sky` region relMSE 0.498 / 0.151 / 0.054 → 0.075 / 0.031 / 0.021 at 16 / 64 / 256,
-    `caustic_prism_sun_wide` 0.0141 / 0.0046 / 0.0016 → 0.0036 / 0.0019 / 0.0009; region means the same (1.0037,
-    1.0002), a colour channel's mean under the span 0.996 to 0.998.
 - **Still wrong:**
-  - Dispersive glass seen through dispersive glass (`caustic_prism_small` region relMSE 1.85 at 16 samples,
-    `caustic_prism_sky` 0.47): a photon is gathered only by a path of its own wavelength, one in 255.
   - The eye's glints of the sun's disc and of small lamps on glass and water: single bright pixels at 256 samples
     (`caustic_prism_sun` 0.53, `caustic_fog_sun` 0.071, `caustic_prism_small`).
   - In fog, under a light without a size, a shaft seen through glass or in a mirror is not drawn.
+  - Under a picture of the sky, one kernel and three kernels differ in the last bit of 1 to 7 pixels of 65,536
+    (`sky_balls`, `caustic_sky`, `caustic_prism_sky`; 256×256, 40 samples), and the render picks between them by
+    time, so two runs can differ so. It was so before this round; each kernel alone gives the same bits run to run.
   - `caustic_water_sun_wide` reads 0.9978 over the water (whole image 0.9991) and `caustic_sun_wide` 0.9983 at
     every count.
 
@@ -665,10 +674,10 @@ round → now where the reference is the same; means are whole image / region at
 | `caustic_window` | eye, 16384 | 0.0016 | 0.087 → 0.087 | 0.022 → 0.023 | 0.0068 → 0.0069 | 1.0000 / 0.9996 | 26.2 |
 | `caustic_window_inside` | eye, 16384 | 0.0011 | 0.0073 → 0.0075 | 0.0026 → 0.0027 | 0.0015 → 0.0015 | 0.9998 / 0.9996 | 40.0 |
 | `caustic_sky` | eye, 32768 | 8.8·10⁻⁴ | 0.287 → 0.168 | 0.042 → 0.030 | 0.011 → 0.0068 | 1.0001 / 1.0003 | 49.5 |
-| `caustic_prism_small` | eye, 32768 | 0.0075 | 2.49 → 1.85 | 1.36 → 0.954 | 0.234 → 0.181 | 1.0008 / 1.0046 | 52.1 |
-| `caustic_prism_sky` | eye, 32768 | 0.0037 | 0.580 → 0.471 | 0.197 → 0.139 | 0.067 → 0.050 | 1.0003 / 1.0024 | 52.2 |
-| `caustic_prism_sun` | full, 16384 | 2.1·10⁻⁵ | 0.011 | 0.0030 | 0.532 | 1.0009 / 1.0009 | 52.0 |
-| `caustic_prism_sun_wide` | eye, 32768 | 1.8·10⁻⁴ | 0.014 | 0.0045 | 0.0015 | 1.0002 / 1.0002 | 51.7 |
+| `caustic_prism_small` | eye, 32768 | 0.0075 | 2.49 → 1.80 | 1.36 → 0.940 | 0.234 → 0.177 | 1.0009 / 1.0048 | 52.0 |
+| `caustic_prism_sky` | eye, 32768 | 0.0037 | 0.580 → 0.081 | 0.197 → 0.034 | 0.067 → 0.023 | 1.0003 / 1.0021 | 52.4 |
+| `caustic_prism_sun` | full, 16384 | 2.1·10⁻⁵ | 0.0029 | 7.5·10⁻⁴ | 0.531 | 1.0009 / 1.0009 | 52.3 |
+| `caustic_prism_sun_wide` | eye, 32768 | 1.8·10⁻⁴ | 0.0038 | 0.0020 | 9.3·10⁻⁴ | 1.0002 / 1.0002 | 52.2 |
 | `sky_balls` | eye, 16384 | 0.0028 | 0.051 → 0.051 | 0.021 → 0.021 | 0.0081 → 0.0078 | 1.0000 / 0.9998 | 54.6 |
 | `lamp_balls` | eye, 16384 | 8.5·10⁻⁴ | 0.594 → 0.592 | 0.102 → 0.102 | 0.077 → 0.076 | 1.0000 / 1.0000 | 44.2 |
 | `glass_balls` | eye, 16384 | 7.4·10⁻⁵ | 0.081 → 0.081 | 0.020 → 0.020 | 0.0047 → 0.0047 | 1.0000 / 1.0000 | 16.5 |

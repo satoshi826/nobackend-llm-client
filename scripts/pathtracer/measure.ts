@@ -431,6 +431,19 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
       const other = await run(browser, { ...fogged, ...more });
       out[`caustic_fog_small, the light's kernel in fog: ${name}`] = firstFogged.ok && other.ok ? sameBits(firstFogged.pixels, other.pixels) : `failed: ${firstFogged.error ?? other.error}`;
     }
+    // Photons of near wavelengths, their span shrinking stretch by stretch. With one kernel: under a picture of the
+    // sky one kernel and three differ in a few pixels' last bit, and the render picks between them by time.
+    const spanned = { ...gathered, scene: 'caustic_prism_sky', caustics: undefined, schedule: { kernels: 'one' } };
+    const firstSpanned = await run(browser, spanned);
+    const spannedVariants: Record<string, Config> = {
+      'a second run': {},
+      'tiles of 7,777 pixels, slices of 1,024, 3 segments': { schedule: { kernels: 'one', tilePixels: 7777, slicePixels: 1024, segments: 3 } },
+      'stopped after 21 passes, read back, gone on in a new device': { mode: 'resume', stopAfter: 21, schedule: { kernels: 'one', tilePixels: 30000 } }
+    };
+    for (const [name, more] of Object.entries(spannedVariants)) {
+      const other = await run(browser, { ...spanned, ...more });
+      out[`caustic_prism_sky, photons of near wavelengths, one kernel: ${name}`] = firstSpanned.ok && other.ok ? sameBits(firstSpanned.pixels, other.pixels) : `failed: ${firstSpanned.error ?? other.error}`;
+    }
     const seed = await run(browser, { ...base, seed: 2 });
     out['another seed (must differ)'] = seed.ok ? !sameBits(first.pixels, seed.pixels) : `failed: ${seed.error}`;
     return out;

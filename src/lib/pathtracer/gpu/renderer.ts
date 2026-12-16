@@ -89,6 +89,12 @@ export const CAUSTIC_PATHS = 0.5;
  */
 const GATHER_START = 3;
 const GATHER_SHRINK = 2 / 3;
+/**
+ * How far a photon's wavelength may be from that of the path that gathers it, in rows of the wavelengths' table, in
+ * the first stretch: light is blurred across the spectrum as it is within the radius, and the span shrinks as the
+ * radius does, to the path's own wavelength alone. Without it a path gathers one photon in 255 of those near it.
+ */
+const GATHER_SPAN = 8;
 
 /** A render stopped part-way: everything needed to take it up again, on this device or another */
 export interface Checkpoint {
@@ -527,6 +533,7 @@ export class Renderer {
         const first = fresh ? light.rounds : light.rounds - light.stretch;
         const radius = gatherRadius(light.start, first / light.stretch);
         floats[29] = radius;
+        words[25] = ((words[25] ?? 0) & 0xff) | (Math.round((GATHER_SPAN * radius) / light.start) << 8);
         words[30] = light.base;
         floats[31] = 1 / (Math.PI * radius * radius * light.stretch * light.paths);
         if (fresh) {

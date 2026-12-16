@@ -28,7 +28,8 @@ two off-the-shelf renderers. Nothing here is part of the app.
   about 0.7% at most, and only where that buys speed.
 - Caustics seen through glass or water or in a mirror (light the kernels without bias cannot find: from the camera
   through links to a rough surface, on over rough surfaces, and from one of them through links to a lamp) may be
-  blurred within the radius the light is gathered in:
+  blurred within the radius the light is gathered in, and, where both the eye's path and the light carry one
+  wavelength, across the wavelengths within a span that shrinks with the radius:
   - The radius shrinks as samples go on, and the limit is the exact image.
   - The mean over the whole image and over the caustic's region stays within 0.7% of the exact image's at 16, 64
     and 256 samples.

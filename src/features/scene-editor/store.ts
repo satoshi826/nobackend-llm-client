@@ -1,0 +1,200 @@
+// The editor's state: the scene (with its undo history), the assets its objects come from, what is selected, and
+// the three.js graph that follows the scene. Every edit goes through update(), from the panels and the view alike.
+import { computed, signal } from '@preact/signals';
+import { Box3, Vector3 } from 'three';
+import { readModel, writeScene, makeShape, type PickedFile, type ReadModel } from '../../lib/scene/gltf';
+import { record, redo, settle, startHistory, undo, type History } from '../../lib/scene/history';
+import { EMPTY_SCENE, materialsUnder, withoutObject, type CameraState, type SceneState, type Vec3 } from '../../lib/scene/model';
+import { readHdr, type EnvironmentImage } from './three/environment';
+import { Models } from './three/models';
+import type { Tool } from './viewport/overlay';
+
+export type Shape = 'plane' | 'box' | 'sphere';
+
+/** A camera that shows a ball whole, from the front right and a little above */
+export function framing(centre: Vec3, radius: number, fovY: number): CameraState {
+  const distance = (radius / Math.sin((fovY * Math.PI) / 360)) * 1.2;
+  const a = (35 * Math.PI) / 180;
+  const e = (20 * Math.PI) / 180;
+  const position: Vec3 = [centre[0] + distance * Math.cos(e) * Math.sin(a), centre[1] + distance * Math.sin(e), centre[2] + distance * Math.cos(e) * Math.cos(a)];
+  return { position, target: centre, fovY, fStop: 0, focusDistance: distance };
+}
+
+const picked = async (files: readonly File[]): Promise<PickedFile[]> => Promise.all(files.map(async (f) => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) })));
+
+export class EditorStore {
+  readonly history = signal<History<SceneState>>(startHistory(EMPTY_SCENE));
+  readonly scene = computed(() => this.history.value.present);
+  readonly selected = signal<string | null>(null);
+  /** The material shown in the material panel, among the selected object's */
+  readonly material = signal<string | null>(null);
+  readonly tool = signal<Tool>('translate');
+  /** A press on the view sets the camera's focus instead of selecting */
+  readonly pickingFocus = signal(false);
+  /** The file the scene was opened from or saved as, for the next save's name */
+  readonly fileName = signal('scene.glb');
+  readonly busy = signal(false);
+  readonly error = signal<string | null>(null);
+  readonly environmentImage = signal<EnvironmentImage | null>(null);
+  readonly models = new Models();
+  private readonly assets = new Map<string, Uint8Array>();
+  private nextAsset = 1;
+
+  constructor() {
+    // A drag of a slider or a field is one step of undo: it ends when the pointer or the key is let go
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pointerup', () => this.settle(), true);
+      window.addEventListener('keyup', () => this.settle(), true);
+    }
+  }
+
+  get state(): SceneState {
+    return this.history.value.present;
+  }
+
+  /** An edit; edits with the same key one after another are one step of undo */
+  update(change: (s: SceneState) => SceneState, key: string | null = null): void {
+    const next = change(this.state);
+    if (next === this.state) return;
+    this.models.sync(next);
+    this.history.value = record(this.history.value, next, key);
+  }
+
+  settle(): void {
+    if (this.history.value.key !== null) this.history.value = settle(this.history.value);
+  }
+
+  undo(): void {
+    this.history.value = undo(this.history.value);
+    this.models.sync(this.state);
+    this.keepSelection();
+  }
+
+  redo(): void {
+    this.history.value = redo(this.history.value);
+    this.models.sync(this.state);
+    this.keepSelection();
+  }
+
+  select(id: string | null): void {
+    this.selected.value = id;
+    this.material.value = id ? (materialsUnder(this.state, id)[0] ?? null) : null;
+  }
+
+  /** A new scene from a model file (and what it names), or from a scene this editor saved */
+  async open(files: readonly File[]): Promise<void> {
+    await this.loading(async () => {
+      const asset = `a${this.nextAsset++}`;
+      const model = await readModel(await picked(files), asset);
+      await this.models.add(asset, model.asset);
+      this.assets.set(asset, model.asset);
+      const { settings } = model;
+      const camera = settings.camera ?? this.frameModel(model);
+      const next: SceneState = { ...EMPTY_SCENE, ...settings, camera, assets: [asset], objects: model.objects, roots: model.roots, materials: model.materials };
+      this.models.sync(next);
+      this.history.value = startHistory(next);
+      this.fileName.value = (files.find((f) => /\.gl(b|tf)$/i.test(f.name))?.name ?? 'scene.glb').replace(/\.gltf$/i, '.glb');
+      this.select(null);
+    });
+  }
+
+  /** A model added to the scene beside what is there (its file's camera, sun and settings are not taken) */
+  async add(files: readonly File[]): Promise<void> {
+    await this.loading(async () => {
+      const asset = `a${this.nextAsset++}`;
+      await this.place(asset, await readModel(await picked(files), asset));
+    });
+  }
+
+  /** A simple shape added to the scene, sized to it: a floor under it, or a box or ball beside its middle */
+  async addShape(kind: Shape): Promise<void> {
+    await this.loading(async () => {
+      const asset = `a${this.nextAsset++}`;
+      const model = await readModel([{ name: `${kind}.glb`, bytes: await makeShape(kind) }], asset);
+      // Sized to the scene (a shape is 1 m across, about its middle), standing on the floor (y = 0)
+      const { radius } = this.models.extent();
+      const empty = this.state.roots.length === 0;
+      const size = empty ? 1 : kind === 'plane' ? radius * 6 : radius * 0.5;
+      const at: Vec3 = empty ? [0, kind === 'plane' ? 0 : 0.5, 0] : kind === 'plane' ? [this.state.camera.target[0], 0, this.state.camera.target[2]] : this.spot(size);
+      const sized = Object.fromEntries(Object.entries(model.objects).map(([id, o]) => [id, model.roots.includes(id) ? { ...o, translation: at, scale: [size, size, size] as const } : o]));
+      await this.place(asset, { ...model, objects: sized });
+    });
+  }
+
+  /** Where a new object of this size goes: where the camera looks, moved to the camera's right until it meets nothing there (floors aside) */
+  private spot(size: number): Vec3 {
+    const { position, target } = this.state.camera;
+    const right = new Vector3(position[2] - target[2], 0, target[0] - position[0]).normalize();
+    const others = this.state.roots.flatMap((id) => {
+      const o = this.models.object(id);
+      const box = o && this.models.bounds(o);
+      return box && box.max.y - box.min.y > size * 0.05 ? [box] : [];
+    });
+    const at = new Vector3(target[0], size / 2, target[2]);
+    const half = new Vector3(size / 2, size / 2, size / 2);
+    for (let i = 0; i < 20 && others.some((b) => b.intersectsBox(new Box3(at.clone().sub(half), at.clone().add(half)))); i++) at.addScaledVector(right, size * 1.25);
+    return [at.x, at.y, at.z];
+  }
+
+  private async place(asset: string, model: ReadModel): Promise<void> {
+    await this.models.add(asset, model.asset);
+    this.assets.set(asset, model.asset);
+    const empty = this.state.roots.length === 0;
+    this.update((s) => ({
+      ...s,
+      assets: [...s.assets, asset],
+      objects: { ...s.objects, ...model.objects },
+      roots: [...s.roots, ...model.roots],
+      materials: { ...s.materials, ...model.materials },
+      // The first thing in an empty scene is framed
+      camera: empty ? this.frameModel(model) : s.camera
+    }));
+    this.select(model.roots[0] ?? null);
+  }
+
+  private frameModel(model: ReadModel): CameraState {
+    const b = model.bounds;
+    if (!b) return EMPTY_SCENE.camera;
+    const centre: Vec3 = [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2];
+    const radius = Math.max(Math.hypot(b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]) / 2, 1e-3);
+    return framing(centre, radius, EMPTY_SCENE.camera.fovY);
+  }
+
+  remove(id: string): void {
+    this.update((s) => withoutObject(s, id));
+    if (this.selected.value === id) this.select(null);
+  }
+
+  /** The scene as one GLB file */
+  async save(): Promise<Blob> {
+    const bytes = await writeScene(this.state, this.assets);
+    return new Blob([bytes.slice().buffer], { type: 'model/gltf-binary' });
+  }
+
+  async loadEnvironment(file: File): Promise<void> {
+    await this.loading(async () => {
+      const image = readHdr(file.name, new Uint8Array(await file.arrayBuffer()));
+      this.environmentImage.value?.texture.dispose();
+      this.environmentImage.value = image;
+      this.update((s) => ({ ...s, environment: { ...s.environment, type: 'image', image: file.name } }));
+    });
+  }
+
+  private async loading(work: () => Promise<void>): Promise<void> {
+    this.busy.value = true;
+    this.error.value = null;
+    try {
+      await work();
+    } catch (e) {
+      this.error.value = e instanceof Error ? e.message : String(e);
+    } finally {
+      this.busy.value = false;
+    }
+  }
+
+  /** After undo or redo, the selection is kept only while its object is still in the scene */
+  private keepSelection(): void {
+    const id = this.selected.value;
+    if (id && !this.models.object(id)?.visible) this.select(null);
+  }
+}

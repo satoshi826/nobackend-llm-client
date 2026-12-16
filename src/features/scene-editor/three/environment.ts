@@ -1,0 +1,85 @@
+// The environment as three.js textures, made from the SceneState: one for a preview (small, half floats, without the
+// sun, which a preview draws as a light of its own) and one for the final picture (large, 32-bit floats, with the
+// sun's disc in it). An HDR picture the user loads is the environment as it is, turned and scaled, with no sun.
+import { DataTexture, EquirectangularReflectionMapping, FloatType, HalfFloatType, LinearFilter, LinearSRGBColorSpace, RGBAFormat, type Texture } from 'three';
+import { DataUtils } from 'three';
+import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
+import type { SceneState } from '../../../lib/scene/model';
+import { skyPicture, type SkyPicture } from '../../../lib/scene/sky';
+
+/** An HDR picture loaded for the environment, by its file name */
+export interface EnvironmentImage {
+  name: string;
+  texture: DataTexture;
+}
+
+/** What a way of drawing needs of the environment */
+export interface Look {
+  texture: Texture;
+  /** Multiplies the texture */
+  intensity: number;
+  /** Radians around +Y */
+  rotation: number;
+}
+
+/** The light's width, in texels, for the preview and for the final picture (a sun of 0.53° is three texels wide) */
+const PREVIEW_WIDTH = 512;
+const FINAL_WIDTH = 2048;
+
+function texture(picture: SkyPicture, half: boolean): DataTexture {
+  const data = half ? Uint16Array.from(picture.data, (v) => DataUtils.toHalfFloat(v)) : picture.data;
+  const t = new DataTexture(data, picture.width, picture.height, RGBAFormat, half ? HalfFloatType : FloatType);
+  t.mapping = EquirectangularReflectionMapping;
+  t.colorSpace = LinearSRGBColorSpace;
+  t.magFilter = t.minFilter = LinearFilter;
+  t.generateMipmaps = false;
+  t.needsUpdate = true;
+  return t;
+}
+
+/** The environment of the state: the HDR picture when its type is 'image' and the picture is loaded, else the procedural one */
+function look(state: SceneState, image: EnvironmentImage | null, final: boolean): Look | null {
+  const { environment } = state;
+  if (environment.type === 'image') {
+    if (!image || image.name !== environment.image) return null;
+    return { texture: image.texture, intensity: environment.intensity, rotation: (environment.rotation * Math.PI) / 180 };
+  }
+  // The procedural sky is the same all round but for the sun, which is placed by its own angles: not turned
+  const picture = skyPicture(environment, final ? state.sun : null, final ? FINAL_WIDTH : PREVIEW_WIDTH);
+  return { texture: texture(picture, !final), intensity: 1, rotation: 0 };
+}
+
+/** The preview's environment, made again only when what it depends on changed */
+export class PreviewEnvironment {
+  private key = '';
+  private made: Look | null = null;
+
+  get(state: SceneState, image: EnvironmentImage | null): Look | null {
+    const { type, intensity, rotation, image: name } = state.environment;
+    const key = JSON.stringify([type, type === 'image' ? [rotation, intensity, name, image?.name] : intensity]);
+    if (key === this.key) return this.made;
+    // A texture of ours (not the user's picture) is freed when replaced
+    if (this.made && this.made.texture !== image?.texture) this.made.texture.dispose();
+    this.key = key;
+    this.made = look(state, image, false);
+    return this.made;
+  }
+}
+
+/** The final picture's environment, with the sun in it (made for each render; the caller disposes of its texture when it is not the user's picture) */
+export const finalEnvironment = (state: SceneState, image: EnvironmentImage | null): Look | null => look(state, image, true);
+
+/** An HDR (Radiance .hdr) file as an environment picture */
+export function readHdr(name: string, bytes: Uint8Array): EnvironmentImage {
+  const parsed = new HDRLoader().setDataType(HalfFloatType).parse(bytes.slice().buffer);
+  const { width, height, data } = parsed;
+  if (!width || !height || !(data instanceof Uint16Array)) throw new Error(`${name} could not be read as an HDR picture`);
+  const t = new DataTexture(data, width, height, RGBAFormat, HalfFloatType);
+  t.mapping = EquirectangularReflectionMapping;
+  t.colorSpace = LinearSRGBColorSpace;
+  t.flipY = true;
+  t.magFilter = t.minFilter = LinearFilter;
+  t.generateMipmaps = false;
+  t.needsUpdate = true;
+  return { name, texture: t };
+}

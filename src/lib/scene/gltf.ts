@@ -1,0 +1,763 @@
+// The scene editor's saved format: glTF 2.0 (GLB), read and written with glTF-Transform. A person, the editor and an
+// LLM writing glTF by hand all meet in this one format, so what a file means is fixed here.
+//
+// Units: metres, +Y up, colours linear, angles in the file's extras in degrees (glTF's own angles in radians).
+//
+// Objects: the nodes of the default scene (else the first scene), in their hierarchy, with the node's own translation,
+// rotation and scale. A node's materials are those of its own mesh's primitives. The ids are `${asset}/n${i}` and
+// `${asset}/m${i}`, i the index of the node or material in the file; the editor keeps each model as GLB bytes whose
+// indices are these, so three.js reading the same bytes finds its objects by glTF index.
+//
+// Camera: the first node (depth first) holding a perspective camera is the editor's camera, not an object (nor is
+// anything under it); the editor writes its camera and sun first among the scene's nodes, so another camera or light
+// it keeps as an object stays one. It looks down the node's world -Z from the node's world position; yfov is fovY
+// (between 0 and 180°, else 35°). The camera's
+// extras hold the lens: `fStop` (number >= 0, 0: everything sharp), `focusDistance` (metres, > 0), `target`
+// ([x, y, z], the point it turns around). Where `target` is missing it is the point focusDistance away along the
+// view (else the distance to the middle of the model, else 3 m); where `focusDistance` is missing it is the
+// distance to the target.
+//
+// Sun: the first node holding a KHR_lights_punctual directional light is the editor's sun (on), not an object. The
+// light shines down its node's -Z, so the direction towards the sun is the node's world +Z: elevation is asin(y) and
+// azimuth atan2(x, z) of it, in degrees (sunDirection in model.ts is the inverse). Intensity and colour are the
+// light's; the light's extras `angularDiameter` (degrees) is the width of the disc, 0.53 where missing. Other
+// lights stay on their nodes, which are ordinary objects. A sun that is off has no node: the scene's extras `sun`
+// hold its values, and no light is read as the sun.
+//
+// The scene's extras:
+//   environment: { type: 'sky' | 'studio' | 'image', intensity, rotation (degrees), image (file name, for 'image') }
+//   background:  { type: 'environment' } | { type: 'color', color: [r, g, b] }
+//   render:      { width, height, samples, bounces, exposure, toneMapping: 'neutral' | 'agx' | 'aces' }
+//   sun:         { azimuth, elevation, angularDiameter, intensity, color } (a sun that is off)
+// Each is read field by field: a missing or malformed field is as if the file did not say it, and a render setting
+// out of its range (RENDER_RANGES) is brought into it.
+//
+// Materials: pbrMetallicRoughness and emissiveFactor, and KHR_materials_transmission, _ior, _volume (thickness,
+// attenuation; glTF's infinite distance is 0 here), _dispersion, _clearcoat, _sheen and _emissive_strength.
+import {
+  Document,
+  Extension,
+  ExtensionProperty,
+  Logger,
+  Material,
+  Mesh,
+  Node,
+  PlatformIO,
+  Property,
+  Root,
+  TextureInfo,
+  type Camera,
+  type GLTF
+} from '@gltf-transform/core';
+import {
+  ALL_EXTENSIONS,
+  KHRLightsPunctual,
+  KHRMaterialsClearcoat,
+  KHRMaterialsDispersion,
+  KHRMaterialsEmissiveStrength,
+  KHRMaterialsIOR,
+  KHRMaterialsSheen,
+  KHRMaterialsTransmission,
+  KHRMaterialsVolume,
+  type Clearcoat,
+  type Dispersion,
+  type EmissiveStrength,
+  type IOR,
+  type Light,
+  type Sheen,
+  type Transmission,
+  type Volume
+} from '@gltf-transform/extensions';
+import { fieldsOf, finiteOf, isOneOf, isRecord, listOf, stringOf } from '../parse';
+import {
+  DEFAULT_CAMERA,
+  DEFAULT_ENVIRONMENT,
+  DEFAULT_SUN,
+  DEFAULT_RENDER,
+  ENVIRONMENTS,
+  RENDER_RANGES,
+  TONE_MAPPINGS,
+  reachable,
+  sunDirection,
+  type BackgroundState,
+  type EnvironmentState,
+  type MaterialValues,
+  type Quat,
+  type RenderSettings,
+  type SceneObject,
+  type SceneState,
+  type SunState,
+  type Vec3
+} from './model';
+import { MATERIAL_DEFAULTS } from './presets';
+
+/** One file the user picked: a .glb, or a .gltf with the .bin and images it names (by their file names) */
+export interface PickedFile {
+  name: string;
+  bytes: Uint8Array;
+}
+
+/** What a model file holds, read into the editor's terms */
+export interface ReadModel {
+  /** The model as normalized GLB bytes (a .gltf and its resources become one GLB) */
+  asset: Uint8Array;
+  objects: Record<string, SceneObject>;
+  roots: string[];
+  materials: Record<string, MaterialValues>;
+  /** What the file says of the editor's settings, where it says it (a scene this editor saved, or one an LLM wrote) */
+  settings: Partial<Pick<SceneState, 'camera' | 'sun' | 'environment' | 'background' | 'render'>>;
+  /** Box of the model's meshes in world space (for framing it); null when it has none */
+  bounds: { min: Vec3; max: Vec3 } | null;
+}
+
+/** Reads and writes in memory: a .gltf's resources arrive with it, so nothing is fetched */
+class MemoryIO extends PlatformIO {
+  constructor() {
+    super();
+    this.setLogger(new Logger(Logger.Verbosity.SILENT));
+    this.registerExtensions(ALL_EXTENSIONS);
+  }
+  protected readURI(uri: string): Promise<never> {
+    return Promise.reject(new Error(`${uri} is not among the picked files`));
+  }
+  protected resolve(_base: string, path: string): string {
+    return path;
+  }
+  protected dirname(): string {
+    return '';
+  }
+}
+
+const io = new MemoryIO();
+
+// ---- vectors ----
+
+const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const add = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const scale = (a: Vec3, k: number): Vec3 => [a[0] * k, a[1] * k, a[2] * k];
+const tuple = (a: number[]): Vec3 => [a[0] ?? 0, a[1] ?? 0, a[2] ?? 0];
+const length = (a: Vec3): number => Math.hypot(a[0], a[1], a[2]);
+const unit = (a: Vec3): Vec3 => {
+  const l = length(a);
+  return l > 0 ? [a[0] / l, a[1] / l, a[2] / l] : [0, 0, 1];
+};
+const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const DEG = 180 / Math.PI;
+/** glTF-Transform's tuples are mutable, ours are not */
+const mutable = (v: Vec3): [number, number, number] => [v[0], v[1], v[2]];
+const mutable4 = (q: Quat): [number, number, number, number] => [q[0], q[1], q[2], q[3]];
+
+/** The rotation that turns +Z into z (a unit vector), +Y staying up as far as it can */
+function lookQuat(z: Vec3): Quat {
+  const side = cross([0, 1, 0], z);
+  const x: Vec3 = length(side) > 1e-6 ? unit(side) : [1, 0, 0];
+  const y = cross(z, x);
+  const trace = x[0] + y[1] + z[2];
+  if (trace > 0) {
+    const s = 0.5 / Math.sqrt(trace + 1);
+    return [(y[2] - z[1]) * s, (z[0] - x[2]) * s, (x[1] - y[0]) * s, 0.25 / s];
+  }
+  if (x[0] > y[1] && x[0] > z[2]) {
+    const s = 2 * Math.sqrt(1 + x[0] - y[1] - z[2]);
+    return [0.25 * s, (y[0] + x[1]) / s, (z[0] + x[2]) / s, (y[2] - z[1]) / s];
+  }
+  if (y[1] > z[2]) {
+    const s = 2 * Math.sqrt(1 + y[1] - x[0] - z[2]);
+    return [(y[0] + x[1]) / s, 0.25 * s, (z[1] + y[2]) / s, (z[0] - x[2]) / s];
+  }
+  const s = 2 * Math.sqrt(1 + z[2] - x[0] - y[1]);
+  return [(z[0] + x[2]) / s, (z[1] + y[2]) / s, 0.25 * s, (x[1] - y[0]) / s];
+}
+
+/** A node's world +Z axis (its world matrix' third column), unit length */
+const worldZ = (node: Node): Vec3 => {
+  const m = node.getWorldMatrix();
+  return unit([m[8], m[9], m[10]]);
+};
+
+// ---- reading ----
+
+const vec3Of = (v: unknown): Vec3 | undefined => {
+  const [x, y, z, ...rest] = listOf(v);
+  const a = finiteOf(x);
+  const b = finiteOf(y);
+  const c = finiteOf(z);
+  return a === undefined || b === undefined || c === undefined || rest.length > 0 ? undefined : [a, b, c];
+};
+
+function readEnvironment(v: unknown): EnvironmentState | undefined {
+  if (!isRecord(v)) return undefined;
+  const image = stringOf(v.image);
+  return {
+    type: isOneOf(ENVIRONMENTS, v.type) ? v.type : DEFAULT_ENVIRONMENT.type,
+    ...(image === undefined ? {} : { image }),
+    intensity: finiteOf(v.intensity) ?? DEFAULT_ENVIRONMENT.intensity,
+    rotation: finiteOf(v.rotation) ?? DEFAULT_ENVIRONMENT.rotation
+  };
+}
+
+function readBackground(v: unknown): BackgroundState | undefined {
+  const { type, color } = fieldsOf(v);
+  if (type === 'environment') return { type };
+  const rgb = vec3Of(color);
+  return type === 'color' && rgb ? { type, color: rgb } : undefined;
+}
+
+/** A number of the file within [least, most], whole unless `exact`; the default where it is missing */
+const within = (v: unknown, [least, most]: readonly [number, number], missing: number, exact = false): number => {
+  const n = finiteOf(v);
+  return n === undefined ? missing : Math.min(most, Math.max(least, exact ? n : Math.round(n)));
+};
+
+function readRender(v: unknown): RenderSettings | undefined {
+  if (!isRecord(v)) return undefined;
+  const d = DEFAULT_RENDER;
+  const r = RENDER_RANGES;
+  return {
+    width: within(v.width, r.side, d.width),
+    height: within(v.height, r.side, d.height),
+    samples: within(v.samples, r.samples, d.samples),
+    bounces: within(v.bounces, r.bounces, d.bounces),
+    exposure: within(v.exposure, r.exposure, d.exposure, true),
+    toneMapping: isOneOf(TONE_MAPPINGS, v.toneMapping) ? v.toneMapping : d.toneMapping
+  };
+}
+
+/** A sun that is off, from the scene's extras */
+function readSunOff(v: unknown): SunState | undefined {
+  if (!isRecord(v)) return undefined;
+  const d = DEFAULT_SUN;
+  return {
+    on: false,
+    azimuth: finiteOf(v.azimuth) ?? d.azimuth,
+    elevation: finiteOf(v.elevation) ?? d.elevation,
+    angularDiameter: finiteOf(v.angularDiameter) ?? d.angularDiameter,
+    intensity: finiteOf(v.intensity) ?? d.intensity,
+    color: vec3Of(v.color) ?? d.color
+  };
+}
+
+function readMaterial(material: Material, index: number): MaterialValues {
+  const d = MATERIAL_DEFAULTS;
+  const [r, g, b] = material.getBaseColorFactor();
+  const transmission = material.getExtension<Transmission>(KHRMaterialsTransmission.EXTENSION_NAME);
+  const ior = material.getExtension<IOR>(KHRMaterialsIOR.EXTENSION_NAME);
+  const volume = material.getExtension<Volume>(KHRMaterialsVolume.EXTENSION_NAME);
+  const dispersion = material.getExtension<Dispersion>(KHRMaterialsDispersion.EXTENSION_NAME);
+  const clearcoat = material.getExtension<Clearcoat>(KHRMaterialsClearcoat.EXTENSION_NAME);
+  const sheen = material.getExtension<Sheen>(KHRMaterialsSheen.EXTENSION_NAME);
+  const emissiveStrength = material.getExtension<EmissiveStrength>(KHRMaterialsEmissiveStrength.EXTENSION_NAME);
+  const distance = volume?.getAttenuationDistance();
+  return {
+    name: material.getName() || `Material ${index + 1}`,
+    baseColor: [r, g, b],
+    metallic: material.getMetallicFactor(),
+    roughness: material.getRoughnessFactor(),
+    transmission: transmission?.getTransmissionFactor() ?? d.transmission,
+    ior: ior?.getIOR() ?? d.ior,
+    thickness: volume?.getThicknessFactor() ?? d.thickness,
+    attenuationColor: volume ? volume.getAttenuationColor() : d.attenuationColor,
+    attenuationDistance: distance === undefined || !Number.isFinite(distance) ? 0 : distance,
+    dispersion: dispersion?.getDispersion() ?? d.dispersion,
+    clearcoat: clearcoat?.getClearcoatFactor() ?? d.clearcoat,
+    clearcoatRoughness: clearcoat?.getClearcoatRoughnessFactor() ?? d.clearcoatRoughness,
+    sheenColor: sheen ? sheen.getSheenColorFactor() : d.sheenColor,
+    sheenRoughness: sheen?.getSheenRoughnessFactor() ?? d.sheenRoughness,
+    emissive: material.getEmissiveFactor(),
+    emissiveStrength: emissiveStrength?.getEmissiveStrength() ?? d.emissiveStrength
+  };
+}
+
+const isGlb = (b: Uint8Array): boolean => b.byteLength >= 12 && b[0] === 0x67 && b[1] === 0x6c && b[2] === 0x54 && b[3] === 0x46;
+const isGltf = (v: unknown): v is GLTF.IGLTF => isRecord(v) && isRecord(v.asset);
+
+/** A resource's name as a .gltf writes it (maybe %-encoded, with a folder) and as a picked file is named */
+const baseName = (uri: string): string => {
+  let decoded = uri;
+  try {
+    decoded = decodeURIComponent(uri);
+  } catch {
+    // keep the name as written
+  }
+  return decoded.slice(decoded.search(/[^/\\]*$/));
+};
+
+/** glTF-Transform's failure, told in what the user can act on */
+async function parsed(read: Promise<Document>, name: string): Promise<Document> {
+  try {
+    return await read;
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    if (/draco|meshopt/i.test(message)) throw new Error('The model is compressed with Draco or Meshopt, which this editor does not read: export it without compression');
+    throw new Error(`${name} could not be read as glTF: ${message}`);
+  }
+}
+
+async function readDocument(main: PickedFile, files: readonly PickedFile[]): Promise<Document> {
+  if (isGlb(main.bytes)) return parsed(io.readBinary(main.bytes), main.name);
+  let json: unknown;
+  try {
+    json = JSON.parse(new TextDecoder().decode(main.bytes));
+  } catch {
+    throw new Error(`${main.name} is neither a .glb nor a .gltf`);
+  }
+  if (!isGltf(json)) throw new Error(`${main.name} is not a glTF model`);
+  const resources: Record<string, Uint8Array<ArrayBuffer>> = {};
+  for (const item of [...listOf(json.buffers), ...listOf(json.images)]) {
+    const uri = stringOf(fieldsOf(item).uri);
+    if (uri === undefined || /^data:/i.test(uri)) continue;
+    const file = files.find((f) => f !== main && f.name === baseName(uri));
+    if (!file) throw new Error(`${main.name} names ${uri}, which was not picked: pick it together with the .gltf`);
+    resources[uri] = new Uint8Array(file.bytes);
+  }
+  return parsed(io.readJSON({ json, resources }), main.name);
+}
+
+/** Reads a model file (and, for a .gltf, the resources among `files`) into the editor's terms */
+export async function readModel(files: PickedFile[], assetId: string): Promise<ReadModel> {
+  const main = files.find((f) => /\.(glb|gltf)$/i.test(f.name));
+  if (!main) throw new Error('Pick a .glb file, or a .gltf with the .bin and images it names');
+  const doc = await readDocument(main, files);
+  const root = doc.getRoot();
+  const nodeIndex = new Map(root.listNodes().map((n, i) => [n, i]));
+  const materialList = root.listMaterials();
+  const materialIndex = new Map(materialList.map((m, i) => [m, i]));
+  const scene = root.getDefaultScene() ?? root.listScenes()[0];
+  const top = scene ? scene.listChildren() : [];
+  const sunOff = readSunOff(scene?.getExtras().sun);
+
+  const sunOf = (n: Node): Light | undefined => {
+    const light = n.getExtension<Light>(KHRLightsPunctual.EXTENSION_NAME);
+    return light?.getType() === 'directional' ? light : undefined;
+  };
+  const cameraOf = (n: Node): Camera | undefined => (n.getCamera()?.getType() === 'perspective' ? (n.getCamera() ?? undefined) : undefined);
+  let cameraNode: Node | undefined;
+  let sunNode: Node | undefined;
+  const find = (n: Node) => {
+    if (!cameraNode && cameraOf(n)) cameraNode = n;
+    if (!sunNode && !sunOff && sunOf(n)) sunNode = n;
+    n.listChildren().forEach(find);
+  };
+  top.forEach(find);
+
+  const objects: Record<string, SceneObject> = {};
+  const min: [number, number, number] = [Infinity, Infinity, Infinity];
+  const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+  const grow = (node: Node) => {
+    const m = node.getWorldMatrix();
+    for (const prim of node.getMesh()?.listPrimitives() ?? []) {
+      const position = prim.getAttribute('POSITION');
+      if (!position) continue;
+      const lo = position.getMin([0, 0, 0]);
+      const hi = position.getMax([0, 0, 0]);
+      for (let corner = 0; corner < 8; corner++) {
+        const x = corner & 1 ? hi[0] : lo[0];
+        const y = corner & 2 ? hi[1] : lo[1];
+        const z = corner & 4 ? hi[2] : lo[2];
+        for (let k = 0; k < 3; k++) {
+          const v = (m[k] ?? 0) * (x ?? 0) + (m[4 + k] ?? 0) * (y ?? 0) + (m[8 + k] ?? 0) * (z ?? 0) + (m[12 + k] ?? 0);
+          min[k] = Math.min(min[k] ?? v, v);
+          max[k] = Math.max(max[k] ?? v, v);
+        }
+      }
+    }
+  };
+  const idOf = (node: Node): string => `${assetId}/n${nodeIndex.get(node) ?? 0}`;
+  // A camera or a sun is a setting; what hangs under one goes with it
+  const isObject = (node: Node): boolean => node !== cameraNode && node !== sunNode;
+  const take = (node: Node, parent: string | null): string[] => {
+    if (!isObject(node)) return [];
+    const i = nodeIndex.get(node) ?? 0;
+    const id = idOf(node);
+    const mesh = node.getMesh();
+    const used = new Set<Material>();
+    for (const prim of mesh?.listPrimitives() ?? []) {
+      const m = prim.getMaterial();
+      if (m) used.add(m);
+    }
+    grow(node);
+    const kids = node.listChildren().filter(isObject);
+    objects[id] = {
+      name: node.getName() || mesh?.getName() || `Object ${i + 1}`,
+      parent,
+      children: kids.map(idOf),
+      translation: node.getTranslation(),
+      rotation: node.getRotation(),
+      scale: node.getScale(),
+      materials: [...used].map((m) => `${assetId}/m${materialIndex.get(m) ?? 0}`),
+      mesh: mesh !== null
+    };
+    kids.forEach((c) => take(c, id));
+    return [id];
+  };
+  const roots = top.flatMap((n) => take(n, null));
+  const bounds = min[0] <= max[0] ? { min: tuple(min), max: tuple(max) } : null;
+
+  const settings: ReadModel['settings'] = {};
+  const lens = cameraNode?.getCamera();
+  if (cameraNode && lens) {
+    const position = cameraNode.getWorldTranslation();
+    const forward = scale(worldZ(cameraNode), -1);
+    const extras = lens.getExtras();
+    // A target where the camera stands gives no direction
+    const named = vec3Of(extras.target);
+    const given = named && length(sub(named, position)) > 0 ? named : undefined;
+    const focus = finiteOf(extras.focusDistance);
+    const centre = bounds ? scale(add(bounds.min, bounds.max), 0.5) : undefined;
+    const target =
+      given ?? add(position, scale(forward, focus && focus > 0 ? focus : centre ? length(sub(centre, position)) : 3));
+    const fStop = finiteOf(extras.fStop);
+    settings.camera = {
+      position,
+      target,
+      fovY: lens.getYFov() > 0 && lens.getYFov() < Math.PI ? lens.getYFov() * DEG : DEFAULT_CAMERA.fovY,
+      fStop: fStop !== undefined && fStop >= 0 ? fStop : 0,
+      focusDistance: focus && focus > 0 ? focus : length(sub(target, position))
+    };
+  }
+  const light = sunNode?.getExtension<Light>(KHRLightsPunctual.EXTENSION_NAME);
+  if (sunNode && light) {
+    const d = worldZ(sunNode);
+    settings.sun = {
+      on: true,
+      azimuth: Math.atan2(d[0], d[2]) * DEG,
+      elevation: Math.asin(Math.max(-1, Math.min(1, d[1]))) * DEG,
+      angularDiameter: finiteOf(light.getExtras().angularDiameter) ?? DEFAULT_SUN.angularDiameter,
+      intensity: light.getIntensity(),
+      color: light.getColor()
+    };
+  }
+  if (sunOff) settings.sun = sunOff;
+  const environment = readEnvironment(scene?.getExtras().environment);
+  const background = readBackground(scene?.getExtras().background);
+  const render = readRender(scene?.getExtras().render);
+  if (environment) settings.environment = environment;
+  if (background) settings.background = background;
+  if (render) settings.render = render;
+
+  return {
+    asset: await io.writeBinary(oneBuffer(doc)),
+    objects,
+    roots,
+    materials: Object.fromEntries(materialList.map((m, i) => [`${assetId}/m${i}`, readMaterial(m, i)])),
+    settings,
+    bounds
+  };
+}
+
+// ---- writing ----
+
+const silent = new Logger(Logger.Verbosity.SILENT);
+
+/**
+ * Copies every property of `source` into `target` and tells which target property stands for which source one.
+ * Ported from glTF-Transform's mergeDocuments (@gltf-transform/functions, Don McCurdy, MIT): the core has no merge.
+ */
+function copyInto(target: Document, source: Document): Map<Property, Property> {
+  for (const used of source.getRoot().listExtensionsUsed()) {
+    if (isExtensionClass(used.constructor)) target.createExtension(used.constructor);
+  }
+  const counterpart = new Map<Property, Property>([[source.getRoot(), target.getRoot()]]);
+  const resolve = (p: Property): Property => {
+    // A texture's transform and coordinates are copied with the property that holds them
+    const found = p instanceof TextureInfo ? p : counterpart.get(p);
+    if (!found) throw new Error('A property of the model has no counterpart');
+    return found;
+  };
+  const sources = new Set<Property>();
+  for (const edge of source.getGraph().listEdges()) {
+    sources.add(edge.getParent());
+    sources.add(edge.getChild());
+  }
+  for (const property of sources) {
+    if (property instanceof Root || property instanceof TextureInfo || counterpart.has(property)) continue;
+    const made: unknown = Reflect.construct(property.constructor, [target.getGraph()]);
+    if (!isProperty(made)) throw new Error('A property of the model could not be copied');
+    counterpart.set(property, made);
+  }
+  for (const [from, to] of counterpart) {
+    if (!(from instanceof Root)) to.copy(from, resolve);
+  }
+  return counterpart;
+}
+
+const isProperty = (v: unknown): v is Property => v instanceof Property;
+const isExtensionClass = (c: unknown): c is new (doc: Document) => Extension => typeof c === 'function';
+
+const nums = (x: number | Vec3): number[] => (typeof x === 'number' ? [x] : [...x]);
+const differs = (a: number | Vec3, b: number | Vec3): boolean => {
+  const other = nums(b);
+  return nums(a).some((v, i) => v !== other[i]);
+};
+
+/** The material's extension, made only when something in it differs from glTF's default */
+function extension<P extends ExtensionProperty>(material: Material, name: string, needed: boolean, make: () => P): P | null {
+  const have = material.getExtension<P>(name);
+  if (have) return have;
+  if (!needed) return null;
+  const made = make();
+  material.setExtension(name, made);
+  return made;
+}
+
+function applyMaterial(doc: Document, material: Material, v: MaterialValues): void {
+  const d = MATERIAL_DEFAULTS;
+  material
+    .setName(v.name)
+    .setBaseColorFactor([v.baseColor[0], v.baseColor[1], v.baseColor[2], material.getBaseColorFactor()[3]])
+    .setMetallicFactor(v.metallic)
+    .setRoughnessFactor(v.roughness)
+    .setEmissiveFactor(mutable(v.emissive));
+  extension(material, KHRMaterialsTransmission.EXTENSION_NAME, v.transmission !== d.transmission, () =>
+    doc.createExtension(KHRMaterialsTransmission).createTransmission()
+  )?.setTransmissionFactor(v.transmission);
+  extension(material, KHRMaterialsIOR.EXTENSION_NAME, v.ior !== d.ior, () => doc.createExtension(KHRMaterialsIOR).createIOR())?.setIOR(v.ior);
+  extension(
+    material,
+    KHRMaterialsVolume.EXTENSION_NAME,
+    v.thickness !== d.thickness || v.attenuationDistance !== d.attenuationDistance || differs(v.attenuationColor, d.attenuationColor),
+    () => doc.createExtension(KHRMaterialsVolume).createVolume()
+  )
+    ?.setThicknessFactor(v.thickness)
+    .setAttenuationColor(mutable(v.attenuationColor))
+    .setAttenuationDistance(v.attenuationDistance > 0 ? v.attenuationDistance : Infinity);
+  extension(material, KHRMaterialsDispersion.EXTENSION_NAME, v.dispersion !== d.dispersion, () =>
+    doc.createExtension(KHRMaterialsDispersion).createDispersion()
+  )?.setDispersion(v.dispersion);
+  extension(
+    material,
+    KHRMaterialsClearcoat.EXTENSION_NAME,
+    v.clearcoat !== d.clearcoat || v.clearcoatRoughness !== d.clearcoatRoughness,
+    () => doc.createExtension(KHRMaterialsClearcoat).createClearcoat()
+  )
+    ?.setClearcoatFactor(v.clearcoat)
+    .setClearcoatRoughnessFactor(v.clearcoatRoughness);
+  extension(
+    material,
+    KHRMaterialsSheen.EXTENSION_NAME,
+    differs(v.sheenColor, d.sheenColor) || v.sheenRoughness !== d.sheenRoughness,
+    () => doc.createExtension(KHRMaterialsSheen).createSheen()
+  )
+    ?.setSheenColorFactor(mutable(v.sheenColor))
+    .setSheenRoughnessFactor(v.sheenRoughness);
+  extension(material, KHRMaterialsEmissiveStrength.EXTENSION_NAME, v.emissiveStrength !== d.emissiveStrength, () =>
+    doc.createExtension(KHRMaterialsEmissiveStrength).createEmissiveStrength()
+  )?.setEmissiveStrength(v.emissiveStrength);
+}
+
+/** Disposes what nothing but the file's root holds, again until nothing is left to drop (a mesh frees its materials) */
+function dropUnused(doc: Document): void {
+  const root = doc.getRoot();
+  const unused = (p: Property) => p.listParents().every((q) => q instanceof Root);
+  for (let changed = true; changed; ) {
+    changed = false;
+    const candidates: Property[] = [
+      ...root.listMeshes(),
+      ...root.listMaterials(),
+      ...root.listTextures(),
+      ...root.listAccessors(),
+      ...root.listSkins(),
+      ...root.listCameras(),
+      // Lights, and material parts whose material is gone, hang on nothing but their extension
+      ...root.listExtensionsUsed().flatMap((e) => e.listProperties())
+    ];
+    for (const p of candidates) {
+      // A mesh's primitives would go on holding its material and accessors
+      if (p instanceof Mesh && unused(p)) p.listPrimitives().forEach((q) => q.dispose());
+      if (!p.isDisposed() && unused(p)) {
+        p.dispose();
+        changed = true;
+      }
+    }
+  }
+}
+
+/** The scene as one GLB: every asset's objects still in the scene, with the state's values, and the editor's settings */
+/** The document with its data in one buffer, as GLB holds */
+function oneBuffer(doc: Document): Document {
+  const root = doc.getRoot();
+  const [buffer = doc.createBuffer(), ...others] = root.listBuffers();
+  root.listAccessors().forEach((a) => a.setBuffer(buffer));
+  others.forEach((b) => b.dispose());
+  return doc;
+}
+
+export async function writeScene(state: SceneState, assets: ReadonlyMap<string, Uint8Array>): Promise<Uint8Array> {
+  const doc = new Document().setLogger(silent);
+  const root = doc.getRoot();
+  const nodes = new Map<string, Node>();
+  const materials = new Map<string, Material>();
+  for (const asset of state.assets) {
+    const bytes = assets.get(asset);
+    if (!bytes) throw new Error(`The model ${asset} is missing`);
+    const source = await io.readBinary(bytes);
+    const counterpart = copyInto(doc, source);
+    source.getRoot().listNodes().forEach((n, i) => {
+      const copy = counterpart.get(n);
+      if (copy instanceof Node) nodes.set(`${asset}/n${i}`, copy);
+    });
+    source.getRoot().listMaterials().forEach((m, i) => {
+      const copy = counterpart.get(m);
+      if (copy instanceof Material) materials.set(`${asset}/m${i}`, copy);
+    });
+  }
+  // The assets' own scenes, cameras and suns give way to the state's
+  root.listScenes().forEach((s) => s.dispose());
+
+  const live = reachable(state).flatMap((id) => {
+    const node = nodes.get(id);
+    const object = state.objects[id];
+    return node && object ? [{ node, object }] : [];
+  });
+  const keep = new Set(live.map((l) => l.node));
+  for (const { node, object } of live) {
+    node.setTranslation(mutable(object.translation)).setRotation(mutable4(object.rotation)).setScale(mutable(object.scale));
+    node.listChildren().forEach((c) => node.removeChild(c));
+  }
+  for (const { node, object } of live) {
+    for (const child of object.children) {
+      const c = nodes.get(child);
+      if (c && keep.has(c)) node.addChild(c);
+    }
+  }
+  const scene = doc.createScene('Scene');
+  root.setDefaultScene(scene);
+  root.listNodes().forEach((n) => {
+    if (!keep.has(n)) n.dispose();
+  });
+  for (const id of new Set(live.flatMap((l) => l.object.materials))) {
+    const material = materials.get(id);
+    const values = state.materials[id];
+    if (material && values) applyMaterial(doc, material, values);
+  }
+  dropUnused(doc);
+  oneBuffer(doc);
+
+  const { camera, sun, environment, background, render } = state;
+  const eye = camera.position;
+  const toTarget = sub(camera.target, eye);
+  scene.addChild(
+    doc
+      .createNode('Camera')
+      .setTranslation(mutable(eye))
+      .setRotation(mutable4(lookQuat(scale(length(toTarget) > 0 ? unit(toTarget) : [0, 0, -1], -1))))
+      .setCamera(
+        doc
+          .createCamera('Camera')
+          .setType('perspective')
+          .setYFov(camera.fovY / DEG)
+          .setZNear(0.01)
+          .setZFar(1000)
+          .setAspectRatio(render.width / render.height)
+          .setExtras({ fStop: camera.fStop, focusDistance: camera.focusDistance, target: [...camera.target] })
+      )
+  );
+  if (sun.on) {
+    scene.addChild(
+      doc
+        .createNode('Sun')
+        .setRotation(mutable4(lookQuat(sunDirection(sun))))
+        .setExtension(
+          KHRLightsPunctual.EXTENSION_NAME,
+          doc
+            .createExtension(KHRLightsPunctual)
+            .createLight('Sun')
+            .setType('directional')
+            .setIntensity(sun.intensity)
+            .setColor(mutable(sun.color))
+            .setExtras({ angularDiameter: sun.angularDiameter })
+        )
+    );
+  }
+  // After the camera and sun, which a reader takes first
+  for (const id of state.roots) {
+    const n = nodes.get(id);
+    if (n && keep.has(n)) scene.addChild(n);
+  }
+  const { on, ...off } = sun;
+  scene.setExtras({
+    ...(on ? {} : { sun: { ...off, color: [...off.color] } }),
+    environment: { type: environment.type, intensity: environment.intensity, rotation: environment.rotation, ...(environment.image === undefined ? {} : { image: environment.image }) },
+    background: background.type === 'color' ? { type: 'color', color: [...background.color] } : { type: 'environment' },
+    render: { ...render }
+  });
+  return io.writeBinary(doc);
+}
+
+// ---- shapes ----
+
+interface Mesh3 {
+  position: number[];
+  normal: number[];
+  uv: number[];
+  index: number[];
+}
+
+const SPHERE_COLUMNS = 32;
+const SPHERE_ROWS = 16;
+
+function shapeMesh(kind: 'plane' | 'box' | 'sphere'): Mesh3 {
+  const mesh: Mesh3 = { position: [], normal: [], uv: [], index: [] };
+  const quad = (corners: Vec3[], n: Vec3) => {
+    const first = mesh.position.length / 3;
+    corners.forEach((c, k) => {
+      mesh.position.push(...c);
+      mesh.normal.push(...n);
+      mesh.uv.push(k === 1 || k === 2 ? 1 : 0, k >= 2 ? 0 : 1);
+    });
+    mesh.index.push(first, first + 1, first + 2, first, first + 2, first + 3);
+  };
+  if (kind === 'plane') {
+    quad([[-0.5, 0, 0.5], [0.5, 0, 0.5], [0.5, 0, -0.5], [-0.5, 0, -0.5]], [0, 1, 0]);
+  } else if (kind === 'box') {
+    for (let axis = 0; axis < 3; axis++) {
+      for (const sign of [1, -1]) {
+        // u × v = the face's normal, so the corners run counter-clockwise seen from outside
+        const e = (k: number): Vec3 => (k % 3 === 0 ? [1, 0, 0] : k % 3 === 1 ? [0, 1, 0] : [0, 0, 1]);
+        const n = scale(e(axis), sign);
+        const u = e(sign > 0 ? axis + 1 : axis + 2);
+        const v = e(sign > 0 ? axis + 2 : axis + 1);
+        const at = (a: number, b: number): Vec3 => add(add(scale(n, 0.5), scale(u, a * 0.5)), add(scale(v, b * 0.5), [0, 0.5, 0]));
+        quad([at(-1, -1), at(1, -1), at(1, 1), at(-1, 1)], n);
+      }
+    }
+  } else {
+    for (let i = 0; i <= SPHERE_ROWS; i++) {
+      const theta = (i / SPHERE_ROWS) * Math.PI;
+      for (let j = 0; j <= SPHERE_COLUMNS; j++) {
+        const phi = (j / SPHERE_COLUMNS) * 2 * Math.PI;
+        const n: Vec3 = [Math.sin(theta) * Math.cos(phi), Math.cos(theta), Math.sin(theta) * Math.sin(phi)];
+        mesh.position.push(n[0] * 0.5, n[1] * 0.5 + 0.5, n[2] * 0.5);
+        mesh.normal.push(...n);
+        mesh.uv.push(j / SPHERE_COLUMNS, i / SPHERE_ROWS);
+      }
+    }
+    for (let i = 0; i < SPHERE_ROWS; i++) {
+      for (let j = 0; j < SPHERE_COLUMNS; j++) {
+        const a = i * (SPHERE_COLUMNS + 1) + j;
+        const b = a + SPHERE_COLUMNS + 1;
+        mesh.index.push(a, a + 1, b, a + 1, b + 1, b);
+      }
+    }
+  }
+  return mesh;
+}
+
+/** A simple shape as a model of its own (GLB bytes), for the user to place */
+export async function makeShape(kind: 'plane' | 'box' | 'sphere'): Promise<Uint8Array> {
+  const name = kind === 'plane' ? 'Plane' : kind === 'box' ? 'Box' : 'Sphere';
+  const { position, normal, uv, index } = shapeMesh(kind);
+  const doc = new Document().setLogger(silent);
+  const buffer = doc.createBuffer();
+  const accessor = (type: 'VEC3' | 'VEC2', array: Float32Array<ArrayBuffer>) => doc.createAccessor().setType(type).setArray(array).setBuffer(buffer);
+  const primitive = doc
+    .createPrimitive()
+    .setAttribute('POSITION', accessor('VEC3', new Float32Array(position)))
+    .setAttribute('NORMAL', accessor('VEC3', new Float32Array(normal)))
+    .setAttribute('TEXCOORD_0', accessor('VEC2', new Float32Array(uv)))
+    .setIndices(doc.createAccessor().setType('SCALAR').setArray(new Uint16Array(index)).setBuffer(buffer))
+    .setMaterial(doc.createMaterial(name).setBaseColorFactor([1, 1, 1, 1]).setMetallicFactor(0).setRoughnessFactor(0.5));
+  const node = doc.createNode(name).setMesh(doc.createMesh(name).addPrimitive(primitive));
+  doc.getRoot().setDefaultScene(doc.createScene('Scene').addChild(node));
+  return io.writeBinary(doc);
+}

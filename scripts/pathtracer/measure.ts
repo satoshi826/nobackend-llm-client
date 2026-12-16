@@ -223,6 +223,8 @@ async function againstOwnLong(browser: Browser, scenes: Record<string, Config>, 
  */
 const TRUTHS: Record<string, { spp: number; full?: boolean }> = {
   caustic_small: { spp: 16384 },
+  caustic_close: { spp: 16384 },
+  caustic_water_close: { spp: 16384 },
   caustic_large: { spp: 16384 },
   caustic_huge: { spp: 16384 },
   caustic_tiny: { spp: 65536 },
@@ -1232,6 +1234,8 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
     ];
     const scenes: Record<string, { cfg: Config; region?: number[][] }> = {
       caustic_small: { cfg: { scene: 'caustic_small', bounces: 12 }, region: floor },
+      caustic_close: { cfg: { scene: 'caustic_close', bounces: 12 } },
+      caustic_water_close: { cfg: { scene: 'caustic_water_close', bounces: 12 } },
       caustic_point: { cfg: { scene: 'caustic_point', bounces: 12 }, region: floor },
       caustic_large: { cfg: { scene: 'caustic_large', bounces: 12 }, region: floor },
       caustic_huge: { cfg: { scene: 'caustic_huge', bounces: 12 }, region: floor },

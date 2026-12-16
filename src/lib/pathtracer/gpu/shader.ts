@@ -72,9 +72,12 @@ export const PARAMS_BYTES = 128;
  * The photons of the light's kernel (FEATURE_CAUSTICS), in the cells' buffer: first the grid's slots, three to a cell,
  * then a cell for each path of a stretch of rounds. A slot keeps one of the photons that fell in it, each as likely as
  * another, and their count, in words of a cell that are not atomic (sum, owner, unused). A block of 3 × 3 × 3 cubes
- * has 27 slots side by side (gatherSlot): the cubes about a point are in different slots, and near each other.
+ * has 27 slots side by side (gatherSlot): the cubes about a point are in different slots, and near each other. Cubes
+ * of different places share a slot by chance, and the photon one of them keeps is of no use to the others: there are
+ * about four slots for each photon of a stretch at 1280 × 720, so that a close view, whose cubes are small and whose
+ * photons fall mostly outside it, keeps most of its own.
  */
-export const GATHER_CELLS = 9 * 8192;
+export const GATHER_CELLS = 9 * 65536;
 /**
  * The photons the grid holds at once, for each pixel: the rounds of the light's kernel that make them (a stretch) go
  * before the samples with their numbers, and the render waits for each stretch's samples to be done everywhere

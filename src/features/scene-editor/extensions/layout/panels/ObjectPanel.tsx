@@ -1,11 +1,12 @@
 // The selected object: where it is, how it is turned and sized
 import { Euler, Quaternion } from 'three';
-import { EmptyState, PropRow, Section, Vec3Field } from '../../../../../components/ui';
+import { PropRow, Section, Vec3Field } from '../../../../../components/ui';
 import { formatNumber } from '../../../../../lib/i18n';
 import type { SceneObject, Vec3 } from '../../../../../lib/scene/model';
 import type { Editor } from '../../../core/editor';
 import { t } from '../../../texts';
-import { CommandButton } from '../../../workspace/parts';
+import { ICONS } from '../../../icons';
+import { CommandButton, Empty } from '../../../workspace/parts';
 
 const DEG = 180 / Math.PI;
 const eulerOf = (q: SceneObject['rotation']): Vec3 => {
@@ -20,19 +21,14 @@ export function ObjectPanel({ editor }: { editor: Editor }) {
   const { store } = editor;
   const id = store.selected.value;
   const object = id ? store.scene.value.objects[id] : undefined;
-  if (!id || !object)
-    return (
-      <EmptyState compact class="py-6">
-        {t('object.none')}
-      </EmptyState>
-    );
+  if (!id || !object) return <Empty icon={ICONS.object}>{t('object.none')}</Empty>;
   const set = (change: Partial<SceneObject>, key: string) =>
     store.update((s) => {
       const o = s.objects[id];
       return o ? { ...s, objects: { ...s.objects, [id]: { ...o, ...change } } } : s;
     }, `${id}:${key}`);
   return (
-    <Section title={object.name}>
+    <Section title={t('object.transform')}>
       <PropRow label={t('object.position')} field="object.position">
         <Vec3Field label={t('object.position')} value={object.translation} onChange={(v) => set({ translation: v }, 'position')} step={0.005} />
       </PropRow>

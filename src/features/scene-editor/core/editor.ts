@@ -21,6 +21,8 @@ export interface Command {
   keys?: string[];
   /** Where it is listed besides the command search: the file menu, the add menu */
   menu?: 'file' | 'add';
+  /** One of many alike (each preset): the search lists it once something is typed, not before */
+  typed?: boolean;
   /** Whether it can run now: one that cannot is greyed in menus, and its key does nothing */
   when?: (e: Editor) => boolean;
   /** For one that turns something on and off: whether it is on */
@@ -43,7 +45,8 @@ export interface Tool {
   key: string;
   /** The gizmo on the selected object (none: a press only selects) */
   gizmo: Gizmo | null;
-  hints: () => Hint[];
+  /** What to press with it, most particular first, in a mouse's words or a finger's */
+  hints: (touch: boolean) => Hint[];
 }
 
 /** A pane of settings, picked from the rail at the side of the properties */

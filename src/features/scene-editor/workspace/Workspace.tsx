@@ -1,18 +1,19 @@
-// The workspace: what the extensions registered, laid out in fixed places. A bar on top (menu, file, search, undo,
-// Render), the tools on the left, the view, the properties at the right (the scene's tree above them on a wide
-// screen) with the rail that picks a panel, and the status bar. On a phone: the view, a row of tools and a sheet of
-// panels under it. Shortcuts are read here, once, against the registered commands.
+// The workspace: what the extensions registered, laid out in fixed places. Icons choose (the tools, the panels, what
+// floats over the view); words name what is shown (a pane's heading, sections, rows), the file, and the one main
+// action, Render. The tools float over the middle of the view's left edge, the camera's controls over its top right.
+// On a screen wider than tall the properties stand beside the view, with a rail of panels; on one taller than wide
+// (a phone, a tablet held upright) they lie under it. Shortcuts are read here, once, against the registered commands.
 import { Fragment, type ComponentChildren } from 'preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { Popover, MenuSeparator } from '../../../components/menu';
 import { Button, cx, Divider, EmptyState, Icon, IconButton, PaneHead, Spinner, useMediaQuery } from '../../../components/ui';
-import type { Editor, Pick } from '../core/editor';
+import type { Editor, Panel, Pick } from '../core/editor';
 import { keyLabel } from '../core/keys';
 import { ICONS } from '../icons';
 import { t } from '../texts';
 import type { PreviewDrawer } from '../viewport/drawer';
 import { Viewport } from '../viewport/Viewport';
-import { CommandButton, CommandIcon, CommandIconButton, CommandItem, tipOf } from './parts';
+import { CommandButton, CommandIcon, CommandIconButton, CommandItem, IconBar, tipOf } from './parts';
 
 /** Whether a key press is typing in a field, which leaves the editor's keys alone (but saving and the search) */
 const typing = (e: KeyboardEvent) => e.target instanceof HTMLElement && (e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName));
@@ -20,12 +21,21 @@ const IN_FIELDS = new Set(['file.save', 'search']);
 
 const ACCEPT: Record<Pick, string> = { open: '.glb,.gltf,.bin,image/*', add: '.glb,.gltf,.bin,image/*', environment: '.hdr' };
 
+/** How long a tapped icon's name stays over the view, in ms */
+const NAME_FOR = 1400;
+
 export function Workspace({ editor, makeDrawer }: { editor: Editor; makeDrawer: () => PreviewDrawer }) {
   const { store } = editor;
+  // Beside the view on a screen wider than tall; under it on one taller than wide
+  const side = useMediaQuery('(min-width: 640px) and (orientation: landscape)');
+  // Room for the scene's tree as a pane of its own above the properties, and for a search field in the top bar
   const wide = useMediaQuery('(min-width: 1024px)');
-  const phone = !useMediaQuery('(min-width: 768px)');
+  const narrow = !useMediaQuery('(min-width: 768px)');
+  // The status bar's keys and clicks mean something only with a mouse
+  const fine = useMediaQuery('(pointer: fine)');
   const input = useRef<HTMLInputElement>(null);
   const picking = useRef<Pick>('open');
+  const named = useTappedName();
 
   editor.pick = (what) => {
     picking.current = what;
@@ -49,8 +59,8 @@ export function Workspace({ editor, makeDrawer }: { editor: Editor; makeDrawer: 
     return () => window.removeEventListener('keydown', keys);
   }, [editor]);
 
-  // The rail's panels: one with a pane of its own on a wide screen (the scene's tree) is in the rail elsewhere
-  const panels = editor.panels.filter((p) => !p.pane || !wide);
+  const panes = side && wide ? editor.panels.filter((p) => p.pane) : [];
+  const panels = editor.panels.filter((p) => !panes.includes(p));
   const panel = panels.find((p) => p.id === editor.panel.value) ?? panels.find((p) => p.selection) ?? panels[0];
   // A selection made in the view shows a panel of the selection, unless one is shown
   const selected = store.selected.value;
@@ -61,74 +71,97 @@ export function Workspace({ editor, makeDrawer }: { editor: Editor; makeDrawer: 
   }, [selected, editor]);
 
   const empty = store.scene.value.roots.length === 0;
-  const files = (
-    <input
-      ref={input}
-      type="file"
-      class="hidden"
-      onChange={(e) => {
-        const list = [...(e.currentTarget.files ?? [])];
-        e.currentTarget.value = '';
-        const [first] = list;
-        if (!first) return;
-        const what = picking.current;
-        void (what === 'open' ? store.open(list) : what === 'add' ? store.add(list) : store.loadEnvironment(first));
-      }}
-    />
-  );
-  const view = (
-    <Viewport editor={editor} makeDrawer={makeDrawer}>
-      {!empty && <ViewBar editor={editor} />}
-      {empty && <Welcome editor={editor} />}
-    </Viewport>
-  );
   const PanelView = panel?.view;
+  const head = panel && <PaneHead icon={<CommandIcon icon={panel.icon} />} title={panel.title()} detail={panel.selection && selected ? store.scene.value.objects[selected]?.name : undefined} />;
 
   return (
-    <div class="flex h-dvh flex-col overflow-hidden bg-canvas text-ink">
-      <TopBar editor={editor} phone={phone} wide={wide} />
+    <div class="flex h-dvh flex-col overflow-hidden bg-canvas text-ink" onPointerDownCapture={named.down} onClickCapture={named.click}>
+      <TopBar editor={editor} narrow={narrow} field={side && wide} />
       <Problem editor={editor} />
-      {phone ? (
-        <>
-          <main class="relative min-h-0 flex-1">{view}</main>
-          <nav class="flex items-center justify-around border-t border-line px-2 py-1" aria-label={t('tools')}>
-            <Tools editor={editor} />
-          </nav>
-          <section class="flex h-[44dvh] flex-col border-t border-line" aria-label={t('properties')}>
-            <div class="scroll-thin flex shrink-0 gap-1 overflow-x-auto px-2 py-2" role="group" aria-label={t('properties')}>
-              {panels.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  aria-current={p.id === panel?.id ? 'true' : undefined}
-                  class={cx('h-8 shrink-0 rounded-full border px-3 text-xs font-medium transition-colors duration-200', p.id === panel?.id ? 'border-transparent bg-accent-soft text-ink-strong' : 'border-line text-muted hover:text-ink')}
-                  onClick={() => (editor.panel.value = p.id)}
-                >
-                  {p.title()}
-                </button>
-              ))}
-            </div>
-            <div class="scroll-thin min-h-0 flex-1 overflow-y-auto border-t border-line">{PanelView && <PanelView editor={editor} />}</div>
-          </section>
-        </>
-      ) : (
-        <div class="flex min-h-0 flex-1">
-          <nav class="flex w-11 shrink-0 flex-col items-center gap-0.5 border-r border-line py-1.5" aria-label={t('tools')}>
-            <Tools editor={editor} vertical />
-          </nav>
-          <main class="relative min-w-0 flex-1">{view}</main>
-          <Dock editor={editor} wide={wide} panels={panels} panel={panel?.id ?? ''}>
+      <div class={cx('flex min-h-0 flex-1', !side && 'flex-col')}>
+        <main class="relative min-h-0 min-w-0 flex-1">
+          <Viewport editor={editor} makeDrawer={makeDrawer}>
+            {!empty && (
+              <nav class="frosted scroll-thin absolute top-1/2 left-2 max-h-[calc(100%-1rem)] -translate-y-1/2 overflow-y-auto rounded-[14px] p-0.5" aria-label={t('tools')}>
+                <Tools editor={editor} vertical />
+              </nav>
+            )}
+            {!empty && <ViewBar editor={editor} />}
+            {!empty && !fine && <TouchHint editor={editor} />}
+            {empty && <Welcome editor={editor} />}
+            {named.text && <TappedName key={named.key} text={named.text} />}
+          </Viewport>
+        </main>
+        {side ? (
+          <Dock editor={editor} panels={panels} panel={panel} panes={panes} head={head}>
             {PanelView && <PanelView editor={editor} />}
           </Dock>
-        </div>
-      )}
-      {!phone && <StatusBar editor={editor} />}
-      {files}
+        ) : (
+          <Sheet editor={editor} panels={panels} panel={panel} head={head}>
+            {PanelView && <PanelView editor={editor} />}
+          </Sheet>
+        )}
+      </div>
+      {fine && <StatusBar editor={editor} />}
+      <input
+        ref={input}
+        type="file"
+        class="hidden"
+        onChange={(e) => {
+          const list = [...(e.currentTarget.files ?? [])];
+          e.currentTarget.value = '';
+          const [first] = list;
+          if (!first) return;
+          const what = picking.current;
+          void (what === 'open' ? store.open(list) : what === 'add' ? store.add(list) : store.loadEnvironment(first));
+        }}
+      />
     </div>
   );
 }
 
-function TopBar({ editor, phone, wide }: { editor: Editor; phone: boolean; wide: boolean }) {
+/**
+ * A finger has no tooltip: a tapped control that shows an icon alone says its name over the view for a moment. Read
+ * from the control's accessible name, so every icon-only control does it without code of its own.
+ */
+function useTappedName() {
+  const [shown, setShown] = useState<{ text: string; key: number } | null>(null);
+  const touch = useRef(false);
+  return {
+    text: shown?.text,
+    key: shown?.key,
+    down: (e: PointerEvent) => (touch.current = e.pointerType === 'touch'),
+    click: (e: MouseEvent) => {
+      if (!touch.current || !(e.target instanceof Element)) return;
+      const control = e.target.closest('button[aria-label]');
+      const text = control?.getAttribute('aria-label');
+      if (control && text && !control.textContent?.trim()) setShown((was) => ({ text, key: (was?.key ?? 0) + 1 }));
+    }
+  };
+}
+
+function TappedName({ text }: { text: string }) {
+  const ref = useRef<HTMLParagraphElement>(null);
+  const [gone, setGone] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const frames = still ? [{ opacity: 1 }, { opacity: 1 }] : [{ opacity: 0 }, { opacity: 1, offset: 0.1 }, { opacity: 1, offset: 0.8 }, { opacity: 0 }];
+    const run = el.animate(frames, { duration: NAME_FOR, fill: 'forwards' });
+    run.onfinish = () => setGone(true);
+    return () => run.cancel();
+  }, []);
+  if (gone) return null;
+  // The control already has this name for screen readers; this is for the eyes
+  return (
+    <p ref={ref} aria-hidden="true" class="frosted pointer-events-none absolute top-2 left-1/2 max-w-[60%] -translate-x-1/2 truncate rounded-full px-3 py-1.5 text-xs font-medium text-ink-strong">
+      {text}
+    </p>
+  );
+}
+
+function TopBar({ editor, narrow, field }: { editor: Editor; narrow: boolean; field: boolean }) {
   const { store } = editor;
   const [menu, setMenu] = useState(false);
   const anchor = useRef<HTMLDivElement>(null);
@@ -137,7 +170,7 @@ function TopBar({ editor, phone, wide }: { editor: Editor; phone: boolean; wide:
   const menuItems = editor.commands.filter((c) => c.menu === 'file' && editor.can(c));
   const adds = editor.commands.filter((c) => c.menu === 'add' && editor.can(c));
   return (
-    <header class="flex h-10 shrink-0 items-center gap-1.5 border-b border-line px-1.5 pointer-coarse:h-12">
+    <header class="flex h-10 shrink-0 items-center gap-1 border-b border-line px-1.5 pointer-coarse:h-12">
       <div ref={anchor}>
         <IconButton size="dense" label={t('menu')} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>
           <Icon name="menu" />
@@ -154,12 +187,10 @@ function TopBar({ editor, phone, wide }: { editor: Editor; phone: boolean; wide:
           </Popover>
         )}
       </div>
-      <h1 class="min-w-0 truncate px-1 text-[13px] font-semibold text-ink-strong" data-tip={store.fileName.value}>
-        {store.scene.value.roots.length ? store.fileName.value : t('title')}
-      </h1>
+      <h1 class="min-w-0 truncate px-1 text-[13px] font-semibold text-ink-strong">{store.scene.value.roots.length ? store.fileName.value : t('title')}</h1>
       {store.busy.value && <Spinner />}
       {search &&
-        (wide ? (
+        (field ? (
           <button
             type="button"
             class="mx-auto flex h-7 w-full max-w-80 items-center gap-2 rounded-[10px] border border-line bg-sunken px-2.5 text-[13px] text-faint transition-colors duration-200 hover:border-line-strong"
@@ -172,57 +203,71 @@ function TopBar({ editor, phone, wide }: { editor: Editor; phone: boolean; wide:
         ) : (
           <CommandIconButton editor={editor} id="search" class="ml-auto" />
         ))}
-      {!phone && (
-        <>
-          <CommandIconButton editor={editor} id="edit.undo" />
-          <CommandIconButton editor={editor} id="edit.redo" />
-        </>
-      )}
+      <CommandIconButton editor={editor} id="edit.undo" />
+      <CommandIconButton editor={editor} id="edit.redo" />
       {render && editor.host.renderer && (
-        <Button size="dense" variant="primary" disabled={!editor.can(render)} title={tipOf(render)} onClick={() => editor.run(render)}>
-          <CommandIcon icon={render.icon} class="size-3.5" />
-          {render.title()}
+        <Button size="dense" variant="primary" class="ml-1" disabled={!editor.can(render)} title={tipOf(render)} aria-label={narrow ? render.title() : undefined} onClick={() => editor.run(render)}>
+          <CommandIcon icon={render.icon} class="size-4" />
+          {!narrow && render.title()}
         </Button>
       )}
     </header>
   );
 }
 
-/** The tools, then adding and framing */
+/** The tools (one chosen), then adding and framing */
 function Tools({ editor, vertical }: { editor: Editor; vertical?: boolean }) {
   const [adding, setAdding] = useState(false);
   const anchor = useRef<HTMLDivElement>(null);
   const adds = editor.commands.filter((c) => c.menu === 'add' && editor.can(c));
+  const items = editor.tools.map((tool) => {
+    const c = editor.command(`tool.${tool.id}`);
+    return { id: tool.id, label: tool.title(), icon: tool.icon, tip: c && tipOf(c) };
+  });
   return (
-    <>
-      {editor.tools.map((tool) => (
-        <CommandIconButton key={tool.id} editor={editor} id={`tool.${tool.id}`} />
-      ))}
-      <span aria-hidden="true" class={vertical ? 'my-1.5 h-px w-5 bg-line' : 'mx-1.5 h-5 w-px bg-line'} />
+    <div class={cx('flex items-center gap-0.5', vertical && 'flex-col')}>
+      <IconBar items={items} current={editor.store.tool.value} onPick={(id) => (editor.store.tool.value = id)} label={t('tools')} vertical={vertical} />
+      <span aria-hidden="true" class={vertical ? 'my-1 h-px w-5 bg-line' : 'mx-1 h-5 w-px bg-line'} />
       <div ref={anchor}>
-        <IconButton size="dense" label={t('add')} aria-haspopup="menu" aria-expanded={adding} onClick={() => setAdding(!adding)}>
+        <IconButton size="dense" label={t('add')} aria-haspopup="menu" aria-expanded={adding} class="text-muted hover:text-ink" onClick={() => setAdding(!adding)}>
           <Icon name="plus" />
         </IconButton>
         {adding && (
-          <Popover anchor={anchor.current} onClose={() => setAdding(false)} placement={vertical ? 'bottom-start' : 'top-start'} label={t('add')} class="w-56">
+          <Popover anchor={anchor.current} onClose={() => setAdding(false)} placement="bottom-start" label={t('add')} class="w-56">
             {adds.map((c) => (
               <CommandItem key={c.id} editor={editor} command={c} onDone={() => setAdding(false)} />
             ))}
           </Popover>
         )}
       </div>
-      <CommandIconButton editor={editor} id="view.frame" />
-    </>
+      <CommandIconButton editor={editor} id="view.frame" class="text-muted hover:text-ink" />
+    </div>
   );
 }
 
-/** Over the view, at its top: whether it looks through the shot's camera, and setting that camera here */
+/** Over the view, at its top right: looking through the shot's camera, and setting that camera to the view */
 function ViewBar({ editor }: { editor: Editor }) {
   return (
-    <div class="pointer-events-none absolute inset-x-2 top-2 flex flex-wrap gap-1.5 [&>*]:pointer-events-auto">
-      <CommandButton editor={editor} id="view.through" variant="ghost" class="frosted" />
-      {!editor.store.through.value && <CommandButton editor={editor} id="camera.toView" variant="ghost" class="frosted" />}
+    <div class="frosted absolute top-2 right-2 flex gap-0.5 rounded-[14px] p-0.5">
+      <CommandIconButton editor={editor} id="view.through" />
+      {!editor.store.through.value && <CommandIconButton editor={editor} id="camera.toView" />}
     </div>
+  );
+}
+
+/** On a touch screen, over the view's foot: what a finger does with the tool chosen (its own words name it) */
+function TouchHint({ editor }: { editor: Editor }) {
+  const { store } = editor;
+  if (store.pickingFocus.value) return null;
+  const tool = editor.tool(store.tool.value);
+  const [hint] = tool?.hints(true) ?? [];
+  if (!tool || !hint) return null;
+  return (
+    <p class="frosted pointer-events-none absolute bottom-2 left-2 max-w-[calc(100%-1rem)] truncate rounded-full px-3 py-1 text-xs text-muted">
+      {hint.press}
+      {t('hint.colon')}
+      <span class="font-medium text-ink-strong">{hint.does}</span>
+    </p>
   );
 }
 
@@ -259,14 +304,10 @@ function Problem({ editor }: { editor: Editor }) {
 }
 
 /**
- * The properties at the right: the panel shown, and the rail at the right edge that picks it. Folding moves the panel
- * out under the rail (`reflow`, by transform), and the view takes the room once it is out.
+ * Folding a pane as a reflow: it moves out of sight by transform, and only then gives its room back (`out`), so the
+ * view resizes once. Unfolding gives the room at once and moves the pane in.
  */
-function Dock({ editor, wide, panels, panel, children }: { editor: Editor; wide: boolean; panels: Editor['panels']; panel: string; children: ComponentChildren }) {
-  const [width, setWidth] = useState(320);
-  const [paneHeight, setPaneHeight] = useState(200);
-  const open = editor.dockOpen.value;
-  // Out: the panel moved out of sight; it gives its room back only then
+function useFold(open: boolean) {
   const [out, setOut] = useState(!open);
   const [shown, setShown] = useState(open);
   useEffect(() => {
@@ -279,22 +320,45 @@ function Dock({ editor, wide, panels, panel, children }: { editor: Editor; wide:
       if (matchMedia('(prefers-reduced-motion: reduce)').matches) setOut(true);
     }
   }, [open]);
-  const current = panels.find((p) => p.id === panel);
-  const panes = wide ? editor.panels.filter((p) => p.pane) : [];
+  return { out, shown, end: (e: TransitionEvent) => e.target === e.currentTarget && !open && setOut(true) };
+}
+
+const MOVES = 'transition-[translate,opacity] duration-(--reflow) ease-(--ease-out) motion-reduce:transition-none';
+
+const railItems = (panels: Panel[]) => panels.map((p) => ({ id: p.id, label: p.title(), icon: p.icon }));
+
+function pick(editor: Editor, id: string) {
+  editor.panel.value = id;
+  editor.dockOpen.value = true;
+}
+
+/** The fold button of the properties: what it does in its name, its arrow pointing the way the pane goes */
+function FoldButton({ editor, way }: { editor: Editor; way: 'right' | 'down' }) {
+  const open = editor.dockOpen.value;
+  const turn = way === 'right' ? (open ? '' : 'rotate-180') : open ? 'rotate-90' : '-rotate-90';
+  return (
+    <IconButton size="dense" label={t(open ? 'dock.fold' : 'dock.unfold')} class="text-muted hover:text-ink" onClick={() => (editor.dockOpen.value = !open)}>
+      <CommandIcon icon={ICONS.fold} class={cx('size-4 transition-transform duration-300', turn)} />
+    </IconButton>
+  );
+}
+
+/** Beside the view: the panes (the scene's tree), the panel shown, and the rail at the right edge that picks it */
+function Dock({ editor, panels, panel, panes, head, children }: { editor: Editor; panels: Panel[]; panel: Panel | undefined; panes: Panel[]; head: ComponentChildren; children: ComponentChildren }) {
+  const [width, setWidth] = useState(320);
+  const [paneHeight, setPaneHeight] = useState(200);
+  const open = editor.dockOpen.value;
+  const fold = useFold(open);
   return (
     <>
-      {!out && <Divider label={t('resize.dock')} orientation="vertical" value={width} min={260} max={560} grows="left" onChange={setWidth} />}
+      {!fold.out && <Divider label={t('resize.dock')} orientation="vertical" value={width} min={260} max={560} grows="left" onChange={setWidth} />}
       <aside class="flex shrink-0" aria-label={t('properties')}>
-        {!out && (
-          <div
-            class={cx('flex min-h-0 flex-col transition-[translate,opacity] duration-[var(--reflow)] ease-[var(--ease-out)] motion-reduce:transition-none', !shown && 'translate-x-full opacity-0')}
-            style={{ width: `${width}px` }}
-            onTransitionEnd={(e) => e.target === e.currentTarget && !open && setOut(true)}
-          >
+        {!fold.out && (
+          <div class={cx('flex min-h-0 flex-col', MOVES, !fold.shown && 'translate-x-full opacity-0')} style={{ width: `${width}px` }} onTransitionEnd={fold.end}>
             {panes.map((p) => (
               <Fragment key={p.id}>
                 <section class="flex min-h-0 flex-col" style={{ height: `${paneHeight}px` }} aria-label={p.title()}>
-                  <PaneHead title={p.title()} />
+                  <PaneHead icon={<CommandIcon icon={p.icon} />} title={p.title()} />
                   <div class="scroll-thin min-h-0 flex-1 overflow-y-auto">
                     <p.view editor={editor} />
                   </div>
@@ -302,41 +366,46 @@ function Dock({ editor, wide, panels, panel, children }: { editor: Editor; wide:
                 <Divider label={t('resize.pane', { name: p.title() })} orientation="horizontal" value={paneHeight} min={96} max={520} grows="down" onChange={setPaneHeight} />
               </Fragment>
             ))}
-            <section class="flex min-h-0 flex-1 flex-col" aria-label={current?.title()}>
-              <PaneHead title={current?.title() ?? ''} />
+            <section class="flex min-h-0 flex-1 flex-col" aria-label={panel?.title()}>
+              {head}
               <div class="scroll-thin min-h-0 flex-1 overflow-y-auto">{children}</div>
             </section>
           </div>
         )}
-        <nav class="relative z-10 flex w-10 flex-col items-center gap-0.5 border-l border-line bg-canvas py-1.5" aria-label={t('panels')}>
-          {panels.map((p) => {
-            const on = open && p.id === panel;
-            return (
-              <IconButton
-                key={p.id}
-                size="dense"
-                label={p.title()}
-                aria-current={on ? 'true' : undefined}
-                class={cx(on && 'bg-accent-soft text-ink-strong')}
-                onClick={() => {
-                  editor.panel.value = p.id;
-                  editor.dockOpen.value = true;
-                }}
-              >
-                <CommandIcon icon={p.icon} />
-              </IconButton>
-            );
-          })}
-          <IconButton size="dense" label={t(open ? 'dock.fold' : 'dock.unfold')} class="mt-auto" onClick={() => (editor.dockOpen.value = !open)}>
-            <CommandIcon icon={ICONS.fold} class={cx('size-4 transition-transform duration-300', !open && 'rotate-180')} />
-          </IconButton>
+        <nav class="relative z-10 flex w-11 flex-col items-center border-l border-line bg-canvas py-1.5" aria-label={t('panels')}>
+          <IconBar items={railItems(panels)} current={open ? (panel?.id ?? null) : null} onPick={(id) => pick(editor, id)} label={t('panels')} vertical />
+          <div class="mt-auto">
+            <FoldButton editor={editor} way="right" />
+          </div>
         </nav>
       </aside>
     </>
   );
 }
 
-/** At the bottom: what to press now and what it does, and what is selected */
+/** Under the view: the panels' icons, then the panel shown, its height dragged at its top edge */
+function Sheet({ editor, panels, panel, head, children }: { editor: Editor; panels: Panel[]; panel: Panel | undefined; head: ComponentChildren; children: ComponentChildren }) {
+  const [height, setHeight] = useState(() => Math.round(innerHeight * 0.4));
+  const open = editor.dockOpen.value;
+  const fold = useFold(open);
+  return (
+    <section class="relative flex shrink-0 flex-col border-t border-line bg-canvas" aria-label={t('properties')}>
+      {!fold.out && <Divider label={t('resize.dock')} orientation="horizontal" value={height} min={140} max={Math.round(innerHeight * 0.75)} grows="up" onChange={setHeight} />}
+      <nav class="flex h-11 shrink-0 items-center gap-1 px-1.5 pointer-coarse:h-13" aria-label={t('panels')}>
+        <IconBar items={railItems(panels)} current={open ? (panel?.id ?? null) : null} onPick={(id) => pick(editor, id)} label={t('panels')} class="min-w-0 flex-1 overflow-x-auto" />
+        <FoldButton editor={editor} way="down" />
+      </nav>
+      {!fold.out && (
+        <div class={cx('flex min-h-0 flex-col border-t border-line', MOVES, !fold.shown && 'translate-y-full opacity-0')} style={{ height: `${height}px` }} onTransitionEnd={fold.end}>
+          {head}
+          <div class="scroll-thin min-h-0 flex-1 overflow-y-auto">{children}</div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** At the bottom, with a mouse: what to press now and what it does, and what is selected */
 function StatusBar({ editor }: { editor: Editor }) {
   const { store } = editor;
   const tool = editor.tool(store.tool.value);
@@ -345,7 +414,7 @@ function StatusBar({ editor }: { editor: Editor }) {
         { press: t('press.click'), does: t('hint.focus') },
         { press: 'Esc', does: t('hint.stop') }
       ]
-    : (tool?.hints() ?? []);
+    : (tool?.hints(false) ?? []);
   const id = store.selected.value;
   const selected = id ? store.scene.value.objects[id]?.name : null;
   return (

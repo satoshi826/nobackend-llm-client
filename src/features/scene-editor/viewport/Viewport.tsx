@@ -10,8 +10,10 @@ import { PreviewEnvironment } from '../three/environment';
 import type { PreviewDrawer } from './drawer';
 import { Overlay } from './overlay';
 
-/** Room left around the frame of the picture, in CSS pixels */
+/** Room left above and below the frame of the picture, in CSS pixels */
 const MARGIN = 20;
+/** Room at each side, past the tools floating over the left edge, so the frame stays in the middle */
+const MARGIN_SIDE = 60;
 
 /** The object at the top of the scene that an object belongs to */
 function topOf(state: SceneState, id: string): string {
@@ -41,7 +43,7 @@ export function Viewport({ editor, makeDrawer, children }: { editor: Editor; mak
       const state = store.state;
       const r = state.render.width / state.render.height;
       if (store.through.value) {
-        const room = { width: Math.max(size.width - 2 * MARGIN, 1), height: Math.max(size.height - 2 * MARGIN, 1) };
+        const room = { width: Math.max(size.width - 2 * MARGIN_SIDE, 1), height: Math.max(size.height - 2 * MARGIN, 1) };
         const fw = Math.min(room.width, room.height * r);
         const fh = fw / r;
         const next = { left: (size.width - fw) / 2, top: (size.height - fh) / 2, width: fw, height: fh };
@@ -50,8 +52,13 @@ export function Viewport({ editor, makeDrawer, children }: { editor: Editor; mak
         overlay.showShot(null, r);
       } else {
         setFrame(null);
-        overlay.setCamera(store.view.value, 1);
-        overlay.showShot(state.camera, r);
+        const view = store.view.value;
+        overlay.setCamera(view, 1);
+        // Seen from where it stands, the shot's camera would be lines across the view's edges
+        const { position, target } = state.camera;
+        const apart = Math.hypot(...view.position.map((v, i) => v - (position[i] ?? 0)));
+        const reach = Math.hypot(...target.map((v, i) => v - (position[i] ?? 0)));
+        overlay.showShot(apart > reach * 1e-3 ? state.camera : null, r);
       }
       if (version !== store.models.version) {
         version = store.models.version;

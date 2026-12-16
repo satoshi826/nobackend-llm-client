@@ -23,7 +23,7 @@ function search(editor: Editor, query: string): Result[] {
     ...editor.panels.flatMap((p) => (p.fields?.() ?? []).map((f): Result => ({ kind: 'field', panel: p.id, field: f.field, title: f.title, where: p.title(), icon: p.icon })))
   ];
   const words = folded(query).split(/\s+/).filter(Boolean);
-  if (!words.length) return all.filter((r) => r.kind === 'command');
+  if (!words.length) return all.filter((r) => r.kind === 'command' && !r.command.typed);
   const order = { command: 0, panel: 1, field: 2 };
   return all
     .map((r) => ({ r, name: folded(r.title), text: folded(`${r.title} ${r.kind === 'field' ? r.where : ''} ${r.kind === 'command' ? r.command.id : ''}`) }))

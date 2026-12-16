@@ -1,11 +1,12 @@
 // Layout: placing a scene, its camera, light and materials, and rendering it. The editor's first extension; the
 // others (animation, modelling) register beside it in extensions/index.ts.
 import type { Command, Extension, Hint, Tool } from '../../core/editor';
+import { PRESETS } from '../../../../lib/scene/presets';
 import { ICONS } from '../../icons';
 import { t } from '../../texts';
 import { CameraPanel } from './panels/CameraPanel';
 import { LightPanel } from './panels/LightPanel';
-import { MaterialPanel, MATERIAL_FIELDS } from './panels/MaterialPanel';
+import { applyLook, MaterialPanel, MATERIAL_FIELDS, shownMaterial } from './panels/MaterialPanel';
 import { ObjectPanel } from './panels/ObjectPanel';
 import { OutputPanel } from './panels/OutputPanel';
 import { ScenePanel } from './panels/ScenePanel';
@@ -45,26 +46,47 @@ const commands: Command[] = [
   { id: 'object.floor', title: () => t('cmd.floor'), icon: 'arrow-down', when: hasSelection, run: (e) => e.store.selected.value && e.store.dropToFloor(e.store.selected.value) },
   { id: 'view.frame', title: () => t('cmd.frame'), icon: ICONS.frame, keys: ['f'], when: hasObjects, run: (e) => e.store.frameSelection() },
   { id: 'view.through', title: () => t('cmd.through'), icon: ICONS.through, on: (e) => e.store.through.value, run: (e) => e.store.lookThrough(!e.store.through.value) },
-  { id: 'camera.toView', title: () => t('cmd.shotToView'), icon: ICONS.camera, when: (e) => !e.store.through.value, run: (e) => e.store.shotToView() },
+  { id: 'camera.toView', title: () => t('cmd.shotToView'), icon: ICONS.toView, when: (e) => !e.store.through.value, run: (e) => e.store.shotToView() },
   { id: 'camera.pickFocus', title: () => t('cmd.pickFocus'), icon: ICONS.focus, when: hasObjects, on: (e) => e.store.pickingFocus.value, run: (e) => e.store.pickFocus(!e.store.pickingFocus.value) },
   { id: 'camera.focusTarget', title: () => t('cmd.focusTarget'), icon: ICONS.target, run: (e) => e.store.focusOnTarget() },
   { id: 'light.loadImage', title: () => t('cmd.loadHdr'), icon: 'upload', run: (e) => e.pick('environment') },
-  { id: 'render', title: () => t('cmd.render'), icon: ICONS.output, keys: ['mod+enter'], when: (e) => !!e.host.renderer && e.store.scene.value.roots.length > 0, run: (e) => (e.rendering.value = true) },
-  { id: 'search', title: () => t('cmd.search'), icon: 'search', keys: ['mod+k'], run: (e) => (e.searching.value = true) }
+  { id: 'render', title: () => t('cmd.render'), icon: ICONS.render, keys: ['mod+enter'], when: (e) => !!e.host.renderer && e.store.scene.value.roots.length > 0, run: (e) => (e.rendering.value = true) },
+  { id: 'search', title: () => t('cmd.search'), icon: 'search', keys: ['mod+k'], run: (e) => (e.searching.value = true) },
+  // Each preset by name, so the search finds a look ("ガラス") and gives it to the material shown
+  ...PRESETS.map(
+    (p): Command => ({
+      id: `material.${p}`,
+      title: () => t('cmd.preset', { name: t(`preset.${p}`) }),
+      icon: ICONS.material,
+      typed: true,
+      when: (e) => !!shownMaterial(e.store),
+      run: (e) => {
+        const id = shownMaterial(e.store);
+        if (id) applyLook(e.store, id, p);
+      }
+    })
+  )
 ];
 
-const viewHints = (): Hint[] => [
-  { press: t('press.click'), does: t('hint.select') },
-  { press: t('press.drag'), does: t('hint.orbit') },
-  { press: t('press.wheel'), does: t('hint.zoom') },
-  { press: 'F', does: t('hint.frame') }
-];
+const viewHints = (touch: boolean): Hint[] =>
+  touch
+    ? [
+        { press: t('press.tap'), does: t('hint.select') },
+        { press: t('press.drag'), does: t('hint.orbit') },
+        { press: t('press.pinch'), does: t('hint.zoom') }
+      ]
+    : [
+        { press: t('press.click'), does: t('hint.select') },
+        { press: t('press.drag'), does: t('hint.orbit') },
+        { press: t('press.wheel'), does: t('hint.zoom') },
+        { press: 'F', does: t('hint.frame') }
+      ];
 
 const tools: Tool[] = [
   { id: 'select', title: () => t('tool.select'), icon: ICONS.select, key: 'q', gizmo: null, hints: viewHints },
-  { id: 'move', title: () => t('tool.move'), icon: ICONS.move, key: 'w', gizmo: 'translate', hints: () => [{ press: t('press.dragArrow'), does: t('hint.move') }, ...viewHints()] },
-  { id: 'rotate', title: () => t('tool.rotate'), icon: ICONS.rotate, key: 'e', gizmo: 'rotate', hints: () => [{ press: t('press.dragRing'), does: t('hint.rotate') }, ...viewHints()] },
-  { id: 'scale', title: () => t('tool.scale'), icon: ICONS.scale, key: 'r', gizmo: 'scale', hints: () => [{ press: t('press.dragHandle'), does: t('hint.scale') }, ...viewHints()] }
+  { id: 'move', title: () => t('tool.move'), icon: ICONS.move, key: 'w', gizmo: 'translate', hints: (touch) => [{ press: t('press.dragArrow'), does: t('hint.move') }, ...viewHints(touch)] },
+  { id: 'rotate', title: () => t('tool.rotate'), icon: ICONS.rotate, key: 'e', gizmo: 'rotate', hints: (touch) => [{ press: t('press.dragRing'), does: t('hint.rotate') }, ...viewHints(touch)] },
+  { id: 'scale', title: () => t('tool.scale'), icon: ICONS.scale, key: 'r', gizmo: 'scale', hints: (touch) => [{ press: t('press.dragHandle'), does: t('hint.scale') }, ...viewHints(touch)] }
 ];
 
 export const layout: Extension = {
@@ -76,7 +98,7 @@ export const layout: Extension = {
     {
       id: 'object',
       title: () => t('panel.object'),
-      icon: ICONS.cube,
+      icon: ICONS.object,
       view: ObjectPanel,
       selection: true,
       fields: () => (['object.position', 'object.rotation', 'object.scale'] as const).map((f) => ({ field: f, title: t(f) }))

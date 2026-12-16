@@ -16,6 +16,14 @@ export const ICONS = {
   undo: { d: 'M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3' },
   redo: { d: 'M15 14l5-5-5-5M20 9H10a6 6 0 0 0 0 12h3' },
   focus: { d: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM4 8V4h4M20 8V4h-4M4 16v4h4M20 16v4h-4' },
+  /** The object's panel: an object's box with its handles */
+  object: { d: 'M7 5h10M7 19h10M5 7v10M19 7v10M3 3h4v4H3ZM17 3h4v4h-4ZM3 17h4v4H3ZM17 17h4v4h-4Z' },
+  /** A part made of faces (a mesh, in the scene's tree) */
+  mesh: { d: 'M12 3 3 19h18L12 3ZM7.5 11h9M12 3l-4.5 8L12 19l4.5-8L12 3Z' },
+  /** Set the shot's camera to the view: a camera with an arrow into it */
+  toView: { d: 'M3 8h12v9H3ZM15 11l6-3v9l-6-3M6 12.5h5M9 10l2.5 2.5L9 15' },
+  /** Render: a lens's aperture */
+  render: { d: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM14.3 3.3l-4.8 8.3M20.2 8.4h-9.6M18.2 18.5l-4.8-8.3M9.7 20.7l4.8-8.3M3.8 15.6h9.6M5.8 5.5l4.8 8.3' },
   target: { d: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z' },
   frame: { d: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5' },
   through: { d: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12ZM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z' },

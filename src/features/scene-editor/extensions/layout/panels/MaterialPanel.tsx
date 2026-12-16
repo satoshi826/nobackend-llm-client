@@ -1,12 +1,16 @@
-// The materials of the selected object: a preset in one press, then its values
-import { Chip, ColorField, EmptyState, NumberField, PropRow, Section, Select } from '../../../../../components/ui';
+// The materials of the selected object: its look picked from the presets, then its values
+import { ColorField, NumberField, PropRow, Section, Select } from '../../../../../components/ui';
 import { Switch } from '../../../../../components/settings/settings-ui';
 import { formatNumber } from '../../../../../lib/i18n';
 import { hexOf, linearOf } from '../../../../../lib/scene/color';
 import { materialsUnder, type MaterialValues } from '../../../../../lib/scene/model';
-import { applyPreset, PRESETS, presetOf } from '../../../../../lib/scene/presets';
+import { applyPreset, type Preset } from '../../../../../lib/scene/presets';
 import type { Editor } from '../../../core/editor';
+import type { EditorStore } from '../../../store';
+import { ICONS } from '../../../icons';
 import { t } from '../../../texts';
+import { Empty } from '../../../workspace/parts';
+import { MaterialPicker } from './MaterialPicker';
 
 /** The rows the command search finds */
 export const MATERIAL_FIELDS = [
@@ -25,6 +29,22 @@ export const MATERIAL_FIELDS = [
 /** The rows under More */
 const MORE: readonly string[] = ['material.dispersion', 'material.clearcoat', 'material.sheen', 'material.emission'];
 
+/** The material the panel shows: the one chosen among the selected object's, else its first */
+export function shownMaterial(store: EditorStore): string | undefined {
+  const object = store.selected.value;
+  const materials = object ? materialsUnder(store.scene.value, object) : [];
+  const chosen = store.material.value;
+  return chosen && materials.includes(chosen) ? chosen : materials[0];
+}
+
+/** Gives the material a preset's look, keeping its name (and its colour, where the preset has none of its own) */
+export function applyLook(store: EditorStore, id: string, preset: Preset): void {
+  store.update((s) => {
+    const m = s.materials[id];
+    return m ? { ...s, materials: { ...s.materials, [id]: applyPreset(m, preset) } } : s;
+  });
+}
+
 const two = (v: number) => formatNumber(v, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export function MaterialPanel({ editor }: { editor: Editor }) {
@@ -32,14 +52,10 @@ export function MaterialPanel({ editor }: { editor: Editor }) {
   const state = store.scene.value;
   const object = store.selected.value;
   const materials = object ? materialsUnder(state, object) : [];
-  const id = store.material.value && materials.includes(store.material.value) ? store.material.value : materials[0];
+  const id = shownMaterial(store);
   const values = id ? state.materials[id] : undefined;
   if (!id || !values)
-    return (
-      <EmptyState compact class="py-6">
-        {t(object ? 'material.noneHere' : 'object.none')}
-      </EmptyState>
-    );
+    return <Empty icon={ICONS.material}>{t(object ? 'material.noneHere' : 'object.none')}</Empty>;
   const set = (change: Partial<MaterialValues>, key: string) =>
     store.update((s) => {
       const m = s.materials[id];
@@ -48,11 +64,10 @@ export function MaterialPanel({ editor }: { editor: Editor }) {
   const unit = (key: 'metallic' | 'roughness' | 'transmission' | 'clearcoat' | 'clearcoatRoughness' | 'sheenRoughness') => (
     <NumberField label={t(`material.${key}`)} value={values[key]} min={0} max={1} format={two} onChange={(v) => set({ [key]: v }, key)} />
   );
-  const active = presetOf(values);
   const glass = values.transmission > 0;
   return (
     <>
-      <Section title={values.name || t('material.title')}>
+      <Section title={t('material.surface')}>
         {materials.length > 1 && (
           <PropRow label={t('material.which')}>
             <Select compact aria-label={t('material.which')} class="w-full" value={id} onChange={(e) => (store.material.value = e.currentTarget.value)}>
@@ -64,14 +79,8 @@ export function MaterialPanel({ editor }: { editor: Editor }) {
             </Select>
           </PropRow>
         )}
-        <PropRow label={t('material.preset')} field="material.preset" below>
-          <div class="flex flex-wrap gap-1" role="group" aria-label={t('material.preset')}>
-            {PRESETS.map((p) => (
-              <Chip key={p} on={active === p} aria-pressed={active === p} class="h-6 px-2.5 pointer-coarse:h-8" onClick={() => store.update((s) => ({ ...s, materials: { ...s.materials, [id]: applyPreset(values, p) } }))}>
-                {t(`preset.${p}`)}
-              </Chip>
-            ))}
-          </div>
+        <PropRow label={t('material.preset')} field="material.preset">
+          <MaterialPicker values={values} onPick={(p) => applyLook(store, id, p)} />
         </PropRow>
         <PropRow label={t('material.color')} field="material.color">
           <ColorField label={t('material.color')} value={hexOf(values.baseColor)} onChange={(hex) => set({ baseColor: linearOf(hex) }, 'color')} />

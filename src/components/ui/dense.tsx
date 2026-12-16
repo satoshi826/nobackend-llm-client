@@ -7,17 +7,29 @@ import { Collapse } from './disclosure';
 import { HelpTip } from './help';
 import { Chevron } from './icons';
 
-/** A pane's heading: its name small and quiet, its actions at the right */
-export function PaneHead({ title, children }: { title: string; children?: ComponentChildren }) {
+/**
+ * A pane's heading: its icon and name (what the pane is), then, quieter, what it shows now (the selected object), and
+ * its actions at the right. The strongest line of a pane; sections and rows sit under it.
+ */
+export function PaneHead({ icon, title, detail, children }: { icon?: ComponentChildren; title: string; detail?: string; children?: ComponentChildren }) {
   return (
-    <div class="flex h-8 shrink-0 items-center gap-1 border-b border-line pr-1.5 pl-3 text-[11px] font-semibold text-faint">
-      <h2 class="mr-auto truncate">{title}</h2>
+    <div class="flex h-9 shrink-0 items-center gap-2 border-b border-line pr-1.5 pl-3">
+      {icon && <span class="shrink-0 text-muted [&>svg]:size-4">{icon}</span>}
+      <h2 class="flex min-w-0 flex-1 items-baseline gap-2">
+        <span class="shrink-0 text-[13px] font-semibold text-ink-strong">{title}</span>
+        {detail && <span class="truncate text-xs text-muted">{detail}</span>}
+      </h2>
       {children}
     </div>
   );
 }
 
-/** A group of rows under a heading that folds it (the chevron at the right end), divided from the next by a line */
+/**
+ * A group of rows under a heading that folds it (the chevron at the right end), divided from the next by a line. Its
+ * rows share one label column, as wide as the longest name up to 45 % of the row, so names are not cut short
+ * where there is room; what is not a row takes the whole width. Rows stop at 36 rem, so a control is not stretched
+ * across a wide pane.
+ */
 export function Section({ title, defaultOpen = true, openWhen, children }: { title: string; defaultOpen?: boolean; /** Opens it as it turns true (a search that leads into it) */ openWhen?: boolean; children: ComponentChildren }) {
   const [open, setOpen] = useState(defaultOpen);
   useEffect(() => {
@@ -26,12 +38,12 @@ export function Section({ title, defaultOpen = true, openWhen, children }: { tit
   return (
     <section class="border-b border-line">
       <h3>
-        <button type="button" aria-expanded={open} class="flex h-8 w-full items-center gap-2 px-3 text-left text-xs font-semibold text-ink-strong transition-colors duration-200 hover:bg-glass" onClick={() => setOpen(!open)}>
+        <button type="button" aria-expanded={open} class="flex h-8 w-full items-center gap-2 px-3 text-left text-xs font-medium text-ink transition-colors duration-200 hover:bg-glass pointer-coarse:h-10" onClick={() => setOpen(!open)}>
           <span class="min-w-0 flex-1 truncate">{title}</span>
           <Chevron open={open} />
         </button>
       </h3>
-      <Collapse open={open} class="space-y-1 px-3 pb-3">
+      <Collapse open={open} class="grid max-w-[36rem] grid-cols-[fit-content(45%)_minmax(0,1fr)] gap-x-3 gap-y-1 px-3 pb-3 [&>*]:col-span-2">
         {children}
       </Collapse>
     </section>
@@ -39,12 +51,12 @@ export function Section({ title, defaultOpen = true, openWhen, children }: { tit
 }
 
 /**
- * A setting: its name in the label column, its control in the other. `field` names the row for the command search,
- * which takes the user to it. A wide control (`below`) takes the whole row under the name.
+ * A setting: its name in the section's label column, its control in the other. `field` names the row for the command
+ * search, which takes the user to it. A wide control (`below`) takes the whole row under the name.
  */
 export function PropRow({ label, field, help, below, children }: { label: string; field?: string; help?: string; below?: boolean; children: ComponentChildren }) {
   return (
-    <div data-field={field} class={cx('min-w-0', below ? 'space-y-1 py-0.5' : 'grid grid-cols-[4.5rem_minmax(0,1fr)] items-center gap-2')}>
+    <div data-field={field} class={cx('min-w-0', below ? 'space-y-1 py-0.5' : 'grid grid-cols-subgrid items-center')}>
       <span class="flex min-h-6 min-w-0 items-center gap-1 text-xs text-muted pointer-coarse:min-h-8">
         <span class="truncate">{label}</span>
         {help && <HelpTip label={label} text={help} />}

@@ -189,38 +189,26 @@ What was kept, each with the same bits run to run (`measure.ts determinism`: all
     as before (counted) and take longer: the compiler's choices again (the leaf's loop was written three ways;
     each moves other scenes by as much).
 
-- **A segment's work as three kernels, the faster form found by timing** (−40% over the scenes: −18% from
-  the one kernel's new form, a further −27% from the three). The walk through the trees for the paths' rays, the surfaces, the walk for the ways
-  to a light: each a kernel over the paths (`trace`, `shade`, `shadow` in `gpu/shader.ts`), 96 bytes a path
-  between them.
-  - Small kernels: the walk's loop has few values to keep alive around it. The one kernel gained 18% from the
-    same cause when the ways to a light were followed after the surface's code and not inside it (most images
-    changed in their last bits there: the light is summed in another order).
+- **A segment's work as three kernels** (−27% over the scenes against one kernel that did the whole segment). The
+  walk through the trees for the paths' rays, the surfaces, the walk for the ways to a light: each a kernel over
+  the paths (`trace`, `shade`, `shadow` in `gpu/shader.ts`), 96 bytes a path between them.
+  - Small kernels: the walk's loop has few values to keep alive around it.
   - The third kernel works only on the paths that have a way to follow, packed into a line: its groups of
     threads are full of work or have none (8% less time than with all paths in it; that walk is a fifth to a third of the time where
     the scene has lamps to look for). The order in the line is not the same run to run; a path's result does
     not depend on it.
-  - The one kernel stays, written as the same three steps, and the two forms give the same bits (`measure.ts
-    determinism`; all sixteen scenes of the bench) and leave the paths and the image in the same state after a
-    dispatch. So the renderer takes dispatches by turns, times them and keeps the faster form for the scene:
-    no table of GPUs, nothing to see in the image, and what is safe can be checked on one machine. The render
-    does not wait for the three kernels' compile; the one kernel works until they are there. Here the three win
-    in fourteen scenes and are level in two (the textured panels, the field of instances: little walking, much
-    shading).
-  - The trial is of 100 ms of each form, or 25 ms where one is faster by a fifth, once for a scene and its
-    features (kept with the scene in the renderer). It leaves out a render's first three passes and weighs by
-    time: timed over four dispatches from the start, it took the slower form in two scenes whenever the page
-    was new (the dispatches at a short render's end have little to do and say nothing). While it lasts the
-    render runs between the two forms' speeds, each dispatch waited for (the textured panels: 5.3 ms a sample,
-    not 4.5). The table's last column is `--kernels=three`, the panels `one`: the speed after the trial. The
-    bench's page makes a new renderer for each run, so its own-choice runs hold a trial each (−24.5% over the
-    scenes against −27.5%).
-  - What it costs: two forms to keep the same (one test compares them), three more kernels to compile for a
-    scene's features, and while the three work 96 bytes more a path (88 MB at 1,280×720 beside the paths'
-    59 MB; a tile holds two thirds of the pixels where a buffer's limit sets its size).
-  - The size of a group of threads is as invisible in the image (16, 64 and 256 give the same bits). With the
-    three kernels 16 takes 45% longer than 64 here and 256 takes 5% longer, so 64 stays; a choice by timing
-    would need the kernels compiled once for each size and is not built.
+  - The one kernel is gone, and with it the trial that timed the two forms and kept the faster for a scene.
+    Measured before it went (the sixteen scenes, 1,280×720): the one kernel was slower in fourteen (+7% to +84%,
+    +33% over the scenes) and level in two (the textured panels +1%, the field of instances +4%); the trial
+    chose the three in every scene and took 0% to 23% of a short render (the textured panels: 5.75 ms a sample,
+    4.52 without it). Under a picture of the sky the two forms differed in the last bit of 1 to 7 pixels of
+    65,536, and the trial chose by time, so two runs could differ: with one form they cannot.
+  - What it costs: 96 bytes more a path (88 MB at 1,280×720 beside the paths' 59 MB; a tile holds two thirds of
+    the pixels where a buffer's limit sets its size). The wait for a render's first two samples in a new page is
+    what it was with the trial (the textured panels 67 ms, the glass balls 110 ms, the sky balls 350 ms).
+  - The size of a group of threads is as invisible in the image (16, 64 and 256 give the same bits). 16 takes
+    45% longer than 64 here and 256 takes 5% longer, so 64 stays; a choice by timing would need the kernels
+    compiled once for each size and is not built.
 
 - **The hot loops have a constant bound** (the walks through the trees, the searches in the lights' tables): the
   same bits and the same time here. Chrome adds a counter of its own to a loop it cannot prove finite, and that
@@ -289,7 +277,7 @@ SHaRC). It is the one thing here that changes the converged image, and it does n
   (time × relMSE −91%) and a mean 3.5% high in the open room, growing with the samples: cells learning from
   cells. Not kept. Nor a form in which the cells took in every 8 passes (a little faster, and the image changed
   with the tiles and with the samples reached at a time).
-- What it costs and what is missing: three kernels only (no trial of the forms) and two small ones more to
+- What it costs and what is missing: two small kernels more to
   compile; 48 MB of cells and 48 bytes a path; no checkpoints; a fixed number of cells (2^20: two places that
   fall on one cell are found out and the cell is not used); light that the caustics' kernel brings is not in
   the cells; a camera that moves starts the cells again. Renders without it: the same bits, and the bench's
@@ -324,8 +312,8 @@ Time × relMSE against the render without the cache (`measure.ts cache`, a new p
 | Lamp balls | +11% | goes | +7% | +2% |
 | Caustics: the sun | +15% | goes | +8% | +2% |
 
-- Where it goes, the render has paid for the cache over 16 samples and for finding its kernels again (the two
-  forms are timed anew): 1% to 3% of a render of 256 samples, 3% to 8% of one of 64. The kernels without the
+- Where it goes, the render has paid for the cache over 16 samples: 1% to 3% of a render of 256 samples, 3% to 8%
+  of one of 64 (measured with the trial of the two forms of kernels, timed anew after the switch). The kernels without the
   cache are compiled from the render's start, so the switch does not wait for them.
 - Where it is wrong: it keeps the cache in the two caustics scenes whose noise is the light's kernel's, which the
   samples judged do not hold (+4%, +7%), and lets it go where it gained a little (the sky balls −8%, the panes
@@ -377,8 +365,8 @@ Not tried, and why:
 - **Paths sorted before the walk** (by where they are or how long their rays will be), so that a group's threads
   finish together: the waiting in the first kernel is still there (the numbers above), and packing gets none of
   it back, since every path has a ray. A sort costs a pass over the paths each segment.
-- **Other GPUs**: every number here is of one Apple GPU. The same bits in both forms and in every group size make
-  the choice safe anywhere; whether the three kernels or another group size win elsewhere is not known.
+- **Other GPUs**: every number here is of one Apple GPU. The same bits in every group size make that choice safe
+  anywhere; whether another group size wins elsewhere is not known.
 - **A cache of the light at surfaces, path guiding**: a stage of their own. Both change the error of a sample,
   not its time, and the first changes the converged image by a little, so they need a long reference and the
   error tables of this file, not the bench.
@@ -634,9 +622,6 @@ and 256 samples, then the reference).
   - The eye's glints of the sun's disc and of small lamps on glass and water: single bright pixels at 256 samples
     (`caustic_prism_sun` 0.53, `caustic_fog_sun` 0.071, `caustic_prism_small`).
   - In fog, under a light without a size, a shaft seen through glass or in a mirror is not drawn.
-  - Under a picture of the sky, one kernel and three kernels differ in the last bit of 1 to 7 pixels of 65,536
-    (`sky_balls`, `caustic_sky`, `caustic_prism_sky`; 256×256, 40 samples), and the render picks between them by
-    time, so two runs can differ so. It was so before this round; each kernel alone gives the same bits run to run.
   - `caustic_water_sun_wide` reads 0.9978 over the water (whole image 0.9991) and `caustic_sun_wide` 0.9983 at
     every count.
 
@@ -1517,8 +1502,8 @@ Each of these gives the image of the first run bit for bit, on the same machine 
 
 - a second run
 - in a worker, with an OffscreenCanvas
-- slices of 4,096 pixels with 1 segment a dispatch; the whole image with 32 segments; tiles of 10,000 pixels; tiles of
-  7,777 pixels with slices of 1,024 and 3 segments; a time budget of 2 ms a dispatch
+- slices of 4,096 pixels; the whole image a dispatch; tiles of 10,000 pixels; tiles of 7,777 pixels with slices of
+  1,024; a time budget of 2 ms a dispatch
 - stopped after 5 passes, read back, and gone on in a new device
 - reached 16 samples at a time; reached 5 samples at a time in tiles of 10,000 pixels
 - limits faked down to the defaults
@@ -1539,5 +1524,6 @@ Another seed gives another image.
 
 ## How the work is cut up (time only; the image is the same)
 
-Cornell box, 1280×720, ms a sample, median of 3: one segment a dispatch 26.1; two 31.8; eight 48.8; thirty-two 45.3;
-slices of 65,536 pixels 34.9; time budget of 30 ms 26.5. The renderer's defaults are one segment and the time budget.
+Cornell box, 1280×720, ms a sample, median of 3: the whole image a dispatch 16.7; whether the tile is finished
+looked at every 4 passes 17.0, every 16 passes 16.5 (the default is 8); slices of 65,536 pixels 30.0; time budget
+of 30 ms 17.0. The renderer's default is the time budget.

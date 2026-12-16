@@ -22,6 +22,13 @@ two off-the-shelf renderers. Nothing here is part of the app.
 `node --no-warnings=ExperimentalWarning scripts/pathtracer/cpu.ts --seeds 1`, then the same with `measure.ts`
 (about 40 minutes; `measure.ts speed` for one section). They need `trial/` set up as below.
 
+## The same bits
+
+- One scene, one camera and one set of options give the same image bit for bit on one device and browser,
+  however the work is cut up (tiles, slices, the time budget, checkpoints).
+- Nothing measured while rendering (time, the GPU's speed) chooses between programs or settings that give
+  different bits.
+
 ## What an image may change
 
 - The mean over the whole image, and over a region where the change moves light, may differ from the exact image's by

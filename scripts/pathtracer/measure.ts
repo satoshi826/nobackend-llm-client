@@ -322,14 +322,10 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
     const variants: Record<string, Config> = {
       'a second run': base,
       'in a worker, with an OffscreenCanvas': { ...base, where: 'ours-worker' },
-      'slices of 4,096 pixels, 1 segment a dispatch': { ...base, schedule: { slicePixels: 4096, segments: 1 } },
-      'the whole image a dispatch, 32 segments': { ...base, schedule: { slicePixels: 65536, segments: 32 } },
-      'one kernel': { ...base, schedule: { kernels: 'one' } },
-      'three kernels': { ...base, schedule: { kernels: 'three' } },
-      'three kernels, tiles of 7,777 pixels, slices of 1,024': { ...base, schedule: { kernels: 'three', tilePixels: 7777, slicePixels: 1024 } },
-      'three kernels, stopped after 5 passes, read back, gone on in a new device': { ...base, mode: 'resume', stopAfter: 5, schedule: { kernels: 'three', tilePixels: 30000 } },
+      'slices of 4,096 pixels': { ...base, schedule: { slicePixels: 4096 } },
+      'the whole image a dispatch': { ...base, schedule: { slicePixels: 65536 } },
       'tiles of 10,000 pixels': { ...base, schedule: { tilePixels: 10000 } },
-      'tiles of 7,777 pixels, slices of 1,024, 3 segments': { ...base, schedule: { tilePixels: 7777, slicePixels: 1024, segments: 3 } },
+      'tiles of 7,777 pixels, slices of 1,024': { ...base, schedule: { tilePixels: 7777, slicePixels: 1024 } },
       'a time budget of 2 ms a dispatch': { ...base, schedule: { budgetMs: 2 } },
       'stopped after 5 passes, read back, gone on in a new device': { ...base, mode: 'resume', stopAfter: 5, schedule: { tilePixels: 30000 } },
       'reached 16 samples at a time': { ...base, steps: 16 },
@@ -345,7 +341,7 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
     for (const scene of ['cornell', 'textured', 'materials']) {
       const own = await run(browser, { ...base, scene });
       const all = await run(browser, { ...base, scene, features: 'all' });
-      const cut = await run(browser, { ...base, scene, schedule: { tilePixels: 7777, slicePixels: 1024, segments: 3 } });
+      const cut = await run(browser, { ...base, scene, schedule: { tilePixels: 7777, slicePixels: 1024 } });
       out[`${scene}: every feature built into the shader`] = own.pixels && all.pixels ? apart(own.pixels, all.pixels) : `failed: ${own.error ?? all.error}`;
       out[`${scene}: cut up differently`] = own.ok && cut.ok ? sameBits(own.pixels, cut.pixels) : `failed: ${own.error ?? cut.error}`;
     }
@@ -395,16 +391,12 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
       'a stretch a sample (the paths of the default): a second run': [{ ...gathered, caustics: undefined }, { ...gathered, caustics: undefined }],
       'a stretch a sample: stopped after 7 passes, read back, gone on in a new device': [{ ...gathered, caustics: undefined }, { ...gathered, caustics: undefined, mode: 'resume', stopAfter: 7, schedule: { tilePixels: 30000 } }],
       'in a worker, with an OffscreenCanvas': [{ ...gathered, where: 'ours-worker' }, null],
-      'one kernel': [{ ...gathered, schedule: { kernels: 'one' } }, null],
-      'one kernel, against itself': [{ ...gathered, schedule: { kernels: 'one' } }, { ...gathered, schedule: { kernels: 'one' } }],
-      'three kernels': [{ ...gathered, schedule: { kernels: 'three' } }, null],
-      'three kernels, against themselves': [{ ...gathered, schedule: { kernels: 'three' } }, { ...gathered, schedule: { kernels: 'three' } }],
-      'tiles of 7,777 pixels, slices of 1,024, 3 segments': [{ ...gathered, schedule: { tilePixels: 7777, slicePixels: 1024, segments: 3 } }, null],
+      'tiles of 7,777 pixels, slices of 1,024': [{ ...gathered, schedule: { tilePixels: 7777, slicePixels: 1024 } }, null],
       'a time budget of 2 ms a dispatch': [{ ...gathered, schedule: { budgetMs: 2 } }, null],
       'faked default limits': [{ ...gathered, lowLimits: 'default' }, null],
       'stopped after 5 passes (in the first stretch), read back, gone on in a new device': [{ ...gathered, mode: 'resume', stopAfter: 5, schedule: { tilePixels: 30000 } }, null],
       'stopped after 60 passes, read back, gone on in a new device': [{ ...gathered, mode: 'resume', stopAfter: 60, schedule: { tilePixels: 30000 } }, null],
-      'three kernels, stopped after 37 passes, read back, gone on in a new device': [{ ...gathered, mode: 'resume', stopAfter: 37, schedule: { kernels: 'three', tilePixels: 30000 } }, null],
+      'stopped after 37 passes, read back, gone on in a new device': [{ ...gathered, mode: 'resume', stopAfter: 37, schedule: { tilePixels: 30000 } }, null],
       'reached 3 samples at a time': [{ ...gathered, steps: 3 }, null],
       'reached 5 samples at a time, in tiles of 10,000 pixels': [{ ...gathered, steps: 5, schedule: { tilePixels: 10000 } }, null],
       'reached 16 samples at a time': [{ ...gathered, steps: 16 }, null],
@@ -423,26 +415,24 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
     const firstFogged = await run(browser, fogged);
     const foggedVariants: Record<string, Config> = {
       'a second run': {},
-      'three kernels': { schedule: { kernels: 'three' } },
-      'tiles of 7,777 pixels, slices of 1,024, 3 segments': { schedule: { tilePixels: 7777, slicePixels: 1024, segments: 3 } },
+      'tiles of 7,777 pixels, slices of 1,024': { schedule: { tilePixels: 7777, slicePixels: 1024 } },
       'stopped after 5 passes, read back, gone on in a new device': { mode: 'resume', stopAfter: 5, schedule: { tilePixels: 30000 } }
     };
     for (const [name, more] of Object.entries(foggedVariants)) {
       const other = await run(browser, { ...fogged, ...more });
       out[`caustic_fog_small, the light's kernel in fog: ${name}`] = firstFogged.ok && other.ok ? sameBits(firstFogged.pixels, other.pixels) : `failed: ${firstFogged.error ?? other.error}`;
     }
-    // Photons of near wavelengths, their span shrinking stretch by stretch. With one kernel: under a picture of the
-    // sky one kernel and three differ in a few pixels' last bit, and the render picks between them by time.
-    const spanned = { ...gathered, scene: 'caustic_prism_sky', caustics: undefined, schedule: { kernels: 'one' } };
+    // Photons of near wavelengths, their span shrinking stretch by stretch, under a picture of the sky
+    const spanned = { ...gathered, scene: 'caustic_prism_sky', caustics: undefined };
     const firstSpanned = await run(browser, spanned);
     const spannedVariants: Record<string, Config> = {
       'a second run': {},
-      'tiles of 7,777 pixels, slices of 1,024, 3 segments': { schedule: { kernels: 'one', tilePixels: 7777, slicePixels: 1024, segments: 3 } },
-      'stopped after 21 passes, read back, gone on in a new device': { mode: 'resume', stopAfter: 21, schedule: { kernels: 'one', tilePixels: 30000 } }
+      'tiles of 7,777 pixels, slices of 1,024': { schedule: { tilePixels: 7777, slicePixels: 1024 } },
+      'stopped after 21 passes, read back, gone on in a new device': { mode: 'resume', stopAfter: 21, schedule: { tilePixels: 30000 } }
     };
     for (const [name, more] of Object.entries(spannedVariants)) {
       const other = await run(browser, { ...spanned, ...more });
-      out[`caustic_prism_sky, photons of near wavelengths, one kernel: ${name}`] = firstSpanned.ok && other.ok ? sameBits(firstSpanned.pixels, other.pixels) : `failed: ${firstSpanned.error ?? other.error}`;
+      out[`caustic_prism_sky, photons of near wavelengths: ${name}`] = firstSpanned.ok && other.ok ? sameBits(firstSpanned.pixels, other.pixels) : `failed: ${firstSpanned.error ?? other.error}`;
     }
     const seed = await run(browser, { ...base, seed: 2 });
     out['another seed (must differ)'] = seed.ok ? !sameBits(first.pixels, seed.pixels) : `failed: ${seed.error}`;
@@ -646,7 +636,7 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
     const variants: Record<string, Config> = {
       'a second run': small,
       'in a worker': { ...small, where: 'ours-worker' },
-      'cut up differently': { ...small, schedule: { tilePixels: 20000, slicePixels: 4096, segments: 3 } },
+      'cut up differently': { ...small, schedule: { tilePixels: 20000, slicePixels: 4096 } },
       'stopped and gone on': { ...small, mode: 'resume', stopAfter: 9, schedule: { tilePixels: 30000 } }
     };
     const bits: Record<string, unknown> = {};
@@ -964,14 +954,11 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
     const out: Record<string, number> = {};
     const base = { renderer: 'ours', scene: 'cornell', w: 1280, h: 720, bounces: 8, spp: 128, where: 'page', readback: false, warmSpp: 4, timeoutMs: 300000 };
     const cuts: Record<string, object> = {
-      'the whole image, 1 segment a dispatch': { slicePixels: 1280 * 720, segments: 1 },
-      'the whole image, 1 segment, finished looked at every 4 passes': { slicePixels: 1280 * 720, segments: 1, checkEvery: 4 },
-      'the whole image, 1 segment, finished looked at every 16 passes': { slicePixels: 1280 * 720, segments: 1, checkEvery: 16 },
-      'the whole image, 2 segments': { slicePixels: 1280 * 720, segments: 2 },
-      'the whole image, 8 segments': { slicePixels: 1280 * 720, segments: 8 },
-      'the whole image, 32 segments': { slicePixels: 1280 * 720, segments: 32 },
-      'time budget 30 ms, 1 segment': { segments: 1 },
-      'slices of 65,536 pixels, 1 segment': { slicePixels: 65536, segments: 1 }
+      'the whole image a dispatch': { slicePixels: 1280 * 720 },
+      'the whole image, finished looked at every 4 passes': { slicePixels: 1280 * 720, checkEvery: 4 },
+      'the whole image, finished looked at every 16 passes': { slicePixels: 1280 * 720, checkEvery: 16 },
+      'time budget 30 ms': {},
+      'slices of 65,536 pixels': { slicePixels: 65536 }
     };
     for (const [name, schedule] of Object.entries(cuts)) {
       const times: number[] = [];
@@ -1684,7 +1671,7 @@ async function elsewhere(browser: Browser, size: number): Promise<unknown> {
   if (!first.ok) return { ...out, render: `failed: ${first.error} ${first.logs.join(' | ')}` };
   const again = await run(browser, base);
   const worker = await run(browser, { ...base, where: 'ours-worker' });
-  const split = await run(browser, { ...base, schedule: { tilePixels: 1000, slicePixels: 512, segments: 3 } });
+  const split = await run(browser, { ...base, schedule: { tilePixels: 1000, slicePixels: 512 } });
   const resume = await run(browser, { ...base, mode: 'resume', stopAfter: 5, schedule: { tilePixels: 3000 } });
   out.sameBits = {
     'a second run': sameBits(first.pixels, again.pixels),

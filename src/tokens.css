@@ -39,6 +39,10 @@
   --series-7: #6250d6;
   --series-8: #e34948;
   --series-other: #8a90a2;
+  /* The axes X, Y and Z in 3D views and on the fields of a vector (the scene editor) only */
+  --axis-x: #d1343a;
+  --axis-y: #2f8f46;
+  --axis-z: #2f6bd9;
   /* Motion (docs/design-system.md "Motion", "Tokens"); mode: image / video mode's edge and what takes another's place when a mode is
      switched; the kinds of change the user makes: nav (going in or back), layer (opening over the screen, and closing),
      swap (a sibling in another's place), reflow (the same screen's layout) */
@@ -91,6 +95,9 @@
   --series-7: #9085e9;
   --series-8: #e66767;
   --series-other: #7d8196;
+  --axis-x: #f0636a;
+  --axis-y: #63c174;
+  --axis-z: #6c9cff;
   /* The edge of the input box and its chip in image / video mode only (not caution or danger) */
   --mode-image-from: #67e8f9;
   --mode-image-to: #a78bfa;

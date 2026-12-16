@@ -1,7 +1,7 @@
 {
-  "about": "Written by `npm run sizes -- --write`; npm run e2e fails when one moves by more than its margin (a size 1 KB, a count at all)",
+  "about": "Written by `npm run sizes -- --write`; npm run sizes (and, for the app's numbers, npm run e2e) fails when one moves by more than its margin (a size 1 KB, a count at all)",
   "precacheGzipBytes": {
-    "value": 1671276,
+    "value": 1671905,
     "what": "The Service Worker's install list (precache in sw.js): its files gzipped (level 9), summed"
   },
   "precacheFiles": {
@@ -9,15 +9,23 @@
     "what": "How many files that list holds"
   },
   "firstScreenJsGzipBytesJa": {
-    "value": 358178,
+    "value": 358273,
     "what": "The JS loaded before the first screen, UI in Japanese (scripts/perf/size.ts), gzipped"
   },
   "firstScreenJsGzipBytesEn": {
-    "value": 317306,
+    "value": 317401,
     "what": "The same, UI in English"
   },
   "firstScreenJsGzipBytesZh": {
-    "value": 355868,
+    "value": 355963,
     "what": "The same, UI in Chinese"
+  },
+  "editorOpenedGzipBytes": {
+    "value": 388979,
+    "what": "What opening the scene editor loads (scripts/editor-size.ts): its JS and CSS gzipped, without the path tracer, which only Render needs, and without the UI text"
+  },
+  "editorWithPathTracerGzipBytes": {
+    "value": 458524,
+    "what": "The same with the path tracer, which the first Render loads"
   }
 }

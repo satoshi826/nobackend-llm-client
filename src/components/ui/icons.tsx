@@ -77,10 +77,18 @@ const PATHS: Record<IconName, string> = {
   'eye-off': 'M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.9 5.2A10 10 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4M6.6 6.6C3.9 8.4 2 12 2 12s3.6 7 10 7a9.7 9.7 0 0 0 5.4-1.6'
 };
 
-export function Icon({ name, class: className = 'size-4', filled }: { name: IconName; class?: string; filled?: boolean }) {
+export function Icon({ name, class: className, filled }: { name: IconName; class?: string; filled?: boolean }) {
+  return <IconPath d={PATHS[name]} class={className} filled={filled} />;
+}
+
+/**
+ * An icon drawn from its path (24 × 24, stroked as every icon of the app). For a part loaded on use, whose icons
+ * belong in its own code rather than in the set everyone downloads; Icon draws the shared set with it.
+ */
+export function IconPath({ d, class: className = 'size-4', filled }: { d: string; class?: string; filled?: boolean }) {
   return (
     <svg class={className} viewBox="0 0 24 24" fill={filled ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <path d={PATHS[name]} />
+      <path d={d} />
     </svg>
   );
 }

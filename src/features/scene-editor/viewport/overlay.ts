@@ -1,12 +1,12 @@
 // Everything the user does in the view, on a transparent canvas over the drawer's: turning and zooming the camera,
 // picking an object, the gizmo that moves, turns and scales it, the selection's box and the ground's grid. It finds
 // objects by casting rays at the three.js graph (no drawing needed), so it works over any drawer.
-import { Box3, Box3Helper, Color, GridHelper, Material, MeshBasicMaterial, PerspectiveCamera, Raycaster, Scene, Vector2, WebGLRenderer, type Object3D } from 'three';
+import { Box3, Box3Helper, BufferGeometry, Color, GridHelper, LineBasicMaterial, LineSegments, Material, MeshBasicMaterial, PerspectiveCamera, Raycaster, Scene, Vector2, Vector3, WebGLRenderer, type Object3D } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import type { CameraState, Vec3 } from '../../../lib/scene/model';
 
-export type Tool = 'translate' | 'rotate' | 'scale';
+export type Gizmo = 'translate' | 'rotate' | 'scale';
 
 export interface OverlayEvents {
   /** The user turned, moved or zoomed the camera */
@@ -43,6 +43,7 @@ export class Overlay {
   /** Writes depth only: the objects drawn with it hide the grid and the box behind them, as they hide each other in the drawer's picture */
   private readonly occluder = new MeshBasicMaterial({ colorWrite: false });
   private held: Object3D | null = null;
+  private readonly shot = new LineSegments(new BufferGeometry(), new LineBasicMaterial({ color: token('--accent', '#cbd5e1') }));
   private applying = false;
   private down: { x: number; y: number } | null = null;
   private readonly events: OverlayEvents;
@@ -70,7 +71,8 @@ export class Overlay {
     });
     this.gizmo.addEventListener('change', () => events.changed());
     this.selection.visible = false;
-    this.scene.add(this.selection, this.gizmo.getHelper());
+    this.shot.visible = false;
+    this.scene.add(this.selection, this.shot, this.gizmo.getHelper());
     this.canvas.addEventListener('pointerdown', (e) => (this.down = { x: e.clientX, y: e.clientY }));
     this.canvas.addEventListener('pointerup', (e) => {
       const down = this.down;
@@ -92,7 +94,7 @@ export class Overlay {
    * The state's camera, seen in a view `spread` times as tall as the frame of the picture: the field of view widened
    * so that the frame shows exactly what the picture will
    */
-  setCamera(camera: CameraState, spread: number): void {
+  setCamera(camera: Pick<CameraState, 'position' | 'target' | 'fovY'>, spread: number): void {
     this.applying = true;
     const c = this.camera;
     c.fov = (2 * Math.atan(Math.tan((camera.fovY * Math.PI) / 360) * spread) * 180) / Math.PI;
@@ -130,14 +132,36 @@ export class Overlay {
     this.scene.add(this.grid);
   }
 
-  /** The object the gizmo holds and how it changes it (none: no gizmo, no box) */
-  hold(object: Object3D | null, tool: Tool): void {
+  /** The selected object (its box) and how the gizmo on it changes it (none: no gizmo) */
+  hold(object: Object3D | null, gizmo: Gizmo | null): void {
     this.held = object;
-    if (object) {
+    if (object && gizmo) {
       this.gizmo.attach(object);
-      this.gizmo.setMode(tool);
+      this.gizmo.setMode(gizmo);
     } else this.gizmo.detach();
     this.selection.visible = !!object;
+  }
+
+  /** The shot's camera drawn as the pyramid of what it sees, `aspect` its picture's width over height (null: not drawn) */
+  showShot(camera: CameraState | null, aspect: number): void {
+    this.shot.visible = !!camera;
+    if (!camera) return;
+    const eye = new Vector3(...camera.position);
+    const forward = new Vector3(...camera.target).sub(eye);
+    // As long as a fifth of the way to what it looks at, so it stays in view beside the scene
+    const length = Math.max(forward.length() * 0.2, 1e-3);
+    forward.normalize();
+    const right = new Vector3().crossVectors(forward, new Vector3(0, 1, 0)).normalize();
+    const up = new Vector3().crossVectors(right, forward);
+    const h = Math.tan((camera.fovY * Math.PI) / 360) * length;
+    const w = h * aspect;
+    const centre = eye.clone().addScaledVector(forward, length);
+    const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x = 0, y = 0]) => centre.clone().addScaledVector(right, x * w).addScaledVector(up, y * h));
+    const tip = centre.clone().addScaledVector(up, h * 1.35);
+    const lines = corners.flatMap((c, i) => [eye, c, c, corners[(i + 1) % 4] ?? c]);
+    // The triangle above its picture, which way is up
+    lines.push(corners[3] ?? eye, tip, tip, corners[2] ?? eye);
+    this.shot.geometry.setFromPoints(lines);
   }
 
   draw(): void {
@@ -166,6 +190,8 @@ export class Overlay {
     this.gizmo.dispose();
     this.grid?.dispose();
     this.occluder.dispose();
+    this.shot.geometry.dispose();
+    this.shot.material.dispose();
     this.renderer.dispose();
   }
 }

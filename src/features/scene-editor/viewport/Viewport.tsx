@@ -1,10 +1,11 @@
-// The view: the drawer's canvas, the overlay's canvas over it, and the frame of the picture the camera takes. Drawn
-// only when something it shows changed.
+// The view: the drawer's canvas, the overlay's canvas over it, and, looking through the shot's camera, the frame of
+// the picture it takes (else the shot's camera is drawn in the scene). Drawn only when something it shows changed.
+import type { ComponentChildren } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { Object3D } from 'three';
 import type { SceneState, Vec3 } from '../../../lib/scene/model';
 import { t } from '../texts';
-import type { EditorStore } from '../store';
+import type { Editor } from '../core/editor';
 import { PreviewEnvironment } from '../three/environment';
 import type { PreviewDrawer } from './drawer';
 import { Overlay } from './overlay';
@@ -19,9 +20,12 @@ function topOf(state: SceneState, id: string): string {
   return at;
 }
 
-export function Viewport({ store, makeDrawer }: { store: EditorStore; makeDrawer: () => PreviewDrawer }) {
+type Frame = { left: number; top: number; width: number; height: number } | null;
+
+export function Viewport({ editor, makeDrawer, children }: { editor: Editor; makeDrawer: () => PreviewDrawer; children?: ComponentChildren }) {
+  const { store } = editor;
   const host = useRef<HTMLDivElement>(null);
-  const [frame, setFrame] = useState({ left: 0, top: 0, width: 0, height: 0 });
+  const [frame, setFrame] = useState<Frame>(null);
   const parts = useRef<{ drawer: PreviewDrawer; overlay: Overlay; request(): void } | null>(null);
 
   useLayoutEffect(() => {
@@ -36,12 +40,19 @@ export function Viewport({ store, makeDrawer }: { store: EditorStore; makeDrawer
       pending = 0;
       const state = store.state;
       const r = state.render.width / state.render.height;
-      const room = { width: Math.max(size.width - 2 * MARGIN, 1), height: Math.max(size.height - 2 * MARGIN, 1) };
-      const fw = Math.min(room.width, room.height * r);
-      const fh = fw / r;
-      const next = { left: (size.width - fw) / 2, top: (size.height - fh) / 2, width: fw, height: fh };
-      setFrame((was) => (was.left === next.left && was.top === next.top && was.width === next.width && was.height === next.height ? was : next));
-      overlay.setCamera(state.camera, size.height / fh);
+      if (store.through.value) {
+        const room = { width: Math.max(size.width - 2 * MARGIN, 1), height: Math.max(size.height - 2 * MARGIN, 1) };
+        const fw = Math.min(room.width, room.height * r);
+        const fh = fw / r;
+        const next = { left: (size.width - fw) / 2, top: (size.height - fh) / 2, width: fw, height: fh };
+        setFrame((was) => (was && was.left === next.left && was.top === next.top && was.width === next.width && was.height === next.height ? was : next));
+        overlay.setCamera(state.camera, size.height / fh);
+        overlay.showShot(null, r);
+      } else {
+        setFrame(null);
+        overlay.setCamera(store.view.value, 1);
+        overlay.showShot(state.camera, r);
+      }
       if (version !== store.models.version) {
         version = store.models.version;
         overlay.setModels(store.models.root, store.models.extent().radius);
@@ -53,7 +64,7 @@ export function Viewport({ store, makeDrawer }: { store: EditorStore; makeDrawer
       if (!pending) pending = requestAnimationFrame(draw);
     };
     const overlay = new Overlay({
-      cameraMoved: (position: Vec3, target: Vec3) => store.update((s) => ({ ...s, camera: { ...s.camera, position, target } }), 'camera:orbit'),
+      cameraMoved: (position: Vec3, target: Vec3) => store.orbit(position, target),
       picked: (object: Object3D | null, point: Vec3 | null, deep: boolean) => {
         const state = store.state;
         if (store.pickingFocus.value) {
@@ -108,25 +119,28 @@ export function Viewport({ store, makeDrawer }: { store: EditorStore; makeDrawer
     // oxlint-disable-next-line react/exhaustive-deps -- the drawer is made once; another one is another view
   }, []);
 
-  // What is shown follows the scene, the selection and the tool
+  // What is shown follows the scene, the selection, the tool and the view's camera
   const state = store.scene.value;
   const selected = store.selected.value;
-  const tool = store.tool.value;
+  const gizmo = editor.tool(store.tool.value)?.gizmo ?? null;
   const image = store.environmentImage.value;
+  const view = store.view.value;
+  const through = store.through.value;
   useEffect(() => {
     const p = parts.current;
     if (!p) return;
     const object = selected ? store.models.object(selected) : undefined;
-    p.overlay.hold(object?.visible ? object : null, tool);
+    p.overlay.hold(object?.visible ? object : null, gizmo);
     p.request();
-  }, [state, selected, tool, image, store]);
+  }, [state, selected, gizmo, image, view, through, store]);
 
   return (
     <div ref={host} class="relative size-full overflow-hidden" data-picking={store.pickingFocus.value || undefined}>
       {/* The frame of the picture: what lies outside it is dimmed, and is not in the picture */}
-      <div aria-hidden="true" class="pointer-events-none absolute rounded-sm outline outline-1 outline-line-strong" style={{ left: `${frame.left}px`, top: `${frame.top}px`, width: `${frame.width}px`, height: `${frame.height}px`, boxShadow: '0 0 0 100vmax color-mix(in srgb, var(--bg) 45%, transparent)' }} />
+      {frame && <div aria-hidden="true" class="pointer-events-none absolute rounded-sm outline outline-1 outline-line-strong" style={{ left: `${frame.left}px`, top: `${frame.top}px`, width: `${frame.width}px`, height: `${frame.height}px`, boxShadow: '0 0 0 100vmax color-mix(in srgb, var(--bg) 45%, transparent)' }} />}
+      {children}
       {store.pickingFocus.value && (
-        <p role="status" class="frosted pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 rounded-full px-3 py-1.5 text-xs text-ink">
+        <p role="status" class="frosted pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full px-3 py-1.5 text-xs text-ink">
           {t('view.pickFocus')}
         </p>
       )}

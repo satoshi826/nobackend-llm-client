@@ -1,8 +1,10 @@
-// What everyone downloads, compared with the numbers recorded in scripts/sizes.json: the Service Worker's install list
-// (the precache sw.js holds: scripts/sw-lists.ts), its files gzipped and counted, and the JS loaded before the first
-// screen in each language (scripts/perf/size.ts). Measured on the production build made against the mock providers,
-// as npm run e2e builds it, which checks its own build against the file. A change that moves a number rewrites the
-// file in its commit, so the growth shows in the diff:
+// What everyone downloads, and what opening the scene editor downloads, compared with the numbers recorded in
+// scripts/sizes.json: the Service Worker's install list (the precache sw.js holds: scripts/sw-lists.ts), its files
+// gzipped and counted, and the JS loaded before the first screen in each language (scripts/perf/size.ts). Measured on
+// the production build made against the mock providers, as npm run e2e builds it, which checks its own build against
+// the file. The editor is not in the app yet, so its numbers come from a build of its own (scripts/editor-size.ts)
+// that only npm run sizes makes: e2e checks the app's numbers alone. A change that moves a number rewrites the file
+// in its commit, so the growth shows in the diff:
 //
 //   npm run sizes               builds the app and compares
 //   npm run sizes -- --write    builds the app and rewrites scripts/sizes.json
@@ -11,6 +13,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { fieldsOf, finiteOf, stringsOf } from '../src/lib/parse.ts';
+import { editorSizes } from './editor-size.ts';
 import { mockEnv } from './mock/env.ts';
 import { startupSize } from './perf/size.ts';
 
@@ -27,15 +30,19 @@ const MEASURES = {
   precacheFiles: { what: 'How many files that list holds', margin: 0 },
   firstScreenJsGzipBytesJa: { what: 'The JS loaded before the first screen, UI in Japanese (scripts/perf/size.ts), gzipped', margin: 1024 },
   firstScreenJsGzipBytesEn: { what: 'The same, UI in English', margin: 1024 },
-  firstScreenJsGzipBytesZh: { what: 'The same, UI in Chinese', margin: 1024 }
+  firstScreenJsGzipBytesZh: { what: 'The same, UI in Chinese', margin: 1024 },
+  editorOpenedGzipBytes: { what: 'What opening the scene editor loads (scripts/editor-size.ts): its JS and CSS gzipped, without the path tracer, which only Render needs, and without the UI text', margin: 1024 },
+  editorWithPathTracerGzipBytes: { what: 'The same with the path tracer, which the first Render loads', margin: 1024 }
 } as const;
 
 type Measure = keyof typeof MEASURES;
 export type Sizes = Record<Measure, number>;
+/** The numbers of the app's build */
+export type AppSizes = Omit<Sizes, 'editorOpenedGzipBytes' | 'editorWithPathTracerGzipBytes'>;
 const NAMES = Object.keys(MEASURES).filter((k): k is Measure => k in MEASURES);
 
 /** The numbers of the build in dir */
-export function measureSizes(dir: string): Sizes {
+export function measureSizes(dir: string): AppSizes {
   const sw = readFileSync(join(dir, 'sw.js'), 'utf8');
   const list = /^self\.__PRECACHE__ = (.*);$/m.exec(sw)?.[1];
   if (!list) throw new Error(`${join(dir, 'sw.js')} holds no install list (self.__PRECACHE__ = …)`);
@@ -62,7 +69,7 @@ export function parseSizes(raw: unknown): Partial<Sizes> {
 
 /** The file's text for the numbers measured */
 export function sizesFile(measured: Sizes): string {
-  const about = `Written by \`${REWRITE}\`; npm run e2e fails when one moves by more than its margin (a size 1 KB, a count at all)`;
+  const about = `Written by \`${REWRITE}\`; npm run sizes (and, for the app's numbers, npm run e2e) fails when one moves by more than its margin (a size 1 KB, a count at all)`;
   const entries = Object.fromEntries(NAMES.map((name) => [name, { value: measured[name], what: MEASURES[name].what }]));
   return `${JSON.stringify({ about, ...entries }, null, 2)}\n`;
 }
@@ -75,11 +82,12 @@ export interface SizeRow {
   moved: boolean;
 }
 
-/** Each number recorded against measured */
-export function compareSizes(recorded: Partial<Sizes>, measured: Sizes): SizeRow[] {
-  return NAMES.map((name) => {
+/** Each number measured against the one recorded */
+export function compareSizes(recorded: Partial<Sizes>, measured: Partial<Sizes>): SizeRow[] {
+  return NAMES.flatMap((name) => {
+    const m = measured[name];
     const r = recorded[name];
-    return { name, recorded: r, measured: measured[name], moved: r === undefined || Math.abs(measured[name] - r) > MEASURES[name].margin };
+    return m === undefined ? [] : [{ name, recorded: r, measured: m, moved: r === undefined || Math.abs(m - r) > MEASURES[name].margin }];
   });
 }
 
@@ -88,9 +96,14 @@ export function sizesReport(rows: SizeRow[]): string[] {
   if (!rows.some((r) => r.moved)) return ['Sizes: as recorded in scripts/sizes.json.'];
   const signed = (n: number) => (n > 0 ? `+${n}` : String(n));
   return [
-    'Sizes: what everyone downloads moved (scripts/sizes.json):',
+    'Sizes: what is downloaded moved (scripts/sizes.json):',
     ...rows.map(({ name, recorded, measured, moved }) => `  ${moved ? '✗' : ' '} ${name}: ${recorded ?? 'none'} → ${measured}${recorded === undefined ? '' : ` (${signed(measured - recorded)})`}`)
   ];
+}
+
+async function editorNumbers() {
+  const { opened, withPathTracer } = await editorSizes();
+  return { editorOpenedGzipBytes: opened, editorWithPathTracerGzipBytes: withPathTracer };
 }
 
 const recorded = () => parseSizes(existsSync(FILE) ? JSON.parse(readFileSync(FILE, 'utf8')) : {});
@@ -108,13 +121,13 @@ if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
   const built = spawnSync('npx', ['vite', 'build', '--outDir', dir, '--emptyOutDir', '--logLevel', 'error'], { cwd: ROOT, env: { ...process.env, ...mockEnv('http://localhost:8787') }, stdio: 'inherit' });
   if (built.status !== 0) process.exit(built.status ?? 1);
   if (process.argv.includes('--write')) {
-    const measured = measureSizes(dir);
+    const measured = { ...measureSizes(dir), ...(await editorNumbers()) };
     console.log(sizesReport(compareSizes(recorded(), measured)).join('\n'));
     writeFileSync(FILE, sizesFile(measured));
     console.log(`Wrote ${FILE}: commit it with the change.`);
   } else {
-    const { ok, lines } = checkSizes(dir);
-    console.log(lines.join('\n'));
-    if (!ok) process.exitCode = 1;
+    const rows = compareSizes(recorded(), { ...measureSizes(dir), ...(await editorNumbers()) });
+    console.log([...sizesReport(rows), ...(rows.some((r) => r.moved) ? [`  Once the change is weighed, record the new numbers: ${REWRITE}`] : [])].join('\n'));
+    if (rows.some((r) => r.moved)) process.exitCode = 1;
   }
 }

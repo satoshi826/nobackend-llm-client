@@ -1,6 +1,6 @@
 // The shared UI parts (docs/design-system.md "Shared components, not copies"), one module per kind
 export { cx } from './cx';
-export { Chevron, Icon, type IconName } from './icons';
+export { Chevron, Icon, IconPath, type IconName } from './icons';
 export { Button, Chip, IconButton } from './buttons';
 export { HelpTip } from './help';
 export { WebLink } from './web-link';
@@ -12,3 +12,4 @@ export { useDebounced, useFocusWhen, useHeld, useInPlace, useMediaQuery, useSwip
 export { DialogPlaceholder, Modal } from './modal';
 export { Bone, BoneLines, Later, Placeholder, PLACEHOLDER_MS } from './placeholder';
 export { Badge, Dots, EmptyState, Shimmer, Spinner } from './feedback';
+export { ColorField, Divider, NumberField, PaneHead, PropRow, Section, Vec3Field } from './dense';

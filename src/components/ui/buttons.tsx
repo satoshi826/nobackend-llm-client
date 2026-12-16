@@ -3,23 +3,38 @@ import { cx } from './cx';
 
 /** The button's attributes with a plain string class (not a signal), so cx can take it */
 type ButtonAttrs = ButtonHTMLAttributes<HTMLButtonElement> & { class?: string };
-type ButtonProps = ButtonAttrs & { variant?: 'primary' | 'ghost' | 'outline' | 'danger' | 'remove' };
+type ButtonProps = ButtonAttrs & {
+  variant?: 'primary' | 'ghost' | 'outline' | 'danger' | 'remove';
+  /** dense: a tool workspace's (the scene editor's): 28 px high on a fine pointer, 40 on a coarse one */
+  size?: 'default' | 'dense';
+  /** In the dense size, as wide as high (an icon alone); IconButton sets it */
+  square?: boolean;
+};
 
 /** title on the shared controls (Button, Chip, Select) becomes the app's tooltip (components/tooltip.ts), not the browser's */
-export function Button({ variant = 'ghost', class: className, children, title, ...rest }: ButtonProps) {
+export function Button({ variant = 'ghost', size = 'default', square, class: className, children, title, ...rest }: ButtonProps) {
   // primary: the one main action of a view; outline = secondary (glass); ghost: toolbar / icon buttons;
   // danger: a destructive action with a label (with the trash icon); remove: an icon-only delete, red only under the pointer
   const base =
     'inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[10px] text-sm font-medium transition duration-200 active:scale-[.97] disabled:opacity-40 disabled:cursor-not-allowed disabled:active:scale-100';
   const v = {
-    primary: 'bg-accent text-accent-ink hover:opacity-90 px-3.5 py-2',
-    ghost: 'text-ink hover:bg-glass-strong px-2 py-1.5',
-    outline: 'border border-line bg-glass hover:border-line-strong hover:bg-glass-strong px-3.5 py-2',
-    danger: 'bg-danger-soft text-danger border border-danger/40 hover:bg-danger/20 px-3.5 py-2',
-    remove: 'text-ink hover:bg-danger-soft hover:text-danger px-2 py-1.5'
+    primary: 'bg-accent text-accent-ink hover:opacity-90',
+    ghost: 'text-ink hover:bg-glass-strong',
+    outline: 'border border-line bg-glass hover:border-line-strong hover:bg-glass-strong',
+    danger: 'bg-danger-soft text-danger border border-danger/40 hover:bg-danger/20',
+    remove: 'text-ink hover:bg-danger-soft hover:text-danger'
   }[variant];
+  const small = variant === 'ghost' || variant === 'remove';
+  const space =
+    size === 'dense'
+      ? square
+        ? 'size-7 pointer-coarse:size-10'
+        : 'h-7 px-2.5 text-[13px] pointer-coarse:h-10 pointer-coarse:px-3.5'
+      : small
+        ? 'px-2 py-1.5'
+        : 'px-3.5 py-2';
   return (
-    <button type="button" class={cx(base, v, className)} data-tip={title} {...rest}>
+    <button type="button" class={cx(base, v, space, className)} data-tip={title} {...rest}>
       {children}
     </button>
   );
@@ -29,8 +44,8 @@ export function Button({ variant = 'ghost', class: className, children, title, .
  * A button that shows only an icon. `label` is its accessible name and its tooltip, so neither can be forgotten;
  * pass `title` only when the tooltip should say more than the name.
  */
-export function IconButton({ label, ...rest }: Omit<ButtonProps, 'aria-label'> & { label: string }) {
-  return <Button aria-label={label} {...rest} />;
+export function IconButton({ label, ...rest }: Omit<ButtonProps, 'aria-label' | 'square'> & { label: string }) {
+  return <Button aria-label={label} square {...rest} />;
 }
 
 /** Toggle chip / menu chip (pill). `on` marks a selected or active state */

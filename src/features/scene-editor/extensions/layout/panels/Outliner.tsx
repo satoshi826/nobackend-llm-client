@@ -1,10 +1,11 @@
 // The scene's objects as a tree: a press selects one; the parts of an object open under its chevron
 import type { JSX } from 'preact';
 import { useState } from 'preact/hooks';
-import { Chevron, cx, EmptyState, Icon } from '../../../components/ui';
-import type { SceneState } from '../../../lib/scene/model';
-import { t } from '../texts';
-import type { EditorStore } from '../store';
+import { Chevron, cx, EmptyState, IconPath } from '../../../../../components/ui';
+import type { SceneState } from '../../../../../lib/scene/model';
+import { ICONS } from '../../../icons';
+import type { EditorStore } from '../../../store';
+import { t } from '../../../texts';
 
 /** The objects above an object, nearest last */
 function above(state: SceneState, id: string | null): string[] {
@@ -36,16 +37,16 @@ export function Outliner({ store }: { store: EditorStore }) {
         <button
           type="button"
           aria-current={selected === id ? 'true' : undefined}
-          class={cx('flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm transition duration-200 active:scale-[.97]', selected === id ? 'bg-accent-soft text-ink-strong' : 'text-ink hover:bg-glass-strong')}
+          class={cx('flex h-6 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-left text-[13px] transition-colors duration-200 pointer-coarse:h-9', selected === id ? 'bg-accent-soft text-ink-strong' : 'text-ink hover:bg-glass-strong')}
           onClick={() => store.select(id)}
         >
-          <Icon name={o.mesh ? 'file' : 'folder'} class="size-3.5 shrink-0 text-faint" />
+          <IconPath d={(o.mesh ? ICONS.cube : ICONS.group).d} class="size-3.5 shrink-0 text-faint" />
           <span class="truncate" data-tip={o.name}>
             {o.name}
           </span>
         </button>
         {parts && (
-          <button type="button" aria-expanded={shown.has(id)} aria-label={t('outliner.parts', { name: o.name })} class="grid size-7 shrink-0 place-items-center rounded-lg hover:bg-glass-strong" onClick={() => toggle(id)}>
+          <button type="button" aria-expanded={shown.has(id)} aria-label={t('outliner.parts', { name: o.name })} class="grid size-6 shrink-0 place-items-center rounded-md hover:bg-glass-strong pointer-coarse:size-9" onClick={() => toggle(id)}>
             <Chevron open={shown.has(id)} />
           </button>
         )}
@@ -55,7 +56,7 @@ export function Outliner({ store }: { store: EditorStore }) {
   };
   state.roots.forEach((r) => visit(r, 0));
   return (
-    <ul class="space-y-0.5" aria-label={t('outliner.title')}>
+    <ul aria-label={t('outliner.title')}>
       {rows}
     </ul>
   );

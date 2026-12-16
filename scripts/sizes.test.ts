@@ -5,7 +5,7 @@ import { gzipSync } from 'node:zlib';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { REWRITE, compareSizes, measureSizes, parseSizes, sizesFile, sizesReport, type Sizes } from './sizes';
 
-const recorded: Sizes = { precacheGzipBytes: 1_000_000, precacheFiles: 100, firstScreenJsGzipBytesJa: 300_000, firstScreenJsGzipBytesEn: 280_000, firstScreenJsGzipBytesZh: 299_000 };
+const recorded: Sizes = { precacheGzipBytes: 1_000_000, precacheFiles: 100, firstScreenJsGzipBytesJa: 300_000, firstScreenJsGzipBytesEn: 280_000, firstScreenJsGzipBytesZh: 299_000, editorOpenedGzipBytes: 380_000, editorWithPathTracerGzipBytes: 450_000 };
 
 describe('compareSizes', () => {
   it('lets a size move by up to 1 KB either way (hashes, the mock port), and no further', () => {

@@ -7,6 +7,7 @@ import { Fragment, type ComponentChildren } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { Popover, MenuSeparator } from '../../../components/menu';
 import { Button, cx, Divider, EmptyState, Icon, IconButton, PaneHead, Spinner, useMediaQuery } from '../../../components/ui';
+import { formatNumber } from '../../../lib/i18n';
 import type { Editor, Panel, Pick } from '../core/editor';
 import { keyLabel } from '../core/keys';
 import { ICONS } from '../icons';
@@ -72,7 +73,7 @@ export function Workspace({ editor, makeDrawer }: { editor: Editor; makeDrawer: 
 
   const empty = store.scene.value.roots.length === 0;
   const PanelView = panel?.view;
-  const head = panel && <PaneHead icon={<CommandIcon icon={panel.icon} />} title={panel.title()} detail={panel.selection && selected ? store.scene.value.objects[selected]?.name : undefined} />;
+  const head = panel && <PaneHead icon={<CommandIcon icon={panel.icon} />} title={panel.title()} detail={panel.selection ? selectionName(editor) : undefined} />;
 
   return (
     <div class="flex h-dvh flex-col overflow-hidden bg-canvas text-ink" onPointerDownCapture={named.down} onClickCapture={named.click}>
@@ -118,6 +119,14 @@ export function Workspace({ editor, makeDrawer }: { editor: Editor; makeDrawer: 
       />
     </div>
   );
+}
+
+/** What is selected in words: the active object's name, and how many more there are */
+function selectionName(editor: Editor): string | undefined {
+  const { ids, active } = editor.store.selection.value;
+  const name = active ? editor.store.scene.value.objects[active]?.name : undefined;
+  if (name === undefined) return undefined;
+  return ids.length > 1 ? t('selection.more', { name, n: formatNumber(ids.length - 1) }) : name;
 }
 
 /**
@@ -415,8 +424,7 @@ function StatusBar({ editor }: { editor: Editor }) {
         { press: 'Esc', does: t('hint.stop') }
       ]
     : (tool?.hints(false) ?? []);
-  const id = store.selected.value;
-  const selected = id ? store.scene.value.objects[id]?.name : null;
+  const selected = selectionName(editor);
   return (
     <footer class="flex h-6 shrink-0 items-center gap-4 overflow-hidden border-t border-line px-2.5 text-[11px] whitespace-nowrap text-faint">
       {hints.map((h) => (

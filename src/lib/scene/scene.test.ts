@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { record, redo, settle, startHistory, undo } from './history';
+import { cancel, commit, record, redo, replace, startHistory, undo } from './history';
 import { DEFAULT_SUN, EMPTY_SCENE, lensRadius, reachable, sunDirection, withoutObject, type MaterialValues, type SceneObject } from './model';
 import { applyPreset, MATERIAL_DEFAULTS, presetOf } from './presets';
+import { added, NOTHING, only, toggled, within } from './selection';
 import { skyPicture } from './sky';
 import { toneMap } from './tone';
 
@@ -91,11 +92,11 @@ describe('presets', () => {
 });
 
 describe('history', () => {
-  it('makes one step of edits with one key, until settled', () => {
+  it('makes one step of edits with one key, until committed', () => {
     let h = startHistory(0);
     h = record(h, 1, 'drag');
     h = record(h, 2, 'drag');
-    h = settle(h);
+    h = commit(h);
     h = record(h, 3, 'drag');
     expect(undo(h).present).toBe(2);
     expect(undo(undo(h)).present).toBe(0);
@@ -108,5 +109,38 @@ describe('history', () => {
     expect(record(h, h.present)).toBe(h);
     expect(undo(undo(h)).present).toBe(0);
     expect(undo(startHistory(0))).toEqual(startHistory(0));
+  });
+  it('cancels the edit under way as if it had not begun, what could be redone included', () => {
+    const before = undo(record(record(startHistory(0), 1), 2));
+    const dragging = record(record(before, 7, 'drag'), 8, 'drag');
+    expect(cancel(dragging)).toBe(before);
+    expect(cancel(commit(dragging))).toEqual(commit(dragging));
+    // Another edit ends the one under way: cancel takes back only the new one
+    const other = record(dragging, 9, 'other');
+    expect(cancel(other).present).toBe(8);
+  });
+  it('changes the present without a step, so undo goes back past it', () => {
+    const h = replace(record(startHistory('a'), 'b'), 'b*');
+    expect(h.past).toEqual(['a']);
+    expect(undo(h).present).toBe('a');
+    expect(redo(undo(h)).present).toBe('b*');
+  });
+});
+
+describe('selection', () => {
+  it('toggles an object in and out, the active one moving to the last left', () => {
+    const s = toggled(toggled(only('a'), 'b'), 'c');
+    expect(s).toEqual({ ids: ['a', 'b', 'c'], active: 'c' });
+    expect(toggled(s, 'c')).toEqual({ ids: ['a', 'b'], active: 'b' });
+    expect(toggled(s, 'a')).toEqual({ ids: ['b', 'c'], active: 'c' });
+    expect(toggled(only('a'), 'a')).toEqual(NOTHING);
+  });
+  it('adds objects keeping the active one, and keeps only those still there', () => {
+    expect(added(only('a'), ['b', 'a', 'c'])).toEqual({ ids: ['a', 'b', 'c'], active: 'a' });
+    expect(added(NOTHING, ['b', 'c'])).toEqual({ ids: ['b', 'c'], active: 'b' });
+    const s = added(only('a'), ['b']);
+    expect(within(s, (id) => id !== 'a')).toEqual({ ids: ['b'], active: 'b' });
+    expect(within(s, () => true)).toBe(s);
+    expect(only(null)).toBe(NOTHING);
   });
 });

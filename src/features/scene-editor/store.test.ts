@@ -17,12 +17,36 @@ describe('EditorStore', () => {
     const move = (x: number) => store.update((s) => ({ ...s, objects: { ...s.objects, [id]: { ...(s.objects[id] ?? fail()), translation: [x, 0.5, 0] } } }), `${id}:drag`);
     move(1);
     move(2);
-    store.settle();
+    store.commit();
     store.undo();
     expect(store.state.objects[id]?.translation[0]).toBe(0);
     store.undo();
     expect(store.state.roots).toEqual([]);
     expect(store.selected.value).toBeNull();
+  });
+
+  it('takes back a drag under way, as if it had not begun', async () => {
+    const { store, id } = await withBox();
+    const before = store.history.value;
+    store.update((s) => ({ ...s, objects: { ...s.objects, [id]: { ...(s.objects[id] ?? fail()), translation: [5, 0, 0] } } }), 'transform');
+    store.cancel();
+    expect(store.history.value).toBe(before);
+    expect(store.models.object(id)?.position.x).toBe(before.present.scene.objects[id]?.translation[0]);
+  });
+
+  it('brings back with undo the selection a step was made with; selecting alone is no step', async () => {
+    const { store, id: a } = await withBox();
+    await store.addShape('sphere');
+    const b = store.selected.value ?? fail();
+    const steps = store.history.value.past.length;
+    store.setSelection({ ids: [a, b], active: b });
+    expect(store.history.value.past.length).toBe(steps);
+    store.remove(store.selection.value.ids);
+    expect(store.state.roots).toEqual([]);
+    expect(store.selection.value.ids).toEqual([]);
+    store.undo();
+    expect(store.state.roots).toEqual([a, b]);
+    expect(store.selection.value).toEqual({ ids: [a, b], active: b });
   });
 
   it('drops an object to the floor straight down in the world, also under a scaled parent', async () => {
@@ -35,7 +59,7 @@ describe('EditorStore', () => {
     const store = new EditorStore();
     await store.add([new File([(await new NodeIO().writeBinary(doc)).slice()], 'm.glb')]);
     const id = Object.keys(store.state.objects).find((k) => store.state.objects[k]?.name === 'Child') ?? fail();
-    store.dropToFloor(id);
+    store.dropToFloor([id]);
     // Ten metres down in the world is a hundred in the parent's terms
     expect(store.state.objects[id]?.translation[1]).toBeCloseTo(-100, 4);
   });

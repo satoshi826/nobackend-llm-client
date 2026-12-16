@@ -3,10 +3,10 @@
 // this file or the workspace.
 import { signal } from '@preact/signals';
 import type { ComponentType } from 'preact';
+import type { Object3D, PerspectiveCamera } from 'three';
 import type { IconName } from '../../../components/ui';
 import type { FinalRenderer } from '../render';
 import type { EditorStore } from '../store';
-import type { Gizmo } from '../viewport/overlay';
 import { keyOf, type KeyPress } from './keys';
 
 /** One of the app's icons, or a path of the editor's own (icons.ts) */
@@ -37,14 +37,59 @@ export interface Hint {
   does: string;
 }
 
+/** A pointer on the view, as a tool reads it */
+export interface ViewPointer {
+  /** Where, in CSS pixels from the view's top left */
+  x: number;
+  y: number;
+  /** The same point in the camera's terms: -1 to 1 across, y up */
+  ndc: { x: number; y: number };
+  /** Shift or mod held: add to what is selected rather than replace it */
+  extend: boolean;
+}
+
+/** A drag a tool took from the view: moved, let go, or taken back (Esc) as if it had not begun */
+export interface ToolDrag {
+  move(p: ViewPointer): void;
+  end(p: ViewPointer): void;
+  cancel(): void;
+  /** Let go where it began, it is a press on the scene (which selects), as with no tool; else it is the drag's own */
+  click?: boolean;
+}
+
+/** What the view gives the tool in use */
+export interface ToolHost {
+  readonly editor: Editor;
+  readonly camera: PerspectiveCamera;
+  /** The tool's own three.js objects go in here, drawn over the scene (a gizmo) */
+  readonly layer: Object3D;
+  /** The tool's own elements go in here, over the view (a rectangle being drawn) */
+  readonly dom: HTMLElement;
+  /** The objects a press would select (the top of each) whose box on the screen meets the rectangle from a to b */
+  objectsIn(a: { x: number; y: number }, b: { x: number; y: number }): string[];
+  /** Something the tool shows changed: draw again */
+  changed(): void;
+}
+
+/** What a tool does in a view while it is the one in use */
+export interface ToolView {
+  /** A press the tool takes as a drag of its own; null: the view turns, and a press selects, as with no tool */
+  press?(p: ViewPointer): ToolDrag | null;
+  /** The pointer moved over the view with no button down (lights a handle under it) */
+  hover?(p: ViewPointer): void;
+  /** Before each drawing of the view (a gizmo following the selection) */
+  update?(): void;
+  dispose(): void;
+}
+
 /** What a press and a drag on the view do; the tools of the strip on the left, one at a time */
 export interface Tool {
   id: string;
   title: () => string;
   icon: IconSpec;
   key: string;
-  /** The gizmo on the selected object (none: a press only selects) */
-  gizmo: Gizmo | null;
+  /** What it does in a view; none: a press selects and a drag turns the view */
+  view?: (host: ToolHost) => ToolView;
   /** What to press with it, most particular first, in a mouse's words or a finger's */
   hints: (touch: boolean) => Hint[];
 }
@@ -95,6 +140,8 @@ export class Editor {
   readonly reveal = signal<string | null>(null);
   readonly searching = signal(false);
   readonly rendering = signal(false);
+  /** A tool's drag under way in the view: Esc cancels it */
+  readonly drag = signal<{ cancel(): void } | null>(null);
   /** Opens the file picker; the workspace, which holds the inputs, sets it */
   pick: (what: Pick) => void = () => undefined;
 

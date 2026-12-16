@@ -1,6 +1,8 @@
 // The editor's own icons (24 × 24 paths, drawn by IconPath), kept in its code rather than in the set everyone downloads
 export const ICONS = {
   select: { d: 'M5 3l14 8-6 2-2 6Z' },
+  /** Box select: a rectangle of dashes */
+  box: { d: 'M4 7V4h3M10 4h4M17 4h3v3M20 10v4M20 17v3h-3M14 20h-4M7 20H4v-3M4 14v-4' },
   move: { d: 'M12 3v18M3 12h18M12 3 9 6M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3' },
   rotate: { d: 'M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7' },
   scale: { d: 'M4 20h8v-8H4ZM14 4h6v6M20 4l-8 8' },

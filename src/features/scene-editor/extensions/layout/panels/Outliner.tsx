@@ -1,8 +1,10 @@
-// The scene's objects as a tree: a press selects one; the parts of an object open under its chevron
+// The scene's objects as a tree: a press selects one, with Shift or mod adds it or takes it out; the parts of an
+// object open under its chevron
 import type { JSX } from 'preact';
 import { useState } from 'preact/hooks';
 import { Chevron, cx, IconPath } from '../../../../../components/ui';
 import type { SceneState } from '../../../../../lib/scene/model';
+import { only, toggled } from '../../../../../lib/scene/selection';
 import { ICONS } from '../../../icons';
 import type { EditorStore } from '../../../store';
 import { t } from '../../../texts';
@@ -16,23 +18,25 @@ function above(state: SceneState, id: string | null): string[] {
 
 export function Outliner({ store }: { store: EditorStore }) {
   const state = store.scene.value;
-  const selected = store.selected.value;
+  const selection = store.selection.value;
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
-  // The way to the selected object stays open, so it can be seen in the tree
-  const shown = new Set([...open, ...above(state, selected)]);
+  // The way to the active object stays open, so it can be seen in the tree
+  const shown = new Set([...open, ...above(state, selection.active)]);
   const toggle = (id: string) => setOpen(new Set(shown.has(id) ? [...shown].filter((x) => x !== id) : [...shown, id]));
   const rows: JSX.Element[] = [];
   const visit = (id: string, depth: number) => {
     const o = state.objects[id];
     if (!o) return;
     const parts = o.children.length > 0;
+    const on = selection.ids.includes(id);
     rows.push(
       <li key={id} class="flex items-center" style={{ paddingLeft: `${depth * 14}px` }}>
         <button
           type="button"
-          aria-current={selected === id ? 'true' : undefined}
-          class={cx('flex h-6 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-left text-[13px] transition-colors duration-200 pointer-coarse:h-9', selected === id ? 'bg-glass-strong text-ink-strong ring-1 ring-line ring-inset' : 'text-ink hover:bg-glass')}
-          onClick={() => store.select(id)}
+          aria-pressed={on}
+          // The active one, which the panels show, is ringed among those selected
+          class={cx('flex h-6 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-left text-[13px] transition-colors duration-200 pointer-coarse:h-9', on ? 'bg-glass-strong text-ink-strong' : 'text-ink hover:bg-glass', selection.active === id && 'ring-1 ring-line ring-inset')}
+          onClick={(e) => store.setSelection(e.shiftKey || e.metaKey || e.ctrlKey ? toggled(selection, id) : only(id))}
         >
           <IconPath d={(o.mesh ? ICONS.mesh : ICONS.group).d} class="size-3.5 shrink-0 text-faint" />
           <span class="truncate" data-tip={o.name}>

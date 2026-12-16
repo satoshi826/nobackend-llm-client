@@ -1,37 +1,46 @@
-// Undo and redo over values never changed in place. Edits made one after another with the same key (a slider
-// dragged, an object dragged by the gizmo) become one step, so undo takes back the whole drag.
+// Undo and redo over values never changed in place. An edit under way (a slider or the gizmo dragged) is a step of
+// its own: further edits with its key join it, commit ends it, and cancel puts back what was there before it began.
 
 export interface History<T> {
   past: readonly T[];
   present: T;
   future: readonly T[];
-  /** The key of the last edit, while further edits with it join its step */
-  key: string | null;
+  /** The edit under way: its key, and the history before it began */
+  step: { key: string; before: History<T> } | null;
 }
 
 /** Steps kept to undo */
 const LIMIT = 200;
 
-export const startHistory = <T>(present: T): History<T> => ({ past: [], present, future: [], key: null });
+export const startHistory = <T>(present: T): History<T> => ({ past: [], present, future: [], step: null });
 
-/** The history after an edit; with the key of the edit before, it joins that edit's step */
+/** The history after an edit. With the key of the edit under way it joins that one; any other edit ends it */
 export function record<T>(h: History<T>, next: T, key: string | null = null): History<T> {
   if (next === h.present) return h;
-  if (key !== null && key === h.key) return { ...h, present: next, future: [] };
-  return { past: [...h.past, h.present].slice(-LIMIT), present: next, future: [], key };
+  if (key !== null && key === h.step?.key) return { ...h, present: next };
+  const base = commit(h);
+  return { past: [...base.past, base.present].slice(-LIMIT), present: next, future: [], step: key === null ? null : { key, before: base } };
 }
 
-/** Ends the step edits with the same key would join (a drag let go) */
-export const settle = <T>(h: History<T>): History<T> => (h.key === null ? h : { ...h, key: null });
+/** The present changed without a step to undo (what is selected): undo goes back past it */
+export const replace = <T>(h: History<T>, present: T): History<T> => (present === h.present ? h : { ...h, present });
+
+/** The edit under way ended (a drag let go): it stays, one step */
+export const commit = <T>(h: History<T>): History<T> => (h.step === null ? h : { ...h, step: null });
+
+/** The edit under way taken back (Esc during a drag), as if it had not begun */
+export const cancel = <T>(h: History<T>): History<T> => h.step?.before ?? h;
 
 export function undo<T>(h: History<T>): History<T> {
-  const previous = h.past[h.past.length - 1];
-  if (previous === undefined) return h;
-  return { past: h.past.slice(0, -1), present: previous, future: [h.present, ...h.future], key: null };
+  const base = commit(h);
+  const previous = base.past[base.past.length - 1];
+  if (previous === undefined) return base;
+  return { past: base.past.slice(0, -1), present: previous, future: [base.present, ...base.future], step: null };
 }
 
 export function redo<T>(h: History<T>): History<T> {
-  const next = h.future[0];
-  if (next === undefined) return h;
-  return { past: [...h.past, h.present], present: next, future: h.future.slice(1), key: null };
+  const base = commit(h);
+  const next = base.future[0];
+  if (next === undefined) return base;
+  return { past: [...base.past, base.present], present: next, future: base.future.slice(1), step: null };
 }

@@ -1,10 +1,12 @@
-// The editor's state: the scene (with its undo history), the assets its objects come from, what is selected, and
-// the three.js graph that follows the scene. Every edit goes through update(), from the panels and the view alike.
+// The editor's state: the scene and what is selected (with their undo history), the assets its objects come from,
+// and the three.js graph that follows the scene. Every edit goes through update(), from the panels and the view alike;
+// a change of selection is no step of its own, but undo brings back the selection each step was made with.
 import { computed, signal } from '@preact/signals';
 import { Box3, Vector3 } from 'three';
 import { readModel, writeScene, makeShape, type PickedFile, type ReadModel } from '../../lib/scene/gltf';
-import { record, redo, settle, startHistory, undo, type History } from '../../lib/scene/history';
-import { EMPTY_SCENE, materialsUnder, withoutObject, type CameraState, type SceneState, type Vec3 } from '../../lib/scene/model';
+import { cancel, commit, record, redo, replace, startHistory, undo, type History } from '../../lib/scene/history';
+import { EMPTY_SCENE, materialsUnder, reachable, withoutObject, type CameraState, type SceneState, type Vec3 } from '../../lib/scene/model';
+import { NOTHING, only, within, type Selection } from '../../lib/scene/selection';
 import { readHdr, type EnvironmentImage } from './three/environment';
 import { Models } from './three/models';
 
@@ -22,13 +24,21 @@ function framing(centre: Vec3, radius: number, fovY: number): CameraState {
   return { position, target: centre, fovY, fStop: 0, focusDistance: distance };
 }
 
+/** What a step of undo holds */
+interface Present {
+  scene: SceneState;
+  selection: Selection;
+}
+
 const picked = async (files: readonly File[]): Promise<PickedFile[]> => Promise.all(files.map(async (f) => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) })));
 
 export class EditorStore {
-  readonly history = signal<History<SceneState>>(startHistory(EMPTY_SCENE));
-  readonly scene = computed(() => this.history.value.present);
-  readonly selected = signal<string | null>(null);
-  /** The material shown in the material panel, among the selected object's */
+  readonly history = signal<History<Present>>(startHistory({ scene: EMPTY_SCENE, selection: NOTHING }));
+  readonly scene = computed(() => this.history.value.present.scene);
+  readonly selection = computed(() => this.history.value.present.selection);
+  /** The active object: what the panels show */
+  readonly selected = computed(() => this.selection.value.active);
+  /** The material shown in the material panel, among the active object's */
   readonly material = signal<string | null>(null);
   /** The tool of the view (core/editor.ts Tool) */
   readonly tool = signal('move');
@@ -59,42 +69,61 @@ export class EditorStore {
   constructor() {
     // A drag of a slider or a field is one step of undo: it ends when the pointer or the key is let go
     if (typeof window !== 'undefined') {
-      window.addEventListener('pointerup', () => this.settle(), true);
-      window.addEventListener('keyup', () => this.settle(), true);
+      window.addEventListener('pointerup', () => this.commit(), true);
+      window.addEventListener('keyup', () => this.commit(), true);
     }
   }
 
   get state(): SceneState {
-    return this.history.value.present;
+    return this.history.value.present.scene;
   }
 
-  /** An edit; edits with the same key one after another are one step of undo */
+  /**
+   * An edit. One with a key begins an edit under way (a drag), which further edits with that key join, until commit
+   * ends it or cancel takes it back. The selection keeps only the objects still in the scene.
+   */
   update(change: (s: SceneState) => SceneState, key: string | null = null): void {
     const next = change(this.state);
     if (next === this.state) return;
     this.models.sync(next);
-    this.history.value = record(this.history.value, next, key);
+    const there = new Set(reachable(next));
+    this.history.value = record(this.history.value, { scene: next, selection: within(this.selection.value, (id) => there.has(id)) }, key);
   }
 
-  settle(): void {
-    if (this.history.value.key !== null) this.history.value = settle(this.history.value);
+  /** The edit under way ends, one step of undo */
+  commit(): void {
+    if (this.history.value.step) this.history.value = commit(this.history.value);
+  }
+
+  /** The edit under way is taken back */
+  cancel(): void {
+    if (!this.history.value.step) return;
+    this.history.value = cancel(this.history.value);
+    this.models.sync(this.state);
   }
 
   undo(): void {
     this.history.value = undo(this.history.value);
     this.models.sync(this.state);
-    this.keepSelection();
   }
 
   redo(): void {
     this.history.value = redo(this.history.value);
     this.models.sync(this.state);
-    this.keepSelection();
   }
 
+  /** What is selected (objects not in the scene left out); the material panel turns to the active object's first */
+  setSelection(selection: Selection): void {
+    const there = new Set(reachable(this.state));
+    const next = within(selection, (id) => there.has(id));
+    const was = this.selected.value;
+    this.history.value = replace(this.history.value, { scene: this.state, selection: next });
+    if (next.active !== was) this.material.value = next.active ? (materialsUnder(this.state, next.active)[0] ?? null) : null;
+  }
+
+  /** The object alone selected (null: nothing) */
   select(id: string | null): void {
-    this.selected.value = id;
-    this.material.value = id ? (materialsUnder(this.state, id)[0] ?? null) : null;
+    this.setSelection(only(id));
   }
 
   /** A new scene from a model file (and what it names), or from a scene this editor saved */
@@ -110,7 +139,7 @@ export class EditorStore {
       this.images.value = new Map();
       const next: SceneState = { ...EMPTY_SCENE, ...settings, camera, assets: [asset], objects: model.objects, roots: model.roots, materials: model.materials };
       this.models.sync(next);
-      this.history.value = startHistory(next);
+      this.history.value = startHistory({ scene: next, selection: NOTHING });
       this.view.value = camera;
       this.fileName.value = (files.find((f) => /\.gl(b|tf)$/i.test(f.name))?.name ?? 'scene.glb').replace(/\.gltf$/i, '.glb');
       this.select(null);
@@ -206,9 +235,12 @@ export class EditorStore {
 
   /** The view (the shot's camera while looking through it) turned to show the selection, or everything, whole */
   frameSelection(): void {
-    const id = this.selected.value;
-    const object = id ? this.models.object(id) : undefined;
-    const box = (object && this.models.bounds(object)) ?? this.models.bounds();
+    const boxes = this.selection.value.ids.flatMap((id) => {
+      const o = this.models.object(id);
+      const b = o && this.models.bounds(o);
+      return b ? [b] : [];
+    });
+    const box = boxes.reduce<Box3 | null>((all, b) => (all ? all.union(b) : b.clone()), null) ?? this.models.bounds();
     if (!box) return;
     const from = this.eye();
     const centre = box.getCenter(new Vector3());
@@ -217,22 +249,25 @@ export class EditorStore {
     const back = new Vector3(...from.position).sub(new Vector3(...from.target)).normalize();
     const position = centre.clone().addScaledVector(back, distance);
     this.orbit([position.x, position.y, position.z], [centre.x, centre.y, centre.z]);
-    this.settle();
+    this.commit();
   }
 
-  /** The object set down so that its lowest point is on the floor (y = 0), moved straight down in the world */
-  dropToFloor(id: string): void {
-    const o = this.models.object(id);
-    const box = o && this.models.bounds(o);
-    const object = this.state.objects[id];
-    if (!o || !box || !object) return;
-    // The drop in the world, as a move of the object's own translation (in its parent's terms)
-    const at = o.getWorldPosition(new Vector3());
-    const from = o.parent ? o.parent.worldToLocal(at.clone()) : at.clone();
-    const to = o.parent ? o.parent.worldToLocal(at.clone().setY(at.y - box.min.y)) : at.clone().setY(at.y - box.min.y);
-    const [x, y, z] = object.translation;
-    const translation: Vec3 = [x + to.x - from.x, y + to.y - from.y, z + to.z - from.z];
-    this.update((s) => ({ ...s, objects: { ...s.objects, [id]: { ...object, translation } } }));
+  /** The objects set down so that each one's lowest point is on the floor (y = 0), moved straight down in the world; one step */
+  dropToFloor(ids: readonly string[]): void {
+    const moved = ids.flatMap((id) => {
+      const o = this.models.object(id);
+      const box = o && this.models.bounds(o);
+      const object = this.state.objects[id];
+      if (!o || !box || !object) return [];
+      // The drop in the world, as a move of the object's own translation (in its parent's terms)
+      const at = o.getWorldPosition(new Vector3());
+      const from = o.parent ? o.parent.worldToLocal(at.clone()) : at.clone();
+      const to = o.parent ? o.parent.worldToLocal(at.clone().setY(at.y - box.min.y)) : at.clone().setY(at.y - box.min.y);
+      const [x, y, z] = object.translation;
+      const translation: Vec3 = [x + to.x - from.x, y + to.y - from.y, z + to.z - from.z];
+      return [[id, { ...object, translation }] as const];
+    });
+    if (moved.length > 0) this.update((s) => ({ ...s, objects: { ...s.objects, ...Object.fromEntries(moved) } }));
   }
 
   /** A press on the view sets the focus while on; blur is turned on with it, as a focus means nothing without */
@@ -248,9 +283,9 @@ export class EditorStore {
     this.update((s) => ({ ...s, camera: { ...s.camera, focusDistance: Math.max(distance, 1e-3) } }));
   }
 
-  remove(id: string): void {
-    this.update((s) => withoutObject(s, id));
-    if (this.selected.value === id) this.select(null);
+  /** The objects deleted, one step (they leave the selection with it) */
+  remove(ids: readonly string[]): void {
+    this.update((s) => ids.reduce(withoutObject, s));
   }
 
   /** The scene as one GLB file; nothing if it could not be written (the error says why) */
@@ -284,9 +319,4 @@ export class EditorStore {
     }
   }
 
-  /** After undo or redo, the selection is kept only while its object is still in the scene */
-  private keepSelection(): void {
-    const id = this.selected.value;
-    if (id && !this.models.object(id)?.visible) this.select(null);
-  }
 }

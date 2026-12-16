@@ -2,10 +2,12 @@
 // the picture it takes (else the shot's camera is drawn in the scene). Drawn only when something it shows changed.
 import type { ComponentChildren } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import type { Object3D } from 'three';
+import { Box3, Vector3, type Object3D, type PerspectiveCamera } from 'three';
 import type { SceneState, Vec3 } from '../../../lib/scene/model';
+import { only, toggled } from '../../../lib/scene/selection';
 import { t } from '../texts';
-import type { Editor } from '../core/editor';
+import type { Editor, ToolHost } from '../core/editor';
+import type { EditorStore } from '../store';
 import { PreviewEnvironment } from '../three/environment';
 import type { PreviewDrawer } from './drawer';
 import { Overlay } from './overlay';
@@ -24,11 +26,32 @@ function topOf(state: SceneState, id: string): string {
 
 type Frame = { left: number; top: number; width: number; height: number } | null;
 
+/** The objects at the top of the scene whose box, seen by the camera, meets the rectangle from a to b (CSS pixels of a view `size`) */
+function objectsIn(store: EditorStore, camera: PerspectiveCamera, size: { width: number; height: number }, a: { x: number; y: number }, b: { x: number; y: number }): string[] {
+  const [left, right] = [Math.min(a.x, b.x), Math.max(a.x, b.x)];
+  const [top, bottom] = [Math.min(a.y, b.y), Math.max(a.y, b.y)];
+  camera.updateMatrixWorld();
+  return store.state.roots.filter((id) => {
+    const o = store.models.object(id);
+    const box = o?.visible ? store.models.bounds(o) : null;
+    if (!box) return false;
+    // The box's corners in front of the camera, on the screen
+    const seen = new Box3();
+    for (let i = 0; i < 8; i++) {
+      const corner = new Vector3(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z);
+      if (corner.clone().applyMatrix4(camera.matrixWorldInverse).z >= 0) continue;
+      corner.project(camera);
+      seen.expandByPoint(new Vector3(((corner.x + 1) / 2) * size.width, ((1 - corner.y) / 2) * size.height, 0));
+    }
+    return !seen.isEmpty() && seen.min.x <= right && seen.max.x >= left && seen.min.y <= bottom && seen.max.y >= top;
+  });
+}
+
 export function Viewport({ editor, makeDrawer, children }: { editor: Editor; makeDrawer: () => PreviewDrawer; children?: ComponentChildren }) {
   const { store } = editor;
   const host = useRef<HTMLDivElement>(null);
   const [frame, setFrame] = useState<Frame>(null);
-  const parts = useRef<{ drawer: PreviewDrawer; overlay: Overlay; request(): void } | null>(null);
+  const parts = useRef<{ drawer: PreviewDrawer; overlay: Overlay; request(): void; tools: ToolHost } | null>(null);
 
   useLayoutEffect(() => {
     const el = host.current;
@@ -72,7 +95,7 @@ export function Viewport({ editor, makeDrawer, children }: { editor: Editor; mak
     };
     const overlay = new Overlay({
       cameraMoved: (position: Vec3, target: Vec3) => store.orbit(position, target),
-      picked: (object: Object3D | null, point: Vec3 | null, deep: boolean) => {
+      picked: (object: Object3D | null, point: Vec3 | null, { deep, extend }: { deep: boolean; extend: boolean }) => {
         const state = store.state;
         if (store.pickingFocus.value) {
           if (!point) return;
@@ -85,18 +108,14 @@ export function Viewport({ editor, makeDrawer, children }: { editor: Editor; mak
           store.pickingFocus.value = false;
           return;
         }
-        const id = store.models.idOf(object);
-        store.select(id ? (deep ? id : topOf(state, id)) : null);
+        const found = store.models.idOf(object);
+        const id = found ? (deep ? found : topOf(state, found)) : null;
+        if (extend) {
+          if (id) store.setSelection(toggled(store.selection.value, id));
+        } else store.setSelection(only(id));
       },
-      transformed: (object: Object3D) => {
-        const id = store.models.idOf(object);
-        if (!id) return;
-        store.update((s) => {
-          const o = s.objects[id];
-          return o ? { ...s, objects: { ...s.objects, [id]: { ...o, translation: object.position.toArray(), rotation: object.quaternion.toArray(), scale: object.scale.toArray() } } } : s;
-        }, `${id}:gizmo`);
-      },
-      settled: () => store.settle(),
+      dragging: (drag) => (editor.drag.value = drag),
+      settled: () => store.commit(),
       changed: request
     });
     drawer.canvas.className = overlay.canvas.className = 'absolute inset-0 size-full';
@@ -113,7 +132,15 @@ export function Viewport({ editor, makeDrawer, children }: { editor: Editor; mak
       draw();
     });
     resize.observe(el);
-    parts.current = { drawer, overlay, request };
+    const tools: ToolHost = {
+      editor,
+      camera: overlay.camera,
+      layer: overlay.layer,
+      dom: el,
+      objectsIn: (a, b) => objectsIn(store, overlay.camera, { width: overlay.canvas.clientWidth, height: overlay.canvas.clientHeight }, a, b),
+      changed: request
+    };
+    parts.current = { drawer, overlay, request, tools };
     return () => {
       cancelAnimationFrame(pending);
       resize.disconnect();
@@ -126,20 +153,28 @@ export function Viewport({ editor, makeDrawer, children }: { editor: Editor; mak
     // oxlint-disable-next-line react/exhaustive-deps -- the drawer is made once; another one is another view
   }, []);
 
+  // The tool in use, in this view
+  const tool = store.tool.value;
+  useEffect(() => {
+    const p = parts.current;
+    if (p) p.overlay.setTool(editor.tool(tool)?.view?.(p.tools) ?? null);
+  }, [tool, editor]);
+
   // What is shown follows the scene, the selection, the tool and the view's camera
   const state = store.scene.value;
-  const selected = store.selected.value;
-  const gizmo = editor.tool(store.tool.value)?.gizmo ?? null;
+  const selection = store.selection.value;
   const image = store.environmentImage.value;
   const view = store.view.value;
   const through = store.through.value;
   useEffect(() => {
     const p = parts.current;
     if (!p) return;
-    const object = selected ? store.models.object(selected) : undefined;
-    p.overlay.hold(object?.visible ? object : null, gizmo);
+    p.overlay.showSelection(selection.ids.flatMap((id) => {
+      const o = store.models.object(id);
+      return o?.visible ? [o] : [];
+    }));
     p.request();
-  }, [state, selected, gizmo, image, view, through, store]);
+  }, [state, selection, image, view, through, store]);
 
   return (
     <div ref={host} class="relative size-full overflow-hidden" data-picking={store.pickingFocus.value || undefined}>

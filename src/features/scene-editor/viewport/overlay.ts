@@ -1,21 +1,21 @@
 // Everything the user does in the view, on a transparent canvas over the drawer's: turning and zooming the camera,
-// picking an object, the gizmo that moves, turns and scales it, the selection's box and the ground's grid. It finds
-// objects by casting rays at the three.js graph (no drawing needed), so it works over any drawer.
-import { Box3, Box3Helper, BufferGeometry, Color, GridHelper, LineBasicMaterial, LineSegments, Material, MeshBasicMaterial, PerspectiveCamera, Raycaster, Scene, Vector2, Vector3, WebGLRenderer, type Object3D } from 'three';
+// picking objects, the boxes of what is selected, the shot's camera and the ground's grid; and the tool in use, which
+// gets each press first (a drag of its own) and draws its own parts in `layer`. It finds objects by casting rays at
+// the three.js graph (no drawing needed), so it works over any drawer.
+import { Box3, Box3Helper, BufferGeometry, Color, GridHelper, Group, LineBasicMaterial, LineSegments, Material, MeshBasicMaterial, MOUSE, PerspectiveCamera, Raycaster, Scene, Vector2, Vector3, WebGLRenderer, type Object3D } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import type { CameraState, Vec3 } from '../../../lib/scene/model';
-
-export type Gizmo = 'translate' | 'rotate' | 'scale';
+import type { ToolDrag, ToolView, ViewPointer } from '../core/editor';
 
 export interface OverlayEvents {
   /** The user turned, moved or zoomed the camera */
   cameraMoved(position: Vec3, target: Vec3): void;
-  /** A press on the view that did not drag: the object under it (null: none) and the point hit; deep for a double press */
-  picked(object: Object3D | null, point: Vec3 | null, deep: boolean): void;
-  /** The gizmo moved the object it holds (its position, quaternion and scale are already changed) */
-  transformed(object: Object3D): void;
-  /** A drag (of the camera or the gizmo) let go: the edit's step ends */
+  /** A press on the view that did not drag: the object under it (null: none) and the point hit; deep for a double
+   *  press, extend with Shift or mod */
+  picked(object: Object3D | null, point: Vec3 | null, how: { deep: boolean; extend: boolean }): void;
+  /** A tool's drag began (its cancel, for Esc) or ended (null) */
+  dragging(drag: { cancel(): void } | null): void;
+  /** A turn of the camera let go: the edit's step ends */
   settled(): void;
   /** Something the overlay shows changed: draw again */
   changed(): void;
@@ -32,20 +32,23 @@ const token = (name: string, fallback: string): Color => {
 export class Overlay {
   readonly canvas: HTMLCanvasElement;
   readonly camera = new PerspectiveCamera(35, 1, 0.01, 1000);
+  /** Where the tool in use puts its three.js parts */
+  readonly layer = new Group();
   private readonly renderer: WebGLRenderer;
   private readonly scene = new Scene();
   private readonly orbit: OrbitControls;
-  private readonly gizmo: TransformControls;
-  private readonly selection = new Box3Helper(new Box3(), token('--accent', '#cbd5e1'));
+  private readonly boxes: Box3Helper[] = [];
+  private held: readonly Object3D[] = [];
   private grid: GridHelper | null = null;
   private gridCell = 0;
   private models: Scene | null = null;
   /** Writes depth only: the objects drawn with it hide the grid and the box behind them, as they hide each other in the drawer's picture */
   private readonly occluder = new MeshBasicMaterial({ colorWrite: false });
-  private held: Object3D | null = null;
   private readonly shot = new LineSegments(new BufferGeometry(), new LineBasicMaterial({ color: token('--accent', '#cbd5e1') }));
   private applying = false;
   private down: { x: number; y: number } | null = null;
+  private tool: ToolView | null = null;
+  private drag: { drag: ToolDrag; pointer: number } | null = null;
   private readonly events: OverlayEvents;
 
   constructor(events: OverlayEvents) {
@@ -55,32 +58,86 @@ export class Overlay {
     this.renderer.autoClear = false;
     this.canvas = this.renderer.domElement;
     this.canvas.style.touchAction = 'none';
+    // Before the camera's controls hear of a press: a tool that takes it stops them for its drag
+    this.canvas.addEventListener('pointerdown', (e) => this.pressed(e));
+    this.canvas.addEventListener('pointermove', (e) => this.moved(e));
+    this.canvas.addEventListener('pointerup', (e) => this.released(e));
+    this.canvas.addEventListener('pointercancel', () => this.cancelDrag());
+    this.canvas.addEventListener('dblclick', (e) => this.pick(e, true));
     this.orbit = new OrbitControls(this.camera, this.canvas);
+    // The middle button turns the view too, so a tool that takes the left one leaves a way to turn it
+    this.orbit.mouseButtons = { LEFT: MOUSE.ROTATE, MIDDLE: MOUSE.ROTATE, RIGHT: MOUSE.PAN };
     this.orbit.addEventListener('change', () => {
       if (!this.applying) events.cameraMoved(this.camera.position.toArray(), this.orbit.target.toArray());
     });
     this.orbit.addEventListener('end', () => events.settled());
-    this.gizmo = new TransformControls(this.camera, this.canvas);
-    this.gizmo.setSize(0.8);
-    this.gizmo.addEventListener('dragging-changed', (e) => {
-      this.orbit.enabled = !e.value;
-      if (!e.value) events.settled();
-    });
-    this.gizmo.addEventListener('objectChange', () => {
-      if (this.held) events.transformed(this.held);
-    });
-    this.gizmo.addEventListener('change', () => events.changed());
-    this.selection.visible = false;
     this.shot.visible = false;
-    this.scene.add(this.selection, this.shot, this.gizmo.getHelper());
-    this.canvas.addEventListener('pointerdown', (e) => (this.down = { x: e.clientX, y: e.clientY }));
-    this.canvas.addEventListener('pointerup', (e) => {
-      const down = this.down;
-      this.down = null;
-      if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > CLICK_SLOP || this.gizmo.dragging || this.gizmo.axis !== null) return;
-      this.pick(e, false);
-    });
-    this.canvas.addEventListener('dblclick', (e) => this.pick(e, true));
+    this.scene.add(this.shot, this.layer);
+  }
+
+  /** The tool in use (null: none, a press selects and a drag turns the view) */
+  setTool(tool: ToolView | null): void {
+    this.cancelDrag();
+    this.tool?.dispose();
+    this.tool = tool;
+    this.events.changed();
+  }
+
+  /** Takes back the tool's drag under way (Esc) */
+  cancelDrag(): void {
+    const d = this.drag;
+    if (!d) return;
+    this.drag = null;
+    this.down = null;
+    d.drag.cancel();
+    this.ended();
+  }
+
+  private pointer(e: PointerEvent | MouseEvent): ViewPointer {
+    const rect = this.canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    return { x, y, ndc: { x: (x / rect.width) * 2 - 1, y: -(y / rect.height) * 2 + 1 }, extend: e.shiftKey || e.metaKey || e.ctrlKey };
+  }
+
+  private pressed(e: PointerEvent): void {
+    this.down = { x: e.clientX, y: e.clientY };
+    if (this.drag || !e.isPrimary || e.button !== 0) return;
+    const drag = this.tool?.press?.(this.pointer(e)) ?? null;
+    if (!drag) return;
+    this.orbit.enabled = false;
+    this.canvas.setPointerCapture(e.pointerId);
+    this.drag = { drag, pointer: e.pointerId };
+    this.events.dragging({ cancel: () => this.cancelDrag() });
+  }
+
+  private moved(e: PointerEvent): void {
+    if (this.drag) {
+      if (e.pointerId === this.drag.pointer) this.drag.drag.move(this.pointer(e));
+    } else if (e.buttons === 0) this.tool?.hover?.(this.pointer(e));
+  }
+
+  private released(e: PointerEvent): void {
+    const down = this.down;
+    this.down = null;
+    const still = !!down && Math.hypot(e.clientX - down.x, e.clientY - down.y) <= CLICK_SLOP;
+    const d = this.drag;
+    if (d && e.pointerId === d.pointer) {
+      this.drag = null;
+      // A drag that did not move is no drag: taken back, and a press on the scene if the tool says so
+      if (still) d.drag.cancel();
+      else d.drag.end(this.pointer(e));
+      this.ended();
+      if (still && d.drag.click) this.pick(e, false);
+      return;
+    }
+    if (still) this.pick(e, false);
+  }
+
+  private ended(): void {
+    this.orbit.enabled = true;
+    this.events.dragging(null);
+    this.events.changed();
   }
 
   setSize(width: number, height: number, pixelRatio: number): void {
@@ -132,14 +189,15 @@ export class Overlay {
     this.scene.add(this.grid);
   }
 
-  /** The selected object (its box) and how the gizmo on it changes it (none: no gizmo) */
-  hold(object: Object3D | null, gizmo: Gizmo | null): void {
-    this.held = object;
-    if (object && gizmo) {
-      this.gizmo.attach(object);
-      this.gizmo.setMode(gizmo);
-    } else this.gizmo.detach();
-    this.selection.visible = !!object;
+  /** The selected objects, each drawn with its box */
+  showSelection(objects: readonly Object3D[]): void {
+    this.held = objects;
+    while (this.boxes.length < objects.length) {
+      const box = new Box3Helper(new Box3(), token('--accent', '#cbd5e1'));
+      this.boxes.push(box);
+      this.scene.add(box);
+    }
+    this.boxes.forEach((box, i) => (box.visible = i < objects.length));
   }
 
   /** The shot's camera drawn as the pyramid of what it sees, `aspect` its picture's width over height (null: not drawn) */
@@ -165,7 +223,8 @@ export class Overlay {
   }
 
   draw(): void {
-    if (this.held) this.selection.box.setFromObject(this.held);
+    this.held.forEach((o, i) => this.boxes[i]?.box.setFromObject(o));
+    this.tool?.update?.();
     this.renderer.clear();
     if (this.models) {
       this.models.overrideMaterial = this.occluder;
@@ -177,17 +236,17 @@ export class Overlay {
 
   private pick(e: MouseEvent, deep: boolean): void {
     if (!this.models) return;
-    const rect = this.canvas.getBoundingClientRect();
-    const at = new Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+    const p = this.pointer(e);
     const ray = new Raycaster();
-    ray.setFromCamera(at, this.camera);
+    ray.setFromCamera(new Vector2(p.ndc.x, p.ndc.y), this.camera);
     const hit = ray.intersectObject(this.models, true).find((h) => shown(h.object));
-    this.events.picked(hit?.object ?? null, hit ? hit.point.toArray() : null, deep);
+    this.events.picked(hit?.object ?? null, hit ? hit.point.toArray() : null, { deep, extend: p.extend });
   }
 
   dispose(): void {
+    this.setTool(null);
     this.orbit.dispose();
-    this.gizmo.dispose();
+    this.boxes.forEach((b) => b.dispose());
     this.grid?.dispose();
     this.occluder.dispose();
     this.shot.geometry.dispose();

@@ -2,6 +2,7 @@
 // others (animation, modelling) register beside it in extensions/index.ts.
 import type { Command, Extension, Hint, Tool } from '../../core/editor';
 import { PRESETS } from '../../../../lib/scene/presets';
+import { added, NOTHING } from '../../../../lib/scene/selection';
 import { ICONS } from '../../icons';
 import { t } from '../../texts';
 import { CameraPanel } from './panels/CameraPanel';
@@ -10,9 +11,11 @@ import { applyLook, MaterialPanel, MATERIAL_FIELDS, shownMaterial } from './pane
 import { ObjectPanel } from './panels/ObjectPanel';
 import { OutputPanel } from './panels/OutputPanel';
 import { ScenePanel } from './panels/ScenePanel';
+import { boxSelect } from './tools/box';
+import { transform } from './tools/transform';
 
 const hasObjects: Command['when'] = (e) => e.store.scene.value.roots.length > 0;
-const hasSelection: Command['when'] = (e) => e.store.selected.value !== null;
+const hasSelection: Command['when'] = (e) => e.store.selection.value.ids.length > 0;
 
 const commands: Command[] = [
   { id: 'file.open', title: () => t('cmd.open'), icon: 'folder', keys: ['mod+o'], menu: 'file', run: (e) => e.pick('open') },
@@ -38,12 +41,17 @@ const commands: Command[] = [
     id: 'selection.clear',
     title: () => t('cmd.deselect'),
     keys: ['escape'],
-    when: (e) => e.store.pickingFocus.value || e.store.selected.value !== null,
-    // Picking the focus is let go first, as Esc ends what is under way
-    run: (e) => (e.store.pickingFocus.value ? (e.store.pickingFocus.value = false) : e.store.select(null))
+    when: (e) => !!e.drag.value || e.store.pickingFocus.value || e.store.selection.value.ids.length > 0,
+    // Esc ends what is under way first: a drag (taken back), then picking the focus; else the selection
+    run: (e) => {
+      if (e.drag.value) e.drag.value.cancel();
+      else if (e.store.pickingFocus.value) e.store.pickingFocus.value = false;
+      else e.store.select(null);
+    }
   },
-  { id: 'object.delete', title: () => t('cmd.delete'), icon: 'trash', keys: ['delete', 'backspace'], when: hasSelection, run: (e) => e.store.selected.value && e.store.remove(e.store.selected.value) },
-  { id: 'object.floor', title: () => t('cmd.floor'), icon: 'arrow-down', when: hasSelection, run: (e) => e.store.selected.value && e.store.dropToFloor(e.store.selected.value) },
+  { id: 'selection.all', title: () => t('cmd.selectAll'), keys: ['mod+a'], when: hasObjects, run: (e) => e.store.setSelection(added(NOTHING, e.store.state.roots)) },
+  { id: 'object.delete', title: () => t('cmd.delete'), icon: 'trash', keys: ['delete', 'backspace'], when: hasSelection, run: (e) => e.store.remove(e.store.selection.value.ids) },
+  { id: 'object.floor', title: () => t('cmd.floor'), icon: 'arrow-down', when: hasSelection, run: (e) => e.store.dropToFloor(e.store.selection.value.ids) },
   { id: 'view.frame', title: () => t('cmd.frame'), icon: ICONS.frame, keys: ['f'], when: hasObjects, run: (e) => e.store.frameSelection() },
   { id: 'view.through', title: () => t('cmd.through'), icon: ICONS.through, on: (e) => e.store.through.value, run: (e) => e.store.lookThrough(!e.store.through.value) },
   { id: 'camera.toView', title: () => t('cmd.shotToView'), icon: ICONS.toView, when: (e) => !e.store.through.value, run: (e) => e.store.shotToView() },
@@ -77,16 +85,32 @@ const viewHints = (touch: boolean): Hint[] =>
       ]
     : [
         { press: t('press.click'), does: t('hint.select') },
+        { press: t('press.shiftClick'), does: t('hint.extend') },
         { press: t('press.drag'), does: t('hint.orbit') },
         { press: t('press.wheel'), does: t('hint.zoom') },
         { press: 'F', does: t('hint.frame') }
       ];
 
+/** With a tool that takes every drag: the view turns with the middle button; a finger has none, so the view stays */
+const boxHints = (touch: boolean): Hint[] =>
+  touch
+    ? [
+        { press: t('press.drag'), does: t('hint.box') },
+        { press: t('press.tap'), does: t('hint.select') }
+      ]
+    : [
+        { press: t('press.drag'), does: t('hint.box') },
+        { press: t('press.shiftClick'), does: t('hint.extend') },
+        { press: t('press.middleDrag'), does: t('hint.orbit') },
+        { press: t('press.wheel'), does: t('hint.zoom') }
+      ];
+
 const tools: Tool[] = [
-  { id: 'select', title: () => t('tool.select'), icon: ICONS.select, key: 'q', gizmo: null, hints: viewHints },
-  { id: 'move', title: () => t('tool.move'), icon: ICONS.move, key: 'w', gizmo: 'translate', hints: (touch) => [{ press: t('press.dragArrow'), does: t('hint.move') }, ...viewHints(touch)] },
-  { id: 'rotate', title: () => t('tool.rotate'), icon: ICONS.rotate, key: 'e', gizmo: 'rotate', hints: (touch) => [{ press: t('press.dragRing'), does: t('hint.rotate') }, ...viewHints(touch)] },
-  { id: 'scale', title: () => t('tool.scale'), icon: ICONS.scale, key: 'r', gizmo: 'scale', hints: (touch) => [{ press: t('press.dragHandle'), does: t('hint.scale') }, ...viewHints(touch)] }
+  { id: 'select', title: () => t('tool.select'), icon: ICONS.select, key: 'q', hints: viewHints },
+  { id: 'box', title: () => t('tool.box'), icon: ICONS.box, key: 'b', view: boxSelect, hints: boxHints },
+  { id: 'move', title: () => t('tool.move'), icon: ICONS.move, key: 'w', view: transform('translate'), hints: (touch) => [{ press: t('press.dragArrow'), does: t('hint.move') }, ...viewHints(touch)] },
+  { id: 'rotate', title: () => t('tool.rotate'), icon: ICONS.rotate, key: 'e', view: transform('rotate'), hints: (touch) => [{ press: t('press.dragRing'), does: t('hint.rotate') }, ...viewHints(touch)] },
+  { id: 'scale', title: () => t('tool.scale'), icon: ICONS.scale, key: 'r', view: transform('scale'), hints: (touch) => [{ press: t('press.dragHandle'), does: t('hint.scale') }, ...viewHints(touch)] }
 ];
 
 export const layout: Extension = {

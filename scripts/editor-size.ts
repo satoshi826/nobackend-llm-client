@@ -12,6 +12,10 @@ import { build, type Plugin, type Rollup } from 'vite';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const ENTRY = resolve(ROOT, 'scripts/scene-editor/main.ts');
+/** The modes loaded when they first open, by the module their `load` imports (the layout mode is the editor opened) */
+const MODES = { animation: 'src/features/scene-editor/extensions/animation/timeline.tsx' };
+
+export type EditorSizes = { opened: number; withPathTracer: number; modes: Record<keyof typeof MODES, number> };
 
 const emptyVirtual: Plugin = {
   name: 'empty-virtual',
@@ -20,8 +24,11 @@ const emptyVirtual: Plugin = {
   load: (id) => (id.startsWith('\0virtual:') ? 'export default {}' : undefined)
 };
 
-/** The editor when opened (its entry and what that imports, and the CSS), and with what it loads later (the path tracer) */
-export async function editorSizes(): Promise<{ opened: number; withPathTracer: number }> {
+/**
+ * The editor when opened (its entry and what that imports, and the CSS), with everything it loads later (the path
+ * tracer, the modes), and what opening each mode adds to it
+ */
+export async function editorSizes(): Promise<EditorSizes> {
   const result = await build({
     root: ROOT,
     configFile: false,
@@ -33,15 +40,22 @@ export async function editorSizes(): Promise<{ opened: number; withPathTracer: n
   const gz = (data: string | Uint8Array) => gzipSync(data, { level: 9 }).length;
   const chunks = new Map(outputs.flatMap((o): [string, Rollup.OutputChunk][] => (o.type === 'chunk' ? [[o.fileName, o]] : [])));
   const css = outputs.reduce((n, o) => n + (o.type === 'asset' && o.fileName.endsWith('.css') ? gz(o.source) : 0), 0);
-  // The chunks loaded at once: the entry's, and those it imports statically, through each other
-  const opened = new Set<string>();
-  const visit = (name: string) => {
+  // The chunks a chunk loads: itself, and those it imports statically, through each other
+  const loads = (name: string, into = new Set<string>()): Set<string> => {
     const chunk = chunks.get(name);
-    if (!chunk || opened.has(name)) return;
-    opened.add(name);
-    chunk.imports.forEach(visit);
+    if (!chunk || into.has(name)) return into;
+    into.add(name);
+    for (const next of chunk.imports) loads(next, into);
+    return into;
   };
-  for (const chunk of chunks.values()) if (chunk.isEntry) visit(chunk.fileName);
+  const opened = new Set<string>();
+  for (const chunk of chunks.values()) if (chunk.isEntry) loads(chunk.fileName, opened);
   const sum = (names: Iterable<string>) => [...names].reduce((n, name) => n + gz(chunks.get(name)?.code ?? ''), 0);
-  return { opened: css + sum(opened), withPathTracer: css + sum(chunks.keys()) };
+  const added = (module: string): number => {
+    const chunk = [...chunks.values()].find((c) => c.facadeModuleId === resolve(ROOT, module));
+    if (!chunk) throw new Error(`The editor's build has no chunk of its own for ${module}`);
+    return sum([...loads(chunk.fileName)].filter((name) => !opened.has(name)));
+  };
+  const modes = { animation: added(MODES.animation) };
+  return { opened: css + sum(opened), withPathTracer: css + sum(chunks.keys()), modes };
 }

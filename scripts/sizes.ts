@@ -1,4 +1,4 @@
-// What everyone downloads, and what opening the scene editor downloads, compared with the numbers recorded in
+// What everyone downloads, and what opening the scene editor and each of its modes downloads, compared with the numbers recorded in
 // scripts/sizes.json: the Service Worker's install list (the precache sw.js holds: scripts/sw-lists.ts), its files
 // gzipped and counted, and the JS loaded before the first screen in each language (scripts/perf/size.ts). Measured on
 // the production build made against the mock providers, as npm run e2e builds it, which checks its own build against
@@ -31,14 +31,15 @@ const MEASURES = {
   firstScreenJsGzipBytesJa: { what: 'The JS loaded before the first screen, UI in Japanese (scripts/perf/size.ts), gzipped', margin: 1024 },
   firstScreenJsGzipBytesEn: { what: 'The same, UI in English', margin: 1024 },
   firstScreenJsGzipBytesZh: { what: 'The same, UI in Chinese', margin: 1024 },
-  editorOpenedGzipBytes: { what: 'What opening the scene editor loads (scripts/editor-size.ts): its JS and CSS gzipped, without the path tracer, which only Render needs, and without the UI text', margin: 1024 },
-  editorWithPathTracerGzipBytes: { what: 'The same with the path tracer, which the first Render loads', margin: 1024 }
+  editorOpenedGzipBytes: { what: 'What opening the scene editor loads (scripts/editor-size.ts), in the layout mode it opens in: its JS and CSS gzipped, without the path tracer, which only Render needs, nor the other modes, and without the UI text', margin: 1024 },
+  editorWithPathTracerGzipBytes: { what: 'The same with everything it loads later: the path tracer, which the first Render loads, and the modes', margin: 1024 },
+  editorAnimationModeGzipBytes: { what: 'What opening the animation mode adds to the editor opened: its timeline and the code that animates, gzipped', margin: 1024 }
 } as const;
 
 type Measure = keyof typeof MEASURES;
 export type Sizes = Record<Measure, number>;
 /** The numbers of the app's build */
-export type AppSizes = Omit<Sizes, 'editorOpenedGzipBytes' | 'editorWithPathTracerGzipBytes'>;
+export type AppSizes = Omit<Sizes, 'editorOpenedGzipBytes' | 'editorWithPathTracerGzipBytes' | 'editorAnimationModeGzipBytes'>;
 const NAMES = Object.keys(MEASURES).filter((k): k is Measure => k in MEASURES);
 
 /** The numbers of the build in dir */
@@ -102,8 +103,8 @@ export function sizesReport(rows: SizeRow[]): string[] {
 }
 
 async function editorNumbers() {
-  const { opened, withPathTracer } = await editorSizes();
-  return { editorOpenedGzipBytes: opened, editorWithPathTracerGzipBytes: withPathTracer };
+  const { opened, withPathTracer, modes } = await editorSizes();
+  return { editorOpenedGzipBytes: opened, editorWithPathTracerGzipBytes: withPathTracer, editorAnimationModeGzipBytes: modes.animation };
 }
 
 const recorded = () => parseSizes(existsSync(FILE) ? JSON.parse(readFileSync(FILE, 'utf8')) : {});

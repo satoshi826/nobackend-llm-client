@@ -236,8 +236,9 @@ export interface EnvironmentMap {
 export type Rotation = readonly [number, number, number, number, number, number, number, number, number];
 
 /**
- * A light without a size (glTF's punctual lights, with three.js's numbers). No ray sees it: it lights surfaces, and
- * a mirror shows nothing of it.
+ * glTF's punctual lights, with three.js's numbers. A point or spot light has no size: no ray sees it, it lights
+ * surfaces and a mirror shows nothing of it. A directional light may have one: the sun's disc, which a ray that goes
+ * its way sees.
  */
 export type PunctualLight =
   | {
@@ -265,6 +266,8 @@ export type PunctualLight =
       direction: Vec3;
       /** What arrives on a surface that faces it (three.js: color × intensity, in lux) */
       irradiance: Vec3;
+      /** The angle its disc spans, in radians (none or 0: no size), every direction in it as bright */
+      angle?: number;
     };
 
 /**

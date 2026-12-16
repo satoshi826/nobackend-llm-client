@@ -7,7 +7,8 @@
 // the maps for color, normal, roughness and metalness, emission and each of those layers (the clear coat's normal
 // map too), and its side; diffuse transmission and scattering as gltf-plugins.ts leaves them in userData; an unlit
 // material (MeshBasicMaterial) as a surface that only emits its colour; point, spot and directional
-// lights (a point or spot light's decay is taken as 2, which is three.js's default) and rectangular area lights.
+// lights (a point or spot light's decay is taken as 2, which is three.js's default; a directional light is given the
+// sun's size, ExtractOptions.sunAngle) and rectangular area lights.
 //
 // Of a three.js Scene: its environment (an equirectangular texture of floats, half floats or bytes, RGB or RGBA,
 // times environmentIntensity, turned by environmentRotation), its background (a colour, or such a texture times
@@ -578,13 +579,18 @@ export interface ExtractOptions {
    * (measured on Sponza: a tree over 103 overlapping objects, each with its own tree, against one tree).
    */
   instances?: boolean;
+  /** The angle a directional light's disc spans, in radians: the sun's by default (SUN_ANGLE), 0 for none */
+  sunAngle?: number;
 }
+
+/** The angle the sun's disc spans from the earth: 0.53° */
+export const SUN_ANGLE = (0.53 * Math.PI) / 180;
 
 /**
  * The scene under `root` (its world matrices up to date), lit by the environment `root` has where it is a three.js
  * Scene with one that is read, else by `environment` (radiance from every direction)
  */
-export function extractScene(root: ObjectLike, environment: Vec3, { pixels = readImage, instances = false }: ExtractOptions = {}): Scene {
+export function extractScene(root: ObjectLike, environment: Vec3, { pixels = readImage, instances = false, sunAngle = SUN_ANGLE }: ExtractOptions = {}): Scene {
   const scene: Scene = { meshes: [], materials: [], instances: [], textures: [], environment };
   readBackdrop(root, scene, pixels);
   const textures = scene.textures ?? [];
@@ -813,7 +819,7 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
       else if (object.isSpotLight) {
         const angle = object.angle ?? Math.PI / 3;
         lights.push({ kind: 'spot', position, direction, intensity: color, cosOuter: Math.cos(angle), cosInner: Math.cos(angle * (1 - (object.penumbra ?? 0))), ...range });
-      } else lights.push({ kind: 'directional', direction, irradiance: color });
+      } else lights.push({ kind: 'directional', direction, irradiance: color, ...(sunAngle > 0 ? { angle: sunAngle } : {}) });
     }
     if (object.isRectAreaLight && object.color) {
       // In its own space the rectangle lies along x and y and shines down -z

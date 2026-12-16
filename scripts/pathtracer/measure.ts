@@ -17,6 +17,7 @@ import { chromium, webkit, type Browser } from 'playwright';
 import { chosen, listed } from './assets.ts';
 import { meanAndError, means, median, png, readFloats, reference, relMse, TRIAL } from './common.ts';
 import { CYCLES_TEST_SCENES, SCENE_NAMES, surfaceOf, testScene } from './scenes.ts';
+import { SUN_ANGLE } from '../../src/lib/pathtracer/extract.ts';
 import { MEDIUM_EVENTS } from '../../src/lib/pathtracer/gpu/shader.ts';
 import { prepareScene } from '../../src/lib/pathtracer/prepare.ts';
 import type { Scene } from '../../src/lib/pathtracer/scene.ts';
@@ -217,7 +218,8 @@ async function againstOwnLong(browser: Browser, scenes: Record<string, Config>, 
 /**
  * The samples of the long reference of each scene `caustics` and `caustics2` measure (README: long references): the
  * eye's paths alone, unless `full` says the full renderer (a scene the eye's paths cannot converge on that has no
- * stand-in). 1280 × 720, with the scene's bounces as the sections give them.
+ * stand-in: the sun's disc, as small as it is, seen through links). 1280 × 720, with the scene's bounces as the
+ * sections give them.
  */
 const TRUTHS: Record<string, { spp: number; full?: boolean }> = {
   caustic_small: { spp: 16384 },
@@ -227,19 +229,23 @@ const TRUTHS: Record<string, { spp: number; full?: boolean }> = {
   caustic_mirror: { spp: 16384 },
   caustic_water: { spp: 16384 },
   caustic_water_tiny: { spp: 65536 },
-  caustic_water_sundisc: { spp: 65536 },
+  caustic_water_sun: { spp: 16384, full: true },
+  caustic_water_sun_wide: { spp: 32768 },
   caustic_water_gloss: { spp: 16384 },
   caustic_water_coat: { spp: 16384 },
   caustic_water_metal: { spp: 16384 },
   caustic_glossy_tiny: { spp: 65536 },
   caustic_glossy_small: { spp: 16384 },
-  caustic_sun_disc: { spp: 65536 },
-  caustic_sun_mirror_disc: { spp: 65536 },
+  caustic_sun: { spp: 16384, full: true },
+  caustic_sun_wide: { spp: 32768 },
+  caustic_sun_mirror: { spp: 16384, full: true },
+  caustic_sun_mirror_wide: { spp: 65536 },
   caustic_window: { spp: 16384 },
   caustic_window_inside: { spp: 16384 },
   caustic_prism_small: { spp: 32768 },
   caustic_prism_tiny: { spp: 65536 },
   caustic_prism_sun: { spp: 16384, full: true },
+  caustic_prism_sun_wide: { spp: 32768 },
   caustic_sky: { spp: 32768 },
   caustic_prism_sky: { spp: 32768 },
   lamp_balls: { spp: 16384 },
@@ -254,11 +260,13 @@ const STAND_INS: Record<string, string> = {
   caustic_point: 'caustic_tiny',
   caustic_water_point: 'caustic_water_tiny',
   caustic_glossy_point: 'caustic_glossy_tiny',
-  caustic_prism_point: 'caustic_prism_tiny',
-  caustic_sun: 'caustic_sun_disc',
-  caustic_sun_mirror: 'caustic_sun_mirror_disc',
-  caustic_water_sun: 'caustic_water_sundisc'
+  caustic_prism_point: 'caustic_prism_tiny'
 };
+/**
+ * The angle of the sun in the scenes `caustics2` names …_wide, where the eye's paths converge on it through links: the
+ * same scenes as those without the ending, whose sun has its own size
+ */
+const WIDE_SUN = 0.1;
 
 /**
  * The long reference of a scene (TRUTHS, STAND_INS), made where it is missing in parts of 2,048 samples (seeds 2 on)
@@ -266,7 +274,8 @@ const STAND_INS: Record<string, string> = {
  * reference's own error from noise), and what the reference is.
  */
 async function truthOf(browser: Browser, name: string, cfg: Config): Promise<{ truth: Float32Array; half: Float32Array; kind: string }> {
-  const source = STAND_INS[name] ?? name;
+  const standIn = STAND_INS[name];
+  const source = standIn ?? name;
   const made = TRUTHS[source];
   if (!made) throw new Error(`${name}: no long reference in TRUTHS`);
   const way = made.full ? 'full' : 'eye';
@@ -275,7 +284,7 @@ async function truthOf(browser: Browser, name: string, cfg: Config): Promise<{ t
     const parts = made.spp / 2048;
     const sums: Float32Array[] = [];
     for (let part = 0; part < parts; part++) {
-      const r = await run(browser, { ...OURS, w: 1280, h: 720, checkEvery: 16, warmSpp: 2, bvhWorker: true, where: 'page', timeoutMs: 900000, ...cfg, scene: source, spp: 2048, seed: 2 + part, ...(made.full ? {} : { caustics: false }) });
+      const r = await run(browser, { ...OURS, w: 1280, h: 720, checkEvery: 16, warmSpp: 2, bvhWorker: true, where: 'page', timeoutMs: 900000, ...cfg, ...(standIn ? { scene: standIn } : {}), spp: 2048, seed: 2 + part, ...(made.full ? {} : { caustics: false }) });
       if (!r.pixels) throw new Error(`${source}: ${r.error}`);
       const pixels = r.pixels;
       const half = part < parts / 2 ? 0 : 1;
@@ -758,12 +767,14 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
    * of the blocks' difference that noise does not explain. Cycles' renders are kept in out/cycles/khronos by a hash
    * of the file and the settings. out/khronos-cycles: <model>.png (ours left, Cycles right, each the mean of its two;
    * the two as <model>_ours.f32 and <model>_cycles.f32) and sheets pair<n>.png, the furthest apart first.
-   * --scenes=Duck,Box for some; --ours={"caustics":false} for other settings of ours.
+   * --scenes=Duck,Box for some; --ours={"caustics":false} for other settings of ours; --sun=A the angle a
+   * directional light's disc spans in both (the sun's by default).
    */
   async khronosCycles(browser) {
     const index: unknown = JSON.parse(readFileSync(join(TRIAL, 'public/khronos/model-index.json'), 'utf8'));
     const samples = Number(process.argv.find((a) => a.startsWith('--samples='))?.slice(10) ?? 256);
     const oursToo = record(JSON.parse(process.argv.find((a) => a.startsWith('--ours='))?.slice(7) ?? '{}'));
+    const sunAngle = wantedSun ?? SUN_ANGLE;
     const [w, h, block, bounces] = [320, 240, 16, 8];
     const { path: blenderPath, version } = blender();
     const kept = join(OUT, 'cycles', 'khronos');
@@ -791,7 +802,7 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
       // Cycles counts bounces after the first surface, ours counts surfaces
       // Scatterings inside solids do not count against our bounces: Cycles may take as many as ours takes in a row
       const scatters = readFileSync(src).includes('KHR_materials_scatter');
-      const job = { src, width: w, height: h, samples, bounces: bounces - 1, camera: framed.report.camera, sky: { ...record(framed.report.sky), path: skyPath }, ...(scatters ? { volumeBounces: MEDIUM_EVENTS } : {}) };
+      const job = { src, width: w, height: h, samples, bounces: bounces - 1, camera: framed.report.camera, sky: { ...record(framed.report.sky), path: skyPath }, ...(scatters ? { volumeBounces: MEDIUM_EVENTS } : {}), ...(sunAngle > 0 ? { sunAngle } : {}) };
       const hash = createHash('sha256').update(readFileSync(src)).update(script).update(JSON.stringify(job)).digest('hex').slice(0, 12);
       // Cycles in the background while ours renders
       const seconds: number[] = [];
@@ -813,7 +824,7 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
       const ours: Float32Array[] = [];
       let error = '';
       for (const seed of [1, 2]) {
-        const r = await run(browser, { ...OURS, ...shared, bounces, spp: samples, seed, timeoutMs: 600000, ...oursToo });
+        const r = await run(browser, { ...OURS, ...shared, bounces, spp: samples, seed, timeoutMs: 600000, sunAngle, ...oursToo });
         if (r.pixels) ours.push(r.pixels);
         else error = `ours: ${(r.error ?? 'no picture').slice(0, 200)}`;
       }
@@ -1227,14 +1238,14 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
       caustic_mirror: { cfg: { scene: 'caustic_mirror', bounces: 12 }, region: floor },
       caustic_water: { cfg: { scene: 'caustic_water', bounces: 12 }, region: [[230, 170, 1030, 590]] },
       caustic_sun: { cfg: { scene: 'caustic_sun', bounces: 12 }, region: [[260, 400, 1100, 640]] },
-      caustic_sun_disc: { cfg: { scene: 'caustic_sun_disc', bounces: 12 }, region: [[260, 400, 1100, 640]] },
+      caustic_sun_wide: { cfg: { scene: 'caustic_sun', sunAngle: WIDE_SUN, bounces: 12 }, region: [[260, 400, 1100, 640]] },
       caustic_sun_mirror: { cfg: { scene: 'caustic_sun_mirror', bounces: 12 } },
-      caustic_sun_mirror_disc: { cfg: { scene: 'caustic_sun_mirror_disc', bounces: 12 } },
+      caustic_sun_mirror_wide: { cfg: { scene: 'caustic_sun_mirror', sunAngle: WIDE_SUN, bounces: 12 } },
       caustic_tiny: { cfg: { scene: 'caustic_tiny', bounces: 12 }, region: floor },
       caustic_water_point: { cfg: { scene: 'caustic_water_point', bounces: 12 }, region: [[230, 170, 1030, 590]] },
       caustic_water_tiny: { cfg: { scene: 'caustic_water_tiny', bounces: 12 }, region: [[230, 170, 1030, 590]] },
       caustic_water_sun: { cfg: { scene: 'caustic_water_sun', bounces: 12 }, region: [[230, 170, 1030, 590]] },
-      caustic_water_sundisc: { cfg: { scene: 'caustic_water_sundisc', bounces: 12 }, region: [[230, 170, 1030, 590]] },
+      caustic_water_sun_wide: { cfg: { scene: 'caustic_water_sun', sunAngle: WIDE_SUN, bounces: 12 }, region: [[230, 170, 1030, 590]] },
       caustic_water_gloss: { cfg: { scene: 'caustic_water_gloss', bounces: 12 }, region: [[230, 170, 1030, 590]] },
       caustic_water_coat: { cfg: { scene: 'caustic_water_coat', bounces: 12 }, region: [[230, 170, 1030, 590]] },
       caustic_water_metal: { cfg: { scene: 'caustic_water_metal', bounces: 12 }, region: [[230, 170, 1030, 590]] },
@@ -1246,6 +1257,7 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
       caustic_prism_small: { cfg: { scene: 'caustic_prism_small', bounces: 12 }, region: [[300, 360, 620, 560], [660, 380, 980, 560]] },
       caustic_prism_point: { cfg: { scene: 'caustic_prism_point', bounces: 12 }, region: [[300, 360, 620, 560], [660, 380, 980, 560]] },
       caustic_prism_sun: { cfg: { scene: 'caustic_prism_sun', bounces: 12 } },
+      caustic_prism_sun_wide: { cfg: { scene: 'caustic_prism_sun', sunAngle: WIDE_SUN, bounces: 12 } },
       caustic_sky: { cfg: { scene: 'caustic_sky', bounces: 12 }, region: [[270, 380, 560, 500], [650, 400, 940, 530]] },
       caustic_prism_sky: { cfg: { scene: 'caustic_prism_sky', bounces: 12 }, region: [[320, 360, 600, 540], [620, 390, 900, 480]] },
       lamp_balls: { cfg: { scene: 'lamp_balls', bounces: 8 } },
@@ -1308,12 +1320,14 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
    * apart pixel by pixel. Reported: Cycles over ours on the whole image; over the blocks, the difference's root mean
    * square, the part of it noise does not explain, how many blocks are more than three errors and 0.5% apart, and the worst.
    * Cycles counts bounces after the first surface, ours counts surfaces: ours has one more.
-   * --only=scene,scene for some; --samples=N; --ours={"surface":"mitsuba"} for other settings of ours.
+   * --only=scene,scene for some; --samples=N; --ours={"surface":"mitsuba"} for other settings of ours; --sun=A the
+   * angle a directional light's disc spans in both (the sun's by default).
    */
   async cycles(browser) {
     const only = process.argv.find((a) => a.startsWith('--only='))?.slice(7).split(',');
     const samples = Number(process.argv.find((a) => a.startsWith('--samples='))?.slice(10) ?? 1024);
     const oursToo = record(JSON.parse(process.argv.find((a) => a.startsWith('--ours='))?.slice(7) ?? '{}'));
+    const sunAngle = wantedSun ?? SUN_ANGLE;
     const [w, h, block] = [640, 360, 40];
     const { path: blenderPath, version } = blender();
     const kept = join(OUT, 'cycles');
@@ -1327,7 +1341,7 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
       const exported = await run(browser, { renderer: 'gltf', scene, w, h, file: !sponza, where: 'page' });
       if (!exported.ok) throw new Error(`${scene}: ${exported.error}`);
       const glb = sponza ? null : Buffer.from(String(exported.report.glbB64), 'base64');
-      const job = { plain: sponza && scene !== 'sponza_maps' ? scene.slice(7) : undefined, width: w, height: h, samples, bounces: bounces - 1, camera: exported.report.camera, areaLights: exported.report.areaLights, world: exported.report.environment, sky: exported.arrays.sky ? { ...record(exported.report.sky) } : undefined };
+      const job = { plain: sponza && scene !== 'sponza_maps' ? scene.slice(7) : undefined, width: w, height: h, samples, bounces: bounces - 1, camera: exported.report.camera, areaLights: exported.report.areaLights, world: exported.report.environment, sky: exported.arrays.sky ? { ...record(exported.report.sky) } : undefined, ...(sunAngle > 0 ? { sunAngle } : {}) };
       const hash = createHash('sha256')
         .update(glb ?? 'sponza')
         .update(readFileSync(join(import.meta.dirname, 'cycles.py')))
@@ -1354,7 +1368,7 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
       }
       const ours: Float32Array[] = [];
       for (const seed of [1, 2]) {
-        const r = await run(browser, { ...OURS, scene, w, h, bounces, spp: samples, seed, warmSpp: 2, where: 'page', timeoutMs: 900000, ...oursToo });
+        const r = await run(browser, { ...OURS, scene, w, h, bounces, spp: samples, seed, warmSpp: 2, where: 'page', timeoutMs: 900000, sunAngle, ...oursToo });
         if (!r.pixels) throw new Error(`${scene}: ${r.error}`);
         ours.push(r.pixels);
       }
@@ -1648,6 +1662,8 @@ const wanted = process.argv.slice(2).filter((a) => !a.startsWith('--'));
 /** --counts=1,4: the sample counts of the denoise section, in place of its own */
 const wantedCounts = process.argv.find((a) => a.startsWith('--counts='))?.slice(9).split(',').map(Number);
 const wantedScenes = process.argv.find((a) => a.startsWith('--scenes='))?.slice(9).split(',');
+/** --sun=A: the angle a directional light's disc spans, in radians, where a section lets it be chosen */
+const wantedSun = process.argv.some((a) => a.startsWith('--sun=')) ? Number(process.argv.find((a) => a.startsWith('--sun='))?.slice(6)) : undefined;
 const want = (name: string): boolean => wanted.length === 0 || wanted.includes(name);
 mkdirSync(OUT, { recursive: true });
 const file = join(OUT, 'measure.json');

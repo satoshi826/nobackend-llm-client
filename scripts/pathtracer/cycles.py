@@ -14,9 +14,10 @@
 #   down their own -z and that the camera does not see),
 #   volumeBounces: the most scatterings inside volumes, beside the bounces (without it: the bounces),
 #   fog: { min, max, density, color } (a box of even fog in glTF space: over each unit of length `density` of the
-#   light meets it, and it scatters the share `color` on, every way alike) }
+#   light meets it, and it scatters the share `color` on, every way alike),
+#   sunAngle: the angle the disc of each directional light spans, in radians (without it: no size) }
 # Everything that trades exactness for speed or looks is off: no adaptive sampling, denoising, clamping or blurring
-# of glossy paths, a box filter one pixel wide, lights without a size.
+# of glossy paths, a box filter one pixel wide, point and spot lights without a size.
 import bpy, sys, json, math, os, re, struct, tempfile, urllib.parse
 import numpy as np
 from mathutils import Matrix, Vector
@@ -261,7 +262,7 @@ for image in list(bpy.data.images):
 
 for light in bpy.data.lights:
     if light.type in ('POINT', 'SPOT'): light.shadow_soft_size = 0
-    if light.type == 'SUN': light.angle = 0
+    if light.type == 'SUN': light.angle = job.get('sunAngle', 0)
     if light.type == 'SPOT':
         # glTF fades a spot between the cosines of its two angles. The importer sets the blend from the angles'
         # ratio; Cycles fades over blend × (1 - cos(outer)) in the cosine: the blend that makes the two the same

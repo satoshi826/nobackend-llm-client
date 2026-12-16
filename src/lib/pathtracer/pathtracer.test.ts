@@ -3,7 +3,7 @@ import { filmF0 } from './iridescence.ts';
 import { albedoAt, albedoTable, dielectric, glassAt, glassTable, sheenAlbedoAt } from './albedo.ts';
 import { evalBsdf, layerF0, sampleBsdf, thinAlpha, thinWall, type Surface } from './cpu/bsdf.ts';
 import { leafItems, NODE_WORDS } from './bvh.ts';
-import { extractCamera, extractScene, type ObjectLike } from './extract.ts';
+import { extractCamera, extractScene, SUN_ANGLE, type ObjectLike } from './extract.ts';
 import { diffuseTransmission, nodeVisibility, roughnessOf, scatter, specularGlossiness, type ParserLike } from './gltf-plugins.ts';
 import { renderCpu, type Strategy } from './cpu/render.ts';
 import { Tracer } from './cpu/trace.ts';
@@ -532,7 +532,7 @@ describe('taking a scene from three.js', () => {
     ]
   };
 
-  it('reads point, spot and directional lights', () => {
+  it('reads point, spot and directional lights, the sun with its size unless told otherwise', () => {
     const white = { r: 1, g: 0.5, b: 0.25 };
     const lit: ObjectLike = {
       matrixWorld: identity,
@@ -546,8 +546,10 @@ describe('taking a scene from three.js', () => {
     expect(extractScene(lit, [0, 0, 0]).lights).toEqual([
       { kind: 'point', position: [5, 6, 7], intensity: [4, 2, 1], range: 9 },
       { kind: 'spot', position: [5, 6, 7], direction: [-5, -6, -7], intensity: [2, 1, 0.5], cosOuter: Math.cos(0.5), cosInner: Math.cos(0.3) },
-      { kind: 'directional', direction: [-5, -6, -7], irradiance: [3, 1.5, 0.75] }
+      { kind: 'directional', direction: [-5, -6, -7], irradiance: [3, 1.5, 0.75], angle: SUN_ANGLE }
     ]);
+    expect(extractScene(lit, [0, 0, 0], { sunAngle: 0 }).lights?.[2]).toEqual({ kind: 'directional', direction: [-5, -6, -7], irradiance: [3, 1.5, 0.75] });
+    expect(extractScene(lit, [0, 0, 0], { sunAngle: 0.1 }).lights?.[2]).toMatchObject({ angle: 0.1 });
     expect(extractScene(root, [0, 0, 0]).lights).toBeUndefined();
   });
 
@@ -1043,6 +1045,10 @@ describe('lights without a size', () => {
     expect([0, 1, 2].map((k) => at(tables.floats, tables.lights + k))).toEqual([-2, 1.5, 1.5]);
     expect(at(tables.floats, tables.lights + LIGHT_WORDS + 8)).toBeCloseTo(Math.cos((20 * Math.PI) / 180), 6);
     expect([0, 1, 2].map((i) => at(tables.words, tables.lights + i * LIGHT_WORDS + 11))).toEqual([1, 1, 2]);
+    // A sun without a size, and one with: 1 − the cosine of its disc's half angle
+    expect(at(tables.floats, tables.lights + 2 * LIGHT_WORDS + 8)).toBe(0);
+    const sized = readTables(prepareScene({ ...lit, lights: [{ kind: 'directional', direction: [0, -1, 0], irradiance: [1, 1, 1], angle: SUN_ANGLE }] }).tables);
+    expect(at(sized.floats, sized.lights + 8) / (1 - Math.cos(SUN_ANGLE / 2))).toBeCloseTo(1, 5);
     // With an emitting triangle before them
     const both = readTables(prepareScene({ ...cornell().scene, lights: lit.lights }).tables);
     expect([both.lightCount, both.punctualCount]).toEqual([2, 3]);

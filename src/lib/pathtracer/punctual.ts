@@ -1,5 +1,5 @@
-// Lights without a size: what one sends to a point. The shader has the same in WGSL (gpu/shader.ts), read from the
-// record prepare.ts writes.
+// Point, spot and directional lights: what one sends to a point (from a sun with a size, as from its disc's middle).
+// The shader has the same in WGSL (gpu/shader.ts), read from the record prepare.ts writes.
 import type { PunctualLight } from './scene.ts';
 import { dot, length, normalize, scale, sub, type Vec3 } from './vec.ts';
 

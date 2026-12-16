@@ -1309,8 +1309,8 @@ fn scatter(s: Surface, tangent: vec3f, bitangent: vec3f, ns: vec3f, ng: vec3f, b
 // from the lamp and joins every rough surface after the link to the eye. Each such path is shared by the densities
 // with which the two would make it, both worked out from the same numbers, so none is counted twice or lost: the
 // eye's, with which it saw the first surface and left it (eyeBits), and the lamp's, with which the light's kernel
-// picked the point on the lamp and the direction to the first link (lampDensity; punctualDensity for a light without
-// a size). A path whose first surface is a link is the path's kernel's alone: joined there the light's kernel would
+// picked the point on the lamp and the direction to the first link (lampDensity; sizedSunDensity for a sun with a
+// size, punctualDensity for a light without one). A path whose first surface is a link is the path's kernel's alone: joined there the light's kernel would
 // weigh a surface that sends light almost one way only. So is one that passed a surface with one side (sideAt).
 // But one more kind of path belongs to the light's kernel whole: camera, one or more links, a rough surface, one or
 // more links, a lamp it covers. The light's kernel leaves a photon at the first rough surface after its links; a path
@@ -1406,6 +1406,66 @@ fn skyLampDensity(sky: u32, at: vec3f, along: vec3f) -> f32 {
   return header.z / header.y * skyPdf(sky, skyward(-along)) * sunDensity(at, along);
 }
 
+// The vector with the coordinates 'local' in a frame around n
+fn around(n: vec3f, local: vec3f) -> vec3f {
+  let sgn = select(-1.0, 1.0, n.z >= 0.0);
+  let fa = -1.0 / (sgn + n.z);
+  let fb = n.x * n.y * fa;
+  return vec3f(1.0 + sgn * n.x * n.x * fa, sgn * fb, -sgn * n.x) * local.x + vec3f(fb, sgn + n.y * n.y * fa, -n.y) * local.y + n * local.z;
+}
+
+// What a lamp is chosen by: about the light it sends out. The sun's by the disc the scene shows it.
+fn lampPower(lb: u32, extent: f32) -> f32 {
+  let color = luminance(tables[lb + 3u].xyz);
+  if (bitcast<u32>(tables[lb + 2u].w) == 2u) { return color * PI * extent * extent / 4.0; }
+  return color * 4.0 * PI;
+}
+
+// A direction to a sun with a size, every one in its disc alike: 'towards' its middle, w 1 − the cosine of its half
+// angle. Its density over solid angle is 1 / (2π w).
+fn sunPoint(towards: vec3f, w: f32, u1: f32, u2: f32) -> vec3f {
+  let t = u1 * w;
+  let sine = sqrt(t * (2.0 - t));
+  let phi = 2.0 * PI * u2;
+  return normalize(around(towards, vec3f(sine * cos(phi), sine * sin(phi), 1.0 - t)));
+}
+
+// The density with which the light's kernel starts a path from a sun with a size (its record at lb) on the line
+// through a point, going 'along': the sun's chance among the lamps, the direction's over solid angle, and the point's
+// over the plane across it (sunDensity)
+fn sizedSunDensity(lb: u32, at: vec3f, along: vec3f) -> f32 {
+  return lampPower(lb, tables[1].y * 1.0e5) / tables[tableWord(19u) >> 2u].y * 0.5 / (PI * tables[lb + 2u].x) * sunDensity(at, along);
+}
+
+// The path's kernel's share of a sun with a size (its record at lb) that its own ray finds from a point, from the
+// path's bounce word, as causticOwn has it for an emitting triangle
+fn sunOwn(word: u32, lb: u32, at: vec3f, toward: vec3f) -> f32 {
+  if ((word >> 31u) == 0u || (word & 0x7fu) < 2u) { return 1.0; }
+  let share = (word >> 16u) & 0x7fffu;
+  if (share == ${GATHERED}u) { return 0.0; }
+  return 1.0 - causticWeight(share, sizedSunDensity(lb, at, -toward));
+}
+
+// What the suns with a size send along a ray that leaves 'origin' going 'direction' and meets nothing. Each is weighed
+// against looking for it from there in its disc as though it were the light always picked: the two weights still add
+// up to 1, since a disc that rises above a surface is always among the lights picked there (the chance itself counts
+// in that way's light only). After a link the light's kernel has a share (sunOwn).
+fn sunsSeen(word: u32, lastPdf: f32, origin: vec3f, direction: vec3f) -> vec3f {
+  let first = (tableWord(2u) >> 2u) + tableWord(3u) * ${LIGHT_WORDS / 4}u;
+  var sum = vec3f(0.0);
+  for (var i = 0u; i < tableWord(7u); i++) {
+    let lb = first + i * ${LIGHT_WORDS / 4}u;
+    let w = tables[lb + 2u].x;
+    if (bitcast<u32>(tables[lb + 2u].w) != 2u || !(w > 0.0) || !inCone(direction, vec4f(-tables[lb + 1u].xyz, w))) { continue; }
+    var weight = 1.0;
+    if (lastPdf >= 0.0) { weight = powerHeuristic(lastPdf, 0.5 / (PI * w)); }
+    if (${has(FEATURE_CAUSTICS)}) { weight *= sunOwn(word, lb, origin, direction); }
+    // Its radiance: what arrives on a surface that faces it over π sin² of the half angle
+    sum += tables[lb + 3u].xyz * (weight / (PI * w * (2.0 - w)));
+  }
+  return sum;
+}
+
 // The photons' share of the sky's picture in a direction the table picks with the density pdf (gathered): all of
 // it where the picture is far brighter than its mean, none where the table never picks it. The rest is the path's
 // kernel's, and a photon carries no more than 4π times the radiance over its chance.
@@ -1488,16 +1548,19 @@ fn lampPoint(u: f32, su0: f32, sv: f32, pos: vec3f) -> LampPoint {
   return out;
 }
 
-// A light without a size, picked by what each sends to pos: the light, and 1 over the chance of picking it (0: none)
-struct PunctualPick { light: Arriving, scale: f32 }
+// A point, spot or directional light, picked by what each sends to pos: the light, 1 over the chance of picking it (0:
+// none), and for a sun with a size 1 − the cosine of its half angle (0: none)
+struct PunctualPick { light: Arriving, scale: f32, disc: f32 }
 fn punctualPick(pos: vec3f, pick0: f32) -> PunctualPick {
   let first = (tableWord(2u) >> 2u) + tableWord(3u) * ${LIGHT_WORDS / 4}u;
   var pick = pick0;
   var total = 0.0;
   var chosen = 0.0;
   var light: Arriving;
+  var disc = 0.0;
   for (var i = 0u; i < tableWord(7u); i++) {
-    let one = punctualAt(first + i * ${LIGHT_WORDS / 4}u, pos);
+    let lb = first + i * ${LIGHT_WORDS / 4}u;
+    let one = punctualAt(lb, pos);
     let weight = luminance(one.irradiance);
     if (!(weight > 0.0)) { continue; }
     total += weight;
@@ -1505,12 +1568,13 @@ fn punctualPick(pos: vec3f, pick0: f32) -> PunctualPick {
     if (pick < share) {
       light = one;
       chosen = weight;
+      disc = select(0.0, tables[lb + 2u].x, one.dist == INF);
       pick /= share;
     } else {
       pick = (pick - share) / (1.0 - share);
     }
   }
-  var out = PunctualPick(light, 0.0);
+  var out = PunctualPick(light, 0.0, disc);
   if (chosen > 0.0) { out.scale = total / chosen; }
   return out;
 }
@@ -2132,7 +2196,14 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
     if (${has(FEATURE_PUNCTUAL)}) {
       let picked = punctualPick(pos, random(key, index, dim + ${rng.DIM_LIGHT_V}u));
       if (picked.scale > 0.0) {
-        (*lamps)[1] = Shadow(picked.light.wi, picked.light.dist * (1.0 - 1e-4), (*path).throughput * phase * picked.light.irradiance * picked.scale, segmentKey + 3u);
+        var wi = picked.light.wi;
+        var amount = picked.scale;
+        if (picked.disc > 0.0) {
+          // A sun with a size: a direction in its disc, weighed against finding it by the next direction (sunsSeen)
+          wi = sunPoint(wi, picked.disc, random(key, index, dim + ${rng.DIM_LIGHT}u), random(key, index, dim + ${rng.DIM_LIGHT_U}u));
+          amount *= 2.0 / (2.0 - picked.disc) * powerHeuristic(0.5 / (PI * picked.disc), phase);
+        }
+        (*lamps)[1] = Shadow(wi, picked.light.dist * (1.0 - 1e-4), (*path).throughput * phase * picked.light.irradiance * amount, segmentKey + 3u);
       }
     }
     let z = 1.0 - 2.0 * random(key, index, dim + ${rng.DIM_BSDF_U}u);
@@ -2164,6 +2235,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
       if (${has(FEATURE_CAUSTICS)}) { arriving *= causticSkyOwn((*path).bounce, sky, origin, direction); }
     }
     (*path).radiance += (*path).throughput * arriving;
+    if (${has(FEATURE_PUNCTUAL)}) { (*path).radiance += (*path).throughput * sunsSeen((*path).bounce, (*path).lastPdf, origin, direction); }
     return false;
   }
   let sp = surfaceAt(hit, direction);
@@ -2390,40 +2462,58 @@ ${SHADING('return false;')}  let pos = origin + direction * hit.t;
     }
   }
 
-  // A light without a size: nothing scatters into one, so the whole weight is here. One is picked by what each sends
-  // to this point (a chance by its power alone would seldom pick the lamp that lights the point most)
+  // A point, spot or directional light. One is picked by what each sends to this point (a chance by its power alone
+  // would seldom pick the lamp that lights the point most). Nothing scatters into a light without a size, so the whole
+  // weight is here; a sun with a size shares it with the path's next direction (sunsSeen).
   if (${has(FEATURE_PUNCTUAL)}) {
     let first = (tableWord(2u) >> 2u) + lightCount * ${LIGHT_WORDS / 4}u;
     var pick = random(key, index, dim + ${rng.DIM_LIGHT_V}u);
     var total = 0.0;
     var chosen = 0.0;
     var light: Arriving;
+    var at = 0u;
+    var disc = 0.0;
     for (var i = 0u; i < tableWord(7u); i++) {
-      let one = punctualAt(first + i * ${LIGHT_WORDS / 4}u, pos);
+      let lb = first + i * ${LIGHT_WORDS / 4}u;
+      let one = punctualAt(lb, pos);
+      // A sun's disc that rises above the surface counts, though its middle may not
+      let w = select(0.0, tables[lb + 2u].x, one.dist == INF);
       var weight = luminance(one.irradiance);
-      if (!farSide) { weight *= max(dot(one.wi, ng), 0.0); }
+      if (!farSide) { weight *= max(dot(one.wi, ng) + sqrt(w * (2.0 - w)), 0.0); }
       if (!(weight > 0.0)) { continue; }
       total += weight;
       let share = weight / total;
       if (pick < share) {
         light = one;
         chosen = weight;
+        at = lb;
+        disc = w;
         pick /= share;
       } else {
         pick = (pick - share) / (1.0 - share);
       }
     }
+    if (disc > 0.0) {
+      light.wi = sunPoint(light.wi, disc, random(key, index, dim + ${rng.DIM_LIGHT}u), random(key, index, dim + ${rng.DIM_LIGHT_U}u));
+      if (!farSide && !(dot(light.wi, ng) > 0.0)) { chosen = 0.0; }
+    }
     if (chosen > 0.0) {
       let bsdf = scatter(surface, tangent, bitangent, ns, ng, bent, wo, light.wi);
+      var amount = total / chosen;
+      if (disc > 0.0) { amount *= 2.0 / (2.0 - disc) * powerHeuristic(0.5 / (PI * disc), bsdf.pdf); }
       // After a link the light's kernel has a share of it
       var own = 1.0;
-      if (link) { own = select(1.0 - causticWeight(share, bsdf.pdf * punctualDensity(pos, light.wi, light.dist)), 0.0, share == ${GATHERED}u); }
+      if (link) {
+        var lamp = bsdf.pdf * punctualDensity(pos, light.wi, light.dist);
+        if (disc > 0.0) { lamp = sizedSunDensity(at, pos, -light.wi); }
+        own = select(1.0 - causticWeight(share, lamp), 0.0, share == ${GATHERED}u);
+      }
       if (${has(FEATURE_CAUSTICS)} && ${has(FEATURE_SIDES)}) {
         lampOwns.y = own;
         own = 1.0;
       }
       if (bsdf.pdf > 0.0 && own > 0.0) {
-        (*lamps)[1] = Shadow(light.wi, light.dist * (1.0 - 1e-4), (*path).throughput * bsdf.value * light.irradiance * (total / chosen * own), segmentKey + 3u);
+        (*lamps)[1] = Shadow(light.wi, light.dist * (1.0 - 1e-4), (*path).throughput * bsdf.value * light.irradiance * (amount * own), segmentKey + 3u);
       }
     }
   }
@@ -2868,14 +2958,6 @@ fn leavePhoton(nth: u32, pos: vec3f, toLight: vec3f, ng: vec3f, flux: vec3f, lin
   atomicStore(&cellWords[at + 11u], lightWave | (links << 8u));
 }
 
-// The vector with the coordinates 'local' in a frame around n
-fn around(n: vec3f, local: vec3f) -> vec3f {
-  let sgn = select(-1.0, 1.0, n.z >= 0.0);
-  let fa = -1.0 / (sgn + n.z);
-  let fb = n.x * n.y * fa;
-  return vec3f(1.0 + sgn * n.x * n.x * fa, sgn * fb, -sgn * n.x) * local.x + vec3f(fb, sgn + n.y * n.y * fa, -n.y) * local.y + n * local.z;
-}
-
 // A direction from a point towards the links: a ball picked by the solid angle it fills and a direction in its cone,
 // each as likely as another. The direction's density is the number of cones it is in over the sum of their solid
 // angles; solid is 1 over that.
@@ -2962,13 +3044,6 @@ fn splat(pixel: u32, value: vec3f, noise: u32) {
     let before = atomicAdd(&splats[pixel * 8u + c], v);
     if (before + v < before) { atomicAdd(&splats[pixel * 8u + 4u + c], 1u); }
   }
-}
-
-// What a lamp is chosen by: about the light it sends out. The sun's by the disc the scene shows it.
-fn lampPower(lb: u32, extent: f32) -> f32 {
-  let color = luminance(tables[lb + 3u].xyz);
-  if (bitcast<u32>(tables[lb + 2u].w) == 2u) { return color * PI * extent * extent / 4.0; }
-  return color * 4.0 * PI;
 }
 
 // A line from outside the scene going 'direction' through the disc a links' ball shows it, the ball picked by its
@@ -3062,11 +3137,18 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
     let cone = tables[lb + 2u];
     let color = tables[lb + 3u].xyz * (total / power);
     if (bitcast<u32>(cone.w) == 2u) {
-      // The sun: from outside the scene, through the disc a links' ball shows it
+      // The sun: from outside the scene, through the disc a links' ball shows it; one with a size from a direction in
+      // its own disc (4, 5), its paths weighed by the density they are made with, as an emitting triangle's
       direction = axis.xyz;
+      if (cone.x > 0.0) { direction = -sunPoint(-axis.xyz, cone.x, random(sequence, sample, 4u), random(sequence, sample, 5u)); }
       let line = acrossBalls(direction, random(sequence, sample, 3u), u1, u2);
       origin = line.xyz;
       beta = color * line.w;
+      if (cone.x > 0.0) {
+        beta *= 2.0 / (2.0 - cone.x);
+        density = sizedSunDensity(lb, origin, direction);
+        punctual = false;
+      }
     } else {
       origin = tables[lb].xyz;
       let aimed = aimFrom(origin, random(sequence, sample, 3u), u1, u2);

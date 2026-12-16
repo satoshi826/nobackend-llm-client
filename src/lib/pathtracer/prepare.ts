@@ -56,7 +56,7 @@ export const FEATURE_METAL = 4;
 export const FEATURE_NORMALS = 8;
 export const FEATURE_TRANSMISSION = 16;
 export const FEATURE_ENVIRONMENT = 32;
-/** Lights without a size */
+/** Point, spot and directional lights */
 export const FEATURE_PUNCTUAL = 64;
 export const FEATURE_SIDES = 128;
 /** The dielectric's layer with a colour or an index of refraction of its own */
@@ -112,8 +112,8 @@ export const EXTRA_WORDS = 20;
 /**
  * The scene has links (causticLink) and a lamp the light's kernel covers (gpu/shader.ts LIGHT): that kernel finds
  * the light that meets a link first, and the path's kernel leaves it its share; it leaves photons at the first rough
- * surface after links, which the paths that see that surface through links gather. The lamps it covers: every light
- * without a size, and with FEATURE_CAUSTIC_LAMPS the surfaces that emit. Not among ALL_FEATURES: a scene without
+ * surface after links, which the paths that see that surface through links gather. The lamps it covers: every point,
+ * spot and directional light, and with FEATURE_CAUSTIC_LAMPS the surfaces that emit. Not among ALL_FEATURES: a scene without
  * links has nothing for them.
  */
 export const FEATURE_CAUSTICS = 65536;
@@ -213,9 +213,10 @@ export const TEXTURE_WORDS = 12;
  * Words of a light (one emitting triangle, in world space): corner, cdf | edge 1, area | edge 2, the triangle's
  * number | the material's emission, where the material's record starts (in words).
  * A rectangle of light is two such triangles, the last of them, each with a material of its own after the scene's.
- * The lights without a size follow the emitting triangles, each as long: position, 1 unused | the way it shines, its
- * range (0: none) | the cosines of the cone's half angle and of the angle the light is whole inside (a point light:
- * both −2), 1 unused, 2 for a directional light and 1 for the others | intensity (directional: irradiance), 1 unused
+ * The point, spot and directional lights follow the emitting triangles, each as long: position, 1 unused | the way
+ * it shines, its range (0: none) | the cosines of the cone's half angle and of the angle the light is whole inside (a
+ * point light: both −2; a directional light: 1 − the cosine of its disc's half angle, 0 without a size, and 1 unused),
+ * 1 unused, 2 for a directional light and 1 for the others | intensity (directional: irradiance), 1 unused
  */
 export const LIGHT_WORDS = 16;
 /**
@@ -229,7 +230,7 @@ export const BACKDROP_WORDS = 28;
 /**
  * Words of the tables' header: where the instances, the materials and the lights start (in words) and the number of
  * emitting triangles; their total power, epsilon, the chance that a point on a light is looked for in the
- * environment map, the number of lights without a size; the environment's radiance, the number of rectangles of
+ * environment map, the number of point, spot and directional lights; the environment's radiance, the number of rectangles of
  * light; where the textures start, where the albedo table starts, where
  * the glass's table starts (0: the scene has no glass), where the environment map's starts (0: it has none); where
  * the triangles' extras start (EXTRA_WORDS; 0: the scene has none), where the backdrop starts (BACKDROP_WORDS; 0:
@@ -283,7 +284,7 @@ export interface Tables {
   /** The chance that a point on a light is looked for in the environment map and not on an emitting triangle */
   skyChance: number;
   lightCount: number;
-  /** Lights without a size: their records follow the emitting triangles' */
+  /** Point, spot and directional lights: their records follow the emitting triangles' */
   punctualCount: number;
   /** Rectangles of light: two triangles each, the last of the emitting triangles */
   areaCount: number;
@@ -730,11 +731,12 @@ export function prepareScene(scene: Scene): PreparedScene {
   const lightCount = lightList.length / LIGHT_WORDS;
   // The running sums become chances; the last is exactly 1, so a random number below 1 always finds a light
   for (let i = 0; i < lightCount; i++) lightList[i * LIGHT_WORDS + 3] = i === lightCount - 1 ? 1 : at(lightList, i * LIGHT_WORDS + 3) / totalPower;
-  // The lights without a size: not among the lights a chance picks by their power, since what one sends depends on
-  // where the point is. The shader weighs them at each point.
+  // The point, spot and directional lights: not among the lights a chance picks by their power, since what one sends
+  // depends on where the point is. The shader weighs them at each point.
   const punctual = scene.lights ?? [];
   for (const light of punctual) {
-    if (light.kind === 'directional') lightList.push(0, 0, 0, 0, ...normalize(light.direction), 0, 0, 0, 0, 0, ...light.irradiance, 0);
+    // (1 − cos as 2 sin², which keeps its digits for a small disc)
+    if (light.kind === 'directional') lightList.push(0, 0, 0, 0, ...normalize(light.direction), 0, 2 * Math.sin(Math.min(Math.max(light.angle ?? 0, 0), Math.PI) / 4) ** 2, 0, 0, 0, ...light.irradiance, 0);
     else {
       const [axis, cosOuter, cosInner] = light.kind === 'spot' ? [normalize(light.direction), light.cosOuter, light.cosInner] : [[0, 0, 1], -2, -2];
       lightList.push(...light.position, 0, ...axis, light.range ?? 0, cosOuter, cosInner, 0, 0, ...light.intensity, 0);

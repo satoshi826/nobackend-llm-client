@@ -1,6 +1,6 @@
 // The shot's camera: its lens, where it stands, and depth of field. The view has its own camera; this one moves only
 // while the view looks through it, or when it is set to the view.
-import { NumberField, PropRow, Section, Vec3Field } from '../../../../../components/ui';
+import { NumberField, PropRow, Section, Select, Vec3Field } from '../../../../../components/ui';
 import { Switch } from '../../../../../components/settings/settings-ui';
 import { formatNumber } from '../../../../../lib/i18n';
 import { focalLength, type CameraState } from '../../../../../lib/scene/model';
@@ -13,6 +13,12 @@ export function CameraPanel({ editor }: { editor: Editor }) {
   const camera = store.scene.value.camera;
   const set = (change: Partial<CameraState>, key: string) => store.update((s) => ({ ...s, camera: { ...s.camera, ...change } }), `camera:${key}`);
   const blur = camera.fStop > 0;
+  const scene = store.scene.value;
+  // What the focus can follow: the objects a press selects, and the one it follows now
+  const choices = [...new Set([...scene.roots, ...(camera.focusOn === null ? [] : [camera.focusOn])])].flatMap((id) => {
+    const o = scene.objects[id];
+    return o ? [{ id, name: o.name }] : [];
+  });
   return (
     <>
       <Section title={t('camera.shot')}>
@@ -33,7 +39,9 @@ export function CameraPanel({ editor }: { editor: Editor }) {
       <Section title={t('camera.depth')}>
         <PropRow label={t('camera.blur')} field="camera.blur" help={t('camera.depthHelp')}>
           <Switch label={t('camera.blur')} checked={blur} onChange={(on) => {
-              set({ fStop: on ? 2.8 : 0 }, 'blur');
+              // Turned on with something selected, the focus follows it
+              const follow = on && camera.focusOn === null ? store.selected.value : camera.focusOn;
+              set({ fStop: on ? 2.8 : 0, focusOn: follow }, 'blur');
               if (!on) store.pickFocus(false);
             }}
           />
@@ -43,8 +51,19 @@ export function CameraPanel({ editor }: { editor: Editor }) {
             <PropRow label={t('camera.fStop')} field="camera.fStop" help={t('camera.fStopHelp')}>
               <NumberField label={t('camera.fStop')} value={camera.fStop} min={0.7} max={32} step={0.02} format={(v) => `f/${formatNumber(v, { maximumFractionDigits: 1 })}`} onChange={(v) => set({ fStop: v }, 'fStop')} />
             </PropRow>
+            <PropRow label={t('camera.focusOn')} field="camera.focusOn" help={t('camera.focusOnHelp')}>
+              <Select compact class="w-full" aria-label={t('camera.focusOn')} value={camera.focusOn ?? ''} onChange={(e) => store.focusOn(e.currentTarget.value || null)}>
+                <option value="">{t('camera.focusByDistance')}</option>
+                {choices.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </Select>
+            </PropRow>
+            {/* Following an object, the distance shown is worked out; set by hand, the focus stays there */}
             <PropRow label={t('camera.focusDistance')} field="camera.focusDistance">
-              <NumberField label={t('camera.focusDistance')} value={camera.focusDistance} min={0.001} step={0.005} unit="m" onChange={(v) => set({ focusDistance: v }, 'focus')} />
+              <NumberField label={t('camera.focusDistance')} value={store.shot().focusDistance} min={0.001} step={0.005} unit="m" onChange={(v) => set({ focusDistance: v, focusOn: null }, 'focus')} />
             </PropRow>
             <div class="flex flex-wrap gap-1.5 pt-1">
               <CommandButton editor={editor} id="camera.pickFocus" />

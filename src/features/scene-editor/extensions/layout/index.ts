@@ -133,7 +133,7 @@ export const layout: Extension = {
       title: () => t('panel.camera'),
       icon: ICONS.camera,
       view: CameraPanel,
-      fields: () => (['camera.focalLength', 'camera.position', 'camera.target', 'camera.blur', 'camera.fStop', 'camera.focusDistance'] as const).map((f) => ({ field: f, title: t(f) }))
+      fields: () => (['camera.focalLength', 'camera.position', 'camera.target', 'camera.blur', 'camera.fStop', 'camera.focusOn', 'camera.focusDistance'] as const).map((f) => ({ field: f, title: t(f) }))
     },
     {
       id: 'light',

@@ -97,18 +97,14 @@ export function Viewport({ editor, makeDrawer, children }: { editor: Editor; mak
       cameraMoved: (position: Vec3, target: Vec3) => store.orbit(position, target),
       picked: (object: Object3D | null, point: Vec3 | null, { deep, extend }: { deep: boolean; extend: boolean }) => {
         const state = store.state;
+        const found = store.models.idOf(object);
         if (store.pickingFocus.value) {
-          if (!point) return;
-          const { position, target } = state.camera;
-          const forward = target.map((v, i) => v - (position[i] ?? 0));
-          const length = Math.hypot(...forward);
-          // Along the view, or straight to the point where the camera has no direction (its target where it stands)
-          const along = length > 0 ? point.reduce((sum, v, i) => sum + (v - (position[i] ?? 0)) * ((forward[i] ?? 0) / length), 0) : Math.hypot(...point.map((v, i) => v - (position[i] ?? 0)));
-          store.update((s) => ({ ...s, camera: { ...s.camera, focusDistance: Math.max(along, 1e-3) } }));
+          // The focus follows what was pressed, as it moves
+          if (!point || !found) return;
+          store.focusOn(topOf(state, found));
           store.pickingFocus.value = false;
           return;
         }
-        const found = store.models.idOf(object);
         const id = found ? (deep ? found : topOf(state, found)) : null;
         if (extend) {
           if (id) store.setSelection(toggled(store.selection.value, id));

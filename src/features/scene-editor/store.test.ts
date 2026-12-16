@@ -71,6 +71,38 @@ describe('EditorStore', () => {
     expect(store.state.camera).toMatchObject({ position: [0, 0, 4], target: [0, 0, 1], fovY: 20, focusDistance: 3 });
   });
 
+  it('keys a move made at a time once animated, and undoes keys as any edit', async () => {
+    const { store, id } = await withBox();
+    const animator = await store.loadAnimator();
+    const at = (x: number) => store.update((s) => ({ ...s, objects: { ...s.objects, [id]: { ...(s.objects[id] ?? fail()), translation: [x, 0.5, 0] } } }));
+    store.update((s) => animator.keyed(s, [{ object: id, path: 'translation' }], 0));
+    store.seek(1);
+    at(4);
+    // The stored value stays; the scene shown is the key's, and half way it is half way
+    expect(store.base.value.objects[id]?.translation[0]).toBe(0);
+    expect(store.state.objects[id]?.translation[0]).toBe(4);
+    store.seek(0.5);
+    expect(store.state.objects[id]?.translation[0]).toBe(2);
+    expect(store.models.object(id)?.position.x).toBe(2);
+    store.undo();
+    expect(store.base.value.animation.clips[0]?.tracks[0]?.keys).toHaveLength(1);
+    expect(store.state.objects[id]?.translation[0]).toBe(0);
+    store.redo();
+    expect(store.state.objects[id]?.translation[0]).toBe(2);
+  });
+
+  it('focuses the shot through the middle of the object it follows, wherever that is', async () => {
+    const { store, id } = await withBox();
+    store.update((s) => ({ ...s, camera: { ...s.camera, position: [0, 0.5, 5], target: [0, 0.5, 0] } }));
+    store.focusOn(id);
+    expect(store.shot().focusDistance).toBeCloseTo(5, 5);
+    store.update((s) => ({ ...s, objects: { ...s.objects, [id]: { ...(s.objects[id] ?? fail()), translation: [3, 0.5, 2] } } }));
+    expect(store.shot().focusDistance).toBeCloseTo(3, 5);
+    // Let go, the focus stays where it was
+    store.focusOn(null);
+    expect(store.shot().focusDistance).toBeCloseTo(3, 5);
+  });
+
   it('says a scene that could not be written could not be saved, and gives no file', async () => {
     const { store } = await withBox();
     store.update((s) => ({ ...s, assets: [...s.assets, 'gone'] }));

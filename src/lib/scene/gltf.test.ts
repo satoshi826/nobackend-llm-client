@@ -3,7 +3,7 @@ import { Document, PlatformIO, Logger } from '@gltf-transform/core';
 import { ALL_EXTENSIONS, KHRLightsPunctual, KHRMaterialsClearcoat, KHRMaterialsTransmission, KHRMaterialsVolume } from '@gltf-transform/extensions';
 import { describe, expect, it } from 'vitest';
 import { makeShape, readModel, writeScene, type PickedFile } from './gltf';
-import { EMPTY_SCENE, RENDER_RANGES, sunDirection, type SceneState } from './model';
+import { EMPTY_SCENE, RENDER_RANGES, sunDirection, type SceneState, type Track } from './model';
 import { applyPreset, MATERIAL_DEFAULTS, PRESETS } from './presets';
 import { KHRMaterialsScatter } from './scatter';
 
@@ -154,7 +154,7 @@ describe('writeScene', () => {
       ...state,
       objects: { ...state.objects, 'a/n0': { ...(state.objects['a/n0'] ?? fail()), translation: [4, 5, 6], rotation: [0, 0.7071068, 0, 0.7071068] } },
       materials: { ...state.materials, 'a/m0': { ...(state.materials['a/m0'] ?? fail()), roughness: 0.7, sheenColor: [1, 0, 0], attenuationDistance: 2 } },
-      camera: { position: [3, 2, 1], target: [0, 0, 0], fovY: 50, fStop: 4, focusDistance: 3.7416574 },
+      camera: { position: [3, 2, 1], target: [0, 0, 0], fovY: 50, fStop: 4, focusDistance: 3.7416574, focusOn: null },
       sun: { ...state.sun, azimuth: -120, elevation: 70, intensity: 7 },
       background: { type: 'environment' }
     };
@@ -248,6 +248,108 @@ describe('writeScene', () => {
     expect(Object.values(back.objects).map((o) => o.name).sort()).toEqual(['Box', 'Lamp', 'TriMesh']);
     expect(Object.values(back.materials).map((m) => m.name)).toEqual(['Glass', 'Box']);
     expect(back.bounds?.min[0]).toBe(-0.5);
+  });
+});
+
+describe('animation', () => {
+  const stateOf = async (id: string, doc: Document) => {
+    const model = await readModel([await glb(doc)], id);
+    const state: SceneState = { ...EMPTY_SCENE, assets: [id], objects: model.objects, roots: model.roots, materials: model.materials, ...model.settings, ...(model.animation ? { animation: model.animation } : {}) };
+    return { state, asset: model.asset };
+  };
+  const tracks: Track[] = [
+    { target: { object: 'a/n0', path: 'translation' }, interpolation: 'linear', keys: [{ time: 0, value: [1, 2, 3] }, { time: 0.5, value: [4, 2, 3] }] },
+    { target: { object: 'a/n0', path: 'rotation' }, interpolation: 'step', keys: [{ time: 0, value: [0, 0, 0, 1] }, { time: 1, value: [0, 1, 0, 0] }] },
+    { target: { object: 'a/n1', path: 'scale' }, interpolation: 'cubic', keys: [{ time: 0.25, value: [1, 1, 1], tangents: { in: [0, 0, 0], out: [1, 0, 0] } }, { time: 1, value: [2, 2, 2], tangents: { in: [0, 1, 0], out: [0, 0, 0] } }] },
+    { target: { camera: 'position' }, interpolation: 'linear', keys: [{ time: 0, value: [0, 1, 5] }, { time: 1, value: [2, 1, 5] }] },
+    { target: { camera: 'fStop' }, interpolation: 'step', keys: [{ time: 0, value: [2] }, { time: 0.5, value: [8] }] }
+  ];
+  const animated = (state: SceneState): SceneState => ({
+    ...state,
+    camera: { ...state.camera, focusOn: 'a/n1' },
+    animation: {
+      fps: 30,
+      active: 1,
+      clips: [
+        { name: 'Idle', length: 3, tracks: [tracks[0] ?? fail()] },
+        { name: 'Shot', length: 1, tracks }
+      ]
+    }
+  });
+
+  it('round-trips clips: objects as channels, the camera in extras, the frame rate, the clip shown and the focus target', async () => {
+    const { state, asset } = await stateOf('a', build());
+    const back = await readModel([{ name: 'x.glb', bytes: await writeScene(animated(state), new Map([['a', asset]])) }], 'b');
+    const rename = (t: Track): Track => ('object' in t.target ? { ...t, target: { ...t.target, object: t.target.object.replace('a/', 'b/') } } : t);
+    expect(back.animation?.fps).toBe(30);
+    expect(back.animation?.active).toBe(1);
+    expect(back.animation?.clips.map((c) => [c.name, c.length])).toEqual([
+      ['Idle', 3],
+      ['Shot', 1]
+    ]);
+    const shot = back.animation?.clips[1]?.tracks ?? [];
+    expect(shot.map((t) => t.target)).toEqual(tracks.map(rename).map((t) => t.target));
+    shot.forEach((t, i) => {
+      const want = tracks[i] ?? fail();
+      expect(t.interpolation).toBe(want.interpolation);
+      t.keys.forEach((k, j) => {
+        const w = want.keys[j] ?? fail();
+        expect(k.time).toBeCloseTo(w.time, 5);
+        close(k.value, w.value);
+        if (w.tangents) close([...(k.tangents?.in ?? []), ...(k.tangents?.out ?? [])], [...w.tangents.in, ...w.tangents.out]);
+      });
+    });
+    expect(back.settings.camera?.focusOn).toBe('b/n1');
+  });
+
+  it('moves the camera node at every frame for other readers, and reads the extras rather than that motion', async () => {
+    const { state, asset } = await stateOf('a', build());
+    const doc = await io.readBinary(await writeScene(animated(state), new Map([['a', asset]])));
+    const camera = doc.getRoot().listNodes().find((n) => n.getCamera());
+    const shot = doc.getRoot().listAnimations()[1];
+    const moves = shot?.listChannels().filter((c) => c.getTargetNode() === camera) ?? [];
+    expect(moves.map((c) => c.getTargetPath())).toEqual(['translation', 'rotation']);
+    // 1 s at 30 fps: frames 0 to 30
+    expect(moves[0]?.getSampler()?.getInput()?.getCount()).toBe(31);
+    expect(shot?.getExtras()).toMatchObject({ length: 1, camera: { fStop: { interpolation: 'step', keys: [{ time: 0, value: 2 }, { time: 0.5, value: 8 }] } } });
+  });
+
+  it('reads the motion of a camera node another tool animated as the camera\'s position and target', async () => {
+    const doc = build();
+    const camera = doc.getRoot().listNodes().find((n) => n.getCamera()) ?? fail();
+    const buffer = doc.getRoot().listBuffers()[0];
+    const times = doc.createAccessor().setType('SCALAR').setArray(new Float32Array([0, 2])).setBuffer(buffer ?? null);
+    const places = doc.createAccessor().setType('VEC3').setArray(new Float32Array([0, 1, 5, 4, 1, 5])).setBuffer(buffer ?? null);
+    const sampler = doc.createAnimationSampler().setInput(times).setOutput(places);
+    doc.createAnimation('Dolly').addSampler(sampler).addChannel(doc.createAnimationChannel().setTargetNode(camera).setTargetPath('translation').setSampler(sampler));
+    const model = await readModel([await glb(doc)], 'a');
+    const [position, target] = model.animation?.clips[0]?.tracks ?? [];
+    expect(position?.target).toEqual({ camera: 'position' });
+    close(position?.keys[1]?.value ?? [], [4, 1, 5]);
+    // Looking down -Z from the node, as far ahead as the target was
+    close(target?.keys[1]?.value ?? [], [4, 1, 0]);
+  });
+
+  it('writes the assets\' own motion of objects only as the state has it, keeping their morph weights', async () => {
+    const doc = build();
+    const table = doc.getRoot().listNodes()[0] ?? fail();
+    const buffer = doc.getRoot().listBuffers()[0] ?? null;
+    const times = doc.createAccessor().setType('SCALAR').setArray(new Float32Array([0, 1])).setBuffer(buffer);
+    const slide = doc.createAnimationSampler().setInput(times).setOutput(doc.createAccessor().setType('VEC3').setArray(new Float32Array([0, 0, 0, 1, 0, 0])).setBuffer(buffer));
+    const morph = doc.createAnimationSampler().setInput(times).setOutput(doc.createAccessor().setType('SCALAR').setArray(new Float32Array([0, 1])).setBuffer(buffer));
+    doc
+      .createAnimation('Walk')
+      .addSampler(slide)
+      .addSampler(morph)
+      .addChannel(doc.createAnimationChannel().setTargetNode(table).setTargetPath('translation').setSampler(slide))
+      .addChannel(doc.createAnimationChannel().setTargetNode(table).setTargetPath('weights').setSampler(morph));
+    const { state, asset } = await stateOf('a', doc);
+    expect(state.animation.clips[0]?.tracks.map((t) => t.target)).toEqual([{ object: 'a/n0', path: 'translation' }]);
+    const still: SceneState = { ...state, animation: { ...state.animation, clips: [] } };
+    const written = await io.readBinary(await writeScene(still, new Map([['a', asset]])));
+    expect(written.getRoot().listAnimations().flatMap((a) => a.listChannels().map((c) => c.getTargetPath()))).toEqual(['weights']);
+    const again = await io.readBinary(await writeScene(state, new Map([['a', asset]])));
+    expect(again.getRoot().listAnimations().flatMap((a) => a.listChannels().map((c) => c.getTargetPath())).sort((x, y) => (x ?? '').localeCompare(y ?? ''))).toEqual(['translation', 'weights']);
   });
 });
 

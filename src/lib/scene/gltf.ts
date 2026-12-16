@@ -36,6 +36,9 @@
 // attenuation; glTF's infinite distance is 0 here), _dispersion, _clearcoat, _sheen, _specular, _anisotropy,
 // _iridescence (the film's thickness is its maximum, which it has without a texture), _diffuse_transmission, the
 // draft _scatter (scatter.ts) and _emissive_strength.
+//
+// Animation: gltf-animation.ts. The camera's extras `focusOn` is the index of the node the focus follows (an object):
+// the plane kept sharp goes through the middle of its box, wherever it and the camera are.
 import {
   Document,
   Extension,
@@ -89,7 +92,9 @@ import {
   TONE_MAPPINGS,
   reachable,
   sunDirection,
+  type AnimationState,
   type BackgroundState,
+  type CameraState,
   type EnvironmentState,
   type MaterialValues,
   type Quat,
@@ -119,6 +124,8 @@ export interface ReadModel {
   settings: Partial<Pick<SceneState, 'camera' | 'sun' | 'environment' | 'background' | 'render'>>;
   /** Box of the model's meshes in world space (for framing it); null when it has none */
   bounds: { min: Vec3; max: Vec3 } | null;
+  /** The file's animations, where it has any (its camera's tracks among them) */
+  animation?: AnimationState;
 }
 
 /** Reads and writes in memory: a .gltf's resources arrive with it, so nothing is fetched */
@@ -421,6 +428,12 @@ export async function readModel(files: PickedFile[], assetId: string): Promise<R
   const roots = top.flatMap((n) => take(n, null));
   const bounds = min[0] <= max[0] ? { min: tuple(min), max: tuple(max) } : null;
 
+  /** The object a node index names, if it is one */
+  const focusOnOf = (v: unknown): string | null => {
+    const i = finiteOf(v);
+    const id = `${assetId}/n${i}`;
+    return i !== undefined && objects[id] ? id : null;
+  };
   const settings: ReadModel['settings'] = {};
   const lens = cameraNode?.getCamera();
   if (cameraNode && lens) {
@@ -440,7 +453,8 @@ export async function readModel(files: PickedFile[], assetId: string): Promise<R
       target,
       fovY: lens.getYFov() > 0 && lens.getYFov() < Math.PI ? lens.getYFov() * DEG : DEFAULT_CAMERA.fovY,
       fStop: fStop !== undefined && fStop >= 0 ? fStop : 0,
-      focusDistance: focus && focus > 0 ? focus : length(sub(target, position))
+      focusDistance: focus && focus > 0 ? focus : length(sub(target, position)),
+      focusOn: focusOnOf(extras.focusOn)
     };
   }
   const light = sunNode?.getExtension<Light>(KHRLightsPunctual.EXTENSION_NAME);
@@ -462,6 +476,13 @@ export async function readModel(files: PickedFile[], assetId: string): Promise<R
   if (environment) settings.environment = environment;
   if (background) settings.background = background;
   if (render) settings.render = render;
+  const camera = settings.camera;
+  const animation = root.listAnimations().length
+    ? (await import('./gltf-animation')).readAnimation(doc, scene?.getExtras().animation, {
+        objectOf: (n) => (objects[idOf(n)] && isObject(n) ? idOf(n) : undefined),
+        camera: cameraNode && camera ? { node: cameraNode, reach: length(sub(camera.target, camera.position)) } : undefined
+      })
+    : undefined;
 
   return {
     asset: await io.writeBinary(oneBuffer(doc)),
@@ -469,7 +490,8 @@ export async function readModel(files: PickedFile[], assetId: string): Promise<R
     roots,
     materials: Object.fromEntries(materialList.map((m, i) => [`${assetId}/m${i}`, readMaterial(m, i)])),
     settings,
-    bounds
+    bounds,
+    ...(animation && animation.clips.length > 0 ? { animation } : {})
   };
 }
 
@@ -636,7 +658,12 @@ function dropUnused(doc: Document): void {
   }
 }
 
-/** The scene as one GLB: every asset's objects still in the scene, with the state's values, and the editor's settings */
+/** A camera node's translation and rotation for a camera: it looks down its -Z at the target */
+function cameraTRS(camera: Pick<CameraState, 'position' | 'target'>): { translation: [number, number, number]; rotation: [number, number, number, number] } {
+  const toTarget = sub(camera.target, camera.position);
+  return { translation: mutable(camera.position), rotation: mutable4(lookQuat(scale(length(toTarget) > 0 ? unit(toTarget) : [0, 0, -1], -1))) };
+}
+
 /** The document with its data in one buffer, as GLB holds */
 function oneBuffer(doc: Document): Document {
   const root = doc.getRoot();
@@ -646,6 +673,7 @@ function oneBuffer(doc: Document): Document {
   return doc;
 }
 
+/** The scene as one GLB: every asset's objects still in the scene, with the state's values, and the editor's settings */
 export async function writeScene(state: SceneState, assets: ReadonlyMap<string, Uint8Array>): Promise<Uint8Array> {
   const doc = new Document().setLogger(silent);
   const root = doc.getRoot();
@@ -674,6 +702,11 @@ export async function writeScene(state: SceneState, assets: ReadonlyMap<string, 
     return node && object ? [{ node, object }] : [];
   });
   const keep = new Set(live.map((l) => l.node));
+  /** The node an object is written as, if it is in the scene */
+  const written = (id: string): Node | undefined => {
+    const node = nodes.get(id);
+    return node && keep.has(node) ? node : undefined;
+  };
   for (const { node, object } of live) {
     node.setTranslation(mutable(object.translation)).setRotation(mutable4(object.rotation)).setScale(mutable(object.scale));
     node.listChildren().forEach((c) => node.removeChild(c));
@@ -689,6 +722,17 @@ export async function writeScene(state: SceneState, assets: ReadonlyMap<string, 
   root.listNodes().forEach((n) => {
     if (!keep.has(n)) n.dispose();
   });
+  // The assets' own motion of objects gives way to the state's animation; what else they animate (a morph's weights)
+  // stays, while its node does
+  for (const animation of root.listAnimations()) {
+    for (const channel of animation.listChannels()) {
+      if (channel.getTargetNode() && channel.getTargetPath() === 'weights') continue;
+      const sampler = channel.getSampler();
+      channel.dispose();
+      if (sampler && !animation.listChannels().some((c) => c.getSampler() === sampler)) sampler.dispose();
+    }
+    if (animation.listChannels().length === 0) animation.dispose();
+  }
   for (const id of new Set(live.flatMap((l) => l.object.materials))) {
     const material = materials.get(id);
     const values = state.materials[id];
@@ -698,13 +742,15 @@ export async function writeScene(state: SceneState, assets: ReadonlyMap<string, 
   oneBuffer(doc);
 
   const { camera, sun, environment, background, render } = state;
-  const eye = camera.position;
-  const toTarget = sub(camera.target, eye);
+  // The node's index as written: the root's list is the file's, and the nodes made from here on go after it
+  const focused = camera.focusOn === null ? undefined : written(camera.focusOn);
+  const lensExtras = { fStop: camera.fStop, focusDistance: camera.focusDistance, target: [...camera.target], ...(focused ? { focusOn: root.listNodes().indexOf(focused) } : {}) };
+  const cameraNode = doc.createNode('Camera');
+  const { translation, rotation } = cameraTRS(camera);
   scene.addChild(
-    doc
-      .createNode('Camera')
-      .setTranslation(mutable(eye))
-      .setRotation(mutable4(lookQuat(scale(length(toTarget) > 0 ? unit(toTarget) : [0, 0, -1], -1))))
+    cameraNode
+      .setTranslation(translation)
+      .setRotation(rotation)
       .setCamera(
         doc
           .createCamera('Camera')
@@ -713,7 +759,7 @@ export async function writeScene(state: SceneState, assets: ReadonlyMap<string, 
           .setZNear(0.01)
           .setZFar(1000)
           .setAspectRatio(render.width / render.height)
-          .setExtras({ fStop: camera.fStop, focusDistance: camera.focusDistance, target: [...camera.target] })
+          .setExtras(lensExtras)
       )
   );
   if (sun.on) {
@@ -738,8 +784,12 @@ export async function writeScene(state: SceneState, assets: ReadonlyMap<string, 
     const n = nodes.get(id);
     if (n && keep.has(n)) scene.addChild(n);
   }
+  const animation = state.animation.clips.length
+    ? (await import('./gltf-animation')).writeAnimation(doc, state, { nodeOf: written, camera: { node: cameraNode, trs: cameraTRS } })
+    : undefined;
   const { on, ...off } = sun;
   scene.setExtras({
+    ...(animation ? { animation } : {}),
     ...(on ? {} : { sun: { ...off, color: [...off.color] } }),
     environment: { type: environment.type, intensity: environment.intensity, rotation: environment.rotation, ...(environment.image === undefined ? {} : { image: environment.image }) },
     background: background.type === 'color' ? { type: 'color', color: [...background.color] } : { type: 'environment' },

@@ -91,6 +91,11 @@ export interface CameraState {
   fStop: number;
   /** The distance from the camera, along its view, of the plane kept sharp, in metres */
   focusDistance: number;
+  /**
+   * The object the focus follows: the plane kept sharp goes through the middle of its box, worked out wherever it
+   * and the camera are (each frame of an animation); null: focusDistance holds
+   */
+  focusOn: string | null;
 }
 
 export interface SunState {
@@ -137,6 +142,53 @@ export interface RenderSettings {
   toneMapping: ToneMapping;
 }
 
+/** An object's values a track animates (a glTF channel's path) */
+export const OBJECT_PATHS = ['translation', 'rotation', 'scale'] as const;
+export type ObjectPath = (typeof OBJECT_PATHS)[number];
+/** The shot camera's values a track animates */
+export const CAMERA_PATHS = ['position', 'target', 'fovY', 'fStop', 'focusDistance'] as const;
+export type CameraPath = (typeof CAMERA_PATHS)[number];
+
+/** What a track animates: a value of an object, or of the shot's camera */
+export type TrackTarget = { object: string; path: ObjectPath } | { camera: CameraPath };
+
+/** The value at a time: a vector (a rotation as a quaternion), or one number in a list of one */
+export interface Key {
+  /** Seconds from the clip's start */
+  time: number;
+  value: readonly number[];
+  /** For a cubic track, the tangents in and out (glTF's CUBICSPLINE), in the value's units per second */
+  tangents?: { in: readonly number[]; out: readonly number[] };
+}
+
+/** How a track goes from one key to the next: straight (a rotation by the shortest turn), held, or along a curve */
+export type Interpolation = 'linear' | 'step' | 'cubic';
+
+export interface Track {
+  target: TrackTarget;
+  interpolation: Interpolation;
+  /** In time order, no two at one time */
+  keys: readonly Key[];
+}
+
+/** One animation (a glTF animation): its tracks over its length */
+export interface Clip {
+  name: string;
+  /** Seconds; the timeline runs from 0 to here */
+  length: number;
+  tracks: readonly Track[];
+}
+
+export interface AnimationState {
+  /** Frames a second: keys made in the editor sit on frames */
+  fps: number;
+  clips: readonly Clip[];
+  /** The clip shown and edited (an index into clips) */
+  active: number;
+}
+
+export const EMPTY_ANIMATION: AnimationState = { fps: 24, clips: [], active: 0 };
+
 export interface SceneState {
   /** The assets the objects come from, in the order they were added */
   assets: readonly string[];
@@ -149,6 +201,7 @@ export interface SceneState {
   environment: EnvironmentState;
   background: BackgroundState;
   render: RenderSettings;
+  animation: AnimationState;
 }
 
 export const DEFAULT_SUN: SunState = { on: true, azimuth: 35, elevation: 40, angularDiameter: 0.53, intensity: 3, color: [1, 0.96, 0.9] };
@@ -156,7 +209,7 @@ export const DEFAULT_ENVIRONMENT: EnvironmentState = { type: 'sky', intensity: 1
 export const DEFAULT_RENDER: RenderSettings = { width: 1280, height: 960, samples: 256, bounces: 12, exposure: 0, toneMapping: 'neutral' };
 /** The range of each render setting, [least, most]; whole numbers but for the exposure */
 export const RENDER_RANGES = { side: [16, 4096], samples: [1, 65536], bounces: [1, 64], exposure: [-5, 5] } as const;
-export const DEFAULT_CAMERA: CameraState = { position: [1.6, 1.2, 2.4], target: [0, 0.4, 0], fovY: 35, fStop: 0, focusDistance: 3 };
+export const DEFAULT_CAMERA: CameraState = { position: [1.6, 1.2, 2.4], target: [0, 0.4, 0], fovY: 35, fStop: 0, focusDistance: 3, focusOn: null };
 
 export const EMPTY_SCENE: SceneState = {
   assets: [],
@@ -167,7 +220,8 @@ export const EMPTY_SCENE: SceneState = {
   sun: DEFAULT_SUN,
   environment: DEFAULT_ENVIRONMENT,
   background: { type: 'environment' },
-  render: DEFAULT_RENDER
+  render: DEFAULT_RENDER,
+  animation: EMPTY_ANIMATION
 };
 
 /** The objects in the scene: those reached from its roots, each before its children */
@@ -213,6 +267,16 @@ export function sunDirection(sun: Pick<SunState, 'azimuth' | 'elevation'>): Vec3
   const a = (sun.azimuth * Math.PI) / 180;
   const e = (sun.elevation * Math.PI) / 180;
   return [Math.cos(e) * Math.sin(a), Math.sin(e), Math.cos(e) * Math.cos(a)];
+}
+
+/** How far a point is from the camera along its view (straight to it where the camera has no direction) */
+export function alongView(camera: Pick<CameraState, 'position' | 'target'>, point: Vec3): number {
+  const { position, target } = camera;
+  const forward = [target[0] - position[0], target[1] - position[1], target[2] - position[2]];
+  const length = Math.hypot(forward[0] ?? 0, forward[1] ?? 0, forward[2] ?? 0);
+  const to = [point[0] - position[0], point[1] - position[1], point[2] - position[2]];
+  if (length === 0) return Math.hypot(to[0] ?? 0, to[1] ?? 0, to[2] ?? 0);
+  return to.reduce((sum, v, i) => sum + (v * (forward[i] ?? 0)) / length, 0);
 }
 
 /** Height of a full-frame sensor, in metres: the f-number is read against it */

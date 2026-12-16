@@ -23,7 +23,12 @@ export function RenderView({ store, renderer, onClose }: { store: EditorStore; r
   const canvas = useRef<HTMLCanvasElement>(null);
   const last = useRef<RenderProgress | null>(null);
   const stop = useRef<AbortController | null>(null);
-  const [size] = useState(() => ({ width: store.state.render.width, height: store.state.render.height, samples: store.state.render.samples }));
+  const [size] = useState(() => {
+    const { render, animation } = store.state;
+    // An animated scene's picture is of a frame, which its file name says
+    const frame = animation.clips.length > 0 ? `-${String(Math.round(store.time.value * animation.fps)).padStart(4, '0')}` : '';
+    return { width: render.width, height: render.height, samples: render.samples, name: store.fileName.value.replace(/\.gl(b|tf)$/i, '') + frame + '.png' };
+  });
   const [samples, setSamples] = useState(0);
   const [running, setRunning] = useState(true);
   const [seconds, setSeconds] = useState(0);
@@ -59,7 +64,7 @@ export function RenderView({ store, renderer, onClose }: { store: EditorStore; r
     }
     const background = state.background.type === 'color' ? new Color().setRGB(...state.background.color) : null;
     renderer
-      .render({ models: store.models.root, look, background, camera: renderCamera(state.camera), width: size.width, height: size.height, samples: size.samples, bounces: state.render.bounces }, progress, abort.signal)
+      .render({ models: store.models.root, look, background, camera: renderCamera(store.shot()), width: size.width, height: size.height, samples: size.samples, bounces: state.render.bounces }, progress, abort.signal)
       .catch((e: unknown) => setError(e instanceof NoRenderer ? { text: t('render.noWebgpu') } : { text: t('render.failed'), detail: e instanceof Error ? e.message : String(e) }))
       .finally(() => {
         setRunning(false);
@@ -79,7 +84,7 @@ export function RenderView({ store, renderer, onClose }: { store: EditorStore; r
 
   const save = () =>
     canvas.current?.toBlob((blob) => {
-      if (blob) download(blob, store.fileName.value.replace(/\.gl(b|tf)$/i, '') + '.png');
+      if (blob) download(blob, size.name);
     }, 'image/png');
   const set = (change: { exposure?: number; toneMapping?: (typeof TONE_MAPPINGS)[number] }, key: string) => store.update((s) => ({ ...s, render: { ...s.render, ...change } }), `render:${key}`);
 

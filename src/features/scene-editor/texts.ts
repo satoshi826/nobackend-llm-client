@@ -211,7 +211,10 @@ export const t = defineMessages(
     'tool.select': '選択',
     'tools': '変形',
     'view.label': '3D ビュー：ドラッグで回転、ホイールでズーム、クリックで選択',
-    'view.pickFocus': 'ピントを合わせる場所をクリックしてください'
+    'view.pickFocus': 'ピントを合わせるものをクリックしてください',
+    'camera.focusOn': 'ピントを合わせるもの',
+    'camera.focusOnHelp': '選んだものの中心にピントが合い続けます。それやカメラが動いても合ったままです。',
+    'camera.focusByDistance': '距離で決める'
   },
   {
     en: {
@@ -421,7 +424,10 @@ export const t = defineMessages(
       'tool.select': 'Select',
       'tools': 'Transform',
       'view.label': '3D view: drag to orbit, scroll to zoom, click to select',
-      'view.pickFocus': 'Click where the camera should focus'
+      'view.pickFocus': 'Click what the camera should focus on',
+      'camera.focusOn': 'Focus on',
+      'camera.focusOnHelp': 'The focus stays on the middle of what is chosen, also as it or the camera moves.',
+      'camera.focusByDistance': 'A set distance'
     },
     zh: {
       'cmd.preset': '将质感设为“{name}”',
@@ -630,7 +636,10 @@ export const t = defineMessages(
       'tool.select': '选择',
       'tools': '变换',
       'view.label': '3D 视图：拖动旋转，滚轮缩放，点击选择',
-      'view.pickFocus': '请点击相机要对焦的位置'
+      'view.pickFocus': '请点击相机要对焦的物体',
+      'camera.focusOn': '对焦于',
+      'camera.focusOnHelp': '始终对焦在所选物体的中心，物体或相机移动时也一样。',
+      'camera.focusByDistance': '按距离'
     }
   }
 );

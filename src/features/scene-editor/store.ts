@@ -1,11 +1,16 @@
 // The editor's state: the scene and what is selected (with their undo history), the assets its objects come from,
 // and the three.js graph that follows the scene. Every edit goes through update(), from the panels and the view alike;
 // a change of selection is no step of its own, but undo brings back the selection each step was made with.
+//
+// What is stored (`base`, which undo and saving take) and what is shown differ once the scene is animated: everything
+// that draws or shows values reads the scene posed at the current time (`scene`, `state`), and an edit made to that
+// is put back into the stored scene as keys where the values are animated (lib/scene/animation.ts, loaded with the
+// first scene that has animation, or when the animation mode opens).
 import { computed, signal } from '@preact/signals';
 import { Box3, Vector3 } from 'three';
 import { readModel, writeScene, makeShape, type PickedFile, type ReadModel } from '../../lib/scene/gltf';
 import { cancel, commit, record, redo, replace, startHistory, undo, type History } from '../../lib/scene/history';
-import { EMPTY_SCENE, materialsUnder, reachable, withoutObject, type CameraState, type SceneState, type Vec3 } from '../../lib/scene/model';
+import { alongView, EMPTY_SCENE, materialsUnder, reachable, withoutObject, type CameraState, type SceneState, type Vec3 } from '../../lib/scene/model';
 import { NOTHING, only, within, type Selection } from '../../lib/scene/selection';
 import { readHdr, type EnvironmentImage } from './three/environment';
 import { Models } from './three/models';
@@ -21,7 +26,7 @@ function framing(centre: Vec3, radius: number, fovY: number): CameraState {
   const a = (35 * Math.PI) / 180;
   const e = (20 * Math.PI) / 180;
   const position: Vec3 = [centre[0] + distance * Math.cos(e) * Math.sin(a), centre[1] + distance * Math.sin(e), centre[2] + distance * Math.cos(e) * Math.cos(a)];
-  return { position, target: centre, fovY, fStop: 0, focusDistance: distance };
+  return { position, target: centre, fovY, fStop: 0, focusDistance: distance, focusOn: null };
 }
 
 /** What a step of undo holds */
@@ -30,11 +35,24 @@ interface Present {
   selection: Selection;
 }
 
+type Animator = typeof import('../../lib/scene/animation');
+
 const picked = async (files: readonly File[]): Promise<PickedFile[]> => Promise.all(files.map(async (f) => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) })));
 
 export class EditorStore {
   readonly history = signal<History<Present>>(startHistory({ scene: EMPTY_SCENE, selection: NOTHING }));
-  readonly scene = computed(() => this.history.value.present.scene);
+  /** The scene as stored: what undo steps through and what is saved */
+  readonly base = computed(() => this.history.value.present.scene);
+  /** Where the animation is, in seconds (not part of the scene, nor of undo) */
+  readonly time = signal(0);
+  /** A change to a value with no track makes one, keyed at the time */
+  readonly autoKey = signal(false);
+  private readonly animator = signal<Animator | null>(null);
+  /** The scene at the time: what is drawn, shown and edited */
+  readonly scene = computed(() => {
+    const animator = this.animator.value;
+    return animator ? animator.pose(this.base.value, this.time.value) : this.base.value;
+  });
   readonly selection = computed(() => this.history.value.present.selection);
   /** The active object: what the panels show */
   readonly selected = computed(() => this.selection.value.active);
@@ -74,20 +92,53 @@ export class EditorStore {
     }
   }
 
+  /** The scene at the time */
   get state(): SceneState {
-    return this.history.value.present.scene;
+    return this.scene.value;
+  }
+
+  /** The animation code: loaded once, then the scene is shown at the time */
+  async loadAnimator(): Promise<Animator> {
+    const animator = this.animator.value ?? (await import('../../lib/scene/animation'));
+    if (!this.animator.value) {
+      this.animator.value = animator;
+      this.models.sync(this.state);
+    }
+    return animator;
   }
 
   /**
-   * An edit. One with a key begins an edit under way (a drag), which further edits with that key join, until commit
-   * ends it or cancel takes it back. The selection keeps only the objects still in the scene.
+   * An edit of the scene as it is at the time. One with a key begins an edit under way (a drag), which further edits
+   * with that key join, until commit ends it or cancel takes it back. The selection keeps only the objects still in
+   * the scene.
    */
   update(change: (s: SceneState) => SceneState, key: string | null = null): void {
-    const next = change(this.state);
-    if (next === this.state) return;
-    this.models.sync(next);
+    const base = this.base.value;
+    const animator = this.animator.value;
+    const next = animator ? animator.edited(base, this.time.value, change, this.autoKey.value) : change(base);
+    if (next === base) return;
+    this.models.sync(animator ? animator.pose(next, this.time.value) : next);
     const there = new Set(reachable(next));
     this.history.value = record(this.history.value, { scene: next, selection: within(this.selection.value, (id) => there.has(id)) }, key);
+  }
+
+  /** The scene shown at another time (seconds, 0 or later) */
+  seek(time: number): void {
+    const at = Math.max(0, time);
+    if (at === this.time.value) return;
+    const animator = this.animator.value;
+    if (animator) this.models.sync(animator.pose(this.base.value, at));
+    this.time.value = at;
+  }
+
+  /** The shot's camera at the time, its focus worked out where it follows an object (through the middle of its box) */
+  shot(): CameraState {
+    const camera = this.state.camera;
+    const o = camera.focusOn === null ? undefined : this.models.object(camera.focusOn);
+    const box = o?.visible ? this.models.bounds(o) : null;
+    if (!box) return camera;
+    const c = box.getCenter(new Vector3());
+    return { ...camera, focusDistance: Math.max(alongView(camera, [c.x, c.y, c.z]), 1e-3) };
   }
 
   /** The edit under way ends, one step of undo */
@@ -134,12 +185,14 @@ export class EditorStore {
       await this.models.add(asset, model.asset);
       this.assets.set(asset, model.asset);
       const { settings } = model;
+      if (model.animation) await this.loadAnimator();
       const camera = settings.camera ?? this.frameModel(model);
       this.images.value.forEach((image) => image.texture.dispose());
       this.images.value = new Map();
-      const next: SceneState = { ...EMPTY_SCENE, ...settings, camera, assets: [asset], objects: model.objects, roots: model.roots, materials: model.materials };
-      this.models.sync(next);
+      const next: SceneState = { ...EMPTY_SCENE, ...settings, camera, assets: [asset], objects: model.objects, roots: model.roots, materials: model.materials, animation: model.animation ?? EMPTY_SCENE.animation };
+      this.time.value = 0;
       this.history.value = startHistory({ scene: next, selection: NOTHING });
+      this.models.sync(this.state);
       this.view.value = camera;
       this.fileName.value = (files.find((f) => /\.gl(b|tf)$/i.test(f.name))?.name ?? 'scene.glb').replace(/\.gltf$/i, '.glb');
       this.select(null);
@@ -190,6 +243,12 @@ export class EditorStore {
   }
 
   private async place(asset: string, model: ReadModel): Promise<void> {
+    if (model.animation) await this.loadAnimator();
+    // Its clips join the scene's, with what they do to its objects (its camera is not taken)
+    const clips = (model.animation?.clips ?? []).flatMap((c) => {
+      const tracks = c.tracks.filter((t) => 'object' in t.target);
+      return tracks.length > 0 ? [{ ...c, tracks }] : [];
+    });
     await this.models.add(asset, model.asset);
     this.assets.set(asset, model.asset);
     const empty = this.state.roots.length === 0;
@@ -199,6 +258,7 @@ export class EditorStore {
       objects: { ...s.objects, ...model.objects },
       roots: [...s.roots, ...model.roots],
       materials: { ...s.materials, ...model.materials },
+      animation: clips.length > 0 ? { ...s.animation, clips: [...s.animation.clips, ...clips] } : s.animation,
       // The first thing in an empty scene is framed
       camera: empty ? this.frameModel(model) : s.camera
     }));
@@ -276,11 +336,20 @@ export class EditorStore {
     this.pickingFocus.value = on;
   }
 
-  /** The shot's focus on the point it looks at */
+  /** The shot's focus on the point it looks at, there to stay */
   focusOnTarget(): void {
     const { position, target } = this.state.camera;
     const distance = Math.hypot(...position.map((p, i) => p - (target[i] ?? 0)));
-    this.update((s) => ({ ...s, camera: { ...s.camera, focusDistance: Math.max(distance, 1e-3) } }));
+    this.update((s) => ({ ...s, camera: { ...s.camera, focusDistance: Math.max(distance, 1e-3), focusOn: null } }));
+  }
+
+  /**
+   * The shot's focus following an object (null: staying where it is now). Its distance stays what it is now, so that
+   * letting go of the object does not move the focus.
+   */
+  focusOn(id: string | null): void {
+    const { focusDistance } = this.shot();
+    this.update((s) => ({ ...s, camera: { ...s.camera, focusOn: id, focusDistance } }));
   }
 
   /** The objects deleted, one step (they leave the selection with it) */
@@ -291,7 +360,7 @@ export class EditorStore {
   /** The scene as one GLB file; nothing if it could not be written (the error says why) */
   async save(): Promise<Blob | undefined> {
     return this.loading(async () => {
-      const bytes = await writeScene(this.state, this.assets);
+      const bytes = await writeScene(this.base.value, this.assets);
       return new Blob([bytes.slice().buffer], { type: 'model/gltf-binary' });
     }, 'save');
   }

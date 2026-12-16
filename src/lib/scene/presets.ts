@@ -18,6 +18,18 @@ export const MATERIAL_DEFAULTS: Omit<MaterialValues, 'name'> = {
   clearcoatRoughness: 0,
   sheenColor: [0, 0, 0],
   sheenRoughness: 0,
+  specular: 1,
+  specularColor: [1, 1, 1],
+  anisotropy: 0,
+  anisotropyRotation: 0,
+  iridescence: 0,
+  iridescenceIor: 1.3,
+  iridescenceThickness: 400,
+  diffuseTransmission: 0,
+  diffuseTransmissionColor: [1, 1, 1],
+  scatter: 0,
+  scatterColor: [1, 1, 1],
+  scatterAnisotropy: 0,
   emissive: [0, 0, 0],
   emissiveStrength: 1
 };
@@ -37,7 +49,12 @@ export const PRESETS = [
   'matte',
   'ceramic',
   'fabric',
-  'glowing'
+  'glowing',
+  'brushed',
+  'iridescent',
+  'wax',
+  'jade',
+  'rubber'
 ] as const;
 export type Preset = (typeof PRESETS)[number];
 
@@ -64,7 +81,18 @@ const VALUES: Record<Preset, Partial<Omit<MaterialValues, 'name'>>> = {
   matte: { ...dielectric, roughness: 0.9 },
   ceramic: { ...dielectric, roughness: 0.5, clearcoat: 1, clearcoatRoughness: 0.03 },
   fabric: { ...dielectric, roughness: 0.9, sheenColor: [1, 1, 1], sheenRoughness: 0.5 },
-  glowing: { ...dielectric, roughness: 0.5, emissive: [1, 1, 1], emissiveStrength: 8 }
+  glowing: { ...dielectric, roughness: 0.5, emissive: [1, 1, 1], emissiveStrength: 8 },
+  // Aluminium whose highlights are drawn out along the texture's u, as brushing across it does
+  brushed: { ...metal([0.913, 0.922, 0.924], 0.3), anisotropy: 0.8 },
+  // A film like a beetle's wing over a dark metal, which its colours tint more than they would a bright one
+  iridescent: { ...metal([0.3, 0.3, 0.3], 0.15), iridescence: 1, iridescenceIor: 1.6, iridescenceThickness: 550 },
+  // Light passes through and leaves warm, as through a candle
+  wax: { ...dielectric, roughness: 0.4, diffuseTransmission: 0.6, diffuseTransmissionColor: [1, 0.7, 0.4] },
+  // A solid that scatters the light it lets in, green: its attenuation sets how dense it is (grey, so every colour
+  // alike, thin enough for light to come back out of a body of a metre within a few bounces), the scatter its colour
+  jade: { ...solidGlass, baseColor: [1, 1, 1], roughness: 0.2, attenuationColor: [0.2, 0.2, 0.2], attenuationDistance: 0.3, scatter: 1, scatterColor: [0.2, 0.65, 0.32] },
+  // Rough enough to blur, and reflecting less than plastic does
+  rubber: { ...dielectric, roughness: 0.45, specular: 0.3 }
 };
 
 /** The material with a preset's look */

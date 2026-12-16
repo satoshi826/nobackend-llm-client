@@ -33,7 +33,9 @@
 // out of its range (RENDER_RANGES) is brought into it.
 //
 // Materials: pbrMetallicRoughness and emissiveFactor, and KHR_materials_transmission, _ior, _volume (thickness,
-// attenuation; glTF's infinite distance is 0 here), _dispersion, _clearcoat, _sheen and _emissive_strength.
+// attenuation; glTF's infinite distance is 0 here), _dispersion, _clearcoat, _sheen, _specular, _anisotropy,
+// _iridescence (the film's thickness is its maximum, which it has without a texture), _diffuse_transmission, the
+// draft _scatter (scatter.ts) and _emissive_strength.
 import {
   Document,
   Extension,
@@ -52,19 +54,27 @@ import {
 import {
   ALL_EXTENSIONS,
   KHRLightsPunctual,
+  KHRMaterialsAnisotropy,
   KHRMaterialsClearcoat,
+  KHRMaterialsDiffuseTransmission,
   KHRMaterialsDispersion,
   KHRMaterialsEmissiveStrength,
   KHRMaterialsIOR,
+  KHRMaterialsIridescence,
   KHRMaterialsSheen,
+  KHRMaterialsSpecular,
   KHRMaterialsTransmission,
   KHRMaterialsVolume,
+  type Anisotropy,
   type Clearcoat,
+  type DiffuseTransmission,
   type Dispersion,
   type EmissiveStrength,
   type IOR,
+  type Iridescence,
   type Light,
   type Sheen,
+  type Specular,
   type Transmission,
   type Volume
 } from '@gltf-transform/extensions';
@@ -90,6 +100,7 @@ import {
   type Vec3
 } from './model';
 import { MATERIAL_DEFAULTS } from './presets';
+import { KHRMaterialsScatter, type Scatter } from './scatter';
 
 /** One file the user picked: a .glb, or a .gltf with the .bin and images it names (by their file names) */
 export interface PickedFile {
@@ -115,7 +126,7 @@ class MemoryIO extends PlatformIO {
   constructor() {
     super();
     this.setLogger(new Logger(Logger.Verbosity.SILENT));
-    this.registerExtensions(ALL_EXTENSIONS);
+    this.registerExtensions([...ALL_EXTENSIONS, KHRMaterialsScatter]);
   }
   protected readURI(uri: string): Promise<never> {
     return Promise.reject(new Error(`${uri} is not among the picked files`));
@@ -247,6 +258,11 @@ function readMaterial(material: Material, index: number): MaterialValues {
   const clearcoat = material.getExtension<Clearcoat>(KHRMaterialsClearcoat.EXTENSION_NAME);
   const sheen = material.getExtension<Sheen>(KHRMaterialsSheen.EXTENSION_NAME);
   const emissiveStrength = material.getExtension<EmissiveStrength>(KHRMaterialsEmissiveStrength.EXTENSION_NAME);
+  const specular = material.getExtension<Specular>(KHRMaterialsSpecular.EXTENSION_NAME);
+  const anisotropy = material.getExtension<Anisotropy>(KHRMaterialsAnisotropy.EXTENSION_NAME);
+  const iridescence = material.getExtension<Iridescence>(KHRMaterialsIridescence.EXTENSION_NAME);
+  const diffuseTransmission = material.getExtension<DiffuseTransmission>(KHRMaterialsDiffuseTransmission.EXTENSION_NAME);
+  const scatter = material.getExtension<Scatter>(KHRMaterialsScatter.EXTENSION_NAME);
   const distance = volume?.getAttenuationDistance();
   return {
     name: material.getName() || `Material ${index + 1}`,
@@ -263,6 +279,18 @@ function readMaterial(material: Material, index: number): MaterialValues {
     clearcoatRoughness: clearcoat?.getClearcoatRoughnessFactor() ?? d.clearcoatRoughness,
     sheenColor: sheen ? sheen.getSheenColorFactor() : d.sheenColor,
     sheenRoughness: sheen?.getSheenRoughnessFactor() ?? d.sheenRoughness,
+    specular: specular?.getSpecularFactor() ?? d.specular,
+    specularColor: specular ? specular.getSpecularColorFactor() : d.specularColor,
+    anisotropy: anisotropy?.getAnisotropyStrength() ?? d.anisotropy,
+    anisotropyRotation: anisotropy?.getAnisotropyRotation() ?? d.anisotropyRotation,
+    iridescence: iridescence?.getIridescenceFactor() ?? d.iridescence,
+    iridescenceIor: iridescence?.getIridescenceIOR() ?? d.iridescenceIor,
+    iridescenceThickness: iridescence?.getIridescenceThicknessMaximum() ?? d.iridescenceThickness,
+    diffuseTransmission: diffuseTransmission?.getDiffuseTransmissionFactor() ?? d.diffuseTransmission,
+    diffuseTransmissionColor: diffuseTransmission ? diffuseTransmission.getDiffuseTransmissionColorFactor() : d.diffuseTransmissionColor,
+    scatter: scatter?.getStrength() ?? d.scatter,
+    scatterColor: scatter ? scatter.getColor() : d.scatterColor,
+    scatterAnisotropy: scatter?.getAnisotropy() ?? d.scatterAnisotropy,
     emissive: material.getEmissiveFactor(),
     emissiveStrength: emissiveStrength?.getEmissiveStrength() ?? d.emissiveStrength
   };
@@ -540,6 +568,42 @@ function applyMaterial(doc: Document, material: Material, v: MaterialValues): vo
   )
     ?.setSheenColorFactor(mutable(v.sheenColor))
     .setSheenRoughnessFactor(v.sheenRoughness);
+  extension(material, KHRMaterialsSpecular.EXTENSION_NAME, v.specular !== d.specular || differs(v.specularColor, d.specularColor), () =>
+    doc.createExtension(KHRMaterialsSpecular).createSpecular()
+  )
+    ?.setSpecularFactor(v.specular)
+    .setSpecularColorFactor(mutable(v.specularColor));
+  extension(material, KHRMaterialsAnisotropy.EXTENSION_NAME, v.anisotropy !== d.anisotropy || v.anisotropyRotation !== d.anisotropyRotation, () =>
+    doc.createExtension(KHRMaterialsAnisotropy).createAnisotropy()
+  )
+    ?.setAnisotropyStrength(v.anisotropy)
+    .setAnisotropyRotation(v.anisotropyRotation);
+  extension(
+    material,
+    KHRMaterialsIridescence.EXTENSION_NAME,
+    v.iridescence !== d.iridescence || v.iridescenceIor !== d.iridescenceIor || v.iridescenceThickness !== d.iridescenceThickness,
+    () => doc.createExtension(KHRMaterialsIridescence).createIridescence()
+  )
+    ?.setIridescenceFactor(v.iridescence)
+    .setIridescenceIOR(v.iridescenceIor)
+    .setIridescenceThicknessMaximum(v.iridescenceThickness);
+  extension(
+    material,
+    KHRMaterialsDiffuseTransmission.EXTENSION_NAME,
+    v.diffuseTransmission !== d.diffuseTransmission || differs(v.diffuseTransmissionColor, d.diffuseTransmissionColor),
+    () => doc.createExtension(KHRMaterialsDiffuseTransmission).createDiffuseTransmission()
+  )
+    ?.setDiffuseTransmissionFactor(v.diffuseTransmission)
+    .setDiffuseTransmissionColorFactor(mutable(v.diffuseTransmissionColor));
+  extension(
+    material,
+    KHRMaterialsScatter.EXTENSION_NAME,
+    v.scatter !== d.scatter || differs(v.scatterColor, d.scatterColor) || v.scatterAnisotropy !== d.scatterAnisotropy,
+    () => doc.createExtension(KHRMaterialsScatter).createScatter()
+  )
+    ?.setStrength(v.scatter)
+    .setColor(mutable(v.scatterColor))
+    .setAnisotropy(v.scatterAnisotropy);
   extension(material, KHRMaterialsEmissiveStrength.EXTENSION_NAME, v.emissiveStrength !== d.emissiveStrength, () =>
     doc.createExtension(KHRMaterialsEmissiveStrength).createEmissiveStrength()
   )?.setEmissiveStrength(v.emissiveStrength);

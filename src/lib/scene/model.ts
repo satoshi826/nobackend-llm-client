@@ -53,6 +53,29 @@ export interface MaterialValues {
   /** KHR_materials_sheen (black: none) */
   sheenColor: Vec3;
   sheenRoughness: number;
+  /** KHR_materials_specular: how much the dielectric reflects, as a share of what its index gives, and in what colour */
+  specular: number;
+  specularColor: Vec3;
+  /**
+   * KHR_materials_anisotropy: 0 to 1, how far highlights are drawn out along one direction (brushed metal, brushed
+   * across it); that direction's angle from the texture's u, in radians
+   */
+  anisotropy: number;
+  anisotropyRotation: number;
+  /** KHR_materials_iridescence: how much of a thin film there is (0: none), the film's index, and its thickness in nm */
+  iridescence: number;
+  iridescenceIor: number;
+  iridescenceThickness: number;
+  /** KHR_materials_diffuse_transmission: the share of the diffuse light that leaves on the far side (wax, leaves), and its colour */
+  diffuseTransmission: number;
+  diffuseTransmissionColor: Vec3;
+  /**
+   * KHR_materials_scatter (a draft): glass that scatters light inside (jade, milk), 0 to 1 (0: none); the colour
+   * seen after many scatterings; which way it scatters, -1 (back) to 1 (on)
+   */
+  scatter: number;
+  scatterColor: Vec3;
+  scatterAnisotropy: number;
   /** emissiveFactor, and KHR_materials_emissive_strength */
   emissive: Vec3;
   emissiveStrength: number;

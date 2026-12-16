@@ -21,13 +21,18 @@ export const MATERIAL_FIELDS = [
   'material.transmission',
   'material.ior',
   'material.dispersion',
+  'material.scatter',
   'material.clearcoat',
   'material.sheen',
+  'material.specular',
+  'material.anisotropy',
+  'material.iridescence',
+  'material.diffuseTransmission',
   'material.emission'
 ] as const;
 
 /** The rows under More */
-const MORE: readonly string[] = ['material.dispersion', 'material.clearcoat', 'material.sheen', 'material.emission'];
+const MORE: readonly string[] = MATERIAL_FIELDS.slice(MATERIAL_FIELDS.indexOf('material.dispersion'));
 
 /** The material the panel shows: the one chosen among the selected object's, else its first */
 export function shownMaterial(store: EditorStore): string | undefined {
@@ -46,6 +51,9 @@ export function applyLook(store: EditorStore, id: string, preset: Preset): void 
 }
 
 const two = (v: number) => formatNumber(v, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const DEG = 180 / Math.PI;
+// Rounded first, so that a tiny negative angle is 0°, not -0°
+const degrees = (v: number) => `${formatNumber(Math.round(v) || 0)}°`;
 
 export function MaterialPanel({ editor }: { editor: Editor }) {
   const { store } = editor;
@@ -61,10 +69,13 @@ export function MaterialPanel({ editor }: { editor: Editor }) {
       const m = s.materials[id];
       return m ? { ...s, materials: { ...s.materials, [id]: { ...m, ...change } } } : s;
     }, `${id}:${key}`);
-  const unit = (key: 'metallic' | 'roughness' | 'transmission' | 'clearcoat' | 'clearcoatRoughness' | 'sheenRoughness') => (
+  const unit = (key: 'metallic' | 'roughness' | 'transmission' | 'clearcoat' | 'clearcoatRoughness' | 'sheenRoughness' | 'specular' | 'anisotropy' | 'iridescence' | 'diffuseTransmission' | 'scatter') => (
     <NumberField label={t(`material.${key}`)} value={values[key]} min={0} max={1} format={two} onChange={(v) => set({ [key]: v }, key)} />
   );
   const glass = values.transmission > 0;
+  const colour = (key: 'specularColor' | 'diffuseTransmissionColor' | 'scatterColor') => (
+    <ColorField label={t(`material.${key}`)} value={hexOf(values[key])} onChange={(hex) => set({ [key]: linearOf(hex) }, key)} />
+  );
   return (
     <>
       <Section title={t('material.surface')}>
@@ -113,6 +124,17 @@ export function MaterialPanel({ editor }: { editor: Editor }) {
             <PropRow label={t('material.dispersion')} field="material.dispersion" help={t('material.dispersionHelp')}>
               <NumberField label={t('material.dispersion')} value={values.dispersion} min={0} max={1} format={two} onChange={(v) => set({ dispersion: v }, 'dispersion')} />
             </PropRow>
+            <PropRow label={t('material.scatter')} field="material.scatter" help={t('material.scatterHelp')}>
+              {unit('scatter')}
+            </PropRow>
+            {values.scatter > 0 && (
+              <>
+                <PropRow label={t('material.scatterColor')}>{colour('scatterColor')}</PropRow>
+                <PropRow label={t('material.scatterAnisotropy')} help={t('material.scatterAnisotropyHelp')}>
+                  <NumberField label={t('material.scatterAnisotropy')} value={values.scatterAnisotropy} min={-1} max={1} format={two} onChange={(v) => set({ scatterAnisotropy: v }, 'scatterAnisotropy')} />
+                </PropRow>
+              </>
+            )}
           </>
         )}
         <PropRow label={t('material.clearcoat')} field="material.clearcoat">
@@ -123,6 +145,45 @@ export function MaterialPanel({ editor }: { editor: Editor }) {
           <ColorField label={t('material.sheen')} value={hexOf(values.sheenColor)} onChange={(hex) => set({ sheenColor: linearOf(hex) }, 'sheen')} />
         </PropRow>
         {values.sheenColor.some((c) => c > 0) && <PropRow label={t('material.sheenRoughness')}>{unit('sheenRoughness')}</PropRow>}
+        {/* The dielectric's: a metal reflects in its own colour, and glass as its index gives */}
+        {values.metallic < 1 && values.transmission < 1 && (
+          <>
+            <PropRow label={t('material.specular')} field="material.specular" help={t('material.specularHelp')}>
+              {unit('specular')}
+            </PropRow>
+            {values.specular > 0 && <PropRow label={t('material.specularColor')}>{colour('specularColor')}</PropRow>}
+          </>
+        )}
+        <PropRow label={t('material.anisotropy')} field="material.anisotropy" help={t('material.anisotropyHelp')}>
+          {unit('anisotropy')}
+        </PropRow>
+        {values.anisotropy > 0 && (
+          <PropRow label={t('material.anisotropyRotation')}>
+            <NumberField label={t('material.anisotropyRotation')} value={values.anisotropyRotation * DEG} min={-180} max={180} step={1} format={degrees} onChange={(v) => set({ anisotropyRotation: v / DEG }, 'anisotropyRotation')} />
+          </PropRow>
+        )}
+        <PropRow label={t('material.iridescence')} field="material.iridescence" help={t('material.iridescenceHelp')}>
+          {unit('iridescence')}
+        </PropRow>
+        {values.iridescence > 0 && (
+          <>
+            <PropRow label={t('material.iridescenceThickness')}>
+              <NumberField label={t('material.iridescenceThickness')} value={values.iridescenceThickness} min={0} max={1200} step={5} unit="nm" format={(v) => formatNumber(Math.round(v))} onChange={(v) => set({ iridescenceThickness: v }, 'iridescenceThickness')} />
+            </PropRow>
+            <PropRow label={t('material.iridescenceIor')}>
+              <NumberField label={t('material.iridescenceIor')} value={values.iridescenceIor} min={1} max={2.5} format={two} onChange={(v) => set({ iridescenceIor: v }, 'iridescenceIor')} />
+            </PropRow>
+          </>
+        )}
+        {/* The diffuse part's: glass has none */}
+        {values.transmission < 1 && (
+          <>
+            <PropRow label={t('material.diffuseTransmission')} field="material.diffuseTransmission" help={t('material.diffuseTransmissionHelp')}>
+              {unit('diffuseTransmission')}
+            </PropRow>
+            {values.diffuseTransmission > 0 && <PropRow label={t('material.diffuseTransmissionColor')}>{colour('diffuseTransmissionColor')}</PropRow>}
+          </>
+        )}
         <PropRow label={t('material.emission')} field="material.emission">
           <ColorField label={t('material.emission')} value={hexOf(values.emissive)} onChange={(hex) => set({ emissive: linearOf(hex) }, 'emission')} />
         </PropRow>

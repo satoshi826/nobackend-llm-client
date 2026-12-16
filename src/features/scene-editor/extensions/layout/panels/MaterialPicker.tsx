@@ -10,15 +10,16 @@ import { applyPreset, presetOf, type Preset } from '../../../../../lib/scene/pre
 import { t } from '../../../texts';
 import { Swatch } from './Swatch';
 
-/** The presets by kind: light goes through them, metals, the rest */
-export const KINDS: readonly { kind: 'clear' | 'metal' | 'other'; presets: readonly Preset[] }[] = [
+/** The presets by kind: light goes through them, metals, the rest, and those whose light does more than reflect */
+export const KINDS: readonly { kind: 'clear' | 'metal' | 'other' | 'special'; presets: readonly Preset[] }[] = [
   { kind: 'clear', presets: ['glass', 'frostedGlass', 'tintedGlass', 'diamond', 'water'] },
   { kind: 'metal', presets: ['gold', 'silver', 'copper', 'chrome', 'aluminium'] },
-  { kind: 'other', presets: ['plastic', 'matte', 'ceramic', 'fabric', 'glowing'] }
+  { kind: 'other', presets: ['plastic', 'matte', 'ceramic', 'fabric', 'glowing'] },
+  { kind: 'special', presets: ['brushed', 'iridescent', 'wax', 'jade', 'rubber'] }
 ];
 
 /** About the picker's height, in CSS pixels: it opens above its row when there is not this much room below */
-const HEIGHT = 290;
+const HEIGHT = 380;
 
 export function MaterialPicker({ values, onPick }: { values: MaterialValues; onPick: (p: Preset) => void }) {
   const [open, setOpen] = useState(false);

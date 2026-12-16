@@ -4,13 +4,14 @@ import { ALL_EXTENSIONS, KHRLightsPunctual, KHRMaterialsClearcoat, KHRMaterialsT
 import { describe, expect, it } from 'vitest';
 import { makeShape, readModel, writeScene, type PickedFile } from './gltf';
 import { EMPTY_SCENE, RENDER_RANGES, sunDirection, type SceneState } from './model';
-import { MATERIAL_DEFAULTS } from './presets';
+import { applyPreset, MATERIAL_DEFAULTS, PRESETS } from './presets';
+import { KHRMaterialsScatter } from './scatter';
 
 class TestIO extends PlatformIO {
   constructor() {
     super();
     this.setLogger(new Logger(Logger.Verbosity.SILENT));
-    this.registerExtensions(ALL_EXTENSIONS);
+    this.registerExtensions([...ALL_EXTENSIONS, KHRMaterialsScatter]);
   }
   protected readURI(): Promise<never> {
     return Promise.reject(new Error('no files'));
@@ -176,6 +177,33 @@ describe('writeScene', () => {
     expect(background).toEqual({ type: 'environment' });
     expect(render).toEqual(state.render);
     expect(environment).toEqual(state.environment);
+  });
+
+  it.each(PRESETS)('round-trips the values of the preset %s', async (preset) => {
+    const { state, asset } = await stateOf('a', build());
+    const look = applyPreset(state.materials['a/m0'] ?? fail(), preset);
+    const back = await readModel([{ name: 'x.glb', bytes: await writeScene({ ...state, materials: { 'a/m0': look } }, new Map([['a', asset]])) }], 'b');
+    const numbers = (v: unknown): unknown[] => (Array.isArray(v) ? v : [v]);
+    const read = new Map<string, unknown>(Object.entries(back.materials['b/m0'] ?? fail()));
+    for (const [key, value] of Object.entries(look)) {
+      const got = numbers(read.get(key));
+      numbers(value).forEach((v, i) => (typeof v === 'number' ? expect(got[i]).toBeCloseTo(v, 4) : expect(got[i]).toBe(v)));
+    }
+  });
+
+  it('keeps the textures of the scattering draft extension, which it reads only the values of', async () => {
+    const doc = build();
+    const json = await io.writeJSON(doc);
+    const material = json.json.materials?.[0] ?? fail();
+    json.json.images = [{ uri: 'scatter.png' }];
+    json.json.textures = [{ source: 0 }];
+    json.resources['scatter.png'] = new Uint8Array([137, 80, 78, 71]);
+    material.extensions = { ...material.extensions, KHR_materials_scatter: { scatterStrengthFactor: 0.5, multiscatterColorTexture: { index: 0 } } };
+    json.json.extensionsUsed = [...(json.json.extensionsUsed ?? []), 'KHR_materials_scatter'];
+    const { state, asset } = await stateOf('a', await io.readJSON(json));
+    expect(state.materials['a/m0']?.scatter).toBe(0.5);
+    const written = await io.writeJSON(await io.readBinary(await writeScene(state, new Map([['a', asset]]))));
+    expect(written.json.materials?.[0]?.extensions?.KHR_materials_scatter).toMatchObject({ scatterStrengthFactor: 0.5, multiscatterColorTexture: { index: 0 } });
   });
 
   it('leaves out a deleted object with the mesh and material only it used, and the sun when off', async () => {

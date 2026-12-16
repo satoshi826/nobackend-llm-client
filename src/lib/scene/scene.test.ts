@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { cancel, commit, record, redo, replace, startHistory, undo } from './history';
 import { DEFAULT_SUN, EMPTY_SCENE, lensRadius, reachable, sunDirection, withoutObject, type MaterialValues, type SceneObject } from './model';
-import { applyPreset, MATERIAL_DEFAULTS, presetOf } from './presets';
+import { applyPreset, MATERIAL_DEFAULTS, presetOf, PRESETS } from './presets';
 import { added, NOTHING, only, toggled, within } from './selection';
 import { skyPicture } from './sky';
 import { toneMap } from './tone';
@@ -88,6 +88,9 @@ describe('presets', () => {
     expect(presetOf(gold)).toBe('gold');
     expect(presetOf({ ...gold, roughness: Math.fround(gold.roughness) })).toBe('gold');
     expect(presetOf(plain)).toBeUndefined();
+  });
+  it.each(PRESETS)('%s looks like no other preset', (preset) => {
+    expect(presetOf(applyPreset(plain, preset))).toBe(preset);
   });
 });
 

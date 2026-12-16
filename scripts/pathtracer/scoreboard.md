@@ -511,8 +511,8 @@ leaves a photon at the first rough surface after links; an eye path that came th
 gives up its own way to those lamps through links, so nothing is counted twice (the parts add up to the eye-only
 truth: `caustic_sky` 1.0001). One radius for the image, 2 pixels wide at the links at first, shrinking by Knaus and
 Zwicker's sequence (α = 2/3) every 8 samples, so the limit is the exact image; within the radius light is blurred
-(README, "What an image may change"). A grid of 73,728 cells keeps one photon a cell, chosen evenly by a seeded
-key, with the count of those that fell there: no light is lost and the bits are the same run to run.
+(README, "What an image may change"). A grid of 1.77 million slots keeps one photon a slot, chosen evenly by a
+seeded key, with the count of those that fell there: no light is lost and the bits are the same run to run.
 
 Region relMSE before → after, and the region's mean against the truth after (eye-only at 16,384 samples; for
 lights without a size a small disc or ball stands in, or the gather itself at 4,096 samples):
@@ -553,38 +553,133 @@ lights without a size a small disc or ball stands in, or the gather itself at 4,
 - Still there: the eye's glints on water under a light without a size (rare, very bright samples; before the
   gather too); beside the glass ball the light kernel's joined caustic is +2.5% over ±2 pixels (+0.6% over ±40).
 
-## Caustics as they stand: every scene against an eye-only reference
+## Caustics, fourth round: the sun's size, photons at every rough surface, a larger grid, fog
 
-`measure.ts caustics2 --counts=16,64,256`, 1280×720, measured 2026-12-16 with the code of this commit (thin glass
-as a slab among it). References as the README's "Long references" says: the eye's paths alone where they converge;
-for a light without a size a stand-in of the same power the eye converges on, named here. "Before" is the renderer
-before the two rounds of caustics, against the same references; scenes whose glass changed with the slab, or that
-no earlier renderer drew, have no before. Region relMSE; means are whole image / region at 256 samples; time for
-a sample at 64.
+`measure.ts caustics2 --counts=16,64,256`, 1280×720, measured 2026-12-16. The numbers of every scene are in the
+next section's table. Pictures: `out/show/caustics2/W_sheets/` (a sheet a scene: before above, after below; 16, 64
+and 256 samples, then the reference).
 
-| Scene | Reference (samples) | 16 samples | 64 | 256 | Means at 256 | ms a sample |
-|---|---|---|---|---|---|---|
-| `caustic_small` | eye, 16384 | 0.0053 → 0.0034 | 0.0036 → 0.0031 | 0.0031 | 1.0002 / 1.0005 | 43.9 |
-| `caustic_point` | stand-in `caustic_tiny`, eye, 65536 | 0.0103 → 0.0067 | 0.0071 → 0.0062 | 0.0061 | 1.0061 / 1.0075 | 43.9 |
-| `caustic_glossy_small` | eye, 16384 | 0.005 → 0.0033 | 0.0034 → 0.003 | 0.0029 | 1.0002 / 1.0007 | 44.3 |
-| `caustic_mirror` | eye, 16384 | 0.0214 → 0.0091 | 0.0111 → 0.008 | 0.0077 | 1.0007 / 1.0022 | 31.1 |
-| `caustic_water` | eye, 16384 | 110 → 13.6 | 26.9 → 4.02 | 1.09 | 1.0010 / 1.0023 | 46.3 |
-| `caustic_water_point` | stand-in `caustic_water_tiny`, eye, 65536 | 484 → 10.3 | 1,658 → 106 | 961 | 1.0274 / 1.0726 | 45.9 |
-| `caustic_water_sun` | stand-in `caustic_water_sundisc`, eye, 65536 | 10,433 → 1.22 | 46,256 → 0.241 | 46.5 | 0.9734 / 0.9589 | 47.3 |
-| `caustic_sun` | stand-in `caustic_sun_disc`, eye, 65536 | 0.0485 → 0.0203 | 0.403 → 0.0183 | 0.0178 | 0.9999 / 1.0269 | 46.5 |
-| `caustic_sun_mirror` | stand-in `caustic_sun_mirror_disc`, eye, 65536 | 2.92 → 0.0117 | 0.213 → 0.0116 | 0.0116 | 0.9948 / 0.9948 | 8.0 |
-| `caustic_window` | eye, 16384 | 0.0871 | 0.0225 | 0.0068 | 0.9999 / 0.9992 | 24.3 |
-| `caustic_window_inside` | eye, 16384 | 0.0073 | 0.0026 | 0.0015 | 0.9997 / 0.9998 | 35.9 |
-| `caustic_sky` | eye, 32768 | 0.287 | 0.0416 | 0.0109 | 1.0001 / 1.0004 | 46.7 |
-| `caustic_prism_small` | eye, 32768 | 2.49 | 1.36 | 0.234 | 1.0010 / 1.0054 | 49.5 |
-| `sky_balls` | eye, 16384 | 3.88 → 0.0514 | 0.87 → 0.0211 | 0.0081 | 1.0000 / 0.9998 | 50.3 |
-| `lamp_balls` | eye, 16384 | 0.679 → 0.594 | 0.114 → 0.102 | 0.077 | 1.0001 / 1.0001 | 41.3 |
-| `glass_balls` | eye, 16384 | 0.0813 | 0.0198 | 0.0047 | 1.0000 / 1.0000 | 15.9 |
+- **The sun has a size.** A directional light's disc is 0.53° across (`extractScene`'s `sunAngle`; 0 for none).
+  The eye's paths find the disc by direction, weighed against looking for it, and the light's kernel sends its
+  paths from directions in the disc, so a caustic of the sun has soft edges and the eye's glints of it are finite.
+  - Checked with a disc 0.1 rad wide, where the eye's paths converge (`…_wide`), region means against the eye alone
+    at 256 samples: cut glass 0.9983, the sun's caustic in a mirror 1.0000, water 0.9978 (whole image 0.9991), the
+    prism 1.0002.
+  - Time: scenes with a directional light +1.0% to +4.7% a sample (Sponza +1.0%, `caustic_sun` +2.7%, `lamp_balls`
+    +4.7%). The others keep their bits, but for `sky_balls` (+2.0%, by the compile alone).
+  - Against Cycles with the same disc: the rows of lamp balls and Sponza in "Against Blender's Cycles".
+- **Photons are gathered at every rough surface after the first one a path saw through links**, not at that one
+  alone. What the eye's own paths found from the later ones (through links to a small lamp) was rare and very
+  bright: it was the whole error of the water scenes, whatever the radius, the number of photons or the grid.
+  - Region relMSE at 16 / 64 / 256 samples: water under a lamp 13.6 / 4.02 / 1.09 → 0.083 / 0.080 / 0.080 (the
+    reference's own noise: 0.072), under a point light 10.3 / 106 / 961 → 0.167 / 0.163 / 0.162 (0.12; the mean
+    1.07 → 1.006), over rough metal 17.7 / 3.28 / 0.93 → 0.047 / 0.036 / 0.033, the sky's picture through glass
+    0.287 / 0.042 / 0.011 → 0.168 / 0.030 / 0.0068. Scenes seen directly are the same.
+  - Time: `caustic_water` +8.8% a sample, the other scenes with caustics within 2%; scenes without keep their
+    bits.
+- **The photons' grid has 1.77 million slots** (589,824 cells), eight times as many: about four for each photon of
+  a stretch. Cubes of different places share a slot by chance and one photon is kept, so a close view (small cubes,
+  most photons outside the picture) threw most of its own away. Against a 4,096-sample render of the same code,
+  16 / 64 / 256 samples:
+  - `caustic_water_close`: relMSE 0.060 / 0.023 / 0.0091 → 0.030 / 0.012 / 0.0051; blocks of 16 pixels (rms)
+    7.1% / 3.6% / 1.9% → 3.9% / 2.0% / 1.2%.
+  - `caustic_water`: blocks 1.22% / 0.60% / 0.30% → 0.89% / 0.44% / 0.23%; `caustic_water_sun`: 1.01% / 0.51% /
+    0.26% → 0.68% / 0.35% / 0.17%.
+  - `caustic_close` (the glass ball's focused spot): the same; its error is not the gather's.
+  - Time: the same (five scenes with caustics, two rounds each of 1, 4 and 8 times: within 1%). Memory: +25 MiB
+    (237 → 262 MiB at the peak). Four times the slots: blocks 4.5% at 16 samples in the close view, +10 MiB.
+- **The light's kernel works in fog.** Its paths scatter in the fog as the eye's do; a scattering after a link is
+  joined to the eye (a shaft of light in the air) and the path goes on from it, and joins at surfaces are dimmed by
+  the fog on the way to the eye. Before, fog turned the kernel off. A glass ball and a metal ring in fog (0.1 a
+  metre), relMSE at 16 / 64 / 256 samples, kernel off in fog → on:
+  - the sun 0.1 rad wide, against the eye alone: 0.140 / 0.034 / 0.0089 → 0.0149 / 0.0040 / 0.0011; mean 1.0000 /
+    1.0000 / 1.0001;
+  - a 10 cm lamp, against the eye alone: 0.873 / 0.268 / 0.072 → 0.276 / 0.064 / 0.020; mean 0.9988 / 0.9992 /
+    1.0000;
+  - a 1.5 m lamp, against the eye alone: 0.028 / 0.0069 / 0.0017 → 0.024 / 0.0068 / 0.0015; mean 1.0001 / 1.0001 /
+    1.0002;
+  - a point light, against the full renderer at 4,096 samples: 25 / 1.6 / 2.1 → 0.132 / 0.035 / 0.0093 (its
+    caustics were not there);
+  - the sun, the same: 4.3 / 1.7 / 0.69 → 0.0057 / 0.0026 / 0.071 (at 256 samples the eye's glints of the disc on
+    the ball).
+  - Time: as the kernel costs elsewhere, 16 → 60 to 67 ms a sample in these scenes, 170 → 260 MiB. Under the
+    1.5 m lamp that is more time to the same error over the whole image, whose noise is the fog's own (on the floor
+    beside the ball: 0.038 / 0.0092 / 0.0024 → 0.015 / 0.0040 / 0.0011). Scenes without fog, and fog without links,
+    keep their bits.
+- **Measured and not taken** (the gathered light's error against itself at 4,096 samples, `caustic_water`, 16 / 64
+  samples, before the larger grid: relMSE 0.0042 / 0.0013, blocks 1.73% / 0.86%, 50.1 ms a sample):
+  - Four photons a slot: 0.0031 / 0.00087, blocks 1.23% / 0.60%, 60.1 ms (+20%), +10 MiB: 12% less time to an
+    error.
+  - Twice the radius: 0.0031 / 0.00085, blocks 1.83% / 0.98%; a focused caustic twice as wide. Half the radius:
+    0.0097 / 0.0034. The photons of four samples at once: 0.0057 / 0.0017.
+  - Several wavelengths a path: at a smooth interface (GGX α 0.001) a second wavelength 64 rows of the table away
+    keeps 0.00018 to 0.000011 of the lobe (α 0.01: 0.33 to 0.06; α 0.03: 0.85 to 0.56), so smooth dispersive glass
+    gains nothing.
+  - Aiming the light's kernel by a table of the directions whose photons were gathered (three quarters of the
+    paths, 256 directions a ball of links): `caustic_water_close` relMSE −28% (−33% with the larger grid), its
+    blocks the same, `caustic_close` the same, +13% to +15% a sample in every scene with caustics.
+  - Photons of the wavelengths within 8 rows of the path's own (it needs a rule in the README: a blur across the
+    spectrum): `caustic_prism_sky` region relMSE 0.498 / 0.151 / 0.054 → 0.075 / 0.031 / 0.021 at 16 / 64 / 256,
+    `caustic_prism_sun_wide` 0.0141 / 0.0046 / 0.0016 → 0.0036 / 0.0019 / 0.0009; region means the same (1.0037,
+    1.0002), a colour channel's mean under the span 0.996 to 0.998.
+- **Still wrong:**
+  - Dispersive glass seen through dispersive glass (`caustic_prism_small` region relMSE 1.85 at 16 samples,
+    `caustic_prism_sky` 0.47): a photon is gathered only by a path of its own wavelength, one in 255.
+  - The eye's glints of the sun's disc and of small lamps on glass and water: single bright pixels at 256 samples
+    (`caustic_prism_sun` 0.53, `caustic_fog_sun` 0.071, `caustic_prism_small`).
+  - In fog, under a light without a size, a shaft seen through glass or in a mirror is not drawn.
+  - `caustic_water_sun_wide` reads 0.9978 over the water (whole image 0.9991) and `caustic_sun_wide` 0.9983 at
+    every count.
 
-- Against a stand-in the means carry the stand-in's own offset (a disc of 0.05 rad blurs across the region's edge
-  in `caustic_sun`: region 1.027, whole 0.9999; `caustic_point` +0.6% to +0.75%, the same before the work).
-- Still wrong: water under a light without a size at 256 samples (`caustic_water_point` region relMSE 961, mean
-  1.07; `caustic_water_sun` 46, mean 0.96): the eye's rare, very bright glints, there before the gather too.
+## Caustics as they stand: every scene against a long reference
+
+`measure.ts caustics2 --counts=16,64,256`, 1280×720, measured 2026-12-16 with the code of this commit. References
+as the README's "Long references" says: the eye's paths alone where they converge (for the sun, with a disc 0.1 rad
+wide: `…_wide`); for a light without a size a stand-in of the same power the eye converges on, named here; for the
+sun's own disc and for fog under a light without a size, the full renderer at many samples, which shows noise and
+not a wrong mean. "Floor" is the reference's own error from noise over the region. Region relMSE, before this
+round → now where the reference is the same; means are whole image / region at 256 samples; time for a sample at
+64.
+
+| Scene | Reference (samples) | Floor | 16 samples | 64 | 256 | Means at 256 | ms a sample |
+|---|---|---|---|---|---|---|---|
+| `caustic_small` | eye, 16384 | 0.0031 | 0.0034 → 0.0034 | 0.0031 → 0.0031 | 0.0031 → 0.0031 | 1.0001 / 1.0005 | 46.5 |
+| `caustic_point` | stand-in caustic_tiny, eye, 65536 | 0.0054 | 0.0067 → 0.0067 | 0.0062 → 0.0062 | 0.0061 → 0.0061 | 1.0062 / 1.0075 | 48.8 |
+| `caustic_glossy_small` | eye, 16384 | 0.0029 | 0.0033 → 0.0033 | 0.0030 → 0.0030 | 0.0029 → 0.0029 | 1.0001 / 1.0007 | 46.4 |
+| `caustic_large` | eye, 16384 | 1.2·10⁻⁵ | 4.0·10⁻⁴ → 4.3·10⁻⁴ | 1.0·10⁻⁴ → 1.1·10⁻⁴ | under 5·10⁻⁵ → 3.5·10⁻⁵ | 1.0000 / 1.0006 | 48.3 |
+| `caustic_huge` | eye, 16384 | 1.2·10⁻⁶ | 0.0019 → 0.0019 | 4.0·10⁻⁴ → 3.7·10⁻⁴ | 1.0·10⁻⁴ → 8.4·10⁻⁵ | 1.0000 / 1.0001 | 11.6 |
+| `caustic_mirror` | eye, 16384 | 0.0077 | 0.0091 → 0.0091 | 0.0080 → 0.0080 | 0.0077 → 0.0077 | 1.0006 / 1.0022 | 33.2 |
+| `caustic_close` | eye, 16384 | 0.017 | 0.040 | 0.036 | 0.021 | 1.0074 / 1.0074 | 55.1 |
+| `caustic_water` | eye, 16384 | 0.072 | 13.64 → 0.082 | 4.02 → 0.080 | 1.09 → 0.079 | 1.0003 / 1.0008 | 52.4 |
+| `caustic_water_close` | eye, 16384 | 0.098 | 0.138 | 0.119 | 0.113 | 0.9976 / 0.9976 | 62.1 |
+| `caustic_water_point` | stand-in caustic_water_tiny, eye, 65536 | 0.117 | 10.31 → 0.166 | 106 → 0.162 | 961 → 0.161 | 1.0064 / 1.0063 | 53.0 |
+| `caustic_water_gloss` | eye, 16384 | 0.071 | 12.49 → 0.081 | 4.07 → 0.079 | 1.04 → 0.078 | 1.0004 / 1.0009 | 52.8 |
+| `caustic_water_coat` | eye, 16384 | 0.072 | 13.55 → 0.094 | 4.10 → 0.084 | 1.04 → 0.081 | 1.0005 / 1.0009 | 59.9 |
+| `caustic_water_metal` | eye, 16384 | 0.030 | 17.65 → 0.046 | 3.28 → 0.035 | 0.931 → 0.032 | 1.0001 / 0.9999 | 51.8 |
+| `caustic_water_sun` | full, 16384 | 1.4·10⁻⁵ | 0.0044 | 0.0011 | 3.2·10⁻⁴ | 1.0000 / 1.0000 | 55.5 |
+| `caustic_water_sun_wide` | eye, 32768 | 0.0043 | 0.0093 | 0.0057 | 0.0047 | 0.9991 / 0.9978 | 55.2 |
+| `caustic_sun` | full, 16384 | 5.1·10⁻⁶ | 0.0030 | 7.1·10⁻⁴ | 1.8·10⁻⁴ | 0.9999 / 1.0000 | 49.9 |
+| `caustic_sun_wide` | eye, 32768 | 0.0019 | 0.058 | 0.0075 | 0.0046 | 0.9983 / 0.9983 | 50.1 |
+| `caustic_sun_mirror` | full, 16384 | 4.7·10⁻⁸ | 5.2·10⁻⁵ | 1.3·10⁻⁵ | 3.3·10⁻⁶ | 1.0000 / 1.0000 | 9.5 |
+| `caustic_sun_mirror_wide` | eye, 65536 | 1.2·10⁻⁴ | 1.8·10⁻⁴ | 1.3·10⁻⁴ | 1.2·10⁻⁴ | 1.0000 / 1.0000 | 9.3 |
+| `caustic_window` | eye, 16384 | 0.0016 | 0.087 → 0.087 | 0.022 → 0.023 | 0.0068 → 0.0069 | 1.0000 / 0.9996 | 26.2 |
+| `caustic_window_inside` | eye, 16384 | 0.0011 | 0.0073 → 0.0075 | 0.0026 → 0.0027 | 0.0015 → 0.0015 | 0.9998 / 0.9996 | 40.0 |
+| `caustic_sky` | eye, 32768 | 8.8·10⁻⁴ | 0.287 → 0.168 | 0.042 → 0.030 | 0.011 → 0.0068 | 1.0001 / 1.0003 | 49.5 |
+| `caustic_prism_small` | eye, 32768 | 0.0075 | 2.49 → 1.85 | 1.36 → 0.954 | 0.234 → 0.181 | 1.0008 / 1.0046 | 52.1 |
+| `caustic_prism_sky` | eye, 32768 | 0.0037 | 0.580 → 0.471 | 0.197 → 0.139 | 0.067 → 0.050 | 1.0003 / 1.0024 | 52.2 |
+| `caustic_prism_sun` | full, 16384 | 2.1·10⁻⁵ | 0.011 | 0.0030 | 0.532 | 1.0009 / 1.0009 | 52.0 |
+| `caustic_prism_sun_wide` | eye, 32768 | 1.8·10⁻⁴ | 0.014 | 0.0045 | 0.0015 | 1.0002 / 1.0002 | 51.7 |
+| `sky_balls` | eye, 16384 | 0.0028 | 0.051 → 0.051 | 0.021 → 0.021 | 0.0081 → 0.0078 | 1.0000 / 0.9998 | 54.6 |
+| `lamp_balls` | eye, 16384 | 8.5·10⁻⁴ | 0.594 → 0.592 | 0.102 → 0.102 | 0.077 → 0.076 | 1.0000 / 1.0000 | 44.2 |
+| `glass_balls` | eye, 16384 | 7.4·10⁻⁵ | 0.081 → 0.081 | 0.020 → 0.020 | 0.0047 → 0.0047 | 1.0000 / 1.0000 | 16.5 |
+| `caustic_fog_large` | eye, 16384 | 2.7·10⁻⁵ | 0.024 | 0.0068 | 0.0015 | 1.0002 / 1.0002 | 59.9 |
+| `caustic_fog_small` | eye, 16384 | 8.6·10⁻⁴ | 0.276 | 0.064 | 0.020 | 1.0000 / 1.0000 | 59.5 |
+| `caustic_fog_point` | full, 4096 | 5.3·10⁻⁴ | 0.132 | 0.035 | 0.0093 | 0.9996 / 0.9996 | 63.2 |
+| `caustic_fog_sun` | full, 4096 | 6.3·10⁻⁵ | 0.0057 | 0.0026 | 0.071 | 0.9999 / 0.9999 | 67.3 |
+| `caustic_fog_sun_wide` | eye, 16384 | 1.3·10⁻⁴ | 0.015 | 0.0040 | 0.0011 | 1.0001 / 1.0001 | 67.1 |
+
+- Against a stand-in the means carry the stand-in's own offset (`caustic_point` +0.6% to +0.75%, the same before
+  the work).
 - The sections above keep their numbers as measured then; their references made with the light's kernel before
   one-sided faces were put right carry that error (`caustic_mirror`'s region +1.19%). This table replaces them.
 
@@ -621,7 +716,8 @@ the gather. A furnace of every surface: 1.000119.
 three-gpu-pathtracer, and the only one that reads the scenes from a glTF file with an importer of its own: three.js's
 exporter writes the scenes built in the page, Sponza is a file already. 640×360, 1,024 samples, two seeds of each
 renderer; Cycles with 12 bounces, ours with 13 surfaces (the same paths), nothing in Cycles that trades exactness
-for speed (no adaptive sampling, clamping or blurring of glossy paths, a box filter, lights without a size). In
+for speed (no adaptive sampling, clamping or blurring of glossy paths, a box filter, point and spot lights
+without a size, the sun's disc 0.53° across in both). In
 blocks of 40×40 pixels: the noise of a block's mean is taken from how far each renderer's two seeds are apart, and
 "beyond noise" is what is left of the blocks' root-mean-square difference after it.
 
@@ -634,7 +730,7 @@ blocks of 40×40 pixels: the noise of a block's mean is taken from how far each 
 | Panes that are partly there (BLEND) | −0.06% | 0.22% | 0.02% | 0.22% | +0.6% |
 | Textured panels (placed, turned, repeated) | +0.03% | 0.30% | 0.02% | 0.30% | +1.4% |
 | Sky balls (a picture of the sky with a sun) | −0.35% | 0.74% | 0.19% | 0.71% | −0.9% |
-| Lamp balls (a point, a spot, a directional light) | +0.12% | 1.14% | 0.50% | 1.03% | +3.5% |
+| Lamp balls (a point, a spot, a directional light) | +0.25% | 1.13% | 0.52% | 1.01% | +3.4% |
 | Shiny balls (the dielectric's layer) | +0.04% | 1.28% | 0.02% | 1.28% | +2.6% |
 | Layer balls (specular factor and colour) | −0.30% | 0.84% | 0.02% | 0.84% | −6.2% |
 | Coat balls | +0.03% | 0.99% | 0.04% | 0.99% | +6.2% |
@@ -642,10 +738,10 @@ blocks of 40×40 pixels: the noise of a block's mean is taken from how far each 
 | Film balls (iridescence) | −0.18% | 2.23% | 0.02% | 2.23% | −10.2% |
 | Brushed balls (anisotropy) | −0.23% | 2.94% | 0.06% | 2.94% | −15.1% |
 | Sheen balls | +0.39% | 8.04% | 0.04% | 8.04% | +58% |
-| Sponza, colour textures on diffuse surfaces only | −0.06% | 1.50% | 0.62% | 1.36% | −4.2% |
-| Sponza without its normal textures | +0.51% | 4.21% | 0.62% | 4.16% | +11.6% |
-| Sponza without the shiny layer | −0.32% | 5.52% | 0.68% | 5.48% | −16.0% |
-| Sponza with its maps | +0.13% | 3.35% | 0.64% | 3.29% | +3.2% |
+| Sponza, colour textures on diffuse surfaces only | −0.06% | 1.45% | 0.55% | 1.34% | −4.2% |
+| Sponza without its normal textures | +0.47% | 4.08% | 0.55% | 4.04% | +11.6% |
+| Sponza without the shiny layer | −0.32% | 5.49% | 0.60% | 5.45% | −16.1% |
+| Sponza with its maps | +0.10% | 3.34% | 0.58% | 3.29% | −12.6% |
 
 - **Agree** (within 0.3% a block, or within noise): diffuse and metal surfaces, light through many bounces,
   emitting surfaces, the rectangle light, one-sided surfaces, BLEND, textures and where they are placed, the sky as
@@ -881,7 +977,9 @@ Added: point, spot and directional lights (`scene.lights`), with three.js's numb
 intensity in candela falling by the square of the distance (never taken under 0.1 of a unit, and fading to
 nothing at the light's range where it has one), a spot's cone with an edge that fades by a smoothstep on the
 cosine, a directional light's color × intensity as what arrives on a surface facing it. `extractScene` reads them
-from a three.js scene. No ray sees such a light: it lights surfaces, and a mirror shows nothing of it.
+from a three.js scene. No ray sees a point or a spot light: it lights surfaces, and a mirror shows nothing of it.
+A directional light has the sun's size (a disc 0.53° across; `extractScene`'s `sunAngle` for another, 0 for none):
+a ray that meets nothing on its way to the disc sees it, so the camera, a mirror and glass show it.
 
 - At each point of a path one of them is picked by what each sends to that point (its light there, times the
   cosine on an opaque surface), with one shadow ray; that is beside the ray to an emitting triangle or the sky, not

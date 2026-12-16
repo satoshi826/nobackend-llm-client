@@ -84,7 +84,7 @@ export const GATHER_PHOTONS = 0.5;
 const GATHER_FACING = 0.9;
 /**
  * The bounce word's share (above the largest eyeBits gives) of a path that has met only links since the camera, and of
- * one that has gathered at a rough surface after them and met only links since
+ * one that has gathered at a rough surface after them
  */
 const GATHERING = 32766;
 const GATHERED = 32765;
@@ -1312,10 +1312,12 @@ fn scatter(s: Surface, tangent: vec3f, bitangent: vec3f, ns: vec3f, ng: vec3f, b
 // picked the point on the lamp and the direction to the first link (lampDensity; sizedSunDensity for a sun with a
 // size, punctualDensity for a light without one). A path whose first surface is a link is the path's kernel's alone: joined there the light's kernel would
 // weigh a surface that sends light almost one way only. So is one that passed a surface with one side (sideAt).
-// But one more kind of path belongs to the light's kernel whole: camera, one or more links, a rough surface, one or
-// more links, a lamp it covers. The light's kernel leaves a photon at the first rough surface after its links; a path
-// from the camera that met only links before a rough surface gathers there the photons of its sample's stretch of
-// rounds within a radius (gathered), and leaves to them what it finds from there through links only to such a lamp.
+// But one more kind of path belongs to the light's kernel whole: camera, one or more links, rough surfaces (links
+// between them or not), one or more links, a lamp it covers. The light's kernel leaves a photon at the first rough
+// surface after its links; a path from the camera that met only links before a rough surface gathers there, and at
+// every rough surface after it, the photons of its sample's stretch of rounds within a radius (gathered), and leaves
+// to them what it finds from each through links only to such a lamp: no join reaches such a path's surfaces, and its
+// own chance of meeting a small lamp through links from them is a rare, very bright sample.
 
 // A surface is a link when its material is smooth and a metal or glass, by the material's own numbers and not its
 // textures: prepare.ts (causticLink) says the same, and tells the light's kernel where the links are
@@ -2392,14 +2394,12 @@ ${SHADING('return false;')}  let pos = origin + direction * hit.t;
   if (${has(FEATURE_DIFFUSE_TRANSMISSION)}) { farSide = farSide || luminance(surface.crosses) > 0.0; }
   if (${has(FEATURE_PANES)} && pane) { farSide = false; }
 
-  // The first rough surface after links only: the light that came to it from a lamp through links is the photons'
-  // (gathered), and so is what the path finds from here through links only to a lamp they cover. Past another rough
-  // surface the path's own again.
-  if (${has(FEATURE_CAUSTICS)} && !link && share == ${GATHERING}u) {
+  // A rough surface the path saw through links only, and every rough surface after it: the light that came to it from
+  // a lamp through links is the photons' (gathered), and so is what the path finds from here through links only to a
+  // lamp they cover.
+  if (${has(FEATURE_CAUSTICS)} && !link && (share == ${GATHERING}u || share == ${GATHERED}u)) {
     (*path).radiance += (*path).throughput * gathered(pos, ng, surface, tangent, bitangent, ns, bent, wo, ((*path).bounce >> 7u) & 0xffu, bounce);
     share = ${GATHERED}u;
-  } else if (${has(FEATURE_CAUSTICS)} && !link && share == ${GATHERED}u) {
-    share = 0x7fffu;
   }
 
   // A point on a light: in the sky or on an emitting triangle

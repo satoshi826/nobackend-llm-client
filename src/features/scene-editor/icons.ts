@@ -29,5 +29,14 @@ export const ICONS = {
   target: { d: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z' },
   frame: { d: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5' },
   through: { d: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12ZM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z' },
-  fold: { d: 'M15 6l6 6-6 6M3 4v16' }
+  fold: { d: 'M15 6l6 6-6 6M3 4v16' },
+  /** The layout mode: things standing on a floor */
+  layout: { d: 'M3 19h18M6 19v-6h5v6M14 19V8h4v11' },
+  /** The animation mode: a strip of film */
+  animation: { d: 'M4 5h16v14H4ZM8 5v14M16 5v14M4 9h4M4 15h4M16 9h4M16 15h4' },
+  /** A key on the timeline */
+  key: { d: 'M12 4l8 8-8 8-8-8Z' },
+  pause: { d: 'M8 5v14M16 5v14' },
+  toStart: { d: 'M6 5v14M18 6l-9 6 9 6Z' },
+  toEnd: { d: 'M18 5v14M6 6l9 6-9 6Z' }
 } as const;

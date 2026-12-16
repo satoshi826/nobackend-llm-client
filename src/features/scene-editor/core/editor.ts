@@ -1,10 +1,11 @@
-// The editor's core: the store, and what the extensions bring to it (commands, tools, panels). The workspace draws
-// what is registered and runs commands; adding a feature is adding an extension (extensions/index.ts), not changing
-// this file or the workspace.
+// The editor's core: the store, and what the extensions bring to it (commands, tools, panels, modes). The workspace
+// draws what is registered and runs commands; adding a feature is adding an extension (extensions/index.ts), not
+// changing this file or the workspace. A mode's own parts are loaded when it first opens, not with the editor.
 import { signal } from '@preact/signals';
 import type { ComponentType } from 'preact';
 import type { Object3D, PerspectiveCamera } from 'three';
 import type { IconName } from '../../../components/ui';
+import type { TrackTarget } from '../../../lib/scene/model';
 import type { FinalRenderer } from '../render';
 import type { EditorStore } from '../store';
 import { keyOf, type KeyPress } from './keys';
@@ -108,11 +109,33 @@ export interface Panel {
   fields?: () => { field: string; title: string }[];
 }
 
+/** What a mode adds to the workspace once it is open */
+export interface ModeView {
+  /** Under the view, across the workspace (a timeline) */
+  dock?: ComponentType<{ editor: Editor }>;
+  /** The same on a phone, in one line */
+  strip?: ComponentType<{ editor: Editor }>;
+  /** Beside a value's field in the properties (whether it has a key) */
+  mark?: ComponentType<{ editor: Editor; target: TrackTarget }>;
+}
+
+/** A way of working, chosen in the top bar; the view, the properties and the selection stay as they are */
+export interface Mode {
+  id: string;
+  title: () => string;
+  icon: IconSpec;
+  /** Loads what it adds (its code is not in the editor's first download); none: it adds nothing */
+  load?: (e: Editor) => Promise<ModeView>;
+  /** It has a dock under the view, whose room is kept while it loads */
+  docked?: boolean;
+}
+
 export interface Extension {
   id: string;
   commands?: Command[];
   tools?: Tool[];
   panels?: Panel[];
+  modes?: Mode[];
 }
 
 /** What the page that holds the editor gives it */
@@ -132,6 +155,11 @@ export class Editor {
   readonly commands: readonly Command[];
   readonly tools: readonly Tool[];
   readonly panels: readonly Panel[];
+  readonly modes: readonly Mode[];
+  /** The mode open; the first registered one at first */
+  readonly mode = signal('');
+  /** What each mode opened so far adds */
+  readonly views = signal<ReadonlyMap<string, ModeView>>(new Map());
   /** The properties panel shown */
   readonly panel = signal('object');
   /** Whether the properties are open beside the view (the rail stays) */
@@ -150,9 +178,30 @@ export class Editor {
     this.host = host;
     this.tools = extensions.flatMap((x) => x.tools ?? []);
     this.panels = extensions.flatMap((x) => x.panels ?? []);
-    // A tool is chosen by a command of its own, so it has a key and a line in the search as any command has
+    this.modes = extensions.flatMap((x) => x.modes ?? []);
+    this.mode.value = this.modes[0]?.id ?? '';
+    // A tool and a mode are each chosen by a command of its own, so it has a line in the search (and a tool a key)
     const choose = this.tools.map((tool): Command => ({ id: `tool.${tool.id}`, title: tool.title, icon: tool.icon, keys: [tool.key], on: (e) => e.store.tool.value === tool.id, run: (e) => (e.store.tool.value = tool.id) }));
-    this.commands = [...extensions.flatMap((x) => x.commands ?? []), ...choose];
+    const enter = this.modes.map((mode): Command => ({ id: `mode.${mode.id}`, title: mode.title, icon: mode.icon, on: (e) => e.mode.value === mode.id, run: (e) => e.open(mode.id) }));
+    this.commands = [...extensions.flatMap((x) => x.commands ?? []), ...choose, ...enter];
+  }
+
+  /** Opens a mode at once; what it adds follows, loaded the first time */
+  async open(id: string): Promise<void> {
+    const mode = this.modes.find((m) => m.id === id);
+    if (!mode) return;
+    this.mode.value = id;
+    if (mode.load && !this.views.value.has(id)) {
+      // The mode shows as chosen, with its dock's room, before its code loads and runs
+      await new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
+      const view = await mode.load(this);
+      this.views.value = new Map(this.views.value).set(id, view);
+    }
+  }
+
+  /** What the open mode adds, once loaded */
+  get view(): ModeView | undefined {
+    return this.views.value.get(this.mode.value);
   }
 
   command(id: string): Command | undefined {

@@ -43,7 +43,7 @@ export function Section({ title, defaultOpen = true, openWhen, children }: { tit
           <Chevron open={open} />
         </button>
       </h3>
-      <Collapse open={open} class="grid max-w-[36rem] grid-cols-[fit-content(45%)_minmax(0,1fr)] gap-x-3 gap-y-1 px-3 pb-3 [&>*]:col-span-2">
+      <Collapse open={open} class="@container grid max-w-[36rem] grid-cols-[fit-content(55%)_minmax(0,1fr)] gap-x-3 gap-y-1 px-3 pb-3 [&>*]:col-span-2">
         {children}
       </Collapse>
     </section>
@@ -52,14 +52,21 @@ export function Section({ title, defaultOpen = true, openWhen, children }: { tit
 
 /**
  * A setting: its name in the section's label column, its control in the other. `field` names the row for the command
- * search, which takes the user to it. A wide control (`below`) takes the whole row under the name.
+ * search, which takes the user to it. A wide control (`below`) takes the whole row under the name; one that needs
+ * about 14 rem (three numbers) goes under it only where the section is narrower than the name and that would take
+ * (`below="narrow"`). `mark` stands at the label column's far edge, next to the control, so that the control keeps its
+ * width.
  */
-export function PropRow({ label, field, help, below, children }: { label: string; field?: string; help?: string; below?: boolean; children: ComponentChildren }) {
+export function PropRow({ label, field, help, below, mark, children }: { label: string; field?: string; help?: string; below?: boolean | 'narrow'; mark?: ComponentChildren; children: ComponentChildren }) {
   return (
-    <div data-field={field} class={cx('min-w-0', below ? 'space-y-1 py-0.5' : 'grid grid-cols-subgrid items-center')}>
+    <div
+      data-field={field}
+      class={cx('min-w-0', below === true ? 'space-y-1 py-0.5' : 'grid grid-cols-subgrid items-center', below === 'narrow' && '@max-[24rem]:block @max-[24rem]:space-y-1 @max-[24rem]:py-0.5')}
+    >
       <span class="flex min-h-6 min-w-0 items-center gap-1 text-xs text-muted pointer-coarse:min-h-8">
         <span class="truncate">{label}</span>
         {help && <HelpTip label={label} text={help} />}
+        {mark && <span class="ml-auto flex shrink-0">{mark}</span>}
       </span>
       <div class="min-w-0">{children}</div>
     </div>

@@ -6,7 +6,7 @@ import { formatNumber } from '../../../../../lib/i18n';
 import { focalLength, type CameraState } from '../../../../../lib/scene/model';
 import type { Editor } from '../../../core/editor';
 import { t } from '../../../texts';
-import { CommandButton } from '../../../workspace/parts';
+import { CommandButton, ModeMark } from '../../../workspace/parts';
 
 export function CameraPanel({ editor }: { editor: Editor }) {
   const { store } = editor;
@@ -26,13 +26,13 @@ export function CameraPanel({ editor }: { editor: Editor }) {
           <CommandButton editor={editor} id="view.through" />
           {!store.through.value && <CommandButton editor={editor} id="camera.toView" />}
         </div>
-        <PropRow label={t('camera.focalLength')} field="camera.focalLength" help={t('camera.focalLengthHelp')}>
+        <PropRow label={t('camera.focalLength')} field="camera.focalLength" help={t('camera.focalLengthHelp')} mark={<ModeMark editor={editor} target={{ camera: 'fovY' }} />}>
           <NumberField label={t('camera.focalLength')} value={focalLength(camera.fovY)} min={8} max={400} step={0.5} unit="mm" format={(v) => formatNumber(Math.round(v))} onChange={(mm) => set({ fovY: (2 * Math.atan(12 / mm) * 180) / Math.PI }, 'fov')} />
         </PropRow>
-        <PropRow label={t('camera.position')} field="camera.position">
+        <PropRow label={t('camera.position')} field="camera.position" below="narrow" mark={<ModeMark editor={editor} target={{ camera: 'position' }} />}>
           <Vec3Field label={t('camera.position')} value={camera.position} onChange={(v) => set({ position: v }, 'position')} step={0.005} />
         </PropRow>
-        <PropRow label={t('camera.target')} field="camera.target">
+        <PropRow label={t('camera.target')} field="camera.target" below="narrow" mark={<ModeMark editor={editor} target={{ camera: 'target' }} />}>
           <Vec3Field label={t('camera.target')} value={camera.target} onChange={(v) => set({ target: v }, 'target')} step={0.005} />
         </PropRow>
       </Section>
@@ -48,7 +48,7 @@ export function CameraPanel({ editor }: { editor: Editor }) {
         </PropRow>
         {blur && (
           <>
-            <PropRow label={t('camera.fStop')} field="camera.fStop" help={t('camera.fStopHelp')}>
+            <PropRow label={t('camera.fStop')} field="camera.fStop" help={t('camera.fStopHelp')} mark={<ModeMark editor={editor} target={{ camera: 'fStop' }} />}>
               <NumberField label={t('camera.fStop')} value={camera.fStop} min={0.7} max={32} step={0.02} format={(v) => `f/${formatNumber(v, { maximumFractionDigits: 1 })}`} onChange={(v) => set({ fStop: v }, 'fStop')} />
             </PropRow>
             <PropRow label={t('camera.focusOn')} field="camera.focusOn" help={t('camera.focusOnHelp')}>
@@ -62,7 +62,7 @@ export function CameraPanel({ editor }: { editor: Editor }) {
               </Select>
             </PropRow>
             {/* Following an object, the distance shown is worked out; set by hand, the focus stays there */}
-            <PropRow label={t('camera.focusDistance')} field="camera.focusDistance">
+            <PropRow label={t('camera.focusDistance')} field="camera.focusDistance" mark={<ModeMark editor={editor} target={{ camera: 'focusDistance' }} />}>
               <NumberField label={t('camera.focusDistance')} value={store.shot().focusDistance} min={0.001} step={0.005} unit="m" onChange={(v) => set({ focusDistance: v, focusOn: null }, 'focus')} />
             </PropRow>
             <div class="flex flex-wrap gap-1.5 pt-1">

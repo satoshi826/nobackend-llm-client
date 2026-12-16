@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { layout } from '../extensions/layout';
+import { EXTENSIONS } from '../extensions';
 import { keyLabel, keyOf } from './keys';
 
 const press = (key: string, mods: Partial<{ shiftKey: boolean; altKey: boolean; metaKey: boolean; ctrlKey: boolean }> = {}) => ({ key, shiftKey: false, altKey: false, metaKey: false, ctrlKey: false, ...mods });
@@ -31,9 +31,9 @@ describe('keyLabel', () => {
   });
 });
 
-describe('the layout extension', () => {
-  it('gives each shortcut and each command id to one thing', () => {
-    const commands = [...(layout.commands ?? []), ...(layout.tools ?? []).map((t) => ({ id: `tool.${t.id}`, keys: [t.key] }))];
+describe('the extensions', () => {
+  it('give each shortcut and each command id to one thing', () => {
+    const commands = EXTENSIONS.flatMap((x) => [...(x.commands ?? []), ...(x.tools ?? []).map((t) => ({ id: `tool.${t.id}`, keys: [t.key] })), ...(x.modes ?? []).map((m) => ({ id: `mode.${m.id}`, keys: [] }))]);
     const ids = commands.map((c) => c.id);
     const keys = commands.flatMap((c) => c.keys ?? []);
     expect(new Set(ids).size).toBe(ids.length);

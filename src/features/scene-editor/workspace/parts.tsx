@@ -4,6 +4,7 @@ import type { ComponentChildren, JSX } from 'preact';
 import { useRef } from 'preact/hooks';
 import { MenuItem } from '../../../components/menu';
 import { Button, cx, Icon, IconButton, IconPath, useSelectedBox } from '../../../components/ui';
+import type { TrackTarget } from '../../../lib/scene/model';
 import type { Command, Editor, IconSpec } from '../core/editor';
 import { keyLabel } from '../core/keys';
 
@@ -94,6 +95,12 @@ export function IconBar({ items, current, onPick, label, vertical, class: classN
       {children}
     </div>
   );
+}
+
+/** What the open mode shows beside a value (whether it has a key), if anything */
+export function ModeMark({ editor, target }: { editor: Editor; target: TrackTarget }) {
+  const Mark = editor.view?.mark;
+  return Mark ? <Mark editor={editor} target={target} /> : null;
 }
 
 /** What a pane shows with nothing in it: its icon, one sentence, and the commands that would fill it */

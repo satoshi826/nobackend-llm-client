@@ -117,6 +117,7 @@ export const layout: Extension = {
   id: 'layout',
   commands,
   tools,
+  modes: [{ id: 'layout', title: () => t('mode.layout'), icon: ICONS.layout }],
   panels: [
     { id: 'scene', title: () => t('panel.scene'), icon: ICONS.scene, view: ScenePanel, pane: true },
     {

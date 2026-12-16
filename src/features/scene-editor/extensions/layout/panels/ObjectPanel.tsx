@@ -6,7 +6,7 @@ import type { SceneObject, Vec3 } from '../../../../../lib/scene/model';
 import type { Editor } from '../../../core/editor';
 import { t } from '../../../texts';
 import { ICONS } from '../../../icons';
-import { CommandButton, Empty } from '../../../workspace/parts';
+import { CommandButton, Empty, ModeMark } from '../../../workspace/parts';
 
 const DEG = 180 / Math.PI;
 const eulerOf = (q: SceneObject['rotation']): Vec3 => {
@@ -29,13 +29,13 @@ export function ObjectPanel({ editor }: { editor: Editor }) {
     }, `${id}:${key}`);
   return (
     <Section title={t('object.transform')}>
-      <PropRow label={t('object.position')} field="object.position">
+      <PropRow label={t('object.position')} field="object.position" below="narrow" mark={<ModeMark editor={editor} target={{ object: id, path: 'translation' }} />}>
         <Vec3Field label={t('object.position')} value={object.translation} onChange={(v) => set({ translation: v }, 'position')} step={0.005} />
       </PropRow>
-      <PropRow label={t('object.rotation')} field="object.rotation">
+      <PropRow label={t('object.rotation')} field="object.rotation" below="narrow" mark={<ModeMark editor={editor} target={{ object: id, path: 'rotation' }} />}>
         <Vec3Field label={t('object.rotation')} value={eulerOf(object.rotation)} onChange={(v) => set({ rotation: quatOf(v) }, 'rotation')} step={0.5} digits={1} format={degrees} />
       </PropRow>
-      <PropRow label={t('object.scale')} field="object.scale">
+      <PropRow label={t('object.scale')} field="object.scale" below="narrow" mark={<ModeMark editor={editor} target={{ object: id, path: 'scale' }} />}>
         <Vec3Field label={t('object.scale')} value={object.scale} onChange={(v) => set({ scale: v }, 'scale')} step={0.005} />
       </PropRow>
       <div class="flex flex-wrap gap-1.5 pt-1.5">

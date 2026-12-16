@@ -124,6 +124,6 @@ describe('keys', () => {
   });
 
   it('list their times once each', () => {
-    expect(keyTimes(keyed(moving(), [{ camera: 'fStop' }], 1).animation.clips[0])).toEqual([0, 1]);
+    expect(keyTimes(keyed(moving(), [{ camera: 'fStop' }], 1).animation.clips[0]?.tracks ?? [])).toEqual([0, 1]);
   });
 });

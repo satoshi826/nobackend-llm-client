@@ -1,14 +1,16 @@
 // The workspace: what the extensions registered, laid out in fixed places. Icons choose (the tools, the panels, what
-// floats over the view); words name what is shown (a pane's heading, sections, rows), the file, and the one main
-// action, Render. The tools float over the middle of the view's left edge, the camera's controls over its top right.
-// On a screen wider than tall the properties stand beside the view, with a rail of panels; on one taller than wide
-// (a phone, a tablet held upright) they lie under it. Shortcuts are read here, once, against the registered commands.
+// floats over the view); words name what is shown (a pane's heading, sections, rows), the file, the modes, and the
+// one main action, Render. The tools float over the middle of the view's left edge, the camera's controls over its
+// top right. On a screen wider than tall the properties stand beside the view, with a rail of panels; on one taller
+// than wide (a phone, a tablet held upright) they lie under it. A mode's dock (the timeline) runs across under the
+// view and the properties, or between the view and the properties under it; on a phone it is one line. Shortcuts are
+// read here, once, against the registered commands.
 import { Fragment, type ComponentChildren } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { Popover, MenuSeparator } from '../../../components/menu';
-import { Button, cx, Divider, EmptyState, Icon, IconButton, PaneHead, Spinner, useMediaQuery } from '../../../components/ui';
+import { Button, Chevron, cx, Divider, EmptyState, Icon, IconButton, PaneHead, Segmented, Spinner, useMediaQuery } from '../../../components/ui';
 import { formatNumber } from '../../../lib/i18n';
-import type { Editor, Panel, Pick } from '../core/editor';
+import type { Editor, Mode, Panel, Pick } from '../core/editor';
 import { keyLabel } from '../core/keys';
 import { ICONS } from '../icons';
 import { t } from '../texts';
@@ -73,31 +75,37 @@ export function Workspace({ editor, makeDrawer }: { editor: Editor; makeDrawer: 
 
   const empty = store.scene.value.roots.length === 0;
   const PanelView = panel?.view;
+  const mode = editor.modes.find((m) => m.id === editor.mode.value);
+  const docked = mode?.docked ? mode : undefined;
   const head = panel && <PaneHead icon={<CommandIcon icon={panel.icon} />} title={panel.title()} detail={panel.selection ? selectionName(editor) : undefined} />;
 
   return (
     <div class="flex h-dvh flex-col overflow-hidden bg-canvas text-ink" onPointerDownCapture={named.down} onClickCapture={named.click}>
       <TopBar editor={editor} narrow={narrow} field={side && wide} />
       <Problem editor={editor} />
-      <div class={cx('flex min-h-0 flex-1', !side && 'flex-col')}>
-        <main class="relative min-h-0 min-w-0 flex-1">
-          <Viewport editor={editor} makeDrawer={makeDrawer}>
-            {!empty && (
-              <nav class="frosted scroll-thin absolute top-1/2 left-2 max-h-[calc(100%-1rem)] -translate-y-1/2 overflow-y-auto rounded-[14px] p-0.5" aria-label={t('tools')}>
-                <Tools editor={editor} vertical />
-              </nav>
-            )}
-            {!empty && <ViewBar editor={editor} />}
-            {!empty && !fine && <TouchHint editor={editor} />}
-            {empty && <Welcome editor={editor} />}
-            {named.text && <TappedName key={named.key} text={named.text} />}
-          </Viewport>
-        </main>
-        {side ? (
-          <Dock editor={editor} panels={panels} panel={panel} panes={panes} head={head}>
-            {PanelView && <PanelView editor={editor} />}
-          </Dock>
-        ) : (
+      <div class="flex min-h-0 flex-1 flex-col">
+        <div class="flex min-h-0 flex-1">
+          <main class="relative min-h-0 min-w-0 flex-1">
+            <Viewport editor={editor} makeDrawer={makeDrawer}>
+              {!empty && (
+                <nav class="frosted scroll-thin absolute top-1/2 left-2 max-h-[calc(100%-1rem)] -translate-y-1/2 overflow-y-auto rounded-[14px] p-0.5" aria-label={t('tools')}>
+                  <Tools editor={editor} vertical />
+                </nav>
+              )}
+              {!empty && <ViewBar editor={editor} />}
+              {!empty && !fine && <TouchHint editor={editor} />}
+              {empty && <Welcome editor={editor} />}
+              {named.text && <TappedName key={named.key} text={named.text} />}
+            </Viewport>
+          </main>
+          {side && (
+            <Dock editor={editor} panels={panels} panel={panel} panes={panes} head={head}>
+              {PanelView && <PanelView editor={editor} />}
+            </Dock>
+          )}
+        </div>
+        {docked && (narrow && !side ? <Strip editor={editor} /> : <BottomDock editor={editor} mode={docked} />)}
+        {!side && (
           <Sheet editor={editor} panels={panels} panel={panel} head={head}>
             {PanelView && <PanelView editor={editor} />}
           </Sheet>
@@ -196,7 +204,11 @@ function TopBar({ editor, narrow, field }: { editor: Editor; narrow: boolean; fi
           </Popover>
         )}
       </div>
-      <h1 class="min-w-0 truncate px-1 text-[13px] font-semibold text-ink-strong">{store.scene.value.roots.length ? store.fileName.value : t('title')}</h1>
+      {/* On a phone the mode takes the file name's place */}
+      {narrow && editor.modes.length > 1 ? <ModeMenu editor={editor} /> : <h1 class="min-w-0 truncate px-1 text-[13px] font-semibold text-ink-strong">{store.scene.value.roots.length ? store.fileName.value : t('title')}</h1>}
+      {!narrow && editor.modes.length > 1 && (
+        <Segmented size="sm" class="ml-1 shrink-0" label={t('modes')} items={editor.modes.map((m) => ({ id: m.id, label: m.title() }))} value={editor.mode.value} onChange={(id) => void editor.open(id)} />
+      )}
       {store.busy.value && <Spinner />}
       {search &&
         (field ? (
@@ -222,6 +234,49 @@ function TopBar({ editor, narrow, field }: { editor: Editor; narrow: boolean; fi
       )}
     </header>
   );
+}
+
+/** On a phone: the mode open, as a button that lists the others */
+function ModeMenu({ editor }: { editor: Editor }) {
+  const [open, setOpen] = useState(false);
+  const anchor = useRef<HTMLDivElement>(null);
+  const mode = editor.modes.find((m) => m.id === editor.mode.value);
+  return (
+    <div ref={anchor} class="shrink-0">
+      <Button size="dense" variant="outline" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span class="truncate">{mode?.title()}</span>
+        <Chevron open={open} class="size-3.5 shrink-0 text-faint" />
+      </Button>
+      {open && (
+        <Popover anchor={anchor.current} onClose={() => setOpen(false)} placement="bottom-start" label={t('modes')} class="w-56">
+          {editor.modes.map((m) => {
+            const c = editor.command(`mode.${m.id}`);
+            return c ? <CommandItem key={m.id} editor={editor} command={c} onDone={() => setOpen(false)} /> : null;
+          })}
+        </Popover>
+      )}
+    </div>
+  );
+}
+
+/** Under the view, across the workspace: the open mode's dock (its room is there while it loads), its height dragged at its top edge */
+function BottomDock({ editor, mode }: { editor: Editor; mode: Mode }) {
+  const [height, setHeight] = useState(200);
+  const View = editor.views.value.get(mode.id)?.dock;
+  return (
+    <>
+      <Divider label={t('resize.pane', { name: mode.title() })} orientation="horizontal" value={height} min={96} max={Math.round(innerHeight * 0.6)} grows="up" onChange={setHeight} />
+      <section class="flex shrink-0 flex-col border-t border-line bg-canvas" style={{ height: `${height}px` }} aria-label={mode.title()}>
+        {View && <View editor={editor} />}
+      </section>
+    </>
+  );
+}
+
+/** On a phone, between the view and the properties: the open mode's dock in one line */
+function Strip({ editor }: { editor: Editor }) {
+  const View = editor.view?.strip;
+  return <div class="flex h-11 shrink-0 items-center border-t border-line bg-canvas px-1.5 pointer-coarse:h-12">{View && <View editor={editor} />}</div>;
 }
 
 /** The tools (one chosen), then adding and framing */

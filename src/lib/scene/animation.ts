@@ -245,8 +245,8 @@ function changedTargets(a: SceneState, b: SceneState): TrackTarget[] {
   return out;
 }
 
-/** The times of a clip's keys, each once, in order (for stepping from key to key) */
-export function keyTimes(clip: Clip | undefined, tracks?: (t: Track) => boolean): number[] {
-  const times = (clip?.tracks ?? []).filter((t) => tracks?.(t) ?? true).flatMap((t) => t.keys.map((k) => k.time));
+/** The times of the tracks' keys, each once, in order */
+export function keyTimes(tracks: readonly Track[]): number[] {
+  const times = tracks.flatMap((t) => t.keys.map((k) => k.time));
   return [...new Set(times.map((x) => Math.round(x / SAME_TIME) * SAME_TIME))].sort((a, b) => a - b);
 }

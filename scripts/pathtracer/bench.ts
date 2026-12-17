@@ -3,8 +3,8 @@
 //
 //   node --no-warnings=ExperimentalWarning scripts/pathtracer/bench.ts [scene ...] [--keep] [--runs=3] [--spp=N] [--bounces=N] [--cache|--cache=auto]
 //
-// --keep writes this run's numbers to out/bench.json as the ones to compare with. A change meant only for speed
-// shows "same" bits and a smaller time; a change of the image needs measure.ts for its error.
+// --keep writes this run's numbers to out/bench.json as the ones to compare with (apart for each --cache). A change
+// meant only for speed shows "same" bits and a smaller time; a change of the image needs measure.ts for its error.
 // Needs the page of trial/ on 127.0.0.1:5199 (measure.ts starts it; `npx vite` in trial/).
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -71,7 +71,8 @@ for (const name of names.length ? names : Object.keys(SCENES)) {
     if (answer.pixelsB64) hash = createHash('sha256').update(answer.pixelsB64).digest('hex').slice(0, 12);
   }
   const ms = [...times].sort((a, b) => a - b)[times.length >> 1] ?? NaN;
-  const before = kept[name];
+  const key = option('cache') ? `${name}, cache ${option('cache')}` : args.includes('--cache') ? `${name}, cache` : name;
+  const before = kept[key];
   // The held-out scenes are shown, and kept out of the mean a change is chosen by
   if (before && !name.startsWith('held_')) {
     product *= ms / before.ms;
@@ -81,7 +82,7 @@ for (const name of names.length ? names : Object.keys(SCENES)) {
     `${name.padEnd(14)} ${ms.toFixed(2).padStart(8)} ms/sample  (${times.map((t) => t.toFixed(1)).join(' ')})` +
       (before ? `  ${((ms / before.ms - 1) * 100).toFixed(1).padStart(6)}%  bits ${hash === before.hash ? 'same' : 'DIFFERENT'}` : '')
   );
-  if (args.includes('--keep')) kept[name] = { ms, hash };
+  if (args.includes('--keep')) kept[key] = { ms, hash };
 }
 if (count > 1) console.log(`all: ${((product ** (1 / count) - 1) * 100).toFixed(1)}% (geometric mean, without the held-out scenes)`);
 if (args.includes('--keep')) {

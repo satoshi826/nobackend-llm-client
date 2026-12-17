@@ -109,14 +109,6 @@ fn skyLampDensity(sky: u32, at: vec3f, along: vec3f) -> f32 {
   return header.z / header.y * skyPdf(sky, skyward(-along)) * sunDensity(at, along);
 }
 
-// The vector with the coordinates 'local' in a frame around n
-fn around(n: vec3f, local: vec3f) -> vec3f {
-  let sgn = select(-1.0, 1.0, n.z >= 0.0);
-  let fa = -1.0 / (sgn + n.z);
-  let fb = n.x * n.y * fa;
-  return vec3f(1.0 + sgn * n.x * n.x * fa, sgn * fb, -sgn * n.x) * local.x + vec3f(fb, sgn + n.y * n.y * fa, -n.y) * local.y + n * local.z;
-}
-
 // What a lamp is chosen by: about the light it sends out. The sun's by the disc the scene shows it.
 fn lampPower(lb: u32, extent: f32) -> f32 {
   let color = luminance(${vec3f('lb', PUNCTUAL.intensity)});

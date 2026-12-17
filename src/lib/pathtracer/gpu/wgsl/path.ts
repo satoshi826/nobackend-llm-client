@@ -122,10 +122,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
         (*lamps)[1] = Shadow(wi, picked.light.dist * (1.0 - 1e-4), (*path).throughput * phase * picked.light.irradiance * amount, segmentKey + 3u);
       }
     }
-    let z = 1.0 - 2.0 * random(key, index, dim + ${rng.DIM_BSDF_U}u);
-    let r = sqrt(max(0.0, 1.0 - z * z));
-    let phi = 2.0 * PI * random(key, index, dim + ${rng.DIM_BSDF_V}u);
-    (*path).direction = vec3f(r * cos(phi), r * sin(phi), z);
+    (*path).direction = everyWay(random(key, index, dim + ${rng.DIM_BSDF_U}u), random(key, index, dim + ${rng.DIM_BSDF_V}u));
     (*path).lastPdf = phase;
     // A scattering: it counts against maxBounces; not a link, and no longer seeing the background. To the light's
     // kernel it is a rough surface: the camera's first sets the density its share is weighed against. The fog gathers

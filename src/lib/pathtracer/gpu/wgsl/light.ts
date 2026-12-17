@@ -402,11 +402,8 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
       let keep = clamp(max(beta.x, max(beta.y, beta.z)) / before, 0.05, 1.0);
       if (!(random(sequence, sample, dim + 3u) < keep)) { break; }
       beta /= keep;
-      let z = 1.0 - 2.0 * random(sequence, sample, dim);
-      let r = sqrt(max(0.0, 1.0 - z * z));
-      let phi = 2.0 * PI * random(sequence, sample, dim + 1u);
       origin = pos;
-      direction = vec3f(r * cos(phi), r * sin(phi), z);
+      direction = everyWay(random(sequence, sample, dim), random(sequence, sample, dim + 1u));
       skipInstance = NONE;
       skipTriangle = NONE;
       continue;

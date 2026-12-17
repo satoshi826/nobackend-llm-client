@@ -470,17 +470,13 @@ fn sampleBsdf(s: Surface, wo: vec3f, uLobe: f32, u1: f32, u2: f32) -> vec3f {
   let chance = coatChance(s);
   if (uLobe >= chance) { return sampleUnderCoat(s, wo, (uLobe - chance) / (1.0 - chance), u1, u2); }
   if (${has(FEATURE_COAT_NORMAL)}) {
-    // In a frame about the coat's normal, as shadingAt makes one about ns
+    // In a frame about the coat's normal
     let n = s.coatNormal;
-    let sgn = select(-1.0, 1.0, n.z >= 0.0);
-    let fa = -1.0 / (sgn + n.z);
-    let fb = n.x * n.y * fa;
-    let t = vec3f(1.0 + sgn * n.x * n.x * fa, sgn * fb, -sgn * n.x);
-    let b = vec3f(fb, sgn + n.y * n.y * fa, -n.y);
-    let local = vec3f(dot(wo, t), dot(wo, b), dot(wo, n));
+    let frame = frameOf(n);
+    let local = vec3f(dot(wo, frame.tangent), dot(wo, frame.bitangent), dot(wo, n));
     let m = facet(s.coatAlpha, s.coatAlpha, local, u1, u2);
     let mirror = m * (2.0 * dot(local, m)) - local;
-    let back = t * mirror.x + b * mirror.y + n * mirror.z;
+    let back = around(n, mirror);
     return select(vec3f(0.0), back, mirror.z > 0.0 && back.z > 0.0);
   }
   let m = facet(s.coatAlpha, s.coatAlpha, wo, u1, u2);

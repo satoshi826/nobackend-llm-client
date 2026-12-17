@@ -4,6 +4,21 @@ import { FEATURE_ANISOTROPY, FEATURE_COAT, FEATURE_COAT_NORMAL, FEATURE_DIFFUSE_
 import { f32, has, u32, vec2f, vec3f, vec4f } from './storage.ts';
 
 export const SHADING = /* wgsl */ `
+// Two unit vectors that make a right-handed frame with the unit vector n (Duff et al. 2017)
+struct Frame { tangent: vec3f, bitangent: vec3f }
+fn frameOf(n: vec3f) -> Frame {
+  let sgn = select(-1.0, 1.0, n.z >= 0.0);
+  let fa = -1.0 / (sgn + n.z);
+  let fb = n.x * n.y * fa;
+  return Frame(vec3f(1.0 + sgn * n.x * n.x * fa, sgn * fb, -sgn * n.x), vec3f(fb, sgn + n.y * n.y * fa, -n.y));
+}
+
+// The vector with the coordinates 'local' in that frame around n
+fn around(n: vec3f, local: vec3f) -> vec3f {
+  let frame = frameOf(n);
+  return frame.tangent * local.x + frame.bitangent * local.y + n * local.z;
+}
+
 // A surface point for a ray that arrived along a direction: the surface as the lobes take it, its frame (tangent,
 // bitangent, ns), the triangle's own normal (ng) and the direction back along the ray in that frame (wo). bent: a
 // direction on the other side of the true surface counts as its mirror image. ok: false where the ray came from under
@@ -29,12 +44,9 @@ fn shadingAt(sp: SurfacePoint, glass: vec4f, ior: f32, thin: bool, direction: ve
   let mitsuba = params.mitsuba != 0u;
   let bent = ${has(FEATURE_NORMALS)} && !mitsuba;
   if (bent && !(dot(-direction, ns) > 0.0)) { ns = ng * (2.0 * dot(ns, ng)) - ns; }
-  // Two unit vectors that make a right-handed frame with ns (Duff et al. 2017)
-  let sgn = select(-1.0, 1.0, ns.z >= 0.0);
-  let fa = -1.0 / (sgn + ns.z);
-  let fb = ns.x * ns.y * fa;
-  var tangent = vec3f(1.0 + sgn * ns.x * ns.x * fa, sgn * fb, -sgn * ns.x);
-  var bitangent = vec3f(fb, sgn + ns.y * ns.y * fa, -ns.y);
+  let frame = frameOf(ns);
+  var tangent = frame.tangent;
+  var bitangent = frame.bitangent;
   let alpha = max(sp.roughness * sp.roughness, 1e-3);
   var alphaX = alpha;
   // The roughness the tables are read at: with two alphas, the one whose alpha squared is the mean of their squares

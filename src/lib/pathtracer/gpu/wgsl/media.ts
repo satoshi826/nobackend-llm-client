@@ -12,6 +12,14 @@ export const MEDIUM_EVENTS = 1024;
 export const MEDIA = /* wgsl */ `
 // ---- fog (FEATURE_FOG)
 
+// A direction, every one alike: where the fog sends light (1 / 4π for each unit of solid angle)
+fn everyWay(u1: f32, u2: f32) -> vec3f {
+  let z = 1.0 - 2.0 * u1;
+  let r = sqrt(max(0.0, 1.0 - z * z));
+  let phi = 2.0 * PI * u2;
+  return vec3f(r * cos(phi), r * sin(phi), z);
+}
+
 // Where a way from o along d is inside the fog's box (the fog's words start at f): from x to y, empty where x >= y
 fn fogSpan(f: u32, o: vec3f, d: vec3f) -> vec2f {
   let inv = 1.0 / d;
@@ -61,10 +69,6 @@ fn phaseSample(direction: vec3f, g: f32, u1: f32, u2: f32) -> vec3f {
   }
   let sine = sqrt(max(0.0, 1.0 - cosine * cosine));
   let phi = 2.0 * PI * u2;
-  let n = direction;
-  let sgn = select(-1.0, 1.0, n.z >= 0.0);
-  let fa = -1.0 / (sgn + n.z);
-  let fb = n.x * n.y * fa;
-  return vec3f(1.0 + sgn * n.x * n.x * fa, sgn * fb, -sgn * n.x) * (sine * cos(phi)) + vec3f(fb, sgn + n.y * n.y * fa, -n.y) * (sine * sin(phi)) + n * cosine;
+  return around(direction, vec3f(sine * cos(phi), sine * sin(phi), cosine));
 }
 `;

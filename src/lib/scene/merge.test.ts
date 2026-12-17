@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { displayed, mergeScenes, sameObjects, sceneChanges, withDeclined } from './merge';
+import { changesNote, displayed, mergeScenes, sameObjects, sceneChanges, withDeclined } from './merge';
 import { MATERIAL_DEFAULTS } from './presets';
 import { EMPTY_SCENE, reachable, type MaterialValues, type SceneObject, type SceneState, type Vec3 } from './model';
 
@@ -46,6 +46,26 @@ describe('scene changes and merging', () => {
     ]);
     const without = { ...after, roots: [after.roots[0] ?? ''] };
     expect(sceneChanges(after, without)).toEqual([{ of: { kind: 'object', name: 'Chair' }, field: 'removed', from: null, to: null }]);
+  });
+
+  it('tells the model what the user changed as the panels show it, and what is selected; nothing when nothing changed', () => {
+    const before = room('a1');
+    const turned = room('a2', { chair: [2, 0, 0], roughness: 0.3, fovY: 50 });
+    const chair = turned.objects['a2/n1'];
+    if (!chair) throw new Error('no chair');
+    const after: SceneState = { ...turned, objects: { ...turned.objects, 'a2/n1': { ...chair, rotation: [0, Math.SQRT1_2, 0, Math.SQRT1_2] } } };
+    expect(changesNote('room.gltf', before, after, ['a2/n2'])).toBe(
+      [
+        'The user changed room.gltf in the editor since you last read or wrote it:',
+        '- object "Chair": translation [1, 0, 0] → [2, 0, 0]',
+        '- object "Chair": rotation [0, 0, 0]° → [0, 90, 0]°',
+        '- material "Oak": roughness 0.5 → 0.3',
+        '- camera: focal length 38 mm → 26 mm',
+        'Selected in the editor: object "Table/Vase".',
+        "Read the file again before changing it. Where you and the user change the same value, the user's value stays."
+      ].join('\n')
+    );
+    expect(changesNote('room.gltf', before, room('a3'), ['a3/n0'])).toBe('');
   });
 
   it("takes the model's values, keeps the user's, and declines the model's where both changed one", () => {

@@ -56,7 +56,7 @@ console.log('scene.gltf', back.getRoot().listExtensionsUsed().map((e) => e.exten
 export const model3d: Flow = {
   name: 'model-3d',
   label:
-    "with the sandbox's network on None: a node script imports three and its GLTFExporter by name and writes table.glb → gltf-transform inspect gives its numbers in meters and no warning → another imports glTF-Transform by name and what the app adds to it, places the table as a part in a scene, gives its wood KHR_materials_scatter and writes it as scene.gltf, which it reads back with the extension and the part's source → render draws it through its camera into a PNG, saying the table's legs go past the picture's bottom edge → preview_3d shows it from four sides, its card showing the views → a page imports three and an addon by the same names → ask_user shows the model (with a picture of its view) and the page side by side; the model opens in the pane beside the chat and is edited there (a sphere added), and the answer, which says the user changed it, chosen and typed goes back as its result → opened from the Files tab it shows in a 3D view, turned by a drag and by its buttons, and its card then shows a picture of it",
+    "with the sandbox's network on None: a node script imports three and its GLTFExporter by name and writes table.glb → gltf-transform inspect gives its numbers in meters and no warning → another imports glTF-Transform by name and what the app adds to it, places the table as a part in a scene, gives its wood KHR_materials_scatter and writes it as scene.gltf, which it reads back with the extension and the part's source → render draws it through its camera into a PNG, saying the table's legs go past the picture's bottom edge → preview_3d shows it from four sides, its card showing the views → a page imports three and an addon by the same names → ask_user shows the model (with a picture of its view) and the page side by side; the model opens in the pane beside the chat and is edited there (a sphere added), and the answer, which says the user changed it, chosen and typed goes back as its result → the next message tells the model what the user changed in the editor → opened from the Files tab it shows in a 3D view, turned by a drag and by its buttons, and its card then shows a picture of it",
   async run({ page, url, a11y, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -156,6 +156,12 @@ export const model3d: Flow = {
     if (!told.includes('1. "Which one shows the table better?" → "The model" (your recommendation)') || !told.includes('2. "What wood should it be?" → in their own words: "Pale ash"'))
       throw new Error(`The answer did not go back as asked: ${told.slice(0, 400)}`);
     if (!told.includes('The user changed these files before answering; read them again before going on: table.glb')) throw new Error(`The answer did not say the user changed the model: ${told.slice(0, 400)}`);
+    await settled(page);
+    // The next message tells the model what the user changed in the editor, as the panels show it
+    const noted = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('The user changed table.glb in the editor'), { timeout: 30_000 });
+    await send(page, 'Thanks');
+    const note = JSON.stringify(sentMessages(await noted).filter((m) => m.role === 'user').at(-1)?.content ?? '');
+    if (!/- object \\"Sphere[^"\\]*\\": added/.test(note)) throw new Error(`The message did not say what the user changed: ${note.slice(0, 600)}`);
     await settled(page);
 
     await openFilesTab(page);

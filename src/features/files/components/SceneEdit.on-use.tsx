@@ -4,14 +4,14 @@
 // change after the file was read, or after a message was sent, makes a version, the next ones amend it. A version
 // written by someone else (a model) is merged with the user's changes as one step of undo, which takes it back.
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import type { FileEntry } from '../../../lib/db/catalog';
+import { catalogFile, type FileEntry } from '../../../lib/db/catalog';
 import * as fdb from '../../../lib/db/files';
 import { PreviewBar } from '../../../components/preview/Preview';
 import { Button, Chevron, Collapse, Icon, IconButton, Spinner } from '../../../components/ui';
 import { formatNumber } from '../../../lib/i18n';
-import { displayed, type Declined, type Owner } from '../../../lib/scene/merge';
+import { changesNote, displayed, type Declined, type Owner } from '../../../lib/scene/merge';
 import type { SceneState } from '../../../lib/scene/model';
-import { editInPane, sends } from '../../../state/pane';
+import { editInPane, sends, setSceneNote } from '../../../state/pane';
 import { EditorStore, SceneEditor, valueLabel } from '../../scene-editor';
 import { keepPicture, modelFilesOf, saveGltf } from '../state/models.on-use';
 import { FileName, FilePlace } from './common';
@@ -21,6 +21,14 @@ import { t } from './scene-edit-messages';
 const SAVE_AFTER = 800;
 /** How long the writes rest before the version written gets its picture, in ms */
 const PICTURE_AFTER = 3000;
+
+/**
+ * Of each file the editor closed: the scene the model last knew, and the version the editor last read or wrote, so an
+ * editor opened again on that version goes on from what the model knows
+ */
+const closed = new Map<string, { since: SceneState | null; at: number }>();
+// A message sent: the model knows the files as they are then
+sends.subscribe(() => closed.clear());
 
 /** The model and the files it names, as the editor opens them */
 async function filesOf(f: FileEntry): Promise<File[]> {
@@ -68,9 +76,22 @@ export function SceneEdit({ f }: { f: FileEntry }) {
   // declined. What the merge kept of the user's is written back as a version of its own
   const version = f.current.at;
   const dragging = store.editing.value;
-  /** The scene the model last knew: as read, as it wrote it, or as it was when the user last sent a message */
+  /**
+   * The scene the model last knew: as read (or as the editor last closed on this version left it), as it wrote it, or
+   * as it was when the user last sent a message
+   */
   const since = useRef<SceneState | null>(null);
   const [declined, setDeclined] = useState<readonly Declined[]>([]);
+  /**
+   * What the user changed since the scene the model last knew, with what is selected, kept for the next message
+   * (worked out then): none once a version the editor did not write came since (a model's, written with the editor closed)
+   */
+  const tell = (selected: readonly string[]) => {
+    const before = since.current;
+    const after = store.base.peek();
+    if (!before || before === after) return setSceneNote(f.id, null);
+    setSceneNote(f.id, { path: f.path, note: (name) => (catalogFile(f.id)?.current.at === sync.current.at ? changesNote(name, before, after, selected) : '') });
+  };
   useEffect(() => {
     if (version === sync.current.at || dragging) return;
     const first = sync.current.at === 0;
@@ -82,7 +103,8 @@ export function SceneEdit({ f }: { f: FileEntry }) {
         const merged = first ? undefined : await store.merge(files, since.current ?? store.base.peek());
         const error = store.error.peek();
         if (first && error) return setFailed(error.message);
-        since.current = merged ? merged.theirs : store.base.peek();
+        const kept = first ? closed.get(f.id) : undefined;
+        since.current = merged ? merged.theirs : kept?.at === version ? kept.since : store.base.peek();
         if (merged) setDeclined(merged.declined);
         // Merged with nothing of the user's, the scene is the file's
         sync.current = { at: version, clean: merged && store.base.peek() !== merged.theirs ? null : store.base.peek(), amend: false };
@@ -100,12 +122,18 @@ export function SceneEdit({ f }: { f: FileEntry }) {
     void write().then(() => {
       sync.current.amend = false;
       since.current = store.base.peek();
+      tell(store.selection.peek().ids);
     });
     // oxlint-disable-next-line react/exhaustive-deps -- on each message sent
   }, [sent]);
 
   // Written once the scene rests, and at once when the editor closes
   const scene = store.base.value;
+  const selection = store.selection.value;
+  useEffect(() => {
+    if (ready) tell(selection.ids);
+    // oxlint-disable-next-line react/exhaustive-deps -- each new scene or selection
+  }, [scene, selection, ready]);
   useEffect(() => {
     if (!ready || scene === sync.current.clean) return;
     const timer = setTimeout(() => void write(), SAVE_AFTER);
@@ -115,7 +143,11 @@ export function SceneEdit({ f }: { f: FileEntry }) {
   useEffect(
     () => () => {
       clearTimeout(resting.current);
-      void write().then(() => keepPicture(f.id).catch(() => {}));
+      // Closed, the editor selects nothing
+      if (since.current) tell([]);
+      const keep = () => closed.set(f.id, { since: since.current, at: sync.current.at });
+      keep();
+      void write().then(() => (keep(), keepPicture(f.id).catch(() => {})));
     },
     // oxlint-disable-next-line react/exhaustive-deps -- on leaving only
     []

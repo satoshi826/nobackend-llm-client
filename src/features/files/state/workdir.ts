@@ -19,6 +19,7 @@ import { filesNote, makeFileTools, NO_FOLDER_NOTE, pathContext, RUN_CODE, DELETE
 import type { RunPlace } from '../../../components/extensions';
 import { askSites } from './sites';
 import { askUser } from '../../../state/questions';
+import { sceneNotesFor } from '../../../state/pane';
 import { sandboxReach, takeOnce } from '../../../state/sandbox-sites';
 import { attachmentPath, resolveModelPath, skillPath, userPath, workRelation } from '../../../lib/model-path';
 import { checkAccess, type FileOp } from '../../../lib/file-access';
@@ -533,6 +534,19 @@ registerToolProvider({
     const files = filesIn(dir).map((f) => ({ path: f.path.slice(dir.length), mime: f.mime }));
     const outside = attachmentsOf(conv.id, history).files;
     return filesNote(dir, files, { max: NOTE_FILES, outside: outside.length > 0 });
+  }
+});
+
+// What the user changed in a scene of the working folder in the editor since the model last knew it, and what is
+// selected there: told with the message sent (state/pane.ts takes it at the send)
+registerToolProvider({
+  id: 'scene-edits',
+  label: () => t('files'),
+  note({ conv }) {
+    const dir = workDirOf(conv.id);
+    if (!dir || !fileSettings.value.value.fileTools) return undefined;
+    const notes = sceneNotesFor(conv.id).flatMap((n) => (n.path.startsWith(dir) ? [n.note(n.path.slice(dir.length))] : [])).filter(Boolean);
+    return notes.length ? notes.join('\n\n') : undefined;
   }
 });
 

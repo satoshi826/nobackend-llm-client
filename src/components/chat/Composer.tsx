@@ -87,7 +87,7 @@ export function Composer() {
     if (!active && needsSetup()) return;
     const sent = text;
     setText('');
-    messageSent();
+    messageSent(conv.id);
     if (active) return void active.mode.send(sent, conv);
     // Not sent (e.g. it could not be saved): what was typed comes back to its conversation's box, unless something new
     // was typed there meanwhile

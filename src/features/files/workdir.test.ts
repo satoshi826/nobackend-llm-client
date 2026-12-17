@@ -5,7 +5,8 @@ import { atPath, resetCatalog } from '../../lib/db/catalog';
 import { db, type Conversation, type MessageRecord } from '../../lib/db/schema';
 import { putConversation } from '../../lib/db/repo';
 import { conversations } from '../../state/conversations';
-import { contributedTools } from '../../state/tool-registry';
+import { contributedNotes, contributedTools } from '../../state/tool-registry';
+import { messageSent, setSceneNote } from '../../state/pane';
 import { buildRequestMessages, registerMessageTransform } from '../../lib/chat/request';
 import { attachmentsTransform } from './transform';
 import type { ModelInfo, Transport } from '../../lib/providers/types';
@@ -174,6 +175,22 @@ describe('working folder', () => {
     expect((await next.run('read_file', { path: 'index.html', previous: true })).content).toContain('<p>hi</p>');
     // No path names another folder under /user
     await expect(next.run('read_file', { path: '/user/other/x.md' })).rejects.toMatchObject({ english: containing('file tools reach only /user/Todo App/') });
+  });
+
+  it("tells the model what the user changed in a scene of its folder with the message sent then, by the file's path there", async () => {
+    const c = await working('c1', 'Room/');
+    const other = await working('c2', 'Other/');
+    conversations.value = [c, other];
+    const noteOf = (x: Conversation) => contributedNotes({ conv: x, history: [], model, messageId: '' })['scene-edits'];
+    setSceneNote('f1', { path: 'Room/room.gltf', note: (name) => `changed ${name}` });
+    setSceneNote('f2', { path: 'Elsewhere/a.glb', note: (name) => `changed ${name}` });
+    expect(noteOf(c)).toBeUndefined();
+    messageSent('c1');
+    expect(noteOf(c)).toBe('changed room.gltf');
+    expect(noteOf(other)).toBeUndefined();
+    // Told once: the next message, with nothing changed since, takes none
+    messageSent('c1');
+    expect(noteOf(c)).toBeUndefined();
   });
 
   it('gets a number when another conversation has a folder of that name, and is named by the model', async () => {

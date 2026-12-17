@@ -321,3 +321,44 @@ export function displayed(of: Owner, field: string, v: unknown): { value: unknow
   if (of.kind === 'camera' && field === 'fovY' && typeof v === 'number') return { value: Math.round(focalLength(v)), unit: 'mm' };
   return { value: rounded(v, 3) };
 }
+
+/** Changes listed in a note at most: the rest are counted */
+const NOTE_CHANGES = 30;
+
+/** Whose value it is, as a note names it */
+const ownerText = (of: Owner) => (of.name === undefined ? of.kind : `${of.kind} ${JSON.stringify(of.name)}`);
+
+/** A field as a note names it: the camera's field of view as the focal length the panel shows */
+const fieldText = (of: Owner, field: string) => (of.kind === 'camera' && field === 'fovY' ? 'focal length' : field);
+
+/** A value as a note gives it: as the panel shows it, with its unit */
+function noteValue(of: Owner, field: string, v: unknown): string {
+  const { value, unit } = displayed(of, field, v);
+  const text = (x: unknown): string => (typeof x === 'number' ? String(x) : Array.isArray(x) ? `[${x.map(text).join(', ')}]` : typeof x === 'string' ? x : JSON.stringify(x));
+  return `${text(value)}${unit === 'mm' ? ' mm' : (unit ?? '')}`;
+}
+
+/**
+ * What the user changed in a scene in the editor since the model last knew it (`before`), as the model is told with
+ * the next message: each change as the panels show it, and what is selected (the ids of `after`'s objects); '' when
+ * nothing changed. name: the file, as the model names it
+ */
+export function changesNote(name: string, before: SceneState, after: SceneState, selected: readonly string[]): string {
+  const changes = sceneChanges(before, after);
+  if (!changes.length) return '';
+  const lines = changes
+    .slice(0, NOTE_CHANGES)
+    .map((c) => `- ${ownerText(c.of)}: ${c.field === 'added' || c.field === 'removed' ? c.field : `${fieldText(c.of, c.field)} ${noteValue(c.of, c.field, c.from)} → ${noteValue(c.of, c.field, c.to)}`}`);
+  if (changes.length > NOTE_CHANGES) lines.push(`- and ${changes.length - NOTE_CHANGES} more changes`);
+  const names = namesOf(after).objects;
+  const chosen = selected.flatMap((id) => {
+    const path = names.get(id);
+    return path === undefined ? [] : [JSON.stringify(path)];
+  });
+  return [
+    `The user changed ${name} in the editor since you last read or wrote it:`,
+    ...lines,
+    ...(chosen.length ? [`Selected in the editor: ${chosen.length === 1 ? 'object' : 'objects'} ${chosen.join(', ')}.`] : []),
+    "Read the file again before changing it. Where you and the user change the same value, the user's value stays."
+  ].join('\n');
+}

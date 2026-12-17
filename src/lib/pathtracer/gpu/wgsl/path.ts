@@ -428,7 +428,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
       ior = max(ior + 2.0 * spread * WAVELENGTHS[wave - 1u].w, 1.0001);
     }
   }
-  if (${has(FEATURE_CACHE)} && cacheEnds(path, kept, index, bounce, origin + direction * hit.t, ng, hit.t, sp.roughness, sp.metallic < 0.5 && glass.w == 0.0 && !(emits && power > 0.0))) { return false; }
+  if (${has(FEATURE_CACHE)} && cacheEnds(path, kept, index, bounce, origin + direction * hit.t, ng, hit.t, sp.roughness, sp.metallic < 0.5 && glass.w == 0.0 && !(emits && power > 0.0) && !(${has(FEATURE_COAT)} && tables[sp.material + 6u].w > 0.0))) { return false; }
   if (bounce >= params.maxBounces) { return false; }
   if (${has(FEATURE_CAUSTICS)} && bounce >= 1u) {
     link = causticLink(sp.material);

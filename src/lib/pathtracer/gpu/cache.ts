@@ -11,7 +11,7 @@ import { GROUP } from './wgsl/storage.ts';
  */
 const STRETCH = 16;
 /**
- * The cache's own work, as a factor on a sample's time where it ends no path (measured: 1.09 to 1.16 on an M2 Max;
+ * The cache's own work, as a factor on a sample's time where it ends no path (measured: 1.01 to 1.12 on an M2 Max;
  * scripts/pathtracer/scoreboard.md). Where the render chooses, the cache stays only where it gains more than this.
  */
 const COST = 1.1;

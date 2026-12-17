@@ -233,96 +233,113 @@ What was kept, each with the same bits run to run (`measure.ts determinism`: all
     part in ten million of its light and lets nothing through.
 
 Beside the renderer, off unless asked for: **a cache of light** (`RenderOptions.cache`; a hash grid as in
-SHaRC). It is the one thing here that changes the converged image, and it does not pay in every scene: with
-`cache: 'auto'` the render itself finds out whether it does (below).
+SHaRC). It is the one thing here that blurs light the kernels find without bias, and it does not pay in every
+scene: with `cache: 'auto'` the render itself finds out whether it does (below).
 
 - What it does: the scene's surfaces are cut into cells (a grid whose side grows with the distance to the
-  camera, one cell for each side a surface faces). One sample in four is followed as without the cache and
-  leaves in two cells what light left the surface there (the first surface and the next). The other three end,
-  after a wide scatter and a ray longer than two cells, at the first rough surface whose cell holds 32 samples
-  or more, with the cell's mean light. The cells learn only from samples that end in no cell, so a cell's error
-  is not passed on to other cells.
+  camera; one cell for each side a surface faces and each count of bounces a path meets it after). A path may
+  end at a rough surface after the first, where it has scattered widely and its ray is longer than two cells.
+  One sample in four is followed as without the cache and leaves, in the cell of the first such surface, what
+  light left the surface there. The other three end there with the cell's mean light, where the cell holds 32
+  samples or more. The cells learn only from samples that end in no cell, so a cell's error is not passed on to
+  other cells.
+- A cell is of one count of bounces because its light was followed to the limit of bounces from there: a path
+  that ends in it then has the light of a path of its own length, and the image is the exact one's but for the
+  blur within a cell. Cells that also learned at the first surface and were read after any count of bounces
+  held light the limit cuts. In the open room at 8 bounces (the limit itself cuts 3.7% of the light there, up to
+  15% in a block of 16 × 16 pixels at the room's corners) the mean was 0.46% high and blocks at the corners up
+  to 6.6%; at 16 bounces every block was within 0.8%. That form gave more where paths are long (time × relMSE
+  in the dark rooms −71%, with the small lamp −75%; now −57% and −51%) and is not kept: its image differed
+  wherever the limit of bounces shows.
+- No cells on metal, glass, a lamp, a surface smoother than roughness 0.3 or one with a clear coat: the light
+  that leaves those is not the same in every direction, and a cell holds one mean. With cells on coated surfaces
+  the coat balls were up to 12% off in the blocks between the balls; now they are within noise (below).
 - The same bits run to run and however the work is cut up (`measure.ts determinism`, its lines "with the cache of
   light": a worker, slices, a time budget, a small pool of paths, 5, 7 or 16 samples at a time, a small pool with
-  5 or 7 at a time, stopped part-way and gone on: all the same image). For that the cells take in what the samples left when every pixel has 4, 8 and 16 samples
-  and then every 16: a sample reads only what the stretches of samples before its own left.
-- Against a render of 4,096 samples without it (1,280×720, `measure.ts cache`; ms and relMSE at 256 samples;
-  "off by" is a 4,096-sample render with the cache against that one: the image's mean, and relMSE beside what
-  two renders without the cache differ by, which is noise alone):
+  5 or 7 at a time, stopped part-way, read back and gone on in a new device: all the same image). For that the
+  cells take in what the samples left when every pixel has 4, 8 and 16 samples and then every 16: a sample reads
+  only what the stretches of samples before its own left.
+- **The render chooses** (`cache: 'auto'`). It starts with the cache. Over each pixel's samples 8 to 15 the
+  kernels sum, apart for the samples that end in no cell and for the others, how far a sample is from the pixel's
+  mean so far (as relMSE counts it) and how many segments its path took. When every pixel has 16 samples the
+  cache stays if (spread with it over spread without) × (segments with it over segments without) × 1.1 is under
+  1, and else the render goes on with the kernels that have none of its code. The sums are whole numbers of the
+  samples themselves, so the choice, and the image, are the same run to run and however the work is cut up
+  (`measure.ts determinism`: a scene where it stays and one where it goes, each run twice, with a small pool of
+  paths, 5 and 7 samples at a time, stopped before the choice and after it, read back and gone on in a new
+  device). 1.1 is the cache's own work where it ends no path (measured: 1.01 to 1.12 of the time on an M2 Max;
+  `COST` in `gpu/cache.ts`).
+- Against a render of 4,096 samples without it (1,280×720, `measure.ts cache`, a new page for each render; ms
+  and relMSE at 256 samples; the other columns are time × relMSE against the render without the cache; the rows
+  of a scene are of one run):
 
-| Scene | ms, without → with | relMSE, without → with | time × relMSE | The converged image is off by: mean | relMSE (noise alone) |
-|---|---|---|---|---|---|
-| Dark rooms (held out) | 3,332 → 2,652 | 0.0060 → 0.0023 | −70% | −0.37% | 0.00043 (0.00071) |
-| Open room | 2,273 → 1,728 | 0.00075 → 0.00045 | −54% | +0.46% | 0.00012 (0.00008) |
-| Sponza, plain surfaces | 6,494 → 6,032 | 0.00195 → 0.00134 | −36% | −0.02% | 0.00026 (0.00014) |
-| Textured panels | 1,140 → 1,224 | 0.000133 → 0.000085 | −31% | −0.05% | 0.000012 (0.000011) |
-| Sponza with its maps | 4,673 → 4,725 | 0.000237 → 0.000195 | −16% | +0.07% | 0.000024 (0.000026) |
-| Field of instances (held out) | 2,168 → 2,309 | 0.00037 → 0.00031 | −12% | 0.00% | 0.000038 (0.000041) |
-| Sky balls | 2,803 → 3,137 | 0.041 → 0.034 | −9% | −0.15% | 0.0032 (0.0036) |
-| Panes that are partly there | 2,023 → 2,063 | 0.00054 → 0.00050 | −6% | −0.04% | 0.000064 (0.000062) |
-| Coat balls | 2,380 → 2,630 | 0.00079 → 0.00070 | −2% | −0.14% | 0.000095 (0.000087) |
-| Shiny balls | 2,147 → 2,257 | 0.000216 → 0.000204 | 0% | −0.06% | 0.000023 (0.000022) |
-| Caustics: a small lamp | 3,013 → 3,152 | 0.0128 → 0.0126 | +3% | +0.01% | 0.00064 (0.00071) |
-| Caustics: water over the floor | 3,916 → 4,247 | 2.68 → 2.65 | +7% | −0.15% | 0.21 (0.21) |
-| Caustics: the sun | 2,838 → 3,090 | 49 → 49 | +9% | +0.15% | 19 (29) |
-| Lamp balls | 3,427 → 3,791 | 0.083 → 0.082 | +9% | 0.00% | 0.0088 (0.0053) |
-| Glass balls | 3,878 → 4,494 | 0.00196 → 0.00188 | +11% | 0.00% | 0.00022 (0.00023) |
+| Scene | ms, without → with | relMSE, without → with | The cache always | The render chooses: | 16 samples | 64 samples | 256 samples |
+|---|---|---|---|---|---|---|---|
+| Open room | 2,157 → 1,666 | 0.00075 → 0.0004 | −59% | stays | −30% | −54% | −59% |
+| Dark rooms (held out) | 3,454 → 3,042 | 0.006 → 0.003 | −57% | stays | −12% | −41% | −56% |
+| Caustics: a small lamp | 11,539 → 11,565 | 0.0018 → 0.00086 | −51% | stays | +3% | −65% | −51% |
+| Sponza, plain surfaces | 6,920 → 6,838 | 0.0012 → 0.00066 | −44% | stays | +5% | −17% | −45% |
+| Textured panels | 1,071 → 1,151 | 0.00013 → 0.00009 | −30% | stays | −7% | −25% | −30% |
+| Sponza with its maps | 5,001 → 5,055 | 0.00024 → 0.0002 | −14% | goes | +4% | +2% | +2% |
+| Field of instances (held out) | 2,055 → 2,177 | 0.00037 → 0.00032 | −7% | goes | +12% | +9% | 0% |
+| Panes that are partly there | 2,049 → 2,041 | 0.00054 → 0.0005 | −7% | goes | +7% | +3% | 0% |
+| Sky balls | 13,881 → 14,082 | 0.0024 → 0.0023 | −4% | goes | +2% | 0% | +3% |
+| Shiny balls | 2,138 → 2,194 | 0.00022 → 0.00021 | −3% | goes | +7% | +2% | +1% |
+| Lamp balls | 11,296 → 11,575 | 0.0776 → 0.0771 | +2% | goes | +5% | +1% | 0% |
+| Caustics: water over the floor | 13,028 → 13,693 | 0.00036 → 0.00036 | +3% | goes | +5% | +1% | 0% |
+| Caustics: the sun | 12,583 → 13,108 | 0.00009 → 0.00009 | +4% | goes | +3% | +1% | +2% |
+| Glass balls | 3,893 → 4,332 | 0.002 → 0.0019 | +9% | goes | +19% | +8% | +1% |
+| Coat balls | 2,380 → 2,667 | 0.00079 → 0.00079 | +12% | goes | +21% | +9% | +1% |
 
-- So: where light comes by many bounces between rough surfaces (rooms, Sponza) the same quality takes 0.3 to
-  0.65 of the time; where the noise is of glass, small lamps or caustics the cache finds little to end paths
-  with and its own work costs 3% to 16% of time. The converged image's mean is within 0.5% everywhere; pixel by
-  pixel it is off by about what 4,096 samples of noise are (twice that in plain Sponza). At 16 samples the
-  means are within 0.4% too, but for the two noisy caustics.
+- The converged image: a render of 4,096 samples with the cache all the way against one without, beside what
+  two renders without it differ by, which is noise alone. The image's mean, and the means of blocks of 16 × 16
+  pixels: the rms over the blocks and the block that is off most (a block darker than a twentieth of the image's
+  mean is held against that):
+
+| Scene | Mean of the image | Blocks, rms (noise alone) | The block off most (noise alone) |
+|---|---|---|---|
+| Open room | 0.00% | 0.05% (0.06%) | 0.3% (0.4%) |
+| Dark rooms (held out) | −0.29% | 1.55% (1.81%) | 9.8% (10.6%) |
+| Caustics: a small lamp | +0.01% | 0.62% (0.22%) | 35.2% (6.7%) |
+| Sponza, plain surfaces | −0.04% | 2.55% (2.30%) | 109.2% (93.6%) |
+| Textured panels | 0.00% | 0.22% (0.03%) | 1.5% (0.3%) |
+| Sponza with its maps | 0.00% | 0.91% (0.86%) | 5.1% (4.7%) |
+| Field of instances (held out) | 0.00% | 0.04% (0.04%) | 0.3% (0.3%) |
+| Panes that are partly there | 0.00% | 0.19% (0.04%) | 1.7% (0.4%) |
+| Sky balls | −0.02% | 0.25% (0.10%) | 2.8% (1.8%) |
+| Shiny balls | −0.02% | 0.22% (0.05%) | 3.8% (0.5%) |
+| Lamp balls | −0.02% | 0.62% (0.60%) | 12.8% (14.7%) |
+| Caustics: water over the floor | +0.01% | 0.13% (0.09%) | 0.8% (1.7%) |
+| Caustics: the sun | −0.01% | 0.81% (1.58%) | 32.9% (83.4%) |
+| Glass balls | 0.00% | 0.09% (0.09%) | 0.9% (0.7%) |
+| Coat balls | 0.00% | 0.07% (0.07%) | 0.7% (0.7%) |
+
+- So: where light comes by many bounces between rough surfaces (the rooms, Sponza's plain surfaces, the panels)
+  and where a small lamp's light goes about a room, the same quality takes 0.41 to 0.7 of the time, and the
+  render keeps the cache in all five. Sponza's number at 256 samples moves with a few very bright pixels (its
+  block that is off most is as far off without the cache); at 64 samples it is −17%.
+- Where the render lets the cache go it has paid for it over 16 samples: 0% to 3% of a render of 256 samples, 0%
+  to 9% of one of 64. The kernels without the cache are compiled from the render's start, so the switch does not
+  wait for them. It lets go five scenes where the cache all the way gains a little (Sponza with its maps −14%,
+  the field and the panes −7%, the sky balls −4%, the shiny balls −3%), and every scene where it loses.
+- The image where the cache stays: in the open room, the dark rooms and Sponza the blocks are as far off as
+  noise alone; the dark rooms' mean is 0.29% low; in the textured panels a block is up to 1.5% off (the cell's
+  mean stands for the texture's colours within it). With the cache all the way where the render lets it go, a
+  block is up to 3.8% off (the shiny balls, in blocks with a twentieth of the image's light). The small lamp's
+  35% is one pixel with one very bright sample (11.6 against 0.18 around it). Where the render lets the cache go
+  the first 16 samples are the cache's and the rest exact (at 256 samples the mean of the render without it, to
+  0.01%).
 - A form in which every sample ended in a cell and every sample fed the cells gave much more in the dark rooms
-  (time × relMSE −91%) and a mean 3.5% high in the open room, growing with the samples: cells learning from
-  cells. Not kept. Nor a form in which the cells took in every 8 passes (a little faster, and the image changed
-  with how the work was cut up and with the samples reached at a time).
-- What it costs and what is missing: one small kernel more to
-  compile; 48 MB of cells and 48 bytes a path of the pool; a fixed number of cells (2^20: two places that
-  fall on one cell are found out and the cell is not used); light that the caustics' kernel brings is not in
-  the cells; a camera that moves starts the cells again. Renders without it: the same bits, and the bench's
-  times within its spread (±2% from one session to another).
-
-**The render chooses** (`cache: 'auto'`). It starts with the cache. Over each pixel's samples 8 to 15 the kernels
-sum, apart for the samples that end in no cell and for the others, how far a sample is from the pixel's mean so
-far (as relMSE counts it) and how many segments its path took. When every pixel has 16 samples the cache stays
-if (spread with it over spread without) × (segments with it over segments without) × 1.1 is under 1, and else
-the render goes on with the kernels that have none of its code. The sums are whole numbers of the samples
-themselves, so the choice, and the image, are the same run to run and however the work is cut up (`measure.ts
-determinism`: a scene where it stays and one where it goes, each run twice, with a small pool of paths, 5 and 7
-samples at a time, stopped before the choice and after it, read back and gone on in a new device).
-1.1 is the cache's own work where it ends no path, measured here (1.09 to 1.16 on an M2 Max; `CACHE_COST`).
-
-Time × relMSE against the render without the cache (`measure.ts cache`, a new page for each render):
-
-| Scene | The cache always, 256 samples | The render chooses: | 64 samples | 256 samples |
-|---|---|---|---|---|
-| Dark rooms (held out) | −70% | stays | −58% | −70% |
-| Open room | −53% | stays | −56% | −53% |
-| Sponza, plain surfaces | −35% | stays | −22% | −35% |
-| Textured panels | −29% | stays | −30% | −28% |
-| Sponza with its maps | −16% | stays | −12% | −16% |
-| Field of instances (held out) | −11% | stays | −10% | −11% |
-| Caustics: a small lamp | +4% | stays | +6% | +4% |
-| Caustics: water over the floor | +7% | stays | +6% | +7% |
-| Sky balls | −8% | goes | +7% | +3% |
-| Panes that are partly there | −5% | goes | +3% | +1% |
-| Coat balls | −1% | goes | +6% | +1% |
-| Shiny balls | 0% | goes | +4% | +1% |
-| Glass balls | +11% | goes | +7% | +2% |
-| Lamp balls | +11% | goes | +7% | +2% |
-| Caustics: the sun | +15% | goes | +8% | +2% |
-
-- Where it goes, the render has paid for the cache over 16 samples: 1% to 3% of a render of 256 samples, 3% to 8%
-  of one of 64 (measured with the trial of the two forms of kernels, timed anew after the switch). The kernels without the
-  cache are compiled from the render's start, so the switch does not wait for them.
-- Where it is wrong: it keeps the cache in the two caustics scenes whose noise is the light's kernel's, which the
-  samples judged do not hold (+4%, +7%), and lets it go where it gained a little (the sky balls −8%, the panes
-  −5%). Every large gain is kept and every large loss let go.
-- The image: where the cache stays, that of `cache: true` (relMSE and mean the same to the digits measured; the
-  table above: the mean within 0.5%); where it
-  goes, the first 16 samples are the cache's and the rest exact (at 256 samples the mean of the render without
-  it, to 0.01%).
+  (time × relMSE −91%) and a mean 3.5% high in the open room at 8 bounces, growing with the samples. Not kept;
+  how much of the 3.5% was light the limit of bounces cuts (3.7% there) and how much the cells' own error passed
+  on was not measured. Nor a form in which the cells took in every 8 passes (a little faster, and the image
+  changed with how the work was cut up and with the samples reached at a time).
+- What it costs and what is missing: one small kernel more to compile, and with 'auto' the kernels without the
+  cache beside them (a new page's first picture comes 5 to 17 ms later); 48 MB of cells and 48 bytes a path of
+  the pool (the peak of GPU memory is 72 MiB higher while the cache stays, 44 to 58 MiB where it went); a fixed
+  number of cells (2^20: two places that fall on one cell are found out and the cell is not used); light that
+  the caustics' kernel brings is not in the cells; a camera that moves starts the cells again. Renders without
+  it: the same bits, and the bench's times within its spread (±2% from one session to another).
 - Not the default: a render without `cache` is as before.
 
 Where the time goes (the numbers behind what was tried):
@@ -368,9 +385,8 @@ Not tried, and why:
   it back, since every path has a ray. A sort costs a pass over the paths each segment.
 - **Other GPUs**: every number here is of one Apple GPU. The same bits in every group size make that choice safe
   anywhere; whether another group size wins elsewhere is not known.
-- **A cache of the light at surfaces, path guiding**: a stage of their own. Both change the error of a sample,
-  not its time, and the first changes the converged image by a little, so they need a long reference and the
-  error tables of this file, not the bench.
+- **Path guiding**: a stage of its own. It changes the error of a sample, not its time, so it needs a long
+  reference and the error tables of this file, not the bench.
 - A tree of light sources, adaptive sampling: no scene here needs the first; the second changes what "a sample"
   means in every table of this file.
 

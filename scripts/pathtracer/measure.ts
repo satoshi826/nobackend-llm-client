@@ -322,14 +322,17 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
     const variants: Record<string, Config> = {
       'a second run': base,
       'in a worker, with an OffscreenCanvas': { ...base, where: 'ours-worker' },
-      'slices of 4,096 pixels': { ...base, schedule: { slicePixels: 4096 } },
-      'the whole image a dispatch': { ...base, schedule: { slicePixels: 65536 } },
-      'tiles of 10,000 pixels': { ...base, schedule: { tilePixels: 10000 } },
-      'tiles of 7,777 pixels, slices of 1,024': { ...base, schedule: { tilePixels: 7777, slicePixels: 1024 } },
-      'a time budget of 2 ms a dispatch': { ...base, schedule: { budgetMs: 2 } },
-      'stopped after 5 passes, read back, gone on in a new device': { ...base, mode: 'resume', stopAfter: 5, schedule: { tilePixels: 30000 } },
+      'slices of 4,096 paths': { ...base, schedule: { slicePaths: 4096 } },
+      'a path for every pixel, the whole pool a dispatch': { ...base, schedule: { poolPaths: 65536, slicePaths: 65536 } },
+      'a pool of 10,000 paths': { ...base, schedule: { poolPaths: 10000 } },
+      'a pool of 1,024 paths': { ...base, schedule: { poolPaths: 1024 } },
+      'a pool of 7,777 paths, slices of 1,024': { ...base, schedule: { poolPaths: 7777, slicePaths: 1024 } },
+      'stopped after 5 passes on the way to 32 samples, then gone on to 64, with a pool of 30,000 paths': { ...base, mode: 'raise', stopAfter: 5, schedule: { poolPaths: 30000 } },
+      'stopped after 40 passes on the way to 32 samples, then gone on to 64, with a pool of 10,000 paths': { ...base, mode: 'raise', stopAfter: 40, schedule: { poolPaths: 10000 } },
+      'a time budget of 2 ms': { ...base, schedule: { budgetMs: 2 } },
+      'stopped after 5 passes, read back, gone on in a new device': { ...base, mode: 'resume', stopAfter: 5, schedule: { poolPaths: 30000 } },
       'reached 16 samples at a time': { ...base, steps: 16 },
-      'reached 5 samples at a time, in tiles of 10,000 pixels': { ...base, steps: 5, schedule: { tilePixels: 10000 } },
+      'reached 5 samples at a time, with a pool of 10,000 paths': { ...base, steps: 5, schedule: { poolPaths: 10000 } },
       'faked default limits': { ...base, lowLimits: 'default' }
     };
     const out: Record<string, unknown> = {};
@@ -341,7 +344,7 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
     for (const scene of ['cornell', 'textured', 'materials']) {
       const own = await run(browser, { ...base, scene });
       const all = await run(browser, { ...base, scene, features: 'all' });
-      const cut = await run(browser, { ...base, scene, schedule: { tilePixels: 7777, slicePixels: 1024 } });
+      const cut = await run(browser, { ...base, scene, schedule: { poolPaths: 7777, slicePaths: 1024 } });
       out[`${scene}: every feature built into the shader`] = own.pixels && all.pixels ? apart(own.pixels, all.pixels) : `failed: ${own.error ?? all.error}`;
       out[`${scene}: cut up differently`] = own.ok && cut.ok ? sameBits(own.pixels, cut.pixels) : `failed: ${own.error ?? cut.error}`;
     }
@@ -351,14 +354,15 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
     const cachedVariants: Record<string, Config> = {
       'a second run': cached,
       'in a worker, with an OffscreenCanvas': { ...cached, where: 'ours-worker' },
-      'slices of 4,096 pixels': { ...cached, schedule: { slicePixels: 4096 } },
-      'a time budget of 2 ms a dispatch': { ...cached, schedule: { budgetMs: 2 } },
+      'slices of 4,096 paths': { ...cached, schedule: { slicePaths: 4096 } },
+      'a time budget of 2 ms': { ...cached, schedule: { budgetMs: 2 } },
       'faked default limits': { ...cached, lowLimits: 'default' },
-      'tiles of 10,000 pixels': { ...cached, schedule: { tilePixels: 10000 } },
+      'a pool of 10,000 paths': { ...cached, schedule: { poolPaths: 10000 } },
       'reached 16 samples at a time': { ...cached, steps: 16 },
-      'reached 5 samples at a time, in tiles of 10,000 pixels': { ...cached, steps: 5, schedule: { tilePixels: 10000 } },
+      'reached 5 samples at a time, with a pool of 10,000 paths': { ...cached, steps: 5, schedule: { poolPaths: 10000 } },
       'reached 7 samples at a time': { ...cached, steps: 7 },
-      'reached 7 samples at a time, in tiles of 10,000 pixels': { ...cached, steps: 7, schedule: { tilePixels: 10000 } }
+      'reached 7 samples at a time, with a pool of 10,000 paths': { ...cached, steps: 7, schedule: { poolPaths: 10000 } },
+      'stopped after 40 passes on the way to 32 samples, then gone on to 64, with a pool of 10,000 paths': { ...cached, mode: 'raise', stopAfter: 40, schedule: { poolPaths: 10000 } }
     };
     for (const [name, cfg] of Object.entries(cachedVariants)) {
       const other = await run(browser, cfg);
@@ -372,9 +376,9 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
       out[`${scene}, the cache of light chosen by the render: it stays`] = field(field(firstChosen.report, 'run'), 'cache').kept;
       const chosenVariants: Record<string, Config> = {
         'a second run': chosen,
-        'tiles of 10,000 pixels': { ...chosen, schedule: { tilePixels: 10000 } },
-        'reached 5 samples at a time, in tiles of 10,000 pixels': { ...chosen, steps: 5, schedule: { tilePixels: 10000 } },
-        'reached 7 samples at a time, a time budget of 2 ms a dispatch': { ...chosen, steps: 7, schedule: { budgetMs: 2 } }
+        'a pool of 10,000 paths': { ...chosen, schedule: { poolPaths: 10000 } },
+        'reached 5 samples at a time, with a pool of 10,000 paths': { ...chosen, steps: 5, schedule: { poolPaths: 10000 } },
+        'reached 7 samples at a time, a time budget of 2 ms': { ...chosen, steps: 7, schedule: { budgetMs: 2 } }
       };
       for (const [name, cfg] of Object.entries(chosenVariants)) {
         const other = await run(browser, cfg);
@@ -389,20 +393,20 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
     const gatheredVariants: Record<string, [Config, Config | null]> = {
       'a second run': [gathered, null],
       'a stretch a sample (the paths of the default): a second run': [{ ...gathered, caustics: undefined }, { ...gathered, caustics: undefined }],
-      'a stretch a sample: stopped after 7 passes, read back, gone on in a new device': [{ ...gathered, caustics: undefined }, { ...gathered, caustics: undefined, mode: 'resume', stopAfter: 7, schedule: { tilePixels: 30000 } }],
+      'a stretch a sample: stopped after 7 passes, read back, gone on in a new device': [{ ...gathered, caustics: undefined }, { ...gathered, caustics: undefined, mode: 'resume', stopAfter: 7, schedule: { poolPaths: 30000 } }],
       'in a worker, with an OffscreenCanvas': [{ ...gathered, where: 'ours-worker' }, null],
-      'tiles of 7,777 pixels, slices of 1,024': [{ ...gathered, schedule: { tilePixels: 7777, slicePixels: 1024 } }, null],
-      'a time budget of 2 ms a dispatch': [{ ...gathered, schedule: { budgetMs: 2 } }, null],
+      'a pool of 7,777 paths, slices of 1,024': [{ ...gathered, schedule: { poolPaths: 7777, slicePaths: 1024 } }, null],
+      'a time budget of 2 ms': [{ ...gathered, schedule: { budgetMs: 2 } }, null],
       'faked default limits': [{ ...gathered, lowLimits: 'default' }, null],
-      'stopped after 5 passes (in the first stretch), read back, gone on in a new device': [{ ...gathered, mode: 'resume', stopAfter: 5, schedule: { tilePixels: 30000 } }, null],
-      'stopped after 60 passes, read back, gone on in a new device': [{ ...gathered, mode: 'resume', stopAfter: 60, schedule: { tilePixels: 30000 } }, null],
-      'stopped after 37 passes, read back, gone on in a new device': [{ ...gathered, mode: 'resume', stopAfter: 37, schedule: { tilePixels: 30000 } }, null],
+      'stopped after 5 passes (in the first stretch), read back, gone on in a new device': [{ ...gathered, mode: 'resume', stopAfter: 5, schedule: { poolPaths: 30000 } }, null],
+      'stopped after 60 passes, read back, gone on in a new device': [{ ...gathered, mode: 'resume', stopAfter: 60, schedule: { poolPaths: 30000 } }, null],
+      'stopped after 37 passes, read back, gone on in a new device': [{ ...gathered, mode: 'resume', stopAfter: 37, schedule: { poolPaths: 30000 } }, null],
       'reached 3 samples at a time': [{ ...gathered, steps: 3 }, null],
-      'reached 5 samples at a time, in tiles of 10,000 pixels': [{ ...gathered, steps: 5, schedule: { tilePixels: 10000 } }, null],
+      'reached 5 samples at a time, with a pool of 10,000 paths': [{ ...gathered, steps: 5, schedule: { poolPaths: 10000 } }, null],
       'reached 16 samples at a time': [{ ...gathered, steps: 16 }, null],
       'with the cache of light: a second run': [{ ...gathered, cache: true }, { ...gathered, cache: true }],
       'with the cache of light: reached 5 samples at a time': [{ ...gathered, cache: true }, { ...gathered, cache: true, steps: 5 }],
-      'with the cache of light: reached 7 samples at a time, in tiles of 10,000 pixels': [{ ...gathered, cache: true }, { ...gathered, cache: true, steps: 7, schedule: { tilePixels: 10000 } }],
+      'with the cache of light: reached 7 samples at a time, with a pool of 10,000 paths': [{ ...gathered, cache: true }, { ...gathered, cache: true, steps: 7, schedule: { poolPaths: 10000 } }],
       'the cache of light chosen by the render: reached 5 samples at a time': [{ ...gathered, cache: 'auto' }, { ...gathered, cache: 'auto', steps: 5 }]
     };
     for (const [name, [a, b]] of Object.entries(gatheredVariants)) {
@@ -415,8 +419,8 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
     const firstFogged = await run(browser, fogged);
     const foggedVariants: Record<string, Config> = {
       'a second run': {},
-      'tiles of 7,777 pixels, slices of 1,024': { schedule: { tilePixels: 7777, slicePixels: 1024 } },
-      'stopped after 5 passes, read back, gone on in a new device': { mode: 'resume', stopAfter: 5, schedule: { tilePixels: 30000 } }
+      'a pool of 7,777 paths, slices of 1,024': { schedule: { poolPaths: 7777, slicePaths: 1024 } },
+      'stopped after 5 passes, read back, gone on in a new device': { mode: 'resume', stopAfter: 5, schedule: { poolPaths: 30000 } }
     };
     for (const [name, more] of Object.entries(foggedVariants)) {
       const other = await run(browser, { ...fogged, ...more });
@@ -427,8 +431,8 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
     const firstSpanned = await run(browser, spanned);
     const spannedVariants: Record<string, Config> = {
       'a second run': {},
-      'tiles of 7,777 pixels, slices of 1,024': { schedule: { tilePixels: 7777, slicePixels: 1024 } },
-      'stopped after 21 passes, read back, gone on in a new device': { mode: 'resume', stopAfter: 21, schedule: { tilePixels: 30000 } }
+      'a pool of 7,777 paths, slices of 1,024': { schedule: { poolPaths: 7777, slicePaths: 1024 } },
+      'stopped after 21 passes, read back, gone on in a new device': { mode: 'resume', stopAfter: 21, schedule: { poolPaths: 30000 } }
     };
     for (const [name, more] of Object.entries(spannedVariants)) {
       const other = await run(browser, { ...spanned, ...more });
@@ -636,8 +640,8 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
     const variants: Record<string, Config> = {
       'a second run': small,
       'in a worker': { ...small, where: 'ours-worker' },
-      'cut up differently': { ...small, schedule: { tilePixels: 20000, slicePixels: 4096 } },
-      'stopped and gone on': { ...small, mode: 'resume', stopAfter: 9, schedule: { tilePixels: 30000 } }
+      'cut up differently': { ...small, schedule: { poolPaths: 20000, slicePaths: 4096 } },
+      'stopped and gone on': { ...small, mode: 'resume', stopAfter: 9, schedule: { poolPaths: 30000 } }
     };
     const bits: Record<string, unknown> = {};
     for (const [name, cfg] of Object.entries(variants)) {
@@ -954,11 +958,12 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
     const out: Record<string, number> = {};
     const base = { renderer: 'ours', scene: 'cornell', w: 1280, h: 720, bounces: 8, spp: 128, where: 'page', readback: false, warmSpp: 4, timeoutMs: 300000 };
     const cuts: Record<string, object> = {
-      'the whole image a dispatch': { slicePixels: 1280 * 720 },
-      'the whole image, finished looked at every 4 passes': { slicePixels: 1280 * 720, checkEvery: 4 },
-      'the whole image, finished looked at every 16 passes': { slicePixels: 1280 * 720, checkEvery: 16 },
-      'time budget 30 ms': {},
-      'slices of 65,536 pixels': { slicePixels: 65536 }
+      'the default: a pool of 524,288 paths, time budget 30 ms': {},
+      'a pool of 65,536 paths': { poolPaths: 65536 },
+      'a pool of 131,072 paths': { poolPaths: 131072 },
+      'a pool of 262,144 paths': { poolPaths: 262144 },
+      'a path for every pixel': { poolPaths: 1 << 20 },
+      'the default pool, slices of 65,536 paths': { slicePaths: 65536 }
     };
     for (const [name, schedule] of Object.entries(cuts)) {
       const times: number[] = [];
@@ -1122,7 +1127,7 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
       }
       const once = await run(browser, { ...shared, ...scene, spp: 16 });
       // Again in another order: smaller tiles, and four samples at a time
-      const again = await run(browser, { ...shared, ...scene, spp: 16, steps: 4, schedule: { tilePixels: 300000 } });
+      const again = await run(browser, { ...shared, ...scene, spp: 16, steps: 4, schedule: { poolPaths: 300000 } });
       const off = await run(browser, { ...shared, ...scene, spp: 16, caustics: false });
       rows.sameBitsTwice = sameBits(once.pixels, again.pixels);
       // Whether the scene has anything for the light's kernel: without it on and off are one shader
@@ -1671,8 +1676,8 @@ async function elsewhere(browser: Browser, size: number): Promise<unknown> {
   if (!first.ok) return { ...out, render: `failed: ${first.error} ${first.logs.join(' | ')}` };
   const again = await run(browser, base);
   const worker = await run(browser, { ...base, where: 'ours-worker' });
-  const split = await run(browser, { ...base, schedule: { tilePixels: 1000, slicePixels: 512 } });
-  const resume = await run(browser, { ...base, mode: 'resume', stopAfter: 5, schedule: { tilePixels: 3000 } });
+  const split = await run(browser, { ...base, schedule: { poolPaths: 1000, slicePaths: 512 } });
+  const resume = await run(browser, { ...base, mode: 'resume', stopAfter: 5, schedule: { poolPaths: 3000 } });
   out.sameBits = {
     'a second run': sameBits(first.pixels, again.pixels),
     'in a worker': worker.ok ? sameBits(first.pixels, worker.pixels) : `failed: ${worker.error}`,

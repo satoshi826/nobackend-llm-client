@@ -62,10 +62,13 @@ export const CACHE_JUDGE_UNIT = 4;
 const CACHE_JUDGE_MOST = 128;
 /** At most this many pixels are in those sums (every second, third... of a larger image): a sum stays under 2^32 */
 export const CACHE_JUDGE_PIXELS = 1 << 19;
-/** Bytes before the paths in their buffer: the counters */
-export const PATH_HEADER_BYTES = 16;
-/** Where among them the count of paths left for the third kernel is */
-export const QUEUED_OFFSET = 12;
+/** The most groups of threads a render keeps paths for (the pool of paths: this many times GROUP at most) */
+export const MAX_GROUPS = 16384;
+/** Bytes of the counters at the start of the paths' buffer, and of all that is before the paths: the groups' blocks too */
+export const COUNTER_BYTES = 32;
+export const PATH_HEADER_BYTES = COUNTER_BYTES + MAX_GROUPS * 4;
+/** Where among the counters a step's own start: the blocks handed out, its passes, and the idle ones at its end */
+export const STEP_OFFSET = 16;
 /** Bytes of the uniform block */
 export const PARAMS_BYTES = 128;
 /**
@@ -275,10 +278,9 @@ struct Params {
   camUp: vec3f, samples: u32,
   camForward: vec3f, maxBounces: u32,
   rrStart: u32, seed: u32, frame: u32, mitsuba: u32,
-  // The tile: the places (pixels in the order of their 8×8 blocks) whose paths the path buffer holds now, slot 0
-  // being place tileStart
-  tileStart: u32, tileCount: u32,
-  // The slots this dispatch advances
+  // The light's kernel's: the first round of its stretch (LIGHT)
+  firstRound: u32, unused: u32,
+  // What this dispatch advances: slots of the pool of paths (KERNEL), pixels (GUIDES), paths of the stretch (LIGHT)
   sliceStart: u32, sliceCount: u32,
   // bit 0: independent random numbers (not the Sobol sequence). Bits 8 to 15: how many rows of the wavelengths' table
   // away a photon's wavelength may be from that of the path that gathers it (FEATURE_CAUSTICS)
@@ -304,7 +306,7 @@ struct Shadow {
   key: u32,
 }
 
-// One path for each pixel of the tile. bounce 0: the next sample of the pixel has not started.
+// One path for each slot of the pool. bounce 0: the next sample of the slot's pixel has not started.
 struct Path {
   origin: vec3f, bounce: u32,
   direction: vec3f, lastPdf: f32,
@@ -312,15 +314,26 @@ struct Path {
   radiance: vec3f, triangle: u32,
 }
 
+// The pool of paths: a fixed number of slots, a group of ${GROUP} for each group of threads. A group works on one
+// block of ${BLOCK}×${BLOCK} pixels until all of them have their samples, then takes the next block (plan): the
+// memory does not grow with the image.
 struct PathBuffer {
-  // Pixels of the tile that still have samples to do after this pass
+  // Groups that hold a block with samples still to do, counted by plan in each pass
   busy: atomic<u32>,
+  // Paths with a way to a light to follow in this dispatch
+  queued: atomic<u32>,
   // Samples left out because they were not finite
   dropped: atomic<u32>,
   // Rays given up after MAX_STEPS nodes
   cutoff: atomic<u32>,
-  // Paths with a way to a light to follow in this dispatch
-  queued: atomic<u32>,
+  // Of the step (every block once, to params.samples): the blocks handed out, the passes done, and how many passes
+  // at its end found no group with work
+  next: atomic<u32>,
+  passes: u32,
+  idle: u32,
+  unused: u32,
+  // The block each group holds, plus one (0: none)
+  blocks: array<u32, ${MAX_GROUPS}>,
   paths: array<Path>,
 }
 
@@ -2594,11 +2607,12 @@ fn finite(v: vec3f) -> bool {
 `;
 
 /**
- * The kernels: three, each over all the paths of a slice, take every path one segment further: the walk through the
- * trees for the paths' rays (trace), the surfaces (shade), the walk for the ways to a light (shadow). Each invocation
- * owns one pixel of the tile. A path that ends is added to the pixel's sum and the pixel's next sample starts in the
- * same slot, so a pixel's samples are added in their order whatever the tile or the slice: the image does not depend
- * on how the work is cut up.
+ * The kernels: three, each over the paths of a slice of the pool, take every path one segment further: the walk
+ * through the trees for the paths' rays (trace), the surfaces (shade), the walk for the ways to a light (shadow).
+ * Before them in a pass, plan gives each group of threads without work its next block of pixels. Each invocation
+ * owns one pixel of its group's block. A path that ends is added to the pixel's sum and the pixel's next sample
+ * starts in the same slot, so a pixel's samples are added in their order whichever group has its block and however
+ * large the pool or the slice is: the image does not depend on how the work is cut up.
  */
 export const KERNEL = /* wgsl */ `
 // What one kernel leaves for the next, for a path
@@ -2612,9 +2626,9 @@ struct Work {
 }
 @group(1) @binding(0) var<storage, read_write> work: array<Work>;
 
-// The paths are kept block by block of pixels, so that the threads of a group work on neighbours: rays that meet
-// much the same boxes and triangles keep the group's threads from waiting for each other. A block at the right or
-// lower edge has places outside the image.
+// The places are the pixels block by block, so that the threads of a group work on neighbours: rays that meet much
+// the same boxes and triangles keep the group's threads from waiting for each other. A block at the right or lower
+// edge has places outside the image.
 // The pixel of a place, or NONE outside the image
 fn placePixel(place: u32) -> u32 {
   let across = (params.width + ${BLOCK - 1}u) / ${BLOCK}u;
@@ -2624,11 +2638,65 @@ fn placePixel(place: u32) -> u32 {
   return y * params.width + x;
 }
 
+// The pixel a slot of the pool works on: its place in its group's block, or NONE
+fn slotPixel(slot: u32) -> u32 {
+  let held = state.blocks[slot / ${GROUP}u];
+  if (held == 0u) { return NONE; }
+  return placePixel((held - 1u) * ${GROUP}u + slot % ${GROUP}u);
+}
+
+// One thread for each group of the pool, once a pass: a group whose block has all its samples takes the next block
+// of the step, or none when all are handed out. Which group gets which block is not the same run to run; a pixel's
+// samples do not depend on it.
+@compute @workgroup_size(${GROUP})
+fn plan(@builtin(global_invocation_id) id: vec3u) {
+  let group = id.x;
+  if (group >= arrayLength(&state.paths) / ${GROUP}u) { return; }
+  let held = state.blocks[group];
+  if (held != 0u) {
+    let first = (held - 1u) * ${GROUP}u;
+    for (var i = 0u; i < ${GROUP}u; i++) {
+      let pixel = placePixel(first + i);
+      if (pixel != NONE && u32(accum[pixel].w) < params.samples) {
+        atomicAdd(&state.busy, 1u);
+        return;
+      }
+    }
+    if (${has(FEATURE_CACHE)} && params.samples % ${CACHE_LEAVES}u == ${CACHE_LEAVES - 1}u) {
+      // The block's last samples left light for the cells that no next sample is there to put in them: this does,
+      // before another block's paths take their slots
+      for (var i = 0u; i < ${GROUP}u; i++) {
+        let pixel = placePixel(first + i);
+        if (pixel == NONE) { continue; }
+        let slot = group * ${GROUP}u + i;
+        leave(slot, pixelKey(params.seed, params.frame, pixel), u32(accum[pixel].w), keptOf(slot));
+        keepFor(slot, Kept());
+      }
+    }
+  }
+  let blocks = ((params.width + ${BLOCK - 1}u) / ${BLOCK}u) * ((params.height + ${BLOCK - 1}u) / ${BLOCK}u);
+  var taken = 0u;
+  if (atomicLoad(&state.next) < blocks) {
+    let next = atomicAdd(&state.next, 1u);
+    if (next < blocks) { taken = next + 1u; }
+  }
+  state.blocks[group] = taken;
+  if (taken != 0u) { atomicAdd(&state.busy, 1u); }
+}
+
 @compute @workgroup_size(${GROUP})
 fn trace(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= params.sliceCount) { return; }
   let slot = params.sliceStart + id.x;
-  let pixel = placePixel(params.tileStart + slot);
+  // The line of paths for the third kernel starts each dispatch empty
+  if (id.x == 0u) { atomicStore(&state.queued, 0u); }
+  // The pass, counted once, by the pool's first thread: plan has counted the groups with work, and counts them anew
+  // in the next pass
+  if (slot == 0u) {
+    state.passes += 1u;
+    state.idle = select(0u, state.idle + 1u, atomicExchange(&state.busy, 0u) == 0u);
+  }
+  let pixel = slotPixel(slot);
   if (pixel == NONE) { return; }
   let index = u32(accum[pixel].w);
   if (index >= params.samples) { return; }
@@ -2648,7 +2716,7 @@ fn trace(@builtin(global_invocation_id) id: vec3u) {
 // The end of a path's segment: a path that ended (bounce 0) goes into its pixel's sum
 fn settle(slot: u32, pixel: u32, path: Path) {
   var sum = accum[pixel];
-  var index = u32(sum.w);
+  let index = u32(sum.w);
   if (path.bounce == 0u) {
     if (finite(path.radiance)) {
       sum = vec4f(sum.xyz + path.radiance, sum.w);
@@ -2669,12 +2737,10 @@ fn settle(slot: u32, pixel: u32, path: Path) {
     // the cells when the pixel's next sample starts: this kernel may be the one that walks the trees)
     if (${has(FEATURE_CACHE)}) { work[slot].lamps[0].brings = path.radiance; }
     sum.w += 1.0;
-    index++;
     accum[pixel] = sum;
   } else {
     state.paths[slot].radiance = path.radiance;
   }
-  if (index < params.samples) { atomicAdd(&state.busy, 1u); }
 }
 
 // Only the paths with a way to a light to follow are left for the third kernel, in a line: its groups of threads
@@ -2695,7 +2761,7 @@ fn leave(slot: u32, key: u32, index: u32, kept: Kept) {
 fn shade(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= params.sliceCount) { return; }
   let slot = params.sliceStart + id.x;
-  let pixel = placePixel(params.tileStart + slot);
+  let pixel = slotPixel(slot);
   if (pixel == NONE) { return; }
   let index = u32(accum[pixel].w);
   if (index >= params.samples) { return; }
@@ -2708,7 +2774,7 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
   if (${has(FEATURE_CACHE)} && ((leaves && path.bounce != 0u) || (path.bounce == 0u && index % ${CACHE_LEAVES}u == ${CACHE_LEAVES - 1}u))) {
     kept = keptOf(slot);
     if (path.bounce == 0u) {
-      // A Kept is used once: the slot is another tile's paths' too
+      // A Kept is used once: the slot is another block's paths' too
       leave(slot, key, index, kept);
       keepFor(slot, Kept());
     }
@@ -2741,20 +2807,8 @@ fn shadow(@builtin(global_invocation_id) id: vec3u) {
   cutoffs = 0u;
   if (${has(FEATURE_CAUSTICS)} && ${has(FEATURE_SIDES)}) { lampOwns = work[slot].between; }
   lit(&path, work[slot].lamps);
-  settle(slot, placePixel(params.tileStart + slot), path);
+  settle(slot, slotPixel(slot), path);
   if (cutoffs > 0u) { atomicAdd(&state.cutoff, cutoffs); }
-}
-
-// Where a render stops after a sample that leaves light in the cells, no next sample starts to do it: this does,
-// for a tile's paths, before another tile's take their place
-@compute @workgroup_size(${GROUP})
-fn flush(@builtin(global_invocation_id) id: vec3u) {
-  if (id.x >= params.sliceCount) { return; }
-  let slot = params.sliceStart + id.x;
-  let pixel = placePixel(params.tileStart + slot);
-  if (pixel == NONE) { return; }
-  leave(slot, pixelKey(params.seed, params.frame, pixel), u32(accum[pixel].w), keptOf(slot));
-  keepFor(slot, Kept());
 }
 
 // What the samples left in the cells since the last time goes to what a path may end with
@@ -2793,7 +2847,7 @@ const GUIDE_ROUGHNESS = 0.1;
 @compute @workgroup_size(${GROUP})
 fn guides(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= params.sliceCount) { return; }
-  let pixel = params.tileStart + params.sliceStart + id.x;
+  let pixel = params.sliceStart + id.x;
   let key = pixelKey(params.seed, params.frame, pixel);
   cutoffs = 0u;
   var albedo = vec3f(0.0);
@@ -2881,8 +2935,8 @@ fn guides(@builtin(global_invocation_id) id: vec3u) {
  * is aim.paths paths; a stretch of rounds (GATHER_PHOTONS) goes before the samples with their numbers, which gather
  * its photons, and the photons' grid is emptied for each.
  *
- * It is given the uniform block with other meanings: tileStart is the stretch's first round, sliceStart the
- * dispatch's first path, counted from the stretch's.
+ * Of the uniform block, firstRound is the stretch's first round and sliceStart the dispatch's first path, counted
+ * from the stretch's.
  */
 /** Units of the light's kernel's sums to a unit of radiance */
 export const SPLAT_UNIT = 1024;
@@ -3046,7 +3100,7 @@ fn acrossBalls(direction: vec3f, pick: f32, u1: f32, u2: f32) -> vec4f {
 fn light(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= params.sliceCount) { return; }
   let nth = params.sliceStart + id.x;
-  let round = params.tileStart + nth / aim.paths;
+  let round = params.firstRound + nth / aim.paths;
   let key = pixelKey(params.seed ^ 0x6c696768u, params.frame, nth % aim.paths);
   // What the path is made of is drawn from one sequence (random) for all the paths of all rounds, the path's number
   // in it its index: the paths of a round, and the rounds, fill the lamps and the directions evenly. By dimension:

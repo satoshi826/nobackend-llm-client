@@ -579,6 +579,12 @@ async function runOurs( cfg, canvas, out ) {
 		renderer = await Renderer.create();
 		out.run = { first, ...await renderer.render( scene, camera, options, cfg.schedule, checkpoint ) };
 
+	} else if ( cfg.mode === 'raise' ) {
+
+		// stopped on the way to half the samples, then asked for all of them
+		const first = await renderer.render( scene, camera, { ...options, samples: cfg.spp >> 1 }, { ...cfg.schedule, maxPasses: cfg.stopAfter } );
+		out.run = { first, ...await renderer.render( scene, camera, options, cfg.schedule ) };
+
 	} else {
 
 		// warm-up, then the timed run from the start

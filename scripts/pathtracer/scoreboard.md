@@ -203,9 +203,9 @@ What was kept, each with the same bits run to run (`measure.ts determinism`: all
     chose the three in every scene and took 0% to 23% of a short render (the textured panels: 5.75 ms a sample,
     4.52 without it). Under a picture of the sky the two forms differed in the last bit of 1 to 7 pixels of
     65,536, and the trial chose by time, so two runs could differ: with one form they cannot.
-  - What it costs: 96 bytes more a path (88 MB at 1,280×720 beside the paths' 59 MB; a tile holds two thirds of
-    the pixels where a buffer's limit sets its size). The wait for a render's first two samples in a new page is
-    what it was with the trial (the textured panels 67 ms, the glass balls 110 ms, the sky balls 350 ms).
+  - What it costs: 96 bytes more a path beside the path's own 64 (50 MB and 34 MB for the pool's 524,288 paths,
+    whatever the image's size: "The pool of paths" below). The wait for a render's first two samples in a new
+    page is what it was with the trial (the textured panels 67 ms, the glass balls 110 ms, the sky balls 350 ms).
   - The size of a group of threads is as invisible in the image (16, 64 and 256 give the same bits). 16 takes
     45% longer than 64 here and 256 takes 5% longer, so 64 stays; a choice by timing would need the kernels
     compiled once for each size and is not built.
@@ -243,8 +243,8 @@ SHaRC). It is the one thing here that changes the converged image, and it does n
   or more, with the cell's mean light. The cells learn only from samples that end in no cell, so a cell's error
   is not passed on to other cells.
 - The same bits run to run and however the work is cut up (`measure.ts determinism`, its lines "with the cache of
-  light": a worker, slices, a time budget, tiles, 5, 7 or 16 samples at a time, tiles with 5 or 7 at a time: all
-  the same image). For that the cells take in what the samples left when every pixel has 4, 8 and 16 samples
+  light": a worker, slices, a time budget, a small pool of paths, 5, 7 or 16 samples at a time, a small pool with
+  5 or 7 at a time, stopped part-way and gone on: all the same image). For that the cells take in what the samples left when every pixel has 4, 8 and 16 samples
   and then every 16: a sample reads only what the stretches of samples before its own left.
 - Against a render of 4,096 samples without it (1,280×720, `measure.ts cache`; ms and relMSE at 256 samples;
   "off by" is a 4,096-sample render with the cache against that one: the image's mean, and relMSE beside what
@@ -276,9 +276,9 @@ SHaRC). It is the one thing here that changes the converged image, and it does n
 - A form in which every sample ended in a cell and every sample fed the cells gave much more in the dark rooms
   (time × relMSE −91%) and a mean 3.5% high in the open room, growing with the samples: cells learning from
   cells. Not kept. Nor a form in which the cells took in every 8 passes (a little faster, and the image changed
-  with the tiles and with the samples reached at a time).
-- What it costs and what is missing: two small kernels more to
-  compile; 48 MB of cells and 48 bytes a path; no checkpoints; a fixed number of cells (2^20: two places that
+  with how the work was cut up and with the samples reached at a time).
+- What it costs and what is missing: one small kernel more to
+  compile; 48 MB of cells and 48 bytes a path of the pool; no checkpoints; a fixed number of cells (2^20: two places that
   fall on one cell are found out and the cell is not used); light that the caustics' kernel brings is not in
   the cells; a camera that moves starts the cells again. Renders without it: the same bits, and the bench's
   times within its spread (±2% from one session to another).
@@ -289,7 +289,8 @@ far (as relMSE counts it) and how many segments its path took. When every pixel 
 if (spread with it over spread without) × (segments with it over segments without) × 1.1 is under 1, and else
 the render goes on with the kernels that have none of its code. The sums are whole numbers of the samples
 themselves, so the choice, and the image, are the same run to run and however the work is cut up (`measure.ts
-determinism`: a scene where it stays and one where it goes, each run twice, in tiles, 5 and 7 samples at a time).
+determinism`: a scene where it stays and one where it goes, each run twice, with a small pool of paths, 5 and 7
+samples at a time).
 1.1 is the cache's own work where it ends no path, measured here (1.09 to 1.16 on an M2 Max; `CACHE_COST`).
 
 Time × relMSE against the render without the cache (`measure.ts cache`, a new page for each render):
@@ -414,7 +415,7 @@ the floor seen directly around the ball's and the ring's caustics, the part this
   A point light against a 2 cm ball that sends the same light: 0.7% apart (the ball's triangles are that much less
   than a ball). The sun in an upright mirror at 45°: the patch on the floor is 2.0003 times the floor beside it
   (2 is right).
-- **The same bits** twice, also with other tiles and four samples at a time, in all nine scenes: the kernel's sums
+- **The same bits** twice, also with a small pool of paths and four samples at a time, in all nine scenes: the kernel's sums
   are whole numbers (1/1024 of a unit, rounded up or down by chance), 64 bits a colour, added atomically.
 - **What it costs.** Nothing where it has nothing to do: without a link, or with only the sky or large lamps, the
   scene's shader is the one it had (sky balls and glass balls: the same bits and times on and off). Where it works:
@@ -1502,10 +1503,11 @@ Each of these gives the image of the first run bit for bit, on the same machine 
 
 - a second run
 - in a worker, with an OffscreenCanvas
-- slices of 4,096 pixels; the whole image a dispatch; tiles of 10,000 pixels; tiles of 7,777 pixels with slices of
-  1,024; a time budget of 2 ms a dispatch
+- slices of 4,096 paths; a path for every pixel and the whole pool a dispatch; pools of 10,000 and of 1,024 paths;
+  a pool of 7,777 paths with slices of 1,024; a time budget of 2 ms
 - stopped after 5 passes, read back, and gone on in a new device
-- reached 16 samples at a time; reached 5 samples at a time in tiles of 10,000 pixels
+- stopped on the way to 32 samples (after 5 passes, and after 40) and then taken to 64
+- reached 16 samples at a time; reached 5 samples at a time with a pool of 10,000 paths
 - limits faked down to the defaults
 - the scenes with textures and with stage 3b's materials, cut up differently
 
@@ -1522,8 +1524,50 @@ Another seed gives another image.
 - Unverified on real devices: no phone has drawn it. `trial/phone.html` is the page for that (README.md); until
   then WebKit on the Mac is the check.
 
-## How the work is cut up (time only; the image is the same)
+## The pool of paths, and how the work is cut up (time and memory only; the image is the same)
 
-Cornell box, 1280×720, ms a sample, median of 3: the whole image a dispatch 16.7; whether the tile is finished
-looked at every 4 passes 17.0, every 16 passes 16.5 (the default is 8); slices of 65,536 pixels 30.0; time budget
-of 30 ms 17.0. The renderer's default is the time budget.
+The kernels hold a fixed number of paths, 524,288 unless the schedule says otherwise (`Schedule.poolPaths`): 34 MB
+of paths and 50 MB of what the kernels leave for each other, whatever the image's size. A group of 64 threads has
+one 8×8 block of pixels at a time and takes the next when all the block's pixels have their samples (the kernel
+`plan`, once a pass). Before, a render held a path for every pixel, up to the 1.4 million a buffer of the default
+limits holds: 147 MB at 1,280×720, 224 MB at 3,840×2,160.
+
+ms a sample by the paths of the pool (16 samples at 1,280×720, median of 3; 8 samples at 3,840×2,160, the faster
+of 2), and the peak of the GPU's buffers. One session, the form before measured in it:
+
+| | 65,536 | 131,072 | 262,144 | 524,288 | 1,048,576 | before: a path for every pixel |
+|---|---|---|---|---|---|---|
+| The textured panels, 1,280×720 | 5.57 | 4.59 | 4.43 | 4.61 | 4.85 | 5.08 |
+| The glass balls | 20.5 | 17.2 | 16.3 | 16.3 | 16.7 | 17.3 |
+| The sky balls (with the light's kernel) | 63.4 | 57.0 | 56.4 | 55.5 | 53.8 | 55.5 |
+| Sponza | 37.1 | 32.0 | 29.7 | 28.2 | 27.7 | 27.6 |
+| The peak, the textured panels | 24 MiB | 34 MiB | 54 MiB | 94 MiB | 155 MiB | 155 MiB |
+| The textured panels, 3,840×2,160 | | | 37.4 | 39.2 | 38.0 | 42.2 |
+| The glass balls | | | 143.8 | 138.5 | 136.1 | 144.6 |
+| Sponza | | | 253.1 | 240.7 | 232.3 | 239.1 |
+| The peak, the textured panels | | | 167 MiB | 207 MiB | 287 MiB | 340 MiB |
+
+- **The default, 524,288 paths**: Sponza takes 2% longer than with a path for every pixel at 1,280×720 and 1% at
+  3,840×2,160; the other scenes take 0% to 10% less. Half as many paths take 6% longer in Sponza (long walks
+  through the trees), a quarter 14%, an eighth 32%.
+- **How the passes go to the GPU.** In lists of commands about the time budget long (30 ms), four lists before the
+  counters are read back; as many passes as the last step took for as many samples, and one more, which finds no
+  work left. Measured: a list for each pass takes 1.5% to 5% longer; a read-back for each list 2% to 3% longer
+  than one for four (the GPU has no work for most of a millisecond); a pass that finds no work costs about 50 µs.
+- **Samples reached one at a time** (16 steps, 1,280×720): the textured panels 6.06 ms a sample (before 6.47), the
+  glass balls 22.0 (22.8), Sponza 34.2 (35.3). Each step ends with a read-back.
+- **Within a step** the blocks are finished one after another, so a render stopped part-way has pixels with
+  different numbers of samples. A caller that shows the image as it gathers asks for a few samples at a time:
+  between two calls every pixel has the same number.
+- **The wait for the first two samples** in a new page, compiling included: the textured panels 59 ms, the glass
+  balls 111 ms, the sky balls 372 ms, the small lamp's caustic 257 ms. As before within its spread (back to back,
+  twice each: the glass balls 120 and 123 ms against 122 and 112, the caustic 272 and 258 against 267 and 311,
+  the sky balls 387 and 382 against 386 and 363).
+- **What still grows with the image**: the image's sums, 16 bytes a pixel (133 MB at 3,840×2,160; a buffer of the
+  default limits holds 8.3 million pixels); where the light's kernel works, its sums (32 bytes a pixel) and its
+  photons (24 bytes a pixel). A render with caustics at 3,840×2,160 is refused: its sums are 265 MB and a buffer
+  holds 128 MiB.
+- **Unverified**: other GPUs. A smaller one may do as well with a smaller pool; no phone has run it.
+- The Cornell box, 1,280×720, ms a sample, median of 3 (`measure.ts schedule`): the default 17.3; a pool of 65,536
+  paths 21.3, of 131,072 18.4, of 262,144 18.1; a path for every pixel 19.2; the default pool in slices of 65,536
+  paths 27.1.

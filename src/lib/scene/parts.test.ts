@@ -19,7 +19,6 @@ const widthOf = (n: { listChildren(): { getMesh(): { listPrimitives(): { getAttr
 describe('placePart', () => {
   it('places a part under a node of its own that names its source', () => {
     const scene = new Document();
-    scene.createBuffer();
     const [holder] = placePart(scene, part(1), 'parts/chair.glb');
     expect(holder?.getName()).toBe('chair');
     expect(holder?.getExtras()).toEqual({ source: 'parts/chair.glb' });
@@ -43,5 +42,8 @@ describe('placePart', () => {
     expect(root.listMeshes()).toHaveLength(1);
     expect(root.listMaterials().map((m) => m.getRoughnessFactor())).toEqual([0.9]);
     expect(root.listScenes()).toHaveLength(1);
+    // One buffer, the scene's: one .bin beside the .gltf
+    expect(root.listBuffers()).toHaveLength(1);
+    expect(root.listAccessors().every((a) => a.getBuffer() === root.listBuffers()[0])).toBe(true);
   });
 });

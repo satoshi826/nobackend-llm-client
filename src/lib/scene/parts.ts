@@ -3,7 +3,7 @@
 // what it was under each such node: the node keeps where it stands and what it is called, and the scene keeps its
 // materials of the same names, so what the scene's author and the user set there stays. On glTF-Transform's core
 // alone: a node script in the shell runs it too (sandbox/gltf-app.ts).
-import { Document, Extension, Mesh, Node, Property, Root, TextureInfo } from '@gltf-transform/core';
+import { Buffer, Document, Extension, Mesh, Node, Property, Root, TextureInfo } from '@gltf-transform/core';
 
 /**
  * Copies every property of `source` into `target` and tells which target property stands for which source one.
@@ -87,7 +87,10 @@ function holdersOf(scene: Document, source: string, name: string): Node[] {
  */
 export function placePart(scene: Document, part: Document, source: string, name = source.replace(/^.*\//, '').replace(/\.[^.]*$/, '')): Node[] {
   const holders = holdersOf(scene, source, name);
-  const kept = new Map(scene.getRoot().listMaterials().map((m) => [m.getName(), m]));
+  const root = scene.getRoot();
+  const kept = new Map(root.listMaterials().map((m) => [m.getName(), m]));
+  // The scene keeps its data in one buffer (one .bin beside a .gltf), however often a part is built again
+  const buffer = root.listBuffers()[0] ?? scene.createBuffer();
   for (const holder of holders) {
     for (const child of holder.listChildren()) child.traverse((n) => n.dispose());
     holder.setMesh(null);
@@ -105,6 +108,11 @@ export function placePart(scene: Document, part: Document, source: string, name 
         }
       // The part's own scenes give way to the scene's
       if (from.propertyType === 'Scene') to.dispose();
+    }
+    for (const to of counterpart.values()) {
+      if (!(to instanceof Buffer) || to === buffer) continue;
+      for (const a of root.listAccessors()) if (a.getBuffer() === to) a.setBuffer(buffer);
+      to.dispose();
     }
   }
   dropUnused(scene);

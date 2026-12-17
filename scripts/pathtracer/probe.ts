@@ -272,7 +272,8 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
     const d = [f(4), f(5), f(6)] as const;
     const radiance = environmentRadiance(skyAt, d);
     const pdf = environmentPdf(skyAt, d);
-    const apart = Math.max(Math.abs(g(3) - picked.pdf) / picked.pdf, Math.abs(g(7) - pdf) / pdf);
+    // (a direction outside the part of the sky that is picked has no density on either side)
+    const apart = Math.max(Math.abs(g(3) - picked.pdf) / picked.pdf, g(7) === pdf ? 0 : Math.abs(g(7) - pdf) / pdf);
     if (apart > 0.01) {
       sky.edges++;
       continue;

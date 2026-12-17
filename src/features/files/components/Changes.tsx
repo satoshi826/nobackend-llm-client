@@ -13,7 +13,7 @@ import { messageOf } from '../../../lib/parse';
 import { isModel } from '../../../lib/sandbox/view-3d-options';
 import { Diff } from '../../../components/Diff';
 import { Badge, Bone, Button, Chevron, Collapse, cx, Icon, Spinner, type IconName } from '../../../components/ui';
-import { openPreview } from '../../../state/preview';
+import { openPane } from '../../../state/pane';
 import { filesVersion } from '../../../state/stored';
 import { showToast } from '../../../state/ui';
 import type { FileChange } from '../tools';
@@ -138,7 +138,7 @@ function ChangeRow({ c }: { c: FileChange }) {
   return (
     <div class="px-3 py-1.5 text-xs">
       <div class="flex min-h-7 flex-wrap items-center gap-x-3 gap-y-1">
-        <button type="button" class="flex min-w-0 items-center gap-1.5 rounded-md text-left hover:text-ink-strong" aria-label={t('change.open', { name })} onClick={() => openPreview([{ fileId: c.fileId }])}>
+        <button type="button" class="flex min-w-0 items-center gap-1.5 rounded-md text-left hover:text-ink-strong" aria-label={t('change.open', { name })} onClick={() => openPane(c.fileId)}>
           <Icon name={ICONS[kind]} class="size-3.5 shrink-0 text-muted" />
           <span class="min-w-0 truncate text-sm text-ink" data-tip={name}>
             {name}
@@ -189,7 +189,7 @@ export function FileShown({ fileId, at, label }: { fileId: string; at: number | 
   const name = file.path;
   return (
     <div class={cx('flex gap-3 rounded-xl border bg-glass p-2', isCurrent ? 'border-line-strong' : 'border-line')}>
-      <Visual kind={kind} name={name} picture={picture} image={image} onOpen={() => openPreview([{ fileId }])} />
+      <Visual kind={kind} name={name} picture={picture} image={image} onOpen={() => openPane(fileId)} />
       <div class="flex min-w-0 flex-1 flex-col items-start gap-1">
         <div class="flex w-full min-w-0 items-center gap-2">
           <span class="min-w-0 truncate text-sm font-medium text-ink-strong">{label}</span>
@@ -225,7 +225,7 @@ export function FileLink({ path, label, messageId, alone }: FileLinkProps) {
   if (!file) return alone ? <p>{label}</p> : <>{label}</>;
   if (!alone)
     return (
-      <button type="button" class="text-accent-text underline underline-offset-2 hover:text-ink-strong" data-tip={file.path} onClick={() => openPreview([{ fileId: file.id }])}>
+      <button type="button" class="text-accent-text underline underline-offset-2 hover:text-ink-strong" data-tip={file.path} onClick={() => openPane(file.id)}>
         {label}
       </button>
     );

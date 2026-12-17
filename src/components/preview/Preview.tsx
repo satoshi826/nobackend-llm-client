@@ -18,8 +18,8 @@ import { Icon, IconButton, Placeholder, cx } from '../ui';
 import { t } from './messages';
 import { leavePreview, stepFromPreview } from './unsaved';
 
-/** Where in the bar an item's own parts go */
-const Slots = createContext<{ title: HTMLElement; actions: HTMLElement; place: HTMLElement } | null>(null);
+/** Where in the bar an item's own parts go (the preview's, or the pane's: Pane.tsx) */
+export const Slots = createContext<{ title: HTMLElement; actions: HTMLElement; place: HTMLElement } | null>(null);
 
 /** What an item puts in the preview's bar: its name, what can be done with it, and where it is (under its name) */
 export function PreviewBar({ title, actions, place }: { title: ComponentChildren; actions?: ComponentChildren; place?: ComponentChildren }) {

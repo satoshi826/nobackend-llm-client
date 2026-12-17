@@ -10,10 +10,10 @@
 // - what stays moves from where it was to where it is now (a reflow's rows: FLIP).
 // So the change is made in the press's task, and the page shows it and takes presses as it moves. Nothing moves under
 // reduced motion or in a hidden page.
-import { DRAWER_WIDTHS, sidebarOpen } from './ui';
+import { DRAWER_WIDTHS, sidebarFolded, sidebarOpen } from './ui';
 
 /** Parts that go in, come back or swap, each the element of class motion-<part> */
-export type Part = 'main' | 'chat' | 'preview' | 'settings';
+export type Part = 'main' | 'chat' | 'preview' | 'settings' | 'pane';
 /** Where the next of a list is, as the list runs on screen; null: the items have no order */
 export type Toward = 'up' | 'down' | 'left' | 'right' | null;
 /**
@@ -33,8 +33,8 @@ let pressedAt = -Infinity;
 if (typeof window !== 'undefined') for (const type of ['pointerdown', 'keydown', 'popstate']) addEventListener(type, () => (pressedAt = performance.now()), true);
 export const pressed = () => performance.now() - pressedAt < 1000;
 
-/** The phone's drawer is open over the screen */
-const underDrawer = () => sidebarOpen.peek() && matchMedia(DRAWER_WIDTHS).matches;
+/** The drawer is open over the screen (on a phone, or the sidebar folded beside the pane) */
+const underDrawer = () => sidebarOpen.peek() && (matchMedia(DRAWER_WIDTHS).matches || sidebarFolded.peek());
 
 /**
  * Until an animation of the element's own (not of one inside it) ends, or, checked every `ms`, none of its own is

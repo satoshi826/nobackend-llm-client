@@ -11,6 +11,7 @@ import { lazyComponent } from '../../../components/lazy';
 import { answerChanges } from '../changes';
 import { MediaThumb } from '../../../components/media/Thumb';
 import { openPreview } from '../../../state/preview';
+import { openPane } from '../../../state/pane';
 import { filesVersion } from '../../../state/stored';
 import { parseFileToolDetails, PREVIEW_3D, PREVIEW_PAGE, type FileChange } from '../tools';
 import { INSPECT_VIEWS } from '../../../lib/sandbox/client';
@@ -64,7 +65,7 @@ function FileCard({ p }: { p: ToolPart }) {
         <button
           type="button"
           class="flex w-full items-center gap-2 rounded-lg border border-line bg-glass px-3 py-2 text-left hover:bg-glass-strong"
-          onClick={() => openPreview([{ fileId: id }])}
+          onClick={() => openPane(id)}
         >
           <Icon name="file" class="size-5 shrink-0 text-accent-text" />
           <span class="min-w-0 flex-1">
@@ -164,7 +165,7 @@ export function UserAttachments({ m }: { m: MessageRecord }) {
 function AttachedImage({ a }: { a: NonNullable<MessageRecord['attachments']>[number] }) {
   const file = useFile(a.fileId);
   if (!file) return <AttachmentChip a={a} />;
-  return <MediaThumb fileId={a.fileId} alt={a.name} class="size-16 border border-line" onOpen={() => openPreview([{ fileId: a.fileId }])} />;
+  return <MediaThumb fileId={a.fileId} alt={a.name} class="size-16 border border-line" onOpen={() => openPane(a.fileId)} />;
 }
 
 /** A file sent with a message: opens it, or says it was deleted (what was sent stays in the message) */
@@ -185,7 +186,7 @@ function AttachmentChip({ a }: { a: NonNullable<MessageRecord['attachments']>[nu
       type="button"
       class="inline-flex max-w-full items-center gap-1 rounded-full border border-line bg-glass px-2 py-0.5 text-xs text-ink hover:border-line-strong hover:bg-glass-strong"
       data-tip={title}
-      onClick={() => openPreview([{ fileId: a.fileId }])}
+      onClick={() => openPane(a.fileId)}
     >
       {inner}
     </button>

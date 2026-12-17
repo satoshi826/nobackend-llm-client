@@ -506,7 +506,8 @@ details[open] > summary::before { rotate: 45deg; }
 @keyframes layer-fade-out { to { opacity: 0; } }
 [data-motion-out^='layer-'] { animation: layer-out var(--layer-out) ease-in both; }
 [data-motion-out='layer-sheet'], [data-motion-out='layer-dialog'] { animation-name: layer-fade-out; }
-@media (max-width: 767px) and (prefers-reduced-motion: no-preference) {
+/* A drawer on a phone, and the sidebar folded beside the pane (state/pane.ts) */
+@media (prefers-reduced-motion: no-preference) {
   .drawer { transition: translate var(--layer-out) ease-in; }
   .drawer.is-open { transition: translate var(--layer) var(--ease-out); }
 }

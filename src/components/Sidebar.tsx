@@ -4,6 +4,7 @@ import { flushSync, memo } from 'preact/compat';
 import { signal, useComputed } from '@preact/signals';
 import { holdInert, useDialog } from './dialog';
 import { useDrawerDrag } from './drawer-drag';
+import { WidthHandle } from './WidthHandle';
 import { reflow, swap, towardIn } from '../state/motion';
 import type { Conversation } from '../lib/db/schema';
 import { conversations, countMadeIn, currentId, openConversation, removeConversation, showChat, startNewChat, updateConversation } from '../state/conversations';
@@ -12,7 +13,7 @@ import { runs, stopGeneration } from '../state/runs';
 import { clearLeftoverLocalKeys, leftoverLocalKeys } from '../state/keys';
 import { dataLock, lockNow } from '../state/lock';
 import { newerBuild } from '../state/version';
-import { composerFocus, DRAWER_WIDTHS, mainView, openSettings, showToast, sidebarOpen, sidebarTab } from '../state/ui';
+import { composerFocus, DRAWER_WIDTHS, mainView, openSettings, showToast, sidebarFolded, sidebarOpen, sidebarTab } from '../state/ui';
 import { atList } from '../state/router';
 import { DEFAULT_SETTINGS, SIDEBAR_WIDTH, saveSettings, settings } from '../state/settings';
 import { touchDevice } from './device';
@@ -272,58 +273,6 @@ function Chats() {
   );
 }
 
-/**
- * The sidebar's right edge on wide screens: dragged (or moved with the arrow keys) it sets the width, saved when let
- * go; a double click puts the default back
- */
-function WidthHandle({ width, onWidth }: { width: number; onWidth(w: number): void }) {
-  const fit = (w: number) => Math.round(Math.max(SIDEBAR_WIDTH.min, Math.min(SIDEBAR_WIDTH.max, w)));
-  const save = (w: number) => void saveSettings({ sidebarWidth: fit(w) });
-  return (
-    <div
-      role="separator"
-      aria-orientation="vertical"
-      aria-label={t('side.resize')}
-      aria-valuenow={width}
-      aria-valuemin={SIDEBAR_WIDTH.min}
-      aria-valuemax={SIDEBAR_WIDTH.max}
-      tabIndex={0}
-      class="group/edge absolute inset-y-4 -right-2.5 z-10 hidden w-2 cursor-col-resize touch-none justify-center outline-none md:flex"
-      onPointerDown={(e) => {
-        if (e.button !== 0) return;
-        e.preventDefault();
-        const el = e.currentTarget;
-        el.setPointerCapture(e.pointerId);
-        const from = e.clientX;
-        let w = width;
-        const move = (m: PointerEvent) => onWidth((w = fit(width + m.clientX - from)));
-        const up = () => {
-          el.removeEventListener('pointermove', move);
-          el.removeEventListener('pointerup', up);
-          el.removeEventListener('pointercancel', up);
-          save(w);
-        };
-        el.addEventListener('pointermove', move);
-        el.addEventListener('pointerup', up);
-        el.addEventListener('pointercancel', up);
-      }}
-      onDblClick={() => {
-        onWidth(DEFAULT_SETTINGS.sidebarWidth);
-        save(DEFAULT_SETTINGS.sidebarWidth);
-      }}
-      onKeyDown={(e) => {
-        const by = e.key === 'ArrowLeft' ? -16 : e.key === 'ArrowRight' ? 16 : 0;
-        if (!by) return;
-        e.preventDefault();
-        onWidth(fit(width + by));
-        save(width + by);
-      }}
-    >
-      <span class="h-full w-0.5 rounded-full bg-transparent transition-colors group-hover/edge:bg-line-strong group-focus-visible/edge:bg-accent group-active/edge:bg-accent" />
-    </div>
-  );
-}
-
 export function Sidebar() {
   const asideRef = useRef<HTMLElement>(null);
   const scrimRef = useRef<HTMLDivElement>(null);
@@ -332,7 +281,8 @@ export function Sidebar() {
   const saved = settings.value.sidebarWidth;
   const width = dragged ?? saved;
   useEffect(() => setWidth(null), [saved]);
-  const mobile = useMediaQuery(DRAWER_WIDTHS);
+  // A drawer on a phone, and beside the pane below 1280 px (state/pane.ts)
+  const mobile = useMediaQuery(DRAWER_WIDTHS) || sidebarFolded.value;
   // On phones the sidebar is a drawer: a dialog while open, and out of the tab order while closed (both as it is drawn,
   // as useDialog does, so that it is no longer inert when the dialog moves the focus into it). Shown as the chat list
   // under the screen, it is not a layer: Back from it leaves the app
@@ -347,19 +297,27 @@ export function Sidebar() {
 
   return (
     <>
-      {open && <div ref={scrimRef} data-dialog-backdrop class="drawer-scrim backdrop fixed inset-0 z-20 md:hidden" onClick={() => (sidebarOpen.value = false)} />}
+      {open && mobile && <div ref={scrimRef} data-dialog-backdrop class="drawer-scrim backdrop fixed inset-0 z-20" onClick={() => (sidebarOpen.value = false)} />}
       <aside
         ref={asideRef}
         class={cx(
-          // On a phone a drawer, which comes in from its edge and goes back to it (styles.css .drawer, §3.5 `layer`)
-          'drawer panel fixed inset-y-0 left-0 z-30 flex w-72 flex-col rounded-r-[22px] md:glass md:relative md:w-(--sidebar-w) md:shrink-0 md:translate-x-0 md:rounded-[22px] md:shadow-none',
-          open ? 'is-open translate-x-0' : '-translate-x-full'
+          // As a drawer, it comes in from its edge and goes back to it (styles.css .drawer, §3.5 `layer`)
+          'flex flex-col',
+          mobile ? 'drawer panel fixed inset-y-0 left-0 z-30 w-72 rounded-r-[22px]' : 'glass relative w-(--sidebar-w) shrink-0 rounded-[22px]',
+          mobile && (open ? 'is-open translate-x-0' : '-translate-x-full')
         )}
         style={{ '--sidebar-w': `${width}px` }}
         data-tip-beside
         aria-label={t('side.label')}
       >
-        <WidthHandle width={width} onWidth={setWidth} />
+        {!mobile && (<WidthHandle
+          width={width}
+          bounds={{ ...SIDEBAR_WIDTH, default: DEFAULT_SETTINGS.sidebarWidth }}
+          label={t('side.resize')}
+          edge="right"
+          onWidth={setWidth}
+          onSave={(w) => void saveSettings({ sidebarWidth: w })}
+        />)}
         {sidebarTabs.length > 0 && (
           <Segmented
             label={t('side.tabsLabel')}

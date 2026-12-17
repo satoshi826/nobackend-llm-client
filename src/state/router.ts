@@ -2,7 +2,7 @@
 // Features register theirs, so restoring the page after a reload does not need to know every kind of screen.
 import { batch, effect, signal } from '@preact/signals';
 import { fieldsOf } from '../lib/parse';
-import { DRAWER_WIDTHS, sidebarOpen } from './ui';
+import { DRAWER_WIDTHS, sidebarFolded, sidebarOpen } from './ui';
 import { nav } from './motion';
 
 export interface Route {
@@ -164,7 +164,7 @@ export function closeLayers() {
 }
 
 /** Whether a layer (a dialog, a menu, the preview) is open over the screen and the phone's drawer, the drawer itself not counted */
-export const layerOverDrawer = () => layers.length > (sidebarOpen.peek() && !atList.peek() && isPhone() ? 1 : 0);
+export const layerOverDrawer = () => layers.length > (sidebarOpen.peek() && !atList.peek() && (isPhone() || sidebarFolded.peek()) ? 1 : 0);
 
 /** Resolved once the history matches the layers open */
 export async function historySettled(): Promise<void> {

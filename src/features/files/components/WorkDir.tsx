@@ -12,7 +12,7 @@ import { AGENTS_MD } from '../../../lib/model-path';
 import { pathKey } from '../../../lib/paths';
 import { formatChanged } from '../../../lib/i18n';
 import { currentInstructions } from '../../../state/instructions';
-import { openPreview } from '../../../state/preview';
+import { openPane } from '../../../state/pane';
 import { createFolder, dropWorkDir, giveWorkDir, openFolder, shownWorkDir, unsent, workDirChoices } from '../state';
 import { t } from '../messages';
 import { t as tc } from '../../../components/messages';
@@ -75,7 +75,7 @@ function Folder({ conv, path }: { conv: Conversation; path: string }) {
         )}
       </span>
       {agents && (
-        <Button class={CONTROL} title={t('workDir.agentsTitle')} aria-label={t('workDir.agentsLabel')} onClick={() => openPreview([{ fileId: agents.id }])}>
+        <Button class={CONTROL} title={t('workDir.agentsTitle')} aria-label={t('workDir.agentsLabel')} onClick={() => openPane(agents.id)}>
           <Icon name="book" class="size-3.5 shrink-0" />
           {/* Its name where there is room; on a phone the mark alone */}
           <span class="hidden md:inline">{AGENTS_MD}</span>

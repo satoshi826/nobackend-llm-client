@@ -29,7 +29,7 @@ console.log('wrote table.glb', THREE.REVISION);
 export const model3d: Flow = {
   name: 'model-3d',
   label:
-    "with the sandbox's network on None: a node script imports three and its GLTFExporter by name and writes table.glb → gltf-transform inspect gives its numbers in meters and no warning → preview_3d shows it from four sides, its card showing the views → a page imports three and an addon by the same names → ask_user shows the model (with a picture of its view) and the page side by side, and the answer chosen and typed goes back as its result → opened from the Files tab it shows in a 3D view, turned by a drag and by its buttons, and its card then shows a picture of it",
+    "with the sandbox's network on None: a node script imports three and its GLTFExporter by name and writes table.glb → gltf-transform inspect gives its numbers in meters and no warning → preview_3d shows it from four sides, its card showing the views → a page imports three and an addon by the same names → ask_user shows the model (with a picture of its view) and the page side by side; the model opens in the pane beside the chat, and the answer chosen and typed goes back as its result → opened from the Files tab it shows in a 3D view, turned by a drag and by its buttons, and its card then shows a picture of it",
   async run({ page, url, a11y, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -91,6 +91,15 @@ export const model3d: Flow = {
     await until('the option to show a picture of the model', async () => (await asking.getByRole('button', { name: /The model/ }).locator('img').count()) > 0, 30_000);
     await a11y('question');
     await shot('question');
+    // A file shown with an option opens in the pane beside the chat (on a phone, in a sheet over the input box), and the
+    // question stays to be answered
+    await asking.getByRole('button', { name: /^Open .*table\.glb$/ }).click();
+    const pane = page.getByRole('complementary', { name: 'File' });
+    await pane.getByText('table.glb', { exact: true }).waitFor({ timeout: 30_000 });
+    await a11y('pane');
+    await shot('pane');
+    await pane.getByRole('button', { name: 'Close', exact: true }).click();
+    await pane.waitFor({ state: 'detached' });
     await asking.getByRole('button', { name: /The model/ }).click();
     await latest(page).getByRole('textbox', { name: 'Answer "What wood should it be?" in your own words' }).fill('Pale ash');
     await latest(page).getByRole('button', { name: 'Send answer' }).click();

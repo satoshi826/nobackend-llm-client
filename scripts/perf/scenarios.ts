@@ -190,6 +190,22 @@ export const SCENARIOS: Scenario[] = [
     }
   },
   {
+    name: 'pane',
+    label: 'A file opened from its card in the chat into the pane beside it, another one named in the same answer opened in its place, and the pane closed',
+    async run(probe, base, cpu) {
+      await prepare(probe, base, cpu, { changes: CHANGES });
+      const last = `[data-message-id="perf-changes-a${CHANGES - 1}"]`;
+      await probe.load(`${base}/#/c/perf-changes`, `!!document.querySelector('${last} .md button[aria-label]')`);
+      const out: Record<string, Metrics> = {};
+      const shows = (name: string) => `!!document.querySelector('aside.motion-pane')?.textContent?.includes('${name}') && !!document.querySelector('aside.motion-pane .md, aside.motion-pane pre')`;
+      out.open = await probe.action(() => probe.page.locator(`${last} .md button[aria-label]`).first().click(), shows('notes.md'));
+      out.switch = await probe.action(() => probe.page.locator(`${last} .md button`, { hasText: 'the plan' }).click(), shows('plan.md'));
+      out.close = await probe.action(() => probe.page.getByRole('complementary', { name: 'File' }).getByRole('button', { name: 'Close', exact: true }).click(), `!document.querySelector('aside.motion-pane')`);
+      out.heap = { heap: await probe.heap() };
+      return out;
+    }
+  },
+  {
     name: 'ask',
     label: "A model's four questions of four options each, shown on the call's card while the answer waits, and an option chosen",
     async run(probe, base, cpu) {

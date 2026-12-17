@@ -14,6 +14,7 @@ import { isStreaming, stopGeneration } from '../../state/runs';
 import { sendMessage } from '../../state/generation';
 import { needsSetup } from '../../state/setup';
 import { composerFocus } from '../../state/ui';
+import { keyboardUp, messageSent } from '../../state/pane';
 import { activeComposerMode, collectComposerExtras, visibleComposerAddons, type ComposerApi } from '../extensions';
 import { Icon, IconButton, cx } from '../ui';
 import { touchDevice } from '../device';
@@ -86,6 +87,7 @@ export function Composer() {
     if (!active && needsSetup()) return;
     const sent = text;
     setText('');
+    messageSent();
     if (active) return void active.mode.send(sent, conv);
     // Not sent (e.g. it could not be saved): what was typed comes back to its conversation's box, unless something new
     // was typed there meanwhile
@@ -148,6 +150,8 @@ export function Composer() {
           value={text}
           placeholder={placeholder}
           aria-label={t('composer.label')}
+          // On a phone the keyboard takes the screen's lower half: a sheet at half folds to its bar (state/pane.ts)
+          onFocus={keyboardUp}
           class={cx('block max-h-60 min-w-0 flex-1 resize-none bg-transparent py-1 font-body text-[15px] leading-6 text-ink-strong outline-none placeholder:text-faint', inside.length || Mode?.Start ? 'pr-1 pl-0' : 'px-2.5')}
           onPaste={(e) => {
             const files = [...(e.clipboardData?.files ?? [])];

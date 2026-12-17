@@ -111,6 +111,7 @@ async function seedChanges(n: number, now: number) {
   const path = 'changes/notes.md';
   let text = fileText(1);
   let f = await createFile(newFile({ id: 'perf-changed', path, origin: { kind: 'made' }, text, by: 'model', conversationId: id }), text);
+  await createFile(newFile({ id: 'perf-plan', path: 'changes/plan.md', origin: { kind: 'made' }, text: fileText(2), by: 'model', conversationId: id }), fileText(2));
   let parent: string | null = null;
   for (let i = 0; i < n; i++) {
     const before = f.current.at;
@@ -121,8 +122,9 @@ async function seedChanges(n: number, now: number) {
     const at = now - (n - i) * 60_000;
     const edit: Part = { type: 'tool', toolCallId: `${id}-t${i}`, name: 'edit_file', argsText: '{}', input: { path: 'notes.md' }, state: 'output-available', uiDetails: { fileId: f.id, name: path, change: { before, after: f.current.at } } };
     await repo.putMessage(message(`${id}-q${i}`, id, parent, 'user', `Change line ${i % 20}.`, at));
-    // Every fifth answer, the last among them, shows the file it changed (a link alone on its line: a card)
-    const a = message(`${id}-a${i}`, id, `${id}-q${i}`, 'assistant', `Changed line ${i % 20}.${i % 5 === 4 ? '\n\n[The notes](notes.md)' : ''}`, at + 1000);
+    // Every fifth answer, the last among them, shows the file it changed (a link alone on its line: a card), and names
+    // another in a sentence (a link)
+    const a = message(`${id}-a${i}`, id, `${id}-q${i}`, 'assistant', `Changed line ${i % 20}.${i % 5 === 4 ? ' It follows [the plan](plan.md).\n\n[The notes](notes.md)' : ''}`, at + 1000);
     await repo.putMessage({ ...a, parts: [...a.parts, edit] });
     parent = a.id;
   }

@@ -4,7 +4,7 @@
 import { useState } from 'preact/hooks';
 import type { ToolPart } from '../../../components/extensions';
 import { Badge, Button, cx, Icon, TextField } from '../../../components/ui';
-import { openPreview } from '../../../state/preview';
+import { openPane } from '../../../state/pane';
 import { pendingQuestions, type Answer, type AskedFile, type AskedQuestion } from '../../../state/questions';
 import { parseAskDetails } from '../tools';
 import { FileShown, FileThumb } from './Changes';
@@ -110,8 +110,8 @@ function Opens({ files }: { files: AskedFile[] }) {
     <button
       type="button"
       class="absolute top-2.5 right-2.5 grid size-7 place-items-center rounded-full border border-line bg-glass-strong text-ink hover:border-line-strong"
-      aria-label={t('change.open', { name: files.map((f) => f.path).join(', ') })}
-      onClick={() => openPreview(files.map((f) => ({ fileId: f.fileId })))}
+      aria-label={t('change.open', { name: files[0]?.path ?? '' })}
+      onClick={() => files[0] && openPane(files[0].fileId)}
     >
       <Icon name="expand" class="size-3.5" />
     </button>

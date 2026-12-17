@@ -69,6 +69,8 @@ export interface Settings {
   smoothScroll: boolean;
   /** Width of the sidebar on wide screens, in px (SIDEBAR_WIDTH bounds it) */
   sidebarWidth: number;
+  /** Width of the pane beside the chat on wide screens, in px (at least PANE_MIN_WIDTH; the chat keeps CHAT_MIN_WIDTH) */
+  paneWidth: number;
   /** Show reply suggestions after an answer */
   replySuggestions: boolean;
   /** Notify when something needs the user while the app is not in front (state/attention.ts); the browser's permission too */
@@ -140,6 +142,7 @@ export const DEFAULT_SETTINGS: Settings = {
   favoriteModels: [],
   smoothScroll: true,
   sidebarWidth: 288,
+  paneWidth: 520,
   replySuggestions: true,
   notifications: false,
   keepAnswering: false,
@@ -163,6 +166,8 @@ export const settings = signal<Settings>(DEFAULT_SETTINGS);
 
 /** How wide the sidebar may be made (px) */
 export const SIDEBAR_WIDTH = { min: 220, max: 480 };
+export const PANE_MIN_WIDTH = 320;
+export const CHAT_MIN_WIDTH = 360;
 
 const THEMES = ['system', 'light', 'dark'] as const;
 
@@ -202,6 +207,7 @@ export function settingsFrom(stored: unknown): Settings {
     autoLockMinutes: num(f.autoLockMinutes, d.autoLockMinutes),
     smoothScroll: bool(f.smoothScroll, d.smoothScroll),
     sidebarWidth: num(f.sidebarWidth, d.sidebarWidth),
+    paneWidth: num(f.paneWidth, d.paneWidth),
     replySuggestions: bool(f.replySuggestions, d.replySuggestions),
     notifications: bool(f.notifications, d.notifications),
     keepAnswering: bool(f.keepAnswering, d.keepAnswering),

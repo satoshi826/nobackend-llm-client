@@ -1,5 +1,5 @@
 // Screen state (modals, toasts, sidebar)
-import { signal } from '@preact/signals';
+import { computed, signal } from '@preact/signals';
 
 export type ModalName = 'settings' | 'models';
 /** Core tabs, or the id of a tab a feature registered */
@@ -17,6 +17,31 @@ export const settingsTab = signal<SettingsTab | null>(null);
 export const sidebarOpen = signal(false);
 /** Widths where the sidebar is a drawer */
 export const DRAWER_WIDTHS = '(max-width: 767px)';
+// ---- The pane beside the chat (its actions: state/pane.ts) ----
+/** Where the sheet stands on a phone: a bar over the input box, half the screen (the view), or the whole of it */
+export type SheetStop = 'bar' | 'half' | 'full';
+
+/** The file shown (null: closed) */
+export const pane = signal<{ fileId: string } | null>(null);
+export const sheetStop = signal<SheetStop>('half');
+
+/** The window's width, by the three layouts the pane takes: a phone's sheet, beside a folded sidebar, beside the sidebar */
+function widthSignal() {
+  const query = (q: string) => (typeof matchMedia === 'function' ? matchMedia(q) : null);
+  const phone = query('(max-width: 767px)');
+  const mid = query('(min-width: 768px) and (max-width: 1279px)');
+  const read = () => (phone?.matches ? 'phone' : mid?.matches ? 'mid' : 'wide');
+  const s = signal<'phone' | 'mid' | 'wide'>(read());
+  const update = () => (s.value = read());
+  phone?.addEventListener?.('change', update);
+  mid?.addEventListener?.('change', update);
+  return s;
+}
+export const layoutWidth = widthSignal();
+
+/** Below 1280 px the sidebar folds while the pane is open, so the chat keeps its room: it then opens as a drawer */
+export const sidebarFolded = computed(() => !!pane.value && layoutWidth.value === 'mid');
+
 /** An edited message that could not be sent (no key yet, say): its edit box opens again with the text when it shows */
 export const heldEdit = signal<{ messageId: string; text: string } | null>(null);
 /** Signal to move focus to the input box (moves each time the value changes) */

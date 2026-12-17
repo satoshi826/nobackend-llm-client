@@ -13,6 +13,14 @@ import { MessageList, MessageSkeleton } from './MessageList';
 import { EmptyState, KeySetup, PassphrasePrompt, ProviderChooser } from './Onboarding';
 import { moving } from '../../state/motion';
 import { PLACEHOLDER_MS, useHeld } from '../ui';
+import { layoutWidth, pane } from '../../state/ui';
+import { lazyComponent } from '../lazy';
+
+/** The pane's sheet while its code loads: half the screen over the input box */
+const SheetPlaceholder = () => <div class="glass mx-2 mb-1.5 h-[45dvh] rounded-[22px]" />;
+
+/** On a phone, the pane beside the chat is a sheet over the input box (state/pane.ts); its code loads as it first opens */
+const PaneSheet = lazyComponent(() => import('../preview/Pane').then((m) => m.PaneSheet), { placeholder: SheetPlaceholder });
 
 /**
  * Whether another conversation's messages, still held while the one chosen is read, are left out: once the chat's
@@ -65,7 +73,7 @@ export function ChatView() {
   }, [hasComposer]);
   const list = body === 'chat' && shown !== null;
   return (
-    <main ref={main} class="motion-main relative flex h-full min-w-0 flex-1 flex-col overflow-hidden">
+    <main ref={main} class="motion-main relative flex h-full min-w-0 flex-1 flex-col overflow-hidden md:min-w-[360px]">
       {/* Before the list, so Tab reaches it before the messages, as it is seen; z-20 draws it over them. On every
           screen, setup included: on a phone its Menu button is the only way to the sidebar and Settings. The two
           measured parts are keyed, so each keeps its own element: unkeyed, the input box's element could be given to
@@ -95,6 +103,7 @@ export function ChatView() {
       {hasComposer && (
         <div key="bottom" ref={bottom} class="motion-chat-bottom pointer-events-none absolute inset-x-0 bottom-0 z-20 [&>*]:pointer-events-auto">
           <KeepNote />
+          {pane.value && layoutWidth.value === 'phone' && <PaneSheet />}
           <Composer />
         </div>
       )}

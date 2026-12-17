@@ -45,12 +45,14 @@ Concise rules for how every screen looks, answers and moves. MUST is always, SHO
 - MUST: Popovers, menus and notices fit the screen
 - MUST: Scroll areas reach the edge of their surface
 - MUST: Handle empty, very long and error content without breaking
+- MUST: The chat keeps at least 360 px beside the pane; below 1280 px the sidebar folds into a drawer while the pane is open
 - MUST: Verify at 320, 768 and 1100 px, and with touch emulation at 375 px
 
 ## Layers & Back
 
 - MUST: Closing what opened over a screen returns that screen with its scroll and selection unchanged
-- MUST: An item opened to look at (a file, an image) opens as a layer over where it was opened, never as another screen
+- MUST: A file opened from the chat (from a card of an answer, a question or a message) opens in the pane beside the chat, on a phone in a sheet over the input box; the pane shows the file, whichever conversation is chosen, and is not a layer: Back does not close it
+- MUST: Anything else opened to look at (an image an answer shows, a file of the Files tab) opens as a layer over where it was opened, never as another screen
 - MUST: Back closes the topmost layer, as Esc does
 - MUST: A layer takes a history entry as it opens and gives it back when closed another way
 - MUST: On a phone the chat list is under every screen; Back from it leaves the app (e2e `back-closes`, `phone-back`)

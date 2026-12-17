@@ -6,7 +6,7 @@ import { tabState, takeOver } from './state/tab';
 import { pickedFolder, restoreFolderCopy } from './state/folder-copy';
 import { backupFolder } from './state/folder-backup';
 import { backgroundImage, backgroundOf, GLOW_PRESETS, loadBackgroundImage } from './state/background';
-import { uiLang } from './state/settings';
+import { settings, uiLang } from './state/settings';
 import { dataLock, dataWork } from './state/lock';
 import { modal, toast } from './state/ui';
 import { LockScreen } from './components/LockScreen';
@@ -19,7 +19,7 @@ import { SANDBOX_REFETCH } from './lib/fetcher/config';
 import { Button, cx, Icon, Spinner } from './components/ui';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { mainViews } from './components/extensions';
-import { mainView } from './state/ui';
+import { layoutWidth, mainView, pane } from './state/ui';
 import { Preview } from './components/preview/Preview';
 import { markdownSettled } from './components/Markdown';
 import { t } from './components/messages';
@@ -34,6 +34,14 @@ const SettingsModal = lazyComponent(() => import('./components/settings/Settings
  * (the sidebar's choice is painted first), and the one before stays until then: a screen of many entries can take
  * longer to draw than a press may wait to show (docs/design-system.md "Feedback")
  */
+/** The pane beside the chat while its code loads: a panel of its width (components/preview/Pane.tsx) */
+function PanePlaceholder() {
+  return <div class="glass mr-3 min-w-[320px] shrink rounded-[22px]" style={{ flexBasis: `${settings.value.paneWidth}px` }} />;
+}
+
+/** The pane beside the chat on wide screens (on a phone it is a sheet in the chat: ChatView); its code loads as it first opens */
+const SidePane = lazyComponent(() => import('./components/preview/Pane').then((m) => m.SidePane), { placeholder: PanePlaceholder });
+
 function MainArea() {
   const chosen = mainView.value;
   const [v, setDrawn] = useState(chosen);
@@ -257,6 +265,7 @@ export function App() {
       <DataWork />
       <Sidebar />
       <MainArea />
+      {pane.value && layoutWidth.value !== 'phone' && mainView.value.kind === 'chat' && <SidePane />}
       <Modals />
       <Preview />
       <FetchDialog />

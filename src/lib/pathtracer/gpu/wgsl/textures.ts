@@ -1,17 +1,18 @@
 // The tables' records and the textures (prepare.ts, texture.ts)
-import { ATTRIBUTE_WORDS, EXTRA_WORDS, FEATURE_COLORS, FEATURE_LIGHT_HOLES, FEATURE_MAPS, FEATURE_UV2, FEATURE_UV_TRANSFORM, INSTANCE_WORDS, MATERIAL_WORDS, TEXTURE_WORDS, TRIANGLE_WORDS } from '../../prepare.ts';
-import { has } from './storage.ts';
+import { ATTRIBUTE, ATTRIBUTE_WORDS, EXTRA, EXTRA_WORDS, HEADER, INSTANCE, INSTANCE_WORDS, MATERIAL, MATERIAL_WORDS, TEXTURE, TEXTURE_WORDS, TRIANGLE, TRIANGLE_WORDS } from '../../layout.ts';
+import { FEATURE_COLORS, FEATURE_LIGHT_HOLES, FEATURE_MAPS, FEATURE_UV2, FEATURE_UV_TRANSFORM } from '../../prepare.ts';
+import { f32, has, u32, vec2f, vec3f, vec4f } from './storage.ts';
 
 export const TEXTURES = /* wgsl */ `
 // ---- the tables (prepare.ts)
 
 fn tableWord(at: u32) -> u32 { return bitcast<u32>(tables[at >> 2u][at & 3u]); }
-fn instanceAt(instance: u32) -> u32 { return (tableWord(0u) + instance * ${INSTANCE_WORDS}u) >> 2u; }
+fn instanceAt(instance: u32) -> u32 { return (tableWord(${HEADER.instances}u) + instance * ${INSTANCE_WORDS}u) >> 2u; }
 
 // Where a triangle's material starts in the tables, in vec4s: its own, or else its instance's
 fn materialAt(ib: u32, triangle: u32) -> u32 {
-  let own = bitcast<u32>(triangles[triangle * ${TRIANGLE_WORDS / 4}u + 1u].w);
-  return (tableWord(1u) + select(bitcast<u32>(tables[ib + 6u].y), own - 1u, own > 0u) * ${MATERIAL_WORDS}u) >> 2u;
+  let own = ${u32(`triangle * ${TRIANGLE_WORDS / 4}u`, TRIANGLE.material, 'triangles')};
+  return (tableWord(${HEADER.materials}u) + select(${u32('ib', INSTANCE.material)}, own - 1u, own > 0u) * ${MATERIAL_WORDS}u) >> 2u;
 }
 
 // ---- textures (texture.ts)
@@ -33,13 +34,13 @@ fn pixelAt(texture: u32, x: i32, y: i32, numbers: bool) -> vec4f {
 
 // r, g, b and alpha of a texture at uv: linear colour, or with 'numbers' the stored values as they are
 fn sampleTexture(texture: u32, uv: vec2f, numbers: bool) -> vec4f {
-  let rb = (tableWord(12u) + texture * ${TEXTURE_WORDS}u) >> 2u;
-  let record = bitcast<vec4u>(tables[rb]);
+  let rb = (tableWord(${HEADER.textures}u) + texture * ${TEXTURE_WORDS}u) >> 2u;
+  let record = bitcast<vec4u>(${vec4f('rb', TEXTURE.width)});
   let size = vec2i(record.xy);
   var placed = uv;
   if (${has(FEATURE_UV_TRANSFORM)}) {
-    let m = tables[rb + 1u];
-    placed = vec2f(m.x * uv.x + m.y * uv.y + m.z, m.w * uv.x + tables[rb + 2u].x * uv.y + tables[rb + 2u].y);
+    let m = ${vec4f('rb', TEXTURE.transform)};
+    placed = vec2f(m.x * uv.x + m.y * uv.y + m.z, m.w * uv.x + ${f32('rb', TEXTURE.transform + 4)} * uv.y + ${f32('rb', TEXTURE.transform + 5)});
   }
   let at = placed * vec2f(size) - 0.5;
   let corner = floor(at);
@@ -55,22 +56,22 @@ fn sampleTexture(texture: u32, uv: vec2f, numbers: bool) -> vec4f {
 // Where a point of a triangle is in the textures (u, v: the weights of its second and third corners)
 fn uvAt(triangle: u32, u: f32, v: f32) -> vec2f {
   let ab = params.attributes + triangle * ${ATTRIBUTE_WORDS / 4}u;
-  let last = tables[ab + 3u];
-  return vec2f(tables[ab].w, tables[ab + 1u].w) * (1.0 - u - v) + vec2f(tables[ab + 2u].w, last.x) * u + last.yz * v;
+  let last = ${vec4f('ab', ATTRIBUTE.uvs[3])};
+  return vec2f(${f32('ab', ATTRIBUTE.uvs[0])}, ${f32('ab', ATTRIBUTE.uvs[1])}) * (1.0 - u - v) + vec2f(${f32('ab', ATTRIBUTE.uvs[2])}, last.x) * u + last.yz * v;
 }
 
 // The places in a texture of a triangle's three corners: by the set of uvs the texture is read with
 struct Corners { a: vec2f, b: vec2f, c: vec2f }
 fn cornersFor(texture: u32, triangle: u32) -> Corners {
   if (${has(FEATURE_UV2)}) {
-    if (bitcast<u32>(tables[((tableWord(12u) + texture * ${TEXTURE_WORDS}u) >> 2u) + 2u].z) != 0u) {
-      let eb = (tableWord(16u) >> 2u) + triangle * ${EXTRA_WORDS / 4}u;
-      return Corners(tables[eb].xy, tables[eb].zw, tables[eb + 1u].xy);
+    if (${u32(`((tableWord(${HEADER.textures}u) + texture * ${TEXTURE_WORDS}u) >> 2u)`, TEXTURE.set)} != 0u) {
+      let eb = (tableWord(${HEADER.extras}u) >> 2u) + triangle * ${EXTRA_WORDS / 4}u;
+      return Corners(${vec2f('eb', EXTRA.uvs[0])}, ${vec2f('eb', EXTRA.uvs[2])}, ${vec2f('eb', EXTRA.uvs[4])});
     }
   }
   let ab = params.attributes + triangle * ${ATTRIBUTE_WORDS / 4}u;
-  let last = tables[ab + 3u];
-  return Corners(vec2f(tables[ab].w, tables[ab + 1u].w), vec2f(tables[ab + 2u].w, last.x), last.yz);
+  let last = ${vec4f('ab', ATTRIBUTE.uvs[3])};
+  return Corners(vec2f(${f32('ab', ATTRIBUTE.uvs[0])}, ${f32('ab', ATTRIBUTE.uvs[1])}), vec2f(${f32('ab', ATTRIBUTE.uvs[2])}, last.x), last.yz);
 }
 
 // Where a point of a triangle is in a texture
@@ -84,9 +85,9 @@ fn uvFor(texture: u32, triangle: u32, u: f32, v: f32) -> vec2f {
 
 // What a material emits at a point of a triangle
 fn emissionAt(material: u32, triangle: u32, u: f32, v: f32) -> vec3f {
-  let emission = tables[material + 1u].xyz;
+  let emission = ${vec3f('material', MATERIAL.emission)};
   if (${has(FEATURE_MAPS)}) {
-    let texture = bitcast<u32>(tables[material + 3u].z);
+    let texture = ${u32('material', MATERIAL.emissiveTexture)};
     if (texture != 0u) { return emission * sampleTexture(texture - 1u, uvFor(texture - 1u, triangle, u, v), false).rgb; }
   }
   return emission;
@@ -96,8 +97,8 @@ fn emissionAt(material: u32, triangle: u32, u: f32, v: f32) -> vec3f {
 fn lampAt(material: u32, triangle: u32, u: f32, v: f32) -> vec3f {
   let emission = emissionAt(material, triangle, u, v);
   if (${has(FEATURE_LIGHT_HOLES)}) {
-    let cutoff = tables[material + 2u].y;
-    let partly = bitcast<u32>(tables[material + 8u].y) != 0u;
+    let cutoff = ${f32('material', MATERIAL.alphaCutoff)};
+    let partly = ${u32('material', MATERIAL.blend)} != 0u;
     if (cutoff > 0.0 || partly) {
       let alpha = baseColorAt(material, triangle, u, v).a;
       if (alpha < cutoff) { return vec3f(0.0); }
@@ -109,16 +110,16 @@ fn lampAt(material: u32, triangle: u32, u: f32, v: f32) -> vec3f {
 
 // A material's base color and alpha at a point of a triangle (u, v: the weights of its second and third corners)
 fn baseColorAt(material: u32, triangle: u32, u: f32, v: f32) -> vec4f {
-  var color = vec4f(tables[material].xyz, tables[material + 2u].z);
+  var color = vec4f(${vec3f('material', MATERIAL.baseColor)}, ${f32('material', MATERIAL.alpha)});
   if (${has(FEATURE_COLORS)}) {
     // The colours of the triangle's corners (no extras: the shader was built with every feature for a scene without)
-    let extras = tableWord(16u) >> 2u;
+    let extras = tableWord(${HEADER.extras}u) >> 2u;
     if (extras != 0u) {
       let eb = extras + triangle * ${EXTRA_WORDS / 4}u;
-      color *= tables[eb + 2u] * (1.0 - u - v) + tables[eb + 3u] * u + tables[eb + 4u] * v;
+      color *= ${vec4f('eb', EXTRA.colors[0])} * (1.0 - u - v) + ${vec4f('eb', EXTRA.colors[1])} * u + ${vec4f('eb', EXTRA.colors[2])} * v;
     }
   }
-  let texture = bitcast<u32>(tables[material + 2u].x);
+  let texture = ${u32('material', MATERIAL.baseColorTexture)};
   if (texture == 0u) { return color; }
   return color * sampleTexture(texture - 1u, uvFor(texture - 1u, triangle, u, v), false);
 }

@@ -1,7 +1,11 @@
 // The environment map and the lights without a size (environment.ts, punctual.ts)
-import { ENVIRONMENT_HEADER } from '../../environment.ts';
+import { ENVIRONMENT, ENVIRONMENT_HEADER } from '../../environment.ts';
+import { BACKDROP, HEADER, PUNCTUAL } from '../../layout.ts';
 import { FEATURE_SKY_TURN } from '../../prepare.ts';
-import { has } from './storage.ts';
+import { has, plus, vec3f, vec4f } from './storage.ts';
+
+/** The size of the picture whose table starts at `table` (an expression of the shader, in words) */
+const pictureSize = (table: string): string => `vec2u(tableWord(${plus(table, ENVIRONMENT.width)}), tableWord(${plus(table, ENVIRONMENT.height)}))`;
 
 export const SKY = /* wgsl */ `
 // ---- a path (cpu/render.ts)
@@ -26,7 +30,7 @@ fn skyPlace(d: vec3f) -> vec2f {
 
 // The environment map's radiance from a direction (in the picture's frame: skyward)
 fn skyRadiance(sky: u32, d: vec3f) -> vec3f {
-  let size = vec2u(tableWord(sky), tableWord(sky + 1u));
+  let size = ${pictureSize('sky')};
   return pictureAt(size, sky + ${ENVIRONMENT_HEADER}u + size.y + size.x * size.y, d);
 }
 
@@ -47,26 +51,26 @@ fn pictureAt(size: vec2u, texels: u32, d: vec3f) -> vec3f {
 // BACKDROP_WORDS)
 fn skyward(d: vec3f) -> vec3f {
   if (!(${has(FEATURE_SKY_TURN)})) { return d; }
-  let r = tableWord(17u) >> 2u;
+  let r = tableWord(${HEADER.backdrop}u) >> 2u;
   if (r == 0u) { return d; }
-  return vec3f(dot(tables[r].xyz, d), dot(tables[r + 1u].xyz, d), dot(tables[r + 2u].xyz, d));
+  return vec3f(dot(${vec3f('r', BACKDROP.skyTurn[0])}, d), dot(${vec3f('r', BACKDROP.skyTurn[1])}, d), dot(${vec3f('r', BACKDROP.skyTurn[2])}, d));
 }
 fn fromSky(p: vec3f) -> vec3f {
   if (!(${has(FEATURE_SKY_TURN)})) { return p; }
-  let r = tableWord(17u) >> 2u;
+  let r = tableWord(${HEADER.backdrop}u) >> 2u;
   if (r == 0u) { return p; }
-  return tables[r].xyz * p.x + tables[r + 1u].xyz * p.y + tables[r + 2u].xyz * p.z;
+  return ${vec3f('r', BACKDROP.skyTurn[0])} * p.x + ${vec3f('r', BACKDROP.skyTurn[1])} * p.y + ${vec3f('r', BACKDROP.skyTurn[2])} * p.z;
 }
 
 // What the camera's rays see where they leave the scene (FEATURE_BACKGROUND): the background's colour, times its
 // picture, turned, where it has one
 fn backgroundAt(d: vec3f) -> vec3f {
-  let r = tableWord(17u) >> 2u;
-  let colour = tables[r + 6u];
+  let r = tableWord(${HEADER.backdrop}u) >> 2u;
+  let colour = ${vec4f('r', BACKDROP.color)};
   let picture = bitcast<u32>(colour.w);
   if (picture == 0u) { return colour.xyz; }
-  let p = vec3f(dot(tables[r + 3u].xyz, d), dot(tables[r + 4u].xyz, d), dot(tables[r + 5u].xyz, d));
-  return colour.xyz * pictureAt(vec2u(tableWord(picture), tableWord(picture + 1u)), picture + ${ENVIRONMENT_HEADER}u, p);
+  let p = vec3f(dot(${vec3f('r', BACKDROP.backgroundTurn[0])}, d), dot(${vec3f('r', BACKDROP.backgroundTurn[1])}, d), dot(${vec3f('r', BACKDROP.backgroundTurn[2])}, d));
+  return colour.xyz * pictureAt(${pictureSize('picture')}, picture + ${ENVIRONMENT_HEADER}u, p);
 }
 
 fn tableFloat(at: u32) -> f32 { return tables[at >> 2u][at & 3u]; }
@@ -80,7 +84,7 @@ fn skyChance(first: u32, index: u32) -> f32 {
 
 // The density (per solid angle) with which skySample picks a direction
 fn skyPdf(sky: u32, d: vec3f) -> f32 {
-  let size = vec2u(tableWord(sky), tableWord(sky + 1u));
+  let size = ${pictureSize('sky')};
   let rows = sky + ${ENVIRONMENT_HEADER}u;
   let at = skyPlace(d) * vec2f(size);
   let x = min(u32(at.x), size.x - 1u);
@@ -109,7 +113,7 @@ fn skyFind(first: u32, count: u32, u: f32) -> vec3f {
 
 // A direction picked by two random numbers (xyz) and its density (w); density 0 when there is none
 fn skySample(sky: u32, u1: f32, u2: f32) -> vec4f {
-  let size = vec2u(tableWord(sky), tableWord(sky + 1u));
+  let size = ${pictureSize('sky')};
   let rows = sky + ${ENVIRONMENT_HEADER}u;
   let row = skyFind(rows, size.y, u1);
   let column = skyFind(rows + size.y + u32(row.x) * size.x, size.x, u2);
@@ -132,11 +136,11 @@ struct Arriving {
 
 // What the light whose record starts at lb (in vec4s) sends to a point
 fn punctualAt(lb: u32, pos: vec3f) -> Arriving {
-  let axis = tables[lb + 1u];
-  let cone = tables[lb + 2u];
-  let color = tables[lb + 3u].xyz;
+  let axis = ${vec4f('lb', PUNCTUAL.direction)};
+  let cone = ${vec4f('lb', PUNCTUAL.cosOuter)};
+  let color = ${vec3f('lb', PUNCTUAL.intensity)};
   if (bitcast<u32>(cone.w) == 2u) { return Arriving(-axis.xyz, INF, color); }
-  let to = tables[lb].xyz - pos;
+  let to = ${vec3f('lb', PUNCTUAL.position)} - pos;
   let dist = length(to);
   let wi = to / dist;
   var share = 1.0 / max(dist * dist, 0.01);

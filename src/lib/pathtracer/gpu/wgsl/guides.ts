@@ -1,5 +1,6 @@
+import { HEADER, MATERIAL } from '../../layout.ts';
 import { FEATURE_BACKGROUND, FEATURE_ENVIRONMENT, FEATURE_TRANSMISSION } from '../../prepare.ts';
-import { GROUP, has } from './storage.ts';
+import { GROUP, f32, has, u32, vec3f } from './storage.ts';
 
 /**
  * What a denoiser is given beside the image: for each pixel the colour and the normal of the first surface that is
@@ -33,9 +34,9 @@ fn guides(@builtin(global_invocation_id) id: vec3u) {
       rayKey = hash32(key ^ hash32(index + bounce * 0x9e3779b9u)) & 0xfffffffcu;
       let hit = closest(origin, direction, INF, skipInstance, skipTriangle);
       if (hit.instance == NONE) {
-        var arriving = tables[2].xyz;
-        if (${has(FEATURE_ENVIRONMENT)} && tableWord(15u) != 0u) { arriving *= skyRadiance(tableWord(15u), skyward(direction)); }
-        if (${has(FEATURE_BACKGROUND)} && seen && tableWord(17u) != 0u) { arriving = backgroundAt(direction); }
+        var arriving = ${vec3f('', HEADER.environment)};
+        if (${has(FEATURE_ENVIRONMENT)} && tableWord(${HEADER.sky}u) != 0u) { arriving *= skyRadiance(tableWord(${HEADER.sky}u), skyward(direction)); }
+        if (${has(FEATURE_BACKGROUND)} && seen && tableWord(${HEADER.backdrop}u) != 0u) { arriving = backgroundAt(direction); }
         albedo += tint * min(arriving, vec3f(1.0));
         found = true;
         break;
@@ -46,8 +47,8 @@ fn guides(@builtin(global_invocation_id) id: vec3u) {
       var thin = true;
       if (${has(FEATURE_TRANSMISSION)}) {
         transmission = glassOf(sp).w;
-        ior = tables[sp.material + 5u].x;
-        thin = bitcast<u32>(tables[sp.material + 5u].y) != 0u;
+        ior = ${f32('sp.material', MATERIAL.ior)};
+        thin = ${u32('sp.material', MATERIAL.thin)} != 0u;
       }
       let mirror = sp.metallic > 0.5;
       if (sp.roughness < GUIDE_ROUGHNESS && (mirror || transmission > 0.5)) {

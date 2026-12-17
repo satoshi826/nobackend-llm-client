@@ -1,7 +1,7 @@
 // The cache of light (RenderOptions.cache) in the renderer: the size of its buffer, when its cells take in what the
 // samples left, and whether it pays in a render. The shader's part is wgsl/cache.ts.
 import { at } from '../vec.ts';
-import { CACHE_CELLS, CACHE_JUDGED, CACHE_JUDGE_PIXELS, CACHE_JUDGE_UNIT, CACHE_LEAVES, CELL_BYTES } from './wgsl/cache.ts';
+import { CACHE_CELLS, CACHE_JUDGED, CACHE_JUDGE_PIXELS, CACHE_JUDGE_UNIT, CACHE_LEAVES, CELL, CELL_BYTES } from './wgsl/cache.ts';
 import { GROUP } from './wgsl/storage.ts';
 
 /**
@@ -52,12 +52,12 @@ export function choose(sums: Uint32Array, pixels: number): CacheChoice {
   // `before` samples of the mix, so the mix's spread is in all of them 1/before times.
   const before = (from + to - 1) / 2;
   const judged = Math.ceil(pixels / Math.ceil(pixels / CACHE_JUDGE_PIXELS));
-  const farWhole = at(sums, 4) / (CACHE_JUDGE_UNIT * whole * judged);
-  const farEnded = at(sums, 5) / (CACHE_JUDGE_UNIT * ended * judged);
+  const farWhole = at(sums, CELL.red) / (CACHE_JUDGE_UNIT * whole * judged);
+  const farEnded = at(sums, CELL.green) / (CACHE_JUDGE_UNIT * ended * judged);
   const mix = (whole * farWhole + ended * farEnded) / (to - from) / (1 + 1 / before);
   const plain = Math.max(farWhole - mix / before, 0);
-  const workWhole = at(sums, 6) / (whole * pixels);
-  const workMix = (at(sums, 6) + at(sums, 2)) / ((to - from) * pixels);
+  const workWhole = at(sums, CELL.blue) / (whole * pixels);
+  const workMix = (at(sums, CELL.blue) + at(sums, CELL.count)) / ((to - from) * pixels);
   const noise = plain > 0 ? mix / plain : 1;
   const work = workWhole > 0 ? workMix / workWhole : 1;
   return { kept: noise * work * COST < 1, noise, work };

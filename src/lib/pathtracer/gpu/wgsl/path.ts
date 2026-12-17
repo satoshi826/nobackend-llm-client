@@ -1,10 +1,11 @@
 // A path, one segment further
-import { FEATURE_ANISOTROPY, FEATURE_AREA, FEATURE_BACKGROUND, FEATURE_CACHE, FEATURE_CAUSTICS, FEATURE_CAUSTIC_LAMPS, FEATURE_COAT, FEATURE_COAT_NORMAL, FEATURE_DIFFUSE_TRANSMISSION, FEATURE_DISPERSION, FEATURE_ENVIRONMENT, FEATURE_FOG, FEATURE_IRIDESCENCE, FEATURE_LAYER_MAPS, FEATURE_METAL, FEATURE_NORMALS, FEATURE_PANES, FEATURE_PUNCTUAL, FEATURE_SCATTER, FEATURE_SHEEN, FEATURE_SIDES, FEATURE_SPECULAR, FEATURE_TINT, FEATURE_TRANSMISSION, LIGHT_WORDS } from '../../prepare.ts';
+import { BALLS, EMITTER, FOG, HEADER, LIGHT_WORDS, MATERIAL, PUNCTUAL } from '../../layout.ts';
+import { FEATURE_ANISOTROPY, FEATURE_AREA, FEATURE_BACKGROUND, FEATURE_CACHE, FEATURE_CAUSTICS, FEATURE_CAUSTIC_LAMPS, FEATURE_COAT, FEATURE_COAT_NORMAL, FEATURE_DIFFUSE_TRANSMISSION, FEATURE_DISPERSION, FEATURE_ENVIRONMENT, FEATURE_FOG, FEATURE_IRIDESCENCE, FEATURE_LAYER_MAPS, FEATURE_METAL, FEATURE_NORMALS, FEATURE_PANES, FEATURE_PUNCTUAL, FEATURE_SCATTER, FEATURE_SHEEN, FEATURE_SIDES, FEATURE_SPECULAR, FEATURE_TINT, FEATURE_TRANSMISSION } from '../../prepare.ts';
 import { WAVELENGTHS } from '../../spectrum.ts';
 import * as rng from '../../rng.ts';
 import { MEDIUM_EVENTS } from './media.ts';
 import { GATHERED, GATHERING } from './photons.ts';
-import { has } from './storage.ts';
+import { f32, has, u32, vec2f, vec3f, vec4f } from './storage.ts';
 
 /** The most surfaces a path scatters at (RenderOptions.maxBounces): its count has 7 bits of the path's state */
 export const MAX_BOUNCES = 127;
@@ -33,10 +34,10 @@ export const SHADING = (fail: string): string => /* wgsl */ `
   // The roughness the tables are read at: with two alphas, the one whose alpha squared is the mean of their squares
   var rough = sqrt(alpha);
   if (${has(FEATURE_ANISOTROPY)}) {
-    var strength = tables[sp.material + 9u].y;
-    var angle = tables[sp.material + 9u].z;
+    var strength = ${f32('sp.material', MATERIAL.anisotropy)};
+    var angle = ${f32('sp.material', MATERIAL.anisotropyRotation)};
     if (${has(FEATURE_LAYER_MAPS)}) {
-      let texture = bitcast<u32>(tables[sp.material + 12u].y);
+      let texture = ${u32('sp.material', MATERIAL.anisotropyTexture)};
       if (texture != 0u) {
         let sampled = layerAt(texture, sp, true).rgb;
         strength *= sampled.b;
@@ -63,27 +64,27 @@ export const SHADING = (fail: string): string => /* wgsl */ `
   if (${has(FEATURE_TRANSMISSION)} && glass.w > 0.0) {
     if (thin) { through = albedoAt(wo.z, sqrt(thinAlpha(alpha, ior))).x; } else { through = glassAt(wo.z, rough, ior, inside); }
   }
-  var specular = tables[sp.material + 2u].w;
+  var specular = ${f32('sp.material', MATERIAL.specular)};
   var tint = vec3f(1.0);
   // The numbers + 1 of the layers' textures
   var coatMaps = vec4u(0u);
   var layerMaps = vec4u(0u);
   if (${has(FEATURE_LAYER_MAPS)}) {
-    coatMaps = bitcast<vec4u>(tables[sp.material + 10u]);
-    layerMaps = bitcast<vec4u>(tables[sp.material + 11u]);
+    coatMaps = bitcast<vec4u>(${vec4f('sp.material', MATERIAL.clearcoatTexture)});
+    layerMaps = bitcast<vec4u>(${vec4f('sp.material', MATERIAL.specularTexture)});
     if (layerMaps.x != 0u) { specular *= layerAt(layerMaps.x, sp, true).a; }
     if (layerMaps.y != 0u) { tint = layerAt(layerMaps.y, sp, false).rgb; }
   }
   var f0 = vec3f(0.04 * specular);
   if (${has(FEATURE_TINT)}) {
-    let head = (tables[sp.material + 5u].x - 1.0) / (tables[sp.material + 5u].x + 1.0);
-    f0 = min(tables[sp.material + 6u].xyz * tint * (head * head), vec3f(1.0)) * specular;
+    let head = (${f32('sp.material', MATERIAL.ior)} - 1.0) / (${f32('sp.material', MATERIAL.ior)} + 1.0);
+    f0 = min(${vec3f('sp.material', MATERIAL.specularColor)} * tint * (head * head), vec3f(1.0)) * specular;
   }
   var coat = vec4f(0.0, 1.0, 1.0, 0.0);
   var coatNormal = vec3f(0.0, 0.0, 1.0);
   if (${has(FEATURE_COAT)}) {
-    var strength = tables[sp.material + 6u].w;
-    var rough = tables[sp.material + 7u].x;
+    var strength = ${f32('sp.material', MATERIAL.clearcoat)};
+    var rough = ${f32('sp.material', MATERIAL.clearcoatRoughness)};
     if (coatMaps.x != 0u) { strength *= layerAt(coatMaps.x, sp, true).r; }
     if (coatMaps.y != 0u) { rough *= layerAt(coatMaps.y, sp, true).g; }
     let coatAlpha = max(rough * rough, 1e-3);
@@ -105,13 +106,13 @@ export const SHADING = (fail: string): string => /* wgsl */ `
   var mirror = sp.base;
   var glassFilm = vec4f(0.0);
   if (${has(FEATURE_IRIDESCENCE)}) {
-    var film = tables[sp.material + 8u].zw;
+    var film = ${vec2f('sp.material', MATERIAL.iridescence)};
     if (layerMaps.w != 0u) { film.x *= layerAt(layerMaps.w, sp, true).r; }
     if (film.x > 0.0) {
-      var thickness = tables[sp.material + 9u].x;
+      var thickness = ${f32('sp.material', MATERIAL.iridescenceThickness)};
       if (${has(FEATURE_LAYER_MAPS)}) {
-        let texture = bitcast<u32>(tables[sp.material + 12u].x);
-        if (texture != 0u) { thickness = mix(tables[sp.material + 12u].z, thickness, layerAt(texture, sp, true).g); }
+        let texture = ${u32('sp.material', MATERIAL.iridescenceThicknessTexture)};
+        if (texture != 0u) { thickness = mix(${f32('sp.material', MATERIAL.iridescenceThicknessMinimum)}, thickness, layerAt(texture, sp, true).g); }
       }
       if (sp.metallic < 1.0) { f0 = mix(f0, filmF0(wo.z, f0, film.y, thickness), film.x); }
       if (sp.metallic > 0.0) { mirror = mix(mirror, filmF0(wo.z, mirror, film.y, thickness), film.x); }
@@ -125,7 +126,7 @@ export const SHADING = (fail: string): string => /* wgsl */ `
   var sheen = vec4f(0.0);
   var sheenAlbedo = 0.0;
   if (${has(FEATURE_SHEEN)}) {
-    sheen = vec4f(tables[sp.material + 7u].yzw, tables[sp.material + 8u].x);
+    sheen = vec4f(${vec3f('sp.material', MATERIAL.sheenColor)}, ${f32('sp.material', MATERIAL.sheenRoughness)});
     if (coatMaps.z != 0u) { sheen = vec4f(sheen.rgb * layerAt(coatMaps.z, sp, false).rgb, sheen.w); }
     if (coatMaps.w != 0u) { sheen.w *= layerAt(coatMaps.w, sp, true).a; }
     sheenAlbedo = entriesAt(wo.z, max(sheen.w, 0.07)).z;
@@ -134,9 +135,9 @@ export const SHADING = (fail: string): string => /* wgsl */ `
   var crosses = vec3f(0.0);
   if (${has(FEATURE_DIFFUSE_TRANSMISSION)}) {
     // The share of the diffuse part that leaves on the far side, and its colour
-    var share = tables[sp.material + 14u].w;
-    var colour = tables[sp.material + 14u].xyz;
-    let maps = bitcast<vec4u>(tables[sp.material + 15u]);
+    var share = ${f32('sp.material', MATERIAL.diffuseTransmission)};
+    var colour = ${vec3f('sp.material', MATERIAL.diffuseTransmissionColor)};
+    let maps = bitcast<vec4u>(${vec4f('sp.material', MATERIAL.diffuseTransmissionTexture)});
     if (maps.x != 0u) { share *= layerAt(maps.x, sp, true).a; }
     if (maps.y != 0u) { colour *= layerAt(maps.y, sp, false).rgb; }
     reflects = sp.base * (1.0 - share);
@@ -144,16 +145,16 @@ export const SHADING = (fail: string): string => /* wgsl */ `
   }
   var transmission = glass.w;
   if (${has(FEATURE_SCATTER)}) {
-    let medium = tables[sp.material + 16u];
+    let medium = ${vec4f('sp.material', MATERIAL.scatterColor)};
     if (thin && glass.w > 0.0 && medium.w > 0.0) {
       // A thin wall that scatters: the share 'strength' of its glass sends light on as the diffuse part does, in the
       // colour after many scatterings, the share (1 + g) / 2 of it to the far side
       var strength = medium.w;
       var colour = medium.xyz;
-      let maps = bitcast<vec4u>(tables[sp.material + 15u]);
+      let maps = bitcast<vec4u>(${vec4f('sp.material', MATERIAL.diffuseTransmissionTexture)});
       if (maps.z != 0u) { colour *= layerAt(maps.z, sp, false).rgb; }
       if (maps.w != 0u) { strength *= layerAt(maps.w, sp, true).a; }
-      let g = tables[sp.material + 9u].w;
+      let g = ${f32('sp.material', MATERIAL.scatterAnisotropy)};
       let moved = glass.w * strength;
       transmission = glass.w - moved;
       // What the diffuse part had, and what it gets, over all it has now
@@ -188,10 +189,10 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
   var reach = hit.t;
   var fogged = false;
   if (${has(FEATURE_FOG)}) {
-    let f = tableWord(18u) >> 2u;
+    let f = tableWord(${HEADER.fog}u) >> 2u;
     let span = fogSpan(f, origin, direction);
     if (span.x < min(span.y, hit.t) && !insideGlass(hit, direction)) {
-      let meet = span.x - log(1.0 - independent(hash32(key ^ 0x666f6721u), index, bounce)) / tables[f].w;
+      let meet = span.x - log(1.0 - independent(hash32(key ^ 0x666f6721u), index, bounce)) / ${f32('f', FOG.density)};
       if (meet < min(span.y, hit.t)) {
         reach = meet;
         fogged = true;
@@ -205,22 +206,22 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
     // Beyond a pane the path crossed: those before it were found then
     var start = 0.0;
     if (${has(FEATURE_PANES)} && (*path).instance == PANE) { start = bitcast<f32>((*path).triangle); }
-    let first = (tableWord(2u) >> 2u) + (tableWord(3u) - 2u * tableWord(11u)) * ${LIGHT_WORDS / 4}u;
-    for (var i = 0u; i < 2u * tableWord(11u); i++) {
+    let first = (tableWord(${HEADER.lights}u) >> 2u) + (tableWord(${HEADER.lightCount}u) - 2u * tableWord(${HEADER.areaCount}u)) * ${LIGHT_WORDS / 4}u;
+    for (var i = 0u; i < 2u * tableWord(${HEADER.areaCount}u); i++) {
       let lb = first + i * ${LIGHT_WORDS / 4}u;
-      let e1 = tables[lb + 1u].xyz;
-      let e2 = tables[lb + 2u].xyz;
+      let e1 = ${vec3f('lb', EMITTER.edge1)};
+      let e2 = ${vec3f('lb', EMITTER.edge2)};
       let pv = cross(direction, e2);
       let det = dot(e1, pv);
       if (!(det > 0.0)) { continue; }
-      let s = origin - tables[lb].xyz;
+      let s = origin - ${vec3f('lb', EMITTER.corner)};
       let u = dot(s, pv) / det;
       let q = cross(s, e1);
       let v = dot(direction, q) / det;
       let t = dot(e2, q) / det;
       if (!(u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > start && t < reach)) { continue; }
-      let emission = tables[lb + 3u].xyz;
-      let lightPdf = luminance(emission) * t * t / (tables[1].x * -dot(normalize(cross(e1, e2)), direction));
+      let emission = ${vec3f('lb', EMITTER.emission)};
+      let lightPdf = luminance(emission) * t * t / (${f32('', HEADER.totalPower)} * -dot(normalize(cross(e1, e2)), direction));
       var word = (*path).bounce;
       if (${has(FEATURE_CAUSTICS)} && ${has(FEATURE_SIDES)} && sideAt < t) { word |= 0x7fff0000u; }
       let own = causticOwn(word, origin + direction * t, -direction, dot(normalize(cross(e1, e2)), direction), luminance(emission));
@@ -237,16 +238,16 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
   var sky = 0u;
   var skyShare = 0.0;
   if (${has(FEATURE_ENVIRONMENT)}) {
-    sky = tableWord(15u);
-    skyShare = tables[1].z;
+    sky = tableWord(${HEADER.sky}u);
+    skyShare = ${f32('', HEADER.skyChance)};
   }
   if (${has(FEATURE_FOG)} && fogged) {
     // The fog passes on its colour; it sends light every way alike (1 / 4π for each unit of solid angle), and it
     // takes this bounce's numbers, since no surface is met at it
     if (bounce >= params.maxBounces) { return false; }
     let pos = origin + direction * reach;
-    let f = tableWord(18u) >> 2u;
-    (*path).throughput *= tables[f + 2u].xyz;
+    let f = tableWord(${HEADER.fog}u) >> 2u;
+    (*path).throughput *= ${vec3f('f', FOG.color)};
     let phase = 0.25 / PI;
     let dim = ${rng.DIM_BOUNCE}u + bounce * ${rng.DIMS_PER_BOUNCE}u;
     (*path).origin = pos;
@@ -257,9 +258,9 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
       let picked = skySample(sky, random(key, index, dim + ${rng.DIM_LIGHT_U}u), random(key, index, dim + ${rng.DIM_LIGHT_V}u));
       let lightPdf = picked.w * skyShare;
       if (picked.w > 0.0) {
-        (*lamps)[0] = Shadow(fromSky(picked.xyz), INF, (*path).throughput * phase * tables[2].xyz * skyRadiance(sky, picked.xyz) * (powerHeuristic(lightPdf, phase) / lightPdf), segmentKey + 1u);
+        (*lamps)[0] = Shadow(fromSky(picked.xyz), INF, (*path).throughput * phase * ${vec3f('', HEADER.environment)} * skyRadiance(sky, picked.xyz) * (powerHeuristic(lightPdf, phase) / lightPdf), segmentKey + 1u);
       }
-    } else if (tableWord(3u) > 0u) {
+    } else if (tableWord(${HEADER.lightCount}u) > 0u) {
       if (${has(FEATURE_ENVIRONMENT)}) { u = (u - skyShare) / (1.0 - skyShare); }
       let lamp = lampPoint(u, random(key, index, dim + ${rng.DIM_LIGHT_U}u), random(key, index, dim + ${rng.DIM_LIGHT_V}u), pos);
       if (lamp.pdf > 0.0) {
@@ -302,10 +303,10 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
     return true;
   }
   if (hit.instance == NONE) {
-    var arriving = tables[2].xyz;
+    var arriving = ${vec3f('', HEADER.environment)};
     // The camera's rays, and those that have only gone through glass since, see the background where there is one
     var backdrop = false;
-    if (${has(FEATURE_BACKGROUND)}) { backdrop = tableWord(17u) != 0u && (bounce == 0u || ((*path).bounce & 0x8000u) != 0u); }
+    if (${has(FEATURE_BACKGROUND)}) { backdrop = tableWord(${HEADER.backdrop}u) != 0u && (bounce == 0u || ((*path).bounce & 0x8000u) != 0u); }
     if (backdrop) { arriving = backgroundAt(direction); }
     if (${has(FEATURE_ENVIRONMENT)} && sky != 0u) {
       let toSky = skyward(direction);
@@ -325,16 +326,16 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
   // surface would hide it); the surface finds it where the path meets it from inside.
   var scattering = false;
   if (${has(FEATURE_SCATTER)} && !sp.front) {
-    let medium = tables[sp.material + 16u];
+    let medium = ${vec4f('sp.material', MATERIAL.scatterColor)};
     // What the solid takes from light for each unit of length, scattered or not (the volume's attenuation)
-    let sigma = tables[sp.material + 4u].xyz;
-    scattering = medium.w > 0.0 && tables[sp.material + 4u].w > 0.0 && bitcast<u32>(tables[sp.material + 5u].y) == 0u && max(sigma.x, max(sigma.y, sigma.z)) > 0.0;
+    let sigma = ${vec3f('sp.material', MATERIAL.attenuation)};
+    scattering = medium.w > 0.0 && ${f32('sp.material', MATERIAL.transmission)} > 0.0 && ${u32('sp.material', MATERIAL.thin)} == 0u && max(sigma.x, max(sigma.y, sigma.z)) > 0.0;
     if (scattering) {
       var albedo = medium.xyz * medium.w;
-      let maps = bitcast<vec4u>(tables[sp.material + 15u]);
+      let maps = bitcast<vec4u>(${vec4f('sp.material', MATERIAL.diffuseTransmissionTexture)});
       if (maps.z != 0u) { albedo *= layerAt(maps.z, sp, false).rgb; }
       if (maps.w != 0u) { albedo *= layerAt(maps.w, sp, true).a; }
-      let g = tables[sp.material + 9u].w;
+      let g = ${f32('sp.material', MATERIAL.scatterAnisotropy)};
       // The scatterings in a row so far: lastPdf is -2 - their number after one (a choice no lamp's light is weighed
       // against, as a camera's ray is). Each draws numbers of its own.
       var events = 0u;
@@ -354,7 +355,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
         let weight = t * singleScatter(albedo, g) * sigma * fall / dot(chance, sigma * fall);
         // Roulette by the weight as it will be outside again (radiance inside is larger by the index squared), with no
         // limit below 1: a path in a dense solid scatters hundreds of times
-        let ior = tables[sp.material + 5u].x;
+        let ior = ${f32('sp.material', MATERIAL.ior)};
         let survive = min(max(weight.x, max(weight.y, weight.z)) * ior * ior, 1.0);
         if (events + 1u >= ${MEDIUM_EVENTS}u || !(independent(mkey, index, first + 4u) < survive)) { return false; }
         (*path).throughput = weight / survive;
@@ -373,11 +374,11 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
     }
   }
   // A light is chosen by what its material emits without the texture, so that is what its density is made of
-  let power = luminance(tables[sp.material + 1u].xyz);
-  let totalPower = tables[1].x;
+  let power = luminance(${vec3f('sp.material', MATERIAL.emission)});
+  let totalPower = ${f32('', HEADER.totalPower)};
 
   var emits = sp.front;
-  if (${has(FEATURE_SIDES)}) { emits = (bitcast<u32>(tables[sp.material + 5u].w) & select(2u, 1u, sp.front)) != 0u; }
+  if (${has(FEATURE_SIDES)}) { emits = (${u32('sp.material', MATERIAL.emittingSides)} & select(2u, 1u, sp.front)) != 0u; }
   if (emits && power > 0.0) {
     var weight = 1.0;
     if ((*path).lastPdf >= 0.0) {
@@ -393,15 +394,15 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
   var thin = true;
   if (${has(FEATURE_TRANSMISSION)}) {
     glass = glassOf(sp);
-    ior = tables[sp.material + 5u].x;
-    thin = bitcast<u32>(tables[sp.material + 5u].y) != 0u;
+    ior = ${f32('sp.material', MATERIAL.ior)};
+    thin = ${u32('sp.material', MATERIAL.thin)} != 0u;
     if (glass.w > 0.0 && !thin && !sp.front && !scattering) { (*path).throughput *= exp(-glass.xyz * hit.t); }
   }
   // A pane (FEATURE_PANES): the path crosses it as though it were not there, with the chance it lets light through,
   // and goes on from where it came, beyond it (nearest); else it meets only what the pane reflects. A word of 0 would
   // start the path again: at the first segment it says the path has only gone through glass.
   var pane = false;
-  if (${has(FEATURE_PANES)} && bitcast<u32>(tables[sp.material + 5u].y) == 2u) {
+  if (${has(FEATURE_PANES)} && ${u32('sp.material', MATERIAL.thin)} == 2u) {
     let cosine = abs(dot(direction, ng));
     let chance = paneThrough(sp.material, vec3f(1.0), cosine).x;
     if (independent(hash32(key ^ hash32(hit.triangle + hit.instance * 0x9e3779b9u)), index, bounce) < chance) {
@@ -417,7 +418,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
   if (${has(FEATURE_DISPERSION)}) {
     // Glass that bends colours apart: from the first such glass on, the path carries one wavelength, a row of
     // WAVELENGTHS picked alike, and takes its weight; each such glass bends it by its index there
-    let spread = tables[sp.material + 13u].w;
+    let spread = ${f32('sp.material', MATERIAL.dispersionSpread)};
     if (glass.w > 0.0 && !thin && spread > 0.0) {
       var wave = ((*path).bounce >> 7u) & 0xffu;
       if (wave == 0u) {
@@ -454,7 +455,7 @@ ${SHADING('return false;')}  let pos = origin + direction * hit.t;
   }
 
   // A point on a light: in the sky or on an emitting triangle
-  let lightCount = tableWord(3u);
+  let lightCount = tableWord(${HEADER.lightCount}u);
   var u = random(key, index, dim + ${rng.DIM_LIGHT}u);
   if (${has(FEATURE_ENVIRONMENT)} && u < skyShare) {
     let picked = skySample(sky, random(key, index, dim + ${rng.DIM_LIGHT_U}u), random(key, index, dim + ${rng.DIM_LIGHT_V}u));
@@ -464,45 +465,45 @@ ${SHADING('return false;')}  let pos = origin + direction * hit.t;
       let lightPdf = picked.w * skyShare;
       // After a link the light's kernel has a share of it, where it covers the sky
       var own = 1.0;
-      if (${has(FEATURE_CAUSTICS)} && link && tables[tableWord(19u) >> 2u].z > 0.0) { own = select(1.0 - causticWeight(share, skyLampDensity(sky, pos, -wi)), 1.0 - gatherSkyShare(picked.w), share == ${GATHERED}u); }
+      if (${has(FEATURE_CAUSTICS)} && link && ${f32(`tableWord(${HEADER.balls}u) >> 2u`, BALLS.skyPower)} > 0.0) { own = select(1.0 - causticWeight(share, skyLampDensity(sky, pos, -wi)), 1.0 - gatherSkyShare(picked.w), share == ${GATHERED}u); }
       if (bsdf.pdf > 0.0) {
         if (${has(FEATURE_CAUSTICS)} && ${has(FEATURE_SIDES)}) {
           lampOwns.x = own;
           own = 1.0;
         }
-        (*lamps)[0] = Shadow(wi, INF, (*path).throughput * bsdf.value * tables[2].xyz * skyRadiance(sky, picked.xyz) * (powerHeuristic(lightPdf, bsdf.pdf) * own / lightPdf), segmentKey + 1u);
+        (*lamps)[0] = Shadow(wi, INF, (*path).throughput * bsdf.value * ${vec3f('', HEADER.environment)} * skyRadiance(sky, picked.xyz) * (powerHeuristic(lightPdf, bsdf.pdf) * own / lightPdf), segmentKey + 1u);
       }
     }
   } else if (lightCount > 0u) {
     if (${has(FEATURE_ENVIRONMENT)}) { u = (u - skyShare) / (1.0 - skyShare); }
-    let lights = tableWord(2u) >> 2u;
+    let lights = tableWord(${HEADER.lights}u) >> 2u;
     var lo = 0u;
     var hi = lightCount - 1u;
     for (var halving = 0u; halving < 32u && lo < hi; halving++) {
       let mid = (lo + hi) >> 1u;
-      if (u < tables[lights + mid * ${LIGHT_WORDS / 4}u].w) { hi = mid; } else { lo = mid + 1u; }
+      if (u < ${f32(`lights + mid * ${LIGHT_WORDS / 4}u`, EMITTER.cdf)}) { hi = mid; } else { lo = mid + 1u; }
     }
     let lb = lights + lo * ${LIGHT_WORDS / 4}u;
-    let le1 = tables[lb + 1u].xyz;
-    let le2 = tables[lb + 2u].xyz;
+    let le1 = ${vec3f('lb', EMITTER.edge1)};
+    let le2 = ${vec3f('lb', EMITTER.edge2)};
     let su = sqrt(random(key, index, dim + ${rng.DIM_LIGHT_U}u));
     let sv = random(key, index, dim + ${rng.DIM_LIGHT_V}u);
-    let radiance = lampAt(bitcast<u32>(tables[lb + 3u].w) >> 2u, bitcast<u32>(tables[lb + 2u].w), su * (1.0 - sv), su * sv);
-    let toLight = tables[lb].xyz + le1 * (su * (1.0 - sv)) + le2 * (su * sv) - pos;
+    let radiance = lampAt(${u32('lb', EMITTER.material)} >> 2u, ${u32('lb', EMITTER.triangle)}, su * (1.0 - sv), su * sv);
+    let toLight = ${vec3f('lb', EMITTER.corner)} + le1 * (su * (1.0 - sv)) + le2 * (su * sv) - pos;
     let dist = length(toLight);
     let wi = toLight / dist;
     var cosLight = -dot(normalize(cross(le1, le2)), wi);
     if (${has(FEATURE_SIDES)}) {
       // Seen from behind, a light that emits both ways is as bright; one that does not emit on the side seen is dark
-      let sides = bitcast<u32>(tables[(bitcast<u32>(tables[lb + 3u].w) >> 2u) + 5u].w);
+      let sides = ${u32(`(${u32('lb', EMITTER.material)} >> 2u)`, MATERIAL.emittingSides)};
       if (cosLight < 0.0) { cosLight = select(0.0, -cosLight, (sides & 2u) != 0u); } else if ((sides & 1u) == 0u) { cosLight = 0.0; }
     }
     if (cosLight > 0.0 && (dot(wi, ng) > 0.0 || farSide)) {
       let bsdf = scatter(surface, tangent, bitangent, ns, ng, bent, wo, wi);
-      let lightPdf = luminance(tables[lb + 3u].xyz) * dist * dist / (totalPower * cosLight);
+      let lightPdf = luminance(${vec3f('lb', EMITTER.emission)}) * dist * dist / (totalPower * cosLight);
       // After a link the light's kernel has a share of an emitting triangle, where it covers those
       var ownSurface = 1.0;
-      if (${has(FEATURE_CAUSTIC_LAMPS)} && link) { ownSurface = select(1.0 - causticWeight(share, lampDensity(pos + toLight, -wi, cosLight, luminance(tables[lb + 3u].xyz))), 0.0, share == ${GATHERED}u); }
+      if (${has(FEATURE_CAUSTIC_LAMPS)} && link) { ownSurface = select(1.0 - causticWeight(share, lampDensity(pos + toLight, -wi, cosLight, luminance(${vec3f('lb', EMITTER.emission)}))), 0.0, share == ${GATHERED}u); }
       if (${has(FEATURE_CAUSTICS)} && ${has(FEATURE_SIDES)}) {
         lampOwns.x = ownSurface;
         ownSurface = 1.0;
@@ -517,18 +518,18 @@ ${SHADING('return false;')}  let pos = origin + direction * hit.t;
   // would seldom pick the lamp that lights the point most). Nothing scatters into a light without a size, so the whole
   // weight is here; a sun with a size shares it with the path's next direction (sunsSeen).
   if (${has(FEATURE_PUNCTUAL)}) {
-    let first = (tableWord(2u) >> 2u) + lightCount * ${LIGHT_WORDS / 4}u;
+    let first = (tableWord(${HEADER.lights}u) >> 2u) + lightCount * ${LIGHT_WORDS / 4}u;
     var pick = random(key, index, dim + ${rng.DIM_LIGHT_V}u);
     var total = 0.0;
     var chosen = 0.0;
     var light: Arriving;
     var at = 0u;
     var disc = 0.0;
-    for (var i = 0u; i < tableWord(7u); i++) {
+    for (var i = 0u; i < tableWord(${HEADER.punctualCount}u); i++) {
       let lb = first + i * ${LIGHT_WORDS / 4}u;
       let one = punctualAt(lb, pos);
       // A sun's disc that rises above the surface counts, though its middle may not
-      let w = select(0.0, tables[lb + 2u].x, one.dist == INF);
+      let w = select(0.0, ${f32('lb', PUNCTUAL.disc)}, one.dist == INF);
       var weight = luminance(one.irradiance);
       if (!farSide) { weight *= max(dot(one.wi, ng) + sqrt(w * (2.0 - w)), 0.0); }
       if (!(weight > 0.0)) { continue; }

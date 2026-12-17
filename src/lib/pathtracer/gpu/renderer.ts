@@ -4,6 +4,7 @@
 // The image depends only on (scene, camera, options): not on the size of the pool of paths, the slice or the time
 // budget of the schedule, nor on where a render was stopped and taken up again. Within one device, browser version and build
 // of this code it is the same bits every time.
+import { put } from '../layout.ts';
 import { ALL_FEATURES, FEATURE_CACHE, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, FEATURE_LENS, prepareScene, type PreparedScene } from '../prepare.ts';
 import { cameraBasis, type Camera, type RenderOptions, type Scene } from '../scene.ts';
 import { at } from '../vec.ts';
@@ -12,11 +13,11 @@ import { CELL_BYTES } from './wgsl/cache.ts';
 import { GUIDES } from './wgsl/guides.ts';
 import { FUNCTIONS } from './wgsl/index.ts';
 import { KERNEL, WORK_BYTES } from './wgsl/kernels.ts';
-import { LIGHT, SPLAT_UNIT } from './wgsl/light.ts';
+import { LIGHT, SPLAT_UNIT, SUM, SUM_WORDS } from './wgsl/light.ts';
 import { MAX_BOUNCES } from './wgsl/path.ts';
-import { GATHER_PHOTONS, GATHER_SLOTS, PHOTON_WORDS } from './wgsl/photons.ts';
-import { PRESENT } from './wgsl/present.ts';
-import { BLOCK, COUNTER_BYTES, GROUP, MAX_GROUPS, PARAMS_BYTES, PATH_BYTES, PATH_HEADER_BYTES, STEP_OFFSET } from './wgsl/storage.ts';
+import { GATHER_PHOTONS, GATHER_SLOTS, PHOTON_WORDS, SLOT_WORDS } from './wgsl/photons.ts';
+import { PRESENT, SIZE } from './wgsl/present.ts';
+import { BLOCK, COUNTER_BYTES, COUNTERS, GROUP, MAX_GROUPS, PARAMS, PARAMS_BYTES, PATH_BYTES, PATH_HEADER_BYTES, STEP_OFFSET, STEP_WORDS } from './wgsl/storage.ts';
 
 /** The most samples a pixel takes: its sum is a 32-bit float, and past this the last samples would be rounded away */
 export const MAX_SAMPLES = 65536;
@@ -162,20 +163,12 @@ export function uploadTextures(device: GPUDevice, { width, height, layers, data 
 function paramsBlock(scene: GpuScene, camera: Camera, options: RenderOptions): ArrayBuffer {
   const basis = cameraBasis(camera, options.width, options.height);
   const block = new ArrayBuffer(PARAMS_BYTES);
-  const floats = new Float32Array(block);
-  const words = new Uint32Array(block);
-  floats.set(basis.position, 0);
-  floats.set(basis.right, 4);
-  floats.set(basis.up, 8);
-  floats.set(basis.forward, 12);
-  words[3] = options.width;
-  words[7] = options.height;
-  words[11] = options.samples;
-  words[15] = Math.min(options.maxBounces, MAX_BOUNCES);
-  words.set([options.rrStart, options.seed, options.frame, options.surface === 'mitsuba' ? 1 : 0], 16);
-  words[21] = scene.attributes;
-  words[24] = options.sampler === 'independent' ? 1 : 0;
-  floats.set([basis.lens, basis.focus, lightPaths(options) / (options.width * options.height)], 25);
+  put(new Float32Array(block), 0, PARAMS, { camPos: basis.position, camRight: basis.right, camUp: basis.up, camForward: basis.forward, lens: basis.lens, focus: basis.focus, lightPaths: lightPaths(options) / (options.width * options.height) });
+  put(new Uint32Array(block), 0, PARAMS, {
+    width: options.width, height: options.height, samples: options.samples, maxBounces: Math.min(options.maxBounces, MAX_BOUNCES),
+    rrStart: options.rrStart, seed: options.seed, frame: options.frame, mitsuba: options.surface === 'mitsuba' ? 1 : 0,
+    attributes: scene.attributes, flags: options.sampler === 'independent' ? 1 : 0
+  });
   return block;
 }
 
@@ -364,19 +357,19 @@ export class Renderer {
         const fresh = current.step === null && current.reached >= light.rounds;
         const first = fresh ? light.rounds : light.rounds - light.stretch;
         const radius = gatherRadius(light.start, first / light.stretch);
-        floats[28] = radius;
-        words[24] = ((words[24] ?? 0) & 0xff) | (Math.round((GATHER_SPAN * radius) / light.start) << 8);
-        floats[30] = 1 / (Math.PI * radius * radius * light.stretch * light.paths);
+        floats[PARAMS.radius] = radius;
+        words[PARAMS.flags] = (at(words, PARAMS.flags) & 0xff) | (Math.round((GATHER_SPAN * radius) / light.start) << 8);
+        floats[PARAMS.gatherScale] = 1 / (Math.PI * radius * radius * light.stretch * light.paths);
         if (fresh) {
           result.dispatches += await this.photons(current.bindings, light, block, first, schedule);
           light.rounds = first + light.stretch;
         }
       }
       if (current.step === null) {
-        device.queue.writeBuffer(current.paths, STEP_OFFSET, new Uint32Array(3));
+        device.queue.writeBuffer(current.paths, STEP_OFFSET, new Uint32Array(STEP_WORDS));
         current.step = Math.min(options.samples, light?.rounds ?? Infinity, current.cache ? nextMerge(current.cache.merged) : Infinity);
       }
-      words[11] = current.step;
+      words[PARAMS.samples] = current.step;
       if (!(await this.step(current, current.step - current.reached, block, schedule, result))) return result;
       current.reached = current.step;
       current.step = null;
@@ -450,7 +443,7 @@ export class Renderer {
         for (let sliceStart = 0; sliceStart < current.pool; sliceStart += slice) {
           const sliceCount = Math.min(slice, current.pool - sliceStart);
           if (!encoder || !commands) {
-            words.set([sliceStart, sliceCount], 22);
+            put(words, 0, PARAMS, { sliceStart, sliceCount });
             device.queue.writeBuffer(this.params, 0, block);
             encoder = device.createCommandEncoder();
             commands = encoder.beginComputePass();
@@ -478,9 +471,9 @@ export class Renderer {
       const took = performance.now() - start;
       result.passes += count;
       result.dispatches += dispatches;
-      result.dropped = at(counters, 2);
-      result.cutoff = at(counters, 3);
-      const idle = at(counters, 6);
+      result.dropped = at(counters, COUNTERS.dropped);
+      result.cutoff = at(counters, COUNTERS.cutoff);
+      const idle = at(counters, COUNTERS.idle);
       // What a pass with work takes (the idle ones at a step's end take next to nothing): it keeps a list of commands
       // near the budget, and where a pass alone is longer, its dispatches
       const busy = count - Math.min(idle, count);
@@ -493,7 +486,7 @@ export class Renderer {
         }
       }
       if (idle > 0) {
-        this.samplePasses = (at(counters, 5) - idle) / samples;
+        this.samplePasses = (at(counters, COUNTERS.passes) - idle) / samples;
         return true;
       }
       count *= 2;
@@ -509,14 +502,13 @@ export class Renderer {
     const words = new Uint32Array(block);
     // The grid is emptied; the photons' own words are written over
     const clear = device.createCommandEncoder();
-    clear.clearBuffer(light.photons, 0, GATHER_SLOTS * 8);
+    clear.clearBuffer(light.photons, 0, GATHER_SLOTS * SLOT_WORDS * 4);
     device.queue.submit([clear.finish()]);
     let dispatches = 0;
     const count = light.stretch * light.paths;
     for (let sliceStart = 0; sliceStart < count; ) {
       const sliceCount = Math.min(schedule.slicePaths ?? this.slicePaths, count - sliceStart);
-      words[20] = first;
-      words.set([sliceStart, sliceCount], 22);
+      put(words, 0, PARAMS, { firstRound: first, sliceStart, sliceCount });
       device.queue.writeBuffer(this.params, 0, block);
       const encoder = device.createCommandEncoder();
       const pass = encoder.beginComputePass();
@@ -556,11 +548,11 @@ export class Renderer {
       });
       this.lightPipelines.set(features, made);
     }
-    const sums = this.storage("the light's sums", pixels * 32, from?.sums);
+    const sums = this.storage("the light's sums", pixels * SUM_WORDS * 4, from?.sums);
     // The first round's radius: GATHER_START pixels at the distance of the nearest links' middle
     const basis = cameraBasis(camera, options.width, options.height);
     const nearest = Math.min(...this.upload(scene).prepared.links.map(([x, y, z]) => Math.hypot(x - basis.position[0], y - basis.position[1], z - basis.position[2])));
-    const photons = this.storage('the photons', (GATHER_SLOTS * 2 + stretch * paths * PHOTON_WORDS) * 4, from?.photons);
+    const photons = this.storage('the photons', (GATHER_SLOTS * SLOT_WORDS + stretch * paths * PHOTON_WORDS) * 4, from?.photons);
     return { sums, bindings: this.lightBindings(sums, paths, photons), pipeline: await made, rounds: from?.rounds ?? 0, paths, stretch, photons, start: (GATHER_START * 2 * Math.hypot(...basis.right) * nearest) / options.width };
   }
 
@@ -611,7 +603,7 @@ export class Renderer {
     const words = new Uint32Array(block);
     for (let sliceStart = 0; sliceStart < pixels; ) {
       const sliceCount = Math.min(this.slicePaths, pixels - sliceStart);
-      words.set([sliceStart, sliceCount], 22);
+      put(words, 0, PARAMS, { sliceStart, sliceCount });
       device.queue.writeBuffer(this.params, 0, block);
       const encoder = device.createCommandEncoder();
       const pass = encoder.beginComputePass();
@@ -675,8 +667,8 @@ export class Renderer {
       // The light's kernel's sums: 64 bits for each colour, the low words first
       const sums = new Uint32Array(await this.readBuffer(light.sums));
       const perUnit = this.current.pixels / (light.paths * light.rounds * SPLAT_UNIT);
-      for (let i = 0; i < image.length; i += 4) {
-        for (let c = 0; c < 3; c++) image[i + c] = at(image, i + c) + (at(sums, i * 2 + c) + at(sums, i * 2 + 4 + c) * 4294967296) * perUnit;
+      for (let pixel = 0; pixel < this.current.pixels; pixel++) {
+        for (let c = 0; c < 3; c++) image[pixel * 4 + c] = at(image, pixel * 4 + c) + (at(sums, pixel * SUM_WORDS + SUM.low + c) + at(sums, pixel * SUM_WORDS + SUM.high + c) * 4294967296) * perUnit;
       }
     }
     return image;
@@ -703,8 +695,8 @@ export class Renderer {
     const size = this.device.createBuffer({ size: 16, usage: UNIFORM | COPY_DST });
     const light = this.current.light;
     const block = new ArrayBuffer(16);
-    new Uint32Array(block).set([width, height]);
-    new Float32Array(block)[2] = light && light.rounds > 0 ? this.current.pixels / (light.paths * light.rounds * SPLAT_UNIT) : 0;
+    put(new Uint32Array(block), 0, SIZE, { width, height });
+    new Float32Array(block)[SIZE.perUnit] = light && light.rounds > 0 ? this.current.pixels / (light.paths * light.rounds * SPLAT_UNIT) : 0;
     this.device.queue.writeBuffer(size, 0, block);
     const encoder = this.device.createCommandEncoder();
     const pass = encoder.beginRenderPass({ colorAttachments: [{ view: this.context.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store' }] });

@@ -1,5 +1,6 @@
 // The surface: its lobes, their values, densities and samples (cpu/bsdf.ts)
-import { ALBEDO_SIZE, GLASS_IORS, GLASS_IOR_STEP, GLASS_SIZE } from '../../albedo.ts';
+import { ALBEDO_SIZE, GLASS, GLASS_IORS, GLASS_IOR_STEP, GLASS_SIZE } from '../../albedo.ts';
+import { HEADER } from '../../layout.ts';
 import { FEATURE_ANISOTROPY, FEATURE_COAT, FEATURE_COAT_NORMAL, FEATURE_DIFFUSE_TRANSMISSION, FEATURE_IRIDESCENCE, FEATURE_METAL, FEATURE_NORMALS, FEATURE_SHEEN, FEATURE_SPECULAR, FEATURE_TRANSMISSION } from '../../prepare.ts';
 import { has } from './storage.ts';
 
@@ -99,10 +100,10 @@ fn glassAt(cosine: f32, roughness: f32, ior: f32, inside: bool) -> f32 {
   let depth = clamp((ior - 1.0) / ${GLASS_IOR_STEP}, 0.0, ${GLASS_IORS - 1}.0);
   let level = min(floor(depth), ${GLASS_IORS - 2}.0);
   let fz = depth - level;
-  let side = select(0u, 1u, inside);
+  let side = select(${GLASS.outside}u, ${GLASS.inside}u, inside);
   var sum = 0.0;
   for (var n = 0u; n < 2u; n++) {
-    let p = (tableWord(14u) >> 2u) + ((u32(level) + n) * ${GLASS_SIZE}u + u32(corner.y)) * ${GLASS_SIZE}u + u32(corner.x);
+    let p = (tableWord(${HEADER.glass}u) >> 2u) + ((u32(level) + n) * ${GLASS_SIZE}u + u32(corner.y)) * ${GLASS_SIZE}u + u32(corner.x);
     let layer = (tables[p][side] * (1.0 - f.x) + tables[p + 1u][side] * f.x) * (1.0 - f.y) + (tables[p + ${GLASS_SIZE}u][side] * (1.0 - f.x) + tables[p + ${GLASS_SIZE + 1}u][side] * f.x) * f.y;
     sum += layer * select(1.0 - fz, fz, n == 1u);
   }
@@ -117,7 +118,7 @@ fn entriesAt(cosine: f32, roughness: f32) -> vec4f {
   let at = max(vec2f(cosine, roughness) * ${ALBEDO_SIZE}.0 - 0.5, vec2f(0.0));
   let corner = min(floor(at), vec2f(${ALBEDO_SIZE - 2}.0));
   let f = at - corner;
-  let p = (tableWord(13u) >> 2u) + u32(corner.y) * ${ALBEDO_SIZE}u + u32(corner.x);
+  let p = (tableWord(${HEADER.albedo}u) >> 2u) + u32(corner.y) * ${ALBEDO_SIZE}u + u32(corner.x);
   return (tables[p] * (1.0 - f.x) + tables[p + 1u] * f.x) * (1.0 - f.y) + (tables[p + ${ALBEDO_SIZE}u] * (1.0 - f.x) + tables[p + ${ALBEDO_SIZE + 1}u] * f.x) * f.y;
 }
 

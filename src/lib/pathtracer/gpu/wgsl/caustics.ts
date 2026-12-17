@@ -1,7 +1,8 @@
 // Caustics: the links, and how the path's kernel and the light's share a path between them
-import { CAUSTIC_ROUGHNESS, FEATURE_CAUSTICS, FEATURE_CAUSTIC_LAMPS, FEATURE_SCATTER, FEATURE_TRANSMISSION, LIGHT_WORDS } from '../../prepare.ts';
+import { BALL, BALLS, HEADER, LIGHT_WORDS, MATERIAL, PUNCTUAL } from '../../layout.ts';
+import { CAUSTIC_ROUGHNESS, FEATURE_CAUSTICS, FEATURE_CAUSTIC_LAMPS, FEATURE_SCATTER, FEATURE_TRANSMISSION } from '../../prepare.ts';
 import { GATHERED } from './photons.ts';
-import { has } from './storage.ts';
+import { f32, has, plus, u32, vec3f, vec4f } from './storage.ts';
 
 export const CAUSTICS = /* wgsl */ `
 // ---- caustics: the light that leaves a lamp, meets a mirror or clear glass first (a link) and reaches the eye
@@ -23,17 +24,17 @@ export const CAUSTICS = /* wgsl */ `
 // textures: prepare.ts (causticLink) says the same, and tells the light's kernel where the links are
 fn causticLink(material: u32) -> bool {
   var clear = false;
-  if (${has(FEATURE_TRANSMISSION)}) { clear = tables[material + 4u].w > 0.5; }
+  if (${has(FEATURE_TRANSMISSION)}) { clear = ${f32('material', MATERIAL.transmission)} > 0.5; }
   // Glass that scatters inside is not one: the light's kernel has no medium
-  if (${has(FEATURE_SCATTER)}) { clear = clear && !(tables[material + 16u].w > 0.0 && bitcast<u32>(tables[material + 5u].y) == 0u); }
-  return tables[material + 1u].w < ${CAUSTIC_ROUGHNESS} && (tables[material].w > 0.5 || clear);
+  if (${has(FEATURE_SCATTER)}) { clear = clear && !(${f32('material', MATERIAL.scatterStrength)} > 0.0 && ${u32('material', MATERIAL.thin)} == 0u); }
+  return ${f32('material', MATERIAL.roughness)} < ${CAUSTIC_ROUGHNESS} && (${f32('material', MATERIAL.metallic)} > 0.5 || clear);
 }
 
 // The balls around the links (prepare.ts): how many there are, and where the first is in the tables. Before them:
 // the power the light's kernel picks its lamps by.
 fn linkBalls() -> vec2u {
-  let at = tableWord(19u) >> 2u;
-  return vec2u(bitcast<u32>(tables[at].x), at + 1u);
+  let at = tableWord(${HEADER.balls}u) >> 2u;
+  return vec2u(${u32('at', BALLS.count)}, ${plus('at', BALLS.first / 4)});
 }
 
 // The cone of directions from a point to a ball: its axis, and 1 − the cosine of its half angle (2 from inside the
@@ -61,7 +62,7 @@ fn aimDensity(start: vec3f, direction: vec3f) -> f32 {
   var sum = 0.0;
   var count = 0u;
   for (var i = 0u; i < balls.x; i++) {
-    let cone = coneTo(start, tables[balls.y + i]);
+    let cone = coneTo(start, ${vec4f('balls.y + i', BALL.centre)});
     sum += cone.w;
     count += u32(inCone(direction, cone));
   }
@@ -72,7 +73,7 @@ fn aimDensity(start: vec3f, direction: vec3f) -> f32 {
 // to its normal: the point's over the area (by the luminance its material emits), the direction's over solid angle,
 // turned into one over the area across the direction
 fn lampDensity(at: vec3f, toward: vec3f, cosine: f32, emitted: f32) -> f32 {
-  return PI * emitted / tables[(tableWord(19u) >> 2u)].y * aimDensity(at, toward) / abs(cosine);
+  return PI * emitted / ${f32(`(tableWord(${HEADER.balls}u) >> 2u)`, BALLS.power)} * aimDensity(at, toward) / abs(cosine);
 }
 
 // The density with which the light's kernel reaches a point on a link from a light without a size (but for its
@@ -91,7 +92,7 @@ fn sunDensity(at: vec3f, along: vec3f) -> f32 {
   var area = 0.0;
   var count = 0u;
   for (var i = 0u; i < balls.x; i++) {
-    let ball = tables[balls.y + i];
+    let ball = ${vec4f('balls.y + i', BALL.centre)};
     let off = at - ball.xyz;
     let across = off - along * dot(off, along);
     area += ball.w * ball.w;
@@ -104,7 +105,7 @@ fn sunDensity(at: vec3f, along: vec3f) -> f32 {
 // the line through a point, going 'along': the picture's chance among the lamps, the direction's over solid angle,
 // and the point's over the plane across it (sunDensity)
 fn skyLampDensity(sky: u32, at: vec3f, along: vec3f) -> f32 {
-  let header = tables[tableWord(19u) >> 2u];
+  let header = ${vec4f(`tableWord(${HEADER.balls}u) >> 2u`, BALLS.count)};
   return header.z / header.y * skyPdf(sky, skyward(-along)) * sunDensity(at, along);
 }
 
@@ -118,8 +119,8 @@ fn around(n: vec3f, local: vec3f) -> vec3f {
 
 // What a lamp is chosen by: about the light it sends out. The sun's by the disc the scene shows it.
 fn lampPower(lb: u32, extent: f32) -> f32 {
-  let color = luminance(tables[lb + 3u].xyz);
-  if (bitcast<u32>(tables[lb + 2u].w) == 2u) { return color * PI * extent * extent / 4.0; }
+  let color = luminance(${vec3f('lb', PUNCTUAL.intensity)});
+  if (${u32('lb', PUNCTUAL.kind)} == 2u) { return color * PI * extent * extent / 4.0; }
   return color * 4.0 * PI;
 }
 
@@ -136,7 +137,7 @@ fn sunPoint(towards: vec3f, w: f32, u1: f32, u2: f32) -> vec3f {
 // through a point, going 'along': the sun's chance among the lamps, the direction's over solid angle, and the point's
 // over the plane across it (sunDensity)
 fn sizedSunDensity(lb: u32, at: vec3f, along: vec3f) -> f32 {
-  return lampPower(lb, tables[1].y * 1.0e5) / tables[tableWord(19u) >> 2u].y * 0.5 / (PI * tables[lb + 2u].x) * sunDensity(at, along);
+  return lampPower(lb, ${f32('', HEADER.epsilon)} * 1.0e5) / ${f32(`tableWord(${HEADER.balls}u) >> 2u`, BALLS.power)} * 0.5 / (PI * ${f32('lb', PUNCTUAL.disc)}) * sunDensity(at, along);
 }
 
 // The path's kernel's share of a sun with a size (its record at lb) that its own ray finds from a point, from the
@@ -153,17 +154,17 @@ fn sunOwn(word: u32, lb: u32, at: vec3f, toward: vec3f) -> f32 {
 // up to 1, since a disc that rises above a surface is always among the lights picked there (the chance itself counts
 // in that way's light only). After a link the light's kernel has a share (sunOwn).
 fn sunsSeen(word: u32, lastPdf: f32, origin: vec3f, direction: vec3f) -> vec3f {
-  let first = (tableWord(2u) >> 2u) + tableWord(3u) * ${LIGHT_WORDS / 4}u;
+  let first = (tableWord(${HEADER.lights}u) >> 2u) + tableWord(${HEADER.lightCount}u) * ${LIGHT_WORDS / 4}u;
   var sum = vec3f(0.0);
-  for (var i = 0u; i < tableWord(7u); i++) {
+  for (var i = 0u; i < tableWord(${HEADER.punctualCount}u); i++) {
     let lb = first + i * ${LIGHT_WORDS / 4}u;
-    let w = tables[lb + 2u].x;
-    if (bitcast<u32>(tables[lb + 2u].w) != 2u || !(w > 0.0) || !inCone(direction, vec4f(-tables[lb + 1u].xyz, w))) { continue; }
+    let w = ${f32('lb', PUNCTUAL.disc)};
+    if (${u32('lb', PUNCTUAL.kind)} != 2u || !(w > 0.0) || !inCone(direction, vec4f(-${vec3f('lb', PUNCTUAL.direction)}, w))) { continue; }
     var weight = 1.0;
     if (lastPdf >= 0.0) { weight = powerHeuristic(lastPdf, 0.5 / (PI * w)); }
     if (${has(FEATURE_CAUSTICS)}) { weight *= sunOwn(word, lb, origin, direction); }
     // Its radiance: what arrives on a surface that faces it over π sin² of the half angle
-    sum += tables[lb + 3u].xyz * (weight / (PI * w * (2.0 - w)));
+    sum += ${vec3f('lb', PUNCTUAL.intensity)} * (weight / (PI * w * (2.0 - w)));
   }
   return sum;
 }
@@ -178,7 +179,7 @@ fn gatherSkyShare(pdf: f32) -> f32 {
 // The path's kernel's share of the sky's picture its own ray finds after leaving a point, from the path's bounce
 // word, as causticOwn has it for an emitting triangle
 fn causticSkyOwn(word: u32, sky: u32, at: vec3f, toward: vec3f) -> f32 {
-  if ((word >> 31u) == 0u || (word & 0x7fu) < 2u || !(tables[tableWord(19u) >> 2u].z > 0.0)) { return 1.0; }
+  if ((word >> 31u) == 0u || (word & 0x7fu) < 2u || !(${f32(`tableWord(${HEADER.balls}u) >> 2u`, BALLS.skyPower)} > 0.0)) { return 1.0; }
   let share = (word >> 16u) & 0x7fffu;
   if (share == ${GATHERED}u) { return 1.0 - gatherSkyShare(skyPdf(sky, skyward(toward))); }
   return 1.0 - causticWeight(share, skyLampDensity(sky, at, -toward));

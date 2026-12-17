@@ -1,7 +1,8 @@
 // Ray traversal on the CPU, behind two functions: the nearest hit, and whether anything is in the way.
 // gpu/wgsl/traverse.ts holds the same steps in WGSL.
-import { leafItems, MAX_DEPTH, NODE_WORDS } from '../bvh.ts';
-import { asWords, INSTANCE_WORDS, materialAt, readTables, TRIANGLE_WORDS, type PreparedScene, type Tables } from '../prepare.ts';
+import { leafItems, MAX_DEPTH, NODE, NODE_WORDS } from '../bvh.ts';
+import { INSTANCE, INSTANCE_WORDS, MATERIAL, TRIANGLE, TRIANGLE_WORDS } from '../layout.ts';
+import { asWords, materialAt, readTables, type PreparedScene, type Tables } from '../prepare.ts';
 import { baseColorAt } from '../texture.ts';
 import { at, type Vec3 } from '../vec.ts';
 
@@ -70,13 +71,14 @@ export class Tracer {
   /** Where the ray enters the node's box, or Infinity when it misses it or enters past tBest */
   private enter(node: number, ox: number, oy: number, oz: number, ix: number, iy: number, iz: number, tBest: number): number {
     const f = this.nodeFloats;
-    const b = node * NODE_WORDS;
-    const x1 = (at(f, b) - ox) * ix;
-    const x2 = (at(f, b + 4) - ox) * ix;
-    const y1 = (at(f, b + 1) - oy) * iy;
-    const y2 = (at(f, b + 5) - oy) * iy;
-    const z1 = (at(f, b + 2) - oz) * iz;
-    const z2 = (at(f, b + 6) - oz) * iz;
+    const lo = node * NODE_WORDS + NODE.lo;
+    const hi = node * NODE_WORDS + NODE.hi;
+    const x1 = (at(f, lo) - ox) * ix;
+    const x2 = (at(f, hi) - ox) * ix;
+    const y1 = (at(f, lo + 1) - oy) * iy;
+    const y2 = (at(f, hi + 1) - oy) * iy;
+    const z1 = (at(f, lo + 2) - oz) * iz;
+    const z2 = (at(f, hi + 2) - oz) * iz;
     const near = Math.max(Math.min(x1, x2), Math.min(y1, y2), Math.min(z1, z2));
     const far = Math.min(Math.max(x1, x2), Math.max(y1, y2), Math.max(z1, z2)) * 1.0000003;
     return far >= Math.max(near, 0) && near < tBest ? near : Infinity;
@@ -90,8 +92,8 @@ export class Tracer {
     let top = 0;
     let node = 0;
     for (;;) {
-      const count = at(this.nodeWords, node * NODE_WORDS + 7);
-      const link = at(this.nodeWords, node * NODE_WORDS + 3);
+      const count = at(this.nodeWords, node * NODE_WORDS + NODE.count);
+      const link = at(this.nodeWords, node * NODE_WORDS + NODE.link);
       if (count > 0) {
         for (const instance of leafItems(link, count)) {
           this.traverseMesh(instance, o, d, hit, instance === skipInstance ? skipTriangle : NONE, any);
@@ -120,13 +122,17 @@ export class Tracer {
   private traverseMesh(instance: number, o: Vec3, d: Vec3, hit: Hit, skipTriangle: number, any: boolean): void {
     const m = this.tableFloats;
     const b = this.instances + instance * INSTANCE_WORDS;
-    // The ray in the mesh's space; the direction keeps its length there, so t means the same in both spaces
-    const ox = at(m, b) * o[0] + at(m, b + 1) * o[1] + at(m, b + 2) * o[2] + at(m, b + 3);
-    const oy = at(m, b + 4) * o[0] + at(m, b + 5) * o[1] + at(m, b + 6) * o[2] + at(m, b + 7);
-    const oz = at(m, b + 8) * o[0] + at(m, b + 9) * o[1] + at(m, b + 10) * o[2] + at(m, b + 11);
-    const dx = at(m, b) * d[0] + at(m, b + 1) * d[1] + at(m, b + 2) * d[2];
-    const dy = at(m, b + 4) * d[0] + at(m, b + 5) * d[1] + at(m, b + 6) * d[2];
-    const dz = at(m, b + 8) * d[0] + at(m, b + 9) * d[1] + at(m, b + 10) * d[2];
+    // The ray in the mesh's space (by the rows of world-to-object); the direction keeps its length there, so t means
+    // the same in both spaces
+    const r0 = b + INSTANCE.toObject[0];
+    const r1 = b + INSTANCE.toObject[1];
+    const r2 = b + INSTANCE.toObject[2];
+    const ox = at(m, r0) * o[0] + at(m, r0 + 1) * o[1] + at(m, r0 + 2) * o[2] + at(m, r0 + 3);
+    const oy = at(m, r1) * o[0] + at(m, r1 + 1) * o[1] + at(m, r1 + 2) * o[2] + at(m, r1 + 3);
+    const oz = at(m, r2) * o[0] + at(m, r2 + 1) * o[1] + at(m, r2 + 2) * o[2] + at(m, r2 + 3);
+    const dx = at(m, r0) * d[0] + at(m, r0 + 1) * d[1] + at(m, r0 + 2) * d[2];
+    const dy = at(m, r1) * d[0] + at(m, r1 + 1) * d[1] + at(m, r1 + 2) * d[2];
+    const dz = at(m, r2) * d[0] + at(m, r2 + 1) * d[1] + at(m, r2 + 2) * d[2];
     const ix = inverse(dx);
     const iy = inverse(dy);
     const iz = inverse(dz);
@@ -152,26 +158,28 @@ export class Tracer {
     const tri = this.triangles;
     const stack = new Uint32Array(MAX_DEPTH);
     let top = 0;
-    let node = at(this.tableWords, b + 24);
+    let node = at(this.tableWords, b + INSTANCE.root);
     for (;;) {
-      const count = at(this.nodeWords, node * NODE_WORDS + 7);
-      const link = at(this.nodeWords, node * NODE_WORDS + 3);
+      const count = at(this.nodeWords, node * NODE_WORDS + NODE.count);
+      const link = at(this.nodeWords, node * NODE_WORDS + NODE.link);
       if (count > 0) {
         for (const triangle of leafItems(link, count)) {
           if (triangle === skipTriangle) continue;
           // The corners seen along the ray, and on which side of each edge the ray passes (Woop et al. 2013). An
           // edge's number is made from its two corners alone, so the two triangles that share an edge get the same
           // number with the other sign: no ray passes between them.
-          const p = triangle * TRIANGLE_WORDS;
-          const ax = at(tri, p) - ox;
-          const ay = at(tri, p + 1) - oy;
-          const az = at(tri, p + 2) - oz;
-          const bx = at(tri, p + 4) - ox;
-          const by = at(tri, p + 5) - oy;
-          const bz = at(tri, p + 6) - oz;
-          const cx = at(tri, p + 8) - ox;
-          const cy = at(tri, p + 9) - oy;
-          const cz = at(tri, p + 10) - oz;
+          const pa = triangle * TRIANGLE_WORDS + TRIANGLE.corners[0];
+          const pb = triangle * TRIANGLE_WORDS + TRIANGLE.corners[1];
+          const pc = triangle * TRIANGLE_WORDS + TRIANGLE.corners[2];
+          const ax = at(tri, pa) - ox;
+          const ay = at(tri, pa + 1) - oy;
+          const az = at(tri, pa + 2) - oz;
+          const bx = at(tri, pb) - ox;
+          const by = at(tri, pb + 1) - oy;
+          const bz = at(tri, pb + 2) - oz;
+          const cx = at(tri, pc) - ox;
+          const cy = at(tri, pc + 1) - oy;
+          const cz = at(tri, pc + 2) - oz;
           const a2x = across[0] * ax + across[1] * ay + across[2] * az;
           const a2y = up[0] * ax + up[1] * ay + up[2] * az;
           const b2x = across[0] * bx + across[1] * by + across[2] * bz;
@@ -191,7 +199,7 @@ export class Tracer {
           const v = wc * inv;
           // Where the material's alpha is below its cutoff the surface is not there
           const material = materialAt(this.tables, this.triangleWords, b, triangle);
-          const cutoff = at(m, material + 9);
+          const cutoff = at(m, material + MATERIAL.alphaCutoff);
           if (cutoff > 0 && baseColorAt(this.scene, this.tables, material, triangle, u, v)[3] < cutoff) continue;
           hit.t = t;
           hit.u = u;

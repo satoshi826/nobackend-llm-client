@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { cameraRay } from './cpu/render.ts';
-import { BACKDROP_WORDS, FEATURE_BACKGROUND, FEATURE_COAT_NORMAL, FEATURE_SKY_TURN, prepareScene, readTables } from './prepare.ts';
+import { ENVIRONMENT, ENVIRONMENT_HEADER } from './environment.ts';
+import { BACKDROP, BACKDROP_WORDS, HEADER, MATERIAL } from './layout.ts';
+import { FEATURE_BACKGROUND, FEATURE_COAT_NORMAL, FEATURE_SKY_TURN, prepareScene, readTables } from './prepare.ts';
 import { cameraBasis, type Camera, type Material, type RenderOptions, type Rotation, type Scene } from './scene.ts';
 import { cornell } from './test-scenes.ts';
 import { add, dot, scale, sub, type Vec3 } from './vec.ts';
@@ -43,15 +45,16 @@ describe('what camera rays see and how the skies are turned', () => {
     expect(prepared.features & (FEATURE_BACKGROUND | FEATURE_SKY_TURN)).toBe(FEATURE_BACKGROUND | FEATURE_SKY_TURN);
     const words = new Uint32Array(prepared.tables);
     const floats = new Float32Array(prepared.tables);
-    const at = words[17] ?? 0;
+    const at = words[HEADER.backdrop] ?? 0;
     expect(at % 4).toBe(0);
-    const rows = Array.from(floats.subarray(at, at + 12));
+    const rows = Array.from(floats.subarray(at + BACKDROP.skyTurn[0], at + BACKDROP.skyTurn[0] + 12));
     expect(rows).toEqual([0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0]);
-    expect(Array.from(floats.subarray(at + 12, at + 24))).toEqual(rows);
-    expect(Array.from(floats.subarray(at + 24, at + 27))).toEqual([0.5, 0.25, 2]);
-    expect(words[at + 27]).toBe(at + BACKDROP_WORDS);
-    expect(Array.from(words.subarray(at + BACKDROP_WORDS, at + BACKDROP_WORDS + 2))).toEqual([4, 2]);
-    expect(prepared.tables.byteLength).toBe((at + BACKDROP_WORDS + 4 + 8) * 4);
+    expect(Array.from(floats.subarray(at + BACKDROP.backgroundTurn[0], at + BACKDROP.backgroundTurn[0] + 12))).toEqual(rows);
+    expect(Array.from(floats.subarray(at + BACKDROP.color, at + BACKDROP.color + 3))).toEqual([0.5, 0.25, 2]);
+    const picture = at + BACKDROP_WORDS;
+    expect(words[at + BACKDROP.picture]).toBe(picture);
+    expect([words[picture + ENVIRONMENT.width], words[picture + ENVIRONMENT.height]]).toEqual([4, 2]);
+    expect(prepared.tables.byteLength).toBe((picture + ENVIRONMENT_HEADER + 8) * 4);
   });
 });
 
@@ -66,8 +69,8 @@ describe('the clear coat\'s normal', () => {
     const prepared = prepareScene(coated({ clearcoatNormalTexture: 0, clearcoatNormalScale: 0.5 }));
     expect(prepared.features & FEATURE_COAT_NORMAL).toBe(FEATURE_COAT_NORMAL);
     const b = readTables(prepared.tables).materials;
-    expect(new Uint32Array(prepared.tables)[b + 53]).toBe(1);
-    expect(new Float32Array(prepared.tables)[b + 54]).toBe(0.5);
+    expect(new Uint32Array(prepared.tables)[b + MATERIAL.clearcoatNormalTexture]).toBe(1);
+    expect(new Float32Array(prepared.tables)[b + MATERIAL.clearcoatNormalScale]).toBe(0.5);
     expect(() => prepareScene(coated({ clearcoatNormalTexture: 3 }))).toThrow(/texture/);
   });
 });

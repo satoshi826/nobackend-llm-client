@@ -1,7 +1,8 @@
 // The walk through the trees (cpu/trace.ts)
 import { MAX_DEPTH } from '../../bvh.ts';
-import { FEATURE_BLEND, FEATURE_PANES, FEATURE_SIDES, TRIANGLE_WORDS } from '../../prepare.ts';
-import { has } from './storage.ts';
+import { HEADER, INSTANCE, MATERIAL, TRIANGLE, TRIANGLE_WORDS } from '../../layout.ts';
+import { FEATURE_BLEND, FEATURE_PANES, FEATURE_SIDES } from '../../prepare.ts';
+import { f32, has, u32, vec3f, vec4f } from './storage.ts';
 
 /** The most nodes a ray visits before it is given up (and counted): a broken tree must not hang the GPU */
 export const MAX_STEPS = 16384;
@@ -43,10 +44,10 @@ fn side(p: vec2f, q: vec2f) -> f32 {
 fn traverseMesh(instance: u32, o: vec3f, d: vec3f, hit: ptr<function, Hit>, skipTriangle: u32, anyHit: bool) {
   let ib = instanceAt(instance);
   // The ray in the mesh's space; the direction keeps its length there, so t means the same in both spaces
-  let om = vec3f(dot(tables[ib].xyz, o) + tables[ib].w, dot(tables[ib + 1u].xyz, o) + tables[ib + 1u].w, dot(tables[ib + 2u].xyz, o) + tables[ib + 2u].w);
-  let dm = vec3f(dot(tables[ib].xyz, d), dot(tables[ib + 1u].xyz, d), dot(tables[ib + 2u].xyz, d));
+  let om = vec3f(dot(${vec4f('ib', INSTANCE.toObject[0])}.xyz, o) + ${vec4f('ib', INSTANCE.toObject[0])}.w, dot(${vec4f('ib', INSTANCE.toObject[1])}.xyz, o) + ${vec4f('ib', INSTANCE.toObject[1])}.w, dot(${vec4f('ib', INSTANCE.toObject[2])}.xyz, o) + ${vec4f('ib', INSTANCE.toObject[2])}.w);
+  let dm = vec3f(dot(${vec4f('ib', INSTANCE.toObject[0])}.xyz, d), dot(${vec4f('ib', INSTANCE.toObject[1])}.xyz, d), dot(${vec4f('ib', INSTANCE.toObject[2])}.xyz, d));
   let inv = inverse(dm);
-  var epsilon = tables[1].y;
+  var epsilon = ${f32('', HEADER.epsilon)};
   if (${has(FEATURE_PANES)}) { epsilon = max(epsilon, rayStart); }
   // Two directions across the ray, for the triangles' test: each has a 1 and a 0, and what makes it lie across the
   // ray on the axis the ray runs along most. With the ray they turn the way x, y, z do.
@@ -67,7 +68,7 @@ fn traverseMesh(instance: u32, o: vec3f, d: vec3f, hit: ptr<function, Hit>, skip
   let along = dm / dot(dm, dm);
   var stack: array<u32, ${MAX_DEPTH}>;
   var top = 0u;
-  var node = bitcast<u32>(tables[ib + 6u].x);
+  var node = ${u32('ib', INSTANCE.root)};
   // A loop with a constant bound, here and in the other hot loops: to one the compiler cannot prove finite, the
   // browser adds a counter of its own, which some GPUs' compilers handle badly. The bound is never what ends it.
   for (var step = 0u; step < ${MAX_STEPS}u; step++) {
@@ -89,9 +90,9 @@ fn traverseMesh(instance: u32, o: vec3f, d: vec3f, hit: ptr<function, Hit>, skip
         // edge's number is made from its two corners alone, so the two triangles that share an edge get the same
         // number with the other sign: no ray passes between them.
         let p = triangle * ${TRIANGLE_WORDS / 4}u;
-        let a = triangles[p].xyz - om;
-        let b = triangles[p + 1u].xyz - om;
-        let c = triangles[p + 2u].xyz - om;
+        let a = ${vec3f('p', TRIANGLE.corners[0], 'triangles')} - om;
+        let b = ${vec3f('p', TRIANGLE.corners[1], 'triangles')} - om;
+        let c = ${vec3f('p', TRIANGLE.corners[2], 'triangles')} - om;
         let a2 = vec2f(dot(across, a), dot(up, a));
         let b2 = vec2f(dot(across, b), dot(up, b));
         let c2 = vec2f(dot(across, c), dot(up, c));
@@ -113,21 +114,21 @@ fn traverseMesh(instance: u32, o: vec3f, d: vec3f, hit: ptr<function, Hit>, skip
         if (${has(FEATURE_SIDES)}) {
           // A material with one side is not there for a ray that meets the other; the ray meets the front where
           // det > 0. (One product compared: telling the sides apart as integers cost 8% to 13% of a render.)
-          if (det * tables[material + 5u].z < 0.0) {
+          if (det * ${f32('material', MATERIAL.side)} < 0.0) {
             sideAt = min(sideAt, t);
             continue;
           }
         }
-        let cutoff = tables[material + 2u].y;
+        let cutoff = ${f32('material', MATERIAL.alphaCutoff)};
         if (cutoff > 0.0 && baseColorAt(material, triangle, u, v).a < cutoff) { continue; }
         if (${has(FEATURE_BLEND)}) {
           // A surface that is there for the share alpha of the rays: a random number of this ray and this triangle
-          if (bitcast<u32>(tables[material + 8u].y) != 0u) {
+          if (${u32('material', MATERIAL.blend)} != 0u) {
             let chance = f32(hash32(rayKey ^ hash32(triangle + instance * 0x9e3779b9u)) >> 8u) * ${1 / 16777216};
             if (chance >= baseColorAt(material, triangle, u, v).a) { continue; }
           }
         }
-        if (${has(FEATURE_PANES)} && passPanes && bitcast<u32>(tables[material + 5u].y) == 2u) {
+        if (${has(FEATURE_PANES)} && passPanes && ${u32('material', MATERIAL.thin)} == 2u) {
           passed *= paneThrough(material, baseColorAt(material, triangle, u, v).rgb, abs(dot(normalize(cross(b - a, c - a)), normalize(dm))));
           continue;
         }
@@ -233,7 +234,7 @@ fn through(o: vec3f, d: vec3f, tMax: f32, skipInstance: u32, skipTriangle: u32) 
 // What a pane lets through of the light that meets it at 'cosine', of the colour 'base': what its glass lets through
 // (slab), all of it, since a smooth thin wall gives back what its facets lose (the surface's 'through')
 fn paneThrough(material: u32, base: vec3f, cosine: f32) -> vec3f {
-  let ior = tables[material + 5u].x;
-  return slab(vec3f(dielectric(cosine, ior)), base, cosine, ior).through * ((1.0 - tables[material].w) * tables[material + 4u].w);
+  let ior = ${f32('material', MATERIAL.ior)};
+  return slab(vec3f(dielectric(cosine, ior)), base, cosine, ior).through * ((1.0 - ${f32('material', MATERIAL.metallic)}) * ${f32('material', MATERIAL.transmission)});
 }
 `;

@@ -1,11 +1,15 @@
-import { CAUSTIC_BALLS, FEATURE_CAUSTIC_LAMPS, FEATURE_DISPERSION, FEATURE_ENVIRONMENT, FEATURE_FOG, FEATURE_LENS, FEATURE_PANES, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_TRANSMISSION, LIGHT_WORDS } from '../../prepare.ts';
+import { BALL, BALLS, EMITTER, FOG, HEADER, LIGHT_WORDS, MATERIAL, PUNCTUAL } from '../../layout.ts';
+import { CAUSTIC_BALLS, FEATURE_CAUSTIC_LAMPS, FEATURE_DISPERSION, FEATURE_ENVIRONMENT, FEATURE_FOG, FEATURE_LENS, FEATURE_PANES, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_TRANSMISSION } from '../../prepare.ts';
 import { WAVELENGTHS } from '../../spectrum.ts';
 import { SHADING } from './path.ts';
-import { GATHER_SLOTS, PHOTON_WORDS } from './photons.ts';
-import { GROUP, has } from './storage.ts';
+import { GATHER_SLOTS, PHOTON, PHOTON_WORDS, SLOT, SLOT_WORDS } from './photons.ts';
+import { GROUP, f32, has, plus, u32, vec3f, vec4f } from './storage.ts';
 
 /** Units of the light's kernel's sums to a unit of radiance */
 export const SPLAT_UNIT = 1024;
+/** Words of a pixel's sums, and where the low and the high 32 bits of its three sums (r, g, b) start in them */
+export const SUM_WORDS = 8;
+export const SUM = { low: 0, high: 4 } as const;
 
 /**
  * The light's kernel: a path from a lamp towards the links (mirrors and clear glass); every surface it meets after
@@ -42,19 +46,19 @@ fn octOf(direction: vec3f) -> u32 {
 // cube, with a key that is the same for none of the stretch's others, and in its own words. Where a path lands has
 // nothing to do with its number, so each photon in a slot is as likely as another to have the largest key.
 fn leavePhoton(nth: u32, pos: vec3f, toLight: vec3f, ng: vec3f, flux: vec3f, links: u32) {
-  let slot = gatherSlot(vec3i(floor(pos / params.radius))) * 2u;
-  atomicMax(&photonsOut[slot], hash32(nth));
-  atomicAdd(&photonsOut[slot + 1u], 1u);
-  let at = ${GATHER_SLOTS * 2}u + nth * ${PHOTON_WORDS}u;
-  atomicStore(&photonsOut[at], bitcast<u32>(pos.x));
-  atomicStore(&photonsOut[at + 1u], bitcast<u32>(pos.y));
-  atomicStore(&photonsOut[at + 2u], bitcast<u32>(pos.z));
-  atomicStore(&photonsOut[at + 3u], lightWave | (links << 8u));
-  atomicStore(&photonsOut[at + 4u], bitcast<u32>(flux.x));
-  atomicStore(&photonsOut[at + 5u], bitcast<u32>(flux.y));
-  atomicStore(&photonsOut[at + 6u], bitcast<u32>(flux.z));
-  atomicStore(&photonsOut[at + 7u], octOf(toLight));
-  atomicStore(&photonsOut[at + 8u], octOf(ng));
+  let slot = gatherSlot(vec3i(floor(pos / params.radius))) * ${SLOT_WORDS}u;
+  atomicMax(&photonsOut[${plus('slot', SLOT.key)}], hash32(nth));
+  atomicAdd(&photonsOut[${plus('slot', SLOT.count)}], 1u);
+  let at = ${GATHER_SLOTS * SLOT_WORDS}u + nth * ${PHOTON_WORDS}u;
+  atomicStore(&photonsOut[${plus('at', PHOTON.position)}], bitcast<u32>(pos.x));
+  atomicStore(&photonsOut[${plus('at', PHOTON.position + 1)}], bitcast<u32>(pos.y));
+  atomicStore(&photonsOut[${plus('at', PHOTON.position + 2)}], bitcast<u32>(pos.z));
+  atomicStore(&photonsOut[${plus('at', PHOTON.carried)}], lightWave | (links << 8u));
+  atomicStore(&photonsOut[${plus('at', PHOTON.flux)}], bitcast<u32>(flux.x));
+  atomicStore(&photonsOut[${plus('at', PHOTON.flux + 1)}], bitcast<u32>(flux.y));
+  atomicStore(&photonsOut[${plus('at', PHOTON.flux + 2)}], bitcast<u32>(flux.z));
+  atomicStore(&photonsOut[${plus('at', PHOTON.toLight)}], octOf(toLight));
+  atomicStore(&photonsOut[${plus('at', PHOTON.normal)}], octOf(ng));
 }
 
 // A direction from a point towards the links: a ball picked by the solid angle it fills and a direction in its cone,
@@ -69,7 +73,7 @@ fn aimFrom(start: vec3f, pick: f32, u1: f32, u2: f32) -> Aimed {
   var cones: array<vec4f, ${CAUSTIC_BALLS}>;
   var sum = 0.0;
   for (var i = 0u; i < balls.x; i++) {
-    cones[i] = coneTo(start, tables[balls.y + i]);
+    cones[i] = coneTo(start, ${vec4f('balls.y + i', BALL.centre)});
     sum += cones[i].w;
   }
   var left = pick * sum;
@@ -114,11 +118,11 @@ fn shadeFor(hit: Hit, direction: vec3f) -> Shaded {
   var thin = true;
   if (${has(FEATURE_TRANSMISSION)}) {
     glass = glassOf(sp);
-    ior = tables[sp.material + 5u].x;
-    thin = bitcast<u32>(tables[sp.material + 5u].y) != 0u;
+    ior = ${f32('sp.material', MATERIAL.ior)};
+    thin = ${u32('sp.material', MATERIAL.thin)} != 0u;
   }
   if (${has(FEATURE_DISPERSION)} && lightWave > 0u) {
-    let spread = tables[sp.material + 13u].w;
+    let spread = ${f32('sp.material', MATERIAL.dispersionSpread)};
     if (spread > 0.0) { ior = max(ior + 2.0 * spread * WAVELENGTHS[lightWave - 1u].w, 1.0001); }
   }
   out.ng = ng;
@@ -140,8 +144,8 @@ ${SHADING('return out;')}
 fn splat(pixel: u32, value: vec3f, noise: u32) {
   for (var c = 0u; c < 3u; c++) {
     let v = u32(min(value[c] * SPLAT_UNIT, 4.0e9) + f32(hash32(noise + c) >> 8u) / 16777216.0);
-    let before = atomicAdd(&splats[pixel * 8u + c], v);
-    if (before + v < before) { atomicAdd(&splats[pixel * 8u + 4u + c], 1u); }
+    let before = atomicAdd(&splats[${plus(`pixel * ${SUM_WORDS}u`, SUM.low)} + c], v);
+    if (before + v < before) { atomicAdd(&splats[${plus(`pixel * ${SUM_WORDS}u`, SUM.high)} + c], 1u); }
   }
 }
 
@@ -150,24 +154,24 @@ fn splat(pixel: u32, value: vec3f, noise: u32) {
 fn acrossBalls(direction: vec3f, pick: f32, u1: f32, u2: f32) -> vec4f {
   let balls = linkBalls();
   var area = 0.0;
-  for (var i = 0u; i < balls.x; i++) { area += tables[balls.y + i].w * tables[balls.y + i].w; }
+  for (var i = 0u; i < balls.x; i++) { area += ${f32('balls.y + i', BALL.radius)} * ${f32('balls.y + i', BALL.radius)}; }
   var left = pick * area;
   var picked = 0u;
   for (; picked + 1u < balls.x; picked++) {
-    let r = tables[balls.y + picked].w;
+    let r = ${f32('balls.y + picked', BALL.radius)};
     if (left < r * r) { break; }
     left -= r * r;
   }
-  let ball = tables[balls.y + picked];
+  let ball = ${vec4f('balls.y + picked', BALL.centre)};
   let r = ball.w * sqrt(u1);
   let on = ball.xyz + around(direction, vec3f(r * cos(2.0 * PI * u2), r * sin(2.0 * PI * u2), 0.0));
   var count = 0u;
   for (var i = 0u; i < balls.x; i++) {
-    let off = on - tables[balls.y + i].xyz;
+    let off = on - ${vec3f('balls.y + i', BALL.centre)};
     let across = off - direction * dot(off, direction);
-    count += u32(i == picked || dot(across, across) <= tables[balls.y + i].w * tables[balls.y + i].w);
+    count += u32(i == picked || dot(across, across) <= ${f32('balls.y + i', BALL.radius)} * ${f32('balls.y + i', BALL.radius)});
   }
-  return vec4f(on - direction * (tables[1].y * 1.0e5 + ball.w), PI * area / f32(count));
+  return vec4f(on - direction * (${f32('', HEADER.epsilon)} * 1.0e5 + ball.w), PI * area / f32(count));
 }
 
 @compute @workgroup_size(${GROUP})
@@ -190,20 +194,20 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
 
   // A lamp: a light without a size, the environment map's picture where it is one (SKY_LAMP_PEAK), or where those
   // are covered an emitting triangle (a rectangle of light is two)
-  let lightCount = tableWord(3u);
-  let lights = tableWord(2u) >> 2u;
-  let extent = tables[1].y * 1.0e5;
-  let triangleShare = tables[1].x * (1.0 - tables[1].z);
+  let lightCount = tableWord(${HEADER.lightCount}u);
+  let lights = tableWord(${HEADER.lights}u) >> 2u;
+  let extent = ${f32('', HEADER.epsilon)} * 1.0e5;
+  let triangleShare = ${f32('', HEADER.totalPower)} * (1.0 - ${f32('', HEADER.skyChance)});
   let trianglePower = select(0.0, PI * triangleShare, lightCount > 0u && ${has(FEATURE_CAUSTIC_LAMPS)});
   var pointPower = 0.0;
   if (${has(FEATURE_PUNCTUAL)}) {
-    for (var i = 0u; i < tableWord(7u); i++) { pointPower += lampPower(lights + (lightCount + i) * ${LIGHT_WORDS / 4}u, extent); }
+    for (var i = 0u; i < tableWord(${HEADER.punctualCount}u); i++) { pointPower += lampPower(lights + (lightCount + i) * ${LIGHT_WORDS / 4}u, extent); }
   }
   var sky = 0u;
   var skyPower = 0.0;
   if (${has(FEATURE_ENVIRONMENT)}) {
-    sky = tableWord(15u);
-    if (sky != 0u) { skyPower = tables[tableWord(19u) >> 2u].z; }
+    sky = tableWord(${HEADER.sky}u);
+    if (sky != 0u) { skyPower = ${f32(`tableWord(${HEADER.balls}u) >> 2u`, BALLS.skyPower)}; }
   }
   let total = trianglePower + pointPower + skyPower;
   if (!(total > 0.0)) { return; }
@@ -227,15 +231,15 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
     var left = u;
     var lb = 0u;
     var power = 0.0;
-    for (var i = 0u; i < tableWord(7u); i++) {
+    for (var i = 0u; i < tableWord(${HEADER.punctualCount}u); i++) {
       lb = lights + (lightCount + i) * ${LIGHT_WORDS / 4}u;
       power = lampPower(lb, extent);
       if (left < power) { break; }
       left -= power;
     }
-    let axis = tables[lb + 1u];
-    let cone = tables[lb + 2u];
-    let color = tables[lb + 3u].xyz * (total / power);
+    let axis = ${vec4f('lb', PUNCTUAL.direction)};
+    let cone = ${vec4f('lb', PUNCTUAL.cosOuter)};
+    let color = ${vec3f('lb', PUNCTUAL.intensity)} * (total / power);
     if (bitcast<u32>(cone.w) == 2u) {
       // The sun: from outside the scene, through the disc a links' ball shows it; one with a size from a direction in
       // its own disc (4, 5), its paths weighed by the density they are made with, as an emitting triangle's
@@ -250,7 +254,7 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
         punctual = false;
       }
     } else {
-      origin = tables[lb].xyz;
+      origin = ${vec3f('lb', PUNCTUAL.position)};
       let aimed = aimFrom(origin, random(sequence, sample, 3u), u1, u2);
       direction = aimed.direction;
       let cosine = dot(direction, axis.xyz);
@@ -269,7 +273,7 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
     origin = line.xyz;
     let chance = picked.w * skyPower / total;
     density = chance / line.w;
-    beta = tables[2].xyz * skyRadiance(sky, picked.xyz) * (line.w / chance);
+    beta = ${vec3f('', HEADER.environment)} * skyRadiance(sky, picked.xyz) * (line.w / chance);
     gather = gatherSkyShare(picked.w);
   } else {
     let chance = (u - pointPower - skyPower) / trianglePower;
@@ -277,25 +281,25 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
     var hi = lightCount - 1u;
     for (var halving = 0u; halving < 32u && lo < hi; halving++) {
       let mid = (lo + hi) >> 1u;
-      if (chance < tables[lights + mid * ${LIGHT_WORDS / 4}u].w) { hi = mid; } else { lo = mid + 1u; }
+      if (chance < ${f32(`lights + mid * ${LIGHT_WORDS / 4}u`, EMITTER.cdf)}) { hi = mid; } else { lo = mid + 1u; }
     }
     let lb = lights + lo * ${LIGHT_WORDS / 4}u;
-    let le1 = tables[lb + 1u].xyz;
-    let le2 = tables[lb + 2u].xyz;
+    let le1 = ${vec3f('lb', EMITTER.edge1)};
+    let le2 = ${vec3f('lb', EMITTER.edge2)};
     let su = sqrt(u1);
-    let material = bitcast<u32>(tables[lb + 3u].w) >> 2u;
-    let radiance = lampAt(material, bitcast<u32>(tables[lb + 2u].w), su * (1.0 - u2), su * u2);
-    let on = tables[lb].xyz + le1 * (su * (1.0 - u2)) + le2 * (su * u2);
+    let material = ${u32('lb', EMITTER.material)} >> 2u;
+    let radiance = lampAt(material, ${u32('lb', EMITTER.triangle)}, su * (1.0 - u2), su * u2);
+    let on = ${vec3f('lb', EMITTER.corner)} + le1 * (su * (1.0 - u2)) + le2 * (su * u2);
     let aimed = aimFrom(on, random(sequence, sample, 6u), random(sequence, sample, 4u), random(sequence, sample, 5u));
     direction = aimed.direction;
     let n = normalize(cross(le1, le2));
     let cosine = dot(n, direction);
-    density = lampDensity(on, direction, cosine, luminance(tables[lb + 3u].xyz));
+    density = lampDensity(on, direction, cosine, luminance(${vec3f('lb', EMITTER.emission)}));
     var sides = 1u;
-    if (${has(FEATURE_SIDES)}) { sides = bitcast<u32>(tables[material + 5u].w); }
+    if (${has(FEATURE_SIDES)}) { sides = ${u32('material', MATERIAL.emittingSides)}; }
     if ((sides & select(2u, 1u, cosine > 0.0)) == 0u) { return; }
-    origin = on + n * (sign(cosine) * tables[1].y);
-    beta = radiance * (abs(cosine) * aimed.solid * triangleShare / luminance(tables[lb + 3u].xyz) * (total / trianglePower));
+    origin = on + n * (sign(cosine) * ${f32('', HEADER.epsilon)});
+    beta = radiance * (abs(cosine) * aimed.solid * triangleShare / luminance(${vec3f('lb', EMITTER.emission)}) * (total / trianglePower));
   }
   if (!(max(beta.x, max(beta.y, beta.z)) > 0.0)) { return; }
 
@@ -319,10 +323,10 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
     var gone = 0.0;
     var earlier = false;
     if (${has(FEATURE_FOG)}) {
-      let f = tableWord(18u) >> 2u;
+      let f = tableWord(${HEADER.fog}u) >> 2u;
       let span = fogSpan(f, origin, direction);
       if (span.x < span.y) {
-        let at = span.x - log(1.0 - random(sequence, sample, 15u + links * 8u)) / tables[f].w;
+        let at = span.x - log(1.0 - random(sequence, sample, 15u + links * 8u)) / ${f32('f', FOG.density)};
         if (at < span.y) { meet = at; }
       }
     }
@@ -333,7 +337,7 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
       for (var crossed = 0u; crossed < 16u && hit.instance != NONE; crossed++) {
         if (${has(FEATURE_FOG)} && meet < gone + hit.t) { break; }
         let sp = surfaceAt(hit, direction);
-        if (bitcast<u32>(tables[sp.material + 5u].y) != 2u) { break; }
+        if (${u32('sp.material', MATERIAL.thin)} != 2u) { break; }
         let cosine = abs(dot(direction, sp.ng));
         let chance = paneThrough(sp.material, vec3f(1.0), cosine).x;
         if (!(independent(hash32(key ^ hash32(hit.triangle + hit.instance * 0x9e3779b9u)), sample, links) < chance)) {
@@ -357,10 +361,10 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
       // light that scatters before any link is the path's kernel's alone.
       if (${has(FEATURE_SIDES)} && (earlier || sideAt < meet - gone)) { break; }
       if (links == 0u) { break; }
-      let f = tableWord(18u) >> 2u;
+      let f = tableWord(${HEADER.fog}u) >> 2u;
       let pos = origin + direction * (meet - gone);
       let before = max(beta.x, max(beta.y, beta.z));
-      beta *= tables[f + 2u].xyz;
+      beta *= ${vec3f('f', FOG.color)};
       let phase = 0.25 / PI;
       // Joined to the eye, as at a surface below: the light shafts
       var eye = params.camPos;
@@ -418,7 +422,7 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
       continue;
     }
     if (hit.instance == NONE || sided) { break; }
-    if (${has(FEATURE_DISPERSION)} && lightWave == 0u && tables[materialAt(instanceAt(hit.instance), hit.triangle) + 13u].w > 0.0) {
+    if (${has(FEATURE_DISPERSION)} && lightWave == 0u && ${f32('materialAt(instanceAt(hit.instance), hit.triangle)', MATERIAL.dispersionSpread)} > 0.0) {
       // Glass that bends colours apart: from here on the path carries one wavelength, picked as the path's kernel
       // picks it, and its weight
       lightWave = 1u + min(u32(random(sequence, sample, 14u + links * 8u) * ${WAVELENGTHS.length}.0), ${WAVELENGTHS.length - 1}u);

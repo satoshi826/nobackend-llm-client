@@ -2,9 +2,13 @@
 // in them, and the path that ends with a cell's light. All of it is here but the calls: advance (path.ts) calls
 // cacheEnds, and the kernels (kernels.ts) cacheCarried, cacheCarry and cacheSample. The renderer's part is
 // ../cache.ts.
+import { members, offsets } from '../../layout.ts';
 import { GROUP } from './storage.ts';
 
-/** Bytes of a cell of the cache of light */
+/** A cell of the cache of light: its fields, each with its type in the shader (unused: a path's, keptOf), and the word each starts at */
+const CELL_FIELDS = { high: 'atomic<u32>', low: 'atomic<u32>', count: 'atomic<u32>', owner: 'u32', red: 'atomic<u32>', green: 'atomic<u32>', blue: 'atomic<u32>', unused: 'u32', sum: 'vec4f' } as const;
+export const CELL = offsets(CELL_FIELDS);
+/** Bytes of a cell */
 export const CELL_BYTES = 48;
 /** Its cells */
 export const CACHE_CELLS = 1 << 20;
@@ -49,16 +53,7 @@ export const CACHE = /* wgsl */ `
 // to one place in space and the paths that meet it after one count of bounces; where two of those fall on one cell
 // (high is not the reverse of low) it is not used (owner MIXED).
 struct Cell {
-  high: atomic<u32>,
-  low: atomic<u32>,
-  count: atomic<u32>,
-  owner: u32,
-  red: atomic<u32>,
-  green: atomic<u32>,
-  blue: atomic<u32>,
-  // A path's (keptOf)
-  unused: u32,
-  sum: vec4f,
+  ${members(CELL_FIELDS)},
 }
 @group(1) @binding(3) var<storage, read_write> cells: array<Cell>;
 const MIXED = 0xffffffffu;

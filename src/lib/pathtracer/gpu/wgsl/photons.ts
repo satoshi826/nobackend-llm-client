@@ -1,7 +1,7 @@
 // The photons of the light's kernel (FEATURE_CAUSTICS) as the paths of the eye gather them
 import { FEATURE_DISPERSION } from '../../prepare.ts';
 import { WAVELENGTHS } from '../../spectrum.ts';
-import { has } from './storage.ts';
+import { has, plus } from './storage.ts';
 
 /**
  * The slots of the photons' grid. A slot keeps one of the photons that fell in it, each as likely as another, and
@@ -11,8 +11,21 @@ import { has } from './storage.ts';
  * close view, whose cubes are small and whose photons fall mostly outside it, keeps most of its own.
  */
 export const GATHER_SLOTS = 27 * 65536;
-/** Words of a photon: where it is (3), what it carries (1), its light (3), the way to the light and the normal there (1 each) */
+/** A slot's words: the largest key of the photons that fell in it, and their count */
+export const SLOT_WORDS = 2;
+export const SLOT = { key: 0, count: 1 } as const;
+/** A photon's words, and the word each of its parts starts at */
 export const PHOTON_WORDS = 9;
+export const PHOTON = {
+  // Where it is (x, y, z)
+  position: 0,
+  // The row of WAVELENGTHS + 1 it carries (0: all colours), with its links from bit 8 on
+  carried: 3,
+  // Its light (r, g, b)
+  flux: 4,
+  // The way to the light, and the normal of the surface it is on, both as octahedral coordinates
+  toLight: 7, normal: 8
+} as const;
 /**
  * The photons the grid holds at once, for each pixel: the rounds of the light's kernel that make them (a stretch) go
  * before the samples with their numbers, and the render waits for each stretch's samples to be done everywhere
@@ -30,10 +43,8 @@ export const GATHERED = 32765;
 export const PHOTONS = /* wgsl */ `
 // ---- the photons (FEATURE_CAUSTICS)
 
-// Their buffer, word by word. First two words for each slot of the grid: the largest key of the photons that fell in
-// it, and their count. Then ${PHOTON_WORDS} for each path of a stretch of rounds, its photon: where it is, the row of
-// WAVELENGTHS + 1 it carries (0: all colours) with its links above that, its light, the way to the light and the normal
-// of the surface it is on (both as octahedral coordinates). The light's kernel writes them (light.ts leavePhoton).
+// Their buffer, word by word. First the words of each slot of the grid (SLOT), then for each path of a stretch of
+// rounds its photon (PHOTON). The light's kernel writes them (light.ts leavePhoton).
 @group(1) @binding(2) var<storage, read> photons: array<u32>;
 
 // The slot of the photons' grid for a cube of space, its side the radius: its block of 3 × 3 × 3 cubes
@@ -77,16 +88,16 @@ fn gathered(pos: vec3f, ng: vec3f, surface: Surface, tangent: vec3f, bitangent: 
     let low = vec3f(cube) * r;
     let near = clamp(pos, low, low + vec3f(r)) - pos;
     if (dot(near, near) > r * r) { continue; }
-    let slot = gatherSlot(cube) * 2u;
-    let count = photons[slot + 1u];
+    let slot = gatherSlot(cube) * ${SLOT_WORDS}u;
+    let count = photons[${plus('slot', SLOT.count)}];
     if (count == 0u) { continue; }
     // The slot's photon: the one with the largest key, which is hash32 of its path's number in the stretch
-    let at = ${GATHER_SLOTS * 2}u + unhash32(photons[slot]) * ${PHOTON_WORDS}u;
-    let off = bitcast<vec3f>(vec3u(photons[at], photons[at + 1u], photons[at + 2u])) - pos;
-    if (!(dot(off, off) < r * r) || abs(dot(fromOct(photons[at + 8u]), ng)) < ${GATHER_FACING}) { continue; }
-    let carried = photons[at + 3u] & 0xffu;
-    if (bounce + 1u + (photons[at + 3u] >> 8u) > params.maxBounces) { continue; }
-    var flux = bitcast<vec3f>(vec3u(photons[at + 4u], photons[at + 5u], photons[at + 6u]));
+    let at = ${GATHER_SLOTS * SLOT_WORDS}u + unhash32(photons[${plus('slot', SLOT.key)}]) * ${PHOTON_WORDS}u;
+    let off = bitcast<vec3f>(vec3u(photons[${plus('at', PHOTON.position)}], photons[${plus('at', PHOTON.position + 1)}], photons[${plus('at', PHOTON.position + 2)}])) - pos;
+    if (!(dot(off, off) < r * r) || abs(dot(fromOct(photons[${plus('at', PHOTON.normal)}]), ng)) < ${GATHER_FACING}) { continue; }
+    let carried = photons[${plus('at', PHOTON.carried)}] & 0xffu;
+    if (bounce + 1u + (photons[${plus('at', PHOTON.carried)}] >> 8u) > params.maxBounces) { continue; }
+    var flux = bitcast<vec3f>(vec3u(photons[${plus('at', PHOTON.flux)}], photons[${plus('at', PHOTON.flux + 1)}], photons[${plus('at', PHOTON.flux + 2)}]));
     if (${has(FEATURE_DISPERSION)} && wave != 0u && carried != 0u) {
       // Both carry one, and the path has its weight already: a photon whose wavelength is within the span of the
       // path's (as many rows of the table either way, shrinking with the radius) stands for the path's own, without
@@ -97,7 +108,7 @@ fn gathered(pos: vec3f, ng: vec3f, surface: Surface, tangent: vec3f, bitangent: 
       let weight = WAVELENGTHS[carried - 1u].xyz;
       flux = select(vec3f(0.0), flux * (${WAVELENGTHS.length}.0 / f32(span)) / weight, weight > vec3f(0.0));
     }
-    let wi = fromOct(photons[at + 7u]);
+    let wi = fromOct(photons[${plus('at', PHOTON.toLight)}]);
     let bsdf = scatter(surface, tangent, bitangent, ns, ng, bent, wo, wi);
     sum += flux * bsdf.value * (f32(count) / max(abs(dot(wi, ng)), 1e-4));
   }

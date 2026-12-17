@@ -8,46 +8,16 @@
 //   attributes  what shading reads at a hit, for each triangle in the same order (the corners' normals and uvs)
 //   tables      a header, then the instances (in their tree's order), the materials, the lights, the textures and
 //               what the microfacets send back (albedo.ts)
-// Every record is a multiple of four 32-bit words. The textures' pixels are apart, one layer for each texture, all
-// layers as large as the largest texture (a texture fills its layer from the top left).
+// Every record is a multiple of four 32-bit words; layout.ts says what each holds. The textures' pixels are apart, one
+// layer for each texture, all layers as large as the largest texture (a texture fills its layer from the top left).
 import { environmentTable, pictureTable } from './environment.ts';
 import { ALBEDO_SIZE, ALBEDO_WORDS, albedoTable, glassTable } from './albedo.ts';
-import { buildBvh, type Clip, NODE_WORDS } from './bvh.ts';
+import { buildBvh, type Clip, NODE, NODE_WORDS } from './bvh.ts';
+import { ATTRIBUTE, ATTRIBUTE_WORDS, BACKDROP, BACKDROP_WORDS, BALLS, BALL_WORDS, EMITTER, EXTRA, EXTRA_WORDS, FOG, FOG_WORDS, HEADER, HEADER_WORDS, INSTANCE, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL, MATERIAL_WORDS, PUNCTUAL, TEXTURE, TEXTURE_WORDS, TRIANGLE, TRIANGLE_WORDS, put, record } from './layout.ts';
 import type { Material, Mesh, Rotation, Scene, Wrap } from './scene.ts';
 import { add, scale } from './vec.ts';
 import { at, cross, dot, length, normalize, sub, type Vec3 } from './vec.ts';
 
-/**
- * Words of a triangle's corners: three of (x, y, z, w). The second w is the triangle's own material + 1 as an
- * integer (0: the instance's); the two others are unused.
- */
-export const TRIANGLE_WORDS = 12;
-/**
- * Words of a triangle's attributes: the three normals, with the uvs in the words left over:
- * n0 xyz, u0 | n1 xyz, v0 | n2 xyz, u1 | v1, u2, v2, unused
- */
-export const ATTRIBUTE_WORDS = 16;
-/** Words of an instance: world-to-object (3 rows of 4), object-to-world (3 rows of 4), BLAS root, material, 2 unused */
-export const INSTANCE_WORDS = 28;
-/**
- * Words of a material: base color, metallic | emission, roughness | the base color texture's number + 1 (0: none),
- * alpha cutoff (0: the surface is whole), alpha, specular | the numbers + 1 of the normal, the metallic-roughness
- * and the emissive texture, the normal texture's scale | what solid glass takes from light for each unit of length
- * (r, g, b), transmission | the index of refraction, 1 for a thin wall and 2 for a pane (an integer), the one side it has (1: the
- * front, −1: the back, 0: both), the sides emission leaves (an integer; 1: the front, 2: the back, added) | the
- * specular colour, the clear coat's strength | the clear coat's roughness, the sheen's colour | the sheen's
- * roughness, 1 where alpha is the share of rays the surface is there for (an integer), iridescence, the film's
- * index of refraction | the film's thickness, anisotropy, its direction's angle, the scattering's anisotropy | the
- * numbers + 1 of the textures of the clear coat, the clear coat's roughness, the sheen's colour, the sheen's
- * roughness | of specular, the specular colour, transmission, iridescence | of the film's thickness, anisotropy, the
- * film's least thickness, the number + 1 of a metallic texture of its own | 1 where the metallic-roughness texture
- * gives roughness only (an integer), the number + 1 of the clear coat's normal texture, its scale, half of n_F − n_C
- * (dispersionSpread; 0: none) | the
- * colour of what leaves on the far side, the share of the diffuse part that does (diffuse transmission) | the
- * numbers + 1 of the textures of that share and that colour, of the scattering's colour and of its strength | the
- * colour after many scatterings, the strength of the scattering (0: none)
- */
-export const MATERIAL_WORDS = 68;
 /** What a scene can use that costs shader code: the renderer leaves out what the scene does not use */
 export const FEATURE_MAPS = 1;
 export const FEATURE_SPECULAR = 2;
@@ -103,12 +73,6 @@ export const FEATURE_FOG = 1073741824;
  * there, by the share it lets through
  */
 export const FEATURE_PANES = 2 ** 31;
-/**
- * Words of what a triangle has beyond its attributes, in a scene where a mesh has any of it (after the other tables):
- * the second uvs of its corners (u0, v0, u1, v1 | u2, v2, 2 unused), then r, g, b, alpha of each corner (1 where the
- * mesh has no colours)
- */
-export const EXTRA_WORDS = 20;
 /**
  * The scene has links (causticLink) and a lamp the light's kernel covers (gpu/wgsl/light.ts): that kernel finds
  * the light that meets a link first, and the path's kernel leaves it its share; it leaves photons at the first rough
@@ -185,7 +149,7 @@ export function singleScatterAlbedo(albedo: number, anisotropy: number): number 
 export const ALL_FEATURES =
   (FEATURE_MAPS | FEATURE_SPECULAR | FEATURE_METAL | FEATURE_NORMALS | FEATURE_TRANSMISSION | FEATURE_ENVIRONMENT | FEATURE_PUNCTUAL | FEATURE_SIDES | FEATURE_TINT | FEATURE_COAT | FEATURE_AREA | FEATURE_SHEEN | FEATURE_BLEND | FEATURE_IRIDESCENCE | FEATURE_UV_TRANSFORM | FEATURE_ANISOTROPY | FEATURE_LIGHT_HOLES | FEATURE_UV2 | FEATURE_COLORS | FEATURE_LAYER_MAPS | FEATURE_BACKGROUND | FEATURE_SKY_TURN | FEATURE_COAT_NORMAL | FEATURE_DIFFUSE_TRANSMISSION | FEATURE_SCATTER | FEATURE_DISPERSION | FEATURE_FOG | FEATURE_PANES) >>> 0;
 
-/** The textures of a material's layers, in the order of their words in its record */
+/** The textures of a material's layers */
 const layerTextures = (material: Material): (number | undefined)[] => [
   material.clearcoatTexture,
   material.clearcoatRoughnessTexture,
@@ -198,54 +162,12 @@ const layerTextures = (material: Material): (number | undefined)[] => [
   material.iridescenceThicknessTexture,
   material.anisotropyTexture
 ];
-/** The textures of what leaves on the far side, in the order of their words in its record */
+/** The textures of what leaves on the far side */
 const farTextures = (material: Material): (number | undefined)[] => [material.diffuseTransmissionTexture, material.diffuseTransmissionColorTexture, material.scatterColorTexture, material.scatterStrengthTexture];
 
 /** The sides emission leaves: 1 for the front, 2 for the back, added */
 const emittingSides = (material: Material): number =>
   luminance(material.emission) > 0 ? (material.side !== 'back' ? 1 : 0) | (material.emitsBothWays && material.side !== 'front' ? 2 : 0) : 0;
-/**
- * Words of a texture: width, height, and how it goes on outside 0..1 along u and along v (0 repeat, 1 clamp,
- * 2 mirror) | its transform's a, b, c, d | e, f, the set of uvs it is read with (0 or 1), 1 unused
- */
-export const TEXTURE_WORDS = 12;
-/**
- * Words of a light (one emitting triangle, in world space): corner, cdf | edge 1, area | edge 2, the triangle's
- * number | the material's emission, where the material's record starts (in words).
- * A rectangle of light is two such triangles, the last of them, each with a material of its own after the scene's.
- * The point, spot and directional lights follow the emitting triangles, each as long: position, 1 unused | the way
- * it shines, its range (0: none) | the cosines of the cone's half angle and of the angle the light is whole inside (a
- * point light: both −2; a directional light: 1 − the cosine of its disc's half angle, 0 without a size, and 1 unused),
- * 1 unused, 2 for a directional light and 1 for the others | intensity (directional: irradiance), 1 unused
- */
-export const LIGHT_WORDS = 16;
-/**
- * Words of what camera rays see and how the skies are turned, where the scene has a background or a turned
- * environment map: the three rows of the turn that takes a direction in the scene to where the environment map's
- * picture has it (the transpose of Scene.environmentRotation), each with 1 unused | the same for the background's
- * picture | the background's colour (white where it has a picture only), where the background's picture starts (0:
- * none; width, height, 2 unused, then the texels as environment.ts packs them)
- */
-export const BACKDROP_WORDS = 28;
-/**
- * Words of the tables' header: where the instances, the materials and the lights start (in words) and the number of
- * emitting triangles; their total power, epsilon, the chance that a point on a light is looked for in the
- * environment map, the number of point, spot and directional lights; the environment's radiance, the number of rectangles of
- * light; where the textures start, where the albedo table starts, where
- * the glass's table starts (0: the scene has no glass), where the environment map's starts (0: it has none); where
- * the triangles' extras start (EXTRA_WORDS; 0: the scene has none), where the backdrop starts (BACKDROP_WORDS; 0:
- * the scene has none), where the fog's words start (FOG_WORDS; 0: the scene has none), where the links' balls start
- * (0: the scene has no FEATURE_CAUSTICS): their number, the power the light's kernel picks its lamps by, the
- * environment map's part of it (SKY_LAMP_PEAK; 0: none), 1 unused, then the centre and radius of each
- */
-export const HEADER_WORDS = 20;
-/**
- * Words of the fog: the least corner of the box it fills, what it takes from light for each unit of length | the
- * greatest corner, 1 unused | the share of what it takes that it scatters on (r, g, b), 1 unused. The box is the
- * scene's surfaces' box grown on each side by a hundredth of its diagonal: rays that leave it see the sky.
- */
-export const FOG_WORDS = 12;
-
 export interface PreparedScene {
   nodes: ArrayBuffer;
   triangles: Float32Array;
@@ -279,7 +201,7 @@ export interface Tables {
   glass: number;
   /** The environment map's table (environment.ts); 0 without a map */
   sky: number;
-  /** What the triangles have beyond their attributes (EXTRA_WORDS each); 0 without any */
+  /** What the triangles have beyond their attributes (EXTRA); 0 without any */
   extras: number;
   /** The chance that a point on a light is looked for in the environment map and not on an emitting triangle */
   skyChance: number;
@@ -304,21 +226,21 @@ export function readTables(tables: ArrayBuffer): Tables {
   return {
     floats,
     words,
-    instances: at(words, 0),
-    materials: at(words, 1),
-    lights: at(words, 2),
-    textures: at(words, 12),
-    albedo: at(words, 13),
-    glass: at(words, 14),
-    sky: at(words, 15),
-    extras: at(words, 16),
-    skyChance: at(floats, 6),
-    lightCount: at(words, 3),
-    punctualCount: at(words, 7),
-    areaCount: at(words, 11),
-    totalPower: at(floats, 4),
-    epsilon: at(floats, 5),
-    environment: [at(floats, 8), at(floats, 9), at(floats, 10)]
+    instances: at(words, HEADER.instances),
+    materials: at(words, HEADER.materials),
+    lights: at(words, HEADER.lights),
+    textures: at(words, HEADER.textures),
+    albedo: at(words, HEADER.albedo),
+    glass: at(words, HEADER.glass),
+    sky: at(words, HEADER.sky),
+    extras: at(words, HEADER.extras),
+    skyChance: at(floats, HEADER.skyChance),
+    lightCount: at(words, HEADER.lightCount),
+    punctualCount: at(words, HEADER.punctualCount),
+    areaCount: at(words, HEADER.areaCount),
+    totalPower: at(floats, HEADER.totalPower),
+    epsilon: at(floats, HEADER.epsilon),
+    environment: [at(floats, HEADER.environment), at(floats, HEADER.environment + 1), at(floats, HEADER.environment + 2)]
   };
 }
 
@@ -358,8 +280,6 @@ function invert(m: ArrayLike<number>): Float32Array {
   return out;
 }
 
-/** Where u0, v0, u1, v1, u2, v2 are in a triangle's attributes */
-export const UV_WORDS = [3, 7, 11, 12, 13, 14] as const;
 const WRAPS: Record<Wrap, number> = { repeat: 0, clamp: 1, mirror: 2 };
 
 /** A mesh's own part: its tree, and its triangles and their attributes in the tree's order */
@@ -383,12 +303,21 @@ interface PreparedMesh {
 
 /** Where a triangle's material starts in the tables: its own, or else its instance's (instance: where its record starts) */
 export function materialAt(tables: Tables, triangleWords: Uint32Array, instance: number, triangle: number): number {
-  const own = at(triangleWords, triangle * TRIANGLE_WORDS + 7);
-  return tables.materials + (own > 0 ? own - 1 : at(tables.words, instance + 25)) * MATERIAL_WORDS;
+  const own = at(triangleWords, triangle * TRIANGLE_WORDS + TRIANGLE.material);
+  return tables.materials + (own > 0 ? own - 1 : at(tables.words, instance + INSTANCE.material)) * MATERIAL_WORDS;
 }
 
 /** A buffer of 32-bit floats read as integers */
 export const asWords = (floats: Float32Array): Uint32Array => new Uint32Array(floats.buffer, floats.byteOffset, floats.length);
+
+/** A corner of a triangle, from the triangles' buffer */
+function cornerOf(triangles: Float32Array, triangle: number, k: number): Vec3 {
+  const first = triangle * TRIANGLE_WORDS + at(TRIANGLE.corners, k);
+  return [at(triangles, first), at(triangles, first + 1), at(triangles, first + 2)];
+}
+
+/** A texture as a material's record names it: its number + 1 (0: none) */
+const numbered = (texture: number | undefined): number => (texture === undefined ? 0 : texture + 1);
 
 /** For the tree's builder: the box of the part of a triangle (nine numbers each in `corners`) between two planes */
 function triangleClip(corners: Float64Array): Clip {
@@ -475,27 +404,27 @@ function prepareMesh(mesh: Mesh): PreparedMesh {
   for (let i = 0; i < count; i++) {
     const source = at(bvh?.order ?? [], i);
     if (mesh.materials) {
-      triangleWords[i * TRIANGLE_WORDS + 7] = at(mesh.materials, source) + 1;
+      triangleWords[i * TRIANGLE_WORDS + TRIANGLE.material] = at(mesh.materials, source) + 1;
       lastMaterial = Math.max(lastMaterial, at(mesh.materials, source));
     }
     const c0 = corner(source, 0);
     const flat = cross(sub(corner(source, 1), c0), sub(corner(source, 2), c0));
     for (let k = 0; k < 3; k++) {
-      triangles.set(corner(source, k), i * TRIANGLE_WORDS + k * 4);
+      triangles.set(corner(source, k), i * TRIANGLE_WORDS + at(TRIANGLE.corners, k));
       const v = mesh.indices ? at(mesh.indices, source * 3 + k) : source * 3 + k;
-      attributes.set(mesh.normals ? mesh.normals.subarray(v * 3, v * 3 + 3) : flat, i * ATTRIBUTE_WORDS + k * 4);
+      attributes.set(mesh.normals ? mesh.normals.subarray(v * 3, v * 3 + 3) : flat, i * ATTRIBUTE_WORDS + at(ATTRIBUTE.normals, k));
       if (mesh.normals && !smooth) {
         const n: Vec3 = [at(mesh.normals, v * 3), at(mesh.normals, v * 3 + 1), at(mesh.normals, v * 3 + 2)];
         smooth = length(flat) > 0 && !(Math.abs(dot(n, flat)) > (1 - 1e-6) * length(n) * length(flat));
       }
       if (mesh.uvs) {
-        attributes[i * ATTRIBUTE_WORDS + at(UV_WORDS, k * 2)] = at(mesh.uvs, v * 2);
-        attributes[i * ATTRIBUTE_WORDS + at(UV_WORDS, k * 2 + 1)] = at(mesh.uvs, v * 2 + 1);
+        attributes[i * ATTRIBUTE_WORDS + at(ATTRIBUTE.uvs, k * 2)] = at(mesh.uvs, v * 2);
+        attributes[i * ATTRIBUTE_WORDS + at(ATTRIBUTE.uvs, k * 2 + 1)] = at(mesh.uvs, v * 2 + 1);
       }
       if (extras) {
-        extras[i * EXTRA_WORDS + k * 2] = mesh.uvs2 ? at(mesh.uvs2, v * 2) : 0;
-        extras[i * EXTRA_WORDS + k * 2 + 1] = mesh.uvs2 ? at(mesh.uvs2, v * 2 + 1) : 0;
-        if (mesh.colors) extras.set(mesh.colors.subarray(v * 4, v * 4 + 4), i * EXTRA_WORDS + 8 + k * 4);
+        extras[i * EXTRA_WORDS + at(EXTRA.uvs, k * 2)] = mesh.uvs2 ? at(mesh.uvs2, v * 2) : 0;
+        extras[i * EXTRA_WORDS + at(EXTRA.uvs, k * 2 + 1)] = mesh.uvs2 ? at(mesh.uvs2, v * 2 + 1) : 0;
+        if (mesh.colors) extras.set(mesh.colors.subarray(v * 4, v * 4 + 4), i * EXTRA_WORDS + at(EXTRA.colors, k));
       }
     }
   }
@@ -668,9 +597,9 @@ export function prepareScene(scene: Scene): PreparedScene {
     nodeWords.set(m.nodes, root * NODE_WORDS);
     for (let node = root; node < root + m.nodes.length / NODE_WORDS; node++) {
       // A leaf names one triangle or two (bvh.ts), a node its children
-      const count = at(nodeWords, node * NODE_WORDS + 7);
-      nodeWords[node * NODE_WORDS + 3] = at(nodeWords, node * NODE_WORDS + 3) + (count > 0 ? firstTriangle : root);
-      if (count > 1) nodeWords[node * NODE_WORDS + 7] = count + firstTriangle;
+      const count = at(nodeWords, node * NODE_WORDS + NODE.count);
+      nodeWords[node * NODE_WORDS + NODE.link] = at(nodeWords, node * NODE_WORDS + NODE.link) + (count > 0 ? firstTriangle : root);
+      if (count > 1) nodeWords[node * NODE_WORDS + NODE.count] = count + firstTriangle;
     }
     triangles.set(m.triangles, firstTriangle * TRIANGLE_WORDS);
     attributes.set(m.attributes, firstTriangle * ATTRIBUTE_WORDS);
@@ -683,7 +612,7 @@ export function prepareScene(scene: Scene): PreparedScene {
   const instancesAt = HEADER_WORDS;
   const materialsAt = instancesAt + placed.length * INSTANCE_WORDS;
   const lightList: number[] = [];
-  // For each light: its triangle's number and where its material's record starts
+  // For each emitting triangle: its number and where its material's record starts
   const lightOwners: number[] = [];
   let totalPower = 0;
   tlas.order.forEach((source, i) => {
@@ -692,26 +621,24 @@ export function prepareScene(scene: Scene): PreparedScene {
     const where = instance && placement[instance.mesh];
     if (!instance || !m || !where) return;
     const toWorld = instance.transform ?? IDENTITY;
-    instanceFloats.set(invert(toWorld), i * INSTANCE_WORDS);
-    instanceFloats.set(toWorld, i * INSTANCE_WORDS + 12);
-    instanceWords[i * INSTANCE_WORDS + 24] = where.root;
-    instanceWords[i * INSTANCE_WORDS + 25] = instance.material;
+    instanceFloats.set(invert(toWorld), i * INSTANCE_WORDS + INSTANCE.toObject[0]);
+    instanceFloats.set(toWorld, i * INSTANCE_WORDS + INSTANCE.toWorld[0]);
+    instanceWords[i * INSTANCE_WORDS + INSTANCE.root] = where.root;
+    instanceWords[i * INSTANCE_WORDS + INSTANCE.material] = instance.material;
     if (!m.ownMaterials && !emits[instance.material]) return;
     const own = asWords(m.triangles);
     for (let t = 0; t < m.count; t++) {
-      const named = at(own, t * TRIANGLE_WORDS + 7);
+      const named = at(own, t * TRIANGLE_WORDS + TRIANGLE.material);
       const materialIndex = named > 0 ? named - 1 : instance.material;
       const material = scene.materials[materialIndex];
       if (!material || emittingSides(material) === 0) continue;
-      const corner = (k: number): Vec3 =>
-        transformPoint(toWorld, [at(m.triangles, t * TRIANGLE_WORDS + k * 4), at(m.triangles, t * TRIANGLE_WORDS + k * 4 + 1), at(m.triangles, t * TRIANGLE_WORDS + k * 4 + 2)]);
-      const v0 = corner(0);
-      const e1 = sub(corner(1), v0);
-      const e2 = sub(corner(2), v0);
+      const v0 = transformPoint(toWorld, cornerOf(m.triangles, t, 0));
+      const e1 = sub(transformPoint(toWorld, cornerOf(m.triangles, t, 1)), v0);
+      const e2 = sub(transformPoint(toWorld, cornerOf(m.triangles, t, 2)), v0);
       const area = length(cross(e1, e2)) / 2;
       if (!(area > 0)) continue;
       totalPower += luminance(material.emission) * area;
-      lightList.push(...v0, totalPower, ...e1, area, ...e2, 0, ...material.emission, 0);
+      lightList.push(...record(LIGHT_WORDS, EMITTER, { corner: v0, cdf: totalPower, edge1: e1, area, edge2: e2, emission: material.emission }));
       lightOwners.push(where.firstTriangle + t, materialsAt + materialIndex * MATERIAL_WORDS);
     }
   });
@@ -724,24 +651,23 @@ export function prepareScene(scene: Scene): PreparedScene {
     if (!(size > 0 && luminance(light.radiance) > 0)) throw new Error(`Area light ${i} has no size or no light`);
     for (const sign of [1, -1]) {
       totalPower += luminance(light.radiance) * size;
-      lightList.push(...add(light.centre, scale(diagonal, -sign)), totalPower, ...scale(light.halfU, 2 * sign), size, ...scale(light.halfV, 2 * sign), 0, ...light.radiance, 0);
+      lightList.push(...record(LIGHT_WORDS, EMITTER, { corner: add(light.centre, scale(diagonal, -sign)), cdf: totalPower, edge1: scale(light.halfU, 2 * sign), area: size, edge2: scale(light.halfV, 2 * sign), emission: light.radiance }));
       lightOwners.push(0, materialsAt + (scene.materials.length + i) * MATERIAL_WORDS);
     }
   });
   const lightCount = lightList.length / LIGHT_WORDS;
   // The running sums become chances; the last is exactly 1, so a random number below 1 always finds a light
-  for (let i = 0; i < lightCount; i++) lightList[i * LIGHT_WORDS + 3] = i === lightCount - 1 ? 1 : at(lightList, i * LIGHT_WORDS + 3) / totalPower;
+  for (let i = 0; i < lightCount; i++) lightList[i * LIGHT_WORDS + EMITTER.cdf] = i === lightCount - 1 ? 1 : at(lightList, i * LIGHT_WORDS + EMITTER.cdf) / totalPower;
   // The point, spot and directional lights: not among the lights a chance picks by their power, since what one sends
   // depends on where the point is. The shader weighs them at each point.
   const punctual = scene.lights ?? [];
   for (const light of punctual) {
     // (1 − cos as 2 sin², which keeps its digits for a small disc)
-    if (light.kind === 'directional') lightList.push(0, 0, 0, 0, ...normalize(light.direction), 0, 2 * Math.sin(Math.min(Math.max(light.angle ?? 0, 0), Math.PI) / 4) ** 2, 0, 0, 0, ...light.irradiance, 0);
+    if (light.kind === 'directional') lightList.push(...record(LIGHT_WORDS, PUNCTUAL, { direction: normalize(light.direction), disc: 2 * Math.sin(Math.min(Math.max(light.angle ?? 0, 0), Math.PI) / 4) ** 2, intensity: light.irradiance }));
     else {
       const [axis, cosOuter, cosInner] = light.kind === 'spot' ? [normalize(light.direction), light.cosOuter, light.cosInner] : [[0, 0, 1], -2, -2];
-      lightList.push(...light.position, 0, ...axis, light.range ?? 0, cosOuter, cosInner, 0, 0, ...light.intensity, 0);
+      lightList.push(...record(LIGHT_WORDS, PUNCTUAL, { position: light.position, direction: axis, range: light.range ?? 0, cosOuter, cosInner, intensity: light.intensity }));
     }
-    lightOwners.push(light.kind === 'directional' ? 2 : 1, 0);
   }
 
   // The links: the triangles with a material that is one, in balls
@@ -753,10 +679,10 @@ export function prepareScene(scene: Scene): PreparedScene {
     if (!m || !(m.ownMaterials ? isLink.slice(0, m.lastMaterial + 1).some(Boolean) : isLink[instance.material])) return;
     const own = asWords(m.triangles);
     for (let t = 0; t < m.count; t++) {
-      const named = at(own, t * TRIANGLE_WORDS + 7);
+      const named = at(own, t * TRIANGLE_WORDS + TRIANGLE.material);
       if (!isLink[named > 0 ? named - 1 : instance.material]) continue;
       for (let corner = 0; corner < 3; corner++) {
-        const point = transformPoint(instance.transform ?? IDENTITY, [at(m.triangles, t * TRIANGLE_WORDS + corner * 4), at(m.triangles, t * TRIANGLE_WORDS + corner * 4 + 1), at(m.triangles, t * TRIANGLE_WORDS + corner * 4 + 2)]);
+        const point = transformPoint(instance.transform ?? IDENTITY, cornerOf(m.triangles, t, corner));
         linkCorners.push(...point);
         for (let k = 0; k < 3; k++) {
           linkBox[k] = Math.min(at(linkBox, k), at(point, k));
@@ -770,7 +696,7 @@ export function prepareScene(scene: Scene): PreparedScene {
   // The solid angle the emitting triangles fill from there: each one's area, turned and at its distance
   let lampAngle = 0;
   for (let i = 0; i < lightCount; i++) {
-    const [corner, e1, e2] = [0, 4, 8].map((k): Vec3 => [at(lightList, i * LIGHT_WORDS + k), at(lightList, i * LIGHT_WORDS + k + 1), at(lightList, i * LIGHT_WORDS + k + 2)]);
+    const [corner, e1, e2] = [EMITTER.corner, EMITTER.edge1, EMITTER.edge2].map((k): Vec3 => [at(lightList, i * LIGHT_WORDS + k), at(lightList, i * LIGHT_WORDS + k + 1), at(lightList, i * LIGHT_WORDS + k + 2)]);
     if (!corner || !e1 || !e2) continue;
     const to = sub(middle, add(corner, scale(add(e1, e2), 1 / 3)));
     const distance = length(to);
@@ -799,7 +725,7 @@ export function prepareScene(scene: Scene): PreparedScene {
   const backdropAt = (features & (FEATURE_BACKGROUND | FEATURE_SKY_TURN)) !== 0 ? Math.ceil(fogEnd / 4) * 4 : 0;
   const backdropEnd = backdropAt > 0 ? backdropAt + BACKDROP_WORDS + (picture?.byteLength ?? 0) / 4 : fogEnd;
   const ballsAt = links.length > 0 ? Math.ceil(backdropEnd / 4) * 4 : 0;
-  const tables = new ArrayBuffer((ballsAt > 0 ? ballsAt + 4 + links.length * 4 : backdropEnd) * 4);
+  const tables = new ArrayBuffer((ballsAt > 0 ? ballsAt + BALLS.first + links.length * BALL_WORDS : backdropEnd) * 4);
   const floats = new Float32Array(tables);
   const words = new Uint32Array(tables);
   const extent = length([at(sceneBox, 3) - at(sceneBox, 0), at(sceneBox, 4) - at(sceneBox, 1), at(sceneBox, 5) - at(sceneBox, 2)]);
@@ -807,89 +733,86 @@ export function prepareScene(scene: Scene): PreparedScene {
   // scene's sphere shows it (in the units of the triangles' luminance × area)
   const skyPower = sky ? (luminance(scene.environment) * sky.picked * Math.PI * extent * extent) / 4 : 0;
   const skyChance = skyPower > 0 ? skyPower / (skyPower + totalPower) : 0;
-  words.set([instancesAt, materialsAt, lightsAt, lightCount]);
-  floats.set([totalPower / (1 - skyChance), extent * 1e-5, skyChance], 4);
-  words[7] = punctual.length;
-  words[11] = area.length;
-  if (sky) {
-    words[15] = skyAt;
-    words.set(new Uint32Array(sky.table), skyAt);
-  }
-  floats.set(scene.environment, 8);
-  words.set([texturesAt, albedoAt], 12);
+  put(words, 0, HEADER, {
+    instances: instancesAt, materials: materialsAt, lights: lightsAt, lightCount, punctualCount: punctual.length, areaCount: area.length,
+    textures: texturesAt, albedo: albedoAt, glass: glass.length > 0 ? glassAt : 0, sky: sky ? skyAt : 0, extras: extrasAt, backdrop: backdropAt, fog: fogAt, balls: ballsAt
+  });
+  put(floats, 0, HEADER, { totalPower: totalPower / (1 - skyChance), epsilon: extent * 1e-5, skyChance, environment: scene.environment });
+  if (sky) words.set(new Uint32Array(sky.table), skyAt);
   floats.set(albedoTable(), albedoAt);
+  floats.set(glass, glassAt);
   if (extrasAt > 0) {
-    words[16] = extrasAt;
     floats.fill(1, extrasAt);
     meshes.forEach((m, i) => {
       if (m.extras) floats.set(m.extras, extrasAt + (placement[i]?.firstTriangle ?? 0) * EXTRA_WORDS);
     });
   }
-  if (glass.length > 0) {
-    words[14] = glassAt;
-    floats.set(glass, glassAt);
-  }
   if (fogAt > 0 && scene.fog) {
-    words[18] = fogAt;
     const grow = extent * 0.01;
-    floats.set([...[0, 1, 2].map((k) => at(sceneBox, k) - grow), scene.fog.density, ...[3, 4, 5].map((k) => at(sceneBox, k) + grow), 0, ...scene.fog.color, 0], fogAt);
+    floats.set(record(FOG_WORDS, FOG, { lo: [0, 1, 2].map((k) => at(sceneBox, k) - grow), density: scene.fog.density, hi: [3, 4, 5].map((k) => at(sceneBox, k) + grow), color: scene.fog.color }), fogAt);
   }
   if (backdropAt > 0) {
-    words[17] = backdropAt;
-    floats.set([...lookup((features & FEATURE_SKY_TURN) !== 0 ? (scene.environmentRotation ?? UNTURNED) : UNTURNED), ...lookup(scene.backgroundRotation ?? UNTURNED), ...(scene.background ?? [1, 1, 1])], backdropAt);
+    put(floats, backdropAt, BACKDROP, {
+      skyTurn: lookup((features & FEATURE_SKY_TURN) !== 0 ? (scene.environmentRotation ?? UNTURNED) : UNTURNED),
+      backgroundTurn: lookup(scene.backgroundRotation ?? UNTURNED),
+      color: scene.background ?? [1, 1, 1]
+    });
     if (picture) {
-      words[backdropAt + 27] = backdropAt + BACKDROP_WORDS;
+      words[backdropAt + BACKDROP.picture] = backdropAt + BACKDROP_WORDS;
       words.set(new Uint32Array(picture), backdropAt + BACKDROP_WORDS);
     }
   }
   if (ballsAt > 0) {
-    words[19] = ballsAt;
-    words[ballsAt] = links.length;
     // As the shader's lampPower has it: a point or spot light by what it sends all round, the sun by the disc the
     // scene shows it; the emitting triangles where they are covered
     const lampPower = punctual.reduce((sum, light) => sum + (light.kind === 'directional' ? (luminance(light.irradiance) * Math.PI * extent * extent) / 4 : luminance(light.intensity) * 4 * Math.PI), 0);
     // The sky's picture by what it sends through that disc from all round
     const skyLampPower = skyLamp ? 4 * Math.PI * skyPower : 0;
-    floats[ballsAt + 1] = lampPower + ((features & FEATURE_CAUSTIC_LAMPS) !== 0 ? Math.PI * totalPower : 0) + skyLampPower;
-    floats[ballsAt + 2] = skyLampPower;
-    floats.set(links.flat(), ballsAt + 4);
+    words[ballsAt + BALLS.count] = links.length;
+    put(floats, ballsAt, BALLS, { power: lampPower + ((features & FEATURE_CAUSTIC_LAMPS) !== 0 ? Math.PI * totalPower : 0) + skyLampPower, skyPower: skyLampPower });
+    floats.set(links.flat(), ballsAt + BALLS.first);
   }
   words.set(instanceWords, instancesAt);
   materials.forEach((material, i) => {
     const b = materialsAt + i * MATERIAL_WORDS;
-    floats.set([...material.baseColor, material.metallic, ...material.emission, material.roughness], b);
-    words[b + 8] = material.baseColorTexture === undefined ? 0 : material.baseColorTexture + 1;
-    floats.set([material.alphaCutoff ?? 0, material.alpha ?? 1, material.specular ?? 1], b + 9);
-    words.set([material.normalTexture, material.metallicRoughnessTexture ?? material.roughnessTexture, material.emissiveTexture].map((texture) => (texture === undefined ? 0 : texture + 1)), b + 12);
-    words[b + 52] = material.metallicRoughnessTexture === undefined && material.roughnessTexture !== undefined ? 1 : 0;
-    words[b + 53] = material.clearcoatNormalTexture === undefined ? 0 : material.clearcoatNormalTexture + 1;
-    floats[b + 54] = material.clearcoatNormalScale ?? 1;
-    floats[b + 55] = dispersionSpread(material);
-    floats[b + 15] = material.normalScale ?? 1;
     // Beer's law: the colour left after the distance, as what is taken for each unit of length
     const distance = material.attenuationDistance ?? Infinity;
-    const taken = (material.attenuationColor ?? [1, 1, 1]).map((c) => (Number.isFinite(distance) ? -Math.log(Math.max(c, 1e-6)) / distance : 0));
     const ior = material.ior ?? 1.5;
-    floats.set([...taken, material.transmission ?? 0, ior], b + 16);
-    // At an index of 1 light does not bend: a thin wall is the same, and has no direction that divides by zero
-    words[b + 21] = (features & FEATURE_PANES) !== 0 && paneOf(material) ? 2 : material.thinWalled || ior < 1.0001 ? 1 : 0;
-    floats[b + 22] = material.side === 'front' ? 1 : material.side === 'back' ? -1 : 0;
-    words[b + 23] = emittingSides(material);
-    words[b + 33] = material.blend ? 1 : 0;
-    words.set(layerTextures(material).map((texture) => (texture === undefined ? 0 : texture + 1)), b + 40);
-    floats[b + 50] = material.iridescenceThicknessMinimum ?? 100;
-    words[b + 51] = material.metallicTexture === undefined ? 0 : material.metallicTexture + 1;
-    floats.set([material.iridescence ?? 0, material.iridescenceIor ?? 1.3, material.iridescenceThickness ?? 400, material.anisotropy ?? 0, material.anisotropyRotation ?? 0, material.scatterAnisotropy ?? 0], b + 34);
-    floats.set([...(material.scatterColor ?? [0, 0, 0]), scatterStrength(material)], b + 64);
-    floats.set([...(material.diffuseTransmissionColor ?? [1, 1, 1]), material.diffuseTransmission ?? 0], b + 56);
-    words.set(farTextures(material).map((texture) => (texture === undefined ? 0 : texture + 1)), b + 60);
-    floats.set([...(material.specularColor ?? [1, 1, 1]), material.clearcoat ?? 0, material.clearcoatRoughness ?? 0, ...(material.sheenColor ?? [0, 0, 0]), material.sheenRoughness ?? 0], b + 24);
+    put(floats, b, MATERIAL, {
+      baseColor: material.baseColor, metallic: material.metallic, emission: material.emission, roughness: material.roughness,
+      alphaCutoff: material.alphaCutoff ?? 0, alpha: material.alpha ?? 1, specular: material.specular ?? 1, normalScale: material.normalScale ?? 1,
+      attenuation: (material.attenuationColor ?? [1, 1, 1]).map((c) => (Number.isFinite(distance) ? -Math.log(Math.max(c, 1e-6)) / distance : 0)),
+      transmission: material.transmission ?? 0, ior, side: material.side === 'front' ? 1 : material.side === 'back' ? -1 : 0,
+      specularColor: material.specularColor ?? [1, 1, 1], clearcoat: material.clearcoat ?? 0, clearcoatRoughness: material.clearcoatRoughness ?? 0,
+      sheenColor: material.sheenColor ?? [0, 0, 0], sheenRoughness: material.sheenRoughness ?? 0,
+      iridescence: material.iridescence ?? 0, iridescenceIor: material.iridescenceIor ?? 1.3, iridescenceThickness: material.iridescenceThickness ?? 400,
+      anisotropy: material.anisotropy ?? 0, anisotropyRotation: material.anisotropyRotation ?? 0, scatterAnisotropy: material.scatterAnisotropy ?? 0,
+      iridescenceThicknessMinimum: material.iridescenceThicknessMinimum ?? 100, clearcoatNormalScale: material.clearcoatNormalScale ?? 1, dispersionSpread: dispersionSpread(material),
+      diffuseTransmissionColor: material.diffuseTransmissionColor ?? [1, 1, 1], diffuseTransmission: material.diffuseTransmission ?? 0,
+      scatterColor: material.scatterColor ?? [0, 0, 0], scatterStrength: scatterStrength(material)
+    });
+    put(words, b, MATERIAL, {
+      baseColorTexture: numbered(material.baseColorTexture), normalTexture: numbered(material.normalTexture), emissiveTexture: numbered(material.emissiveTexture),
+      metallicRoughnessTexture: numbered(material.metallicRoughnessTexture ?? material.roughnessTexture),
+      roughnessAlone: material.metallicRoughnessTexture === undefined && material.roughnessTexture !== undefined ? 1 : 0,
+      metallicTexture: numbered(material.metallicTexture), clearcoatNormalTexture: numbered(material.clearcoatNormalTexture),
+      // At an index of 1 light does not bend: a thin wall is the same, and has no direction that divides by zero
+      thin: (features & FEATURE_PANES) !== 0 && paneOf(material) ? 2 : material.thinWalled || ior < 1.0001 ? 1 : 0,
+      emittingSides: emittingSides(material), blend: material.blend ? 1 : 0,
+      clearcoatTexture: numbered(material.clearcoatTexture), clearcoatRoughnessTexture: numbered(material.clearcoatRoughnessTexture),
+      sheenColorTexture: numbered(material.sheenColorTexture), sheenRoughnessTexture: numbered(material.sheenRoughnessTexture),
+      specularTexture: numbered(material.specularTexture), specularColorTexture: numbered(material.specularColorTexture),
+      transmissionTexture: numbered(material.transmissionTexture), iridescenceTexture: numbered(material.iridescenceTexture),
+      iridescenceThicknessTexture: numbered(material.iridescenceThicknessTexture), anisotropyTexture: numbered(material.anisotropyTexture),
+      diffuseTransmissionTexture: numbered(material.diffuseTransmissionTexture), diffuseTransmissionColorTexture: numbered(material.diffuseTransmissionColorTexture),
+      scatterColorTexture: numbered(material.scatterColorTexture), scatterStrengthTexture: numbered(material.scatterStrengthTexture)
+    });
   });
   floats.set(lightList, lightsAt);
-  for (let i = 0; i < lightCount + punctual.length; i++) {
-    words[lightsAt + i * LIGHT_WORDS + 11] = at(lightOwners, i * 2);
-    words[lightsAt + i * LIGHT_WORDS + 15] = at(lightOwners, i * 2 + 1);
-  }
+  for (let i = 0; i < lightCount; i++) put(words, lightsAt + i * LIGHT_WORDS, EMITTER, { triangle: at(lightOwners, i * 2), material: at(lightOwners, i * 2 + 1) });
+  punctual.forEach((light, i) => {
+    words[lightsAt + (lightCount + i) * LIGHT_WORDS + PUNCTUAL.kind] = light.kind === 'directional' ? 2 : 1;
+  });
 
   const width = Math.max(1, ...sceneTextures.map((t) => t.width));
   const height = Math.max(1, ...sceneTextures.map((t) => t.height));
@@ -897,9 +820,9 @@ export function prepareScene(scene: Scene): PreparedScene {
   const data = new Uint8Array(width * height * 4 * layers);
   sceneTextures.forEach((texture, i) => {
     if (texture.data.length !== texture.width * texture.height * 4 || texture.width < 1 || texture.height < 1) throw new Error(`Texture ${i} does not hold width × height pixels`);
-    words.set([texture.width, texture.height, WRAPS[texture.wrapU ?? 'repeat'], WRAPS[texture.wrapV ?? 'repeat']], texturesAt + i * TEXTURE_WORDS);
-    floats.set(texture.transform ?? [1, 0, 0, 0, 1, 0], texturesAt + i * TEXTURE_WORDS + 4);
-    words[texturesAt + i * TEXTURE_WORDS + 10] = texture.set ?? 0;
+    const b = texturesAt + i * TEXTURE_WORDS;
+    put(words, b, TEXTURE, { width: texture.width, height: texture.height, wrapU: WRAPS[texture.wrapU ?? 'repeat'], wrapV: WRAPS[texture.wrapV ?? 'repeat'], set: texture.set ?? 0 });
+    floats.set(texture.transform ?? [1, 0, 0, 0, 1, 0], b + TEXTURE.transform);
     for (let y = 0; y < texture.height; y++) data.set(texture.data.subarray(y * texture.width * 4, (y + 1) * texture.width * 4), ((i * height + y) * width) * 4);
   });
   return { nodes, triangles, attributes, tables, textures: { width, height, layers, data }, features, links };

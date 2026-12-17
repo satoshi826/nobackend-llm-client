@@ -6,9 +6,10 @@ import { cameraRay, renderCpu } from '../../src/lib/pathtracer/cpu/render.ts';
 import { NONE, Tracer } from '../../src/lib/pathtracer/cpu/trace.ts';
 import { Renderer, uploadTextures } from '../../src/lib/pathtracer/gpu/renderer.ts';
 import { FUNCTIONS } from '../../src/lib/pathtracer/gpu/wgsl/index.ts';
-import { PARAMS_BYTES } from '../../src/lib/pathtracer/gpu/wgsl/storage.ts';
+import { PARAMS, PARAMS_BYTES } from '../../src/lib/pathtracer/gpu/wgsl/storage.ts';
 import { environmentPdf, environmentRadiance, sampleEnvironment } from '../../src/lib/pathtracer/environment.ts';
-import { ALL_FEATURES, FEATURE_ENVIRONMENT, FEATURE_PUNCTUAL, FEATURE_TRANSMISSION, LIGHT_WORDS, prepareScene, readTables, type PreparedScene } from '../../src/lib/pathtracer/prepare.ts';
+import { HEADER, LIGHT_WORDS, put } from '../../src/lib/pathtracer/layout.ts';
+import { ALL_FEATURES, FEATURE_ENVIRONMENT, FEATURE_PUNCTUAL, FEATURE_TRANSMISSION, prepareScene, readTables, type PreparedScene } from '../../src/lib/pathtracer/prepare.ts';
 import { filmF0 } from '../../src/lib/pathtracer/iridescence.ts';
 import { punctualAt } from '../../src/lib/pathtracer/punctual.ts';
 import { independent, pixelKey, sobol } from '../../src/lib/pathtracer/rng.ts';
@@ -59,7 +60,7 @@ fn probeSky(@builtin(global_invocation_id) id: vec3u) {
   // Two random numbers, and a direction of its own
   let a = input[id.x * 2u];
   let d = input[id.x * 2u + 1u].xyz;
-  let sky = tableWord(15u);
+  let sky = tableWord(${HEADER.sky}u);
   output[id.x * 2u] = skySample(sky, a.x, a.y);
   output[id.x * 2u + 1u] = vec4f(skyRadiance(sky, d), skyPdf(sky, d));
 }
@@ -152,7 +153,7 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
     const tables = new Uint8Array(attributes * 16 + scene.attributes.byteLength);
     tables.set(new Uint8Array(scene.tables), 0);
     tables.set(new Uint8Array(scene.attributes.buffer, scene.attributes.byteOffset, scene.attributes.byteLength), attributes * 16);
-    new Uint32Array(block)[21] = attributes;
+    new Uint32Array(block)[PARAMS.attributes] = attributes;
     return { 0: buffer(block, 0x40 | 0x8), 1: buffer(scene.nodes), 2: buffer(new Float32Array(scene.triangles).buffer), 3: buffer(tables.buffer), 6: uploadTextures(device, scene.textures) };
   };
   /** Runs one entry point over `count` cases and gives back what it wrote */
@@ -327,13 +328,8 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
   const block = new ArrayBuffer(PARAMS_BYTES);
   const floats = new Float32Array(block);
   const words = new Uint32Array(block);
-  floats.set(basis.position, 0);
-  floats.set(basis.right, 4);
-  floats.set(basis.up, 8);
-  floats.set(basis.forward, 12);
-  words[3] = options.width;
-  words[7] = options.height;
-  words.set([options.seed, options.frame], 17);
+  put(floats, 0, PARAMS, { camPos: basis.position, camRight: basis.right, camUp: basis.up, camForward: basis.forward });
+  put(words, 0, PARAMS, { width: options.width, height: options.height, seed: options.seed, frame: options.frame });
   const primaryOut = await run('probePrimary', pixels, pixels * 8, sceneOn(prepared, block));
   const primaryFloats = new Float32Array(primaryOut);
   const primaryWords = new Uint32Array(primaryOut);

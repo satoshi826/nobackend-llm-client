@@ -1,5 +1,7 @@
 // What every module of the shader starts with: the uniform block, the buffers of the scene and of the paths, and
 // what the functions pass each other behind their arguments
+import { NODE_FIELDS } from '../../bvh.ts';
+import { members, offsets } from '../../layout.ts';
 
 /**
  * The side, in pixels, of the square blocks the kernels keep their paths by, and the threads of a group: one
@@ -13,11 +15,55 @@ export const PATH_BYTES = 64;
 
 /** The most groups of threads a render keeps paths for (the pool of paths: this many times GROUP at most) */
 export const MAX_GROUPS = 16384;
-/** Bytes of the counters at the start of the paths' buffer, and of all that is before the paths: the groups' blocks too */
+/** The counters at the start of the paths' buffer: their fields, each with its type in the shader */
+const COUNTER_FIELDS = {
+  // Groups that hold a block with samples still to do, counted by plan in each pass
+  busy: 'atomic<u32>',
+  // Paths with a way to a light to follow in this dispatch
+  queued: 'atomic<u32>',
+  // Samples left out because they were not finite
+  dropped: 'atomic<u32>',
+  // Rays given up after MAX_STEPS nodes
+  cutoff: 'atomic<u32>',
+  // Of the step (every block once, to params.samples): the blocks handed out, the passes done, and how many passes
+  // at its end found no group with work
+  next: 'atomic<u32>', passes: 'u32', idle: 'u32',
+  unused: 'u32'
+} as const;
+/** The word each counter is at */
+export const COUNTERS = offsets(COUNTER_FIELDS);
+/** Bytes of the counters, and of all that is before the paths: the groups' blocks too */
 export const COUNTER_BYTES = 32;
 export const PATH_HEADER_BYTES = COUNTER_BYTES + MAX_GROUPS * 4;
-/** Where among the counters a step's own start: the blocks handed out, its passes, and the idle ones at its end */
-export const STEP_OFFSET = 16;
+/** A step's own among the counters, where they start (in bytes) and how many: the blocks handed out, its passes, and the idle ones at its end */
+export const STEP_OFFSET = COUNTERS.next * 4;
+export const STEP_WORDS = COUNTERS.unused - COUNTERS.next;
+
+/** The uniform block: its fields, each with its type in the shader */
+const PARAMS_FIELDS = {
+  camPos: 'vec3f', width: 'u32',
+  camRight: 'vec3f', height: 'u32',
+  camUp: 'vec3f', samples: 'u32',
+  camForward: 'vec3f', maxBounces: 'u32',
+  rrStart: 'u32', seed: 'u32', frame: 'u32', mitsuba: 'u32',
+  // The light's kernel's: the first round of its stretch (LIGHT). Where the triangles' attributes start in the
+  // tables' buffer, in vec4s
+  firstRound: 'u32', attributes: 'u32',
+  // What this dispatch advances: slots of the pool of paths (KERNEL), pixels (GUIDES), paths of the stretch (LIGHT)
+  sliceStart: 'u32', sliceCount: 'u32',
+  // bit 0: independent random numbers (not the Sobol sequence). Bits 8 to 15: how many rows of the wavelengths' table
+  // away a photon's wavelength may be from that of the path that gathers it (FEATURE_CAUSTICS)
+  flags: 'u32',
+  // The lens' radius and the distance of the plane it keeps sharp (FEATURE_LENS)
+  lens: 'f32', focus: 'f32',
+  // The paths the light's kernel sends for each pixel and sample (FEATURE_CAUSTICS)
+  lightPaths: 'f32',
+  // The photons of the sample's stretch of rounds (FEATURE_CAUSTICS): the radius they are gathered in, and what a
+  // photon's light is worth there, 1 / (π radius² × the stretch's paths)
+  radius: 'f32', unused: 'u32', gatherScale: 'f32'
+} as const;
+/** The word each field of the uniform block starts at */
+export const PARAMS = offsets(PARAMS_FIELDS);
 /** Bytes of the uniform block */
 export const PARAMS_BYTES = 128;
 
@@ -28,34 +74,36 @@ export const PARAMS_BYTES = 128;
 // with more features a scene's image differs in the last bits (measure.ts determinism says by how much).
 export const has = (feature: number): string => `(FEATURES & ${feature}u) != 0u`;
 
+// The tables, the triangles and their attributes are arrays of vec4f. The text that reads a field of a record there
+// is made from where the record starts (an expression of the shader, in vec4s; '' for the tables' own start) and the
+// word the field starts at (layout.ts), so the shader names the field and the number is in layout.ts alone.
+
+/** `base + offset` as the shader has it: the base alone where the offset is 0 */
+export const plus = (base: string, offset: number): string => (offset === 0 ? base : `${base} + ${offset}u`);
+/** The read of `count` floats from a word on: components of the word's vec4, or all of it */
+const read =
+  (count: number) =>
+  (base: string, word: number, buffer = 'tables'): string => {
+    const first = word & 3;
+    if (first + count > 4) throw new Error(`${count} floats from word ${word} on are not in one vec4`);
+    return `${buffer}[${base === '' ? word >> 2 : plus(base, word >> 2)}]${count === 4 ? '' : `.${'xyzw'.slice(first, first + count)}`}`;
+  };
+export const f32 = read(1);
+export const vec2f = read(2);
+export const vec3f = read(3);
+export const vec4f = read(4);
+/** The read of a field that is an integer */
+export const u32 = (base: string, word: number, buffer?: string): string => `bitcast<u32>(${f32(base, word, buffer)})`;
+
 export const STORAGE = /* wgsl */ `
 // The FEATURE_ bits (prepare.ts) the shader is built with
 override FEATURES: u32 = 0u;
 
 struct Params {
-  camPos: vec3f, width: u32,
-  camRight: vec3f, height: u32,
-  camUp: vec3f, samples: u32,
-  camForward: vec3f, maxBounces: u32,
-  rrStart: u32, seed: u32, frame: u32, mitsuba: u32,
-  // The light's kernel's: the first round of its stretch (LIGHT). Where the triangles' attributes start in the
-  // tables' buffer, in vec4s
-  firstRound: u32, attributes: u32,
-  // What this dispatch advances: slots of the pool of paths (KERNEL), pixels (GUIDES), paths of the stretch (LIGHT)
-  sliceStart: u32, sliceCount: u32,
-  // bit 0: independent random numbers (not the Sobol sequence). Bits 8 to 15: how many rows of the wavelengths' table
-  // away a photon's wavelength may be from that of the path that gathers it (FEATURE_CAUSTICS)
-  flags: u32,
-  // The lens' radius and the distance of the plane it keeps sharp (FEATURE_LENS)
-  lens: f32, focus: f32,
-  // The paths the light's kernel sends for each pixel and sample (FEATURE_CAUSTICS)
-  lightPaths: f32,
-  // The photons of the sample's stretch of rounds (FEATURE_CAUSTICS): the radius they are gathered in, and what a
-  // photon's light is worth there, 1 / (π radius² × the stretch's paths)
-  radius: f32, unused: u32, gatherScale: f32,
+  ${members(PARAMS_FIELDS)},
 }
 
-struct Node { lo: vec3f, link: u32, hi: vec3f, count: u32 }
+struct Node { ${members(NODE_FIELDS)} }
 
 // A way from the end of a path's segment to a light, and what it brings where nothing is in the way. key: the
 // ray's own number for what is drawn by chance along it; 0, there is no such way
@@ -78,20 +126,7 @@ struct Path {
 // block of ${BLOCK}×${BLOCK} pixels until all of them have their samples, then takes the next block (plan): the
 // memory does not grow with the image.
 struct PathBuffer {
-  // Groups that hold a block with samples still to do, counted by plan in each pass
-  busy: atomic<u32>,
-  // Paths with a way to a light to follow in this dispatch
-  queued: atomic<u32>,
-  // Samples left out because they were not finite
-  dropped: atomic<u32>,
-  // Rays given up after MAX_STEPS nodes
-  cutoff: atomic<u32>,
-  // Of the step (every block once, to params.samples): the blocks handed out, the passes done, and how many passes
-  // at its end found no group with work
-  next: atomic<u32>,
-  passes: u32,
-  idle: u32,
-  unused: u32,
+  ${members(COUNTER_FIELDS)},
   // The block each group holds, plus one (0: none)
   blocks: array<u32, ${MAX_GROUPS}>,
   paths: array<Path>,

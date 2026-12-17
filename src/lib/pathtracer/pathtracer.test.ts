@@ -2,12 +2,13 @@ import { describe, expect, it, vi } from 'vitest';
 import { filmF0 } from './iridescence.ts';
 import { albedoAt, albedoTable, dielectric, glassAt, glassTable, sheenAlbedoAt } from './albedo.ts';
 import { evalBsdf, layerF0, sampleBsdf, thinAlpha, thinWall, type Surface } from './cpu/bsdf.ts';
-import { leafItems, NODE_WORDS } from './bvh.ts';
+import { leafItems, NODE, NODE_WORDS } from './bvh.ts';
 import { extractCamera, extractScene, SUN_ANGLE, type ObjectLike } from './extract.ts';
 import { diffuseTransmission, nodeVisibility, roughnessOf, scatter, specularGlossiness, type ParserLike } from './gltf-plugins.ts';
 import { renderCpu, type Strategy } from './cpu/render.ts';
 import { Tracer } from './cpu/trace.ts';
-import { ballsAround, CAUSTIC_BALLS, FEATURE_AREA, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, FEATURE_COAT, FEATURE_PANES, FEATURE_UV_TRANSFORM, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_TINT, LIGHT_WORDS, MATERIAL_WORDS, prepareScene, readTables, SKY_LAMP_PEAK, TRIANGLE_WORDS } from './prepare.ts';
+import { EMITTER, LIGHT_WORDS, MATERIAL, MATERIAL_WORDS, PUNCTUAL, TRIANGLE_WORDS } from './layout.ts';
+import { ballsAround, CAUSTIC_BALLS, FEATURE_AREA, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, FEATURE_COAT, FEATURE_PANES, FEATURE_UV_TRANSFORM, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_TINT, prepareScene, readTables, SKY_LAMP_PEAK } from './prepare.ts';
 import { punctualAt, spotShare } from './punctual.ts';
 import { hash32, independent as random, pixelKey, sobol } from './rng.ts';
 import type { Camera, RenderOptions, Scene, Wrap } from './scene.ts';
@@ -148,8 +149,8 @@ describe('traversal', () => {
     const words = new Uint32Array(prepared.nodes);
     let named = 0;
     for (let node = 0; node < words.length / NODE_WORDS; node++) {
-      const count = at(words, node * NODE_WORDS + 7);
-      if (count > 0) named += leafItems(at(words, node * NODE_WORDS + 3), count).length;
+      const count = at(words, node * NODE_WORDS + NODE.count);
+      if (count > 0) named += leafItems(at(words, node * NODE_WORDS + NODE.link), count).length;
     }
     // The four instances in the scene's tree, the triangles in the meshes' trees
     expect(named).toBeGreaterThan(4 + 540);
@@ -579,13 +580,13 @@ describe('taking a scene from three.js', () => {
     const tables = readTables(prepared.tables);
     // Its two triangles are the last of the lights, each half of the rectangle, with a material after the scene's
     expect(tables.areaCount).toBe(1);
-    const record = (i: number, k: number): number[] => [0, 1, 2].map((c) => at(tables.floats, tables.lights + (tables.lightCount - 2 + i) * LIGHT_WORDS + k * 4 + c));
-    expect([record(0, 0), record(0, 1), record(0, 2), record(0, 3)]).toEqual([[4, 9, 7], [2, 0, 0], [-0, -6, -0], [4, 2, 1]]);
-    expect([record(1, 0), record(1, 1), record(1, 2)]).toEqual([[6, 3, 7], [-2, -0, -0], [0, 6, 0]]);
-    expect(at(tables.words, tables.lights + (tables.lightCount - 1) * LIGHT_WORDS + 15)).toBe(tables.materials + 4 * MATERIAL_WORDS);
-    expect(at(tables.floats, tables.lights + (tables.lightCount - 1) * LIGHT_WORDS + 3)).toBe(1);
+    const record = (i: number, field: number): number[] => [0, 1, 2].map((c) => at(tables.floats, tables.lights + (tables.lightCount - 2 + i) * LIGHT_WORDS + field + c));
+    expect([record(0, EMITTER.corner), record(0, EMITTER.edge1), record(0, EMITTER.edge2), record(0, EMITTER.emission)]).toEqual([[4, 9, 7], [2, 0, 0], [-0, -6, -0], [4, 2, 1]]);
+    expect([record(1, EMITTER.corner), record(1, EMITTER.edge1), record(1, EMITTER.edge2)]).toEqual([[6, 3, 7], [-2, -0, -0], [0, 6, 0]]);
+    expect(at(tables.words, tables.lights + (tables.lightCount - 1) * LIGHT_WORDS + EMITTER.material)).toBe(tables.materials + 4 * MATERIAL_WORDS);
+    expect(at(tables.floats, tables.lights + (tables.lightCount - 1) * LIGHT_WORDS + EMITTER.cdf)).toBe(1);
     // The one side each has, and the sides it emits from
-    expect([0, 1, 2, 3, 4].map((i) => [at(tables.floats, tables.materials + i * MATERIAL_WORDS + 22), at(tables.words, tables.materials + i * MATERIAL_WORDS + 23)])).toEqual([
+    expect([0, 1, 2, 3, 4].map((i) => [at(tables.floats, tables.materials + i * MATERIAL_WORDS + MATERIAL.side), at(tables.words, tables.materials + i * MATERIAL_WORDS + MATERIAL.emittingSides)])).toEqual([
       [1, 1],
       [-1, 2],
       [0, 3],
@@ -611,9 +612,10 @@ describe('taking a scene from three.js', () => {
     expect([scene.materials[0]?.iridescence, scene.materials[0]?.iridescenceIor, scene.materials[0]?.iridescenceThickness, scene.materials[1]?.iridescence]).toEqual([0.7, 1.6, 350, undefined]);
     expect(prepared.features & (FEATURE_TINT | FEATURE_COAT)).toBe(FEATURE_TINT | FEATURE_COAT);
     const tables = readTables(prepared.tables);
-    expect([24, 25, 26, 27].map((k) => at(tables.floats, tables.materials + k))).toEqual([1, 0.5, 0.25, 0.5]);
-    expect(at(tables.floats, tables.materials + 28)).toBeCloseTo(0.2, 6);
-    expect([24, 25, 26].map((k) => at(tables.floats, tables.materials + MATERIAL_WORDS + k))).toEqual([1, 1, 1]);
+    const specularColor = (material: number): number[] => [0, 1, 2].map((k) => at(tables.floats, tables.materials + material * MATERIAL_WORDS + MATERIAL.specularColor + k));
+    expect([...specularColor(0), at(tables.floats, tables.materials + MATERIAL.clearcoat)]).toEqual([1, 0.5, 0.25, 0.5]);
+    expect(at(tables.floats, tables.materials + MATERIAL.clearcoatRoughness)).toBeCloseTo(0.2, 6);
+    expect(specularColor(1)).toEqual([1, 1, 1]);
     expect(prepareScene(extractScene(root, [0, 0, 0])).features & (FEATURE_TINT | FEATURE_COAT)).toBe(0);
     // Head-on: Fresnel's share for the index, tinted, never above 1, of the layer's strength
     expect(layerF0(1)[0]).toBeCloseTo(0.04, 12);
@@ -1042,17 +1044,17 @@ describe('lights without a size', () => {
     expect(prepared.features & FEATURE_PUNCTUAL).toBe(FEATURE_PUNCTUAL);
     expect([tables.lightCount, tables.punctualCount]).toEqual([0, 3]);
     // The point light's place, the spot's cone, and which one is directional
-    expect([0, 1, 2].map((k) => at(tables.floats, tables.lights + k))).toEqual([-2, 1.5, 1.5]);
-    expect(at(tables.floats, tables.lights + LIGHT_WORDS + 8)).toBeCloseTo(Math.cos((20 * Math.PI) / 180), 6);
-    expect([0, 1, 2].map((i) => at(tables.words, tables.lights + i * LIGHT_WORDS + 11))).toEqual([1, 1, 2]);
+    expect([0, 1, 2].map((k) => at(tables.floats, tables.lights + PUNCTUAL.position + k))).toEqual([-2, 1.5, 1.5]);
+    expect(at(tables.floats, tables.lights + LIGHT_WORDS + PUNCTUAL.cosOuter)).toBeCloseTo(Math.cos((20 * Math.PI) / 180), 6);
+    expect([0, 1, 2].map((i) => at(tables.words, tables.lights + i * LIGHT_WORDS + PUNCTUAL.kind))).toEqual([1, 1, 2]);
     // A sun without a size, and one with: 1 − the cosine of its disc's half angle
-    expect(at(tables.floats, tables.lights + 2 * LIGHT_WORDS + 8)).toBe(0);
+    expect(at(tables.floats, tables.lights + 2 * LIGHT_WORDS + PUNCTUAL.disc)).toBe(0);
     const sized = readTables(prepareScene({ ...lit, lights: [{ kind: 'directional', direction: [0, -1, 0], irradiance: [1, 1, 1], angle: SUN_ANGLE }] }).tables);
-    expect(at(sized.floats, sized.lights + 8) / (1 - Math.cos(SUN_ANGLE / 2))).toBeCloseTo(1, 5);
+    expect(at(sized.floats, sized.lights + PUNCTUAL.disc) / (1 - Math.cos(SUN_ANGLE / 2))).toBeCloseTo(1, 5);
     // With an emitting triangle before them
     const both = readTables(prepareScene({ ...cornell().scene, lights: lit.lights }).tables);
     expect([both.lightCount, both.punctualCount]).toEqual([2, 3]);
-    expect(at(both.floats, both.lights + 2 * LIGHT_WORDS)).toBe(-2);
+    expect(at(both.floats, both.lights + 2 * LIGHT_WORDS + PUNCTUAL.position)).toBe(-2);
     expect(prepareScene(cornell().scene).features & FEATURE_PUNCTUAL).toBe(0);
   });
 });
@@ -1104,7 +1106,7 @@ describe('caustics', () => {
     const kind = (s: Scene): [boolean, number] => {
       const prepared = prepareScene(s);
       const tables = readTables(prepared.tables);
-      return [(prepared.features & FEATURE_PANES) !== 0, at(tables.words, tables.materials + MATERIAL_WORDS + 21)];
+      return [(prepared.features & FEATURE_PANES) !== 0, at(tables.words, tables.materials + MATERIAL_WORDS + MATERIAL.thin)];
     };
     expect(kind(scene(glass, true))).toEqual([true, 2]);
     expect(kind(scene({ ...glass, thinWalled: false }, true))).toEqual([false, 0]);

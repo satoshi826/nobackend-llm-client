@@ -1,7 +1,8 @@
 // The reference renderer: a path tracer in plain TypeScript, slow and easy to check. The GPU renderer is tested
 // against it. A path goes on one segment at a time (advance), as the shader's does.
 import { albedoAt } from '../albedo.ts';
-import { asWords, ATTRIBUTE_WORDS, EXTRA_WORDS, FEATURE_BACKGROUND, FEATURE_ENVIRONMENT, FEATURE_NORMALS, FEATURE_ANISOTROPY, FEATURE_AREA, FEATURE_BLEND, FEATURE_IRIDESCENCE, TEXTURE_WORDS, FEATURE_COAT, FEATURE_DIFFUSE_TRANSMISSION, FEATURE_DISPERSION, FEATURE_FOG, FEATURE_SCATTER, FEATURE_SHEEN, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_TINT, FEATURE_TRANSMISSION, INSTANCE_WORDS, LIGHT_WORDS, luminance, materialAt, readTables, TRIANGLE_WORDS, UV_WORDS, type PreparedScene, type Tables } from '../prepare.ts';
+import { ATTRIBUTE, ATTRIBUTE_WORDS, EMITTER, EXTRA, EXTRA_WORDS, INSTANCE, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL, TEXTURE, TEXTURE_WORDS, TRIANGLE, TRIANGLE_WORDS } from '../layout.ts';
+import { asWords, FEATURE_BACKGROUND, FEATURE_ENVIRONMENT, FEATURE_NORMALS, FEATURE_ANISOTROPY, FEATURE_AREA, FEATURE_BLEND, FEATURE_IRIDESCENCE, FEATURE_COAT, FEATURE_DIFFUSE_TRANSMISSION, FEATURE_DISPERSION, FEATURE_FOG, FEATURE_SCATTER, FEATURE_SHEEN, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_TINT, FEATURE_TRANSMISSION, luminance, materialAt, readTables, type PreparedScene, type Tables } from '../prepare.ts';
 import * as rng from '../rng.ts';
 import { cameraBasis, type Camera, type CameraBasis, type RenderOptions } from '../scene.ts';
 import { add, at, cross, dot, length, madd, maxComponent, mul, normalize, scale, sub, type Vec3 } from '../vec.ts';
@@ -92,13 +93,10 @@ interface SurfacePoint {
   emission: Vec3;
 }
 
-/** The number + 1 of one of a material's textures (word: where it is in the material's record), 0 for none */
-const textureOf = (tables: Tables, material: number, word: number): number => at(tables.words, material + word);
-
 /** What a light's triangle emits at a point of it (u, v: the weights of its second and third corners) */
 function emissionAt(ctx: Context, material: number, triangle: number, u: number, v: number): Vec3 {
-  const emission = vec(ctx.tables.floats, material + 4);
-  const texture = textureOf(ctx.tables, material, 14);
+  const emission = vec(ctx.tables.floats, material + MATERIAL.emission);
+  const texture = at(ctx.tables.words, material + MATERIAL.emissiveTexture);
   if (texture === 0) return emission;
   const [r, g, b] = sampleTexture(ctx.scene, ctx.tables, texture - 1, ...uvFor(ctx.scene, ctx.tables, texture - 1, triangle, u, v));
   return mul(emission, [r, g, b]);
@@ -110,20 +108,17 @@ function surfaceAt(ctx: Context, hit: Hit, direction: Vec3): SurfacePoint {
   const ib = tables.instances + hit.instance * INSTANCE_WORDS;
   const tb = hit.triangle * TRIANGLE_WORDS;
   const ab = hit.triangle * ATTRIBUTE_WORDS;
-  const p0 = transformPoint(m, ib + 12, vec(scene.triangles, tb));
-  const e1 = sub(transformPoint(m, ib + 12, vec(scene.triangles, tb + 4)), p0);
-  const e2 = sub(transformPoint(m, ib + 12, vec(scene.triangles, tb + 8)), p0);
+  const toWorld = ib + INSTANCE.toWorld[0];
+  const p0 = transformPoint(m, toWorld, vec(scene.triangles, tb + TRIANGLE.corners[0]));
+  const e1 = sub(transformPoint(m, toWorld, vec(scene.triangles, tb + TRIANGLE.corners[1])), p0);
+  const e2 = sub(transformPoint(m, toWorld, vec(scene.triangles, tb + TRIANGLE.corners[2])), p0);
   const face = cross(e1, e2);
   const front = dot(face, direction) < 0;
   const ng = scale(normalize(face), front ? 1 : -1);
   // The corners' normals weighed, then taken to world space (by the transpose of world-to-object)
   const w = 1 - hit.u - hit.v;
-  const local = add(add(scale(vec(scene.attributes, ab), w), scale(vec(scene.attributes, ab + 4), hit.u)), scale(vec(scene.attributes, ab + 8), hit.v));
-  const ns = normalize([
-    at(m, ib) * local[0] + at(m, ib + 4) * local[1] + at(m, ib + 8) * local[2],
-    at(m, ib + 1) * local[0] + at(m, ib + 5) * local[1] + at(m, ib + 9) * local[2],
-    at(m, ib + 2) * local[0] + at(m, ib + 6) * local[1] + at(m, ib + 10) * local[2]
-  ]);
+  const local = add(add(scale(vec(scene.attributes, ab + ATTRIBUTE.normals[0]), w), scale(vec(scene.attributes, ab + ATTRIBUTE.normals[1]), hit.u)), scale(vec(scene.attributes, ab + ATTRIBUTE.normals[2]), hit.v));
+  const ns = normalize(add(add(scale(vec(m, ib + INSTANCE.toObject[0]), local[0]), scale(vec(m, ib + INSTANCE.toObject[1]), local[1])), scale(vec(m, ib + INSTANCE.toObject[2]), local[2])));
   const material = materialAt(tables, ctx.triangleWords, ib, hit.triangle);
   const [r, g, b] = baseColorAt(scene, tables, material, hit.triangle, hit.u, hit.v);
   const point: SurfacePoint = {
@@ -132,25 +127,26 @@ function surfaceAt(ctx: Context, hit: Hit, direction: Vec3): SurfacePoint {
     front,
     material,
     baseColor: [r, g, b],
-    metallic: at(m, material + 3),
-    roughness: at(m, material + 7),
-    specular: at(m, material + 11),
+    metallic: at(m, material + MATERIAL.metallic),
+    roughness: at(m, material + MATERIAL.roughness),
+    specular: at(m, material + MATERIAL.specular),
     emission: emissionAt(ctx, material, hit.triangle, hit.u, hit.v)
   };
-  const roughnessTexture = textureOf(tables, material, 13);
+  const roughnessTexture = at(tables.words, material + MATERIAL.metallicRoughnessTexture);
   if (roughnessTexture > 0) {
     const sampled = sampleTexture(scene, tables, roughnessTexture - 1, ...uvFor(scene, tables, roughnessTexture - 1, hit.triangle, hit.u, hit.v), true);
     point.roughness *= sampled[1];
     point.metallic *= sampled[2];
   }
-  const normalTexture = textureOf(tables, material, 12);
+  const normalTexture = at(tables.words, material + MATERIAL.normalTexture);
   if (normalTexture > 0) {
     // The frame of the texture on this triangle: along u, and up the image (against v), both made square to ns
     // (by the set of uvs the texture is read with)
-    const second = tables.extras > 0 && at(tables.words, tables.textures + (normalTexture - 1) * TEXTURE_WORDS + 10) !== 0;
-    const uv = (k: number): number => (second ? at(tables.floats, tables.extras + hit.triangle * EXTRA_WORDS + k) : at(scene.attributes, ab + at(UV_WORDS, k)));
+    const record = tables.textures + (normalTexture - 1) * TEXTURE_WORDS;
+    const second = tables.extras > 0 && at(tables.words, record + TEXTURE.set) !== 0;
+    const uv = (k: number): number => (second ? at(tables.floats, tables.extras + hit.triangle * EXTRA_WORDS + at(EXTRA.uvs, k)) : at(scene.attributes, ab + at(ATTRIBUTE.uvs, k)));
     // (in the texture's own u and v: its transform turns and stretches the triangle's)
-    const turn = (k: number): number => at(tables.floats, tables.textures + (normalTexture - 1) * TEXTURE_WORDS + 4 + k);
+    const turn = (k: number): number => at(tables.floats, record + TEXTURE.transform + k);
     const [x1, y1, x2, y2] = [uv(2) - uv(0), uv(3) - uv(1), uv(4) - uv(0), uv(5) - uv(1)];
     const du1 = turn(0) * x1 + turn(1) * y1;
     const dv1 = turn(3) * x1 + turn(4) * y1;
@@ -165,7 +161,7 @@ function surfaceAt(ctx: Context, hit: Hit, direction: Vec3): SurfacePoint {
       const across = cross(point.ns, tangent);
       const bitangent = scale(across, dot(across, alongV) * side > 0 ? -1 : 1);
       const sampled = sampleTexture(scene, tables, normalTexture - 1, ...uvFor(scene, tables, normalTexture - 1, hit.triangle, hit.u, hit.v), true);
-      const strength = at(m, material + 15);
+      const strength = at(m, material + MATERIAL.normalScale);
       const x = (sampled[0] * 2 - 1) * strength;
       const y = (sampled[1] * 2 - 1) * strength;
       point.ns = normalize(add(add(scale(tangent, x), scale(bitangent, y)), scale(point.ns, sampled[2] * 2 - 1)));
@@ -185,7 +181,7 @@ function advance(ctx: Context, path: Path, key: number, sample: number): boolean
   const point = surfaceAt(ctx, hit, path.direction);
   const { ng, front, material } = point;
   // A light is chosen by what its material emits without the texture, so that is what its density is made of
-  const power = luminance(vec(tables.floats, material + 4));
+  const power = luminance(vec(tables.floats, material + MATERIAL.emission));
 
   if (front && power > 0) {
     const emission = point.emission;
@@ -236,27 +232,27 @@ function advance(ctx: Context, path: Path, key: number, sample: number): boolean
     let hi = tables.lightCount - 1;
     while (lo < hi) {
       const mid = (lo + hi) >> 1;
-      if (u < at(tables.floats, tables.lights + mid * LIGHT_WORDS + 3)) hi = mid;
+      if (u < at(tables.floats, tables.lights + mid * LIGHT_WORDS + EMITTER.cdf)) hi = mid;
       else lo = mid + 1;
     }
     const lb = tables.lights + lo * LIGHT_WORDS;
-    const le1 = vec(tables.floats, lb + 4);
-    const le2 = vec(tables.floats, lb + 8);
+    const le1 = vec(tables.floats, lb + EMITTER.edge1);
+    const le2 = vec(tables.floats, lb + EMITTER.edge2);
     const su = Math.sqrt(random(rng.DIM_LIGHT_U));
     const sv = random(rng.DIM_LIGHT_V);
-    const lamp = at(tables.words, lb + 15);
+    const lamp = at(tables.words, lb + EMITTER.material);
     // Where the lamp's material is below its alpha cutoff it is not there, and sends nothing
-    const cutoff = at(tables.floats, lamp + 9);
-    const there = !(cutoff > 0 && baseColorAt(ctx.scene, tables, lamp, at(tables.words, lb + 11), su * (1 - sv), su * sv)[3] < cutoff);
-    const radiance: Vec3 = there ? emissionAt(ctx, lamp, at(tables.words, lb + 11), su * (1 - sv), su * sv) : [0, 0, 0];
-    const point = add(vec(tables.floats, lb), add(scale(le1, su * (1 - sv)), scale(le2, su * sv)));
+    const cutoff = at(tables.floats, lamp + MATERIAL.alphaCutoff);
+    const there = !(cutoff > 0 && baseColorAt(ctx.scene, tables, lamp, at(tables.words, lb + EMITTER.triangle), su * (1 - sv), su * sv)[3] < cutoff);
+    const radiance: Vec3 = there ? emissionAt(ctx, lamp, at(tables.words, lb + EMITTER.triangle), su * (1 - sv), su * sv) : [0, 0, 0];
+    const point = add(vec(tables.floats, lb + EMITTER.corner), add(scale(le1, su * (1 - sv)), scale(le2, su * sv)));
     const toLight = sub(point, position);
     const distance = length(toLight);
     const wi = scale(toLight, 1 / distance);
     const cosLight = -dot(normalize(cross(le1, le2)), wi);
     if (cosLight > 0 && dot(wi, ng) > 0) {
       const bsdf = scatter(wi);
-      const lightPdf = (luminance(vec(tables.floats, lb + 12)) * distance * distance) / (tables.totalPower * cosLight);
+      const lightPdf = (luminance(vec(tables.floats, lb + EMITTER.emission)) * distance * distance) / (tables.totalPower * cosLight);
       if (bsdf.pdf > 0 && !tracer.occluded(position, wi, distance * (1 - 1e-4), hit.instance, hit.triangle)) {
         const weight = strategy === 'mis' ? powerHeuristic(lightPdf, bsdf.pdf) : 1;
         path.radiance = madd(path.radiance, mul(path.throughput, mul(bsdf.value, radiance)), weight / lightPdf);

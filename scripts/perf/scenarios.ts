@@ -180,7 +180,7 @@ export const SCENARIOS: Scenario[] = [
       const last = `[data-message-id="perf-changes-a${CHANGES - 1}"]`;
       // The card the last answer shows the file by (in a build before those, the file card under its call)
       out.open = await probe.load(`${base}/#/c/perf-changes`, `!!document.querySelector('${last} .md button, ${last} .border-t > button')`);
-      const record = probe.page.locator(`${last} button[aria-expanded]`).first();
+      const record = probe.page.locator(last).getByRole('button', { name: /^Files changed/ });
       if (await probe.page.locator(`${last} .md button`).count()) {
         out.list = await probe.action(() => record.click(), `!!document.querySelector('${last} li button[aria-expanded]')`);
         out.lines = await probe.action(() => probe.page.locator(`${last} li button[aria-expanded]`).click(), `!!document.querySelector('${last} li pre')`);

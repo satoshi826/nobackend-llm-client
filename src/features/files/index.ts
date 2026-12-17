@@ -9,7 +9,7 @@ import { AskPlaceholder, FilePreviewPlaceholder, FilerPlaceholder } from './comp
 import { attachEntry, AttachButton, AttachmentChips } from './components/Composer';
 import { showsWorkDir, WorkDirControl } from './components/WorkDir';
 import { FilesPanel } from './components/FilesPanel';
-import { AnswerChanges, FileLink, FileToolDetail, UserAttachments } from './components/Message';
+import { AnswerChanges, ChangesButton, FileLink, FileToolDetail, UserAttachments } from './components/Message';
 import { selectFilesTab, siteQuestions, takeAttachments, uploadFiles } from './state';
 import { draftOf } from '../../state/drafts';
 import { settings } from '../../state/settings';
@@ -113,7 +113,7 @@ registerToolView({ names: [RUN_CODE], label: () => t('tool.runCode') });
 registerToolView({ names: [DELETE_FILES], label: () => t('tool.deleteFiles') });
 registerUserMessageExtra(UserAttachments);
 // Under an answer, the files it made or changed
-registerAssistantExtra({ id: 'file-changes', Component: AnswerChanges });
+registerAssistantExtra({ id: 'file-changes', Tray: { Button: ChangesButton, Content: AnswerChanges } });
 registerFileLink(FileLink);
 registerCodeOutput(CodeBlockOutput);
 registerSettingsTab({ id: 'files', label: () => t('files'), icon: 'files', Component: lazyComponent(() => import('./components/Settings').then((m) => m.FilesSettings), { placeholder: SettingsPanelPlaceholder }) });

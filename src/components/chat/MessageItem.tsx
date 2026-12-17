@@ -20,6 +20,7 @@ import { setDraftText } from '../../state/drafts';
 import { Markdown } from '../Markdown';
 import { ToolCallCard } from './ToolCallCard';
 import { assistantExtras, toolViewFor, userMessageExtras } from '../extensions';
+import { pendingApprovals } from '../../state/approvals';
 import { Button, Chevron, Collapse, Dots, Icon, IconButton, Shimmer, Spinner, TextArea, WebLink, cx, useInPlace } from '../ui';
 import { t } from '../messages';
 import { formatNumber, formatUsd } from '../../lib/i18n';
@@ -288,6 +289,10 @@ function AssistantMessage({ m, last }: { m: MessageRecord; last?: boolean }) {
   const citeKey = sources.map((s) => s.url).join('\n');
   const citations = useMemo(() => (citeKey ? citeKey.split('\n') : undefined), [citeKey]);
   const hasText = m.parts.some((p) => p.type === 'text' && p.text);
+  // A tool that waits for the user (an approval, a question): it is their turn, which its card says, not the model's
+  const usersTurn = m.parts.some(
+    (p) => p.type === 'tool' && ((p.state === 'approval-requested' && !!pendingApprovals.value[p.toolCallId]) || (p.state === 'input-available' && !!toolViewFor(p.name)?.waitingStatus?.(p)))
+  );
   const usage = m.meta?.usage;
   const estimated = m.meta?.costUsd == null && usage ? estimateCost(usage, model?.pricing) : undefined;
   // A feature answers this message itself (e.g. images): no waiting text, no "another model"
@@ -312,6 +317,8 @@ function AssistantMessage({ m, last }: { m: MessageRecord; last?: boolean }) {
   const inFooter = rerunnable && !(offers && (offers.retry || (!owned && offers.otherModel)));
   // The developer button: shows the requests recorded for this reply in this session
   const [reqOpen, setReqOpen] = useState(false);
+  // The tray of the line under the answer that is open (AssistantExtra.Tray), by its extra's id
+  const [tray, setTray] = useState<string | null>(null);
   const showReq = settings.value.developerMode && sentRequestsOf(m.id).length > 0;
   return (
     <div class="group">
@@ -323,10 +330,8 @@ function AssistantMessage({ m, last }: { m: MessageRecord; last?: boolean }) {
         if (p.type === 'server-tool') return <ServerToolLine key={i} p={p} />;
         return null;
       })}
-      {assistantExtras.map((X) => (
-        <X.Component key={X.id} m={m} />
-      ))}
-      {streaming && !owned && !hasText && !m.parts.some((p) => p.type === 'reasoning') && (
+      {assistantExtras.map((X) => X.Component && <X.Component key={X.id} m={m} />)}
+      {streaming && !owned && !hasText && !usersTurn && !m.parts.some((p) => p.type === 'reasoning') && (
         <div class="flex items-center gap-2 text-sm text-faint" role="status">
           <Dots />
           <Shimmer>{t('msg.waiting')}</Shimmer>
@@ -391,6 +396,7 @@ function AssistantMessage({ m, last }: { m: MessageRecord; last?: boolean }) {
               <Icon name="code" class="size-3.5" />
             </IconButton>
           )}
+          {assistantExtras.map((X) => X.Tray && <X.Tray.Button key={X.id} m={m} open={tray === X.id} onToggle={() => setTray(tray === X.id ? null : X.id)} />)}
           {owner?.Footer ? (
             <owner.Footer m={m} />
           ) : (
@@ -429,6 +435,15 @@ function AssistantMessage({ m, last }: { m: MessageRecord; last?: boolean }) {
           )}
         </div>
       )}
+      {!streaming &&
+        assistantExtras.map(
+          (X) =>
+            X.Tray && (
+              <Collapse key={X.id} open={tray === X.id}>
+                {tray === X.id && <X.Tray.Content m={m} />}
+              </Collapse>
+            )
+        )}
       {showReq && reqOpen && <RequestView replyId={m.id} />}
     </div>
   );

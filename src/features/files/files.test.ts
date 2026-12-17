@@ -123,7 +123,8 @@ function memDeps(scope = new Set<string>(), folder = 'work/') {
     // As the files feature does: the text a change replaces is kept
     async update(id, text) {
       const f = files.get(id)!;
-      const now = Date.now();
+      // Each version's time is its own, as the store's (stampAfter), even within one millisecond
+      const now = Math.max(Date.now(), f.current.at + 1);
       const next = { ...f, bytes: textBytes(text), updatedAt: now, current: { at: now, by: 'model' as const }, previous: f.current };
       before.set(id, texts.get(id) ?? '');
       files.set(id, next);
@@ -277,7 +278,8 @@ describe('file tools', () => {
       { fileId: first.id, name: 'work/a.md', after: now.current.at },
       { fileId: 'b', name: 'work/b.md', before: 1, after: 2 }
     ]);
-    expect(answerChanges([tool('edit_file', edited.details), tool('edit_file', edited.details)])).toEqual([{ fileId: first.id, name: 'work/a.md', before: first.current.at, after: now.current.at }]);    // A link in an answer's text shows the version the latest answer up to it made
+    expect(answerChanges([tool('edit_file', edited.details), tool('edit_file', edited.details)])).toEqual([{ fileId: first.id, name: 'work/a.md', before: first.current.at, after: now.current.at }]);
+    // A link in an answer's text shows the version the latest answer up to it made
     const answers = [{ parts: [tool('write_file', made.details)] }, { parts: [tool('edit_file', edited.details)] }, { parts: [] }];
     expect(shownVersion(answers, first.id)).toBe(now.current.at);
     expect(shownVersion(answers.slice(0, 1), first.id)).toBe(first.current.at);

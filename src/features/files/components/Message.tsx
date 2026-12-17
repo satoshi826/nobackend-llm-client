@@ -5,7 +5,7 @@ import type { MessageRecord } from '../../../lib/db/schema';
 import type { FileEntry } from '../../../lib/db/catalog';
 import { getFile } from '../../../lib/db/files';
 import type { Part } from '../../../lib/providers/types';
-import { Bone, Chevron, Collapse, Icon } from '../../../components/ui';
+import { Bone, Chevron, Icon } from '../../../components/ui';
 import type { FileLinkProps } from '../../../components/extensions';
 import { lazyComponent } from '../../../components/lazy';
 import { answerChanges } from '../changes';
@@ -128,21 +128,26 @@ function FileShownPlaceholder() {
 }
 
 /** Under an answer: one line saying how many files it made or changed, which opens on the list of them */
+/** The files the answer changed: a button in the line under it, opening their list below that line */
+export function ChangesButton({ m, open, onToggle }: { m: MessageRecord; open: boolean; onToggle(): void }) {
+  const parts = m.parts;
+  const n = useMemo(() => answerChanges(parts).length, [parts]);
+  if (!n) return null;
+  return (
+    <button type="button" class="ml-1 inline-flex h-8 min-w-0 items-center gap-1.5 rounded-[10px] px-2 hover:bg-glass hover:text-ink" aria-expanded={open} onClick={onToggle}>
+      <Icon name="history" class="size-3.5 shrink-0" />
+      <span class="truncate">{t('change.count', { n: formatNumber(n) })}</span>
+      <Chevron open={open} />
+    </button>
+  );
+}
+
 export function AnswerChanges({ m }: { m: MessageRecord }) {
   const parts = m.parts;
   const changes = useMemo(() => answerChanges(parts), [parts]);
-  const [open, setOpen] = useState(false);
-  if (!changes.length) return null;
   return (
-    <div class="my-1.5 rounded-lg border border-line text-xs">
-      <button type="button" class="flex w-full items-center gap-1.5 rounded-lg px-3 py-1.5 text-left text-muted hover:bg-glass-strong" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <Icon name="history" class="size-3.5 shrink-0" />
-        <span class="min-w-0 flex-1 truncate">{t('change.count', { n: formatNumber(changes.length) })}</span>
-        <Chevron open={open} />
-      </button>
-      <Collapse open={open} class="border-t border-line">
-        {open && <ChangeList changes={changes} />}
-      </Collapse>
+    <div class="mt-1 rounded-lg border border-line text-xs">
+      <ChangeList changes={changes} />
     </div>
   );
 }

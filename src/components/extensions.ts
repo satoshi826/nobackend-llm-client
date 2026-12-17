@@ -141,7 +141,13 @@ export interface ToolView {
 /** Content a feature renders inside an assistant message (e.g. generated images) */
 export interface AssistantExtra {
   id: string;
-  Component: ComponentType<{ m: MessageRecord }>;
+  /** Shown under the answer's parts */
+  Component?: ComponentType<{ m: MessageRecord }>;
+  /**
+   * A button in the line under the answer (e.g. the files it changed) that opens what it holds below that line; one
+   * opens at a time. It draws nothing when it has nothing to hold
+   */
+  Tray?: { Button: ComponentType<{ m: MessageRecord; open: boolean; onToggle(): void }>; Content: ComponentType<{ m: MessageRecord }> };
   /** The message is answered by the feature, not a chat model (no "waiting" text, no "regenerate with another model") */
   owns?(m: MessageRecord): boolean;
   /** For a message it owns: what the line under the answer shows after regenerate, in place of a chat model's name, tokens and cost */

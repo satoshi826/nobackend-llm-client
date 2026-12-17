@@ -3,7 +3,7 @@
 //
 // Where the caller can say what part of an item lies between two planes, the builder may also cut the space and
 // not the list ("spatial splits", Stich et al. 2009): an item that reaches across the plane is then held by leaves
-// on both sides, each with the box of its part. A long triangle among small ones no longer makes its neighbours'
+// on both sides, each with the box of its part. A long triangle among small ones then does not make its neighbours'
 // boxes overlap, and rays visit fewer nodes.
 import { offsets } from './layout.ts';
 

@@ -1,7 +1,7 @@
 // From a three.js scene to the scene description. Nothing of three.js is imported, not even its types: what is read
 // of its objects is written down here, so the path tracer does not depend on a version of it.
 //
-// Read for now: meshes (positions, normals, two sets of uvs, the colours of vertices, the index, material groups;
+// Read: meshes (positions, normals, two sets of uvs, the colours of vertices, the index, material groups;
 // a skinned or morphed mesh as it is posed now; an InstancedMesh's copies and their colours), world matrices, and of a
 // material its color, metalness, roughness, emissive color and intensity, specularIntensity and specularColor, ior, clearcoat and its roughness, sheen with its colour and roughness, iridescence with its film's index and thickness, anisotropy and its rotation, dispersion, the volume (thickness, attenuation), alphaTest, opacity and
 // the maps for color, normal, roughness and metalness, emission and each of those layers (the clear coat's normal

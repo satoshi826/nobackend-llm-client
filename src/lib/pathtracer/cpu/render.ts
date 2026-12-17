@@ -293,9 +293,9 @@ export interface CpuResult {
 
 /** Renders the pixels from `first` up to `end` (numbered row by row from the top left); the whole image without them */
 export function renderCpu(scene: PreparedScene, camera: Camera, options: RenderOptions, strategy: Strategy = 'mis', first = 0, end = options.width * options.height): CpuResult {
-  // The reference keeps to what it had when whole scenes were checked against it. What came later is checked
-  // formula by formula (cpu/bsdf.ts, environment.ts, punctual.ts against the shader) and as whole scenes against
-  // Mitsuba.
+  // The reference draws whole scenes of what these lines leave: opaque surfaces lit by triangles that emit. The rest
+  // is checked formula by formula (cpu/bsdf.ts, environment.ts, punctual.ts against the shader) and as whole scenes
+  // against Mitsuba.
   if ((scene.features & FEATURE_TRANSMISSION) !== 0) throw new Error('The CPU reference does not draw glass');
   if ((scene.features & FEATURE_ENVIRONMENT) !== 0) throw new Error('The CPU reference does not draw an environment map');
   if ((scene.features & FEATURE_BACKGROUND) !== 0) throw new Error('The CPU reference does not draw a background');

@@ -4,7 +4,7 @@
 // page gives its source to a worker of its own for each run of the shell's node (sandbox/node-command.ts), so it must
 // keep to one function and use only what a worker has. It must not contain a closing script tag. It changes no global
 // but the one ES modules reach it by (Symbol.for('nodeScript')): what a script sees as process, console, Buffer, the
-// timers and fetch are given to each CommonJS module, as Node gives require and module, and declared on the first line
+// timers, fetch and FileReader are given to each CommonJS module, as Node gives require and module, and declared on the first line
 // of each ES module.
 //   nodeScript(job, host): job is { main, code or tests, args, cwd, env, stdin, files, dirs, network }:
 //     main: the script's absolute path ('/skills/x/scripts/fill.js'), or code: the code itself, run as `node -e` runs
@@ -28,7 +28,7 @@
 //   printed (past OUT_MAX, its first and its last OUT_MAX / 2 characters; the *Chars say how much there was),
 //   { absolute path: text or Uint8Array } of every file it wrote that still exists, the paths of the files it was given
 //   that are gone, and every folder at its end. It ends as Node does: on process.exit, on an error nothing caught, or
-//   once no timer, request or test is left (a run that declared tests then prints their summary, exit code 1 when one
+//   once no timer, request, blob read or test is left (a run that declared tests then prints their summary, exit code 1 when one
 //   failed).
 function nodeScript(job, host) {
   'use strict';
@@ -885,6 +885,33 @@ function nodeScript(job, host) {
         })
       );
     }
+    // FileReader: the worker's own (Node has none), which libraries made for browsers read blobs with, as three's
+    // GLTFExporter does. The run waits for each read, as a page stays open for it
+    const FileReader =
+      globalThis.FileReader &&
+      class FileReader extends globalThis.FileReader {
+        readAsArrayBuffer(blob) {
+          super.readAsArrayBuffer(blob);
+          this.#wait();
+        }
+        readAsBinaryString(blob) {
+          super.readAsBinaryString(blob);
+          this.#wait();
+        }
+        readAsDataURL(blob) {
+          super.readAsDataURL(blob);
+          this.#wait();
+        }
+        readAsText(blob, encoding) {
+          super.readAsText(blob, encoding);
+          this.#wait();
+        }
+        // Once the read has started (it throws when this reader is already reading): it ends on loadend, after load,
+        // error or abort
+        #wait() {
+          track(new Promise((resolve) => this.addEventListener('loadend', resolve, { once: true })));
+        }
+      };
     if (typeof addEventListener === 'function')
       addEventListener('unhandledrejection', (e) => {
         e.preventDefault();
@@ -1023,8 +1050,8 @@ function nodeScript(job, host) {
     // Static and dynamic imports and `export ... from` with a string (as in sandbox/rewrite.js)
     const IMPORT = /(\b(?:import|export)\b[\w\s{},*$]*?\bfrom\s*|\bimport\s*\(\s*|\bimport\s*)(['"])([^'"\n]+)\2/g;
     // What Node gives every module as a global
-    const SCOPE = ['process', 'console', 'global', 'Buffer', 'setTimeout', 'setInterval', 'setImmediate', 'clearTimeout', 'clearInterval', 'clearImmediate', 'fetch'];
-    const bridge = { scope: { process, console, global: globalThis, Buffer, ...timers, fetch }, values: [] };
+    const SCOPE = ['process', 'console', 'global', 'Buffer', 'setTimeout', 'setInterval', 'setImmediate', 'clearTimeout', 'clearInterval', 'clearImmediate', 'fetch', 'FileReader'];
+    const bridge = { scope: { process, console, global: globalThis, Buffer, ...timers, fetch, FileReader }, values: [] };
     globalThis[Symbol.for('nodeScript')] = bridge;
     const moduleUrls = new Map(); // a file or 'node:fs' → the URL of its module
     // A JSON file is a JavaScript module of its value: the CSP blocks JSON modules (they load as connect-src), so the
@@ -1136,7 +1163,7 @@ function nodeScript(job, host) {
         const u = target && libs.has(target) ? libraryUrl(target) : null;
         return u ? lead + q + u + q : all;
       });
-      const u = host.module(code);
+      const u = host.module(globalsOf(code) + code);
       urls.set(u, file);
       inProgress.delete(key);
       moduleUrls.set(key, u);
@@ -1164,18 +1191,28 @@ function nodeScript(job, host) {
       for (const [f, text] of Object.entries(await host.libraries([...wanted]))) libs.set(f, text);
     }
 
+    // The statements of a module that import or may declare one of them: few, even in a long library
+    const DECLARES = new RegExp(`^\\s*(?:import\\b[^;]*|(?:export\\s+)?(?:const|let|var|class|(?:async\\s+)?function\\s*\\*?)\\s*(?:${SCOPE.join('|')})\\b)`, 'gm');
+    /**
+     * What an ES module's first line declares, so that its lines keep their numbers: Node's globals, but those it
+     * declares or imports itself
+     */
+    function globalsOf(text) {
+      const lines = Array.from(text.matchAll(DECLARES), (m) => m[0]).join(';\n');
+      const own = (n) => new RegExp(`^\\s*(?:import\\b[^;]*?\\b${n}\\b(?!\\s+as\\b)[^;]*?\\bfrom\\b|(?:export\\s+)?(?:const|let|var|class|(?:async\\s+)?function\\s*\\*?)\\s*${n}\\b)`, 'm').test(lines);
+      return `const { ${SCOPE.filter((n) => !own(n)).join(', ')} } = globalThis[Symbol.for('nodeScript')].scope; `;
+    }
+
     /** An ES module's URL, or null while it is being rewritten (a cycle) */
     function moduleUrl(file) {
       if (moduleUrls.has(file)) return moduleUrls.get(file);
       if (inProgress.has(file)) return null;
       inProgress.add(file);
       const text = textOf(file).replace(/^#!/, '//');
-      // On its first line, so its lines keep their numbers: Node's globals, but those it declares or imports itself
-      const own = (n) => new RegExp(`^\\s*(?:import\\b[^;]*?\\b${n}\\b(?!\\s+as\\b)[^;]*?\\bfrom\\b|(?:export\\s+)?(?:const|let|var|class|(?:async\\s+)?function\\s*\\*?)\\s*${n}\\b)`, 'm').test(text);
       const meta = /\bimport\.meta\b/.test(text)
         ? `import.meta.url = ${JSON.stringify(url.pathToFileURL(file).href)}; import.meta.filename = ${JSON.stringify(file)}; import.meta.dirname = ${JSON.stringify(path.dirname(file))}; `
         : '';
-      const head = `const { ${SCOPE.filter((n) => !own(n)).join(', ')} } = globalThis[Symbol.for('nodeScript')].scope; ${meta}`;
+      const head = globalsOf(text) + meta;
       const code = text.replace(IMPORT, (all, lead, q, spec) => {
         let u;
         try {
@@ -1193,9 +1230,9 @@ function nodeScript(job, host) {
     }
 
     /**
-     * Node ends once nothing is left to do: here, once the promises have settled, no timer or request is pending and no
-     * test runs. Tests still running with nothing pending wait for what nothing will settle: once that has lasted
-     * STALL_MS (what the run does not see, as a crypto.subtle call, may settle meanwhile), they are cancelled
+     * Node ends once nothing is left to do: here, once the promises have settled, no timer, request or blob read is
+     * pending and no test runs. Tests still running with nothing pending wait for what nothing will settle: once that
+     * has lasted STALL_MS (what the run does not see, as a crypto.subtle call, may settle meanwhile), they are cancelled
      */
     const STALL_MS = 200;
     const settled = (then) => {

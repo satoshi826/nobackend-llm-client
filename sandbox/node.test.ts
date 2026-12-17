@@ -561,6 +561,47 @@ describe('the network', () => {
   });
 });
 
+describe("what a browser's worker has and Node does not", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("reads blobs with the worker's own FileReader, and the run waits for each read, as a page stays open for it", async () => {
+    // A FileReader as a browser's: it reads in the background, and fires load, then loadend
+    let finish = () => {};
+    class Reader extends EventTarget {
+      result: unknown = null;
+      onloadend: (() => void) | null = null;
+      readAsArrayBuffer(blob: Blob) {
+        finish = () => {
+          void blob.arrayBuffer().then((b) => {
+            this.result = b;
+            this.dispatchEvent(new Event('load'));
+            this.onloadend?.();
+            this.dispatchEvent(new Event('loadend'));
+          });
+        };
+      }
+    }
+    vi.stubGlobal('FileReader', Reader);
+    // As three's GLTFExporter reads the .glb it made: the callback runs after the script's last line
+    const code = "const reader = new FileReader();\nreader.readAsArrayBuffer(new Blob(['glTF']));\nreader.onloadend = () => console.log(reader.result.byteLength, reader instanceof FileReader);";
+    const result = nodeScript({ code, args: [], cwd: '/work', files: {} }, host);
+    await new Promise((r) => setTimeout(r, 30));
+    finish();
+    expect(await result).toMatchObject({ code: 0, stdout: '4 true\n' });
+  });
+
+  it("gives a carried library's modules Node's globals too: the run waits for a library's timer", async () => {
+    const files = { '/libs/late/index.js': "export const later = (text) => setTimeout(() => console.log(text), 20);" };
+    const libraryHost = {
+      ...host,
+      libraryFile: (spec: string) => (spec === 'late' ? '/libs/late/index.js' : null),
+      libraries: async () => files
+    };
+    const r = await nodeScript({ code: "import { later } from 'late';\nlater('done');", args: [], cwd: '/work', files: {} }, libraryHost);
+    expect(r).toMatchObject({ code: 0, stdout: 'done\n' });
+  });
+});
+
 describe('Buffer, as Node has it', () => {
   const lines = async (code: string) => {
     const r = await nodeScript({ code, args: [], cwd: '/work', files: {} }, host);

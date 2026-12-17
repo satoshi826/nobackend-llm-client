@@ -21,9 +21,18 @@ for (const [x, z] of [[-0.55, -0.3], [0.55, -0.3], [-0.55, 0.3], [0.55, 0.3]]) {
   leg.position.set(x, 0.355, z);
   table.add(leg);
 }
-const glb = await new GLTFExporter().parseAsync(table, { binary: true });
-writeFileSync('table.glb', Buffer.from(glb));
-console.log('wrote table.glb', THREE.REVISION);
+// The callback form, as three's examples write it: it reads the .glb with a FileReader after the script's last line
+new GLTFExporter().parse(
+  table,
+  (glb) => {
+    writeFileSync('table.glb', Buffer.from(glb));
+    console.log('wrote table.glb', THREE.REVISION);
+  },
+  (e) => {
+    throw e;
+  },
+  { binary: true }
+);
 `;
 
 /** The table placed as a part in a scene of JSON and its .bin, its wood made to scatter light (an extension the app adds), through glTF-Transform as node imports it and what the app adds to it */

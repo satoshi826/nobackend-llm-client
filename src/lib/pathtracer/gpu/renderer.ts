@@ -101,13 +101,14 @@ interface Kernels {
 }
 
 /**
- * The light's kernel's part of a render: its pipeline, its sums (8 words a pixel), the buffer its photons are in and
- * its own bindings (group 1); the paths of a round, the rounds of a stretch and the radius of the first stretch; the
- * rounds done
+ * The light's kernel's part of a render: its pipeline, its sums (8 words a pixel), the paths of a round as the kernel
+ * reads them (aim), the buffer its photons are in and its own bindings (group 1); the paths of a round, the rounds of
+ * a stretch and the radius of the first stretch; the rounds done
  */
 interface LightWork {
   pipeline: GPUComputePipeline;
   sums: GPUBuffer;
+  aim: GPUBuffer;
   photons: GPUBuffer;
   bindings: GPUBindGroup;
   paths: number;
@@ -427,6 +428,7 @@ export class Renderer {
     render.kernels.work.destroy();
     render.cache?.cells.destroy();
     render.light?.sums.destroy();
+    render.light?.aim.destroy();
     render.light?.photons.destroy();
   }
 
@@ -456,7 +458,7 @@ export class Renderer {
     const aim = device.createBuffer({ size: 16, usage: UNIFORM | COPY_DST });
     device.queue.writeBuffer(aim, 0, new Uint32Array([paths, 0, 0, 0]));
     const bindings = device.createBindGroup({ layout: this.lightLayout, entries: [sums, aim, photons].map((buffer, binding) => ({ binding, resource: { buffer } })) });
-    return { pipeline: await pipeline, sums, photons, bindings, paths, stretch, start, rounds: from?.rounds ?? 0 };
+    return { pipeline: await pipeline, sums, aim, photons, bindings, paths, stretch, start, rounds: from?.rounds ?? 0 };
   }
 
   // ---- A render's work, as the schedule cuts it up ----

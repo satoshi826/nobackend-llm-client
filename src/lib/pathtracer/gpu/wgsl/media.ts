@@ -108,8 +108,8 @@ fn insideGlass(hit: Hit, direction: vec3f) -> bool {
 
 // ---- inside solids that scatter (FEATURE_SCATTER)
 
-// The share of the light one scattering passes on, from the share the solid shows after many and the anisotropy
-// (prepare.ts singleScatterAlbedo); none for none
+// The share of the light one scattering passes on, from the share the solid shows after many (the multiscatter colour
+// times the strength) and the anisotropy: KHR_materials_scatter's inversion, after Kulla and Conty 2017; none for none
 fn singleScatter(albedo: vec3f, g: f32) -> vec3f {
   let s = clamp(4.09712 + 4.20863 * albedo - sqrt(9.59217 + 41.6808 * albedo + 17.7126 * albedo * albedo), vec3f(0.0), vec3f(1.0));
   let s2 = select(s * s, vec3f(1.0), albedo <= vec3f(0.0));

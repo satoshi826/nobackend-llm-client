@@ -1,7 +1,7 @@
 // How the scene's buffers hold their records (prepare.ts): each record's layout is stated here once, by field name.
-// prepare.ts writes by these names, the CPU reference reads by them, and the shader's reads are made from them
-// (gpu/wgsl/storage.ts: f32, u32, vec3f and the like). A layout one module makes is stated there, in the same way: the
-// trees' nodes (bvh.ts), the environment map's table (environment.ts), the microfacets' tables (albedo.ts), the
+// prepare.ts and geometry.ts write by these names, the CPU reference reads by them, and the shader's reads are made
+// from them (gpu/wgsl/storage.ts: f32, u32, vec3f and the like). A layout one module makes is stated there, in the same
+// way: the trees' nodes (bvh.ts), the environment map's table (environment.ts), the microfacets' tables (albedo.ts), the
 // uniform block and the paths' counters (gpu/wgsl/storage.ts).
 //
 // A record is a plain object: for each field the word (32 bits) it starts at, counted from the record's start, or a

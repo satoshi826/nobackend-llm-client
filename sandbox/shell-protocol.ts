@@ -40,6 +40,8 @@ export interface ShellJob {
   languages: CodeLanguage[];
   /** Whether curl is there (models may use the web) */
   curl: boolean;
+  /** Whether the one the output is for sees images (render then says read_file shows its picture) */
+  sees: boolean;
 }
 
 /** The languages the shell runs code in, and the command that runs each (Python also as python) */
@@ -61,8 +63,8 @@ function parseEntry(v: unknown): ShellEntry | undefined {
 /** A job as the shell's worker takes it, or undefined when it is not exactly one */
 export function parseShellJob(v: unknown): ShellJob | undefined {
   if (!isRecord(v)) return undefined;
-  const { line, cwd, env, tty, scratch, missing, limits, code, languages, curl } = v;
-  if (typeof line !== 'string' || typeof cwd !== 'string' || !isStringMap(env) || typeof tty !== 'boolean' || !isStrings(scratch) || !isStringMap(missing) || !isOneOf(CODE_MODES, code) || typeof curl !== 'boolean') return undefined;
+  const { line, cwd, env, tty, scratch, missing, limits, code, languages, curl, sees } = v;
+  if (typeof line !== 'string' || typeof cwd !== 'string' || !isStringMap(env) || typeof tty !== 'boolean' || !isStrings(scratch) || !isStringMap(missing) || !isOneOf(CODE_MODES, code) || typeof curl !== 'boolean' || typeof sees !== 'boolean') return undefined;
   const langs = listOf(languages).filter((l) => isOneOf(CODE_LANGUAGES, l));
   if (!Array.isArray(languages) || langs.length !== languages.length) return undefined;
   if (!isRecord(limits) || !isNumber(limits.stdout) || !isNumber(limits.stderr) || !isNumber(limits.buffer) || !Array.isArray(v.tree)) return undefined;
@@ -72,7 +74,7 @@ export function parseShellJob(v: unknown): ShellJob | undefined {
     if (!entry) return undefined;
     tree.push(entry);
   }
-  return { line, cwd, env, tty, tree, scratch, missing, limits: { stdout: limits.stdout, stderr: limits.stderr, buffer: limits.buffer }, code, languages: langs, curl };
+  return { line, cwd, env, tty, tree, scratch, missing, limits: { stdout: limits.stdout, stderr: limits.stderr, buffer: limits.buffer }, code, languages: langs, curl, sees };
 }
 
 /** The Pyodide the app ships (package.json), where its packages come from, and its Python (pyodide-lock.json's info.python) */
@@ -155,8 +157,27 @@ export interface Shot {
   width: number;
   height: number;
 }
-/** App → worker: the picture, a PNG; or why there is none */
-export type RenderAnswer = { n: number; png: Blob } | { n: number; error: string };
+/** The edges of a picture */
+export const SIDES = ['left', 'right', 'top', 'bottom'] as const;
+export type Side = (typeof SIDES)[number];
+/**
+ * A scene drawn: its picture, a PNG, and where its objects fall outside it: the edges they go past, or 'all' when none
+ * of them is in the picture (none: all are in it)
+ */
+export interface Drawn {
+  png: Blob;
+  past?: Side[] | 'all';
+}
+/** App → worker: the scene drawn; or why it was not */
+export type RenderAnswer = ({ n: number } & Drawn) | { n: number; error: string };
+
+/** Where a drawn scene's objects fall outside its picture, as it arrives: undefined when it says nothing valid */
+export function parsePast(v: unknown): Drawn['past'] {
+  if (v === 'all') return v;
+  if (!Array.isArray(v)) return undefined;
+  const sides = SIDES.filter((s) => v.includes(s));
+  return sides.length ? sides : undefined;
+}
 
 /** What the worker asks the app over the job's port, as the app takes it: undefined when it is not one */
 export function parseWorkerAsk(v: unknown): ReadRequest | PyodideRequest | SqliteRequest | GltfRequest | RenderRequest | undefined {
@@ -189,9 +210,12 @@ export function parsePyodideFiles(v: unknown): Omit<PyodideFiles, 'worker'> | un
 /** The app's answer to what the worker asked, as the worker takes it: undefined when it is not one */
 export function parseHostAnswer(v: unknown): ReadAnswer | PyodideAnswer | SqliteAnswer | GltfAnswer | RenderAnswer | undefined {
   if (!isRecord(v) || typeof v.n !== 'number') return undefined;
-  const { n, data, code, message, pyodide, sqlite, gltf, png, error } = v;
+  const { n, data, code, message, pyodide, sqlite, gltf, png, past, error } = v;
   if (gltf instanceof Blob) return { n, gltf };
-  if (png instanceof Blob) return { n, png };
+  if (png instanceof Blob) {
+    const p = parsePast(past);
+    return p ? { n, png, past: p } : { n, png };
+  }
   if (data instanceof Uint8Array) return { n, data };
   if (isErrno(code)) return message === undefined ? { n, code } : typeof message === 'string' ? { n, code, message } : undefined;
   if (typeof error === 'string') return { n, error };

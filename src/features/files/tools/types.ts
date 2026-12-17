@@ -151,13 +151,14 @@ export type PlannedChange =
 
 /**
  * How the shell runs a line: what "command not found" says of these names instead, what python3 and node do, and
- * which of them there are, and whether curl is
+ * which of them there are, whether curl is, and whether the one its output is for sees images
  */
 export interface ShellOptions {
   missing: Record<string, string>;
   code: ShellJob['code'];
   languages: CodeLanguage[];
   curl: boolean;
+  sees: boolean;
   signal?: AbortSignal;
 }
 

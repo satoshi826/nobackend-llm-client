@@ -15,7 +15,8 @@ const job = (line: string): ShellJob => ({
   limits: { stdout: 8000, stderr: 2000, buffer: 1 << 20 },
   code: 'run',
   languages: ['javascript', 'python'],
-  curl: true
+  curl: true,
+  sees: false
 });
 const dec = new TextDecoder();
 

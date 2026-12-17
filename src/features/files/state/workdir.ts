@@ -500,7 +500,7 @@ export async function runAsUser(line: string, place: RunPlace, reach: SandboxRea
     deleted: (files) => deletedFiles(files, !!conv?.temporary),
     scale: 1,
     reach: () => reach
-  })(line, { missing: {}, code: 'run', languages: [...CODE_LANGUAGES], curl: false, signal });
+  })(line, { missing: {}, code: 'run', languages: [...CODE_LANGUAGES], curl: false, sees: false, signal });
   const base = { code: r.code, stdout: r.stdout, stderr: r.stderr, ...(r.blocked ? { blocked: r.blocked } : {}), changes: [] };
   if (r.stopped) return { ...base, unsaved: { why: 'stopped', detail: r.stopped } };
   if (r.refused || r.verdict === 'ask' || (r.verdict === 'askDelete' && settings.value.toolPermissions[DELETE_FILES] !== 'allow')) return { ...base, unsaved: { why: 'refused' } };

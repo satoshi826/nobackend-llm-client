@@ -7,7 +7,7 @@ import { gltfEngineFile, view3dSource } from './carried.on-use';
 import { inspectPage } from './inspect';
 import type { SandboxPage } from './client';
 import type { Side, Style } from './view-3d-options';
-import type { Shot } from '../../../sandbox/shell-protocol';
+import { parsePast, type Drawn, type Shot } from '../../../sandbox/shell-protocol';
 
 /** A model and what it needs: its path in its files ('table.glb'), and its files (it, and a .gltf's .bin and images) */
 export interface ModelFiles {
@@ -71,7 +71,7 @@ export async function viewModel(model: ModelFiles, o: { views: Side[]; style: St
  * A scene drawn through its camera called `shot` (none: its first), `width` × `height` px, as a PNG (the shell's
  * render); fails saying why
  */
-export async function shotPicture(shot: Shot, signal = AbortSignal.timeout(60_000)): Promise<Blob> {
+export async function shotPicture(shot: Shot, signal = AbortSignal.timeout(60_000)): Promise<Drawn> {
   const view = await view3dSource();
   const html = pageHtml({ mode: 'shot', model: shot.path, ...(shot.shot === undefined ? {} : { shot: shot.shot }), width: shot.width, height: shot.height });
   const files: Record<string, string | Blob> = Object.fromEntries(Object.entries(shot.files).map(([k, v]) => [k, new Blob([v.slice().buffer])]));
@@ -80,7 +80,18 @@ export async function shotPicture(shot: Shot, signal = AbortSignal.timeout(60_00
   const v = parseViews(r.scriptResult);
   if (v.error !== undefined) throw new Error(v.error);
   if (v.image?.type !== 'image/png') throw new Error('the 3D view sent back no picture');
-  return v.image;
+  const past = parsePast(fieldOf(r.scriptResult, 'past'));
+  return past ? { png: v.image, past } : { png: v.image };
+}
+
+/** A field of the view's JSON answer, unknown */
+function fieldOf(text: string, name: string): unknown {
+  try {
+    const v: unknown = JSON.parse(text);
+    return isRecord(v) ? v[name] : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** What the view sent back, taken only in its shape */

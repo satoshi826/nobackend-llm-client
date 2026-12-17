@@ -5,13 +5,14 @@
 import type { Command, CommandContext } from '../src/lib/shell/types';
 import { errno, resolvePath } from '../src/lib/shell/args';
 import { isRecord } from '../src/lib/parse';
-import type { Shot } from './shell-protocol';
+import type { Drawn, Shot } from './shell-protocol';
 
 const USAGE = 'render <scene.gltf|scene.glb> [--shot <camera>] [--size <width>x<height>] [-o <out.png>]';
 /** The longest side drawn, in px */
 const MOST = 2048;
 
-export function renderCommand(draw: (shot: Shot) => Promise<Blob>): Command {
+/** sees: the one the output is for sees images, so it is told read_file shows the picture */
+export function renderCommand(draw: (shot: Shot) => Promise<Drawn>, sees: boolean): Command {
   return {
     name: 'render',
     summary: "draw a scene through one of its cameras into a PNG (the 3D view's plain light, to check a shot)",
@@ -47,25 +48,35 @@ export function renderCommand(draw: (shot: Shot) => Promise<Blob>): Command {
       } else if (!/\.glb$/i.test(name)) return fail(`${a.scene}: not a .gltf or .glb`);
       const [width, height] = size ?? [1280, 960];
       const out = resolvePath(ctx.cwd, a.out ?? `${a.scene.replace(/\.gl(tf|b)$/i, '')}${a.shot ? `-${a.shot}` : ''}.png`);
-      let png: Blob;
+      let drawn: Drawn;
       try {
-        png = await draw({ path: name, files, width, height, ...(a.shot === undefined ? {} : { shot: a.shot }) });
+        drawn = await draw({ path: name, files, width, height, ...(a.shot === undefined ? {} : { shot: a.shot }) });
       } catch (e) {
         return fail(e instanceof Error ? e.message : String(e));
       }
-      return write(ctx, out, new Uint8Array(await png.arrayBuffer()), `${width}×${height}`);
+      const said = `wrote ${out} (${width}×${height} px)${pastOf(drawn.past)}${sees ? ': read_file shows it to you' : ''}`;
+      return write(ctx, out, new Uint8Array(await drawn.png.arrayBuffer()), said);
     }
   };
 }
 
-async function write(ctx: CommandContext, out: string, data: Uint8Array, size: string): Promise<number> {
+/** Where the scene's objects fall outside the picture, as a clause after its size; nothing when all are in it */
+function pastOf(past: Drawn['past']): string {
+  if (past === undefined) return '';
+  if (past === 'all') return ', with none of the scene in the picture';
+  const edges = past.length > 1 ? `${past.slice(0, -1).join(', ')} and ${past.at(-1)} edges` : `${past[0]} edge`;
+  return `, the scene going past its ${edges}`;
+}
+
+/** Write the picture, then print `said` */
+async function write(ctx: CommandContext, out: string, data: Uint8Array, said: string): Promise<number> {
   try {
     await ctx.fs.write(out, data);
   } catch (e) {
     await ctx.stderr.write(`render: ${out}: ${errno(e) ?? String(e)}\n`);
     return 1;
   }
-  await ctx.stdout.write(`wrote ${out} (${size} px)\n`);
+  await ctx.stdout.write(`${said}\n`);
   return 0;
 }
 

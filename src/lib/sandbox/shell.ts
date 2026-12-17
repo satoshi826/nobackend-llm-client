@@ -2,7 +2,7 @@
 // (sandbox/shell-host.ts), gives it a file's content when a command reads it, and gives back what the line printed and
 // what it changed, checked: every change names a node of the tree or one made before it, and its paths are worked out
 // here from the tree, not taken from the sandbox. Nothing is changed here: the caller checks and makes the changes.
-import { isErrno, MAX_READ_BYTES, MAX_READ_FILES, parseWireChange, parseWorkerAsk, WRITE_MAX, type Gap, type PyodideAnswer, type CodeScript, type GltfAnswer, type ReadAnswer, type RenderAnswer, type Shot, type SqliteAnswer, type ShellEntry, type ShellJob, type WireChange } from '../../../sandbox/shell-protocol';
+import { isErrno, MAX_READ_BYTES, MAX_READ_FILES, parseWireChange, parseWorkerAsk, WRITE_MAX, type Gap, type PyodideAnswer, type CodeScript, type GltfAnswer, type ReadAnswer, type RenderAnswer, type Shot, type Drawn, type SqliteAnswer, type ShellEntry, type ShellJob, type WireChange } from '../../../sandbox/shell-protocol';
 import { cleanHosts, dropSpares, RUN_TIMEOUT_MS, sandboxJob, stoppedOf, type SandboxReach, type Stopped } from './client';
 import { pyodideFiles } from './python';
 import { sqliteFiles } from './sqlite';
@@ -103,7 +103,7 @@ export function serveReads(
   port: MessagePort,
   tree: Tree,
   read: (entry: ShellEntry) => Promise<Uint8Array>,
-  files: { pyodide?: typeof pyodideFiles; sqlite?: typeof sqliteFiles; gltf?: typeof gltfEngine; render?: (shot: Shot) => Promise<Blob> } = {}
+  files: { pyodide?: typeof pyodideFiles; sqlite?: typeof sqliteFiles; gltf?: typeof gltfEngine; render?: (shot: Shot) => Promise<Drawn> } = {}
 ): Set<string> {
   const served = new Set<string>();
   let bytes = 0;
@@ -129,7 +129,7 @@ export function serveReads(
       return;
     }
     if ('render' in d) {
-      const a: RenderAnswer = files.render ? await files.render(d.render).then((png) => ({ n, png }), failed) : { n, error: 'render does not draw here' };
+      const a: RenderAnswer = files.render ? await files.render(d.render).then((drawn) => ({ n, ...drawn }), failed) : { n, error: 'render does not draw here' };
       port.postMessage(a);
       return;
     }

@@ -314,7 +314,51 @@ async function shot(o) {
   const image = renderer.domElement.toDataURL('image/png');
   room.dispose();
   renderer.dispose();
-  return { image };
+  const past = framing(gltf.scene, camera);
+  return past ? { image, past } : { image };
+}
+
+/**
+ * Where the scene's meshes fall outside the camera's picture: the edges they go past ('left', 'right', 'top',
+ * 'bottom'; a mesh wholly outside goes past the edges it is beyond), 'all' when none of them is in it, or null when all
+ * are in it. A flat mesh (a ground, a backdrop) is left out, and one that goes past all four edges fills the picture,
+ * which says nothing of an edge. A mesh is judged by its vertices (about 4000 of each at most)
+ */
+function framing(root, camera) {
+  const past = new Set();
+  let counted = 0;
+  let inside = 0;
+  const v = new THREE.Vector3();
+  const box = new THREE.Box3();
+  const size = new THREE.Vector3();
+  root.traverse((mesh) => {
+    const position = mesh.isMesh && mesh.geometry.attributes.position;
+    if (!position || !mesh.visible) return;
+    box.setFromObject(mesh).getSize(size);
+    if (Math.min(size.x, size.y, size.z) <= Math.max(size.x, size.y, size.z) * 0.01) return;
+    let [left, right, bottom, top, front] = [Infinity, -Infinity, Infinity, -Infinity, 0];
+    const step = Math.max(1, Math.floor(position.count / 4000));
+    for (let i = 0; i < position.count; i += step) {
+      v.fromBufferAttribute(position, i).applyMatrix4(mesh.matrixWorld).applyMatrix4(camera.matrixWorldInverse);
+      if (v.z > -camera.near) continue;
+      front++;
+      v.applyMatrix4(camera.projectionMatrix);
+      [left, right, bottom, top] = [Math.min(left, v.x), Math.max(right, v.x), Math.min(bottom, v.y), Math.max(top, v.y)];
+    }
+    counted++;
+    if (!front) return;
+    if (left < -1 && right > 1 && bottom < -1 && top > 1) {
+      inside++;
+      return;
+    }
+    if (left <= 1 && right >= -1 && bottom <= 1 && top >= -1) inside++;
+    if (left < -1) past.add('left');
+    if (right > 1) past.add('right');
+    if (top > 1) past.add('top');
+    if (bottom < -1) past.add('bottom');
+  });
+  if (counted && !inside) return 'all';
+  return past.size ? [...past] : null;
 }
 
 export function start(o) {

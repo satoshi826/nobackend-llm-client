@@ -991,16 +991,30 @@ function nodeScript(job, host) {
       for (const c of [a, a + '.js', a + '.cjs', a + '.json', a + '/index.js', a + '/index.json']) if (isFile(c)) return c;
       throw notFound(id);
     }
+    /** A bare name that is no built-in: a carried library is an ES module, which require does not load */
+    const bare = (id) => {
+      if (host.libraryFile && host.libraryFile(id)) {
+        const e = new Error(`Cannot require '${id}': it is a library the sandbox carries, an ES module, so load it with import: import ... from '${id}' (await import('${id}') in CommonJS).`);
+        e.code = 'ERR_REQUIRE_ESM';
+        return e;
+      }
+      return notFound(id);
+    };
+    const relative = (id) => /^\.{0,2}(\/|$)/.test(id);
     function requireFrom(dir) {
       const req = (id) => {
         id = String(id);
         const name = id.replace(/^node:/, '');
         if (id === 'node:test') return kit.test;
         if (Object.hasOwn(builtins, name)) return builtins[name];
-        if (/^\.{0,2}(\/|$)/.test(id)) return load(resolveFile(id, dir));
-        throw notFound(id);
+        if (relative(id)) return load(resolveFile(id, dir));
+        throw bare(id);
       };
-      req.resolve = (id) => resolveFile(id, dir);
+      req.resolve = (id) => {
+        id = String(id);
+        if (relative(id)) return resolveFile(id, dir);
+        throw bare(id);
+      };
       req.cache = {};
       return req;
     }

@@ -600,6 +600,14 @@ describe("what a browser's worker has and Node does not", () => {
     const r = await nodeScript({ code: "import { later } from 'late';\nlater('done');", args: [], cwd: '/work', files: {} }, libraryHost);
     expect(r).toMatchObject({ code: 0, stdout: 'done\n' });
   });
+
+  it('refuses to require a carried library, or resolve it, saying it is an ES module to import', async () => {
+    const libraryHost = { ...host, libraryFile: (spec: string) => (/^late(\/|$)/.test(spec) ? '/libs/late/index.js' : null), libraries: async () => ({}) };
+    const code = "for (const f of [require, require.resolve]) for (const id of ['late', 'late/more.js']) try { f(id) } catch (e) { console.log(e.code, e.message) }";
+    const r = await nodeScript({ code, args: [], cwd: '/work', files: {} }, libraryHost);
+    const said = (id: string) => `ERR_REQUIRE_ESM Cannot require '${id}': it is a library the sandbox carries, an ES module, so load it with import: import ... from '${id}' (await import('${id}') in CommonJS).`;
+    expect(r.stdout.split('\n').slice(0, -1)).toEqual([said('late'), said('late/more.js'), said('late'), said('late/more.js')]);
+  });
 });
 
 describe('Buffer, as Node has it', () => {

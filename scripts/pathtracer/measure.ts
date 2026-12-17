@@ -348,7 +348,7 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
       out[`${scene}: every feature built into the shader`] = own.pixels && all.pixels ? apart(own.pixels, all.pixels) : `failed: ${own.error ?? all.error}`;
       out[`${scene}: cut up differently`] = own.ok && cut.ok ? sameBits(own.pixels, cut.pixels) : `failed: ${own.error ?? cut.error}`;
     }
-    // The cache of light (a trial): which ways of cutting the work up leave its image the same
+    // The cache of light: which ways of cutting the work up leave its image the same
     const cached = { ...base, cache: true };
     const firstCached = await run(browser, cached);
     const cachedVariants: Record<string, Config> = {
@@ -362,7 +362,9 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
       'reached 5 samples at a time, with a pool of 10,000 paths': { ...cached, steps: 5, schedule: { poolPaths: 10000 } },
       'reached 7 samples at a time': { ...cached, steps: 7 },
       'reached 7 samples at a time, with a pool of 10,000 paths': { ...cached, steps: 7, schedule: { poolPaths: 10000 } },
-      'stopped after 40 passes on the way to 32 samples, then gone on to 64, with a pool of 10,000 paths': { ...cached, mode: 'raise', stopAfter: 40, schedule: { poolPaths: 10000 } }
+      'stopped after 40 passes on the way to 32 samples, then gone on to 64, with a pool of 10,000 paths': { ...cached, mode: 'raise', stopAfter: 40, schedule: { poolPaths: 10000 } },
+      'stopped after 5 passes, read back, gone on in a new device': { ...cached, mode: 'resume', stopAfter: 5, schedule: { poolPaths: 30000 } },
+      'stopped after 150 passes, read back, gone on in a new device': { ...cached, mode: 'resume', stopAfter: 150, schedule: { poolPaths: 30000 } }
     };
     for (const [name, cfg] of Object.entries(cachedVariants)) {
       const other = await run(browser, cfg);
@@ -378,7 +380,10 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
         'a second run': chosen,
         'a pool of 10,000 paths': { ...chosen, schedule: { poolPaths: 10000 } },
         'reached 5 samples at a time, with a pool of 10,000 paths': { ...chosen, steps: 5, schedule: { poolPaths: 10000 } },
-        'reached 7 samples at a time, a time budget of 2 ms': { ...chosen, steps: 7, schedule: { budgetMs: 2 } }
+        'reached 7 samples at a time, a time budget of 2 ms': { ...chosen, steps: 7, schedule: { budgetMs: 2 } },
+        // Before the choice and after it
+        'stopped after 150 passes, read back, gone on in a new device': { ...chosen, mode: 'resume', stopAfter: 150, schedule: { poolPaths: 30000 } },
+        'stopped after 400 passes, read back, gone on in a new device': { ...chosen, mode: 'resume', stopAfter: 400, schedule: { poolPaths: 30000 } }
       };
       for (const [name, cfg] of Object.entries(chosenVariants)) {
         const other = await run(browser, cfg);
@@ -407,7 +412,8 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
       'with the cache of light: a second run': [{ ...gathered, cache: true }, { ...gathered, cache: true }],
       'with the cache of light: reached 5 samples at a time': [{ ...gathered, cache: true }, { ...gathered, cache: true, steps: 5 }],
       'with the cache of light: reached 7 samples at a time, with a pool of 10,000 paths': [{ ...gathered, cache: true }, { ...gathered, cache: true, steps: 7, schedule: { poolPaths: 10000 } }],
-      'the cache of light chosen by the render: reached 5 samples at a time': [{ ...gathered, cache: 'auto' }, { ...gathered, cache: 'auto', steps: 5 }]
+      'the cache of light chosen by the render: reached 5 samples at a time': [{ ...gathered, cache: 'auto' }, { ...gathered, cache: 'auto', steps: 5 }],
+      'the cache of light chosen by the render: stopped after 37 passes, read back, gone on in a new device': [{ ...gathered, cache: 'auto' }, { ...gathered, cache: 'auto', mode: 'resume', stopAfter: 37, schedule: { poolPaths: 30000 } }]
     };
     for (const [name, [a, b]] of Object.entries(gatheredVariants)) {
       const one = b ? await run(browser, a) : firstGathered;
@@ -882,12 +888,14 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
   },
 
   /**
-   * The cache of light (RenderOptions.cache), a trial: time and relMSE with and without it against a long render
-   * without it, and how far a long render with it is from that one (what the cache changes in the converged image)
-   * beside how far two long renders without it are apart (noise alone). --counts=16,64 for other sample counts.
+   * The cache of light (RenderOptions.cache): time and relMSE without it, with it and where the render chooses,
+   * against a long render without it; and how far a long render with it is from that one (what the cache changes in
+   * the converged image: the image's mean, relMSE, and the means of blocks of 16 × 16 pixels) beside how far two long
+   * renders without it are apart (noise alone). firstMs: a new page's first two samples, the kernels' compiling with
+   * them. --counts=16,64 for other sample counts.
    */
   async cache(browser) {
-    const shared = { ...OURS, w: 1280, h: 720, checkEvery: 8, warmSpp: 2, bvhWorker: true, where: 'page', timeoutMs: 900000 };
+    const shared = { ...OURS, w: 1280, h: 720, warmSpp: 2, bvhWorker: true, where: 'page', timeoutMs: 900000 };
     const scenes: Record<string, Config> = {
       'Sponza with its maps': { scene: 'sponza_maps', bounces: 13 },
       'Sponza, plain surfaces': { scene: 'sponza', bounces: 13 },
@@ -907,6 +915,33 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
     };
     const longSamples = 4096;
     const mean = (image: Float32Array): number => image.reduce((a, x, i) => (i % 4 === 3 ? a : a + x), 0) / ((image.length / 4) * 3);
+    // The means of blocks of 16 × 16 pixels: how far one image's are from the other's, as shares of the other's (a
+    // block darker than a twentieth of the image's mean is held against that): the rms over the blocks, and the largest
+    const blocksApart = (image: Float32Array, other: Float32Array): { rmsPercent: number; largestPercent: number } => {
+      const [w, h, block] = [num(shared.w), num(shared.h), 16];
+      const least = 0.05 * mean(other);
+      let squares = 0;
+      let largest = 0;
+      let count = 0;
+      for (let by = 0; by + block <= h; by += block) {
+        for (let bx = 0; bx + block <= w; bx += block) {
+          let [a, b] = [0, 0];
+          for (let y = by; y < by + block; y++) {
+            for (let x = bx; x < bx + block; x++) {
+              for (let c = 0; c < 3; c++) {
+                a += at(image, (y * w + x) * 4 + c);
+                b += at(other, (y * w + x) * 4 + c);
+              }
+            }
+          }
+          const apart = (a - b) / Math.max(b, least * block * block * 3);
+          squares += apart * apart;
+          largest = Math.max(largest, Math.abs(apart));
+          count++;
+        }
+      }
+      return { rmsPercent: Math.sqrt(squares / count) * 100, largestPercent: largest * 100 };
+    };
     mkdirSync(join(OUT, 'ref'), { recursive: true });
     const out: Record<string, unknown> = {};
     for (const [sceneName, scene] of Object.entries(scenes)) {
@@ -915,7 +950,7 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
       const long = async (name: string, cfg: Config, keep: boolean): Promise<Float32Array> => {
         const path = join(OUT, 'ref', `${id}_${name}_${longSamples}.f32`);
         if (keep && existsSync(path)) return readFloats(path);
-        const r = await run(browser, { ...shared, ...scene, ...cfg, spp: longSamples, checkEvery: 16 });
+        const r = await run(browser, { ...shared, ...scene, ...cfg, spp: longSamples });
         if (!r.pixels) throw new Error(`${name}: ${r.error}`);
         if (keep) writeFileSync(path, new Uint8Array(r.pixels.buffer));
         return r.pixels;
@@ -924,12 +959,13 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
       const again = await long('exact_seed3', { seed: 3 }, true);
       const cached = await long('cache_seed4', { seed: 4, cache: true }, false);
       const rows: Record<string, unknown> = {
-        'two long renders without it': { samples: longSamples, relMse: relMse(again, exact, 4), meanDiffPercent: (mean(again) / mean(exact) - 1) * 100 },
-        'a long render with it against one without': { samples: longSamples, relMse: relMse(cached, exact, 4), meanDiffPercent: (mean(cached) / mean(exact) - 1) * 100 }
+        'two long renders without it': { samples: longSamples, relMse: relMse(again, exact, 4), meanDiffPercent: (mean(again) / mean(exact) - 1) * 100, blocks: blocksApart(again, exact) },
+        'a long render with it against one without': { samples: longSamples, relMse: relMse(cached, exact, 4), meanDiffPercent: (mean(cached) / mean(exact) - 1) * 100, blocks: blocksApart(cached, exact) }
       };
       for (const samples of wantedCounts ?? [16, 64, 256]) {
-        for (const [name, cache] of Object.entries({ without: undefined, with: true, 'chosen by the render': 'auto' })) {
+        for (const [name, cache] of Object.entries({ without: false, with: true, 'chosen by the render': 'auto' })) {
           const times: number[] = [];
+          const firsts: number[] = [];
           let image: Float32Array | null = null;
           let sameBits = true;
           let lastReport: Record<string, unknown> = {};
@@ -937,6 +973,7 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
             const r = await run(browser, { ...shared, ...scene, cache, spp: samples });
             if (!r.pixels) throw new Error(`${name}: ${r.error}`);
             times.push(num(field(r.report, 'run').ms));
+            firsts.push(num(r.report.warmMs));
             lastReport = r.report;
             const first = image;
             if (first) sameBits = r.pixels.every((x, at) => Object.is(x, first[at]));
@@ -945,7 +982,7 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
           if (!image) throw new Error(`${name}: no pixels`);
           const ms = Math.min(...times);
           const error = relMse(image, exact, 4);
-          rows[`${samples} samples, ${name}`] = { ms: Math.round(ms), relMse: error, product: (ms / 1000) * error * 1000, meanOverLong: mean(image) / mean(exact), sameBits, ...(cache === 'auto' ? { choice: field(lastReport, 'run').cache } : {}) };
+          rows[`${samples} samples, ${name}`] = { ms: Math.round(ms), relMse: error, product: (ms / 1000) * error * 1000, meanOverLong: mean(image) / mean(exact), sameBits, firstMs: Math.round(Math.min(...firsts)), peakMiB: Math.round(num(field(lastReport, 'mem').peak) / 2 ** 20), ...(cache === 'auto' ? { choice: field(lastReport, 'run').cache } : {}) };
         }
       }
       out[sceneName] = rows;
@@ -985,7 +1022,7 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
    * twice. The images of out/show/denoise are written from here.
    */
   async denoise(browser) {
-    const shared = { ...OURS, w: 1280, h: 720, checkEvery: 8, warmSpp: 2, bvhWorker: true, where: 'page', timeoutMs: 900000 };
+    const shared = { ...OURS, w: 1280, h: 720, warmSpp: 2, bvhWorker: true, where: 'page', timeoutMs: 900000 };
     const scenes: Record<string, Config> = {
       'Sponza with its maps': { scene: 'sponza_maps', bounces: 8 },
       'sky balls': { scene: 'sky_balls', bounces: 8 },
@@ -1049,7 +1086,7 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
    * mirror check of the sun, and three-gpu-pathtracer at 64 samples. The images of out/show/caustics are from here.
    */
   async caustics(browser) {
-    const shared = { ...OURS, w: 1280, h: 720, checkEvery: 8, warmSpp: 2, bvhWorker: true, where: 'page', timeoutMs: 900000 };
+    const shared = { ...OURS, w: 1280, h: 720, warmSpp: 2, bvhWorker: true, where: 'page', timeoutMs: 900000 };
     const own = { bounces: 12 };
     const scenes: Record<string, Config & { floor?: boolean; tgp?: boolean }> = {
       'a small lamp': { scene: 'caustic_small', ...own, floor: true, tgp: true },
@@ -1247,7 +1284,7 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
     const step = process.argv.find((a) => a.startsWith('--step='))?.slice(7) ?? 'now';
     const lightPaths = Number(process.argv.find((a) => a.startsWith('--caustics='))?.slice(11) ?? 0);
     const askedSeed = Number(process.argv.find((a) => a.startsWith('--seed='))?.slice(7) ?? 0);
-    const shared = { ...OURS, w: 1280, h: 720, checkEvery: 8, warmSpp: 2, bvhWorker: true, where: 'page', timeoutMs: 900000 };
+    const shared = { ...OURS, w: 1280, h: 720, warmSpp: 2, bvhWorker: true, where: 'page', timeoutMs: 900000 };
     // The floor seen directly around the ball's and the ring's caustics, as in the section above
     const floor = [
       [200, 392, 348, 500],

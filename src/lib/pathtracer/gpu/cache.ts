@@ -12,16 +12,19 @@ import { GROUP } from './wgsl/storage.ts';
 const STRETCH = 16;
 /**
  * The cache's own work, as a factor on a sample's time where it ends no path (measured: 1.09 to 1.16 on an M2 Max;
- * scripts/pathtracer/scoreboard.md). With cache 'auto' it stays only where it gains more than this.
+ * scripts/pathtracer/scoreboard.md). Where the render chooses, the cache stays only where it gains more than this.
  */
 const COST = 1.1;
 
-/** What a render with cache 'auto' chose, and from what (RenderResult.cache) */
+/** What a render that chooses chose, and from what (RenderResult.cache) */
 export interface CacheChoice {
   kept: boolean;
   noise: number;
   work: number;
 }
+
+/** Whether the render itself chooses if the cache stays (RenderOptions.cache 'auto') */
+export const chooses = (cache: boolean | 'auto' | undefined): boolean => cache === 'auto';
 
 /** Bytes of the cache's buffer for a pool of so many paths: its cells, one for what each path keeps, and the one it is judged by */
 export const cacheBytes = (pool: number): number => (CACHE_CELLS + pool + 1) * CELL_BYTES;
@@ -32,7 +35,7 @@ export const MERGE_GROUPS = CACHE_CELLS / GROUP;
 /** The samples every pixel has when the cells next take in, after they did at `merged` (0: not yet) */
 export const nextMerge = (merged: number): number => (merged < 4 ? 4 : merged < STRETCH ? merged * 2 : merged + STRETCH);
 
-/** The samples every pixel has when a render with cache 'auto' chooses */
+/** The samples every pixel has when a render that chooses does so */
 export const CHOSEN_AT = CACHE_JUDGED[1];
 
 /**

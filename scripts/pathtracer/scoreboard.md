@@ -278,7 +278,7 @@ SHaRC). It is the one thing here that changes the converged image, and it does n
   cells. Not kept. Nor a form in which the cells took in every 8 passes (a little faster, and the image changed
   with how the work was cut up and with the samples reached at a time).
 - What it costs and what is missing: one small kernel more to
-  compile; 48 MB of cells and 48 bytes a path of the pool; no checkpoints; a fixed number of cells (2^20: two places that
+  compile; 48 MB of cells and 48 bytes a path of the pool; a fixed number of cells (2^20: two places that
   fall on one cell are found out and the cell is not used); light that the caustics' kernel brings is not in
   the cells; a camera that moves starts the cells again. Renders without it: the same bits, and the bench's
   times within its spread (±2% from one session to another).
@@ -290,7 +290,7 @@ if (spread with it over spread without) × (segments with it over segments witho
 the render goes on with the kernels that have none of its code. The sums are whole numbers of the samples
 themselves, so the choice, and the image, are the same run to run and however the work is cut up (`measure.ts
 determinism`: a scene where it stays and one where it goes, each run twice, with a small pool of paths, 5 and 7
-samples at a time).
+samples at a time, stopped before the choice and after it, read back and gone on in a new device).
 1.1 is the cache's own work where it ends no path, measured here (1.09 to 1.16 on an M2 Max; `CACHE_COST`).
 
 Time × relMSE against the render without the cache (`measure.ts cache`, a new page for each render):
@@ -323,7 +323,7 @@ Time × relMSE against the render without the cache (`measure.ts cache`, a new p
   table above: the mean within 0.5%); where it
   goes, the first 16 samples are the cache's and the rest exact (at 256 samples the mean of the render without
   it, to 0.01%).
-- Not the default: a render without `cache` is as before. With 'auto', as with the cache, no checkpoints.
+- Not the default: a render without `cache` is as before.
 
 Where the time goes (the numbers behind what was tried):
 

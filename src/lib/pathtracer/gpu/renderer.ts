@@ -7,7 +7,7 @@
 import { ALL_FEATURES, FEATURE_CACHE, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, FEATURE_LENS, prepareScene, type PreparedScene } from '../prepare.ts';
 import { cameraBasis, type Camera, type RenderOptions, type Scene } from '../scene.ts';
 import { at } from '../vec.ts';
-import { cacheBytes, choose, CHOSEN_AT, MERGE_GROUPS, nextMerge, type CacheChoice } from './cache.ts';
+import { cacheBytes, choose, chooses, CHOSEN_AT, MERGE_GROUPS, nextMerge, type CacheChoice } from './cache.ts';
 import { CELL_BYTES } from './wgsl/cache.ts';
 import { GUIDES } from './wgsl/guides.ts';
 import { FUNCTIONS } from './wgsl/index.ts';
@@ -78,6 +78,10 @@ export interface Checkpoint {
   step?: number;
   /** The light's kernel's sums and the rounds they hold, where it works, and the last stretch's photons */
   light?: { sums: Uint32Array; rounds: number; photons: Uint8Array };
+  /** The cache of light's cells and the samples every pixel had when they last took in, where the render has it */
+  cache?: { cells: Uint8Array; merged: number };
+  /** What a render that chooses whether the cache of light stays has chosen, once it has */
+  choice?: CacheChoice;
 }
 
 /**
@@ -105,8 +109,9 @@ export interface RenderResult {
   /** Rays given up because they visited too many nodes */
   cutoff: number;
   /**
-   * With cache 'auto', once chosen: whether the cache of light stays, and what the choice was made from. noise: the
-   * samples' spread with the cache over that without; work: the segments of a path, likewise.
+   * Where the render chooses (RenderOptions.cache), once it has: whether the cache of light stays, and what the
+   * choice was made from. noise: the samples' spread with the cache over that without; work: the segments of a
+   * path, likewise.
    */
   cache?: CacheChoice;
 }
@@ -308,7 +313,6 @@ export class Renderer {
    * another renderer stopped.
    */
   async render(scene: Scene, camera: Camera, options: RenderOptions, schedule: Schedule = {}, from?: Checkpoint): Promise<RenderResult> {
-    if (from && options.cache) throw new Error('A render with the cache of light is not taken up from a checkpoint');
     const { device } = this;
     if (options.samples > MAX_SAMPLES) throw new Error(`At most ${MAX_SAMPLES} samples for a pixel`);
     const pixels = options.width * options.height;
@@ -332,15 +336,16 @@ export class Renderer {
         layout: this.layout,
         entries: [...[this.params, ...this.upload(scene).buffers, paths, accum].map((buffer, binding) => ({ binding, resource: { buffer } })), { binding: 6, resource: this.upload(scene).textures }]
       });
-      const features = this.features(scene, camera, options);
+      // A render taken up has the cache of light where the one that was stopped still had it
+      const features = this.features(scene, camera, options) & ~(from && !from.cache ? FEATURE_CACHE : 0);
       const pipelines = await this.kernels(features);
       // The kernels without the cache are compiled meanwhile: there when the render chooses against it
-      if (options.cache === 'auto') void this.kernels(features & ~FEATURE_CACHE);
+      if ((features & FEATURE_CACHE) !== 0 && chooses(options.cache) && !from?.choice) void this.kernels(features & ~FEATURE_CACHE);
       const light = (features & FEATURE_CAUSTICS) !== 0 ? await this.lightWork(scene, camera, options, features, from?.light) : null;
-      const cache = (features & FEATURE_CACHE) !== 0 ? { cells: this.storage('the cache of light', cacheBytes(pool)), merged: 0 } : null;
+      const cache = (features & FEATURE_CACHE) !== 0 ? { cells: this.storage('the cache of light', cacheBytes(pool), from?.cache?.cells), merged: from?.cache?.merged ?? 0 } : null;
       const work = this.storage('what the kernels leave for each other', pool * WORK_BYTES);
       const kernels = { pipelines, work, bindings: this.workBindings(work, light, cache) };
-      this.current = { key, scene, pixels, pool, accum, paths, bindings, features, kernels, cache, choice: null, reached: from?.reached ?? 0, step: from?.step ?? null, light };
+      this.current = { key, scene, pixels, pool, accum, paths, bindings, features, kernels, cache, choice: from?.choice ?? null, reached: from?.reached ?? 0, step: from?.step ?? null, light };
     }
     const current = this.current;
     const light = current.light;
@@ -409,7 +414,7 @@ export class Renderer {
     pass.end();
     device.queue.submit([encoder.finish()]);
     cache.merged = current.reached;
-    if (options.cache !== 'auto' || current.reached !== CHOSEN_AT) return;
+    if (!chooses(options.cache) || current.reached !== CHOSEN_AT) return;
     current.choice = choose(new Uint32Array(await this.readBuffer(cache.cells, cache.cells.size - CELL_BYTES, CELL_BYTES)), current.pixels);
     if (current.choice.kept) return;
     current.features &= ~FEATURE_CACHE;
@@ -680,13 +685,15 @@ export class Renderer {
   /** The render as it stands, to take up again with render(…, from) */
   async checkpoint(): Promise<Checkpoint> {
     if (!this.current) throw new Error('Nothing has been rendered');
-    const { light } = this.current;
+    const { light, cache, choice } = this.current;
     return {
       accum: new Float32Array(await this.readBuffer(this.current.accum)),
       paths: new Uint8Array(await this.readBuffer(this.current.paths)),
       reached: this.current.reached,
       ...(this.current.step === null ? {} : { step: this.current.step }),
-      ...(light ? { light: { sums: new Uint32Array(await this.readBuffer(light.sums)), rounds: light.rounds, photons: new Uint8Array(await this.readBuffer(light.photons)) } } : {})
+      ...(light ? { light: { sums: new Uint32Array(await this.readBuffer(light.sums)), rounds: light.rounds, photons: new Uint8Array(await this.readBuffer(light.photons)) } } : {}),
+      ...(cache ? { cache: { cells: new Uint8Array(await this.readBuffer(cache.cells)), merged: cache.merged } } : {}),
+      ...(choice ? { choice } : {})
     };
   }
 

@@ -400,8 +400,8 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
   let missed = 0;
   for (let r = 0; r < rays; r++) if (edgesOut[r * 4] === NONE) missed++;
 
-  // One whole sample of every pixel
-  const one = { ...options, samples: 1 };
+  // One whole sample of every pixel, as the CPU reference takes it: without the cache of light
+  const one = { ...options, samples: 1, cache: false };
   await renderer.render(scene, camera, one);
   const gpu = await renderer.read();
   const cpu = (prepared.features & (FEATURE_TRANSMISSION | FEATURE_ENVIRONMENT | FEATURE_PUNCTUAL)) === 0 ? renderCpu(prepared, camera, one).pixels : null;

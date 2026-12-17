@@ -11,11 +11,12 @@
 //     named, and its numbers (engine: gltf-transform's module, sandbox/gltf-engine.ts, is the site's gltf-transform.js).
 //     window.view3dResult resolves to JSON: { image (a data: URL), report, missing }, or { error, report? }.
 //   - 'shot' (the shell's render): the scene through its camera called shot (none: its first), width × height px, as
-//     a PNG, lit by its own lights over a plain sky light (the view's sun where it has none), on its background colour
-//     where its extras give one. window.view3dResult resolves to JSON as for 'views': { image } or { error }.
+//     a PNG, lit by its own lights over a plain room's and sky's light (the view's sun where it has none), on its
+//     background colour where its extras give one. window.view3dResult resolves to JSON as for 'views': { image } or { error }.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 const BACKGROUND = 0xc4c7cd;
 const GRID = 0x8d929b;
@@ -287,7 +288,13 @@ async function shot(o) {
   const extras = gltf.scene.userData || {};
   const back = extras.background;
   scene.background = back && back.type === 'color' && Array.isArray(back.color) ? new THREE.Color().setRGB(back.color[0], back.color[1], back.color[2], THREE.LinearSRGBColorSpace) : new THREE.Color(BACKGROUND);
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x8d929b, 1.5));
+  // A plain room's light to reflect, so that metal and gloss show as they are rather than black
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const room = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  pmrem.dispose();
+  scene.environment = room;
+  scene.environmentIntensity = 0.5;
+  renderer.toneMapping = THREE.NeutralToneMapping;
   let lights = 0;
   gltf.scene.traverse((x) => {
     if (x.isLight) lights++;
@@ -305,6 +312,7 @@ async function shot(o) {
   }
   renderer.render(scene, camera);
   const image = renderer.domElement.toDataURL('image/png');
+  room.dispose();
   renderer.dispose();
   return { image };
 }

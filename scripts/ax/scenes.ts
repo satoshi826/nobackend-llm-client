@@ -565,7 +565,36 @@ writeFileSync('parts/mug.glb', Buffer.from(await new GLTFExporter().parseAsync(m
 console.log('wrote parts/mug.glb');
 `;
 
-/** The script the model wrote for the scene, the first time: the mug on a table, the hero camera, a sun */
+type Vec3 = [number, number, number];
+/** Where the cameras of the scene look: the middle of the mug */
+const MUG_MIDDLE: Vec3 = [0, 0.05, 0];
+const VIEW_AT: Vec3 = [0.6, 0.5, 0.9];
+
+/**
+ * The rotation (x, y, z, w) that turns a camera at `from` to look at `at`, its up towards +Y (a camera looks down -Z),
+ * to 4 decimals, as a script would print it
+ */
+function aim(from: Vec3, at: Vec3): [number, number, number, number] {
+  const unit = (v: Vec3): Vec3 => {
+    const n = Math.hypot(...v);
+    return [v[0] / n, v[1] / n, v[2] / n];
+  };
+  const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const z = unit([from[0] - at[0], from[1] - at[1], from[2] - at[2]]);
+  const x = unit(cross([0, 1, 0], z));
+  const y = cross(z, x);
+  // The rotation matrix's columns are x, y and z
+  const trace = x[0] + y[1] + z[2];
+  if (trace > 0) {
+    const k = 0.5 / Math.sqrt(trace + 1);
+    const r = (v: number) => Math.round(v * 1e4) / 1e4;
+    return [r((y[2] - z[1]) * k), r((z[0] - x[2]) * k), r((x[1] - y[0]) * k), r(0.25 / k)];
+  }
+  // The cameras here look down at the mug from in front of it, so the trace stays positive
+  throw new Error('aim: a camera turned this far is not needed here');
+}
+
+/** The script the model wrote for the scene, the first time: the mug, and the view and hero cameras turned to it */
 const SCENE_MJS = `import { Document, NodeIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { APP_EXTENSIONS, placePart } from 'app:gltf';
@@ -574,24 +603,47 @@ const io = new NodeIO().registerExtensions([...ALL_EXTENSIONS, ...APP_EXTENSIONS
 const doc = new Document();
 doc.createBuffer();
 const root = doc.getRoot().getDefaultScene() ?? doc.createScene('scene');
-root.addChild(doc.createNode('view').setTranslation([0.6, 0.5, 0.9]).setCamera(doc.createCamera('view').setYFov(0.7)));
-root.addChild(doc.createNode('hero').setTranslation(${JSON.stringify(HERO_BY_MODEL)}).setCamera(doc.createCamera('hero').setYFov(0.5)));
+root.addChild(doc.createNode('view').setTranslation(${JSON.stringify(VIEW_AT)}).setRotation(${JSON.stringify((aim(VIEW_AT, MUG_MIDDLE)))}).setCamera(doc.createCamera('view').setYFov(0.7)));
+root.addChild(doc.createNode('hero').setTranslation(${JSON.stringify(HERO_BY_MODEL)}).setRotation(${JSON.stringify((aim(HERO_BY_MODEL, MUG_MIDDLE)))}).setCamera(doc.createCamera('hero').setYFov(0.5)));
 placePart(doc, await io.read('parts/mug.glb'), 'parts/mug.glb');
 await io.write('scene.gltf', doc);
 console.log('wrote scene.gltf');
 `;
 
 /** A part's bytes and the scene's files as the scripts above leave them, the hero camera where `hero` puts it */
-async function mugFiles(hero: [number, number, number]): Promise<{ glb: Uint8Array; gltf: string; bin: Uint8Array }> {
+async function mugFiles(hero: Vec3): Promise<{ glb: Uint8Array; gltf: string; bin: Uint8Array }> {
   const part = new Document();
   const buffer = part.createBuffer();
-  const glaze = part.createMaterial('glaze').setBaseColorFactor([0.89, 0.86, 0.81, 1]).setRoughnessFactor(0.35);
-  const box = (name: string, [w, h, d]: [number, number, number], at: [number, number, number]) => {
-    const p = [-1, 1].flatMap((sx) => [-1, 1].flatMap((sy) => [-1, 1].flatMap((sz) => [(sx * w) / 2, (sy * h) / 2, (sz * d) / 2])));
-    const index = [0, 1, 3, 0, 3, 2, 4, 6, 7, 4, 7, 5, 0, 4, 5, 0, 5, 1, 2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 5, 7, 1, 7, 3];
+  const glaze = part.createMaterial('glaze').setBaseColorFactor([0.89, 0.86, 0.81, 1]).setMetallicFactor(0).setRoughnessFactor(0.35);
+  const CORNERS: [number, number][] = [
+    [-1, -1],
+    [1, -1],
+    [1, 1],
+    [-1, 1]
+  ];
+  // A box of six faces, each of its own four corners and their normal, so that it is lit as the exporter's would be
+  const box = (name: string, size: Vec3, at: Vec3) => {
+    const p: number[] = [];
+    const n: number[] = [];
+    const index: number[] = [];
+    for (const axis of [0, 1, 2])
+      for (const side of [-1, 1]) {
+        const [u, v] = [(axis + 1) % 3, (axis + 2) % 3];
+        const first = p.length / 3;
+        for (const [a, b] of CORNERS) {
+          const corner: Vec3 = [0, 0, 0];
+          corner[axis] = side;
+          corner[u] = a * side;
+          corner[v] = b;
+          p.push(...corner.map((c, i) => (c * (size[i] ?? 0)) / 2));
+          n.push(...[0, 1, 2].map((i) => (i === axis ? side : 0)));
+        }
+        index.push(first, first + 1, first + 2, first, first + 2, first + 3);
+      }
     const prim = part
       .createPrimitive()
       .setAttribute('POSITION', part.createAccessor().setType('VEC3').setArray(new Float32Array(p)).setBuffer(buffer))
+      .setAttribute('NORMAL', part.createAccessor().setType('VEC3').setArray(new Float32Array(n)).setBuffer(buffer))
       .setIndices(part.createAccessor().setType('SCALAR').setArray(new Uint16Array(index)).setBuffer(buffer))
       .setMaterial(glaze);
     return part.createNode(name).setTranslation(at).setMesh(part.createMesh(name).addPrimitive(prim));
@@ -603,8 +655,8 @@ async function mugFiles(hero: [number, number, number]): Promise<{ glb: Uint8Arr
   const scene = new Document();
   scene.createBuffer();
   const root = scene.createScene('scene');
-  root.addChild(scene.createNode('view').setTranslation([0.6, 0.5, 0.9]).setCamera(scene.createCamera('view').setYFov(0.7)));
-  root.addChild(scene.createNode('hero').setTranslation(hero).setCamera(scene.createCamera('hero').setYFov(0.5)));
+  root.addChild(scene.createNode('view').setTranslation(VIEW_AT).setRotation((aim(VIEW_AT, MUG_MIDDLE))).setCamera(scene.createCamera('view').setYFov(0.7)));
+  root.addChild(scene.createNode('hero').setTranslation(hero).setRotation((aim(hero, MUG_MIDDLE))).setCamera(scene.createCamera('hero').setYFov(0.5)));
   placePart(scene, await io.readBinary(glb), 'parts/mug.glb');
   const { json, resources } = await io.writeJSON(scene);
   const uri = Object.keys(resources)[0] ?? fail('The scene has no buffer');

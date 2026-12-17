@@ -1,7 +1,7 @@
 import { CAUSTIC_BALLS, FEATURE_CAUSTIC_LAMPS, FEATURE_DISPERSION, FEATURE_ENVIRONMENT, FEATURE_FOG, FEATURE_LENS, FEATURE_PANES, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_TRANSMISSION, LIGHT_WORDS } from '../../prepare.ts';
 import { WAVELENGTHS } from '../../spectrum.ts';
 import { SHADING } from './path.ts';
-import { GATHER_CELLS } from './photons.ts';
+import { GATHER_SLOTS, PHOTON_WORDS } from './photons.ts';
 import { GROUP, has } from './storage.ts';
 
 /** Units of the light's kernel's sums to a unit of radiance */
@@ -35,31 +35,26 @@ fn octOf(direction: vec3f) -> u32 {
   return pack2x16snorm(e);
 }
 
-// The cells' buffer word by word, for the photons (GATHER_CELLS): the words of a cell are high, low, count, owner, red,
-// green, blue, unused, sum
-@group(1) @binding(2) var<storage, read_write> cellWords: array<atomic<u32>>;
+// The photons' buffer (photons.ts), as this kernel writes it
+@group(1) @binding(2) var<storage, read_write> photonsOut: array<atomic<u32>>;
 
 // Leaves the photon of the stretch's path 'nth' at a rough surface (gathered), after 'links' links: in the slot of its
-// cube, with a key that is the same for none of the stretch's others, and in its own cell. Where a path lands has
+// cube, with a key that is the same for none of the stretch's others, and in its own words. Where a path lands has
 // nothing to do with its number, so each photon in a slot is as likely as another to have the largest key.
 fn leavePhoton(nth: u32, pos: vec3f, toLight: vec3f, ng: vec3f, flux: vec3f, links: u32) {
-  let slot = gatherSlot(vec3i(floor(pos / params.radius)));
-  let cell = (slot / 3u) * 12u;
-  // The slot's two words: sum.xy, sum.zw, or owner and unused
-  var pair = vec2u(8u, 9u);
-  if (slot % 3u == 1u) { pair = vec2u(10u, 11u); } else if (slot % 3u == 2u) { pair = vec2u(3u, 7u); }
-  atomicMax(&cellWords[cell + pair.x], hash32(nth));
-  atomicAdd(&cellWords[cell + pair.y], 1u);
-  let at = (${GATHER_CELLS}u + nth) * 12u;
-  atomicStore(&cellWords[at + 3u], octOf(toLight));
-  atomicStore(&cellWords[at + 4u], bitcast<u32>(flux.x));
-  atomicStore(&cellWords[at + 5u], bitcast<u32>(flux.y));
-  atomicStore(&cellWords[at + 6u], bitcast<u32>(flux.z));
-  atomicStore(&cellWords[at + 7u], octOf(ng));
-  atomicStore(&cellWords[at + 8u], bitcast<u32>(pos.x));
-  atomicStore(&cellWords[at + 9u], bitcast<u32>(pos.y));
-  atomicStore(&cellWords[at + 10u], bitcast<u32>(pos.z));
-  atomicStore(&cellWords[at + 11u], lightWave | (links << 8u));
+  let slot = gatherSlot(vec3i(floor(pos / params.radius))) * 2u;
+  atomicMax(&photonsOut[slot], hash32(nth));
+  atomicAdd(&photonsOut[slot + 1u], 1u);
+  let at = ${GATHER_SLOTS * 2}u + nth * ${PHOTON_WORDS}u;
+  atomicStore(&photonsOut[at], bitcast<u32>(pos.x));
+  atomicStore(&photonsOut[at + 1u], bitcast<u32>(pos.y));
+  atomicStore(&photonsOut[at + 2u], bitcast<u32>(pos.z));
+  atomicStore(&photonsOut[at + 3u], lightWave | (links << 8u));
+  atomicStore(&photonsOut[at + 4u], bitcast<u32>(flux.x));
+  atomicStore(&photonsOut[at + 5u], bitcast<u32>(flux.y));
+  atomicStore(&photonsOut[at + 6u], bitcast<u32>(flux.z));
+  atomicStore(&photonsOut[at + 7u], octOf(toLight));
+  atomicStore(&photonsOut[at + 8u], octOf(ng));
 }
 
 // A direction from a point towards the links: a ball picked by the solid angle it fills and a direction in its cone,

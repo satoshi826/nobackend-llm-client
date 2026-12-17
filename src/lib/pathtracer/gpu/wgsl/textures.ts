@@ -54,9 +54,9 @@ fn sampleTexture(texture: u32, uv: vec2f, numbers: bool) -> vec4f {
 
 // Where a point of a triangle is in the textures (u, v: the weights of its second and third corners)
 fn uvAt(triangle: u32, u: f32, v: f32) -> vec2f {
-  let ab = triangle * ${ATTRIBUTE_WORDS / 4}u;
-  let last = attributes[ab + 3u];
-  return vec2f(attributes[ab].w, attributes[ab + 1u].w) * (1.0 - u - v) + vec2f(attributes[ab + 2u].w, last.x) * u + last.yz * v;
+  let ab = params.attributes + triangle * ${ATTRIBUTE_WORDS / 4}u;
+  let last = tables[ab + 3u];
+  return vec2f(tables[ab].w, tables[ab + 1u].w) * (1.0 - u - v) + vec2f(tables[ab + 2u].w, last.x) * u + last.yz * v;
 }
 
 // The places in a texture of a triangle's three corners: by the set of uvs the texture is read with
@@ -68,9 +68,9 @@ fn cornersFor(texture: u32, triangle: u32) -> Corners {
       return Corners(tables[eb].xy, tables[eb].zw, tables[eb + 1u].xy);
     }
   }
-  let ab = triangle * ${ATTRIBUTE_WORDS / 4}u;
-  let last = attributes[ab + 3u];
-  return Corners(vec2f(attributes[ab].w, attributes[ab + 1u].w), vec2f(attributes[ab + 2u].w, last.x), last.yz);
+  let ab = params.attributes + triangle * ${ATTRIBUTE_WORDS / 4}u;
+  let last = tables[ab + 3u];
+  return Corners(vec2f(tables[ab].w, tables[ab + 1u].w), vec2f(tables[ab + 2u].w, last.x), last.yz);
 }
 
 // Where a point of a triangle is in a texture

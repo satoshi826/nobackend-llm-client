@@ -4,7 +4,9 @@
 // part is ../cache.ts.
 import { GROUP } from './storage.ts';
 
-/** Cells of the cache of light */
+/** Bytes of a cell of the cache of light */
+export const CELL_BYTES = 48;
+/** Its cells */
 export const CACHE_CELLS = 1 << 20;
 /** The side of a cell over its distance from the camera, before it is rounded down to a power of two */
 const CACHE_CELL = 1 / 32;
@@ -40,15 +42,28 @@ export const CACHE_JUDGE_PIXELS = 1 << 19;
 export const CACHE = /* wgsl */ `
 // ---- the cache of light (FEATURE_CACHE)
 
-// Its part of the cells' buffer starts at the cell params.cacheBase: ${CACHE_CELLS} cells, then for each path of the
-// pool what it keeps for its sample (Kept), then the cell the cache is judged by (the buffer's last).
+// Its buffer: ${CACHE_CELLS} cells, then for each path of the pool what it keeps for its sample (a Kept, in a cell's
+// fields), then the cell the cache is judged by (the buffer's last).
 // A cell holds what the samples have left in it since the cells last took in (whole numbers, added in any order:
 // the same bits run to run), and what they had left before (sum: the light and, in w, the samples). A cell belongs
 // to one place in space; where two places fall on one cell (high is not the reverse of low) it is not used (owner
 // MIXED).
+struct Cell {
+  high: atomic<u32>,
+  low: atomic<u32>,
+  count: atomic<u32>,
+  owner: u32,
+  red: atomic<u32>,
+  green: atomic<u32>,
+  blue: atomic<u32>,
+  // A path's (keptOf)
+  unused: u32,
+  sum: vec4f,
+}
+@group(1) @binding(3) var<storage, read_write> cells: array<Cell>;
 const MIXED = 0xffffffffu;
 
-// The cell of a point on a surface that faces n: where it is in the buffer, the place's own mark, and the cell's side
+// The cell of a point on a surface that faces n: its number, the place's own mark, and the cell's side
 struct CellAt { cell: u32, mark: u32, side: f32 }
 fn cellAt(pos: vec3f, n: vec3f) -> CellAt {
   let level = floor(log2(max(distance(pos, params.camPos), 1e-6) * ${CACHE_CELL}));
@@ -60,7 +75,7 @@ fn cellAt(pos: vec3f, n: vec3f) -> CellAt {
   let tag = bitcast<u32>(i32(level)) * 8u + face;
   let cell = hash32(at.x ^ hash32(at.y ^ hash32(at.z ^ hash32(tag))));
   let mark = hash32(at.z + 0x9e3779b9u * hash32(at.x + 0x85ebca6bu * hash32(tag + 0xc2b2ae35u * hash32(at.y))));
-  return CellAt(params.cacheBase + cell % ${CACHE_CELLS}u, (mark >> 1u) | 1u, side);
+  return CellAt(cell % ${CACHE_CELLS}u, (mark >> 1u) | 1u, side);
 }
 
 // The two surfaces a sample leaves light for: the first the camera's ray met, and the one after it. For each its
@@ -74,15 +89,14 @@ struct Kept {
   second: vec2u,
 }
 
-// A path's Kept from one kernel to the next: after the cache's cells, in a cell's fields (so the renders without the
-// cache carry nothing for it)
+// A path's Kept from one kernel to the next: after the cells (so the renders without the cache carry nothing for it)
 fn keptOf(slot: u32) -> Kept {
-  let at = params.cacheBase + ${CACHE_CELLS}u + slot;
+  let at = ${CACHE_CELLS}u + slot;
   let worth = bitcast<vec3f>(vec3u(atomicLoad(&cells[at].red), atomicLoad(&cells[at].green), atomicLoad(&cells[at].blue)));
   return Kept(cells[at].sum.xyz, cells[at].owner, worth, cells[at].unused, vec2u(atomicLoad(&cells[at].high), atomicLoad(&cells[at].low)));
 }
 fn keepFor(slot: u32, kept: Kept) {
-  let at = params.cacheBase + ${CACHE_CELLS}u + slot;
+  let at = ${CACHE_CELLS}u + slot;
   let worth = bitcast<vec3u>(kept.worth);
   cells[at].sum = vec4f(kept.gathered, 0.0);
   cells[at].owner = kept.first;
@@ -214,8 +228,8 @@ fn cacheBlockDone(group: u32, first: u32) {
 // The cells take in: what the samples left in them since the last time goes to what a path may end with
 @compute @workgroup_size(${GROUP})
 fn merge(@builtin(global_invocation_id) id: vec3u) {
-  if (id.x >= ${CACHE_CELLS}u) { return; }
-  let cell = params.cacheBase + id.x;
+  let cell = id.x;
+  if (cell >= ${CACHE_CELLS}u) { return; }
   let count = atomicLoad(&cells[cell].count);
   if (count == 0u) { return; }
   let mark = atomicLoad(&cells[cell].high);

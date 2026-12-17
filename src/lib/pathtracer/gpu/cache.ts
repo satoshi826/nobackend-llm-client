@@ -1,7 +1,7 @@
-// The cache of light (RenderOptions.cache) in the renderer: the room it takes in the cells' buffer, when its cells
-// take in what the samples left, and whether it pays in a render. The shader's part is wgsl/cache.ts.
+// The cache of light (RenderOptions.cache) in the renderer: the size of its buffer, when its cells take in what the
+// samples left, and whether it pays in a render. The shader's part is wgsl/cache.ts.
 import { at } from '../vec.ts';
-import { CACHE_CELLS, CACHE_JUDGED, CACHE_JUDGE_PIXELS, CACHE_JUDGE_UNIT, CACHE_LEAVES } from './wgsl/cache.ts';
+import { CACHE_CELLS, CACHE_JUDGED, CACHE_JUDGE_PIXELS, CACHE_JUDGE_UNIT, CACHE_LEAVES, CELL_BYTES } from './wgsl/cache.ts';
 import { GROUP } from './wgsl/storage.ts';
 
 /**
@@ -23,8 +23,8 @@ export interface CacheChoice {
   work: number;
 }
 
-/** Cells of the cells' buffer the cache takes, for a pool of so many paths: its own, a path's each, and the one it is judged by */
-export const cacheCells = (pool: number): number => CACHE_CELLS + pool + 1;
+/** Bytes of the cache's buffer for a pool of so many paths: its cells, one for what each path keeps, and the one it is judged by */
+export const cacheBytes = (pool: number): number => (CACHE_CELLS + pool + 1) * CELL_BYTES;
 
 /** Groups of threads of the kernel by which the cells take in (merge) */
 export const MERGE_GROUPS = CACHE_CELLS / GROUP;
@@ -37,7 +37,7 @@ export const CHOSEN_AT = CACHE_JUDGED[1];
 
 /**
  * Whether the cache pays in a render of so many pixels, from the sums its kernels kept over the samples judged
- * (wgsl/cache.ts CACHE_JUDGED): the words of the cells' buffer's last cell
+ * (wgsl/cache.ts CACHE_JUDGED): the words of its buffer's last cell
  */
 export function choose(sums: Uint32Array, pixels: number): CacheChoice {
   const [from, to] = CACHE_JUDGED;

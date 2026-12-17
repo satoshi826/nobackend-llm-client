@@ -38,9 +38,9 @@ struct Params {
   camUp: vec3f, samples: u32,
   camForward: vec3f, maxBounces: u32,
   rrStart: u32, seed: u32, frame: u32, mitsuba: u32,
-  // The light's kernel's: the first round of its stretch (LIGHT). The cache of light's: its first cell in the
-  // cells' buffer (FEATURE_CACHE)
-  firstRound: u32, cacheBase: u32,
+  // The light's kernel's: the first round of its stretch (LIGHT). Where the triangles' attributes start in the
+  // tables' buffer, in vec4s
+  firstRound: u32, attributes: u32,
   // What this dispatch advances: slots of the pool of paths (KERNEL), pixels (GUIDES), paths of the stretch (LIGHT)
   sliceStart: u32, sliceCount: u32,
   // bit 0: independent random numbers (not the Sobol sequence). Bits 8 to 15: how many rows of the wavelengths' table
@@ -100,13 +100,15 @@ struct PathBuffer {
 @group(0) @binding(0) var<uniform> params: Params;
 @group(0) @binding(1) var<storage, read> nodes: array<Node>;
 @group(0) @binding(2) var<storage, read> triangles: array<vec4f>;
-@group(0) @binding(3) var<storage, read> attributes: array<vec4f>;
-@group(0) @binding(4) var<storage, read> tables: array<vec4f>;
-@group(0) @binding(5) var<storage, read_write> state: PathBuffer;
+// The tables of prepare.ts and, after them, the triangles' attributes (from params.attributes on) in one buffer: a
+// shader stage has 8 storage buffers, and the kernels use them all (these three, the paths, the image, what they
+// leave for each other, the photons, the cache of light)
+@group(0) @binding(3) var<storage, read> tables: array<vec4f>;
+@group(0) @binding(4) var<storage, read_write> state: PathBuffer;
 // r, g, b summed over the samples done, and their number
-@group(0) @binding(6) var<storage, read_write> accum: array<vec4f>;
+@group(0) @binding(5) var<storage, read_write> accum: array<vec4f>;
 // One layer for each texture, 8 bits a channel, colour sRGB-encoded
-@group(0) @binding(7) var textures: texture_2d_array<f32>;
+@group(0) @binding(6) var textures: texture_2d_array<f32>;
 
 const NONE = 0xffffffffu;
 const INF = 3.0e38;

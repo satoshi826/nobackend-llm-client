@@ -42,7 +42,7 @@ fn glassOf(sp: SurfacePoint) -> vec4f {
 fn surfaceAt(hit: Hit, direction: vec3f) -> SurfacePoint {
   let ib = instanceAt(hit.instance);
   let tb = hit.triangle * ${TRIANGLE_WORDS / 4}u;
-  let ab = hit.triangle * ${ATTRIBUTE_WORDS / 4}u;
+  let ab = params.attributes + hit.triangle * ${ATTRIBUTE_WORDS / 4}u;
   let r0 = tables[ib + 3u];
   let r1 = tables[ib + 4u];
   let r2 = tables[ib + 5u];
@@ -55,7 +55,7 @@ fn surfaceAt(hit: Hit, direction: vec3f) -> SurfacePoint {
   let face = cross(e1, e2);
   let front = dot(face, direction) < 0.0;
   let ng = normalize(face) * select(-1.0, 1.0, front);
-  let nLocal = attributes[ab].xyz * (1.0 - hit.u - hit.v) + attributes[ab + 1u].xyz * hit.u + attributes[ab + 2u].xyz * hit.v;
+  let nLocal = tables[ab].xyz * (1.0 - hit.u - hit.v) + tables[ab + 1u].xyz * hit.u + tables[ab + 2u].xyz * hit.v;
   // To world space by the transpose of world-to-object
   var ns = normalize(tables[ib].xyz * nLocal.x + tables[ib + 1u].xyz * nLocal.y + tables[ib + 2u].xyz * nLocal.z);
   if (dot(ns, ng) < 0.0) { ns = -ns; }
@@ -91,8 +91,8 @@ fn surfaceAt(hit: Hit, direction: vec3f) -> SurfacePoint {
   var along = vec3f(0.0);
   if (${has(FEATURE_ANISOTROPY)}) {
     if (tables[material + 9u].y > 0.0) {
-      let last = attributes[ab + 3u];
-      let uv0 = vec2f(attributes[ab].w, attributes[ab + 1u].w);
+      let last = tables[ab + 3u];
+      let uv0 = vec2f(tables[ab].w, tables[ab + 1u].w);
       along = e1 * (last.z - uv0.y) - e2 * (last.x - uv0.y);
     }
   }
@@ -109,10 +109,10 @@ fn normalMapped(texture: u32, scale: f32, n: vec3f, e1: vec3f, e2: vec3f, hit: H
     d1 = corners.b - corners.a;
     d2 = corners.c - corners.a;
   } else {
-    let ab = hit.triangle * ${ATTRIBUTE_WORDS / 4}u;
-    let last = attributes[ab + 3u];
-    let uv0 = vec2f(attributes[ab].w, attributes[ab + 1u].w);
-    d1 = vec2f(attributes[ab + 2u].w, last.x) - uv0;
+    let ab = params.attributes + hit.triangle * ${ATTRIBUTE_WORDS / 4}u;
+    let last = tables[ab + 3u];
+    let uv0 = vec2f(tables[ab].w, tables[ab + 1u].w);
+    d1 = vec2f(tables[ab + 2u].w, last.x) - uv0;
     d2 = last.yz - uv0;
   }
   if (${has(FEATURE_UV_TRANSFORM)}) {

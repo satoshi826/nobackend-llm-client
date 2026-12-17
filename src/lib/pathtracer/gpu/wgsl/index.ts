@@ -1,9 +1,9 @@
 // The path tracer in WGSL. The same steps as the CPU reference (cpu/render.ts, cpu/trace.ts, cpu/bsdf.ts, rng.ts),
 // function for function: a change to one is made to the other, and scripts/pathtracer compares them.
 //
-// Storage buffers: the four of prepare.ts, the paths and the accumulated image — six, and the light's kernel's sums
-// a seventh, under the 8 a device gives a shader stage by default. The textures' pixels are one array texture, read pixel by pixel (textureLoad), so no
-// sampler and no optional feature is needed and the CPU reference can do exactly the same (texture.ts).
+// A shader stage has 8 storage buffers on every device, and the kernels use them all (storage.ts). The textures'
+// pixels are one array texture, read pixel by pixel (textureLoad), so no sampler and no optional feature is needed
+// and the CPU reference can do exactly the same (texture.ts).
 import { BSDF } from './bsdf.ts';
 import { CACHE } from './cache.ts';
 import { CAMERA } from './camera.ts';

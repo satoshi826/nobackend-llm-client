@@ -13,11 +13,8 @@ import { downloadFile } from '../state';
 import { DeleteFileButton, FileName, FilePlace, UseInChat, WebSource } from './common';
 import { t } from '../messages';
 
-/**
- * Whether the scene editor can edit the model: a .glb, which it writes back whole (a .gltf names files beside it, which
- * it does not write)
- */
-export const editable = (f: FileEntry) => /\.glb$/i.test(f.path);
+/** Whether the scene editor can edit the model: a .glb, which it writes back whole, or a .gltf, with the files it names */
+export const editable = (f: FileEntry) => /\.gl(b|tf)$/i.test(f.path);
 
 export function ModelFile({ f }: { f: FileEntry }) {
   // In the pane beside the chat it can be edited there

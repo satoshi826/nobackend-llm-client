@@ -43,6 +43,7 @@ import {
   Document,
   Extension,
   ExtensionProperty,
+  ImageUtils,
   Logger,
   Material,
   Mesh,
@@ -675,6 +676,25 @@ function oneBuffer(doc: Document): Document {
 
 /** The scene as one GLB: every asset's objects still in the scene, with the state's values, and the editor's settings */
 export async function writeScene(state: SceneState, assets: ReadonlyMap<string, Uint8Array>): Promise<Uint8Array> {
+  return io.writeBinary(await sceneDocument(state, assets));
+}
+
+/**
+ * The scene as a .gltf named `name` ('scene.gltf'): its JSON, laid out to read and edit as text, and the files it
+ * names beside it: its data in `<base>.bin`, each image under the name it came with, or `<base>-<n>.<ext>`
+ */
+export async function writeSceneFiles(state: SceneState, assets: ReadonlyMap<string, Uint8Array>, name: string): Promise<{ json: string; resources: Record<string, Uint8Array> }> {
+  const doc = await sceneDocument(state, assets);
+  const base = name.replace(/\.gltf$/i, '');
+  doc.getRoot().listBuffers()[0]?.setURI(`${base}.bin`);
+  doc.getRoot().listTextures().forEach((t, i) => {
+    if (!t.getURI()) t.setURI(`${base}-${i}.${ImageUtils.mimeTypeToExtension(t.getMimeType()) || 'png'}`);
+  });
+  const { json, resources } = await io.writeJSON(doc);
+  return { json: `${JSON.stringify(json, null, 2)}\n`, resources };
+}
+
+async function sceneDocument(state: SceneState, assets: ReadonlyMap<string, Uint8Array>): Promise<Document> {
   const doc = new Document().setLogger(silent);
   const root = doc.getRoot();
   const nodes = new Map<string, Node>();
@@ -795,7 +815,7 @@ export async function writeScene(state: SceneState, assets: ReadonlyMap<string, 
     background: background.type === 'color' ? { type: 'color', color: [...background.color] } : { type: 'environment' },
     render: { ...render }
   });
-  return io.writeBinary(doc);
+  return doc;
 }
 
 // ---- shapes ----

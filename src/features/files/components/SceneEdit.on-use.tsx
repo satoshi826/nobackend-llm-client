@@ -1,5 +1,6 @@
 // A 3D model edited in the pane beside the chat, in the scene editor (features/scene-editor), loaded when first
-// edited. The editor reads the working folder's file and writes back what the user changes as they go: the first
+// edited. The editor reads the working folder's file (a .glb, or a .gltf and the files it names) and writes back what
+// the user changes as they go, in the same form: the first
 // change after the file was read, or after a message was sent, makes a version, the next ones amend it. A version
 // written by someone else (a model) is merged with the user's changes as one step of undo, which takes it back.
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
@@ -12,7 +13,7 @@ import { displayed, type Declined, type Owner } from '../../../lib/scene/merge';
 import type { SceneState } from '../../../lib/scene/model';
 import { editInPane, sends } from '../../../state/pane';
 import { EditorStore, SceneEditor, valueLabel } from '../../scene-editor';
-import { keepPicture, modelFilesOf } from '../state/models.on-use';
+import { keepPicture, modelFilesOf, saveGltf } from '../state/models.on-use';
 import { FileName, FilePlace } from './common';
 import { t } from './scene-edit-messages';
 
@@ -35,12 +36,22 @@ export function SceneEdit({ f }: { f: FileEntry }) {
   /** The version last read or written here, the scene as it then was, and whether the next write amends it */
   const sync = useRef<{ at: number; clean: unknown; amend: boolean }>({ at: 0, clean: null, amend: false });
 
+  /** A .gltf is written as its JSON and the files it names; a .glb whole */
+  const gltf = /\.gltf$/i.test(f.path);
   const write = async () => {
     const scene = store.base.peek();
     if (scene === sync.current.clean) return;
-    const blob = await store.save();
-    if (!blob) return;
-    const e = await fdb.setContent(f.id, blob, 'model/gltf-binary', 'user', sync.current.amend);
+    const { amend, at } = sync.current;
+    let e: FileEntry;
+    if (gltf) {
+      const out = await store.saveFiles(f.path.slice(f.path.lastIndexOf('/') + 1));
+      if (!out) return;
+      e = await saveGltf(f, out.json, out.resources, amend, at);
+    } else {
+      const blob = await store.save();
+      if (!blob) return;
+      e = await fdb.setContent(f.id, blob, 'model/gltf-binary', 'user', amend);
+    }
     sync.current = { at: e.current.at, clean: scene, amend: true };
     picture();
   };

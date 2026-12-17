@@ -8,7 +8,7 @@
 // first scene that has animation, or when the animation mode opens).
 import { computed, signal } from '@preact/signals';
 import { Box3, Vector3 } from 'three';
-import { readModel, writeScene, makeShape, type PickedFile, type ReadModel } from '../../lib/scene/gltf';
+import { readModel, writeScene, writeSceneFiles, makeShape, type PickedFile, type ReadModel } from '../../lib/scene/gltf';
 import { cancel, commit, record, redo, replace, startHistory, undo, type History } from '../../lib/scene/history';
 import { alongView, EMPTY_SCENE, materialsUnder, reachable, withoutObject, type CameraState, type SceneState, type Vec3 } from '../../lib/scene/model';
 import { NOTHING, only, within, type Selection } from '../../lib/scene/selection';
@@ -415,6 +415,11 @@ export class EditorStore {
       const bytes = await writeScene(this.base.value, this.assets);
       return new Blob([bytes.slice().buffer], { type: 'model/gltf-binary' });
     }, 'save');
+  }
+
+  /** The scene as a .gltf named `name` and the files it names beside it (writeSceneFiles); nothing if it could not be written */
+  async saveFiles(name: string): Promise<{ json: string; resources: Record<string, Uint8Array> } | undefined> {
+    return this.loading(() => writeSceneFiles(this.base.value, this.assets, name), 'save');
   }
 
   async loadEnvironment(file: File): Promise<void> {

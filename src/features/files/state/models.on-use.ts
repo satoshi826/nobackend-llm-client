@@ -3,6 +3,7 @@
 // checked
 import * as fdb from '../../../lib/db/files';
 import { atPath, catalogFile, ensureCatalog, type FileEntry } from '../../../lib/db/catalog';
+import { newId } from '../../../lib/db/repo';
 import { folderOf, isInside } from '../../../lib/paths';
 import { isRecord } from '../../../lib/parse';
 import { orbitPage, viewModel, type ModelFiles, type ModelViews, type OrbitLabels } from '../../../lib/sandbox/view-3d.on-use';
@@ -39,6 +40,37 @@ export async function modelFilesOf(f: FileEntry, within?: string): Promise<Model
     }
   }
   return { path: name, files };
+}
+
+/**
+ * A .gltf the user changed, written back with the files it names beside it (made where they are not there): each
+ * file's new content is a version of its own, or, with `amend`, takes the place of the one the user wrote since
+ * `since` (the .gltf's last write). The files it names go first, so a reader of the .gltf finds them there
+ */
+export async function saveGltf(f: FileEntry, json: string, resources: Record<string, Uint8Array>, amend: boolean, since: number): Promise<FileEntry> {
+  await ensureCatalog();
+  const dir = folderOf(f.path);
+  for (const [uri, bytes] of Object.entries(resources)) {
+    const blob = new Blob([bytes.slice().buffer], { type: mimeOfResource(uri) });
+    const at = atPath(`${dir}${uri}`);
+    const there = at && catalogFile(at.id);
+    if (!at || !there) {
+      await fdb.createBytes({ id: newId(), path: `${dir}${uri}`, mime: blob.type, origin: { kind: 'made' }, by: 'user', ...(f.conversationId ? { conversationId: f.conversationId } : {}) }, blob);
+      continue;
+    }
+    const was = await fdb.readBytes(at.id);
+    if (was && (await sameBytes(was, bytes))) continue;
+    await fdb.setContent(at.id, blob, blob.type, 'user', amend && there.current.by === 'user' && there.current.at >= since);
+  }
+  return fdb.setContent(f.id, json, 'model/gltf+json', 'user', amend);
+}
+
+const mimeOfResource = (uri: string) => (/\.png$/i.test(uri) ? 'image/png' : /\.jpe?g$/i.test(uri) ? 'image/jpeg' : /\.webp$/i.test(uri) ? 'image/webp' : 'application/octet-stream');
+
+async function sameBytes(a: Blob, b: Uint8Array): Promise<boolean> {
+  if (a.size !== b.byteLength) return false;
+  const x = new Uint8Array(await a.arrayBuffer());
+  return x.every((v, i) => v === b[i]);
 }
 
 /** The relative paths a .gltf names (its buffers' and images' uri), decoded; none for a broken file */

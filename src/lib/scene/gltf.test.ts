@@ -2,7 +2,7 @@
 import { Document, PlatformIO, Logger } from '@gltf-transform/core';
 import { ALL_EXTENSIONS, KHRLightsPunctual, KHRMaterialsClearcoat, KHRMaterialsTransmission, KHRMaterialsVolume } from '@gltf-transform/extensions';
 import { describe, expect, it } from 'vitest';
-import { makeShape, readModel, writeScene, type PickedFile } from './gltf';
+import { makeShape, readModel, writeScene, writeSceneFiles, type PickedFile } from './gltf';
 import { EMPTY_SCENE, RENDER_RANGES, sunDirection, type SceneState, type Track } from './model';
 import { applyPreset, MATERIAL_DEFAULTS, PRESETS } from './presets';
 import { KHRMaterialsScatter } from './scatter';
@@ -147,6 +147,20 @@ describe('writeScene', () => {
     const state: SceneState = { ...EMPTY_SCENE, assets: [id], objects: model.objects, roots: model.roots, materials: model.materials, ...model.settings };
     return { state, asset: model.asset };
   };
+
+  it("writes a .gltf laid out as text, its data in a .bin beside it, and keeps a part's extras", async () => {
+    const doc = build();
+    doc.getRoot().listNodes()[0]?.setExtras({ source: 'parts/table.glb' });
+    const { state, asset } = await stateOf('a', doc);
+    const moved: SceneState = { ...state, objects: { ...state.objects, 'a/n0': { ...(state.objects['a/n0'] ?? fail()), translation: [1, 2, 3] } } };
+    const { json, resources } = await writeSceneFiles(moved, new Map([['a', asset]]), 'scene.gltf');
+    expect(json).toContain('\n  "asset": {');
+    expect(Object.keys(resources)).toEqual(['scene.bin']);
+    const back = await readModel([{ name: 'scene.gltf', bytes: new TextEncoder().encode(json) }, ...Object.entries(resources).map(([name, bytes]) => ({ name, bytes }))], 'b');
+    close(back.objects['b/n0']?.translation ?? [], [1, 2, 3]);
+    const again = await io.readBinary(back.asset);
+    expect(again.getRoot().listNodes()[0]?.getExtras()).toEqual({ source: 'parts/table.glb' });
+  });
 
   it('round-trips transforms, materials, camera, sun and extras', async () => {
     const { state, asset } = await stateOf('a', build());

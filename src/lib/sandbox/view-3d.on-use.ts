@@ -7,6 +7,7 @@ import { gltfEngineFile, view3dSource } from './carried.on-use';
 import { inspectPage } from './inspect';
 import type { SandboxPage } from './client';
 import type { Side, Style } from './view-3d-options';
+import type { Shot } from '../../../sandbox/shell-protocol';
 
 /** A model and what it needs: its path in its files ('table.glb'), and its files (it, and a .gltf's .bin and images) */
 export interface ModelFiles {
@@ -64,6 +65,22 @@ export async function viewModel(model: ModelFiles, o: { views: Side[]; style: St
   if (r.scriptError || r.scriptResult === undefined)
     return { report: '', missing: [], error: r.scriptError ?? (r.scriptTimedOut ? 'drawing the views took too long' : r.closed ? 'the 3D view stopped answering' : (problems[0] ?? 'the 3D view did not answer')) };
   return parseViews(r.scriptResult);
+}
+
+/**
+ * A scene drawn through its camera called `shot` (none: its first), `width` × `height` px, as a PNG (the shell's
+ * render); fails saying why
+ */
+export async function shotPicture(shot: Shot, signal = AbortSignal.timeout(60_000)): Promise<Blob> {
+  const view = await view3dSource();
+  const html = pageHtml({ mode: 'shot', model: shot.path, ...(shot.shot === undefined ? {} : { shot: shot.shot }), width: shot.width, height: shot.height });
+  const files: Record<string, string | Blob> = Object.fromEntries(Object.entries(shot.files).map(([k, v]) => [k, new Blob([v.slice().buffer])]));
+  const r = await inspectPage(html, { path: 'index.html', files: siteFiles({ path: shot.path, files }, { [VIEW_FILE]: view }) }, { waitMs: 0, script: VIEWS_SCRIPT, reach: 'none', signal });
+  if (r.scriptError || r.scriptResult === undefined) throw new Error(r.scriptError ?? (r.scriptTimedOut ? 'drawing the scene took too long' : 'the 3D view did not answer'));
+  const v = parseViews(r.scriptResult);
+  if (v.error !== undefined) throw new Error(v.error);
+  if (v.image?.type !== 'image/png') throw new Error('the 3D view sent back no picture');
+  return v.image;
 }
 
 /** What the view sent back, taken only in its shape */

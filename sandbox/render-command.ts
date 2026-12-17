@@ -1,0 +1,134 @@
+// render: a scene (.gltf or .glb) drawn through one of its cameras into a PNG, added to the shell's commands by its
+// worker (shell-host.ts) as gltf-transform is. It reads the scene and the files a .gltf names through the shell's
+// filesystem, and the app draws it with the 3D view (src/lib/sandbox/view-3d.on-use.ts, sandbox/view-3d.js), whose
+// light is plain: a picture to check a shot by, not the final render. What it writes comes back as the line's change.
+import type { Command, CommandContext } from '../src/lib/shell/types';
+import { errno, resolvePath } from '../src/lib/shell/args';
+import { isRecord } from '../src/lib/parse';
+import type { Shot } from './shell-protocol';
+
+const USAGE = 'render <scene.gltf|scene.glb> [--shot <camera>] [--size <width>x<height>] [-o <out.png>]';
+/** The longest side drawn, in px */
+const MOST = 2048;
+
+export function renderCommand(draw: (shot: Shot) => Promise<Blob>): Command {
+  return {
+    name: 'render',
+    summary: "draw a scene through one of its cameras into a PNG (the 3D view's plain light, to check a shot)",
+    usage: USAGE,
+    async run(ctx) {
+      const fail = async (why: string) => {
+        await ctx.stderr.write(`render: ${why}\n`);
+        return 1;
+      };
+      const a = argsOf(ctx.argv.slice(1));
+      if (typeof a === 'string') return fail(`${a}\nusage: ${USAGE}`);
+      const path = resolvePath(ctx.cwd, a.scene);
+      const name = path.slice(path.lastIndexOf('/') + 1);
+      const dir = path.slice(0, path.lastIndexOf('/') + 1);
+      const files: Record<string, Uint8Array> = {};
+      try {
+        files[name] = await ctx.fs.read(path);
+      } catch (e) {
+        return fail(`${a.scene}: ${errno(e) ?? String(e)}`);
+      }
+      let size = a.size;
+      if (/\.gltf$/i.test(name)) {
+        const json = jsonOf(files[name]);
+        if (!json) return fail(`${a.scene}: not a .gltf (its JSON could not be read)`);
+        for (const uri of urisOf(json)) {
+          try {
+            files[uri] = await ctx.fs.read(resolvePath(dir, uri));
+          } catch (e) {
+            return fail(`${a.scene} names ${uri}: ${errno(e) ?? String(e)}`);
+          }
+        }
+        size ??= sizeOf(json);
+      } else if (!/\.glb$/i.test(name)) return fail(`${a.scene}: not a .gltf or .glb`);
+      const [width, height] = size ?? [1280, 960];
+      const out = resolvePath(ctx.cwd, a.out ?? `${a.scene.replace(/\.gl(tf|b)$/i, '')}${a.shot ? `-${a.shot}` : ''}.png`);
+      let png: Blob;
+      try {
+        png = await draw({ path: name, files, width, height, ...(a.shot === undefined ? {} : { shot: a.shot }) });
+      } catch (e) {
+        return fail(e instanceof Error ? e.message : String(e));
+      }
+      return write(ctx, out, new Uint8Array(await png.arrayBuffer()), `${width}×${height}`);
+    }
+  };
+}
+
+async function write(ctx: CommandContext, out: string, data: Uint8Array, size: string): Promise<number> {
+  try {
+    await ctx.fs.write(out, data);
+  } catch (e) {
+    await ctx.stderr.write(`render: ${out}: ${errno(e) ?? String(e)}\n`);
+    return 1;
+  }
+  await ctx.stdout.write(`wrote ${out} (${size} px)\n`);
+  return 0;
+}
+
+interface Args {
+  scene: string;
+  shot?: string;
+  size?: [number, number];
+  out?: string;
+}
+
+/** The arguments, or what is wrong with them */
+function argsOf(argv: string[]): Args | string {
+  const loose: string[] = [];
+  const a: Partial<Args> = {};
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i] ?? '';
+    const value = argv[i + 1];
+    if (arg === '--shot' || arg === '--size' || arg === '-o') {
+      if (value === undefined) return `${arg} needs a value`;
+      i++;
+      if (arg === '--shot') a.shot = value;
+      else if (arg === '-o') a.out = value;
+      else {
+        const m = /^(\d+)x(\d+)$/.exec(value);
+        const w = Number(m?.[1]);
+        const h = Number(m?.[2]);
+        if (!m || w < 16 || h < 16 || w > MOST || h > MOST) return `--size is <width>x<height>, each 16 to ${MOST} px`;
+        a.size = [w, h];
+      }
+    } else if (arg.startsWith('-')) return `unknown option ${arg}`;
+    else loose.push(arg);
+  }
+  if (loose.length !== 1 || !loose[0]) return loose.length ? 'one scene at a time' : 'which scene?';
+  return { ...a, scene: loose[0] };
+}
+
+function jsonOf(bytes: Uint8Array | undefined): Record<string, unknown> | undefined {
+  try {
+    const v: unknown = JSON.parse(new TextDecoder().decode(bytes));
+    return isRecord(v) ? v : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const listOf = (v: unknown): unknown[] => (Array.isArray(v) ? Array.from<unknown>(v) : []);
+
+/** The relative files a .gltf names (its buffers' and images' uri), decoded */
+function urisOf(json: Record<string, unknown>): string[] {
+  const uris = [...listOf(json.buffers), ...listOf(json.images)].flatMap((b) => {
+    const uri = isRecord(b) ? b.uri : undefined;
+    return typeof uri === 'string' && !/^[a-z][\w+.-]*:/i.test(uri) ? [decodeURIComponent(uri)] : [];
+  });
+  return [...new Set(uris)];
+}
+
+/** The picture's size the scene keeps (the editor's render settings: its scene's extras), within the limits */
+function sizeOf(json: Record<string, unknown>): [number, number] | undefined {
+  const first = listOf(json.scenes)[typeof json.scene === 'number' ? json.scene : 0];
+  const render = isRecord(first) && isRecord(first.extras) ? first.extras.render : undefined;
+  if (!isRecord(render)) return undefined;
+  const { width: w, height: h } = render;
+  if (typeof w !== 'number' || typeof h !== 'number' || !(w >= 16 && h >= 16)) return undefined;
+  const k = Math.min(1, MOST / Math.max(w, h));
+  return [Math.round(w * k), Math.round(h * k)];
+}

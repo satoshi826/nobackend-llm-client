@@ -10,6 +10,9 @@
 //     'bottom'; none: only its numbers), drawn in style ('shaded', 'wireframe' or 'points'), each size px square, in one image with each view
 //     named, and its numbers (engine: gltf-transform's module, sandbox/gltf-engine.ts, is the site's gltf-transform.js).
 //     window.view3dResult resolves to JSON: { image (a data: URL), report, missing }, or { error, report? }.
+//   - 'shot' (the shell's render): the scene through its camera called shot (none: its first), width × height px, as
+//     a PNG, lit by its own lights over a plain sky light (the view's sun where it has none), on its background colour
+//     where its extras give one. window.view3dResult resolves to JSON as for 'views': { image } or { error }.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -267,9 +270,48 @@ async function orbit(o) {
   draw();
 }
 
+async function shot(o) {
+  const gltf = await loadModel(o.model, []);
+  const cameras = gltf.cameras || [];
+  const camera = o.shot === undefined ? cameras[0] : cameras.find((c) => c.name === o.shot);
+  if (!camera) {
+    const names = cameras.map((c) => c.name).filter(Boolean);
+    return { error: (o.shot === undefined ? 'the scene has no camera' : 'the scene has no camera called ' + o.shot) + (names.length ? ': its cameras are ' + names.join(', ') : '') };
+  }
+  const width = Math.max(16, Math.min(2048, Math.round(o.width || 1280)));
+  const height = Math.max(16, Math.min(2048, Math.round(o.height || 960)));
+  const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+  renderer.setPixelRatio(1);
+  renderer.setSize(width, height);
+  const scene = new THREE.Scene();
+  const extras = gltf.scene.userData || {};
+  const back = extras.background;
+  scene.background = back && back.type === 'color' && Array.isArray(back.color) ? new THREE.Color().setRGB(back.color[0], back.color[1], back.color[2], THREE.LinearSRGBColorSpace) : new THREE.Color(BACKGROUND);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x8d929b, 1.5));
+  let lights = 0;
+  gltf.scene.traverse((x) => {
+    if (x.isLight) lights++;
+  });
+  if (!lights) {
+    const sun = new THREE.DirectionalLight(0xffffff, 1.5);
+    sun.position.set(3, 6, 4);
+    scene.add(sun);
+  }
+  scene.add(gltf.scene);
+  scene.updateMatrixWorld(true);
+  if (camera.isPerspectiveCamera) {
+    camera.aspect = width / height;
+    camera.updateProjectionMatrix();
+  }
+  renderer.render(scene, camera);
+  const image = renderer.domElement.toDataURL('image/png');
+  renderer.dispose();
+  return { image };
+}
+
 export function start(o) {
-  if (o.mode === 'views')
-    window.view3dResult = views(o).then(
+  if (o.mode === 'views' || o.mode === 'shot')
+    window.view3dResult = (o.mode === 'shot' ? shot(o) : views(o)).then(
       (r) => JSON.stringify(r),
       (e) => JSON.stringify({ error: message(e) })
     );

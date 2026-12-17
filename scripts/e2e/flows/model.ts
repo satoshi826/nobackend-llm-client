@@ -35,6 +35,7 @@ const io = new NodeIO().registerExtensions([...ALL_EXTENSIONS, ...APP_EXTENSIONS
 const doc = new Document();
 doc.createBuffer();
 placePart(doc, await io.read('table.glb'), 'table.glb');
+doc.getRoot().getDefaultScene().addChild(doc.createNode('Front').setTranslation([0, 0.9, 2.4]).setCamera(doc.createCamera('Front').setYFov(0.6)));
 const scatter = doc.createExtension(KHRMaterialsScatter).createScatter().setStrength(0.5);
 for (const m of doc.getRoot().listMaterials()) m.setExtension('KHR_materials_scatter', scatter);
 await io.write('scene.gltf', doc);
@@ -46,7 +47,7 @@ console.log('scene.gltf', back.getRoot().listExtensionsUsed().map((e) => e.exten
 export const model3d: Flow = {
   name: 'model-3d',
   label:
-    "with the sandbox's network on None: a node script imports three and its GLTFExporter by name and writes table.glb → gltf-transform inspect gives its numbers in meters and no warning → another imports glTF-Transform by name and what the app adds to it, places the table as a part in a scene, gives its wood KHR_materials_scatter and writes it as scene.gltf, which it reads back with the extension and the part's source → preview_3d shows it from four sides, its card showing the views → a page imports three and an addon by the same names → ask_user shows the model (with a picture of its view) and the page side by side; the model opens in the pane beside the chat and is edited there (a sphere added), and the answer, which says the user changed it, chosen and typed goes back as its result → opened from the Files tab it shows in a 3D view, turned by a drag and by its buttons, and its card then shows a picture of it",
+    "with the sandbox's network on None: a node script imports three and its GLTFExporter by name and writes table.glb → gltf-transform inspect gives its numbers in meters and no warning → another imports glTF-Transform by name and what the app adds to it, places the table as a part in a scene, gives its wood KHR_materials_scatter and writes it as scene.gltf, which it reads back with the extension and the part's source → render draws it through its camera into a PNG → preview_3d shows it from four sides, its card showing the views → a page imports three and an addon by the same names → ask_user shows the model (with a picture of its view) and the page side by side; the model opens in the pane beside the chat and is edited there (a sphere added), and the answer, which says the user changed it, chosen and typed goes back as its result → opened from the Files tab it shows in a 3D view, turned by a drag and by its buttons, and its card then shows a picture of it",
   async run({ page, url, a11y, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -76,6 +77,10 @@ export const model3d: Flow = {
     await send(page, bash('node scene.mjs'));
     await approval.getByRole('button', { name: 'Run', exact: true }).click();
     await latest(page).getByText(/scene\.gltf KHR_materials_scatter 0\.5 table table\.glb\s*\[saved: 2 files made\]/).waitFor({ timeout: 60_000 });
+    await settled(page);
+    // Drawn through its camera into a picture
+    await send(page, bash('render scene.gltf --shot Front --size 320x240'));
+    await latest(page).getByText(/wrote \/user\/table\/scene-Front\.png \(320×240 px\)\s*\[saved: 1 file made\]/).waitFor({ timeout: 60_000 });
     await settled(page);
 
     // A model that sees images gets the views

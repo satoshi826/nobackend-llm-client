@@ -3,13 +3,14 @@
 // sandbox's own commands that run code join the shell's commands here: python3 (python-command.ts), which asks the app
 // for Pyodide's files over the same port and the sandbox page (`page`) to start its Python worker, and node
 // (node-command.ts), whose run the page makes in a worker of its own, and whose --check the page parses; and curl
-// (curl-command.ts), over the network the page gives this worker. So do sqlite3, for SQLite's files, and
-// gltf-transform (gltf-command.ts), for its module.
+// (curl-command.ts), over the network the page gives this worker. So do sqlite3, for SQLite's files,
+// gltf-transform (gltf-command.ts), for its module, and render (render-command.ts), which the app draws.
 import { COMMANDS, FsError, makeShell, sqliteCommand, type SqlEngine } from '../src/lib/shell';
 import { OverlayFs } from './overlay';
 import type { CodeHost } from './code-command';
 import { curlCommand } from './curl-command';
 import { gltfCommand, loadGltfEngine, type GltfEngine } from './gltf-command';
+import { renderCommand } from './render-command';
 import { nodeCommand } from './node-command';
 import { pythonCommands, type PythonHost } from './python-command';
 import { loadSqlite } from './sqlite-engine';
@@ -25,6 +26,8 @@ import {
   type ParseScript,
   type PyodideFiles,
   type ReadRequest,
+  type RenderRequest,
+  type Shot,
   type ShellJob,
   type SqliteFiles,
   type WireResult
@@ -45,7 +48,7 @@ export interface PageLink {
 /** signal: the line is stopped, and ends with what it printed until then (exit status 143) */
 export async function runJob(job: ShellJob, port: MessagePort, page?: PageLink, signal = new AbortController().signal): Promise<WireResult> {
   /** What was asked, by number: each answer goes to the asking of its kind */
-  type Waiting = { data?(d: Uint8Array): void; pyodide?(f: PyodideFiles): void; sqlite?(f: SqliteFiles): void; gltf?(f: Blob): void; reject(e: Error): void };
+  type Waiting = { data?(d: Uint8Array): void; pyodide?(f: PyodideFiles): void; sqlite?(f: SqliteFiles): void; gltf?(f: Blob): void; png?(f: Blob): void; reject(e: Error): void };
   const waiting = new Map<number, Waiting>();
   let last = 0;
   port.onmessage = (e: MessageEvent) => {
@@ -57,10 +60,11 @@ export async function runJob(job: ShellJob, port: MessagePort, page?: PageLink, 
     else if ('pyodide' in d) w.pyodide?.(d.pyodide);
     else if ('sqlite' in d) w.sqlite?.(d.sqlite);
     else if ('gltf' in d) w.gltf?.(d.gltf);
+    else if ('png' in d) w.png?.(d.png);
     else if ('error' in d) w.reject(new Error(d.error));
     else w.reject(new FsError(d.code, d.message));
   };
-  const ask = (m: Omit<ReadRequest, 'n'> | { pyodide: true } | { sqlite: true } | { gltf: true }, w: Waiting) => {
+  const ask = (m: Omit<ReadRequest, 'n'> | { pyodide: true } | { sqlite: true } | { gltf: true } | Omit<RenderRequest, 'n'>, w: Waiting) => {
     waiting.set(++last, w);
     port.postMessage({ n: last, ...m });
   };
@@ -68,6 +72,7 @@ export async function runJob(job: ShellJob, port: MessagePort, page?: PageLink, 
   const pyodide = () => new Promise<PyodideFiles>((pyodide, reject) => ask({ pyodide: true }, { pyodide, reject }));
   const sqliteFiles = () => new Promise<SqliteFiles>((sqlite, reject) => ask({ sqlite: true }, { sqlite, reject }));
   const gltfFile = () => new Promise<Blob>((gltf, reject) => ask({ gltf: true }, { gltf, reject }));
+  const draw = (shot: Shot) => new Promise<Blob>((png, reject) => ask({ render: shot }, { png, reject }));
   try {
     const fs = new OverlayFs(job.tree, job.scratch, read);
     const missing = new Map(Object.entries(job.missing));
@@ -79,7 +84,7 @@ export async function runJob(job: ShellJob, port: MessagePort, page?: PageLink, 
     const code = job.languages.length ? codeCommands(job.languages, { mode: job.code, record: (s) => scripts.push(s), first: ['/user', ...job.scratch] }, page, pyodide) : [];
     let reachesWeb = false;
     const curl = job.curl ? [curlCommand({ mode: job.code, reached: () => (reachesWeb = true), ...(page?.fetch ? { fetch: page.fetch } : {}) })] : [];
-    const shell = makeShell({ commands: [...COMMANDS, sqlite, gltf, ...code, ...curl], missing: (name) => missing.get(name), limits: job.limits });
+    const shell = makeShell({ commands: [...COMMANDS, sqlite, gltf, renderCommand(draw), ...code, ...curl], missing: (name) => missing.get(name), limits: job.limits });
     const r = await shell.run(job.line, { fs, cwd: job.cwd, env: job.env, tty: job.tty, signal });
     return { ...r, changes: fs.changes(), scripts, ...(reachesWeb ? { reachesWeb: true as const } : {}) };
   } catch (e) {

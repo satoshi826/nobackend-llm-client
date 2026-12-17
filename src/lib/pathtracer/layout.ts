@@ -143,8 +143,9 @@ export const HEADER_WORDS = 20;
 export const HEADER = {
   // lightCount, an integer: the number of emitting triangles
   instances: 0, materials: 1, lights: 2, lightCount: 3,
-  // totalPower: the emitting triangles'. skyChance: the chance that a point on a light is looked for in the
-  // environment map. punctualCount, an integer: the number of point, spot and directional lights
+  // totalPower: the emitting triangles' and the environment map's, which a triangle is picked by its share of.
+  // skyChance: the chance that a point on a light is looked for in the environment map. punctualCount, an integer:
+  // the number of point, spot and directional lights
   totalPower: 4, epsilon: 5, skyChance: 6, punctualCount: 7,
   // The environment's radiance. areaCount, an integer: the number of rectangles of light
   environment: 8, areaCount: 11,

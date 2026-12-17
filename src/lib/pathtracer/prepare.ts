@@ -508,7 +508,7 @@ function writeTables(scene: Scene, geometry: Geometry, emitters: Emitter[], sky:
   const skyPower = sky ? (luminance(scene.environment) * sky.picked * Math.PI * extent * extent) / 4 : 0;
   const skyChance = skyPower > 0 ? skyPower / (skyPower + totalPower) : 0;
   put(words, 0, HEADER, { ...where, lightCount: emitters.length, punctualCount: punctual.length, areaCount: rectangles.length });
-  put(floats, 0, HEADER, { totalPower: totalPower / (1 - skyChance), epsilon: extent * 1e-5, skyChance, environment: scene.environment });
+  put(floats, 0, HEADER, { totalPower: totalPower + skyPower, epsilon: extent * 1e-5, skyChance, environment: scene.environment });
 
   geometry.instances.forEach((instance, i) => {
     const b = where.instances + i * INSTANCE_WORDS;
@@ -660,10 +660,7 @@ export interface Tables {
   punctualCount: number;
   /** Rectangles of light: two triangles each, the last of the emitting triangles */
   areaCount: number;
-  /**
-   * Sum over the lights of luminance × area, over the chance that a triangle is looked at: a light is chosen in
-   * proportion to its share
-   */
+  /** The emitting triangles' luminance × area, summed, and the sky's power: a triangle is picked by its share of it */
   totalPower: number;
   /** Hits nearer than this to a ray's start are not hits */
   epsilon: number;

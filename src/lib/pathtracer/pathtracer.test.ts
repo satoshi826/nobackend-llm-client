@@ -978,6 +978,12 @@ describe('the environment map', () => {
     }
   });
 
+  it('adds its power to the emitting triangles\', a number also where it is the only light', () => {
+    const power = (scene: Scene): number => readTables(prepareScene(scene).tables).totalPower;
+    expect(power({ ...furnace('diffuse', 8, 4).scene, environmentMap: skyMap(64, 32) })).toBeGreaterThan(0);
+    expect(power({ ...cornell().scene, environment: [1, 1, 1], environmentMap: skyMap(64, 32) })).toBeGreaterThan(power(cornell().scene));
+  });
+
   it('picks directions where the sky is brighter than its mean: the densities sum to 1, and that part of the sky is found alike evenly and by picking', () => {
     const { table } = environmentTable(skyMap(64, 32));
     const e = { floats: new Float32Array(table), words: new Uint32Array(table), start: 0 };

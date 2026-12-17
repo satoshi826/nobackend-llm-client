@@ -6,10 +6,10 @@ Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it 
 
 | Sent with every request | Tokens |
 | --- | --- |
-| Tool definitions (6) | 1275 |
+| Tool definitions (6) | 1310 |
 | System prompt | 159 |
 | Messages (text) | 466 |
-| Total | 1900 |
+| Total | 1935 |
 
 ## System prompt
 
@@ -145,10 +145,10 @@ Run a bash command line on the files you reach: the working folder (where it sta
 }
 ```
 
-### write_file (330 tokens)
+### write_file (365 tokens)
 
 ```
-Write a text file: a new file, or the whole new text of one there is. Use it for a document or deliverable the user asks for (a report, notes, a translation, a table, code) or an answer too long for a chat message; answer short questions in the chat. To change part of a file, use edit_file. Write Markdown (.md) unless another format fits better. An .html or .svg file opens as a page in a sandbox: it loads the files of its site by relative path (CSS, JavaScript modules, images), and from the web (CDN scripts, web fonts, APIs) what the user lets the sandbox reach (Settings → Running code): any https address, only the sites the user allows (the library CDNs, such as cdn.jsdelivr.net, unpkg.com and esm.sh, at first; the user is asked about another), or nothing. Its site is the nearest folder above it with an index.html, else its own folder, so put index.html at the top of a multi-file page. Its localStorage is kept in localStorage.json at the top of its site, a JSON object of strings you can read and edit; IndexedDB and cookies are not available.
+Write a text file: a new file, or the whole new text of one there is. Use it for a document or deliverable the user asks for (a report, notes, a translation, a table, code) or an answer too long for a chat message; answer short questions in the chat. To change part of a file, use edit_file. Write Markdown (.md) unless another format fits better. An .html or .svg file opens as a page in a sandbox: it loads the files of its site by relative path (CSS, JavaScript modules, images), and from the web (CDN scripts, web fonts, APIs) what the user lets the sandbox reach (Settings → Running code): any https address, only the sites the user allows (the library CDNs, such as cdn.jsdelivr.net, unpkg.com and esm.sh, at first; the user is asked about another), or nothing. Its site is the nearest folder above it with an index.html, else its own folder, so put index.html at the top of a multi-file page. Its localStorage is kept in localStorage.json at the top of its site, a JSON object of strings you can read and edit; IndexedDB and cookies are not available. To show the user a file in your answer, put a link to it alone on its line, as [Kitchen scene](scene.gltf): it shows as a card of the file.
 ```
 
 ```json

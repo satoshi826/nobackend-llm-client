@@ -1,5 +1,5 @@
 // Ray traversal on the CPU, behind two functions: the nearest hit, and whether anything is in the way.
-// gpu/shader.ts holds the same steps in WGSL.
+// gpu/wgsl/traverse.ts holds the same steps in WGSL.
 import { leafItems, MAX_DEPTH, NODE_WORDS } from '../bvh.ts';
 import { asWords, INSTANCE_WORDS, materialAt, readTables, TRIANGLE_WORDS, type PreparedScene, type Tables } from '../prepare.ts';
 import { baseColorAt } from '../texture.ts';

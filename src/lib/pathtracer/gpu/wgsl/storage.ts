@@ -1,0 +1,136 @@
+// What every module of the shader starts with: the uniform block, the buffers of the scene and of the paths, and
+// what the functions pass each other behind their arguments
+
+/**
+ * The side, in pixels, of the square blocks the kernels keep their paths by, and the threads of a group: one
+ * block. 64 is a whole number of the units every GPU runs threads in (16, 32 or 64 at a time); a GPU that runs
+ * 128 at a time may do better with another size, so the two numbers are here and nowhere else.
+ */
+export const BLOCK = 8;
+export const GROUP = BLOCK * BLOCK;
+/** Bytes of a path's state */
+export const PATH_BYTES = 64;
+
+/** The most groups of threads a render keeps paths for (the pool of paths: this many times GROUP at most) */
+export const MAX_GROUPS = 16384;
+/** Bytes of the counters at the start of the paths' buffer, and of all that is before the paths: the groups' blocks too */
+export const COUNTER_BYTES = 32;
+export const PATH_HEADER_BYTES = COUNTER_BYTES + MAX_GROUPS * 4;
+/** Where among the counters a step's own start: the blocks handed out, its passes, and the idle ones at its end */
+export const STEP_OFFSET = 16;
+/** Bytes of the uniform block */
+export const PARAMS_BYTES = 128;
+
+// A feature a scene may not use stands behind this test. FEATURES is set when the pipeline is made, so what the test
+// guards is not in the compiled shader of a scene without the feature: unused code was measured to cost up to 3%.
+// FEATURES comes from the scene alone (prepare.ts), so one scene always has one shader and the same bits. A feature's
+// code runs only for a material that uses it, but the compiler rounds the rest differently once it is there: built
+// with more features a scene's image differs in the last bits (measure.ts determinism says by how much).
+export const has = (feature: number): string => `(FEATURES & ${feature}u) != 0u`;
+
+export const STORAGE = /* wgsl */ `
+// The FEATURE_ bits (prepare.ts) the shader is built with
+override FEATURES: u32 = 0u;
+
+struct Params {
+  camPos: vec3f, width: u32,
+  camRight: vec3f, height: u32,
+  camUp: vec3f, samples: u32,
+  camForward: vec3f, maxBounces: u32,
+  rrStart: u32, seed: u32, frame: u32, mitsuba: u32,
+  // The light's kernel's: the first round of its stretch (LIGHT)
+  firstRound: u32, unused: u32,
+  // What this dispatch advances: slots of the pool of paths (KERNEL), pixels (GUIDES), paths of the stretch (LIGHT)
+  sliceStart: u32, sliceCount: u32,
+  // bit 0: independent random numbers (not the Sobol sequence). Bits 8 to 15: how many rows of the wavelengths' table
+  // away a photon's wavelength may be from that of the path that gathers it (FEATURE_CAUSTICS)
+  flags: u32,
+  // The lens' radius and the distance of the plane it keeps sharp (FEATURE_LENS)
+  lens: f32, focus: f32,
+  // The paths the light's kernel sends for each pixel and sample (FEATURE_CAUSTICS)
+  lightPaths: f32,
+  // The photons of the sample's stretch of rounds (FEATURE_CAUSTICS): the radius they are gathered in, the cell of
+  // the cells' buffer their grid starts at, and what a photon's light is worth there, 1 / (π radius² × the stretch's
+  // paths)
+  radius: f32, gridBase: u32, gatherScale: f32,
+}
+
+struct Node { lo: vec3f, link: u32, hi: vec3f, count: u32 }
+
+// A way from the end of a path's segment to a light, and what it brings where nothing is in the way. key: the
+// ray's own number for what is drawn by chance along it; 0, there is no such way
+struct Shadow {
+  wi: vec3f,
+  dist: f32,
+  brings: vec3f,
+  key: u32,
+}
+
+// One path for each slot of the pool. bounce 0: the next sample of the slot's pixel has not started.
+struct Path {
+  origin: vec3f, bounce: u32,
+  direction: vec3f, lastPdf: f32,
+  throughput: vec3f, instance: u32,
+  radiance: vec3f, triangle: u32,
+}
+
+// The pool of paths: a fixed number of slots, a group of ${GROUP} for each group of threads. A group works on one
+// block of ${BLOCK}×${BLOCK} pixels until all of them have their samples, then takes the next block (plan): the
+// memory does not grow with the image.
+struct PathBuffer {
+  // Groups that hold a block with samples still to do, counted by plan in each pass
+  busy: atomic<u32>,
+  // Paths with a way to a light to follow in this dispatch
+  queued: atomic<u32>,
+  // Samples left out because they were not finite
+  dropped: atomic<u32>,
+  // Rays given up after MAX_STEPS nodes
+  cutoff: atomic<u32>,
+  // Of the step (every block once, to params.samples): the blocks handed out, the passes done, and how many passes
+  // at its end found no group with work
+  next: atomic<u32>,
+  passes: u32,
+  idle: u32,
+  unused: u32,
+  // The block each group holds, plus one (0: none)
+  blocks: array<u32, ${MAX_GROUPS}>,
+  paths: array<Path>,
+}
+
+@group(0) @binding(0) var<uniform> params: Params;
+@group(0) @binding(1) var<storage, read> nodes: array<Node>;
+@group(0) @binding(2) var<storage, read> triangles: array<vec4f>;
+@group(0) @binding(3) var<storage, read> attributes: array<vec4f>;
+@group(0) @binding(4) var<storage, read> tables: array<vec4f>;
+@group(0) @binding(5) var<storage, read_write> state: PathBuffer;
+// r, g, b summed over the samples done, and their number
+@group(0) @binding(6) var<storage, read_write> accum: array<vec4f>;
+// One layer for each texture, 8 bits a channel, colour sRGB-encoded
+@group(0) @binding(7) var textures: texture_2d_array<f32>;
+
+const NONE = 0xffffffffu;
+const INF = 3.0e38;
+const PI = 3.14159265358979;
+// A path's instance after it crossed a pane (FEATURE_PANES): its triangle then holds how far along its ray the pane is
+const PANE = 0xfffffffeu;
+
+var<private> steps: u32;
+var<private> cutoffs: u32;
+// What tells a ray's random numbers from another's, for surfaces that are there for a share of the rays
+var<private> rayKey: u32;
+// Panes (FEATURE_PANES): how far along the ray a hit must be at least (a path that crossed one goes on beyond it),
+// and, on a way to a light, whether a pane lets the way go on, and what the panes passed let through
+var<private> rayStart: f32;
+var<private> passPanes: bool;
+var<private> passed: vec3f;
+// The light's kernel: the row of WAVELENGTHS + 1 its path carries since it met glass that bends colours apart (0: all
+// colours; FEATURE_DISPERSION), by which shadeFor bends it
+var<private> lightWave: u32;
+// Surfaces with one side (FEATURE_SIDES) are not there for a ray that meets them from the other, and a ray back the
+// same way meets that side: the picture is what the path's kernel sees, so a path of the light's kernel that passed
+// one is not in it, and one of the path's kernel is its own alone (FEATURE_CAUSTICS). sideAt: how far along the last
+// walk through the trees the nearest such surface lies (INF: none). lampOwns: the path's kernel's shares of the light
+// its two ways to a light bring (lit), where a way that passes such a surface brings all of it.
+var<private> sideAt: f32;
+var<private> lampOwns: vec2f;
+`;

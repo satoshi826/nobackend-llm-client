@@ -1,6 +1,6 @@
 // The surface's scattering, in the frame where the shading normal is +z. wo points away from the surface towards
 // where the path came from (z > 0), wi towards where it goes: z > 0 where the surface reflects, z < 0 where glass
-// lets the light through. gpu/shader.ts holds the same formulas in WGSL.
+// lets the light through. gpu/wgsl/bsdf.ts holds the same formulas in WGSL.
 import { dielectric, sheenLobe } from '../albedo.ts';
 import { luminance } from '../prepare.ts';
 import { add, at, dot, normalize, scale, type Vec3 } from '../vec.ts';

@@ -164,7 +164,7 @@ What was kept, each with the same bits run to run (`measure.ts determinism`: all
 - **Paths kept block by block of 8×8 pixels** (−4.5%, the same bits): a group's 64 threads trace neighbours.
   Camera rays of one block take about the same number of nodes, so the threads wait less for each other (pixels
   shuffled: 14.5 ms a pass of camera rays; rows: 8.4; blocks: 7.3). The two sizes are constants in one place
-  (`BLOCK`, `GROUP` in `gpu/shader.ts`).
+  (`BLOCK`, `GROUP` in `gpu/wgsl/storage.ts`).
 - **Sky directions picked only where the sky is brighter than its mean** (Karlík et al. 2019). The directions a
   surface scatters into find the even part of a sky; an even sky is not picked from at all and costs no shadow
   ray. Sponza under a white picture: 109.5 → 70.8 ms with 8% more noise a pixel (time × variance −25%); the sky
@@ -191,7 +191,7 @@ What was kept, each with the same bits run to run (`measure.ts determinism`: all
 
 - **A segment's work as three kernels** (−27% over the scenes against one kernel that did the whole segment). The
   walk through the trees for the paths' rays, the surfaces, the walk for the ways to a light: each a kernel over
-  the paths (`trace`, `shade`, `shadow` in `gpu/shader.ts`), 96 bytes a path between them.
+  the paths (`trace`, `shade`, `shadow` in `gpu/wgsl/kernels.ts`), 96 bytes a path between them.
   - Small kernels: the walk's loop has few values to keep alive around it.
   - The third kernel works only on the paths that have a way to follow, packed into a line: its groups of
     threads are full of work or have none (8% less time than with all paths in it; that walk is a fifth to a third of the time where

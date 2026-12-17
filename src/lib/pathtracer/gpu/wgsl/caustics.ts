@@ -1,0 +1,217 @@
+// Caustics: the links, and how the path's kernel and the light's share a path between them
+import { CAUSTIC_ROUGHNESS, FEATURE_CAUSTICS, FEATURE_CAUSTIC_LAMPS, FEATURE_SCATTER, FEATURE_TRANSMISSION, LIGHT_WORDS } from '../../prepare.ts';
+import { GATHERED } from './photons.ts';
+import { has } from './storage.ts';
+
+export const CAUSTICS = /* wgsl */ `
+// ---- caustics: the light that leaves a lamp, meets a mirror or clear glass first (a link) and reaches the eye
+// Two kernels find it: the path's, which must find the lamp from the link, and the light's (LIGHT), which follows it
+// from the lamp and joins every rough surface after the link to the eye. Each such path is shared by the densities
+// with which the two would make it, both worked out from the same numbers, so none is counted twice or lost: the
+// eye's, with which it saw the first surface and left it (eyeBits), and the lamp's, with which the light's kernel
+// picked the point on the lamp and the direction to the first link (lampDensity; sizedSunDensity for a sun with a
+// size, punctualDensity for a light without one). A path whose first surface is a link is the path's kernel's alone: joined there the light's kernel would
+// weigh a surface that sends light almost one way only. So is one that passed a surface with one side (sideAt).
+// But one more kind of path belongs to the light's kernel whole: camera, one or more links, rough surfaces (links
+// between them or not), one or more links, a lamp it covers. The light's kernel leaves a photon at the first rough
+// surface after its links; a path from the camera that met only links before a rough surface gathers there, and at
+// every rough surface after it, the photons of its sample's stretch of rounds within a radius (gathered), and leaves
+// to them what it finds from each through links only to such a lamp: no join reaches such a path's surfaces, and its
+// own chance of meeting a small lamp through links from them is a rare, very bright sample.
+
+// A surface is a link when its material is smooth and a metal or glass, by the material's own numbers and not its
+// textures: prepare.ts (causticLink) says the same, and tells the light's kernel where the links are
+fn causticLink(material: u32) -> bool {
+  var clear = false;
+  if (${has(FEATURE_TRANSMISSION)}) { clear = tables[material + 4u].w > 0.5; }
+  // Glass that scatters inside is not one: the light's kernel has no medium
+  if (${has(FEATURE_SCATTER)}) { clear = clear && !(tables[material + 16u].w > 0.0 && bitcast<u32>(tables[material + 5u].y) == 0u); }
+  return tables[material + 1u].w < ${CAUSTIC_ROUGHNESS} && (tables[material].w > 0.5 || clear);
+}
+
+// The balls around the links (prepare.ts): how many there are, and where the first is in the tables. Before them:
+// the power the light's kernel picks its lamps by.
+fn linkBalls() -> vec2u {
+  let at = tableWord(19u) >> 2u;
+  return vec2u(bitcast<u32>(tables[at].x), at + 1u);
+}
+
+// The cone of directions from a point to a ball: its axis, and 1 − the cosine of its half angle (2 from inside the
+// ball: every direction)
+fn coneTo(start: vec3f, ball: vec4f) -> vec4f {
+  let to = ball.xyz - start;
+  let d2 = dot(to, to);
+  let r2 = ball.w * ball.w;
+  if (!(d2 > r2)) { return vec4f(0.0, 0.0, 1.0, 2.0); }
+  // (without the loss of 1 − sqrt(1 − x) for a small ball)
+  let x = r2 / d2;
+  return vec4f(to / sqrt(d2), x / (1.0 + sqrt(1.0 - x)));
+}
+
+// Whether a direction is in a cone: by the sine, which keeps its digits in a narrow one
+fn inCone(direction: vec3f, cone: vec4f) -> bool {
+  let across = cross(direction, cone.xyz);
+  return cone.w >= 2.0 || (dot(direction, cone.xyz) > 0.0 && dot(across, across) <= cone.w * (2.0 - cone.w));
+}
+
+// The density over solid angle with which the light's kernel aims from a point in a direction (LIGHT, aimFrom): the
+// number of the balls' cones it is in over the sum of their solid angles
+fn aimDensity(start: vec3f, direction: vec3f) -> f32 {
+  let balls = linkBalls();
+  var sum = 0.0;
+  var count = 0u;
+  for (var i = 0u; i < balls.x; i++) {
+    let cone = coneTo(start, tables[balls.y + i]);
+    sum += cone.w;
+    count += u32(inCone(direction, cone));
+  }
+  return f32(count) / (2.0 * PI * sum);
+}
+
+// The density with which the light's kernel leaves an emitting triangle at a point, towards a direction at 'cosine'
+// to its normal: the point's over the area (by the luminance its material emits), the direction's over solid angle,
+// turned into one over the area across the direction
+fn lampDensity(at: vec3f, toward: vec3f, cosine: f32, emitted: f32) -> f32 {
+  return PI * emitted / tables[(tableWord(19u) >> 2u)].y * aimDensity(at, toward) / abs(cosine);
+}
+
+// The density with which the light's kernel reaches a point on a link from a light without a size (but for its
+// density of leaving the link, which the path's kernel's of looking for the light from there stands for): from a
+// point or spot light at 'dist' the direction's over the area across it, from the sun (dist INF) the point's over
+// the plane across the sun
+fn punctualDensity(at: vec3f, wi: vec3f, dist: f32) -> f32 {
+  if (dist == INF) { return sunDensity(at, -wi); }
+  return aimDensity(at + wi * dist, -wi) / (dist * dist);
+}
+
+// The density over the plane across the sun ('along': its direction) with which the light's kernel starts a path on
+// the line through a point (LIGHT): the number of the balls' discs the line passes through over their areas
+fn sunDensity(at: vec3f, along: vec3f) -> f32 {
+  let balls = linkBalls();
+  var area = 0.0;
+  var count = 0u;
+  for (var i = 0u; i < balls.x; i++) {
+    let ball = tables[balls.y + i];
+    let off = at - ball.xyz;
+    let across = off - along * dot(off, along);
+    area += ball.w * ball.w;
+    count += u32(dot(across, across) <= ball.w * ball.w);
+  }
+  return f32(count) / (PI * area);
+}
+
+// The density with which the light's kernel starts a path from the environment map's picture (SKY_LAMP_PEAK) on
+// the line through a point, going 'along': the picture's chance among the lamps, the direction's over solid angle,
+// and the point's over the plane across it (sunDensity)
+fn skyLampDensity(sky: u32, at: vec3f, along: vec3f) -> f32 {
+  let header = tables[tableWord(19u) >> 2u];
+  return header.z / header.y * skyPdf(sky, skyward(-along)) * sunDensity(at, along);
+}
+
+// The vector with the coordinates 'local' in a frame around n
+fn around(n: vec3f, local: vec3f) -> vec3f {
+  let sgn = select(-1.0, 1.0, n.z >= 0.0);
+  let fa = -1.0 / (sgn + n.z);
+  let fb = n.x * n.y * fa;
+  return vec3f(1.0 + sgn * n.x * n.x * fa, sgn * fb, -sgn * n.x) * local.x + vec3f(fb, sgn + n.y * n.y * fa, -n.y) * local.y + n * local.z;
+}
+
+// What a lamp is chosen by: about the light it sends out. The sun's by the disc the scene shows it.
+fn lampPower(lb: u32, extent: f32) -> f32 {
+  let color = luminance(tables[lb + 3u].xyz);
+  if (bitcast<u32>(tables[lb + 2u].w) == 2u) { return color * PI * extent * extent / 4.0; }
+  return color * 4.0 * PI;
+}
+
+// A direction to a sun with a size, every one in its disc alike: 'towards' its middle, w 1 − the cosine of its half
+// angle. Its density over solid angle is 1 / (2π w).
+fn sunPoint(towards: vec3f, w: f32, u1: f32, u2: f32) -> vec3f {
+  let t = u1 * w;
+  let sine = sqrt(t * (2.0 - t));
+  let phi = 2.0 * PI * u2;
+  return normalize(around(towards, vec3f(sine * cos(phi), sine * sin(phi), 1.0 - t)));
+}
+
+// The density with which the light's kernel starts a path from a sun with a size (its record at lb) on the line
+// through a point, going 'along': the sun's chance among the lamps, the direction's over solid angle, and the point's
+// over the plane across it (sunDensity)
+fn sizedSunDensity(lb: u32, at: vec3f, along: vec3f) -> f32 {
+  return lampPower(lb, tables[1].y * 1.0e5) / tables[tableWord(19u) >> 2u].y * 0.5 / (PI * tables[lb + 2u].x) * sunDensity(at, along);
+}
+
+// The path's kernel's share of a sun with a size (its record at lb) that its own ray finds from a point, from the
+// path's bounce word, as causticOwn has it for an emitting triangle
+fn sunOwn(word: u32, lb: u32, at: vec3f, toward: vec3f) -> f32 {
+  if ((word >> 31u) == 0u || (word & 0x7fu) < 2u) { return 1.0; }
+  let share = (word >> 16u) & 0x7fffu;
+  if (share == ${GATHERED}u) { return 0.0; }
+  return 1.0 - causticWeight(share, sizedSunDensity(lb, at, -toward));
+}
+
+// What the suns with a size send along a ray that leaves 'origin' going 'direction' and meets nothing. Each is weighed
+// against looking for it from there in its disc as though it were the light always picked: the two weights still add
+// up to 1, since a disc that rises above a surface is always among the lights picked there (the chance itself counts
+// in that way's light only). After a link the light's kernel has a share (sunOwn).
+fn sunsSeen(word: u32, lastPdf: f32, origin: vec3f, direction: vec3f) -> vec3f {
+  let first = (tableWord(2u) >> 2u) + tableWord(3u) * ${LIGHT_WORDS / 4}u;
+  var sum = vec3f(0.0);
+  for (var i = 0u; i < tableWord(7u); i++) {
+    let lb = first + i * ${LIGHT_WORDS / 4}u;
+    let w = tables[lb + 2u].x;
+    if (bitcast<u32>(tables[lb + 2u].w) != 2u || !(w > 0.0) || !inCone(direction, vec4f(-tables[lb + 1u].xyz, w))) { continue; }
+    var weight = 1.0;
+    if (lastPdf >= 0.0) { weight = powerHeuristic(lastPdf, 0.5 / (PI * w)); }
+    if (${has(FEATURE_CAUSTICS)}) { weight *= sunOwn(word, lb, origin, direction); }
+    // Its radiance: what arrives on a surface that faces it over π sin² of the half angle
+    sum += tables[lb + 3u].xyz * (weight / (PI * w * (2.0 - w)));
+  }
+  return sum;
+}
+
+// The photons' share of the sky's picture in a direction the table picks with the density pdf (gathered): all of
+// it where the picture is far brighter than its mean, none where the table never picks it. The rest is the path's
+// kernel's, and a photon carries no more than 4π times the radiance over its chance.
+fn gatherSkyShare(pdf: f32) -> f32 {
+  return pdf / (pdf + ${1 / (4 * Math.PI)});
+}
+
+// The path's kernel's share of the sky's picture its own ray finds after leaving a point, from the path's bounce
+// word, as causticOwn has it for an emitting triangle
+fn causticSkyOwn(word: u32, sky: u32, at: vec3f, toward: vec3f) -> f32 {
+  if ((word >> 31u) == 0u || (word & 0x7fu) < 2u || !(tables[tableWord(19u) >> 2u].z > 0.0)) { return 1.0; }
+  let share = (word >> 16u) & 0x7fffu;
+  if (share == ${GATHERED}u) { return 1.0 - gatherSkyShare(skyPdf(sky, skyward(toward))); }
+  return 1.0 - causticWeight(share, skyLampDensity(sky, at, -toward));
+}
+
+// The density with which the path's kernel sees a point first and leaves it towards the light (pdf: the direction's),
+// over the area across its way to the camera and for the whole film (causticWeight counts the light's paths for each
+// pixel): as a number of 15 bits, of its logarithm, so that it fits in the bounce word. From the camera's centre, also
+// with a lens.
+fn eyeBits(at: vec3f, pdf: f32) -> u32 {
+  let to = at - params.camPos;
+  let d2 = dot(to, to);
+  let cosine = dot(to, params.camForward) / sqrt(d2);
+  let film = 4.0 * length(params.camRight) * length(params.camUp);
+  let density = pdf / (film * cosine * cosine * cosine * d2);
+  return u32(clamp((log2(density) + 64.0) * 256.0, 0.0, ${GATHERED - 1}.0));
+}
+
+// The light's kernel's share of a path, from the two densities (power heuristic), its paths for each of the path's
+// kernel's counted
+fn causticWeight(bits: u32, lamp: f32) -> f32 {
+  let ratio = params.lightPaths * lamp / exp2(f32(bits) * ${1 / 256} - 64.0);
+  return select(1.0 / (1.0 + 1.0 / (ratio * ratio)), 0.0, !(ratio > 0.0));
+}
+
+// The path's kernel's share of an emitting triangle its own ray finds at a point, from a path's bounce word: its
+// scatterings so far, above them the eye's density (eyeBits), and in the top bit whether the surface it left is a
+// link. All of it, but where the light's kernel finds the path too: after a link, two scatterings or more from the
+// eye; none after links that follow a rough surface the path gathered at.
+fn causticOwn(word: u32, at: vec3f, toward: vec3f, cosine: f32, emitted: f32) -> f32 {
+  if (!(${has(FEATURE_CAUSTIC_LAMPS)}) || (word >> 31u) == 0u || (word & 0x7fu) < 2u) { return 1.0; }
+  let share = (word >> 16u) & 0x7fffu;
+  if (share == ${GATHERED}u) { return 0.0; }
+  return 1.0 - causticWeight(share, lampDensity(at, toward, cosine, emitted));
+}
+`;

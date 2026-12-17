@@ -1,6 +1,6 @@
 // How much of the light the microfacets send back after one reflection. Light that meets a second facet is lost to
 // the single-reflection formulas (more the rougher the surface, up to half of it), so a surface darkens where a real
-// one does not. With this table the renderers give that light back (cpu/bsdf.ts, gpu/shader.ts).
+// one does not. With this table the renderers give that light back (cpu/bsdf.ts, gpu/wgsl/bsdf.ts).
 //
 // For a view direction (the cosine of its angle to the normal) and a roughness the table holds two numbers, for
 // facets that reflect everything:

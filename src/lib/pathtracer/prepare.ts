@@ -110,7 +110,7 @@ export const FEATURE_PANES = 2 ** 31;
  */
 export const EXTRA_WORDS = 20;
 /**
- * The scene has links (causticLink) and a lamp the light's kernel covers (gpu/shader.ts LIGHT): that kernel finds
+ * The scene has links (causticLink) and a lamp the light's kernel covers (gpu/wgsl/light.ts): that kernel finds
  * the light that meets a link first, and the path's kernel leaves it its share; it leaves photons at the first rough
  * surface after links, which the paths that see that surface through links gather. The lamps it covers: every point,
  * spot and directional light, and with FEATURE_CAUSTIC_LAMPS the surfaces that emit. Not among ALL_FEATURES: a scene without
@@ -174,7 +174,7 @@ const scatterStrength = (material: Material): number => (material.scatterColor &
 /**
  * The share of the light one scattering passes on, from the share the solid shows after many (the multiscatter
  * colour times the strength) and the anisotropy: KHR_materials_scatter's inversion, after Kulla and Conty 2017
- * (gpu/shader.ts singleScatter)
+ * (gpu/wgsl/media.ts singleScatter)
  */
 export function singleScatterAlbedo(albedo: number, anisotropy: number): number {
   if (!(albedo > 0)) return 0;

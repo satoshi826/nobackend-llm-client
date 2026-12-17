@@ -7,7 +7,15 @@
 import { ALL_FEATURES, FEATURE_CACHE, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, FEATURE_LENS, prepareScene, type PreparedScene } from '../prepare.ts';
 import { cameraBasis, type Camera, type RenderOptions, type Scene } from '../scene.ts';
 import { at } from '../vec.ts';
-import { BLOCK, CACHE_CELLS, CACHE_JUDGED, CACHE_JUDGE_PIXELS, CACHE_JUDGE_UNIT, CACHE_LEAVES, CELL_BYTES, COUNTER_BYTES, FUNCTIONS, GATHER_CELLS, GATHER_PHOTONS, GROUP, GUIDES, KERNEL, LIGHT, MAX_BOUNCES, MAX_GROUPS, SPLAT_UNIT, PARAMS_BYTES, PATH_BYTES, PATH_HEADER_BYTES, PRESENT, STEP_OFFSET, WORK_BYTES } from './shader.ts';
+import { CACHE_CELLS, CACHE_JUDGED, CACHE_JUDGE_PIXELS, CACHE_JUDGE_UNIT, CACHE_LEAVES } from './wgsl/cache.ts';
+import { GUIDES } from './wgsl/guides.ts';
+import { FUNCTIONS } from './wgsl/index.ts';
+import { KERNEL, WORK_BYTES } from './wgsl/kernels.ts';
+import { LIGHT, SPLAT_UNIT } from './wgsl/light.ts';
+import { MAX_BOUNCES } from './wgsl/path.ts';
+import { CELL_BYTES, GATHER_CELLS, GATHER_PHOTONS } from './wgsl/photons.ts';
+import { PRESENT } from './wgsl/present.ts';
+import { BLOCK, COUNTER_BYTES, GROUP, MAX_GROUPS, PARAMS_BYTES, PATH_BYTES, PATH_HEADER_BYTES, STEP_OFFSET } from './wgsl/storage.ts';
 
 /** The most samples a pixel takes: its sum is a 32-bit float, and past this the last samples would be rounded away */
 export const MAX_SAMPLES = 65536;
@@ -56,7 +64,7 @@ export interface Schedule {
  */
 export const CAUSTIC_PATHS = 0.5;
 /**
- * The radius the paths of the eye gather photons in (shader.ts gathered) in the first stretch of rounds: this many
+ * The radius the paths of the eye gather photons in (wgsl/photons.ts gathered) in the first stretch of rounds: this many
  * pixels as wide as one is at the distance of the nearest links' middle. Stretch by stretch its square shrinks by
  * (i + GATHER_SHRINK) / (i + 1) after stretch i (Knaus and Zwicker 2011, a radius for all): the light it moves about
  * goes to nothing, and the image to the exact one. With a stretch a sample (CAUSTIC_PATHS) a focused caustic is as
@@ -376,7 +384,7 @@ export class Renderer {
     return total;
   }
 
-  /** Whether the cache of light pays in this render, from the sums its kernels kept (shader.ts CACHE_JUDGED) */
+  /** Whether the cache of light pays in this render, from the sums its kernels kept (wgsl/cache.ts CACHE_JUDGED) */
   private async judge(cache: GPUBuffer, pixels: number): Promise<{ kept: boolean; noise: number; work: number }> {
     const copy = this.device.createBuffer({ size: CELL_BYTES, usage: MAP_READ | COPY_DST });
     const encoder = this.device.createCommandEncoder();
@@ -589,7 +597,7 @@ export class Renderer {
   }
 
   /**
-   * The light's kernel's buffers and pipeline for a render (shader.ts LIGHT). Its photons go into 'cells' from the cell
+   * The light's kernel's buffers and pipeline for a render (wgsl/light.ts). Its photons go into 'cells' from the cell
    * 'base' on where the render has the cache of light's buffer, else into a buffer of their own.
    */
   private async lightWork(scene: Scene, camera: Camera, options: RenderOptions, features: number, cells: GPUBuffer | null, base: number, from?: Checkpoint['light']): Promise<LightWork> {
@@ -639,7 +647,7 @@ export class Renderer {
   }
 
   /**
-   * What a denoiser is given beside the image (shader.ts GUIDES): r, g, b, 1 for each pixel of the first surface's
+   * What a denoiser is given beside the image (wgsl/guides.ts): r, g, b, 1 for each pixel of the first surface's
    * colour, then of its normal, each the mean of `samples` rays through the pixel. The same bits every time for the
    * same scene, camera, options and samples.
    */

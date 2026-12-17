@@ -1,6 +1,6 @@
 // The sky as a picture: radiance for every direction, and a way to pick directions where it is bright, so that a
 // small sun is found as often as its light deserves. prepare.ts puts the table at the end of the tables; the
-// functions below read it there, and gpu/shader.ts holds the same in WGSL.
+// functions below read it there, and gpu/wgsl/sky.ts holds the same in WGSL.
 //
 // The picture is equirectangular, as three.js has it: column s·width for the angle around +y
 // (s = atan2(z, x) / 2π + 0.5), row t·height for the angle from +y (t = acos(y) / π), so the first row is straight up.

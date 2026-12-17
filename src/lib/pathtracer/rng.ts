@@ -1,5 +1,5 @@
 // Random numbers as pure functions of (seed, frame, pixel, sample, dimension): whatever order the work is done in,
-// a sample gets the same numbers. Integers only, so the WGSL copy (gpu/shader.ts) gives the same bits.
+// a sample gets the same numbers. Integers only, so the WGSL copy (gpu/wgsl/random.ts) gives the same bits.
 
 /** A 32-bit mix (lowbias32) */
 export function hash32(value: number): number {

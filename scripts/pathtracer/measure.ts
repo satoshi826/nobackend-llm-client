@@ -18,7 +18,7 @@ import { chosen, listed } from './assets.ts';
 import { meanAndError, means, median, png, readFloats, reference, relMse, TRIAL } from './common.ts';
 import { CYCLES_TEST_SCENES, SCENE_NAMES, surfaceOf, testScene } from './scenes.ts';
 import { SUN_ANGLE } from '../../src/lib/pathtracer/extract.ts';
-import { MEDIUM_EVENTS } from '../../src/lib/pathtracer/gpu/shader.ts';
+import { MEDIUM_EVENTS } from '../../src/lib/pathtracer/gpu/wgsl/media.ts';
 import { prepareScene } from '../../src/lib/pathtracer/prepare.ts';
 import type { Scene } from '../../src/lib/pathtracer/scene.ts';
 import { at } from '../../src/lib/pathtracer/vec.ts';
@@ -1040,7 +1040,7 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
   },
 
   /**
-   * Caustics: the light's kernel (gpu/shader.ts LIGHT) on and off, on scenes made for it (a glass ball and a metal
+   * Caustics: the light's kernel (gpu/wgsl/light.ts) on and off, on scenes made for it (a glass ball and a metal
    * ring under a small lamp, a large one, a point light; the same with a mirror on the wall; a rippled water surface;
    * cut glass in the sun) and on the lamp, sky and glass balls. For each count of samples: the time, the error
    * against the scene's long reference (truthOf; what it is, and its own error from noise) on the whole image and,

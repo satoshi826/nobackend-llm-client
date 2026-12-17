@@ -1,5 +1,5 @@
 // Reading textures on the CPU: four pixels and the weights between them, with sRGB decoded before the weighing.
-// gpu/shader.ts does the same with textureLoad, so the two agree and no optional GPU feature is needed.
+// gpu/wgsl/textures.ts does the same with textureLoad, so the two agree and no optional GPU feature is needed.
 import { ATTRIBUTE_WORDS, EXTRA_WORDS, TEXTURE_WORDS, UV_WORDS, type PreparedScene, type Tables } from './prepare.ts';
 import { at } from './vec.ts';
 

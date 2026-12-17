@@ -5,7 +5,8 @@ import { evalBsdf, layerF0, sampleBsdf, thinAlpha } from '../../src/lib/pathtrac
 import { cameraRay, renderCpu } from '../../src/lib/pathtracer/cpu/render.ts';
 import { NONE, Tracer } from '../../src/lib/pathtracer/cpu/trace.ts';
 import { Renderer, uploadTextures } from '../../src/lib/pathtracer/gpu/renderer.ts';
-import { FUNCTIONS, PARAMS_BYTES } from '../../src/lib/pathtracer/gpu/shader.ts';
+import { FUNCTIONS } from '../../src/lib/pathtracer/gpu/wgsl/index.ts';
+import { PARAMS_BYTES } from '../../src/lib/pathtracer/gpu/wgsl/storage.ts';
 import { environmentPdf, environmentRadiance, sampleEnvironment } from '../../src/lib/pathtracer/environment.ts';
 import { ALL_FEATURES, FEATURE_ENVIRONMENT, FEATURE_PUNCTUAL, FEATURE_TRANSMISSION, LIGHT_WORDS, prepareScene, readTables } from '../../src/lib/pathtracer/prepare.ts';
 import { filmF0 } from '../../src/lib/pathtracer/iridescence.ts';

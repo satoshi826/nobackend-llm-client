@@ -151,6 +151,54 @@ fn acrossBalls(direction: vec3f, pick: f32, u1: f32, u2: f32) -> vec4f {
   return vec4f(on - direction * (${f32('', HEADER.epsilon)} * 1.0e5 + ball.w), PI * area / f32(count));
 }
 
+// The way from a point to the eye, joined there: to the camera's centre, or with a lens to a point of it (drawn at
+// dim and dim + 1). seen: whether the point is in the picture; then the direction, how far, the cosine at the camera
+// and the pixel the point shows in. With a lens the pixel is where the ray from the lens's point through pos meets the
+// plane kept sharp, as the pinhole sees that place.
+struct EyeWay {
+  seen: bool,
+  we: vec3f,
+  dist: f32,
+  cosine: f32,
+  pixel: u32,
+}
+fn eyeWay(pos: vec3f, sequence: u32, sample: u32, dim: u32) -> EyeWay {
+  var none: EyeWay;
+  var eye = params.camPos;
+  var offset = vec3f(0.0);
+  if (${has(FEATURE_LENS)}) {
+    offset = lensPoint(random(sequence, sample, dim), random(sequence, sample, dim + 1u));
+    eye += offset;
+  }
+  let toEye = eye - pos;
+  let dist = length(toEye);
+  let depth = -dot(toEye, params.camForward);
+  if (!(depth > 0.0)) { return none; }
+  var across = -dot(toEye, params.camRight) / (dot(params.camRight, params.camRight) * depth);
+  var down = dot(toEye, params.camUp) / (dot(params.camUp, params.camUp) * depth);
+  if (${has(FEATURE_LENS)}) {
+    across += dot(offset, params.camRight) / (dot(params.camRight, params.camRight) * params.focus);
+    down -= dot(offset, params.camUp) / (dot(params.camUp, params.camUp) * params.focus);
+  }
+  let px = (across + 1.0) * 0.5;
+  let py = (1.0 + down) * 0.5;
+  if (!(px >= 0.0 && px < 1.0 && py >= 0.0 && py < 1.0)) { return none; }
+  return EyeWay(true, toEye / dist, dist, depth / dist, min(u32(py * f32(params.height)), params.height - 1u) * params.width + min(u32(px * f32(params.width)), params.width - 1u));
+}
+
+// What a way to the eye lets through, from a point on a triangle (or NONE): nothing where something is in the way,
+// or where the way passes a surface with one side (as a ray of the path that did)
+fn eyeOpen(pos: vec3f, way: EyeWay, instance: u32, triangle: u32) -> vec3f {
+  var open = vec3f(1.0);
+  if (${has(FEATURE_PANES)}) {
+    open = through(pos, way.we, way.dist * (1.0 - 1e-4), instance, triangle);
+  } else if (occluded(pos, way.we, way.dist * (1.0 - 1e-4), instance, triangle)) {
+    open = vec3f(0.0);
+  }
+  if (${has(FEATURE_SIDES)} && sideAt < way.dist * (1.0 - 1e-4)) { open = vec3f(0.0); }
+  return open;
+}
+
 @compute @workgroup_size(${GROUP})
 fn light(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= params.sliceCount) { return; }
@@ -338,43 +386,14 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
       beta *= ${vec3f('f', FOG.color)};
       let phase = 0.25 / PI;
       // Joined to the eye, as at a surface below: the light shafts
-      var eye = params.camPos;
-      var offset = vec3f(0.0);
-      if (${has(FEATURE_LENS)}) {
-        offset = lensPoint(random(sequence, sample, 12u + links * 8u), random(sequence, sample, 13u + links * 8u));
-        eye += offset;
-      }
-      let toEye = eye - pos;
-      let dist = length(toEye);
-      let we = toEye / dist;
-      let depth = -dot(toEye, params.camForward);
-      if (depth > 0.0) {
-        var across = -dot(toEye, params.camRight) / (dot(params.camRight, params.camRight) * depth);
-        var down = dot(toEye, params.camUp) / (dot(params.camUp, params.camUp) * depth);
-        if (${has(FEATURE_LENS)}) {
-          across += dot(offset, params.camRight) / (dot(params.camRight, params.camRight) * params.focus);
-          down -= dot(offset, params.camUp) / (dot(params.camUp, params.camUp) * params.focus);
-        }
-        let px = (across + 1.0) * 0.5;
-        let py = (1.0 + down) * 0.5;
-        if (px >= 0.0 && px < 1.0 && py >= 0.0 && py < 1.0) {
-          rayKey += 1u;
-          var open = false;
-          var panes = vec3f(1.0);
-          if (${has(FEATURE_PANES)}) {
-            panes = through(pos, we, dist * (1.0 - 1e-4), NONE, NONE);
-            open = any(panes > vec3f(0.0));
-          } else {
-            open = !occluded(pos, we, dist * (1.0 - 1e-4), NONE, NONE);
-          }
-          if (${has(FEATURE_SIDES)} && sideAt < dist * (1.0 - 1e-4)) { open = false; }
-          if (open) {
-            let cosEye = depth / dist;
-            let weight = causticWeight(eyeBits(pos, phase), density);
-            let value = beta * panes * (phase * weight * fogThrough(pos, we, dist) / (dist * dist * cosEye * cosEye * cosEye * film));
-            let pixel = min(u32(py * f32(params.height)), params.height - 1u) * params.width + min(u32(px * f32(params.width)), params.width - 1u);
-            if (finite(value)) { splat(pixel, value, rayKey ^ 0x51ed27u); }
-          }
+      let way = eyeWay(pos, sequence, sample, 12u + links * 8u);
+      if (way.seen) {
+        rayKey += 1u;
+        let open = eyeOpen(pos, way, NONE, NONE);
+        if (any(open > vec3f(0.0))) {
+          let weight = causticWeight(eyeBits(pos, phase), density);
+          let value = beta * open * (phase * weight * fogThrough(pos, way.we, way.dist) / (way.dist * way.dist * way.cosine * way.cosine * way.cosine * film));
+          if (finite(value)) { splat(way.pixel, value, rayKey ^ 0x51ed27u); }
         }
       }
       straight = false;
@@ -415,54 +434,21 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
       beta *= min(1.0, far * far / 0.01);
     }
     if (links >= 1u && !met.link) {
-      // Joined to the eye: the pixel the point shows in, and what the path's kernel would make of this light there.
-      // With a lens, to a point of it: the pixel is where the ray from there through the point meets the plane kept
-      // sharp, as the pinhole sees that place.
-      var eye = params.camPos;
-      var offset = vec3f(0.0);
-      if (${has(FEATURE_LENS)}) {
-        offset = lensPoint(random(sequence, sample, 12u + links * 8u), random(sequence, sample, 13u + links * 8u));
-        eye += offset;
-      }
-      let toEye = eye - pos;
-      let dist = length(toEye);
-      let we = toEye / dist;
-      let depth = -dot(toEye, params.camForward);
-      if (depth > 0.0) {
-        var across = -dot(toEye, params.camRight) / (dot(params.camRight, params.camRight) * depth);
-        var down = dot(toEye, params.camUp) / (dot(params.camUp, params.camUp) * depth);
-        if (${has(FEATURE_LENS)}) {
-          across += dot(offset, params.camRight) / (dot(params.camRight, params.camRight) * params.focus);
-          down -= dot(offset, params.camUp) / (dot(params.camUp, params.camUp) * params.focus);
-        }
-        let px = (across + 1.0) * 0.5;
-        let py = (1.0 + down) * 0.5;
-        if (px >= 0.0 && px < 1.0 && py >= 0.0 && py < 1.0) {
-          var c = surfaceMet(hit, -we).shading;
-          if (c.ok) {
-            let bsdf = scatter(&c, toLight);
-            rayKey += 1u;
-            var open = false;
-            var panes = vec3f(1.0);
-            if (bsdf.pdf > 0.0) {
-              if (${has(FEATURE_PANES)}) {
-                panes = through(pos, we, dist * (1.0 - 1e-4), hit.instance, hit.triangle);
-                open = any(panes > vec3f(0.0));
-              } else {
-                open = !occluded(pos, we, dist * (1.0 - 1e-4), hit.instance, hit.triangle);
-              }
-            }
-            // The way to the eye passed a surface with one side: as a ray of the path that did
-            if (${has(FEATURE_SIDES)} && sideAt < dist * (1.0 - 1e-4)) { open = false; }
-            if (open) {
-              let cosEye = depth / dist;
-              let weight = causticWeight(eyeBits(pos, bsdf.pdf), density);
-              var value = beta * bsdf.value * (abs(dot(we, c.ng)) * weight / (cosIn * dist * dist * cosEye * cosEye * cosEye * film));
-              if (${has(FEATURE_PANES)}) { value *= panes; }
-              if (${has(FEATURE_FOG)}) { value *= fogThrough(pos, we, dist); }
-              let pixel = min(u32(py * f32(params.height)), params.height - 1u) * params.width + min(u32(px * f32(params.width)), params.width - 1u);
-              if (finite(value)) { splat(pixel, value, rayKey ^ 0x51ed27u); }
-            }
+      // Joined to the eye: the pixel the point shows in, and what the path's kernel would make of this light there
+      let way = eyeWay(pos, sequence, sample, 12u + links * 8u);
+      if (way.seen) {
+        var c = surfaceMet(hit, -way.we).shading;
+        if (c.ok) {
+          let bsdf = scatter(&c, toLight);
+          rayKey += 1u;
+          var open = vec3f(0.0);
+          if (bsdf.pdf > 0.0) { open = eyeOpen(pos, way, hit.instance, hit.triangle); }
+          if (any(open > vec3f(0.0))) {
+            let weight = causticWeight(eyeBits(pos, bsdf.pdf), density);
+            var value = beta * bsdf.value * (abs(dot(way.we, c.ng)) * weight / (cosIn * way.dist * way.dist * way.cosine * way.cosine * way.cosine * film));
+            value *= open;
+            if (${has(FEATURE_FOG)}) { value *= fogThrough(pos, way.we, way.dist); }
+            if (finite(value)) { splat(way.pixel, value, rayKey ^ 0x51ed27u); }
           }
         }
       }

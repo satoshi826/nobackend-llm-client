@@ -6,8 +6,8 @@
 // --keep writes this run's numbers to out/bench.json as the ones to compare with (apart for each --cache), and each
 // image beside it (out/bench/). A change meant only for speed shows "same" bits and a smaller time. Where the bits
 // differ the run says how far the image is from the kept one: a change that only moved how the shader is compiled
-// leaves a few pixels where a path went another way and the mean as it was; a change of the image needs measure.ts
-// for its error.
+// leaves the mean as it was, and large differences only in the few pixels where a path went another way; a change
+// of the image needs measure.ts for its error.
 // Needs the page of trial/ on 127.0.0.1:5199 (measure.ts starts it; `npx vite` in trial/).
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -44,11 +44,14 @@ const kept: Record<string, { ms: number; hash: string }> = {};
 /** Where a kept run's image is: r, g, b, a as 32-bit floats, row by row */
 const imageFile = (key: string): string => join(OUT, 'bench', `${key.replace(/[^a-z0-9_]+/gi, '-')}.f32`);
 
-/** How far an image is from the kept one, pixel by pixel (the largest of r, g, b, over the larger of the two values) */
+/**
+ * How far an image is from the kept one: the pixels that differ, and how many of them by more than each of four sizes
+ * (the largest difference of r, g, b over the larger of the two values); then the means' difference
+ */
 function apart(image: Float32Array, before: Float32Array): string {
+  const steps = [1e-6, 1e-4, 1e-2, 1e-1];
+  const over = steps.map(() => 0);
   let differ = 0;
-  let far = 0;
-  let near = 0;
   let sum = 0;
   let sumBefore = 0;
   for (let p = 0; p < image.length; p += 4) {
@@ -60,11 +63,12 @@ function apart(image: Float32Array, before: Float32Array): string {
       sumBefore += b;
       if (a !== b) most = Math.max(most, Math.abs(a - b) / Math.max(Math.abs(a), Math.abs(b), 1e-4));
     }
-    if (most > 1e-3) far++;
-    else near = Math.max(near, most);
     if (most > 0) differ++;
+    steps.forEach((step, i) => {
+      if (most > step) over[i] = (over[i] ?? 0) + 1;
+    });
   }
-  return `${differ} pixels differ: ${far} by more than 0.1%, the others by at most ${near.toExponential(1)}; mean ${((sum / sumBefore - 1) * 100).toExponential(1)}%`;
+  return `${differ} of ${image.length / 4} pixels differ, by more than ${steps.map((step, i) => `${step}: ${over[i]}`).join(', ')}; mean ${((sum / sumBefore - 1) * 100).toExponential(1)}%`;
 }
 
 const earlier: unknown = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};

@@ -156,31 +156,11 @@ fn cacheEnds(path: ptr<function, Path>, kept: ptr<function, Kept>, index: u32, b
 export const CACHE_KERNEL = /* wgsl */ `
 // ---- the cache of light in the kernels (FEATURE_CACHE)
 
-// The sample before the one with this index goes into the cells: it is the light that left its first surface towards
-// the camera; what its path gathered after the second, over what light was worth there, is the light that left the
-// second. The sample is where cacheSample left it.
-fn leave(slot: u32, key: u32, index: u32, kept: Kept) {
-  if (kept.firstMark == 0u && kept.second.y == 0u) { return; }
-  let sample = work[slot].lamps[0].brings;
-  if (!finite(sample)) { return; }
-  let chance = hash32(key ^ hash32(index + 0x68bc21ebu));
-  if (kept.firstMark != 0u) { keep(kept.first, kept.firstMark, sample, chance); }
-  if (kept.second.y != 0u) { keep(kept.second.x, kept.second.y, (sample - kept.gathered) / kept.worth, hash32(chance + 2u)); }
-}
-
 // shade's part before advance: the Kept the path carries into this segment. Only the samples that leave light have
-// one; when the sample after such a one starts, that one goes into the cells.
-fn cacheCarried(slot: u32, key: u32, index: u32, bounce: u32) -> Kept {
-  var kept = Kept();
-  if ((leavesLight(index) && bounce != 0u) || (bounce == 0u && index % ${CACHE_LEAVES}u == ${CACHE_LEAVES - 1}u)) {
-    kept = keptOf(slot);
-    if (bounce == 0u) {
-      // A Kept is used once: the slot is another block's paths' too
-      leave(slot, key, index, kept);
-      keepFor(slot, Kept());
-    }
-  }
-  return kept;
+// one.
+fn cacheCarried(slot: u32, index: u32, bounce: u32) -> Kept {
+  if (leavesLight(index) && bounce != 0u) { return keptOf(slot); }
+  return Kept();
 }
 
 // shade's part after advance: the Kept goes on to the next segment. Over the samples judged, the segments of the
@@ -195,34 +175,26 @@ fn cacheCarry(slot: u32, index: u32, kept: Kept, ended: bool, segments: u32) {
 }
 
 // settle's part, for a sample that ended (sum: the pixel's, with it added). Over the samples judged, how far it is
-// from the mean of those before it is summed. The sample is left for leave where the ways to a light were, which
-// are done with: shade puts it in the cells when the pixel's next sample starts (this kernel may be the one that
-// walks the trees).
+// from the mean of those before it is summed. A sample that leaves light goes into the cells: it is the light that
+// left its first surface towards the camera; what its path gathered after the second, over what light was worth
+// there, is the light that left the second.
 fn cacheSample(slot: u32, pixel: u32, index: u32, radiance: vec3f, sum: vec4f) {
-  if (index >= ${CACHE_JUDGED[0]}u && index < ${CACHE_JUDGED[1]}u && pixel % ((params.width * params.height + ${CACHE_JUDGE_PIXELS - 1}u) / ${CACHE_JUDGE_PIXELS}u) == 0u && finite(radiance)) {
+  if (!finite(radiance)) { return; }
+  let leaves = leavesLight(index);
+  if (index >= ${CACHE_JUDGED[0]}u && index < ${CACHE_JUDGED[1]}u && pixel % ((params.width * params.height + ${CACHE_JUDGE_PIXELS - 1}u) / ${CACHE_JUDGE_PIXELS}u) == 0u) {
     // As relMSE counts it; rounded up or down by chance to a whole number of steps
     let mean = sum.xyz / sum.w;
     let off = radiance - mean;
     let far = min(dot(off * off / (mean * mean + vec3f(0.01)), vec3f(${1 / 3})), ${CACHE_JUDGE_MOST}.0);
     let steps = u32(far * ${CACHE_JUDGE_UNIT}.0 + f32(hash32(pixel ^ hash32(index + 0x2545f491u)) >> 8u) * ${1 / 16777216});
     let last = arrayLength(&cells) - 1u;
-    if (leavesLight(index)) { atomicAdd(&cells[last].red, steps); } else { atomicAdd(&cells[last].green, steps); }
+    if (leaves) { atomicAdd(&cells[last].red, steps); } else { atomicAdd(&cells[last].green, steps); }
   }
-  work[slot].lamps[0].brings = radiance;
-}
-
-// plan's part, for a group whose block (from the place 'first' on) has all the step's samples. Where the last of
-// them left light for the cells, no next sample is there to put it in them: this does, before another block's paths
-// take the slots.
-fn cacheBlockDone(group: u32, first: u32) {
-  if (params.samples % ${CACHE_LEAVES}u != ${CACHE_LEAVES - 1}u) { return; }
-  for (var i = 0u; i < ${GROUP}u; i++) {
-    let pixel = placePixel(first + i);
-    if (pixel == NONE) { continue; }
-    let slot = group * ${GROUP}u + i;
-    leave(slot, pixelKey(params.seed, params.frame, pixel), u32(accum[pixel].w), keptOf(slot));
-    keepFor(slot, Kept());
-  }
+  if (!leaves) { return; }
+  let kept = keptOf(slot);
+  let chance = hash32(pixelKey(params.seed, params.frame, pixel) ^ hash32(index + 0x68bc21ecu));
+  if (kept.firstMark != 0u) { keep(kept.first, kept.firstMark, radiance, chance); }
+  if (kept.second.y != 0u) { keep(kept.second.x, kept.second.y, (radiance - kept.gathered) / kept.worth, hash32(chance + 2u)); }
 }
 
 // The cells take in: what the samples left in them since the last time goes to what a path may end with

@@ -61,7 +61,6 @@ fn plan(@builtin(global_invocation_id) id: vec3u) {
         return;
       }
     }
-    if (${has(FEATURE_CACHE)}) { cacheBlockDone(group, first); }
   }
   let blocks = ((params.width + ${BLOCK - 1}u) / ${BLOCK}u) * ((params.height + ${BLOCK - 1}u) / ${BLOCK}u);
   var taken = 0u;
@@ -132,7 +131,7 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
   let key = pixelKey(params.seed, params.frame, pixel);
   var lamps = array<Shadow, 2>();
   var kept = Kept();
-  if (${has(FEATURE_CACHE)}) { kept = cacheCarried(slot, key, index, path.bounce); }
+  if (${has(FEATURE_CACHE)}) { kept = cacheCarried(slot, index, path.bounce); }
   let segments = (path.bounce & 0x7fu) + 1u;
   if (${has(FEATURE_CAUSTICS)} && ${has(FEATURE_SIDES)}) { sideAt = work[slot].between.x; }
   let ended = !advance(&path, key, index, work[slot].hit, &lamps, &kept);

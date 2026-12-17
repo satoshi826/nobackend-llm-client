@@ -669,7 +669,8 @@ export class Renderer {
     const { device } = this;
     const pixels = options.width * options.height;
     const uploaded = this.upload(scene);
-    const pipeline = await this.guideKernel(renderFeatures(uploaded.features, camera, options) & ~(FEATURE_CAUSTICS | FEATURE_CAUSTIC_LAMPS));
+    // (the first surface has nothing of the light's kernel's nor of the cache of light's: one kernel with or without them)
+    const pipeline = await this.guideKernel(renderFeatures(uploaded.features, camera, options) & ~(FEATURE_CAUSTICS | FEATURE_CAUSTIC_LAMPS | FEATURE_CACHE));
     const out = storageBuffer(device, 'the guides', pixels * 32);
     // The layout's path buffer: the guides keep no paths, only its counters
     const paths = storageBuffer(device, 'the counters', PATH_HEADER_BYTES + PATH_BYTES);

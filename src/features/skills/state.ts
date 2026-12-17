@@ -29,13 +29,12 @@ const filesBySkill = signal<Record<string, SkillFile[]>>({});
 const filesOf = (id: string): SkillFile[] => filesBySkill.value[id] ?? [];
 /** Whether the built-in skills' bodies are loaded: they are once the first screen is there, before a reply is made */
 const bodiesLoaded = signal(false);
-registerDataLoader(
-  async () => {
-    await loadBuiltinBodies();
-    bodiesLoaded.value = true;
-  },
-  { later: true }
-);
+/** Load the built-in skills' bodies (once the first screen is there: registered below) */
+export async function loadBuiltinSkillBodies() {
+  await loadBuiltinBodies();
+  bodiesLoaded.value = true;
+}
+registerDataLoader(loadBuiltinSkillBodies, { later: true });
 /** Built-in skills, with the setting each needs */
 const BUILTINS = BUILTIN_SKILLS.map((b): Skill & { needs?: 'pageApi' } => ({
   id: `builtin:${b.name}`,

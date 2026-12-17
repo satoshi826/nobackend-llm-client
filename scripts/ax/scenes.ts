@@ -22,7 +22,7 @@ import { loadFeatureSettings } from '../../src/state/feature-settings';
 import { contributedDynamicTools, contributedTools, systemPromptFor, withNotes, type ToolProviderContext } from '../../src/state/tool-registry';
 import { instructionsFor } from '../../src/state/instructions';
 import { refreshFiles } from '../../src/features/files/state';
-import { loadSkills, saveSkill } from '../../src/features/skills/state';
+import { loadBuiltinSkillBodies, loadSkills, saveSkill } from '../../src/features/skills/state';
 import { webSettings } from '../../src/features/web/state';
 import { setImageDefaults } from '../../src/features/media/image/settings';
 import { loadImageModels } from '../../src/features/media/image/models';
@@ -850,7 +850,8 @@ export async function setUpScene(scene: Scene): Promise<{ conv: Conversation; hi
   await Promise.all(db().tables.map((t) => t.clear()));
   resetCatalog();
   await loadFeatureSettings();
-  await loadSkills();
+  // What the app loads after its first screen, before a reply
+  await Promise.all([loadSkills(), loadBuiltinSkillBodies()]);
   keyInfos.value = {};
   settings.value = DEFAULT_SETTINGS;
   const conv = await stored(scene.conv);

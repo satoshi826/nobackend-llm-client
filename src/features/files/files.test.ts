@@ -534,6 +534,9 @@ describe('file tools', () => {
     expect(text.content).toContain('Saved what the script returned as "/user/work/out.json" (7 bytes).');
     expect((await run(returning({ scriptError: 'Error: no' }), 'preview_page', { path: 'index.html', script: 'x', save_as: 'out.json' })).content).toContain('Nothing was saved at out.json: the script threw.');
     expect(() => tool(deps, 'preview_page').prepare({ path: 'index.html', save_as: 'a.glb' })).toThrow('save_as saves what a script returns: give the script too.');
+    // Its card says where it saves
+    const preview = tool(deps, 'preview_page');
+    expect(preview.summarize?.(preview.prepare({ path: 'index.html', script: 'return 1', save_as: 'out.json' }))).toBe('index.html → out.json');
   });
   it('with the page API on, gives a tried page the answers the model passes (nbl_replies), and tells what the page did with them', async () => {
     const { deps } = memDeps();

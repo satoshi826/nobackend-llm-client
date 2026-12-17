@@ -192,6 +192,8 @@ export function previewTool(
       sees ? {} : { screenshot: () => t('tool.noScreenshot') }
     ),
     risk: 'exec',
+    // The card shows where what the script returns is saved
+    summarize: (i) => (i.save_as ? `${i.path} → ${i.save_as}` : i.path),
     prepare(r) {
       if (r.nbl_replies?.length && !c.deps.pageApi()) throw new TranslatedError(() => t('tool.noPageApi'));
       const script = r.script?.trim();

@@ -472,6 +472,11 @@ describe('textures', () => {
     expect(layer({ metallicTexture: 0 })).toBe(FEATURE_SPECULAR);
   });
 
+  it('is refused by the reference renderer where it is one the reference does not read', () => {
+    expect(() => lit(3, 0.5, { roughnessTexture: 0 }, [0, 0, 0, 255])).toThrow(/does not draw textures of the layers/);
+    expect(() => lit(3, 0.5, { metallic: 1, metallicTexture: 0 }, [0, 0, 0, 255])).toThrow(/does not draw textures of the layers/);
+  });
+
   it('emits the emission times its texture, and finds such a light both ways', () => {
     /** The square as the only light, lighting a floor under it, with the camera looking at the floor */
     const glow = (strategy: Strategy, texture?: number[]): number => {

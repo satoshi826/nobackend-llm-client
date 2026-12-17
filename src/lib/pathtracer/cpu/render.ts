@@ -2,7 +2,7 @@
 // against it. A path goes on one segment at a time (advance), as the shader's does.
 import { albedoAt } from '../albedo.ts';
 import { ATTRIBUTE, ATTRIBUTE_WORDS, EMITTER, EXTRA, EXTRA_WORDS, INSTANCE, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL, TEXTURE, TEXTURE_WORDS, TRIANGLE, TRIANGLE_WORDS } from '../layout.ts';
-import { asWords, FEATURE_BACKGROUND, FEATURE_ENVIRONMENT, FEATURE_NORMALS, FEATURE_ANISOTROPY, FEATURE_AREA, FEATURE_BLEND, FEATURE_IRIDESCENCE, FEATURE_COAT, FEATURE_DIFFUSE_TRANSMISSION, FEATURE_DISPERSION, FEATURE_FOG, FEATURE_SCATTER, FEATURE_SHEEN, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_TINT, FEATURE_TRANSMISSION, luminance, materialAt, readTables, type PreparedScene, type Tables } from '../prepare.ts';
+import { asWords, FEATURE_BACKGROUND, FEATURE_ENVIRONMENT, FEATURE_NORMALS, FEATURE_ANISOTROPY, FEATURE_AREA, FEATURE_BLEND, FEATURE_IRIDESCENCE, FEATURE_COAT, FEATURE_LAYER_MAPS, FEATURE_DIFFUSE_TRANSMISSION, FEATURE_DISPERSION, FEATURE_FOG, FEATURE_SCATTER, FEATURE_SHEEN, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_TINT, FEATURE_TRANSMISSION, luminance, materialAt, readTables, type PreparedScene, type Tables } from '../prepare.ts';
 import * as rng from '../rng.ts';
 import { cameraBasis, type Camera, type CameraBasis, type RenderOptions } from '../scene.ts';
 import { add, at, cross, dot, length, madd, maxComponent, mul, normalize, scale, sub, type Vec3 } from '../vec.ts';
@@ -312,6 +312,7 @@ export function renderCpu(scene: PreparedScene, camera: Camera, options: RenderO
   if ((scene.features & FEATURE_SCATTER) !== 0) throw new Error('The CPU reference does not draw glass that scatters');
   if ((scene.features & FEATURE_DISPERSION) !== 0) throw new Error('The CPU reference does not draw glass that bends colours apart');
   if ((scene.features & FEATURE_FOG) !== 0) throw new Error('The CPU reference does not draw fog');
+  if ((scene.features & FEATURE_LAYER_MAPS) !== 0) throw new Error('The CPU reference does not draw textures of the layers, nor a roughness or a metallic texture of its own');
   const ctx: Context = { scene, tables: readTables(scene.tables), tracer: new Tracer(scene), triangleWords: asWords(scene.triangles), options, strategy };
   const basis = cameraBasis(camera, options.width, options.height);
   const pixels = new Float32Array((end - first) * 4);

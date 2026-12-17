@@ -1,4 +1,4 @@
-// Placeholders of the Files tab and of a file in the preview, shaped and placed like what they stand for
+// Placeholders of the Files tab, of a file in the preview and of ask_user's questions, shaped and placed like what they stand for
 // (docs/design-system.md "Feedback"): what loads their code before it arrives, and what reads the file list or a file's text
 import { PageHeader } from '../../../components/PageHeader';
 import { PicturePlaceholder } from '../../../components/placeholders';
@@ -6,6 +6,8 @@ import { catalogFile } from '../../../lib/db/catalog';
 import { Bone, BoneLines, Placeholder } from '../../../components/ui';
 import { filerPrefs } from '../state';
 import { t } from '../messages';
+import type { ToolPart } from '../../../components/extensions';
+import { pendingQuestions } from '../../../state/questions';
 
 /** The row under the header: a few controls on the left, a few on the right (common.tsx SubBar) */
 function SubBarPlaceholder() {
@@ -97,6 +99,21 @@ export function FilePreviewPlaceholder({ id }: { id: string }) {
   return (
     <Placeholder label={t('loading')} class="grid min-h-0 flex-1 place-items-center p-2">
       <PicturePlaceholder />
+    </Placeholder>
+  );
+}
+
+/** ask_user's questions while their code loads: a question, its options and the field for the user's own words */
+export function AskPlaceholder({ p, live }: { p: ToolPart; live: boolean }) {
+  if (!live || !pendingQuestions.value[p.toolCallId]) return null;
+  return (
+    <Placeholder class="flex flex-col gap-2 border-t border-line px-3 py-3">
+      <Bone class="h-4 w-2/3 rounded-md" />
+      <div class="flex gap-2">
+        <Bone class="h-8 w-24 rounded-full" />
+        <Bone class="h-8 w-24 rounded-full" />
+      </div>
+      <Bone class="h-9 rounded-xl" />
     </Placeholder>
   );
 }

@@ -18,6 +18,8 @@ import { registerToolProvider } from '../../../state/tool-registry';
 import { filesNote, makeFileTools, NO_FOLDER_NOTE, pathContext, RUN_CODE, DELETE_FILES, type OutsideFiles, type PlannedChange, type SkillFolders } from '../tools';
 import type { RunPlace } from '../../../components/extensions';
 import { askSites } from './sites';
+import { askUser } from '../../../state/questions';
+import { isModel } from '../../../lib/sandbox/view-3d-options';
 import { sandboxReach, takeOnce } from '../../../state/sandbox-sites';
 import { attachmentPath, resolveModelPath, skillPath, userPath, workRelation } from '../../../lib/model-path';
 import { checkAccess, type FileOp } from '../../../lib/file-access';
@@ -413,6 +415,14 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
       },
       view3d: (f, o, signal) => import('./models.on-use').then((m) => m.modelViews(f, o, signal)),
       askSites: (id, hosts, signal) => askSites(conv.id, id, hosts, signal),
+      askUser: (id, questions, signal) => askUser(conv.id, id, questions, signal),
+      async picture(id) {
+        const f = catalogFile(id);
+        if (!f || !isModel(f.path) || fdb.hasPageThumb(f)) return;
+        const version = f.current.at;
+        const r = await import('./models.on-use').then((m) => m.modelViews(f, { views: ['front'], style: 'shaded', size: 384 }, new AbortController().signal));
+        if (r.image) await fdb.setPageThumb(id, version, await createImageBitmap(r.image));
+      },
       pathOf: (f) => (dir() && isInside(f.path, dir()) ? userPath(f.path) : undefined),
       // The checks and the shell load the first time a reply uses them, not with the first screen
       async syntax(path, text) {

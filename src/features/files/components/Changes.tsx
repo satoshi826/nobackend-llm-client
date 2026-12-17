@@ -238,6 +238,18 @@ export function FileLink({ path, label, messageId, alone }: FileLinkProps) {
   );
 }
 
+/** What a file looked like at a version, filling its box: an image itself, a page's or a model's picture, else its kind's icon */
+export function FileThumb({ fileId, at }: { fileId: string; at: number }) {
+  const now = useFileNow(fileId);
+  const kind = now?.file ? kindOf(now.file) : 'other';
+  const kept = !!now?.versions.some((v) => v.at === at);
+  const image = useContents({ fileId, after: at }, kind === 'image' && kept)?.after;
+  const imageUrl = useUrl(image instanceof Blob ? image : undefined);
+  const picture = useUrl(usePicture(fileId, at, kept && (kind === 'page' || kind === 'model')));
+  const src = picture ?? imageUrl;
+  return src ? <img src={src} alt="" class="size-full object-cover" /> : <Icon name={ICONS[kind]} class="size-6 text-muted" />;
+}
+
 /** What the card shows of the file: an image itself, a page's or a model's picture, else its kind's icon; it opens the file */
 function Visual({ kind, name, picture, image, onOpen }: { kind: Kind; name: string; picture?: string; image?: string | Blob; onOpen(): void }) {
   const imageUrl = useUrl(image instanceof Blob ? image : undefined);

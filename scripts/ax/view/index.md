@@ -4,23 +4,23 @@ Each scene’s request as the app makes it: the tool definitions, the system pro
 
 | Scene | Tools | System prompt | Messages | Total |
 | --- | --- | --- | --- | --- |
-| [no-folder](no-folder.md) | 1184 | 159 | 241 | 1584 |
-| [working-folder](working-folder.md) | 2334 | 159 | 195 | 2688 |
-| [network-off](network-off.md) | 2334 | 159 | 195 | 2688 |
-| [web-off](web-off.md) | 1969 | 159 | 195 | 2323 |
-| [python-off](python-off.md) | 2334 | 159 | 195 | 2688 |
-| [skill-loaded](skill-loaded.md) | 1184 | 159 | 404 | 1747 |
-| [attachment](attachment.md) | 2334 | 159 | 272 | 2765 |
-| [images](images.md) | 2693 | 159 | 267 | 3119 |
-| [images-text-only](images-text-only.md) | 2693 | 159 | 260 | 3112 |
-| [made-image](made-image.md) | 1543 | 159 | 533 | 2235 |
-| [changed-outside](changed-outside.md) | 2334 | 159 | 409 | 2902 |
-| [garden-site](garden-site.md) | 2334 | 159 | 253 | 2746 |
-| [long-session](long-session.md) | 2334 | 159 | 3108 | 5601 |
-| [weekly-notes](weekly-notes.md) | 2334 | 159 | 221 | 2714 |
-| [small-model](small-model.md) | 2334 | 159 | 170 | 2663 |
-| [page-api](page-api.md) | 1184 | 159 | 290 | 1633 |
-| [page-api-site](page-api-site.md) | 2334 | 159 | 217 | 2710 |
-| [all-tools](all-tools.md) | 2808 | 159 | 195 | 3162 |
+| [no-folder](no-folder.md) | 1264 | 159 | 241 | 1664 |
+| [working-folder](working-folder.md) | 2352 | 159 | 195 | 2706 |
+| [network-off](network-off.md) | 2352 | 159 | 195 | 2706 |
+| [web-off](web-off.md) | 1987 | 159 | 195 | 2341 |
+| [python-off](python-off.md) | 2352 | 159 | 195 | 2706 |
+| [skill-loaded](skill-loaded.md) | 1264 | 159 | 404 | 1827 |
+| [attachment](attachment.md) | 2352 | 159 | 272 | 2783 |
+| [images](images.md) | 2711 | 159 | 267 | 3137 |
+| [images-text-only](images-text-only.md) | 2711 | 159 | 260 | 3130 |
+| [made-image](made-image.md) | 1623 | 159 | 533 | 2315 |
+| [changed-outside](changed-outside.md) | 2352 | 159 | 409 | 2920 |
+| [garden-site](garden-site.md) | 2352 | 159 | 253 | 2764 |
+| [long-session](long-session.md) | 2352 | 159 | 3108 | 5619 |
+| [weekly-notes](weekly-notes.md) | 2352 | 159 | 221 | 2732 |
+| [small-model](small-model.md) | 2352 | 159 | 170 | 2681 |
+| [page-api](page-api.md) | 1264 | 159 | 290 | 1713 |
+| [page-api-site](page-api-site.md) | 2352 | 159 | 217 | 2728 |
+| [all-tools](all-tools.md) | 2826 | 159 | 195 | 3180 |
 
 Over many turns: [session](session.md), a long editing conversation, each request and how much of it starts as the one before it did (what a prompt cache can serve).

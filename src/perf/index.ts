@@ -7,6 +7,7 @@ import { moveFolder as moveStoredFolder } from '../lib/db/paths';
 import { db, type Conversation, type MessageRecord } from '../lib/db/schema';
 import { conversations, currentId, currentPath, loadConversations, showMessage, touchConversation } from '../state/conversations';
 import { beginRun, endRun } from '../state/runs';
+import { askUser } from '../state/questions';
 import { saveSettings, settings } from '../state/settings';
 import { openModelPicker, openSettings } from '../state/ui';
 import type { ModelInfo, Part } from '../lib/providers/types';
@@ -477,6 +478,25 @@ async function stream(o: { tokens: number; perFrame?: number; code?: boolean; ta
   }
 }
 
+/**
+ * A model's questions (ask_user) on the open conversation's last answer, waiting for the user as a running call does:
+ * four questions of four options each; the answers, once sent
+ */
+async function ask() {
+  const conv = currentId.value;
+  const last = currentPath.value.at(-1);
+  if (!conv || !last || last.role !== 'assistant') throw new Error('Open a conversation that ends with an answer');
+  const questions = Array.from({ length: 4 }, (_, q) => ({ question: `Question ${q}: which way should part ${q} go?`, files: [], options: Array.from({ length: 4 }, (_, o) => ({ label: `Option ${o} of part ${q}`, files: [] })) }));
+  const input = { questions: questions.map((q) => ({ question: q.question, options: q.options.map((o) => ({ label: o.label })) })) };
+  beginRun(conv);
+  try {
+    showMessage({ ...last, status: 'streaming', parts: [...last.parts, { type: 'tool', toolCallId: 'perf-ask', name: 'ask_user', argsText: JSON.stringify(input), input, state: 'input-available' }] });
+    return await askUser(conv, 'perf-ask', questions, new AbortController().signal);
+  } finally {
+    endRun(conv);
+  }
+}
+
 /** By hand: `__perf.start()`, do something, `__perf.stop()` prints what was rendered meanwhile */
 let mark: { at: number; counts: PerfCounts } | null = null;
 const copy = (c: PerfCounts): PerfCounts => ({ ...c, byName: { ...c.byName }, byParent: { ...c.byParent } });
@@ -507,5 +527,5 @@ function stop() {
 }
 
 export function exposePerfTools() {
-  window.__perf = { seed, stream, touch, addFiles, moveFolder, encrypt, search, shell, bash, editSite, shellFolder: (files: number, folders: number) => void shellFolder(files, folders), openModels, settingsTab, start, stop, LONG_CONVERSATION, PERF_PROVIDER };
+  window.__perf = { seed, stream, ask, touch, addFiles, moveFolder, encrypt, search, shell, bash, editSite, shellFolder: (files: number, folders: number) => void shellFolder(files, folders), openModels, settingsTab, start, stop, LONG_CONVERSATION, PERF_PROVIDER };
 }

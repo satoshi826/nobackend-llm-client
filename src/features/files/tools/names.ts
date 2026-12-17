@@ -7,6 +7,7 @@ export const FETCH_FILE = 'fetch_file';
 export const PREVIEW_PAGE = 'preview_page';
 export const PREVIEW_3D = 'preview_3d';
 export const BASH = 'bash';
+export const ASK_USER = 'ask_user';
 /**
  * Not tools: settings beside theirs, of what the user may let go without asking, allow or forbid. Running code (a bash
  * line that runs python3 or node); deleting a file a model may delete (bash rm, a move over a file)

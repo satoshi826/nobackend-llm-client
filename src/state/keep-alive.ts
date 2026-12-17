@@ -5,6 +5,7 @@ import { computed, effect } from '@preact/signals';
 import { platform } from '#platform';
 import { runs } from './runs';
 import { pendingApprovals } from './approvals';
+import { pendingQuestions } from './questions';
 import { settings } from './settings';
 import { conversations, currentId } from './conversations';
 import { dataLock } from './lock';
@@ -19,12 +20,12 @@ export const keepAliveOffered = platform.pausedInBackground && typeof matchMedia
 /**
  * What the media session shows while the audio plays: the title of the conversation answered (the open one when it
  * runs), only without a passphrase, since the lock screen shows it. Null while nothing needs the app kept alive: no
- * run, or every run waiting for the user's approval (one at a time each), which sends nothing meanwhile
+ * run, or every run waiting for the user's approval or answer (one at a time each), which sends nothing meanwhile
  */
 const playing = computed((): { title: string } | null => {
   if (!keepAliveOffered || !settings.value.keepAnswering) return null;
   const running = [...runs.value.keys()];
-  if (running.length <= Object.keys(pendingApprovals.value).length) return null;
+  if (running.length <= Object.keys(pendingApprovals.value).length + Object.keys(pendingQuestions.value).length) return null;
   const id = currentId.value && running.includes(currentId.value) ? currentId.value : running[0];
   return { title: dataLock.value === 'none' ? (conversations.value.find((c) => c.id === id)?.title ?? '') : '' };
 });

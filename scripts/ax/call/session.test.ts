@@ -51,8 +51,9 @@ describe('a session of calls in a scene', () => {
     expect(unnamed!.result?.isError).toBe(true);
     expect(unnamed!.tools).toBeUndefined();
     expect(made!.result?.content).toContain('This made the working folder /user/click-counter/');
-    expect(made!.tools?.added.map((t) => t.function.name)).toEqual(['read_file', 'edit_file', 'preview_page', 'load_tools']);
-    expect(made!.tools?.changed).toEqual([]);
+    // Before load_tools, which then lists preview_3d too
+    expect(made!.tools?.added.map((t) => t.function.name)).toEqual(['read_file', 'edit_file', 'preview_page']);
+    expect(made!.tools?.changed.map((t) => t.function.name)).toEqual(['load_tools']);
     expect(folderPath(conversations.value.find((c) => c.id === 'c-none')?.workDirId)).toBe('click-counter/');
     expect(formatStep(2, steps[1]!, made!)).toMatch(/^## Call 2: write_file\nResult:\nCreated "\/user\/click-counter\/index.html"[^]*\[app\] From the next request on, these tools are also sent:\n\{"name":"read_file"/);
   });

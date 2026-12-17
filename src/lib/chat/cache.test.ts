@@ -443,13 +443,13 @@ describe.each(KINDS)('every request %s is sent starts with the whole request bef
     expect(moved(kind, chat.sent, { tools: ['"name":"preview_3d"'] })).toEqual([]);
   });
 
-  it('preview_3d turned off between turns: only it and load_tools leave', async () => {
+  it('preview_3d turned off between turns: only its line in load_tools leaves', async () => {
     const chat = chatOf(kind);
     await chat.turn('Hello.', [{ text: 'Hi.' }]);
     await fileSettings.save({ preview3d: false });
     await chat.turn('One.', [{ text: '1' }]);
-    const loadTools = (i: number) => pieces(kind, chat.sent[i]!.body).some((p) => p.includes('"name":"load_tools"'));
-    expect([loadTools(0), loadTools(1)]).toEqual([true, false]);
+    const loadTools = (i: number) => pieces(kind, chat.sent[i]!.body).find((p) => p.includes('"name":"load_tools"')) ?? '';
+    expect([loadTools(0).includes('- preview_3d:'), loadTools(1).includes('- preview_3d:'), loadTools(1).includes('- ask_user:')]).toEqual([true, false, true]);
     expect(moved(kind, chat.sent, { tools: ['"name":"load_tools"'] })).toEqual([]);
   });
 

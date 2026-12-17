@@ -114,7 +114,7 @@ export const ToolCallCard = memo(function ToolCallCard({ p, live, owner }: { p: 
       status = t('tool.preparing');
       break;
     case 'input-available':
-      status = live ? t('tool.running') : t('tool.interrupted');
+      status = live ? (view?.waitingStatus?.(p) ?? t('tool.running')) : t('tool.interrupted');
       break;
     case 'approval-requested':
       status = t('tool.interruptedAwaiting');
@@ -133,7 +133,8 @@ export const ToolCallCard = memo(function ToolCallCard({ p, live, owner }: { p: 
       tone = 'text-danger';
   }
   const hasDetails = !!p.error || !!p.approval?.reason;
-  const running = live && (p.state === 'input-available' || p.state === 'input-streaming');
+  // Not while it waits for the user: then it is their turn, not the tool's
+  const running = live && (p.state === 'input-streaming' || (p.state === 'input-available' && !view?.waitingStatus?.(p)));
   const Detail = view?.Detail;
   const head = (
     <span class="flex items-center gap-1.5">

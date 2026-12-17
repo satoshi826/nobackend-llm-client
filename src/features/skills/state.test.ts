@@ -85,7 +85,7 @@ describe('skills brought in, and their files for the tools', () => {
     await saveImported(await pkgOf({ 'SKILL.md': md('Steps.'), 'a.js': 'a()' }));
     const tools = (turn: MessageRecord, history: MessageRecord[] = []) => contributedDynamicTools({ ...ctx, history }, turn).map(toDefinition);
     const before = tools(msg({ role: 'assistant' }));
-    expect(before.map((t) => t.name)).toEqual(['bash', 'write_file', 'fetch_file']);
+    expect(before.map((t) => t.name)).toEqual(['bash', 'write_file', 'fetch_file', 'ask_user']);
     expect(tools(call('load_skill', { name: 'forms' }))).toEqual(before);
     expect(tools(msg({ role: 'assistant' }), [msg({ skills: [{ name: 'forms', body: 'Steps.' }] })])).toEqual(before);
   });

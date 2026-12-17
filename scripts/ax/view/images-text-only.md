@@ -6,10 +6,10 @@ Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it 
 
 | Sent with every request | Tokens |
 | --- | --- |
-| Tool definitions (10) | 2693 |
+| Tool definitions (10) | 2711 |
 | System prompt | 159 |
 | Messages (text) | 260 |
-| Total | 3112 |
+| Total | 3130 |
 
 ## System prompt
 
@@ -385,10 +385,11 @@ Open an .html page of the working folder as the user would see it, in the sandbo
 }
 ```
 
-### load_tools (79 tokens)
+### load_tools (97 tokens)
 
 ```
 Load these tools before using them; each can then be called from your next step on:
+- ask_user: ask the user to choose, showing files as cards
 - preview_3d: see and check a 3D model (.glb, .gltf)
 ```
 
@@ -401,6 +402,7 @@ Load these tools before using them; each can then be called from your next step 
       "items": {
         "type": "string",
         "enum": [
+          "ask_user",
           "preview_3d"
         ]
       }
@@ -412,9 +414,74 @@ Load these tools before using them; each can then be called from your next step 
 }
 ```
 
-## Deferred tools (1)
+## Deferred tools (2)
 
 Not sent until the model loads them with load_tools (or calls one); then sent with every request after that.
+
+### ask_user (314 tokens)
+
+```
+Ask the user and wait for the answer. Use it only for a choice that is theirs to make (taste, direction, a fork that is costly to undo); decide anything you can decide yourself, and say what you chose. 1 to 4 questions, 2 to 4 options each, your recommendation first; the user can always answer in their own words instead. Attach files to a question or an option to show them as cards (alternatives side by side). If the user changes an attached file before answering, the answer says so.
+```
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "questions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "question": {
+            "type": "string",
+            "description": "The question, making sense on its own."
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional. Paths of files to show with it, as cards."
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "description": "The option, short."
+                },
+                "files": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Optional. Paths of files to show with it, as cards."
+                }
+              },
+              "required": [
+                "label"
+              ]
+            },
+            "maxItems": 4,
+            "description": "2 to 4 options, your recommendation first."
+          }
+        },
+        "required": [
+          "question",
+          "options"
+        ]
+      },
+      "maxItems": 4
+    }
+  },
+  "required": [
+    "questions"
+  ]
+}
+```
 
 ### preview_3d (271 tokens)
 

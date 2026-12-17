@@ -6,10 +6,10 @@ Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it 
 
 | Sent with every request | Tokens |
 | --- | --- |
-| Tool definitions (6) | 1543 |
+| Tool definitions (7) | 1623 |
 | System prompt | 159 |
 | Messages (text) | 533 |
-| Total | 2235 |
+| Total | 2315 |
 
 ## System prompt
 
@@ -97,7 +97,7 @@ Here are the two images: the sunset over the sea, then the mountain lake at dawn
 [REQUEST]
 ```
 
-## Tools sent (6)
+## Tools sent (7)
 
 ### generate_image (359 tokens)
 
@@ -261,6 +261,102 @@ Save a file of any type from an https address into the working folder, as it is.
   },
   "required": [
     "url"
+  ]
+}
+```
+
+### load_tools (80 tokens)
+
+```
+Load these tools before using them; each can then be called from your next step on:
+- ask_user: ask the user to choose, showing files as cards
+```
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "names": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "ask_user"
+        ]
+      }
+    }
+  },
+  "required": [
+    "names"
+  ]
+}
+```
+
+## Deferred tools (1)
+
+Not sent until the model loads them with load_tools (or calls one); then sent with every request after that.
+
+### ask_user (314 tokens)
+
+```
+Ask the user and wait for the answer. Use it only for a choice that is theirs to make (taste, direction, a fork that is costly to undo); decide anything you can decide yourself, and say what you chose. 1 to 4 questions, 2 to 4 options each, your recommendation first; the user can always answer in their own words instead. Attach files to a question or an option to show them as cards (alternatives side by side). If the user changes an attached file before answering, the answer says so.
+```
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "questions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "question": {
+            "type": "string",
+            "description": "The question, making sense on its own."
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional. Paths of files to show with it, as cards."
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "description": "The option, short."
+                },
+                "files": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Optional. Paths of files to show with it, as cards."
+                }
+              },
+              "required": [
+                "label"
+              ]
+            },
+            "maxItems": 4,
+            "description": "2 to 4 options, your recommendation first."
+          }
+        },
+        "required": [
+          "question",
+          "options"
+        ]
+      },
+      "maxItems": 4
+    }
+  },
+  "required": [
+    "questions"
   ]
 }
 ```

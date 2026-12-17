@@ -1,6 +1,7 @@
 // What the file tools work with: the storage and access rules they get (FileToolDeps), and what they give back for
 // the approval card (PlannedChange) and the tool card (FileToolDetails)
 import type { FileEntry } from '../../../lib/db/catalog';
+import type { Answer, AskedQuestion } from '../../../state/questions';
 import type { Origin } from '../../../lib/db/schema';
 import type { SkillFile } from '../../../lib/skills/files';
 import type { SkillDraft } from '../../../lib/skills/skill';
@@ -103,6 +104,10 @@ export interface FileToolDeps {
    * the next run, or added to the list): their answer, or null when stopped
    */
   askSites(toolCallId: string, hosts: string[], signal: AbortSignal): Promise<SiteAnswer | null>;
+  /** Ask the user questions on the call's card (ask_user): the answers, one per question, or null when stopped */
+  askUser(toolCallId: string, questions: AskedQuestion[], signal: AbortSignal): Promise<Answer[] | null>;
+  /** Make a picture of the view of a file's current version when it has none (a 3D model's), for its cards */
+  picture(fileId: string): Promise<void>;
   /**
    * Fetch an address through the fetch page (the user is asked there) and save it in the working folder: at `to`
    * (its path there, numbered when taken, the extension its type gives when it has none; makes: the folder this

@@ -26,6 +26,7 @@ import { TranslatedError } from '../../lib/i18n';
 import { fieldsOf, listOf, stringOf } from '../../lib/parse';
 import type { Part, Transport } from '../../lib/providers/types';
 import { answerChanges, shownVersion } from './changes';
+import type { AskedQuestion } from '../../state/questions';
 import { toDefinition } from '../../lib/tools/types';
 import { containing, fake, matching } from '../../test-fakes';
 import type { PageInspection } from '../../lib/sandbox/client';
@@ -138,6 +139,9 @@ function memDeps(scope = new Set<string>(), folder = 'work/') {
     syntax: async (path, text) => (path.endsWith('.js') && text.includes('oops') ? { line: 1, col: 5, message: "Unexpected identifier 'oops'" } : undefined),
     // The user does not allow a site a tried page asked for
     askSites: async () => 'deny',
+    // The user picks each question's first option
+    askUser: async (_id, questions) => questions.map(() => ({ choice: 0 })),
+    picture: async () => {},
     // As the sandbox would draw a model: its report, and an image when views were asked for
     view3d: async (_f, o) => ({ report: '# OVERVIEW\nmeshes 1', missing: [], ...(o.views.length ? { image: new Blob(['v'], { type: 'image/webp' }) } : {}) }),
     // As the sandbox would report a page that throws while it starts
@@ -278,6 +282,32 @@ describe('file tools', () => {
     expect(shownVersion(answers, first.id)).toBe(now.current.at);
     expect(shownVersion(answers.slice(0, 1), first.id)).toBe(first.current.at);
     expect(shownVersion(answers, 'b')).toBeUndefined();
+  });
+  it('asks the user questions with files at their versions, and says which files the user changed before answering', async () => {
+    const { deps, files } = memDeps();
+    await run(deps, 'write_file', { path: 'a.md', content: 'one' });
+    await run(deps, 'write_file', { path: 'b.md', content: 'two' });
+    const [a, b] = [...files.values()];
+    let asked: AskedQuestion[] = [];
+    const answering: FileToolDeps = {
+      ...deps,
+      async askUser(_id, questions) {
+        asked = questions;
+        // Before answering, the user changes the file shown with the second option
+        await run(deps, 'edit_file', { path: 'b.md', old_string: 'two', new_string: 'three' });
+        return [{ choice: 1 }, { text: 'dark green' }];
+      }
+    };
+    const r = await run(answering, 'ask_user', {
+      questions: [
+        { question: 'Which one?', options: [{ label: 'A', files: ['a.md'] }, { label: 'B', files: ['b.md'] }] },
+        { question: 'Colour?', options: [{ label: 'Red' }, { label: 'Blue' }] }
+      ]
+    });
+    expect(asked[0]?.options.map((o) => o.files)).toEqual([[{ fileId: a!.id, at: a!.current.at, path: 'a.md' }], [{ fileId: b!.id, at: b!.current.at, path: 'b.md' }]]);
+    expect(r.content).toBe('The user answered:\n1. "Which one?" → "B"\n2. "Colour?" → in their own words: "dark green"\n\nThe user changed these files before answering; read them again before going on: b.md');
+    expect(await refusal(deps, 'ask_user', { questions: [{ question: 'Only one?', options: [{ label: 'Yes' }] }] })).toBe('Give question 1 2 to 4 options, none empty.');
+    expect(await refusal(deps, 'ask_user', { questions: [{ question: 'Which?', options: [{ label: 'A', files: ['nothing.md'] }, { label: 'B' }] }] })).toMatch(/^There is no file "nothing.md"/);
   });
   it('reads the text from before the last change, to put it back after a change that went wrong', async () => {
     const { deps } = memDeps();
@@ -668,9 +698,9 @@ describe('file tools', () => {
   it('offers bash, write_file and fetch_file until the working folder is made, the others after them with it, defined the same whatever the settings are', () => {
     const made = (folder: string, d: Partial<FileToolDeps> = {}) => makeFileTools({ ...memDeps(new Set(), folder).deps, ...d }, { sees: false }).map(toDefinition);
     const all = made('work/');
-    expect(all.map((t) => t.name)).toEqual(['bash', 'write_file', 'fetch_file', 'read_file', 'edit_file', 'preview_page', 'preview_3d']);
+    expect(all.map((t) => t.name)).toEqual(['bash', 'write_file', 'fetch_file', 'ask_user', 'read_file', 'edit_file', 'preview_page', 'preview_3d']);
     // Making the folder adds tools after those there were, which stay as they were
-    expect(made('')).toEqual(all.slice(0, 3));
+    expect(made('')).toEqual(all.slice(0, 4));
     expect(made('work/', { deletesFreely: () => true, codeLanguages: () => [], pageApi: () => true })).toEqual(all);
     // Models' use of the web turned off takes fetch_file away, and nothing else
     expect(made('work/', { webUse: () => false })).toEqual(all.filter((t) => t.name !== 'fetch_file'));
@@ -1052,7 +1082,7 @@ describe('preview_3d', () => {
     const before = stepTools(tools, new Set());
     const sent = before.sent.map((t) => JSON.stringify(toDefinition(t)));
     expect(before.sent.map((t) => t.name)).not.toContain('preview_3d');
-    expect(before.sent.find((t) => t.name === 'load_tools')?.description).toBe('Load these tools before using them; each can then be called from your next step on:\n- preview_3d: see and check a 3D model (.glb, .gltf)');
+    expect(before.sent.find((t) => t.name === 'load_tools')?.description).toBe('Load these tools before using them; each can then be called from your next step on:\n- ask_user: ask the user to choose, showing files as cards\n- preview_3d: see and check a 3D model (.glb, .gltf)');
     expect(before.callable.map((t) => t.name)).toContain('preview_3d');
     const m: MessageRecord = {
       id: 'a',
@@ -1070,11 +1100,11 @@ describe('preview_3d', () => {
     expect(after).toHaveLength(sent.length + 1);
     expect(after.at(-1)).toContain('meters, +Y up, with the origin at the bottom centre');
   });
-  it('is not offered when the user turned it off, and then no load_tools goes with a request', () => {
+  it('is not offered when the user turned it off, and then load_tools does not list it', () => {
     const { deps } = memDeps(new Set(), 'work/');
     const off = makeFileTools(deps, { sees: true, preview3d: false });
     expect(off.map((t) => t.name)).not.toContain('preview_3d');
-    expect(stepTools(off, new Set()).sent.map((t) => t.name)).not.toContain('load_tools');
+    expect(stepTools(off, new Set()).sent.find((t) => t.name === 'load_tools')?.description).not.toContain('preview_3d');
   });
   it('shows a model that sees images its views with the numbers, and one that does not only the numbers', async () => {
     const seeing = model(true);

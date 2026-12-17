@@ -34,7 +34,8 @@ describe('about_app', () => {
     settings.value = { ...DEFAULT_SETTINGS, appInfoTools: true };
     const none = step();
     expect(none.sent.map((x) => x.name)).toContain(ABOUT_APP);
-    expect(none.sent.map((x) => x.name)).not.toContain(LOAD_TOOLS);
+    // Not deferred: not listed in load_tools
+    expect(none.sent.find((x) => x.name === LOAD_TOOLS)?.description ?? '').not.toContain(ABOUT_APP);
   });
 
   it('answers with the fixed text and this session’s facts, and nothing of the user’s', async () => {

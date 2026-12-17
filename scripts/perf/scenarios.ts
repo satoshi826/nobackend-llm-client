@@ -190,6 +190,21 @@ export const SCENARIOS: Scenario[] = [
     }
   },
   {
+    name: 'ask',
+    label: "A model's four questions of four options each, shown on the call's card while the answer waits, and an option chosen",
+    async run(probe, base, cpu) {
+      await prepare(probe, base, cpu, { conversations: 3 });
+      await probe.load(`${base}/#/c/perf-c0`, shown('perf-c0-a'));
+      const out: Record<string, Metrics> = {};
+      const card = '[data-message-id="perf-c0-a"]';
+      out.open = await probe.action(() => probe.page.evaluate(callTool, { name: 'ask', args: [], optional: true, background: true }), `!!document.querySelector('${card} fieldset button')`);
+      const option = probe.page.locator(`${card} fieldset`).first().getByRole('button').nth(1);
+      out.choose = await probe.action(() => option.click(), `document.querySelector('${card} fieldset button:nth-of-type(2)')?.getAttribute('aria-pressed') === 'true'`);
+      out.heap = { heap: await probe.heap() };
+      return out;
+    }
+  },
+  {
     name: 'switch',
     label: 'Switching conversations',
     async run(probe, base, cpu) {

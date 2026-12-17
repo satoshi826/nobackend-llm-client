@@ -12,6 +12,7 @@ import { writeTool } from './write';
 import { editTool } from './edit';
 import { previewTool } from './preview';
 import { preview3dTool } from './preview3d';
+import { askTool } from './ask';
 import { fetchTool } from './fetch';
 import { madeFolderNote } from './notes';
 import { bashTool } from './bash';
@@ -24,6 +25,7 @@ export { MAX_PDF_PAGES } from './read';
 export { layoutText, logText } from './preview';
 export { filesNote, NO_FOLDER_NOTE } from './notes';
 export { pathContext } from './context';
+export { parseAskDetails, type AskDetails } from './ask';
 
 /**
  * The file tools: bash (whose cp or mv can bring a file in, making the working folder) and write_file (whose first file
@@ -41,7 +43,7 @@ export function makeFileTools(
   { sees, refetch = false, scale, preview3d = true }: { sees: boolean; refetch?: boolean; scale?: number; preview3d?: boolean }
 ): Tool[] {
   const c = toolContext(deps, scale);
-  const always: Tool[] = [bashTool(c, refetch), writeTool(c, refetch), ...(deps.webUse() ? [fetchTool(c)] : [])];
+  const always: Tool[] = [bashTool(c, refetch), writeTool(c, refetch), ...(deps.webUse() ? [fetchTool(c)] : []), askTool(c)];
   const withFolder = [readTool(c, sees), editTool(c), previewTool(c, sees), ...(preview3d ? [preview3dTool(c, sees)] : [])];
   if (deps.workDir()) return [...always, ...withFolder];
   // A call that makes the working folder says so, with the tools that come with it: the note sent with the user's

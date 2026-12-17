@@ -5,17 +5,18 @@
 import { registerAssistantExtra, registerChatHeaderPart, registerCodeOutput, registerComposerAddon, registerFileLink, registerFilePreview, registerMainView, registerSettingsTab, registerSidebarTab, registerToolView, registerUserMessageExtra, type ToolPart } from '../../components/extensions';
 import { lazyComponent } from '../../components/lazy';
 import { SettingsPanelPlaceholder } from '../../components/placeholders';
-import { FilePreviewPlaceholder, FilerPlaceholder } from './components/placeholders';
+import { AskPlaceholder, FilePreviewPlaceholder, FilerPlaceholder } from './components/placeholders';
 import { attachEntry, AttachButton, AttachmentChips } from './components/Composer';
 import { showsWorkDir, WorkDirControl } from './components/WorkDir';
 import { FilesPanel } from './components/FilesPanel';
 import { AnswerChanges, FileLink, FileToolDetail, UserAttachments } from './components/Message';
-import { selectFilesTab, takeAttachments, uploadFiles } from './state';
+import { selectFilesTab, siteQuestions, takeAttachments, uploadFiles } from './state';
 import { draftOf } from '../../state/drafts';
 import { settings } from '../../state/settings';
 import { pendingApprovals } from '../../state/approvals';
+import { pendingQuestions } from '../../state/questions';
 import { sentences } from '../../components/messages';
-import { BASH, DELETE_FILES, EDIT_FILE, FILE_TOOL_NAMES, fileToolLabel, parseFileToolDetails, parseShellDetails, PREVIEW_3D, PREVIEW_PAGE, READ_FILE, RUN_CODE, WRITE_FILE } from './tools';
+import { ASK_USER, BASH, DELETE_FILES, EDIT_FILE, FILE_TOOL_NAMES, fileToolLabel, parseFileToolDetails, parseShellDetails, PREVIEW_3D, PREVIEW_PAGE, READ_FILE, RUN_CODE, WRITE_FILE } from './tools';
 import { PlannedFiles } from './components/PlannedChange';
 import { skillOfPath } from '../../lib/model-path';
 import { ShellRun } from './components/ShellRun';
@@ -25,7 +26,7 @@ import { registerMessageMedia, registerMessageTransform } from '../../lib/chat/r
 import { registerRepeatable } from '../../lib/chat/prune';
 import { attachmentsMedia, attachmentsTransform } from './transform';
 import './media';
-import { fieldsOf, stringOf } from '../../lib/parse';
+import { fieldsOf, listOf, stringOf } from '../../lib/parse';
 
 /** The file tools that change files: their approval cards show the change planned */
 const CHANGES = new Set([WRITE_FILE, EDIT_FILE]);
@@ -57,12 +58,15 @@ registerComposerAddon({
 });
 // The chat's working folder, seen and given in the header
 registerChatHeaderPart({ id: 'workdir', shown: showsWorkDir, Component: WorkDirControl });
+/** A call waiting for the user's answer about sites its code or page asked for */
+const siteWaiting = (p: ToolPart) => (siteQuestions.value[p.toolCallId] ? t('ask.waiting') : undefined);
 registerToolView({
   names: FILE_TOOL_NAMES,
   label: fileToolLabel,
   icon: 'file',
   summary: (p) => parseFileToolDetails(p.uiDetails)?.name ?? stringOf(fieldsOf(p.input).path) ?? '',
   doneStatus: (p) => (p.name === 'read_file' ? t('tool.readDone') : undefined),
+  waitingStatus: siteWaiting,
   // A change to a skill reaches every conversation that uses it; a page tried reaches what the sandbox's network does
   approvalNote: (p) => {
     const network = settings.value.sandboxNetwork;
@@ -91,7 +95,18 @@ registerToolView({
   },
   Plan: PlannedFiles,
   doneStatus: exitStatus,
+  waitingStatus: siteWaiting,
   Detail: ShellRun
+});
+// ask_user: its card asks the model's questions while the answer waits, then shows what was answered
+registerToolView({
+  names: [ASK_USER],
+  label: () => t('tool.askUser'),
+  icon: 'help',
+  summary: (p) => listOf(fieldsOf(p.input).questions).map((q) => stringOf(fieldsOf(q).question) ?? '').join(' / '),
+  doneStatus: () => t('ask.answered'),
+  waitingStatus: (p) => (pendingQuestions.value[p.toolCallId] ? t('ask.waiting') : undefined),
+  Detail: lazyComponent(() => import('./components/Ask').then((m) => m.AskDetail), { placeholder: AskPlaceholder })
 });
 // Not tools: the settings "Always allow" on a bash card sets (running code, or deletes alone), named on its button
 registerToolView({ names: [RUN_CODE], label: () => t('tool.runCode') });

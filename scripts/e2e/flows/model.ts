@@ -29,7 +29,7 @@ console.log('wrote table.glb', THREE.REVISION);
 export const model3d: Flow = {
   name: 'model-3d',
   label:
-    "with the sandbox's network on None: a node script imports three and its GLTFExporter by name and writes table.glb → gltf-transform inspect gives its numbers in meters and no warning → preview_3d shows it from four sides, its card showing the views → a page imports three and an addon by the same names → opened from the Files tab it shows in a 3D view, turned by a drag and by its buttons, and its card then shows a picture of it",
+    "with the sandbox's network on None: a node script imports three and its GLTFExporter by name and writes table.glb → gltf-transform inspect gives its numbers in meters and no warning → preview_3d shows it from four sides, its card showing the views → a page imports three and an addon by the same names → ask_user shows the model (with a picture of its view) and the page side by side, and the answer chosen and typed goes back as its result → opened from the Files tab it shows in a 3D view, turned by a drag and by its buttons, and its card then shows a picture of it",
   async run({ page, url, a11y, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -73,6 +73,31 @@ export const model3d: Flow = {
     const shown = String(sentMessages(await tried).filter((m) => m.role === 'tool').at(-1)?.content ?? '');
     await settled(page);
     if (!shown.includes('three 187 function') || !shown.includes('No console output and no errors.')) throw new Error(`A page did not import three by its name: ${shown.slice(0, 400)}`);
+
+    // The model asks, showing the model and the page side by side: the answer goes back as the call's result
+    const answered = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('The user answered'), { timeout: 30_000 });
+    await send(
+      page,
+      `#call ask_user ${JSON.stringify({
+        questions: [
+          { question: 'Which one shows the table better?', options: [{ label: 'The model', files: ['table.glb'] }, { label: 'The page', files: ['view.html'] }] },
+          { question: 'What wood should it be?', options: [{ label: 'Oak' }, { label: 'Walnut' }] }
+        ]
+      })}`
+    );
+    const asking = latest(page).getByRole('group', { name: 'Which one shows the table better?' });
+    await asking.waitFor({ timeout: 30_000 });
+    // The model's card gets a picture of its view while the question waits
+    await until('the option to show a picture of the model', async () => (await asking.getByRole('button', { name: /The model/ }).locator('img').count()) > 0, 30_000);
+    await a11y('question');
+    await shot('question');
+    await asking.getByRole('button', { name: /The model/ }).click();
+    await latest(page).getByRole('textbox', { name: 'Answer "What wood should it be?" in your own words' }).fill('Pale ash');
+    await latest(page).getByRole('button', { name: 'Send answer' }).click();
+    const told = String(sentMessages(await answered).filter((m) => m.role === 'tool').at(-1)?.content ?? '');
+    if (!told.includes('1. "Which one shows the table better?" → "The model" (your recommendation)') || !told.includes('2. "What wood should it be?" → in their own words: "Pale ash"'))
+      throw new Error(`The answer did not go back as asked: ${told.slice(0, 400)}`);
+    await settled(page);
 
     await openFilesTab(page);
     await page.getByRole('main').getByText('table', { exact: true }).click();

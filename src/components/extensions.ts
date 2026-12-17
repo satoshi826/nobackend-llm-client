@@ -123,6 +123,8 @@ export interface ToolView {
   summary?(p: ToolPart): string | undefined;
   /** Status text once the tool finished (default: "完了") */
   doneStatus?(p: ToolPart): string | undefined;
+  /** Status text while the running call waits for the user (a question it asked on its card); undefined: it does not */
+  waitingStatus?(p: ToolPart): string | undefined;
   /** Extra content under the card header (shown in every state; it decides itself) */
   Detail?: ComponentType<{ p: ToolPart; live: boolean; owner?: { conversationId: string; messageId: string } }>;
   /** Approval card: the input field the user may edit before running (e.g. the search query) */

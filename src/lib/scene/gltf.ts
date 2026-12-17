@@ -41,17 +41,12 @@
 // the plane kept sharp goes through the middle of its box, wherever it and the camera are.
 import {
   Document,
-  Extension,
   ExtensionProperty,
   ImageUtils,
   Logger,
   Material,
-  Mesh,
   Node,
   PlatformIO,
-  Property,
-  Root,
-  TextureInfo,
   type Camera,
   type GLTF
 } from '@gltf-transform/core';
@@ -106,6 +101,7 @@ import {
   type Vec3
 } from './model';
 import { MATERIAL_DEFAULTS } from './presets';
+import { copyInto, dropUnused } from './parts';
 import { KHRMaterialsScatter, type Scatter } from './scatter';
 
 /** One file the user picked: a .glb, or a .gltf with the .bin and images it names (by their file names) */
@@ -500,41 +496,6 @@ export async function readModel(files: PickedFile[], assetId: string): Promise<R
 
 const silent = new Logger(Logger.Verbosity.SILENT);
 
-/**
- * Copies every property of `source` into `target` and tells which target property stands for which source one.
- * Ported from glTF-Transform's mergeDocuments (@gltf-transform/functions, Don McCurdy, MIT): the core has no merge.
- */
-function copyInto(target: Document, source: Document): Map<Property, Property> {
-  for (const used of source.getRoot().listExtensionsUsed()) {
-    if (isExtensionClass(used.constructor)) target.createExtension(used.constructor);
-  }
-  const counterpart = new Map<Property, Property>([[source.getRoot(), target.getRoot()]]);
-  const resolve = (p: Property): Property => {
-    // A texture's transform and coordinates are copied with the property that holds them
-    const found = p instanceof TextureInfo ? p : counterpart.get(p);
-    if (!found) throw new Error('A property of the model has no counterpart');
-    return found;
-  };
-  const sources = new Set<Property>();
-  for (const edge of source.getGraph().listEdges()) {
-    sources.add(edge.getParent());
-    sources.add(edge.getChild());
-  }
-  for (const property of sources) {
-    if (property instanceof Root || property instanceof TextureInfo || counterpart.has(property)) continue;
-    const made: unknown = Reflect.construct(property.constructor, [target.getGraph()]);
-    if (!isProperty(made)) throw new Error('A property of the model could not be copied');
-    counterpart.set(property, made);
-  }
-  for (const [from, to] of counterpart) {
-    if (!(from instanceof Root)) to.copy(from, resolve);
-  }
-  return counterpart;
-}
-
-const isProperty = (v: unknown): v is Property => v instanceof Property;
-const isExtensionClass = (c: unknown): c is new (doc: Document) => Extension => typeof c === 'function';
-
 const nums = (x: number | Vec3): number[] => (typeof x === 'number' ? [x] : [...x]);
 const differs = (a: number | Vec3, b: number | Vec3): boolean => {
   const other = nums(b);
@@ -632,32 +593,6 @@ function applyMaterial(doc: Document, material: Material, v: MaterialValues): vo
   )?.setEmissiveStrength(v.emissiveStrength);
 }
 
-/** Disposes what nothing but the file's root holds, again until nothing is left to drop (a mesh frees its materials) */
-function dropUnused(doc: Document): void {
-  const root = doc.getRoot();
-  const unused = (p: Property) => p.listParents().every((q) => q instanceof Root);
-  for (let changed = true; changed; ) {
-    changed = false;
-    const candidates: Property[] = [
-      ...root.listMeshes(),
-      ...root.listMaterials(),
-      ...root.listTextures(),
-      ...root.listAccessors(),
-      ...root.listSkins(),
-      ...root.listCameras(),
-      // Lights, and material parts whose material is gone, hang on nothing but their extension
-      ...root.listExtensionsUsed().flatMap((e) => e.listProperties())
-    ];
-    for (const p of candidates) {
-      // A mesh's primitives would go on holding its material and accessors
-      if (p instanceof Mesh && unused(p)) p.listPrimitives().forEach((q) => q.dispose());
-      if (!p.isDisposed() && unused(p)) {
-        p.dispose();
-        changed = true;
-      }
-    }
-  }
-}
 
 /** A camera node's translation and rotation for a camera: it looks down its -Z at the target */
 function cameraTRS(camera: Pick<CameraState, 'position' | 'target'>): { translation: [number, number, number]; rotation: [number, number, number, number] } {

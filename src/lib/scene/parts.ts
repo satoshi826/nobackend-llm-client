@@ -1,0 +1,112 @@
+// Parts: a model made apart from the scene (parts/<name>.glb, from the script beside it) and placed in it under a node
+// of its own whose extras name it (`source`, its path from the scene's folder). Built again, it takes the place of
+// what it was under each such node: the node keeps where it stands and what it is called, and the scene keeps its
+// materials of the same names, so what the scene's author and the user set there stays. On glTF-Transform's core
+// alone: a node script in the shell runs it too (sandbox/gltf-app.ts).
+import { Document, Extension, Mesh, Node, Property, Root, TextureInfo } from '@gltf-transform/core';
+
+/**
+ * Copies every property of `source` into `target` and tells which target property stands for which source one.
+ * Ported from glTF-Transform's mergeDocuments (@gltf-transform/functions, Don McCurdy, MIT): the core has no merge.
+ */
+export function copyInto(target: Document, source: Document): Map<Property, Property> {
+  for (const used of source.getRoot().listExtensionsUsed()) {
+    if (isExtensionClass(used.constructor)) target.createExtension(used.constructor);
+  }
+  const counterpart = new Map<Property, Property>([[source.getRoot(), target.getRoot()]]);
+  const resolve = (p: Property): Property => {
+    // A texture's transform and coordinates are copied with the property that holds them
+    const found = p instanceof TextureInfo ? p : counterpart.get(p);
+    if (!found) throw new Error('A property of the model has no counterpart');
+    return found;
+  };
+  const sources = new Set<Property>();
+  for (const edge of source.getGraph().listEdges()) {
+    sources.add(edge.getParent());
+    sources.add(edge.getChild());
+  }
+  for (const property of sources) {
+    if (property instanceof Root || property instanceof TextureInfo || counterpart.has(property)) continue;
+    const made: unknown = Reflect.construct(property.constructor, [target.getGraph()]);
+    if (!isProperty(made)) throw new Error('A property of the model could not be copied');
+    counterpart.set(property, made);
+  }
+  for (const [from, to] of counterpart) {
+    if (!(from instanceof Root)) to.copy(from, resolve);
+  }
+  return counterpart;
+}
+
+const isProperty = (v: unknown): v is Property => v instanceof Property;
+const isExtensionClass = (c: unknown): c is new (doc: Document) => Extension => typeof c === 'function';
+
+/** Disposes what nothing but the file's root holds, again until nothing is left to drop (a mesh frees its materials) */
+export function dropUnused(doc: Document): void {
+  const root = doc.getRoot();
+  const unused = (p: Property) => p.listParents().every((q) => q instanceof Root);
+  for (let changed = true; changed; ) {
+    changed = false;
+    const candidates: Property[] = [
+      ...root.listMeshes(),
+      ...root.listMaterials(),
+      ...root.listTextures(),
+      ...root.listAccessors(),
+      ...root.listSkins(),
+      ...root.listCameras(),
+      // Lights, and material parts whose material is gone, hang on nothing but their extension
+      ...root.listExtensionsUsed().flatMap((e) => e.listProperties())
+    ];
+    for (const p of candidates) {
+      // A mesh's primitives would go on holding its material and accessors
+      if (p instanceof Mesh && unused(p)) p.listPrimitives().forEach((q) => q.dispose());
+      if (!p.isDisposed() && unused(p)) {
+        p.dispose();
+        changed = true;
+      }
+    }
+  }
+}
+
+/** The scene's nodes holding the part at `source`; made at the top of the scene, called `name`, where there is none */
+function holdersOf(scene: Document, source: string, name: string): Node[] {
+  const root = scene.getRoot();
+  const held = root.listNodes().filter((n) => n.getExtras().source === source);
+  if (held.length) return held;
+  const top = root.getDefaultScene() ?? root.listScenes()[0] ?? scene.createScene('Scene');
+  if (!root.getDefaultScene()) root.setDefaultScene(top);
+  const holder = scene.createNode(name).setExtras({ source });
+  top.addChild(holder);
+  return [holder];
+}
+
+/**
+ * The part (`part`, read from `source`) placed in the scene: under each node whose extras' `source` is that path, its
+ * objects take the place of those there before, the node keeping its place, name and extras; where none is, a node
+ * called `name` (the file's name without its extension) at the scene's origin holds it. A material of the part's that
+ * the scene has by name is the scene's. Gives the nodes that hold it
+ */
+export function placePart(scene: Document, part: Document, source: string, name = source.replace(/^.*\//, '').replace(/\.[^.]*$/, '')): Node[] {
+  const holders = holdersOf(scene, source, name);
+  const kept = new Map(scene.getRoot().listMaterials().map((m) => [m.getName(), m]));
+  for (const holder of holders) {
+    for (const child of holder.listChildren()) child.traverse((n) => n.dispose());
+    holder.setMesh(null);
+    const counterpart = copyInto(scene, part);
+    const top = part.getRoot().getDefaultScene() ?? part.getRoot().listScenes()[0];
+    for (const n of top?.listChildren() ?? []) {
+      const copy = counterpart.get(n);
+      if (copy instanceof Node) holder.addChild(copy);
+    }
+    for (const [from, to] of counterpart) {
+      if (to instanceof Mesh)
+        for (const p of to.listPrimitives()) {
+          const own = kept.get(p.getMaterial()?.getName() ?? '');
+          if (own) p.setMaterial(own);
+        }
+      // The part's own scenes give way to the scene's
+      if (from.propertyType === 'Scene') to.dispose();
+    }
+  }
+  dropUnused(scene);
+  return holders;
+}

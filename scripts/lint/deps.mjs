@@ -62,7 +62,7 @@ const RULES = [
 
 const files = [...walk(join(ROOT, 'src')), ...walk(join(ROOT, 'vault')), ...walk(join(ROOT, 'fetch')), ...walk(join(ROOT, 'sandbox'))].filter((f) => !isTest(f));
 /** What the sandbox's scripts may run from outside their folder: they run on untrusted input next to code a model wrote */
-const SANDBOX_CODE = /^(src\/lib\/shell\/|src\/lib\/vfs\/names\.ts$|src\/lib\/parse\.ts$|src\/lib\/scene\/scatter\.ts$)/;
+const SANDBOX_CODE = /^(src\/lib\/shell\/|src\/lib\/vfs\/names\.ts$|src\/lib\/parse\.ts$|src\/lib\/scene\/(scatter|parts)\.ts$)/;
 /** A library the app carries, bundled into one file of its own (scripts/carried.ts): its entry may import its packages */
 const CARRIED = new Map([
   ['sandbox/gltf-engine.ts', /^@gltf-transform\/(core|extensions)$/],
@@ -75,7 +75,7 @@ for (const file of files) {
   for (const { spec, typeOnly } of importsOf(file)) {
     const target = resolveImport(file, spec);
     if (from.startsWith('sandbox/') && !typeOnly && !CARRIED.get(from)?.test(spec) && !(target && (rel(target).startsWith('sandbox/') || SANDBOX_CODE.test(rel(target)))))
-      problems.push(`sandbox-runs-little: ${from} → ${target ? rel(target) : spec} (the sandbox runs only its own code, the shell, src/lib/vfs/names.ts, src/lib/parse.ts and src/lib/scene/scatter.ts, a glTF extension)`);
+      problems.push(`sandbox-runs-little: ${from} → ${target ? rel(target) : spec} (the sandbox runs only its own code, the shell, src/lib/vfs/names.ts, src/lib/parse.ts, and src/lib/scene/scatter.ts and parts.ts, glTF code on glTF-Transform alone)`);
     // The shell knows files only through its ShellFs and nothing of models or the app: no package, no other module
     if (from.startsWith('src/lib/shell/') && !(target && rel(target).startsWith('src/lib/shell/')))
       problems.push(`shell-is-alone: ${from} → ${target ? rel(target) : spec} (src/lib/shell imports nothing outside itself)`);

@@ -26,24 +26,27 @@ writeFileSync('table.glb', Buffer.from(glb));
 console.log('wrote table.glb', THREE.REVISION);
 `;
 
-/** The table as a scene of JSON and its .bin, its wood made to scatter light (an extension the app adds), through glTF-Transform as node imports it */
-const SCENE = `import { NodeIO } from '@gltf-transform/core';
+/** The table placed as a part in a scene of JSON and its .bin, its wood made to scatter light (an extension the app adds), through glTF-Transform as node imports it and what the app adds to it */
+const SCENE = `import { Document, NodeIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
-import { APP_EXTENSIONS, KHRMaterialsScatter } from 'app:gltf';
+import { APP_EXTENSIONS, KHRMaterialsScatter, placePart } from 'app:gltf';
 
 const io = new NodeIO().registerExtensions([...ALL_EXTENSIONS, ...APP_EXTENSIONS]);
-const doc = await io.read('table.glb');
+const doc = new Document();
+doc.createBuffer();
+placePart(doc, await io.read('table.glb'), 'table.glb');
 const scatter = doc.createExtension(KHRMaterialsScatter).createScatter().setStrength(0.5);
 for (const m of doc.getRoot().listMaterials()) m.setExtension('KHR_materials_scatter', scatter);
 await io.write('scene.gltf', doc);
 const back = await io.read('scene.gltf');
-console.log('scene.gltf', back.getRoot().listExtensionsUsed().map((e) => e.extensionName).join(' '), back.getRoot().listMaterials()[0].getExtension('KHR_materials_scatter').getStrength());
+const [table] = back.getRoot().listNodes();
+console.log('scene.gltf', back.getRoot().listExtensionsUsed().map((e) => e.extensionName).join(' '), back.getRoot().listMaterials()[0].getExtension('KHR_materials_scatter').getStrength(), table.getName(), table.getExtras().source);
 `;
 
 export const model3d: Flow = {
   name: 'model-3d',
   label:
-    "with the sandbox's network on None: a node script imports three and its GLTFExporter by name and writes table.glb → gltf-transform inspect gives its numbers in meters and no warning → another imports glTF-Transform by name and the app's extensions to it, gives the wood KHR_materials_scatter and writes it as scene.gltf, which it reads back with the extension → preview_3d shows it from four sides, its card showing the views → a page imports three and an addon by the same names → ask_user shows the model (with a picture of its view) and the page side by side; the model opens in the pane beside the chat and is edited there (a sphere added), and the answer, which says the user changed it, chosen and typed goes back as its result → opened from the Files tab it shows in a 3D view, turned by a drag and by its buttons, and its card then shows a picture of it",
+    "with the sandbox's network on None: a node script imports three and its GLTFExporter by name and writes table.glb → gltf-transform inspect gives its numbers in meters and no warning → another imports glTF-Transform by name and what the app adds to it, places the table as a part in a scene, gives its wood KHR_materials_scatter and writes it as scene.gltf, which it reads back with the extension and the part's source → preview_3d shows it from four sides, its card showing the views → a page imports three and an addon by the same names → ask_user shows the model (with a picture of its view) and the page side by side; the model opens in the pane beside the chat and is edited there (a sphere added), and the answer, which says the user changed it, chosen and typed goes back as its result → opened from the Files tab it shows in a 3D view, turned by a drag and by its buttons, and its card then shows a picture of it",
   async run({ page, url, a11y, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -72,7 +75,7 @@ export const model3d: Flow = {
     await settled(page);
     await send(page, bash('node scene.mjs'));
     await approval.getByRole('button', { name: 'Run', exact: true }).click();
-    await latest(page).getByText(/scene\.gltf KHR_materials_scatter 0\.5\s*\[saved: 2 files made\]/).waitFor({ timeout: 60_000 });
+    await latest(page).getByText(/scene\.gltf KHR_materials_scatter 0\.5 table table\.glb\s*\[saved: 2 files made\]/).waitFor({ timeout: 60_000 });
     await settled(page);
 
     // A model that sees images gets the views

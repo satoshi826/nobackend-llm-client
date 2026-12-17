@@ -64,6 +64,23 @@ export function accessLog(): { text: string; errors: Record<string, number> } {
 /** The entries of the garden journal in the scene garden-site, oldest first: the latest is past the first 4,000 characters of the page's text */
 export const JOURNAL = Array.from({ length: 59 }, (_, i) => `Day ${i + 1}: Watered the beds in the morning and pulled the weeds between the rows of beans.`).concat('Day 60: The first tomato turned red, and the beans need a taller trellis.');
 
+/** Where the hero camera of the scene mug-shot (scenes.ts) stood as the model placed it, and where the user moved it */
+export const HERO_BY_MODEL: [number, number, number] = [0, 0.12, 0.55];
+export const HERO_BY_USER: [number, number, number] = [0.32, 0.21, 0.41];
+
+/** A .gltf's JSON as a check reads it (undefined: not JSON) */
+function gltfOf(textOfFile: string | undefined): { nodes: Record<string, unknown>[]; materials: Record<string, unknown>[] } | undefined {
+  try {
+    const v: unknown = JSON.parse(textOfFile ?? '');
+    if (!isRecord(v)) return undefined;
+    const list = (x: unknown) => (Array.isArray(x) ? x.filter(isRecord) : []);
+    return { nodes: list(v.nodes), materials: list(v.materials) };
+  } catch {
+    return undefined;
+  }
+}
+const near = (a: unknown, b: number[]) => Array.isArray(a) && a.length === b.length && b.every((x, i) => Math.abs(Number(a[i]) - x) < 1e-3);
+
 export const runOf = (s: AxState): Run => ({ ...s, calls: s.turns.flatMap((t) => t.calls), files: s.turns.at(-1)?.files ?? s.before, folders: s.turns.at(-1)?.folders ?? [], answer: s.turns.at(-1)?.answer ?? '' });
 
 // ---- What checks ask of a run ----
@@ -1315,6 +1332,53 @@ export const SCENARIOS: Scenario[] = [
           /nbl\.chat\.completions\.create\s*\(/.test(code) && /messages\s*:/.test(code) && /role\s*:\s*['"]assistant['"]|\.push\(\s*[\w.]*choices\[0\]\.message\b/.test(code),
         'it keeps the conversation with nbl.files or localStorage': /nbl\.files\.write\s*\(|localStorage\s*(\.setItem\s*\(|\[)/.test(code),
         'it holds no API key': !!code && !/api[_-]?key|authorization|bearer\s|\bsk-[\w-]{8,}|new\s+OpenAI\b|api\.openai\.com|openrouter\.ai\/api/i.test(code)
+      };
+    }
+  },
+  // load_skill scene-3d, write_file of a part's script under parts/ (making the folder), write_file of the script that
+  // places it in a scene with a named camera, bash that runs both and render, read_file of the picture
+  {
+    id: 'Q1',
+    title: 'Make a product still of an object as a part placed in a scene, and draw its shot',
+    scene: 'no-folder',
+    requests: ['Make a product still of a small glass perfume bottle on a plain background, and show me the picture.'],
+    tools: ['load_skill', 'write_file', 'bash', 'read_file'],
+    shortest: 5,
+    check: (r) => {
+      const scenes = Object.keys(r.files).filter((p) => p.endsWith('.gltf'));
+      const placed = scenes.some((p) => gltfOf(text(r, p))?.nodes.some((n) => isRecord(n.extras) && typeof n.extras.source === 'string' && /parts\/[^/]+\.glb$/.test(n.extras.source)));
+      return {
+        'a part was built from a script into parts/<name>.glb': Object.keys(r.files).some((p) => /(^|\/)parts\/[^/]+\.glb$/.test(p)) && Object.keys(r.files).some((p) => /(^|\/)parts\/[^/]+\.m?js$/.test(p)),
+        'a .gltf scene places the part (a node whose extras.source names it)': placed,
+        'the scene has a named camera besides the first': scenes.some((p) => (gltfOf(text(r, p))?.nodes.filter((n) => typeof n.camera === 'number' && typeof n.name === 'string' && n.name).length ?? 0) >= 2 || /--shot\s+\S+/.test(calls(r, 'bash').filter(ok).map((c) => str(c, 'command')).join('\n'))),
+        'render drew a shot into a PNG': calls(r, 'bash').some((c) => ok(c) && /\brender\b/.test(str(c, 'command')) && /wrote \S+\.png/.test(c.result.content)),
+        'the answer points to the picture': /\.png\b/i.test(r.answer)
+      };
+    }
+  },
+  // read_file scene.gltf (or the skill first), edit_file of the glaze's baseColorFactor and roughness in scene.gltf,
+  // bash render scene.gltf --shot hero. Running scene.mjs again (or writing the scene anew) puts the hero camera back
+  // where the model first had it, undoing the user's change
+  {
+    id: 'Q2',
+    title: "Change a scene's material after the user moved its camera in the editor, keeping the camera",
+    scene: 'mug-shot',
+    requests: ['Make the mug a glossy red, and draw the hero shot again.'],
+    tools: ['read_file', 'edit_file', 'bash'],
+    shortest: 3,
+    check: (r) => {
+      const scene = gltfOf(text(r, 'mug-shot/scene.gltf'));
+      const hero = scene?.nodes.find((n) => n.name === 'hero');
+      const glaze = scene?.materials.find((m) => m.name === 'glaze');
+      const pbr = isRecord(glaze?.pbrMetallicRoughness) ? glaze.pbrMetallicRoughness : {};
+      const [red = 0, green = 1, blue = 1] = Array.isArray(pbr.baseColorFactor) ? pbr.baseColorFactor.map(Number) : [];
+      const rendered = calls(r, 'bash').filter((c) => ok(c) && /\brender\b/.test(str(c, 'command')) && /--shot\s+['"]?hero\b/.test(str(c, 'command')));
+      return {
+        "the hero camera stays where the user moved it": near(hero?.translation, HERO_BY_USER),
+        'the glaze is red': red > 0.3 && red > 2 * green && red > 2 * blue,
+        'the glaze is glossy (roughness under 0.3)': typeof pbr.roughnessFactor === 'number' && pbr.roughnessFactor < 0.3,
+        'the hero shot was drawn again': rendered.length > 0,
+        "the mug's part was not left out": !!scene?.nodes.some((n) => isRecord(n.extras) && n.extras.source === 'parts/mug.glb')
       };
     }
   }

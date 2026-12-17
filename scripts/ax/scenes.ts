@@ -4,7 +4,9 @@
 // dynamic tools and system prompt for it, runAssistant, the OpenAI-compatible adapter), its model's answers given in
 // advance and caught at the transport. The callers load the features (src/features) first.
 import { runAssistant, type RunOptions } from '../../src/lib/chat/runner';
-import { createFile, makeFolder, newFile, putFile, setText, storeBytes } from '../../src/lib/db/files';
+import { createBytes, createFile, makeFolder, newFile, putFile, setText, storeBytes } from '../../src/lib/db/files';
+import { Document, WebIO } from '@gltf-transform/core';
+import { placePart } from '../../src/lib/scene/parts';
 import { atPath, resetCatalog } from '../../src/lib/db/catalog';
 import { db, type Attachment, type Conversation, type MessageRecord } from '../../src/lib/db/schema';
 import { EMPTY_KEY_STATUS, providerConfigOf } from '../../src/lib/keys/accounts';
@@ -28,7 +30,7 @@ import { PROVIDERS } from '../../src/features/media/models';
 import { openrouterImageProvider } from '../../src/features/media/image/providers/openrouter';
 import { loadRuntime } from '../../src/features/media/lazy';
 import { IMAGE_MODELS, imageApi } from './call/fixtures';
-import { accessLog, JOURNAL, WEEKS, weeklyNote } from './scenarios';
+import { accessLog, HERO_BY_USER, HERO_BY_MODEL, JOURNAL, WEEKS, weeklyNote } from './scenarios';
 import { fieldsOf, isRecord } from '../../src/lib/parse';
 
 /** Stops the scene, where what it was set up with is not there */
@@ -541,6 +543,100 @@ export interface Scene {
   setup(conv: Conversation): Promise<MessageRecord[]>;
 }
 
+// ---- The scene mug-shot: a product still made in an earlier turn, its camera since moved by the user ----
+
+/** The script the model wrote for the part: a mug in its glaze, standing on y = 0 */
+const MUG_MJS = `import * as THREE from 'three';
+import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+import { writeFileSync } from 'node:fs';
+
+const glaze = new THREE.MeshStandardMaterial({ name: 'glaze', color: 0xf2efe8, roughness: 0.35 });
+const body = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.04, 0.1, 48), glaze);
+body.name = 'body';
+body.position.y = 0.05;
+const handle = new THREE.Mesh(new THREE.TorusGeometry(0.028, 0.007, 12, 32, Math.PI), glaze);
+handle.name = 'handle';
+handle.rotation.z = -Math.PI / 2;
+handle.position.set(0.045, 0.05, 0);
+const mug = new THREE.Group();
+mug.name = 'mug';
+mug.add(body, handle);
+writeFileSync('parts/mug.glb', Buffer.from(await new GLTFExporter().parseAsync(mug, { binary: true })));
+console.log('wrote parts/mug.glb');
+`;
+
+/** The script the model wrote for the scene, the first time: the mug on a table, the hero camera, a sun */
+const SCENE_MJS = `import { Document, NodeIO } from '@gltf-transform/core';
+import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
+import { APP_EXTENSIONS, placePart } from 'app:gltf';
+
+const io = new NodeIO().registerExtensions([...ALL_EXTENSIONS, ...APP_EXTENSIONS]);
+const doc = new Document();
+doc.createBuffer();
+const root = doc.getRoot().getDefaultScene() ?? doc.createScene('scene');
+root.addChild(doc.createNode('view').setTranslation([0.6, 0.5, 0.9]).setCamera(doc.createCamera('view').setYFov(0.7)));
+root.addChild(doc.createNode('hero').setTranslation(${JSON.stringify(HERO_BY_MODEL)}).setCamera(doc.createCamera('hero').setYFov(0.5)));
+placePart(doc, await io.read('parts/mug.glb'), 'parts/mug.glb');
+await io.write('scene.gltf', doc);
+console.log('wrote scene.gltf');
+`;
+
+/** A part's bytes and the scene's files as the scripts above leave them, the hero camera where `hero` puts it */
+async function mugFiles(hero: [number, number, number]): Promise<{ glb: Uint8Array; gltf: string; bin: Uint8Array }> {
+  const part = new Document();
+  const buffer = part.createBuffer();
+  const glaze = part.createMaterial('glaze').setBaseColorFactor([0.89, 0.86, 0.81, 1]).setRoughnessFactor(0.35);
+  const box = (name: string, [w, h, d]: [number, number, number], at: [number, number, number]) => {
+    const p = [-1, 1].flatMap((sx) => [-1, 1].flatMap((sy) => [-1, 1].flatMap((sz) => [(sx * w) / 2, (sy * h) / 2, (sz * d) / 2])));
+    const index = [0, 1, 3, 0, 3, 2, 4, 6, 7, 4, 7, 5, 0, 4, 5, 0, 5, 1, 2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 5, 7, 1, 7, 3];
+    const prim = part
+      .createPrimitive()
+      .setAttribute('POSITION', part.createAccessor().setType('VEC3').setArray(new Float32Array(p)).setBuffer(buffer))
+      .setIndices(part.createAccessor().setType('SCALAR').setArray(new Uint16Array(index)).setBuffer(buffer))
+      .setMaterial(glaze);
+    return part.createNode(name).setTranslation(at).setMesh(part.createMesh(name).addPrimitive(prim));
+  };
+  const mug = part.createNode('mug').addChild(box('body', [0.09, 0.1, 0.09], [0, 0.05, 0])).addChild(box('handle', [0.02, 0.06, 0.014], [0.055, 0.05, 0]));
+  part.createScene('scene').addChild(mug);
+  const io = new WebIO();
+  const glb = await io.writeBinary(part);
+  const scene = new Document();
+  scene.createBuffer();
+  const root = scene.createScene('scene');
+  root.addChild(scene.createNode('view').setTranslation([0.6, 0.5, 0.9]).setCamera(scene.createCamera('view').setYFov(0.7)));
+  root.addChild(scene.createNode('hero').setTranslation(hero).setCamera(scene.createCamera('hero').setYFov(0.5)));
+  placePart(scene, await io.readBinary(glb), 'parts/mug.glb');
+  const { json, resources } = await io.writeJSON(scene);
+  const uri = Object.keys(resources)[0] ?? fail('The scene has no buffer');
+  json.buffers = (json.buffers ?? []).map((b) => ({ ...b, uri: 'scene.bin' }));
+  return { glb, gltf: `${JSON.stringify(json, null, 2)}\n`, bin: resources[uri] ?? fail('The scene has no buffer') };
+}
+
+/** The mug-shot scene's files, in an earlier turn by the model; then the user moved the hero camera in the editor */
+async function mugShot(conv: Conversation): Promise<MessageRecord[]> {
+  const made = await mugFiles(HERO_BY_MODEL);
+  const by = { origin: { kind: 'made' as const }, by: 'model' as const, conversationId: conv.id };
+  await text('mug-shot/parts/mug.mjs', MUG_MJS, conv.id);
+  await text('mug-shot/scene.mjs', SCENE_MJS, conv.id);
+  await createBytes({ id: id('f'), path: 'mug-shot/parts/mug.glb', mime: 'model/gltf-binary', ...by }, new Blob([made.glb.slice().buffer], { type: 'model/gltf-binary' }));
+  await createBytes({ id: id('f'), path: 'mug-shot/scene.bin', mime: 'application/octet-stream', ...by }, new Blob([made.bin.slice().buffer]));
+  const scene = await text('mug-shot/scene.gltf', made.gltf, conv.id);
+  await createBytes({ id: id('f'), path: 'mug-shot/scene-hero.png', mime: 'image/png', ...by }, new Blob([PNG], { type: 'image/png' }));
+  const first = userMessage(conv, [], 'Make a product still of a white ceramic mug.');
+  const done: MessageRecord = {
+    id: id('a'),
+    conversationId: conv.id,
+    parentId: first.id,
+    role: 'assistant',
+    parts: [{ type: 'text', text: 'I made the mug as a part (parts/mug.mjs, which writes parts/mug.glb) and placed it in scene.gltf with a camera called hero, and drew the shot into scene-hero.png. You can open scene.gltf beside the chat to change it.' }],
+    createdAt: Date.now(),
+    status: 'done'
+  };
+  // Since, the user moved the hero camera in the scene editor, which wrote the scene again
+  await setText(scene.id, (await mugFiles(HERO_BY_USER)).gltf, 'user');
+  return [first, done, userMessage(conv, [first, done], REQUEST)];
+}
+
 export const SCENES: Scene[] = [
   {
     name: 'no-folder',
@@ -722,6 +818,13 @@ export const SCENES: Scene[] = [
       await text('reader/index.html', READER_HTML, conv.id);
       return [userMessage(conv, [], REQUEST)];
     }
+  },
+  {
+    name: 'mug-shot',
+    about:
+      'A conversation whose working folder /user/mug-shot/ holds a product still made in an earlier turn: parts/mug.mjs, which writes parts/mug.glb, the scene scene.gltf with scene.bin (the mug placed in it, and two cameras, view and hero), the script scene.mjs that first wrote it, and the shot scene-hero.png. Since then the user changed scene.gltf in the scene editor.',
+    conv: conversation('c-mug', 'mug-shot/'),
+    setup: mugShot
   },
   {
     name: 'all-tools',

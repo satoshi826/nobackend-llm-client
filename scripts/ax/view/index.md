@@ -21,6 +21,7 @@ Each scene’s request as the app makes it: the tool definitions, the system pro
 | [small-model](small-model.md) | 2444 | 159 | 232 | 2835 |
 | [page-api](page-api.md) | 1275 | 159 | 352 | 1786 |
 | [page-api-site](page-api-site.md) | 2444 | 159 | 279 | 2882 |
+| [mug-shot](mug-shot.md) | 2444 | 159 | 341 | 2944 |
 | [all-tools](all-tools.md) | 2918 | 159 | 257 | 3334 |
 
 Over many turns: [session](session.md), a long editing conversation, each request and how much of it starts as the one before it did (what a prompt cache can serve).

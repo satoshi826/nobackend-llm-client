@@ -811,10 +811,11 @@ export const SCENES: Scene[] = [
   {
     name: 'page-api-site',
     about:
-      'A conversation whose working folder /user/reader/ holds index.html, a page that has the model translate its article into English and summarize it as JSON through window.nbl, with "Let pages use their files and the model" on (Settings → Running code, for developers).',
+      'A conversation whose working folder /user/reader/ holds index.html, a page that has the model translate its article into English and summarize it as JSON through window.nbl, with "Let pages use their files and the model" on (Settings → Running code, for developers) and the chat\'s connection set up, which a page\'s model calls go to.',
     conv: conversation('c-reader', 'reader/'),
     async setup(conv) {
-      settings.value = { ...DEFAULT_SETTINGS, pageApi: true };
+      keyInfos.value = { [MODEL.providerId]: { ...EMPTY_KEY_STATUS, present: true } };
+      settings.value = { ...DEFAULT_SETTINGS, pageApi: true, enabledProviders: [MODEL.providerId] };
       await text('reader/index.html', READER_HTML, conv.id);
       return [userMessage(conv, [], REQUEST)];
     }

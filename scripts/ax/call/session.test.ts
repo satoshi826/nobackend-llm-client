@@ -4,6 +4,10 @@ import '../../../src/features';
 import { atPath, ensureCatalog, folderPath } from '../../../src/lib/db/catalog';
 import { readText } from '../../../src/lib/db/files';
 import { conversations } from '../../../src/state/conversations';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { withImageFiles } from './app';
 import { fetchFixture } from './fixtures';
 import { formatStep, runSession, type Step } from './session';
 import { containing } from '../../../src/test-fakes';
@@ -35,6 +39,20 @@ describe('a session of calls in a scene', () => {
     expect(written!.result?.content).toMatch(/^Created "\/user\/trip-blog\/images\/caption.md"/);
     expect(await exists('trip-blog/images/caption.md')).toBeDefined();
     expect(await exists('trip-blog/index.html')).toBeDefined();
+  });
+
+  it('keeps the images the model is shown with a result, and the tester gets each as a file named in its place', async () => {
+    const [read] = await results('attachment', [{ name: 'read_file', arguments: { path: '/attachments/beach.png' } }]);
+    expect(read!.images).toEqual([expect.stringMatching(/^data:image\/png;base64,/)]);
+    const dir = mkdtempSync(join(tmpdir(), 'ax-images-'));
+    try {
+      const text = withImageFiles(read!.result!.content, read!.images!, join(dir, 'call-1'));
+      expect(text).toContain(`[image: shown to the model here; the tester looks at it with its Read tool: ${join(dir, 'call-1-1.png')}]`);
+      expect(text).not.toContain('data:');
+      expect(readFileSync(join(dir, 'call-1-1.png')).subarray(1, 4).toString()).toBe('PNG');
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
   });
 
   it('starts every session from the scene: what an earlier one made is gone', async () => {

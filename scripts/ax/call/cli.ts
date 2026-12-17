@@ -100,7 +100,7 @@ if (!had) {
     const holds = (f: false | true | string[], session: string[]) => f === true || (Array.isArray(f) ? f : session).includes(o.call.name);
     const step: SessionStep = { ...o.call, ...(holds(o.decline, had.decline) ? { decline: true } : {}) };
     turn.steps.push(step);
-    const { printed } = await runInApp(had);
+    const { printed } = await runInApp(o.session, had);
     // An earlier call that gives another result now (a script that prints the time, say) is shown again
     const drifted = had.printed.flatMap((p, i) => (p === printed[i] ? [] : [`[ax:call] Call ${i + 1} gave another result this time than it gave before:\n${printed[i]}`]));
     console.log([...drifted, printed.at(-1)].join('\n\n'));

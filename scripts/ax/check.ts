@@ -29,7 +29,7 @@ const id = value('--scenario') ?? session.scenario ?? fail('Give --scenario <id>
 const scenario = SCENARIOS.find((s) => s.id === id) ?? fail(`No scenario ${id}.`);
 const model = value('--record');
 
-const { printed, state } = await runInApp(session);
+const { printed, state } = await runInApp(name, session);
 const run = runOf(state);
 const criteria = Object.entries(scenario.check(run));
 const pass = criteria.every(([, met]) => met);

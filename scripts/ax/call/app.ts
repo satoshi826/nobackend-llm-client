@@ -2,7 +2,7 @@
 // first use and reused while it runs (it stops after a while without a call; a change to server.ts starts a new one).
 import { spawn } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fieldsOf, isRecord, isStrings } from '../../../src/lib/parse.ts';
 import type { AxState, CallRecord, FileState, Step, Turn } from './session.ts';
 
@@ -74,10 +74,12 @@ export function parseRun(raw: unknown): { scene: string; turns: Turn[] } {
   return { scene, turns };
 }
 
+const isImages = (v: unknown): v is string[][] => Array.isArray(v) && v.every((x) => isStrings(x));
+
 /** What server.ts gives back for a run */
-function parseRunResult(raw: unknown): { printed: string[]; state: AxState } {
-  if (!isRecord(raw) || !isStrings(raw.printed) || !isState(raw.state)) throw new Error('The app gave back something other than {printed, state}');
-  return { printed: raw.printed, state: raw.state };
+function parseRunResult(raw: unknown): { printed: string[]; images: string[][]; state: AxState } {
+  if (!isRecord(raw) || !isStrings(raw.printed) || !isImages(raw.images) || !isState(raw.state)) throw new Error('The app gave back something other than {printed, images, state}');
+  return { printed: raw.printed, images: raw.images, state: raw.state };
 }
 
 const sessionFile = (name: string) => join(TMP, 'sessions', `${name}.json`);
@@ -143,8 +145,25 @@ async function app(): Promise<string> {
 }
 
 /** Run a session's turns in the app: what each call printed, and what the session left */
-export async function runInApp(s: Session): Promise<{ printed: string[]; state: AxState }> {
+export async function runInApp(name: string, s: Session): Promise<{ printed: string[]; state: AxState }> {
   const res = await fetch(`${await app()}/run`, { method: 'POST', body: JSON.stringify({ scene: s.scene, turns: turnsOf(s) }) });
   if (!res.ok) throw new Error(await res.text());
-  return parseRunResult(await res.json());
+  const { printed, images, state } = parseRunResult(await res.json());
+  return { printed: printed.map((text, i) => withImageFiles(text, images[i] ?? [], join(TMP, 'images', name, `call-${i + 1}`))), state };
+}
+
+/**
+ * A call's result with each image the model is shown with it written to a file, which the tester looks at as the model
+ * would: its line names the file in place of the data
+ */
+export function withImageFiles(text: string, images: string[], base: string): string {
+  let k = 0;
+  return text.replace(/\[image_url: data:[^\]]*\]/g, (line) => {
+    const m = /^data:image\/(\w+);base64,(.*)$/.exec(images[k++] ?? '');
+    if (!m?.[1] || m[2] === undefined) return line;
+    const file = `${base}-${k}.${m[1] === 'jpeg' ? 'jpg' : m[1]}`;
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, Buffer.from(m[2], 'base64'));
+    return `[image: shown to the model here; the tester looks at it with its Read tool: ${file}]`;
+  });
 }

@@ -46,6 +46,8 @@ export interface StepResult {
   asked: string[];
   /** What the model gets back; none when the reply ended before this call */
   result?: { content: string; isError: boolean };
+  /** The images the model is shown with the result (data: URLs), in the order content names them */
+  images?: string[];
   /** How the tools sent with the next request differ from the ones sent with this call */
   tools?: { added: WireTool[]; changed: WireTool[]; removed: string[] };
 }
@@ -240,6 +242,8 @@ export async function runSession(sceneName: string, turns: Turn[]): Promise<{ re
         if (!sent || !next || !part || part.type !== 'tool') continue;
         const results = next.messages.slice(next.messages.findLastIndex((m) => m.role === 'assistant') + 1);
         r.result = { content: results.map(textOf).join('\n\n'), isError: part.state === 'output-error' || part.state === 'output-denied' };
+        const images = results.flatMap((m) => (typeof m.content === 'string' ? [] : (m.content ?? []).flatMap((p) => (p.type === 'image_url' ? [p.image_url.url] : []))));
+        if (images.length) r.images = images;
         const before = new Map((sent.tools ?? []).map((t) => [t.function.name, JSON.stringify(t)]));
         const after = next.tools ?? [];
         const tools = {

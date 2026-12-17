@@ -1,15 +1,15 @@
 # Scene: page-api-site
 
-A conversation whose working folder /user/reader/ holds index.html, a page that has the model translate its article into English and summarize it as JSON through window.nbl, with "Let pages use their files and the model" on (Settings → Running code, for developers).
+A conversation whose working folder /user/reader/ holds index.html, a page that has the model translate its article into English and summarize it as JSON through window.nbl, with "Let pages use their files and the model" on (Settings → Running code, for developers) and the chat's connection set up, which a page's model calls go to.
 
 Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it again. Tokens are estimated as the app estimates them (`estimateTokens`: about 4 characters of ASCII per token).
 
 | Sent with every request | Tokens |
 | --- | --- |
-| Tool definitions (9) | 2444 |
+| Tool definitions (10) | 2803 |
 | System prompt | 159 |
 | Messages (text) | 279 |
-| Total | 2882 |
+| Total | 3241 |
 
 ## System prompt
 
@@ -42,7 +42,54 @@ Today's date: 2026-11-30 (Monday).
 [REQUEST]
 ```
 
-## Tools sent (9)
+## Tools sent (10)
+
+### generate_image (359 tokens)
+
+```
+Create an image from a text description with the user's image model and show it to the user. Use it only when the user asks for an image (a picture, an illustration, a photo, a diagram drawn as an image). You cannot see the result, so do not describe it as if you could.
+```
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "prompt": {
+      "type": "string",
+      "description": "The image, as the note on the image model says to write it."
+    },
+    "aspect_ratio": {
+      "type": "string",
+      "enum": [
+        "1:1",
+        "4:3",
+        "3:4",
+        "16:9",
+        "9:16"
+      ],
+      "description": "Optional. Width:height; default 1:1."
+    },
+    "negative_prompt": {
+      "type": "string",
+      "description": "Optional. Things the image should not contain."
+    },
+    "path": {
+      "type": "string",
+      "description": "Optional. Where to save it in the working folder, e.g. \"assets/hero.png\", when a page there will load it; default a name from the time. Without a working folder it is saved at /attachments/, unless the path makes one (/user/<folder>/…)."
+    },
+    "reference_images": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Optional, when the image model takes them (the note on it says): images to make it from, by path (images in the working folder or /attachments/, attached to this conversation or made in it). Sent in this order; the prompt can name them \"image 1\", \"image 2\". Only when the user wants an image made from these (change this photo, put this person in that scene)."
+    }
+  },
+  "required": [
+    "prompt"
+  ]
+}
+```
 
 ### fetch_url (208 tokens)
 

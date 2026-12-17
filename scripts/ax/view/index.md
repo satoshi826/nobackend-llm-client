@@ -20,7 +20,7 @@ Each scene’s request as the app makes it: the tool definitions, the system pro
 | [weekly-notes](weekly-notes.md) | 2444 | 159 | 283 | 2886 |
 | [small-model](small-model.md) | 2444 | 159 | 232 | 2835 |
 | [page-api](page-api.md) | 1275 | 159 | 352 | 1786 |
-| [page-api-site](page-api-site.md) | 2444 | 159 | 279 | 2882 |
+| [page-api-site](page-api-site.md) | 2803 | 159 | 279 | 3241 |
 | [mug-shot](mug-shot.md) | 2444 | 159 | 341 | 2944 |
 | [all-tools](all-tools.md) | 2918 | 159 | 257 | 3334 |
 

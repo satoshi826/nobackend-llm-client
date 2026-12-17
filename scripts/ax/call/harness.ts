@@ -11,7 +11,7 @@ Date.now = () => start + Math.floor(performance.now() - began);
 
 declare global {
   interface Window {
-    axRun?(scene: string, turns: Turn[]): Promise<{ printed: string[]; state: AxState }>;
+    axRun?(scene: string, turns: Turn[]): Promise<{ printed: string[]; images: string[][]; state: AxState }>;
   }
 }
 
@@ -23,5 +23,5 @@ window.axRun = async (scene, turns) => {
     if (!step) throw new Error(`No call for result ${i + 1}`);
     return formatStep(i + 1, step, r);
   });
-  return { printed, state };
+  return { printed, images: results.map((r) => r.images ?? []), state };
 };

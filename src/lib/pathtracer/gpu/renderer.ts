@@ -75,9 +75,9 @@ export interface RenderResult {
   done: boolean;
   passes: number;
   dispatches: number;
-  /** Samples left out because they were not finite */
+  /** In the render so far: samples left out because they were not finite */
   dropped: number;
-  /** Rays given up because they visited too many nodes */
+  /** In the render so far: rays given up because they visited too many nodes */
   cutoff: number;
   /**
    * Where the render chooses (RenderOptions.cache), once it has: whether the cache of light stays, and what the
@@ -161,6 +161,9 @@ interface Render {
   step: number | null;
   /** What a render that chooses whether the cache of light stays has chosen, once it has */
   choice: CacheChoice | null;
+  /** Samples left out and rays given up so far, as the counters last read (RenderResult) */
+  dropped: number;
+  cutoff: number;
 }
 
 // GPUShaderStage, by its value in the specification (as in buffers.ts)
@@ -376,7 +379,7 @@ export class Renderer {
     const block = paramsBlock(current.scene.attributes, camera, options);
     const words = new Uint32Array(block);
 
-    const result: RenderResult = { done: false, passes: 0, dispatches: 0, dropped: 0, cutoff: 0, ...(current.choice ? { cache: current.choice } : {}) };
+    const result: RenderResult = { done: false, passes: 0, dispatches: 0, dropped: current.dropped, cutoff: current.cutoff, ...(current.choice ? { cache: current.choice } : {}) };
     // Step by step: a step hands every block of pixels out once and takes it to the step's samples. One that was
     // stopped goes on to those it began for, whatever is asked for now: its paths are part-way through them. A step
     // ends where the light's kernel's next stretch of rounds starts, and where the cache of light's cells next take in.
@@ -420,7 +423,9 @@ export class Renderer {
     const cache = merge ? { cells: storageBuffer(device, 'the cache of light', cacheBytes(pool), from?.cache?.cells), merge, merged: from?.cache?.merged ?? 0 } : null;
     const work = storageBuffer(device, 'what the kernels leave for each other', pool * WORK_BYTES);
     const kernels = { pipelines, work, bindings: this.workBindings(work, light?.photons, cache?.cells) };
-    return { scene, key, pixels, pool, accum, paths, bindings, features, kernels, light, cache, reached: from?.reached ?? 0, step: from?.step ?? null, choice: from?.choice ?? null };
+    // The counters a checkpoint's paths begin with
+    const counted = (counter: number): number => (from ? new DataView(from.paths.buffer, from.paths.byteOffset).getUint32(counter * 4, true) : 0);
+    return { scene, key, pixels, pool, accum, paths, bindings, features, kernels, light, cache, reached: from?.reached ?? 0, step: from?.step ?? null, choice: from?.choice ?? null, dropped: counted(COUNTERS.dropped), cutoff: counted(COUNTERS.cutoff) };
   }
 
   /** Frees a render's buffers */
@@ -544,8 +549,8 @@ export class Renderer {
       const took = performance.now() - start;
       result.passes += count;
       result.dispatches += dispatches;
-      result.dropped = at(counters, COUNTERS.dropped);
-      result.cutoff = at(counters, COUNTERS.cutoff);
+      current.dropped = result.dropped = at(counters, COUNTERS.dropped);
+      current.cutoff = result.cutoff = at(counters, COUNTERS.cutoff);
       const idle = at(counters, COUNTERS.idle);
       // Only the passes with work are timed: the idle ones at a step's end take next to nothing
       const busy = count - Math.min(idle, count);

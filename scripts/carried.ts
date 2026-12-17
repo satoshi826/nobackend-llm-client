@@ -58,24 +58,48 @@ export const libraryFile = (lib: CarriedLibrary, rel: string) => readFileSync(re
 /** The app's own 3D files, each under its hashed name ('lib/gltf-transform-1a2b3c4d.js'), and those names */
 export interface OwnFiles {
   files: Map<string, string>;
-  names: { gltfTransform: string; view3d: string };
+  names: { gltfTransform: string; view3d: string; gltfLibrary: string; gltfApp: string };
 }
 
 const hashed = (name: string, code: string) => `lib/${name}-${createHash('sha256').update(code).digest('hex').slice(0, 8)}.js`;
 
-export async function ownFiles(minify: boolean): Promise<OwnFiles> {
+/** A module of the app's bundled into one file, with what it names in `external` left as imports */
+async function bundled(entry: string, minify: boolean, external: RegExp[]): Promise<string> {
   const out = await build({
     configFile: false,
-    // glTF-Transform's NodeIO names node:fs and node:path, which the bundle leaves empty: its PlatformIO is the one used
     logLevel: 'error',
-    build: { write: false, minify, target: 'es2022', copyPublicDir: false, modulePreload: false, lib: { entry: resolve(root, 'sandbox/gltf-engine.ts'), formats: ['es'], fileName: 'gltf-transform' } }
+    build: { write: false, minify, target: 'es2022', copyPublicDir: false, modulePreload: false, lib: { entry: resolve(root, entry), formats: ['es'], fileName: 'bundle' }, rollupOptions: { external } }
   });
   const chunks = (Array.isArray(out) ? out : [out]).flatMap((o) => ('output' in o ? o.output : [])).filter((c) => c.type === 'chunk');
   const [chunk, ...more] = chunks;
-  if (!chunk || more.length) throw new Error(`sandbox/gltf-engine.ts: bundled into ${chunks.length} scripts, not one`);
+  if (!chunk || more.length) throw new Error(`${entry}: bundled into ${chunks.length} scripts, not one`);
+  return chunk.code;
+}
+
+export async function ownFiles(minify: boolean): Promise<OwnFiles> {
+  // The command line's glTF-Transform's NodeIO names node:fs and node:path, which its bundle leaves empty: its
+  // PlatformIO is the one used. A script's NodeIO uses them: left for the script's node to give
+  const [engine, library, appExtensions] = await Promise.all([
+    bundled('sandbox/gltf-engine.ts', minify, []),
+    bundled('sandbox/gltf-library.ts', minify, [/^node:/]),
+    bundled('sandbox/gltf-app.ts', minify, [/^@gltf-transform\/core$/])
+  ]);
   const view = readFileSync(resolve(root, 'sandbox/view-3d.js'), 'utf8');
-  const names = { gltfTransform: hashed('gltf-transform', chunk.code), view3d: hashed('view-3d', view) };
-  return { files: new Map([[names.gltfTransform, chunk.code], [names.view3d, view]]), names };
+  const names = {
+    gltfTransform: hashed('gltf-transform', engine),
+    view3d: hashed('view-3d', view),
+    gltfLibrary: hashed('gltf-transform-library', library),
+    gltfApp: hashed('gltf-app', appExtensions)
+  };
+  return {
+    files: new Map([
+      [names.gltfTransform, engine],
+      [names.view3d, view],
+      [names.gltfLibrary, library],
+      [names.gltfApp, appExtensions]
+    ]),
+    names
+  };
 }
 
 /** What Settings → Running code lists of what is carried: each part with its files (paths from the app's base) and their sizes */
@@ -96,7 +120,7 @@ export function carriedParts({ files, names }: OwnFiles): CarriedPart[] {
   }));
   // The 3D view draws with three.js, and goes with it
   for (const l of libraries) if (l.id === 'three') l.files.push(own(names.view3d));
-  return [...libraries, { id: 'gltf-transform', name: 'glTF-Transform', version: installedVersion('@gltf-transform/core'), files: [own(names.gltfTransform)] }];
+  return [...libraries, { id: 'gltf-transform', name: 'glTF-Transform', version: installedVersion('@gltf-transform/core'), files: [own(names.gltfTransform), own(names.gltfLibrary), own(names.gltfApp)] }];
 }
 
 /** The licenses of what is carried, as one text */

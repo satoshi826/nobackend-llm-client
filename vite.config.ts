@@ -227,7 +227,7 @@ function carriedPlugin(base: string, minify: boolean): Plugin {
     resolveId: (id) => (id === ID || id === PARTS ? `\0${id}` : undefined),
     async load(id) {
       if (id !== `\0${ID}` && id !== `\0${PARTS}`) return;
-      for (const f of ['sandbox/gltf-engine.ts', 'sandbox/view-3d.js']) this.addWatchFile(resolve(__dirname, f));
+      for (const f of ['sandbox/gltf-engine.ts', 'sandbox/gltf-library.ts', 'sandbox/gltf-app.ts', 'sandbox/view-3d.js']) this.addWatchFile(resolve(__dirname, f));
       const files = await ownOnce();
       return `export default ${JSON.stringify(id === `\0${ID}` ? files.names : carriedParts(files))};`;
     },

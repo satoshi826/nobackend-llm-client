@@ -5,11 +5,15 @@
 // page's script (vite.config.ts), and the page gives libraryFile's source to the workers that run node, so it must
 // keep to plain functions of what a worker has. It must not contain a closing script tag.
 //   libraryFile(spec): the file of a carried library that a bare specifier names, as the app keeps it
-//   ('three@0.187.0/build/three.module.js'), or null when it names none.
+//   ('three@0.187.0/build/three.module.js'; 'gltf-transform/…' for glTF-Transform's), or null when it names none.
 //   libraryImports(path, code): what a library module imports, as files of carried libraries (relative specifiers
 //   resolved from its own file, bare ones through libraryFile); what names none is left out.
 
 function libraryFile(spec) {
+  // glTF-Transform, bundled by the app (sandbox/gltf-library.ts) for both of its packages, and the extensions the app
+  // adds, under a name of its own (sandbox/gltf-app.ts)
+  if (spec === '@gltf-transform/core' || spec === '@gltf-transform/extensions') return 'gltf-transform/index.js';
+  if (spec === 'app:gltf') return 'gltf-transform/app.js';
   for (const name of Object.keys(LIBRARIES)) {
     if (spec !== name && !spec.startsWith(name + '/')) continue;
     const lib = LIBRARIES[name];

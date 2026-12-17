@@ -1124,6 +1124,8 @@ function nodeScript(job, host) {
       if (inProgress.has(key)) return null;
       inProgress.add(key);
       const code = libs.get(file).replace(IMPORT, (all, lead, q, spec) => {
+        // node's own modules, as a script gets them (glTF-Transform's NodeIO imports node:fs)
+        if (spec.startsWith('node:') && Object.hasOwn(builtins, spec.slice(5))) return lead + q + valueModule(spec, builtins[spec.slice(5)]) + q;
         let target = null;
         if (/^\.{1,2}\//.test(spec)) target = path.join(path.dirname(file), spec);
         else if (host.libraryFile) target = host.libraryFile(spec);

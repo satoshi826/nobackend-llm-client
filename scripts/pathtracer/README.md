@@ -1,26 +1,29 @@
 # Path tracer research
 
 A GPU path tracer of our own (WebGPU, WGSL compute) in `src/lib/pathtracer/`, built as research and measured against
-two off-the-shelf renderers. Nothing here is part of the app.
+two off-the-shelf renderers for the browser (three-gpu-pathtracer, TGP, and MuTracer, MU), Mitsuba 3 and Blender's
+Cycles. Nothing here is part of the app.
 
 ## Measuring ours
 
 | Path | What it is |
 |---|---|
-| `scoreboard.md` | Where ours stands against TGP and MU, written from the last run of `measure.ts` |
-| `measure.ts` | Every check in a real browser on this machine's GPU: the shader against TypeScript, the same bits however the work is cut up, accuracy against Mitsuba and the CPU reference, speed and time to the same error beside TGP and MU, Sponza, default limits, WebKit, Chromium without a GPU |
-| `bench.ts` | The speed work's inner loop: sixteen scenes in one page that stays open, ms a sample beside the numbers kept in `out/bench.json` (`--keep` writes them), and whether the bits are the same |
+| `scoreboard.md` | How ours stands, topic by topic (accuracy, speed, error at a given time beside TGP and MU, denoising, the cache of light, caustics, each material and light feature, memory, the same bits, other engines, the pool of paths), and one table "Tried and not kept" of what was measured and dropped. Written by hand from `out/measure.json` and `out/bench.json`; a number that changes is changed there, an idea that is dropped gets a row |
+| `measure.ts` | Every check in a real browser on this machine's GPU, section by section, into `out/measure.json`: the shader against TypeScript (`probe`), the same bits however the work is cut up (`determinism`), accuracy against Mitsuba and the CPU reference (`accuracy`), time and error beside TGP (`speed`, `error`, `sponza`, `efficiency`, `heldOut`, `materials`, `lights`), Khronos' sample models and our scenes against Cycles (`khronos`, `khronosCycles`, `cycles`, `media`), the cache of light (`cache`), the pool of paths (`schedule`), the denoiser (`denoise`), caustics and dispersion (`caustics`, `caustics2`, `dispersion`), default limits, WebKit, Chromium without a GPU (`limits`, `webkit`, `software`) |
+| `bench.ts` | The speed work's inner loop: sixteen scenes in one page that stays open, ms a sample beside the numbers kept in `out/bench.json` (`--keep` writes them; `--cache` and `--cache=auto` for the cache of light), and whether the bits are the same |
+| `assets.ts` | Fetches Khronos' glTF sample models (kept out of git) for `measure.ts khronos`, `khronosCycles` and `dispersion` |
 | `cycles.py` | Renders a glTF file with Blender's Cycles as a reference (`measure.ts cycles` writes the files and calls it; needs Blender 5.3.0 in `~/Applications`, or its path in `BLENDER`) |
 | `cpu.ts`, `cpu-worker.ts` | Renders the test scenes with the CPU reference on every core (`out/cpu/`), for `measure.ts` to compare |
 | `probe.ts` | Calls the shader's functions one by one and compares them with TypeScript's |
 | `sandbox-probe/probe.ts` | Whether WebGPU and the renderer work in the app's sandbox pages, on a production build (`npx vite build` first): the bits and the times against the top level, main thread and worker |
 | `integration-plan.md` | The plan for putting the renderer in the app, with what that probe found |
 | `scenes.ts`, `common.ts` | The test scenes by name; reading the references and the statistics |
-| `trial/src/material-scenes.js` | Scenes for the materials of stage 3b, as three.js scenes, so TGP draws them too (`measure.ts materials`), and the scenes with caustics (`measure.ts caustics`) |
+| `trial/src/material-scenes.js` | Scenes for the layered materials and the lights, as three.js scenes, so TGP draws them too (`measure.ts materials`, `lights`), and the scenes with caustics (`measure.ts caustics`, `caustics2`) |
 | `trial/src/held-out.js` | Three scenes that are measured (`measure.ts heldOut`) and never used to choose a change: no change is made, kept or dropped because of a number from them |
 
-`node --no-warnings=ExperimentalWarning scripts/pathtracer/cpu.ts --seeds 1`, then the same with `measure.ts`
-(about 40 minutes; `measure.ts speed` for one section). They need `trial/` set up as below.
+`node --no-warnings=ExperimentalWarning scripts/pathtracer/cpu.ts --seeds 1`, then the same with `measure.ts` for
+every section, or `measure.ts speed cache` for some; the header of `measure.ts` lists the sections and what each
+needs. `bench.ts --keep` in the same way for the time of a sample. They need `trial/` set up as below.
 
 ## The same bits
 

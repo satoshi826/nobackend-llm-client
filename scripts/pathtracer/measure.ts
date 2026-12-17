@@ -3,10 +3,14 @@
 //
 //   node --no-warnings=ExperimentalWarning scripts/pathtracer/measure.ts [section ...]
 //
-// Sections (all without arguments): probe, determinism, accuracy, speed, error, sponza, efficiency, heldOut,
-// materials, lights, khronos, khronosCycles, cache, denoise, caustics, cycles, media, schedule, limits, webkit, software.
+// Sections (all without arguments, in this order): probe, determinism, accuracy, speed, error, sponza, efficiency,
+// heldOut, materials, lights, khronos, khronosCycles, cache, schedule, denoise, caustics, dispersion, caustics2,
+// cycles, media, limits, webkit, software. A section's comment names the options it reads (--counts, --scenes,
+// --samples, --step and others).
 // Needs: `npm ci` in trial/ (the page and the two other renderers), the Mitsuba references in trial/out/mitsuba
-// (py/refs.sh), and for the comparison with the CPU reference, out/cpu (cpu.ts).
+// (py/refs.sh), and for the comparison with the CPU reference, out/cpu (cpu.ts). khronos, khronosCycles and
+// dispersion need Khronos' models (assets.ts); khronosCycles, cycles and media need Blender (cycles.py); denoise
+// needs the long renders that materials and lights keep.
 import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -563,7 +567,7 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
   /**
    * Time for a sample at 1280×720, 8 bounces, the renderers in turn, five rounds. Ours and TGP twice, to match what
    * can be matched: ours with Russian roulette from the second bounce (as TGP has it), TGP with independent random
-   * numbers (as ours has them).
+   * numbers (both use a Sobol sequence without that).
    */
   async speed(browser) {
     const common = { scene: 'cornell', w: 1280, h: 720, bounces: 8, spp: 256, where: 'page', readback: false, warmSpp: 4, timeoutMs: 400000 };
@@ -1164,7 +1168,7 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
         }
       }
       const once = await run(browser, { ...shared, ...scene, spp: 16 });
-      // Again in another order: smaller tiles, and four samples at a time
+      // Again cut up differently: a smaller pool of paths, and four samples at a time
       const again = await run(browser, { ...shared, ...scene, spp: 16, steps: 4, schedule: { poolPaths: 300000 } });
       const off = await run(browser, { ...shared, ...scene, spp: 16, caustics: false });
       rows.sameBitsTwice = sameBits(once.pixels, again.pixels);
@@ -1704,7 +1708,7 @@ function detailKept(image: Float32Array, long: Float32Array, width: number, heig
   return ab / bb;
 }
 
-/** What is checked in the other engines: the functions, the bits, one accuracy point and one timing */
+/** What is checked in the other engines: the functions, the bits and one accuracy point */
 async function elsewhere(browser: Browser, size: number): Promise<unknown> {
   const base = { ...REF, w: size, h: size, scene: 'cornell', spp: 64 };
   const out: Record<string, unknown> = {};
@@ -1729,7 +1733,7 @@ async function elsewhere(browser: Browser, size: number): Promise<unknown> {
 }
 
 const wanted = process.argv.slice(2).filter((a) => !a.startsWith('--'));
-/** --counts=1,4: the sample counts of the denoise section, in place of its own */
+/** --counts=1,4: the sample counts of the cache, denoise, caustics and caustics2 sections, in place of their own */
 const wantedCounts = process.argv.find((a) => a.startsWith('--counts='))?.slice(9).split(',').map(Number);
 const wantedScenes = process.argv.find((a) => a.startsWith('--scenes='))?.slice(9).split(',');
 /** --sun=A: the angle a directional light's disc spans, in radians, where a section lets it be chosen */

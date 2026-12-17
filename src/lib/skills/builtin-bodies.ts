@@ -84,6 +84,7 @@ response_format: { type: 'json_object' } か { type: 'json_schema', json_schema:
 
 ## 部品を置く・作り直す
 node のスクリプトで、glTF-Transform とアプリが足したもの（'app:gltf'）を使う。placePart は部品のオブジェクトを 1 つのノードの下に置き、そのノードの extras.source に部品のファイルを書く。そのノードがもうシーンにあれば（部品を作り直したあと）、形だけを置き換える。置き場所、名前、同じ名前のシーンのマテリアルは、ユーザーが変えたものも含めて残る。新しいシーンは io.read の代わりに new Document() で始める。`,
+    'scene3d.cameraLight': 'ショットのカメラと太陽を glTF-Transform で足すときの名前（yfov はラジアン、光はノードの -Z の向きに照らす）:',
   },
   {
     en: {
@@ -166,6 +167,7 @@ A page or a game loads scene.gltf with three.js's GLTFLoader ('three/addons/load
 
 ## Placing and rebuilding a part
 In a node script, with glTF-Transform and what the app adds to it ('app:gltf'). placePart puts a part's objects under one node whose extras.source names the part's file. When that node is in the scene already (after you rebuilt the part), only its geometry is replaced: where it stands, its name, and the scene's materials of the same name stay, with whatever the user changed. Start a new scene with new Document() in place of io.read.`,
+      'scene3d.cameraLight': 'A camera for a shot and a sun, with glTF-Transform\'s names (yfov in radians; a light shines down its node\'s -Z):',
     },
     zh: {
       'creator.body': `# 如何创建技能
@@ -247,6 +249,7 @@ response_format：{ type: 'json_object' } 或 { type: 'json_schema', json_schema
 
 ## 放置和重建部件
 在 node 脚本中使用 glTF-Transform 和应用为它添加的内容（'app:gltf'）。placePart 把部件的对象放在一个节点下，并在该节点的 extras.source 中写明部件的文件。如果该节点已在场景中（重建部件之后），只替换其几何形状：位置、名称以及场景中同名的材质都会保留，包括用户所做的修改。新场景用 new Document() 代替 io.read 开始。`,
+      'scene3d.cameraLight': '用 glTF-Transform 添加镜头的相机和太阳时的名称（yfov 以弧度为单位，光沿其节点的 -Z 方向照射）：',
     }
   }
 );
@@ -263,6 +266,17 @@ const io = new NodeIO().registerExtensions([...ALL_EXTENSIONS, ...APP_EXTENSIONS
 const scene = await io.read('scene.gltf');
 placePart(scene, await io.read('parts/chair.glb'), 'parts/chair.glb');
 await io.write('scene.gltf', scene);
+${FENCE}`;
+
+/** The scene-3d skill's lines that add a shot's camera and a sun, in that script: code, not translated */
+const SCENE_3D_CAMERA_LIGHT = `${FENCE}js
+import { KHRLightsPunctual } from '@gltf-transform/extensions';
+
+const root = scene.getRoot().listScenes()[0] ?? scene.createScene('Scene');
+const lens = scene.createCamera('front').setType('perspective').setYFov(0.5).setZNear(0.01).setZFar(100);
+root.addChild(scene.createNode('front').setCamera(lens).setTranslation([0, 0.1, 0.6]));
+const sun = scene.createExtension(KHRLightsPunctual).createLight('sun').setType('directional').setIntensity(3);
+root.addChild(scene.createNode('sun').setExtension('KHR_lights_punctual', sun).setRotation([-0.383, 0, 0, 0.924]));
 ${FENCE}`;
 
 /** The page-api skill's worked example: code, not translated */
@@ -364,6 +378,6 @@ ${FENCE}`;
 export function builtinBody(name: string): string {
   if (name === 'skill-creator') return t('creator.body');
   if (name === 'page-api') return `${t('pageApi.body')}\n\n${PAGE_API_EXAMPLE}`;
-  if (name === 'scene-3d') return `${t('scene3d.body')}\n\n${SCENE_3D_EXAMPLE}`;
+  if (name === 'scene-3d') return `${t('scene3d.body')}\n\n${SCENE_3D_EXAMPLE}\n\n${t('scene3d.cameraLight')}\n\n${SCENE_3D_CAMERA_LIGHT}`;
   return '';
 }

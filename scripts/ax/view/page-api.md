@@ -8,8 +8,8 @@ Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it 
 | --- | --- |
 | Tool definitions (6) | 1275 |
 | System prompt | 159 |
-| Messages (text) | 290 |
-| Total | 1724 |
+| Messages (text) | 352 |
+| Total | 1786 |
 
 ## System prompt
 
@@ -32,6 +32,7 @@ These skills are step-by-step guides for tasks. When a request matches one, load
 
 - skill-creator: Use when creating a new skill or fixing an existing one. When asked things like "turn these steps into a skill", "make a skill" or "fix the ... skill".
 - page-api: Use when making a page that uses the model (a character to talk with, a writing tool) or reads and writes its own files. Through window.nbl a page uses the model and its site's files.
+- scene-3d: Use when making or changing 3D models and scenes (.glb, .gltf): an object, a product still, a room, a 3D game's world. How to lay out parts and a scene the user can also change in the app's scene editor, check a model, and draw a shot.
 
 Today's date: 2026-11-30 (Monday).
 </app-context>

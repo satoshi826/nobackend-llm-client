@@ -5,6 +5,7 @@ import { readSkillSources } from '../../lib/skills/package';
 import { zip } from '../../lib/zip';
 import { allSkills, builtinSkills, loadSkills, readSkillFile, reviewImport, saveImported, saveSkill, skillFileList, skills } from './state';
 import { saveSettings } from '../../state/settings';
+import { loadLaterData } from '../../state/lifecycle';
 import { contributedDynamicTools, type ToolProviderContext } from '../../state/tool-registry';
 import type { Conversation, MessageRecord } from '../../lib/db/schema';
 import type { ModelInfo } from '../../lib/providers/types';
@@ -133,6 +134,9 @@ describe('built-in skills', () => {
     await saveSettings({ pageApi: true });
     try {
       expect(names()).toContain('page-api');
+      // Their bodies come once what the first screen does not need is loaded
+      expect(builtinSkills.value.find((s) => s.name === 'page-api')!.body).toBe('');
+      await loadLaterData();
       expect(builtinSkills.value.find((s) => s.name === 'page-api')!.body).toContain('nbl.chat.completions.create({');
     } finally {
       await saveSettings({ pageApi: false });

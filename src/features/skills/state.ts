@@ -9,7 +9,7 @@ import { serializeSkillMd, skillCatalog, skillMdFor, validateSkill, type SkillDr
 import { cleanSkillPath, SKILL_MD, type SkillFile } from '../../lib/skills/files';
 import { contentMime, extOf, isTextMime, pathKey, textMimeFromName } from '../../lib/paths';
 import type { PackageFile, SkillPackage } from '../../lib/skills/package';
-import { BUILTIN_NAMES, BUILTIN_SKILLS } from '../../lib/skills/builtin';
+import { BUILTIN_NAMES, BUILTIN_SKILLS, loadBuiltinBodies } from '../../lib/skills/builtin';
 import { defineFeatureSettings } from '../../state/feature-settings';
 import { fieldsOf, stringsOf } from '../../lib/parse';
 import { codeLanguages, settings } from '../../state/settings';
@@ -27,6 +27,15 @@ export const skills = signal<Skill[]>([]);
 /** Each user skill's files, by skill id (built-in skills have none): what the tools offer depends on them */
 const filesBySkill = signal<Record<string, SkillFile[]>>({});
 const filesOf = (id: string): SkillFile[] => filesBySkill.value[id] ?? [];
+/** Whether the built-in skills' bodies are loaded: they are once the first screen is there, before a reply is made */
+const bodiesLoaded = signal(false);
+registerDataLoader(
+  async () => {
+    await loadBuiltinBodies();
+    bodiesLoaded.value = true;
+  },
+  { later: true }
+);
 /** Built-in skills, with the setting each needs */
 const BUILTINS = BUILTIN_SKILLS.map((b): Skill & { needs?: 'pageApi' } => ({
   id: `builtin:${b.name}`,
@@ -36,7 +45,8 @@ const BUILTINS = BUILTIN_SKILLS.map((b): Skill & { needs?: 'pageApi' } => ({
     return b.description;
   },
   get body() {
-    return b.body;
+    // Read with the signal, so that what shows a body shows it again once it is loaded
+    return bodiesLoaded.value ? b.body : '';
   },
   modelInvocable: true,
   createdAt: 0,

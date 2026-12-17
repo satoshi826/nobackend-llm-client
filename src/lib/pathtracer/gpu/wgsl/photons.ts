@@ -3,7 +3,7 @@ import { FEATURE_DISPERSION } from '../../prepare.ts';
 import { WAVELENGTHS } from '../../spectrum.ts';
 import { has } from './storage.ts';
 
-/** Bytes of a cell of the cache of light (FEATURE_CACHE) */
+/** Bytes of a cell of the cells' buffer */
 export const CELL_BYTES = 48;
 
 /**
@@ -31,12 +31,15 @@ export const GATHERING = 32766;
 export const GATHERED = 32765;
 
 export const PHOTONS = /* wgsl */ `
-// Takes the path over the surface its ray has hit. lamps: the ways to a light from there (lit() looks along them):
-// to a point on a light, in the sky or on an emitting triangle, and to a light without a size.
-// A cell of the cache of light: what the samples have left in it since the cells last took in (whole numbers, added
-// in any order: the same bits run to run), and what they had left before (sum: the light and, in w, the samples).
-// A cell belongs to one place in space; where two places fall on one cell (high is not the reverse of low) it is
-// not used (owner).
+// ---- the cells' buffer, and the photons in it (FEATURE_CAUSTICS)
+
+// One buffer for the photons and for the cache of light (cache.ts): a shader stage has 8 storage buffers, and the
+// kernels use the other 7. The photons come first: the grid's slots, three to a cell, then a cell for each path of
+// a stretch of rounds; the cache's part follows them. The light's kernel writes the photons word by word (light.ts
+// cellWords), so their fields are a cell's by their place, not by their name. A slot's largest key and its count
+// are sum.xy, sum.zw, or owner and unused. A photon: sum holds where it is and, in w, the wavelength it carries and
+// its links; owner the way to the light; red, green and blue its light; unused the normal of the surface it is on.
+// The cache's use of a cell is in cache.ts.
 struct Cell {
   high: atomic<u32>,
   low: atomic<u32>,
@@ -45,12 +48,10 @@ struct Cell {
   red: atomic<u32>,
   green: atomic<u32>,
   blue: atomic<u32>,
-  // A path's (keptOf)
   unused: u32,
   sum: vec4f,
 }
-@group(1) @binding(2) var<storage, read_write> cache: array<Cell>;
-const MIXED = 0xffffffffu;
+@group(1) @binding(2) var<storage, read_write> cells: array<Cell>;
 
 // The slot of the photons' grid (GATHER_CELLS) for a cube of space, its side the radius: its block of 3 × 3 × 3 cubes
 // by chance, and its place in the block
@@ -62,11 +63,11 @@ fn gatherSlot(cube: vec3i) -> u32 {
 
 // A slot's largest key and count of photons
 fn slotAt(slot: u32) -> vec2u {
-  let cell = params.gridBase + slot / 3u;
+  let cell = slot / 3u;
   switch (slot % 3u) {
-    case 0u: { return bitcast<vec2u>(cache[cell].sum.xy); }
-    case 1u: { return bitcast<vec2u>(cache[cell].sum.zw); }
-    default: { return vec2u(cache[cell].owner, cache[cell].unused); }
+    case 0u: { return bitcast<vec2u>(cells[cell].sum.xy); }
+    case 1u: { return bitcast<vec2u>(cells[cell].sum.zw); }
+    default: { return vec2u(cells[cell].owner, cells[cell].unused); }
   }
 }
 
@@ -105,13 +106,13 @@ fn gathered(pos: vec3f, ng: vec3f, surface: Surface, tangent: vec3f, bitangent: 
     if (dot(near, near) > r * r) { continue; }
     let kept = slotAt(gatherSlot(cube));
     if (kept.y == 0u) { continue; }
-    let at = params.gridBase + ${GATHER_CELLS}u + unhash32(kept.x);
-    let photon = cache[at].sum;
+    let at = ${GATHER_CELLS}u + unhash32(kept.x);
+    let photon = cells[at].sum;
     let off = photon.xyz - pos;
-    if (!(dot(off, off) < r * r) || abs(dot(fromOct(cache[at].unused), ng)) < ${GATHER_FACING}) { continue; }
+    if (!(dot(off, off) < r * r) || abs(dot(fromOct(cells[at].unused), ng)) < ${GATHER_FACING}) { continue; }
     let carried = bitcast<u32>(photon.w) & 0xffu;
     if (bounce + 1u + (bitcast<u32>(photon.w) >> 8u) > params.maxBounces) { continue; }
-    var flux = bitcast<vec3f>(vec3u(atomicLoad(&cache[at].red), atomicLoad(&cache[at].green), atomicLoad(&cache[at].blue)));
+    var flux = bitcast<vec3f>(vec3u(atomicLoad(&cells[at].red), atomicLoad(&cells[at].green), atomicLoad(&cells[at].blue)));
     if (${has(FEATURE_DISPERSION)} && wave != 0u && carried != 0u) {
       // Both carry one, and the path has its weight already: a photon whose wavelength is within the span of the
       // path's (as many rows of the table either way, shrinking with the radius) stands for the path's own, without
@@ -122,7 +123,7 @@ fn gathered(pos: vec3f, ng: vec3f, surface: Surface, tangent: vec3f, bitangent: 
       let weight = WAVELENGTHS[carried - 1u].xyz;
       flux = select(vec3f(0.0), flux * (${WAVELENGTHS.length}.0 / f32(span)) / weight, weight > vec3f(0.0));
     }
-    let wi = fromOct(cache[at].owner);
+    let wi = fromOct(cells[at].owner);
     let bsdf = scatter(surface, tangent, bitangent, ns, ng, bent, wo, wi);
     sum += flux * bsdf.value * (f32(kept.y) / max(abs(dot(wi, ng)), 1e-4));
   }

@@ -44,13 +44,13 @@ fn octOf(direction: vec3f) -> u32 {
 // nothing to do with its number, so each photon in a slot is as likely as another to have the largest key.
 fn leavePhoton(nth: u32, pos: vec3f, toLight: vec3f, ng: vec3f, flux: vec3f, links: u32) {
   let slot = gatherSlot(vec3i(floor(pos / params.radius)));
-  let cell = (params.gridBase + slot / 3u) * 12u;
+  let cell = (slot / 3u) * 12u;
   // The slot's two words: sum.xy, sum.zw, or owner and unused
   var pair = vec2u(8u, 9u);
   if (slot % 3u == 1u) { pair = vec2u(10u, 11u); } else if (slot % 3u == 2u) { pair = vec2u(3u, 7u); }
   atomicMax(&cellWords[cell + pair.x], hash32(nth));
   atomicAdd(&cellWords[cell + pair.y], 1u);
-  let at = (params.gridBase + ${GATHER_CELLS}u + nth) * 12u;
+  let at = (${GATHER_CELLS}u + nth) * 12u;
   atomicStore(&cellWords[at + 3u], octOf(toLight));
   atomicStore(&cellWords[at + 4u], bitcast<u32>(flux.x));
   atomicStore(&cellWords[at + 5u], bitcast<u32>(flux.y));

@@ -1,5 +1,5 @@
 import { FEATURE_CACHE, FEATURE_CAUSTICS, FEATURE_SIDES } from '../../prepare.ts';
-import { CACHE_CELLS, CACHE_JUDGED, CACHE_JUDGE_MOST, CACHE_JUDGE_PIXELS, CACHE_JUDGE_UNIT, CACHE_LEAVES, CACHE_UNIT } from './cache.ts';
+import { CACHE_KERNEL } from './cache.ts';
 import { BLOCK, GROUP, has } from './storage.ts';
 
 /** Bytes of what the kernels leave for each other, for a path */
@@ -61,17 +61,7 @@ fn plan(@builtin(global_invocation_id) id: vec3u) {
         return;
       }
     }
-    if (${has(FEATURE_CACHE)} && params.samples % ${CACHE_LEAVES}u == ${CACHE_LEAVES - 1}u) {
-      // The block's last samples left light for the cells that no next sample is there to put in them: this does,
-      // before another block's paths take their slots
-      for (var i = 0u; i < ${GROUP}u; i++) {
-        let pixel = placePixel(first + i);
-        if (pixel == NONE) { continue; }
-        let slot = group * ${GROUP}u + i;
-        leave(slot, pixelKey(params.seed, params.frame, pixel), u32(accum[pixel].w), keptOf(slot));
-        keepFor(slot, Kept());
-      }
-    }
+    if (${has(FEATURE_CACHE)}) { cacheBlockDone(group, first); }
   }
   let blocks = ((params.width + ${BLOCK - 1}u) / ${BLOCK}u) * ((params.height + ${BLOCK - 1}u) / ${BLOCK}u);
   var taken = 0u;
@@ -122,38 +112,12 @@ fn settle(slot: u32, pixel: u32, path: Path) {
     } else {
       atomicAdd(&state.dropped, 1u);
     }
-    if (${has(FEATURE_CACHE)} && index >= ${CACHE_JUDGED[0]}u && index < ${CACHE_JUDGED[1]}u && pixel % ((params.width * params.height + ${CACHE_JUDGE_PIXELS - 1}u) / ${CACHE_JUDGE_PIXELS}u) == 0u && finite(path.radiance)) {
-      // How far the sample is from the mean of those before it, as relMSE counts it; rounded up or down by chance
-      // to a whole number of steps
-      let mean = sum.xyz / sum.w;
-      let off = path.radiance - mean;
-      let far = min(dot(off * off / (mean * mean + vec3f(0.01)), vec3f(${1 / 3})), ${CACHE_JUDGE_MOST}.0);
-      let steps = u32(far * ${CACHE_JUDGE_UNIT}.0 + f32(hash32(pixel ^ hash32(index + 0x2545f491u)) >> 8u) * ${1 / 16777216});
-      let last = arrayLength(&cache) - 1u;
-      if (index % ${CACHE_LEAVES}u == ${CACHE_LEAVES - 2}u) { atomicAdd(&cache[last].red, steps); } else { atomicAdd(&cache[last].green, steps); }
-    }
-    // The sample, for the cache of light: where the ways to a light were, which are done with (shade leaves it in
-    // the cells when the pixel's next sample starts: this kernel may be the one that walks the trees)
-    if (${has(FEATURE_CACHE)}) { work[slot].lamps[0].brings = path.radiance; }
+    if (${has(FEATURE_CACHE)}) { cacheSample(slot, pixel, index, path.radiance, sum); }
     sum.w += 1.0;
     accum[pixel] = sum;
   } else {
     state.paths[slot].radiance = path.radiance;
   }
-}
-
-// Only the paths with a way to a light to follow are left for the third kernel, in a line: its groups of threads
-// are full of work or have none
-// The sample before the one with this index goes into the cells: it is the light that left its first surface towards
-// the camera; what its path gathered after the second, over what light was worth there, is the light that left the
-// second
-fn leave(slot: u32, key: u32, index: u32, kept: Kept) {
-  if (kept.firstMark == 0u && kept.second.y == 0u) { return; }
-  let sample = work[slot].lamps[0].brings;
-  if (!finite(sample)) { return; }
-  let chance = hash32(key ^ hash32(index + 0x68bc21ebu));
-  if (kept.firstMark != 0u) { keep(kept.first, kept.firstMark, sample, chance); }
-  if (kept.second.y != 0u) { keep(kept.second.x, kept.second.y, (sample - kept.gathered) / kept.worth, hash32(chance + 2u)); }
 }
 
 @compute @workgroup_size(${GROUP})
@@ -168,27 +132,15 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
   let key = pixelKey(params.seed, params.frame, pixel);
   var lamps = array<Shadow, 2>();
   var kept = Kept();
-  // Only the samples that leave light in the cells (advance) have a Kept to carry
-  let leaves = index % ${CACHE_LEAVES}u == ${CACHE_LEAVES - 2}u;
-  if (${has(FEATURE_CACHE)} && ((leaves && path.bounce != 0u) || (path.bounce == 0u && index % ${CACHE_LEAVES}u == ${CACHE_LEAVES - 1}u))) {
-    kept = keptOf(slot);
-    if (path.bounce == 0u) {
-      // A Kept is used once: the slot is another block's paths' too
-      leave(slot, key, index, kept);
-      keepFor(slot, Kept());
-    }
-  }
+  if (${has(FEATURE_CACHE)}) { kept = cacheCarried(slot, key, index, path.bounce); }
   let segments = (path.bounce & 0x7fu) + 1u;
   if (${has(FEATURE_CAUSTICS)} && ${has(FEATURE_SIDES)}) { sideAt = work[slot].between.x; }
-  if (!advance(&path, key, index, work[slot].hit, &lamps, &kept)) {
-    path.bounce = 0u;
-    if (${has(FEATURE_CACHE)} && index >= ${CACHE_JUDGED[0]}u && index < ${CACHE_JUDGED[1]}u) {
-      let last = arrayLength(&cache) - 1u;
-      if (leaves) { atomicAdd(&cache[last].blue, segments); } else { atomicAdd(&cache[last].count, segments); }
-    }
-  }
-  if (${has(FEATURE_CACHE)} && leaves) { keepFor(slot, kept); }
+  let ended = !advance(&path, key, index, work[slot].hit, &lamps, &kept);
+  if (ended) { path.bounce = 0u; }
+  if (${has(FEATURE_CACHE)}) { cacheCarry(slot, index, kept, ended, segments); }
   state.paths[slot] = path;
+  // Only the paths with a way to a light to follow are left for the third kernel, in a line: its groups of threads
+  // are full of work or have none
   if (lamps[0].key == 0u && lamps[1].key == 0u) {
     settle(slot, pixel, path);
     return;
@@ -209,26 +161,4 @@ fn shadow(@builtin(global_invocation_id) id: vec3u) {
   settle(slot, slotPixel(slot), path);
   if (cutoffs > 0u) { atomicAdd(&state.cutoff, cutoffs); }
 }
-
-// What the samples left in the cells since the last time goes to what a path may end with
-@compute @workgroup_size(${GROUP})
-fn merge(@builtin(global_invocation_id) id: vec3u) {
-  if (id.x >= ${CACHE_CELLS}u) { return; }
-  let count = atomicLoad(&cache[id.x].count);
-  if (count == 0u) { return; }
-  let mark = atomicLoad(&cache[id.x].high);
-  let owner = cache[id.x].owner;
-  if (mark != ~atomicLoad(&cache[id.x].low) || (owner != 0u && owner != mark)) {
-    cache[id.x].owner = MIXED;
-  } else {
-    cache[id.x].owner = mark;
-    cache[id.x].sum += vec4f(vec3f(f32(atomicLoad(&cache[id.x].red)), f32(atomicLoad(&cache[id.x].green)), f32(atomicLoad(&cache[id.x].blue))) * ${1 / CACHE_UNIT}, f32(count));
-  }
-  atomicStore(&cache[id.x].high, 0u);
-  atomicStore(&cache[id.x].low, 0u);
-  atomicStore(&cache[id.x].count, 0u);
-  atomicStore(&cache[id.x].red, 0u);
-  atomicStore(&cache[id.x].green, 0u);
-  atomicStore(&cache[id.x].blue, 0u);
-}
-`;
+${CACHE_KERNEL}`;

@@ -1,0 +1,61 @@
+// The cache of light (RenderOptions.cache) in the renderer: the room it takes in the cells' buffer, when its cells
+// take in what the samples left, and whether it pays in a render. The shader's part is wgsl/cache.ts.
+import { at } from '../vec.ts';
+import { CACHE_CELLS, CACHE_JUDGED, CACHE_JUDGE_PIXELS, CACHE_JUDGE_UNIT, CACHE_LEAVES } from './wgsl/cache.ts';
+import { GROUP } from './wgsl/storage.ts';
+
+/**
+ * The cells take in what the samples left when every pixel has 4, 8 and 16 samples and then every so many: a sample
+ * reads only what the stretches of samples before its own left, so the image does not depend on how the work is cut
+ * up
+ */
+const STRETCH = 16;
+/**
+ * The cache's own work, as a factor on a sample's time where it ends no path (measured: 1.09 to 1.16 on an M2 Max;
+ * scripts/pathtracer/scoreboard.md). With cache 'auto' it stays only where it gains more than this.
+ */
+const COST = 1.1;
+
+/** What a render with cache 'auto' chose, and from what (RenderResult.cache) */
+export interface CacheChoice {
+  kept: boolean;
+  noise: number;
+  work: number;
+}
+
+/** Cells of the cells' buffer the cache takes, for a pool of so many paths: its own, a path's each, and the one it is judged by */
+export const cacheCells = (pool: number): number => CACHE_CELLS + pool + 1;
+
+/** Groups of threads of the kernel by which the cells take in (merge) */
+export const MERGE_GROUPS = CACHE_CELLS / GROUP;
+
+/** The samples every pixel has when the cells next take in, after they did at `merged` (0: not yet) */
+export const nextMerge = (merged: number): number => (merged < 4 ? 4 : merged < STRETCH ? merged * 2 : merged + STRETCH);
+
+/** The samples every pixel has when a render with cache 'auto' chooses */
+export const CHOSEN_AT = CACHE_JUDGED[1];
+
+/**
+ * Whether the cache pays in a render of so many pixels, from the sums its kernels kept over the samples judged
+ * (wgsl/cache.ts CACHE_JUDGED): the words of the cells' buffer's last cell
+ */
+export function choose(sums: Uint32Array, pixels: number): CacheChoice {
+  const [from, to] = CACHE_JUDGED;
+  // Samples of a pixel among those judged that end in no cell, and the others
+  let whole = 0;
+  for (let index = from; index < to; index++) if (index % CACHE_LEAVES === CACHE_LEAVES - 2) whole++;
+  const ended = to - from - whole;
+  // How far a sample is from the mean of those before it: its own spread and the mean's. The mean is of about
+  // `before` samples of the mix, so the mix's spread is in all of them 1/before times.
+  const before = (from + to - 1) / 2;
+  const judged = Math.ceil(pixels / Math.ceil(pixels / CACHE_JUDGE_PIXELS));
+  const farWhole = at(sums, 4) / (CACHE_JUDGE_UNIT * whole * judged);
+  const farEnded = at(sums, 5) / (CACHE_JUDGE_UNIT * ended * judged);
+  const mix = (whole * farWhole + ended * farEnded) / (to - from) / (1 + 1 / before);
+  const plain = Math.max(farWhole - mix / before, 0);
+  const workWhole = at(sums, 6) / (whole * pixels);
+  const workMix = (at(sums, 6) + at(sums, 2)) / ((to - from) * pixels);
+  const noise = plain > 0 ? mix / plain : 1;
+  const work = workWhole > 0 ? workMix / workWhole : 1;
+  return { kept: noise * work * COST < 1, noise, work };
+}

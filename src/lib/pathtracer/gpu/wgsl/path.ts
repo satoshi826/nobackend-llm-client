@@ -2,7 +2,6 @@
 import { FEATURE_ANISOTROPY, FEATURE_AREA, FEATURE_BACKGROUND, FEATURE_CACHE, FEATURE_CAUSTICS, FEATURE_CAUSTIC_LAMPS, FEATURE_COAT, FEATURE_COAT_NORMAL, FEATURE_DIFFUSE_TRANSMISSION, FEATURE_DISPERSION, FEATURE_ENVIRONMENT, FEATURE_FOG, FEATURE_IRIDESCENCE, FEATURE_LAYER_MAPS, FEATURE_METAL, FEATURE_NORMALS, FEATURE_PANES, FEATURE_PUNCTUAL, FEATURE_SCATTER, FEATURE_SHEEN, FEATURE_SIDES, FEATURE_SPECULAR, FEATURE_TINT, FEATURE_TRANSMISSION, LIGHT_WORDS } from '../../prepare.ts';
 import { WAVELENGTHS } from '../../spectrum.ts';
 import * as rng from '../../rng.ts';
-import { CACHE_LEAVES, CACHE_MIN, CACHE_REACH, CACHE_ROUGHNESS, CACHE_WIDE } from './cache.ts';
 import { MEDIUM_EVENTS } from './media.ts';
 import { GATHERED, GATHERING } from './photons.ts';
 import { has } from './storage.ts';
@@ -169,6 +168,8 @@ export const SHADING = (fail: string): string => /* wgsl */ `
 `;
 
 export const PATH = /* wgsl */ `
+// Takes the path over the surface its ray has hit. lamps: the ways to a light from there (lit() looks along them):
+// to a point on a light, in the sky or on an emitting triangle, and to a light without a size.
 fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr<function, array<Shadow, 2>>, kept: ptr<function, Kept>) -> bool {
   let origin = (*path).origin;
   let direction = (*path).direction;
@@ -427,33 +428,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
       ior = max(ior + 2.0 * spread * WAVELENGTHS[wave - 1u].w, 1.0001);
     }
   }
-  if (${has(FEATURE_CACHE)}) {
-    if (bounce == 0u) { (*kept) = Kept(); }
-    // One sample in ${CACHE_LEAVES} leaves light in the cells and ends in none (what the cells hold is then no cell's
-    // light passed on, which adds up what a cell is off by); the others end in a cell and leave nothing
-    let training = index % ${CACHE_LEAVES}u == ${CACHE_LEAVES - 2}u;
-    var wanted = training;
-    if (bounce > 0u) { wanted = select((*path).lastPdf >= 0.0 && (*path).lastPdf < ${CACHE_WIDE}.0, (*kept).second.y == 0u && all((*path).throughput > vec3f(0.0)), training); }
-    if (wanted && sp.roughness >= ${CACHE_ROUGHNESS} && sp.metallic < 0.5 && glass.w == 0.0 && !(emits && power > 0.0)) {
-      let found = cellAt(origin + direction * hit.t, ng);
-      if (bounce == 0u) {
-        (*kept).first = found.cell;
-        (*kept).firstMark = found.mark;
-      } else if (training) {
-        (*kept).second = vec2u(found.cell, found.mark);
-        (*kept).gathered = (*path).radiance;
-        (*kept).worth = (*path).throughput;
-      } else if (hit.t >= ${CACHE_REACH}.0 * found.side) {
-        // The path ends here with the cell's light where the cell has enough of it, the path has scattered widely
-        // and come far enough for the cell's size not to show
-        let light = cache[found.cell].sum;
-        if (cache[found.cell].owner == found.mark && light.w >= ${CACHE_MIN}.0) {
-          (*path).radiance += (*path).throughput * light.xyz / light.w;
-          return false;
-        }
-      }
-    }
-  }
+  if (${has(FEATURE_CACHE)} && cacheEnds(path, kept, index, bounce, origin + direction * hit.t, ng, hit.t, sp.roughness, sp.metallic < 0.5 && glass.w == 0.0 && !(emits && power > 0.0))) { return false; }
   if (bounce >= params.maxBounces) { return false; }
   if (${has(FEATURE_CAUSTICS)} && bounce >= 1u) {
     link = causticLink(sp.material);

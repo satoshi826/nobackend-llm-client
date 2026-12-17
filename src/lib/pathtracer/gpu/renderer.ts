@@ -7,7 +7,7 @@
 import { ALL_FEATURES, FEATURE_CACHE, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, FEATURE_LENS, prepareScene, type PreparedScene } from '../prepare.ts';
 import { cameraBasis, type Camera, type RenderOptions, type Scene } from '../scene.ts';
 import { at } from '../vec.ts';
-import { CACHE_CELLS, CACHE_JUDGED, CACHE_JUDGE_PIXELS, CACHE_JUDGE_UNIT, CACHE_LEAVES } from './wgsl/cache.ts';
+import { cacheCells, choose, CHOSEN_AT, MERGE_GROUPS, nextMerge, type CacheChoice } from './cache.ts';
 import { GUIDES } from './wgsl/guides.ts';
 import { FUNCTIONS } from './wgsl/index.ts';
 import { KERNEL, WORK_BYTES } from './wgsl/kernels.ts';
@@ -32,18 +32,6 @@ const DEFAULT_POOL = 1 << 19;
  * the GPU has no work (scripts/pathtracer/scoreboard.md, "The pool of paths")
  */
 const BATCH_LISTS = 4;
-/**
- * The cache of light takes in what the samples left when every pixel has 4, 8 and 16 samples and then every so many:
- * a sample reads only what the stretches of samples before its own left, so the image does not depend on how the
- * work is cut up
- */
-const CACHE_STRETCH = 16;
-/**
- * The cache of light's own work, as a factor on a sample's time where it ends no path (measured: 1.09 to 1.16 on an
- * M2 Max; scripts/pathtracer/scoreboard.md). With cache 'auto' it stays only where it gains more than this.
- */
-const CACHE_COST = 1.1;
-
 /** How the work is cut up. None of it changes the image. */
 export interface Schedule {
   /** Paths held at once (the pool of paths); the device's limits and the image may make it fewer */
@@ -93,8 +81,7 @@ export interface Checkpoint {
 
 /**
  * The light's kernel's part of a render: its sums (8 words a pixel), the rounds done, the paths of a round and the
- * rounds of a stretch; the buffer its photons are in (from the cell 'base' on: after the cache of light's, where the
- * render has one), and the radius of the first stretch
+ * rounds of a stretch, and the radius of the first stretch. Its photons are at the start of the cells' buffer.
  */
 interface LightWork {
   sums: GPUBuffer;
@@ -103,8 +90,6 @@ interface LightWork {
   rounds: number;
   paths: number;
   stretch: number;
-  cells: GPUBuffer;
-  base: number;
   start: number;
 }
 
@@ -121,12 +106,12 @@ export interface RenderResult {
    * With cache 'auto', once chosen: whether the cache of light stays, and what the choice was made from. noise: the
    * samples' spread with the cache over that without; work: the segments of a path, likewise.
    */
-  cache?: { kept: boolean; noise: number; work: number };
+  cache?: CacheChoice;
 }
 
-/** The kernels of a render, and what they leave for each other */
+/** The kernels of a render, and what they leave for each other. merge: where the features have the cache of light. */
 interface Kernels {
-  pipelines: Record<'plan' | 'trace' | 'shade' | 'shadow' | 'merge', GPUComputePipeline>;
+  pipelines: Record<'plan' | 'trace' | 'shade' | 'shadow', GPUComputePipeline> & { merge?: GPUComputePipeline };
   work: GPUBuffer;
   bindings: GPUBindGroup;
 }
@@ -213,7 +198,7 @@ export class Renderer {
   private lightLayout: GPUBindGroupLayout | null = null;
   private readonly lightPipelines = new Map<number, Promise<GPUComputePipeline>>();
   private readonly workLayout: GPUBindGroupLayout;
-  private readonly noCache: GPUBuffer;
+  private readonly noCells: GPUBuffer;
   // The kernels for each set of features (prepare.ts) scenes have used: the shader without what a scene does not use
   private readonly pipelines = new Map<number, Promise<Kernels['pipelines']>>();
   private readonly params: GPUBuffer;
@@ -221,8 +206,10 @@ export class Renderer {
   private readonly scenes = new WeakMap<Scene, GpuScene>();
   private context: GPUCanvasContext | null = null;
   private presentPipeline: GPURenderPipeline | null = null;
-  // The render in progress: what it renders, its buffers and how far it is
-  private current: { key: string; scene: Scene; pixels: number; pool: number; accum: GPUBuffer; paths: GPUBuffer; bindings: GPUBindGroup; features: number; kernels: Kernels; cache: GPUBuffer | null; merged: number; judged: RenderResult['cache'] | null; reached: number; step: number | null; light: LightWork | null } | null = null;
+  // The render in progress: what it renders, its buffers and how far it is. cells: the photons and the cache of
+  // light, where the render has either. cache: where the cache's part of them starts, in cells, and the samples
+  // every pixel had when its cells last took in; none once a render that chooses ('auto') went on without it.
+  private current: { key: string; scene: Scene; pixels: number; pool: number; accum: GPUBuffer; paths: GPUBuffer; bindings: GPUBindGroup; features: number; kernels: Kernels; cells: GPUBuffer | null; cache: { base: number; merged: number } | null; choice: CacheChoice | null; reached: number; step: number | null; light: LightWork | null } | null = null;
   // The paths of a dispatch and the passes of a list of commands that fit the time budget, and the passes a sample
   // takes, as last measured
   private slicePaths = 65536;
@@ -243,8 +230,8 @@ export class Renderer {
       ]
     });
     this.workLayout = device.createBindGroupLayout({ entries: [storage(0, 'storage'), storage(2, 'storage')] });
-    // Bound where a render has neither the cache of light nor photons
-    this.noCache = device.createBuffer({ size: CELL_BYTES, usage: STORAGE });
+    // Bound where a render has neither photons nor the cache of light
+    this.noCells = device.createBuffer({ size: CELL_BYTES, usage: STORAGE });
     this.params = device.createBuffer({ size: PARAMS_BYTES, usage: UNIFORM | COPY_DST });
     this.counters = device.createBuffer({ size: COUNTER_BYTES, usage: MAP_READ | COPY_DST });
   }
@@ -273,13 +260,14 @@ export class Renderer {
     return renderer;
   }
 
-  /** The kernels for the features: the three and plan, and the one by which the cache of light takes in what the samples left */
+  /** The kernels for the features: the three and plan, and with the cache of light the one by which its cells take in */
   private kernels(features: number): Promise<Kernels['pipelines']> {
     let made = this.pipelines.get(features);
     if (!made) {
       const layout = this.device.createPipelineLayout({ bindGroupLayouts: [this.layout, this.workLayout] });
       const one = (entryPoint: string): Promise<GPUComputePipeline> => this.device.createComputePipelineAsync({ layout, compute: { module: this.module, entryPoint, constants: { FEATURES: features >>> 0 } } });
-      made = Promise.all([one('plan'), one('trace'), one('shade'), one('shadow'), one('merge')]).then(([plan, trace, shade, shadow, merge]) => ({ plan, trace, shade, shadow, merge }));
+      const merge = (features & FEATURE_CACHE) !== 0 ? one('merge') : undefined;
+      made = Promise.all([one('plan'), one('trace'), one('shade'), one('shadow'), merge]).then(([plan, trace, shade, shadow, merge]) => ({ plan, trace, shade, shadow, ...(merge ? { merge } : {}) }));
       this.pipelines.set(features, made);
     }
     return made;
@@ -315,106 +303,7 @@ export class Renderer {
    * another renderer stopped.
    */
   async render(scene: Scene, camera: Camera, options: RenderOptions, schedule: Schedule = {}, from?: Checkpoint): Promise<RenderResult> {
-    if (!options.cache) return this.reach(scene, camera, options, schedule, from);
-    if (from) throw new Error('A render with the cache of light is not taken up from a checkpoint');
-    const { device } = this;
-    const key = JSON.stringify([camera, { ...options, samples: 0 }]);
-    const total: RenderResult = { done: false, passes: 0, dispatches: 0, dropped: 0, cutoff: 0 };
-    // The kernels without the cache are compiled meanwhile: there when the render chooses against it
-    if (options.cache === 'auto') void this.kernels(this.features(scene, camera, options) & ~FEATURE_CACHE);
-    for (;;) {
-      const before = this.current;
-      const same = before && before.key === key && before.scene === scene ? before : null;
-      if (same && !same.cache) {
-        // 'auto' chose against the cache: the render goes on without it
-        const left = schedule.maxPasses === undefined ? undefined : schedule.maxPasses - total.passes;
-        const rest = await this.reach(scene, camera, options, { ...schedule, maxPasses: left });
-        return { ...rest, passes: total.passes + rest.passes, dispatches: total.dispatches + rest.dispatches, cache: same.judged ?? undefined };
-      }
-      const merged = same ? same.merged : 0;
-      const stretch = merged < 4 ? 4 : merged < CACHE_STRETCH ? merged * 2 : merged + CACHE_STRETCH;
-      const end = Math.min(options.samples, stretch);
-      const left = schedule.maxPasses === undefined ? undefined : schedule.maxPasses - total.passes;
-      const part = await this.reach(scene, camera, { ...options, samples: end }, { ...schedule, maxPasses: left });
-      total.passes += part.passes;
-      total.dispatches += part.dispatches;
-      total.dropped = part.dropped;
-      total.cutoff = part.cutoff;
-      if (!part.done) return total;
-      const current = this.current;
-      if (end === stretch && current) {
-        const encoder = device.createCommandEncoder();
-        const pass = encoder.beginComputePass();
-        pass.setBindGroup(0, current.bindings);
-        pass.setBindGroup(1, current.kernels.bindings);
-        pass.setPipeline(current.kernels.pipelines.merge);
-        pass.dispatchWorkgroups(CACHE_CELLS / GROUP);
-        pass.end();
-        device.queue.submit([encoder.finish()]);
-        current.merged = end;
-        if (options.cache === 'auto' && end === CACHE_JUDGED[1] && current.cache) {
-          current.judged = await this.judge(current.cache, options.width * options.height);
-          if (!current.judged.kept) {
-            // The same render without the cache's code: the paths are all at a sample's start
-            current.features &= ~FEATURE_CACHE;
-            // What the kernels leave for each other is as it was; they are bound without the cache
-            // The photons move to a buffer of their own, for the samples of their stretch still to come
-            if (current.light) {
-              const size = (GATHER_CELLS + current.light.stretch * current.light.paths) * CELL_BYTES;
-              const photons = this.storage('the photons', size);
-              const copy = device.createCommandEncoder();
-              copy.copyBufferToBuffer(current.light.cells, current.light.base * CELL_BYTES, photons, 0, size);
-              device.queue.submit([copy.finish()]);
-              current.light.cells = photons;
-              current.light.base = 0;
-              current.light.bindings = this.lightBindings(current.light.sums, current.light.paths, photons);
-            }
-            const work = current.kernels.work;
-            const pipelines = await this.kernels(current.features);
-            current.kernels = { pipelines, work, bindings: device.createBindGroup({ layout: this.workLayout, entries: [{ binding: 0, resource: { buffer: work } }, { binding: 2, resource: { buffer: current.light?.cells ?? this.noCache } }] }) };
-            current.cache.destroy();
-            current.cache = null;
-          }
-        }
-      }
-      total.cache = this.current?.judged ?? undefined;
-      if (end >= options.samples) break;
-    }
-    total.done = true;
-    return total;
-  }
-
-  /** Whether the cache of light pays in this render, from the sums its kernels kept (wgsl/cache.ts CACHE_JUDGED) */
-  private async judge(cache: GPUBuffer, pixels: number): Promise<{ kept: boolean; noise: number; work: number }> {
-    const copy = this.device.createBuffer({ size: CELL_BYTES, usage: MAP_READ | COPY_DST });
-    const encoder = this.device.createCommandEncoder();
-    encoder.copyBufferToBuffer(cache, cache.size - CELL_BYTES, copy, 0, CELL_BYTES);
-    this.device.queue.submit([encoder.finish()]);
-    await copy.mapAsync(MAP_MODE_READ);
-    const sums = new Uint32Array(copy.getMappedRange().slice(0));
-    copy.destroy();
-    const [from, to] = CACHE_JUDGED;
-    // Samples of a pixel among those judged that end in no cell, and the others
-    let whole = 0;
-    for (let index = from; index < to; index++) if (index % CACHE_LEAVES === CACHE_LEAVES - 2) whole++;
-    const ended = to - from - whole;
-    // How far a sample is from the mean of those before it: its own spread and the mean's. The mean is of about
-    // `before` samples of the mix, so the mix's spread is in all of them 1/before times.
-    const before = (from + to - 1) / 2;
-    const judged = Math.ceil(pixels / Math.ceil(pixels / CACHE_JUDGE_PIXELS));
-    const farWhole = at(sums, 4) / (CACHE_JUDGE_UNIT * whole * judged);
-    const farEnded = at(sums, 5) / (CACHE_JUDGE_UNIT * ended * judged);
-    const mix = (whole * farWhole + ended * farEnded) / (to - from) / (1 + 1 / before);
-    const plain = Math.max(farWhole - mix / before, 0);
-    const workWhole = at(sums, 6) / (whole * pixels);
-    const workMix = (at(sums, 6) + at(sums, 2)) / ((to - from) * pixels);
-    const noise = plain > 0 ? mix / plain : 1;
-    const work = workWhole > 0 ? workMix / workWhole : 1;
-    return { kept: noise * work * CACHE_COST < 1, noise, work };
-  }
-
-  /** The render up to options.samples, with the features as they are */
-  private async reach(scene: Scene, camera: Camera, options: RenderOptions, schedule: Schedule, from?: Checkpoint): Promise<RenderResult> {
+    if (from && options.cache) throw new Error('A render with the cache of light is not taken up from a checkpoint');
     const { device } = this;
     if (options.samples > MAX_SAMPLES) throw new Error(`At most ${MAX_SAMPLES} samples for a pixel`);
     const pixels = options.width * options.height;
@@ -423,9 +312,8 @@ export class Renderer {
       this.current?.accum.destroy();
       this.current?.paths.destroy();
       this.current?.kernels.work.destroy();
-      this.current?.cache?.destroy();
+      this.current?.cells?.destroy();
       this.current?.light?.sums.destroy();
-      if (this.current?.light && this.current.light.cells !== this.current.cache) this.current.light.cells.destroy();
       const limit = Math.min(device.limits.maxStorageBufferBindingSize, device.limits.maxBufferSize);
       // The places: one for each pixel of each block, the blocks at the edges whole. The pool holds no more paths
       // than there are places, in whole groups: a group of threads is one 8×8 block of pixels.
@@ -440,14 +328,17 @@ export class Renderer {
       });
       const features = this.features(scene, camera, options);
       const pipelines = await this.kernels(features);
-      // The cache of light's buffer: its cells and what each path keeps, the light's kernel's photons where it works,
-      // and the cell the cache is judged by
+      // The kernels without the cache are compiled meanwhile: there when the render chooses against it
+      if (options.cache === 'auto') void this.kernels(features & ~FEATURE_CACHE);
+      // The cells' buffer: the light's kernel's photons where it works, then the cache of light's part
       const photons = (features & FEATURE_CAUSTICS) !== 0 ? GATHER_CELLS + stretchRounds(options) * lightPaths(options) : 0;
-      const cache = (features & FEATURE_CACHE) !== 0 ? this.storage('the cache of light', (CACHE_CELLS + pool + photons + 1) * CELL_BYTES) : null;
-      const light = photons > 0 ? await this.lightWork(scene, camera, options, features, cache, CACHE_CELLS + pool, from?.light) : null;
+      const cache = (features & FEATURE_CACHE) !== 0 ? { base: photons, merged: 0 } : null;
+      const what = [photons > 0 ? 'the photons' : '', cache ? 'the cache of light' : ''].filter(Boolean).join(' and ');
+      const cells = what ? this.storage(what, (photons + (cache ? cacheCells(pool) : 0)) * CELL_BYTES, from?.light?.photons) : null;
+      const light = cells && photons > 0 ? await this.lightWork(scene, camera, options, features, cells, from?.light) : null;
       const work = this.storage('what the kernels leave for each other', pool * WORK_BYTES);
-      const kernels = { pipelines, work, bindings: device.createBindGroup({ layout: this.workLayout, entries: [{ binding: 0, resource: { buffer: work } }, { binding: 2, resource: { buffer: cache ?? light?.cells ?? this.noCache } }] }) };
-      this.current = { key, scene, pixels, pool, accum, paths, bindings, features, kernels, cache, merged: 0, judged: null, reached: from?.reached ?? 0, step: from?.step ?? null, light };
+      const kernels = { pipelines, work, bindings: this.workBindings(work, cells) };
+      this.current = { key, scene, pixels, pool, accum, paths, bindings, features, kernels, cells, cache, choice: null, reached: from?.reached ?? 0, step: from?.step ?? null, light };
     }
     const current = this.current;
     const light = current.light;
@@ -455,10 +346,12 @@ export class Renderer {
     const block = paramsBlock(camera, options);
     const words = new Uint32Array(block);
     const floats = new Float32Array(block);
+    words[21] = current.cache?.base ?? 0;
 
-    const result: RenderResult = { done: false, passes: 0, dispatches: 0, dropped: 0, cutoff: 0 };
+    const result: RenderResult = { done: false, passes: 0, dispatches: 0, dropped: 0, cutoff: 0, ...(current.choice ? { cache: current.choice } : {}) };
     // Step by step: a step hands every block of pixels out once and takes it to the step's samples. One that was
-    // stopped goes on to those it began for, whatever is asked for now: its paths are part-way through them.
+    // stopped goes on to those it began for, whatever is asked for now: its paths are part-way through them. A step
+    // ends where the light's kernel's next stretch of rounds starts, and where the cache of light's cells next take in.
     while (current.step !== null || current.reached < options.samples) {
       if (light) {
         // A stretch of the light's rounds goes before the samples with their numbers, which gather its photons
@@ -467,24 +360,71 @@ export class Renderer {
         const radius = gatherRadius(light.start, first / light.stretch);
         floats[28] = radius;
         words[24] = ((words[24] ?? 0) & 0xff) | (Math.round((GATHER_SPAN * radius) / light.start) << 8);
-        words[29] = light.base;
         floats[30] = 1 / (Math.PI * radius * radius * light.stretch * light.paths);
         if (fresh) {
-          result.dispatches += await this.photons(current.bindings, light, block, first, schedule);
+          result.dispatches += await this.photons(current, light, block, first, schedule);
           light.rounds = first + light.stretch;
         }
       }
       if (current.step === null) {
         device.queue.writeBuffer(current.paths, STEP_OFFSET, new Uint32Array(3));
-        current.step = light ? Math.min(options.samples, light.rounds) : options.samples;
+        current.step = Math.min(options.samples, light?.rounds ?? Infinity, current.cache ? nextMerge(current.cache.merged) : Infinity);
       }
       words[11] = current.step;
       if (!(await this.step(current, current.step - current.reached, block, schedule, result))) return result;
       current.reached = current.step;
       current.step = null;
+      if (current.cache && current.reached === nextMerge(current.cache.merged)) {
+        await this.takeIn(current, options);
+        if (current.choice) result.cache = current.choice;
+      }
     }
     result.done = true;
     return result;
+  }
+
+  /** The kernels' own bindings: what they leave for each other, and the cells */
+  private workBindings(work: GPUBuffer, cells: GPUBuffer | null): GPUBindGroup {
+    return this.device.createBindGroup({ layout: this.workLayout, entries: [{ binding: 0, resource: { buffer: work } }, { binding: 2, resource: { buffer: cells ?? this.noCells } }] });
+  }
+
+  /**
+   * The cache of light's cells take in what the samples left. Where a render that chooses ('auto') has the samples
+   * it is judged over, it chooses, and goes on without the cache where that does not pay: with the kernels that
+   * have none of its code and without its part of the cells (the paths are all at a sample's start).
+   */
+  private async takeIn(current: NonNullable<Renderer['current']>, options: RenderOptions): Promise<void> {
+    const { device } = this;
+    const { cells, cache, light } = current;
+    const { merge } = current.kernels.pipelines;
+    if (!cells || !cache || !merge) return;
+    const encoder = device.createCommandEncoder();
+    const pass = encoder.beginComputePass();
+    pass.setBindGroup(0, current.bindings);
+    pass.setBindGroup(1, current.kernels.bindings);
+    pass.setPipeline(merge);
+    pass.dispatchWorkgroups(MERGE_GROUPS);
+    pass.end();
+    device.queue.submit([encoder.finish()]);
+    cache.merged = current.reached;
+    if (options.cache !== 'auto' || current.reached !== CHOSEN_AT) return;
+    current.choice = choose(new Uint32Array(await this.readBuffer(cells, cells.size - CELL_BYTES, CELL_BYTES)), current.pixels);
+    if (current.choice.kept) return;
+    current.features &= ~FEATURE_CACHE;
+    // The photons move to a buffer of their own, for the samples of their stretch still to come
+    let photons: GPUBuffer | null = null;
+    if (light) {
+      photons = this.storage('the photons', cache.base * CELL_BYTES);
+      const copy = device.createCommandEncoder();
+      copy.copyBufferToBuffer(cells, 0, photons, 0, cache.base * CELL_BYTES);
+      device.queue.submit([copy.finish()]);
+      light.bindings = this.lightBindings(light.sums, light.paths, photons);
+    }
+    const { work } = current.kernels;
+    current.kernels = { pipelines: await this.kernels(current.features), work, bindings: this.workBindings(work, photons) };
+    cells.destroy();
+    current.cells = photons;
+    current.cache = null;
   }
 
   /**
@@ -567,23 +507,25 @@ export class Renderer {
    * A stretch of rounds of the light's kernel from round 'first': its paths join the surfaces they light to the eye, and
    * leave their photons for the stretch's samples to gather. The dispatches it took.
    */
-  private async photons(bindings: GPUBindGroup, light: LightWork, block: ArrayBuffer, first: number, schedule: Schedule): Promise<number> {
+  private async photons(current: NonNullable<Renderer['current']>, light: LightWork, block: ArrayBuffer, first: number, schedule: Schedule): Promise<number> {
     const { device } = this;
     const words = new Uint32Array(block);
+    if (!current.cells) throw new Error("The light's kernel has no cells for its photons");
     // The grid is emptied; the photons' own cells are written over
     const clear = device.createCommandEncoder();
-    clear.clearBuffer(light.cells, light.base * CELL_BYTES, GATHER_CELLS * CELL_BYTES);
+    clear.clearBuffer(current.cells, 0, GATHER_CELLS * CELL_BYTES);
     device.queue.submit([clear.finish()]);
     let dispatches = 0;
     const count = light.stretch * light.paths;
     for (let sliceStart = 0; sliceStart < count; ) {
       const sliceCount = Math.min(schedule.slicePaths ?? this.slicePaths, count - sliceStart);
-      words.set([first, 0, sliceStart, sliceCount], 20);
+      words[20] = first;
+      words.set([sliceStart, sliceCount], 22);
       device.queue.writeBuffer(this.params, 0, block);
       const encoder = device.createCommandEncoder();
       const pass = encoder.beginComputePass();
       pass.setPipeline(light.pipeline);
-      pass.setBindGroup(0, bindings);
+      pass.setBindGroup(0, current.bindings);
       pass.setBindGroup(1, light.bindings);
       pass.dispatchWorkgroups(Math.ceil(sliceCount / GROUP));
       pass.end();
@@ -596,11 +538,8 @@ export class Renderer {
     return dispatches;
   }
 
-  /**
-   * The light's kernel's buffers and pipeline for a render (wgsl/light.ts). Its photons go into 'cells' from the cell
-   * 'base' on where the render has the cache of light's buffer, else into a buffer of their own.
-   */
-  private async lightWork(scene: Scene, camera: Camera, options: RenderOptions, features: number, cells: GPUBuffer | null, base: number, from?: Checkpoint['light']): Promise<LightWork> {
+  /** The light's kernel's sums and pipeline for a render (wgsl/light.ts). Its photons go into the cells. */
+  private async lightWork(scene: Scene, camera: Camera, options: RenderOptions, features: number, cells: GPUBuffer, from?: Checkpoint['light']): Promise<LightWork> {
     const { device } = this;
     const pixels = options.width * options.height;
     const paths = lightPaths(options);
@@ -625,11 +564,10 @@ export class Renderer {
     // The first round's radius: GATHER_START pixels at the distance of the nearest links' middle
     const basis = cameraBasis(camera, options.width, options.height);
     const nearest = Math.min(...this.upload(scene).prepared.links.map(([x, y, z]) => Math.hypot(x - basis.position[0], y - basis.position[1], z - basis.position[2])));
-    const photons = cells ?? this.storage('the photons', (GATHER_CELLS + stretch * paths) * CELL_BYTES, from?.photons);
-    return { sums, bindings: this.lightBindings(sums, paths, photons), pipeline: await made, rounds: from?.rounds ?? 0, paths, stretch, cells: photons, base: cells ? base : 0, start: (GATHER_START * 2 * Math.hypot(...basis.right) * nearest) / options.width };
+    return { sums, bindings: this.lightBindings(sums, paths, cells), pipeline: await made, rounds: from?.rounds ?? 0, paths, stretch, start: (GATHER_START * 2 * Math.hypot(...basis.right) * nearest) / options.width };
   }
 
-  /** The light's kernel's own bindings: its sums, the paths of a round, and the buffer its photons go into */
+  /** The light's kernel's own bindings: its sums, the paths of a round, and the cells its photons go into */
   private lightBindings(sums: GPUBuffer, paths: number, cells: GPUBuffer): GPUBindGroup {
     const { device } = this;
     const layout = this.lightLayout;
@@ -713,10 +651,10 @@ export class Renderer {
     return counters;
   }
 
-  private async readBuffer(buffer: GPUBuffer): Promise<ArrayBuffer> {
-    const copy = this.device.createBuffer({ size: buffer.size, usage: MAP_READ | COPY_DST });
+  private async readBuffer(buffer: GPUBuffer, offset = 0, size = buffer.size - offset): Promise<ArrayBuffer> {
+    const copy = this.device.createBuffer({ size, usage: MAP_READ | COPY_DST });
     const encoder = this.device.createCommandEncoder();
-    encoder.copyBufferToBuffer(buffer, 0, copy, 0, buffer.size);
+    encoder.copyBufferToBuffer(buffer, offset, copy, 0, size);
     this.device.queue.submit([encoder.finish()]);
     await copy.mapAsync(MAP_MODE_READ);
     const bytes = copy.getMappedRange().slice(0);
@@ -750,13 +688,13 @@ export class Renderer {
   /** The render as it stands, to take up again with render(…, from) */
   async checkpoint(): Promise<Checkpoint> {
     if (!this.current) throw new Error('Nothing has been rendered');
-    const light = this.current.light;
+    const { light, cells, cache } = this.current;
     return {
       accum: new Float32Array(await this.readBuffer(this.current.accum)),
       paths: new Uint8Array(await this.readBuffer(this.current.paths)),
       reached: this.current.reached,
       ...(this.current.step === null ? {} : { step: this.current.step }),
-      ...(light ? { light: { sums: new Uint32Array(await this.readBuffer(light.sums)), rounds: light.rounds, ...(light.base === 0 ? { photons: new Uint8Array(await this.readBuffer(light.cells)) } : {}) } } : {})
+      ...(light ? { light: { sums: new Uint32Array(await this.readBuffer(light.sums)), rounds: light.rounds, ...(cells && !cache ? { photons: new Uint8Array(await this.readBuffer(cells)) } : {}) } } : {})
     };
   }
 

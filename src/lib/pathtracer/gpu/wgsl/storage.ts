@@ -38,8 +38,9 @@ struct Params {
   camUp: vec3f, samples: u32,
   camForward: vec3f, maxBounces: u32,
   rrStart: u32, seed: u32, frame: u32, mitsuba: u32,
-  // The light's kernel's: the first round of its stretch (LIGHT)
-  firstRound: u32, unused: u32,
+  // The light's kernel's: the first round of its stretch (LIGHT). The cache of light's: its first cell in the
+  // cells' buffer (FEATURE_CACHE)
+  firstRound: u32, cacheBase: u32,
   // What this dispatch advances: slots of the pool of paths (KERNEL), pixels (GUIDES), paths of the stretch (LIGHT)
   sliceStart: u32, sliceCount: u32,
   // bit 0: independent random numbers (not the Sobol sequence). Bits 8 to 15: how many rows of the wavelengths' table
@@ -49,10 +50,9 @@ struct Params {
   lens: f32, focus: f32,
   // The paths the light's kernel sends for each pixel and sample (FEATURE_CAUSTICS)
   lightPaths: f32,
-  // The photons of the sample's stretch of rounds (FEATURE_CAUSTICS): the radius they are gathered in, the cell of
-  // the cells' buffer their grid starts at, and what a photon's light is worth there, 1 / (π radius² × the stretch's
-  // paths)
-  radius: f32, gridBase: u32, gatherScale: f32,
+  // The photons of the sample's stretch of rounds (FEATURE_CAUSTICS): the radius they are gathered in, and what a
+  // photon's light is worth there, 1 / (π radius² × the stretch's paths)
+  radius: f32, unused: u32, gatherScale: f32,
 }
 
 struct Node { lo: vec3f, link: u32, hi: vec3f, count: u32 }

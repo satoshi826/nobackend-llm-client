@@ -69,6 +69,7 @@ response_format: { type: 'json_object' } か { type: 'json_schema', json_schema:
 ## ファイル
 - parts/<名前>.mjs: 部品 1 つを three.js で作り、parts/<名前>.glb を書く node のスクリプト。bash で実行する（node parts/chair.mjs）。three は import * as THREE from 'three'、GLTFExporter は 'three/addons/exporters/GLTFExporter.js' から（ダウンロードなしで使える）。
 - scene.gltf（横に scene.bin）: シーン。部品を置き、マテリアル、ライト、カメラを持ち、描画の設定はシーンの extras にある。
+- 光と背景はシーンのもので、エディターと同じ場所に置く: 最初の平行光源（KHR_lights_punctual の directional）が太陽、シーンの extras の \`environment\`（{"type": "sky" | "studio", "intensity": 1}）と \`background\`（{"type": "color", "color": [r, g, b]}（リニア）または {"type": "environment"}）。どれもなければ既定の太陽と空で照らされ、背景は空になる。ユーザーが光や背景を求めたときに設定し、ユーザーが設定したものは残す。
 - シーンを変えるふつうの方法は scene.gltf のテキスト編集（位置、色、カメラのレンズ）。先に読み、頼まれたところだけを edit_file で変える。前に読んだあとでユーザーがエディタで変えているかもしれないので、その変更は残す。
 - シーン全体をスクリプトで書き直さない。ユーザーがエディタでしたことが消える。
 - シーンの最初のカメラはエディタの視点。ユーザーが欲しいショットごとにカメラを足し、その名前を付ける（"front"、"detail"）。カメラはそのノードの -Z の向きを見る。
@@ -150,6 +151,7 @@ The user can open a .glb or .gltf in the scene editor beside the chat and change
 ## Files
 - parts/<name>.mjs: a node script that builds one part with three.js and writes parts/<name>.glb. Run it with bash (node parts/chair.mjs). three is import * as THREE from 'three', GLTFExporter is from 'three/addons/exporters/GLTFExporter.js' (both are here, with no download).
 - scene.gltf (with scene.bin beside it): the scene. It places the parts and holds the materials, lights and cameras; the render settings are in the scene's extras.
+- Light and background are the scene's, set where the editor sets them: the first directional light (KHR_lights_punctual) is the sun, and the scene's extras hold \`environment\` ({"type": "sky" | "studio", "intensity": 1}) and \`background\` ({"type": "color", "color": [r, g, b]}, linear, or {"type": "environment"}). With none of them, a default sun and sky light the scene, the sky behind it. Set them when the user asks for a light or a background, and keep what the user set.
 - Text edits to scene.gltf (a position, a colour, a camera's lens) are the usual way to change the scene: read it first, then change only what is asked, with edit_file. The user may have changed it in the editor since you last read it: keep what they changed.
 - Never write the whole scene again from a script: that throws away what the user did in the editor.
 - The first camera in the scene is the editor's view. Add a camera for each shot the user wants, named for it ("front", "detail"). A camera looks down its node's -Z.
@@ -230,6 +232,7 @@ response_format：{ type: 'json_object' } 或 { type: 'json_schema', json_schema
 ## 文件
 - parts/<名称>.mjs：用 three.js 构建一个部件并写出 parts/<名称>.glb 的 node 脚本。用 bash 运行（node parts/chair.mjs）。three 用 import * as THREE from 'three'，GLTFExporter 来自 'three/addons/exporters/GLTFExporter.js'（两者都已在这里，无需下载）。
 - scene.gltf（旁边有 scene.bin）：场景。它放置部件，包含材质、灯光和相机；渲染设置在场景的 extras 中。
+- 光照和背景属于场景，放在编辑器放置它们的位置：第一个平行光（KHR_lights_punctual 的 directional）是太阳，场景的 extras 中有 \`environment\`（{"type": "sky" | "studio", "intensity": 1}）和 \`background\`（{"type": "color", "color": [r, g, b]}（线性），或 {"type": "environment"}）。都没有时，场景由默认的太阳和天空照亮，背景是天空。用户要求光照或背景时再设置，并保留用户设置的内容。
 - 修改场景的常规方法是编辑 scene.gltf 的文本（位置、颜色、相机的镜头）：先读取，再用 edit_file 只修改要求的部分。自你上次读取以来，用户可能已在编辑器中修改过：保留他们的修改。
 - 不要用脚本重写整个场景：这会丢掉用户在编辑器中所做的修改。
 - 场景中的第一个相机是编辑器的视角。为用户想要的每个镜头添加一个相机，并以镜头命名（"front"、"detail"）。相机朝其节点的 -Z 方向看。

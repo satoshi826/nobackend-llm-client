@@ -254,13 +254,7 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
     gather = gatherSkyShare(picked.w);
   } else {
     let chance = (u - pointPower - skyPower) / trianglePower;
-    var lo = 0u;
-    var hi = lightCount - 1u;
-    for (var halving = 0u; halving < 32u && lo < hi; halving++) {
-      let mid = (lo + hi) >> 1u;
-      if (chance < ${f32(`lights + mid * ${LIGHT_WORDS / 4}u`, EMITTER.cdf)}) { hi = mid; } else { lo = mid + 1u; }
-    }
-    let lb = lights + lo * ${LIGHT_WORDS / 4}u;
+    let lb = lampPick(chance);
     let le1 = ${vec3f('lb', EMITTER.edge1)};
     let le2 = ${vec3f('lb', EMITTER.edge2)};
     let su = sqrt(u1);

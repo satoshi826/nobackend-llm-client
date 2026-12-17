@@ -1,5 +1,5 @@
 // A path, one segment further
-import { BALLS, EMITTER, FOG, HEADER, LIGHT_WORDS, MATERIAL, PUNCTUAL } from '../../layout.ts';
+import { BALLS, EMITTER, FOG, HEADER, LIGHT_WORDS, MATERIAL } from '../../layout.ts';
 import { FEATURE_AREA, FEATURE_BACKGROUND, FEATURE_CACHE, FEATURE_CAUSTICS, FEATURE_CAUSTIC_LAMPS, FEATURE_COAT, FEATURE_DIFFUSE_TRANSMISSION, FEATURE_DISPERSION, FEATURE_ENVIRONMENT, FEATURE_FOG, FEATURE_PANES, FEATURE_PUNCTUAL, FEATURE_SCATTER, FEATURE_SIDES, FEATURE_TRANSMISSION } from '../../prepare.ts';
 import { WAVELENGTHS } from '../../spectrum.ts';
 import * as rng from '../../rng.ts';
@@ -110,7 +110,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
       }
     }
     if (${has(FEATURE_PUNCTUAL)}) {
-      let picked = punctualPick(pos, random(key, index, dim + ${rng.DIM_LIGHT_V}u));
+      let picked = punctualPick(pos, vec3f(0.0), true, random(key, index, dim + ${rng.DIM_LIGHT_V}u));
       if (picked.scale > 0.0) {
         var wi = picked.light.wi;
         var amount = picked.scale;
@@ -298,7 +298,6 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
   }
 
   // A point on a light: in the sky or on an emitting triangle
-  let lightCount = tableWord(${HEADER.lightCount}u);
   var u = random(key, index, dim + ${rng.DIM_LIGHT}u);
   if (${has(FEATURE_ENVIRONMENT)} && u < skyShare) {
     let picked = skySample(sky, random(key, index, dim + ${rng.DIM_LIGHT_U}u), random(key, index, dim + ${rng.DIM_LIGHT_V}u));
@@ -317,90 +316,42 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
         (*lamps)[0] = Shadow(wi, INF, (*path).throughput * bsdf.value * ${vec3f('', HEADER.environment)} * skyRadiance(sky, picked.xyz) * (powerHeuristic(lightPdf, bsdf.pdf) * own / lightPdf), segmentKey + 1u);
       }
     }
-  } else if (lightCount > 0u) {
+  } else if (tableWord(${HEADER.lightCount}u) > 0u) {
     if (${has(FEATURE_ENVIRONMENT)}) { u = (u - skyShare) / (1.0 - skyShare); }
-    let lights = tableWord(${HEADER.lights}u) >> 2u;
-    var lo = 0u;
-    var hi = lightCount - 1u;
-    for (var halving = 0u; halving < 32u && lo < hi; halving++) {
-      let mid = (lo + hi) >> 1u;
-      if (u < ${f32(`lights + mid * ${LIGHT_WORDS / 4}u`, EMITTER.cdf)}) { hi = mid; } else { lo = mid + 1u; }
-    }
-    let lb = lights + lo * ${LIGHT_WORDS / 4}u;
-    let le1 = ${vec3f('lb', EMITTER.edge1)};
-    let le2 = ${vec3f('lb', EMITTER.edge2)};
-    let su = sqrt(random(key, index, dim + ${rng.DIM_LIGHT_U}u));
-    let sv = random(key, index, dim + ${rng.DIM_LIGHT_V}u);
-    let radiance = lampAt(${u32('lb', EMITTER.material)} >> 2u, ${u32('lb', EMITTER.triangle)}, su * (1.0 - sv), su * sv);
-    let toLight = ${vec3f('lb', EMITTER.corner)} + le1 * (su * (1.0 - sv)) + le2 * (su * sv) - pos;
-    let dist = length(toLight);
-    let wi = toLight / dist;
-    var cosLight = -dot(normalize(cross(le1, le2)), wi);
-    if (${has(FEATURE_SIDES)}) {
-      // Seen from behind, a light that emits both ways is as bright; one that does not emit on the side seen is dark
-      let sides = ${u32(`(${u32('lb', EMITTER.material)} >> 2u)`, MATERIAL.emittingSides)};
-      if (cosLight < 0.0) { cosLight = select(0.0, -cosLight, (sides & 2u) != 0u); } else if ((sides & 1u) == 0u) { cosLight = 0.0; }
-    }
-    if (cosLight > 0.0 && (dot(wi, ng) > 0.0 || farSide)) {
-      let bsdf = scatter(&shading, wi);
-      let lightPdf = luminance(${vec3f('lb', EMITTER.emission)}) * dist * dist / (totalPower * cosLight);
+    let lamp = lampPoint(u, random(key, index, dim + ${rng.DIM_LIGHT_U}u), random(key, index, dim + ${rng.DIM_LIGHT_V}u), pos);
+    if (lamp.pdf > 0.0 && (dot(lamp.wi, ng) > 0.0 || farSide)) {
+      let bsdf = scatter(&shading, lamp.wi);
       // After a link the light's kernel has a share of an emitting triangle, where it covers those
       var ownSurface = 1.0;
-      if (${has(FEATURE_CAUSTIC_LAMPS)} && link) { ownSurface = select(1.0 - causticWeight(share, lampDensity(pos + toLight, -wi, cosLight, luminance(${vec3f('lb', EMITTER.emission)}))), 0.0, share == ${GATHERED}u); }
+      if (${has(FEATURE_CAUSTIC_LAMPS)} && link) { ownSurface = select(1.0 - causticWeight(share, lampDensity(lamp.on, -lamp.wi, lamp.cosine, lamp.emitted)), 0.0, share == ${GATHERED}u); }
       if (${has(FEATURE_CAUSTICS)} && ${has(FEATURE_SIDES)}) {
         lampOwns.x = ownSurface;
         ownSurface = 1.0;
       }
       if (bsdf.pdf > 0.0 && ownSurface > 0.0) {
-        (*lamps)[0] = Shadow(wi, dist * (1.0 - 1e-4), (*path).throughput * bsdf.value * radiance * (ownSurface * powerHeuristic(lightPdf, bsdf.pdf) / lightPdf), segmentKey + 2u);
+        (*lamps)[0] = Shadow(lamp.wi, lamp.dist * (1.0 - 1e-4), (*path).throughput * bsdf.value * lamp.radiance * (ownSurface * powerHeuristic(lamp.pdf, bsdf.pdf) / lamp.pdf), segmentKey + 2u);
       }
     }
   }
 
-  // A point, spot or directional light. One is picked by what each sends to this point (a chance by its power alone
-  // would seldom pick the lamp that lights the point most). Nothing scatters into a light without a size, so the whole
-  // weight is here; a sun with a size shares it with the path's next direction (sunsSeen).
+  // A point, spot or directional light. Nothing scatters into a light without a size, so the whole weight is here; a
+  // sun with a size shares it with the path's next direction (sunsSeen).
   if (${has(FEATURE_PUNCTUAL)}) {
-    let first = (tableWord(${HEADER.lights}u) >> 2u) + lightCount * ${LIGHT_WORDS / 4}u;
-    var pick = random(key, index, dim + ${rng.DIM_LIGHT_V}u);
-    var total = 0.0;
-    var chosen = 0.0;
-    var light: Arriving;
-    var at = 0u;
-    var disc = 0.0;
-    for (var i = 0u; i < tableWord(${HEADER.punctualCount}u); i++) {
-      let lb = first + i * ${LIGHT_WORDS / 4}u;
-      let one = punctualAt(lb, pos);
-      // A sun's disc that rises above the surface counts, though its middle may not
-      let w = select(0.0, ${f32('lb', PUNCTUAL.disc)}, one.dist == INF);
-      var weight = luminance(one.irradiance);
-      if (!farSide) { weight *= max(dot(one.wi, ng) + sqrt(w * (2.0 - w)), 0.0); }
-      if (!(weight > 0.0)) { continue; }
-      total += weight;
-      let share = weight / total;
-      if (pick < share) {
-        light = one;
-        chosen = weight;
-        at = lb;
-        disc = w;
-        pick /= share;
-      } else {
-        pick = (pick - share) / (1.0 - share);
-      }
+    var picked = punctualPick(pos, ng, farSide, random(key, index, dim + ${rng.DIM_LIGHT_V}u));
+    var wi = picked.light.wi;
+    if (picked.disc > 0.0) {
+      wi = sunPoint(wi, picked.disc, random(key, index, dim + ${rng.DIM_LIGHT}u), random(key, index, dim + ${rng.DIM_LIGHT_U}u));
+      if (!farSide && !(dot(wi, ng) > 0.0)) { picked.scale = 0.0; }
     }
-    if (disc > 0.0) {
-      light.wi = sunPoint(light.wi, disc, random(key, index, dim + ${rng.DIM_LIGHT}u), random(key, index, dim + ${rng.DIM_LIGHT_U}u));
-      if (!farSide && !(dot(light.wi, ng) > 0.0)) { chosen = 0.0; }
-    }
-    if (chosen > 0.0) {
-      let bsdf = scatter(&shading, light.wi);
-      var amount = total / chosen;
-      if (disc > 0.0) { amount *= 2.0 / (2.0 - disc) * powerHeuristic(0.5 / (PI * disc), bsdf.pdf); }
+    if (picked.scale > 0.0) {
+      let bsdf = scatter(&shading, wi);
+      var amount = picked.scale;
+      if (picked.disc > 0.0) { amount *= 2.0 / (2.0 - picked.disc) * powerHeuristic(0.5 / (PI * picked.disc), bsdf.pdf); }
       // After a link the light's kernel has a share of it
       var own = 1.0;
       if (link) {
-        var lamp = bsdf.pdf * punctualDensity(pos, light.wi, light.dist);
-        if (disc > 0.0) { lamp = sizedSunDensity(at, pos, -light.wi); }
+        var lamp = bsdf.pdf * punctualDensity(pos, wi, picked.light.dist);
+        if (picked.disc > 0.0) { lamp = sizedSunDensity(picked.at, pos, -wi); }
         own = select(1.0 - causticWeight(share, lamp), 0.0, share == ${GATHERED}u);
       }
       if (${has(FEATURE_CAUSTICS)} && ${has(FEATURE_SIDES)}) {
@@ -408,7 +359,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
         own = 1.0;
       }
       if (bsdf.pdf > 0.0 && own > 0.0) {
-        (*lamps)[1] = Shadow(light.wi, light.dist * (1.0 - 1e-4), (*path).throughput * bsdf.value * light.irradiance * (amount * own), segmentKey + 3u);
+        (*lamps)[1] = Shadow(wi, picked.light.dist * (1.0 - 1e-4), (*path).throughput * bsdf.value * picked.light.irradiance * (amount * own), segmentKey + 3u);
       }
     }
   }

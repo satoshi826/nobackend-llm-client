@@ -1,6 +1,6 @@
-// The environment map and the lights without a size (environment.ts, punctual.ts)
+// The environment map (environment.ts)
 import { ENVIRONMENT, ENVIRONMENT_HEADER } from '../../environment.ts';
-import { BACKDROP, HEADER, PUNCTUAL } from '../../layout.ts';
+import { BACKDROP, HEADER } from '../../layout.ts';
 import { FEATURE_SKY_TURN } from '../../prepare.ts';
 import { has, plus, vec3f, vec4f } from './storage.ts';
 
@@ -122,34 +122,5 @@ fn skySample(sky: u32, u1: f32, u2: f32) -> vec4f {
   let sine = sin(theta);
   if (!(sine > 0.0 && row.y > 0.0 && column.y > 0.0)) { return vec4f(0.0, 1.0, 0.0, 0.0); }
   return vec4f(sine * cos(phi), cos(theta), sine * sin(phi), row.y * column.y * f32(size.x) * f32(size.y) / (2.0 * PI * PI * sine));
-}
-
-// ---- lights without a size (punctual.ts)
-
-struct Arriving {
-  // Towards the light, and how far it is
-  wi: vec3f,
-  dist: f32,
-  // What arrives on a surface that faces the light
-  irradiance: vec3f,
-}
-
-// What the light whose record starts at lb (in vec4s) sends to a point
-fn punctualAt(lb: u32, pos: vec3f) -> Arriving {
-  let axis = ${vec4f('lb', PUNCTUAL.direction)};
-  let cone = ${vec4f('lb', PUNCTUAL.cosOuter)};
-  let color = ${vec3f('lb', PUNCTUAL.intensity)};
-  if (bitcast<u32>(cone.w) == 2u) { return Arriving(-axis.xyz, INF, color); }
-  let to = ${vec3f('lb', PUNCTUAL.position)} - pos;
-  let dist = length(to);
-  let wi = to / dist;
-  var share = 1.0 / max(dist * dist, 0.01);
-  if (axis.w > 0.0) {
-    let fade = clamp(1.0 - pow(dist / axis.w, 4.0), 0.0, 1.0);
-    share *= fade * fade;
-  }
-  let cosine = -dot(wi, axis.xyz);
-  if (cone.y > cone.x) { share *= smoothstep(cone.x, cone.y, cosine); } else if (!(cosine > cone.x)) { share = 0.0; }
-  return Arriving(wi, dist, color * share);
 }
 `;

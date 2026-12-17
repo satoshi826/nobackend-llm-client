@@ -124,15 +124,6 @@ fn lampPower(lb: u32, extent: f32) -> f32 {
   return color * 4.0 * PI;
 }
 
-// A direction to a sun with a size, every one in its disc alike: 'towards' its middle, w 1 − the cosine of its half
-// angle. Its density over solid angle is 1 / (2π w).
-fn sunPoint(towards: vec3f, w: f32, u1: f32, u2: f32) -> vec3f {
-  let t = u1 * w;
-  let sine = sqrt(t * (2.0 - t));
-  let phi = 2.0 * PI * u2;
-  return normalize(around(towards, vec3f(sine * cos(phi), sine * sin(phi), 1.0 - t)));
-}
-
 // The density with which the light's kernel starts a path from a sun with a size (its record at lb) on the line
 // through a point, going 'along': the sun's chance among the lamps, the direction's over solid angle, and the point's
 // over the plane across it (sunDensity)

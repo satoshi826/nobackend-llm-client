@@ -4,7 +4,8 @@ import { albedoAt, albedoTable, glassAt, glassTable, sheenAlbedoAt } from '../..
 import { evalBsdf, layerF0, sampleBsdf, thinAlpha } from '../../src/lib/pathtracer/cpu/bsdf.ts';
 import { cameraRay, renderCpu } from '../../src/lib/pathtracer/cpu/render.ts';
 import { NONE, Tracer } from '../../src/lib/pathtracer/cpu/trace.ts';
-import { Renderer, uploadTextures } from '../../src/lib/pathtracer/gpu/renderer.ts';
+import { Renderer } from '../../src/lib/pathtracer/gpu/renderer.ts';
+import { uploadTextures } from '../../src/lib/pathtracer/gpu/scene.ts';
 import { FUNCTIONS } from '../../src/lib/pathtracer/gpu/wgsl/index.ts';
 import { PARAMS, PARAMS_BYTES } from '../../src/lib/pathtracer/gpu/wgsl/storage.ts';
 import { environmentPdf, environmentRadiance, sampleEnvironment } from '../../src/lib/pathtracer/environment.ts';

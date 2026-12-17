@@ -34,8 +34,8 @@ export const GATHER_PHOTONS = 0.5;
 /** A photon is gathered only at a surface that faces as the one it was left on: their normals at least this near */
 const GATHER_FACING = 0.9;
 /**
- * The bounce word's share (above the largest eyeBits gives) of a path that has met only links since the camera, and of
- * one that has gathered at a rough surface after them
+ * The share in a path's status (storage.ts; above the largest eyeBits gives) of a path that has met only links since
+ * the camera, and of one that has gathered at a rough surface after them
  */
 export const GATHERING = 32766;
 export const GATHERED = 32765;

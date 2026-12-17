@@ -148,8 +148,8 @@ export const CACHE_KERNEL = /* wgsl */ `
 
 // shade's part before advance: the Kept the path carries into this segment. Only the samples that leave light have
 // one.
-fn cacheCarried(slot: u32, index: u32, bounce: u32) -> Kept {
-  if (leavesLight(index) && bounce != 0u) { return keptOf(slot); }
+fn cacheCarried(slot: u32, index: u32, status: u32) -> Kept {
+  if (leavesLight(index) && status != 0u) { return keptOf(slot); }
   return Kept();
 }
 

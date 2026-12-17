@@ -95,6 +95,9 @@ export const vec4f = read(4);
 /** The read of a field that is an integer */
 export const u32 = (base: string, word: number, buffer?: string): string => `bitcast<u32>(${f32(base, word, buffer)})`;
 
+/** The share in a path's status of a path whose kernel has all of what it finds (above GATHERING, photons.ts) */
+const ALONE = 32767;
+
 export const STORAGE = /* wgsl */ `
 // The FEATURE_ bits (prepare.ts) the shader is built with
 override FEATURES: u32 = 0u;
@@ -114,13 +117,38 @@ struct Shadow {
   key: u32,
 }
 
-// One path for each slot of the pool. bounce 0: the next sample of the slot's pixel has not started.
+// One path for each slot of the pool.
+// status: 0, the next sample of the slot's pixel has not started (and the camera's ray, until it meets something).
+// Else, in one word:
+//   bits 0 to 6    the surfaces the path has scattered at (scatterings; at most MAX_BOUNCES)
+//   bits 7 to 14   the wavelength it carries (waveOf: its row of WAVELENGTHS + 1; 0, all colours; FEATURE_DISPERSION)
+//   bit 15         whether it has only gone through glass since the camera (seesBackground; FEATURE_BACKGROUND)
+//   bits 16 to 30  where the light's kernel works too (shareOf; FEATURE_CAUSTICS): the density with which the path saw
+//                  its first surface and left it (eyeBits), which the two kernels share a path by; or GATHERING,
+//                  GATHERED (photons.ts); or ALONE, what the path finds from here on is the path's kernel's alone
+//   bit 31         whether the surface the path is leaving is a link (leftLink)
+// lastPdf: the density with which the direction was picked, which a lamp's light found along it is weighed against.
+// Below 0 nothing is weighed against it: -1 a camera's ray, -2 - n after n scatterings in a row inside a solid.
 struct Path {
-  origin: vec3f, bounce: u32,
+  origin: vec3f, status: u32,
   direction: vec3f, lastPdf: f32,
   throughput: vec3f, instance: u32,
   radiance: vec3f, triangle: u32,
 }
+const ALONE = ${ALONE}u;
+fn scatterings(status: u32) -> u32 { return status & 0x7fu; }
+fn waveOf(status: u32) -> u32 { return (status >> 7u) & 0xffu; }
+fn seesBackground(status: u32) -> bool { return (status & 0x8000u) != 0u; }
+fn shareOf(status: u32) -> u32 { return (status >> 16u) & 0x7fffu; }
+fn leftLink(status: u32) -> bool { return (status >> 31u) != 0u; }
+fn pathStatus(scatterings: u32, wave: u32, seesBackground: bool, share: u32, leftLink: bool) -> u32 {
+  return scatterings | (wave << 7u) | (u32(seesBackground) << 15u) | (share << 16u) | (u32(leftLink) << 31u);
+}
+// The status of a path whose kernel has from here on all of what the path finds, of one that has only gone through
+// glass since the camera, and of one that carries a wavelength from here on
+fn alone(status: u32) -> u32 { return status | (ALONE << 16u); }
+fn seeingBackground(status: u32) -> u32 { return status | 0x8000u; }
+fn carrying(status: u32, wave: u32) -> u32 { return status | (wave << 7u); }
 
 // The pool of paths: a fixed number of slots, a group of ${GROUP} for each group of threads. A group works on one
 // block of ${BLOCK}×${BLOCK} pixels until all of them have their samples, then takes the next block (plan): the

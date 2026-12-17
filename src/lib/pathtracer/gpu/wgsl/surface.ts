@@ -139,7 +139,7 @@ fn normalMapped(texture: u32, scale: f32, n: vec3f, e1: vec3f, e2: vec3f, hit: H
 // Takes the path one segment further. False when the path has ended (its radiance is then final).
 // The nearest hit of the path's ray
 fn nearest(path: Path, key: u32, index: u32) -> Hit {
-  rayKey = hash32(key ^ hash32(index + (path.bounce & 0x7fu) * 0x9e3779b9u)) & 0xfffffffcu;
+  rayKey = hash32(key ^ hash32(index + scatterings(path.status) * 0x9e3779b9u)) & 0xfffffffcu;
   // A path that crossed a pane goes on beyond it, from where it came
   if (${has(FEATURE_PANES)} && path.instance == PANE) { rayStart = bitcast<f32>(path.triangle) + ${f32('', HEADER.epsilon)}; }
   let hit = closest(path.origin, path.direction, INF, path.instance, path.triangle);

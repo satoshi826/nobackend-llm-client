@@ -123,11 +123,15 @@ fn sizedSunDensity(lb: u32, at: vec3f, along: vec3f) -> f32 {
   return lampPower(lb, ${f32('', HEADER.epsilon)} * 1.0e5) / ${f32(`tableWord(${HEADER.balls}u) >> 2u`, BALLS.power)} * 0.5 / (PI * ${f32('lb', PUNCTUAL.disc)}) * sunDensity(at, along);
 }
 
-// The path's kernel's share of a sun with a size (its record at lb) that its own ray finds from a point, from the
-// path's bounce word, as causticOwn has it for an emitting triangle
-fn sunOwn(word: u32, lb: u32, at: vec3f, toward: vec3f) -> f32 {
-  if ((word >> 31u) == 0u || (word & 0x7fu) < 2u) { return 1.0; }
-  let share = (word >> 16u) & 0x7fffu;
+// Whether the light's kernel finds a path too, by the path's status: after a link, two scatterings or more from the
+// eye
+fn bothKernels(status: u32) -> bool { return leftLink(status) && scatterings(status) >= 2u; }
+
+// The path's kernel's share of a sun with a size (its record at lb) that its own ray finds from a point, by the
+// path's status, as causticOwn has it for an emitting triangle
+fn sunOwn(status: u32, lb: u32, at: vec3f, toward: vec3f) -> f32 {
+  if (!bothKernels(status)) { return 1.0; }
+  let share = shareOf(status);
   if (share == ${GATHERED}u) { return 0.0; }
   return 1.0 - causticWeight(share, sizedSunDensity(lb, at, -toward));
 }
@@ -136,7 +140,7 @@ fn sunOwn(word: u32, lb: u32, at: vec3f, toward: vec3f) -> f32 {
 // against looking for it from there in its disc as though it were the light always picked: the two weights still add
 // up to 1, since a disc that rises above a surface is always among the lights picked there (the chance itself counts
 // in that way's light only). After a link the light's kernel has a share (sunOwn).
-fn sunsSeen(word: u32, lastPdf: f32, origin: vec3f, direction: vec3f) -> vec3f {
+fn sunsSeen(status: u32, lastPdf: f32, origin: vec3f, direction: vec3f) -> vec3f {
   let first = (tableWord(${HEADER.lights}u) >> 2u) + tableWord(${HEADER.lightCount}u) * ${LIGHT_WORDS / 4}u;
   var sum = vec3f(0.0);
   for (var i = 0u; i < tableWord(${HEADER.punctualCount}u); i++) {
@@ -145,7 +149,7 @@ fn sunsSeen(word: u32, lastPdf: f32, origin: vec3f, direction: vec3f) -> vec3f {
     if (${u32('lb', PUNCTUAL.kind)} != 2u || !(w > 0.0) || !inCone(direction, vec4f(-${vec3f('lb', PUNCTUAL.direction)}, w))) { continue; }
     var weight = 1.0;
     if (lastPdf >= 0.0) { weight = powerHeuristic(lastPdf, 0.5 / (PI * w)); }
-    if (${has(FEATURE_CAUSTICS)}) { weight *= sunOwn(word, lb, origin, direction); }
+    if (${has(FEATURE_CAUSTICS)}) { weight *= sunOwn(status, lb, origin, direction); }
     // Its radiance: what arrives on a surface that faces it over π sin² of the half angle
     sum += ${vec3f('lb', PUNCTUAL.intensity)} * (weight / (PI * w * (2.0 - w)));
   }
@@ -159,18 +163,18 @@ fn gatherSkyShare(pdf: f32) -> f32 {
   return pdf / (pdf + ${1 / (4 * Math.PI)});
 }
 
-// The path's kernel's share of the sky's picture its own ray finds after leaving a point, from the path's bounce
-// word, as causticOwn has it for an emitting triangle
-fn causticSkyOwn(word: u32, sky: u32, at: vec3f, toward: vec3f) -> f32 {
-  if ((word >> 31u) == 0u || (word & 0x7fu) < 2u || !(${f32(`tableWord(${HEADER.balls}u) >> 2u`, BALLS.skyPower)} > 0.0)) { return 1.0; }
-  let share = (word >> 16u) & 0x7fffu;
+// The path's kernel's share of the sky's picture its own ray finds after leaving a point, by the path's status, as
+// causticOwn has it for an emitting triangle
+fn causticSkyOwn(status: u32, sky: u32, at: vec3f, toward: vec3f) -> f32 {
+  if (!bothKernels(status) || !(${f32(`tableWord(${HEADER.balls}u) >> 2u`, BALLS.skyPower)} > 0.0)) { return 1.0; }
+  let share = shareOf(status);
   if (share == ${GATHERED}u) { return 1.0 - gatherSkyShare(skyPdf(sky, skyward(toward))); }
   return 1.0 - causticWeight(share, skyLampDensity(sky, at, -toward));
 }
 
 // The density with which the path's kernel sees a point first and leaves it towards the light (pdf: the direction's),
 // over the area across its way to the camera and for the whole film (causticWeight counts the light's paths for each
-// pixel): as a number of 15 bits, of its logarithm, so that it fits in the bounce word. From the camera's centre, also
+// pixel): as a number of 15 bits, of its logarithm, so that it fits in the path's status. From the camera's centre, also
 // with a lens.
 fn eyeBits(at: vec3f, pdf: f32) -> u32 {
   let to = at - params.camPos;
@@ -188,13 +192,12 @@ fn causticWeight(bits: u32, lamp: f32) -> f32 {
   return select(1.0 / (1.0 + 1.0 / (ratio * ratio)), 0.0, !(ratio > 0.0));
 }
 
-// The path's kernel's share of an emitting triangle its own ray finds at a point, from a path's bounce word: its
-// scatterings so far, above them the eye's density (eyeBits), and in the top bit whether the surface it left is a
-// link. All of it, but where the light's kernel finds the path too: after a link, two scatterings or more from the
-// eye; none after links that follow a rough surface the path gathered at.
-fn causticOwn(word: u32, at: vec3f, toward: vec3f, cosine: f32, emitted: f32) -> f32 {
-  if (!(${has(FEATURE_CAUSTIC_LAMPS)}) || (word >> 31u) == 0u || (word & 0x7fu) < 2u) { return 1.0; }
-  let share = (word >> 16u) & 0x7fffu;
+// The path's kernel's share of an emitting triangle its own ray finds at a point, by the path's status. All of it,
+// but where the light's kernel finds the path too (bothKernels): there by the two densities, and none after links that
+// follow a rough surface the path gathered at.
+fn causticOwn(status: u32, at: vec3f, toward: vec3f, cosine: f32, emitted: f32) -> f32 {
+  if (!(${has(FEATURE_CAUSTIC_LAMPS)}) || !bothKernels(status)) { return 1.0; }
+  let share = shareOf(status);
   if (share == ${GATHERED}u) { return 0.0; }
   return 1.0 - causticWeight(share, lampDensity(at, toward, cosine, emitted));
 }

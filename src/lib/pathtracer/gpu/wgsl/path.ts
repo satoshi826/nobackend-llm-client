@@ -16,15 +16,10 @@ export const PATH = /* wgsl */ `
 fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr<function, array<Shadow, 2>>, kept: ptr<function, Kept>) -> bool {
   let origin = (*path).origin;
   let direction = (*path).direction;
-  // This segment's ray, and after it (+ 1, 2, 3) the shadow rays from its end
-  // The scatterings so far (7 bits, MAX_BOUNCES); above them the wavelength the path carries (bits 7 to 14: its row
-  // of WAVELENGTHS + 1; 0 all; FEATURE_DISPERSION), and whether the path has only gone through glass since the camera
-  // (bit 15, FEATURE_BACKGROUND). Above those, where the light's kernel works too (FEATURE_CAUSTICS): the density with which
-  // the path saw its first surface and left it (eyeBits), and in the top bit whether the surface the path is leaving
-  // is a link
-  let bounce = (*path).bounce & 0x7fu;
-  var share = ((*path).bounce >> 16u) & 0x7fffu;
+  let bounce = scatterings((*path).status);
+  var share = shareOf((*path).status);
   var link = false;
+  // This segment's ray, and after it (+ 1, 2, 3) the shadow rays from its end
   let segmentKey = hash32(key ^ hash32(index + bounce * 0x9e3779b9u)) & 0xfffffffcu;
   // Fog: inside its box, and not inside solid glass, the path may scatter on the way at 'reach' instead of meeting
   // what it hit. It is free to go every way alike; what arrives there is looked for as at a surface.
@@ -64,16 +59,16 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
       if (!(u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > start && t < reach)) { continue; }
       let emission = ${vec3f('lb', EMITTER.emission)};
       let lightPdf = luminance(emission) * t * t / (${f32('', HEADER.totalPower)} * -dot(normalize(cross(e1, e2)), direction));
-      var word = (*path).bounce;
-      if (${has(FEATURE_CAUSTICS)} && ${has(FEATURE_SIDES)} && sideAt < t) { word |= 0x7fff0000u; }
-      let own = causticOwn(word, origin + direction * t, -direction, dot(normalize(cross(e1, e2)), direction), luminance(emission));
+      var status = (*path).status;
+      if (${has(FEATURE_CAUSTICS)} && ${has(FEATURE_SIDES)} && sideAt < t) { status = alone(status); }
+      let own = causticOwn(status, origin + direction * t, -direction, dot(normalize(cross(e1, e2)), direction), luminance(emission));
       (*path).radiance += (*path).throughput * emission * (own * powerHeuristic((*path).lastPdf, lightPdf));
     }
   }
   // A segment that passed a surface with one side: what the path finds from here on is its own alone
   if (${has(FEATURE_CAUSTICS)} && ${has(FEATURE_SIDES)} && sideAt < reach) {
-    (*path).bounce |= 0x7fff0000u;
-    share = 0x7fffu;
+    (*path).status = alone((*path).status);
+    share = ALONE;
   }
   lampOwns = vec2f(1.0);
   // The environment map, where the scene has one: a point on a light is looked for there with the chance skyShare
@@ -127,12 +122,10 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
     // A scattering: it counts against maxBounces; not a link, and no longer seeing the background. To the light's
     // kernel it is a rough surface: the camera's first sets the density its share is weighed against. The fog gathers
     // no photons, so a path that gathers them is from here on the eye's alone.
-    var word = (bounce + 1u) | ((*path).bounce & 0x7f80u);
     if (${has(FEATURE_CAUSTICS)}) {
-      if (share == ${GATHERING}u || share == ${GATHERED}u) { share = 0x7fffu; } else if (bounce == 0u && share != 0x7fffu) { share = eyeBits(pos, phase); }
-      word |= share << 16u;
+      if (share == ${GATHERING}u || share == ${GATHERED}u) { share = ALONE; } else if (bounce == 0u && share != ALONE) { share = eyeBits(pos, phase); }
     }
-    (*path).bounce = word;
+    (*path).status = pathStatus(bounce + 1u, waveOf((*path).status), false, share, false);
     if (bounce + 1u >= params.rrStart) {
       let t = (*path).throughput;
       let survive = min(sqrt(max(max(t.x, t.y), t.z)), 0.95);
@@ -145,16 +138,16 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
     var arriving = ${vec3f('', HEADER.environment)};
     // The camera's rays, and those that have only gone through glass since, see the background where there is one
     var backdrop = false;
-    if (${has(FEATURE_BACKGROUND)}) { backdrop = tableWord(${HEADER.backdrop}u) != 0u && (bounce == 0u || ((*path).bounce & 0x8000u) != 0u); }
+    if (${has(FEATURE_BACKGROUND)}) { backdrop = tableWord(${HEADER.backdrop}u) != 0u && (bounce == 0u || seesBackground((*path).status)); }
     if (backdrop) { arriving = backgroundAt(direction); }
     if (${has(FEATURE_ENVIRONMENT)} && sky != 0u) {
       let toSky = skyward(direction);
       if (!backdrop) { arriving *= skyRadiance(sky, toSky); }
       if ((*path).lastPdf >= 0.0) { arriving *= powerHeuristic((*path).lastPdf, skyPdf(sky, toSky) * skyShare); }
-      if (${has(FEATURE_CAUSTICS)}) { arriving *= causticSkyOwn((*path).bounce, sky, origin, direction); }
+      if (${has(FEATURE_CAUSTICS)}) { arriving *= causticSkyOwn((*path).status, sky, origin, direction); }
     }
     (*path).radiance += (*path).throughput * arriving;
-    if (${has(FEATURE_PUNCTUAL)}) { (*path).radiance += (*path).throughput * sunsSeen((*path).bounce, (*path).lastPdf, origin, direction); }
+    if (${has(FEATURE_PUNCTUAL)}) { (*path).radiance += (*path).throughput * sunsSeen((*path).status, (*path).lastPdf, origin, direction); }
     return false;
   }
   let sp = surfaceAt(hit, direction);
@@ -204,7 +197,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
         (*path).lastPdf = -3.0 - f32(events);
         // Not a surface: the count of those stays (at least 1, since 0 is a path not started); not a link, and no
         // longer seeing the background
-        (*path).bounce = ((*path).bounce & 0x7fff7f80u) | max(bounce, 1u);
+        (*path).status = pathStatus(max(bounce, 1u), waveOf((*path).status), false, shareOf((*path).status), false);
         return true;
       }
       let fall = exp(-sigma * hit.t);
@@ -223,7 +216,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
       let lightPdf = power * hit.t * hit.t / (totalPower * -dot(ng, direction));
       weight = powerHeuristic((*path).lastPdf, lightPdf);
     }
-    (*path).radiance += (*path).throughput * sp.emission * (weight * causticOwn((*path).bounce, origin + direction * hit.t, -direction, dot(ng, direction), power));
+    (*path).radiance += (*path).throughput * sp.emission * (weight * causticOwn((*path).status, origin + direction * hit.t, -direction, dot(ng, direction), power));
   }
   // Solid glass takes from the light that crosses it, by the length of the way inside (Beer's law). A ray that meets
   // the glass from behind has come that way.
@@ -237,7 +230,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
     if (glass.w > 0.0 && !thin && !sp.front && !scattering) { (*path).throughput *= exp(-glass.xyz * hit.t); }
   }
   // A pane (FEATURE_PANES): the path crosses it as though it were not there, with the chance it lets light through,
-  // and goes on from where it came, beyond it (nearest); else it meets only what the pane reflects. A word of 0 would
+  // and goes on from where it came, beyond it (nearest); else it meets only what the pane reflects. A status of 0 would
   // start the path again: at the first segment it says the path has only gone through glass.
   var pane = false;
   if (${has(FEATURE_PANES)} && ${u32('sp.material', MATERIAL.thin)} == 2u) {
@@ -247,7 +240,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
       (*path).throughput *= paneThrough(sp.material, sp.base, cosine) / chance;
       (*path).instance = PANE;
       (*path).triangle = bitcast<u32>(hit.t);
-      if (bounce == 0u) { (*path).bounce |= 0x8000u; }
+      if (bounce == 0u) { (*path).status = seeingBackground((*path).status); }
       return true;
     }
     (*path).throughput /= 1.0 - chance;
@@ -258,11 +251,11 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
     // WAVELENGTHS picked alike, and takes its weight; each such glass bends it by its index there
     let spread = ${f32('sp.material', MATERIAL.dispersionSpread)};
     if (glass.w > 0.0 && !thin && spread > 0.0) {
-      var wave = ((*path).bounce >> 7u) & 0xffu;
+      var wave = waveOf((*path).status);
       if (wave == 0u) {
         wave = 1u + min(u32(random(key, index, ${rng.DIM_BOUNCE}u + bounce * ${rng.DIMS_PER_BOUNCE}u + ${rng.DIM_CHANNEL}u) * ${WAVELENGTHS.length}.0), ${WAVELENGTHS.length - 1}u);
         (*path).throughput *= WAVELENGTHS[wave - 1u].xyz;
-        (*path).bounce |= wave << 7u;
+        (*path).status = carrying((*path).status, wave);
       }
       ior = max(ior + 2.0 * spread * WAVELENGTHS[wave - 1u].w, 1.0001);
     }
@@ -290,7 +283,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
   // a lamp through links is the photons' (gathered), and so is what the path finds from here through links only to a
   // lamp they cover.
   if (${has(FEATURE_CAUSTICS)} && !link && (share == ${GATHERING}u || share == ${GATHERED}u)) {
-    (*path).radiance += (*path).throughput * gathered(pos, &shading, ((*path).bounce >> 7u) & 0xffu, bounce);
+    (*path).radiance += (*path).throughput * gathered(pos, &shading, waveOf((*path).status), bounce);
     share = ${GATHERED}u;
   }
 
@@ -376,13 +369,10 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
   (*path).throughput *= bsdf.value / bsdf.pdf;
   // The density the light's kernel's share of what is found after a link is weighed against; after a link, that the
   // path has met only links
-  if (${has(FEATURE_CAUSTICS)} && bounce == 0u && share != 0x7fffu) { share = select(eyeBits(pos, bsdf.pdf), ${GATHERING}u, causticLink(sp.material)); }
+  if (${has(FEATURE_CAUSTICS)} && bounce == 0u && share != ALONE) { share = select(eyeBits(pos, bsdf.pdf), ${GATHERING}u, causticLink(sp.material)); }
   // A path that goes on through glass from the camera, or from glass it reached so, still sees the background
-  var seen = 0u;
-  if (${has(FEATURE_BACKGROUND)} && wiLocal.z < 0.0 && (bounce == 0u || ((*path).bounce & 0x8000u) != 0u)) { seen = 0x8000u; }
-  var colour = 0u;
-  if (${has(FEATURE_DISPERSION)}) { colour = (*path).bounce & 0x7f80u; }
-  (*path).bounce = (bounce + 1u) | colour | seen | (share << 16u) | (u32(link) << 31u);
+  let sees = ${has(FEATURE_BACKGROUND)} && wiLocal.z < 0.0 && (bounce == 0u || seesBackground((*path).status));
+  (*path).status = pathStatus(bounce + 1u, waveOf((*path).status), sees, share, link);
   if (bounce + 1u >= params.rrStart) {
     let t = (*path).throughput;
     // Inside solid glass radiance is larger by the square of the index and the weight smaller: the roulette judges

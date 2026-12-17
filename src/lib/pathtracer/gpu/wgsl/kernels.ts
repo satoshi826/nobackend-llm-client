@@ -90,7 +90,7 @@ fn trace(@builtin(global_invocation_id) id: vec3u) {
   if (index >= params.samples) { return; }
   var path = state.paths[slot];
   let key = pixelKey(params.seed, params.frame, pixel);
-  if (path.bounce == 0u) {
+  if (path.status == 0u) {
     let ray = cameraRay(pixel, key, index);
     path = Path(ray.origin, 0u, ray.direction, -1.0, vec3f(1.0), NONE, vec3f(0.0), NONE);
     state.paths[slot] = path;
@@ -101,11 +101,11 @@ fn trace(@builtin(global_invocation_id) id: vec3u) {
   if (cutoffs > 0u) { atomicAdd(&state.cutoff, cutoffs); }
 }
 
-// The end of a path's segment: a path that ended (bounce 0) goes into its pixel's sum
+// The end of a path's segment: a path that ended (status 0) goes into its pixel's sum
 fn settle(slot: u32, pixel: u32, path: Path) {
   var sum = accum[pixel];
   let index = u32(sum.w);
-  if (path.bounce == 0u) {
+  if (path.status == 0u) {
     if (finite(path.radiance)) {
       sum = vec4f(sum.xyz + path.radiance, sum.w);
     } else {
@@ -131,11 +131,11 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
   let key = pixelKey(params.seed, params.frame, pixel);
   var lamps = array<Shadow, 2>();
   var kept = Kept();
-  if (${has(FEATURE_CACHE)}) { kept = cacheCarried(slot, index, path.bounce); }
-  let segments = (path.bounce & 0x7fu) + 1u;
+  if (${has(FEATURE_CACHE)}) { kept = cacheCarried(slot, index, path.status); }
+  let segments = scatterings(path.status) + 1u;
   if (${has(FEATURE_CAUSTICS)} && ${has(FEATURE_SIDES)}) { sideAt = work[slot].between.x; }
   let ended = !advance(&path, key, index, work[slot].hit, &lamps, &kept);
-  if (ended) { path.bounce = 0u; }
+  if (ended) { path.status = 0u; }
   if (${has(FEATURE_CACHE)}) { cacheCarry(slot, index, kept, ended, segments); }
   state.paths[slot] = path;
   // Only the paths with a way to a light to follow are left for the third kernel, in a line: its groups of threads

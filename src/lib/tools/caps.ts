@@ -16,3 +16,21 @@ export function resultScale(contextLength?: number): number {
 
 /** A cap set for a large context, scaled: at least `least` */
 export const scaled = (full: number, scale: number, least = 1): number => Math.max(least, Math.floor(full * scale));
+
+/** Characters of a data: URL or a run of base64 an error keeps (its start, which tells its type) */
+const DATA_KEPT = 48;
+/** A run of base64 this long is data, not words */
+const BASE64_RUN = 200;
+
+/**
+ * An error's text with what tells the model nothing taken out: a long data: URL or run of base64 (a script's whole
+ * source, which a failed import names) cut to its start with its length, and blob: URLs (names the browser makes) as
+ * "blob:…"
+ */
+export function plainError(text: string): string {
+  const cut = (s: string) => `${s.slice(0, DATA_KEPT)}… (${s.length.toLocaleString('en')} characters)`;
+  return text
+    .replace(/\bdata:[^\s'"`)<>]{120,}/g, cut)
+    .replace(new RegExp(`[A-Za-z0-9+/]{${BASE64_RUN},}={0,2}`, 'g'), cut)
+    .replace(/\bblob:[^\s'"`)<>]+/g, 'blob:…');
+}

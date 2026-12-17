@@ -299,7 +299,7 @@ export async function inspectPage(
       Promise.race([answerTo(job), sleepOn(clock, ms).then(() => null), stuck]);
     /** Run code on the page: what it returned or threw, as text */
     const evalIn = (code: string, ms: number) =>
-      ask({ type: 'eval', code }, ms).then((d) => (d && d !== 'stuck' ? { result: d.type === 'evalResult' ? d.result : undefined, error: d.error } : d));
+      ask({ type: 'eval', code }, ms).then((d) => (d && d !== 'stuck' ? { result: d.type === 'evalResult' ? d.result : undefined, bytes: d.type === 'evalResult' ? d.bytes : undefined, error: d.error } : d));
     if ((await Promise.race([sleepOn(clock, waitMs, signal), stuck])) === 'stuck') return closed();
     enter('script');
     const ran = script ? await evalIn(script, SCRIPT_MS) : undefined;
@@ -309,7 +309,8 @@ export async function inspectPage(
     if (script) await sleep(300);
     // Reading answers at once on a page that is not busy: one that does not answer is stuck
     const shown = await evalIn(textCode(selector), STUCK_MS);
-    if (!shown || shown === 'stuck') return { ...closed(), scriptResult: ran?.result, scriptError: ran?.error };
+    const bytes = ran?.bytes ? { scriptBytes: ran.bytes } : {};
+    if (!shown || shown === 'stuck') return { ...closed(), scriptResult: ran?.result, ...bytes, scriptError: ran?.error };
     const boxes = layout ? await evalIn(LAYOUT_CODE, 2000) : undefined;
     const imgs = images ? await evalIn(IMAGES_CODE, 2000) : undefined;
     const picture = library ? await takeShot(library, ask) : undefined;
@@ -320,6 +321,7 @@ export async function inspectPage(
       logs,
       ...(selector === undefined ? { text: shown.result ?? '' } : cleanSelected(shown.result)),
       scriptResult: ran?.result,
+      ...bytes,
       scriptError: ran?.error,
       ...(ran === null ? { scriptTimedOut: true } : {}),
       ...(boxes && boxes !== 'stuck' ? { layout: cleanLayout(boxes.result) } : {}),

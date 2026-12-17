@@ -14,6 +14,7 @@ import { CODE_COMMANDS, PYTHON_VERSION, type CodeLanguage } from '../../../../sa
 import { blockedText, inWords, refetchNote, SANDBOX_WEB, type ToolContext } from './context';
 import { RUN_TIMEOUT_MS } from '../../../lib/sandbox/client';
 import { args, string } from '../../../lib/tools/args';
+import { plainError } from '../../../lib/tools/caps';
 import { PREVIEW_PAGE, BASH, RUN_CODE, DELETE_FILES } from './names';
 import type { Verdict } from '../../../lib/file-access';
 import type { FileChange, ShellCall, ShellDetails } from './types';
@@ -177,7 +178,7 @@ export const bashTool = (c: ToolContext, refetch: boolean): Tool<BashInput, Bash
       const out = [
         ...note,
         withGap(r.stdout, r.cut.stdout, 'stdout').replace(/\n$/, ''),
-        r.stderr ? `[stderr]\n${withGap(r.stderr, r.cut.stderr, 'stderr').replace(/\n$/, '')}` : '',
+        r.stderr ? `[stderr]\n${plainError(withGap(r.stderr, r.cut.stderr, 'stderr')).replace(/\n$/, '')}` : '',
         sites ? `[${blockedText(sites.hosts, sites.answer, 'run the line again')}]` : ''
       ].filter(Boolean);
       const details: ShellDetails = { code: r.code, stdout: r.stdout, stderr: r.stderr, ...(sites ? { sites } : {}) };

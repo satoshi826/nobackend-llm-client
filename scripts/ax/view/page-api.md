@@ -6,10 +6,10 @@ Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it 
 
 | Sent with every request | Tokens |
 | --- | --- |
-| Tool definitions (6) | 1264 |
+| Tool definitions (6) | 1275 |
 | System prompt | 159 |
 | Messages (text) | 290 |
-| Total | 1713 |
+| Total | 1724 |
 
 ## System prompt
 
@@ -160,10 +160,10 @@ Save a file of any type from an https address into the working folder, as it is.
 }
 ```
 
-### load_tools (80 tokens)
+### load_tools (91 tokens)
 
 ```
-Load these tools before using them; each can then be called from your next step on:
+More tools you can use, not loaded yet: call load_tools with the names of those you need, and call them from your next step on:
 - ask_user: ask the user to choose, showing files as cards
 ```
 

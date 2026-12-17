@@ -949,8 +949,12 @@ function nodeScript(job, host) {
     builtins.module = { builtinModules: Object.keys(builtins), createRequire: (f) => requireFrom(path.dirname(String(f).startsWith('file:') ? url.fileURLToPath(f) : String(f))) };
     const carried = host.libraryNames && host.libraryNames.length ? `, import the libraries the sandbox carries (${host.libraryNames.join(', ')})` : '';
     const notFound = (id) => {
+      // A data: or blob: URL can hold a whole script: it is named by its start only
+      const named = id.length > 80 ? id.slice(0, 48) + '… (' + id.length + ' characters)' : id;
       const e = new Error(
-        `Cannot find module '${id}'. A script here can require or import fs, path, util, url, buffer, module, assert, node:test and its skill's own .js, .mjs and .json files by a relative path${carried}: this is not Node, and no other package is installed.`
+        /^(data|blob):/i.test(id)
+          ? `Cannot import '${named}': a script here imports files, not data: or blob: URLs. Write the code to a file and import it by a relative path.`
+          : `Cannot find module '${named}'. A script here can require or import fs, path, util, url, buffer, module, assert, node:test and files by a relative path or a file: URL (.js, .mjs, .cjs, .json)${carried}: this is not Node, and no other package is installed.`
       );
       e.code = 'MODULE_NOT_FOUND';
       return e;

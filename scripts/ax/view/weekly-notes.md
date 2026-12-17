@@ -6,10 +6,10 @@ Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it 
 
 | Sent with every request | Tokens |
 | --- | --- |
-| Tool definitions (9) | 2352 |
+| Tool definitions (9) | 2444 |
 | System prompt | 159 |
 | Messages (text) | 221 |
-| Total | 2732 |
+| Total | 2824 |
 
 ## System prompt
 
@@ -258,7 +258,7 @@ Replace text in a file: old_string, copied exactly from its current text (withou
 }
 ```
 
-### preview_page (596 tokens)
+### preview_page (662 tokens)
 
 ```
 Open an .html page of the working folder as the user would see it, in the sandbox, and get back its console output, its errors (exceptions, files that did not load, anything the sandbox blocked) and the text it shows. Use it after writing or changing a page, and fix what it reports before telling the user the page works.
@@ -279,6 +279,10 @@ Open an .html page of the working folder as the user would see it, in the sandbo
     "script": {
       "type": "string",
       "description": "Optional. JavaScript run on the page after the wait, as the body of an async function (at most 10 s); you get what it returns. E.g. \"document.querySelector('#add').click(); return document.querySelectorAll('li').length;\""
+    },
+    "save_as": {
+      "type": "string",
+      "description": "Optional, with a script. A path in the working folder to save what the script returns: bytes (a Blob, ArrayBuffer or typed array, such as a .glb from GLTFExporter or a canvas's PNG) as they are, anything else as its text."
     },
     "include_text": {
       "type": "boolean",
@@ -323,12 +327,12 @@ Open an .html page of the working folder as the user would see it, in the sandbo
 }
 ```
 
-### load_tools (97 tokens)
+### load_tools (123 tokens)
 
 ```
-Load these tools before using them; each can then be called from your next step on:
+More tools you can use, not loaded yet: call load_tools with the names of those you need, and call them from your next step on:
 - ask_user: ask the user to choose, showing files as cards
-- preview_3d: see and check a 3D model (.glb, .gltf)
+- preview_3d: see and check a 3D model (.glb, .gltf): one you made or changed, before telling the user it is done
 ```
 
 ```json

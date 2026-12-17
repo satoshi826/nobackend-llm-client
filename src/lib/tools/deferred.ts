@@ -43,7 +43,7 @@ function makeLoadTool(deferred: Tool[], loaded: Set<string>): Tool<{ names: stri
       return t('load.label');
     },
     // Every deferred tool, loaded or not: loading one leaves the description as it was (prompt cache)
-    description: `Load these tools before using them; each can then be called from your next step on:\n${deferred.map(deferredLine).join('\n')}`,
+    description: `More tools you can use, not loaded yet: call load_tools with the names of those you need, and call them from your next step on:\n${deferred.map(deferredLine).join('\n')}`,
     parameters: a.schema,
     risk: 'read',
     defaultPermission: 'allow',

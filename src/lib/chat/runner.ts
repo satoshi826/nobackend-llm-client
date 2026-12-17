@@ -8,6 +8,7 @@ import type { MessageRecord } from '../db/schema';
 import { inputBudget } from './context';
 import { toDefinition, type Permission, type Tool, type ToolContext } from '../tools/types';
 import { loadedTools, stepTools } from '../tools/deferred';
+import { plainError } from '../tools/caps';
 import { applyEvent, type BlockMap } from './events';
 import { buildRequestMessages, resolveMedia, turnMessages, type MediaCaps } from './request';
 import { t } from './messages';
@@ -93,8 +94,8 @@ type ToolPart = Extract<Part, { type: 'tool' }>;
 /** The call failed. An error of the app's own (TranslatedError) is shown in the UI language and read by the model in English */
 function fail(call: ToolPart, e: unknown) {
   call.state = 'output-error';
-  call.error = e instanceof Error ? e.message : String(e);
-  call.modelError = e instanceof TranslatedError ? e.english : undefined;
+  call.error = plainError(e instanceof Error ? e.message : String(e));
+  call.modelError = e instanceof TranslatedError ? plainError(e.english) : undefined;
 }
 
 /** The app denied the call for a reason of its own (shown in the UI language, read by the model in English) */
@@ -274,7 +275,7 @@ export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
         if (r.media?.length) call.modelMedia = r.media;
         call.uiDetails = r.details;
         call.state = r.isError ? 'output-error' : 'output-available';
-        if (r.isError) call.error = r.content;
+        if (r.isError) call.error = call.modelOutput = plainError(r.content);
         else if (tool.risk === 'write') callCounts.clear();
         for (const s of r.sources ?? []) {
           if (!msg.parts.some((p) => p.type === 'source' && p.url === s.url)) msg.parts.push({ type: 'source', url: s.url, title: s.title, snippet: s.snippet });

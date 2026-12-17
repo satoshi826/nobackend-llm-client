@@ -17,8 +17,9 @@
 //   runs (fetch, XMLHttpRequest, Worker, FontFace, the media sources and scripts it sets, and the HTML it puts in as
 //   text), missingImport(url) tells which site file that is not there a module imports at that URL, unmappedImport(text)
 //   which bare specifier that no import map maps a text (the browser's error) names, and the first file importing it, nameOf(ref) names
-//   the site file a reference or URL from the page stands for, named(text) names those its URLs stand for, and name is
-//   the page's own name.
+//   the site file a reference or URL from the page stands for, named(text) names those its URLs stand for, script(code)
+//   is code run on the page (preview_page's) with its imports resolved as a module of the page's own would have them,
+//   and name is the page's own name.
 // A reference resolves from the folder of the file it is in ('/' is the project root), and matches a path whatever its
 // case. Absolute URLs ('https:', 'data:', '//host', '#top') are left as they are. A path not in files gets its URL on
 // the page's origin, which the CSP blocks, so the page's log names the file by its path (a stylesheet's @import of one
@@ -724,5 +725,5 @@ async function openSite(path, files, names = new Map(), root, libraries) {
       return name === null ? u : name + at;
     });
 
-  return { prepare, page, serve, missingImport, unmappedImport, nameOf, named, name: fileName(path) };
+  return { prepare, page, serve, missingImport, unmappedImport, nameOf, named, script: (code) => rewriteModule(code, path), name: fileName(path) };
 }

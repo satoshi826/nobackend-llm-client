@@ -522,6 +522,19 @@ describe('file tools', () => {
       nbl_replies: []
     });
   });
+  it('saves what a script returns (save_as): bytes as they are, anything else as its text', async () => {
+    const { deps } = memDeps();
+    await run(deps, 'write_file', { path: 'index.html', content: '<p>x</p>' });
+    const glb = new Uint8Array([0x67, 0x6c, 0x54, 0x46, 2, 0, 0, 0]);
+    const returning = (r: Partial<PageInspection>): FileToolDeps => ({ ...deps, inspect: async () => ({ logs: [], text: 'x', ...r }) });
+    const bytes = await run(returning({ scriptResult: 'bytes (8 bytes)', scriptBytes: new Blob([glb]) }), 'preview_page', { path: 'index.html', script: 'return out', save_as: 'car.glb' });
+    expect(bytes.content).toContain('Saved what the script returned as "/user/work/car.glb" (8 bytes).');
+    expect((await deps.at('car.glb'))?.bytes).toBe(8);
+    const text = await run(returning({ scriptResult: '{"a":1}' }), 'preview_page', { path: 'index.html', script: 'return {a: 1}', save_as: 'out.json' });
+    expect(text.content).toContain('Saved what the script returned as "/user/work/out.json" (7 bytes).');
+    expect((await run(returning({ scriptError: 'Error: no' }), 'preview_page', { path: 'index.html', script: 'x', save_as: 'out.json' })).content).toContain('Nothing was saved at out.json: the script threw.');
+    expect(() => tool(deps, 'preview_page').prepare({ path: 'index.html', save_as: 'a.glb' })).toThrow('save_as saves what a script returns: give the script too.');
+  });
   it('with the page API on, gives a tried page the answers the model passes (nbl_replies), and tells what the page did with them', async () => {
     const { deps } = memDeps();
     await run(deps, 'write_file', { path: 'index.html', content: '<p>x</p>' });
@@ -1084,7 +1097,9 @@ describe('preview_3d', () => {
     const before = stepTools(tools, new Set());
     const sent = before.sent.map((t) => JSON.stringify(toDefinition(t)));
     expect(before.sent.map((t) => t.name)).not.toContain('preview_3d');
-    expect(before.sent.find((t) => t.name === 'load_tools')?.description).toBe('Load these tools before using them; each can then be called from your next step on:\n- ask_user: ask the user to choose, showing files as cards\n- preview_3d: see and check a 3D model (.glb, .gltf)');
+    expect(before.sent.find((t) => t.name === 'load_tools')?.description).toBe(
+      'More tools you can use, not loaded yet: call load_tools with the names of those you need, and call them from your next step on:\n- ask_user: ask the user to choose, showing files as cards\n- preview_3d: see and check a 3D model (.glb, .gltf): one you made or changed, before telling the user it is done'
+    );
     expect(before.callable.map((t) => t.name)).toContain('preview_3d');
     const m: MessageRecord = {
       id: 'a',

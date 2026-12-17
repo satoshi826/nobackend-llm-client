@@ -146,7 +146,7 @@ export type FromSandbox =
   | { type: 'pythonKeep'; name: string; data: Blob }
   | { type: 'library'; id: number; path: string }
   | { type: 'hold'; job: string; on: boolean }
-  | { type: 'evalResult'; id: string; result?: string; error?: string }
+  | { type: 'evalResult'; id: string; result?: string; error?: string; bytes?: Blob }
   | { type: 'shotResult'; id: string; image: unknown; error?: string }
   | { type: 'result' | 'shellResult'; id: string; fields: Record<string, unknown> };
 
@@ -182,7 +182,7 @@ export function parseFromSandbox(raw: unknown): FromSandbox | undefined {
     case 'hold':
       return typeof job === 'string' && typeof raw.on === 'boolean' ? { type, job, on: raw.on } : undefined;
     case 'evalResult':
-      return typeof id === 'string' ? { type, id, ...(typeof raw.result === 'string' && { result: raw.result }), ...errorOf } : undefined;
+      return typeof id === 'string' ? { type, id, ...(typeof raw.result === 'string' && { result: raw.result }), ...(raw.bytes instanceof Blob && { bytes: raw.bytes }), ...errorOf } : undefined;
     case 'shotResult':
       return typeof id === 'string' ? { type, id, image: raw.image, ...errorOf } : undefined;
     case 'result':
@@ -455,6 +455,8 @@ export interface PageInspection {
   selected?: { matched: number } | { invalid: string };
   /** What the script given returned, or the error it threw */
   scriptResult?: string;
+  /** What the script returned when it was bytes (a Blob, ArrayBuffer or typed array) */
+  scriptBytes?: Blob;
   scriptError?: string;
   /** The script had not ended after SCRIPT_MS, the page answering all along (it was waiting on something) */
   scriptTimedOut?: boolean;

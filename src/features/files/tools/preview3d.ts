@@ -20,7 +20,7 @@ export function preview3dTool(c: ToolContext, sees: boolean): Tool<{ path: strin
   return pathTool(c, 'read', {
     name: PREVIEW_3D,
     label: t('tool.preview3d'),
-    deferred: sees ? 'see and check a 3D model (.glb, .gltf)' : 'check a 3D model (.glb, .gltf)',
+    deferred: `${sees ? 'see and check' : 'check'} a 3D model (.glb, .gltf): one you made or changed, before telling the user it is done`,
     description: `${sees ? 'See a 3D model (.glb, .gltf) from its sides, in one image, with' : 'Check a 3D model (.glb, .gltf):'} its meshes, triangles, materials, textures, animations and bounds, and warnings for what is off. Models here are in meters, +Y up, with the origin at the bottom centre (standing on the ground at 0, centred on x and z). Use it on a model you made or changed before telling the user it is done; fix what it warns of with bash (the script that made it, or gltf-transform).`,
     args: args(
       PREVIEW_3D,

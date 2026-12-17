@@ -3,7 +3,8 @@ import { cleanStorage, INSPECT_VIEWS, isProblem, RUN_TIMEOUT_MS, SCRIPT_MS, STOR
 import { blobToBase64 } from '../../../lib/base64';
 import { TranslatedError } from '../../../lib/i18n';
 import { t } from '../messages';
-import { blockedText, details, int, pathTool, type ToolContext } from './context';
+import { blockedText, details, int, isAbsolute, pathTool, type ToolContext } from './context';
+import { cleanFileName, contentMime } from '../../../lib/paths';
 import { args, array, boolean, number, oneOf, optional, record, string, untyped } from '../../../lib/tools/args';
 import { PREVIEW_PAGE } from './names';
 import { scaled } from '../../../lib/tools/caps';
@@ -111,6 +112,21 @@ function storageOf(raw: Record<string, string>): Record<string, string> {
   return items;
 }
 
+/** What a script returned, saved at `path` of the working folder (save_as): what was saved, or why nothing was */
+async function saveResult(c: ToolContext, path: string, r: PageInspection): Promise<string> {
+  const data = r.scriptBytes ?? r.scriptResult;
+  if (data === undefined || r.scriptError !== undefined || r.scriptTimedOut)
+    return `Nothing was saved at ${path}: the script ${r.scriptError !== undefined ? 'threw' : r.scriptTimedOut ? 'did not end' : r.closed ? 'did not get to return' : 'returned nothing'}.`;
+  const w = c.where(path, 'write', { canAsk: false });
+  if (w.store !== 'work') throw new Error(`save_as saves only in the working folder, not at ${path}.`);
+  const asked = cleanFileName(w.inner);
+  const rest = isAbsolute(path) ? undefined : await c.withoutFolderName(asked);
+  const at = rest ?? asked;
+  const blob = typeof data === 'string' ? data : new Blob([data], { type: contentMime(at, new Uint8Array(await data.slice(0, 16).arrayBuffer())) });
+  const { file, replaced } = await c.deps.write(at, blob, w.makes);
+  return `Saved what the script returned ${replaced ? 'over' : 'as'} ${c.shown(file)} (${file.bytes} bytes).${rest ? c.takenAs(rest) : ''}`;
+}
+
 /**
  * preview_page. sees: the conversation's model sees images (it offers a screenshot). With the page API on (Settings →
  * Running code), a tried page gets a stand-in nbl whose answers the model gives (nbl_replies, written as the skill
@@ -119,7 +135,7 @@ function storageOf(raw: Record<string, string>): Record<string, string> {
 export function previewTool(
   c: ToolContext,
   sees: boolean
-): Tool<{ path: string; wait_ms: number; script?: string; include_text: boolean; selector?: string; layout: boolean; screenshot: boolean; viewport: InspectView; storage?: Record<string, string>; nbl_replies: StandInReply[] }> {
+): Tool<{ path: string; wait_ms: number; script?: string; save_as?: string; include_text: boolean; selector?: string; layout: boolean; screenshot: boolean; viewport: InspectView; storage?: Record<string, string>; nbl_replies: StandInReply[] }> {
   const logLines = scaled(PAGE_LOG_LINES, c.scale, 15);
   const text = scaled(PAGE_TEXT, c.scale, 500);
   return pathTool(c, 'page', {
@@ -135,6 +151,12 @@ export function previewTool(
         script: optional(
           string({
             description: `Optional. JavaScript run on the page after the wait, as the body of an async function (at most ${SCRIPT_MS / 1000} s); you get what it returns. E.g. "document.querySelector('#add').click(); return document.querySelectorAll('li').length;"`
+          })
+        ),
+        save_as: optional(
+          string({
+            description:
+              'Optional, with a script. A path in the working folder to save what the script returns: bytes (a Blob, ArrayBuffer or typed array, such as a .glb from GLTFExporter or a canvas\'s PNG) as they are, anything else as its text.'
           })
         ),
         include_text: optional(boolean({ description: `Optional. false to leave out the page's text (errors still come). The text is cut at ${text} characters.` })),
@@ -173,10 +195,15 @@ export function previewTool(
     prepare(r) {
       if (r.nbl_replies?.length && !c.deps.pageApi()) throw new TranslatedError(() => t('tool.noPageApi'));
       const script = r.script?.trim();
+      const saveAs = r.save_as?.trim();
+      if (saveAs && !script) throw new Error('save_as saves what a script returns: give the script too.');
+      // Refused before the user is asked: a path the table does not let it write without asking
+      if (saveAs && c.where(saveAs, 'write', { canAsk: false }).store !== 'work') throw new Error(`save_as saves only in the working folder, not at ${saveAs}.`);
       return {
         path: r.path,
         wait_ms: Math.min(10_000, int(r.wait_ms, 0) ?? 1500),
         ...(script ? { script } : {}),
+        ...(saveAs ? { save_as: saveAs } : {}),
         include_text: r.include_text ?? true,
         ...(r.selector?.trim() ? { selector: r.selector.trim() } : {}),
         layout: r.layout ?? false,
@@ -200,6 +227,7 @@ export function previewTool(
           `The script had not ended after ${SCRIPT_MS / 1000} s, its time limit, so what it returns is not known. The page answered all along, so the script was waiting (an await that had not ended: a long wait, or one for something that does not happen here), not stuck; what it logged is above, and the page as it was then is below. Keep a script's waits within ${SCRIPT_MS / 1000} s in all; to let the page run longer first, raise wait_ms.`
         );
       else if (i.script && (!r.closed || r.closed.stuck === 'reading')) out.push(r.scriptError ? `The script threw: ${r.scriptError}` : `The script returned: ${clip(r.scriptResult ?? 'undefined', 'the result', text)}`);
+      if (i.save_as) out.push(await saveResult(c, i.save_as, r));
       if (r.nblCalls?.length) {
         const more = r.nblCalls.length - logLines;
         out.push(`What the page did with its stand-in nbl (no model was called):\n${r.nblCalls.slice(0, logLines).join('\n')}${more > 0 ? `\n[… and ${more} more calls]` : ''}`);

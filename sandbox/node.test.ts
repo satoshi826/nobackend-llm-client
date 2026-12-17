@@ -196,7 +196,11 @@ helper.fail();`,
       expect(esm.stderr).toContain(`require() of ES module ${file}: it can only be imported here`);
     }
     const pkg = await run({ '/skill/scripts/main.js': "require('lodash');" });
-    expect(pkg.stderr).toContain("Cannot find module 'lodash'. A script here can require or import fs, path, util, url, buffer, module, assert, node:test and its skill's own .js, .mjs and .json files");
+    expect(pkg.stderr).toContain("Cannot find module 'lodash'. A script here can require or import fs, path, util, url, buffer, module, assert, node:test and files by a relative path or a file: URL (.js, .mjs, .cjs, .json)");
+    // A data: URL holding a whole script is named by its start only, with what to do instead
+    const data = await run({ '/skill/scripts/main.js': `require('data:text/javascript;base64,${'QUFB'.repeat(5000)}');` });
+    expect(data.stderr).toContain("Cannot import 'data:text/javascript;base64,QUFBQUFBQUFBQUFBQUFB… (20028 characters)': a script here imports files, not data: or blob: URLs.");
+    expect(data.stderr.length).toBeLessThan(1000);
   });
 
   it('runs an ES module: .mjs, or a .js with module syntax, with its imports, top-level await and import.meta', async () => {

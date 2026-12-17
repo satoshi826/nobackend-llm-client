@@ -509,13 +509,14 @@ async function runMU( cfg, canvas, out ) {
 //   lens on the camera of a three.js scene, as Camera.lensRadius and focusDistance; three-gpu-pathtracer is not given it),
 //   mode 'probe' (the shader's functions against TypeScript's), mode 'resume' (stop after cfg.stopAfter passes, read
 //   everything back, go on in a new renderer), where 'ours-worker' (through src/lib/pathtracer/gpu/worker.ts),
-//   cache (RenderOptions.cache; without it false: what is measured is the exact renderer unless the cache is asked for)
+//   cache (RenderOptions.cache; without it false: what is measured is the exact renderer unless the cache is asked
+//   for; 'unsaid': no cache option, the renderer's own default)
 async function runOurs( cfg, canvas, out ) {
 
 	const { Renderer } = await import( '../../../../src/lib/pathtracer/index.ts' );
 	const { prepareScene } = await import( '../../../../src/lib/pathtracer/prepare.ts' );
 	const { testScene } = await import( '../../scenes.ts' );
-	const options = { width: cfg.w, height: cfg.h, samples: cfg.spp, maxBounces: cfg.bounces, rrStart: cfg.rrStart ?? 8, seed: cfg.seed ?? 1, frame: cfg.frame ?? 0, surface: cfg.surface, sampler: cfg.sampler, features: cfg.features, caustics: cfg.caustics, cache: cfg.cache ?? false };
+	const options = { width: cfg.w, height: cfg.h, samples: cfg.spp, maxBounces: cfg.bounces, rrStart: cfg.rrStart ?? 8, seed: cfg.seed ?? 1, frame: cfg.frame ?? 0, surface: cfg.surface, sampler: cfg.sampler, features: cfg.features, caustics: cfg.caustics, cache: cfg.cache === 'unsaid' ? undefined : ( cfg.cache ?? false ) };
 	if ( cfg.mode === 'probe' ) {
 
 		const { probe } = await import( '../../probe.ts' );

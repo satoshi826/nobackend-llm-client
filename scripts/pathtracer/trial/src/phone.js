@@ -44,7 +44,7 @@ async function start() {
 		} else ( { scene, camera } = testScene( name ) );
 		report.sceneMs = Math.round( performance.now() - t );
 
-		const options = { width: w, height: h, samples: 0, maxBounces: 8, rrStart: 2, seed: 1, frame: 0 };
+		const options = { width: w, height: h, samples: 0, maxBounces: 8, rrStart: 2, seed: 1, frame: 0, cache: false };
 		const began = performance.now();
 		while ( running && options.samples < 4096 && ! report.lost ) {
 

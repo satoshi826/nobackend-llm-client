@@ -378,6 +378,7 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
       out[`${scene}, the cache of light chosen by the render: it stays`] = field(field(firstChosen.report, 'run'), 'cache').kept;
       const chosenVariants: Record<string, Config> = {
         'a second run': chosen,
+        'a render that says nothing about the cache': { ...chosen, cache: 'unsaid' },
         'a pool of 10,000 paths': { ...chosen, schedule: { poolPaths: 10000 } },
         'reached 5 samples at a time, with a pool of 10,000 paths': { ...chosen, steps: 5, schedule: { poolPaths: 10000 } },
         'reached 7 samples at a time, a time budget of 2 ms': { ...chosen, steps: 7, schedule: { budgetMs: 2 } },

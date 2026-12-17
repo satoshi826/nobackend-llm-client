@@ -634,7 +634,7 @@ export class Renderer {
   private features(scene: Scene, camera: Camera, options: RenderOptions): number {
     const own = this.upload(scene).prepared.features;
     const caustics = FEATURE_CAUSTICS | FEATURE_CAUSTIC_LAMPS;
-    const features = (options.features === 'all' ? ALL_FEATURES | (own & caustics) : own) | (options.cache ? FEATURE_CACHE : 0) | ((camera.lensRadius ?? 0) > 0 ? FEATURE_LENS : 0);
+    const features = (options.features === 'all' ? ALL_FEATURES | (own & caustics) : own) | (options.cache === false ? 0 : FEATURE_CACHE) | ((camera.lensRadius ?? 0) > 0 ? FEATURE_LENS : 0);
     return options.caustics === false ? features & ~caustics : features;
   }
 

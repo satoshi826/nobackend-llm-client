@@ -23,8 +23,8 @@ export interface CacheChoice {
   work: number;
 }
 
-/** Whether the render itself chooses if the cache stays (RenderOptions.cache 'auto') */
-export const chooses = (cache: boolean | 'auto' | undefined): boolean => cache === 'auto';
+/** Whether the render itself chooses if the cache stays: unless RenderOptions.cache says it does or does not */
+export const chooses = (cache: boolean | 'auto' | undefined): boolean => cache === undefined || cache === 'auto';
 
 /** Bytes of the cache's buffer for a pool of so many paths: its cells, one for what each path keeps, and the one it is judged by */
 export const cacheBytes = (pool: number): number => (CACHE_CELLS + pool + 1) * CELL_BYTES;

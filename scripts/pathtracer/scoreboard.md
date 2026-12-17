@@ -232,9 +232,10 @@ What was kept, each with the same bits run to run (`measure.ts determinism`: all
     The rectangles of light keep their own test: a ray along a rectangle's diagonal can miss it, which loses one
     part in ten million of its light and lets nothing through.
 
-Beside the renderer, off unless asked for: **a cache of light** (`RenderOptions.cache`; a hash grid as in
-SHaRC). It is the one thing here that blurs light the kernels find without bias, and it does not pay in every
-scene: with `cache: 'auto'` the render itself finds out whether it does (below).
+Beside the kernels: **a cache of light** (`RenderOptions.cache`; a hash grid as in SHaRC). It is the one thing
+here that blurs light the kernels find without bias, and it does not pay in every scene, so the render itself
+finds out whether it does (below) unless `cache` says otherwise. `cache: false` is the exact renderer, which is
+what this file measures wherever it does not name the cache.
 
 - What it does: the scene's surfaces are cut into cells (a grid whose side grows with the distance to the
   camera; one cell for each side a surface faces and each count of bounces a path meets it after). A path may
@@ -259,16 +260,16 @@ scene: with `cache: 'auto'` the render itself finds out whether it does (below).
   5 or 7 at a time, stopped part-way, read back and gone on in a new device: all the same image). For that the
   cells take in what the samples left when every pixel has 4, 8 and 16 samples and then every 16: a sample reads
   only what the stretches of samples before its own left.
-- **The render chooses** (`cache: 'auto'`). It starts with the cache. Over each pixel's samples 8 to 15 the
-  kernels sum, apart for the samples that end in no cell and for the others, how far a sample is from the pixel's
-  mean so far (as relMSE counts it) and how many segments its path took. When every pixel has 16 samples the
-  cache stays if (spread with it over spread without) × (segments with it over segments without) × 1.1 is under
-  1, and else the render goes on with the kernels that have none of its code. The sums are whole numbers of the
-  samples themselves, so the choice, and the image, are the same run to run and however the work is cut up
-  (`measure.ts determinism`: a scene where it stays and one where it goes, each run twice, with a small pool of
-  paths, 5 and 7 samples at a time, stopped before the choice and after it, read back and gone on in a new
-  device). 1.1 is the cache's own work where it ends no path (measured: 1.01 to 1.12 of the time on an M2 Max;
-  `COST` in `gpu/cache.ts`).
+- **The render chooses** (without `cache`, or `cache: 'auto'`). It starts with the cache. Over each pixel's
+  samples 8 to 15 the kernels sum, apart for the samples that end in no cell and for the others, how far a
+  sample is from the pixel's mean so far (as relMSE counts it) and how many segments its path took. When every
+  pixel has 16 samples the cache stays if (spread with it over spread without) × (segments with it over segments
+  without) × 1.1 is under 1, and else the render goes on with the kernels that have none of its code. The sums
+  are whole numbers of the samples themselves, so the choice, and the image, are the same run to run and however
+  the work is cut up (`measure.ts determinism`: a scene where it stays and one where it goes, each run twice,
+  with a small pool of paths, 5 and 7 samples at a time, stopped before the choice and after it, read back and
+  gone on in a new device). 1.1 is the cache's own work where it ends no path (measured: 1.01 to 1.12 of the
+  time on an M2 Max; `COST` in `gpu/cache.ts`).
 - Against a render of 4,096 samples without it (1,280×720, `measure.ts cache`, a new page for each render; ms
   and relMSE at 256 samples; the other columns are time × relMSE against the render without the cache; the rows
   of a scene are of one run):
@@ -340,7 +341,6 @@ scene: with `cache: 'auto'` the render itself finds out whether it does (below).
   number of cells (2^20: two places that fall on one cell are found out and the cell is not used); light that
   the caustics' kernel brings is not in the cells; a camera that moves starts the cells again. Renders without
   it: the same bits, and the bench's times within its spread (±2% from one session to another).
-- Not the default: a render without `cache` is as before.
 
 Where the time goes (the numbers behind what was tried):
 

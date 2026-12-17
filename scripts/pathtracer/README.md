@@ -46,12 +46,12 @@ two off-the-shelf renderers. Nothing here is part of the app.
 ## Long references
 
 - A long reference (the exact image a render is held against) is rendered by the eye's paths alone, with the
-  light's kernel and the gather off, wherever the eye's paths converge.
+  light's kernel, the gather and the cache of light off, wherever the eye's paths converge.
 - Where they cannot (a light without a size, or one as small as the sun's disc, seen through links), it is one of
   these, and is named as such:
   - the same, of a stand-in the eye's paths converge on: the scene with a small disc or ball of the same power in
     the light's place, or with a wider sun;
-  - the full renderer at very many samples.
+  - the full renderer without the cache of light at very many samples.
 
 ## On a phone
 

@@ -171,7 +171,7 @@ function materialFeatures(material: Material, textures: Texture[]): number {
   if ((material.clearcoat ?? 0) > 0) features |= FEATURE_COAT;
   if ((material.clearcoat ?? 0) > 0 && has(material.normalTexture, material.clearcoatNormalTexture)) features |= FEATURE_COAT_NORMAL;
   if (material.sheenColor && Math.max(...material.sheenColor) > 0) features |= FEATURE_SHEEN;
-  if ((material.specular ?? 1) > 0 && (material.metallic < 1 || material.metallicRoughnessTexture !== undefined)) features |= FEATURE_SPECULAR;
+  if ((material.specular ?? 1) > 0 && (material.metallic < 1 || has(material.metallicRoughnessTexture, material.metallicTexture))) features |= FEATURE_SPECULAR;
   if ((material.alphaCutoff !== undefined || material.blend) && luminance(material.emission) > 0) features |= FEATURE_LIGHT_HOLES;
   if (material.blend) features |= FEATURE_BLEND;
   if ((material.iridescence ?? 0) > 0) features |= FEATURE_IRIDESCENCE;

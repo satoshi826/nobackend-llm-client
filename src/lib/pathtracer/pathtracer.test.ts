@@ -8,7 +8,7 @@ import { diffuseTransmission, nodeVisibility, roughnessOf, scatter, specularGlos
 import { renderCpu, type Strategy } from './cpu/render.ts';
 import { Tracer } from './cpu/trace.ts';
 import { EMITTER, LIGHT_WORDS, MATERIAL, MATERIAL_WORDS, PUNCTUAL, TRIANGLE_WORDS } from './layout.ts';
-import { ballsAround, CAUSTIC_BALLS, FEATURE_AREA, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, FEATURE_COAT, FEATURE_PANES, FEATURE_UV_TRANSFORM, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_TINT, prepareScene, readTables, SKY_LAMP_PEAK } from './prepare.ts';
+import { ballsAround, CAUSTIC_BALLS, FEATURE_AREA, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, FEATURE_COAT, FEATURE_PANES, FEATURE_UV_TRANSFORM, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_SPECULAR, FEATURE_TINT, prepareScene, readTables, SKY_LAMP_PEAK } from './prepare.ts';
 import { punctualAt, spotShare } from './punctual.ts';
 import { hash32, independent as random, pixelKey, sobol } from './rng.ts';
 import type { Camera, RenderOptions, Scene, Wrap } from './scene.ts';
@@ -462,6 +462,14 @@ describe('textures', () => {
     // Green 0 and blue 0: as smooth as a surface gets and no metal, which is another surface
     expect(lit(3, 0.5, { ...shiny, metallicRoughnessTexture: 0 }, [0, 0, 0, 255])).not.toBe(lit(3, 0.5, shiny));
     expect(lit(3, 0.5, { ...shiny, metallicRoughnessTexture: 0 }, [0, 0, 0, 255])).toBe(lit(3, 0.5, { metallic: 0, roughness: 0 }));
+  });
+
+  it('builds the shader for the layer of what is not metal where a texture can make a metal less of one', () => {
+    const layer = (material: Partial<Scene['materials'][number]>): number =>
+      prepareScene({ ...square('clamp'), materials: [{ baseColor: [1, 1, 1], metallic: 1, roughness: 0.5, emission: [0, 0, 0], ...material }] }).features & FEATURE_SPECULAR;
+    expect(layer({})).toBe(0);
+    expect(layer({ metallicRoughnessTexture: 0 })).toBe(FEATURE_SPECULAR);
+    expect(layer({ metallicTexture: 0 })).toBe(FEATURE_SPECULAR);
   });
 
   it('emits the emission times its texture, and finds such a light both ways', () => {

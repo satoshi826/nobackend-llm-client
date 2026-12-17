@@ -366,7 +366,9 @@ export class Renderer {
     // yet on the device is no render's
     const key = JSON.stringify([camera, { ...options, samples: 0 }]);
     if (!this.current || this.current.key !== key || this.current.scene !== this.scenes.get(scene) || from) {
+      // No render is in progress while the new one begins: none either where it cannot
       if (this.current) this.release(this.current);
+      this.current = null;
       this.current = await this.begin(this.upload(scene), key, camera, options, schedule, from);
     }
     const current = this.current;
@@ -403,9 +405,9 @@ export class Renderer {
     const { device } = this;
     const pixels = options.width * options.height;
     const pool = poolPaths(options, schedule, storageLimit(device));
+    if (from && from.paths.byteLength !== PATH_HEADER_BYTES + pool * PATH_BYTES) throw new Error('The checkpoint was made with another size of the pool of paths');
     const accum = storageBuffer(device, 'the image', pixels * 16, from?.accum);
     const paths = storageBuffer(device, 'the paths', PATH_HEADER_BYTES + pool * PATH_BYTES, from?.paths);
-    if (from && from.paths.byteLength !== PATH_HEADER_BYTES + pool * PATH_BYTES) throw new Error('The checkpoint was made with another size of the pool of paths');
     const bindings = this.sceneBindings(scene, paths, accum);
     // A render taken up has the cache of light where the one that was stopped still had it
     const features = renderFeatures(scene.features, camera, options) & ~(from && !from.cache ? FEATURE_CACHE : 0);

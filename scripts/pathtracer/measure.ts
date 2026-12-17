@@ -335,6 +335,7 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
       'stopped after 40 passes on the way to 32 samples, then gone on to 64, with a pool of 10,000 paths': { ...base, mode: 'raise', stopAfter: 40, schedule: { poolPaths: 10000 } },
       'a time budget of 2 ms': { ...base, schedule: { budgetMs: 2 } },
       'stopped after 5 passes, read back, gone on in a new device': { ...base, mode: 'resume', stopAfter: 5, schedule: { poolPaths: 30000 } },
+      'stopped after 5 passes, then asked for an image too large for the device, then begun anew': { ...base, mode: 'failed', stopAfter: 5, schedule: { poolPaths: 30000 } },
       'reached 16 samples at a time': { ...base, steps: 16 },
       'reached 5 samples at a time, with a pool of 10,000 paths': { ...base, steps: 5, schedule: { poolPaths: 10000 } },
       'faked default limits': { ...base, lowLimits: 'default' }

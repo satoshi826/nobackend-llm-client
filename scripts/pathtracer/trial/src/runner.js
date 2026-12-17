@@ -508,7 +508,8 @@ async function runMU( cfg, canvas, out ) {
 //   instances (a three.js scene as one instance for each object, not as one mesh), lens ({ radius, focus }: a thin
 //   lens on the camera of a three.js scene, as Camera.lensRadius and focusDistance; three-gpu-pathtracer is not given it),
 //   mode 'probe' (the shader's functions against TypeScript's), mode 'resume' (stop after cfg.stopAfter passes, read
-//   everything back, go on in a new renderer), where 'ours-worker' (through src/lib/pathtracer/gpu/worker.ts),
+//   everything back, go on in a new renderer), mode 'failed' (stop after cfg.stopAfter passes, ask for a render that
+//   cannot begin, then for the first one again), where 'ours-worker' (through src/lib/pathtracer/gpu/worker.ts),
 //   cache (RenderOptions.cache; without it false: what is measured is the exact renderer unless the cache is asked
 //   for; 'unsaid': no cache option, the renderer's own default)
 async function runOurs( cfg, canvas, out ) {
@@ -580,6 +581,13 @@ async function runOurs( cfg, canvas, out ) {
 		renderer.destroy();
 		renderer = await Renderer.create();
 		out.run = { first, ...await renderer.render( scene, camera, options, cfg.schedule, checkpoint ) };
+
+	} else if ( cfg.mode === 'failed' ) {
+
+		// stopped part-way, then an image no buffer of the device holds, which is refused, then the first render again
+		await renderer.render( scene, camera, options, { ...cfg.schedule, maxPasses: cfg.stopAfter } );
+		out.refused = await renderer.render( scene, camera, { ...options, width: 65536, height: 65536 }, cfg.schedule ).then( () => 'not refused', e => e.message );
+		out.run = await renderer.render( scene, camera, options, cfg.schedule );
 
 	} else if ( cfg.mode === 'raise' ) {
 

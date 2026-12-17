@@ -65,6 +65,13 @@ describe('versions of a file', () => {
     expect(amended.previous).toEqual(two.previous);
     expect(await readVersion('n', two.current.at)).toBeUndefined();
     expect(await texts('n')).toEqual(['one', 'two, more']);
+    // Bytes saved as they are edited amend in the same way
+    const model = await createBytes({ id: 'g', path: 'a.glb', mime: 'model/gltf-binary', origin: { kind: 'made' }, by: 'model' }, new Blob([new Uint8Array([1])]));
+    const edited = await setContent('g', new Blob([new Uint8Array([2])]), 'model/gltf-binary', 'user');
+    const again = await setContent('g', new Blob([new Uint8Array([3])]), 'model/gltf-binary', 'user', true);
+    expect(again.previous).toEqual(model.current);
+    expect(await readVersion('g', edited.current.at)).toBeUndefined();
+    expect(await readVersion('g', model.current.at)).toBeInstanceOf(Blob);
   });
 
   it('keeps versions across a change of type and through a command line', async () => {

@@ -1,17 +1,27 @@
 // A 3D model (.glb, .gltf) in the preview: shown in the sandbox to turn and zoom (state/models.on-use.ts), reaching no
 // address whatever Settings → Running code says. A drag in it turns the model: the frame takes it, so it never moves
-// the drawer around it; its buttons and keys do the same without a gesture
-import { useEffect, useState } from 'preact/hooks';
+// the drawer around it; its buttons and keys do the same without a gesture. In the pane beside the chat, a .glb can be
+// edited there (SceneEdit.on-use.tsx)
+import { useContext, useEffect, useState } from 'preact/hooks';
 import type { FileEntry } from '../../../lib/db/catalog';
 import type { SandboxPage } from '../../../lib/sandbox/client';
-import { Icon, IconButton, Spinner } from '../../../components/ui';
-import { PreviewBar } from '../../../components/preview/Preview';
+import { Button, Icon, IconButton, Spinner } from '../../../components/ui';
+import { InPane, PreviewBar } from '../../../components/preview/Preview';
+import { editInPane } from '../../../state/pane';
 import { SandboxFrame } from '../../../components/SandboxFrame';
 import { downloadFile } from '../state';
 import { DeleteFileButton, FileName, FilePlace, UseInChat, WebSource } from './common';
 import { t } from '../messages';
 
+/**
+ * Whether the scene editor can edit the model: a .glb, which it writes back whole (a .gltf names files beside it, which
+ * it does not write)
+ */
+export const editable = (f: FileEntry) => /\.glb$/i.test(f.path);
+
 export function ModelFile({ f }: { f: FileEntry }) {
+  // In the pane beside the chat it can be edited there
+  const inPane = useContext(InPane);
   const [shown, setShown] = useState<{ html: string; page: SandboxPage } | null>(null);
   const [failed, setFailed] = useState(false);
   // Loaded again when the model changes
@@ -40,6 +50,12 @@ export function ModelFile({ f }: { f: FileEntry }) {
         place={<FilePlace f={f} />}
         actions={
           <>
+            {inPane && editable(f) && (
+              <Button class="text-sm" onClick={() => editInPane(true)}>
+                <Icon name="edit" />
+                {t('model.edit')}
+              </Button>
+            )}
             <UseInChat files={[f]} />
             <IconButton label={t('download')} onClick={() => void downloadFile(f)}>
               <Icon name="download" />

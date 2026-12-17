@@ -1,5 +1,6 @@
 // The materials of the selected object: its look picked from the presets, then its values
-import { ColorField, NumberField, PropRow, Section, Select } from '../../../../../components/ui';
+import { Select } from '../../../../../components/ui';
+import { ColorField, NumberField, PropRow, Section } from '../../../../../components/ui/dense';
 import { Switch } from '../../../../../components/settings/settings-ui';
 import { formatNumber } from '../../../../../lib/i18n';
 import { hexOf, linearOf } from '../../../../../lib/scene/color';

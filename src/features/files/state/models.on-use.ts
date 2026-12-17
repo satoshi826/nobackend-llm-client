@@ -69,6 +69,18 @@ export function resourcesOf(json: string): string[] {
   return [...out];
 }
 
+/**
+ * A picture of the model's current version kept as its file's (its front view), if it has none: so a card that shows
+ * that version shows it, though no 3D view of it was opened
+ */
+export async function keepPicture(id: string): Promise<void> {
+  const f = catalogFile(id);
+  if (!f || !isModel(f.path) || fdb.hasPageThumb(f)) return;
+  const version = f.current.at;
+  const r = await modelViews(f, { views: ['front'], style: 'shaded', size: 384 }, new AbortController().signal);
+  if (r.image) await fdb.setPageThumb(id, version, await createImageBitmap(r.image));
+}
+
 /** Where a picture of a model's view goes, for its file's card, while it has none of its current version */
 function modelPicture(id: string): ((view: ImageBitmap) => void) | undefined {
   const f = catalogFile(id);

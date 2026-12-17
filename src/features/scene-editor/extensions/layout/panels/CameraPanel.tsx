@@ -1,6 +1,7 @@
 // The shot's camera: its lens, where it stands, and depth of field. The view has its own camera; this one moves only
 // while the view looks through it, or when it is set to the view.
-import { NumberField, PropRow, Section, Select, Vec3Field } from '../../../../../components/ui';
+import { Select } from '../../../../../components/ui';
+import { NumberField, PropRow, Section, Vec3Field } from '../../../../../components/ui/dense';
 import { Switch } from '../../../../../components/settings/settings-ui';
 import { formatNumber } from '../../../../../lib/i18n';
 import { focalLength, type CameraState } from '../../../../../lib/scene/model';

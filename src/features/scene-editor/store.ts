@@ -199,6 +199,34 @@ export class EditorStore {
     });
   }
 
+  /**
+   * The scene read again from its file, changed elsewhere (by a model, beside a chat): one step of undo, which takes it
+   * back. The view stays where it looks from, and the selection keeps what is still there
+   */
+  async reload(files: readonly File[]): Promise<void> {
+    await this.loading(async () => {
+      const asset = `a${this.nextAsset++}`;
+      const model = await readModel(await picked(files), asset);
+      await this.models.add(asset, model.asset);
+      this.assets.set(asset, model.asset);
+      if (model.animation) await this.loadAnimator();
+      const { settings } = model;
+      const next: SceneState = {
+        ...EMPTY_SCENE,
+        ...settings,
+        camera: settings.camera ?? this.base.value.camera,
+        assets: [asset],
+        objects: model.objects,
+        roots: model.roots,
+        materials: model.materials,
+        animation: model.animation ?? EMPTY_SCENE.animation
+      };
+      const there = new Set(reachable(next));
+      this.history.value = record(this.history.value, { scene: next, selection: within(this.selection.value, (id) => there.has(id)) }, null);
+      this.models.sync(this.state);
+    });
+  }
+
   /** A model added to the scene beside what is there (its file's camera, sun and settings are not taken) */
   async add(files: readonly File[]): Promise<void> {
     await this.loading(async () => {

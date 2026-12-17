@@ -109,6 +109,22 @@ describe('EditorStore', () => {
     expect(await store.save()).toBeUndefined();
     expect(store.error.value).toMatchObject({ when: 'save', message: 'The model gone is missing' });
   });
+
+  it('reads its file again as one step of undo, the view kept where it was', async () => {
+    const { store } = await withBox();
+    const file = await store.save();
+    if (!file) throw new Error('not saved');
+    await store.open([new File([file], 'scene.glb')]);
+    await store.addShape('sphere');
+    const view = store.view.value;
+    const mine = store.base.value;
+    // Written elsewhere: the file as it was, with the box alone
+    await store.reload([new File([file], 'scene.glb')]);
+    expect(store.state.roots).toHaveLength(1);
+    expect(store.view.value).toBe(view);
+    store.undo();
+    expect(store.base.value).toBe(mine);
+  });
 });
 
 function fail(): never {

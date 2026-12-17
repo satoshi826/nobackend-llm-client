@@ -18,6 +18,9 @@ import { Icon, IconButton, Placeholder, cx } from '../ui';
 import { t } from './messages';
 import { leavePreview, stepFromPreview } from './unsaved';
 
+/** Whether the item is shown in the pane beside the chat (Pane.tsx), where it can be edited, not in the preview */
+export const InPane = createContext(false);
+
 /** Where in the bar an item's own parts go (the preview's, or the pane's: Pane.tsx) */
 export const Slots = createContext<{ title: HTMLElement; actions: HTMLElement; place: HTMLElement } | null>(null);
 

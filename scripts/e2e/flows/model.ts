@@ -29,7 +29,7 @@ console.log('wrote table.glb', THREE.REVISION);
 export const model3d: Flow = {
   name: 'model-3d',
   label:
-    "with the sandbox's network on None: a node script imports three and its GLTFExporter by name and writes table.glb → gltf-transform inspect gives its numbers in meters and no warning → preview_3d shows it from four sides, its card showing the views → a page imports three and an addon by the same names → ask_user shows the model (with a picture of its view) and the page side by side; the model opens in the pane beside the chat, and the answer chosen and typed goes back as its result → opened from the Files tab it shows in a 3D view, turned by a drag and by its buttons, and its card then shows a picture of it",
+    "with the sandbox's network on None: a node script imports three and its GLTFExporter by name and writes table.glb → gltf-transform inspect gives its numbers in meters and no warning → preview_3d shows it from four sides, its card showing the views → a page imports three and an addon by the same names → ask_user shows the model (with a picture of its view) and the page side by side; the model opens in the pane beside the chat and is edited there (a sphere added), and the answer, which says the user changed it, chosen and typed goes back as its result → opened from the Files tab it shows in a 3D view, turned by a drag and by its buttons, and its card then shows a picture of it",
   async run({ page, url, a11y, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -98,6 +98,16 @@ export const model3d: Flow = {
     await pane.getByText('table.glb', { exact: true }).waitFor({ timeout: 30_000 });
     await a11y('pane');
     await shot('pane');
+    // Edited there, the model is written back as the user changes it: the answer then says the user changed it
+    await pane.getByRole('button', { name: 'Edit', exact: true }).click();
+    const editor = pane.getByRole('region', { name: '3D scene editor' });
+    await editor.getByRole('application').waitFor({ timeout: 60_000 });
+    await editor.getByRole('button', { name: /^Add/ }).first().click();
+    await page.getByRole('menuitem', { name: 'Add sphere' }).click();
+    await a11y('editor');
+    await shot('editor');
+    await pane.getByRole('button', { name: 'Done editing' }).click();
+    await pane.locator('iframe[title^="3D model"]').waitFor({ timeout: 60_000 });
     await pane.getByRole('button', { name: 'Close', exact: true }).click();
     await pane.waitFor({ state: 'detached' });
     await asking.getByRole('button', { name: /The model/ }).click();
@@ -106,6 +116,7 @@ export const model3d: Flow = {
     const told = String(sentMessages(await answered).filter((m) => m.role === 'tool').at(-1)?.content ?? '');
     if (!told.includes('1. "Which one shows the table better?" → "The model" (your recommendation)') || !told.includes('2. "What wood should it be?" → in their own words: "Pale ash"'))
       throw new Error(`The answer did not go back as asked: ${told.slice(0, 400)}`);
+    if (!told.includes('The user changed these files before answering; read them again before going on: table.glb')) throw new Error(`The answer did not say the user changed the model: ${told.slice(0, 400)}`);
     await settled(page);
 
     await openFilesTab(page);

@@ -1,5 +1,6 @@
 // The picture: its size, how long the path tracer works on it, and how light becomes colour (which the preview shows too)
-import { Chip, NumberField, PropRow, Section, Segmented } from '../../../../../components/ui';
+import { Chip, Segmented } from '../../../../../components/ui';
+import { NumberField, PropRow, Section } from '../../../../../components/ui/dense';
 import { formatNumber } from '../../../../../lib/i18n';
 import { RENDER_RANGES, TONE_MAPPINGS, type RenderSettings } from '../../../../../lib/scene/model';
 import type { Editor } from '../../../core/editor';

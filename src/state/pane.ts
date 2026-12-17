@@ -20,6 +20,16 @@ export function closePane() {
   if (pane.peek()) nav('back', 'pane', () => (pane.value = null));
 }
 
+/** The file in the pane edited, or only shown again; on a phone, editing takes the whole screen's sheet */
+export function editInPane(editing: boolean) {
+  const p = pane.peek();
+  if (!p || !!p.editing === editing) return;
+  swap(null, 'pane', () => {
+    pane.value = { ...p, editing };
+    if (editing && layoutWidth.peek() === 'phone') sheetStop.value = 'full';
+  });
+}
+
 /** The sheet folded to its bar while the keyboard is up (it takes the screen's lower half), to stand at half again once sent */
 let foldedForKeyboard = false;
 

@@ -1,7 +1,8 @@
 // Tools a performance measurement drives (scripts/perf/run.ts, or by hand in the console with `?perf`), as window.__perf.
 // Loaded only in perf mode (src/main.tsx), where the app uses a database of its own: nothing here touches real data.
 import * as repo from '../lib/db/repo';
-import { createFile, makeFolder, newFile, setText, storeBytes } from '../lib/db/files';
+import { createBytes, createFile, makeFolder, newFile, setText, storeBytes } from '../lib/db/files';
+import { openPane } from '../state/pane';
 import { withTakenPaths } from '../lib/db/catalog';
 import { moveFolder as moveStoredFolder } from '../lib/db/paths';
 import { db, type Conversation, type MessageRecord } from '../lib/db/schema';
@@ -61,6 +62,8 @@ export interface SeedSpec {
 
 export const LONG_CONVERSATION = 'perf-long';
 export const CHANGES_CONVERSATION = 'perf-changes';
+/** The model the changes conversation's folder holds, to edit in the pane */
+export const CHANGES_MODEL = 'perf-model';
 /** Rows of the table the seeded site draws */
 const SITE_ROWS = 500;
 const SITE = {
@@ -112,6 +115,9 @@ async function seedChanges(n: number, now: number) {
   let text = fileText(1);
   let f = await createFile(newFile({ id: 'perf-changed', path, origin: { kind: 'made' }, text, by: 'model', conversationId: id }), text);
   await createFile(newFile({ id: 'perf-plan', path: 'changes/plan.md', origin: { kind: 'made' }, text: fileText(2), by: 'model', conversationId: id }), fileText(2));
+  // A model to edit in the pane (its code loaded only here)
+  const box = await import('../lib/scene/gltf').then((g) => g.makeShape('box'));
+  await createBytes({ id: CHANGES_MODEL, path: 'changes/box.glb', mime: 'model/gltf-binary', origin: { kind: 'made' }, by: 'model', conversationId: id }, new Blob([box.slice().buffer], { type: 'model/gltf-binary' }));
   let parent: string | null = null;
   for (let i = 0; i < n; i++) {
     const before = f.current.at;
@@ -529,5 +535,5 @@ function stop() {
 }
 
 export function exposePerfTools() {
-  window.__perf = { seed, stream, ask, touch, addFiles, moveFolder, encrypt, search, shell, bash, editSite, shellFolder: (files: number, folders: number) => void shellFolder(files, folders), openModels, settingsTab, start, stop, LONG_CONVERSATION, PERF_PROVIDER };
+  window.__perf = { seed, stream, ask, openPane, touch, addFiles, moveFolder, encrypt, search, shell, bash, editSite, shellFolder: (files: number, folders: number) => void shellFolder(files, folders), openModels, settingsTab, start, stop, LONG_CONVERSATION, PERF_PROVIDER };
 }

@@ -9,7 +9,7 @@ import { CHAT_MIN_WIDTH, DEFAULT_SETTINGS, PANE_MIN_WIDTH, saveSettings, setting
 import { filePreview } from '../extensions';
 import { Chevron, Icon, IconButton, cx } from '../ui';
 import { WidthHandle } from '../WidthHandle';
-import { Slots } from './Preview';
+import { InPane, Slots } from './Preview';
 import { mayLeave } from './unsaved';
 import { t } from './pane-messages';
 
@@ -29,7 +29,11 @@ function useBar() {
 function Shown({ fileId, slots }: { fileId: string; slots: ReturnType<typeof useBar>['slots'] }) {
   const Stored = filePreview.Component;
   // Each file drawn afresh: nothing done in one carries over to the next
-  return <Slots.Provider value={slots}>{Stored && <Stored key={fileId} id={fileId} />}</Slots.Provider>;
+  return (
+    <InPane.Provider value={true}>
+      <Slots.Provider value={slots}>{Stored && <Stored key={fileId} id={fileId} />}</Slots.Provider>
+    </InPane.Provider>
+  );
 }
 
 export function SidePane() {

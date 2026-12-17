@@ -1,5 +1,6 @@
 // The light: the environment (a sky, a studio, or an HDR picture), the sun, and what the camera sees behind the scene
-import { ColorField, NumberField, PropRow, Section, Segmented } from '../../../../../components/ui';
+import { Segmented } from '../../../../../components/ui';
+import { ColorField, NumberField, PropRow, Section } from '../../../../../components/ui/dense';
 import { Switch } from '../../../../../components/settings/settings-ui';
 import { formatNumber } from '../../../../../lib/i18n';
 import { hexOf, linearOf } from '../../../../../lib/scene/color';

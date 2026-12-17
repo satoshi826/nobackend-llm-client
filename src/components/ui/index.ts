@@ -1,4 +1,5 @@
-// The shared UI parts (docs/design-system.md "Shared components, not copies"), one module per kind
+// The shared UI parts (docs/design-system.md "Shared components, not copies"), one module per kind. A tool workspace's
+// own parts (dense.tsx) are imported from their module, so only the workspace loads them
 export { cx } from './cx';
 export { Chevron, Icon, IconPath, type IconName } from './icons';
 export { Button, Chip, IconButton } from './buttons';
@@ -12,4 +13,3 @@ export { useDebounced, useFocusWhen, useHeld, useInPlace, useMediaQuery, useSwip
 export { DialogPlaceholder, Modal } from './modal';
 export { Bone, BoneLines, Later, Placeholder, PLACEHOLDER_MS } from './placeholder';
 export { Badge, Dots, EmptyState, Shimmer, Spinner } from './feedback';
-export { ColorField, Divider, NumberField, PaneHead, PropRow, Section, Vec3Field } from './dense';

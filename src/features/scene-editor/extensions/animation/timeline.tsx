@@ -6,7 +6,8 @@
 // Delete. With the timeline focused, ← and → move the selected keys a frame, or the frame when none is selected.
 import { effect, signal } from '@preact/signals';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { cx, Icon, IconButton, NumberField, Select } from '../../../../components/ui';
+import { cx, Icon, IconButton, Select } from '../../../../components/ui';
+import { NumberField } from '../../../../components/ui/dense';
 import { Switch } from '../../../../components/settings/settings-ui';
 import { formatNumber } from '../../../../lib/i18n';
 import { activeClip, isObjectTarget, keyed, keyTimes, movedKeys, targetKey, withClip, withoutKeys, type KeyRef } from '../../../../lib/scene/animation';

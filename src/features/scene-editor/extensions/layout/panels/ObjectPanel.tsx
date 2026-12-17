@@ -1,6 +1,6 @@
 // The selected object: where it is, how it is turned and sized
 import { Euler, Quaternion } from 'three';
-import { PropRow, Section, Vec3Field } from '../../../../../components/ui';
+import { PropRow, Section, Vec3Field } from '../../../../../components/ui/dense';
 import { formatNumber } from '../../../../../lib/i18n';
 import type { SceneObject, Vec3 } from '../../../../../lib/scene/model';
 import type { Editor } from '../../../core/editor';

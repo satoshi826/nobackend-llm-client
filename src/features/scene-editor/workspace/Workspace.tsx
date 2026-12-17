@@ -1,14 +1,15 @@
 // The workspace: what the extensions registered, laid out in fixed places. Icons choose (the tools, the panels, what
-// floats over the view); words name what is shown (a pane's heading, sections, rows), the file, the modes, and the
-// one main action, Render. The tools float over the middle of the view's left edge, the camera's controls over its
-// top right. On a screen wider than tall the properties stand beside the view, with a rail of panels; on one taller
-// than wide (a phone, a tablet held upright) they lie under it. A mode's dock (the timeline) runs across under the
-// view and the properties, or between the view and the properties under it; on a phone it is one line. Shortcuts are
-// read here, once, against the registered commands.
+// floats over the view); words name what is shown (a pane's heading, sections, rows), the file, the modes, and the one
+// main action, Render. The tools float over the middle of the view's left edge, the camera's controls over its top
+// right. In a room wider than tall (the window, or the pane it is in) the properties stand beside the view, with a rail
+// of panels; in one taller than wide (a phone, a tablet held upright, a narrow pane) they lie under it. A mode's dock
+// (the timeline) runs across under the view and the properties, or between the view and the properties under it; in a
+// narrow room it is one line. Shortcuts are read here, once, against the registered commands.
 import { Fragment, type ComponentChildren } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { Popover, MenuSeparator } from '../../../components/menu';
-import { Button, Chevron, cx, Divider, EmptyState, Icon, IconButton, PaneHead, Segmented, Spinner, useMediaQuery } from '../../../components/ui';
+import { Button, Chevron, cx, EmptyState, Icon, IconButton, Segmented, Spinner, useMediaQuery } from '../../../components/ui';
+import { Divider, PaneHead } from '../../../components/ui/dense';
 import { formatNumber } from '../../../lib/i18n';
 import type { Editor, Mode, Panel, Pick } from '../core/editor';
 import { keyLabel } from '../core/keys';
@@ -17,6 +18,21 @@ import { t } from '../texts';
 import type { PreviewDrawer } from '../viewport/drawer';
 import { Viewport } from '../viewport/Viewport';
 import { CommandButton, CommandIcon, CommandIconButton, CommandItem, IconBar, tipOf } from './parts';
+
+/** The size of an element, following it as it changes (the window's until it is drawn) */
+function useBoxSize(ref: { current: HTMLElement | null }): { width: number; height: number } {
+  const [size, setSize] = useState(() => ({ width: innerWidth, height: innerHeight }));
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => setSize((was) => (was.width === el.clientWidth && was.height === el.clientHeight ? was : { width: el.clientWidth, height: el.clientHeight }));
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [ref]);
+  return size;
+}
 
 /** Whether a key press is typing in a field, which leaves the editor's keys alone (but saving and the search) */
 const typing = (e: KeyboardEvent) => e.target instanceof HTMLElement && (e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName));
@@ -29,11 +45,14 @@ const NAME_FOR = 1400;
 
 export function Workspace({ editor, makeDrawer }: { editor: Editor; makeDrawer: () => PreviewDrawer }) {
   const { store } = editor;
-  // Beside the view on a screen wider than tall; under it on one taller than wide
-  const side = useMediaQuery('(min-width: 640px) and (orientation: landscape)');
+  // Laid out by the room it is given (the whole window, or a pane beside a chat), not by the screen's
+  const root = useRef<HTMLDivElement>(null);
+  const box = useBoxSize(root);
+  // Beside the view in a room wider than tall; under it in one taller than wide
+  const side = box.width >= 640 && box.width > box.height;
   // Room for the scene's tree as a pane of its own above the properties, and for a search field in the top bar
-  const wide = useMediaQuery('(min-width: 1024px)');
-  const narrow = !useMediaQuery('(min-width: 768px)');
+  const wide = box.width >= 1024;
+  const narrow = box.width < 768;
   // The status bar's keys and clicks mean something only with a mouse
   const fine = useMediaQuery('(pointer: fine)');
   const input = useRef<HTMLInputElement>(null);
@@ -51,15 +70,25 @@ export function Workspace({ editor, makeDrawer }: { editor: Editor; makeDrawer: 
 
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
-      // A layer over the workspace (the search, the render) takes its own keys
-      if (e.defaultPrevented || editor.searching.value || editor.rendering.value) return;
+      // A layer over the workspace (the search, the render) takes its own keys; beside other things (a chat), only a
+      // key pressed in the workspace, or with nothing focused once it was last pressed, is its own
+      if (e.defaultPrevented || editor.searching.value || editor.rendering.value || !ours.current) return;
       const c = editor.commandFor(e);
       if (!c || (typing(e) && !IN_FIELDS.has(c.id))) return;
       e.preventDefault();
       editor.run(c);
     };
+    // Whether the last press or focus was in the workspace
+    const ours = { current: true };
+    const moved = (e: Event) => (ours.current = e.target instanceof Node && !!root.current?.contains(e.target));
     window.addEventListener('keydown', keys);
-    return () => window.removeEventListener('keydown', keys);
+    window.addEventListener('pointerdown', moved, true);
+    window.addEventListener('focusin', moved, true);
+    return () => {
+      window.removeEventListener('keydown', keys);
+      window.removeEventListener('pointerdown', moved, true);
+      window.removeEventListener('focusin', moved, true);
+    };
   }, [editor]);
 
   const panes = side && wide ? editor.panels.filter((p) => p.pane) : [];
@@ -80,7 +109,7 @@ export function Workspace({ editor, makeDrawer }: { editor: Editor; makeDrawer: 
   const head = panel && <PaneHead icon={<CommandIcon icon={panel.icon} />} title={panel.title()} detail={panel.selection ? selectionName(editor) : undefined} />;
 
   return (
-    <div class="flex h-dvh flex-col overflow-hidden bg-canvas text-ink" onPointerDownCapture={named.down} onClickCapture={named.click}>
+    <div ref={root} class="flex h-full flex-col overflow-hidden bg-canvas text-ink" onPointerDownCapture={named.down} onClickCapture={named.click}>
       <TopBar editor={editor} narrow={narrow} field={side && wide} />
       <Problem editor={editor} />
       <div class="flex min-h-0 flex-1 flex-col">
@@ -106,7 +135,7 @@ export function Workspace({ editor, makeDrawer }: { editor: Editor; makeDrawer: 
         </div>
         {docked && (narrow && !side ? <Strip editor={editor} /> : <BottomDock editor={editor} mode={docked} />)}
         {!side && (
-          <Sheet editor={editor} panels={panels} panel={panel} head={head}>
+          <Sheet editor={editor} panels={panels} panel={panel} head={head} room={box.height}>
             {PanelView && <PanelView editor={editor} />}
           </Sheet>
         )}
@@ -423,7 +452,7 @@ function Dock({ editor, panels, panel, panes, head, children }: { editor: Editor
               <Fragment key={p.id}>
                 <section class="flex min-h-0 flex-col" style={{ height: `${paneHeight}px` }} aria-label={p.title()}>
                   <PaneHead icon={<CommandIcon icon={p.icon} />} title={p.title()} />
-                  <div class="scroll-thin min-h-0 flex-1 overflow-y-auto">
+                  <div class="scroll-thin min-h-0 flex-1 overflow-y-auto outline-none" tabIndex={0} aria-label={p.title()}>
                     <p.view editor={editor} />
                   </div>
                 </section>
@@ -432,7 +461,9 @@ function Dock({ editor, panels, panel, panes, head, children }: { editor: Editor
             ))}
             <section class="flex min-h-0 flex-1 flex-col" aria-label={panel?.title()}>
               {head}
-              <div class="scroll-thin min-h-0 flex-1 overflow-y-auto">{children}</div>
+              <div class="scroll-thin min-h-0 flex-1 overflow-y-auto outline-none" tabIndex={0} aria-label={panel?.title()}>
+                {children}
+              </div>
             </section>
           </div>
         )}
@@ -448,13 +479,15 @@ function Dock({ editor, panels, panel, panes, head, children }: { editor: Editor
 }
 
 /** Under the view: the panels' icons, then the panel shown, its height dragged at its top edge */
-function Sheet({ editor, panels, panel, head, children }: { editor: Editor; panels: Panel[]; panel: Panel | undefined; head: ComponentChildren; children: ComponentChildren }) {
-  const [height, setHeight] = useState(() => Math.round(innerHeight * 0.4));
+function Sheet({ editor, panels, panel, head, room, children }: { editor: Editor; panels: Panel[]; panel: Panel | undefined; head: ComponentChildren; room: number; children: ComponentChildren }) {
+  // A part of the room until the user sets it
+  const [dragged, setHeight] = useState<number | null>(null);
+  const height = dragged ?? Math.round(room * 0.4);
   const open = editor.dockOpen.value;
   const fold = useFold(open);
   return (
     <section class="relative flex shrink-0 flex-col border-t border-line bg-canvas" aria-label={t('properties')}>
-      {!fold.out && <Divider label={t('resize.dock')} orientation="horizontal" value={height} min={140} max={Math.round(innerHeight * 0.75)} grows="up" onChange={setHeight} />}
+      {!fold.out && <Divider label={t('resize.dock')} orientation="horizontal" value={height} min={140} max={Math.round(room * 0.75)} grows="up" onChange={setHeight} />}
       <nav class="flex h-11 shrink-0 items-center gap-1 px-1.5 pointer-coarse:h-13" aria-label={t('panels')}>
         <IconBar items={railItems(panels)} current={open ? (panel?.id ?? null) : null} onPick={(id) => pick(editor, id)} label={t('panels')} class="min-w-0 flex-1 overflow-x-auto" />
         <FoldButton editor={editor} way="down" />
@@ -462,7 +495,9 @@ function Sheet({ editor, panels, panel, head, children }: { editor: Editor; pane
       {!fold.out && (
         <div class={cx('flex min-h-0 flex-col border-t border-line', MOVES, !fold.shown && 'translate-y-full opacity-0')} style={{ height: `${height}px` }} onTransitionEnd={fold.end}>
           {head}
-          <div class="scroll-thin min-h-0 flex-1 overflow-y-auto">{children}</div>
+          <div class="scroll-thin min-h-0 flex-1 overflow-y-auto outline-none" tabIndex={0} aria-label={panel?.title()}>
+                {children}
+              </div>
         </div>
       )}
     </section>

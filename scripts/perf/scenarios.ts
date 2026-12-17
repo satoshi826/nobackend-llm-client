@@ -206,6 +206,22 @@ export const SCENARIOS: Scenario[] = [
     }
   },
   {
+    name: 'scene-edit',
+    label: 'A 3D model in the pane beside the chat edited there (the scene editor loaded and the model read into it), then shown again',
+    async run(probe, base, cpu) {
+      await prepare(probe, base, cpu, { changes: CHANGES });
+      await probe.load(`${base}/#/c/perf-changes`, `!!document.querySelector('[data-message-id="perf-changes-a${CHANGES - 1}"]')`);
+      await tool(probe.page, 'openPane', 'perf-model');
+      const pane = probe.page.getByRole('complementary', { name: 'File' });
+      await pane.getByRole('button', { name: 'Edit', exact: true }).waitFor();
+      const out: Record<string, Metrics> = {};
+      out.edit = await probe.action(() => pane.getByRole('button', { name: 'Edit', exact: true }).click(), `!!document.querySelector('section[aria-label="3D scene editor"] canvas')`);
+      out.done = await probe.action(() => pane.getByRole('button', { name: 'Done editing' }).click(), `!document.querySelector('section[aria-label="3D scene editor"]')`);
+      out.heap = { heap: await probe.heap() };
+      return out;
+    }
+  },
+  {
     name: 'ask',
     label: "A model's four questions of four options each, shown on the call's card while the answer waits, and an option chosen",
     async run(probe, base, cpu) {

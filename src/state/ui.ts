@@ -21,8 +21,8 @@ export const DRAWER_WIDTHS = '(max-width: 767px)';
 /** Where the sheet stands on a phone: a bar over the input box, half the screen (the view), or the whole of it */
 export type SheetStop = 'bar' | 'half' | 'full';
 
-/** The file shown (null: closed) */
-export const pane = signal<{ fileId: string } | null>(null);
+/** The file shown (null: closed), and whether it is being edited (a 3D model in the scene editor) */
+export const pane = signal<{ fileId: string; editing?: boolean } | null>(null);
 export const sheetStop = signal<SheetStop>('half');
 
 /** The window's width, by the three layouts the pane takes: a phone's sheet, beside a folded sidebar, beside the sidebar */

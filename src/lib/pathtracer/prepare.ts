@@ -742,7 +742,7 @@ export function prepareScene(scene: Scene): PreparedScene {
   floats.set(albedoTable(), albedoAt);
   floats.set(glass, glassAt);
   if (extrasAt > 0) {
-    floats.fill(1, extrasAt);
+    floats.fill(1, extrasAt, extrasEnd);
     meshes.forEach((m, i) => {
       if (m.extras) floats.set(m.extras, extrasAt + (placement[i]?.firstTriangle ?? 0) * EXTRA_WORDS);
     });

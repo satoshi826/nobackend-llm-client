@@ -56,6 +56,16 @@ describe('what camera rays see and how the skies are turned', () => {
     expect([words[picture + ENVIRONMENT.width], words[picture + ENVIRONMENT.height]]).toEqual([4, 2]);
     expect(prepared.tables.byteLength).toBe((picture + ENVIRONMENT_HEADER + 8) * 4);
   });
+
+  it('has no picture where the background is a colour alone, also after triangles with colours of their own', () => {
+    const [first, ...rest] = base.meshes;
+    if (!first) throw new Error('no mesh');
+    const coloured = { ...first, colors: new Float32Array((first.positions.length / 3) * 4).fill(1) };
+    const prepared = prepareScene({ ...base, meshes: [coloured, ...rest], background: [0.5, 0.25, 2] });
+    const words = new Uint32Array(prepared.tables);
+    expect(words[HEADER.extras]).toBeGreaterThan(0);
+    expect(words[(words[HEADER.backdrop] ?? 0) + BACKDROP.picture]).toBe(0);
+  });
 });
 
 describe('the clear coat\'s normal', () => {

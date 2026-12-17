@@ -4,8 +4,8 @@
 // contents but the thumbnails (drawn again), as the database stores the rows (with a passphrase, encrypted, with the
 // data key wrapped by the passphrase as the database keeps it). Never an API key: the key vault keeps those.
 // The rows are grouped into files, so that a change writes only its group again: a conversation with its messages, a
-// skill with its files, a content kept in the database, a month of the usage log, the files' records, the files in the
-// trash, the settings.
+// skill with its files, a content kept in the database, a file's versions, a content a version keeps, a month of the
+// usage log, the files' records, the files in the trash, the settings.
 // One database writes it: app.json names it, and another one stops writing there once it finds itself not named.
 import type { DataKey } from '../crypto/data';
 import { BACKUP_SETTING, FOLDER_SETTING } from './file-store';
@@ -21,11 +21,11 @@ export const COPY_DIR = '.nobackend-llm-client';
 export const BACKUP_LIST = 'backup.json';
 const FORMAT = 'nobackend-llm-client/folder-copy';
 /** Raise when what the copy holds changes: a copy of another version is written again whole */
-const VERSION = 1;
+const VERSION = 2;
 /** The setting naming this database as the copy's writer; of this browser only (`here:`), so neither copied nor backed up */
 const WRITER_SETTING = 'here:copyWriter';
 
-const TABLES = ['conversations', 'messages', 'skills', 'skillFiles', 'settings', 'nodes', 'fileData', 'trash', 'usage'] as const;
+const TABLES = ['conversations', 'messages', 'skills', 'skillFiles', 'settings', 'nodes', 'fileData', 'versions', 'versionData', 'trash', 'usage'] as const;
 type CopyTable = (typeof TABLES)[number];
 /** A row as the database stores it (encrypted, with a passphrase): put back as it is, so only its key is checked */
 type StoredRow = Record<string, unknown>;
@@ -61,6 +61,10 @@ export function groupOf(table: string, row: object): string | null {
       return 'trash';
     case 'fileData':
       return field('id').endsWith(':thumb') ? null : `contents/${field('id')}`;
+    case 'versions':
+      return `versions/${field('fileId')}`;
+    case 'versionData':
+      return `kept/${field('id')}`;
     case 'usage':
       return `usage/${month(Number(isRecord(row) ? row.at : undefined))}`;
     default:
@@ -86,6 +90,10 @@ async function rowsOf(group: string): Promise<Record<string, object[]>> {
       return { trash: await d.trash.toArray() };
     case 'contents':
       return { fileData: one(await d.fileData.get(id)) };
+    case 'versions':
+      return { versions: await d.versions.where('fileId').equals(id).toArray() };
+    case 'kept':
+      return { versionData: one(await d.versionData.get(id)) };
     case 'usage': {
       // A month as YYYY-MM, which Date reads as its first moment in UTC
       const from = new Date(id);
@@ -106,6 +114,8 @@ async function allGroups(): Promise<Set<string>> {
   for (const id of await d.messages.orderBy('conversationId').uniqueKeys()) out.add(`conversations/${id}`);
   for (const id of await d.skills.toCollection().primaryKeys()) out.add(`skills/${id}`);
   for (const id of await d.fileData.toCollection().primaryKeys()) if (!String(id).endsWith(':thumb')) out.add(`contents/${id}`);
+  for (const id of await d.versions.orderBy('fileId').uniqueKeys()) out.add(`versions/${id}`);
+  for (const id of await d.versionData.toCollection().primaryKeys()) out.add(`kept/${id}`);
   for (const at of await d.usage.orderBy('at').uniqueKeys()) out.add(`usage/${month(Number(at))}`);
   return out;
 }

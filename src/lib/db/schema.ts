@@ -6,6 +6,7 @@ import type { Sealed, SealedChunks } from '../crypto/data';
 import { tableWritten } from './changes';
 import type { SealedRow, SealedTable } from './sealed';
 import type { FileNode, Node, Stamp } from '../vfs/types';
+import type { Version } from '../vfs/versions';
 
 export type { SavedBy, Stamp } from '../vfs/types';
 
@@ -128,7 +129,7 @@ export interface FileRecord {
   /** The current content's size in bytes (a text's in UTF-8) */
   bytes: number;
   current: Stamp;
-  /** The content before the last change, kept for undo */
+  /** The version before the current one, kept for undo */
   previous?: Stamp;
   /** Text files only: the current text's first PREVIEW_CHARS characters, for cards and name search */
   preview?: string;
@@ -165,14 +166,25 @@ export function approxBytes(v: unknown): number {
 }
 
 /**
- * A file's content (`<fileId>:current`, or `<fileId>:previous` before its last change) or its thumbnail
- * (`<fileId>:thumb`). With a passphrase a text is encrypted with the record (enc), and bytes apart, in chunks
+ * A file's current content (`<fileId>:current`) or its thumbnail (`<fileId>:thumb`). With a passphrase a text is
+ * encrypted with the record (enc), and bytes apart, in chunks
  */
 export type FileData =
-  /** A text file's version */
+  /** A text file's content */
   | { id: string; fileId: string; text: string }
-  /** Any other file's version, or a thumbnail */
+  /** Any other file's content, or a thumbnail */
   | { id: string; fileId: string; data: StoredBytes };
+
+/** A version of a file (lib/vfs/versions.ts), by `<fileId>:<at>` */
+export interface VersionRecord extends Version {
+  id: string;
+}
+
+/**
+ * A content a version names, once by its key (a keyed hash of it: lib/db/versions.ts), kept from when it
+ * stops being a file's current content. With a passphrase as a file's content is encrypted
+ */
+export type VersionData = { id: string; text: string } | { id: string; data: StoredBytes };
 
 /**
  * A file of /user in the trash: its node as it was, its path then, and when it was put there (lib/db/trash.ts). Its
@@ -255,6 +267,8 @@ interface SealedRecords {
   skillFiles: SkillFileRecord;
   nodes: NodeRecord;
   fileData: FileData;
+  versions: VersionRecord;
+  versionData: VersionData;
   trash: TrashRecord;
   fetchLog: FetchLogEntry;
 }
@@ -272,6 +286,8 @@ export class AppDB extends Dexie {
   usage!: Table<UsageRecord, string>;
   nodes!: Table<StoredRow<'nodes'>, string>;
   fileData!: Table<StoredRow<'fileData'>, string>;
+  versions!: Table<StoredRow<'versions'>, string>;
+  versionData!: Table<StoredRow<'versionData'>, string>;
   trash!: Table<StoredRow<'trash'>, string>;
   fetchLog!: Table<StoredRow<'fetchLog'>, string>;
   python!: Table<PythonFileRecord, string>;
@@ -279,7 +295,7 @@ export class AppDB extends Dexie {
   constructor(name = 'nobackend-llm-client') {
     super(name);
     // One version: the app has no release whose data needs upgrading. Tables of earlier shapes go (null)
-    this.version(19).stores({
+    this.version(20).stores({
       conversations: 'id, updatedAt, pinned, *tags',
       messages: 'id, conversationId, parentId, groupId, createdAt',
       models: '[providerId+id], providerId, fetchedAt',
@@ -289,13 +305,17 @@ export class AppDB extends Dexie {
       usage: 'id, at, providerId, conversationId',
       nodes: 'id',
       fileData: 'id, fileId',
+      versions: 'id, fileId, key',
+      versionData: 'id',
       trash: 'id, at',
       fetchLog: 'id, at',
       python: 'name',
       blobs: null,
       files: null,
       fileVersions: null
-    });
+    })
+      // The one content kept before a file's last change, of the shape before versions: no version names it
+      .upgrade((tx) => tx.table('fileData').filter((r: { id: string }) => r.id.endsWith(':previous')).delete());
   }
 }
 

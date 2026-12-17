@@ -340,7 +340,7 @@ export async function wipeAll(): Promise<void> {
 /** Row counts per table (diagnostics; reads no content) */
 export async function tableCounts(): Promise<Record<string, number>> {
   const d = db();
-  const names = ['conversations', 'messages', 'nodes', 'fileData', 'trash', 'skills', 'skillFiles', 'usage', 'fetchLog', 'models'] as const;
+  const names = ['conversations', 'messages', 'nodes', 'fileData', 'versions', 'versionData', 'trash', 'skills', 'skillFiles', 'usage', 'fetchLog', 'models'] as const;
   const out: Record<string, number> = {};
   for (const n of names) out[n] = await (n === 'fileData' ? contentCount() : d.table(n).count());
   return out;

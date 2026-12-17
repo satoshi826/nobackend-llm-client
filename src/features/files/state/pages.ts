@@ -49,7 +49,7 @@ const ownWrite = (path: string, f: FileEntry) => {
 const storageItems = new Map<string, Record<string, string> | null>();
 
 /**
- * Write a text file of a site as its pages do (made when missing, keeping no previous text). false when the path is
+ * Write a text file of a site as its pages do (made when missing, amending its current version). false when the path is
  * taken by a file that is not text, or by a folder
  */
 export async function writeAsPage(path: string, text: string, page: FileEntry): Promise<boolean> {
@@ -60,7 +60,7 @@ export async function writeAsPage(path: string, text: string, page: FileEntry): 
     if (at?.kind === 'text') {
       if (!w.stamps.has(at.updatedAt)) w.before = at.updatedAt;
       // Known as its own before the change is heard of, so the page showing it is not loaded again
-      const now = Date.now();
+      const now = Math.max(Date.now(), at.current.at + 1);
       w.stamps.add(now);
       ownWrites.set(k, w);
       await fdb.setText(at.id, text, 'user', true, now);

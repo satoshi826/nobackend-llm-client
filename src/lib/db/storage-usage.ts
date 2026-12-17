@@ -13,14 +13,16 @@ export interface StorageUse {
 export interface StorageBreakdown {
   /** Conversations and their messages (count: conversations) */
   conversations: StorageUse;
-  /** Text files with their earlier versions and pages' pictures (count: files) */
+  /** Text files with pages' pictures (count: files) */
   texts: StorageUse;
-  /** Images with their thumbnails and earlier versions */
+  /** Images with their thumbnails */
   images: StorageUse;
   /** Videos with their thumbnails */
   videos: StorageUse;
-  /** Other files (PDFs, archives, other apps' documents) with their earlier versions */
+  /** Other files (PDFs, archives, other apps' documents) */
   others: StorageUse;
+  /** Bytes of the files' earlier versions (lib/db/versions.ts) */
+  versions: number;
   /** Bytes of the settings, the model lists, the usage log and skills with their files */
   other: number;
   /** Bytes of the Python installed and its packages (lib/sandbox/python.ts) */
@@ -35,8 +37,7 @@ async function measure(tables: string[], counted: string): Promise<StorageUse> {
 }
 
 /**
- * Files by what they hold (text files, images, videos, others), with every content they keep (the one before the last
- * change, thumbnails), those in the trash among them. Kinds come from the catalog: with a passphrase a file's type is encrypted in its record
+ * Files by what they hold (text files, images, videos, others), with their current contents and thumbnails, those in the trash among them. Kinds come from the catalog: with a passphrase a file's type is encrypted in its record
  */
 async function files(): Promise<Pick<StorageBreakdown, 'texts' | 'images' | 'videos' | 'others'>> {
   const out = { texts: { count: 0, bytes: 0 }, images: { count: 0, bytes: 0 }, videos: { count: 0, bytes: 0 }, others: { count: 0, bytes: 0 } };
@@ -66,6 +67,7 @@ export async function storageBreakdown(): Promise<StorageBreakdown> {
   return {
     conversations: await measure(['conversations', 'messages'], 'conversations'),
     ...(await files()),
+    versions: await (await import('./versions')).versionBytes(),
     other: (await measure(['settings', 'models', 'usage', 'fetchLog', 'skills', 'skillFiles'], 'settings')).bytes,
     python: (await db().python.toArray()).reduce((n, r) => n + r.data.size, 0)
   };

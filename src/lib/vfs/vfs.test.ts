@@ -8,6 +8,7 @@ import { nameProblem, portableName } from './names';
 import type { Store, StoreOp } from './store';
 import { Tree } from './tree';
 import { Vfs } from './vfs';
+import { memoryVersions } from './version-rules';
 import type { DirNode, FileNode, Node, VfsEvent } from './types';
 
 const dir = (id: string, name: string, parent: string | null = null): DirNode => ({ id, parent, name, kind: 'dir', createdAt: 1, updatedAt: 1, attrs: {} });
@@ -135,6 +136,47 @@ describe('the filesystem', () => {
     tell({ put: [file('o', 'outside.md')], removed: [] });
     expect(heard).toEqual([{ kind: 'put', nodes: [file('o', 'outside.md')], held: [] }]);
     expect((await vfs.load()).nodes).toEqual([file('o', 'outside.md')]);
+  });
+});
+
+describe('versions', () => {
+  const at = (n: FileNode, t: number, previous?: number): FileNode => ({ ...n, updatedAt: t, current: { at: t, by: 'model' }, ...(previous ? { previous: { at: previous, by: 'model' } } : {}) });
+  /** Small files keep three, others two: a limit may depend on the file */
+  const limit = (n: FileNode) => (n.bytes < 100 ? 3 : 2);
+
+  it('are kept as a file changes, as many as its limit, in memory for a held one, and go with a file removed for good', async () => {
+    const kept = memoryVersions();
+    const vfs = new Vfs(memoryStore(), { store: async () => kept, limit });
+    await vfs.load();
+    const a = file('a', 'a.md');
+    await vfs.commit([put(at(a, 1), 'one')]);
+    await vfs.commit([put(at(a, 2, 1), 'two')]);
+    await vfs.commit([put(at(a, 3, 2), 'three')]);
+    expect(await vfs.readVersion('a', 1)).toBe('one');
+    expect(await vfs.readVersion('a', 3)).toBe('three');
+    await vfs.commit([put({ ...at(a, 4, 3), bytes: 500 }, 'four, larger')]);
+    expect(await vfs.readVersion('a', 2)).toBeUndefined();
+    expect(await vfs.readVersion('a', 3)).toBe('three');
+    const h = file('h', 'h.md');
+    await vfs.commit([put(at(h, 1), 'held one')], { held: true });
+    await vfs.commit([put(at(h, 2, 1), 'held two')]);
+    expect(await vfs.readVersion('h', 1)).toBe('held one');
+    expect(await kept.list('h')).toEqual([]);
+    await vfs.commit([{ op: 'remove', ids: ['a'] }]);
+    expect(await kept.list('a')).toEqual([]);
+  });
+
+  it('take back what they added when the store refuses the change', async () => {
+    const kept = memoryVersions();
+    const inner = memoryStore();
+    let refuse = false;
+    const vfs = new Vfs({ ...inner, commit: (ops) => (refuse ? Promise.reject(new Error('disk full')) : inner.commit(ops)) }, { store: async () => kept, limit });
+    await vfs.load();
+    const a = file('a', 'a.md');
+    await vfs.commit([put(at(a, 1), 'one')]);
+    refuse = true;
+    await expect(vfs.commit([put(at(a, 2, 1), 'two')])).rejects.toThrow('disk full');
+    expect((await kept.list('a')).map((v) => v.at)).toEqual([1]);
   });
 });
 

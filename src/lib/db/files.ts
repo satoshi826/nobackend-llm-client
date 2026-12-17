@@ -1,7 +1,8 @@
 // Files: every file the app keeps, of any type: documents a model wrote, images and videos a chat made, files the
 // user brought in, data a page saved; and the folders they are in. A file's record holds what lists show; its contents
-// are apart: the current one, the one before its last change (for undo), nothing older, and a thumbnail for images,
-// videos and HTML pages (a picture of the page, of the version thumbOf names). A text is kept as text, anything else as
+// are apart: the current one, and a thumbnail for images, videos and HTML pages (a picture of the page, of the version
+// thumbOf names); its earlier versions apart again (the filesystem keeps them: vfs/versions.ts), each named by its
+// stamp's time: the latest few (versionsKept), the one before its last change among them, for undo. A text is kept as text, anything else as
 // bytes. These functions take and give files by path, over the filesystem of /user (catalog.ts userFs): a file is a
 // node in a folder, and a path's folders are made as a file is put there. Lists and path checks read the catalog, which
 // the filesystem keeps up to date; a content is read only when it is needed. A deleted file goes into the trash
@@ -24,6 +25,9 @@ export { MAX_FILE_BYTES } from '../paths';
 
 /** The thumbnail's type when it is encrypted (made as WebP; a browser that cannot write it gives PNG, which shows as well) */
 const THUMB_MIME = 'image/webp';
+
+/** A new version's stamp at `now`, after the current one's (no two of a file's versions share a time) */
+const stampAfter = (by: SavedBy, current: Stamp, now = Date.now()): Stamp => ({ at: now <= current.at ? current.at + 1 : now, by });
 
 /** What a new file's record is made from: who saved it, and where it came from */
 export interface NewRecord {
@@ -209,10 +213,27 @@ export async function listFiles(): Promise<FileEntry[]> {
   return allFiles();
 }
 
-/** A text file's current text, or the one before its last change ('' when there is none) */
-export async function readText(id: string, which: 'current' | 'previous' = 'current'): Promise<string> {
-  const c = await content(id, which);
+export { keepVersions, VERSIONS_KEPT } from './catalog';
+
+/** Let every file's versions beyond the number kept go now (after it was lowered) */
+export async function trimVersions(): Promise<void> {
+  await ensureCatalog();
+  await userFs.trimVersions();
+}
+
+/** A text file's current text ('' when there is none) */
+export async function readText(id: string): Promise<string> {
+  const c = await content(id, 'current');
   return typeof c === 'string' ? c : '';
+}
+
+/**
+ * A version of a file, named by its stamp's time (the current one, the one before its last change, one a conversation
+ * keeps): a text as its text, other bytes typed by that version's type; undefined when it is not kept
+ */
+export async function readVersion(id: string, at: number): Promise<string | Blob | undefined> {
+  await ensureCatalog();
+  return userFs.readVersion(id, at);
 }
 
 /** The current texts of several text files, by id, read together ('' for one with none) */
@@ -225,15 +246,12 @@ export async function readStored(id: string): Promise<string | Blob | null> {
   return (await content(id, 'current')) ?? null;
 }
 
-/**
- * A file's current content (or the one before its last change) as bytes, typed by its type (a text as UTF-8); null
- * when it is not stored in this browser
- */
-export async function readBytes(id: string, which: 'current' | 'previous' = 'current'): Promise<Blob | null> {
+/** A file's current content as bytes, typed by its type (a text as UTF-8); null when it is not stored in this browser */
+export async function readBytes(id: string): Promise<Blob | null> {
   await ensureCatalog();
   const f = catalogFile(id);
   if (!f) return null;
-  const c = await content(id, which);
+  const c = await content(id, 'current');
   if (c === undefined) return null;
   return typeof c === 'string' ? new Blob([c], { type: f.mime }) : c;
 }
@@ -258,20 +276,18 @@ export async function readThumb(id: string): Promise<Blob | null> {
 }
 
 /**
- * Save a new current text. The one it replaces becomes the previous text, unless keepPrevious (appending to a file
- * being written, a page saving its data): then the previous text stays as it was. now: its time, when the caller
- * must know it before the change is heard of
+ * Save a new current text. The one it replaces becomes the version before, unless amend (appending to a file being
+ * written, a page saving its data): then the current version is amended, and the one before stays as it was. now: its
+ * time, when the caller must know it before the change is heard of (after the current version's, or that one's next)
  */
-export async function setText(id: string, text: string, by: SavedBy, keepPrevious = false, now = Date.now()): Promise<TextEntry> {
+export async function setText(id: string, text: string, by: SavedBy, amend = false, now = Date.now()): Promise<TextEntry> {
   await ensureCatalog();
   const got = catalogFile(id);
   if (!got) throw new Error(`No file ${id}`);
   const f = asText(got);
-  const stamp: Stamp = { at: now, by };
-  const next: TextEntry = { ...f, current: stamp, bytes: textBytes(text), preview: text.slice(0, PREVIEW_CHARS), updatedAt: now, ...(keepPrevious ? {} : { previous: f.current }) };
-  const contents: Contents = { current: text };
-  if (!keepPrevious) contents.previous = await readText(id);
-  return asText(await write(next, contents, isTemporary(id)));
+  const stamp = stampAfter(by, f.current, now);
+  const next: TextEntry = { ...f, current: stamp, bytes: textBytes(text), preview: text.slice(0, PREVIEW_CHARS), updatedAt: stamp.at, ...(amend ? {} : { previous: f.current }) };
+  return asText(await write(next, { current: text }, isTemporary(id)));
 }
 
 /** Save a new file of bytes at the path it names (the caller checked it is free) */
@@ -282,24 +298,24 @@ export async function createBytes(o: NewRecord, data: Blob, temporary = false): 
 
 /**
  * A file with a new current content, a text or bytes, of the type `mime` (a file is what was last written to it, as on
- * a disk): the content it replaces is kept as the one before (for undo) while both are text or both bytes, and an
- * image's thumbnail is made again (the image itself where none can be made, so the one before is not shown for it)
+ * a disk): the version it replaces becomes the one before (for undo), and an image's thumbnail is made again (the
+ * image itself where none can be made, so the one before is not shown for it)
  */
 async function withContent(n: FileNode, data: string | Blob, mime: string, by: SavedBy, now: number): Promise<{ node: FileNode; contents: Contents }> {
   const text = typeof data === 'string' ? data : undefined;
-  const before = isTextMime(n.mime) === (text !== undefined) ? await content(n.id, 'current') : undefined;
-  const { preview: _p, previous: _b, ...rest } = n;
+  const { preview: _p, ...rest } = n;
+  const current = stampAfter(by, n.current, now);
   return {
     node: {
       ...rest,
       mime,
       bytes: typeof data === 'string' ? textBytes(data) : data.size,
       ...(text !== undefined ? { preview: text.slice(0, PREVIEW_CHARS) } : {}),
-      updatedAt: now,
-      current: { at: now, by },
-      ...(before !== undefined ? { previous: n.current } : {})
+      updatedAt: current.at,
+      current,
+      previous: n.current
     },
-    contents: { current: data, ...(before !== undefined ? { previous: before } : {}), ...(mime.startsWith('image/') && data instanceof Blob ? { thumb: data } : {}), ...(await thumbOf(mime, data)) }
+    contents: { current: data, ...(mime.startsWith('image/') && data instanceof Blob ? { thumb: data } : {}), ...(await thumbOf(mime, data)) }
   };
 }
 
@@ -364,9 +380,9 @@ export type NodeChange =
 
 /**
  * Make changes all at once, or none: none when a node in `expect` changed since its time there (its updatedAt when it
- * was read: VfsError EAGAIN), or when the tree would not take them (a name taken …). A file's new content keeps the one
- * it replaces as the one before (for undo: withContent); a text file put under another name takes the type the name gives; new
- * nodes of a temporary chat are held in memory only
+ * was read: VfsError EAGAIN), or when the tree would not take them (a name taken …). A file's new content keeps the
+ * version it replaces as the one before (for undo: withContent); a text file put under another name takes the type the
+ * name gives; new nodes of a temporary chat are held in memory only
  */
 export async function changeFiles(changes: readonly NodeChange[], o: { by: SavedBy; expect: ReadonlyMap<NodeId, number>; temporary: boolean }): Promise<void> {
   await ensureCatalog();
@@ -523,7 +539,7 @@ export const foldersTable: DataTable<ExportedFolder> = {
   importRows: (rows) => importFolders(rows)
 };
 
-// ---- backup: a file with its content and the one before its last change (text, or bytes: an entry of the zip) ----
+// ---- backup: a file with its content and the version before its last change (text, or bytes: an entry of the zip) ----
 export type ExportedVersion = Stamp & ({ text: string } | { data: Blob });
 export interface ExportedFile {
   id: string;
@@ -543,12 +559,15 @@ async function exportFiles(binary: boolean): Promise<ExportedFile[]> {
   const out: ExportedFile[] = [];
   for (const f of await listFiles()) {
     if (isTemporary(f.id) || (f.kind !== 'text' && !binary)) continue;
-    const version = async (which: 'current' | 'previous'): Promise<{ text: string } | { data: Blob }> => {
-      if (f.kind === 'text') return { text: await readText(f.id, which) };
-      const c = await content(f.id, which);
+    const version = async (at: number): Promise<{ text: string } | { data: Blob } | undefined> => {
+      const c = await userFs.readVersion(f.id, at);
+      if (c === undefined) return undefined;
+      if (f.kind === 'text') return { text: typeof c === 'string' ? c : '' };
       // A File, so the zip entry it becomes is named with the file's extension
       return { data: new File([c instanceof Blob ? c : ''], baseName(f.path), { type: f.mime }) };
     };
+    const now = (await version(f.current.at)) ?? (f.kind === 'text' ? { text: '' } : { data: new File([], baseName(f.path), { type: f.mime }) });
+    const before = f.previous && (await version(f.previous.at));
     out.push({
       id: f.id,
       path: f.path,
@@ -558,8 +577,8 @@ async function exportFiles(binary: boolean): Promise<ExportedFile[]> {
       ...(f.messageId ? { messageId: f.messageId } : {}),
       createdAt: f.createdAt,
       updatedAt: f.updatedAt,
-      current: { ...f.current, ...(await version('current')) },
-      ...(f.previous ? { previous: { ...f.previous, ...(await version('previous')) } } : {})
+      current: { at: f.current.at, by: f.current.by, ...now },
+      ...(f.previous && before ? { previous: { at: f.previous.at, by: f.previous.by, ...before } } : {})
     });
   }
   return out;
@@ -625,18 +644,20 @@ function importFiles(files: ExportedFile[]): Promise<number> {
       }
       const { current, previous, ...rest } = f;
       const body = (v: ExportedVersion) => ('text' in v ? v.text : v.data);
-      const now = body(current);
-      const before = previous && body(previous);
-      const record: FileRecord = {
-        ...rest,
-        path,
-        bytes: typeof now === 'string' ? textBytes(now) : now.size,
-        ...(typeof now === 'string' ? { preview: now.slice(0, PREVIEW_CHARS) } : {}),
-        current: { at: current.at, by: current.by },
-        ...(previous ? { previous: { at: previous.at, by: previous.by } } : {})
+      const record = (v: ExportedVersion, before?: Stamp): FileRecord => {
+        const data = body(v);
+        return {
+          ...rest,
+          path,
+          bytes: typeof data === 'string' ? textBytes(data) : data.size,
+          ...(typeof data === 'string' ? { preview: data.slice(0, PREVIEW_CHARS) } : {}),
+          current: { at: v.at, by: v.by },
+          ...(before ? { previous: before } : {})
+        };
       };
-      // Taken for the next one's path
-      await write(record, { current: now, ...(before !== undefined ? { previous: before } : {}) }, false);
+      // The version before first, which the current one then replaces (the filesystem keeps it); taken for the next one's path
+      if (previous && previous.at < current.at) await write(record(previous), { current: body(previous) }, false);
+      await write(record(current, previous && previous.at < current.at ? { at: previous.at, by: previous.by } : undefined), { current: body(current) }, false);
       added++;
     }
     return added;
@@ -658,6 +679,7 @@ export const filesTable: DataTable<ExportedFile> = {
   importRows: (rows) => importFiles(rows),
   async reseal(from, to, onProgress) {
     await fileStore.reseal?.(from, to, onProgress);
+    await (await import('./versions')).resealVersions(from, to);
     await resealTrash(from, to);
     resetCatalog();
   },

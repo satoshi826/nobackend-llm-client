@@ -3,8 +3,8 @@
 import type { DataKey } from '../crypto/data';
 import type { FileNode, Node, NodeId } from './types';
 
-/** A file's contents: the current one, the one before its last change (for undo), an image's or a video's thumbnail */
-export const SLOTS = ['current', 'previous', 'thumb'] as const;
+/** A file's contents: the current one, an image's or a video's thumbnail (the versions before are kept apart: versions.ts) */
+export const SLOTS = ['current', 'thumb'] as const;
 export type Slot = (typeof SLOTS)[number];
 /** A content: a text, or bytes */
 export type Content = string | Blob;
@@ -51,8 +51,8 @@ export interface FilesFolder {
  *   path a file from outside holds, it throws instead.
  * - A commit never leaves a file without its current content. Where caps.atomic, a commit is made whole or not at all;
  *   else its ops are made in order, and the first that fails stops it (and is thrown).
- * - The one before the last change and the thumbnail belong to the content they were kept with: when the content
- *   changes outside the app, both are dropped (and the node's previous stamp with them).
+ * - The thumbnail belongs to the content it was made of: when the content changes outside the app, it is dropped (and
+ *   the node's previous stamp: the version it replaced was not kept).
  */
 export interface Store {
   /** Every node it keeps (read once per opening of the data, and again after a reset) */

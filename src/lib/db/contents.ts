@@ -1,5 +1,5 @@
-// Files' contents, by file id and slot: the current content, the one before its last change, an image's or a video's
-// thumbnail, in the browser's database (the store of the browser's database: file-store.db.ts). The only module that knows where
+// Files' contents, by file id and slot: the current content, an image's or a video's thumbnail (earlier versions are
+// kept apart: versions.ts), in the browser's database (the store of the browser's database: file-store.db.ts). The only module that knows where
 // they are kept (the fileData table) and in what form (with a passphrase, a text sealed in its row, bytes encrypted apart in chunks of 4 MiB: bytes.ts); callers
 // give and get texts and Blobs.
 //
@@ -23,7 +23,7 @@ import { approxBytes, db, type StoredRow } from './schema';
 import { currentDataKey, seal, unseal } from './sealed';
 import { isStoredAs, openStored, storedBytes } from './bytes';
 import type { DataKey } from '../crypto/data';
-import type { Content, Contents, Slot } from '../vfs/store';
+import { SLOTS, type Content, type Contents, type Slot } from '../vfs/store';
 
 const rowId = (fileId: string, slot: Slot) => `${fileId}:${slot}`;
 
@@ -35,7 +35,7 @@ async function rowOf(fileId: string, slot: Slot, content: Content, key: DataKey 
 
 /** A file's contents as their stored rows (the slots given), encrypted with `key`: made before a transaction, which ends as soon as it waits on anything but the database */
 export const contentRows = (fileId: string, contents: Contents, key: DataKey | null): Promise<StoredRow<'fileData'>[]> =>
-  Promise.all((['current', 'previous', 'thumb'] as const).flatMap((slot) => {
+  Promise.all(SLOTS.flatMap((slot) => {
     const c = contents[slot];
     return c === undefined ? [] : [rowOf(fileId, slot, c, key)];
   }));

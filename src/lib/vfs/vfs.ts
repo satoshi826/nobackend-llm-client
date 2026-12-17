@@ -3,12 +3,15 @@
 // store's (never written: a temporary chat's files); a held folder that a stored node is put into is stored with it.
 // Every call answers with a promise and takes and gives plain data, so it can later run in a worker of its own: a
 // client keeps its own copy of the tree from what load gives and what the events tell, which are told before the call
-// that made them settles.
+// that made them settles. Where it is given a place for them, a file's versions are kept as its content changes
+// (versions.ts): its latest few, as its limit says.
 import { memoryStore } from './memory';
 import { nameProblem, pathKey } from './names';
 import { takenOut, type Content, type OutsideChange, type Slot, type Store, type StoreOp } from './store';
 import { Tree } from './tree';
-import { VfsError, type Node, type NodeId, type VfsEvent } from './types';
+import { VfsError, type FileNode, type Node, type NodeId, type VfsEvent } from './types';
+import type { VersionStore } from './versions';
+import type { VersionLimit } from './version-rules';
 
 export class Vfs {
   /** Every node by id; the tree with paths is made from them when a change is first checked, and kept from then on */
@@ -20,9 +23,27 @@ export class Vfs {
   private loading: Promise<void> | null = null;
   private stopWatching: (() => void) | null = null;
   private store: Store;
+  /** Where the store's files' versions are kept, loaded when first needed, and how many each keeps; none: no versions are kept */
+  private versions?: { store: () => Promise<VersionStore>; limit: VersionLimit };
+  private memoryVersions: Promise<VersionStore> | null = null;
+  /** Commits one after another: each keeps versions from the nodes as the one before left them */
+  private queue: Promise<unknown> = Promise.resolve();
 
-  constructor(store: Store) {
+  constructor(store: Store, versions?: { store: () => Promise<VersionStore>; limit: VersionLimit }) {
     this.store = store;
+    this.versions = versions;
+  }
+
+  /** The versions of a node's store: memory's for a held one */
+  private versionsOf(held: boolean): Promise<VersionStore> | undefined {
+    if (!this.versions) return undefined;
+    if (!held) return this.versions.store();
+    return (this.memoryVersions ??= import('./version-rules').then((m) => m.memoryVersions()));
+  }
+
+  private file(id: NodeId): FileNode | undefined {
+    const n = this.nodes.get(id);
+    return n?.kind === 'file' ? n : undefined;
   }
 
   private get tree(): Tree {
@@ -88,6 +109,29 @@ export class Vfs {
     return (this.held.has(id) ? this.memory : this.store).read(id, slot, mime ?? (n?.kind === 'file' ? n.mime : ''));
   }
 
+  /**
+   * A version of a file in the tree, named by its stamp's time (bytes typed `mime`, else that version's type): the
+   * current one from its store, an earlier one from where versions are kept; undefined when it is not kept
+   */
+  async readVersion(id: NodeId, at: number, mime?: string): Promise<Content | undefined> {
+    const n = this.file(id);
+    if (!n) return undefined;
+    if (n.current.at === at) return this.read(id, 'current', mime);
+    const versions = await this.versionsOf(this.held.has(id));
+    const v = (await versions?.list(id))?.find((r) => r.at === at);
+    return v?.key ? versions?.read(v.key, mime ?? v.mime) : undefined;
+  }
+
+  /** Let every file's versions beyond its limit go (after the limit was lowered) */
+  async trimVersions(): Promise<void> {
+    if (!this.versions) return;
+    const { trim } = await import('./version-rules');
+    for (const n of this.nodes.values()) {
+      const versions = n.kind === 'file' ? await this.versionsOf(this.held.has(n.id)) : undefined;
+      if (n.kind === 'file' && versions) await trim(n, versions, this.versions.limit);
+    }
+  }
+
   /** The current texts of several text files, by id ('' for one with none) */
   async readTexts(ids: NodeId[]): Promise<Map<NodeId, string>> {
     const out = await this.store.readTexts(ids.filter((id) => !this.held.has(id)));
@@ -102,7 +146,13 @@ export class Vfs {
    * nodes are kept in memory only (a node keeps where it is kept). expect: the time each node it names was last
    * changed (updatedAt) when its client read it; one changed or gone since refuses the whole commit (EAGAIN)
    */
-  async commit(ops: StoreOp[], o: { held?: boolean; expect?: ReadonlyMap<NodeId, number> } = {}): Promise<void> {
+  commit(ops: StoreOp[], o: { held?: boolean; expect?: ReadonlyMap<NodeId, number> } = {}): Promise<void> {
+    const done = this.queue.then(() => this.commitNow(ops, o));
+    this.queue = done.catch(() => undefined);
+    return done;
+  }
+
+  private async commitNow(ops: StoreOp[], o: { held?: boolean; expect?: ReadonlyMap<NodeId, number> }): Promise<void> {
     for (const [id, at] of o.expect ?? []) if (this.nodes.get(id)?.updatedAt !== at) throw new VfsError('EAGAIN', this.tree.get(id) ? this.tree.pathOf(id) : id);
     this.check(ops);
     const stored: StoreOp[] = [];
@@ -137,18 +187,40 @@ export class Vfs {
       }
       stored.push(op);
     }
-    if (stored.length) await this.store.commit(stored);
+    const added = await this.keepVersions(stored, false);
+    try {
+      if (stored.length) await this.store.commit(stored);
+    } catch (e) {
+      if (added.length) await (await this.versionsOf(false))?.commit({ put: [], remove: added, contents: [] });
+      throw e;
+    }
+    await this.keepVersions(inMemory, true);
     if (inMemory.length) await this.memory.commit(inMemory);
     if (promoted.length) await this.memory.commit([{ op: 'remove', ids: promoted.map((d) => d.id) }]);
     for (const id of holds) this.held.add(id);
     for (const d of promoted) this.held.delete(d.id);
     const put = [...promoted, ...ops.flatMap((op) => (op.op === 'put' ? [op.node] : []))];
     const removed = ops.flatMap(takenOut);
+    // A file removed for good goes with its versions; one put in the trash keeps them until it is purged
+    const gone = ops.flatMap((op) => (op.op === 'remove' ? op.ids.filter((id) => this.nodes.get(id)?.kind === 'file') : []));
+    for (const held of [false, true]) {
+      const ids = gone.filter((id) => this.held.has(id) === held);
+      if (ids.length) await (await this.versionsOf(held))?.drop(ids);
+    }
     this.drop(removed);
     for (const id of removed) this.held.delete(id);
     this.put(put);
     if (removed.length) this.emit({ kind: 'removed', ids: removed });
     if (put.length) this.emit({ kind: 'put', nodes: put, held: put.flatMap((n) => (this.held.has(n.id) ? [n.id] : [])) });
+  }
+
+  /** Keep the versions these ops make and replace (of held nodes, or of the store's); the rows added */
+  private async keepVersions(ops: StoreOp[], held: boolean) {
+    if (!ops.some((op) => op.op === 'put' && op.contents?.current !== undefined)) return [];
+    const versions = await this.versionsOf(held);
+    if (!versions || !this.versions) return [];
+    const { keepVersions } = await import('./version-rules');
+    return keepVersions(ops, versions, this.versions.limit, (id) => this.file(id), (n) => (held ? this.memory : this.store).read(n.id, 'current', n.mime));
   }
 
   /** Throws (VfsError) when the commit would leave the tree as no store may keep it */

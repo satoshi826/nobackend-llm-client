@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
-import { createFile, getFile, listFiles, newFile, readText, setText, storeBytes } from '../../lib/db/files';
+import { createFile, getFile, listFiles, newFile, readText, readVersion, setText, storeBytes } from '../../lib/db/files';
 import { exportBackup } from '../../lib/db/export';
 import { storedFileIds } from '../../lib/db/contents';
 import { expiredTrash, listTrash, TRASH_DAYS } from '../../lib/db/trash';
@@ -44,7 +44,7 @@ describe('the trash', () => {
     const back = await restoreTrashed(['pic', 'note']);
     expect(back.map((f) => [f.id, f.path])).toEqual([['pic', 'trip/a.png'], ['note', 'trip/notes.md']]);
     expect(await readText('note')).toBe('two');
-    expect(await readText('note', 'previous')).toBe('one');
+    expect(await readVersion('note', back[1]!.previous!.at)).toBe('one');
     expect(await shows('c1', 'pic')).toBe(true);
     expect(await listTrash()).toEqual([]);
     await deleteFiles(['pic', 'note']);

@@ -110,27 +110,26 @@ async function nextChange(): Promise<OutsideChange> {
 }
 
 describe('the desktop file store', () => {
-  it('keeps a file written by the app on disk, its node and the content before in the database', async () => {
+  it('keeps a file written by the app on disk, its node in the database', async () => {
     expect(await fileStore.list()).toEqual([]);
     await fileStore.commit([
       { op: 'put', node: dir('n', 'n') },
       { op: 'put', node: file('a', 'a.md', 'n'), contents: { current: 'one' } }
     ]);
-    await fileStore.commit([{ op: 'put', node: file('a', 'a.md', 'n', { previous: { at: 1, by: 'model' } }), contents: { current: 'two', previous: 'one' } }]);
+    await fileStore.commit([{ op: 'put', node: file('a', 'a.md', 'n', { previous: { at: 1, by: 'model' } }), contents: { current: 'two' } }]);
     expect(new TextDecoder().decode(disk.get('n/a.md')!.data)).toBe('two');
     expect(await fileStore.read('a', 'current', '')).toBe('two');
-    expect(await fileStore.read('a', 'previous', '')).toBe('one');
     // Read again as the app opens its data: its own write is no change
     const listed = await fileStore.list();
     expect(listed).toHaveLength(2);
     expect(listed).toEqual(expect.arrayContaining([dir('n', 'n'), file('a', 'a.md', 'n', { previous: { at: 1, by: 'model' } })]));
   });
 
-  it('takes in what another program made, changed or removed, as from outside, dropping the content before', async () => {
+  it('takes in what another program made, changed or removed, as from outside, dropping the thumbnail', async () => {
     await fileStore.list();
     outside('theirs/notes.txt', 'from another program');
     await fileStore.commit([{ op: 'put', node: file('a', 'a.md'), contents: { current: 'one' } }]);
-    await fileStore.commit([{ op: 'put', node: file('a', 'a.md', null, { previous: { at: 1, by: 'model' } }), contents: { current: 'two', previous: 'one' } }]);
+    await fileStore.commit([{ op: 'put', node: file('a', 'a.md', null, { previous: { at: 1, by: 'model' } }), contents: { current: 'two', thumb: new Blob(['picture']) } }]);
     const listed = await fileStore.list();
     // A folder another program made comes in with its first file
     const theirs = listed.find((n) => n.name === 'theirs')!;
@@ -146,7 +145,7 @@ describe('the desktop file store', () => {
     const changed: unknown = expect.objectContaining({ id: 'a', name: 'a.md', attrs: { origin: { kind: 'upload' } }, current: byOutside, preview: 'changed outside' });
     expect(c.put).toEqual([changed]);
     expect(fieldsOf(c.put[0]).previous).toBeUndefined();
-    expect(await fileStore.read('a', 'previous', '')).toBeUndefined();
+    expect(await fileStore.read('a', 'thumb', '')).toBeUndefined();
 
     const gone = nextChange();
     outside('theirs/notes.txt', null);

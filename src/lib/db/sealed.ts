@@ -40,6 +40,10 @@ export const PLAIN_FIELDS = {
   nodes: ['id', 'createdAt', 'updatedAt'],
   // A text goes into enc with the rest; bytes (data) are encrypted apart
   fileData: ['id', 'fileId', 'data'],
+  // Which file a version is of, when, and its content's key (a keyed hash: no one without the data key can tell what
+  // it is of); who saved it, its type and size are encrypted
+  versions: ['id', 'fileId', 'at', 'key'],
+  versionData: ['id', 'data'],
   // When it was put there, to purge it after TRASH_DAYS (trash.ts); its node and path are encrypted
   trash: ['id', 'at'],
   // The time only: the log is ordered and cut to its latest by it

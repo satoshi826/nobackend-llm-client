@@ -1,6 +1,7 @@
 // The filesystem's nodes: every file and folder is a node with an id that stays through renames, moves and changes of
 // content, and one entry: the folder it is in (parent) and its name there. Paths are not stored; they are worked out
-// from the entries (tree.ts). A content is kept apart from its node, by node id and slot (store.ts).
+// from the entries (tree.ts). A content is kept apart from its node, by node id and slot (store.ts), and each version
+// of it apart again (versions.ts).
 
 export type NodeId = string;
 
@@ -9,6 +10,7 @@ export type SavedBy = 'model' | 'user' | 'upload' | 'outside';
 
 /** When and by whom a version was saved */
 export interface Stamp {
+  /** When; also the version's name among its file's (no two of a file's versions share one) */
   at: number;
   by: SavedBy;
 }
@@ -39,7 +41,7 @@ export interface FileNode extends NodeBase {
   /** The current content's size in bytes (a text's in UTF-8) */
   bytes: number;
   current: Stamp;
-  /** The content before the last change, kept for undo */
+  /** The version before the current one, kept for undo (versions.ts) */
   previous?: Stamp;
   /** Text only: the current text's first characters, for lists and name search */
   preview?: string;

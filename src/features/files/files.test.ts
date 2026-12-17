@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
-import { cleanFiles, createFile, deleteFiles, filesTable, getFile, listFiles, newFile, readText, setText } from '../../lib/db/files';
+import { cleanFiles, createFile, deleteFiles, filesTable, getFile, listFiles, newFile, readText, readVersion, setText } from '../../lib/db/files';
 import { baseName, cleanFileName, fitPath, folderOf, pathFits } from '../../lib/paths';
 import { entryOf, resetCatalog, type FileEntry, type TextEntry } from '../../lib/db/catalog';
 import { exportBackup, importAll } from '../../lib/db/export';
@@ -917,20 +917,19 @@ describe('file storage and backups', () => {
     expect(now.kind === 'text' && now.preview).toBe('two!');
     expect(now.previous?.by).toBe('model');
     expect(await readText('file-1')).toBe('two!');
-    expect(await readText('file-1', 'previous')).toBe('one');
+    expect(await readVersion('file-1', now.previous!.at)).toBe('one');
     // Records carry no texts
     expect(JSON.stringify(await db().nodes.get('file-1'))).not.toContain('"text"');
     const dump: unknown = JSON.parse(await (await exportBackup()).text());
     expect(listOf(fieldsOf(dump).files).map((x) => fieldsOf(x).id)).toContain('file-1');
-    await db().nodes.clear();
-    await db().fileData.clear();
+    await Promise.all([db().nodes.clear(), db().fileData.clear(), db().versions.clear(), db().versionData.clear()]);
     resetCatalog();
     const r = await importAll(JSON.parse(JSON.stringify(dump)));
     expect(r.tables.files).toBe(1);
     const back = (await listFiles()).find((x) => x.id === 'file-1')!;
     expect(back.bytes).toBe(4);
     expect(await readText('file-1')).toBe('two!');
-    expect(await readText('file-1', 'previous')).toBe('one');
+    expect(await readVersion('file-1', back.previous!.at)).toBe('one');
     await deleteFiles(['file-1']);
     expect((await listFiles()).map((x) => x.id)).not.toContain('file-1');
     // In the trash until purged

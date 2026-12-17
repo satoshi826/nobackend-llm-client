@@ -5,7 +5,8 @@
 import type { MediaPart } from '../../lib/providers/types';
 import { registerMediaResolver, type MediaCaps } from '../../lib/chat/request';
 import { blobToBase64 } from '../../lib/base64';
-import { getFile, readBytes } from '../../lib/db/files';
+import { getFile, readVersion } from '../../lib/db/files';
+import type { FileEntry } from '../../lib/db/catalog';
 import { formatBytes } from '../../lib/i18n';
 import { messageOf } from '../../lib/parse';
 import { pdfPageImages } from './extract';
@@ -81,17 +82,16 @@ const sent = keptUpTo(KEPT_CHARS);
 /** What goes in place of a file a model cannot take */
 const unseen = (m: MediaPart, why: string): Resolved => ({ media: [], text: m.text ?? why });
 
-/** Which of a file's contents is the version a part asks for (MediaPart.version): undefined when it is not stored */
-function versionOf(f: { current: { at: number }; previous?: { at: number } }, version: number | undefined): 'current' | 'previous' | undefined {
-  if (!version || f.current.at === version) return 'current';
-  return f.previous?.at === version ? 'previous' : undefined;
+/** The version of a file a part asks for (MediaPart.version; the current one when it names none) as bytes; undefined when it is not kept */
+async function versionOf(f: FileEntry, version: number | undefined): Promise<Blob | undefined> {
+  const c = await readVersion(f.id, version || f.current.at);
+  return typeof c === 'string' ? new Blob([c], { type: f.mime }) : c;
 }
 
 async function resolve(m: MediaPart & { fileId: string }, caps: MediaCaps): Promise<Resolved> {
   const f = await getFile(m.fileId);
-  const which = f && versionOf(f, m.version);
-  if (f && !which) return { media: [], text: `[${m.name} has changed since, and the version attached here is no longer stored, so it was not sent.]` };
-  const data = f && which && (await readBytes(f.id, which));
+  const data = f && (await versionOf(f, m.version));
+  if (f && !data && m.version && m.version !== f.current.at) return { media: [], text: `[${m.name} has changed since, and the version attached here is no longer stored, so it was not sent.]` };
   if (!f || !data) return { media: [], text: `[${m.name} is no longer stored, so it was not sent.]` };
   const size = `${f.mime}, ${formatBytes(f.bytes)}`;
   if (f.kind === 'image') {

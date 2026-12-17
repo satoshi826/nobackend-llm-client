@@ -12,8 +12,16 @@ import { Tree } from '../vfs/tree';
 import type { DirNode, FileNode, NodeId } from '../vfs/types';
 import { recordOfNode } from './nodes';
 
-/** The filesystem of the Files tab's files: what /user names */
-export const userFs = new Vfs(fileStore);
+/** How many of its latest versions each file keeps, by default (Settings → Files) */
+export const VERSIONS_KEPT = 3;
+let versionsKept = VERSIONS_KEPT;
+/** Keep this many of each file's latest versions from the next change on (trimVersions lets the others go now) */
+export function keepVersions(n: number) {
+  versionsKept = n;
+}
+
+/** The filesystem of the Files tab's files: what /user names; their versions are kept in the database */
+export const userFs = new Vfs(fileStore, { store: () => import('./versions').then((m) => m.dbVersions), limit: () => versionsKept });
 
 /** Its tree as the catalog has it, and the nodes held in memory only (temporary chats') */
 export const tree = new Tree();

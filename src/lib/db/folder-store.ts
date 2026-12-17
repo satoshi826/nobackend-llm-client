@@ -1,9 +1,9 @@
 // The file store of a folder the user opens outside the app: the desktop app's Files folder (file-store.desktop.ts),
 // or a folder the user picked in the browser (picked-folder.ts). Only current contents are in the folder. Each node
-// (files and folders), the content before a file's last change and the thumbnail stay in the browser's database as
-// its store keeps them (file-store.db.ts), a file's node with the version of the content on disk it describes. What
-// another program changes in the folder comes in as from outside: the node is made again from the disk (an upload,
-// saved by 'outside'), and the content before and the thumbnail are dropped. The disk shows folders only through the
+// (files and folders) and the thumbnail stay in the browser's database as its store keeps them (file-store.db.ts), a
+// file's node with the version of the content on disk it describes; a file's earlier versions are kept there too, by
+// the filesystem (vfs/versions.ts). What another program changes in the folder comes in as from outside: the node is
+// made again from the disk (an upload, saved by 'outside'), and the thumbnail is dropped. The disk shows folders only through the
 // files in them: a folder with none is kept in the database alone. A file put in the trash leaves the folder: its
 // current content is kept in the database with the rest, until it is restored (written to the folder again) or purged.
 import { PREVIEW_CHARS } from './schema';
@@ -198,7 +198,7 @@ export function folderStore(disk: Disk): Store {
       put.push(node);
     });
     const removed = [...known.values()].filter((n) => n.kind === 'file' && !kept.has(n.id)).map((n) => n.id);
-    // The content before and the thumbnail belonged to the content another program replaced
+    // The thumbnail belonged to the content another program replaced
     const replaced = put.filter((n) => {
       const had = known.get(n.id);
       return had?.kind === 'file' && n.kind === 'file' && had.disk !== n.disk;

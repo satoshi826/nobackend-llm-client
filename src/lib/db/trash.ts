@@ -1,5 +1,5 @@
 // The trash of the Files tab's files: a file deleted from /user leaves the tree for the trash table, with its node as it
-// was and its path then, its contents staying in fileData under its id whatever store keeps the files (a folder's
+// was and its path then, its contents staying in fileData under its id (and its versions where they are kept) whatever store keeps the files (a folder's
 // store moves the current content into the database: folder-store.ts). It stays TRASH_DAYS, then is purged for good;
 // restoring puts it back with its id (files.ts restoreFile). A temporary chat's files never come here, and backups
 // leave the trash out.
@@ -67,12 +67,15 @@ export async function expiredTrash(now = Date.now()): Promise<string[]> {
  */
 export async function purgeTrash(ids: string[]): Promise<TrashEntry[]> {
   const gone = (await rows(ids)).map(entryOf);
-  await db().transaction('rw', db().trash, db().nodes, db().fileData, async () => {
+  const dead = await db().transaction('rw', db().trash, db().nodes, db().fileData, async () => {
     await db().trash.bulkDelete(ids);
     const live = await db().nodes.bulkGet(ids);
     const dead = ids.filter((_, i) => !live[i]);
     if (dead.length) await db().fileData.where('fileId').anyOf(dead).delete();
+    return dead;
   });
+  // Their versions go after them: a stop between leaves versions of no file, never a file without its contents
+  if (dead.length) await (await import('./versions')).dropVersions(dead);
   return gone;
 }
 

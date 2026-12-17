@@ -10,7 +10,7 @@ import { newId } from '../../../lib/db/repo';
 import type { Conversation, MessageRecord, Origin } from '../../../lib/db/schema';
 import { conversations, currentId, draft, pathTo, updateConversation } from '../../../state/conversations';
 import { filesVersion } from '../../../state/stored';
-import { computed } from '@preact/signals';
+import { computed, effect } from '@preact/signals';
 import { registerDataLoader } from '../../../state/lifecycle';
 import { defineFeatureSettings } from '../../../state/feature-settings';
 import { booleanOf, fieldsOf, messageOf } from '../../../lib/parse';
@@ -41,8 +41,25 @@ import { showToast } from '../../../state/ui';
 import { noFile, noSkillFile, notText } from '../tools/context';
 import { resultScale } from '../../../lib/tools/caps';
 
-/** Let chat models work on the files of their working folder (the file tools), and check 3D models with preview_3d */
-export const fileSettings = defineFeatureSettings('files', (v) => ({ fileTools: booleanOf(fieldsOf(v).fileTools) ?? true, preview3d: booleanOf(fieldsOf(v).preview3d) ?? true }));
+/** Choices of how many of its latest versions each file keeps */
+export const VERSION_CHOICES = [2, 3, 5, 10, 20];
+
+/**
+ * Let chat models work on the files of their working folder (the file tools), check 3D models with preview_3d, and
+ * how many of its latest versions each file keeps
+ */
+export const fileSettings = defineFeatureSettings('files', (v) => {
+  const f = fieldsOf(v);
+  return { fileTools: booleanOf(f.fileTools) ?? true, preview3d: booleanOf(f.preview3d) ?? true, versions: VERSION_CHOICES.find((n) => n === f.versions) ?? fdb.VERSIONS_KEPT };
+});
+effect(() => fdb.keepVersions(fileSettings.value.value.versions));
+
+/** Keep this many of each file's latest versions; fewer than before lets the older ones go now */
+export async function saveVersions(n: number): Promise<void> {
+  const fewer = n < fileSettings.value.value.versions;
+  await fileSettings.save({ versions: n });
+  if (fewer) await fdb.trimVersions();
+}
 
 /**
  * Keep what was fetched, as it is, in the conversation's working folder (so its tools can reach it): a text file as
@@ -354,7 +371,10 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
       attachments,
       at: (path) => inDirAt(dir(), path),
       async text(f, previous) {
-        if (previous) return fdb.readText(f.id, 'previous');
+        if (previous) {
+          const c = f.previous && (await fdb.readVersion(f.id, f.previous.at));
+          return typeof c === 'string' ? c : '';
+        }
         const text = await textOf(f);
         modelRead(f);
         return text;

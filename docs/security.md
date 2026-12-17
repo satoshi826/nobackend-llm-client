@@ -122,7 +122,7 @@ Without a passphrase, keys and data are stored as they are. With one:
 - ids, creation and update times, the pinned flag of conversations, and the links between records (which message answers which, which file belongs to which skill); a file's folder, name and kind (file or folder) are encrypted, so the shape of the Files tab's tree is not in the clear;
 - skill names;
 - the files the user keeps in a folder they picked (Settings → Files), or backs up to one (Settings → Privacy and data): they are in it as they are, for other apps to open; the passphrase only locks the app over them;
-- for each file, how many contents it keeps (an earlier version, a thumbnail), whose encrypted sizes show roughly how large it is;
+- for each file, how many versions it keeps, when each was saved, and which versions share a content (a key made with a secret kept encrypted, which tells nothing of the content), and a thumbnail; their encrypted sizes show roughly how large each is;
 - the size of each encrypted record, which shows roughly how long each message is;
 - the usage log: time, provider, model, kind of request, tokens, cost and conversation id of each request;
 - the time of each entry of the fetch log;

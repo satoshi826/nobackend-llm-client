@@ -5,7 +5,7 @@ import 'fake-indexeddb/auto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it } from 'vitest';
 import * as repo from './repo';
-import { listFiles, listFolders, readBytes, readText } from './files';
+import { listFiles, listFolders, readBytes, readText, readVersion } from './files';
 import { folderPath, resetCatalog } from './catalog';
 import { listSkillFiles, readSkillFileData } from './skills';
 import { EXPORT_VERSION, importBackup } from './export';
@@ -71,7 +71,8 @@ describe('backups of every released version', () => {
     const map = files.find((f) => f.id === 'map-1')!;
     expect(map.previous).toMatchObject({ by: 'model' });
     expect([...new Uint8Array(await (await readBytes('map-1'))!.arrayBuffer())].at(-1)).toBe(2);
-    expect([...new Uint8Array(await (await readBytes('map-1', 'previous'))!.arrayBuffer())].at(-1)).toBe(1);
+    const before = await readVersion('map-1', map.previous!.at);
+    expect(before instanceof Blob && [...new Uint8Array(await before.arrayBuffer())].at(-1)).toBe(1);
     const skillFiles = await listSkillFiles('s-1');
     expect(skillFiles.map((f) => [f.path, f.mime])).toEqual([['reference/places.md', 'text/markdown'], ['scripts/route.js', 'text/javascript']]);
     expect(await (await readSkillFileData(skillFiles[0]!.id))!.text()).toBe('# Places\nKyoto, Nara');

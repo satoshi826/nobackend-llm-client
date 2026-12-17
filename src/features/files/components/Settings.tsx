@@ -1,11 +1,11 @@
 // Settings → ファイル
 import { useEffect, useState } from 'preact/hooks';
 import { Group, PermissionRow, Row, ToggleRow } from '../../../components/settings/settings-ui';
-import { Button, Icon } from '../../../components/ui';
+import { Button, Icon, Select } from '../../../components/ui';
 import { DELETE_FILES, FILE_TOOLS, FILE_TOOLS_DEFAULT, PREVIEW_PAGE } from '../tools';
 import { saveSettings, settings } from '../../../state/settings';
 import { TRASH_DAYS } from '../../../lib/db/trash';
-import { allowFolder, canKeepInFolder, fileSettings, filesFolder, folderAccess, folderChoice, moveToBrowser, moveToFolder, moving, showInFinder } from '../state';
+import { allowFolder, canKeepInFolder, fileSettings, saveVersions, VERSION_CHOICES, filesFolder, folderAccess, folderChoice, moveToBrowser, moveToFolder, moving, showInFinder } from '../state';
 import { formatDateTime, formatNumber } from '../../../lib/i18n';
 import { copyState, takeOverCopy } from '../../../state/folder-copy';
 import { t } from '../messages';
@@ -45,6 +45,22 @@ export function FilesSettings() {
             help={t('settings.preview3dHelp')}
           />
         </ToggleRow>
+      </Group>
+      <Group>
+        <Row
+          label={t('settings.versions')}
+          hint={t('settings.versionsHint')}
+          help={t('settings.versionsHelp')}
+          control={
+            <Select aria-label={t('settings.versions')} value={String(fileSettings.value.value.versions)} onChange={(e) => void saveVersions(Number(e.currentTarget.value))}>
+              {VERSION_CHOICES.map((n) => (
+                <option key={n} value={n}>
+                  {t('settings.versionsOption', { n: formatNumber(n) })}
+                </option>
+              ))}
+            </Select>
+          }
+        />
       </Group>
       {/* Where the browser forgets a folder's leave, the files stay in the app (a folder is a backup: Settings → Privacy and data) */}
       {canKeepInFolder ? (

@@ -3,7 +3,7 @@
 // refused whole when a file changed after the line read it.
 import 'fake-indexeddb/auto';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createFile, listFiles, makeFolder, newFile, readBytes, readText, readThumb, setText, storeBytes } from '../../lib/db/files';
+import { createFile, listFiles, makeFolder, newFile, readText, readThumb, readVersion, setText, storeBytes } from '../../lib/db/files';
 import { atPath, folderAt, folderPath, resetCatalog, tree, userFs } from '../../lib/db/catalog';
 import { db, type Conversation, type MessageRecord } from '../../lib/db/schema';
 import { putConversation } from '../../lib/db/repo';
@@ -707,7 +707,8 @@ describe("bash on skills' files and images", () => {
     expect(atPath('trip/hero.png')).toMatchObject({ id: 'hero', mime: 'image/png', kind: 'image', bytes: 6 });
     expect([...new Uint8Array(await (await readThumb('hero'))!.arrayBuffer())]).toEqual([...png]);
     // The JPEG is the one before, for undo
-    expect([...new Uint8Array(await (await readBytes('hero', 'previous'))!.arrayBuffer())]).toEqual([...jpeg]);
+    const before = await readVersion('hero', atPath('trip/hero.png')!.previous!.at);
+    expect(before instanceof Blob && [...new Uint8Array(await before.arrayBuffer())]).toEqual([...jpeg]);
     // A text written over it makes it a text file; an image copied over a text, an image again
     await (await bash(c, 'echo x > hero.png')).run();
     expect(atPath('trip/hero.png')).toMatchObject({ id: 'hero', mime: 'text/plain', kind: 'text', bytes: 2 });

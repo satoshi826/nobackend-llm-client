@@ -1,172 +1,14 @@
 // A path, one segment further
 import { BALLS, EMITTER, FOG, HEADER, LIGHT_WORDS, MATERIAL, PUNCTUAL } from '../../layout.ts';
-import { FEATURE_ANISOTROPY, FEATURE_AREA, FEATURE_BACKGROUND, FEATURE_CACHE, FEATURE_CAUSTICS, FEATURE_CAUSTIC_LAMPS, FEATURE_COAT, FEATURE_COAT_NORMAL, FEATURE_DIFFUSE_TRANSMISSION, FEATURE_DISPERSION, FEATURE_ENVIRONMENT, FEATURE_FOG, FEATURE_IRIDESCENCE, FEATURE_LAYER_MAPS, FEATURE_METAL, FEATURE_NORMALS, FEATURE_PANES, FEATURE_PUNCTUAL, FEATURE_SCATTER, FEATURE_SHEEN, FEATURE_SIDES, FEATURE_SPECULAR, FEATURE_TINT, FEATURE_TRANSMISSION } from '../../prepare.ts';
+import { FEATURE_AREA, FEATURE_BACKGROUND, FEATURE_CACHE, FEATURE_CAUSTICS, FEATURE_CAUSTIC_LAMPS, FEATURE_COAT, FEATURE_DIFFUSE_TRANSMISSION, FEATURE_DISPERSION, FEATURE_ENVIRONMENT, FEATURE_FOG, FEATURE_PANES, FEATURE_PUNCTUAL, FEATURE_SCATTER, FEATURE_SIDES, FEATURE_TRANSMISSION } from '../../prepare.ts';
 import { WAVELENGTHS } from '../../spectrum.ts';
 import * as rng from '../../rng.ts';
 import { MEDIUM_EVENTS } from './media.ts';
 import { GATHERED, GATHERING } from './photons.ts';
-import { f32, has, u32, vec2f, vec3f, vec4f } from './storage.ts';
+import { f32, has, u32, vec3f, vec4f } from './storage.ts';
 
 /** The most surfaces a path scatters at (RenderOptions.maxBounces): its count has 7 bits of the path's state */
 export const MAX_BOUNCES = 127;
-
-/**
- * From a point a ray hit (sp, with its normals ns and ng, and its glass: glass, ior, thin) and the ray's direction:
- * the surface as the lobes take it (surface), its frame (tangent, bitangent, ns) and the direction back along the ray
- * in that frame (wo). Text, not a function: the path's kernel has it in place, and the light's kernel (LIGHT) in a
- * function of its own. `fail` is what to do where the ray came from under the surface.
- */
-export const SHADING = (fail: string): string => /* wgsl */ `
-  // Where the shading normal is not the triangle's own it may face away from where the path came, or send the path
-  // under the true surface. Ending the path there darkens bumpy and smooth surfaces. Instead the normal that faces
-  // away is mirrored in the true surface, and so is a direction that goes under it: no light is lost.
-  let mitsuba = params.mitsuba != 0u;
-  let bent = ${has(FEATURE_NORMALS)} && !mitsuba;
-  if (bent && !(dot(-direction, ns) > 0.0)) { ns = ng * (2.0 * dot(ns, ng)) - ns; }
-  // Two unit vectors that make a right-handed frame with ns (Duff et al. 2017)
-  let sgn = select(-1.0, 1.0, ns.z >= 0.0);
-  let fa = -1.0 / (sgn + ns.z);
-  let fb = ns.x * ns.y * fa;
-  var tangent = vec3f(1.0 + sgn * ns.x * ns.x * fa, sgn * fb, -sgn * ns.x);
-  var bitangent = vec3f(fb, sgn + ns.y * ns.y * fa, -ns.y);
-  let alpha = max(sp.roughness * sp.roughness, 1e-3);
-  var alphaX = alpha;
-  // The roughness the tables are read at: with two alphas, the one whose alpha squared is the mean of their squares
-  var rough = sqrt(alpha);
-  if (${has(FEATURE_ANISOTROPY)}) {
-    var strength = ${f32('sp.material', MATERIAL.anisotropy)};
-    var angle = ${f32('sp.material', MATERIAL.anisotropyRotation)};
-    if (${has(FEATURE_LAYER_MAPS)}) {
-      let texture = ${u32('sp.material', MATERIAL.anisotropyTexture)};
-      if (texture != 0u) {
-        let sampled = layerAt(texture, sp, true).rgb;
-        strength *= sampled.b;
-        angle += atan2(sampled.g * 2.0 - 1.0, sampled.r * 2.0 - 1.0);
-      }
-    }
-    let t = sp.along - ns * dot(sp.along, ns);
-    if (strength > 0.0 && dot(t, t) > 0.0) {
-      // The frame's x along the direction the facets are rougher in: the texture's u turned by the material's angle
-      let u = normalize(t);
-      tangent = u * cos(angle) + cross(ns, u) * sin(angle);
-      bitangent = cross(ns, tangent);
-      alphaX = mix(alpha, 1.0, strength * strength);
-      rough = sqrt(sqrt(0.5 * (alphaX * alphaX + alpha * alpha)));
-    }
-  }
-  let wo = vec3f(dot(-direction, tangent), dot(-direction, bitangent), dot(-direction, ns));
-  if (!(wo.z > 0.0)) { ${fail} }
-  // once, edge and mean
-  var albedo = vec3f(1.0, 0.0, 1.0);
-  if (${has(FEATURE_SPECULAR | FEATURE_METAL | FEATURE_TRANSMISSION)}) { albedo = entriesAt(wo.z, rough).xyw; }
-  let inside = !thin && !sp.front;
-  var through = albedo.x;
-  if (${has(FEATURE_TRANSMISSION)} && glass.w > 0.0) {
-    if (thin) { through = albedoAt(wo.z, sqrt(thinAlpha(alpha, ior))).x; } else { through = glassAt(wo.z, rough, ior, inside); }
-  }
-  var specular = ${f32('sp.material', MATERIAL.specular)};
-  var tint = vec3f(1.0);
-  // The numbers + 1 of the layers' textures
-  var coatMaps = vec4u(0u);
-  var layerMaps = vec4u(0u);
-  if (${has(FEATURE_LAYER_MAPS)}) {
-    coatMaps = bitcast<vec4u>(${vec4f('sp.material', MATERIAL.clearcoatTexture)});
-    layerMaps = bitcast<vec4u>(${vec4f('sp.material', MATERIAL.specularTexture)});
-    if (layerMaps.x != 0u) { specular *= layerAt(layerMaps.x, sp, true).a; }
-    if (layerMaps.y != 0u) { tint = layerAt(layerMaps.y, sp, false).rgb; }
-  }
-  var f0 = vec3f(0.04 * specular);
-  if (${has(FEATURE_TINT)}) {
-    let head = (${f32('sp.material', MATERIAL.ior)} - 1.0) / (${f32('sp.material', MATERIAL.ior)} + 1.0);
-    f0 = min(${vec3f('sp.material', MATERIAL.specularColor)} * tint * (head * head), vec3f(1.0)) * specular;
-  }
-  var coat = vec4f(0.0, 1.0, 1.0, 0.0);
-  var coatNormal = vec3f(0.0, 0.0, 1.0);
-  if (${has(FEATURE_COAT)}) {
-    var strength = ${f32('sp.material', MATERIAL.clearcoat)};
-    var rough = ${f32('sp.material', MATERIAL.clearcoatRoughness)};
-    if (coatMaps.x != 0u) { strength *= layerAt(coatMaps.x, sp, true).r; }
-    if (coatMaps.y != 0u) { rough *= layerAt(coatMaps.y, sp, true).g; }
-    let coatAlpha = max(rough * rough, 1e-3);
-    var coatCos = wo.z;
-    if (${has(FEATURE_COAT_NORMAL)}) {
-      // The coat's own normal in the frame, mirrored in the true surface as ns is where it faces away; no coat
-      // where it still does
-      var n = sp.coatNormal;
-      if (!mitsuba && !(dot(-direction, n) > 0.0)) { n = ng * (2.0 * dot(n, ng)) - n; }
-      coatNormal = vec3f(dot(n, tangent), dot(n, bitangent), dot(n, ns));
-      coatCos = dot(wo, coatNormal);
-      if (!(coatCos > 0.0)) {
-        strength = 0.0;
-        coatCos = 1.0;
-      }
-    }
-    coat = vec4f(strength, coatAlpha, albedoAt(coatCos, sqrt(coatAlpha)));
-  }
-  var mirror = sp.base;
-  var glassFilm = vec4f(0.0);
-  if (${has(FEATURE_IRIDESCENCE)}) {
-    var film = ${vec2f('sp.material', MATERIAL.iridescence)};
-    if (layerMaps.w != 0u) { film.x *= layerAt(layerMaps.w, sp, true).r; }
-    if (film.x > 0.0) {
-      var thickness = ${f32('sp.material', MATERIAL.iridescenceThickness)};
-      if (${has(FEATURE_LAYER_MAPS)}) {
-        let texture = ${u32('sp.material', MATERIAL.iridescenceThicknessTexture)};
-        if (texture != 0u) { thickness = mix(${f32('sp.material', MATERIAL.iridescenceThicknessMinimum)}, thickness, layerAt(texture, sp, true).g); }
-      }
-      if (sp.metallic < 1.0) { f0 = mix(f0, filmF0(wo.z, f0, film.y, thickness), film.x); }
-      if (sp.metallic > 0.0) { mirror = mix(mirror, filmF0(wo.z, mirror, film.y, thickness), film.x); }
-      // Over glass, seen from outside: what the glass reflects head-on, made over by the film
-      if (${has(FEATURE_TRANSMISSION)} && glass.w > 0.0 && sp.metallic < 1.0 && !inside) {
-        let head = (ior - 1.0) / (ior + 1.0);
-        glassFilm = vec4f(filmF0(wo.z, vec3f(head * head), film.y, thickness), film.x);
-      }
-    }
-  }
-  var sheen = vec4f(0.0);
-  var sheenAlbedo = 0.0;
-  if (${has(FEATURE_SHEEN)}) {
-    sheen = vec4f(${vec3f('sp.material', MATERIAL.sheenColor)}, ${f32('sp.material', MATERIAL.sheenRoughness)});
-    if (coatMaps.z != 0u) { sheen = vec4f(sheen.rgb * layerAt(coatMaps.z, sp, false).rgb, sheen.w); }
-    if (coatMaps.w != 0u) { sheen.w *= layerAt(coatMaps.w, sp, true).a; }
-    sheenAlbedo = entriesAt(wo.z, max(sheen.w, 0.07)).z;
-  }
-  var reflects = sp.base;
-  var crosses = vec3f(0.0);
-  if (${has(FEATURE_DIFFUSE_TRANSMISSION)}) {
-    // The share of the diffuse part that leaves on the far side, and its colour
-    var share = ${f32('sp.material', MATERIAL.diffuseTransmission)};
-    var colour = ${vec3f('sp.material', MATERIAL.diffuseTransmissionColor)};
-    let maps = bitcast<vec4u>(${vec4f('sp.material', MATERIAL.diffuseTransmissionTexture)});
-    if (maps.x != 0u) { share *= layerAt(maps.x, sp, true).a; }
-    if (maps.y != 0u) { colour *= layerAt(maps.y, sp, false).rgb; }
-    reflects = sp.base * (1.0 - share);
-    crosses = colour * share;
-  }
-  var transmission = glass.w;
-  if (${has(FEATURE_SCATTER)}) {
-    let medium = ${vec4f('sp.material', MATERIAL.scatterColor)};
-    if (thin && glass.w > 0.0 && medium.w > 0.0) {
-      // A thin wall that scatters: the share 'strength' of its glass sends light on as the diffuse part does, in the
-      // colour after many scatterings, the share (1 + g) / 2 of it to the far side
-      var strength = medium.w;
-      var colour = medium.xyz;
-      let maps = bitcast<vec4u>(${vec4f('sp.material', MATERIAL.diffuseTransmissionTexture)});
-      if (maps.z != 0u) { colour *= layerAt(maps.z, sp, false).rgb; }
-      if (maps.w != 0u) { strength *= layerAt(maps.w, sp, true).a; }
-      let g = ${f32('sp.material', MATERIAL.scatterAnisotropy)};
-      let moved = glass.w * strength;
-      transmission = glass.w - moved;
-      // What the diffuse part had, and what it gets, over all it has now
-      let opaque = 1.0 - transmission;
-      if (opaque > 0.0) {
-        reflects = (reflects * (1.0 - glass.w) + colour * (moved * 0.5 * (1.0 - g))) / opaque;
-        crosses = (crosses * (1.0 - glass.w) + colour * (moved * 0.5 * (1.0 + g))) / opaque;
-      }
-    }
-  }
-  let surface = Surface(sp.base, sp.metallic, alpha, specular, f0, albedo.x, albedo.y, mitsuba, transmission, select(ior, 1.0 / ior, inside), thin, through, coat.x, coat.y, coat.z, coat.w, coatNormal, sheen, sheenAlbedo, mirror, glassFilm, alphaX, albedo.z, reflects, crosses);
-`;
 
 export const PATH = /* wgsl */ `
 // Takes the path over the surface its ray has hit. lamps: the ways to a light from there (lit() looks along them):
@@ -320,7 +162,6 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
   }
   let sp = surfaceAt(hit, direction);
   let ng = sp.ng;
-  var ns = sp.ns;
   // A segment that ends on the back of a solid that scatters inside ran inside it (FEATURE_SCATTER): the path may
   // scatter on the way instead of meeting the surface. Light is not looked for where it scatters (the solid's own
   // surface would hide it); the surface finds it where the path meets it from inside.
@@ -435,7 +276,9 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
     link = causticLink(sp.material);
   }
 
-${SHADING('return false;')}  let pos = origin + direction * hit.t;
+  var shading = shadingAt(sp, glass, ior, thin, direction);
+  if (!shading.ok) { return false; }
+  let pos = origin + direction * hit.t;
   let dim = ${rng.DIM_BOUNCE}u + bounce * ${rng.DIMS_PER_BOUNCE}u;
   // Where the path is now, whether it goes on or not: the ways to a light start here too
   (*path).origin = pos;
@@ -443,14 +286,14 @@ ${SHADING('return false;')}  let pos = origin + direction * hit.t;
   (*path).triangle = hit.triangle;
   // Whether light from the far side of the surface counts: glass lets it through, and so may the diffuse part
   var farSide = ${has(FEATURE_TRANSMISSION)} && glass.w > 0.0;
-  if (${has(FEATURE_DIFFUSE_TRANSMISSION)}) { farSide = farSide || luminance(surface.crosses) > 0.0; }
+  if (${has(FEATURE_DIFFUSE_TRANSMISSION)}) { farSide = farSide || luminance(shading.surface.crosses) > 0.0; }
   if (${has(FEATURE_PANES)} && pane) { farSide = false; }
 
   // A rough surface the path saw through links only, and every rough surface after it: the light that came to it from
   // a lamp through links is the photons' (gathered), and so is what the path finds from here through links only to a
   // lamp they cover.
   if (${has(FEATURE_CAUSTICS)} && !link && (share == ${GATHERING}u || share == ${GATHERED}u)) {
-    (*path).radiance += (*path).throughput * gathered(pos, ng, surface, tangent, bitangent, ns, bent, wo, ((*path).bounce >> 7u) & 0xffu, bounce);
+    (*path).radiance += (*path).throughput * gathered(pos, &shading, ((*path).bounce >> 7u) & 0xffu, bounce);
     share = ${GATHERED}u;
   }
 
@@ -461,7 +304,7 @@ ${SHADING('return false;')}  let pos = origin + direction * hit.t;
     let picked = skySample(sky, random(key, index, dim + ${rng.DIM_LIGHT_U}u), random(key, index, dim + ${rng.DIM_LIGHT_V}u));
     let wi = fromSky(picked.xyz);
     if (picked.w > 0.0 && (dot(wi, ng) > 0.0 || farSide)) {
-      let bsdf = scatter(surface, tangent, bitangent, ns, ng, bent, wo, wi);
+      let bsdf = scatter(&shading, wi);
       let lightPdf = picked.w * skyShare;
       // After a link the light's kernel has a share of it, where it covers the sky
       var own = 1.0;
@@ -499,7 +342,7 @@ ${SHADING('return false;')}  let pos = origin + direction * hit.t;
       if (cosLight < 0.0) { cosLight = select(0.0, -cosLight, (sides & 2u) != 0u); } else if ((sides & 1u) == 0u) { cosLight = 0.0; }
     }
     if (cosLight > 0.0 && (dot(wi, ng) > 0.0 || farSide)) {
-      let bsdf = scatter(surface, tangent, bitangent, ns, ng, bent, wo, wi);
+      let bsdf = scatter(&shading, wi);
       let lightPdf = luminance(${vec3f('lb', EMITTER.emission)}) * dist * dist / (totalPower * cosLight);
       // After a link the light's kernel has a share of an emitting triangle, where it covers those
       var ownSurface = 1.0;
@@ -550,7 +393,7 @@ ${SHADING('return false;')}  let pos = origin + direction * hit.t;
       if (!farSide && !(dot(light.wi, ng) > 0.0)) { chosen = 0.0; }
     }
     if (chosen > 0.0) {
-      let bsdf = scatter(surface, tangent, bitangent, ns, ng, bent, wo, light.wi);
+      let bsdf = scatter(&shading, light.wi);
       var amount = total / chosen;
       if (disc > 0.0) { amount *= 2.0 / (2.0 - disc) * powerHeuristic(0.5 / (PI * disc), bsdf.pdf); }
       // After a link the light's kernel has a share of it
@@ -571,16 +414,16 @@ ${SHADING('return false;')}  let pos = origin + direction * hit.t;
   }
 
   // The direction to go on in
-  let wiLocal = sampleBsdf(surface, wo, random(key, index, dim + ${rng.DIM_LOBE}u), random(key, index, dim + ${rng.DIM_BSDF_U}u), random(key, index, dim + ${rng.DIM_BSDF_V}u));
+  let wiLocal = sampleBsdf(shading.surface, shading.wo, random(key, index, dim + ${rng.DIM_LOBE}u), random(key, index, dim + ${rng.DIM_BSDF_U}u), random(key, index, dim + ${rng.DIM_BSDF_V}u));
   if (wiLocal.z == 0.0 || (${has(FEATURE_PANES)} && pane && wiLocal.z < 0.0)) { return false; }
-  var wi = tangent * wiLocal.x + bitangent * wiLocal.y + ns * wiLocal.z;
+  var wi = shading.tangent * wiLocal.x + shading.bitangent * wiLocal.y + shading.ns * wiLocal.z;
   // A reflected direction leaves above the true surface, one through glass below it
   let above = dot(wi, ng);
   if (!(above * wiLocal.z > 0.0)) {
-    if (!(bent && above != 0.0)) { return false; }
+    if (!(shading.bent && above != 0.0)) { return false; }
     wi -= ng * (2.0 * above);
   }
-  let bsdf = scatter(surface, tangent, bitangent, ns, ng, bent, wo, wi);
+  let bsdf = scatter(&shading, wi);
   if (!(bsdf.pdf > 0.0)) { return false; }
   (*path).throughput *= bsdf.value / bsdf.pdf;
   // The density the light's kernel's share of what is found after a link is weighed against; after a link, that the

@@ -1,7 +1,6 @@
 import { BALL, BALLS, EMITTER, FOG, HEADER, LIGHT_WORDS, MATERIAL, PUNCTUAL } from '../../layout.ts';
 import { CAUSTIC_BALLS, FEATURE_CAUSTIC_LAMPS, FEATURE_DISPERSION, FEATURE_ENVIRONMENT, FEATURE_FOG, FEATURE_LENS, FEATURE_PANES, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_TRANSMISSION } from '../../prepare.ts';
 import { WAVELENGTHS } from '../../spectrum.ts';
-import { SHADING } from './path.ts';
 import { GATHER_SLOTS, PHOTON, PHOTON_WORDS, SLOT, SLOT_WORDS } from './photons.ts';
 import { GROUP, f32, has, plus, u32, vec3f, vec4f } from './storage.ts';
 
@@ -91,28 +90,19 @@ fn aimFrom(start: vec3f, pick: f32, u1: f32, u2: f32) -> Aimed {
   return Aimed(direction, 2.0 * PI * sum / f32(count));
 }
 
-// A surface as the path's kernel would have it for a ray that arrived along 'direction'
-struct Shaded {
-  ok: bool,
-  surface: Surface,
-  tangent: vec3f,
-  bitangent: vec3f,
-  ns: vec3f,
-  ng: vec3f,
-  wo: vec3f,
-  bent: bool,
+// A surface the path meets, for a ray that arrived along 'direction': its shading as the path's kernel would have it
+// with the path's wavelength, whether it is a link, its glass, whether that is a thin wall, and whether the ray met
+// its front
+struct Met {
+  shading: Shading,
   link: bool,
   glass: vec4f,
   thin: bool,
   front: bool,
 }
 
-fn shadeFor(hit: Hit, direction: vec3f) -> Shaded {
-  var out: Shaded;
-  out.ok = false;
+fn surfaceMet(hit: Hit, direction: vec3f) -> Met {
   let sp = surfaceAt(hit, direction);
-  let ng = sp.ng;
-  var ns = sp.ns;
   var glass = vec4f(0.0);
   var ior = 1.5;
   var thin = true;
@@ -125,20 +115,7 @@ fn shadeFor(hit: Hit, direction: vec3f) -> Shaded {
     let spread = ${f32('sp.material', MATERIAL.dispersionSpread)};
     if (spread > 0.0) { ior = max(ior + 2.0 * spread * WAVELENGTHS[lightWave - 1u].w, 1.0001); }
   }
-  out.ng = ng;
-  out.glass = glass;
-  out.thin = thin;
-  out.front = sp.front;
-  out.link = causticLink(sp.material);
-${SHADING('return out;')}
-  out.ok = true;
-  out.surface = surface;
-  out.tangent = tangent;
-  out.bitangent = bitangent;
-  out.ns = ns;
-  out.wo = wo;
-  out.bent = bent;
-  return out;
+  return Met(shadingAt(sp, glass, ior, thin, direction), causticLink(sp.material), glass, thin, sp.front);
 }
 
 fn splat(pixel: u32, value: vec3f, noise: u32) {
@@ -430,8 +407,9 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
     }
     let pos = origin + direction * hit.t;
     let toLight = -direction;
-    let a = shadeFor(hit, direction);
-    if (a.glass.w > 0.0 && !a.thin && !a.front) { beta *= exp(-a.glass.xyz * hit.t); }
+    let met = surfaceMet(hit, direction);
+    var a = met.shading;
+    if (met.glass.w > 0.0 && !met.thin && !met.front) { beta *= exp(-met.glass.xyz * hit.t); }
     let cosIn = max(abs(dot(toLight, a.ng)), 1e-4);
     if (links == 0u && point) {
       // As punctualAt has a point's light: none past its range, and no brighter than at 10 cm
@@ -442,7 +420,7 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
       }
       beta *= min(1.0, far * far / 0.01);
     }
-    if (links >= 1u && !a.link) {
+    if (links >= 1u && !met.link) {
       // Joined to the eye: the pixel the point shows in, and what the path's kernel would make of this light there.
       // With a lens, to a point of it: the pixel is where the ray from there through the point meets the plane kept
       // sharp, as the pinhole sees that place.
@@ -466,9 +444,9 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
         let px = (across + 1.0) * 0.5;
         let py = (1.0 + down) * 0.5;
         if (px >= 0.0 && px < 1.0 && py >= 0.0 && py < 1.0) {
-          let c = shadeFor(hit, -we);
+          var c = surfaceMet(hit, -we).shading;
           if (c.ok) {
-            let bsdf = scatter(c.surface, c.tangent, c.bitangent, c.ns, c.ng, c.bent, c.wo, toLight);
+            let bsdf = scatter(&c, toLight);
             rayKey += 1u;
             var open = false;
             var panes = vec3f(1.0);
@@ -495,13 +473,13 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
         }
       }
     }
-    if (!a.link) {
+    if (!met.link) {
       // The first rough surface after links: the photon is left here for the paths that see it through links
       if (straight && links >= 1u && a.ok) { leavePhoton(nth, pos, toLight, a.ng, beta * gather, links); }
       straight = false;
     }
     // A lamp's light that meets a rough surface first is the path's kernel's alone
-    if (!a.ok || (links == 0u && !a.link)) { break; }
+    if (!a.ok || (links == 0u && !met.link)) { break; }
     let dim = 8u + links * 8u;
     let wiLocal = sampleBsdf(a.surface, a.wo, random(sequence, sample, dim + 2u), random(sequence, sample, dim), random(sequence, sample, dim + 1u));
     if (wiLocal.z == 0.0 || (${has(FEATURE_PANES)} && pane && wiLocal.z < 0.0)) { break; }
@@ -511,12 +489,12 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
       if (!(a.bent && above != 0.0)) { break; }
       wi -= a.ng * (2.0 * above);
     }
-    let sampled = scatter(a.surface, a.tangent, a.bitangent, a.ns, a.ng, a.bent, a.wo, wi);
+    let sampled = scatter(&a, wi);
     if (!(sampled.pdf > 0.0)) { break; }
     // What the path's kernel makes of light from toLight for a ray that arrived against wi: its own surface there
-    let b = shadeFor(hit, -wi);
+    var b = surfaceMet(hit, -wi).shading;
     if (!b.ok) { break; }
-    let back = scatter(b.surface, b.tangent, b.bitangent, b.ns, b.ng, b.bent, b.wo, toLight);
+    let back = scatter(&b, toLight);
     // From a light without a size: what the path's kernel's density of looking for it from this first link is
     // weighed against (punctualDensity)
     if (links == 0u && punctual) { density = back.pdf * select(sunDensity(pos, direction), aimDensity(start, direction) / dot(pos - start, pos - start), point); }

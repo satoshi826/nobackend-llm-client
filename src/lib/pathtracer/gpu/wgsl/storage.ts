@@ -161,7 +161,7 @@ var<private> rayStart: f32;
 var<private> passPanes: bool;
 var<private> passed: vec3f;
 // The light's kernel: the row of WAVELENGTHS + 1 its path carries since it met glass that bends colours apart (0: all
-// colours; FEATURE_DISPERSION), by which shadeFor bends it
+// colours; FEATURE_DISPERSION), by which the light's kernel bends it (surfaceMet)
 var<private> lightWave: u32;
 // Surfaces with one side (FEATURE_SIDES) are not there for a ray that meets them from the other, and a ray back the
 // same way meets that side: the picture is what the path's kernel sees, so a path of the light's kernel that passed

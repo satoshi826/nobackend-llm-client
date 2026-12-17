@@ -1,7 +1,7 @@
 // The surface: its lobes, their values, densities and samples (cpu/bsdf.ts)
 import { ALBEDO_SIZE, GLASS, GLASS_IORS, GLASS_IOR_STEP, GLASS_SIZE } from '../../albedo.ts';
 import { HEADER } from '../../layout.ts';
-import { FEATURE_ANISOTROPY, FEATURE_COAT, FEATURE_COAT_NORMAL, FEATURE_DIFFUSE_TRANSMISSION, FEATURE_IRIDESCENCE, FEATURE_METAL, FEATURE_NORMALS, FEATURE_SHEEN, FEATURE_SPECULAR, FEATURE_TRANSMISSION } from '../../prepare.ts';
+import { FEATURE_ANISOTROPY, FEATURE_COAT, FEATURE_COAT_NORMAL, FEATURE_DIFFUSE_TRANSMISSION, FEATURE_IRIDESCENCE, FEATURE_METAL, FEATURE_SHEEN, FEATURE_SPECULAR, FEATURE_TRANSMISSION } from '../../prepare.ts';
 import { has } from './storage.ts';
 
 export const BSDF = /* wgsl */ `
@@ -470,7 +470,7 @@ fn sampleBsdf(s: Surface, wo: vec3f, uLobe: f32, u1: f32, u2: f32) -> vec3f {
   let chance = coatChance(s);
   if (uLobe >= chance) { return sampleUnderCoat(s, wo, (uLobe - chance) / (1.0 - chance), u1, u2); }
   if (${has(FEATURE_COAT_NORMAL)}) {
-    // In a frame about the coat's normal, as SHADING makes one about ns
+    // In a frame about the coat's normal, as shadingAt makes one about ns
     let n = s.coatNormal;
     let sgn = select(-1.0, 1.0, n.z >= 0.0);
     let fa = -1.0 / (sgn + n.z);
@@ -533,24 +533,5 @@ fn sampleUnder(s: Surface, wo: vec3f, uLobe: f32, u1: f32, u2: f32) -> vec3f {
     }
   }
   return cosineWeighted(u1, u2);
-}
-
-// What the surface sends towards wo of the light from wi (in world space), and the density of wi. A direction counts
-// where it leaves on wi's side of the true surface; with 'bent', the direction on the other side that is mirrored to
-// wi counts too.
-fn scatter(s: Surface, tangent: vec3f, bitangent: vec3f, ns: vec3f, ng: vec3f, bent: bool, wo: vec3f, wi: vec3f) -> Bsdf {
-  let side = dot(wi, ng);
-  let local = vec3f(dot(wi, tangent), dot(wi, bitangent), dot(wi, ns));
-  var bsdf = Bsdf(vec3f(0.0), 0.0);
-  if (local.z * side > 0.0) { bsdf = evalBsdf(s, wo, local); }
-  if (${has(FEATURE_NORMALS)} && bent) {
-    let across = wi - ng * (2.0 * side);
-    let other = vec3f(dot(across, tangent), dot(across, bitangent), dot(across, ns));
-    if (other.z * side > 0.0) {
-      let mirrored = evalBsdf(s, wo, other);
-      bsdf = Bsdf(bsdf.value + mirrored.value, bsdf.pdf + mirrored.pdf);
-    }
-  }
-  return bsdf;
 }
 `;

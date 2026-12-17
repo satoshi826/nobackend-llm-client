@@ -13,6 +13,7 @@ import { MEDIA } from './media.ts';
 import { PATH } from './path.ts';
 import { PHOTONS } from './photons.ts';
 import { RANDOM } from './random.ts';
+import { SHADING } from './shading.ts';
 import { SKY } from './sky.ts';
 import { STORAGE } from './storage.ts';
 import { SURFACE } from './surface.ts';
@@ -20,4 +21,4 @@ import { TEXTURES } from './textures.ts';
 import { TRAVERSE } from './traverse.ts';
 
 /** Declarations and functions: everything but the entry point, so that a test can call the functions one by one */
-export const FUNCTIONS = STORAGE + RANDOM + TEXTURES + TRAVERSE + BSDF + CAUSTICS + MEDIA + SKY + CAMERA + SURFACE + PHOTONS + CACHE + PATH;
+export const FUNCTIONS = STORAGE + RANDOM + TEXTURES + TRAVERSE + BSDF + CAUSTICS + MEDIA + SKY + CAMERA + SURFACE + SHADING + PHOTONS + CACHE + PATH;

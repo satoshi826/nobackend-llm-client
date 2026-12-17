@@ -79,7 +79,7 @@ fn fromOct(packed: u32) -> vec3f {
 // slot's photon for all of its slot's. A path carrying a wavelength (wave) takes only photons of the same one, or of
 // none; a path that has scattered 'bounce' times only photons whose links leave the whole path within maxBounces, as
 // the path's kernel would find it.
-fn gathered(pos: vec3f, ng: vec3f, surface: Surface, tangent: vec3f, bitangent: vec3f, ns: vec3f, bent: bool, wo: vec3f, wave: u32, bounce: u32) -> vec3f {
+fn gathered(pos: vec3f, shading: ptr<function, Shading>, wave: u32, bounce: u32) -> vec3f {
   let r = params.radius;
   let here = vec3i(floor(pos / r));
   var sum = vec3f(0.0);
@@ -94,7 +94,7 @@ fn gathered(pos: vec3f, ng: vec3f, surface: Surface, tangent: vec3f, bitangent: 
     // The slot's photon: the one with the largest key, which is hash32 of its path's number in the stretch
     let at = ${GATHER_SLOTS * SLOT_WORDS}u + unhash32(photons[${plus('slot', SLOT.key)}]) * ${PHOTON_WORDS}u;
     let off = bitcast<vec3f>(vec3u(photons[${plus('at', PHOTON.position)}], photons[${plus('at', PHOTON.position + 1)}], photons[${plus('at', PHOTON.position + 2)}])) - pos;
-    if (!(dot(off, off) < r * r) || abs(dot(fromOct(photons[${plus('at', PHOTON.normal)}]), ng)) < ${GATHER_FACING}) { continue; }
+    if (!(dot(off, off) < r * r) || abs(dot(fromOct(photons[${plus('at', PHOTON.normal)}]), (*shading).ng)) < ${GATHER_FACING}) { continue; }
     let carried = photons[${plus('at', PHOTON.carried)}] & 0xffu;
     if (bounce + 1u + (photons[${plus('at', PHOTON.carried)}] >> 8u) > params.maxBounces) { continue; }
     var flux = bitcast<vec3f>(vec3u(photons[${plus('at', PHOTON.flux)}], photons[${plus('at', PHOTON.flux + 1)}], photons[${plus('at', PHOTON.flux + 2)}]));
@@ -109,8 +109,8 @@ fn gathered(pos: vec3f, ng: vec3f, surface: Surface, tangent: vec3f, bitangent: 
       flux = select(vec3f(0.0), flux * (${WAVELENGTHS.length}.0 / f32(span)) / weight, weight > vec3f(0.0));
     }
     let wi = fromOct(photons[${plus('at', PHOTON.toLight)}]);
-    let bsdf = scatter(surface, tangent, bitangent, ns, ng, bent, wo, wi);
-    sum += flux * bsdf.value * (f32(count) / max(abs(dot(wi, ng)), 1e-4));
+    let bsdf = scatter(shading, wi);
+    sum += flux * bsdf.value * (f32(count) / max(abs(dot(wi, (*shading).ng)), 1e-4));
   }
   return sum * params.gatherScale;
 }

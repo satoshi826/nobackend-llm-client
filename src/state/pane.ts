@@ -1,6 +1,7 @@
 // The pane beside the chat: a file of the conversation's work, opened from a card in the chat, shown next to it (on a
 // phone, in a sheet over the input box) while the user goes on talking. What it shows follows the file, not the
 // conversation: another conversation chosen keeps it. It is not a layer: it takes no place in the history
+import { signal } from '@preact/signals';
 import { nav, swap } from './motion';
 import { layoutWidth, pane, sheetStop, type SheetStop } from './ui';
 
@@ -40,8 +41,12 @@ export function keyboardUp() {
   sheetStop.value = 'bar';
 }
 
+/** Messages sent from the input box, counted: an editor in the pane cuts a version of what the user changed at each */
+export const sends = signal(0);
+
 /** A message was sent: a sheet folded for the keyboard stands at half again */
 export function messageSent() {
+  sends.value++;
   if (!foldedForKeyboard) return;
   foldedForKeyboard = false;
   if (pane.peek() && sheetStop.peek() === 'bar') sheetStop.value = 'half';

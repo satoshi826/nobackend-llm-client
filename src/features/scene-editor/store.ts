@@ -12,6 +12,7 @@ import { readModel, writeScene, makeShape, type PickedFile, type ReadModel } fro
 import { cancel, commit, record, redo, replace, startHistory, undo, type History } from '../../lib/scene/history';
 import { alongView, EMPTY_SCENE, materialsUnder, reachable, withoutObject, type CameraState, type SceneState, type Vec3 } from '../../lib/scene/model';
 import { NOTHING, only, within, type Selection } from '../../lib/scene/selection';
+import { mergeScenes, sameObjects, withDeclined, type Declined } from '../../lib/scene/merge';
 import { readHdr, type EnvironmentImage } from './three/environment';
 import { Models } from './three/models';
 
@@ -41,6 +42,8 @@ const picked = async (files: readonly File[]): Promise<PickedFile[]> => Promise.
 
 export class EditorStore {
   readonly history = signal<History<Present>>(startHistory({ scene: EMPTY_SCENE, selection: NOTHING }));
+  /** Whether an edit is under way (a drag), which a change from elsewhere waits for */
+  readonly editing = computed(() => this.history.value.step !== null);
   /** The scene as stored: what undo steps through and what is saved */
   readonly base = computed(() => this.history.value.present.scene);
   /** Where the animation is, in seconds (not part of the scene, nor of undo) */
@@ -199,32 +202,53 @@ export class EditorStore {
     });
   }
 
+  /** A file's scene, as a new asset beside those there (for reading a file again) */
+  private async readScene(files: readonly File[]): Promise<SceneState> {
+    const asset = `a${this.nextAsset++}`;
+    const model = await readModel(await picked(files), asset);
+    await this.models.add(asset, model.asset);
+    this.assets.set(asset, model.asset);
+    if (model.animation) await this.loadAnimator();
+    const { settings } = model;
+    return {
+      ...EMPTY_SCENE,
+      ...settings,
+      camera: settings.camera ?? this.base.value.camera,
+      assets: [asset],
+      objects: model.objects,
+      roots: model.roots,
+      materials: model.materials,
+      animation: model.animation ?? EMPTY_SCENE.animation
+    };
+  }
+
+  /** A new scene as one step of undo, the selection kept on the same objects (by their names) */
+  private take(next: SceneState): void {
+    const from = this.base.value;
+    const { ids, active } = this.selection.value;
+    const kept = sameObjects(from, next, ids);
+    const keptActive = active === null ? [] : sameObjects(from, next, [active]);
+    this.history.value = record(this.history.value, { scene: next, selection: { ids: kept, active: keptActive[0] ?? kept[0] ?? null } }, null);
+    this.models.sync(this.state);
+  }
+
   /**
-   * The scene read again from its file, changed elsewhere (by a model, beside a chat): one step of undo, which takes it
-   * back. The view stays where it looks from, and the selection keeps what is still there
+   * The scene a model wrote to its file, with what the user changed since `since` (the scene the model last knew) put
+   * back in (lib/scene/merge.ts), as one step of undo. Gives the model's scene as read, and its changes declined
+   * because the user changed the same values; nothing if the file could not be read
    */
-  async reload(files: readonly File[]): Promise<void> {
-    await this.loading(async () => {
-      const asset = `a${this.nextAsset++}`;
-      const model = await readModel(await picked(files), asset);
-      await this.models.add(asset, model.asset);
-      this.assets.set(asset, model.asset);
-      if (model.animation) await this.loadAnimator();
-      const { settings } = model;
-      const next: SceneState = {
-        ...EMPTY_SCENE,
-        ...settings,
-        camera: settings.camera ?? this.base.value.camera,
-        assets: [asset],
-        objects: model.objects,
-        roots: model.roots,
-        materials: model.materials,
-        animation: model.animation ?? EMPTY_SCENE.animation
-      };
-      const there = new Set(reachable(next));
-      this.history.value = record(this.history.value, { scene: next, selection: within(this.selection.value, (id) => there.has(id)) }, null);
-      this.models.sync(this.state);
+  async merge(files: readonly File[], since: SceneState): Promise<{ theirs: SceneState; declined: Declined[] } | undefined> {
+    return this.loading(async () => {
+      const theirs = await this.readScene(files);
+      const { scene, declined } = mergeScenes(since, this.base.value, theirs);
+      this.take(scene);
+      return { theirs, declined };
     });
+  }
+
+  /** The model's declined changes made after all, one step of undo */
+  takeDeclined(declined: readonly Declined[]): void {
+    this.update((s) => withDeclined(s, declined));
   }
 
   /** A model added to the scene beside what is there (its file's camera, sun and settings are not taken) */

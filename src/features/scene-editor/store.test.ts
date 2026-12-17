@@ -110,20 +110,31 @@ describe('EditorStore', () => {
     expect(store.error.value).toMatchObject({ when: 'save', message: 'The model gone is missing' });
   });
 
-  it('reads its file again as one step of undo, the view kept where it was', async () => {
+  it("merges its file written elsewhere with the user's changes as one step of undo, the view and selection kept", async () => {
     const { store } = await withBox();
     const file = await store.save();
     if (!file) throw new Error('not saved');
     await store.open([new File([file], 'scene.glb')]);
+    const since = store.base.value;
     await store.addShape('sphere');
     const view = store.view.value;
     const mine = store.base.value;
-    // Written elsewhere: the file as it was, with the box alone
-    await store.reload([new File([file], 'scene.glb')]);
-    expect(store.state.roots).toHaveLength(1);
+    // Written elsewhere: the file as it was, the box alone; the user's sphere stays, still selected
+    const merged = await store.merge([new File([file], 'scene.glb')], since);
+    expect(merged?.declined).toEqual([]);
+    expect(store.state.roots).toHaveLength(2);
+    expect(store.selected.value && store.state.objects[store.selected.value]?.name).toBe('Sphere');
     expect(store.view.value).toBe(view);
     store.undo();
     expect(store.base.value).toBe(mine);
+  });
+
+  it('tells while a drag is under way', async () => {
+    const { store, id } = await withBox();
+    store.update((s) => ({ ...s, objects: { ...s.objects, [id]: { ...(s.objects[id] ?? fail()), translation: [1, 0, 0] } } }), `${id}:drag`);
+    expect(store.editing.value).toBe(true);
+    store.commit();
+    expect(store.editing.value).toBe(false);
   });
 });
 

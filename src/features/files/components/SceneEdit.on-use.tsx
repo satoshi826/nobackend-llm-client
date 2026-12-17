@@ -1,17 +1,20 @@
 // A 3D model edited in the pane beside the chat, in the scene editor (features/scene-editor), loaded when first
 // edited. The editor reads the working folder's file and writes back what the user changes as they go: the first
-// change after the file was read makes a version, the next ones amend it. A version written by someone else (a model)
-// is read again as one step of undo, which takes it back.
+// change after the file was read, or after a message was sent, makes a version, the next ones amend it. A version
+// written by someone else (a model) is merged with the user's changes as one step of undo, which takes it back.
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { FileEntry } from '../../../lib/db/catalog';
 import * as fdb from '../../../lib/db/files';
 import { PreviewBar } from '../../../components/preview/Preview';
-import { Button, Icon, Spinner } from '../../../components/ui';
-import { editInPane } from '../../../state/pane';
-import { EditorStore, SceneEditor } from '../../scene-editor';
+import { Button, Chevron, Collapse, Icon, IconButton, Spinner } from '../../../components/ui';
+import { formatNumber } from '../../../lib/i18n';
+import { displayed, type Declined, type Owner } from '../../../lib/scene/merge';
+import type { SceneState } from '../../../lib/scene/model';
+import { editInPane, sends } from '../../../state/pane';
+import { EditorStore, SceneEditor, valueLabel } from '../../scene-editor';
 import { keepPicture, modelFilesOf } from '../state/models.on-use';
 import { FileName, FilePlace } from './common';
-import { t } from '../messages';
+import { t } from './scene-edit-messages';
 
 /** How long the scene stays unchanged before it is written, in ms */
 const SAVE_AFTER = 800;
@@ -49,29 +52,46 @@ export function SceneEdit({ f }: { f: FileEntry }) {
     resting.current = setTimeout(() => void keepPicture(f.id).catch(() => {}), PICTURE_AFTER);
   };
 
-  // Read when shown, and again when another wrote it
+  // Read when shown. A version another wrote (a model) is merged with what the user changed since the scene the model
+  // last knew, once a drag under way ends; the user's values stay where both changed one, and the model's show as
+  // declined. What the merge kept of the user's is written back as a version of its own
   const version = f.current.at;
+  const dragging = store.editing.value;
+  /** The scene the model last knew: as read, as it wrote it, or as it was when the user last sent a message */
+  const since = useRef<SceneState | null>(null);
+  const [declined, setDeclined] = useState<readonly Declined[]>([]);
   useEffect(() => {
-    if (version === sync.current.at) return;
+    if (version === sync.current.at || dragging) return;
     const first = sync.current.at === 0;
     sync.current.at = version;
-    let alive = true;
+    // Once begun, a read goes through to the store whatever happens meanwhile (a drag begun waits for it as for any)
     void filesOf(f)
       .then(async (files) => {
-        await (first ? store.open(files) : store.reload(files));
-        if (!alive) return;
+        if (first) await store.open(files);
+        const merged = first ? undefined : await store.merge(files, since.current ?? store.base.peek());
         const error = store.error.peek();
         if (first && error) return setFailed(error.message);
-        sync.current = { at: version, clean: store.base.peek(), amend: false };
+        since.current = merged ? merged.theirs : store.base.peek();
+        if (merged) setDeclined(merged.declined);
+        // Merged with nothing of the user's, the scene is the file's
+        sync.current = { at: version, clean: merged && store.base.peek() !== merged.theirs ? null : store.base.peek(), amend: false };
         setReady(true);
         picture();
       })
-      .catch((e: unknown) => alive && setFailed(e instanceof Error ? e.message : String(e)));
-    return () => {
-      alive = false;
-    };
-    // oxlint-disable-next-line react/exhaustive-deps -- read again only for a new version of this file
-  }, [version]);
+      .catch((e: unknown) => setFailed(e instanceof Error ? e.message : String(e)));
+    // oxlint-disable-next-line react/exhaustive-deps -- read again only for a new version of this file, once no drag is under way
+  }, [version, dragging]);
+
+  // A message sent: what the user changed so far is a version of its own, and the scene the model knows from then
+  const sent = sends.value;
+  useEffect(() => {
+    if (!ready) return;
+    void write().then(() => {
+      sync.current.amend = false;
+      since.current = store.base.peek();
+    });
+    // oxlint-disable-next-line react/exhaustive-deps -- on each message sent
+  }, [sent]);
 
   // Written once the scene rests, and at once when the editor closes
   const scene = store.base.value;
@@ -106,7 +126,12 @@ export function SceneEdit({ f }: { f: FileEntry }) {
         {failed !== null ? (
           <p class="grid h-full place-items-center px-4 text-center text-sm text-muted">{t('model.editFailed', { reason: failed })}</p>
         ) : ready ? (
-          <SceneEditor store={store} onSave={() => void write()} />
+          <div class="flex h-full flex-col">
+            {declined.length > 0 && <DeclinedBar declined={declined} onTake={() => store.takeDeclined(declined)} onClose={() => setDeclined([])} />}
+            <div class="min-h-0 flex-1">
+              <SceneEditor store={store} onSave={() => void write()} />
+            </div>
+          </div>
         ) : (
           <div class="grid h-full place-items-center">
             <Spinner class="size-5 text-faint" />
@@ -114,5 +139,49 @@ export function SceneEdit({ f }: { f: FileEntry }) {
         )}
       </section>
     </>
+  );
+}
+
+/** A value as the editor's panels show it (lib/scene/merge.ts displayed), its numbers in the UI's format */
+function shownValue(of: Owner, field: string, v: unknown): string {
+  const { value, unit } = displayed(of, field, v);
+  const text = (x: unknown): string =>
+    typeof x === 'number' ? `${formatNumber(x)}${unit === 'mm' ? ' mm' : (unit ?? '')}` : Array.isArray(x) ? `[${x.map(text).join(', ')}]` : typeof x === 'string' ? x : JSON.stringify(x);
+  return text(value);
+}
+
+/** The model's changes not made because the user changed the same values: each, and a way to make them after all */
+function DeclinedBar({ declined, onTake, onClose }: { declined: readonly Declined[]; onTake(): void; onClose(): void }) {
+  const [open, setOpen] = useState(false);
+  const takeable = declined.some((d) => d.value);
+  return (
+    <div role="status" class="shrink-0 border-b border-line bg-glass px-3 py-2 text-sm">
+      <div class="flex items-start gap-2">
+        <button type="button" class="flex min-w-0 flex-1 items-start gap-1.5 py-1 text-left text-ink" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <Icon name="info" class="mt-0.5 size-4 shrink-0 text-muted" />
+          <span class="min-w-0">{t(declined.length === 1 ? 'model.declinedOne' : 'model.declinedMany', { n: formatNumber(declined.length) })}</span>
+          <Chevron open={open} class="mt-0.5 shrink-0" />
+        </button>
+        <IconButton label={t('model.dismissDeclined')} onClick={onClose}>
+          <Icon name="x" />
+        </IconButton>
+      </div>
+      <Collapse open={open}>
+        <ul class="ml-5.5 space-y-0.5 pb-1 text-xs text-muted">
+          {declined.map((d) => (
+            <li key={`${d.of.kind}:${d.of.name ?? ''}|${d.field}`}>
+              {d.field === 'removed'
+                ? t(d.mine === 'removed' ? 'model.declinedRemoved' : 'model.declinedKept', { what: valueLabel(d.of, d.field) })
+                : t('model.declinedRow', { what: valueLabel(d.of, d.field), mine: shownValue(d.of, d.field, d.mine), theirs: shownValue(d.of, d.field, d.theirs) })}
+            </li>
+          ))}
+        </ul>
+      </Collapse>
+      {takeable && (
+        <Button variant="outline" class="mt-1 mb-0.5 ml-5.5" onClick={() => (onTake(), onClose())}>
+          {t('model.takeDeclined')}
+        </Button>
+      )}
+    </div>
   );
 }

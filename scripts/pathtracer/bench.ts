@@ -3,8 +3,11 @@
 //
 //   node --no-warnings=ExperimentalWarning scripts/pathtracer/bench.ts [scene ...] [--keep] [--runs=3] [--spp=N] [--bounces=N] [--cache|--cache=auto]
 //
-// --keep writes this run's numbers to out/bench.json as the ones to compare with (apart for each --cache). A change
-// meant only for speed shows "same" bits and a smaller time; a change of the image needs measure.ts for its error.
+// --keep writes this run's numbers to out/bench.json as the ones to compare with (apart for each --cache), and each
+// image beside it (out/bench/). A change meant only for speed shows "same" bits and a smaller time. Where the bits
+// differ the run says how far the image is from the kept one: a change that only moved how the shader is compiled
+// leaves a few pixels where a path went another way and the mean as it was; a change of the image needs measure.ts
+// for its error.
 // Needs the page of trial/ on 127.0.0.1:5199 (measure.ts starts it; `npx vite` in trial/).
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -38,6 +41,32 @@ const names = args.filter((a) => !a.startsWith('--'));
 const runs = Number(option('runs') ?? 3);
 const file = join(OUT, 'bench.json');
 const kept: Record<string, { ms: number; hash: string }> = {};
+/** Where a kept run's image is: r, g, b, a as 32-bit floats, row by row */
+const imageFile = (key: string): string => join(OUT, 'bench', `${key.replace(/[^a-z0-9_]+/gi, '-')}.f32`);
+
+/** How far an image is from the kept one, pixel by pixel (the largest of r, g, b, over the larger of the two values) */
+function apart(image: Float32Array, before: Float32Array): string {
+  let differ = 0;
+  let far = 0;
+  let near = 0;
+  let sum = 0;
+  let sumBefore = 0;
+  for (let p = 0; p < image.length; p += 4) {
+    let most = 0;
+    for (let c = 0; c < 3; c++) {
+      const a = image[p + c] ?? 0;
+      const b = before[p + c] ?? 0;
+      sum += a;
+      sumBefore += b;
+      if (a !== b) most = Math.max(most, Math.abs(a - b) / Math.max(Math.abs(a), Math.abs(b), 1e-4));
+    }
+    if (most > 1e-3) far++;
+    else near = Math.max(near, most);
+    if (most > 0) differ++;
+  }
+  return `${differ} pixels differ: ${far} by more than 0.1%, the others by at most ${near.toExponential(1)}; mean ${((sum / sumBefore - 1) * 100).toExponential(1)}%`;
+}
+
 const earlier: unknown = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
 for (const [name, entry] of Object.entries<unknown>(typeof earlier === 'object' && earlier !== null ? { ...earlier } : {})) {
   const fields: Record<string, unknown> = typeof entry === 'object' && entry !== null ? { ...entry } : {};
@@ -61,6 +90,7 @@ for (const name of names.length ? names : Object.keys(SCENES)) {
   const cfg = { renderer: 'ours', rrStart: 2, scene: name, w: 1280, h: 720, bounces: Number(option('bounces') ?? scene.bounces), spp, warmSpp: 2, where: 'page', present: false, cache: option('cache') === 'auto' ? 'auto' : process.argv.includes('--cache') || undefined, ...scene.more };
   const times: number[] = [];
   let hash = '';
+  let image = new Uint8Array(0);
   for (let i = 0; i < runs; i++) {
     // The page hashes nothing: the bits come back once, on the first run
     const answer = await Promise.race([
@@ -68,7 +98,10 @@ for (const name of names.length ? names : Object.keys(SCENES)) {
       new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`${name}: no answer in two minutes`)), 120000))
     ]);
     times.push(answer.run.ms / spp);
-    if (answer.pixelsB64) hash = createHash('sha256').update(answer.pixelsB64).digest('hex').slice(0, 12);
+    if (answer.pixelsB64) {
+      hash = createHash('sha256').update(answer.pixelsB64).digest('hex').slice(0, 12);
+      image = new Uint8Array(Buffer.from(answer.pixelsB64, 'base64'));
+    }
   }
   const ms = [...times].sort((a, b) => a - b)[times.length >> 1] ?? NaN;
   const key = option('cache') ? `${name}, cache ${option('cache')}` : args.includes('--cache') ? `${name}, cache` : name;
@@ -82,7 +115,12 @@ for (const name of names.length ? names : Object.keys(SCENES)) {
     `${name.padEnd(14)} ${ms.toFixed(2).padStart(8)} ms/sample  (${times.map((t) => t.toFixed(1)).join(' ')})` +
       (before ? `  ${((ms / before.ms - 1) * 100).toFixed(1).padStart(6)}%  bits ${hash === before.hash ? 'same' : 'DIFFERENT'}` : '')
   );
-  if (args.includes('--keep')) kept[key] = { ms, hash };
+  if (before && hash !== before.hash && existsSync(imageFile(key))) console.log(`  ${apart(new Float32Array(image.buffer), new Float32Array(new Uint8Array(readFileSync(imageFile(key))).buffer))}`);
+  if (args.includes('--keep')) {
+    kept[key] = { ms, hash };
+    mkdirSync(join(OUT, 'bench'), { recursive: true });
+    writeFileSync(imageFile(key), image);
+  }
 }
 if (count > 1) console.log(`all: ${((product ** (1 / count) - 1) * 100).toFixed(1)}% (geometric mean, without the held-out scenes)`);
 if (args.includes('--keep')) {

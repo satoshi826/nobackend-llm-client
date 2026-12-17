@@ -5,7 +5,7 @@ import { cx } from './ui';
 import { settings } from '../state/settings';
 import { isOneOf } from '../lib/parse';
 import { CodeRun, RUN_KINDS } from './CodeRun';
-import type { RunPlace } from './extensions';
+import { fileLink, type RunPlace } from './extensions';
 import { t } from './messages';
 import { drawStreaming, type Drawn } from './markdown-stream';
 
@@ -43,12 +43,39 @@ function toggleRun(btn: HTMLElement, place: RunPlace) {
 }
 
 /**
- * Renders Markdown (as sanitized nodes from renderMarkdown; no HTML string is inserted). citations: the addresses [n]
- * links to, the same array while they are the same; place: where its code blocks' JavaScript and Python run
+ * Show the links to paths an answer's text holds as the feature that registered fileLink draws them (once the answer
+ * is written): a link that is all of its paragraph takes the paragraph's place. The roots drawn, to let go of later
  */
-export function Markdown({ text, streaming, citations, place, class: className }: { text: string; streaming?: boolean; citations?: string[]; place: RunPlace; class?: string }) {
+function showFileLinks(el: HTMLElement, messageId: string): Element[] {
+  const Link = fileLink.Component;
+  if (!Link) return [];
+  return [...el.querySelectorAll<HTMLElement>('[data-file]')].map((span) => {
+    const p = span.parentElement;
+    const alone = p?.tagName === 'P' && [...p.childNodes].every((n) => n === span || (n.nodeType === Node.TEXT_NODE && !n.textContent?.trim()));
+    let root: Element = span;
+    if (alone && p) {
+      root = document.createElement('div');
+      p.replaceWith(root);
+    }
+    renderInto(<Link path={span.dataset.file ?? ''} label={span.textContent ?? ''} messageId={messageId} alone={alone} />, root);
+    return root;
+  });
+}
+
+/**
+ * Renders Markdown (as sanitized nodes from renderMarkdown; no HTML string is inserted). citations: the addresses [n]
+ * links to, the same array while they are the same; place: where its code blocks' JavaScript and Python run; answer:
+ * the answer whose text it is, whose links to paths show the files they name (fileLink)
+ */
+export function Markdown({ text, streaming, citations, place, answer, class: className }: { text: string; streaming?: boolean; citations?: string[]; place: RunPlace; answer?: string; class?: string }) {
   const md = renderer.value;
   const ref = useRef<HTMLDivElement>(null);
+  const links = useRef<Element[]>([]);
+  const dropLinks = () => {
+    for (const root of links.current) renderInto(null, root);
+    links.current = [];
+  };
+  useEffect(() => dropLinks, []);
   const [hlReady, setHlReady] = useState(() => !!md?.isHighlighterReady());
 
   useEffect(() => {
@@ -67,13 +94,15 @@ export function Markdown({ text, streaming, citations, place, class: className }
       el.textContent = text;
       return;
     }
+    dropLinks();
     if (!streaming) {
       drawn.current = null;
       el.replaceChildren(md.renderMarkdownCached(text, { highlight: hlReady, citations }));
+      if (answer) links.current = showFileLinks(el, answer);
       return;
     }
     drawn.current = drawStreaming(md, el, text, citations, drawn.current);
-  }, [md, text, streaming, hlReady, citations]);
+  }, [md, text, streaming, hlReady, citations, answer]);
 
   const onClick = async (e: MouseEvent) => {
     if (!(e.target instanceof Element)) return;

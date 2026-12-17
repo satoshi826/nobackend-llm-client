@@ -20,8 +20,18 @@ export function keepVersions(n: number) {
   versionsKept = n;
 }
 
-/** The filesystem of the Files tab's files: what /user names; their versions are kept in the database */
-export const userFs = new Vfs(fileStore, { store: () => import('./versions').then((m) => m.dbVersions), limit: () => versionsKept });
+/** The type thumbnails are kept in */
+export const THUMB_MIME = 'image/webp';
+
+/**
+ * The filesystem of the Files tab's files: what /user names; their versions are kept in the database, each with the
+ * picture of its view taken while it was the current one (thumbOf)
+ */
+export const userFs = new Vfs(fileStore, {
+  store: () => import('./versions').then((m) => m.dbVersions),
+  limit: () => versionsKept,
+  picture: { of: (n) => n.attrs.thumbOf === n.current.at, mime: THUMB_MIME }
+});
 
 /** Its tree as the catalog has it, and the nodes held in memory only (temporary chats') */
 export const tree = new Tree();

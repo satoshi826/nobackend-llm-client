@@ -1,8 +1,9 @@
 // Files' versions in the browser's database (lib/vfs/versions.ts): a row per version (versions), and each content a
-// version names once, by its key (versionData), from when it stops being a file's current content. A key is an
-// HMAC-SHA256 of the content under a random secret of this database (a setting, encrypted with a passphrase as the
-// user's text is), so a key tells nothing of what it is of to one without the data key, and stays the same when the
-// passphrase is set or removed. Contents are encrypted as files' contents are (bytes.ts).
+// version names once, by its key (versionData), from when it stops being a file's current content, and so each picture
+// of a version's view. A key is an HMAC-SHA256 of the content under a random secret of this database (a setting,
+// encrypted with a passphrase as the user's text is), so a key tells nothing of what it is of to one without the data
+// key, and stays the same when the passphrase is set or removed. Contents are encrypted as files' contents are
+// (bytes.ts).
 import { approxBytes, db, type StoredRow } from './schema';
 import { currentDataKey, openValue, seal, sealValue, unseal } from './sealed';
 import { isStoredAs, openStored, storedBytes } from './bytes';
@@ -64,21 +65,24 @@ export const dbVersions: VersionStore = {
       if (data.length) await db().versionData.bulkPut(data);
       await db().versions.bulkDelete(c.remove.map(rowId));
       if (rows.length) await db().versions.bulkPut(rows);
-      await dropUnnamed(c.remove.map((v) => v.key));
+      await dropUnnamed(c.remove);
     });
   },
   async drop(fileIds) {
     await db().transaction('rw', db().versions, db().versionData, async () => {
       const rows = await db().versions.where('fileId').anyOf(fileIds).toArray();
       await db().versions.bulkDelete(rows.map((r) => r.id));
-      await dropUnnamed(rows.map((r) => r.key));
+      await dropUnnamed(rows);
     });
   }
 };
 
-/** Remove the contents of these keys that no version names any more (in a transaction on both tables) */
-async function dropUnnamed(keys: string[]): Promise<void> {
-  for (const key of new Set(keys)) if (key && (await db().versions.where('key').equals(key).count()) === 0) await db().versionData.delete(key);
+/** Remove the contents and pictures of these rows that no version names any more (in a transaction on both tables) */
+async function dropUnnamed(rows: { key: string; thumb?: string }[]): Promise<void> {
+  const v = db().versions;
+  for (const key of new Set(rows.flatMap((r) => [r.key, r.thumb ?? '']))) {
+    if (key && (await v.where('key').equals(key).count()) + (await v.where('thumb').equals(key).count()) === 0) await db().versionData.delete(key);
+  }
 }
 
 /** Every version of these files goes, with the contents no other version names (a file purged from the trash) */

@@ -1,7 +1,7 @@
 // Markdown → sanitized DOM nodes.
 // - raw HTML is never rendered (shown escaped)
 // - external images are not loaded but replaced with links (prevents data exfiltration via image URLs)
-// - links open in a new tab + noopener noreferrer
+// - links open in a new tab + noopener noreferrer; a link to a path is text marked with the path (data-file)
 // - DOMPurify sanitizes once and hands back DOM nodes, so no HTML string is ever parsed into the page
 //   (no innerHTML, and no second parse that could change what was sanitized)
 import { Marked, type Tokens } from 'marked';
@@ -42,7 +42,9 @@ function makeMarked(highlight: boolean): Marked {
         // Besides the DOMPurify hook, drop anything but safe schemes here too (defence in depth)
         const inner = this.parser.parseInline(token.tokens);
         const href = token.href ?? '';
-        if (!/^(https?:|mailto:|#)/i.test(href)) return `<span>${inner}</span>`;
+        // A path (no scheme): kept on the text, which the Markdown component may show as the file it names in the
+        // working folder; never a link the browser follows
+        if (!/^(https?:|mailto:|#)/i.test(href)) return /^[a-z][a-z0-9+.-]*:/i.test(href) || !href ? `<span>${inner}</span>` : `<span data-file="${escapeHtml(href)}">${inner}</span>`;
         // A link's title shows as the app's tooltip (components/tooltip.ts)
         const title = token.title ? ` data-tip="${escapeHtml(token.title)}"` : '';
         return `<a href="${escapeHtml(href)}"${title}>${inner}</a>`;
@@ -94,7 +96,7 @@ const PURIFY_CONFIG = {
     'a', 'b', 'blockquote', 'br', 'button', 'code', 'del', 'div', 'em', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr', 'i', 'input',
     'li', 'ol', 'p', 'pre', 's', 'span', 'strong', 'sub', 'sup', 'table', 'tbody', 'td', 'th', 'thead', 'tr', 'ul'
   ],
-  ALLOWED_ATTR: ['href', 'data-tip', 'class', 'type', 'checked', 'disabled', 'data-copy', 'data-run', 'align', 'start'],
+  ALLOWED_ATTR: ['href', 'data-tip', 'class', 'type', 'checked', 'disabled', 'data-copy', 'data-run', 'data-file', 'align', 'start'],
   ALLOW_DATA_ATTR: false,
   FORBID_ATTR: ['style', 'id', 'name']
 };

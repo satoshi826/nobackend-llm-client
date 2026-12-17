@@ -26,6 +26,13 @@ describe('renderMarkdown', () => {
     expect(html).not.toContain('javascript:');
     expect(html).toContain('rel="noopener noreferrer nofollow"');
   });
+  it('keeps a link to a path as text marked with the path, never a link; one with another scheme is plain text', () => {
+    const html = renderMarkdown('[Scene](studio/scene.gltf) [x](data:text/html,hi) [y](file.html"onclick="a)', { highlight: false });
+    expect(html).toContain('<span data-file="studio/scene.gltf">Scene</span>');
+    expect(html).toContain('<span>x</span>');
+    expect(html).not.toContain('<a');
+    expect(html).not.toMatch(/ onclick=/);
+  });
   it('adds a copy button to code blocks', () => {
     const html = renderMarkdown('```js\nconst a = 1 < 2;\n```', { highlight: false });
     expect(html).toContain('data-copy');

@@ -3,7 +3,7 @@ import { skillPath, userPath, type ModelPath } from '../../../lib/model-path';
 import { skillMdFor } from '../../../lib/skills/skill';
 import type { Tool } from '../../../lib/tools/types';
 import { t } from '../messages';
-import { details, isAbsolute, isSkillMd, pathTool, refetchNote, SANDBOX_WEB, skillFile, skillText, type ToolContext } from './context';
+import { changed, details, isAbsolute, isSkillMd, pathTool, refetchNote, SANDBOX_WEB, skillFile, skillText, type ToolContext } from './context';
 import { args, string } from '../../../lib/tools/args';
 import { FILE_TOOLS_DEFAULT, WRITE_FILE } from './names';
 
@@ -68,6 +68,6 @@ export const writeTool = (c: ToolContext, refetch: boolean): Tool<{ path: string
       : replaced
       ? `Replaced the text of ${c.shown(f)} (${f.bytes} bytes).`
       : `Created ${c.shown(f)} (${f.bytes} bytes). The user sees it as a file card: tell them briefly what it holds instead of repeating it.`;
-    return { content: saved + (rest ? c.takenAs(rest) : '') + (await c.syntaxNote(c.pathOf(f), i.content)), details: details(f) };
+    return { content: saved + (rest ? c.takenAs(rest) : '') + (await c.syntaxNote(c.pathOf(f), i.content)), details: unchanged ? details(f) : changed(f) };
   }
 });

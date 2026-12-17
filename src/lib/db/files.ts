@@ -9,13 +9,14 @@
 // (trash.ts), from which it can be restored. The files of temporary chats are held in memory only.
 import { PREVIEW_CHARS, textBytes, type FileRecord, type Origin, type SavedBy, type Stamp } from './schema';
 import type { DataTable } from './data-tables';
-import { allFiles, allFolders, catalogFile, ensureCatalog, folderAt, isTemporary, recordOf, resetCatalog, tree, userFs, withTakenPaths, type FileEntry, type FolderEntry, type TextEntry } from './catalog';
+import { allFiles, allFolders, catalogFile, ensureCatalog, folderAt, isTemporary, recordOf, resetCatalog, THUMB_MIME, tree, userFs, withTakenPaths, type FileEntry, type FolderEntry, type TextEntry } from './catalog';
 import { nodeOf } from './nodes';
 import { TranslatedError } from '../i18n';
 import { baseName, cleanFileName, cleanFolderName, extOfMime, fitPath, folderOf, freeDir, freePath, isTextMime, pathFits, textMimeFromName, timeName, type PathSpace } from '../paths';
 import { fileStore } from '#file-store';
 import { leaveTrash, resealTrash, trashed } from './trash';
 import type { Content, Contents, Slot, StoreOp } from '../vfs/store';
+import type { Version } from '../vfs/versions';
 import { fieldsOf, isOneOf, isRecord } from '../parse';
 import { VfsError, type DirNode, type FileNode, type Node, type NodeId } from '../vfs/types';
 
@@ -24,7 +25,6 @@ export const MAX_FILE_CHARS = 2_000_000;
 export { MAX_FILE_BYTES } from '../paths';
 
 /** The thumbnail's type when it is encrypted (made as WebP; a browser that cannot write it gives PNG, which shows as well) */
-const THUMB_MIME = 'image/webp';
 
 /** A new version's stamp at `now`, after the current one's (no two of a file's versions share a time) */
 const stampAfter = (by: SavedBy, current: Stamp, now = Date.now()): Stamp => ({ at: now <= current.at ? current.at + 1 : now, by });
@@ -228,12 +228,24 @@ export async function readText(id: string): Promise<string> {
 }
 
 /**
- * A version of a file, named by its stamp's time (the current one, the one before its last change, one a conversation
- * keeps): a text as its text, other bytes typed by that version's type; undefined when it is not kept
+ * A version of a file, named by its stamp's time (the current one, or one of the earlier ones it keeps): a text as its
+ * text, other bytes typed by that version's type; undefined when it is not kept
  */
 export async function readVersion(id: string, at: number): Promise<string | Blob | undefined> {
   await ensureCatalog();
   return userFs.readVersion(id, at);
+}
+
+/** A file's versions kept, the current one first */
+export async function listVersions(id: string): Promise<Version[]> {
+  await ensureCatalog();
+  return userFs.listVersions(id);
+}
+
+/** The picture of the view of a version of an HTML page or a 3D model, when one was taken while it was current */
+export async function readPicture(id: string, at: number): Promise<Blob | undefined> {
+  await ensureCatalog();
+  return userFs.readPicture(id, at);
 }
 
 /** The current texts of several text files, by id, read together ('' for one with none) */

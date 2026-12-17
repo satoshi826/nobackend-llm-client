@@ -3,7 +3,7 @@ import type { Tool } from '../../../lib/tools/types';
 import { fetchableUrl } from '../../../lib/fetcher/protocol';
 import { TranslatedError } from '../../../lib/i18n';
 import { t } from '../messages';
-import { details, isAbsolute, type ToolContext } from './context';
+import { changed, isAbsolute, type ToolContext } from './context';
 import { args, optional, string } from '../../../lib/tools/args';
 import { FETCH_FILE, FILE_TOOLS_DEFAULT } from './names';
 
@@ -47,7 +47,7 @@ export function fetchTool(c: ToolContext): Tool<{ url: string; path?: string }> 
       const saved = `Saved ${c.shown(f)} from ${i.url} (${f.mime}, ${f.bytes} bytes).`;
       const next =
         f.kind === 'text' || f.kind === 'pdf' ? ' Read it with read_file.' : f.kind === 'image' ? ' It is shown to the user in the Files tab; you cannot see it.' : ' It is not text, so you cannot read it; it is kept for the user.';
-      return { content: saved + next, details: details(f) };
+      return { content: saved + next, details: changed(f) };
     }
   };
 }

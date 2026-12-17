@@ -24,7 +24,8 @@ import { attachmentNames, userPath } from '../../lib/model-path';
 import { cellOf, checkAccess, FILE_OPS, RELATIONS, type FileOp, type Relation } from '../../lib/file-access';
 import { TranslatedError } from '../../lib/i18n';
 import { fieldsOf, listOf, stringOf } from '../../lib/parse';
-import type { Transport } from '../../lib/providers/types';
+import type { Part, Transport } from '../../lib/providers/types';
+import { answerChanges, shownVersion } from './changes';
 import { toDefinition } from '../../lib/tools/types';
 import { containing, fake, matching } from '../../test-fakes';
 import type { PageInspection } from '../../lib/sandbox/client';
@@ -257,6 +258,26 @@ describe('file tools', () => {
     expect(await refusal(deps, 'read_file', { path: [...files.values()][0]!.id })).toMatch(/^There is no file "f1" in the working folder/);
     // The old parameters are refused, naming the one there is
     expect(await refusal(deps, 'read_file', { file_id: 'f1' })).toMatch(/file_id.*path/);
+  });
+  it('record the versions a change went from and to, which an answer shows once per file, and a link to the file the latest', async () => {
+    const { deps, files } = memDeps();
+    const tool = (name: string, uiDetails: unknown): Part => ({ type: 'tool', toolCallId: name, name, argsText: '', state: 'output-available', uiDetails });
+    const made = await run(deps, 'write_file', { path: 'a.md', content: 'one' });
+    const first = [...files.values()][0]!;
+    expect(made.details).toEqual({ fileId: first.id, name: 'work/a.md', change: { after: first.current.at } });
+    const edited = await run(deps, 'edit_file', { path: 'a.md', old_string: 'one', new_string: 'two' });
+    const now = [...files.values()][0]!;
+    expect(edited.details).toEqual({ fileId: first.id, name: 'work/a.md', change: { before: first.current.at, after: now.current.at } });
+    const shell = { code: 0, files: [{ fileId: 'b', name: 'work/b.md', before: 1, after: 2 }] };
+    expect(answerChanges([tool('write_file', made.details), tool('bash', shell), tool('edit_file', edited.details), tool('read_file', { fileId: first.id, name: 'work/a.md' })])).toEqual([
+      { fileId: first.id, name: 'work/a.md', after: now.current.at },
+      { fileId: 'b', name: 'work/b.md', before: 1, after: 2 }
+    ]);
+    expect(answerChanges([tool('edit_file', edited.details), tool('edit_file', edited.details)])).toEqual([{ fileId: first.id, name: 'work/a.md', before: first.current.at, after: now.current.at }]);    // A link in an answer's text shows the version the latest answer up to it made
+    const answers = [{ parts: [tool('write_file', made.details)] }, { parts: [tool('edit_file', edited.details)] }, { parts: [] }];
+    expect(shownVersion(answers, first.id)).toBe(now.current.at);
+    expect(shownVersion(answers.slice(0, 1), first.id)).toBe(first.current.at);
+    expect(shownVersion(answers, 'b')).toBeUndefined();
   });
   it('reads the text from before the last change, to put it back after a change that went wrong', async () => {
     const { deps } = memDeps();

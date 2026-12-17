@@ -317,7 +317,7 @@ function AssistantMessage({ m, last }: { m: MessageRecord; last?: boolean }) {
     <div class="group">
       {m.parts.map((p, i) => {
         if (p.type === 'reasoning') return <Reasoning key={i} part={p} streaming={streaming} />;
-        if (p.type === 'text') return <Markdown key={i} text={p.text} streaming={streaming && p.state === 'streaming'} citations={citations} place={{ conv: m.conversationId }} />;
+        if (p.type === 'text') return <Markdown key={i} text={p.text} streaming={streaming && p.state === 'streaming'} citations={citations} place={{ conv: m.conversationId }} answer={m.id} />;
         // Loading deferred tools is the model's own bookkeeping: the user sees the tools it then calls
         if (p.type === 'tool') return p.name === LOAD_TOOLS ? null : <ToolCallCard key={i} p={p} live={streaming} owner={toolOwner} />;
         if (p.type === 'server-tool') return <ServerToolLine key={i} p={p} />;

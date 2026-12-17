@@ -10,7 +10,7 @@ import { putConversation } from '../../lib/db/repo';
 import { conversations } from '../../state/conversations';
 import { contributedTools } from '../../state/tool-registry';
 import type { ShellJob, ShellRun } from '../../lib/sandbox/shell';
-import type { SkillFolders } from './tools';
+import { parseShellDetails, type SkillFolders } from './tools';
 import { provideSkillFolders, runAsUser } from './state';
 import { quoted } from './components/RunOutput';
 import { missingCommands, type BashPlan } from './tools/bash';
@@ -212,6 +212,19 @@ describe('bash', () => {
     expect(r.asks).toBe(false);
     expect(await r.run().then((x) => x.content)).toBe('Notes    archive  drafts\n[saved: 2 folders made, 2 changed, 1 moved or renamed. Pages that refer to what moved by its old path need editing]');
     expect(await text('trip/Notes/a.md')).toBe('revenue report\n');
+  });
+
+  it('records the files a line made or changed, from the version before to the one after, for the answer’s cards', async () => {
+    const c = await working('c', { 'a.md': 'one\n' });
+    const was = atPath('trip/a.md')!;
+    const r = await (await bash(c, "sed -i 's/one/two/' a.md && echo new > b.md")).run();
+    const now = atPath('trip/a.md')!;
+    const made = atPath('trip/b.md')!;
+    expect(parseShellDetails(r.details)?.files).toEqual([
+      { fileId: was.id, name: 'trip/a.md', before: was.current.at, after: now.current.at },
+      { fileId: made.id, name: 'trip/b.md', after: made.current.at }
+    ]);
+    expect(await readVersion(was.id, was.current.at)).toBe('one\n');
   });
 
   it("keeps the model's share of its context of what a line prints, saying how to narrow it", async () => {

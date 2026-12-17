@@ -180,16 +180,26 @@ export interface ShellCall {
   verdict: Verdict;
   /** Its changes, as the approval card shows them */
   plans: PlannedChange[];
-  /** Make its changes, all of them or none; what was made, in words (empty: none), else throws why none was */
-  apply(): Promise<string>;
+  /** Make its changes, all of them or none; what was made, in words (empty: none), and the files made or changed, else throws why none was */
+  apply(): Promise<{ said: string; files: FileChange[] }>;
 }
 
 /** What the tool card shows: the file of the Files tab it opens (none for a skill's), and its name */
 export interface FileToolDetails {
   fileId?: string;
   name: string;
+  /** The versions it changed the file from (none: it made the file) and to, when it changed one of the Files tab */
+  change?: { before?: number; after: number };
   /** Sites not allowed that a tried page asked for, and what the user answered */
   sites?: SitesAsked;
+}
+
+/** A file of the Files tab a call made or changed: from the version before (none: it made the file) to the one after */
+export interface FileChange {
+  fileId: string;
+  name: string;
+  before?: number;
+  after: number;
 }
 
 /** Sites not allowed that the sandbox asked for, and the user's answer (null: none, the call was stopped) */
@@ -207,19 +217,35 @@ export const parseSitesAsked = (raw: unknown): SitesAsked | undefined =>
 /** A file tool's card details, as the message stored them */
 export function parseFileToolDetails(raw: unknown): FileToolDetails | undefined {
   if (!isRecord(raw) || typeof raw.name !== 'string') return undefined;
-  return { fileId: stringOf(raw.fileId), name: raw.name, sites: parseSitesAsked(raw.sites) };
+  return { fileId: stringOf(raw.fileId), name: raw.name, change: parseChange(raw.change), sites: parseSitesAsked(raw.sites) };
 }
 
-/** What a bash card shows once its line ran: its exit status, what it printed, and the sites its code asked for */
+function parseChange(raw: unknown): FileToolDetails['change'] {
+  const after = isRecord(raw) ? finiteOf(raw.after) : undefined;
+  if (!isRecord(raw) || after === undefined) return undefined;
+  const before = finiteOf(raw.before);
+  return before === undefined ? { after } : { before, after };
+}
+
+/** A file change, as the message stored it */
+function parseFileChange(raw: unknown): FileChange | undefined {
+  if (!isRecord(raw) || typeof raw.fileId !== 'string' || typeof raw.name !== 'string') return undefined;
+  const change = parseChange(raw);
+  return change && { fileId: raw.fileId, name: raw.name, ...change };
+}
+
+/** What a bash card shows once its line ran: its exit status, what it printed, the sites its code asked for, the files it made or changed */
 export interface ShellDetails {
   code?: number;
   stdout?: string;
   stderr?: string;
   sites?: SitesAsked;
+  files?: FileChange[];
 }
 
 /** A bash card's details, as the message stored them */
 export function parseShellDetails(raw: unknown): ShellDetails | undefined {
   if (!isRecord(raw)) return undefined;
-  return { code: finiteOf(raw.code), stdout: stringOf(raw.stdout), stderr: stringOf(raw.stderr), sites: parseSitesAsked(raw.sites) };
+  const files = Array.isArray(raw.files) ? raw.files.flatMap((f) => parseFileChange(f) ?? []) : undefined;
+  return { code: finiteOf(raw.code), stdout: stringOf(raw.stdout), stderr: stringOf(raw.stderr), sites: parseSitesAsked(raw.sites), ...(files?.length ? { files } : {}) };
 }

@@ -103,6 +103,8 @@ const MOVE_FILES = 5000;
 /** Files of the larger scenarios (opening, unlocking, moving half of them) */
 const LARGE_FILES = 10_000;
 const PASSPHRASE = 'perf-passphrase';
+/** Answers of the changes scenario, each changing the same file */
+const CHANGES = 30;
 /** Files of the working folder the shell scenario runs its lines on, in two folders */
 const SHELL_FILES = 1000;
 /** Stored files of the working folder the bash scenario runs its lines on */
@@ -165,6 +167,24 @@ export const SCENARIOS: Scenario[] = [
         () => tool(probe.page, 'stream', { tokens: 1200, perFrame: 3, tools: 12 }),
         'true'
       );
+      out.heap = { heap: await probe.heap() };
+      return out;
+    }
+  },
+  {
+    name: 'changes',
+    label: `A conversation of ${CHANGES} answers that each changed a file, every fifth showing it as a card, and the last answer's list of changes and its lines opened`,
+    async run(probe, base, cpu) {
+      await prepare(probe, base, cpu, { changes: CHANGES });
+      const out: Record<string, Metrics> = {};
+      const last = `[data-message-id="perf-changes-a${CHANGES - 1}"]`;
+      // The card the last answer shows the file by (in a build before those, the file card under its call)
+      out.open = await probe.load(`${base}/#/c/perf-changes`, `!!document.querySelector('${last} .md button, ${last} .border-t > button')`);
+      const record = probe.page.locator(`${last} button[aria-expanded]`).first();
+      if (await probe.page.locator(`${last} .md button`).count()) {
+        out.list = await probe.action(() => record.click(), `!!document.querySelector('${last} li button[aria-expanded]')`);
+        out.lines = await probe.action(() => probe.page.locator(`${last} li button[aria-expanded]`).click(), `!!document.querySelector('${last} li pre')`);
+      }
       out.heap = { heap: await probe.heap() };
       return out;
     }

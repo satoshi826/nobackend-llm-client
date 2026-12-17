@@ -178,6 +178,30 @@ describe('versions', () => {
     await expect(vfs.commit([put(at(a, 2, 1), 'two')])).rejects.toThrow('disk full');
     expect((await kept.list('a')).map((v) => v.at)).toEqual([1]);
   });
+
+  it('keep the picture of a version taken while it was current, and let it go with the last version naming it', async () => {
+    const kept = memoryVersions();
+    const vfs = new Vfs(memoryStore(), { store: async () => kept, limit: () => 2, picture: { of: (n) => n.attrs.thumbOf === n.current.at, mime: 'image/webp' } });
+    await vfs.load();
+    const a = file('a', 'a.html');
+    await vfs.commit([put(at(a, 1), 'one')]);
+    const pic = new Blob(['picture of one'], { type: 'image/webp' });
+    await vfs.commit([{ op: 'put', node: { ...at(a, 1), attrs: { thumbOf: 1 } }, contents: { thumb: pic } }]);
+    expect(await (await vfs.readPicture('a', 1))?.text()).toBe('picture of one');
+    await vfs.commit([put({ ...at(a, 2, 1), attrs: { thumbOf: 1 } }, 'two')]);
+    expect(await (await vfs.readPicture('a', 1))?.text()).toBe('picture of one');
+    expect(await vfs.readPicture('a', 2)).toBeUndefined();
+    expect((await vfs.listVersions('a')).map((v) => [v.at, !!v.thumb])).toEqual([
+      [2, false],
+      [1, true]
+    ]);
+    const key = (await vfs.listVersions('a')).find((v) => v.thumb)?.thumb ?? '';
+    expect(await kept.has(key)).toBe(true);
+    await vfs.commit([put(at(a, 3, 2), 'three')]);
+    await vfs.commit([put(at(a, 4, 3), 'four')]);
+    expect(await vfs.readPicture('a', 1)).toBeUndefined();
+    expect(await kept.has(key)).toBe(false);
+  });
 });
 
 describe('the mount table', () => {

@@ -54,9 +54,12 @@ export interface SeedSpec {
   fetchLog?: number;
   /** A page in site/ (index.html, its stylesheet and its script), whose script draws a table of SITE_ROWS rows */
   site?: boolean;
+  /** Answers of the changes conversation (CHANGES_CONVERSATION), each editing the same text file of its working folder */
+  changes?: number;
 }
 
 export const LONG_CONVERSATION = 'perf-long';
+export const CHANGES_CONVERSATION = 'perf-changes';
 /** Rows of the table the seeded site draws */
 const SITE_ROWS = 500;
 const SITE = {
@@ -98,6 +101,31 @@ async function tinyImage(i: number): Promise<Blob> {
   g.fillStyle = `hsl(${(i * 37) % 360} 60% 50%)`;
   g.fillRect(0, 0, 64, 48);
   return canvas.convertToBlob({ type: 'image/png' });
+}
+
+/** A conversation whose answers each edit one line of a text file of its working folder, as edit_file records it */
+async function seedChanges(n: number, now: number) {
+  const id = CHANGES_CONVERSATION;
+  const dir = await makeFolder('changes/');
+  const path = 'changes/notes.md';
+  let text = fileText(1);
+  let f = await createFile(newFile({ id: 'perf-changed', path, origin: { kind: 'made' }, text, by: 'model', conversationId: id }), text);
+  let parent: string | null = null;
+  for (let i = 0; i < n; i++) {
+    const before = f.current.at;
+    const lines = text.split('\n');
+    lines[2 + (i % 20)] = `Line ${i % 20}, edited in answer ${i}.`;
+    text = lines.join('\n');
+    f = await setText(f.id, text, 'model');
+    const at = now - (n - i) * 60_000;
+    const edit: Part = { type: 'tool', toolCallId: `${id}-t${i}`, name: 'edit_file', argsText: '{}', input: { path: 'notes.md' }, state: 'output-available', uiDetails: { fileId: f.id, name: path, change: { before, after: f.current.at } } };
+    await repo.putMessage(message(`${id}-q${i}`, id, parent, 'user', `Change line ${i % 20}.`, at));
+    // Every fifth answer, the last among them, shows the file it changed (a link alone on its line: a card)
+    const a = message(`${id}-a${i}`, id, `${id}-q${i}`, 'assistant', `Changed line ${i % 20}.${i % 5 === 4 ? '\n\n[The notes](notes.md)' : ''}`, at + 1000);
+    await repo.putMessage({ ...a, parts: [...a.parts, edit] });
+    parent = a.id;
+  }
+  await repo.putConversation({ ...conversation(id, 'Changes', now, parent), workDirId: dir });
 }
 
 /** A model as aggregators list them: varied names, descriptions, dates, prices, context lengths and capabilities */
@@ -224,6 +252,7 @@ async function seed(spec: SeedSpec) {
     const path = c === null ? `folder-${i % folders}/notes-${i}.md` : `work-${c}/notes-${i}.md`;
     await createFile(newFile({ id: `perf-f${i}`, path, origin: { kind: 'made' }, text, by: 'model', conversationId: c === null ? undefined : `perf-c${c}` }), text);
   }
+  if (spec.changes) await seedChanges(spec.changes, now);
   if (spec.site) for (const [i, [path, text]] of Object.entries(SITE).entries()) await createFile(newFile({ id: `perf-site-${i}`, path, origin: { kind: 'made' }, text, by: 'model' }), text);
   if (spec.usage) {
     const n = spec.usage;

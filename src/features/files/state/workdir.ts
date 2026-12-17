@@ -295,6 +295,19 @@ export async function conversationPath<O extends FileOp>(conv: Conversation, his
 }
 
 /**
+ * The file of the Files tab a path in an answer's text names, as the model names files (history: the conversation's
+ * messages); undefined when it names none (a skill's file is not one)
+ */
+export async function namedFile(conv: Conversation, history: readonly MessageRecord[], raw: string): Promise<FileEntry | undefined> {
+  try {
+    const w = await conversationPath(conv, history, raw, 'read');
+    return w.store === 'attachment' ? catalogFile(w.id) : w.store === 'work' ? await inDirAt(workDirOf(conv.id), w.inner) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * The file a conversation's model names by a path, as file tools read it (history: its messages, this answer's too),
  * for other features' tools: its path as the model sees it, its entry when it is a file of the Files tab (not a
  * skill's), and its text, or its bytes. Throws why there is none the model may read

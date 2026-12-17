@@ -2,14 +2,14 @@
 // node run code, as do the Run buttons of code blocks and of .js and .py files), and the Files tab.
 // Importing this module registers everything with the core through extension points;
 // the core never imports anything from here.
-import { registerChatHeaderPart, registerCodeOutput, registerComposerAddon, registerFilePreview, registerMainView, registerSettingsTab, registerSidebarTab, registerToolView, registerUserMessageExtra, type ToolPart } from '../../components/extensions';
+import { registerAssistantExtra, registerChatHeaderPart, registerCodeOutput, registerComposerAddon, registerFileLink, registerFilePreview, registerMainView, registerSettingsTab, registerSidebarTab, registerToolView, registerUserMessageExtra, type ToolPart } from '../../components/extensions';
 import { lazyComponent } from '../../components/lazy';
 import { SettingsPanelPlaceholder } from '../../components/placeholders';
 import { FilePreviewPlaceholder, FilerPlaceholder } from './components/placeholders';
 import { attachEntry, AttachButton, AttachmentChips } from './components/Composer';
 import { showsWorkDir, WorkDirControl } from './components/WorkDir';
 import { FilesPanel } from './components/FilesPanel';
-import { FileToolDetail, UserAttachments } from './components/Message';
+import { AnswerChanges, FileLink, FileToolDetail, UserAttachments } from './components/Message';
 import { selectFilesTab, takeAttachments, uploadFiles } from './state';
 import { draftOf } from '../../state/drafts';
 import { settings } from '../../state/settings';
@@ -97,6 +97,9 @@ registerToolView({
 registerToolView({ names: [RUN_CODE], label: () => t('tool.runCode') });
 registerToolView({ names: [DELETE_FILES], label: () => t('tool.deleteFiles') });
 registerUserMessageExtra(UserAttachments);
+// Under an answer, the files it made or changed
+registerAssistantExtra({ id: 'file-changes', Component: AnswerChanges });
+registerFileLink(FileLink);
 registerCodeOutput(CodeBlockOutput);
 registerSettingsTab({ id: 'files', label: () => t('files'), icon: 'files', Component: lazyComponent(() => import('./components/Settings').then((m) => m.FilesSettings), { placeholder: SettingsPanelPlaceholder }) });
 registerMessageTransform(attachmentsTransform);

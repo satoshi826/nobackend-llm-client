@@ -19,12 +19,18 @@ function staying(n: FileNode, rows: Iterable<Version>, limit: VersionLimit): Set
   return keep;
 }
 
+/** Where a node as it is before a commit is read from: the node, its current content, and a picture of its view of that content */
+export interface Before {
+  node(id: NodeId): FileNode | undefined;
+  current(n: FileNode): Promise<Content | undefined>;
+  picture(n: FileNode): Promise<Blob | undefined>;
+}
+
 /**
- * Keep the versions these changes make and replace, before the store writes them (a replaced content is read from
- * where it is now). before: a node as it is before the changes; current: its current content there. Returns the rows
- * it added, to take back when the store's commit fails
+ * Keep the versions these changes make and replace, before the store writes them (a replaced content, and a picture of
+ * its view, are read from where they are now). Returns the rows it added, to take back when the store's commit fails
  */
-export async function keepVersions(ops: readonly StoreOp[], versions: VersionStore, limit: VersionLimit, before: (id: NodeId) => FileNode | undefined, current: (n: FileNode) => Promise<Content | undefined>): Promise<Version[]> {
+export async function keepVersions(ops: readonly StoreOp[], versions: VersionStore, limit: VersionLimit, before: Before): Promise<Version[]> {
   const put: Version[] = [];
   const remove: Version[] = [];
   const contents: [string, Content][] = [];
@@ -36,7 +42,7 @@ export async function keepVersions(ops: readonly StoreOp[], versions: VersionSto
     const made = rowOf(n, await versions.key(op.contents.current));
     if (!rows.has(made.at)) added.push(made);
     put.push(made);
-    const was = before(n.id);
+    const was = before.node(n.id);
     let replaced: Version | undefined;
     if (was && was.current.at !== made.at) {
       const old = rows.get(was.current.at);
@@ -51,13 +57,20 @@ export async function keepVersions(ops: readonly StoreOp[], versions: VersionSto
     rows.set(made.at, made);
     const stay = staying(n, rows.values(), limit);
     for (const v of rows.values()) if (!stay.has(v)) remove.push(v);
-    if (was && replaced && stay.has(replaced) && !(replaced.key && (await versions.has(replaced.key)))) {
-      const c = await current(was);
+    if (was && replaced && stay.has(replaced)) {
+      let row = replaced;
+      const c = row.key && (await versions.has(row.key)) ? undefined : await before.current(was);
       if (c !== undefined) {
-        const key = await versions.key(c);
-        contents.push([key, c]);
-        put.push({ ...replaced, key });
+        row = { ...row, key: await versions.key(c) };
+        contents.push([row.key, c]);
       }
+      const picture = row.thumb ? undefined : await before.picture(was);
+      if (picture) {
+        const thumb = await versions.key(picture);
+        contents.push([thumb, picture]);
+        row = { ...row, thumb };
+      }
+      if (row !== replaced) put.push(row);
     }
   }
   if (put.length || remove.length) await versions.commit({ put, remove, contents });
@@ -77,7 +90,10 @@ export function memoryVersions(): VersionStore {
   const rows = new Map<string, Version>();
   const kept = new Map<string, Content>();
   const id = (v: { fileId: NodeId; at: number }) => `${v.fileId}:${v.at}`;
-  const named = (key: string) => [...rows.values()].some((v) => v.key === key);
+  const named = (key: string) => [...rows.values()].some((v) => v.key === key || v.thumb === key);
+  const forget = (gone: Version[]) => {
+    for (const v of gone) for (const key of [v.key, v.thumb]) if (key && !named(key)) kept.delete(key);
+  };
   return {
     list: async (fileId) => [...rows.values()].filter((v) => v.fileId === fileId),
     key: contentKey,
@@ -90,12 +106,12 @@ export function memoryVersions(): VersionStore {
       for (const [key, content] of c.contents) kept.set(key, content);
       for (const v of c.remove) rows.delete(id(v));
       for (const v of c.put) rows.set(id(v), v);
-      for (const v of c.remove) if (!named(v.key)) kept.delete(v.key);
+      forget(c.remove);
     },
     async drop(fileIds) {
       const gone = [...rows.values()].filter((v) => fileIds.includes(v.fileId));
       for (const v of gone) rows.delete(id(v));
-      for (const v of gone) if (!named(v.key)) kept.delete(v.key);
+      forget(gone);
     }
   };
 }

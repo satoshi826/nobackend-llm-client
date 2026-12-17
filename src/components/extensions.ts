@@ -245,6 +245,20 @@ export const registerConnectionFeature = (f: ConnectionFeature) => upsert(connec
 export const filePreview: { Component: ComponentType<{ id: string }> | null } = { Component: null };
 export const registerFilePreview = (c: ComponentType<{ id: string }>) => (filePreview.Component = c);
 
+// ---- files an answer names ----
+/**
+ * How a link to a path in an answer's text shows (the files feature: the file it names in the conversation's working
+ * folder). alone: the link is all of its paragraph, which it then takes the place of (to be shown as a card)
+ */
+export interface FileLinkProps {
+  path: string;
+  label: string;
+  messageId: string;
+  alone: boolean;
+}
+export const fileLink: { Component: ComponentType<FileLinkProps> | null } = { Component: null };
+export const registerFileLink = (c: ComponentType<FileLinkProps>) => (fileLink.Component = c);
+
 // ---- running code ----
 /** Where code the user runs runs: in a conversation (its working folder), or in a folder of the Files tab (null: none) */
 export type RunPlace = { conv: string } | { folder: string | null };

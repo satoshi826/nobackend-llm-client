@@ -305,7 +305,7 @@ export class AppDB extends Dexie {
       usage: 'id, at, providerId, conversationId',
       nodes: 'id',
       fileData: 'id, fileId',
-      versions: 'id, fileId, key',
+      versions: 'id, fileId, key, thumb',
       versionData: 'id',
       trash: 'id, at',
       fetchLog: 'id, at',

@@ -1,14 +1,18 @@
-// Files inside the chat: the card under a file tool call, and the files attached to a user message
-import { useEffect, useState } from 'preact/hooks';
+// Files inside the chat: the card under a file tool call, the files an answer changed and those its text links to, and
+// the files attached to a user message
+import { useEffect, useMemo, useState } from 'preact/hooks';
 import type { MessageRecord } from '../../../lib/db/schema';
 import type { FileEntry } from '../../../lib/db/catalog';
 import { getFile } from '../../../lib/db/files';
 import type { Part } from '../../../lib/providers/types';
-import { Icon } from '../../../components/ui';
+import { Bone, Chevron, Collapse, Icon } from '../../../components/ui';
+import type { FileLinkProps } from '../../../components/extensions';
+import { lazyComponent } from '../../../components/lazy';
+import { answerChanges } from '../changes';
 import { MediaThumb } from '../../../components/media/Thumb';
 import { openPreview } from '../../../state/preview';
 import { filesVersion } from '../../../state/stored';
-import { parseFileToolDetails, PREVIEW_3D, PREVIEW_PAGE } from '../tools';
+import { parseFileToolDetails, PREVIEW_3D, PREVIEW_PAGE, type FileChange } from '../tools';
 import { INSPECT_VIEWS } from '../../../lib/sandbox/client';
 import { SitesQuestion } from './Sites';
 import { formatBytes } from '../../../lib/i18n';
@@ -46,7 +50,8 @@ function FileCard({ p }: { p: ToolPart }) {
   const d = parseFileToolDetails(p.uiDetails);
   const id = d?.fileId;
   const file = useFile(id ?? '');
-  if (!d || !id || p.name === 'read_file') return null;
+  // A file the call made or changed shows in the answer's list of changes (AnswerChanges)
+  if (!d || !id || p.name === 'read_file' || d.change) return null;
   return (
     <div class="border-t border-line px-3 py-2">
       {file === null ? (
@@ -102,6 +107,49 @@ function viewsGrid(views: unknown): { width: number; height: number } {
   const width = n <= 1 ? 1 : n <= 4 ? 2 : 3;
   return { width, height: Math.ceil(n / width) };
 }
+
+const ChangeList = lazyComponent(() => import('./Changes').then((m) => m.ChangeList), { placeholder: ChangeListPlaceholder });
+
+function ChangeListPlaceholder({ changes }: { changes: FileChange[] }) {
+  return (
+    <div class="divide-y divide-line">
+      {changes.map((c) => (
+        <div key={c.fileId} class="px-3 py-1.5">
+          <Bone class="h-7 w-2/3 rounded-md" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function FileShownPlaceholder() {
+  return <Bone class="h-[84px] rounded-xl" />;
+}
+
+/** Under an answer: one line saying how many files it made or changed, which opens on the list of them */
+export function AnswerChanges({ m }: { m: MessageRecord }) {
+  const parts = m.parts;
+  const changes = useMemo(() => answerChanges(parts), [parts]);
+  const [open, setOpen] = useState(false);
+  if (!changes.length) return null;
+  return (
+    <div class="my-1.5 rounded-lg border border-line text-xs">
+      <button type="button" class="flex w-full items-center gap-1.5 rounded-lg px-3 py-1.5 text-left text-muted hover:bg-glass-strong" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Icon name="history" class="size-3.5 shrink-0" />
+        <span class="min-w-0 flex-1 truncate">{t('change.count', { n: formatNumber(changes.length) })}</span>
+        <Chevron open={open} />
+      </button>
+      <Collapse open={open} class="border-t border-line">
+        {open && <ChangeList changes={changes} />}
+      </Collapse>
+    </div>
+  );
+}
+
+/** A link in an answer's text to a file (FileLink, loaded with the list of changes); until then its text, or a card's place */
+export const FileLink = lazyComponent(() => import('./Changes').then((m) => m.FileLink), {
+  placeholder: ({ label, alone }: FileLinkProps) => (alone ? <FileShownPlaceholder /> : <>{label}</>)
+});
 
 export function UserAttachments({ m }: { m: MessageRecord }) {
   if (!m.attachments?.length) return null;

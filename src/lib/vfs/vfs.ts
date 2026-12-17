@@ -10,8 +10,18 @@ import { nameProblem, pathKey } from './names';
 import { takenOut, type Content, type OutsideChange, type Slot, type Store, type StoreOp } from './store';
 import { Tree } from './tree';
 import { VfsError, type FileNode, type Node, type NodeId, type VfsEvent } from './types';
-import type { VersionStore } from './versions';
+import type { Version, VersionStore } from './versions';
 import type { VersionLimit } from './version-rules';
+
+/**
+ * Where a filesystem keeps its store's files' versions (loaded when first needed), how many each keeps, and which
+ * files' thumbnails are pictures of their current version's view (of the type `mime`), kept with it once replaced
+ */
+export interface VersionOptions {
+  store: () => Promise<VersionStore>;
+  limit: VersionLimit;
+  picture?: { of(n: FileNode): boolean; mime: string };
+}
 
 export class Vfs {
   /** Every node by id; the tree with paths is made from them when a change is first checked, and kept from then on */
@@ -24,12 +34,12 @@ export class Vfs {
   private stopWatching: (() => void) | null = null;
   private store: Store;
   /** Where the store's files' versions are kept, loaded when first needed, and how many each keeps; none: no versions are kept */
-  private versions?: { store: () => Promise<VersionStore>; limit: VersionLimit };
+  private versions?: VersionOptions;
   private memoryVersions: Promise<VersionStore> | null = null;
   /** Commits one after another: each keeps versions from the nodes as the one before left them */
   private queue: Promise<unknown> = Promise.resolve();
 
-  constructor(store: Store, versions?: { store: () => Promise<VersionStore>; limit: VersionLimit }) {
+  constructor(store: Store, versions?: VersionOptions) {
     this.store = store;
     this.versions = versions;
   }
@@ -120,6 +130,28 @@ export class Vfs {
     const versions = await this.versionsOf(this.held.has(id));
     const v = (await versions?.list(id))?.find((r) => r.at === at);
     return v?.key ? versions?.read(v.key, mime ?? v.mime) : undefined;
+  }
+
+  /** A file's versions kept, the current one among them, newest first (none for a file not in the tree) */
+  async listVersions(id: NodeId): Promise<Version[]> {
+    if (!this.file(id)) return [];
+    const versions = await this.versionsOf(this.held.has(id));
+    return ((await versions?.list(id)) ?? []).sort((a, b) => b.at - a.at);
+  }
+
+  /** The picture of a file's view of a version (its thumbnail slot's for the current one); undefined when none was kept */
+  async readPicture(id: NodeId, at: number): Promise<Blob | undefined> {
+    const n = this.file(id);
+    const picture = this.versions?.picture;
+    if (!n || !picture) return undefined;
+    if (n.current.at === at) {
+      const c = picture.of(n) ? await this.read(id, 'thumb', picture.mime) : undefined;
+      return c instanceof Blob ? c : undefined;
+    }
+    const versions = await this.versionsOf(this.held.has(id));
+    const thumb = (await versions?.list(id))?.find((v) => v.at === at)?.thumb;
+    const c = thumb ? await versions?.read(thumb, picture.mime) : undefined;
+    return c instanceof Blob ? c : undefined;
   }
 
   /** Let every file's versions beyond its limit go (after the limit was lowered) */
@@ -220,7 +252,16 @@ export class Vfs {
     const versions = await this.versionsOf(held);
     if (!versions || !this.versions) return [];
     const { keepVersions } = await import('./version-rules');
-    return keepVersions(ops, versions, this.versions.limit, (id) => this.file(id), (n) => (held ? this.memory : this.store).read(n.id, 'current', n.mime));
+    const store = held ? this.memory : this.store;
+    const picture = this.versions.picture;
+    return keepVersions(ops, versions, this.versions.limit, {
+      node: (id) => this.file(id),
+      current: (n) => store.read(n.id, 'current', n.mime),
+      picture: async (n) => {
+        const c = picture?.of(n) ? await store.read(n.id, 'thumb', picture.mime) : undefined;
+        return c instanceof Blob ? c : undefined;
+      }
+    });
   }
 
   /** Throws (VfsError) when the commit would leave the tree as no store may keep it */

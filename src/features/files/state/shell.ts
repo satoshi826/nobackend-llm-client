@@ -18,10 +18,10 @@ import { Tree } from '../../../lib/vfs/tree';
 import { VfsError, type FileNode, type NodeId } from '../../../lib/vfs/types';
 import { conversations, updateConversation } from '../../../state/conversations';
 import type { FileEntry } from '../../../lib/db/catalog';
-import type { FileUses, OutsideFiles, PlannedChange, ShellCall, ShellOptions, SkillFolders } from '../tools';
+import type { FileChange, FileUses, OutsideFiles, PlannedChange, ShellCall, ShellOptions, SkillFolders } from '../tools';
 import { attachmentsView } from './attachments';
 import { skillNodeId, skillStore } from './skill-store';
-import { textPlan } from '../tools/context';
+import { changeOf, textPlan } from '../tools/context';
 import { scaled } from '../../../lib/tools/caps';
 
 /** What the shell keeps of a line's output for the model, for a large context (lib/tools/caps.ts): the start of stdout, the end of stderr (bytes) */
@@ -105,7 +105,7 @@ export function shellOf(d: ShellDeps) {
       const kind = catalogFile(id)?.origin.kind;
       return e && kind && kind !== 'made' ? [e.path] : [];
     });
-    const base = { code: r.code, stdout: r.stdout, stderr: r.stderr, cut: r.cut, outside: outsideRead, scripts: r.scripts, ...(r.reachesWeb ? { reachesWeb: true as const } : {}), ...(r.blocked ? { blocked: r.blocked } : {}), verdict: 'allow' as const, plans: [], apply: async () => '' };
+    const base = { code: r.code, stdout: r.stdout, stderr: r.stderr, cut: r.cut, outside: outsideRead, scripts: r.scripts, ...(r.reachesWeb ? { reachesWeb: true as const } : {}), ...(r.blocked ? { blocked: r.blocked } : {}), verdict: 'allow' as const, plans: [], apply: async () => ({ said: '', files: [] }) };
     if (r.stopped || r.error) return { ...base, stopped: r.stopped ? stoppedText(r.stopped, r.limitMs, !!(r.stdout || r.stderr)) : r.error };
     const checked = checkChanges(r.changes, st, d.paths());
     if ('refused' in checked) return { ...base, refused: checked.refused };
@@ -195,7 +195,7 @@ type Counts = Record<'made' | 'written' | 'moved' | 'removed' | 'folders', numbe
  * Make a line's changes: refused, with nothing made, when a file it read or changes changed since (the line runs
  * again), or when a file another program changed is written over unread
  */
-async function apply(checked: Checked, st: SessionTree, got: Got, d: ShellDeps, conv: Conversation | undefined): Promise<string> {
+async function apply(checked: Checked, st: SessionTree, got: Got, d: ShellDeps, conv: Conversation | undefined): Promise<{ said: string; files: FileChange[] }> {
   const entry = new Map(st.entries.map((e) => [e.id, e]));
   /** The version of each node of the Files tab the line read or changes, by its time when the line ran */
   const expect = new Map<NodeId, number>();
@@ -287,7 +287,8 @@ async function apply(checked: Checked, st: SessionTree, got: Got, d: ShellDeps, 
     const f = catalogFile(id);
     if (f) d.read(f);
   }
-  return said(counts);
+  const written = new Set(changes.flatMap((c) => (c.op === 'create' || c.op === 'write' ? [c.id] : [])));
+  return { said: said(counts), files: [...written].flatMap((id) => catalogFile(id) ?? []).map(changeOf) };
 }
 
 const changed = (path: string) => new TranslatedError(() => tm('shell.changedMeanwhile', { path }));

@@ -16,7 +16,7 @@ import { RUN_TIMEOUT_MS } from '../../../lib/sandbox/client';
 import { args, string } from '../../../lib/tools/args';
 import { PREVIEW_PAGE, BASH, RUN_CODE, DELETE_FILES } from './names';
 import type { Verdict } from '../../../lib/file-access';
-import type { ShellCall, ShellDetails } from './types';
+import type { FileChange, ShellCall, ShellDetails } from './types';
 import { messageOf } from '../../../lib/parse';
 
 type BashInput = { command: string };
@@ -185,13 +185,13 @@ export const bashTool = (c: ToolContext, refetch: boolean): Tool<BashInput, Bash
       const exit = r.code ? [`[exit code ${r.code}]`] : [];
       const refused = r.refused ?? (runsCode && asks(r.verdict) ? codeAsks(now, curlNow) : undefined);
       if (refused) return { content: [...out, ...exit, `[Nothing was changed: ${refused}]`].join('\n'), isError: true, details };
-      let done: string;
+      let done: { said: string; files: FileChange[] };
       try {
         done = await r.apply();
       } catch (e) {
         return { content: [...out, ...exit, `[Nothing was changed: ${e instanceof Error && 'english' in e && typeof e.english === 'string' ? e.english : messageOf(e)}]`].join('\n'), isError: true, details };
       }
-      return { content: [...out, ...exit, ...(done ? [done] : [])].join('\n') || '(no output)', details };
+      return { content: [...out, ...exit, ...(done.said ? [done.said] : [])].join('\n') || '(no output)', details: done.files.length ? { ...details, files: done.files } : details };
     }
   };
 };

@@ -12,9 +12,16 @@ import type { SiteAnswer } from '../../../lib/sandbox/client';
 import type { Tool } from '../../../lib/tools/types';
 import { string, type Args } from '../../../lib/tools/args';
 import { t } from '../messages';
-import type { FileToolDeps, FileToolDetails, OutsideFiles, PlannedChange, SkillFolders } from './types';
+import type { FileChange, FileToolDeps, FileToolDetails, OutsideFiles, PlannedChange, SkillFolders } from './types';
 
 export const details = (f: FileEntry): FileToolDetails => ({ fileId: f.id, name: f.path });
+/** A file the call just made or changed: from the version before (none: made) to the current one */
+export const changeOf = (f: FileEntry): FileChange => ({ fileId: f.id, name: f.path, ...(f.previous ? { before: f.previous.at } : {}), after: f.current.at });
+/** A card's details for a file the call just made or changed */
+export const changed = (f: FileEntry): FileToolDetails => {
+  const { fileId, name, ...change } = changeOf(f);
+  return { fileId, name, change };
+};
 /** A number given as a whole one, at least `min` (undefined: none given) */
 export const int = (v: number | undefined, min: number) => (v === undefined ? undefined : Math.max(min, Math.floor(v)));
 /** A path from the top (/user/…, /skills/…, /attachments/…) */
@@ -175,7 +182,7 @@ export function toolContext(deps: FileToolDeps, scale = 1) {
     if (next.length > MAX_FILE_CHARS) throw new TranslatedError(() => t('tool.fileTooBig'));
     if (found.store === 'work') {
       const u = await deps.update(found.file.id, next);
-      return { bytes: u.bytes, card: details(u) };
+      return { bytes: u.bytes, card: changed(u) };
     }
     if (isSkillMd(found.file.path)) skillMdFor(found.skill, next);
     await deps.skills.write(found.skill, found.file.path, next);

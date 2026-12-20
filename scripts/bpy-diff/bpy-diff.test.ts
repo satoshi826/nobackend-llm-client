@@ -3,7 +3,7 @@
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { expect, test } from 'vitest';
-import { compareGltf, parseGltf } from './compare';
+import { compareGltf, parseGltf, SAME_SURFACE } from './compare';
 import { runBlender, runOurs, written } from './run';
 
 const DIR = process.env.BPY_DIFF_DIR ?? '/private/tmp/claude-501/s/414470717280/scratchpad/bpy-survey';
@@ -50,14 +50,14 @@ test('this bpy against Blender 5.3', async () => {
         else diffs.push(...compareGltf(parseGltf(b, sidecar(blender.files, path)), parseGltf(o, sidecar(ours.files, path))).map((d) => `${path.replace(/^.*\//, '')}: ${d}`));
       }
       if (!blender.files.size) diffs.push('blender wrote no file');
-      result = diffs.length ? 'differs' : 'match';
+      result = !diffs.length ? 'match' : diffs.every((d) => d.includes(SAME_SURFACE)) ? 'same surface' : 'differs';
       details = diffs;
     }
     report.push({ script: name, result, details });
     console.log(`${result.padEnd(14)} ${name}  ${details[0] ?? ''}`);
   }
   const count = (r: string) => report.filter((x) => x.result === r).length;
-  console.log(`\nmatch ${count('match')}, differs ${count('differs')}, ours failed ${count('ours failed')}, blender failed ${count('blender failed')} of ${report.length}`);
+  console.log(`\nmatch ${count('match')}, same surface ${count('same surface')}, differs ${count('differs')}, ours failed ${count('ours failed')}, blender failed ${count('blender failed')} of ${report.length}`);
   mkdirSync('tmp/bpy-diff', { recursive: true });
   writeFileSync('tmp/bpy-diff/report.json', JSON.stringify(report, null, 1));
   expect(report.length).toBeGreaterThan(0);

@@ -272,10 +272,15 @@ class ID(bpy_struct):
 class Object(ID):
     __slots__ = ()
     _colls = ("modifiers", "material_slots")
-    _methods = ("select_set", "select_get", "hide_set", "hide_get", "visible_get", "copy", "evaluated_get")
+    _methods = ("select_set", "select_get", "hide_set", "hide_get", "visible_get", "copy", "evaluated_get", "to_mesh", "to_mesh_clear")
 
-    def to_mesh(self, *a, **kw):
-        raise unsupported("Object.to_mesh()", "Read obj.data, the mesh, after applying the modifiers.")
+    @property
+    def is_evaluated(self):
+        return call("get", self._r, "is_evaluated")
+
+    @property
+    def original(self):
+        return call("get", self._r, "original")
 
     def update_from_editmode(self):
         return False
@@ -379,8 +384,8 @@ class BMesh(bpy_struct):
             return
         bpy_struct.__setattr__(self, name, value)
 
-    def from_object(self, *a, **kw):
-        raise unsupported("BMesh.from_object()", "Use bm.from_mesh(obj.data).")
+    def from_object(self, object, depsgraph, cage=False, face_normals=True, vertex_normals=True):
+        call("call", self._r, "from_object", [object, depsgraph], {})
 
     def select_flush(self, *a):
         return None
@@ -563,6 +568,8 @@ _ARGS = {
         "uv_layers": ("name", "do_init"),
     },
     "remove": ("object", "do_unlink", "do_id_user", "do_ui_user"),
+    "new_from_object": ("object", "preserve_all_data_layers", "depsgraph"),
+    "move": ("from_index", "to_index"),
     "link": ("object",),
     "unlink": ("object",),
     "append": ("value",),
@@ -676,7 +683,13 @@ class _LayerObjects(bpy_prop_collection):
             object.__setattr__(self, name, value)
 
 
+class Depsgraph(bpy_struct):
+    __slots__ = ()
+    _methods = ("update",)
+
+
 TYPES = {
+    "Depsgraph": Depsgraph,
     "Object": Object,
     "Mesh": Mesh,
     "Material": Material,

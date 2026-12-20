@@ -1,0 +1,182 @@
+// The Boolean modifier on Manifold (manifold-3d, given to installBpy): the object's mesh and the operand's (or the
+// union of a collection's), moved into the object's space, cut into triangles that remember their face; the result's
+// triangles of one face join back into one face where they make a single loop. Each new face keeps its source face's
+// material, shading and UVs (interpolated where the face was cut)
+import { at, cross, dot, f32, normalize, sub, type Vec3 } from './math';
+import { MeshData } from './mesh';
+import type { EvalContext, Settings } from './modifiers';
+import { triangulate } from './polyfill';
+import { BpyError, Collection, Obj, unsupported } from './scene';
+
+/** What this uses of Manifold's module */
+export interface ManifoldLib {
+  Mesh: new (o: { numProp: number; vertProperties: Float32Array; triVerts: Uint32Array; faceID?: Uint32Array }) => ManifoldMesh;
+  Manifold: { new (m: ManifoldMesh): Solid; union(a: Solid, b: Solid): Solid };
+}
+interface ManifoldMesh {
+  merge(): unknown;
+  numTri: number;
+  vertProperties: Float32Array;
+  triVerts: Uint32Array;
+  faceID: Uint32Array;
+}
+interface Solid {
+  add(o: Solid): Solid;
+  subtract(o: Solid): Solid;
+  intersect(o: Solid): Solid;
+  getMesh(): ManifoldMesh;
+  status(): string;
+  delete(): void;
+}
+
+/** Whether a module is Manifold's, as far as what this uses of it goes */
+export function isManifoldLib(m: unknown): m is ManifoldLib {
+  return typeof m === 'object' && m !== null && 'Mesh' in m && typeof m.Mesh === 'function' && 'Manifold' in m && typeof m.Manifold === 'function';
+}
+
+let lib: ManifoldLib | undefined;
+export function setManifold(m: ManifoldLib): void {
+  lib = m;
+}
+
+interface Source {
+  me: MeshData;
+  /** The first face ID of this mesh */
+  base: number;
+}
+
+export function boolean(me: MeshData, s: Settings, ctx: EvalContext): MeshData {
+  const L = lib;
+  if (!L) throw unsupported('The Boolean modifier here', 'Manifold did not load: build the shape without a Boolean.');
+  const operands: MeshData[] = [];
+  const target = s.get('operand_type') === 'COLLECTION' ? s.get('collection') : s.get('object');
+  if (s.get('operand_type') === 'COLLECTION') {
+    if (target instanceof Collection) for (const o of allObjects(target)) {
+      const m = ctx.meshOf(o);
+      if (m) operands.push(m);
+    }
+  } else if (target instanceof Obj) {
+    const m = ctx.meshOf(target);
+    if (m) operands.push(m);
+  }
+  if (!operands.length) return me;
+  const sources: Source[] = [];
+  let base = 0;
+  const solid = (m: MeshData): Solid => {
+    sources.push({ me: m, base });
+    const tris: number[] = [];
+    const ids: number[] = [];
+    for (let f = 0; f < m.faceCount; f++) {
+      const t = triangulate(m, f);
+      for (const l of t) tris.push(at(m.loopVert, l));
+      for (let i = 0; i < t.length / 3; i++) ids.push(base + f);
+    }
+    base += m.faceCount;
+    const mesh = new L.Mesh({ numProp: 3, vertProperties: Float32Array.from(m.co), triVerts: Uint32Array.from(tris), faceID: Uint32Array.from(ids) });
+    mesh.merge();
+    const r = new L.Manifold(mesh);
+    if (r.status() !== 'NoError') throw new BpyError('RuntimeError', `Boolean: a mesh is not closed (${r.status()}); this bpy's Boolean works on closed meshes only. Close the mesh (fill its holes) or build the shape without a Boolean.`);
+    return r;
+  };
+  const a = solid(me);
+  const others = operands.map(solid);
+  const [first, ...rest] = others;
+  if (!first) return me;
+  const b = rest.reduce((x, y) => L.Manifold.union(x, y), first);
+  const op = s.str('operation');
+  const r = op === 'UNION' ? a.add(b) : op === 'INTERSECT' ? a.intersect(b) : a.subtract(b);
+  const out = fromManifold(r.getMesh(), sources, me);
+  for (const x of new Set([a, b, r, ...others])) x.delete();
+  return out;
+}
+
+function allObjects(c: Collection): Obj[] {
+  return [...c.objects, ...c.children.flatMap(allObjects)];
+}
+
+function fromManifold(m: ManifoldMesh, sources: Source[], self: MeshData): MeshData {
+  const out = new MeshData();
+  for (const x of m.vertProperties) out.co.push(f32(x));
+  out.uvLayers = self.uvLayers.map((l) => ({ name: l.name, uv: [] }));
+  out.activeUv = self.activeUv;
+  // The triangles of each source face, in the order they come
+  const groups = new Map<number, number[]>();
+  for (let t = 0; t < m.numTri; t++) {
+    const id = at(m.faceID, t);
+    const g = groups.get(id);
+    if (g) g.push(t);
+    else groups.set(id, [t]);
+  }
+  const tv = (t: number, i: number) => at(m.triVerts, t * 3 + i);
+  for (const [id, tris] of [...groups].sort((x, y) => x[0] - y[0])) {
+    const src = [...sources].reverse().find((x) => id >= x.base) ?? sources[0];
+    if (!src) continue;
+    const f = id - src.base;
+    const faces = joinLoop(tris, tv) ?? tris.map((t) => [tv(t, 0), tv(t, 1), tv(t, 2)]);
+    for (const vs of faces) {
+      out.loopStart.push(out.loopVert.length);
+      out.loopTotal.push(vs.length);
+      out.loopVert.push(...vs);
+      out.sharpFace.push(src.me.sharpFace[f] ?? false);
+      out.materialIndex.push(src.me.materialIndex[f] ?? 0);
+      out.uvLayers.forEach((l) => {
+        const sl = src.me.uvLayers.find((x) => x.name === l.name);
+        for (const v of vs) l.uv.push(...(sl ? uvAt(src.me, f, sl.uv, out.vert(v)) : [0, 0]));
+      });
+    }
+  }
+  out.calcEdges();
+  return out;
+}
+
+/** The triangles' outline when they make one simple loop, from its lowest vertex; otherwise undefined */
+function joinLoop(tris: number[], tv: (t: number, i: number) => number): number[][] | undefined {
+  if (tris.length === 1) {
+    const t = at(tris, 0);
+    return [[tv(t, 0), tv(t, 1), tv(t, 2)]];
+  }
+  const half = new Map<string, [number, number]>();
+  for (const t of tris) for (let i = 0; i < 3; i++) {
+    const a = tv(t, i), b = tv(t, (i + 1) % 3);
+    const back = `${b},${a}`;
+    if (half.has(back)) half.delete(back);
+    else half.set(`${a},${b}`, [a, b]);
+  }
+  const next = new Map<number, number>();
+  for (const [a, b] of half.values()) {
+    if (next.has(a)) return undefined;
+    next.set(a, b);
+  }
+  const start = Math.min(...next.keys());
+  const loop = [start];
+  for (let v = next.get(start); v !== undefined && v !== start; v = next.get(v)) {
+    loop.push(v);
+    if (loop.length > next.size) return undefined;
+  }
+  return loop.length === next.size ? [loop] : undefined;
+}
+
+/** A point's UV in a source face: interpolated in the face's triangle nearest to it */
+function uvAt(me: MeshData, f: number, uv: number[], p: Vec3): [number, number] {
+  let best: [number, number] = [0, 0];
+  let bestD = Infinity;
+  const t = triangulate(me, f);
+  for (let i = 0; i < t.length; i += 3) {
+    const ls = [at(t, i), at(t, i + 1), at(t, i + 2)];
+    const [A, B, C] = ls.map((l) => me.vert(at(me.loopVert, l)));
+    if (!A || !B || !C) continue;
+    const n = cross(sub(B, A), sub(C, A));
+    const nn = dot(n, n);
+    if (nn < 1e-20) continue;
+    const w0 = dot(cross(sub(B, p), sub(C, p)), n) / nn;
+    const w1 = dot(cross(sub(C, p), sub(A, p)), n) / nn;
+    const w2 = 1 - w0 - w1;
+    const d = Math.max(0, -w0, -w1, -w2) + Math.abs(dot(sub(p, A), normalize(n)));
+    if (d < bestD) {
+      bestD = d;
+      const u = (k: number, c: number) => at(uv, at(ls, k) * 2 + c);
+      best = [f32(w0 * u(0, 0) + w1 * u(1, 0) + w2 * u(2, 0)), f32(w0 * u(0, 1) + w1 * u(1, 1) + w2 * u(2, 1))];
+    }
+  }
+  return best;
+}

@@ -471,6 +471,8 @@ export class Blend {
     if (i < 0) throw new BpyError('ReferenceError', `${id.name} has been removed`);
     list.splice(i, 1);
     id.removed = true;
+    // Modifiers that pointed at it point at nothing
+    for (const o of this.objects) for (const m of o.modifiers) for (const [k, v] of m.settings) if (v === id) m.settings.set(k, null);
     if (id instanceof Obj) {
       for (const c of [this.scene.collection, ...this.collections]) {
         const k = c.objects.indexOf(id);

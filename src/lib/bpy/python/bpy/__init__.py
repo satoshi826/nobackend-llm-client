@@ -41,7 +41,9 @@ class _Context:
             return _call("context", "selected_objects")
         if name in ("window", "screen", "area", "region", "space_data", "region_data", "window_manager", "workspace"):
             return None
-        if name in ("temp_override", "preferences", "edit_object", "tool_settings", "evaluated_depsgraph_get", "copy", "blend_data"):
+        if name == "evaluated_depsgraph_get":
+            return lambda: _call("context", "depsgraph")
+        if name in ("temp_override", "preferences", "edit_object", "tool_settings", "copy", "blend_data"):
             raise _unsupported(f"bpy.context.{name}", "Pass objects to the data API directly instead of overriding context.")
         raise AttributeError(f"'Context' object has no attribute '{name}'")
 

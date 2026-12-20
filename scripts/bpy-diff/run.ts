@@ -7,11 +7,21 @@ import { loadPyodide, type PyodideAPI } from 'pyodide';
 import type { PyProxy } from 'pyodide/ffi';
 
 const isPyProxy = (v: unknown): v is PyProxy & { set(k: string, v: unknown): void } => typeof v === 'object' && v !== null && 'destroy' in v;
-import { BPY_PATH, installBpy } from '../../src/lib/bpy/index';
+import Manifold from 'manifold-3d';
+import { BPY_PATH, installBpy, isManifoldLib, type ManifoldLib } from '../../src/lib/bpy/index';
+
+/** manifold-3d's module, set up */
+export async function loadManifold(): Promise<ManifoldLib> {
+  const m = await Manifold();
+  m.setup();
+  if (!isManifoldLib(m)) throw new Error('manifold-3d did not set up');
+  return m;
+}
 
 export const BLENDER = process.env.BLENDER ?? join(homedir(), 'Applications/Blender-5.3.0.app/Contents/MacOS/Blender');
 
 let py: PyodideAPI | undefined;
+let manifold: ManifoldLib | undefined;
 
 export interface Run {
   /** The files the script wrote, by path */
@@ -23,11 +33,12 @@ export interface Run {
 /** Runs a script in this bpy: a fresh session and fresh modules each time */
 export async function runOurs(script: string): Promise<Run> {
   py ??= await loadPyodide();
+  manifold ??= await loadManifold();
   const p = py;
   let out = '';
   p.setStdout({ batched: (s) => (out += `${s}\n`) });
   p.setStderr({ batched: (s) => (out += `${s}\n`) });
-  installBpy(p);
+  installBpy(p, manifold);
   p.runPython(`
 import sys, shutil, os
 for m in [m for m in sys.modules if m.split('.')[0] in ('bpy', 'bmesh', 'mathutils', '_bpy_rt', '_bpy_core')]:

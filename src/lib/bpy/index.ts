@@ -1,6 +1,7 @@
 // bpy, bmesh and mathutils for Pyodide: the Python facade (python/) over the core in this folder. The host gives a
 // Pyodide; installBpy puts the Python modules in its filesystem and the core where they reach it (_bpy_core)
 import { Session } from './api';
+import { isManifoldLib, setManifold, type ManifoldLib } from './mod-boolean';
 import rt from './python/_bpy_rt.py?raw';
 import mathutils from './python/mathutils.py?raw';
 import bpyInit from './python/bpy/__init__.py?raw';
@@ -38,8 +39,15 @@ const FILES: [string, string][] = [
   ['bmesh/types.py', bmeshTypes]
 ];
 
-/** Installs the modules and a fresh session (Blender's startup scene); returns the session */
-export function installBpy(py: PyodideLike): Session {
+export { isManifoldLib };
+export type { ManifoldLib };
+
+/**
+ * Installs the modules and a fresh session (Blender's startup scene); returns the session. Manifold (manifold-3d's
+ * module, set up) is what the Boolean modifier runs on: without it a Boolean fails, saying so
+ */
+export function installBpy(py: PyodideLike, manifold?: ManifoldLib): Session {
+  if (manifold) setManifold(manifold);
   const session = new Session();
   py.registerJsModule('_bpy_core', { call: (name: string, payload: string) => session.call(name, payload) });
   for (const dir of ['bpy', 'bmesh']) py.FS.mkdirTree(`${BPY_PATH}/${dir}`);

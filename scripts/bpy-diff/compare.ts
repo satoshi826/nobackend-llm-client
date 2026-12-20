@@ -107,6 +107,33 @@ function canonical(q: unknown): unknown {
   return lead < 0 ? q.map((x) => -Number(x)) : q;
 }
 
+/** Marks a difference only in how the same surface is cut into triangles (Boolean results) */
+export const SAME_SURFACE = '(same surface)';
+
+/** Whether two triangle lists make the same surface: the same vertex positions, total area and enclosed volume */
+function sameSurface(a: number[][], b: number[][]): boolean {
+  const sig = (ts: number[][]) => {
+    const per = (ts[0]?.length ?? 9) / 3;
+    const pts = new Set<string>();
+    let area = 0;
+    let vol = 0;
+    for (const t of ts) {
+      const p = [0, 1, 2].map((c) => t.slice(c * per, c * per + 3));
+      for (const q of p) pts.add(q.map((x) => Math.round(x * 1e3)).join(','));
+      const [A = [], B = [], C = []] = p;
+      const u = [0, 1, 2].map((i) => (B[i] ?? 0) - (A[i] ?? 0));
+      const v = [0, 1, 2].map((i) => (C[i] ?? 0) - (A[i] ?? 0));
+      const n = [(u[1] ?? 0) * (v[2] ?? 0) - (u[2] ?? 0) * (v[1] ?? 0), (u[2] ?? 0) * (v[0] ?? 0) - (u[0] ?? 0) * (v[2] ?? 0), (u[0] ?? 0) * (v[1] ?? 0) - (u[1] ?? 0) * (v[0] ?? 0)];
+      area += Math.hypot(...n) / 2;
+      vol += ((A[0] ?? 0) * (n[0] ?? 0) + (A[1] ?? 0) * (n[1] ?? 0) + (A[2] ?? 0) * (n[2] ?? 0)) / 6;
+    }
+    return { pts: [...pts].sort().join(';'), area, vol };
+  };
+  const x = sig(a);
+  const y = sig(b);
+  return x.pts === y.pts && Math.abs(x.area - y.area) < 1e-4 * Math.max(1, x.area) && Math.abs(x.vol - y.vol) < 1e-4 * Math.max(1, Math.abs(x.vol));
+}
+
 export function compareGltf(blender: Gltf, ours: Gltf): string[] {
   const out: string[] = [];
   const bn = arr(blender.json.nodes);
@@ -164,8 +191,9 @@ export function compareGltf(blender: Gltf, ours: Gltf): string[] {
       }
       const bt = triangles(blender, p);
       const ot = triangles(ours, q);
+      const surface = () => (sameSurface(bt, ot) ? `${SAME_SURFACE} mesh ${name} [${m}]: same surface (positions, area, volume), other triangles` : undefined);
       if (bt.length !== ot.length) {
-        out.push(`mesh ${name} [${m}]: blender ${bt.length} triangles, ours ${ot.length}`);
+        out.push(surface() ?? `mesh ${name} [${m}]: blender ${bt.length} triangles, ours ${ot.length}`);
         continue;
       }
       // Pair triangles by their positions; then compare what the pairs carry
@@ -204,19 +232,22 @@ export function compareGltf(blender: Gltf, ours: Gltf): string[] {
         fallback.list.splice(fallback.i, 1);
         return { u, full: false };
       };
+      // Every triangle is looked at: the counts say whether only UVs (or only normals) differ
+      const differ: Record<'normal' | 'uv', string[]> = { normal: [], uv: [] };
+      let missing = '';
       for (const t of bt) {
         const hit = take(t);
         if (!hit) {
-          out.push(`mesh ${name} [${m}]: a triangle only in blender (triangulation or topology): ${r4(t)}`);
+          missing = (process.env.BPY_DIFF_STRICT ? undefined : surface()) ?? `mesh ${name} [${m}]: a triangle only in blender (triangulation or topology): ${r4(t)}`;
           break;
         }
         if (!hit.full) {
           const k = t.findIndex((x, j) => Math.abs(x - (hit.u[j] ?? NaN)) > TOL * 10);
-          const what = k % per < 6 ? 'normal' : 'uv';
-          out.push(`mesh ${name} [${m}]: a triangle differs in ${what}: blender ${r4(t)}, ours ${r4(hit.u)}`);
-          break;
+          differ[k % per < 6 ? 'normal' : 'uv'].push(`blender ${r4(t)}, ours ${r4(hit.u)}`);
         }
       }
+      if (missing) out.push(missing);
+      else for (const what of ['normal', 'uv'] as const) if (differ[what].length) out.push(`mesh ${name} [${m}]: ${differ[what].length} of ${bt.length} triangles differ in ${what}; first: ${differ[what][0]}`);
     }
   }
   for (const name of om.keys()) if (!bm.has(name)) out.push(`mesh ${name}: only in ours`);

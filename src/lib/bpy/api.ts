@@ -5,12 +5,13 @@
 import { BMEdge, BMesh, BMFace, BMVert, deleteGeom, faceArea, faceCenter, recalcFaceNormals, removeDoubles, type BMElem, type DeleteContext } from './bmesh';
 import { add, at, eulerToMat, f32, f32v, identity, invert, length, mul, normalize, quatToMat, scaling, sub, transformPoint, translation, type Mat4, type Vec3 } from './math';
 import { MeshData } from './mesh';
-import { evaluatedMesh, newModifier } from './modifiers';
+import { applyModifier, evalContext, evaluatedMesh, MODIFIER_NAMES, MODIFIER_RNA, MODIFIERS, newModifier, type PropRna } from './modifiers';
 import { createCircle, createCone, createCube, createGrid, createIcosphere, createUvSphere, torusMesh, type Fill } from './primitives';
 import { factorySettings } from './startup';
 import { NODE_SOCKETS, BpyError, Blend, Camera, Collection, ID, Light, Material, Mesh, Obj, PRINCIPLED_INPUTS, Scene, ShaderNode, unsupported, World, type IdKind, type LightType, type Modifier, type ObjectData } from './scene';
 import { spin } from './spin';
 import { duplicate, extrudeFaceRegion } from './extrude';
+import { bevel } from './bevel';
 import { RNA } from './rna';
 
 export interface Ref {
@@ -28,7 +29,8 @@ interface Wrapped {
 /** A vector, matrix or array property: Python writes it back through its owner when it changes */
 interface MathValue {
   $m: 'Vector' | 'Euler' | 'Color' | 'Quaternion' | 'Matrix' | 'Array';
-  v: number[] | number[][];
+  /** An Array may hold booleans, as a bool array setting does */
+  v: number[] | number[][] | boolean[];
   o?: [Ref, string];
   order?: string;
 }
@@ -143,7 +145,7 @@ export class Session {
     if (o instanceof Obj) return o;
     throw new BpyError('TypeError', `${what} expected a Object type, not ${pyType(o)}`);
   }
-  math(kind: MathValue['$m'], v: number[] | number[][], owner?: [Ref, string], order?: string): MathValue {
+  math(kind: MathValue['$m'], v: MathValue['v'], owner?: [Ref, string], order?: string): MathValue {
     const m: MathValue = { $m: kind, v };
     if (owner) m.o = owner;
     if (order) m.order = order;
@@ -234,6 +236,7 @@ export class Session {
 
   // Each type's properties
   private buildProps(t: string): Record<string, Prop> {
+    if (t.endsWith('Modifier')) return this.modifierProps(t);
     const id = (): Record<string, Prop> => ({
       name: { get: (o) => (o instanceof ID ? o.name : ''), set: (o, v) => o instanceof ID && this.blend.rename(o, str(v, 'name')) },
       users: { get: (o) => (o instanceof ID ? this.blend.users(o) : 0) },
@@ -258,6 +261,8 @@ export class Session {
         return {
           ...id(),
           type: { get: (o) => (o instanceof Obj ? o.type : null) },
+          is_evaluated: { get: (o) => o instanceof Obj && this.originals.has(o) },
+          original: { get: (o) => (o instanceof Obj ? this.wrap(this.originals.get(o) ?? o) : null) },
           data: {
             get: (o) => (o instanceof Obj ? this.wrap(o.data) : null),
             set: (o, v) => {
@@ -600,7 +605,9 @@ export class Session {
           }
         };
       case 'ViewLayer':
-        return { name: { get: () => this.blend.viewLayer.name } };
+        return { name: { get: () => this.blend.viewLayer.name }, depsgraph: { get: () => this.ref(this.depsgraph, 'Depsgraph') } };
+      case 'Depsgraph':
+        return { scene: { get: () => this.wrap(this.blend.scene) }, view_layer: { get: () => this.ref(this.blend.viewLayer, 'ViewLayer') } };
       case 'MaterialSlot':
         return {
           material: {
@@ -617,13 +624,6 @@ export class Session {
             set: (o, v, r) => o instanceof Obj && (o.slotLink[r.i ?? 0] = enumOf(v, ['DATA', 'OBJECT'] as const, 'link'))
           },
           name: { get: (o, r) => (o instanceof Obj ? (o.slotMaterialAt(r.i ?? 0)?.name ?? '') : '') }
-        };
-      case 'Modifier':
-        return {
-          name: { get: (o) => (isModifier(o) ? o.name : ''), set: (o, v) => isModifier(o) && (o.name = str(v, 'name')) },
-          type: { get: (o) => (isModifier(o) ? o.type : '') },
-          show_viewport: { get: (o) => isModifier(o) && o.showViewport, set: (o, v) => isModifier(o) && (o.showViewport = bool(v, 'show_viewport')) },
-          show_render: { get: (o) => isModifier(o) && o.showRender, set: (o, v) => isModifier(o) && (o.showRender = bool(v, 'show_render')) }
         };
       case 'BMesh':
         return { is_wrapped: { get: () => false }, select_mode: { get: () => ['VERT'] } };
@@ -692,6 +692,68 @@ export class Session {
       default:
         return {};
     }
+  }
+
+  /** A modifier's properties: its name and switches, and the settings of its type (modifier-rna.json) */
+  private modifierProps(t: string): Record<string, Prop> {
+    const type = Object.keys(MOD_CLASS).find((k) => MOD_CLASS[k] === t) ?? '';
+    const props: Record<string, Prop> = {
+      name: { get: (o) => (isModifier(o) ? o.name : ''), set: (o, v) => isModifier(o) && (o.name = str(v, 'name')) },
+      type: { get: (o) => (isModifier(o) ? o.type : '') },
+      show_viewport: { get: (o) => isModifier(o) && o.showViewport, set: (o, v) => isModifier(o) && (o.showViewport = bool(v, 'show_viewport')) },
+      show_render: { get: (o) => isModifier(o) && o.showRender, set: (o, v) => isModifier(o) && (o.showRender = bool(v, 'show_render')) },
+      show_in_editmode: { get: () => true, set: () => undefined },
+      show_on_cage: { get: () => false, set: () => undefined },
+      show_expanded: { get: () => true, set: () => undefined }
+    };
+    const fixed = MODIFIERS.get(type)?.fixed ?? {};
+    for (const [k, p] of Object.entries(MODIFIER_RNA[type] ?? {})) {
+      props[k] = {
+        get: (o, r) => {
+          if (!isModifier(o)) return null;
+          const v = o.settings.get(k);
+          if (p.t === 'ptr') return v instanceof ID ? this.wrap(v) : null;
+          if (Array.isArray(v)) return p.flag ? v.filter((x): x is string => typeof x === 'string') : this.math(p.t === 'float' && v.length === 3 ? 'Vector' : 'Array', p.t === 'bool' ? v.map((x) => x === true) : v.map(Number), [r, k]);
+          return typeof v === 'number' || typeof v === 'string' || typeof v === 'boolean' ? v : null;
+        },
+        set: (o, raw) => {
+          if (!isModifier(o)) return;
+          const v = modifierValue(p, raw, `${t}.${k}`);
+          if (v instanceof Obj && v.modifiers.includes(o)) throw new BpyError('TypeError', `bpy_struct: item.attr = val: ${t}.${k} ID type does not support assignment to itself`);
+          const same = JSON.stringify(v === null || v instanceof ID ? null : v) === JSON.stringify(p.d) && !(v instanceof ID);
+          const hint = fixed[k];
+          if (hint !== undefined && !same) throw unsupported(`${t}.${k} other than ${JSON.stringify(p.d)}`, hint);
+          o.settings.set(k, v);
+          // Simple Deform keeps one value for its angle (twist, bend) and its factor (taper, stretch)
+          if (type === 'SIMPLE_DEFORM' && (k === 'angle' || k === 'factor')) o.settings.set(k === 'angle' ? 'factor' : 'angle', v);
+        }
+      };
+    }
+    return props;
+  }
+
+  /** Evaluated objects (evaluated_get), each with the object it came from */
+  private originals = new WeakMap<Obj, Obj>();
+  private readonly depsgraph = { depsgraph: true };
+  private depsgraphArg(v: unknown): void {
+    if (v !== this.depsgraph) throw new BpyError('TypeError', `Object.evaluated_get(): expected a Depsgraph, not ${pyType(v)}`);
+  }
+  /** The object as the depsgraph evaluates it: a copy, outside bpy.data, whose mesh has the modifiers applied */
+  evaluatedObject(o: Obj): Obj {
+    if (this.originals.has(o)) return o;
+    if (!(o.data instanceof Mesh)) return o;
+    const me = new Mesh();
+    me.name = o.data.name;
+    me.data = evaluatedMesh(o, o.data);
+    me.materials = [...o.data.materials];
+    const e = new Obj(me, 'MESH');
+    e.name = o.name;
+    Object.assign(e, { location: [...o.location], rotationMode: o.rotationMode, rotationEuler: [...o.rotationEuler], rotationQuaternion: [...o.rotationQuaternion], rotationAxisAngle: [...o.rotationAxisAngle], scale: [...o.scale], deltaLocation: [...o.deltaLocation], parent: o.parent, matrixParentInverse: [...o.matrixParentInverse] });
+    e.slotLink = [...o.slotLink];
+    e.slotMaterial = [...o.slotMaterial];
+    for (const [k, v] of o.props) e.props.set(k, v);
+    this.originals.set(e, o);
+    return e;
   }
 
   private bmeshOf = new WeakMap<object, BMesh>();
@@ -793,10 +855,22 @@ export class Session {
             for (const [k, v] of o.props) c.props.set(k, v);
             return this.wrap(c);
           },
-          evaluated_get: (o) => {
-            if (o instanceof Obj && o.modifiers.length) throw unsupported('Object.evaluated_get() on an object with modifiers', 'Apply the modifiers with bpy.ops.object.modifier_apply first.');
-            return o instanceof Obj ? this.wrap(o) : null;
+          evaluated_get: (o, a, kw) => {
+            this.depsgraphArg(a[0] ?? kw.depsgraph);
+            return o instanceof Obj ? this.wrap(this.evaluatedObject(o)) : null;
           },
+          to_mesh: (o, a, kw) => {
+            if (!(o instanceof Obj)) return null;
+            if (a[1] ?? kw.depsgraph) this.depsgraphArg(a[1] ?? kw.depsgraph);
+            const me = new Mesh();
+            me.name = o.data instanceof Mesh ? o.data.name : o.name;
+            if (o.data instanceof Mesh) {
+              me.data = o.data.data.copy();
+              me.materials = [...o.data.materials];
+            } else throw unsupported(`Object.to_mesh() on a ${o.type} object`, 'Call it on mesh objects.');
+            return this.ref(me, 'Mesh');
+          },
+          to_mesh_clear: () => null,
           ...this.customPropMethods()
         };
       case 'Mesh':
@@ -866,6 +940,8 @@ export class Session {
         };
       case 'ViewLayer':
         return { update: () => null };
+      case 'Depsgraph':
+        return { update: () => null };
       case 'BMesh':
         return {
           free: (o) => {
@@ -881,6 +957,14 @@ export class Session {
             o.check();
             const data = o.toMesh();
             me.data = data;
+            return null;
+          },
+          from_object: (o, a) => {
+            const obj = a[0];
+            this.depsgraphArg(a[1]);
+            if (!(o instanceof BMesh) || !(obj instanceof Obj) || !(obj.data instanceof Mesh)) throw new BpyError('TypeError', 'from_object(object, depsgraph): expected a mesh Object');
+            o.fromMesh(this.originals.has(obj) ? obj.data.data : evaluatedMesh(obj, obj.data));
+            this.adopt(o);
             return null;
           },
           from_mesh: (o, a, kw) => {
@@ -1121,6 +1205,16 @@ export class Session {
         ...base,
         ops: {
           new: (a) => this.dataNew(kind, a),
+          new_from_object: (a) => {
+            const obj = a[0];
+            if (kind !== 'meshes') throw missing(`bpy_prop_collection (${kind})`, 'new_from_object');
+            if (!(obj instanceof Obj)) throw new BpyError('TypeError', 'BlendDataMeshes.new_from_object(): error with argument 1, "object" - expected a Object type');
+            if (!(obj.data instanceof Mesh)) throw unsupported(`new_from_object() on a ${obj.type} object`, 'Use mesh objects.');
+            const me = this.blend.newMesh(obj.data.name);
+            me.data = obj.data.data.copy();
+            me.materials = [...obj.data.materials];
+            return this.wrap(me);
+          },
           remove: (a) => {
             const x = a[0];
             if (!(x instanceof ID) || x.kind !== kind) throw new BpyError('TypeError', `BlendData${ID_TYPES[kind]}this.remove(): expected a ${ID_TYPES[kind]}`);
@@ -1294,12 +1388,13 @@ export class Session {
     if (target instanceof Obj && name === 'modifiers') {
       return {
         list: () => target.modifiers,
-        wrap: (m) => (isModifier(m) ? this.ref(m, 'Modifier') : null),
+        wrap: (m) => (isModifier(m) ? this.ref(m, MOD_CLASS[m.type] ?? 'Modifier') : null),
         key: (m) => (isModifier(m) ? m.name : ''),
         ops: {
           new: (a) => {
             if (!(target.data instanceof Mesh)) throw unsupported(`Modifiers on a ${target.type} object`, 'Add modifiers to mesh objects.');
-            return this.ref(newModifier(target, str(a[0], 'name'), str(a[1], 'type')), 'Modifier');
+            const m = newModifier(target, str(a[0], 'name'), str(a[1], 'type'));
+            return this.ref(m, MOD_CLASS[m.type] ?? 'Modifier');
           },
           remove: (a) => {
             target.modifiers = target.modifiers.filter((m) => m !== a[0]);
@@ -1307,6 +1402,15 @@ export class Session {
           },
           clear: () => {
             target.modifiers = [];
+            return null;
+          },
+          move: (a) => {
+            const from = int(a[0], 'from_index');
+            const to = int(a[1], 'to_index');
+            const n = target.modifiers.length;
+            if (from < 0 || from >= n || to < 0 || to >= n) throw new BpyError('RuntimeError', 'Error: Cannot move modifier beyond the end of the stack');
+            const [m] = target.modifiers.splice(from, 1);
+            if (m) target.modifiers.splice(to, 0, m);
             return null;
           }
         }
@@ -1410,6 +1514,8 @@ export class Session {
         return this.wrap(b.viewLayer.active);
       case 'visible_objects':
         return b.sceneObjects().filter((o) => !o.hidden && !o.hideViewport).map((o) => this.wrap(o));
+      case 'depsgraph':
+        return this.ref(this.depsgraph, 'Depsgraph');
       default:
         throw missing('Context', name);
     }
@@ -1442,7 +1548,7 @@ export class Session {
 
   private bmeshOp(op: string, kw: Record<string, unknown>): Json {
     const fn = BMESH_OPS[op];
-    if (!fn) throw unsupported(`bmesh.ops.${op}`, 'The supported bmesh.ops are create_cube, create_cone, create_circle, create_grid, create_uvsphere, create_icosphere, recalc_face_normals, remove_doubles, translate, scale, rotate, transform, spin, extrude_face_region, duplicate, delete and reverse_faces.');
+    if (!fn) throw unsupported(`bmesh.ops.${op}`, 'The supported bmesh.ops are create_cube, create_cone, create_circle, create_grid, create_uvsphere, create_icosphere, recalc_face_normals, remove_doubles, translate, scale, rotate, transform, spin, extrude_face_region, duplicate, bevel, edgeloop_fill, delete and reverse_faces.');
     const bm = this.arg(kw.bm);
     if (!(bm instanceof BMesh)) throw new BpyError('TypeError', `bmesh.ops.${op}: keyword "bm" expected a BMesh`);
     bm.check();
@@ -1587,6 +1693,48 @@ function allObjects(c: Collection): Obj[] {
 }
 
 /** The error for a name: not supported when Blender 5.3 has it, Blender's own AttributeError when it does not */
+/** Blender's class of each modifier type */
+const MOD_CLASS: Record<string, string> = {
+  MIRROR: 'MirrorModifier', ARRAY: 'ArrayModifier', SOLIDIFY: 'SolidifyModifier', BEVEL: 'BevelModifier', BOOLEAN: 'BooleanModifier', TRIANGULATE: 'TriangulateModifier',
+  WELD: 'WeldModifier', DISPLACE: 'DisplaceModifier', SIMPLE_DEFORM: 'SimpleDeformModifier', SMOOTH: 'SmoothModifier', EDGE_SPLIT: 'EdgeSplitModifier', SCREW: 'ScrewModifier', WIREFRAME: 'WireframeModifier'
+};
+
+/** A value for a modifier setting, checked and stored as Blender stores it */
+function modifierValue(p: PropRna, v: unknown, k: string): unknown {
+  const clamp = (x: number) => Math.min(p.max ?? Infinity, Math.max(p.min ?? -Infinity, x));
+  if (Array.isArray(p.d) && !p.flag) {
+    const n = p.d.length;
+    if (p.t === 'bool') {
+      if (!Array.isArray(v) || v.length !== n) throw new BpyError('ValueError', `bpy_struct: item.attr = val: sequence expected at dimension 1, not '${pyType(v)}'`);
+      return v.map((x) => bool(x, k));
+    }
+    return floats(v, n, k).map((x) => (p.t === 'int' ? Math.trunc(clamp(x)) : f32(clamp(x))));
+  }
+  switch (p.t) {
+    case 'bool':
+      return bool(v, k);
+    case 'int':
+      return clamp(int(v, k));
+    case 'float':
+      return f32(clamp(num(v, k)));
+    case 'str':
+      return str(v, k);
+    case 'enum': {
+      const items = p.items ?? [];
+      if (p.flag) {
+        const list = Array.isArray(v) ? v : [];
+        return [...new Set(list.map((x) => enumOf(x, items, k)))].sort();
+      }
+      return enumOf(v, items, k);
+    }
+    case 'ptr':
+      if (v === null) return null;
+      if (p.fixed === 'Object' && v instanceof Obj) return v;
+      if (p.fixed === 'Collection' && v instanceof Collection) return v;
+      throw new BpyError('TypeError', `bpy_struct: item.attr = val: ${k} expected a ${p.fixed ?? 'ID'} type, not ${v instanceof ID ? ID_TYPES[v.kind] : pyType(v)}`);
+  }
+}
+
 function missing(t: string, name: string): BpyError {
   const known = RNA[t];
   if (known?.includes(name)) return unsupported(`${t}.${name}`, 'See which properties and methods are supported in the bpy help.');
@@ -1692,7 +1840,6 @@ const KNOWN_OP_MODULES = new Set(['object', 'mesh', 'wm', 'export_scene', 'impor
 function opHint(op: string): string {
   if (op.startsWith('mesh.')) return 'Edit meshes with bmesh instead (bmesh.new(), bm.from_mesh(obj.data), bmesh.ops, bm.to_mesh(obj.data)).';
   if (op.startsWith('transform.')) return 'Set obj.location, obj.rotation_euler and obj.scale instead, or move vertices with bmesh.ops.translate.';
-  if (op === 'object.modifier_apply' || op === 'object.modifier_add') return 'Modifiers are not supported yet: build the shape with bmesh.';
   if (op === 'object.mode_set') return 'Stay in object mode and edit meshes with bmesh.';
   return 'Use bpy.data and bmesh to do the same.';
 }
@@ -1835,6 +1982,78 @@ const OPERATORS: Record<string, OpFn> = {
     }
     return FINISHED;
   },
+  'object.modifier_add': (s, a) => {
+    const type = a.enum('type', Object.keys(MODIFIER_NAMES), 'SUBSURF');
+    a.bool('use_selected_objects', false);
+    const o = s.blend.viewLayer.active;
+    if (!o || !(o.data instanceof Mesh)) throw new BpyError('RuntimeError', 'Operator bpy.ops.object.modifier_add.poll() failed, context is incorrect');
+    newModifier(o, MODIFIER_NAMES[type] ?? type, type);
+    return FINISHED;
+  },
+  'object.modifier_remove': (s, a) => {
+    const name = a.str('modifier', '');
+    a.bool('report', false);
+    a.bool('use_selected_objects', false);
+    const o = s.blend.viewLayer.active;
+    const m = o?.modifiers.find((x) => x.name === name);
+    if (!o || !m) return CANCELLED;
+    o.modifiers = o.modifiers.filter((x) => x !== m);
+    return FINISHED;
+  },
+  'object.modifier_move_up': (s, a) => moveModifier(s, a, (i) => i - 1),
+  'object.modifier_move_down': (s, a) => moveModifier(s, a, (i) => i + 1),
+  'object.modifier_move_to_index': (s, a) => {
+    const to = a.int('index', 0, 0);
+    return moveModifier(s, a, () => to);
+  },
+  'object.modifier_apply': (s, a) => {
+    const name = a.str('modifier', '');
+    a.bool('report', false);
+    a.bool('merge_customdata', true);
+    const single = a.bool('single_user', false);
+    a.bool('all_keyframes', false);
+    a.bool('use_selected_objects', false);
+    const o = s.blend.viewLayer.active;
+    const m = o?.modifiers.find((x) => x.name === name);
+    if (!o || !m || !(o.data instanceof Mesh)) return CANCELLED;
+    if (!m.showViewport) return CANCELLED;
+    if (s.blend.users(o.data) > 1) {
+      if (!single) {
+        s.messages.push('Error: Modifiers cannot be applied to multi-user data');
+        throw new BpyError('RuntimeError', 'Error: Modifiers cannot be applied to multi-user data');
+      }
+      const copy = s.blend.newMesh(o.data.name);
+      copy.data = o.data.data.copy();
+      copy.materials = [...o.data.materials];
+      o.data = copy;
+    }
+    if (o.modifiers[0] !== m) s.messages.push('Info: Applied modifier was not first, result may not be as expected');
+    o.data.data = applyModifier(o.data.data.copy(), m, o, evalContext(o));
+    o.modifiers = o.modifiers.filter((x) => x !== m);
+    return FINISHED;
+  },
+  'object.convert': (s, a) => {
+    a.enum('target', ['CURVE', 'CURVES', 'MESH', 'GPENCIL', 'POINTCLOUD', 'GREASEPENCIL'], 'MESH', ['MESH']);
+    a.onlyDefault('keep_original', false, 'Copy the object first (obj.copy()) to keep it.');
+    a.any('merge_customdata');
+    a.any('thickness');
+    a.any('faces');
+    a.any('offset');
+    let any = false;
+    for (const o of s.selectedEditable()) {
+      if (!(o.data instanceof Mesh)) continue;
+      any = true;
+      if (!o.modifiers.length) continue;
+      if (s.blend.users(o.data) > 1) {
+        const copy = s.blend.newMesh(o.data.name);
+        copy.materials = [...o.data.materials];
+        copy.data = evaluatedMesh(o, o.data);
+        o.data = copy;
+      } else o.data.data = evaluatedMesh(o, o.data);
+      o.modifiers = [];
+    }
+    return any ? FINISHED : CANCELLED;
+  },
   'object.mode_set': (s, a) => {
     a.enum('mode', ['OBJECT', 'EDIT', 'POSE', 'SCULPT', 'VERTEX_PAINT', 'WEIGHT_PAINT', 'TEXTURE_PAINT', 'PARTICLE_EDIT', 'EDIT_GPENCIL', 'SCULPT_GPENCIL', 'PAINT_GPENCIL', 'WEIGHT_GPENCIL', 'VERTEX_GPENCIL', 'SCULPT_CURVES', 'PAINT_GREASE_PENCIL', 'SCULPT_GREASE_PENCIL', 'WEIGHT_GREASE_PENCIL', 'VERTEX_GREASE_PENCIL'], 'OBJECT', ['OBJECT']);
     a.bool('toggle', false);
@@ -1945,6 +2164,19 @@ const OPERATORS: Record<string, OpFn> = {
     return FINISHED;
   }
 };
+
+/** Moves the active object's modifier to the index `to` gives for its own */
+function moveModifier(s: Session, a: OpArgs, to: (i: number) => number): Json {
+  const name = a.str('modifier', '');
+  a.bool('report', false);
+  const o = s.blend.viewLayer.active;
+  const i = o ? o.modifiers.findIndex((x) => x.name === name) : -1;
+  if (!o || i < 0) return CANCELLED;
+  const j = Math.max(0, Math.min(o.modifiers.length - 1, to(i)));
+  const [m] = o.modifiers.splice(i, 1);
+  if (m) o.modifiers.splice(j, 0, m);
+  return FINISHED;
+}
 
 function det(m: Mat4): number {
   return at(m, 0) * (at(m, 5) * at(m, 10) - at(m, 6) * at(m, 9)) - at(m, 1) * (at(m, 4) * at(m, 10) - at(m, 6) * at(m, 8)) + at(m, 2) * (at(m, 4) * at(m, 9) - at(m, 5) * at(m, 8));
@@ -2065,6 +2297,81 @@ const BMESH_OPS: Record<string, BmOpFn> = {
     a.bool('use_select_history', false);
     a.bool('skip_input_flip', false);
     return { geom: x.geom.map((e) => s.bmRef(e)) };
+  },
+  bevel: (s, bm, a) => {
+    const geom = a.geom('geom');
+    const offset = a.num('offset', 0);
+    a.enum('offset_type', ['OFFSET', 'WIDTH', 'DEPTH', 'PERCENT', 'ABSOLUTE'], 'OFFSET', ['OFFSET']);
+    a.enum('profile_type', ['SUPERELLIPSE', 'CUSTOM'], 'SUPERELLIPSE', ['SUPERELLIPSE']);
+    const segments = a.int('segments', 1, 1, 1000);
+    const profile = a.num('profile', 0, 0, 1);
+    a.enum('affect', ['VERTICES', 'EDGES'], 'VERTICES', ['EDGES']);
+    a.bool('clamp_overlap', false);
+    a.onlyDefault('material', -1, 'Leave material out.');
+    a.bool('loop_slide', true);
+    a.onlyDefault('mark_seam', false, 'Leave mark_seam out.');
+    a.onlyDefault('mark_sharp', false, 'Leave mark_sharp out.');
+    a.onlyDefault('harden_normals', false, 'Leave harden_normals out.');
+    a.enum('face_strength_mode', ['NONE', 'NEW', 'AFFECTED', 'ALL'], 'NONE', ['NONE']);
+    a.enum('miter_outer', ['SHARP', 'PATCH', 'ARC'], 'SHARP', ['SHARP']);
+    a.enum('miter_inner', ['SHARP', 'ARC'], 'SHARP', ['SHARP']);
+    a.num('spread', 0.1);
+    a.enum('vmesh_method', ['ADJ', 'CUTOFF'], 'ADJ', ['ADJ']);
+    a.any('custom_profile');
+    const before = bm.toMesh();
+    const edges = geom.filter((e): e is BMEdge => e instanceof BMEdge).map((e) => e.index);
+    if (!edges.length || offset <= 0) return { faces: [], edges: [], verts: [] };
+    const untouched = new Set(bm.verts.all.filter((v) => !geom.some((e) => e instanceof BMEdge && (e.v1 === v || e.v2 === v))));
+    const r = bevel(before, edges, offset, segments, f32(profile) === f32(0.5) ? 0.5 : profile);
+    bm.clear();
+    bm.fromMesh(r.mesh);
+    const faces = r.newFaces.map((i) => bm.faces.all[i]).filter((f): f is BMFace => f !== undefined);
+    const verts = bm.verts.all.slice(untouched.size);
+    const edgesOut = [...new Set(faces.flatMap((f) => bm.faceEdges(f)))];
+    return { faces: faces.map((f) => s.bmRef(f)), edges: edgesOut.map((e) => s.bmRef(e)), verts: verts.map((v) => s.bmRef(v)) };
+  },
+  edgeloop_fill: (s, bm, a) => {
+    const edges = a.elems('edges', BMEdge);
+    const mat = a.int('mat_nr', 0);
+    const smooth = a.bool('use_smooth', false);
+    const marked = new Set(edges);
+    const order: BMVert[] = edges.flatMap((e) => [e.v1, e.v2]);
+    const used = new Set<BMVert>();
+    const faces: BMFace[] = [];
+    for (const start of order) {
+      if (used.has(start)) continue;
+      const vs: BMVert[] = [];
+      let v = start;
+      let prev: BMEdge | undefined;
+      for (let guard = 0; guard <= marked.size; guard++) {
+        vs.push(v);
+        used.add(v);
+        const next = bm.edgesOfVert(v).find((e) => marked.has(e) && e !== prev);
+        if (!next) break;
+        prev = next;
+        v = next.v1 === v ? next.v2 : next.v1;
+        if (v === start) break;
+      }
+      if (vs.length < 3 || v !== start) throw new BpyError('RuntimeError', 'Select two or more edge loops');
+      // The faces already on these edges say which way round the new face runs
+      let votes = 0;
+      vs.forEach((x, i) => {
+        const y = vs[(i + 1) % vs.length];
+        for (const f of bm.faces.all) {
+          const k = f.verts.indexOf(x);
+          if (k >= 0 && f.verts[(k + 1) % f.verts.length] === y) votes++;
+          else if (k >= 0 && f.verts[(k + f.verts.length - 1) % f.verts.length] === y) votes--;
+        }
+      });
+      const run = votes > 0 ? [...vs].reverse() : vs;
+      const last = run[run.length - 1];
+      if (!last) continue;
+      const f = bm.newFace([last, ...run.slice(0, -1)], false, true);
+      f.materialIndex = mat;
+      f.smooth = smooth;
+      faces.push(f);
+    }
+    return { faces: faces.map((f) => s.bmRef(f)) };
   },
   duplicate: (s, bm, a) => {
     const d = duplicate(bm, a.geom('geom'));

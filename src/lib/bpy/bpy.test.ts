@@ -2,12 +2,13 @@
 import { loadPyodide, type PyodideAPI } from 'pyodide';
 import { beforeAll, describe, expect, test } from 'vitest';
 import { BPY_PATH, installBpy } from './index';
+import { loadManifold } from '../../../scripts/bpy-diff/run';
 
 let py: PyodideAPI;
 
 beforeAll(async () => {
   py = await loadPyodide();
-  installBpy(py);
+  installBpy(py, await loadManifold());
   py.runPython(`import sys\nsys.path.insert(0, '${BPY_PATH}')`);
 }, 60_000);
 
@@ -69,11 +70,34 @@ result = out`);
   test('what is not supported fails at once, naming what to use', () => {
     const r = run(`import bpy
 try:
-    bpy.context.active_object.modifiers.new("B", "BOOLEAN")
+    bpy.context.active_object.modifiers.new("S", "SUBSURF")
     result = "no error"
 except NotImplementedError as e:
     result = str(e)`);
-    expect(r).toMatch(/BOOLEAN.*not supported.*instead/);
+    expect(r).toMatch(/SUBSURF.*not supported.*subdivide_edges/);
+  });
+
+  test('modifiers evaluate as in Blender: a Boolean cuts, modifier_apply bakes, evaluated_get reads the result', () => {
+    const r = run(`import bpy
+cube = bpy.data.objects["Cube"]
+bpy.ops.mesh.primitive_cube_add(size=1, location=(1, 1, 1))
+cutter = bpy.context.object
+m = cube.modifiers.new("B", "BOOLEAN")
+m.object = cutter
+m.operation = "DIFFERENCE"
+dg = bpy.context.evaluated_depsgraph_get()
+before = len(cube.evaluated_get(dg).data.vertices)
+mirror = cube.modifiers.new("M", "MIRROR")
+mirror.use_axis[1] = True
+bevel = cube.modifiers.new("Bv", "BEVEL")
+try:
+    bevel.profile = 0.3
+except NotImplementedError as e:
+    err = str(e)
+bpy.context.view_layer.objects.active = cube
+bpy.ops.object.modifier_apply(modifier="B")
+result = [before, len(cube.data.vertices), [x.name for x in cube.modifiers], m.solver, list(mirror.use_axis), err[:39]]`);
+    expect(r).toEqual([14, 14, ['M', 'Bv'], 'EXACT', [true, true, false], 'BevelModifier.profile other than 0.5 is']);
   });
 
   test('a keyword the operator does not have is a TypeError, as in Blender', () => {

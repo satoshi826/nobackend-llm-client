@@ -49,6 +49,7 @@
     "dexie": "^4.4.7",
     "dompurify": "^3.5.0",
     "highlight.js": "^11.12.0",
+    "manifold-3d": "4.0.0",
     "marked": "^18.3.0",
     "modern-screenshot": "^4.7.0",
     "pdfjs-dist": "^6.5.438",

@@ -121,6 +121,12 @@ export interface PyodideFiles {
   wasm: Blob;
   stdlib: Blob;
   lock: string;
+  /** Manifold's module and its WebAssembly (the package manifold-3d), for bpy's Boolean modifier */
+  manifold: ManifoldFiles;
+}
+export interface ManifoldFiles {
+  mjs: Blob;
+  wasm: Blob;
 }
 
 /** Worker → app over the job's port, when sqlite3 first opens a database: SQLite's files */
@@ -203,8 +209,9 @@ function parseShot(v: Record<string, unknown>): Shot | undefined {
 /** Pyodide's own files, as a Python worker is given them */
 export function parsePyodideFiles(v: unknown): Omit<PyodideFiles, 'worker'> | undefined {
   if (!isRecord(v)) return undefined;
-  const { mjs, asm, wasm, stdlib, lock } = v;
-  return mjs instanceof Blob && asm instanceof Blob && wasm instanceof Blob && stdlib instanceof Blob && typeof lock === 'string' ? { mjs, asm, wasm, stdlib, lock } : undefined;
+  const { mjs, asm, wasm, stdlib, lock, manifold } = v;
+  const m = isRecord(manifold) && manifold.mjs instanceof Blob && manifold.wasm instanceof Blob ? { mjs: manifold.mjs, wasm: manifold.wasm } : undefined;
+  return mjs instanceof Blob && asm instanceof Blob && wasm instanceof Blob && stdlib instanceof Blob && typeof lock === 'string' && m ? { mjs, asm, wasm, stdlib, lock, manifold: m } : undefined;
 }
 
 /** The app's answer to what the worker asked, as the worker takes it: undefined when it is not one */

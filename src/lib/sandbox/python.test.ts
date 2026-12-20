@@ -19,8 +19,11 @@ let served = (_name: string, bytes: Buffer): Uint8Array => bytes;
 beforeEach(async () => {
   served = (_name, bytes) => bytes;
   vi.stubGlobal('fetch', async (input: string | URL | Request) => {
-    const f = PYODIDE_CORE.find((x) => x.url === String(input));
-    return f ? new Response(new Uint8Array(served(f.name, disk(f.name)))) : new Response(null, { status: 404 });
+    const url = String(input);
+    const f = PYODIDE_CORE.find((x) => x.url === url);
+    if (f) return new Response(new Uint8Array(served(f.name, disk(f.name))));
+    // Manifold's files, which the app ships for bpy
+    return url.includes('/manifold-3d/') ? new Response(new Uint8Array(readFileSync(`node_modules/manifold-3d/${url.slice(url.lastIndexOf('/') + 1)}`))) : new Response(null, { status: 404 });
   });
   await db().python.clear();
 });
@@ -48,6 +51,7 @@ describe('Python', () => {
     const files = await pyodideFiles();
     expect(files.worker).toBe('the worker');
     expect(files.wasm.size).toBe(disk('pyodide.asm.wasm').length);
+    expect(files.manifold.wasm.size).toBe(readFileSync('node_modules/manifold-3d/manifold.wasm').length);
     // With the wheels the app ships among its packages
     expect(files.lock).toContain('"file_name":"pyodide-files:/openpyxl-');
     await removePython();

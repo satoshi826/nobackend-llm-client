@@ -60,7 +60,7 @@ vi.mock('../../lib/sandbox/shell', async (original) => {
       const ch = new MessageChannel();
       // Pyodide's files are the page's concern: Python runs here on Node's Pyodide (pythonPage); SQLite is Node's (below)
       const served = m.serveReads(ch.port1, tree, o.read, {
-        pyodide: async () => ({ worker: '', mjs: new Blob(), asm: new Blob(), wasm: new Blob(), stdlib: new Blob(), lock: '' }),
+        pyodide: async () => ({ worker: '', mjs: new Blob(), asm: new Blob(), wasm: new Blob(), stdlib: new Blob(), lock: '', manifold: { mjs: new Blob(), wasm: new Blob() } }),
         sqlite: async () => ({ mjs: new Blob(), wasm: new Blob() })
       });
       const d = await runJob(job, ch.port2, codePage());

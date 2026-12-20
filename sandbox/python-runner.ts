@@ -8,7 +8,8 @@ import { parseRunEdit, runDiff, type RunEdit } from './run-diff';
 import { findImports, fsOf, globalFunction, runForStrings, toPyDict, type PyFs } from './pyodide';
 import { isRecord, isStringMap, isStrings } from '../src/lib/parse';
 import { PY_ENV, PYODIDE_FILES } from './shell-protocol';
-import { BPY_PATH, installBpy } from '../src/lib/bpy/index';
+import { BPY_PATH, installBpy, isManifoldLib, type ManifoldLib } from '../src/lib/bpy/index';
+import type { ManifoldFiles } from './shell-protocol';
 
 const BPY_MODULES = new Set(['bpy', 'bmesh', 'mathutils']);
 
@@ -308,7 +309,36 @@ const URLLIB_USERS = new Set(['urllib', 'pandas']);
  * it (line by line: Pyodide's streams are line-buffered). web: the network reaches somewhere, so urllib is patched to
  * reach it when the code uses it
  */
-export async function runPython(py: PyodideAPI, run: PyRun, lock: Lock, packages: LoadPackages, out?: (stream: 'stdout' | 'stderr', b: Uint8Array) => void, web = false): Promise<PyResult> {
+/**
+ * Manifold from the files the app hands over: its module imported from its Blob, its WebAssembly given as bytes. One
+ * that does not load leaves bpy without it: its Boolean modifier then says so
+ */
+export async function loadManifold({ mjs, wasm }: ManifoldFiles): Promise<ManifoldLib | undefined> {
+  const url = URL.createObjectURL(mjs);
+  try {
+    // oxlint-disable-next-line typescript/no-unsafe-assignment, typescript/no-unsafe-member-access -- a module imported by address is any
+    const init: (o: object) => Promise<unknown> = (await import(/* @vite-ignore */ url)).default;
+    const m: unknown = await init({ wasmBinary: new Uint8Array(await wasm.arrayBuffer()), locateFile: (name: string) => name });
+    // Its classes are there once it is set up
+    if (typeof m !== 'object' || m === null || !('setup' in m) || typeof m.setup !== 'function') return undefined;
+    // oxlint-disable-next-line typescript/no-unsafe-call -- checked to be a function just above
+    m.setup();
+    return isManifoldLib(m) ? m : undefined;
+  } catch {
+    return undefined;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+/** Manifold from these files, loaded on the first call and kept for the next */
+export function manifoldOnce(files: ManifoldFiles): () => Promise<ManifoldLib | undefined> {
+  let m: Promise<ManifoldLib | undefined> | undefined;
+  return () => (m ??= loadManifold(files));
+}
+
+/** manifold: Manifold for bpy, asked for only when the code imports bpy */
+export async function runPython(py: PyodideAPI, run: PyRun, lock: Lock, packages: LoadPackages, out?: (stream: 'stdout' | 'stderr', b: Uint8Array) => void, web = false, manifold?: () => Promise<ManifoldLib | undefined>): Promise<PyResult> {
   const FS = fsOf(py);
   for (const d of [...run.dirs].sort()) FS.mkdirTree(d);
   for (const [path, data] of Object.entries(run.files)) {
@@ -338,7 +368,7 @@ export async function runPython(py: PyodideAPI, run: PyRun, lock: Lock, packages
   if (patch) py.runPython('import pyodide_http\npyodide_http.patch_urllib()');
   // bpy, bmesh and mathutils (src/lib/bpy) when the code imports them: a fresh session, Blender's startup scene
   if (imports.some((i) => BPY_MODULES.has(i))) {
-    installBpy(py);
+    installBpy(py, await manifold?.());
     py.runPython(`import sys\nsys.path.insert(0, ${JSON.stringify(BPY_PATH)})`);
   }
   py.runPython(RUNNER);

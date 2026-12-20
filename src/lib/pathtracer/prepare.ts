@@ -225,7 +225,7 @@ const thinOf = (material: Material): boolean => material.thinWalled === true || 
 const paneOf = (material: Material): boolean =>
   thinOf(material) &&
   (material.transmission ?? 0) > 0 &&
-  material.roughness * material.roughness <= 1e-3 &&
+  material.roughness * material.roughness <= LEAST_ALPHA &&
   [material.normalTexture, material.metallicRoughnessTexture, material.roughnessTexture, material.metallicTexture, material.transmissionTexture].every((texture) => texture === undefined) &&
   !((material.clearcoat ?? 0) > 0 || (material.sheenColor !== undefined && Math.max(...material.sheenColor) > 0) || (material.iridescence ?? 0) > 0 || (material.anisotropy ?? 0) > 0 || (material.diffuseTransmission ?? 0) > 0) &&
   luminance(material.emission) === 0 &&
@@ -242,6 +242,14 @@ const scatterStrength = (material: Material): number => (material.scatterColor &
  * 0 for none. The index at a wavelength is ior + 2 × this × where the wavelength puts it (spectrum.ts).
  */
 const dispersionSpread = (material: Material): number => ((material.transmission ?? 0) > 0 && !thinOf(material) && (material.dispersion ?? 0) > 0 ? ((material.ior ?? 1.5) - 1) * 0.025 * (material.dispersion ?? 0) : 0);
+/** The least alpha of a surface's facets: a roughness under its root (0.032) is drawn with it */
+export const LEAST_ALPHA = 1e-3;
+/**
+ * At the least alpha no facet leans further from the surface than this many alphas (0.57°). GGX has 1 in 101 of its
+ * facets beyond, as far as 90°, which no smooth surface has: a path that took one of them and then reached a small
+ * lamp or the sun by way of further smooth surfaces was a single bright pixel, since no other path finds that light.
+ */
+export const SMOOTH_TAIL = 10;
 /** Below this roughness a metal or clear glass is a link (causticLink) */
 export const CAUSTIC_ROUGHNESS = 0.25;
 /**

@@ -1,6 +1,6 @@
 // A surface where a ray met it, in the world: the lobes of bsdf.ts in a frame around its normal
 import { MATERIAL } from '../../layout.ts';
-import { FEATURE_ANISOTROPY, FEATURE_COAT, FEATURE_COAT_NORMAL, FEATURE_DIFFUSE_TRANSMISSION, FEATURE_IRIDESCENCE, FEATURE_LAYER_MAPS, FEATURE_METAL, FEATURE_NORMALS, FEATURE_SCATTER, FEATURE_SHEEN, FEATURE_SPECULAR, FEATURE_TINT, FEATURE_TRANSMISSION } from '../../prepare.ts';
+import { LEAST_ALPHA, FEATURE_ANISOTROPY, FEATURE_COAT, FEATURE_COAT_NORMAL, FEATURE_DIFFUSE_TRANSMISSION, FEATURE_IRIDESCENCE, FEATURE_LAYER_MAPS, FEATURE_METAL, FEATURE_NORMALS, FEATURE_SCATTER, FEATURE_SHEEN, FEATURE_SPECULAR, FEATURE_TINT, FEATURE_TRANSMISSION } from '../../prepare.ts';
 import { MITSUBA, f32, has, u32, vec2f, vec3f, vec4f } from './storage.ts';
 
 export const SHADING = /* wgsl */ `
@@ -46,7 +46,7 @@ fn shadingAt(sp: SurfacePoint, glass: vec4f, ior: f32, thin: bool, direction: ve
   let frame = frameOf(ns);
   var tangent = frame.tangent;
   var bitangent = frame.bitangent;
-  let alpha = max(sp.roughness * sp.roughness, 1e-3);
+  let alpha = max(sp.roughness * sp.roughness, ${LEAST_ALPHA});
   var alphaX = alpha;
   // The roughness the tables are read at: with two alphas, the one whose alpha squared is the mean of their squares
   var rough = sqrt(alpha);
@@ -108,7 +108,7 @@ fn shadingAt(sp: SurfacePoint, glass: vec4f, ior: f32, thin: bool, direction: ve
     var rough = ${f32('sp.material', MATERIAL.clearcoatRoughness)};
     if (coatMaps.x != 0u) { strength *= layerAt(coatMaps.x, sp, true).r; }
     if (coatMaps.y != 0u) { rough *= layerAt(coatMaps.y, sp, true).g; }
-    let coatAlpha = max(rough * rough, 1e-3);
+    let coatAlpha = max(rough * rough, ${LEAST_ALPHA});
     var coatCos = wo.z;
     if (${has(FEATURE_COAT_NORMAL)}) {
       // The coat's own normal in the frame, mirrored in the true surface as ns is where it faces away; no coat

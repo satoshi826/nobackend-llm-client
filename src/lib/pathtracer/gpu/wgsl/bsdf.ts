@@ -1,7 +1,7 @@
 // The surface: its lobes, their values, densities and samples (cpu/bsdf.ts)
 import { ALBEDO_SIZE, GLASS, GLASS_IORS, GLASS_IOR_STEP, GLASS_SIZE } from '../../albedo.ts';
 import { HEADER } from '../../layout.ts';
-import { FEATURE_ANISOTROPY, FEATURE_COAT, FEATURE_COAT_NORMAL, FEATURE_DIFFUSE_TRANSMISSION, FEATURE_IRIDESCENCE, FEATURE_METAL, FEATURE_SHEEN, FEATURE_SPECULAR, FEATURE_TRANSMISSION } from '../../prepare.ts';
+import { LEAST_ALPHA, SMOOTH_TAIL, FEATURE_ANISOTROPY, FEATURE_COAT, FEATURE_COAT_NORMAL, FEATURE_DIFFUSE_TRANSMISSION, FEATURE_IRIDESCENCE, FEATURE_METAL, FEATURE_SHEEN, FEATURE_SPECULAR, FEATURE_TRANSMISSION } from '../../prepare.ts';
 import { MITSUBA, has } from './storage.ts';
 
 export const BSDF = /* wgsl */ `
@@ -56,7 +56,7 @@ struct Surface {
 
 // The alpha of the facets with which a thin wall of glass lets light through (cpu/bsdf.ts)
 fn thinAlpha(alpha: f32, ior: f32) -> f32 {
-  return clamp(alpha * 3.4 * (ior - 1.0) * (ior - 0.5) * (ior - 0.5) / (ior * ior * ior), 1e-3, 1.0);
+  return clamp(alpha * 3.4 * (ior - 1.0) * (ior - 0.5) * (ior - 0.5) / (ior * ior * ior), ${LEAST_ALPHA}, 1.0);
 }
 
 // A thin wall of glass: a slab of two boundaries, with all the bounces between them (Cycles' thin wall). Of the light
@@ -212,6 +212,22 @@ fn densityOf(s: Surface, h: vec3f) -> f32 {
   return a2 / (PI * k * k);
 }
 
+// What facets of this alpha reflect and let through, over what GGX's density gives them, for a facet whose normal
+// has this cosine with the surface's. At the least alpha none leans further than ${SMOOTH_TAIL} alphas from the
+// surface (SMOOTH_TAIL, prepare.ts), and those that do not carry what GGX gives the ones beyond. Directions are
+// still drawn by GGX's density, which is what a surface reports: a path sent beyond carries nothing on.
+fn smoothFacets(alpha: f32, cosine: f32) -> f32 {
+  if (alpha > ${LEAST_ALPHA}) { return 1.0; }
+  let z2 = cosine * cosine;
+  return select(${1 + 1 / (SMOOTH_TAIL * SMOOTH_TAIL)}, 0.0, 1.0 - z2 > ${SMOOTH_TAIL * SMOOTH_TAIL}.0 * alpha * alpha * z2);
+}
+
+// The same for the surface's own facets: two alphas (anisotropy) are not both the least
+fn smoothOf(s: Surface, h: vec3f) -> f32 {
+  if (${has(FEATURE_ANISOTROPY)} && s.alphaX != s.alpha) { return 1.0; }
+  return smoothFacets(s.alpha, h.z);
+}
+
 fn lambda(alpha: f32, v: vec3f) -> f32 {
   let z2 = v.z * v.z;
   return (sqrt(1.0 + alpha * alpha * (1.0 - z2) / z2) - 1.0) / 2.0;
@@ -291,7 +307,7 @@ fn evalBsdf(s: Surface, wo: vec3f, wi: vec3f) -> Bsdf {
     let li = lambda(s.coatAlpha, vec3f(0.0, 0.0, ci));
     let g2 = select(1.0 / (1.0 + lo + li), 1.0 / ((1.0 + lo) * (1.0 + li)), ${MITSUBA});
     let fresnel = pow(max(1.0 - dot(wo, h), 0.0), 5.0);
-    shine = s.coat * (0.04 + 0.96 * fresnel) * d * g2 * coatRegain(s) / (4.0 * co);
+    shine = s.coat * (0.04 + 0.96 * fresnel) * d * smoothFacets(s.coatAlpha, hz) * g2 * coatRegain(s) / (4.0 * co);
     pdf = d / ((1.0 + lo) * 4.0 * co);
   }
   return Bsdf(under.value * (1.0 - coatAlbedo(s)) + vec3f(shine), chance * pdf + (1.0 - chance) * under.pdf);
@@ -345,7 +361,7 @@ fn evalUnder(s: Surface, wo: vec3f, wi: vec3f) -> Bsdf {
       let seen = 1.0 + lambda(alpha, wo);
       let shadowed = select(1.0 / (seen + lambda(alpha, wi)), 1.0 / (seen * (1.0 + lambda(alpha, wi))), ${MITSUBA});
       let wall = thinWall(s, wo.z);
-      return Bsdf(wall.through * (glass * d * shadowed * kept / (4.0 * wo.z)), chance.y * (1.0 - wall.chance) * d / (seen * 4.0 * wo.z));
+      return Bsdf(wall.through * (glass * d * smoothFacets(alpha, h.z) * shadowed * kept / (4.0 * wo.z)), chance.y * (1.0 - wall.chance) * d / (seen * 4.0 * wo.z));
     }
     // Refraction at a facet (Walter et al. 2007). Radiance is carried against the light, so it scales by the
     // square of the indices' ratio, which cancels the eta² of the formula.
@@ -357,13 +373,14 @@ fn evalUnder(s: Surface, wo: vec3f, wi: vec3f) -> Bsdf {
     let d = densityOf(s, h);
     let bend = oh + s.eta * ih;
     let facets = oh * -ih * d / (wo.z * bend * bend);
+    let within = smoothOf(s, h);
     // Solid glass is entered and left: each crossing tints by the root of the colour
     if (${has(FEATURE_IRIDESCENCE)} && s.glassFilm.w > 0.0) {
       let filmed = vec4f(1.0) - filmedGlass(s, oh);
-      return Bsdf(sqrt(base) * (glass * filmed.xyz * facets * g2 * kept), chance.y * filmed.w * facets * g1 * s.eta * s.eta);
+      return Bsdf(sqrt(base) * (glass * filmed.xyz * facets * within * g2 * kept), chance.y * filmed.w * facets * g1 * s.eta * s.eta);
     }
     let through = 1.0 - dielectric(oh, s.eta);
-    return Bsdf(sqrt(base) * (glass * through * facets * g2 * kept), chance.y * through * facets * g1 * s.eta * s.eta);
+    return Bsdf(sqrt(base) * (glass * through * facets * within * g2 * kept), chance.y * through * facets * g1 * s.eta * s.eta);
   }
 
   let diffuse = wi.z / PI;
@@ -377,7 +394,7 @@ fn evalUnder(s: Surface, wo: vec3f, wi: vec3f) -> Bsdf {
   let h = normalize(wo + wi);
   let d = densityOf(s, h);
   let fresnel = pow(max(1.0 - dot(wo, h), 0.0), 5.0);
-  let facets = d * g2 / (4.0 * wo.z);
+  let facets = d * smoothOf(s, h) * g2 / (4.0 * wo.z);
   var mirrors = metallic * (s.mirror + (vec3f(1.0) - s.mirror) * fresnel) * facets;
   if (${has(FEATURE_METAL)} && !${MITSUBA}) { mirrors *= vec3f(regain(s, s.mirror.x), regain(s, s.mirror.y), regain(s, s.mirror.z)); }
   var mirrored = 0.0;

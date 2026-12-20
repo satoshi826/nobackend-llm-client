@@ -8,7 +8,7 @@ import { diffuseTransmission, nodeVisibility, roughnessOf, scatter, specularGlos
 import { renderCpu, type Strategy } from './cpu/render.ts';
 import { Tracer } from './cpu/trace.ts';
 import { EMITTER, LIGHT_WORDS, MATERIAL, MATERIAL_WORDS, PUNCTUAL, TRIANGLE_WORDS } from './layout.ts';
-import { ballsAround, CAUSTIC_BALLS, FEATURE_AREA, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, FEATURE_COAT, FEATURE_PANES, FEATURE_UV_TRANSFORM, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_SPECULAR, FEATURE_TINT, prepareScene, readTables, SKY_LAMP_PEAK } from './prepare.ts';
+import { ballsAround, CAUSTIC_BALLS, FEATURE_AREA, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, FEATURE_COAT, FEATURE_PANES, FEATURE_UV_TRANSFORM, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_SPECULAR, FEATURE_TINT, prepareScene, readTables, SKY_LAMP_PEAK, LEAST_ALPHA, SMOOTH_TAIL } from './prepare.ts';
 import { punctualAt, spotShare } from './punctual.ts';
 import { hash32, independent as random, pixelKey, sobol } from './rng.ts';
 import type { Camera, RenderOptions, Scene, Wrap } from './scene.ts';
@@ -299,6 +299,49 @@ describe('the surface', () => {
     // A white diffuse surface gives back everything
     const white = evalBsdf(seen(surfaces[4]!, [0, 0, 1]), [0, 0, 1], [0.6, 0, 0.8]);
     expect(white.value[0] / white.pdf).toBeCloseTo(1, 12);
+  });
+
+  it('has no facets beyond SMOOTH_TAIL alphas at the least alpha, and still gives back what it gets', () => {
+    // A white mirror and white glass, as smooth as a surface is drawn
+    const smoothest = [
+      { ...opaque, f0: layerF0(0), baseColor: [1, 1, 1] as const, metallic: 1, alpha: LEAST_ALPHA, specular: 0, mitsuba: false },
+      { ...opaque, f0: layerF0(1), baseColor: [1, 1, 1] as const, metallic: 0, alpha: LEAST_ALPHA, specular: 1, mitsuba: false, transmission: 1, eta: 1.5, thin: false }
+    ];
+    const n = 60000;
+    for (const [si, material] of smoothest.entries()) {
+      for (const [di, wo] of directions.entries()) {
+        const s = seen(material, wo);
+        let back = 0;
+        let beyond = 0;
+        for (let i = 0; i < n; i++) {
+          const key = pixelKey(100 + si, di, i);
+          const wi = sampleBsdf(s, wo, random(key, 0, 2), random(key, 0, 3), random(key, 0, 4));
+          if (!wi) continue;
+          const b = evalBsdf(s, wo, wi);
+          if (!(b.pdf > 0)) continue;
+          if (b.value[1] === 0) beyond++;
+          back += (b.value[1] / b.pdf) * (wi[2] < 0 ? s.eta * s.eta : 1);
+        }
+        // GGX draws 1 direction in 1 + SMOOTH_TAIL² by a facet beyond: it carries nothing, and the rest make up for it
+        expect(beyond / n, `surface ${si}, direction ${di}`).toBeGreaterThan(0.5 / (1 + SMOOTH_TAIL * SMOOTH_TAIL));
+        expect(beyond / n, `surface ${si}, direction ${di}`).toBeLessThan(1.5 / (1 + SMOOTH_TAIL * SMOOTH_TAIL));
+        expect(back / n, `surface ${si}, direction ${di}`).toBeGreaterThan(0.99);
+        expect(back / n, `surface ${si}, direction ${di}`).toBeLessThan(1.01);
+      }
+    }
+    // Seen head-on, the mirror direction of a facet that leans by 9 alphas and of one that leans by 11
+    const mirror = seen(smoothest[0]!, [0, 0, 1]);
+    const leaning = (alphas: number): Vec3 => [Math.sin(2 * Math.atan(alphas * LEAST_ALPHA)), 0, Math.cos(2 * Math.atan(alphas * LEAST_ALPHA))];
+    expect(evalBsdf(mirror, [0, 0, 1], leaning(9)).value[1]).toBeGreaterThan(0);
+    const cut = evalBsdf(mirror, [0, 0, 1], leaning(11));
+    expect(cut.value[1]).toBe(0);
+    expect(cut.pdf).toBeGreaterThan(0);
+    // A rougher surface keeps GGX's facets
+    expect(evalBsdf({ ...mirror, alpha: 2 * LEAST_ALPHA }, [0, 0, 1], leaning(30)).value[1]).toBeGreaterThan(0);
+    // A clear coat as smooth, over black: the same
+    const coated = seen({ ...opaque, f0: layerF0(0), baseColor: [0, 0, 0], metallic: 0, alpha: 1, specular: 0, mitsuba: false, coat: { strength: 1, alpha: LEAST_ALPHA, once: 0, edge: 0 } }, [0, 0, 1]);
+    expect(evalBsdf(coated, [0, 0, 1], leaning(9)).value[1]).toBeGreaterThan(0);
+    expect(evalBsdf(coated, [0, 0, 1], leaning(11)).value[1]).toBe(0);
   });
 });
 

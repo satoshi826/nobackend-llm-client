@@ -593,6 +593,16 @@ What draws them (`RenderOptions.caustics`; `false` leaves everything to the path
 - **The sun has a size.** A directional light's disc is 0.53° across (`extractScene`'s `sunAngle`; 0 for none). The
   eye's paths find the disc by direction, weighed against looking for it, and the light's kernel sends its paths
   from directions in the disc, so a caustic of the sun has soft edges and the eye's glints of it are finite.
+- **The smoothest surface has no facets far from its plane.** A roughness under 0.032 is drawn with the least
+  alpha, 10⁻³, and at that alpha no facet leans further from the surface than 10 alphas (0.57°): the surface's own
+  facets, a thin wall's and a clear coat's. GGX has 1 in 101 of its facets beyond, as far as 90°; they are left out
+  and the rest carry their share, so a surface gives back what it did (`glass_balls`' mean moves by 0.001%). A path
+  that took one of them at a smooth surface and then reached a small lamp or the sun's disc by further smooth
+  surfaces was a single bright pixel, since no other path finds that light. At 256 samples, two seeds, relMSE on
+  the whole image, before → after: `caustic_prism_sun` 0.531 and 0.0016 → 0.00022 and 0.00022 (no pixel is over the
+  reference by 1), `caustic_prism_small` 0.024 and 0.015 → 0.013 and 0.0060, `caustic_prism_tiny` 0.112 and 0.027
+  → 0.012 and 0.020, `caustic_prism_sky` 0.0030 → 0.0022; the other twelve scenes with caustics are within 3% of
+  what they were. The time of a sample is the same (four scenes, three rounds each way: −0.5%, within the noise).
 - **A pane** (thin smooth glass with nothing else on it) lets shadow rays and the kernel's joins through; paths
   cross it without a bounce.
 - **A one-sided face** seen from behind: a ray that passed it keeps its path with the eye, and ends a light path or
@@ -713,8 +723,11 @@ samples against ours at 2,048 (noise), and ours at 2,048 against three-gpu-patht
 
 ### Still wrong
 
-- The eye's glints of the sun's disc and of small lamps on glass and water: single bright pixels at 256 samples
-  (`caustic_prism_sun` 0.53, `caustic_fog_sun` 0.071, `caustic_prism_small`).
+- In fog, the eye's glints of the sun's disc and of small lamps: a path that the fog scattered and that then
+  reaches the light through glass is a single bright pixel at 256 samples (`caustic_fog_sun` 0.074 with one seed,
+  0.00073 with another).
+- A small lamp seen through the prism is noisy where its picture is: `caustic_prism_small` 0.013 and 0.0060 with two
+  seeds at 256 samples, with about 165 pixels over the reference by 1; `caustic_prism_tiny` 0.012 and 0.020.
 - In fog, under a light without a size, a shaft seen through glass or in a mirror is not drawn.
 - `caustic_water_sun_wide` reads 0.9978 over the water (whole image 0.9991) and `caustic_sun_wide` 0.9983 at
   every count.
@@ -1275,6 +1288,8 @@ otherwise; "+" is slower. The caustics' numbers are region or floor relMSE at 12
 | Caustics | A path gathers only photons of its own wavelength (one in 255) | with the span of near wavelengths, 16 / 64 / 256 samples: `caustic_prism_sky` 0.471 / 0.139 / 0.050 → 0.081 / 0.034 / 0.023; `caustic_prism_sun_wide` 0.0138 / 0.0045 / 0.0015 → 0.0038 / 0.0020 / 0.0009; the same time and memory | too few photons a path can use |
 | Caustics | Fog turns the light's kernel off | in fog, kernel off → on, 16 / 64 / 256 samples: a 10 cm lamp 0.873 / 0.268 / 0.072 → 0.276 / 0.064 / 0.020; a point light 25 / 1.6 / 2.1 → 0.132 / 0.035 / 0.0093 | a point light's caustics in fog were not there |
 | Caustics | The sun as a direction without a size | with the disc, scenes with a directional light take +1.0% to +4.7% a sample (Sponza +1.0%, `caustic_sun` +2.7%, `lamp_balls` +4.7%) | the eye's glints of the sun were not finite, and its caustics had hard edges |
+| Caustics | A glint drawn wider: a path that reaches a small lamp or the sun's disc through links alone counts as a beam as wide as its pixel's paths lie apart, and as much dimmer, narrowing with every sample (carried in the path's share) | 256 samples, two seeds, relMSE on the whole image: `caustic_prism_sun` 0.531 and 0.0016 → 0.0018 and 0.0023, `caustic_fog_sun` 0.071 and 0.00072 → 0.00048 and 0.00044, but `caustic_sun` 8.3·10⁻⁵ and 1.2·10⁻⁴ → 0.0014 and 0.0025 (27 pixels over the reference by 1); +1.9% to +5.7% a sample | one bright pixel became 8 to 27 specks of 2 to 5 where the picture was clean (flat faces put a pixel's paths closer together than the estimate says); a slower narrowing (exponents 0.67, 0.5, 0.33) and a threshold on how rare the sample is (16 to 4,096) did not remove them. The cause on smooth surfaces was GGX's far facets at the least alpha, now left out. In fog it is the only thing that helped, and "What an image may change" does not allow it |
+| Caustics | The least alpha's facets left out beyond 30 alphas, not 10 | 256 samples: `caustic_prism_sun` 0.0016 → 0.00021 either way, but `caustic_prism_small` 0.0154 → 0.0148 (10 alphas: 0.0057), `caustic_prism_tiny` 0.0273 → 0.0271 (0.0190) | a 10 cm lamp at 3.5 m is 1.6° wide, so the facets between 10 and 30 alphas (0.57° to 1.7°) still send single paths to it |
 | Materials, lights | Fresnel's own formula for the shiny layer (index 1.5), as Cycles has it, not Schlick's | the ring at each ball's rim on the shiny balls (up to +2.6% a block against Cycles) goes away | glTF is the reference for what a material means, and three.js and three-gpu-pathtracer read it the same way |
 | Materials, lights | Thin-walled glass as one interface (1 − F), as glTF and three-gpu-pathtracer count it | against Cycles, % beyond noise, one interface → the slab of two: `pane_room` 1.81 → 0.05 (worst block −7.8% → −0.6%), `fog_pane` 1.40 → 0.32 (−6.3% → +1.8%), LightsPunctualLamp 5.89 → 2.49, CarConcept 5.26 → 1.75, CompareVolume 2.39 → 1.37, TransmissionThinwallTestGrid 2.26 → 0.68, CompareTransmission 1.58 → 0.00, CompareIor 1.28 → 0.00; the other way TransmissionRoughnessTest 1.73 → 2.30, SunglassesKhronos 13.23 → 13.78. A sunlit room through a window, region mean: from outside 0.990 → 0.999, from inside 1.041 → 1.000. Time the same (+0.2% over the bench) | the floor seen through a pane was 6% to 8% darker in Cycles |
 | Materials, lights | TGP's rule for what reaches the surface under sheen (a fitted formula's value, the smaller of what it gives for the view direction and for the light's) | with it ours and TGP agree in every block within 1.1% (512 samples, 640×360, 40×40 blocks), so the lobe is the same in both | it loses light: the fit is up to 0.07 off the lobe's albedo (0.2 for a smooth sheen seen head-on); ours are 1% to 6% brighter |

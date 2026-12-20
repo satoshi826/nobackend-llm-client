@@ -142,22 +142,42 @@ export function decompose(m: Mat4): { t: Vec3; r: Quat; s: Vec3 } {
   return { t: [at(m, 3), at(m, 7), at(m, 11)], r: matToQuat(rot), s };
 }
 
-/** The Euler angles (XYZ) of a rotation matrix, the branch Blender picks of the two */
+/** Blender's rotation orders: the axes in turn, and whether the order is odd (its angles negated) */
+const ORDERS: Record<string, [number, number, number, boolean]> = {
+  XYZ: [0, 1, 2, false],
+  XZY: [0, 2, 1, true],
+  YXZ: [1, 0, 2, true],
+  YZX: [1, 2, 0, false],
+  ZXY: [2, 0, 1, false],
+  ZYX: [2, 1, 0, true]
+};
+
+/** The Euler angles of a rotation matrix in an order, the branch Blender picks of the two (mat3_normalized_to_eulO) */
 export function matToEuler(m: Mat4, order = 'XYZ'): Vec3 {
-  if (order !== 'XYZ') {
-    // Only XYZ is read back from matrices so far: transform_apply and matrix_world writes use it
-    throw new Error(`rotation_mode ${order}: reading a matrix back into Euler angles in this order is not supported; use rotation_mode 'XYZ'`);
-  }
+  const [i, j, k, parity] = ORDERS[order] ?? [0, 1, 2, false];
   const n = normalizedColumns(m);
-  const m00 = at(n, 0), m01 = at(n, 4), m02 = at(n, 8);
-  const m11 = at(n, 5), m12 = at(n, 9), m21 = at(n, 6), m22 = at(n, 10);
-  const cy = Math.hypot(m00, m01);
+  // Blender's mat[a][b] is column a, row b
+  const M = (a: number, b: number) => at(n, b * 4 + a);
+  const cy = Math.hypot(M(i, i), M(i, j));
+  const e1: Vec3 = [0, 0, 0];
+  const e2: Vec3 = [0, 0, 0];
   if (cy > 16 * 1.1920929e-7) {
-    const e1: Vec3 = [Math.atan2(m12, m22), Math.atan2(-m02, cy), Math.atan2(m01, m00)];
-    const e2: Vec3 = [Math.atan2(-m12, -m22), Math.atan2(-m02, -cy), Math.atan2(-m01, -m00)];
-    return Math.abs(e1[0]) + Math.abs(e1[1]) + Math.abs(e1[2]) > Math.abs(e2[0]) + Math.abs(e2[1]) + Math.abs(e2[2]) ? e2 : e1;
+    e1[i] = Math.atan2(M(j, k), M(k, k));
+    e1[j] = Math.atan2(-M(i, k), cy);
+    e1[k] = Math.atan2(M(i, j), M(i, i));
+    e2[i] = Math.atan2(-M(j, k), -M(k, k));
+    e2[j] = Math.atan2(-M(i, k), -cy);
+    e2[k] = Math.atan2(-M(i, j), -M(i, i));
+  } else {
+    e1[i] = Math.atan2(-M(k, j), M(j, j));
+    e1[j] = Math.atan2(-M(i, k), cy);
+    e2[i] = e1[i];
+    e2[j] = e1[j];
   }
-  return [Math.atan2(-m21, m11), Math.atan2(-m02, cy), 0];
+  const sign = parity ? -1 : 1;
+  const a1: Vec3 = [e1[0] * sign, e1[1] * sign, e1[2] * sign];
+  const a2: Vec3 = [e2[0] * sign, e2[1] * sign, e2[2] * sign];
+  return Math.abs(a1[0]) + Math.abs(a1[1]) + Math.abs(a1[2]) > Math.abs(a2[0]) + Math.abs(a2[1]) + Math.abs(a2[2]) ? a2 : a1;
 }
 
 function normalizedColumns(m: Mat4): Mat4 {

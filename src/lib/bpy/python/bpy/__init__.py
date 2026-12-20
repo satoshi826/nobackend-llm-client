@@ -23,9 +23,9 @@ class _BlendData:
             return _call("data", name)
         if name in _BLEND_DATA_UNSUPPORTED:
             raise _unsupported(f"bpy.data.{name}", "Supported: objects, meshes, materials, cameras, lights, worlds, collections, scenes.")
-        if name == "filepath":
-            return _call("get", {"h": 0, "t": "Main"}, "filepath") if False else ""
-        if name in ("is_dirty", "is_saved", "version", "use_autopack", "batch_remove", "orphans_purge", "user_map", "libraries"):
+        if name in ("filepath", "is_dirty", "is_saved"):
+            return _call("context", name)
+        if name in ("version", "use_autopack", "batch_remove", "orphans_purge", "user_map", "libraries"):
             raise _unsupported(f"bpy.data.{name}", "Work with the data blocks directly.")
         raise AttributeError(f"'BlendData' object has no attribute '{name}'")
 

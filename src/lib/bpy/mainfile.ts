@@ -1,0 +1,331 @@
+// The main file: the session's data saved as glTF. Every glTF reader sees the evaluated meshes; the root's
+// extras.bpy holds all of bpy.data (base meshes, modifier stacks, Blender's settings glTF has no place for) and what
+// the glTF parts were when saved. Opening restores bpy.data, then takes from the glTF parts whatever another tool
+// changed since (a node's transform, a mesh, a material), and imports nodes it added
+import { arr, fingerprint, numOr, obj, readGltf, type GltfFile, type Json } from './gltfread';
+import { importGltf, nodeMatrix, toBlender, UNCORRECT } from './importer';
+import { f32v, mul, type Mat4 } from './math';
+import { MeshData } from './mesh';
+import { Blend, BpyError, Camera, Collection, ID, Light, Material, Mesh, Obj, Scene, ShaderNode, World, type IdKind } from './scene';
+
+export const MAINFILE_VERSION = 1;
+const KINDS: IdKind[] = ['meshes', 'materials', 'cameras', 'lights', 'worlds', 'collections', 'objects', 'scenes'];
+
+// Writing -------------------------------------------------------------------------------------------------------
+
+/** Adds extras.bpy to an exported main file's JSON: the data, and fingerprints of the glTF parts as written */
+export function addSnapshot(blend: Blend, json: Json, file: GltfFile): void {
+  json.extras = { ...obj(json.extras), bpy: { version: MAINFILE_VERSION, data: snapshot(blend), written: fingerprints(file) } };
+}
+
+/** What each glTF part was, by name: node transforms, mesh geometry, materials */
+function fingerprints(file: GltfFile): Json {
+  const nodes: Json = {};
+  for (const n of arr(file.json.nodes)) nodes[String(obj(n).name)] = trsKey(obj(n));
+  const meshes: Json = {};
+  for (const m of arr(file.json.meshes)) meshes[String(obj(m).name)] = meshKey(file, obj(m));
+  const materials: Json = {};
+  for (const m of arr(file.json.materials)) materials[String(obj(m).name)] = JSON.stringify(m);
+  return { nodes, meshes, materials };
+}
+
+const trsKey = (n: Json) => JSON.stringify(nodeMatrix(n).map((x) => Math.round(x * 1e5) / 1e5));
+function meshKey(file: GltfFile, m: Json): string {
+  const parts: Uint8Array[] = [];
+  for (const p of arr(m.primitives)) {
+    const a = obj(obj(p).attributes);
+    for (const k of Object.keys(a).sort()) parts.push(new TextEncoder().encode(k), file.accessorBytes(a[k]));
+    if (obj(p).indices !== undefined) parts.push(file.accessorBytes(obj(p).indices));
+  }
+  return fingerprint(parts);
+}
+
+/** bpy.data as JSON: every ID's fields, IDs referred to by kind and name */
+function snapshot(blend: Blend): Json {
+  const out: Json = {};
+  for (const kind of KINDS) out[kind] = blend.list(kind).map((id) => ({ name: id.name, ...fieldsOf(blend, id) }));
+  out.sceneCollection = fieldsOf(blend, blend.scene.collection);
+  out.view = {
+    selected: [...blend.viewLayer.selected].map((o) => o.name),
+    active: blend.viewLayer.active?.name ?? null,
+    activeCollection: ref(blend, blend.activeCollection),
+    cursor: [...blend.cursor],
+    scene: blend.scene.name
+  };
+  return out;
+}
+
+function fieldsOf(blend: Blend, o: object): Json {
+  const out: Json = {};
+  for (const [k, v] of Object.entries(o)) {
+    if (k === 'kind' || k === 'name' || k === 'removed') continue;
+    if ((o instanceof Material || o instanceof World) && k === 'links') {
+      const nodes = o.nodes;
+      out.links = o.links.map((l) => ({ from: nodes.indexOf(l.from), fromSocket: l.fromSocket, to: nodes.indexOf(l.to), toSocket: l.toSocket }));
+      continue;
+    }
+    out[k] = encode(blend, v);
+  }
+  return out;
+}
+
+function ref(blend: Blend, id: ID): Json {
+  return id === blend.scene.collection ? { $id: 'sceneCollection' } : { $id: id.kind, name: id.name };
+}
+
+function encode(blend: Blend, v: unknown): unknown {
+  if (v === null || typeof v !== 'object') return v;
+  if (v instanceof ID) return ref(blend, v);
+  if (v instanceof MeshData) return { $mesh: encodeMesh(v) };
+  if (v instanceof ShaderNode) return { $node: { name: v.name, idname: v.idname, location: v.location, inputs: [...v.inputs] } };
+  if (v instanceof Map) {
+    const entries: [unknown, unknown][] = [...v.entries()];
+    return { $map: entries.map(([k, x]) => [k, encode(blend, x)]) };
+  }
+  if (v instanceof Set) {
+    const items: unknown[] = [...v.values()];
+    return { $set: items.map((x) => encode(blend, x)) };
+  }
+  if (Array.isArray(v)) return v.map((x: unknown) => encode(blend, x));
+  const out: Json = {};
+  for (const [k, x] of Object.entries(v)) out[k] = encode(blend, x);
+  return out;
+}
+
+const b64 = (bytes: Uint8Array) => {
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+};
+const unb64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+const f32b = (a: number[]) => b64(new Uint8Array(new Float32Array(a).buffer));
+const i32b = (a: number[]) => b64(new Uint8Array(new Int32Array(a).buffer));
+const u8b = (a: boolean[]) => b64(Uint8Array.from(a, (x) => (x ? 1 : 0)));
+const f32a = (s: unknown) => (typeof s === 'string' ? Array.from(new Float32Array(unb64(s).buffer)) : []);
+const i32a = (s: unknown) => (typeof s === 'string' ? Array.from(new Int32Array(unb64(s).buffer)) : []);
+const u8a = (s: unknown) => (typeof s === 'string' ? Array.from(unb64(s), (x) => x === 1) : []);
+
+function encodeMesh(m: MeshData): Json {
+  return {
+    co: f32b(m.co),
+    edges: i32b(m.edges),
+    loopStart: i32b(m.loopStart),
+    loopTotal: i32b(m.loopTotal),
+    loopVert: i32b(m.loopVert),
+    sharpFace: u8b(m.sharpFace),
+    materialIndex: i32b(m.materialIndex),
+    sharpEdge: u8b(m.sharpEdge),
+    uvLayers: m.uvLayers.map((l) => ({ name: l.name, uv: f32b(l.uv) })),
+    activeUv: m.activeUv,
+    customNormals: f32b(m.customNormals)
+  };
+}
+
+function decodeMesh(j: Json): MeshData {
+  const m = new MeshData();
+  m.co = f32a(j.co);
+  m.edges = i32a(j.edges);
+  m.loopStart = i32a(j.loopStart);
+  m.loopTotal = i32a(j.loopTotal);
+  m.loopVert = i32a(j.loopVert);
+  m.sharpFace = u8a(j.sharpFace);
+  m.materialIndex = i32a(j.materialIndex);
+  m.sharpEdge = u8a(j.sharpEdge);
+  m.uvLayers = arr(j.uvLayers).map((l) => ({ name: String(obj(l).name), uv: f32a(obj(l).uv) }));
+  m.activeUv = numOr(j.activeUv, 0);
+  m.customNormals = f32a(j.customNormals);
+  return m;
+}
+
+// Reading -------------------------------------------------------------------------------------------------------
+
+/** Opens a main file: bpy.data from extras.bpy, updated by what other tools changed; a plain glTF is imported */
+export function openMain(path: string, files: Map<string, Uint8Array>): { blend: Blend; notes: string[] } {
+  const file = readGltf(path, files);
+  const bpy = obj(obj(file.json.extras).bpy);
+  const blend = new Blend();
+  if (bpy.version === undefined) {
+    importGltf(blend, file);
+    return { blend, notes: [] };
+  }
+  if (numOr(bpy.version, 0) > MAINFILE_VERSION) throw new BpyError('RuntimeError', `Error: ${path} was saved by a newer version of this bpy`);
+  restore(blend, obj(bpy.data));
+  return { blend, notes: reconcile(blend, file, obj(bpy.written)) };
+}
+
+function restore(blend: Blend, data: Json): void {
+  blend.scenes.length = 0;
+  const lookup = (r: unknown): unknown => {
+    const j = obj(r);
+    if (j.$id === 'sceneCollection') return blend.scene.collection;
+    const kind = KINDS.find((k) => k === j.$id);
+    return kind ? (blend.list(kind).find((x) => x.name === j.name) ?? null) : null;
+  };
+  // First every ID, by kind and name; objects need their data, which comes before them
+  for (const kind of KINDS) {
+    for (const e of arr(data[kind])) {
+      const j = obj(e);
+      const name = String(j.name);
+      let id: ID;
+      if (kind === 'meshes') id = new Mesh();
+      else if (kind === 'materials') id = new Material();
+      else if (kind === 'cameras') id = new Camera();
+      else if (kind === 'lights') id = new Light(j.type === 'SUN' ? 'SUN' : j.type === 'SPOT' ? 'SPOT' : j.type === 'AREA' ? 'AREA' : 'POINT');
+      else if (kind === 'worlds') id = new World();
+      else if (kind === 'collections') id = new Collection();
+      else if (kind === 'scenes') id = new Scene();
+      else {
+        const d = lookup(j.data);
+        id = new Obj(d instanceof Mesh || d instanceof Camera || d instanceof Light ? d : null, j.type === 'MESH' ? 'MESH' : j.type === 'CAMERA' ? 'CAMERA' : j.type === 'LIGHT' ? 'LIGHT' : 'EMPTY');
+      }
+      id.name = name;
+      blend.list(kind).push(id);
+    }
+  }
+  blend.scene = blend.scenes.find((s) => s.name === obj(data.view).scene) ?? blend.scenes[0] ?? blend.newScene('Scene');
+  const decode = (v: unknown): unknown => {
+    if (v === null || typeof v !== 'object') return v;
+    if (Array.isArray(v)) return v.map((x: unknown) => decode(x));
+    const j = obj(v);
+    if (j.$id !== undefined) return lookup(j);
+    if (j.$mesh !== undefined) return decodeMesh(obj(j.$mesh));
+    if (j.$node !== undefined) {
+      const n = obj(j.$node);
+      const node = new ShaderNode(String(n.name), String(n.idname));
+      const loc = arr(n.location).map((x) => numOr(x, 0));
+      node.location = [loc[0] ?? 0, loc[1] ?? 0];
+      for (const e of arr(n.inputs)) {
+        const [k, x] = arr(e);
+        if (typeof k === 'string' && (typeof x === 'number' || typeof x === 'boolean' || Array.isArray(x))) node.inputs.set(k, Array.isArray(x) ? x.map((y) => numOr(y, 0)) : x);
+      }
+      return node;
+    }
+    if (j.$map !== undefined) return new Map(arr(j.$map).map((e) => [String(arr(e)[0]), decode(arr(e)[1])]));
+    if (j.$set !== undefined) return new Set(arr(j.$set).map((x) => decode(x)));
+    const out: Json = {};
+    for (const [k, x] of Object.entries(j)) out[k] = decode(x);
+    return out;
+  };
+  const assign = (target: object, fields: Json) => {
+    for (const [k, v] of Object.entries(fields)) {
+      if (k === 'name' || k === 'type' || k === 'links') continue;
+      Reflect.set(target, k, decode(v));
+    }
+    if ((target instanceof Material || target instanceof World) && Array.isArray(fields.links)) {
+      const nodes = target.nodes;
+      target.links = fields.links.flatMap((l) => {
+        const j = obj(l);
+        const from = nodes[numOr(j.from, -1)];
+        const to = nodes[numOr(j.to, -1)];
+        return from && to ? [{ from, fromSocket: String(j.fromSocket), to, toSocket: String(j.toSocket) }] : [];
+      });
+    }
+  };
+  for (const kind of KINDS) arr(data[kind]).forEach((e, i) => {
+    const id = blend.list(kind)[i];
+    if (id) assign(id, obj(e));
+  });
+  assign(blend.scene.collection, obj(data.sceneCollection));
+  const view = obj(data.view);
+  blend.viewLayer.selected = new Set(blend.objects.filter((o) => arr(view.selected).includes(o.name)));
+  blend.viewLayer.active = blend.objects.find((o) => o.name === view.active) ?? null;
+  const ac = lookup(view.activeCollection);
+  blend.activeCollection = ac instanceof Collection ? ac : blend.scene.collection;
+  const c = arr(view.cursor).map((x) => numOr(x, 0));
+  blend.cursor = f32v([c[0] ?? 0, c[1] ?? 0, c[2] ?? 0]);
+}
+
+/** Takes from the glTF what changed since it was saved; returns lines saying what could not be taken */
+function reconcile(blend: Blend, file: GltfFile, written: Json): string[] {
+  const notes: string[] = [];
+  const wNodes = obj(written.nodes);
+  const wMeshes = obj(written.meshes);
+  const wMaterials = obj(written.materials);
+  const nodes = arr(file.json.nodes).map(obj);
+  const byName = new Map(nodes.map((n, i) => [String(n.name), i]));
+  // Nodes another tool added: imported, as import_scene.gltf would
+  const added = nodes.map((n, i) => (wNodes[String(n.name)] === undefined ? i : -1)).filter((i) => i >= 0);
+  // Objects whose node another tool removed: removed
+  for (const name of Object.keys(wNodes)) {
+    if (byName.has(name)) continue;
+    const o = blend.objects.find((x) => x.name === name);
+    if (o) blend.remove(o);
+  }
+  // Transforms another tool changed: the object goes where the node is
+  const parentOf = new Map<number, number>();
+  nodes.forEach((n, i) => {
+    for (const c of arr(n.children)) if (typeof c === 'number') parentOf.set(c, i);
+  });
+  const world = (i: number): Mat4 => {
+    const p = parentOf.get(i);
+    const m = nodeMatrix(nodes[i] ?? {});
+    return p === undefined ? m : mul(world(p), m);
+  };
+  const moved = nodes.flatMap((n, i) => (wNodes[String(n.name)] !== undefined && wNodes[String(n.name)] !== trsKey(n) ? [i] : []));
+  // Parents first, so a child placed after its parent lands where its node is
+  moved.sort((a, b) => depth(a, parentOf) - depth(b, parentOf));
+  for (const i of moved) {
+    const n = nodes[i] ?? {};
+    const o = blend.objects.find((x) => x.name === n.name);
+    if (!o) continue;
+    let m = toBlender(world(i));
+    if (o.type === 'CAMERA' || o.type === 'LIGHT') m = mul(m, UNCORRECT);
+    o.matrixWorld = m;
+  }
+  // Meshes another tool changed: their triangles replace the mesh, unless modifiers make it (they would be lost)
+  for (const m of arr(file.json.meshes).map(obj)) {
+    const name = String(m.name);
+    const was = wMeshes[name];
+    if (was === undefined || was === meshKey(file, m)) continue;
+    const me = blend.meshes.find((x) => x.name === name);
+    if (!me) continue;
+    const users = blend.objects.filter((o) => o.data === me);
+    if (users.some((o) => o.modifiers.length)) {
+      notes.push(`Mesh "${name}" was changed outside bpy, but modifiers make it: the change is not kept.`);
+      continue;
+    }
+    const tmp = new Blend();
+    const meshIndex = arr(file.json.meshes).indexOf(m);
+    const fake = { ...file, json: { ...file.json, scenes: [{ nodes: [0] }], nodes: [{ name: '_', mesh: meshIndex }], scene: 0 } };
+    const [o] = importGltf(tmp, fake);
+    if (o?.data instanceof Mesh) {
+      me.data = o.data.data;
+      me.materials = o.data.materials.map((x) => blend.materials.find((y) => y.name === x?.name) ?? null);
+    }
+  }
+  // Materials another tool changed: their glTF values replace the Principled BSDF's
+  for (const m of arr(file.json.materials).map(obj)) {
+    const name = String(m.name);
+    const was = wMaterials[name];
+    if (was === undefined || was === JSON.stringify(m)) continue;
+    const mat = blend.materials.find((x) => x.name === name);
+    const tmp = new Blend();
+    const fake = { ...file, json: { ...file.json, materials: [m], meshes: [], nodes: [], scenes: [{ nodes: [] }] } };
+    importGltf(tmp, fake);
+    const fresh = tmp.materials[0];
+    const bsdf = mat?.surfaceBsdf();
+    const from = fresh?.surfaceBsdf();
+    if (mat && fresh && bsdf && from) {
+      for (const [k, v] of from.inputs) bsdf.inputs.set(k, v);
+      mat.useBackfaceCulling = fresh.useBackfaceCulling;
+      mat.blendMethod = fresh.blendMethod;
+      mat.surfaceRenderMethod = fresh.surfaceRenderMethod;
+    }
+  }
+  if (added.length) {
+    const roots = added.filter((i) => !added.includes(parentOf.get(i) ?? -1));
+    const keepSel = new Set(blend.viewLayer.selected);
+    const keepActive = blend.viewLayer.active;
+    const fake = { ...file, json: { ...file.json, scenes: [{ nodes: roots }], scene: 0 } };
+    importGltf(blend, fake);
+    blend.viewLayer.selected = keepSel;
+    blend.viewLayer.active = keepActive;
+  }
+  return notes;
+}
+
+function depth(i: number, parentOf: Map<number, number>): number {
+  let d = 0;
+  for (let p = parentOf.get(i); p !== undefined; p = parentOf.get(p)) d++;
+  return d;
+}

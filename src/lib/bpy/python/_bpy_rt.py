@@ -105,9 +105,14 @@ def call(name, *args):
 
 def flush():
     """Writes the files the last operator made (export, save) where it was asked to"""
-    for f in call("take_written"):
+    import base64
+
+    r = call("take_written")
+    for f in r["files"]:
         with open(f["path"], "wb") as out:
-            out.write(bytes(f["bytes"]))
+            out.write(base64.b64decode(f["b64"]))
+    for m in r["messages"]:
+        print(m)
 
 
 class bpy_prop_array:

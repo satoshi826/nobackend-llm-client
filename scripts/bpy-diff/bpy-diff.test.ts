@@ -42,10 +42,12 @@ test('this bpy against Blender 5.3', async () => {
       details = [blender.error];
     } else {
       const diffs: string[] = [];
+      const sidecar = (files: Map<string, Uint8Array>, path: string) => files.get(path.replace(/\.gltf$/, '.bin'));
       for (const [path, b] of blender.files) {
+        if (path.endsWith('.bin')) continue;
         const o = ours.files.get(path);
         if (!o) diffs.push(`${path}: not written by ours`);
-        else diffs.push(...compareGltf(parseGltf(b), parseGltf(o)));
+        else diffs.push(...compareGltf(parseGltf(b, sidecar(blender.files, path)), parseGltf(o, sidecar(ours.files, path))).map((d) => `${path.replace(/^.*\//, '')}: ${d}`));
       }
       if (!blender.files.size) diffs.push('blender wrote no file');
       result = diffs.length ? 'differs' : 'match';

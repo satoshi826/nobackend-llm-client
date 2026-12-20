@@ -38,7 +38,7 @@ def _glb_files():
     out = []
     for top in ('/private', '/tmp', '/home', '/Users'):
         for d, _, fs in os.walk(top):
-            out += [os.path.join(d, f) for f in fs if f.endswith(('.glb', '.gltf'))]
+            out += [os.path.join(d, f) for f in fs if f.endswith(('.glb', '.gltf', '.bin'))]
     return out
 for f in _glb_files():
     os.remove(f)

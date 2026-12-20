@@ -18,9 +18,6 @@ export interface ExportOptions {
   materials: 'EXPORT' | 'PLACEHOLDER' | 'NONE';
   normals: boolean;
   texcoords: boolean;
-  /** The bpy state a later open needs (base meshes, modifier stacks): see roundtrip.ts */
-  keep?: (o: Obj, node: Record<string, unknown>) => void;
-  keepScene?: (scene: Record<string, unknown>) => void;
 }
 
 export const DEFAULT_EXPORT: ExportOptions = {
@@ -277,7 +274,6 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string): E
     if (T.some((x) => x !== 0)) node.translation = T;
     const ex = opt.extras ? extrasOf(o.props) : undefined;
     if (ex) node.extras = ex;
-    opt.keep?.(o, node);
     nodes.push(node);
     const index = nodes.length - 1;
     nodeOf.set(o, index);
@@ -290,7 +286,6 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string): E
   const scene: Json = { name: blend.scene.name, nodes: roots };
   const sx = opt.extras ? extrasOf(blend.scene.props) : undefined;
   if (sx) scene.extras = sx;
-  opt.keepScene?.(scene);
   const gltf: Json = { asset: { generator: 'Khronos glTF Blender I/O v5.3.43', version: '2.0' } };
   if (used.size) gltf.extensionsUsed = [...used];
   if (lights.length) gltf.extensions = { KHR_lights_punctual: { lights } };
@@ -321,7 +316,7 @@ function invertSafe(m: Mat4): Mat4 {
   return decomposeInvert(m);
 }
 
-function glb(json: Uint8Array, bin?: Uint8Array): Uint8Array {
+export function glb(json: Uint8Array, bin?: Uint8Array): Uint8Array {
   const jpad = (4 - (json.byteLength % 4)) % 4;
   const jl = json.byteLength + jpad;
   const bl = bin ? bin.byteLength : 0;

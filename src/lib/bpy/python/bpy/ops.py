@@ -4,6 +4,35 @@ from _bpy_rt import call, flush
 _EXEC = ("EXEC_DEFAULT", "INVOKE_DEFAULT", "EXEC_REGION_WIN", "INVOKE_REGION_WIN", "EXEC_AREA", "INVOKE_AREA", "EXEC_SCREEN", "INVOKE_SCREEN")
 
 
+_READS = ("wm.open_mainfile", "import_scene.gltf")
+
+
+def _read_files(path):
+    """The file an operator opens and the buffers a .gltf names beside it, for the core (which has no file access)"""
+    import base64
+    import json
+    import os
+
+    out = {}
+    if not isinstance(path, str) or not os.path.isfile(path):
+        return out
+    with open(path, "rb") as f:
+        data = f.read()
+    out[path] = base64.b64encode(data).decode()
+    if not data[:4] == b"glTF":
+        try:
+            uris = [b.get("uri") for b in json.loads(data).get("buffers", [])]
+        except (ValueError, AttributeError):
+            uris = []
+        for uri in uris:
+            if isinstance(uri, str) and not uri.startswith("data:"):
+                p = os.path.join(os.path.dirname(path), uri)
+                if os.path.isfile(p):
+                    with open(p, "rb") as f:
+                        out[p] = base64.b64encode(f.read()).decode()
+    return out
+
+
 class _Op:
     __slots__ = ("_id",)
 
@@ -14,6 +43,8 @@ class _Op:
         for a in args:
             if not (isinstance(a, str) and a in _EXEC) and not isinstance(a, bool):
                 raise ValueError(f"bpy.ops.{self._id}(): expected an execution context string or keyword arguments")
+        if self._id in _READS:
+            kw = dict(kw, _files=_read_files(kw.get("filepath", "")))
         result = call("op", self._id, kw)
         flush()
         return set(result)

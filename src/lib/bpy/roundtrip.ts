@@ -1,7 +1,9 @@
 // export_scene.gltf as Blender's exporter takes its arguments, and the main file: the session's data saved as glTF
 // (the evaluated meshes, as every reader of glTF sees them) with what bpy needs to go on in extras
 import type { OpArgs, Session } from './api';
-import { DEFAULT_EXPORT, exportGltf, type ExportOptions } from './gltf';
+import { DEFAULT_EXPORT, exportGltf, glb as packGlb, type ExportOptions } from './gltf';
+import { readGltf } from './gltfread';
+import { addSnapshot } from './mainfile';
 import { unsupported } from './scene';
 
 /** Blender's exporter arguments that only matter for what this bpy cannot make (animations, skins, textures...) */
@@ -48,10 +50,29 @@ function writeExport(s: Session, path: string, opt: ExportOptions): void {
   for (const f of exportGltf(s.blend, opt, `${base}.bin`)) s.written.push({ path: f.suffix ? path.replace(/\.[^./]*$/, '') + f.suffix : path, bytes: f.bytes });
 }
 
-/** save_mainfile: the session as glTF, with cameras, lights, extras and the evaluated meshes */
+/**
+ * save_mainfile: the session as glTF (cameras, lights, extras, the evaluated meshes), with all of bpy.data in the
+ * root's extras.bpy so that opening it again goes on where this left off
+ */
 export function saveMain(s: Session, path: string): void {
   const glb = path.toLowerCase().endsWith('.glb');
-  writeExport(s, path, { ...DEFAULT_EXPORT, format: glb ? 'GLB' : 'GLTF_SEPARATE', applyModifiers: true, cameras: true, lights: true, extras: true });
+  const base = path.replace(/^.*\//, '').replace(/\.[^.]*$/, '');
+  const out = exportGltf(s.blend, { ...DEFAULT_EXPORT, format: glb ? 'GLB' : 'GLTF_SEPARATE', applyModifiers: true, cameras: true, lights: true, extras: true }, `${base}.bin`);
+  const files = new Map(out.map((f) => [f.suffix ? `/${base}${f.suffix}` : '/main', f.bytes]));
+  const file = readGltf('/main', files);
+  addSnapshot(s.blend, file.json, file);
+  const bin = files.get(`/${base}.bin`) ?? binChunk(out[0]?.bytes);
+  const json = new TextEncoder().encode(JSON.stringify(file.json));
+  const written = glb ? [{ suffix: '', bytes: packGlb(json, bin) }] : [{ suffix: '', bytes: json }, ...(bin ? [{ suffix: '.bin', bytes: bin }] : [])];
+  for (const f of written) s.written.push({ path: f.suffix ? path.replace(/\.[^./]*$/, '') + f.suffix : path, bytes: f.bytes });
   s.mainfile = path;
   s.dirty = false;
+}
+
+/** The binary chunk of a .glb */
+function binChunk(b: Uint8Array | undefined): Uint8Array | undefined {
+  if (!b) return undefined;
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const jl = dv.getUint32(12, true);
+  return b.byteLength > 28 + jl ? b.subarray(28 + jl, 28 + jl + dv.getUint32(20 + jl, true)) : undefined;
 }

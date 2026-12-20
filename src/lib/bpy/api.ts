@@ -98,6 +98,8 @@ export class Session {
   /** The file the session was opened from (save_mainfile writes it) */
   mainfile = '';
   dirty = false;
+  /** Lines for the script's output: what an operator could not do in full (Blender prints these as warnings) */
+  messages: string[] = [];
 
   constructor() {
     this.blend = factorySettings(false);
@@ -185,9 +187,11 @@ export class Session {
       case 'data':
         return this.data(str(a0, 'kind'));
       case 'take_written': {
-        const w = this.written.map((f) => ({ path: f.path, bytes: Array.from(f.bytes) }));
+        const files = this.written.map((f) => ({ path: f.path, b64: toBase64(f.bytes) }));
+        const messages = this.messages;
         this.written = [];
-        return w;
+        this.messages = [];
+        return { files, messages };
       }
       default:
         throw new BpyError('RuntimeError', `bpy internal error: unknown call ${name}`);
@@ -1383,6 +1387,12 @@ export class Session {
   private context(name: string): Json {
     const b = this.blend;
     switch (name) {
+      case 'filepath':
+        return this.mainfile;
+      case 'is_dirty':
+        return this.dirty;
+      case 'is_saved':
+        return this.mainfile !== '';
       case 'active_object':
       case 'object':
         return this.wrap(b.viewLayer.active);
@@ -1479,7 +1489,7 @@ export class OpArgs {
     this.s = s;
     this.left = new Set(Object.keys(kw).filter((k) => !skip.includes(k)));
   }
-  private take(name: string): unknown {
+  take(name: string): unknown {
     this.left.delete(name);
     const v = this.kw[name];
     return v === undefined ? undefined : this.s.arg(v);
@@ -1893,6 +1903,34 @@ const OPERATORS: Record<string, OpFn> = {
     saveMain(s, path);
     return FINISHED;
   },
+  'wm.open_mainfile': (s, a) => {
+    const path = a.str('filepath', '');
+    a.bool('load_ui', true);
+    a.bool('use_scripts', false);
+    a.bool('display_file_selector', true);
+    a.any('state');
+    const files = filesArg(a);
+    if (!path) throw new BpyError('RuntimeError', 'Error: Cannot read file "": No such file or directory');
+    if (!files.has(path)) throw new BpyError('RuntimeError', `Error: Cannot read file "${path}": No such file or directory`);
+    const { blend, notes } = openMain(path, files);
+    s.blend = blend;
+    s.mainfile = path;
+    s.dirty = false;
+    s.messages.push(...notes);
+    return FINISHED;
+  },
+  'import_scene.gltf': (s, a) => {
+    const path = a.str('filepath', '');
+    a.any('files');
+    a.any('directory');
+    a.any('filter_glob');
+    a.onlyDefault('merge_vertices', false, 'Leave merge_vertices out; bmesh.ops.remove_doubles merges vertices afterwards.');
+    for (const k of ['loglevel', 'import_pack_images', 'import_shading', 'bone_heuristic', 'guess_original_bind_pose', 'import_webp_texture', 'export_import_convert_lighting_mode', 'import_select_created_objects', 'import_scene_extras', 'import_scene_as_collection', 'import_merge_material_slots', 'disable_bone_shape', 'bone_shape_scale_factor', 'import_unused_materials', 'import_vertex_color', 'import_shading']) a.any(k);
+    const files = filesArg(a);
+    if (!files.has(path)) throw new BpyError('RuntimeError', `Error: ${path} could not be opened: No such file or directory`);
+    importGltf(s.blend, readGltf(path, files));
+    return FINISHED;
+  },
   'wm.save_as_mainfile': (s, a) => {
     const path = a.str('filepath', s.mainfile);
     a.bool('check_existing', true);
@@ -1928,6 +1966,23 @@ function primitive(s: Session, a: OpArgs, name: string, build: (bm: BMesh, m: Ma
 
 /** The main file is the glTF: a part or scene with what bpy needs to go on (see roundtrip.ts) */
 import { saveMain, exportOp } from './roundtrip';
+import { openMain } from './mainfile';
+import { importGltf } from './importer';
+import { readGltf } from './gltfread';
+
+/** The files the Python side read for an operator that opens one, by path */
+function filesArg(a: OpArgs): Map<string, Uint8Array> {
+  const out = new Map<string, Uint8Array>();
+  const v = a.take('_files');
+  if (isRecord(v)) for (const [k, x] of Object.entries(v)) if (typeof x === 'string') out.set(k, Uint8Array.from(atob(x), (c) => c.charCodeAt(0)));
+  return out;
+}
+
+function toBase64(bytes: Uint8Array): string {
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
 
 // bmesh.ops -------------------------------------------------------------------------------------------------------
 type BmOpFn = (s: Session, bm: BMesh, a: OpArgs) => Json;

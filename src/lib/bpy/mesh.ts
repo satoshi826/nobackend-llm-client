@@ -24,6 +24,8 @@ export class MeshData {
   sharpEdge: boolean[] = [];
   uvLayers: UvLayer[] = [];
   activeUv = 0;
+  /** Custom normals, three numbers per corner (an imported mesh has them); empty when there are none */
+  customNormals: number[] = [];
 
   get vertCount(): number {
     return this.co.length / 3;
@@ -59,6 +61,7 @@ export class MeshData {
     m.sharpEdge = [...this.sharpEdge];
     m.uvLayers = this.uvLayers.map((l) => ({ name: l.name, uv: [...l.uv] }));
     m.activeUv = this.activeUv;
+    m.customNormals = [...this.customNormals];
     return m;
   }
 
@@ -153,6 +156,7 @@ export class MeshData {
    * is marked so, borders a flat face, has other than two faces, or its faces disagree on its direction
    */
   cornerNormals(): Vec3[] {
+    if (this.customNormals.length === this.loopCount * 3 && this.loopCount) return Array.from({ length: this.loopCount }, (_, l): Vec3 => [at(this.customNormals, l * 3), at(this.customNormals, l * 3 + 1), at(this.customNormals, l * 3 + 2)]);
     const faceN = Array.from({ length: this.faceCount }, (_, f) => this.faceNormal(f));
     const out: Vec3[] = Array.from({ length: this.loopCount }, (): Vec3 => [0, 0, 1]);
     const anySharp = this.sharpFace.some(Boolean) || this.sharpEdge.some(Boolean);
@@ -224,6 +228,10 @@ export class MeshData {
   /** Mesh.transform(matrix): every vertex moved by the matrix */
   transform(m: Mat4): void {
     for (let v = 0; v < this.vertCount; v++) this.setVert(v, transformPoint(m, this.vert(v)));
+    for (let l = 0; l * 3 < this.customNormals.length; l++) {
+      const n = transformNormal(m, [at(this.customNormals, l * 3), at(this.customNormals, l * 3 + 1), at(this.customNormals, l * 3 + 2)]);
+      this.customNormals.splice(l * 3, 3, f32(n[0]), f32(n[1]), f32(n[2]));
+    }
   }
 
   /** Flips the faces whose winding a transform with a negative determinant turned inside out (as transform_apply does) */
@@ -239,6 +247,12 @@ export class MeshData {
         for (let i = n - 1; i >= 1; i--) uv.push(at(l.uv, (s + i) * 2), at(l.uv, (s + i) * 2 + 1));
         for (let i = 0; i < uv.length; i++) l.uv[(s + 1) * 2 + i] = at(uv, i);
       }
+      if (this.customNormals.length) {
+        const cn: number[] = [];
+        for (let i = n - 1; i >= 1; i--) cn.push(...this.customNormals.slice((s + i) * 3, (s + i) * 3 + 3));
+        const first = this.customNormals.slice(s * 3, s * 3 + 3);
+        this.customNormals.splice(s * 3, n * 3, ...first, ...cn);
+      }
     }
   }
 
@@ -246,6 +260,13 @@ export class MeshData {
   append(other: MeshData, m: Mat4, materialMap: number[]): void {
     const base = this.vertCount;
     const loopBase = this.loopCount;
+    // Custom normals join too: the mesh without them gives its own
+    if (this.customNormals.length || other.customNormals.length) {
+      if (!this.customNormals.length) this.customNormals = this.cornerNormals().flat();
+      const moved = other.copy();
+      moved.transform(m);
+      this.customNormals.push(...moved.cornerNormals().flat());
+    }
     for (let v = 0; v < other.vertCount; v++) {
       const p = transformPoint(m, other.vert(v));
       this.co.push(f32(p[0]), f32(p[1]), f32(p[2]));

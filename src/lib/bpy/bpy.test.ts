@@ -92,3 +92,69 @@ result = [g["asset"]["generator"].startswith("Khronos"), [n["name"] for n in g["
     expect(r).toEqual([true, ['Oct'], 18]);
   });
 });
+
+describe('the main file', () => {
+  const setup = `import bpy, json, math
+bpy.ops.wm.read_factory_settings()
+cube = bpy.data.objects["Cube"]
+cube["part"] = "body"
+cube.rotation_mode = "XZY"
+cube.rotation_euler = (0.1, 0.2, 0.3)
+mat = bpy.data.materials["Material"]
+mat.node_tree.nodes["Principled BSDF"].inputs["Coat Weight"].default_value = 0.25
+bpy.ops.mesh.primitive_cylinder_add(vertices=8, location=(2, 0, 0))
+cyl = bpy.context.active_object
+cyl.parent = cube
+area = bpy.data.objects.new("Area", bpy.data.lights.new("Area", "AREA"))
+area.data.size = 2.5
+bpy.context.collection.objects.link(area)
+`;
+  const state = `
+def state():
+    o = {x.name: [x.type, x.parent.name if x.parent else None, [round(v, 4) for v in x.matrix_world.translation], x.rotation_mode, [round(v, 4) for v in x.rotation_euler], dict(x.items()) if x.type == "MESH" else None] for x in bpy.data.objects}
+    me = {m.name: [len(m.vertices), len(m.polygons), sorted(len(p.vertices) for p in m.polygons)[-1]] for m in bpy.data.meshes}
+    return [o, me, round(bpy.data.materials["Material"].node_tree.nodes["Principled BSDF"].inputs["Coat Weight"].default_value, 4), bpy.data.lights["Area"].type, round(bpy.data.lights["Area"].size, 4), bpy.context.active_object.name, sorted(x.name for x in bpy.context.selected_objects), bpy.context.scene.world.name]
+`;
+
+  test('opens as it was saved, as .gltf and as .glb', () => {
+    for (const ext of ['gltf', 'glb']) {
+      const r = run(`${setup}${state}
+before = state()
+bpy.ops.wm.save_as_mainfile(filepath="/tmp/main.${ext}")
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.wm.open_mainfile(filepath="/tmp/main.${ext}")
+result = [before == state(), state(), bpy.data.filepath]`);
+      const got: unknown[] = Array.isArray(r) ? r : [];
+      const [same, after, path] = got;
+      expect(after).toBeTruthy();
+      expect(same).toBe(true);
+      expect(path).toBe(`/tmp/main.${ext}`);
+    }
+  });
+
+  test('takes the transforms another tool changed in the plain glTF, and keeps the rest', () => {
+    const r = run(`${setup}${state}
+bpy.ops.wm.save_as_mainfile(filepath="/tmp/edited.gltf")
+before = state()
+g = json.load(open("/tmp/edited.gltf"))
+for n in g["nodes"]:
+    if n["name"] == "Cube":
+        n["translation"] = [1.0, 2.0, -3.0]
+json.dump(g, open("/tmp/edited.gltf", "w"))
+bpy.ops.wm.open_mainfile(filepath="/tmp/edited.gltf")
+after = state()
+cube = bpy.data.objects["Cube"]
+result = [[round(v, 4) for v in cube.location], cube.rotation_mode, [round(v, 4) for v in cube.rotation_euler], after[1] == before[1], after[0]["Light"] == before[0]["Light"], [round(v, 4) for v in bpy.data.objects["Cylinder"].matrix_world.translation]]`);
+    expect(r).toEqual([[1, 3, 2], 'XZY', [0.1, 0.2, 0.3], true, true, expect.any(Array)]);
+  });
+
+  test('a glTF without bpy data is imported', () => {
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings()
+bpy.ops.export_scene.gltf(filepath="/tmp/plain.glb")
+bpy.ops.wm.open_mainfile(filepath="/tmp/plain.glb")
+me = bpy.data.objects["Cube"].data
+result = [sorted(o.name for o in bpy.data.objects), len(me.vertices), len(me.polygons), bpy.data.objects["Cube"].rotation_mode]`);
+    expect(r).toEqual([['Camera', 'Cube', 'Light'], 24, 12, 'QUATERNION']);
+  });
+});

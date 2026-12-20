@@ -1435,7 +1435,8 @@ export class Session {
     const args = new OpArgs(op, kw, this);
     const result = fn(this, args);
     args.done();
-    this.dirty = true;
+    if (op === 'wm.read_factory_settings' || op === 'wm.read_homefile') this.dirty = false;
+    else if (!LEAVES_CLEAN.has(op)) this.dirty = true;
     return result;
   }
 
@@ -1697,6 +1698,8 @@ function opHint(op: string): string {
 }
 
 type OpFn = (s: Session, a: OpArgs) => Json;
+/** Operators that change nothing of bpy.data, or set whether it is saved themselves */
+const LEAVES_CLEAN = new Set(['export_scene.gltf', 'wm.save_mainfile', 'wm.save_as_mainfile', 'wm.open_mainfile']);
 const FINISHED = ['FINISHED'];
 const CANCELLED = ['CANCELLED'];
 

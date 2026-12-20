@@ -8,8 +8,9 @@ import { MeshData } from './mesh';
 import { evaluatedMesh, newModifier } from './modifiers';
 import { createCircle, createCone, createCube, createGrid, createIcosphere, createUvSphere, torusMesh, type Fill } from './primitives';
 import { factorySettings } from './startup';
-import { BpyError, Blend, Camera, Collection, ID, Light, Material, Mesh, Obj, PRINCIPLED_INPUTS, Scene, ShaderNode, unsupported, World, type IdKind, type LightType, type Modifier, type ObjectData } from './scene';
+import { NODE_SOCKETS, BpyError, Blend, Camera, Collection, ID, Light, Material, Mesh, Obj, PRINCIPLED_INPUTS, Scene, ShaderNode, unsupported, World, type IdKind, type LightType, type Modifier, type ObjectData } from './scene';
 import { spin } from './spin';
+import { duplicate, extrudeFaceRegion } from './extrude';
 import { RNA } from './rna';
 
 export interface Ref {
@@ -442,13 +443,13 @@ export class Session {
           surface_render_method: e(Material, 'surfaceRenderMethod', ['DITHERED', 'BLENDED'])
         };
       case 'NodeTree':
-        return { name: { get: (o) => (o instanceof Material ? `Shader Nodetree` : '') }, type: { get: () => 'SHADER' } };
+        return { name: { get: (o) => (o instanceof Material ? 'Shader Nodetree' : o instanceof World ? 'World Nodetree' : '') }, type: { get: () => 'SHADER' } };
       case 'ShaderNode':
         return {
           name: { get: (o) => (o instanceof ShaderNode ? o.name : ''), set: (o, v) => o instanceof ShaderNode && (o.name = str(v, 'name')) },
           label: { get: () => '' },
           bl_idname: { get: (o) => (o instanceof ShaderNode ? o.idname : '') },
-          type: { get: (o) => (o instanceof ShaderNode ? (o.idname === 'ShaderNodeBsdfPrincipled' ? 'BSDF_PRINCIPLED' : 'OUTPUT_MATERIAL') : '') },
+          type: { get: (o) => (o instanceof ShaderNode ? (NODE_SOCKETS[o.idname]?.type ?? '') : '') },
           location: {
             get: (o, r) => (o instanceof ShaderNode ? this.math('Vector', [...o.location], [r, 'location']) : null),
             set: (o, v) => {
@@ -464,7 +465,13 @@ export class Session {
           identifier: { get: (_o, r) => socketName(_o, r) },
           enabled: { get: (o, r) => socketName(o, r) !== 'Weight' && socketName(o, r) !== 'Subsurface IOR' },
           is_linked: { get: (o, r) => (o instanceof ShaderNode ? this.isLinked(o, socketName(o, r), r.j === 1) : false) },
-          type: { get: (o, r) => PRINCIPLED_INPUTS.find(([n]) => n === socketName(o, r))?.[1] ?? 'SHADER' },
+          type: {
+            get: (o, r) => {
+              const v = o instanceof ShaderNode && r.j !== 1 ? o.inputs.get(socketName(o, r)) : undefined;
+              const p = o instanceof ShaderNode && o.idname === 'ShaderNodeBsdfPrincipled' ? PRINCIPLED_INPUTS.find(([n]) => n === socketName(o, r))?.[1] : undefined;
+              return p ?? (Array.isArray(v) ? (v.length === 4 ? 'RGBA' : 'VECTOR') : typeof v === 'number' ? 'VALUE' : typeof v === 'boolean' ? 'BOOLEAN' : 'SHADER');
+            }
+          },
           default_value: {
             get: (o, r) => {
               if (!(o instanceof ShaderNode) || r.j === 1) throw missing('NodeSocketShader', 'default_value');
@@ -522,7 +529,12 @@ export class Session {
           use_shadow: { get: () => true, set: (_o, v) => void bool(v, 'use_shadow') }
         };
       case 'World':
-        return { ...id(), color: this.colorProp('color', 3) };
+        return {
+          ...id(),
+          color: this.colorProp('color', 3),
+          use_nodes: { get: () => true, set: (_o, v) => void bool(v, 'use_nodes') },
+          node_tree: { get: (o) => (o instanceof World ? this.ref(o, 'NodeTree') : null) }
+        };
       case 'Collection':
         return {
           ...id(),
@@ -552,6 +564,7 @@ export class Session {
           },
           render: { get: (o) => (o instanceof Scene ? this.ref(o, 'RenderSettings') : null) },
           cursor: { get: (o) => (o instanceof Scene ? this.ref(o, 'View3DCursor') : null) },
+          unit_settings: { get: (o) => (o instanceof Scene ? this.ref(o, 'UnitSettings') : null) },
           frame_current: { get: (o) => (o instanceof Scene ? o.frameCurrent : 1), set: (o, v) => o instanceof Scene && (o.frameCurrent = int(v, 'frame_current')) },
           frame_start: { get: (o) => (o instanceof Scene ? o.frameStart : 1), set: (o, v) => o instanceof Scene && (o.frameStart = int(v, 'frame_start')) },
           frame_end: { get: (o) => (o instanceof Scene ? o.frameEnd : 250), set: (o, v) => o instanceof Scene && (o.frameEnd = int(v, 'frame_end')) }
@@ -564,6 +577,16 @@ export class Session {
           pixel_aspect_x: f(Scene, 'pixelAspectX', 1),
           pixel_aspect_y: f(Scene, 'pixelAspectY', 1),
           engine: e(Scene, 'engine', ['BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'])
+        };
+      case 'UnitSettings':
+        // Kept for scripts that set them; Blender's glTF export does not read them
+        return {
+          system: e(Scene, 'unitSystem', ['NONE', 'METRIC', 'IMPERIAL']),
+          system_rotation: e(Scene, 'unitRotation', ['DEGREES', 'RADIANS']),
+          scale_length: f(Scene, 'unitScale', 1e-5, 1e5),
+          length_unit: e(Scene, 'lengthUnit', ['ADAPTIVE', 'KILOMETERS', 'METERS', 'CENTIMETERS', 'MILLIMETERS', 'MICROMETERS', 'MILES', 'FEET', 'INCHES', 'THOU']),
+          mass_unit: e(Scene, 'massUnit', ['ADAPTIVE', 'TONNES', 'KILOGRAMS', 'GRAMS', 'MILLIGRAMS', 'POUNDS', 'OUNCES']),
+          use_separate: b(Scene, 'unitSeparate')
         };
       case 'View3DCursor':
         return {
@@ -620,7 +643,10 @@ export class Session {
           hide: b(BMEdge, 'hide'),
           smooth: b(BMEdge, 'smooth'),
           seam: b(BMEdge, 'seam'),
-          is_valid: { get: (o) => o instanceof BMEdge && o.alive }
+          is_valid: { get: (o) => o instanceof BMEdge && o.alive },
+          is_boundary: { get: (o) => o instanceof BMEdge && this.edgeFaces(o) === 1 },
+          is_manifold: { get: (o) => o instanceof BMEdge && this.edgeFaces(o) === 2 },
+          is_wire: { get: (o) => o instanceof BMEdge && this.edgeFaces(o) === 0 }
         };
       case 'BMFace':
         return {
@@ -713,7 +739,7 @@ export class Session {
     return {};
   }
   private isLinked(n: ShaderNode, socket: string, output: boolean): boolean {
-    for (const m of this.blend.materials) for (const l of m.links) if (output ? l.from === n && l.fromSocket === socket : l.to === n && l.toSocket === socket) return true;
+    for (const m of [...this.blend.materials, ...this.blend.worlds]) for (const l of m.links) if (output ? l.from === n && l.fromSocket === socket : l.to === n && l.toSocket === socket) return true;
     return false;
   }
 
@@ -991,6 +1017,10 @@ export class Session {
   adopt(bm: BMesh): void {
     for (const e of [...bm.verts.all, ...bm.edges.all, ...bm.faces.all]) this.bmeshOf.set(e, bm);
   }
+  private edgeFaces(e: BMEdge): number {
+    return this.bmeshOf.get(e)?.facesOfEdge(e).length ?? 0;
+  }
+
   bmRef(e: BMElem): Wrapped {
     return this.ref(e, e instanceof BMVert ? 'BMVert' : e instanceof BMEdge ? 'BMEdge' : 'BMFace');
   }
@@ -1278,7 +1308,7 @@ export class Session {
         }
       };
     }
-    if (target instanceof Material && (name === 'nodes' || name === 'links')) {
+    if ((target instanceof Material || target instanceof World) && (name === 'nodes' || name === 'links')) {
       if (name === 'links') {
         return {
           list: () => target.links,
@@ -1310,7 +1340,8 @@ export class Session {
     }
     if (target instanceof ShaderNode && (name === 'inputs' || name === 'outputs')) {
       const outputs = name === 'outputs';
-      const names = outputs ? (target.idname === 'ShaderNodeBsdfPrincipled' ? ['BSDF'] : []) : [...target.inputs.keys(), ...(target.idname === 'ShaderNodeOutputMaterial' ? ['Surface', 'Volume', 'Displacement', 'Thickness'] : [])];
+      const sockets = NODE_SOCKETS[target.idname];
+      const names = outputs ? (sockets?.outputs ?? []) : [...target.inputs.keys(), ...(sockets?.inputs ?? [])];
       return { list: () => names.map((_, i) => i), wrap: (i) => this.ref(target, 'NodeSocket', typeof i === 'number' ? i : 0, outputs ? 1 : 0), key: (i) => (typeof i === 'number' ? (names[i] ?? '') : '') };
     }
     throw missing(ref.t, name);
@@ -1400,7 +1431,7 @@ export class Session {
 
   private bmeshOp(op: string, kw: Record<string, unknown>): Json {
     const fn = BMESH_OPS[op];
-    if (!fn) throw unsupported(`bmesh.ops.${op}`, 'The supported bmesh.ops are create_cube, create_cone, create_circle, create_grid, create_uvsphere, create_icosphere, recalc_face_normals, remove_doubles, translate, scale, rotate, transform, spin, delete and reverse_faces.');
+    if (!fn) throw unsupported(`bmesh.ops.${op}`, 'The supported bmesh.ops are create_cube, create_cone, create_circle, create_grid, create_uvsphere, create_icosphere, recalc_face_normals, remove_doubles, translate, scale, rotate, transform, spin, extrude_face_region, duplicate, delete and reverse_faces.');
     const bm = this.arg(kw.bm);
     if (!(bm instanceof BMesh)) throw new BpyError('TypeError', `bmesh.ops.${op}: keyword "bm" expected a BMesh`);
     bm.check();
@@ -1512,7 +1543,7 @@ export class OpArgs {
     const [k] = this.left;
     if (k !== undefined) {
       if (this.op.startsWith('bmesh.ops.')) throw new BpyError('TypeError', `${this.op}: keyword "${k}" is invalid for this operator`);
-      throw new BpyError('TypeError', `Converting py args to operator properties: : keyword "${k}" unrecognized`);
+      throw new BpyError('TypeError', `Converting py args to operator properties:: keyword "${k}" unrecognized`);
     }
   }
 }
@@ -1532,8 +1563,9 @@ const isModifier = (v: unknown): v is Modifier => isRecord(v) && typeof v.type =
 
 function socketName(o: unknown, r: Ref): string {
   if (!(o instanceof ShaderNode)) return '';
-  if (r.j === 1) return o.idname === 'ShaderNodeBsdfPrincipled' ? 'BSDF' : '';
-  const names = [...o.inputs.keys(), ...(o.idname === 'ShaderNodeOutputMaterial' ? ['Surface', 'Volume', 'Displacement', 'Thickness'] : [])];
+  const sockets = NODE_SOCKETS[o.idname];
+  if (r.j === 1) return sockets?.outputs[r.i ?? 0] ?? '';
+  const names = [...o.inputs.keys(), ...(sockets?.inputs ?? [])];
   return names[r.i ?? 0] ?? '';
 }
 
@@ -1968,7 +2000,21 @@ const BMESH_OPS: Record<string, BmOpFn> = {
     deleteGeom(bm, geom, ctx);
     return {};
   },
-  spin: (s, bm, a) => spin(s, bm, a)
+  spin: (s, bm, a) => spin(s, bm, a),
+  extrude_face_region: (s, bm, a) => {
+    const x = extrudeFaceRegion(bm, a.geom('geom'), a.bool('use_keep_orig', false), a.bool('use_normal_flip', false), a.bool('use_normal_from_adjacent', false));
+    a.any('edges_exclude');
+    a.bool('use_select_history', false);
+    a.bool('skip_input_flip', false);
+    return { geom: x.geom.map((e) => s.bmRef(e)) };
+  },
+  duplicate: (s, bm, a) => {
+    const d = duplicate(bm, a.geom('geom'));
+    a.any('dest');
+    a.bool('use_select_history', false);
+    a.bool('use_edge_flip_from_face', true);
+    return { geom: [...d.verts.values(), ...d.edges.values(), ...d.faces.values()].map((e) => s.bmRef(e)) };
+  }
 };
 
 /** A transform done in a space: space⁻¹ · m · space, as bmesh.ops apply their space argument */

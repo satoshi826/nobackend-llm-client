@@ -94,6 +94,19 @@ function byName(list: unknown[]): Map<string, Json> {
   return m;
 }
 
+/**
+ * q and -q are the same rotation. Both exporters make w ≥ 0, but when w is within float32 noise of 0 its sign
+ * follows rounding that this bpy (float64) and Blender (float32) do differently: the first component not near 0 is
+ * made positive instead
+ */
+function canonical(q: unknown): unknown {
+  if (!Array.isArray(q) || q.length !== 4 || !q.every((x) => typeof x === 'number')) return q;
+  const w = Number(q[3]);
+  if (Math.abs(w) > 1e-6) return q;
+  const lead = q.map(Number).find((x) => Math.abs(x) > 1e-6) ?? 1;
+  return lead < 0 ? q.map((x) => -Number(x)) : q;
+}
+
 export function compareGltf(blender: Gltf, ours: Gltf): string[] {
   const out: string[] = [];
   const bn = arr(blender.json.nodes);
@@ -102,7 +115,7 @@ export function compareGltf(blender: Gltf, ours: Gltf): string[] {
     const nm = (list: unknown, i: unknown) => (typeof i === 'number' ? String(rec(arr(list)[i]).name) : undefined);
     return {
       translation: n.translation ?? [0, 0, 0],
-      rotation: n.rotation ?? [0, 0, 0, 1],
+      rotation: canonical(n.rotation ?? [0, 0, 0, 1]),
       scale: n.scale ?? [1, 1, 1],
       mesh: nm(g.json.meshes, n.mesh),
       camera: nm(g.json.cameras, n.camera),
@@ -119,7 +132,9 @@ export function compareGltf(blender: Gltf, ours: Gltf): string[] {
       out.push(`node ${name}: missing in ours`);
       continue;
     }
-    close(nodeView(blender, b), nodeView(ours, o), `node ${name}`, out, 1e-4);
+    // Blender's mathutils computes in float32 (with fused multiply-adds), this bpy in float64 rounded to float32 on
+    // store: a nearly parallel cross product, as scripts make to build a frame, can grow that to 1e-4 in a rotation
+    close(nodeView(blender, b), nodeView(ours, o), `node ${name}`, out, 5e-4);
   }
   for (const name of oNodes.keys()) if (!bNodes.has(name)) out.push(`node ${name}: only in ours`);
   const roots = (g: Gltf) => arr(rec(arr(g.json.scenes)[0]).nodes).map((i) => (typeof i === 'number' ? String(rec(arr(g.json.nodes)[i]).name) : '')).sort();

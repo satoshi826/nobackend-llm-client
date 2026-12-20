@@ -4,7 +4,7 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { expect, test } from 'vitest';
 import { compareGltf, parseGltf } from './compare';
-import { runBlender, runOurs } from './run';
+import { runBlender, runOurs, written } from './run';
 
 const DIR = process.env.BPY_DIFF_DIR ?? '/private/tmp/claude-501/s/414470717280/scratchpad/bpy-survey';
 const ONLY = process.env.BPY_DIFF_ONLY;
@@ -26,10 +26,15 @@ test('this bpy against Blender 5.3', async () => {
     if (ONLY && !name.includes(ONLY)) continue;
     const src = readFileSync(file, 'utf8');
     const ours = await runOurs(src);
-    const blender = runBlender(src, file);
+    const blender = runBlender([...new Set([...ours.files.keys(), ...written(src)])], file);
     let result: string;
     let details: string[] = [];
-    if (ours.error) {
+    if (ours.error && blender.error) {
+      // Both stop: a match when they stop with the same error
+      const same = blender.error.includes(ours.error) || ours.error.includes(blender.error.replace(/^.*?(\w+Error: )/, '$1'));
+      result = same ? 'match' : 'differs';
+      details = same ? [] : [`blender: ${blender.error}`, `ours: ${ours.error}`];
+    } else if (ours.error) {
       result = 'ours failed';
       details = [ours.error];
     } else if (blender.error) {

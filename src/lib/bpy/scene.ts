@@ -97,7 +97,7 @@ export class Material extends ID {
   surfaceRenderMethod = 'DITHERED';
   nodes: ShaderNode[] = [];
   /** The links of the tree: so far only the default BSDF → Material Output */
-  links: { from: ShaderNode; fromSocket: string; to: ShaderNode; toSocket: string }[] = [];
+  links: NodeLink[] = [];
   constructor() {
     super();
     const bsdf = new ShaderNode('Principled BSDF', 'ShaderNodeBsdfPrincipled');
@@ -163,8 +163,37 @@ export class Light extends ID {
 
 export class World extends ID {
   readonly kind = 'worlds';
-  color = f32v([0.05087608844041824, 0.05087608844041824, 0.05087608844041824]);
+  color = f32v([0.05, 0.05, 0.05]);
+  nodes: ShaderNode[] = [];
+  links: NodeLink[] = [];
+  constructor() {
+    super();
+    const bg = new ShaderNode('Background', 'ShaderNodeBackground');
+    bg.inputs.set('Color', f32v([0.05, 0.05, 0.05, 1]));
+    bg.inputs.set('Strength', 1);
+    bg.inputs.set('Weight', 0);
+    bg.location = [-200, 100];
+    const output = new ShaderNode('World Output', 'ShaderNodeOutputWorld');
+    output.location = [200, 100];
+    this.nodes = [bg, output];
+    this.links = [{ from: bg, fromSocket: 'Background', to: output, toSocket: 'Surface' }];
+  }
 }
+
+export interface NodeLink {
+  from: ShaderNode;
+  fromSocket: string;
+  to: ShaderNode;
+  toSocket: string;
+}
+
+/** The sockets a node has beyond its valued inputs, and its outputs */
+export const NODE_SOCKETS: Record<string, { inputs: string[]; outputs: string[]; type: string }> = {
+  ShaderNodeBsdfPrincipled: { inputs: [], outputs: ['BSDF'], type: 'BSDF_PRINCIPLED' },
+  ShaderNodeOutputMaterial: { inputs: ['Surface', 'Volume', 'Displacement', 'Thickness'], outputs: [], type: 'OUTPUT_MATERIAL' },
+  ShaderNodeBackground: { inputs: [], outputs: ['Background'], type: 'BACKGROUND' },
+  ShaderNodeOutputWorld: { inputs: ['Surface', 'Volume'], outputs: [], type: 'OUTPUT_WORLD' }
+};
 
 export class Collection extends ID {
   readonly kind = 'collections';
@@ -286,6 +315,11 @@ export class Scene extends ID {
   frameEnd = 250;
   engine = 'BLENDER_EEVEE';
   unitScale = 1;
+  unitSystem = 'METRIC';
+  unitRotation = 'DEGREES';
+  lengthUnit = 'METERS';
+  massUnit = 'KILOGRAMS';
+  unitSeparate = false;
   constructor() {
     super();
     this.collection.name = 'Scene Collection';

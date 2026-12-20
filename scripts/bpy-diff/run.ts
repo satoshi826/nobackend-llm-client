@@ -34,7 +34,14 @@ for m in [m for m in sys.modules if m.split('.')[0] in ('bpy', 'bmesh', 'mathuti
     del sys.modules[m]
 if '${BPY_PATH}' not in sys.path:
     sys.path.insert(0, '${BPY_PATH}')
-shutil.rmtree('/out', ignore_errors=True)
+def _glb_files():
+    out = []
+    for top in ('/private', '/tmp', '/home', '/Users'):
+        for d, _, fs in os.walk(top):
+            out += [os.path.join(d, f) for f in fs if f.endswith(('.glb', '.gltf'))]
+    return out
+for f in _glb_files():
+    os.remove(f)
 `);
   // Scripts write where they were written to write: under the real paths, kept in Pyodide's memory
   const files = new Map<string, Uint8Array>();
@@ -49,15 +56,13 @@ shutil.rmtree('/out', ignore_errors=True)
     const msg = e instanceof Error ? e.message : String(e);
     error = msg.split('\n').filter((l) => l.trim()).slice(-1)[0] ?? msg;
   }
-  for (const path of written(script)) {
-    try {
-      const fs: unknown = Reflect.get(p, 'FS');
-      const read: unknown = typeof fs === 'object' && fs !== null ? Reflect.get(fs, 'readFile') : undefined;
-      const bytes: unknown = typeof read === 'function' ? Reflect.apply(read, fs, [path]) : undefined;
-      if (bytes instanceof Uint8Array) files.set(path, bytes);
-    } catch {
-      /* not written */
-    }
+  const listed: unknown = p.runPython('import json\njson.dumps(_glb_files())');
+  const paths: unknown = typeof listed === 'string' ? JSON.parse(listed) : [];
+  for (const path of Array.isArray(paths) ? paths : []) {
+    const fs: unknown = Reflect.get(p, 'FS');
+    const read: unknown = typeof fs === 'object' && fs !== null ? Reflect.get(fs, 'readFile') : undefined;
+    const bytes: unknown = typeof read === 'function' ? Reflect.apply(read, fs, [path]) : undefined;
+    if (typeof path === 'string' && bytes instanceof Uint8Array) files.set(path, bytes);
   }
   return { files, error, out };
 }
@@ -67,12 +72,12 @@ export function written(script: string): string[] {
   return [...new Set([...script.matchAll(/["']([^"'\n]+\.(?:glb|gltf))["']/g)].map((m) => m[1] ?? ''))];
 }
 
-/** Runs a script in real Blender, headless, with nothing rendered */
-export function runBlender(script: string, file: string): Run {
-  for (const p of written(script)) rmSync(p, { force: true });
+/** Runs a script in real Blender, headless, with nothing rendered; looks for the files at paths */
+export function runBlender(paths: string[], file: string): Run {
+  for (const p of paths) rmSync(p, { force: true });
   const r = spawnSync(BLENDER, ['-b', '--factory-startup', '--python-exit-code', '1', '--python', file], { encoding: 'utf8', timeout: 600_000 });
   const files = new Map<string, Uint8Array>();
-  for (const p of written(script)) if (existsSync(p)) files.set(p, readFileSync(p));
-  const err = r.status === 0 ? undefined : (r.stderr + r.stdout).split('\n').filter((l) => /Error|error/.test(l)).slice(-1)[0] ?? `exit ${r.status}`;
+  for (const p of paths) if (existsSync(p)) files.set(p, readFileSync(p));
+  const err = r.status === 0 ? undefined : (r.stderr + r.stdout).split('\n').filter((l) => /^\w+(Error|Exception): /.test(l)).slice(-1)[0] ?? `exit ${r.status}`;
   return { files, error: err, out: r.stdout };
 }

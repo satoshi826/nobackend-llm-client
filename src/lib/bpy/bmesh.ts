@@ -111,14 +111,18 @@ export class BMesh {
     return this.edges.add(new BMEdge(a, b));
   }
 
-  /** faces.new(): the edges it lacks are made from the last corner to the first, then around */
-  newFace(verts: BMVert[], mustBeNew = true): BMFace {
+  /**
+   * faces.new(): the edges it lacks are made from the last corner to the first, then around. Operators
+   * (BM_face_create_verts) start from the first corner instead: fromFirst
+   */
+  newFace(verts: BMVert[], mustBeNew = true, fromFirst = false): BMFace {
     if (verts.length < 3) throw new BpyError('ValueError', 'faces.new(verts): sequence too short (0)'.replace('0', String(verts.length)));
     if (new Set(verts).size !== verts.length) throw new BpyError('ValueError', 'faces.new(verts): found the same (BMVert) used multiple times');
     if (mustBeNew && this.faceWithVerts(verts)) throw new BpyError('ValueError', 'faces.new(verts): face already exists');
     for (let i = 0; i < verts.length; i++) {
-      const a = verts[(i + verts.length - 1) % verts.length];
-      const b = verts[i];
+      const k = fromFirst ? i + 1 : i;
+      const a = verts[(k + verts.length - 1) % verts.length];
+      const b = verts[k % verts.length];
       if (a && b) this.newEdge(a, b, false);
     }
     const f = this.faces.add(new BMFace([...verts]));

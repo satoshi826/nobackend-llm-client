@@ -1,6 +1,6 @@
 // What Blender 5.3 starts with (--factory-startup): the default cube, light and camera in "Collection", or with
 // use_empty nothing but the scene
-import { identity } from './math';
+import { f32v, identity } from './math';
 import { BMesh } from './bmesh';
 import { createCube } from './primitives';
 import { Blend, Mesh } from './scene';
@@ -8,8 +8,13 @@ import { Blend, Mesh } from './scene';
 export function factorySettings(empty: boolean): Blend {
   const b = new Blend();
   if (empty) return b;
-  b.newWorld('World');
-  b.scene.world = b.worlds[0] ?? null;
+  // The factory world: a darker grey, its output node first
+  const world = b.newWorld('World');
+  const c = 0.05087608844041824;
+  world.color = f32v([c, c, c]);
+  world.nodes.reverse();
+  world.nodes[1]?.inputs.set('Color', f32v([c, c, c, 1]));
+  b.scene.world = world;
   const coll = b.newCollection('Collection');
   b.scene.collection.children.push(coll);
   b.activeCollection = coll;

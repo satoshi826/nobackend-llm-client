@@ -1,7 +1,7 @@
 // glTF export as Blender 5.3's exporter (io_scene_gltf2) writes it with the options the survey's scripts use: the
 // same nodes, transforms (+Z up to +Y up), meshes split by material, corner normals, UV maps, materials from the
 // Principled BSDF, cameras, KHR_lights_punctual lights and extras from custom properties
-import { at, decompose, mul, quatToMat, type Mat4, type Quat, type Vec3 } from './math';
+import { at, decompose, f32, invert as decomposeInvert, mul, quatToMat, type Mat4, type Quat, type Vec3 } from './math';
 import type { MeshData } from './mesh';
 import { evaluatedMesh } from './modifiers';
 import { Camera, Light, Material, Mesh, type Blend, type Obj } from './scene';
@@ -320,7 +320,6 @@ const normalizeQ = (q: Quat): Quat => {
 function invertSafe(m: Mat4): Mat4 {
   return decomposeInvert(m);
 }
-import { invert as decomposeInvert } from './math';
 
 function glb(json: Uint8Array, bin?: Uint8Array): Uint8Array {
   const jpad = (4 - (json.byteLength % 4)) % 4;
@@ -421,7 +420,8 @@ function materialJson(m: Material, opt: ExportOptions, used: Set<string>): Json 
   if (coat > 0) {
     const c: Json = { clearcoatFactor: coat };
     const cr = num(socket(m, 'Coat Roughness'), 0.03);
-    if (cr !== 0) c.clearcoatRoughnessFactor = cr;
+    // The exporter leaves out the coat roughness at its Blender default, 0.03
+    if (cr !== f32(0.03)) c.clearcoatRoughnessFactor = cr;
     ext.KHR_materials_clearcoat = c;
   }
   const trans = num(socket(m, 'Transmission Weight'), 0);
@@ -438,7 +438,9 @@ function materialJson(m: Material, opt: ExportOptions, used: Set<string>): Json 
     ext.KHR_materials_sheen = { sheenColorFactor: [at(tint, 0), at(tint, 1), at(tint, 2)], sheenRoughnessFactor: num(socket(m, 'Sheen Roughness'), 0.5) };
   }
   const ior = num(socket(m, 'IOR'), 1.5);
-  if (Math.fround(ior) !== Math.fround(1.5)) ext.KHR_materials_ior = { ior };
+  // The exporter writes the IOR only beside an extension that uses it
+  const usesIor = ext.KHR_materials_transmission !== undefined || ext.KHR_materials_volume !== undefined || ext.KHR_materials_specular !== undefined;
+  if (usesIor && Math.fround(ior) !== Math.fround(1.5)) ext.KHR_materials_ior = { ior };
   if (Object.keys(ext).length) {
     json.extensions = ext;
     for (const k of Object.keys(ext)) used.add(k);

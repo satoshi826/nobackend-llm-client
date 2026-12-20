@@ -1,0 +1,121 @@
+// blender: Blender's command line, run in background on the sandbox's Python with bpy (src/lib/bpy). As Blender
+// does, it takes its arguments in order: a .gltf or .glb opens as the main file (with no file, Blender's startup
+// scene: Cube, Camera, Light), each --python script runs on what is open, --python-expr runs code. The main file is
+// glTF: bpy.ops.wm.save_mainfile() writes it. A run that ends with changes not saved says so in one line.
+import type { Command, CommandContext } from '../src/lib/shell/types';
+import { resolvePath } from '../src/lib/shell/args';
+import { gather, stdinOf } from './code-command';
+import { runInPython, type PythonHost } from './python-command';
+import { PY_ENV } from './shell-protocol';
+
+export const BLENDER_USAGE = 'blender -b [FILE.gltf|FILE.glb] [--python SCRIPT.py | --python-expr CODE]... [--python-exit-code N] [-- ARGS...]';
+const HELP = `usage: ${BLENDER_USAGE}
+Blender 5.3 in background, with bpy, bmesh and mathutils as in Blender 5.3 (what is not supported says so).
+  -b, --background          run without a window (required: there is no window here)
+  FILE.gltf, FILE.glb       open it as the main file; with none, Blender's startup scene (Cube, Camera, Light)
+  -P, --python SCRIPT       run a Python script
+  --python-expr CODE        run Python code
+  --python-exit-code N      exit with N when a script raises (else Blender goes on and exits 0)
+  --factory-startup         taken; the startup scene is always the factory one
+  -v, --version             print the version
+  --                        what follows goes to sys.argv
+The main file is glTF: any glTF reader sees the evaluated meshes; bpy keeps the rest in its extras.
+bpy.ops.wm.save_mainfile() saves it; bpy.ops.export_scene.gltf(filepath=...) writes a plain copy.
+`;
+
+export type Action = { kind: 'open' | 'file' | 'expr'; value: string };
+
+export function blenderCommand(host: PythonHost): Command {
+  return { name: 'blender', summary: 'Blender 5.3 in background (-b): open a .gltf/.glb, run a bpy script on it (--python), save with bpy.ops.wm.save_mainfile()', usage: BLENDER_USAGE, run: (ctx) => blender(ctx, host) };
+}
+
+async function blender(ctx: CommandContext, host: PythonHost): Promise<number> {
+  const argv = ctx.argv.slice(1);
+  const actions: Action[] = [];
+  let background = false;
+  let exitCode: number | undefined;
+  let rest: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i] ?? '';
+    const next = () => {
+      const v = argv[++i];
+      if (v === undefined) throw new Error(`${a} needs an argument`);
+      return v;
+    };
+    try {
+      if (a === '--') {
+        rest = argv.slice(i + 1);
+        break;
+      } else if (a === '-b' || a === '--background') background = true;
+      else if (a === '-P' || a === '--python') actions.push({ kind: 'file', value: resolvePath(ctx.cwd, next()) });
+      else if (a === '--python-expr') actions.push({ kind: 'expr', value: next() });
+      else if (a === '--python-exit-code') {
+        const n = Number(next());
+        if (!Number.isInteger(n) || n < 0 || n > 255) throw new Error('--python-exit-code takes a number from 0 to 255');
+        exitCode = n;
+      } else if (a === '--factory-startup' || a === '-noaudio' || a === '--noaudio' || a === '--disable-autoexec' || a === '-y' || a === '--enable-autoexec' || a === '-q' || a === '--quiet') continue;
+      else if (a === '-v' || a === '--version') return ctx.stdout.write('Blender 5.3.0\n').then(() => 0);
+      else if (a === '-h' || a === '--help') return ctx.stdout.write(HELP).then(() => 0);
+      else if (a.startsWith('-')) throw new Error(`unknown option ${a} (see blender --help)`);
+      else if (/\.(gltf|glb)$/i.test(a)) actions.push({ kind: 'open', value: resolvePath(ctx.cwd, a) });
+      else if (/\.blend$/i.test(a)) throw new Error(`${a}: .blend files are not supported here; the main file is a .gltf or .glb (bpy.ops.wm.save_mainfile writes one)`);
+      else throw new Error(`${a}: not a file to open (.gltf, .glb) or an option (see blender --help)`);
+    } catch (e) {
+      await ctx.stderr.write(`blender: ${e instanceof Error ? e.message : String(e)}\n`);
+      return 1;
+    }
+  }
+  if (!background) {
+    await ctx.stderr.write('blender: there is no window here; add -b to run in background\n');
+    return 1;
+  }
+  const stdin = await stdinOf(ctx);
+  if (!stdin) return 1;
+  const script = actions.find((x) => x.kind === 'file')?.value;
+  host.record({ argv: ctx.argv, kind: 'code', ...(script ? { path: script } : {}), text: actions.map((x) => x.value).join('\n') });
+  if (host.mode === 'dry') return 0;
+  const given = await gather(ctx, host.first, script);
+  if (!given) return 1;
+  return runInPython(ctx, host, {
+    main: { kind: 'code', code: driver(actions, exitCode, ['blender', ...ctx.argv.slice(1)]), filename: '<string>' },
+    argv: ['blender', ...rest],
+    cwd: ctx.cwd,
+    env: { ...PY_ENV, ...Object.fromEntries(ctx.env) },
+    isolated: false,
+    stdin,
+    ...given,
+    max: ctx.maxBuffer
+  });
+}
+
+/** The Python that does what Blender does with its arguments, in order */
+export function driver(actions: Action[], exitCode: number | undefined, argv: string[]): string {
+  return `import sys, runpy, traceback
+import bpy
+sys.argv = ${JSON.stringify(argv)}
+print("Blender 5.3.0")
+_exit = ${exitCode === undefined ? 'None' : String(exitCode)}
+for _kind, _value in ${JSON.stringify(actions.map((a) => [a.kind, a.value]))}:
+    try:
+        if _kind == "open":
+            bpy.ops.wm.open_mainfile(filepath=_value)
+            print("Read glTF: " + repr(_value))
+        elif _kind == "file":
+            runpy.run_path(_value, run_name="__main__")
+        else:
+            exec(compile(_value, "<string>", "exec"), {"__name__": "__main__"})
+    except SystemExit:
+        raise
+    except BaseException:
+        traceback.print_exc()
+        if _exit is not None:
+            sys.exit(_exit)
+if bpy.data.is_dirty:
+    if bpy.data.filepath:
+        print("blender: the changes are not saved; bpy.ops.wm.save_mainfile() saves them to " + bpy.data.filepath, file=sys.stderr)
+    else:
+        print('blender: the changes are not saved; bpy.ops.wm.save_as_mainfile(filepath="scene.gltf") saves them', file=sys.stderr)
+print()
+print("Blender quit")
+`;
+}

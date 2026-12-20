@@ -81,6 +81,11 @@ async function runIt(ctx: CommandContext, host: PythonHost, a: Extract<PythonArg
     ...given,
     max: ctx.maxBuffer
   };
+  return runInPython(ctx, host, run);
+}
+
+/** Runs a PyRun in a Python worker and gives the shell what it printed and changed; its exit code */
+export async function runInPython(ctx: CommandContext, host: PythonHost, run: PyRun): Promise<number> {
   const printed = printedSoFar();
   const r = await inWorker(host, run, ctx.signal, printed.add);
   // Stopped (the line's time is up, or the user stopped it): what it printed until then

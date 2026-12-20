@@ -8,6 +8,9 @@ import { parseRunEdit, runDiff, type RunEdit } from './run-diff';
 import { findImports, fsOf, globalFunction, runForStrings, toPyDict, type PyFs } from './pyodide';
 import { isRecord, isStringMap, isStrings } from '../src/lib/parse';
 import { PY_ENV, PYODIDE_FILES } from './shell-protocol';
+import { BPY_PATH, installBpy } from '../src/lib/bpy/index';
+
+const BPY_MODULES = new Set(['bpy', 'bmesh', 'mathutils']);
 
 /** What a python3 command runs, with what */
 export interface PyRun {
@@ -333,6 +336,11 @@ export async function runPython(py: PyodideAPI, run: PyRun, lock: Lock, packages
   const fail = await packages([...packagesFor(lock, imports), ...(patch ? ['pyodide-http'] : [])].filter((n) => !(n in py.loadedPackages)));
   if (fail !== undefined) return { code: 1, stdout: new Uint8Array(), stderr: new TextEncoder().encode(`${fail}\n`), edits: [] };
   if (patch) py.runPython('import pyodide_http\npyodide_http.patch_urllib()');
+  // bpy, bmesh and mathutils (src/lib/bpy) when the code imports them: a fresh session, Blender's startup scene
+  if (imports.some((i) => BPY_MODULES.has(i))) {
+    installBpy(py);
+    py.runPython(`import sys\nsys.path.insert(0, ${JSON.stringify(BPY_PATH)})`);
+  }
   py.runPython(RUNNER);
   const runner = globalFunction(py, '_nbl_run');
   const filename = run.main.kind === 'file' ? run.main.path : run.main.kind === 'code' ? run.main.filename : '';

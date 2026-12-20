@@ -240,8 +240,11 @@ export interface CodeScript {
   text?: string;
 }
 
-/** What a node job runs: a script by its path, code given inline, or test files */
-export type NodeMain = { main: string } | { code: string } | { tests: string[] };
+/**
+ * What a node job runs: a script by its path, code given inline (module: as an ES module or not, --input-type; by its
+ * syntax when not given), or test files
+ */
+export type NodeMain = { main: string } | { code: string; module?: boolean } | { tests: string[] };
 /**
  * What node runs (node.js's nodeScript takes it, the page adding its network): the script's path, the code itself (run
  * as `node -e` runs it) or the test files `node --test` runs, its arguments, where it starts, its environment and

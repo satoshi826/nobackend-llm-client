@@ -601,6 +601,12 @@ describe("what a browser's worker has and Node does not", () => {
     expect(r).toMatchObject({ code: 0, stdout: 'done\n' });
   });
 
+  it('runs inline code as an ES module with --input-type=module, its import.meta naming [eval1] where it runs', async () => {
+    const code = 'console.log(import.meta.filename, import.meta.dirname, typeof require);';
+    const r = await nodeScript({ code, module: true, args: [], cwd: '/work', files: {} }, host);
+    expect(r).toMatchObject({ code: 0, stdout: '/work/[eval1] /work undefined\n' });
+  });
+
   it("says why a carried library could not be fetched, rather than that it is missing", async () => {
     const libraryHost = { ...host, libraryFile: (spec: string) => (spec === 'late' ? '/libs/late/index.js' : null), libraries: async () => ({ files: {}, failed: { '/libs/late/index.js': 'the site has a newer build' } }) };
     const r = await nodeScript({ code: "import { later } from 'late';", args: [], cwd: '/work', files: {} }, libraryHost);

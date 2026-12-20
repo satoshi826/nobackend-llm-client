@@ -11,7 +11,7 @@ import type { NodeJob, NodeMain, NodeResult, Parsed, ParseScript } from './shell
 
 export const NODE_USAGE = 'node [-e CODE | -c | --test [PATTERN]... | FILE | -] [ARG]...';
 /** As node.js's process.version */
-const NODE_VERSION = 'v20.0.0';
+const NODE_VERSION = 'v20.11.0';
 
 export interface NodeHost extends CodeHost {
   /** Have the page run the job in a worker of its own: its result; out is told each write it makes as it makes it */
@@ -24,9 +24,9 @@ export interface NodeHost extends CodeHost {
 export type NodeArgs =
   | { kind: 'version' }
   | { kind: 'help' }
-  | { kind: 'code'; code: string; args: string[] }
+  | { kind: 'code'; code: string; args: string[]; module?: boolean }
   | { kind: 'file'; path: string; args: string[] }
-  | { kind: 'stdin'; args: string[] }
+  | { kind: 'stdin'; args: string[]; module?: boolean }
   /** node --check: the file to parse, or none (stdin) */
   | { kind: 'check'; path?: string }
   /** node --test: the patterns of the test files (none: Node's own) */
@@ -40,11 +40,21 @@ export function parseNodeArgs(argv: readonly string[]): NodeArgs {
   let test = false;
   const patterns: string[] = [];
   const both = (a: string, b: string): NodeArgs => ({ kind: 'error', message: `either ${a} or ${b} can be used, not both` });
+  /** --input-type: how code given inline or on stdin runs */
+  let module: boolean | undefined;
+  const typed = () => (module === undefined ? {} : { module });
   const script = (what: string | undefined, args: string[]): NodeArgs => {
     if (check) return what === undefined || what === '-' ? { kind: 'check' } : { kind: 'check', path: what };
-    return what === undefined || what === '-' ? { kind: 'stdin', args } : { kind: 'file', path: what, args };
+    if (what === undefined || what === '-') return { kind: 'stdin', args, ...typed() };
+    return module === undefined ? { kind: 'file', path: what, args } : { kind: 'error', message: '--input-type can only be used with string input via --eval, --print, or STDIN' };
   };
   for (const [i, a] of argv.entries()) {
+    if (a.startsWith('--input-type=')) {
+      const type = a.slice('--input-type='.length);
+      if (type !== 'module' && type !== 'commonjs') return { kind: 'error', message: `--input-type must be "module" or "commonjs"` };
+      module = type === 'module';
+      continue;
+    }
     if (a === '-v' || a === '--version') return { kind: 'version' };
     if (a === '-h' || a === '--help') return { kind: 'help' };
     if (a === '-c' || a === '--check') {
@@ -61,7 +71,7 @@ export function parseNodeArgs(argv: readonly string[]): NodeArgs {
       if (check) return both('--check', '--eval');
       const code = a.startsWith('--eval=') ? a.slice('--eval='.length) : argv[i + 1];
       if (code === undefined) return { kind: 'error', message: `${a} requires an argument` };
-      return { kind: 'code', code, args: argv.slice(a.startsWith('--eval=') ? i + 1 : i + 2) };
+      return { kind: 'code', code, args: argv.slice(a.startsWith('--eval=') ? i + 1 : i + 2), ...typed() };
     }
     // Under --test, every argument but its options is a pattern
     if (test) {
@@ -104,7 +114,7 @@ async function node(ctx: CommandContext, host: NodeHost): Promise<number> {
     await ctx.stderr.write(`Error: Cannot find module '${script}'\n`);
     return 1;
   }
-  const what = script ? { main: script } : { code: a.kind === 'code' ? a.code : new TextDecoder().decode(stdin) };
+  const what = script ? { main: script } : { code: a.kind === 'code' ? a.code : new TextDecoder().decode(stdin), ...(a.kind !== 'file' && a.module !== undefined ? { module: a.module } : {}) };
   return run(ctx, host, { ...what, args: a.args, stdin: a.kind === 'stdin' ? new Uint8Array() : stdin }, script);
 }
 

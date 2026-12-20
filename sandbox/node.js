@@ -781,8 +781,8 @@ function nodeScript(job, host) {
     env: { ...job.env },
     platform: 'linux',
     arch: 'x64',
-    version: 'v20.0.0',
-    versions: { node: '20.0.0' },
+    version: 'v20.11.0',
+    versions: { node: '20.11.0' },
     pid: 1,
     exitCode: undefined,
     cwd: () => cwd,
@@ -1080,7 +1080,7 @@ function nodeScript(job, host) {
     }
     /** 'module' or 'commonjs' when the name or the nearest package.json tells, else null */
     function typeByName(file) {
-      if (file === EVAL) return null;
+      if (file === EVAL) return job.module === undefined ? null : job.module ? 'module' : 'commonjs';
       if (file.endsWith('.mjs')) return 'module';
       if (!file.endsWith('.js')) return 'commonjs';
       for (let d = path.dirname(file); ; d = path.dirname(d)) {
@@ -1228,8 +1228,10 @@ function nodeScript(job, host) {
       if (inProgress.has(file)) return null;
       inProgress.add(file);
       const text = textOf(file).replace(/^#!/, '//');
+      // Inline code is a file named [eval1] where it runs, as Node has it
+      const named = file === EVAL ? path.join(cwd, '[eval1]') : file;
       const meta = /\bimport\.meta\b/.test(text)
-        ? `import.meta.url = ${JSON.stringify(url.pathToFileURL(file).href)}; import.meta.filename = ${JSON.stringify(file)}; import.meta.dirname = ${JSON.stringify(path.dirname(file))}; `
+        ? `import.meta.url = ${JSON.stringify(url.pathToFileURL(named).href)}; import.meta.filename = ${JSON.stringify(named)}; import.meta.dirname = ${JSON.stringify(path.dirname(named))}; `
         : '';
       const head = globalsOf(text) + meta;
       const code = text.replace(IMPORT, (all, lead, q, spec) => {

@@ -12,6 +12,13 @@ describe('parseNodeArgs', () => {
     expect(parseNodeArgs([])).toEqual({ kind: 'stdin', args: [] });
   });
 
+  it('reads --input-type for code given with -e or on stdin, and refuses it with a file, as Node does', () => {
+    expect(parseNodeArgs(['--input-type=module', '-e', '1'])).toEqual({ kind: 'code', code: '1', args: [], module: true });
+    expect(parseNodeArgs(['--input-type=commonjs'])).toEqual({ kind: 'stdin', args: [], module: false });
+    expect(parseNodeArgs(['--input-type=module', 'a.js'])).toEqual({ kind: 'error', message: '--input-type can only be used with string input via --eval, --print, or STDIN' });
+    expect(parseNodeArgs(['--input-type=wasm', '-e', '1'])).toEqual({ kind: 'error', message: '--input-type must be "module" or "commonjs"' });
+  });
+
   it('reads -c / --check as parsing the file or stdin, and --test as running the test files its patterns name', () => {
     expect(parseNodeArgs(['-c', 'a.js'])).toEqual({ kind: 'check', path: 'a.js' });
     expect(parseNodeArgs(['a.js', '--check'])).toEqual({ kind: 'file', path: 'a.js', args: ['--check'] });

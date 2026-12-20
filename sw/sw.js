@@ -17,7 +17,9 @@
 //   (src/lib/sandbox/installs.on-use.ts)
 // - a tab opened before an update keeps running its build, and may load more of that build's files later (PDF
 //   reading, code highlighting), which the host no longer has. So the files of the build before stay cached until
-//   the next update; only older ones are removed when a new worker activates
+//   the next update; only older ones are removed when a new worker activates. What it never loaded of a part only some
+//   use, or of the app's own files under lib/, may be gone: using it says the app was updated
+//   (src/lib/sandbox/client.ts)
 // - <page>index.html gets redirected to <page> by the host, so the cache key is always the folder
 //   (browsers refuse to render a page from a redirected response); the vault's address carries its options after ?,
 //   which the key leaves out

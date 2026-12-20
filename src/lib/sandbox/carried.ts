@@ -1,7 +1,8 @@
 // The app's side of the libraries it carries (sandbox/libraries.json, served under lib/: scripts/carried.ts) and of
 // its own 3D files: each fetched from the app's own files when the sandbox first asks for it, and handed over as a
 // Blob, as SQLite's and Python's are; the Service Worker keeps what was fetched (sw/sw.js). Loaded only then: the first
-// screen never imports this.
+// screen never imports this. Not a part only some use (*.on-use.ts): it is cached at install, so a tab opened before an
+// update still hands over the libraries, whose files keep their names across releases.
 import carried from 'virtual:carried';
 import LIBRARIES from '../../../sandbox/libraries.json';
 import { fetchBlob } from './python';

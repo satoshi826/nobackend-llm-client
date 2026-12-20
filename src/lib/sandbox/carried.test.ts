@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import LIBRARIES from '../../../sandbox/libraries.json';
 
 vi.mock('virtual:carried', () => ({ default: { gltfTransform: 'lib/gltf-transform-1.js', view3d: 'lib/view-3d-1.js' } }));
-const { libraryBlob } = await import('./carried.on-use');
+const { libraryBlob } = await import('./carried');
 const { parseViews } = await import('./view-3d.on-use');
 
 afterEach(() => vi.unstubAllGlobals());

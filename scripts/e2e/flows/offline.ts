@@ -35,7 +35,7 @@ const cachedAssets = (page: Page) =>
 export const update: Flow = {
   name: 'update',
   deploys: true,
-  label: "a tab opened before a release still loads its build's later parts (code highlighting, PDF reading) → reloaded, it runs the new one → a release later, only the last two releases' files are cached → installable, and offline a reload starts the app with its conversation",
+  label: "a tab opened before a release still loads its build's later parts (code highlighting, PDF reading, a carried library for node) → reloaded, it runs the new one → a release later, only the last two releases' files are cached → installable, and offline a reload starts the app with its conversation",
   // What WebKit logs of a request made while offline (Chromium's net::ERR_INTERNET_DISCONNECTED is expected everywhere)
   expected: ['WebKit encountered an internal error'],
   async run({ page, url, tmp, deploy }) {
@@ -50,6 +50,13 @@ export const update: Flow = {
     await page.locator('[data-message-id] .hljs-keyword').first().waitFor();
     await settled(page);
     await attachPdf(page, tmp);
+    // And a node line importing three, a library the app carries: what hands it to the sandbox is its build's too
+    await send(page, `#call write_file ${JSON.stringify({ path: '/user/old-tab/three.mjs', content: "import * as THREE from 'three';\nconsole.log('three', THREE.REVISION);" })}`);
+    await settled(page);
+    await send(page, `#call bash ${JSON.stringify({ command: 'node three.mjs' })}`);
+    await page.getByRole('group', { name: 'Confirm tool run' }).getByRole('button', { name: 'Run', exact: true }).click();
+    await page.locator('[data-message-id]').last().getByText(/\bthree 187\b/).waitFor({ timeout: 60_000 });
+    await settled(page);
 
     await page.reload();
     await swReady(page);

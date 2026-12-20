@@ -336,14 +336,32 @@ function answerPythonFile(port: MessagePort, id: number, name: string) {
  * a node run imports: a Blob, or null when no carried library has it
  */
 export function answerLibrary(port: MessagePort, id: number, path: string) {
-  import('./carried.on-use').then(({ libraryBlob }) => libraryBlob(path)).then(
+  import('./carried').then(({ libraryBlob }) => libraryBlob(path)).then(
     (value) => {
       port.postMessage({ type: 'callResult', id, value });
     },
-    (err: unknown) => {
-      port.postMessage({ type: 'callResult', id, error: messageOf(err) });
+    async (err: unknown) => {
+      const error = (await siteUpdated()) ? 'the app was updated since it was opened, and the site no longer has this version of it: the user must reload the app' : `the app could not fetch it (${messageOf(err)})`;
+      port.postMessage({ type: 'callResult', id, error });
     }
   );
+}
+
+declare const __APP_BUILD__: { commit: string } | undefined;
+
+/**
+ * Whether the site now serves another build than this page's (vite.config.ts writes version.json): a file of this
+ * build that is fetched only when first used (a carried part named by its hash) may then be gone
+ */
+async function siteUpdated(): Promise<boolean> {
+  if (typeof __APP_BUILD__ === 'undefined' || !__APP_BUILD__) return false;
+  try {
+    const r = await fetch(`${import.meta.env.BASE_URL}version.json`, { cache: 'no-store', credentials: 'omit' });
+    const info: unknown = r.ok ? await r.json() : null;
+    return isRecord(info) && typeof info.commit === 'string' && info.commit !== __APP_BUILD__.commit;
+  } catch {
+    return false;
+  }
 }
 
 /** A line of a shown page's console, or something that went wrong on it (sandbox/sandbox.html, watchPage) */

@@ -3,7 +3,7 @@
 // and its resources as its site's files; it reaches no address. Loaded only when a model is shown.
 import { fromBase64 } from '../base64';
 import { isRecord } from '../parse';
-import { gltfEngineFile, view3dSource } from './carried.on-use';
+import { gltfEngineFile, view3dSource } from './carried';
 import { inspectPage } from './inspect';
 import type { SandboxPage } from './client';
 import type { Side, Style } from './view-3d-options';

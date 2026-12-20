@@ -263,7 +263,7 @@ onmessage = async (e) => {
   if (e.data.libraries) {
     const done = loading.get(e.data.libraries.n);
     loading.delete(e.data.libraries.n);
-    return done && done(e.data.libraries.files);
+    return done && done(e.data.libraries);
   }
   postMessage(await nodeScript(e.data, host));
 };`;
@@ -316,13 +316,16 @@ onmessage = async (e) => {
               file,
               askApp({ type: 'library', path: file }).then(
                 (b) => (b instanceof Blob ? b.text() : null),
-                () => (libraryTexts.delete(file), null)
+                (e) => (libraryTexts.delete(file), { error: String((e && e.message) || e) })
               )
             );
           return libraryTexts.get(file);
         }
-        /** Files of carried libraries, with all they import in turn: { file: text } of those there are */
-        async function loadLibraries(wanted) {
+        /**
+         * Files of carried libraries, with all they import in turn: { file: text } of those there are; why each that
+         * could not be fetched failed goes into `failed` ({ file: message })
+         */
+        async function loadLibraries(wanted, failed = {}) {
           const out = {};
           const seen = new Set(wanted);
           let next = [...seen];
@@ -330,6 +333,7 @@ onmessage = async (e) => {
             const got = await Promise.all(next.map((f) => libraryText(f).then((text) => [f, text])));
             next = [];
             for (const [f, text] of got) {
+              if (text && typeof text === 'object') failed[f] = text.error;
               if (typeof text !== 'string') continue;
               out[f] = text;
               for (const i of libraryImports(f, text)) if (!seen.has(i)) (seen.add(i), next.push(i));
@@ -568,8 +572,9 @@ onmessage = async (e) => {
               if (data && 'libraries' in data) {
                 const l = data.libraries;
                 time.hold();
-                void loadLibraries(Array.isArray(l && l.files) ? l.files.filter((f) => typeof f === 'string') : [])
-                  .then((files) => w.postMessage({ libraries: { n: l.n, files } }))
+                const failed = {};
+                void loadLibraries(Array.isArray(l && l.files) ? l.files.filter((f) => typeof f === 'string') : [], failed)
+                  .then((files) => w.postMessage({ libraries: { n: l.n, files, failed } }))
                   .finally(() => time.release());
                 return;
               }

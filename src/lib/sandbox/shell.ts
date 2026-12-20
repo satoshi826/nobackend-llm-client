@@ -89,8 +89,8 @@ export async function runShell(
   }
 }
 
-/** gltf-transform's module, loaded with what fetches it (carried.on-use.ts) when a line first runs it */
-const gltfEngine = () => import('./carried.on-use').then((c) => c.gltfEngineFile());
+/** gltf-transform's module, loaded with what fetches it (carried.ts) when a line first runs it */
+const gltfEngine = () => import('./carried').then((c) => c.gltfEngineFile());
 /** A scene drawn for the shell's render, by the 3D view, loaded only then */
 const drawShot = (shot: Shot) => import('./view-3d.on-use').then((v) => v.shotPicture(shot));
 

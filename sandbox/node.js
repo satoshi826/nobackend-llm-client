@@ -22,8 +22,8 @@
 //   text) of each write to stdout or stderr as it is made (what the run printed is kept, should it be stopped);
 //   host.libraryFile(spec) is the file of a library the sandbox carries that a bare specifier names, or null
 //   (sandbox/libraries.js), host.libraryNames those libraries' names, and host.libraries(files) resolves to those files
-//   and all they import, { file: text }: before a run starts, the files its modules import are loaded, and its
-//   imports of them get them, as Node's of a package installed.
+//   and all they import, { files: { file: text }, failed: { file: why it could not be fetched } }: before a run
+//   starts, the files its modules import are loaded, and its imports of them get them, as Node's of a package installed.
 //   Resolves to { code, stdout, stderr, stdoutChars, stderrChars, written, removed, dirs }: the exit code, what it
 //   printed (past OUT_MAX, its first and its last OUT_MAX / 2 characters; the *Chars say how much there was),
 //   { absolute path: text or Uint8Array } of every file it wrote that still exists, the paths of the files it was given
@@ -1150,6 +1150,7 @@ function nodeScript(job, host) {
       }
       const lib = host.libraryFile ? host.libraryFile(spec) : null;
       if (lib && libs.has(lib)) return libraryUrl(lib);
+      if (lib && unfetched.has(lib)) throw new Error(`Cannot load '${spec}', a library the sandbox carries: ${unfetched.get(lib)}`);
       if (!/^(\.{0,2}\/|file:)/.test(spec)) throw notFound(spec);
       const file = resolveFile(spec.startsWith('file:') ? url.fileURLToPath(spec) : spec, path.dirname(from));
       if (file.endsWith('.json')) {
@@ -1162,6 +1163,8 @@ function nodeScript(job, host) {
     // ---- the libraries the sandbox carries: their files, loaded before the run, each a module of its own whose
     // imports name the others ----
     const libs = new Map();
+    /** Why each carried file that could not be fetched failed */
+    const unfetched = new Map();
     /** A carried library's module's URL, or null while it is being rewritten (a cycle) */
     function libraryUrl(file) {
       const key = 'library:' + file;
@@ -1202,7 +1205,9 @@ function nodeScript(job, host) {
       };
       for (const f of entries) walk(f);
       if (!wanted.size) return;
-      for (const [f, text] of Object.entries(await host.libraries([...wanted]))) libs.set(f, text);
+      const got = await host.libraries([...wanted]);
+      for (const [f, text] of Object.entries(got.files)) libs.set(f, text);
+      for (const [f, why] of Object.entries(got.failed ?? {})) unfetched.set(f, why);
     }
 
     // The statements of a module that import or may declare one of them: few, even in a long library

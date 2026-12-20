@@ -3,7 +3,7 @@
 import type { Conversation, MessageRecord } from '../lib/db/schema';
 import type { ModelInfo } from '../lib/providers/types';
 import { toDefinition, type Permission, type Tool } from '../lib/tools/types';
-import { deferredLine } from '../lib/tools/deferred';
+import { deferredLine, type Withheld } from '../lib/tools/deferred';
 import { estimateTokens } from '../lib/chat/context';
 import { chatOptionsOf, toolOn } from './chat-options';
 import { settings } from './settings';
@@ -30,6 +30,8 @@ export interface ToolProvider {
   tools?(ctx: ToolProviderContext): Tool[];
   /** Tools that appear during the turn, e.g. after a skill unlocked them (only for tool-calling models) */
   dynamicTools?(ctx: ToolProviderContext, turn: MessageRecord): Tool[];
+  /** Its tools not offered now that come in another setup (the turn so far): why, and the next step */
+  withheld?(ctx: ToolProviderContext, turn: MessageRecord): Withheld;
   /**
    * What the model is told of the state it works in (the working folder and its files, the skills), with the user's
    * message this reply answers: kept with that message as it is now, and sent again with a later message only when it
@@ -83,6 +85,11 @@ export function contributedTools(ctx: ToolProviderContext): Tool[] {
 export function contributedDynamicTools(ctx: ToolProviderContext, turn: MessageRecord): Tool[] {
   if (!canCallTools(ctx)) return [];
   return [...providers.values()].flatMap((p) => offeredBy(p, ctx, p.dynamicTools?.(ctx, turn) ?? []));
+}
+
+export function contributedWithheld(ctx: ToolProviderContext, turn: MessageRecord): Withheld {
+  if (!canCallTools(ctx)) return {};
+  return Object.fromEntries([...providers.values()].flatMap((p) => Object.entries(p.withheld?.(ctx, turn) ?? {})));
 }
 
 /** The notes for a reply, by provider (and the date, under 'date'), in the order they are told */

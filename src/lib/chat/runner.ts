@@ -7,7 +7,7 @@ import { getAdapter } from '../providers/registry';
 import type { MessageRecord } from '../db/schema';
 import { inputBudget } from './context';
 import { toDefinition, type Permission, type Tool, type ToolContext } from '../tools/types';
-import { loadedTools, stepTools } from '../tools/deferred';
+import { loadedTools, stepTools, type Withheld } from '../tools/deferred';
 import { plainError } from '../tools/caps';
 import { applyEvent, type BlockMap } from './events';
 import { buildRequestMessages, resolveMedia, turnMessages, type MediaCaps } from './request';
@@ -57,6 +57,8 @@ export interface RunOptions {
    * Lets a skill's tools become available from the step right after the skill is loaded
    */
   dynamicTools?(turn: MessageRecord): Tool[];
+  /** Tools not offered at this step that the conversation has in another setup: why, told to a call of one */
+  withheldTools?(turn: MessageRecord): Withheld;
   toolContext?: Omit<ToolContext, 'signal' | 'toolCallId'>;
   /** For a call, with its prepared input */
   permissionFor?(tool: Tool, input: unknown): Permission;
@@ -167,7 +169,8 @@ export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
     const blocks: BlockMap = {};
     const extra = o.dynamicTools?.(msg) ?? [];
     // Deferred tools go as a line in load_tools until the conversation loads them (or calls one)
-    const { sent, callable: tools } = stepTools([...baseTools.filter((t) => !extra.some((x) => x.name === t.name)), ...extra], loadedTools([...o.history, msg]));
+    const withheld = o.withheldTools?.(msg) ?? {};
+    const { sent, callable: tools } = stepTools([...baseTools.filter((t) => !extra.some((x) => x.name === t.name)), ...extra], loadedTools([...o.history, msg]), withheld);
     if (msg.parts.length) msg.parts.push({ type: 'step-start' });
     const segStart = msg.parts.length;
     const req = {
@@ -302,7 +305,8 @@ export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
       }
       const tool = tools.find((t) => t.name === call.name);
       if (!tool) {
-        fail(call, new TranslatedError(() => t('run.unknownTool', { name: call.name })));
+        const why = Object.hasOwn(withheld, call.name) ? withheld[call.name] : undefined;
+        fail(call, new TranslatedError(() => why ?? t('run.unknownTool', { name: call.name })));
         continue;
       }
       let input: unknown;

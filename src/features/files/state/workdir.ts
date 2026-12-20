@@ -15,7 +15,7 @@ import { registerDataLoader } from '../../../state/lifecycle';
 import { defineFeatureSettings } from '../../../state/feature-settings';
 import { booleanOf, fieldsOf, messageOf } from '../../../lib/parse';
 import { registerToolProvider } from '../../../state/tool-registry';
-import { filesNote, makeFileTools, NO_FOLDER_NOTE, pathContext, RUN_CODE, DELETE_FILES, type OutsideFiles, type PlannedChange, type SkillFolders } from '../tools';
+import { filesNote, makeFileTools, NO_FOLDER_NOTE, withoutFolder, pathContext, RUN_CODE, DELETE_FILES, type OutsideFiles, type PlannedChange, type SkillFolders } from '../tools';
 import type { RunPlace } from '../../../components/extensions';
 import { askSites } from './sites';
 import { askUser } from '../../../state/questions';
@@ -526,6 +526,7 @@ registerToolProvider({
   // Made again for each step, so they reach the files and skills of the answer so far; their definitions stay the same
   tools: (ctx) => offered(ctx),
   dynamicTools: (ctx, turn) => offered(ctx, turn),
+  withheld: ({ conv }) => (fileSettings.value.value.fileTools && !workDirOf(conv.id) ? withoutFolder(fileSettings.value.value.preview3d) : {}),
   note({ conv, history }) {
     const dir = workDirOf(conv.id);
     if (!fileSettings.value.value.fileTools) return undefined;

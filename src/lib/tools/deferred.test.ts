@@ -44,6 +44,9 @@ describe('deferred tools', () => {
       const load = stepTools(all, new Set()).sent[2]!;
       expect(() => load.prepare({ names: ['delete'] })).toThrow('Parameter "names[0]" must be one of: "move", "remove".');
       expect(() => load.prepare({ names: [] })).toThrow('Name the tools to load: move, remove.');
+      // One the conversation has in another setup: why it is not here now
+      const withheld = stepTools(all, new Set(), { delete: 'delete comes with a folder.' }).sent[2]!;
+      expect(() => withheld.prepare({ names: ['move', 'delete'] })).toThrow('delete comes with a folder.');
     } finally {
       setLang('ja');
     }

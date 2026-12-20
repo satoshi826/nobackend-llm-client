@@ -8,7 +8,7 @@ import { settings } from './settings';
 import { authFor } from './keys';
 import { modelOf } from './models';
 import { chatOptionsOf, sendsReasoningBack } from './chat-options';
-import { contributedBuiltinWebSearch, contributedDynamicTools, contributedTools, systemPromptFor, type ToolProviderContext } from './tool-registry';
+import { contributedBuiltinWebSearch, contributedDynamicTools, contributedTools, contributedWithheld, systemPromptFor, type ToolProviderContext } from './tool-registry';
 import { providerOptionsFor } from './request-helpers';
 import { instructionsFor } from './instructions';
 
@@ -35,7 +35,7 @@ export async function replyRequest(
   modelId: string,
   history: MessageRecord[],
   messageId: string
-): Promise<Pick<RunOptions, 'provider' | 'preset' | 'auth' | 'model' | 'history' | 'systemPrompt' | 'params' | 'providerOptions' | 'webSearch' | 'imageOutput' | 'media' | 'contextLength' | 'maxOutputTokens' | 'resendReasoning' | 'cacheKey' | 'tools' | 'dynamicTools'>> {
+): Promise<Pick<RunOptions, 'provider' | 'preset' | 'auth' | 'model' | 'history' | 'systemPrompt' | 'params' | 'providerOptions' | 'webSearch' | 'imageOutput' | 'media' | 'contextLength' | 'maxOutputTokens' | 'resendReasoning' | 'cacheKey' | 'tools' | 'dynamicTools' | 'withheldTools'>> {
   const model = modelOf(cfg.id, modelId);
   // Tools, system prompt notes and built-in search come from the features through the tool registry
   const toolCtx: ToolProviderContext = { conv, messageId, model, history };
@@ -58,6 +58,7 @@ export async function replyRequest(
     resendReasoning: sendsReasoningBack(conv, cfg.id, modelId),
     cacheKey: conv.id,
     tools: contributedTools(toolCtx),
-    dynamicTools: (turn) => contributedDynamicTools(toolCtx, turn)
+    dynamicTools: (turn) => contributedDynamicTools(toolCtx, turn),
+    withheldTools: (turn) => contributedWithheld(toolCtx, turn)
   };
 }

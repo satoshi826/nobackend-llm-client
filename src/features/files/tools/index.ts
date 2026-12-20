@@ -17,6 +17,7 @@ import { fetchTool } from './fetch';
 import { madeFolderNote } from './notes';
 import { bashTool } from './bash';
 import type { FileToolDeps } from './types';
+import { EDIT_FILE, PREVIEW_3D, PREVIEW_PAGE, READ_FILE } from './names';
 
 export * from './names';
 export type * from './types';
@@ -58,4 +59,13 @@ export function makeFileTools(
       return made ? { ...r, content: `${r.content}\n${madeFolderNote(made, came)}` } : r;
     }
   }));
+}
+
+/**
+ * The tools that come with the working folder (preview_3d unless turned off), each with what a call of one, or of
+ * load_tools with it, is told while there is none
+ */
+export function withoutFolder(preview3d: boolean): Record<string, string> {
+  const names = [READ_FILE, EDIT_FILE, PREVIEW_PAGE, ...(preview3d ? [PREVIEW_3D] : [])];
+  return Object.fromEntries(names.map((n) => [n, `${n} comes with the working folder, which this conversation does not have yet: write, copy or fetch its first file into /user/<folder>/<path> to make it, and ${n} is there from your next step on.`]));
 }

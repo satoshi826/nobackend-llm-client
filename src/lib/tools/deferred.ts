@@ -34,7 +34,7 @@ export function loadedTools(messages: MessageRecord[]): Set<string> {
   return out;
 }
 
-function makeLoadTool(deferred: Tool[], loaded: Set<string>): Tool<{ names: string[] }> {
+function makeLoadTool(deferred: Tool[], loaded: Set<string>, withheld: Withheld): Tool<{ names: string[] }> {
   const names = deferred.map((x) => x.name);
   const a = args(LOAD_TOOLS, { names: array(oneOf(names)) });
   return {
@@ -50,6 +50,10 @@ function makeLoadTool(deferred: Tool[], loaded: Set<string>): Tool<{ names: stri
     parallel: true,
     summarize: (i) => i.names.join(', '),
     prepare(raw) {
+      // A tool not offered now is refused saying why, not as a name that is not in the list
+      const given = isRecord(raw) && Array.isArray(raw.names) ? Array.from<unknown>(raw.names) : [];
+      const why = given.flatMap((n) => (typeof n === 'string' && Object.hasOwn(withheld, n) ? [withheld[n]] : []));
+      if (why.length) throw new TranslatedError(() => why.join(' '));
       const asked = [...new Set(a.parse(raw).names)];
       if (!asked.length) throw new TranslatedError(() => t('load.none', { names: names.join(', ') }));
       return { names: asked };
@@ -62,15 +66,19 @@ function makeLoadTool(deferred: Tool[], loaded: Set<string>): Tool<{ names: stri
   };
 }
 
+/** Tools a conversation has in another setup but not now, by name: why, and the next step (told to a call of one) */
+export type Withheld = Record<string, string>;
+
 /**
  * The tools of a step. sent: those whose definitions go with the request (each tool not deferred, then load_tools
  * while any is deferred, then the deferred ones loaded). callable: those a call may name, every one (a deferred tool
- * called without loading runs when its arguments fit, as small models do this)
+ * called without loading runs when its arguments fit, as small models do this). withheld: what load_tools says of
+ * a tool not offered now
  */
-export function stepTools(all: Tool[], loaded: Set<string>): { sent: Tool[]; callable: Tool[] } {
+export function stepTools(all: Tool[], loaded: Set<string>, withheld: Withheld = {}): { sent: Tool[]; callable: Tool[] } {
   const deferred = all.filter((x) => x.deferred);
   if (!deferred.length) return { sent: all, callable: all };
-  const load = makeLoadTool(deferred, loaded);
+  const load = makeLoadTool(deferred, loaded, withheld);
   return {
     sent: [...all.filter((x) => !x.deferred), load, ...deferred.filter((x) => loaded.has(x.name))],
     callable: [...all, load]

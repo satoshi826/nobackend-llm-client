@@ -7,7 +7,7 @@ import { errno, resolvePath } from '../src/lib/shell/args';
 import { isRecord } from '../src/lib/parse';
 import type { Drawn, Shot } from './shell-protocol';
 
-const USAGE = 'render <scene.gltf|scene.glb> [--shot <camera>] [--size <width>x<height>] [-o <out.png>]';
+const USAGE = 'render <scene.gltf|scene.glb> [--shot <camera>[,<camera>…]] [--size <width>x<height>] [-o <out.png>]';
 /** The longest side drawn, in px */
 const MOST = 2048;
 
@@ -15,7 +15,7 @@ const MOST = 2048;
 export function renderCommand(draw: (shot: Shot) => Promise<Drawn>, sees: boolean): Command {
   return {
     name: 'render',
-    summary: "draw a scene through one of its cameras into a PNG (the 3D view's plain light, to check a shot)",
+    summary: "draw a scene through its cameras into PNGs (the 3D view's plain light, to check a shot)",
     usage: USAGE,
     async run(ctx) {
       const fail = async (why: string) => {
@@ -34,8 +34,13 @@ export function renderCommand(draw: (shot: Shot) => Promise<Drawn>, sees: boolea
         return fail(`${a.scene}: ${errno(e) ?? String(e)}`);
       }
       let size = a.size;
-      if (/\.gltf$/i.test(name)) {
-        const json = jsonOf(files[name]);
+      const gltf = /\.gltf$/i.test(name);
+      if (!gltf && !/\.glb$/i.test(name)) return fail(`${a.scene}: not a .gltf or .glb`);
+      const json = gltf ? jsonOf(files[name]) : glbJsonOf(files[name]);
+      // A camera three cannot read fails deep in its loader: what is wrong is said here, by the camera's name
+      const wrong = json && camerasWrong(json);
+      if (wrong) return fail(`${a.scene}: ${wrong}`);
+      if (gltf) {
         if (!json) return fail(`${a.scene}: not a .gltf (its JSON could not be read)`);
         for (const uri of urisOf(json)) {
           try {
@@ -45,17 +50,22 @@ export function renderCommand(draw: (shot: Shot) => Promise<Drawn>, sees: boolea
           }
         }
         size ??= sizeOf(json);
-      } else if (!/\.glb$/i.test(name)) return fail(`${a.scene}: not a .gltf or .glb`);
-      const [width, height] = size ?? [1280, 960];
-      const out = resolvePath(ctx.cwd, a.out ?? `${a.scene.replace(/\.gl(tf|b)$/i, '')}${a.shot ? `-${a.shot}` : ''}.png`);
-      let drawn: Drawn;
-      try {
-        drawn = await draw({ path: name, files, width, height, ...(a.shot === undefined ? {} : { shot: a.shot }) });
-      } catch (e) {
-        return fail(e instanceof Error ? e.message : String(e));
       }
-      const said = `wrote ${out} (${width}×${height} px)${pastOf(drawn.past)}${sees ? ': read_file shows it to you' : ''}`;
-      return write(ctx, out, new Uint8Array(await drawn.png.arrayBuffer()), said);
+      const [width, height] = size ?? [1280, 960];
+      // Each shot in turn, into a picture of its own
+      for (const shot of a.shots ?? [undefined]) {
+        const out = resolvePath(ctx.cwd, a.out ?? `${a.scene.replace(/\.gl(tf|b)$/i, '')}${shot ? `-${shot}` : ''}.png`);
+        let drawn: Drawn;
+        try {
+          drawn = await draw({ path: name, files, width, height, ...(shot === undefined ? {} : { shot }) });
+        } catch (e) {
+          return fail(`${shot ? `${shot}: ` : ''}${e instanceof Error ? e.message : String(e)}`);
+        }
+        const said = `wrote ${out} (${width}×${height} px)${pastOf(drawn.past)}${sees ? ': read_file shows it to you' : ''}`;
+        const code = await write(ctx, out, new Uint8Array(await drawn.png.arrayBuffer()), said);
+        if (code) return code;
+      }
+      return 0;
     }
   };
 }
@@ -82,7 +92,8 @@ async function write(ctx: CommandContext, out: string, data: Uint8Array, said: s
 
 interface Args {
   scene: string;
-  shot?: string;
+  /** The cameras to draw through, in order (none: the scene's first) */
+  shots?: string[];
   size?: [number, number];
   out?: string;
 }
@@ -97,7 +108,10 @@ function argsOf(argv: string[]): Args | string {
     if (arg === '--shot' || arg === '--size' || arg === '-o') {
       if (value === undefined) return `${arg} needs a value`;
       i++;
-      if (arg === '--shot') a.shot = value;
+      if (arg === '--shot') {
+        a.shots = value.split(',').map((s) => s.trim());
+        if (a.shots.some((s) => !s)) return '--shot takes camera names, separated by commas';
+      }
       else if (arg === '-o') a.out = value;
       else {
         const m = /^(\d+)x(\d+)$/.exec(value);
@@ -110,6 +124,7 @@ function argsOf(argv: string[]): Args | string {
     else loose.push(arg);
   }
   if (loose.length !== 1 || !loose[0]) return loose.length ? 'one scene at a time' : 'which scene?';
+  if (a.out && a.shots && a.shots.length > 1) return '-o names the picture of one shot: leave it out to write one per shot';
   return { ...a, scene: loose[0] };
 }
 
@@ -120,6 +135,44 @@ function jsonOf(bytes: Uint8Array | undefined): Record<string, unknown> | undefi
   } catch {
     return undefined;
   }
+}
+
+/** A .glb's JSON chunk */
+function glbJsonOf(bytes: Uint8Array | undefined): Record<string, unknown> | undefined {
+  if (!bytes || bytes.length < 20) return undefined;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (view.getUint32(0, true) !== 0x46546c67 || view.getUint32(16, true) !== 0x4e4f534a) return undefined;
+  return jsonOf(bytes.subarray(20, 20 + view.getUint32(12, true)));
+}
+
+const positive = (v: unknown) => typeof v === 'number' && v > 0;
+
+/** What is wrong with the first of the scene's cameras that glTF's rules refuse, by its name and field, and why; undefined when none is */
+export function camerasWrong(json: Record<string, unknown>): string | undefined {
+  for (const [i, c] of listOf(json.cameras).entries()) {
+    const name = `camera ${i}${isRecord(c) && typeof c.name === 'string' ? ` "${c.name}"` : ''}`;
+    if (!isRecord(c)) return `${name} is not an object`;
+    if (c.type !== 'perspective' && c.type !== 'orthographic') return `${name}: "type" is ${JSON.stringify(c.type)}, not "perspective" or "orthographic"`;
+    const type = c.type;
+    const p = c[type];
+    const fields = c.type === 'perspective' ? 'yfov, znear and, if it has them, zfar and aspectRatio' : 'xmag, ymag, znear and zfar';
+    if (!isRecord(p)) {
+      const flat = ['yfov', 'xmag', 'znear', 'zfar'].filter((k) => k in c);
+      return `${name} has no "${c.type}" object: ${fields} go in it, as "${c.type}": { … }${flat.length ? ` (${flat.join(', ')} ${flat.length > 1 ? 'are' : 'is'} on the camera itself)` : ''}`;
+    }
+    const bad = (field: string, why: string) => `${name}: ${type}.${field} is ${JSON.stringify(p[field])}: ${why}`;
+    if (c.type === 'perspective') {
+      if (!positive(p.yfov)) return bad('yfov', 'it must be the vertical field of view in radians, above 0');
+      if (!positive(p.znear)) return bad('znear', 'it must be a distance above 0');
+      if (p.zfar !== undefined && !(positive(p.zfar) && Number(p.zfar) > Number(p.znear))) return bad('zfar', 'it must be farther than znear, or left out');
+      if (p.aspectRatio !== undefined && !positive(p.aspectRatio)) return bad('aspectRatio', 'it must be above 0, or left out');
+    } else {
+      for (const f of ['xmag', 'ymag']) if (typeof p[f] !== 'number' || p[f] === 0) return bad(f, 'it must be a number other than 0');
+      if (!(typeof p.znear === 'number' && p.znear >= 0)) return bad('znear', 'it must be a distance of 0 or more');
+      if (!(positive(p.zfar) && Number(p.zfar) > Number(p.znear))) return bad('zfar', 'it must be farther than znear');
+    }
+  }
+  return undefined;
 }
 
 const listOf = (v: unknown): unknown[] => (Array.isArray(v) ? Array.from<unknown>(v) : []);

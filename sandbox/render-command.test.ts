@@ -35,6 +35,25 @@ describe('render', () => {
     expect((await render('render scene.glb --size 64x48', files, { sees: true })).out).toBe('wrote /w/scene.png (64×48 px): read_file shows it to you\n');
   });
 
+  it('draws several shots at once, one picture each', async () => {
+    const r = await render('render scene.glb --shot front,side,back --size 64x48', { 'scene.glb': 'glTF' });
+    expect(r.out).toBe('wrote /w/scene-front.png (64×48 px)\nwrote /w/scene-side.png (64×48 px)\nwrote /w/scene-back.png (64×48 px)\n');
+    expect(r.asked.map((s) => s.shot)).toEqual(['front', 'side', 'back']);
+    expect((await render('render scene.glb --shot front,side -o a.png', { 'scene.glb': 'glTF' })).err).toMatch(/^render: -o names the picture of one shot/);
+  });
+
+  it('names the camera and the field that glTF refuses, and why, before drawing', async () => {
+    const scene = (cameras: unknown[]) => ({ 'scene.gltf': JSON.stringify({ asset: { version: '2.0' }, cameras }) });
+    const err = async (cameras: unknown[]) => (await render('render scene.gltf', scene(cameras))).err;
+    expect(await err([{ name: 'Front', type: 'perspective', yfov: 0.6, znear: 0.1 }])).toBe(
+      'render: scene.gltf: camera 0 "Front" has no "perspective" object: yfov, znear and, if it has them, zfar and aspectRatio go in it, as "perspective": { … } (yfov, znear are on the camera itself)\n'
+    );
+    expect(await err([{ type: 'perspective', perspective: { yfov: 0.6, znear: 0.1 } }, { name: 'Top', type: 'orthographic', orthographic: { xmag: 1, ymag: 1, znear: 0, zfar: 0 } }])).toBe(
+      'render: scene.gltf: camera 1 "Top": orthographic.zfar is 0: it must be farther than znear\n'
+    );
+    expect(await err([{ type: 'perspective', perspective: { yfov: 40, znear: 0 } }])).toBe('render: scene.gltf: camera 0: perspective.znear is 0: it must be a distance above 0\n');
+  });
+
   it('says what is wrong: a file the scene names that is not there, a size out of range, no scene', async () => {
     expect((await render('render scene.gltf', { 'scene.gltf': GLTF })).err).toBe('render: scene.gltf names scene data.bin: ENOENT\n');
     expect((await render('render scene.gltf --size 9000x10', { 'scene.gltf': GLTF })).err).toMatch(/^render: --size is <width>x<height>, each 16 to 2048 px\n/);

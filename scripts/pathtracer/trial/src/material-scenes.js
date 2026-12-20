@@ -505,4 +505,48 @@ function dispersionGlass( add ) {
 
 }
 
-export const MATERIAL_SCENES = { caustic_fog_large: inFog( caustics( 'large' ) ), caustic_fog_small: inFog( caustics( 'small' ) ), caustic_fog_point: inFog( caustics( 'point' ) ), caustic_fog_sun: inFog( caustics( 'sun' ) ), dispersion_glass: dispersionGlass, caustic_prism_point: caustics( 'point', 'prism' ), caustic_prism_sun: caustics( 'sun', 'prism' ), caustic_prism_small: caustics( 'small', 'prism' ), caustic_prism_tiny: caustics( 'tiny', 'prism' ), caustic_sky: caustics( 'sky' ), caustic_prism_sky: caustics( 'sky', 'prism' ), caustic_water_point: caustics( 'point', 'water' ), caustic_water_tiny: caustics( 'tiny', 'water' ), caustic_water_sun: caustics( 'sun', 'water' ), caustic_glossy_point: caustics( 'point', 'glossy' ), caustic_glossy_tiny: caustics( 'tiny', 'glossy' ), caustic_glossy_small: caustics( 'small', 'glossy' ), caustic_window: causticWindow( false ), caustic_window_inside: causticWindow( true ), caustic_sun: causticSun, caustic_sun_mirror: causticSunMirror, caustic_small: caustics( 'small' ), caustic_close: seenClose( caustics( 'small' ), { fov: 8, pos: [ - 1.4, 1.8, 2.6 ], target: [ - 1.35, 0, 0 ] } ), caustic_water_close: seenClose( caustics( 'small', 'water' ), { fov: 9, pos: [ 0, 3.2, 3.6 ], target: [ 0.3, 0.2, 0.2 ] } ), caustic_large: caustics( 'large' ), caustic_huge: caustics( 'huge' ), caustic_point: caustics( 'point' ), caustic_tiny: caustics( 'tiny' ), caustic_mirror: caustics( 'small', 'mirror' ), caustic_water: caustics( 'small', 'water' ), caustic_water_gloss: caustics( 'small', 'water', 'gloss' ), caustic_water_coat: caustics( 'small', 'water', 'coat' ), caustic_water_metal: caustics( 'small', 'water', 'metal' ), shiny_balls: shinyBalls, glass_balls: glassBalls, sky_balls: skyBalls, lamp_balls: lampBalls, open_room: openRoom, layer_balls: layerBalls, coat_balls: coatBalls, sheen_balls: sheenBalls, blend_panes: blendPanes, film_balls: filmBalls, board_panels: boardPanels, brushed_balls: brushedBalls };
+/**
+ * The editor's presets (src/lib/scene/presets.ts) with their values: frosted glass, and jade (glass that scatters
+ * inside)
+ */
+const PRESETS = {
+	frosted: { type: 'glass', color: [ 1, 1, 1 ], roughness: 0.3, ior: 1.5, transmission: 1 },
+	jade: { type: 'glass', color: [ 1, 1, 1 ], roughness: 0.2, ior: 1.5, transmission: 1, attenuationColor: [ 0.2, 0.2, 0.2 ], attenuationDistance: 0.3, scatterColor: [ 0.2, 0.65, 0.32 ], scatter: 1 },
+};
+
+/**
+ * A ball, a knot and an upright slab of one of the editor's presets on a grey floor before a striped wall. `light`:
+ * 'sky' (an even sky and nothing else), 'small' (a 10 cm lamp where the caustic scenes have theirs, and a dim sky),
+ * 'sun' (a sun from there that lights the floor as much, and the dim sky).
+ */
+function preset( name, light ) {
+
+	return add => {
+
+		add( quad( [ - 4, 0, 4 ], [ 4, 0, 4 ], [ 4, 0, - 4 ], [ - 4, 0, - 4 ] ), { type: 'diffuse', color: [ 0.5, 0.5, 0.5 ] } );
+		for ( let i = 0; i < 16; i ++ ) add( quad( [ - 4 + i / 2, 0, - 2 ], [ - 3.5 + i / 2, 0, - 2 ], [ - 3.5 + i / 2, 4, - 2 ], [ - 4 + i / 2, 4, - 2 ] ), { type: 'diffuse', color: i % 2 ? [ 0.7, 0.25, 0.15 ] : [ 0.75, 0.75, 0.8 ] } );
+		add( new THREE.SphereGeometry( 0.5, 96, 48 ), PRESETS[ name ] ).position.set( - 1.1, 0.5, 0.2 );
+		add( new THREE.TorusKnotGeometry( 0.32, 0.12, 192, 32 ), PRESETS[ name ] ).position.set( 0.1, 0.62, 0.5 );
+		add( new THREE.BoxGeometry( 0.9, 1.1, 0.08 ), PRESETS[ name ] ).position.set( 1.25, 0.55, - 0.2 );
+		const lights = [];
+		if ( light === 'small' ) {
+
+			const h = 0.05, radiance = 108 / ( Math.PI * 4 * h * h );
+			add( quad( [ 1.6 - h, 3, 1.4 - h ], [ 1.6 + h, 3, 1.4 - h ], [ 1.6 + h, 3, 1.4 + h ], [ 1.6 - h, 3, 1.4 + h ] ), { type: 'emitter', radiance: [ radiance, radiance, radiance ] } );
+
+		} else if ( light === 'sun' ) {
+
+			const sun = new THREE.DirectionalLight( 0xffffff, 3 );
+			sun.position.set( 1.6, 3, 1.4 );
+			sun.target.position.set( 0, 0, 0 );
+			lights.push( sun );
+
+		}
+
+		return { env: light === 'sky' ? [ 0.8, 0.8, 0.8 ] : [ 0.1, 0.1, 0.12 ], lights, camera: { fov: 40, pos: [ 0, 2.4, 4.6 ], target: [ 0, 0.5, 0 ] } };
+
+	};
+
+}
+
+export const MATERIAL_SCENES = { preset_frosted_sky: preset( 'frosted', 'sky' ), preset_frosted_small: preset( 'frosted', 'small' ), preset_frosted_sun: preset( 'frosted', 'sun' ), preset_jade_sky: preset( 'jade', 'sky' ), preset_jade_small: preset( 'jade', 'small' ), preset_jade_sun: preset( 'jade', 'sun' ), caustic_fog_large: inFog( caustics( 'large' ) ), caustic_fog_small: inFog( caustics( 'small' ) ), caustic_fog_point: inFog( caustics( 'point' ) ), caustic_fog_sun: inFog( caustics( 'sun' ) ), dispersion_glass: dispersionGlass, caustic_prism_point: caustics( 'point', 'prism' ), caustic_prism_sun: caustics( 'sun', 'prism' ), caustic_prism_small: caustics( 'small', 'prism' ), caustic_prism_tiny: caustics( 'tiny', 'prism' ), caustic_sky: caustics( 'sky' ), caustic_prism_sky: caustics( 'sky', 'prism' ), caustic_water_point: caustics( 'point', 'water' ), caustic_water_tiny: caustics( 'tiny', 'water' ), caustic_water_sun: caustics( 'sun', 'water' ), caustic_glossy_point: caustics( 'point', 'glossy' ), caustic_glossy_tiny: caustics( 'tiny', 'glossy' ), caustic_glossy_small: caustics( 'small', 'glossy' ), caustic_window: causticWindow( false ), caustic_window_inside: causticWindow( true ), caustic_sun: causticSun, caustic_sun_mirror: causticSunMirror, caustic_small: caustics( 'small' ), caustic_close: seenClose( caustics( 'small' ), { fov: 8, pos: [ - 1.4, 1.8, 2.6 ], target: [ - 1.35, 0, 0 ] } ), caustic_water_close: seenClose( caustics( 'small', 'water' ), { fov: 9, pos: [ 0, 3.2, 3.6 ], target: [ 0.3, 0.2, 0.2 ] } ), caustic_large: caustics( 'large' ), caustic_huge: caustics( 'huge' ), caustic_point: caustics( 'point' ), caustic_tiny: caustics( 'tiny' ), caustic_mirror: caustics( 'small', 'mirror' ), caustic_water: caustics( 'small', 'water' ), caustic_water_gloss: caustics( 'small', 'water', 'gloss' ), caustic_water_coat: caustics( 'small', 'water', 'coat' ), caustic_water_metal: caustics( 'small', 'water', 'metal' ), shiny_balls: shinyBalls, glass_balls: glassBalls, sky_balls: skyBalls, lamp_balls: lampBalls, open_room: openRoom, layer_balls: layerBalls, coat_balls: coatBalls, sheen_balls: sheenBalls, blend_panes: blendPanes, film_balls: filmBalls, board_panels: boardPanels, brushed_balls: brushedBalls };

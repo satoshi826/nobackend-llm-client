@@ -18,7 +18,7 @@ Cycles. Nothing here is part of the app.
 | `sandbox-probe/probe.ts` | Whether WebGPU and the renderer work in the app's sandbox pages, on a production build (`npx vite build` first): the bits and the times against the top level, main thread and worker |
 | `integration-plan.md` | The plan for putting the renderer in the app, with what that probe found |
 | `scenes.ts`, `common.ts` | The test scenes by name; reading the references and the statistics |
-| `trial/src/material-scenes.js` | Scenes for the layered materials and the lights, as three.js scenes, so TGP draws them too (`measure.ts materials`, `lights`), and the scenes with caustics (`measure.ts caustics`, `caustics2`) |
+| `trial/src/material-scenes.js` | Scenes for the layered materials and the lights, as three.js scenes, so TGP draws them too (`measure.ts materials`, `lights`), the scenes with caustics (`measure.ts caustics`, `caustics2`), and the scene editor's frosted glass and jade presets under a sky, a small lamp and a sun (`preset_…`) |
 | `trial/src/held-out.js` | Three scenes that are measured (`measure.ts heldOut`) and never used to choose a change: no change is made, kept or dropped because of a number from them |
 
 `node --no-warnings=ExperimentalWarning scripts/pathtracer/cpu.ts --seeds 1`, then the same with `measure.ts` for

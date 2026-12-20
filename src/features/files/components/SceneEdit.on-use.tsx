@@ -27,6 +27,11 @@ const PICTURE_AFTER = 3000;
  * editor opened again on that version goes on from what the model knows
  */
 const closed = new Map<string, { since: SceneState | null; at: number }>();
+/**
+ * The write under way of each file's editor: the version it makes is the editor's own, though another editor of the
+ * file (one opened as this one closes) may be drawn with it before the write ends
+ */
+const writes = new Map<string, Promise<void>>();
 // A message sent: the model knows the files as they are then
 sends.subscribe(() => closed.clear());
 
@@ -46,7 +51,12 @@ export function SceneEdit({ f }: { f: FileEntry }) {
 
   /** A .gltf is written as its JSON and the files it names; a .glb whole */
   const gltf = /\.gltf$/i.test(f.path);
-  const write = async () => {
+  const write = () => {
+    const done = writeScene();
+    writes.set(f.id, done.catch(() => {}));
+    return done;
+  };
+  const writeScene = async () => {
     const scene = store.base.peek();
     if (scene === sync.current.clean) return;
     const { amend, at } = sync.current;
@@ -94,24 +104,28 @@ export function SceneEdit({ f }: { f: FileEntry }) {
   };
   useEffect(() => {
     if (version === sync.current.at || dragging) return;
-    const first = sync.current.at === 0;
-    sync.current.at = version;
-    // Once begun, a read goes through to the store whatever happens meanwhile (a drag begun waits for it as for any)
-    void filesOf(f)
-      .then(async (files) => {
+    // Read once a write of an editor of this file ends, as the file then is: a version an editor wrote is not another's
+    void (writes.get(f.id) ?? Promise.resolve()).then(() => {
+      const now = catalogFile(f.id) ?? f;
+      const at = now.current.at;
+      if (at === sync.current.at) return;
+      const first = sync.current.at === 0;
+      sync.current.at = at;
+      // Once begun, a read goes through to the store whatever happens meanwhile (a drag begun waits for it as for any)
+      return filesOf(now).then(async (files) => {
         if (first) await store.open(files);
         const merged = first ? undefined : await store.merge(files, since.current ?? store.base.peek());
         const error = store.error.peek();
         if (first && error) return setFailed(error.message);
         const kept = first ? closed.get(f.id) : undefined;
-        since.current = merged ? merged.theirs : kept?.at === version ? kept.since : store.base.peek();
+        since.current = merged ? merged.theirs : kept?.at === at ? kept.since : store.base.peek();
         if (merged) setDeclined(merged.declined);
         // Merged with nothing of the user's, the scene is the file's
-        sync.current = { at: version, clean: merged && store.base.peek() !== merged.theirs ? null : store.base.peek(), amend: false };
+        sync.current = { at, clean: merged && store.base.peek() !== merged.theirs ? null : store.base.peek(), amend: false };
         setReady(true);
         picture();
-      })
-      .catch((e: unknown) => setFailed(e instanceof Error ? e.message : String(e)));
+      });
+    }).catch((e: unknown) => setFailed(e instanceof Error ? e.message : String(e)));
     // oxlint-disable-next-line react/exhaustive-deps -- read again only for a new version of this file, once no drag is under way
   }, [version, dragging]);
 

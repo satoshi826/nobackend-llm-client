@@ -71,8 +71,11 @@ class FileIO extends PlatformIO {
 /** A failure told as it is, in words a model can act on */
 export class ModelError extends Error {}
 
-/** Read a model (.glb or .gltf) at an absolute path, with its resources */
-export async function readModel(path: string, files: ModelFiles): Promise<{ doc: Document; bytes: number }> {
+/**
+ * Read a model (.glb or .gltf) at an absolute path, with its resources, and what made it as the file says
+ * (glTF-Transform's reader puts its own name in the document's asset)
+ */
+export async function readModel(path: string, files: ModelFiles): Promise<{ doc: Document; bytes: number; generator: string }> {
   const io = new FileIO(files);
   let raw: Uint8Array;
   try {
@@ -83,13 +86,27 @@ export async function readModel(path: string, files: ModelFiles): Promise<{ doc:
   try {
     if (!isGlb(raw)) JSON.parse(new TextDecoder().decode(raw));
     const doc = isGlb(raw) ? await io.readBinary(raw) : await io.read(path);
-    return { doc, bytes: raw.byteLength + (isGlb(raw) ? 0 : await resourceBytes(raw, path, files)) };
+    return { doc, bytes: raw.byteLength + (isGlb(raw) ? 0 : await resourceBytes(raw, path, files)), generator: generatorOf(raw) };
   } catch (e) {
     if (e instanceof ModelError) throw e;
     const m = e instanceof Error ? e.message : String(e);
     if (/draco|meshopt/i.test(m)) throw new ModelError(`${path} is compressed (Draco or Meshopt), which is not decoded here: export it without compression`);
     if (e instanceof SyntaxError) throw new ModelError(`${path} is not a glTF model: it is neither a .glb nor glTF JSON (${m})`);
     throw new ModelError(`${path} could not be read as glTF: ${m}`);
+  }
+}
+
+/** The generator a model's JSON names ('' when none) */
+function generatorOf(raw: Uint8Array): string {
+  try {
+    const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+    const text = new TextDecoder().decode(isGlb(raw) ? raw.subarray(20, 20 + view.getUint32(12, true)) : raw);
+    const json: unknown = JSON.parse(text);
+    const asset: unknown = typeof json === 'object' && json !== null && 'asset' in json ? json.asset : undefined;
+    const generator: unknown = typeof asset === 'object' && asset !== null && 'generator' in asset ? asset.generator : undefined;
+    return typeof generator === 'string' ? generator : '';
+  } catch {
+    return '';
   }
 }
 
@@ -157,7 +174,8 @@ const nodesOf = (m: Mesh | Texture) => m.listParents().filter((p) => p.propertyT
 const round = (v: number) => Math.round(v * 1e5) / 1e5 + 0;
 const vec = (v: ArrayLike<number>): Vec3 => [round(v[0] ?? 0), round(v[1] ?? 0), round(v[2] ?? 0)];
 
-export function inspectDoc(doc: Document, path: string, bytes: number): Report {
+/** generator: what made the file, as it says */
+export function inspectDoc(doc: Document, path: string, bytes: number, generator: string): Report {
   const root = doc.getRoot();
   const graph = doc.getGraph();
   const asset = root.getAsset();
@@ -244,7 +262,7 @@ export function inspectDoc(doc: Document, path: string, bytes: number): Report {
     path,
     bytes,
     version: asset.version,
-    generator: asset.generator ?? '',
+    generator,
     extensionsUsed: root.listExtensionsUsed().map((e) => e.extensionName),
     extensionsRequired: root.listExtensionsRequired().map((e) => e.extensionName),
     scenes,
@@ -343,8 +361,8 @@ export function reportText(r: Report): string {
 
 /** Read and inspect a model */
 export async function inspectModel(path: string, files: ModelFiles): Promise<Report> {
-  const { doc, bytes } = await readModel(path, files);
-  return inspectDoc(doc, path, bytes);
+  const { doc, bytes, generator } = await readModel(path, files);
+  return inspectDoc(doc, path, bytes, generator);
 }
 
 /** Write a document as a .glb, or as a .gltf with its resources beside it */

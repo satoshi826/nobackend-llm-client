@@ -73,6 +73,12 @@ describe('gltf-transform inspect', () => {
     expect(await warn({ w: 1, h: 0.02, d: 1.8 })).toMatch(/lying on its back \(Z up\)/);
   });
 
+  it("gives the generator the file names, not glTF-Transform's, which its reader puts in", async () => {
+    const gltf = JSON.stringify({ asset: { version: '2.0', generator: 'Blender 4.2' }, scenes: [{ nodes: [] }] });
+    expect((await inspectModel('/user/t/a.gltf', filesOf({ '/user/t/a.gltf': new TextEncoder().encode(gltf) }))).generator).toBe('Blender 4.2');
+    expect((await inspectModel('/user/t/b.glb', filesOf({ '/user/t/b.glb': await box() }))).generator).toMatch(/^glTF-Transform/);
+  });
+
   it('says what is wrong with a file that is not a model, or one that names a missing resource', async () => {
     expect((await cli(['inspect', 'a.glb'], filesOf({ '/user/t/a.glb': new TextEncoder().encode('not a model') }))).err).toMatch(/is not a glTF model/);
     const gltf = JSON.stringify({ asset: { version: '2.0' }, buffers: [{ uri: 'missing.bin', byteLength: 12 }] });

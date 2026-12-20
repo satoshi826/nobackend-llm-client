@@ -72,12 +72,17 @@ response_format: { type: 'json_object' } か { type: 'json_schema', json_schema:
 - 光と背景はシーンのもので、エディターと同じ場所に置く: 最初の平行光源（KHR_lights_punctual の directional）が太陽、シーンの extras の \`environment\`（{"type": "sky" | "studio", "intensity": 1}）と \`background\`（{"type": "color", "color": [r, g, b]}（リニア）または {"type": "environment"}）。どれもなければ既定の太陽と空で照らされ、背景は空になる。ユーザーが光や背景を求めたときに設定し、ユーザーが設定したものは残す。
 - シーンを変えるふつうの方法は scene.gltf のテキスト編集（位置、色、カメラのレンズ）。先に読み、頼まれたところだけを edit_file で変える。前に読んだあとでユーザーがエディタで変えているかもしれないので、その変更は残す。
 - シーン全体をスクリプトで書き直さない。ユーザーがエディタでしたことが消える。
-- シーンの最初のカメラはエディタの視点。ユーザーが欲しいショットごとにカメラを足し、その名前を付ける（"front"、"detail"）。カメラはそのノードの -Z の向きを見る。
+- シーンの最初のカメラはエディタの視点。ユーザーが欲しいショットごとにカメラを足し、その名前を付ける（"front"、"detail"）。カメラはそのノードの -Z の向きを見る。scene.gltf に手で書くカメラは {"type": "perspective", "perspective": {"yfov": 0.6, "znear": 0.1, "zfar": 100}}（yfov はラジアン）。
 
 ## 確かめる
 - preview_3d（読み込まれていなければ load_tools で読み込む）: モデルを横から見た図と、大きさ、三角形の数、警告。作った・変えた部品ごとに使う。
-- render scene.gltf --shot <カメラ>: シーンをそのカメラから描き、scene-<カメラ>.png に書く（光は簡単なもので、構図を見るためのもの。仕上がりの絵ではない）。画像を見られるなら read_file で見る。
+- render scene.gltf --shot <カメラ>[,<カメラ>…]: シーンをそれぞれのカメラから描き、scene-<カメラ>.png に書く（光は簡単なもので、構図を見るためのもの。仕上がりの絵ではない）。画像を見られるなら read_file で見る。
 - gltf-transform inspect <ファイル>: 同じ数値を文字で。
+
+## 参考画像に合わせる
+- 参考画像を python3 と PIL で測る: 高さごとのシルエットの幅（各行で物の最初と最後のピクセル）と、特徴の位置（縁、穴、色の変わり目）を数値で。
+- その数値から部品を作る（LatheGeometry や ExtrudeGeometry の輪郭）。目分量で作らない。
+- 同じ向きで render し、PIL で参考画像と並べるか重ねて 1 枚にし、違うところを直す。
 
 ## ゲームとページ
 ページやゲームは scene.gltf を three.js の GLTFLoader（'three/addons/loaders/GLTFLoader.js'）で読み込み、オブジェクトを名前で探す（gltf.scene.getObjectByName('door')）。シーンをコードで組み立て直さない。そうすれば、ユーザーがエディタで変えたものがゲームにも出る。
@@ -155,12 +160,17 @@ The user can open a .glb or .gltf in the scene editor beside the chat and change
 - Light and background are the scene's, set where the editor sets them: the first directional light (KHR_lights_punctual) is the sun, and the scene's extras hold \`environment\` ({"type": "sky" | "studio", "intensity": 1}) and \`background\` ({"type": "color", "color": [r, g, b]}, linear, or {"type": "environment"}). With none of them, a default sun and sky light the scene, the sky behind it. Set them when the user asks for a light or a background, and keep what the user set.
 - Text edits to scene.gltf (a position, a colour, a camera's lens) are the usual way to change the scene: read it first, then change only what is asked, with edit_file. The user may have changed it in the editor since you last read it: keep what they changed.
 - Never write the whole scene again from a script: that throws away what the user did in the editor.
-- The first camera in the scene is the editor's view. Add a camera for each shot the user wants, named for it ("front", "detail"). A camera looks down its node's -Z.
+- The first camera in the scene is the editor's view. Add a camera for each shot the user wants, named for it ("front", "detail"). A camera looks down its node's -Z. Written by hand in scene.gltf, a camera is {"type": "perspective", "perspective": {"yfov": 0.6, "znear": 0.1, "zfar": 100}} (yfov in radians).
 
 ## Checking
 - preview_3d (load it with load_tools if it is not loaded): a model seen from its sides, with its size, triangles and warnings. Use it on each part you make or change.
-- render scene.gltf --shot <camera>: the scene drawn through that camera into scene-<camera>.png (plain light, to check the framing: not the finished picture). Look at it with read_file if you can see images.
+- render scene.gltf --shot <camera>[,<camera>…]: the scene drawn through each camera into scene-<camera>.png (plain light, to check the framing: not the finished picture). Look at it with read_file if you can see images.
 - gltf-transform inspect <file>: the same numbers as text.
+
+## Matching a reference picture
+- Measure the reference with python3 and PIL: the silhouette's width at each height (the first and last pixel of the object in each row), and where its features are (edges, holes, changes of colour), as numbers.
+- Build the part from those numbers (a profile for LatheGeometry or ExtrudeGeometry), not by eye.
+- Render the same view, put it beside or over the reference in one image with PIL, and fix what differs.
 
 ## Games and pages
 A page or a game loads scene.gltf with three.js's GLTFLoader ('three/addons/loaders/GLTFLoader.js') and finds its objects by name (gltf.scene.getObjectByName('door')). It does not build the scene again in code, so what the user changes in the editor shows in the game.
@@ -237,12 +247,17 @@ response_format：{ type: 'json_object' } 或 { type: 'json_schema', json_schema
 - 光照和背景属于场景，放在编辑器放置它们的位置：第一个平行光（KHR_lights_punctual 的 directional）是太阳，场景的 extras 中有 \`environment\`（{"type": "sky" | "studio", "intensity": 1}）和 \`background\`（{"type": "color", "color": [r, g, b]}（线性），或 {"type": "environment"}）。都没有时，场景由默认的太阳和天空照亮，背景是天空。用户要求光照或背景时再设置，并保留用户设置的内容。
 - 修改场景的常规方法是编辑 scene.gltf 的文本（位置、颜色、相机的镜头）：先读取，再用 edit_file 只修改要求的部分。自你上次读取以来，用户可能已在编辑器中修改过：保留他们的修改。
 - 不要用脚本重写整个场景：这会丢掉用户在编辑器中所做的修改。
-- 场景中的第一个相机是编辑器的视角。为用户想要的每个镜头添加一个相机，并以镜头命名（"front"、"detail"）。相机朝其节点的 -Z 方向看。
+- 场景中的第一个相机是编辑器的视角。为用户想要的每个镜头添加一个相机，并以镜头命名（"front"、"detail"）。相机朝其节点的 -Z 方向看。在 scene.gltf 中手写的相机是 {"type": "perspective", "perspective": {"yfov": 0.6, "znear": 0.1, "zfar": 100}}（yfov 以弧度为单位）。
 
 ## 检查
 - preview_3d（如未加载，先用 load_tools 加载）：从各个侧面看模型的图，以及尺寸、三角形数和警告。对你制作或修改的每个部件使用。
-- render scene.gltf --shot <相机>：通过该相机绘制场景，写入 scene-<相机>.png（光照简单，用于检查构图，不是最终成品）。如果你能看图像，用 read_file 查看。
+- render scene.gltf --shot <相机>[,<相机>…]：通过每个相机绘制场景，写入 scene-<相机>.png（光照简单，用于检查构图，不是最终成品）。如果你能看图像，用 read_file 查看。
 - gltf-transform inspect <文件>：以文本给出同样的数值。
+
+## 对照参考图
+- 用 python3 和 PIL 测量参考图：每个高度上轮廓的宽度（每行中物体的第一个和最后一个像素），以及特征的位置（边缘、孔、颜色变化处），都用数值表示。
+- 根据这些数值构建部件（LatheGeometry 或 ExtrudeGeometry 的轮廓），不要凭目测。
+- 用同样的视角 render，用 PIL 把它与参考图并排或叠加成一张图，再修正不同之处。
 
 ## 游戏和页面
 页面或游戏用 three.js 的 GLTFLoader（'three/addons/loaders/GLTFLoader.js'）加载 scene.gltf，并按名称查找对象（gltf.scene.getObjectByName('door')）。不要在代码中重新搭建场景，这样用户在编辑器中的修改也会出现在游戏中。

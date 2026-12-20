@@ -1,6 +1,7 @@
 // Random numbers (rng.ts)
 import { WAVELENGTHS } from '../../spectrum.ts';
 import * as rng from '../../rng.ts';
+import { INDEPENDENT } from './storage.ts';
 
 export const RANDOM = /* wgsl */ `
 // ---- random numbers (rng.ts)
@@ -51,7 +52,7 @@ fn sobol(key: u32, sample: u32, dimension: u32) -> f32 {
 }
 
 fn random(key: u32, index: u32, dimension: u32) -> f32 {
-  if ((params.flags & 1u) != 0u) { return independent(key, index, dimension); }
+  if (${INDEPENDENT}) { return independent(key, index, dimension); }
   return sobol(key, index, dimension);
 }
 `;

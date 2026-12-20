@@ -102,7 +102,7 @@ fn gathered(pos: vec3f, shading: ptr<function, Shading>, wave: u32, bounce: u32)
       // Both carry one, and the path has its weight already: a photon whose wavelength is within the span of the
       // path's (as many rows of the table either way, shrinking with the radius) stands for the path's own, without
       // its own weight. It is one of the span's with the chance span / ${WAVELENGTHS.length}.
-      let reach = i32((params.flags >> 8u) & 0xffu);
+      let reach = i32(params.span);
       if (abs(i32(carried) - i32(wave)) > reach) { continue; }
       let span = min(i32(wave) + reach, ${WAVELENGTHS.length}) - max(i32(wave) - reach, 1) + 1;
       let weight = WAVELENGTHS[carried - 1u].xyz;

@@ -1,7 +1,7 @@
 // A surface where a ray met it, in the world: the lobes of bsdf.ts in a frame around its normal
 import { MATERIAL } from '../../layout.ts';
 import { FEATURE_ANISOTROPY, FEATURE_COAT, FEATURE_COAT_NORMAL, FEATURE_DIFFUSE_TRANSMISSION, FEATURE_IRIDESCENCE, FEATURE_LAYER_MAPS, FEATURE_METAL, FEATURE_NORMALS, FEATURE_SCATTER, FEATURE_SHEEN, FEATURE_SPECULAR, FEATURE_TINT, FEATURE_TRANSMISSION } from '../../prepare.ts';
-import { f32, has, u32, vec2f, vec3f, vec4f } from './storage.ts';
+import { MITSUBA, f32, has, u32, vec2f, vec3f, vec4f } from './storage.ts';
 
 export const SHADING = /* wgsl */ `
 // Two unit vectors that make a right-handed frame with the unit vector n (Duff et al. 2017)
@@ -41,8 +41,7 @@ fn shadingAt(sp: SurfacePoint, glass: vec4f, ior: f32, thin: bool, direction: ve
   // Where the shading normal is not the triangle's own it may face away from where the path came, or send the path
   // under the true surface. Ending the path there darkens bumpy and smooth surfaces. Instead the normal that faces
   // away is mirrored in the true surface, and so is a direction that goes under it: no light is lost.
-  let mitsuba = params.mitsuba != 0u;
-  let bent = ${has(FEATURE_NORMALS)} && !mitsuba;
+  let bent = ${has(FEATURE_NORMALS)} && !${MITSUBA};
   if (bent && !(dot(-direction, ns) > 0.0)) { ns = ng * (2.0 * dot(ns, ng)) - ns; }
   let frame = frameOf(ns);
   var tangent = frame.tangent;
@@ -115,7 +114,7 @@ fn shadingAt(sp: SurfacePoint, glass: vec4f, ior: f32, thin: bool, direction: ve
       // The coat's own normal in the frame, mirrored in the true surface as ns is where it faces away; no coat
       // where it still does
       var n = sp.coatNormal;
-      if (!mitsuba && !(dot(-direction, n) > 0.0)) { n = ng * (2.0 * dot(n, ng)) - n; }
+      if (!${MITSUBA} && !(dot(-direction, n) > 0.0)) { n = ng * (2.0 * dot(n, ng)) - n; }
       coatNormal = vec3f(dot(n, tangent), dot(n, bitangent), dot(n, ns));
       coatCos = dot(wo, coatNormal);
       if (!(coatCos > 0.0)) {
@@ -187,7 +186,7 @@ fn shadingAt(sp: SurfacePoint, glass: vec4f, ior: f32, thin: bool, direction: ve
       }
     }
   }
-  return Shading(true, Surface(sp.base, sp.metallic, alpha, specular, f0, albedo.x, albedo.y, mitsuba, transmission, select(ior, 1.0 / ior, inside), thin, through, coat.x, coat.y, coat.z, coat.w, coatNormal, sheen, sheenAlbedo, mirror, glassFilm, alphaX, albedo.z, reflects, crosses), tangent, bitangent, ns, ng, wo, bent);
+  return Shading(true, Surface(sp.base, sp.metallic, alpha, specular, f0, albedo.x, albedo.y, transmission, select(ior, 1.0 / ior, inside), thin, through, coat.x, coat.y, coat.z, coat.w, coatNormal, sheen, sheenAlbedo, mirror, glassFilm, alphaX, albedo.z, reflects, crosses), tangent, bitangent, ns, ng, wo, bent);
 }
 
 // What the surface sends towards wo of the light from wi (in world space), and the density of wi. A direction counts

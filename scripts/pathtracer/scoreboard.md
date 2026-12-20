@@ -1059,6 +1059,14 @@ one before it, 64 samples at 1280×720, six runs each way (rounds of one variant
   renderer before and after in one page); the time for a sample is +0.4% as a geometric mean, single scenes −1.2%
   to +2.8%, which is what two takes of one build differ by.
 - The light's kernel and the photons: nothing where they have nothing to do ("Caustics").
+- What only a comparison asks for (surfaces as Mitsuba draws them, independent random numbers) is behind an override
+  constant of its own (`COMPARING`), set from the options when the kernels are made. Read from the uniform block at
+  each of their twenty places, the two cost a sample 1.6% as a geometric mean: without that, glass balls −2.1%, lamp
+  balls −3.3%, shiny balls −1.0%, coat balls −0.4%, the open room −1.3%, sky balls −1.5% (64 samples at 1280×720,
+  three runs each way in turns, the medians). The images moved in the last bits, as with any change of what is
+  compiled: 8,114 to 272,103 of 921,600 pixels differ, 46 of them by over 1e-6 of their value and none by over 1e-2,
+  the means by at most 3.1e-8 %. `measure.ts probe` finds the shader's surfaces as near TypeScript's as before, each
+  kind from the kernel built for it.
 - **One scene, one shader, the same bits.** The same scene always gets the same kernels, so everything under "The
   same bits" holds. A scene drawn by kernels with every feature built in (`features: 'all'`) is not the same bits
   as by its own: no feature's code runs for it; the compiler rounds the rest differently once the code is there.

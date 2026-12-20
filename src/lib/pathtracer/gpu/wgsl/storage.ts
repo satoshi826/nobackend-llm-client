@@ -45,22 +45,22 @@ const PARAMS_FIELDS = {
   camRight: 'vec3f', height: 'u32',
   camUp: 'vec3f', samples: 'u32',
   camForward: 'vec3f', maxBounces: 'u32',
-  rrStart: 'u32', seed: 'u32', frame: 'u32', mitsuba: 'u32',
+  rrStart: 'u32', seed: 'u32', frame: 'u32',
+  // How many rows of the wavelengths' table away a photon's wavelength may be from that of the path that gathers it
+  // (FEATURE_CAUSTICS)
+  span: 'u32',
   // The light's kernel's: the first round of its stretch (LIGHT). Where the triangles' attributes start in the
   // tables' buffer, in vec4s
   firstRound: 'u32', attributes: 'u32',
   // What this dispatch advances: slots of the pool of paths (KERNEL), pixels (GUIDES), paths of the stretch (LIGHT)
   sliceStart: 'u32', sliceCount: 'u32',
-  // bit 0: independent random numbers (not the Sobol sequence). Bits 8 to 15: how many rows of the wavelengths' table
-  // away a photon's wavelength may be from that of the path that gathers it (FEATURE_CAUSTICS)
-  flags: 'u32',
   // The lens' radius and the distance of the plane it keeps sharp (FEATURE_LENS)
   lens: 'f32', focus: 'f32',
   // The paths the light's kernel sends for each pixel and sample (FEATURE_CAUSTICS)
   lightPaths: 'f32',
   // The photons of the sample's stretch of rounds (FEATURE_CAUSTICS): the radius they are gathered in, and what a
   // photon's light is worth there, 1 / (π radius² × the stretch's paths)
-  radius: 'f32', unused: 'u32', gatherScale: 'f32'
+  radius: 'f32', gatherScale: 'f32'
 } as const;
 /** The word each field of the uniform block starts at */
 export const PARAMS = offsets(PARAMS_FIELDS);
@@ -73,6 +73,13 @@ export const PARAMS_BYTES = 128;
 // code runs only for a material that uses it, but the compiler rounds the rest differently once it is there: built
 // with more features a scene's image differs in the last bits (measure.ts determinism says by how much).
 export const has = (feature: number): string => `(FEATURES & ${feature}u) != 0u`;
+
+/** The bits of COMPARING: what only a comparison asks for (RenderOptions.surface and sampler) */
+export const COMPARING = { mitsuba: 1, independent: 2 } as const;
+// The tests of those. COMPARING is set when the pipeline is made, as FEATURES is: read from the uniform block at each
+// of their twenty places instead, the two cost 1.6% of a sample's time (six scenes).
+export const MITSUBA = `((COMPARING & ${COMPARING.mitsuba}u) != 0u)`;
+export const INDEPENDENT = `((COMPARING & ${COMPARING.independent}u) != 0u)`;
 
 // The tables, the triangles and their attributes are arrays of vec4f. The text that reads a field of a record there
 // is made from where the record starts (an expression of the shader, in vec4s; '' for the tables' own start) and the
@@ -101,6 +108,8 @@ const ALONE = 32767;
 export const STORAGE = /* wgsl */ `
 // The FEATURE_ bits (prepare.ts) the shader is built with
 override FEATURES: u32 = 0u;
+// What a comparison has in place of the renderer's own (the COMPARING bits)
+override COMPARING: u32 = 0u;
 
 struct Params {
   ${members(PARAMS_FIELDS)},

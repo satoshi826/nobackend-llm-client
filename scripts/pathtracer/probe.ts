@@ -7,7 +7,7 @@ import { NONE, Tracer } from '../../src/lib/pathtracer/cpu/trace.ts';
 import { Renderer } from '../../src/lib/pathtracer/gpu/renderer.ts';
 import { uploadTextures } from '../../src/lib/pathtracer/gpu/scene.ts';
 import { FUNCTIONS } from '../../src/lib/pathtracer/gpu/wgsl/index.ts';
-import { PARAMS, PARAMS_BYTES } from '../../src/lib/pathtracer/gpu/wgsl/storage.ts';
+import { COMPARING, PARAMS, PARAMS_BYTES } from '../../src/lib/pathtracer/gpu/wgsl/storage.ts';
 import { environmentPdf, environmentRadiance, sampleEnvironment } from '../../src/lib/pathtracer/environment.ts';
 import { HEADER, LIGHT_WORDS, put } from '../../src/lib/pathtracer/layout.ts';
 import { ALL_FEATURES, FEATURE_ENVIRONMENT, FEATURE_PUNCTUAL, FEATURE_TRANSMISSION, prepareScene, readTables, type PreparedScene } from '../../src/lib/pathtracer/prepare.ts';
@@ -49,7 +49,7 @@ fn probeBsdf(@builtin(global_invocation_id) id: vec3u) {
   let coated = albedoAt(wo.z, sqrt(coat.y));
   // The sheen: its colour and roughness
   let sheen = input[id.x * 8u + 6u];
-  let surface = Surface(a.xyz, a.w, b.x, wi.w, f0, albedo.x, albedo.y, b.y != 0.0, g.x, g.y, g.z != 0.0, through, coat.x, coat.y, coated.x, coated.y, vec3f(0.0, 0.0, 1.0), sheen, entriesAt(wo.z, max(sheen.w, 0.07)).z, input[id.x * 8u + 7u].xyz, vec4f(0.0), input[id.x * 8u + 7u].w, albedo.z, a.xyz, vec3f(0.0));
+  let surface = Surface(a.xyz, a.w, b.x, wi.w, f0, albedo.x, albedo.y, g.x, g.y, g.z != 0.0, through, coat.x, coat.y, coated.x, coated.y, vec3f(0.0, 0.0, 1.0), sheen, entriesAt(wo.z, max(sheen.w, 0.07)).z, input[id.x * 8u + 7u].xyz, vec4f(0.0), input[id.x * 8u + 7u].w, albedo.z, a.xyz, vec3f(0.0));
   let e = evalBsdf(surface, wo.xyz, wi.xyz);
   output[id.x * 2u] = vec4f(e.value, e.pdf);
   output[id.x * 2u + 1u] = vec4f(sampleBsdf(surface, wo.xyz, b.z, b.w, wo.w), 0.0);
@@ -157,9 +157,9 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
     new Uint32Array(block)[PARAMS.attributes] = attributes;
     return { 0: buffer(block, 0x40 | 0x8), 1: buffer(scene.nodes), 2: buffer(new Float32Array(scene.triangles).buffer), 3: buffer(tables.buffer), 6: uploadTextures(device, scene.textures) };
   };
-  /** Runs one entry point over `count` cases and gives back what it wrote */
-  const run = async (entryPoint: string, count: number, outputFloats: number, resources: Record<number, GPUBuffer | GPUTextureView>): Promise<ArrayBuffer> => {
-    const pipeline = await device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint, constants: { FEATURES: ALL_FEATURES } } });
+  /** Runs one entry point over `count` cases and gives back what it wrote; `comparing`: the shader's COMPARING */
+  const run = async (entryPoint: string, count: number, outputFloats: number, resources: Record<number, GPUBuffer | GPUTextureView>, comparing = 0): Promise<ArrayBuffer> => {
+    const pipeline = await device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint, constants: { FEATURES: ALL_FEATURES, COMPARING: comparing } } });
     const out = buffer(outputFloats * 4);
     const bindings = device.createBindGroup({
       layout: pipeline.getBindGroupLayout(0),
@@ -224,7 +224,10 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
     // The metal's reflection: the base colour, or another on one in five
     bsdfIn.set(i % 5 === 3 ? [u(i, 25), u(i, 26), u(i, 27)] : [u(i, 2), u(i, 3), u(i, 4)], i * 32 + 28);
   }
-  const bsdfOut = new Float32Array(await run('probeBsdf', cases, cases * 8, { 3: buffer(withGlass.tables), 8: buffer(bsdfIn.buffer) }));
+  // Every other case is a surface as Mitsuba draws it: each from the kernel built so
+  const bsdfOn = { 3: buffer(withGlass.tables), 8: buffer(bsdfIn.buffer) };
+  const bsdfOwn = new Float32Array(await run('probeBsdf', cases, cases * 8, bsdfOn));
+  const bsdfMitsuba = new Float32Array(await run('probeBsdf', cases, cases * 8, bsdfOn, COMPARING.mitsuba));
   const f = (i: number): number => bsdfIn[i] ?? 0;
   let evalMax = 0;
   let sampleMax = 0;
@@ -242,6 +245,7 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
     const mirror = [f(b + 28), f(b + 29), f(b + 30)] as const;
     const alphaX = f(b + 31) === f(b + 4) ? undefined : f(b + 31);
     const surface = { coat, sheen, mirror, alphaX, baseColor: [f(b), f(b + 1), f(b + 2)] as const, metallic: f(b + 3), alpha: f(b + 4), specular: f(b + 15), f0: [f(b + 20), f(b + 21), f(b + 22)] as const, once, edge, mean, mitsuba: f(b + 5) !== 0, transmission: f(b + 16), eta, thin, through };
+    const bsdfOut = surface.mitsuba ? bsdfMitsuba : bsdfOwn;
     const expected = evalBsdf(surface, wo, [f(b + 12), f(b + 13), f(b + 14)]);
     [...expected.value, expected.pdf].forEach((x, k) => {
       evalMax = Math.max(evalMax, Math.abs((bsdfOut[i * 8 + k] ?? 0) - x) / Math.max(Math.abs(x), 1e-3));

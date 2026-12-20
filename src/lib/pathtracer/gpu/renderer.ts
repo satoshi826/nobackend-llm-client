@@ -26,7 +26,7 @@ import { KERNEL, WORK_BYTES } from './wgsl/kernels.ts';
 import { LIGHT } from './wgsl/light.ts';
 import { MAX_BOUNCES } from './wgsl/path.ts';
 import { PRESENT, SIZE } from './wgsl/present.ts';
-import { BLOCK, COUNTER_BYTES, COUNTERS, GROUP, MAX_GROUPS, PARAMS, PARAMS_BYTES, PATH_BYTES, PATH_HEADER_BYTES, STEP_OFFSET, STEP_WORDS } from './wgsl/storage.ts';
+import { BLOCK, COMPARING, COUNTER_BYTES, COUNTERS, GROUP, MAX_GROUPS, PARAMS, PARAMS_BYTES, PATH_BYTES, PATH_HEADER_BYTES, STEP_OFFSET, STEP_WORDS } from './wgsl/storage.ts';
 
 /** The most samples a pixel takes: its sum is a 32-bit float, and past this the last samples would be rounded away */
 export const MAX_SAMPLES = 65536;
@@ -132,8 +132,8 @@ interface CacheWork {
  * - the size of the image and of the pool of paths: the buffers (accum, paths, kernels.work, cache.cells, light.sums,
  *   and light.photons, whose size the paths the options ask of the light's kernel set too), empty in a new render
  *   or as a checkpoint has them, and the bindings that hold them;
- * - the features (renderFeatures): whether it has light and cache, and the pipelines (kernels.pipelines, cache.merge,
- *   light.pipeline);
+ * - the features (renderFeatures): whether it has light and cache, and with what the options compare with
+ *   (renderComparing) the pipelines (kernels.pipelines, cache.merge, light.pipeline);
  * - the camera: the key, whether the features have the lens, and light.start. The rest of the camera is in the
  *   uniform block, made for each call of render;
  * - the samples done: reached, step, choice, cache.merged, light.rounds.
@@ -150,8 +150,9 @@ interface Render {
   paths: GPUBuffer;
   /** What every kernel is bound to (group 0): the uniform block, the scene, the paths and the image */
   bindings: GPUBindGroup;
-  /** The features the kernels are built with: without the cache of light's once the render went on without it */
+  /** What the kernels are built with: the features, without the cache of light's once the render went on without it */
   features: number;
+  comparing: number;
   kernels: Kernels;
   /** Where the features have them; no cache of light either once a render that chooses ('auto') went on without it */
   light: LightWork | null;
@@ -169,14 +170,29 @@ interface Render {
 // GPUShaderStage, by its value in the specification (as in buffers.ts)
 const COMPUTE = 0x4;
 
-/** What is kept for a set of features, made when it is first asked for */
-function once<T>(kept: Map<number, T>, features: number, make: () => T): T {
-  let made = kept.get(features);
+/** What a pipeline is built with: the features, and what a comparison has in place of the renderer's own (COMPARING) */
+interface Built {
+  features: number;
+  comparing: number;
+}
+
+/** What is kept for what a pipeline is built with, made when it is first asked for */
+function once<T>(kept: Map<number, T>, { features, comparing }: Built, make: () => T): T {
+  const key = (features >>> 0) + comparing * 2 ** 32;
+  let made = kept.get(key);
   if (made === undefined) {
     made = make();
-    kept.set(features, made);
+    kept.set(key, made);
   }
   return made;
+}
+
+/** The constants a pipeline is made with */
+const constants = ({ features, comparing }: Built): Record<string, number> => ({ FEATURES: features >>> 0, COMPARING: comparing });
+
+/** What the options ask for to compare with */
+function renderComparing(options: RenderOptions): number {
+  return (options.surface === 'mitsuba' ? COMPARING.mitsuba : 0) | (options.sampler === 'independent' ? COMPARING.independent : 0);
 }
 
 /** The features a render's shader is built with: the scene's own, or what the options ask for in their place, and the camera's */
@@ -206,8 +222,7 @@ function paramsBlock(attributes: number, camera: Camera, options: RenderOptions)
   put(new Float32Array(block), 0, PARAMS, { camPos: basis.position, camRight: basis.right, camUp: basis.up, camForward: basis.forward, lens: basis.lens, focus: basis.focus, lightPaths: lightPaths(options) / (options.width * options.height) });
   put(new Uint32Array(block), 0, PARAMS, {
     width: options.width, height: options.height, samples: options.samples, maxBounces: Math.min(options.maxBounces, MAX_BOUNCES),
-    rrStart: options.rrStart, seed: options.seed, frame: options.frame, mitsuba: options.surface === 'mitsuba' ? 1 : 0,
-    attributes, flags: options.sampler === 'independent' ? 1 : 0
+    rrStart: options.rrStart, seed: options.seed, frame: options.frame, attributes
   });
   return block;
 }
@@ -233,8 +248,8 @@ export class Renderer {
   // The canvas the image is shown on (present), where the renderer was made with one
   private canvas: { context: GPUCanvasContext; pipeline: GPURenderPipeline } | null = null;
 
-  // For each set of features (prepare.ts) scenes have used: the pipelines, compiled when first asked for. Their
-  // shader is without what a scene does not use.
+  // For each set of features (prepare.ts) scenes have used, and each comparison asked for: the pipelines, compiled
+  // when first asked for. Their shader is without what a scene does not use.
   private readonly pipelines = new Map<number, Promise<Pipelines>>();
   private readonly guidePipelines = new Map<number, Promise<GPUComputePipeline>>();
   private readonly lightPipelines = new Map<number, Promise<GPUComputePipeline>>();
@@ -281,7 +296,7 @@ export class Renderer {
     const device = await adapter.requestDevice();
     const renderer = new Renderer(device);
     // The shader of the plainest scene, so that what is wrong with the shader shows here
-    await renderer.kernels(0);
+    await renderer.kernels({ features: 0, comparing: 0 });
     if (canvas) {
       const context = canvas.getContext('webgpu');
       if (!(context instanceof GPUCanvasContext)) throw new Error('The canvas gives no WebGPU context');
@@ -304,34 +319,34 @@ export class Renderer {
 
   // ---- For a set of features: the pipelines ----
 
-  /** The kernels for the features: the three and plan, and with the cache of light the one by which its cells take in */
-  private kernels(features: number): Promise<Pipelines> {
-    return once(this.pipelines, features, () => {
+  /** The kernels built with that: the three and plan, and with the cache of light the one by which its cells take in */
+  private kernels(built: Built): Promise<Pipelines> {
+    return once(this.pipelines, built, () => {
       const layout = this.device.createPipelineLayout({ bindGroupLayouts: [this.layout, this.workLayout] });
-      const one = (entryPoint: string): Promise<GPUComputePipeline> => this.device.createComputePipelineAsync({ layout, compute: { module: this.module, entryPoint, constants: { FEATURES: features >>> 0 } } });
-      const merge = (features & FEATURE_CACHE) !== 0 ? one('merge') : undefined;
+      const one = (entryPoint: string): Promise<GPUComputePipeline> => this.device.createComputePipelineAsync({ layout, compute: { module: this.module, entryPoint, constants: constants(built) } });
+      const merge = (built.features & FEATURE_CACHE) !== 0 ? one('merge') : undefined;
       return Promise.all([one('plan'), one('trace'), one('shade'), one('shadow'), merge]).then(([plan, trace, shade, shadow, merge]) => ({ plan, trace, shade, shadow, ...(merge ? { merge } : {}) }));
     });
   }
 
-  /** The guides' kernel for the features (wgsl/guides.ts) */
-  private guideKernel(features: number): Promise<GPUComputePipeline> {
-    return once(this.guidePipelines, features, () => {
+  /** The guides' kernel built with that (wgsl/guides.ts) */
+  private guideKernel(built: Built): Promise<GPUComputePipeline> {
+    return once(this.guidePipelines, built, () => {
       const module = (this.guideModule ??= this.device.createShaderModule({ code: FUNCTIONS + GUIDES }));
       return this.device.createComputePipelineAsync({
         layout: this.device.createPipelineLayout({ bindGroupLayouts: [this.layout] }),
-        compute: { module, entryPoint: 'guides', constants: { FEATURES: features >>> 0 } }
+        compute: { module, entryPoint: 'guides', constants: constants(built) }
       });
     });
   }
 
-  /** The light's kernel for the features (wgsl/light.ts) */
-  private lightKernel(features: number): Promise<GPUComputePipeline> {
-    return once(this.lightPipelines, features, () => {
+  /** The light's kernel built with that (wgsl/light.ts) */
+  private lightKernel(built: Built): Promise<GPUComputePipeline> {
+    return once(this.lightPipelines, built, () => {
       const module = (this.lightModule ??= this.device.createShaderModule({ code: FUNCTIONS + LIGHT }));
       return this.device.createComputePipelineAsync({
         layout: this.device.createPipelineLayout({ bindGroupLayouts: [this.layout, this.lightLayout] }),
-        compute: { module, entryPoint: 'light', constants: { FEATURES: features >>> 0 } }
+        compute: { module, entryPoint: 'light', constants: constants(built) }
       });
     });
   }
@@ -414,18 +429,19 @@ export class Renderer {
     const bindings = this.sceneBindings(scene, paths, accum);
     // A render taken up has the cache of light where the one that was stopped still had it
     const features = renderFeatures(scene.features, camera, options) & ~(from && !from.cache ? FEATURE_CACHE : 0);
-    const pipelines = await this.kernels(features);
+    const comparing = renderComparing(options);
+    const pipelines = await this.kernels({ features, comparing });
     // There where the features have the cache of light
     const { merge } = pipelines;
     // The kernels without the cache are compiled meanwhile: there when the render chooses against it
-    if (merge && chooses(options.cache) && !from?.choice) void this.kernels(features & ~FEATURE_CACHE);
-    const light = (features & FEATURE_CAUSTICS) !== 0 ? await this.lightWork(options, features, gatherStart(scene.links, camera, options), from?.light) : null;
+    if (merge && chooses(options.cache) && !from?.choice) void this.kernels({ features: features & ~FEATURE_CACHE, comparing });
+    const light = (features & FEATURE_CAUSTICS) !== 0 ? await this.lightWork(options, { features, comparing }, gatherStart(scene.links, camera, options), from?.light) : null;
     const cache = merge ? { cells: storageBuffer(device, 'the cache of light', cacheBytes(pool), from?.cache?.cells), merge, merged: from?.cache?.merged ?? 0 } : null;
     const work = storageBuffer(device, 'what the kernels leave for each other', pool * WORK_BYTES);
     const kernels = { pipelines, work, bindings: this.workBindings(work, light?.photons, cache?.cells) };
     // The counters a checkpoint's paths begin with
     const counted = (counter: number): number => (from ? new DataView(from.paths.buffer, from.paths.byteOffset).getUint32(counter * 4, true) : 0);
-    return { scene, key, pixels, pool, accum, paths, bindings, features, kernels, light, cache, reached: from?.reached ?? 0, step: from?.step ?? null, choice: from?.choice ?? null, dropped: counted(COUNTERS.dropped), cutoff: counted(COUNTERS.cutoff) };
+    return { scene, key, pixels, pool, accum, paths, bindings, features, comparing, kernels, light, cache, reached: from?.reached ?? 0, step: from?.step ?? null, choice: from?.choice ?? null, dropped: counted(COUNTERS.dropped), cutoff: counted(COUNTERS.cutoff) };
   }
 
   /** Frees a render's buffers */
@@ -455,9 +471,9 @@ export class Renderer {
    * The light's kernel's part of a new render: its buffers, empty or as the checkpoint has them. `start`: the radius
    * of its first stretch.
    */
-  private async lightWork(options: RenderOptions, features: number, start: number, from?: Checkpoint['light']): Promise<LightWork> {
+  private async lightWork(options: RenderOptions, built: Built, start: number, from?: Checkpoint['light']): Promise<LightWork> {
     const { device } = this;
-    const pipeline = this.lightKernel(features);
+    const pipeline = this.lightKernel(built);
     const paths = lightPaths(options);
     const stretch = stretchRounds(options);
     const sums = storageBuffer(device, "the light's sums", sumBytes(options.width * options.height), from?.sums);
@@ -483,7 +499,7 @@ export class Renderer {
     const words = new Uint32Array(block);
     const floats = new Float32Array(block);
     floats[PARAMS.radius] = radius;
-    words[PARAMS.flags] = (at(words, PARAMS.flags) & 0xff) | (span << 8);
+    words[PARAMS.span] = span;
     floats[PARAMS.gatherScale] = scale;
     if (!fresh) return 0;
     const dispatches = await this.photons(current.bindings, light, block, first, schedule);
@@ -656,7 +672,7 @@ export class Renderer {
     if (!choice.kept) {
       current.features &= ~FEATURE_CACHE;
       const { work } = current.kernels;
-      current.kernels = { pipelines: await this.kernels(current.features), work, bindings: this.workBindings(work, current.light?.photons) };
+      current.kernels = { pipelines: await this.kernels(current), work, bindings: this.workBindings(work, current.light?.photons) };
       cache.cells.destroy();
       current.cache = null;
     }
@@ -675,7 +691,7 @@ export class Renderer {
     const pixels = options.width * options.height;
     const uploaded = this.upload(scene);
     // (the first surface has nothing of the light's kernel's nor of the cache of light's: one kernel with or without them)
-    const pipeline = await this.guideKernel(renderFeatures(uploaded.features, camera, options) & ~(FEATURE_CAUSTICS | FEATURE_CAUSTIC_LAMPS | FEATURE_CACHE));
+    const pipeline = await this.guideKernel({ features: renderFeatures(uploaded.features, camera, options) & ~(FEATURE_CAUSTICS | FEATURE_CAUSTIC_LAMPS | FEATURE_CACHE), comparing: renderComparing(options) });
     const out = storageBuffer(device, 'the guides', pixels * 32);
     // The layout's path buffer: the guides keep no paths, only its counters
     const paths = storageBuffer(device, 'the counters', PATH_HEADER_BYTES + PATH_BYTES);

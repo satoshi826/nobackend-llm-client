@@ -2,7 +2,7 @@
 import { ALBEDO_SIZE, GLASS, GLASS_IORS, GLASS_IOR_STEP, GLASS_SIZE } from '../../albedo.ts';
 import { HEADER } from '../../layout.ts';
 import { FEATURE_ANISOTROPY, FEATURE_COAT, FEATURE_COAT_NORMAL, FEATURE_DIFFUSE_TRANSMISSION, FEATURE_IRIDESCENCE, FEATURE_METAL, FEATURE_SHEEN, FEATURE_SPECULAR, FEATURE_TRANSMISSION } from '../../prepare.ts';
-import { has } from './storage.ts';
+import { MITSUBA, has } from './storage.ts';
 
 export const BSDF = /* wgsl */ `
 // ---- the surface (cpu/bsdf.ts)
@@ -20,8 +20,6 @@ struct Surface {
   // weighed by (1 - cos)^5 at the facet (albedo.ts)
   once: f32,
   edge: f32,
-  // Mitsuba's surface: its masking-shadowing, and the light that meets a second facet lost
-  mitsuba: bool,
   // The share of the dielectric that is glass
   transmission: f32,
   // Glass: the index of refraction on the far side over the one on wo's side
@@ -147,7 +145,7 @@ fn sheenLobe(roughness: f32, cosO: f32, cosI: f32, cosH: f32) -> f32 {
 fn regain(s: Surface, f0: f32) -> f32 {
   let each = f0 + (1.0 - f0) / 21.0;
   let again = each * s.mean / (1.0 - each * (1.0 - s.mean));
-  return select(1.0 + again * (1.0 - s.once) / s.once, 1.0, s.mitsuba);
+  return select(1.0 + again * (1.0 - s.once) / s.once, 1.0, ${MITSUBA});
 }
 
 // The share of the light from wo that the dielectric's shiny layer reflects, over all directions
@@ -241,7 +239,7 @@ fn chances(s: Surface) -> vec2f {
 }
 
 // What gives back the light that meets a second facet of the clear coat, which reflects 4% head-on
-fn coatRegain(s: Surface) -> f32 { return select(1.0 + 0.04 * s.coat * (1.0 - s.coatOnce) / s.coatOnce, 1.0, s.mitsuba); }
+fn coatRegain(s: Surface) -> f32 { return select(1.0 + 0.04 * s.coat * (1.0 - s.coatOnce) / s.coatOnce, 1.0, ${MITSUBA}); }
 
 // The share of the light from wo that the clear coat reflects, over all directions
 fn coatAlbedo(s: Surface) -> f32 { return s.coat * (0.04 * (s.coatOnce - s.coatEdge) + s.coatEdge) * coatRegain(s); }
@@ -291,7 +289,7 @@ fn evalBsdf(s: Surface, wo: vec3f, wi: vec3f) -> Bsdf {
     let d = s.coatAlpha * s.coatAlpha / (PI * k * k);
     let lo = lambda(s.coatAlpha, vec3f(0.0, 0.0, co));
     let li = lambda(s.coatAlpha, vec3f(0.0, 0.0, ci));
-    let g2 = select(1.0 / (1.0 + lo + li), 1.0 / ((1.0 + lo) * (1.0 + li)), s.mitsuba);
+    let g2 = select(1.0 / (1.0 + lo + li), 1.0 / ((1.0 + lo) * (1.0 + li)), ${MITSUBA});
     let fresnel = pow(max(1.0 - dot(wo, h), 0.0), 5.0);
     shine = s.coat * (0.04 + 0.96 * fresnel) * d * g2 * coatRegain(s) / (4.0 * co);
     pdf = d / ((1.0 + lo) * 4.0 * co);
@@ -323,7 +321,7 @@ fn evalUnder(s: Surface, wo: vec3f, wi: vec3f) -> Bsdf {
   let lo = lambdaOf(s, wo);
   let li = lambdaOf(s, wi);
   let g1 = 1.0 / (1.0 + lo);
-  let g2 = select(1.0 / (1.0 + lo + li), g1 / (1.0 + li), s.mitsuba);
+  let g2 = select(1.0 / (1.0 + lo + li), g1 / (1.0 + li), ${MITSUBA});
   let chance = chances(s);
   var opaque = 1.0 - metallic;
   var glass = 0.0;
@@ -332,7 +330,7 @@ fn evalUnder(s: Surface, wo: vec3f, wi: vec3f) -> Bsdf {
   if (${has(FEATURE_TRANSMISSION)}) {
     glass = opaque * s.transmission;
     opaque *= 1.0 - s.transmission;
-    if (!s.mitsuba) { kept = 1.0 / s.through; }
+    if (!${MITSUBA}) { kept = 1.0 / s.through; }
   }
 
   if (wi.z < 0.0) {
@@ -345,7 +343,7 @@ fn evalUnder(s: Surface, wo: vec3f, wi: vec3f) -> Bsdf {
       let k = h.z * h.z * (alpha * alpha - 1.0) + 1.0;
       let d = alpha * alpha / (PI * k * k);
       let seen = 1.0 + lambda(alpha, wo);
-      let shadowed = select(1.0 / (seen + lambda(alpha, wi)), 1.0 / (seen * (1.0 + lambda(alpha, wi))), s.mitsuba);
+      let shadowed = select(1.0 / (seen + lambda(alpha, wi)), 1.0 / (seen * (1.0 + lambda(alpha, wi))), ${MITSUBA});
       let wall = thinWall(s, wo.z);
       return Bsdf(wall.through * (glass * d * shadowed * kept / (4.0 * wo.z)), chance.y * (1.0 - wall.chance) * d / (seen * 4.0 * wo.z));
     }
@@ -381,11 +379,11 @@ fn evalUnder(s: Surface, wo: vec3f, wi: vec3f) -> Bsdf {
   let fresnel = pow(max(1.0 - dot(wo, h), 0.0), 5.0);
   let facets = d * g2 / (4.0 * wo.z);
   var mirrors = metallic * (s.mirror + (vec3f(1.0) - s.mirror) * fresnel) * facets;
-  if (${has(FEATURE_METAL)} && !s.mitsuba) { mirrors *= vec3f(regain(s, s.mirror.x), regain(s, s.mirror.y), regain(s, s.mirror.z)); }
+  if (${has(FEATURE_METAL)} && !${MITSUBA}) { mirrors *= vec3f(regain(s, s.mirror.x), regain(s, s.mirror.y), regain(s, s.mirror.z)); }
   var mirrored = 0.0;
   if (${has(FEATURE_TRANSMISSION)} && glass > 0.0) {
     // Glass reflects by the facet the light meets, a thin wall of it as a smooth one would (thinWall)
-    let regained = select(1.0 / select(s.through, s.once, s.thin), 1.0, s.mitsuba);
+    let regained = select(1.0 / select(s.through, s.once, s.thin), 1.0, ${MITSUBA});
     let cosine = dot(wo, h);
     if (s.thin) {
       let wall = thinWall(s, wo.z);
@@ -406,7 +404,7 @@ fn evalUnder(s: Surface, wo: vec3f, wi: vec3f) -> Bsdf {
     // the layer does not reflect of all the light from wo, so the two together give back what they get. (Mitsuba's
     // surface: glTF's mix as written, the rest by the facet the light meets.)
     let layer = s.f0 + (vec3f(s.specular) - s.f0) * fresnel;
-    let under = select(vec3f(1.0) - layerAlbedo(s), vec3f(1.0) - layer, s.mitsuba);
+    let under = select(vec3f(1.0) - layerAlbedo(s), vec3f(1.0) - layer, ${MITSUBA});
     let regained = vec3f(regain(s, s.f0.x), regain(s, s.f0.y), regain(s, s.f0.z));
     return Bsdf(opaque * (colour * under * diffuse + layer * regained * facets) + mirrors, pdf);
   }

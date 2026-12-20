@@ -26,6 +26,8 @@ export class MeshData {
   activeUv = 0;
   /** Custom normals, three numbers per corner (an imported mesh has them); empty when there are none */
   customNormals: number[] = [];
+  /** What is selected, per vertex, edge and face; none: all of it, as a new primitive has it */
+  select: { vert: boolean[]; edge: boolean[]; face: boolean[] } | undefined;
 
   get vertCount(): number {
     return this.co.length / 3;
@@ -62,6 +64,7 @@ export class MeshData {
     m.uvLayers = this.uvLayers.map((l) => ({ name: l.name, uv: [...l.uv] }));
     m.activeUv = this.activeUv;
     m.customNormals = [...this.customNormals];
+    if (this.select) m.select = { vert: [...this.select.vert], edge: [...this.select.edge], face: [...this.select.face] };
     return m;
   }
 

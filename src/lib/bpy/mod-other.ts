@@ -1,6 +1,6 @@
-// The smaller modifiers: Triangulate, Weld, Displace (by strength, without a texture), Simple Deform and Smooth, as
+// The smaller modifiers: Triangulate, Weld, Displace (by strength, without a texture), Simple Deform, Smooth, Edge Split and Screw, as
 // Blender 5.3 computes them
-import { at, f32, length, sub, type Vec3 } from './math';
+import { at, dot, f32, length, sub, type Vec3 } from './math';
 import { MeshData } from './mesh';
 import type { Settings } from './modifiers';
 import { triangulate } from './polyfill';
@@ -172,5 +172,124 @@ export function smooth(me: MeshData, s: Settings): MeshData {
       out.setVert(v, p);
     }
   }
+  return out;
+}
+
+/** Edge Split: the faces around a vertex split into fans at sharp edges (marked, or over the angle); each fan past the first gets its own copy of the vertex */
+export function edgeSplit(me: MeshData, s: Settings): MeshData {
+  const byAngle = s.bool('use_edge_angle');
+  const bySharp = s.bool('use_edge_sharp');
+  const cosLimit = Math.cos(s.num('split_angle'));
+  const normals = Array.from({ length: me.faceCount }, (_, f) => me.faceNormal(f));
+  const key = (a: number, b: number) => (a < b ? `${a},${b}` : `${b},${a}`);
+  const edgeFaces = new Map<string, number[]>();
+  for (let f = 0; f < me.faceCount; f++) {
+    const vs = me.faceVerts(f);
+    vs.forEach((v, i) => {
+      const k = key(v, at(vs, (i + 1) % vs.length));
+      edgeFaces.set(k, [...(edgeFaces.get(k) ?? []), f]);
+    });
+  }
+  const sharpKeys = new Set<string>();
+  for (let e = 0; e < me.edges.length / 2; e++) if (me.sharpEdge[e]) sharpKeys.add(key(at(me.edges, e * 2), at(me.edges, e * 2 + 1)));
+  const split = (k: string) => {
+    const fs = edgeFaces.get(k) ?? [];
+    if (fs.length !== 2) return true;
+    if (bySharp && sharpKeys.has(k)) return true;
+    if (!byAngle) return false;
+    const [a, b] = fs.map((f): Vec3 => normals[f] ?? [0, 0, 0]);
+    return a !== undefined && b !== undefined && dot(a, b) < cosLimit;
+  };
+  // Corners by vertex, then fans: corners joined across an edge that is not split
+  const out = me.copy();
+  const cornersOf = new Map<number, number[]>();
+  for (let l = 0; l < me.loopCount; l++) cornersOf.set(at(me.loopVert, l), [...(cornersOf.get(at(me.loopVert, l)) ?? []), l]);
+  const faceOf = (l: number) => {
+    let f = 0;
+    while (f + 1 < me.faceCount && at(me.loopStart, f + 1) <= l) f++;
+    return f;
+  };
+  for (const [v, corners] of cornersOf) {
+    const fan = new Map<number, number>();
+    let fans = 0;
+    for (const c of corners) {
+      if (fan.has(c)) continue;
+      const id = fans++;
+      const stack = [c];
+      fan.set(c, id);
+      while (stack.length) {
+        const l = stack.pop() ?? 0;
+        const f = faceOf(l);
+        const vs = me.faceVerts(f);
+        const i = vs.indexOf(v);
+        for (const w of [at(vs, (i + 1) % vs.length), at(vs, (i + vs.length - 1) % vs.length)]) {
+          const k = key(v, w);
+          if (split(k)) continue;
+          for (const g of edgeFaces.get(k) ?? []) {
+            if (g === f) continue;
+            const gl = at(me.loopStart, g) + me.faceVerts(g).indexOf(v);
+            if (!fan.has(gl)) {
+              fan.set(gl, id);
+              stack.push(gl);
+            }
+          }
+        }
+      }
+    }
+    const copies = [v];
+    for (let i = 1; i < fans; i++) {
+      copies.push(out.vertCount);
+      out.co.push(...me.vert(v));
+    }
+    for (const [l, id] of fan) out.loopVert[l] = at(copies, id);
+  }
+  out.select = undefined;
+  out.calcEdges();
+  return out;
+}
+
+/** Screw: the profile turned about an axis of the object, in steps, rising by the screw offset, as many times as the iterations */
+export function screw(me: MeshData, s: Settings): MeshData {
+  const axis = 'XYZ'.indexOf(s.str('axis'));
+  const steps = Math.max(1, Math.round(s.num('steps')));
+  const iterations = Math.max(1, Math.round(s.num('iterations')));
+  const angle = s.num('angle');
+  const offset = s.num('screw_offset');
+  const flip = s.bool('use_normal_flip');
+  const n = me.vertCount;
+  const closed = Math.abs(Math.abs(angle) - 2 * Math.PI) < 1e-6 && offset === 0 && iterations === 1;
+  const rings = closed ? steps : steps * iterations + 1;
+  const out = new MeshData();
+  const total = angle * iterations;
+  for (let k = 0; k < rings; k++) {
+    const t = (total * k) / (steps * iterations);
+    const c = Math.cos(t);
+    const sn = Math.sin(t);
+    const rise = (offset * iterations * k) / (steps * iterations);
+    for (let v = 0; v < n; v++) {
+      const p = me.vert(v);
+      const [a, b] = axis === 0 ? [1, 2] : axis === 1 ? [2, 0] : [0, 1];
+      const q: Vec3 = [...p];
+      q[a] = at(p, a) * c - at(p, b) * sn;
+      q[b] = at(p, a) * sn + at(p, b) * c;
+      q[axis] = at(p, axis) + rise;
+      out.co.push(f32(q[0]), f32(q[1]), f32(q[2]));
+    }
+  }
+  const smooth = s.bool('use_smooth_shade');
+  for (let k = 0; k < (closed ? rings : rings - 1); k++) {
+    const k1 = (k + 1) % rings;
+    for (let e = 0; e < me.edges.length / 2; e++) {
+      const v1 = at(me.edges, e * 2);
+      const v2 = at(me.edges, e * 2 + 1);
+      const quad = [k * n + v1, k * n + v2, k1 * n + v2, k1 * n + v1];
+      out.loopStart.push(out.loopVert.length);
+      out.loopTotal.push(4);
+      out.loopVert.push(...(flip !== angle < 0 ? quad.reverse() : quad));
+      out.sharpFace.push(!smooth);
+      out.materialIndex.push(0);
+    }
+  }
+  out.calcEdges();
   return out;
 }

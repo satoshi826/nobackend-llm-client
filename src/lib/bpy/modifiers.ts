@@ -11,7 +11,7 @@ import { array } from './mod-array';
 import { solidify } from './mod-solidify';
 import { boolean } from './mod-boolean';
 import { bevelModifier } from './bevel';
-import { displace, simpleDeform, smooth, triangulateModifier, weldModifier } from './mod-other';
+import { displace, edgeSplit, screw, simpleDeform, smooth, triangulateModifier, weldModifier } from './mod-other';
 
 export interface PropRna {
   t: 'bool' | 'int' | 'float' | 'str' | 'enum' | 'ptr';
@@ -84,7 +84,9 @@ export const MODIFIERS = new Map<string, ModifierType>([
   ['WELD', { fixed: { vertex_group: VG, mode: 'Use ALL.', loose_edges: 'Leave it off.' }, apply: weldModifier }],
   ['DISPLACE', { fixed: { texture: 'Displace by strength alone, or move the vertices with bmesh.', vertex_group: VG, }, apply: displace }],
   ['SIMPLE_DEFORM', { fixed: { origin: 'Place the object at the deform origin.', vertex_group: VG, lock_x: 'Leave it off.', lock_y: 'Leave it off.', lock_z: 'Leave it off.' }, apply: simpleDeform }],
-  ['SMOOTH', { fixed: { vertex_group: VG }, apply: smooth }]
+  ['SMOOTH', { fixed: { vertex_group: VG }, apply: smooth }],
+  ['EDGE_SPLIT', { fixed: {}, apply: edgeSplit }],
+  ['SCREW', { fixed: { object: 'Turn about the object\'s own axis.', use_object_screw_offset: 'Leave it off.', use_normal_calculate: 'Leave it off.', use_merge_vertices: 'Merge with a Weld modifier after it.', use_stretch_u: 'Leave it off.', use_stretch_v: 'Leave it off.' }, apply: screw }]
 ]);
 
 /** Blender's names for a new modifier of a type */

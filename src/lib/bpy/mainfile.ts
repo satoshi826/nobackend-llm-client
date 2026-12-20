@@ -77,7 +77,7 @@ function encode(blend: Blend, v: unknown): unknown {
   if (v === null || typeof v !== 'object') return v;
   if (v instanceof ID) return ref(blend, v);
   if (v instanceof MeshData) return { $mesh: encodeMesh(v) };
-  if (v instanceof ShaderNode) return { $node: { name: v.name, idname: v.idname, location: v.location, inputs: [...v.inputs] } };
+  if (v instanceof ShaderNode) return { $node: { name: v.name, idname: v.idname, location: v.location, inputs: [...v.inputs], props: [...v.props], ...(v.ramp ? { ramp: v.ramp } : {}) } };
   if (v instanceof Map) {
     const entries: [unknown, unknown][] = [...v.entries()];
     return { $map: entries.map(([k, x]) => [k, encode(blend, x)]) };
@@ -196,7 +196,19 @@ function restore(blend: Blend, data: Json): void {
       node.location = [loc[0] ?? 0, loc[1] ?? 0];
       for (const e of arr(n.inputs)) {
         const [k, x] = arr(e);
-        if (typeof k === 'string' && (typeof x === 'number' || typeof x === 'boolean' || Array.isArray(x))) node.inputs.set(k, Array.isArray(x) ? x.map((y) => numOr(y, 0)) : x);
+        if (typeof k === 'string' && (typeof x === 'number' || typeof x === 'boolean' || typeof x === 'string' || Array.isArray(x))) node.inputs.set(k, Array.isArray(x) ? x.map((y) => numOr(y, 0)) : x);
+      }
+      for (const e of arr(n.props)) {
+        const [k, x] = arr(e);
+        if (typeof k === 'string' && node.props.has(k)) node.props.set(k, x);
+      }
+      if (n.ramp !== undefined && node.ramp) {
+        const r = obj(n.ramp);
+        node.ramp = {
+          stops: arr(r.stops).map((x) => ({ position: numOr(obj(x).position, 0), color: arr(obj(x).color).map((y) => numOr(y, 0)) })),
+          interpolation: String(r.interpolation),
+          colorMode: String(r.colorMode)
+        };
       }
       return node;
     }

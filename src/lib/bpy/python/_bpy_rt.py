@@ -345,6 +345,11 @@ class ShaderNode(bpy_struct):
     _colls = ("inputs", "outputs")
 
 
+class ColorRamp(bpy_struct):
+    __slots__ = ()
+    _colls = ("elements",)
+
+
 class MeshUVLoopLayer(bpy_struct):
     __slots__ = ()
     _colls = ("data",)
@@ -701,6 +706,7 @@ TYPES = {
     "ViewLayer": ViewLayer,
     "NodeTree": NodeTree,
     "ShaderNode": ShaderNode,
+    "ColorRamp": ColorRamp,
     "MeshUVLoopLayer": MeshUVLoopLayer,
     "MeshPolygon": MeshPolygon,
     "BMesh": BMesh,

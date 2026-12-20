@@ -179,6 +179,6 @@ bpy.ops.export_scene.gltf(filepath="/tmp/plain.glb")
 bpy.ops.wm.open_mainfile(filepath="/tmp/plain.glb")
 me = bpy.data.objects["Cube"].data
 result = [sorted(o.name for o in bpy.data.objects), len(me.vertices), len(me.polygons), bpy.data.objects["Cube"].rotation_mode]`);
-    expect(r).toEqual([['Camera', 'Cube', 'Light'], 24, 12, 'QUATERNION']);
+    expect(r).toEqual([['Cube'], 24, 12, 'QUATERNION']);
   });
 });

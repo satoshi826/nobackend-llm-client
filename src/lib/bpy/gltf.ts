@@ -5,7 +5,7 @@ import { at, decompose, f32, invert as decomposeInvert, mul, quatToMat, type Mat
 import type { MeshData } from './mesh';
 import { evaluatedMesh } from './modifiers';
 import { triangulate } from './polyfill';
-import { Camera, Light, Material, Mesh, type Blend, type Obj } from './scene';
+import { Camera, Light, linkedInput, Material, Mesh, type Blend, type Obj } from './scene';
 
 export interface ExportOptions {
   format: 'GLB' | 'GLTF_SEPARATE';
@@ -121,7 +121,12 @@ export interface ExportedFile {
 /** Exports the scene; the main file's name is given for the separate buffer's URI */
 export function exportGltf(blend: Blend, opt: ExportOptions, binName: string): ExportedFile[] {
   const w = new Writer();
-  const objects = blend.sceneObjects().filter((o) => (!opt.useSelection || blend.viewLayer.selected.has(o)) && (!opt.useVisible || (!o.hidden && !o.hideViewport)));
+  // A camera or light is left out when cameras or lights are not exported, as Blender's exporter does: its children
+  // become roots
+  const objects = blend
+    .sceneObjects()
+    .filter((o) => (!opt.useSelection || blend.viewLayer.selected.has(o)) && (!opt.useVisible || (!o.hidden && !o.hideViewport)))
+    .filter((o) => !(o.type === 'CAMERA' && !opt.cameras) && !(o.type === 'LIGHT' && !opt.lights));
   const exported = new Set(objects);
   const nodes: Json[] = [];
   const meshes: Json[] = [];
@@ -310,8 +315,12 @@ function primitives(me: MeshData, slots: (Material | null)[], opt: ExportOptions
   return out;
 }
 
+/** A Principled BSDF input's value; none when a link feeds it, which the exporter then leaves to glTF's default */
 function socket(m: Material, name: string): number | number[] | boolean | undefined {
-  return m.surfaceBsdf()?.inputs.get(name);
+  const bsdf = m.surfaceBsdf();
+  if (!bsdf || linkedInput(m, bsdf, name)) return undefined;
+  const v = bsdf.inputs.get(name);
+  return typeof v === 'string' ? undefined : v;
 }
 const num = (v: unknown, d: number) => (typeof v === 'number' ? v : d);
 const vec = (v: unknown, d: number[]) => (Array.isArray(v) ? v.map((x) => num(x, 0)) : d);
@@ -320,14 +329,30 @@ const vec = (v: unknown, d: number[]) => (Array.isArray(v) ? v.map((x) => num(x,
 function materialJson(m: Material, opt: ExportOptions, used: Set<string>): Json {
   const json: Json = {};
   const bsdf = m.surfaceBsdf();
+  const emitter = m.surfaceNode('ShaderNodeEmission');
+  if (!bsdf && emitter) {
+    // An Emission shader as the surface: emissive only, on black
+    if (!m.useBackfaceCulling) json.doubleSided = true;
+    const color = linkedInput(m, emitter, 'Color') ? [1, 1, 1] : vec(emitter.inputs.get('Color'), [1, 1, 1, 1]).slice(0, 3);
+    const strength = linkedInput(m, emitter, 'Strength') ? 1 : num(emitter.inputs.get('Strength'), 1);
+    json.emissiveFactor = strength > 1 ? color : color.map((c) => c * strength);
+    if (strength > 1) {
+      json.extensions = { KHR_materials_emissive_strength: { emissiveStrength: strength } };
+      used.add('KHR_materials_emissive_strength');
+    }
+    json.name = m.name;
+    json.pbrMetallicRoughness = { baseColorFactor: [0, 0, 0, 1] };
+    return json;
+  }
   if (!bsdf) {
     json.name = m.name;
     return json;
   }
-  const base = vec(socket(m, 'Base Color'), [0.8, 0.8, 0.8, 1]);
+  // A linked input has no value here: its factor is left out, glTF's default (1)
+  const base = vec(socket(m, 'Base Color'), [1, 1, 1, 1]);
   const alpha = num(socket(m, 'Alpha'), 1);
-  const metallic = num(socket(m, 'Metallic'), 0);
-  const roughness = num(socket(m, 'Roughness'), 0.5);
+  const metallic = num(socket(m, 'Metallic'), 1);
+  const roughness = num(socket(m, 'Roughness'), 1);
   const emission = vec(socket(m, 'Emission Color'), [1, 1, 1, 1]);
   const strength = num(socket(m, 'Emission Strength'), 0);
   const ext: Json = {};

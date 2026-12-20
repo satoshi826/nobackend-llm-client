@@ -207,6 +207,7 @@ export class BMesh {
       v.index = i;
       m.co.push(v.co[0], v.co[1], v.co[2]);
     });
+    m.select = { vert: vs.map((v) => v.select), edge: this.edges.all.map((e) => e.select), face: this.faces.all.map((f) => f.select) };
     this.edges.all.forEach((e, i) => {
       e.index = i;
       m.edges.push(e.v1.index, e.v2.index);
@@ -229,15 +230,20 @@ export class BMesh {
   fromMesh(m: MeshData): void {
     const vs: BMVert[] = [];
     for (let i = 0; i < m.vertCount; i++) vs.push(this.newVert(m.vert(i)));
+    vs.forEach((v, i) => (v.select = m.select?.vert[i] ?? true));
     for (const l of m.uvLayers) if (!this.uvLayers.includes(l.name)) this.uvLayers.push(l.name);
     for (let e = 0; e < m.edges.length / 2; e++) {
       const a = vs[at(m.edges, e * 2)];
       const b = vs[at(m.edges, e * 2 + 1)];
-      if (a && b) this.newEdge(a, b, false).smooth = !m.sharpEdge[e];
+      if (!a || !b) continue;
+      const edge = this.newEdge(a, b, false);
+      edge.smooth = !m.sharpEdge[e];
+      edge.select = m.select?.edge[e] ?? true;
     }
     for (let f = 0; f < m.faceCount; f++) {
       const face = this.newFace(m.faceVerts(f).map((i) => vs[i]).filter((v): v is BMVert => v !== undefined), false);
       face.smooth = !m.sharpFace[f];
+      face.select = m.select?.face[f] ?? true;
       face.materialIndex = at(m.materialIndex, f);
       const s = at(m.loopStart, f);
       for (const l of m.uvLayers) face.uv.set(l.name, l.uv.slice(s * 2, (s + at(m.loopTotal, f)) * 2));

@@ -3,6 +3,7 @@
 // them (32-bit floats), so what a script reads back is what Blender would give it
 import { at, decompose, eulerToMat, f32, f32v, identity, invert, matToEuler, mul, quatToMat, scaling, translation, type Mat4, type Quat, type Vec3 } from './math';
 import { MeshData } from './mesh';
+import NODES from './shader-nodes.json';
 
 export type PyError = 'TypeError' | 'ValueError' | 'RuntimeError' | 'AttributeError' | 'KeyError' | 'ReferenceError' | 'IndexError' | 'NotImplementedError';
 
@@ -36,55 +37,65 @@ export class Mesh extends ID {
 }
 
 /** The inputs of the Principled BSDF node a new material has, with Blender 5.3's defaults */
-export const PRINCIPLED_INPUTS: [string, 'RGBA' | 'VALUE' | 'VECTOR' | 'BOOLEAN', number | boolean | number[]][] = [
-  ['Base Color', 'RGBA', [0.8, 0.8, 0.8, 1]],
-  ['Metallic', 'VALUE', 0],
-  ['Roughness', 'VALUE', 0.5],
-  ['IOR', 'VALUE', 1.5],
-  ['Alpha', 'VALUE', 1],
-  ['Thin Wall', 'BOOLEAN', false],
-  ['Normal', 'VECTOR', [0, 0, 0]],
-  ['Weight', 'VALUE', 0],
-  ['Diffuse Roughness', 'VALUE', 0],
-  ['Subsurface Weight', 'VALUE', 0],
-  ['Subsurface Radius', 'VECTOR', [1, 0.2, 0.1]],
-  ['Subsurface Scale', 'VALUE', 0.005],
-  ['Subsurface IOR', 'VALUE', 1.4],
-  ['Subsurface Anisotropy', 'VALUE', 0],
-  ['Specular IOR Level', 'VALUE', 0.5],
-  ['Specular Tint', 'RGBA', [1, 1, 1, 1]],
-  ['Anisotropic', 'VALUE', 0],
-  ['Anisotropic Rotation', 'VALUE', 0],
-  ['Tangent', 'VECTOR', [0, 0, 0]],
-  ['Transmission Weight', 'VALUE', 0],
-  ['Transmission Dispersion Scale', 'VALUE', 0],
-  ['Transmission Dispersion Abbe Number', 'VALUE', 20],
-  ['Coat Weight', 'VALUE', 0],
-  ['Coat Roughness', 'VALUE', 0.03],
-  ['Coat IOR', 'VALUE', 1.5],
-  ['Coat Tint', 'RGBA', [1, 1, 1, 1]],
-  ['Coat Normal', 'VECTOR', [0, 0, 0]],
-  ['Sheen Weight', 'VALUE', 0],
-  ['Sheen Roughness', 'VALUE', 0.5],
-  ['Sheen Tint', 'RGBA', [1, 1, 1, 1]],
-  ['Emission Color', 'RGBA', [1, 1, 1, 1]],
-  ['Emission Strength', 'VALUE', 0],
-  ['Thin Film Thickness', 'VALUE', 0],
-  ['Thin Film IOR', 'VALUE', 1.33]
-];
 
-export type SocketValue = number | boolean | number[];
+export type SocketValue = number | boolean | number[] | string;
 
-/** A shader node of a material's tree: so far the two a new material has */
+/** A socket of a node type: its name, identifier, Blender's socket type, its default and whether it is off */
+export interface SocketType {
+  n: string;
+  id: string;
+  t: string;
+  d?: SocketValue;
+  off?: boolean;
+}
+/** A shader node type as Blender 5.3 makes one (shader-nodes.json, read from Blender) */
+export interface ShaderNodeType {
+  type: string;
+  name: string;
+  world: boolean;
+  inputs: SocketType[];
+  outputs: SocketType[];
+  props: Record<string, { t: string; d: unknown; items?: string[] }>;
+}
+export const NODE_TYPES: Record<string, ShaderNodeType | undefined> = NODES;
+
+/** A stop of a color ramp */
+export interface RampStop {
+  position: number;
+  color: number[];
+}
+
+/** A shader node of a material's or world's tree: its inputs' values by identifier, and its settings */
 export class ShaderNode {
   inputs = new Map<string, SocketValue>();
+  props = new Map<string, unknown>();
+  /** A Color Ramp node's stops, with its interpolation */
+  ramp: { stops: RampStop[]; interpolation: string; colorMode: string } | undefined;
   location: [number, number] = [0, 0];
   name: string;
   readonly idname: string;
+  readonly kind: ShaderNodeType;
   constructor(name: string, idname: string) {
     this.name = name;
     this.idname = idname;
+    const kind = NODE_TYPES[idname];
+    if (!kind) throw new BpyError('RuntimeError', `Node type ${idname} undefined`);
+    this.kind = kind;
+    for (const s of kind.inputs) if (s.d !== undefined) this.inputs.set(s.id, typeof s.d === 'number' ? f32(s.d) : Array.isArray(s.d) ? f32v(s.d) : s.d);
+    for (const [k, p] of Object.entries(kind.props)) this.props.set(k, typeof p.d === 'number' && p.t === 'float' ? f32(p.d) : p.d);
+    if (idname === 'ShaderNodeValToRGB') this.ramp = { stops: [{ position: 0, color: [0, 0, 0, 1] }, { position: 1, color: [1, 1, 1, 1] }], interpolation: 'LINEAR', colorMode: 'RGB' };
   }
+}
+
+/** A tree's nodes and links, as materials and worlds have them */
+export interface NodeTree {
+  nodes: ShaderNode[];
+  links: NodeLink[];
+}
+
+/** Whether an input of a node has a link into it */
+export function linkedInput(t: NodeTree, n: ShaderNode, socket: string): boolean {
+  return t.links.some((l) => l.to === n && l.toSocket === socket);
 }
 
 export class Material extends ID {
@@ -101,7 +112,6 @@ export class Material extends ID {
   constructor() {
     super();
     const bsdf = new ShaderNode('Principled BSDF', 'ShaderNodeBsdfPrincipled');
-    for (const [name, , v] of PRINCIPLED_INPUTS) bsdf.inputs.set(name, typeof v === 'object' ? f32v([...v]) : typeof v === 'number' ? f32(v) : v);
     bsdf.location = [10, 300];
     const output = new ShaderNode('Material Output', 'ShaderNodeOutputMaterial');
     output.location = [300, 300];
@@ -110,9 +120,13 @@ export class Material extends ID {
   }
   /** The Principled BSDF that feeds the output's surface, as the glTF exporter finds it */
   surfaceBsdf(): ShaderNode | undefined {
+    return this.surfaceNode('ShaderNodeBsdfPrincipled');
+  }
+  /** The node of this type that feeds the output's surface */
+  surfaceNode(idname: string): ShaderNode | undefined {
     const out = this.nodes.find((n) => n.idname === 'ShaderNodeOutputMaterial');
     const link = this.links.find((l) => l.to === out && l.toSocket === 'Surface');
-    return link && link.from.idname === 'ShaderNodeBsdfPrincipled' ? link.from : undefined;
+    return link && link.from.idname === idname ? link.from : undefined;
   }
 }
 
@@ -170,8 +184,6 @@ export class World extends ID {
     super();
     const bg = new ShaderNode('Background', 'ShaderNodeBackground');
     bg.inputs.set('Color', f32v([0.05, 0.05, 0.05, 1]));
-    bg.inputs.set('Strength', 1);
-    bg.inputs.set('Weight', 0);
     bg.location = [-200, 100];
     const output = new ShaderNode('World Output', 'ShaderNodeOutputWorld');
     output.location = [200, 100];
@@ -187,13 +199,6 @@ export interface NodeLink {
   toSocket: string;
 }
 
-/** The sockets a node has beyond its valued inputs, and its outputs */
-export const NODE_SOCKETS: Record<string, { inputs: string[]; outputs: string[]; type: string }> = {
-  ShaderNodeBsdfPrincipled: { inputs: [], outputs: ['BSDF'], type: 'BSDF_PRINCIPLED' },
-  ShaderNodeOutputMaterial: { inputs: ['Surface', 'Volume', 'Displacement', 'Thickness'], outputs: [], type: 'OUTPUT_MATERIAL' },
-  ShaderNodeBackground: { inputs: [], outputs: ['Background'], type: 'BACKGROUND' },
-  ShaderNodeOutputWorld: { inputs: ['Surface', 'Volume'], outputs: [], type: 'OUTPUT_WORLD' }
-};
 
 export class Collection extends ID {
   readonly kind = 'collections';

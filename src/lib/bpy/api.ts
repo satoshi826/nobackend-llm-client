@@ -8,10 +8,11 @@ import { MeshData } from './mesh';
 import { applyModifier, evalContext, evaluatedMesh, MODIFIER_NAMES, MODIFIER_RNA, MODIFIERS, newModifier, type PropRna } from './modifiers';
 import { createCircle, createCone, createCube, createGrid, createIcosphere, createUvSphere, torusMesh, type Fill } from './primitives';
 import { factorySettings } from './startup';
-import { NODE_SOCKETS, BpyError, Blend, Camera, Collection, ID, Light, Material, Mesh, Obj, PRINCIPLED_INPUTS, Scene, ShaderNode, unsupported, World, type IdKind, type LightType, type Modifier, type ObjectData } from './scene';
+import { BpyError, NODE_TYPES, linkedInput, type NodeLink, type NodeTree, type SocketType, Blend, Camera, Collection, ID, Light, Material, Mesh, Obj, Scene, ShaderNode, unsupported, World, type IdKind, type LightType, type Modifier, type ObjectData } from './scene';
 import { spin } from './spin';
 import { duplicate, extrudeFaceRegion } from './extrude';
 import { bevel } from './bevel';
+import { editOps, fillLoops, flushSelect } from './edit';
 import { RNA } from './rna';
 
 export interface Ref {
@@ -139,6 +140,13 @@ export class Session {
     }
     if (Array.isArray(v)) return v.map((x) => this.arg(x));
     return v;
+  }
+  /** A NodeSocket a script passed: its node, its index and whether it is an output */
+  private socketRef(v: unknown): { node: ShaderNode; i: number; j: number } | undefined {
+    const r = isRecord(v) && isRecord(v.$r) ? v.$r : undefined;
+    if (!r || r.t !== 'NodeSocket') return undefined;
+    const node = this.arg(v);
+    return node instanceof ShaderNode && typeof r.i === 'number' ? { node, i: r.i, j: r.j === 1 ? 1 : 0 } : undefined;
   }
   private obj(v: unknown, what: string): Obj {
     const o = this.arg(v);
@@ -359,7 +367,7 @@ export class Session {
           },
           index: { get: (_o, r) => r.i ?? 0 },
           normal: { get: (o, r) => (o instanceof Mesh ? this.math('Vector', o.data.vertexNormals()[r.i ?? 0] ?? [0, 0, 0]) : null) },
-          select: { get: () => true, set: () => undefined },
+          select: selectProp('vert'),
           hide: { get: () => false }
         };
       case 'MeshPolygon':
@@ -387,7 +395,7 @@ export class Session {
           normal: { get: (o, r) => (o instanceof Mesh ? this.math('Vector', o.data.faceNormal(r.i ?? 0).map(f32)) : null) },
           center: { get: (o, r) => (o instanceof Mesh ? this.math('Vector', o.data.faceCenter(r.i ?? 0).map(f32)) : null) },
           area: { get: (o, r) => (o instanceof Mesh ? f32(meshFaceArea(o.data, r.i ?? 0)) : 0) },
-          select: { get: () => true, set: () => undefined },
+          select: selectProp('face'),
           hide: { get: () => false }
         };
       case 'MeshEdge':
@@ -399,7 +407,7 @@ export class Session {
             get: (o, r) => (o instanceof Mesh ? !!o.data.sharpEdge[r.i ?? 0] : false),
             set: (o, v, r) => o instanceof Mesh && (o.data.sharpEdge[r.i ?? 0] = bool(v, 'use_edge_sharp'))
           },
-          select: { get: () => true, set: () => undefined }
+          select: selectProp('edge')
         };
       case 'MeshLoop':
         return {
@@ -458,7 +466,7 @@ export class Session {
           name: { get: (o) => (o instanceof ShaderNode ? o.name : ''), set: (o, v) => o instanceof ShaderNode && (o.name = str(v, 'name')) },
           label: { get: () => '' },
           bl_idname: { get: (o) => (o instanceof ShaderNode ? o.idname : '') },
-          type: { get: (o) => (o instanceof ShaderNode ? (NODE_SOCKETS[o.idname]?.type ?? '') : '') },
+          type: { get: (o) => (o instanceof ShaderNode ? o.kind.type : '') },
           location: {
             get: (o, r) => (o instanceof ShaderNode ? this.math('Vector', [...o.location], [r, 'location']) : null),
             set: (o, v) => {
@@ -466,38 +474,93 @@ export class Session {
               const a = floats(v, 2, 'location');
               o.location = [at(a, 0), at(a, 1)];
             }
-          }
-        };
-      case 'NodeSocket':
-        return {
-          name: { get: (_o, r) => socketName(_o, r) },
-          identifier: { get: (_o, r) => socketName(_o, r) },
-          enabled: { get: (o, r) => socketName(o, r) !== 'Weight' && socketName(o, r) !== 'Subsurface IOR' },
-          is_linked: { get: (o, r) => (o instanceof ShaderNode ? this.isLinked(o, socketName(o, r), r.j === 1) : false) },
-          type: {
+          },
+          color_ramp: {
             get: (o, r) => {
-              const v = o instanceof ShaderNode && r.j !== 1 ? o.inputs.get(socketName(o, r)) : undefined;
-              const p = o instanceof ShaderNode && o.idname === 'ShaderNodeBsdfPrincipled' ? PRINCIPLED_INPUTS.find(([n]) => n === socketName(o, r))?.[1] : undefined;
-              return p ?? (Array.isArray(v) ? (v.length === 4 ? 'RGBA' : 'VECTOR') : typeof v === 'number' ? 'VALUE' : typeof v === 'boolean' ? 'BOOLEAN' : 'SHADER');
+              if (!(o instanceof ShaderNode) || !o.ramp) throw missing(o instanceof ShaderNode ? o.idname : 'ShaderNode', 'color_ramp');
+              return this.ref(o, 'ColorRamp', r.i);
             }
           },
-          default_value: {
-            get: (o, r) => {
-              if (!(o instanceof ShaderNode) || r.j === 1) throw missing('NodeSocketShader', 'default_value');
-              const v = o.inputs.get(socketName(o, r));
-              if (v === undefined) throw missing('NodeSocketShader', 'default_value');
-              return Array.isArray(v) ? this.math(v.length === 4 ? 'Array' : 'Vector', [...v], [r, 'default_value']) : v;
-            },
+          ...nodeSettingProps()
+        };
+      case 'ColorRamp':
+        return {
+          interpolation: {
+            get: (o) => (o instanceof ShaderNode ? (o.ramp?.interpolation ?? '') : ''),
+            set: (o, v) => o instanceof ShaderNode && o.ramp && (o.ramp.interpolation = enumOf(v, ['EASE', 'CARDINAL', 'LINEAR', 'B_SPLINE', 'CONSTANT'], 'interpolation'))
+          },
+          color_mode: {
+            get: (o) => (o instanceof ShaderNode ? (o.ramp?.colorMode ?? '') : ''),
+            set: (o, v) => o instanceof ShaderNode && o.ramp && (o.ramp.colorMode = enumOf(v, ['RGB', 'HSV', 'HSL'], 'color_mode'))
+          }
+        };
+      case 'ColorRampElement': {
+        const stop = (o: unknown, r: Ref) => (o instanceof ShaderNode ? o.ramp?.stops[r.i ?? 0] : undefined);
+        return {
+          position: {
+            get: (o, r) => stop(o, r)?.position ?? 0,
             set: (o, v, r) => {
-              if (!(o instanceof ShaderNode)) return;
-              const name = socketName(o, r);
-              const old = o.inputs.get(name);
-              if (old === undefined) throw missing('NodeSocketShader', 'default_value');
-              if (Array.isArray(old)) o.inputs.set(name, floats(v, old.length, `${name} default_value`));
-              else if (typeof old === 'boolean') o.inputs.set(name, bool(v, 'default_value'));
-              else o.inputs.set(name, f32(num(v, 'default_value')));
+              const s = stop(o, r);
+              if (!s || !(o instanceof ShaderNode) || !o.ramp) return;
+              s.position = f32(Math.min(1, Math.max(0, num(v, 'position'))));
+              // Blender keeps the stops in order of position
+              o.ramp.stops.sort((a, b) => a.position - b.position);
+            }
+          },
+          color: {
+            get: (o, r) => this.math('Array', [...(stop(o, r)?.color ?? [0, 0, 0, 1])], [r, 'color']),
+            set: (o, v, r) => {
+              const s = stop(o, r);
+              if (s) s.color = floats(v, 4, 'color').map(f32);
+            }
+          },
+          alpha: {
+            get: (o, r) => stop(o, r)?.color[3] ?? 1,
+            set: (o, v, r) => {
+              const s = stop(o, r);
+              if (s) s.color[3] = f32(num(v, 'alpha'));
             }
           }
+        };
+      }
+      case 'NodeSocket': {
+        const sock = (o: unknown, r: Ref) => socketOf(o, r);
+        return {
+          name: { get: (o, r) => sock(o, r)?.n ?? '' },
+          identifier: { get: (o, r) => sock(o, r)?.id ?? '' },
+          enabled: { get: (o, r) => !sock(o, r)?.off },
+          is_output: { get: (_o, r) => r.j === 1 },
+          is_linked: { get: (o, r) => (o instanceof ShaderNode ? this.isLinked(o, sock(o, r)?.id ?? '', r.j === 1) : false) },
+          type: { get: (o, r) => sock(o, r)?.t ?? '' },
+          node: { get: (o) => (o instanceof ShaderNode ? this.ref(o, 'ShaderNode') : null) },
+          default_value: {
+            get: (o, r) => {
+              const s = sock(o, r);
+              if (!(o instanceof ShaderNode) || !s || s.d === undefined) throw missing(`NodeSocket${s?.t === 'SHADER' ? 'Shader' : ''}`, 'default_value');
+              const v = r.j === 1 ? s.d : o.inputs.get(s.id);
+              if (v === undefined) throw missing('NodeSocket', 'default_value');
+              return Array.isArray(v) ? this.math(v.length === 3 && s.t !== 'RGBA' ? 'Vector' : 'Array', [...v], [r, 'default_value']) : v;
+            },
+            set: (o, v, r) => {
+              const s = sock(o, r);
+              if (!(o instanceof ShaderNode) || !s || r.j === 1) return;
+              const old = o.inputs.get(s.id);
+              if (old === undefined) throw missing('NodeSocketShader', 'default_value');
+              if (Array.isArray(old)) o.inputs.set(s.id, floats(v, old.length, `${s.n} default_value`).map(f32));
+              else if (typeof old === 'boolean') o.inputs.set(s.id, bool(v, 'default_value'));
+              else if (typeof old === 'string') o.inputs.set(s.id, str(v, 'default_value'));
+              else o.inputs.set(s.id, s.t === 'INT' ? int(v, 'default_value') : f32(num(v, 'default_value')));
+            }
+          }
+        };
+      }
+      case 'NodeLink':
+        return {
+          from_node: { get: (o) => (isLink(o) ? this.ref(o.from, 'ShaderNode') : null) },
+          to_node: { get: (o) => (isLink(o) ? this.ref(o.to, 'ShaderNode') : null) },
+          from_socket: { get: (o) => (isLink(o) ? this.ref(o.from, 'NodeSocket', o.from.kind.outputs.findIndex((x) => x.id === o.fromSocket), 1) : null) },
+          to_socket: { get: (o) => (isLink(o) ? this.ref(o.to, 'NodeSocket', o.to.kind.inputs.findIndex((x) => x.id === o.toSocket), 0) : null) },
+          is_valid: { get: () => true }
         };
       case 'Camera':
         return {
@@ -805,8 +868,12 @@ export class Session {
     return {};
   }
   private isLinked(n: ShaderNode, socket: string, output: boolean): boolean {
-    for (const m of [...this.blend.materials, ...this.blend.worlds]) for (const l of m.links) if (output ? l.from === n && l.fromSocket === socket : l.to === n && l.toSocket === socket) return true;
-    return false;
+    const t = this.treeOf(n);
+    return !!t && (output ? t.links.some((l) => l.from === n && l.fromSocket === socket) : linkedInput(t, n, socket));
+  }
+  /** The material or world whose tree holds the node */
+  private treeOf(n: ShaderNode): Material | World | undefined {
+    return [...this.blend.materials, ...this.blend.worlds].find((m) => m.nodes.includes(n));
   }
 
   /** The object's bounding box size in its own axes, before scale */
@@ -928,10 +995,7 @@ export class Session {
             if (o instanceof Material) {
               const c = this.blend.newMaterial(o.name);
               Object.assign(c, { diffuseColor: [...o.diffuseColor], metallic: o.metallic, roughness: o.roughness, useBackfaceCulling: o.useBackfaceCulling, blendMethod: o.blendMethod });
-              c.nodes.forEach((n, i) => {
-                const src = o.nodes[i];
-                if (src) for (const [k, v] of src.inputs) n.inputs.set(k, Array.isArray(v) ? [...v] : v);
-              });
+              Object.assign(c, copyTree(o));
               return this.wrap(c);
             }
             throw unsupported(`${t}.copy()`, 'Make a new one with bpy.data.*.new instead.');
@@ -1145,6 +1209,11 @@ export class Session {
   private collection(ref: Ref, name: string, op: string, args: unknown[]): Json {
     const items = this.collItems(ref, name);
     const a = args.map((x) => this.arg(x));
+    // By name, else by identifier (a node socket's)
+    const find = (list: unknown[], key: string) => {
+      const i = list.findIndex((x) => items.key(x) === key);
+      return i >= 0 || !items.alias ? i : list.findIndex((x) => items.alias?.(x) === key);
+    };
     switch (op) {
       case 'len':
         return items.list().length;
@@ -1160,35 +1229,34 @@ export class Session {
           return items.wrap(x);
         }
         const key = str(k, 'key');
-        const i = list.findIndex((x) => items.key(x) === key);
+        const i = find(list, key);
         if (i < 0) throw new BpyError('KeyError', `'bpy_prop_collection[key]: key "${key}" not found'`);
         return items.wrap(list[i]);
       }
       case 'get': {
         const key = str(a[0], 'key');
-        const hit = items.list().find((x) => items.key(x) === key);
+        const hit = items.list()[find(items.list(), key)];
         return hit === undefined ? (args[1] ?? null) : items.wrap(hit);
       }
       case 'find': {
-        const key = str(a[0], 'key');
-        return items.list().findIndex((x) => items.key(x) === key);
+        return find(items.list(), str(a[0], 'key'));
       }
       case 'keys':
         return items.list().map((x) => items.key(x));
       case 'contains': {
         const k = a[0];
-        return typeof k === 'string' ? items.list().some((x) => items.key(x) === k) : items.list().includes(k);
+        return typeof k === 'string' ? find(items.list(), k) >= 0 : items.list().includes(k);
       }
       default: {
         const fn = items.ops?.[op];
         if (!fn) throw missing(`bpy_prop_collection (${name})`, op);
         this.dirty = true;
-        return fn(a, {});
+        return fn(a, {}, args);
       }
     }
   }
 
-  private collItems(ref: Ref, name: string): { list(): unknown[]; wrap(x: unknown): Json; key(x: unknown): string; ops?: Record<string, (a: unknown[], kw: Record<string, unknown>) => Json> } {
+  private collItems(ref: Ref, name: string): { list(): unknown[]; wrap(x: unknown): Json; key(x: unknown): string; alias?(x: unknown): string | undefined; ops?: Record<string, (a: unknown[], kw: Record<string, unknown>, raw: unknown[]) => Json> } {
     const target = ref.h === 0 ? null : this.resolve(ref);
     const idList = (kind: IdKind) => ({
       list: () => this.blend.list(kind),
@@ -1420,11 +1488,31 @@ export class Session {
       if (name === 'links') {
         return {
           list: () => target.links,
-          wrap: () => null,
+          wrap: (l) => (isLink(l) ? this.ref(l, 'NodeLink') : null),
           key: () => '',
           ops: {
-            new: () => {
-              throw unsupported('Adding shader node links', 'Set the inputs of the default "Principled BSDF" node instead.');
+            new: (_a, _kw, raw) => {
+              const [from, to] = [this.socketRef(raw[0]), this.socketRef(raw[1])];
+              if (!from || !to) throw new BpyError('TypeError', 'NodeLinks.new(): error with argument 1, "input" - Function.input expected a NodeSocket type');
+              // Either order works, as in Blender: the output feeds the input
+              const [out, inp] = from.j === 1 ? [from, to] : [to, from];
+              if (out.j !== 1 || inp.j === 1 || !target.nodes.includes(out.node) || !target.nodes.includes(inp.node)) throw new BpyError('RuntimeError', 'Error: Same input/output direction of sockets');
+              const fromSocket = out.node.kind.outputs[out.i]?.id ?? '';
+              const toSocket = inp.node.kind.inputs[inp.i]?.id ?? '';
+              // An input takes one link: a new one replaces it
+              target.links = target.links.filter((l) => !(l.to === inp.node && l.toSocket === toSocket));
+              const link: NodeLink = { from: out.node, fromSocket, to: inp.node, toSocket };
+              target.links.push(link);
+              return this.ref(link, 'NodeLink');
+            },
+            remove: (a) => {
+              const l = this.arg(a[0]);
+              target.links = target.links.filter((x) => x !== l);
+              return null;
+            },
+            clear: () => {
+              target.links = [];
+              return null;
             }
           }
         };
@@ -1435,22 +1523,66 @@ export class Session {
         key: (n) => (n instanceof ShaderNode ? n.name : ''),
         ops: {
           new: (a) => {
-            throw unsupported(`Shader node '${typeof a[0] === 'string' ? a[0] : '?'}'`, 'Set the inputs of the default "Principled BSDF" node (nodes["Principled BSDF"].inputs[...].default_value) instead.');
+            const type = str(a[0], 'type');
+            const kind = NODE_TYPES[type];
+            if (!kind) throw new BpyError('RuntimeError', `Error: Node type ${type} undefined`);
+            const taken = new Set(target.nodes.map((n) => n.name));
+            let name = kind.name;
+            for (let k = 1; taken.has(name); k++) name = `${kind.name}.${String(k).padStart(3, '0')}`;
+            const n = new ShaderNode(name, type);
+            target.nodes.push(n);
+            return this.ref(n, 'ShaderNode');
           },
-          remove: () => {
-            throw unsupported('Removing shader nodes', 'Keep the default "Principled BSDF" and set its inputs.');
+          remove: (a) => {
+            const n = this.arg(a[0]);
+            if (!(n instanceof ShaderNode) || !target.nodes.includes(n)) throw new BpyError('RuntimeError', 'Error: Unable to locate node in node tree');
+            target.nodes = target.nodes.filter((x) => x !== n);
+            target.links = target.links.filter((l) => l.from !== n && l.to !== n);
+            return null;
           },
           clear: () => {
-            throw unsupported('Clearing shader nodes', 'Keep the default "Principled BSDF" and set its inputs.');
+            target.nodes = [];
+            target.links = [];
+            return null;
           }
         }
       };
     }
     if (target instanceof ShaderNode && (name === 'inputs' || name === 'outputs')) {
       const outputs = name === 'outputs';
-      const sockets = NODE_SOCKETS[target.idname];
-      const names = outputs ? (sockets?.outputs ?? []) : [...target.inputs.keys(), ...(sockets?.inputs ?? [])];
-      return { list: () => names.map((_, i) => i), wrap: (i) => this.ref(target, 'NodeSocket', typeof i === 'number' ? i : 0, outputs ? 1 : 0), key: (i) => (typeof i === 'number' ? (names[i] ?? '') : '') };
+      const sockets = outputs ? target.kind.outputs : target.kind.inputs;
+      return {
+        list: () => sockets.map((_, i) => i),
+        wrap: (i) => this.ref(target, 'NodeSocket', typeof i === 'number' ? i : 0, outputs ? 1 : 0),
+        key: (i) => (typeof i === 'number' ? (sockets[i]?.n ?? '') : ''),
+        alias: (i) => (typeof i === 'number' ? sockets[i]?.id : undefined)
+      };
+    }
+    if (target instanceof ShaderNode && name === 'elements' && target.ramp) {
+      const ramp = target.ramp;
+      return {
+        list: () => ramp.stops.map((_, i) => i),
+        wrap: (i) => this.ref(target, 'ColorRampElement', typeof i === 'number' ? i : 0),
+        key: () => '',
+        ops: {
+          new: (a) => {
+            if (ramp.stops.length >= 32) throw new BpyError('RuntimeError', 'Error: Unable to add element to colorband (limit 32)');
+            const position = f32(num(a[0], 'position'));
+            const color = rampColor(ramp.stops, position);
+            ramp.stops.push({ position, color });
+            ramp.stops.sort((x, y) => x.position - y.position);
+            return this.ref(target, 'ColorRampElement', ramp.stops.findIndex((x) => x.position === position && x.color === color));
+          },
+          remove: (_a, _kw, raw) => {
+            const e = isRecord(raw[0]) ? raw[0].$r : undefined;
+            const i = isRecord(e) && typeof e.i === 'number' ? e.i : -1;
+            if (ramp.stops.length <= 1) throw new BpyError('RuntimeError', 'Error: Unable to remove last element from colorband');
+            if (i < 0 || i >= ramp.stops.length) throw new BpyError('ValueError', 'Element not found in element collection or last element');
+            ramp.stops.splice(i, 1);
+            return null;
+          }
+        }
+      };
     }
     throw missing(ref.t, name);
   }
@@ -1678,12 +1810,65 @@ const refArg = (v: unknown): Ref => {
 
 const isModifier = (v: unknown): v is Modifier => isRecord(v) && typeof v.type === 'string' && v.settings instanceof Map;
 
-function socketName(o: unknown, r: Ref): string {
-  if (!(o instanceof ShaderNode)) return '';
-  const sockets = NODE_SOCKETS[o.idname];
-  if (r.j === 1) return sockets?.outputs[r.i ?? 0] ?? '';
-  const names = [...o.inputs.keys(), ...(sockets?.inputs ?? [])];
-  return names[r.i ?? 0] ?? '';
+/** The socket a NodeSocket ref names: an input, or an output when j is 1 */
+function socketOf(o: unknown, r: Ref): SocketType | undefined {
+  if (!(o instanceof ShaderNode)) return undefined;
+  return (r.j === 1 ? o.kind.outputs : o.kind.inputs)[r.i ?? 0];
+}
+
+/** A copy of a tree's nodes and links */
+function copyTree(t: NodeTree): NodeTree {
+  const map = new Map<ShaderNode, ShaderNode>();
+  const nodes = t.nodes.map((n) => {
+    const c = new ShaderNode(n.name, n.idname);
+    for (const [k, v] of n.inputs) c.inputs.set(k, Array.isArray(v) ? [...v] : v);
+    for (const [k, v] of n.props) c.props.set(k, v);
+    if (n.ramp) c.ramp = { ...n.ramp, stops: n.ramp.stops.map((s) => ({ position: s.position, color: [...s.color] })) };
+    c.location = [...n.location];
+    map.set(n, c);
+    return c;
+  });
+  const links = t.links.flatMap((l) => {
+    const from = map.get(l.from);
+    const to = map.get(l.to);
+    return from && to ? [{ ...l, from, to }] : [];
+  });
+  return { nodes, links };
+}
+
+/** The color a ramp gives at a position, as a new stop there takes it */
+function rampColor(stops: { position: number; color: number[] }[], p: number): number[] {
+  const after = stops.findIndex((s) => s.position >= p);
+  const b = stops[after];
+  const a = stops[after - 1];
+  if (!b) return [...(stops[stops.length - 1]?.color ?? [0, 0, 0, 1])];
+  if (!a || b.position === a.position) return [...b.color];
+  const t = (p - a.position) / (b.position - a.position);
+  return a.color.map((c, k) => f32(c + ((b.color[k] ?? 0) - c) * t));
+}
+
+const isLink = (v: unknown): v is NodeLink => isRecord(v) && v.from instanceof ShaderNode && v.to instanceof ShaderNode;
+
+/** The settings of every node type (shader-nodes.json): each node answers those of its own type */
+function nodeSettingProps(): Record<string, Prop> {
+  const names = new Set(Object.values(NODE_TYPES).flatMap((k) => Object.keys(k?.props ?? {})));
+  return Object.fromEntries(
+    [...names].map((k): [string, Prop] => [
+      k,
+      {
+        get: (o) => {
+          if (!(o instanceof ShaderNode) || !o.props.has(k)) throw missing(o instanceof ShaderNode ? o.idname : 'ShaderNode', k);
+          const v = o.props.get(k);
+          return typeof v === 'number' || typeof v === 'string' || typeof v === 'boolean' ? v : null;
+        },
+        set: (o, v) => {
+          const p = o instanceof ShaderNode ? o.kind.props[k] : undefined;
+          if (!(o instanceof ShaderNode) || !p) throw missing(o instanceof ShaderNode ? o.idname : 'ShaderNode', k);
+          o.props.set(k, p.t === 'enum' ? enumOf(v, p.items ?? [], k) : p.t === 'bool' ? bool(v, k) : p.t === 'int' ? int(v, k) : f32(num(v, k)));
+        }
+      }
+    ])
+  );
 }
 
 function allObjects(c: Collection): Obj[] {
@@ -1693,6 +1878,19 @@ function allObjects(c: Collection): Obj[] {
 }
 
 /** The error for a name: not supported when Blender 5.3 has it, Blender's own AttributeError when it does not */
+/** select of a mesh's vertex, edge or face */
+function selectProp(kind: 'vert' | 'edge' | 'face'): Prop {
+  return {
+    get: (o, r) => (o instanceof Mesh ? (o.data.select?.[kind][r.i ?? 0] ?? true) : false),
+    set: (o, v, r) => {
+      if (!(o instanceof Mesh)) return;
+      const d = o.data;
+      d.select ??= { vert: Array.from({ length: d.vertCount }, () => true), edge: Array.from({ length: d.edges.length / 2 }, () => true), face: Array.from({ length: d.faceCount }, () => true) };
+      d.select[kind][r.i ?? 0] = bool(v, 'select');
+    }
+  };
+}
+
 /** Blender's class of each modifier type */
 const MOD_CLASS: Record<string, string> = {
   MIRROR: 'MirrorModifier', ARRAY: 'ArrayModifier', SOLIDIFY: 'SolidifyModifier', BEVEL: 'BevelModifier', BOOLEAN: 'BooleanModifier', TRIANGULATE: 'TriangulateModifier',
@@ -1840,7 +2038,6 @@ const KNOWN_OP_MODULES = new Set(['object', 'mesh', 'wm', 'export_scene', 'impor
 function opHint(op: string): string {
   if (op.startsWith('mesh.')) return 'Edit meshes with bmesh instead (bmesh.new(), bm.from_mesh(obj.data), bmesh.ops, bm.to_mesh(obj.data)).';
   if (op.startsWith('transform.')) return 'Set obj.location, obj.rotation_euler and obj.scale instead, or move vertices with bmesh.ops.translate.';
-  if (op === 'object.mode_set') return 'Stay in object mode and edit meshes with bmesh.';
   return 'Use bpy.data and bmesh to do the same.';
 }
 
@@ -2055,11 +2252,38 @@ const OPERATORS: Record<string, OpFn> = {
     return any ? FINISHED : CANCELLED;
   },
   'object.mode_set': (s, a) => {
-    a.enum('mode', ['OBJECT', 'EDIT', 'POSE', 'SCULPT', 'VERTEX_PAINT', 'WEIGHT_PAINT', 'TEXTURE_PAINT', 'PARTICLE_EDIT', 'EDIT_GPENCIL', 'SCULPT_GPENCIL', 'PAINT_GPENCIL', 'WEIGHT_GPENCIL', 'VERTEX_GPENCIL', 'SCULPT_CURVES', 'PAINT_GREASE_PENCIL', 'SCULPT_GREASE_PENCIL', 'WEIGHT_GREASE_PENCIL', 'VERTEX_GREASE_PENCIL'], 'OBJECT', ['OBJECT']);
-    a.bool('toggle', false);
-    if (!s.blend.viewLayer.active) throw new BpyError('RuntimeError', 'Operator bpy.ops.object.mode_set.poll() failed, context is incorrect');
+    const mode = a.enum('mode', ['OBJECT', 'EDIT', 'POSE', 'SCULPT', 'VERTEX_PAINT', 'WEIGHT_PAINT', 'TEXTURE_PAINT', 'PARTICLE_EDIT', 'EDIT_GPENCIL', 'SCULPT_GPENCIL', 'PAINT_GPENCIL', 'WEIGHT_GPENCIL', 'VERTEX_GPENCIL', 'SCULPT_CURVES', 'PAINT_GREASE_PENCIL', 'SCULPT_GREASE_PENCIL', 'WEIGHT_GREASE_PENCIL', 'VERTEX_GREASE_PENCIL'], 'OBJECT', ['OBJECT', 'EDIT']);
+    const toggle = a.bool('toggle', false);
+    const o = s.blend.viewLayer.active;
+    if (!o) throw new BpyError('RuntimeError', 'Operator bpy.ops.object.mode_set.poll() failed, context is incorrect');
+    const want = toggle && mode === s.blend.mode ? 'OBJECT' : mode === 'EDIT' ? 'EDIT' : 'OBJECT';
+    if (want === 'EDIT') {
+      if (!(o.data instanceof Mesh)) throw unsupported(`Edit mode on a ${o.type.toLowerCase()} object`, 'Edit mode works on mesh objects only here.');
+      if (s.blend.mode !== 'EDIT') flushSelect(o.data.data);
+    }
+    s.blend.mode = want;
     return FINISHED;
   },
+  ...Object.fromEntries(
+    Object.entries(editOps).map(([name, run]): [string, OpFn] => [
+      `mesh.${name}`,
+      (s, a) => {
+        const o = s.blend.viewLayer.active;
+        if (s.blend.mode !== 'EDIT' || !(o?.data instanceof Mesh)) throw new BpyError('RuntimeError', `Operator bpy.ops.mesh.${name}.poll() failed, context is incorrect`);
+        const args: Record<string, string | number | boolean> = {};
+        if (name === 'select_all') args.action = a.enum('action', ['TOGGLE', 'SELECT', 'DESELECT', 'INVERT'], 'TOGGLE');
+        if (name === 'delete') args.type = a.enum('type', ['VERT', 'EDGE', 'FACE', 'EDGE_FACE', 'ONLY_FACE'], 'VERT');
+        if (name === 'remove_doubles') {
+          args.threshold = a.num('threshold', 0.0001);
+          a.bool('use_unselected', false);
+          a.bool('use_sharp_edge_from_normals', false);
+        }
+        const r = run(o.data.data, args);
+        if (r.info) s.messages.push(r.info);
+        return [r.result];
+      }
+    ])
+  ),
   'object.camera_add': (s, a) => {
     a.bool('enter_editmode', false);
     const cam = s.blend.newCamera('Camera');
@@ -2332,45 +2556,8 @@ const BMESH_OPS: Record<string, BmOpFn> = {
   },
   edgeloop_fill: (s, bm, a) => {
     const edges = a.elems('edges', BMEdge);
-    const mat = a.int('mat_nr', 0);
-    const smooth = a.bool('use_smooth', false);
-    const marked = new Set(edges);
-    const order: BMVert[] = edges.flatMap((e) => [e.v1, e.v2]);
-    const used = new Set<BMVert>();
-    const faces: BMFace[] = [];
-    for (const start of order) {
-      if (used.has(start)) continue;
-      const vs: BMVert[] = [];
-      let v = start;
-      let prev: BMEdge | undefined;
-      for (let guard = 0; guard <= marked.size; guard++) {
-        vs.push(v);
-        used.add(v);
-        const next = bm.edgesOfVert(v).find((e) => marked.has(e) && e !== prev);
-        if (!next) break;
-        prev = next;
-        v = next.v1 === v ? next.v2 : next.v1;
-        if (v === start) break;
-      }
-      if (vs.length < 3 || v !== start) throw new BpyError('RuntimeError', 'Select two or more edge loops');
-      // The faces already on these edges say which way round the new face runs
-      let votes = 0;
-      vs.forEach((x, i) => {
-        const y = vs[(i + 1) % vs.length];
-        for (const f of bm.faces.all) {
-          const k = f.verts.indexOf(x);
-          if (k >= 0 && f.verts[(k + 1) % f.verts.length] === y) votes++;
-          else if (k >= 0 && f.verts[(k + f.verts.length - 1) % f.verts.length] === y) votes--;
-        }
-      });
-      const run = votes > 0 ? [...vs].reverse() : vs;
-      const last = run[run.length - 1];
-      if (!last) continue;
-      const f = bm.newFace([last, ...run.slice(0, -1)], false, true);
-      f.materialIndex = mat;
-      f.smooth = smooth;
-      faces.push(f);
-    }
+    const faces = fillLoops(bm, edges, a.int('mat_nr', 0), a.bool('use_smooth', false));
+    if (!faces) throw new BpyError('RuntimeError', 'Select two or more edge loops');
     return { faces: faces.map((f) => s.bmRef(f)) };
   },
   duplicate: (s, bm, a) => {

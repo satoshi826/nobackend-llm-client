@@ -62,7 +62,7 @@ const bytesOf = async (c: Uint8Array | string | Blob | null | undefined): Promis
 export function shellOf(d: ShellDeps) {
   const limits = { stdout: scaled(STDOUT, d.scale, 800), stderr: scaled(STDERR, d.scale, 400), buffer: BUFFER };
   const conv = (): Conversation | undefined => conversations.value.find((c) => c.id === d.convId);
-  return async function shell(line: string, { missing, code, languages, curl, sees, signal }: ShellOptions): Promise<ShellCall> {
+  return async function shell(line: string, { missing, code, languages, curl, sees, signal, limitMs }: ShellOptions): Promise<ShellCall> {
     await ensureCatalog();
     const store = skillStore(d.skills);
     const skills = new Tree();
@@ -96,7 +96,8 @@ export function shellOf(d: ShellDeps) {
         },
         signal,
         reach: code === 'run' ? d.reach() : undefined,
-        conversationId: d.convId
+        conversationId: d.convId,
+        limitMs
       }
     );
     // What it read of files from outside the conversation makes its output data
@@ -106,12 +107,16 @@ export function shellOf(d: ShellDeps) {
       return e && kind && kind !== 'made' ? [e.path] : [];
     });
     const base = { code: r.code, stdout: r.stdout, stderr: r.stderr, cut: r.cut, outside: outsideRead, scripts: r.scripts, ...(r.reachesWeb ? { reachesWeb: true as const } : {}), ...(r.blocked ? { blocked: r.blocked } : {}), verdict: 'allow' as const, plans: [], apply: async () => ({ said: '', files: [] }) };
-    if (r.stopped || r.error) return { ...base, stopped: r.stopped ? stoppedText(r.stopped, r.limitMs, !!(r.stdout || r.stderr)) : r.error };
+    if (r.error) return { ...base, stopped: r.error };
+    // Cut off: what it changed until then is made as a whole line's changes are
+    const stopped = r.stopped ? { stopped: stoppedText(r.stopped, r.limitMs, !!(r.stdout || r.stderr)) } : {};
+    if (r.stopped && !r.changes.length) return { ...base, ...stopped };
     const checked = checkChanges(r.changes, st, d.paths());
-    if ('refused' in checked) return { ...base, refused: checked.refused };
+    if ('refused' in checked) return { ...base, ...stopped, refused: checked.refused };
     const before = async (id: string) => served.get(id) ?? bytes(id);
     return {
       ...base,
+      ...stopped,
       verdict: checked.verdict,
       plans: await plansOf(r.changes, entryIn(entry), before, d.usesOf),
       apply: () => apply(checked, st, { served, before, content, store }, d, conv())

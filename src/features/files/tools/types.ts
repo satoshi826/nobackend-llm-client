@@ -160,6 +160,8 @@ export interface ShellOptions {
   curl: boolean;
   sees: boolean;
   signal?: AbortSignal;
+  /** Its time limit when it runs no code, the model's ask (RUN_TIMEOUT_MS when none) */
+  limitMs?: number;
 }
 
 /** A command line the shell ran: what it printed, and what it changed as lib/file-access.ts's table takes it */
@@ -172,7 +174,10 @@ export interface ShellCall {
   cut: Cuts;
   /** The files it read that came from outside the conversation (uploaded or fetched), by their paths: its output is data */
   outside: string[];
-  /** Why it ended before its end (its time ran out, or the user stopped it), or why the shell failed: nothing changed */
+  /**
+   * Why it ended before its end (its time ran out, or the user stopped it: its changes until then are kept), or why
+   * the shell failed (nothing changed)
+   */
   stopped?: string;
   /** Why none of its changes can be made (the table refuses one): nothing changed */
   refused?: string;

@@ -36,7 +36,7 @@ export interface ShellRun {
   stderr: string;
   /** Where stdout or stderr, longer than the job's limits, was cut: `at` counts the characters kept before the gap */
   cut: Cuts;
-  /** None when it was stopped or failed */
+  /** None when it failed; when it was stopped, those made until then */
   changes: ShellChange[];
   /** What its python3 and node commands were given to run (none when it was stopped or failed) */
   scripts: CodeScript[];
@@ -69,17 +69,18 @@ function workerSource(): Promise<string> {
 /**
  * Run a command line in the sandbox, on job.tree. read gives the content of one of its files (throwing an error with
  * an Errno `code` when it cannot: ENOENT, EACCES …), asked as a command first reads the file. A line whose code runs
- * (job.code 'run') runs on the sandbox page of `reach`, with CODE_RUN_MS; conversationId: the conversation it runs
- * for, with which the requests its code makes that are fetched again are logged
+ * (job.code 'run') runs on the sandbox page of `reach`, with CODE_RUN_MS; another has limitMs (RUN_TIMEOUT_MS when not
+ * given); conversationId: the conversation it runs for, with which the requests its code makes that are fetched again
+ * are logged
  */
 export async function runShell(
   job: ShellJob,
-  { read, signal, reach, conversationId }: { read(entry: ShellEntry): Promise<Uint8Array>; signal?: AbortSignal; reach?: SandboxReach; conversationId?: string }
+  { read, signal, reach, conversationId, limitMs: asked }: { read(entry: ShellEntry): Promise<Uint8Array>; signal?: AbortSignal; reach?: SandboxReach; conversationId?: string; limitMs?: number }
 ): Promise<ShellRun> {
   const tree = new Tree(job.tree);
   const ch = new MessageChannel();
   const served = serveReads(ch.port1, tree, read, { pyodide: job.code === 'run' ? pyodideFiles : undefined, sqlite: sqliteFiles, gltf: gltfEngine, render: drawShot });
-  const limitMs = job.code === 'run' ? CODE_RUN_MS : RUN_TIMEOUT_MS;
+  const limitMs = job.code === 'run' ? CODE_RUN_MS : (asked ?? RUN_TIMEOUT_MS);
   if (job.code === 'run') dropSpares(reach ?? 'none');
   try {
     const r = await sandboxJob({ type: 'shell', source: await workerSource(), job }, { signal, transfer: [ch.port2], timeoutMs: limitMs, reach: job.code === 'run' ? reach : 'none', conversationId }, (d) => cleanResult(d, tree));
@@ -174,12 +175,18 @@ type Cleaned = Omit<ShellRun, 'read' | 'limitMs'>;
 const nothing = { code: 1, stdout: '', stderr: '', cut: {}, changes: [], scripts: [] };
 const unexpected = (what: string): Cleaned => ({ ...nothing, error: `The sandbox sent an unexpected result (${what}).` });
 
-/** A run's answer as the sandbox sent it, in its own shape only; one stopped keeps what it printed until then, if it came */
+/**
+ * A run's answer as the sandbox sent it, in its own shape only; one stopped keeps what it printed and changed until
+ * then, if that came
+ */
 export function cleanResult(d: Record<string, unknown>, tree: Tree): Cleaned {
   const stopped = stoppedOf(d);
   const blocked = cleanHosts(d.blocked);
   const sites = blocked.length ? { blocked } : {};
-  if (stopped) return { ...nothing, ...outputOf(d), stopped, ...sites };
+  if (stopped) {
+    const changes = cleanChanges(d.changes, tree);
+    return { ...nothing, ...outputOf(d), ...(typeof changes === 'string' ? {} : { changes }), stopped, ...sites };
+  }
   if (typeof d.error === 'string') return { ...nothing, error: d.error, ...sites };
   const out = outputOf(d);
   if (!out) return unexpected('its output');

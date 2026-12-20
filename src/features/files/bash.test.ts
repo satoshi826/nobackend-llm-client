@@ -35,6 +35,9 @@ vi.mock('../../../sandbox/sqlite-engine', async (original) => {
   return { ...m, loadSqlite: async () => m.sqlEngine(await init()) };
 });
 
+/** The time limit the last line was given, and whether the next is cut off at it (once it has run, as a slow line would be) */
+const timing: { limitMs?: number; cutNext: boolean } = { cutNext: false };
+
 /** Whether Python is installed, as a test sets it, and how often it was installed (installing fetches the app's files) */
 const python = { installed: true, installs: 0 };
 vi.mock('../../lib/sandbox/python', async (original) => ({
@@ -51,7 +54,8 @@ vi.mock('../../lib/sandbox/shell', async (original) => {
   const { runJob } = await import('../../../sandbox/shell-host');
   return {
     ...m,
-    async runShell(job: ShellJob, o: { read(e: import('../../lib/sandbox/shell').ShellEntry): Promise<Uint8Array> }): Promise<ShellRun> {
+    async runShell(job: ShellJob, o: { read(e: import('../../lib/sandbox/shell').ShellEntry): Promise<Uint8Array>; limitMs?: number }): Promise<ShellRun> {
+      timing.limitMs = o.limitMs;
       const tree = new m.Tree(job.tree);
       const ch = new MessageChannel();
       // Pyodide's files are the page's concern: Python runs here on Node's Pyodide (pythonPage); SQLite is Node's (below)
@@ -61,7 +65,8 @@ vi.mock('../../lib/sandbox/shell', async (original) => {
       });
       const d = await runJob(job, ch.port2, codePage());
       ch.port1.close();
-      return { ...m.cleanResult(d, tree), read: [...served], limitMs: 10_000 };
+      const cut = timing.cutNext ? ((timing.cutNext = false), { stopped: 'time' }) : {};
+      return { ...m.cleanResult({ ...d, ...cut }, tree), read: [...served], limitMs: o.limitMs ?? 10_000 };
     }
   };
 });
@@ -154,12 +159,12 @@ const conv = (id: string, extra: Partial<Conversation> = {}): Conversation =>
   ({ id, title: id, createdAt: 1, updatedAt: 1, currentLeafId: null, providerId: 'p', modelId: 'm', pinned: 0, tags: [], ...extra });
 
 /** The conversation's bash: its plan (does it ask?) and its result */
-async function bash(c: Conversation, command: string, history: MessageRecord[] = [], m = model) {
+async function bash(c: Conversation, command: string, history: MessageRecord[] = [], m = model, timeout?: number) {
   const live = conversations.value.find((x) => x.id === c.id) ?? c;
   const tools = contributedTools({ conv: live, history, model: m, messageId: '' });
   const tool = tools.find((x) => x.name === 'bash');
   if (!tool) throw new Error(`no bash: ${tools.map((x) => x.name).join(', ')}`);
-  const input = tool.prepare({ command });
+  const input = tool.prepare(timeout === undefined ? { command } : { command, timeout });
   const plan = await tool.plan!(input);
   if (!isBashPlan(plan)) throw new Error('not a bash plan');
   return { names: tools.map((x) => x.name), description: tool.description, plan, asks: tool.asksAfterPlan!(plan), denied: () => tool.deniedNote?.(plan), run: () => tool.execute(input, ctx) };
@@ -341,6 +346,17 @@ describe('bash', () => {
     expect(await text('trip-plan/days/one.md')).toBe('hi\n');
   });
 
+  it('gives a line the time it asks for, and keeps what a line cut off at its time limit changed until then', async () => {
+    const c = await working('c', {});
+    timing.cutNext = true;
+    const r = await bash(c, 'echo one > a.md; echo two', [], model, 30);
+    expect(timing.limitMs).toBe(30_000);
+    const done = await r.run();
+    expect(done.content).toBe('two\n[Stopped after 30 s, its time limit: the output above is what it printed until then, cut off there.]\n[What it changed until then is kept.]\n[saved: 1 file made]');
+    expect(done.isError).toBe(true);
+    expect(await text('trip/a.md')).toBe('one\n');
+  });
+
   it('says what a missing program is and what to use instead, and has no which for it', async () => {
     const c = await working('c', { 'a.csv': 'x' });
     expect(await out(c, 'ruby sum.rb')).toMatch(/ruby: not in this shell, which has file and text commands, python3, node and curl only \(`help` lists them\)\. For code, use python3, or node: JavaScript as Node runs it, with fs over these same files\.$/m);
@@ -406,7 +422,7 @@ describe('bash running Python', () => {
     const b = await bash(c, "node -e 'console.log(6 * 7)'");
     // The same whatever is turned off, so a prompt cache keeps serving it: a line refuses what is
     expect(b.description).toMatch(/no other programs but python3 \(Pyodide, Python \d+\.\d+\): .* save figures with savefig; and node: .* no npm packages; and curl\. Use python3 and node/);
-    expect(b.description).toMatch(/A line stops after 10 s \(60 s with python3, node or curl\), giving what it printed and making none of its changes\./);
+    expect(b.description).toMatch(/A line stops after 10 s \(60 s with python3, node or curl, or as timeout asks\), giving what it printed and keeping the changes it made\./);
     expect(b.plan.scripts).toMatchObject([{ argv: ['node', '-e', 'console.log(6 * 7)'] }]);
     expect((await b.run()).content).toBe('42');
     for (const line of ["python3 -c 'print(1)'", "python -c 'print(1)'"]) {

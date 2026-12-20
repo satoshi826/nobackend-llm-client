@@ -124,9 +124,9 @@ describe('what the sandbox sends back', () => {
       expect(result([], { stdout: out, cut }), JSON.stringify(cut)).toMatchObject({ error: 'The sandbox sent an unexpected result (its output).' });
   });
 
-  it('gives no change of a run that was stopped, and what it printed until then when that came', () => {
-    expect(cleanResult({ stopped: 'time', changes: [{ op: 'remove', id: 'id:/user/w/a.md' }] }, t)).toEqual({ code: 1, stdout: '', stderr: '', cut: {}, changes: [], scripts: [], stopped: 'time' });
+  it('gives what a run that was stopped printed and changed until then, when that came', () => {
+    expect(cleanResult({ stopped: 'time' }, t)).toEqual({ code: 1, stdout: '', stderr: '', cut: {}, changes: [], scripts: [], stopped: 'time' });
     const printed = { code: 143, stdout: enc.encode('step 1\n'), stderr: enc.encode('warn\n'), cut: {} };
-    expect(cleanResult({ ...printed, stopped: 'time', changes: [{ op: 'remove', id: 'id:/user/w/a.md' }], scripts: [] }, t)).toEqual({ code: 143, stdout: 'step 1\n', stderr: 'warn\n', cut: {}, changes: [], scripts: [], stopped: 'time' });
+    expect(cleanResult({ ...printed, stopped: 'time', changes: [{ op: 'remove', id: 'id:/user/w/a.md' }], scripts: [] }, t)).toEqual({ code: 143, stdout: 'step 1\n', stderr: 'warn\n', cut: {}, changes: [{ op: 'remove', id: 'id:/user/w/a.md', path: '/user/w/a.md' }], scripts: [], stopped: 'time' });
   });
 });

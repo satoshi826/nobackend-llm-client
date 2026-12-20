@@ -134,6 +134,46 @@ function sameSurface(a: number[][], b: number[][]): boolean {
   return x.pts === y.pts && Math.abs(x.area - y.area) < 1e-4 * Math.max(1, x.area) && Math.abs(x.vol - y.vol) < 1e-4 * Math.max(1, Math.abs(x.vol));
 }
 
+/**
+ * Whether two sets of triangles cut the same flat polygons: grouped by plane, each group has the same corners (all
+ * they carry) and the same area
+ */
+function samePolygons(a: number[][], b: number[][]): boolean {
+  const near = (p: number[], q: number[]) => p.every((x, i) => Math.abs(x - (q[i] ?? NaN)) < 1e-3);
+  const per = (a[0]?.length ?? b[0]?.length ?? 9) / 3;
+  const groups = (ts: number[][]) => {
+    const m = new Map<string, { corners: number[][]; area: number }>();
+    for (const t of ts) {
+      const p = [0, 1, 2].map((c) => t.slice(c * per, c * per + 3));
+      const [A = [], B = [], C = []] = p;
+      const u = [0, 1, 2].map((i) => (B[i] ?? 0) - (A[i] ?? 0));
+      const v = [0, 1, 2].map((i) => (C[i] ?? 0) - (A[i] ?? 0));
+      const n = [(u[1] ?? 0) * (v[2] ?? 0) - (u[2] ?? 0) * (v[1] ?? 0), (u[2] ?? 0) * (v[0] ?? 0) - (u[0] ?? 0) * (v[2] ?? 0), (u[0] ?? 0) * (v[1] ?? 0) - (u[1] ?? 0) * (v[0] ?? 0)];
+      const len = Math.hypot(...n);
+      if (len < 1e-12) return undefined;
+      const nn = n.map((x) => x / len);
+      const d = nn.reduce((acc, x, i) => acc + x * (A[i] ?? 0), 0);
+      const key = [...nn, d].map((x) => Math.round(x * 1e3)).join(',');
+      const g = m.get(key) ?? { corners: [], area: 0 };
+      for (let c = 0; c < 3; c++) {
+        const corner = t.slice(c * per, c * per + per);
+        if (!g.corners.some((q) => near(q, corner))) g.corners.push(corner);
+      }
+      g.area += len / 2;
+      m.set(key, g);
+    }
+    return m;
+  };
+  const x = groups(a);
+  const y = groups(b);
+  if (!x || !y || x.size !== y.size) return false;
+  for (const [k, g] of x) {
+    const h = y.get(k);
+    if (!h || Math.abs(g.area - h.area) > 1e-4 * Math.max(1, g.area) || g.corners.length !== h.corners.length || !g.corners.every((q) => h.corners.some((r) => near(q, r)))) return false;
+  }
+  return true;
+}
+
 export function compareGltf(blender: Gltf, ours: Gltf): string[] {
   const out: string[] = [];
   const bn = arr(blender.json.nodes);
@@ -235,17 +275,22 @@ export function compareGltf(blender: Gltf, ours: Gltf): string[] {
       // Every triangle is looked at: the counts say whether only UVs (or only normals) differ
       const differ: Record<'normal' | 'uv', string[]> = { normal: [], uv: [] };
       let missing = '';
+      const left: number[][] = [];
       for (const t of bt) {
         const hit = take(t);
         if (!hit) {
-          missing = (process.env.BPY_DIFF_STRICT ? undefined : surface()) ?? `mesh ${name} [${m}]: a triangle only in blender (triangulation or topology): ${r4(t)}`;
-          break;
+          left.push(t);
+          continue;
         }
         if (!hit.full) {
           const k = t.findIndex((x, j) => Math.abs(x - (hit.u[j] ?? NaN)) > TOL * 10);
           differ[k % per < 6 ? 'normal' : 'uv'].push(`blender ${r4(t)}, ours ${r4(hit.u)}`);
         }
       }
+      // Blender cuts a flat n-gon whose cuts tie (a regular polygon) differently from run to run: triangles that cut the
+      // same flat polygons, with the same corners, are the same
+      const first = left[0];
+      if (first && !samePolygons(left, [...pool.values()].flat())) missing = (process.env.BPY_DIFF_STRICT ? undefined : surface()) ?? `mesh ${name} [${m}]: a triangle only in blender (triangulation or topology): ${r4(first)}`;
       if (missing) out.push(missing);
       else for (const what of ['normal', 'uv'] as const) if (differ[what].length) out.push(`mesh ${name} [${m}]: ${differ[what].length} of ${bt.length} triangles differ in ${what}; first: ${differ[what][0]}`);
     }

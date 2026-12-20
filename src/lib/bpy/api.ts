@@ -1410,7 +1410,15 @@ export class Session {
                 if (me.data.uvLayers.length === 1) me.data.activeUv = 0;
                 return this.ref(me, 'MeshUVLoopLayer', me.data.uvLayers.length - 1);
               },
-              active: () => (me.data.uvLayers.length ? this.ref(me, 'MeshUVLoopLayer', me.data.activeUv) : null)
+              active: () => (me.data.uvLayers.length ? this.ref(me, 'MeshUVLoopLayer', me.data.activeUv) : null),
+              remove: (_a, _kw, raw) => {
+                const r = isRecord(raw[0]) ? raw[0].$r : undefined;
+                const i = isRecord(r) && r.t === 'MeshUVLoopLayer' && typeof r.i === 'number' ? r.i : -1;
+                if (i < 0 || i >= me.data.uvLayers.length) throw new BpyError('ValueError', 'Unable to remove UV layer');
+                me.data.uvLayers.splice(i, 1);
+                if (me.data.activeUv >= i && me.data.activeUv > 0) me.data.activeUv--;
+                return null;
+              }
             }
           };
         case 'uv_data': {

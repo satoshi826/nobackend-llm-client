@@ -13,6 +13,8 @@ bpy.ops.mesh.select_all(action='SELECT')
 print(bpy.ops.mesh.edge_face_add())
 bpy.ops.object.mode_set(mode='OBJECT')
 bpy.ops.object.shade_smooth()
+# Blender gives the new face's corner on the UV seam either side's UVs, from run to run
+head.data.uv_layers.remove(head.data.uv_layers[0])
 bpy.ops.mesh.primitive_cube_add(location=(3, 0, 0))
 c = bpy.context.object
 bpy.ops.object.mode_set(mode='EDIT')

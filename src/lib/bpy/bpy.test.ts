@@ -70,11 +70,11 @@ result = out`);
   test('what is not supported fails at once, naming what to use', () => {
     const r = run(`import bpy
 try:
-    bpy.context.active_object.modifiers.new("S", "SUBSURF")
+    bpy.context.active_object.modifiers.new("R", "REMESH")
     result = "no error"
 except NotImplementedError as e:
     result = str(e)`);
-    expect(r).toMatch(/SUBSURF.*not supported.*subdivide_edges/);
+    expect(r).toMatch(/REMESH.*not supported/);
   });
 
   test('modifiers evaluate as in Blender: a Boolean cuts, modifier_apply bakes, evaluated_get reads the result', () => {

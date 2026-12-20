@@ -11,6 +11,7 @@ import { array } from './mod-array';
 import { solidify } from './mod-solidify';
 import { boolean } from './mod-boolean';
 import { bevelModifier } from './bevel';
+import { subsurf } from './mod-subsurf';
 import { displace, edgeSplit, screw, simpleDeform, smooth, triangulateModifier, weldModifier } from './mod-other';
 
 export interface PropRna {
@@ -85,6 +86,7 @@ export const MODIFIERS = new Map<string, ModifierType>([
   ['DISPLACE', { fixed: { texture: 'Displace by strength alone, or move the vertices with bmesh.', vertex_group: VG, }, apply: displace }],
   ['SIMPLE_DEFORM', { fixed: { origin: 'Place the object at the deform origin.', vertex_group: VG, lock_x: 'Leave it off.', lock_y: 'Leave it off.', lock_z: 'Leave it off.' }, apply: simpleDeform }],
   ['SMOOTH', { fixed: { vertex_group: VG }, apply: smooth }],
+  ['SUBSURF', { fixed: { use_custom_normals: 'Leave it off.', use_adaptive_subdivision: 'Leave it off.' }, apply: subsurf }],
   ['EDGE_SPLIT', { fixed: {}, apply: edgeSplit }],
   ['SCREW', { fixed: { object: 'Turn about the object\'s own axis.', use_object_screw_offset: 'Leave it off.', use_normal_calculate: 'Leave it off.', use_merge_vertices: 'Merge with a Weld modifier after it.', use_stretch_u: 'Leave it off.', use_stretch_v: 'Leave it off.' }, apply: screw }]
 ]);
@@ -97,7 +99,6 @@ export const MODIFIER_NAMES: Record<string, string> = {
 };
 
 const INSTEAD: Record<string, string> = {
-  SUBSURF: 'Subdivide with bmesh.ops.subdivide_edges, or model the rounded shape directly (primitive_uv_sphere_add, a BEVEL modifier).',
   REMESH: 'Model the mesh directly.',
   DECIMATE: 'Build the mesh with fewer vertices to begin with (segments, ring_count, vertices).'
 };

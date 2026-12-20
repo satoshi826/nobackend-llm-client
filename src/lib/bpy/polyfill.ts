@@ -2,12 +2,22 @@
 import { at, type Vec3 } from './math';
 import type { MeshData } from './mesh';
 
-/** The triangles of a face: a quad split from its first corner, other n-gons by ear clipping */
+/**
+ * The triangles of a face: a quad split from its first corner, or from its second when that split would fold it (its
+ * two triangles facing apart, as Blender's is_quad_flip_v3_first_third_fast finds); other n-gons by ear clipping
+ */
 export function triangulate(me: MeshData, f: number): number[] {
   const n = at(me.loopTotal, f);
   const s = at(me.loopStart, f);
   if (n === 3) return [s, s + 1, s + 2];
-  if (n === 4) return [s, s + 1, s + 2, s, s + 2, s + 3];
+  if (n === 4) {
+    const [a, b, c, d] = me.faceVerts(f).map((v) => me.vert(v));
+    if (a && b && c && d) {
+      const d13 = sub3(c, a);
+      if (dot3(crossV(sub3(b, a), d13), crossV(sub3(d, a), d13)) > 0) return [s, s + 1, s + 3, s + 1, s + 2, s + 3];
+    }
+    return [s, s + 1, s + 2, s, s + 2, s + 3];
+  }
   return earClip(me, f).map((i) => s + i);
 }
 
@@ -16,6 +26,9 @@ export function triangulate(me: MeshData, f: number): number[] {
  * search goes on from the corner after the next; an ear is a convex corner whose triangle holds no reflex corner,
  * not even on its edges. The last three corners make the last triangle, in their order
  */
+const sub3 = (a: Vec3, b: Vec3): Vec3 => [Math.fround(a[0] - b[0]), Math.fround(a[1] - b[1]), Math.fround(a[2] - b[2])];
+const dot3 = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+
 function earClip(me: MeshData, f: number): number[] {
   const vs = me.faceVerts(f).map((v) => me.vert(v));
   const n = vs.length;

@@ -1893,7 +1893,7 @@ function selectProp(kind: 'vert' | 'edge' | 'face'): Prop {
 
 /** Blender's class of each modifier type */
 const MOD_CLASS: Record<string, string> = {
-  MIRROR: 'MirrorModifier', ARRAY: 'ArrayModifier', SOLIDIFY: 'SolidifyModifier', BEVEL: 'BevelModifier', BOOLEAN: 'BooleanModifier', TRIANGULATE: 'TriangulateModifier',
+  MIRROR: 'MirrorModifier', SUBSURF: 'SubsurfModifier', ARRAY: 'ArrayModifier', SOLIDIFY: 'SolidifyModifier', BEVEL: 'BevelModifier', BOOLEAN: 'BooleanModifier', TRIANGULATE: 'TriangulateModifier',
   WELD: 'WeldModifier', DISPLACE: 'DisplaceModifier', SIMPLE_DEFORM: 'SimpleDeformModifier', SMOOTH: 'SmoothModifier', EDGE_SPLIT: 'EdgeSplitModifier', SCREW: 'ScrewModifier', WIREFRAME: 'WireframeModifier'
 };
 
@@ -2037,6 +2037,7 @@ const KNOWN_OP_MODULES = new Set(['object', 'mesh', 'wm', 'export_scene', 'impor
 
 function opHint(op: string): string {
   if (op.startsWith('mesh.')) return 'Edit meshes with bmesh instead (bmesh.new(), bm.from_mesh(obj.data), bmesh.ops, bm.to_mesh(obj.data)).';
+  if (op.startsWith('uv.')) return "Keep the primitive's own UVs, or set them per corner through bmesh (bm.loops.layers.uv).";
   if (op.startsWith('transform.')) return 'Set obj.location, obj.rotation_euler and obj.scale instead, or move vertices with bmesh.ops.translate.';
   return 'Use bpy.data and bmesh to do the same.';
 }

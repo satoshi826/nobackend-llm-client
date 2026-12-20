@@ -15,4 +15,4 @@ c = profile("Arc", [(1, 0, 0), (1, 0, 1)], (0, 4, 0))
 m = c.modifiers.new("S", "SCREW"); m.angle = math.pi; m.steps = 6; m.axis = "Z"; m.use_smooth_shade = False
 d = profile("Flip", [(0, 1, 0), (0, 1.5, 0.5)], (4, 4, 0))
 m = d.modifiers.new("S", "SCREW"); m.axis = "X"; m.use_normal_flip = True; m.steps = 10
-bpy.ops.export_scene.gltf(filepath="/tmp/scrcase_2.glb")
+bpy.ops.export_scene.gltf(filepath="/tmp/scrcase_2.glb", export_apply=True)

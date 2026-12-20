@@ -9,4 +9,4 @@ bpy.ops.object.shade_smooth()
 o = bpy.context.object
 o.data.edges[0].use_edge_sharp = True
 m = o.modifiers.new("E", "EDGE_SPLIT"); m.use_edge_angle = False
-bpy.ops.export_scene.gltf(filepath="/tmp/scrcase_1.glb")
+bpy.ops.export_scene.gltf(filepath="/tmp/scrcase_1.glb", export_apply=True)

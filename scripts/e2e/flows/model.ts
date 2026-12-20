@@ -114,7 +114,6 @@ export const model3d: Flow = {
     if (!shown.includes('three 187 function') || !shown.includes('No console output and no errors.')) throw new Error(`A page did not import three by its name: ${shown.slice(0, 400)}`);
 
     // The model asks, showing the model and the page side by side: the answer goes back as the call's result
-    const answered = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('The user answered'), { timeout: 30_000 });
     await send(
       page,
       `#call ask_user ${JSON.stringify({
@@ -151,6 +150,7 @@ export const model3d: Flow = {
     await pane.waitFor({ state: 'detached' });
     await asking.getByRole('button', { name: /The model/ }).click();
     await latest(page).getByRole('textbox', { name: 'Answer "What wood should it be?" in your own words' }).fill('Pale ash');
+    const answered = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('The user answered'), { timeout: 30_000 });
     await latest(page).getByRole('button', { name: 'Send answer' }).click();
     const told = String(sentMessages(await answered).filter((m) => m.role === 'tool').at(-1)?.content ?? '');
     if (!told.includes('1. "Which one shows the table better?" → "The model" (your recommendation)') || !told.includes('2. "What wood should it be?" → in their own words: "Pale ash"'))
@@ -215,25 +215,30 @@ export const keptLibraries: Flow = {
     const settings = page.getByRole('dialog', { name: 'Settings' });
     const three = settings.getByText(/^0\.187\.0 · /);
     await settings.getByText(/^0\.187\.0 · [\d.]+ MB · not downloaded$/).waitFor();
+    // WebKit's routes do not see what the Service Worker fetches: the steps that slow lib/ or cut it off are Chromium's
+    const routed = page.context().browser()?.browserType().name() !== 'webkit';
 
     // Slowed down, so the download can be stopped partway (and seen to reach the network, as routes see it)
-    const slow = '**/lib/three@*/**';
-    let slowed = 0;
-    await page.context().route(slow, async (r) => {
-      slowed++;
-      await new Promise((ok) => setTimeout(ok, 40));
-      await r.continue();
-    });
-    await settings.getByRole('button', { name: 'Download all of three.js' }).click();
-    const cancel = settings.getByRole('button', { name: 'Cancel downloading three.js' });
-    await until('some of three.js to arrive', async () => /^0\.187\.0 · (?!0 B)[\d.]+ (KB|MB) of [\d.]+ MB downloaded$/.test((await three.textContent()) ?? ''));
-    await shot('kept downloading');
-    await cancel.click();
-    await cancel.waitFor({ state: 'detached' });
-    await settings.getByText(/^0\.187\.0 · [\d.]+ (KB|MB) of [\d.]+ MB downloaded$/).waitFor();
-    await settings.getByRole('button', { name: 'Remove three.js' }).waitFor();
-    await page.context().unroute(slow);
-    if (!slowed) throw new Error('The download reached the network unseen by routes, so a route cannot tell what is fetched');
+    if (routed) await stopPartway();
+    async function stopPartway() {
+      const slow = '**/lib/three@*/**';
+      let slowed = 0;
+      await page.context().route(slow, async (r) => {
+        slowed++;
+        await new Promise((ok) => setTimeout(ok, 40));
+        await r.continue();
+      });
+      await settings.getByRole('button', { name: 'Download all of three.js' }).click();
+      const cancel = settings.getByRole('button', { name: 'Cancel downloading three.js' });
+      await until('some of three.js to arrive', async () => /^0\.187\.0 · (?!0 B)[\d.]+ (KB|MB) of [\d.]+ MB downloaded$/.test((await three.textContent()) ?? ''));
+      await shot('kept downloading');
+      await cancel.click();
+      await cancel.waitFor({ state: 'detached' });
+      await settings.getByText(/^0\.187\.0 · [\d.]+ (KB|MB) of [\d.]+ MB downloaded$/).waitFor();
+      await settings.getByRole('button', { name: 'Remove three.js' }).waitFor();
+      await page.context().unroute(slow);
+      if (!slowed) throw new Error('The download reached the network unseen by routes, so a route cannot tell what is fetched');
+    }
 
     await settings.getByRole('button', { name: 'Download all of three.js' }).click();
     await settings.getByText(/^0\.187\.0 · [\d.]+ MB · downloaded$/).waitFor({ timeout: 60_000 });
@@ -244,7 +249,7 @@ export const keptLibraries: Flow = {
 
     // lib/ unreachable: the page's three and its addon come from what this browser keeps
     const reached: string[] = [];
-    await page.context().route('**/lib/**', (r) => (reached.push(r.request().url()), r.abort()));
+    if (routed) await page.context().route('**/lib/**', (r) => (reached.push(r.request().url()), r.abort()));
     const PAGE = `<!doctype html><meta charset="utf-8"><title>Kept</title><h1 id="r">…</h1><script type="module">import * as THREE from 'three';\nimport { OrbitControls } from 'three/addons/controls/OrbitControls.js';\ndocument.getElementById('r').textContent = 'three ' + THREE.REVISION + ' ' + typeof OrbitControls;</script>`;
     await openFilesTab(page);
     const main = page.getByRole('main');
@@ -256,7 +261,7 @@ export const keptLibraries: Flow = {
     await page.keyboard.press('Escape');
     await layer.waitFor({ state: 'detached' });
     if (reached.length) throw new Error(`Kept files were fetched again: ${reached.join(', ')}`);
-    await page.context().unroute('**/lib/**');
+    if (routed) await page.context().unroute('**/lib/**');
 
     // Removed: nothing of three is kept, and the next page fetches it again
     await openSettings(page, 'Running code');

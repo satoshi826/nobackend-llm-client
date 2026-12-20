@@ -261,7 +261,13 @@ const TRUTHS: Record<string, { spp: number; full?: boolean }> = {
   caustic_prism_sky: { spp: 32768 },
   lamp_balls: { spp: 16384 },
   glass_balls: { spp: 16384 },
-  sky_balls: { spp: 16384 }
+  sky_balls: { spp: 16384 },
+  preset_frosted_sky: { spp: 8192 },
+  preset_frosted_small: { spp: 16384 },
+  preset_frosted_sun: { spp: 16384 },
+  preset_jade_sky: { spp: 8192 },
+  preset_jade_small: { spp: 16384 },
+  preset_jade_sun: { spp: 16384 }
 };
 /**
  * Scenes lit by a light without a size through links, which the eye's paths cannot converge on: the stand-in of each,
@@ -1279,12 +1285,12 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
   },
 
   /**
-   * The caustics, step by step: each scene where caustics matter at 16, 64 and 256 samples (1280 × 720, as the
-   * section above), its time and image kept in out/show/caustics2/<step>/ (--step=name; 'now' without it), and the
-   * errors against the scene's long reference (truthOf; what it is, and its own error from noise): on the whole image
-   * and on the part where the caustics are. --scenes=a,b for some; --counts=a,b for other counts;
-   * --caustics=x for the light's kernel's paths for each pixel and sample in the renders compared, --seed=n for their
-   * seed.
+   * The caustics, step by step: each scene where caustics matter, and the editor's frosted glass and jade under three
+   * lights, at 16, 64 and 256 samples (1280 × 720, as the section above), its time and image kept in
+   * out/show/caustics2/<step>/ (--step=name; 'now' without it), and the errors against the scene's long reference
+   * (truthOf; what it is, and its own error from noise): on the whole image and on the part where the caustics are.
+   * --scenes=a,b for some; --counts=a,b for other counts; --caustics=x for the light's kernel's paths for each pixel
+   * and sample in the renders compared, --seed=n for their seed.
    */
   async caustics2(browser) {
     const step = process.argv.find((a) => a.startsWith('--step='))?.slice(7) ?? 'now';
@@ -1298,6 +1304,8 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
       [950, 440, 1040, 560],
       [700, 545, 1040, 580]
     ];
+    // The floor around the editor's presets, with their shadows and what they let through
+    const around = [[160, 380, 1000, 540]];
     const scenes: Record<string, { cfg: Config; region?: number[][] }> = {
       caustic_small: { cfg: { scene: 'caustic_small', bounces: 12 }, region: floor },
       caustic_close: { cfg: { scene: 'caustic_close', bounces: 12 } },
@@ -1337,7 +1345,13 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
       caustic_prism_sky: { cfg: { scene: 'caustic_prism_sky', bounces: 12 }, region: [[320, 360, 600, 540], [620, 390, 900, 480]] },
       lamp_balls: { cfg: { scene: 'lamp_balls', bounces: 8 } },
       glass_balls: { cfg: { scene: 'glass_balls', bounces: 16 }, region: [[700, 420, 1000, 600]] },
-      sky_balls: { cfg: { scene: 'sky_balls', bounces: 8 }, region: [[700, 420, 1000, 600]] }
+      sky_balls: { cfg: { scene: 'sky_balls', bounces: 8 }, region: [[700, 420, 1000, 600]] },
+      preset_frosted_sky: { cfg: { scene: 'preset_frosted_sky', bounces: 12 }, region: around },
+      preset_frosted_small: { cfg: { scene: 'preset_frosted_small', bounces: 12 }, region: around },
+      preset_frosted_sun: { cfg: { scene: 'preset_frosted_sun', bounces: 12 }, region: around },
+      preset_jade_sky: { cfg: { scene: 'preset_jade_sky', bounces: 12 }, region: around },
+      preset_jade_small: { cfg: { scene: 'preset_jade_small', bounces: 12 }, region: around },
+      preset_jade_sun: { cfg: { scene: 'preset_jade_sun', bounces: 12 }, region: around }
     };
     const inside = (region: number[][] | undefined, x: number, y: number): boolean => !region || region.some(([x0 = 0, y0 = 0, x1 = 0, y1 = 0]) => x >= x0 && x < x1 && y >= y0 && y < y1);
     // relMSE and the mean over the long render's, on the whole image and on the region

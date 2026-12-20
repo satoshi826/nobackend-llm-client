@@ -24,9 +24,10 @@ MuTracer 0.4.0 (MU), Mitsuba 3, the CPU reference (`cpu.ts`) and Blender 5.3.0's
   and why).
 - **The same bits** run to run and however the work is cut up, stopped and gone on; the seed is an argument. Runs
   on the default limits with no optional feature and no dependency.
-- **Ahead of TGP in time to a given error** where it was measured: the Cornell box and Sponza (0.30 and 0.32 of
-  TGP's), the three held-out scenes, the scenes with the layered materials. Most of those tables are of 2026-12-13
-  and 14; ours has become faster since.
+- **Ahead of TGP in time to a given error** where it was measured: the Cornell box and Sponza (0.20 and 0.16 of
+  TGP's, 2026-12-21), the three held-out scenes (0.28, 0.42 and 0.19), the scenes with the layered materials. The
+  tables of the error at other sample counts and under lights and the sky are of 2026-12-13 and 14; ours has
+  become faster since.
 - **Caustics** are drawn where TGP and Cycles have bright dots or nothing: under small lamps, lights without a
   size, the sun and a sky's sun, seen directly, through glass and water, in a mirror, in fog, and with the colours
   of dispersive glass ("Caustics" has every such scene against a long reference). They cost time: 43.0 to 52.9 ms a
@@ -37,8 +38,9 @@ MuTracer 0.4.0 (MU), Mitsuba 3, the CPU reference (`cpu.ts`) and Blender 5.3.0's
 - **Drawn, none refused**: all 157 of Khronos' glTF sample models. Not drawn: points and lines, retroreflection.
 - **Behind**: a large scene is ready later (Sponza 1.8 to 2.1 s; TGP's 610 to 620 ms, MU's 130 to 140 ms).
 - **Not known**: how it runs on a phone (no real device has drawn it; WebKit on the Mac is the check) or on another
-  GPU; time to an error beside TGP as the renderer is now (most of those tables are older than the three kernels,
-  all are older than the caustics); GPU memory beside TGP and MU with the pool of paths.
+  GPU; time to an error beside TGP as the renderer is now under lights and the sky and at other sample counts
+  (those tables are older than the three kernels and the caustics; the Cornell box, Sponza, the held-out scenes
+  and the layered materials are of 2026-12-21); GPU memory beside TGP and MU with the pool of paths.
 
 ## Accuracy
 
@@ -250,15 +252,15 @@ under a picture of the sky), so ours' times and products there are too high. A t
 
 `measure.ts efficiency`, times as medians of 3. Cornell box: 256×256, 32 bounces, 1,024 samples, against Mitsuba.
 Sponza: 1280×720, 8 bounces, 64 samples, ours against TGP's 1,024 samples and TGP against ours. Ours with Russian
-roulette from the second bounce, as TGP has it. Time × relMSE (time, relMSE):
+roulette from the second bounce, as TGP has it. Measured 2026-12-21. Time × relMSE (time, relMSE):
 
 | | Cornell box | Sponza |
 |---|---|---|
-| TGP | 2.61 (3.7 s, 0.00070) | 2.99 (6.0 s, 0.00050) |
-| **Ours** | 0.84 (2.5 s, 0.00034) | 0.96 (2.2 s, 0.00044) |
-| Ours, independent random numbers | 1.65 | 2.09 |
-| Ours, no roulette (every path to the last bounce) | 1.47 | 2.77 |
-| Ours, each object an instance with its own tree | 0.84 | 2.68 |
+| TGP | 2.56 (3.7 s, 0.00070) | 2.90 (5.8 s, 0.00050) |
+| **Ours** | 0.51 (1.5 s, 0.00034) | 0.46 (1.0 s, 0.00044) |
+| Ours, independent random numbers | 0.99 | 1.00 |
+| Ours, no roulette (every path to the last bounce) | 0.91 | 1.36 |
+| Ours, each object an instance with its own tree | 0.51 | 1.73 |
 
 ### Held-out scenes: measured, never used to choose a change
 
@@ -277,25 +279,28 @@ long render (two renders give the same bits). TGP is held against the other 960 
 numbers are scaled by 17/15, which is too low where a scene has fireflies, as the dark rooms and the metal balls
 have; its row for the dark rooms is of an easier scene (the lamp shining one way) and is not comparable.
 
-Time × relMSE (time, relMSE):
+Time × relMSE (time, relMSE); ours and TGP measured 2026-12-21, MU 2026-12-13:
 
 | | Dark rooms | Metal balls | Field |
 |---|---|---|---|
-| TGP | 81.1 (3.3 s, 0.0247) | 53.7 (2.5 s, 0.0215) | 4.3 (2.3 s, 0.0019) |
+| TGP | 81.3 (3.3 s, 0.0247) | 52.5 (2.4 s, 0.0215) | 4.1 (2.2 s, 0.0019) |
 | MU | 78.4 (6.4 s, 0.0123) | 54.4 (4.8 s, 0.0114) | 13.5 (5.9 s, 0.0023) |
-| **Ours** | 39.2 (1.5 s, 0.0268) | 16.6 (1.4 s, 0.0121) | 1.23 (0.78 s, 0.0016) |
-| Ours, independent random numbers | 36.5 | 19.5 | 2.49 |
-| Ours, each object an instance | 65.6 | 25.7 | 2.08 |
-| Ours, no roulette | 37.1 | 15.7 | 0.70 |
+| **Ours** | 22.8 (0.85 s, 0.0268) | 22.0 (2.5 s, 0.0089) | 0.78 (0.49 s, 0.0016) |
+| Ours, independent random numbers | 21.4 | 26.2 | 1.57 |
+| Ours, each object an instance | 42.9 | 30.9 | 1.26 |
+| Ours, no roulette | 24.3 | 20.1 | 0.43 |
 
-- **Roulette from the second bounce is worse than no roulette on all three**: by 6% on the dark rooms and on the
-  metal balls and by 77% on the field (1.23 against 0.70), where most paths leave for the sky after a bounce or two
-  and ending the others early saves little time for the noise it adds. It is better on the Cornell box and
+- **The metal balls are drawn with the light's kernel now**, their smooth balls being links: a sample takes 38.7 ms
+  where it takes 11.1 ms without (`caustics: false`), for a relMSE of 0.0089 against 0.0121. The product is 22.0
+  with the kernel and 8.6 without; it was 16.6 on 2026-12-13, before the caustics and the work on speed.
+- **Roulette from the second bounce is worse than no roulette on two**: by 9% on the metal balls and by 82% on the
+  field (0.78 against 0.43), where most paths leave for the sky after a bounce or two and ending the others early
+  saves little time for the noise it adds; on the dark rooms it is 6% better. It is better on the Cornell box and
   Sponza. Where the roulette starts is an option (`rrStart`); its default is 8, and the rows called "ours"
   start at 2 because TGP does.
-- The Sobol' sequence is better on the metal balls and the field (by 15% and 50%) and 7% worse on the dark rooms,
+- The Sobol' sequence is better on the metal balls and the field (by 16% and 50%) and 7% worse on the dark rooms,
   a scene whose error is a few very bright pixels.
-- One tree is better on all three (by 40%, 36% and 41%).
+- One tree is better on all three (by 47%, 29% and 38%).
 
 How far the long renders are apart (ours against TGP's):
 
@@ -366,13 +371,12 @@ differences under about 10% mean nothing.
 ### Scenes with the layered materials
 
 1280×720, 8 bounces, 64 samples, each renderer against its own 1,024 samples, as the held-out scenes are measured
-(`measure.ts materials`). Ours: with the three kernels, before the triangle test (its times are 3.5% longer now).
-Time × relMSE (time, relMSE):
+(`measure.ts materials`), measured 2026-12-21. Time × relMSE (time, relMSE):
 
 | | Shiny balls | Glass balls (16 bounces) | Layer balls | Coat balls | Sheen balls | Blend panes | Film balls | Board panels | Brushed balls | Sponza with the materials its file has |
 |---|---|---|---|---|---|---|---|---|---|---|
-| TGP | 3.8 (2.0 s, 0.0019) | 29.5 (3.5 s, 0.0083) | 3.6 (1.8 s, 0.0020) | 11.8 (2.3 s, 0.0053) | 9,622 (2.1 s, relMSE 4.5); 8.1 (2.1 s, 0.0038) in another run: "Sheen" has why | 3.7 (2.1 s, 0.0018) | 5.6 (2.0 s, 0.0029) | 1.43 (1.2 s, 0.0012) | 24.7 (2.2 s, 0.0114) | 6.4 (6.6 s, 0.00098) |
-| **Ours** | 0.53 (0.55 s, 0.00095) | 8.0 (1.0 s, 0.0080) | 0.71 (0.51 s, 0.0014) | 1.77 (0.61 s, 0.0029) | 0.63 (0.54 s, 0.0012) | 1.16 (0.53 s, 0.0022) | 0.56 (0.53 s, 0.0011) | 0.19 (0.31 s, 0.00062) | 4.8 (0.61 s, 0.0080) | 1.28 (1.2 s, 0.0011) |
+| TGP | 3.6 (1.9 s, 0.0019) | 28.2 (3.4 s, 0.0083) | 3.4 (1.8 s, 0.0020) | 11.5 (2.2 s, 0.0053) | 9,286 (2.1 s, relMSE 4.5); 8.1 (2.1 s, 0.0038) in another run: "Sheen" has why | 3.6 (2.0 s, 0.0018) | 5.4 (1.9 s, 0.0029) | 1.39 (1.2 s, 0.0012) | 24.0 (2.1 s, 0.0114) | 6.3 (6.4 s, 0.00098) |
+| **Ours** | 0.50 (0.52 s, 0.00095) | 7.8 (0.97 s, 0.0081) | 0.66 (0.47 s, 0.0014) | 1.65 (0.56 s, 0.0029) | 0.58 (0.50 s, 0.0012) | 1.10 (0.50 s, 0.0022) | 0.51 (0.48 s, 0.0011) | 0.16 (0.26 s, 0.00062) | 4.4 (0.56 s, 0.0079) | 1.28 (1.2 s, 0.0011) |
 
 - Shiny balls (`trial/src/material-scenes.js`): 15 dielectric balls from nearly smooth to rough on a shiny floor.
   Glass balls: ten balls of glass on a white floor. "Materials and lights, feature by feature" has the other
@@ -610,7 +614,7 @@ What draws them (`RenderOptions.caustics`; `false` leaves everything to the path
 
 ### Every scene against a long reference
 
-`measure.ts caustics2 --counts=16,64,256`, 1280×720, at most 12 bounces, measured 2026-12-16. References as the
+`measure.ts caustics2 --counts=16,64,256`, 1280×720, at most 12 bounces, measured 2026-12-21. References as the
 README's "Long references" says: the eye's paths alone where they converge (for the sun, with a disc 0.1 rad wide:
 `…_wide`); for a light without a size a stand-in of the same power the eye converges on, named here; for the sun's
 own disc and for fog under a light without a size, the full renderer at many samples, which shows noise and not a
@@ -630,46 +634,46 @@ the pane, and from `inside`.
 
 | Scene | Reference (samples) | Floor | 16 samples | 64 | 256 | Means at 256 | ms a sample |
 |---|---|---|---|---|---|---|---|
-| `caustic_small` | eye, 16384 | 0.0031 | 0.0034 | 0.0031 | 0.0031 | 1.0001 / 1.0005 | 46.5 |
-| `caustic_point` | stand-in caustic_tiny, eye, 65536 | 0.0054 | 0.0067 | 0.0062 | 0.0061 | 1.0062 / 1.0075 | 48.8 |
-| `caustic_glossy_small` | eye, 16384 | 0.0029 | 0.0033 | 0.0030 | 0.0029 | 1.0001 / 1.0007 | 46.4 |
-| `caustic_large` | eye, 16384 | 1.2·10⁻⁵ | 4.3·10⁻⁴ | 1.1·10⁻⁴ | 3.5·10⁻⁵ | 1.0000 / 1.0006 | 48.3 |
-| `caustic_huge` | eye, 16384 | 1.2·10⁻⁶ | 0.0019 | 3.7·10⁻⁴ | 8.4·10⁻⁵ | 1.0000 / 1.0001 | 11.6 |
-| `caustic_mirror` | eye, 16384 | 0.0077 | 0.0091 | 0.0080 | 0.0077 | 1.0006 / 1.0022 | 33.2 |
-| `caustic_close` | eye, 16384 | 0.017 | 0.040 | 0.036 | 0.021 | 1.0074 / 1.0074 | 55.1 |
-| `caustic_water` | eye, 16384 | 0.072 | 0.082 | 0.080 | 0.079 | 1.0003 / 1.0008 | 52.4 |
-| `caustic_water_close` | eye, 16384 | 0.098 | 0.138 | 0.119 | 0.113 | 0.9976 / 0.9976 | 62.1 |
-| `caustic_water_point` | stand-in caustic_water_tiny, eye, 65536 | 0.117 | 0.166 | 0.162 | 0.161 | 1.0064 / 1.0063 | 53.0 |
-| `caustic_water_gloss` | eye, 16384 | 0.071 | 0.081 | 0.079 | 0.078 | 1.0004 / 1.0009 | 52.8 |
-| `caustic_water_coat` | eye, 16384 | 0.072 | 0.094 | 0.084 | 0.081 | 1.0005 / 1.0009 | 59.9 |
-| `caustic_water_metal` | eye, 16384 | 0.030 | 0.046 | 0.035 | 0.032 | 1.0001 / 0.9999 | 51.8 |
-| `caustic_water_sun` | full, 16384 | 1.4·10⁻⁵ | 0.0044 | 0.0011 | 3.2·10⁻⁴ | 1.0000 / 1.0000 | 55.5 |
-| `caustic_water_sun_wide` | eye, 32768 | 0.0043 | 0.0093 | 0.0057 | 0.0047 | 0.9991 / 0.9978 | 55.2 |
-| `caustic_sun` | full, 16384 | 5.1·10⁻⁶ | 0.0030 | 7.1·10⁻⁴ | 1.8·10⁻⁴ | 0.9999 / 1.0000 | 49.9 |
-| `caustic_sun_wide` | eye, 32768 | 0.0019 | 0.058 | 0.0075 | 0.0046 | 0.9983 / 0.9983 | 50.1 |
-| `caustic_sun_mirror` | full, 16384 | 4.7·10⁻⁸ | 5.2·10⁻⁵ | 1.3·10⁻⁵ | 3.3·10⁻⁶ | 1.0000 / 1.0000 | 9.5 |
-| `caustic_sun_mirror_wide` | eye, 65536 | 1.2·10⁻⁴ | 1.8·10⁻⁴ | 1.3·10⁻⁴ | 1.2·10⁻⁴ | 1.0000 / 1.0000 | 9.3 |
-| `caustic_window` | eye, 16384 | 0.0016 | 0.087 | 0.023 | 0.0069 | 1.0000 / 0.9996 | 26.2 |
-| `caustic_window_inside` | eye, 16384 | 0.0011 | 0.0075 | 0.0027 | 0.0015 | 0.9998 / 0.9996 | 40.0 |
-| `caustic_sky` | eye, 32768 | 8.8·10⁻⁴ | 0.168 | 0.030 | 0.0068 | 1.0001 / 1.0003 | 49.5 |
-| `caustic_prism_small` | eye, 32768 | 0.0075 | 1.80 | 0.940 | 0.177 | 1.0009 / 1.0048 | 52.0 |
-| `caustic_prism_sky` | eye, 32768 | 0.0037 | 0.081 | 0.034 | 0.023 | 1.0003 / 1.0021 | 52.4 |
-| `caustic_prism_sun` | full, 16384 | 2.1·10⁻⁵ | 0.0029 | 7.5·10⁻⁴ | 0.531 | 1.0009 / 1.0009 | 52.3 |
-| `caustic_prism_sun_wide` | eye, 32768 | 1.8·10⁻⁴ | 0.0038 | 0.0020 | 9.3·10⁻⁴ | 1.0002 / 1.0002 | 52.2 |
-| `sky_balls` | eye, 16384 | 0.0028 | 0.051 | 0.021 | 0.0078 | 1.0000 / 0.9998 | 54.6 |
-| `lamp_balls` | eye, 16384 | 8.5·10⁻⁴ | 0.592 | 0.102 | 0.076 | 1.0000 / 1.0000 | 44.2 |
-| `glass_balls` | eye, 16384 | 7.4·10⁻⁵ | 0.081 | 0.020 | 0.0047 | 1.0000 / 1.0000 | 16.5 |
-| `caustic_fog_large` | eye, 16384 | 2.7·10⁻⁵ | 0.024 | 0.0068 | 0.0015 | 1.0002 / 1.0002 | 59.9 |
-| `caustic_fog_small` | eye, 16384 | 8.6·10⁻⁴ | 0.276 | 0.064 | 0.020 | 1.0000 / 1.0000 | 59.5 |
-| `caustic_fog_point` | full, 4096 | 5.3·10⁻⁴ | 0.132 | 0.035 | 0.0093 | 0.9996 / 0.9996 | 63.2 |
-| `caustic_fog_sun` | full, 4096 | 6.3·10⁻⁵ | 0.0057 | 0.0026 | 0.071 | 0.9999 / 0.9999 | 67.3 |
-| `caustic_fog_sun_wide` | eye, 16384 | 1.3·10⁻⁴ | 0.015 | 0.0040 | 0.0011 | 1.0001 / 1.0001 | 67.1 |
+| `caustic_small` | eye, 16384 | 0.0031 | 0.0034 | 0.0031 | 0.0031 | 1.0001 / 1.0005 | 39.7 |
+| `caustic_point` | stand-in caustic_tiny, eye, 65536 | 0.0054 | 0.0067 | 0.0062 | 0.0061 | 1.0062 / 1.0075 | 40.5 |
+| `caustic_glossy_small` | eye, 16384 | 0.0029 | 0.0033 | 0.0030 | 0.0029 | 1.0001 / 1.0007 | 40.0 |
+| `caustic_large` | eye, 16384 | 1.2·10⁻⁵ | 4.3·10⁻⁴ | 1.1·10⁻⁴ | 3.5·10⁻⁵ | 1.0000 / 1.0006 | 40.0 |
+| `caustic_huge` | eye, 16384 | 1.2·10⁻⁶ | 0.0020 | 3.8·10⁻⁴ | 8.4·10⁻⁵ | 1.0000 / 1.0000 | 10.4 |
+| `caustic_mirror` | eye, 16384 | 0.0077 | 0.0091 | 0.0080 | 0.0077 | 1.0006 / 1.0022 | 27.7 |
+| `caustic_close` | eye, 16384 | 0.017 | 0.041 | 0.037 | 0.022 | 1.0075 / 1.0075 | 46.7 |
+| `caustic_water` | eye, 16384 | 0.072 | 0.082 | 0.080 | 0.079 | 1.0003 / 1.0008 | 44.1 |
+| `caustic_water_close` | eye, 16384 | 0.098 | 0.138 | 0.120 | 0.113 | 0.9975 / 0.9975 | 50.2 |
+| `caustic_water_point` | stand-in caustic_water_tiny, eye, 65536 | 0.117 | 0.166 | 0.162 | 0.161 | 1.0063 / 1.0063 | 44.0 |
+| `caustic_water_gloss` | eye, 16384 | 0.071 | 0.081 | 0.079 | 0.078 | 1.0004 / 1.0009 | 44.3 |
+| `caustic_water_coat` | eye, 16384 | 0.072 | 0.095 | 0.085 | 0.081 | 1.0005 / 1.0010 | 46.2 |
+| `caustic_water_metal` | eye, 16384 | 0.030 | 0.046 | 0.035 | 0.033 | 1.0001 / 0.9999 | 43.2 |
+| `caustic_water_sun` | full, 16384 | 1.4·10⁻⁵ | 0.0047 | 0.0012 | 3.3·10⁻⁴ | 1.0000 / 1.0000 | 45.8 |
+| `caustic_water_sun_wide` | eye, 32768 | 0.0043 | 0.0097 | 0.0057 | 0.0047 | 0.9991 / 0.9978 | 45.9 |
+| `caustic_sun` | full, 16384 | 5.1·10⁻⁶ | 0.0032 | 7.4·10⁻⁴ | 1.8·10⁻⁴ | 0.9999 / 1.0000 | 43.1 |
+| `caustic_sun_wide` | eye, 32768 | 0.0019 | 0.067 | 0.0082 | 0.0040 | 0.9981 / 0.9982 | 43.2 |
+| `caustic_sun_mirror` | full, 16384 | 4.7·10⁻⁸ | 5.9·10⁻⁵ | 1.4·10⁻⁵ | 3.4·10⁻⁶ | 1.0000 / 1.0000 | 6.7 |
+| `caustic_sun_mirror_wide` | eye, 65536 | 1.2·10⁻⁴ | 1.8·10⁻⁴ | 1.3·10⁻⁴ | 1.2·10⁻⁴ | 1.0000 / 1.0000 | 6.7 |
+| `caustic_window` | eye, 16384 | 0.0016 | 0.088 | 0.023 | 0.0069 | 1.0000 / 0.9995 | 20.8 |
+| `caustic_window_inside` | eye, 16384 | 0.0011 | 0.0075 | 0.0027 | 0.0015 | 0.9998 / 0.9996 | 32.7 |
+| `caustic_sky` | eye, 32768 | 8.8·10⁻⁴ | 0.170 | 0.030 | 0.0069 | 1.0001 / 1.0003 | 45.0 |
+| `caustic_prism_small` | eye, 32768 | 0.0075 | 0.130 | 0.713 | 0.092 | 1.0003 / 1.0016 | 46.6 |
+| `caustic_prism_sky` | eye, 32768 | 0.0037 | 0.087 | 0.032 | 0.013 | 1.0004 / 1.0030 | 46.7 |
+| `caustic_prism_sun` | full, 16384 | 2.1·10⁻⁵ | 0.0031 | 7.8·10⁻⁴ | 2.2·10⁻⁴ | 0.9999 / 0.9999 | 45.1 |
+| `caustic_prism_sun_wide` | eye, 32768 | 1.8·10⁻⁴ | 0.0036 | 0.0021 | 6.3·10⁻⁴ | 1.0000 / 1.0000 | 45.2 |
+| `sky_balls` | eye, 16384 | 0.0028 | 0.051 | 0.021 | 0.0078 | 1.0000 / 0.9998 | 45.5 |
+| `lamp_balls` | eye, 16384 | 8.5·10⁻⁴ | 0.592 | 0.102 | 0.076 | 1.0000 / 1.0000 | 36.8 |
+| `glass_balls` | eye, 16384 | 7.4·10⁻⁵ | 0.081 | 0.020 | 0.0047 | 1.0000 / 1.0000 | 15.3 |
+| `caustic_fog_large` | eye, 16384 | 2.7·10⁻⁵ | 0.024 | 0.0068 | 0.0016 | 1.0002 / 1.0002 | 52.0 |
+| `caustic_fog_small` | eye, 16384 | 8.6·10⁻⁴ | 0.277 | 0.064 | 0.020 | 1.0000 / 1.0000 | 52.1 |
+| `caustic_fog_point` | full, 4096 | 5.3·10⁻⁴ | 0.132 | 0.035 | 0.0093 | 0.9996 / 0.9996 | 53.0 |
+| `caustic_fog_sun` | full, 4096 | 6.3·10⁻⁵ | 0.0057 | 0.0026 | 0.074 | 0.9999 / 0.9999 | 55.1 |
+| `caustic_fog_sun_wide` | eye, 16384 | 1.3·10⁻⁴ | 0.014 | 0.0040 | 0.0012 | 1.0001 / 1.0001 | 55.2 |
 
 - Against a stand-in the means carry the stand-in's own offset (`caustic_point` +0.6% to +0.75%): a point light
   against a 2 cm ball that sends the same light is 0.7% apart, the ball's triangles being that much less than a
   ball.
 - The parts add up to the eye-only truth (the means of the table). The focused spot seen close (`caustic_close`)
-  reads 1.0074: with 32,768 and 49,152 samples for the truth the focused spot and the prism are within 0.7% over
+  reads 1.0075: with 32,768 and 49,152 samples for the truth the focused spot and the prism are within 0.7% over
   ±10 pixels and 1.0005 over the region.
 - The sun in an upright mirror at 45°: the patch on the floor is 2.0003 times the floor beside it (2 is right;
   `measure.ts caustics`).
@@ -842,6 +846,39 @@ The long renders of `measure.ts materials`, ours against TGP's:
 | CompareIor | 0.00 |
 | TransmissionRoughnessTest (its sample of index 1.0 is thin for us, solid in Cycles) | 2.30 |
 | SunglassesKhronos (a film on glass: another formula in Cycles) | 13.78 |
+
+### The editor's frosted glass and jade
+
+The scene editor's two presets as a ball, a knot and a slab on a grey floor before a striped wall (`preset_…`):
+frosted glass (roughness 0.3) and jade (glass of roughness 0.2 that scatters green inside), under an even sky,
+under a 10 cm lamp and a dim sky, and under the sun and a dim sky. `measure.ts caustics2 --counts=16,64,256
+--scenes=preset_…`, 1280×720, at most 12 bounces, the cache of light off, against the eye's paths alone (the full
+renderer here: neither is a link) at 16,384 samples, the sky at 8,192; measured 2026-12-21. relMSE on the whole
+image, and at 256 samples on the floor around them; time for a sample at 64:
+
+| | 16 samples | 64 | 256 | The floor around them, 256 | The reference's own error | ms a sample |
+|---|---|---|---|---|---|---|
+| Frosted glass, sky | 0.011 | 0.0026 | 6.4·10⁻⁴ | 0.0015 | 1.9·10⁻⁵ | 11.2 |
+| Frosted glass, 10 cm lamp | 0.752 | 0.211 | 0.051 | 0.206 | 6.8·10⁻⁴ | 18.1 |
+| Frosted glass, sun | 0.291 | 0.074 | 0.019 | 0.084 | 2.7·10⁻⁴ | 18.5 |
+| Jade, sky | 0.014 | 0.0032 | 7.9·10⁻⁴ | 0.0020 | 2.4·10⁻⁵ | 17.2 |
+| Jade, 10 cm lamp | 3.81 | 0.961 | 0.263 | 0.781 | 0.0030 | 25.0 |
+| Jade, sun | 2.75 | 0.800 | 0.187 | 0.557 | 0.0022 | 25.1 |
+
+- Under the sky both are as any scene. Under a small light the jade is 300 times noisier and the frosted glass 80
+  times, as single bright pixels all over the picture: 1% of the pixels hold 94% of the jade's error and 83% of the
+  frosted glass's, and green, which the jade scatters most, is the noisiest (red 0.174, green 0.391, blue 0.225
+  under the lamp).
+- The cause is how narrowly the boundary lets light through. A path inside the glass meets the boundary from a
+  direction that the scattering, or the facets where it came in, chose; the lamp is found from there only when the
+  boundary's facets bend that direction onto it, which is seldom and then counts for much. The jade's scene with
+  only its roughness changed, the noise of 256 samples (two seeds, over the preset's reference): roughness 0.05
+  2.8, 0.2 0.26, 0.35 0.031, 0.5 0.011, 1 0.008. The same shapes opaque and shiny at roughness 0.2: 0.002, so it is
+  not what they reflect.
+- The cache of light measures itself here and stays off (`kept: false`: 0.94 to 0.96 of the noise for 0.97 of the
+  work), so the picture with the default options is the same.
+- Frosted glass as a link does not pay ("Tried and not kept"). For the jade no change within "What an image may
+  change" is known ("Not tried, and why").
 
 ### The sky as a picture
 
@@ -1290,6 +1327,7 @@ otherwise; "+" is slower. The caustics' numbers are region or floor relMSE at 12
 | Caustics | The sun as a direction without a size | with the disc, scenes with a directional light take +1.0% to +4.7% a sample (Sponza +1.0%, `caustic_sun` +2.7%, `lamp_balls` +4.7%) | the eye's glints of the sun were not finite, and its caustics had hard edges |
 | Caustics | A glint drawn wider: a path that reaches a small lamp or the sun's disc through links alone counts as a beam as wide as its pixel's paths lie apart, and as much dimmer, narrowing with every sample (carried in the path's share) | 256 samples, two seeds, relMSE on the whole image: `caustic_prism_sun` 0.531 and 0.0016 → 0.0018 and 0.0023, `caustic_fog_sun` 0.071 and 0.00072 → 0.00048 and 0.00044, but `caustic_sun` 8.3·10⁻⁵ and 1.2·10⁻⁴ → 0.0014 and 0.0025 (27 pixels over the reference by 1); +1.9% to +5.7% a sample | one bright pixel became 8 to 27 specks of 2 to 5 where the picture was clean (flat faces put a pixel's paths closer together than the estimate says); a slower narrowing (exponents 0.67, 0.5, 0.33) and a threshold on how rare the sample is (16 to 4,096) did not remove them. The cause on smooth surfaces was GGX's far facets at the least alpha, now left out. In fog it is the only thing that helped, and "What an image may change" does not allow it |
 | Caustics | The least alpha's facets left out beyond 30 alphas, not 10 | 256 samples: `caustic_prism_sun` 0.0016 → 0.00021 either way, but `caustic_prism_small` 0.0154 → 0.0148 (10 alphas: 0.0057), `caustic_prism_tiny` 0.0273 → 0.0271 (0.0190) | a 10 cm lamp at 3.5 m is 1.6° wide, so the facets between 10 and 30 alphas (0.57° to 1.7°) still send single paths to it |
+| Caustics | Frosted glass (roughness 0.3) as a link: `CAUSTIC_ROUGHNESS` 0.25 → 0.35 | `preset_frosted_small` and `preset_frosted_sun` at 256 samples, relMSE on the whole image: 0.051 → 0.011 and 0.019 → 0.0049, but a sample takes 18.7 → 78.9 ms and 19.2 → 78.4 ms; without it in the same time (1,080 samples) 0.0125 and 0.0047, and on the floor around the glass 0.052 and 0.021 against 0.035 and 0.018 | the same error in the same time on the whole picture, 1.2 to 1.5 times less on the floor only |
 | Materials, lights | Fresnel's own formula for the shiny layer (index 1.5), as Cycles has it, not Schlick's | the ring at each ball's rim on the shiny balls (up to +2.6% a block against Cycles) goes away | glTF is the reference for what a material means, and three.js and three-gpu-pathtracer read it the same way |
 | Materials, lights | Thin-walled glass as one interface (1 − F), as glTF and three-gpu-pathtracer count it | against Cycles, % beyond noise, one interface → the slab of two: `pane_room` 1.81 → 0.05 (worst block −7.8% → −0.6%), `fog_pane` 1.40 → 0.32 (−6.3% → +1.8%), LightsPunctualLamp 5.89 → 2.49, CarConcept 5.26 → 1.75, CompareVolume 2.39 → 1.37, TransmissionThinwallTestGrid 2.26 → 0.68, CompareTransmission 1.58 → 0.00, CompareIor 1.28 → 0.00; the other way TransmissionRoughnessTest 1.73 → 2.30, SunglassesKhronos 13.23 → 13.78. A sunlit room through a window, region mean: from outside 0.990 → 0.999, from inside 1.041 → 1.000. Time the same (+0.2% over the bench) | the floor seen through a pane was 6% to 8% darker in Cycles |
 | Materials, lights | TGP's rule for what reaches the surface under sheen (a fitted formula's value, the smaller of what it gives for the view direction and for the light's) | with it ours and TGP agree in every block within 1.1% (512 samples, 640×360, 40×40 blocks), so the lobe is the same in both | it loses light: the fit is up to 0.07 off the lobe's albedo (0.2 for a smooth sheen seen head-on); ours are 1% to 6% brighter |
@@ -1311,5 +1349,11 @@ otherwise; "+" is slower. The caustics' numbers are region or floor relMSE at 12
 - Bending the shading normal (Cycles, TGP) and microfacet-based normal mapping (Schüssler 2017): not built, so
   their speed is not measured.
 - A table of what is lost between facets for two α (anisotropy): it would have four axes.
+- **Glass that scatters inside, under a small light** ("The editor's frosted glass and jade"): what would find the
+  lamp from inside is a connection that bends at the rough boundary (a search for the facet that sends a point
+  inside to the lamp), or light's paths that enter the glass and are joined to the eye's inside it. Each is a stage
+  of its own. Letting light through the boundary as if it were rougher than it reflects would cut the noise as the
+  roughness does there, and changes what is seen through a thin part (the slab shows the wall behind it), which
+  "What an image may change" does not allow.
 - **Other GPUs**: every number here is of one Apple GPU. The same bits in every group size make that choice safe
   anywhere; whether another group size wins elsewhere is not known.

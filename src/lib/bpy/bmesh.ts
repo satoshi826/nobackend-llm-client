@@ -1,0 +1,469 @@
+// BMesh: the editable mesh of Blender's bmesh module. Elements live in slots that are reused last-freed-first, as
+// Blender's memory pools reuse them, so the order to_mesh writes follows the same rule as Blender's
+import { add, at, cross, dot, f32, length, normalize, scale, sub, transformPoint, type Mat4, type Vec3 } from './math';
+import { MeshData } from './mesh';
+import { BpyError } from './scene';
+
+let lastId = 0;
+
+export class BMVert {
+  readonly id = ++lastId;
+  co: Vec3;
+  select = false;
+  hide = false;
+  index = -1;
+  alive = true;
+  constructor(co: Vec3) {
+    this.co = [f32(co[0]), f32(co[1]), f32(co[2])];
+  }
+}
+export class BMEdge {
+  readonly id = ++lastId;
+  select = false;
+  hide = false;
+  smooth = true;
+  seam = false;
+  index = -1;
+  alive = true;
+  v1: BMVert;
+  v2: BMVert;
+  constructor(v1: BMVert, v2: BMVert) {
+    this.v1 = v1;
+    this.v2 = v2;
+  }
+  other(v: BMVert): BMVert {
+    return v === this.v1 ? this.v2 : this.v1;
+  }
+}
+export class BMFace {
+  readonly id = ++lastId;
+  select = false;
+  hide = false;
+  smooth = false;
+  materialIndex = 0;
+  index = -1;
+  alive = true;
+  /** Per UV layer, two numbers per corner */
+  uv = new Map<string, number[]>();
+  normal: Vec3 = [0, 0, 0];
+  verts: BMVert[];
+  constructor(verts: BMVert[]) {
+    this.verts = verts;
+  }
+}
+export type BMElem = BMVert | BMEdge | BMFace;
+
+/** Slots reused last-freed-first; iteration goes by slot */
+class Pool<T extends { alive: boolean }> {
+  slots: (T | null)[] = [];
+  private free: number[] = [];
+  add(e: T): T {
+    const i = this.free.pop();
+    if (i === undefined) this.slots.push(e);
+    else this.slots[i] = e;
+    return e;
+  }
+  kill(e: T): void {
+    const i = this.slots.indexOf(e);
+    if (i < 0) return;
+    this.slots[i] = null;
+    e.alive = false;
+    this.free.push(i);
+  }
+  get all(): T[] {
+    return this.slots.filter((e): e is T => e !== null);
+  }
+  clear(): void {
+    for (const e of this.all) e.alive = false;
+    this.slots = [];
+    this.free = [];
+  }
+}
+
+export class BMesh {
+  readonly verts = new Pool<BMVert>();
+  readonly edges = new Pool<BMEdge>();
+  readonly faces = new Pool<BMFace>();
+  uvLayers: string[] = [];
+  freed = false;
+  /** The sequences whose index table is current (ensure_lookup_table) */
+  lookup = new Set<string>();
+
+  check(): void {
+    if (this.freed) throw new BpyError('ReferenceError', 'BMesh data of type BMesh has been removed');
+  }
+
+  newVert(co: Vec3): BMVert {
+    return this.verts.add(new BMVert(co));
+  }
+
+  edgeBetween(a: BMVert, b: BMVert): BMEdge | undefined {
+    return this.edges.all.find((e) => (e.v1 === a && e.v2 === b) || (e.v1 === b && e.v2 === a));
+  }
+
+  newEdge(a: BMVert, b: BMVert, mustBeNew = true): BMEdge {
+    const have = this.edgeBetween(a, b);
+    if (have) {
+      if (mustBeNew) throw new BpyError('ValueError', 'edges.new(): this edge exists');
+      return have;
+    }
+    if (a === b) throw new BpyError('ValueError', 'edges.new(): found the same (BMVert) used multiple times');
+    return this.edges.add(new BMEdge(a, b));
+  }
+
+  /** faces.new(): the edges it lacks are made from the last corner to the first, then around */
+  newFace(verts: BMVert[], mustBeNew = true): BMFace {
+    if (verts.length < 3) throw new BpyError('ValueError', 'faces.new(verts): sequence too short (0)'.replace('0', String(verts.length)));
+    if (new Set(verts).size !== verts.length) throw new BpyError('ValueError', 'faces.new(verts): found the same (BMVert) used multiple times');
+    if (mustBeNew && this.faceWithVerts(verts)) throw new BpyError('ValueError', 'faces.new(verts): face already exists');
+    for (let i = 0; i < verts.length; i++) {
+      const a = verts[(i + verts.length - 1) % verts.length];
+      const b = verts[i];
+      if (a && b) this.newEdge(a, b, false);
+    }
+    const f = this.faces.add(new BMFace([...verts]));
+    for (const l of this.uvLayers) f.uv.set(l, Array.from({ length: verts.length * 2 }, () => 0));
+    f.normal = this.calcNormal(f);
+    return f;
+  }
+
+  faceWithVerts(verts: BMVert[]): BMFace | undefined {
+    const set = new Set(verts);
+    return this.faces.all.find((f) => f.verts.length === verts.length && f.verts.every((v) => set.has(v)));
+  }
+
+  calcNormal(f: BMFace): Vec3 {
+    const vs = f.verts.map((v) => v.co);
+    const [a, b, c, d] = vs;
+    if (vs.length === 3 && a && b && c) return normalize(cross(sub(a, b), sub(b, c)));
+    if (vs.length === 4 && a && b && c && d) return normalize(cross(sub(a, c), sub(b, d)));
+    let n: Vec3 = [0, 0, 0];
+    for (let i = 0; i < vs.length; i++) {
+      const p = vs[i];
+      const q = vs[(i + 1) % vs.length];
+      if (p && q) n = add(n, [(p[1] - q[1]) * (p[2] + q[2]), (p[2] - q[2]) * (p[0] + q[0]), (p[0] - q[0]) * (p[1] + q[1])]);
+    }
+    return normalize(n);
+  }
+
+  normalUpdate(): void {
+    for (const f of this.faces.all) f.normal = this.calcNormal(f);
+  }
+
+  facesOfEdge(e: BMEdge): BMFace[] {
+    return this.faces.all.filter((f) => f.verts.some((v, i) => {
+      const w = f.verts[(i + 1) % f.verts.length];
+      return (v === e.v1 && w === e.v2) || (v === e.v2 && w === e.v1);
+    }));
+  }
+  facesOfVert(v: BMVert): BMFace[] {
+    return this.faces.all.filter((f) => f.verts.includes(v));
+  }
+  edgesOfVert(v: BMVert): BMEdge[] {
+    return this.edges.all.filter((e) => e.v1 === v || e.v2 === v);
+  }
+  /** The edges of a face, in corner order: corner i to corner i + 1 */
+  faceEdges(f: BMFace): BMEdge[] {
+    return f.verts.flatMap((v, i) => {
+      const e = this.edgeBetween(v, f.verts[(i + 1) % f.verts.length] ?? v);
+      return e ? [e] : [];
+    });
+  }
+
+  killFace(f: BMFace): void {
+    this.faces.kill(f);
+  }
+  killEdge(e: BMEdge): void {
+    for (const f of this.facesOfEdge(e)) this.killFace(f);
+    this.edges.kill(e);
+  }
+  killVert(v: BMVert): void {
+    for (const e of this.edgesOfVert(v)) this.killEdge(e);
+    for (const f of this.facesOfVert(v)) this.killFace(f);
+    this.verts.kill(v);
+  }
+
+  reverseFace(f: BMFace): void {
+    // Blender keeps the first corner and reverses the rest, and the corners' UVs with them
+    const n = f.verts.length;
+    f.verts = [f.verts[0], ...f.verts.slice(1).reverse()].filter((v): v is BMVert => v !== undefined);
+    for (const [k, uv] of f.uv) {
+      const r: number[] = [at(uv, 0), at(uv, 1)];
+      for (let i = n - 1; i >= 1; i--) r.push(at(uv, i * 2), at(uv, i * 2 + 1));
+      f.uv.set(k, r);
+    }
+    f.normal = [-f.normal[0], -f.normal[1], -f.normal[2]];
+  }
+
+  /** bm.to_mesh(me): indices follow the slots */
+  toMesh(): MeshData {
+    const m = new MeshData();
+    const vs = this.verts.all;
+    vs.forEach((v, i) => {
+      v.index = i;
+      m.co.push(v.co[0], v.co[1], v.co[2]);
+    });
+    this.edges.all.forEach((e, i) => {
+      e.index = i;
+      m.edges.push(e.v1.index, e.v2.index);
+      m.sharpEdge.push(!e.smooth);
+    });
+    m.uvLayers = this.uvLayers.map((name) => ({ name, uv: [] }));
+    this.faces.all.forEach((f, i) => {
+      f.index = i;
+      m.loopStart.push(m.loopVert.length);
+      m.loopTotal.push(f.verts.length);
+      for (const v of f.verts) m.loopVert.push(v.index);
+      m.sharpFace.push(!f.smooth);
+      m.materialIndex.push(f.materialIndex);
+      for (const l of m.uvLayers) l.uv.push(...(f.uv.get(l.name) ?? Array.from({ length: f.verts.length * 2 }, () => 0)));
+    });
+    return m;
+  }
+
+  /** bm.from_mesh(me): appends the mesh's elements */
+  fromMesh(m: MeshData): void {
+    const vs: BMVert[] = [];
+    for (let i = 0; i < m.vertCount; i++) vs.push(this.newVert(m.vert(i)));
+    for (const l of m.uvLayers) if (!this.uvLayers.includes(l.name)) this.uvLayers.push(l.name);
+    for (let e = 0; e < m.edges.length / 2; e++) {
+      const a = vs[at(m.edges, e * 2)];
+      const b = vs[at(m.edges, e * 2 + 1)];
+      if (a && b) this.newEdge(a, b, false).smooth = !m.sharpEdge[e];
+    }
+    for (let f = 0; f < m.faceCount; f++) {
+      const face = this.newFace(m.faceVerts(f).map((i) => vs[i]).filter((v): v is BMVert => v !== undefined), false);
+      face.smooth = !m.sharpFace[f];
+      face.materialIndex = at(m.materialIndex, f);
+      const s = at(m.loopStart, f);
+      for (const l of m.uvLayers) face.uv.set(l.name, l.uv.slice(s * 2, (s + at(m.loopTotal, f)) * 2));
+    }
+  }
+
+  clear(): void {
+    this.verts.clear();
+    this.edges.clear();
+    this.faces.clear();
+  }
+
+  transformVerts(m: Mat4, verts: BMVert[]): void {
+    for (const v of verts) {
+      const p = transformPoint(m, v.co);
+      v.co = [f32(p[0]), f32(p[1]), f32(p[2])];
+    }
+    this.normalUpdate();
+  }
+}
+
+/** The faces linked across edges: islands */
+function islands(bm: BMesh, faces: BMFace[]): BMFace[][] {
+  const left = new Set(faces);
+  const out: BMFace[][] = [];
+  for (const start of faces) {
+    if (!left.has(start)) continue;
+    left.delete(start);
+    const island = [start];
+    for (let i = 0; i < island.length; i++) {
+      const f = island[i];
+      if (!f) continue;
+      for (const e of bm.faceEdges(f)) for (const g of bm.facesOfEdge(e)) if (left.has(g)) {
+        left.delete(g);
+        island.push(g);
+      }
+    }
+    out.push(island);
+  }
+  return out;
+}
+
+/**
+ * recalc_face_normals: each island's faces are made to agree with their neighbours, and the island turned to face
+ * out: the face furthest from the island's area-weighted centre must point away from it
+ */
+export function recalcFaceNormals(bm: BMesh, faces: BMFace[]): void {
+  bm.normalUpdate();
+  for (const island of islands(bm, faces)) {
+    let total = 0;
+    let cent: Vec3 = [0, 0, 0];
+    for (const f of island) {
+      const a = faceArea(f);
+      total += a;
+      cent = add(cent, scale(faceCenter(f), a));
+    }
+    if (total > 0) cent = [cent[0] / total, cent[1] / total, cent[2] / total];
+    let best: BMFace | undefined;
+    let bestDist = -1;
+    for (const f of island) {
+      const d = length(sub(faceCenter(f), cent));
+      if (d > bestDist) {
+        bestDist = d;
+        best = f;
+      }
+    }
+    if (!best) continue;
+    if (dot(best.normal, sub(faceCenter(best), cent)) < 0) bm.reverseFace(best);
+    // Flood from it: a neighbour that runs a shared edge the same way is flipped
+    const done = new Set([best]);
+    const queue = [best];
+    const inIsland = new Set(island);
+    while (queue.length) {
+      const f = queue.shift();
+      if (!f) break;
+      const n = f.verts.length;
+      for (let i = 0; i < n; i++) {
+        const a = f.verts[i];
+        const b = f.verts[(i + 1) % n];
+        if (!a || !b) continue;
+        const e = bm.edgeBetween(a, b);
+        if (!e) continue;
+        const around = bm.facesOfEdge(e);
+        if (around.length !== 2) continue;
+        for (const g of around) {
+          if (g === f || done.has(g) || !inIsland.has(g)) continue;
+          const j = g.verts.indexOf(a);
+          if (g.verts[(j + 1) % g.verts.length] === b) bm.reverseFace(g);
+          done.add(g);
+          queue.push(g);
+        }
+      }
+    }
+  }
+}
+
+export function faceCenter(f: BMFace): Vec3 {
+  let c: Vec3 = [0, 0, 0];
+  for (const v of f.verts) c = add(c, v.co);
+  return [c[0] / f.verts.length, c[1] / f.verts.length, c[2] / f.verts.length];
+}
+export function faceArea(f: BMFace): number {
+  let n: Vec3 = [0, 0, 0];
+  const vs = f.verts;
+  for (let i = 0; i < vs.length; i++) {
+    const p = vs[i]?.co;
+    const q = vs[(i + 1) % vs.length]?.co;
+    if (p && q) n = add(n, cross(p, q));
+  }
+  return length(n) / 2;
+}
+
+/**
+ * remove_doubles: vertices closer than dist are welded into the first of them in the order of the sum of their
+ * coordinates; faces left with fewer than three corners go, and edges that collapse
+ */
+export function removeDoubles(bm: BMesh, verts: BMVert[], dist: number): void {
+  const sorted = [...verts].sort((a, b) => a.co[0] + a.co[1] + a.co[2] - (b.co[0] + b.co[1] + b.co[2]));
+  const target = new Map<BMVert, BMVert>();
+  for (let i = 0; i < sorted.length; i++) {
+    const v = sorted[i];
+    if (!v || target.has(v)) continue;
+    const sv = v.co[0] + v.co[1] + v.co[2];
+    for (let j = i + 1; j < sorted.length; j++) {
+      const w = sorted[j];
+      if (!w) continue;
+      if (w.co[0] + w.co[1] + w.co[2] - sv > dist * 3) break;
+      if (target.has(w)) continue;
+      if (Math.abs(w.co[0] - v.co[0]) <= dist && Math.abs(w.co[1] - v.co[1]) <= dist && Math.abs(w.co[2] - v.co[2]) <= dist && length(sub(w.co, v.co)) <= dist) target.set(w, v);
+    }
+  }
+  if (!target.size) return;
+  weld(bm, target);
+}
+
+/** Welds each vertex of the map into its target */
+export function weld(bm: BMesh, target: Map<BMVert, BMVert>): void {
+  const map = (v: BMVert) => target.get(v) ?? v;
+  for (const f of bm.faces.all) {
+    if (!f.verts.some((v) => target.has(v))) continue;
+    const vs: BMVert[] = [];
+    const uvKeep: number[] = [];
+    f.verts.forEach((v, i) => {
+      const m = map(v);
+      if (vs[vs.length - 1] !== m) {
+        vs.push(m);
+        uvKeep.push(i);
+      }
+    });
+    while (vs.length > 1 && vs[0] === vs[vs.length - 1]) {
+      vs.pop();
+      uvKeep.pop();
+    }
+    if (vs.length < 3 || new Set(vs).size !== vs.length) {
+      bm.killFace(f);
+      continue;
+    }
+    f.verts = vs;
+    for (const [k, uv] of f.uv) f.uv.set(k, uvKeep.flatMap((i) => [at(uv, i * 2), at(uv, i * 2 + 1)]));
+  }
+  for (const e of bm.edges.all) {
+    const a = map(e.v1);
+    const b = map(e.v2);
+    if (a === b) {
+      bm.edges.kill(e);
+      continue;
+    }
+    const dup = bm.edges.all.find((x) => x !== e && x.alive && ((map(x.v1) === a && map(x.v2) === b) || (map(x.v1) === b && map(x.v2) === a)) && bm.edges.slots.indexOf(x) < bm.edges.slots.indexOf(e));
+    if (dup) {
+      bm.edges.kill(e);
+      continue;
+    }
+    e.v1 = a;
+    e.v2 = b;
+  }
+  for (const [v] of target) bm.verts.kill(v);
+  // Edges the faces need but lost to a weld are made again
+  for (const f of bm.faces.all) for (let i = 0; i < f.verts.length; i++) {
+    const a = f.verts[i];
+    const b = f.verts[(i + 1) % f.verts.length];
+    if (a && b) bm.newEdge(a, b, false);
+  }
+  bm.normalUpdate();
+}
+
+export type DeleteContext = 'VERTS' | 'EDGES' | 'FACES_ONLY' | 'EDGES_FACES' | 'FACES' | 'FACES_KEEP_BOUNDARY' | 'TAGGED_ONLY';
+
+/** bmesh.ops.delete with Blender's contexts */
+export function deleteGeom(bm: BMesh, geom: BMElem[], context: DeleteContext): void {
+  const verts = geom.filter((g): g is BMVert => g instanceof BMVert);
+  const edges = geom.filter((g): g is BMEdge => g instanceof BMEdge);
+  const faces = geom.filter((g): g is BMFace => g instanceof BMFace);
+  const looseAfter = (vs: BMVert[]) => {
+    for (const v of vs) if (v.alive && bm.edgesOfVert(v).length === 0) bm.verts.kill(v);
+  };
+  switch (context) {
+    case 'VERTS':
+      for (const v of verts) if (v.alive) bm.killVert(v);
+      break;
+    case 'EDGES': {
+      const ends = edges.flatMap((e) => [e.v1, e.v2]);
+      for (const e of edges) if (e.alive) bm.killEdge(e);
+      looseAfter(ends);
+      break;
+    }
+    case 'EDGES_FACES':
+      for (const e of edges) if (e.alive) bm.killEdge(e);
+      for (const f of faces) if (f.alive) bm.killFace(f);
+      break;
+    case 'FACES_ONLY':
+      for (const f of faces) if (f.alive) bm.killFace(f);
+      break;
+    case 'FACES':
+    case 'FACES_KEEP_BOUNDARY': {
+      const fes = faces.flatMap((f) => bm.faceEdges(f));
+      const fvs = faces.flatMap((f) => f.verts);
+      for (const f of faces) if (f.alive) bm.killFace(f);
+      if (context === 'FACES') {
+        for (const e of new Set(fes)) if (e.alive && bm.facesOfEdge(e).length === 0) bm.edges.kill(e);
+        looseAfter([...new Set(fvs)]);
+      }
+      break;
+    }
+    case 'TAGGED_ONLY':
+      for (const g of geom) {
+        if (!g.alive) continue;
+        if (g instanceof BMFace) bm.killFace(g);
+        else if (g instanceof BMEdge) bm.killEdge(g);
+        else bm.killVert(g);
+      }
+      break;
+  }
+}

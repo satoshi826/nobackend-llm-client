@@ -2,8 +2,8 @@
 //   lib → state → components → features, one way only; features use each other only through index.ts; the
 //   filesystem (src/lib/vfs) knows nothing of models, the app's state or its words;
 //   only src/main.tsx loads features; the key vault and the fetch page do not depend on the app, and run only the
-//   code from outside their folder that is listed in PAGE_CODE; the shell (src/lib/shell) and the path tracer
-//   (src/lib/pathtracer) import nothing outside themselves;
+//   code from outside their folder that is listed in PAGE_CODE; the shell (src/lib/shell), the path tracer
+//   (src/lib/pathtracer) and bpy (src/lib/bpy) import nothing outside themselves;
 //   the sandbox's scripts (sandbox/) run nothing of the app's but the shell and the names rule of the filesystem.
 // Tests are exempt (they may wire features together). Exit code 1 when a rule is broken.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -57,6 +57,7 @@ const RULES = [
   { name: 'only-the-entry-loads-features', from: /^src\/(?!features\/|main\.tsx$)/, to: /^src\/features\//, why: 'features are loaded from src/features/index.ts by main.tsx' },
   { name: 'vault-is-separate', from: /^vault\//, to: /^src\/(state|components|features)\//, why: 'the key vault page must not depend on the app' },
   { name: 'pathtracer-is-not-in-the-app', from: /^(?!src\/lib\/pathtracer\/)/, to: /^src\/lib\/pathtracer\//, why: 'the path tracer is research: nothing of the app loads it until it is decided to ship it' },
+  { name: 'bpy-is-not-in-the-app-yet', from: /^(?!src\/lib\/bpy\/)/, to: /^src\/lib\/bpy\//, why: 'bpy is joined to the app in one place, once it is ready' },
   { name: 'fetch-is-separate', from: /^fetch\//, to: /^src\/(state|components|features)\//, why: 'the fetch page must not depend on the app' }
 ];
 
@@ -82,6 +83,8 @@ for (const file of files) {
     // The path tracer is a part of its own, as the shell is: nothing of the app, no package (three.js least of all)
     if (from.startsWith('src/lib/pathtracer/') && !(target && rel(target).startsWith('src/lib/pathtracer/')))
       problems.push(`pathtracer-is-alone: ${from} → ${target ? rel(target) : spec} (src/lib/pathtracer imports nothing outside itself)`);
+    if (from.startsWith('src/lib/bpy/') && !(target && rel(target).startsWith('src/lib/bpy/')))
+      problems.push(`bpy-is-alone: ${from} → ${target ? rel(target) : spec} (src/lib/bpy imports nothing outside itself)`);
     if (!target) continue;
     edges++;
     const to = rel(target);

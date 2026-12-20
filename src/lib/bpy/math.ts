@@ -1,0 +1,201 @@
+// Vectors, matrices and rotations as Blender's mathutils has them: a matrix is 4×4, row-major (m[row * 4 + col]),
+// and it multiplies column vectors (m @ v), so a world matrix is parent @ local
+export type Vec3 = [number, number, number];
+/** w, x, y, z, as mathutils.Quaternion orders them */
+export type Quat = [number, number, number, number];
+export type Mat4 = number[];
+
+/** The number at an index the caller knows is inside the array */
+export const at = (a: ArrayLike<number>, i: number): number => a[i] ?? 0;
+/** Blender keeps its floats in 32 bits: what is written reads back rounded */
+export const f32 = Math.fround;
+export const f32v = <T extends number[]>(v: T): T => {
+  for (let i = 0; i < v.length; i++) v[i] = f32(at(v, i));
+  return v;
+};
+
+export const add = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+export const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+export const scale = (a: Vec3, s: number): Vec3 => [a[0] * s, a[1] * s, a[2] * s];
+export const dot = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+export const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+export const length = (a: Vec3): number => Math.sqrt(dot(a, a));
+/** a normalized; the zero vector stays zero, as Blender's normalize leaves it */
+export const normalize = (a: Vec3): Vec3 => {
+  const l = length(a);
+  return l > 1e-35 ? scale(a, 1 / l) : [0, 0, 0];
+};
+/** The angle between two vectors, 0 when either is zero */
+export const angle = (a: Vec3, b: Vec3): number => {
+  const d = dot(normalize(a), normalize(b));
+  return Math.acos(Math.max(-1, Math.min(1, d)));
+};
+
+export const identity = (): Mat4 => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+
+export function mul(a: Mat4, b: Mat4): Mat4 {
+  const m = Array.from({ length: 16 }, () => 0);
+  for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) {
+    let s = 0;
+    for (let k = 0; k < 4; k++) s += at(a, r * 4 + k) * at(b, k * 4 + c);
+    m[r * 4 + c] = s;
+  }
+  return m;
+}
+
+export const transformPoint = (m: Mat4, v: Vec3): Vec3 => [
+  at(m, 0) * v[0] + at(m, 1) * v[1] + at(m, 2) * v[2] + at(m, 3),
+  at(m, 4) * v[0] + at(m, 5) * v[1] + at(m, 6) * v[2] + at(m, 7),
+  at(m, 8) * v[0] + at(m, 9) * v[1] + at(m, 10) * v[2] + at(m, 11)
+];
+export const transformDir = (m: Mat4, v: Vec3): Vec3 => [
+  at(m, 0) * v[0] + at(m, 1) * v[1] + at(m, 2) * v[2],
+  at(m, 4) * v[0] + at(m, 5) * v[1] + at(m, 6) * v[2],
+  at(m, 8) * v[0] + at(m, 9) * v[1] + at(m, 10) * v[2]
+];
+
+export const translation = (v: Vec3): Mat4 => [1, 0, 0, v[0], 0, 1, 0, v[1], 0, 0, 1, v[2], 0, 0, 0, 1];
+export const scaling = (v: Vec3): Mat4 => [v[0], 0, 0, 0, 0, v[1], 0, 0, 0, 0, v[2], 0, 0, 0, 0, 1];
+
+/** The rotation of an Euler angle in one of Blender's orders: 'XYZ' rotates about X first */
+export function eulerToMat(e: Vec3, order = 'XYZ'): Mat4 {
+  const axis = (i: number, a: number): Mat4 => {
+    const c = Math.cos(a);
+    const s = Math.sin(a);
+    if (i === 0) return [1, 0, 0, 0, 0, c, -s, 0, 0, s, c, 0, 0, 0, 0, 1];
+    if (i === 1) return [c, 0, s, 0, 0, 1, 0, 0, -s, 0, c, 0, 0, 0, 0, 1];
+    return [c, -s, 0, 0, s, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  };
+  let m = identity();
+  for (const ch of order) {
+    const i = ch.charCodeAt(0) - 88;
+    m = mul(axis(i, at(e, i)), m);
+  }
+  return m;
+}
+
+export function quatToMat(q: Quat): Mat4 {
+  const [w, x, y, z] = normalizeQuat(q);
+  return [
+    1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y), 0,
+    2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x), 0,
+    2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y), 0,
+    0, 0, 0, 1
+  ];
+}
+
+export const normalizeQuat = (q: Quat): Quat => {
+  const l = Math.hypot(...q);
+  return l > 1e-35 ? [q[0] / l, q[1] / l, q[2] / l, q[3] / l] : [1, 0, 0, 0];
+};
+
+export const axisAngleToQuat = (axis: Vec3, a: number): Quat => {
+  const n = normalize(axis);
+  const s = Math.sin(a / 2);
+  return [Math.cos(a / 2), n[0] * s, n[1] * s, n[2] * s];
+};
+
+/** The quaternion of a rotation matrix with unit axes (Blender's mat3_normalized_to_quat) */
+export function matToQuat(m: Mat4): Quat {
+  const m00 = at(m, 0), m01 = at(m, 4), m02 = at(m, 8);
+  const m10 = at(m, 1), m11 = at(m, 5), m12 = at(m, 9);
+  const m20 = at(m, 2), m21 = at(m, 6), m22 = at(m, 10);
+  // Blender's mat[i][j] is column i, row j; the names above follow it
+  let q: Quat;
+  if (m22 < 0) {
+    if (m00 > m11) {
+      const t = 1 + m00 - m11 - m22;
+      const s = 0.5 / Math.sqrt(t);
+      q = [(m12 - m21) * s, t * s, (m01 + m10) * s, (m20 + m02) * s];
+    } else {
+      const t = 1 - m00 + m11 - m22;
+      const s = 0.5 / Math.sqrt(t);
+      q = [(m20 - m02) * s, (m01 + m10) * s, t * s, (m12 + m21) * s];
+    }
+  } else if (m00 < -m11) {
+    const t = 1 - m00 - m11 + m22;
+    const s = 0.5 / Math.sqrt(t);
+    q = [(m01 - m10) * s, (m20 + m02) * s, (m12 + m21) * s, t * s];
+  } else {
+    const t = 1 + m00 + m11 + m22;
+    const s = 0.5 / Math.sqrt(t);
+    q = [t * s, (m12 - m21) * s, (m20 - m02) * s, (m01 - m10) * s];
+  }
+  if (q[0] < 0) q = [-q[0], -q[1], -q[2], -q[3]];
+  return normalizeQuat(q);
+}
+
+/** A matrix's columns' lengths, negated all three when it mirrors (Blender's mat4_to_size + is_negative) */
+function columnScale(m: Mat4): Vec3 {
+  const s: Vec3 = [length([at(m, 0), at(m, 4), at(m, 8)]), length([at(m, 1), at(m, 5), at(m, 9)]), length([at(m, 2), at(m, 6), at(m, 10)])];
+  return det3(m) < 0 ? [-s[0], -s[1], -s[2]] : s;
+}
+
+export const det3 = (m: Mat4): number =>
+  at(m, 0) * (at(m, 5) * at(m, 10) - at(m, 6) * at(m, 9)) - at(m, 1) * (at(m, 4) * at(m, 10) - at(m, 6) * at(m, 8)) + at(m, 2) * (at(m, 4) * at(m, 9) - at(m, 5) * at(m, 8));
+
+/** Matrix.decompose(): translation, rotation and scale */
+export function decompose(m: Mat4): { t: Vec3; r: Quat; s: Vec3 } {
+  const s = columnScale(m);
+  const rot = identity();
+  for (let c = 0; c < 3; c++) for (let r = 0; r < 3; r++) rot[r * 4 + c] = at(s, c) === 0 ? 0 : at(m, r * 4 + c) / at(s, c);
+  return { t: [at(m, 3), at(m, 7), at(m, 11)], r: matToQuat(rot), s };
+}
+
+/** The Euler angles (XYZ) of a rotation matrix, the branch Blender picks of the two */
+export function matToEuler(m: Mat4, order = 'XYZ'): Vec3 {
+  if (order !== 'XYZ') {
+    // Only XYZ is read back from matrices so far: transform_apply and matrix_world writes use it
+    throw new Error(`rotation_mode ${order}: reading a matrix back into Euler angles in this order is not supported; use rotation_mode 'XYZ'`);
+  }
+  const n = normalizedColumns(m);
+  const m00 = at(n, 0), m01 = at(n, 4), m02 = at(n, 8);
+  const m11 = at(n, 5), m12 = at(n, 9), m21 = at(n, 6), m22 = at(n, 10);
+  const cy = Math.hypot(m00, m01);
+  if (cy > 16 * 1.1920929e-7) {
+    const e1: Vec3 = [Math.atan2(m12, m22), Math.atan2(-m02, cy), Math.atan2(m01, m00)];
+    const e2: Vec3 = [Math.atan2(-m12, -m22), Math.atan2(-m02, -cy), Math.atan2(-m01, -m00)];
+    return Math.abs(e1[0]) + Math.abs(e1[1]) + Math.abs(e1[2]) > Math.abs(e2[0]) + Math.abs(e2[1]) + Math.abs(e2[2]) ? e2 : e1;
+  }
+  return [Math.atan2(-m21, m11), Math.atan2(-m02, cy), 0];
+}
+
+function normalizedColumns(m: Mat4): Mat4 {
+  const n = identity();
+  for (let c = 0; c < 3; c++) {
+    const l = length([at(m, c), at(m, 4 + c), at(m, 8 + c)]) || 1;
+    for (let r = 0; r < 3; r++) n[r * 4 + c] = at(m, r * 4 + c) / l;
+  }
+  return n;
+}
+
+/** The inverse of a matrix; a matrix with no inverse gives the identity's zero-safe answer (inverted_safe) */
+export function invert(m: Mat4): Mat4 {
+  const inv = Array.from({ length: 16 }, () => 0);
+  const a = (i: number) => at(m, i);
+  inv[0] = a(5) * a(10) * a(15) - a(5) * a(11) * a(14) - a(9) * a(6) * a(15) + a(9) * a(7) * a(14) + a(13) * a(6) * a(11) - a(13) * a(7) * a(10);
+  inv[4] = -a(4) * a(10) * a(15) + a(4) * a(11) * a(14) + a(8) * a(6) * a(15) - a(8) * a(7) * a(14) - a(12) * a(6) * a(11) + a(12) * a(7) * a(10);
+  inv[8] = a(4) * a(9) * a(15) - a(4) * a(11) * a(13) - a(8) * a(5) * a(15) + a(8) * a(7) * a(13) + a(12) * a(5) * a(11) - a(12) * a(7) * a(9);
+  inv[12] = -a(4) * a(9) * a(14) + a(4) * a(10) * a(13) + a(8) * a(5) * a(14) - a(8) * a(6) * a(13) - a(12) * a(5) * a(10) + a(12) * a(6) * a(9);
+  inv[1] = -a(1) * a(10) * a(15) + a(1) * a(11) * a(14) + a(9) * a(2) * a(15) - a(9) * a(3) * a(14) - a(13) * a(2) * a(11) + a(13) * a(3) * a(10);
+  inv[5] = a(0) * a(10) * a(15) - a(0) * a(11) * a(14) - a(8) * a(2) * a(15) + a(8) * a(3) * a(14) + a(12) * a(2) * a(11) - a(12) * a(3) * a(10);
+  inv[9] = -a(0) * a(9) * a(15) + a(0) * a(11) * a(13) + a(8) * a(1) * a(15) - a(8) * a(3) * a(13) - a(12) * a(1) * a(11) + a(12) * a(3) * a(9);
+  inv[13] = a(0) * a(9) * a(14) - a(0) * a(10) * a(13) - a(8) * a(1) * a(14) + a(8) * a(2) * a(13) + a(12) * a(1) * a(10) - a(12) * a(2) * a(9);
+  inv[2] = a(1) * a(6) * a(15) - a(1) * a(7) * a(14) - a(5) * a(2) * a(15) + a(5) * a(3) * a(14) + a(13) * a(2) * a(7) - a(13) * a(3) * a(6);
+  inv[6] = -a(0) * a(6) * a(15) + a(0) * a(7) * a(14) + a(4) * a(2) * a(15) - a(4) * a(3) * a(14) - a(12) * a(2) * a(7) + a(12) * a(3) * a(6);
+  inv[10] = a(0) * a(5) * a(15) - a(0) * a(7) * a(13) - a(4) * a(1) * a(15) + a(4) * a(3) * a(13) + a(12) * a(1) * a(7) - a(12) * a(3) * a(5);
+  inv[14] = -a(0) * a(5) * a(14) + a(0) * a(6) * a(13) + a(4) * a(1) * a(14) - a(4) * a(2) * a(13) - a(12) * a(1) * a(6) + a(12) * a(2) * a(5);
+  inv[3] = -a(1) * a(6) * a(11) + a(1) * a(7) * a(10) + a(5) * a(2) * a(11) - a(5) * a(3) * a(10) - a(9) * a(2) * a(7) + a(9) * a(3) * a(6);
+  inv[7] = a(0) * a(6) * a(11) - a(0) * a(7) * a(10) - a(4) * a(2) * a(11) + a(4) * a(3) * a(10) + a(8) * a(2) * a(7) - a(8) * a(3) * a(6);
+  inv[11] = -a(0) * a(5) * a(11) + a(0) * a(7) * a(9) + a(4) * a(1) * a(11) - a(4) * a(3) * a(9) - a(8) * a(1) * a(7) + a(8) * a(3) * a(5);
+  inv[15] = a(0) * a(5) * a(10) - a(0) * a(6) * a(9) - a(4) * a(1) * a(10) + a(4) * a(2) * a(9) + a(8) * a(1) * a(6) - a(8) * a(2) * a(5);
+  const det = a(0) * at(inv, 0) + a(1) * at(inv, 4) + a(2) * at(inv, 8) + a(3) * at(inv, 12);
+  if (det === 0) return identity();
+  return inv.map((v) => v / det);
+}
+
+/** The normal matrix of a transform: its inverse transposed, for directions that stay perpendicular to surfaces */
+export function normalMatrix(m: Mat4): Mat4 {
+  const i = invert(m);
+  return [at(i, 0), at(i, 4), at(i, 8), 0, at(i, 1), at(i, 5), at(i, 9), 0, at(i, 2), at(i, 6), at(i, 10), 0, 0, 0, 0, 1];
+}

@@ -1,0 +1,471 @@
+// Blender's data: the ID blocks (objects, meshes, materials, cameras, lights, worlds, collections), the scene with its
+// view layer (which holds what is selected and the active object) and the mode. Values are stored as Blender stores
+// them (32-bit floats), so what a script reads back is what Blender would give it
+import { at, decompose, eulerToMat, f32, f32v, identity, invert, matToEuler, mul, quatToMat, scaling, translation, type Mat4, type Quat, type Vec3 } from './math';
+import { MeshData } from './mesh';
+
+export type PyError = 'TypeError' | 'ValueError' | 'RuntimeError' | 'AttributeError' | 'KeyError' | 'ReferenceError' | 'IndexError' | 'NotImplementedError';
+
+/** An error a script sees as the Python exception Blender raises for the same thing */
+export class BpyError extends Error {
+  readonly pyType: PyError;
+  constructor(pyType: PyError, message: string) {
+    super(message);
+    this.pyType = pyType;
+  }
+}
+
+/** What is not supported: it fails at once, naming what and what to use instead */
+export const unsupported = (what: string, instead: string): BpyError => new BpyError('NotImplementedError', `${what} is not supported by this bpy (Blender 5.3 compatible). ${instead}`);
+
+export type IdKind = 'objects' | 'meshes' | 'materials' | 'cameras' | 'lights' | 'worlds' | 'collections' | 'scenes';
+
+export abstract class ID {
+  abstract readonly kind: IdKind;
+  name = '';
+  /** Custom properties (obj["key"] = value), exported as extras */
+  props = new Map<string, unknown>();
+  removed = false;
+  useFakeUser = false;
+}
+
+export class Mesh extends ID {
+  readonly kind = 'meshes';
+  data = new MeshData();
+  materials: (Material | null)[] = [];
+}
+
+/** The inputs of the Principled BSDF node a new material has, with Blender 5.3's defaults */
+export const PRINCIPLED_INPUTS: [string, 'RGBA' | 'VALUE' | 'VECTOR' | 'BOOLEAN', number | boolean | number[]][] = [
+  ['Base Color', 'RGBA', [0.8, 0.8, 0.8, 1]],
+  ['Metallic', 'VALUE', 0],
+  ['Roughness', 'VALUE', 0.5],
+  ['IOR', 'VALUE', 1.5],
+  ['Alpha', 'VALUE', 1],
+  ['Thin Wall', 'BOOLEAN', false],
+  ['Normal', 'VECTOR', [0, 0, 0]],
+  ['Weight', 'VALUE', 0],
+  ['Diffuse Roughness', 'VALUE', 0],
+  ['Subsurface Weight', 'VALUE', 0],
+  ['Subsurface Radius', 'VECTOR', [1, 0.2, 0.1]],
+  ['Subsurface Scale', 'VALUE', 0.005],
+  ['Subsurface IOR', 'VALUE', 1.4],
+  ['Subsurface Anisotropy', 'VALUE', 0],
+  ['Specular IOR Level', 'VALUE', 0.5],
+  ['Specular Tint', 'RGBA', [1, 1, 1, 1]],
+  ['Anisotropic', 'VALUE', 0],
+  ['Anisotropic Rotation', 'VALUE', 0],
+  ['Tangent', 'VECTOR', [0, 0, 0]],
+  ['Transmission Weight', 'VALUE', 0],
+  ['Transmission Dispersion Scale', 'VALUE', 0],
+  ['Transmission Dispersion Abbe Number', 'VALUE', 20],
+  ['Coat Weight', 'VALUE', 0],
+  ['Coat Roughness', 'VALUE', 0.03],
+  ['Coat IOR', 'VALUE', 1.5],
+  ['Coat Tint', 'RGBA', [1, 1, 1, 1]],
+  ['Coat Normal', 'VECTOR', [0, 0, 0]],
+  ['Sheen Weight', 'VALUE', 0],
+  ['Sheen Roughness', 'VALUE', 0.5],
+  ['Sheen Tint', 'RGBA', [1, 1, 1, 1]],
+  ['Emission Color', 'RGBA', [1, 1, 1, 1]],
+  ['Emission Strength', 'VALUE', 0],
+  ['Thin Film Thickness', 'VALUE', 0],
+  ['Thin Film IOR', 'VALUE', 1.33]
+];
+
+export type SocketValue = number | boolean | number[];
+
+/** A shader node of a material's tree: so far the two a new material has */
+export class ShaderNode {
+  inputs = new Map<string, SocketValue>();
+  location: [number, number] = [0, 0];
+  name: string;
+  readonly idname: string;
+  constructor(name: string, idname: string) {
+    this.name = name;
+    this.idname = idname;
+  }
+}
+
+export class Material extends ID {
+  readonly kind = 'materials';
+  diffuseColor = f32v([0.8, 0.8, 0.8, 1]);
+  metallic = 0;
+  roughness = f32(0.4);
+  useBackfaceCulling = false;
+  blendMethod = 'HASHED';
+  surfaceRenderMethod = 'DITHERED';
+  nodes: ShaderNode[] = [];
+  /** The links of the tree: so far only the default BSDF → Material Output */
+  links: { from: ShaderNode; fromSocket: string; to: ShaderNode; toSocket: string }[] = [];
+  constructor() {
+    super();
+    const bsdf = new ShaderNode('Principled BSDF', 'ShaderNodeBsdfPrincipled');
+    for (const [name, , v] of PRINCIPLED_INPUTS) bsdf.inputs.set(name, typeof v === 'object' ? f32v([...v]) : typeof v === 'number' ? f32(v) : v);
+    bsdf.location = [10, 300];
+    const output = new ShaderNode('Material Output', 'ShaderNodeOutputMaterial');
+    output.location = [300, 300];
+    this.nodes = [bsdf, output];
+    this.links = [{ from: bsdf, fromSocket: 'BSDF', to: output, toSocket: 'Surface' }];
+  }
+  /** The Principled BSDF that feeds the output's surface, as the glTF exporter finds it */
+  surfaceBsdf(): ShaderNode | undefined {
+    const out = this.nodes.find((n) => n.idname === 'ShaderNodeOutputMaterial');
+    const link = this.links.find((l) => l.to === out && l.toSocket === 'Surface');
+    return link && link.from.idname === 'ShaderNodeBsdfPrincipled' ? link.from : undefined;
+  }
+}
+
+export class Camera extends ID {
+  readonly kind = 'cameras';
+  type: 'PERSP' | 'ORTHO' = 'PERSP';
+  lens = 50;
+  sensorWidth = 36;
+  sensorHeight = 24;
+  sensorFit: 'AUTO' | 'HORIZONTAL' | 'VERTICAL' = 'AUTO';
+  clipStart = f32(0.1);
+  clipEnd = 1000;
+  orthoScale = f32(7.314285755157471);
+  shiftX = 0;
+  shiftY = 0;
+  /** The field of view the lens gives across the sensor's fitted side (Camera.angle) */
+  get angle(): number {
+    const sensor = this.sensorFit === 'VERTICAL' ? this.sensorHeight : this.sensorWidth;
+    return 2 * Math.atan(sensor / 2 / this.lens);
+  }
+}
+
+export type LightType = 'POINT' | 'SUN' | 'SPOT' | 'AREA';
+export class Light extends ID {
+  readonly kind = 'lights';
+  color = f32v([1, 1, 1]);
+  energy = 10;
+  shadowSoftSize = f32(0.25);
+  spotSize = f32(Math.PI / 4);
+  spotBlend = f32(0.15);
+  angle = f32((0.526 * Math.PI) / 180);
+  /** Area lights */
+  shape: 'SQUARE' | 'RECTANGLE' | 'DISK' | 'ELLIPSE' = 'SQUARE';
+  size = f32(0.25);
+  sizeY = f32(0.25);
+  useCustomDistance = false;
+  cutoffDistance = 40;
+  exposure = 0;
+  normalize = true;
+  type: LightType;
+  constructor(type: LightType) {
+    super();
+    this.type = type;
+    // Blender's new lights: a sun of 1 W/m², the others 10 W
+    if (type === 'SUN') this.energy = 1;
+  }
+}
+
+export class World extends ID {
+  readonly kind = 'worlds';
+  color = f32v([0.05087608844041824, 0.05087608844041824, 0.05087608844041824]);
+}
+
+export class Collection extends ID {
+  readonly kind = 'collections';
+  objects: Obj[] = [];
+  children: Collection[] = [];
+  hideViewport = false;
+  hideRender = false;
+}
+
+export type ObjectType = 'MESH' | 'CAMERA' | 'LIGHT' | 'EMPTY';
+export type ObjectData = Mesh | Camera | Light | null;
+
+/** A modifier on an object's stack: evaluated in order when the object's mesh is asked for with modifiers */
+export interface Modifier {
+  name: string;
+  type: string;
+  showViewport: boolean;
+  showRender: boolean;
+  /** Its settings, by Blender's property names */
+  settings: Map<string, unknown>;
+}
+
+export class Obj extends ID {
+  readonly kind = 'objects';
+  location: Vec3 = [0, 0, 0];
+  rotationMode = 'XYZ';
+  rotationEuler: Vec3 = [0, 0, 0];
+  rotationQuaternion: Quat = [1, 0, 0, 0];
+  rotationAxisAngle: [number, number, number, number] = [0, 0, 1, 0];
+  scale: Vec3 = [1, 1, 1];
+  deltaLocation: Vec3 = [0, 0, 0];
+  parent: Obj | null = null;
+  matrixParentInverse: Mat4 = identity();
+  modifiers: Modifier[] = [];
+  hideViewport = false;
+  hideRender = false;
+  /** Hidden in the view layer (hide_set) */
+  hidden = false;
+  /** Per material slot: the object's own material when the slot links to the object, not the data */
+  slotLink: ('DATA' | 'OBJECT')[] = [];
+  slotMaterial: (Material | null)[] = [];
+  activeMaterialIndex = 0;
+  displayType = 'TEXTURED';
+  data: ObjectData;
+  readonly type: ObjectType;
+  constructor(data: ObjectData, type: ObjectType) {
+    super();
+    this.data = data;
+    this.type = type;
+  }
+
+  /** location, rotation and scale as a matrix (matrix_basis) */
+  get matrixBasis(): Mat4 {
+    const t = translation([this.location[0] + this.deltaLocation[0], this.location[1] + this.deltaLocation[1], this.location[2] + this.deltaLocation[2]]);
+    return mul(mul(t, this.rotationMatrix()), scaling(this.scale));
+  }
+  set matrixBasis(m: Mat4) {
+    const { t, r, s } = decompose(m);
+    this.location = f32v([t[0] - this.deltaLocation[0], t[1] - this.deltaLocation[1], t[2] - this.deltaLocation[2]]);
+    this.scale = f32v(s);
+    const rm = quatToMat(r);
+    if (this.rotationMode === 'QUATERNION') this.rotationQuaternion = f32v(r);
+    else if (this.rotationMode === 'AXIS_ANGLE') {
+      const a = 2 * Math.acos(Math.max(-1, Math.min(1, r[0])));
+      const sn = Math.sqrt(1 - r[0] * r[0]);
+      this.rotationAxisAngle = f32v(sn < 1e-6 ? [a, 0, 1, 0] : [a, r[1] / sn, r[2] / sn, r[3] / sn]);
+    } else this.rotationEuler = f32v(compatibleEuler(matToEuler(rm, this.rotationMode), this.rotationEuler));
+  }
+  rotationMatrix(): Mat4 {
+    if (this.rotationMode === 'QUATERNION') return quatToMat(this.rotationQuaternion);
+    if (this.rotationMode === 'AXIS_ANGLE') {
+      const [a, x, y, z] = this.rotationAxisAngle;
+      const l = Math.hypot(x, y, z) || 1;
+      const s = Math.sin(a / 2);
+      return quatToMat([Math.cos(a / 2), (x / l) * s, (y / l) * s, (z / l) * s]);
+    }
+    return eulerToMat(this.rotationEuler, this.rotationMode);
+  }
+  /** parent's world @ parent inverse @ basis */
+  get matrixWorld(): Mat4 {
+    return this.parent ? mul(mul(this.parent.matrixWorld, this.matrixParentInverse), this.matrixBasis) : this.matrixBasis;
+  }
+  set matrixWorld(m: Mat4) {
+    this.matrixBasis = this.parent ? mul(invert(mul(this.parent.matrixWorld, this.matrixParentInverse)), m) : m;
+  }
+  /** The material of a slot, from the data or the object as the slot links */
+  slotMaterialAt(i: number): Material | null {
+    if (this.slotLink[i] === 'OBJECT') return this.slotMaterial[i] ?? null;
+    return this.data instanceof Mesh ? (this.data.materials[i] ?? null) : null;
+  }
+  get slotCount(): number {
+    return this.data instanceof Mesh ? this.data.materials.length : 0;
+  }
+}
+
+/** An Euler of a matrix, turned by whole turns to lie next to the old one, as Blender keeps rotations continuous */
+function compatibleEuler(e: Vec3, old: Vec3): Vec3 {
+  // Blender's mat3_normalized_to_compatible_eul picks, of the two solutions, the one closer to the old angles
+  const out: Vec3 = [...e];
+  for (let i = 0; i < 3; i++) {
+    const d = at(out, i) - at(old, i);
+    if (Math.abs(d) > Math.PI) out[i] = at(out, i) - Math.round(d / (2 * Math.PI)) * 2 * Math.PI;
+  }
+  return out;
+}
+
+export class Scene extends ID {
+  readonly kind = 'scenes';
+  collection = new Collection();
+  camera: Obj | null = null;
+  world: World | null = null;
+  resolutionX = 1920;
+  resolutionY = 1080;
+  resolutionPercentage = 100;
+  pixelAspectX = 1;
+  pixelAspectY = 1;
+  frameCurrent = 1;
+  frameStart = 1;
+  frameEnd = 250;
+  engine = 'BLENDER_EEVEE';
+  unitScale = 1;
+  constructor() {
+    super();
+    this.collection.name = 'Scene Collection';
+  }
+}
+
+/** The view layer: which objects are selected and which one is active */
+export class ViewLayer {
+  name = 'ViewLayer';
+  selected = new Set<Obj>();
+  active: Obj | null = null;
+}
+
+/** The whole of a session's data, as bpy.data and bpy.context see it */
+export class Blend {
+  objects: Obj[] = [];
+  meshes: Mesh[] = [];
+  materials: Material[] = [];
+  cameras: Camera[] = [];
+  lights: Light[] = [];
+  worlds: World[] = [];
+  collections: Collection[] = [];
+  scenes: Scene[] = [];
+  scene: Scene;
+  viewLayer = new ViewLayer();
+  mode: 'OBJECT' | 'EDIT' = 'OBJECT';
+  /** The 3D cursor, where new objects go */
+  cursor: Vec3 = [0, 0, 0];
+  /** The collection new objects go in: the active one */
+  activeCollection: Collection;
+
+  constructor() {
+    this.scene = this.newScene('Scene');
+    this.activeCollection = this.scene.collection;
+  }
+
+  list(kind: IdKind): ID[] {
+    return this[kind];
+  }
+
+  /** A name free among the IDs of a kind: the name itself, or its base with the lowest free .001 suffix */
+  uniqueName(kind: IdKind, name: string, self?: ID): string {
+    const taken = new Set(this.list(kind).filter((i) => i !== self).map((i) => i.name));
+    let n = name;
+    // Blender cuts names to 255 bytes
+    while (new TextEncoder().encode(n).length > 255) n = n.slice(0, -1);
+    if (!taken.has(n)) return n;
+    const m = /^(.*)\.(\d{3,})$/.exec(n);
+    const base = m?.[1] ?? n;
+    for (let i = 1; ; i++) {
+      const cand = `${base}.${String(i).padStart(3, '0')}`;
+      if (!taken.has(cand)) return cand;
+    }
+  }
+
+  add<T extends ID>(id: T, name: string): T {
+    id.name = this.uniqueName(id.kind, name);
+    this.list(id.kind).push(id);
+    return id;
+  }
+
+  rename(id: ID, name: string): void {
+    id.name = this.uniqueName(id.kind, name, id);
+  }
+
+  newScene(name: string): Scene {
+    const s = new Scene();
+    s.name = name;
+    this.scenes.push(s);
+    return s;
+  }
+
+  newMesh(name: string): Mesh {
+    return this.add(new Mesh(), name);
+  }
+  newMaterial(name: string): Material {
+    return this.add(new Material(), name);
+  }
+  newCamera(name: string): Camera {
+    return this.add(new Camera(), name);
+  }
+  newLight(name: string, type: LightType): Light {
+    return this.add(new Light(type), name);
+  }
+  newWorld(name: string): World {
+    return this.add(new World(), name);
+  }
+  newCollection(name: string): Collection {
+    return this.add(new Collection(), name);
+  }
+  newObject(name: string, data: ObjectData): Obj {
+    const type: ObjectType = data instanceof Mesh ? 'MESH' : data instanceof Camera ? 'CAMERA' : data instanceof Light ? 'LIGHT' : 'EMPTY';
+    return this.add(new Obj(data, type), name);
+  }
+
+  /** Every collection the scene reaches, its own first */
+  sceneCollections(): Collection[] {
+    const out: Collection[] = [];
+    const walk = (c: Collection) => {
+      out.push(c);
+      c.children.forEach(walk);
+    };
+    walk(this.scene.collection);
+    return out;
+  }
+
+  /** The objects of the view layer, each once, in the order Blender lists them (scene.objects) */
+  sceneObjects(): Obj[] {
+    const seen = new Set<Obj>();
+    for (const c of this.sceneCollections()) for (const o of c.objects) seen.add(o);
+    return [...seen];
+  }
+
+  inViewLayer(o: Obj): boolean {
+    return this.sceneCollections().some((c) => c.objects.includes(o));
+  }
+
+  usersCollection(o: Obj): Collection[] {
+    return [this.scene.collection, ...this.collections].filter((c) => c.objects.includes(o));
+  }
+
+  link(c: Collection, o: Obj): void {
+    if (c.objects.includes(o)) throw new BpyError('RuntimeError', `Object '${o.name}' already in collection '${c.name}'`);
+    c.objects.push(o);
+  }
+  unlink(c: Collection, o: Obj): void {
+    const i = c.objects.indexOf(o);
+    if (i < 0) throw new BpyError('RuntimeError', `Object '${o.name}' not in collection '${c.name}'`);
+    c.objects.splice(i, 1);
+    if (!this.inViewLayer(o)) {
+      this.viewLayer.selected.delete(o);
+      if (this.viewLayer.active === o) this.viewLayer.active = null;
+    }
+  }
+
+  select(o: Obj, state: boolean): void {
+    if (!this.inViewLayer(o)) throw new BpyError('RuntimeError', `Object '${o.name}' can't be selected because it is not in View Layer '${this.viewLayer.name}'!`);
+    if (state) this.viewLayer.selected.add(o);
+    else this.viewLayer.selected.delete(o);
+  }
+  selectedObjects(): Obj[] {
+    return this.sceneObjects().filter((o) => this.viewLayer.selected.has(o));
+  }
+
+  /** Removes an ID; objects that used it lose it, as bpy.data.*.remove does with do_unlink */
+  remove(id: ID): void {
+    const list = this.list(id.kind);
+    const i = list.indexOf(id);
+    if (i < 0) throw new BpyError('ReferenceError', `${id.name} has been removed`);
+    list.splice(i, 1);
+    id.removed = true;
+    if (id instanceof Obj) {
+      for (const c of [this.scene.collection, ...this.collections]) {
+        const k = c.objects.indexOf(id);
+        if (k >= 0) c.objects.splice(k, 1);
+      }
+      this.viewLayer.selected.delete(id);
+      if (this.viewLayer.active === id) this.viewLayer.active = null;
+      if (this.scene.camera === id) this.scene.camera = null;
+      for (const o of this.objects) if (o.parent === id) o.parent = null;
+    } else if (id instanceof Mesh || id instanceof Camera || id instanceof Light) {
+      for (const o of this.objects.filter((x) => x.data === id)) this.remove(o);
+    } else if (id instanceof Material) {
+      for (const m of this.meshes) m.materials = m.materials.map((x) => (x === id ? null : x));
+      for (const o of this.objects) o.slotMaterial = o.slotMaterial.map((x) => (x === id ? null : x));
+    } else if (id instanceof World) {
+      if (this.scene.world === id) this.scene.world = null;
+    } else if (id instanceof Collection) {
+      for (const c of [this.scene.collection, ...this.collections]) c.children = c.children.filter((x) => x !== id);
+      if (this.activeCollection === id) this.activeCollection = this.scene.collection;
+    }
+  }
+
+  /** How many users an ID has, as Blender counts them for the cases scripts read */
+  users(id: ID): number {
+    if (id instanceof Mesh || id instanceof Camera || id instanceof Light) return this.objects.filter((o) => o.data === id).length + (id.useFakeUser ? 1 : 0);
+    if (id instanceof Material) return this.meshes.reduce((n, m) => n + m.materials.filter((x) => x === id).length, 0) + this.objects.reduce((n, o) => n + o.slotMaterial.filter((x) => x === id).length, 0) + (id.useFakeUser ? 1 : 0);
+    if (id instanceof Obj) return [this.scene.collection, ...this.collections].filter((c) => c.objects.includes(id)).length;
+    if (id instanceof World) return this.scene.world === id ? 1 : 0;
+    if (id instanceof Collection) return [this.scene.collection, ...this.collections].filter((c) => c.children.includes(id)).length;
+    return 1;
+  }
+}

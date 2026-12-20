@@ -1,0 +1,57 @@
+// export_scene.gltf as Blender's exporter takes its arguments, and the main file: the session's data saved as glTF
+// (the evaluated meshes, as every reader of glTF sees them) with what bpy needs to go on in extras
+import type { OpArgs, Session } from './api';
+import { DEFAULT_EXPORT, exportGltf, type ExportOptions } from './gltf';
+import { unsupported } from './scene';
+
+/** Blender's exporter arguments that only matter for what this bpy cannot make (animations, skins, textures...) */
+const IGNORED_BOOLS = ['check_existing', 'export_animations', 'export_frame_range', 'export_force_sampling', 'export_skins', 'export_morph', 'export_morph_normal', 'export_morph_tangent', 'export_def_bones', 'export_optimize_animation_size', 'export_anim_single_armature', 'export_reset_pose_bones', 'export_current_frame', 'export_rest_position_armature', 'export_nla_strips', 'export_all_influences', 'export_bake_animation', 'export_anim_slide_to_zero', 'export_negative_frame', 'export_try_sparse_sk', 'export_try_omit_sparse_sk', 'export_gpu_instances', 'export_hierarchy_flatten_bones', 'export_hierarchy_flatten_objs', 'export_shared_accessors', 'export_original_specular', 'export_unused_images', 'export_unused_textures', 'will_save_settings', 'use_active_scene', 'export_keep_originals', 'export_jpeg_quality', 'export_leaf_bone'];
+
+export function exportOp(s: Session, a: OpArgs): string[] {
+  const format = a.enum('export_format', ['GLB', 'GLTF_SEPARATE', 'GLTF_EMBEDDED'], 'GLB', ['GLB', 'GLTF_SEPARATE']) === 'GLB' ? 'GLB' : 'GLTF_SEPARATE';
+  let path = a.str('filepath', '');
+  if (!path) throw unsupported('export_scene.gltf without a filepath', 'Give filepath="...glb".');
+  const ext = format === 'GLB' ? '.glb' : '.gltf';
+  if (!path.toLowerCase().endsWith(ext)) path += ext;
+  const opt: ExportOptions = {
+    ...DEFAULT_EXPORT,
+    format,
+    useSelection: a.bool('use_selection', false),
+    useVisible: a.bool('use_visible', false),
+    applyModifiers: a.bool('export_apply', false),
+    yUp: a.bool('export_yup', true),
+    cameras: a.bool('export_cameras', false),
+    lights: a.bool('export_lights', false),
+    extras: a.bool('export_extras', false),
+    materials: a.enum('export_materials', ['EXPORT', 'PLACEHOLDER', 'VIEWPORT', 'NONE'], 'EXPORT', ['EXPORT', 'NONE']) === 'NONE' ? 'NONE' : 'EXPORT',
+    normals: a.bool('export_normals', true),
+    texcoords: a.bool('export_texcoord', true)
+  };
+  a.bool('use_renderable', false);
+  a.onlyDefault('use_active_collection', false, 'Leave use_active_collection out; select the objects and pass use_selection=True instead.');
+  a.onlyDefault('export_tangents', false, 'Leave export_tangents out.');
+  a.onlyDefault('export_draco_mesh_compression_enable', false, 'Leave Draco compression out.');
+  a.onlyDefault('export_import_convert_lighting_mode', 'SPEC', 'Leave export_import_convert_lighting_mode out.');
+  a.str('export_copyright', '');
+  a.str('export_image_format', 'AUTO');
+  a.str('export_texture_dir', '');
+  a.bool('export_attributes', false);
+  a.bool('export_active_vertex_color_when_no_material', false);
+  a.str('export_vertex_color', 'MATERIAL');
+  for (const k of IGNORED_BOOLS) a.any(k);
+  writeExport(s, path, opt);
+  return ['FINISHED'];
+}
+
+function writeExport(s: Session, path: string, opt: ExportOptions): void {
+  const base = path.replace(/^.*\//, '').replace(/\.[^.]*$/, '');
+  for (const f of exportGltf(s.blend, opt, `${base}.bin`)) s.written.push({ path: f.suffix ? path.replace(/\.[^./]*$/, '') + f.suffix : path, bytes: f.bytes });
+}
+
+/** save_mainfile: the session as glTF, with cameras, lights, extras and the evaluated meshes */
+export function saveMain(s: Session, path: string): void {
+  const glb = path.toLowerCase().endsWith('.glb');
+  writeExport(s, path, { ...DEFAULT_EXPORT, format: glb ? 'GLB' : 'GLTF_SEPARATE', applyModifiers: true, cameras: true, lights: true, extras: true });
+  s.mainfile = path;
+  s.dirty = false;
+}

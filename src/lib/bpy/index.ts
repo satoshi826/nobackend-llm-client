@@ -1,0 +1,48 @@
+// bpy, bmesh and mathutils for Pyodide: the Python facade (python/) over the core in this folder. The host gives a
+// Pyodide; installBpy puts the Python modules in its filesystem and the core where they reach it (_bpy_core)
+import { Session } from './api';
+import rt from './python/_bpy_rt.py?raw';
+import mathutils from './python/mathutils.py?raw';
+import bpyInit from './python/bpy/__init__.py?raw';
+import bpyApp from './python/bpy/app.py?raw';
+import bpyOps from './python/bpy/ops.py?raw';
+import bpyTypes from './python/bpy/types.py?raw';
+import bpyUtils from './python/bpy/utils.py?raw';
+import bpyProps from './python/bpy/props.py?raw';
+import bmeshInit from './python/bmesh/__init__.py?raw';
+import bmeshOps from './python/bmesh/ops.py?raw';
+import bmeshTypes from './python/bmesh/types.py?raw';
+
+export { Session };
+
+/** What installBpy needs of a Pyodide */
+export interface PyodideLike {
+  registerJsModule(name: string, module: object): void;
+  FS: { mkdirTree(path: string): void; writeFile(path: string, data: string): void };
+}
+
+/** Where the modules go: put on sys.path by the host */
+export const BPY_PATH = '/lib/bpy';
+
+const FILES: [string, string][] = [
+  ['_bpy_rt.py', rt],
+  ['mathutils.py', mathutils],
+  ['bpy/__init__.py', bpyInit],
+  ['bpy/app.py', bpyApp],
+  ['bpy/ops.py', bpyOps],
+  ['bpy/types.py', bpyTypes],
+  ['bpy/utils.py', bpyUtils],
+  ['bpy/props.py', bpyProps],
+  ['bmesh/__init__.py', bmeshInit],
+  ['bmesh/ops.py', bmeshOps],
+  ['bmesh/types.py', bmeshTypes]
+];
+
+/** Installs the modules and a fresh session (Blender's startup scene); returns the session */
+export function installBpy(py: PyodideLike): Session {
+  const session = new Session();
+  py.registerJsModule('_bpy_core', { call: (name: string, payload: string) => session.call(name, payload) });
+  for (const dir of ['bpy', 'bmesh']) py.FS.mkdirTree(`${BPY_PATH}/${dir}`);
+  for (const [path, text] of FILES) py.FS.writeFile(`${BPY_PATH}/${path}`, text);
+  return session;
+}

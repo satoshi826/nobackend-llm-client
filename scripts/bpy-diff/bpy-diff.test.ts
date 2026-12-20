@@ -1,0 +1,57 @@
+// npm run bpy-diff: each script of BPY_DIFF_DIR (the survey's by default) run in this bpy and in real Blender, their
+// glTF compared. Prints a line per script and a summary; writes tmp/bpy-diff/report.json
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { expect, test } from 'vitest';
+import { compareGltf, parseGltf } from './compare';
+import { runBlender, runOurs } from './run';
+
+const DIR = process.env.BPY_DIFF_DIR ?? '/private/tmp/claude-501/s/414470717280/scratchpad/bpy-survey';
+const ONLY = process.env.BPY_DIFF_ONLY;
+
+function scripts(dir: string): string[] {
+  const out: string[] = [];
+  for (const name of readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, name.name);
+    if (name.isDirectory()) out.push(...scripts(p));
+    else if (/^\d+\.py$/.test(name.name)) out.push(p);
+  }
+  return out.sort();
+}
+
+test('this bpy against Blender 5.3', async () => {
+  const report: { script: string; result: string; details: string[] }[] = [];
+  for (const file of scripts(DIR)) {
+    const name = relative(DIR, file);
+    if (ONLY && !name.includes(ONLY)) continue;
+    const src = readFileSync(file, 'utf8');
+    const ours = await runOurs(src);
+    const blender = runBlender(src, file);
+    let result: string;
+    let details: string[] = [];
+    if (ours.error) {
+      result = 'ours failed';
+      details = [ours.error];
+    } else if (blender.error) {
+      result = 'blender failed';
+      details = [blender.error];
+    } else {
+      const diffs: string[] = [];
+      for (const [path, b] of blender.files) {
+        const o = ours.files.get(path);
+        if (!o) diffs.push(`${path}: not written by ours`);
+        else diffs.push(...compareGltf(parseGltf(b), parseGltf(o)));
+      }
+      if (!blender.files.size) diffs.push('blender wrote no file');
+      result = diffs.length ? 'differs' : 'match';
+      details = diffs;
+    }
+    report.push({ script: name, result, details });
+    console.log(`${result.padEnd(14)} ${name}  ${details[0] ?? ''}`);
+  }
+  const count = (r: string) => report.filter((x) => x.result === r).length;
+  console.log(`\nmatch ${count('match')}, differs ${count('differs')}, ours failed ${count('ours failed')}, blender failed ${count('blender failed')} of ${report.length}`);
+  mkdirSync('tmp/bpy-diff', { recursive: true });
+  writeFileSync('tmp/bpy-diff/report.json', JSON.stringify(report, null, 1));
+  expect(report.length).toBeGreaterThan(0);
+});

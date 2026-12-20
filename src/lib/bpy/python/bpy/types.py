@@ -1,0 +1,13 @@
+"""bpy.types: the classes of the data this bpy supports, for isinstance checks"""
+from _bpy_rt import (  # noqa: F401
+    BMesh as _BMesh, Camera, Collection, ID, Light, Material, Mesh, MeshPolygon, MeshUVLoopLayer, NodeTree, Object,
+    Scene, ShaderNode, ViewLayer, World, bpy_prop_collection, bpy_struct, unsupported as _unsupported,
+)
+
+ShaderNodeTree = NodeTree
+
+
+def __getattr__(name):
+    if name in ("Operator", "Panel", "Menu", "PropertyGroup", "Header", "UIList", "AddonPreferences", "Gizmo", "GizmoGroup", "Macro", "KeyingSetInfo", "RenderEngine", "Node", "NodeSocket", "NodeTree"):
+        raise _unsupported(f"bpy.types.{name}", "Scripts here run once: write the steps directly instead of registering classes.")
+    raise AttributeError(f"module 'bpy.types' has no attribute '{name}'")

@@ -110,6 +110,11 @@ const notInstalled = (node: boolean) =>
 const codeAsks = (languages: CodeLanguage[], curl: boolean) =>
   `a line that runs ${commandsOf(languages, curl, 'or')} cannot change anything under /skills, make or change an AGENTS.md, or delete files unless the user lets models delete files without asking: the user approves those change by change. Run the code so that it does not, then make those changes in a bash line of their own, without ${commandsOf(languages, curl, 'or')}; the user is asked about them there.`;
 
+/** A line of stderr saying a file under /tmp is not there (the shell's commands, node and Python each say it their way) */
+const TMP_MISSING = /^(?=.*(?:^|[\s'"(])\/tmp\/)(?=.*(?:No such file|ENOENT)).*$/m;
+/** Told after such a line: what an earlier call wrote there is gone */
+const TMP_NOTE = '[/tmp lasts one call: what an earlier call wrote there is gone. Keep files for later calls in the working folder.]';
+
 /** bash. refetch: a GET a site refuses is fetched again through the app */
 export const bashTool = (c: ToolContext, refetch: boolean, sees: boolean): Tool<BashInput, BashPlan> => {
   const { deps } = c;
@@ -183,6 +188,7 @@ export const bashTool = (c: ToolContext, refetch: boolean, sees: boolean): Tool<
         ...note,
         withGap(r.stdout, r.cut.stdout, 'stdout').replace(/\n$/, ''),
         r.stderr ? `[stderr]\n${plainError(withGap(r.stderr, r.cut.stderr, 'stderr')).replace(/\n$/, '')}` : '',
+        TMP_MISSING.test(r.stderr) ? TMP_NOTE : '',
         sites ? `[${blockedText(sites.hosts, sites.answer, 'run the line again')}]` : ''
       ].filter(Boolean);
       const details: ShellDetails = { code: r.code, stdout: r.stdout, stderr: r.stderr, ...(sites ? { sites } : {}) };

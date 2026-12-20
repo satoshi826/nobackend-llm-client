@@ -357,6 +357,13 @@ describe('bash', () => {
     expect(await text('trip/a.md')).toBe('one\n');
   });
 
+  it('says that /tmp lasts one call when a file under it is not there', async () => {
+    const c = await working('c', {});
+    expect(await out(c, 'echo a > /tmp/x && cat /tmp/x')).toBe('a');
+    expect(await out(c, 'cat /tmp/x')).toMatch(/\/tmp\/x: No such file or directory\n\[\/tmp lasts one call: what an earlier call wrote there is gone\. Keep files for later calls in the working folder\.\]/);
+    expect(await out(c, 'cat nope')).not.toContain('/tmp lasts');
+  });
+
   it('says what a missing program is and what to use instead, and has no which for it', async () => {
     const c = await working('c', { 'a.csv': 'x' });
     expect(await out(c, 'ruby sum.rb')).toMatch(/ruby: not in this shell, which has file and text commands, python3, node and curl only \(`help` lists them\)\. For code, use python3, or node: JavaScript as Node runs it, with fs over these same files\.$/m);

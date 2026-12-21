@@ -142,10 +142,15 @@ describe('the checks of a scene made of parts', () => {
   it('Q5 passes 20 houses sharing one mesh, apart, and fails copied geometry or houses that overlap', async () => {
     const q5 = byId('Q5');
     expect(Object.values(q5.check(await runWith(street(20, 10), 'preview_3d'))).every(Boolean)).toBe(true);
-    expect(q5.check(await runWith(street(20, 10, false), 'preview_3d'))["at least 20 copies share one part's geometry (a shared mesh or GPU instances)"]).toBe(false);
+    expect(q5.check(await runWith(street(20, 10, false), 'preview_3d'))['at least 20 copies share their geometry (shared meshes or GPU instances)']).toBe(false);
     expect(q5.check(await runWith(street(20, 5), 'preview_3d'))['no two copies overlap where they stand on the ground']).toBe(false);
+    // Two kinds of house, ten of each, each kind one mesh
+    const two = street(20, 10);
+    const other = box(two, 'house-blue', 8, 6, 8);
+    two.getRoot().listNodes().forEach((n, i) => i % 2 && n.setMesh(other));
+    expect(Object.values(q5.check(await runWith(two, 'preview_3d'))).every(Boolean)).toBe(true);
     expect(Object.values(q5.check(await runWith(instancedStreet(20, 10), 'preview_3d'))).every(Boolean)).toBe(true);
     expect(q5.check(await runWith(instancedStreet(20, 5), 'preview_3d'))['no two copies overlap where they stand on the ground']).toBe(false);
-    expect(q5.check(await runWith(street(12, 10), 'preview_3d'))["at least 20 copies share one part's geometry (a shared mesh or GPU instances)"]).toBe(false);
+    expect(q5.check(await runWith(street(12, 10), 'preview_3d'))['at least 20 copies share their geometry (shared meshes or GPU instances)']).toBe(false);
   });
 });

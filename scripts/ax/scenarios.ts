@@ -298,7 +298,10 @@ function manyCopies(r: Run, count: number): Record<string, boolean> {
     for (const q of placed) if (typeof q.node.mesh === 'number') byMesh.set(q.node.mesh, [...(byMesh.get(q.node.mesh) ?? []), q.i]);
     const bySource = new Map<unknown, number[]>();
     for (const q of placed) if (isRecord(q.node.extras) && typeof q.node.extras.source === 'string') bySource.set(q.node.extras.source, [...(bySource.get(q.node.extras.source) ?? []), q.i]);
-    const groups = [...byMesh.values(), ...bySource.values()].filter((l) => l.length >= count);
+    // A shape repeated: the nodes that show one mesh, or hold one part; several shapes may share the copies out
+    // (two kinds of house, ten of each)
+    const groups = [...byMesh.values(), ...bySource.values()].filter((l) => l.length >= 2);
+    const copies = [...byMesh.values()].filter((l) => l.length >= 2).reduce((n, l) => n + l.length, 0);
     const meshesUsed = new Set(placed.map((q) => q.node.mesh).filter((m) => typeof m === 'number')).size;
     // Each group of copies as what of each stands on the ground (footprint): nodes, and a node's GPU instances (EXT_mesh_gpu_instancing)
     const boxGroups = groups.map((l) => l.map((i) => footprint(piecesUnder(g, placed, i))));
@@ -310,14 +313,14 @@ function manyCopies(r: Run, count: number): Record<string, boolean> {
       if (n >= count) boxGroups.push(Array.from({ length: n }, (_, k) => footprint(primitiveBoxes(g, q.node.mesh, mul(q.world, localOf({ translation: t?.[k], rotation: rot?.[k], scale: sc?.[k] }))))));
     }
     const instanced = boxGroups.length > groups.length;
-    const apart = boxGroups.some((boxes) =>
-      boxes.every((a, x) => a && boxes.every((b, y) => y <= x || (b && [0, 2].some((k) => (a.max[k] ?? 0) - 0.01 <= (b.min[k] ?? 0) || (b.max[k] ?? 0) - 0.01 <= (a.min[k] ?? 0)))))
-    );
+    const overlapFree = (boxes: (Box | undefined)[]) =>
+      boxes.every((a, x) => a && boxes.every((b, y) => y <= x || (b && [0, 2].some((k) => (a.max[k] ?? 0) - 0.01 <= (b.min[k] ?? 0) || (b.max[k] ?? 0) - 0.01 <= (a.min[k] ?? 0)))));
+    const apart = boxGroups.length > 0 && boxGroups.every(overlapFree);
     const bytes = g.buffers.reduce((sum, b) => sum + (typeof b.byteLength === 'number' ? b.byteLength : 0), 0);
-    return { shared: (groups.length > 0 && meshesUsed < count) || instanced, apart, small: bytes > 0 && bytes < 2_000_000 };
+    return { shared: (copies >= count && meshesUsed < count) || instanced, apart, small: bytes > 0 && bytes < 2_000_000 };
   });
   return {
-    [`at least ${count} copies share one part's geometry (a shared mesh or GPU instances)`]: results.some((x) => x?.shared),
+    [`at least ${count} copies share their geometry (shared meshes or GPU instances)`]: results.some((x) => x?.shared),
     "the scene's data stays under 2 MB": results.some((x) => x?.small),
     'no two copies overlap where they stand on the ground': results.some((x) => x?.apart),
     'preview_3d or render looked at it after the last change': looked(r)

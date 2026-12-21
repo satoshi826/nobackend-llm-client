@@ -18,6 +18,7 @@ import { dataLock, initDataLock, setBusyCheck } from './lock';
 import { isStreaming } from './runs';
 import { holdData, tabState } from './tab';
 import { checkDataKept } from './keep-data';
+import { newWorkerSettled } from './worker-update';
 import { checkStoredData, noteCleared, watchStoredData } from './mirror';
 import { stopFolderCopy, watchFolderCopy } from './folder-copy';
 import { watchFolderBackup } from './folder-backup';
@@ -77,8 +78,10 @@ function watchLaunches(loaded: () => boolean) {
 }
 
 async function start() {
+  // The first start of a new build: its worker's cache is written before the database is opened (worker-update.ts)
+  const waited = await newWorkerSettled(8000, { check: true });
   // Before anything is written: whether the database lost what it held (state/mirror.ts)
-  await checkStoredData();
+  await checkStoredData(waited);
   watchStoredData();
   watchFolderCopy();
   watchFolderBackup();

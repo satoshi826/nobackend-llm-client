@@ -93,7 +93,7 @@ export async function diagnosticsText(): Promise<string> {
       `- ${when(l.at)}: before ${counts(l.before)}, marker at ${when(l.markerAt)}; last run ${l.lastRun ? `${l.lastRun.version} ${shortCommit(l.lastRun.commit)} at ${when(l.lastRun.at)}` : 'unknown'}; now ${l.build.version} ${shortCommit(l.build.commit)}; made anew ${yes(l.anew)}${lost(l)}`
     );
   lines.push(`Starts (${kept.starts.length}):`);
-  for (const st of kept.starts) lines.push(`- ${when(st.at)}: ${st.version} ${shortCommit(st.commit)}${st.controlled ? '' : ', not controlled by the Service Worker'}`);
+  for (const st of kept.starts) lines.push(`- ${when(st.at)}: ${st.version} ${shortCommit(st.commit)}${st.controlled ? '' : ', not controlled by the Service Worker'}${st.workerWait === undefined ? '' : `, waited ${st.workerWait} ms for a new Service Worker`}`);
   lines.push(`Database events (${kept.events.length}):`);
   for (const e of kept.events)
     lines.push(

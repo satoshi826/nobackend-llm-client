@@ -74,13 +74,16 @@ export interface Start {
   commit: string;
   /** The Service Worker controlled the page (not on the first start after it was installed or replaced by force) */
   controlled: boolean;
+  /** How long the start waited for a new Service Worker to finish installing (ms; left out: none was installing) */
+  workerWait?: number;
 }
 function startOf(v: unknown): Start | null {
   const f = fieldsOf(v);
   const at = finiteOf(f.at);
   const version = stringOf(f.version);
   const commit = stringOf(f.commit);
-  return at === undefined || version === undefined || commit === undefined ? null : { at, version, commit, controlled: f.controlled === true };
+    const workerWait = finiteOf(f.workerWait);
+  return at === undefined || version === undefined || commit === undefined ? null : { at, version, commit, controlled: f.controlled === true, ...(workerWait === undefined ? {} : { workerWait }) };
 }
 
 /** A loss as the history keeps it: never cleared by restoring or declining the copy (diagnostics) */
@@ -135,10 +138,10 @@ const holding = () => !!loss.value && !loss.value.restored;
  * At start, before anything is written: records whether the database was made anew (and what Chrome says it lost),
  * and finds a loss
  */
-export async function checkStoredData() {
+export async function checkStoredData(workerWait: number | null = null) {
   const name = databaseName();
   const lastRun = startOf(readLog(name, 'starts').at(-1));
-  appendLog(name, 'starts', { at: Date.now(), version: APP_BUILD.version, commit: APP_BUILD.commit, controlled: !!globalThis.navigator?.serviceWorker?.controller } satisfies Start);
+  appendLog(name, 'starts', { at: Date.now(), version: APP_BUILD.version, commit: APP_BUILD.commit, controlled: !!globalThis.navigator?.serviceWorker?.controller, ...(workerWait === null ? {} : { workerWait }) } satisfies Start);
   const opened = await openedAnew();
   try {
     if (opened.anew) writeStored('created', { at: Date.now(), ...(opened.dataLoss ? { dataLoss: opened.dataLoss, message: opened.message } : {}) } satisfies Created);

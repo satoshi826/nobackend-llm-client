@@ -141,9 +141,10 @@ fn sunOwn(status: u32, lb: u32, at: vec3f, toward: vec3f) -> f32 {
 // (scripts/pathtracer/README.md, "What an image may change"). Such a path finds a small lamp through links seldom,
 // and then for all its light: with the beam the way the path goes on finds the lamp wherever it is within the beam
 // about that way, and the path's ray, which would find the lamp as it is, leaves it out. Half of all directions
-// over the samples the pixel has had, so it narrows to nothing; 0 for any other path.
+// over the samples the pixel has had, so it narrows to nothing; 0 for any other path, and in a render that goes on
+// without the light's kernel (params.alone), where every path is such a path.
 fn glintBeam(status: u32, index: u32) -> f32 {
-  if (!(${has(FEATURE_FOG)}) || !leftLink(status) || shareOf(status) != FOGGED) { return 0.0; }
+  if (!(${has(FEATURE_FOG)}) || params.alone != 0u || !leftLink(status) || shareOf(status) != FOGGED) { return 0.0; }
   return 2.0 * PI / f32(index + 1u);
 }
 

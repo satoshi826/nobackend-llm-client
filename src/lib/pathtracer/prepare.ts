@@ -31,6 +31,8 @@ export interface PreparedScene {
   features: number;
   /** Balls around the surfaces that are links (causticLink): the centre and radius of each; none without FEATURE_CAUSTICS */
   links: [number, number, number, number][];
+  /** Whether a render may choose to go on without the light's kernel (RenderOptions.caustics): CAUSTIC_TRIED_ANGLE */
+  tried: boolean;
 }
 
 /** The textures' pixels: `layers` images of width × height, r, g, b, a bytes, one after the other (at least one) */
@@ -51,7 +53,7 @@ export function prepareScene(scene: Scene): PreparedScene {
   const features = sceneFeatures(scene, geometry.instances, links);
   const tables = writeTables(scene, geometry, emitters, sky, links, features);
   const textures = texturePixels(scene.textures ?? []);
-  return { nodes: geometry.nodes, triangles: geometry.triangles, attributes: geometry.attributes, tables, textures, features, links: links.balls };
+  return { nodes: geometry.nodes, triangles: geometry.triangles, attributes: geometry.attributes, tables, textures, features, links: links.balls, tried: links.tried };
 }
 
 // ---- The features: what a scene can use that costs shader code. The renderer leaves out what the scene does not
@@ -344,6 +346,15 @@ export const CAUSTIC_LAMP_ANGLE = 0.25;
  * mean: a sun in the picture throws caustics through the links. The rest of a sky the paths from the eye find well.
  */
 export const SKY_LAMP_PEAK = 100;
+/**
+ * A render can choose whether the light's kernel stays (RenderOptions.caustics) where each light that kernel covers
+ * fills at least this solid angle (steradians): the emitting surfaces of one material together, seen from the middle
+ * of the links, and a directional light's disc. A smaller light the eye's paths meet through a link so seldom that
+ * the few samples the choice is made from do not show what they would add (measured:
+ * scripts/pathtracer/scoreboard.md), and the kernel always stays: so too with a point or spot light, and with a sun
+ * in the environment map.
+ */
+export const CAUSTIC_TRIED_ANGLE = 0.01;
 /** The most balls the links are gathered in: the light's kernel aims at each */
 export const CAUSTIC_BALLS = 8;
 
@@ -357,6 +368,8 @@ interface Links {
   lamps: boolean;
   /** Whether it covers the environment map (SKY_LAMP_PEAK) */
   skyLamp: boolean;
+  /** Whether every light it covers is large enough for a render to choose by (CAUSTIC_TRIED_ANGLE) */
+  tried: boolean;
 }
 
 /**
@@ -381,17 +394,22 @@ function findLinks(scene: Scene, instances: Placed[], emitters: Emitter[], sky: 
   }
   const half = [0, 1, 2].map((k) => (at(box, 3 + k) - at(box, k)) / 2);
   const middle: Vec3 = [at(box, 0) + at(half, 0), at(box, 1) + at(half, 1), at(box, 2) + at(half, 2)];
-  // The solid angle the emitting triangles fill from there: each one's area, turned and at its distance
-  let lampAngle = 0;
-  for (const { corner, edge1, edge2 } of emitters) {
+  // The solid angle the emitting triangles of each material fill from there: each one's area, turned and at its
+  // distance
+  const angles = new Map<number, number>();
+  for (const { corner, edge1, edge2, material } of emitters) {
     const to = sub(middle, add(corner, scale(add(edge1, edge2), 1 / 3)));
     const distance = length(to);
-    lampAngle += distance > 0 ? Math.abs(dot(cross(edge1, edge2), to)) / (2 * distance ** 3) : Infinity;
+    angles.set(material, (angles.get(material) ?? 0) + (distance > 0 ? Math.abs(dot(cross(edge1, edge2), to)) / (2 * distance ** 3) : Infinity));
   }
+  const lampAngles = [...angles.values()];
+  const lampAngle = lampAngles.reduce((sum, angle) => sum + angle, 0);
   const lamps = emitters.length > 0 && lampAngle <= CAUSTIC_LAMP_ANGLE;
   const skyLamp = !!sky && sky.peak >= SKY_LAMP_PEAK && sky.picked > 0 && luminance(scene.environment) > 0;
   const covered = at(box, 0) <= at(box, 3) && (lamps || (scene.lights?.length ?? 0) > 0 || skyLamp);
-  return { balls: covered ? ballsAround(Float64Array.from(corners)) : [], lamps, skyLamp };
+  const discs = (scene.lights ?? []).map((light) => (light.kind === 'directional' ? 2 * Math.PI * (1 - Math.cos((light.angle ?? 0) / 2)) : 0));
+  const tried = !skyLamp && [...(lamps ? lampAngles : []), ...discs].every((angle) => angle >= CAUSTIC_TRIED_ANGLE);
+  return { balls: covered ? ballsAround(Float64Array.from(corners)) : [], lamps, skyLamp, tried };
 }
 
 /**

@@ -17,6 +17,7 @@ export interface GpuScene {
   textures: GPUTextureView;
   features: number;
   links: PreparedScene['links'];
+  tried: boolean;
 }
 
 /** The scene's textures as the shader reads them: one layer each, refused with a reason when the device cannot hold them */
@@ -40,5 +41,5 @@ export function uploadScene(device: GPUDevice, prepared: PreparedScene): GpuScen
   const tables = storageBuffer(device, "the instances, materials and lights, and the triangles' attributes", attributes * 16 + prepared.attributes.byteLength, prepared.tables);
   device.queue.writeBuffer(tables, attributes * 16, prepared.attributes);
   const buffers = [storageBuffer(device, 'the BVH', prepared.nodes.byteLength, prepared.nodes), storageBuffer(device, 'the triangles', prepared.triangles.byteLength, prepared.triangles), tables];
-  return { buffers, attributes, textures: uploadTextures(device, prepared.textures), features: prepared.features, links: prepared.links };
+  return { buffers, attributes, textures: uploadTextures(device, prepared.textures), features: prepared.features, links: prepared.links, tried: prepared.tried };
 }

@@ -60,7 +60,10 @@ const PARAMS_FIELDS = {
   lightPaths: 'f32',
   // The photons of the sample's stretch of rounds (FEATURE_CAUSTICS): the radius they are gathered in, and what a
   // photon's light is worth there, 1 / (π radius² × the stretch's paths)
-  radius: 'f32', gatherScale: 'f32'
+  radius: 'f32', gatherScale: 'f32',
+  // Whether every path is the eye's alone from the camera on (FEATURE_CAUSTICS): the light's kernel has no share of
+  // what such a path finds, and it gathers no photons
+  alone: 'u32'
 } as const;
 /** The word each field of the uniform block starts at */
 export const PARAMS = offsets(PARAMS_FIELDS);

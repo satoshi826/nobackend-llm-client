@@ -8,6 +8,7 @@ import { diffuseTransmission, nodeVisibility, roughnessOf, scatter, specularGlos
 import { renderCpu, type Strategy } from './cpu/render.ts';
 import { Tracer } from './cpu/trace.ts';
 import { EMITTER, LIGHT_WORDS, MATERIAL, MATERIAL_WORDS, PUNCTUAL, TRIANGLE_WORDS } from './layout.ts';
+import { chooseLight, halfMean, judgedAt, judgedLight, judgedRows, LIGHT_CHOSEN_AT, LIGHT_HALF } from './gpu/light.ts';
 import { ballsAround, CAUSTIC_BALLS, FEATURE_AREA, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, FEATURE_COAT, FEATURE_PANES, FEATURE_UV_TRANSFORM, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_SPECULAR, FEATURE_TINT, prepareScene, readTables, SKY_LAMP_PEAK, LEAST_ALPHA, SMOOTH_TAIL } from './prepare.ts';
 import { punctualAt, spotShare } from './punctual.ts';
 import { hash32, independent as random, pixelKey, sobol } from './rng.ts';
@@ -1202,6 +1203,81 @@ describe('caustics', () => {
     for (let c = 0; c < many.length; c += 3) {
       expect(balls.some(([cx, cy, cz, r]) => Math.hypot((many[c] ?? 0) - cx, (many[c + 1] ?? 0) - cy, (many[c + 2] ?? 0) - cz) <= r)).toBe(true);
     }
+  });
+});
+
+describe("the light's kernel where a render chooses whether it stays", () => {
+  const halves = (first: number[], second: number[]): [Float32Array, Float32Array] => [Float32Array.from(first), Float32Array.from(second)];
+
+  it('is tried only under lights that the paths from the eye meet often enough', () => {
+    const mirror = { baseColor: [1, 1, 1], metallic: 1, roughness: 0.1, emission: [0, 0, 0] } as const;
+    // A floor, a small mirror two units up, and two lamps three units over it, `size` and `other` along two sides
+    const lamp = (size: number): Scene['materials'][number] => ({ baseColor: [0, 0, 0], metallic: 0, roughness: 1, emission: size > 0 ? [5, 5, 5] : [0, 0, 0] });
+    const scene = (size: number, lights?: Scene['lights'], other = 0, otherMaterial = 2): Scene => ({
+      meshes: [{ positions: new Float32Array([-9, 0, -9, 9, 0, -9, 0, 0, 9, 1, 2, 1, 2, 2, 1, 1, 2, 2, 0, 5, 0, size, 5, 0, 0, 5, size, 2, 5, 2, 2 + other, 5, 2, 2, 5, 2 + other]), materials: new Uint32Array([0, 1, 2, otherMaterial]) }],
+      materials: [{ baseColor: [1, 1, 1], metallic: 0, roughness: 1, emission: [0, 0, 0] }, mirror, lamp(size), lamp(other)],
+      instances: [{ mesh: 0, material: 0 }],
+      environment: [1, 1, 1],
+      ...(lights ? { lights } : {})
+    });
+    const sun = (angle?: number): Scene['lights'] => [{ kind: 'directional', direction: [0, -1, 0], irradiance: [1, 1, 1], ...(angle === undefined ? {} : { angle }) }];
+    expect(prepareScene(scene(1)).tried).toBe(true);
+    expect(prepareScene(scene(0, sun(0.3))).tried).toBe(true);
+    // A lamp too small; the sun's disc; lights without a size
+    expect(prepareScene(scene(0.3)).tried).toBe(false);
+    expect(prepareScene(scene(0, sun(SUN_ANGLE))).tried).toBe(false);
+    expect(prepareScene(scene(0, sun())).tried).toBe(false);
+    expect(prepareScene(scene(1, [{ kind: 'point', position: [0, 3, 0], intensity: [1, 1, 1] }])).tried).toBe(false);
+    // A small lamp beside a large one: of the large one's material they are one light, of its own it is too small
+    expect(prepareScene(scene(1, undefined, 0.3)).tried).toBe(true);
+    expect(prepareScene(scene(1, undefined, 0.3, 3)).tried).toBe(false);
+  });
+
+  it('reads the judged pixels half-way to the choice and at it, in whole rows spread over the image', () => {
+    expect([0, LIGHT_HALF - 1, LIGHT_HALF, LIGHT_CHOSEN_AT - 1, LIGHT_CHOSEN_AT].map(judgedAt)).toEqual([LIGHT_HALF, LIGHT_HALF, LIGHT_CHOSEN_AT, LIGHT_CHOSEN_AT, Infinity]);
+    expect(judgedRows(256, 4)).toEqual([0, 1, 2, 3]);
+    // 1280 × 720: every 8th row, 115,200 pixels
+    const rows = judgedRows(1280, 720);
+    expect(rows.length).toBe(90);
+    expect(rows.slice(0, 3)).toEqual([4, 12, 20]);
+  });
+
+  it("adds what the light's kernel summed to what the paths from the eye did", () => {
+    const accum = new Float32Array([1, 2, 3, 4, 0, 0, 0, 4]);
+    const sums = new Uint32Array(16);
+    // The first pixel's red: 10 units; the second's green: 2³² units, in the high word
+    sums[0] = 10;
+    sums[8 + 4 + 1] = 1;
+    const lum = (r: number, g: number, b: number): number => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    expect(Array.from(judgedLight(accum))).toEqual([Math.fround(lum(1, 2, 3)), 0]);
+    const both = judgedLight(accum, sums, 0.5);
+    expect(both[0]).toBeCloseTo(lum(6, 2, 3), 5);
+    expect(both[1]).toBeCloseTo(lum(0, 2 ** 31, 0), -3);
+    expect(Array.from(halfMean(Float32Array.of(8, 4), Float32Array.of(4, 4)))).toEqual([4 / LIGHT_HALF, 0]);
+    expect(Array.from(halfMean(Float32Array.of(8, 4)))).toEqual([8 / LIGHT_HALF, 4 / LIGHT_HALF]);
+  });
+
+  it('stays where a sample with it has less than a quarter of the spread of a sample without', () => {
+    const kernel = halves([1, 1, 1, 1], [1.1, 0.9, 1.1, 0.9]);
+    const noisier = chooseLight(kernel, halves([1, 1, 1, 1], [1.4, 0.6, 1.4, 0.6]));
+    expect(noisier.kept).toBe(true);
+    expect(noisier.noise).toBeCloseTo(1 / 16, 5);
+    const alike = chooseLight(kernel, halves([1, 1, 1, 1], [1.15, 0.85, 1.15, 0.85]));
+    expect(alike.kept).toBe(false);
+    expect(alike.noise).toBeCloseTo(4 / 9, 5);
+    // The same samples by both: the kernel only costs
+    expect(chooseLight(kernel, kernel)).toEqual({ kept: false, noise: 1 });
+  });
+
+  it('counts a bright sample that the paths from the eye alone bring to a dark pixel in full', () => {
+    const kernel = halves([0.5, 0.01], [0.6, 0.012]);
+    expect(chooseLight(kernel, halves([0.5, 0.01], [0.6, 0.012])).kept).toBe(false);
+    expect(chooseLight(kernel, halves([0.5, 0.01], [0.6, 5])).kept).toBe(true);
+  });
+
+  it('stays where nothing tells that the paths from the eye alone do as well', () => {
+    expect(chooseLight(halves([], []), halves([], []))).toEqual({ kept: true, noise: 1 });
+    expect(chooseLight(halves([1], [2]), halves([1], [1]))).toEqual({ kept: true, noise: 1 });
   });
 });
 

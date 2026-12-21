@@ -361,10 +361,15 @@ export interface RenderOptions {
   /**
    * Where a scene has mirrors or clear glass and a lamp that is small or has no size (not the sky), the GPU renderer
    * follows the light that meets them from the lamp's side too (caustics), and the two sides share it so that none
-   * is counted twice or lost. false leaves it all to the paths from the eye, to compare. A number: the paths that leave the lamps for
-   * each pixel and sample (without it CAUSTIC_PATHS).
+   * is counted twice or lost; a sample then takes about four times as long. Without the option the render
+   * starts so and, where every such lamp is large enough for the paths from the eye to meet it often (prepare.ts
+   * CAUSTIC_TRIED_ANGLE), chooses after 8 samples whether to go on so or with the paths from the eye alone: by
+   * what those samples gave and what the same samples give by the paths from the eye alone, which the image does
+   * not keep (the same choice run to run; RenderResult.caustics). true: so all the way. A number: so all the way,
+   * with that many paths leaving the lamps for each pixel and sample (without it CAUSTIC_PATHS). false: never, all
+   * is left to the paths from the eye, to compare.
    */
-  caustics?: false | number;
+  caustics?: boolean | number;
   /**
    * The cache of light (GPU renderer): the light that leaves rough surfaces is kept in cells of space, and a path
    * that has scattered widely and meets such a surface ends there with the cell's light. Where light comes by many

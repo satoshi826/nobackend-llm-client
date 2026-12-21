@@ -15,9 +15,9 @@ import { put } from '../layout.ts';
 import { ALL_FEATURES, FEATURE_CACHE, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, FEATURE_LENS, prepareScene } from '../prepare.ts';
 import { cameraBasis, type Camera, type RenderOptions, type Scene } from '../scene.ts';
 import { at } from '../vec.ts';
-import { COPY_DST, MAP_MODE_READ, MAP_READ, readBuffer, STORAGE, storageBuffer, storageLimit, UNIFORM } from './buffers.ts';
+import { COPY_DST, keepBuffers, MAP_MODE_READ, MAP_READ, readBuffer, readRows, STORAGE, storageBuffer, storageLimit, UNIFORM } from './buffers.ts';
 import { cacheBytes, choose, chooses, CHOSEN_AT, MERGE_GROUPS, nextMerge, type CacheChoice } from './cache.ts';
-import { addSums, gathering, gatherStart, GRID_BYTES, lightPaths, photonBytes, stretchRounds, sumBytes, sumUnit } from './light.ts';
+import { addSums, chooseLight, gathering, gatherStart, GRID_BYTES, halfMean, judgedAt, judgedLight, judgedRows, LIGHT_CHOSEN_AT, LIGHT_HALF, lightPaths, photonBytes, stretchRounds, sumBytes, sumUnit, type LightChoice } from './light.ts';
 import { uploadScene, type GpuScene } from './scene.ts';
 import { CELL_BYTES } from './wgsl/cache.ts';
 import { GUIDES } from './wgsl/guides.ts';
@@ -68,6 +68,10 @@ export interface Checkpoint {
   cache?: { cells: Uint8Array; merged: number };
   /** What a render that chooses whether the cache of light stays has chosen, once it has */
   choice?: CacheChoice;
+  /** What a render that chooses whether the light's kernel stays has chosen, once it has */
+  caustics?: LightChoice;
+  /** What such a render read in the judged pixels half-way to its choice (light.ts), until it has chosen */
+  judged?: Float32Array;
 }
 
 export interface RenderResult {
@@ -85,6 +89,8 @@ export interface RenderResult {
    * path, likewise.
    */
   cache?: CacheChoice;
+  /** Where the render chooses (RenderOptions.caustics), once it has: whether the light's kernel stays, and what the choice was made from */
+  caustics?: LightChoice;
 }
 
 /**
@@ -136,7 +142,7 @@ interface CacheWork {
  *   (renderComparing) the pipelines (kernels.pipelines, cache.merge, light.pipeline);
  * - the camera: the key, whether the features have the lens, and light.start. The rest of the camera is in the
  *   uniform block, made for each call of render;
- * - the samples done: reached, step, choice, cache.merged, light.rounds.
+ * - the samples done: reached, step, choice, caustics, judged, cache.merged, light.rounds.
  */
 interface Render {
   /** What it renders: the scene, and the camera and the options but for the samples */
@@ -162,6 +168,10 @@ interface Render {
   step: number | null;
   /** What a render that chooses whether the cache of light stays has chosen, once it has */
   choice: CacheChoice | null;
+  /** What a render that chooses whether the light's kernel stays has chosen, once it has */
+  caustics: LightChoice | null;
+  /** What such a render read in the judged pixels half-way to its choice (light.ts), until it has chosen */
+  judged: Float32Array | null;
   /** Samples left out and rays given up so far, as the counters last read (RenderResult) */
   dropped: number;
   cutoff: number;
@@ -390,19 +400,29 @@ export class Renderer {
       this.current = await this.begin(this.upload(scene), key, camera, options, schedule, from);
     }
     const current = this.current;
-    const { light } = current;
     const block = paramsBlock(current.scene.attributes, camera, options);
     const words = new Uint32Array(block);
 
-    const result: RenderResult = { done: false, passes: 0, dispatches: 0, dropped: current.dropped, cutoff: current.cutoff, ...(current.choice ? { cache: current.choice } : {}) };
+    const result: RenderResult = { done: false, passes: 0, dispatches: 0, dropped: current.dropped, cutoff: current.cutoff, ...(current.choice ? { cache: current.choice } : {}), ...(current.caustics ? { caustics: current.caustics } : {}) };
+    // A render that chooses whether the light's kernel stays, until it has
+    const choosing = (): boolean => current.light !== null && !current.caustics && options.caustics === undefined && current.scene.tried;
     // Step by step: a step hands every block of pixels out once and takes it to the step's samples. One that was
     // stopped goes on to those it began for, whatever is asked for now: its paths are part-way through them. A step
-    // ends where the light's kernel's next stretch of rounds starts, and where the cache of light's cells next take in.
+    // ends where the light's kernel's next stretch of rounds starts, where the cache of light's cells next take in,
+    // and where a render that chooses whether the light's kernel stays reads the judged pixels: half-way to its
+    // choice, and before the first sample after it, where it chooses. In a render that went on without that kernel
+    // every path is the eye's alone.
     while (current.step !== null || current.reached < options.samples) {
+      if (current.light && current.step === null && choosing()) {
+        if (current.reached === LIGHT_HALF) current.judged ??= await this.judged(current, options, current.light);
+        if (current.reached === LIGHT_CHOSEN_AT && current.judged) result.caustics = await this.chooseLight(current, current.light, current.judged, options, block, schedule, result);
+      }
+      const { light } = current;
+      words[PARAMS.alone] = current.caustics?.kept === false ? 1 : 0;
       if (light) result.dispatches += await this.lightStretch(current, light, block, schedule);
       if (current.step === null) {
         this.device.queue.writeBuffer(current.paths, STEP_OFFSET, new Uint32Array(STEP_WORDS));
-        current.step = Math.min(options.samples, light?.rounds ?? Infinity, current.cache ? nextMerge(current.cache.merged) : Infinity);
+        current.step = Math.min(options.samples, light?.rounds ?? Infinity, current.cache ? nextMerge(current.cache.merged) : Infinity, choosing() ? judgedAt(current.reached) : Infinity);
       }
       words[PARAMS.samples] = current.step;
       if (!(await this.step(current, current.step - current.reached, block, schedule, result))) return result;
@@ -435,13 +455,14 @@ export class Renderer {
     const { merge } = pipelines;
     // The kernels without the cache are compiled meanwhile: there when the render chooses against it
     if (merge && chooses(options.cache) && !from?.choice) void this.kernels({ features: features & ~FEATURE_CACHE, comparing });
-    const light = (features & FEATURE_CAUSTICS) !== 0 ? await this.lightWork(options, { features, comparing }, gatherStart(scene.links, camera, options), from?.light) : null;
+    // A render taken up has the light's kernel where the one that was stopped still had it
+    const light = (features & FEATURE_CAUSTICS) !== 0 && from?.caustics?.kept !== false ? await this.lightWork(options, { features, comparing }, gatherStart(scene.links, camera, options), from?.light) : null;
     const cache = merge ? { cells: storageBuffer(device, 'the cache of light', cacheBytes(pool), from?.cache?.cells), merge, merged: from?.cache?.merged ?? 0 } : null;
     const work = storageBuffer(device, 'what the kernels leave for each other', pool * WORK_BYTES);
     const kernels = { pipelines, work, bindings: this.workBindings(work, light?.photons, cache?.cells) };
     // The counters a checkpoint's paths begin with
     const counted = (counter: number): number => (from ? new DataView(from.paths.buffer, from.paths.byteOffset).getUint32(counter * 4, true) : 0);
-    return { scene, key, pixels, pool, accum, paths, bindings, features, comparing, kernels, light, cache, reached: from?.reached ?? 0, step: from?.step ?? null, choice: from?.choice ?? null, dropped: counted(COUNTERS.dropped), cutoff: counted(COUNTERS.cutoff) };
+    return { scene, key, pixels, pool, accum, paths, bindings, features, comparing, kernels, light, cache, reached: from?.reached ?? 0, step: from?.step ?? null, choice: from?.choice ?? null, caustics: from?.caustics ?? null, judged: from?.judged ?? null, dropped: counted(COUNTERS.dropped), cutoff: counted(COUNTERS.cutoff) };
   }
 
   /** Frees a render's buffers */
@@ -679,6 +700,77 @@ export class Renderer {
     return choice;
   }
 
+  /**
+   * The luminance of the image so far in the judged rows, as sums over its samples: what the paths from the eye
+   * added, and with `light` what the light's kernel did too
+   */
+  private async judged(current: Render, options: RenderOptions, light?: LightWork): Promise<Float32Array> {
+    const rows = judgedRows(options.width, options.height);
+    const accum = new Float32Array(await readRows(this.device, current.accum, options.width * 16, rows));
+    if (!light) return judgedLight(accum);
+    return judgedLight(accum, new Uint32Array(await readRows(this.device, light.sums, sumBytes(options.width), rows)), sumUnit(current.pixels, light) * current.reached);
+  }
+
+  /**
+   * A render that chooses does so when it has LIGHT_CHOSEN_AT samples and goes on: the eye's paths alone
+   * take the samples of the same numbers once more, into an image that starts empty, and the judged rows of both
+   * kinds, each in two halves, are held against each other (light.ts chooseLight; `first`: the rows as they were
+   * half-way). Those samples are not the image's: the image, the cache of light's cells and the counters are put
+   * back as they were, so a render that keeps the kernel has the bits it would have without a choice. The
+   * schedule's passes do not cut that trial short. Where the kernel does not pay the render goes on without it
+   * (leaveLight). What it chose.
+   */
+  private async chooseLight(current: Render, light: LightWork, first: Float32Array, options: RenderOptions, block: ArrayBuffer, schedule: Schedule, result: RenderResult): Promise<LightChoice> {
+    const { device } = this;
+    const words = new Uint32Array(block);
+    const image = await this.judged(current, options, light);
+    const putBack = keepBuffers(device, [
+      { buffer: current.accum, size: current.accum.size },
+      { buffer: current.paths, size: PATH_HEADER_BYTES },
+      ...(current.cache ? [{ buffer: current.cache.cells, size: current.cache.cells.size }] : [])
+    ]);
+    const empty = device.createCommandEncoder();
+    empty.clearBuffer(current.accum);
+    device.queue.submit([empty.finish()]);
+    const { dropped, cutoff } = current;
+    const uncut: Schedule = { ...schedule };
+    delete uncut.maxPasses;
+    words[PARAMS.alone] = 1;
+    // Half of the trial: the judged rows after its samples
+    const trial = async (samples: number): Promise<Float32Array> => {
+      device.queue.writeBuffer(current.paths, STEP_OFFSET, new Uint32Array(STEP_WORDS));
+      words[PARAMS.samples] = samples;
+      await this.step(current, LIGHT_HALF, block, uncut, result);
+      return this.judged(current, options);
+    };
+    const half = await trial(LIGHT_HALF);
+    const whole = await trial(LIGHT_CHOSEN_AT);
+    putBack();
+    current.dropped = result.dropped = dropped;
+    current.cutoff = result.cutoff = cutoff;
+    const choice = chooseLight([halfMean(first), halfMean(image, first)], [halfMean(half), halfMean(whole, half)]);
+    current.caustics = choice;
+    current.judged = null;
+    if (!choice.kept) await this.leaveLight(current, light);
+    return choice;
+  }
+
+  /**
+   * A render goes on without the light's kernel: what the kernel summed goes into the image's own sums, as the
+   * samples so far count it, and the kernel's buffers are freed. From here on the render has no such kernel.
+   */
+  private async leaveLight(current: Render, light: LightWork): Promise<void> {
+    const { device } = this;
+    const image = new Float32Array(await readBuffer(device, current.accum));
+    addSums(image, new Uint32Array(await readBuffer(device, light.sums)), sumUnit(current.pixels, light) * current.reached);
+    device.queue.writeBuffer(current.accum, 0, image);
+    light.sums.destroy();
+    light.aim.destroy();
+    light.photons.destroy();
+    current.light = null;
+    current.kernels = { ...current.kernels, bindings: this.workBindings(current.kernels.work, undefined, current.cache?.cells) };
+  }
+
   // ---- The guides, and the image out ----
 
   /**
@@ -732,7 +824,9 @@ export class Renderer {
       ...(current.step === null ? {} : { step: current.step }),
       ...(light ? { light: { sums: new Uint32Array(await readBuffer(device, light.sums)), rounds: light.rounds, photons: new Uint8Array(await readBuffer(device, light.photons)) } } : {}),
       ...(cache ? { cache: { cells: new Uint8Array(await readBuffer(device, cache.cells)), merged: cache.merged } } : {}),
-      ...(choice ? { choice } : {})
+      ...(choice ? { choice } : {}),
+      ...(current.caustics ? { caustics: current.caustics } : {}),
+      ...(current.judged ? { judged: current.judged } : {})
     };
   }
 

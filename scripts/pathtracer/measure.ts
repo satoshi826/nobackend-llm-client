@@ -4,7 +4,7 @@
 //   node --no-warnings=ExperimentalWarning scripts/pathtracer/measure.ts [section ...]
 //
 // Sections (all without arguments, in this order): probe, determinism, accuracy, speed, error, sponza, efficiency,
-// heldOut, materials, lights, khronos, khronosCycles, cache, schedule, denoise, caustics, dispersion, caustics2,
+// heldOut, materials, lights, khronos, khronosCycles, cache, schedule, denoise, caustics, dispersion, chosen, caustics2,
 // cycles, media, limits, webkit, software. A section's comment names the options it reads (--counts, --scenes,
 // --samples, --step and others).
 // Needs: `npm ci` in trial/ (the page and the two other renderers), the Mitsuba references in trial/out/mitsuba
@@ -443,6 +443,33 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
     for (const [name, more] of Object.entries(foggedVariants)) {
       const other = await run(browser, { ...fogged, ...more });
       out[`caustic_fog_small, the light's kernel in fog: ${name}`] = firstFogged.ok && other.ok ? sameBits(firstFogged.pixels, other.pixels) : `failed: ${firstFogged.error ?? other.error}`;
+    }
+    // The light's kernel where the render chooses: the same choice and the same image however the work is cut up.
+    // Under a large lamp it stays, with the bits of a render told to keep it; in fog under that lamp it goes.
+    for (const [scene, kept] of Object.entries({ caustic_large: true, caustic_fog_large: false })) {
+      const chosen = { ...base, scene, bounces: 12, spp: 24 };
+      const firstChosen = await run(browser, chosen);
+      out[`${scene}, the light's kernel chosen by the render: it ${kept ? 'stays' : 'goes'}`] = field(field(firstChosen.report, 'run'), 'caustics').kept === kept;
+      const chosenVariants: Record<string, [Config, Config | null]> = {
+        'a second run': [chosen, null],
+        ...(kept ? { 'a render told to keep it': [{ ...chosen, caustics: true }, null] } : {}),
+        'in a worker, with an OffscreenCanvas': [{ ...chosen, where: 'ours-worker' }, null],
+        'a pool of 7,777 paths, slices of 1,024': [{ ...chosen, schedule: { poolPaths: 7777, slicePaths: 1024 } }, null],
+        'reached 3 samples at a time': [{ ...chosen, steps: 3 }, null],
+        // The judged pixels are first read, and the choice is made, where a call ends
+        'reached 4 samples at a time': [{ ...chosen, steps: 4 }, null],
+        'reached 5 samples at a time, a time budget of 2 ms': [{ ...chosen, steps: 5, schedule: { budgetMs: 2 } }, null],
+        // Before the judged pixels are first read, between that and the choice, and after it
+        'stopped after 110 passes, read back, gone on in a new device': [{ ...chosen, mode: 'resume', stopAfter: 110, schedule: { poolPaths: 30000 } }, null],
+        'stopped after 240 passes, read back, gone on in a new device': [{ ...chosen, mode: 'resume', stopAfter: 240, schedule: { poolPaths: 30000 } }, null],
+        'stopped after 600 passes, read back, gone on in a new device': [{ ...chosen, mode: 'resume', stopAfter: 600, schedule: { poolPaths: 30000 } }, null],
+        'the cache of light chosen by the render too: stopped after 240 passes, read back, gone on in a new device': [{ ...chosen, cache: 'auto' }, { ...chosen, cache: 'auto', mode: 'resume', stopAfter: 240, schedule: { poolPaths: 30000 } }]
+      };
+      for (const [name, [a, b]] of Object.entries(chosenVariants)) {
+        const one = b ? await run(browser, a) : firstChosen;
+        const other = await run(browser, b ?? a);
+        out[`${scene}, the light's kernel chosen by the render: ${name}`] = one.ok && other.ok ? sameBits(one.pixels, other.pixels) : `failed: ${one.error ?? other.error}`;
+      }
     }
     // Photons of near wavelengths, their span shrinking stretch by stretch, under a picture of the sky
     const spanned = { ...gathered, scene: 'caustic_prism_sky', caustics: undefined };
@@ -1281,6 +1308,50 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
       }
     }
     writeFileSync(join(show, 'dispersion.json'), JSON.stringify(out, null, 1));
+    return out;
+  },
+
+  /**
+   * Where a render chooses whether the light's kernel stays (RenderOptions.caustics): the caustic scenes whose lamp
+   * is of the size it chooses under (prepare.ts CAUSTIC_TRIED_ANGLE), 1280 × 720, at most 12 bounces. What the
+   * render chooses and from what; the time of a sample with the kernel and without it; and from two seeds of each,
+   * with no long reference, the error at 64 samples with the kernel and that of the eye's paths alone in the same
+   * time (256 samples, scaled to it). The held-out metal balls are reported with them, and choose nothing.
+   */
+  async chosen(browser) {
+    const shared = { ...OURS, w: 1280, h: 720, bounces: 12, warmSpp: 2, bvhWorker: true, where: 'page', timeoutMs: 900000 };
+    const scenes = ['caustic_medium', 'caustic_water_medium', 'caustic_fog_medium', 'caustic_large', 'caustic_fog_large', 'caustic_water_large', 'caustic_mirror_large', 'caustic_prism_large', 'caustic_glossy_large', 'held_metal'];
+    const kinds: Record<string, Config> = { kernel: { caustics: true, spp: 64 }, alone: { caustics: false, spp: 256 } };
+    const out: Record<string, unknown> = {};
+    for (const scene of scenes) {
+      const cfg = { ...shared, scene, ...(scene === 'held_metal' ? { bounces: 8 } : {}) };
+      const chosen = await run(browser, { ...cfg, spp: 16, readback: false });
+      if (!chosen.ok) throw new Error(`${scene}: ${chosen.error}`);
+      const images: Float32Array[] = [];
+      const ms: number[] = [];
+      for (const more of Object.values(kinds)) {
+        for (const seed of [5, 6]) {
+          const r = await run(browser, { ...cfg, ...more, seed });
+          if (!r.pixels) throw new Error(`${scene}: ${r.error}`);
+          images.push(r.pixels);
+          ms.push(num(field(r.report, 'run').ms) / num(more.spp));
+        }
+      }
+      const [kernel5, kernel6, alone5, alone6] = images;
+      if (!kernel5 || !kernel6 || !alone5 || !alone6) throw new Error(`${scene}: no pixels`);
+      // A kind's error: half the mean square two seeds of it are apart by, as relMSE counts it against the mean of all four
+      const errors = [0, 0];
+      for (let i = 0; i < kernel5.length; i++) {
+        if (i % 4 === 3) continue;
+        const weight = 1 / (((num(kernel5[i]) + num(kernel6[i]) + num(alone5[i]) + num(alone6[i])) / 4) ** 2 + 1e-2);
+        errors[0] = num(errors[0]) + ((num(kernel5[i]) - num(kernel6[i])) ** 2 * weight) / 2;
+        errors[1] = num(errors[1]) + ((num(alone5[i]) - num(alone6[i])) ** 2 * weight) / 2;
+      }
+      const count = (kernel5.length / 4) * 3;
+      const msPerSample = { kernel: (num(ms[0]) + num(ms[1])) / 2, alone: (num(ms[2]) + num(ms[3])) / 2 };
+      const relMse = { 'kernel, 64 samples': num(errors[0]) / count, 'alone, in the same time': ((num(errors[1]) / count) * 256 * msPerSample.alone) / (64 * msPerSample.kernel) };
+      out[scene] = { choice: field(field(chosen.report, 'run'), 'caustics'), msPerSample, relMse };
+    }
     return out;
   },
 

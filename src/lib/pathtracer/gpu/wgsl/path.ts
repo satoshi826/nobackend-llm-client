@@ -18,6 +18,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
   let direction = (*path).direction;
   let bounce = scatterings((*path).status);
   var share = shareOf((*path).status);
+  if (${has(FEATURE_CAUSTICS)} && bounce == 0u && params.alone != 0u) { share = ALONE; }
   var link = false;
   // The beam the path left its last link with (glintBeam): that link looked on its own for the lamps smaller than it,
   // so the path's ray finds none of them

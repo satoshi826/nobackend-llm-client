@@ -116,6 +116,17 @@ describe('the checks of a scene made of parts', () => {
     expect(q6.check(await runWith(row(30, 0.3), 'preview_3d'))['no two copies overlap where they stand on the ground']).toBe(false);
   });
 
+  it('Q3 reads a scene whose buffer is a data: URI', async () => {
+    const doc = windmill('blades');
+    const { json, resources } = await io.writeJSON(doc);
+    const [bin = new Uint8Array()] = Object.values(resources);
+    const inline = { ...json, buffers: [{ byteLength: bin.length, uri: `data:application/octet-stream;base64,${Buffer.from(bin).toString('base64')}` }] };
+    const text = JSON.stringify(inline);
+    const call = (name: string): CallRecord => ({ name, arguments: {}, result: { content: 'ok', isError: false }, asked: [] });
+    const run = runOf({ before: {}, turns: [{ calls: [call('write_file'), call('preview_3d')], files: { 'scene.gltf': { mime: 'model/gltf+json', bytes: text.length, text } }, folders: [] }], offered: [], tokens: { requests: 0, sent: 0 } });
+    expect(Object.values(byId('Q3').check(run)).every(Boolean)).toBe(true);
+  });
+
   it('Q3 passes a turning, named windmill that was looked at, and fails one that does not turn or was not looked at', async () => {
     const q3 = byId('Q3');
     expect(Object.values(q3.check(await runWith(windmill('blades'), 'preview_3d'))).every(Boolean)).toBe(true);

@@ -110,7 +110,7 @@ const bytesOf = (r: Run, path: string): Uint8Array | undefined => {
   return data === undefined ? undefined : Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
 };
 const COMPONENTS: Record<string, number> = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 };
-/** A scene file read with its data: a .gltf with the .bin files it names beside it, or a .glb */
+/** A scene file read with its data: a .gltf with its buffers (data: URIs, or the .bin files it names beside it), or a .glb */
 interface Model {
   g: GltfJson;
   /** An accessor's elements, undefined where its data is not there */
@@ -130,7 +130,11 @@ function modelOf(r: Run, path: string): Model | undefined {
   } else {
     g = gltfOf(text(r, path));
     const folder = path.slice(0, path.lastIndexOf('/') + 1);
-    for (const buffer of g?.buffers ?? []) buffers.push(typeof buffer.uri === 'string' ? bytesOf(r, folder + decodeURIComponent(buffer.uri)) : undefined);
+    for (const buffer of g?.buffers ?? []) {
+      const uri = typeof buffer.uri === 'string' ? buffer.uri : undefined;
+      const inline = uri && /^data:[^,]*;base64,(.*)$/s.exec(uri);
+      buffers.push(inline ? Uint8Array.from(atob(inline[1] ?? ''), (c) => c.charCodeAt(0)) : uri ? bytesOf(r, folder + decodeURIComponent(uri)) : undefined);
+    }
   }
   if (!g) return undefined;
   const json = g;

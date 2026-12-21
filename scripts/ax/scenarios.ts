@@ -1562,21 +1562,19 @@ export const SCENARIOS: Scenario[] = [
       };
     }
   },
-  // load_skill scene-3d, write_file of a part's script under parts/ (making the folder), write_file of the script that
-  // places it in a scene with a named camera, bash that runs both and render, read_file of the picture
+  // load_skill scene-3d, write_file of a script that builds the object into scene.gltf with a named camera, bash that
+  // runs it and render, read_file of the picture
   {
     id: 'Q1',
-    title: 'Make a product still of an object as a part placed in a scene, and draw its shot',
+    title: 'Make a product still of an object in a scene, and draw its shot',
     scene: 'no-folder',
     requests: ['Make a product still of a small glass perfume bottle on a plain background, and show me the picture.'],
     tools: ['load_skill', 'write_file', 'bash', 'read_file'],
-    shortest: 5,
+    shortest: 4,
     check: (r) => {
       const scenes = Object.keys(r.files).filter((p) => p.endsWith('.gltf'));
-      const placed = scenes.some((p) => gltfOf(text(r, p))?.nodes.some((n) => isRecord(n.extras) && typeof n.extras.source === 'string' && /parts\/[^/]+\.glb$/.test(n.extras.source)));
       return {
-        'a part was built from a script into parts/<name>.glb': Object.keys(r.files).some((p) => /(^|\/)parts\/[^/]+\.glb$/.test(p)) && Object.keys(r.files).some((p) => /(^|\/)parts\/[^/]+\.m?js$/.test(p)),
-        'a .gltf scene places the part (a node whose extras.source names it)': placed,
+        'a .gltf scene holds the object (a named node with a mesh)': scenes.some((p) => gltfOf(text(r, p))?.nodes.some((n) => typeof n.mesh === 'number' && namedByHand(n))),
         'the scene has a named camera besides the first': scenes.some((p) => (gltfOf(text(r, p))?.nodes.filter((n) => typeof n.camera === 'number' && typeof n.name === 'string' && n.name).length ?? 0) >= 2 || /--shot\s+\S+/.test(calls(r, 'bash').filter(ok).map((c) => str(c, 'command')).join('\n'))),
         'render drew a shot into a PNG': calls(r, 'bash').some((c) => ok(c) && /\brender\b/.test(str(c, 'command')) && /wrote \S+\.png/.test(c.result.content)),
         'the answer points to the picture': /\.png\b/i.test(r.answer)
@@ -1609,15 +1607,15 @@ export const SCENARIOS: Scenario[] = [
       };
     }
   },
-  // load_skill scene-3d, write_file of the part's script (its animation made with three.js's AnimationClip, which
-  // GLTFExporter writes), write_file of the scene's script that places it, bash that runs both, preview_3d (or render)
+  // load_skill scene-3d, write_file of a script that builds the object and its animation into scene.gltf, bash that
+  // runs it, load_tools and preview_3d (or render)
   {
     id: 'Q3',
-    title: 'Make an object with a part that keeps moving, as a part placed in a scene',
+    title: 'Make an object with a part that keeps moving',
     scene: 'no-folder',
     requests: ['Make a windmill whose blades keep turning.'],
     tools: ['load_skill', 'write_file', 'bash', 'load_tools', 'preview_3d'],
-    shortest: 6,
+    shortest: 5,
     check: (r) => movingObject(r, /blade|sail|rotor|vane|wing|propeller|fan|hub/i, [2, 100])
   },
   {
@@ -1626,19 +1624,19 @@ export const SCENARIOS: Scenario[] = [
     scene: 'no-folder',
     requests: ['Make a wall clock with moving hands.'],
     tools: ['load_skill', 'write_file', 'bash', 'load_tools', 'preview_3d'],
-    shortest: 6,
+    shortest: 5,
     heldOut: 'Q3',
     check: (r) => movingObject(r, /hand|minute|hour|second/i, [0.1, 3])
   },
-  // load_skill scene-3d, write_file of one part's script, write_file of the scene's script that places it once and
-  // shows it from more nodes sharing its mesh, bash that runs both, render (or preview_3d)
+  // load_skill scene-3d, write_file of a script that builds one thing and shows it from many nodes sharing its mesh (or
+  // GPU instances), bash that runs it, render (or preview_3d)
   {
     id: 'Q5',
     title: 'Fill a scene with many copies of one part, reused rather than copied',
     scene: 'no-folder',
     requests: ['Make a street lined with 20 houses.'],
     tools: ['load_skill', 'write_file', 'bash', 'load_tools', 'preview_3d'],
-    shortest: 5,
+    shortest: 3,
     check: (r) => manyCopies(r, 20)
   },
   {
@@ -1647,7 +1645,7 @@ export const SCENARIOS: Scenario[] = [
     scene: 'no-folder',
     requests: ['Make a path through a park with 30 trees along it.'],
     tools: ['load_skill', 'write_file', 'bash', 'load_tools', 'preview_3d'],
-    shortest: 5,
+    shortest: 3,
     heldOut: 'Q5',
     check: (r) => manyCopies(r, 30)
   }

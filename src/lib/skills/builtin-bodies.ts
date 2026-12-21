@@ -60,36 +60,25 @@ response_format: { type: 'json_object' } か { type: 'json_schema', json_schema:
 魔女と話す 1 枚の index.html。返事を流しながら表示し、ツール give_item で持ち物を渡し、戻ってきたときのあいさつと機嫌を response_format の JSON で受け取り、会話と状態を save.json に残す。`,
     'scene3d.body': `# 3D のモデルとシーン
 
-ユーザーは .glb や .gltf をチャットの横のシーンエディタで開いて、そこで変えられる。あなたはスクリプトとテキストの編集で変える。同じファイルを両方が触り続けられるように、次の形を守る。
+ユーザーは .glb や .gltf をチャットの横のシーンエディタで開いて、そこで変えられる。あなたはスクリプトとテキストの編集で変える。同じファイルを両方が触り続けられるように、次を守る。
 
 ## 決まり
-- 単位はメートル、+Y が上、正面は +Z を向く。部品の原点は底の中心（y = 0 に立ち、x と z の中心）。
-- オブジェクトとマテリアルには、それが何かを表す短い、重ならない名前を付ける（"seat"、"leg-front-left"、"oak"）。アプリはオブジェクトを名前で見分ける。名前のないもの、名前を変えたものは、消して足したものとして扱われる。
+- 単位はメートル、glTF の中で +Y が上、正面は +Z を向く（Blender の +Z 上・-Y 正面は書き出しでこれになる）。部品の原点は底の中心。
+- オブジェクトとマテリアルには、それが何かを表す短い、重ならない名前を付ける（"seat"、"oak"）。アプリはオブジェクトを名前で見分ける。名前を変えたもの、名前のないものは、消して足したものとして扱われる。
 
 ## ファイル
-- parts/<名前>.mjs: 部品 1 つを three.js で作り、parts/<名前>.glb を書く node のスクリプト。bash で実行する（node parts/chair.mjs）。three は import * as THREE from 'three'、GLTFExporter は 'three/addons/exporters/GLTFExporter.js' から（ダウンロードなしで使える）。
-- scene.gltf（横に scene.bin）: シーン。部品を置き、マテリアル、ライト、カメラを持ち、描画の設定はシーンの extras にある。
-- 光と背景はシーンのもので、エディターと同じ場所に置く: 最初の平行光源（KHR_lights_punctual の directional）が太陽、シーンの extras の \`environment\`（{"type": "sky" | "studio", "intensity": 1}）と \`background\`（{"type": "color", "color": [r, g, b]}（リニア）または {"type": "environment"}）。どれもなければ既定の太陽と空で照らされ、背景は空になる。ユーザーが光や背景を求めたときに設定し、ユーザーが設定したものは残す。
-- シーンを変えるふつうの方法は scene.gltf のテキスト編集（位置、色、カメラのレンズ）。先に読み、頼まれたところだけを edit_file で変える。前に読んだあとでユーザーがエディタで変えているかもしれないので、その変更は残す。
-- シーン全体をスクリプトで書き直さない。ユーザーがエディタでしたことが消える。
-- シーンの最初のカメラはエディタの視点。ユーザーが欲しいショットごとにカメラを足し、その名前を付ける（"front"、"detail"）。カメラはそのノードの -Z の向きを見る。scene.gltf に手で書くカメラは {"type": "perspective", "perspective": {"yfov": 0.6, "znear": 0.1, "zfar": 100}}（yfov はラジアン）。
+- scene.gltf: ユーザーが見て直すシーン。その場で変える（値なら edit_file、またはファイルを開いて保存するスクリプト）。一から書き直さない。ユーザーがエディタでしたことが消える。
+- 作り方は仕事に合うものを使う: \`blender -b scene.gltf --python make.py\` はシーンに bpy を実行する（\`blender --help\` を参照）。または three（'three'）と glTF-Transform（'@gltf-transform/core'、'app:gltf'）を使う node のスクリプト。
+- 光と背景: 最初の平行光源が太陽。シーンの extras に \`environment\`（{"type": "sky" | "studio", "intensity": 1}）と \`background\`（{"type": "color", "color": [r, g, b]} または {"type": "environment"}）がある。ユーザーが設定したものは残す。
+- 最初のカメラはエディタの視点。ユーザーが欲しいショットごとにカメラを 1 つ足し、その名前を付ける。
 
 ## 確かめる
-- preview_3d（読み込まれていなければ load_tools で読み込む）: モデルを横から見た図と、大きさ、三角形の数、警告。作った・変えた部品ごとに使う。
-- render scene.gltf --shot <カメラ>[,<カメラ>…]: シーンをそれぞれのカメラから描き、scene-<カメラ>.png に書く（光は簡単なもので、構図を見るためのもの。仕上がりの絵ではない）。画像を見られるなら read_file で見る。
-- gltf-transform inspect <ファイル>: 同じ数値を文字で。
-
-## 参考画像に合わせる
-- 参考画像を python3 と PIL で測る: 高さごとのシルエットの幅（各行で物の最初と最後のピクセル）と、特徴の位置（縁、穴、色の変わり目）を数値で。
-- その数値から部品を作る（LatheGeometry や ExtrudeGeometry の輪郭）。目分量で作らない。
-- 同じ向きで render し、PIL で参考画像と並べるか重ねて 1 枚にし、違うところを直す。
+- preview_3d（必要なら load_tools）: モデルを横から見た図と、大きさ、警告。
+- render scene.gltf --shot <カメラ>[,…]: シーンをそれぞれのカメラから描き、構図を確かめる。
+- gltf-transform inspect <ファイル>: 数値を文字で。
 
 ## ゲームとページ
-ページやゲームは scene.gltf を three.js の GLTFLoader（'three/addons/loaders/GLTFLoader.js'）で読み込み、オブジェクトを名前で探す（gltf.scene.getObjectByName('door')）。シーンをコードで組み立て直さない。そうすれば、ユーザーがエディタで変えたものがゲームにも出る。
-
-## 部品を置く・作り直す
-node のスクリプトで、glTF-Transform とアプリが足したもの（'app:gltf'）を使う。placePart は部品のオブジェクトを 1 つのノードの下に置き、そのノードの extras.source に部品のファイルを書く。そのノードがもうシーンにあれば（部品を作り直したあと）、形だけを置き換える。置き場所、名前、同じ名前のシーンのマテリアルは、ユーザーが変えたものも含めて残る。新しいシーンは io.read の代わりに new Document() で始める。`,
-    'scene3d.cameraLight': 'ショットのカメラと太陽を glTF-Transform で足すときの名前（yfov はラジアン、光はノードの -Z の向きに照らす）:',
+ページは scene.gltf を GLTFLoader で読み込み、オブジェクトを名前で探す。シーンをコードで組み立て直さないので、ユーザーが変えたものが出る。`,
   },
   {
     en: {
@@ -148,36 +137,25 @@ response_format: { type: 'json_object' } or { type: 'json_schema', json_schema: 
 One index.html where the player talks with a witch. It streams her replies, lets her give items with the give_item tool, gets her greeting and mood as JSON with response_format when the player comes back, and keeps the conversation and state in save.json.`,
       'scene3d.body': `# 3D models and scenes
 
-The user can open a .glb or .gltf in the scene editor beside the chat and change it there; you change it with scripts and text edits. Keep to this layout, so that both of you can go on working on the same files.
+The user can open a .glb or .gltf in the scene editor beside the chat and change it there; you change it with scripts and text edits. Keep to these, so both of you can go on working on the same files.
 
 ## Conventions
-- Meters, +Y up, the front facing +Z. A part's origin is at its bottom centre (it stands on y = 0, centred on x and z).
-- Give every object and material a short name of what it is, used once ("seat", "leg-front-left", "oak"). The app tells objects apart by their names: one with no name, or renamed, counts as removed and added.
+- Meters, +Y up, front facing +Z in the glTF (Blender's +Z up and -Y front map to these on export). A part's origin is at its bottom centre.
+- Give every object and material a short, unique name of what it is ("seat", "oak"). The app tells objects apart by name: renamed or unnamed counts as removed and added.
 
 ## Files
-- parts/<name>.mjs: a node script that builds one part with three.js and writes parts/<name>.glb. Run it with bash (node parts/chair.mjs). three is import * as THREE from 'three', GLTFExporter is from 'three/addons/exporters/GLTFExporter.js' (both are here, with no download).
-- scene.gltf (with scene.bin beside it): the scene. It places the parts and holds the materials, lights and cameras; the render settings are in the scene's extras.
-- Light and background are the scene's, set where the editor sets them: the first directional light (KHR_lights_punctual) is the sun, and the scene's extras hold \`environment\` ({"type": "sky" | "studio", "intensity": 1}) and \`background\` ({"type": "color", "color": [r, g, b]}, linear, or {"type": "environment"}). With none of them, a default sun and sky light the scene, the sky behind it. Set them when the user asks for a light or a background, and keep what the user set.
-- Text edits to scene.gltf (a position, a colour, a camera's lens) are the usual way to change the scene: read it first, then change only what is asked, with edit_file. The user may have changed it in the editor since you last read it: keep what they changed.
-- Never write the whole scene again from a script: that throws away what the user did in the editor.
-- The first camera in the scene is the editor's view. Add a camera for each shot the user wants, named for it ("front", "detail"). A camera looks down its node's -Z. Written by hand in scene.gltf, a camera is {"type": "perspective", "perspective": {"yfov": 0.6, "znear": 0.1, "zfar": 100}} (yfov in radians).
+- scene.gltf: the scene the user sees and edits. Change it in place (edit_file for a value, or a script that opens it and saves it); never write it again from scratch, which throws away what the user did in the editor.
+- Build with what suits the job: \`blender -b scene.gltf --python make.py\` runs bpy on the scene (see \`blender --help\`), or a node script with three ('three') and glTF-Transform ('@gltf-transform/core', 'app:gltf').
+- Light and background: the first directional light is the sun; the scene's extras hold \`environment\` ({"type": "sky" | "studio", "intensity": 1}) and \`background\` ({"type": "color", "color": [r, g, b]} or {"type": "environment"}). Keep what the user set.
+- The first camera is the editor's view. Add one camera per shot the user wants, named for it.
 
 ## Checking
-- preview_3d (load it with load_tools if it is not loaded): a model seen from its sides, with its size, triangles and warnings. Use it on each part you make or change.
-- render scene.gltf --shot <camera>[,<camera>…]: the scene drawn through each camera into scene-<camera>.png (plain light, to check the framing: not the finished picture). Look at it with read_file if you can see images.
-- gltf-transform inspect <file>: the same numbers as text.
-
-## Matching a reference picture
-- Measure the reference with python3 and PIL: the silhouette's width at each height (the first and last pixel of the object in each row), and where its features are (edges, holes, changes of colour), as numbers.
-- Build the part from those numbers (a profile for LatheGeometry or ExtrudeGeometry), not by eye.
-- Render the same view, put it beside or over the reference in one image with PIL, and fix what differs.
+- preview_3d (load_tools if needed): a model from its sides, with size and warnings.
+- render scene.gltf --shot <camera>[,…]: the scene through each camera, to check framing.
+- gltf-transform inspect <file>: the numbers as text.
 
 ## Games and pages
-A page or a game loads scene.gltf with three.js's GLTFLoader ('three/addons/loaders/GLTFLoader.js') and finds its objects by name (gltf.scene.getObjectByName('door')). It does not build the scene again in code, so what the user changes in the editor shows in the game.
-
-## Placing and rebuilding a part
-In a node script, with glTF-Transform and what the app adds to it ('app:gltf'). placePart puts a part's objects under one node whose extras.source names the part's file. When that node is in the scene already (after you rebuilt the part), only its geometry is replaced: where it stands, its name, and the scene's materials of the same name stay, with whatever the user changed. Start a new scene with new Document() in place of io.read.`,
-      'scene3d.cameraLight': 'A camera for a shot and a sun, with glTF-Transform\'s names (yfov in radians; a light shines down its node\'s -Z):',
+A page loads scene.gltf with GLTFLoader and finds objects by name; it does not rebuild the scene in code, so the user's edits show.`,
     },
     zh: {
       'creator.body': `# 如何创建技能
@@ -235,65 +213,30 @@ response_format：{ type: 'json_object' } 或 { type: 'json_schema', json_schema
 一个 index.html，玩家与女巫对话。它流式显示她的回复，让她用 give_item 工具给出物品，玩家回来时用 response_format 以 JSON 获取她的问候和心情，并把对话和状态保存在 save.json 中。`,
       'scene3d.body': `# 3D 模型和场景
 
-用户可以在聊天旁边的场景编辑器中打开 .glb 或 .gltf 并在其中修改；你通过脚本和文本编辑来修改。请遵守以下结构，这样双方都能继续处理同样的文件。
+用户可以在聊天旁边的场景编辑器中打开 .glb 或 .gltf 并在其中修改；你通过脚本和文本编辑来修改。请遵守以下内容，这样双方都能继续处理同样的文件。
 
 ## 约定
-- 单位为米，+Y 朝上，正面朝向 +Z。部件的原点在底面中心（立在 y = 0 上，在 x 和 z 上居中）。
-- 给每个对象和材质起一个表示它是什么的简短名称，且不重复（"seat"、"leg-front-left"、"oak"）。应用按名称区分对象：没有名称或改了名称的对象，会被当作删除后又添加。
+- 单位为米，在 glTF 中 +Y 朝上，正面朝向 +Z（Blender 的 +Z 朝上、-Y 正面在导出时会变成这样）。部件的原点在底面中心。
+- 给每个对象和材质起一个表示它是什么的简短且不重复的名称（"seat"、"oak"）。应用按名称区分对象：改了名称或没有名称的对象，会被当作删除后又添加。
 
 ## 文件
-- parts/<名称>.mjs：用 three.js 构建一个部件并写出 parts/<名称>.glb 的 node 脚本。用 bash 运行（node parts/chair.mjs）。three 用 import * as THREE from 'three'，GLTFExporter 来自 'three/addons/exporters/GLTFExporter.js'（两者都已在这里，无需下载）。
-- scene.gltf（旁边有 scene.bin）：场景。它放置部件，包含材质、灯光和相机；渲染设置在场景的 extras 中。
-- 光照和背景属于场景，放在编辑器放置它们的位置：第一个平行光（KHR_lights_punctual 的 directional）是太阳，场景的 extras 中有 \`environment\`（{"type": "sky" | "studio", "intensity": 1}）和 \`background\`（{"type": "color", "color": [r, g, b]}（线性），或 {"type": "environment"}）。都没有时，场景由默认的太阳和天空照亮，背景是天空。用户要求光照或背景时再设置，并保留用户设置的内容。
-- 修改场景的常规方法是编辑 scene.gltf 的文本（位置、颜色、相机的镜头）：先读取，再用 edit_file 只修改要求的部分。自你上次读取以来，用户可能已在编辑器中修改过：保留他们的修改。
-- 不要用脚本重写整个场景：这会丢掉用户在编辑器中所做的修改。
-- 场景中的第一个相机是编辑器的视角。为用户想要的每个镜头添加一个相机，并以镜头命名（"front"、"detail"）。相机朝其节点的 -Z 方向看。在 scene.gltf 中手写的相机是 {"type": "perspective", "perspective": {"yfov": 0.6, "znear": 0.1, "zfar": 100}}（yfov 以弧度为单位）。
+- scene.gltf：用户查看和编辑的场景。就地修改（改一个值用 edit_file，或用打开并保存它的脚本）；不要从头重写，这会丢掉用户在编辑器中所做的修改。
+- 用适合任务的方式构建：\`blender -b scene.gltf --python make.py\` 在场景上运行 bpy（见 \`blender --help\`），或使用 three（'three'）和 glTF-Transform（'@gltf-transform/core'、'app:gltf'）的 node 脚本。
+- 光照和背景：第一个平行光是太阳；场景的 extras 中有 \`environment\`（{"type": "sky" | "studio", "intensity": 1}）和 \`background\`（{"type": "color", "color": [r, g, b]} 或 {"type": "environment"}）。保留用户设置的内容。
+- 第一个相机是编辑器的视角。为用户想要的每个镜头添加一个相机，并以镜头命名。
 
 ## 检查
-- preview_3d（如未加载，先用 load_tools 加载）：从各个侧面看模型的图，以及尺寸、三角形数和警告。对你制作或修改的每个部件使用。
-- render scene.gltf --shot <相机>[,<相机>…]：通过每个相机绘制场景，写入 scene-<相机>.png（光照简单，用于检查构图，不是最终成品）。如果你能看图像，用 read_file 查看。
-- gltf-transform inspect <文件>：以文本给出同样的数值。
-
-## 对照参考图
-- 用 python3 和 PIL 测量参考图：每个高度上轮廓的宽度（每行中物体的第一个和最后一个像素），以及特征的位置（边缘、孔、颜色变化处），都用数值表示。
-- 根据这些数值构建部件（LatheGeometry 或 ExtrudeGeometry 的轮廓），不要凭目测。
-- 用同样的视角 render，用 PIL 把它与参考图并排或叠加成一张图，再修正不同之处。
+- preview_3d（需要时用 load_tools）：从各个侧面看模型的图，以及尺寸和警告。
+- render scene.gltf --shot <相机>[,…]：通过每个相机绘制场景，用于检查构图。
+- gltf-transform inspect <文件>：以文本给出数值。
 
 ## 游戏和页面
-页面或游戏用 three.js 的 GLTFLoader（'three/addons/loaders/GLTFLoader.js'）加载 scene.gltf，并按名称查找对象（gltf.scene.getObjectByName('door')）。不要在代码中重新搭建场景，这样用户在编辑器中的修改也会出现在游戏中。
-
-## 放置和重建部件
-在 node 脚本中使用 glTF-Transform 和应用为它添加的内容（'app:gltf'）。placePart 把部件的对象放在一个节点下，并在该节点的 extras.source 中写明部件的文件。如果该节点已在场景中（重建部件之后），只替换其几何形状：位置、名称以及场景中同名的材质都会保留，包括用户所做的修改。新场景用 new Document() 代替 io.read 开始。`,
-      'scene3d.cameraLight': '用 glTF-Transform 添加镜头的相机和太阳时的名称（yfov 以弧度为单位，光沿其节点的 -Z 方向照射）：',
+页面用 GLTFLoader 加载 scene.gltf，并按名称查找对象；它不在代码中重新搭建场景，因此用户的修改会显示出来。`,
     }
   }
 );
 
 const FENCE = '```';
-/** The scene-3d skill's script that places a part, or rebuilds it: code, not translated */
-const SCENE_3D_EXAMPLE = `${FENCE}js
-// node scripts/place.mjs: puts parts/chair.glb in scene.gltf, or replaces its geometry after a rebuild
-import { NodeIO } from '@gltf-transform/core';
-import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
-import { APP_EXTENSIONS, placePart } from 'app:gltf';
-
-const io = new NodeIO().registerExtensions([...ALL_EXTENSIONS, ...APP_EXTENSIONS]);
-const scene = await io.read('scene.gltf');
-placePart(scene, await io.read('parts/chair.glb'), 'parts/chair.glb');
-await io.write('scene.gltf', scene);
-${FENCE}`;
-
-/** The scene-3d skill's lines that add a shot's camera and a sun, in that script: code, not translated */
-const SCENE_3D_CAMERA_LIGHT = `${FENCE}js
-import { KHRLightsPunctual } from '@gltf-transform/extensions';
-
-const root = scene.getRoot().listScenes()[0] ?? scene.createScene('Scene');
-const lens = scene.createCamera('front').setType('perspective').setYFov(0.5).setZNear(0.01).setZFar(100);
-root.addChild(scene.createNode('front').setCamera(lens).setTranslation([0, 0.1, 0.6]));
-const sun = scene.createExtension(KHRLightsPunctual).createLight('sun').setType('directional').setIntensity(3);
-root.addChild(scene.createNode('sun').setExtension('KHR_lights_punctual', sun).setRotation([-0.383, 0, 0, 0.924]));
-${FENCE}`;
-
 /** The page-api skill's worked example: code, not translated */
 const PAGE_API_EXAMPLE = `${FENCE}html
 <!doctype html>
@@ -393,6 +336,6 @@ ${FENCE}`;
 export function builtinBody(name: string): string {
   if (name === 'skill-creator') return t('creator.body');
   if (name === 'page-api') return `${t('pageApi.body')}\n\n${PAGE_API_EXAMPLE}`;
-  if (name === 'scene-3d') return `${t('scene3d.body')}\n\n${SCENE_3D_EXAMPLE}\n\n${t('scene3d.cameraLight')}\n\n${SCENE_3D_CAMERA_LIGHT}`;
+  if (name === 'scene-3d') return t('scene3d.body');
   return '';
 }

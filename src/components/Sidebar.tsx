@@ -1,4 +1,5 @@
 // Sidebar: tabs (conversations + tabs registered by features), notices, settings
+import { reloadApp } from '../state/reload';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { flushSync, memo } from 'preact/compat';
 import { signal, useComputed } from '@preact/signals';
@@ -204,7 +205,7 @@ function Notices() {
       <div key="update" role="status" class="rounded-lg bg-glass-strong px-3 py-2 text-xs text-ink">
         <div class="font-semibold text-ink-strong">{t('side.updateTitle')}</div>
         {t('side.updateText')}
-        <button type="button" class="ml-1 underline" onClick={() => location.reload()}>
+        <button type="button" class="ml-1 underline" onClick={() => void reloadApp()}>
           {t('side.updateReload')}
         </button>
       </div>

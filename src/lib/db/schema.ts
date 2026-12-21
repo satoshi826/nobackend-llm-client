@@ -294,8 +294,9 @@ export class AppDB extends Dexie {
   python!: Table<PythonFileRecord, string>;
 
   constructor(name = 'nobackend-llm-client') {
-    // Each open that makes or upgrades it, and each delete, is noted (db-log.ts)
-    super(name, { indexedDB: watchedIndexedDB() });
+    // Each open that makes or upgrades it, and each delete, is noted (db-log.ts). A write counts as done once it is
+    // on the disk (Chrome otherwise reports it done before, and a crash or a reload right then can lose or damage it)
+    super(name, { indexedDB: watchedIndexedDB(), chromeTransactionDurability: 'strict' });
     // One version: the app has no release whose data needs upgrading. Tables of earlier shapes go (null)
     this.version(20).stores({
       conversations: 'id, updatedAt, pinned, *tags',
@@ -365,6 +366,11 @@ export function db(): AppDB {
       name: 'table-writes',
       create: (down) => ({
         ...down,
+        transaction: (stores, mode, options) => {
+          const tx = down.transaction(stores, mode, options);
+          if (mode === 'readwrite') trackWrite(tx);
+          return tx;
+        },
         table: (name) => {
           const table = down.table(name);
           return {
@@ -383,6 +389,26 @@ export function db(): AppDB {
     _db = d;
   }
   return _db;
+}
+
+/** Write transactions not yet committed (or failed) */
+const openWrites = new Set<Promise<void>>();
+function trackWrite(tx: unknown) {
+  if (!(tx instanceof EventTarget)) return;
+  const done = new Promise<void>((resolve) => {
+    for (const ev of ['complete', 'abort', 'error']) tx.addEventListener(ev, () => resolve(), { once: true });
+  });
+  openWrites.add(done);
+  void done.then(() => openWrites.delete(done));
+}
+
+/**
+ * Waits for the writes under way to be committed, then closes the database for good in this tab: before a reload, so
+ * the page going away does not cut a write off. Writes asked for after it fail
+ */
+export async function closeDatabaseCleanly() {
+  while (openWrites.size) await Promise.all(openWrites);
+  _db?.close({ disableAutoOpen: true });
 }
 
 /** Called when this tab can no longer use the database, and why (reload to go on) */

@@ -1,4 +1,5 @@
 // Settings → 情報: which build is running, whether a newer one is out, and diagnostics for bug reports
+import { reloadApp } from '../../state/reload';
 import { useState } from 'preact/hooks';
 import { diagnosticsText } from '../../state/diagnostics';
 import { APP_BUILD, checkForUpdate, checksForUpdates, isDevBuild, newerBuild, shortCommit, updateCheck } from '../../state/version';
@@ -45,7 +46,7 @@ function Version() {
             </div>
             <div class="flex flex-wrap gap-2">
               {newer && (
-                <Button variant="primary" onClick={() => location.reload()}>
+                <Button variant="primary" onClick={() => void reloadApp()}>
                   <Icon name="refresh" />
                   {t('about.reload')}
                 </Button>

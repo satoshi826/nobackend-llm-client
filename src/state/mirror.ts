@@ -204,6 +204,9 @@ function flush(): Promise<void> {
   return writing;
 }
 
+/** Writes what is waiting to be written now (before a reload) */
+export const flushStoredData = () => (timer === undefined ? writing : flush());
+
 /** Everything once the data can be read: at start (after unlocking), and after a backup is imported */
 function writeAll() {
   for (const p of ALL_PARTS) dirty.add(p);

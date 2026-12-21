@@ -19,7 +19,7 @@ Cycles. Nothing here is part of the app.
 | `integration-plan.md` | The plan for putting the renderer in the app, with what that probe found |
 | `scenes.ts`, `common.ts` | The test scenes by name; reading the references and the statistics |
 | `trial/src/material-scenes.js` | Scenes for the layered materials and the lights, as three.js scenes, so TGP draws them too (`measure.ts materials`, `lights`), the scenes with caustics (`measure.ts caustics`, `caustics2`, `chosen`), and the scene editor's frosted glass and jade presets under a sky, a small lamp and a sun (`preset_…`, in `caustics2` too) |
-| `trial/src/held-out.js` | Three scenes that are measured (`measure.ts heldOut`) and never used to choose a change: no change is made, kept or dropped because of a number from them |
+| `trial/src/held-out.js` | Scenes that are measured and never used to choose a change (three by `measure.ts heldOut`, a lit room by `chosen`): no change is made, kept or dropped because of a number from them |
 
 `node --no-warnings=ExperimentalWarning scripts/pathtracer/cpu.ts --seeds 1`, then the same with `measure.ts` for
 every section, or `measure.ts speed cache` for some; the header of `measure.ts` lists the sections and what each

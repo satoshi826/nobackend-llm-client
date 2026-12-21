@@ -1316,11 +1316,12 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
    * is of the size it chooses under (prepare.ts CAUSTIC_TRIED_ANGLE), 1280 × 720, at most 12 bounces. What the
    * render chooses and from what; the time of a sample with the kernel and without it; and from two seeds of each,
    * with no long reference, the error at 64 samples with the kernel and that of the eye's paths alone in the same
-   * time (256 samples, scaled to it). The held-out metal balls are reported with them, and choose nothing.
+   * time (256 samples, scaled to it). The held-out metal balls and lit room are reported with them, and choose
+   * nothing.
    */
   async chosen(browser) {
     const shared = { ...OURS, w: 1280, h: 720, bounces: 12, warmSpp: 2, bvhWorker: true, where: 'page', timeoutMs: 900000 };
-    const scenes = ['caustic_medium', 'caustic_water_medium', 'caustic_fog_medium', 'caustic_large', 'caustic_fog_large', 'caustic_water_large', 'caustic_mirror_large', 'caustic_prism_large', 'caustic_glossy_large', 'held_metal'];
+    const scenes = ['caustic_medium', 'caustic_water_medium', 'caustic_fog_medium', 'caustic_large', 'caustic_fog_large', 'caustic_water_large', 'caustic_mirror_large', 'caustic_prism_large', 'caustic_glossy_large', 'held_metal', 'held_room'];
     const kinds: Record<string, Config> = { kernel: { caustics: true, spp: 64 }, alone: { caustics: false, spp: 256 } };
     const out: Record<string, unknown> = {};
     for (const scene of scenes) {

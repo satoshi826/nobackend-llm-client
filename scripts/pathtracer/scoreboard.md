@@ -32,7 +32,8 @@ MuTracer 0.4.0 (MU), Mitsuba 3, the CPU reference (`cpu.ts`) and Blender 5.3.0's
   size, the sun and a sky's sun, seen directly, through glass and water, in a mirror, in fog, and with the colours
   of dispersive glass ("Caustics" has every such scene against a long reference). They cost time: 43.0 to 52.9 ms a
   sample in the bench's five such scenes, 4.56 to 28.1 ms in the others. Under a lamp that the paths from the eye
-  find often, the render keeps the light's kernel only where its first 8 samples show that it pays.
+  find often, the render keeps the light's kernel only where its first 8 samples say that it pays; in a held-out
+  room they say so where it does not ("Where the render chooses whether the light's kernel stays").
 - **Two things blur light**: the photons' radius, which shrinks to nothing with the samples, and the cache of
   light, which the render keeps only where it pays (16 samples decide; `cache: false` for none). The README's "What
   an image may change" has the rule.
@@ -267,11 +268,15 @@ roulette from the second bounce, as TGP has it. Measured 2026-12-21. Time × rel
 
 Three scenes that stress what the Cornell box and Sponza do not (`trial/src/held-out.js`). No change is made, kept
 or dropped because of a number here. 1280×720, 64 samples, times as medians of 3 (MU: of 2), `measure.ts heldOut`.
+A fourth, the lit room, is measured only for the choice of the light's kernel ("Where the render chooses whether
+the light's kernel stays").
 
 - Dark rooms: two closed rooms and a doorway, one small light in the far room, the camera in the near one; 16
   bounces. Everything seen is lit by light that bounced several times.
 - Metal balls: 15 metal balls from nearly smooth to rough on a metal floor, a lamp and a dim sky; 8 bounces.
 - Field: 1,000 balls (352,000 triangles) on a plane under a white sky, some of them metal; 8 bounces.
+- Lit room: a closed room under a 70 cm panel on its ceiling, a glass vase and a polished metal bowl on a table, a
+  mirror on the wall; 12 bounces. Its setup was fixed before a picture of it was drawn.
 
 Each renderer is held against its own render of 1,024 samples (ours: with another seed), so the number is noise
 alone: there is no reference from outside for these scenes, and a reference from another renderer would count as
@@ -292,8 +297,8 @@ Time × relMSE (time, relMSE); ours and TGP measured 2026-12-21, MU 2026-12-13:
 | Ours, no roulette | 24.3 | 12.7 | 0.43 |
 
 - **On the metal balls the render goes on without the light's kernel** after 8 samples ("Where the render chooses
-  whether the light's kernel stays"): their smooth balls are links, and a sample takes 38.8 ms with the kernel
-  and 11.7 ms without. Told to keep it (`caustics: true`) the product is 22.0 (2.5 s, 0.0089); with
+  whether the light's kernel stays"): their smooth balls are links, and a sample takes 38.6 ms with the kernel
+  and 10.9 ms without. Told to keep it (`caustics: true`) the product is 22.0 (2.5 s, 0.0089); with
   `caustics: false` 8.6 (0.71 s, 0.0121).
 - **Roulette from the second bounce is worse than no roulette on two**: by 9% on the metal balls and by 82% on the
   field (0.78 against 0.43), where most paths leave for the sky after a bounce or two and ending the others early
@@ -304,7 +309,8 @@ Time × relMSE (time, relMSE); ours and TGP measured 2026-12-21, MU 2026-12-13:
   a scene whose error is a few very bright pixels.
 - One tree is better on all three (by 47%, 28% and 38%).
 - The metal balls are not held out for the choice of the light's kernel: its first form was seen to go wrong on
-  them ("Tried and not kept"). The form kept was chosen on the scenes under the 40 cm and 1.5 m lamps.
+  them ("Tried and not kept"). The form kept was chosen on the scenes under the 40 cm and 1.5 m lamps, and the lit
+  room, which had no part in it, is its held-out check.
 
 How far the long renders are apart (ours against TGP's):
 
@@ -723,35 +729,44 @@ the pane, and from `inside`.
 ### Where the render chooses whether the light's kernel stays
 
 `measure.ts chosen`, 1280×720, at most 12 bounces, measured 2026-12-21. The scenes of the table above under a 40 cm
-lamp (`medium`, 0.0125 sr from the middle of the links) and under the 1.5 m lamp (`large`, 0.175 sr), and the
-held-out metal balls (8 bounces, 0.239 sr), which are reported here and chose nothing.
+lamp (`medium`, 0.0125 sr from the middle of the links) and under the 1.5 m lamp (`large`, 0.175 sr), and two
+held-out scenes, which are reported here and chose nothing: the metal balls (8 bounces, 0.239 sr) and the lit room
+(0.061 sr).
 
 - **Spread**: the first 8 samples in two halves of 4, with the kernel and by the paths from the eye alone (the same
   sample numbers, so the same paths from the eye). In up to 131,072 pixels, whole rows spread evenly over the image,
   the square of what the two halves' luminance differ by, divided as relMSE divides by the image with the kernel,
   is summed for each kind; the number is the kernel's sum over the other's. The kernel stays below 1/4: a sample
-  with it takes about 4 times as long (2.7 to 5.0 times in the table).
+  with it takes about 4 times as long (2.9 to 5.2 times in the table).
 - **The error in the same time**: relMSE over the whole image from two seeds of each kind (half the mean square
   they are apart by, against the mean of the four renders), at 64 samples with the kernel and, from 256 samples,
   at the samples the paths from the eye alone take in the time of those 64.
 
 | Scene | Spread | The kernel | ms a sample with it / without | relMSE at 64 samples with it | Without it, in the same time |
 |---|---|---|---|---|---|
-| `caustic_medium` | 0.011 | stays | 40.6 / 11.8 | 1.9·10⁻⁴ | 0.0034 |
-| `caustic_water_medium` | 0.0014 | stays | 44.9 / 14.1 | 0.0014 | 0.182 |
-| `caustic_fog_medium` | 0.22 | stays | 52.4 / 14.8 | 0.0102 | 0.0070 |
-| `caustic_large` | 0.18 | stays | 40.1 / 10.8 | 1.6·10⁻⁴ | 2.9·10⁻⁴ |
-| `caustic_fog_large` | 0.73 | goes | 52.7 / 14.6 | 0.0056 | 0.0019 |
-| `caustic_water_large` | 0.023 | stays | 45.1 / 13.9 | 0.0015 | 0.0117 |
-| `caustic_mirror_large` | 0.065 | stays | 28.4 / 10.7 | 6.9·10⁻⁴ | 0.0018 |
-| `caustic_prism_large` | 0.14 | stays | 46.6 / 9.3 | 0.0012 | 0.0011 |
-| `caustic_glossy_large` | 0.19 | stays | 40.4 / 10.4 | 2.0·10⁻⁴ | 3.0·10⁻⁴ |
-| Metal balls (held out) | 0.38 | goes | 38.8 / 11.7 | 0.0075 | 0.0031 |
+| `caustic_medium` | 0.011 | stays | 39.9 / 9.9 | 1.9·10⁻⁴ | 0.0029 |
+| `caustic_water_medium` | 0.0014 | stays | 44.4 / 12.5 | 0.0014 | 0.163 |
+| `caustic_fog_medium` | 0.22 | stays | 52.0 / 13.5 | 0.0102 | 0.0065 |
+| `caustic_large` | 0.18 | stays | 39.9 / 10.0 | 1.6·10⁻⁴ | 2.7·10⁻⁴ |
+| `caustic_fog_large` | 0.73 | goes | 52.5 / 13.7 | 0.0056 | 0.0018 |
+| `caustic_water_large` | 0.023 | stays | 44.8 / 12.6 | 0.0015 | 0.0106 |
+| `caustic_mirror_large` | 0.065 | stays | 28.9 / 10.1 | 6.9·10⁻⁴ | 0.0017 |
+| `caustic_prism_large` | 0.14 | stays | 46.6 / 9.0 | 0.0012 | 0.0011 |
+| `caustic_glossy_large` | 0.19 | stays | 40.3 / 10.2 | 2.0·10⁻⁴ | 3.0·10⁻⁴ |
+| Metal balls (held out) | 0.38 | goes | 38.6 / 10.9 | 0.0075 | 0.0029 |
+| Lit room (held out) | 0.056 | stays | 59.9 / 17.9 | 0.0181 | 0.0155 |
 
-- **Eight of the ten choices are the ones the errors call for.** Two keep the kernel where the paths from the eye
-  alone leave less error in the same time: the fog under the 40 cm lamp (0.69 of the kernel's) and the prism
-  under the 1.5 m lamp (0.93). With the times measured, the spread puts the kernel 0.8 to 2.2 times as far ahead
-  as the errors do, and more than they do in eight of the ten: where the two are close, the kernel stays.
+- **Eight of the eleven choices are the ones the errors call for.** Three keep the kernel where the paths from the
+  eye alone leave less error in the same time: the fog under the 40 cm lamp (0.63 of the kernel's), the prism
+  under the 1.5 m lamp (0.90) and the lit room (0.86). With the times measured, the spread puts the kernel 0.8 to
+  2.2 times as far ahead as the errors do in the first ten scenes, and 6.2 times in the lit room.
+- **The lit room is the held-out check of the choice, and the choice fails it.** The spread says the kernel leaves
+  5.3 times less error in the same time; two seeds say it leaves 1.16 times more. A pixel is weighed by the
+  kernel's own 8 samples, so a bright sample of the kernel lowers its own weight: weighed by a long render, the
+  same 8 samples give a spread of 0.51, with which the kernel would go, the kernel's sum being 17 times what the
+  choice counts and the other kind's 1.8 times. In the room the kernel's light comes as single bright samples over
+  the walls and the floor (41% of its error at 64 samples lies in 1% of the pixels; 17% of the other kind's). The
+  rule is as it was before the room was drawn.
 - **What the choice costs**: 120 to 160 ms at 1280×720 where the kernel stays (8 samples of the paths from the eye
   alone and four read-backs of the judged rows; the time of 3 to 4 samples with the kernel), and 75 ms more where
   it goes, to add the kernel's sums to the image. `caustic_large` at 64 samples, three rounds in turn: 42.2 ms a

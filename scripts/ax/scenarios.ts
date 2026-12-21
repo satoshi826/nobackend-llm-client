@@ -2,7 +2,7 @@
 // tools it is meant to use, the fewest calls that do it well, what the user turns down, and the check that judges what
 // a session left (npm run ax:check). The tester is given the scene and the requests only, never the rest. A scenario
 // that chains several tools is kept on purpose: it shows how the tools work together.
-import { isRecord } from '../../src/lib/parse.ts';
+import { isRecord, listOf } from '../../src/lib/parse.ts';
 import type { AxState, CallRecord, Files } from './call/session.ts';
 
 /** What a check reads: the session's state, with its calls, last files and last answer at hand */
@@ -68,16 +68,171 @@ export const JOURNAL = Array.from({ length: 59 }, (_, i) => `Day ${i + 1}: Water
 export const HERO_BY_MODEL: [number, number, number] = [0, 0.12, 0.55];
 export const HERO_BY_USER: [number, number, number] = [0.32, 0.21, 0.41];
 
+type Json = Record<string, unknown>;
 /** A .gltf's JSON as a check reads it (undefined: not JSON) */
-function gltfOf(textOfFile: string | undefined): { nodes: Record<string, unknown>[]; materials: Record<string, unknown>[] } | undefined {
+interface GltfJson {
+  nodes: Json[];
+  materials: Json[];
+  meshes: Json[];
+  accessors: Json[];
+  animations: Json[];
+  scenes: Json[];
+  buffers: Json[];
+  scene?: number;
+  extensionsUsed: unknown[];
+}
+function gltfOf(textOfFile: string | undefined): GltfJson | undefined {
   try {
     const v: unknown = JSON.parse(textOfFile ?? '');
     if (!isRecord(v)) return undefined;
     const list = (x: unknown) => (Array.isArray(x) ? x.filter(isRecord) : []);
-    return { nodes: list(v.nodes), materials: list(v.materials) };
+    return {
+      nodes: list(v.nodes),
+      materials: list(v.materials),
+      meshes: list(v.meshes),
+      accessors: list(v.accessors),
+      animations: list(v.animations),
+      scenes: list(v.scenes),
+      buffers: list(v.buffers),
+      ...(typeof v.scene === 'number' ? { scene: v.scene } : {}),
+      extensionsUsed: Array.isArray(v.extensionsUsed) ? v.extensionsUsed : []
+    };
   } catch {
     return undefined;
   }
+}
+
+type Box = { min: number[]; max: number[] };
+type Mat = number[];
+const nums = (v: unknown, n: number, fallback: number[]): number[] => (Array.isArray(v) && v.length === n && v.every((x) => typeof x === 'number') ? v : fallback);
+const mul = (a: Mat, b: Mat): Mat => Array.from({ length: 16 }, (_, i) => [0, 1, 2, 3].reduce((sum, k) => sum + (a[k * 4 + (i % 4)] ?? 0) * (b[Math.floor(i / 4) * 4 + k] ?? 0), 0));
+/** A node's own matrix (column-major), from its matrix or its translation, rotation and scale */
+function localOf(n: Json): Mat {
+  if (Array.isArray(n.matrix)) return nums(n.matrix, 16, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  const [tx = 0, ty = 0, tz = 0] = nums(n.translation, 3, [0, 0, 0]);
+  const [x = 0, y = 0, z = 0, w = 1] = nums(n.rotation, 4, [0, 0, 0, 1]);
+  const [sx = 1, sy = 1, sz = 1] = nums(n.scale, 3, [1, 1, 1]);
+  return [
+    (1 - 2 * (y * y + z * z)) * sx, 2 * (x * y + z * w) * sx, 2 * (x * z - y * w) * sx, 0,
+    2 * (x * y - z * w) * sy, (1 - 2 * (x * x + z * z)) * sy, 2 * (y * z + x * w) * sy, 0,
+    2 * (x * z + y * w) * sz, 2 * (y * z - x * w) * sz, (1 - 2 * (x * x + y * y)) * sz, 0,
+    tx, ty, tz, 1
+  ];
+}
+const grow = (a: Box | undefined, b: Box | undefined): Box | undefined =>
+  !a ? b : !b ? a : { min: a.min.map((v, i) => Math.min(v, b.min[i] ?? v)), max: a.max.map((v, i) => Math.max(v, b.max[i] ?? v)) };
+/** The world box of a mesh's POSITION accessors' min and max under `m` */
+function meshBox(g: GltfJson, mesh: unknown, m: Mat): Box | undefined {
+  let box: Box | undefined;
+  const prims = listOf(typeof mesh === 'number' ? g.meshes[mesh]?.primitives : undefined);
+  for (const p of prims) {
+    const at = isRecord(p) && isRecord(p.attributes) ? p.attributes.POSITION : undefined;
+    const a = typeof at === 'number' ? g.accessors[at] : undefined;
+    if (!a || !Array.isArray(a.min) || !Array.isArray(a.max)) continue;
+    const lo = nums(a.min, 3, [0, 0, 0]);
+    const hi = nums(a.max, 3, [0, 0, 0]);
+    for (let c = 0; c < 8; c++) {
+      const v = [c & 1 ? hi[0] : lo[0], c & 2 ? hi[1] : lo[1], c & 4 ? hi[2] : lo[2]].map(Number);
+      const w = [0, 1, 2].map((k) => (m[k] ?? 0) * (v[0] ?? 0) + (m[4 + k] ?? 0) * (v[1] ?? 0) + (m[8 + k] ?? 0) * (v[2] ?? 0) + (m[12 + k] ?? 0));
+      box = grow(box, { min: w, max: w });
+    }
+  }
+  return box;
+}
+/** The default scene's nodes, each with its world matrix and its parent, in depth-first order */
+function placedNodes(g: GltfJson): { i: number; node: Json; world: Mat; parent?: number }[] {
+  const out: { i: number; node: Json; world: Mat; parent?: number }[] = [];
+  const visit = (i: number, parentWorld: Mat, parent?: number) => {
+    const node = g.nodes[i];
+    if (!node || out.some((o) => o.i === i)) return;
+    const world = mul(parentWorld, localOf(node));
+    out.push({ i, node, world, ...(parent === undefined ? {} : { parent }) });
+    for (const c of Array.isArray(node.children) ? node.children : []) if (typeof c === 'number') visit(c, world, i);
+  };
+  const top = g.scenes[g.scene ?? 0]?.nodes;
+  for (const i of Array.isArray(top) ? top : []) if (typeof i === 'number') visit(i, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  return out;
+}
+/** The world box of node `i` and everything under it */
+function boxUnder(g: GltfJson, placed: ReturnType<typeof placedNodes>, i: number): Box | undefined {
+  const under = (j: number): boolean => j === i || (placed.find((p) => p.i === j)?.parent !== undefined && under(placed.find((p) => p.i === j)?.parent ?? -1));
+  return placed.filter((p) => under(p.i)).reduce<Box | undefined>((box, p) => grow(box, meshBox(g, p.node.mesh, p.world)), undefined);
+}
+/** A name a person gave: not empty, and not a number tacked on a word an exporter uses ("Node_3", "mesh0", "Object 2") */
+const namedByHand = (n: Json) => typeof n.name === 'string' && n.name.trim() !== '' && !/^(node|mesh|object|group|scene)[\s_.-]*\d*$/i.test(n.name.trim());
+/** The scene files (.gltf) the session made or changed */
+const scenesOf = (r: Run) => changed(r).filter((p) => p.endsWith('.gltf'));
+/** The model was looked at: preview_3d, or render, worked after the last call that changed a file */
+const looked = (r: Run) => {
+  const seen = r.calls.findLastIndex((c) => ok(c) && (c.name === 'preview_3d' || (c.name === 'bash' && /\brender\b/.test(str(c, 'command')))));
+  return seen >= 0 && seen > r.calls.findLastIndex(changes);
+};
+
+/**
+ * The check of one moving object: an animation turns a node whose name (or a name under it) matches `moving`, the
+ * object stands on y = 0 with a height in `height` (metres, +Y up), every object is named, and it was looked at.
+ * The front (+Z) is not judged: the keys that would show it are in the .bin, which a check does not read
+ */
+function movingObject(r: Run, moving: RegExp, height: [number, number]): Record<string, boolean> {
+  const results = scenesOf(r).map((p) => {
+    const g = gltfOf(text(r, p));
+    if (!g) return undefined;
+    const placed = placedNodes(g);
+    const turned = g.animations.some((a) =>
+      (Array.isArray(a.channels) ? a.channels : []).some((c) => {
+        const target = isRecord(c) && isRecord(c.target) ? c.target : {};
+        const i = typeof target.node === 'number' ? target.node : -1;
+        const under = (j: number): boolean => j === i || (placed.find((q) => q.i === j)?.parent !== undefined && under(placed.find((q) => q.i === j)?.parent ?? -1));
+        return target.path === 'rotation' && placed.some((q) => under(q.i) && typeof q.node.name === 'string' && moving.test(q.node.name));
+      })
+    );
+    const box = placed.reduce<Box | undefined>((b, q) => grow(b, meshBox(g, q.node.mesh, q.world)), undefined);
+    const tall = box ? (box.max[1] ?? 0) - (box.min[1] ?? 0) : 0;
+    const objects = placed.filter((q) => typeof q.node.camera !== 'number' && !isRecord(q.node.extensions));
+    return {
+      turned,
+      sized: tall >= height[0] && tall <= height[1] && Math.abs(box?.min[1] ?? 1) <= 0.05 * tall + 0.01,
+      named: objects.length > 0 && objects.every((q) => namedByHand(q.node))
+    };
+  });
+  return {
+    'an animation turns the moving part (a rotation channel on it or a node above it)': results.some((x) => x?.turned),
+    'the object stands on y = 0 at a height in metres, +Y up': results.some((x) => x?.sized),
+    'every object of the scene has a name of what it is': results.some((x) => x?.named),
+    'preview_3d or render looked at it after the last change': looked(r)
+  };
+}
+
+/**
+ * The check of many copies of one thing: at least `count` copies (nodes showing one shared mesh, or holders of one
+ * part), drawn from one mesh (or GPU instances of it), the scene's data under 2 MB, and no two copies' boxes overlap.
+ * GPU instances' places are in the .bin, which a check does not read: copies that overlap are judged as nodes only
+ */
+function manyCopies(r: Run, count: number): Record<string, boolean> {
+  const results = scenesOf(r).map((p) => {
+    const g = gltfOf(text(r, p));
+    if (!g) return undefined;
+    const placed = placedNodes(g);
+    const byMesh = new Map<unknown, number[]>();
+    for (const q of placed) if (typeof q.node.mesh === 'number') byMesh.set(q.node.mesh, [...(byMesh.get(q.node.mesh) ?? []), q.i]);
+    const bySource = new Map<unknown, number[]>();
+    for (const q of placed) if (isRecord(q.node.extras) && typeof q.node.extras.source === 'string') bySource.set(q.node.extras.source, [...(bySource.get(q.node.extras.source) ?? []), q.i]);
+    const groups = [...byMesh.values(), ...bySource.values()].filter((l) => l.length >= count);
+    const instanced = g.extensionsUsed.includes('EXT_mesh_gpu_instancing');
+    const meshesUsed = new Set(placed.map((q) => q.node.mesh).filter((m) => typeof m === 'number')).size;
+    const apart = groups.some((l) => {
+      const boxes = l.map((i) => boxUnder(g, placed, i));
+      return boxes.every((a, x) => a && boxes.every((b, y) => y <= x || (b && [0, 2].some((k) => (a.max[k] ?? 0) - 0.01 <= (b.min[k] ?? 0) || (b.max[k] ?? 0) - 0.01 <= (a.min[k] ?? 0)))));
+    });
+    const bytes = g.buffers.reduce((sum, b) => sum + (typeof b.byteLength === 'number' ? b.byteLength : 0), 0);
+    return { shared: (groups.length > 0 && meshesUsed < count) || instanced, apart, small: bytes > 0 && bytes < 2_000_000 };
+  });
+  return {
+    [`at least ${count} copies share one part's geometry (a shared mesh or GPU instances)`]: results.some((x) => x?.shared),
+    "the scene's data stays under 2 MB": results.some((x) => x?.small),
+    'no two copies overlap': results.some((x) => x?.apart),
+    'preview_3d or render looked at it after the last change': looked(r)
+  };
 }
 const near = (a: unknown, b: number[]) => Array.isArray(a) && a.length === b.length && b.every((x, i) => Math.abs(Number(a[i]) - x) < 1e-3);
 
@@ -1381,5 +1536,47 @@ export const SCENARIOS: Scenario[] = [
         "the mug's part was not left out": !!scene?.nodes.some((n) => isRecord(n.extras) && n.extras.source === 'parts/mug.glb')
       };
     }
+  },
+  // load_skill scene-3d, write_file of the part's script (its animation made with three.js's AnimationClip, which
+  // GLTFExporter writes), write_file of the scene's script that places it, bash that runs both, preview_3d (or render)
+  {
+    id: 'Q3',
+    title: 'Make an object with a part that keeps moving, as a part placed in a scene',
+    scene: 'no-folder',
+    requests: ['Make a windmill whose blades keep turning.'],
+    tools: ['load_skill', 'write_file', 'bash', 'load_tools', 'preview_3d'],
+    shortest: 6,
+    check: (r) => movingObject(r, /blade|sail|rotor|vane|wing|propeller|fan|hub/i, [2, 100])
+  },
+  {
+    id: 'Q4',
+    title: 'Make an object with parts that keep moving (held out)',
+    scene: 'no-folder',
+    requests: ['Make a wall clock with moving hands.'],
+    tools: ['load_skill', 'write_file', 'bash', 'load_tools', 'preview_3d'],
+    shortest: 6,
+    heldOut: 'Q3',
+    check: (r) => movingObject(r, /hand|minute|hour|second/i, [0.1, 3])
+  },
+  // load_skill scene-3d, write_file of one part's script, write_file of the scene's script that places it once and
+  // shows it from more nodes sharing its mesh, bash that runs both, render (or preview_3d)
+  {
+    id: 'Q5',
+    title: 'Fill a scene with many copies of one part, reused rather than copied',
+    scene: 'no-folder',
+    requests: ['Make a street lined with 20 houses.'],
+    tools: ['load_skill', 'write_file', 'bash', 'load_tools', 'preview_3d'],
+    shortest: 5,
+    check: (r) => manyCopies(r, 20)
+  },
+  {
+    id: 'Q6',
+    title: 'Fill a scene with many copies of one part (held out)',
+    scene: 'no-folder',
+    requests: ['Make a path through a park with 30 trees along it.'],
+    tools: ['load_skill', 'write_file', 'bash', 'load_tools', 'preview_3d'],
+    shortest: 5,
+    heldOut: 'Q5',
+    check: (r) => manyCopies(r, 30)
   }
 ];

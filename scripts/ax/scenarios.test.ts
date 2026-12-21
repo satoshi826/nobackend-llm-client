@@ -3,7 +3,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import '../../src/features';
-import { runSession } from './call/session';
+import { Document, NodeIO } from '@gltf-transform/core';
+import { runSession, type CallRecord } from './call/session';
 import { runOf, SCENARIOS } from './scenarios';
 import { SCENES } from './scenes';
 
@@ -36,4 +37,67 @@ describe('the scenarios', () => {
       const { state } = await runSession(s.scene, s.requests.map((request) => ({ request, steps: [] })));
       expect(Object.values(s.check(runOf(state)))).toContain(false);
     });
+});
+
+describe('the checks of a scene made of parts', () => {
+  const io = new NodeIO();
+  const byId = (id: string) => SCENARIOS.find((s) => s.id === id) ?? fail(id);
+  const fail = (id: string): never => {
+    throw new Error(`no scenario ${id}`);
+  };
+  /** A run that wrote `doc` as scene.gltf and then made the calls given (a part's script run, preview_3d…) */
+  const runWith = async (doc: Document, ...names: string[]) => {
+    const { json } = await io.writeJSON(doc);
+    const text = JSON.stringify(json);
+    const files = { 'scene.gltf': { mime: 'model/gltf+json', bytes: text.length, text } };
+    const write: CallRecord = { name: 'write_file', arguments: { path: 'scene.gltf' }, result: { content: 'ok', isError: false }, asked: [] };
+    const after = names.map((name): CallRecord => ({ name, arguments: {}, result: { content: 'ok', isError: false }, asked: [] }));
+    return runOf({ before: {}, turns: [{ calls: [write, ...after], files, folders: [] }], offered: [], tokens: { requests: 0, sent: 0 } });
+  };
+  /** A box mesh `w` × `h` × `d` standing on y = 0 */
+  const box = (doc: Document, name: string, w: number, h: number, d: number) => {
+    const position = doc.createAccessor().setType('VEC3').setArray(new Float32Array([-w / 2, 0, -d / 2, w / 2, h, d / 2, -w / 2, h, d / 2]));
+    return doc.createMesh(name).addPrimitive(doc.createPrimitive().setAttribute('POSITION', position));
+  };
+  const windmill = (bladeName: string, turn = true) => {
+    const doc = new Document();
+    doc.createBuffer();
+    const blades = doc.createNode(bladeName).setMesh(box(doc, 'blades', 6, 6, 0.2)).setTranslation([0, 7, 1]);
+    const tower = doc.createNode('tower').setMesh(box(doc, 'tower', 2, 10, 2)).addChild(blades);
+    doc.createScene().addChild(tower);
+    if (turn) {
+      const times = doc.createAccessor().setType('SCALAR').setArray(new Float32Array([0, 4]));
+      const turns = doc.createAccessor().setType('VEC4').setArray(new Float32Array([0, 0, 0, 1, 0, 0, 1, 0]));
+      const sampler = doc.createAnimationSampler().setInput(times).setOutput(turns);
+      doc.createAnimation('spin').addSampler(sampler).addChannel(doc.createAnimationChannel().setTargetNode(blades).setTargetPath('rotation').setSampler(sampler));
+    }
+    return doc;
+  };
+  const street = (count: number, gap: number, shared = true) => {
+    const doc = new Document();
+    doc.createBuffer();
+    const scene = doc.createScene();
+    const house = box(doc, 'house', 8, 6, 8);
+    for (let i = 0; i < count; i++) scene.addChild(doc.createNode(`house-${i}`).setMesh(shared ? house : box(doc, `house-${i}`, 8, 6, 8)).setTranslation([i * gap, 0, 0]));
+    return doc;
+  };
+
+  it('Q3 passes a turning, named windmill that was looked at, and fails one that does not turn or was not looked at', async () => {
+    const q3 = byId('Q3');
+    expect(Object.values(q3.check(await runWith(windmill('blades'), 'preview_3d'))).every(Boolean)).toBe(true);
+    expect(q3.check(await runWith(windmill('blades', false), 'preview_3d'))['an animation turns the moving part (a rotation channel on it or a node above it)']).toBe(false);
+    expect(q3.check(await runWith(windmill('blades')))['preview_3d or render looked at it after the last change']).toBe(false);
+    expect(q3.check(await runWith(windmill('Node_1'), 'preview_3d'))['every object of the scene has a name of what it is']).toBe(false);
+    const centimetres = windmill('blades');
+    centimetres.getRoot().listNodes()[1]?.setScale([100, 100, 100]);
+    expect(q3.check(await runWith(centimetres, 'preview_3d'))['the object stands on y = 0 at a height in metres, +Y up']).toBe(false);
+  });
+
+  it('Q5 passes 20 houses sharing one mesh, apart, and fails copied geometry or houses that overlap', async () => {
+    const q5 = byId('Q5');
+    expect(Object.values(q5.check(await runWith(street(20, 10), 'preview_3d'))).every(Boolean)).toBe(true);
+    expect(q5.check(await runWith(street(20, 10, false), 'preview_3d'))["at least 20 copies share one part's geometry (a shared mesh or GPU instances)"]).toBe(false);
+    expect(q5.check(await runWith(street(20, 5), 'preview_3d'))['no two copies overlap']).toBe(false);
+    expect(q5.check(await runWith(street(12, 10), 'preview_3d'))["at least 20 copies share one part's geometry (a shared mesh or GPU instances)"]).toBe(false);
+  });
 });

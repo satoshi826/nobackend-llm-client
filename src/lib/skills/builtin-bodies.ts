@@ -75,8 +75,8 @@ response_format: { type: 'json_object' } か { type: 'json_schema', json_schema:
 
 ## 確かめる
 - preview_3d（必要なら load_tools）: モデルを横から見た図と、大きさ、警告。
-- render scene.gltf --shot <カメラ>[,…]: シーンをそれぞれのカメラから PNG に描く。仕上がりの絵で、構図の確認にもなる。
-- gltf-transform inspect <ファイル>: 数値を文字で。
+- bash で \`render scene.gltf --shot <カメラ>[,…]\`: シーンをそれぞれのカメラから PNG に描く。仕上がりの絵で、構図の確認にもなる。
+- bash で \`gltf-transform inspect <ファイル>\`: 数値を文字で。
 
 ## ゲームとページ
 ページは scene.gltf を GLTFLoader で読み込み、オブジェクトを名前で探す。シーンをコードで組み立て直さないので、ユーザーが変えたものが出る。`,
@@ -153,8 +153,8 @@ The user can open a .glb or .gltf in the scene editor beside the chat and change
 
 ## Checking
 - preview_3d (load_tools if needed): a model from its sides, with size and warnings.
-- render scene.gltf --shot <camera>[,…]: draws the scene through each camera into a PNG, the finished picture and a check of framing.
-- gltf-transform inspect <file>: the numbers as text.
+- In bash, \`render scene.gltf --shot <camera>[,…]\`: draws the scene through each camera into a PNG, the finished picture and a check of framing.
+- In bash, \`gltf-transform inspect <file>\`: the numbers as text.
 
 ## Games and pages
 A page loads scene.gltf with GLTFLoader and finds objects by name; it does not rebuild the scene in code, so the user's edits show.`,
@@ -230,8 +230,8 @@ response_format：{ type: 'json_object' } 或 { type: 'json_schema', json_schema
 
 ## 检查
 - preview_3d（需要时用 load_tools）：从各个侧面看模型的图，以及尺寸和警告。
-- render scene.gltf --shot <相机>[,…]：通过每个相机把场景绘制成 PNG，既是最终画面，也用于检查构图。
-- gltf-transform inspect <文件>：以文本给出数值。
+- 在 bash 中运行 \`render scene.gltf --shot <相机>[,…]\`：通过每个相机把场景绘制成 PNG，既是最终画面，也用于检查构图。
+- 在 bash 中运行 \`gltf-transform inspect <文件>\`：以文本给出数值。
 
 ## 游戏和页面
 页面用 GLTFLoader 加载 scene.gltf，并按名称查找对象；它不在代码中重新搭建场景，因此用户的修改会显示出来。`,

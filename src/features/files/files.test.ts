@@ -1086,7 +1086,7 @@ describe('preview_3d', () => {
     images.set('m1', { file: binary('m1', 'work/table.glb', 'model/gltf-binary', 'other'), inFolder: true });
     const asked: { views: string[]; style: string; size: number }[] = [];
     const tools = makeFileTools(
-      { ...deps, view3d: async (f, o) => (asked.push(o), { report: `${f.path} WARNINGS\nNone`, missing: [], ...(o.views.length ? { image: new Blob(['v'], { type: 'image/webp' }) } : {}) }) },
+      { ...deps, view3d: async (f, o) => (asked.push(o), { report: `# OVERVIEW\n${f.path}\n\nWARNINGS\n- too big`, missing: [], ...(o.views.length ? { image: new Blob(['v'], { type: 'image/webp' }) } : {}) }) },
       { sees }
     );
     const call = async (raw: unknown) => {
@@ -1130,8 +1130,9 @@ describe('preview_3d', () => {
     const seeing = model(true);
     const r = await seeing.call({ path: 'table.glb', mode: 'points', size: 9999 });
     expect(seeing.asked).toEqual([{ views: ['front', 'right', 'back', 'top'], style: 'points', size: 768 }]);
-    expect(r.content).toContain('work/table.glb WARNINGS\nNone');
-    expect(r.content).toContain('The views follow in one image, each named in its corner (points, 768 px each');
+    // The views and the warnings come before the numbers, so a result cut short still shows them
+    const order = ['The views follow in one image, each named in its corner (points, 768 px each', 'WARNINGS\n- too big', '# OVERVIEW\nwork/table.glb'].map((x) => r.content.indexOf(x));
+    expect(order.every((at, k) => at >= 0 && (k === 0 || at > (order[k - 1] ?? 0)))).toBe(true);
     expect(r.media).toHaveLength(1);
     const blind = model(false);
     const b = await blind.call({ path: 'table.glb' });

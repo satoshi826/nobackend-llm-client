@@ -1,7 +1,7 @@
 """bpy.types: the classes of the data this bpy supports, for isinstance checks"""
 from _bpy_rt import (  # noqa: F401
-    BMesh as _BMesh, Camera, Collection, ID, Light, Material, Mesh, MeshPolygon, MeshUVLoopLayer, NodeTree, Object,
-    Scene, ShaderNode, ViewLayer, World, bpy_prop_collection, bpy_struct, unsupported as _unsupported,
+    BMesh as _BMesh, Camera, Collection, Curve, ID, Light, Material, Mesh, MeshPolygon, MeshUVLoopLayer, NodeTree, Object,
+    Scene, ShaderNode, Spline, ViewLayer, World, bpy_prop_collection, bpy_struct, unsupported as _unsupported,
 )
 
 ShaderNodeTree = NodeTree

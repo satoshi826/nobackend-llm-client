@@ -19,7 +19,7 @@ export class BpyError extends Error {
 /** What is not supported: it fails at once, naming what and what to use instead */
 export const unsupported = (what: string, instead: string): BpyError => new BpyError('NotImplementedError', `${what} is not supported by this bpy (Blender 5.3 compatible). ${instead}`);
 
-export type IdKind = 'objects' | 'meshes' | 'materials' | 'cameras' | 'lights' | 'worlds' | 'collections' | 'scenes';
+export type IdKind = 'objects' | 'meshes' | 'curves' | 'materials' | 'cameras' | 'lights' | 'worlds' | 'collections' | 'scenes';
 
 export abstract class ID {
   abstract readonly kind: IdKind;
@@ -33,6 +33,47 @@ export abstract class ID {
 export class Mesh extends ID {
   readonly kind = 'meshes';
   data = new MeshData();
+  materials: (Material | null)[] = [];
+}
+
+export type HandleType = 'FREE' | 'AUTO' | 'VECTOR' | 'ALIGNED';
+export interface BezierPoint {
+  co: Vec3;
+  handleLeft: Vec3;
+  handleRight: Vec3;
+  handleLeftType: HandleType;
+  handleRightType: HandleType;
+  radius: number;
+  tilt: number;
+}
+export interface SplinePoint {
+  co: [number, number, number, number];
+  radius: number;
+  tilt: number;
+  weight: number;
+}
+export interface Spline {
+  type: 'BEZIER' | 'POLY' | 'NURBS';
+  bezierPoints: BezierPoint[];
+  points: SplinePoint[];
+  resolutionU: number;
+  useCyclicU: boolean;
+  useSmooth: boolean;
+  materialIndex: number;
+}
+export const newBezierPoint = (): BezierPoint => ({ co: [0, 0, 0], handleLeft: [0, 0, 0], handleRight: [0, 0, 0], handleLeftType: 'FREE', handleRightType: 'FREE', radius: 1, tilt: 0 });
+export const newSplinePoint = (): SplinePoint => ({ co: [0, 0, 0, 0], radius: 1, tilt: 0, weight: 0 });
+
+/** Curve data (bpy.data.curves of type 'CURVE'): splines, made into a mesh by a round bevel (curve-mesh.ts) */
+export class Curve extends ID {
+  readonly kind = 'curves';
+  dimensions: '2D' | '3D' = '2D';
+  bevelDepth = 0;
+  bevelResolution = 4;
+  useFillCaps = false;
+  resolutionU = 12;
+  extrude = 0;
+  splines: Spline[] = [];
   materials: (Material | null)[] = [];
 }
 
@@ -208,8 +249,8 @@ export class Collection extends ID {
   hideRender = false;
 }
 
-export type ObjectType = 'MESH' | 'CAMERA' | 'LIGHT' | 'EMPTY';
-export type ObjectData = Mesh | Camera | Light | null;
+export type ObjectType = 'MESH' | 'CURVE' | 'CAMERA' | 'LIGHT' | 'EMPTY';
+export type ObjectData = Mesh | Curve | Camera | Light | null;
 
 /** A modifier on an object's stack: evaluated in order when the object's mesh is asked for with modifiers */
 export interface Modifier {
@@ -243,11 +284,14 @@ export class Obj extends ID {
   activeMaterialIndex = 0;
   displayType = 'TEXTURED';
   data: ObjectData;
-  readonly type: ObjectType;
-  constructor(data: ObjectData, type: ObjectType) {
+  constructor(data: ObjectData) {
     super();
     this.data = data;
-    this.type = type;
+  }
+  /** What the object is, by its data; a curve object converted to a mesh becomes a mesh object */
+  get type(): ObjectType {
+    const d = this.data;
+    return d instanceof Mesh ? 'MESH' : d instanceof Curve ? 'CURVE' : d instanceof Camera ? 'CAMERA' : d instanceof Light ? 'LIGHT' : 'EMPTY';
   }
 
   /** location, rotation and scale as a matrix (matrix_basis) */
@@ -287,10 +331,10 @@ export class Obj extends ID {
   /** The material of a slot, from the data or the object as the slot links */
   slotMaterialAt(i: number): Material | null {
     if (this.slotLink[i] === 'OBJECT') return this.slotMaterial[i] ?? null;
-    return this.data instanceof Mesh ? (this.data.materials[i] ?? null) : null;
+    return this.data instanceof Mesh || this.data instanceof Curve ? (this.data.materials[i] ?? null) : null;
   }
   get slotCount(): number {
-    return this.data instanceof Mesh ? this.data.materials.length : 0;
+    return this.data instanceof Mesh || this.data instanceof Curve ? this.data.materials.length : 0;
   }
 }
 
@@ -342,6 +386,7 @@ export class ViewLayer {
 export class Blend {
   objects: Obj[] = [];
   meshes: Mesh[] = [];
+  curves: Curve[] = [];
   materials: Material[] = [];
   cameras: Camera[] = [];
   lights: Light[] = [];
@@ -400,6 +445,9 @@ export class Blend {
   newMesh(name: string): Mesh {
     return this.add(new Mesh(), name);
   }
+  newCurve(name: string): Curve {
+    return this.add(new Curve(), name);
+  }
   newMaterial(name: string): Material {
     return this.add(new Material(), name);
   }
@@ -416,8 +464,7 @@ export class Blend {
     return this.add(new Collection(), name);
   }
   newObject(name: string, data: ObjectData): Obj {
-    const type: ObjectType = data instanceof Mesh ? 'MESH' : data instanceof Camera ? 'CAMERA' : data instanceof Light ? 'LIGHT' : 'EMPTY';
-    return this.add(new Obj(data, type), name);
+    return this.add(new Obj(data), name);
   }
 
   /** Every collection the scene reaches, its own first */
@@ -487,10 +534,10 @@ export class Blend {
       if (this.viewLayer.active === id) this.viewLayer.active = null;
       if (this.scene.camera === id) this.scene.camera = null;
       for (const o of this.objects) if (o.parent === id) o.parent = null;
-    } else if (id instanceof Mesh || id instanceof Camera || id instanceof Light) {
+    } else if (id instanceof Mesh || id instanceof Curve || id instanceof Camera || id instanceof Light) {
       for (const o of this.objects.filter((x) => x.data === id)) this.remove(o);
     } else if (id instanceof Material) {
-      for (const m of this.meshes) m.materials = m.materials.map((x) => (x === id ? null : x));
+      for (const m of [...this.meshes, ...this.curves]) m.materials = m.materials.map((x) => (x === id ? null : x));
       for (const o of this.objects) o.slotMaterial = o.slotMaterial.map((x) => (x === id ? null : x));
     } else if (id instanceof World) {
       if (this.scene.world === id) this.scene.world = null;
@@ -502,8 +549,8 @@ export class Blend {
 
   /** How many users an ID has, as Blender counts them for the cases scripts read */
   users(id: ID): number {
-    if (id instanceof Mesh || id instanceof Camera || id instanceof Light) return this.objects.filter((o) => o.data === id).length + (id.useFakeUser ? 1 : 0);
-    if (id instanceof Material) return this.meshes.reduce((n, m) => n + m.materials.filter((x) => x === id).length, 0) + this.objects.reduce((n, o) => n + o.slotMaterial.filter((x) => x === id).length, 0) + (id.useFakeUser ? 1 : 0);
+    if (id instanceof Mesh || id instanceof Curve || id instanceof Camera || id instanceof Light) return this.objects.filter((o) => o.data === id).length + (id.useFakeUser ? 1 : 0);
+    if (id instanceof Material) return [...this.meshes, ...this.curves].reduce((n, m) => n + m.materials.filter((x) => x === id).length, 0) + this.objects.reduce((n, o) => n + o.slotMaterial.filter((x) => x === id).length, 0) + (id.useFakeUser ? 1 : 0);
     if (id instanceof Obj) return [this.scene.collection, ...this.collections].filter((c) => c.objects.includes(id)).length;
     if (id instanceof World) return this.scene.world === id ? 1 : 0;
     if (id instanceof Collection) return [this.scene.collection, ...this.collections].filter((c) => c.children.includes(id)).length;

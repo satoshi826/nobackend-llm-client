@@ -80,6 +80,8 @@ interface BevVert {
   /** Per beveled edge (by its other vertex): its profile's points at this vertex, from the bound vertex on its first face */
   profiles: Map<number, { pts: number[]; faceA: number }>;
   center?: number;
+  /** Straight in, at a corner: the points on the leg from each bound vertex (by its index) to the corner point */
+  legs: Map<number, number[]>;
 }
 
 /**
@@ -88,8 +90,12 @@ interface BevVert {
  */
 export function bevel(me: MeshData, edgeList: number[], width: number, segments: number, profile = 0.5): BevelResult {
   const n = segments;
-  if (profile !== 0.5 && !(profile === 0 && n <= 2)) throw unsupported(`Bevel with profile ${profile}${profile === 0 ? ` and ${n} segments` : ''}`, 'Use profile 0.5, or profile 0 with 1 or 2 segments.');
-  const square = profile === 0;
+  if (profile !== 0.5 && profile !== 0) throw unsupported(`Bevel with profile ${profile}`, 'Use profile 0.5 (round) or 0 (straight in to the corner).');
+  const squareIn = profile === 0;
+  // Straight in: the profile runs along two legs to the corner opposite the edge, in equal steps; with an odd count
+  // the middle step cuts across that corner. A leg point's place, as a fraction of the leg from its bound vertex
+  const half = Math.floor(n / 2);
+  const legAt = (j: number) => (n % 2 ? j / (half + Math.SQRT1_2) : j / half);
   const efaces = edgeFaces(me);
   const bev = new Set(edgeList.map((e) => ekey(at(me.edges, e * 2), at(me.edges, e * 2 + 1))));
   const out = new MeshData();
@@ -143,10 +149,13 @@ export function bevel(me: MeshData, edgeList: number[], width: number, segments:
     const bevel = ring.map((x) => bev.has(ekey(v, x)));
     const count = bevel.filter(Boolean).length;
     if (ring.length !== 3 || count < 2) throw unsupported(`Bevel where ${ring.length} edges meet and ${count} of them are beveled`, 'Bevel edges whose ends meet two other edges, as on boxes and the rims of cylinders.');
-    if (count === 3 && n > 2) throw unsupported(`Bevel with ${n} segments at a corner where three beveled edges meet`, 'Use 1 or 2 segments there.');
-    const square = ring.every((a, i) => Math.abs(dot(dir(v, a), dir(v, at(ring, (i + 1) % 3)))) < 1e-4);
-    if (count === 3 && n === 2 && !square) throw unsupported('Bevel with 2 segments at a corner where three beveled edges meet at other than right angles', 'Use 1 segment there, or limit the bevel by angle so that fewer edges meet.');
-    bvs.set(v, { v, ring, faces, bevel, bounds: [], profiles: new Map() });
+    if (count === 3 && n > 2 && !squareIn) throw unsupported(`Bevel with ${n} segments at a corner where three beveled edges meet`, 'Use 1 or 2 segments there, or profile 0.');
+    // Blender builds a different corner where two beveled edges run almost straight on (a "pipe"); not made here
+    const pipe = count === 3 && ring.some((a, i) => dot(dir(v, a), dir(v, at(ring, (i + 1) % 3))) < Math.cos(Math.PI - 0.1));
+    if (pipe && squareIn && n > 1) throw unsupported(`Bevel with profile 0 and ${n} segments where two beveled edges run almost straight on (as along a finely rounded outline)`, 'Use 1 segment, or fewer points on the outline so that its edges turn by more than 6 degrees.');
+    const right = ring.every((a, i) => Math.abs(dot(dir(v, a), dir(v, at(ring, (i + 1) % 3)))) < 1e-4);
+    if (count === 3 && n === 2 && !right && !squareIn) throw unsupported('Bevel with 2 segments at a corner where three beveled edges meet at other than right angles', 'Use 1 segment there, or limit the bevel by angle so that fewer edges meet.');
+    bvs.set(v, { v, ring, faces, bevel, bounds: [], profiles: new Map(), legs: new Map() });
   }
   // Bound vertices: between ring[k] and ring[k+1], on the face between them
   for (const b of bvs.values()) {
@@ -183,10 +192,23 @@ export function bevel(me: MeshData, edgeList: number[], width: number, segments:
       if (!s || !e) continue;
       const mid = b.bevel.every(Boolean) ? closestOnLine(P(b.v), dir(b.v, w), s.co, e.co) : P(b.v);
       const pts = [s.index];
-      if (square && n === 2) {
-        // Straight in: the middle point is the corner of the parallelogram opposite the edge, shared at a corner
-        if (b.bevel.every(Boolean)) b.center ??= add3(scale(sub(b.bounds.reduce<Vec3>((acc, x) => add(acc, x.co), [0, 0, 0]), P(b.v)), 0.5));
-        pts.push(b.bevel.every(Boolean) ? (b.center ?? 0) : add3(sub(add(s.co, e.co), mid)));
+      if (squareIn && n > 1) {
+        // At a corner of three beveled edges the corner point is shared, and so are the legs (each runs to a bound
+        // vertex two profiles share)
+        const corner = b.bevel.every(Boolean);
+        const mco = corner ? scale(sub(b.bounds.reduce<Vec3>((acc, x) => add(acc, x.co), [0, 0, 0]), P(b.v)), 0.5) : sub(add(s.co, e.co), mid);
+        const leg = (x: BoundVert): number[] => {
+          const make = () => Array.from({ length: n % 2 ? half : half - 1 }, (_, i) => add3(add(x.co, scale(sub(mco, x.co), legAt(i + 1)))));
+          if (!corner) return make();
+          const have = b.legs.get(x.index);
+          if (have) return have;
+          const made = make();
+          b.legs.set(x.index, made);
+          return made;
+        };
+        pts.push(...leg(s));
+        if (n % 2 === 0) pts.push(corner ? (b.center ??= add3(mco)) : add3(mco));
+        pts.push(...[...leg(e)].reverse());
       } else for (let j = 1; j < n; j++) pts.push(add3(profilePoint(s.co, mid, e.co, j / n)));
       pts.push(e.index);
       b.profiles.set(w, { pts, faceA: fa });
@@ -212,7 +234,16 @@ export function bevel(me: MeshData, edgeList: number[], width: number, segments:
   for (const b of bvs.values()) {
     if (!b.bevel.every(Boolean)) continue;
     const bi = b.bounds.map((x) => x.index);
-    if (square && n === 2) continue;
+    if (squareIn && n > 1) {
+      // Straight in with an odd count: the legs' last points make a triangle across the corner, facing out
+      if (n % 2 === 0) continue;
+      const tri = b.bounds.map((x) => at(b.legs.get(x.index) ?? [], half - 1));
+      const [p0, p1, p2] = tri.map((i) => out.vert(i));
+      const facing = p0 && p1 && p2 ? dot(cross(sub(p1, p0), sub(p2, p0)), sub(P(b.v), p0)) : 1;
+      const fk = b.bounds[0]?.face ?? at(b.faces, 0);
+      newFaces.push(faceWithUv(facing >= 0 ? tri : [...tri].reverse(), fk, [fk, fk, fk]));
+      continue;
+    }
     if (n === 1) {
       newFaces.push(faceWithUv(bi, at(b.faces, 0), bi.map(() => at(b.faces, 1))));
       continue;

@@ -6,10 +6,10 @@ import { arr, fingerprint, numOr, obj, readGltf, type GltfFile, type Json } from
 import { importGltf, nodeMatrix, toBlender, UNCORRECT } from './importer';
 import { f32v, mul, type Mat4 } from './math';
 import { MeshData } from './mesh';
-import { Blend, BpyError, Camera, Collection, ID, Light, Material, Mesh, Obj, Scene, ShaderNode, World, type IdKind } from './scene';
+import { Blend, BpyError, Camera, Collection, Curve, ID, Light, Material, Mesh, Obj, Scene, ShaderNode, World, type IdKind } from './scene';
 
 export const MAINFILE_VERSION = 1;
-const KINDS: IdKind[] = ['meshes', 'materials', 'cameras', 'lights', 'worlds', 'collections', 'objects', 'scenes'];
+const KINDS: IdKind[] = ['meshes', 'curves', 'materials', 'cameras', 'lights', 'worlds', 'collections', 'objects', 'scenes'];
 
 // Writing -------------------------------------------------------------------------------------------------------
 
@@ -168,6 +168,7 @@ function restore(blend: Blend, data: Json): void {
       const name = String(j.name);
       let id: ID;
       if (kind === 'meshes') id = new Mesh();
+      else if (kind === 'curves') id = new Curve();
       else if (kind === 'materials') id = new Material();
       else if (kind === 'cameras') id = new Camera();
       else if (kind === 'lights') id = new Light(j.type === 'SUN' ? 'SUN' : j.type === 'SPOT' ? 'SPOT' : j.type === 'AREA' ? 'AREA' : 'POINT');
@@ -176,7 +177,7 @@ function restore(blend: Blend, data: Json): void {
       else if (kind === 'scenes') id = new Scene();
       else {
         const d = lookup(j.data);
-        id = new Obj(d instanceof Mesh || d instanceof Camera || d instanceof Light ? d : null, j.type === 'MESH' ? 'MESH' : j.type === 'CAMERA' ? 'CAMERA' : j.type === 'LIGHT' ? 'LIGHT' : 'EMPTY');
+        id = new Obj(d instanceof Mesh || d instanceof Curve || d instanceof Camera || d instanceof Light ? d : null);
       }
       id.name = name;
       blend.list(kind).push(id);

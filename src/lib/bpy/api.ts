@@ -14,6 +14,7 @@ import { duplicate, extrudeFaceRegion } from './extrude';
 import { bevel } from './bevel';
 import { editOps, fillLoops, flushSelect } from './edit';
 import { smartProject } from './uv-smart';
+import { bisectPlane } from './bisect';
 import OP_ARGS from './op-args.json';
 import { RNA } from './rna';
 
@@ -1704,7 +1705,7 @@ export class Session {
 
   private bmeshOp(op: string, kw: Record<string, unknown>): Json {
     const fn = BMESH_OPS[op];
-    if (!fn) throw unsupported(`bmesh.ops.${op}`, 'The supported bmesh.ops are create_cube, create_cone, create_circle, create_grid, create_uvsphere, create_icosphere, recalc_face_normals, remove_doubles, translate, scale, rotate, transform, spin, extrude_face_region, duplicate, bevel, edgeloop_fill, delete and reverse_faces.');
+    if (!fn) throw unsupported(`bmesh.ops.${op}`, 'The supported bmesh.ops are create_cube, create_cone, create_circle, create_grid, create_uvsphere, create_icosphere, recalc_face_normals, remove_doubles, translate, scale, rotate, transform, spin, extrude_face_region, duplicate, bevel, edgeloop_fill, bisect_plane, delete and reverse_faces.');
     const bm = this.arg(kw.bm);
     if (!(bm instanceof BMesh)) throw new BpyError('TypeError', `bmesh.ops.${op}: keyword "bm" expected a BMesh`);
     bm.check();
@@ -2596,6 +2597,11 @@ const BMESH_OPS: Record<string, BmOpFn> = {
     a.bool('use_shapekey', false);
     bm.transformVerts(spaced(space, m), a.elems('verts', BMVert));
     return {};
+  },
+  bisect_plane: (s, bm, a) => {
+    const r = bisectPlane(bm, a.geom('geom'), a.vec('plane_co', [0, 0, 0]), normalize(a.vec('plane_no', [0, 0, 0])), a.num('dist', 0), a.bool('clear_inner', false), a.bool('clear_outer', false));
+    a.bool('use_snap_center', false);
+    return { geom_cut: r.cut.map((e) => s.bmRef(e)), geom: r.geom.map((e) => s.bmRef(e)) };
   },
   delete: (_s, bm, a) => {
     const geom = a.geom('geom');

@@ -78,6 +78,7 @@ interface GltfJson {
   animations: Json[];
   scenes: Json[];
   buffers: Json[];
+  bufferViews: Json[];
   scene?: number;
   extensionsUsed: unknown[];
 }
@@ -94,12 +95,65 @@ function gltfOf(textOfFile: string | undefined): GltfJson | undefined {
       animations: list(v.animations),
       scenes: list(v.scenes),
       buffers: list(v.buffers),
+      bufferViews: list(v.bufferViews),
       ...(typeof v.scene === 'number' ? { scene: v.scene } : {}),
       extensionsUsed: Array.isArray(v.extensionsUsed) ? v.extensionsUsed : []
     };
   } catch {
     return undefined;
   }
+}
+
+/** A file's bytes as the session left them (a .bin's or .glb's data) */
+const bytesOf = (r: Run, path: string): Uint8Array | undefined => {
+  const data = r.files[path]?.data;
+  return data === undefined ? undefined : Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+};
+const COMPONENTS: Record<string, number> = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 };
+/** A scene file read with its data: a .gltf with the .bin files it names beside it, or a .glb */
+interface Model {
+  g: GltfJson;
+  /** An accessor's elements, undefined where its data is not there */
+  read(accessor: unknown): number[][] | undefined;
+}
+function modelOf(r: Run, path: string): Model | undefined {
+  let g: GltfJson | undefined;
+  const buffers: (Uint8Array | undefined)[] = [];
+  if (path.endsWith('.glb')) {
+    const b = bytesOf(r, path);
+    if (!b || b.length < 20) return undefined;
+    const view = new DataView(b.buffer, b.byteOffset, b.byteLength);
+    const jsonLength = view.getUint32(12, true);
+    g = gltfOf(new TextDecoder().decode(b.subarray(20, 20 + jsonLength)));
+    const at = 20 + jsonLength;
+    if (at + 8 <= b.length) buffers.push(b.subarray(at + 8, at + 8 + view.getUint32(at, true)));
+  } else {
+    g = gltfOf(text(r, path));
+    const folder = path.slice(0, path.lastIndexOf('/') + 1);
+    for (const buffer of g?.buffers ?? []) buffers.push(typeof buffer.uri === 'string' ? bytesOf(r, folder + decodeURIComponent(buffer.uri)) : undefined);
+  }
+  if (!g) return undefined;
+  const json = g;
+  const read = (index: unknown): number[][] | undefined => {
+    const a = typeof index === 'number' ? json.accessors[index] : undefined;
+    const bv = a && typeof a.bufferView === 'number' ? json.bufferViews[a.bufferView] : undefined;
+    const data = bv && typeof bv.buffer === 'number' ? buffers[bv.buffer] : undefined;
+    const width = COMPONENTS[String(a?.type)];
+    const type = Number(a?.componentType);
+    const size = { 5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4 }[type];
+    if (!a || !bv || !data || !width || !size) return undefined;
+    const view = new DataView(data.buffer, data.byteOffset + Number(bv.byteOffset ?? 0) + Number(a.byteOffset ?? 0));
+    const stride = Number(bv.byteStride ?? 0) || width * size;
+    const scale = a.normalized === true ? { 5120: 127, 5121: 255, 5122: 32767, 5123: 65535 }[type] ?? 1 : 1;
+    const get = (o: number) =>
+      (type === 5126 ? view.getFloat32(o, true) : type === 5125 ? view.getUint32(o, true) : type === 5123 ? view.getUint16(o, true) : type === 5122 ? view.getInt16(o, true) : type === 5121 ? view.getUint8(o) : view.getInt8(o)) / scale;
+    try {
+      return Array.from({ length: Number(a.count ?? 0) }, (_, i) => Array.from({ length: width }, (_, k) => get(i * stride + k * size)));
+    } catch {
+      return undefined;
+    }
+  };
+  return { g, read };
 }
 
 type Box = { min: number[]; max: number[] };
@@ -160,8 +214,8 @@ function boxUnder(g: GltfJson, placed: ReturnType<typeof placedNodes>, i: number
 }
 /** A name a person gave: not empty, and not a number tacked on a word an exporter uses ("Node_3", "mesh0", "Object 2") */
 const namedByHand = (n: Json) => typeof n.name === 'string' && n.name.trim() !== '' && !/^(node|mesh|object|group|scene)[\s_.-]*\d*$/i.test(n.name.trim());
-/** The scene files (.gltf) the session made or changed */
-const scenesOf = (r: Run) => changed(r).filter((p) => p.endsWith('.gltf'));
+/** The scene files (.gltf, or a .glb that is not a part) the session made or changed, read with their data */
+const scenesOf = (r: Run) => changed(r).flatMap((p) => (/\.(gltf|glb)$/.test(p) && !/(^|\/)parts\//.test(p) ? (modelOf(r, p) ?? []) : []));
 /** The model was looked at: preview_3d, or render, worked after the last call that changed a file */
 const looked = (r: Run) => {
   const seen = r.calls.findLastIndex((c) => ok(c) && (c.name === 'preview_3d' || (c.name === 'bash' && /\brender\b/.test(str(c, 'command')))));
@@ -170,27 +224,39 @@ const looked = (r: Run) => {
 
 /**
  * The check of one moving object: an animation turns a node whose name (or a name under it) matches `moving`, the
- * object stands on y = 0 with a height in `height` (metres, +Y up), every object is named, and it was looked at.
- * The front (+Z) is not judged: the keys that would show it are in the .bin, which a check does not read
+ * object stands on y = 0 with a height in `height` (metres, +Y up), turns about the axis that faces the front (+Z),
+ * every object is named, and it was looked at
  */
 function movingObject(r: Run, moving: RegExp, height: [number, number]): Record<string, boolean> {
-  const results = scenesOf(r).map((p) => {
-    const g = gltfOf(text(r, p));
-    if (!g) return undefined;
+  const results = scenesOf(r).map(({ g, read }) => {
     const placed = placedNodes(g);
-    const turned = g.animations.some((a) =>
-      (Array.isArray(a.channels) ? a.channels : []).some((c) => {
+    // The rotation channels on the moving part, each with the world matrix of the frame its keys turn in
+    const turns = g.animations.flatMap((a) =>
+      listOf(a.channels).flatMap((c) => {
         const target = isRecord(c) && isRecord(c.target) ? c.target : {};
         const i = typeof target.node === 'number' ? target.node : -1;
         const under = (j: number): boolean => j === i || (placed.find((q) => q.i === j)?.parent !== undefined && under(placed.find((q) => q.i === j)?.parent ?? -1));
-        return target.path === 'rotation' && placed.some((q) => under(q.i) && typeof q.node.name === 'string' && moving.test(q.node.name));
+        if (target.path !== 'rotation' || !placed.some((q) => under(q.i) && typeof q.node.name === 'string' && moving.test(q.node.name))) return [];
+        const sampler = isRecord(c) && typeof c.sampler === 'number' ? listOf(a.samplers)[c.sampler] : undefined;
+        const parent = placed.find((q) => q.i === i)?.parent;
+        const frame = placed.find((q) => q.i === parent)?.world ?? [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+        return [{ keys: isRecord(sampler) ? read(sampler.output) : undefined, frame }];
       })
     );
+    // Each key's turn (away from none) is about an axis that points along world Z
+    const frontAxis = turns.some(({ keys, frame }) => {
+      const turning = (keys ?? []).filter((q) => Math.hypot(q[0] ?? 0, q[1] ?? 0, q[2] ?? 0) > 1e-3);
+      return turning.length > 0 && turning.every(([x = 0, y = 0, z = 0]) => {
+        const w = [0, 1, 2].map((k) => (frame[k] ?? 0) * x + (frame[4 + k] ?? 0) * y + (frame[8 + k] ?? 0) * z);
+        return Math.abs(w[2] ?? 0) >= 0.9 * Math.hypot(...w);
+      });
+    });
     const box = placed.reduce<Box | undefined>((b, q) => grow(b, meshBox(g, q.node.mesh, q.world)), undefined);
     const tall = box ? (box.max[1] ?? 0) - (box.min[1] ?? 0) : 0;
     const objects = placed.filter((q) => typeof q.node.camera !== 'number' && !isRecord(q.node.extensions));
     return {
-      turned,
+      turned: turns.length > 0,
+      frontAxis,
       sized: tall >= height[0] && tall <= height[1] && Math.abs(box?.min[1] ?? 1) <= 0.05 * tall + 0.01,
       named: objects.length > 0 && objects.every((q) => namedByHand(q.node))
     };
@@ -198,6 +264,7 @@ function movingObject(r: Run, moving: RegExp, height: [number, number]): Record<
   return {
     'an animation turns the moving part (a rotation channel on it or a node above it)': results.some((x) => x?.turned),
     'the object stands on y = 0 at a height in metres, +Y up': results.some((x) => x?.sized),
+    'the moving part turns about the axis facing the front (+Z)': results.some((x) => x?.frontAxis),
     'every object of the scene has a name of what it is': results.some((x) => x?.named),
     'preview_3d or render looked at it after the last change': looked(r)
   };
@@ -205,25 +272,30 @@ function movingObject(r: Run, moving: RegExp, height: [number, number]): Record<
 
 /**
  * The check of many copies of one thing: at least `count` copies (nodes showing one shared mesh, or holders of one
- * part), drawn from one mesh (or GPU instances of it), the scene's data under 2 MB, and no two copies' boxes overlap.
- * GPU instances' places are in the .bin, which a check does not read: copies that overlap are judged as nodes only
+ * part, or GPU instances of one mesh) drawn from one mesh, the scene's data under 2 MB, and no two copies' boxes overlap
  */
 function manyCopies(r: Run, count: number): Record<string, boolean> {
-  const results = scenesOf(r).map((p) => {
-    const g = gltfOf(text(r, p));
-    if (!g) return undefined;
+  const results = scenesOf(r).map(({ g, read }) => {
     const placed = placedNodes(g);
     const byMesh = new Map<unknown, number[]>();
     for (const q of placed) if (typeof q.node.mesh === 'number') byMesh.set(q.node.mesh, [...(byMesh.get(q.node.mesh) ?? []), q.i]);
     const bySource = new Map<unknown, number[]>();
     for (const q of placed) if (isRecord(q.node.extras) && typeof q.node.extras.source === 'string') bySource.set(q.node.extras.source, [...(bySource.get(q.node.extras.source) ?? []), q.i]);
     const groups = [...byMesh.values(), ...bySource.values()].filter((l) => l.length >= count);
-    const instanced = g.extensionsUsed.includes('EXT_mesh_gpu_instancing');
     const meshesUsed = new Set(placed.map((q) => q.node.mesh).filter((m) => typeof m === 'number')).size;
-    const apart = groups.some((l) => {
-      const boxes = l.map((i) => boxUnder(g, placed, i));
-      return boxes.every((a, x) => a && boxes.every((b, y) => y <= x || (b && [0, 2].some((k) => (a.max[k] ?? 0) - 0.01 <= (b.min[k] ?? 0) || (b.max[k] ?? 0) - 0.01 <= (a.min[k] ?? 0)))));
-    });
+    // Each group of copies as their world boxes: nodes, and a node's GPU instances (EXT_mesh_gpu_instancing)
+    const boxGroups = groups.map((l) => l.map((i) => boxUnder(g, placed, i)));
+    for (const q of placed) {
+      const instancing = isRecord(q.node.extensions) && isRecord(q.node.extensions.EXT_mesh_gpu_instancing) ? q.node.extensions.EXT_mesh_gpu_instancing.attributes : undefined;
+      if (!isRecord(instancing)) continue;
+      const [t, rot, sc] = [read(instancing.TRANSLATION), read(instancing.ROTATION), read(instancing.SCALE)];
+      const n = Math.max(t?.length ?? 0, rot?.length ?? 0, sc?.length ?? 0);
+      if (n >= count) boxGroups.push(Array.from({ length: n }, (_, k) => meshBox(g, q.node.mesh, mul(q.world, localOf({ translation: t?.[k], rotation: rot?.[k], scale: sc?.[k] })))));
+    }
+    const instanced = boxGroups.length > groups.length;
+    const apart = boxGroups.some((boxes) =>
+      boxes.every((a, x) => a && boxes.every((b, y) => y <= x || (b && [0, 2].some((k) => (a.max[k] ?? 0) - 0.01 <= (b.min[k] ?? 0) || (b.max[k] ?? 0) - 0.01 <= (a.min[k] ?? 0)))))
+    );
     const bytes = g.buffers.reduce((sum, b) => sum + (typeof b.byteLength === 'number' ? b.byteLength : 0), 0);
     return { shared: (groups.length > 0 && meshesUsed < count) || instanced, apart, small: bytes > 0 && bytes < 2_000_000 };
   });

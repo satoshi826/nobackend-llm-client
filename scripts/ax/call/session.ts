@@ -7,7 +7,7 @@ import { effect } from '@preact/signals';
 import type { ApprovalRequest } from '../../../src/lib/chat/runner';
 import { estimateTokens } from '../../../src/lib/chat/context';
 import { allFiles, allFolders, ensureCatalog, folderPath } from '../../../src/lib/db/catalog';
-import { readText } from '../../../src/lib/db/files';
+import { readBytes, readText } from '../../../src/lib/db/files';
 import type { MessageRecord } from '../../../src/lib/db/schema';
 import { fieldsOf, stringOf } from '../../../src/lib/parse';
 import { serializeSkillMd } from '../../../src/lib/skills/skill';
@@ -52,11 +52,24 @@ export interface StepResult {
   tools?: { added: WireTool[]; changed: WireTool[]; removed: string[] };
 }
 
-/** A file as a scenario's check sees it: a text file's text, else its type and size */
+/** A file as a scenario's check sees it: a text file's text, else its type and size (and a model's data, base64) */
 export interface FileState {
   mime: string;
   bytes: number;
   text?: string;
+  /** A .bin's or .glb's bytes in base64, for a check that reads a model's accessors */
+  data?: string;
+}
+
+/** The bytes of a .bin or .glb, in base64 */
+async function modelData(id: string, path: string): Promise<{ data: string } | Record<string, never>> {
+  if (!/\.(bin|glb)$/i.test(path)) return {};
+  const blob = await readBytes(id);
+  if (!blob) return {};
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return { data: btoa(binary) };
 }
 /** Files by path: the app's by their path in the whole app ('sales-report/notes.md'), the skills' by their model path ('/skills/csv-report/SKILL.md') */
 export type Files = Record<string, FileState>;
@@ -88,7 +101,7 @@ export interface AxState {
 async function filesNow(): Promise<Files> {
   await ensureCatalog();
   const out: [string, FileState][] = [];
-  for (const f of allFiles()) out.push([f.path, { mime: f.mime, bytes: f.bytes, ...(f.kind === 'text' ? { text: await readText(f.id) } : {}) }]);
+  for (const f of allFiles()) out.push([f.path, { mime: f.mime, bytes: f.bytes, ...(f.kind === 'text' ? { text: await readText(f.id) } : await modelData(f.id, f.path)) }]);
   for (const s of allSkills.value) {
     const md = serializeSkillMd(s);
     out.push([`/skills/${s.name}/SKILL.md`, { mime: 'text/markdown', bytes: new TextEncoder().encode(md).length, text: md }]);

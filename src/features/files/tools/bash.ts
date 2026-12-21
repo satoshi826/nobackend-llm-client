@@ -48,7 +48,7 @@ const commandsOf = (languages: CodeLanguage[], curl: boolean, and: 'and' | 'or')
 /** What each program is, as the bash description says */
 const ABOUT = [
   `python3 (Pyodide, Python ${PYTHON_VERSION.replace(/\.\d+$/, '')}): the standard library, and Pyodide's packages such as numpy, pandas and matplotlib, loaded when imported; save figures with savefig`,
-  'node: JavaScript as Node runs it, with its built-in modules (fs over these same files; node:test for node --test) and node --check, no npm packages',
+  `node: JavaScript as Node runs it, with its built-in modules (fs over these same files; node:test for node --test) and node --check, no npm packages but the libraries the app carries, imported by name (import * as THREE from 'three')`,
   'curl'
 ];
 

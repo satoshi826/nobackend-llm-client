@@ -6,10 +6,10 @@ Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it 
 
 | Sent with every request | Tokens |
 | --- | --- |
-| Tool definitions (9) | 2510 |
+| Tool definitions (9) | 2531 |
 | System prompt | 159 |
 | Messages (text) | 3232 |
-| Total | 5901 |
+| Total | 5922 |
 
 ## System prompt
 
@@ -508,10 +508,10 @@ Load the full instructions of a skill listed under "Skills".
 }
 ```
 
-### bash (459 tokens)
+### bash (480 tokens)
 
 ```
-Run a bash command line on the files you reach: the working folder (where it starts; /user while there is none), /skills/<name>/, /attachments/, and /tmp for this call only. It has the usual file and text commands (ls, cat, head, tail, grep, find, sed, sort, uniq, wc, cut, tr, xargs, mv, cp, rm, mkdir, date and more; `help` lists them) and sqlite3, with pipes, redirection, loops and functions; no package managers, no other programs but python3 (Pyodide, Python 3.14): the standard library, and Pyodide's packages such as numpy, pandas and matplotlib, loaded when imported; save figures with savefig; and node: JavaScript as Node runs it, with its built-in modules (fs over these same files; node:test for node --test) and node --check, no npm packages; and curl. Use python3 and node for exact arithmetic, statistics and data processing, and date for dates, instead of working them out in your head. Their code (Python's requests, urllib or pyodide.http.open_url; node's fetch) and curl reach what the user lets the sandbox reach (Settings → Running code): any https address, only the sites the user allows (the library CDNs, such as cdn.jsdelivr.net, unpkg.com and esm.sh, at first; the user is asked about another), or nothing. Each call is a new shell. A line stops after 10 s (60 s with python3, node or curl, or as timeout asks), giving what it printed and keeping the changes it made. Changes the user must approve (rm, unless the user lets models delete files without asking, and anything under /skills) are shown to them first; then all are made, or none.
+Run a bash command line on the files you reach: the working folder (where it starts; /user while there is none), /skills/<name>/, /attachments/, and /tmp for this call only. It has the usual file and text commands (ls, cat, head, tail, grep, find, sed, sort, uniq, wc, cut, tr, xargs, mv, cp, rm, mkdir, date and more; `help` lists them) and sqlite3, with pipes, redirection, loops and functions; no package managers, no other programs but python3 (Pyodide, Python 3.14): the standard library, and Pyodide's packages such as numpy, pandas and matplotlib, loaded when imported; save figures with savefig; and node: JavaScript as Node runs it, with its built-in modules (fs over these same files; node:test for node --test) and node --check, no npm packages but the libraries the app carries, imported by name (import * as THREE from 'three'); and curl. Use python3 and node for exact arithmetic, statistics and data processing, and date for dates, instead of working them out in your head. Their code (Python's requests, urllib or pyodide.http.open_url; node's fetch) and curl reach what the user lets the sandbox reach (Settings → Running code): any https address, only the sites the user allows (the library CDNs, such as cdn.jsdelivr.net, unpkg.com and esm.sh, at first; the user is asked about another), or nothing. Each call is a new shell. A line stops after 10 s (60 s with python3, node or curl, or as timeout asks), giving what it printed and keeping the changes it made. Changes the user must approve (rm, unless the user lets models delete files without asking, and anything under /skills) are shown to them first; then all are made, or none.
 ```
 
 ```json

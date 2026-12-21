@@ -428,7 +428,7 @@ describe('bash running Python', () => {
     const c = await working('c', {});
     const b = await bash(c, "node -e 'console.log(6 * 7)'");
     // The same whatever is turned off, so a prompt cache keeps serving it: a line refuses what is
-    expect(b.description).toMatch(/no other programs but python3 \(Pyodide, Python \d+\.\d+\): .* save figures with savefig; and node: .* no npm packages; and curl\. Use python3 and node/);
+    expect(b.description).toMatch(/no other programs but python3 \(Pyodide, Python \d+\.\d+\): .* save figures with savefig; and node: .* no npm packages but .*; and curl\. Use python3 and node/);
     expect(b.description).toMatch(/A line stops after 10 s \(60 s with python3, node or curl, or as timeout asks\), giving what it printed and keeping the changes it made\./);
     expect(b.plan.scripts).toMatchObject([{ argv: ['node', '-e', 'console.log(6 * 7)'] }]);
     expect((await b.run()).content).toBe('42');
@@ -445,7 +445,7 @@ describe('bash running Python', () => {
     languages(false, true);
     const c = await working('c', {});
     const b = await bash(c, "python3 -c 'print(6 * 7)'");
-    expect(b.description).toMatch(/no other programs but python3 \(Pyodide, Python \d+\.\d+\): .* save figures with savefig; and node: .* no npm packages; and curl\. Use python3 and node/);
+    expect(b.description).toMatch(/no other programs but python3 \(Pyodide, Python \d+\.\d+\): .* save figures with savefig; and node: .* no npm packages but .*; and curl\. Use python3 and node/);
     expect((await b.run()).content).toBe('42');
     expect(await out(c, "node -e '1'")).toMatch(/node: not in this shell, which has file and text commands, python3 and curl only \(`help` lists them\)\. The user turned off JavaScript \(Settings → Running code\)\. For code, use python3\.\n\[exit code 127\]$/);
   });
@@ -505,7 +505,7 @@ describe('bash running Python', () => {
     const c = await working('c', {});
     const b = await bash(c, 'curl -fsS https://data.example/rates.json');
     expect(b.names).not.toContain('fetch_file');
-    expect(b.description).toMatch(/no other programs but python3 \(Pyodide, Python \d+\.\d+\): .* save figures with savefig; and node: .* no npm packages; and curl\. Use python3 and node/);
+    expect(b.description).toMatch(/no other programs but python3 \(Pyodide, Python \d+\.\d+\): .* save figures with savefig; and node: .* no npm packages but .*; and curl\. Use python3 and node/);
     expect(b.asks).toBe(false);
     expect((await b.run()).content).toMatch(/^\[stderr\]\nbash: line 1: curl: not in this shell, which has file and text commands, python3 and node only \(`help` lists them\)\. The user turned off your use of the web \(Settings → Web\): nothing here reaches the network\.\n\[exit code 127\]$/);
     expect(await out(c, 'wget https://data.example/a.zip')).toMatch(/The user turned off your use of the web \(Settings → Web\)/);

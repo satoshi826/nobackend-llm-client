@@ -32,6 +32,21 @@ const SIDES = {
   bottom: { from: [0, -1, 0], up: [0, 0, 1] }
 };
 
+/**
+ * A loader that takes a buffer given as a data: URI (base64, as glTF allows) from the URI itself: the sandbox's CSP
+ * lets no fetch reach a data: URI
+ */
+export function withDataBuffers(loader) {
+  return loader.register((parser) => {
+    const load = parser.loadBuffer.bind(parser);
+    parser.loadBuffer = (i) => {
+      const m = /^data:[^,]*;base64,(.*)$/s.exec(parser.json.buffers[i]?.uri ?? '');
+      return m ? Promise.resolve(Uint8Array.from(atob(m[1]), (c) => c.charCodeAt(0)).buffer) : load(i);
+    };
+    return { name: 'data-buffers' };
+  });
+}
+
 /** The model's file and its resources, from the site: an address is refused, so nothing leaves the sandbox */
 async function loadModel(path, missing) {
   const manager = new THREE.LoadingManager();
@@ -41,7 +56,7 @@ async function loadModel(path, missing) {
   if (!res.ok) throw new Error(path + ': no such file');
   const data = await res.arrayBuffer();
   const base = '/' + path.replace(/[^/]*$/, '');
-  return new Promise((resolve, reject) => new GLTFLoader(manager).parse(data, base, resolve, (e) => reject(new Error(String((e && e.message) || e)))));
+  return new Promise((resolve, reject) => withDataBuffers(new GLTFLoader(manager)).parse(data, base, resolve, (e) => reject(new Error(String((e && e.message) || e)))));
 }
 
 /** The model's box, with what to draw it on: a ground of 1 m cells around it, and the axes through the origin */

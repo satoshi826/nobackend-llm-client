@@ -75,7 +75,7 @@ response_format: { type: 'json_object' } か { type: 'json_schema', json_schema:
 
 ## 確かめる
 - preview_3d（必要なら load_tools）: モデルを横から見た図と、大きさ、警告。
-- render scene.gltf --shot <カメラ>[,…]: シーンをそれぞれのカメラから描き、構図を確かめる。
+- render scene.gltf --shot <カメラ>[,…]: シーンをそれぞれのカメラから PNG に描く。仕上がりの絵で、構図の確認にもなる。
 - gltf-transform inspect <ファイル>: 数値を文字で。
 
 ## ゲームとページ
@@ -153,7 +153,7 @@ The user can open a .glb or .gltf in the scene editor beside the chat and change
 
 ## Checking
 - preview_3d (load_tools if needed): a model from its sides, with size and warnings.
-- render scene.gltf --shot <camera>[,…]: the scene through each camera, to check framing.
+- render scene.gltf --shot <camera>[,…]: draws the scene through each camera into a PNG, the finished picture and a check of framing.
 - gltf-transform inspect <file>: the numbers as text.
 
 ## Games and pages
@@ -230,7 +230,7 @@ response_format：{ type: 'json_object' } 或 { type: 'json_schema', json_schema
 
 ## 检查
 - preview_3d（需要时用 load_tools）：从各个侧面看模型的图，以及尺寸和警告。
-- render scene.gltf --shot <相机>[,…]：通过每个相机绘制场景，用于检查构图。
+- render scene.gltf --shot <相机>[,…]：通过每个相机把场景绘制成 PNG，既是最终画面，也用于检查构图。
 - gltf-transform inspect <文件>：以文本给出数值。
 
 ## 游戏和页面

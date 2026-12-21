@@ -80,6 +80,28 @@ result = [all(0 <= c <= 1 for p in uv for c in p), overlap, area > 0.4]`);
     expect(r).toEqual([true, false, true]);
   });
 
+  test('a wrong argument name fails naming the one meant', () => {
+    expect(() => run(`import bpy\nbpy.ops.mesh.primitive_cone_add(cap_ends=True)\nresult = 1`)).toThrow('Did you mean "end_fill_type"?');
+    expect(() => run(`import bpy\nbpy.ops.export_scene.gltf(filepath='/tmp/w.glb', export_apply_modifiers=True)\nresult = 1`)).toThrow('Did you mean "export_apply"?');
+  });
+
+  test('export warns of what the file will lack, and says nothing when all is well', () => {
+    const r = run(`import bpy, io, contextlib
+bpy.ops.wm.read_factory_settings(use_empty=True)
+def export(**kw):
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        bpy.ops.export_scene.gltf(filepath='/tmp/w.glb', **kw)
+    return buf.getvalue().splitlines()
+bpy.ops.mesh.primitive_cube_add()
+bpy.context.active_object.data.materials.append(bpy.data.materials.new('M'))
+bpy.context.active_object.modifiers.new('B', 'BEVEL')
+bpy.ops.mesh.primitive_uv_sphere_add()
+result = [export(), export(export_apply=True, export_materials='NONE')]
+bpy.ops.wm.read_factory_settings()`);
+    expect(r).toEqual([['Warning: the modifiers of Cube are not in the file. Pass export_apply=True to export them.', 'Warning: Sphere has no material and will show plain white.'], []]);
+  });
+
   test('Vector.to_track_quat matches Blender', () => {
     const r = run(`from mathutils import Vector\nv = Vector((1, 2, 3))\nresult = [list(v.to_track_quat('X', 'Y')), list(v.to_track_quat('X', 'Z')), list(v.to_track_quat('-X', 'Y'))]`);
     const want = [

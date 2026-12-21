@@ -1680,8 +1680,16 @@ export class Session {
       throw mod && KNOWN_OP_MODULES.has(mod) ? unsupported(`bpy.ops.${op}`, opHint(op)) : new BpyError('AttributeError', `Calling operator "bpy.ops.${op}" error, could not be found`);
     }
     const args = new OpArgs(op, kw, this);
-    const result = fn(this, args);
-    args.done();
+    const said = this.messages.length;
+    let result: Json;
+    try {
+      result = fn(this, args);
+      args.done();
+    } catch (e) {
+      // A failed operator reports only its error
+      this.messages.length = said;
+      throw e;
+    }
     if (op === 'wm.read_factory_settings' || op === 'wm.read_homefile') this.dirty = false;
     else if (!LEAVES_CLEAN.has(op)) this.dirty = true;
     return result;
@@ -1737,8 +1745,11 @@ export class OpArgs {
     this.s = s;
     this.left = new Set(Object.keys(kw).filter((k) => !skip.includes(k)));
   }
+  /** Every argument name the operator looked for: the names it knows */
+  private asked = new Set<string>();
   take(name: string): unknown {
     this.left.delete(name);
+    this.asked.add(name);
     const v = this.kw[name];
     return v === undefined ? undefined : this.s.arg(v);
   }
@@ -1800,10 +1811,38 @@ export class OpArgs {
   done(): void {
     const [k] = this.left;
     if (k !== undefined) {
-      if (this.op.startsWith('bmesh.ops.')) throw new BpyError('TypeError', `${this.op}: keyword "${k}" is invalid for this operator`);
-      throw new BpyError('TypeError', `Converting py args to operator properties:: keyword "${k}" unrecognized`);
+      // Not Blender's: the nearest name it knows, so the next try is right
+      const near = nearestName(k, [...this.asked]);
+      const hint = near ? ` Did you mean "${near}"?` : '';
+      if (this.op.startsWith('bmesh.ops.')) throw new BpyError('TypeError', `${this.op}: keyword "${k}" is invalid for this operator.${hint}`);
+      throw new BpyError('TypeError', `Converting py args to operator properties:: keyword "${k}" unrecognized.${hint}`);
     }
   }
+}
+
+/** The known name closest to a wrong one: one holds the other, they share a word, or few letters differ */
+export function nearestName(wrong: string, known: string[]): string | undefined {
+  const words = (x: string): string[] => x.toLowerCase().split('_').filter(Boolean);
+  const same = (a: string, b: string): boolean => a === b || (a.length >= 3 && b.length >= 3 && (a.startsWith(b) || b.startsWith(a)));
+  let best: { name: string; score: number } | undefined;
+  for (const name of known) {
+    const ws = words(name);
+    const shared = words(wrong).filter((w) => ws.some((v) => same(w, v))).length;
+    const d = editDistance(wrong, name);
+    const score = (wrong.includes(name) || name.includes(wrong) ? 3 : 0) + shared * 2 + (d <= Math.max(2, wrong.length / 4) ? 3 - d / 2 : 0);
+    if (score > 0 && (!best || score > best.score)) best = { name, score };
+  }
+  return best?.name;
+}
+
+function editDistance(a: string, b: string): number {
+  let row = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) next.push(Math.min(at(row, j) + 1, at(next, j - 1) + 1, at(row, j - 1) + (a[i - 1] === b[j - 1] ? 0 : 1)));
+    row = next;
+  }
+  return at(row, b.length);
 }
 
 const refArg = (v: unknown): Ref => {

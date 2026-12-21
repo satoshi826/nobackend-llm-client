@@ -4,7 +4,7 @@ import type { OpArgs, Session } from './api';
 import { DEFAULT_EXPORT, exportGltf, glb as packGlb, type ExportOptions } from './gltf';
 import { readGltf } from './gltfread';
 import { addSnapshot } from './mainfile';
-import { unsupported } from './scene';
+import { Mesh, type Obj, unsupported } from './scene';
 
 /** Blender's exporter arguments that only matter for what this bpy cannot make (animations, skins, textures...) */
 const IGNORED_BOOLS = ['check_existing', 'export_animations', 'export_frame_range', 'export_force_sampling', 'export_skins', 'export_morph', 'export_morph_normal', 'export_morph_tangent', 'export_def_bones', 'export_optimize_animation_size', 'export_anim_single_armature', 'export_reset_pose_bones', 'export_current_frame', 'export_rest_position_armature', 'export_nla_strips', 'export_all_influences', 'export_bake_animation', 'export_anim_slide_to_zero', 'export_negative_frame', 'export_try_sparse_sk', 'export_try_omit_sparse_sk', 'export_gpu_instances', 'export_hierarchy_flatten_bones', 'export_hierarchy_flatten_objs', 'export_shared_accessors', 'export_original_specular', 'export_unused_images', 'export_unused_textures', 'will_save_settings', 'use_active_scene', 'export_keep_originals', 'export_jpeg_quality', 'export_leaf_bone'];
@@ -41,8 +41,29 @@ export function exportOp(s: Session, a: OpArgs): string[] {
   a.bool('export_active_vertex_color_when_no_material', false);
   a.str('export_vertex_color', 'MATERIAL');
   for (const k of IGNORED_BOOLS) a.any(k);
+  a.done();
+  s.messages.push(...exportWarnings(s, opt));
   writeExport(s, path, opt);
   return ['FINISHED'];
+}
+
+/**
+ * What a script most likely did not mean, which Blender's exporter passes over in silence: one line each, none when
+ * all is well. Not Blender's: it is there so the model sees the mistake in the run's output.
+ */
+function exportWarnings(s: Session, opt: ExportOptions): string[] {
+  const objects = s.blend.sceneObjects().filter((o) => (!opt.useSelection || s.blend.viewLayer.selected.has(o)) && (!opt.useVisible || (!o.hidden && !o.hideViewport)));
+  const meshes = objects.filter((o) => o.data instanceof Mesh);
+  const names = (os: Obj[]): string => os.slice(0, 5).map((o) => o.name).join(', ') + (os.length > 5 ? ` and ${os.length - 5} more` : '');
+  const out: string[] = [];
+  if (!objects.length) out.push(`Warning: nothing was exported${opt.useSelection ? ': no object is selected (use_selection=True)' : ''}.`);
+  const modified = meshes.filter((o) => o.modifiers.length);
+  if (!opt.applyModifiers && modified.length) out.push(`Warning: the modifiers of ${names(modified)} are not in the file. Pass export_apply=True to export them.`);
+  const empty = meshes.filter((o) => o.data instanceof Mesh && !o.data.data.faceCount);
+  if (empty.length) out.push(`Warning: ${names(empty)} ${empty.length > 1 ? 'have' : 'has'} no faces.`);
+  const bare = opt.materials === 'NONE' ? [] : meshes.filter((o) => o.data instanceof Mesh && o.data.data.faceCount && !o.data.materials.some((m, i) => (o.slotMaterialAt(i) ?? m) !== null));
+  if (bare.length && bare.length < meshes.length) out.push(`Warning: ${names(bare)} ${bare.length > 1 ? 'have' : 'has'} no material and will show plain white.`);
+  return out;
 }
 
 function writeExport(s: Session, path: string, opt: ExportOptions): void {

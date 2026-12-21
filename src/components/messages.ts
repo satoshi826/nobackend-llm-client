@@ -27,7 +27,7 @@ export const t = defineMessages(
     'copy.restoring': 'フォルダから戻しています… {done} / {total}',
     'where.toFolder': 'フォルダに移す',
     'where.toFolderTitle': 'ファイルをフォルダに移しますか？',
-    'where.toFolderText': '今のファイルを「{folder}」に書き写し、以後はこのフォルダに保存します。フォルダにもとからあるファイルも「ファイル」タブに表示されます。会話・スキル・設定の写しも、このフォルダに置きます（パスフレーズがあれば暗号化します）。フォルダのファイルは暗号化されません（パスフレーズは、アプリを開くときの鍵としてだけ働きます）。削除したファイルは元に戻せません。移したあと、アプリを読み込み直します。',
+    'where.toFolderText': '今のファイルを「{folder}」に書き写し、以後はこのフォルダに保存します。フォルダにもとからあるファイルも「ファイル」タブに表示されます。会話・スキル・設定の写しも、このフォルダに置きます。削除したファイルは元に戻せません。移したあと、アプリを読み込み直します。',
     'where.toBrowser': 'ブラウザに戻す',
     'where.toBrowserTitle': 'ファイルをこのブラウザに戻しますか？',
     'where.toBrowserText': '「{folder}」のファイルをこのブラウザに読み込み、以後はブラウザに保存します。フォルダのファイルは消さずに残します。読み込んだあと、アプリを読み込み直します。',
@@ -78,8 +78,7 @@ export const t = defineMessages(
 
     // KeyPanel
     'keys.frameKeys': 'キーの設定',
-    'keys.frameSecurity': 'キーの保護',
-    'keys.frameUnlock': '解錠',
+    'keys.frameClear': 'すべてのキーを削除',
     'keys.guideTitle': '安全に使うために',
     'conn.chooseHeading': '追加する接続先',
     'conn.keyNote': 'キーを保存すると接続先に加わります。',
@@ -99,18 +98,6 @@ export const t = defineMessages(
     'address.found': '見つかったモデル: {count} 件',
     'address.retry': '再確認',
 
-    // LockScreen
-    'lock.forgotTitle': 'パスフレーズを忘れた',
-    'lock.deleteEncryptedTitle': '暗号化された会話を削除',
-    'lock.wipeMessage':
-      '暗号化された会話とスキルは、パスフレーズがないと元に戻せません。このブラウザ内のアプリのデータと API キーをすべて削除して、最初からやり直します。',
-    'lock.wipeConfirm': 'すべて削除してやり直す',
-    'lock.lostHeading': '会話を開けません',
-    'lock.lockedHeading': 'ロックされています',
-    'lock.lostText': 'パスフレーズが削除されたため、暗号化された会話を開けなくなりました。',
-    'lock.lockedText': '会話と API キーはパスフレーズで暗号化されています。パスフレーズを入れると開きます。',
-    'lock.deleteEncrypted': '暗号化された会話を削除する',
-    'lock.forgot': 'パスフレーズを忘れた場合',
 
     // MessageItem
     'msg.prevVersion': '前の版',
@@ -293,8 +280,6 @@ export const t = defineMessages(
     'side.notFound': '見つかりません',
     'side.empty': 'まだ会話はありません',
     'side.settings': '設定',
-    'side.lock': 'ロック',
-    'side.lockTitle': 'ロック（会話とキーを隠し、もう一度パスフレーズが必要になります）',
 
     // ToolCallCard
     'tool.approvalLabel': 'ツールの実行の確認',
@@ -342,7 +327,7 @@ export const t = defineMessages(
       'copy.restoring': 'Restoring from the folder… {done} / {total}',
       'where.toFolder': 'Move to a folder',
       'where.toFolderTitle': 'Move your files to a folder?',
-      'where.toFolderText': "Your files are copied into \"{folder}\", and new files are kept there. Files already in the folder show in the Files tab too. A copy of your conversations, skills and settings is kept there as well (encrypted with a passphrase). Files in the folder aren't encrypted (the passphrase only locks the app). Deleted files can't be brought back. The app reloads once they are moved.",
+      'where.toFolderText': "Your files are copied into \"{folder}\", and new files are kept there. Files already in the folder show in the Files tab too. A copy of your conversations, skills and settings is kept there as well. Deleted files can't be brought back. The app reloads once they are moved.",
       'where.toBrowser': 'Move back to the browser',
       'where.toBrowserTitle': 'Move your files back to this browser?',
       'where.toBrowserText': 'The files in "{folder}" are read into this browser, and new files are kept here. The folder keeps its files. The app reloads once they are read.',
@@ -387,8 +372,7 @@ export const t = defineMessages(
       'fileRow.removed': 'Removed',
 
       'keys.frameKeys': 'Key settings',
-      'keys.frameSecurity': 'Key protection',
-      'keys.frameUnlock': 'Unlock',
+      'keys.frameClear': 'Delete all keys',
       'keys.guideTitle': 'Using it safely',
       'conn.chooseHeading': 'Provider to add',
       'conn.keyNote': 'Saving the key adds the provider.',
@@ -407,18 +391,6 @@ export const t = defineMessages(
       'address.checking': 'Checking the server…',
       'address.found': 'Models found: {count}',
       'address.retry': 'Check again',
-
-      'lock.forgotTitle': 'Forgot passphrase',
-      'lock.deleteEncryptedTitle': 'Delete encrypted conversations',
-      'lock.wipeMessage':
-        "Encrypted conversations and skills can't be recovered without the passphrase. This deletes all of the app's data and API keys in this browser so you can start over.",
-      'lock.wipeConfirm': 'Delete everything and start over',
-      'lock.lostHeading': "Conversations can't be opened",
-      'lock.lockedHeading': 'Locked',
-      'lock.lostText': 'The passphrase was removed, so the encrypted conversations can no longer be opened.',
-      'lock.lockedText': 'Your conversations and API keys are encrypted with your passphrase. Enter it to open them.',
-      'lock.deleteEncrypted': 'Delete encrypted conversations',
-      'lock.forgot': 'Forgot your passphrase?',
 
       'msg.prevVersion': 'Previous version',
       'msg.nextVersion': 'Next version',
@@ -597,8 +569,6 @@ export const t = defineMessages(
       'side.notFound': 'Nothing found',
       'side.empty': 'No conversations yet',
       'side.settings': 'Settings',
-      'side.lock': 'Lock',
-      'side.lockTitle': 'Lock (hides conversations and keys until you enter the passphrase again)',
 
 
       'tool.approvalLabel': 'Confirm tool run',
@@ -645,7 +615,7 @@ export const t = defineMessages(
       'copy.restoring': '正在从文件夹恢复… {done} / {total}',
       'where.toFolder': '移到文件夹',
       'where.toFolderTitle': '要把文件移到文件夹吗？',
-      'where.toFolderText': '现有文件将复制到“{folder}”，之后的文件也保存在那里。文件夹中原有的文件也会显示在“文件”标签页中。对话、技能和设置的副本也会保存在此文件夹中（设置了口令时会加密）。文件夹中的文件不会加密（口令只用于锁定应用）。删除的文件无法恢复。移动后应用将重新加载。',
+      'where.toFolderText': '现有文件将复制到“{folder}”，之后的文件也保存在那里。文件夹中原有的文件也会显示在“文件”标签页中。对话、技能和设置的副本也会保存在此文件夹中。删除的文件无法恢复。移动后应用将重新加载。',
       'where.toBrowser': '移回浏览器',
       'where.toBrowserTitle': '要把文件移回此浏览器吗？',
       'where.toBrowserText': '“{folder}”中的文件将读入此浏览器，之后的文件保存在这里。文件夹中的文件会保留。读入后应用将重新加载。',
@@ -690,8 +660,7 @@ export const t = defineMessages(
       'fileRow.removed': '已删除',
 
       'keys.frameKeys': '密钥设置',
-      'keys.frameSecurity': '密钥保护',
-      'keys.frameUnlock': '解锁',
+      'keys.frameClear': '删除所有密钥',
       'keys.guideTitle': '安全使用须知',
       'conn.chooseHeading': '要添加的服务商',
       'conn.keyNote': '保存密钥后即添加该服务商。',
@@ -710,17 +679,6 @@ export const t = defineMessages(
       'address.checking': '正在检查服务器…',
       'address.found': '找到的模型：{count} 个',
       'address.retry': '重新检查',
-
-      'lock.forgotTitle': '忘记口令',
-      'lock.deleteEncryptedTitle': '删除已加密的对话',
-      'lock.wipeMessage': '没有口令就无法恢复已加密的对话和技能。这将删除此浏览器中本应用的所有数据和 API 密钥，并从头开始。',
-      'lock.wipeConfirm': '全部删除并重新开始',
-      'lock.lostHeading': '无法打开对话',
-      'lock.lockedHeading': '已锁定',
-      'lock.lostText': '口令已被删除，已加密的对话无法再打开。',
-      'lock.lockedText': '对话和 API 密钥已用口令加密。输入口令即可打开。',
-      'lock.deleteEncrypted': '删除已加密的对话',
-      'lock.forgot': '忘记口令？',
 
       'msg.prevVersion': '上一版本',
       'msg.nextVersion': '下一版本',
@@ -899,8 +857,6 @@ export const t = defineMessages(
       'side.notFound': '未找到',
       'side.empty': '还没有对话',
       'side.settings': '设置',
-      'side.lock': '锁定',
-      'side.lockTitle': '锁定（隐藏对话和密钥，需要再次输入口令）',
 
 
       'tool.approvalLabel': '确认运行工具',

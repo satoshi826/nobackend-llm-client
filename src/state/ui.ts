@@ -6,6 +6,8 @@ export type ModalName = 'settings' | 'models';
 export type SettingsTab = 'connections' | 'chat' | 'appearance' | 'privacy' | 'about' | (string & {});
 
 export const modal = signal<ModalName | null>(null);
+/** Status shown over the app while it brings data back (a folder's copy or backup; empty when idle) */
+export const dataWork = signal('');
 /** What the main area shows: the chat, or a screen registered by a feature (e.g. { kind: 'files' }) */
 export type MainViewState = { kind: string };
 export const mainView = signal<MainViewState>({ kind: 'chat' });

@@ -87,8 +87,7 @@ function imageSettingsOf(v: unknown): ImageFeatureSettings {
   };
 }
 
-// Sealed: image mode's last options hold the user's own text (the negative prompt)
-export const imageSettings = defineFeatureSettings('images', imageSettingsOf, { sealed: true });
+export const imageSettings = defineFeatureSettings('images', imageSettingsOf);
 
 /** Image mode's options */
 export const imageDefaults = computed((): ImageDefaults => imageSettings.value.value.imageDefaults);

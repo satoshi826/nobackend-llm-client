@@ -12,8 +12,7 @@ import { formatNumber, TranslatedError } from '../lib/i18n';
 import { messageOf } from '../lib/parse';
 import { backUpCopy } from './folder-copy';
 import { registerDataLoader } from './lifecycle';
-import { dataWork } from './lock';
-import { showToast } from './ui';
+import { dataWork, showToast } from './ui';
 import { t } from './messages';
 
 /** Where the files are backed up to a folder instead of kept in one: a browser that lets the user pick one, and forgets it */

@@ -40,7 +40,6 @@ const { beginRun, endRun, runs } = await import('./runs');
 const { settings } = await import('./settings');
 const { conversations, currentId } = await import('./conversations');
 const { pendingApprovals } = await import('./approvals');
-const { dataLock } = await import('./lock');
 const { setLang } = await import('../lib/i18n');
 
 const audio = () => browser.played[0];
@@ -56,7 +55,6 @@ afterEach(() => {
   for (const id of runs.value.keys()) endRun(id);
   settings.value = { ...settings.value, keepAnswering: false };
   pendingApprovals.value = {};
-  dataLock.value = 'none';
   currentId.value = null;
 });
 
@@ -98,13 +96,6 @@ describe('keeping the app alive while an answer runs', () => {
     expect(playing()).toBe(true);
     settings.value = { ...settings.value, keepAnswering: false };
     expect(playing()).toBe(false);
-  });
-
-  it("names no conversation on the lock screen when a passphrase is set", () => {
-    settings.value = { ...settings.value, keepAnswering: true };
-    dataLock.value = 'unlocked';
-    beginRun('a');
-    expect(browser.session.metadata).toEqual({ title: 'Writing an answer…', artist: '' });
   });
 
   it('is not offered where the main pointer is a mouse: a desktop browser keeps a tab in the background running', async () => {

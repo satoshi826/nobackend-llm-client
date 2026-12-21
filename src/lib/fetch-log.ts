@@ -1,7 +1,6 @@
 // The log of fetches that went through the fetch page: the latest MAX_FETCH_LOG, for the user to look back on what left
-// the browser, above all what went without a question (Settings → Privacy and data). Kept in this browser only,
-// encrypted with a passphrase (an address may hold text of the conversation), never in backups. Temporary chats are not
-// logged (lib/db/repo.ts).
+// the browser, above all what went without a question (Settings → Privacy and data). Kept in this browser only, never in
+// backups. Temporary chats are not logged (lib/db/repo.ts).
 import type { FetchMode } from './fetcher/protocol';
 
 /** Entries kept: the oldest go as new ones come */

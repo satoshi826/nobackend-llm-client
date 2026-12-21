@@ -10,7 +10,7 @@ import { Composer } from './Composer';
 import { KeepNote } from './KeepNote';
 import { LossNote } from './LossNote';
 import { MessageList, MessageSkeleton } from './MessageList';
-import { EmptyState, KeySetup, PassphrasePrompt, ProviderChooser } from './Onboarding';
+import { EmptyState, KeySetup, ProviderChooser } from './Onboarding';
 import { moving } from '../../state/motion';
 import { PLACEHOLDER_MS, useHeld } from '../ui';
 import { layoutWidth, pane } from '../../state/ui';
@@ -96,7 +96,7 @@ export function ChatView() {
           <div class="flex min-h-0 flex-1 flex-col" inert={body === 'chat' && stale} style={{ paddingTop: 'var(--chat-top)', paddingBottom: 'var(--chat-bottom)' }}>
             {/* The data was emptied: told above whichever setup screen follows (state/mirror.ts) */}
             <LossNote />
-            {body === 'choose' ? <ProviderChooser /> : body === 'key' ? <KeySetup providerId={chatProviderId.value} /> : body === 'passphrase' ? <PassphrasePrompt /> : <EmptyState />}
+            {body === 'choose' ? <ProviderChooser /> : body === 'key' ? <KeySetup providerId={chatProviderId.value} /> : <EmptyState />}
           </div>
         )}
       </div>

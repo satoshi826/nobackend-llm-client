@@ -20,8 +20,8 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('keys', () => {
-  it('a key is usable only when it is set and unlocked', () => {
-    keyInfos.value = { a: { ...EMPTY_KEY_STATUS, present: true }, b: { ...EMPTY_KEY_STATUS, present: true, locked: true } };
+  it('a key is usable only when it is set', () => {
+    keyInfos.value = { a: { ...EMPTY_KEY_STATUS, present: true }, b: EMPTY_KEY_STATUS };
     expect(keyReady('a')).toBe(true);
     expect(keyReady('b')).toBe(false);
     expect(keyReady('c')).toBe(false);

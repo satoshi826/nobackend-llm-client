@@ -98,11 +98,9 @@ const entries = () => `document.querySelectorAll('[data-entry]').length`;
 const previewShown = `document.querySelector('[role="dialog"][aria-label="Preview"]')`;
 const filePage = `((!document.querySelector('[data-entry]') && document.querySelector('main')) || null)`;
 const MODELS = 600;
-const UNLOCK_FILES = 5000;
 const MOVE_FILES = 5000;
-/** Files of the larger scenarios (opening, unlocking, moving half of them) */
+/** Files of the larger scenarios (opening, moving half of them) */
 const LARGE_FILES = 10_000;
-const PASSPHRASE = 'perf-passphrase';
 /** Answers of the changes scenario, each changing the same file */
 const CHANGES = 30;
 /** Files of the working folder the shell scenario runs its lines on, in two folders */
@@ -362,13 +360,12 @@ export const SCENARIOS: Scenario[] = [
       const { page } = probe;
       await page.goto(`${base}/`);
       await toolsLoaded(page);
-      // Venice's key saved as on the first start, its passphrase left for later
+      // Venice's key saved as on the first start
       await page.getByRole('button', { name: /Venice\.ai/ }).click();
       const keys = page.frameLocator('iframe[title="Key settings"]');
       await keys.getByRole('textbox').fill('mock-key');
       await keys.getByRole('button', { name: /save/i }).click();
-      await page.frameLocator('iframe[title="Key protection"]').getByRole('textbox').first().waitFor();
-      await page.getByRole('button', { name: 'Later' }).click();
+      await page.locator('iframe[title="Key settings"]').waitFor({ state: 'detached' });
       await tool(page, 'seed', { conversations: 3 });
       await page.goto('about:blank');
       await page.goto(`${base}/#/c/perf-c0`);
@@ -415,13 +412,10 @@ export const SCENARIOS: Scenario[] = [
       return out;
     }
   },
-  ...[500, 2000, 10_000].flatMap((n) => [openScenario(n, false), openScenario(n, true)]),
+  ...[500, 2000, 10_000].map(openScenario),
   viewsScenario(2000),
   viewsScenario(10_000),
-  unlockScenario('unlock', UNLOCK_FILES),
-  unlockScenario('unlockLarge', LARGE_FILES),
-  searchScenario('search', true),
-  searchScenario('searchPlain', false),
+  searchScenario(),
   shellScenario(),
   bashScenario(),
   {
@@ -569,11 +563,10 @@ export const SCENARIOS: Scenario[] = [
   },
   {
     name: 'mixed',
-    label: 'Files of every kind with a passphrase (3,000 texts, 1,500 images, 500 others): switching kinds and scrolling',
+    label: 'Files of every kind (3,000 texts, 1,500 images, 500 others): switching kinds and scrolling',
     async run(probe, base, cpu) {
       await probe.page.goto(`${base}/`);
       await toolsLoaded(probe.page);
-      await tool(probe.page, 'encrypt');
       await tool(probe.page, 'seed', { files: 3000, folders: 30, images: 1500, others: 500 });
       await probe.throttle(cpu);
       const out: Record<string, Metrics> = {};
@@ -601,11 +594,10 @@ export const SCENARIOS: Scenario[] = [
   },
   {
     name: 'images',
-    label: 'Scrolling through 1,500 images with a passphrase',
+    label: 'Scrolling through 1,500 images',
     async run(probe, base, cpu) {
       await probe.page.goto(`${base}/`);
       await toolsLoaded(probe.page);
-      await tool(probe.page, 'encrypt');
       await tool(probe.page, 'seed', { images: 1500 });
       await probe.throttle(cpu);
       const out: Record<string, Metrics> = {};
@@ -718,22 +710,20 @@ function bootScenario(lang: 'en' | 'ja' | 'zh'): Scenario {
 }
 
 /**
- * Opening a conversation of `n` messages of every kind (src/perf/index.ts longMixed) from the sidebar, with a
- * passphrase or without; then its next older page, and away to a short one and back
+ * Opening a conversation of `n` messages of every kind (src/perf/index.ts longMixed) from the sidebar; then its next
+ * older page, and away to a short one and back
  */
-function openScenario(n: number, passphrase: boolean): Scenario {
+function openScenario(n: number): Scenario {
   const last = shown(`perf-long-${n - 1}`);
   const long = `[data-message-id^="perf-long-"]`;
   return {
-    name: `open${n}${passphrase ? 'Pass' : ''}`,
-    label: `Opening a conversation of ${n.toLocaleString('en')} messages ${passphrase ? 'with' : 'without'} a passphrase`,
+    name: `open${n}`,
+    label: `Opening a conversation of ${n.toLocaleString('en')} messages`,
     async run(probe, base, cpu) {
-      // The provider set up first (the chat shows it from the next start), then the data in one page: the data key
-      // lives only in the page, as after unlocking
+      // The provider set up first (the chat shows it from the next start), then the data
       await prepare(probe, base, 1, {});
       await probe.page.goto(`${base}/`);
       await toolsLoaded(probe.page);
-      if (passphrase) await tool(probe.page, 'encrypt');
       await tool(probe.page, 'seed', { conversations: 3, longMessages: n, longMixed: true });
       // Each row found (and on a phone the drawer opened) just before its step: on a phone, a press closes the drawer
       const toShort = () => rowClick(probe, 'Conversation 0');
@@ -843,40 +833,6 @@ function moveScenario(name: string, files: number, folders: number): Scenario {
   };
 }
 
-/** Unlocking with a passphrase (`files` encrypted files), then the Files tab */
-function unlockScenario(name: string, files: number): Scenario {
-  return {
-    name,
-    label: `Unlocking with a passphrase (${files} encrypted files), then the Files tab`,
-    async run(probe, base, cpu) {
-      await probe.page.goto(`${base}/`);
-      await toolsLoaded(probe.page);
-      await tool(probe.page, 'seed', { conversations: 150, longMessages: 40, files, folders: 50 });
-      // A passphrase set as a person sets it: the app then encrypts everything stored
-      await probe.page.goto('about:blank');
-      await probe.page.goto(`${base}/#/c/perf-long`);
-      await probe.page.waitForFunction(shown('perf-long-39'), undefined, { timeout: 60_000 });
-      await tool(probe.page, 'settingsTab', 'connections');
-      const security = probe.page.frameLocator('iframe[title="Key protection"]');
-      await security.getByLabel('Passphrase', { exact: true }).fill(PASSPHRASE);
-      await security.getByLabel('Passphrase (confirm)').fill(PASSPHRASE);
-      await security.getByRole('button', { name: 'Set passphrase' }).click();
-      await probe.page.getByRole('status').filter({ hasText: 'Encrypted your conversations' }).waitFor({ timeout: 120_000 });
-      await probe.page.goto('about:blank');
-      await probe.throttle(cpu);
-      const out: Record<string, Metrics> = {};
-      const unlock = probe.page.frameLocator('iframe[title="Unlock"]');
-      out.locked = await probe.load(`${base}/#/c/perf-long`, `!!document.querySelector('iframe[title="Unlock"]')`);
-      await unlock.getByLabel('Passphrase').fill(PASSPHRASE);
-      // Until the conversation that was open shows again
-      out.unlock = await probe.action(() => unlock.getByRole('button', { name: 'Unlock' }).click(), shown('perf-long-39'));
-      out.files = await probe.action(() => probe.page.evaluate(() => (location.hash = '#/files?type=text')), `${entries()} >= 60`);
-      out.heap = { heap: await probe.heap() };
-      return out;
-    }
-  };
-}
-
 /** Command lines of the shell in the sandbox, on a working folder of SHELL_FILES files given from memory (src/perf/index.ts shell) */
 function shellScenario(): Scenario {
   return {
@@ -940,21 +896,19 @@ function bashScenario(): Scenario {
   };
 }
 
-/** The full-text search of the sidebar over 5000 conversations (10,000 messages), with a passphrase or without */
-function searchScenario(name: string, passphrase: boolean): Scenario {
+/** The full-text search of the sidebar over 5000 conversations (10,000 messages) */
+function searchScenario(): Scenario {
   return {
-    name,
-    label: `Full-text search ${passphrase ? 'with' : 'without'} a passphrase (5000 conversations, 10,000 messages)`,
+    name: 'search',
+    label: 'Full-text search (5000 conversations, 10,000 messages)',
     async run(probe, base, cpu) {
-      // In one page: the data key lives only in the page, as after unlocking
       await probe.page.goto(`${base}/`);
       await toolsLoaded(probe.page);
-      if (passphrase) await tool(probe.page, 'encrypt');
       await tool(probe.page, 'seed', { conversations: 5000 });
       await probe.throttle(cpu);
       const search = (q: string) => () => tool(probe.page, 'search', q);
       const out: Record<string, Metrics> = {};
-      // The first search reads (and with a passphrase decrypts) every message; later ones read what it kept
+      // The first search reads every message; later ones read what it kept
       out.first = await probe.action(search('step 4321'), 'true');
       out.again = await probe.action(search('step 1234'), 'true');
       // Found nowhere: every message is looked at

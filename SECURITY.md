@@ -19,7 +19,7 @@ Reports in English or Japanese are welcome.
 - Steps to reproduce, with a proof of concept if you have one.
 - What an attacker gains: keys, conversations, files, sending data out, spending money, or something else.
 
-Do not include real API keys, passphrases or conversations. Use spend-limited test keys, or the mock server (README, "Try it without real APIs").
+Do not include real API keys or conversations. Use spend-limited test keys, or the mock server (README, "Try it without real APIs").
 
 The limits listed in [docs/security.md](docs/security.md) §4 are known. A report that shows one of them is worse than described there, or a way around a protection in §3, is in scope.
 

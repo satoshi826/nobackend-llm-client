@@ -1,11 +1,9 @@
-// Screens shown instead of the conversation: empty new chat, first provider, key setup / unlock, passphrase prompt
+// Screens shown instead of the conversation: empty new chat, first provider, key setup
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { currentConv, updateConversation } from '../../state/conversations';
-import { vaultState } from '../../state/keys';
 import { providerById } from '../../state/models';
-import { saveSettings } from '../../state/settings';
 import { composerFocus, openSettings, type SettingsTab } from '../../state/ui';
-import { KeyPanel, VaultSecurityPanel } from '../KeyPanel';
+import { KeyPanel } from '../KeyPanel';
 import { AddConnection } from '../AddConnection';
 import { accountById } from '../../lib/keys/accounts';
 import { newChatEntries, textOf } from '../extensions';
@@ -120,67 +118,23 @@ export function ProviderChooser() {
   );
 }
 
-/** Prompt to set a passphrase after the first key is saved (skippable) */
-export function PassphrasePrompt() {
-  const skip = () => void saveSettings({ passphrasePrompted: true });
-  return (
-    <div class="scroll-thin flex-1 overflow-y-auto">
-      <div class="mx-auto max-w-lg px-5 py-10">
-        <div class="mb-4 grid size-12 place-items-center rounded-2xl bg-ok-soft">
-          <Icon name="lock" class="size-6 text-ok" />
-        </div>
-        <h1 class="text-2xl font-semibold">{t('onb.passHeading')}</h1>
-        <p class="mt-2 text-sm leading-6 text-muted">{t('onb.passText')}</p>
-        <ul class="mt-3 list-disc space-y-1 pl-5 text-sm leading-6 text-muted">
-          <li>{t('onb.passPoint1')}</li>
-          <li>{t('onb.passPoint2')}</li>
-          <li>{t('onb.passPoint3')}</li>
-        </ul>
-        <div class="mt-6">
-          <VaultSecurityPanel setup />
-        </div>
-        <div class="mt-4 flex items-center gap-3">
-          <Button variant="outline" onClick={skip}>
-            {t('onb.later')}
-          </Button>
-          <span class="text-xs text-muted">{t('onb.passLaterNote')}</span>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/** Screen shown when the selected provider's key is unset or locked */
+/** Screen shown when the selected provider's key is unset */
 export function KeySetup({ providerId }: { providerId: string }) {
   const p = providerById(providerId);
-  const locked = vaultState.value.locked;
   return (
     <div class="scroll-thin flex-1 overflow-y-auto">
       <div class="mx-auto max-w-lg px-5 py-10">
         <div class="mb-4 grid size-12 place-items-center rounded-2xl bg-glass-strong">
-          <Icon name={locked ? 'lock' : 'key'} class="size-6 text-muted" />
+          <Icon name="key" class="size-6 text-muted" />
         </div>
-        {locked ? (
-          <>
-            <h1 class="text-2xl font-semibold">{t('onb.lockedHeading')}</h1>
-            <p class="mt-2 text-sm text-muted">{t('onb.lockedText')}</p>
-          </>
-        ) : (
-          <>
-            <h1 class="text-2xl font-semibold">{t('onb.welcome')}</h1>
-            <p class="mt-2 text-sm leading-6 text-muted">
-              {t('onb.introProvider', { name: p?.name ?? '' })}
-            </p>
-          </>
-        )}
+        <h1 class="text-2xl font-semibold">{t('onb.welcome')}</h1>
+        <p class="mt-2 text-sm leading-6 text-muted">{t('onb.introProvider', { name: p?.name ?? '' })}</p>
         <div class="mt-6">
-          <KeyPanel accountId={providerId} showGuide={!locked} />
+          <KeyPanel accountId={providerId} showGuide />
         </div>
-        {!locked && (
-          <p class="mt-4 text-xs text-muted">
-            <WithSettingsLink text={t('onb.otherProvider')} label={t('onb.settingsLink')} tab="connections" />
-          </p>
-        )}
+        <p class="mt-4 text-xs text-muted">
+          <WithSettingsLink text={t('onb.otherProvider')} label={t('onb.settingsLink')} tab="connections" />
+        </p>
       </div>
     </div>
   );

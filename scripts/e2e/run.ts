@@ -6,7 +6,7 @@
 // The build's sizes are compared with scripts/sizes.json (scripts/sizes.ts): one that moved fails the run.
 //
 //   npm run e2e                       every flow
-//   npm run e2e -- --flows chat,lock  some of them
+//   npm run e2e -- --flows chat,backup  some of them
 //   npm run e2e -- --workers 1        one at a time (by default as many at once as the CPU has cores, up to 4)
 //   npm run e2e -- --headed           in a visible browser
 //   npm run e2e -- --browser webkit   in WebKit or Firefox (chromium by default)

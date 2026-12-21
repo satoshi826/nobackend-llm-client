@@ -7,7 +7,7 @@ import { t } from './messages';
 
 function KeyBadge({ id }: { id: string }) {
   const k = keyStatus(id);
-  if (k.present) return <Badge tone={k.locked ? 'amber' : 'green'}>{k.locked ? t('account.locked') : t('account.keySet')}</Badge>;
+  if (k.present) return <Badge tone="green">{t('account.keySet')}</Badge>;
   return <Badge>{accountById(id)?.keyOptional ? t('account.noKeyNeeded') : t('account.noKey')}</Badge>;
 }
 

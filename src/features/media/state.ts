@@ -5,7 +5,6 @@ import { computed, effect, signal } from '@preact/signals';
 import * as repo from '../../lib/db/repo';
 import { ENDPOINTS } from '../../lib/providers/endpoints';
 import { accountInUse } from '../../state/models';
-import { dataLock } from '../../state/lock';
 import { conversations, updateConversation } from '../../state/conversations';
 import { loadRuntime } from './lazy';
 import { fieldsOf, isOneOf, listOf, stringOf } from '../../lib/parse';
@@ -31,7 +30,7 @@ export const readyVideoProviders = computed(() => VIDEO_PROVIDERS.filter((id) =>
 /** Image mode and the image tool need a provider in use; so does video mode */
 export const imageReady = computed(() => readyImageProviders.value.length > 0);
 export const videoReady = computed(() => readyVideoProviders.value.length > 0);
-/** Whether a provider can be used now (its key is set and unlocked) */
+/** Whether a provider can be used now (its key is set) */
 export const imageProviderReady = (id: string) => isOneOf(readyImageProviders.value, id);
 export const videoProviderReady = (id: string) => isOneOf(readyVideoProviders.value, id);
 
@@ -58,11 +57,10 @@ export const pendingVideosOf = (v: unknown): PendingVideo[] =>
     return convId === undefined || messageId === undefined ? [] : [{ convId, messageId }];
   });
 
-// After a reload (or unlocking), waiting goes on for the jobs that were running
+// After a reload, waiting goes on for the jobs that were running
 let resumed = false;
 effect(() => {
-  const open = dataLock.value === 'none' || dataLock.value === 'unlocked';
-  if (resumed || !open || !videoReady.value || !conversations.value.length) return;
+  if (resumed || !videoReady.value || !conversations.value.length) return;
   resumed = true;
   void repo.getSetting(PENDING_VIDEOS, pendingVideosOf).then(async (pending) => {
     if (pending.length) await (await loadRuntime()).resumeVideoJobs();

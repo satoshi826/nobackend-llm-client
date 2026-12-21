@@ -7,7 +7,6 @@
 // files in them: a folder with none is kept in the database alone. A file put in the trash leaves the folder: its
 // current content is kept in the database with the rest, until it is restored (written to the folder again) or purged.
 import { PREVIEW_CHARS } from './schema';
-import { currentDataKey } from './sealed';
 import { dropContents, removeContents, writeContents } from './contents';
 import { dbStore as records } from './file-store.db';
 import { changedOutside } from './file-store';
@@ -299,7 +298,7 @@ export function folderStore(disk: Disk): Store {
               const n = fileOf(f.node.id);
               const data = n && (await readDisk(n));
               if (!data) continue;
-              await writeContents(f.node.id, { current: isTextMime(n.mime) ? await data.text() : data }, currentDataKey());
+              await writeContents(f.node.id, { current: isTextMime(n.mime) ? await data.text() : data });
               kept.push(f);
             }
             const ids = op.files.map((f) => f.node.id);
@@ -370,7 +369,6 @@ export function folderStore(disk: Disk): Store {
         waiting?.abort();
       };
     },
-    folder,
-    reseal: records.reseal
+    folder
   };
 }

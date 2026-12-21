@@ -213,8 +213,8 @@
 
   async function chat() {
     await step('first run: choose Venice', async () => (await until('Venice', () => button(/Venice\.ai/))).click());
-    // The key itself is typed in the vault frame (below); the app then offers a passphrase
-    await step('key saved in the vault (its own origin)', async () => (await until('Later', () => button(/^(Later|あとで)$/), 30000)).click());
+    // The key itself is typed in the vault frame (below); the chat then shows
+    await step('key saved in the vault (its own origin)', () => until('the composer', () => composer(), 30000));
     await step('send a message, streamed answer from the mock through the vault', async () => {
       await sendMessage('Hello from tauri');
       await until('the answer', () => /モック応答[\s\S]*temperature/.test(document.body.textContent), 30000);
@@ -276,7 +276,7 @@
       const first = await until('the first run or the composer', () => button(/Venice\.ai/) || composer(), 30000);
       if (first !== composer()) {
         first.click();
-        (await until('Later', () => button(/^(Later|あとで)$/), 30000)).click();
+        await until('the composer', () => composer(), 30000);
       }
       button(/^(New chat|新しいチャット)/)?.click();
     });

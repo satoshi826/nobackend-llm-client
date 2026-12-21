@@ -1,4 +1,4 @@
-// Bytes as base64 and back (keys and sealed data, backups, images in API requests and answers)
+// Bytes as base64 and back (backups, images in API requests and answers)
 
 /** Bytes as base64, a chunk at a time (one call over a large image would overflow the call stack) */
 export function toBase64(bytes: ArrayBuffer | Uint8Array): string {

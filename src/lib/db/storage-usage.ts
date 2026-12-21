@@ -37,7 +37,7 @@ async function measure(tables: string[], counted: string): Promise<StorageUse> {
 }
 
 /**
- * Files by what they hold (text files, images, videos, others), with their current contents and thumbnails, those in the trash among them. Kinds come from the catalog: with a passphrase a file's type is encrypted in its record
+ * Files by what they hold (text files, images, videos, others), with their current contents and thumbnails, those in the trash among them. Kinds come from the catalog
  */
 async function files(): Promise<Pick<StorageBreakdown, 'texts' | 'images' | 'videos' | 'others'>> {
   const out = { texts: { count: 0, bytes: 0 }, images: { count: 0, bytes: 0 }, videos: { count: 0, bytes: 0 }, others: { count: 0, bytes: 0 } };

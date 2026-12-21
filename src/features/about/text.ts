@@ -8,7 +8,7 @@ You run in nobackend-llm-client, an LLM chat client that runs entirely in the us
 
 ## How it runs
 - A single-page app of static files, with no backend: no server, account or analytics. The browser calls each provider's API directly with the user's key.
-- All data (conversations, files, settings, usage log) is in this browser's IndexedDB, encrypted at rest when the user sets a passphrase. Nothing syncs between devices; backups are files the user exports.
+- All data (conversations, files, settings, usage log) is in this browser's IndexedDB. Nothing syncs between devices; backups are files the user exports.
 - API keys are kept by a separate key vault page. Neither the app nor you see a key: the vault attaches it only for that provider's fixed hosts and the API paths the app uses. In the strict setup the vault and the fetch page each have an origin of their own.
 
 ## What your tools reach

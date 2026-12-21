@@ -14,7 +14,6 @@ export const t = defineMessages(
     'files.backupTaken': 'フォルダに同じ名前のファイルがすでにあるため、バックアップしませんでした（{paths} など {count} 件）。空のフォルダを選んでください。',
     'files.tooLarge': '{path} は 30 MB を超えるため、アプリでは開けません。',
     'images.noData': '画像のデータが見つかりませんでした。',
-    'sealed.locked': 'データがロックされています。パスフレーズで解錠してください。'
   },
   {
     en: {
@@ -29,7 +28,6 @@ export const t = defineMessages(
       'files.backupTaken': "The folder already has files with the same names ({paths}; {count} in all), so nothing was backed up. Choose an empty folder.",
       'files.tooLarge': "{path} is larger than 30 MB, so the app can't open it.",
       'images.noData': 'The image data was not found.',
-      'sealed.locked': 'Your data is locked. Unlock it with your passphrase.'
     },
     zh: {
       'export.notBackup': '这不是本应用的备份文件。请选择从本应用导出的文件。',
@@ -43,7 +41,6 @@ export const t = defineMessages(
       'files.backupTaken': '文件夹中已有同名文件（{paths} 等，共 {count} 个），因此未备份。请选择一个空文件夹。',
       'files.tooLarge': '{path} 超过 30 MB，应用无法打开。',
       'images.noData': '找不到图像数据。',
-      'sealed.locked': '数据已锁定。请用口令解锁。'
     }
   }
 );

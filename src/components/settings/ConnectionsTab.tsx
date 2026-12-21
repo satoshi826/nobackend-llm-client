@@ -1,15 +1,13 @@
-// Settings → 接続とキー: where keys are kept, the connections the user added (on or off), auto-lock, and the vault's
-// passphrase and keys (deleting all keys last)
+// Settings → 接続とキー: where keys are kept, the connections the user added (on or off), and deleting all keys (last)
 import { useState } from 'preact/hooks';
 import { currentConv } from '../../state/conversations';
-import { vaultState } from '../../state/keys';
 import { connections, enabledProviders, hostOfProvider, providers, setProviderEnabled } from '../../state/models';
-import { providerSettingsOf, saveSettings, setProviderSetting, settings } from '../../state/settings';
+import { providerSettingsOf, setProviderSetting } from '../../state/settings';
 import { vaultIsolated, VAULT_ORIGIN } from '../../lib/vault/client';
 import { getPreset } from '../../lib/providers/registry';
 import { accountById } from '../../lib/keys/accounts';
-import { KeyPanel, VaultSecurityPanel } from '../KeyPanel';
-import { Badge, Button, HelpTip, Icon, Select, cx, useInPlace } from '../ui';
+import { ClearKeysPanel, KeyPanel } from '../KeyPanel';
+import { Badge, Button, HelpTip, Icon, cx, useInPlace } from '../ui';
 import { Group, Row, Switch, ToggleRow } from './settings-ui';
 import { AccountRow } from './AccountRow';
 import { AddConnection } from '../AddConnection';
@@ -108,25 +106,7 @@ export function ConnectionsTab() {
           )
         )}
       </Group>
-      {/* Before the vault's groups, whose last one deletes every key */}
-      {vaultState.value.hasPassphrase && (
-        <Group>
-          <Row
-            label={t('conn.autoLock')}
-            help={t('conn.autoLockHelp')}
-            control={
-              <Select aria-label={t('conn.autoLock')} value={String(settings.value.autoLockMinutes)} onChange={(e) => saveSettings({ autoLockMinutes: Number(e.currentTarget.value) })}>
-                {[0, 5, 15, 30, 60].map((m) => (
-                  <option key={m} value={m}>
-                    {m ? t('conn.autoLockMinutes', { n: m }) : t('conn.autoLockNever')}
-                  </option>
-                ))}
-              </Select>
-            }
-          />
-        </Group>
-      )}
-      <VaultSecurityPanel />
+      <ClearKeysPanel />
     </div>
   );
 }

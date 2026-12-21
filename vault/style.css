@@ -114,7 +114,7 @@ code,
 .item-head + .item-below {
   margin-top: 10px;
 }
-/* What opens under a row (a confirmation, the passphrase asked again): recessed */
+/* What opens under a row (a confirmation): recessed */
 .inset {
   background: var(--sunken);
   border-radius: 12px;

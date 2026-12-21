@@ -61,10 +61,6 @@ export interface Settings {
   compactThreshold: number;
   /** Model used for compaction (summarization). 'providerId|modelId'; empty means the conversation's model */
   compactModel: string;
-  /** Whether the passphrase prompt was shown after the first key was saved (set, or postponed) */
-  passphrasePrompted: boolean;
-  /** Lock after this many minutes of inactivity (0 disables; only when a passphrase is set) */
-  autoLockMinutes: number;
   /** The wheel eases scrolling areas toward where it points instead of jumping (components/smooth-scroll.ts) */
   smoothScroll: boolean;
   /** Width of the sidebar on wide screens, in px (SIDEBAR_WIDTH bounds it) */
@@ -137,8 +133,6 @@ export const DEFAULT_SETTINGS: Settings = {
   autoCompact: true,
   compactThreshold: 0.7,
   compactModel: '',
-  passphrasePrompted: false,
-  autoLockMinutes: 0,
   favoriteModels: [],
   smoothScroll: true,
   sidebarWidth: 288,
@@ -203,8 +197,6 @@ export function settingsFrom(stored: unknown): Settings {
     autoCompact: bool(f.autoCompact, d.autoCompact),
     compactThreshold: num(f.compactThreshold, d.compactThreshold),
     compactModel: str(f.compactModel, d.compactModel),
-    passphrasePrompted: bool(f.passphrasePrompted, d.passphrasePrompted),
-    autoLockMinutes: num(f.autoLockMinutes, d.autoLockMinutes),
     smoothScroll: bool(f.smoothScroll, d.smoothScroll),
     sidebarWidth: num(f.sidebarWidth, d.sidebarWidth),
     paneWidth: num(f.paneWidth, d.paneWidth),
@@ -253,11 +245,8 @@ export function switchLanguage(s: Settings, language: CodeLanguage, on: boolean)
   return { runJavaScript: true, runPython: true, toolPermissions: { ...s.toolPermissions, run_code: 'deny' } };
 }
 
-/**
- * The user's own text among the core settings: the instructions every chat is sent with (state/instructions.ts).
- * Sealed with a passphrase like conversations, so it is read with the data, after unlocking
- */
-export const textSettings = defineFeatureSettings('chat', (v) => ({ instructions: stringOf(fieldsOf(v).instructions) ?? '' }), { sealed: true });
+/** The user's own text among the core settings: the instructions every chat is sent with (state/instructions.ts) */
+export const textSettings = defineFeatureSettings('chat', (v) => ({ instructions: stringOf(fieldsOf(v).instructions) ?? '' }));
 
 export async function loadSettings() {
   settings.value = await repo.getSetting('settings', settingsFrom);

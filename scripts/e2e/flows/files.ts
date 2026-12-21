@@ -918,7 +918,7 @@ export const pickedFolder: Flow = {
     await a11y('where files are kept');
     await page.getByRole('button', { name: 'Move to a folder' }).click();
     const confirm = page.getByRole('alertdialog');
-    await confirm.getByText("Files in the folder aren't encrypted").waitFor();
+    await confirm.getByText('A copy of your conversations, skills and settings is kept there as well.', { exact: false }).waitFor();
     await shot('move to a folder');
     const reloaded = page.waitForEvent('load');
     await confirm.getByRole('button', { name: 'Move to a folder' }).click();

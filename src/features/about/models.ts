@@ -132,7 +132,7 @@ async function catalog(): Promise<{ entries: Entry[]; notLoaded: NotLoaded[] }> 
   const chat = visibleModels.value;
   const chatWhy = (id: string) => {
     const st = modelsStates.value[id];
-    return st?.loading ? 'it is loading now' : st?.error ? `it failed to load (${st.error.kind})` : st?.needsKey ? 'it loads once the key is unlocked' : 'not loaded yet';
+    return st?.loading ? 'it is loading now' : st?.error ? `it failed to load (${st.error.kind})` : st?.needsKey ? 'it loads once the key is set' : 'not loaded yet';
   };
   const notLoaded: NotLoaded[] = [
     ...enabledProviders.value.filter((p) => !chat.some((m) => m.providerId === p.id)).map((p) => ({ kind: 'chat' as const, providerId: p.id, why: chatWhy(p.id) })),

@@ -83,7 +83,7 @@ fs.writeFileSync('render.png', await renderer.png());
 - **In `node`** (a worker, where Chromium has no WebGPU) the library builds the scene's data in the worker and asks
   the sandbox page to draw it: one new message between a worker and the sandbox page that started it, both inside
   the sandbox. One path in every browser, so WebKit is drawn the same way.
-- **How long it takes.** `node`'s line stops after 60 seconds (docs/security.md §3.5). Cornell at 640×360 and 64
+- **How long it takes.** `node`'s line stops after 60 seconds (docs/security.md §3.4). Cornell at 640×360 and 64
   samples takes 0.35 s here, so 1280×720 at 1,024 samples about 22 s; a heavy scene takes several times that, and
   a slower GPU more. The renderer therefore takes a time budget (50 s by default in `node`), stops there, and
   `render()` resolves with what it has: the image is complete at fewer samples, never half-drawn, and the code
@@ -126,10 +126,10 @@ fs.writeFileSync('render.png', await renderer.png());
 
 ## 5. Docs, e2e, AX
 
-- **Proposal, docs/security.md §3.5** ("Libraries the app carries"): add that the app's own renderer is handed
+- **Proposal, docs/security.md §3.4** ("Libraries the app carries"): add that the app's own renderer is handed
   over the same way as its 3D viewer, and that a render asked for by `node` is drawn by the sandbox page for its
   worker, with WebGPU; the app takes nothing new from the sandbox (the image comes back as a file the line wrote).
-- **Proposal, docs/security.md §3.5 or §4**: say what is already true and not written: code in the sandbox can use
+- **Proposal, docs/security.md §3.4 or §4**: say what is already true and not written: code in the sandbox can use
   the device's GPU (WebGL, WebGPU), so it can read what the GPU is and keep it busy until its time limit.
 - **docs/principles.md**: §2's rule for carried libraries already covers it ("what the app adds (its renderers…)
   goes under names of its own"). No new rule.

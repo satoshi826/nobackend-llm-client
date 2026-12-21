@@ -3,8 +3,6 @@ import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { attend, attentionOf, noticeOf, openRequestOf, setNotifications, unseen } from './attention';
 import { conversations, currentId } from './conversations';
-import { EMPTY_VAULT_STATE } from '../lib/keys/accounts';
-import { vaultState } from './keys';
 import { DEFAULT_SETTINGS, settings } from './settings';
 import { endRun } from './runs';
 import type { Conversation } from '../lib/db/schema';
@@ -41,7 +39,6 @@ beforeEach(() => {
   vi.stubGlobal('Notification', FakeNotification);
   FakeNotification.permission = 'granted';
   settings.value = { ...DEFAULT_SETTINGS, notifications: true };
-  vaultState.value = EMPTY_VAULT_STATE;
   conversations.value = [conv('a'), conv('b'), conv('t', { temporary: true })];
   currentId.value = 'a';
   front(true);
@@ -118,11 +115,11 @@ describe('the badge', () => {
 });
 
 describe('notifications', () => {
-  it('say what happened and the title, but no title with a passphrase or of a temporary chat', () => {
-    expect(noticeOf('done', conv('a'), false)).toEqual({ title: '回答が終わりました', body: 'Title a' });
-    expect(noticeOf('approval', conv('a'), false)).toEqual({ title: 'ツールの承認を待っています', body: 'Title a' });
-    expect(noticeOf('error', conv('a'), true)).toEqual({ title: '回答がエラーで止まりました', body: '' });
-    expect(noticeOf('limit', conv('t', { temporary: true }), false)).toEqual({ title: 'ツールを使える回数の上限で、回答が止まりました', body: '' });
+  it('say what happened and the title, but no title of a temporary chat', () => {
+    expect(noticeOf('done', conv('a'))).toEqual({ title: '回答が終わりました', body: 'Title a' });
+    expect(noticeOf('approval', conv('a'))).toEqual({ title: 'ツールの承認を待っています', body: 'Title a' });
+    expect(noticeOf('error', conv('a'))).toEqual({ title: '回答がエラーで止まりました', body: 'Title a' });
+    expect(noticeOf('limit', conv('t', { temporary: true }))).toEqual({ title: 'ツールを使える回数の上限で、回答が止まりました', body: '' });
   });
 
   it('are shown, one per conversation, only when turned on and granted', async () => {
@@ -130,10 +127,9 @@ describe('notifications', () => {
     attend('a', 'done');
     await vi.waitFor(() => expect(shown).toHaveLength(1));
     expect(shown[0]).toMatchObject({ title: '回答が終わりました', options: { body: 'Title a', tag: 'conversation:a', data: { conversationId: 'a' } } });
-    vaultState.value = { ...EMPTY_VAULT_STATE, hasPassphrase: true };
     attend('a', 'approval');
     await vi.waitFor(() => expect(shown).toHaveLength(2));
-    expect(shown[1]).toMatchObject({ title: 'ツールの承認を待っています', options: { body: '', tag: 'conversation:a' } });
+    expect(shown[1]).toMatchObject({ title: 'ツールの承認を待っています', options: { body: 'Title a', tag: 'conversation:a' } });
     settings.value = { ...settings.value, notifications: false };
     attend('b', 'done');
     settings.value = { ...settings.value, notifications: true };

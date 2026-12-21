@@ -1,9 +1,7 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { generateDataKey } from '../crypto/data';
 import { db, type Skill } from './schema';
 import * as repo from './repo';
-import { DATA_KEY_SETTING, setDataKey } from './sealed';
 import { listSkillFiles, listSkills, putSkill, readSkillFileData } from './skills';
 import { markerOf, MIRROR_LIMIT, mirrorSummary, openedAnew, restoreMirror, storedCounts, writeMarker, writeMirror, readStored } from './mirror';
 
@@ -33,7 +31,6 @@ const emptyDatabase = () => Promise.all(db().tables.map((t) => t.clear()));
 
 beforeEach(() => vi.stubGlobal('localStorage', fakeStorage()));
 afterEach(async () => {
-  setDataKey(null);
   await emptyDatabase();
   vi.unstubAllGlobals();
 });
@@ -47,12 +44,12 @@ describe('the copy in localStorage', () => {
     await repo.setSetting('appearance:backgroundImage', 'data:image/jpeg;base64,AAAA');
     await repo.setSetting('cache:videoModels:venice', { list: [] });
     await writeMirror(ALL);
-    expect(mirrorSummary()).toMatchObject({ skills: 1, files: 1, left: 1, settings: 3, sealed: false });
+    expect(mirrorSummary()).toMatchObject({ skills: 1, files: 1, left: 1, settings: 3 });
     expect(stored()).not.toContain('backgroundImage');
     expect(stored()).not.toContain('cache:');
 
     await emptyDatabase();
-    const r = await restoreMirror(() => Promise.reject(new Error('no key is needed')));
+    const r = await restoreMirror();
     expect(r).toMatchObject({ skills: 1, settings: 3, partial: [{ name: 'trip-planner', files: 1 }], skipped: [] });
     expect((await listSkills()).map((s) => s.name)).toEqual(['trip-planner']);
     const files = await listSkillFiles('s1');
@@ -68,7 +65,7 @@ describe('the copy in localStorage', () => {
     await writeMirror(ALL);
     await emptyDatabase();
     await putSkill(skill('s2', 'notes', 'Made again.'));
-    expect((await restoreMirror(async () => generateDataKey())).skipped).toEqual(['notes']);
+    expect((await restoreMirror()).skipped).toEqual(['notes']);
     expect((await listSkills()).map((s) => s.body)).toEqual(['Made again.']);
   });
 
@@ -79,47 +76,10 @@ describe('the copy in localStorage', () => {
     await writeMirror(ALL);
     const part = (name: string) => [...Array(localStorage.length).keys()].map((i) => localStorage.key(i)!).find((k) => k.endsWith(`:mirror:${name}`))!;
     localStorage.setItem(part('skills'), localStorage.getItem(part('skills'))!.replace('"name":"notes"', '"name":7'));
-    localStorage.setItem(part('settings'), localStorage.getItem(part('settings'))!.replace('"key":"settings"', '"key":"settings","enc":"not bytes"'));
+    localStorage.setItem(part('settings'), localStorage.getItem(part('settings'))!.replace('"key":"settings"', '"key":7'));
     await emptyDatabase();
-    expect(await restoreMirror(() => Promise.reject(new Error('no key is needed')))).toMatchObject({ skills: 1, settings: 0 });
+    expect(await restoreMirror()).toMatchObject({ skills: 1, settings: 0 });
     expect((await listSkills()).map((s) => s.name)).toEqual(['trip-planner']);
-  });
-
-  it('with a passphrase keeps only the encrypted form, and opens it with its own data key to store it with the one in use', async () => {
-    const key = await generateDataKey();
-    setDataKey(key);
-    const wrapped = { v: 1, ct: 'wrapped-by-the-passphrase' };
-    await repo.setSetting(DATA_KEY_SETTING, { wrapped, pid: 'p', complete: true });
-    await repo.setSetting('secret:other', 'not copied');
-    repo.sealSettingKey('settings:chat');
-    await repo.setSealedSetting('settings:chat', { instructions: 'Secret instructions' });
-    await putSkill(skill('s1', 'trip-planner', 'Secret skill body'), [file('reference/a.md', 'Secret file text')]);
-    await writeMirror(ALL);
-    const all = stored();
-    expect(all).not.toMatch(/Secret/);
-    expect(all).not.toContain(key.raw);
-    expect(all).not.toContain('not copied');
-    // The skill's name stays plain, as the database keeps it
-    expect(all).toContain('trip-planner');
-    expect(mirrorSummary()).toMatchObject({ sealed: true, skills: 1, files: 1 });
-
-    // The database emptied, a new data key (the passphrase set again): the copy opens with the key it was made with
-    await emptyDatabase();
-    const now = await generateDataKey();
-    setDataKey(now);
-    const opened: unknown[] = [];
-    const r = await restoreMirror(async (w) => {
-      opened.push(w);
-      return key;
-    });
-    expect(opened).toEqual([wrapped]);
-    expect(r).toMatchObject({ skills: 1, settings: 1 });
-    expect(await db().settings.get(DATA_KEY_SETTING)).toBeUndefined();
-    expect((await db().skills.toArray())[0]).toHaveProperty('enc');
-    expect((await listSkills())[0]!.body).toBe('Secret skill body');
-    const [f] = await listSkillFiles('s1');
-    expect(await (await readSkillFileData(f!.id))!.text()).toBe('Secret file text');
-    expect(await repo.getSealedSetting('settings:chat', asStored)).toEqual({ instructions: 'Secret instructions' });
   });
 
   it('stays under its limit, leaving out the largest skill files first', async () => {
@@ -130,7 +90,7 @@ describe('the copy in localStorage', () => {
     const size = mirrorSummary()!.size;
     expect(size).toBeLessThanOrEqual(MIRROR_LIMIT);
     await emptyDatabase();
-    const r = await restoreMirror(async () => generateDataKey());
+    const r = await restoreMirror();
     // b.md, the largest, is left out; the rest then fits
     expect(r.partial).toEqual([{ name: 'big', files: 1 }]);
     expect((await listSkillFiles('s1')).map((f) => f.path)).toEqual(['a.md', 'c.md']);

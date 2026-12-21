@@ -10,8 +10,7 @@ import { fieldsOf, finiteOf, messageOf } from '../lib/parse';
 import { recentErrors } from '../lib/error-log';
 import { tableCounts } from '../lib/db/repo';
 import { vaultIsolated } from '../lib/vault/client';
-import { keyInfos, vaultState } from './keys';
-import { dataLock } from './lock';
+import { keyInfos } from './keys';
 import { enabledProviders, models, modelsStates } from './models';
 import { settings } from './settings';
 import { storedDataInfo } from './mirror';
@@ -20,23 +19,14 @@ import { APP_BUILD, newerBuild, shortCommit } from './version';
 const yes = (b: unknown) => (b ? 'yes' : 'no');
 const mb = (n?: number) => (n == null ? '?' : `${(n / 1024 / 1024).toFixed(1)} MB`);
 
-async function features(): Promise<string[]> {
+function features(): string[] {
   // Each may be missing in some browser (or outside a secure context), whatever lib.dom says
-  const passkeys = 'PublicKeyCredential' in globalThis;
-  let prf = '?';
-  try {
-    const caps = passkeys && 'getClientCapabilities' in PublicKeyCredential ? await PublicKeyCredential.getClientCapabilities() : undefined;
-    prf = caps ? yes(caps['extension:prf']) : passkeys ? 'unknown' : 'no';
-  } catch {
-    /* not supported */
-  }
   return [
     `crypto.subtle: ${yes('crypto' in globalThis && 'subtle' in crypto && crypto.subtle)}`,
     `Trusted Types: ${yes('trustedTypes' in globalThis)}`,
     `BroadcastChannel: ${yes('BroadcastChannel' in globalThis)}`,
     `Service Worker: ${navigator.serviceWorker?.controller ? 'active' : 'serviceWorker' in navigator ? 'not controlling' : 'no'}`,
-    `Installed (standalone): ${yes(matchMedia?.('(display-mode: standalone)').matches)}`,
-    `Passkey PRF: ${prf}`
+    `Installed (standalone): ${yes(matchMedia?.('(display-mode: standalone)').matches)}`
   ];
 }
 
@@ -48,7 +38,7 @@ export async function diagnosticsText(): Promise<string> {
   if (newerBuild.value) lines.push(`Newer build on server: ${newerBuild.value.commit}`);
 
   lines.push('', '## Browser', `User agent: ${navigator.userAgent}`, `Languages: ${(navigator.languages ?? [navigator.language]).join(', ')}`, `Online: ${yes(navigator.onLine)}`);
-  lines.push(...(await features()));
+  lines.push(...features());
 
   lines.push('', '## Storage');
   try {
@@ -78,7 +68,7 @@ export async function diagnosticsText(): Promise<string> {
   const kept = storedDataInfo();
   const when = (at: number) => new Date(at).toISOString();
   const c = kept.copy;
-  lines.push(`Copy in localStorage: ${c ? `${c.size} chars, skills ${c.skills}, skill files ${c.files} (left out ${c.left}), settings ${c.settings}${c.sealed ? ', encrypted' : ''}` : 'none'}`);
+  lines.push(`Copy in localStorage: ${c ? `${c.size} chars, skills ${c.skills}, skill files ${c.files} (left out ${c.left}), settings ${c.settings}` : 'none'}`);
   const m = kept.marker;
   lines.push(`Marker: ${m ? `conversations ${m.conversations}, messages ${m.messages}, skills ${m.skills}, files ${m.files}, at ${when(m.at)}` : 'none'}`);
   const made = kept.created;
@@ -100,8 +90,13 @@ export async function diagnosticsText(): Promise<string> {
       `- ${when(e.at)}: ${e.kind} by ${e.by} in ${e.where}, build ${e.build ? shortCommit(e.build) : '?'}${e.from !== undefined || e.to !== undefined ? `, v${e.from ?? '?'} → ${e.to === null ? 'none' : `v${e.to ?? '?'}`}` : ''}${lost(e)}`
     );
 
-  const v = vaultState.value;
-  lines.push('', '## Vault and encryption', `Vault: ${vaultIsolated ? 'separate origin' : 'same origin'}`, `Passphrase: ${yes(v.hasPassphrase)}`, `Vault locked: ${yes(v.locked)}`, `Keys stored: ${Object.values(keyInfos.value).filter((k) => k?.present).length}`, `Data lock: ${dataLock.value}`);
+  const keys = Object.values(keyInfos.value);
+  lines.push(
+    '',
+    '## Vault',
+    `Vault: ${vaultIsolated ? 'separate origin' : 'same origin'}`,
+    `Keys stored: ${keys.filter((k) => k?.present).length}`
+  );
 
   lines.push('', '## Providers');
   const enabled = enabledProviders.value;
@@ -111,7 +106,7 @@ export async function diagnosticsText(): Promise<string> {
     const st = modelsStates.value[p.id];
     const count = models.value.filter((m) => m.providerId === p.id).length;
     lines.push(
-      `- ${p.id}: key ${k?.present ? (k.locked ? 'locked' : k.encrypted ? 'encrypted' : 'plain') : 'none'}, models ${count}, list ${st?.fetchedAt ? new Date(st.fetchedAt).toISOString() : 'never'}${st?.error ? `, list error ${st.error.kind}${st.error.status ? ` ${st.error.status}` : ''}` : ''}`
+      `- ${p.id}: key ${k?.present ? 'set' : 'none'}, models ${count}, list ${st?.fetchedAt ? new Date(st.fetchedAt).toISOString() : 'never'}${st?.error ? `, list error ${st.error.kind}${st.error.status ? ` ${st.error.status}` : ''}` : ''}`
     );
   }
 
@@ -119,7 +114,6 @@ export async function diagnosticsText(): Promise<string> {
     '',
     '## Settings',
     `Language: ${s.language}`,
-    `Auto lock: ${s.autoLockMinutes} min`,
     `Auto compact: ${yes(s.autoCompact)} (${s.compactThreshold})`,
     `Resend reasoning: ${yes(s.resendReasoning)}`,
     `Temperature: ${s.temperature ?? 'default'}`,

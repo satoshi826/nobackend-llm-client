@@ -12,13 +12,9 @@ import { groupOf, readCopy, readCopyInfo, removeCopy, restoreCopy, writeCopy } f
 import { readStored, writeStored } from '../lib/db/mirror';
 import { askLeave, folderLeaveForgotten } from '../lib/db/picked-folder';
 import { db } from '../lib/db/schema';
-import { currentDataKey, setDataKey } from '../lib/db/sealed';
-import { importDataKey } from '../lib/crypto/data';
 import { noteError } from '../lib/error-log';
 import { TranslatedError } from '../lib/i18n';
-import { vault } from '../lib/vault/client';
 import { registerDataLoader } from './lifecycle';
-import { dataLock } from './lock';
 import { tabState } from './tab';
 import { t } from './messages';
 
@@ -154,29 +150,19 @@ export async function holdsCopy(root: FileSystemDirectoryHandle): Promise<boolea
 export const pickedFolder = () => folderChoice?.picked() ?? null;
 
 /**
- * Puts the copy a folder holds in place of the data in this browser, then reloads. An encrypted copy opens with the
- * data key the vault unwraps: the passphrase it was made with, set and unlocked here. held: the browser deleted the
- * data while the app was open, and the copy opens with the data key this page still holds; its rows are then stored
- * plain, as the wrapped data key was deleted with the data
+ * Puts the copy a folder holds in place of the data in this browser, then reloads. held: the browser deleted the data
+ * while the app was open, so the database is opened again first
  */
 export async function restoreFolderCopy(root: FileSystemDirectoryHandle, o: { held?: boolean; onProgress?: (done: number, total: number) => void } = {}) {
   // From a click: a browser that dropped its leave to use the folder with the data asks for it again
   if (!(await askLeave(root))) throw new TranslatedError(() => t('copy.notAllowed', { folder: root.name }));
   const copy = await readCopy(root, o.onProgress);
   if (!copy) throw new TranslatedError(() => t('copy.none', { folder: root.name }));
-  let from = null;
-  if (o.held) {
-    from = currentDataKey();
-    setDataKey(null);
-    await db().open();
-  } else if (copy.wrapped) {
-    if (dataLock.value !== 'unlocked') throw new TranslatedError(() => t('copy.sealed'));
-    from = await importDataKey(await vault.dataKey('unwrap-data-key', copy.wrapped));
-  }
+  if (o.held) await db().open();
   stopFolderCopy();
   // Where the folder is a backup, the files come back with the copy (it holds their contents); one of a folder the files
   // were kept in leaves that folder set as their place, to be brought into the app (state/folder-backup.ts)
-  await restoreCopy(root, copy, from, folderLeaveForgotten && copy.backup ? 'backup' : 'files', o.onProgress);
+  await restoreCopy(root, copy, folderLeaveForgotten && copy.backup ? 'backup' : 'files');
   pending.clear();
   keepPending();
   try {

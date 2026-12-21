@@ -2,9 +2,7 @@ import 'fake-indexeddb/auto';
 import { afterEach, assert, describe, expect, it, vi } from 'vitest';
 import { buildGenerateBody, mapImageModel, sizeFor, veniceEditCost, veniceImageProvider } from './providers/venice';
 import { fileUsage, filesTable, getFile, makeFolder, listFiles, newFile, createFile, readBytes, storeBytes, type NewBytes } from '../../../lib/db/files';
-import { setDataKey, unseal } from '../../../lib/db/sealed';
 import { resetCatalog } from '../../../lib/db/catalog';
-import { generateDataKey } from '../../../lib/crypto/data';
 import { db, type Conversation, type MessageRecord } from '../../../lib/db/schema';
 import type { ImageParams } from '../records';
 import * as repo from '../../../lib/db/repo';
@@ -39,7 +37,6 @@ const aspectModel = mapImageModel({
 const params = (o: Partial<ImageParams> = {}): ImageParams => ({ op: 'generate', providerId: 'venice', model: 'flux', prompt: 'a cat', variants: 2, safeMode: true, format: 'webp', ...o });
 
 afterEach(async () => {
-  setDataKey(null);
   await Promise.all([db().nodes.clear(), db().fileData.clear()]);
   await filesTable.onConversationDeleted!('tmp', { temporary: true, withItems: false });
   resetCatalog();
@@ -153,15 +150,8 @@ describe('Venice image API', () => {
 
 describe('image storage', () => {
   const meta = (id: string) => ({ id, conversationId: 'c1', messageId: 'm1', mime: 'image/png' });
-  it('stores, encrypts at rest, decrypts on read, and exports/imports', async () => {
+  it('stores, reads back, and exports/imports', async () => {
     await putImage(meta('i1'), new Blob(['hello'], { type: 'image/png' }), false);
-    const key = await generateDataKey();
-    await filesTable.reseal!(null, key);
-    const raw = await db().fileData.get('i1:current');
-    expect(raw && 'data' in raw && !(raw.data instanceof Blob)).toBe(true);
-    // Its type is in the encrypted record only
-    expect(JSON.stringify(await db().nodes.get('i1'))).not.toContain('image/png');
-    setDataKey(key);
     expect(await (await getImage('i1'))!.text()).toBe('hello');
     expect((await getImage('i1'))!.type).toBe('image/png');
     expect((await fileUsage(false)).count).toBe(1);
@@ -175,15 +165,11 @@ describe('image storage', () => {
     expect(await importImages(ex)).toBe(1);
     expect(await importImages(ex)).toBe(0);
     const back = await db().fileData.get('i1:current');
-    expect(back && 'data' in back && !(back.data instanceof Blob)).toBe(true);
+    expect(back && 'data' in back && back.data instanceof Blob).toBe(true);
     // Temporary chats stay in memory
     await putImage({ ...meta('t1'), conversationId: 'tmp' }, new Blob(['x']), true);
     expect(await db().nodes.get('t1')).toBeUndefined();
     expect(await (await getImage('t1'))!.text()).toBe('x');
-    await filesTable.reseal!(key, null);
-    setDataKey(null);
-    const plain = await db().fileData.get('i1:current');
-    expect(plain && 'data' in plain && plain.data instanceof Blob).toBe(true);
   });
   it('names an image that comes with no name by the second it is saved, in the folder given', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
@@ -197,15 +183,10 @@ describe('image storage', () => {
       vi.useRealTimers();
     }
   });
-  it('keeps a brought-in image\'s name and origin, encrypted with a passphrase', async () => {
-    const key = await generateDataKey();
-    setDataKey(key);
+  it('keeps a brought-in image\'s name and origin', async () => {
     const info = { path: 'cat.png', origin: { kind: 'web' as const, url: 'https://upload.example/cat.png' } };
     await putImage({ id: 'w1', mime: 'image/png', origin: info.origin, name: info.path }, new Blob(['png'], { type: 'image/png' }), false);
-    const raw = (await db().nodes.get('w1'))!;
-    expect(JSON.stringify(raw)).not.toContain('cat.png');
-    expect((await unseal(raw)).name).toBe('cat.png');
-    expect(raw).not.toHaveProperty('attrs');
+    expect((await db().nodes.get('w1'))?.name).toBe('cat.png');
     const listed = () => listImages().then((l) => l.find((i) => i.id === 'w1'));
     expect([(await listed())?.path, (await listed())?.origin]).toEqual([info.path, info.origin]);
     const ex = await exportImages();

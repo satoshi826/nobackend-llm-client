@@ -1,0 +1,148 @@
+// The modifier stack: modifiers.new adds one to an object, the stack is evaluated in order when the mesh is asked for
+// with modifiers (export with export_apply, modifier_apply, evaluated_get, the main file's glTF). Each supported type
+// is a function from a mesh to a mesh; its settings are Blender's (modifier-rna.json, read from Blender 5.3), and a
+// setting it does not support fails when it is set to anything but Blender's default
+import RNA from './modifier-rna.json';
+import { MeshData } from './mesh';
+import { det3, invert, mul } from './math';
+import { BpyError, Mesh as MeshID, unsupported, type Mesh, type Modifier, type Obj } from './scene';
+import { mirror } from './mod-mirror';
+import { array } from './mod-array';
+import { solidify } from './mod-solidify';
+import { boolean } from './mod-boolean';
+import { bevelModifier } from './bevel';
+import { subsurf } from './mod-subsurf';
+import { displace, edgeSplit, screw, simpleDeform, smooth, triangulateModifier, weldModifier } from './mod-other';
+
+export interface PropRna {
+  t: 'bool' | 'int' | 'float' | 'str' | 'enum' | 'ptr';
+  d: unknown;
+  items?: string[];
+  flag?: boolean;
+  min?: number;
+  max?: number;
+  fixed?: string;
+}
+
+const KINDS = new Set(['bool', 'int', 'float', 'str', 'enum', 'ptr']);
+const isProp = (p: { t: string }): p is PropRna => KINDS.has(p.t);
+const rna: Record<string, Record<string, { t: string }>> = RNA;
+/** Each type's settings as Blender 5.3 has them, with its defaults */
+export const MODIFIER_RNA: Record<string, Record<string, PropRna> | undefined> = Object.fromEntries(
+  Object.entries(rna).map(([type, props]) => [type, Object.fromEntries(Object.entries(props).filter((e): e is [string, PropRna] => isProp(e[1])))])
+);
+
+/** What evaluating a modifier needs besides the mesh: the evaluated mesh of another object in this one's space */
+export interface EvalContext {
+  /** Another object's evaluated mesh, moved into the space of the object being evaluated (null for no mesh) */
+  meshOf(other: Obj): MeshData | null;
+}
+
+export interface ModifierType {
+  /** Settings that must keep Blender's default, each with what to do instead */
+  fixed: Record<string, string>;
+  apply(me: MeshData, s: Settings, ctx: EvalContext, o: Obj): MeshData;
+}
+
+/** A modifier's settings, read by name */
+export class Settings {
+  private readonly map: Map<string, unknown>;
+  constructor(map: Map<string, unknown>) {
+    this.map = map;
+  }
+  num(k: string): number {
+    const v = this.map.get(k);
+    return typeof v === 'number' ? v : 0;
+  }
+  bool(k: string): boolean {
+    return this.map.get(k) === true;
+  }
+  str(k: string): string {
+    const v = this.map.get(k);
+    return typeof v === 'string' ? v : '';
+  }
+  nums(k: string): number[] {
+    const v = this.map.get(k);
+    return Array.isArray(v) ? v.map((x) => (typeof x === 'number' ? x : 0)) : [];
+  }
+  bools(k: string): boolean[] {
+    const v = this.map.get(k);
+    return Array.isArray(v) ? v.map((x) => x === true) : [];
+  }
+  get(k: string): unknown {
+    return this.map.get(k);
+  }
+}
+
+const VG = 'Vertex groups are not supported: leave it empty.';
+export const MODIFIERS = new Map<string, ModifierType>([
+  ['MIRROR', { fixed: { use_bisect_axis: 'Cut the mesh with bmesh.ops.bisect_plane first.', use_bisect_flip_axis: 'Cut the mesh with bmesh.ops.bisect_plane first.', mirror_object: 'Mirror about the object\'s own origin: place the object there.', use_mirror_u: 'Leave UVs as they are.', use_mirror_v: 'Leave UVs as they are.', use_mirror_udim: 'Leave UVs as they are.', mirror_offset_u: 'Leave UVs as they are.', mirror_offset_v: 'Leave UVs as they are.', offset_u: 'Leave UVs as they are.', offset_v: 'Leave UVs as they are.' }, apply: mirror }],
+  ['ARRAY', { fixed: { fit_type: 'Set count instead.', use_object_offset: 'Use constant or relative offsets.', offset_object: 'Use constant or relative offsets.', start_cap: 'Join the cap objects with bpy.ops.object.join after applying.', end_cap: 'Join the cap objects with bpy.ops.object.join after applying.', use_merge_vertices_cap: 'Merge the ends with a Weld modifier.', offset_u: 'Leave UVs as they are.', offset_v: 'Leave UVs as they are.', curve: 'Set count instead.' }, apply: array }],
+  ['SOLIDIFY', { fixed: { solidify_mode: 'Use the EXTRUDE mode.', thickness_clamp: 'Leave it 0.', use_thickness_angle_clamp: 'Leave it off.', use_quality_normals: 'Leave it off.', use_rim_only: 'Leave it off.', use_flat_faces: 'Leave it off.', vertex_group: VG, shell_vertex_group: VG, rim_vertex_group: VG, edge_crease_inner: 'Leave it 0.', edge_crease_outer: 'Leave it 0.', edge_crease_rim: 'Leave it 0.', bevel_convex: 'Leave it 0.' }, apply: solidify }],
+  ['BOOLEAN', { fixed: { use_self: 'Leave it off.', use_hole_tolerant: 'Leave it off.', material_mode: 'Use INDEX.', debug_options: 'Leave it empty.' }, apply: boolean }],
+  ['BEVEL', { fixed: { affect: 'Bevel edges.', vertex_group: VG, offset_type: 'Use OFFSET.', profile_type: 'Use SUPERELLIPSE.', profile: 'Leave it 0.5.', material: 'Leave it -1.', loop_slide: 'Leave it on.', mark_seam: 'Leave it off.', mark_sharp: 'Leave it off.', harden_normals: 'Leave it off.', face_strength_mode: 'Leave it FSTR_NONE.', miter_outer: 'Leave it MITER_SHARP.', miter_inner: 'Leave it MITER_SHARP.', vmesh_method: 'Leave it ADJ.', use_clamp_overlap: 'Leave it on.' }, apply: bevelModifier }],
+  ['TRIANGULATE', { fixed: { keep_custom_normals: 'Leave it off.' }, apply: triangulateModifier }],
+  ['WELD', { fixed: { vertex_group: VG, mode: 'Use ALL.', loose_edges: 'Leave it off.' }, apply: weldModifier }],
+  ['DISPLACE', { fixed: { texture: 'Displace by strength alone, or move the vertices with bmesh.', vertex_group: VG, }, apply: displace }],
+  ['SIMPLE_DEFORM', { fixed: { origin: 'Place the object at the deform origin.', vertex_group: VG, lock_x: 'Leave it off.', lock_y: 'Leave it off.', lock_z: 'Leave it off.' }, apply: simpleDeform }],
+  ['SMOOTH', { fixed: { vertex_group: VG }, apply: smooth }],
+  ['SUBSURF', { fixed: { use_custom_normals: 'Leave it off.', use_adaptive_subdivision: 'Leave it off.' }, apply: subsurf }],
+  ['EDGE_SPLIT', { fixed: {}, apply: edgeSplit }],
+  ['SCREW', { fixed: { object: 'Turn about the object\'s own axis.', use_object_screw_offset: 'Leave it off.', use_normal_calculate: 'Leave it off.', use_merge_vertices: 'Merge with a Weld modifier after it.', use_stretch_u: 'Leave it off.', use_stretch_v: 'Leave it off.' }, apply: screw }]
+]);
+
+/** Blender's names for a new modifier of a type */
+export const MODIFIER_NAMES: Record<string, string> = {
+  MIRROR: 'Mirror', ARRAY: 'Array', SOLIDIFY: 'Solidify', SUBSURF: 'Subdivision', BEVEL: 'Bevel', BOOLEAN: 'Boolean', REMESH: 'Remesh', SHRINKWRAP: 'Shrinkwrap',
+  DECIMATE: 'Decimate', DISPLACE: 'Displace', SCREW: 'Screw', SIMPLE_DEFORM: 'SimpleDeform', SKIN: 'Skin', TRIANGULATE: 'Triangulate', WELD: 'Weld', WIREFRAME: 'Wireframe',
+  CAST: 'Cast', CURVE: 'Curve', LATTICE: 'Lattice', SMOOTH: 'Smooth', EDGE_SPLIT: 'EdgeSplit', ARMATURE: 'Armature', NODES: 'GeometryNodes', WEIGHTED_NORMAL: 'WeightedNormal'
+};
+
+const INSTEAD: Record<string, string> = {
+  REMESH: 'Model the mesh directly.',
+  DECIMATE: 'Build the mesh with fewer vertices to begin with (segments, ring_count, vertices).'
+};
+
+export function newModifier(o: Obj, name: string, type: string): Modifier {
+  const t = MODIFIERS.get(type);
+  if (!t) {
+    if (!(type in MODIFIER_NAMES)) throw unsupported(`Modifier type '${type}'`, "Check the type name: Blender's are upper case, such as MIRROR or BEVEL.");
+    throw unsupported(`Modifier '${type}'`, INSTEAD[type] ?? `Supported: ${[...MODIFIERS.keys()].join(', ')}; otherwise build the shape with bmesh.`);
+  }
+  const taken = new Set(o.modifiers.map((m) => m.name));
+  let n = name;
+  for (let i = 1; taken.has(n); i++) n = `${name}.${String(i).padStart(3, '0')}`;
+  const defaults = Object.entries(MODIFIER_RNA[type] ?? {}).map(([k, p]): [string, unknown] => [k, Array.isArray(p.d) ? p.d.slice() : p.d]);
+  const mod: Modifier = { name: n, type, showViewport: true, showRender: true, settings: new Map(defaults) };
+  o.modifiers.push(mod);
+  return mod;
+}
+
+/** One modifier applied to a mesh */
+export function applyModifier(data: MeshData, mod: Modifier, o: Obj, ctx: EvalContext): MeshData {
+  const t = MODIFIERS.get(mod.type);
+  return t ? t.apply(data, new Settings(mod.settings), ctx, o) : data;
+}
+
+/** Evaluating for an object: other objects' meshes come evaluated, moved into its space */
+export function evalContext(self: Obj, busy = new Set<Obj>()): EvalContext {
+  return {
+    meshOf(other) {
+      if (!(other.data instanceof MeshID)) return null;
+      if (busy.has(other) || other === self) throw new BpyError('RuntimeError', `Modifier dependency cycle through "${other.name}"`);
+      const m = evaluatedMesh(other, other.data, new Set([...busy, self]));
+      const t = mul(invert(self.matrixWorld), other.matrixWorld);
+      m.transform(t);
+      if (det3(t) < 0) m.flipFaces();
+      return m;
+    }
+  };
+}
+
+/** The object's mesh with its stack applied (the viewport's modifiers, as the exporter evaluates them) */
+export function evaluatedMesh(o: Obj, me: Mesh, busy = new Set<Obj>()): MeshData {
+  const ctx = evalContext(o, busy);
+  let data = me.data.copy();
+  for (const mod of o.modifiers) if (mod.showViewport) data = applyModifier(data, mod, o, ctx);
+  return data;
+}

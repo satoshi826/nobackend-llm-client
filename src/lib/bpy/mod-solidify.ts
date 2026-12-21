@@ -1,0 +1,109 @@
+// The Solidify modifier, simple (EXTRUDE) mode: each vertex gets a copy along its normal, the original moved by
+// thickness·(offset+1)/2 and the copy by thickness·(offset−1)/2 (swapped when the normals flip; with even thickness,
+// each scaled by its faces' angle-weighted 1/cos to its normal). The copies make a shell with the faces reversed, and
+// each edge of a single face gets a rim face joining it to its copy
+import { angle, at, dot, f32, sub } from './math';
+import { MeshData } from './mesh';
+import type { Settings } from './modifiers';
+
+export function solidify(me: MeshData, s: Settings): MeshData {
+  const n = me.vertCount;
+  const t = s.num('thickness');
+  const ofs = s.num('offset');
+  let ofsOrig = (ofs + 1) / 2;
+  let ofsNew = (ofs - 1) / 2;
+  if (s.bool('use_flip_normals')) [ofsOrig, ofsNew] = [ofsNew, ofsOrig];
+  const nrm = me.vertexNormals();
+  const factor = Array.from({ length: n }, () => 1);
+  if (s.bool('use_even_offset')) {
+    const sum = Array.from({ length: n }, () => 0);
+    const acc = Array.from({ length: n }, () => 0);
+    for (let f = 0; f < me.faceCount; f++) {
+      const fn = me.faceNormal(f);
+      const vs = me.faceVerts(f);
+      vs.forEach((v, i) => {
+        const p = me.vert(at(vs, (i + vs.length - 1) % vs.length));
+        const q = me.vert(at(vs, (i + 1) % vs.length));
+        const c = me.vert(v);
+        const a = angle(sub(p, c), sub(q, c));
+        const d = Math.abs(dot(nrm[v] ?? [0, 0, 1], fn));
+        sum[v] = at(sum, v) + (d > 1e-6 ? 1 / d : 1e6) * a;
+        acc[v] = at(acc, v) + a;
+      });
+    }
+    for (let v = 0; v < n; v++) if (at(acc, v) > 0) factor[v] = at(sum, v) / at(acc, v);
+  }
+  const out = new MeshData();
+  const place = (k: number) => (v: number) => {
+    const p = me.vert(v);
+    const d = nrm[v] ?? [0, 0, 1];
+    const w = t * k * at(factor, v);
+    out.co.push(f32(p[0] + d[0] * w), f32(p[1] + d[1] * w), f32(p[2] + d[2] * w));
+  };
+  for (let v = 0; v < n; v++) place(ofsOrig)(v);
+  for (let v = 0; v < n; v++) place(ofsNew)(v);
+  // The edges with one face, each with the face's direction along it
+  const key = (a: number, b: number) => (a < b ? a * 0x100000 + b : b * 0x100000 + a);
+  const uses = new Map<number, { count: number; from: number; to: number; f: number; l: number }>();
+  for (let f = 0; f < me.faceCount; f++) {
+    const vs = me.faceVerts(f);
+    vs.forEach((a, i) => {
+      const b = at(vs, (i + 1) % vs.length);
+      const u = uses.get(key(a, b));
+      if (u) u.count++;
+      else uses.set(key(a, b), { count: 1, from: a, to: b, f, l: at(me.loopStart, f) + i });
+    });
+  }
+  const rim = s.bool('use_rim');
+  const edges = me.edges.length / 2;
+  const boundary: { a: number; b: number; f: number; l: number }[] = [];
+  for (let e = 0; e < edges; e++) {
+    const u = uses.get(key(at(me.edges, e * 2), at(me.edges, e * 2 + 1)));
+    if (u && u.count === 1) boundary.push({ a: u.from, b: u.to, f: u.f, l: u.l });
+  }
+  out.edges = [...me.edges, ...me.edges.map((v) => v + n)];
+  out.sharpEdge = [...me.sharpEdge, ...me.sharpEdge];
+  const rimVerts = new Set(boundary.flatMap((x) => [x.a, x.b]));
+  if (rim) for (let v = 0; v < n; v++) if (rimVerts.has(v)) {
+    out.edges.push(v, v + n);
+    out.sharpEdge.push(false);
+  }
+  out.uvLayers = me.uvLayers.map((l) => ({ name: l.name, uv: [...l.uv] }));
+  out.activeUv = me.activeUv;
+  out.loopStart = [...me.loopStart];
+  out.loopTotal = [...me.loopTotal];
+  out.loopVert = [...me.loopVert];
+  out.sharpFace = [...me.sharpFace];
+  out.materialIndex = [...me.materialIndex];
+  const matOfs = Math.round(s.num('material_offset'));
+  const rimOfs = Math.round(s.num('material_offset_rim'));
+  for (let f = 0; f < me.faceCount; f++) {
+    const st = at(me.loopStart, f);
+    const cnt = at(me.loopTotal, f);
+    const order = [0, ...Array.from({ length: cnt - 1 }, (_, i) => cnt - 1 - i)];
+    out.loopStart.push(out.loopVert.length);
+    out.loopTotal.push(cnt);
+    out.loopVert.push(...order.map((i) => at(me.loopVert, st + i) + n));
+    out.sharpFace.push(me.sharpFace[f] ?? false);
+    out.materialIndex.push(at(me.materialIndex, f) + matOfs);
+    me.uvLayers.forEach((l, i) => out.uvLayers[i]?.uv.push(...order.flatMap((k) => [at(l.uv, (st + k) * 2), at(l.uv, (st + k) * 2 + 1)])));
+  }
+  if (rim) for (const x of boundary) {
+    out.loopStart.push(out.loopVert.length);
+    out.loopTotal.push(4);
+    out.loopVert.push(x.b, x.a, x.a + n, x.b + n);
+    out.sharpFace.push(me.sharpFace[x.f] ?? false);
+    out.materialIndex.push(at(me.materialIndex, x.f) + rimOfs);
+    const st = at(me.loopStart, x.f);
+    const cnt = at(me.loopTotal, x.f);
+    const next = st + ((x.l - st + 1) % cnt);
+    me.uvLayers.forEach((l, i) => {
+      const ua = [at(l.uv, x.l * 2), at(l.uv, x.l * 2 + 1)];
+      const ub = [at(l.uv, next * 2), at(l.uv, next * 2 + 1)];
+      out.uvLayers[i]?.uv.push(...ub, ...ua, ...ua, ...ub);
+    });
+  }
+  if (me.customNormals.length) out.customNormals = [];
+  return out;
+}
+

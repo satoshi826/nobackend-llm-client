@@ -16,7 +16,7 @@ import { notifications } from './notify.ts';
 import { update } from './offline.ts';
 import { openai } from './openai.ts';
 import { filePreview } from './preview.ts';
-import { codeRun, python } from './python.ts';
+import { bpyBoolean, codeRun, python } from './python.ts';
 import { pageApi, sandboxEscape, sandboxNetwork, sandboxRefetch } from './sandbox.ts';
 import { keyboardChatFiles, keyboardSettingsFirst, keyboardSettingsSecond, phone } from './screens.ts';
 import { shell, shellCurl } from './shell.ts';
@@ -27,4 +27,4 @@ import { aboutApp, backgroundCut, keepAnswering, stepLimit } from './tools.ts';
 
 export type { Flow } from './helpers.ts';
 
-export const FLOWS: Flow[] = [chat, lock, backup, install, mirror, cleared, files, triedPage, images, keyboardChatFiles, keyboardSettingsFirst, keyboardSettingsSecond, fetchAsk, fetchFail, sandboxNetwork, sandboxEscape, sandboxRefetch, pageApi, binaryFiles, vision, siteFiles, update, phone, temporary, skillScripts, approvalPlan, python, codeRun, shell, shellCurl, usage, errors, video, imageReferences, sidebar, switching, drafts, branches, stepLimit, backgroundCut, keepAnswering, aboutApp, thinking, builtinSearch, openai, instructions, newChatEntries, workingFolder, trash, codeEditor, filePreview, local, pickedFolder, folderBackup, notifications, backCloses, phoneBack, shareTarget, shortcuts, motionPhone, motionWide, drawerSwipe, modelWeb, fonts, model3d, keptLibraries];
+export const FLOWS: Flow[] = [chat, lock, backup, install, mirror, cleared, files, triedPage, images, keyboardChatFiles, keyboardSettingsFirst, keyboardSettingsSecond, fetchAsk, fetchFail, sandboxNetwork, sandboxEscape, sandboxRefetch, pageApi, binaryFiles, vision, siteFiles, update, phone, temporary, skillScripts, approvalPlan, python, codeRun, bpyBoolean, shell, shellCurl, usage, errors, video, imageReferences, sidebar, switching, drafts, branches, stepLimit, backgroundCut, keepAnswering, aboutApp, thinking, builtinSearch, openai, instructions, newChatEntries, workingFolder, trash, codeEditor, filePreview, local, pickedFolder, folderBackup, notifications, backCloses, phoneBack, shareTarget, shortcuts, motionPhone, motionWide, drawerSwipe, modelWeb, fonts, model3d, keptLibraries];

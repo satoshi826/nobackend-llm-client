@@ -11,6 +11,7 @@ import { fieldsOf } from '../src/lib/parse';
 import { toPyDict } from './pyodide';
 import { importAhead, importedFromPackages, packagesFor, parseLock, runPython, type PyRun } from './python-runner';
 import { PYODIDE_CDN, PYODIDE_VERSION, PYTHON_VERSION } from './shell-protocol';
+import { driver } from './blender-command';
 
 const LOCK_TEXT = readFileSync('node_modules/pyodide/pyodide-lock.json', 'utf8');
 const LOCK = parseLock(LOCK_TEXT);
@@ -189,5 +190,28 @@ describe('the versions the app names', () => {
     expect(json('node_modules/pyodide/package.json').version).toBe(PYODIDE_VERSION);
     expect(fieldsOf(json('node_modules/pyodide/pyodide-lock.json').info).python).toBe(PYTHON_VERSION);
     expect(PYODIDE_CDN).toBe(`https://cdn.jsdelivr.net/pyodide/v${PYODIDE_VERSION}/full/`);
+  });
+});
+
+describe('bpy in python3 and blender', () => {
+  it('python3 imports bpy, with Blender’s startup scene', async () => {
+    const r = await run(code('import bpy\nprint(sorted(o.name for o in bpy.data.objects), bpy.app.version)'));
+    expect(r).toMatchObject({ code: 0, out: "['Camera', 'Cube', 'Light'] (5, 3, 0)\n" });
+  });
+
+  it('blender opens a file, runs a script on it, saves it, and says when changes are not saved', async () => {
+    const make = await run(code(driver([{ kind: 'expr', value: 'import bpy\nbpy.data.objects["Cube"].location.x = 2\nbpy.ops.wm.save_as_mainfile(filepath="/user/w/s.gltf")' }], undefined, ['blender'])));
+    expect(make.code).toBe(0);
+    const saved = make.edits.find((e) => e.op === 'write' && e.path === '/user/w/s.gltf');
+    const bin = make.edits.find((e) => e.op === 'write' && e.path === '/user/w/s.bin');
+    expect(saved && bin).toBeTruthy();
+    const files = Object.fromEntries([saved, bin].map((e) => [String(e && 'path' in e ? e.path.replace('/user/w/', '') : ''), e && 'data' in e ? dec(e.data) : '']));
+    const again = await run(code(driver([{ kind: 'open', value: '/user/w/s.gltf' }, { kind: 'file', value: '/user/w/x.py' }], 7, ['blender'])), { files: { ...files, 'x.py': 'import bpy\nprint(bpy.data.objects["Cube"].location.x)\nbpy.data.objects["Cube"].location.y = 1\n' } });
+    expect(again.code).toBe(0);
+    expect(again.out).toContain('2.0\n');
+    expect(again.err).toBe('blender: the changes are not saved; bpy.ops.wm.save_mainfile() saves them to /user/w/s.gltf\n');
+    const failing = await run(code(driver([{ kind: 'expr', value: 'raise ValueError("no")' }], 7, ['blender'])));
+    expect(failing.code).toBe(7);
+    expect(failing.err).toContain('ValueError: no');
   });
 });

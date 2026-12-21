@@ -13,6 +13,7 @@ import { gltfCommand, loadGltfEngine, type GltfEngine } from './gltf-command';
 import { renderCommand } from './render-command';
 import { nodeCommand } from './node-command';
 import { pythonCommands, type PythonHost } from './python-command';
+import { blenderCommand } from './blender-command';
 import { loadSqlite } from './sqlite-engine';
 import {
   parseHostAnswer,
@@ -149,5 +150,5 @@ function codeCommands(languages: CodeLanguage[], code: CodeHost, page: PageLink 
       })
     );
   };
-  return [...(languages.includes('python') ? pythonCommands(python) : []), ...(languages.includes('javascript') ? [nodeCommand({ ...code, run, parse })] : [])];
+  return [...(languages.includes('python') ? [...pythonCommands(python), blenderCommand(python)] : []), ...(languages.includes('javascript') ? [nodeCommand({ ...code, run, parse })] : [])];
 }

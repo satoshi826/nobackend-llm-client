@@ -1,0 +1,128 @@
+// bmesh.ops.duplicate, extrude_face_region and spin, in Blender's order of making elements. Where Blender's own order
+// hangs on memory addresses (the side faces of an extrusion come out in a different order from run to run), the
+// order of the input is kept
+import { BMEdge, BMFace, BMVert, deleteGeom, type BMElem, type BMesh } from './bmesh';
+
+export interface Dupe {
+  verts: Map<BMVert, BMVert>;
+  edges: Map<BMEdge, BMEdge>;
+  faces: Map<BMFace, BMFace>;
+  /** Edges with fewer than two of the duplicated faces, and their copies */
+  boundary: [BMEdge, BMEdge][];
+  /** Verts given alone, with no given edge or face using them, and their copies */
+  isolated: [BMVert, BMVert][];
+}
+
+/** bmesh.ops.duplicate: given verts in mesh order, then edges, then faces (making what they lack corner by corner) */
+export function duplicate(bm: BMesh, geom: BMElem[]): Dupe {
+  const inV = new Set(geom.filter((g): g is BMVert => g instanceof BMVert));
+  const inE = new Set(geom.filter((g): g is BMEdge => g instanceof BMEdge));
+  const inF = new Set(geom.filter((g): g is BMFace => g instanceof BMFace));
+  const d: Dupe = { verts: new Map(), edges: new Map(), faces: new Map(), boundary: [], isolated: [] };
+  const vert = (v: BMVert) => {
+    let n = d.verts.get(v);
+    if (!n) {
+      n = bm.newVert(v.co);
+      d.verts.set(v, n);
+    }
+    return n;
+  };
+  const edge = (e: BMEdge) => {
+    let n = d.edges.get(e);
+    if (!n) {
+      n = bm.newEdge(vert(e.v1), vert(e.v2));
+      n.smooth = e.smooth;
+      n.seam = e.seam;
+      d.edges.set(e, n);
+      if (bm.facesOfEdge(e).filter((f) => inF.has(f)).length < 2) d.boundary.push([e, n]);
+    }
+    return n;
+  };
+  for (const v of bm.verts.all) if (inV.has(v)) vert(v);
+  for (const e of bm.edges.all) if (inE.has(e)) edge(e);
+  for (const f of bm.faces.all) {
+    if (!inF.has(f)) continue;
+    for (const v of f.verts) vert(v);
+    for (const e of bm.faceEdges(f)) edge(e);
+    const n = bm.newFace(f.verts.map(vert), false, true);
+    n.smooth = f.smooth;
+    n.materialIndex = f.materialIndex;
+    for (const [k, uv] of f.uv) n.uv.set(k, [...uv]);
+    n.normal = [...f.normal];
+    d.faces.set(f, n);
+  }
+  const used = new Set<BMVert>();
+  for (const e of inE) used.add(e.v1).add(e.v2);
+  for (const f of inF) for (const v of f.verts) used.add(v);
+  for (const [v, n] of d.verts) if (inV.has(v) && !used.has(v)) d.isolated.push([v, n]);
+  return d;
+}
+
+export interface Extruded {
+  dupe: Dupe;
+  /** geom.out: the copies, verts then edges then faces */
+  geom: BMElem[];
+}
+
+/** bmesh.ops.extrude_face_region */
+export function extrudeFaceRegion(bm: BMesh, geom: BMElem[], keepOrig: boolean, normalFlip: boolean, normalFromAdjacent: boolean): Extruded {
+  const inE = new Set(geom.filter((g): g is BMEdge => g instanceof BMEdge));
+  const inF = new Set(geom.filter((g): g is BMFace => g instanceof BMFace));
+  // A given face that borders a face not given means the originals go, unless asked to keep them
+  let delOrig = false;
+  const del: BMElem[] = [];
+  if (!keepOrig) {
+    const delE = new Set<BMEdge>();
+    for (const e of bm.edges.all) {
+      if (!inE.has(e)) continue;
+      const fs = bm.facesOfEdge(e);
+      if (fs.some((f) => !inF.has(f))) delOrig = true;
+      else if (fs.length > 1) delE.add(e);
+    }
+    for (const v of bm.verts.all) {
+      const es = bm.edgesOfVert(v);
+      if (es.length === 0) continue;
+      if (es.some((e) => !inE.has(e) || !delE.has(e))) continue;
+      if (bm.facesOfVert(v).some((f) => !inF.has(f))) continue;
+      del.push(v);
+    }
+    del.push(...delE, ...bm.faces.all.filter((f) => inF.has(f)));
+  }
+  const d = duplicate(bm, geom);
+  if (delOrig) deleteGeom(bm, del, 'TAGGED_ONLY');
+  else for (const f of bm.faces.all) if (inF.has(f)) bm.reverseFace(f);
+  for (const [e, n] of d.boundary) {
+    if (!e.alive) continue;
+    let flip = false;
+    if (normalFromAdjacent) {
+      const l = cornerOn(bm, e);
+      if (l) flip = l.v === e.v1;
+    } else {
+      const l = cornerOn(bm, n) ?? cornerOn(bm, e);
+      if (l) flip = l.v !== (l.e === n ? n.v1 : e.v1);
+    }
+    if (normalFlip) flip = !flip;
+    const vs = flip ? [e.v2, e.v1, n.v1, n.v2] : [e.v1, e.v2, n.v2, n.v1];
+    const f = bm.newFace(vs, false, true);
+    const adj = cornerOn(bm, n)?.f ?? cornerOn(bm, e)?.f;
+    if (adj) {
+      f.smooth = adj.smooth;
+      f.materialIndex = adj.materialIndex;
+    }
+  }
+  for (const [v, n] of d.isolated) bm.newEdge(v, n, false);
+  return { dupe: d, geom: [...d.verts.values(), ...d.edges.values(), ...d.faces.values()] };
+}
+
+/** The first face corner running along an edge: its face, the edge, and the vert the corner starts at */
+function cornerOn(bm: BMesh, e: BMEdge): { f: BMFace; e: BMEdge; v: BMVert } | undefined {
+  for (const f of bm.facesOfEdge(e)) {
+    const i = f.verts.findIndex((v, k) => {
+      const w = f.verts[(k + 1) % f.verts.length];
+      return (v === e.v1 && w === e.v2) || (v === e.v2 && w === e.v1);
+    });
+    const v = f.verts[i];
+    if (v) return { f, e, v };
+  }
+  return undefined;
+}

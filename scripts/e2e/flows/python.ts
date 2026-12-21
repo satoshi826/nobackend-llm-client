@@ -76,6 +76,18 @@ plt.savefig("bars.png")
 print(open("bars.png", "rb").read()[1:4].decode())
 EOF`;
 
+/** bpy's Boolean modifier, on the Manifold the app hands the Python worker: a cube with a corner cut out */
+const BOOLEAN = `python3 - <<'EOF'
+import bpy
+cube = bpy.data.objects["Cube"]
+bpy.ops.mesh.primitive_cube_add(size=1, location=(1, 1, 1))
+m = cube.modifiers.new("B", "BOOLEAN")
+m.object = bpy.context.object
+bpy.context.view_layer.objects.active = cube
+bpy.ops.object.modifier_apply(modifier="B")
+print("vertices", len(cube.data.vertices))
+EOF`;
+
 /** Python's synchronous request (pyodide.http.open_url; requests goes the same way), printing what it got or why not */
 const OPEN_URL = `python3 - <<'EOF'
 from pyodide.http import open_url
@@ -321,6 +333,21 @@ test('adds wrong', () => {
   assert.strictEqual(sum(2, 2), 5);
 });
 `;
+
+export const bpyBoolean: Flow = {
+  name: 'bpy',
+  label: "a python3 line importing bpy, once Python is installed, applies a Boolean modifier on the Manifold the app hands the Python worker: a cube with a corner cut out has 14 vertices",
+  async run({ page, url }) {
+    await page.goto(url);
+    await addVenice(page);
+    await send(page, `#call write_file ${JSON.stringify({ path: '/user/bpy/note.txt', content: 'cut\n' })}`);
+    await settled(page);
+    await send(page, bash(BOOLEAN));
+    await page.getByRole('group', { name: 'Confirm tool run' }).getByRole('button', { name: 'Run', exact: true }).click();
+    await latest(page).getByText(/^結果: vertices 14$/).waitFor({ timeout: 90_000 });
+    await settled(page);
+  }
+};
 
 export const codeRun: Flow = {
   name: 'code-run',

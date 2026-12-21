@@ -2,8 +2,8 @@
 //   lib → state → components → features, one way only; features use each other only through index.ts; the
 //   filesystem (src/lib/vfs) knows nothing of models, the app's state or its words;
 //   only src/main.tsx loads features; the key vault and the fetch page do not depend on the app, and run only the
-//   code from outside their folder that is listed in PAGE_CODE; the shell (src/lib/shell) and the path tracer
-//   (src/lib/pathtracer) import nothing outside themselves;
+//   code from outside their folder that is listed in PAGE_CODE; the shell (src/lib/shell), the path tracer
+//   (src/lib/pathtracer) and bpy (src/lib/bpy) import nothing outside themselves;
 //   the sandbox's scripts (sandbox/) run nothing of the app's but the shell and the names rule of the filesystem.
 // Tests are exempt (they may wire features together). Exit code 1 when a rule is broken.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -57,12 +57,13 @@ const RULES = [
   { name: 'only-the-entry-loads-features', from: /^src\/(?!features\/|main\.tsx$)/, to: /^src\/features\//, why: 'features are loaded from src/features/index.ts by main.tsx' },
   { name: 'vault-is-separate', from: /^vault\//, to: /^src\/(state|components|features)\//, why: 'the key vault page must not depend on the app' },
   { name: 'pathtracer-is-not-in-the-app', from: /^(?!src\/lib\/pathtracer\/)/, to: /^src\/lib\/pathtracer\//, why: 'the path tracer is research: nothing of the app loads it until it is decided to ship it' },
+  { name: 'bpy-joins-in-one-place', from: /^(?!src\/lib\/bpy\/|sandbox\/python-runner\.ts$)/, to: /^src\/lib\/bpy\//, why: 'bpy is joined to the app in one place: the sandbox’s Python runner' },
   { name: 'fetch-is-separate', from: /^fetch\//, to: /^src\/(state|components|features)\//, why: 'the fetch page must not depend on the app' }
 ];
 
 const files = [...walk(join(ROOT, 'src')), ...walk(join(ROOT, 'vault')), ...walk(join(ROOT, 'fetch')), ...walk(join(ROOT, 'sandbox'))].filter((f) => !isTest(f));
 /** What the sandbox's scripts may run from outside their folder: they run on untrusted input next to code a model wrote */
-const SANDBOX_CODE = /^(src\/lib\/shell\/|src\/lib\/vfs\/names\.ts$|src\/lib\/parse\.ts$|src\/lib\/scene\/(scatter|parts)\.ts$)/;
+const SANDBOX_CODE = /^(src\/lib\/shell\/|src\/lib\/vfs\/names\.ts$|src\/lib\/parse\.ts$|src\/lib\/scene\/(scatter|parts)\.ts$|src\/lib\/bpy\/)/;
 /** A library the app carries, bundled into one file of its own (scripts/carried.ts): its entry may import its packages */
 const CARRIED = new Map([
   ['sandbox/gltf-engine.ts', /^@gltf-transform\/(core|extensions)$/],
@@ -75,13 +76,15 @@ for (const file of files) {
   for (const { spec, typeOnly } of importsOf(file)) {
     const target = resolveImport(file, spec);
     if (from.startsWith('sandbox/') && !typeOnly && !CARRIED.get(from)?.test(spec) && !(target && (rel(target).startsWith('sandbox/') || SANDBOX_CODE.test(rel(target)))))
-      problems.push(`sandbox-runs-little: ${from} → ${target ? rel(target) : spec} (the sandbox runs only its own code, the shell, src/lib/vfs/names.ts, src/lib/parse.ts, and src/lib/scene/scatter.ts and parts.ts, glTF code on glTF-Transform alone)`);
+      problems.push(`sandbox-runs-little: ${from} → ${target ? rel(target) : spec} (the sandbox runs only its own code, the shell, src/lib/vfs/names.ts, src/lib/parse.ts, and src/lib/scene/scatter.ts and parts.ts, src/lib/bpy, glTF code on glTF-Transform alone)`);
     // The shell knows files only through its ShellFs and nothing of models or the app: no package, no other module
     if (from.startsWith('src/lib/shell/') && !(target && rel(target).startsWith('src/lib/shell/')))
       problems.push(`shell-is-alone: ${from} → ${target ? rel(target) : spec} (src/lib/shell imports nothing outside itself)`);
     // The path tracer is a part of its own, as the shell is: nothing of the app, no package (three.js least of all)
     if (from.startsWith('src/lib/pathtracer/') && !(target && rel(target).startsWith('src/lib/pathtracer/')))
       problems.push(`pathtracer-is-alone: ${from} → ${target ? rel(target) : spec} (src/lib/pathtracer imports nothing outside itself)`);
+    if (from.startsWith('src/lib/bpy/') && !(target && rel(target).startsWith('src/lib/bpy/')))
+      problems.push(`bpy-is-alone: ${from} → ${target ? rel(target) : spec} (src/lib/bpy imports nothing outside itself)`);
     if (!target) continue;
     edges++;
     const to = rel(target);

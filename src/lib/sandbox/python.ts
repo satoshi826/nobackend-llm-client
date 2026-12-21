@@ -15,6 +15,8 @@ import asmUrl from 'pyodide/pyodide.asm.mjs?url';
 import wasmUrl from 'pyodide/pyodide.asm.wasm?url';
 import stdlibUrl from 'pyodide/python_stdlib.zip?url';
 import lockUrl from 'pyodide/pyodide-lock.json?url';
+import manifoldMjsUrl from 'manifold-3d?url';
+import manifoldWasmUrl from 'manifold-3d/manifold.wasm?url';
 /* oxlint-enable import/default */
 import { PYODIDE_FILES, PYODIDE_VERSION, type PyodideFiles } from '../../../sandbox/shell-protocol';
 import { db, type PythonFileRecord } from '../db/schema';
@@ -132,8 +134,18 @@ export async function pyodideFiles(): Promise<PyodideFiles> {
     asm: file('pyodide.asm.mjs'),
     wasm: file('pyodide.asm.wasm'),
     stdlib: file('python_stdlib.zip'),
-    lock: withPythonPackages(await file('pyodide-lock.json').text(), PYODIDE_FILES)
+    lock: withPythonPackages(await file('pyodide-lock.json').text(), PYODIDE_FILES),
+    manifold: await manifoldFiles()
   };
+}
+
+let manifold: Promise<PyodideFiles['manifold']> | undefined;
+/** Manifold's files, which the app ships (bpy's Boolean modifier in the sandbox's Python), fetched once */
+function manifoldFiles(): Promise<PyodideFiles['manifold']> {
+  manifold ??= Promise.all([fetchBlob(manifoldMjsUrl, 'text/javascript'), fetchBlob(manifoldWasmUrl, 'application/wasm')]).then(([mjs, wasm]) => ({ mjs, wasm }));
+  // A failed load is tried again next time
+  manifold.catch(() => (manifold = undefined));
+  return manifold;
 }
 
 /** A package of Pyodide's lock file by its wheel's file name: its name, version and sha256 */

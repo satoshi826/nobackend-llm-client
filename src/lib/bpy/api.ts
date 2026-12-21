@@ -8,13 +8,14 @@ import { MeshData } from './mesh';
 import { applyModifier, evalContext, evaluatedMesh, MODIFIER_NAMES, MODIFIER_RNA, MODIFIERS, newModifier, type PropRna } from './modifiers';
 import { createCircle, createCone, createCube, createGrid, createIcosphere, createUvSphere, torusMesh, type Fill } from './primitives';
 import { factorySettings } from './startup';
-import { BpyError, NODE_TYPES, linkedInput, type NodeLink, type NodeTree, type SocketType, Blend, Camera, Collection, ID, Light, Material, Mesh, Obj, Scene, ShaderNode, unsupported, World, type IdKind, type LightType, type Modifier, type ObjectData } from './scene';
+import { BpyError, NODE_TYPES, linkedInput, type NodeLink, type NodeTree, type SocketType, Blend, Camera, Collection, Curve, ID, Light, Material, Mesh, Obj, Scene, ShaderNode, unsupported, World, newBezierPoint, newSplinePoint, type BezierPoint, type HandleType, type Spline, type SplinePoint, type IdKind, type LightType, type Modifier, type ObjectData } from './scene';
 import { spin } from './spin';
 import { duplicate, extrudeFaceRegion } from './extrude';
 import { bevel } from './bevel';
 import { editOps, fillLoops, flushSelect } from './edit';
 import { smartProject } from './uv-smart';
 import { bisectPlane } from './bisect';
+import { calcHandles, curveToMesh } from './curve-mesh';
 import OP_ARGS from './op-args.json';
 import { RNA } from './rna';
 
@@ -86,7 +87,7 @@ const matrix = (v: unknown, what: string): Mat4 => {
 const rows = (m: Mat4): number[][] => [m.slice(0, 4), m.slice(4, 8), m.slice(8, 12), m.slice(12, 16)].map((r) => r.map(f32));
 
 const isIdKind = (k: string): k is IdKind => Object.hasOwn(ID_TYPES, k);
-const ID_TYPES: Record<IdKind, string> = { objects: 'Object', meshes: 'Mesh', materials: 'Material', cameras: 'Camera', lights: 'Light', worlds: 'World', collections: 'Collection', scenes: 'Scene' };
+const ID_TYPES: Record<IdKind, string> = { objects: 'Object', meshes: 'Mesh', curves: 'Curve', materials: 'Material', cameras: 'Camera', lights: 'Light', worlds: 'World', collections: 'Collection', scenes: 'Scene' };
 
 interface Prop {
   get(target: unknown, ref: Ref): Json;
@@ -570,6 +571,136 @@ export class Session {
           to_socket: { get: (o) => (isLink(o) ? this.ref(o.to, 'NodeSocket', o.to.kind.inputs.findIndex((x) => x.id === o.toSocket), 0) : null) },
           is_valid: { get: () => true }
         };
+      case 'Curve': {
+        const onlyAs = (key: string, value: string | number | null, hint: string): Prop => ({
+          get: () => value,
+          set: (_o, v) => {
+            if (v !== value) throw unsupported(`curve.${key} = ${JSON.stringify(v)}`, hint);
+          }
+        });
+        return {
+          ...id(),
+          dimensions: e(Curve, 'dimensions', ['2D', '3D']),
+          bevel_depth: f(Curve, 'bevelDepth'),
+          bevel_resolution: field(Curve, 'bevelResolution', (v) => Math.min(32, Math.max(0, int(v, 'bevel_resolution')))),
+          resolution_u: field(Curve, 'resolutionU', (v) => Math.min(1024, Math.max(1, int(v, 'resolution_u')))),
+          render_resolution_u: { get: () => 0, set: (_o, v) => void int(v, 'render_resolution_u') },
+          use_fill_caps: b(Curve, 'useFillCaps'),
+          extrude: f(Curve, 'extrude', 0),
+          fill_mode: {
+            get: (o) => (o instanceof Curve && o.dimensions === '3D' ? 'FULL' : 'NONE'),
+            set: (o, v) => {
+              const m = enumOf(v, ['FULL', 'BACK', 'FRONT', 'HALF', 'NONE', 'BOTH'], 'fill_mode');
+              if (!(o instanceof Curve) || m !== (o.dimensions === '3D' ? 'FULL' : 'NONE')) throw unsupported(`curve.fill_mode = '${m}'`, "Leave fill_mode as it is ('FULL' for a 3D curve).");
+            }
+          },
+          twist_mode: onlyAs('twist_mode', 'MINIMUM', "Leave twist_mode at 'MINIMUM'."),
+          bevel_mode: onlyAs('bevel_mode', 'ROUND', "Leave bevel_mode at 'ROUND'."),
+          offset: onlyAs('offset', 0, 'Leave offset at 0.'),
+          twist_smooth: onlyAs('twist_smooth', 0, 'Leave twist_smooth at 0.'),
+          use_radius: { get: () => true, set: (_o, v) => void bool(v, 'use_radius') },
+          bevel_object: onlyAs('bevel_object', null, 'Use bevel_depth for a round tube.'),
+          taper_object: onlyAs('taper_object', null, 'Use the points\' radius to vary the thickness.')
+        };
+      }
+      case 'Spline': {
+        const sp = (o: unknown, r: Ref): Spline | undefined => (o instanceof Curve ? o.splines[r.i ?? 0] : undefined);
+        const sfield = <K extends keyof Spline>(key: K, write: (v: unknown) => Spline[K]): Prop => ({
+          get: (o, r) => {
+            const v = sp(o, r)?.[key];
+            return typeof v === 'object' ? null : (v ?? null);
+          },
+          set: (o, v, r) => {
+            const x = sp(o, r);
+            if (x) x[key] = write(v);
+          }
+        });
+        return {
+          type: { get: (o, r) => sp(o, r)?.type ?? '' },
+          resolution_u: sfield('resolutionU', (v) => Math.min(1024, Math.max(1, int(v, 'resolution_u')))),
+          use_cyclic_u: sfield('useCyclicU', (v) => bool(v, 'use_cyclic_u')),
+          use_smooth: sfield('useSmooth', (v) => bool(v, 'use_smooth')),
+          material_index: sfield('materialIndex', (v) => Math.max(0, int(v, 'material_index'))),
+          use_endpoint_u: { get: () => false, set: (_o, v) => void bool(v, 'use_endpoint_u') },
+          order_u: { get: () => 4, set: (_o, v) => void int(v, 'order_u') }
+        };
+      }
+      case 'BezierSplinePoint': {
+        const pt = (o: unknown, r: Ref): BezierPoint | undefined => (o instanceof Curve ? o.splines[r.i ?? 0]?.bezierPoints[r.j ?? 0] : undefined);
+        const handles = (o: unknown, r: Ref) => {
+          if (o instanceof Curve) {
+            const s = o.splines[r.i ?? 0];
+            if (s) calcHandles(s);
+          }
+        };
+        const vec = (key: 'co' | 'handleLeft' | 'handleRight', py: string): Prop => ({
+          get: (o, r) => {
+            if (key !== 'co') handles(o, r);
+            const p = pt(o, r);
+            return p ? this.math('Vector', [...p[key]], [r, py]) : null;
+          },
+          set: (o, v, r) => {
+            const p = pt(o, r);
+            if (!p) return;
+            p[key] = f32v(vec3(v, py));
+            // A handle moved by hand is no longer automatic, as in Blender
+            if (key === 'handleLeft' && (p.handleLeftType === 'AUTO' || p.handleLeftType === 'VECTOR')) p.handleLeftType = 'FREE';
+            if (key === 'handleRight' && (p.handleRightType === 'AUTO' || p.handleRightType === 'VECTOR')) p.handleRightType = 'FREE';
+          }
+        });
+        const kinds: HandleType[] = ['FREE', 'AUTO', 'VECTOR', 'ALIGNED'];
+        const htype = (key: 'handleLeftType' | 'handleRightType', py: string): Prop => ({
+          get: (o, r) => pt(o, r)?.[key] ?? '',
+          set: (o, v, r) => {
+            const p = pt(o, r);
+            if (p) p[key] = enumOf(v, kinds, py);
+          }
+        });
+        const num1 = (key: 'radius' | 'tilt', py: string): Prop => ({
+          get: (o, r) => pt(o, r)?.[key] ?? 0,
+          set: (o, v, r) => {
+            const p = pt(o, r);
+            if (p) p[key] = f32(num(v, py));
+          }
+        });
+        return {
+          co: vec('co', 'co'),
+          handle_left: vec('handleLeft', 'handle_left'),
+          handle_right: vec('handleRight', 'handle_right'),
+          handle_left_type: htype('handleLeftType', 'handle_left_type'),
+          handle_right_type: htype('handleRightType', 'handle_right_type'),
+          radius: num1('radius', 'radius'),
+          tilt: num1('tilt', 'tilt'),
+          select_control_point: { get: () => false, set: (_o, v) => void bool(v, 'select_control_point') }
+        };
+      }
+      case 'SplinePoint': {
+        const pt = (o: unknown, r: Ref): SplinePoint | undefined => (o instanceof Curve ? o.splines[r.i ?? 0]?.points[r.j ?? 0] : undefined);
+        const num1 = (key: 'radius' | 'tilt' | 'weight', py: string): Prop => ({
+          get: (o, r) => pt(o, r)?.[key] ?? 0,
+          set: (o, v, r) => {
+            const p = pt(o, r);
+            if (p) p[key] = f32(num(v, py));
+          }
+        });
+        return {
+          co: {
+            get: (o, r) => {
+              const p = pt(o, r);
+              return p ? this.math('Vector', [...p.co], [r, 'co']) : null;
+            },
+            set: (o, v, r) => {
+              const p = pt(o, r);
+              if (!p) return;
+              const a = floats(v, Array.isArray(v) && v.length === 3 ? 3 : 4, 'co').map(f32);
+              p.co = [at(a, 0), at(a, 1), at(a, 2), a.length > 3 ? at(a, 3) : p.co[3]];
+            }
+          },
+          radius: num1('radius', 'radius'),
+          tilt: num1('tilt', 'tilt'),
+          weight: num1('weight', 'weight')
+        };
+      }
       case 'Camera':
         return {
           ...id(),
@@ -817,7 +948,7 @@ export class Session {
     me.name = o.data.name;
     me.data = evaluatedMesh(o, o.data);
     me.materials = [...o.data.materials];
-    const e = new Obj(me, 'MESH');
+    const e = new Obj(me);
     e.name = o.name;
     Object.assign(e, { location: [...o.location], rotationMode: o.rotationMode, rotationEuler: [...o.rotationEuler], rotationQuaternion: [...o.rotationQuaternion], rotationAxisAngle: [...o.rotationAxisAngle], scale: [...o.scale], deltaLocation: [...o.deltaLocation], parent: o.parent, matrixParentInverse: [...o.matrixParentInverse] });
     e.slotLink = [...o.slotLink];
@@ -1339,6 +1470,76 @@ export class Session {
     }
     if (target instanceof Scene && name === 'objects') return { list: () => this.blend.sceneObjects(), wrap: wrapId, key: keyOf };
     if (ref.t === 'ViewLayer' && name === 'objects') return { list: () => this.blend.sceneObjects(), wrap: wrapId, key: keyOf };
+    if (target instanceof Curve) {
+      const cu = target;
+      if (name === 'materials')
+        return {
+          list: () => cu.materials,
+          wrap: wrapId,
+          key: keyOf,
+          ops: {
+            append: (a) => {
+              const m = a[0];
+              if (m !== null && !(m instanceof Material)) throw new BpyError('TypeError', 'IDMaterials.append(): expected a Material');
+              cu.materials.push(m);
+              return null;
+            },
+            clear: () => {
+              cu.materials = [];
+              return null;
+            }
+          }
+        };
+      if (name === 'splines')
+        return {
+          list: () => cu.splines.map((_, i) => i),
+          wrap: (i) => this.ref(cu, 'Spline', typeof i === 'number' ? i : 0),
+          key: () => '',
+          ops: {
+            new: (a) => {
+              const type = enumOf(a[0], ['POLY', 'BEZIER', 'NURBS'], 'type');
+              if (type === 'NURBS') throw unsupported("splines.new('NURBS')", "Use 'BEZIER' or 'POLY'.");
+              const sp: Spline = { type, bezierPoints: type === 'BEZIER' ? [newBezierPoint()] : [], points: type === 'POLY' ? [newSplinePoint()] : [], resolutionU: cu.resolutionU, useCyclicU: false, useSmooth: true, materialIndex: 0 };
+              cu.splines.push(sp);
+              return this.ref(cu, 'Spline', cu.splines.length - 1);
+            },
+            remove: (_a, _kw, raw) => {
+              const r = isRecord(raw[0]) ? raw[0].$r : undefined;
+              const i = isRecord(r) && r.t === 'Spline' && typeof r.i === 'number' ? r.i : -1;
+              if (i < 0 || i >= cu.splines.length) throw new BpyError('ValueError', 'Curve.splines.remove: spline not found');
+              cu.splines.splice(i, 1);
+              return null;
+            },
+            clear: () => {
+              cu.splines = [];
+              return null;
+            }
+          }
+        };
+    }
+    if (ref.t === 'Spline' && (name === 'bezier_points' || name === 'points') && target instanceof Curve) {
+      const si = ref.i ?? 0;
+      const sp = target.splines[si];
+      if (!sp) throw new BpyError('ReferenceError', 'StructRNA of type Spline has been removed');
+      const bez = name === 'bezier_points';
+      const list = () => (bez ? sp.bezierPoints : sp.points);
+      return {
+        list: () => list().map((_, j) => j),
+        wrap: (j) => this.ref(target, bez ? 'BezierSplinePoint' : 'SplinePoint', si, typeof j === 'number' ? j : 0),
+        key: () => '',
+        ops: {
+          add: (a) => {
+            const n = a[0] === undefined ? 1 : int(a[0], 'count');
+            if (bez !== (sp.type === 'BEZIER')) throw new BpyError('TypeError', `${name}.add(): this spline has no ${name}`);
+            for (let k = 0; k < n; k++) {
+              if (bez) sp.bezierPoints.push(newBezierPoint());
+              else sp.points.push(newSplinePoint());
+            }
+            return null;
+          }
+        }
+      };
+    }
     if (target instanceof Mesh) {
       const me = target;
       const sub = (t: string, n: () => number) => ({
@@ -1608,13 +1809,18 @@ export class Session {
     switch (kind) {
       case 'objects': {
         const d = a[1] ?? null;
-        if (d !== null && !(d instanceof Mesh || d instanceof Camera || d instanceof Light)) {
-          throw d instanceof ID ? unsupported(`An object with data of type ${ID_TYPES[d.kind]}`, 'Use a mesh, camera or light, or None for an empty.') : new BpyError('TypeError', 'BlendDataObjects.new(): expected an ID type or None');
+        if (d !== null && !(d instanceof Mesh || d instanceof Curve || d instanceof Camera || d instanceof Light)) {
+          throw d instanceof ID ? unsupported(`An object with data of type ${ID_TYPES[d.kind]}`, 'Use a mesh, curve, camera or light, or None for an empty.') : new BpyError('TypeError', 'BlendDataObjects.new(): expected an ID type or None');
         }
         return this.wrap(this.blend.newObject(name, d));
       }
       case 'meshes':
         return this.wrap(this.blend.newMesh(name));
+      case 'curves': {
+        const type = enumOf(a[1], ['CURVE', 'SURFACE', 'FONT'], 'type');
+        if (type !== 'CURVE') throw unsupported(`bpy.data.curves.new(type='${type}')`, "Use type='CURVE'.");
+        return this.wrap(this.blend.newCurve(name));
+      }
       case 'materials':
         return this.wrap(this.blend.newMaterial(name));
       case 'cameras':
@@ -2312,6 +2518,15 @@ const OPERATORS: Record<string, OpFn> = {
     a.any('offset');
     let any = false;
     for (const o of s.selectedEditable()) {
+      if (o.data instanceof Curve) {
+        // The curve's mesh becomes the object's data, under the curve's name; the curve stays in bpy.data
+        const me = s.blend.newMesh(o.data.name);
+        me.data = curveToMesh(o.data);
+        me.materials = [...o.data.materials];
+        o.data = me;
+        any = true;
+        continue;
+      }
       if (!(o.data instanceof Mesh)) continue;
       any = true;
       if (!o.modifiers.length) continue;

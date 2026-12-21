@@ -144,6 +144,32 @@ bpy.ops.wm.read_factory_settings()`);
     ]);
   });
 
+  test('a beveled curve becomes Blender\'s tube: auto handles, rings turned with the least twist, caps', () => {
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+c = bpy.data.curves.new("C", 'CURVE')
+c.dimensions = '3D'
+c.bevel_depth = 0.1
+c.bevel_resolution = 1
+c.use_fill_caps = True
+sp = c.splines.new('BEZIER')
+sp.bezier_points.add(2)
+for bp, p in zip(sp.bezier_points, [(0, 0, 0), (1, 0, 0.5), (2, 1, 0)]):
+    bp.co = p
+    bp.handle_left_type = bp.handle_right_type = 'AUTO'
+sp.resolution_u = 2
+o = bpy.data.objects.new("O", c)
+bpy.context.collection.objects.link(o)
+h = [round(x, 4) for x in sp.bezier_points[1].handle_left]
+o.select_set(True)
+bpy.context.view_layer.objects.active = o
+bpy.ops.object.convert(target='MESH')
+me = o.data
+result = [h, o.type, len(me.vertices), [round(x, 4) for x in me.vertices[18].co], me.uv_layers.active.name]
+bpy.ops.wm.read_factory_settings()`);
+    expect(r).toEqual([[0.5995, -0.171, 0.4708], 'MESH', 42, [0.4576, -0.0141, 0.3898], 'UVMap']);
+  });
+
   test('a wrong argument name fails naming the one meant', () => {
     expect(() => run(`import bpy\nbpy.ops.mesh.primitive_cone_add(cap_ends=True)\nresult = 1`)).toThrow('Did you mean "end_fill_type"?');
     expect(() => run(`import bpy\nbpy.ops.export_scene.gltf(filepath='/tmp/w.glb', export_apply_modifiers=True)\nresult = 1`)).toThrow('Did you mean "export_apply"?');

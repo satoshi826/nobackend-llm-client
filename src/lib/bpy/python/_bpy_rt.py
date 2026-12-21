@@ -299,6 +299,16 @@ class Mesh(ID):
         return [tuple(e.key) for e in self.edges]
 
 
+class Curve(ID):
+    __slots__ = ()
+    _colls = ("splines", "materials")
+
+
+class Spline(bpy_struct):
+    __slots__ = ()
+    _colls = ("bezier_points", "points")
+
+
 class Material(ID):
     __slots__ = ()
 
@@ -571,7 +581,10 @@ _ARGS = {
         "lights": ("name", "type"),
         "modifiers": ("name", "type"),
         "uv_layers": ("name", "do_init"),
+        "curves": ("name", "type"),
+        "splines": ("type",),
     },
+    "add": ("count",),
     "remove": ("object", "do_unlink", "do_id_user", "do_ui_user"),
     "new_from_object": ("object", "preserve_all_data_layers", "depsgraph"),
     "move": ("from_index", "to_index"),
@@ -697,6 +710,8 @@ TYPES = {
     "Depsgraph": Depsgraph,
     "Object": Object,
     "Mesh": Mesh,
+    "Curve": Curve,
+    "Spline": Spline,
     "Material": Material,
     "Camera": Camera,
     "Light": Light,
@@ -716,7 +731,7 @@ TYPES = {
     "BMLoop": BMLoop,
 }
 COLLS = {("ViewLayer", "objects"): _LayerObjects}
-KINDS = {"Object": "objects", "Mesh": "meshes", "Material": "materials", "Camera": "cameras", "Light": "lights", "World": "worlds", "Collection": "collections", "Scene": "scenes"}
+KINDS = {"Object": "objects", "Mesh": "meshes", "Curve": "curves", "Material": "materials", "Camera": "cameras", "Light": "lights", "World": "worlds", "Collection": "collections", "Scene": "scenes"}
 
 
 def ensure_dir_of(path):

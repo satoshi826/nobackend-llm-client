@@ -8,9 +8,9 @@ from _bpy_rt import call as _call, unsupported as _unsupported
 
 from . import app, ops, types, utils, props  # noqa: F401
 
-_BLEND_DATA = ("objects", "meshes", "materials", "cameras", "lights", "worlds", "collections", "scenes")
+_BLEND_DATA = ("objects", "meshes", "curves", "materials", "cameras", "lights", "worlds", "collections", "scenes")
 _BLEND_DATA_UNSUPPORTED = (
-    "curves", "images", "textures", "node_groups", "actions", "fonts", "grease_pencils", "armatures", "lattices",
+    "images", "textures", "node_groups", "actions", "fonts", "grease_pencils", "armatures", "lattices",
     "metaballs", "texts", "libraries", "particles", "brushes", "palettes", "lightprobes", "speakers", "volumes",
     "pointclouds", "hair_curves", "movieclips", "sounds", "masks", "linestyles", "paint_curves", "workspaces",
     "screens", "window_managers", "cache_files", "shape_keys", "annotations", "grease_pencils_v3",
@@ -22,7 +22,7 @@ class _BlendData:
         if name in _BLEND_DATA:
             return _call("data", name)
         if name in _BLEND_DATA_UNSUPPORTED:
-            raise _unsupported(f"bpy.data.{name}", "Supported: objects, meshes, materials, cameras, lights, worlds, collections, scenes.")
+            raise _unsupported(f"bpy.data.{name}", "Supported: objects, meshes, curves, materials, cameras, lights, worlds, collections, scenes.")
         if name in ("filepath", "is_dirty", "is_saved"):
             return _call("context", name)
         if name in ("version", "use_autopack", "batch_remove", "orphans_purge", "user_map", "libraries"):

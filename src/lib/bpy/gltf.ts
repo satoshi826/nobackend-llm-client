@@ -5,7 +5,8 @@ import { at, decompose, f32, invert as decomposeInvert, mul, quatToMat, type Mat
 import type { MeshData } from './mesh';
 import { evaluatedMesh } from './modifiers';
 import { triangulate } from './polyfill';
-import { Camera, Light, linkedInput, Material, Mesh, type Blend, type Obj } from './scene';
+import { curveToMesh } from './curve-mesh';
+import { Camera, Curve, Light, linkedInput, Material, Mesh, type Blend, type Obj } from './scene';
 
 export interface ExportOptions {
   format: 'GLB' | 'GLTF_SEPARATE';
@@ -187,6 +188,15 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string): E
     if (o.data instanceof Mesh) {
       const mi = mesh(o, o.data);
       if (mi !== undefined) node.mesh = mi;
+    }
+    // A curve goes out as the mesh it makes, named after the curve, as Blender's exporter does
+    if (o.data instanceof Curve) {
+      const slots = Array.from({ length: Math.max(o.slotCount, 0) }, (_, i) => o.slotMaterialAt(i));
+      const prims = primitives(curveToMesh(o.data), slots, opt, w, material);
+      if (prims.length) {
+        meshes.push({ name: o.data.name, primitives: prims });
+        node.mesh = meshes.length - 1;
+      }
     }
     if (o.data instanceof Camera && opt.cameras) {
       cameras.push(cameraJson(o.data, blend, opt));

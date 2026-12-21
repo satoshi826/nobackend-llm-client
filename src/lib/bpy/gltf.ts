@@ -9,7 +9,7 @@ import { curveToMesh } from './curve-mesh';
 import { Camera, Curve, Light, linkedInput, Material, Mesh, type Blend, type Obj } from './scene';
 
 export interface ExportOptions {
-  format: 'GLB' | 'GLTF_SEPARATE';
+  format: 'GLB' | 'GLTF_SEPARATE' | 'GLTF_EMBEDDED';
   useSelection: boolean;
   useVisible: boolean;
   applyModifiers: boolean;
@@ -240,9 +240,11 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string): E
   if (w.accessors.length) {
     gltf.accessors = w.accessors;
     gltf.bufferViews = w.bufferViews;
-    gltf.buffers = [opt.format === 'GLB' ? { byteLength: bin.byteLength } : { byteLength: bin.byteLength, uri: binName }];
+    const uri = opt.format === 'GLTF_EMBEDDED' ? `data:application/octet-stream;base64,${toBase64(bin)}` : binName;
+    gltf.buffers = [opt.format === 'GLB' ? { byteLength: bin.byteLength } : { byteLength: bin.byteLength, uri }];
   }
   const json = new TextEncoder().encode(JSON.stringify(gltf));
+  if (opt.format === 'GLTF_EMBEDDED') return [{ suffix: '', bytes: json }];
   if (opt.format === 'GLTF_SEPARATE') return w.accessors.length ? [{ suffix: '', bytes: json }, { suffix: '.bin', bytes: bin }] : [{ suffix: '', bytes: json }];
   return [{ suffix: '', bytes: glb(json, w.accessors.length ? bin : undefined) }];
 }
@@ -453,4 +455,10 @@ function lightJson(l: Light): Json | undefined {
   if (l.useCustomDistance && l.type !== 'SUN') json.range = l.cutoffDistance;
   json.name = l.name;
   return json;
+}
+
+function toBase64(bytes: Uint8Array): string {
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
 }

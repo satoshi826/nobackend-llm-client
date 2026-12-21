@@ -10,15 +10,41 @@ import type { MeshData } from './mesh';
 import { evaluatedMesh } from './modifiers';
 import { Mesh, type Obj, unsupported } from './scene';
 
-/** Blender's exporter arguments that only matter for what this bpy cannot make (animations, skins, textures...) */
-const IGNORED_BOOLS = ['check_existing', 'export_animations', 'export_frame_range', 'export_force_sampling', 'export_skins', 'export_morph', 'export_morph_normal', 'export_morph_tangent', 'export_def_bones', 'export_optimize_animation_size', 'export_anim_single_armature', 'export_reset_pose_bones', 'export_current_frame', 'export_rest_position_armature', 'export_nla_strips', 'export_all_influences', 'export_bake_animation', 'export_anim_slide_to_zero', 'export_negative_frame', 'export_try_sparse_sk', 'export_try_omit_sparse_sk', 'export_gpu_instances', 'export_hierarchy_flatten_bones', 'export_hierarchy_flatten_objs', 'export_shared_accessors', 'export_original_specular', 'export_unused_images', 'export_unused_textures', 'will_save_settings', 'use_active_scene', 'export_keep_originals', 'export_jpeg_quality', 'export_leaf_bone'];
+/** Blender's exporter arguments that change nothing this bpy writes (animation, skins, UI state...): taken in silence */
+const SILENT = ['check_existing', 'filter_glob', 'ui_tab', 'will_save_settings', 'gltf_export_id', 'export_loglevel', 'use_active_scene', 'export_keep_originals', 'export_copyright', 'export_texture_dir', 'export_image_format', 'export_image_quality', 'export_jpeg_quality', 'export_image_add_compressed_images', 'export_compressed_images_type', 'export_compressed_images_fallback', 'export_unused_images', 'export_unused_textures', 'export_original_specular', 'export_import_convert_lighting_mode', 'export_attributes', 'export_vertex_color', 'export_vertex_color_name', 'export_all_vertex_colors', 'export_active_vertex_color_when_no_material', 'export_shared_accessors', 'export_gpu_instances', 'export_gn_mesh', 'export_pointclouds', 'export_hierarchy_flatten_objs', 'export_hierarchy_full_collections', 'export_optimize_disable_viewport', 'collection_center_mode', 'collection_center_object', 'export_animations', 'export_animation_mode', 'export_frame_range', 'export_frame_step', 'export_force_sampling', 'export_sampling_interpolation_fallback', 'export_skins', 'export_influence_nb', 'export_all_influences', 'export_morph', 'export_morph_normal', 'export_morph_tangent', 'export_morph_animation', 'export_morph_reset_sk_data', 'export_try_sparse_sk', 'export_try_omit_sparse_sk', 'export_def_bones', 'export_leaf_bone', 'export_hierarchy_flatten_bones', 'export_armature_object_remove', 'export_rest_position_armature', 'export_reset_pose_bones', 'export_anim_single_armature', 'export_optimize_animation_size', 'export_optimize_animation_keep_anim_armature', 'export_optimize_animation_keep_anim_object', 'export_current_frame', 'export_nla_strips', 'export_nla_strips_merged_animation_name', 'export_merge_animation', 'export_bake_animation', 'export_anim_slide_to_zero', 'export_negative_frame', 'export_anim_scene_split_object', 'export_action_filter', 'export_extra_animations', 'export_convert_animation_pointer', 'export_pointer_animation'];
+
+/** Blender's exporter arguments that would change the file but this bpy does not do: taken, with a line saying so when set */
+const NOTED: [name: string, plain: unknown][] = [
+  ['use_renderable', false],
+  ['use_active_collection', false],
+  ['use_active_collection_with_nested', true],
+  ['collection', ''],
+  ['use_mesh_edges', false],
+  ['use_mesh_vertices', false],
+  ['export_tangents', false],
+  ['export_draco_mesh_compression_enable', false],
+  ['export_draco_mesh_compression_level', 6],
+  ['export_draco_position_quantization', 14],
+  ['export_draco_normal_quantization', 10],
+  ['export_draco_texcoord_quantization', 12],
+  ['export_draco_color_quantization', 10],
+  ['export_draco_generic_quantization', 12],
+  ['export_meshopt_compression_enable', false],
+  ['export_meshopt_extension', 'EXT_meshopt_compression'],
+  ['export_use_gltfpack', false],
+  ['export_use_ktx_compression', false],
+  ['export_ktx_zstd_level', 1]
+];
 
 export function exportOp(s: Session, a: OpArgs): string[] {
-  const format = a.enum('export_format', ['GLB', 'GLTF_SEPARATE', 'GLTF_EMBEDDED'], 'GLB', ['GLB', 'GLTF_SEPARATE']) === 'GLB' ? 'GLB' : 'GLTF_SEPARATE';
+  const format = a.enum('export_format', ['GLB', 'GLTF_SEPARATE', 'GLTF_EMBEDDED'], 'GLB');
   let path = a.str('filepath', '');
   if (!path) throw unsupported('export_scene.gltf without a filepath', 'Give filepath="...glb".');
   const ext = format === 'GLB' ? '.glb' : '.gltf';
   if (!path.toLowerCase().endsWith(ext)) path += ext;
+  const ignored: string[] = [];
+  const materials = a.enum('export_materials', ['EXPORT', 'PLACEHOLDER', 'VIEWPORT', 'NONE'], 'EXPORT');
+  if (materials === 'PLACEHOLDER' || materials === 'VIEWPORT') ignored.push(`export_materials='${materials}' (written as 'EXPORT')`);
   const opt: ExportOptions = {
     ...DEFAULT_EXPORT,
     format,
@@ -29,23 +55,19 @@ export function exportOp(s: Session, a: OpArgs): string[] {
     cameras: a.bool('export_cameras', false),
     lights: a.bool('export_lights', false),
     extras: a.bool('export_extras', false),
-    materials: a.enum('export_materials', ['EXPORT', 'PLACEHOLDER', 'VIEWPORT', 'NONE'], 'EXPORT', ['EXPORT', 'NONE']) === 'NONE' ? 'NONE' : 'EXPORT',
+    materials: materials === 'NONE' ? 'NONE' : 'EXPORT',
     normals: a.bool('export_normals', true),
-    texcoords: a.bool('export_texcoord', true)
+    texcoords: a.bool('export_texcoords', true)
   };
-  a.bool('use_renderable', false);
-  a.onlyDefault('use_active_collection', false, 'Leave use_active_collection out; select the objects and pass use_selection=True instead.');
-  a.onlyDefault('export_tangents', false, 'Leave export_tangents out.');
-  a.onlyDefault('export_draco_mesh_compression_enable', false, 'Leave Draco compression out.');
-  a.onlyDefault('export_import_convert_lighting_mode', 'SPEC', 'Leave export_import_convert_lighting_mode out.');
-  a.str('export_copyright', '');
-  a.str('export_image_format', 'AUTO');
-  a.str('export_texture_dir', '');
-  a.bool('export_attributes', false);
-  a.bool('export_active_vertex_color_when_no_material', false);
-  a.str('export_vertex_color', 'MATERIAL');
-  for (const k of IGNORED_BOOLS) a.any(k);
+  for (const [k, plain] of NOTED) {
+    const v = a.take(k);
+    if (v !== undefined && v !== null && JSON.stringify(v) !== JSON.stringify(plain)) ignored.push(`${k}=${JSON.stringify(v)}`);
+  }
+  for (const k of a.remaining()) if (k.startsWith('export_gltfpack_')) a.any(k);
+  for (const k of SILENT) a.any(k);
   a.done();
+  // Not Blender's: an option that would change the file but is not done here is named, so the model knows
+  if (ignored.length) s.messages.push(`Warning: export_scene.gltf ignored ${ignored.join(', ')}; the file is written without them.`);
   s.messages.push(...exportWarnings(s, opt));
   evalNotes.clear();
   writeExport(s, path, opt);

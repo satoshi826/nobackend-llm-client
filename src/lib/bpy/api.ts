@@ -1972,6 +1972,10 @@ export class OpArgs {
   any(name: string): void {
     this.take(name);
   }
+  /** The keyword arguments not taken yet */
+  remaining(): string[] {
+    return [...this.left];
+  }
   has(name: string): boolean {
     return this.kw[name] !== undefined;
   }

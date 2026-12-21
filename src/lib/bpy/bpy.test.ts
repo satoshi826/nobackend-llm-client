@@ -272,6 +272,18 @@ g = json.load(open("/tmp/oct.gltf"))
 result = [g["asset"]["generator"].startswith("Khronos"), [n["name"] for n in g["nodes"]], g["accessors"][g["meshes"][0]["primitives"][0]["indices"]]["count"]]`);
     expect(r).toEqual([true, ['Oct'], 18]);
   });
+
+  test('GLTF_EMBEDDED writes one .gltf with its buffer inline, and an option not done here is named, not refused', () => {
+    const r = run(`import bpy, json, os, io, contextlib
+bpy.ops.wm.read_factory_settings()
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    bpy.ops.export_scene.gltf(filepath="/tmp/emb", export_format="GLTF_EMBEDDED", export_apply=True, export_cameras=True, export_draco_mesh_compression_enable=True, export_animations=False)
+g = json.load(open("/tmp/emb.gltf"))
+result = [g["buffers"][0]["uri"][:37], os.path.exists("/tmp/emb.bin"), "cameras" in g, "export_draco_mesh_compression_enable=true" in out.getvalue()]
+bpy.ops.wm.read_factory_settings()`);
+    expect(r).toEqual(['data:application/octet-stream;base64,', false, true, true]);
+  });
 });
 
 describe('the main file', () => {

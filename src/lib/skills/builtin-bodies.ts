@@ -65,6 +65,7 @@ response_format: { type: 'json_object' } か { type: 'json_schema', json_schema:
 ## 決まり
 - 単位はメートル、glTF の中で +Y が上、正面は +Z を向く（Blender の +Z 上・-Y 正面は書き出しでこれになる）。部品の原点は底の中心。
 - オブジェクトとマテリアルには、それが何かを表す短い、重ならない名前を付ける（"seat"、"oak"）。アプリはオブジェクトを名前で見分ける。名前を変えたもの、名前のないものは、消して足したものとして扱われる。
+- 同じ形を繰り返すときはメッシュを使い回す: コピーごとにノードを 1 つ（木、家）。コピーごとにメッシュを作らない。
 
 ## ファイル
 - scene.gltf: ユーザーが見て直すシーン。その場で変える（値なら edit_file、またはファイルを開いて保存するスクリプト）。一から書き直さない。ユーザーがエディタでしたことが消える。
@@ -142,6 +143,7 @@ The user can open a .glb or .gltf in the scene editor beside the chat and change
 ## Conventions
 - Meters, +Y up, front facing +Z in the glTF (Blender's +Z up and -Y front map to these on export). A part's origin is at its bottom centre.
 - Give every object and material a short, unique name of what it is ("seat", "oak"). The app tells objects apart by name: renamed or unnamed counts as removed and added.
+- Repeat a shape by reusing its mesh: one node per copy (trees, houses), not a mesh per copy.
 
 ## Files
 - scene.gltf: the scene the user sees and edits. Change it in place (edit_file for a value, or a script that opens it and saves it); never write it again from scratch, which throws away what the user did in the editor.
@@ -218,6 +220,7 @@ response_format：{ type: 'json_object' } 或 { type: 'json_schema', json_schema
 ## 约定
 - 单位为米，在 glTF 中 +Y 朝上，正面朝向 +Z（Blender 的 +Z 朝上、-Y 正面在导出时会变成这样）。部件的原点在底面中心。
 - 给每个对象和材质起一个表示它是什么的简短且不重复的名称（"seat"、"oak"）。应用按名称区分对象：改了名称或没有名称的对象，会被当作删除后又添加。
+- 重复同一形状时复用其网格：每个副本一个节点（树、房屋），不要每个副本一个网格。
 
 ## 文件
 - scene.gltf：用户查看和编辑的场景。就地修改（改一个值用 edit_file，或用打开并保存它的脚本）；不要从头重写，这会丢掉用户在编辑器中所做的修改。

@@ -55,7 +55,7 @@ export const update: Flow = {
     await settled(page);
     await send(page, `#call bash ${JSON.stringify({ command: 'node three.mjs' })}`);
     await page.getByRole('group', { name: 'Confirm tool run' }).getByRole('button', { name: 'Run', exact: true }).click();
-    await page.locator('[data-message-id]').last().getByText(/\bthree 187\b/).waitFor({ timeout: 60_000 });
+    await page.locator('[data-message-id]').last().getByText(/\bthree 187\b/).first().waitFor({ timeout: 60_000 });
     await settled(page);
 
     await page.reload();

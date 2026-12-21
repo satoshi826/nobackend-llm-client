@@ -619,7 +619,8 @@ README's "Long references" says: the eye's paths alone where they converge (for 
 `…_wide`); for a light without a size a stand-in of the same power the eye converges on, named here; for the sun's
 own disc and for fog under a light without a size, the full renderer at many samples, which shows noise and not a
 wrong mean. "Floor" is the reference's own error from noise over the region. Region relMSE; means are whole image /
-region at 256 samples; time for a sample at 64.
+region at 256 samples; time for a sample at 64. The five rows in fog have the errors with the beam ("In fog a small
+lamp counts as a beam") and the times from before it.
 
 The scenes (`trial/src/material-scenes.js`): a clear glass ball and a polished metal ring on a grey floor before a
 grey wall in a dark room, under a 10 cm lamp (`small`), a 1.5 m lamp of the same power (`large`), a 6 m one
@@ -663,11 +664,11 @@ the pane, and from `inside`.
 | `sky_balls` | eye, 16384 | 0.0028 | 0.051 | 0.021 | 0.0078 | 1.0000 / 0.9998 | 45.5 |
 | `lamp_balls` | eye, 16384 | 8.5·10⁻⁴ | 0.592 | 0.102 | 0.076 | 1.0000 / 1.0000 | 36.8 |
 | `glass_balls` | eye, 16384 | 7.4·10⁻⁵ | 0.081 | 0.020 | 0.0047 | 1.0000 / 1.0000 | 15.3 |
-| `caustic_fog_large` | eye, 16384 | 2.7·10⁻⁵ | 0.024 | 0.0068 | 0.0016 | 1.0002 / 1.0002 | 52.0 |
-| `caustic_fog_small` | eye, 16384 | 8.6·10⁻⁴ | 0.277 | 0.064 | 0.020 | 1.0000 / 1.0000 | 52.1 |
+| `caustic_fog_large` | eye, 16384 | 2.7·10⁻⁵ | 0.023 | 0.0068 | 0.0016 | 1.0002 / 1.0002 | 52.0 |
+| `caustic_fog_small` | eye, 16384 | 8.6·10⁻⁴ | 0.277 | 0.064 | 0.019 | 1.0002 / 1.0002 | 52.1 |
 | `caustic_fog_point` | full, 4096 | 5.3·10⁻⁴ | 0.132 | 0.035 | 0.0093 | 0.9996 / 0.9996 | 53.0 |
-| `caustic_fog_sun` | full, 4096 | 6.3·10⁻⁵ | 0.0057 | 0.0026 | 0.074 | 0.9999 / 0.9999 | 55.1 |
-| `caustic_fog_sun_wide` | eye, 16384 | 1.3·10⁻⁴ | 0.014 | 0.0040 | 0.0012 | 1.0001 / 1.0001 | 55.2 |
+| `caustic_fog_sun` | full, 4096 | 6.3·10⁻⁵ | 0.0058 | 0.0015 | 5.0·10⁻⁴ | 0.9999 / 0.9999 | 55.1 |
+| `caustic_fog_sun_wide` | eye, 16384 | 1.3·10⁻⁴ | 0.0082 | 0.0022 | 6.7·10⁻⁴ | 1.0001 / 1.0001 | 55.2 |
 
 - Against a stand-in the means carry the stand-in's own offset (`caustic_point` +0.6% to +0.75%): a point light
   against a 2 cm ball that sends the same light is 0.7% apart, the ball's triangles being that much less than a
@@ -689,6 +690,17 @@ the pane, and from `inside`.
   own. Memory: the kernel's sums (32 bytes a pixel) and its photons (24 bytes a pixel), and the grid ("Memory").
 - **The eye's paths alone in fog**, region relMSE at 16 / 64 / 256 samples (the table has the kernel's): the sun
   0.1 rad wide 0.140 / 0.034 / 0.0089; a 10 cm lamp 0.873 / 0.268 / 0.072; a 1.5 m lamp 0.028 / 0.0069 / 0.0017.
+- **In fog a small lamp counts as a beam** for a path that the fog has scattered and whose kernel has all of what it
+  finds (its first surface was glass or a mirror, or it passed a face with one side before the fog scattered it or
+  on its way out of the fog): where such a path leaves a link, straight from the fog or after rough surfaces, a lamp
+  or a sun's disc smaller than half of all directions over the samples the pixel has had counts as that wide and as
+  much dimmer (README, "What an image may change"). Such a path found the lamp seldom, and then as one very bright
+  pixel: the 0.074 below is camera, glass, fog, floor, glass, sun. 256 samples, relMSE on the whole image, seeds 1 and 2: `caustic_fog_sun` 0.074 and 0.00073 → 0.00050 and
+  0.00045, with no pixel over the reference by 1 (3 and 2 before); the sun 0.1 rad wide 0.0012 → 0.00067;
+  `caustic_fog_small` 0.0198 → 0.0192; the 1.5 m lamp's and the point light's errors as before (the point light's
+  image the same bits). The means moved by 0.02% at most. The scenes without fog have the same bits (nine checked).
+  A sample's time, three rounds in turn: `caustic_fog_sun` +2.7%, `caustic_fog_small` +0.2%, four scenes without fog
+  +0.1% to +0.7%.
 
 ### The eye's paths alone, and three-gpu-pathtracer
 
@@ -727,9 +739,8 @@ samples against ours at 2,048 (noise), and ours at 2,048 against three-gpu-patht
 
 ### Still wrong
 
-- In fog, the eye's glints of the sun's disc and of small lamps: a path that the fog scattered and that then
-  reaches the light through glass is a single bright pixel at 256 samples (`caustic_fog_sun` 0.074 with one seed,
-  0.00073 with another).
+- In fog under a 10 cm lamp about 40 pixels stay over the reference by 1 at 256 samples (`caustic_fog_small`
+  0.019; the beam took 3 of 43 away).
 - A small lamp seen through the prism is noisy where its picture is: `caustic_prism_small` 0.013 and 0.0060 with two
   seeds at 256 samples, with about 165 pixels over the reference by 1; `caustic_prism_tiny` 0.012 and 0.020.
 - In fog, under a light without a size, a shaft seen through glass or in a mirror is not drawn.
@@ -1325,7 +1336,7 @@ otherwise; "+" is slower. The caustics' numbers are region or floor relMSE at 12
 | Caustics | A path gathers only photons of its own wavelength (one in 255) | with the span of near wavelengths, 16 / 64 / 256 samples: `caustic_prism_sky` 0.471 / 0.139 / 0.050 → 0.081 / 0.034 / 0.023; `caustic_prism_sun_wide` 0.0138 / 0.0045 / 0.0015 → 0.0038 / 0.0020 / 0.0009; the same time and memory | too few photons a path can use |
 | Caustics | Fog turns the light's kernel off | in fog, kernel off → on, 16 / 64 / 256 samples: a 10 cm lamp 0.873 / 0.268 / 0.072 → 0.276 / 0.064 / 0.020; a point light 25 / 1.6 / 2.1 → 0.132 / 0.035 / 0.0093 | a point light's caustics in fog were not there |
 | Caustics | The sun as a direction without a size | with the disc, scenes with a directional light take +1.0% to +4.7% a sample (Sponza +1.0%, `caustic_sun` +2.7%, `lamp_balls` +4.7%) | the eye's glints of the sun were not finite, and its caustics had hard edges |
-| Caustics | A glint drawn wider: a path that reaches a small lamp or the sun's disc through links alone counts as a beam as wide as its pixel's paths lie apart, and as much dimmer, narrowing with every sample (carried in the path's share) | 256 samples, two seeds, relMSE on the whole image: `caustic_prism_sun` 0.531 and 0.0016 → 0.0018 and 0.0023, `caustic_fog_sun` 0.071 and 0.00072 → 0.00048 and 0.00044, but `caustic_sun` 8.3·10⁻⁵ and 1.2·10⁻⁴ → 0.0014 and 0.0025 (27 pixels over the reference by 1); +1.9% to +5.7% a sample | one bright pixel became 8 to 27 specks of 2 to 5 where the picture was clean (flat faces put a pixel's paths closer together than the estimate says); a slower narrowing (exponents 0.67, 0.5, 0.33) and a threshold on how rare the sample is (16 to 4,096) did not remove them. The cause on smooth surfaces was GGX's far facets at the least alpha, now left out. In fog it is the only thing that helped, and "What an image may change" does not allow it |
+| Caustics | A glint drawn wider: a path that reaches a small lamp or the sun's disc through links alone counts as a beam as wide as its pixel's paths lie apart, and as much dimmer, narrowing with every sample (carried in the path's share) | 256 samples, two seeds, relMSE on the whole image: `caustic_prism_sun` 0.531 and 0.0016 → 0.0018 and 0.0023, `caustic_fog_sun` 0.071 and 0.00072 → 0.00048 and 0.00044, but `caustic_sun` 8.3·10⁻⁵ and 1.2·10⁻⁴ → 0.0014 and 0.0025 (27 pixels over the reference by 1); +1.9% to +5.7% a sample | one bright pixel became 8 to 27 specks of 2 to 5 where the picture was clean (flat faces put a pixel's paths closer together than the estimate says); a slower narrowing (exponents 0.67, 0.5, 0.33) and a threshold on how rare the sample is (16 to 4,096) did not remove them. The cause on smooth surfaces was GGX's far facets at the least alpha, now left out. In fog it is the only thing that helped: kept there, for the paths the fog has scattered ("In fog a small lamp counts as a beam") |
 | Caustics | The least alpha's facets left out beyond 30 alphas, not 10 | 256 samples: `caustic_prism_sun` 0.0016 → 0.00021 either way, but `caustic_prism_small` 0.0154 → 0.0148 (10 alphas: 0.0057), `caustic_prism_tiny` 0.0273 → 0.0271 (0.0190) | a 10 cm lamp at 3.5 m is 1.6° wide, so the facets between 10 and 30 alphas (0.57° to 1.7°) still send single paths to it |
 | Caustics | Frosted glass (roughness 0.3) as a link: `CAUSTIC_ROUGHNESS` 0.25 → 0.35 | `preset_frosted_small` and `preset_frosted_sun` at 256 samples, relMSE on the whole image: 0.051 → 0.011 and 0.019 → 0.0049, but a sample takes 18.7 → 78.9 ms and 19.2 → 78.4 ms; without it in the same time (1,080 samples) 0.0125 and 0.0047, and on the floor around the glass 0.052 and 0.021 against 0.035 and 0.018 | the same error in the same time on the whole picture, 1.2 to 1.5 times less on the floor only |
 | Materials, lights | Fresnel's own formula for the shiny layer (index 1.5), as Cycles has it, not Schlick's | the ring at each ball's rim on the shiny balls (up to +2.6% a block against Cycles) goes away | glTF is the reference for what a material means, and three.js and three-gpu-pathtracer read it the same way |

@@ -1,8 +1,8 @@
 // Caustics: the links, and how the path's kernel and the light's share a path between them
 import { BALL, BALLS, HEADER, LIGHT_WORDS, MATERIAL, PUNCTUAL } from '../../layout.ts';
-import { CAUSTIC_ROUGHNESS, FEATURE_CAUSTICS, FEATURE_CAUSTIC_LAMPS, FEATURE_SCATTER, FEATURE_TRANSMISSION } from '../../prepare.ts';
+import { CAUSTIC_ROUGHNESS, FEATURE_CAUSTICS, FEATURE_CAUSTIC_LAMPS, FEATURE_FOG, FEATURE_SCATTER, FEATURE_TRANSMISSION } from '../../prepare.ts';
 import { GATHERED } from './photons.ts';
-import { f32, has, plus, u32, vec3f, vec4f } from './storage.ts';
+import { FOGGED, f32, has, plus, u32, vec3f, vec4f } from './storage.ts';
 
 export const CAUSTICS = /* wgsl */ `
 // ---- caustics: the light that leaves a lamp, meets a mirror or clear glass first (a link) and reaches the eye
@@ -136,17 +136,30 @@ fn sunOwn(status: u32, lb: u32, at: vec3f, toward: vec3f) -> f32 {
   return 1.0 - causticWeight(share, sizedSunDensity(lb, at, -toward));
 }
 
+// The beam of a path the fog has scattered and whose kernel has all of what it finds (FOGGED), as it leaves a link
+// (by its status there): the solid angle a lamp smaller than it counts as from that link, and as much dimmer
+// (scripts/pathtracer/README.md, "What an image may change"). Such a path finds a small lamp through links seldom,
+// and then for all its light: with the beam the way the path goes on finds the lamp wherever it is within the beam
+// about that way, and the path's ray, which would find the lamp as it is, leaves it out. Half of all directions
+// over the samples the pixel has had, so it narrows to nothing; 0 for any other path.
+fn glintBeam(status: u32, index: u32) -> f32 {
+  if (!(${has(FEATURE_FOG)}) || !leftLink(status) || shareOf(status) != FOGGED) { return 0.0; }
+  return 2.0 * PI / f32(index + 1u);
+}
+
 // What the suns with a size send along a ray that leaves 'origin' going 'direction' and meets nothing. Each is weighed
 // against looking for it from there in its disc as though it were the light always picked: the two weights still add
 // up to 1, since a disc that rises above a surface is always among the lights picked there (the chance itself counts
-// in that way's light only). After a link the light's kernel has a share (sunOwn).
-fn sunsSeen(status: u32, lastPdf: f32, origin: vec3f, direction: vec3f) -> vec3f {
+// in that way's light only). After a link the light's kernel has a share (sunOwn). beam: the beam the path left its
+// link with (glintBeam), which a sun smaller than it was looked for in.
+fn sunsSeen(status: u32, lastPdf: f32, origin: vec3f, direction: vec3f, beam: f32) -> vec3f {
   let first = (tableWord(${HEADER.lights}u) >> 2u) + tableWord(${HEADER.lightCount}u) * ${LIGHT_WORDS / 4}u;
   var sum = vec3f(0.0);
   for (var i = 0u; i < tableWord(${HEADER.punctualCount}u); i++) {
     let lb = first + i * ${LIGHT_WORDS / 4}u;
     let w = ${f32('lb', PUNCTUAL.disc)};
     if (${u32('lb', PUNCTUAL.kind)} != 2u || !(w > 0.0) || !inCone(direction, vec4f(-${vec3f('lb', PUNCTUAL.direction)}, w))) { continue; }
+    if (beam * 0.5 / (PI * w) > 1.0) { continue; }
     var weight = 1.0;
     if (lastPdf >= 0.0) { weight = powerHeuristic(lastPdf, 0.5 / (PI * w)); }
     if (${has(FEATURE_CAUSTICS)}) { weight *= sunOwn(status, lb, origin, direction); }
@@ -182,7 +195,7 @@ fn eyeBits(at: vec3f, pdf: f32) -> u32 {
   let cosine = dot(to, params.camForward) / sqrt(d2);
   let film = 4.0 * length(params.camRight) * length(params.camUp);
   let density = pdf / (film * cosine * cosine * cosine * d2);
-  return u32(clamp((log2(density) + 64.0) * 256.0, 0.0, ${GATHERED - 1}.0));
+  return u32(clamp((log2(density) + 64.0) * 256.0, 0.0, ${FOGGED - 1}.0));
 }
 
 // The light's kernel's share of a path, from the two densities (power heuristic), its paths for each of the path's

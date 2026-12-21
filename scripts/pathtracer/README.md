@@ -45,6 +45,15 @@ needs. `bench.ts --keep` in the same way for the time of a sample. They need `tr
     and 256 samples.
   - The block of 16 × 16 pixels that is off most at the edge of a surface the caustic falls on is reported, not
     bound.
+- In fog, a small lamp or the sun's disc may count as wider than it is and as much dimmer, with the same light in
+  all, to a path that the fog has scattered and that the light's kernel has no share of:
+  - Such a path met a mirror or clear glass as its first surface from the camera, or passed a face with one side,
+    before the fog scattered it; or it passed a face with one side straight after the fog scattered it.
+  - The lamp counts so wherever the path leaves a mirror or clear glass after that: straight from the fog, or after
+    the rough surfaces it has met since.
+  - A lamp or disc smaller than half of all directions divided by the samples the pixel has had (2π / n steradians
+    at its n-th sample) counts as that wide. The added width shrinks as samples go on, and the limit is the exact
+    image.
 
 ## Long references
 

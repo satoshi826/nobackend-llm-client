@@ -104,6 +104,11 @@ export const u32 = (base: string, word: number, buffer?: string): string => `bit
 
 /** The share in a path's status of a path whose kernel has all of what it finds (above GATHERING, photons.ts) */
 const ALONE = 32767;
+/**
+ * The share of such a path that the fog has scattered (above what eyeBits gives): a small lamp it finds through
+ * links may count as wider than it is (glintBeam, caustics.ts)
+ */
+export const FOGGED = 32764;
 
 export const STORAGE = /* wgsl */ `
 // The FEATURE_ bits (prepare.ts) the shader is built with
@@ -134,7 +139,8 @@ struct Shadow {
 //   bit 15         whether it has only gone through glass since the camera (seesBackground; FEATURE_BACKGROUND)
 //   bits 16 to 30  where the light's kernel works too (shareOf; FEATURE_CAUSTICS): the density with which the path saw
 //                  its first surface and left it (eyeBits), which the two kernels share a path by; or GATHERING,
-//                  GATHERED (photons.ts); or ALONE, what the path finds from here on is the path's kernel's alone
+//                  GATHERED (photons.ts); or ALONE, what the path finds from here on is the path's kernel's alone;
+//                  or FOGGED, the same of a path the fog has scattered
 //   bit 31         whether the surface the path is leaving is a link (leftLink)
 // lastPdf: the density with which the direction was picked, which a lamp's light found along it is weighed against.
 // Below 0 nothing is weighed against it: -1 a camera's ray, -2 - n after n scatterings in a row inside a solid.
@@ -145,6 +151,7 @@ struct Path {
   radiance: vec3f, triangle: u32,
 }
 const ALONE = ${ALONE}u;
+const FOGGED = ${FOGGED}u;
 fn scatterings(status: u32) -> u32 { return status & 0x7fu; }
 fn waveOf(status: u32) -> u32 { return (status >> 7u) & 0xffu; }
 fn seesBackground(status: u32) -> bool { return (status & 0x8000u) != 0u; }
@@ -153,9 +160,9 @@ fn leftLink(status: u32) -> bool { return (status >> 31u) != 0u; }
 fn pathStatus(scatterings: u32, wave: u32, seesBackground: bool, share: u32, leftLink: bool) -> u32 {
   return scatterings | (wave << 7u) | (u32(seesBackground) << 15u) | (share << 16u) | (u32(leftLink) << 31u);
 }
-// The status of a path whose kernel has from here on all of what the path finds, of one that has only gone through
-// glass since the camera, and of one that carries a wavelength from here on
-fn alone(status: u32) -> u32 { return status | (ALONE << 16u); }
+// The status of a path with another share, of one that has only gone through glass since the camera, and of one
+// that carries a wavelength from here on
+fn sharing(status: u32, share: u32) -> u32 { return (status & 0x8000ffffu) | (share << 16u); }
 fn seeingBackground(status: u32) -> u32 { return status | 0x8000u; }
 fn carrying(status: u32, wave: u32) -> u32 { return status | (wave << 7u); }
 

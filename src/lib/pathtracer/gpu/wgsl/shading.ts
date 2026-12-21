@@ -189,6 +189,29 @@ fn shadingAt(sp: SurfacePoint, glass: vec4f, ior: f32, thin: bool, direction: ve
   return Shading(true, Surface(sp.base, sp.metallic, alpha, specular, f0, albedo.x, albedo.y, transmission, select(ior, 1.0 / ior, inside), thin, through, coat.x, coat.y, coat.z, coat.w, coatNormal, sheen, sheenAlbedo, mirror, glassFilm, alphaX, albedo.z, reflects, crosses), tangent, bitangent, ns, ng, wo, bent);
 }
 
+// The way a path goes on from a surface, drawn by three numbers: in the world and in the surface's frame, and what
+// the surface sends that way with the way's density (0: the path ends). crossing: whether it may cross the surface.
+struct Onward {
+  wi: vec3f,
+  local: vec3f,
+  bsdf: Bsdf,
+}
+fn onward(a: ptr<function, Shading>, uLobe: f32, u1: f32, u2: f32, crossing: bool) -> Onward {
+  var none: Onward;
+  let local = sampleBsdf((*a).surface, (*a).wo, uLobe, u1, u2);
+  if (local.z == 0.0 || (!crossing && local.z < 0.0)) { return none; }
+  var wi = (*a).tangent * local.x + (*a).bitangent * local.y + (*a).ns * local.z;
+  // A reflected direction leaves above the true surface, one through glass below it
+  let above = dot(wi, (*a).ng);
+  if (!(above * local.z > 0.0)) {
+    if (!((*a).bent && above != 0.0)) { return none; }
+    wi -= (*a).ng * (2.0 * above);
+  }
+  let bsdf = scatter(a, wi);
+  if (!(bsdf.pdf > 0.0)) { return none; }
+  return Onward(wi, local, bsdf);
+}
+
 // What the surface sends towards wo of the light from wi (in world space), and the density of wi. A direction counts
 // where it leaves on wi's side of the true surface; with 'bent', the direction on the other side that is mirrored to
 // wi counts too. The shading comes by pointer: passed by value it is copied at every call, which took 3 to 8% of a

@@ -19,6 +19,10 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
   let bounce = scatterings((*path).status);
   var share = shareOf((*path).status);
   var link = false;
+  // The beam the path left its last link with (glintBeam): that link looked on its own for the lamps smaller than it,
+  // so the path's ray finds none of them
+  var beam = 0.0;
+  if (${has(FEATURE_CAUSTICS)}) { beam = glintBeam((*path).status, index); }
   // This segment's ray, and after it (+ 1, 2, 3) the shadow rays from its end
   let segmentKey = hash32(key ^ hash32(index + bounce * 0x9e3779b9u)) & 0xfffffffcu;
   // Fog: inside its box, and not inside solid glass, the path may scatter on the way at 'reach' instead of meeting
@@ -60,15 +64,17 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
       let emission = ${vec3f('lb', EMITTER.emission)};
       let lightPdf = luminance(emission) * t * t / (${f32('', HEADER.totalPower)} * -dot(normalize(cross(e1, e2)), direction));
       var status = (*path).status;
-      if (${has(FEATURE_CAUSTICS)} && ${has(FEATURE_SIDES)} && sideAt < t) { status = alone(status); }
+      if (${has(FEATURE_CAUSTICS)} && ${has(FEATURE_SIDES)} && sideAt < t) { status = sharing(status, ALONE); }
+      if (beam * lightPdf > 1.0) { continue; }
       let own = causticOwn(status, origin + direction * t, -direction, dot(normalize(cross(e1, e2)), direction), luminance(emission));
       (*path).radiance += (*path).throughput * emission * (own * powerHeuristic((*path).lastPdf, lightPdf));
     }
   }
-  // A segment that passed a surface with one side: what the path finds from here on is its own alone
+  // A segment that passed a surface with one side: what the path finds from here on is its own alone (FOGGED where
+  // the fog has scattered the path: it was so already, or this segment leaves the fog)
   if (${has(FEATURE_CAUSTICS)} && ${has(FEATURE_SIDES)} && sideAt < reach) {
-    (*path).status = alone((*path).status);
-    share = ALONE;
+    share = select(ALONE, FOGGED, ${has(FEATURE_FOG)} && (share == FOGGED || ((*path).instance == NONE && (*path).lastPdf >= 0.0)));
+    (*path).status = sharing((*path).status, share);
   }
   lampOwns = vec2f(1.0);
   // The environment map, where the scene has one: a point on a light is looked for there with the chance skyShare
@@ -121,9 +127,10 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
     (*path).lastPdf = phase;
     // A scattering: it counts against maxBounces; not a link, and no longer seeing the background. To the light's
     // kernel it is a rough surface: the camera's first sets the density its share is weighed against. The fog gathers
-    // no photons, so a path that gathers them is from here on the eye's alone.
+    // no photons, so a path that gathers them is from here on the eye's alone: FOGGED, as every such path the fog
+    // scatters.
     if (${has(FEATURE_CAUSTICS)}) {
-      if (share == ${GATHERING}u || share == ${GATHERED}u) { share = ALONE; } else if (bounce == 0u && share != ALONE) { share = eyeBits(pos, phase); }
+      if (share >= FOGGED) { share = FOGGED; } else if (bounce == 0u) { share = eyeBits(pos, phase); }
     }
     (*path).status = pathStatus(bounce + 1u, waveOf((*path).status), false, share, false);
     if (bounce + 1u >= params.rrStart) {
@@ -147,7 +154,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
       if (${has(FEATURE_CAUSTICS)}) { arriving *= causticSkyOwn((*path).status, sky, origin, direction); }
     }
     (*path).radiance += (*path).throughput * arriving;
-    if (${has(FEATURE_PUNCTUAL)}) { (*path).radiance += (*path).throughput * sunsSeen((*path).status, (*path).lastPdf, origin, direction); }
+    if (${has(FEATURE_PUNCTUAL)}) { (*path).radiance += (*path).throughput * sunsSeen((*path).status, (*path).lastPdf, origin, direction, beam); }
     return false;
   }
   let sp = surfaceAt(hit, direction);
@@ -214,7 +221,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
     var weight = 1.0;
     if ((*path).lastPdf >= 0.0) {
       let lightPdf = power * hit.t * hit.t / (totalPower * -dot(ng, direction));
-      weight = powerHeuristic((*path).lastPdf, lightPdf);
+      weight = select(powerHeuristic((*path).lastPdf, lightPdf), 0.0, beam * lightPdf > 1.0);
     }
     (*path).radiance += (*path).throughput * sp.emission * (weight * causticOwn((*path).status, origin + direction * hit.t, -direction, dot(ng, direction), power));
   }
@@ -287,6 +294,12 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
     share = ${GATHERED}u;
   }
 
+  // The way the path goes on, drawn before the lamps are looked for: the beam of a path that fog has scattered lies
+  // along it from a link
+  let on = onward(&shading, random(key, index, dim + ${rng.DIM_LOBE}u), random(key, index, dim + ${rng.DIM_BSDF_U}u), random(key, index, dim + ${rng.DIM_BSDF_V}u), !(${has(FEATURE_PANES)} && pane));
+  beam = 0.0;
+  if (${has(FEATURE_CAUSTICS)} && on.bsdf.pdf > 0.0) { beam = glintBeam(pathStatus(0u, 0u, false, share, link), index); }
+
   // A point on a light: in the sky or on an emitting triangle
   var u = random(key, index, dim + ${rng.DIM_LIGHT}u);
   if (${has(FEATURE_ENVIRONMENT)} && u < skyShare) {
@@ -309,7 +322,19 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
   } else if (tableWord(${HEADER.lightCount}u) > 0u) {
     if (${has(FEATURE_ENVIRONMENT)}) { u = (u - skyShare) / (1.0 - skyShare); }
     let lamp = lampPoint(u, random(key, index, dim + ${rng.DIM_LIGHT_U}u), random(key, index, dim + ${rng.DIM_LIGHT_V}u), pos);
-    if (lamp.pdf > 0.0 && (dot(lamp.wi, ng) > 0.0 || farSide)) {
+    if (beam * lamp.pdf > 1.0) {
+      // A lamp smaller than the beam counts as wide as the beam and as much dimmer: looked for here it is weighed as
+      // against a lamp that wide, and the way on finds it where it is within the beam
+      var found = vec3f(0.0);
+      if (dot(lamp.wi, ng) > 0.0 || farSide) {
+        let bsdf = scatter(&shading, lamp.wi);
+        if (bsdf.pdf > 0.0) { found = bsdf.value * (powerHeuristic(1.0 / beam, bsdf.pdf) / lamp.pdf); }
+      }
+      if (dot(lamp.wi, on.wi) > 1.0 - beam / (2.0 * PI) && dot(lamp.wi, ng) * dot(on.wi, ng) > 0.0) {
+        found += on.bsdf.value * (powerHeuristic(on.bsdf.pdf, 1.0 / beam) / (on.bsdf.pdf * beam * lamp.pdf));
+      }
+      if (any(found > vec3f(0.0))) { (*lamps)[0] = Shadow(lamp.wi, lamp.dist * (1.0 - 1e-4), (*path).throughput * found * lamp.radiance, segmentKey + 2u); }
+    } else if (lamp.pdf > 0.0 && (dot(lamp.wi, ng) > 0.0 || farSide)) {
       let bsdf = scatter(&shading, lamp.wi);
       // After a link the light's kernel has a share of an emitting triangle, where it covers those
       var ownSurface = 1.0;
@@ -333,7 +358,16 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
       wi = sunPoint(wi, picked.disc, random(key, index, dim + ${rng.DIM_LIGHT}u), random(key, index, dim + ${rng.DIM_LIGHT_U}u));
       if (!farSide && !(dot(wi, ng) > 0.0)) { picked.scale = 0.0; }
     }
-    if (picked.scale > 0.0) {
+    if (picked.disc > 0.0 && beam * 0.5 / (PI * picked.disc) > 1.0) {
+      // A sun smaller than the beam, as the emitting triangle above
+      if (picked.scale > 0.0) {
+        var found = vec3f(0.0);
+        let bsdf = scatter(&shading, wi);
+        if (bsdf.pdf > 0.0) { found = bsdf.value * powerHeuristic(1.0 / beam, bsdf.pdf); }
+        if (dot(wi, on.wi) > 1.0 - beam / (2.0 * PI) && dot(wi, ng) * dot(on.wi, ng) > 0.0) { found += on.bsdf.value * (powerHeuristic(on.bsdf.pdf, 1.0 / beam) / (on.bsdf.pdf * beam)); }
+        if (any(found > vec3f(0.0))) { (*lamps)[1] = Shadow(wi, picked.light.dist * (1.0 - 1e-4), (*path).throughput * found * picked.light.irradiance * (picked.scale * 2.0 / (2.0 - picked.disc)), segmentKey + 3u); }
+      }
+    } else if (picked.scale > 0.0) {
       let bsdf = scatter(&shading, wi);
       var amount = picked.scale;
       if (picked.disc > 0.0) { amount *= 2.0 / (2.0 - picked.disc) * powerHeuristic(0.5 / (PI * picked.disc), bsdf.pdf); }
@@ -354,37 +388,27 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
     }
   }
 
-  // The direction to go on in
-  let wiLocal = sampleBsdf(shading.surface, shading.wo, random(key, index, dim + ${rng.DIM_LOBE}u), random(key, index, dim + ${rng.DIM_BSDF_U}u), random(key, index, dim + ${rng.DIM_BSDF_V}u));
-  if (wiLocal.z == 0.0 || (${has(FEATURE_PANES)} && pane && wiLocal.z < 0.0)) { return false; }
-  var wi = shading.tangent * wiLocal.x + shading.bitangent * wiLocal.y + shading.ns * wiLocal.z;
-  // A reflected direction leaves above the true surface, one through glass below it
-  let above = dot(wi, ng);
-  if (!(above * wiLocal.z > 0.0)) {
-    if (!(shading.bent && above != 0.0)) { return false; }
-    wi -= ng * (2.0 * above);
-  }
-  let bsdf = scatter(&shading, wi);
-  if (!(bsdf.pdf > 0.0)) { return false; }
-  (*path).throughput *= bsdf.value / bsdf.pdf;
+  // The path goes on its way
+  if (!(on.bsdf.pdf > 0.0)) { return false; }
+  (*path).throughput *= on.bsdf.value / on.bsdf.pdf;
   // The density the light's kernel's share of what is found after a link is weighed against; after a link, that the
   // path has met only links
-  if (${has(FEATURE_CAUSTICS)} && bounce == 0u && share != ALONE) { share = select(eyeBits(pos, bsdf.pdf), ${GATHERING}u, causticLink(sp.material)); }
+  if (${has(FEATURE_CAUSTICS)} && bounce == 0u && share != ALONE) { share = select(eyeBits(pos, on.bsdf.pdf), ${GATHERING}u, causticLink(sp.material)); }
   // A path that goes on through glass from the camera, or from glass it reached so, still sees the background
-  let sees = ${has(FEATURE_BACKGROUND)} && wiLocal.z < 0.0 && (bounce == 0u || seesBackground((*path).status));
+  let sees = ${has(FEATURE_BACKGROUND)} && on.local.z < 0.0 && (bounce == 0u || seesBackground((*path).status));
   (*path).status = pathStatus(bounce + 1u, waveOf((*path).status), sees, share, link);
   if (bounce + 1u >= params.rrStart) {
     let t = (*path).throughput;
     // Inside solid glass radiance is larger by the square of the index and the weight smaller: the roulette judges
     // the weight as it will be outside again
     var outside = 1.0;
-    if (${has(FEATURE_TRANSMISSION)} && glass.w > 0.0 && !thin && (sp.front == (wiLocal.z < 0.0))) { outside = ior * ior; }
+    if (${has(FEATURE_TRANSMISSION)} && glass.w > 0.0 && !thin && (sp.front == (on.local.z < 0.0))) { outside = ior * ior; }
     let survive = min(sqrt(max(max(t.x, t.y), t.z) * outside), 0.95);
     if (!(random(key, index, dim + ${rng.DIM_ROULETTE}u) < survive)) { return false; }
     (*path).throughput = t / survive;
   }
-  (*path).direction = wi;
-  (*path).lastPdf = bsdf.pdf;
+  (*path).direction = on.wi;
+  (*path).lastPdf = on.bsdf.pdf;
   return true;
 }
 

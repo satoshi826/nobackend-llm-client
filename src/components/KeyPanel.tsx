@@ -1,6 +1,6 @@
-// Screens for registering, unlocking, and deleting keys. The content is the key vault page (iframe), so typed keys never reach the main app.
-// - KeyPanel: the key for one provider (unlocks it if the vault is locked)
-// - VaultSecurityPanel: the vault-wide passphrase, and deleting all keys
+// Screens for registering and deleting keys. The content is the key vault page (iframe), so typed keys never reach the main app.
+// - KeyPanel: the key for one provider
+// - ClearKeysPanel: deleting all keys
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { VAULT_ORIGIN, vaultViewUrl } from '../lib/vault/client';
 import { parseFromVaultView } from '../lib/vault/protocol';
@@ -40,7 +40,6 @@ function VaultFrame({ params, title }: { params: Record<string, string>; title: 
         src={vaultViewUrl({ ...params, theme: dark ? 'dark' : 'light' })}
         title={title}
         referrerpolicy="no-referrer"
-        allow="publickey-credentials-get; publickey-credentials-create"
         class="-m-1 block w-[calc(100%+0.5rem)] max-w-none border-0"
         style={{ height: `${height}px` }}
       />
@@ -70,12 +69,7 @@ export function KeyPanel({ accountId, showGuide = true, compact }: { accountId: 
   );
 }
 
-/** Passphrase (set, unlock, lock, change, remove) and deleting all keys */
-export function VaultSecurityPanel({ setup }: { setup?: boolean } = {}) {
-  return <VaultFrame params={{ view: 'security', ...(setup ? { setup: '1' } : {}) }} title={t('keys.frameSecurity')} />;
-}
-
-/** Frame with only the unlock form, used on the main app's lock screen */
-export function VaultUnlockPanel() {
-  return <VaultFrame params={{ view: 'unlock' }} title={t('keys.frameUnlock')} />;
+/** Deleting all keys */
+export function ClearKeysPanel() {
+  return <VaultFrame params={{ view: 'clear' }} title={t('keys.frameClear')} />;
 }

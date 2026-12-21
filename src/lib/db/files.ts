@@ -9,12 +9,12 @@
 // (trash.ts), from which it can be restored. The files of temporary chats are held in memory only.
 import { PREVIEW_CHARS, textBytes, type FileRecord, type Origin, type SavedBy, type Stamp } from './schema';
 import type { DataTable } from './data-tables';
-import { allFiles, allFolders, catalogFile, ensureCatalog, folderAt, isTemporary, recordOf, resetCatalog, THUMB_MIME, tree, userFs, withTakenPaths, type FileEntry, type FolderEntry, type TextEntry } from './catalog';
+import { allFiles, allFolders, catalogFile, ensureCatalog, folderAt, isTemporary, recordOf, THUMB_MIME, tree, userFs, withTakenPaths, type FileEntry, type FolderEntry, type TextEntry } from './catalog';
 import { nodeOf } from './nodes';
 import { TranslatedError } from '../i18n';
 import { baseName, cleanFileName, cleanFolderName, extOfMime, fitPath, folderOf, freeDir, freePath, isTextMime, pathFits, textMimeFromName, timeName, type PathSpace } from '../paths';
 import { fileStore } from '#file-store';
-import { leaveTrash, resealTrash, trashed } from './trash';
+import { leaveTrash, trashed } from './trash';
 import type { Content, Contents, Slot, StoreOp } from '../vfs/store';
 import type { Version } from '../vfs/versions';
 import { fieldsOf, isOneOf, isRecord } from '../parse';
@@ -23,8 +23,6 @@ import { VfsError, type DirNode, type FileNode, type Node, type NodeId } from '.
 /** Upper bound for one file's text */
 export const MAX_FILE_CHARS = 2_000_000;
 export { MAX_FILE_BYTES } from '../paths';
-
-/** The thumbnail's type when it is encrypted (made as WebP; a browser that cannot write it gives PNG, which shows as well) */
 
 /** A new version's stamp at `now`, after the current one's (no two of a file's versions share a time) */
 const stampAfter = (by: SavedBy, current: Stamp, now = Date.now()): Stamp => ({ at: now <= current.at ? current.at + 1 : now, by });
@@ -692,12 +690,6 @@ export const filesTable: DataTable<ExportedFile> = {
   exportRows: ({ includeBinary }) => exportFiles(includeBinary),
   clean: (raw, { files }) => cleanFiles(raw, files),
   importRows: (rows) => importFiles(rows),
-  async reseal(from, to, onProgress) {
-    await fileStore.reseal?.(from, to, onProgress);
-    await (await import('./versions')).resealVersions(from, to);
-    await resealTrash(from, to);
-    resetCatalog();
-  },
   countMadeIn: async (id) => (await storedMadeIn(id)).length,
   // Files outlive the conversation they were made in unless the user deletes them with it; a temporary chat's go with it
   async onConversationDeleted(id, { temporary, withItems }) {

@@ -1,10 +1,8 @@
 // The file store of the web: the browser's database (file-store.db.ts), or a folder the user picked (folder-store.ts
 // over picked-folder.ts), as chosen in Settings → Files. The choice is the folder's handle, kept in the settings table
 // and read when the files are first listed; moving the files from one to the other is done here, then takes effect
-// with a reload. With a passphrase, the folder's files are not encrypted: only the nodes and the contents kept in the
-// database are.
-import { db, type StoredRow } from './schema';
-import { currentDataKey, seal } from './sealed';
+// with a reload.
+import { db } from './schema';
 import { contentRows } from './contents';
 import { dbStore, storedFiles } from './file-store.db';
 import { folderStore } from './folder-store';
@@ -54,9 +52,6 @@ export const fileStore: Store = {
   caps: { atomic: false, emptyDirs: true },
   get folder() {
     return active.folder;
-  },
-  reseal: async (from, to, onProgress) => {
-    await active.reseal?.(from, to, onProgress);
   }
 };
 
@@ -77,13 +72,13 @@ async function useFolder(handle: FileSystemDirectoryHandle, onProgress?: (done: 
   const taken: string[] = [];
   for (const f of files) if (await target.read(f.path, 0)) taken.push(f.path);
   if (taken.length) throw moveRefused(taken);
-  const key = currentDataKey();
-  const nodes: StoredRow<'nodes'>[] = [];
+  // Each with the version on disk it describes, as the folder's store keeps it (folder-store.ts)
+  const nodes: (FileNode & { disk: string })[] = [];
   let done = 0;
   for (const f of files) {
     const content = await dbStore.read(f.node.id, 'current', f.node.mime);
     const version = await target.write(f.path, content ?? '', undefined);
-    nodes.push(await seal('nodes', { ...f.node, disk: version }, key));
+    nodes.push({ ...f.node, disk: version });
     onProgress?.(++done, files.length);
   }
   await db().transaction('rw', db().nodes, db().fileData, db().settings, async () => {
@@ -101,16 +96,14 @@ async function useBrowser(onProgress?: (done: number, total: number) => void) {
   if (!disk) return;
   const folder = await disk.location();
   if (!(await disk.list())) throw new TranslatedError(() => t('files.folderNotAllowed', { folder }));
-  const key = currentDataKey();
   const files = (await active.list()).filter((n): n is FileNode => n.kind === 'file');
   let done = 0;
   for (const node of files) {
     const content = await active.read(node.id, 'current', node.mime);
-    const rows = await contentRows(node.id, { current: content ?? '' }, key);
-    const rec = await seal('nodes', node, key);
+    const rows = await contentRows(node.id, { current: content ?? '' });
     await db().transaction('rw', db().nodes, db().fileData, async () => {
       await db().fileData.bulkPut(rows);
-      await db().nodes.put(rec);
+      await db().nodes.put(node);
     });
     onProgress?.(++done, files.length);
   }

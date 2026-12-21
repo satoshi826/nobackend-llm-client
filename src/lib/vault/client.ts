@@ -5,7 +5,7 @@ import { ProviderFailure } from '../providers/errors';
 import type { Transport } from '../providers/types';
 import { plainTransport } from '../providers/transport';
 import { parseFromVault, VAULT_PROTOCOL, type FromVault, type ToVault } from './protocol';
-import type { KeyStatus, VaultState } from '../keys/accounts';
+import type { KeyStatus } from '../keys/accounts';
 import { getLang } from '../i18n';
 import { t } from './messages';
 
@@ -22,12 +22,8 @@ export const VAULT_ORIGIN = typeof location !== 'undefined' ? new URL(VAULT_URL,
 /** Whether the key vault is on a different origin from the app (i.e. keys are isolated from XSS) */
 export const vaultIsolated = typeof location !== 'undefined' && VAULT_ORIGIN !== location.origin;
 
-/** ID of this page (one app page). The vault's unlock state is shared only within this ID */
-export const VAULT_SESSION = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2);
-
 export function vaultViewUrl(params: Record<string, string>): string {
   const u = new URL(VAULT_URL);
-  u.searchParams.set('session', VAULT_SESSION);
   u.searchParams.set('lang', getLang());
   for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
   return u.toString();
@@ -42,15 +38,12 @@ interface Pending {
 /** The vault's own operations answer at once: one with no answer by then fails instead of waiting forever */
 const ANSWER_MS = 15000;
 
-type Result = { ok: boolean; value?: unknown; message?: string };
-
 class VaultConnection {
   private port: MessagePort | null = null;
   private ready: Promise<void> | null = null;
   private pending = new Map<string, Pending>();
-  private statusListeners = new Set<(s: Record<string, KeyStatus>, v: VaultState) => void>();
+  private statusListeners = new Set<(s: Record<string, KeyStatus>) => void>();
   private acks = new Map<string, () => void>();
-  private results = new Map<string, (r: Result) => void>();
   private seq = 0;
 
   connect(): Promise<void> {
@@ -95,7 +88,7 @@ class VaultConnection {
     return this.ready;
   }
 
-  onStatus(fn: (s: Record<string, KeyStatus>, v: VaultState) => void): () => void {
+  onStatus(fn: (s: Record<string, KeyStatus>) => void): () => void {
     this.statusListeners.add(fn);
     return () => this.statusListeners.delete(fn);
   }
@@ -104,16 +97,16 @@ class VaultConnection {
     this.port?.postMessage(m);
   }
 
-  /** Send an operation and wait for its answer (in `waiting` under `id`) */
-  private ask<T>(waiting: Map<string, (r: T) => void>, id: string, m: ToVault): Promise<T> {
-    return new Promise<T>((resolve, reject) => {
+  /** Send an operation and wait for its ack */
+  private ask(id: string, m: ToVault): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
-        waiting.delete(id);
+        this.acks.delete(id);
         reject(new Error(t('vaultFailed')));
       }, ANSWER_MS);
-      waiting.set(id, (r) => {
+      this.acks.set(id, () => {
         clearTimeout(timer);
-        resolve(r);
+        resolve();
       });
       this.send(m);
     });
@@ -124,39 +117,21 @@ class VaultConnection {
     this.send({ type: 'status' });
   }
 
-  /** Wrap / unwrap the data key with the passphrase (the vault must be unlocked) */
-  async dataKey(type: 'wrap-data-key', raw: string): Promise<unknown>;
-  async dataKey(type: 'unwrap-data-key', blob: unknown): Promise<string>;
-  async dataKey(type: 'wrap-data-key' | 'unwrap-data-key', arg: unknown): Promise<unknown> {
-    await this.connect();
-    const id = `d${++this.seq}`;
-    const r = await this.ask(this.results, id, type === 'wrap-data-key' ? { type, id, raw: String(arg) } : { type, id, blob: arg });
-    if (!r.ok) throw new Error(r.message ?? t('vaultFailed'));
-    // The wrapped key is the app's to store as it is; the unwrapped one is the raw key, a string
-    if (type === 'unwrap-data-key' && typeof r.value !== 'string') throw new Error(t('vaultFailed'));
-    return r.value;
-  }
-
-  /** Vault operations (delete all keys, lock). Waits until done */
-  async command(type: 'clear-all' | 'lock'): Promise<void> {
+  /** Delete all keys. Waits until done */
+  async clearAll(): Promise<void> {
     await this.connect();
     const id = `c${++this.seq}`;
-    await this.ask<void>(this.acks, id, { type, id });
+    await this.ask(id, { type: 'clear-all', id });
   }
 
   private onMessage(m: FromVault) {
     if (m.type === 'status') {
-      for (const l of this.statusListeners) l(m.providers, m.vault);
+      for (const l of this.statusListeners) l(m.providers);
       return;
     }
     if (m.type === 'ack') {
       this.acks.get(m.id)?.();
       this.acks.delete(m.id);
-      return;
-    }
-    if (m.type === 'result') {
-      this.results.get(m.id)?.(m);
-      this.results.delete(m.id);
       return;
     }
     // Handled while connecting

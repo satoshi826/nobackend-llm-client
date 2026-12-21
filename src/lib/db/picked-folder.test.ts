@@ -10,8 +10,6 @@ import { forgetsFolderLeave, pickedDisk } from './picked-folder';
 import { StaleWrite } from './folder-store';
 import { readCopy, readCopyInfo, restoreCopy, writeCopy } from './folder-copy';
 import { onTableWrite } from './changes';
-import { seal, setDataKey, unseal } from './sealed';
-import { generateDataKey } from '../crypto/data';
 import { fieldsOf } from '../parse';
 import { fake } from '../../test-fakes';
 
@@ -225,7 +223,6 @@ describe('the copy of the data in the folder', () => {
   const copyFiles = async (root: FakeDir) => Object.keys(await root.texts()).filter((p) => p.startsWith('.nobackend-llm-client/')).sort();
 
   beforeEach(async () => {
-    setDataKey(null);
     await Promise.all(db().tables.map((t) => t.clear()));
   });
 
@@ -246,7 +243,7 @@ describe('the copy of the data in the folder', () => {
     const root = new FakeDir('notes');
     await db().conversations.bulkPut([conv('c1', 'one'), conv('c2', 'two')]);
     await db().messages.bulkPut([msg('m1', 'c1', 'hi'), msg('m2', 'c2', 'yo')]);
-    await db().fileData.bulkPut([await seal('fileData', { id: 'f:previous', fileId: 'f', text: 'old' }), { id: 'f:thumb', fileId: 'f', data: new Blob(['x']) }]);
+    await db().fileData.bulkPut([{ id: 'f:previous', fileId: 'f', text: 'old' }, { id: 'f:thumb', fileId: 'f', data: new Blob(['x']) }]);
     await db().usage.put({ id: 'u', at: Date.UTC(2026, 11, 3), providerId: 'p', model: 'm', kind: 'chat', inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, reasoningTokens: 0 });
     await db().settings.bulkPut([{ key: 'settings', value: { lang: 'ja' } }, { key: 'here:filesFolder', value: 'handle' }]);
     const anyNumber: unknown = expect.any(Number);
@@ -283,34 +280,27 @@ describe('the copy of the data in the folder', () => {
     expect((await readCopyInfo(asHandle(root)))?.writer).toBe('other');
   });
 
-  it('comes back whole into an emptied database, encrypted again with the data key in use', async () => {
+  it('comes back whole into an emptied database', async () => {
     const root = new FakeDir('notes');
-    const before = await generateDataKey();
-    await db().conversations.put(await seal('conversations', conv('c1', 'secret title'), before));
-    await db().messages.put(await seal('messages', msg('m1', 'c1', 'hi'), before));
-    await db().settings.put({ key: 'secret:dataKey', value: { wrapped: 'the old key, wrapped' } });
+    await db().conversations.put(conv('c1', 'a title'));
+    await db().messages.put(msg('m1', 'c1', 'hi'));
     await writeCopy(asHandle(root), 'all');
 
     await Promise.all(db().tables.map((t) => t.clear()));
-    const now = await generateDataKey();
-    setDataKey(now);
-    await db().settings.put({ key: 'secret:dataKey', value: { wrapped: 'the new key, wrapped' } });
     const copy = await readCopy(asHandle(root));
-    expect(copy?.wrapped).toBe('the old key, wrapped');
-    await restoreCopy(asHandle(root), copy!, before, 'files');
+    await restoreCopy(asHandle(root), copy!, 'files');
 
-    expect(await unseal((await db().conversations.get('c1'))!, now)).toMatchObject({ title: 'secret title' });
-    expect(await unseal((await db().messages.get('m1'))!, now)).toMatchObject({ parts: [{ text: 'hi' }] });
-    expect((await db().settings.get('secret:dataKey'))?.value).toEqual({ wrapped: 'the new key, wrapped' });
+    expect(await db().conversations.get('c1')).toMatchObject({ title: 'a title' });
+    expect(await db().messages.get('m1')).toMatchObject({ parts: [{ text: 'hi' }] });
     expect(await db().settings.get('here:filesFolder')).toBeDefined();
   });
+
 });
 
 describe('backing up to a folder, where the browser forgets its leave', () => {
   const files = (texts: Record<string, string>) => Object.fromEntries(Object.entries(texts).filter(([p]) => !p.startsWith('.nobackend-llm-client/')));
 
   beforeEach(async () => {
-    setDataKey(null);
     await Promise.all(db().tables.map((t) => t.clear()));
   });
 
@@ -387,7 +377,7 @@ describe('backing up to a folder, where the browser forgets its leave', () => {
     await Promise.all(db().tables.map((t) => t.clear()));
     const copy = await readCopy(asHandle(root));
     expect(copy?.backup).toBe(true);
-    await restoreCopy(asHandle(root), copy!, null, 'backup');
+    await restoreCopy(asHandle(root), copy!, 'backup');
     expect(await db().settings.get('here:filesFolder')).toBeUndefined();
     expect((await db().settings.get('here:backupFolder'))?.value).toMatchObject({ at: copy!.info.at });
     const { files: back } = await start(root);

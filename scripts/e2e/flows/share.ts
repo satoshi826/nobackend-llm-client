@@ -1,9 +1,8 @@
 // Flows of the installed app's ways in from the system: what another app shares to it (the manifest's share_target,
 // a POST the service worker takes), and its shortcuts
-import { randomUUID } from 'node:crypto';
 import type { Page } from 'playwright';
 import { fieldsOf, listOf } from '../../../src/lib/parse.ts';
-import { addVenice, composer, type Flow, openSettings, until, vault } from './helpers.ts';
+import { addVenice, composer, type Flow, until } from './helpers.ts';
 
 const swReady = (page: Page) => until('the Service Worker to control the page', () => page.evaluate(() => navigator.serviceWorker.ready.then(() => !!navigator.serviceWorker.controller)));
 
@@ -30,7 +29,7 @@ async function waiting(page: Page, text: string, file: string) {
 export const shareTarget: Flow = {
   name: 'share-target',
   label:
-    'a page and a file shared to the app open a new chat with the title and address in the input box and the file attached, nothing sent → with a passphrase, a share while locked waits until the app is unlocked',
+    'a page and a file shared to the app open a new chat with the title and address in the input box and the file attached, nothing sent',
   async run({ page, url, shot }) {
     // Safari has no share target, and WebKit gives the page posting the share the app's CSP (it was opened from the app)
     if (page.context().browser()?.browserType().name() === 'webkit') return;
@@ -41,24 +40,6 @@ export const shareTarget: Flow = {
     await share(page, url, { title: 'Trip ideas', text: '', url: 'https://example.com/trip' }, { name: 'plan.txt', mimeType: 'text/plain', text: 'Day 1: Kyoto' });
     await waiting(page, 'Trip ideas\nhttps://example.com/trip', 'plan.txt');
     await shot('shared-into-a-new-chat');
-
-    // Locked: what was shared waits for the unlock
-    await openSettings(page, 'Connections and keys');
-    const security = vault(page, 'Key protection');
-    const passphrase = `e2e-${randomUUID()}`;
-    await security.getByLabel('Passphrase', { exact: true }).fill(passphrase);
-    await security.getByLabel('Passphrase (confirm)').fill(passphrase);
-    await security.getByRole('button', { name: 'Set passphrase' }).click();
-    await security.getByText('encrypted with your passphrase (unlocked)').waitFor();
-    // The app then encrypts its data with the new key: a share (a reload) before that ends finds the data in the clear
-    // and the app unlocked, with only the keys locked
-    await page.getByRole('status').filter({ hasText: 'Encrypted your conversations' }).waitFor();
-    await share(page, url, { title: '', text: 'Shared while locked', url: '' }, { name: 'locked.md', mimeType: 'text/markdown', text: '# Later' });
-    await page.getByRole('heading', { name: 'Locked', exact: true }).waitFor();
-    const unlock = vault(page, 'Unlock');
-    await unlock.getByLabel('Passphrase').fill(passphrase);
-    await unlock.getByRole('button', { name: 'Unlock' }).click();
-    await waiting(page, 'Shared while locked', 'locked.md');
   }
 };
 

@@ -1,6 +1,6 @@
 // The page background (Settings → 表示): moving light in one of several colour sets, a solid colour, or the
 // user's own picture. The choice lives in the core settings; the picture is stored apart as a data URL
-// (downscaled), so loading settings stays small. Neither is encrypted; both are part of backups.
+// (downscaled), so loading settings stays small. Both are part of backups.
 import { signal } from '@preact/signals';
 import * as repo from '../lib/db/repo';
 import { saveSettings, settings } from './settings';

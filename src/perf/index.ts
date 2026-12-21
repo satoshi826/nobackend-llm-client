@@ -13,8 +13,6 @@ import { saveSettings, settings } from '../state/settings';
 import { openModelPicker, openSettings } from '../state/ui';
 import type { ModelInfo, Part } from '../lib/providers/types';
 import type { PerfCounts } from './counter';
-import { generateDataKey } from '../lib/crypto/data';
-import { currentDataKey, seal, setDataKey } from '../lib/db/sealed';
 import { runShell, type ShellEntry } from '../lib/sandbox/shell';
 import { contributedTools } from '../state/tool-registry';
 import { plainTransport } from '../lib/providers/transport';
@@ -219,9 +217,9 @@ function mixedConversation(n: number, now: number): MessageRecord[] {
 /** Generate data for measurements (in perf mode's own database). Reload afterwards so the app starts from it */
 async function seed(spec: SeedSpec) {
   const now = Date.now();
-  // The chat shows only with a provider set up (and the passphrase question answered); one set up before stays
-  await saveSettings({ enabledProviders: [...new Set([...settings.peek().enabledProviders, PERF_PROVIDER])], passphrasePrompted: true });
-  // Short conversations in one go (thousands of them), encrypted after encrypt() as the app would store them
+  // The chat shows only with a provider set up; one set up before stays
+  await saveSettings({ enabledProviders: [...new Set([...settings.peek().enabledProviders, PERF_PROVIDER])] });
+  // Short conversations in one go (thousands of them)
   const convs: Conversation[] = [];
   const msgs: MessageRecord[] = [];
   for (let c = 0; c < (spec.conversations ?? 0); c++) {
@@ -231,18 +229,14 @@ async function seed(spec: SeedSpec) {
     const conv = conversation(id, `Conversation ${c}`, at, `${id}-a`);
     convs.push(spec.filesInConversations && c < (spec.files ?? 0) ? { ...conv, workDirId: await makeFolder(`work-${c}/`) } : conv);
   }
-  const key = currentDataKey();
-  const msgRows = key ? await Promise.all(msgs.map((m) => seal('messages', m))) : msgs;
-  const convRows = key ? await Promise.all(convs.map((c) => seal('conversations', c))) : convs;
   await db().transaction('rw', db().conversations, db().messages, async () => {
-    await db().messages.bulkPut(msgRows);
-    await db().conversations.bulkPut(convRows);
+    await db().messages.bulkPut(msgs);
+    await db().conversations.bulkPut(convs);
   });
   const n = spec.longMessages ?? 0;
   if (n && spec.longMixed) {
     const rows = mixedConversation(n, now);
-    const sealed = key ? await Promise.all(rows.map((m) => seal('messages', m))) : rows;
-    await db().messages.bulkPut(sealed);
+    await db().messages.bulkPut(rows);
     await repo.putConversation(conversation(LONG_CONVERSATION, 'Long conversation', now, rows.at(-1)?.id ?? null));
   } else if (n) {
     let parent: string | null = null;
@@ -289,7 +283,7 @@ async function seed(spec: SeedSpec) {
         id: `perf-l${i}`,
         at: now - Math.floor((i / n) * 7 * 86_400_000),
         url: `https://search.example/results?q=${encodeURIComponent(`検索 ${i} `.repeat(12))}`,
-        kind: (['read', 'save', 'page'] as const)[i % 3],
+        kind: (['read', 'save', 'page'] as const)[i % 3] ?? 'read',
         conversationId: spec.conversations ? `perf-c${i % spec.conversations}` : undefined,
         outcome: i % 5 === 0 ? { kind: 'declined' as const } : { kind: 'fetched' as const, asked: i % 2 === 0, finalUrl: `https://search.example/r/${i}`, bytes: 20_000 + i }
       }))
@@ -320,17 +314,8 @@ async function seed(spec: SeedSpec) {
     const [ext, mime] = other;
     await storeBytes({ id: `perf-o${i}`, mime, origin: { kind: 'upload' }, name: `other-${i}.${ext}` }, new Blob([`bytes of file ${i}`], { type: mime }), false);
   }
-  // The sidebar lists what was seeded without a reload (a data key set by encrypt() lives only in this page)
+  // The sidebar lists what was seeded without a reload
   await loadConversations();
-}
-
-/**
- * Encrypt what is stored from now on, with a fresh data key held in this page only (as after unlocking with a
- * passphrase). Gone on reload: measure in the same page
- */
-async function encrypt() {
-  setDataKey(await generateDataKey());
-  repo.clearSearchCache();
 }
 
 /** The full-text search of the sidebar; resolves with the number of conversations found */
@@ -535,5 +520,5 @@ function stop() {
 }
 
 export function exposePerfTools() {
-  window.__perf = { seed, stream, ask, openPane, touch, addFiles, moveFolder, encrypt, search, shell, bash, editSite, shellFolder: (files: number, folders: number) => void shellFolder(files, folders), openModels, settingsTab, start, stop, LONG_CONVERSATION, PERF_PROVIDER };
+  window.__perf = { seed, stream, ask, openPane, touch, addFiles, moveFolder, search, shell, bash, editSite, shellFolder: (files: number, folders: number) => void shellFolder(files, folders), openModels, settingsTab, start, stop, LONG_CONVERSATION, PERF_PROVIDER };
 }

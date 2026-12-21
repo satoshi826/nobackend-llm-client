@@ -1,19 +1,16 @@
 // A copy of the app's data in the folder the user picked for the files (Settings → Files), or backs them up to
 // (folder-backup.ts), so that everything comes back when the browser deletes the site's data: every table but the
 // models' list (fetched again) and the fetch log (a log of what went out, not data to bring back), with the files'
-// contents but the thumbnails (drawn again), as the database stores the rows (with a passphrase, encrypted, with the
-// data key wrapped by the passphrase as the database keeps it). Never an API key: the key vault keeps those.
+// contents but the thumbnails (drawn again), as the database stores the rows. Never an API key: the key vault keeps
+// those.
 // The rows are grouped into files, so that a change writes only its group again: a conversation with its messages, a
 // skill with its files, a content kept in the database, a file's versions, a content a version keeps, a month of the
 // usage log, the files' records, the files in the trash, the settings.
 // One database writes it: app.json names it, and another one stops writing there once it finds itself not named.
-import type { DataKey } from '../crypto/data';
 import { BACKUP_SETTING, FOLDER_SETTING } from './file-store';
-import * as repo from './repo';
 import { pack, unpack } from './row-json';
 import { db } from './schema';
 import { isOneOf, isRecord } from '../parse';
-import { currentDataKey, DATA_KEY_SETTING } from './sealed';
 
 /** The folder of the copy, in the picked folder (a dot folder: the Files tab does not list it, a model cannot reach it) */
 export const COPY_DIR = '.nobackend-llm-client';
@@ -27,7 +24,7 @@ const WRITER_SETTING = 'here:copyWriter';
 
 const TABLES = ['conversations', 'messages', 'skills', 'skillFiles', 'settings', 'nodes', 'fileData', 'versions', 'versionData', 'trash', 'usage'] as const;
 type CopyTable = (typeof TABLES)[number];
-/** A row as the database stores it (encrypted, with a passphrase): put back as it is, so only its key is checked */
+/** A row as the database stores it: put back as it is, so only its key is checked */
 type StoredRow = Record<string, unknown>;
 
 /** What app.json says */
@@ -235,13 +232,12 @@ export async function writeCopy(root: FileSystemDirectoryHandle, groups: Iterabl
 }
 
 /**
- * A copy read from a folder: its rows by table, the data key they are encrypted with, wrapped (none: plain), and
- * whether a backup wrote it (its rows then hold the files' contents, as the database kept them)
+ * A copy read from a folder: its rows by table, and whether a backup wrote it (its rows then hold the files' contents,
+ * as the database kept them)
  */
 export interface Copy {
   info: CopyInfo;
   rows: Partial<Record<CopyTable, StoredRow[]>>;
-  wrapped: unknown;
   backup: boolean;
 }
 
@@ -256,37 +252,31 @@ export async function readCopy(root: FileSystemDirectoryHandle, onProgress?: (do
     const file: unknown = JSON.parse((await readText(root, `${COPY_DIR}/${path}`)) ?? '{}');
     const part = unpack(isRecord(file) ? file.rows : undefined);
     if (isRecord(part)) {
-      for (const [t, list] of Object.entries(part)) {
-        if (!isOneOf(TABLES, t) || !Array.isArray(list)) continue;
-        const keyField = t === 'settings' ? 'key' : 'id';
-        (rows[t] ??= []).push(...list.filter(isRecord).filter((r) => typeof r[keyField] === 'string'));
+      for (const [name, list] of Object.entries(part)) {
+        if (!isOneOf(TABLES, name) || !Array.isArray(list)) continue;
+        const keyField = name === 'settings' ? 'key' : 'id';
+        (rows[name] ??= []).push(...list.filter(isRecord).filter((r) => typeof r[keyField] === 'string'));
       }
     }
     onProgress?.(++done, paths.length);
   }
-  const key = rows.settings?.find((r) => r.key === DATA_KEY_SETTING)?.value;
   const backup = (await readText(root, `${COPY_DIR}/${BACKUP_LIST}`)) !== null;
-  return { info, rows, wrapped: isRecord(key) ? (key.wrapped ?? null) : null, backup };
+  return { info, rows, backup };
 }
 
 /**
- * Puts a copy in place of what the database holds (but the models' list), each row stored as the database stores rows
- * now: opened with `from`, the copy's data key, and encrypted with the data key in use, or plain. Then the folder it
- * came from is the files' place, or the backup folder (as of the copy's last backup), and this database writes its
- * copy from now on
+ * Puts a copy in place of what the database holds (but the models' list), its rows as they
+ * are. Then the folder it came from is the files' place, or the backup folder (as of the copy's last backup), and
+ * this database writes its copy from now on
  */
-export async function restoreCopy(root: FileSystemDirectoryHandle, copy: Copy, from: DataKey | null, place: 'files' | 'backup', onProgress?: (done: number, total: number) => void) {
+export async function restoreCopy(root: FileSystemDirectoryHandle, copy: Copy, place: 'files' | 'backup') {
   const d = db();
-  const tables = TABLES.map((t) => d.table(t));
-  const dataKey = await d.settings.get(DATA_KEY_SETTING);
+  const tables = TABLES.map((name) => d.table(name));
   await d.transaction('rw', tables, async () => {
-    for (const t of tables) await t.clear();
-    for (const [t, rows] of Object.entries(copy.rows)) await d.table(t).bulkPut(t === 'settings' ? rows.filter((r) => r.key !== DATA_KEY_SETTING) : rows);
-    if (dataKey) await d.settings.put(dataKey);
+    for (const table of tables) await table.clear();
+    for (const [name, rows] of Object.entries(copy.rows)) await d.table(name).bulkPut(rows);
     await d.settings.put(place === 'files' ? { key: FOLDER_SETTING, value: root } : { key: BACKUP_SETTING, value: { folder: root, at: copy.info.at } });
   });
-  const to = currentDataKey();
-  if (from !== to) await repo.resealAll(from, to, onProgress);
   await writeCopy(root, 'all', true);
 }
 

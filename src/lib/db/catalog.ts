@@ -136,7 +136,7 @@ export function ensureCatalog(): Promise<void> {
   return loading;
 }
 
-/** Forget what was loaded (after an import, a change of the passphrase, or a wipe); temporary entries stay */
+/** Forget what was loaded (after an import or a wipe); temporary entries stay */
 export function resetCatalog() {
   forgetStored();
   void userFs.reset();

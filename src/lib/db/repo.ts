@@ -1,11 +1,7 @@
 // Repository layer. Temporary chat conversations are kept in memory only and never written to IndexedDB.
-// With a passphrase, the content of conversations, messages and skills is stored encrypted (sealed.ts).
-import type { Table } from 'dexie';
-import { db, type Conversation, type MessageRecord, type ModelRecord, type StoredRow } from './schema';
+import { db, type Conversation, type MessageRecord, type ModelRecord } from './schema';
 import type { UsageRecord } from '../usage';
 import { MAX_FETCH_LOG, type FetchLogEntry } from '../fetch-log';
-import { openValue, seal, sealValue, unseal } from './sealed';
-import type { DataKey } from '../crypto/data';
 import { DATA_TABLES } from './data-tables';
 import { contentCount } from './contents';
 
@@ -23,15 +19,14 @@ export function newId(): string {
 
 // ---- conversations ----
 export async function listConversations(): Promise<Conversation[]> {
-  const stored = await Promise.all((await db().conversations.orderBy('updatedAt').reverse().toArray()).map((c) => unseal(c)));
+  const stored = await db().conversations.orderBy('updatedAt').reverse().toArray();
   return [...memConversations.values(), ...stored].sort((a, b) => b.pinned - a.pinned || b.updatedAt - a.updatedAt);
 }
 
 export async function getConversation(id: string): Promise<Conversation | undefined> {
   const mem = memConversations.get(id);
   if (mem) return mem;
-  const c = await db().conversations.get(id);
-  return c ? unseal(c) : undefined;
+  return db().conversations.get(id);
 }
 
 export async function putConversation(c: Conversation): Promise<void> {
@@ -40,7 +35,7 @@ export async function putConversation(c: Conversation): Promise<void> {
     memConversations.set(c.id, c);
     return;
   }
-  await db().conversations.put(await seal('conversations', c));
+  await db().conversations.put(c);
 }
 
 /** Delete a conversation and its messages; withItems: also the images and files made in it (see countMadeIn) */
@@ -72,7 +67,7 @@ export async function listMessages(conversationId: string): Promise<MessageRecor
   if (memConversations.has(conversationId)) {
     return [...memMessages.values()].filter((m) => m.conversationId === conversationId);
   }
-  return Promise.all((await db().messages.where('conversationId').equals(conversationId).toArray()).map((m) => unseal(m)));
+  return db().messages.where('conversationId').equals(conversationId).toArray();
 }
 
 /**
@@ -83,10 +78,10 @@ export async function listMessages(conversationId: string): Promise<MessageRecor
 export async function listHead(conversationId: string, leafId: string, n: number): Promise<{ messages: MessageRecord[]; all: boolean }> {
   if (memConversations.has(conversationId)) return { messages: await listMessages(conversationId), all: true };
   const { rows, count } = await db().transaction('r', db().messages, async () => {
-    const path = new Map<string, StoredRow<'messages'>>();
+    const path = new Map<string, MessageRecord>();
     let id: string | null = leafId;
     while (id && path.size < n && !path.has(id)) {
-      const m: StoredRow<'messages'> | undefined = await db().messages.get(id);
+      const m: MessageRecord | undefined = await db().messages.get(id);
       if (m?.conversationId !== conversationId) break;
       path.set(m.id, m);
       id = m.parentId;
@@ -96,14 +91,13 @@ export async function listHead(conversationId: string, leafId: string, n: number
     for (const m of beside) path.set(m.id, m);
     return { rows: [...path.values()], count: await db().messages.where('conversationId').equals(conversationId).count() };
   });
-  return { messages: await Promise.all(rows.map((m) => unseal(m))), all: rows.length === count };
+  return { messages: rows, all: rows.length === count };
 }
 
 export async function getMessage(id: string): Promise<MessageRecord | undefined> {
   const mem = memMessages.get(id);
   if (mem) return mem;
-  const m = await db().messages.get(id);
-  return m ? unseal(m) : undefined;
+  return db().messages.get(id);
 }
 
 /** Save a message; a temporary conversation's (its conversation saved before it) stays in memory */
@@ -116,7 +110,7 @@ export async function putMessage(m: MessageRecord): Promise<void> {
   // Search keeps the text it reads (a message saved while it reads them is the newer)
   searchIndex.set(copy.id, searchableOf(copy));
   searchOrder = null;
-  await db().messages.put(await seal('messages', copy));
+  await db().messages.put(copy);
 }
 
 // ---- Full-text search, and the files messages attach ----
@@ -196,7 +190,7 @@ export async function conversationsAttaching(fileId: string): Promise<Set<string
   return out;
 }
 
-/** Every stored message is read (decrypted with a passphrase) the first time, and kept in memory */
+/** Every stored message is read the first time, and kept in memory */
 function indexLoaded(): Promise<void> {
   searchLoad ??= loadSearchIndex().catch((e: unknown) => {
     searchLoad = null;
@@ -205,7 +199,7 @@ function indexLoaded(): Promise<void> {
   return searchLoad;
 }
 
-/** The stored messages for search and conversationsAttaching (searchable form only). Gone on lock, since the whole page is reloaded */
+/** The stored messages for search and conversationsAttaching (searchable form only) */
 const searchIndex = new Map<string, Searchable>();
 /** searchIndex newest first; null after a change, sorted again by the next search */
 let searchOrder: Searchable[] | null = null;
@@ -217,9 +211,8 @@ async function loadSearchIndex() {
   const rows = await db().messages.toArray();
   let since = performance.now();
   for (let i = 0; i < rows.length; i += 200) {
-    const opened = await Promise.all(rows.slice(i, i + 200).map((r) => unseal<MessageRecord>(r)));
     // A message saved meanwhile is already there, newer
-    for (const m of opened) if (!searchIndex.has(m.id)) searchIndex.set(m.id, searchableOf(m));
+    for (const m of rows.slice(i, i + 200)) if (!searchIndex.has(m.id)) searchIndex.set(m.id, searchableOf(m));
     if (performance.now() - since > 30) {
       await new Promise((r) => setTimeout(r, 0));
       since = performance.now();
@@ -245,16 +238,15 @@ export const usageForConversation = (conversationId: string) => db().usage.where
 /** Log a fetch, unless it was for a temporary chat; only the latest MAX_FETCH_LOG are kept */
 export async function addFetch(e: FetchLogEntry): Promise<void> {
   if (e.conversationId && temporaryIds.has(e.conversationId)) return;
-  const row = await seal('fetchLog', e);
   const log = db().fetchLog;
   await db().transaction('rw', log, async () => {
-    await log.put(row);
+    await log.put(e);
     const over = (await log.count()) - MAX_FETCH_LOG;
     if (over > 0) await log.bulkDelete(await log.orderBy('at').limit(over).primaryKeys());
   });
 }
 /** The log, newest first */
-export const listFetchLog = async (): Promise<FetchLogEntry[]> => Promise.all((await db().fetchLog.orderBy('at').reverse().toArray()).map((r) => unseal(r)));
+export const listFetchLog = (): Promise<FetchLogEntry[]> => db().fetchLog.orderBy('at').reverse().toArray();
 export const clearFetchLog = () => db().fetchLog.clear();
 
 // ---- models cache ----
@@ -273,60 +265,6 @@ export async function getSetting<T>(key: string, parse: (v: unknown) => T): Prom
   return parse((await db().settings.get(key))?.value);
 }
 export const setSetting = (key: string, value: unknown) => db().settings.put({ key, value });
-
-/**
- * Settings that hold the user's own text (the default instructions, image prompts) are stored encrypted with a
- * passphrase, like conversations, and so can be read only once unlocked; the rest stay readable before (language,
- * theme, the lock itself). These keys are resealed with the rest of the data
- */
-const sealedSettingKeys = new Set<string>();
-export function sealSettingKey(key: string) {
-  sealedSettingKeys.add(key);
-}
-export async function getSealedSetting<T>(key: string, parse: (v: unknown) => T): Promise<T> {
-  const r = await db().settings.get(key);
-  return parse(r ? await openValue(r) : undefined);
-}
-export async function setSealedSetting(key: string, value: unknown) {
-  await db().settings.put({ key, ...(await sealValue(value)) });
-}
-/** Stores a setting as its key is stored: encrypted with a passphrase when it holds the user's text, else plain */
-export const putSetting = (key: string, value: unknown) => (sealedSettingKeys.has(key) ? setSealedSetting(key, value) : setSetting(key, value));
-async function resealSettings(from: DataKey | null, to: DataKey | null) {
-  for (const key of sealedSettingKeys) {
-    const r = await db().settings.get(key);
-    if (r) await db().settings.put({ key, ...(await sealValue(await openValue(r, from), to)) });
-  }
-}
-
-// ---- Switching encryption on/off (setting / removing the passphrase) ----
-/** Rewrite every row of a table in its new form (reseal gives it), a batch at a time */
-async function resealRows<Row>(table: Table<Row, string>, reseal: (row: Row) => Promise<Row>, onProgress?: (done: number, total: number) => void): Promise<void> {
-  const rows = await table.toArray();
-  let done = 0;
-  for (let i = 0; i < rows.length; i += 200) {
-    const out = [];
-    for (const raw of rows.slice(i, i + 200)) out.push(await reseal(raw));
-    await table.bulkPut(out);
-    done += out.length;
-    onProgress?.(done, rows.length);
-  }
-}
-
-/**
- * Encrypt (to: a data key) or decrypt (to: null) all stored data in bulk.
- * from is the current key (to open already-encrypted data). If interrupted, running it again processes only the rest.
- */
-export async function resealAll(from: DataKey | null, to: DataKey | null, onProgress?: (done: number, total: number) => void): Promise<void> {
-  const d = db();
-  await resealRows(d.conversations, async (r) => seal('conversations', await unseal(r, from), to), onProgress);
-  await resealRows(d.messages, async (r) => seal('messages', await unseal(r, from), to), onProgress);
-  await resealRows(d.skills, async (r) => seal('skills', await unseal(r, from), to), onProgress);
-  await resealRows(d.fetchLog, async (r) => seal('fetchLog', await unseal(r, from), to), onProgress);
-  for (const t of DATA_TABLES) await t.reseal?.(from, to, onProgress);
-  await resealSettings(from, to);
-  clearSearchCache();
-}
 
 // ---- Delete everything ----
 export async function wipeAll(): Promise<void> {

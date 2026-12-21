@@ -6,7 +6,6 @@ import { formatDateTime } from '../../lib/i18n';
 import { Button, Icon, Spinner } from '../ui';
 import { Group, Row } from './settings-ui';
 import { t } from './messages';
-import { sentences } from '../messages';
 
 export function FolderBackupGroup() {
   if (!backsUpToFolder) return null;
@@ -16,7 +15,7 @@ export function FolderBackupGroup() {
     <Group title={t('folderBackup.title')} help={t('folderBackup.help')}>
       <Row
         label={b ? b.folder.name : t('folderBackup.none')}
-        hint={sentences(b && (b.at ? t('folderBackup.at', { time: formatDateTime(b.at) }) : t('folderBackup.notYet')), t('folderBackup.plain'))}
+        hint={b ? (b.at ? t('folderBackup.at', { time: formatDateTime(b.at) }) : t('folderBackup.notYet')) : undefined}
         control={
           <div class="flex flex-wrap justify-end gap-2">
             {b && (

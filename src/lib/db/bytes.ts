@@ -1,36 +1,12 @@
-// Bytes in storage (files' contents and thumbnails, skills' files): kept as a Blob, or with a passphrase encrypted
-// apart from their record, a chunk at a time (crypto/chunks.ts), so that reading them does not hold them whole in
-// memory. The encrypted chunks carry no type: a file's type is in its encrypted record.
-import { openChunks, sealChunks, type DataKey, type SealedChunks } from '../crypto/data';
-import type { StoredBytes } from './schema';
-import { DataLockedError } from './sealed';
-
-const copy = async (b: Blob) => new Blob([await b.arrayBuffer()], { type: b.type });
+// Bytes in storage (files' contents and thumbnails, skills' files), kept as a Blob.
 
 /**
- * Bytes in their stored form: encrypted when a key is given, else copied into memory. Never the Blob given: WebKit
- * stores a slice of a file (a zip's entry, as a backup or a skill's zip is read) as the file alone, and once it reads
- * the record back from disk (after the browser restarts), it gives the file's first bytes
+ * Bytes as they are stored: copied into memory, never the Blob given or read back. WebKit stores a slice of a file (a
+ * zip's entry, as a backup or a skill's zip is read) as the file alone, and once it reads the record back from disk
+ * (after the browser restarts) it gives the file's first bytes; and it loses the bytes of a Blob read from IndexedDB
+ * and put back into it
  */
-export async function storedBytes(data: Blob, key: DataKey | null): Promise<Blob | SealedChunks> {
-  return key ? sealChunks(key, data) : copy(data);
-}
+export const storedBytes = async (b: Blob): Promise<Blob> => new Blob([await b.arrayBuffer()], { type: b.type });
 
-/**
- * The same stored bytes, copied into memory. A record put back into the database carries this, never the Blobs read
- * from it: WebKit loses the bytes of a Blob read from IndexedDB and put back into it
- */
-export async function bytesInMemory(data: StoredBytes): Promise<StoredBytes> {
-  if (data instanceof Blob) return copy(data);
-  return { iv: data.iv, chunks: await Promise.all(data.chunks.map(copy)) };
-}
-
-/** Stored bytes back as a Blob of type `mime` */
-export async function openStored(data: StoredBytes, mime: string, key: DataKey | null): Promise<Blob> {
-  if (data instanceof Blob) return data.type === mime ? data : data.slice(0, data.size, mime);
-  if (!key) throw new DataLockedError();
-  return openChunks(key, data, mime);
-}
-
-/** Whether stored bytes are in the form a key asks for: in chunks encrypted with it, or plain without one */
-export const isStoredAs = (data: StoredBytes, from: DataKey | null, to: DataKey | null): boolean => (to ? !(data instanceof Blob) && from === to : data instanceof Blob);
+/** Stored bytes as a Blob of type `mime` */
+export const typedBytes = (data: Blob, mime: string): Blob => (data.type === mime ? data : data.slice(0, data.size, mime));

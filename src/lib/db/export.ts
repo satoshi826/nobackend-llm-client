@@ -4,7 +4,6 @@
 // API keys are never included.
 import { db, type Conversation, type MessageRecord, type Skill } from './schema';
 import { FRONTMATTER_MAX, validateSkill } from '../skills/skill';
-import { openValue, seal, unseal, type RowOf } from './sealed';
 import { DATA_TABLES, type CleanedRows } from './data-tables';
 import type { Attachment, SavedChatOptions } from './schema';
 import type { Part } from '../providers/types';
@@ -15,8 +14,6 @@ import { ensureCatalog, folderPath } from './catalog';
 import { importWorkDir } from './files';
 import { featureFields } from './message-cleaners';
 import { finiteOf, isOneOf, isRecord, stringOf, stringsOf } from '../parse';
-
-const openAll = <T extends object>(rows: RowOf<T>[]) => Promise.all(rows.map((r) => unseal(r)));
 
 export const EXPORT_FORMAT = 'nobackend-llm-client/export';
 /**
@@ -92,18 +89,17 @@ export async function exportBackup(includeBinary = false): Promise<Blob> {
     rows.forEach((r, i) => json.write((i ? ',' : '') + JSON.stringify(r, replacer)));
     json.write(']');
   };
-  // Data stored encrypted is decrypted here; the caller may encrypt the whole file with a backup password (state/data.ts)
   await ensureCatalog();
   const exported = ({ workDirId, ...c }: Conversation): ExportedConversation => ({ ...c, ...(folderPath(workDirId) ? { workDir: folderPath(workDirId) } : {}) });
-  list('conversations', (await openAll(await d.conversations.toArray())).map(exported));
-  list('messages', await openAll(await d.messages.toArray()));
-  list('skills', await openAll(await d.skills.toArray()));
+  list('conversations', (await d.conversations.toArray()).map(exported));
+  list('messages', await d.messages.toArray());
+  list('skills', await d.skills.toArray());
   for (const table of DATA_TABLES) {
     list(table.key, await table.exportRows({ includeBinary }));
   }
   // Connection settings and keys are excluded (avoids attacks that swap baseUrl via import), and what holds for this
-  // browser only (here:, a picked folder); encrypted ones opened
-  list('settings', await Promise.all((await d.settings.toArray()).filter((s) => !/^(secret|here:)/.test(String(s.key))).map(async (s) => ({ key: s.key, value: s.enc ? await openValue(s) : s.value }))));
+  // browser only (here:, a picked folder)
+  list('settings', (await d.settings.toArray()).filter((s) => !s.key.startsWith('here:')));
   json.write('}');
   const doc = json.blob('application/json');
   return media.length ? zip([{ name: BACKUP_ENTRY, data: doc }, ...media]) : doc;
@@ -156,12 +152,9 @@ export async function importAll(raw: unknown, files: ReadonlyMap<string, Blob> =
   const f = validate(raw, files);
   const d = db();
   const res: ImportResult = { conversations: 0, messages: 0, skills: 0, skipped: 0, tables: {} };
-  // Encrypt up front, outside the transaction (awaiting inside would close the transaction)
   const stored = ({ workDir: _w, ...c }: ExportedConversation): Conversation => ({ ...c, temporary: undefined });
-  const conversations = await Promise.all(f.conversations.map((c) => seal('conversations', stored(c))));
+  const conversations = f.conversations.map(stored);
   const added = new Set<string>();
-  const messages = await Promise.all(f.messages.map((m) => seal('messages', m)));
-  const skills = await Promise.all(f.skills.map((s) => seal('skills', s)));
   await d.transaction('rw', [d.conversations, d.messages, d.skills], async () => {
     for (const c of conversations) {
       if (await d.conversations.get(c.id)) {
@@ -172,7 +165,7 @@ export async function importAll(raw: unknown, files: ReadonlyMap<string, Blob> =
       added.add(c.id);
       res.conversations++;
     }
-    for (const m of messages) {
+    for (const m of f.messages) {
       if (await d.messages.get(m.id)) {
         res.skipped++;
         continue;
@@ -181,7 +174,7 @@ export async function importAll(raw: unknown, files: ReadonlyMap<string, Blob> =
       res.messages++;
     }
     // Skill names are unique. If one with the same ID or name exists, keep the local one
-    for (const s of skills) {
+    for (const s of f.skills) {
       if ((await d.skills.get(s.id)) || (await d.skills.where('name').equals(s.name).count())) {
         res.skipped++;
         continue;
@@ -195,7 +188,7 @@ export async function importAll(raw: unknown, files: ReadonlyMap<string, Blob> =
   for (const c of f.conversations) {
     if (!c.workDir || !added.has(c.id)) continue;
     const workDirId = await importWorkDir(c.workDir);
-    if (workDirId) await d.conversations.put(await seal('conversations', { ...stored(c), workDirId }));
+    if (workDirId) await d.conversations.put({ ...stored(c), workDirId });
   }
   return res;
 }

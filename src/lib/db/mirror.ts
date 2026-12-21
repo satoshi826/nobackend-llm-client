@@ -2,14 +2,10 @@
 // files) and settings; and a marker of how much was stored. Browsers clear a site's IndexedDB without
 // telling it (Chrome when space runs low, which leaves localStorage; a damaged database, recreated empty), and the
 // marker then tells the app that the database it finds empty held data, and the copy brings those back.
-// The copy holds the rows as the database stores them: with a passphrase, encrypted, with the data key wrapped by the
-// passphrase as the database keeps it. Never an API key (the key vault keeps those), never a conversation or a file.
-import type { DataKey, Sealed } from '../crypto/data';
+// The copy holds the rows as the database stores them. Never an API key (the key vault keeps those), never a
+// conversation or a file.
 import { isTextMime } from '../paths';
-import { openStored } from './bytes';
-import * as repo from './repo';
-import { db, databaseName, type SettingRecord, type StoredBytes, type StoredRow } from './schema';
-import { DATA_KEY_SETTING, openValue, unseal } from './sealed';
+import { db, databaseName, type SettingRecord, type SkillFileRecord } from './schema';
 import { putSkill } from './skills';
 import { cleanSkill } from './export';
 import { pack, unpack } from './row-json';
@@ -57,17 +53,16 @@ export function markerOf(v: unknown): Marker | null {
 /** A file of a skill not in the copy: not text, or among the largest when the copy was over its limit */
 export type LeftOut =
   | { skillId: string; file: string; why: 'binary' | 'size' }
-  /** A whole skill (its name is stored plain, with a passphrase too) */
+  /** A whole skill */
   | { skillId: string; name: string; why: 'size' };
 
 interface SettingsCopy {
-  /** The data key wrapped with the passphrase (with one): what the rows' encrypted fields open with */
-  dataKey?: unknown;
   rows: SettingRecord[];
 }
 interface SkillsCopy {
-  skills: StoredRow<'skills'>[];
-  files: StoredRow<'skillFiles'>[];
+  /** Each skill as stored, parsed when it is restored (cleanSkill), as a backup's are */
+  skills: { id: string; row: unknown }[];
+  files: SkillFileRecord[];
   left: LeftOut[];
 }
 
@@ -106,20 +101,16 @@ const packed = async (v: unknown) => JSON.stringify(await pack(v));
 // ---- Writing the copy ----
 async function settingsCopy(): Promise<string> {
   const rows = await db().settings.toArray();
-  const wrapped = fieldsOf(rows.find((r) => r.key === DATA_KEY_SETTING)?.value).wrapped;
-  return packed({ ...(wrapped ? { dataKey: wrapped } : {}), rows: rows.filter((r) => copiedSetting(r.key)) } satisfies SettingsCopy);
+  return packed({ rows: rows.filter((r) => copiedSetting(r.key)) });
 }
 
-/**
- * The skills and their text files, in at most `room` characters: the largest files are left out first, then the
- * largest skills. Reading a file's type needs the data key with a passphrase (DataLockedError while locked)
- */
+/** The skills and their text files, in at most `room` characters: the largest files are left out first, then the largest skills */
 async function skillsCopy(room: number): Promise<string> {
   const skills = await Promise.all((await db().skills.toArray()).map(async (s) => ({ id: s.id, name: s.name, json: await packed(s) })));
   const files: { skillId: string; id: string; json: string }[] = [];
   const left: LeftOut[] = [];
   for (const row of await db().skillFiles.toArray()) {
-    const { mime, bytes } = await unseal(row);
+    const { mime, bytes } = row;
     if (!isTextMime(mime)) left.push({ skillId: row.skillId, file: row.id, why: 'binary' });
     // Its base64 alone would not fit: not read at all
     else if ((bytes * 4) / 3 > room) left.push({ skillId: row.skillId, file: row.id, why: 'size' });
@@ -145,7 +136,7 @@ async function skillsCopy(room: number): Promise<string> {
 
 /**
  * Writes the given parts of the copy again from the database (the parts not given are kept as they are). Throws
- * when a part cannot be read (DataLockedError while locked) or stored (localStorage full)
+ * when a part cannot be stored (localStorage full)
  */
 export async function writeMirror(parts: Iterable<MirrorPart>) {
   const s = storage();
@@ -196,47 +187,22 @@ function readPart(part: MirrorPart): unknown {
 
 // The copy is read back from outside the database: each row is parsed as a stored row, and one that is not is left out
 
-/** Bytes as unpack gives them */
-const bytesOf = (v: unknown): Sealed | undefined => (v instanceof Uint8Array && v.buffer instanceof ArrayBuffer ? new Uint8Array(v.buffer, v.byteOffset, v.byteLength) : undefined);
-
-/** A row's encrypted fields: none, or bytes; null when they are anything else */
-function encOf(v: unknown): { enc?: Sealed } | null {
-  if (v === undefined) return {};
-  const enc = bytesOf(v);
-  return enc ? { enc } : null;
-}
-
-/** A skill file's bytes: plain, or encrypted in chunks */
-function storedBytesOf(v: unknown): StoredBytes | undefined {
-  if (v instanceof Blob) return v;
-  const f = fieldsOf(v);
-  const iv = bytesOf(f.iv);
-  const all = listOf(f.chunks);
-  const chunks = all.filter((c) => c instanceof Blob);
-  return iv && chunks.length === all.length ? { iv, chunks } : undefined;
-}
-
 function settingRowOf(v: unknown): SettingRecord[] {
   const f = fieldsOf(v);
   const key = stringOf(f.key);
-  const enc = encOf(f.enc);
-  return key === undefined || !enc ? [] : [{ key, value: f.value, ...enc }];
+  return key === undefined ? [] : [{ key, value: f.value }];
 }
 
-function skillRowOf(v: unknown): StoredRow<'skills'>[] {
-  const f = fieldsOf(v);
-  const [id, name] = [stringOf(f.id), stringOf(f.name)];
-  const [createdAt, updatedAt] = [finiteOf(f.createdAt), finiteOf(f.updatedAt)];
-  const enc = encOf(f.enc);
-  return id === undefined || name === undefined || createdAt === undefined || updatedAt === undefined || !enc ? [] : [{ ...f, id, name, createdAt, updatedAt, ...enc }];
+function skillRowOf(v: unknown): { id: string; row: unknown }[] {
+  const id = stringOf(fieldsOf(v).id);
+  return id === undefined ? [] : [{ id, row: v }];
 }
 
-function skillFileRowOf(v: unknown): StoredRow<'skillFiles'>[] {
+function skillFileRowOf(v: unknown): SkillFileRecord[] {
   const f = fieldsOf(v);
-  const [id, skillId] = [stringOf(f.id), stringOf(f.skillId)];
-  const data = storedBytesOf(f.data);
-  const enc = encOf(f.enc);
-  return id === undefined || skillId === undefined || !data || !enc ? [] : [{ ...f, id, skillId, data, ...enc }];
+  const [id, skillId, path, mime] = [stringOf(f.id), stringOf(f.skillId), stringOf(f.path), stringOf(f.mime)];
+  const data = f.data;
+  return id === undefined || skillId === undefined || path === undefined || mime === undefined || !(data instanceof Blob) ? [] : [{ id, skillId, path, mime, bytes: data.size, data }];
 }
 
 function leftOutOf(v: unknown): LeftOut[] {
@@ -250,7 +216,7 @@ function leftOutOf(v: unknown): LeftOut[] {
 
 function settingsCopyOf(v: unknown): SettingsCopy {
   const f = fieldsOf(v);
-  return { dataKey: f.dataKey, rows: listOf(f.rows).flatMap(settingRowOf) };
+  return { rows: listOf(f.rows).flatMap(settingRowOf) };
 }
 
 function skillsCopyOf(v: unknown): SkillsCopy {
@@ -263,8 +229,6 @@ export interface MirrorSummary {
   files: number;
   left: number;
   settings: number;
-  /** Encrypted with a passphrase: opening it needs that passphrase */
-  sealed: boolean;
   /** Characters it takes in localStorage */
   size: number;
 }
@@ -274,7 +238,7 @@ export function mirrorSummaryOf(v: unknown): MirrorSummary | null {
   const f = fieldsOf(v);
   const [skills, files, left, settings, size] = [f.skills, f.files, f.left, f.settings, f.size].map(finiteOf);
   if (skills === undefined || files === undefined || left === undefined || settings === undefined || size === undefined) return null;
-  return { skills, files, left, settings, sealed: f.sealed === true, size };
+  return { skills, files, left, settings, size };
 }
 
 /** What the copy holds (counts only), or null when there is none */
@@ -289,7 +253,6 @@ export function mirrorSummary(): MirrorSummary | null {
     files: skills.files.length,
     left: skills.left.length,
     settings: settings.rows.length,
-    sealed: !!settings.dataKey,
     size: raw.reduce((n, r) => n + (r?.length ?? 0), 0)
   };
 }
@@ -319,43 +282,27 @@ export function restoreResultOf(v: unknown): RestoreResult | null {
   return { skills, settings, partial, skipped: stringsOf(f.skipped) };
 }
 
-/**
- * Writes the copy back into the database, each row stored as the database stores rows now (encrypted with the data
- * key in use, or plain). An encrypted copy opens with its own data key: openKey unwraps it (the key vault, with the
- * passphrase it was wrapped with). A skill whose name is taken is skipped
- */
-export async function restoreMirror(openKey: (wrapped: unknown) => Promise<DataKey>): Promise<RestoreResult> {
+/** Writes the copy back into the database. A skill whose name is taken is skipped */
+export async function restoreMirror(): Promise<RestoreResult> {
   const settings = settingsCopyOf(readPart('settings'));
   const skills = skillsCopyOf(readPart('skills'));
-  const key = settings.dataKey ? await openKey(settings.dataKey) : null;
   const out: RestoreResult = { skills: 0, settings: 0, partial: [], skipped: [] };
 
   for (const row of settings.rows) {
     if (!copiedSetting(row.key)) continue;
-    await repo.putSetting(row.key, await openValue(row, key));
+    await db().settings.put(row);
     out.settings++;
   }
   const left = skills.left;
-  for (const row of skills.skills) {
-    // The copy is read from outside the database: its rows are parsed once opened, as a backup's are
-    const skill = cleanSkill(await unseal(row, key));
+  for (const { id, row } of skills.skills) {
+    // The copy is read from outside the database: its rows are parsed, as a backup's are
+    const skill = cleanSkill(row);
     if (!skill) continue;
     if (await db().skills.where('name').equals(skill.name).count()) {
       out.skipped.push(skill.name);
       continue;
     }
-    const files = (
-      await Promise.all(
-        skills.files
-          .filter((f) => f.skillId === row.id)
-          .map(async (f) => {
-            const file = fieldsOf(await unseal(f, key));
-            const path = stringOf(file.path);
-            const mime = stringOf(file.mime);
-            return path && mime ? [{ path, mime, data: await openStored(f.data, mime, key) }] : [];
-          })
-      )
-    ).flat();
+    const files = skills.files.filter((f) => f.skillId === id).map(({ path, mime, data }) => ({ path, mime, data }));
     try {
       await putSkill(skill, files);
     } catch {
@@ -363,7 +310,7 @@ export async function restoreMirror(openKey: (wrapped: unknown) => Promise<DataK
       continue;
     }
     out.skills++;
-    const missing = left.filter((l) => l.skillId === row.id && 'file' in l).length;
+    const missing = left.filter((l) => l.skillId === id && 'file' in l).length;
     if (missing) out.partial.push({ name: skill.name, files: missing });
   }
   for (const l of left) if ('name' in l) out.skipped.push(l.name);

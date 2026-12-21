@@ -7,7 +7,6 @@ import { platform } from '#platform';
 import type { Conversation, MessageRecord } from '../lib/db/schema';
 import { fieldsOf, stringOf } from '../lib/parse';
 import { conversations, currentId, openConversation } from './conversations';
-import { vaultState } from './keys';
 import { saveSettings, settings } from './settings';
 import { t } from './messages';
 
@@ -34,11 +33,11 @@ export function attend(convId: string, what: Attention) {
 }
 
 /**
- * What a notification says: what happened, and in which conversation, by its title; no title while a passphrase is
- * set (a lock screen may show it) nor a temporary chat's, and never what was written
+ * What a notification says: what happened, and in which conversation, by its title; no title for a temporary chat, and
+ * never what was written
  */
-export function noticeOf(what: Attention, conv: Pick<Conversation, 'title' | 'temporary'> | undefined, passphrase: boolean): { title: string; body: string } {
-  return { title: t(`attention.${what}`), body: conv && !conv.temporary && !passphrase ? conv.title : '' };
+export function noticeOf(what: Attention, conv: Pick<Conversation, 'title' | 'temporary'> | undefined): { title: string; body: string } {
+  return { title: t(`attention.${what}`), body: conv && !conv.temporary ? conv.title : '' };
 }
 
 /** One notification per conversation: a newer one replaces it */
@@ -46,7 +45,7 @@ const tagOf = (convId: string) => `conversation:${convId}`;
 
 /** Through the Service Worker where there is one (Android shows no other), else from the page */
 async function notify(convId: string, what: Attention) {
-  const { title, body } = noticeOf(what, conversations.value.find((c) => c.id === convId), vaultState.value.hasPassphrase);
+  const { title, body } = noticeOf(what, conversations.value.find((c) => c.id === convId));
   const options = { body, tag: tagOf(convId), data: { conversationId: convId }, icon: `${import.meta.env.BASE_URL}icon-192.png` };
   try {
     const reg = 'serviceWorker' in navigator ? await navigator.serviceWorker.getRegistration() : undefined;

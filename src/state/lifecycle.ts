@@ -1,4 +1,4 @@
-// Data features load once the stored data can be read (at startup, after unlocking, after an import).
+// Data features load with the stored data (at startup, after an import).
 // Features register their loaders here so app startup and backup import do not need to know them.
 const loaders: { fn: () => Promise<void>; later: boolean }[] = [];
 let later: Promise<unknown> = Promise.resolve();

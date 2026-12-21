@@ -1,5 +1,5 @@
 // What the sandbox reaches (Settings → Running code): the network chosen, and on Ask, the user's list
-// of sites. The list is the user's own data (it tells what they use), so it is sealed with a passphrase
+// of sites
 import { isSiteHost, LIBRARY_HOSTS, type SandboxNetwork, type SandboxReach, type SiteAnswer } from '../lib/sandbox/client';
 import { defineFeatureSettings } from './feature-settings';
 import { fieldsOf, stringsOf } from '../lib/parse';
@@ -10,7 +10,7 @@ function sitesOf(v: unknown): { hosts: string[] } {
   const hosts = fieldsOf(v).hosts;
   return { hosts: Array.isArray(hosts) ? stringsOf(hosts) : [...LIBRARY_HOSTS] };
 }
-export const sandboxSites = defineFeatureSettings('sandboxSites', sitesOf, { sealed: true });
+export const sandboxSites = defineFeatureSettings('sandboxSites', sitesOf);
 
 /**
  * What the sandbox reaches with `network` (the one chosen, by default; a model's: modelNetwork), with the sites given

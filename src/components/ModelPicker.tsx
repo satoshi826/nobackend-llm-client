@@ -262,7 +262,7 @@ export function ModelPicker() {
   const { modelSort: sort, modelFilters: filters } = settings.value;
   const target = modelPickerTarget.value;
   // Regenerating runs at once, so it offers only connections that can be called now; choosing a model for the chat may
-  // pick one of a locked connection (unlocked next)
+  // pick one of a connection without its key yet (set next)
   const regen = target.kind === 'regenerate';
   const provs = regen ? enabledProviders.value.filter((p) => accountInUse(p.id)) : enabledProviders.value;
   const models = visibleModels.value;

@@ -117,7 +117,7 @@ export function memoryVersions(): VersionStore {
 }
 
 /** A content's bytes as a key is made of: a mark of its kind (a text and bytes are two contents), then the bytes */
-export async function keyBytes(content: Content): Promise<Uint8Array<ArrayBuffer>> {
+async function keyBytes(content: Content): Promise<Uint8Array<ArrayBuffer>> {
   const body = typeof content === 'string' ? new TextEncoder().encode(content) : new Uint8Array(await content.arrayBuffer());
   const out = new Uint8Array(body.length + 1);
   out[0] = typeof content === 'string' ? 0x74 : 0x62;
@@ -126,7 +126,7 @@ export async function keyBytes(content: Content): Promise<Uint8Array<ArrayBuffer
 }
 
 /** A key as text: base64url without padding */
-export const keyText = (digest: ArrayBuffer): string =>
+const keyText = (digest: ArrayBuffer): string =>
   btoa(String.fromCharCode(...new Uint8Array(digest)))
     .replaceAll('+', '-')
     .replaceAll('/', '_')

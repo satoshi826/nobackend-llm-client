@@ -1,5 +1,5 @@
-// Stored rows as JSON, for the copies kept apart from the database (mirror.ts, folder-copy.ts): bytes (encrypted
-// fields, contents) as base64, and back
+// Stored rows as JSON, for the copies kept apart from the database (mirror.ts, folder-copy.ts): bytes (contents)
+// as base64, and back
 import { fromBase64, toBase64 } from '../base64';
 import { isRecord } from '../parse';
 

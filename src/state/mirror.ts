@@ -9,10 +9,7 @@ import { onTableWrite } from '../lib/db/changes';
 import { clearMirror, countsOf, countsTotal, markerOf, MIRRORED_TABLES, mirrorSummary, mirrorSummaryOf, openedAnew, readStored, restoreMirror, restoreResultOf, storedCounts, writeMarker, writeMirror, writeStored, type Counts, type Marker, type MirrorPart, type MirrorSummary, type RestoreResult } from '../lib/db/mirror';
 import { appendLog, dbEventOf, readLog, setLogBuild, type DbEvent } from '../lib/db/db-log';
 import { databaseName } from '../lib/db/schema';
-import { DataLockedError } from '../lib/db/sealed';
-import { importDataKey } from '../lib/crypto/data';
 import { noteError } from '../lib/error-log';
-import { vault } from '../lib/vault/client';
 import { registerDataLoader } from './lifecycle';
 import { tabState } from './tab';
 import { APP_BUILD } from './version';
@@ -191,9 +188,7 @@ function flush(): Promise<void> {
     try {
       if (parts.length) await writeMirror(parts);
     } catch (e) {
-      // Locked: written once unlocked (the data loader below)
-      if (e instanceof DataLockedError) for (const p of parts) dirty.add(p);
-      else noteError({ source: 'mirror', message: messageOf(e) });
+      noteError({ source: 'mirror', message: messageOf(e) });
     }
     try {
       if (marker) await writeMarker();
@@ -207,7 +202,7 @@ function flush(): Promise<void> {
 /** Writes what is waiting to be written now (before a reload) */
 export const flushStoredData = () => (timer === undefined ? writing : flush());
 
-/** Everything once the data can be read: at start (after unlocking), and after a backup is imported */
+/** Everything once the data is loaded: at start, and after a backup is imported */
 function writeAll() {
   for (const p of ALL_PARTS) dirty.add(p);
   markerDirty = true;
@@ -216,11 +211,11 @@ function writeAll() {
 registerDataLoader(writeAll, { later: true });
 
 /**
- * Puts the copy back into the database (an encrypted one opens with the key vault, unlocked with the passphrase it
- * was made with), then reloads, so every setting and list takes it up; the notice then tells what came back
+ * Puts the copy back into the database, then reloads, so every setting
+ * and list takes it up; the notice then tells what came back
  */
 export async function restoreCopy() {
-  const restored = await restoreMirror(async (wrapped) => importDataKey(await vault.dataKey('unwrap-data-key', wrapped)));
+  const restored = await restoreMirror();
   const lost = loss.value;
   if (lost) writeStored('lost', { ...lost, restored } satisfies Loss);
   location.reload();

@@ -43,15 +43,13 @@ describe('setup before sending', () => {
     expect(shownSetup.value).toBeNull();
   });
 
-  it('follows a key set from there with the passphrase offer, which never holds a message back', async () => {
+  it('goes back to the conversation once the key is set from there', async () => {
     await openConversation('a');
     needsSetup();
-    keyInfos.value = { venice: { present: true, encrypted: false, locked: false } };
+    keyInfos.value = { venice: { present: true } };
     settings.value = { ...settings.value, enabledProviders: ['venice'] };
-    expect(shownSetup.value).toBe('passphrase');
-    expect(needsSetup()).toBe(false);
-    settings.value = { ...settings.value, passphrasePrompted: true };
     expect(shownSetup.value).toBeNull();
+    expect(needsSetup()).toBe(false);
   });
 
   it('asks the same way when the user regenerates an answer or sends an edited message, and sends nothing', async () => {

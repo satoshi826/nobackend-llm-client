@@ -1,13 +1,10 @@
 // Every write keeps a version: a file keeps its latest few (three unless the user chose otherwise), each content once by
-// its key; lowering the number lets the older ones go, a file purged takes its own with it. With a passphrase the
-// contents and what a version says are encrypted, and its key tells nothing of the content.
+// its key; lowering the number lets the older ones go, a file purged takes its own with it.
 import 'fake-indexeddb/auto';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from './schema';
 import { resetCatalog } from './catalog';
-import { setDataKey } from './sealed';
-import { generateDataKey } from '../crypto/data';
-import { changeFiles, createBytes, createFile, deleteFiles, filesTable, getFile, keepVersions, newFile, readVersion, setContent, setText, trimVersions, VERSIONS_KEPT } from './files';
+import { changeFiles, createBytes, createFile, deleteFiles, getFile, keepVersions, newFile, readVersion, setContent, setText, trimVersions, VERSIONS_KEPT } from './files';
 import { purgeTrash } from './trash';
 import { contentKey } from '../vfs/version-rules';
 
@@ -24,7 +21,6 @@ beforeEach(async () => {
   resetCatalog();
   keepVersions(VERSIONS_KEPT);
 });
-afterEach(() => setDataKey(null));
 
 describe('versions of a file', () => {
   it('keeps the latest three, the one before the current among them, and lets older ones go', async () => {
@@ -93,33 +89,14 @@ describe('versions of a file', () => {
     expect(await db().versionData.count()).toBe(0);
   });
 
-  it('with a passphrase, are encrypted and keyed by a hash no one without the data key can check', async () => {
-    setDataKey(await generateDataKey());
-    await note('secret text');
-    await setText('n', 'more', 'model');
-    const [row] = await db().versionData.toArray();
-    expect(JSON.stringify(row)).not.toContain('secret');
-    expect(row!.id).not.toBe(await contentKey('secret text'));
-    const version = await db().versions.where('fileId').equals('n').first();
-    expect(Object.keys(version!).sort()).toEqual(['at', 'enc', 'fileId', 'id', 'key']);
-    expect(await readVersion('n', await previousAt('n'))).toBe('secret text');
-  });
-
-  it('keep their keys when the passphrase is set or removed, so a content is still stored once', async () => {
+  it('are keyed by their content, so a content is stored once', async () => {
     keepVersions(10);
     await note('same');
     await setText('n', 'other', 'model');
-    const key = await generateDataKey();
-    setDataKey(key);
-    await filesTable.reseal?.(null, key);
-    resetCatalog();
     await setText('n', 'same', 'model');
     await setText('n', 'third', 'model');
     expect(await db().versionData.count()).toBe(2);
-    setDataKey(null);
-    await filesTable.reseal?.(key, null);
-    resetCatalog();
+    expect((await db().versionData.toArray()).map((r) => r.id).sort()).toEqual([await contentKey('other'), await contentKey('same')].sort());
     expect(await readVersion('n', await previousAt('n'))).toBe('same');
-    expect(JSON.stringify(await db().versionData.toArray())).toContain('other');
   });
 });

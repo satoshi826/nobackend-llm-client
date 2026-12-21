@@ -49,8 +49,8 @@ export const visibleModels = computed(() => {
 });
 
 /**
- * Whether an account can be used now. A connection: turned on, and its key unlocked (or it needs none). A service
- * (web search, ...): its key is set and unlocked. Every feature asks this, so a connection turned off is used nowhere
+ * Whether an account can be used now. A connection: turned on, and its key set (or it needs none). A service
+ * (web search, ...): its key is set. Every feature asks this, so a connection turned off is used nowhere
  */
 export function accountInUse(id: string): boolean {
   const p = providers.value.find((x) => x.id === id);

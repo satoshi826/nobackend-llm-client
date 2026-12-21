@@ -2,15 +2,13 @@
 // database, so times that read the database say more by how they grow than by their size). Skipped by `npm test`;
 // writes the median of 5 runs (after one not counted) of each, in ms, as a Markdown table to the file it is given:
 //   VFS_BENCH=tmp/perf/vfs.md npx vitest run src/perf/vfs.bench.test.ts
-// Loading the catalog from what is stored (plain, and with a passphrase), resolving paths, listing a folder, moving a
+// Loading the catalog from what is stored, resolving paths, listing a folder, moving a
 // top folder with a deep subtree, 500 changes at once, and a change heard by 100 listeners; and the tree alone, in
 // memory. The files lie in 10 top folders, each with 10 folders three deep.
 import 'fake-indexeddb/auto';
 import { writeFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, it } from 'vitest';
 import { db, PREVIEW_CHARS } from '../lib/db/schema';
-import { seal, setDataKey } from '../lib/db/sealed';
-import { generateDataKey, type DataKey } from '../lib/crypto/data';
 import { allFiles, atPath, ensureCatalog, folderAt, resetCatalog, tree, userFs, withTakenPaths } from '../lib/db/catalog';
 import { createFile, newFile, setText } from '../lib/db/files';
 import { moveFolder } from '../lib/db/paths';
@@ -81,19 +79,17 @@ function nodesOf(n: number): Node[] {
   return out;
 }
 
-async function store(n: number, key: DataKey | null) {
+async function store(n: number) {
   await Promise.all(db().tables.map((t) => t.clear()));
-  setDataKey(key);
-  const nodes = nodesOf(n);
-  await db().nodes.bulkPut(await Promise.all(nodes.map((x) => seal('nodes', x, key))));
-  await db().fileData.put(await seal('fileData', { id: 'f0:current', fileId: 'f0', text: '# Notes 0' }, key));
+  await db().nodes.bulkPut(nodesOf(n));
+  await db().fileData.put({ id: 'f0:current', fileId: 'f0', text: '# Notes 0' });
   resetCatalog();
   await ensureCatalog();
 }
 
 for (const n of SIZES) {
   describe.runIf(process.env.VFS_BENCH)(`${n} files`, () => {
-    beforeAll(() => store(n, null));
+    beforeAll(() => store(n));
     bench('load the catalog (read, build the tree and its paths)', n, async () => {
       resetCatalog();
       await ensureCatalog();
@@ -131,14 +127,6 @@ for (const n of SIZES) {
       const stops = Array.from({ length: 100 }, () => onFilesChange(() => {}));
       await setText('f0', `# Notes 0 ${Math.random()}`, 'user');
       for (const stop of stops) stop();
-    });
-  });
-
-  describe.runIf(process.env.VFS_BENCH)(`${n} files, with a passphrase`, () => {
-    beforeAll(async () => store(n, await generateDataKey()));
-    bench('load the catalog with a passphrase (read, decrypt, build the tree and its paths)', n, async () => {
-      resetCatalog();
-      await ensureCatalog();
     });
   });
 

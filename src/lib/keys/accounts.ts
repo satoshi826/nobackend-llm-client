@@ -88,20 +88,8 @@ export function providerConfigOf(id: string): ProviderConfig | undefined {
 
 /** Key status (what the vault tells the app; never the key itself) */
 export interface KeyStatus {
+  /** A key is stored that requests can carry */
   present: boolean;
-  /** Stored encrypted with the passphrase */
-  encrypted: boolean;
-  locked: boolean;
 }
 
-export const EMPTY_KEY_STATUS: KeyStatus = { present: false, encrypted: false, locked: false };
-
-/** State of the whole vault (the vault has a single passphrase) */
-export interface VaultState {
-  hasPassphrase: boolean;
-  locked: boolean;
-  /** ID that changes every time the passphrase is set or changed (tells the app to rewrap its data key). Not a secret */
-  passphraseId: string | null;
-}
-
-export const EMPTY_VAULT_STATE: VaultState = { hasPassphrase: false, locked: false, passphraseId: null };
+export const EMPTY_KEY_STATUS: KeyStatus = { present: false };

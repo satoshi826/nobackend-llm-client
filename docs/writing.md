@@ -41,8 +41,6 @@ Natural mainland UI wording, full-width punctuation, and a half-width space betw
 | 接続先 | provider | 服务商 |
 | API キー | API key | API 密钥 |
 | キー金庫 | key vault | 密钥保险库 |
-| パスフレーズ | passphrase | 口令 |
-| 解錠 / ロック | unlock / lock | 解锁 / 锁定 |
 | モデル | model | 模型 |
 | スキル | skill | 技能 |
 | ファイル | file | 文件 |

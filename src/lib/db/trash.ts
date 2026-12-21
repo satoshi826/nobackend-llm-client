@@ -4,10 +4,8 @@
 // restoring puts it back with its id (files.ts restoreFile). A temporary chat's files never come here, and backups
 // leave the trash out.
 import { db, type TrashRecord } from './schema';
-import { seal, unseal } from './sealed';
-import { readContent, resealContents } from './contents';
+import { readContent } from './contents';
 import { kindOfMime, type FileKind } from './catalog';
-import type { DataKey } from '../crypto/data';
 import type { Content } from '../vfs/store';
 
 /** How long a deleted file stays in the trash */
@@ -33,11 +31,11 @@ const entryOf = ({ id, path, at, node }: TrashRecord): TrashEntry => {
   return { id, path, at, kind: kindOfMime(node.mime), bytes: node.bytes, ...(conversationId ? { conversationId } : {}), ...(messageId ? { messageId } : {}) };
 };
 
-/** The rows of these files (all when none are named), opened, but those of files that are in the files again (a backup brought one back) */
+/** The rows of these files (all when none are named), but those of files that are in the files again (a backup brought one back) */
 async function rows(ids?: string[]): Promise<TrashRecord[]> {
   const stored = ids ? (await db().trash.bulkGet(ids)).filter((r) => !!r) : await db().trash.toArray();
   const live = await db().nodes.bulkGet(stored.map((r) => r.id));
-  return Promise.all(stored.filter((_, i) => !live[i]).map((r) => unseal(r)));
+  return stored.filter((_, i) => !live[i]);
 }
 
 /** Every file in the trash, the most recently deleted first */
@@ -77,18 +75,4 @@ export async function purgeTrash(ids: string[]): Promise<TrashEntry[]> {
   // Their versions go after them: a stop between leaves versions of no file, never a file without its contents
   if (dead.length) await (await import('./versions')).dropVersions(dead);
   return gone;
-}
-
-/** Encrypt (to: a key) or decrypt (to: null) the trash, each file with its contents; a file in the files again leaves it (its contents are the file's) */
-export async function resealTrash(from: DataKey | null, to: DataKey | null): Promise<void> {
-  const stored = await db().trash.toArray();
-  const live = await db().nodes.bulkGet(stored.map((r) => r.id));
-  for (const [i, raw] of stored.entries()) {
-    if (live[i]) {
-      await leaveTrash(raw.id);
-      continue;
-    }
-    const rec = await seal('trash', await unseal(raw, from), to);
-    await resealContents(raw.id, from, to, () => db().trash.put(rec));
-  }
 }

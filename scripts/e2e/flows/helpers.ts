@@ -81,10 +81,10 @@ export const sentMessages = (r: Request) =>
 
 export const vault = (page: Page, title: string) => page.frameLocator(`iframe[title="${title}"]`);
 
-/** First run: choose Venice, save the mock key in the key vault, and skip the passphrase; a11y, when given, checks each step */
+/** First run: choose Venice and save the mock key in the key vault; a11y, when given, checks each step */
 export const addVenice = (page: Page, a11y?: FlowContext['a11y']) => addFirstProvider(page, /Venice\.ai/, 'mock-key', a11y);
 
-/** First run: choose a provider, save its mock key in the key vault, and skip the passphrase */
+/** First run: choose a provider and save its mock key in the key vault */
 export async function addFirstProvider(page: Page, name: RegExp, key: string, a11y?: FlowContext['a11y']) {
   await page.getByRole('button', { name }).click();
   const keys = vault(page, 'Key settings');
@@ -92,11 +92,8 @@ export async function addFirstProvider(page: Page, name: RegExp, key: string, a1
   await a11y?.('key entry');
   await keys.getByRole('textbox').fill(key);
   await keys.getByRole('button', { name: /save/i }).click();
-  // The vault's form above Later, drawn: its frame takes its height then, which moves Later
-  await vault(page, 'Key protection').getByRole('textbox').first().waitFor();
-  await a11y?.('passphrase offer');
-  await page.getByRole('button', { name: 'Later' }).click();
-  await page.getByRole('button', { name: 'Later' }).waitFor({ state: 'detached' });
+  await page.locator('iframe[title="Key settings"]').waitFor({ state: 'detached' });
+  await composer(page).waitFor();
 }
 
 /**
@@ -229,13 +226,9 @@ export async function pickFiles(page: Page, open: () => Promise<void>, files: Pa
   await (await chooser).setFiles(files);
 }
 
-/** Imports a backup in Settings → Privacy and data (asking for its password when it has one) */
-export async function importBackup(page: Page, file: string, password?: string) {
+/** Imports a backup in Settings → Privacy and data */
+export async function importBackup(page: Page, file: string) {
   await pickFiles(page, () => page.getByRole('button', { name: 'Import', exact: true }).click(), file);
-  if (password) {
-    await page.getByLabel('Backup password').fill(password);
-    await page.getByRole('button', { name: 'Decrypt and import' }).click();
-  }
   await page.getByText(/^Imported conversations: 1\b/).waitFor();
 }
 

@@ -47,7 +47,7 @@ function fakeDocument() {
   };
 }
 
-const READY: FromVault = { type: 'status', providers: {}, vault: { hasPassphrase: false, locked: false, passphraseId: null } };
+const READY: FromVault = { type: 'status', providers: {} };
 
 /** A fresh client (the connection is one per page), with the failure class of that module graph */
 async function load() {
@@ -214,16 +214,16 @@ describe('connecting to the key vault', () => {
   it('passes each status the vault sends to the listeners, until they stop listening', async () => {
     const { vault } = await load();
     const seen: unknown[] = [];
-    const stop = vault.onStatus((providers, state) => seen.push({ providers, state }));
+    const stop = vault.onStatus((providers) => void seen.push(providers));
     let push!: (m: FromVault) => void;
     greeting = (v) => {
       push = v.send;
       v.send(READY);
     };
     await vault.requestStatus();
-    const locked: FromVault = { type: 'status', providers: { venice: { present: true, encrypted: true, locked: true } }, vault: { hasPassphrase: true, locked: true, passphraseId: 'p1' } };
-    push(locked);
-    await vi.waitFor(() => expect(seen).toContainEqual({ providers: locked.providers, state: locked.vault }));
+    const providers = { venice: { present: true } };
+    push({ type: 'status', providers });
+    await vi.waitFor(() => expect(seen).toContainEqual(providers));
     stop();
     const before = seen.length;
     push(READY);
@@ -233,27 +233,17 @@ describe('connecting to the key vault', () => {
 });
 
 describe('the vault’s own operations', () => {
-  it('wraps and unwraps the data key, and fails with the vault’s message when it refuses', async () => {
-    answer = (m, v) => {
-      if (m.type === 'wrap-data-key') v.send({ type: 'result', id: m.id, ok: true, value: { wrapped: m.raw } });
-      if (m.type === 'unwrap-data-key') v.send({ type: 'result', id: m.id, ok: false, message: 'locked' });
-    };
-    const { vault } = await load();
-    expect(await vault.dataKey('wrap-data-key', 'raw-key')).toEqual({ wrapped: 'raw-key' });
-    await expect(vault.dataKey('unwrap-data-key', { wrapped: 'x' })).rejects.toThrow('locked');
-  });
-
-  it('waits for the vault to confirm a lock, and fails instead of waiting forever when it never does', async () => {
+  it('waits for the vault to confirm deleting every key, and fails instead of waiting forever when it never does', async () => {
     let confirm = true;
     answer = (m, v) => {
-      if (m.type === 'lock' && confirm) v.send({ type: 'ack', id: m.id });
+      if (m.type === 'clear-all' && confirm) v.send({ type: 'ack', id: m.id });
     };
     const { vault } = await load();
-    await expect(vault.command('lock')).resolves.toBeUndefined();
+    await expect(vault.clearAll()).resolves.toBeUndefined();
 
     confirm = false;
     vi.useFakeTimers();
-    const p = failure(vault.command('lock'));
+    const p = failure(vault.clearAll());
     await vi.advanceTimersByTimeAsync(15_000);
     expect(await p).toEqual(new Error(t('vaultFailed')));
   });

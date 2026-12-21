@@ -1,9 +1,6 @@
 import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it } from 'vitest';
-import { generateDataKey } from '../crypto/data';
-import { setDataKey } from './sealed';
 import { db, type Skill } from './schema';
-import * as repo from './repo';
 import { deleteSkill, listSkillFiles, listSkills, putSkill, readSkillFileData } from './skills';
 import { BACKUP_ZIP_LIMITS, EXPORT_VERSION, exportBackup, importBackup } from './export';
 import { unzip } from '../zip';
@@ -13,7 +10,6 @@ const skill = (id: string, name = id): Skill => ({ id, name, description: 'Fills
 const text = (path: string, s: string, mime = 'text/markdown') => ({ path, mime, data: new Blob([s], { type: mime }) });
 
 afterEach(async () => {
-  setDataKey(null);
   await Promise.all(db().tables.map((t) => t.clear()));
 });
 
@@ -57,32 +53,7 @@ describe('skill files', () => {
     expect((await db().skillFiles.toArray()).map((r) => r.skillId)).toEqual(['s2']);
   });
 
-  it('with a passphrase keeps path, type and size encrypted and the bytes too; reseal round-trips', async () => {
-    const key = await generateDataKey();
-    setDataKey(key);
-    await putSkill(skill('s1'), [text('secret/plan.md', '秘密の計画')]);
-    const [row] = await db().skillFiles.toArray();
-    expect(Object.keys(row!).sort()).toEqual(['data', 'enc', 'id', 'skillId']);
-    expect(row!.data).not.toBeInstanceOf(Blob);
-    expect(JSON.stringify(row)).not.toContain('plan.md');
-    const [f] = await listSkillFiles('s1');
-    expect(f).toMatchObject({ path: 'secret/plan.md', mime: 'text/markdown', bytes: 15 });
-    expect(await (await readSkillFileData(f!.id))!.text()).toBe('秘密の計画');
-    // Locked: nothing can be read
-    setDataKey(null);
-    await expect(listSkillFiles('s1')).rejects.toThrow();
-    // Removing the passphrase decrypts it, setting one again encrypts it
-    await repo.resealAll(key, null);
-    const plain = (await db().skillFiles.toArray())[0]!;
-    expect(plain).toMatchObject({ path: 'secret/plan.md', bytes: 15 });
-    expect(plain.data).toBeInstanceOf(Blob);
-    await repo.resealAll(null, key);
-    setDataKey(key);
-    expect(await (await readSkillFileData(f!.id))!.text()).toBe('秘密の計画');
-  });
-
-  it('goes into a backup as zip entries and comes back, also encrypted at rest; never onto another skill', async () => {
-    setDataKey(await generateDataKey());
+  it('goes into a backup as zip entries and comes back; never onto another skill', async () => {
     await putSkill(skill('s1', 'forms'), [text('reference/a.md', '# A'), { path: 'assets/x.png', mime: 'image/png', data: new Blob([new Uint8Array([137, 80, 0, 1])]) }]);
     const backup = await exportBackup();
     const entries = await unzip(backup, BACKUP_ZIP_LIMITS);

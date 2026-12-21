@@ -4,7 +4,6 @@
 // copy is restored or declined, and declining, which gives the copy up, is confirmed first
 import { useState } from 'preact/hooks';
 import { formatNumber } from '../../lib/i18n';
-import { dataLock } from '../../state/lock';
 import { closeLoss, loss, restoreCopy } from '../../state/mirror';
 import { showToast } from '../../state/ui';
 import { askConfirm } from '../ConfirmDialog';
@@ -23,8 +22,6 @@ export function LossNote() {
   const list = (items: string[]) => items.join(t('loss.sep'));
   const r = l.restored;
   const copy = l.copy && l.copy.skills + l.copy.settings > 0 ? l.copy : null;
-  // An encrypted copy opens with the data key the vault unwraps: the passphrase it was made with, unlocked here
-  const canOpen = !copy?.sealed || dataLock.value === 'unlocked';
   const restore = async () => {
     setBusy(true);
     try {
@@ -61,11 +58,6 @@ export function LossNote() {
               <p>{t('loss.what', { conversations: n(l.before.conversations), skills: n(l.before.skills), files: n(l.before.files) })}</p>
               <p>{copy ? t('loss.copy', { skills: n(copy.skills) }) : t('loss.noCopy')}</p>
               {canPickFolder && <p>{t('loss.folder')}</p>}
-              {copy && !canOpen && (
-                <p>
-                  <WithSettingsLink text={t('loss.sealed')} label={t('onb.settingsLink')} tab="connections" />
-                </p>
-              )}
             </>
           )}
           <div class="flex flex-wrap items-center gap-x-3 gap-y-2 pt-2">
@@ -75,14 +67,14 @@ export function LossNote() {
               </Button>
             ) : (
               <>
-                {copy && canOpen && (
+                {copy && (
                   <Button variant="primary" disabled={busy} onClick={() => void restore()}>
                     {busy ? <Spinner class="size-4" /> : <Icon name="history" />}
                     {t('loss.restore')}
                   </Button>
                 )}
                 {canPickFolder && (
-                  <Button variant={copy && canOpen ? 'outline' : 'primary'} disabled={busy} onClick={() => void restoreFromFolder()}>
+                  <Button variant={copy ? 'outline' : 'primary'} disabled={busy} onClick={() => void restoreFromFolder()}>
                     <Icon name="folder" />
                     {tc('app.restoreFolder')}
                   </Button>

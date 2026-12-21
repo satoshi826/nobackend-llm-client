@@ -2,10 +2,8 @@ import Dexie, { type Table } from 'dexie';
 import type { ChatMessage, ModelInfo, ProviderError } from '../providers/types';
 import type { UsageRecord } from '../usage';
 import type { FetchLogEntry } from '../fetch-log';
-import type { Sealed, SealedChunks } from '../crypto/data';
 import { tableWritten } from './changes';
 import { noteDbEvent, watchedIndexedDB } from './db-log';
-import type { SealedRow, SealedTable } from './sealed';
 import type { FileNode, Node, Stamp } from '../vfs/types';
 import type { Version } from '../vfs/versions';
 
@@ -59,7 +57,7 @@ export interface MessageRecord extends ChatMessage {
   error?: MessageError;
   /** Compaction node: the conversation up to coversUntilId is replaced by summary when sending */
   compaction?: { summary: string; coversUntilId: string; count: number; model?: string; auto?: boolean };
-  /** Reply suggestions (made after an answer; encrypted along with the conversation) */
+  /** Reply suggestions (made after an answer) */
   suggestions?: string[];
   /** Skills the user picked in the input box (body saved as of sending, so regeneration sends the same content) */
   skills?: { name: string; body: string }[];
@@ -141,10 +139,7 @@ export interface FileRecord {
   thumbOf?: number;
 }
 
-/**
- * A file or folder of /user as stored (lib/vfs/types.ts Node). With a passphrase everything but its id and times is
- * encrypted: its folder, name and kind too, so the tree's shape is not in the clear
- */
+/** A file or folder of /user as stored (lib/vfs/types.ts Node) */
 export type NodeRecord = Node;
 
 /** Characters of a text file kept in its record, for cards and lists */
@@ -166,15 +161,12 @@ export function approxBytes(v: unknown): number {
   return n;
 }
 
-/**
- * A file's current content (`<fileId>:current`) or its thumbnail (`<fileId>:thumb`). With a passphrase a text is
- * encrypted with the record (enc), and bytes apart, in chunks
- */
+/** A file's current content (`<fileId>:current`) or its thumbnail (`<fileId>:thumb`) */
 export type FileData =
   /** A text file's content */
   | { id: string; fileId: string; text: string }
   /** Any other file's content, or a thumbnail */
-  | { id: string; fileId: string; data: StoredBytes };
+  | { id: string; fileId: string; data: Blob };
 
 /** A version of a file (lib/vfs/versions.ts), by `<fileId>:<at>` */
 export interface VersionRecord extends Version {
@@ -182,10 +174,10 @@ export interface VersionRecord extends Version {
 }
 
 /**
- * A content a version names, once by its key (a keyed hash of it: lib/db/versions.ts), kept from when it
- * stops being a file's current content. With a passphrase as a file's content is encrypted
+ * A content a version names, once by its key (its SHA-256: lib/vfs/version-rules.ts), kept from when it stops being a
+ * file's current content
  */
-export type VersionData = { id: string; text: string } | { id: string; data: StoredBytes };
+export type VersionData = { id: string; text: string } | { id: string; data: Blob };
 
 /**
  * A file of /user in the trash: its node as it was, its path then, and when it was put there (lib/db/trash.ts). Its
@@ -217,28 +209,20 @@ export interface Skill {
   builtin?: boolean;
 }
 
-/**
- * A file of a skill (scripts/fill.js, reference/forms.md), at a path inside the skill's folder (lib/skills/files.ts).
- * With a passphrase its path, type and size are encrypted (enc), and data holds its bytes encrypted apart
- */
+/** A file of a skill (scripts/fill.js, reference/forms.md), at a path inside the skill's folder (lib/skills/files.ts) */
 export interface SkillFileRecord {
   id: string;
   skillId: string;
   path: string;
   mime: string;
   bytes: number;
-  data: StoredBytes;
+  data: Blob;
 }
 
 export interface SettingRecord {
   key: string;
-  /** The value, or (a setting that holds the user's text, with a passphrase) enc instead */
-  value?: unknown;
-  enc?: Sealed;
+  value: unknown;
 }
-
-/** Bytes as stored (lib/db/bytes.ts): plain, or encrypted in chunks */
-export type StoredBytes = Blob | SealedChunks;
 
 export interface ModelRecord extends ModelInfo {
   fetchedAt: number;
@@ -260,37 +244,20 @@ export interface PythonFileRecord {
   at: number;
 }
 
-/** The record each sealed table holds */
-interface SealedRecords {
-  conversations: Conversation;
-  messages: MessageRecord;
-  skills: Skill;
-  skillFiles: SkillFileRecord;
-  nodes: NodeRecord;
-  fileData: FileData;
-  versions: VersionRecord;
-  versionData: VersionData;
-  trash: TrashRecord;
-  fetchLog: FetchLogEntry;
-}
-
-/** A row of a sealed table as stored: its type shows the plain fields only (unseal gives the record) */
-export type StoredRow<Tb extends SealedTable> = SealedRow<Tb, SealedRecords[Tb]>;
-
 export class AppDB extends Dexie {
-  conversations!: Table<StoredRow<'conversations'>, string>;
-  messages!: Table<StoredRow<'messages'>, string>;
+  conversations!: Table<Conversation, string>;
+  messages!: Table<MessageRecord, string>;
   models!: Table<ModelRecord, [string, string]>;
   settings!: Table<SettingRecord, string>;
-  skills!: Table<StoredRow<'skills'>, string>;
-  skillFiles!: Table<StoredRow<'skillFiles'>, string>;
+  skills!: Table<Skill, string>;
+  skillFiles!: Table<SkillFileRecord, string>;
   usage!: Table<UsageRecord, string>;
-  nodes!: Table<StoredRow<'nodes'>, string>;
-  fileData!: Table<StoredRow<'fileData'>, string>;
-  versions!: Table<StoredRow<'versions'>, string>;
-  versionData!: Table<StoredRow<'versionData'>, string>;
-  trash!: Table<StoredRow<'trash'>, string>;
-  fetchLog!: Table<StoredRow<'fetchLog'>, string>;
+  nodes!: Table<NodeRecord, string>;
+  fileData!: Table<FileData, string>;
+  versions!: Table<VersionRecord, string>;
+  versionData!: Table<VersionData, string>;
+  trash!: Table<TrashRecord, string>;
+  fetchLog!: Table<FetchLogEntry, string>;
   python!: Table<PythonFileRecord, string>;
 
   constructor(name = 'nobackend-llm-client') {

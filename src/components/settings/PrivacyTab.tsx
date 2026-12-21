@@ -1,7 +1,6 @@
 // Settings → プライバシーとデータ: destinations, storage, backups, deleting keys and everything, the fetch log
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { BackupPasswordNeeded, downloadExport, binaryUsage, importFromFile, storageBreakdown, wipeEverything, type StorageBreakdown } from '../../state/data';
-import { vaultState } from '../../state/keys';
+import { downloadExport, binaryUsage, importFromFile, storageBreakdown, wipeEverything, type StorageBreakdown } from '../../state/data';
 import { enabledProviders, hostOfProvider } from '../../state/models';
 import { saveSettings, settings } from '../../state/settings';
 import { showToast } from '../../state/ui';
@@ -16,7 +15,7 @@ import { KeepDataGroup } from './KeepDataGroup';
 import { FolderBackupGroup } from './FolderBackupGroup';
 import { FetchLogGroup } from './FetchLogGroup';
 
-import { Button, HelpTip, Icon, Spinner, TextField } from '../ui';
+import { Button, HelpTip, Icon, Spinner } from '../ui';
 import { Group, Row, ToggleRow } from './settings-ui';
 import { t } from './messages';
 import { sentences, t as tc } from '../messages';
@@ -34,26 +33,17 @@ export function PrivacyTab() {
   const fileRef = useRef<HTMLInputElement>(null);
   const [usage, setUsage] = useState<{ used: number; quota: number } | null>(null);
   const kept = dataKept.value;
-  // Encrypted backups: on by default when the vault has a passphrase
-  const [encrypt, setEncrypt] = useState(vaultState.value.hasPassphrase);
-  const [pw1, setPw1] = useState('');
-  const [pw2, setPw2] = useState('');
   const [busy, setBusy] = useState(false);
-  const [pendingFile, setPendingFile] = useState<File | null>(null);
-  const [importPw, setImportPw] = useState('');
-  const doImport = async (f: File, password?: string) => {
+  const doImport = async (f: File) => {
     try {
-      const r = await importFromFile(f, password);
-      setPendingFile(null);
-      setImportPw('');
+      const r = await importFromFile(f);
       const items = [t('privacy.importItemConversations', { n: formatNumber(r.conversations) })];
       if (r.skills) items.push(t('privacy.importItemSkills', { n: formatNumber(r.skills) }));
       if (r.tables.files) items.push(t('privacy.importItemFiles', { n: formatNumber(r.tables.files) }));
       const list = items.join(t('privacy.importItemSep'));
       showToast(r.skipped ? t('privacy.importedSkipped', { items: list, skipped: formatNumber(r.skipped) }) : t('privacy.imported', { items: list }));
     } catch (err) {
-      if (err instanceof BackupPasswordNeeded) setPendingFile(f);
-      else showToast(messageOf(err), 'error');
+      showToast(messageOf(err), 'error');
     }
   };
   const [binUsage, setBinUsage] = useState<{ count: number; bytes: number } | null>(null);
@@ -117,19 +107,6 @@ export function PrivacyTab() {
       </Group>
 
       <Group title={t('privacy.backup')} footer={sentences(s.lastBackupAt ? t('privacy.lastExport', { date: formatDateTime(s.lastBackupAt) }) : t('privacy.notExportedYet'), t('privacy.noKeysInBackup'))}>
-        <ToggleRow checked={encrypt} onChange={setEncrypt} label={t('privacy.encrypt')} hint={t('privacy.encryptDesc')}>
-          <Row
-            below={
-              <div class="space-y-2">
-                <div class="grid gap-2 sm:grid-cols-2">
-                  <TextField type="password" autocomplete="new-password" placeholder={t('privacy.passwordPlaceholder')} value={pw1} onInput={(e) => setPw1(e.currentTarget.value)} aria-label={t('privacy.passwordLabel')} />
-                  <TextField type="password" autocomplete="new-password" placeholder={t('privacy.passwordConfirmPlaceholder')} value={pw2} onInput={(e) => setPw2(e.currentTarget.value)} aria-label={t('privacy.passwordConfirmLabel')} />
-                </div>
-                {pw1.length >= 8 && pw2 && pw1 !== pw2 && <p class="text-xs text-danger">{t('privacy.passwordMismatch')}</p>}
-              </div>
-            }
-          />
-        </ToggleRow>
         <ToggleRow
           checked={s.backupIncludeImages}
           onChange={(v) => void saveSettings({ backupIncludeImages: v })}
@@ -143,15 +120,13 @@ export function PrivacyTab() {
               <div class="flex flex-wrap gap-2">
                 <Button
                   variant="outline"
-                  disabled={busy || (encrypt && (pw1.length < 8 || pw1 !== pw2))}
+                  disabled={busy}
                   aria-busy={busy}
                   onClick={async () => {
                     setBusy(true);
                     try {
-                      await downloadExport(encrypt ? pw1 : undefined);
-                      showToast(encrypt ? t('privacy.exportedEncrypted') : t('privacy.exported'));
-                      setPw1('');
-                      setPw2('');
+                      await downloadExport();
+                      showToast(t('privacy.exported'));
                     } catch (err) {
                       showToast(messageOf(err), 'error');
                     } finally {
@@ -173,23 +148,6 @@ export function PrivacyTab() {
                   </Button>
                 )}
               </div>
-              {pendingFile && (
-                <form
-                  class="flex flex-wrap items-center gap-2"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void doImport(pendingFile, importPw);
-                  }}
-                >
-                  <span class="text-xs text-muted">{t('privacy.fileEncrypted', { name: pendingFile.name })}</span>
-                  <TextField type="password" autocomplete="current-password" placeholder={t('privacy.password')} value={importPw} onInput={(e) => setImportPw(e.currentTarget.value)} aria-label={t('privacy.passwordLabel')} data-autofocus />
-                  <Button variant="primary" type="submit" disabled={!importPw}>
-                    <Icon name="key" />
-                    {t('privacy.decryptImport')}
-                  </Button>
-                  <Button onClick={() => setPendingFile(null)}>{t('privacy.cancel')}</Button>
-                </form>
-              )}
               <input
                 ref={fileRef}
                 type="file"

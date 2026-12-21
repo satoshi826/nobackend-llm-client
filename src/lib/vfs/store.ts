@@ -1,6 +1,5 @@
 // Where a tree's nodes and their contents are kept: one store per mount (mounts.ts). The browser's database, a folder
 // on disk (the desktop app's Files folder, or one the user picked in the browser) and memory are stores; the filesystem above them is the same for each.
-import type { DataKey } from '../crypto/data';
 import type { FileNode, Node, NodeId } from './types';
 
 /** A file's contents: the current one, an image's or a video's thumbnail (the versions before are kept apart: versions.ts) */
@@ -69,6 +68,4 @@ export interface Store {
   readonly caps: { atomic: boolean; emptyDirs: boolean };
   /** Where the files are, for a store that keeps them in a folder of the user's (else none) */
   folder?: FilesFolder;
-  /** Encrypt (to: a key) or decrypt (to: null) what it keeps; a store that keeps nothing under the data key has none */
-  reseal?(from: DataKey | null, to: DataKey | null, onProgress?: (done: number, total: number) => void): Promise<void>;
 }

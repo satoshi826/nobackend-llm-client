@@ -12,7 +12,6 @@ import { conversations, countMadeIn, currentId, openConversation, removeConversa
 import { matches, useConversationSearch } from './conversation-search';
 import { runs, stopGeneration } from '../state/runs';
 import { clearLeftoverLocalKeys, leftoverLocalKeys } from '../state/keys';
-import { dataLock, lockNow } from '../state/lock';
 import { newerBuild } from '../state/version';
 import { composerFocus, DRAWER_WIDTHS, mainView, openSettings, showToast, sidebarFolded, sidebarOpen, sidebarTab } from '../state/ui';
 import { atList } from '../state/router';
@@ -347,11 +346,6 @@ export function Sidebar() {
             {t('side.settings')}
             {warnDataAtRisk.value && <CautionDot id="settings-mark" label={t('keep.atRisk')} />}
           </Button>
-          {dataLock.value === 'unlocked' && (
-            <IconButton label={t('side.lock')} title={t('side.lockTitle')} onClick={() => void lockNow()}>
-              <Icon name="lock" />
-            </IconButton>
-          )}
         </div>
       </aside>
     </>

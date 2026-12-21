@@ -26,7 +26,7 @@
 // - paths are under the scope: '/' at a domain root, '/repo/' under a subpath (VITE_BASE_PATH)
 // - what another app shares to the installed app (the manifest's share_target: a POST of title, text, url and files)
 //   is kept in a cache of its own and the page is sent to #/share, which takes it into a new chat's input box
-//   (src/lib/shared.ts). Nothing of it goes anywhere else; it stays only until the app takes it (once unlocked)
+//   (src/lib/shared.ts). Nothing of it goes anywhere else; it stays only until the app takes it
 const CACHE = 'app-shell-v3';
 /** Where shared items wait for the app: `${SHARED_AT}<id>` the share's text and file names, `${SHARED_AT}<id>/<n>` its files */
 const SHARED = 'shared-v1';

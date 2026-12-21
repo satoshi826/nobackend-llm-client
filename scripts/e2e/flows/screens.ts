@@ -161,7 +161,7 @@ export const keyboardSettingsSecond: Flow = {
     await page.keyboard.press('Enter');
     await focusOn('Cancel', 'button Add provider');
     // The vault's deletes carry the trash icon, drawn in its DOM (its CSP loads no images)
-    for (const frame of ['Key settings', 'Key protection']) {
+    for (const frame of ['Key settings', 'Delete all keys']) {
       const icon = vault(page, frame).getByRole('button', { name: /^Delete/ }).first().locator('svg.icon');
       await icon.waitFor();
       if (!(await icon.boundingBox())?.width) throw new Error(`The delete button in "${frame}" shows no trash icon`);

@@ -97,7 +97,7 @@ export class Vfs {
     return { nodes: [...this.nodes.values()], held: [...this.held] };
   }
 
-  /** Forget what was loaded from the store (after an import, a change of the passphrase, or a wipe); held nodes stay */
+  /** Forget what was loaded from the store (after an import or a wipe); held nodes stay */
   async reset(): Promise<void> {
     this.stopWatching?.();
     this.stopWatching = null;

@@ -1,39 +1,13 @@
 // Key vault entry point. Embedded by the app in an iframe.
 //   ?view=transport          … no UI. Relays send requests from the app
-//   ?view=keys&provider=ID   … add, show, replace or delete the key of one provider (unlock if locked)
-//   ?view=security           … passphrase (set, unlock, lock, change, remove) and deleting all keys
-//   ?view=security&setup=1   … only the passphrase setup form (used in the first-run guide)
-//   ?view=unlock             … only the unlock form (used on the app's lock screen)
-// Every view is opened with ?session=<app page ID>; unlock state is shared only among vault pages with that ID
+//   ?view=keys&provider=ID   … add, show, replace or delete the key of one provider
+//   ?view=clear              … deleting all keys
 // No dependencies. The DOM is built with createElement and textContent only (no innerHTML).
 import { parseToVault, VAULT_PROTOCOL, type FromVaultView } from '../src/lib/vault/protocol';
 import { isRecord } from '../src/lib/parse';
 import { detectLang, formatList, getLang, setLang } from '../src/lib/i18n';
-import { MIN_PASSPHRASE_LENGTH } from '../src/lib/crypto/passphrase';
 import { handle } from './core';
-import {
-  addPasskey,
-  allowedHosts,
-  allStatus,
-  clearAll,
-  label as providerLabel,
-  lastFour,
-  listPasskeys,
-  lock,
-  onChange,
-  passkeySupport,
-  remove,
-  removePasskey,
-  removePassphrase,
-  revealKey,
-  saveKey,
-  setPassphrase,
-  status,
-  unlock,
-  unlockWithPasskey,
-  vaultState
-} from './store';
-import { formatDateTime } from '../src/lib/i18n';
+import { allowedHosts, allStatus, clearAll, label as providerLabel, lastFour, onChange, remove, revealKey, saveKey, status } from './store';
 import { ACCOUNT_IDS as PROVIDER_IDS, accountById } from '../src/lib/keys/accounts';
 import './style.css';
 import { h, pageRoot, trashIcon, type Child } from './dom';
@@ -62,8 +36,6 @@ const isolated: boolean = (() => {
 })();
 
 const params = new URLSearchParams(location.search);
-/** Touch-first device (same test as the app's components/device.ts, which the vault cannot import) */
-const touchDevice = matchMedia('(pointer: coarse)').matches;
 const view = params.get('view') ?? 'transport';
 /** Shown inside a card of the app's settings: rows recessed instead of a card of their own, and no word on where keys are kept */
 const compact = params.get('compact') === '1';
@@ -98,17 +70,17 @@ window.addEventListener('message', (e) => {
       port.postMessage(out, transfer ?? []);
     });
   };
-  void allStatus().then((s) => {
-    port.postMessage({ type: 'status', providers: s.keys, vault: s.vault });
+  void allStatus().then((providers) => {
+    port.postMessage({ type: 'status', providers });
   });
 });
 
 onChange(() => {
-  void allStatus().then((s) => {
-    for (const p of ports) p.postMessage({ type: 'status', providers: s.keys, vault: s.vault });
+  void allStatus().then((providers) => {
+    for (const p of ports) p.postMessage({ type: 'status', providers });
   });
-  reveal = null; // hide the shown key whenever the vault changes (lock, replace, delete)
-  if (view === 'keys' || view === 'security' || view === 'unlock') void render();
+  shown = null; // hide the shown key whenever the keys change (replace, delete)
+  if (view === 'keys' || view === 'clear') void render();
 });
 
 // ---- Views ----
@@ -121,12 +93,8 @@ const root = pageRoot();
 let message: { ok: boolean; text: string } | null = null;
 /** Action awaiting the second confirmation step (no confirm()) */
 let confirming: 'clear-all' | 'delete-key' | null = null;
-/** Passkey (credential id) whose removal awaits confirmation */
-let confirmingPasskey: string | null = null;
-/** Whether the passphrase change/remove form is open */
-let passMode: 'idle' | 'change' | 'remove' = 'idle';
-/** Showing the saved key: asking for the passphrase, or the key shown in full */
-let reveal: 'asking' | { key: string } | null = null;
+/** The saved key, shown in full */
+let shown: string | null = null;
 
 function toApp(m: FromVaultView) {
   for (const o of APP_ORIGINS) window.parent.postMessage(m, o);
@@ -150,67 +118,6 @@ async function run(btn: HTMLButtonElement, fn: () => Promise<{ ok: boolean; mess
   btn.setAttribute('aria-busy', 'true');
   const r = await fn();
   show({ ok: r.ok, text: r.message });
-}
-
-function passFields(autocomplete: string): { box: HTMLElement; p1: HTMLInputElement; p2: HTMLInputElement; check(): string | null } {
-  const p1 = h('input', { type: 'password', autocomplete, 'aria-label': t('pass.label') });
-  const p2 = h('input', { type: 'password', autocomplete, 'aria-label': t('pass.confirmAria') });
-  return {
-    box: h('div', { class: 'grid2' }, h('label', {}, t('pass.label'), p1), h('label', {}, t('pass.confirm'), p2)),
-    p1,
-    p2,
-    check: () =>
-      p1.value.length < MIN_PASSPHRASE_LENGTH ? t('pass.tooShort', { min: MIN_PASSPHRASE_LENGTH }) : p1.value !== p2.value ? t('pass.mismatch') : null
-  };
-}
-
-/** Passkey button for the unlock forms (focused first, so Enter uses it) */
-function passkeyUnlockButton(): HTMLElement {
-  const error = h('p', { class: 'err', role: 'alert' });
-  const btn = h('button', { type: 'button', class: 'btn primary', 'data-autofocus': true }, t('passkey.unlock'));
-  btn.addEventListener('click', async () => {
-    message = null;
-    error.textContent = '';
-    btn.disabled = true;
-    btn.setAttribute('aria-busy', 'true');
-    const r = await unlockWithPasskey();
-    if (r.ok) return show({ ok: true, text: r.message });
-    btn.disabled = false;
-    btn.removeAttribute('aria-busy');
-    error.textContent = r.message;
-    postHeight();
-  });
-  return h('div', { class: 'stack' }, btn, error);
-}
-
-function unlockForm(note: string, passkeys = false): HTMLElement {
-  const pass = h('input', { type: 'password', autocomplete: 'current-password', 'aria-label': t('pass.label'), 'data-autofocus': !passkeys });
-  const btn = h('button', { type: 'submit', class: 'btn primary' }, t('unlock.button'));
-  const error = h('p', { class: 'err', role: 'alert' });
-  return h(
-    'form',
-    { class: 'stack', onsubmit: async (e: Event) => {
-      e.preventDefault();
-      message = null;
-      error.textContent = '';
-      btn.disabled = true;
-      btn.setAttribute('aria-busy', 'true');
-      const r = await unlock(pass.value);
-      if (r.ok) return show({ ok: true, text: r.message });
-      // Keep what was typed so the user can fix it, instead of re-rendering the whole page
-      btn.disabled = false;
-      btn.removeAttribute('aria-busy');
-      error.textContent = r.message;
-      pass.focus();
-      pass.select();
-      postHeight();
-    } },
-    passkeys && passkeyUnlockButton(),
-    passkeys && h('div', { class: 'muted small' }, t('passkey.or')),
-    h('label', {}, note, pass),
-    btn,
-    error
-  );
 }
 
 /**
@@ -239,89 +146,11 @@ function item(o: { label?: Child; hint?: Child; control?: Child; below?: Child }
   );
 }
 
-/** Registered passkeys and registering a new one (security view, while unlocked with a passphrase) */
-async function passkeyGroup(): Promise<HTMLElement> {
-  const [list, support] = await Promise.all([listPasskeys(), passkeySupport()]);
-  const add = h('button', { type: 'button', class: 'btn outline' }, t('passkey.add'));
-  add.addEventListener('click', () => void run(add, addPasskey));
-  const rows = list.map((p) => {
-    if (confirmingPasskey !== p.credentialId)
-      return item({
-        label: t('passkey.item', { date: formatDateTime(p.createdAt) }),
-        hint: p.lastUsedAt ? t('passkey.lastUsed', { date: formatDateTime(p.lastUsedAt) }) : null,
-        control: deleteButton(t('common.delete'), () => {
-          confirmingPasskey = p.credentialId;
-          void render();
-        })
-      });
-    const yes = deleteButton(t('common.delete'));
-    yes.addEventListener('click', () => {
-      confirmingPasskey = null;
-      void run(yes, async () => {
-        await removePasskey(p.credentialId);
-        return { ok: true, message: t('passkey.removed') };
-      });
-    });
-    const no = h('button', { type: 'button', class: 'btn outline', onclick: () => {
-      confirmingPasskey = null;
-      void render();
-    } }, t('common.cancel'));
-    return item({ label: t('passkey.item', { date: formatDateTime(p.createdAt) }), below: h('div', { class: 'inset stack', role: 'alert' }, h('p', {}, t('passkey.deleteWarning')), h('div', { class: 'btns' }, yes, no)) });
-  });
-  return group(
-    { title: t('passkey.title'), note: t('passkey.desc'), footer: t('passkey.changeNote') },
-    ...(rows.length ? rows : [item({ hint: t('passkey.listEmpty') })]),
-    support === false ? item({ hint: t('passkey.unsupportedNote') }) : item({ below: h('div', { class: 'btns' }, add) })
-  );
-}
-
 /** A translated sentence with one placeholder shown as <code> (one template per sentence, so word order can differ) */
 function withCode(text: string, placeholder: string, code: string): Child[] {
   const i = text.indexOf(placeholder);
   if (i < 0) return [text];
   return [text.slice(0, i), h('code', {}, code), text.slice(i + placeholder.length)];
-}
-
-function registeredLabel(last4: string, encrypted: boolean): string {
-  if (last4) return t(encrypted ? 'key.registeredLast4Encrypted' : 'key.registeredLast4', { last4 });
-  return t(encrypted ? 'key.registeredEncrypted' : 'key.registered');
-}
-
-async function showKey(id: string, pass?: string): Promise<string | null> {
-  const r = await revealKey(id, pass);
-  if (!r.ok) return r.message;
-  reveal = { key: r.key };
-  void render();
-  return null;
-}
-
-/** Passphrase asked again before showing a saved key (opens under the key's row) */
-function revealForm(id: string): HTMLElement {
-  const pass = h('input', { type: 'password', autocomplete: 'current-password', 'aria-label': t('pass.label'), 'data-autofocus': true });
-  const btn = h('button', { type: 'submit', class: 'btn primary' }, t('key.show'));
-  const error = h('p', { class: 'err', role: 'alert' });
-  const cancel = h('button', { type: 'button', class: 'btn outline', onclick: () => {
-    reveal = null;
-    void render();
-  } }, t('common.cancel'));
-  return h(
-    'form',
-    { class: 'inset stack', onsubmit: async (e: Event) => {
-      e.preventDefault();
-      error.textContent = '';
-      btn.disabled = true;
-      const failed = await showKey(id, pass.value);
-      if (!failed) return;
-      btn.disabled = false;
-      error.textContent = failed;
-      pass.focus();
-      pass.select();
-      postHeight();
-    } },
-    h('label', {}, t('key.revealNote'), pass),
-    h('div', { class: 'btns' }, btn, cancel),
-    error
-  );
 }
 
 /** The second step of a destructive action, under its row: what will happen, then the action or cancel */
@@ -342,29 +171,25 @@ function confirmCard(warning: string, label: string, action: () => Promise<{ ok:
   );
 }
 
-/** Key of one provider (show, delete, add or replace). Unlock if the vault is locked */
+/** Key of one provider (show, delete, add or replace) */
 async function renderKey(id: string): Promise<Node[]> {
   if (!PROVIDER_IDS.includes(id)) return [h('p', { class: 'muted' }, t('common.unsupportedProvider'))];
-  const [st, vs, last4] = await Promise.all([status(id), vaultState(), lastFour(id)]);
+  const [st, last4] = await Promise.all([status(id), lastFour(id)]);
   const name = providerLabel(id);
   // Where the key is kept; inside the app's settings this is told once for every key, above them
   const where = compact ? null : isolated ? h('span', {}, ...withCode(t('key.isolated'), '{host}', location.host)) : t('key.sameOrigin');
-  if (vs.locked) return [group({ note: where }, item({ below: unlockForm(t('key.unlockAll'), (await listPasskeys()).length > 0) }))];
   const rows: Node[] = [];
   if (st.present) {
-    const shown = reveal !== null && reveal !== 'asking' ? reveal.key : null;
     const toggle = shown
       ? h('button', { type: 'button', class: 'btn outline', onclick: () => {
-          reveal = null;
+          shown = null;
           void render();
         } }, t('key.hide'))
       : h('button', { type: 'button', class: 'btn outline', onclick: async () => {
-          if (vs.hasPassphrase) {
-            reveal = 'asking';
-            return void render();
-          }
-          const failed = await showKey(id);
-          if (failed) show({ ok: false, text: failed });
+          const r = await revealKey(id);
+          if (!r.ok) return show({ ok: false, text: r.message });
+          shown = r.key;
+          void render();
         } }, t('key.show'));
     const del = deleteButton(t('common.delete'), () => {
       confirming = 'delete-key';
@@ -372,7 +197,7 @@ async function renderKey(id: string): Promise<Node[]> {
     });
     rows.push(
       item({
-        label: h('span', { class: 'strong' }, registeredLabel(last4, st.encrypted)),
+        label: h('span', { class: 'strong' }, last4 ? t('key.registeredLast4', { last4 }) : t('key.registered')),
         hint: t('key.hosts', { hosts: formatList(allowedHosts(id)) }),
         control: h('div', { class: 'btns' }, toggle, confirming !== 'delete-key' && del),
         below:
@@ -381,9 +206,7 @@ async function renderKey(id: string): Promise<Node[]> {
                 await remove(id);
                 return { ok: true, message: t('key.deleted') };
               })
-            : reveal === 'asking'
-              ? revealForm(id)
-              : shown && h('div', { class: 'mono secret' }, shown)
+            : shown && h('div', { class: 'mono secret' }, shown)
       })
     );
   }
@@ -392,7 +215,7 @@ async function renderKey(id: string): Promise<Node[]> {
   rows.push(
     item({
       label: st.present ? t('key.replace') : t('key.label', { name }),
-      hint: vs.hasPassphrase ? t('key.encryptNote') : isolated ? t('key.plainNoteVault') : t('key.plainNoteBrowser'),
+      hint: isolated ? t('key.plainNoteVault') : t('key.plainNoteBrowser'),
       below: h(
         'form',
         { class: 'inline', onsubmit: (e: Event) => {
@@ -413,144 +236,37 @@ async function renderKey(id: string): Promise<Node[]> {
   ];
 }
 
-/** Whole vault: passphrase (set, unlock, lock, change, remove), passkeys, and deleting all keys (last) */
-async function renderSecurity(): Promise<Node[]> {
-  const vs = await vaultState();
-  const setup = params.get('setup') === '1';
-  if (setup && vs.hasPassphrase) return [h('p', { class: 'ok' }, t('security.setupDone'))];
-  const title = setup ? undefined : t('security.title');
-  const nodes: Node[] = [];
-  if (!vs.hasPassphrase) {
-    const f = passFields('new-password');
-    const btn = h('button', { type: 'submit', class: 'btn primary' }, setup ? t('security.setupButton') : t('security.setButton'));
-    nodes.push(
-      group(
-        { title, note: setup ? t('security.setupHint', { min: MIN_PASSPHRASE_LENGTH }) : t('security.unencrypted') },
-        item({
-          below: h(
-            'form',
-            { class: 'stack', onsubmit: (e: Event) => {
-              e.preventDefault();
-              const err = f.check();
-              if (err) return show({ ok: false, text: err });
-              void run(btn, () => setPassphrase(f.p1.value));
-            } },
-            f.box,
-            h('div', { class: 'btns' }, btn)
-          )
-        })
-      )
-    );
-  } else if (vs.locked) {
-    nodes.push(group({ title, footer: t('security.forgotten') }, item({ below: unlockForm(t('security.unlockLabel'), (await listPasskeys()).length > 0) })));
-  } else {
-    const cancel = h('button', { type: 'button', class: 'btn outline', onclick: () => {
-      passMode = 'idle';
-      void render();
-    } }, t('common.cancel'));
-    const current = h('input', { type: 'password', autocomplete: 'current-password', 'aria-label': t('pass.current') });
-    let change: HTMLElement;
-    if (passMode === 'change') {
-      const f = passFields('new-password');
-      const btn = h('button', { type: 'submit', class: 'btn primary' }, t('security.change'));
-      change = h(
-        'form',
-        { class: 'stack', onsubmit: (e: Event) => {
-          e.preventDefault();
-          const err = f.check();
-          if (err) return show({ ok: false, text: err });
-          void run(btn, async () => {
-            const r = await setPassphrase(f.p1.value, current.value);
-            if (r.ok) passMode = 'idle';
-            return r;
-          });
-        } },
-        h('label', {}, t('pass.current'), current),
-        h('div', { class: 'strong' }, t('pass.new')),
-        f.box,
-        h('div', { class: 'btns' }, btn, cancel)
-      );
-    } else if (passMode === 'remove') {
-      const btn = h('button', { type: 'submit', class: 'btn danger' }, t('security.remove'));
-      change = h(
-        'form',
-        { class: 'stack', onsubmit: (e: Event) => {
-          e.preventDefault();
-          void run(btn, async () => {
-            const r = await removePassphrase(current.value);
-            if (r.ok) passMode = 'idle';
-            return r;
-          });
-        } },
-        h('p', {}, t('security.removeWarning')),
-        h('label', {}, t('pass.current'), current),
-        h('div', { class: 'btns' }, btn, cancel)
-      );
-    } else {
-      change = h(
-        'div',
-        { class: 'btns' },
-        h('button', { type: 'button', class: 'btn outline', onclick: () => {
-          passMode = 'change';
-          void render();
-        } }, t('security.changeOpen')),
-        h('button', { type: 'button', class: 'btn outline', onclick: () => {
-          passMode = 'remove';
-          void render();
-        } }, t('security.remove'))
-      );
-    }
-    nodes.push(
-      group(
-        { title },
-        item({ label: t('security.unlocked'), hint: t('security.lockHint'), control: h('button', { type: 'button', class: 'btn outline', onclick: () => lock() }, t('security.lock')) }),
-        item({ below: change })
-      )
-    );
-    if (passMode === 'idle') nodes.push(await passkeyGroup());
-  }
-  if (setup) return nodes;
-  const warning = vs.hasPassphrase ? t('security.clearAllWarningPass') : t('security.clearAllWarning');
+/** Deleting all keys */
+function renderClear(): Node[] {
+  const warning = t('clear.warning');
   const clear = async () => {
     await clearAll();
-    return { ok: true, message: t('security.clearedAll') };
+    return { ok: true, message: t('clear.done') };
   };
-  nodes.push(
+  return [
     group(
-      { title: t('security.clearAll'), note: warning },
+      { title: t('clear.title'), note: warning },
       item({
         below:
           confirming === 'clear-all'
-            ? confirmCard(warning, t('security.clearAll'), clear)
-            : h('div', { class: 'btns' }, deleteButton(t('security.clearAll'), () => {
+            ? confirmCard(warning, t('clear.title'), clear)
+            : h('div', { class: 'btns' }, deleteButton(t('clear.title'), () => {
                 confirming = 'clear-all';
                 void render();
               }))
       })
     )
-  );
-  return nodes;
-}
-
-/** The app's lock screen: only the unlock form */
-async function renderUnlock(): Promise<Node[]> {
-  const vs = await vaultState();
-  if (!vs.locked) return [h('p', { class: 'ok' }, t('unlock.done'))];
-  return [unlockForm(t('pass.label'), (await listPasskeys()).length > 0)];
+  ];
 }
 
 async function render() {
-  const nodes = view === 'security' ? await renderSecurity() : view === 'unlock' ? await renderUnlock() : await renderKey(params.get('provider') ?? '');
+  const nodes = view === 'clear' ? renderClear() : await renderKey(params.get('provider') ?? '');
   if (message) nodes.push(h('p', { class: message.ok ? 'ok' : 'err', role: 'status' }, message.text));
   root.replaceChildren(...nodes);
   postHeight();
-  // Put the cursor in the unlock field (unless the user is already working inside this page). On touch devices only
-  // on the app's lock screen, where typing is the only way on: elsewhere it would bring up the on-screen keyboard
-  if (touchDevice && view !== 'unlock') return;
-  if (!root.contains(document.activeElement)) root.querySelector<HTMLElement>('[data-autofocus]')?.focus();
 }
 
-if (view === 'keys' || view === 'security' || view === 'unlock') {
+if (view === 'keys' || view === 'clear') {
   // Forward Esc to the parent (app) so it closes the open view
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') toApp({ type: 'vault-escape' });

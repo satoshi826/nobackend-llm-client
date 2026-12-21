@@ -11,8 +11,7 @@ import { messageOf } from '../lib/parse';
 import { holdsCopy, restoreFolderCopy } from '../state/folder-copy';
 import { backsUpToFolder, useBackupFolder } from '../state/folder-backup';
 import { ownsCopy } from '../lib/db/folder-copy';
-import { dataWork } from '../state/lock';
-import { showToast } from '../state/ui';
+import { dataWork, showToast } from '../state/ui';
 import { askConfirm } from './ConfirmDialog';
 import { t } from './messages';
 

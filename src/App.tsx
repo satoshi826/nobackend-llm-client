@@ -7,9 +7,7 @@ import { pickedFolder, restoreFolderCopy } from './state/folder-copy';
 import { backupFolder } from './state/folder-backup';
 import { backgroundImage, backgroundOf, GLOW_PRESETS, loadBackgroundImage } from './state/background';
 import { settings, uiLang } from './state/settings';
-import { dataLock, dataWork } from './state/lock';
-import { modal, toast } from './state/ui';
-import { LockScreen } from './components/LockScreen';
+import { dataWork, modal, toast } from './state/ui';
 import { Sidebar } from './components/Sidebar';
 import { ChatView } from './components/chat/ChatView';
 import { lazyComponent } from './components/lazy';
@@ -249,15 +247,6 @@ export function App() {
   // The Markdown renderer too, so answers never show before they can be rendered (components/Markdown.tsx)
   if (!ready.value || !markdownSettled.value) {
     return <div class="grid h-full place-items-center text-sm text-muted">{t('app.loading')}</div>;
-  }
-  if (dataLock.value === 'locked' || dataLock.value === 'lost') {
-    return (
-      <div class="relative isolate h-full">
-        <SkyGlow />
-        <LockScreen />
-        <ConfirmDialog />
-      </div>
-    );
   }
   return (
     <div class="relative isolate flex h-full pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] md:gap-3 md:py-3 md:pl-[max(0.75rem,env(safe-area-inset-left))]">

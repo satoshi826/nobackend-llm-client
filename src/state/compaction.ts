@@ -94,7 +94,7 @@ export const compactionPreview = computed(() => {
     ? contextUsage.value.total + estimateTokens(textOf(summaryAsk(plan, currentPath.value)))
     : estimateTokens(summaryInstruction()) + estimateTokens(buildTranscript(plan, null));
   const price = model?.pricing?.inputPerMTok;
-  // The summarizing model can be called now (its connection is on and unlocked)
+  // The summarizing model can be called now (its connection is on and its key set)
   const ready = accountInUse(ref.providerId);
   return { count: plan.toSummarize.length, kept: plan.kept, model: model?.name ?? ref.modelId, tokens, inputUsd: price != null ? (tokens * price) / 1e6 : null, ready };
 });

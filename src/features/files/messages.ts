@@ -17,7 +17,7 @@ export const t = defineMessages(
     'where.help': 'ファイルは、このブラウザか、選んだフォルダに保存できます。フォルダに置くと、ファイルはほかのアプリからも開けます。会話・スキル・設定の写しもフォルダの「.nobackend-llm-client」に置くので、ブラウザがデータを消しても、そのフォルダからすべて戻せます。',
     'where.browser': 'このブラウザ',
     'where.browserHint': 'ブラウザのデータとして保存しています。',
-    'where.pickedHint': 'このフォルダにそのまま置いています。フォルダのファイルは暗号化されません。',
+    'where.pickedHint': 'このフォルダにそのまま置いています。',
     'where.needsAccess': 'このフォルダを使うには、アクセスの許可が必要です。',
     'where.copyAt': 'データの写し: {time} に書きました。',
     'where.copyOther': 'データの写しは、別のブラウザが書いています。このブラウザの変更は写していません。',
@@ -225,7 +225,7 @@ export const t = defineMessages(
     // settings
     'settings.desc':
       'レポートや長い文書は、モデルが「ファイル」として保存できます（サイドバーの「ファイル」タブ）。入力欄の「添付」から、テキストや PDF をモデルに読ませることもできます。',
-    'settings.stored': 'ファイルはこのブラウザの中だけに保存され、パスフレーズがあれば暗号化されます。',
+    'settings.stored': 'ファイルはこのブラウザの中だけに保存されます。',
     'settings.toggle': 'モデルがファイルを作成・編集できるようにする',
     'settings.toggleDesc': '送信のたびにツールの説明が増えます（約 {before}〜{after} トークン）。',
     'settings.toggleHelp': 'ツール呼び出しに対応したモデルで使えます。スキルのファイルの読み書きもこのツールで行います。',
@@ -377,7 +377,7 @@ export const t = defineMessages(
       'where.help': 'Files can be kept in this browser or in a folder you choose. In a folder, other apps can open them too, and a copy of your conversations, skills and settings is kept beside them in ".nobackend-llm-client", so everything can come back from that folder if the browser deletes its data.',
       'where.browser': 'This browser',
       'where.browserHint': "Kept in the browser's data.",
-      'where.pickedHint': "Kept in this folder as they are. Files in the folder aren't encrypted.",
+      'where.pickedHint': 'Kept in this folder as they are.',
       'where.needsAccess': 'Using this folder needs your permission.',
       'where.copyAt': 'Copy of the data: written {time}.',
       'where.copyOther': "Another browser writes the copy of the data here. This browser's changes aren't copied.",
@@ -580,7 +580,7 @@ export const t = defineMessages(
 
       'settings.desc':
         'Models can save reports and long documents as files (the Files tab in the sidebar). You can also have a model read text or PDFs with Attach in the input box.',
-      'settings.stored': 'Files are stored only in this browser and are encrypted when you set a passphrase.',
+      'settings.stored': 'Files are stored only in this browser.',
       'settings.toggle': 'Let models create and edit files',
       'settings.toggleDesc': 'Each request gets longer for the tool descriptions (about {before}–{after} tokens).',
       'settings.toggleHelp': "Works with models that support tool calling; these tools also read and write skills' files.",
@@ -727,7 +727,7 @@ export const t = defineMessages(
       'where.help': '文件可以保存在此浏览器中，也可以保存在你选择的文件夹中。保存在文件夹中时，其他应用也能打开这些文件；对话、技能和设置的副本也会保存在该文件夹的“.nobackend-llm-client”中，因此即使浏览器删除了数据，也能从该文件夹全部恢复。',
       'where.browser': '此浏览器',
       'where.browserHint': '作为浏览器数据保存。',
-      'where.pickedHint': '原样保存在此文件夹中。文件夹中的文件不会加密。',
+      'where.pickedHint': '原样保存在此文件夹中。',
       'where.needsAccess': '使用此文件夹需要你的许可。',
       'where.copyAt': '数据副本：已于 {time} 写入。',
       'where.copyOther': '数据副本由另一个浏览器写入。此浏览器的更改不会写入副本。',
@@ -930,7 +930,7 @@ export const t = defineMessages(
 
       'settings.desc':
         '模型可以把报告和长文档保存为文件（侧边栏的“文件”标签页）。也可以通过输入框中的“附件”让模型读取文本或 PDF。',
-      'settings.stored': '文件只保存在此浏览器中，设置口令后会被加密。',
+      'settings.stored': '文件只保存在此浏览器中。',
       'settings.toggle': '允许模型创建和编辑文件',
       'settings.toggleDesc': '每次发送都会附带工具说明（约 {before}～{after} token）。',
       'settings.toggleHelp': '支持工具调用的模型可用；技能文件的读写也通过这些工具进行。',

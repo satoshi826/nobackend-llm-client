@@ -1,8 +1,7 @@
 // Messaging between the key vault and the app (MessagePort). Validates send requests, has the key store attach the key and send, and streams the response back.
 import { PASSTHROUGH_HEADERS, type FromVault, type ToVault } from '../src/lib/vault/protocol';
-import { allStatus, allowedHosts, clearAll, KeyError, keyedFetch, lock, refusal, unwrapDataKey, wrapDataKey } from './store';
+import { allStatus, allowedHosts, clearAll, KeyError, keyedFetch, refusal } from './store';
 import { t } from './messages';
-import { messageOf } from '../src/lib/parse';
 
 export { allowedHosts };
 
@@ -10,27 +9,12 @@ const inflight = new Map<string, AbortController>();
 
 export async function handle(msg: ToVault, send: (m: FromVault, transfer?: Transferable[]) => void) {
   if (msg.type === 'status') {
-    const s = await allStatus();
-    send({ type: 'status', providers: s.keys, vault: s.vault });
+    send({ type: 'status', providers: await allStatus() });
     return;
   }
   if (msg.type === 'clear-all') {
     await clearAll();
     send({ type: 'ack', id: msg.id });
-    return;
-  }
-  if (msg.type === 'lock') {
-    lock();
-    send({ type: 'ack', id: msg.id });
-    return;
-  }
-  if (msg.type === 'wrap-data-key' || msg.type === 'unwrap-data-key') {
-    try {
-      const value = msg.type === 'wrap-data-key' ? await wrapDataKey(msg.raw) : await unwrapDataKey(msg.blob);
-      send({ type: 'result', id: msg.id, ok: true, value });
-    } catch (e) {
-      send({ type: 'result', id: msg.id, ok: false, message: messageOf(e) });
-    }
     return;
   }
   if (msg.type === 'abort') {

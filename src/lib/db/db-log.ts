@@ -7,6 +7,7 @@ import { fieldsOf, finiteOf, isOneOf, listOf, stringOf } from '../parse';
 /** Entries kept per log: the newest */
 const KEEP = { events: 20, starts: 10, losses: 5 } as const;
 export type LogName = keyof typeof KEEP;
+const LOG_NAMES: readonly LogName[] = ['events', 'starts', 'losses'];
 
 /** The build the events are noted under (set once at start: lib/ does not read the app's build) */
 let build = '';
@@ -39,6 +40,15 @@ export function appendLog(dbName: string, log: LogName, entry: object) {
     storage()?.setItem(logKey(dbName, log), JSON.stringify([...readLog(dbName, log), entry].slice(-KEEP[log])));
   } catch {
     /* full or no storage */
+  }
+}
+
+/** Removes every log (all data is being deleted) */
+export function clearLogs(dbName: string) {
+  try {
+    for (const log of LOG_NAMES) storage()?.removeItem(logKey(dbName, log));
+  } catch {
+    /* no storage */
   }
 }
 

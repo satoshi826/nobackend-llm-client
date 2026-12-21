@@ -234,10 +234,13 @@ export const install: Flow = {
   }
 };
 
-/** Empties IndexedDB as the browser does (every database of the origin), and localStorage too when the whole site is cleared */
+/** Empties IndexedDB as the browser does (every database of the origin), and localStorage and Cache Storage too when the whole site is cleared */
 const clearSiteData = (page: Page, withLocalStorage: boolean) =>
   page.evaluate(async (all) => {
-    if (all) localStorage.clear();
+    if (all) {
+      localStorage.clear();
+      for (const name of await caches.keys()) await caches.delete(name);
+    }
     for (const { name } of await indexedDB.databases()) {
       if (name === undefined) continue;
       await new Promise<void>((done) => {
@@ -252,9 +255,19 @@ const clearSiteData = (page: Page, withLocalStorage: boolean) =>
 const copied = (page: Page, text: string) =>
   until(`the copy to hold ${text}`, () => page.evaluate((t) => Object.keys(localStorage).some((k) => /:mirror:/.test(k) && (localStorage.getItem(k) ?? '').includes(t)), text));
 
+/** The copy of conversations in Cache Storage holds the text (written a moment after the data changes) */
+const conversationCopied = (page: Page, text: string) =>
+  until(`the conversation copy to hold ${text}`, () =>
+    page.evaluate(async (t) => {
+      const cache = await caches.open('data-copy-v1');
+      for (const req of await cache.keys()) if ((await (await cache.match(req))?.text())?.includes(t)) return true;
+      return false;
+    }, text)
+  );
+
 export const mirror: Flow = {
   name: 'mirror',
-  label: 'make a skill and change a setting → the browser empties IndexedDB but keeps localStorage → reload → the app says the data is gone and offers the copy → restored, the skill and the setting are back; with localStorage cleared too → no notice, the first run mentions backups',
+  label: 'make a skill, change a setting and save a conversation → the browser empties IndexedDB (the key vault\'s too) but keeps localStorage and Cache Storage → reload → the key is back at once, the app says the data is gone and offers the copy → restored, the skill, the setting and the conversation are back, and sending needs no key again; with localStorage and Cache Storage cleared too → no notice, the first run mentions backups',
   async run({ page, url, a11y, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -271,21 +284,28 @@ export const mirror: Flow = {
     const suggestions = page.getByRole('switch', { name: 'Suggest replies after each answer' });
     await suggestions.uncheck();
     await page.keyboard.press('Escape');
+    await ask(page, 'Something worth keeping');
     await copied(page, 'meeting-notes');
     await copied(page, '"replySuggestions":false');
+    await conversationCopied(page, 'Something worth keeping');
 
     await clearSiteData(page, false);
     await page.reload();
     const note = page.getByRole('region', { name: "This browser's data is gone" });
-    await note.getByText('conversations: 0, skills: 1, files: 0').waitFor();
+    await note.getByText('conversations: 1, skills: 1, files: 0').waitFor();
+    await note.getByText('Conversations (1), skills (1) and settings can be restored').waitFor();
     await a11y('data gone');
     await shot('data gone');
     await note.getByRole('button', { name: 'Restore', exact: true }).click();
     const restored = page.getByRole('region', { name: 'Restored from the copy' });
-    await restored.waitFor();
+    await restored.getByText('Conversations (1), skills (1) and settings are back.').waitFor();
     await shot('restored');
     await restored.getByRole('button', { name: 'Close' }).click();
     await restored.waitFor({ state: 'detached' });
+    // The conversation is back, and the key came back from the vault's own copy: sending asks for none
+    await page.getByRole('button', { name: 'Something worth keeping' }).first().click();
+    await answer(page, 'Something worth keeping').waitFor();
+    await ask(page, 'After the loss');
     await openSettings(page, 'Skills');
     await page.getByRole('button', { name: 'Edit meeting-notes' }).waitFor();
     await page.getByRole('tab', { name: 'Chat', exact: true }).click();

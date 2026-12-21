@@ -1,6 +1,6 @@
 // Messaging between the key vault and the app (MessagePort). Validates send requests, has the key store attach the key and send, and streams the response back.
 import { PASSTHROUGH_HEADERS, type FromVault, type ToVault } from '../src/lib/vault/protocol';
-import { allStatus, allowedHosts, clearAll, KeyError, keyedFetch, refusal } from './store';
+import { allowedHosts, clearAll, statusMessage, KeyError, keyedFetch, refusal } from './store';
 import { t } from './messages';
 
 export { allowedHosts };
@@ -9,7 +9,7 @@ const inflight = new Map<string, AbortController>();
 
 export async function handle(msg: ToVault, send: (m: FromVault, transfer?: Transferable[]) => void) {
   if (msg.type === 'status') {
-    send({ type: 'status', providers: await allStatus() });
+    send(await statusMessage());
     return;
   }
   if (msg.type === 'clear-all') {

@@ -32,7 +32,7 @@ The app is four kinds of page. Each is a separate document with its own CSP, and
 flowchart LR
   subgraph B[Your browser]
     app["App<br>conversations, files, settings<br>(IndexedDB of the app origin)"]
-    vault["Key vault<br>/vault/ or its own origin<br>API keys (IndexedDB 'key-vault')"]
+    vault["Key vault<br>/vault/ or its own origin<br>API keys (IndexedDB 'key-vault' and localStorage)"]
     fetchp["Fetch page<br>/fetch/ or its own origin<br>remembered sites, Jina key (localStorage)"]
     sandbox["Sandbox<br>/sandbox/ with no origin<br>HTML and JS from models and files"]
   end

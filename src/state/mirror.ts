@@ -1,12 +1,14 @@
-// The copy of skills and settings kept in localStorage, and the marker of how much was stored
-// (lib/db/mirror.ts). Written in the tab that uses the data, a few seconds after the data changes (gathered: a
-// localStorage write holds the page up), and when the page is hidden. At start, an empty database that the marker
+// The copy of skills and settings kept in localStorage, the copy of conversations kept in Cache Storage, and the
+// marker of how much was stored (lib/db/mirror.ts, lib/db/conversation-copy.ts). Written in the tab that uses the
+// data, a few seconds after the data changes (gathered: a localStorage write holds the page up), and when the page is
+// hidden; a conversation's copy only when its rows changed (the ones not written yet are kept for the next start). At start, an empty database that the marker
 // says held data is a loss: it is told to the user, with the copy to restore, until restored or declined, and the
 // copy is not written over meanwhile.
-import { fieldsOf, finiteOf, messageOf, stringOf } from '../lib/parse';
+import { fieldsOf, finiteOf, messageOf, stringOf, stringsOf } from '../lib/parse';
 import { signal } from '@preact/signals';
 import { onTableWrite } from '../lib/db/changes';
 import { clearMirror, countsOf, countsTotal, markerOf, MIRRORED_TABLES, mirrorSummary, mirrorSummaryOf, openedAnew, readStored, restoreMirror, restoreResultOf, storedCounts, writeMarker, writeMirror, writeStored, type Counts, type Marker, type MirrorPart, type MirrorSummary, type RestoreResult } from '../lib/db/mirror';
+import { clearConversationCopy, conversationOf, copiedConversations, restoreConversationCopy, unmatchedConversations, writeConversationCopy } from '../lib/db/conversation-copy';
 import { appendLog, dbEventOf, readLog, setLogBuild, type DbEvent } from '../lib/db/db-log';
 import { databaseName } from '../lib/db/schema';
 import { noteError } from '../lib/error-log';
@@ -23,8 +25,18 @@ export interface Loss {
   before: Counts;
   /** What the copy held then (null: there was none) */
   copy: MirrorSummary | null;
+  /** Conversations the copy in Cache Storage held then */
+  conversations: number;
   /** The copy was restored: what came back (told once, then closed) */
-  restored?: RestoreResult;
+  restored?: Restored;
+}
+
+/** What came back from the copies */
+export type Restored = RestoreResult & { conversations: number };
+
+function restoredOf(v: unknown): Restored | null {
+  const r = restoreResultOf(v);
+  return r && { ...r, conversations: finiteOf(fieldsOf(v).conversations) ?? 0 };
 }
 
 /** A loss as stored: null unless it has its time and counts */
@@ -33,8 +45,8 @@ function lossOf(v: unknown): Loss | null {
   const at = finiteOf(f.at);
   const before = countsOf(f.before);
   if (at === undefined || !before) return null;
-  const restored = restoreResultOf(f.restored);
-  return { at, before, copy: mirrorSummaryOf(f.copy), ...(restored ? { restored } : {}) };
+  const restored = restoredOf(f.restored);
+  return { at, before, copy: mirrorSummaryOf(f.copy), conversations: finiteOf(f.conversations) ?? 0, ...(restored ? { restored } : {}) };
 }
 
 /** Kept in localStorage until the user restores the copy or declines it, so a reload still tells it */
@@ -124,6 +136,11 @@ const WAIT_MS = 2000;
 const ALL_PARTS: MirrorPart[] = ['settings', 'skills'];
 const dirty = new Set<MirrorPart>();
 let markerDirty = false;
+/** Conversations whose copy is not written yet: kept in localStorage, so a reload does not lose one */
+const PENDING = 'conversationCopyPending';
+const pending = new Set(stringsOf(readStored(PENDING)));
+/** The copy of conversations is checked against the database (at start, after an import or a whole table changed) */
+let matchAll = false;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let writing: Promise<void> = Promise.resolve();
 let stopped = false;
@@ -146,7 +163,7 @@ export async function checkStoredData(workerWait: number | null = null) {
     const marker = markerOf(readStored('marker'));
     if (!found && marker && countsTotal(marker) > 0 && countsTotal(await storedCounts()) === 0) {
       const { conversations, messages, skills, files } = marker;
-      found = { at: Date.now(), before: { conversations, messages, skills, files }, copy: mirrorSummary() };
+      found = { at: Date.now(), before: { conversations, messages, skills, files }, copy: mirrorSummary(), conversations: (await copiedConversations()).length };
       writeStored('lost', found);
       appendLog(name, 'losses', {
         at: found.at,
@@ -166,9 +183,21 @@ export async function checkStoredData(workerWait: number | null = null) {
 
 /** Writes what changed, once the data has been still for a moment */
 export function watchStoredData() {
-  onTableWrite((table) => {
+  onTableWrite((table, rows) => {
     const part = MIRRORED_TABLES[table];
     if (part) dirty.add(part);
+    if (table === 'conversations' || table === 'messages') {
+      if (rows === null) matchAll = true;
+      else {
+        const before = pending.size;
+        for (const row of rows) {
+          const id = conversationOf(table, row);
+          if (id) pending.add(id);
+        }
+        // Kept only when a conversation is added: a reply streaming into one message adds none
+        if (pending.size !== before) keepPending();
+      }
+    }
     markerDirty = true;
     timer ??= setTimeout(() => void flush(), WAIT_MS);
   });
@@ -176,6 +205,14 @@ export function watchStoredData() {
   addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden' && timer !== undefined) void flush();
   });
+}
+
+function keepPending() {
+  try {
+    writeStored(PENDING, pending.size ? [...pending] : null);
+  } catch {
+    /* no localStorage: kept in memory only */
+  }
 }
 
 function flush(): Promise<void> {
@@ -198,6 +235,19 @@ function flush(): Promise<void> {
     } catch (e) {
       noteError({ source: 'mirror', message: messageOf(e) });
     }
+    const whole = matchAll;
+    matchAll = false;
+    const ids = [...pending];
+    // Taken out before writing: a change made meanwhile is written next time
+    pending.clear();
+    try {
+      await writeConversationCopy(whole ? new Set([...ids, ...(await unmatchedConversations())]) : ids);
+      if (ids.length) keepPending();
+    } catch (e) {
+      for (const id of ids) pending.add(id);
+      matchAll ||= whole;
+      noteError({ source: 'mirror', message: messageOf(e) });
+    }
   });
   return writing;
 }
@@ -209,6 +259,7 @@ export const flushStoredData = () => (timer === undefined ? writing : flush());
 function writeAll() {
   for (const p of ALL_PARTS) dirty.add(p);
   markerDirty = true;
+  matchAll = true;
   return flush();
 }
 registerDataLoader(writeAll, { later: true });
@@ -218,7 +269,7 @@ registerDataLoader(writeAll, { later: true });
  * and list takes it up; the notice then tells what came back
  */
 export async function restoreCopy() {
-  const restored = await restoreMirror();
+  const restored: Restored = { ...(await restoreMirror()), conversations: (await restoreConversationCopy()).conversations };
   const lost = loss.value;
   if (lost) writeStored('lost', { ...lost, restored } satisfies Loss);
   location.reload();
@@ -235,7 +286,6 @@ export function closeLoss() {
   void writeAll();
 }
 
-/** All data is being deleted: no copy, no marker, and nothing written again before the reload */
 /**
  * The browser deleted the site's data while the app was open (schema.ts: it closed the database): when, for the
  * diagnostics, and nothing more is written from what this page still holds
@@ -250,10 +300,14 @@ export function noteCleared() {
   }
 }
 
-export function forgetStoredData() {
+/** All data is being deleted: no copy, no marker, and nothing written again before the reload */
+export async function forgetStoredData() {
   stopped = true;
   clearTimeout(timer);
   clearMirror();
+  pending.clear();
+  keepPending();
+  await clearConversationCopy().catch(() => {});
 }
 
 /**

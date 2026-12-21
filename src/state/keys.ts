@@ -4,11 +4,14 @@ import { signal } from '@preact/signals';
 import { vault, vaultIsolated } from '../lib/vault/client';
 import { EMPTY_KEY_STATUS, type KeyStatus } from '../lib/keys/accounts';
 import type { AuthRef } from '../lib/providers/types';
+import type { KeysRestored } from '../lib/vault/protocol';
 import { showToast } from './ui';
 
 export const keyInfos = signal<Record<string, KeyStatus>>({});
 /** Whether the vault's status has been received at least once (until then keyInfos is a placeholder) */
 export const vaultStatusKnown = signal(false);
+/** When the vault last brought its keys back from its copy in localStorage (diagnostics) */
+export const keysRestored = signal<KeysRestored | null>(null);
 
 export function keyStatus(id: string): KeyStatus {
   return keyInfos.value[id] ?? EMPTY_KEY_STATUS;
@@ -28,8 +31,9 @@ let subscribed = false;
 export async function connectKeys() {
   if (!subscribed) {
     subscribed = true;
-    vault.onStatus((st) => {
+    vault.onStatus((st, restored) => {
       keyInfos.value = st;
+      keysRestored.value = restored ?? null;
       vaultStatusKnown.value = true;
     });
   }
@@ -49,13 +53,17 @@ export async function clearAllKeys() {
 const LOCAL_KEY_DB = 'key-vault';
 export const leftoverLocalKeys = signal(false);
 
+/** The copy a vault on this origin kept of its keys (vault/store.ts) */
+export const LOCAL_KEY_COPY = 'key-vault:keys';
+
 export async function checkLeftoverLocalKeys() {
-  if (!vaultIsolated || !indexedDB.databases) return;
-  const dbs = await indexedDB.databases();
-  leftoverLocalKeys.value = dbs.some((d) => d.name === LOCAL_KEY_DB);
+  if (!vaultIsolated) return;
+  const dbs = (await indexedDB.databases?.()) ?? [];
+  leftoverLocalKeys.value = dbs.some((d) => d.name === LOCAL_KEY_DB) || localStorage.getItem(LOCAL_KEY_COPY) !== null;
 }
 
 export async function clearLeftoverLocalKeys() {
+  localStorage.removeItem(LOCAL_KEY_COPY);
   await new Promise<void>((resolve) => {
     const req = indexedDB.deleteDatabase(LOCAL_KEY_DB);
     req.onsuccess = req.onerror = req.onblocked = () => resolve();

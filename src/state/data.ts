@@ -6,7 +6,7 @@ import { saveSettings, settings } from './settings';
 import { loadConversations } from './conversations';
 import { loadFeatureData, loadLaterData } from './lifecycle';
 import { stopAll } from './runs';
-import { clearAllKeys } from './keys';
+import { clearAllKeys, LOCAL_KEY_COPY } from './keys';
 import { t } from './messages';
 import { keepData } from './keep-data';
 import { forgetStoredData } from './mirror';
@@ -63,7 +63,7 @@ export async function importFromFile(file: File) {
 export async function wipeEverything() {
   stopAll();
   // Nothing left to tell a loss by, nor to restore
-  forgetStoredData();
+  await forgetStoredData();
   await forgetFolderCopy();
   // Ask the vault to delete first, so keys are removed even if the vault is on another origin
   try {
@@ -76,6 +76,8 @@ export async function wipeEverything() {
     const req = indexedDB.deleteDatabase('key-vault');
     req.onsuccess = req.onerror = req.onblocked = () => resolve();
   });
+  // A same-origin vault's copy of its keys (vault/store.ts), and one left from before the vault moved to its own origin
+  localStorage.removeItem(LOCAL_KEY_COPY);
   // Last: the deletes above are noted in them
   clearLogs(databaseName());
   location.reload();

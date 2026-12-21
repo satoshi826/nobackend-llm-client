@@ -175,24 +175,36 @@ function localOf(n: Json): Mat {
 }
 const grow = (a: Box | undefined, b: Box | undefined): Box | undefined =>
   !a ? b : !b ? a : { min: a.min.map((v, i) => Math.min(v, b.min[i] ?? v)), max: a.max.map((v, i) => Math.max(v, b.max[i] ?? v)) };
-/** The world box of a mesh's POSITION accessors' min and max under `m` */
-function meshBox(g: GltfJson, mesh: unknown, m: Mat): Box | undefined {
-  let box: Box | undefined;
-  const prims = listOf(typeof mesh === 'number' ? g.meshes[mesh]?.primitives : undefined);
-  for (const p of prims) {
+/** The world box of each of a mesh's primitives (from its POSITION accessor's min and max) under `m` */
+function primitiveBoxes(g: GltfJson, mesh: unknown, m: Mat): Box[] {
+  return listOf(typeof mesh === 'number' ? g.meshes[mesh]?.primitives : undefined).flatMap((p) => {
     const at = isRecord(p) && isRecord(p.attributes) ? p.attributes.POSITION : undefined;
     const a = typeof at === 'number' ? g.accessors[at] : undefined;
-    if (!a || !Array.isArray(a.min) || !Array.isArray(a.max)) continue;
+    if (!a || !Array.isArray(a.min) || !Array.isArray(a.max)) return [];
     const lo = nums(a.min, 3, [0, 0, 0]);
     const hi = nums(a.max, 3, [0, 0, 0]);
+    let box: Box | undefined;
     for (let c = 0; c < 8; c++) {
       const v = [c & 1 ? hi[0] : lo[0], c & 2 ? hi[1] : lo[1], c & 4 ? hi[2] : lo[2]].map(Number);
       const w = [0, 1, 2].map((k) => (m[k] ?? 0) * (v[0] ?? 0) + (m[4 + k] ?? 0) * (v[1] ?? 0) + (m[8 + k] ?? 0) * (v[2] ?? 0) + (m[12 + k] ?? 0));
       box = grow(box, { min: w, max: w });
     }
-  }
-  return box;
+    return box ? [box] : [];
+  });
 }
+const meshBox = (g: GltfJson, mesh: unknown, m: Mat): Box | undefined => primitiveBoxes(g, mesh, m).reduce<Box | undefined>(grow, undefined);
+/**
+ * What of a thing stands on the ground: the union of its pieces (primitives' boxes) that reach down to its lowest
+ * point, so a tree's trunk and not its crown, which may touch the next tree's
+ */
+function footprint(pieces: Box[]): Box | undefined {
+  const whole = pieces.reduce<Box | undefined>(grow, undefined);
+  if (!whole) return undefined;
+  const low = whole.min[1] ?? 0;
+  const reach = 0.05 * ((whole.max[1] ?? 0) - low) + 0.01;
+  return pieces.filter((b) => (b.min[1] ?? 0) <= low + reach).reduce<Box | undefined>(grow, undefined);
+}
+
 /** The default scene's nodes, each with its world matrix and its parent, in depth-first order */
 function placedNodes(g: GltfJson): { i: number; node: Json; world: Mat; parent?: number }[] {
   const out: { i: number; node: Json; world: Mat; parent?: number }[] = [];
@@ -207,10 +219,10 @@ function placedNodes(g: GltfJson): { i: number; node: Json; world: Mat; parent?:
   for (const i of Array.isArray(top) ? top : []) if (typeof i === 'number') visit(i, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
   return out;
 }
-/** The world box of node `i` and everything under it */
-function boxUnder(g: GltfJson, placed: ReturnType<typeof placedNodes>, i: number): Box | undefined {
+/** The pieces (primitives' world boxes) of node `i` and everything under it */
+function piecesUnder(g: GltfJson, placed: ReturnType<typeof placedNodes>, i: number): Box[] {
   const under = (j: number): boolean => j === i || (placed.find((p) => p.i === j)?.parent !== undefined && under(placed.find((p) => p.i === j)?.parent ?? -1));
-  return placed.filter((p) => under(p.i)).reduce<Box | undefined>((box, p) => grow(box, meshBox(g, p.node.mesh, p.world)), undefined);
+  return placed.filter((p) => under(p.i)).flatMap((p) => primitiveBoxes(g, p.node.mesh, p.world));
 }
 /** A name a person gave: not empty, and not a number tacked on a word an exporter uses ("Node_3", "mesh0", "Object 2") */
 const namedByHand = (n: Json) => typeof n.name === 'string' && n.name.trim() !== '' && !/^(node|mesh|object|group|scene)[\s_.-]*\d*$/i.test(n.name.trim());
@@ -272,7 +284,8 @@ function movingObject(r: Run, moving: RegExp, height: [number, number]): Record<
 
 /**
  * The check of many copies of one thing: at least `count` copies (nodes showing one shared mesh, or holders of one
- * part, or GPU instances of one mesh) drawn from one mesh, the scene's data under 2 MB, and no two copies' boxes overlap
+ * part, or GPU instances of one mesh) drawn from one mesh, the scene's data under 2 MB, and no two copies overlap where
+ * they stand on the ground
  */
 function manyCopies(r: Run, count: number): Record<string, boolean> {
   const results = scenesOf(r).map(({ g, read }) => {
@@ -283,14 +296,14 @@ function manyCopies(r: Run, count: number): Record<string, boolean> {
     for (const q of placed) if (isRecord(q.node.extras) && typeof q.node.extras.source === 'string') bySource.set(q.node.extras.source, [...(bySource.get(q.node.extras.source) ?? []), q.i]);
     const groups = [...byMesh.values(), ...bySource.values()].filter((l) => l.length >= count);
     const meshesUsed = new Set(placed.map((q) => q.node.mesh).filter((m) => typeof m === 'number')).size;
-    // Each group of copies as their world boxes: nodes, and a node's GPU instances (EXT_mesh_gpu_instancing)
-    const boxGroups = groups.map((l) => l.map((i) => boxUnder(g, placed, i)));
+    // Each group of copies as what of each stands on the ground (footprint): nodes, and a node's GPU instances (EXT_mesh_gpu_instancing)
+    const boxGroups = groups.map((l) => l.map((i) => footprint(piecesUnder(g, placed, i))));
     for (const q of placed) {
       const instancing = isRecord(q.node.extensions) && isRecord(q.node.extensions.EXT_mesh_gpu_instancing) ? q.node.extensions.EXT_mesh_gpu_instancing.attributes : undefined;
       if (!isRecord(instancing)) continue;
       const [t, rot, sc] = [read(instancing.TRANSLATION), read(instancing.ROTATION), read(instancing.SCALE)];
       const n = Math.max(t?.length ?? 0, rot?.length ?? 0, sc?.length ?? 0);
-      if (n >= count) boxGroups.push(Array.from({ length: n }, (_, k) => meshBox(g, q.node.mesh, mul(q.world, localOf({ translation: t?.[k], rotation: rot?.[k], scale: sc?.[k] })))));
+      if (n >= count) boxGroups.push(Array.from({ length: n }, (_, k) => footprint(primitiveBoxes(g, q.node.mesh, mul(q.world, localOf({ translation: t?.[k], rotation: rot?.[k], scale: sc?.[k] }))))));
     }
     const instanced = boxGroups.length > groups.length;
     const apart = boxGroups.some((boxes) =>
@@ -302,7 +315,7 @@ function manyCopies(r: Run, count: number): Record<string, boolean> {
   return {
     [`at least ${count} copies share one part's geometry (a shared mesh or GPU instances)`]: results.some((x) => x?.shared),
     "the scene's data stays under 2 MB": results.some((x) => x?.small),
-    'no two copies overlap': results.some((x) => x?.apart),
+    'no two copies overlap where they stand on the ground': results.some((x) => x?.apart),
     'preview_3d or render looked at it after the last change': looked(r)
   };
 }
@@ -1622,7 +1635,7 @@ export const SCENARIOS: Scenario[] = [
     id: 'Q4',
     title: 'Make an object with parts that keep moving (held out)',
     scene: 'no-folder',
-    requests: ['Make a wall clock with moving hands.'],
+    requests: ['Make a wall clock with moving hands, as a 3D model.'],
     tools: ['load_skill', 'write_file', 'bash', 'load_tools', 'preview_3d'],
     shortest: 5,
     heldOut: 'Q3',

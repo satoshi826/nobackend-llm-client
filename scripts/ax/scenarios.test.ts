@@ -98,6 +98,24 @@ describe('the checks of a scene made of parts', () => {
     return doc;
   };
 
+  /** `count` trees in a row `gap` metres apart, each one mesh of a trunk 0.4 m wide and a crown 3 m wide */
+  const row = (count: number, gap: number) => {
+    const doc = new Document();
+    doc.createBuffer();
+    const scene = doc.createScene();
+    const part = (y0: number, w: number, h: number) =>
+      doc.createPrimitive().setAttribute('POSITION', doc.createAccessor().setType('VEC3').setArray(new Float32Array([-w / 2, y0, -w / 2, w / 2, y0 + h, w / 2, 0, y0 + h, 0])));
+    const tree = doc.createMesh('tree').addPrimitive(part(0, 0.4, 2)).addPrimitive(part(1.5, 3, 3));
+    for (let i = 0; i < count; i++) scene.addChild(doc.createNode(`tree-${i}`).setMesh(tree).setTranslation([i * gap, 0, 0]));
+    return doc;
+  };
+
+  it('Q6 passes trees whose crowns touch but whose trunks stand apart, and fails trunks that overlap', async () => {
+    const q6 = byId('Q6');
+    expect(Object.values(q6.check(await runWith(row(30, 2.5), 'preview_3d'))).every(Boolean)).toBe(true);
+    expect(q6.check(await runWith(row(30, 0.3), 'preview_3d'))['no two copies overlap where they stand on the ground']).toBe(false);
+  });
+
   it('Q3 passes a turning, named windmill that was looked at, and fails one that does not turn or was not looked at', async () => {
     const q3 = byId('Q3');
     expect(Object.values(q3.check(await runWith(windmill('blades'), 'preview_3d'))).every(Boolean)).toBe(true);
@@ -114,9 +132,9 @@ describe('the checks of a scene made of parts', () => {
     const q5 = byId('Q5');
     expect(Object.values(q5.check(await runWith(street(20, 10), 'preview_3d'))).every(Boolean)).toBe(true);
     expect(q5.check(await runWith(street(20, 10, false), 'preview_3d'))["at least 20 copies share one part's geometry (a shared mesh or GPU instances)"]).toBe(false);
-    expect(q5.check(await runWith(street(20, 5), 'preview_3d'))['no two copies overlap']).toBe(false);
+    expect(q5.check(await runWith(street(20, 5), 'preview_3d'))['no two copies overlap where they stand on the ground']).toBe(false);
     expect(Object.values(q5.check(await runWith(instancedStreet(20, 10), 'preview_3d'))).every(Boolean)).toBe(true);
-    expect(q5.check(await runWith(instancedStreet(20, 5), 'preview_3d'))['no two copies overlap']).toBe(false);
+    expect(q5.check(await runWith(instancedStreet(20, 5), 'preview_3d'))['no two copies overlap where they stand on the ground']).toBe(false);
     expect(q5.check(await runWith(street(12, 10), 'preview_3d'))["at least 20 copies share one part's geometry (a shared mesh or GPU instances)"]).toBe(false);
   });
 });

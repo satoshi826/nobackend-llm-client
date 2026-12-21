@@ -1,0 +1,37 @@
+// @vitest-environment node
+import { Document, NodeIO } from '@gltf-transform/core';
+import { describe, expect, it } from 'vitest';
+import { previewLook } from '../scene/preview-look';
+import { EMPTY_SCENE } from '../scene/model';
+import { sceneLight } from './view-3d.on-use';
+
+/** A scene of one triangle as a .glb, with `extras` on its scene */
+async function scene(extras: Record<string, unknown>): Promise<Uint8Array> {
+  const doc = new Document();
+  const buffer = doc.createBuffer();
+  const position = doc.createAccessor().setType('VEC3').setArray(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0])).setBuffer(buffer);
+  const mesh = doc.createMesh('tri').addPrimitive(doc.createPrimitive().setAttribute('POSITION', position));
+  doc.getRoot().setDefaultScene(doc.createScene().addChild(doc.createNode('tri').setMesh(mesh)).setExtras(extras));
+  return new NodeIO().writeBinary(doc);
+}
+const shot = async (extras: Record<string, unknown>) => sceneLight({ path: 'scene.glb', files: { 'scene.glb': await scene(extras) }, width: 64, height: 48 });
+
+describe("render's light", () => {
+  it("is the scene editor's preview's: a new scene's when the scene sets nothing, with the default sun added", async () => {
+    const plain = await shot({});
+    expect(plain.options.look).toEqual(previewLook(EMPTY_SCENE));
+    expect(plain.options.sky).toEqual({ file: 'sky.f32', width: 512, height: 256 });
+    expect(plain.files['sky.f32']?.size).toBe(512 * 256 * 4 * 4);
+  });
+
+  it("follows the scene's settings: its environment, background, exposure, tone mapping, and a sun it turned off", async () => {
+    const set = await shot({
+      environment: { type: 'studio', intensity: 2 },
+      background: { type: 'color', color: [0.1, 0.2, 0.3] },
+      render: { exposure: -1, toneMapping: 'agx' },
+      sun: { azimuth: 0, elevation: 45, angularDiameter: 0.53, intensity: 3, color: [1, 1, 1] }
+    });
+    expect(set.options.look).toMatchObject({ toneMapping: 'agx', exposure: 0.5, background: { color: [0.1, 0.2, 0.3] }, sun: null });
+    expect(set.options).not.toEqual((await shot({})).options);
+  });
+});

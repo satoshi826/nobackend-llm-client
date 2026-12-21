@@ -11,12 +11,10 @@
 //     named, and its numbers (engine: gltf-transform's module, sandbox/gltf-engine.ts, is the site's gltf-transform.js).
 //     window.view3dResult resolves to JSON: { image (a data: URL), report, missing }, or { error, report? }.
 //   - 'shot' (the shell's render): the scene through its camera called shot (none: its first), width × height px, as
-//     a PNG, lit by its own lights over a plain room's and sky's light (the view's sun where it has none), on its
-//     background colour where its extras give one. window.view3dResult resolves to JSON as for 'views': { image } or { error }.
+//     a PNG, lit and finished as the scene editor's preview has it (look and sky: see light()). window.view3dResult resolves to JSON as for 'views': { image } or { error }.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 const BACKGROUND = 0xc4c7cd;
 const GRID = 0x8d929b;
@@ -286,6 +284,39 @@ async function orbit(o) {
   draw();
 }
 
+const TONE = { neutral: THREE.NeutralToneMapping, agx: THREE.AgXToneMapping, aces: THREE.ACESFilmicToneMapping };
+
+/**
+ * The scene's light and finish as the scene editor's preview has them (o.look: src/lib/scene/preview-look.ts, made by
+ * the app from the scene's settings; o.sky: the procedural environment's picture, raw 32-bit floats, in the site's
+ * files). Gives the environment's texture, to dispose of
+ */
+async function light(renderer, scene, o) {
+  const look = o.look;
+  let sky = null;
+  if (o.sky) {
+    const res = await fetch('/' + o.sky.file);
+    sky = new THREE.DataTexture(new Float32Array(await res.arrayBuffer()), o.sky.width, o.sky.height, THREE.RGBAFormat, THREE.FloatType);
+    sky.mapping = THREE.EquirectangularReflectionMapping;
+    sky.colorSpace = THREE.LinearSRGBColorSpace;
+    sky.magFilter = sky.minFilter = THREE.LinearFilter;
+    sky.needsUpdate = true;
+  }
+  renderer.toneMapping = TONE[look.toneMapping] ?? THREE.NeutralToneMapping;
+  renderer.toneMappingExposure = look.exposure;
+  scene.environment = sky;
+  scene.environmentIntensity = sky ? look.environmentIntensity : 0;
+  scene.environmentRotation.set(0, look.environmentRotation, 0);
+  const c = look.background.color;
+  if (c) scene.background = new THREE.Color().setRGB(c[0], c[1], c[2], THREE.LinearSRGBColorSpace);
+  else {
+    scene.background = sky ?? new THREE.Color(0);
+    scene.backgroundIntensity = sky ? look.environmentIntensity : 1;
+    scene.backgroundRotation.set(0, look.environmentRotation, 0);
+  }
+  return sky;
+}
+
 async function shot(o) {
   const gltf = await loadModel(o.model, []);
   const cameras = gltf.cameras || [];
@@ -300,24 +331,15 @@ async function shot(o) {
   renderer.setPixelRatio(1);
   renderer.setSize(width, height);
   const scene = new THREE.Scene();
-  const extras = gltf.scene.userData || {};
-  const back = extras.background;
-  scene.background = back && back.type === 'color' && Array.isArray(back.color) ? new THREE.Color().setRGB(back.color[0], back.color[1], back.color[2], THREE.LinearSRGBColorSpace) : new THREE.Color(BACKGROUND);
-  // A plain room's light to reflect, so that metal and gloss show as they are rather than black
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const room = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-  pmrem.dispose();
-  scene.environment = room;
-  scene.environmentIntensity = 0.5;
-  renderer.toneMapping = THREE.NeutralToneMapping;
-  let lights = 0;
-  gltf.scene.traverse((x) => {
-    if (x.isLight) lights++;
-  });
-  if (!lights) {
-    const sun = new THREE.DirectionalLight(0xffffff, 1.5);
-    sun.position.set(3, 6, 4);
-    scene.add(sun);
+  const room = await light(renderer, scene, o);
+  if (o.look?.sun) {
+    const { color, intensity, direction } = o.look.sun;
+    const sun = new THREE.DirectionalLight(new THREE.Color().setRGB(color[0], color[1], color[2], THREE.LinearSRGBColorSpace), intensity);
+    const box = new THREE.Box3().setFromObject(gltf.scene);
+    const centre = box.isEmpty() ? new THREE.Vector3() : box.getCenter(new THREE.Vector3());
+    sun.position.set(centre.x + direction[0], centre.y + direction[1], centre.z + direction[2]);
+    sun.target.position.copy(centre);
+    scene.add(sun, sun.target);
   }
   scene.add(gltf.scene);
   scene.updateMatrixWorld(true);
@@ -327,7 +349,7 @@ async function shot(o) {
   }
   renderer.render(scene, camera);
   const image = renderer.domElement.toDataURL('image/png');
-  room.dispose();
+  room?.dispose();
   renderer.dispose();
   const past = framing(gltf.scene, camera);
   return past ? { image, past } : { image };

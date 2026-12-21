@@ -72,16 +72,42 @@ export async function viewModel(model: ModelFiles, o: { views: Side[]; style: St
  * render); fails saying why
  */
 export async function shotPicture(shot: Shot, signal = AbortSignal.timeout(60_000)): Promise<Drawn> {
-  const view = await view3dSource();
-  const html = pageHtml({ mode: 'shot', model: shot.path, ...(shot.shot === undefined ? {} : { shot: shot.shot }), width: shot.width, height: shot.height });
+  const [view, light] = await Promise.all([view3dSource(), sceneLight(shot)]);
+  const html = pageHtml({ mode: 'shot', model: shot.path, ...(shot.shot === undefined ? {} : { shot: shot.shot }), width: shot.width, height: shot.height, ...light.options });
   const files: Record<string, string | Blob> = Object.fromEntries(Object.entries(shot.files).map(([k, v]) => [k, new Blob([v.slice().buffer])]));
-  const r = await inspectPage(html, { path: 'index.html', files: siteFiles({ path: shot.path, files }, { [VIEW_FILE]: view }) }, { waitMs: 0, script: VIEWS_SCRIPT, reach: 'none', signal });
+  const r = await inspectPage(html, { path: 'index.html', files: { ...siteFiles({ path: shot.path, files }, { [VIEW_FILE]: view }), ...light.files } }, { waitMs: 0, script: VIEWS_SCRIPT, reach: 'none', signal });
   if (r.scriptError || r.scriptResult === undefined) throw new Error(r.scriptError ?? (r.scriptTimedOut ? 'drawing the scene took too long' : 'the 3D view did not answer'));
   const v = parseViews(r.scriptResult);
   if (v.error !== undefined) throw new Error(v.error);
   if (v.image?.type !== 'image/png') throw new Error('the 3D view sent back no picture');
   const past = parsePast(fieldOf(r.scriptResult, 'past'));
   return past ? { png: v.image, past } : { png: v.image };
+}
+
+/** The file of the environment's picture, beside the view's own */
+const SKY_FILE = 'sky.f32';
+/** The procedural environment's width in texels: the scene editor's preview's */
+const SKY_WIDTH = 512;
+
+/**
+ * How the scene editor's preview lights and finishes the scene (preview-look.ts), from the scene's own settings, as
+ * options and files for the view: the look, the procedural environment's picture (raw 32-bit floats), and the sun to
+ * add where the scene has no sun of its own (one it has is a light the view reads with the scene)
+ */
+export async function sceneLight(shot: Shot): Promise<{ options: Record<string, unknown>; files: Record<string, Blob> }> {
+  const [{ readModel }, { previewLook }, { skyPicture }, model] = await Promise.all([import('../scene/gltf'), import('../scene/preview-look'), import('../scene/sky'), import('../scene/model')]);
+  const picked = Object.entries(shot.files).map(([name, bytes]) => ({ name, bytes }));
+  const main = picked.find((f) => f.name === shot.path);
+  const { settings } = await readModel(main ? [main, ...picked.filter((f) => f !== main)] : picked, 'a');
+  // What the scene does not set is as a new scene in the editor has it
+  const state = { ...model.EMPTY_SCENE, ...settings };
+  const look = previewLook(state);
+  // An HDR picture the scene names is not read here: the scene is lit by its sun and lights alone
+  const sky = state.environment.type === 'image' ? null : skyPicture(state.environment, null, SKY_WIDTH);
+  return {
+    options: { look: { ...look, sun: settings.sun ? null : look.sun }, ...(sky ? { sky: { file: SKY_FILE, width: sky.width, height: sky.height } } : {}) },
+    files: sky ? { [SKY_FILE]: new Blob([sky.data.slice().buffer]) } : {}
+  };
 }
 
 /** A field of the view's JSON answer, unknown */

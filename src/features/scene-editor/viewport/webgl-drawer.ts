@@ -1,7 +1,8 @@
 // The preview drawn by three.js's WebGLRenderer: image-based light from the environment, the sun as a directional
 // light with a shadow, tone mapping and exposure as the final picture has them. Light enough for a software GPU.
 import { ACESFilmicToneMapping, AgXToneMapping, Box3, Color, DirectionalLight, Mesh, NeutralToneMapping, PCFShadowMap, Scene, Vector3, WebGLRenderer } from 'three';
-import { sunDirection, type ToneMapping } from '../../../lib/scene/model';
+import type { ToneMapping } from '../../../lib/scene/model';
+import { previewLook, type PreviewLook } from '../../../lib/scene/preview-look';
 import type { PreviewDrawer, PreviewFrame } from './drawer';
 
 const TONE = { neutral: NeutralToneMapping, agx: AgXToneMapping, aces: ACESFilmicToneMapping } satisfies Record<ToneMapping, number>;
@@ -33,27 +34,28 @@ export class WebglDrawer implements PreviewDrawer {
   draw({ models, state, look, camera }: PreviewFrame): void {
     if (models.parent !== this.scene) this.scene.add(models);
     const { renderer, scene, sun } = this;
-    renderer.toneMapping = TONE[state.render.toneMapping];
-    renderer.toneMappingExposure = 2 ** state.render.exposure;
+    const p = previewLook(state);
+    renderer.toneMapping = TONE[p.toneMapping];
+    renderer.toneMappingExposure = p.exposure;
     scene.environment = look?.texture ?? null;
-    scene.environmentIntensity = look?.intensity ?? 0;
-    scene.environmentRotation.set(0, look?.rotation ?? 0, 0);
-    if (state.background.type === 'color') scene.background = new Color().setRGB(...state.background.color);
+    scene.environmentIntensity = look ? p.environmentIntensity : 0;
+    scene.environmentRotation.set(0, p.environmentRotation, 0);
+    if ('color' in p.background) scene.background = new Color().setRGB(...p.background.color);
     else {
       scene.background = look?.texture ?? new Color(0);
-      scene.backgroundIntensity = look?.intensity ?? 1;
-      scene.backgroundRotation.set(0, look?.rotation ?? 0, 0);
+      scene.backgroundIntensity = look ? p.environmentIntensity : 1;
+      scene.backgroundRotation.set(0, p.environmentRotation, 0);
     }
-    sun.visible = state.sun.on && state.environment.type !== 'image';
-    if (sun.visible) this.placeSun(models, state);
+    sun.visible = p.sun !== null;
+    if (p.sun) this.placeSun(models, p.sun);
     renderer.render(scene, camera);
   }
 
   /** The sun's light, its shadow's box fitted to the objects (drawn only when something changed, so fitted each time) */
-  private placeSun(models: PreviewFrame['models'], state: PreviewFrame['state']): void {
+  private placeSun(models: PreviewFrame['models'], light: NonNullable<PreviewLook['sun']>): void {
     const { sun } = this;
-    sun.color.setRGB(...state.sun.color);
-    sun.intensity = state.sun.intensity;
+    sun.color.setRGB(...light.color);
+    sun.intensity = light.intensity;
     this.shadowBox.makeEmpty();
     models.traverseVisible((o) => {
       if (!(o instanceof Mesh)) return;
@@ -62,7 +64,7 @@ export class WebglDrawer implements PreviewDrawer {
     });
     const centre = this.shadowBox.isEmpty() ? new Vector3() : this.shadowBox.getCenter(new Vector3());
     const radius = this.shadowBox.isEmpty() ? 1 : Math.max(this.shadowBox.getSize(new Vector3()).length() / 2, 0.01);
-    const d = sunDirection(state.sun);
+    const d = light.direction;
     sun.target.position.copy(centre);
     sun.position.set(centre.x + d[0] * radius * 2, centre.y + d[1] * radius * 2, centre.z + d[2] * radius * 2);
     const cam = sun.shadow.camera;

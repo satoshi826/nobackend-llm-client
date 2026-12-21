@@ -1,7 +1,7 @@
 // render: a scene (.gltf or .glb) drawn through one of its cameras into a PNG, added to the shell's commands by its
 // worker (shell-host.ts) as gltf-transform is. It reads the scene and the files a .gltf names through the shell's
-// filesystem, and the app draws it with the 3D view (src/lib/sandbox/view-3d.on-use.ts, sandbox/view-3d.js), whose
-// light is plain: a picture to check a shot by, not the final render. What it writes comes back as the line's change.
+// filesystem, and the app draws it with the 3D view (src/lib/sandbox/view-3d.on-use.ts, sandbox/view-3d.js), lit and
+// finished as the scene editor's preview has it. What it writes comes back as the line's change.
 import type { Command, CommandContext } from '../src/lib/shell/types';
 import { errno, resolvePath } from '../src/lib/shell/args';
 import { isRecord } from '../src/lib/parse';
@@ -15,7 +15,7 @@ const MOST = 2048;
 export function renderCommand(draw: (shot: Shot) => Promise<Drawn>, sees: boolean): Command {
   return {
     name: 'render',
-    summary: "draw a scene through its cameras into PNGs (the 3D view's plain light, to check a shot)",
+    summary: "draw a scene through its cameras into PNGs, lit as the scene editor's preview",
     usage: USAGE,
     async run(ctx) {
       const fail = async (why: string) => {

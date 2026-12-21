@@ -13,6 +13,7 @@ import { spin } from './spin';
 import { duplicate, extrudeFaceRegion } from './extrude';
 import { bevel } from './bevel';
 import { editOps, fillLoops, flushSelect } from './edit';
+import { smartProject } from './uv-smart';
 import { RNA } from './rna';
 
 export interface Ref {
@@ -2045,7 +2046,7 @@ const KNOWN_OP_MODULES = new Set(['object', 'mesh', 'wm', 'export_scene', 'impor
 
 function opHint(op: string): string {
   if (op.startsWith('mesh.')) return 'Edit meshes with bmesh instead (bmesh.new(), bm.from_mesh(obj.data), bmesh.ops, bm.to_mesh(obj.data)).';
-  if (op.startsWith('uv.')) return "Keep the primitive's own UVs, or set them per corner through bmesh (bm.loops.layers.uv).";
+  if (op.startsWith('uv.')) return "Use bpy.ops.uv.smart_project in edit mode, keep the primitive's own UVs, or set them per corner through bmesh (bm.loops.layers.uv).";
   if (op.startsWith('transform.')) return 'Set obj.location, obj.rotation_euler and obj.scale instead, or move vertices with bmesh.ops.translate.';
   return 'Use bpy.data and bmesh to do the same.';
 }
@@ -2293,6 +2294,20 @@ const OPERATORS: Record<string, OpFn> = {
       }
     ])
   ),
+  // Our own unwrap, not Blender's: the islands and their layout differ from what Blender gives
+  'uv.smart_project': (s, a) => {
+    const o = s.blend.viewLayer.active;
+    if (s.blend.mode !== 'EDIT' || !(o?.data instanceof Mesh)) throw new BpyError('RuntimeError', 'Operator bpy.ops.uv.smart_project.poll() failed, context is incorrect');
+    const angleLimit = a.num('angle_limit', (66 * Math.PI) / 180, 0, Math.PI / 2);
+    a.enum('margin_method', ['SCALED', 'ADD', 'FRACTION'], 'SCALED');
+    a.enum('rotate_method', ['AXIS_ALIGNED', 'AXIS_ALIGNED_X', 'AXIS_ALIGNED_Y'], 'AXIS_ALIGNED_Y');
+    const margin = a.num('island_margin', 0, 0, 1);
+    a.num('area_weight', 0, 0, 1);
+    a.bool('correct_aspect', true);
+    a.bool('scale_to_bounds', false);
+    smartProject(o.data.data, { angleLimit, margin });
+    return FINISHED;
+  },
   'object.camera_add': (s, a) => {
     a.bool('enter_editmode', false);
     const cam = s.blend.newCamera('Camera');
@@ -2428,6 +2443,8 @@ function primitive(s: Session, a: OpArgs, name: string, build: (bm: BMesh, m: Ma
   const me = s.blend.newMesh(name);
   me.data = bm.toMesh();
   me.data.sharpFace = me.data.sharpFace.map(() => true);
+  // A new primitive is all selected, as in Blender
+  me.data.select = undefined;
   s.addObject(name, me, a);
   return FINISHED;
 }

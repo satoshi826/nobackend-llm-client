@@ -53,6 +53,33 @@ result = out`);
     ]);
   });
 
+  test('mathutils.noise gives Blender\'s functions with our own values', () => {
+    const r = run(`import mathutils.noise as n
+from mathutils import Vector
+vals = [n.noise((i * 0.137, i * 0.291, i * 0.071)) for i in range(500)]
+p = Vector((0.3, 0.7, 0.2))
+d, pts = n.voronoi(p)
+result = [min(vals) >= -1 and max(vals) <= 1 and max(vals) - min(vals) > 0.8, n.noise(p) == n.noise(p), n.noise((1, 2, 3)), d == sorted(d), len(pts), round(n.random_unit_vector().length, 6), isinstance(n.fractal(p, 1.0, 2.0, 4), float)]`);
+    expect(r).toEqual([true, true, 0, true, 4, 1, true]);
+  });
+
+  test('uv.smart_project lays every island in the unit square without overlap', () => {
+    const r = run(`import bpy
+bpy.ops.object.mode_set(mode='EDIT')
+bpy.ops.uv.smart_project(island_margin=0.02)
+bpy.ops.object.mode_set(mode='OBJECT')
+me = bpy.context.active_object.data
+uv = [tuple(d.uv) for d in me.uv_layers.active.data]
+boxes = []
+for poly in me.polygons:
+    us = [uv[i] for i in poly.loop_indices]
+    boxes.append((min(u for u, v in us), min(v for u, v in us), max(u for u, v in us), max(v for u, v in us)))
+overlap = any(a[0] < b[2] - 1e-6 and b[0] < a[2] - 1e-6 and a[1] < b[3] - 1e-6 and b[1] < a[3] - 1e-6 for i, a in enumerate(boxes) for b in boxes[i + 1:])
+area = sum((b[2] - b[0]) * (b[3] - b[1]) for b in boxes)
+result = [all(0 <= c <= 1 for p in uv for c in p), overlap, area > 0.4]`);
+    expect(r).toEqual([true, false, true]);
+  });
+
   test('Vector.to_track_quat matches Blender', () => {
     const r = run(`from mathutils import Vector\nv = Vector((1, 2, 3))\nresult = [list(v.to_track_quat('X', 'Y')), list(v.to_track_quat('X', 'Z')), list(v.to_track_quat('-X', 'Y'))]`);
     const want = [

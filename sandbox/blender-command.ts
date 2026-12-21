@@ -1,7 +1,8 @@
 // blender: Blender's command line, run in background on the sandbox's Python with bpy (src/lib/bpy). As Blender
 // does, it takes its arguments in order: a .gltf or .glb opens as the main file (with no file, Blender's startup
 // scene: Cube, Camera, Light), each --python script runs on what is open, --python-expr runs code. The main file is
-// glTF: bpy.ops.wm.save_mainfile() writes it. A run that ends with changes not saved says so in one line.
+// glTF: bpy.ops.wm.save_mainfile() writes it. A run ends with one line on the scene (not Blender's: docs/bpy.md), and
+// with one more when its changes are not saved.
 import type { Command, CommandContext } from '../src/lib/shell/types';
 import { resolvePath } from '../src/lib/shell/args';
 import { gather, stdinOf } from './code-command';
@@ -110,6 +111,8 @@ for _kind, _value in ${JSON.stringify(actions.map((a) => [a.kind, a.value]))}:
         traceback.print_exc()
         if _exit is not None:
             sys.exit(_exit)
+import _bpy_rt
+print(_bpy_rt.call("scene_summary"))
 if bpy.data.is_dirty:
     if bpy.data.filepath:
         print("blender: the changes are not saved; bpy.ops.wm.save_mainfile() saves them to " + bpy.data.filepath, file=sys.stderr)

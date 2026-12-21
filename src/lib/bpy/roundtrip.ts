@@ -4,6 +4,10 @@ import type { OpArgs, Session } from './api';
 import { DEFAULT_EXPORT, exportGltf, glb as packGlb, type ExportOptions } from './gltf';
 import { readGltf } from './gltfread';
 import { addSnapshot } from './mainfile';
+import { evalNotes } from './eval-notes';
+import { at, cross, dot, transformPoint } from './math';
+import type { MeshData } from './mesh';
+import { evaluatedMesh } from './modifiers';
 import { Mesh, type Obj, unsupported } from './scene';
 
 /** Blender's exporter arguments that only matter for what this bpy cannot make (animations, skins, textures...) */
@@ -43,7 +47,10 @@ export function exportOp(s: Session, a: OpArgs): string[] {
   for (const k of IGNORED_BOOLS) a.any(k);
   a.done();
   s.messages.push(...exportWarnings(s, opt));
+  evalNotes.clear();
   writeExport(s, path, opt);
+  s.messages.push(...evalNotes);
+  evalNotes.clear();
   return ['FINISHED'];
 }
 
@@ -63,12 +70,86 @@ function exportWarnings(s: Session, opt: ExportOptions): string[] {
   if (empty.length) out.push(`Warning: ${names(empty)} ${empty.length > 1 ? 'have' : 'has'} no faces.`);
   const bare = opt.materials === 'NONE' ? [] : meshes.filter((o) => o.data instanceof Mesh && o.data.data.faceCount && !o.data.materials.some((m, i) => (o.slotMaterialAt(i) ?? m) !== null));
   if (bare.length && bare.length < meshes.length) out.push(`Warning: ${names(bare)} ${bare.length > 1 ? 'have' : 'has'} no material and will show plain white.`);
+  const shape: Record<'flipped' | 'inward' | 'fan', Obj[]> = { flipped: [], inward: [], fan: [] };
+  for (const o of meshes) {
+    if (!(o.data instanceof Mesh)) continue;
+    const me = opt.applyModifiers ? evaluatedMesh(o, o.data) : o.data.data;
+    const g = shapeOf(me);
+    if (g.flipped) shape.flipped.push(o);
+    else if (g.inward) shape.inward.push(o);
+    if (g.fan) shape.fan.push(o);
+    const stretched = o.modifiers.find((m) => m.type === 'BEVEL' || m.type === 'SOLIDIFY');
+    const sc = o.scale.map(Math.abs);
+    if (stretched && Math.max(...sc) > Math.min(...sc) * 1.01) out.push(`Warning: the ${stretched.name} width on ${o.name} is stretched by its scale (${o.scale.map((x) => +x.toFixed(3)).join(', ')}). Apply the scale first: bpy.ops.object.transform_apply(scale=True).`);
+    const zs = Array.from({ length: me.vertCount }, (_, i) => transformPoint(o.matrixWorld, me.vert(i))[2]);
+    const lo = Math.min(...zs);
+    const hi = Math.max(...zs);
+    if (lo < -1e-4 && hi > 0 && -lo < 0.1 * (hi - lo)) out.push(`Warning: ${o.name} sinks ${+(-lo).toFixed(4)} below the ground (z = 0).`);
+  }
+  if (shape.flipped.length) out.push(`Warning: ${names(shape.flipped)}: some faces point the other way from their neighbours. bmesh.ops.recalc_face_normals fixes them.`);
+  if (shape.inward.length) out.push(`Warning: ${names(shape.inward)}: the faces point inward. bmesh.ops.recalc_face_normals or reverse_faces fixes them.`);
+  if (shape.fan.length) out.push(`Warning: ${names(shape.fan)}: edges shared by more than two faces (overlapping or doubled faces).`);
   return out;
+}
+
+/** How a mesh's faces meet: neighbours facing opposite ways, a closed mesh facing inward, edges of three faces or more */
+function shapeOf(me: MeshData): { flipped: boolean; inward: boolean; fan: boolean } {
+  const uses = new Map<string, number[]>();
+  for (let f = 0; f < me.faceCount; f++) {
+    const vs = me.faceVerts(f);
+    vs.forEach((a, i) => {
+      const b = at(vs, (i + 1) % vs.length);
+      const k = a < b ? `${a},${b}` : `${b},${a}`;
+      const l = uses.get(k);
+      const dir = a < b ? 1 : -1;
+      if (l) l.push(dir);
+      else uses.set(k, [dir]);
+    });
+  }
+  let flipped = false;
+  let fan = false;
+  let closed = me.faceCount > 0;
+  for (const l of uses.values()) {
+    if (l.length > 2) fan = true;
+    if (l.length !== 2) closed = false;
+    else if (l[0] === l[1]) flipped = true;
+  }
+  let volume = 0;
+  if (closed && !flipped) for (let f = 0; f < me.faceCount; f++) {
+    const vs = me.faceVerts(f).map((v) => me.vert(v));
+    for (let i = 1; i + 1 < vs.length; i++) volume += dot(vs[0] ?? [0, 0, 0], cross(vs[i] ?? [0, 0, 0], vs[i + 1] ?? [0, 0, 0])) / 6;
+  }
+  return { flipped, inward: volume < 0, fan };
 }
 
 function writeExport(s: Session, path: string, opt: ExportOptions): void {
   const base = path.replace(/^.*\//, '').replace(/\.[^.]*$/, '');
   for (const f of exportGltf(s.blend, opt, `${base}.bin`)) s.written.push({ path: f.suffix ? path.replace(/\.[^./]*$/, '') + f.suffix : path, bytes: f.bytes });
+}
+
+/** One line on the scene, for the end of a blender run: its objects, their faces and bounds, and the files written */
+export function sceneSummary(s: Session, written: string[]): string {
+  const objects = s.blend.sceneObjects();
+  const lo = [Infinity, Infinity, Infinity];
+  const hi = [-Infinity, -Infinity, -Infinity];
+  let faces = 0;
+  for (const o of objects) {
+    if (!(o.data instanceof Mesh)) continue;
+    const me = evaluatedMesh(o, o.data);
+    faces += me.faceCount;
+    for (let i = 0; i < me.vertCount; i++) {
+      const p = transformPoint(o.matrixWorld, me.vert(i));
+      for (let k = 0; k < 3; k++) {
+        lo[k] = Math.min(at(lo, k), at(p, k));
+        hi[k] = Math.max(at(hi, k), at(p, k));
+      }
+    }
+  }
+  const shown = objects.slice(0, 6).map((o) => o.name).join(', ') + (objects.length > 6 ? `, and ${objects.length - 6} more` : '');
+  const parts = [`Scene: ${objects.length} object${objects.length === 1 ? '' : 's'}${objects.length ? ` (${shown})` : ''}`];
+  if (faces) parts.push(`${faces} faces, bounds ${['x', 'y', 'z'].map((a, k) => `${a} ${at(lo, k).toFixed(2)}..${at(hi, k).toFixed(2)}`).join(' ')}`);
+  parts.push(written.length ? `wrote ${[...new Set(written)].join(', ')}` : 'wrote no file');
+  return `${parts.join('; ')}.`;
 }
 
 /**

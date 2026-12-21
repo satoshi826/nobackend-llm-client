@@ -14,6 +14,7 @@ import { duplicate, extrudeFaceRegion } from './extrude';
 import { bevel } from './bevel';
 import { editOps, fillLoops, flushSelect } from './edit';
 import { smartProject } from './uv-smart';
+import OP_ARGS from './op-args.json';
 import { RNA } from './rna';
 
 export interface Ref {
@@ -99,6 +100,8 @@ export class Session {
   private last = 0;
   /** Files written by export_scene.gltf and save_mainfile, for the host to put where they go */
   written: { path: string; bytes: Uint8Array }[] = [];
+  /** The paths of every file written in this session */
+  wrote: string[] = [];
   /** The file the session was opened from (save_mainfile writes it) */
   mainfile = '';
   dirty = false;
@@ -197,7 +200,10 @@ export class Session {
         return this.contextSet(str(a0, 'name'), a1);
       case 'data':
         return this.data(str(a0, 'kind'));
+      case 'scene_summary':
+        return sceneSummary(this, this.wrote);
       case 'take_written': {
+        this.wrote.push(...this.written.map((f) => f.path));
         const files = this.written.map((f) => ({ path: f.path, b64: toBase64(f.bytes) }));
         const messages = this.messages;
         this.written = [];
@@ -1679,6 +1685,7 @@ export class Session {
       const [mod] = op.split('.');
       throw mod && KNOWN_OP_MODULES.has(mod) ? unsupported(`bpy.ops.${op}`, opHint(op)) : new BpyError('AttributeError', `Calling operator "bpy.ops.${op}" error, could not be found`);
     }
+    checkArgs(op, kw, OP_ARGS.ops);
     const args = new OpArgs(op, kw, this);
     const said = this.messages.length;
     let result: Json;
@@ -1701,6 +1708,7 @@ export class Session {
     const bm = this.arg(kw.bm);
     if (!(bm instanceof BMesh)) throw new BpyError('TypeError', `bmesh.ops.${op}: keyword "bm" expected a BMesh`);
     bm.check();
+    checkArgs(`bmesh.ops.${op}`, kw, OP_ARGS.bmesh, op, ['bm']);
     const args = new OpArgs(`bmesh.ops.${op}`, kw, this, ['bm']);
     const out = fn(this, bm, args);
     args.done();
@@ -1817,6 +1825,22 @@ export class OpArgs {
       if (this.op.startsWith('bmesh.ops.')) throw new BpyError('TypeError', `${this.op}: keyword "${k}" is invalid for this operator.${hint}`);
       throw new BpyError('TypeError', `Converting py args to operator properties:: keyword "${k}" unrecognized.${hint}`);
     }
+  }
+}
+
+/**
+ * Fails on an argument the operator does not have before it acts, as Blender does, naming the one most likely meant
+ * (op-args.json holds Blender's names, written by scripts/bpy-diff/op-args.py)
+ */
+function checkArgs(what: string, kw: Record<string, unknown>, table: Record<string, string[]>, key = what, skip: string[] = []): void {
+  const known = table[key];
+  if (!known) return;
+  for (const k of Object.keys(kw)) {
+    if (k.startsWith('_') || skip.includes(k) || known.includes(k)) continue;
+    const near = nearestName(k, known);
+    const hint = near ? ` Did you mean "${near}"?` : '';
+    if (what.startsWith('bmesh.ops.')) throw new BpyError('TypeError', `${what}: keyword "${k}" is invalid for this operator.${hint}`);
+    throw new BpyError('TypeError', `Converting py args to operator properties:: keyword "${k}" unrecognized.${hint}`);
   }
 }
 
@@ -2489,7 +2513,7 @@ function primitive(s: Session, a: OpArgs, name: string, build: (bm: BMesh, m: Ma
 }
 
 /** The main file is the glTF: a part or scene with what bpy needs to go on (see roundtrip.ts) */
-import { saveMain, exportOp } from './roundtrip';
+import { saveMain, exportOp, sceneSummary } from './roundtrip';
 import { openMain } from './mainfile';
 import { importGltf } from './importer';
 import { readGltf } from './gltfread';

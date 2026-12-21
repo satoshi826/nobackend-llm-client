@@ -5,6 +5,7 @@
 import { at, cross, dot, f32, normalize, sub, type Vec3 } from './math';
 import { MeshData } from './mesh';
 import type { EvalContext, Settings } from './modifiers';
+import { evalNotes } from './eval-notes';
 import { triangulate } from './polyfill';
 import { BpyError, Collection, Obj, unsupported } from './scene';
 
@@ -26,6 +27,8 @@ interface Solid {
   intersect(o: Solid): Solid;
   getMesh(): ManifoldMesh;
   status(): string;
+  isEmpty(): boolean;
+  volume(): number;
   delete(): void;
 }
 
@@ -45,7 +48,7 @@ interface Source {
   base: number;
 }
 
-export function boolean(me: MeshData, s: Settings, ctx: EvalContext): MeshData {
+export function boolean(me: MeshData, s: Settings, ctx: EvalContext, o?: Obj): MeshData {
   const L = lib;
   if (!L) throw unsupported('The Boolean modifier here', 'Manifold did not load: build the shape without a Boolean.');
   const operands: MeshData[] = [];
@@ -85,6 +88,10 @@ export function boolean(me: MeshData, s: Settings, ctx: EvalContext): MeshData {
   const b = rest.reduce((x, y) => L.Manifold.union(x, y), first);
   const op = s.str('operation');
   const r = op === 'UNION' ? a.add(b) : op === 'INTERSECT' ? a.intersect(b) : a.subtract(b);
+  // Not Blender's: a Boolean that leaves nothing or cuts nothing is most likely a cutter in the wrong place
+  const who = o ? ` on ${o.name}` : '';
+  if (r.isEmpty()) evalNotes.add(`Warning: the Boolean${who} leaves nothing.`);
+  else if (op === 'DIFFERENCE' && Math.abs(a.volume() - r.volume()) <= 1e-6 * Math.max(a.volume(), 1e-12)) evalNotes.add(`Warning: the Boolean${who} cuts nothing: the cutter does not reach the mesh.`);
   const out = fromManifold(r.getMesh(), sources, me);
   for (const x of new Set([a, b, r, ...others])) x.delete();
   return out;

@@ -80,9 +80,91 @@ result = [all(0 <= c <= 1 for p in uv for c in p), overlap, area > 0.4]`);
     expect(r).toEqual([true, false, true]);
   });
 
+  test('uv.smart_project packs a torus by the islands\' shapes: no two faces overlap, and over half the square is used', () => {
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_torus_add()
+bpy.ops.object.mode_set(mode='EDIT')
+bpy.ops.uv.smart_project()
+bpy.ops.object.mode_set(mode='OBJECT')
+me = bpy.context.active_object.data
+uv = [tuple(d.uv) for d in me.uv_layers.active.data]
+N = 256
+seen = {}
+overlap = 0
+used = 0.0
+for p in me.polygons:
+    pts = [uv[i] for i in p.loop_indices]
+    used += abs(sum(pts[i][0] * pts[i - 1][1] - pts[i - 1][0] * pts[i][1] for i in range(len(pts)))) / 2
+    for t in range(1, len(pts) - 1):
+        a, b, c = pts[0], pts[t], pts[t + 1]
+        for y in range(int(min(a[1], b[1], c[1]) * N), int(max(a[1], b[1], c[1]) * N) + 1):
+            for x in range(int(min(a[0], b[0], c[0]) * N), int(max(a[0], b[0], c[0]) * N) + 1):
+                px, py = (x + 0.5) / N, (y + 0.5) / N
+                d = [(q[0] - o[0]) * (py - o[1]) - (q[1] - o[1]) * (px - o[0]) for o, q in ((a, b), (b, c), (c, a))]
+                if all(v > 1e-9 for v in d) or all(v < -1e-9 for v in d):
+                    if seen.setdefault((x, y), p.index) != p.index:
+                        overlap += 1
+result = [overlap, used > 0.55, all(0 <= c <= 1 for q in uv for c in q)]`);
+    expect(r).toEqual([0, true, true]);
+  });
+
+  test('bmesh.parts finds a side and its rim by name', () => {
+    const r = run(`import bpy, bmesh
+bm = bmesh.new()
+bmesh.ops.create_cube(bm, size=2)
+bmesh.ops.create_cone(bm, segments=8, radius1=0.5, radius2=0.5, depth=1, cap_ends=True)
+top = bmesh.parts(bm, 'top')
+result = [len(top), round(top[0].calc_center_median().z, 3), len(bmesh.parts(bm, 'top_rim')), len(bmesh.parts(bm, 'front'))]`);
+    expect(r).toEqual([1, 1, 4, 1]);
+  });
+
+  test('export warns of shape problems and a Boolean that cuts nothing; a blender run ends with a summary', () => {
+    const r = run(`import bpy, bmesh, io, contextlib, _bpy_rt
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_cube_add(location=(0, 0, 0.98))
+cube = bpy.context.active_object
+bm = bmesh.new()
+bm.from_mesh(cube.data)
+bmesh.ops.reverse_faces(bm, faces=bm.faces[:])
+bm.to_mesh(cube.data)
+bpy.ops.mesh.primitive_uv_sphere_add(location=(10, 0, 2))
+cutter = bpy.context.active_object
+bpy.ops.mesh.primitive_cube_add(location=(0, 5, 1))
+m = bpy.context.active_object.modifiers.new('B', 'BOOLEAN')
+m.object = cutter
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    bpy.ops.export_scene.gltf(filepath='/tmp/w.glb', export_apply=True)
+result = [buf.getvalue().splitlines(), _bpy_rt.call('scene_summary')]
+bpy.ops.wm.read_factory_settings()`);
+    expect(r).toEqual([
+      ['Warning: Cube sinks 0.02 below the ground (z = 0).', 'Warning: Cube: the faces point inward. bmesh.ops.recalc_face_normals or reverse_faces fixes them.', 'Warning: the Boolean on Cube.001 cuts nothing: the cutter does not reach the mesh.'],
+      'Scene: 3 objects (Cube, Sphere, Cube.001); 524 faces, bounds x -1.00..11.00 y -1.00..6.00 z -0.02..3.00; wrote /tmp/w.glb.'
+    ]);
+  });
+
   test('a wrong argument name fails naming the one meant', () => {
     expect(() => run(`import bpy\nbpy.ops.mesh.primitive_cone_add(cap_ends=True)\nresult = 1`)).toThrow('Did you mean "end_fill_type"?');
     expect(() => run(`import bpy\nbpy.ops.export_scene.gltf(filepath='/tmp/w.glb', export_apply_modifiers=True)\nresult = 1`)).toThrow('Did you mean "export_apply"?');
+  });
+
+  test('a wrong argument fails before the operator acts, leaving the scene as it was', () => {
+    const r = run(`import bpy, bmesh
+bpy.ops.wm.read_factory_settings(use_empty=True)
+out = []
+try:
+    bpy.ops.mesh.primitive_cone_add(cap_ends=True)
+except TypeError:
+    out.append(len(bpy.data.objects))
+bm = bmesh.new()
+try:
+    bmesh.ops.create_cube(bm, size=1, sise=2)
+except TypeError as e:
+    out.append(len(bm.verts))
+    out.append('"size"' in str(e))
+result = out`);
+    expect(r).toEqual([0, 0, true]);
   });
 
   test('export warns of what the file will lack, and says nothing when all is well', () => {

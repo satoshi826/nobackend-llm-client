@@ -47,3 +47,19 @@ describe('placePart', () => {
     expect(root.listAccessors().every((a) => a.getBuffer() === root.listBuffers()[0])).toBe(true);
   });
 });
+
+describe('placePart under many holders', () => {
+  it('built again, puts the part in the file once, shared by every node that holds it', () => {
+    const scene = new Document();
+    const top = scene.createScene();
+    scene.getRoot().setDefaultScene(top);
+    for (let i = 0; i < 20; i++) top.addChild(scene.createNode(`house-${i}`).setTranslation([i * 10, 0, 0]).setExtras({ source: 'parts/house.glb' }));
+    const holders = placePart(scene, part(1), 'parts/house.glb');
+    expect(holders).toHaveLength(20);
+    const root = scene.getRoot();
+    expect(root.listMeshes()).toHaveLength(1);
+    expect(root.listMaterials()).toHaveLength(1);
+    expect(root.listAccessors()).toHaveLength(1);
+    expect(holders.every((h) => h.listChildren()[0]?.getMesh() === root.listMeshes()[0])).toBe(true);
+  });
+});

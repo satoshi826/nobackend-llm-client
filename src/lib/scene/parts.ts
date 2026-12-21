@@ -92,7 +92,7 @@ function holdersOf(scene: Document, source: string, name: string): Node[] {
  * The part (`part`, read from `source`) placed in the scene: under each node whose extras' `source` is that path, its
  * objects take the place of those there before, the node keeping its place, name and extras; where none is, a node
  * called `name` (the file's name without its extension) at the scene's origin holds it. A material of the part's that
- * the scene has by name is the scene's. Gives the nodes that hold it
+ * the scene has by name is the scene's, and the holders share each mesh. Gives the nodes that hold it
  */
 export function placePart(scene: Document, part: Document, source: string, name = source.replace(/^.*\//, '').replace(/\.[^.]*$/, '')): Node[] {
   const holders = holdersOf(scene, source, name);
@@ -100,6 +100,7 @@ export function placePart(scene: Document, part: Document, source: string, name 
   const kept = new Map(root.listMaterials().map((m) => [m.getName(), m]));
   // The scene keeps its data in one buffer (one .bin beside a .gltf), however often a part is built again
   const buffer = root.listBuffers()[0] ?? scene.createBuffer();
+  const shared = new Map<Mesh, Mesh>();
   for (const holder of holders) {
     // Gathered first: a disposed node lets go of its children, which would then be left out
     const gone: Node[] = [];
@@ -113,6 +114,13 @@ export function placePart(scene: Document, part: Document, source: string, name 
       if (copy instanceof Node) holder.addChild(copy);
     }
     for (const [from, to] of counterpart) {
+      // Every holder shows the one copy of each mesh: the part's geometry is in the file once, however often it stands
+      const first = from instanceof Mesh ? shared.get(from) : undefined;
+      if (first) {
+        for (const n of to.listParents()) if (n instanceof Node) n.setMesh(first);
+        continue;
+      }
+      if (from instanceof Mesh && to instanceof Mesh) shared.set(from, to);
       if (to instanceof Mesh)
         for (const p of to.listPrimitives()) {
           const own = kept.get(p.getMaterial()?.getName() ?? '');

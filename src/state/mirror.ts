@@ -7,12 +7,17 @@ import { fieldsOf, finiteOf, messageOf, stringOf } from '../lib/parse';
 import { signal } from '@preact/signals';
 import { onTableWrite } from '../lib/db/changes';
 import { clearMirror, countsOf, countsTotal, markerOf, MIRRORED_TABLES, mirrorSummary, mirrorSummaryOf, openedAnew, readStored, restoreMirror, restoreResultOf, storedCounts, writeMarker, writeMirror, writeStored, type Counts, type Marker, type MirrorPart, type MirrorSummary, type RestoreResult } from '../lib/db/mirror';
+import { appendLog, dbEventOf, readLog, setLogBuild, type DbEvent } from '../lib/db/db-log';
+import { databaseName } from '../lib/db/schema';
 import { DataLockedError } from '../lib/db/sealed';
 import { importDataKey } from '../lib/crypto/data';
 import { noteError } from '../lib/error-log';
 import { vault } from '../lib/vault/client';
 import { registerDataLoader } from './lifecycle';
 import { tabState } from './tab';
+import { APP_BUILD } from './version';
+
+setLogBuild(APP_BUILD.commit);
 
 /** The database was found empty while the marker said it held data */
 export interface Loss {
@@ -62,6 +67,59 @@ function createdOf(v: unknown): Created | null {
   return { at, ...(dataLoss === undefined ? {} : { dataLoss }), ...(message === undefined ? {} : { message }) };
 }
 
+/** A start of the app (diagnostics: the first start of a new build shows next to a loss) */
+export interface Start {
+  at: number;
+  version: string;
+  commit: string;
+  /** The Service Worker controlled the page (not on the first start after it was installed or replaced by force) */
+  controlled: boolean;
+}
+function startOf(v: unknown): Start | null {
+  const f = fieldsOf(v);
+  const at = finiteOf(f.at);
+  const version = stringOf(f.version);
+  const commit = stringOf(f.commit);
+  return at === undefined || version === undefined || commit === undefined ? null : { at, version, commit, controlled: f.controlled === true };
+}
+
+/** A loss as the history keeps it: never cleared by restoring or declining the copy (diagnostics) */
+export interface LossRecord {
+  at: number;
+  /** What the marker said was stored, and when it was last written */
+  before: Counts;
+  markerAt: number;
+  /** The start before this one (null: none recorded) and the build running now */
+  lastRun: Start | null;
+  build: { version: string; commit: string };
+  /** The database did not exist at this start, and what Chrome said it lost then */
+  anew: boolean;
+  dataLoss?: string;
+  message?: string;
+}
+function lossRecordOf(v: unknown): LossRecord | null {
+  const f = fieldsOf(v);
+  const at = finiteOf(f.at);
+  const markerAt = finiteOf(f.markerAt);
+  const before = countsOf(f.before);
+  const b = fieldsOf(f.build);
+  const version = stringOf(b.version);
+  const commit = stringOf(b.commit);
+  if (at === undefined || markerAt === undefined || !before || version === undefined || commit === undefined) return null;
+  const dataLoss = stringOf(f.dataLoss);
+  const message = stringOf(f.message);
+  return {
+    at,
+    before,
+    markerAt,
+    lastRun: startOf(f.lastRun),
+    build: { version, commit },
+    anew: f.anew === true,
+    ...(dataLoss === undefined ? {} : { dataLoss }),
+    ...(message === undefined ? {} : { message })
+  };
+}
+
 const WAIT_MS = 2000;
 const ALL_PARTS: MirrorPart[] = ['settings', 'skills'];
 const dirty = new Set<MirrorPart>();
@@ -78,6 +136,9 @@ const holding = () => !!loss.value && !loss.value.restored;
  * and finds a loss
  */
 export async function checkStoredData() {
+  const name = databaseName();
+  const lastRun = startOf(readLog(name, 'starts').at(-1));
+  appendLog(name, 'starts', { at: Date.now(), version: APP_BUILD.version, commit: APP_BUILD.commit, controlled: !!globalThis.navigator?.serviceWorker?.controller } satisfies Start);
   const opened = await openedAnew();
   try {
     if (opened.anew) writeStored('created', { at: Date.now(), ...(opened.dataLoss ? { dataLoss: opened.dataLoss, message: opened.message } : {}) } satisfies Created);
@@ -87,6 +148,15 @@ export async function checkStoredData() {
       const { conversations, messages, skills, files } = marker;
       found = { at: Date.now(), before: { conversations, messages, skills, files }, copy: mirrorSummary() };
       writeStored('lost', found);
+      appendLog(name, 'losses', {
+        at: found.at,
+        before: found.before,
+        markerAt: marker.at,
+        lastRun,
+        build: { version: APP_BUILD.version, commit: APP_BUILD.commit },
+        anew: opened.anew,
+        ...(opened.dataLoss ? { dataLoss: opened.dataLoss, message: opened.message } : {})
+      } satisfies LossRecord);
     }
     loss.value = found;
   } catch (e) {
@@ -185,7 +255,30 @@ export function forgetStoredData() {
   clearMirror();
 }
 
-/** For the diagnostics: the copy (counts and size), the marker, when the database was made anew or deleted while open */
-export function storedDataInfo(): { copy: MirrorSummary | null; marker: Marker | null; created: Created | null; cleared: Cleared | null; loss: Loss | null } {
-  return { copy: mirrorSummary(), marker: markerOf(readStored('marker')), created: createdOf(readStored('created')), cleared: clearedOf(readStored('cleared')), loss: loss.value };
+/**
+ * For the diagnostics: the copy (counts and size), the marker, when the database was made anew or deleted while open,
+ * and the logs: losses found, starts, and what happened to the database
+ */
+export function storedDataInfo(): {
+  copy: MirrorSummary | null;
+  marker: Marker | null;
+  created: Created | null;
+  cleared: Cleared | null;
+  loss: Loss | null;
+  losses: LossRecord[];
+  starts: Start[];
+  events: DbEvent[];
+} {
+  const name = databaseName();
+  const parsed = <T>(log: Parameters<typeof readLog>[1], of: (v: unknown) => T | null) => readLog(name, log).flatMap((v) => of(v) ?? []);
+  return {
+    copy: mirrorSummary(),
+    marker: markerOf(readStored('marker')),
+    created: createdOf(readStored('created')),
+    cleared: clearedOf(readStored('cleared')),
+    loss: loss.value,
+    losses: parsed('losses', lossRecordOf),
+    starts: parsed('starts', startOf),
+    events: parsed('events', dbEventOf)
+  };
 }

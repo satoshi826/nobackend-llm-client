@@ -4,6 +4,7 @@ import type { UsageRecord } from '../usage';
 import type { FetchLogEntry } from '../fetch-log';
 import type { Sealed, SealedChunks } from '../crypto/data';
 import { tableWritten } from './changes';
+import { noteDbEvent, watchedIndexedDB } from './db-log';
 import type { SealedRow, SealedTable } from './sealed';
 import type { FileNode, Node, Stamp } from '../vfs/types';
 import type { Version } from '../vfs/versions';
@@ -293,7 +294,8 @@ export class AppDB extends Dexie {
   python!: Table<PythonFileRecord, string>;
 
   constructor(name = 'nobackend-llm-client') {
-    super(name);
+    // Each open that makes or upgrades it, and each delete, is noted (db-log.ts)
+    super(name, { indexedDB: watchedIndexedDB() });
     // One version: the app has no release whose data needs upgrading. Tables of earlier shapes go (null)
     this.version(20).stores({
       conversations: 'id, updatedAt, pinned, *tags',
@@ -343,7 +345,8 @@ export function db(): AppDB {
       d.close({ disableAutoOpen: true });
       for (const fn of stoppedListeners) fn(why);
     };
-    d.on('versionchange', () => {
+    d.on('versionchange', (e) => {
+      noteDbEvent(dbName, { kind: 'replaced', from: e.oldVersion, to: e.newVersion });
       stop('replaced');
       return false;
     });
@@ -351,7 +354,10 @@ export function db(): AppDB {
     // opens it again on the next use (an empty database where the deleted one was). Dexie's close event fires on any
     // close, the app's own too, so it cannot tell this one
     d.on('ready', () => {
-      d.backendDB().onclose = () => stop('cleared');
+      d.backendDB().onclose = () => {
+        noteDbEvent(dbName, { kind: 'closed' });
+        stop('cleared');
+      };
     });
     // Every write and delete, of any code, tells which rows of which table it changed: a delete reads its rows first
     d.use({

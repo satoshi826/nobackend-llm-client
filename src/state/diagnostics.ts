@@ -1,6 +1,7 @@
 // Diagnostics text for bug reports (Settings → 情報 → 診断情報をコピー).
 // What it includes: build, browser and its features, storage (by kind, the names of this origin's databases, the copy in
-// localStorage and the marker as counts, when the database was made anew and what the browser said it lost), vault
+// localStorage and the marker as counts, when the database was made anew and what the browser said it lost, the
+// logs of losses found, starts by build and what happened to the database: times, versions and counts), vault
 // placement, lock state and how many keys it holds, which providers are on and whether they have a key, model counts,
 // settings that are switches or numbers, row counts, recent errors.
 // What it never includes: keys (not even the last digits), conversation text, titles, prompts, skills, file
@@ -14,7 +15,7 @@ import { dataLock } from './lock';
 import { enabledProviders, models, modelsStates } from './models';
 import { settings } from './settings';
 import { storedDataInfo } from './mirror';
-import { APP_BUILD, newerBuild } from './version';
+import { APP_BUILD, newerBuild, shortCommit } from './version';
 
 const yes = (b: unknown) => (b ? 'yes' : 'no');
 const mb = (n?: number) => (n == null ? '?' : `${(n / 1024 / 1024).toFixed(1)} MB`);
@@ -84,6 +85,20 @@ export async function diagnosticsText(): Promise<string> {
   lines.push(`Database made anew: ${made ? `${when(made.at)}${made.dataLoss ? ` (data loss: ${made.dataLoss}${made.message ? `, ${made.message}` : ''})` : ''}` : 'not seen'}`);
   lines.push(`Deleted while open: ${kept.cleared ? when(kept.cleared.at) : 'not seen'}`);
   if (kept.loss) lines.push(`Found emptied: ${when(kept.loss.at)}, ${kept.loss.restored ? 'copy restored' : 'copy not restored'}`);
+  const counts = (c: { conversations: number; messages: number; skills: number; files: number }) => `conversations ${c.conversations}, messages ${c.messages}, skills ${c.skills}, files ${c.files}`;
+  const lost = (x: { dataLoss?: string; message?: string }) => (x.dataLoss ? `, data loss ${x.dataLoss}${x.message ? ` (${x.message})` : ''}` : '');
+  lines.push(`Losses found (${kept.losses.length}):`);
+  for (const l of kept.losses)
+    lines.push(
+      `- ${when(l.at)}: before ${counts(l.before)}, marker at ${when(l.markerAt)}; last run ${l.lastRun ? `${l.lastRun.version} ${shortCommit(l.lastRun.commit)} at ${when(l.lastRun.at)}` : 'unknown'}; now ${l.build.version} ${shortCommit(l.build.commit)}; made anew ${yes(l.anew)}${lost(l)}`
+    );
+  lines.push(`Starts (${kept.starts.length}):`);
+  for (const st of kept.starts) lines.push(`- ${when(st.at)}: ${st.version} ${shortCommit(st.commit)}${st.controlled ? '' : ', not controlled by the Service Worker'}`);
+  lines.push(`Database events (${kept.events.length}):`);
+  for (const e of kept.events)
+    lines.push(
+      `- ${when(e.at)}: ${e.kind} by ${e.by} in ${e.where}, build ${e.build ? shortCommit(e.build) : '?'}${e.from !== undefined || e.to !== undefined ? `, v${e.from ?? '?'} → ${e.to === null ? 'none' : `v${e.to ?? '?'}`}` : ''}${lost(e)}`
+    );
 
   const v = vaultState.value;
   lines.push('', '## Vault and encryption', `Vault: ${vaultIsolated ? 'separate origin' : 'same origin'}`, `Passphrase: ${yes(v.hasPassphrase)}`, `Vault locked: ${yes(v.locked)}`, `Keys stored: ${Object.values(keyInfos.value).filter((k) => k?.present).length}`, `Data lock: ${dataLock.value}`);

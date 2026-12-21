@@ -14,6 +14,7 @@ import { putSkill } from './skills';
 import { cleanSkill } from './export';
 import { pack, unpack } from './row-json';
 import { fieldsOf, finiteOf, listOf, stringOf, stringsOf } from '../parse';
+import { noteDbEvent, upgradeOf } from './db-log';
 
 export type MirrorPart = 'settings' | 'skills';
 
@@ -385,9 +386,9 @@ export function openedAnew(name = databaseName()): Promise<{ anew: boolean; data
       return;
     }
     req.onupgradeneeded = (e) => {
-      const f = fieldsOf(e);
-      const dataLoss = stringOf(f.dataLoss);
-      out = { anew: true, ...(dataLoss && dataLoss !== 'none' ? { dataLoss, message: (stringOf(f.dataLossMessage) ?? '').slice(0, 300) } : {}) };
+      const seen = upgradeOf(e);
+      noteDbEvent(name, { ...seen, by: 'check' });
+      out = { anew: true, ...(seen.dataLoss ? { dataLoss: seen.dataLoss, message: seen.message } : {}) };
       req.transaction?.abort();
     };
     req.onsuccess = () => {

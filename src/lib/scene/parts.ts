@@ -40,9 +40,18 @@ export function copyInto(target: Document, source: Document): Map<Property, Prop
 const isProperty = (v: unknown): v is Property => v instanceof Property;
 const isExtensionClass = (c: unknown): c is new (doc: Document) => Extension => typeof c === 'function';
 
-/** Disposes what nothing but the file's root holds, again until nothing is left to drop (a mesh frees its materials) */
+/**
+ * Disposes what nothing but the file's root holds, again until nothing is left to drop (a mesh frees its materials),
+ * and an animation's channels whose node is gone, with the samplers and animations left with none
+ */
 export function dropUnused(doc: Document): void {
   const root = doc.getRoot();
+  for (const animation of root.listAnimations()) {
+    for (const channel of animation.listChannels()) if (!channel.getTargetNode()) channel.dispose();
+    const used = new Set(animation.listChannels().map((c) => c.getSampler()));
+    for (const sampler of animation.listSamplers()) if (!used.has(sampler)) sampler.dispose();
+    if (animation.listChannels().length === 0) animation.dispose();
+  }
   const unused = (p: Property) => p.listParents().every((q) => q instanceof Root);
   for (let changed = true; changed; ) {
     changed = false;
@@ -92,7 +101,10 @@ export function placePart(scene: Document, part: Document, source: string, name 
   // The scene keeps its data in one buffer (one .bin beside a .gltf), however often a part is built again
   const buffer = root.listBuffers()[0] ?? scene.createBuffer();
   for (const holder of holders) {
-    for (const child of holder.listChildren()) child.traverse((n) => n.dispose());
+    // Gathered first: a disposed node lets go of its children, which would then be left out
+    const gone: Node[] = [];
+    for (const child of holder.listChildren()) child.traverse((n) => gone.push(n));
+    gone.forEach((n) => n.dispose());
     holder.setMesh(null);
     const counterpart = copyInto(scene, part);
     const top = part.getRoot().getDefaultScene() ?? part.getRoot().listScenes()[0];

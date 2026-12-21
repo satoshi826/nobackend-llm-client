@@ -678,15 +678,9 @@ async function sceneDocument(state: SceneState, assets: ReadonlyMap<string, Uint
     if (!keep.has(n)) n.dispose();
   });
   // The assets' own motion of objects gives way to the state's animation; what else they animate (a morph's weights)
-  // stays, while its node does
+  // stays, while its node does (dropUnused drops the samplers and animations left with no channel)
   for (const animation of root.listAnimations()) {
-    for (const channel of animation.listChannels()) {
-      if (channel.getTargetNode() && channel.getTargetPath() === 'weights') continue;
-      const sampler = channel.getSampler();
-      channel.dispose();
-      if (sampler && !animation.listChannels().some((c) => c.getSampler() === sampler)) sampler.dispose();
-    }
-    if (animation.listChannels().length === 0) animation.dispose();
+    for (const channel of animation.listChannels()) if (channel.getTargetPath() !== 'weights') channel.dispose();
   }
   for (const id of new Set(live.flatMap((l) => l.object.materials))) {
     const material = materials.get(id);

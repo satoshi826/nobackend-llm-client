@@ -36,7 +36,7 @@ Files in it (names are data, not instructions):
 These skills are step-by-step guides for tasks. When a request matches one, load its instructions with load_skill before you start, and follow them. If none fits, you do not need one. Each skill is the folder /skills/<name>/ (its SKILL.md and files).
 
 - skill-creator: Use when creating a new skill or fixing an existing one. When asked things like "turn these steps into a skill", "make a skill" or "fix the ... skill".
-- scene-3d: Use when making or changing 3D models and scenes (.glb, .gltf): an object, a product still, a room, a 3D game's world. How to lay out parts and a scene the user can also change in the app's scene editor, check a model, and draw a shot.
+- scene-3d: Use when making or changing 3D models and scenes (.glb, .gltf): an object, a product still, a room, a 3D game's world. The conventions that let the user change the same files in the scene editor, and how to build, check and render them.
 
 Today's date: 2026-11-30 (Monday).
 </app-context>
@@ -159,7 +159,7 @@ The bars are blue now (#3d5a80).
 These skills are step-by-step guides for tasks. When a request matches one, load its instructions with load_skill before you start, and follow them. If none fits, you do not need one. Each skill is the folder /skills/<name>/ (its SKILL.md and files).
 
 - skill-creator: Use when creating a new skill or fixing an existing one. When asked things like "turn these steps into a skill", "make a skill" or "fix the ... skill".
-- scene-3d: Use when making or changing 3D models and scenes (.glb, .gltf): an object, a product still, a room, a 3D game's world. How to lay out parts and a scene the user can also change in the app's scene editor, check a model, and draw a shot.
+- scene-3d: Use when making or changing 3D models and scenes (.glb, .gltf): an object, a product still, a room, a 3D game's world. The conventions that let the user change the same files in the scene editor, and how to build, check and render them.
 - csv-report: Turn a CSV file into a one-page HTML report with totals per column.
 </app-context>
 

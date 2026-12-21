@@ -1,48 +1,69 @@
 # Path tracer research
 
 A GPU path tracer of our own (WebGPU, WGSL compute) in `src/lib/pathtracer/`, built as research and measured against
-two off-the-shelf renderers. Nothing here is part of the app.
+two off-the-shelf renderers for the browser (three-gpu-pathtracer, TGP, and MuTracer, MU), Mitsuba 3 and Blender's
+Cycles. Nothing here is part of the app.
 
 ## Measuring ours
 
 | Path | What it is |
 |---|---|
-| `scoreboard.md` | Where ours stands against TGP and MU, written from the last run of `measure.ts` |
-| `measure.ts` | Every check in a real browser on this machine's GPU: the shader against TypeScript, the same bits however the work is cut up, accuracy against Mitsuba and the CPU reference, speed and time to the same error beside TGP and MU, Sponza, default limits, WebKit, Chromium without a GPU |
-| `bench.ts` | The speed work's inner loop: sixteen scenes in one page that stays open, ms a sample beside the numbers kept in `out/bench.json` (`--keep` writes them), and whether the bits are the same |
+| `scoreboard.md` | How ours stands, topic by topic (accuracy, speed, error at a given time beside TGP and MU, denoising, the cache of light, caustics, each material and light feature, memory, the same bits, other engines, the pool of paths), and one table "Tried and not kept" of what was measured and dropped. Written by hand from `out/measure.json` and `out/bench.json`; a number that changes is changed there, an idea that is dropped gets a row |
+| `measure.ts` | Every check in a real browser on this machine's GPU, section by section, into `out/measure.json`: the shader against TypeScript (`probe`), the same bits however the work is cut up (`determinism`), accuracy against Mitsuba and the CPU reference (`accuracy`), time and error beside TGP (`speed`, `error`, `sponza`, `efficiency`, `heldOut`, `materials`, `lights`), Khronos' sample models and our scenes against Cycles (`khronos`, `khronosCycles`, `cycles`, `media`), the cache of light (`cache`), the pool of paths (`schedule`), the denoiser (`denoise`), caustics and dispersion (`caustics`, `caustics2`, `dispersion`), where a render chooses whether the light's kernel stays (`chosen`), default limits, WebKit, Chromium without a GPU (`limits`, `webkit`, `software`) |
+| `bench.ts` | The speed work's inner loop: sixteen scenes in one page that stays open, ms a sample beside the numbers kept in `out/bench.json` (`--keep` writes them; `--cache` and `--cache=auto` for the cache of light), and whether the bits are the same |
+| `assets.ts` | Fetches Khronos' glTF sample models (kept out of git) for `measure.ts khronos`, `khronosCycles` and `dispersion` |
 | `cycles.py` | Renders a glTF file with Blender's Cycles as a reference (`measure.ts cycles` writes the files and calls it; needs Blender 5.3.0 in `~/Applications`, or its path in `BLENDER`) |
 | `cpu.ts`, `cpu-worker.ts` | Renders the test scenes with the CPU reference on every core (`out/cpu/`), for `measure.ts` to compare |
 | `probe.ts` | Calls the shader's functions one by one and compares them with TypeScript's |
 | `sandbox-probe/probe.ts` | Whether WebGPU and the renderer work in the app's sandbox pages, on a production build (`npx vite build` first): the bits and the times against the top level, main thread and worker |
 | `integration-plan.md` | The plan for putting the renderer in the app, with what that probe found |
 | `scenes.ts`, `common.ts` | The test scenes by name; reading the references and the statistics |
-| `trial/src/material-scenes.js` | Scenes for the materials of stage 3b, as three.js scenes, so TGP draws them too (`measure.ts materials`), and the scenes with caustics (`measure.ts caustics`) |
-| `trial/src/held-out.js` | Three scenes that are measured (`measure.ts heldOut`) and never used to choose a change: no change is made, kept or dropped because of a number from them |
+| `trial/src/material-scenes.js` | Scenes for the layered materials and the lights, as three.js scenes, so TGP draws them too (`measure.ts materials`, `lights`), the scenes with caustics (`measure.ts caustics`, `caustics2`, `chosen`), and the scene editor's frosted glass and jade presets under a sky, a small lamp and a sun (`preset_…`, in `caustics2` too) |
+| `trial/src/held-out.js` | Scenes that are measured and never used to choose a change (three by `measure.ts heldOut`, a lit room by `chosen`): no change is made, kept or dropped because of a number from them |
 
-`node --no-warnings=ExperimentalWarning scripts/pathtracer/cpu.ts --seeds 1`, then the same with `measure.ts`
-(about 40 minutes; `measure.ts speed` for one section). They need `trial/` set up as below.
+`node --no-warnings=ExperimentalWarning scripts/pathtracer/cpu.ts --seeds 1`, then the same with `measure.ts` for
+every section, or `measure.ts speed cache` for some; the header of `measure.ts` lists the sections and what each
+needs. `bench.ts --keep` in the same way for the time of a sample. They need `trial/` set up as below.
+
+## The same bits
+
+- One scene, one camera and one set of options give the same image bit for bit on one device and browser,
+  however the work is cut up (the size of the pool of paths, slices, the time budget, checkpoints).
+- Nothing measured while rendering (time, the GPU's speed) chooses between programs or settings that give
+  different bits.
 
 ## What an image may change
 
 - The mean over the whole image, and over a region where the change moves light, may differ from the exact image's by
   about 0.7% at most, and only where that buys speed.
 - Caustics seen through glass or water or in a mirror (light the kernels without bias cannot find: from the camera
-  through links to a rough surface, and from there through links to a lamp) may be blurred within the radius the
-  light is gathered in:
+  through links to a rough surface, on over rough surfaces, and from one of them through links to a lamp) may be
+  blurred within the radius the light is gathered in, and, where both the eye's path and the light carry one
+  wavelength, across the wavelengths within a span that shrinks with the radius:
   - The radius shrinks as samples go on, and the limit is the exact image.
   - The mean over the whole image and over the caustic's region stays within 0.7% of the exact image's at 16, 64
     and 256 samples.
   - The block of 16 × 16 pixels that is off most at the edge of a surface the caustic falls on is reported, not
     bound.
+- In fog, a small lamp or the sun's disc may count as wider than it is and as much dimmer, with the same light in
+  all, to a path that the fog has scattered and that the light's kernel has no share of:
+  - Such a path met a mirror or clear glass as its first surface from the camera, or passed a face with one side,
+    before the fog scattered it; or it passed a face with one side straight after the fog scattered it.
+  - The lamp counts so wherever the path leaves a mirror or clear glass after that: straight from the fog, or after
+    the rough surfaces it has met since.
+  - A lamp or disc smaller than half of all directions divided by the samples the pixel has had (2π / n steradians
+    at its n-th sample) counts as that wide. The added width shrinks as samples go on, and the limit is the exact
+    image.
 
 ## Long references
 
 - A long reference (the exact image a render is held against) is rendered by the eye's paths alone, with the
-  light's kernel and the gather off, wherever the eye's paths converge.
-- Where they cannot (a light without a size seen through links), it is one of these, and is named as such:
+  light's kernel, the gather and the cache of light off, wherever the eye's paths converge.
+- Where they cannot (a light without a size, or one as small as the sun's disc, seen through links), it is one of
+  these, and is named as such:
   - the same, of a stand-in the eye's paths converge on: the scene with a small disc or ball of the same power in
-    the light's place;
-  - the full renderer at very many samples.
+    the light's place, or with a wider sun;
+  - the full renderer without the cache of light at very many samples.
 
 ## On a phone
 

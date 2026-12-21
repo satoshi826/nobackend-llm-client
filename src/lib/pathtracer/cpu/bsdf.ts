@@ -1,8 +1,8 @@
 // The surface's scattering, in the frame where the shading normal is +z. wo points away from the surface towards
 // where the path came from (z > 0), wi towards where it goes: z > 0 where the surface reflects, z < 0 where glass
-// lets the light through. gpu/shader.ts holds the same formulas in WGSL.
+// lets the light through. gpu/wgsl/bsdf.ts holds the same formulas in WGSL.
 import { dielectric, sheenLobe } from '../albedo.ts';
-import { luminance } from '../prepare.ts';
+import { LEAST_ALPHA, luminance, SMOOTH_TAIL } from '../prepare.ts';
 import { add, at, dot, normalize, scale, type Vec3 } from '../vec.ts';
 
 export interface Surface {
@@ -63,7 +63,20 @@ export interface Surface {
  * The α of the facets with which a thin wall of glass lets light through: the two refractions nearly undo each
  * other, so it blurs less than it does in reflection (Kulla & Conty 2017, on α as Cycles has it)
  */
-export const thinAlpha = (alpha: number, ior: number): number => Math.min(Math.max((alpha * 3.4 * (ior - 1) * (ior - 0.5) * (ior - 0.5)) / (ior * ior * ior), 1e-3), 1);
+export const thinAlpha = (alpha: number, ior: number): number => Math.min(Math.max((alpha * 3.4 * (ior - 1) * (ior - 0.5) * (ior - 0.5)) / (ior * ior * ior), LEAST_ALPHA), 1);
+
+/**
+ * What facets of this alpha reflect and let through, over what GGX's density gives them, for a facet whose normal
+ * has this cosine with the surface's. At the least alpha none leans further than SMOOTH_TAIL alphas from the
+ * surface, and those that do not carry what GGX gives the ones beyond. Directions are still drawn by GGX's density,
+ * which is what a surface reports: a path sent beyond carries nothing on.
+ */
+export function smoothFacets(alpha: number, cosine: number): number {
+  // (The shader's alpha is in single precision: the least one is this)
+  if (alpha > Math.fround(LEAST_ALPHA)) return 1;
+  const z2 = cosine * cosine;
+  return 1 - z2 > SMOOTH_TAIL * SMOOTH_TAIL * alpha * alpha * z2 ? 0 : 1 + 1 / (SMOOTH_TAIL * SMOOTH_TAIL);
+}
 
 /**
  * A thin wall of glass: a slab of two boundaries, with all the bounces between them (Cycles' thin wall). Of the light
@@ -110,7 +123,7 @@ function layerAlbedo(s: Surface): Vec3 {
   return [channel(s.f0[0]), channel(s.f0[1]), channel(s.f0[2])];
 }
 
-export const surfaceAlpha = (roughness: number): number => Math.max(roughness * roughness, 1e-3);
+export const surfaceAlpha = (roughness: number): number => Math.max(roughness * roughness, LEAST_ALPHA);
 
 /** Smith's Λ for GGX */
 function lambda(alpha: number, v: Vec3): number {
@@ -189,7 +202,7 @@ export function evalBsdf(s: Surface, wo: Vec3, wi: Vec3): { value: Vec3; pdf: nu
     const li = lambda(coat.alpha, wi);
     const g2 = s.mitsuba ? 1 / ((1 + lo) * (1 + li)) : 1 / (1 + lo + li);
     const fresnel = Math.pow(Math.max(1 - dot(wo, h), 0), 5);
-    shine = (coat.strength * (COAT_F0 + (1 - COAT_F0) * fresnel) * d * g2 * coatRegain(s, coat)) / (4 * wo[2]);
+    shine = (coat.strength * (COAT_F0 + (1 - COAT_F0) * fresnel) * d * smoothFacets(coat.alpha, h[2]) * g2 * coatRegain(s, coat)) / (4 * wo[2]);
     pdf = d / ((1 + lo) * 4 * wo[2]);
   }
   const rest = 1 - coatAlbedo(s, coat);
@@ -234,6 +247,8 @@ function evalUnder(s: Surface, wo: Vec3, wi: Vec3): { value: Vec3; pdf: number }
     const k = h[2] * h[2] * (a2 - 1) + 1;
     return a2 / (Math.PI * k * k);
   };
+  /** smoothFacets for the surface's own facets: two alphas (anisotropy) are not both the least */
+  const smooth = (h: Vec3): number => (ax !== undefined ? 1 : smoothFacets(s.alpha, h[2]));
   const chance = chances(s);
   const glass = (1 - s.metallic) * s.transmission;
   // The glass gives back the light its facets lose, on both sides alike
@@ -251,7 +266,7 @@ function evalUnder(s: Surface, wo: Vec3, wi: Vec3): { value: Vec3; pdf: number }
       const from = 1 + lambda(alpha, wo);
       const shadowed = s.mitsuba ? 1 / (from * (1 + lambda(alpha, wi))) : 1 / (from + lambda(alpha, wi));
       const wall = thinWall(s.baseColor, wo[2], s.eta);
-      return { value: scale(wall.through, (glass * d * shadowed * kept) / (4 * wo[2])), pdf: (chance.glass * (1 - wall.chance) * d) / (from * 4 * wo[2]) };
+      return { value: scale(wall.through, (glass * d * smoothFacets(alpha, h[2]) * shadowed * kept) / (4 * wo[2])), pdf: (chance.glass * (1 - wall.chance) * d) / (from * 4 * wo[2]) };
     }
     // Refraction at a facet (Walter et al. 2007). Radiance is carried against the light, so it scales by the
     // square of the indices' ratio, which cancels the η² of the formula.
@@ -264,7 +279,7 @@ function evalUnder(s: Surface, wo: Vec3, wi: Vec3): { value: Vec3; pdf: number }
     const bend = oh + s.eta * ih;
     const facets = (oh * -ih * density(h)) / (wo[2] * bend * bend);
     // Solid glass is entered and left: each crossing tints by the root of the colour
-    const weight = glass * through * facets * g2 * kept;
+    const weight = glass * through * facets * smooth(h) * g2 * kept;
     return { value: [Math.sqrt(s.baseColor[0]) * weight, Math.sqrt(s.baseColor[1]) * weight, Math.sqrt(s.baseColor[2]) * weight], pdf: chance.glass * through * facets * g1 * s.eta * s.eta };
   }
 
@@ -272,7 +287,7 @@ function evalUnder(s: Surface, wo: Vec3, wi: Vec3): { value: Vec3; pdf: number }
   const h = normalize(add(wo, wi));
   const d = density(h);
   const fresnel = Math.pow(Math.max(1 - dot(wo, h), 0), 5);
-  const specular = (d * g2) / (4 * wo[2]);
+  const specular = (d * smooth(h) * g2) / (4 * wo[2]);
   // The dielectric's layer reflects `layer` of the light that meets a facet. The diffuse part under it gets what the
   // layer does not reflect of all the light from wo, so the two together give back no more and no less than they
   // get. (Mitsuba's surface: glTF's mix as written, the rest by the facet the light meets.)

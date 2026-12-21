@@ -114,7 +114,7 @@ function plainMaterial( mat ) {
 	if ( mat.type === 'diffuse' ) return new THREE.MeshPhysicalMaterial( { color: new THREE.Color().setRGB( ...mat.color ), roughness: 1, metalness: 0, specularIntensity: 0, side: sideOf( mat ) } );
 	if ( mat.type === 'metal' ) return new THREE.MeshPhysicalMaterial( { ...layersOf( mat ), color: new THREE.Color().setRGB( ...( mat.color ?? [ 1, 1, 1 ] ) ), roughness: mat.roughness, metalness: 1 } );
 	if ( mat.type === 'dielectric' ) return new THREE.MeshPhysicalMaterial( { ...layersOf( mat ), color: new THREE.Color().setRGB( ...mat.color ), roughness: mat.roughness, metalness: 0, ior: mat.ior ?? 1.5, specularIntensity: mat.specular ?? 1, specularColor: new THREE.Color().setRGB( ...( mat.specularColor ?? [ 1, 1, 1 ] ) ), side: THREE.DoubleSide } );
-	if ( mat.type === 'glass' ) return new THREE.MeshPhysicalMaterial( { ...layersOf( mat ), color: new THREE.Color().setRGB( ...mat.color ), roughness: mat.roughness, metalness: 0, transmission: mat.transmission, ior: mat.ior, thickness: mat.thin ? 0 : 1, attenuationColor: new THREE.Color().setRGB( ...( mat.attenuationColor ?? [ 1, 1, 1 ] ) ), attenuationDistance: mat.attenuationDistance ?? Infinity, ...( mat.side ? { side: sideOf( mat ) } : {} ), ...( mat.dispersion ? { dispersion: mat.dispersion } : {} ) } );
+	if ( mat.type === 'glass' ) return new THREE.MeshPhysicalMaterial( { ...layersOf( mat ), color: new THREE.Color().setRGB( ...mat.color ), roughness: mat.roughness, metalness: 0, transmission: mat.transmission, ior: mat.ior, thickness: mat.thin ? 0 : 1, attenuationColor: new THREE.Color().setRGB( ...( mat.attenuationColor ?? [ 1, 1, 1 ] ) ), attenuationDistance: mat.attenuationDistance ?? Infinity, ...( mat.side ? { side: sideOf( mat ) } : {} ), ...( mat.dispersion ? { dispersion: mat.dispersion } : {} ), ...( mat.scatterColor ? { userData: { scatterColor: mat.scatterColor, scatterStrength: mat.scatter ?? 1 } } : {} ) } );
 	if ( mat.type === 'emitter' ) return new THREE.MeshPhysicalMaterial( { color: 0x000000, roughness: 1, metalness: 0, specularIntensity: 0, emissive: new THREE.Color().setRGB( ...mat.radiance.map( v => v / mat.radiance[ 0 ] ) ), emissiveIntensity: mat.radiance[ 0 ], side: sideOf( mat ) } );
 	throw new Error( 'material ' + mat.type );
 
@@ -240,6 +240,7 @@ export async function buildScene( cfg ) {
 		}
 
 		for ( const light of js.lights ?? [] ) scene.add( light, ...( light.target ? [ light.target ] : [] ) );
+		if ( js.fog ) scene.fog = new THREE.FogExp2( new THREE.Color( ...js.fog.color ), js.fog.density );
 		if ( js.sky ) {
 
 			environmentMap = ( await import( '../../../../src/lib/pathtracer/test-scenes.ts' ) ).skyMap();
@@ -507,13 +508,16 @@ async function runMU( cfg, canvas, out ) {
 //   instances (a three.js scene as one instance for each object, not as one mesh), lens ({ radius, focus }: a thin
 //   lens on the camera of a three.js scene, as Camera.lensRadius and focusDistance; three-gpu-pathtracer is not given it),
 //   mode 'probe' (the shader's functions against TypeScript's), mode 'resume' (stop after cfg.stopAfter passes, read
-//   everything back, go on in a new renderer), where 'ours-worker' (through src/lib/pathtracer/gpu/worker.ts)
+//   everything back, go on in a new renderer), mode 'failed' (stop after cfg.stopAfter passes, ask for a render that
+//   cannot begin, then for the first one again), where 'ours-worker' (through src/lib/pathtracer/gpu/worker.ts),
+//   cache (RenderOptions.cache; without it false: what is measured is the exact renderer unless the cache is asked
+//   for; 'unsaid': no cache option, the renderer's own default)
 async function runOurs( cfg, canvas, out ) {
 
 	const { Renderer } = await import( '../../../../src/lib/pathtracer/index.ts' );
 	const { prepareScene } = await import( '../../../../src/lib/pathtracer/prepare.ts' );
 	const { testScene } = await import( '../../scenes.ts' );
-	const options = { width: cfg.w, height: cfg.h, samples: cfg.spp, maxBounces: cfg.bounces, rrStart: cfg.rrStart ?? 8, seed: cfg.seed ?? 1, frame: cfg.frame ?? 0, surface: cfg.surface, sampler: cfg.sampler, features: cfg.features, caustics: cfg.caustics, cache: cfg.cache };
+	const options = { width: cfg.w, height: cfg.h, samples: cfg.spp, maxBounces: cfg.bounces, rrStart: cfg.rrStart ?? 8, seed: cfg.seed ?? 1, frame: cfg.frame ?? 0, surface: cfg.surface, sampler: cfg.sampler, features: cfg.features, caustics: cfg.caustics, cache: cfg.cache === 'unsaid' ? undefined : ( cfg.cache ?? false ) };
 	if ( cfg.mode === 'probe' ) {
 
 		const { probe } = await import( '../../probe.ts' );
@@ -530,7 +534,8 @@ async function runOurs( cfg, canvas, out ) {
 		const three = await buildScene( cfg );
 		const t0 = now();
 		// The sky and the background come with the three.js scene
-		scene = extractScene( three.scene, three.environment, { instances: cfg.instances } );
+		// cfg.sunAngle: the angle a directional light's disc spans, in place of the sun's
+		scene = extractScene( three.scene, three.environment, { instances: cfg.instances, ...( cfg.sunAngle === undefined ? {} : { sunAngle: cfg.sunAngle } ) } );
 		// cfg.whiteMap: the sky as a white picture of that width, in place of one colour
 		if ( cfg.whiteMap ) scene.environmentMap = { width: cfg.whiteMap, height: cfg.whiteMap / 2, data: new Float32Array( cfg.whiteMap * cfg.whiteMap / 2 * 3 ).fill( 1 ) };
 		camera = extractCamera( three.camera );
@@ -576,6 +581,19 @@ async function runOurs( cfg, canvas, out ) {
 		renderer.destroy();
 		renderer = await Renderer.create();
 		out.run = { first, ...await renderer.render( scene, camera, options, cfg.schedule, checkpoint ) };
+
+	} else if ( cfg.mode === 'failed' ) {
+
+		// stopped part-way, then an image no buffer of the device holds, which is refused, then the first render again
+		await renderer.render( scene, camera, options, { ...cfg.schedule, maxPasses: cfg.stopAfter } );
+		out.refused = await renderer.render( scene, camera, { ...options, width: 65536, height: 65536 }, cfg.schedule ).then( () => 'not refused', e => e.message );
+		out.run = await renderer.render( scene, camera, options, cfg.schedule );
+
+	} else if ( cfg.mode === 'raise' ) {
+
+		// stopped on the way to half the samples, then asked for all of them
+		const first = await renderer.render( scene, camera, { ...options, samples: cfg.spp >> 1 }, { ...cfg.schedule, maxPasses: cfg.stopAfter } );
+		out.run = { first, ...await renderer.render( scene, camera, options, cfg.schedule ) };
 
 	} else {
 

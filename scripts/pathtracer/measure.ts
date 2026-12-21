@@ -3,10 +3,14 @@
 //
 //   node --no-warnings=ExperimentalWarning scripts/pathtracer/measure.ts [section ...]
 //
-// Sections (all without arguments): probe, determinism, accuracy, speed, error, sponza, efficiency, heldOut,
-// materials, lights, khronos, khronosCycles, cache, denoise, caustics, cycles, media, schedule, limits, webkit, software.
+// Sections (all without arguments, in this order): probe, determinism, accuracy, speed, error, sponza, efficiency,
+// heldOut, materials, lights, khronos, khronosCycles, cache, schedule, denoise, caustics, dispersion, chosen, caustics2,
+// cycles, media, limits, webkit, software. A section's comment names the options it reads (--counts, --scenes,
+// --samples, --step and others).
 // Needs: `npm ci` in trial/ (the page and the two other renderers), the Mitsuba references in trial/out/mitsuba
-// (py/refs.sh), and for the comparison with the CPU reference, out/cpu (cpu.ts).
+// (py/refs.sh), and for the comparison with the CPU reference, out/cpu (cpu.ts). khronos, khronosCycles and
+// dispersion need Khronos' models (assets.ts); khronosCycles, cycles and media need Blender (cycles.py); denoise
+// needs the long renders that materials and lights keep.
 import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -17,7 +21,8 @@ import { chromium, webkit, type Browser } from 'playwright';
 import { chosen, listed } from './assets.ts';
 import { meanAndError, means, median, png, readFloats, reference, relMse, TRIAL } from './common.ts';
 import { CYCLES_TEST_SCENES, SCENE_NAMES, surfaceOf, testScene } from './scenes.ts';
-import { MEDIUM_EVENTS } from '../../src/lib/pathtracer/gpu/shader.ts';
+import { SUN_ANGLE } from '../../src/lib/pathtracer/extract.ts';
+import { MEDIUM_EVENTS } from '../../src/lib/pathtracer/gpu/wgsl/media.ts';
 import { prepareScene } from '../../src/lib/pathtracer/prepare.ts';
 import type { Scene } from '../../src/lib/pathtracer/scene.ts';
 import { at } from '../../src/lib/pathtracer/vec.ts';
@@ -217,34 +222,52 @@ async function againstOwnLong(browser: Browser, scenes: Record<string, Config>, 
 /**
  * The samples of the long reference of each scene `caustics` and `caustics2` measure (README: long references): the
  * eye's paths alone, unless `full` says the full renderer (a scene the eye's paths cannot converge on that has no
- * stand-in). 1280 × 720, with the scene's bounces as the sections give them.
+ * stand-in: the sun's disc, as small as it is, seen through links). 1280 × 720, with the scene's bounces as the
+ * sections give them.
  */
 const TRUTHS: Record<string, { spp: number; full?: boolean }> = {
   caustic_small: { spp: 16384 },
+  caustic_close: { spp: 16384 },
+  caustic_fog_large: { spp: 16384 },
+  caustic_fog_small: { spp: 16384 },
+  caustic_fog_point: { spp: 4096, full: true },
+  caustic_fog_sun: { spp: 4096, full: true },
+  caustic_fog_sun_wide: { spp: 16384 },
+  caustic_water_close: { spp: 16384 },
   caustic_large: { spp: 16384 },
   caustic_huge: { spp: 16384 },
   caustic_tiny: { spp: 65536 },
   caustic_mirror: { spp: 16384 },
   caustic_water: { spp: 16384 },
   caustic_water_tiny: { spp: 65536 },
-  caustic_water_sundisc: { spp: 65536 },
+  caustic_water_sun: { spp: 16384, full: true },
+  caustic_water_sun_wide: { spp: 32768 },
   caustic_water_gloss: { spp: 16384 },
   caustic_water_coat: { spp: 16384 },
   caustic_water_metal: { spp: 16384 },
   caustic_glossy_tiny: { spp: 65536 },
   caustic_glossy_small: { spp: 16384 },
-  caustic_sun_disc: { spp: 65536 },
-  caustic_sun_mirror_disc: { spp: 65536 },
+  caustic_sun: { spp: 16384, full: true },
+  caustic_sun_wide: { spp: 32768 },
+  caustic_sun_mirror: { spp: 16384, full: true },
+  caustic_sun_mirror_wide: { spp: 65536 },
   caustic_window: { spp: 16384 },
   caustic_window_inside: { spp: 16384 },
   caustic_prism_small: { spp: 32768 },
   caustic_prism_tiny: { spp: 65536 },
   caustic_prism_sun: { spp: 16384, full: true },
+  caustic_prism_sun_wide: { spp: 32768 },
   caustic_sky: { spp: 32768 },
   caustic_prism_sky: { spp: 32768 },
   lamp_balls: { spp: 16384 },
   glass_balls: { spp: 16384 },
-  sky_balls: { spp: 16384 }
+  sky_balls: { spp: 16384 },
+  preset_frosted_sky: { spp: 8192 },
+  preset_frosted_small: { spp: 16384 },
+  preset_frosted_sun: { spp: 16384 },
+  preset_jade_sky: { spp: 8192 },
+  preset_jade_small: { spp: 16384 },
+  preset_jade_sun: { spp: 16384 }
 };
 /**
  * Scenes lit by a light without a size through links, which the eye's paths cannot converge on: the stand-in of each,
@@ -254,11 +277,13 @@ const STAND_INS: Record<string, string> = {
   caustic_point: 'caustic_tiny',
   caustic_water_point: 'caustic_water_tiny',
   caustic_glossy_point: 'caustic_glossy_tiny',
-  caustic_prism_point: 'caustic_prism_tiny',
-  caustic_sun: 'caustic_sun_disc',
-  caustic_sun_mirror: 'caustic_sun_mirror_disc',
-  caustic_water_sun: 'caustic_water_sundisc'
+  caustic_prism_point: 'caustic_prism_tiny'
 };
+/**
+ * The angle of the sun in the scenes `caustics2` names …_wide, where the eye's paths converge on it through links: the
+ * same scenes as those without the ending, whose sun has its own size
+ */
+const WIDE_SUN = 0.1;
 
 /**
  * The long reference of a scene (TRUTHS, STAND_INS), made where it is missing in parts of 2,048 samples (seeds 2 on)
@@ -266,7 +291,8 @@ const STAND_INS: Record<string, string> = {
  * reference's own error from noise), and what the reference is.
  */
 async function truthOf(browser: Browser, name: string, cfg: Config): Promise<{ truth: Float32Array; half: Float32Array; kind: string }> {
-  const source = STAND_INS[name] ?? name;
+  const standIn = STAND_INS[name];
+  const source = standIn ?? name;
   const made = TRUTHS[source];
   if (!made) throw new Error(`${name}: no long reference in TRUTHS`);
   const way = made.full ? 'full' : 'eye';
@@ -275,7 +301,7 @@ async function truthOf(browser: Browser, name: string, cfg: Config): Promise<{ t
     const parts = made.spp / 2048;
     const sums: Float32Array[] = [];
     for (let part = 0; part < parts; part++) {
-      const r = await run(browser, { ...OURS, w: 1280, h: 720, checkEvery: 16, warmSpp: 2, bvhWorker: true, where: 'page', timeoutMs: 900000, ...cfg, scene: source, spp: 2048, seed: 2 + part, ...(made.full ? {} : { caustics: false }) });
+      const r = await run(browser, { ...OURS, w: 1280, h: 720, checkEvery: 16, warmSpp: 2, bvhWorker: true, where: 'page', timeoutMs: 900000, ...cfg, ...(standIn ? { scene: standIn } : {}), spp: 2048, seed: 2 + part, ...(made.full ? {} : { caustics: false }) });
       if (!r.pixels) throw new Error(`${source}: ${r.error}`);
       const pixels = r.pixels;
       const half = part < parts / 2 ? 0 : 1;
@@ -306,18 +332,18 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
     const variants: Record<string, Config> = {
       'a second run': base,
       'in a worker, with an OffscreenCanvas': { ...base, where: 'ours-worker' },
-      'slices of 4,096 pixels, 1 segment a dispatch': { ...base, schedule: { slicePixels: 4096, segments: 1 } },
-      'the whole image a dispatch, 32 segments': { ...base, schedule: { slicePixels: 65536, segments: 32 } },
-      'one kernel': { ...base, schedule: { kernels: 'one' } },
-      'three kernels': { ...base, schedule: { kernels: 'three' } },
-      'three kernels, tiles of 7,777 pixels, slices of 1,024': { ...base, schedule: { kernels: 'three', tilePixels: 7777, slicePixels: 1024 } },
-      'three kernels, stopped after 5 passes, read back, gone on in a new device': { ...base, mode: 'resume', stopAfter: 5, schedule: { kernels: 'three', tilePixels: 30000 } },
-      'tiles of 10,000 pixels': { ...base, schedule: { tilePixels: 10000 } },
-      'tiles of 7,777 pixels, slices of 1,024, 3 segments': { ...base, schedule: { tilePixels: 7777, slicePixels: 1024, segments: 3 } },
-      'a time budget of 2 ms a dispatch': { ...base, schedule: { budgetMs: 2 } },
-      'stopped after 5 passes, read back, gone on in a new device': { ...base, mode: 'resume', stopAfter: 5, schedule: { tilePixels: 30000 } },
+      'slices of 4,096 paths': { ...base, schedule: { slicePaths: 4096 } },
+      'a path for every pixel, the whole pool a dispatch': { ...base, schedule: { poolPaths: 65536, slicePaths: 65536 } },
+      'a pool of 10,000 paths': { ...base, schedule: { poolPaths: 10000 } },
+      'a pool of 1,024 paths': { ...base, schedule: { poolPaths: 1024 } },
+      'a pool of 7,777 paths, slices of 1,024': { ...base, schedule: { poolPaths: 7777, slicePaths: 1024 } },
+      'stopped after 5 passes on the way to 32 samples, then gone on to 64, with a pool of 30,000 paths': { ...base, mode: 'raise', stopAfter: 5, schedule: { poolPaths: 30000 } },
+      'stopped after 40 passes on the way to 32 samples, then gone on to 64, with a pool of 10,000 paths': { ...base, mode: 'raise', stopAfter: 40, schedule: { poolPaths: 10000 } },
+      'a time budget of 2 ms': { ...base, schedule: { budgetMs: 2 } },
+      'stopped after 5 passes, read back, gone on in a new device': { ...base, mode: 'resume', stopAfter: 5, schedule: { poolPaths: 30000 } },
+      'stopped after 5 passes, then asked for an image too large for the device, then begun anew': { ...base, mode: 'failed', stopAfter: 5, schedule: { poolPaths: 30000 } },
       'reached 16 samples at a time': { ...base, steps: 16 },
-      'reached 5 samples at a time, in tiles of 10,000 pixels': { ...base, steps: 5, schedule: { tilePixels: 10000 } },
+      'reached 5 samples at a time, with a pool of 10,000 paths': { ...base, steps: 5, schedule: { poolPaths: 10000 } },
       'faked default limits': { ...base, lowLimits: 'default' }
     };
     const out: Record<string, unknown> = {};
@@ -329,24 +355,27 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
     for (const scene of ['cornell', 'textured', 'materials']) {
       const own = await run(browser, { ...base, scene });
       const all = await run(browser, { ...base, scene, features: 'all' });
-      const cut = await run(browser, { ...base, scene, schedule: { tilePixels: 7777, slicePixels: 1024, segments: 3 } });
+      const cut = await run(browser, { ...base, scene, schedule: { poolPaths: 7777, slicePaths: 1024 } });
       out[`${scene}: every feature built into the shader`] = own.pixels && all.pixels ? apart(own.pixels, all.pixels) : `failed: ${own.error ?? all.error}`;
       out[`${scene}: cut up differently`] = own.ok && cut.ok ? sameBits(own.pixels, cut.pixels) : `failed: ${own.error ?? cut.error}`;
     }
-    // The cache of light (a trial): which ways of cutting the work up leave its image the same
+    // The cache of light: which ways of cutting the work up leave its image the same
     const cached = { ...base, cache: true };
     const firstCached = await run(browser, cached);
     const cachedVariants: Record<string, Config> = {
       'a second run': cached,
       'in a worker, with an OffscreenCanvas': { ...cached, where: 'ours-worker' },
-      'slices of 4,096 pixels': { ...cached, schedule: { slicePixels: 4096 } },
-      'a time budget of 2 ms a dispatch': { ...cached, schedule: { budgetMs: 2 } },
+      'slices of 4,096 paths': { ...cached, schedule: { slicePaths: 4096 } },
+      'a time budget of 2 ms': { ...cached, schedule: { budgetMs: 2 } },
       'faked default limits': { ...cached, lowLimits: 'default' },
-      'tiles of 10,000 pixels': { ...cached, schedule: { tilePixels: 10000 } },
+      'a pool of 10,000 paths': { ...cached, schedule: { poolPaths: 10000 } },
       'reached 16 samples at a time': { ...cached, steps: 16 },
-      'reached 5 samples at a time, in tiles of 10,000 pixels': { ...cached, steps: 5, schedule: { tilePixels: 10000 } },
+      'reached 5 samples at a time, with a pool of 10,000 paths': { ...cached, steps: 5, schedule: { poolPaths: 10000 } },
       'reached 7 samples at a time': { ...cached, steps: 7 },
-      'reached 7 samples at a time, in tiles of 10,000 pixels': { ...cached, steps: 7, schedule: { tilePixels: 10000 } }
+      'reached 7 samples at a time, with a pool of 10,000 paths': { ...cached, steps: 7, schedule: { poolPaths: 10000 } },
+      'stopped after 40 passes on the way to 32 samples, then gone on to 64, with a pool of 10,000 paths': { ...cached, mode: 'raise', stopAfter: 40, schedule: { poolPaths: 10000 } },
+      'stopped after 5 passes, read back, gone on in a new device': { ...cached, mode: 'resume', stopAfter: 5, schedule: { poolPaths: 30000 } },
+      'stopped after 150 passes, read back, gone on in a new device': { ...cached, mode: 'resume', stopAfter: 150, schedule: { poolPaths: 30000 } }
     };
     for (const [name, cfg] of Object.entries(cachedVariants)) {
       const other = await run(browser, cfg);
@@ -360,9 +389,13 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
       out[`${scene}, the cache of light chosen by the render: it stays`] = field(field(firstChosen.report, 'run'), 'cache').kept;
       const chosenVariants: Record<string, Config> = {
         'a second run': chosen,
-        'tiles of 10,000 pixels': { ...chosen, schedule: { tilePixels: 10000 } },
-        'reached 5 samples at a time, in tiles of 10,000 pixels': { ...chosen, steps: 5, schedule: { tilePixels: 10000 } },
-        'reached 7 samples at a time, a time budget of 2 ms a dispatch': { ...chosen, steps: 7, schedule: { budgetMs: 2 } }
+        'a render that says nothing about the cache': { ...chosen, cache: 'unsaid' },
+        'a pool of 10,000 paths': { ...chosen, schedule: { poolPaths: 10000 } },
+        'reached 5 samples at a time, with a pool of 10,000 paths': { ...chosen, steps: 5, schedule: { poolPaths: 10000 } },
+        'reached 7 samples at a time, a time budget of 2 ms': { ...chosen, steps: 7, schedule: { budgetMs: 2 } },
+        // Before the choice and after it
+        'stopped after 150 passes, read back, gone on in a new device': { ...chosen, mode: 'resume', stopAfter: 150, schedule: { poolPaths: 30000 } },
+        'stopped after 400 passes, read back, gone on in a new device': { ...chosen, mode: 'resume', stopAfter: 400, schedule: { poolPaths: 30000 } }
       };
       for (const [name, cfg] of Object.entries(chosenVariants)) {
         const other = await run(browser, cfg);
@@ -377,30 +410,78 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
     const gatheredVariants: Record<string, [Config, Config | null]> = {
       'a second run': [gathered, null],
       'a stretch a sample (the paths of the default): a second run': [{ ...gathered, caustics: undefined }, { ...gathered, caustics: undefined }],
-      'a stretch a sample: stopped after 7 passes, read back, gone on in a new device': [{ ...gathered, caustics: undefined }, { ...gathered, caustics: undefined, mode: 'resume', stopAfter: 7, schedule: { tilePixels: 30000 } }],
+      'a stretch a sample: stopped after 7 passes, read back, gone on in a new device': [{ ...gathered, caustics: undefined }, { ...gathered, caustics: undefined, mode: 'resume', stopAfter: 7, schedule: { poolPaths: 30000 } }],
       'in a worker, with an OffscreenCanvas': [{ ...gathered, where: 'ours-worker' }, null],
-      'one kernel': [{ ...gathered, schedule: { kernels: 'one' } }, null],
-      'one kernel, against itself': [{ ...gathered, schedule: { kernels: 'one' } }, { ...gathered, schedule: { kernels: 'one' } }],
-      'three kernels': [{ ...gathered, schedule: { kernels: 'three' } }, null],
-      'three kernels, against themselves': [{ ...gathered, schedule: { kernels: 'three' } }, { ...gathered, schedule: { kernels: 'three' } }],
-      'tiles of 7,777 pixels, slices of 1,024, 3 segments': [{ ...gathered, schedule: { tilePixels: 7777, slicePixels: 1024, segments: 3 } }, null],
-      'a time budget of 2 ms a dispatch': [{ ...gathered, schedule: { budgetMs: 2 } }, null],
+      'a pool of 7,777 paths, slices of 1,024': [{ ...gathered, schedule: { poolPaths: 7777, slicePaths: 1024 } }, null],
+      'a time budget of 2 ms': [{ ...gathered, schedule: { budgetMs: 2 } }, null],
       'faked default limits': [{ ...gathered, lowLimits: 'default' }, null],
-      'stopped after 5 passes (in the first stretch), read back, gone on in a new device': [{ ...gathered, mode: 'resume', stopAfter: 5, schedule: { tilePixels: 30000 } }, null],
-      'stopped after 60 passes, read back, gone on in a new device': [{ ...gathered, mode: 'resume', stopAfter: 60, schedule: { tilePixels: 30000 } }, null],
-      'three kernels, stopped after 37 passes, read back, gone on in a new device': [{ ...gathered, mode: 'resume', stopAfter: 37, schedule: { kernels: 'three', tilePixels: 30000 } }, null],
+      'stopped after 5 passes (in the first stretch), read back, gone on in a new device': [{ ...gathered, mode: 'resume', stopAfter: 5, schedule: { poolPaths: 30000 } }, null],
+      'stopped after 60 passes, read back, gone on in a new device': [{ ...gathered, mode: 'resume', stopAfter: 60, schedule: { poolPaths: 30000 } }, null],
+      'stopped after 37 passes, read back, gone on in a new device': [{ ...gathered, mode: 'resume', stopAfter: 37, schedule: { poolPaths: 30000 } }, null],
       'reached 3 samples at a time': [{ ...gathered, steps: 3 }, null],
-      'reached 5 samples at a time, in tiles of 10,000 pixels': [{ ...gathered, steps: 5, schedule: { tilePixels: 10000 } }, null],
+      'reached 5 samples at a time, with a pool of 10,000 paths': [{ ...gathered, steps: 5, schedule: { poolPaths: 10000 } }, null],
       'reached 16 samples at a time': [{ ...gathered, steps: 16 }, null],
       'with the cache of light: a second run': [{ ...gathered, cache: true }, { ...gathered, cache: true }],
       'with the cache of light: reached 5 samples at a time': [{ ...gathered, cache: true }, { ...gathered, cache: true, steps: 5 }],
-      'with the cache of light: reached 7 samples at a time, in tiles of 10,000 pixels': [{ ...gathered, cache: true }, { ...gathered, cache: true, steps: 7, schedule: { tilePixels: 10000 } }],
-      'the cache of light chosen by the render: reached 5 samples at a time': [{ ...gathered, cache: 'auto' }, { ...gathered, cache: 'auto', steps: 5 }]
+      'with the cache of light: reached 7 samples at a time, with a pool of 10,000 paths': [{ ...gathered, cache: true }, { ...gathered, cache: true, steps: 7, schedule: { poolPaths: 10000 } }],
+      'the cache of light chosen by the render: reached 5 samples at a time': [{ ...gathered, cache: 'auto' }, { ...gathered, cache: 'auto', steps: 5 }],
+      'the cache of light chosen by the render: stopped after 37 passes, read back, gone on in a new device': [{ ...gathered, cache: 'auto' }, { ...gathered, cache: 'auto', mode: 'resume', stopAfter: 37, schedule: { poolPaths: 30000 } }]
     };
     for (const [name, [a, b]] of Object.entries(gatheredVariants)) {
       const one = b ? await run(browser, a) : firstGathered;
       const other = await run(browser, b ?? a);
       out[`caustic_water, the photons gathered: ${name}`] = one.ok && other.ok ? sameBits(one.pixels, other.pixels) : `failed: ${one.error ?? other.error}`;
+    }
+    // The light's kernel in fog: its paths scatter in the air and are joined to the eye there
+    const fogged = { ...gathered, scene: 'caustic_fog_small' };
+    const firstFogged = await run(browser, fogged);
+    const foggedVariants: Record<string, Config> = {
+      'a second run': {},
+      'a pool of 7,777 paths, slices of 1,024': { schedule: { poolPaths: 7777, slicePaths: 1024 } },
+      'stopped after 5 passes, read back, gone on in a new device': { mode: 'resume', stopAfter: 5, schedule: { poolPaths: 30000 } }
+    };
+    for (const [name, more] of Object.entries(foggedVariants)) {
+      const other = await run(browser, { ...fogged, ...more });
+      out[`caustic_fog_small, the light's kernel in fog: ${name}`] = firstFogged.ok && other.ok ? sameBits(firstFogged.pixels, other.pixels) : `failed: ${firstFogged.error ?? other.error}`;
+    }
+    // The light's kernel where the render chooses: the same choice and the same image however the work is cut up.
+    // Under a large lamp it stays, with the bits of a render told to keep it; in fog under that lamp it goes.
+    for (const [scene, kept] of Object.entries({ caustic_large: true, caustic_fog_large: false })) {
+      const chosen = { ...base, scene, bounces: 12, spp: 24 };
+      const firstChosen = await run(browser, chosen);
+      out[`${scene}, the light's kernel chosen by the render: it ${kept ? 'stays' : 'goes'}`] = field(field(firstChosen.report, 'run'), 'caustics').kept === kept;
+      const chosenVariants: Record<string, [Config, Config | null]> = {
+        'a second run': [chosen, null],
+        ...(kept ? { 'a render told to keep it': [{ ...chosen, caustics: true }, null] } : {}),
+        'in a worker, with an OffscreenCanvas': [{ ...chosen, where: 'ours-worker' }, null],
+        'a pool of 7,777 paths, slices of 1,024': [{ ...chosen, schedule: { poolPaths: 7777, slicePaths: 1024 } }, null],
+        'reached 3 samples at a time': [{ ...chosen, steps: 3 }, null],
+        // The judged pixels are first read, and the choice is made, where a call ends
+        'reached 4 samples at a time': [{ ...chosen, steps: 4 }, null],
+        'reached 5 samples at a time, a time budget of 2 ms': [{ ...chosen, steps: 5, schedule: { budgetMs: 2 } }, null],
+        // Before the judged pixels are first read, between that and the choice, and after it
+        'stopped after 110 passes, read back, gone on in a new device': [{ ...chosen, mode: 'resume', stopAfter: 110, schedule: { poolPaths: 30000 } }, null],
+        'stopped after 240 passes, read back, gone on in a new device': [{ ...chosen, mode: 'resume', stopAfter: 240, schedule: { poolPaths: 30000 } }, null],
+        'stopped after 600 passes, read back, gone on in a new device': [{ ...chosen, mode: 'resume', stopAfter: 600, schedule: { poolPaths: 30000 } }, null],
+        'the cache of light chosen by the render too: stopped after 240 passes, read back, gone on in a new device': [{ ...chosen, cache: 'auto' }, { ...chosen, cache: 'auto', mode: 'resume', stopAfter: 240, schedule: { poolPaths: 30000 } }]
+      };
+      for (const [name, [a, b]] of Object.entries(chosenVariants)) {
+        const one = b ? await run(browser, a) : firstChosen;
+        const other = await run(browser, b ?? a);
+        out[`${scene}, the light's kernel chosen by the render: ${name}`] = one.ok && other.ok ? sameBits(one.pixels, other.pixels) : `failed: ${one.error ?? other.error}`;
+      }
+    }
+    // Photons of near wavelengths, their span shrinking stretch by stretch, under a picture of the sky
+    const spanned = { ...gathered, scene: 'caustic_prism_sky', caustics: undefined };
+    const firstSpanned = await run(browser, spanned);
+    const spannedVariants: Record<string, Config> = {
+      'a second run': {},
+      'a pool of 7,777 paths, slices of 1,024': { schedule: { poolPaths: 7777, slicePaths: 1024 } },
+      'stopped after 21 passes, read back, gone on in a new device': { mode: 'resume', stopAfter: 21, schedule: { poolPaths: 30000 } }
+    };
+    for (const [name, more] of Object.entries(spannedVariants)) {
+      const other = await run(browser, { ...spanned, ...more });
+      out[`caustic_prism_sky, photons of near wavelengths: ${name}`] = firstSpanned.ok && other.ok ? sameBits(firstSpanned.pixels, other.pixels) : `failed: ${firstSpanned.error ?? other.error}`;
     }
     const seed = await run(browser, { ...base, seed: 2 });
     out['another seed (must differ)'] = seed.ok ? !sameBits(first.pixels, seed.pixels) : `failed: ${seed.error}`;
@@ -520,7 +601,7 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
   /**
    * Time for a sample at 1280×720, 8 bounces, the renderers in turn, five rounds. Ours and TGP twice, to match what
    * can be matched: ours with Russian roulette from the second bounce (as TGP has it), TGP with independent random
-   * numbers (as ours has them).
+   * numbers (both use a Sobol sequence without that).
    */
   async speed(browser) {
     const common = { scene: 'cornell', w: 1280, h: 720, bounces: 8, spp: 256, where: 'page', readback: false, warmSpp: 4, timeoutMs: 400000 };
@@ -604,8 +685,8 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
     const variants: Record<string, Config> = {
       'a second run': small,
       'in a worker': { ...small, where: 'ours-worker' },
-      'cut up differently': { ...small, schedule: { tilePixels: 20000, slicePixels: 4096, segments: 3 } },
-      'stopped and gone on': { ...small, mode: 'resume', stopAfter: 9, schedule: { tilePixels: 30000 } }
+      'cut up differently': { ...small, schedule: { poolPaths: 20000, slicePaths: 4096 } },
+      'stopped and gone on': { ...small, mode: 'resume', stopAfter: 9, schedule: { poolPaths: 30000 } }
     };
     const bits: Record<string, unknown> = {};
     for (const [name, cfg] of Object.entries(variants)) {
@@ -758,12 +839,14 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
    * of the blocks' difference that noise does not explain. Cycles' renders are kept in out/cycles/khronos by a hash
    * of the file and the settings. out/khronos-cycles: <model>.png (ours left, Cycles right, each the mean of its two;
    * the two as <model>_ours.f32 and <model>_cycles.f32) and sheets pair<n>.png, the furthest apart first.
-   * --scenes=Duck,Box for some; --ours={"caustics":false} for other settings of ours.
+   * --scenes=Duck,Box for some; --ours={"caustics":false} for other settings of ours; --sun=A the angle a
+   * directional light's disc spans in both (the sun's by default).
    */
   async khronosCycles(browser) {
     const index: unknown = JSON.parse(readFileSync(join(TRIAL, 'public/khronos/model-index.json'), 'utf8'));
     const samples = Number(process.argv.find((a) => a.startsWith('--samples='))?.slice(10) ?? 256);
     const oursToo = record(JSON.parse(process.argv.find((a) => a.startsWith('--ours='))?.slice(7) ?? '{}'));
+    const sunAngle = wantedSun ?? SUN_ANGLE;
     const [w, h, block, bounces] = [320, 240, 16, 8];
     const { path: blenderPath, version } = blender();
     const kept = join(OUT, 'cycles', 'khronos');
@@ -791,7 +874,7 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
       // Cycles counts bounces after the first surface, ours counts surfaces
       // Scatterings inside solids do not count against our bounces: Cycles may take as many as ours takes in a row
       const scatters = readFileSync(src).includes('KHR_materials_scatter');
-      const job = { src, width: w, height: h, samples, bounces: bounces - 1, camera: framed.report.camera, sky: { ...record(framed.report.sky), path: skyPath }, ...(scatters ? { volumeBounces: MEDIUM_EVENTS } : {}) };
+      const job = { src, width: w, height: h, samples, bounces: bounces - 1, camera: framed.report.camera, sky: { ...record(framed.report.sky), path: skyPath }, ...(scatters ? { volumeBounces: MEDIUM_EVENTS } : {}), ...(sunAngle > 0 ? { sunAngle } : {}) };
       const hash = createHash('sha256').update(readFileSync(src)).update(script).update(JSON.stringify(job)).digest('hex').slice(0, 12);
       // Cycles in the background while ours renders
       const seconds: number[] = [];
@@ -813,7 +896,7 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
       const ours: Float32Array[] = [];
       let error = '';
       for (const seed of [1, 2]) {
-        const r = await run(browser, { ...OURS, ...shared, bounces, spp: samples, seed, timeoutMs: 600000, ...oursToo });
+        const r = await run(browser, { ...OURS, ...shared, bounces, spp: samples, seed, timeoutMs: 600000, sunAngle, ...oursToo });
         if (r.pixels) ours.push(r.pixels);
         else error = `ours: ${(r.error ?? 'no picture').slice(0, 200)}`;
       }
@@ -844,12 +927,14 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
   },
 
   /**
-   * The cache of light (RenderOptions.cache), a trial: time and relMSE with and without it against a long render
-   * without it, and how far a long render with it is from that one (what the cache changes in the converged image)
-   * beside how far two long renders without it are apart (noise alone). --counts=16,64 for other sample counts.
+   * The cache of light (RenderOptions.cache): time and relMSE without it, with it and where the render chooses,
+   * against a long render without it; and how far a long render with it is from that one (what the cache changes in
+   * the converged image: the image's mean, relMSE, and the means of blocks of 16 × 16 pixels) beside how far two long
+   * renders without it are apart (noise alone). firstMs: a new page's first two samples, the kernels' compiling with
+   * them. --counts=16,64 for other sample counts.
    */
   async cache(browser) {
-    const shared = { ...OURS, w: 1280, h: 720, checkEvery: 8, warmSpp: 2, bvhWorker: true, where: 'page', timeoutMs: 900000 };
+    const shared = { ...OURS, w: 1280, h: 720, warmSpp: 2, bvhWorker: true, where: 'page', timeoutMs: 900000 };
     const scenes: Record<string, Config> = {
       'Sponza with its maps': { scene: 'sponza_maps', bounces: 13 },
       'Sponza, plain surfaces': { scene: 'sponza', bounces: 13 },
@@ -869,6 +954,33 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
     };
     const longSamples = 4096;
     const mean = (image: Float32Array): number => image.reduce((a, x, i) => (i % 4 === 3 ? a : a + x), 0) / ((image.length / 4) * 3);
+    // The means of blocks of 16 × 16 pixels: how far one image's are from the other's, as shares of the other's (a
+    // block darker than a twentieth of the image's mean is held against that): the rms over the blocks, and the largest
+    const blocksApart = (image: Float32Array, other: Float32Array): { rmsPercent: number; largestPercent: number } => {
+      const [w, h, block] = [num(shared.w), num(shared.h), 16];
+      const least = 0.05 * mean(other);
+      let squares = 0;
+      let largest = 0;
+      let count = 0;
+      for (let by = 0; by + block <= h; by += block) {
+        for (let bx = 0; bx + block <= w; bx += block) {
+          let [a, b] = [0, 0];
+          for (let y = by; y < by + block; y++) {
+            for (let x = bx; x < bx + block; x++) {
+              for (let c = 0; c < 3; c++) {
+                a += at(image, (y * w + x) * 4 + c);
+                b += at(other, (y * w + x) * 4 + c);
+              }
+            }
+          }
+          const apart = (a - b) / Math.max(b, least * block * block * 3);
+          squares += apart * apart;
+          largest = Math.max(largest, Math.abs(apart));
+          count++;
+        }
+      }
+      return { rmsPercent: Math.sqrt(squares / count) * 100, largestPercent: largest * 100 };
+    };
     mkdirSync(join(OUT, 'ref'), { recursive: true });
     const out: Record<string, unknown> = {};
     for (const [sceneName, scene] of Object.entries(scenes)) {
@@ -877,7 +989,7 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
       const long = async (name: string, cfg: Config, keep: boolean): Promise<Float32Array> => {
         const path = join(OUT, 'ref', `${id}_${name}_${longSamples}.f32`);
         if (keep && existsSync(path)) return readFloats(path);
-        const r = await run(browser, { ...shared, ...scene, ...cfg, spp: longSamples, checkEvery: 16 });
+        const r = await run(browser, { ...shared, ...scene, ...cfg, spp: longSamples });
         if (!r.pixels) throw new Error(`${name}: ${r.error}`);
         if (keep) writeFileSync(path, new Uint8Array(r.pixels.buffer));
         return r.pixels;
@@ -886,12 +998,13 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
       const again = await long('exact_seed3', { seed: 3 }, true);
       const cached = await long('cache_seed4', { seed: 4, cache: true }, false);
       const rows: Record<string, unknown> = {
-        'two long renders without it': { samples: longSamples, relMse: relMse(again, exact, 4), meanDiffPercent: (mean(again) / mean(exact) - 1) * 100 },
-        'a long render with it against one without': { samples: longSamples, relMse: relMse(cached, exact, 4), meanDiffPercent: (mean(cached) / mean(exact) - 1) * 100 }
+        'two long renders without it': { samples: longSamples, relMse: relMse(again, exact, 4), meanDiffPercent: (mean(again) / mean(exact) - 1) * 100, blocks: blocksApart(again, exact) },
+        'a long render with it against one without': { samples: longSamples, relMse: relMse(cached, exact, 4), meanDiffPercent: (mean(cached) / mean(exact) - 1) * 100, blocks: blocksApart(cached, exact) }
       };
       for (const samples of wantedCounts ?? [16, 64, 256]) {
-        for (const [name, cache] of Object.entries({ without: undefined, with: true, 'chosen by the render': 'auto' })) {
+        for (const [name, cache] of Object.entries({ without: false, with: true, 'chosen by the render': 'auto' })) {
           const times: number[] = [];
+          const firsts: number[] = [];
           let image: Float32Array | null = null;
           let sameBits = true;
           let lastReport: Record<string, unknown> = {};
@@ -899,6 +1012,7 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
             const r = await run(browser, { ...shared, ...scene, cache, spp: samples });
             if (!r.pixels) throw new Error(`${name}: ${r.error}`);
             times.push(num(field(r.report, 'run').ms));
+            firsts.push(num(r.report.warmMs));
             lastReport = r.report;
             const first = image;
             if (first) sameBits = r.pixels.every((x, at) => Object.is(x, first[at]));
@@ -907,7 +1021,7 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
           if (!image) throw new Error(`${name}: no pixels`);
           const ms = Math.min(...times);
           const error = relMse(image, exact, 4);
-          rows[`${samples} samples, ${name}`] = { ms: Math.round(ms), relMse: error, product: (ms / 1000) * error * 1000, meanOverLong: mean(image) / mean(exact), sameBits, ...(cache === 'auto' ? { choice: field(lastReport, 'run').cache } : {}) };
+          rows[`${samples} samples, ${name}`] = { ms: Math.round(ms), relMse: error, product: (ms / 1000) * error * 1000, meanOverLong: mean(image) / mean(exact), sameBits, firstMs: Math.round(Math.min(...firsts)), peakMiB: Math.round(num(field(lastReport, 'mem').peak) / 2 ** 20), ...(cache === 'auto' ? { choice: field(lastReport, 'run').cache } : {}) };
         }
       }
       out[sceneName] = rows;
@@ -920,14 +1034,12 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
     const out: Record<string, number> = {};
     const base = { renderer: 'ours', scene: 'cornell', w: 1280, h: 720, bounces: 8, spp: 128, where: 'page', readback: false, warmSpp: 4, timeoutMs: 300000 };
     const cuts: Record<string, object> = {
-      'the whole image, 1 segment a dispatch': { slicePixels: 1280 * 720, segments: 1 },
-      'the whole image, 1 segment, finished looked at every 4 passes': { slicePixels: 1280 * 720, segments: 1, checkEvery: 4 },
-      'the whole image, 1 segment, finished looked at every 16 passes': { slicePixels: 1280 * 720, segments: 1, checkEvery: 16 },
-      'the whole image, 2 segments': { slicePixels: 1280 * 720, segments: 2 },
-      'the whole image, 8 segments': { slicePixels: 1280 * 720, segments: 8 },
-      'the whole image, 32 segments': { slicePixels: 1280 * 720, segments: 32 },
-      'time budget 30 ms, 1 segment': { segments: 1 },
-      'slices of 65,536 pixels, 1 segment': { slicePixels: 65536, segments: 1 }
+      'the default: a pool of 524,288 paths, time budget 30 ms': {},
+      'a pool of 65,536 paths': { poolPaths: 65536 },
+      'a pool of 131,072 paths': { poolPaths: 131072 },
+      'a pool of 262,144 paths': { poolPaths: 262144 },
+      'a path for every pixel': { poolPaths: 1 << 20 },
+      'the default pool, slices of 65,536 paths': { slicePaths: 65536 }
     };
     for (const [name, schedule] of Object.entries(cuts)) {
       const times: number[] = [];
@@ -949,7 +1061,7 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
    * twice. The images of out/show/denoise are written from here.
    */
   async denoise(browser) {
-    const shared = { ...OURS, w: 1280, h: 720, checkEvery: 8, warmSpp: 2, bvhWorker: true, where: 'page', timeoutMs: 900000 };
+    const shared = { ...OURS, w: 1280, h: 720, warmSpp: 2, bvhWorker: true, where: 'page', timeoutMs: 900000 };
     const scenes: Record<string, Config> = {
       'Sponza with its maps': { scene: 'sponza_maps', bounces: 8 },
       'sky balls': { scene: 'sky_balls', bounces: 8 },
@@ -1004,7 +1116,7 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
   },
 
   /**
-   * Caustics: the light's kernel (gpu/shader.ts LIGHT) on and off, on scenes made for it (a glass ball and a metal
+   * Caustics: the light's kernel (gpu/wgsl/light.ts) on and off, on scenes made for it (a glass ball and a metal
    * ring under a small lamp, a large one, a point light; the same with a mirror on the wall; a rippled water surface;
    * cut glass in the sun) and on the lamp, sky and glass balls. For each count of samples: the time, the error
    * against the scene's long reference (truthOf; what it is, and its own error from noise) on the whole image and,
@@ -1013,7 +1125,7 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
    * mirror check of the sun, and three-gpu-pathtracer at 64 samples. The images of out/show/caustics are from here.
    */
   async caustics(browser) {
-    const shared = { ...OURS, w: 1280, h: 720, checkEvery: 8, warmSpp: 2, bvhWorker: true, where: 'page', timeoutMs: 900000 };
+    const shared = { ...OURS, w: 1280, h: 720, warmSpp: 2, bvhWorker: true, where: 'page', timeoutMs: 900000 };
     const own = { bounces: 12 };
     const scenes: Record<string, Config & { floor?: boolean; tgp?: boolean }> = {
       'a small lamp': { scene: 'caustic_small', ...own, floor: true, tgp: true },
@@ -1090,8 +1202,8 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
         }
       }
       const once = await run(browser, { ...shared, ...scene, spp: 16 });
-      // Again in another order: smaller tiles, and four samples at a time
-      const again = await run(browser, { ...shared, ...scene, spp: 16, steps: 4, schedule: { tilePixels: 300000 } });
+      // Again cut up differently: a smaller pool of paths, and four samples at a time
+      const again = await run(browser, { ...shared, ...scene, spp: 16, steps: 4, schedule: { poolPaths: 300000 } });
       const off = await run(browser, { ...shared, ...scene, spp: 16, caustics: false });
       rows.sameBitsTwice = sameBits(once.pixels, again.pixels);
       // Whether the scene has anything for the light's kernel: without it on and off are one shader
@@ -1200,18 +1312,63 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
   },
 
   /**
-   * The caustics, step by step: each scene where caustics matter at 16, 64 and 256 samples (1280 × 720, as the
-   * section above), its time and image kept in out/show/caustics2/<step>/ (--step=name; 'now' without it), and the
-   * errors against the scene's long reference (truthOf; what it is, and its own error from noise): on the whole image
-   * and on the part where the caustics are. --scenes=a,b for some; --counts=a,b for other counts;
-   * --caustics=x for the light's kernel's paths for each pixel and sample in the renders compared, --seed=n for their
-   * seed.
+   * Where a render chooses whether the light's kernel stays (RenderOptions.caustics): the caustic scenes whose lamp
+   * is of the size it chooses under (prepare.ts CAUSTIC_TRIED_ANGLE), 1280 × 720, at most 12 bounces. What the
+   * render chooses and from what; the time of a sample with the kernel and without it; and from two seeds of each,
+   * with no long reference, the error at 64 samples with the kernel and that of the eye's paths alone in the same
+   * time (256 samples, scaled to it). The held-out metal balls and lit room are reported with them, and choose
+   * nothing.
+   */
+  async chosen(browser) {
+    const shared = { ...OURS, w: 1280, h: 720, bounces: 12, warmSpp: 2, bvhWorker: true, where: 'page', timeoutMs: 900000 };
+    const scenes = ['caustic_medium', 'caustic_water_medium', 'caustic_fog_medium', 'caustic_large', 'caustic_fog_large', 'caustic_water_large', 'caustic_mirror_large', 'caustic_prism_large', 'caustic_glossy_large', 'held_metal', 'held_room'];
+    const kinds: Record<string, Config> = { kernel: { caustics: true, spp: 64 }, alone: { caustics: false, spp: 256 } };
+    const out: Record<string, unknown> = {};
+    for (const scene of scenes) {
+      const cfg = { ...shared, scene, ...(scene === 'held_metal' ? { bounces: 8 } : {}) };
+      const chosen = await run(browser, { ...cfg, spp: 16, readback: false });
+      if (!chosen.ok) throw new Error(`${scene}: ${chosen.error}`);
+      const images: Float32Array[] = [];
+      const ms: number[] = [];
+      for (const more of Object.values(kinds)) {
+        for (const seed of [5, 6]) {
+          const r = await run(browser, { ...cfg, ...more, seed });
+          if (!r.pixels) throw new Error(`${scene}: ${r.error}`);
+          images.push(r.pixels);
+          ms.push(num(field(r.report, 'run').ms) / num(more.spp));
+        }
+      }
+      const [kernel5, kernel6, alone5, alone6] = images;
+      if (!kernel5 || !kernel6 || !alone5 || !alone6) throw new Error(`${scene}: no pixels`);
+      // A kind's error: half the mean square two seeds of it are apart by, as relMSE counts it against the mean of all four
+      const errors = [0, 0];
+      for (let i = 0; i < kernel5.length; i++) {
+        if (i % 4 === 3) continue;
+        const weight = 1 / (((num(kernel5[i]) + num(kernel6[i]) + num(alone5[i]) + num(alone6[i])) / 4) ** 2 + 1e-2);
+        errors[0] = num(errors[0]) + ((num(kernel5[i]) - num(kernel6[i])) ** 2 * weight) / 2;
+        errors[1] = num(errors[1]) + ((num(alone5[i]) - num(alone6[i])) ** 2 * weight) / 2;
+      }
+      const count = (kernel5.length / 4) * 3;
+      const msPerSample = { kernel: (num(ms[0]) + num(ms[1])) / 2, alone: (num(ms[2]) + num(ms[3])) / 2 };
+      const relMse = { 'kernel, 64 samples': num(errors[0]) / count, 'alone, in the same time': ((num(errors[1]) / count) * 256 * msPerSample.alone) / (64 * msPerSample.kernel) };
+      out[scene] = { choice: field(field(chosen.report, 'run'), 'caustics'), msPerSample, relMse };
+    }
+    return out;
+  },
+
+  /**
+   * The caustics, step by step: each scene where caustics matter, and the editor's frosted glass and jade under three
+   * lights, at 16, 64 and 256 samples (1280 × 720, as the section above), its time and image kept in
+   * out/show/caustics2/<step>/ (--step=name; 'now' without it), and the errors against the scene's long reference
+   * (truthOf; what it is, and its own error from noise): on the whole image and on the part where the caustics are.
+   * --scenes=a,b for some; --counts=a,b for other counts; --caustics=x for the light's kernel's paths for each pixel
+   * and sample in the renders compared, --seed=n for their seed.
    */
   async caustics2(browser) {
     const step = process.argv.find((a) => a.startsWith('--step='))?.slice(7) ?? 'now';
     const lightPaths = Number(process.argv.find((a) => a.startsWith('--caustics='))?.slice(11) ?? 0);
     const askedSeed = Number(process.argv.find((a) => a.startsWith('--seed='))?.slice(7) ?? 0);
-    const shared = { ...OURS, w: 1280, h: 720, checkEvery: 8, warmSpp: 2, bvhWorker: true, where: 'page', timeoutMs: 900000 };
+    const shared = { ...OURS, w: 1280, h: 720, warmSpp: 2, bvhWorker: true, where: 'page', timeoutMs: 900000 };
     // The floor seen directly around the ball's and the ring's caustics, as in the section above
     const floor = [
       [200, 392, 348, 500],
@@ -1219,22 +1376,31 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
       [950, 440, 1040, 560],
       [700, 545, 1040, 580]
     ];
+    // The floor around the editor's presets, with their shadows and what they let through
+    const around = [[160, 380, 1000, 540]];
     const scenes: Record<string, { cfg: Config; region?: number[][] }> = {
       caustic_small: { cfg: { scene: 'caustic_small', bounces: 12 }, region: floor },
+      caustic_close: { cfg: { scene: 'caustic_close', bounces: 12 } },
+      caustic_fog_large: { cfg: { scene: 'caustic_fog_large', bounces: 12 } },
+      caustic_fog_small: { cfg: { scene: 'caustic_fog_small', bounces: 12 } },
+      caustic_fog_point: { cfg: { scene: 'caustic_fog_point', bounces: 12 } },
+      caustic_fog_sun: { cfg: { scene: 'caustic_fog_sun', bounces: 12 } },
+      caustic_fog_sun_wide: { cfg: { scene: 'caustic_fog_sun', sunAngle: WIDE_SUN, bounces: 12 } },
+      caustic_water_close: { cfg: { scene: 'caustic_water_close', bounces: 12 } },
       caustic_point: { cfg: { scene: 'caustic_point', bounces: 12 }, region: floor },
       caustic_large: { cfg: { scene: 'caustic_large', bounces: 12 }, region: floor },
       caustic_huge: { cfg: { scene: 'caustic_huge', bounces: 12 }, region: floor },
       caustic_mirror: { cfg: { scene: 'caustic_mirror', bounces: 12 }, region: floor },
       caustic_water: { cfg: { scene: 'caustic_water', bounces: 12 }, region: [[230, 170, 1030, 590]] },
       caustic_sun: { cfg: { scene: 'caustic_sun', bounces: 12 }, region: [[260, 400, 1100, 640]] },
-      caustic_sun_disc: { cfg: { scene: 'caustic_sun_disc', bounces: 12 }, region: [[260, 400, 1100, 640]] },
+      caustic_sun_wide: { cfg: { scene: 'caustic_sun', sunAngle: WIDE_SUN, bounces: 12 }, region: [[260, 400, 1100, 640]] },
       caustic_sun_mirror: { cfg: { scene: 'caustic_sun_mirror', bounces: 12 } },
-      caustic_sun_mirror_disc: { cfg: { scene: 'caustic_sun_mirror_disc', bounces: 12 } },
+      caustic_sun_mirror_wide: { cfg: { scene: 'caustic_sun_mirror', sunAngle: WIDE_SUN, bounces: 12 } },
       caustic_tiny: { cfg: { scene: 'caustic_tiny', bounces: 12 }, region: floor },
       caustic_water_point: { cfg: { scene: 'caustic_water_point', bounces: 12 }, region: [[230, 170, 1030, 590]] },
       caustic_water_tiny: { cfg: { scene: 'caustic_water_tiny', bounces: 12 }, region: [[230, 170, 1030, 590]] },
       caustic_water_sun: { cfg: { scene: 'caustic_water_sun', bounces: 12 }, region: [[230, 170, 1030, 590]] },
-      caustic_water_sundisc: { cfg: { scene: 'caustic_water_sundisc', bounces: 12 }, region: [[230, 170, 1030, 590]] },
+      caustic_water_sun_wide: { cfg: { scene: 'caustic_water_sun', sunAngle: WIDE_SUN, bounces: 12 }, region: [[230, 170, 1030, 590]] },
       caustic_water_gloss: { cfg: { scene: 'caustic_water_gloss', bounces: 12 }, region: [[230, 170, 1030, 590]] },
       caustic_water_coat: { cfg: { scene: 'caustic_water_coat', bounces: 12 }, region: [[230, 170, 1030, 590]] },
       caustic_water_metal: { cfg: { scene: 'caustic_water_metal', bounces: 12 }, region: [[230, 170, 1030, 590]] },
@@ -1246,11 +1412,18 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
       caustic_prism_small: { cfg: { scene: 'caustic_prism_small', bounces: 12 }, region: [[300, 360, 620, 560], [660, 380, 980, 560]] },
       caustic_prism_point: { cfg: { scene: 'caustic_prism_point', bounces: 12 }, region: [[300, 360, 620, 560], [660, 380, 980, 560]] },
       caustic_prism_sun: { cfg: { scene: 'caustic_prism_sun', bounces: 12 } },
+      caustic_prism_sun_wide: { cfg: { scene: 'caustic_prism_sun', sunAngle: WIDE_SUN, bounces: 12 } },
       caustic_sky: { cfg: { scene: 'caustic_sky', bounces: 12 }, region: [[270, 380, 560, 500], [650, 400, 940, 530]] },
       caustic_prism_sky: { cfg: { scene: 'caustic_prism_sky', bounces: 12 }, region: [[320, 360, 600, 540], [620, 390, 900, 480]] },
       lamp_balls: { cfg: { scene: 'lamp_balls', bounces: 8 } },
       glass_balls: { cfg: { scene: 'glass_balls', bounces: 16 }, region: [[700, 420, 1000, 600]] },
-      sky_balls: { cfg: { scene: 'sky_balls', bounces: 8 }, region: [[700, 420, 1000, 600]] }
+      sky_balls: { cfg: { scene: 'sky_balls', bounces: 8 }, region: [[700, 420, 1000, 600]] },
+      preset_frosted_sky: { cfg: { scene: 'preset_frosted_sky', bounces: 12 }, region: around },
+      preset_frosted_small: { cfg: { scene: 'preset_frosted_small', bounces: 12 }, region: around },
+      preset_frosted_sun: { cfg: { scene: 'preset_frosted_sun', bounces: 12 }, region: around },
+      preset_jade_sky: { cfg: { scene: 'preset_jade_sky', bounces: 12 }, region: around },
+      preset_jade_small: { cfg: { scene: 'preset_jade_small', bounces: 12 }, region: around },
+      preset_jade_sun: { cfg: { scene: 'preset_jade_sun', bounces: 12 }, region: around }
     };
     const inside = (region: number[][] | undefined, x: number, y: number): boolean => !region || region.some(([x0 = 0, y0 = 0, x1 = 0, y1 = 0]) => x >= x0 && x < x1 && y >= y0 && y < y1);
     // relMSE and the mean over the long render's, on the whole image and on the region
@@ -1308,12 +1481,14 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
    * apart pixel by pixel. Reported: Cycles over ours on the whole image; over the blocks, the difference's root mean
    * square, the part of it noise does not explain, how many blocks are more than three errors and 0.5% apart, and the worst.
    * Cycles counts bounces after the first surface, ours counts surfaces: ours has one more.
-   * --only=scene,scene for some; --samples=N; --ours={"surface":"mitsuba"} for other settings of ours.
+   * --only=scene,scene for some; --samples=N; --ours={"surface":"mitsuba"} for other settings of ours; --sun=A the
+   * angle a directional light's disc spans in both (the sun's by default).
    */
   async cycles(browser) {
     const only = process.argv.find((a) => a.startsWith('--only='))?.slice(7).split(',');
     const samples = Number(process.argv.find((a) => a.startsWith('--samples='))?.slice(10) ?? 1024);
     const oursToo = record(JSON.parse(process.argv.find((a) => a.startsWith('--ours='))?.slice(7) ?? '{}'));
+    const sunAngle = wantedSun ?? SUN_ANGLE;
     const [w, h, block] = [640, 360, 40];
     const { path: blenderPath, version } = blender();
     const kept = join(OUT, 'cycles');
@@ -1327,7 +1502,7 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
       const exported = await run(browser, { renderer: 'gltf', scene, w, h, file: !sponza, where: 'page' });
       if (!exported.ok) throw new Error(`${scene}: ${exported.error}`);
       const glb = sponza ? null : Buffer.from(String(exported.report.glbB64), 'base64');
-      const job = { plain: sponza && scene !== 'sponza_maps' ? scene.slice(7) : undefined, width: w, height: h, samples, bounces: bounces - 1, camera: exported.report.camera, areaLights: exported.report.areaLights, world: exported.report.environment, sky: exported.arrays.sky ? { ...record(exported.report.sky) } : undefined };
+      const job = { plain: sponza && scene !== 'sponza_maps' ? scene.slice(7) : undefined, width: w, height: h, samples, bounces: bounces - 1, camera: exported.report.camera, areaLights: exported.report.areaLights, world: exported.report.environment, sky: exported.arrays.sky ? { ...record(exported.report.sky) } : undefined, ...(sunAngle > 0 ? { sunAngle } : {}) };
       const hash = createHash('sha256')
         .update(glb ?? 'sponza')
         .update(readFileSync(join(import.meta.dirname, 'cycles.py')))
@@ -1354,7 +1529,7 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
       }
       const ours: Float32Array[] = [];
       for (const seed of [1, 2]) {
-        const r = await run(browser, { ...OURS, scene, w, h, bounces, spp: samples, seed, warmSpp: 2, where: 'page', timeoutMs: 900000, ...oursToo });
+        const r = await run(browser, { ...OURS, scene, w, h, bounces, spp: samples, seed, warmSpp: 2, where: 'page', timeoutMs: 900000, sunAngle, ...oursToo });
         if (!r.pixels) throw new Error(`${scene}: ${r.error}`);
         ours.push(r.pixels);
       }
@@ -1620,7 +1795,7 @@ function detailKept(image: Float32Array, long: Float32Array, width: number, heig
   return ab / bb;
 }
 
-/** What is checked in the other engines: the functions, the bits, one accuracy point and one timing */
+/** What is checked in the other engines: the functions, the bits and one accuracy point */
 async function elsewhere(browser: Browser, size: number): Promise<unknown> {
   const base = { ...REF, w: size, h: size, scene: 'cornell', spp: 64 };
   const out: Record<string, unknown> = {};
@@ -1630,8 +1805,8 @@ async function elsewhere(browser: Browser, size: number): Promise<unknown> {
   if (!first.ok) return { ...out, render: `failed: ${first.error} ${first.logs.join(' | ')}` };
   const again = await run(browser, base);
   const worker = await run(browser, { ...base, where: 'ours-worker' });
-  const split = await run(browser, { ...base, schedule: { tilePixels: 1000, slicePixels: 512, segments: 3 } });
-  const resume = await run(browser, { ...base, mode: 'resume', stopAfter: 5, schedule: { tilePixels: 3000 } });
+  const split = await run(browser, { ...base, schedule: { poolPaths: 1000, slicePaths: 512 } });
+  const resume = await run(browser, { ...base, mode: 'resume', stopAfter: 5, schedule: { poolPaths: 3000 } });
   out.sameBits = {
     'a second run': sameBits(first.pixels, again.pixels),
     'in a worker': worker.ok ? sameBits(first.pixels, worker.pixels) : `failed: ${worker.error}`,
@@ -1645,9 +1820,11 @@ async function elsewhere(browser: Browser, size: number): Promise<unknown> {
 }
 
 const wanted = process.argv.slice(2).filter((a) => !a.startsWith('--'));
-/** --counts=1,4: the sample counts of the denoise section, in place of its own */
+/** --counts=1,4: the sample counts of the cache, denoise, caustics and caustics2 sections, in place of their own */
 const wantedCounts = process.argv.find((a) => a.startsWith('--counts='))?.slice(9).split(',').map(Number);
 const wantedScenes = process.argv.find((a) => a.startsWith('--scenes='))?.slice(9).split(',');
+/** --sun=A: the angle a directional light's disc spans, in radians, where a section lets it be chosen */
+const wantedSun = process.argv.some((a) => a.startsWith('--sun=')) ? Number(process.argv.find((a) => a.startsWith('--sun='))?.slice(6)) : undefined;
 const want = (name: string): boolean => wanted.length === 0 || wanted.includes(name);
 mkdirSync(OUT, { recursive: true });
 const file = join(OUT, 'measure.json');

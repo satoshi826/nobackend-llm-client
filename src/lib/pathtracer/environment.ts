@@ -1,6 +1,6 @@
 // The sky as a picture: radiance for every direction, and a way to pick directions where it is bright, so that a
 // small sun is found as often as its light deserves. prepare.ts puts the table at the end of the tables; the
-// functions below read it there, and gpu/shader.ts holds the same in WGSL.
+// functions below read it there, and gpu/wgsl/sky.ts holds the same in WGSL.
 //
 // The picture is equirectangular, as three.js has it: column s·width for the angle around +y
 // (s = atan2(z, x) / 2π + 0.5), row t·height for the angle from +y (t = acos(y) / π), so the first row is straight up.
@@ -12,8 +12,9 @@
 import type { EnvironmentMap } from './scene.ts';
 import { at, type Vec3 } from './vec.ts';
 
-/** Words before the rows' chances */
+/** Words before the rows' chances, and where among them the picture's size is */
 export const ENVIRONMENT_HEADER = 4;
+export const ENVIRONMENT = { width: 0, height: 1 } as const;
 
 const LARGEST = (511 / 512) * 65536;
 
@@ -50,7 +51,8 @@ export function environmentTable(map: EnvironmentMap): { table: ArrayBuffer; pic
   const table = new ArrayBuffer((ENVIRONMENT_HEADER + height + 2 * width * height) * 4);
   const floats = new Float32Array(table);
   const words = new Uint32Array(table);
-  words.set([width, height]);
+  words[ENVIRONMENT.width] = width;
+  words[ENVIRONMENT.height] = height;
   const rowsAt = ENVIRONMENT_HEADER;
   const columnsAt = rowsAt + height;
   const texelsAt = columnsAt + width * height;
@@ -111,7 +113,8 @@ export function pictureTable(map: EnvironmentMap): ArrayBuffer {
   const { width, height, data } = map;
   if (!(width >= 2 && height >= 2) || data.length < width * height * 3) throw new Error('The background map needs at least 2×2 texels of r, g, b');
   const words = new Uint32Array(ENVIRONMENT_HEADER + width * height);
-  words.set([width, height]);
+  words[ENVIRONMENT.width] = width;
+  words[ENVIRONMENT.height] = height;
   for (let i = 0; i < width * height; i++) words[ENVIRONMENT_HEADER + i] = packColor(at(data, i * 3), at(data, i * 3 + 1), at(data, i * 3 + 2));
   return words.buffer;
 }
@@ -124,7 +127,7 @@ export interface EnvironmentAt {
   start: number;
 }
 
-const size = (e: EnvironmentAt): [number, number] => [at(e.words, e.start), at(e.words, e.start + 1)];
+const size = (e: EnvironmentAt): [number, number] => [at(e.words, e.start + ENVIRONMENT.width), at(e.words, e.start + ENVIRONMENT.height)];
 
 /** Where a direction falls in the picture: s and t, both 0 to 1 */
 function place(d: Vec3): [number, number] {

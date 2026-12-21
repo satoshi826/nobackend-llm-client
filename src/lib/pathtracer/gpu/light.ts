@@ -1,0 +1,169 @@
+// The light's kernel (RenderOptions.caustics) in the renderer: how many paths leave the lamps, the stretches its
+// rounds go in, the radius its photons are gathered in, the sizes of its buffers, how its sums join the image, and
+// how a render chooses whether it stays. The shader's part is wgsl/light.ts and wgsl/photons.ts.
+import { luminance, type PreparedScene } from '../prepare.ts';
+import { cameraBasis, type Camera, type RenderOptions } from '../scene.ts';
+import { at } from '../vec.ts';
+import { SPLAT_UNIT, SUM, SUM_WORDS } from './wgsl/light.ts';
+import { GATHER_PHOTONS, GATHER_SLOTS, PHOTON_WORDS, SLOT_WORDS } from './wgsl/photons.ts';
+
+/**
+ * Paths that leave the lamps for each pixel and sample, where the light's kernel works (RenderOptions.caustics).
+ * Measured on the caustic scenes (scripts/pathtracer/scoreboard.md): with this many each sample has photons of its own
+ * (GATHER_PHOTONS), and the gathered caustics have a sixth to an eighth of the blotches they had with an eighth as
+ * many, for twice the time a sample; more fill the grid no better.
+ */
+export const CAUSTIC_PATHS = 0.5;
+/**
+ * The radius the paths of the eye gather photons in (wgsl/photons.ts gathered) in the first stretch of rounds: this many
+ * pixels as wide as one is at the distance of the nearest links' middle. Stretch by stretch its square shrinks by
+ * (i + GATHER_SHRINK) / (i + 1) after stretch i (Knaus and Zwicker 2011, a radius for all): the light it moves about
+ * goes to nothing, and the image to the exact one. With a stretch a sample (CAUSTIC_PATHS) a focused caustic is as
+ * sharp at each count of samples as it was with 2 and stretches of 8; 4 has a third less noise at 16 samples and
+ * blurs more.
+ */
+const GATHER_START = 3;
+const GATHER_SHRINK = 2 / 3;
+/**
+ * How far a photon's wavelength may be from that of the path that gathers it, in rows of the wavelengths' table, in
+ * the first stretch: light is blurred across the spectrum as it is within the radius, and the span shrinks as the
+ * radius does, to the path's own wavelength alone. Without it a path gathers one photon in 255 of those near it.
+ */
+const GATHER_SPAN = 8;
+
+/**
+ * What a render that chooses whether the light's kernel stays (RenderOptions.caustics) has chosen, and from what:
+ * the spread of a sample with the kernel over that of a sample by the eye's paths alone
+ */
+export interface LightChoice {
+  kept: boolean;
+  noise: number;
+}
+
+/**
+ * A render that chooses does so when every pixel has this many samples, by them and by the samples of the same
+ * numbers that the eye's paths alone take (its trial; the image does not keep them). Each kind is read in two
+ * halves.
+ */
+export const LIGHT_CHOSEN_AT = 8;
+export const LIGHT_HALF = LIGHT_CHOSEN_AT / 2;
+/** The pixels judged: whole rows spread evenly over the image, at most about this many */
+const JUDGED_PIXELS = 1 << 17;
+/**
+ * How many samples of the eye's paths alone a sample with the kernel takes the time of (measured:
+ * scripts/pathtracer/scoreboard.md): the kernel stays where a sample's spread with it is less than one in so many
+ * of the spread without
+ */
+const LIGHT_COST = 4;
+
+/** The samples at which a render that chooses next reads the judged pixels: half-way to its choice, and at it */
+export const judgedAt = (reached: number): number => (reached < LIGHT_HALF ? LIGHT_HALF : reached < LIGHT_CHOSEN_AT ? LIGHT_CHOSEN_AT : Infinity);
+
+/** The rows of an image whose pixels are judged */
+export function judgedRows(width: number, height: number): number[] {
+  const stride = Math.ceil((width * height) / JUDGED_PIXELS);
+  const rows: number[] = [];
+  for (let row = stride >> 1; row < height; row += stride) rows.push(row);
+  return rows;
+}
+
+/**
+ * The luminance of each pixel's sum in rows of the image (r, g, b and a count for each pixel); with the light's
+ * kernel's sums of the same rows, those are added, a unit of them counting perUnit
+ */
+export function judgedLight(accum: Float32Array, sums?: Uint32Array, perUnit = 0): Float32Array {
+  const light = new Float32Array(accum.length / 4);
+  // What the light's kernel summed for a colour of a pixel: two words, the high one counting 2³² of the low one's
+  const summed = (word: number): number => (sums ? (at(sums, word + SUM.low) + at(sums, word + SUM.high) * 4294967296) * perUnit : 0);
+  for (let pixel = 0; pixel < light.length; pixel++) {
+    const from = pixel * 4;
+    const word = pixel * SUM_WORDS;
+    light[pixel] = luminance([at(accum, from) + summed(word), at(accum, from + 1) + summed(word + 1), at(accum, from + 2) + summed(word + 2)]);
+  }
+  return light;
+}
+
+/** What a sample gave in each judged pixel, in the mean, over the LIGHT_HALF samples between two readings of the sums (none before: the first) */
+export function halfMean(after: Float32Array, before?: Float32Array): Float32Array {
+  return after.map((sum, pixel) => (sum - (before ? at(before, pixel) : 0)) / LIGHT_HALF);
+}
+
+/**
+ * Whether the light's kernel pays in a render, from what the two halves of its first LIGHT_CHOSEN_AT samples gave
+ * in the judged pixels (halfMean): with the kernel, and by the eye's paths alone, whose samples have the same
+ * numbers and so the same paths from the eye.
+ *
+ * The two halves of a kind held against each other give the spread of a sample of that kind. A pixel counts as
+ * relMSE counts it against the image with the kernel, so a bright sample the eye's paths alone bring to a dark
+ * pixel counts in full. The kernel stays where the error it leaves after some time is the smaller: a sample with
+ * it takes LIGHT_COST times as long.
+ */
+export function chooseLight([kernel1, kernel2]: readonly [Float32Array, Float32Array], [alone1, alone2]: readonly [Float32Array, Float32Array]): LightChoice {
+  let kernel = 0;
+  let alone = 0;
+  for (let pixel = 0; pixel < kernel1.length; pixel++) {
+    const k1 = at(kernel1, pixel);
+    const k2 = at(kernel2, pixel);
+    const a1 = at(alone1, pixel);
+    const a2 = at(alone2, pixel);
+    const image = (k1 + k2) / 2;
+    const weight = 1 / (image * image + 0.01);
+    kernel += (k1 - k2) * (k1 - k2) * weight;
+    alone += (a1 - a2) * (a1 - a2) * weight;
+  }
+  // No spread without the kernel (or nothing to judge by): nothing tells that the eye's paths alone do as well
+  return alone > 0 ? { kept: kernel * LIGHT_COST < alone, noise: kernel / alone } : { kept: true, noise: 1 };
+}
+
+/** The paths the light's kernel sends for each sample (a round), where it works */
+export function lightPaths(options: RenderOptions): number {
+  return Math.max(64, Math.round(options.width * options.height * (typeof options.caustics === 'number' ? options.caustics : CAUSTIC_PATHS)));
+}
+
+/** The rounds of the light's kernel in a stretch: as many as make the photons the grid holds (GATHER_PHOTONS) */
+export function stretchRounds(options: RenderOptions): number {
+  return Math.max(1, Math.round((GATHER_PHOTONS * options.width * options.height) / lightPaths(options)));
+}
+
+/** The radius photons are gathered in in the first stretch: GATHER_START pixels at the distance of the nearest links' middle */
+export function gatherStart(links: PreparedScene['links'], camera: Camera, options: RenderOptions): number {
+  const basis = cameraBasis(camera, options.width, options.height);
+  const nearest = Math.min(...links.map(([x, y, z]) => Math.hypot(x - basis.position[0], y - basis.position[1], z - basis.position[2])));
+  return (GATHER_START * 2 * Math.hypot(...basis.right) * nearest) / options.width;
+}
+
+/** The radius photons are gathered in in a stretch of rounds, from the first stretch's (GATHER_SHRINK) */
+function gatherRadius(start: number, stretch: number): number {
+  let square = 1;
+  for (let i = 1; i <= stretch; i++) square *= (i + GATHER_SHRINK) / (i + 1);
+  return start * Math.sqrt(square);
+}
+
+/**
+ * What the samples of the stretch that starts at round `first` gather its photons by: the radius, how many rows of
+ * the wavelengths' table a photon's wavelength may be from the path's (GATHER_SPAN), and what a photon's light is
+ * worth there, 1 / (π radius² × the stretch's paths)
+ */
+export function gathering({ start, stretch, paths }: { start: number; stretch: number; paths: number }, first: number): { radius: number; span: number; scale: number } {
+  const radius = gatherRadius(start, first / stretch);
+  return { radius, span: Math.round((GATHER_SPAN * radius) / start), scale: 1 / (Math.PI * radius * radius * stretch * paths) };
+}
+
+/** Bytes of the kernel's sums for an image of so many pixels */
+export const sumBytes = (pixels: number): number => pixels * SUM_WORDS * 4;
+
+/** Bytes of the photons' grid, which their buffer starts with and which is emptied for each stretch */
+export const GRID_BYTES = GATHER_SLOTS * SLOT_WORDS * 4;
+
+/** Bytes of the photons' buffer: the grid, then the photons of a stretch of so many rounds of so many paths */
+export const photonBytes = (stretch: number, paths: number): number => (GATHER_SLOTS * SLOT_WORDS + stretch * paths * PHOTON_WORDS) * 4;
+
+/** What a unit of the kernel's sums adds to a pixel of an image of so many, after so many rounds of so many paths */
+export const sumUnit = (pixels: number, { paths, rounds }: { paths: number; rounds: number }): number => pixels / (paths * rounds * SPLAT_UNIT);
+
+/** Adds the kernel's sums to an image (r, g, b, 1 for each pixel): 64 bits for each colour, the low words first */
+export function addSums(image: Float32Array, sums: Uint32Array, perUnit: number): void {
+  for (let pixel = 0; pixel < image.length / 4; pixel++) {
+    for (let c = 0; c < 3; c++) image[pixel * 4 + c] = at(image, pixel * 4 + c) + (at(sums, pixel * SUM_WORDS + SUM.low + c) + at(sums, pixel * SUM_WORDS + SUM.high + c) * 4294967296) * perUnit;
+  }
+}

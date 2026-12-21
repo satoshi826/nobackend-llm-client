@@ -4,10 +4,13 @@ import { albedoAt, albedoTable, glassAt, glassTable, sheenAlbedoAt } from '../..
 import { evalBsdf, layerF0, sampleBsdf, thinAlpha } from '../../src/lib/pathtracer/cpu/bsdf.ts';
 import { cameraRay, renderCpu } from '../../src/lib/pathtracer/cpu/render.ts';
 import { NONE, Tracer } from '../../src/lib/pathtracer/cpu/trace.ts';
-import { Renderer, uploadTextures } from '../../src/lib/pathtracer/gpu/renderer.ts';
-import { FUNCTIONS, PARAMS_BYTES } from '../../src/lib/pathtracer/gpu/shader.ts';
+import { Renderer } from '../../src/lib/pathtracer/gpu/renderer.ts';
+import { uploadTextures } from '../../src/lib/pathtracer/gpu/scene.ts';
+import { FUNCTIONS } from '../../src/lib/pathtracer/gpu/wgsl/index.ts';
+import { COMPARING, PARAMS, PARAMS_BYTES } from '../../src/lib/pathtracer/gpu/wgsl/storage.ts';
 import { environmentPdf, environmentRadiance, sampleEnvironment } from '../../src/lib/pathtracer/environment.ts';
-import { ALL_FEATURES, FEATURE_ENVIRONMENT, FEATURE_PUNCTUAL, FEATURE_TRANSMISSION, LIGHT_WORDS, prepareScene, readTables } from '../../src/lib/pathtracer/prepare.ts';
+import { HEADER, LIGHT_WORDS, put } from '../../src/lib/pathtracer/layout.ts';
+import { ALL_FEATURES, FEATURE_ENVIRONMENT, FEATURE_PUNCTUAL, FEATURE_TRANSMISSION, prepareScene, readTables, type PreparedScene } from '../../src/lib/pathtracer/prepare.ts';
 import { filmF0 } from '../../src/lib/pathtracer/iridescence.ts';
 import { punctualAt } from '../../src/lib/pathtracer/punctual.ts';
 import { independent, pixelKey, sobol } from '../../src/lib/pathtracer/rng.ts';
@@ -46,7 +49,7 @@ fn probeBsdf(@builtin(global_invocation_id) id: vec3u) {
   let coated = albedoAt(wo.z, sqrt(coat.y));
   // The sheen: its colour and roughness
   let sheen = input[id.x * 8u + 6u];
-  let surface = Surface(a.xyz, a.w, b.x, wi.w, f0, albedo.x, albedo.y, b.y != 0.0, g.x, g.y, g.z != 0.0, through, coat.x, coat.y, coated.x, coated.y, vec3f(0.0, 0.0, 1.0), sheen, entriesAt(wo.z, max(sheen.w, 0.07)).z, input[id.x * 8u + 7u].xyz, vec4f(0.0), input[id.x * 8u + 7u].w, albedo.z, a.xyz, vec3f(0.0));
+  let surface = Surface(a.xyz, a.w, b.x, wi.w, f0, albedo.x, albedo.y, g.x, g.y, g.z != 0.0, through, coat.x, coat.y, coated.x, coated.y, vec3f(0.0, 0.0, 1.0), sheen, entriesAt(wo.z, max(sheen.w, 0.07)).z, input[id.x * 8u + 7u].xyz, vec4f(0.0), input[id.x * 8u + 7u].w, albedo.z, a.xyz, vec3f(0.0));
   let e = evalBsdf(surface, wo.xyz, wi.xyz);
   output[id.x * 2u] = vec4f(e.value, e.pdf);
   output[id.x * 2u + 1u] = vec4f(sampleBsdf(surface, wo.xyz, b.z, b.w, wo.w), 0.0);
@@ -58,7 +61,7 @@ fn probeSky(@builtin(global_invocation_id) id: vec3u) {
   // Two random numbers, and a direction of its own
   let a = input[id.x * 2u];
   let d = input[id.x * 2u + 1u].xyz;
-  let sky = tableWord(15u);
+  let sky = tableWord(${HEADER.sky}u);
   output[id.x * 2u] = skySample(sky, a.x, a.y);
   output[id.x * 2u + 1u] = vec4f(skyRadiance(sky, d), skyPdf(sky, d));
 }
@@ -145,9 +148,18 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
     if (typeof data !== 'number') device.queue.writeBuffer(made, 0, data);
     return made;
   };
-  /** Runs one entry point over `count` cases and gives back what it wrote */
-  const run = async (entryPoint: string, count: number, outputFloats: number, resources: Record<number, GPUBuffer | GPUTextureView>): Promise<ArrayBuffer> => {
-    const pipeline = await device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint, constants: { FEATURES: ALL_FEATURES } } });
+  /** A scene's buffers as the shader has them (the triangles' attributes after the tables), and its uniform block's words */
+  const sceneOn = (scene: PreparedScene, block = new ArrayBuffer(PARAMS_BYTES)): Record<number, GPUBuffer | GPUTextureView> => {
+    const attributes = Math.ceil(scene.tables.byteLength / 16);
+    const tables = new Uint8Array(attributes * 16 + scene.attributes.byteLength);
+    tables.set(new Uint8Array(scene.tables), 0);
+    tables.set(new Uint8Array(scene.attributes.buffer, scene.attributes.byteOffset, scene.attributes.byteLength), attributes * 16);
+    new Uint32Array(block)[PARAMS.attributes] = attributes;
+    return { 0: buffer(block, 0x40 | 0x8), 1: buffer(scene.nodes), 2: buffer(new Float32Array(scene.triangles).buffer), 3: buffer(tables.buffer), 6: uploadTextures(device, scene.textures) };
+  };
+  /** Runs one entry point over `count` cases and gives back what it wrote; `comparing`: the shader's COMPARING */
+  const run = async (entryPoint: string, count: number, outputFloats: number, resources: Record<number, GPUBuffer | GPUTextureView>, comparing = 0): Promise<ArrayBuffer> => {
+    const pipeline = await device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint, constants: { FEATURES: ALL_FEATURES, COMPARING: comparing } } });
     const out = buffer(outputFloats * 4);
     const bindings = device.createBindGroup({
       layout: pipeline.getBindGroupLayout(0),
@@ -212,7 +224,10 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
     // The metal's reflection: the base colour, or another on one in five
     bsdfIn.set(i % 5 === 3 ? [u(i, 25), u(i, 26), u(i, 27)] : [u(i, 2), u(i, 3), u(i, 4)], i * 32 + 28);
   }
-  const bsdfOut = new Float32Array(await run('probeBsdf', cases, cases * 8, { 4: buffer(withGlass.tables), 8: buffer(bsdfIn.buffer) }));
+  // Every other case is a surface as Mitsuba draws it: each from the kernel built so
+  const bsdfOn = { 3: buffer(withGlass.tables), 8: buffer(bsdfIn.buffer) };
+  const bsdfOwn = new Float32Array(await run('probeBsdf', cases, cases * 8, bsdfOn));
+  const bsdfMitsuba = new Float32Array(await run('probeBsdf', cases, cases * 8, bsdfOn, COMPARING.mitsuba));
   const f = (i: number): number => bsdfIn[i] ?? 0;
   let evalMax = 0;
   let sampleMax = 0;
@@ -230,6 +245,7 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
     const mirror = [f(b + 28), f(b + 29), f(b + 30)] as const;
     const alphaX = f(b + 31) === f(b + 4) ? undefined : f(b + 31);
     const surface = { coat, sheen, mirror, alphaX, baseColor: [f(b), f(b + 1), f(b + 2)] as const, metallic: f(b + 3), alpha: f(b + 4), specular: f(b + 15), f0: [f(b + 20), f(b + 21), f(b + 22)] as const, once, edge, mean, mitsuba: f(b + 5) !== 0, transmission: f(b + 16), eta, thin, through };
+    const bsdfOut = surface.mitsuba ? bsdfMitsuba : bsdfOwn;
     const expected = evalBsdf(surface, wo, [f(b + 12), f(b + 13), f(b + 14)]);
     [...expected.value, expected.pdf].forEach((x, k) => {
       evalMax = Math.max(evalMax, Math.abs((bsdfOut[i * 8 + k] ?? 0) - x) / Math.max(Math.abs(x), 1e-3));
@@ -251,7 +267,7 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
     const r = Math.sqrt(1 - z * z);
     skyIn.set([u(i, 20), u(i, 21), 0, 0, r * Math.cos(2 * Math.PI * u(i, 23)), z, r * Math.sin(2 * Math.PI * u(i, 23)), 0], i * 8);
   }
-  const skyOut = new Float32Array(await run('probeSky', cases, cases * 8, { 4: buffer(withSky.tables), 8: buffer(skyIn.buffer) }));
+  const skyOut = new Float32Array(await run('probeSky', cases, cases * 8, { 3: buffer(withSky.tables), 8: buffer(skyIn.buffer) }));
   const sky = { cases, directionMax: 0, pdfMax: 0, radianceMax: 0, edges: 0 };
   for (let i = 0; i < cases; i++) {
     const g = (k: number): number => skyOut[i * 8 + k] ?? 0;
@@ -260,7 +276,8 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
     const d = [f(4), f(5), f(6)] as const;
     const radiance = environmentRadiance(skyAt, d);
     const pdf = environmentPdf(skyAt, d);
-    const apart = Math.max(Math.abs(g(3) - picked.pdf) / picked.pdf, Math.abs(g(7) - pdf) / pdf);
+    // (a direction outside the part of the sky that is picked has no density on either side)
+    const apart = Math.max(Math.abs(g(3) - picked.pdf) / picked.pdf, g(7) === pdf ? 0 : Math.abs(g(7) - pdf) / pdf);
     if (apart > 0.01) {
       sky.edges++;
       continue;
@@ -295,7 +312,7 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
     const record = lightTables.lights + (lightTables.lightCount + (i % lights.length)) * LIGHT_WORDS;
     punctualIn.set([6 * u(i, 30) - 3, 6 * u(i, 31) - 3, 6 * u(i, 32) - 3, record / 4], i * 4);
   }
-  const punctualOut = new Float32Array(await run('probePunctual', cases, cases * 8, { 4: buffer(withLights.tables), 8: buffer(punctualIn.buffer) }));
+  const punctualOut = new Float32Array(await run('probePunctual', cases, cases * 8, { 3: buffer(withLights.tables), 8: buffer(punctualIn.buffer) }));
   const punctual = { cases, directionMax: 0, irradianceMax: 0, edges: 0 };
   for (let i = 0; i < cases; i++) {
     const light = lights[i % lights.length];
@@ -317,21 +334,9 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
   const block = new ArrayBuffer(PARAMS_BYTES);
   const floats = new Float32Array(block);
   const words = new Uint32Array(block);
-  floats.set(basis.position, 0);
-  floats.set(basis.right, 4);
-  floats.set(basis.up, 8);
-  floats.set(basis.forward, 12);
-  words[3] = options.width;
-  words[7] = options.height;
-  words.set([options.seed, options.frame], 17);
-  const primaryOut = await run('probePrimary', pixels, pixels * 8, {
-    0: buffer(block, 0x40 | 0x8),
-    1: buffer(prepared.nodes),
-    2: buffer(new Float32Array(prepared.triangles).buffer),
-    3: buffer(new Float32Array(prepared.attributes).buffer),
-    7: uploadTextures(device, prepared.textures),
-    4: buffer(prepared.tables)
-  });
+  put(floats, 0, PARAMS, { camPos: basis.position, camRight: basis.right, camUp: basis.up, camForward: basis.forward });
+  put(words, 0, PARAMS, { width: options.width, height: options.height, seed: options.seed, frame: options.frame });
+  const primaryOut = await run('probePrimary', pixels, pixels * 8, sceneOn(prepared, block));
   const primaryFloats = new Float32Array(primaryOut);
   const primaryWords = new Uint32Array(primaryOut);
   const tracer = new Tracer(prepared);
@@ -392,20 +397,13 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
     edgesIn.set([...origin, 0, ...d.map((x) => x / length), 0], r * 8);
   }
   const edgesOut = new Uint32Array(
-    await run('probeEdges', rays, rays * 4, {
-      1: buffer(sheetScene.nodes),
-      2: buffer(new Float32Array(sheetScene.triangles).buffer),
-      3: buffer(new Float32Array(sheetScene.attributes).buffer),
-      7: uploadTextures(device, sheetScene.textures),
-      4: buffer(sheetScene.tables),
-      8: buffer(edgesIn.buffer)
-    })
+    await run('probeEdges', rays, rays * 4, { ...sceneOn(sheetScene), 8: buffer(edgesIn.buffer) })
   );
   let missed = 0;
   for (let r = 0; r < rays; r++) if (edgesOut[r * 4] === NONE) missed++;
 
-  // One whole sample of every pixel
-  const one = { ...options, samples: 1 };
+  // One whole sample of every pixel, as the CPU reference takes it: without the cache of light
+  const one = { ...options, samples: 1, cache: false };
   await renderer.render(scene, camera, one);
   const gpu = await renderer.read();
   const cpu = (prepared.features & (FEATURE_TRANSMISSION | FEATURE_ENVIRONMENT | FEATURE_PUNCTUAL)) === 0 ? renderCpu(prepared, camera, one).pixels : null;

@@ -95,7 +95,36 @@ function field( add ) {
 
 }
 
-export const HELD_OUT = { held_dark: darkRooms, held_metal: metalBalls, held_field: field };
+/**
+ * A closed room under a panel on its ceiling: a glass vase and a polished metal bowl on a table, a mirror on the wall
+ * behind. A lamp that the paths from the eye find often, with glass, metal and a mirror in its light: a scene where
+ * a render chooses whether the light's kernel stays (measure.ts chosen)
+ */
+function litRoom( add ) {
+
+	const wall = { type: 'diffuse', color: [ 0.7, 0.68, 0.62 ] };
+	const [ x, y, near, far ] = [ 2.5, 2.8, 2.5, - 2.5 ];
+	add( quad( [ - x, 0, near ], [ x, 0, near ], [ x, 0, far ], [ - x, 0, far ] ), { type: 'diffuse', color: [ 0.45, 0.35, 0.25 ] } );
+	add( quad( [ - x, y, far ], [ x, y, far ], [ x, y, near ], [ - x, y, near ] ), { type: 'diffuse', color: [ 0.8, 0.8, 0.8 ] } );
+	add( quad( [ - x, 0, far ], [ x, 0, far ], [ x, y, far ], [ - x, y, far ] ), wall );
+	add( quad( [ x, 0, near ], [ - x, 0, near ], [ - x, y, near ], [ x, y, near ] ), wall );
+	add( quad( [ - x, 0, near ], [ - x, 0, far ], [ - x, y, far ], [ - x, y, near ] ), { type: 'diffuse', color: [ 0.65, 0.3, 0.25 ] } );
+	add( quad( [ x, 0, far ], [ x, 0, near ], [ x, y, near ], [ x, y, far ] ), { type: 'diffuse', color: [ 0.3, 0.4, 0.65 ] } );
+	// The table: its top 78 cm over the floor
+	const wood = { type: 'diffuse', color: [ 0.5, 0.4, 0.3 ] };
+	add( new THREE.BoxGeometry( 1.6, 0.06, 0.9 ), wood ).position.set( 0, 0.75, 0 );
+	for ( const [ legX, legZ ] of [ [ - 0.74, - 0.39 ], [ 0.74, - 0.39 ], [ - 0.74, 0.39 ], [ 0.74, 0.39 ] ] ) add( new THREE.BoxGeometry( 0.06, 0.72, 0.06 ), wood ).position.set( legX, 0.36, legZ );
+	// On it a vase of solid glass and a bowl, half a ball open above
+	add( new THREE.CylinderGeometry( 0.12, 0.09, 0.4, 64 ), { type: 'glass', color: [ 1, 1, 1 ], roughness: 0, ior: 1.5, transmission: 1 } ).position.set( - 0.4, 0.98, 0.05 );
+	add( new THREE.SphereGeometry( 0.22, 64, 32, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2 ), { type: 'metal', color: [ 0.95, 0.93, 0.88 ], roughness: 0.05 } ).position.set( 0.35, 1, 0 );
+	add( quad( [ - 1, 1, far + 0.01 ], [ 1, 1, far + 0.01 ], [ 1, 2.2, far + 0.01 ], [ - 1, 2.2, far + 0.01 ] ), { type: 'metal', color: [ 0.95, 0.95, 0.95 ], roughness: 0 } );
+	// The lamp: 70 cm square, shining down (about 0.06 sr from the middle of the glass, the bowl and the mirror)
+	add( quad( [ - 0.05, y - 0.01, 0.25 ], [ 0.65, y - 0.01, 0.25 ], [ 0.65, y - 0.01, 0.95 ], [ - 0.05, y - 0.01, 0.95 ] ), { type: 'emitter', radiance: [ 30, 28, 25 ] } );
+	return { camera: { fov: 45, pos: [ 1.6, 1.7, 2.2 ], target: [ 0, 0.9, - 0.3 ] } };
+
+}
+
+export const HELD_OUT = { held_dark: darkRooms, held_metal: metalBalls, held_field: field, held_room: litRoom };
 
 /**
  * Fills the three.js scene with what `build` adds and returns its `{ env, camera }`, as the JSON scenes have them.

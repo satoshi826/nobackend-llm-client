@@ -3,10 +3,15 @@
 //
 // Where the caller can say what part of an item lies between two planes, the builder may also cut the space and
 // not the list ("spatial splits", Stich et al. 2009): an item that reaches across the plane is then held by leaves
-// on both sides, each with the box of its part. A long triangle among small ones no longer makes its neighbours'
+// on both sides, each with the box of its part. A long triangle among small ones then does not make its neighbours'
 // boxes overlap, and rays visit fewer nodes.
+import { offsets } from './layout.ts';
 
-/** Words (32 bits) of a node: min x y z, link, max x y z, count */
+/** A node's fields, each with its type in the shader: its box's least corner, link, the greatest corner, count (Bvh.nodes) */
+export const NODE_FIELDS = { lo: 'vec3f', link: 'u32', hi: 'vec3f', count: 'u32' } as const;
+/** The word each of a node's fields starts at */
+export const NODE = offsets(NODE_FIELDS);
+/** Words (32 bits) of a node */
 export const NODE_WORDS = 8;
 /** The deepest tree the traversal's stack holds */
 export const MAX_DEPTH = 32;
@@ -315,11 +320,11 @@ export function buildBvh(boxes: Float64Array, clip?: Clip): Bvh {
   const u32 = new Uint32Array(nodes);
   for (let node = 0; node < nodeCount; node++) {
     for (let k = 0; k < 3; k++) {
-      f32[node * NODE_WORDS + k] = roundDown(bounds[node * 6 + k] ?? 0);
-      f32[node * NODE_WORDS + 4 + k] = roundUp(bounds[node * 6 + 3 + k] ?? 0);
+      f32[node * NODE_WORDS + NODE.lo + k] = roundDown(bounds[node * 6 + k] ?? 0);
+      f32[node * NODE_WORDS + NODE.hi + k] = roundUp(bounds[node * 6 + 3 + k] ?? 0);
     }
-    u32[node * NODE_WORDS + 3] = links[node * 2] ?? 0;
-    u32[node * NODE_WORDS + 7] = links[node * 2 + 1] ?? 0;
+    u32[node * NODE_WORDS + NODE.link] = links[node * 2] ?? 0;
+    u32[node * NODE_WORDS + NODE.count] = links[node * 2 + 1] ?? 0;
   }
   return { nodes, nodeCount, order: Uint32Array.from(order) };
 }

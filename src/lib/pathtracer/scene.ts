@@ -236,8 +236,9 @@ export interface EnvironmentMap {
 export type Rotation = readonly [number, number, number, number, number, number, number, number, number];
 
 /**
- * A light without a size (glTF's punctual lights, with three.js's numbers). No ray sees it: it lights surfaces, and
- * a mirror shows nothing of it.
+ * glTF's punctual lights, with three.js's numbers. A point or spot light has no size: no ray sees it, it lights
+ * surfaces and a mirror shows nothing of it. A directional light may have one: the sun's disc, which a ray that goes
+ * its way sees.
  */
 export type PunctualLight =
   | {
@@ -265,6 +266,8 @@ export type PunctualLight =
       direction: Vec3;
       /** What arrives on a surface that faces it (three.js: color × intensity, in lux) */
       irradiance: Vec3;
+      /** The angle its disc spans, in radians (none or 0: no size), every direction in it as bright */
+      angle?: number;
     };
 
 /**
@@ -331,7 +334,7 @@ export interface RenderOptions {
   height: number;
   /** Samples for each pixel */
   samples: number;
-  /** The most surfaces a path scatters at (at most 127: gpu/shader.ts MAX_BOUNCES) */
+  /** The most surfaces a path scatters at (at most 127: gpu/wgsl/path.ts MAX_BOUNCES) */
   maxBounces: number;
   /**
    * The bounce from which a path may be ended at random (Russian roulette). It goes on with a chance of the square
@@ -358,16 +361,22 @@ export interface RenderOptions {
   /**
    * Where a scene has mirrors or clear glass and a lamp that is small or has no size (not the sky), the GPU renderer
    * follows the light that meets them from the lamp's side too (caustics), and the two sides share it so that none
-   * is counted twice or lost. false leaves it all to the paths from the eye, to compare. A number: the paths that leave the lamps for
-   * each pixel and sample (without it CAUSTIC_PATHS).
+   * is counted twice or lost; a sample then takes about four times as long. Without the option the render
+   * starts so and, where every such lamp is large enough for the paths from the eye to meet it often (prepare.ts
+   * CAUSTIC_TRIED_ANGLE), chooses after 8 samples whether to go on so or with the paths from the eye alone: by
+   * what those samples gave and what the same samples give by the paths from the eye alone, which the image does
+   * not keep (the same choice run to run; RenderResult.caustics). true: so all the way. A number: so all the way,
+   * with that many paths leaving the lamps for each pixel and sample (without it CAUSTIC_PATHS). false: never, all
+   * is left to the paths from the eye, to compare.
    */
-  caustics?: false | number;
+  caustics?: boolean | number;
   /**
-   * A trial (GPU renderer, the three kernels): the light that leaves rough surfaces is kept in cells
-   * of space, and a path that has scattered widely and meets such a surface ends there with the cell's light. Faster
-   * and less noisy; the converged image differs a little from the exact one (scripts/pathtracer/scoreboard.md).
-   * 'auto': the render starts with it and, when every pixel has 16 samples, goes on with it only if the samples so
-   * far say it pays in this scene (the same choice run to run: it is made from counts of the samples themselves).
+   * The cache of light (GPU renderer): the light that leaves rough surfaces is kept in cells of space, and a path
+   * that has scattered widely and meets such a surface ends there with the cell's light. Where light comes by many
+   * bounces between rough surfaces (a room) the same image takes about half the time; light is blurred within a
+   * cell (scripts/pathtracer/scoreboard.md). Without it, or 'auto': the render starts with it and, when every pixel
+   * has 16 samples, goes on with it only if the samples so far say it pays in this scene (the same choice run to
+   * run: it is made from counts of the samples themselves). true: all the way. false: never, for the exact image.
    */
   cache?: boolean | 'auto';
 }

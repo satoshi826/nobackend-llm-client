@@ -1,6 +1,6 @@
 // How much of the light the microfacets send back after one reflection. Light that meets a second facet is lost to
 // the single-reflection formulas (more the rougher the surface, up to half of it), so a surface darkens where a real
-// one does not. With this table the renderers give that light back (cpu/bsdf.ts, gpu/shader.ts).
+// one does not. With this table the renderers give that light back (cpu/bsdf.ts, gpu/wgsl/bsdf.ts).
 //
 // For a view direction (the cosine of its angle to the normal) and a roughness the table holds two numbers, for
 // facets that reflect everything:
@@ -14,12 +14,14 @@
 //         one facet and not left, the share that leaves after the next (Kulla & Conty 2017)
 // The table is the same for every scene; prepare.ts puts it at the end of the tables, where both renderers read it
 // with the same weights.
+import { put } from './layout.ts';
 import { at } from './vec.ts';
 
 /** Entries along each axis; entry i stands at (i + 0.5) / ALBEDO_SIZE of the cosine, and of the roughness */
 export const ALBEDO_SIZE = 32;
-/** Words of an entry: once, edge, sheen, mean */
+/** Words of an entry, and where each of its numbers is */
 export const ALBEDO_WORDS = 4;
+export const ALBEDO = { once: 0, edge: 1, sheen: 2, mean: 3 } as const;
 /** Directions tried for an entry */
 const TRIES = 2304;
 /** The golden ratio's fraction: try n takes n times this (mod 1) as its second number, which spreads the tries evenly over both */
@@ -70,11 +72,11 @@ export function albedoTable(): Float32Array {
         const wx = Math.sqrt(1 - wz * wz) * Math.cos(phi);
         sheen += sheenLobe(roughness, z, wz, (z + wz) / Math.sqrt(2 + 2 * (x * wx + z * wz)));
       }
-      made.set([once / TRIES, edge / TRIES, (sheen / TRIES) * 2 * Math.PI], (j * ALBEDO_SIZE + i) * ALBEDO_WORDS);
+      put(made, (j * ALBEDO_SIZE + i) * ALBEDO_WORDS, ALBEDO, { once: once / TRIES, edge: edge / TRIES, sheen: (sheen / TRIES) * 2 * Math.PI });
     }
     let mean = 0;
-    for (let i = 0; i < ALBEDO_SIZE; i++) mean += (at(made, (j * ALBEDO_SIZE + i) * ALBEDO_WORDS) * 2 * (i + 0.5)) / (ALBEDO_SIZE * ALBEDO_SIZE);
-    for (let i = 0; i < ALBEDO_SIZE; i++) made[(j * ALBEDO_SIZE + i) * ALBEDO_WORDS + 3] = mean;
+    for (let i = 0; i < ALBEDO_SIZE; i++) mean += (at(made, (j * ALBEDO_SIZE + i) * ALBEDO_WORDS + ALBEDO.once) * 2 * (i + 0.5)) / (ALBEDO_SIZE * ALBEDO_SIZE);
+    for (let i = 0; i < ALBEDO_SIZE; i++) made[(j * ALBEDO_SIZE + i) * ALBEDO_WORDS + ALBEDO.mean] = mean;
   }
   table = made;
   return made;
@@ -101,12 +103,12 @@ export function sheenLobe(roughness: number, cosO: number, cosI: number, cosH: n
 }
 
 /** The table's sheen for a cosine and the sheen's roughness, weighed as albedoAt weighs */
-export const sheenAlbedoAt = (floats: Float32Array, start: number, cos: number, roughness: number): number => entriesAt(floats, start, cos, roughness)[2];
+export const sheenAlbedoAt = (floats: Float32Array, start: number, cos: number, roughness: number): number => entriesAt(floats, start, cos, roughness)[ALBEDO.sheen];
 
 /** once, edge and mean for a cosine and a roughness, weighed from the four entries around (floats: the tables, start: where the table is in them, in words) */
 export function albedoAt(floats: Float32Array, start: number, cos: number, roughness: number): [number, number, number] {
-  const [once, edge, , mean] = entriesAt(floats, start, cos, roughness);
-  return [once, edge, mean];
+  const entry = entriesAt(floats, start, cos, roughness);
+  return [entry[ALBEDO.once], entry[ALBEDO.edge], entry[ALBEDO.mean]];
 }
 
 function entriesAt(floats: Float32Array, start: number, cos: number, roughness: number): [number, number, number, number] {
@@ -133,8 +135,9 @@ export const GLASS_SIZE = 32;
 /** Entries along the index of refraction: entry k stands at 1 + k × GLASS_IOR_STEP */
 export const GLASS_IORS = 8;
 export const GLASS_IOR_STEP = 0.25;
-/** Words of an entry: the share from outside, the share from inside, 2 unused */
+/** Words of an entry, and where its two shares are: the one seen from outside the glass and the one from inside */
 export const GLASS_WORDS = 4;
+export const GLASS = { outside: 0, inside: 1 } as const;
 const GLASS_TRIES = 1024;
 
 /** What a smooth boundary reflects of unpolarized light that meets it at `cos` (Fresnel); eta: the far side's index over the near side's */
@@ -164,9 +167,9 @@ export function glassTable(): Float32Array {
         const sx = (x * alpha) / length;
         const sz = z / length;
         const lo = lambda(alpha, z);
-        for (let side = 0; side < 2; side++) {
+        for (const side of [GLASS.outside, GLASS.inside]) {
           const ior = 1 + n * GLASS_IOR_STEP;
-          const eta = side === 0 ? ior : 1 / ior;
+          const eta = side === GLASS.outside ? ior : 1 / ior;
           let sum = 0;
           for (let t = 0; t < GLASS_TRIES; t++) {
             const phi = 2 * Math.PI * ((t * GOLDEN) % 1);
@@ -205,7 +208,7 @@ export function glassAt(floats: Float32Array, start: number, cos: number, roughn
   const fx = x - x0;
   const fy = y - y0;
   const fz = z - z0;
-  const entry = (i: number, j: number, n: number): number => at(floats, start + ((n * GLASS_SIZE + j) * GLASS_SIZE + i) * GLASS_WORDS + (inside ? 1 : 0));
+  const entry = (i: number, j: number, n: number): number => at(floats, start + ((n * GLASS_SIZE + j) * GLASS_SIZE + i) * GLASS_WORDS + (inside ? GLASS.inside : GLASS.outside));
   const layer = (n: number): number => (entry(x0, y0, n) * (1 - fx) + entry(x0 + 1, y0, n) * fx) * (1 - fy) + (entry(x0, y0 + 1, n) * (1 - fx) + entry(x0 + 1, y0 + 1, n) * fx) * fy;
   return layer(z0) * (1 - fz) + layer(z0 + 1) * fz;
 }

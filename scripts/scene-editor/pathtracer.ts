@@ -1,6 +1,6 @@
 // The editor's final picture drawn by our path tracer (src/lib/pathtracer). It lives here, beside the dev page,
-// because nothing of the app may load the path tracer until it is decided to ship it (scripts/lint/deps.mjs). The
-// tracer is loaded at the first Render, not with the editor.
+// because no module of the app may import the path tracer (scripts/lint/deps.mjs). The tracer is loaded at the first
+// Render, not with the editor.
 // Untested on a GPU so far: written against the renderer's API while its timings were being measured.
 import { Matrix4 } from 'three';
 import type { FinalRenderer, RenderInput, RenderProgress } from '../../src/features/scene-editor/index.ts';

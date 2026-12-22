@@ -56,7 +56,7 @@ const RULES = [
   { name: 'core-ui-knows-no-feature', from: /^src\/components\//, to: /^src\/features\//, why: 'core components use components/extensions.ts instead' },
   { name: 'only-the-entry-loads-features', from: /^src\/(?!features\/|main\.tsx$)/, to: /^src\/features\//, why: 'features are loaded from src/features/index.ts by main.tsx' },
   { name: 'vault-is-separate', from: /^vault\//, to: /^src\/(state|components|features)\//, why: 'the key vault page must not depend on the app' },
-  { name: 'pathtracer-is-not-in-the-app', from: /^(?!src\/lib\/pathtracer\/)/, to: /^src\/lib\/pathtracer\//, why: 'the path tracer is research: nothing of the app loads it until it is decided to ship it' },
+  { name: 'pathtracer-is-carried', from: /^(?!src\/lib\/pathtracer\/)/, to: /^src\/lib\/pathtracer\//, why: 'the path tracer joins the app as a file of its own (scripts/carried.ts) that only the 3D view loads: no module of the app imports it' },
   { name: 'bpy-joins-in-one-place', from: /^(?!src\/lib\/bpy\/|sandbox\/python-runner\.ts$)/, to: /^src\/lib\/bpy\//, why: 'bpy is joined to the app in one place: the sandbox’s Python runner' },
   { name: 'fetch-is-separate', from: /^fetch\//, to: /^src\/(state|components|features)\//, why: 'the fetch page must not depend on the app' }
 ];

@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import LIBRARIES from '../../../sandbox/libraries.json';
 
-vi.mock('virtual:carried', () => ({ default: { gltfTransform: 'lib/gltf-transform-1.js', view3d: 'lib/view-3d-1.js' } }));
+vi.mock('virtual:carried', () => ({ default: { gltfTransform: 'lib/gltf-transform-1.js', view3d: 'lib/view-3d-1.js', pathtracer: 'lib/pathtracer-1.js' } }));
 const { libraryBlob } = await import('./carried');
-const { parseViews } = await import('./view-3d.on-use');
+const { parseShots, parseViews } = await import('./view-3d.on-use');
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -35,5 +35,15 @@ describe('what the 3D view sends back', () => {
     expect(r).toMatchObject({ report: 'R', missing: ['a.bin'] });
     expect(parseViews(JSON.stringify({ image: 'javascript:alert(1)', report: 'R', error: 'no WebGL' }))).toEqual({ report: 'R', missing: [], error: 'no WebGL' });
     expect(parseViews('not json').error).toBe('the 3D view sent back something else');
+  });
+
+  it("takes a scene's shots as PNGs with how each was drawn, or the reason it gives for none", () => {
+    const image = 'data:image/png;base64,AAAA';
+    const shots = parseShots(JSON.stringify({ shots: [{ image, samples: 48.5, of: 256, past: ['top', 'nowhere'] }, { image, rasterized: 'no WebGPU', samples: 0 }, { image, samples: 300, of: 'many' }] }));
+    expect(shots).toMatchObject([{ samples: 48, of: 256, past: ['top'] }, { rasterized: 'no WebGPU' }, { samples: 300, of: 300 }]);
+    expect(typeof shots === 'string' ? [] : shots.map((s) => s.png.type)).toEqual(['image/png', 'image/png', 'image/png']);
+    expect(parseShots(JSON.stringify({ shots: [{ image, rasterized: 'x'.repeat(500) }] }))).toMatchObject([{ rasterized: 'x'.repeat(200) }]);
+    expect(parseShots(JSON.stringify({ error: 'the scene has no camera' }))).toBe('the scene has no camera');
+    for (const none of ['not json', '{}', JSON.stringify({ shots: [] }), JSON.stringify({ shots: [{ image }, { image: 'data:image/webp;base64,AAAA' }] })]) expect(parseShots(none)).toBe('the 3D view sent back no picture');
   });
 });

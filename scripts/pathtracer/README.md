@@ -2,7 +2,8 @@
 
 A GPU path tracer of our own (WebGPU, WGSL compute) in `src/lib/pathtracer/`, built as research and measured against
 two off-the-shelf renderers for the browser (three-gpu-pathtracer, TGP, and MuTracer, MU), Mitsuba 3 and Blender's
-Cycles. Nothing here is part of the app.
+Cycles. The app carries the renderer as a file of its own (`scripts/carried.ts`), with which the shell's `render`
+draws a scene's shot (`sandbox/view-3d.js`); the rest here is no part of the app.
 
 ## Measuring ours
 

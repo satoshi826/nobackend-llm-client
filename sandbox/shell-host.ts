@@ -29,7 +29,7 @@ import {
   type PyodideFiles,
   type ReadRequest,
   type RenderRequest,
-  type Shot,
+  type Shots,
   type ShellJob,
   type SqliteFiles,
   type WireResult
@@ -50,7 +50,7 @@ export interface PageLink {
 /** signal: the line is stopped, and ends with what it printed until then (exit status 143) */
 export async function runJob(job: ShellJob, port: MessagePort, page?: PageLink, signal = new AbortController().signal): Promise<WireResult> {
   /** What was asked, by number: each answer goes to the asking of its kind */
-  type Waiting = { data?(d: Uint8Array): void; pyodide?(f: PyodideFiles): void; sqlite?(f: SqliteFiles): void; gltf?(f: Blob): void; drawn?(d: Drawn): void; reject(e: Error): void };
+  type Waiting = { data?(d: Uint8Array): void; pyodide?(f: PyodideFiles): void; sqlite?(f: SqliteFiles): void; gltf?(f: Blob): void; drawn?(d: Drawn[]): void; reject(e: Error): void };
   const waiting = new Map<number, Waiting>();
   let last = 0;
   port.onmessage = (e: MessageEvent) => {
@@ -62,7 +62,7 @@ export async function runJob(job: ShellJob, port: MessagePort, page?: PageLink, 
     else if ('pyodide' in d) w.pyodide?.(d.pyodide);
     else if ('sqlite' in d) w.sqlite?.(d.sqlite);
     else if ('gltf' in d) w.gltf?.(d.gltf);
-    else if ('png' in d) w.drawn?.(d.past ? { png: d.png, past: d.past } : { png: d.png });
+    else if ('drawn' in d) w.drawn?.(d.drawn);
     else if ('error' in d) w.reject(new Error(d.error));
     else w.reject(new FsError(d.code, d.message));
   };
@@ -74,7 +74,7 @@ export async function runJob(job: ShellJob, port: MessagePort, page?: PageLink, 
   const pyodide = () => new Promise<PyodideFiles>((pyodide, reject) => ask({ pyodide: true }, { pyodide, reject }));
   const sqliteFiles = () => new Promise<SqliteFiles>((sqlite, reject) => ask({ sqlite: true }, { sqlite, reject }));
   const gltfFile = () => new Promise<Blob>((gltf, reject) => ask({ gltf: true }, { gltf, reject }));
-  const draw = (shot: Shot) => new Promise<Drawn>((drawn, reject) => ask({ render: shot }, { drawn, reject }));
+  const draw = (shots: Shots) => new Promise<Drawn[]>((drawn, reject) => ask({ render: shots }, { drawn, reject }));
   try {
     const fs = new OverlayFs(job.tree, job.scratch, read);
     const missing = new Map(Object.entries(job.missing));

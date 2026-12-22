@@ -183,7 +183,7 @@ async function shotImage(raw: unknown): Promise<Blob> {
  * Show a page in a hidden sandbox frame whose view is `view` (the frame sized until it is), on the sandbox page of
  * `reach` (none by default; its localStorage starting as page.storage gives it; with page.api, the page's calls of it
  * answered until the inspection ends), wait `waitMs` from its start (the sandbox says when its document is written: its
- * own scripts and files have all of that time), run `script` on it if given (for at most SCRIPT_MS), and read back its
+ * own scripts and files have all of that time), run `script` on it if given (for at most scriptMs: SCRIPT_MS without it), and read back its
  * log, the text it shows (with selector, that of the elements it matches), with layout where its key elements are, with
  * images which of its images loaded, and with screenshot a picture of its view. A page that does not answer for
  * STUCK_MS is closed then, whatever it was doing. The frame is removed afterwards (once its picture for its file is taken, when page.picture asks for one)
@@ -194,6 +194,7 @@ export async function inspectPage(
   {
     waitMs,
     script,
+    scriptMs = SCRIPT_MS,
     layout,
     screenshot,
     view = 'desktop',
@@ -202,7 +203,7 @@ export async function inspectPage(
     reach = 'none',
     signal,
     conversationId
-  }: { waitMs: number; script?: string; layout?: boolean; screenshot?: boolean; view?: InspectView; selector?: string; images?: boolean; reach?: SandboxReach; signal?: AbortSignal; conversationId?: string }
+  }: { waitMs: number; script?: string; scriptMs?: number; layout?: boolean; screenshot?: boolean; view?: InspectView; selector?: string; images?: boolean; reach?: SandboxReach; signal?: AbortSignal; conversationId?: string }
 ): Promise<PageInspection> {
   const size = INSPECT_VIEWS[view];
   const library = screenshot ? loadShotLibrary() : undefined;
@@ -302,7 +303,7 @@ export async function inspectPage(
       ask({ type: 'eval', code }, ms).then((d) => (d && d !== 'stuck' ? { result: d.type === 'evalResult' ? d.result : undefined, bytes: d.type === 'evalResult' ? d.bytes : undefined, error: d.error } : d));
     if ((await Promise.race([sleepOn(clock, waitMs, signal), stuck])) === 'stuck') return closed();
     enter('script');
-    const ran = script ? await evalIn(script, SCRIPT_MS) : undefined;
+    const ran = script ? await evalIn(script, scriptMs) : undefined;
     if (ran === 'stuck') return closed();
     enter('reading');
     // Changes the script made, and logs it caused, have a moment to show

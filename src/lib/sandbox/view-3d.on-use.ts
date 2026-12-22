@@ -2,12 +2,12 @@
 // preview, or to a model as views from its sides with its numbers (preview_3d). The page is made here, with the model
 // and its resources as its site's files; it reaches no address. Loaded only when a model is shown.
 import { fromBase64 } from '../base64';
-import { isRecord } from '../parse';
-import { gltfEngineFile, view3dSource } from './carried';
+import { isRecord, listOf } from '../parse';
+import { gltfEngineFile, pathtracerSource, view3dSource } from './carried';
 import { inspectPage } from './inspect';
 import type { SandboxPage } from './client';
 import type { Side, Style } from './view-3d-options';
-import { parsePast, type Drawn, type Shot } from '../../../sandbox/shell-protocol';
+import { parseDrawn, type Drawn, type Shots } from '../../../sandbox/shell-protocol';
 
 /** A model and what it needs: its path in its files ('table.glb'), and its files (it, and a .gltf's .bin and images) */
 export interface ModelFiles {
@@ -28,6 +28,7 @@ export interface OrbitLabels {
 
 const VIEW_FILE = 'view-3d.js';
 const ENGINE_FILE = 'gltf-transform.js';
+const TRACER_FILE = 'pathtracer.js';
 
 /** The page that starts the view with `o`; '<' escaped, so no text in o ends its script */
 const pageHtml = (o: Record<string, unknown>) =>
@@ -68,20 +69,47 @@ export async function viewModel(model: ModelFiles, o: { views: Side[]; style: St
 }
 
 /**
- * A scene drawn through its camera called `shot` (none: its first), `width` × `height` px, as a PNG (the shell's
- * render); fails saying why
+ * The part of the line's time, in ms, kept for what follows the last sample: the pictures are read, made PNGs, handed
+ * to the app and to the shell, and written. About twice what a fast laptop takes in the slower engine (1.5 s for one
+ * picture of 1280 × 960 px, 2.2 s for three of 2048 × 2048 px)
  */
-export async function shotPicture(shot: Shot, signal = AbortSignal.timeout(60_000)): Promise<Drawn> {
-  const [view, light] = await Promise.all([view3dSource(), sceneLight(shot)]);
-  const html = pageHtml({ mode: 'shot', model: shot.path, ...(shot.shot === undefined ? {} : { shot: shot.shot }), width: shot.width, height: shot.height, ...light.options });
-  const files: Record<string, string | Blob> = Object.fromEntries(Object.entries(shot.files).map(([k, v]) => [k, new Blob([v.slice().buffer])]));
-  const r = await inspectPage(html, { path: 'index.html', files: { ...siteFiles({ path: shot.path, files }, { [VIEW_FILE]: view }), ...light.files } }, { waitMs: 0, script: VIEWS_SCRIPT, reach: 'none', signal });
+const afterDrawingMs = (shots: Shots): number => 3000 + (150 * (shots.shots?.length ?? 1) * shots.width * shots.height) / 1e6;
+
+/** The path tracer's module where the browser gives a GPU to WebGPU: it is fetched only there */
+const tracerSource = async (): Promise<string | undefined> => ('gpu' in navigator && (await navigator.gpu.requestAdapter().catch(() => null)) ? pathtracerSource() : undefined);
+
+/**
+ * A scene drawn through its cameras called in `shots` (none: its first), each `width` × `height` px, as PNGs (the
+ * shell's render), in the order asked: by the app's path tracer where the browser has WebGPU, as far as the time goes
+ * until `ends` (Date.now(): when the line's time is over), else by three.js; fails saying why
+ */
+export async function shotPictures(shots: Shots, ends: number): Promise<Drawn[]> {
+  const signal = AbortSignal.timeout(Math.max(0, ends - Date.now()));
+  const [view, tracer, light] = await Promise.all([view3dSource(), tracerSource(), sceneLight(shots)]);
+  const html = pageHtml({ mode: 'shot', model: shots.path, ...(shots.shots ? { shots: shots.shots } : {}), width: shots.width, height: shots.height, ...(tracer === undefined ? {} : { tracer: true, until: ends - afterDrawingMs(shots) }), ...light.options });
+  const files: Record<string, string | Blob> = Object.fromEntries(Object.entries(shots.files).map(([k, v]) => [k, new Blob([v.slice().buffer])]));
+  const own = { [VIEW_FILE]: view, ...(tracer === undefined ? {} : { [TRACER_FILE]: tracer }) };
+  const r = await inspectPage(html, { path: 'index.html', files: { ...siteFiles({ path: shots.path, files }, own), ...light.files } }, { waitMs: 0, script: VIEWS_SCRIPT, scriptMs: Math.max(0, ends - Date.now()), reach: 'none', signal });
   if (r.scriptError || r.scriptResult === undefined) throw new Error(r.scriptError ?? (r.scriptTimedOut ? 'drawing the scene took too long' : 'the 3D view did not answer'));
-  const v = parseViews(r.scriptResult);
-  if (v.error !== undefined) throw new Error(v.error);
-  if (v.image?.type !== 'image/png') throw new Error('the 3D view sent back no picture');
-  const past = parsePast(fieldOf(r.scriptResult, 'past'));
-  return past ? { png: v.image, past } : { png: v.image };
+  const drawn = parseShots(r.scriptResult);
+  if (typeof drawn === 'string') throw new Error(drawn);
+  return drawn;
+}
+
+/** The shots the view drew, taken only in their shape; or why it drew none */
+export function parseShots(text: string): Drawn[] | string {
+  let v: unknown;
+  try {
+    v = JSON.parse(text);
+  } catch {
+    v = undefined;
+  }
+  if (isRecord(v) && typeof v.error === 'string') return v.error;
+  const drawn = listOf(isRecord(v) ? v.shots : undefined).flatMap((shot) => {
+    const m = isRecord(shot) && typeof shot.image === 'string' ? /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(shot.image) : null;
+    return isRecord(shot) && m?.[1] ? [parseDrawn(new Blob([fromBase64(m[1])], { type: 'image/png' }), shot)] : [];
+  });
+  return drawn.length && drawn.length === listOf(isRecord(v) ? v.shots : undefined).length ? drawn : 'the 3D view sent back no picture';
 }
 
 /** The file of the environment's picture, beside the view's own */
@@ -91,10 +119,11 @@ const SKY_WIDTH = 512;
 
 /**
  * How the scene editor's preview lights and finishes the scene (preview-look.ts), from the scene's own settings, as
- * options and files for the view: the look, the procedural environment's picture (raw 32-bit floats), and the sun to
- * add where the scene has no sun of its own (one it has is a light the view reads with the scene)
+ * options and files for the view: the look, the procedural environment's picture (raw 32-bit floats), the sun to
+ * add where the scene has no sun of its own (one it has is a light the view reads with the scene), and how far its
+ * render settings have the path tracer go (samples, bounces)
  */
-export async function sceneLight(shot: Shot): Promise<{ options: Record<string, unknown>; files: Record<string, Blob> }> {
+export async function sceneLight(shot: Pick<Shots, 'path' | 'files'>): Promise<{ options: Record<string, unknown>; files: Record<string, Blob> }> {
   const [{ readModel }, { previewLook }, { skyPicture }, model] = await Promise.all([import('../scene/gltf'), import('../scene/preview-look'), import('../scene/sky'), import('../scene/model')]);
   const picked = Object.entries(shot.files).map(([name, bytes]) => ({ name, bytes }));
   const main = picked.find((f) => f.name === shot.path);
@@ -105,19 +134,9 @@ export async function sceneLight(shot: Shot): Promise<{ options: Record<string, 
   // An HDR picture the scene names is not read here: the scene is lit by its sun and lights alone
   const sky = state.environment.type === 'image' ? null : skyPicture(state.environment, null, SKY_WIDTH);
   return {
-    options: { look: { ...look, sun: settings.sun ? null : look.sun }, ...(sky ? { sky: { file: SKY_FILE, width: sky.width, height: sky.height } } : {}) },
+    options: { look: { ...look, sun: settings.sun ? null : look.sun }, ...(sky ? { sky: { file: SKY_FILE, width: sky.width, height: sky.height } } : {}), samples: state.render.samples, bounces: state.render.bounces },
     files: sky ? { [SKY_FILE]: new Blob([sky.data.slice().buffer]) } : {}
   };
-}
-
-/** A field of the view's JSON answer, unknown */
-function fieldOf(text: string, name: string): unknown {
-  try {
-    const v: unknown = JSON.parse(text);
-    return isRecord(v) ? v[name] : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 /** What the view sent back, taken only in its shape */

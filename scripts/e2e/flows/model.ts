@@ -87,9 +87,11 @@ export const model3d: Flow = {
     await approval.getByRole('button', { name: 'Run', exact: true }).click();
     await latest(page).getByText(/scene\.gltf KHR_materials_scatter 0\.5 table table\.glb\s*\[saved: 2 files made\]/).waitFor({ timeout: 60_000 });
     await settled(page);
-    // Drawn through its camera into a picture
+    // Drawn through its camera into a picture: by the path tracer where the browser has WebGPU, else by three.js
     await send(page, bash('render scene.gltf --shot Front --size 320x240'));
-    await latest(page).getByText(/wrote \/user\/table\/scene-Front\.png \(320×240 px\), the scene going past its bottom edge(: read_file shows it to you)?\s*\[saved: 1 file made\]/).waitFor({ timeout: 60_000 });
+    await latest(page)
+      .getByText(/wrote \/user\/table\/scene-Front\.png \(320×240 px, (path traced with \d+ (of its \d+ samples: the line's timeout allowed no more|samples?)|rasterized, without shadows or refraction: [^)]+)\), the scene going past its bottom edge(: read_file shows it to you)?\s*\[saved: 1 file made\]/)
+      .waitFor({ timeout: 60_000 });
     await settled(page);
 
     // A model that sees images gets the views

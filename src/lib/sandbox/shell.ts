@@ -2,7 +2,7 @@
 // (sandbox/shell-host.ts), gives it a file's content when a command reads it, and gives back what the line printed and
 // what it changed, checked: every change names a node of the tree or one made before it, and its paths are worked out
 // here from the tree, not taken from the sandbox. Nothing is changed here: the caller checks and makes the changes.
-import { isErrno, MAX_READ_BYTES, MAX_READ_FILES, parseWireChange, parseWorkerAsk, WRITE_MAX, type Gap, type PyodideAnswer, type CodeScript, type GltfAnswer, type ReadAnswer, type RenderAnswer, type Shot, type Drawn, type SqliteAnswer, type ShellEntry, type ShellJob, type WireChange } from '../../../sandbox/shell-protocol';
+import { isErrno, MAX_READ_BYTES, MAX_READ_FILES, parseWireChange, parseWorkerAsk, WRITE_MAX, type Gap, type PyodideAnswer, type CodeScript, type GltfAnswer, type ReadAnswer, type RenderAnswer, type Shots, type Drawn, type SqliteAnswer, type ShellEntry, type ShellJob, type WireChange } from '../../../sandbox/shell-protocol';
 import { cleanHosts, dropSpares, RUN_TIMEOUT_MS, sandboxJob, stoppedOf, type SandboxReach, type Stopped } from './client';
 import { pyodideFiles } from './python';
 import { sqliteFiles } from './sqlite';
@@ -79,8 +79,10 @@ export async function runShell(
 ): Promise<ShellRun> {
   const tree = new Tree(job.tree);
   const ch = new MessageChannel();
-  const served = serveReads(ch.port1, tree, read, { pyodide: job.code === 'run' ? pyodideFiles : undefined, sqlite: sqliteFiles, gltf: gltfEngine, render: drawShot });
   const limitMs = job.code === 'run' ? CODE_RUN_MS : (asked ?? RUN_TIMEOUT_MS);
+  // What render draws has the line's time
+  const ends = Date.now() + limitMs;
+  const served = serveReads(ch.port1, tree, read, { pyodide: job.code === 'run' ? pyodideFiles : undefined, sqlite: sqliteFiles, gltf: gltfEngine, render: (shots) => drawShots(shots, ends) });
   if (job.code === 'run') dropSpares(reach ?? 'none');
   try {
     const r = await sandboxJob({ type: 'shell', source: await workerSource(), job }, { signal, transfer: [ch.port2], timeoutMs: limitMs, reach: job.code === 'run' ? reach : 'none', conversationId }, (d) => cleanResult(d, tree));
@@ -92,8 +94,8 @@ export async function runShell(
 
 /** gltf-transform's module, loaded with what fetches it (carried.ts) when a line first runs it */
 const gltfEngine = () => import('./carried').then((c) => c.gltfEngineFile());
-/** A scene drawn for the shell's render, by the 3D view, loaded only then */
-const drawShot = (shot: Shot) => import('./view-3d.on-use').then((v) => v.shotPicture(shot));
+/** A scene's shots drawn for the shell's render, by the 3D view, loaded only then; ends: when its line's time is over (Date.now()) */
+const drawShots = (shots: Shots, ends: number) => import('./view-3d.on-use').then((v) => v.shotPictures(shots, ends));
 
 /**
  * Answer the worker's reads of the tree's files, within MAX_READ_FILES and MAX_READ_BYTES, and its asking for
@@ -104,7 +106,7 @@ export function serveReads(
   port: MessagePort,
   tree: Tree,
   read: (entry: ShellEntry) => Promise<Uint8Array>,
-  files: { pyodide?: typeof pyodideFiles; sqlite?: typeof sqliteFiles; gltf?: typeof gltfEngine; render?: (shot: Shot) => Promise<Drawn> } = {}
+  files: { pyodide?: typeof pyodideFiles; sqlite?: typeof sqliteFiles; gltf?: typeof gltfEngine; render?: (shots: Shots) => Promise<Drawn[]> } = {}
 ): Set<string> {
   const served = new Set<string>();
   let bytes = 0;
@@ -130,7 +132,7 @@ export function serveReads(
       return;
     }
     if ('render' in d) {
-      const a: RenderAnswer = files.render ? await files.render(d.render).then((drawn) => ({ n, ...drawn }), failed) : { n, error: 'render does not draw here' };
+      const a: RenderAnswer = files.render ? await files.render(d.render).then((drawn) => ({ n, drawn }), failed) : { n, error: 'render does not draw here' };
       port.postMessage(a);
       return;
     }

@@ -1,6 +1,8 @@
-// The cache of light (RenderOptions.cache) in the renderer: the size of its buffer, when its cells take in what the
-// samples left, and whether it pays in a render. The shader's part is wgsl/cache.ts.
+// The cache of light (RenderOptions.cache) in the renderer: its cells in a render (CacheWork), when they take in what
+// the samples left, and whether it pays in a render. The shader's part is wgsl/cache.ts.
 import { at } from '../vec.ts';
+import { readBuffer, storageBuffer } from './buffers.ts';
+import type { Pool } from './pool.ts';
 import { CACHE_CELLS, CACHE_JUDGED, CACHE_JUDGE_PIXELS, CACHE_JUDGE_UNIT, CACHE_LEAVES, CELL, CELL_BYTES } from './wgsl/cache.ts';
 import { GROUP } from './wgsl/storage.ts';
 
@@ -27,10 +29,10 @@ export interface CacheChoice {
 export const chooses = (cache: boolean | 'auto' | undefined): boolean => cache === undefined || cache === 'auto';
 
 /** Bytes of the cache's buffer for a pool of so many paths: its cells, one for what each path keeps, and the one it is judged by */
-export const cacheBytes = (pool: number): number => (CACHE_CELLS + pool + 1) * CELL_BYTES;
+const cacheBytes = (pool: number): number => (CACHE_CELLS + pool + 1) * CELL_BYTES;
 
 /** Groups of threads of the kernel by which the cells take in (merge) */
-export const MERGE_GROUPS = CACHE_CELLS / GROUP;
+const MERGE_GROUPS = CACHE_CELLS / GROUP;
 
 /** The samples every pixel has when the cells next take in, after they did at `merged` (0: not yet) */
 export const nextMerge = (merged: number): number => (merged < 4 ? 4 : merged < STRETCH ? merged * 2 : merged + STRETCH);
@@ -42,7 +44,7 @@ export const CHOSEN_AT = CACHE_JUDGED[1];
  * Whether the cache pays in a render of so many pixels, from the sums its kernels kept over the samples judged
  * (wgsl/cache.ts CACHE_JUDGED): the words of its buffer's last cell
  */
-export function choose(sums: Uint32Array, pixels: number): CacheChoice {
+function choose(sums: Uint32Array, pixels: number): CacheChoice {
   const [from, to] = CACHE_JUDGED;
   // Samples of a pixel among those judged that end in no cell, and the others
   let whole = 0;
@@ -61,4 +63,48 @@ export function choose(sums: Uint32Array, pixels: number): CacheChoice {
   const noise = plain > 0 ? mix / plain : 1;
   const work = workWhole > 0 ? workMix / workWhole : 1;
   return { kept: noise * work * COST < 1, noise, work };
+}
+
+/** What a checkpoint keeps of the cache of light: its cells, and the samples every pixel had when they last took in */
+export interface CacheSaved {
+  cells: Uint8Array;
+  merged: number;
+}
+
+/**
+ * The cache of light's part of a render: its cells, the kernel by which they take in what the samples left (merge),
+ * and the samples every pixel had when they last did
+ */
+export class CacheWork {
+  readonly cells: GPUBuffer;
+  merged: number;
+  private readonly device: GPUDevice;
+  private readonly merge: GPUComputePipeline;
+
+  /** For a pool of so many paths: the cells, empty or as the checkpoint has them */
+  constructor(device: GPUDevice, pool: number, merge: GPUComputePipeline, from?: CacheSaved) {
+    this.device = device;
+    this.merge = merge;
+    this.cells = storageBuffer(device, 'the cache of light', cacheBytes(pool), from?.cells);
+    this.merged = from?.merged ?? 0;
+  }
+
+  /** The cells take in what the samples left, every pixel having `reached` samples */
+  takeIn(pool: Pool, reached: number): void {
+    pool.dispatch(this.merge, MERGE_GROUPS);
+    this.merged = reached;
+  }
+
+  /** Whether the cache pays in a render of so many pixels, from what its kernels counted over the samples judged */
+  async choose(pixels: number): Promise<CacheChoice> {
+    return choose(new Uint32Array(await readBuffer(this.device, this.cells, this.cells.size - CELL_BYTES, CELL_BYTES)), pixels);
+  }
+
+  async save(): Promise<CacheSaved> {
+    return { cells: new Uint8Array(await readBuffer(this.device, this.cells)), merged: this.merged };
+  }
+
+  release(): void {
+    this.cells.destroy();
+  }
 }

@@ -29,7 +29,7 @@ export function ScenePanel({ editor }: { editor: Editor }) {
 
 function FileSections({ scene: { file, animation } }: { scene: SceneState }) {
   const moved = animation.clips.flatMap((c) =>
-    c.others.map((o) => ({ name: [o.of, o.path].filter(Boolean).join(' · '), value: t('anim.track', { clip: c.name, interpolation: t(`anim.${o.interpolation}`), n: formatNumber(o.times.length) }) }))
+    c.others.map((o) => ({ name: [o.of, o.path].filter(Boolean).join(' · '), value: t('anim.track', { clip: c.name, easing: t(`anim.${o.interpolation}`), n: formatNumber(o.times.length) }) }))
   );
   if (file.scenes.length + file.unused.length + moved.length + file.facts.length === 0) return null;
   return (

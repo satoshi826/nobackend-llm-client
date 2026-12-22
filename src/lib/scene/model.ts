@@ -274,26 +274,32 @@ export interface Key {
   /** Seconds from the clip's start */
   time: number;
   value: readonly number[];
-  /** For a cubic track, the tangents in and out (glTF's CUBICSPLINE), in the value's units per second */
+  /** How it goes on to the next key */
+  ease: Ease;
+  /** Where a spline of the file's own comes to the key and leaves it: the tangents (glTF's CUBICSPLINE), in the value's units per second */
   tangents?: { in: readonly number[]; out: readonly number[] };
 }
 
-/** How a track goes from one key to the next: straight (a rotation by the shortest turn), held, or along a curve */
-export type Interpolation = 'linear' | 'step' | 'cubic';
+/** The ways from a key to the next to choose from: straight (a rotation by the shortest turn), held, starting slowly, ending slowly, both */
+export const EASES = ['linear', 'step', 'in', 'out', 'inOut'] as const;
+/** One of them, or a curve a file brings that is none of them, by the tangents at its two ends */
+export type Ease = (typeof EASES)[number] | 'spline';
 
 export interface Track {
   target: TrackTarget;
-  interpolation: Interpolation;
   /** In time order, no two at one time */
   keys: readonly Key[];
 }
+
+/** The ways a track goes between its keys, each once (the last key goes nowhere yet) */
+export const easesOf = ({ keys }: Track): Ease[] => [...new Set((keys.length > 1 ? keys.slice(0, -1) : keys).map((k) => k.ease))];
 
 /** A track of the file's for something the editor does not animate yet (a material, a light): shown, and kept as it is */
 export interface OtherTrack {
   /** Whose value it is, and which, as the file names it */
   of: string;
   path: string;
-  interpolation: Interpolation;
+  interpolation: Extract<Ease, 'linear' | 'step' | 'spline'>;
   times: readonly number[];
 }
 

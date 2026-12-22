@@ -6,7 +6,7 @@ import { fieldsOf, isRecord, listOf } from '../parse';
 import { pose } from './animation';
 import { readModel, writeScene, writeSceneFiles } from './gltf';
 import { mergeScenes, sceneChanges } from './merge';
-import { EMPTY_SCENE, type SceneState } from './model';
+import { easesOf, EMPTY_SCENE, type SceneState } from './model';
 import { applyPreset, presetOf } from './presets';
 import { nextTurn, takeBack } from './turn';
 
@@ -102,10 +102,10 @@ describe('a file that sets one of everything, read', () => {
   it('has everything its clip moves: morphs as keys, materials and lights as what they are', async () => {
     const { state, id, object } = await opened();
     const [clip = fail()] = state.animation.clips;
-    expect(clip.tracks.map((t) => [t.target, t.interpolation])).toEqual([
-      [{ object: id('Arm'), path: 'rotation' }, 'step'],
-      [{ object: id('Face'), path: 'weights' }, 'linear'],
-      [{ object: id('Veil'), path: 'translation' }, 'cubic']
+    expect(clip.tracks.map((t) => [t.target, easesOf(t)])).toEqual([
+      [{ object: id('Arm'), path: 'rotation' }, ['step']],
+      [{ object: id('Face'), path: 'weights' }, ['linear']],
+      [{ object: id('Veil'), path: 'translation' }, ['inOut']]
     ]);
     expect(clip.others).toEqual([
       { of: 'Oak', path: 'pbrMetallicRoughness/roughnessFactor', interpolation: 'linear', times: [0, 1, 2] },

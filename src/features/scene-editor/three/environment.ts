@@ -58,11 +58,15 @@ export class PreviewEnvironment {
     const { type, intensity, rotation, image: name } = state.environment;
     const key = JSON.stringify([type, type === 'image' ? [rotation, intensity, name, image?.name] : intensity]);
     if (key === this.key) return this.made;
-    // A texture of ours (not the user's picture) is freed when replaced
-    if (this.made && this.made.texture !== image?.texture) this.made.texture.dispose();
+    this.dispose(image);
     this.key = key;
     this.made = look(state, image, false);
     return this.made;
+  }
+
+  /** Frees the texture where it is ours, not the user's picture */
+  dispose(image: EnvironmentImage | null): void {
+    if (this.made && this.made.texture !== image?.texture) this.made.texture.dispose();
   }
 }
 

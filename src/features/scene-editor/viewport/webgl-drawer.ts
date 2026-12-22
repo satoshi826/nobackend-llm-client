@@ -1,9 +1,10 @@
 // The preview drawn by three.js's WebGLRenderer: image-based light from the environment, the sun as a directional
 // light with a shadow, tone mapping and exposure as the final picture has them. Light enough for a software GPU.
-import { ACESFilmicToneMapping, AgXToneMapping, Box3, Color, DirectionalLight, Mesh, NeutralToneMapping, PCFShadowMap, Scene, Vector3, WebGLRenderer } from 'three';
+import { ACESFilmicToneMapping, AgXToneMapping, Box3, Color, DirectionalLight, Mesh, NeutralToneMapping, PCFShadowMap, Scene, Vector3, type WebGLRenderer } from 'three';
 import type { ToneMapping } from '../../../lib/scene/model';
 import { previewLook, type PreviewLook } from '../../../lib/scene/preview-look';
 import type { PreviewDrawer, PreviewFrame } from './drawer';
+import { leaveRenderer, takeRenderer } from './renderers';
 
 const TONE = { neutral: NeutralToneMapping, agx: AgXToneMapping, aces: ACESFilmicToneMapping } satisfies Record<ToneMapping, number>;
 
@@ -15,7 +16,7 @@ export class WebglDrawer implements PreviewDrawer {
   private readonly shadowBox = new Box3();
 
   constructor() {
-    this.renderer = new WebGLRenderer({ antialias: true });
+    this.renderer = takeRenderer('picture');
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = PCFShadowMap;
     this.canvas = this.renderer.domElement;
@@ -77,8 +78,8 @@ export class WebglDrawer implements PreviewDrawer {
   }
 
   dispose(): void {
-    this.renderer.dispose();
-    // dispose() keeps the context, and a browser allows a page only so many (WebKit 16)
-    this.renderer.forceContextLoss();
+    // With its shadow's picture
+    this.sun.dispose();
+    leaveRenderer('picture', this.renderer);
   }
 }

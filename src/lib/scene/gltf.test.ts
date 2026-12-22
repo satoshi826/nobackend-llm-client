@@ -357,11 +357,11 @@ describe('animation', () => {
     return { state, asset: model.asset };
   };
   const tracks: Track[] = [
-    { target: { object: 'a/n0', path: 'translation' }, interpolation: 'linear', keys: [{ time: 0, value: [1, 2, 3] }, { time: 0.5, value: [4, 2, 3] }] },
-    { target: { object: 'a/n0', path: 'rotation' }, interpolation: 'step', keys: [{ time: 0, value: [0, 0, 0, 1] }, { time: 1, value: [0, 1, 0, 0] }] },
-    { target: { object: 'a/n1', path: 'scale' }, interpolation: 'cubic', keys: [{ time: 0.25, value: [1, 1, 1], tangents: { in: [0, 0, 0], out: [1, 0, 0] } }, { time: 1, value: [2, 2, 2], tangents: { in: [0, 1, 0], out: [0, 0, 0] } }] },
-    { target: { camera: 'position' }, interpolation: 'linear', keys: [{ time: 0, value: [0, 1, 5] }, { time: 1, value: [2, 1, 5] }] },
-    { target: { camera: 'fStop' }, interpolation: 'step', keys: [{ time: 0, value: [2] }, { time: 0.5, value: [8] }] }
+    { target: { object: 'a/n0', path: 'translation' }, keys: [{ time: 0, value: [1, 2, 3], ease: 'linear' }, { time: 0.5, value: [4, 2, 3], ease: 'linear' }] },
+    { target: { object: 'a/n0', path: 'rotation' }, keys: [{ time: 0, value: [0, 0, 0, 1], ease: 'step' }, { time: 1, value: [0, 1, 0, 0], ease: 'step' }] },
+    { target: { object: 'a/n1', path: 'scale' }, keys: [{ time: 0.25, value: [1, 1, 1], ease: 'spline', tangents: { in: [0, 0, 0], out: [1, 0, 0] } }, { time: 1, value: [2, 2, 2], ease: 'spline', tangents: { in: [0, 1, 0], out: [0, 0, 0] } }] },
+    { target: { camera: 'position' }, keys: [{ time: 0, value: [0, 1, 5], ease: 'linear' }, { time: 1, value: [2, 1, 5], ease: 'linear' }] },
+    { target: { camera: 'fStop' }, keys: [{ time: 0, value: [2], ease: 'step' }, { time: 0.5, value: [8], ease: 'step' }] }
   ];
   const animated = (state: SceneState): SceneState => ({
     ...state,
@@ -390,7 +390,7 @@ describe('animation', () => {
     expect(shot.map((t) => t.target)).toEqual(tracks.map(rename).map((t) => t.target));
     shot.forEach((t, i) => {
       const want = tracks[i] ?? fail();
-      expect(t.interpolation).toBe(want.interpolation);
+      expect(t.keys.map((k) => k.ease)).toEqual(want.keys.map((k) => k.ease));
       t.keys.forEach((k, j) => {
         const w = want.keys[j] ?? fail();
         expect(k.time).toBeCloseTo(w.time, 5);
@@ -410,7 +410,7 @@ describe('animation', () => {
     expect(moves.map((c) => c.getTargetPath())).toEqual(['translation', 'rotation']);
     // 1 s at 30 fps: frames 0 to 30
     expect(moves[0]?.getSampler()?.getInput()?.getCount()).toBe(31);
-    expect(shot?.getExtras()).toMatchObject({ length: 1, camera: { fStop: { interpolation: 'step', keys: [{ time: 0, value: 2 }, { time: 0.5, value: 8 }] } } });
+    expect(shot?.getExtras()).toMatchObject({ length: 1, camera: { fStop: { keys: [{ time: 0, value: 2, easing: 'step' }, { time: 0.5, value: 8, easing: 'step' }] } } });
   });
 
   it('reads the motion of a camera node another tool animated as the camera\'s position and target', async () => {

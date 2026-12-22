@@ -4,9 +4,9 @@ import { ColorField, NumberField, PropRow, Section, Vec3Field } from '../../../.
 import { Switch } from '../../../../../components/settings/settings-ui';
 import { formatList, formatNumber } from '../../../../../lib/i18n';
 import { hexOf, linearOf } from '../../../../../lib/scene/color';
-import { focalLength, reachable, type LensValues, type LightValues, type SceneObject, type SceneState, type Vec3 } from '../../../../../lib/scene/model';
+import { easesOf, focalLength, reachable, type LensValues, type LightValues, type SceneObject, type SceneState, type Vec3 } from '../../../../../lib/scene/model';
 import type { Editor } from '../../../core/editor';
-import { OBJECT_PATH_NAMES } from '../../../labels';
+import { EASE_NAMES, OBJECT_PATH_NAMES } from '../../../labels';
 import { t } from '../../../texts';
 import { ICONS } from '../../../icons';
 import { CommandButton, Empty, ModeMark } from '../../../workspace/parts';
@@ -162,7 +162,7 @@ function TrackRows({ state, id }: { state: SceneState; id: string }) {
   return (
     <Section title={t('mode.animation')}>
       {tracks.map(({ clip, path, track }, i) => (
-        <ShownRow key={i} label={t(OBJECT_PATH_NAMES[path])} value={t('anim.track', { clip, interpolation: t(`anim.${track.interpolation}`), n: formatNumber(track.keys.length) })} />
+        <ShownRow key={i} label={t(OBJECT_PATH_NAMES[path])} value={t('anim.track', { clip, easing: formatList(easesOf(track).map((e) => t(EASE_NAMES[e]))), n: formatNumber(track.keys.length) })} />
       ))}
     </Section>
   );

@@ -660,10 +660,13 @@ export const keptLibraries: Flow = {
     async function stopPartway() {
       const slow = '**/lib/three@*/**';
       let slowed = 0;
+      let held = 0;
       await page.context().route(slow, async (r) => {
         slowed++;
+        held++;
         await new Promise((ok) => setTimeout(ok, 40));
         await r.continue();
+        held--;
       });
       await settings.getByRole('button', { name: 'Download all of three.js' }).click();
       const cancel = settings.getByRole('button', { name: 'Cancel downloading three.js' });
@@ -673,6 +676,8 @@ export const keptLibraries: Flow = {
       await cancel.waitFor({ state: 'detached' });
       await settings.getByText(/^0\.187\.0 · [\d.]+ (KB|MB) of [\d.]+ MB downloaded$/).waitFor();
       await settings.getByRole('button', { name: 'Remove three.js' }).waitFor();
+      // Taking the route away answers what it still holds, and going on with that one would then throw
+      await until('the requests held back to go on', () => !held);
       await page.context().unroute(slow);
       if (!slowed) throw new Error('The download reached the network unseen by routes, so a route cannot tell what is fetched');
     }

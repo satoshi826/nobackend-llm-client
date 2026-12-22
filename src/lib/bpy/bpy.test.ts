@@ -207,7 +207,7 @@ result = [me.name, len(me.vertices), len(me.polygons), len(me.edges), [round(x, 
     expect(r).toEqual(['Ring', 16, 16, 32, [0.068, 0.073, 0.009]]);
   });
 
-  test('a box beveled all round has round corners at any number of segments, and one of other angles says so', () => {
+  test('a solid beveled all round has round corners: a box\'s are part of a sphere, others are as Blender\'s', () => {
     const r = run(`import bpy, bmesh
 def corner(segments):
     bm = bmesh.new()
@@ -215,15 +215,27 @@ def corner(segments):
     bmesh.ops.bevel(bm, geom=bm.edges[:], offset=1, segments=segments, affect="EDGES", profile=0.5)
     points = [v.co for v in bm.verts if min(v.co) > 0.9999]
     return [len(points), max(abs((p - type(p)((1, 1, 1))).length - 1) for p in points) < 1e-5, all(len(e.link_faces) == 2 for e in bm.edges)]
-bm = bmesh.new()
-bmesh.ops.create_cone(bm, cap_ends=True, segments=5, radius1=1, radius2=1, depth=2)
-try:
-    bmesh.ops.bevel(bm, geom=bm.edges[:], offset=0.1, segments=3, affect="EDGES", profile=0.5)
-    refused = ""
-except NotImplementedError as e:
-    refused = str(e)
-result = [corner(2), corner(3), corner(4), corner(7), refused]`);
-    expect(r).toEqual([[7, true, true], [12, true, true], [19, true, true], [48, true, true], expect.stringContaining('other than right angles')]);
+def prism(segments):
+    bm = bmesh.new()
+    bmesh.ops.create_cone(bm, cap_ends=True, segments=5, radius1=1, radius2=1, depth=2)
+    bmesh.ops.bevel(bm, geom=bm.edges[:], offset=0.1, segments=segments, affect="EDGES", profile=0.5)
+    near = [v.co for v in bm.verts if v.co.y > 0.8 and v.co.z > 0.8]
+    return [len(bm.verts), [round(sum(p[i] for p in near), 2) for i in (1, 2)], all(len(e.link_faces) == 2 for e in bm.edges)]
+result = [corner(2), corner(3), corner(4), corner(7), prism(3), prism(4)]`);
+    expect(r).toEqual([[7, true, true], [12, true, true], [19, true, true], [48, true, true], [120, [11.21, 11.34], true], [190, [17.78, 17.99], true]]);
+  });
+
+  test('the strips of a beveled rim share their points, also where an edge meets the rim, and its sharp edges stay sharp', () => {
+    const r = run(`import bpy, bmesh
+def rim(fan):
+    bm = bmesh.new()
+    bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=fan, segments=7, radius1=1, radius2=1, depth=2)
+    edges = [e for e in bm.edges if min(v.co.z for v in e.verts) > 0 and len([v for v in e.verts if v.co.length > 1.01]) == 2]
+    edges[0].smooth = False
+    bmesh.ops.bevel(bm, geom=edges, offset=0.1, segments=3, affect="EDGES", profile=0.5)
+    return [len(edges), len(bm.verts), len(bm.faces), all(e.is_manifold for e in bm.edges), len([e for e in bm.edges if not e.smooth])]
+result = [rim(False), rim(True)]`);
+    expect(r).toEqual([[7, 35, 30, true, 2], [7, 37, 42, true, 2]]);
   });
 
   test('a beveled curve becomes Blender\'s tube: auto handles, rings turned with the least twist, caps', () => {

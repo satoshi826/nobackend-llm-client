@@ -1,5 +1,5 @@
 // Repository layer. Temporary chat conversations are kept in memory only and never written to IndexedDB.
-import { db, type Conversation, type MessageRecord, type ModelRecord } from './schema';
+import { db, type Conversation, type MessageRecord, type ModelRecord, type TaskRecord } from './schema';
 import type { UsageRecord } from '../usage';
 import { MAX_FETCH_LOG, type FetchLogEntry } from '../fetch-log';
 import { DATA_TABLES } from './data-tables';
@@ -45,8 +45,9 @@ export async function deleteConversation(id: string, withItems = false): Promise
     for (const t of DATA_TABLES) await t.onConversationDeleted?.(id, { temporary: true, withItems });
     return;
   }
-  await db().transaction('rw', db().conversations, db().messages, async () => {
+  await db().transaction('rw', db().conversations, db().messages, db().tasks, async () => {
     await db().messages.where('conversationId').equals(id).delete();
+    await db().tasks.where('conversationId').equals(id).delete();
     await db().conversations.delete(id);
   });
   for (const t of DATA_TABLES) await t.onConversationDeleted?.(id, { temporary: false, withItems });
@@ -111,6 +112,41 @@ export async function putMessage(m: MessageRecord): Promise<void> {
   searchIndex.set(copy.id, searchableOf(copy));
   searchOrder = null;
   await db().messages.put(copy);
+}
+
+// ---- tasks ----
+/** The stored tasks: those that have not ended. A temporary conversation's are kept by who runs them only (state/tasks.ts) */
+export const listTasks = (): Promise<TaskRecord[]> => db().tasks.toArray();
+
+/** Save how far a task is */
+export async function saveTask(t: TaskRecord): Promise<void> {
+  if (!temporaryIds.has(t.conversationId)) await db().tasks.put(t);
+}
+
+/** Save a task and the message that is its card, both or neither. The card as saved, with the task's number (its own when it has one) */
+export async function addTask(t: TaskRecord, card: MessageRecord): Promise<MessageRecord> {
+  const save = async () => {
+    const n = card.task?.n ?? (await listMessages(t.conversationId)).reduce((max, m) => Math.max(max, m.task?.n ?? 0), 0) + 1;
+    const m = { ...card, task: { id: t.id, kind: t.kind, n } };
+    await saveTask(t);
+    await putMessage(m);
+    return m;
+  };
+  return temporaryIds.has(t.conversationId) ? save() : db().transaction('rw', db().tasks, db().messages, save);
+}
+
+/** A task ended: its row goes and its card changes, both or neither. The card as saved (undefined: its conversation is gone) */
+export async function endTask(t: TaskRecord, change: (card: MessageRecord) => MessageRecord): Promise<MessageRecord | undefined> {
+  const temporary = temporaryIds.has(t.conversationId);
+  const save = async () => {
+    if (!temporary) await db().tasks.delete(t.id);
+    const card = await getMessage(t.messageId);
+    if (!card) return undefined;
+    const m = change(card);
+    await putMessage(m);
+    return m;
+  };
+  return temporary ? save() : db().transaction('rw', db().tasks, db().messages, save);
 }
 
 // ---- Full-text search, and the files messages attach ----
@@ -278,7 +314,7 @@ export async function wipeAll(): Promise<void> {
 /** Row counts per table (diagnostics; reads no content) */
 export async function tableCounts(): Promise<Record<string, number>> {
   const d = db();
-  const names = ['conversations', 'messages', 'nodes', 'fileData', 'versions', 'versionData', 'trash', 'skills', 'skillFiles', 'usage', 'fetchLog', 'models'] as const;
+  const names = ['conversations', 'messages', 'nodes', 'fileData', 'versions', 'versionData', 'trash', 'skills', 'skillFiles', 'usage', 'fetchLog', 'models', 'tasks'] as const;
   const out: Record<string, number> = {};
   for (const n of names) out[n] = await (n === 'fileData' ? contentCount() : d.table(n).count());
   return out;

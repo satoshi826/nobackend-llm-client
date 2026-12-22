@@ -13,4 +13,4 @@ export { estimateCost } from './image/cost';
 export { runImageJob } from './image/jobs';
 export { imageToolModel, runImageTool } from './image/tool-run';
 export { withImageParameters } from './image/download';
-export { currentVideoModel, loadedVideoModels, makeVideoFrom, pickFirstFrame, resumeVideoJob, resumeVideoJobs, runVideoJob, sendVideoPrompt, videoModelOf, videoProviderOf } from './video/state';
+export { currentVideoModel, loadedVideoModels, makeVideoFrom, pickFirstFrame, runVideo, sendVideoPrompt, startVideo, takePendingVideos, videoModelOf, videoProviderOf, waitAgain } from './video/state';

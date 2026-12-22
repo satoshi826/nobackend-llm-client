@@ -21,24 +21,33 @@ describe('runs per conversation', () => {
     expect(runs.value.has('a')).toBe(false);
   });
 
+  it('is claimed at once: a second start of a conversation gets none until the first ends', () => {
+    const first = beginRun('a');
+    expect(first).not.toBeNull();
+    expect(beginRun('a')).toBeNull();
+    expect(runs.value.get('a')).toBe(first);
+    endRun('a');
+    expect(beginRun('a')).not.toBeNull();
+  });
+
   it('stops only the open conversation, a named one, or all of them', () => {
     const a = beginRun('a');
     const b = beginRun('b');
     const c = beginRun('c');
     currentId.value = 'a';
     stopGeneration();
-    expect([a.signal.aborted, b.signal.aborted, c.signal.aborted]).toEqual([true, false, false]);
+    expect([a?.signal.aborted, b?.signal.aborted, c?.signal.aborted]).toEqual([true, false, false]);
     stopGeneration('b');
-    expect(b.signal.aborted).toBe(true);
-    expect(c.signal.aborted).toBe(false);
+    expect(b?.signal.aborted).toBe(true);
+    expect(c?.signal.aborted).toBe(false);
     stopAll();
-    expect(c.signal.aborted).toBe(true);
+    expect(c?.signal.aborted).toBe(true);
   });
 
   it('does nothing when stopping in a draft', () => {
     const a = beginRun('a');
     currentId.value = null;
     stopGeneration();
-    expect(a.signal.aborted).toBe(false);
+    expect(a?.signal.aborted).toBe(false);
   });
 });

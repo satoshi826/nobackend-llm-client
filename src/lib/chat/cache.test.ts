@@ -27,6 +27,7 @@ import { loadFeatureSettings } from '../../state/feature-settings';
 import { sendsReasoningBack } from '../../state/chat-options';
 import { providerOptionsFor } from '../../state/request-helpers';
 import { contributedBuiltinWebSearch, contributedDynamicTools, contributedTools, systemPromptFor, withNotes, type ToolProviderContext } from '../../state/tool-registry';
+import { dueNotices, withNotices } from '../../state/notices';
 import { instructionsFor } from '../../state/instructions';
 import { fileSettings, refreshFiles } from '../../features/files/state';
 import { loadSkills, saveSkill } from '../../features/skills/state';
@@ -217,7 +218,7 @@ class Chat {
   async turn(text: string, steps: Step[], o: { extra?: Partial<MessageRecord>; ask?: string[]; message?: MessageRecord } = {}): Promise<MessageRecord> {
     const turn = new Set(this.sent.map((s) => s.turn)).size + 1;
     const user: MessageRecord = { id: id('u'), conversationId: this.conv.id, parentId: this.history.at(-1)?.id ?? null, role: 'user', parts: [{ type: 'text', text }], createdAt: Date.now(), status: 'done', ...o.extra };
-    const asking = o.message ?? withNotes({ conv: this.conv, messageId: '', model: this.model, history: [...this.history, user] });
+    const asking = o.message ?? (await withNotices(withNotes({ conv: this.conv, messageId: '', model: this.model, history: [...this.history, user] }), [...this.history, user]));
     const history = [...this.history, asking];
     const draft: MessageRecord = { id: id('a'), conversationId: this.conv.id, parentId: asking.id, role: 'assistant', parts: [], createdAt: Date.now(), status: 'streaming', meta: { providerId: this.provider.id, model: this.model.id } };
     const c = await this.context(history, draft.id);
@@ -252,6 +253,7 @@ class Chat {
       requestApproval: async () => ({ approved: true }),
       draft,
       signal: new AbortController().signal,
+      notices: (t) => dueNotices([...history, t]),
       onUpdate: () => {},
       async persist() {}
     });
@@ -412,6 +414,33 @@ describe.each(KINDS)('every request %s is sent starts with the whole request bef
     await chat.turn('List the folder.', [{ think: 'I should look.', text: 'Looking.', calls: [['bash', { command: 'ls' }], ['bash', { command: 'pwd' }]] }, { text: 'It is empty.' }]);
     await chat.turn('Thanks.', [{ text: 'Sure.' }]);
     startsWithTheOneBefore(chat);
+  });
+
+  it('a task that ends between turns, and one that ends while an answer is written: each told once, where it was told', async () => {
+    const chat = chatOf(kind);
+    const card = (n: number): MessageRecord => ({ id: id('v'), conversationId: chat.conv.id, parentId: null, role: 'assistant', parts: [], createdAt: 1, status: 'done', video: { params: { providerId: 'venice', model: 'm', prompt: `film ${n}`, duration: 5 } }, task: { id: `t${n}`, kind: 'video', n } });
+    const cards = [card(1), card(2)];
+    chat.history = [{ id: id('u'), conversationId: chat.conv.id, parentId: null, role: 'user', parts: [{ type: 'text', text: 'Films.' }], createdAt: 1, status: 'done' }, ...cards];
+    const end = (n: number) => {
+      const c = { ...cards[n]!, task: { id: `t${n + 1}`, kind: 'video', n: n + 1, ended: { how: 'stopped' as const, at: n } } };
+      chat.history = chat.history.map((m) => (m.id === c.id ? c : m));
+      return c;
+    };
+    await chat.turn('Hello.', [{ text: 'Hi.' }]);
+    end(0);
+    await chat.turn('And now?', [{ text: 'One was stopped.' }]);
+    // The second ends while the next answer's first call runs: its card is read as stored
+    const { db } = await import('../db/schema');
+    const second = end(1);
+    chat.history = chat.history.map((m) => (m.id === second.id ? cards[1]! : m));
+    const answering = chat.turn('List the files.', [{ calls: [['list_models', {}]] }, { text: 'Done.' }]);
+    await db().messages.put(second);
+    await answering;
+    await chat.turn('Bye.', [{ text: 'Bye.' }]);
+    startsWithTheOneBefore(chat);
+    const last = JSON.stringify(chat.sent.at(-1)?.body);
+    for (const n of [1, 2]) expect(last.split(`The user stopped video task ${n}`)).toHaveLength(2);
+    await db().messages.delete(second.id);
   });
 
   it('waiting on an approval', async () => {

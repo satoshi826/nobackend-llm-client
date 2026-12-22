@@ -314,7 +314,8 @@ function AssistantMessage({ m, last }: { m: MessageRecord; last?: boolean }) {
   // One cut off in the background says so in place of the error the broken request gave
   const failed = m.status === 'error' && ended !== 'background' ? m.error : undefined;
   const offers = failed ? errorOffers(failed, compacted) : undefined;
-  const inFooter = rerunnable && !(offers && (offers.retry || (!owned && offers.otherModel)));
+  // So are a task's in its card, but for one that ended well
+  const inFooter = rerunnable && (!m.task || m.task.ended?.how === 'done') && !(offers && (offers.retry || (!owned && offers.otherModel)));
   // The developer button: shows the requests recorded for this reply in this session
   const [reqOpen, setReqOpen] = useState(false);
   // The tray of the line under the answer that is open (AssistantExtra.Tray), by its extra's id
@@ -346,7 +347,7 @@ function AssistantMessage({ m, last }: { m: MessageRecord; last?: boolean }) {
           otherModel={rerunnable && !owned ? () => openModelPicker({ kind: 'regenerate', assistantId: m.id }) : undefined}
         />
       )}
-      {m.status === 'aborted' && <div class="mt-1 text-xs text-muted">{t('msg.stopped')}</div>}
+      {m.status === 'aborted' && <div class="mt-1 text-xs text-muted">{t(ended === 'closed' ? 'msg.closed' : 'msg.stopped')}</div>}
       {!!m.meta?.truncated && (
         <div class="mt-1 text-xs text-warn">
           {t('msg.truncated', { n: formatNumber(m.meta.truncated) })}

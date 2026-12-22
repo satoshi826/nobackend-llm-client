@@ -1,7 +1,7 @@
 // A 3D model made in code: node imports three.js by its bare name (a library the app carries, sent to the sandbox when
 // first imported) and writes a .glb with its GLTFExporter, gltf-transform inspects it, preview_3d shows it from its
 // sides, and the user turns it in the Files tab; all with the sandbox's network off
-import { addVenice, type Flow, openFilesTab, openSettings, pickModel, previewLayer, send, sentMessages, settled, until } from './helpers.ts';
+import { addVenice, entryName, type Flow, openFilesTab, openSettings, pickModel, previewLayer, send, sentMessages, settled, until } from './helpers.ts';
 
 const latest = (page: Parameters<Flow['run']>[0]['page']) => page.locator('[data-message-id]').last();
 const bash = (command: string) => `#call bash ${JSON.stringify({ command })}`;
@@ -385,7 +385,7 @@ export const keptLibraries: Flow = {
     await main.locator('input[type="file"]').setInputFiles([{ name: 'kept.html', mimeType: 'text/html', buffer: Buffer.from(PAGE) }]);
     const shown = page.frameLocator('iframe[src*="/sandbox/"]').getByText('three 187 function');
     const layer = previewLayer(page);
-    await main.getByText('kept.html', { exact: true }).click();
+    await entryName(page, 'kept.html').click();
     await shown.waitFor({ timeout: 30_000 });
     await page.keyboard.press('Escape');
     await layer.waitFor({ state: 'detached' });

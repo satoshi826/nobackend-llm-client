@@ -4,7 +4,7 @@
 // under reduced motion
 import type { Locator, Page } from 'playwright';
 import { back, drawerOpen, settings, sidebar } from './back.ts';
-import { addVenice, ask, type Flow, type FlowContext, previewLayer, send, settled, until } from './helpers.ts';
+import { addVenice, ask, entryName, type Flow, type FlowContext, previewLayer, send, settled, until } from './helpers.ts';
 
 declare global {
   interface Window {
@@ -250,7 +250,7 @@ export const motionPhone: Flow = {
     await inFolder(page, 'trips/kyoto/');
     await calm(page);
     await main.locator('input[type="file"]').setInputFiles({ name: 'plan.md', mimeType: 'text/markdown', buffer: Buffer.from('# Day 1\n\nTemples.\n') });
-    await main.getByText('plan.md', { exact: true }).click();
+    await entryName(page, 'plan.md').click();
     await previewLayer(page).getByRole('heading', { name: 'Day 1' }).waitFor();
     await expectMoves(page, 'A folder and a file opened at a phone width', ['nav forward main', 'nav forward preview']);
     await midway(page, shot, 'nav-back-preview-midway', () => back(page));
@@ -390,10 +390,10 @@ export const motionWide: Flow = {
     // A press on a part as it moves lands: the preview of a page, held halfway as it comes in, takes a click in its page,
     // and stays open
     await main.locator('input[type="file"]').setInputFiles({ name: 'press.html', mimeType: 'text/html', buffer: Buffer.from(PAGE) });
-    await main.getByText('press.html', { exact: true }).waitFor();
+    await entryName(page, 'press.html').waitFor();
     await calm(page);
     await arm(page);
-    await main.getByText('press.html', { exact: true }).click();
+    await entryName(page, 'press.html').click();
     if (!(await held(page))) throw new Error('The preview did not move in');
     await shot('nav-forward-preview-midway', { moving: true });
     const frame = previewLayer(page).frameLocator('iframe[src*="/sandbox/"]');

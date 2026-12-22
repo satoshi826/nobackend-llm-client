@@ -4,7 +4,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Locator, Page } from 'playwright';
 import { back } from './back.ts';
-import { addVenice, type Flow, found, openFilesTab, previewLayer, samplePdf, send, settled, until } from './helpers.ts';
+import { addVenice, entryName, type Flow, found, openFilesTab, previewLayer, samplePdf, send, settled, until } from './helpers.ts';
 
 const MD = '# Trip notes\n\nA plan for the **weekend**.\n\n- Train at 9:00\n- Museum\n- Dinner by the river\n';
 const HTML = '<!doctype html><html><head><title>Hello</title></head><body style="font-family:sans-serif"><h1>Hello page</h1><p>A page in the sandbox.</p></body></html>';
@@ -44,7 +44,7 @@ export const filePreview: Flow = {
       { name: 'trip.csv', mimeType: 'text/csv', buffer: Buffer.from(CSV) }
     ]);
     await main.locator('input[type="file"]').setInputFiles([pdfFile]);
-    for (const name of ['app.js', 'notes.md', 'hello.html', 'trip.csv']) await main.getByText(name, { exact: true }).waitFor();
+    for (const name of ['app.js', 'notes.md', 'hello.html', 'trip.csv']) await entryName(page, name).waitFor();
     const layer = previewLayer(page);
     const switcher = layer.getByRole('tablist', { name: 'Show as' });
     const save = layer.getByRole('button', { name: 'Save', exact: true });

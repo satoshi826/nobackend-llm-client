@@ -317,6 +317,43 @@ result = [c.name, list(c.delta_location), list(c.rotation_axis_angle), c.display
     expect(r).toEqual(['Cube.001', [1, 2, 3], [1, 0, 1, 0], 'WIRE', false, ['a'], true, false, true, 3, 'BLENDED', 1, 0]);
   });
 
+  test('errors name what Blender names: the type and property, the function and argument, the collection', () => {
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings()
+cube = bpy.data.objects["Cube"]
+def error(f):
+    try:
+        return f()
+    except Exception as e:
+        return f"{type(e).__name__}: {e.args[0]}"
+result = [
+    error(lambda: setattr(cube, "hide_render", "yes")),
+    error(lambda: setattr(cube, "display_type", "X")),
+    error(lambda: setattr(cube, "location", (1, 2))),
+    error(lambda: setattr(bpy.data.lights[0], "shadow_soft_size", cube)),
+    error(lambda: bpy.data.meshes.remove(cube)),
+    error(lambda: 0 in cube.data.vertices),
+    error(lambda: "" in cube.data.vertices),
+    error(lambda: cube in bpy.data.objects),
+    error(lambda: "Cube" in bpy.data.objects),
+    error(lambda: ("Cube", None) in bpy.data.objects),
+    error(lambda: cube.__setitem__("sizes", {"a": {(1, 2): 3}})),
+]`);
+    expect(r).toEqual([
+      'TypeError: bpy_struct: item.attr = val: Object.hide_render expected True/False or 0/1, not str',
+      `TypeError: bpy_struct: item.attr = val: enum "X" not found in ('BOUNDS', 'WIRE', 'SOLID', 'TEXTURED')`,
+      'ValueError: bpy_struct: item.attr = val: sequences of dimension 0 should contain 3 items, not 2',
+      'TypeError: bpy_struct: item.attr = val: PointLight.shadow_soft_size expected a float type, not Object',
+      'TypeError: BlendDataMeshes.remove(): error with argument 1, "mesh" -  Function.mesh expected a Mesh type, not Object',
+      'TypeError: bpy_prop_collection.__contains__: expected a string or a tuple of strings',
+      'TypeError: bpy_prop_collection.__contains__: Mesh.vertices does not support string lookups',
+      'TypeError: bpy_prop_collection.__contains__: expected a string or a tuple of strings',
+      true,
+      true,
+      'KeyError: invalid id-property key, expected a string, not a tuple'
+    ]);
+  });
+
   test('a keyword the operator does not have is a TypeError, as in Blender', () => {
     expect(run(`import bpy\ntry:\n    bpy.ops.mesh.primitive_cube_add(nonsense=1)\n    result = ''\nexcept TypeError as e:\n    result = str(e)`)).toMatch(/keyword "nonsense" unrecognized/);
   });

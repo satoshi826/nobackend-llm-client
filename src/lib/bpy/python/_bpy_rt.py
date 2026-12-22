@@ -225,6 +225,18 @@ class _Method:
         return call("call", self._r, self._name, list(args), kw)
 
 
+def _check_keys(v):
+    """Custom properties have only strings for keys, in the dicts they hold too"""
+    if isinstance(v, dict):
+        for k, x in v.items():
+            if not isinstance(k, str):
+                raise KeyError(f"invalid id-property key, expected a string, not a {type(k).__name__}")
+            _check_keys(x)
+    elif isinstance(v, (list, tuple)):
+        for x in v:
+            _check_keys(x)
+
+
 class ID(bpy_struct):
     __slots__ = ()
     _methods = ("copy",)
@@ -233,6 +245,7 @@ class ID(bpy_struct):
         return call("call", self._r, "prop_get", [key], {})
 
     def __setitem__(self, key, value):
+        _check_keys({key: value})
         call("call", self._r, "prop_set", [key, value], {})
 
     def __delitem__(self, key):
@@ -365,7 +378,7 @@ class MeshUVLoopLayer(bpy_struct):
 
     def __getattr__(self, name):
         if name == "data":
-            return bpy_prop_collection(self._r, "uv_data")
+            return bpy_prop_collection(self._r, "data")
         return bpy_struct.__getattr__(self, name)
 
 
@@ -618,6 +631,8 @@ class bpy_prop_collection:
         self._op("setitem", k, v)
 
     def __contains__(self, k):
+        if not isinstance(k, (str, tuple)):
+            raise TypeError("bpy_prop_collection.__contains__: expected a string or a tuple of strings")
         return self._op("contains", k)
 
     def __bool__(self):

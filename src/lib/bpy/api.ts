@@ -9,8 +9,8 @@ import { missing } from './rna';
 import { sceneSummary } from './roundtrip';
 import { BpyError, ID, ID_TYPES, isIdKind, Obj, type Blend } from './scene';
 import { factorySettings } from './startup';
-import { structs, type List, type Struct } from './structs';
-import { isRecord, refOf, str, type Ref } from './values';
+import { structs, type List, type Place, type Struct } from './structs';
+import { ASSIGN, isRecord, pointer, refOf, str, type Ref } from './values';
 
 /** A vector, matrix or array property: Python writes it back through its owner when it changes */
 interface MathValue {
@@ -131,27 +131,34 @@ export class Session {
   private get(ref: Ref, name: string): unknown {
     const target = this.resolve(ref);
     const prop = this.struct(ref).props?.[name];
-    if (!prop) throw missing(ref.t, name);
-    return prop.get(target, place(ref));
+    if (!prop) throw missing(this.type(ref, target), name);
+    return prop.get(target, this.place(ref, target, name));
   }
   private set(ref: Ref, name: string, v: unknown): void {
     const target = this.resolve(ref);
     const prop = this.struct(ref).props?.[name];
-    if (!prop) throw missing(ref.t, name);
-    if (!prop.set) throw new BpyError('AttributeError', `bpy_struct: attribute "${name}" from "${ref.t}" is read-only`);
-    prop.set(target, this.arg(v), place(ref));
+    if (!prop) throw missing(this.type(ref, target), name);
+    if (!prop.set) throw new BpyError('AttributeError', `bpy_struct: attribute "${name}" from "${this.type(ref, target)}" is read-only`);
+    prop.set(target, this.arg(v), this.place(ref, target, name));
     this.touch();
   }
   private method(ref: Ref, name: string, args: unknown[], kw: Record<string, unknown>): unknown {
     const target = this.resolve(ref);
     const run = this.struct(ref).methods?.[name];
-    if (!run) throw missing(ref.t, name);
+    if (!run) throw missing(this.type(ref, target), name);
     const out = run(target, args.map((a) => this.arg(a)), Object.fromEntries(Object.entries(kw).map(([k, v]) => [k, this.arg(v)])));
     this.touch();
     return out;
   }
   private struct(ref: Ref): Struct<unknown> {
     return this.structs[ref.t] ?? {};
+  }
+  /** Blender's name for the type a reference shows as */
+  private type(ref: Ref, target: unknown): string {
+    return this.struct(ref).type?.(target, { i: ref.i ?? 0, j: ref.j ?? 0 }) ?? ref.t;
+  }
+  private place(ref: Ref, target: unknown, name: string): Place {
+    return { i: ref.i ?? 0, j: ref.j ?? 0, ref, name, what: `${ASSIGN} ${this.type(ref, target)}.${name}` };
   }
 
   private collection(ref: Ref, name: string, op: string, raw: unknown[]): unknown {
@@ -183,9 +190,13 @@ export class Session {
       case 'find':
         return find(list, str(a[0], 'key'));
       case 'contains':
-        if (typeof a[0] === 'string') return find(list, a[0]) >= 0;
-        // Items that are places (vertices, slots) are known by their index
-        return list.holds ? list.holds(a[0]) : typeof a[0] === 'number' && Number.isInteger(a[0]) && a[0] >= 0 && a[0] < list.size;
+        // A name and the library it is linked from: only bpy.data has such keys, and nothing here is linked
+        if (Array.isArray(a[0])) {
+          if (ref.t !== 'BlendData') throw new BpyError('KeyError', `(id, lib) in bpy_prop_collection: is only valid for bpy.data collections, not ${this.type(ref, this.owner(ref))}`);
+          return a[0][1] === null && find(list, str(a[0][0], 'key')) >= 0;
+        }
+        if (!list.key) throw new BpyError('TypeError', `bpy_prop_collection.__contains__: ${this.type(ref, this.owner(ref))}.${name} does not support string lookups`);
+        return find(list, str(a[0], 'key')) >= 0;
       default: {
         const run = list.ops?.[op];
         if (!run) throw missing(`bpy_prop_collection (${name})`, op);
@@ -194,11 +205,15 @@ export class Session {
       }
     }
   }
+  /** What a collection is of: nothing for one of bpy.data */
+  private owner(ref: Ref): object | null {
+    return ref.t === 'BlendData' ? null : this.resolve(ref);
+  }
   private list(ref: Ref, name: string): List {
     const make = this.struct(ref).lists?.[name];
-    const target = ref.t === 'BlendData' ? null : this.resolve(ref);
-    const list = make?.(target, place(ref));
-    if (!list) throw missing(ref.t, name);
+    const target = this.owner(ref);
+    const list = make?.(target, this.place(ref, target, name));
+    if (!list) throw missing(this.type(ref, target), name);
     return list;
   }
 
@@ -252,8 +267,7 @@ export class Session {
   }
   private contextSet(name: string, v: unknown): void {
     if (name !== 'active') throw new BpyError('AttributeError', `bpy_struct: attribute "${name}" from "Context" is read-only`);
-    const o = this.arg(v);
-    if (o !== null && !(o instanceof Obj)) throw new BpyError('TypeError', 'LayerObjects.active expected a Object type');
+    const o = pointer(this.arg(v), Obj, 'Object', `${ASSIGN} LayerObjects.active`);
     if (o && !this.blend.inViewLayer(o)) throw new BpyError('ValueError', `ViewLayer: object "${o.name}" not found in view layer`);
     this.blend.viewLayer.active = o;
   }
@@ -268,11 +282,9 @@ export class Session {
 
 /** By name, else by identifier (a node socket's) */
 function find(list: List, key: string): number {
-  for (const name of [list.key ?? (() => ''), list.alias]) for (let i = 0; name && i < list.size; i++) if (name(i) === key) return i;
+  for (const name of [list.key, list.alias]) for (let i = 0; name && i < list.size; i++) if (name(i) === key) return i;
   return -1;
 }
-
-const place = (ref: Ref) => ({ i: ref.i ?? 0, j: ref.j ?? 0, ref });
 
 /** The reference a call is about, which comes bare */
 function refArg(v: unknown): Ref {

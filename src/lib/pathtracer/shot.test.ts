@@ -75,6 +75,8 @@ describe('a shot', () => {
     );
     expect(given).toEqual([{ width: 8, height: 6, pixels: new Float32Array([64]), albedo: new Float32Array([0.5]), normal: new Float32Array([1]) }]);
     expect(shot).toEqual({ pixels: new Float32Array([7]), samples: 64, of: 64 });
+    const kept = await ended(renderShot(renderer(100, 10), scene, camera, picture, { denoise: () => Promise.reject(new Error('no room')) }));
+    expect(kept).toEqual({ pixels: new Float32Array([64]), samples: 64, of: 64 });
   });
 
   it('fails where its time allows no first sample, and where the device is lost', async () => {

@@ -24,7 +24,10 @@ export interface ShotHooks {
   shown?: (gathered: Shot) => void;
   /** Once aborted, the shot ends with the samples it has */
   signal?: AbortSignal;
-  /** Takes the noise out of the picture the shot ends with (its time is not counted in the shot's) */
+  /**
+   * Takes the noise out of the picture the shot ends with (its time is not counted in the shot's). Where that fails
+   * (the denoiser, or the guides made for it), the picture stays as it was gathered
+   */
   denoise?: Denoise;
 }
 
@@ -91,6 +94,10 @@ export async function renderShot(renderer: Tracing, scene: Scene, camera: Camera
   }
   const shot = await read(samples);
   if (!denoise) return shot;
-  const guides = await Promise.race([renderer.guides(scene, camera, options), lost]);
-  return { ...shot, pixels: await Promise.race([denoise({ width: picture.width, height: picture.height, pixels: shot.pixels, ...guides }), lost]) };
+  // (a copy goes in: a denoiser may write into what it is given)
+  const clean = renderer
+    .guides(scene, camera, options)
+    .then((guides) => denoise({ width: picture.width, height: picture.height, pixels: shot.pixels.slice(), ...guides }))
+    .catch(() => shot.pixels);
+  return { ...shot, pixels: await Promise.race([clean, lost]) };
 }

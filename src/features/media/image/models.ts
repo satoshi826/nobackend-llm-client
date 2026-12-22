@@ -12,8 +12,9 @@ import { TAG_PRESETS, isPresetNegative, sentPrompt } from './presets';
 import { callContext, listContext, mediaModels, PROVIDERS } from '../models';
 import { imageProviderReady, modelRef, readyImageProviders } from '../state';
 import { suggestsTags } from './tags';
-import { imageDefaults, imageSettings, setImageDefaults } from './settings';
+import { imageBookmarks, imageDefaults, imageSettings, isImageBookmark, setImageDefaults } from './settings';
 import { t } from './messages';
+import { t as tb } from './bookmark-messages';
 
 /** Changes to an existing image the provider makes by itself, and the provider method that runs each */
 export type EditOp = 'upscale' | 'remove-bg';
@@ -22,8 +23,8 @@ export const EDIT_METHOD = { upscale: 'upscale', 'remove-bg': 'removeBackground'
 const images = mediaModels<ImageModelInfo, ImageProvider>({
   providers: PROVIDERS.image,
   ready: readyImageProviders,
-  /** v6: the options a model takes are listed (none when left out) */
-  cacheKey: (id) => `cache:imageModels:v6:${id}`,
+  /** v7: what the list marks a model as, and when it came out */
+  cacheKey: (id) => `cache:imageModels:v7:${id}`,
   parseModel: imageModelInfoOf,
   text: { unsupported: (id) => t('err.unsupportedProvider', { id }), needKey: () => t('bar.needKey') }
 });
@@ -91,6 +92,39 @@ export function imageModelFor(conv: Conversation | undefined): ImageModelInfo | 
   return images.byRef(conv?.imageModel) ?? defaultImageModel.value;
 }
 
+/**
+ * The model a generate_image call uses: the one it names (as list_models writes it, by its id alone or by its name),
+ * else the conversation's. A name that is no model's, or several's, is refused: never another model in silence
+ */
+export function namedImageModel(conv: Conversation | undefined, name?: string): ImageModelInfo | undefined {
+  const set = imageModelFor(conv);
+  if (!name || !imageModels.value.length) return set;
+  const same = (x: string) => x.toLowerCase() === name.trim().toLowerCase();
+  const usable = imageModels.value.filter((m) => !m.offline && imageProviderReady(m.providerId));
+  const exact = usable.find((m) => same(`${m.id} [${m.providerId}]`) || same(modelRef(m)));
+  if (exact) return exact;
+  const byId = usable.filter((m) => same(m.id));
+  const found = byId.length ? byId : usable.filter((m) => same(m.name));
+  // One id at several providers: the one set, or the one bookmarked
+  const m = found.length > 1 ? (found.find((x) => x === set) ?? only(found.filter((x) => isImageBookmark(modelRef(x))))) : found[0];
+  if (m) return m;
+  throw new TranslatedError(() => (found.length ? tb('err.severalModels', { name, models: found.map((x) => `"${x.id} [${x.providerId}]"`).join(', ') }) : tb('err.noSuchModel', { name })));
+}
+const only = <T>(xs: T[]): T | undefined => (xs.length === 1 ? xs[0] : undefined);
+
+/** Whether a call may run by "always allow" with the model it names: the one set, or a bookmarked one */
+export function isUsersImageModel(conv: Conversation | undefined, name?: string): boolean {
+  const m = namedImageModel(conv, name);
+  return !!m && (m === imageModelFor(conv) || isImageBookmark(modelRef(m)));
+}
+
+/** What list_models says of the user's choices, with their lists loaded: the model used when none is named, and the bookmarks' notes */
+export async function imageChoices(conv: Conversation): Promise<{ used?: string; bookmarks: Record<string, string> }> {
+  if (!imageModels.value.length) await loadImageModels();
+  const m = imageModelFor(conv);
+  return { used: m && modelRef(m), bookmarks: imageBookmarks.value };
+}
+
 /** The model image mode (and the tool, in the current conversation) uses */
 export const currentImageModel = computed(() => imageModelFor(currentConv.value));
 
@@ -122,21 +156,28 @@ effect(() => {
   if (now !== preset && (!now || isPresetNegative(now))) void setImageDefaults({ negativePrompt: preset });
 });
 
-// Prices some providers list per model (OpenRouter) are fetched when the model is in use
-const pricingAsked = new Set<string>();
-effect(() => {
-  for (const m of [currentImageModel.value, defaultImageModel.value]) {
-    if (!m || pricingAsked.has(modelRef(m))) continue;
-    const p = imageProviderOf(m.providerId);
-    if (!p?.loadPricing || m.pricing.generation !== undefined || m.constraints.sizes.some((s) => s.price !== undefined)) continue;
-    pricingAsked.add(modelRef(m));
-    void p
-      .loadPricing(m, listContext(m.providerId))
-      .then((priced) => {
-        if (priced !== m) images.set(imageModels.peek().map((x) => (modelRef(x) === modelRef(m) ? priced : x)));
-      })
-      .catch(() => {});
+// Prices some providers list per model (OpenRouter), each asked for once and put into the list again when it is loaded anew
+const pricings = new Map<string, Promise<ImageModelInfo['pricing'] | undefined>>();
+/** Fetch a model's price when its provider lists it apart from the list */
+export async function loadPrice(m: ImageModelInfo): Promise<void> {
+  const p = imageProviderOf(m.providerId);
+  if (!p?.loadPricing || m.pricing.generation !== undefined || m.constraints.sizes.some((s) => s.price !== undefined)) return;
+  const ref = modelRef(m);
+  let asked = pricings.get(ref);
+  if (!asked) {
+    asked = p.loadPricing(m, listContext(m.providerId)).then(
+      (priced) => (priced === m ? undefined : priced.pricing),
+      // Asked for again the next time
+      () => void pricings.delete(ref)
+    );
+    pricings.set(ref, asked);
   }
+  const pricing = await asked;
+  if (pricing && images.byRef(ref)?.pricing !== pricing) images.set(imageModels.peek().map((x) => (modelRef(x) === ref ? { ...x, pricing } : x)));
+}
+// Those of the models in use
+effect(() => {
+  for (const m of [currentImageModel.value, defaultImageModel.value]) if (m) void loadPrice(m);
 });
 
 /** A prompt's length and its model's limit, when the model has one */

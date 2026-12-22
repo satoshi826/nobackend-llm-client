@@ -31,6 +31,6 @@ describe('quality tag presets', () => {
     expect(isPresetNegative('blurry')).toBe(false);
   });
   it('tell the chat model which quality tags the app adds', () => {
-    expect(imageModelNote({ promptStyle: 'tags', qualityTags: 'masterpiece, best quality' })).toContain('"masterpiece, best quality" itself');
+    expect(imageModelNote({ name: 'Flux', promptStyle: 'tags', qualityTags: 'masterpiece, best quality' })).toContain('"masterpiece, best quality" itself');
   });
 });

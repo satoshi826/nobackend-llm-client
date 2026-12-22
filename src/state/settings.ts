@@ -75,7 +75,7 @@ export interface Settings {
   keepAnswering: boolean;
   /** Developer view: show the request bodies sent for each reply (Settings → 情報) */
   developerMode: boolean;
-  /** Offer models the tools that tell about this app: about_app and list_models (Settings → 情報; features/about) */
+  /** Offer models the tool that tells about this app: about_app (Settings → 情報; features/about) */
   appInfoTools: boolean;
   /** "Run" on html / svg / js / python code blocks and on .js / .py files (they run in the sandbox) */
   codeRunButtons: boolean;

@@ -2,15 +2,17 @@
 import { reloadApp } from '../state/reload';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { flushSync, memo } from 'preact/compat';
-import { signal, useComputed } from '@preact/signals';
+import { signal } from '@preact/signals';
 import { holdInert, useDialog } from './dialog';
 import { useDrawerDrag } from './drawer-drag';
+import { LiveMark } from './LiveMark';
 import { WidthHandle } from './WidthHandle';
 import { reflow, swap, towardIn } from '../state/motion';
 import type { Conversation } from '../lib/db/schema';
 import { conversations, countMadeIn, currentId, openConversation, removeConversation, showChat, startNewChat, updateConversation } from '../state/conversations';
 import { matches, useConversationSearch } from './conversation-search';
-import { runs, stopGeneration } from '../state/runs';
+import { stopGeneration } from '../state/runs';
+import { activeTasks, dropTasks } from '../state/tasks';
 import { clearLeftoverLocalKeys, leftoverLocalKeys } from '../state/keys';
 import { newerBuild } from '../state/version';
 import { composerFocus, DRAWER_WIDTHS, mainView, openSettings, showToast, sidebarFolded, sidebarOpen, sidebarTab } from '../state/ui';
@@ -21,7 +23,7 @@ import { warnDataAtRisk } from '../state/keep-data';
 import { Button, CautionDot, EmptyState, Icon, IconButton, MoreMark, RowHighlight, SearchField, Segmented, TextField, cx, useBatches, useInPlace, useMediaQuery, useSelectedBox } from './ui';
 import { askConfirm, askConfirmWithCheck } from './ConfirmDialog';
 import { sidebarTabs, textOf } from './extensions';
-import { t } from './messages';
+import { sentences, t } from './messages';
 import { formatDate, formatNumber } from '../lib/i18n';
 
 /** The label of the group a conversation last changed at `ts` goes in, counted from today (made once per listing) */
@@ -87,7 +89,7 @@ function newChat() {
 }
 
 /**
- * A conversation in the list; drawn again only when it, its being open, or its being answered changes. noHover: a
+ * A conversation in the list; drawn again only when it or its being open changes. noHover: a
  * screen without hover (touch), where the row's own buttons always show
  */
 const Row = memo(function Row({ c, active, snippet, noHover }: { c: Conversation; active: boolean; snippet?: string; noHover: boolean }) {
@@ -98,8 +100,6 @@ const Row = memo(function Row({ c, active, snippet, noHover }: { c: Conversation
   const [made, setMade] = useState(false);
   const make = made ? undefined : () => setMade(true);
   const [title, setTitle] = useState(c.title);
-  // Whether this one is being answered (not the whole set: another conversation's answer does not draw this row)
-  const live = useComputed(() => runs.value.has(c.id)).value;
   if (rename.open) {
     return (
       <form
@@ -131,7 +131,7 @@ const Row = memo(function Row({ c, active, snippet, noHover }: { c: Conversation
           <span class="block truncate">{c.title}</span>
           {snippet && <span class={cx('block truncate text-xs', active ? 'text-ink' : 'text-muted')}>{snippet}</span>}
         </span>
-        {live && <span class="ml-auto size-1.5 shrink-0 motion-safe:animate-pulse rounded-full bg-accent" aria-label={t('side.generating')} />}
+        <LiveMark convId={c.id} class="ml-auto" />
       </button>
       {/* Always shown on touch devices (no hover) */}
       {(made || noHover) && (
@@ -157,15 +157,16 @@ const Row = memo(function Row({ c, active, snippet, noHover }: { c: Conversation
               const button = e.currentTarget;
               // Its images and files outlive it unless the user ticks the box
               const n = await countMadeIn(c.id);
+              const tasks = activeTasks.peek().filter((x) => x.conversationId === c.id).length;
               const a = await askConfirmWithCheck({
                 title: t('side.deleteTitle'),
-                message: t('side.deleteMessage', { title: c.title }),
+                message: sentences(t('side.deleteMessage', { title: c.title }), !!tasks && t('side.deleteTasks', { n: formatNumber(tasks) })),
                 confirmLabel: t('side.delete'),
                 danger: true,
                 check: n ? { label: t('side.deleteItems', { n: formatNumber(n) }), desc: t('side.deleteItemsDesc') } : undefined
               });
               // Its row leaves the list as the rest move up (`reflow`)
-              if (a) reflow(button, () => void removeConversation(c.id, { beforeRemove: stopGeneration, withItems: a.checked }));
+              if (a) reflow(button, () => void removeConversation(c.id, { beforeRemove: (id) => (stopGeneration(id), dropTasks(id)), withItems: a.checked }));
             }}
           >
             <Icon name="trash" class="size-3.5" />

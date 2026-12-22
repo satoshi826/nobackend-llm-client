@@ -39,6 +39,15 @@ export const ICONS = {
   animation: { d: 'M4 5h16v14H4ZM8 5v14M16 5v14M4 9h4M4 15h4M16 9h4M16 15h4' },
   /** A key on the timeline */
   key: { d: 'M12 4l8 8-8 8-8-8Z' },
+  /** The ways from a key to the next, as a value over time */
+  easeLinear: { d: 'M5 19 19 5' },
+  easeStep: { d: 'M5 18h14V6' },
+  easeIn: { d: 'M5 19c8 0 12-6 14-14' },
+  easeOut: { d: 'M5 19C7 11 11 5 19 5' },
+  easeInOut: { d: 'M5 19c9 0 5-14 14-14' },
+  easeSpline: { d: 'M4 16C8 0 14 26 20 8' },
+  /** Keys that go on in different ways */
+  easeMixed: { d: 'M6 12h12' },
   pause: { d: 'M8 5v14M16 5v14' },
   toStart: { d: 'M6 5v14M18 6l-9 6 9 6Z' },
   toEnd: { d: 'M18 5v14M6 6l9 6-9 6Z' }

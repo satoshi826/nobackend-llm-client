@@ -41,6 +41,8 @@ function mk(id, name, privacy, traits, caps) {
   };
 }
 
+/** The prompt of each video asked for */
+const videosAsked = [];
 /** Venice jobs that hand out a download address instead of answering retrieve with the video */
 const shareJobs = new Set();
 const VENICE_VIDEO_MODELS = [
@@ -71,7 +73,8 @@ const IMAGE_MODELS = [
     model_spec: {
       name: 'Mock Image Aspect',
       privacy: 'private',
-      traits: ['most_uncensored'],
+      traits: ['highest_quality'],
+      model_sets: ['venice_recommendations'],
       constraints: { promptCharacterLimit: 4000, steps: { default: 8, max: 8 }, widthHeightDivisor: 16, aspectRatios: ['1:1', '3:2', '2:3', '16:9'], defaultAspectRatio: '1:1', resolutions: ['1K', '2K'], defaultResolution: '1K' },
       pricing: { resolutions: { '1K': { usd: 0.04, diem: 0.04 }, '2K': { usd: 0.08, diem: 0.08 } } }
     }
@@ -151,11 +154,16 @@ export async function venice(req, res, url, path) {
   if (path === '/models' && req.method === 'GET' && url.searchParams.get('type') === 'video') return json(res, 200, { object: 'list', type: 'video', data: VENICE_VIDEO_MODELS });
   const share = /^\/share\/([\w-]+)$/.exec(url.pathname);
   if (share && req.method === 'GET') return videoJobs.has(share[1]) ? binaryVideo(res) : json(res, 404, { error: 'not found' });
+  // The prompts asked for so far, for the e2e flows: WebKit shows a page no request its Service Worker passes on
+  if (path === '/video/asked') return json(res, 200, videosAsked);
   if (path.startsWith('/video/')) {
     if (!authed(req)) return json(res, 401, { error: 'Authentication failed' });
     const body = await readBody(req);
     if (path === '/video/quote') return json(res, 200, { quote: (parseInt(body.duration) || 5) * (body.resolution === '480p' ? 0.03 : 0.05) + (body.audio ? 0.05 : 0) });
     if (path === '/video/queue') {
+      videosAsked.push(String(body.prompt));
+      // The answer never comes: what closing the app before it leaves behind
+      if (String(body.prompt).includes('#hold')) return;
       if (String(body.prompt).includes('違反')) return json(res, 422, { error: 'Your prompt violates the content policy', suggested_prompt: 'a calm landscape' });
       // A last frame goes only to a model that makes the way to one, after a first frame
       if (body.end_image_url && (!String(body.model).includes('transition') || !body.image_url)) return json(res, 400, { error: 'end_image_url is not supported for this model' });

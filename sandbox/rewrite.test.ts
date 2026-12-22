@@ -12,6 +12,7 @@ interface Site {
   missingImport(url: string): { path: string; by: string; byPage: boolean } | undefined;
   unmappedImport(text: string): { spec: string; by: string } | undefined;
   nameOf(ref: string): string | null;
+  holds(ref: string): boolean;
   named(text: string): string;
   name: string;
 }
@@ -588,6 +589,15 @@ describe('openSite HTML put in as text', () => {
       Reflect.apply(doc.body.insertAdjacentHTML, doc.body, ['nowhere', '<b></b>']);
     }).toThrow();
     expect(blobs).toEqual([]);
+  });
+});
+
+describe('openSite holds', () => {
+  it('tells a file that is there from one that is not, by its reference, its blob: URL or its URL', async () => {
+    const site = await openSite('site/index.html', { 'site/a.mp4': new Blob(['x'], { type: 'video/mp4' }) }, new Map());
+    const html = site.page('<video src="a.mp4"></video><img src="gone.png">');
+    expect([attr(html, 'video', 'src'), 'a.mp4', 'A.mp4', 'http://localhost:3000/a.mp4'].map(site.holds)).toEqual([true, true, true, true]);
+    expect([attr(html, 'img', 'src'), 'gone.png', 'https://cdn.example/a.mp4'].map(site.holds)).toEqual([false, false, false]);
   });
 });
 

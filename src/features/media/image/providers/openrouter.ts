@@ -7,6 +7,7 @@ import { OPENROUTER_ROUTING_PARAMS, openrouterRouting } from '../../../../lib/pr
 import { blobToDataUrl } from '../../../../lib/base64';
 import { ProviderFailure } from '../../../../lib/providers/errors';
 import { b64Images, fetchModelList, getJson, jsonPost, send } from '../../api';
+import { timeOf } from '../../../../lib/providers/presets/hosts';
 import { fieldsOf, finiteOf, listOf, stringOf, stringsOf } from '../../../../lib/parse';
 import type { ImageProvider } from './types';
 import { aspectAndTier, perImage, promptStyleOf, sizeGrid, type ExtraParam, type ImageModelInfo } from './common';
@@ -49,6 +50,7 @@ export function mapOpenRouterImageModel(raw: unknown, providerId = 'openrouter')
     name,
     privacy: 'unknown',
     traits: [],
+    releasedAt: timeOf(r.created),
     ...promptStyleOf(name, stringOf(r.description)),
     constraints: {
       sizes: sizeGrid(aspects?.length ? aspects : ASPECTS, resolutions ?? []),

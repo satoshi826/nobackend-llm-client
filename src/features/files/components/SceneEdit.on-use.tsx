@@ -3,13 +3,14 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import type { FileEntry } from '../../../lib/db/catalog';
 import { PreviewBar } from '../../../components/preview/Preview';
-import { Button, Icon, Spinner } from '../../../components/ui';
+import { Button, Collapse, Icon, IconButton, Spinner } from '../../../components/ui';
 import { currentConv, messages } from '../../../state/conversations';
 import { editInPane } from '../../../state/pane';
 import { SceneEditor } from '../../scene-editor';
 import { modelPathOf } from '../state/attachments';
 import { keepPointed, pointAt } from '../state/pointed';
 import { dropSession, sceneSession } from '../state/scene-session.on-use';
+import { viewedLight } from '../state/viewed-light';
 import { namesOf } from '../../../lib/scene/merge';
 import { FileName, FilePlace } from './common';
 import { t } from './scene-edit-messages';
@@ -54,6 +55,15 @@ export function SceneEdit({ f }: { f: FileEntry }) {
   }, [scene, ready, session, f.id]);
   useEffect(() => () => session.close(), [session]);
 
+  // The light the user looked at the model in is not the scene's until they make it so: a change of theirs like any
+  // other, one step of undo
+  const viewed = viewedLight.value?.fileId === f.id ? viewedLight.value : null;
+  useEffect(() => () => void (viewedLight.value = null), []);
+  const takeViewed = () => {
+    if (viewed) store.update((s) => ({ ...s, ...viewed.lit }));
+    viewedLight.value = null;
+  };
+
   return (
     <>
       <PreviewBar
@@ -66,20 +76,33 @@ export function SceneEdit({ f }: { f: FileEntry }) {
           </Button>
         }
       />
-      <section aria-label={t('model.editLabel')} class="min-h-0 flex-1 overflow-hidden rounded-b-[22px] border-t border-line">
-        {failed !== null ? (
-          <p class="grid h-full place-items-center px-4 text-center text-sm text-muted">{t('model.editFailed', { reason: failed })}</p>
-        ) : ready ? (
-          <SceneEditor
-            store={store}
-            onSave={() => void session.write()}
-            chat={{ reaches: () => modelPathOf(currentConv.value.id, messages.value, f.id) !== undefined, point: (objects) => void pointAt(f, objects) }}
-          />
-        ) : (
-          <div class="grid h-full place-items-center">
-            <Spinner class="size-5 text-faint" />
-          </div>
-        )}
+      <section aria-label={t('model.editLabel')} class="flex min-h-0 flex-1 flex-col overflow-hidden rounded-b-[22px] border-t border-line">
+        <Collapse open={ready && !!viewed} class="flex items-center gap-2 border-b border-line px-3 py-1 text-xs text-muted">
+          <p role="status" class="min-w-0 flex-1">
+            {t('model.viewedLight')}
+          </p>
+          <Button size="dense" variant="outline" onClick={takeViewed}>
+            {t('model.useViewedLight')}
+          </Button>
+          <IconButton size="dense" label={t('model.leaveViewedLight')} onClick={() => (viewedLight.value = null)}>
+            <Icon name="x" />
+          </IconButton>
+        </Collapse>
+        <div class="min-h-0 flex-1">
+          {failed !== null ? (
+            <p class="grid h-full place-items-center px-4 text-center text-sm text-muted">{t('model.editFailed', { reason: failed })}</p>
+          ) : ready ? (
+            <SceneEditor
+              store={store}
+              onSave={() => void session.write()}
+              chat={{ reaches: () => modelPathOf(currentConv.value.id, messages.value, f.id) !== undefined, point: (objects) => void pointAt(f, objects) }}
+            />
+          ) : (
+            <div class="grid h-full place-items-center">
+              <Spinner class="size-5 text-faint" />
+            </div>
+          )}
+        </div>
       </section>
     </>
   );

@@ -85,6 +85,11 @@ export interface SandboxPage {
    * ImageBitmap of a sane size, which the taker draws again and closes
    */
   picture?(): ((view: ImageBitmap) => void) | undefined;
+  /**
+   * What the app tells the page while it is shown (at each showing, all of it anew): called with what sends it, gives
+   * what ends it. The page finds what it was told so far in window.appTold, and hears of more by the event 'app-told'
+   */
+  tell?(send: (told: Record<string, unknown>) => void): () => void;
 }
 
 /**
@@ -446,6 +451,9 @@ export function renderInFrame(
       ...(page ? { path: page.path, files: page.files, root: page.root, storage: page.storage?.items(), api: page.api && apiNames(page.api) } : {}),
       ...(picture ? { keepDrawings: true } : {})
     });
+    const untold = page?.tell?.((told) => {
+      port.postMessage({ type: 'tell', told });
+    });
     timer = setInterval(() => {
       if (Date.now() - last <= STUCK_MS) {
         port.postMessage({ type: 'ping', n: ++n });
@@ -456,7 +464,7 @@ export function renderInFrame(
       onStuck();
     }, 1000);
     // On the way out the page sends what it had not saved yet: the port stays open for that a moment
-    ctrl.signal.addEventListener('abort', () => (clearInterval(timer), setTimeout(() => port.close(), 300)), { once: true });
+    ctrl.signal.addEventListener('abort', () => (clearInterval(timer), untold?.(), setTimeout(() => port.close(), 300)), { once: true });
   });
   return () => {
     clearTimeout(waiting);

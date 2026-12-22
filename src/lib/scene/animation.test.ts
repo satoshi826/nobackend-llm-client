@@ -12,7 +12,7 @@ const close = (a: readonly number[], b: readonly number[]) => {
 /** The scene with a track of the box's translation */
 const moving = (track: Partial<Track> = {}): SceneState => ({
   ...scene,
-  animation: { ...scene.animation, clips: [{ name: 'A', length: 2, others: [], tracks: [{ target: { object: 'b', path: 'translation' }, interpolation: 'linear', keys: [{ time: 0, value: [0, 0, 0] }, { time: 1, value: [2, 0, 0] }], ...track }] }] }
+  animation: { ...scene.animation, clips: [{ name: 'A', length: 2, others: [], tracks: [{ target: { object: 'b', path: 'translation' }, keys: [{ time: 0, value: [0, 0, 0], ease: 'linear' }, { time: 1, value: [2, 0, 0], ease: 'linear' }], ...track }] }] }
 });
 
 describe('valueAt', () => {
@@ -22,12 +22,12 @@ describe('valueAt', () => {
     close(valueAt(track, -1), [0, 0, 0]);
     close(valueAt(track, 0.25), [0.5, 0, 0]);
     close(valueAt(track, 5), [2, 0, 0]);
-    close(valueAt({ ...track, interpolation: 'step' }, 0.99), [0, 0, 0]);
+    close(valueAt({ ...track, keys: track.keys.map((k) => ({ ...k, ease: 'step' })) }, 0.99), [0, 0, 0]);
   });
 
   it('turns a rotation the shortest way at an even pace', () => {
     const s = Math.SQRT1_2;
-    const track: Track = { target: { object: 'b', path: 'rotation' }, interpolation: 'linear', keys: [{ time: 0, value: [0, 0, 0, 1] }, { time: 1, value: [0, -s, 0, -s] }] };
+    const track: Track = { target: { object: 'b', path: 'rotation' }, keys: [{ time: 0, value: [0, 0, 0, 1], ease: 'linear' }, { time: 1, value: [0, -s, 0, -s], ease: 'linear' }] };
     // 90° about +Y, written as its negative: half way is 45°, not the long way round
     close(valueAt(track, 0.5), [0, Math.sin(Math.PI / 8), 0, Math.cos(Math.PI / 8)]);
   });
@@ -35,10 +35,9 @@ describe('valueAt', () => {
   it('follows glTF\'s cubic spline, its tangents per second', () => {
     const track: Track = {
       target: { camera: 'fovY' },
-      interpolation: 'cubic',
       keys: [
-        { time: 0, value: [0], tangents: { in: [0], out: [0] } },
-        { time: 2, value: [1], tangents: { in: [0], out: [0] } }
+        { time: 0, value: [0], ease: 'spline', tangents: { in: [0], out: [0] } },
+        { time: 2, value: [1], ease: 'spline', tangents: { in: [0], out: [0] } }
       ]
     };
     // With flat tangents, the middle is half way and the first quarter eases in
@@ -90,7 +89,7 @@ describe('edited', () => {
   });
 
   it('keys the camera\'s values like an object\'s', () => {
-    const camera: SceneState = { ...scene, animation: { ...scene.animation, clips: [{ name: 'A', length: 2, others: [], tracks: [{ target: { camera: 'focusDistance' }, interpolation: 'linear', keys: [{ time: 0, value: [3] }] }] }] } };
+    const camera: SceneState = { ...scene, animation: { ...scene.animation, clips: [{ name: 'A', length: 2, others: [], tracks: [{ target: { camera: 'focusDistance' }, keys: [{ time: 0, value: [3], ease: 'linear' }] }] }] } };
     const next = edited(camera, 1, (s) => ({ ...s, camera: { ...s.camera, focusDistance: 1 } }));
     expect(next.camera.focusDistance).toBe(EMPTY_SCENE.camera.focusDistance);
     expect(pose(next, 1).camera.focusDistance).toBe(1);
@@ -101,15 +100,15 @@ describe('keys', () => {
   it('are made for the values the targets have then, in a new clip where there is none', () => {
     const next = keyed(moving(), [{ object: 'b', path: 'translation' }, { object: 'b', path: 'scale' }, { object: 'gone', path: 'scale' }], 0.5);
     const [translation, scale] = next.animation.clips[0]?.tracks ?? [];
-    expect(translation?.keys[1]).toEqual({ time: 0.5, value: [1, 0, 0] });
-    expect(scale?.keys).toEqual([{ time: 0.5, value: [1, 1, 1] }]);
+    expect(translation?.keys[1]).toEqual({ time: 0.5, value: [1, 0, 0], ease: 'linear' });
+    expect(scale?.keys).toEqual([{ time: 0.5, value: [1, 1, 1], ease: 'linear' }]);
     expect(next.animation.clips[0]?.tracks).toHaveLength(2);
     expect(keyed(scene, [{ camera: 'fStop' }], 0).animation.clips[0]?.name).toBe('Animation');
   });
 
   it('move together, not before 0, and one that lands on another takes its place', () => {
     const { animation, refs } = movedKeys(moving().animation, [{ track: 'b:translation', time: 0 }], 1);
-    expect(animation.clips[0]?.tracks[0]?.keys).toEqual([{ time: 1, value: [0, 0, 0] }]);
+    expect(animation.clips[0]?.tracks[0]?.keys).toEqual([{ time: 1, value: [0, 0, 0], ease: 'linear' }]);
     expect(refs).toEqual([{ track: 'b:translation', time: 1 }]);
     const early = movedKeys(moving().animation, [{ track: 'b:translation', time: 1 }], -3);
     expect(early.animation.clips[0]?.tracks[0]?.keys.map((k) => k.time)).toEqual([0]);

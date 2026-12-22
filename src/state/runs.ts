@@ -9,8 +9,12 @@ export const runs = signal<ReadonlyMap<string, AbortController>>(new Map());
 /** The open conversation has a run going */
 export const isStreaming = computed(() => (currentId.value ? runs.value.has(currentId.value) : false));
 
-/** Start a conversation's run: the stop button aborts it */
-export function beginRun(convId: string): AbortController {
+/**
+ * Start a conversation's run: the stop button aborts it. One runs at a time: null while another does. The caller asks
+ * before it waits for anything, so that of two started at once only one goes on, and ends the run whatever happens
+ */
+export function beginRun(convId: string): AbortController | null {
+  if (runs.peek().has(convId)) return null;
   const ctrl = new AbortController();
   runs.value = new Map(runs.value).set(convId, ctrl);
   return ctrl;
@@ -30,6 +34,7 @@ export function stopGeneration(convId = currentId.value) {
   if (convId) runs.peek().get(convId)?.abort();
 }
 
+/** Stop every run (the data is deleted, or another tab takes it over) */
 export function stopAll() {
   for (const c of runs.peek().values()) c.abort();
 }

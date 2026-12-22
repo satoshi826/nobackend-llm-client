@@ -15,7 +15,8 @@ const tool = (name: string, extra: Partial<Tool> = {}): Tool => ({
   execute: async () => ({ content: '' }),
   ...extra
 });
-const ask = (toolCallId: string, t: Tool, signal = new AbortController().signal, input: unknown = {}) => waitForApproval({ toolCallId, tool: t, input, signal });
+const ask = (toolCallId: string, t: Tool, signal = new AbortController().signal, input: unknown = {}) => waitForApproval({ toolCallId, tool: t, input, signal }, answer);
+const answer = { id: 'm', conversationId: 'c' };
 
 beforeEach(() => {
   settings.value = DEFAULT_SETTINGS;
@@ -25,7 +26,7 @@ beforeEach(() => {
 describe('tool approvals', () => {
   it('shows a pending approval until it is answered', async () => {
     const p = ask('c1', tool('web_search'));
-    expect(pendingApprovals.value).toEqual({ c1: { toolName: 'web_search', canAlwaysAllow: true } });
+    expect(pendingApprovals.value).toEqual({ c1: { conversationId: 'c', messageId: 'm', toolName: 'web_search', canAlwaysAllow: true } });
     await resolveApproval('c1', { approved: true });
     expect(await p).toEqual({ approved: true });
     expect(pendingApprovals.value).toEqual({});
@@ -59,8 +60,8 @@ describe('tool approvals', () => {
   it('"always allow" on a call that asks as a setting does sets that setting, and a call asked about every time offers none', async () => {
     // As bash's plan says: a line whose only asks are deletes asks as deleting files does; one that changes a skill, every time
     const bash = tool('bash', { asksAfterPlan: (plan: { asks: boolean }) => plan.asks, allowsAs: (plan: { allowsAs?: string }) => plan.allowsAs });
-    const p1 = waitForApproval({ toolCallId: 'c1', tool: bash, input: {}, plan: { asks: true, allowsAs: 'delete_files' }, signal: new AbortController().signal });
-    const p2 = waitForApproval({ toolCallId: 'c2', tool: bash, input: {}, plan: { asks: true }, signal: new AbortController().signal });
+    const p1 = waitForApproval({ toolCallId: 'c1', tool: bash, input: {}, plan: { asks: true, allowsAs: 'delete_files' }, signal: new AbortController().signal }, answer);
+    const p2 = waitForApproval({ toolCallId: 'c2', tool: bash, input: {}, plan: { asks: true }, signal: new AbortController().signal }, answer);
     expect(pendingApprovals.value.c1).toMatchObject({ toolName: 'delete_files', canAlwaysAllow: true });
     expect(pendingApprovals.value.c2).toMatchObject({ toolName: 'bash', canAlwaysAllow: false });
     await resolveApproval('c1', { approved: true, always: true });

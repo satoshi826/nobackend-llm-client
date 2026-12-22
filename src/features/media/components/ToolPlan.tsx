@@ -1,46 +1,62 @@
 // What a generate_image call will send, worked out before it runs: the approval card's note and the planned request
 import type { ToolPart } from '../../../components/extensions';
-import { conversations, currentConv, messages } from '../../../state/conversations';
+import { currentConv, messages } from '../../../state/conversations';
 import { formatUsd } from '../../../lib/i18n';
 import { useEffect, useState } from 'preact/hooks';
 import type { ImageReference } from '../records';
 import type { ImageToolInput } from '../image/tool';
 import { isRecord, stringOf, stringsOf } from '../../../lib/parse';
-import { currentImageModel, imageModelFor, privacyLabelOf } from '../image/models';
+import { isUsersImageModel, namedImageModel, privacyLabelOf } from '../image/models';
 import { estimateCost } from '../image/cost';
 import { toolParams, toolReferenceIds } from '../image/tool-run';
-import { referenceMax, referenceRole, referencesUnpriced } from '../image/providers/common';
+import { referenceMax, referenceRole, referencesUnpriced, type ImageModelInfo } from '../image/providers/common';
 import { providerName } from '../state';
 import { sentPrompt } from '../image/presets';
 import { RequestDetails } from './ToolDetail';
 import { t } from '../image/messages';
+import { t as tb } from '../image/bookmark-messages';
+import { sentences } from '../../../components/messages';
 
 /** What a call asks for, as far as it can be read before it runs (it is checked when it runs) */
 function plannedInput(raw: unknown): Partial<ImageToolInput> {
   if (!isRecord(raw)) return {};
   return {
     prompt: stringOf(raw.prompt),
+    model: stringOf(raw.model),
     negative_prompt: stringOf(raw.negative_prompt),
     aspect_ratio: stringOf(raw.aspect_ratio),
     reference_images: Array.isArray(raw.reference_images) ? stringsOf(raw.reference_images) : undefined
   };
 }
 
-/** Approval card note for generate_image: model, who sees the prompt, and the estimated price with the images it names */
+/** The model a call uses (undefined: its name is no usable model's, or the lists are not loaded) */
+function plannedModel(name: string | undefined): ImageModelInfo | undefined {
+  try {
+    return namedImageModel(currentConv.value, name);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Approval card note for generate_image: model, who sees the prompt, the estimated price with the images it names, and
+ * why it asks when "always allow" does not cover the model
+ */
 export function imageToolNote(p: ToolPart): string {
-  const m = currentImageModel.value;
+  const input = plannedInput(p.input);
+  const m = plannedModel(input.model);
   if (!m) return t('tool.noteNoModel');
   const role = referenceRole(m) ?? 'content';
-  const refs = plannedInput(p.input).reference_images?.map((fileId): ImageReference => ({ fileId, role })) ?? [];
-  const req = { ...toolParams(currentConv.value, {}), ...(refs.length ? { references: refs } : {}) };
+  const refs = input.reference_images?.map((fileId): ImageReference => ({ fileId, role })) ?? [];
+  const req = { ...toolParams(m, {}), ...(refs.length ? { references: refs } : {}) };
   // Unknown when what the references add is
   const cost = referencesUnpriced(req, m) ? undefined : estimateCost(req);
   const params = { model: m.name, privacy: privacyLabelOf(m).label || providerName(m.providerId) };
-  return cost !== undefined ? t('tool.noteCost', { ...params, cost: formatUsd(cost) }) : t('tool.noteCostUnknown', params);
+  return sentences(cost !== undefined ? t('tool.noteCost', { ...params, cost: formatUsd(cost) }) : t('tool.noteCostUnknown', params), isUsersImageModel(currentConv.value, input.model) ? '' : tb('tool.noteOther'));
 }
 
 /** The reference images a call will send, as the model named them (by path); undefined while they are looked up */
-function usePlannedReferences(refs: string[] | undefined): ImageReference[] | undefined {
+function usePlannedReferences(refs: string[] | undefined, m: ImageModelInfo | undefined): ImageReference[] | undefined {
   const [ids, setIds] = useState<string[]>();
   const key = refs?.join('\n') ?? '';
   useEffect(() => {
@@ -54,19 +70,18 @@ function usePlannedReferences(refs: string[] | undefined): ImageReference[] | un
     };
     // oxlint-disable-next-line react/exhaustive-deps -- refs by their text
   }, [key]);
-  const role = referenceRole(currentImageModel.value) ?? 'content';
+  const role = referenceRole(m) ?? 'content';
   return ids?.map((fileId) => ({ fileId, role }));
 }
 
 /** What a generate_image call will send, before it runs */
 export function PlannedRequest({ p }: { p: ToolPart }) {
-  const conv = conversations.value.find((c) => c.id === currentConv.value.id) ?? currentConv.value;
   const input = plannedInput(p.input);
-  const references = usePlannedReferences(input.reference_images);
-  const params = toolParams(conv, input);
-  const m = imageModelFor(conv);
+  const m = plannedModel(input.model);
+  const references = usePlannedReferences(input.reference_images, m);
+  const params = toolParams(m, input);
   const req = {
-    model: m?.name ?? params.model,
+    model: m?.name ?? input.model ?? params.model,
     provider: providerName(params.providerId),
     prompt: sentPrompt(params),
     negativePrompt: params.negativePrompt,

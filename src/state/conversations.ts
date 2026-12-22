@@ -287,17 +287,19 @@ export async function openConversation(id: string) {
   }
 }
 
+/** A message as read with nothing here writing it: one still 'streaming' was cut off when the app was closed or reloaded */
+const settledOf = (m: MessageRecord): MessageRecord => (m.status === 'streaming' ? { ...m, status: 'aborted', meta: { ...m.meta, finishReason: 'closed' } } : m);
+
 /**
  * Show what was read of the conversation being opened. A copy in memory is newer than the one read: one shown since
- * its first messages showed, one changed while they were read, one being written; one left being written by a reload
- * is treated as stopped
+ * its first messages showed, one changed while they were read, one being written
  */
 function show(load: Opening, read: MessageRecord[], all: boolean) {
   const first = shownId.value !== load.id;
   const kept = first ? load.changed : messagesById.value;
   const newer = new Map(kept);
   for (const m of liveMessages.values()) if (m.conversationId === load.id && !newer.has(m.id)) newer.set(m.id, copyOf(m));
-  const list = read.map((m) => newer.get(m.id) ?? (m.status === 'streaming' ? { ...m, status: 'aborted' as const } : m));
+  const list = read.map((m) => newer.get(m.id) ?? settledOf(m));
   const ids = new Set(list.map((m) => m.id));
   for (const m of newer.values()) {
     if (m.conversationId !== load.id || ids.has(m.id)) continue;
@@ -330,7 +332,7 @@ export async function pathTo(convId: string, leafId: string | null): Promise<Mes
     new Map(
       read.map((m) => {
         const live = liveMessages.get(m.id);
-        return [m.id, live ? copyOf(live) : m];
+        return [m.id, live ? copyOf(live) : settledOf(m)];
       })
     ),
     leafId

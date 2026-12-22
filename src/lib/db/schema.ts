@@ -47,6 +47,33 @@ export type MessageStatus = 'streaming' | 'done' | 'error' | 'aborted';
 /** Why an answer failed (a ProviderError as stored; kind is a ProviderErrorKind, or another word in records of older versions) */
 export type MessageError = Pick<ProviderError, 'message' | 'hint' | 'detail' | 'status'> & { kind: string };
 
+/** How a task ended, and when; startedAt: none when it never ran; lost: the app was closed or reloaded where it could not go on */
+export interface TaskEnd {
+  how: 'done' | 'failed' | 'stopped' | 'lost';
+  startedAt?: number;
+  at: number;
+  /** Why it failed */
+  error?: MessageError;
+}
+
+/**
+ * A task that has not ended: work that goes on for minutes apart from any answer (state/tasks.ts). Stored at each step
+ * it can go on from after a reload, and gone once it ends: how it ended is its card's (MessageRecord.task). A feature
+ * declares the fields it stores on its kind of task itself (`declare module`)
+ */
+export interface TaskRecord {
+  id: string;
+  kind: string;
+  conversationId: string;
+  /** The message that is its card */
+  messageId: string;
+  createdAt: number;
+  /** None while it waits to run */
+  startedAt?: number;
+  /** The id of the file it makes, chosen before it runs: once that file is stored, the work is done */
+  fileId: string;
+}
+
 /** A stored message. A feature declares the fields it stores on it itself (`declare module`) */
 export interface MessageRecord extends ChatMessage {
   conversationId: string;
@@ -57,6 +84,8 @@ export interface MessageRecord extends ChatMessage {
   error?: MessageError;
   /** Compaction node: the conversation up to coversUntilId is replaced by summary when sending */
   compaction?: { summary: string; coversUntilId: string; count: number; model?: string; auto?: boolean };
+  /** The message is the card of a task: which one, of which kind (n: its number in the conversation, never used again), and how it ended once it has */
+  task?: { id: string; kind: string; n: number; ended?: TaskEnd };
   /** Reply suggestions (made after an answer) */
   suggestions?: string[];
   /** Skills the user picked in the input box (body saved as of sending, so regeneration sends the same content) */
@@ -68,7 +97,8 @@ export interface MessageRecord extends ChatMessage {
   /**
    * What the app told the model with this user message of the state it worked in (the working folder's files, the
    * skills, the date), by what told it, as it was when an answer to it was last started; each is sent again with a
-   * later message only when it changed (lib/chat/request.ts)
+   * later message only when it changed (lib/chat/request.ts). What happened (a task ended) is told among them once.
+   * With a compaction node: what goes with its summary
    */
   notes?: Record<string, string>;
 }
@@ -269,13 +299,14 @@ export class AppDB extends Dexie {
   trash!: Table<TrashRecord, string>;
   fetchLog!: Table<FetchLogEntry, string>;
   python!: Table<PythonFileRecord, string>;
+  tasks!: Table<TaskRecord, string>;
 
   constructor(name = 'nobackend-llm-client') {
     // Each open that makes or upgrades it, and each delete, is noted (db-log.ts). A write counts as done once it is
     // on the disk (Chrome otherwise reports it done before, and a crash or a reload right then can lose or damage it)
     super(name, { indexedDB: watchedIndexedDB(), chromeTransactionDurability: 'strict' });
     // One version: the app has no release whose data needs upgrading. Tables of earlier shapes go (null)
-    this.version(20).stores({
+    this.version(21).stores({
       conversations: 'id, updatedAt, pinned, *tags',
       messages: 'id, conversationId, parentId, groupId, createdAt',
       models: '[providerId+id], providerId, fetchedAt',
@@ -290,6 +321,7 @@ export class AppDB extends Dexie {
       trash: 'id, at',
       fetchLog: 'id, at',
       python: 'name',
+      tasks: 'id, conversationId',
       blobs: null,
       files: null,
       fileVersions: null

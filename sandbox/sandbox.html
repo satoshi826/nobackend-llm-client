@@ -28,6 +28,8 @@
                                            log also tells of its sound (watchSound)
     { type: 'started' }                    (sent) the page given by render starts: its document is about to be
                                            written, so its scripts and files are what runs from now on
+    { type: 'tell', told }                 what the app tells the shown page: put into window.appTold beside what it
+                                           was told before (by name), and told by the event 'app-told'
     { type: 'call', id, name, args }       (sent) a call of the shown page's api, answered with
                                            { type: 'callResult', id, value?, error?, errorName?, errorFields? }
                                            (errorName: 'TypeError' or 'AbortError'; errorFields: { name: string or
@@ -944,6 +946,10 @@ onmessage = async (e) => {
           else if (d.type === 'eval' && typeof d.code === 'string') void evalHere(d);
           else if (d.type === 'shot' && typeof d.code === 'string') void shotHere(d);
           else if (d.type === 'render' && typeof d.html === 'string') void render(d);
+          else if (d.type === 'tell' && d.told && typeof d.told === 'object') {
+            window.appTold = { ...window.appTold, ...d.told };
+            dispatchEvent(new Event('app-told'));
+          }
         }
 
         // Fonts of the site are read first (openSite), so a page waits that long before it is written

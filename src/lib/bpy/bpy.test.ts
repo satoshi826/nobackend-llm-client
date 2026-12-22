@@ -339,6 +339,75 @@ result = [before, len(cube.data.vertices), [x.name for x in cube.modifiers], m.s
     expect(r).toEqual([14, 14, ['M', 'Bv'], 'EXACT', [true, true, false], 'BevelModifier.profile other than 0.5 is']);
   });
 
+  test('triangulate, subdivide_edges and convex_hull make Blender\'s faces in its order, and give back what it gives', () => {
+    const r = run(`import bpy, bmesh
+def part(points, faces):
+    bm = bmesh.new()
+    vs = [bm.verts.new(p) for p in points]
+    for f in faces:
+        bm.faces.new([vs[i] for i in f])
+    bm.normal_update()
+    return bm
+def shape(bm):
+    return [[v.index for v in f.verts] for f in bm.faces]
+QUAD = [(0, 0, 0), (4, 0, 0), (4, 4, 0), (0, 4, 0)]
+out = []
+bm = part([(0, 0, 0), (4, 0, 0), (5, 3, 0), (2, 1, 0), (-1, 3, 0)], [(0, 1, 2, 3, 4)])
+r = bmesh.ops.triangulate(bm, faces=bm.faces)
+out.append([shape(bm), [[v.index for v in e.verts] for e in r["edges"]], len(r["faces"])])
+bm = part(QUAD, [(0, 1, 2, 3)])
+r = bmesh.ops.subdivide_edges(bm, edges=bm.edges, cuts=1, use_grid_fill=True)
+out.append([shape(bm), [len(r[k]) for k in ("geom_inner", "geom_split", "geom")]])
+bm = part(QUAD, [(0, 1, 2, 3)])
+bm.edges.ensure_lookup_table()
+r = bmesh.ops.subdivide_edges(bm, edges=bm.edges[:2], cuts=2)
+out.append([shape(bm), [len(r[k]) for k in ("geom_inner", "geom_split", "geom")]])
+bm = part([(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1), (0.1, 0.1, 0.1)], [])
+r = bmesh.ops.convex_hull(bm, input=bm.verts)
+out.append([sorted(sorted(f) for f in shape(bm)), [len(r[k]) for k in ("geom", "geom_interior", "geom_unused", "geom_holes")], [round(x, 3) for x in bm.faces[:][0].normal] != [0, 0, 0]])
+result = out
+`);
+    expect(r).toEqual([
+      [[[0, 1, 3], [1, 2, 3], [3, 4, 0]], [[3, 1], [0, 3]], 3],
+      [[[8, 6, 2, 7], [4, 8, 7, 3], [0, 5, 8, 4], [5, 1, 6, 8]], [12, 12, 21]],
+      [[[7, 1, 2, 3, 4], [0, 6, 5], [6, 7, 4, 5]], [6, 10, 13]],
+      [[[0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 3]], [14, 1, 1, 0], true]
+    ]);
+  });
+
+  test('Screw closes a cup on its axis and faces it out, and a Boolean brings the cutter\'s material or not', () => {
+    const r = run(`import bpy, math
+bpy.ops.wm.read_factory_settings(use_empty=True)
+out = []
+me = bpy.data.meshes.new("Cup")
+me.from_pydata([(0, 0, 0), (1, 0, 0), (1, 0, 1)], [(0, 1), (1, 2)], [])
+cup = bpy.data.objects.new("Cup", me)
+bpy.context.collection.objects.link(cup)
+m = cup.modifiers.new("Screw", "SCREW")
+m.steps = m.render_steps = 3
+m.use_merge_vertices = m.use_normal_calculate = True
+got = cup.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+out.append([len(got.vertices), [list(p.vertices) for p in got.polygons]])
+for mode in ("TRANSFER", "INDEX"):
+    cubes = []
+    for at, name in ((0, "Own"), (1, "Tool")):
+        bpy.ops.mesh.primitive_cube_add(location=(at, at, at))
+        cubes.append(bpy.context.object)
+        cubes[-1].data.materials.append(bpy.data.materials.new(name + mode))
+    b = cubes[0].modifiers.new("Cut", "BOOLEAN")
+    b.object, b.material_mode = cubes[1], mode
+    bpy.context.view_layer.objects.active = cubes[0]
+    bpy.ops.object.modifier_apply(modifier="Cut")
+    out.append([[x.name for x in cubes[0].data.materials], sorted(p.material_index for p in cubes[0].data.polygons)])
+result = out
+`);
+    expect(r).toEqual([
+      [7, [[1, 0, 3], [3, 0, 5], [5, 0, 1], [2, 1, 3, 4], [4, 3, 5, 6], [6, 5, 1, 2]]],
+      [['OwnTRANSFER', 'ToolTRANSFER'], [0, 0, 0, 0, 0, 0, 1, 1, 1]],
+      [['OwnINDEX', 'ToolINDEX'], [0, 0, 0, 0, 0, 0, 0, 0, 0]]
+    ]);
+  });
+
   test('a mirrored object joins with its faces and UVs as they are', () => {
     const r = run(`import bpy
 bpy.ops.wm.read_factory_settings()

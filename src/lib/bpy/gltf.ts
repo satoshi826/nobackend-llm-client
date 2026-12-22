@@ -4,7 +4,7 @@
 import { at, decompose, invert as decomposeInvert, mul, quatToMat, type Mat4, type Quat, type Vec3 } from './math';
 import type { ColorAttribute } from './colors';
 import type { MeshData } from './mesh';
-import { evaluatedMesh } from './modifiers';
+import { evaluatedMesh, materialSlots } from './modifiers';
 import { triangulate } from './polyfill';
 import { curveToMesh } from './curve-mesh';
 import { animator, curvesOf } from './animation';
@@ -206,13 +206,13 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
   };
 
   const mesh = (o: Obj, me: Mesh): number | undefined => {
-    const slots = Array.from({ length: Math.max(o.slotCount, 0) }, (_, i) => o.slotMaterialAt(i));
+    const own = materialSlots(o, me.data);
     const mods = opt.applyModifiers && o.modifiers.some((m) => m.showViewport);
-    const key = `${blend.meshes.indexOf(me)}|${slots.map((s) => (s ? blend.materials.indexOf(s) : -1)).join(',')}|${mods ? blend.objects.indexOf(o) : ''}`;
+    const key = `${blend.meshes.indexOf(me)}|${own.map((s) => (s ? blend.materials.indexOf(s) : -1)).join(',')}|${mods ? blend.objects.indexOf(o) : ''}`;
     const have = meshCache.get(key);
     if (have !== undefined) return have;
     const data = mods ? evaluate(o, me) : me.data;
-    const prims = primitives(data, slots, opt, w, material);
+    const prims = primitives(data, materialSlots(o, data), opt, w, material);
     if (!prims.length) return undefined;
     const json: Json = { name: me.name, primitives: prims };
     const ex = opt.extras ? extrasOf(me.props) : undefined;

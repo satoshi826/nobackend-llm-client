@@ -398,7 +398,7 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
     const me = new Mesh();
     me.name = o.data.name;
     me.data = evaluatedMesh(o, o.data);
-    me.materials = [...o.data.materials];
+    me.materials = me.data.slots ?? [...o.data.materials];
     const e = Object.assign(copyInto(o, new Obj(null)), { name: o.name, data: me, modifiers: [] });
     originals.set(e, o);
     return e;

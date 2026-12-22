@@ -166,6 +166,21 @@ bpy.ops.wm.read_factory_settings()`);
     ]);
   });
 
+  test('a cyclic beveled spline is a closed tube, also as a mesh made from the object', () => {
+    const r = run(`import bpy
+c = bpy.data.curves.new("Ring", "CURVE")
+c.dimensions = "3D"
+c.bevel_depth, c.bevel_resolution, c.use_fill_caps = 0.1, 0, True
+s = c.splines.new("POLY")
+s.points.add(3)
+for p, co in zip(s.points, ((0, 0, 0), (2, 0, 0.3), (2, 2, 1), (0, 1.5, -0.4))):
+    p.co = (*co, 1)
+s.use_cyclic_u = True
+me = bpy.data.meshes.new_from_object(bpy.data.objects.new("Ring", c))
+result = [me.name, len(me.vertices), len(me.polygons), len(me.edges), [round(x, 3) for x in me.vertices[3].co]]`);
+    expect(r).toEqual(['Ring', 16, 16, 32, [0.068, 0.073, 0.009]]);
+  });
+
   test('a box beveled all round has round corners at any number of segments, and one of other angles says so', () => {
     const r = run(`import bpy, bmesh
 def corner(segments):

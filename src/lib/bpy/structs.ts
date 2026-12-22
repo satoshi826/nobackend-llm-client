@@ -3,7 +3,7 @@
 import { BMEdge, BMesh, BMFace, BMVert, faceArea, faceCenter, type BMElem } from './bmesh';
 import type { Session } from './api';
 import { keptColor, newColors, toSrgb } from './colors';
-import { calcHandles } from './curve-mesh';
+import { calcHandles, curveToMesh } from './curve-mesh';
 import { add, at, cross, f32, f32v, invert, length, mul, normalize, sub, type Mat4, type Vec3 } from './math';
 import { MeshData } from './mesh';
 import { evaluatedMesh, MODIFIER_RNA, MODIFIERS, newModifier, type PropRna } from './modifiers';
@@ -370,8 +370,7 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
       ...(kind === 'meshes' && {
         new_from_object: (a: unknown[]) => {
           const obj = argument(a[0], Obj, 'Object', `${type}.new_from_object()`, 'object');
-          if (!(obj.data instanceof Mesh)) throw unsupported(`new_from_object() on a ${obj.type} object`, 'Use mesh objects.');
-          return s.id(copyMesh(obj.data, s.blend.newMesh(obj.data.name)));
+          return s.id(fillMesh(meshed(obj), s.blend.newMesh(meshed(obj).name)));
         }
       }),
       remove: (a) => {
@@ -535,10 +534,9 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
         to_mesh: (o, a, kw) => {
           const given = a[1] ?? kw.depsgraph;
           if (given) depsgraph(given);
-          if (!(o.data instanceof Mesh)) throw unsupported(`Object.to_mesh() on a ${o.type} object`, 'Call it on mesh objects.');
           const me = new Mesh();
-          me.name = o.data.name;
-          return s.id(copyMesh(o.data, me));
+          me.name = meshed(o).name;
+          return s.id(fillMesh(meshed(o), me));
         },
         to_mesh_clear: nothing
       },
@@ -1860,10 +1858,16 @@ function validate(me: MeshData): boolean {
 }
 
 /** Gives a mesh another's geometry and materials: what a mesh made from an object has of it */
-function copyMesh(from: Mesh, to: Mesh): Mesh {
-  to.data = from.data.copy();
+function fillMesh(from: Mesh | Curve, to: Mesh): Mesh {
+  to.data = from instanceof Mesh ? from.data.copy() : curveToMesh(from);
   to.materials = [...from.materials];
   return to;
+}
+
+/** What an object's mesh is made from */
+function meshed(o: Obj): Mesh | Curve {
+  if (o.data instanceof Mesh || o.data instanceof Curve) return o.data;
+  throw new BpyError('RuntimeError', 'Error: Object does not have geometry data');
 }
 
 /** Gives a slot a material, in the object or its data as the slot links */

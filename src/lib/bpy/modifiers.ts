@@ -2,6 +2,7 @@
 // with modifiers (export with export_apply, modifier_apply, evaluated_get, the main file's glTF). Each supported type
 // is a function from a mesh to a mesh; its settings are Blender's (modifier-rna.json, read from Blender 5.3), and a
 // setting it does not support fails when it is set to anything but Blender's default
+import { carryColors } from './colors';
 import RNA from './modifier-rna.json';
 import { MeshData } from './mesh';
 import { det3, invert, mul } from './math';
@@ -122,7 +123,13 @@ export function newModifier(o: Obj, name: string, type: string): Modifier {
 /** One modifier applied to a mesh */
 export function applyModifier(data: MeshData, mod: Modifier, o: Obj, ctx: EvalContext): MeshData {
   const t = MODIFIERS.get(mod.type);
-  return t ? t.apply(data, new Settings(mod.settings), ctx, o) : data;
+  if (!t) return data;
+  // A new corner on a bevel, a cut or a turned profile takes its color in Blender's own way, unless all are one color
+  if (mod.type === 'SCREW' || mod.type === 'BEVEL' || mod.type === 'BOOLEAN') {
+    if (data.colors.some((c) => mod.type === 'SCREW' || c.v.some((x, i) => x !== c.v[i % 4]))) throw unsupported(`The ${MODIFIER_NAMES[mod.type]} modifier on a mesh with several vertex colors`, 'Apply the modifier first (bpy.ops.object.modifier_apply), then add the colors.');
+  }
+  const { me, restore } = carryColors(data);
+  return restore(t.apply(me, new Settings(mod.settings), ctx, o));
 }
 
 /** Evaluating for an object: other objects' meshes come evaluated, moved into its space */

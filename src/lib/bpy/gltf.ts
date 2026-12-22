@@ -1,12 +1,15 @@
 // glTF export as Blender 5.3's exporter (io_scene_gltf2) writes it with the options the survey's scripts use: the
 // same nodes, transforms (+Z up to +Y up), meshes split by material, corner normals, UV maps, materials from the
 // Principled BSDF, cameras, KHR_lights_punctual lights and extras from custom properties
-import { at, decompose, f32, invert as decomposeInvert, mul, quatToMat, type Mat4, type Quat, type Vec3 } from './math';
+import { at, decompose, invert as decomposeInvert, mul, quatToMat, type Mat4, type Quat, type Vec3 } from './math';
+import type { ColorAttribute } from './colors';
 import type { MeshData } from './mesh';
 import { evaluatedMesh } from './modifiers';
 import { triangulate } from './polyfill';
 import { curveToMesh } from './curve-mesh';
-import { Camera, Curve, Light, linkedInput, Material, Mesh, type Blend, type Obj } from './scene';
+import { materialJson, namesUvs, Textures, usedColors } from './gltf-material';
+import { toBase64 } from './values';
+import { Camera, Curve, Light, type Material, Mesh, type Blend, type Obj } from './scene';
 
 export interface ExportOptions {
   format: 'GLB' | 'GLTF_SEPARATE' | 'GLTF_EMBEDDED';
@@ -21,6 +24,8 @@ export interface ExportOptions {
   normals: boolean;
   texcoords: boolean;
   lighting: LightingMode;
+  /** Which color attributes go out: first the material's, the active or a named one; then all; bare: also without a material */
+  colors: { mode: 'MATERIAL' | 'ACTIVE' | 'NAME' | 'NONE'; name: string; all: boolean; bare: boolean };
 }
 
 /** Blender's export_import_convert_lighting_mode: glTF's lux and candela, the same without 683 lm/W, or Blender's numbers */
@@ -45,7 +50,8 @@ export const DEFAULT_EXPORT: ExportOptions = {
   normals: true,
   texcoords: true,
   // Not Blender's default (SPEC): a sun of 3 would be 2049 lux, which viewers without exposure control show as white
-  lighting: 'COMPAT'
+  lighting: 'COMPAT',
+  colors: { mode: 'MATERIAL', name: 'Color', all: true, bare: true }
 };
 
 type Json = Record<string, unknown>;
@@ -87,6 +93,10 @@ class Writer {
     return this.bufferViews.length - 1;
   }
 
+  bytes(data: Uint8Array): number {
+    return this.view(data);
+  }
+
   floats(data: number[], type: 'VEC2' | 'VEC3', minMax = false): number {
     const n = type === 'VEC2' ? 2 : 3;
     const a = new Float32Array(data);
@@ -103,6 +113,12 @@ class Writer {
       acc.max = max;
     }
     this.accessors.push(acc);
+    return this.accessors.length - 1;
+  }
+
+  /** Colors as normalized numbers of 16 bits, or of 8 */
+  colors(data: Uint16Array | Uint8Array): number {
+    this.accessors.push({ bufferView: this.view(new Uint8Array(data.buffer), 34962), componentType: data instanceof Uint16Array ? 5123 : 5121, count: data.length / 4, normalized: true, type: 'VEC4' });
     return this.accessors.length - 1;
   }
 
@@ -147,7 +163,8 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
   const cameras: Json[] = [];
   const lights: Json[] = [];
   const used = new Set<string>();
-  const materialIndex = new Map<Material, number>();
+  const materialIndex = new Map<string, number>();
+  const textures = new Textures((png) => w.bytes(png));
   const meshCache = new Map<string, number>();
   const worldMatrix = (o: Obj): Mat4 => {
     let m = o.matrixWorld;
@@ -161,12 +178,15 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
     return p;
   };
 
-  const material = (m: Material): number => {
-    const have = materialIndex.get(m);
+  const material = (m: Material, uvs: string[]): number => {
+    const key = `${blend.materials.indexOf(m)}|${namesUvs(m) ? uvs.join('\0') : ''}`;
+    const have = materialIndex.get(key);
     if (have !== undefined) return have;
-    const json = materialJson(m, opt, used);
+    const json = materialJson(m, used, textures, uvs);
+    const ex = opt.extras ? extrasOf(m.props) : undefined;
+    if (ex) json.extras = ex;
     materials.push(json);
-    materialIndex.set(m, materials.length - 1);
+    materialIndex.set(key, materials.length - 1);
     return materials.length - 1;
   };
 
@@ -248,6 +268,7 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
   if (cameras.length) gltf.cameras = cameras;
   if (materials.length) gltf.materials = materials;
   if (meshes.length) gltf.meshes = meshes;
+  for (const k of ['textures', 'samplers', 'images'] as const) if (textures[k].length) gltf[k] = textures[k];
   const bin = w.buffer();
   if (w.accessors.length) {
     gltf.accessors = w.accessors;
@@ -294,7 +315,7 @@ export function glb(json: Uint8Array, bin?: Uint8Array): Uint8Array {
 }
 
 /** The mesh's primitives, one per material slot used, its corners shared where position, normal and UVs agree */
-function primitives(me: MeshData, slots: (Material | null)[], opt: ExportOptions, w: Writer, material: (m: Material) => number): Json[] {
+function primitives(me: MeshData, slots: (Material | null)[], opt: ExportOptions, w: Writer, material: (m: Material, uvs: string[]) => number): Json[] {
   if (!me.faceCount) return [];
   const normals = opt.normals ? me.cornerNormals() : [];
   const uvLayers = opt.texcoords ? me.uvLayers : [];
@@ -313,7 +334,10 @@ function primitives(me: MeshData, slots: (Material | null)[], opt: ExportOptions
     const uvs: number[][] = uvLayers.map(() => []);
     const index: number[] = [];
     // A corner's floats, and their bits as a string to find an equal corner by
-    const row = new Float32Array(3 + (opt.normals ? 3 : 0) + uvLayers.length * 2);
+    const m = opt.materials === 'EXPORT' ? slots[mi] : null;
+    const shown = shownColors(me, m ?? null, opt);
+    const cols: number[][] = shown.list.map(() => []);
+    const row = new Float32Array(3 + (opt.normals ? 3 : 0) + uvLayers.length * 2 + shown.list.length * 4);
     const bits = new Uint16Array(row.buffer);
     const seen = new Map<string, number>();
     for (const f of faces) for (const l of triangulate(me, f)) {
@@ -322,7 +346,11 @@ function primitives(me: MeshData, slots: (Material | null)[], opt: ExportOptions
       const t = uvLayers.map((u) => [at(u.uv, l * 2), 1 - at(u.uv, l * 2 + 1)]);
       let i = 0;
       // Adding 0 makes −0 the 0 it equals
-      for (const part of n ? [p, n, ...t] : [p, ...t]) for (const x of part) row[i++] = x + 0;
+      const c = shown.list.map((a) => {
+        const at = (a.domain === 'POINT' ? (me.loopVert[l] ?? 0) : l) * 4;
+        return a.v.slice(at, at + 4);
+      });
+      for (const part of n ? [p, n, ...t, ...c] : [p, ...t, ...c]) for (const x of part) row[i++] = x + 0;
       const key = String.fromCharCode(...bits);
       let k = seen.get(key);
       if (k === undefined) {
@@ -331,106 +359,43 @@ function primitives(me: MeshData, slots: (Material | null)[], opt: ExportOptions
         pos.push(...p);
         if (n) nrm.push(...n);
         t.forEach((uv, i) => uvs[i]?.push(...uv));
+        c.forEach((x, i) => cols[i]?.push(...x));
       }
       index.push(k);
     }
     const attributes: Json = { POSITION: w.floats(pos, 'VEC3', true) };
     if (opt.normals) attributes.NORMAL = w.floats(nrm, 'VEC3');
     uvs.forEach((u, i) => (attributes[`TEXCOORD_${i}`] = w.floats(u, 'VEC2')));
+    // The color the material uses goes first and in full, white when it uses none; the rest follow with 16 bits
+    if (shown.first === 'white') attributes.COLOR_0 = w.colors(new Uint8Array((pos.length / 3) * 4).fill(255));
+    cols.forEach((c, i) => {
+      const name = `COLOR_${i + (shown.first === 'white' || shown.first === 'missing' ? 1 : 0)}`;
+      attributes[name] = shown.first === 'rgb' && i === 0 ? w.floats(c.filter((_, k) => k % 4 < 3), 'VEC3') : w.colors(Uint16Array.from(c, (x) => Math.round(Math.min(1, Math.max(0, x)) * 65535)));
+    });
     const prim: Json = { attributes, indices: w.indices(index, pos.length / 3) };
-    const m = slots[mi];
-    if (m && opt.materials === 'EXPORT') prim.material = material(m);
+    if (m) prim.material = material(m, me.uvLayers.map((l) => l.name));
     out.push(prim);
   }
   return out;
 }
 
-/** A Principled BSDF input's value; none when a link feeds it, which the exporter then leaves to glTF's default */
-function socket(m: Material, name: string): number | number[] | boolean | undefined {
-  const bsdf = m.surfaceBsdf();
-  if (!bsdf || linkedInput(m, bsdf, name)) return undefined;
-  const v = bsdf.inputs.get(name);
-  return typeof v === 'string' ? undefined : v;
-}
-const num = (v: unknown, d: number) => (typeof v === 'number' ? v : d);
-const vec = (v: unknown, d: number[]) => (Array.isArray(v) ? v.map((x) => num(x, 0)) : d);
-
-/** A material as the exporter turns a Principled BSDF's unlinked inputs into glTF's PBR and its extensions */
-function materialJson(m: Material, opt: ExportOptions, used: Set<string>): Json {
-  const json: Json = {};
-  const bsdf = m.surfaceBsdf();
-  const emitter = m.surfaceNode('ShaderNodeEmission');
-  if (!bsdf && emitter) {
-    // An Emission shader as the surface: emissive only, on black
-    if (!m.useBackfaceCulling) json.doubleSided = true;
-    const color = linkedInput(m, emitter, 'Color') ? [1, 1, 1] : vec(emitter.inputs.get('Color'), [1, 1, 1, 1]).slice(0, 3);
-    const strength = linkedInput(m, emitter, 'Strength') ? 1 : num(emitter.inputs.get('Strength'), 1);
-    json.emissiveFactor = strength > 1 ? color : color.map((c) => c * strength);
-    if (strength > 1) {
-      json.extensions = { KHR_materials_emissive_strength: { emissiveStrength: strength } };
-      used.add('KHR_materials_emissive_strength');
-    }
-    json.name = m.name;
-    json.pbrMetallicRoughness = { baseColorFactor: [0, 0, 0, 1] };
-    return json;
-  }
-  if (!bsdf) {
-    json.name = m.name;
-    return json;
-  }
-  // A linked input has no value here: its factor is left out, glTF's default (1)
-  const base = vec(socket(m, 'Base Color'), [1, 1, 1, 1]);
-  const alpha = num(socket(m, 'Alpha'), 1);
-  const metallic = num(socket(m, 'Metallic'), 1);
-  const roughness = num(socket(m, 'Roughness'), 1);
-  const emission = vec(socket(m, 'Emission Color'), [1, 1, 1, 1]);
-  const strength = num(socket(m, 'Emission Strength'), 0);
-  const ext: Json = {};
-  if (alpha < 1) json.alphaMode = 'BLEND';
-  if (!m.useBackfaceCulling) json.doubleSided = true;
-  if (strength > 0 && (at(emission, 0) || at(emission, 1) || at(emission, 2))) {
-    json.emissiveFactor = strength > 1 ? [at(emission, 0), at(emission, 1), at(emission, 2)] : [at(emission, 0) * strength, at(emission, 1) * strength, at(emission, 2) * strength];
-    if (strength > 1) ext.KHR_materials_emissive_strength = { emissiveStrength: strength };
-  }
-  const coat = num(socket(m, 'Coat Weight'), 0);
-  if (coat > 0) {
-    const c: Json = { clearcoatFactor: coat };
-    const cr = num(socket(m, 'Coat Roughness'), 0.03);
-    // The exporter leaves out the coat roughness at its Blender default, 0.03
-    if (cr !== f32(0.03)) c.clearcoatRoughnessFactor = cr;
-    ext.KHR_materials_clearcoat = c;
-  }
-  const trans = num(socket(m, 'Transmission Weight'), 0);
-  if (trans > 0) ext.KHR_materials_transmission = { transmissionFactor: trans };
-  const sheen = num(socket(m, 'Sheen Weight'), 0);
-  const specLevel = num(socket(m, 'Specular IOR Level'), 0.5);
-  const specTint = vec(socket(m, 'Specular Tint'), [1, 1, 1, 1]);
-  if (specLevel !== 0.5 || specTint.slice(0, 3).some((x) => x !== 1)) {
-    const f = specLevel * 2;
-    ext.KHR_materials_specular = { specularColorFactor: [at(specTint, 0) * f, at(specTint, 1) * f, at(specTint, 2) * f] };
-  }
-  if (sheen > 0) {
-    const tint = vec(socket(m, 'Sheen Tint'), [1, 1, 1, 1]);
-    ext.KHR_materials_sheen = { sheenColorFactor: [at(tint, 0), at(tint, 1), at(tint, 2)], sheenRoughnessFactor: num(socket(m, 'Sheen Roughness'), 0.5) };
-  }
-  const ior = num(socket(m, 'IOR'), 1.5);
-  // The exporter writes the IOR only beside an extension that uses it
-  const usesIor = ext.KHR_materials_transmission !== undefined || ext.KHR_materials_volume !== undefined || ext.KHR_materials_specular !== undefined;
-  if (usesIor && Math.fround(ior) !== Math.fround(1.5)) ext.KHR_materials_ior = { ior };
-  if (Object.keys(ext).length) {
-    json.extensions = ext;
-    for (const k of Object.keys(ext)) used.add(k);
-  }
-  json.name = m.name;
-  const pbr: Json = {};
-  const bc = [at(base, 0), at(base, 1), at(base, 2), alpha];
-  if (bc.some((x) => x !== 1)) pbr.baseColorFactor = bc;
-  if (metallic !== 1) pbr.metallicFactor = metallic;
-  if (roughness !== 1) pbr.roughnessFactor = roughness;
-  json.pbrMetallicRoughness = pbr;
-  const ex = opt.extras ? extrasOf(m.props) : undefined;
-  if (ex) json.extras = ex;
-  return json;
+/**
+ * The color attributes a primitive takes, and what its first one is: the material's color, white where the material
+ * uses none, missing when it names one the mesh lacks, or any (all alike)
+ */
+function shownColors(me: MeshData, m: Material | null, opt: ExportOptions): { list: ColorAttribute[]; first: 'rgb' | 'white' | 'missing' | 'any' } {
+  const { mode, name, all, bare } = opt.colors;
+  if (!me.colors.length || mode === 'NONE' || (!m && !bare)) return { list: [], first: 'any' };
+  // Blender takes the one renders show, not the one being edited
+  const active = me.colors[me.renderColor];
+  const uses = m && usedColors(m);
+  const named = (n: string | undefined) => me.colors.find((c) => c.name === n);
+  const main = mode === 'ACTIVE' ? active : mode === 'NAME' ? (named(name) ?? (uses ? undefined : active)) : !uses || uses.color === '' ? active : named(uses.color);
+  // A material that takes only its alpha from an attribute shows no color of one
+  const none = uses && (!main || (uses.alpha && uses.color === undefined));
+  const list = [...(main && !none ? [main] : []), ...(all ? me.colors.filter((c) => none || c !== main) : [])];
+  const first = none ? (mode === 'MATERIAL' && uses.color !== undefined ? 'missing' : 'white') : uses && mode === 'MATERIAL' && !uses.alpha ? 'rgb' : 'any';
+  return { list, first: none && !all ? 'any' : first };
 }
 
 function cameraJson(c: Camera, blend: Blend, opt: ExportOptions): Json {
@@ -473,10 +438,4 @@ function lightJson(l: Light, mode: LightingMode): Json | undefined {
   if (l.useCustomDistance && l.type !== 'SUN') json.range = l.cutoffDistance;
   json.name = l.name;
   return json;
-}
-
-function toBase64(bytes: Uint8Array): string {
-  let s = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(s);
 }

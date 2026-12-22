@@ -19,10 +19,10 @@ export class BpyError extends Error {
 /** What is not supported: it fails at once, naming what and what to use instead */
 export const unsupported = (what: string, instead: string): BpyError => new BpyError('NotImplementedError', `${what} is not supported by this bpy (Blender 5.3 compatible). ${instead}`);
 
-export type IdKind = 'objects' | 'meshes' | 'curves' | 'materials' | 'cameras' | 'lights' | 'worlds' | 'collections' | 'scenes';
+export type IdKind = 'objects' | 'images' | 'meshes' | 'curves' | 'materials' | 'cameras' | 'lights' | 'worlds' | 'collections' | 'scenes';
 
 /** Blender's name for each kind */
-export const ID_TYPES: Record<IdKind, string> = { objects: 'Object', meshes: 'Mesh', curves: 'Curve', materials: 'Material', cameras: 'Camera', lights: 'Light', worlds: 'World', collections: 'Collection', scenes: 'Scene' };
+export const ID_TYPES: Record<IdKind, string> = { objects: 'Object', images: 'Image', meshes: 'Mesh', curves: 'Curve', materials: 'Material', cameras: 'Camera', lights: 'Light', worlds: 'World', collections: 'Collection', scenes: 'Scene' };
 export const isIdKind = (k: string): k is IdKind => Object.hasOwn(ID_TYPES, k);
 
 export abstract class ID {
@@ -81,6 +81,33 @@ export class Curve extends ID {
   materials: (Material | null)[] = [];
 }
 
+/** A picture made by the script: 8 bits a channel, the bottom row first, red, green, blue and alpha */
+export class Image extends ID {
+  readonly kind = 'images';
+  width = 0;
+  height = 0;
+  /** Whether its alpha is written to the file */
+  alpha = false;
+  pixels = new Uint8Array();
+  colorspace: 'sRGB' | 'Non-Color' = 'sRGB';
+  /** The pixels as pack() keeps them */
+  packed?: Uint8Array;
+  /** Whether they were written after that */
+  dirty = false;
+
+  /** Reads its pixels again, as Blender does for a copy or another color space: what is not packed is lost */
+  reload(): void {
+    this.dirty = false;
+    this.pixels = this.packed?.slice() ?? new Uint8Array(this.width * this.height * 4).map((_, i) => (i % 4 === 3 ? 255 : 0));
+  }
+
+  /** The pixels as Blender's exporter writes them to a file: without alpha, those not packed are darkened by theirs */
+  written(): Uint8Array {
+    if (this.packed && !this.dirty) return this.packed;
+    return this.alpha ? this.pixels : this.pixels.map((x, i) => Math.floor((x * (this.pixels[i | 3] ?? 255)) / 255));
+  }
+}
+
 export type SocketValue = number | boolean | number[] | string;
 
 /** A socket of a node type: its name, identifier, Blender's socket type, its default and whether it is off */
@@ -112,6 +139,8 @@ export interface RampStop {
 export class ShaderNode {
   inputs = new Map<string, SocketValue>();
   props = new Map<string, unknown>();
+  /** The outputs given a value: an RGB or Value node's */
+  outputs = new Map<string, SocketValue>();
   /** A Color Ramp node's stops, with its interpolation */
   ramp: { stops: RampStop[]; interpolation: string; colorMode: string } | undefined;
   location: [number, number] = [0, 0];
@@ -128,6 +157,9 @@ export class ShaderNode {
     for (const s of kind.inputs) if (s.d !== undefined) this.inputs.set(s.id, typeof s.d === 'number' ? f32(s.d) : Array.isArray(s.d) ? f32v(s.d) : s.d);
     for (const [k, p] of Object.entries(kind.props)) this.props.set(k, typeof p.d === 'number' && p.t === 'float' ? f32(p.d) : p.d);
     if (idname === 'ShaderNodeValToRGB') this.ramp = { stops: [{ position: 0, color: [0, 0, 0, 1] }, { position: 1, color: [1, 1, 1, 1] }], interpolation: 'LINEAR', colorMode: 'RGB' };
+  }
+  outputValue(id: string): SocketValue | undefined {
+    return this.outputs.get(id) ?? this.kind.outputs.find((o) => o.id === id)?.d;
   }
 }
 
@@ -389,6 +421,7 @@ export function copyInto<T extends ID>(from: T, to: T): T {
   const copy = (v: unknown): unknown => {
     if (typeof v !== 'object' || v === null || v instanceof ID || shared.has(v)) return v;
     if (copies.has(v)) return copies.get(v);
+    if (v instanceof Uint8Array) return v.slice();
     if (Array.isArray(v)) return v.map(copy);
     if (v instanceof Map) return new Map([...v].map(([k, x]) => [k, copy(x)]));
     const c = {};
@@ -412,6 +445,7 @@ export class Blend {
   objects: Obj[] = [];
   meshes: Mesh[] = [];
   curves: Curve[] = [];
+  images: Image[] = [];
   materials: Material[] = [];
   cameras: Camera[] = [];
   lights: Light[] = [];
@@ -472,6 +506,9 @@ export class Blend {
   }
   newCurve(name: string): Curve {
     return this.add(new Curve(), name);
+  }
+  newImage(name: string): Image {
+    return this.add(new Image(), name);
   }
   newMaterial(name: string): Material {
     return this.add(new Material(), name);
@@ -564,6 +601,8 @@ export class Blend {
     } else if (id instanceof Material) {
       for (const m of [...this.meshes, ...this.curves]) m.materials = m.materials.map((x) => (x === id ? null : x));
       for (const o of this.objects) o.slotMaterial = o.slotMaterial.map((x) => (x === id ? null : x));
+    } else if (id instanceof Image) {
+      for (const n of this.shaderNodes()) if (n.props.get('image') === id) n.props.set('image', null);
     } else if (id instanceof World) {
       if (this.scene.world === id) this.scene.world = null;
     } else if (id instanceof Collection) {
@@ -572,11 +611,16 @@ export class Blend {
     }
   }
 
+  private shaderNodes(): ShaderNode[] {
+    return [...this.materials, ...this.worlds].flatMap((t) => t.nodes);
+  }
+
   /** How many users an ID has, as Blender counts them for the cases scripts read */
   users(id: ID): number {
     if (id instanceof Mesh || id instanceof Curve || id instanceof Camera || id instanceof Light) return this.objects.filter((o) => o.data === id).length + (id.useFakeUser ? 1 : 0);
     if (id instanceof Material) return [...this.meshes, ...this.curves].reduce((n, m) => n + m.materials.filter((x) => x === id).length, 0) + this.objects.reduce((n, o) => n + o.slotMaterial.filter((x) => x === id).length, 0) + (id.useFakeUser ? 1 : 0);
     if (id instanceof Obj) return [this.scene.collection, ...this.collections].filter((c) => c.objects.includes(id)).length;
+    if (id instanceof Image) return this.shaderNodes().filter((n) => n.props.get('image') === id).length + (id.useFakeUser ? 1 : 0);
     if (id instanceof World) return this.scene.world === id ? 1 : 0;
     if (id instanceof Collection) return [this.scene.collection, ...this.collections].filter((c) => c.children.includes(id)).length;
     return 1;

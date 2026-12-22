@@ -325,6 +325,9 @@ const OPERATORS: Record<string, OpFn> = {
     const others = b.selectedObjects().filter((o) => o !== active && o.data instanceof Mesh);
     if (!others.length) throw new BpyError('RuntimeError', 'Error: No mesh objects are selected');
     const target = active.data;
+    const colors = [active, ...others].flatMap((o) => (o.data instanceof Mesh ? o.data.data.colors : []));
+    const split = colors.find((c) => colors.some((d) => d.name === c.name && d.domain !== c.domain));
+    if (split) throw unsupported(`Joining meshes whose color attribute "${split.name}" is on vertices in one and on corners in another`, 'Give them the same domain.');
     // The active mesh is changed in place: other users of it see the join too
     const inv = invert(active.matrixWorld);
     const mats = target.materials;

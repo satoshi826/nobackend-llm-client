@@ -6,10 +6,12 @@ import { arr, fingerprint, numOr, obj, readGltf, type GltfFile, type Json } from
 import { importGltf, nodeMatrix, toBlender, UNCORRECT } from './importer';
 import { f32v, mul, type Mat4 } from './math';
 import { MeshData } from './mesh';
-import { Blend, BpyError, Camera, Collection, Curve, ID, Light, Material, Mesh, Obj, Scene, ShaderNode, World, type IdKind } from './scene';
+import { deflate, inflate } from './png';
+import { fromBase64, toBase64 } from './values';
+import { Blend, BpyError, Camera, Collection, Curve, ID, Image, Light, Material, Mesh, Obj, Scene, ShaderNode, World, type IdKind } from './scene';
 
 export const MAINFILE_VERSION = 1;
-const KINDS: IdKind[] = ['meshes', 'curves', 'materials', 'cameras', 'lights', 'worlds', 'collections', 'objects', 'scenes'];
+const KINDS: IdKind[] = ['images', 'meshes', 'curves', 'materials', 'cameras', 'lights', 'worlds', 'collections', 'objects', 'scenes'];
 
 // Writing -------------------------------------------------------------------------------------------------------
 
@@ -76,8 +78,9 @@ function ref(blend: Blend, id: ID): Json {
 function encode(blend: Blend, v: unknown): unknown {
   if (v === null || typeof v !== 'object') return v;
   if (v instanceof ID) return ref(blend, v);
+  if (v instanceof Uint8Array) return { $bytes: toBase64(deflate(v)) };
   if (v instanceof MeshData) return { $mesh: encodeMesh(v) };
-  if (v instanceof ShaderNode) return { $node: { name: v.name, idname: v.idname, location: v.location, label: v.label, inputs: [...v.inputs], props: [...v.props], ...(v.ramp ? { ramp: v.ramp } : {}) } };
+  if (v instanceof ShaderNode) return { $node: { name: v.name, idname: v.idname, location: v.location, label: v.label, inputs: [...v.inputs], props: [...v.props].map(([k, x]) => [k, encode(blend, x)]), ...(v.outputs.size && { outputs: [...v.outputs] }), ...(v.ramp ? { ramp: v.ramp } : {}) } };
   if (v instanceof Map) {
     const entries: [unknown, unknown][] = [...v.entries()];
     return { $map: entries.map(([k, x]) => [k, encode(blend, x)]) };
@@ -92,18 +95,12 @@ function encode(blend: Blend, v: unknown): unknown {
   return out;
 }
 
-const b64 = (bytes: Uint8Array) => {
-  let s = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(s);
-};
-const unb64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
-const f32b = (a: number[]) => b64(new Uint8Array(new Float32Array(a).buffer));
-const i32b = (a: number[]) => b64(new Uint8Array(new Int32Array(a).buffer));
-const u8b = (a: boolean[]) => b64(Uint8Array.from(a, (x) => (x ? 1 : 0)));
-const f32a = (s: unknown) => (typeof s === 'string' ? Array.from(new Float32Array(unb64(s).buffer)) : []);
-const i32a = (s: unknown) => (typeof s === 'string' ? Array.from(new Int32Array(unb64(s).buffer)) : []);
-const u8a = (s: unknown) => (typeof s === 'string' ? Array.from(unb64(s), (x) => x === 1) : []);
+const f32b = (a: number[]) => toBase64(new Uint8Array(new Float32Array(a).buffer));
+const i32b = (a: number[]) => toBase64(new Uint8Array(new Int32Array(a).buffer));
+const u8b = (a: boolean[]) => toBase64(Uint8Array.from(a, (x) => (x ? 1 : 0)));
+const f32a = (s: unknown) => (typeof s === 'string' ? Array.from(new Float32Array(fromBase64(s).buffer)) : []);
+const i32a = (s: unknown) => (typeof s === 'string' ? Array.from(new Int32Array(fromBase64(s).buffer)) : []);
+const u8a = (s: unknown) => (typeof s === 'string' ? Array.from(fromBase64(s), (x) => x === 1) : []);
 
 function encodeMesh(m: MeshData): Json {
   return {
@@ -117,6 +114,7 @@ function encodeMesh(m: MeshData): Json {
     sharpEdge: u8b(m.sharpEdge),
     uvLayers: m.uvLayers.map((l) => ({ name: l.name, uv: f32b(l.uv) })),
     activeUv: m.activeUv,
+    ...(m.colors.length && { colors: m.colors.map((c) => ({ ...c, v: f32b(c.v) })), activeColor: m.activeColor, renderColor: m.renderColor }),
     customNormals: f32b(m.customNormals)
   };
 }
@@ -133,6 +131,9 @@ function decodeMesh(j: Json): MeshData {
   m.sharpEdge = u8a(j.sharpEdge);
   m.uvLayers = arr(j.uvLayers).map((l) => ({ name: String(obj(l).name), uv: f32a(obj(l).uv) }));
   m.activeUv = numOr(j.activeUv, 0);
+  m.colors = arr(j.colors).map(obj).map((c) => ({ name: String(c.name), type: c.type === 'BYTE_COLOR' ? 'BYTE_COLOR' : 'FLOAT_COLOR', domain: c.domain === 'CORNER' ? 'CORNER' : 'POINT', v: f32a(c.v) }));
+  m.activeColor = numOr(j.activeColor, 0);
+  m.renderColor = numOr(j.renderColor, 0);
   m.customNormals = f32a(j.customNormals);
   return m;
 }
@@ -167,7 +168,8 @@ function restore(blend: Blend, data: Json): void {
       const j = obj(e);
       const name = String(j.name);
       let id: ID;
-      if (kind === 'meshes') id = new Mesh();
+      if (kind === 'images') id = new Image();
+      else if (kind === 'meshes') id = new Mesh();
       else if (kind === 'curves') id = new Curve();
       else if (kind === 'materials') id = new Material();
       else if (kind === 'cameras') id = new Camera();
@@ -189,6 +191,7 @@ function restore(blend: Blend, data: Json): void {
     if (Array.isArray(v)) return v.map((x: unknown) => decode(x));
     const j = obj(v);
     if (j.$id !== undefined) return lookup(j);
+    if (typeof j.$bytes === 'string') return inflate(fromBase64(j.$bytes));
     if (j.$mesh !== undefined) return decodeMesh(obj(j.$mesh));
     if (j.$node !== undefined) {
       const n = obj(j.$node);
@@ -196,13 +199,13 @@ function restore(blend: Blend, data: Json): void {
       const loc = arr(n.location).map((x) => numOr(x, 0));
       node.location = [loc[0] ?? 0, loc[1] ?? 0];
       node.label = typeof n.label === 'string' ? n.label : '';
-      for (const e of arr(n.inputs)) {
+      for (const [saved, values] of [[n.inputs, node.inputs], [n.outputs, node.outputs]] as const) for (const e of arr(saved)) {
         const [k, x] = arr(e);
-        if (typeof k === 'string' && (typeof x === 'number' || typeof x === 'boolean' || typeof x === 'string' || Array.isArray(x))) node.inputs.set(k, Array.isArray(x) ? x.map((y) => numOr(y, 0)) : x);
+        if (typeof k === 'string' && (typeof x === 'number' || typeof x === 'boolean' || typeof x === 'string' || Array.isArray(x))) values.set(k, Array.isArray(x) ? x.map((y) => numOr(y, 0)) : x);
       }
       for (const e of arr(n.props)) {
         const [k, x] = arr(e);
-        if (typeof k === 'string' && node.props.has(k)) node.props.set(k, x);
+        if (typeof k === 'string' && node.props.has(k)) node.props.set(k, decode(x));
       }
       if (n.ramp !== undefined && node.ramp) {
         const r = obj(n.ramp);

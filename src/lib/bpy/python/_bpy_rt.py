@@ -4,6 +4,8 @@ Python only maps names and arguments here; the geometry and the data live in the
 """
 import json
 import os
+from array import array
+from base64 import b64decode, b64encode
 
 import _bpy_core
 from mathutils import Color, Euler, Matrix, Quaternion, Vector, _Row
@@ -300,7 +302,7 @@ class Object(ID):
 
 class Mesh(ID):
     __slots__ = ()
-    _colls = ("vertices", "edges", "polygons", "loops", "materials", "uv_layers")
+    _colls = ("vertices", "edges", "polygons", "loops", "materials", "uv_layers", "color_attributes")
     _methods = ("update", "validate", "transform", "shade_smooth", "shade_flat", "set_sharp_from_angle", "clear_geometry", "copy", "calc_loop_triangles")
 
     def from_pydata(self, vertices, edges, faces, shade_flat=True):
@@ -309,6 +311,84 @@ class Mesh(ID):
     @property
     def edge_keys(self):
         return [tuple(e.key) for e in self.edges]
+
+
+class _Pixels:
+    """An image's pixels: numbers from 0 to 1, four a pixel, kept with 8 bits each"""
+
+    __slots__ = ("_r",)
+
+    def __init__(self, r):
+        self._r = r
+
+    def _get(self):
+        out = array("f")
+        out.frombytes(b64decode(call("call", self._r, "pixels_get", [], {})))
+        return out
+
+    def _set(self, values):
+        """As many numbers as the image has: a numpy array, or any sequence"""
+        call("call", self._r, "pixels_set", [b64encode(_float_bytes(values)).decode()], {})
+
+    def __len__(self):
+        w, h = call("get", self._r, "size")
+        return w * h * 4
+
+    def __iter__(self):
+        return iter(self._get())
+
+    def __getitem__(self, i):
+        v = self._get()[i]
+        return tuple(v) if isinstance(i, slice) else v
+
+    def __setitem__(self, i, value):
+        v = self._get()
+        if isinstance(i, slice):
+            value = array("f", value)
+            if len(value) != len(v[i]):
+                raise TypeError("bpy_prop_array[slice] = value: re-sizing bpy_struct arrays isn't supported")
+        v[i] = value
+        self._set(v)
+
+    def foreach_get(self, seq):
+        v = self._get()
+        if len(seq) != len(v):
+            raise TypeError(f"expected sequence size {len(v)}, got {len(seq)}")
+        seq[:] = v
+
+    def foreach_set(self, seq):
+        if len(seq) != len(self):
+            raise TypeError(f"expected sequence size {len(self)}, got {len(seq)}")
+        self._set(seq)
+
+
+def _float_bytes(values):
+    if hasattr(values, "astype"):
+        return values.astype("float32").tobytes()
+    return (values if isinstance(values, array) and values.typecode == "f" else array("f", values)).tobytes()
+
+
+class Image(ID):
+    __slots__ = ()
+    _methods = ("copy", "pack", "update", "save", "save_render", "reload", "scale")
+
+    def __getattr__(self, name):
+        if name == "pixels":
+            return _Pixels(self._r)
+        return ID.__getattr__(self, name)
+
+    def __setattr__(self, name, value):
+        if name != "pixels":
+            return ID.__setattr__(self, name, value)
+        pixels = _Pixels(self._r)
+        if len(value) != len(pixels):
+            raise ValueError(f"bpy_struct: item.attr = val: Image.pixels: array length cannot be changed to {len(value)} (expected {len(pixels)})")
+        pixels._set(value)
+
+
+class ColorAttribute(bpy_struct):
+    __slots__ = ()
+    _colls = ("data",)
 
 
 class Curve(ID):
@@ -605,6 +685,8 @@ _ARGS = {
         "modifiers": ("name", "type"),
         "uv_layers": ("name", "do_init"),
         "curves": ("name", "type"),
+        "images": ("name", "width", "height", "alpha", "float_buffer", "stereo3d", "is_data", "tiled"),
+        "color_attributes": ("name", "type", "domain"),
         "splines": ("type",),
     },
     "add": ("count",),
@@ -733,6 +815,22 @@ class _LayerObjects(bpy_prop_collection):
             object.__setattr__(self, name, value)
 
 
+class _ColorAttributes(bpy_prop_collection):
+    """The color attributes, with the active one and the one renders show"""
+
+    __slots__ = ()
+    _OWN = ("active_color", "active_color_index", "active_color_name", "render_color_index", "default_color_name")
+
+    def __getattr__(self, name):
+        return self._op(name) if name in self._OWN else bpy_prop_collection.__getattr__(self, name)
+
+    def __setattr__(self, name, value):
+        if name in self._OWN:
+            self._op("set", name, value)
+        else:
+            object.__setattr__(self, name, value)
+
+
 class Depsgraph(bpy_struct):
     __slots__ = ()
     _methods = ("update",)
@@ -743,6 +841,8 @@ TYPES = {
     "Object": Object,
     "Mesh": Mesh,
     "Curve": Curve,
+    "Image": Image,
+    "ColorAttribute": ColorAttribute,
     "Spline": Spline,
     "Material": Material,
     "Camera": Camera,
@@ -762,8 +862,8 @@ TYPES = {
     "BMFace": BMFace,
     "BMLoop": BMLoop,
 }
-COLLS = {("ViewLayer", "objects"): _LayerObjects}
-KINDS = {"Object": "objects", "Mesh": "meshes", "Curve": "curves", "Material": "materials", "Camera": "cameras", "Light": "lights", "World": "worlds", "Collection": "collections", "Scene": "scenes"}
+COLLS = {("ViewLayer", "objects"): _LayerObjects, ("Mesh", "color_attributes"): _ColorAttributes}
+KINDS = {"Object": "objects", "Mesh": "meshes", "Curve": "curves", "Image": "images", "Material": "materials", "Camera": "cameras", "Light": "lights", "World": "worlds", "Collection": "collections", "Scene": "scenes"}
 
 
 def ensure_dir_of(path):

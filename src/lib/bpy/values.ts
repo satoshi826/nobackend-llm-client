@@ -96,3 +96,15 @@ export const argument = <T extends ID>(v: unknown, cls: Class<T>, type: string, 
   const why = v === null ? `does not support a 'None' assignment ${type} type` : `expected a ${type} type, not ${pyType(v)}`;
   throw new BpyError('TypeError', `${fn}: error with argument ${n}, "${arg}" -  Function.${arg} ${why}`);
 };
+
+export function toBase64(bytes: Uint8Array): string {
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+export const fromBase64 = (s: string): Uint8Array<ArrayBuffer> => {
+  const text = atob(s);
+  const out = new Uint8Array(text.length);
+  for (let i = 0; i < text.length; i++) out[i] = text.charCodeAt(i);
+  return out;
+};

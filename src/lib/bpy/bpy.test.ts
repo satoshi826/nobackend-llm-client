@@ -493,6 +493,74 @@ result.append([l.energy for l in bpy.data.lights])`);
     expect(r).toEqual([[0.2387, 0.2387, 3], [0.2387, 0.2387, 3], [3, 3, 3], [3, 3, 3]]);
   });
 
+  test('color attributes and images show in the glTF, and come back with the main file', () => {
+    const r = run(`import bpy, json, struct
+bpy.ops.wm.read_factory_settings(use_empty=True)
+me = bpy.data.meshes.new("M")
+me.from_pydata([(0, 0, 0), (1, 0, 0), (1, 1, 0)], [], [(0, 1, 2)])
+me.uv_layers.new(name="UV")
+for name, kind, domain in (("Tint", "FLOAT_COLOR", "POINT"), ("Bytes", "BYTE_COLOR", "CORNER")):
+    me.color_attributes.new(name, kind, domain).data[1].color = (0.2, 0.4, 0.6, 1)
+me.color_attributes.render_color_index = 1
+img = bpy.data.images.new("Pic", 2, 1, alpha=True)
+img.pixels = [1, 0, 0, 1, 0, 1, 0, 0.5]
+img.pack()
+mat = bpy.data.materials.new("Mat")
+tex = mat.node_tree.nodes.new("ShaderNodeTexImage")
+tex.image = img
+color = mat.node_tree.nodes.new("ShaderNodeVertexColor")
+color.layer_name = "Tint"
+mix = mat.node_tree.nodes.new("ShaderNodeMix")
+mix.data_type, mix.blend_type = "RGBA", "MULTIPLY"
+mix.inputs[0].default_value = 1
+link = mat.node_tree.links.new
+link(color.outputs[0], mix.inputs[6])
+link(tex.outputs[0], mix.inputs[7])
+link(mix.outputs[2], mat.node_tree.nodes["Principled BSDF"].inputs["Base Color"])
+me.materials.append(mat)
+bpy.context.collection.objects.link(bpy.data.objects.new("O", me))
+def state():
+    me, img = bpy.data.meshes["M"], bpy.data.images["Pic"]
+    node = next(n for n in bpy.data.materials["Mat"].node_tree.nodes if n.type == "TEX_IMAGE")
+    return [[(c.name, c.data_type, c.domain, [tuple(d.color) for d in c.data]) for c in me.color_attributes], me.color_attributes.render_color_index, img.pixels[:], img.packed_file.size > 0, node.image == img]
+before = state()
+bpy.ops.wm.save_as_mainfile(filepath="/tmp/shown.gltf")
+g = json.load(open("/tmp/shown.gltf"))
+bpy.ops.wm.open_mainfile(filepath="/tmp/shown.gltf")
+attributes = g["meshes"][0]["primitives"][0]["attributes"]
+result = [before == state(), sorted(attributes), [g["accessors"][attributes[k]]["componentType"] for k in ("COLOR_0", "COLOR_1")], g["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"], g["images"][0]["name"]]`);
+    expect(r).toEqual([true, ['COLOR_0', 'COLOR_1', 'NORMAL', 'POSITION', 'TEXCOORD_0'], [5126, 5123], { index: 0 }, 'Pic']);
+  });
+
+  test('a color or image that would come out other than in Blender says so', () => {
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+def failure(f):
+    try:
+        f()
+    except Exception as e:
+        return f"{type(e).__name__}: {str(e)[:75]}"
+img = bpy.data.images.new("I", 2, 1)
+bpy.ops.mesh.primitive_cube_add()
+cube = bpy.context.object
+colors = cube.data.color_attributes.new("C", "FLOAT_COLOR", "POINT")
+colors.data[0].color = (0, 0, 0, 1)
+cube.modifiers.new("B", "BEVEL")
+def short():
+    img.pixels = [1, 2, 3]
+def resize():
+    img.pixels[0:4] = [1]
+result = [failure(f) for f in (short, resize, lambda: img.pixels.foreach_set([0]), lambda: bpy.data.images.load("/x.png"), lambda: bpy.data.images.new("X"), lambda: cube.evaluated_get(bpy.context.evaluated_depsgraph_get()).data.vertices[0])]`);
+    expect(r).toEqual([
+      'ValueError: bpy_struct: item.attr = val: Image.pixels: array length cannot be changed t',
+      "TypeError: bpy_prop_array[slice] = value: re-sizing bpy_struct arrays isn't supported",
+      'TypeError: expected sequence size 8, got 1',
+      expect.stringContaining('NotImplementedError: BlendDataImages.load'),
+      'TypeError: BlendDataImages.new(): required parameter "width" not specified',
+      expect.stringContaining('NotImplementedError: The Bevel modifier on a mesh with several vertex colors')
+    ]);
+  });
+
   test('a glTF without bpy data is imported', () => {
     const r = run(`import bpy
 bpy.ops.wm.read_factory_settings()

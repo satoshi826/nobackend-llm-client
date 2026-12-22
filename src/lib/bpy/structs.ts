@@ -2,16 +2,17 @@
 // for the types that are an item of one (a mesh's vertex, a curve's point), which item
 import { BMEdge, BMesh, BMFace, BMVert, faceArea, faceCenter, type BMElem } from './bmesh';
 import type { Session } from './api';
+import { keptColor, newColors, toSrgb } from './colors';
 import { calcHandles } from './curve-mesh';
 import { add, at, cross, f32, f32v, invert, length, mul, normalize, sub, type Mat4, type Vec3 } from './math';
 import { MeshData } from './mesh';
 import { evaluatedMesh, MODIFIER_RNA, MODIFIERS, newModifier, type PropRna } from './modifiers';
 import { blenderHas, missing } from './rna';
 import {
-  BpyError, Camera, Collection, copyInto, Curve, ID, ID_TYPES, isIdKind, Light, linkedInput, Material, Mesh, newBezierPoint, newSplinePoint, NODE_TYPES, Obj, Scene, ShaderNode, unsupported, World,
+  BpyError, Camera, Collection, copyInto, Curve, ID, ID_TYPES, Image, isIdKind, Light, linkedInput, Material, Mesh, newBezierPoint, newSplinePoint, NODE_TYPES, Obj, Scene, ShaderNode, unsupported, World,
   type BezierPoint, type HandleType, type IdKind, type LightType, type Modifier, type NodeLink, type RampStop, type SocketType, type Spline, type SplinePoint, type ViewLayer
 } from './scene';
-import { argument, ASSIGN, bool, enumOf, floats, int, isRecord, matrix, num, pointer, pyType, refOf, sequence, str, vec3, vec4, type Ref } from './values';
+import { argument, ASSIGN, bool, enumOf, floats, fromBase64, int, isRecord, matrix, num, pointer, pyType, refOf, sequence, str, toBase64, vec3, vec4, type Ref } from './values';
 
 /** Which item of its object a reference names (0 when it names the object itself), and the reference as it came */
 export interface Place {
@@ -175,6 +176,14 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
     }
   });
 
+  const attributeColor = (srgb: boolean): Prop<Mesh> => ({
+    get: (o, p) => s.math('Array', (o.data.colors[p.j]?.v.slice(p.i * 4, p.i * 4 + 4) ?? []).map((x, i) => (srgb && i < 3 ? f32(toSrgb(x)) : x)), [p.ref, p.name]),
+    set: (o, v, p) => {
+      const c = o.data.colors[p.j];
+      if (c) keptColor(c.type, floats(v, 4, ASSIGN), srgb).forEach((x, i) => (c.v[p.i * 4 + i] = x));
+    }
+  });
+
   /** A handle: worked out from the points while it is automatic */
   const handle = (key: 'handleLeft' | 'handleRight'): Prop<Curve> => {
     const prop = ofItem(bezierPoint, vector(key));
@@ -301,6 +310,18 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
         const type = enumOf(a[1], ['CURVE', 'SURFACE', 'FONT'], 'type');
         if (type !== 'CURVE') throw unsupported(`bpy.data.curves.new(type='${type}')`, "Use type='CURVE'.");
         return b.newCurve(name);
+      }
+      case 'images': {
+        for (const [i, k] of ['width', 'height'].entries()) if (a[i + 1] === undefined || a[i + 1] === null) throw new BpyError('TypeError', `BlendDataImages.new(): required parameter "${k}" not specified`);
+        const [alpha, float, stereo, isData, tiled] = a.slice(3).map((x) => x === true || x === 1);
+        if (float || stereo || tiled) throw unsupported(`bpy.data.images.new(${float ? 'float_buffer' : stereo ? 'stereo3d' : 'tiled'}=True)`, 'Leave it out: the image has 8 bits a channel.');
+        const image = b.newImage(name);
+        image.width = Math.max(1, int(a[1], 'width'));
+        image.height = Math.max(1, int(a[2], 'height'));
+        image.alpha = !!alpha;
+        image.colorspace = isData ? 'Non-Color' : 'sRGB';
+        image.reload();
+        return image;
       }
       case 'materials':
         return b.newMaterial(name);
@@ -529,6 +550,7 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
           elements(o, 'vertices', o.data.vertCount, 'MeshVertex', {
             add: (a) => {
               for (let i = int(a[0], 'count'); i > 0; i--) o.data.co.push(0, 0, 0);
+              o.data.fitColors();
             }
           }),
         edges: (o) =>
@@ -560,6 +582,42 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
                 if (i < 0 || i >= data.uvLayers.length) throw new BpyError('ValueError', 'Unable to remove UV layer');
                 data.uvLayers.splice(i, 1);
                 if (data.activeUv >= i && data.activeUv > 0) data.activeUv--;
+              }
+            }
+          });
+        },
+        color_attributes: (o) => {
+          const { data } = o;
+          const ref = (i: number) => (i < data.colors.length ? s.ref(o, 'ColorAttribute', i) : null);
+          return places(data.colors.length, o, 'ColorAttribute', {
+            key: (i) => data.colors[i]?.name ?? '',
+            ops: {
+              new: (a) => {
+                for (const [i, name] of ['name', 'type', 'domain'].entries()) if (a[i] === undefined || a[i] === null) throw new BpyError('TypeError', `AttributeGroupMesh.new(): required parameter "${name}" not specified`);
+                const type = str(a[1], 'type');
+                const domain = str(a[2], 'domain');
+                if (type !== 'FLOAT_COLOR' && type !== 'BYTE_COLOR') throw unsupported(`color_attributes.new(type='${type}')`, "Use type='FLOAT_COLOR' or 'BYTE_COLOR'.");
+                if (domain !== 'POINT' && domain !== 'CORNER') throw unsupported(`color_attributes.new(domain='${domain}')`, "Use domain='POINT' or 'CORNER'.");
+                data.colors.push(newColors(data, free(str(a[0], 'name') || 'Attribute', (n) => [...data.colors, ...data.uvLayers].some((c) => c.name === n)), type, domain));
+                return ref(data.colors.length - 1);
+              },
+              remove: (_a, raw) => {
+                const i = itemOf(raw[0], 'ColorAttribute');
+                if (i < 0 || i >= data.colors.length) throw new BpyError('RuntimeError', 'Error: Attribute not found in this group');
+                data.colors.splice(i, 1);
+                for (const k of ['activeColor', 'renderColor'] as const) if (data[k] >= i && data[k] > 0) data[k]--;
+              },
+              active_color: () => ref(data.activeColor),
+              active_color_index: () => (data.colors.length ? data.activeColor : -1),
+              active_color_name: () => data.colors[data.activeColor]?.name ?? '',
+              render_color_index: () => (data.colors.length ? data.renderColor : -1),
+              default_color_name: () => data.colors[data.renderColor]?.name ?? '',
+              set: (a, raw) => {
+                const name = str(a[0], 'name');
+                const i = name === 'active_color' ? itemOf(raw[1], 'ColorAttribute') : name.endsWith('_name') ? data.colors.findIndex((c) => c.name === a[1]) : int(a[1], name);
+                if (i < 0 || i >= data.colors.length) return;
+                if (name.startsWith('active')) data.activeColor = i;
+                else data.renderColor = i;
               }
             }
           });
@@ -663,6 +721,111 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
 
     MeshUVLoop: { props: { uv: uv((o, j) => o.data.uvLayers[j]?.uv) } } satisfies Struct<Mesh>,
 
+    ColorAttribute: {
+      type: (o, p) => (o.data.colors[p.i]?.type === 'BYTE_COLOR' ? 'ByteColorAttribute' : 'FloatColorAttribute'),
+      props: {
+        name: {
+          get: (o, p) => o.data.colors[p.i]?.name ?? '',
+          set: (o, v, p) => {
+            const c = o.data.colors[p.i];
+            if (c) c.name = str(v, p.what);
+          }
+        },
+        data_type: { get: (o, p) => o.data.colors[p.i]?.type },
+        domain: { get: (o, p) => o.data.colors[p.i]?.domain }
+      },
+      lists: {
+        data: (o, p) => {
+          const c = o.data.colors[p.i];
+          if (!c) return undefined;
+          const srgbOf = (a: unknown): boolean => {
+            if (a !== 'color' && a !== 'color_srgb') throw missing('FloatColorAttributeValue', String(a));
+            return a === 'color_srgb';
+          };
+          return {
+            size: c.v.length / 4,
+            item: (i) => s.ref(o, 'ColorAttributeValue', i, p.i),
+            ops: {
+              foreach_get: (a) => (srgbOf(a[0]) ? c.v.map((x, i) => (i % 4 === 3 ? x : f32(toSrgb(x)))) : c.v),
+              foreach_set: (a) => {
+                const srgb = srgbOf(a[0]);
+                const v = Array.isArray(a[1]) ? a[1].map((x) => num(x, 'color')) : [];
+                if (v.length !== c.v.length) throw new BpyError('RuntimeError', 'internal error setting the array');
+                c.v = Array.from({ length: v.length / 4 }, (_, i) => keptColor(c.type, v.slice(i * 4, i * 4 + 4), srgb)).flat();
+              }
+            }
+          };
+        }
+      }
+    } satisfies Struct<Mesh>,
+
+    ColorAttributeValue: {
+      type: (o, p) => (o.data.colors[p.j]?.type === 'BYTE_COLOR' ? 'ByteColorAttributeValue' : 'FloatColorAttributeValue'),
+      props: { color: attributeColor(false), color_srgb: attributeColor(true) }
+    } satisfies Struct<Mesh>,
+
+    Image: {
+      props: {
+        ...idProps,
+        size: { get: (o) => s.math('Array', [o.width, o.height]) },
+        channels: always(4),
+        depth: { get: (o) => (o.alpha ? 32 : 24) },
+        is_float: always(false),
+        has_data: always(true),
+        is_dirty: { get: (o) => o.dirty },
+        source: { get: (o) => (o.packed ? 'FILE' : 'GENERATED') },
+        type: { get: (o) => (o.packed ? 'IMAGE' : 'UV_TEST') },
+        file_format: {
+          get: () => 'PNG',
+          set: (_o, v) => {
+            const f = str(v, ASSIGN);
+            if (f !== 'PNG') throw unsupported(`image.file_format = '${f}'`, "Leave it 'PNG': the glTF file holds its images as PNG.");
+          }
+        },
+        alpha_mode: onlyAs('image.alpha_mode', 'STRAIGHT', "Leave it 'STRAIGHT'."),
+        colorspace_settings: { get: (o) => s.ref(o, 'ColorManagedInputColorspaceSettings') },
+        packed_file: { get: (o) => (o.packed ? s.ref(o, 'PackedFile') : null) }
+      },
+      methods: {
+        ...customProps,
+        copy: (o) => {
+          const copy = copyInto(o, s.blend.newImage(o.name));
+          copy.reload();
+          return s.id(copy);
+        },
+        pack: (o) => {
+          o.packed = o.alpha ? o.pixels.slice() : o.pixels.map((x, i) => (i % 4 === 3 ? 255 : x));
+          o.dirty = false;
+        },
+        update: nothing,
+        // The pixels as bytes, whose floats Python has as an array
+        pixels_get: (o) => toBase64(new Uint8Array(Float32Array.from(o.pixels, (x) => x / 255).buffer)),
+        pixels_set: (o, a) => {
+          const v = new Float32Array(fromBase64(str(a[0], 'pixels')).buffer);
+          o.pixels = Uint8Array.from(v, (x) => Math.round(f32(Math.min(1, Math.max(0, x)) * 255)));
+          o.dirty = true;
+        },
+        ...Object.fromEntries(['save', 'save_render', 'reload', 'scale'].map((k) => [k, () => {
+          throw unsupported(`Image.${k}()`, k === 'scale' ? 'Make the image at the size it needs.' : 'export_scene.gltf writes the images its materials use into the file.');
+        }]))
+      }
+    } satisfies Struct<Image>,
+
+    ColorManagedInputColorspaceSettings: {
+      props: {
+        name: {
+          get: (o) => o.colorspace,
+          set: (o, v) => {
+            if (v !== 'sRGB' && v !== 'Non-Color') throw unsupported(`colorspace_settings.name = ${JSON.stringify(v)}`, "Use 'sRGB' for colors and 'Non-Color' for data.");
+            o.colorspace = v;
+            o.reload();
+          }
+        }
+      }
+    } satisfies Struct<Image>,
+
+    PackedFile: { props: { size: { get: (o) => o.packed?.length ?? 0 } } } satisfies Struct<Image>,
+
     Material: {
       props: {
         ...idProps,
@@ -762,7 +925,7 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
             return s.ref(o, 'ColorRamp');
           }
         },
-        ...nodeSettings()
+        ...nodeSettings(s)
       },
       lists: { inputs: (o) => sockets(o, o.kind.inputs, 0), outputs: (o) => sockets(o, o.kind.outputs, 1) }
     } satisfies Struct<ShaderNode>,
@@ -781,16 +944,16 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
           get: (o, p) => {
             const k = socket(o, p);
             if (k?.d === undefined) throw missing(socketType(k), p.name);
-            const v = p.j === 1 ? k.d : o.inputs.get(k.id);
+            const v = p.j === 1 ? o.outputValue(k.id) : o.inputs.get(k.id);
             if (v === undefined) throw missing(socketType(k), p.name);
             return Array.isArray(v) ? s.math(v.length === 3 && k.t !== 'RGBA' ? 'Vector' : 'Array', v, [p.ref, p.name]) : v;
           },
           set: (o, v, p) => {
             const k = socket(o, p);
-            if (!k || p.j === 1) return;
-            const old = o.inputs.get(k.id);
+            if (!k) return;
+            const old = p.j === 1 ? o.outputValue(k.id) : o.inputs.get(k.id);
             if (old === undefined) throw missing(socketType(k), p.name);
-            o.inputs.set(k.id, Array.isArray(old) ? floats(v, old.length, ASSIGN) : typeof old === 'boolean' ? bool(v, p.what, p.float) : typeof old === 'string' ? str(v, p.what) : k.t === 'INT' ? int(v, p.what, p.float) : f32(num(v, p.what)));
+            (p.j === 1 ? o.outputs : o.inputs).set(k.id, Array.isArray(old) ? floats(v, old.length, ASSIGN) : typeof old === 'boolean' ? bool(v, p.what, p.float) : typeof old === 'string' ? str(v, p.what) : k.t === 'INT' ? int(v, p.what, p.float) : f32(num(v, p.what)));
           }
         }
       }
@@ -1123,7 +1286,8 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
         to_mesh: (o, a, kw) => {
           const me = a[0] ?? kw.mesh;
           if (!(me instanceof Mesh)) throw new BpyError('TypeError', 'to_mesh(mesh): expected a Mesh');
-          me.data = o.toMesh();
+          const { activeColor, renderColor } = me.data;
+          me.data = Object.assign(o.toMesh(), { activeColor, renderColor });
         },
         from_mesh: (o, a, kw) => {
           const me = a[0] ?? kw.mesh;
@@ -1358,6 +1522,7 @@ function fromPydata(me: MeshData, verts: unknown, edges: unknown, faces: unknown
     })
   );
   if (shadeFlat) me.sharpFace = me.sharpFace.map(() => true);
+  me.fitColors();
   if (fs.length) me.calcEdges();
 }
 
@@ -1431,7 +1596,7 @@ function bmVolume(bm: BMesh, signed: boolean): number {
 }
 
 /** The settings of every node type (shader-nodes.json): each node answers those of its own type */
-function nodeSettings(): Props<ShaderNode> {
+function nodeSettings(s: Session): Props<ShaderNode> {
   const names = new Set(Object.values(NODE_TYPES).flatMap((k) => Object.keys(k?.props ?? {})));
   return Object.fromEntries(
     [...names].map((k): [string, Prop<ShaderNode>] => [
@@ -1440,12 +1605,12 @@ function nodeSettings(): Props<ShaderNode> {
         get: (o) => {
           if (!o.props.has(k)) throw missing(o.idname, k);
           const v = o.props.get(k);
-          return typeof v === 'number' || typeof v === 'string' || typeof v === 'boolean' ? v : null;
+          return v instanceof ID ? s.id(v) : typeof v === 'number' || typeof v === 'string' || typeof v === 'boolean' ? v : null;
         },
         set: (o, v, { what }) => {
           const p = o.kind.props[k];
           if (!p) throw missing(o.idname, k);
-          o.props.set(k, p.t === 'enum' ? enumOf(v, p.items ?? [], ASSIGN) : p.t === 'bool' ? bool(v, what) : p.t === 'int' ? int(v, what) : f32(num(v, what)));
+          o.props.set(k, p.t === 'enum' ? enumOf(v, p.items ?? [], ASSIGN) : p.t === 'string' ? str(v, what) : p.t === 'image' ? pointer(v, Image, 'Image', what) : p.t === 'bool' ? bool(v, what) : p.t === 'int' ? int(v, what) : f32(num(v, what)));
         }
       }
     ])

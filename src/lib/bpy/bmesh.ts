@@ -3,6 +3,7 @@
 // the edges and faces that use it, so what meets at an element is found without going through the whole mesh, and is
 // given in the order of the slots
 import { add, at, cross, dot, f32, length, normalize, scale, sub, transformPoint, type Mat4, type Vec3 } from './math';
+import { colorLayers, layersOf, restoreColors, type ColorAttribute } from './colors';
 import { MeshData } from './mesh';
 import { BpyError } from './scene';
 
@@ -106,9 +107,16 @@ export class BMesh {
   readonly edges = new Pool<BMEdge>();
   readonly faces = new Pool<BMFace>();
   uvLayers: string[] = [];
+  /** The color attributes; their values go with the corners, beside the UVs */
+  colors: Omit<ColorAttribute, 'v'>[] = [];
   freed = false;
   /** The sequences whose index table is current (ensure_lookup_table) */
   lookup = new Set<string>();
+
+  /** What each corner holds two numbers of: the UV maps, and the halves of the colors */
+  get cornerLayers(): string[] {
+    return [...this.uvLayers, ...this.colors.flatMap(layersOf)];
+  }
 
   check(): void {
     if (this.freed) throw new BpyError('ReferenceError', 'BMesh data of type BMesh has been removed');
@@ -153,7 +161,7 @@ export class BMesh {
     }
     const f = this.faces.add(new BMFace(this, [...verts]));
     for (const v of verts) v.faces.push(f);
-    for (const l of this.uvLayers) f.uv.set(l, Array.from({ length: verts.length * 2 }, () => 0));
+    for (const l of this.cornerLayers) f.uv.set(l, Array.from({ length: verts.length * 2 }, () => 0));
     f.normal = this.calcNormal(f);
     return f;
   }
@@ -267,7 +275,7 @@ export class BMesh {
       m.edges.push(e.v1.index, e.v2.index);
       m.sharpEdge.push(!e.smooth);
     });
-    m.uvLayers = this.uvLayers.map((name) => ({ name, uv: [] }));
+    m.uvLayers = this.cornerLayers.map((name) => ({ name, uv: [] }));
     this.faces.all.forEach((f, i) => {
       f.index = i;
       m.loopStart.push(m.loopVert.length);
@@ -277,6 +285,7 @@ export class BMesh {
       m.materialIndex.push(f.materialIndex);
       for (const l of m.uvLayers) l.uv.push(...(f.uv.get(l.name) ?? Array.from({ length: f.verts.length * 2 }, () => 0)));
     });
+    if (this.colors.length) restoreColors(m, this.colors);
     return m;
   }
 
@@ -286,6 +295,8 @@ export class BMesh {
     for (let i = 0; i < m.vertCount; i++) vs.push(this.newVert(m.vert(i)));
     vs.forEach((v, i) => (v.select = m.select?.vert[i] ?? true));
     for (const l of m.uvLayers) if (!this.uvLayers.includes(l.name)) this.uvLayers.push(l.name);
+    for (const { name, type, domain } of m.colors) if (!this.colors.some((c) => c.name === name)) this.colors.push({ name, type, domain });
+    const layers = [...m.uvLayers, ...colorLayers(m)];
     for (let e = 0; e < m.edges.length / 2; e++) {
       const a = vs[at(m.edges, e * 2)];
       const b = vs[at(m.edges, e * 2 + 1)];
@@ -300,7 +311,7 @@ export class BMesh {
       face.select = m.select?.face[f] ?? true;
       face.materialIndex = at(m.materialIndex, f);
       const s = at(m.loopStart, f);
-      for (const l of m.uvLayers) face.uv.set(l.name, l.uv.slice(s * 2, (s + at(m.loopTotal, f)) * 2));
+      for (const l of layers) face.uv.set(l.name, l.uv.slice(s * 2, (s + at(m.loopTotal, f)) * 2));
     }
   }
 

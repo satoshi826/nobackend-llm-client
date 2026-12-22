@@ -2,6 +2,7 @@
 // Pyodide; installBpy puts the Python modules in its filesystem and the core where they reach it (_bpy_core)
 import { Session } from './api';
 import { isManifoldLib, setManifold, type ManifoldLib } from './mod-boolean';
+import { setZlib, type ZlibHost } from './png';
 import rt from './python/_bpy_rt.py?raw';
 import mathutils from './python/mathutils/__init__.py?raw';
 import mathutilsBvhtree from './python/mathutils/bvhtree.py?raw';
@@ -21,7 +22,7 @@ import bmeshTypes from './python/bmesh/types.py?raw';
 export { Session };
 
 /** What installBpy needs of a Pyodide */
-export interface PyodideLike {
+export interface PyodideLike extends ZlibHost {
   registerJsModule(name: string, module: object): void;
   FS: { mkdirTree(path: string): void; writeFile(path: string, data: string): void };
 }
@@ -56,6 +57,7 @@ export type { ManifoldLib };
  */
 export function installBpy(py: PyodideLike, manifold?: ManifoldLib): Session {
   if (manifold) setManifold(manifold);
+  setZlib(py);
   const session = new Session();
   py.registerJsModule('_bpy_core', { call: (name: string, payload: string) => session.call(name, payload), take_files: () => session.takeFiles() });
   for (const dir of ['bpy', 'bmesh', 'mathutils']) py.FS.mkdirTree(`${BPY_PATH}/${dir}`);

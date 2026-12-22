@@ -41,6 +41,7 @@ const INSTEAD: Record<string, string | undefined> = {
   'Mesh.normals_split_custom_set_from_vertices': 'Use shade_smooth, set_sharp_from_angle or edge.use_edge_sharp.',
   'Mesh.shape_keys': 'Write the final vertex positions into the mesh.',
   'Context.temp_override': 'Set what the operator reads instead: view_layer.objects.active and select_set.',
+  'BlendDataImages.load': 'Make the picture in the script: bpy.data.images.new(name, width, height) and image.pixels.foreach_set(values).',
   'BlendData.armatures': 'Animate objects instead: parent the parts to empties and give those keyframes.',
   'BlendData.node_groups': 'Build the shape with bmesh or modifiers, and put the nodes in the material itself.',
   'BlendData.textures': 'Move the vertices with mathutils.noise instead of a texture.',
@@ -70,5 +71,5 @@ const COLLECTIONS: Record<string, string | undefined> = {
 export function missingOp(owner: string, name: string, op: string, supported: string[]): BpyError {
   const type = owner === 'BlendData' ? `BlendData${name.charAt(0).toUpperCase()}${name.slice(1)}` : (COLLECTIONS[`${owner}.${name}`] ?? '');
   if (!blenderHas(type, op)) return new BpyError('AttributeError', `bpy_prop_collection: attribute "${op}" not found`);
-  return unsupported(`${type}.${op}`, `${type} has here: ${supported.length ? supported.join(', ') : 'only its items'}.`);
+  return unsupported(`${type}.${op}`, INSTEAD[`${type}.${op}`] ?? `${type} has here: ${supported.length ? supported.join(', ') : 'only its items'}.`);
 }

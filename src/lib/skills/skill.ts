@@ -165,7 +165,7 @@ export function skillCatalog(list: Pick<Skill, 'name' | 'description'>[]): strin
   if (!list.length) return '';
   return [
     '## Skills',
-    'These skills are step-by-step guides for tasks. When a request matches one, load its instructions with load_skill before you start, and follow them. If none fits, you do not need one. Each skill is the folder /skills/<name>/ (its SKILL.md and files).',
+    'These skills are guides to particular tasks. When a request matches one, load it with load_skill before you start, and follow it; many requests need none. Each is the folder /skills/<name>/ (its SKILL.md and other files).',
     '',
     ...list.map((s) => `- ${s.name}: ${s.description.replace(/\s+/g, ' ')}`)
   ].join('\n');

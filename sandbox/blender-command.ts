@@ -2,7 +2,7 @@
 // does, it takes its arguments in order: a .gltf or .glb opens as the main file (with no file, Blender's startup
 // scene: Cube, Camera, Light), each --python script runs on what is open, --python-expr runs code. The main file is
 // glTF: bpy.ops.wm.save_mainfile() writes it. A run ends with one line on the scene (not Blender's: docs/bpy.md), and
-// with one more when its changes are not saved.
+// with one more when its changes are in no file it was to leave them in.
 import type { Command, CommandContext } from '../src/lib/shell/types';
 import { resolvePath } from '../src/lib/shell/args';
 import { gather, stdinOf } from './code-command';
@@ -27,7 +27,7 @@ bpy.ops.wm.save_mainfile() saves it; bpy.ops.export_scene.gltf(filepath=...) wri
 export type Action = { kind: 'open' | 'file' | 'expr'; value: string };
 
 export function blenderCommand(host: PythonHost): Command {
-  return { name: 'blender', summary: 'Blender 5.3 in background (-b): open a .gltf/.glb, run a bpy script on it (--python), save with bpy.ops.wm.save_mainfile()', usage: BLENDER_USAGE, run: (ctx) => blender(ctx, host) };
+  return { name: 'blender', summary: 'Blender 5.3 in background (-b): open a .gltf/.glb, run a bpy script on it (--python), save with bpy.ops.wm.save_mainfile()', usage: BLENDER_USAGE, ownHelp: true, run: (ctx) => blender(ctx, host) };
 }
 
 async function blender(ctx: CommandContext, host: PythonHost): Promise<number> {
@@ -91,7 +91,7 @@ async function blender(ctx: CommandContext, host: PythonHost): Promise<number> {
 
 /** The Python that does what Blender does with its arguments, in order */
 export function driver(actions: Action[], exitCode: number | undefined, argv: string[]): string {
-  return `import sys, runpy, traceback
+  return `import os, sys, runpy, traceback
 import bpy
 sys.argv = ${JSON.stringify(argv)}
 print("Blender 5.3.0")
@@ -113,7 +113,9 @@ for _kind, _value in ${JSON.stringify(actions.map((a) => [a.kind, a.value]))}:
             sys.exit(_exit)
 import _bpy_rt
 print(_bpy_rt.call("scene_summary"))
-if bpy.data.is_dirty:
+# An export made after the last change has it all; with a main file open, only one over that file updates it
+_exported = [os.path.abspath(p) for p in _bpy_rt.call("exported")]
+if bpy.data.is_dirty and not (os.path.abspath(bpy.data.filepath) in _exported if bpy.data.filepath else _exported):
     if bpy.data.filepath:
         print("blender: the changes are not saved; bpy.ops.wm.save_mainfile() saves them to " + bpy.data.filepath, file=sys.stderr)
     else:

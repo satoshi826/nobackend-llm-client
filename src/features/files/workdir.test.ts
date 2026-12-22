@@ -158,7 +158,7 @@ describe('working folder', () => {
     const first = toolsFor(c);
     expect(first.names).toEqual(['write_file', 'fetch_file']);
     // Until then a relative path has nowhere to go: the refusal says how the first file makes the folder
-    await expect(first.run('write_file', { path: 'index.html', content: 'x' })).rejects.toMatchObject({ english: containing('write, copy or fetch its first file into /user/<folder>/<path> to make it') });
+    await expect(first.run('write_file', { path: 'index.html', content: 'x' })).rejects.toMatchObject({ english: containing('the first file you write, copy or fetch to /user/<folder>/<path> makes it') });
     await first.run('write_file', { path: '/user/Todo App/index.html', content: '<p>hi</p>' });
     expect(workDirOf('c1')).toBe('Todo App/');
     const next = toolsFor(c);

@@ -211,6 +211,13 @@ describe('bpy in python3 and blender', () => {
     expect(again.code).toBe(0);
     expect(again.out).toContain('2.0\n');
     expect(again.err).toBe('blender: the changes are not saved; bpy.ops.wm.save_mainfile() saves them to /user/w/s.gltf\n');
+    // An export after the last change has it all; one before it does not, nor does one beside the file that is open
+    const change = 'import bpy\nbpy.data.objects["Cube"].location.y = 1\n';
+    const exported = (path: string) => `bpy.ops.export_scene.gltf(filepath="${path}")\nprint(len(bpy.context.object.evaluated_get(bpy.context.evaluated_depsgraph_get()).data.vertices))\n`;
+    const said = async (value: string, open = false) => (await run(code(driver([...(open ? [{ kind: 'open', value: '/user/w/s.gltf' } as const] : []), { kind: 'expr', value }], 7, ['blender'])), { files })).err;
+    expect(await said(change + exported('/user/w/m.glb'))).toBe('');
+    expect(await said(change + exported('/user/w/m.glb') + change)).toContain('the changes are not saved');
+    expect(await said(change + exported('/user/w/m.glb'), true)).toContain('the changes are not saved');
     const failing = await run(code(driver([{ kind: 'expr', value: 'raise ValueError("no")' }], 7, ['blender'])));
     expect(failing.code).toBe(7);
     expect(failing.err).toContain('ValueError: no');

@@ -166,9 +166,9 @@ export async function listModels(i: ListModelsInput): Promise<string> {
 export function makeListModelsTool(): Tool<ListModelsInput> {
   const providers = enabledProviders.value.map((p) => p.id);
   const a = args(LIST_MODELS, {
-    query: optional(string({ description: 'Words that must all appear in the id, name, description or family' })),
+    query: optional(string({ description: 'Words that must all be in the id, name, description or family.' })),
     kind: optional(oneOf(KINDS)),
-    capability: optional(oneOf(CAPABILITIES, { description: 'image_references: images to draw from; style_references: images of a style; first_frame: a video from an image' })),
+    capability: optional(oneOf(CAPABILITIES, { description: 'image_references: makes an image from other images; style_references: takes the style of other images; first_frame: makes a video from an image.' })),
     provider: optional(providers.length ? oneOf(providers) : string())
   });
   return {
@@ -176,7 +176,7 @@ export function makeListModelsTool(): Tool<ListModelsInput> {
     get label() {
       return t('listModels');
     },
-    description: `Lists the models this app can use now, one line each with its prices, context length, capabilities, release date and privacy, at most ${MAX_MODELS}; narrow with the arguments, all optional. Call it when the user asks which model to use, or about models' prices or features.`,
+    description: `List the models this app can use now, each with its price, context length, capabilities, release date and privacy: at most ${MAX_MODELS}, so narrow them with the arguments. Use it when the user asks which model to use, or about models' prices or features.`,
     parameters: a.schema,
     risk: 'read',
     defaultPermission: 'allow',

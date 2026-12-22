@@ -2,12 +2,13 @@
 // references to what lives here; reading or writing a property, calling a method or an operator is one call. What each
 // type has is in structs.ts, the operators in operators.ts. Everything not there fails with the error Blender would
 // give for a name it lacks, or with "not supported" for a name Blender has and this does not
+import { animator } from './animation';
 import { BMEdge, BMesh, BMFace, BMVert, type BMElem } from './bmesh';
 import type { MeshData } from './mesh';
 import { runBmeshOp, runOperator } from './operators';
-import { missing } from './rna';
+import { isBlenderType, missing, missingOp } from './rna';
 import { sceneSummary } from './roundtrip';
-import { BpyError, ID, ID_TYPES, isIdKind, Obj, type Blend } from './scene';
+import { BpyError, ID, ID_TYPES, isIdKind, Obj, unsupported, type Blend } from './scene';
 import { factorySettings } from './startup';
 import { structs, type List, type Place, type Struct } from './structs';
 import { ASSIGN, isRecord, pointer, refOf, str, type Ref } from './values';
@@ -21,6 +22,9 @@ interface MathValue {
   order?: string;
 }
 
+/** Methods scripts look at the result with, which change nothing a file holds */
+const READS = new Set(['evaluated_get', 'to_mesh', 'to_mesh_clear', 'free', 'select_get', 'hide_get', 'visible_get', 'calc_loop_triangles', 'calc_volume', 'calc_area', 'calc_length', 'calc_center_median', 'calc_center_bounds', 'evaluate', 'range']);
+
 export class Session {
   blend: Blend = factorySettings(false);
   /** Files written by export_scene.gltf and save_mainfile, for the host to put where they go */
@@ -28,10 +32,14 @@ export class Session {
   /** The file the session was opened from (save_mainfile writes it) */
   mainfile = '';
   dirty = false;
+  /** The files export_scene.gltf wrote since the last change: what they hold is not lost */
+  exported: string[] = [];
   /** Lines for the script's output: what an operator could not do in full (Blender prints these as warnings) */
   messages: string[] = [];
   /** What evaluated_depsgraph_get gives: one for the session */
   readonly depsgraph = { depsgraph: true };
+  /** What a script sets of bpy.context.preferences: nothing here reads it, as Blender without its window does not */
+  readonly preferences = { interpolation: 'BEZIER' };
   /** The paths of every file written in this session */
   private wrote: string[] = [];
   private handles = new Map<number, object>();
@@ -96,12 +104,17 @@ export class Session {
       case 'get':
         return this.get(refArg(a0), str(a1, 'name'));
       case 'set':
-        return this.set(refArg(a0), str(a1, 'name'), a2);
+        return this.set(refArg(a0), str(a1, 'name'), a2, a3 === true);
       case 'call':
         return this.method(refArg(a0), str(a1, 'name'), Array.isArray(a2) ? a2 : [], isRecord(a3) ? a3 : {});
       case 'coll':
         return this.collection(refArg(a0), str(a1, 'name'), str(a2, 'op'), Array.isArray(a3) ? a3 : []);
+      case 'coll_has':
+        this.listOp(refArg(a0), str(a1, 'name'), str(a2, 'op'));
+        return null;
       case 'op':
+        // Opening another file does not need this one's objects in place
+        if (!str(a0, 'op').startsWith('wm.')) this.update();
         return runOperator(this, str(a0, 'op'), isRecord(a1) ? a1 : {});
       case 'bmesh_new':
         return this.ref(new BMesh(), 'BMesh');
@@ -113,9 +126,17 @@ export class Session {
         return this.contextSet(str(a0, 'name'), a1);
       case 'data': {
         const kind = str(a0, 'kind');
-        if (!isIdKind(kind)) throw missing('BlendData', kind);
+        if (!isIdKind(kind)) throw missing('BlendData', kind, Object.keys(ID_TYPES));
         return { $r: { h: 0, t: 'BlendData' }, kind };
       }
+      case 'missing':
+        throw missing(str(a0, 'type'), str(a1, 'name'), Array.isArray(a2) ? a2.map(String) : []);
+      case 'missing_type': {
+        const type = str(a0, 'name');
+        throw isBlenderType(type) ? unsupported(`bpy.types.${type}`, 'Nothing here is of this type.') : new BpyError('AttributeError', `module 'bpy.types' has no attribute '${type}'`);
+      }
+      case 'exported':
+        return this.exported;
       case 'scene_summary':
         return sceneSummary(this, this.wrote);
       case 'take_messages': {
@@ -131,24 +152,31 @@ export class Session {
   private get(ref: Ref, name: string): unknown {
     const target = this.resolve(ref);
     const prop = this.struct(ref).props?.[name];
-    if (!prop) throw missing(this.type(ref, target), name);
+    if (!prop) throw this.missing(ref, target, name);
     return prop.get(target, this.place(ref, target, name));
   }
-  private set(ref: Ref, name: string, v: unknown): void {
+  private set(ref: Ref, name: string, v: unknown, float: boolean): void {
     const target = this.resolve(ref);
     const prop = this.struct(ref).props?.[name];
-    if (!prop) throw missing(this.type(ref, target), name);
+    if (!prop) throw this.missing(ref, target, name);
     if (!prop.set) throw new BpyError('AttributeError', `bpy_struct: attribute "${name}" from "${this.type(ref, target)}" is read-only`);
-    prop.set(target, this.arg(v), this.place(ref, target, name));
+    prop.set(target, this.arg(v), { ...this.place(ref, target, name), float });
     this.touch();
   }
   private method(ref: Ref, name: string, args: unknown[], kw: Record<string, unknown>): unknown {
     const target = this.resolve(ref);
     const run = this.struct(ref).methods?.[name];
-    if (!run) throw missing(this.type(ref, target), name);
+    if (!run) throw this.missing(ref, target, name);
     const out = run(target, args.map((a) => this.arg(a)), Object.fromEntries(Object.entries(kw).map(([k, v]) => [k, this.arg(v)])));
+    const { exported } = this;
     this.touch();
+    if (READS.has(name)) this.exported = exported;
     return out;
+  }
+  /** The error for a name the type has not here, which may have others */
+  private missing(ref: Ref, target: unknown, name: string): BpyError {
+    const { props = {}, methods = {}, lists = {} } = this.struct(ref);
+    return missing(this.type(ref, target), name, [...Object.keys(props), ...Object.keys(methods).filter((k) => !k.startsWith('prop_') && !k.startsWith('seq_')), ...Object.keys(lists)]);
   }
   private struct(ref: Ref): Struct<unknown> {
     return this.structs[ref.t] ?? {};
@@ -198,12 +226,16 @@ export class Session {
         if (!list.key) throw new BpyError('TypeError', `bpy_prop_collection.__contains__: ${this.type(ref, this.owner(ref))}.${name} does not support string lookups`);
         return find(list, str(a[0], 'key')) >= 0;
       default: {
-        const run = list.ops?.[op];
-        if (!run) throw missing(`bpy_prop_collection (${name})`, op);
+        const run = this.listOp(ref, name, op, list);
         this.touch();
         return run(a, raw);
       }
     }
+  }
+  private listOp(ref: Ref, name: string, op: string, { ops = {} } = this.list(ref, name)): NonNullable<List['ops']>[string] {
+    const run = ops[op];
+    if (!run) throw missingOp(ref.t, name, op, Object.keys(ops));
+    return run;
   }
   /** What a collection is of: nothing for one of bpy.data */
   private owner(ref: Ref): object | null {
@@ -213,8 +245,15 @@ export class Session {
     const make = this.struct(ref).lists?.[name];
     const target = this.owner(ref);
     const list = make?.(target, this.place(ref, target, name));
-    if (!list) throw missing(this.type(ref, target), name);
+    if (!list) throw this.missing(ref, target, name);
     return list;
+  }
+
+  /** Puts the animated objects where they are at the current frame, when that may have changed (Blender's view_layer.update) */
+  update(): void {
+    const { scene, objects, stale } = this.blend;
+    if (stale) animator(objects)(scene.frameCurrent + scene.subframe);
+    this.blend.stale = false;
   }
 
   /** Normals of a mesh a script reads one by one: kept until something may have changed */
@@ -230,6 +269,7 @@ export class Session {
   /** The data may have changed: the file is not saved, and what was worked out from it no longer holds */
   touch(): void {
     this.dirty = true;
+    this.exported = [];
     this.normals.clear();
   }
 
@@ -257,9 +297,12 @@ export class Session {
         return this.id(b.activeCollection);
       case 'view_layer':
         return this.ref(b.viewLayer, 'ViewLayer');
+      case 'preferences':
+        return this.ref(this.preferences, 'Preferences');
       case 'mode':
         return b.mode === 'EDIT' ? 'EDIT_MESH' : 'OBJECT';
       case 'depsgraph':
+        this.update();
         return this.ref(this.depsgraph, 'Depsgraph');
       default:
         throw missing('Context', name);

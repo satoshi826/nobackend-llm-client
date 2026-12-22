@@ -291,7 +291,7 @@ function reportParts(folder: string) {
     .map((f) => parseReport(JSON.parse(readFileSync(join(folder, f), 'utf8'))));
   const ran = new Set(parts.flatMap((p) => p.flows));
   const missing = FLOWS.filter((f) => !ran.has(f.name)).map((f) => f.name);
-  for (const line of report(parts.flatMap((p) => p.findings), join(folder, 'a11y-report.json'), [...ran], !missing.length)) console.error(line);
+  for (const line of report(parts.flatMap((p) => p.findings), join(folder, 'a11y-report-all.json'), [...ran], !missing.length)) console.error(line);
   console.error(missing.length ? `No part ran ${missing.join(', ')}.` : `Every flow ran: ${ran.size} in ${parts.length} parts.`);
   if (missing.length) process.exitCode = 1;
 }

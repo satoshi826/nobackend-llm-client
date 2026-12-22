@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { changesNote, displayed, mergeScenes, sameObjects, sceneChanges, withDeclined } from './merge';
 import { MATERIAL_DEFAULTS } from './presets';
-import { EMPTY_SCENE, reachable, type MaterialValues, type SceneObject, type SceneState, type Vec3 } from './model';
+import { EMPTY_SCENE, PLAIN_OBJECT, reachable, type MaterialValues, type SceneObject, type SceneState, type Vec3 } from './model';
 
 const object = (name: string, translation: Vec3, materials: string[] = [], parent: string | null = null, children: string[] = []): SceneObject => ({
+  ...PLAIN_OBJECT,
   name,
   parent,
   children,

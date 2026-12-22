@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { cancel, commit, record, redo, replace, startHistory, undo } from './history';
-import { DEFAULT_SUN, EMPTY_SCENE, lensRadius, reachable, sunDirection, withoutObject, type MaterialValues, type SceneObject } from './model';
+import { DEFAULT_SUN, EMPTY_SCENE, PLAIN_OBJECT, lensRadius, reachable, sunDirection, withoutObject, type MaterialValues, type SceneObject } from './model';
 import { applyPreset, MATERIAL_DEFAULTS, presetOf, PRESETS } from './presets';
 import { added, NOTHING, only, toggled, within } from './selection';
 import { skyPicture } from './sky';
 import { toneMap } from './tone';
 
-const object = (parent: string | null, children: string[] = []): SceneObject => ({ name: 'x', parent, children, translation: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1], materials: [], mesh: true });
+const object = (parent: string | null, children: string[] = []): SceneObject => ({ ...PLAIN_OBJECT, name: 'x', parent, children, translation: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1], materials: [], mesh: true });
 
 describe('the scene model', () => {
   it('has in it only what its roots reach, and keeps a deleted object for undo', () => {

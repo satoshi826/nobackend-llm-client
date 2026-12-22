@@ -13,6 +13,7 @@ export function gltfCommand(engine: () => Promise<GltfEngine>): Command {
     name: 'gltf-transform',
     summary: 'inspect, center or copy a glTF model (.glb, .gltf)',
     usage: 'gltf-transform <inspect|center|copy> <input> [output] [--pivot center|above|below]',
+    ownHelp: true,
     async run(ctx) {
       let e: GltfEngine;
       try {

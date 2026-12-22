@@ -37,18 +37,18 @@ export const noSkillFile = (skill: string, inner: string) => new TranslatedError
 export const inWords = (xs: string[], last: 'and' | 'or') => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} ${last} ${xs.at(-1)}` : (xs[0] ?? ''));
 
 /**
- * What the sandbox reaches of the web, as a tool's description tells it: each choice of the setting, not the one made,
- * nor the sites allowed, so changing them leaves what was sent before as it was (a prompt cache keeps serving it); a
- * request refused is told in its error or the result
+ * What the sandbox reaches of the web, as a tool's description tells it: the setting as it is at first, not the one
+ * made, nor the sites allowed, so changing them leaves what was sent before as it was (a prompt cache keeps serving
+ * it); a request refused is told in its error or the result, with the setting that refused it
  */
 export const SANDBOX_WEB =
-  'what the user lets the sandbox reach (Settings → Running code): any https address, only the sites the user allows (the library CDNs, such as cdn.jsdelivr.net, unpkg.com and esm.sh, at first; the user is asked about another), or nothing';
+  'the https sites the user allows (Settings → Running code): at first the library CDNs, such as cdn.jsdelivr.net, unpkg.com and esm.sh. A request to another site fails, and the user is asked whether to allow it';
 
 /**
  * What a run or a page gets of a site that refuses the sandbox, in a build with a relay (lib/sandbox/client.ts,
  * refetchThrough); refetch: the build has one
  */
-export const refetchNote = (refetch: boolean) => (refetch ? " A GET to an https site that refuses browsers (CORS) is fetched again through the app's fetch page, which asks the user while the request waits." : '');
+export const refetchNote = (refetch: boolean) => (refetch ? " A GET that a site refuses to browsers (CORS) is fetched again through the app, which asks the user while the request waits." : '');
 
 /**
  * What the model is told of the sites a run or a tried page asked for that are not allowed, and of the user's answer;

@@ -14,16 +14,16 @@ function saveAt(c: ToolContext, path: string) {
   return w;
 }
 
-/** fetch_file */
-export function fetchTool(c: ToolContext): Tool<{ url: string; path?: string }> {
+/** fetch_file. sees: the conversation's model sees images */
+export function fetchTool(c: ToolContext, sees: boolean): Tool<{ url: string; path?: string }> {
   const a = args(FETCH_FILE, {
     url: string({ description: 'The file\'s https address.' }),
-    path: optional(string({ description: 'Optional. Where to save it; default: its own name, at the top of the working folder.' }))
+    path: optional(string({ description: 'Where to save it; default its own name, at the top of the working folder. Needed while there is no working folder.' }))
   });
   return {
     name: FETCH_FILE,
     label: t('tool.fetch'),
-    description: `Save a file of any type from an https address into the working folder, as it is. Use it to keep a file, or a page's HTML when you need its markup (to write or test a scraper). With no network in the sandbox, it saves a library a page needs, from cdn.jsdelivr.net, unpkg.com or cdnjs.cloudflare.com at an exact version (name@1.2.3).`,
+    description: "Save a file of any type from an https address into the working folder, as it is. Use it to keep a file, or to get a page's HTML when you need its markup (to write or test a scraper). It also works when the sandbox has no network: save a library a page needs from a CDN, such as cdn.jsdelivr.net, at an exact version (name@1.2.3).",
     parameters: a.schema,
     risk: 'network',
     defaultPermission: FILE_TOOLS_DEFAULT,
@@ -46,7 +46,7 @@ export function fetchTool(c: ToolContext): Tool<{ url: string; path?: string }> 
       const f = await c.deps.fetch(i.url, ctx.signal, w && { path: rest ?? w.inner, makes: w.makes });
       const saved = `Saved ${c.shown(f)} from ${i.url} (${f.mime}, ${f.bytes} bytes).`;
       const next =
-        f.kind === 'text' || f.kind === 'pdf' ? ' Read it with read_file.' : f.kind === 'image' ? ' It is shown to the user in the Files tab; you cannot see it.' : ' It is not text, so you cannot read it; it is kept for the user.';
+        f.kind === 'text' || f.kind === 'pdf' ? ' Read it with read_file.' : f.kind === 'image' ? ` The user sees it in the Files tab${sees ? '; read_file shows it to you' : ', but you cannot see it'}.` : ' It is not text: read_file cannot read it, but commands in bash can work on it.';
       return { content: saved + next, details: changed(f) };
     }
   };

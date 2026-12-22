@@ -142,34 +142,34 @@ export function previewTool(
     name: PREVIEW_PAGE,
     label: t('tool.preview'),
     description:
-      "Open an .html page of the working folder as the user would see it, in the sandbox, and get back its console output, its errors (exceptions, files that did not load, anything the sandbox blocked) and the text it shows. Use it after writing or changing a page, and fix what it reports before telling the user the page works.",
+      "Open an .html page of the working folder as the user would see it, in the sandbox, and get its console output, its errors (exceptions, files that did not load, what the sandbox blocked) and the text it shows. Use it after writing or changing a page, and fix what it reports before you tell the user the page works.",
     args: args(
       PREVIEW_PAGE,
       {
         path: string({ description: 'The page\'s path, e.g. "index.html".' }),
-        wait_ms: optional(number({ description: 'Optional. Ms to let the page run before reading it; default 1500, at most 10000.' })),
+        wait_ms: optional(number({ description: 'Milliseconds the page runs before it is read; default 1500, at most 10000.' })),
         script: optional(
           string({
-            description: `Optional. JavaScript run on the page after the wait, as the body of an async function (at most ${SCRIPT_MS / 1000} s); you get what it returns. E.g. "document.querySelector('#add').click(); return document.querySelectorAll('li').length;"`
+            description: `JavaScript to run on the page after the wait, as the body of an async function (at most ${SCRIPT_MS / 1000} s), e.g. to use the page as the user would. You get what it returns: "document.querySelector('#add').click(); return document.querySelectorAll('li').length;"`
           })
         ),
         save_as: optional(
           string({
             description:
-              'Optional, with a script. A path in the working folder to save what the script returns: bytes (a Blob, ArrayBuffer or typed array, such as a .glb from GLTFExporter or a canvas\'s PNG) as they are, anything else as its text.'
+              'With a script: the path in the working folder to save what it returns at. Bytes (a Blob, ArrayBuffer or typed array, such as a canvas\'s PNG) are saved as they are, anything else as its text.'
           })
         ),
-        include_text: optional(boolean({ description: `Optional. false to leave out the page's text (errors still come). The text is cut at ${text} characters.` })),
-        selector: optional(string({ description: 'Optional. A CSS selector: the text is only that of the elements it matches (errors still come from the whole page).' })),
+        include_text: optional(boolean({ description: `false leaves out the page's text, which is otherwise given up to ${text} characters.` })),
+        selector: optional(string({ description: 'A CSS selector: only the text of the elements it matches is given.' })),
         storage: optional(
           record(string(), {
             description:
-              "Optional. The localStorage the page starts with, an object of strings ({} for none); default: its site's localStorage.json. What it stores is not kept for the next call: a script can return JSON.stringify(localStorage) to pass on."
+              "The localStorage the page starts with, an object of strings ({} for none); default its site's localStorage.json. What the page stores is not kept: to go on from it in the next call, have the script return JSON.stringify(localStorage)."
           })
         ),
         layout: optional(
           boolean({
-            description: 'Optional. true to also get the position and size of key elements (headings, buttons, fields, images, canvases, elements with an id), which are hidden or off view, and which images loaded.'
+            description: 'true also gives where the key elements are (headings, buttons, fields, images, canvases, elements with an id), their size, which of them are hidden or outside the view, and which images loaded.'
           })
         ),
         ...(sees
@@ -177,17 +177,17 @@ export function previewTool(
               screenshot: optional(
                 boolean({
                   description:
-                    'Optional. true to also see a picture of the view, to check how it looks (layout, colours, a canvas), and which images loaded. It costs many tokens: use it when the look matters.'
+                    'true also shows you a picture of the view and says which images loaded. It costs many tokens: use it when how the page looks matters (layout, colours, a canvas).'
                 })
               )
             }
           : {}),
         viewport: optional(
           oneOf(['desktop', 'phone'], {
-            description: `Optional. "phone" for a ${viewSize('phone')} view; default "desktop" (${viewSize('desktop')}). It sets only the page's width and height: the browser (its user agent, the device) is the user's own.`
+            description: `The size of the view: "desktop" (default) is ${viewSize('desktop')}, "phone" ${viewSize('phone')}. Only the size changes, not the browser or its user agent.`
           })
         ),
-        nbl_replies: optional(array(untyped(), { description: "Optional. Replies for the stand-in of a page's window.nbl, as the skill page-api says." }))
+        nbl_replies: optional(array(untyped(), { description: "For a page that uses window.nbl: the answers its model calls get in the preview. Load the skill page-api first: it says how to write them." }))
       },
       sees ? {} : { screenshot: () => t('tool.noScreenshot') }
     ),

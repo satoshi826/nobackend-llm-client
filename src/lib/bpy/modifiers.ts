@@ -2,10 +2,12 @@
 // with modifiers (export with export_apply, modifier_apply, evaluated_get, the main file's glTF). Each supported type
 // is a function from a mesh to a mesh; its settings are Blender's (modifier-rna.json, read from Blender 5.3), and a
 // setting it does not support fails when it is set to anything but Blender's default
+import { carryColors } from './colors';
 import RNA from './modifier-rna.json';
 import { MeshData } from './mesh';
 import { det3, invert, mul } from './math';
 import { BpyError, Mesh as MeshID, unsupported, type Mesh, type Modifier, type Obj } from './scene';
+import { isBlenderModifier } from './rna';
 import { mirror } from './mod-mirror';
 import { array } from './mod-array';
 import { solidify } from './mod-solidify';
@@ -106,7 +108,7 @@ const INSTEAD: Record<string, string> = {
 export function newModifier(o: Obj, name: string, type: string): Modifier {
   const t = MODIFIERS.get(type);
   if (!t) {
-    if (!(type in MODIFIER_NAMES)) throw unsupported(`Modifier type '${type}'`, "Check the type name: Blender's are upper case, such as MIRROR or BEVEL.");
+    if (!isBlenderModifier(type)) throw new BpyError('TypeError', `ObjectModifiers.new(): error with argument 2, "type" -  enum "${type}" not found in (${[...MODIFIERS.keys()].map((k) => `'${k}'`).join(', ')}, and others not supported here)`);
     throw unsupported(`Modifier '${type}'`, INSTEAD[type] ?? `Supported: ${[...MODIFIERS.keys()].join(', ')}; otherwise build the shape with bmesh.`);
   }
   const taken = new Set(o.modifiers.map((m) => m.name));
@@ -121,7 +123,13 @@ export function newModifier(o: Obj, name: string, type: string): Modifier {
 /** One modifier applied to a mesh */
 export function applyModifier(data: MeshData, mod: Modifier, o: Obj, ctx: EvalContext): MeshData {
   const t = MODIFIERS.get(mod.type);
-  return t ? t.apply(data, new Settings(mod.settings), ctx, o) : data;
+  if (!t) return data;
+  // A new corner on a bevel, a cut or a turned profile takes its color in Blender's own way, unless all are one color
+  if (mod.type === 'SCREW' || mod.type === 'BEVEL' || mod.type === 'BOOLEAN') {
+    if (data.colors.some((c) => mod.type === 'SCREW' || c.v.some((x, i) => x !== c.v[i % 4]))) throw unsupported(`The ${MODIFIER_NAMES[mod.type]} modifier on a mesh with several vertex colors`, 'Apply the modifier first (bpy.ops.object.modifier_apply), then add the colors.');
+  }
+  const { me, restore } = carryColors(data);
+  return restore(t.apply(me, new Settings(mod.settings), ctx, o));
 }
 
 /** Evaluating for an object: other objects' meshes come evaluated, moved into its space */

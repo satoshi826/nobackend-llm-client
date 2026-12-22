@@ -48,7 +48,7 @@ export const modelWeb: Flow = {
 
     // No curl, and why
     await send(page, bash('curl -fsS https://other.example/items.json'));
-    await latest(page).getByText(/curl: not in this shell, which has file and text commands, python3 and node only .*The user turned off your use of the web \(Settings → Web\): nothing here reaches the network\./).first().waitFor({ timeout: 30_000 });
+    await latest(page).getByText(/curl: not in this shell \(`help` lists what is\)\. The user turned off your use of the web \(Settings → Web\): nothing here reaches the network\./).first().waitFor({ timeout: 30_000 });
     await settled(page);
 
     // The model's code: asked as code is, and its fetch fails saying why

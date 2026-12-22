@@ -9,7 +9,7 @@ import { ASK_USER } from './names';
 
 const LIMITS = { questions: [1, 4], options: [2, 4] } as const;
 
-const FILES = optional(array(string(), { description: 'Optional. Paths of files to show with it, as cards.' }));
+const FILES = optional(array(string(), { description: 'Paths of files to show with it, as cards.' }));
 
 /** What the card shows once answered, and what an older answer's card reads back */
 export interface AskDetails {

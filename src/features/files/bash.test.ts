@@ -366,10 +366,10 @@ describe('bash', () => {
 
   it('says what a missing program is and what to use instead, and has no which for it', async () => {
     const c = await working('c', { 'a.csv': 'x' });
-    expect(await out(c, 'ruby sum.rb')).toMatch(/ruby: not in this shell, which has file and text commands, python3, node and curl only \(`help` lists them\)\. For code, use python3, or node: JavaScript as Node runs it, with fs over these same files\.$/m);
+    expect(await out(c, 'ruby sum.rb')).toMatch(/ruby: not in this shell \(`help` lists what is\)\. For code, use python3, or node: JavaScript as Node runs it, with fs over these same files\.$/m);
     expect(await out(c, 'pip install numpy')).toMatch(/python3 has Python's standard library, and loads Pyodide's packages .*; node has Node's built-in modules\./);
     expect(await out(c, 'which ruby; echo $?')).toBe('1');
-    expect(await out(c, 'wget https://example.com/a.zip')).toMatch(/wget: not in this shell, .* curl is here: use it instead \(curl -fsSL -o FILE URL saves a file\)\.$/m);
+    expect(await out(c, 'wget https://example.com/a.zip')).toMatch(/wget: not in this shell \(`help` lists what is\)\. curl is here: use it instead \(curl -fsSL -o FILE URL saves a file\)\.$/m);
   });
 });
 
@@ -428,8 +428,8 @@ describe('bash running Python', () => {
   it('has no python3 when running code is turned off, and says so', async () => {
     runningCode('deny');
     const c = await working('c', {});
-    expect(await out(c, "python3 -c 'print(1)'")).toMatch(/python3: not in this shell, which has file and text commands and curl only .* The user turned off running code \(Settings → Running code\)/);
-    expect(await out(c, "node -e '1'")).toMatch(/node: not in this shell, which has file and text commands and curl only .* The user turned off running code/);
+    expect(await out(c, "python3 -c 'print(1)'")).toMatch(/python3: not in this shell \(`help` lists what is\)\. The user turned off running code \(Settings → Running code\)/);
+    expect(await out(c, "node -e '1'")).toMatch(/node: not in this shell \(`help` lists what is\)\. The user turned off running code/);
   });
 
   it('has no python3 while Python is turned off: the description still names every program, and python3 says it is off and points to node', async () => {
@@ -437,15 +437,15 @@ describe('bash running Python', () => {
     const c = await working('c', {});
     const b = await bash(c, "node -e 'console.log(6 * 7)'");
     // The same whatever is turned off, so a prompt cache keeps serving it: a line refuses what is
-    expect(b.description).toMatch(/no other programs but python3 \(Pyodide, Python \d+\.\d+\): .* save figures with savefig; and node: .* no npm packages but .*; and curl\. Use python3 and node/);
-    expect(b.description).toMatch(/A line stops after 10 s \(60 s with python3, node or curl, or as timeout asks\), giving what it printed and keeping the changes it made\./);
+    expect(b.description).toMatch(/- python3: Python \d+\.\d+ \(Pyodide\) .*\n- node: .*\n- curl, .*\n- for 3D: blender .*\nNothing else is installed/);
+    expect(b.description).toMatch(/A line is stopped after 10 s, or 60 s with python3, node, blender or curl in it; what it printed and changed until then is kept\./);
     expect(b.plan.scripts).toMatchObject([{ argv: ['node', '-e', 'console.log(6 * 7)'] }]);
     expect((await b.run()).content).toBe('42');
     for (const line of ["python3 -c 'print(1)'", "python -c 'print(1)'"]) {
       const r = await bash(c, line);
       expect(r.plan.scripts).toEqual([]);
       expect(r.asks).toBe(false);
-      expect((await r.run()).content).toMatch(/python3?: not in this shell, which has file and text commands, node and curl only \(`help` lists them\)\. The user turned off Python \(Settings → Running code\)\. For code, use node: JavaScript as Node runs it, with fs over these same files\.\n\[exit code 127\]$/);
+      expect((await r.run()).content).toMatch(/python3?: not in this shell \(`help` lists what is\)\. The user turned off Python \(Settings → Running code\)\. For code, use node: JavaScript as Node runs it, with fs over these same files\.\n\[exit code 127\]$/);
     }
     expect(await out(c, 'pip install pandas')).toMatch(/Nothing can be installed here\. node has Node's built-in modules\. Or do it/);
   });
@@ -454,9 +454,9 @@ describe('bash running Python', () => {
     languages(false, true);
     const c = await working('c', {});
     const b = await bash(c, "python3 -c 'print(6 * 7)'");
-    expect(b.description).toMatch(/no other programs but python3 \(Pyodide, Python \d+\.\d+\): .* save figures with savefig; and node: .* no npm packages but .*; and curl\. Use python3 and node/);
+    expect(b.description).toMatch(/- python3: Python \d+\.\d+ \(Pyodide\) .*\n- node: .*\n- curl, .*\n- for 3D: blender .*\nNothing else is installed/);
     expect((await b.run()).content).toBe('42');
-    expect(await out(c, "node -e '1'")).toMatch(/node: not in this shell, which has file and text commands, python3 and curl only \(`help` lists them\)\. The user turned off JavaScript \(Settings → Running code\)\. For code, use python3\.\n\[exit code 127\]$/);
+    expect(await out(c, "node -e '1'")).toMatch(/node: not in this shell \(`help` lists what is\)\. The user turned off JavaScript \(Settings → Running code\)\. For code, use python3\.\n\[exit code 127\]$/);
   });
 
   it('asks once to install Python, before its first line, even where running code does not ask; denied, the model is told it stays uninstalled', async () => {
@@ -514,9 +514,9 @@ describe('bash running Python', () => {
     const c = await working('c', {});
     const b = await bash(c, 'curl -fsS https://data.example/rates.json');
     expect(b.names).not.toContain('fetch_file');
-    expect(b.description).toMatch(/no other programs but python3 \(Pyodide, Python \d+\.\d+\): .* save figures with savefig; and node: .* no npm packages but .*; and curl\. Use python3 and node/);
+    expect(b.description).toMatch(/- python3: Python \d+\.\d+ \(Pyodide\) .*\n- node: .*\n- curl, .*\n- for 3D: blender .*\nNothing else is installed/);
     expect(b.asks).toBe(false);
-    expect((await b.run()).content).toMatch(/^\[stderr\]\nbash: line 1: curl: not in this shell, which has file and text commands, python3 and node only \(`help` lists them\)\. The user turned off your use of the web \(Settings → Web\): nothing here reaches the network\.\n\[exit code 127\]$/);
+    expect((await b.run()).content).toMatch(/^\[stderr\]\nbash: line 1: curl: not in this shell \(`help` lists what is\)\. The user turned off your use of the web \(Settings → Web\): nothing here reaches the network\.\n\[exit code 127\]$/);
     expect(await out(c, 'wget https://data.example/a.zip')).toMatch(/The user turned off your use of the web \(Settings → Web\)/);
   });
 
@@ -641,16 +641,19 @@ describe('missingCommands', () => {
     expect(on.python).toBeUndefined();
     expect(on.node).toBeUndefined();
     const node = missingCommands(['javascript'], true);
-    expect(node.perl).toMatch(/which has file and text commands, node and curl only .* For code, use node: JavaScript as Node runs it, with fs over these same files\.$/);
+    expect(node.perl).toMatch(/^not in this shell \(`help` lists what is\)\. For code, use node: JavaScript as Node runs it, with fs over these same files\.$/);
     expect(node.python3).toMatch(/The user turned off Python \(Settings → Running code\)\. For code, use node/);
     expect(node.node).toBeUndefined();
+    expect(node.blender).toMatch(/The user turned off Python, .* so Blender and bpy are not available\. .* in node: .*GLTFExporter/);
+    expect(on.blender).toBeUndefined();
     const python = missingCommands(['python'], true);
-    expect(python.ruby).toMatch(/which has file and text commands, python3 and curl only .* For code, use python3\.$/);
+    expect(python.ruby).toMatch(/^not in this shell \(`help` lists what is\)\. For code, use python3\.$/);
     expect(python.node).toMatch(/The user turned off JavaScript \(Settings → Running code\)\. For code, use python3\.$/);
     expect(python.npm).toMatch(/Nothing can be installed here\. python3 has Python's standard library, .*\(import xlsxwriter before pandas writes with it\)\. Or do it/);
     expect(python.python3).toBeUndefined();
     const off = missingCommands([], false);
     for (const name of ['python3', 'node']) expect(off[name]).toMatch(/The user turned off running code \(Settings → Running code\)\. Do it with the commands there are/);
+    expect(off.blender).toMatch(/Blender and bpy are not available\.$/);
     expect(off.pip).not.toMatch(/python3/);
   });
 });

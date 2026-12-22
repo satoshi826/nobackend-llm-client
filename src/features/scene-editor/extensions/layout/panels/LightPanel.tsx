@@ -4,19 +4,27 @@ import { ColorField, NumberField, PropRow, Section } from '../../../../../compon
 import { Switch } from '../../../../../components/settings/settings-ui';
 import { formatNumber } from '../../../../../lib/i18n';
 import { hexOf, linearOf } from '../../../../../lib/scene/color';
-import { ENVIRONMENTS, type SceneState } from '../../../../../lib/scene/model';
+import { same } from '../../../../../lib/scene/merge';
+import { DEFAULT_SUN, ENVIRONMENTS, reachable, type SceneState } from '../../../../../lib/scene/model';
 import type { Editor } from '../../../core/editor';
 import { t } from '../../../texts';
+import { ICONS } from '../../../icons';
 import { CommandButton } from '../../../workspace/parts';
+import { ObjectLinks, OtherSection } from './facts';
 
 const deg = (v: number) => `${formatNumber(v, { maximumFractionDigits: 1 })}°`;
 const one = (v: number) => formatNumber(v, { minimumFractionDigits: 1, maximumFractionDigits: 2 });
 
 export function LightPanel({ editor }: { editor: Editor }) {
   const { store } = editor;
-  const { environment, sun, background } = store.scene.value;
+  const scene = store.scene.value;
+  const { environment, sun, background } = scene;
   const update = (change: (s: SceneState) => SceneState, key: string) => store.update(change, `light:${key}`);
   const image = store.environmentImage.value;
+  const others = reachable(scene).flatMap((id) => {
+    const o = scene.objects[id];
+    return o?.light ? [{ id, name: o.name, detail: t(`light.${o.light.kind}`), icon: ICONS.lamp }] : [];
+  });
   const missing = environment.type === 'image' && image?.name !== environment.image;
   return (
     <>
@@ -43,18 +51,18 @@ export function LightPanel({ editor }: { editor: Editor }) {
         <PropRow label={t('light.intensity')} field="light.intensity">
           <NumberField label={t('light.intensity')} value={environment.intensity} min={0} max={4} format={one} onChange={(v) => update((s) => ({ ...s, environment: { ...s.environment, intensity: v } }), 'intensity')} />
         </PropRow>
-        {environment.type === 'image' && (
+        {(environment.type === 'image' || environment.rotation !== 0) && (
           <PropRow label={t('light.rotation')} field="light.rotation">
             <NumberField label={t('light.rotation')} value={environment.rotation} min={-180} max={180} format={deg} onChange={(v) => update((s) => ({ ...s, environment: { ...s.environment, rotation: v } }), 'rotation')} />
           </PropRow>
         )}
       </Section>
-      {environment.type !== 'image' && (
+      {(environment.type !== 'image' || !same(sun, DEFAULT_SUN)) && (
         <Section title={t('light.sun')}>
           <PropRow label={t('light.sunOn')} field="light.sunOn">
             <Switch label={t('light.sunOn')} checked={sun.on} onChange={(on) => update((s) => ({ ...s, sun: { ...s.sun, on } }), 'sunOn')} />
           </PropRow>
-          {sun.on && (
+          {(sun.on || !same({ ...sun, on: true }, DEFAULT_SUN)) && (
             <>
               <PropRow label={t('light.azimuth')} field="light.azimuth">
                 <NumberField label={t('light.azimuth')} value={sun.azimuth} min={-180} max={180} format={deg} onChange={(v) => update((s) => ({ ...s, sun: { ...s.sun, azimuth: v } }), 'azimuth')} />
@@ -95,6 +103,12 @@ export function LightPanel({ editor }: { editor: Editor }) {
           </PropRow>
         )}
       </Section>
+      {others.length > 0 && (
+        <Section title={t('light.others')}>
+          <ObjectLinks editor={editor} items={others} />
+        </Section>
+      )}
+      <OtherSection key={scene.assets[0]} facts={scene.file.sun} />
     </>
   );
 }

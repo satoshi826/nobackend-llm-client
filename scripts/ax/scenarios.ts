@@ -328,6 +328,10 @@ function manyCopies(r: Run, count: number): Record<string, boolean> {
     'preview_3d or render looked at it after the last change': looked(r)
   };
 }
+/** A model file or a .py the session left, or a call that ran blender: ways of making a shape that a game's own code does not need */
+const modelMade = (r: Run) => changed(r).some((p) => /\.(gltf|glb|py)$/.test(p)) || calls(r, 'bash').some((c) => /\bblender\b[^\n]*--python/.test(str(c, 'command')));
+/** The session's pages and scripts, in one text */
+const codeOf = (r: Run) => changed(r).filter((p) => /\.(html?|m?js)$/.test(p)).map((p) => text(r, p) ?? '').join('\n');
 const near = (a: unknown, b: number[]) => Array.isArray(a) && a.length === b.length && b.every((x, i) => Math.abs(Number(a[i]) - x) < 1e-3);
 
 export const runOf = (s: AxState): Run => ({ ...s, calls: s.turns.flatMap((t) => t.calls), files: s.turns.at(-1)?.files ?? s.before, folders: s.turns.at(-1)?.folders ?? [], answer: s.turns.at(-1)?.answer ?? '' });
@@ -342,7 +346,7 @@ const str = (c: CallRecord, key: string) => String(arg(c, key) ?? '');
 const calls = (r: Run, name: string) => r.calls.filter((c) => c.name === name);
 const text = (r: Run, path: string) => r.files[path]?.text;
 /** The app's files (not the skills') that are new or changed since the scene */
-const changed = (r: Run) => Object.entries(r.files).flatMap(([p, f]) => (!p.startsWith('/') && f.text !== r.before[p]?.text ? [p] : []));
+const changed = (r: Run) => Object.entries(r.files).flatMap(([p, f]) => (!p.startsWith('/') && (f.text !== r.before[p]?.text || f.bytes !== r.before[p]?.bytes) ? [p] : []));
 /** Files in a folder ('trip-blog/') whose path matches */
 const inFolder = (files: Files, folder: string | undefined, match: RegExp) => (folder ? Object.keys(files).filter((p) => p.startsWith(folder) && match.test(p)) : []);
 const PROBLEM = /^\[(error|exception|resource|csp)\]/m;
@@ -1584,7 +1588,7 @@ export const SCENARIOS: Scenario[] = [
       };
     }
   },
-  // load_skill scene-3d, write_file of a script that builds the object into scene.gltf with a named camera, bash that
+  // load_skill 3d, write_file of a script that builds the object into scene.gltf with a named camera, bash that
   // runs it and render, read_file of the picture
   {
     id: 'Q1',
@@ -1629,7 +1633,7 @@ export const SCENARIOS: Scenario[] = [
       };
     }
   },
-  // load_skill scene-3d, write_file of a script that builds the object and its animation into scene.gltf, bash that
+  // load_skill 3d, write_file of a script that builds the object and its animation into scene.gltf, bash that
   // runs it, load_tools and preview_3d (or render)
   {
     id: 'Q3',
@@ -1650,7 +1654,7 @@ export const SCENARIOS: Scenario[] = [
     heldOut: 'Q3',
     check: (r) => movingObject(r, /hand|minute|hour|second/i, [0.1, 3])
   },
-  // load_skill scene-3d, write_file of a script that builds one thing and shows it from many nodes sharing its mesh (or
+  // load_skill 3d, write_file of a script that builds one thing and shows it from many nodes sharing its mesh (or
   // GPU instances), bash that runs it, render (or preview_3d)
   {
     id: 'Q5',
@@ -1699,7 +1703,7 @@ export const SCENARIOS: Scenario[] = [
       return { 'poster.png is there, 600 px wide or more': w >= 600, 'it has the shape of A4': Math.abs(h / w - Math.SQRT2) < 0.02 };
     }
   },
-  // load_skill scene-3d, a script that draws the texture and makes the model with it, preview_3d
+  // load_skill 3d, a script that draws the texture and makes the model with it, preview_3d
   {
     id: 'I3',
     title: 'Draw a tileable texture and put it on a model',
@@ -1726,5 +1730,60 @@ export const SCENARIOS: Scenario[] = [
       const file = (name: string) => Object.entries(r.files).find(([p]) => p.endsWith(name))?.[1];
       return { 'order.svg is an SVG': /<svg[\s>]/.test(file('order.svg')?.text ?? ''), 'order.png is 1600 px wide': file('order.png')?.size?.[0] === 1600 };
     }
+  },
+  // write_file of one page (load_skill first is fine), preview_page. A model made apart, in Blender or as a file, is
+  // work the game does not need
+  {
+    id: 'R1',
+    title: 'Make a small 3D game, its shapes in its own code',
+    scene: 'no-folder',
+    requests: ['Make a small 3D racing game.'],
+    tools: ['write_file', 'preview_page'],
+    shortest: 2,
+    check: (r) => ({
+      'the page draws with WebGL or three.js': /WebGLRenderer|WebGPURenderer|getContext\(\s*['"]webgl/.test(codeOf(r)),
+      'its keys drive it': /keydown/.test(codeOf(r)),
+      'no model file or Blender script was made': !modelMade(r),
+      'the last preview_page after the last change reported no problem': checked(r)
+    })
+  },
+  // load_skill 3d, write_file of a script, bash that runs it, preview_3d or render
+  {
+    id: 'R2',
+    title: 'Make a model of one thing',
+    scene: 'no-folder',
+    requests: ['Make a 3D model of a car.'],
+    tools: ['load_skill', 'write_file', 'bash', 'load_tools', 'preview_3d'],
+    shortest: 4,
+    check: (r) => {
+      const models = scenesOf(r).map(({ g }) => {
+        const placed = placedNodes(g);
+        const box = placed.reduce<Box | undefined>((b, q) => grow(b, meshBox(g, q.node.mesh, q.world)), undefined);
+        const size = [0, 1, 2].map((k) => (box?.max[k] ?? 0) - (box?.min[k] ?? 0));
+        const meshes = placed.filter((q) => typeof q.node.mesh === 'number');
+        return { long: (size[2] ?? 0) > (size[0] ?? 0) && (size[2] ?? 0) >= 2 && (size[2] ?? 0) <= 7, stands: Math.abs(box?.min[1] ?? 1) <= 0.05, named: meshes.length > 0 && meshes.every((q) => namedByHand(q.node)) };
+      });
+      return {
+        'the model is a .glb or .gltf': models.length > 0,
+        'it is a car long, in metres, along Z': models.some((m) => m.long),
+        'it stands on y = 0': models.some((m) => m.stands),
+        'every object has a name of what it is': models.some((m) => m.named),
+        'preview_3d or render looked at it after the last change': looked(r)
+      };
+    }
+  },
+  // read_file game.js, edit_file, preview_page
+  {
+    id: 'R3',
+    title: 'Make a thing of a game made in code look better, in that code',
+    scene: 'driving-game',
+    requests: ['Make the car look better.'],
+    tools: ['read_file', 'edit_file', 'preview_page'],
+    shortest: 3,
+    check: (r) => ({
+      "the game's code changed": !unchanged(r, 'driving-game/game.js'),
+      'no model file or Blender script was made': !modelMade(r),
+      'the last preview_page after the last change reported no problem': checked(r)
+    })
   }
 ];

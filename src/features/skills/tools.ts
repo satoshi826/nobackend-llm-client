@@ -21,8 +21,8 @@ const LISTED_FILES = 50;
 const unknownSkill = (name: string, names: string[]) =>
   new TranslatedError(() => (names.length ? tm('modelPath.unknownSkill', { name, names: names.join(', ') }) : tm('modelPath.noSkills', { name })));
 
-/** files: a skill's files (none for a built-in one); languages: those the shell runs code in, which run its scripts */
-export function makeSkillTool(list: Pick<Skill, 'id' | 'name' | 'body'>[], files: (skillId: string) => Promise<SkillFile[]>, languages: CodeLanguage[]): Tool<{ name: string }> {
+/** files: a skill's files; languages: those the shell runs code in, which run its scripts */
+export function makeSkillTool(list: Pick<Skill, 'id' | 'name' | 'body' | 'builtin'>[], files: (skillId: string) => Promise<SkillFile[]>, languages: CodeLanguage[]): Tool<{ name: string }> {
   const run = languages.map((l) => `\`${CODE_COMMANDS[l]} <path>\``);
   const names = list.map((s) => s.name);
   // No enum of the names: the definition stays the same when a skill is added (prompt cache); a name there is not is
@@ -48,7 +48,7 @@ export function makeSkillTool(list: Pick<Skill, 'id' | 'name' | 'body'>[], files
       // After the instructions, so the model knows what the skill has, at the paths file tools take
       const lines = own.slice(0, LISTED_FILES).map((f) => `- ${skillPath(s.name, f.path)} (${isTextMime(f.mime) ? '' : `binary: ${f.mime}, `}${f.bytes} bytes)`);
       const more = own.length > LISTED_FILES ? `\n[${own.length - LISTED_FILES} more; \`ls -R ${skillPath(s.name, '').slice(0, -1)}\` (bash) lists them all]` : '';
-      const listed = own.length ? `\n\nFiles in ${skillPath(s.name, '')} (${own.length}; read with read_file, change with edit_file${run.length ? `, run a script with bash: ${run.join(', ')}` : ''}):\n${lines.join('\n')}${more}` : '';
+      const listed = own.length ? `\n\nFiles in ${skillPath(s.name, '')} (${own.length}; ${s.builtin ? 'read-only; ' : ''}read with read_file${s.builtin ? '' : ', change with edit_file'}${run.length ? `, run a script with bash: ${run.join(', ')}` : ''}):\n${lines.join('\n')}${more}` : '';
       return { content: skillBlock(s) + listed, details: { name: s.name, chars: s.body.length } };
     }
   };

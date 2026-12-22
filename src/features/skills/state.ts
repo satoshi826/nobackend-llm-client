@@ -9,7 +9,7 @@ import { serializeSkillMd, skillCatalog, skillMdFor, validateSkill, type SkillDr
 import { cleanSkillPath, SKILL_MD, type SkillFile } from '../../lib/skills/files';
 import { contentMime, extOf, isTextMime, pathKey, textMimeFromName } from '../../lib/paths';
 import type { PackageFile, SkillPackage } from '../../lib/skills/package';
-import { BUILTIN_NAMES, BUILTIN_SKILLS, loadBuiltinBodies } from '../../lib/skills/builtin';
+import { BUILTIN_NAMES, BUILTIN_SKILLS, loadBuiltinBodies, type BuiltinFile, type BuiltinSkill } from '../../lib/skills/builtin';
 import { defineFeatureSettings } from '../../state/feature-settings';
 import { fieldsOf, stringsOf } from '../../lib/parse';
 import { codeLanguages, settings } from '../../state/settings';
@@ -24,20 +24,28 @@ import { TranslatedError } from '../../lib/i18n';
 
 /** Skills created by the user (and the model) */
 export const skills = signal<Skill[]>([]);
-/** Each user skill's files, by skill id (built-in skills have none): what the tools offer depends on them */
+/** Each user skill's files, by skill id: what the tools offer depends on them */
 const filesBySkill = signal<Record<string, SkillFile[]>>({});
-const filesOf = (id: string): SkillFile[] => filesBySkill.value[id] ?? [];
-/** Whether the built-in skills' bodies are loaded: they are once the first screen is there, before a reply is made */
+/** A skill's files, as lists show them: a built-in one's are the app's own texts */
+export const filesOf = (id: string): SkillFile[] =>
+  builtinFilesOf(id)?.map(({ path, text }) => ({ path, mime: textMimeFromName(path), bytes: textBytes(text) })) ?? filesBySkill.value[id] ?? [];
+/** Whether the built-in skills' bodies and files are loaded: they are once the first screen is there, before a reply is made */
 const bodiesLoaded = signal(false);
-/** Load the built-in skills' bodies (once the first screen is there: registered below) */
+/** Load the built-in skills' bodies and files (once the first screen is there: registered below) */
 export async function loadBuiltinSkillBodies() {
   await loadBuiltinBodies();
   bodiesLoaded.value = true;
 }
 registerDataLoader(loadBuiltinSkillBodies, { later: true });
+const builtinId = (b: BuiltinSkill) => `builtin:${b.name}`;
+/** A built-in skill's files (none until they are loaded, as its body); undefined for a user's skill */
+export function builtinFilesOf(id: string): readonly BuiltinFile[] | undefined {
+  const b = BUILTIN_SKILLS.find((x) => builtinId(x) === id);
+  return b && (bodiesLoaded.value ? b.files : []);
+}
 /** Built-in skills, with the setting each needs */
 const BUILTINS = BUILTIN_SKILLS.map((b): Skill & { needs?: 'pageApi' } => ({
-  id: `builtin:${b.name}`,
+  id: builtinId(b),
   name: b.name,
   // Getters: the text follows the current language
   get description() {
@@ -116,7 +124,7 @@ export async function removeSkill(id: string) {
 
 // ---- A skill's files ----
 
-/** A skill's files: their paths inside its folder, types and sizes */
+/** A user skill's files as stored: their paths inside its folder, types and sizes */
 export async function skillFileList(skillId: string): Promise<SkillFile[]> {
   return (await listSkillFiles(skillId)).map(({ path, mime, bytes }) => ({ path, mime, bytes }));
 }
@@ -127,6 +135,8 @@ export async function skillFileList(skillId: string): Promise<SkillFile[]> {
  */
 export async function readSkillFile(skillId: string, path: string): Promise<string | Blob | undefined> {
   const key = pathKey(cleanSkillPath(path));
+  const own = builtinFilesOf(skillId);
+  if (own) return own.find((x) => pathKey(x.path) === key)?.text;
   const f = (await listSkillFiles(skillId)).find((x) => pathKey(x.path) === key);
   const data = f && (await readSkillFileData(f.id));
   if (!f || !data) return undefined;

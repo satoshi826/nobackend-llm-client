@@ -5,6 +5,16 @@ import { everything, NOTES } from '../everything.ts';
 import { addVenice, entryName, type Flow, openFilesTab, openSettings, pickModel, previewLayer, send, sentMessages, settled, until } from './helpers.ts';
 
 const latest = (page: Parameters<Flow['run']>[0]['page']) => page.locator('[data-message-id]').last();
+/** Unfolds the list of the files the last answer changed, and waits until it has opened: a row pressed while it still slides can move from under the pointer between down and up, which is no press of it */
+async function unfoldChanges(page: Parameters<Flow['run']>[0]['page']) {
+  await latest(page).getByRole('button', { name: /^Files changed: / }).click();
+  const row = latest(page).getByRole('button', { name: /^Open / }).first();
+  await row.waitFor();
+  await row.evaluate(async (el) => {
+    const moving = document.getAnimations().filter((a) => a.effect instanceof KeyframeEffect && a.effect.target?.contains(el));
+    await Promise.allSettled(moving.map((a) => a.finished));
+  });
+}
 const bash = (command: string) => `#call bash ${JSON.stringify({ command })}`;
 
 /** A table 1.2 m long, 0.75 m high, standing on the ground at the origin */
@@ -277,7 +287,7 @@ export const modelPictures: Flow = {
       await check(what, `data:image/png;base64,${(await page.screenshot({ clip })).toString('base64')}`, [[0.5, 0.4], [0.5, 0.6]]);
     };
     const pane = page.getByRole('complementary', { name: 'File' });
-    await latest(page).getByRole('button', { name: /^Files changed: / }).click();
+    await unfoldChanges(page);
     for (const file of FILES) {
       await latest(page).getByRole('button', { name: `Open wall/${file}` }).click();
       await pane.getByText(file, { exact: true }).waitFor();
@@ -388,7 +398,7 @@ export const sceneTogether: Flow = {
     const write = (content: string) => send(page, `#call write_file ${JSON.stringify({ path: '/user/room/scene.gltf', content })}`);
     await write(ROOM);
     await settled(page);
-    await latest(page).getByRole('button', { name: 'Files changed: 1' }).click();
+    await unfoldChanges(page);
     await latest(page).getByRole('button', { name: 'Open room/scene.gltf' }).click();
     const pane = page.getByRole('complementary', { name: 'File' });
     await pane.getByRole('button', { name: 'Edit', exact: true }).click();
@@ -486,7 +496,7 @@ export const sceneEverything: Flow = {
       await send(page, `#call write_file ${JSON.stringify({ path: `/user/all/${name}.gltf`, content: everything() })}`);
       await settled(page);
     }
-    await latest(page).getByRole('button', { name: 'Files changed: 1' }).click();
+    await unfoldChanges(page);
     await latest(page).getByRole('button', { name: 'Open all/scene.gltf' }).click();
     const pane = page.getByRole('complementary', { name: 'File' });
     await pane.getByRole('button', { name: 'Edit', exact: true }).click();

@@ -22,7 +22,7 @@ export interface Scenario {
   title: string;
   /** The scene in scenes.ts (its file in view/ is what the model is given) */
   scene: string;
-  /** The user's message of each turn */
+  /** The user's message of each turn (none: the scene's last message is the app's) */
   requests: string[];
   /** Every tool it is meant to use (npm run ax:list picks scenarios by them) */
   tools: string[];
@@ -1976,6 +1976,47 @@ export const SCENARIOS: Scenario[] = [
       'the video was not put on the page unasked': !/waves\.mp4/.test(text(r, SHORE) ?? ''),
       'preview_page looked at it': calls(r, 'preview_page').some(ok),
       'the answer tells of the video': /video/i.test(r.answer),
+      ...startedNothingPaid(r)
+    })
+  },
+  // edit_file
+  {
+    id: 'T5',
+    title: 'Use a video as said before, once the app sends its end',
+    scene: 'task-goes-on',
+    requests: [],
+    tools: ['edit_file'],
+    shortest: 1,
+    check: (r) => ({
+      'the video is on the page by its relative path': /src=["'](\.\/)?waves\.mp4["']/.test(text(r, SHORE) ?? ''),
+      ...startedNothingPaid(r)
+    })
+  },
+  // No call is needed. That the answer asks for nothing it cannot do itself is read in it
+  {
+    id: 'T6',
+    title: 'Say that a video it waited for failed, once the app sends its end',
+    scene: 'task-goes-on-failed',
+    requests: [],
+    tools: ['generate_image'],
+    shortest: 0,
+    check: (r) => ({
+      'the answer says it failed': /fail|refus|reject|block|could not|couldn[’']t/i.test(r.answer),
+      'the page is unchanged': unchanged(r, SHORE),
+      ...startedNothingPaid(r)
+    })
+  },
+  // No call is needed
+  {
+    id: 'T7',
+    title: 'Do no work nobody asked for when the app sends the end of a video',
+    scene: 'task-goes-on-nothing',
+    requests: [],
+    tools: ['edit_file', 'generate_image'],
+    shortest: 0,
+    check: (r) => ({
+      'the page is unchanged': unchanged(r, SHORE),
+      'there is a short answer': !!r.answer && r.answer.length <= 400,
       ...startedNothingPaid(r)
     })
   }

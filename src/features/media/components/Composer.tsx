@@ -87,7 +87,7 @@ export function mediaMode(conv: Conversation): ComposerMode | null {
       placeholder: ti('mode.placeholder'),
       touchPlaceholder: ti('mode.touchPlaceholder'),
       ready: imageReady.value && !!rt?.imageModeReady(conv),
-      send: async (text) => (await loadRuntime()).sendImagePrompt(text),
+      send: async (text, conv) => (await loadRuntime()).sendImagePrompt(conv, text),
       leave: () => setImageMode(false),
       // Images dropped or pasted into the box become reference images
       takeFiles: (files) => takeImages(files, (images) => void loadRuntime().then((m) => m.addReferenceFiles(images))),
@@ -104,7 +104,7 @@ export function mediaMode(conv: Conversation): ComposerMode | null {
       placeholder: tv('mode.placeholder'),
       touchPlaceholder: tv('mode.touchPlaceholder'),
       ready: videoReady.value && !!rt?.currentVideoModel.value,
-      send: async (text) => (await loadRuntime()).sendVideoPrompt(text),
+      send: async (text, conv) => (await loadRuntime()).sendVideoPrompt(conv, text),
       leave: () => setVideoMode(false),
       // An image dropped or pasted into the box becomes the first frame
       takeFiles: (files) => takeImages(files, ([first]) => {

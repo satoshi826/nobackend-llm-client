@@ -36,21 +36,25 @@ function noticeOf(card: MessageRecord, ended: TaskEnd, path: readonly MessageRec
   return `${Name} ended after ${lasted(ended)}. It wrote ${file.path}${file.about && ` (${file.about})`}${page}. Nobody has looked at it yet.`;
 }
 
+const keyOf = (id: string, ended: TaskEnd) => `${NOTICE}${id}@${ended.at}`;
+
+/** The cards on a path of tasks that ended, which no message of it tells. Each end is told: one the user stopped can go on and end again */
+export function endsNotTold(path: readonly MessageRecord[]): MessageRecord[] {
+  const cards = path.filter((m) => m.task?.ended);
+  if (!cards.length) return [];
+  const told = new Set(path.flatMap((m) => [m.notes, ...m.parts.map((p) => (p.type === 'tool' ? p.notes : undefined))].flatMap((n) => Object.keys(n ?? {}))));
+  return cards.filter((m) => m.task?.ended && !told.has(keyOf(m.task.id, m.task.ended)));
+}
+
 /** The notices of the tasks on a path that ended and were not told on it, as notes */
 export async function dueNotices(path: readonly MessageRecord[]): Promise<Record<string, string>> {
-  const cards = path.filter((m) => m.task);
-  if (!cards.length) return {};
-  const told = new Set(path.flatMap((m) => [m.notes, ...m.parts.map((p) => (p.type === 'tool' ? p.notes : undefined))].flatMap((n) => Object.keys(n ?? {}))));
+  // As they are now: one may have ended since the path was read
+  const now = await Promise.all(path.map(async (m) => (m.task ? ((await repo.getMessage(m.id)) ?? m) : m)));
   const out: Record<string, string> = {};
-  for (const c of cards) {
-    // As it is now: it may have ended since the path was read
-    const card = (await repo.getMessage(c.id)) ?? c;
+  for (const card of endsNotTold(now)) {
     const { id, ended } = card.task ?? {};
-    if (!ended) continue;
-    // Each end is told: one the user stopped can go on and end again
-    const key = `${NOTICE}${id}@${ended.at}`;
-    const text = told.has(key) ? undefined : noticeOf(card, ended, path);
-    if (text) out[key] = text;
+    const text = ended && noticeOf(card, ended, path);
+    if (text) out[keyOf(id ?? '', ended)] = text;
   }
   return out;
 }

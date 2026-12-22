@@ -8,8 +8,6 @@ import * as repo from '../lib/db/repo';
 import { continuable, runAssistant } from '../lib/chat/runner';
 import { hiddenSince } from '../lib/hidden';
 import { childrenOf, deepestLatestLeaf } from '../lib/chat/tree';
-import { estimateTokens } from '../lib/chat/context';
-import { compactionDue } from '../lib/chat/compact';
 import { vaultTransport as transport } from '../lib/vault/client';
 import { settings, saveSettings } from './settings';
 import { authFor } from './keys';
@@ -27,7 +25,7 @@ import { waitForApproval } from './approvals';
 import { attend } from './attention';
 import { cancelSuggestions, suggestReplies } from './suggestions';
 import { needsSetup } from './setup';
-import { compactConversation, contextUsage } from './compaction';
+import { compactIfDue } from './compaction';
 import { dueNotices, withNotices } from './notices';
 import { t } from './messages';
 import { saveReplyImage } from './media';
@@ -35,7 +33,7 @@ import { laterDataLoaded } from './lifecycle';
 
 // ---- Sending and generation ----
 /** If the connection cannot be used now (removed, turned off, or locked), open settings and return false */
-function ensureKey(providerId: string): boolean {
+export function ensureKey(providerId: string): boolean {
   if (accountInUse(providerId)) return true;
   openSettings('connections');
   showToast(t('gen.notInUse', { name: providerById(providerId)?.name ?? providerId }), 'error');
@@ -45,24 +43,22 @@ function ensureKey(providerId: string): boolean {
 /** Extra content features add to the user message (attached files, picked skills, ...) */
 export type SendExtras = Partial<Pick<MessageRecord, 'attachments' | 'skills' | 'pointed'>>;
 
-/** Send a message and start the reply. false: it was not sent (nothing to send, no key or model, or it could not be saved) */
-export async function sendMessage(text: string, extras: SendExtras = {}): Promise<boolean> {
-  cancelSuggestions();
+/** Send a message in a conversation, open or not, or in a new chat, and start the reply. false: it was not sent (nothing to send, no key or model, or it could not be saved) */
+export async function sendMessage(chat: Conversation, text: string, extras: SendExtras = {}): Promise<boolean> {
+  cancelSuggestions(chat.id);
   const skills = extras.skills ?? [];
   const files: Attachment[] = extras.attachments ?? [];
   if (!text.trim() && !skills.length && !files.length) return false;
-  // Whether compaction is due is worked out from every message
-  await whenMessagesLoaded();
-  const cur = currentConv.value;
+  const saved = conversations.peek().find((c) => c.id === chat.id);
+  const cur = saved ?? chat;
   if (!ensureKey(cur.providerId)) return false;
   if (!cur.modelId) {
     showToast(t('gen.chooseModel'), 'error');
     return false;
   }
   // Auto-compaction: the older part is summarized first when the input about to be sent is due for it
-  if (currentId.value && settings.value.autoCompact) {
-    const u = contextUsage.value;
-    if (compactionDue(u.total + estimateTokens(text), u.limit, u.budget, settings.value.compactThreshold)) await compactConversation(true);
+  if (saved) {
+    await compactIfDue(saved, text);
     // Deleted meanwhile
     if (!conversations.value.some((c) => c.id === cur.id)) return false;
   }
@@ -72,8 +68,7 @@ export async function sendMessage(text: string, extras: SendExtras = {}): Promis
   let conv: Conversation;
   let user: MessageRecord;
   try {
-    // The chat it was sent in, though another may have been opened while it was compacted
-    conv = conversations.value.find((c) => c.id === cur.id) ?? (await persistDraft(text.trim() ? text : [...skills.map((s) => s.name), ...files.map((f) => f.name)].join(', ')));
+    conv = await persistDraft(text.trim() ? text : [...skills.map((s) => s.name), ...files.map((f) => f.name)].join(', '), cur);
     user = {
       id: repo.newId(),
       conversationId: conv.id,
@@ -89,7 +84,7 @@ export async function sendMessage(text: string, extras: SendExtras = {}): Promis
     await saveMessage(user);
   } catch (e) {
     endRun(cur.id);
-    showToast(storageFull(e) ? t('gen.storageFull') : t('gen.notSaved', { message: messageOf(e) }), 'error');
+    notSaved(e);
     return false;
   }
   void generateReply(conv.id, user.id, run);
@@ -99,10 +94,13 @@ export async function sendMessage(text: string, extras: SendExtras = {}): Promis
 /** The browser refused to store more (Dexie passes the browser's error on, or wraps it) */
 const storageFull = (e: unknown): boolean => isRecord(e) && (e.name === 'QuotaExceededError' || (isRecord(e.inner) && e.inner.name === 'QuotaExceededError'));
 
+/** Say that a message could not be saved */
+export const notSaved = (e: unknown) => showToast(storageFull(e) ? t('gen.storageFull') : t('gen.notSaved', { message: messageOf(e) }), 'error');
+
 /** Generate an assistant answer as a child of parentUserId (also used for regeneration), in the conversation's run (none: another answer is being made) */
-async function generateReply(convId: string, parentUserId: string, run = beginRun(convId)) {
+export async function generateReply(convId: string, parentUserId: string, run = beginRun(convId)) {
   if (!run) return;
-  cancelSuggestions();
+  cancelSuggestions(convId);
   let final: MessageRecord | undefined;
   try {
     final = await newReply(convId, parentUserId, run);
@@ -140,16 +138,15 @@ async function newReply(convId: string, parentUserId: string, run: AbortControll
  * Go on with an answer that stopped at the limit of tool steps, or was cut off while the app was in the background:
  * more steps on the same message, with its model
  */
-export async function continueReply(assistantId: string) {
-  const m = messages.value.find((x) => x.id === assistantId);
-  const conv = conversations.value.find((c) => c.id === m?.conversationId);
-  const { providerId, model: modelId } = m?.meta ?? {};
-  const goesOn = m && continuable(m);
+export async function continueReply(m: MessageRecord) {
+  const conv = conversations.value.find((c) => c.id === m.conversationId);
+  const { providerId, model: modelId } = m.meta ?? {};
+  const goesOn = continuable(m);
   if (!goesOn || !conv || !providerId || !modelId || !ensureKey(providerId)) return;
   const cfg = providerById(providerId);
   const run = cfg && beginRun(conv.id);
   if (!run) return;
-  cancelSuggestions();
+  cancelSuggestions(conv.id);
   // Suggestions for where it stopped go; its usage is logged apart from what was logged then
   const { suggestions: _old, ...draft } = goesOn;
   let final: MessageRecord | undefined;

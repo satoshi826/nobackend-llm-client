@@ -3,15 +3,19 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { MessageRecord } from '../../lib/db/schema';
-import { formatNumber } from '../../lib/i18n';
+import { isNotice } from '../../lib/chat/request';
+import { formatNumber, formatUsd } from '../../lib/i18n';
 import { pendingApprovals } from '../../state/approvals';
 import { currentConv } from '../../state/conversations';
 import { seeMessage } from '../../state/generation';
+import { askedToGoOn, goOnLater, letGoOn, MOST_BY_ITSELF } from '../../state/go-on';
+import { settings } from '../../state/settings';
 import { activeTasks, stopTask, taskProgress, tasksLoaded } from '../../state/tasks';
 import { taskViewFor, toolViewFor } from '../extensions';
 import { Popover } from '../menu';
-import { Button, Chevron, Icon, cx } from '../ui';
+import { Button, Chevron, Collapse, Icon, cx } from '../ui';
 import { Mark } from '../LiveMark';
+import { sentences } from '../messages';
 import { t } from './messages';
 
 /** How long, in the unit that says enough: a task runs for minutes */
@@ -71,6 +75,67 @@ export function TaskCard({ m, children }: { m: MessageRecord; children?: Compone
           </Button>
         )}
       </div>
+    </div>
+  );
+}
+
+/** After the last message, once a task ended and the model may go on from it: whether it does is the user's to say */
+export function GoOnAsk() {
+  const ask = askedToGoOn.value;
+  if (!ask) return null;
+  const id = currentConv.value.id;
+  const cost = ask.costUsd === undefined ? t('goOn.costUnknown') : t('goOn.cost', { cost: formatUsd(ask.costUsd) });
+  return (
+    <div role="group" aria-label={t('goOn.label')} class="rise mb-3 rounded-lg border border-accent bg-accent-soft p-3 text-sm">
+      <p>{t('goOn.ask')}</p>
+      <p class="mt-1 text-xs text-muted">{sentences(settings.value.goOnAfterTasks && t('goOn.limit', { n: formatNumber(MOST_BY_ITSELF) }), cost)}</p>
+      <div class="mt-2 flex flex-wrap items-center gap-2">
+        <Button variant="primary" onClick={() => void letGoOn(id)}>
+          <Icon name="play" />
+          {t('goOn.on')}
+        </Button>
+        {!settings.value.goOnAfterTasks && (
+          <Button variant="outline" onClick={() => void letGoOn(id, true)}>
+            <Icon name="check" />
+            {t('goOn.always')}
+          </Button>
+        )}
+        <Button variant="outline" onClick={() => void goOnLater()}>
+          <Icon name="x" />
+          {t('goOn.later')}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** Where the model went on after a task: a line across the conversation, with what it was told */
+export function WentOn({ m }: { m: MessageRecord }) {
+  const [open, setOpen] = useState(false);
+  const told = Object.entries(m.notes ?? {}).flatMap(([k, v]) => (isNotice(k) ? [v] : []));
+  const line = (
+    <>
+      <Icon name="info" class="size-3.5" />
+      {t('goOn.went')}
+    </>
+  );
+  return (
+    <div>
+      <div class="flex items-center gap-2 text-xs text-muted">
+        <span class="h-px flex-1 bg-glass-strong" />
+        {told.length ? (
+          <button type="button" class="flex items-center gap-1 rounded-md px-2 py-1 hover:bg-glass-strong" onClick={() => setOpen(!open)} aria-expanded={open}>
+            {line}
+            <Chevron open={open} />
+          </button>
+        ) : (
+          <span class="flex items-center gap-1 px-2 py-1">{line}</span>
+        )}
+        <span class="h-px flex-1 bg-glass-strong" />
+      </div>
+      <Collapse open={open} class="pt-2">
+        <pre class="rounded bg-glass p-2 text-xs break-words whitespace-pre-wrap">{told.join('\n')}</pre>
+      </Collapse>
     </div>
   );
 }

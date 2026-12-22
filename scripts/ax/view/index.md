@@ -15,6 +15,9 @@ Each scene’s request as the app makes it: the tool definitions, the system pro
 | [task-failed](task-failed.md) | 3265 | 208 | 443 | 3916 |
 | [task-running](task-running.md) | 3265 | 208 | 338 | 3811 |
 | [task-page](task-page.md) | 3265 | 208 | 338 | 3811 |
+| [task-goes-on](task-goes-on.md) | 3265 | 208 | 541 | 4014 |
+| [task-goes-on-failed](task-goes-on-failed.md) | 3265 | 208 | 496 | 3969 |
+| [task-goes-on-nothing](task-goes-on-nothing.md) | 3265 | 208 | 538 | 4011 |
 | [attachment](attachment.md) | 2603 | 208 | 331 | 3142 |
 | [images](images.md) | 3265 | 208 | 334 | 3807 |
 | [images-text-only](images-text-only.md) | 3265 | 208 | 326 | 3799 |

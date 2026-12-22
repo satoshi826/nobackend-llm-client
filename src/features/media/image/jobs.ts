@@ -3,7 +3,7 @@ import * as repo from '../../../lib/db/repo';
 import type { MessageRecord } from '../../../lib/db/schema';
 import type { ImageParams, ImageResult } from '../records';
 import { readBytes } from '../../../lib/db/files';
-import { conversations, messages, saveMessage, updateConversation } from '../../../state/conversations';
+import { conversations, saveMessage, updateConversation } from '../../../state/conversations';
 import { storeImages } from '../../../state/media';
 import { beginRun, endRun } from '../../../state/runs';
 import { ProviderFailure } from '../../../lib/providers/errors';
@@ -75,7 +75,7 @@ async function call(p: ImageParams, signal: AbortSignal): Promise<{ blobs: Blob[
 /** Run the image job of a request; its answer as it ended (undefined when it could not start) */
 export async function runImageJob(convId: string, userMsgId: string, override: Partial<ImageParams> = {}): Promise<MessageRecord | undefined> {
   const conv = conversations.value.find((c) => c.id === convId);
-  const user = messages.value.find((m) => m.id === userMsgId);
+  const user = await repo.getMessage(userMsgId);
   if (!conv || !user?.imageRequest || !ensureImageKey()) return;
   const p: ImageParams = { ...user.imageRequest, ...override };
   if (!ensureImageKey(p.providerId)) return;

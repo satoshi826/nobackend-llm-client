@@ -7,7 +7,7 @@ import { messages, messagesById, writingOf } from '../../state/conversations';
 import { continueReply, editUserMessage, regenerate, switchSibling } from '../../state/generation';
 import { requestHandlerFor } from '../../state/tool-registry';
 import { IdleButton, IdleIconButton } from '../IdleButton';
-import { suggestingFor } from '../../state/suggestions';
+import { isSuggesting } from '../../state/suggestions';
 import { compactedSinceFailed } from '../../state/compaction';
 import { modelOf } from '../../state/models';
 import { settings } from '../../state/settings';
@@ -18,6 +18,7 @@ import { copyText } from '../clipboard';
 import { composerFocus, heldEdit, openModelPicker } from '../../state/ui';
 import { setDraftText } from '../../state/drafts';
 import { Markdown } from '../Markdown';
+import { WentOn } from './TaskCard';
 import { ToolCallCard } from './ToolCallCard';
 import { assistantExtras, toolViewFor, userMessageExtras } from '../extensions';
 import { pendingApprovals } from '../../state/approvals';
@@ -359,7 +360,7 @@ function AssistantMessage({ m, last }: { m: MessageRecord; last?: boolean }) {
         <div class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
           <span class="text-xs text-warn">{ended === 'limit' ? t('msg.stepLimit', { n: formatNumber(m.parts.filter((p) => p.type === 'step-start').length + 1) }) : t('msg.background')}</span>
           {last && (
-            <IdleButton class="text-xs" variant="outline" onClick={() => void continueReply(m.id)}>
+            <IdleButton class="text-xs" variant="outline" onClick={() => void continueReply(m)}>
               <Icon name="play" class="size-3.5" />
               {t('msg.continue')}
             </IdleButton>
@@ -476,7 +477,7 @@ function CompactionDivider({ m, c }: { m: MessageRecord; c: NonNullable<MessageR
 
 /** Reply suggestions shown below the latest answer. Clicking one puts it in the input box (it can be edited before sending) */
 function Suggestions({ m }: { m: MessageRecord }) {
-  const loading = suggestingFor.value === m.id;
+  const loading = isSuggesting(m);
   const suggestions = m.suggestions ?? [];
   if (!settings.value.replySuggestions || (!loading && !suggestions.length)) return null;
   return (
@@ -513,7 +514,7 @@ export const MessageItem = memo(function MessageItem({ m: stored, isLast }: { m:
   if (m.compaction) return <CompactionDivider m={m} c={m.compaction} />;
   return (
     <div class={cx('py-3', Date.now() - m.createdAt < 4000 && 'rise')} data-message-id={m.id}>
-      {m.role === 'user' ? <UserMessage m={m} /> : <AssistantMessage m={m} last={isLast} />}
+      {m.wake ? <WentOn m={m} /> : m.role === 'user' ? <UserMessage m={m} /> : <AssistantMessage m={m} last={isLast} />}
       {isLast && m.role === 'assistant' && m.status !== 'streaming' && <Suggestions m={m} />}
     </div>
   );

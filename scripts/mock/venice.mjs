@@ -43,6 +43,9 @@ function mk(id, name, privacy, traits, caps) {
 
 /** The prompt of each video asked for */
 const videosAsked = [];
+/** Jobs whose prompt says #until: made until a flow says how the video of that prompt ends (/video/ends?prompt=…&how=made|refused) */
+const untilTold = new Map();
+const videoEnds = new Map();
 /** Venice jobs that hand out a download address instead of answering retrieve with the video */
 const shareJobs = new Set();
 const VENICE_VIDEO_MODELS = [
@@ -156,6 +159,10 @@ export async function venice(req, res, url, path) {
   if (share && req.method === 'GET') return videoJobs.has(share[1]) ? binaryVideo(res) : json(res, 404, { error: 'not found' });
   // The prompts asked for so far, for the e2e flows: WebKit shows a page no request its Service Worker passes on
   if (path === '/video/asked') return json(res, 200, videosAsked);
+  if (path === '/video/ends') {
+    videoEnds.set(url.searchParams.get('prompt'), url.searchParams.get('how'));
+    return json(res, 200, {});
+  }
   if (path.startsWith('/video/')) {
     if (!authed(req)) return json(res, 401, { error: 'Authentication failed' });
     const body = await readBody(req);
@@ -169,11 +176,17 @@ export async function venice(req, res, url, path) {
       if (body.end_image_url && (!String(body.model).includes('transition') || !body.image_url)) return json(res, 400, { error: 'end_image_url is not supported for this model' });
       const id = queueVideo('vq');
       if (String(body.model).includes('private')) shareJobs.add(id);
+      if (String(body.prompt).includes('#until')) {
+        untilTold.set(id, String(body.prompt));
+        videoEnds.delete(String(body.prompt));
+      }
       return json(res, 200, { model: body.model, queue_id: id, ...(shareJobs.has(id) ? { download_url: `http://localhost:${port}/share/${id}` } : {}) });
     }
     if (path === '/video/retrieve') {
       if (!videoJobs.has(body.queue_id)) return json(res, 404, { error: 'Media not found' });
-      if (!videoReady(body.queue_id)) return json(res, 200, { status: 'PROCESSING', average_execution_time: 15000, execution_duration: videoJobs.get(body.queue_id) * 5000 });
+      const how = untilTold.has(body.queue_id) ? (videoEnds.get(untilTold.get(body.queue_id)) ?? 'running') : undefined;
+      if (how === 'refused') return json(res, 422, { error: 'Refused' });
+      if (how === 'running' || (!videoReady(body.queue_id) && !how)) return json(res, 200, { status: 'PROCESSING', average_execution_time: 15000, execution_duration: videoJobs.get(body.queue_id) * 5000 });
       return shareJobs.has(body.queue_id) ? json(res, 200, { status: 'COMPLETED' }) : binaryVideo(res);
     }
     if (path === '/video/complete') return json(res, 200, { success: true });

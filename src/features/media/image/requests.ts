@@ -92,7 +92,7 @@ export function modeReady(conv: Conversation): boolean {
 }
 
 /** Send an image prompt from the input box */
-export async function sendImagePrompt(prompt: string) {
+export async function sendImagePrompt(chat: Conversation, prompt: string) {
   if (!prompt.trim() || !ensureImageKey()) return;
   if (!imageModels.value.length) await loadImageModels();
   const p = modeParams(prompt.trim());
@@ -101,8 +101,8 @@ export async function sendImagePrompt(prompt: string) {
     showToast(t('err.modelsFailed'), 'error');
     return;
   }
-  cancelSuggestions();
-  const conv = await persistDraft(prompt);
+  cancelSuggestions(chat.id);
+  const conv = await persistDraft(prompt, chat);
   // Like attachments, they go with the message they were sent with
   modeReferences.value = [];
   const answer = await addUserRequest(conv, p, prompt.trim());
@@ -117,7 +117,7 @@ async function addUserRequest(conv: Conversation, p: ImageParams, text: string):
   const user: MessageRecord = {
     id: repo.newId(),
     conversationId: conv.id,
-    parentId: currentConv.value.currentLeafId,
+    parentId: conv.currentLeafId,
     role: 'user',
     parts: [{ type: 'text', text }],
     createdAt: Date.now(),

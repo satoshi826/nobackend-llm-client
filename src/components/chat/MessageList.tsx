@@ -5,7 +5,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { shownPath } from '../../state/conversations';
 import { messageToSee } from '../../state/ui';
-import { suggestingFor } from '../../state/suggestions';
+import { isSuggesting } from '../../state/suggestions';
+import { GoOnAsk } from './TaskCard';
 import { MessageItem } from './MessageItem';
 import { Bone, BoneLines, Placeholder, ScrollArea } from '../ui';
 import { t } from './messages';
@@ -32,7 +33,7 @@ export function MessageList({ inert }: { inert?: boolean }) {
   // Gone from the path (another version chosen): from the same place, still at least a page
   const from = found >= 0 ? found : Math.min(oldest.at, Math.max(0, path.length - PAGE));
   const last = path[path.length - 1];
-  const suggesting = suggestingFor.value;
+  const suggesting = !!last && isSuggesting(last);
 
   /**
    * Follow the end. Where this leaves the list is where the user's next move is measured from: the end may be above
@@ -128,6 +129,7 @@ export function MessageList({ inert }: { inert?: boolean }) {
         {path.slice(from).map((m, i, shown) => (
           <MessageItem key={m.id} m={m} isLast={i === shown.length - 1} />
         ))}
+        <GoOnAsk />
       </div>
       </ScrollArea.Provider>
     </div>

@@ -320,24 +320,21 @@ export async function whenMessagesLoaded(): Promise<void> {
   while (!messagesLoaded.value && opening) await opening.done;
 }
 
-/**
- * The whole path to a message of a conversation, open or not (another may be opened while a reply starts): from what
- * is shown once all of it is read, else from storage
- */
-export async function pathTo(convId: string, leafId: string | null): Promise<MessageRecord[]> {
+/** Every message of a conversation by id, open or not: from what is shown once all of it is read, else from storage */
+export async function messagesOf(convId: string): Promise<Map<string, MessageRecord>> {
   if (opening?.id === convId) await opening.done;
-  if (shownId.value === convId && complete.value) return pathToLeaf(messagesById.value, leafId);
+  if (shownId.peek() === convId && complete.peek()) return messagesById.peek();
   const read = await repo.listMessages(convId);
-  return pathToLeaf(
-    new Map(
-      read.map((m) => {
-        const live = liveMessages.get(m.id);
-        return [m.id, live ? copyOf(live) : settledOf(m)];
-      })
-    ),
-    leafId
+  return new Map(
+    read.map((m) => {
+      const live = liveMessages.get(m.id);
+      return [m.id, live ? copyOf(live) : settledOf(m)];
+    })
   );
 }
+
+/** The whole path to a message of a conversation, open or not (messagesOf) */
+export const pathTo = async (convId: string, leafId: string | null): Promise<MessageRecord[]> => pathToLeaf(await messagesOf(convId), leafId);
 
 /** Change the conversation's settings (changes the draft if it is a draft) */
 export async function updateConversation(patch: Partial<Conversation>, id: string | null = currentId.value) {
@@ -361,20 +358,23 @@ export function touchConversation(id: string) {
   void repo.putConversation(next);
 }
 
-/** If it is a draft, save it as a conversation */
-export async function persistDraft(firstText: string): Promise<Conversation> {
-  if (!isDraft.value) return currentConv.value;
+/** The conversation as saved: a new chat (the open one, unless given) is saved with its first message, and stays open if it is */
+export async function persistDraft(firstText: string, chat = currentConv.peek()): Promise<Conversation> {
+  const saved = conversations.peek().find((c) => c.id === chat.id);
+  if (saved) return saved;
   const now = Date.now();
-  const conv: Conversation = { ...draft.value, title: titleFrom(firstText), createdAt: now, updatedAt: now };
+  const conv: Conversation = { ...(draft.peek().id === chat.id ? draft.peek() : chat), title: titleFrom(firstText), createdAt: now, updatedAt: now };
   await repo.putConversation(conv);
+  const open = currentId.peek() === null && draft.peek().id === conv.id;
   batch(() => {
     conversations.value = [conv, ...conversations.value];
+    if (!open) return;
     currentId.value = conv.id;
     shownId.value = conv.id;
     messages.value = [];
     complete.value = true;
   });
-  setHash(conv.id);
+  if (open) setHash(conv.id);
   if (!conv.temporary) void keepData();
   return conv;
 }

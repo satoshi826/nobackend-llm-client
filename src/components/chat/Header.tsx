@@ -2,7 +2,7 @@
 // (with the conversation's cost), tools and output (the model is chosen in the input box: see Composer)
 import { currentConv, isDraft, messagesLoaded, startNewChat } from '../../state/conversations';
 import { swap } from '../../state/motion';
-import { compactConversation, compactingConv, compactionPreview, contextUsage, lastCompaction } from '../../state/compaction';
+import { compactConversation, compacting, compactionPreview, contextUsage, lastCompaction } from '../../state/compaction';
 import { settings } from '../../state/settings';
 import { isStreaming } from '../../state/runs';
 import { contextPanelOpen, openSettings } from '../../state/ui';
@@ -41,7 +41,7 @@ function ContextMeter() {
   useEffect(() => setCounted(loaded), [loaded]);
   const u = loaded && counted ? contextUsage.value : null;
   const pct = u?.ratio != null ? Math.round(u.ratio * 100) : null;
-  const busy = compactingConv.value === currentConv.value.id;
+  const busy = compacting.value.has(currentConv.value.id);
   // What the button shows; its name says the same, so it is found by what is seen
   const shown = !u ? '' : pct != null ? `${formatNumber(pct)}%` : `${formatNumber(Math.round(u.total / 1000))}K`;
   const tone = pct == null ? '' : pct >= 80 ? 'text-danger' : pct >= 60 ? 'text-warn' : '';
@@ -179,7 +179,7 @@ function ContextDetails({ pct, tone, busy, onSettings }: { pct: number | null; t
               )
             : t('context.tooShort')}
         </p>
-        <Button variant="primary" class="w-full" disabled={!plan?.ready || busy || isStreaming.value} aria-busy={busy} onClick={() => void compactConversation()}>
+        <Button variant="primary" class="w-full" disabled={!plan?.ready || busy || isStreaming.value} aria-busy={busy} onClick={() => void compactConversation(currentConv.value)}>
           {busy ? <Spinner class="size-4" /> : <Icon name="compress" />}
           {t('context.compact')}
         </Button>

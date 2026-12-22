@@ -574,6 +574,15 @@ async function shoreWith(conv: Conversation, cards: MessageRecord[]): Promise<Me
   const history = cards.flatMap((c) => [userMessage(conv, [], c.video?.params.prompt ?? ''), c]);
   return [...history, userMessage(conv, history, REQUEST)];
 }
+/** The same, with one more question of the user's answered while the video was made; its end reaches the model with nothing of the user's */
+async function shoreGoesOn(conv: Conversation, video: MessageRecord, asked: string, said: string): Promise<MessageRecord[]> {
+  const before = (await shoreWith(conv, [video])).slice(0, -1);
+  const { history } = await reply(conv, [...before.map((m) => (m.task ? { ...m, task: { ...m.task, ended: undefined }, parts: [] } : m)), userMessage(conv, before, asked)], [answer(said)]);
+  if (video.parts.length) await storeWaves();
+  const done = history.map((m) => (m.id === video.id ? video : m));
+  await db().messages.put(video);
+  return [...done, { ...userMessage(conv, done, ''), parts: [], wake: 'itself' }];
+}
 const WAVES_PROMPT = 'Waves on a quiet beach at sunset';
 const SHORE_ABOUT = 'A conversation whose working folder /user/shore/ holds a page (index.html). Image generation is on.';
 
@@ -921,6 +930,34 @@ export const SCENES: Scene[] = [
     async meanwhile() {
       await storeWaves();
       await db().messages.put(videoCard(conversation('c-task-midway'), 1, WAVES_PROMPT, WAVES_ENDED));
+    }
+  },
+  {
+    name: 'task-goes-on',
+    about: `${SHORE_ABOUT} The user started a video (video mode) and went on writing. The last message is the app's.`,
+    conv: conversation('c-task-goes-on', 'shore/'),
+    async setup(conv) {
+      await imageProvider(IMAGE_MODELS.references);
+      return shoreGoesOn(conv, videoCard(conv, 1, WAVES_PROMPT, WAVES_ENDED), 'Put the video at the top of the page once it is ready.', 'It is still being made. I will put it at the top of the page once it is ready.');
+    }
+  },
+  {
+    name: 'task-goes-on-failed',
+    about: `${SHORE_ABOUT} The user started a video (video mode) and went on writing. The last message is the app's.`,
+    conv: conversation('c-task-goes-on-failed', 'shore/'),
+    async setup(conv) {
+      await imageProvider(IMAGE_MODELS.references);
+      const error = { kind: 'content-policy', message: 'The prompt was refused by our content filter.' };
+      return shoreGoesOn(conv, videoCard(conv, 1, WAVES_PROMPT, { ended: { how: 'failed', startedAt: 0, at: MIN, error } }), 'Put the video at the top of the page once it is ready.', 'It is still being made. I will put it at the top of the page once it is ready.');
+    }
+  },
+  {
+    name: 'task-goes-on-nothing',
+    about: `${SHORE_ABOUT} The user started a video (video mode) and went on writing. The last message is the app's.`,
+    conv: conversation('c-task-goes-on-nothing', 'shore/'),
+    async setup(conv) {
+      await imageProvider(IMAGE_MODELS.references);
+      return shoreGoesOn(conv, videoCard(conv, 1, WAVES_PROMPT, WAVES_ENDED), 'What is a good month to walk along the North Sea coast?', 'May or September: mild days, and fewer people than in summer.');
     }
   },
   {

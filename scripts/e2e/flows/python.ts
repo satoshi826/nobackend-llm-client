@@ -97,6 +97,9 @@ except Exception as e:
     print("failed:", e)
 EOF`;
 
+/** An address of a site allowed by default, which a line's code requests to tell the flow that it runs */
+const RUNNING = 'https://cdn.jsdelivr.net/e2e/running';
+
 /** urllib, and pandas reading an address (with urllib), which pyodide-http's patch sends */
 const URLLIB = `python3 - <<'EOF'
 import urllib.request, pandas as pd
@@ -115,6 +118,11 @@ export const python: Flow = {
   sandboxReach: [new URL(PYODIDE_CDN).origin, 'https://api.example'],
   async run({ page, url, a11y, shot }) {
     await page.context().route('https://api.example/**', (route) => route.fulfill({ status: 200, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }, body: '[1, 2]' }));
+    let running = 0;
+    await page.context().route(RUNNING, (route) => {
+      running++;
+      return route.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, body: '' });
+    });
     const fetched: string[] = [];
     const fromApp: string[] = [];
     page.on('request', (r) => {
@@ -264,17 +272,18 @@ export const python: Flow = {
     await page.getByRole('tablist', { name: 'Network' }).getByRole('tab', { name: 'Ask' }).click();
     await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Close' }).click();
 
-    // Stopped by the user: what it printed until then comes back, what it wrote is not made; the same in node
-    await send(page, bash("python3 -c 'print(\"started\"); open(\"late.txt\", \"w\").write(\"x\"); import time; time.sleep(30)'"));
-    await page.waitForTimeout(3000);
+    // Stopped by the user while its code runs: what it printed until then comes back, what it wrote is not made; the
+    // same in node
+    await send(page, bash(`python3 -c 'print("started"); open("late.txt", "w").write("x"); from pyodide.http import open_url; open_url("${RUNNING}"); import time; time.sleep(30)'`));
+    await until('the Python code to run', () => running === 1, 90_000);
     await page.getByRole('button', { name: 'Stop', exact: true }).click();
     await settled(page);
     await latest(page).getByText('started', { exact: true }).waitFor();
     await send(page, bash('ls late.txt'));
     await latest(page).getByText(/^結果: .*No such file or directory/).waitFor();
     await settled(page);
-    await send(page, bash(`node -e "console.log('begun'); setInterval(() => {}, 1000)"`));
-    await page.waitForTimeout(3000);
+    await send(page, bash(`node -e "console.log('begun'); fetch('${RUNNING}'); setInterval(() => {}, 1000)"`));
+    await until('the node code to run', () => running === 2, 30_000);
     await page.getByRole('button', { name: 'Stop', exact: true }).click();
     await settled(page);
     await latest(page).getByText('begun', { exact: true }).waitFor();

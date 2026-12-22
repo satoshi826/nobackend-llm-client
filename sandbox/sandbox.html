@@ -797,21 +797,30 @@ onmessage = async (e) => {
                 // A module script fails when what it imports does not load, which is told on its own: an inline one
                 // names no file, and one of a site file names one that is there
                 const ref = el.getAttribute('src') || el.getAttribute('href');
-                if (ref && !(el.localName === 'script' && names.has(ref))) notLoaded(ref);
+                if (ref && !(el.localName === 'script' && names.has(ref))) notLoaded(ref, el);
               } else note('exception', exception(e));
             },
             true
           );
           addEventListener('unhandledrejection', (e) => note('exception', 'Unhandled rejection: ' + showValue(e.reason && e.reason.stack ? e.reason.stack : e.reason)));
-          // A file the page asked for and did not get, with why: from the network, or not a file of its site
-          const notLoaded = (raw) => {
+          // A file the page asked for and did not get, with why: from the network, not a file of its site, or one the
+          // element that asked for it (el, where there is one) could not use
+          const notLoaded = (raw, el) => {
             const imported = site?.missingImport(raw);
             if (imported)
               return note('resource', 'Did not load: ' + imported.path + ', imported by ' + imported.by + ' (no such file in the site' + (imported.byPage ? ')' : ': save it at that path, e.g. with fetch_file from the folder of the address ' + imported.by + ' came from)'));
             const ref = site?.nameOf(raw) ?? named(raw);
             // A script from another site: its file name, for where to save it
             const script = /^(?:https?:)?\/\/[^?#]*\/([^/?#]+\.m?js)(?:[?#]|$)/i.exec(ref)?.[1];
-            note('resource', 'Did not load: ' + ref + (/^(https?:)?\/\//i.test(ref) ? unreachable(ref, script) : /^(data|blob):/i.test(ref) ? '' : ' (no such file in the site)'));
+            note('resource', 'Did not load: ' + ref + (/^(https?:)?\/\//i.test(ref) ? unreachable(ref, script) : /^(data|blob):/i.test(ref) ? '' : site?.holds(raw) ? unusable(el) : ' (no such file in the site)'));
+          };
+          // Why a site file that is there did not load, as far as the browser tells: it does not say whether a picture,
+          // video or sound is broken or of a kind it cannot decode, but Chrome adds words of its own on a video or sound
+          const unusable = (el) => {
+            if (el?.localName === 'img') return ' (the file is there, but this browser cannot show it as an image: it is broken, or of a format the browser does not support)';
+            if (!el || !/^(video|audio|source)$/.test(el.localName)) return ' (the file is there, but it could not be used this way)';
+            const said = el.error?.message;
+            return ' (the file is there, but this browser cannot play it: it is broken, or of a format or codec the browser does not support' + (said ? '; the browser says: ' + said.slice(0, 200) : '') + ')';
           };
           // Why the sandbox's network keeps an address from loading; nothing when it lets it through (it failed there)
           const unreachable = (ref, script) => {

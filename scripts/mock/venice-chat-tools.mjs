@@ -112,6 +112,24 @@ export async function answerWithTools({ body, sys, told, last, ownIndex, send, f
     if (lastCallName === 'write_file') return finishTools('preview_page', { path: 'index.html', wait_ms: 500 });
     return finishText(`結果:\n\n\`\`\`\n${String(lastMsg?.content ?? '')}\n\`\`\``);
   }
+  // "壊れたファイルのページを試して": write_file makes a page that asks for files that are there but broken (a video, by
+  // its src and by a source, a sound, a picture) and for a picture and a video that are not there;
+  // preview_page tries it, and the answer quotes the result
+  if (userText.includes('壊れたファイルのページを試して') && offered('write_file')) {
+    const turn = msgs.slice(ownIndex + 1);
+    const writes = turn.filter((m) => m.tool_calls?.some((c) => c.function?.name === 'write_file')).length;
+    const pageFiles = [
+      ...['clip.mp4', 'more.webm', 'tone.mp3', 'photo.png'].map((name) => ({ name, content: 'not what its name says' })),
+      {
+        name: 'index.html',
+        content:
+          '<!doctype html>\n<html><body>\n<p>ready</p>\n<video src="clip.mp4"></video>\n<video><source src="more.webm"></video>\n<audio src="tone.mp3"></audio>\n<img src="photo.png">\n<img src="gone.png">\n<video src="gone.mp4"></video>\n</body></html>\n'
+      }
+    ];
+    if (writes < pageFiles.length) return finishTools('write_file', { path: at('broken-files', pageFiles[writes].name), content: pageFiles[writes].content });
+    if (lastCallName === 'write_file') return finishTools('preview_page', { path: 'index.html', wait_ms: 1500 });
+    return finishText(`結果:\n\n\`\`\`\n${String(lastMsg?.content ?? '')}\n\`\`\``);
+  }
   // "サイトのページを試して": write_file and fetch_file make a site whose page, as it runs, reads its files: a JSON with
   // fetch and XMLHttpRequest, a font's bytes with fetch, a WebAssembly module with instantiateStreaming, imports a
   // fetched module that imports a site module, and starts a

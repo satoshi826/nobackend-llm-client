@@ -1,5 +1,6 @@
-// The GPU renderer (WebGPU compute). It works in a page and in a dedicated worker, with or without a canvas, and
-// asks the device for nothing beyond the limits every WebGPU device has.
+// The GPU renderer (WebGPU compute). It works in a page and in a dedicated worker, with or without a canvas. It asks
+// the device for no feature, and for no limit beyond those every WebGPU device has but the size of a buffer, which
+// it takes as large as the device offers: what a scene may hold is then up to the device's memory.
 //
 // The image depends only on (scene, camera, options): not on the size of the pool of paths, the slice or the time
 // budget of the schedule, nor on where a render was stopped and taken up again. Within one device, browser version and build
@@ -8,13 +9,15 @@
 // What the renderer holds is made for one of four things, kept as long as that, and held by a part of its own:
 // - the device: the layouts, the shaders and the uniform block every render shares (kernels.ts);
 // - a set of features (prepare.ts): the pipelines compiled for it, whatever the scene and the render (kernels.ts);
-// - a scene: its buffers and textures (scene.ts), whatever the camera, the options and the size of the image;
+// - a scene: its buffers and textures (scene.ts), whatever the camera, the options and the size of the image; one is
+//   held at a time, made ready off this thread (preparing.ts);
 // - a render in progress (Render): the eye's paths and the image (pool.ts), the light's kernel's part (light.ts) and
 //   the cache of light's (cache.ts), and how far it is; made anew when the scene, the camera or an option other than
 //   the samples changes.
 // The renderer itself is the order in which these work for a sample, and what goes in and out of a render.
 import { put } from '../layout.ts';
-import { FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, prepareScene } from '../prepare.ts';
+import { FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS } from '../prepare.ts';
+import { makeReady } from '../preparing.ts';
 import type { Camera, RenderOptions, Scene } from '../scene.ts';
 import { at } from '../vec.ts';
 import { COPY_DST, keepBuffers, readBuffer, readRows, storageBuffer, UNIFORM } from './buffers.ts';
@@ -108,8 +111,9 @@ export class Renderer {
   // The canvas the image is shown on (present), where the renderer was made with one
   private canvas: { context: GPUCanvasContext; pipeline: GPURenderPipeline } | null = null;
 
-  // For each scene given: what is on the device of it, for as long as the scene itself is kept
+  // The scene on the device: the last one given, and whose it is
   private readonly scenes = new WeakMap<Scene, GpuScene>();
+  private held: GpuScene | null = null;
 
   // The render in progress, until another begins
   private current: Render | null = null;
@@ -122,11 +126,12 @@ export class Renderer {
     this.kernels = new Kernels(device);
   }
 
-  /** A renderer on a device of its own, made with the default limits; with a canvas it can show the image (present) */
+  /** A renderer on a device of its own; with a canvas it can show the image (present) */
   static async create(canvas?: OffscreenCanvas | HTMLCanvasElement): Promise<Renderer> {
     const adapter = await navigator.gpu.requestAdapter();
     if (!adapter) throw new Error('WebGPU is not available here');
-    const device = await adapter.requestDevice();
+    const { maxStorageBufferBindingSize, maxBufferSize } = adapter.limits;
+    const device = await adapter.requestDevice({ requiredLimits: { maxStorageBufferBindingSize, maxBufferSize } });
     const renderer = new Renderer(device);
     // The shader of the plainest scene, so that what is wrong with the shader shows here
     await renderer.kernels.eye({ features: 0, render: 0, comparing: 0 });
@@ -150,14 +155,22 @@ export class Renderer {
     this.device.destroy();
   }
 
-  /** The scene on the device, prepared and uploaded when it is first given */
-  private upload(scene: Scene): GpuScene {
-    let uploaded = this.scenes.get(scene);
-    if (!uploaded) {
-      uploaded = uploadScene(this.device, prepareScene(scene));
-      this.scenes.set(scene, uploaded);
-    }
-    return uploaded;
+  /** What is on the device of a scene, where it is the one held */
+  private uploaded(scene: Scene): GpuScene | undefined {
+    const known = this.scenes.get(scene);
+    return known && known === this.held ? known : undefined;
+  }
+
+  /** The scene on the device: made ready and uploaded where it is not the one held, in whose place it then is */
+  private async upload(scene: Scene): Promise<GpuScene> {
+    const known = this.uploaded(scene);
+    if (known) return known;
+    const prepared = await makeReady(scene);
+    this.held?.destroy();
+    this.held = null;
+    this.held = await uploadScene(this.device, prepared);
+    this.scenes.set(scene, this.held);
+    return this.held;
   }
 
   // ---- A render ----
@@ -172,11 +185,11 @@ export class Renderer {
     // The render in progress goes on where it is of this scene, camera and options but for the samples; a scene not
     // yet on the device is no render's
     const key = JSON.stringify([camera, { ...options, samples: 0 }]);
-    if (!this.current || this.current.key !== key || this.current.scene !== this.scenes.get(scene) || from) {
+    if (!this.current || this.current.key !== key || this.current.scene !== this.uploaded(scene) || from) {
       // No render is in progress while the new one begins: none either where it cannot
       if (this.current) this.release(this.current);
       this.current = null;
-      this.current = await this.begin(this.upload(scene), key, camera, options, schedule, from);
+      this.current = await this.begin(await this.upload(scene), key, camera, options, schedule, from);
     }
     const current = this.current;
     const { pool } = current;
@@ -348,7 +361,7 @@ export class Renderer {
   async guides(scene: Scene, camera: Camera, options: RenderOptions, samples = 16): Promise<{ albedo: Float32Array; normal: Float32Array }> {
     const { device, kernels } = this;
     const pixels = options.width * options.height;
-    const uploaded = this.upload(scene);
+    const uploaded = await this.upload(scene);
     const built = builtFor(uploaded.features, camera, options);
     // (the first surface has nothing of the light's kernel's nor of the cache of light's: one kernel with or without them)
     const pipeline = await kernels.guides({ ...built, features: built.features & ~(FEATURE_CAUSTICS | FEATURE_CAUSTIC_LAMPS), render: built.render & ~RENDER.cache });

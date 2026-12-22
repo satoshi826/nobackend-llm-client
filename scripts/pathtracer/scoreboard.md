@@ -1337,8 +1337,9 @@ Another seed gives another image.
 | Second run, in a worker, cut up differently, stopped and gone on | same bits | same bits |
 | Dropped, cut off | 0, 0 | 0, 0 |
 
-- The default limits: the renderer asks for no optional feature and no limit above the defaults. Its kernels use
-  all 8 storage buffers of a shader stage. With the limits and features faked down to the defaults: the same bits
+- The default limits: the renderer asks for no optional feature, and for no limit above the defaults but the size
+  of a buffer, which it takes as large as the device offers. Its kernels use all 8 storage buffers of a shader
+  stage. With the limits and features faked down to the defaults: the same bits
   (above), and 26.9 ms a sample on the Cornell box at 1280×720 against 26.5 without the faking (`measure.ts limits`;
   both of 2026-12-13 and 14, with a path for every pixel).
 - Unverified on real devices: no phone has drawn it. `trial/phone.html` is the page for that (README.md); until
@@ -1386,8 +1387,8 @@ of 2), and the peak of the GPU's buffers. One session, the form before measured 
   the sky balls 387 and 382 against 386 and 363).
 - **What still grows with the image**: the image's sums, 16 bytes a pixel (133 MB at 3,840×2,160; a buffer of the
   default limits holds 8.3 million pixels); where the light's kernel works, its sums (32 bytes a pixel) and its
-  photons (24 bytes a pixel). A render with caustics at 3,840×2,160 is refused: its sums are 265 MB and a buffer
-  holds 128 MiB.
+  photons (24 bytes a pixel). A render with caustics at 3,840×2,160 is refused where a buffer holds the default
+  128 MiB: its sums are 265 MB.
 - **Unverified**: other GPUs. A smaller one may do as well with a smaller pool; no phone has run it.
 - The Cornell box, 1,280×720, ms a sample, median of 3 (`measure.ts schedule`): the default 17.3; a pool of 65,536
   paths 21.3, of 131,072 18.4, of 262,144 18.1; a path for every pixel 19.2; the default pool in slices of 65,536

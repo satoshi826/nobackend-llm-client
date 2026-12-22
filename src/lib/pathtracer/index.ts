@@ -14,3 +14,5 @@ export { extractCamera, extractScene, readImage } from './extract.ts';
 export { diffuseTransmission, scatter } from './gltf-plugins.ts';
 export { Renderer, type Checkpoint, type RenderResult, type Schedule } from './gpu/renderer.ts';
 export type { RenderReply, RenderRequest } from './gpu/worker.ts';
+// For the worker a renderer makes scenes ready in: its script takes this from the file the renderer is in
+export { servePreparing } from './preparing.ts';

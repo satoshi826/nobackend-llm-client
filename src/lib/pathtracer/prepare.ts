@@ -16,7 +16,7 @@
 // back. The first three buffers are made in geometry.ts.
 import { ALBEDO_SIZE, ALBEDO_WORDS, albedoTable, glassTable } from './albedo.ts';
 import { environmentTable, pictureTable } from './environment.ts';
-import { buildGeometry, type Geometry, type Placed, prepareMesh, type PreparedMesh, worldTriangles } from './geometry.ts';
+import { buildGeometry, type Geometry, type Placed, prepareMeshes, type PreparedMesh, worldTriangles } from './geometry.ts';
 import { BACKDROP, BACKDROP_WORDS, BALLS, BALL_WORDS, EMITTER, EXTRA_WORDS, FOG, FOG_WORDS, HEADER, HEADER_WORDS, INSTANCE, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL, MATERIAL_WORDS, PUNCTUAL, TEXTURE, TEXTURE_WORDS, TRIANGLE, TRIANGLE_WORDS, put } from './layout.ts';
 import type { AreaLight, Material, PunctualLight, Rotation, Scene, Texture, Wrap } from './scene.ts';
 import { add, at, cross, dot, length, normalize, scale, sub, type Vec3 } from './vec.ts';
@@ -44,7 +44,7 @@ export interface TexturePixels {
 }
 
 export function prepareScene(scene: Scene): PreparedScene {
-  const meshes = scene.meshes.map(prepareMesh);
+  const meshes = prepareMeshes(scene.meshes);
   checkScene(scene, meshes);
   const geometry = buildGeometry(meshes, scene.instances);
   const emitters = emittingTriangles(geometry.instances, scene.materials, scene.areaLights ?? []);

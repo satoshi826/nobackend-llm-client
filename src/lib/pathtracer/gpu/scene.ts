@@ -20,10 +20,12 @@ export interface GpuScene {
   features: number;
   links: PreparedScene['links'];
   tried: boolean;
+  /** Frees what it holds on the device */
+  destroy(): void;
 }
 
-/** The scene's textures as the shader reads them: one layer each, refused with a reason when the device cannot hold them */
-export function uploadTextures(device: GPUDevice, { width, height, layers, data }: PreparedScene['textures']): GPUTextureView {
+/** The scene's textures as one array texture, a layer each, refused with a reason when the device cannot hold them */
+export function uploadTextures(device: GPUDevice, { width, height, layers, data }: PreparedScene['textures']): GPUTexture {
   const { maxTextureDimension2D, maxTextureArrayLayers } = device.limits;
   if (width > maxTextureDimension2D || height > maxTextureDimension2D) throw new Error(`Too large for this device: a texture of ${width} × ${height}, and a side is at most ${maxTextureDimension2D}`);
   if (layers > maxTextureArrayLayers) throw new Error(`Too many for this device: ${layers} textures, and it holds ${maxTextureArrayLayers}`);
@@ -33,16 +35,43 @@ export function uploadTextures(device: GPUDevice, { width, height, layers, data 
   for (let layer = 0; layer < layers; layer++) {
     device.queue.writeTexture({ texture, origin: [0, 0, layer] }, data.subarray(layer * layerBytes, (layer + 1) * layerBytes), { bytesPerRow: width * 4 }, [width, height, 1]);
   }
-  return texture.createView({ dimension: '2d-array' });
+  return texture;
 }
 
-/** A prepared scene's buffers and textures on the device, each refused with a reason when the device cannot hold it */
-export function uploadScene(device: GPUDevice, prepared: PreparedScene): GpuScene {
+/**
+ * A prepared scene's buffers and textures on the device. Refused with a reason when the device cannot hold them: one
+ * is more than a buffer or a texture holds there, or all are more than the memory it has left.
+ */
+export async function uploadScene(device: GPUDevice, prepared: PreparedScene): Promise<GpuScene> {
+  const made: (GPUBuffer | GPUTexture)[] = [];
+  const destroy = (): void => {
+    for (const one of made) one.destroy();
+  };
+  const buffer = (what: string, size: number, data: AllowSharedBufferSource): GPUBuffer => {
+    const held = storageBuffer(device, what, size, data);
+    made.push(held);
+    return held;
+  };
   // One buffer for the tables and the attributes: a shader stage has 8 storage buffers (wgsl/bindings.ts)
   const attributes = Math.ceil(prepared.tables.byteLength / 16);
-  const tables = storageBuffer(device, "the instances, materials and lights, and the triangles' attributes", attributes * 16 + prepared.attributes.byteLength, prepared.tables);
-  device.queue.writeBuffer(tables, attributes * 16, prepared.attributes);
-  const nodes = storageBuffer(device, 'the BVH', prepared.nodes.byteLength, prepared.nodes);
-  const triangles = storageBuffer(device, 'the triangles', prepared.triangles.byteLength, prepared.triangles);
-  return { nodes, triangles, tables, attributes, textures: uploadTextures(device, prepared.textures), features: prepared.features, links: prepared.links, tried: prepared.tried };
+  device.pushErrorScope('out-of-memory');
+  let scene: GpuScene;
+  try {
+    const tables = buffer("the instances, materials and lights, and the triangles' attributes", attributes * 16 + prepared.attributes.byteLength, prepared.tables);
+    device.queue.writeBuffer(tables, attributes * 16, prepared.attributes);
+    const nodes = buffer('the BVH', prepared.nodes.byteLength, prepared.nodes);
+    const triangles = buffer('the triangles', prepared.triangles.byteLength, prepared.triangles);
+    const texture = uploadTextures(device, prepared.textures);
+    made.push(texture);
+    scene = { nodes, triangles, tables, attributes, textures: texture.createView({ dimension: '2d-array' }), features: prepared.features, links: prepared.links, tried: prepared.tried, destroy };
+  } catch (error) {
+    destroy();
+    void device.popErrorScope();
+    throw error;
+  }
+  if (await device.popErrorScope()) {
+    destroy();
+    throw new Error('Too large for this device: its memory has no room left for the scene');
+  }
+  return scene;
 }

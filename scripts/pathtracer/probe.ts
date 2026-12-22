@@ -155,7 +155,7 @@ export async function probe(sceneName: string, options: RenderOptions): Promise<
     tables.set(new Uint8Array(scene.tables), 0);
     tables.set(new Uint8Array(scene.attributes.buffer, scene.attributes.byteOffset, scene.attributes.byteLength), attributes * 16);
     new Uint32Array(block)[PARAMS.attributes] = attributes;
-    return { 0: buffer(block, 0x40 | 0x8), 1: buffer(scene.nodes), 2: buffer(new Float32Array(scene.triangles).buffer), 3: buffer(tables.buffer), 6: uploadTextures(device, scene.textures) };
+    return { 0: buffer(block, 0x40 | 0x8), 1: buffer(scene.nodes), 2: buffer(new Float32Array(scene.triangles).buffer), 3: buffer(tables.buffer), 6: uploadTextures(device, scene.textures).createView({ dimension: '2d-array' }) };
   };
   /** Runs one entry point over `count` cases and gives back what it wrote; `comparing`: the shader's COMPARING */
   const run = async (entryPoint: string, count: number, outputFloats: number, resources: Record<number, GPUBuffer | GPUTextureView>, comparing = 0): Promise<ArrayBuffer> => {

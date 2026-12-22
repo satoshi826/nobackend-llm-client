@@ -1,6 +1,6 @@
 // The scene's surfaces as both renderers trace them, for prepare.ts: the trees' nodes, the triangles and what shading
-// reads of them. A mesh's own part is made once for the mesh (prepareMesh); buildGeometry puts the meshes' parts one
-// after the other under a tree over the instances.
+// reads of them. A mesh's own part is made once for the mesh (prepareMeshes); buildGeometry puts the meshes' parts
+// one after the other under a tree over the instances.
 import { buildBvh, type Clip, NODE, NODE_WORDS } from './bvh.ts';
 import { ATTRIBUTE, ATTRIBUTE_WORDS, EXTRA, EXTRA_WORDS, TRIANGLE, TRIANGLE_WORDS } from './layout.ts';
 import type { Instance, Mesh } from './scene.ts';
@@ -27,12 +27,51 @@ export interface PreparedMesh {
   colored: boolean;
 }
 
-// A mesh that stays the same object between frames is prepared once: only what moves is made again
-const preparedMeshes = new WeakMap<Mesh, PreparedMesh>();
+// A mesh is prepared once, so that only what moves is made again: for the object it is, and for what it holds. By
+// what they hold the last scene's meshes serve the next scene's that are not the same objects: copies (a worker's
+// message), or the same model read again.
+const preparedMeshes = new WeakMap<Mesh, { key: string; prepared: PreparedMesh }>();
+let lastScene = new Map<string, PreparedMesh>();
 
-export function prepareMesh(mesh: Mesh): PreparedMesh {
-  const known = preparedMeshes.get(mesh);
-  if (known) return known;
+/** A scene's meshes, each with its own part */
+export function prepareMeshes(meshes: Mesh[]): PreparedMesh[] {
+  const held = new Map<string, PreparedMesh>();
+  const prepared = meshes.map((mesh) => {
+    let known = preparedMeshes.get(mesh);
+    if (!known) {
+      const key = contentKey(mesh);
+      known = { key, prepared: held.get(key) ?? lastScene.get(key) ?? prepareMesh(mesh) };
+      preparedMeshes.set(mesh, known);
+    }
+    held.set(known.key, known.prepared);
+    return known.prepared;
+  });
+  lastScene = held;
+  return prepared;
+}
+
+/**
+ * A key of what a mesh holds: each array's length, and two 32-bit sums over the words of them all (6 to 10 ms for
+ * 262,144 triangles; their tree takes 1.5 s)
+ */
+function contentKey(mesh: Mesh): string {
+  const lengths: number[] = [];
+  let a = 0x811c9dc5;
+  let b = 0x9e3779b9;
+  for (const array of [mesh.positions, mesh.indices, mesh.normals, mesh.uvs, mesh.uvs2, mesh.colors, mesh.materials]) {
+    lengths.push(array ? array.length : -1);
+    if (!array) continue;
+    const words = new Uint32Array(array.buffer, array.byteOffset, array.length);
+    for (let i = 0; i < words.length; i++) {
+      const word = at(words, i);
+      a = Math.imul(a ^ word, 0x01000193);
+      b = Math.imul(((b << 5) | (b >>> 27)) ^ word, 0x9e3779b1);
+    }
+  }
+  return `${lengths.join(' ')} ${a >>> 0} ${b >>> 0}`;
+}
+
+function prepareMesh(mesh: Mesh): PreparedMesh {
   const { positions, indices } = mesh;
   const count = (indices ? indices.length : positions.length / 3) / 3;
   /** The number of the vertex at a triangle's corner */
@@ -92,9 +131,7 @@ export function prepareMesh(mesh: Mesh): PreparedMesh {
       }
     }
   }
-  const prepared = { count, box, nodes: new Uint32Array(bvh?.nodes ?? new ArrayBuffer(0)), triangles, attributes, ownMaterials: !!mesh.materials, lastMaterial, smooth, extras, colored: !!mesh.colors };
-  preparedMeshes.set(mesh, prepared);
-  return prepared;
+  return { count, box, nodes: new Uint32Array(bvh?.nodes ?? new ArrayBuffer(0)), triangles, attributes, ownMaterials: !!mesh.materials, lastMaterial, smooth, extras, colored: !!mesh.colors };
 }
 
 /** For the tree's builder: the box of the part of a triangle (nine numbers each in `corners`) between two planes */

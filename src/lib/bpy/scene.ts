@@ -21,6 +21,10 @@ export const unsupported = (what: string, instead: string): BpyError => new BpyE
 
 export type IdKind = 'objects' | 'meshes' | 'curves' | 'materials' | 'cameras' | 'lights' | 'worlds' | 'collections' | 'scenes';
 
+/** Blender's name for each kind */
+export const ID_TYPES: Record<IdKind, string> = { objects: 'Object', meshes: 'Mesh', curves: 'Curve', materials: 'Material', cameras: 'Camera', lights: 'Light', worlds: 'World', collections: 'Collection', scenes: 'Scene' };
+export const isIdKind = (k: string): k is IdKind => Object.hasOwn(ID_TYPES, k);
+
 export abstract class ID {
   abstract readonly kind: IdKind;
   name = '';
@@ -76,8 +80,6 @@ export class Curve extends ID {
   splines: Spline[] = [];
   materials: (Material | null)[] = [];
 }
-
-/** The inputs of the Principled BSDF node a new material has, with Blender 5.3's defaults */
 
 export type SocketValue = number | boolean | number[] | string;
 

@@ -1,6 +1,7 @@
 // export_scene.gltf as Blender's exporter takes its arguments, and the main file: the session's data saved as glTF
 // (the evaluated meshes, as every reader of glTF sees them) with what bpy needs to go on in extras
-import type { OpArgs, Session } from './api';
+import type { Session } from './api';
+import type { OpArgs } from './operators';
 import { DEFAULT_EXPORT, exportGltf, glb as packGlb, type ExportOptions } from './gltf';
 import { readGltf } from './gltfread';
 import { addSnapshot } from './mainfile';

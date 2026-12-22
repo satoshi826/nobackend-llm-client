@@ -8,8 +8,8 @@ import { MeshData } from './mesh';
 import { evaluatedMesh, MODIFIER_RNA, MODIFIERS, newModifier, type PropRna } from './modifiers';
 import { missing } from './rna';
 import {
-  BpyError, Camera, Collection, Curve, ID, ID_TYPES, isIdKind, Light, linkedInput, Material, Mesh, newBezierPoint, newSplinePoint, NODE_TYPES, Obj, Scene, ShaderNode, unsupported, World,
-  type BezierPoint, type HandleType, type IdKind, type LightType, type Modifier, type NodeLink, type NodeTree, type RampStop, type SocketType, type Spline, type SplinePoint, type ViewLayer
+  BpyError, Camera, Collection, copyInto, Curve, ID, ID_TYPES, isIdKind, Light, linkedInput, Material, Mesh, newBezierPoint, newSplinePoint, NODE_TYPES, Obj, Scene, ShaderNode, unsupported, World,
+  type BezierPoint, type HandleType, type IdKind, type LightType, type Modifier, type NodeLink, type RampStop, type SocketType, type Spline, type SplinePoint, type ViewLayer
 } from './scene';
 import { bool, enumOf, floats, int, isRecord, matrix, num, pyType, refOf, str, vec3, vec4, type Ref } from './values';
 
@@ -334,10 +334,7 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
     me.name = o.data.name;
     me.data = evaluatedMesh(o, o.data);
     me.materials = [...o.data.materials];
-    const e = new Obj(me);
-    e.name = o.name;
-    copyObject(o, e);
-    Object.assign(e, { rotationAxisAngle: [...o.rotationAxisAngle], deltaLocation: [...o.deltaLocation] });
+    const e = Object.assign(copyInto(o, new Obj(null)), { name: o.name, data: me, modifiers: [] });
     originals.set(e, o);
     return e;
   };
@@ -422,16 +419,16 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
       methods: {
         ...customProps,
         select_set: (o, a, kw) => s.blend.select(o, bool(a[0] ?? kw.state, 'state')),
-        select_get: (o) => s.blend.viewLayer.selected.has(o),
+        select_get: (o) => s.blend.inViewLayer(o) && s.blend.viewLayer.selected.has(o),
         hide_set: (o, a, kw) => {
           o.hidden = bool(a[0] ?? kw.state, 'state');
         },
         hide_get: (o) => o.hidden,
         visible_get: (o) => s.blend.inViewLayer(o) && !o.hidden && !o.hideViewport,
         copy: (o) => {
-          const c = s.blend.newObject(o.name, o.data);
-          copyObject(o, c);
-          c.modifiers = o.modifiers.map((m) => ({ ...m, settings: new Map(m.settings) }));
+          const c = copyInto(o, s.blend.newObject(o.name, o.data));
+          // A copy of a selected object is selected once it is linked, as in Blender
+          if (s.blend.viewLayer.selected.has(o)) s.blend.viewLayer.selected.add(c);
           return s.id(c);
         },
         evaluated_get: (o, a, kw) => {
@@ -515,7 +512,7 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
         clear_geometry: (o) => {
           o.data = new MeshData();
         },
-        copy: (o) => s.id(copyMesh(o, s.blend.newMesh(o.name))),
+        copy: (o) => s.id(copyInto(o, s.blend.newMesh(o.name))),
         calc_loop_triangles: nothing
       },
       lists: {
@@ -669,10 +666,7 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
       },
       methods: {
         ...customProps,
-        copy: (o) => {
-          const { metallic, roughness, useBackfaceCulling, blendMethod } = o;
-          return s.id(Object.assign(s.blend.newMaterial(o.name), { diffuseColor: [...o.diffuseColor], metallic, roughness, useBackfaceCulling, blendMethod }, copyTree(o)));
-        }
+        copy: (o) => s.id(copyInto(o, s.blend.newMaterial(o.name)))
       }
     } satisfies Struct<Material>,
 
@@ -1349,22 +1343,6 @@ function copyMesh(from: Mesh, to: Mesh): Mesh {
   return to;
 }
 
-/** Gives an object another's place, parent, material slots and custom properties */
-function copyObject(from: Obj, to: Obj): void {
-  Object.assign(to, {
-    location: [...from.location],
-    rotationMode: from.rotationMode,
-    rotationEuler: [...from.rotationEuler],
-    rotationQuaternion: [...from.rotationQuaternion],
-    scale: [...from.scale],
-    parent: from.parent,
-    matrixParentInverse: [...from.matrixParentInverse],
-    slotLink: [...from.slotLink],
-    slotMaterial: [...from.slotMaterial],
-    props: new Map(from.props)
-  });
-}
-
 /** Gives a slot a material, in the object or its data as the slot links */
 function setSlot(o: Obj, data: Mesh, i: number, m: Material | null): void {
   (o.slotLink[i] === 'OBJECT' ? o.slotMaterial : data.materials)[i] = m;
@@ -1419,26 +1397,6 @@ function bmVolume(bm: BMesh, signed: boolean): number {
     }
   }
   return signed ? v : Math.abs(v);
-}
-
-/** A copy of a tree's nodes and links */
-function copyTree(t: NodeTree): NodeTree {
-  const map = new Map<ShaderNode, ShaderNode>();
-  const nodes = t.nodes.map((n) => {
-    const c = new ShaderNode(n.name, n.idname);
-    for (const [k, v] of n.inputs) c.inputs.set(k, Array.isArray(v) ? [...v] : v);
-    for (const [k, v] of n.props) c.props.set(k, v);
-    if (n.ramp) c.ramp = { ...n.ramp, stops: n.ramp.stops.map((x) => ({ position: x.position, color: [...x.color] })) };
-    c.location = [...n.location];
-    map.set(n, c);
-    return c;
-  });
-  const links = t.links.flatMap((l) => {
-    const from = map.get(l.from);
-    const to = map.get(l.to);
-    return from && to ? [{ ...l, from, to }] : [];
-  });
-  return { nodes, links };
 }
 
 /** The settings of every node type (shader-nodes.json): each node answers those of its own type */

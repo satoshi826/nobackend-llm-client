@@ -295,6 +295,28 @@ result = [[[v - 8 for v in p.vertices] for p in cube.data.polygons][6:] == faces
     expect(r).toEqual([true, true]);
   });
 
+  test('a copy has all of what it copies but its name and fake user, and shares nothing it can change', () => {
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings()
+cube = bpy.data.objects["Cube"]
+mat = cube.data.materials[0]
+cube.delta_location = (1, 2, 3)
+cube.rotation_axis_angle = (1, 0, 1, 0)
+cube.display_type = "WIRE"
+cube.use_fake_user = True
+cube["tags"] = ["a"]
+cube.modifiers.new("Array", "ARRAY").count = 3
+mat.surface_render_method = "BLENDED"
+c, m = cube.copy(), mat.copy()
+c.modifiers[0].count = 5
+m.node_tree.nodes["Principled BSDF"].inputs["Metallic"].default_value = 1
+unlinked = c.select_get()
+bpy.context.collection.objects.link(c)
+result = [c.name, list(c.delta_location), list(c.rotation_axis_angle), c.display_type, c.use_fake_user, c["tags"], c.data == cube.data, unlinked, c.select_get(),
+    cube.modifiers[0].count, m.surface_render_method, len(m.node_tree.links), mat.node_tree.nodes["Principled BSDF"].inputs["Metallic"].default_value]`);
+    expect(r).toEqual(['Cube.001', [1, 2, 3], [1, 0, 1, 0], 'WIRE', false, ['a'], true, false, true, 3, 'BLENDED', 1, 0]);
+  });
+
   test('a keyword the operator does not have is a TypeError, as in Blender', () => {
     expect(run(`import bpy\ntry:\n    bpy.ops.mesh.primitive_cube_add(nonsense=1)\n    result = ''\nexcept TypeError as e:\n    result = str(e)`)).toMatch(/keyword "nonsense" unrecognized/);
   });

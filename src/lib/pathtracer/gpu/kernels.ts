@@ -1,40 +1,46 @@
 // The kernels on a device: what is made once for the device (the layouts, the shaders, the uniform block) and once
 // for each set of features (the pipelines), whatever the scene and the render.
 import { put } from '../layout.ts';
-import { ALL_FEATURES, FEATURE_CACHE, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, FEATURE_LENS } from '../prepare.ts';
+import { ALL_FEATURES, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS } from '../prepare.ts';
 import { cameraBasis, type Camera, type RenderOptions } from '../scene.ts';
 import { COPY_DST, STORAGE, UNIFORM } from './buffers.ts';
 import { lightPaths } from './light.ts';
 import type { GpuScene } from './scene.ts';
+import { bound, EYE_GROUP, layoutEntries, LIGHT_GROUP, SCENE_GROUP } from './wgsl/bindings.ts';
 import { CELL_BYTES } from './wgsl/cache.ts';
 import { GUIDES } from './wgsl/guides.ts';
 import { FUNCTIONS } from './wgsl/index.ts';
 import { KERNEL } from './wgsl/kernels.ts';
 import { LIGHT } from './wgsl/light.ts';
 import { MAX_BOUNCES } from './wgsl/path.ts';
-import { COMPARING, GROUP, PARAMS, PARAMS_BYTES } from './wgsl/storage.ts';
+import { COMPARING, GROUP, PARAMS, PARAMS_BYTES, RENDER } from './wgsl/storage.ts';
 
-// GPUShaderStage, by its value in the specification (as in buffers.ts)
-const COMPUTE = 0x4;
-
-/** What a pipeline is built with: the features, and what a comparison has in place of the renderer's own (COMPARING) */
+/**
+ * What a pipeline is built with: the scene's features (prepare.ts), what the render adds to them (RENDER) and what a
+ * comparison has in place of the renderer's own (COMPARING)
+ */
 export interface Built {
   features: number;
+  render: number;
   comparing: number;
 }
 
 /**
- * The eye's kernels compiled for a set of features: plan and the three, and where the features have the cache of
- * light, the one by which its cells take in (merge)
+ * The eye's kernels compiled for what a render is built with: plan and the three, and with the cache of light the one
+ * by which its cells take in (merge)
  */
 export type EyePipelines = Record<'plan' | 'trace' | 'shade' | 'shadow', GPUComputePipeline> & { merge?: GPUComputePipeline };
 
-/** What a render's kernels are built with: the scene's features, or what the options ask for in their place, and the camera's; and what the options compare with */
+/**
+ * What a render's kernels are built with: the scene's features, or what the options ask for in their place; what the
+ * camera and the options add; and what the options compare with
+ */
 export function builtFor(own: number, camera: Camera, options: RenderOptions): Built {
   const caustics = FEATURE_CAUSTICS | FEATURE_CAUSTIC_LAMPS;
-  const features = (options.features === 'all' ? ALL_FEATURES | (own & caustics) : own) | (options.cache === false ? 0 : FEATURE_CACHE) | ((camera.lensRadius ?? 0) > 0 ? FEATURE_LENS : 0);
+  const features = options.features === 'all' ? ALL_FEATURES | (own & caustics) : own;
   return {
     features: options.caustics === false ? features & ~caustics : features,
+    render: (options.cache === false ? 0 : RENDER.cache) | ((camera.lensRadius ?? 0) > 0 ? RENDER.lens : 0),
     comparing: (options.surface === 'mitsuba' ? COMPARING.mitsuba : 0) | (options.sampler === 'independent' ? COMPARING.independent : 0)
   };
 }
@@ -55,8 +61,8 @@ export function paramsBlock(attributes: number, camera: Camera, options: RenderO
 }
 
 /** What is kept for what a pipeline is built with, made when it is first asked for */
-function once<T>(kept: Map<number, T>, { features, comparing }: Built, make: () => T): T {
-  const key = (features >>> 0) + comparing * 2 ** 32;
+function once<T>(kept: Map<string, T>, { features, render, comparing }: Built, make: () => T): T {
+  const key = `${features} ${render} ${comparing}`;
   let made = kept.get(key);
   if (made === undefined) {
     made = make();
@@ -66,7 +72,7 @@ function once<T>(kept: Map<number, T>, { features, comparing }: Built, make: () 
 }
 
 /** The constants a pipeline is made with */
-const constants = ({ features, comparing }: Built): Record<string, number> => ({ FEATURES: features >>> 0, COMPARING: comparing });
+const constants = ({ features, render, comparing }: Built): Record<string, number> => ({ FEATURES: features >>> 0, RENDER: render, COMPARING: comparing });
 
 export class Kernels {
   readonly device: GPUDevice;
@@ -88,27 +94,16 @@ export class Kernels {
 
   // For each set of features (prepare.ts) scenes have used, and each comparison asked for: the pipelines, compiled
   // when first asked for. Their shader is without what a scene does not use.
-  private readonly eyePipelines = new Map<number, Promise<EyePipelines>>();
-  private readonly guidePipelines = new Map<number, Promise<GPUComputePipeline>>();
-  private readonly lightPipelines = new Map<number, Promise<GPUComputePipeline>>();
+  private readonly eyePipelines = new Map<string, Promise<EyePipelines>>();
+  private readonly guidePipelines = new Map<string, Promise<GPUComputePipeline>>();
+  private readonly lightPipelines = new Map<string, Promise<GPUComputePipeline>>();
 
   constructor(device: GPUDevice) {
     this.device = device;
     this.module = device.createShaderModule({ code: FUNCTIONS + KERNEL });
-    const storage = (binding: number, type: GPUBufferBindingType): GPUBindGroupLayoutEntry => ({ binding, visibility: COMPUTE, buffer: { type } });
-    this.layout = device.createBindGroupLayout({
-      entries: [
-        { binding: 0, visibility: COMPUTE, buffer: { type: 'uniform' } },
-        ...[1, 2, 3].map((binding) => storage(binding, 'read-only-storage')),
-        storage(4, 'storage'),
-        storage(5, 'storage'),
-        { binding: 6, visibility: COMPUTE, texture: { sampleType: 'float', viewDimension: '2d-array' } }
-      ]
-    });
-    // The eye's kernels': what they leave for each other, the photons, the cache of light's cells
-    this.workLayout = device.createBindGroupLayout({ entries: [storage(0, 'storage'), storage(2, 'read-only-storage'), storage(3, 'storage')] });
-    // The light's kernel's: its sums, the paths of a round, and the buffer its photons go into
-    this.lightLayout = device.createBindGroupLayout({ entries: [storage(0, 'storage'), { binding: 1, visibility: COMPUTE, buffer: { type: 'uniform' } }, storage(2, 'storage')] });
+    this.layout = device.createBindGroupLayout({ entries: layoutEntries(SCENE_GROUP) });
+    this.workLayout = device.createBindGroupLayout({ entries: layoutEntries(EYE_GROUP) });
+    this.lightLayout = device.createBindGroupLayout({ entries: layoutEntries(LIGHT_GROUP) });
     this.noPhotons = device.createBuffer({ size: 16, usage: STORAGE });
     this.noCache = device.createBuffer({ size: CELL_BYTES, usage: STORAGE });
     this.params = device.createBuffer({ size: PARAMS_BYTES, usage: UNIFORM | COPY_DST });
@@ -121,7 +116,7 @@ export class Kernels {
     return once(this.eyePipelines, built, () => {
       const layout = this.device.createPipelineLayout({ bindGroupLayouts: [this.layout, this.workLayout] });
       const one = (entryPoint: string): Promise<GPUComputePipeline> => this.device.createComputePipelineAsync({ layout, compute: { module: this.module, entryPoint, constants: constants(built) } });
-      const merge = (built.features & FEATURE_CACHE) !== 0 ? one('merge') : undefined;
+      const merge = (built.render & RENDER.cache) !== 0 ? one('merge') : undefined;
       return Promise.all([one('plan'), one('trace'), one('shade'), one('shadow'), merge]).then(([plan, trace, shade, shadow, merge]) => ({ plan, trace, shade, shadow, ...(merge ? { merge } : {}) }));
     });
   }
@@ -152,27 +147,18 @@ export class Kernels {
 
   /** What every kernel is bound to (group 0): the uniform block, the scene, the paths' buffer and what the kernel writes for each pixel */
   sceneBindings(scene: GpuScene, paths: GPUBuffer, out: GPUBuffer): GPUBindGroup {
-    return this.device.createBindGroup({
-      layout: this.layout,
-      entries: [...[this.params, ...scene.buffers, paths, out].map((buffer, binding) => ({ binding, resource: { buffer } })), { binding: 6, resource: scene.textures }]
-    });
+    const { nodes, triangles, tables, textures } = scene;
+    return this.device.createBindGroup({ layout: this.layout, entries: bound(SCENE_GROUP, { params: this.params, nodes, triangles, tables, state: paths, accum: out, textures }) });
   }
 
   /** The eye's kernels' own bindings (group 1): what they leave for each other, and the photons and the cache of light's cells where the render has them */
   workBindings(work: GPUBuffer, photons: GPUBuffer = this.noPhotons, cells: GPUBuffer = this.noCache): GPUBindGroup {
-    return this.device.createBindGroup({
-      layout: this.workLayout,
-      entries: [
-        { binding: 0, resource: { buffer: work } },
-        { binding: 2, resource: { buffer: photons } },
-        { binding: 3, resource: { buffer: cells } }
-      ]
-    });
+    return this.device.createBindGroup({ layout: this.workLayout, entries: bound(EYE_GROUP, { work, photons, cells }) });
   }
 
   /** The light's kernel's own bindings (group 1): its sums, the paths of a round, and the buffer its photons go into */
   lightBindings(sums: GPUBuffer, aim: GPUBuffer, photons: GPUBuffer): GPUBindGroup {
-    return this.device.createBindGroup({ layout: this.lightLayout, entries: [sums, aim, photons].map((buffer, binding) => ({ binding, resource: { buffer } })) });
+    return this.device.createBindGroup({ layout: this.lightLayout, entries: bound(LIGHT_GROUP, { splats: sums, aim, photonsOut: photons }) });
   }
 
   // ---- Work for a kernel ----

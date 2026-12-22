@@ -57,8 +57,8 @@ export function prepareScene(scene: Scene): PreparedScene {
 }
 
 // ---- The features: what a scene can use that costs shader code. The renderer leaves out what the scene does not
-// use. One bit each, here in the bits' order; all 32 are taken. sceneFeatures decides all but FEATURE_LENS and
-// FEATURE_CACHE, which are the renderer's.
+// use. One bit each, here in the bits' order; 262144 and 8388608 are free. What a render adds by its camera and its
+// options is not among them (gpu/wgsl/storage.ts RENDER).
 
 /** A material has a normal texture, a texture of roughness (with metallic or alone) or an emissive texture */
 export const FEATURE_MAPS = 1;
@@ -89,12 +89,6 @@ export const FEATURE_ANISOTROPY = 32768;
  */
 export const FEATURE_CAUSTICS = 65536;
 export const FEATURE_CAUSTIC_LAMPS = 131072;
-/**
- * The render keeps the light that leaves rough surfaces, cell by cell of space, and a path that has scattered
- * widely ends at such a surface with the cell's light (RenderOptions.cache). Not among ALL_FEATURES: it changes the
- * image.
- */
-export const FEATURE_CACHE = 262144;
 /** A material that emits is not there everywhere (an alpha cutoff, or partly there) */
 export const FEATURE_LIGHT_HOLES = 524288;
 /** A texture is read with the second set of uvs */
@@ -106,11 +100,6 @@ export const FEATURE_COLORS = 2097152;
  * or a texture of roughness or of metallic alone
  */
 export const FEATURE_LAYER_MAPS = 4194304;
-/**
- * The camera has a lens (Camera.lensRadius): the renderer sets it from the camera, not prepareScene from the scene.
- * Not among ALL_FEATURES.
- */
-export const FEATURE_LENS = 8388608;
 /** Camera rays see a background that is not the environment (Scene.background, Scene.backgroundMap) */
 export const FEATURE_BACKGROUND = 16777216;
 /** The environment map is turned (Scene.environmentRotation) */

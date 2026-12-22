@@ -14,7 +14,7 @@
 //   the samples changes.
 // The renderer itself is the order in which these work for a sample, and what goes in and out of a render.
 import { put } from '../layout.ts';
-import { FEATURE_CACHE, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, prepareScene } from '../prepare.ts';
+import { FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, prepareScene } from '../prepare.ts';
 import type { Camera, RenderOptions, Scene } from '../scene.ts';
 import { at } from '../vec.ts';
 import { COPY_DST, keepBuffers, readBuffer, readRows, storageBuffer, UNIFORM } from './buffers.ts';
@@ -24,7 +24,7 @@ import { chooseLight, gatherStart, halfMean, judgedAt, judgedLight, judgedRows, 
 import { Pace, Pool, type Schedule } from './pool.ts';
 import { uploadScene, type GpuScene } from './scene.ts';
 import { PRESENT, SIZE } from './wgsl/present.ts';
-import { PARAMS, PATH_BYTES, PATH_HEADER_BYTES } from './wgsl/storage.ts';
+import { PARAMS, PATH_BYTES, PATH_HEADER_BYTES, RENDER } from './wgsl/storage.ts';
 
 export type { Schedule };
 
@@ -73,9 +73,8 @@ export interface RenderResult {
  * A render in progress: what it renders, its parts and how far it is. What they are made from:
  * - the size of the image and of the pool of paths: the parts' buffers, empty in a new render or as a checkpoint has
  *   them;
- * - the features (kernels.ts builtFor): whether it has light and cache, and with what the options compare with the
- *   pipelines;
- * - the camera: the key, whether the features have the lens, and the radius of the light's first stretch. The rest
+ * - what it is built with (kernels.ts builtFor): whether it has light and cache, and the pipelines;
+ * - the camera: the key, whether it is built with the lens, and the radius of the light's first stretch. The rest
  *   of the camera is in the uniform block, made for each call of render;
  * - the samples done: reached, step, choice, caustics, judged, and in the parts cache.merged and light.rounds.
  */
@@ -85,9 +84,9 @@ interface Render {
   key: string;
   /** The eye's paths and the image */
   pool: Pool;
-  /** What the kernels are built with: the features without the cache of light's once the render went on without it */
+  /** What the kernels are built with: without the cache of light once the render went on without it */
   built: Built;
-  /** Where the features have them; no cache of light either once a render that chooses ('auto') went on without it */
+  /** Where the render is built with them; no cache of light either once a render that chooses ('auto') went on without it */
   light: LightWork | null;
   cache: CacheWork | null;
   /** The samples every pixel has, and those the step in progress goes to (none: no step is in progress) */
@@ -130,7 +129,7 @@ export class Renderer {
     const device = await adapter.requestDevice();
     const renderer = new Renderer(device);
     // The shader of the plainest scene, so that what is wrong with the shader shows here
-    await renderer.kernels.eye({ features: 0, comparing: 0 });
+    await renderer.kernels.eye({ features: 0, render: 0, comparing: 0 });
     if (canvas) {
       const context = canvas.getContext('webgpu');
       if (!(context instanceof GPUCanvasContext)) throw new Error('The canvas gives no WebGPU context');
@@ -225,14 +224,14 @@ export class Renderer {
     const { kernels } = this;
     const wanted = builtFor(scene.features, camera, options);
     // A render taken up has the cache of light where the one that was stopped still had it
-    const built = { ...wanted, features: wanted.features & ~(from && !from.cache ? FEATURE_CACHE : 0) };
+    const built = { ...wanted, render: wanted.render & ~(from && !from.cache ? RENDER.cache : 0) };
     const pool = new Pool(kernels, scene, options.width, options.height, schedule, from);
     try {
       const pipelines = await kernels.eye(built);
-      // There where the features have the cache of light
+      // There where the render is built with the cache of light
       const { merge } = pipelines;
       // The kernels without the cache are compiled meanwhile: there when the render chooses against it
-      if (merge && chooses(options.cache) && !from?.choice) void kernels.eye({ ...built, features: built.features & ~FEATURE_CACHE });
+      if (merge && chooses(options.cache) && !from?.choice) void kernels.eye({ ...built, render: built.render & ~RENDER.cache });
       // A render taken up has the light's kernel where the one that was stopped still had it
       const light = (built.features & FEATURE_CAUSTICS) !== 0 && from?.caustics?.kept !== false ? await LightWork.begin(kernels, options, built, gatherStart(scene.links, camera, options), from?.light) : null;
       const cache = merge ? new CacheWork(this.device, pool.size, merge, from?.cache) : null;
@@ -260,7 +259,7 @@ export class Renderer {
     const choice = await cache.choose(current.pool.pixels);
     current.choice = choice;
     if (!choice.kept) {
-      current.built = { ...current.built, features: current.built.features & ~FEATURE_CACHE };
+      current.built = { ...current.built, render: current.built.render & ~RENDER.cache };
       current.pool.bind(await this.kernels.eye(current.built), current.light?.photons);
       cache.release();
       current.cache = null;
@@ -352,7 +351,7 @@ export class Renderer {
     const uploaded = this.upload(scene);
     const built = builtFor(uploaded.features, camera, options);
     // (the first surface has nothing of the light's kernel's nor of the cache of light's: one kernel with or without them)
-    const pipeline = await kernels.guides({ ...built, features: built.features & ~(FEATURE_CAUSTICS | FEATURE_CAUSTIC_LAMPS | FEATURE_CACHE) });
+    const pipeline = await kernels.guides({ ...built, features: built.features & ~(FEATURE_CAUSTICS | FEATURE_CAUSTIC_LAMPS), render: built.render & ~RENDER.cache });
     const out = storageBuffer(device, 'the guides', pixels * 32);
     // The layout's path buffer: the guides keep no paths, only its counters
     const paths = storageBuffer(device, 'the counters', PATH_HEADER_BYTES + PATH_BYTES);

@@ -1,11 +1,11 @@
 // A path, one segment further
 import { BALLS, EMITTER, FOG, HEADER, LIGHT_WORDS, MATERIAL } from '../../layout.ts';
-import { FEATURE_AREA, FEATURE_BACKGROUND, FEATURE_CACHE, FEATURE_CAUSTICS, FEATURE_CAUSTIC_LAMPS, FEATURE_COAT, FEATURE_DIFFUSE_TRANSMISSION, FEATURE_DISPERSION, FEATURE_ENVIRONMENT, FEATURE_FOG, FEATURE_PANES, FEATURE_PUNCTUAL, FEATURE_SCATTER, FEATURE_SIDES, FEATURE_TRANSMISSION } from '../../prepare.ts';
+import { FEATURE_AREA, FEATURE_BACKGROUND, FEATURE_CAUSTICS, FEATURE_CAUSTIC_LAMPS, FEATURE_COAT, FEATURE_DIFFUSE_TRANSMISSION, FEATURE_DISPERSION, FEATURE_ENVIRONMENT, FEATURE_FOG, FEATURE_PANES, FEATURE_PUNCTUAL, FEATURE_SCATTER, FEATURE_SIDES, FEATURE_TRANSMISSION } from '../../prepare.ts';
 import { WAVELENGTHS } from '../../spectrum.ts';
 import * as rng from '../../rng.ts';
 import { MEDIUM_EVENTS } from './media.ts';
 import { GATHERED, GATHERING } from './photons.ts';
-import { f32, has, u32, vec3f, vec4f } from './storage.ts';
+import { RENDER, f32, has, renders, u32, vec3f, vec4f } from './storage.ts';
 
 /** The most surfaces a path scatters at (RenderOptions.maxBounces): its count has 7 bits of the path's state */
 export const MAX_BOUNCES = 127;
@@ -268,7 +268,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
       ior = max(ior + 2.0 * spread * WAVELENGTHS[wave - 1u].w, 1.0001);
     }
   }
-  if (${has(FEATURE_CACHE)} && cacheEnds(path, kept, index, bounce, origin + direction * hit.t, ng, hit.t, sp.roughness, sp.metallic < 0.5 && glass.w == 0.0 && !(emits && power > 0.0) && !(${has(FEATURE_COAT)} && ${f32('sp.material', MATERIAL.clearcoat)} > 0.0))) { return false; }
+  if (${renders(RENDER.cache)} && cacheEnds(path, kept, index, bounce, origin + direction * hit.t, ng, hit.t, sp.roughness, sp.metallic < 0.5 && glass.w == 0.0 && !(emits && power > 0.0) && !(${has(FEATURE_COAT)} && ${f32('sp.material', MATERIAL.clearcoat)} > 0.0))) { return false; }
   if (bounce >= params.maxBounces) { return false; }
   if (${has(FEATURE_CAUSTICS)} && bounce >= 1u) {
     link = causticLink(sp.material);

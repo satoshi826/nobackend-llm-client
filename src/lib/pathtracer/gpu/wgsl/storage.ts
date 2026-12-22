@@ -2,6 +2,7 @@
 // what the functions pass each other behind their arguments
 import { NODE_FIELDS } from '../../bvh.ts';
 import { members, offsets } from '../../layout.ts';
+import { declared, SCENE_GROUP } from './bindings.ts';
 
 /**
  * The side, in pixels, of the square blocks the kernels keep their paths by, and the threads of a group: one
@@ -54,7 +55,7 @@ const PARAMS_FIELDS = {
   firstRound: 'u32', attributes: 'u32',
   // What this dispatch advances: slots of the pool of paths (KERNEL), pixels (GUIDES), paths of the stretch (LIGHT)
   sliceStart: 'u32', sliceCount: 'u32',
-  // The lens' radius and the distance of the plane it keeps sharp (FEATURE_LENS)
+  // The lens' radius and the distance of the plane it keeps sharp (RENDER.lens)
   lens: 'f32', focus: 'f32',
   // The paths the light's kernel sends for each pixel and sample (FEATURE_CAUSTICS)
   lightPaths: 'f32',
@@ -76,6 +77,15 @@ export const PARAMS_BYTES = 128;
 // code runs only for a material that uses it, but the compiler rounds the rest differently once it is there: built
 // with more features a scene's image differs in the last bits (measure.ts determinism says by how much).
 export const has = (feature: number): string => `(FEATURES & ${feature}u) != 0u`;
+
+/**
+ * The bits of RENDER: what a render adds to its scene's features. lens: the camera has one (Camera.lensRadius).
+ * cache: the render keeps the light that leaves rough surfaces, cell by cell of space, and a path that has scattered
+ * widely ends at such a surface with the cell's light (RenderOptions.cache).
+ */
+export const RENDER = { lens: 1, cache: 2 } as const;
+/** The test of one. RENDER is set when the pipeline is made, as FEATURES is */
+export const renders = (bit: number): string => `(RENDER & ${bit}u) != 0u`;
 
 /** The bits of COMPARING: what only a comparison asks for (RenderOptions.surface and sampler) */
 export const COMPARING = { mitsuba: 1, independent: 2 } as const;
@@ -114,8 +124,9 @@ const ALONE = 32767;
 export const FOGGED = 32764;
 
 export const STORAGE = /* wgsl */ `
-// The FEATURE_ bits (prepare.ts) the shader is built with
+// The FEATURE_ bits (prepare.ts) the shader is built with, and what the render adds to them (the RENDER bits)
 override FEATURES: u32 = 0u;
+override RENDER: u32 = 0u;
 // What a comparison has in place of the renderer's own (the COMPARING bits)
 override COMPARING: u32 = 0u;
 
@@ -179,18 +190,13 @@ struct PathBuffer {
   paths: array<Path>,
 }
 
-@group(0) @binding(0) var<uniform> params: Params;
-@group(0) @binding(1) var<storage, read> nodes: array<Node>;
-@group(0) @binding(2) var<storage, read> triangles: array<vec4f>;
-// The tables of prepare.ts and, after them, the triangles' attributes (from params.attributes on) in one buffer: a
-// shader stage has 8 storage buffers, and the kernels use them all (these three, the paths, the image, what they
-// leave for each other, the photons, the cache of light)
-@group(0) @binding(3) var<storage, read> tables: array<vec4f>;
-@group(0) @binding(4) var<storage, read_write> state: PathBuffer;
-// r, g, b summed over the samples done, and their number
-@group(0) @binding(5) var<storage, read_write> accum: array<vec4f>;
-// One layer for each texture, 8 bits a channel, colour sRGB-encoded
-@group(0) @binding(6) var textures: texture_2d_array<f32>;
+${declared(SCENE_GROUP, 'params')}
+${declared(SCENE_GROUP, 'nodes')}
+${declared(SCENE_GROUP, 'triangles')}
+${declared(SCENE_GROUP, 'tables')}
+${declared(SCENE_GROUP, 'state')}
+${declared(SCENE_GROUP, 'accum')}
+${declared(SCENE_GROUP, 'textures')}
 
 const NONE = 0xffffffffu;
 const INF = 3.0e38;

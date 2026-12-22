@@ -8,11 +8,13 @@ const TEXTURE_COPY_DST = 0x2;
 const TEXTURE_BINDING = 0x4;
 
 /**
- * A scene on the device. buffers: the BVH, the triangles, and the tables with the triangles' attributes after them
- * (from the vec4 `attributes` on). features, links: what a render asks of the prepared scene once it is uploaded.
+ * A scene on the device: the BVH, the triangles, and the tables with the triangles' attributes after them (from the
+ * vec4 `attributes` on). features, links: what a render asks of the prepared scene once it is uploaded.
  */
 export interface GpuScene {
-  buffers: GPUBuffer[];
+  nodes: GPUBuffer;
+  triangles: GPUBuffer;
+  tables: GPUBuffer;
   attributes: number;
   textures: GPUTextureView;
   features: number;
@@ -36,10 +38,11 @@ export function uploadTextures(device: GPUDevice, { width, height, layers, data 
 
 /** A prepared scene's buffers and textures on the device, each refused with a reason when the device cannot hold it */
 export function uploadScene(device: GPUDevice, prepared: PreparedScene): GpuScene {
-  // One buffer for the tables and the attributes: a shader stage has 8 storage buffers (wgsl/storage.ts)
+  // One buffer for the tables and the attributes: a shader stage has 8 storage buffers (wgsl/bindings.ts)
   const attributes = Math.ceil(prepared.tables.byteLength / 16);
   const tables = storageBuffer(device, "the instances, materials and lights, and the triangles' attributes", attributes * 16 + prepared.attributes.byteLength, prepared.tables);
   device.queue.writeBuffer(tables, attributes * 16, prepared.attributes);
-  const buffers = [storageBuffer(device, 'the BVH', prepared.nodes.byteLength, prepared.nodes), storageBuffer(device, 'the triangles', prepared.triangles.byteLength, prepared.triangles), tables];
-  return { buffers, attributes, textures: uploadTextures(device, prepared.textures), features: prepared.features, links: prepared.links, tried: prepared.tried };
+  const nodes = storageBuffer(device, 'the BVH', prepared.nodes.byteLength, prepared.nodes);
+  const triangles = storageBuffer(device, 'the triangles', prepared.triangles.byteLength, prepared.triangles);
+  return { nodes, triangles, tables, attributes, textures: uploadTextures(device, prepared.textures), features: prepared.features, links: prepared.links, tried: prepared.tried };
 }

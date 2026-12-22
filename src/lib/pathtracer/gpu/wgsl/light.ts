@@ -1,8 +1,9 @@
 import { BALL, BALLS, EMITTER, FOG, HEADER, LIGHT_WORDS, MATERIAL, PUNCTUAL } from '../../layout.ts';
-import { CAUSTIC_BALLS, FEATURE_CAUSTIC_LAMPS, FEATURE_DISPERSION, FEATURE_ENVIRONMENT, FEATURE_FOG, FEATURE_LENS, FEATURE_PANES, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_TRANSMISSION } from '../../prepare.ts';
+import { CAUSTIC_BALLS, FEATURE_CAUSTIC_LAMPS, FEATURE_DISPERSION, FEATURE_ENVIRONMENT, FEATURE_FOG, FEATURE_PANES, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_TRANSMISSION } from '../../prepare.ts';
 import { WAVELENGTHS } from '../../spectrum.ts';
+import { declared, LIGHT_GROUP } from './bindings.ts';
 import { GATHER_SLOTS, PHOTON, PHOTON_WORDS, SLOT, SLOT_WORDS } from './photons.ts';
-import { GROUP, f32, has, plus, u32, vec3f, vec4f } from './storage.ts';
+import { GROUP, RENDER, f32, has, plus, renders, u32, vec3f, vec4f } from './storage.ts';
 
 /** Units of the light's kernel's sums to a unit of radiance */
 export const SPLAT_UNIT = 1024;
@@ -27,8 +28,8 @@ export const LIGHT = /* wgsl */ `
 struct Aim {
   paths: u32,
 }
-@group(1) @binding(0) var<storage, read_write> splats: array<atomic<u32>>;
-@group(1) @binding(1) var<uniform> aim: Aim;
+${declared(LIGHT_GROUP, 'splats')}
+${declared(LIGHT_GROUP, 'aim')}
 const SPLAT_UNIT = ${SPLAT_UNIT}.0;
 
 // A direction as octahedral coordinates, two 16-bit numbers
@@ -39,7 +40,7 @@ fn octOf(direction: vec3f) -> u32 {
 }
 
 // The photons' buffer (photons.ts), as this kernel writes it
-@group(1) @binding(2) var<storage, read_write> photonsOut: array<atomic<u32>>;
+${declared(LIGHT_GROUP, 'photonsOut')}
 
 // Leaves the photon of the stretch's path 'nth' at a rough surface (gathered), after 'links' links: in the slot of its
 // cube, with a key that is the same for none of the stretch's others, and in its own words. Where a path lands has
@@ -166,7 +167,7 @@ fn eyeWay(pos: vec3f, sequence: u32, sample: u32, dim: u32) -> EyeWay {
   var none: EyeWay;
   var eye = params.camPos;
   var offset = vec3f(0.0);
-  if (${has(FEATURE_LENS)}) {
+  if (${renders(RENDER.lens)}) {
     offset = lensPoint(random(sequence, sample, dim), random(sequence, sample, dim + 1u));
     eye += offset;
   }
@@ -176,7 +177,7 @@ fn eyeWay(pos: vec3f, sequence: u32, sample: u32, dim: u32) -> EyeWay {
   if (!(depth > 0.0)) { return none; }
   var across = -dot(toEye, params.camRight) / (dot(params.camRight, params.camRight) * depth);
   var down = dot(toEye, params.camUp) / (dot(params.camUp, params.camUp) * depth);
-  if (${has(FEATURE_LENS)}) {
+  if (${renders(RENDER.lens)}) {
     across += dot(offset, params.camRight) / (dot(params.camRight, params.camRight) * params.focus);
     down -= dot(offset, params.camUp) / (dot(params.camUp, params.camUp) * params.focus);
   }

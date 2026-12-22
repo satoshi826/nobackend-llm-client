@@ -9,6 +9,7 @@ import { renderCpu, type Strategy } from './cpu/render.ts';
 import { Tracer } from './cpu/trace.ts';
 import { EMITTER, LIGHT_WORDS, MATERIAL, MATERIAL_WORDS, PUNCTUAL, TRIANGLE_WORDS } from './layout.ts';
 import { chooseLight, halfMean, judgedAt, judgedLight, judgedRows, LIGHT_CHOSEN_AT, LIGHT_HALF } from './gpu/light.ts';
+import { EYE_GROUP, layoutEntries, LIGHT_GROUP, SCENE_GROUP } from './gpu/wgsl/bindings.ts';
 import { ballsAround, CAUSTIC_BALLS, FEATURE_AREA, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, FEATURE_COAT, FEATURE_PANES, FEATURE_UV_TRANSFORM, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_SPECULAR, FEATURE_TINT, prepareScene, readTables, SKY_LAMP_PEAK, LEAST_ALPHA, SMOOTH_TAIL } from './prepare.ts';
 import { punctualAt, spotShare } from './punctual.ts';
 import { hash32, independent as random, pixelKey, sobol } from './rng.ts';
@@ -1378,5 +1379,13 @@ describe('the wavelengths of glass that bends colours apart', () => {
       for (let c = 0; c < 3; c++) expect(at(WAVELENGTHS[i] ?? [], c)).toBeCloseTo((row[c] ?? 0) / (means[c] ?? 1), 5);
       expect(at(WAVELENGTHS[i] ?? [], 3)).toBeCloseTo(row[3] ?? 0, 5);
     });
+  });
+});
+
+describe("the kernels' bindings", () => {
+  it('ask for no more storage buffers than a shader stage has on every device', () => {
+    const storageBuffers = (...groups: Parameters<typeof layoutEntries>[0][]): number => groups.flatMap(layoutEntries).filter((entry) => entry.buffer && entry.buffer.type !== 'uniform').length;
+    expect(storageBuffers(SCENE_GROUP, EYE_GROUP)).toBe(8);
+    expect(storageBuffers(SCENE_GROUP, LIGHT_GROUP)).toBeLessThanOrEqual(8);
   });
 });

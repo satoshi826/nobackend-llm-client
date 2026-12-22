@@ -5,8 +5,9 @@
 // scrubs; a key is selected by a press (Shift adds), dragged sideways to move every selected key, and taken away with
 // Delete. With the timeline focused, ← and → move the selected keys a frame, or the frame when none is selected.
 import { effect, signal } from '@preact/signals';
-import { Fragment } from 'preact';
-import { useLayoutEffect, useRef, useState } from 'preact/hooks';
+import type { ComponentChildren } from 'preact';
+import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { touchDevice } from '../../../../components/device';
 import { MenuItem, Popover } from '../../../../components/menu';
 import { Button, Chevron, cx, Icon, IconButton, Select } from '../../../../components/ui';
 import { NumberField } from '../../../../components/ui/dense';
@@ -14,6 +15,7 @@ import { Switch } from '../../../../components/settings/settings-ui';
 import { formatList, formatNumber } from '../../../../lib/i18n';
 import { activeClip, easedKeys, isObjectTarget, keyed, keysAt, keyTimes, movedKeys, targetKey, withClip, withoutKeys, type KeyRef } from '../../../../lib/scene/animation';
 import { EASES, easesOf, materialsUnder, morphAt, reachable, type Clip, type Ease, type OtherTrack, type SceneState, type Track, type TrackTarget } from '../../../../lib/scene/model';
+import { bonesIn } from '../../../../lib/scene/skeleton';
 import type { Editor, IconSpec, ModeView } from '../../core/editor';
 import { ICONS } from '../../icons';
 import { EASE_ICONS, EASE_NAMES, targetName } from '../../labels';
@@ -48,12 +50,13 @@ class Timeline {
     return this.editor.store;
   }
 
+  // Read from the stored scene: the one at a time is new for each frame, and would draw every key again
   get clip(): Clip | undefined {
-    return activeClip(this.store.scene.value.animation);
+    return activeClip(this.store.base.value.animation);
   }
 
   get fps(): number {
-    return this.store.scene.value.animation.fps;
+    return this.store.base.value.animation.fps;
   }
 
   get length(): number {
@@ -207,7 +210,8 @@ function groupsOf(state: SceneState, clip: Clip | undefined): Group[] {
   add({ id: 'camera', name: t('panel.camera'), icon: ICONS.camera, open: shows('camera') }, (x) => 'camera' in x);
   add({ id: 'sun', name: t('light.sun'), icon: ICONS.sun, open: shows('light') }, (x) => 'sun' in x);
   const there = reachable(state);
-  for (const id of there) add({ id, name: state.objects[id]?.name ?? id, icon: ICONS.object, object: id, open: (e) => e.store.select(id) }, (x) => 'object' in x && x.object === id);
+  const bones = bonesIn(state);
+  for (const id of there) add({ id, name: state.objects[id]?.name ?? id, icon: bones.has(id) ? ICONS.bone : ICONS.object, object: id, open: (e) => e.store.select(id) }, (x) => 'object' in x && x.object === id);
   for (const [id, material] of Object.entries(state.materials)) {
     const wears = (at: string) => state.objects[at]?.materials.includes(id) ?? false;
     const object = there.find(wears);
@@ -235,7 +239,6 @@ function groupsOf(state: SceneState, clip: Clip | undefined): Group[] {
   return groups;
 }
 
-const refsAt = (tracks: readonly Track[], time: number): KeyRef[] => tracks.flatMap((tr) => (tr.keys.some((k) => Math.abs(k.time - time) < SAME) ? [{ track: targetKey(tr.target), time }] : []));
 const isSelected = (selected: readonly KeyRef[], ref: KeyRef) => selected.some((r) => r.track === ref.track && Math.abs(r.time - ref.time) < SAME);
 
 /** Frames between the ruler's numbers, so that they stand at least `room` pixels apart */
@@ -354,12 +357,19 @@ function KeyDiamond({ timeline, refs, x, perFrame, label, strong }: { timeline: 
 
 /** The keys of some tracks in one lane, each time once */
 function Lane({ timeline, tracks, name, x, perFrame, strong }: { timeline: Timeline; tracks: readonly Track[]; name: string; x: (time: number) => number; perFrame: number; strong?: boolean }) {
-  const times = keyTimes(tracks);
-  const easingAt = (time: number) => formatList([...new Set(tracks.flatMap((tr) => tr.keys.filter((k) => Math.abs(k.time - time) < SAME).map((k) => t(EASE_NAMES[k.ease]))))]);
+  const at = new Map<number, { refs: KeyRef[]; eases: Set<Ease> }>(keyTimes(tracks).map((time) => [Math.round(time / SAME), { refs: [], eases: new Set() }]));
+  for (const track of tracks) {
+    const k = targetKey(track.target);
+    for (const { time, ease } of track.keys) {
+      const here = at.get(Math.round(time / SAME));
+      here?.refs.push({ track: k, time });
+      here?.eases.add(ease);
+    }
+  }
   return (
     <>
-      {times.map((time) => (
-        <KeyDiamond key={time} timeline={timeline} refs={refsAt(tracks, time)} x={x(time)} perFrame={perFrame} strong={strong} label={t('anim.keyAt', { name, frame: formatNumber(Math.round(time * timeline.fps)), easing: easingAt(time) })} />
+      {[...at].map(([tick, { refs, eases }]) => (
+        <KeyDiamond key={tick} timeline={timeline} refs={refs} x={x(tick * SAME)} perFrame={perFrame} strong={strong} label={t('anim.keyAt', { name, frame: formatNumber(Math.round(tick * SAME * timeline.fps)), easing: formatList([...eases].map((e) => t(EASE_NAMES[e]))) })} />
       ))}
     </>
   );
@@ -454,10 +464,24 @@ function Easing({ timeline, bare }: { timeline: Timeline; bare?: boolean }) {
 function TimelineDock({ editor }: { editor: Editor }) {
   const timeline = timelineNow(editor);
   const { store } = editor;
-  const scene = store.scene.value;
+  // The stored scene, not the one at this time: it stays the same while the clip plays
+  const scene = store.base.value;
   const { animation } = scene;
   const clip = activeClip(animation);
-  const groups = groupsOf(scene, clip);
+  const groups = useMemo(() => groupsOf(scene, clip), [scene, clip]);
+  const [folds, setFolds] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const { ids } = store.selection.value;
+  const rows = useMemo(() => rowsOf(groups, folds, ids), [groups, folds, ids]);
+  const sight = useRowsInSight(rows.length);
+  // What gets selected in the view comes into sight here too
+  useLayoutEffect(() => {
+    const el = sight.ref.current;
+    const row = rows.findIndex((r) => r.group.object !== undefined && ids.includes(r.group.object));
+    if (!el || row < 0) return;
+    const room = el.clientHeight - 2 * ROW;
+    if (row * ROW < el.scrollTop || row * ROW > el.scrollTop + room) el.scrollTop = Math.max(0, row * ROW - ROW);
+    // oxlint-disable-next-line react/exhaustive-deps -- only on a selection: unfolding a row or scrolling must not take the list away
+  }, [ids]);
   const lane = useWidth();
   const scale = scaleOf(timeline, lane.width);
   const lastFrame = Math.round(timeline.length * timeline.fps);
@@ -465,6 +489,12 @@ function TimelineDock({ editor }: { editor: Editor }) {
   const setAnimation = (change: (a: SceneState['animation']) => SceneState['animation'], key: string) => store.update((s) => ({ ...s, animation: change(s.animation) }), key);
   const playhead = scale.x(store.time.value);
   const scrub = scrubber(timeline, scale.time);
+  // Kept as they are while only the time goes on, for the clip to play
+  const inSight = useMemo(
+    () => rows.slice(sight.from, sight.to).map((row) => <RowView key={row.key} timeline={timeline} row={row} x={scale.x} perFrame={scale.perFrame} scrub={scrub} onFold={(key, open) => setFolds((was) => new Map(was).set(key, open))} />),
+    // oxlint-disable-next-line react/exhaustive-deps -- the scale and the scrubber are made of the width, the length and the frame rate
+    [rows, sight.from, sight.to, timeline, lane.width, clip, animation.fps]
+  );
   return (
     <div class="flex min-h-0 flex-1 flex-col" onKeyDown={keysOf(timeline)}>
       <div class="flex h-9 shrink-0 items-center gap-1 overflow-x-auto border-b border-line px-1.5">
@@ -500,7 +530,7 @@ function TimelineDock({ editor }: { editor: Editor }) {
           <Switch checked={store.autoKey.value} onChange={(on) => (store.autoKey.value = on)} />
         </label>
       </div>
-      <div class="scroll-thin relative min-h-0 flex-1 overflow-y-auto overscroll-contain outline-none" tabIndex={0} aria-label={t('anim.tracks')}>
+      <div ref={sight.ref} onScroll={sight.onScroll} class="scroll-thin relative min-h-0 flex-1 overflow-y-auto overscroll-contain outline-none" tabIndex={0} aria-label={t('anim.tracks')}>
         <div class="relative grid min-h-full grid-cols-[10rem_1fr] content-start">
           {/* The ruler, kept in sight */}
           <div class="sticky top-0 z-10 h-6 border-b border-line bg-canvas" />
@@ -513,9 +543,9 @@ function TimelineDock({ editor }: { editor: Editor }) {
               ))}
           </div>
           {groups.length === 0 && <p class="col-span-2 px-3 py-4 text-xs text-muted">{t('anim.empty')}</p>}
-          {groups.map((g) => (
-            <GroupRows key={g.id} timeline={timeline} group={g} x={scale.x} perFrame={scale.perFrame} scrub={scrub} />
-          ))}
+          <div class="col-span-2" style={{ height: `${sight.from * ROW}px` }} />
+          {inSight}
+          <div class="col-span-2" style={{ height: `${(rows.length - sight.to) * ROW}px` }} />
           {/* Where the scene is now, over every lane */}
           {lane.width > 0 && <div aria-hidden="true" class="pointer-events-none absolute top-0 bottom-0 z-20 w-px -translate-x-1/2 bg-ink-strong" style={{ left: `calc(${NAMES} + ${playhead}px)` }} />}
         </div>
@@ -524,60 +554,110 @@ function TimelineDock({ editor }: { editor: Editor }) {
   );
 }
 
-/** The most morph targets an object's rows show from the start */
-const MORPHS_OPEN = 8;
+/** The most groups, and the most morph targets of an object, whose rows are open from the start */
+const OPEN = 8;
 
-function GroupRows({ timeline, group, x, perFrame, scrub }: { timeline: Timeline; group: Group; x: (time: number) => number; perFrame: number; scrub: { onPointerDown: (e: PointerEvent) => void } }) {
+/** One row of the timeline: a group's, its morph targets' (which are often many) or a track's */
+type Row = { key: string; group: Group } & ({ kind: 'group'; open: boolean; tracks: readonly Track[] } | { kind: 'morphs'; open: boolean; tracks: readonly Track[] } | { kind: 'track'; track: Track; under: boolean } | { kind: 'other'; other: OtherTrack });
+
+/** The groups' rows, without those folded: as `folds` has them, else open where there are few, or for what is selected */
+function rowsOf(groups: readonly Group[], folds: ReadonlyMap<string, boolean>, selected: readonly string[]): Row[] {
+  return groups.flatMap((group): Row[] => {
+    const open = folds.get(group.id) ?? (groups.length <= OPEN || (selected.length <= OPEN && group.object !== undefined && selected.includes(group.object)));
+    const head: Row = { key: group.id, group, kind: 'group', open, tracks: group.tracks };
+    if (!open) return [head];
+    const morphs = group.tracks.filter((tr) => 'object' in tr.target && morphAt(tr.target.path) !== undefined);
+    const of = (tracks: readonly Track[], under = false) => tracks.map((track): Row => ({ key: `${group.id} ${targetKey(track.target)}`, group, kind: 'track', track, under }));
+    const key = `${group.id} morphs`;
+    const unfolded = folds.get(key) ?? morphs.length <= OPEN;
+    return [
+      head,
+      ...of(group.tracks.filter((tr) => !morphs.includes(tr))),
+      ...(morphs.length > 1 ? [{ key, group, kind: 'morphs', open: unfolded, tracks: morphs } satisfies Row] : []),
+      ...(morphs.length === 1 || unfolded ? of(morphs, morphs.length > 1) : []),
+      ...group.others.map((other, i): Row => ({ key: `${group.id} other ${i}`, group, kind: 'other', other }))
+    ];
+  });
+}
+
+/** A row's height in CSS pixels, as its classes have it */
+const ROW = touchDevice ? 32 : 24;
+
+/** Which of `count` rows are in sight of the element that scrolls them, and a few to each side: a skeleton's are too many to build them all */
+function useRowsInSight(count: number) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [sight, setSight] = useState({ from: 0, to: 0 });
+  const look = () => {
+    const el = ref.current;
+    if (!el) return;
+    const from = Math.floor(el.scrollTop / ROW / 4) * 4;
+    const to = from + Math.ceil(el.clientHeight / ROW) + 8;
+    setSight((was) => (was.from === from && was.to === to ? was : { from, to }));
+  };
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const observer = new ResizeObserver(look);
+    observer.observe(el);
+    look();
+    return () => observer.disconnect();
+  }, []);
+  const to = Math.min(count, sight.to);
+  return { ref, onScroll: look, from: Math.max(0, Math.min(sight.from, to) - 4), to };
+}
+
+function RowView({ timeline, row, x, perFrame, scrub, onFold }: { timeline: Timeline; row: Row; x: (time: number) => number; perFrame: number; scrub: { onPointerDown: (e: PointerEvent) => void }; onFold: (key: string, open: boolean) => void }) {
   const { store } = timeline.editor;
-  const chosen = group.object !== undefined && store.selection.value.ids.includes(group.object);
-  const row = 'relative h-6 border-b border-line/50 pointer-coarse:h-8';
-  // Morph targets are often many: under a row of their own, which folds them
-  const morphs = group.tracks.filter((tr) => 'object' in tr.target && morphAt(tr.target.path) !== undefined);
-  const [unfolded, setUnfolded] = useState<boolean | null>(null);
-  const open = unfolded ?? morphs.length <= MORPHS_OPEN;
-  const of = (tracks: readonly Track[], under = false) =>
-    tracks.map((track) => <TrackRow key={targetKey(track.target)} timeline={timeline} track={track} group={group.name} x={x} perFrame={perFrame} scrub={scrub} row={row} under={under} />);
-  return (
+  const { group } = row;
+  const lane = (children: ComponentChildren) => (
+    <div class="relative h-6 cursor-ew-resize touch-none border-b border-line/50 pointer-coarse:h-8" {...scrub}>
+      {children}
+    </div>
+  );
+  if (row.kind === 'group') {
+    const chosen = group.object !== undefined && store.selection.value.ids.includes(group.object);
+    return (
+      <>
+        <div class={cx('flex h-6 min-w-0 items-center border-b border-line/50 pr-1 text-xs font-medium pointer-coarse:h-8', chosen ? 'bg-glass-strong text-ink-strong' : 'text-ink hover:bg-glass')}>
+          <button type="button" class="flex h-full min-w-0 flex-1 items-center gap-1.5 pl-2 text-left" onClick={() => group.open(timeline.editor)}>
+            <CommandIcon icon={group.icon} class="size-3.5 shrink-0 text-faint" />
+            <span class="truncate">{group.name}</span>
+          </button>
+          <button type="button" aria-expanded={row.open} aria-label={t('anim.values', { name: group.name })} class="grid h-full w-6 shrink-0 place-items-center rounded-md hover:bg-glass-strong pointer-coarse:w-9" onClick={() => onFold(row.key, !row.open)}>
+            <Chevron open={row.open} />
+          </button>
+        </div>
+        {lane(<Lane timeline={timeline} tracks={row.tracks} name={group.name} x={x} perFrame={perFrame} strong />)}
+      </>
+    );
+  }
+  if (row.kind === 'other') {
+    const { other } = row;
+    return (
+      <>
+        <TrackName name={other.path} eases={[other.interpolation]} />
+        {lane(
+          other.times.map((time) => (
+            <span
+              key={time}
+              role="img"
+              aria-label={t('anim.fixedKey', { name: `${group.name}・${other.path}`, frame: formatNumber(Math.round(time * timeline.fps)) })}
+              class="absolute top-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rotate-45 rounded-[1px] border border-muted"
+              style={{ left: `${x(time)}px` }}
+            />
+          ))
+        )}
+      </>
+    );
+  }
+  const values = (name: string, tracks: readonly Track[], fold: Pick<Parameters<typeof TrackName>[0], 'under' | 'open' | 'onToggle'>) => (
     <>
-      <button
-        type="button"
-        class={cx('flex h-6 min-w-0 items-center gap-1.5 border-b border-line/50 px-2 text-left text-xs font-medium pointer-coarse:h-8', chosen ? 'bg-glass-strong text-ink-strong' : 'text-ink hover:bg-glass')}
-        onClick={() => group.open(timeline.editor)}
-      >
-        <CommandIcon icon={group.icon} class="size-3.5 shrink-0 text-faint" />
-        <span class="truncate">{group.name}</span>
-      </button>
-      <div class={cx(row, 'cursor-ew-resize touch-none')} {...scrub}>
-        <Lane timeline={timeline} tracks={group.tracks} name={group.name} x={x} perFrame={perFrame} strong />
-      </div>
-      {of(group.tracks.filter((tr) => !morphs.includes(tr)))}
-      {morphs.length > 1 && (
-        <>
-          <TrackName name={t('anim.morph')} eases={[...new Set(morphs.flatMap(easesOf))]} open={open} onToggle={() => setUnfolded(!open)} />
-          <div class={cx(row, 'cursor-ew-resize touch-none')} {...scrub}>
-            <Lane timeline={timeline} tracks={morphs} name={`${group.name}・${t('anim.morph')}`} x={x} perFrame={perFrame} />
-          </div>
-        </>
-      )}
-      {(morphs.length === 1 || open) && of(morphs, morphs.length > 1)}
-      {group.others.map((other, i) => (
-        <Fragment key={i}>
-          <TrackName name={other.path} eases={[other.interpolation]} />
-          <div class={cx(row, 'cursor-ew-resize touch-none')} {...scrub}>
-            {other.times.map((time) => (
-              <span
-                key={time}
-                role="img"
-                aria-label={t('anim.fixedKey', { name: `${group.name}・${other.path}`, frame: formatNumber(Math.round(time * timeline.fps)) })}
-                class="absolute top-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rotate-45 rounded-[1px] border border-muted"
-                style={{ left: `${x(time)}px` }}
-              />
-            ))}
-          </div>
-        </Fragment>
-      ))}
+      <TrackName name={name} eases={[...new Set(tracks.flatMap(easesOf))]} {...fold} />
+      {lane(<Lane timeline={timeline} tracks={tracks} name={`${group.name}・${name}`} x={x} perFrame={perFrame} />)}
     </>
   );
+  if (row.kind === 'track') return values(targetName(row.track.target, store.base.value), [row.track], { under: row.under });
+  return values(t('anim.morph'), row.tracks, { open: row.open, onToggle: () => onFold(row.key, !row.open) });
 }
 
 /** A track's name, and how it goes from key to key: a curve, or that its keys differ (each says its own). onToggle: a row that folds those under it */
@@ -602,18 +682,6 @@ function TrackName({ name, eases, under, open = false, onToggle }: { name: strin
         {eases.length > 1 ? t('anim.mixed') : ease && <CommandIcon icon={EASE_ICONS[ease]} class="size-3.5" />}
       </span>
     </span>
-  );
-}
-
-function TrackRow({ timeline, track, group, x, perFrame, scrub, row, under }: { timeline: Timeline; track: Track; group: string; x: (time: number) => number; perFrame: number; scrub: { onPointerDown: (e: PointerEvent) => void }; row: string; under: boolean }) {
-  const name = targetName(track.target, timeline.editor.store.scene.value);
-  return (
-    <>
-      <TrackName name={name} eases={easesOf(track)} under={under} />
-      <div class={cx(row, 'cursor-ew-resize touch-none')} {...scrub}>
-        <Lane timeline={timeline} tracks={[track]} name={`${group}・${name}`} x={x} perFrame={perFrame} />
-      </div>
-    </>
   );
 }
 

@@ -5,6 +5,7 @@ import { useState } from 'preact/hooks';
 import { Chevron, cx, IconPath } from '../../../../../components/ui';
 import type { SceneObject, SceneState } from '../../../../../lib/scene/model';
 import { only, toggled } from '../../../../../lib/scene/selection';
+import { bonesIn } from '../../../../../lib/scene/skeleton';
 import { ICONS } from '../../../icons';
 import type { EditorStore } from '../../../store';
 import { t } from '../../../texts';
@@ -26,7 +27,7 @@ export function Outliner({ store }: { store: EditorStore }) {
   // The way to the active object stays open, so it can be seen in the tree
   const shown = new Set([...open, ...above(state, selection.active)]);
   const toggle = (id: string) => setOpen(new Set(shown.has(id) ? [...shown].filter((x) => x !== id) : [...shown, id]));
-  const bones = new Set(Object.values(state.objects).flatMap((o) => o.skin?.joints ?? []));
+  const bones = bonesIn(state);
   const rows: JSX.Element[] = [];
   const visit = (id: string, depth: number) => {
     const o = state.objects[id];

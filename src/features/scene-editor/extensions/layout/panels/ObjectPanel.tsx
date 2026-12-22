@@ -5,7 +5,7 @@ import { ColorField, NumberField, PropRow, Section, Vec3Field } from '../../../.
 import { Switch } from '../../../../../components/settings/settings-ui';
 import { formatList, formatNumber } from '../../../../../lib/i18n';
 import { hexOf, linearOf } from '../../../../../lib/scene/color';
-import { focalLength, morphPath, reachable, type LensValues, type LightPath, type LightValues, type SceneObject, type SceneState, type Vec3 } from '../../../../../lib/scene/model';
+import { focalLength, morphPath, reachable, type LensValues, type LightPath, type LightValues, type SceneObject, type Vec3 } from '../../../../../lib/scene/model';
 import type { Editor } from '../../../core/editor';
 import { t } from '../../../texts';
 import { ICONS } from '../../../icons';
@@ -65,7 +65,7 @@ export function ObjectPanel({ editor }: { editor: Editor }) {
           ))}
         </Section>
       )}
-      <SkinRows key={`${id}:skin`} state={store.scene.value} id={id} />
+      <SkinRows key={`${id}:skin`} editor={editor} id={id} />
       {geometry && (
         <Section key={`${id}:mesh`} title={t('mesh')} defaultOpen={geometry.instances > 0}>
           {geometry.name !== '' && <ShownRow label={t('mesh.name')} value={geometry.name} />}
@@ -143,7 +143,8 @@ function LensRows({ lens, onChange }: { lens: LensValues; onChange: (lens: LensV
 }
 
 /** What moves the object's mesh, and the meshes it moves as a bone */
-function SkinRows({ state, id }: { state: SceneState; id: string }) {
+function SkinRows({ editor, id }: { editor: Editor; id: string }) {
+  const state = editor.store.scene.value;
   const skin = state.objects[id]?.skin;
   const moves = reachable(state).flatMap((x) => (state.objects[x]?.skin?.joints.includes(id) ? [state.objects[x].name] : []));
   if (!skin && moves.length === 0) return null;
@@ -152,6 +153,7 @@ function SkinRows({ state, id }: { state: SceneState; id: string }) {
       {skin && skin.name !== '' && <ShownRow label={t('skin.name')} value={skin.name} />}
       {skin && <ShownRow label={t('skin.joints')} value={formatList(skin.joints.map((j) => state.objects[j]?.name ?? j))} />}
       {moves.length > 0 && <ShownRow label={t('skin.moves')} value={formatList(moves)} />}
+      <CommandButton editor={editor} id="selection.bones" />
     </Section>
   );
 }

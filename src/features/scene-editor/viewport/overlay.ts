@@ -6,6 +6,7 @@ import { Box3, Box3Helper, BufferGeometry, Color, GridHelper, Group, LineBasicMa
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { CameraState, Vec3 } from '../../../lib/scene/model';
 import type { ToolDrag, ToolView, ViewPointer } from '../core/editor';
+import { Bones, type Bone } from './bones';
 import { leaveRenderer, takeRenderer } from './renderers';
 
 export interface OverlayEvents {
@@ -48,6 +49,8 @@ export class Overlay {
   private readonly shot = new LineSegments(new BufferGeometry(), new LineBasicMaterial({ color: token('--accent', '#cbd5e1') }));
   /** What the model changed, dashed where the selection is solid: a box where each object is, one where it was, a line between */
   private readonly marks = new LineSegments(new BufferGeometry(), new LineDashedMaterial({ color: token('--ink-strong', '#ffffff') }));
+  /** The skeleton of what is selected */
+  private readonly bones = new Bones(token('--ink', '#e2e8f0'), token('--accent', '#cbd5e1'));
   private applying = false;
   private down: { x: number; y: number } | null = null;
   private tool: ToolView | null = null;
@@ -79,7 +82,7 @@ export class Overlay {
     this.orbit.addEventListener('end', () => events.settled());
     this.shot.visible = false;
     this.marks.visible = false;
-    this.scene.add(this.shot, this.marks, this.layer);
+    this.scene.add(this.shot, this.marks, this.bones.group, this.layer);
   }
 
   /** The tool in use (null: none, a press selects and a drag turns the view) */
@@ -206,6 +209,11 @@ export class Overlay {
     }
   }
 
+  /** The bones drawn over everything, which a press near one picks before what is under it */
+  showBones(bones: readonly Bone[]): void {
+    this.bones.show(bones);
+  }
+
   /** The boxes of what changed (now; was, where it is no longer there) */
   showMarks(marks: readonly { now: Box3 | null; was: Box3 | null }[], radius: number): void {
     const lines = marks.flatMap(({ now, was }) => [...(now ? edgesOf(now) : []), ...(was ? edgesOf(was) : []), ...(now && was ? [was.getCenter(new Vector3()), now.getCenter(new Vector3())] : [])]);
@@ -248,6 +256,7 @@ export class Overlay {
       // What has no size (a lamp, a camera) has no box
       b.visible = !!o && !b.box.isEmpty();
     });
+    this.bones.update();
     this.tool?.update?.();
     this.renderer.clear();
     if (this.models) {
@@ -261,6 +270,11 @@ export class Overlay {
   private pick(e: MouseEvent, deep: boolean): void {
     if (!this.models) return;
     const p = this.pointer(e);
+    const bone = this.bones.near(p, { width: this.canvas.clientWidth, height: this.canvas.clientHeight }, this.camera, e instanceof PointerEvent && e.pointerType === 'touch');
+    if (bone) {
+      this.events.picked(bone.object, new Vector3().setFromMatrixPosition(bone.object.matrixWorld).toArray(), { deep: true, extend: p.extend });
+      return;
+    }
     const ray = new Raycaster();
     ray.setFromCamera(new Vector2(p.ndc.x, p.ndc.y), this.camera);
     const hit = ray.intersectObject(this.models, true).find((h) => shown(h.object));
@@ -271,6 +285,7 @@ export class Overlay {
     this.setTool(null);
     this.orbit.dispose();
     this.boxes.forEach((b) => b.dispose());
+    this.bones.dispose();
     this.grid?.dispose();
     this.occluder.dispose();
     this.shot.geometry.dispose();

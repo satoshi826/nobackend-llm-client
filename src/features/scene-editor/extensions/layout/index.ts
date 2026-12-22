@@ -3,6 +3,7 @@
 import type { Command, Extension, Hint, Tool } from '../../core/editor';
 import { PRESETS } from '../../../../lib/scene/presets';
 import { added, NOTHING } from '../../../../lib/scene/selection';
+import { carriesMesh, skeletonOf } from '../../../../lib/scene/skeleton';
 import { ICONS } from '../../icons';
 import { t } from '../../texts';
 import { CameraPanel } from './panels/CameraPanel';
@@ -50,7 +51,15 @@ const commands: Command[] = [
     }
   },
   { id: 'selection.all', title: () => t('cmd.selectAll'), keys: ['mod+a'], when: hasObjects, run: (e) => e.store.setSelection(added(NOTHING, e.store.state.roots)) },
-  { id: 'object.delete', title: () => t('cmd.delete'), icon: 'trash', keys: ['delete', 'backspace'], when: hasSelection, run: (e) => e.store.remove(e.store.selection.value.ids) },
+  {
+    id: 'selection.bones',
+    title: () => t('cmd.selectBones'),
+    icon: ICONS.bone,
+    when: (e) => skeletonOf(e.store.scene.value, e.store.selection.value.ids).length > 0,
+    run: (e) => e.store.setSelection(added(NOTHING, skeletonOf(e.store.state, e.store.selection.value.ids)))
+  },
+  // A bone goes only with the mesh that hangs on it
+  { id: 'object.delete', title: () => t('cmd.delete'), icon: 'trash', keys: ['delete', 'backspace'], when: (e) => hasSelection(e) && !carriesMesh(e.store.scene.value, e.store.selection.value.ids), run: (e) => e.store.remove(e.store.selection.value.ids) },
   { id: 'object.floor', title: () => t('cmd.floor'), icon: 'arrow-down', when: hasSelection, run: (e) => e.store.dropToFloor(e.store.selection.value.ids) },
   { id: 'view.frame', title: () => t('cmd.frame'), icon: ICONS.frame, keys: ['f'], when: hasObjects, run: (e) => e.store.frameSelection() },
   { id: 'view.through', title: () => t('cmd.through'), icon: ICONS.through, on: (e) => e.store.through.value, run: (e) => e.store.lookThrough(!e.store.through.value) },

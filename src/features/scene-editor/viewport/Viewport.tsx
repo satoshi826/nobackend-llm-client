@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { Box3, Vector3, type Object3D, type PerspectiveCamera } from 'three';
 import type { SceneState, Vec3 } from '../../../lib/scene/model';
 import { only, toggled } from '../../../lib/scene/selection';
+import { bonesUnder, skeletonOf } from '../../../lib/scene/skeleton';
 import { t } from '../texts';
 import type { Editor, ToolHost } from '../core/editor';
 import type { EditorStore } from '../store';
@@ -176,6 +177,13 @@ export function Viewport({ editor, makeDrawer, children }: { editor: Editor; mak
       const o = store.models.object(id);
       return o?.visible ? [o] : [];
     }));
+    const bones = new Set(skeletonOf(state, selection.ids));
+    const next = new Map([...bones].map((id) => [id, bonesUnder(state, bones, id)]));
+    const before = new Map([...next].flatMap(([id, to]) => to.map((x) => [x, id])));
+    const objects = (ids: readonly string[]) => ids.flatMap((id) => store.models.object(id) ?? []);
+    p.overlay.showBones(
+      [...next].flatMap(([id, to]) => objects([id]).map((object) => ({ object, to: objects(to), from: objects([before.get(id) ?? ''])[0] ?? null, selected: selection.ids.includes(id) })))
+    );
     p.request();
   }, [state, selection, image, view, through, marks, store]);
 

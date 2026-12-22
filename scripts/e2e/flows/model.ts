@@ -492,7 +492,7 @@ console.log('moved to', now.nodes[0].translation?.[0] > 0 ? 'the right' : 'nowhe
 export const sceneEverything: Flow = {
   name: 'scene-everything',
   label:
-    'a scene that sets one of everything glTF can hold, opened in the editor: its lights, cameras, morphs, skeleton, hidden objects, opacity, textures, animation, notes and unknown extensions each show with their values → the table is moved and the file saved: everything else in it is as it was → the easing chosen for the face\'s first key, and keys made of another of its morphs, of a material and of the sun, are there when the file is edited again',
+    'a scene that sets one of everything glTF can hold, opened in the editor: its lights, cameras, morphs, skeleton, hidden objects, opacity, textures, animation, notes and unknown extensions each show with their values → the table is moved and the file saved: everything else in it is as it was → the easing chosen for the face\'s first key, and keys made of another of its morphs, of a material, of the sun and of a whole skeleton, are there when the file is edited again',
   async run({ page, url, a11y, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -618,12 +618,21 @@ export const sceneEverything: Flow = {
     await select('Table');
     await (await panel('Material')).getByRole('button', { name: 'Add a key for Metallic', exact: true }).click();
     await (await panel('Light')).getByRole('button', { name: 'Add a key for Sun brightness', exact: true }).click();
+    // The whole pose of the skeleton a mesh hangs on, whose bones stay as long as it does
+    await select('Body');
+    await (await panel('Object')).getByRole('button', { name: 'Select all bones', exact: true }).click();
+    if (await (await panel('Object')).getByRole('button', { name: 'Delete', exact: true }).isEnabled()) throw new Error('A bone can be deleted from under its mesh');
+    await editor.getByRole('button', { name: 'Add key', exact: true }).click();
     await pane.getByRole('button', { name: 'Done editing' }).click();
     await edit();
     await (await panel('Object')).getByRole('button', { name: 'Remove the key for Blink', exact: true }).waitFor();
     await select('Table');
     await (await panel('Material')).getByRole('button', { name: 'Remove the key for Metallic', exact: true }).waitFor();
     await (await panel('Light')).getByRole('button', { name: 'Remove the key for Sun brightness', exact: true }).waitFor();
+    for (const bone of ['Hips', 'Arm']) {
+      await select(bone);
+      await (await panel('Object')).getByRole('button', { name: 'Remove the key for Rotation', exact: true }).waitFor();
+    }
     // Last, as it opens the editor anew at a phone's width
     await a11y('everything, easing');
   }

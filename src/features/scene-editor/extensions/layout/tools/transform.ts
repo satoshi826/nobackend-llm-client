@@ -4,6 +4,7 @@
 import { Matrix4, Object3D, Quaternion, Vector3 } from 'three';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import type { SceneObject } from '../../../../../lib/scene/model';
+import { topmost } from '../../../../../lib/scene/skeleton';
 import type { ToolHost, ToolView, ViewPointer } from '../../../core/editor';
 
 export type Gizmo = 'translate' | 'rotate' | 'scale';
@@ -38,9 +39,9 @@ export const transform =
     controls.addEventListener('axis-changed', () => host.changed());
     const at = (p: ViewPointer, button = 0): At => ({ x: p.ndc.x, y: p.ndc.y, button });
 
-    /** The selected objects in the scene, with their three.js objects */
+    /** The selected objects in the scene, with their three.js objects; one under another goes with that one */
     const held = () =>
-      store.selection.value.ids.flatMap((id) => {
+      topmost(store.state, store.selection.value.ids).flatMap((id) => {
         const o = store.models.object(id);
         return o?.visible ? [{ id, o }] : [];
       });

@@ -24,6 +24,7 @@ import { t } from './messages';
 import { systemPromptFor } from './tool-registry';
 import { currentInstructions } from './instructions';
 import { replyRequest } from './reply-request';
+import { stillRunning } from './notices';
 
 export const compactingConv = signal<string | null>(null);
 
@@ -160,7 +161,8 @@ export async function compactConversation(auto = false): Promise<boolean> {
       createdAt: Date.now(),
       status: 'done',
       meta: { providerId: cfg.id, model: ref.modelId },
-      compaction: { summary, coversUntilId: plan.coversUntilId, count: plan.toSummarize.length, model: ref.modelId, auto }
+      compaction: { summary, coversUntilId: plan.coversUntilId, count: plan.toSummarize.length, model: ref.modelId, auto },
+      notes: stillRunning(path.slice(0, path.findIndex((m) => m.id === plan.coversUntilId) + 1))
     };
     // The node before what goes under it: stopped in between, the tree stays whole (the node is a leaf off the path)
     await saveMessage(node);

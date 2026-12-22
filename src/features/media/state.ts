@@ -8,6 +8,7 @@ import { accountInUse } from '../../state/models';
 import { updateConversation } from '../../state/conversations';
 import { registerDataLoader } from '../../state/lifecycle';
 import { registerTaskRunner } from '../../state/tasks';
+import { attachedPathOf } from '../files';
 import { loadRuntime } from './lazy';
 import { fieldsOf, isOneOf, listOf, stringOf } from '../../lib/parse';
 
@@ -64,7 +65,14 @@ registerTaskRunner(VIDEO_TASK, {
   // Asked for, with no job to wait for: whether the provider took it is unknown
   resumable: ({ video }) => !!video && (!video.sent || !!video.job),
   run: async (x, c) => (await loadRuntime()).runVideo(x, c),
-  card: (x) => ({ video: x.video })
+  card: (x) => ({ video: x.video }),
+  named: ({ video }) => ({ kind: 'video', title: video?.params.prompt ?? '' }),
+  wrote(card, history) {
+    const file = card.parts.find((p) => p.type === 'file');
+    if (!file) return undefined;
+    const about = [`${card.video?.params.duration ?? 0} s`, `${file.width ?? 0}×${file.height ?? 0}`].filter((x) => !x.startsWith('0'));
+    return { path: attachedPathOf(history, file) ?? file.name, about: about.join(', ') };
+  }
 });
 registerDataLoader(async () => {
   if ((await repo.getSetting(PENDING_VIDEOS, pendingVideosOf)).length) await (await loadRuntime()).takePendingVideos();

@@ -34,10 +34,14 @@ export interface TaskRunner {
   run(t: TaskRecord, c: TaskContext): Promise<TaskResult>;
   /** What of an ended task its card keeps */
   card(t: TaskRecord): Partial<MessageRecord>;
+  /** How the model is told of one (notices.ts), from its card or its row: its kind and what it makes, and for a card in its conversation the file it wrote */
+  named(x: MessageRecord | TaskRecord): { kind: string; title: string };
+  wrote(card: MessageRecord, history: readonly MessageRecord[]): { path: string; about: string } | undefined;
 }
 
 const runners = new Map<string, TaskRunner>();
 export const registerTaskRunner = (kind: string, r: TaskRunner) => runners.set(kind, r);
+export const taskRunnerOf = (kind: string) => runners.get(kind);
 
 /** Tasks run at once. They all run elsewhere (at a provider): what they share is its limits, not this device */
 const AT_ONCE = 4;

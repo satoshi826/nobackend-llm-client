@@ -28,6 +28,7 @@ import { attend } from './attention';
 import { cancelSuggestions, suggestReplies } from './suggestions';
 import { needsSetup } from './setup';
 import { compactConversation, contextUsage } from './compaction';
+import { dueNotices, withNotices } from './notices';
 import { t } from './messages';
 import { saveReplyImage } from './media';
 import { laterDataLoaded } from './lifecycle';
@@ -116,7 +117,8 @@ async function newReply(convId: string, parentUserId: string, run: AbortControll
   if (!conv || !cfg) return;
   // The question goes with the notes of now (the files, the skills): taken again when it is answered again
   await laterDataLoaded();
-  await saveMessage(withNotes({ conv, messageId: '', model: modelOf(cfg.id, conv.modelId), history: await pathTo(convId, parentUserId) }));
+  const history = await pathTo(convId, parentUserId);
+  await saveMessage(await withNotices(withNotes({ conv, messageId: '', model: modelOf(cfg.id, conv.modelId), history }), history));
   const draft: MessageRecord = {
     id: repo.newId(),
     conversationId: conv.id,
@@ -195,6 +197,7 @@ async function runReply(conv: Conversation, cfg: ProviderConfig, modelId: string
       onEvent: (ev) => {
         if (ev.type === 'account' && ev.balanceUsd !== undefined) observeProviderBalance(cfg.id, ev.balanceUsd);
       },
+      notices: (turn) => dueNotices([...history, turn]),
       onUpdate: showMessage,
       // Shown already by onUpdate
       persist: (m) => repo.putMessage(m)

@@ -97,7 +97,8 @@ export interface MessageRecord extends ChatMessage {
   /**
    * What the app told the model with this user message of the state it worked in (the working folder's files, the
    * skills, the date), by what told it, as it was when an answer to it was last started; each is sent again with a
-   * later message only when it changed (lib/chat/request.ts).
+   * later message only when it changed (lib/chat/request.ts). What happened (a task ended) is told among them once.
+   * With a compaction node: what goes with its summary
    */
   notes?: Record<string, string>;
 }

@@ -8,7 +8,7 @@ import { createBytes, createFile, makeFolder, newFile, putFile, setText, storeBy
 import { Document, WebIO } from '@gltf-transform/core';
 import { placePart } from '../../src/lib/scene/parts';
 import { atPath, resetCatalog } from '../../src/lib/db/catalog';
-import { db, type Attachment, type Conversation, type MessageRecord } from '../../src/lib/db/schema';
+import { db, type Attachment, type Conversation, type MessageRecord, type TaskEnd } from '../../src/lib/db/schema';
 import { EMPTY_KEY_STATUS, providerConfigOf } from '../../src/lib/keys/accounts';
 import { venicePreset } from '../../src/lib/providers/presets/venice';
 import type { ModelInfo, Transport } from '../../src/lib/providers/types';
@@ -20,6 +20,7 @@ import { keyInfos } from '../../src/state/keys';
 import { DEFAULT_SETTINGS, settings } from '../../src/state/settings';
 import { loadFeatureSettings } from '../../src/state/feature-settings';
 import { contributedDynamicTools, contributedTools, systemPromptFor, withNotes, type ToolProviderContext } from '../../src/state/tool-registry';
+import { withNotices } from '../../src/state/notices';
 import { instructionsFor } from '../../src/state/instructions';
 import { refreshFiles } from '../../src/features/files/state';
 import { loadBuiltinSkillBodies, loadSkills, saveSkill } from '../../src/features/skills/state';
@@ -157,7 +158,7 @@ export async function reply(conv: Conversation, asked: MessageRecord[], answers:
   };
   // A context length known to the app is the model's own: its tools' results are cut to fit it (lib/tools/caps.ts)
   const model = o.contextLength ? { ...MODEL, contextLength: o.contextLength } : MODEL;
-  const asking = withNotes({ conv, messageId: '', model, history: asked });
+  const asking = await withNotices(withNotes({ conv, messageId: '', model, history: asked }), asked);
   const history = [...asked.slice(0, -1), asking];
   const draft: MessageRecord = {
     id: id('a'),
@@ -747,6 +748,33 @@ export const SCENES: Scene[] = [
       ]);
       const first = userMessage(conv, [], 'Use the csv-report skill.');
       const { history } = await reply(conv, [first], [call('call_1', 'load_skill', { name: REPORT_SKILL.name }), answer('The csv-report skill is loaded.')]);
+      return [...history, userMessage(conv, history, REQUEST)];
+    }
+  },
+  {
+    name: 'tasks-ended',
+    about:
+      'A conversation whose working folder /user/shore/ holds a page, in which the user made four videos (video mode): one was made, one was refused by its provider, one was cut off by a reload and one the user stopped. Their ends are told with the last message.',
+    conv: conversation('c-tasks', 'shore/'),
+    async setup(conv) {
+      await text('shore/index.html', '<!doctype html>\n<html><body><h1>The shore</h1></body></html>\n', conv.id);
+      const film: MessageRecord['parts'] = [{ type: 'file', fileId: id('f'), name: 'waves.mp4', mimeType: 'video/mp4', width: 1280, height: 720, path: '/user/shore/waves.mp4' }];
+      const card = (n: number, prompt: string, ended: TaskEnd, parts: MessageRecord['parts'] = []): MessageRecord => ({
+        ...userMessage(conv, [], prompt),
+        id: id('a'),
+        role: 'assistant',
+        parts,
+        video: { params: { providerId: 'venice', model: 'mock-video-t2v', prompt, duration: 10 } },
+        task: { id: `task-${n}`, kind: 'video', n, ended }
+      });
+      const min = 60_000;
+      const cards = [
+        card(1, 'Waves on a quiet beach at sunset', { how: 'done', startedAt: 0, at: 4 * min }, film),
+        card(2, 'A storm over the pier', { how: 'failed', startedAt: 0, at: min, error: { kind: 'content-policy', message: 'The prompt was refused by our content filter.' } }),
+        card(3, 'Gulls over the harbour', { how: 'lost', at: 5 * min }),
+        card(4, 'A boat leaving at dawn', { how: 'stopped', startedAt: 0, at: 2 * min })
+      ];
+      const history = cards.flatMap((c) => [userMessage(conv, [], c.video?.params.prompt ?? ''), c]);
       return [...history, userMessage(conv, history, REQUEST)];
     }
   },

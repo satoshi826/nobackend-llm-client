@@ -102,7 +102,7 @@ registerMessageTransform(imageNote);
 // tool descriptions)
 registerMessageTransform((m: MessageRecord, parts: Part[]): Part[] => {
   if (m.role !== 'assistant' || !m.video) return parts;
-  // A task's is the same however it ended: what was sent once stays
+  // A task's is the same however it ended: what was sent once stays, and how it ended is told as a notice (state/notices.ts)
   if (m.task) return [{ type: 'text', text: `[Video task ${m.task.n} started here: ${m.video.params.prompt.slice(0, 200)}]` }];
   if (m.status !== 'done') return [];
   const prompt = m.video.params.prompt.slice(0, 200);

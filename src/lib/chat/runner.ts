@@ -10,7 +10,7 @@ import { toDefinition, type Permission, type Tool, type ToolContext } from '../t
 import { loadedTools, stepTools, type Withheld } from '../tools/deferred';
 import { plainError } from '../tools/caps';
 import { applyEvent, type BlockMap } from './events';
-import { buildRequestMessages, resolveMedia, turnMessages, type MediaCaps } from './request';
+import { buildRequestMessages, resolveMedia, turnMessages, withToolNotes, type MediaCaps } from './request';
 import { t } from './messages';
 import { inEnglish, TranslatedError } from '../i18n';
 import { fieldsOf, messageOf } from '../parse';
@@ -37,6 +37,8 @@ export interface RunOptions {
    * device pausing the app, not by the provider, and the answer ends with finishReason 'background'
    */
   wasHidden?(): boolean;
+  /** What happened since the model was last told, told with a step's results (turn: the answer so far) */
+  notices?(turn: MessageRecord): Promise<Record<string, string>>;
   onUpdate(m: MessageRecord): void;
   onEvent?(ev: ProviderEvent): void;
   persist(m: MessageRecord): Promise<void>;
@@ -175,7 +177,7 @@ export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
     const segStart = msg.parts.length;
     const req = {
       model: o.model,
-      messages: await resolveMedia([...base.messages, ...turnMessages(msg)], o.media ?? { vision: false, pdf: false }),
+      messages: await resolveMedia(withToolNotes([...base.messages, ...turnMessages(msg)]), o.media ?? { vision: false, pdf: false }),
       params: o.params,
       tools: sent.length ? sent.map(toDefinition) : undefined,
       providerOptions: o.providerOptions,
@@ -395,6 +397,13 @@ export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
       break;
     }
     if (stop) break;
+    // What happened meanwhile goes with the last result, stored before it is sent: later requests send the same again
+    const notes = await o.notices?.(msg);
+    const last = calls.at(-1);
+    if (last && notes && Object.keys(notes).length) {
+      last.notes = notes;
+      await o.persist(msg);
+    }
     if (step === steps - 1) msg.meta = { ...msg.meta, finishReason: 'limit' };
   }
   if (msg.status === 'streaming') msg.status = 'done';

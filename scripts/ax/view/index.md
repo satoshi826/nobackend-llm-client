@@ -10,6 +10,7 @@ Each scene’s request as the app makes it: the tool definitions, the system pro
 | [web-off](web-off.md) | 2191 | 159 | 258 | 2608 |
 | [python-off](python-off.md) | 2556 | 159 | 258 | 2973 |
 | [skill-loaded](skill-loaded.md) | 1387 | 159 | 467 | 2013 |
+| [tasks-ended](tasks-ended.md) | 2556 | 159 | 505 | 3220 |
 | [attachment](attachment.md) | 2556 | 159 | 334 | 3049 |
 | [images](images.md) | 2915 | 159 | 329 | 3403 |
 | [images-text-only](images-text-only.md) | 2915 | 159 | 322 | 3396 |

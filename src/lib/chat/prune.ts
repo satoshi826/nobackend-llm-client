@@ -4,7 +4,7 @@
 // threshold is passed again (a prompt cache serves it). Which results are left out follows from the history alone, so
 // every request after a prune is built the same. The stored messages and what the user sees keep the results
 import type { ChatMessage, Part } from '../providers/types';
-import { estimateTokens, partTokens } from './context';
+import { partTokens } from './context';
 
 const repeatable = new Set<string>();
 
@@ -40,6 +40,9 @@ function stub(p: ToolPart): string {
 /** A result that may be left out, and is worth it */
 const prunable = (p: Part): p is ToolPart => p.type === 'tool' && p.state === 'output-available' && repeatable.has(p.name) && (outputOf(p).length > stub(p).length || !!p.modelMedia?.length);
 
+/** The call with its result left out; what the app told with it stays, as it is told once */
+const leftOut = (p: ToolPart): ToolPart => ({ ...p, modelOutput: stub(p), modelMedia: undefined });
+
 /** A message's tokens (as messageTokens counts them), those of its text, and those it would no longer send with its results left out */
 export function measure(m: ChatMessage): { tokens: number; text: number; saving: number } {
   let tokens = 4;
@@ -49,13 +52,13 @@ export function measure(m: ChatMessage): { tokens: number; text: number; saving:
     const n = partTokens(p);
     tokens += n;
     if (p.type === 'text') text += n;
-    if (prunable(p)) saving += Math.max(0, n - estimateTokens(p.argsText) - estimateTokens(stub(p)));
+    if (prunable(p)) saving += Math.max(0, n - partTokens(leftOut(p)));
   }
   return { tokens, text, saving };
 }
 
 /** The message with its results left out */
-export const pruned = (m: ChatMessage): ChatMessage => (m.parts.some(prunable) ? { ...m, parts: m.parts.map((p) => (prunable(p) ? { ...p, modelOutput: stub(p), modelMedia: undefined } : p)) } : m);
+export const pruned = (m: ChatMessage): ChatMessage => (m.parts.some(prunable) ? { ...m, parts: m.parts.map((p) => (prunable(p) ? leftOut(p) : p)) } : m);
 
 /**
  * Where old results stop being left out: the results in messages before this index are. Each question's request is

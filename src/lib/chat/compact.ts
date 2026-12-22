@@ -6,7 +6,7 @@ import type { MessageRecord } from '../db/schema';
 import type { ChatMessage, Part } from '../providers/types';
 import { getLang, LANG_ENGLISH_NAMES } from '../i18n';
 import { estimateTokens, inputBudget } from './context';
-import { afterCompaction, notesBlock, notesToSend, requestMessage } from './request';
+import { afterCompaction, isNotice, notesBlock, notesToSend, requestMessage } from './request';
 import { measure, pruneThreshold, pruneUntil } from './prune';
 import { completeText, type ExtractOptions } from './extract';
 import { t as tc } from './messages';
@@ -102,6 +102,9 @@ export function buildTranscript(plan: CompactionPlan, maxTokens?: number | null)
   for (const m of plan.toSummarize) {
     const text = m.parts.map((p) => (p.type === 'text' ? p.text : '')).join('');
     lines.push(`${m.role === 'user' ? '[User]' : '[Assistant]'}\n${text}`);
+    // What the app told once would be forgotten with these messages
+    const told = [m.notes, ...m.parts.map((p) => (p.type === 'tool' ? p.notes : undefined))].flatMap((n) => Object.entries(n ?? {}).flatMap(([k, v]) => (isNotice(k) ? [v] : [])));
+    if (told.length) lines.push(`[App]\n${told.join('\n')}`);
   }
   let body = lines.join('\n\n');
   // If it may exceed the summarizing model's context length, cut the old end (the previous summary covers it, so older parts are the safest to lose)

@@ -126,7 +126,7 @@ export const layout: Extension = {
       icon: ICONS.object,
       view: ObjectPanel,
       selection: true,
-      fields: () => (['object.position', 'object.rotation', 'object.scale'] as const).map((f) => ({ field: f, title: t(f) }))
+      fields: () => (['object.position', 'object.rotation', 'object.scale', 'object.visible'] as const).map((f) => ({ field: f, title: t(f) }))
     },
     { id: 'material', title: () => t('panel.material'), icon: ICONS.material, view: MaterialPanel, selection: true, fields: () => MATERIAL_FIELDS.map((f) => ({ field: f, title: t(f) })) },
     {

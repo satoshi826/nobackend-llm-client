@@ -1,7 +1,7 @@
 // Animation over a SceneState: the scene at a time (pose), an edit made to that pose put back as keys (edited), and
 // what the timeline does to keys. Plain values in, new values out, as everywhere in the scene. Loaded with the first
 // scene that has animation, or when the animation mode opens; the layout alone does not need it.
-import type { AnimationState, CameraPath, CameraState, Clip, Interpolation, Key, SceneState, Track, TrackTarget } from './model';
+import { OBJECT_PATHS, type AnimationState, type CameraPath, type CameraState, type Clip, type Interpolation, type Key, type SceneState, type Track, type TrackTarget } from './model';
 
 /** Two keys closer than this, in seconds, are at one time */
 const SAME_TIME = 1e-4;
@@ -35,7 +35,7 @@ export function withValue(state: SceneState, t: TrackTarget, value: readonly num
   if (isObjectTarget(t)) {
     const o = state.objects[t.object];
     if (!o) return state;
-    const next = t.path === 'rotation' ? { ...o, rotation: quat(value) } : { ...o, [t.path]: vec3(value) };
+    const next = t.path === 'rotation' ? { ...o, rotation: quat(value) } : { ...o, [t.path]: t.path === 'weights' ? [...value] : vec3(value) };
     return { ...state, objects: { ...state.objects, [t.object]: next } };
   }
   const v = t.camera === 'position' || t.camera === 'target' ? vec3(value) : (value[0] ?? 0);
@@ -118,7 +118,7 @@ export function withKey(track: Track, time: number, value: readonly number[]): T
 
 /** The animation with the active clip changed; a new clip is made for it where there is none */
 export function withClip(a: AnimationState, change: (clip: Clip) => Clip, length = 5): AnimationState {
-  const clip = activeClip(a) ?? { name: 'Animation', length, tracks: [] };
+  const clip = activeClip(a) ?? { name: 'Animation', length, tracks: [], others: [] };
   const next = change(clip);
   if (next === clip && a.clips.length > 0) return a;
   return a.clips.length === 0 ? { ...a, clips: [next], active: 0 } : { ...a, clips: a.clips.map((c, i) => (i === a.active ? next : c)) };
@@ -236,7 +236,7 @@ function changedTargets(a: SceneState, b: SceneState): TrackTarget[] {
     for (const [id, o] of Object.entries(b.objects)) {
       const was = a.objects[id];
       if (!was || was === o) continue;
-      for (const path of ['translation', 'rotation', 'scale'] as const) if (differs(was[path], o[path])) out.push({ object: id, path });
+      for (const path of OBJECT_PATHS) if (differs(was[path], o[path])) out.push({ object: id, path });
     }
   }
   if (a.camera !== b.camera) {

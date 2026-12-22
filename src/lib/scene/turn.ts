@@ -57,7 +57,7 @@ export function changesLeft(turn: Turn, now: SceneState): ValueChange[] {
 /** A change as the user reads it, one word each */
 export type ChangeKind = 'added' | 'removed' | 'moved' | 'turned' | 'sized' | 'shape' | 'color' | 'material' | 'other';
 
-const KINDS: Partial<Record<string, ChangeKind>> = { added: 'added', removed: 'removed', translation: 'moved', rotation: 'turned', scale: 'sized', shape: 'shape', baseColor: 'color' };
+const KINDS: Partial<Record<string, ChangeKind>> = { added: 'added', removed: 'removed', translation: 'moved', rotation: 'turned', scale: 'sized', shape: 'shape', morphs: 'shape', baseColor: 'color' };
 const kindOf = (c: ValueChange): ChangeKind => KINDS[c.field] ?? (c.of.kind === 'material' || c.field === 'materials' ? 'material' : 'other');
 
 /** One thing that changed (an object, a material, the camera…), with every way it did */

@@ -20,6 +20,9 @@ export const ICONS = {
   focus: { d: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM4 8V4h4M20 8V4h-4M4 16v4h4M20 16v4h-4' },
   /** The object's panel: an object's box with its handles */
   object: { d: 'M7 5h10M7 19h10M5 7v10M19 7v10M3 3h4v4H3ZM17 3h4v4h-4ZM3 17h4v4H3ZM17 17h4v4h-4Z' },
+  /** A lamp, and a bone of a skeleton, in the scene's tree */
+  lamp: { d: 'M9 18h6M10 21h4M8.5 15a6 6 0 1 1 7 0c-.6.5-1 1.2-1 2h-5c0-.8-.4-1.5-1-2Z' },
+  bone: { d: 'M7 17 17 7M7 17a2.5 2.5 0 1 1-3-1 2.5 2.5 0 1 1 3 1ZM17 7a2.5 2.5 0 1 1 3 1 2.5 2.5 0 1 1-3-1Z' },
   /** A part made of faces (a mesh, in the scene's tree) */
   mesh: { d: 'M12 3 3 19h18L12 3ZM7.5 11h9M12 3l-4.5 8L12 19l4.5-8L12 3Z' },
   /** Set the shot's camera to the view: a camera with an arrow into it */

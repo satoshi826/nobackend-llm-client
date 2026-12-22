@@ -3,7 +3,7 @@
 import type { JSX } from 'preact';
 import { useState } from 'preact/hooks';
 import { Chevron, cx, IconPath } from '../../../../../components/ui';
-import type { SceneState } from '../../../../../lib/scene/model';
+import type { SceneObject, SceneState } from '../../../../../lib/scene/model';
 import { only, toggled } from '../../../../../lib/scene/selection';
 import { ICONS } from '../../../icons';
 import type { EditorStore } from '../../../store';
@@ -16,6 +16,9 @@ function above(state: SceneState, id: string | null): string[] {
   return out;
 }
 
+/** What an object is, by what it holds */
+const iconOf = (o: SceneObject, bone: boolean) => (o.mesh ? ICONS.mesh : o.light ? ICONS.lamp : o.lens ? ICONS.camera : bone ? ICONS.bone : ICONS.group);
+
 export function Outliner({ store }: { store: EditorStore }) {
   const state = store.scene.value;
   const selection = store.selection.value;
@@ -23,6 +26,7 @@ export function Outliner({ store }: { store: EditorStore }) {
   // The way to the active object stays open, so it can be seen in the tree
   const shown = new Set([...open, ...above(state, selection.active)]);
   const toggle = (id: string) => setOpen(new Set(shown.has(id) ? [...shown].filter((x) => x !== id) : [...shown, id]));
+  const bones = new Set(Object.values(state.objects).flatMap((o) => o.skin?.joints ?? []));
   const rows: JSX.Element[] = [];
   const visit = (id: string, depth: number) => {
     const o = state.objects[id];
@@ -38,8 +42,8 @@ export function Outliner({ store }: { store: EditorStore }) {
           class={cx('flex h-6 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-left text-[13px] transition-colors duration-200 pointer-coarse:h-9', on ? 'bg-glass-strong text-ink-strong' : 'text-ink hover:bg-glass', selection.active === id && 'ring-1 ring-line ring-inset')}
           onClick={(e) => store.setSelection(e.shiftKey || e.metaKey || e.ctrlKey ? toggled(selection, id) : only(id))}
         >
-          <IconPath d={(o.mesh ? ICONS.mesh : ICONS.group).d} class="size-3.5 shrink-0 text-faint" />
-          <span class="truncate" data-tip={o.name}>
+          <IconPath d={iconOf(o, bones.has(id)).d} class="size-3.5 shrink-0 text-faint" />
+          <span class={cx('truncate', !o.visible && 'text-faint')} data-tip={o.name}>
             {o.name}
           </span>
         </button>

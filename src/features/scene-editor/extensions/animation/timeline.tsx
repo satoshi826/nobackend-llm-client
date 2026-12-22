@@ -5,15 +5,17 @@
 // scrubs; a key is selected by a press (Shift adds), dragged sideways to move every selected key, and taken away with
 // Delete. With the timeline focused, ← and → move the selected keys a frame, or the frame when none is selected.
 import { effect, signal } from '@preact/signals';
+import { Fragment } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { cx, Icon, IconButton, Select } from '../../../../components/ui';
 import { NumberField } from '../../../../components/ui/dense';
 import { Switch } from '../../../../components/settings/settings-ui';
 import { formatNumber } from '../../../../lib/i18n';
 import { activeClip, isObjectTarget, keyed, keyTimes, movedKeys, targetKey, withClip, withoutKeys, type KeyRef } from '../../../../lib/scene/animation';
-import { reachable, type CameraPath, type Clip, type ObjectPath, type SceneState, type Track, type TrackTarget } from '../../../../lib/scene/model';
+import { reachable, type CameraPath, type Clip, type Interpolation, type OtherTrack, type SceneState, type Track, type TrackTarget } from '../../../../lib/scene/model';
 import type { Editor, ModeView } from '../../core/editor';
 import { ICONS } from '../../icons';
+import { OBJECT_PATH_NAMES } from '../../labels';
 import { t } from '../../texts';
 import { CommandButton, CommandIcon, CommandIconButton } from '../../workspace/parts';
 
@@ -151,7 +153,6 @@ export async function open(editor: Editor): Promise<ModeView> {
 
 // ---- rows ----
 
-const OBJECT_NAMES: Record<ObjectPath, () => string> = { translation: () => t('object.position'), rotation: () => t('object.rotation'), scale: () => t('object.scale') };
 const CAMERA_NAMES: Record<CameraPath, () => string> = {
   position: () => t('camera.position'),
   target: () => t('camera.target'),
@@ -159,7 +160,7 @@ const CAMERA_NAMES: Record<CameraPath, () => string> = {
   fStop: () => t('camera.fStop'),
   focusDistance: () => t('camera.focusDistance')
 };
-const nameOf = (target: TrackTarget): string => (isObjectTarget(target) ? OBJECT_NAMES[target.path]() : CAMERA_NAMES[target.camera]());
+const nameOf = (target: TrackTarget): string => (isObjectTarget(target) ? t(OBJECT_PATH_NAMES[target.path]) : CAMERA_NAMES[target.camera]());
 
 /** A group of rows: an object's tracks, or the camera's, under its name */
 interface Group {
@@ -168,15 +169,23 @@ interface Group {
   /** The object it is, for a press on its name to select it */
   object: string | null;
   tracks: Track[];
+  /** What of it the clip moves that is not edited here */
+  others: OtherTrack[];
 }
 
 function groupsOf(state: SceneState, clip: Clip | undefined): Group[] {
   const tracks = clip?.tracks ?? [];
   const camera = tracks.filter((tr) => !isObjectTarget(tr.target));
-  const groups: Group[] = camera.length > 0 ? [{ id: 'camera', name: t('panel.camera'), object: null, tracks: camera }] : [];
+  const groups: Group[] = camera.length > 0 ? [{ id: 'camera', name: t('panel.camera'), object: null, tracks: camera, others: [] }] : [];
   for (const id of reachable(state)) {
     const own = tracks.filter((tr) => isObjectTarget(tr.target) && tr.target.object === id);
-    if (own.length > 0) groups.push({ id, name: state.objects[id]?.name ?? id, object: id, tracks: own });
+    if (own.length > 0) groups.push({ id, name: state.objects[id]?.name ?? id, object: id, tracks: own, others: [] });
+  }
+  for (const other of clip?.others ?? []) {
+    const id = `other:${other.of}`;
+    const group = groups.find((g) => g.id === id);
+    if (group) group.others.push(other);
+    else groups.push({ id, name: other.of || t('file'), object: null, tracks: [], others: [other] });
   }
   return groups;
 }
@@ -428,9 +437,9 @@ function GroupRows({ timeline, group, x, perFrame, scrub }: { timeline: Timeline
       <button
         type="button"
         class={cx('flex h-6 min-w-0 items-center gap-1.5 border-b border-line/50 px-2 text-left text-xs font-medium pointer-coarse:h-8', chosen ? 'bg-glass-strong text-ink-strong' : 'text-ink hover:bg-glass')}
-        onClick={() => (group.object === null ? (timeline.editor.panel.value = 'camera') : store.select(group.object))}
+        onClick={() => (group.object === null ? (timeline.editor.panel.value = group.id === 'camera' ? 'camera' : 'scene') : store.select(group.object))}
       >
-        <CommandIcon icon={group.object === null ? ICONS.camera : ICONS.object} class="size-3.5 shrink-0 text-faint" />
+        <CommandIcon icon={group.object !== null ? ICONS.object : group.id === 'camera' ? ICONS.camera : ICONS.scene} class="size-3.5 shrink-0 text-faint" />
         <span class="truncate">{group.name}</span>
       </button>
       <div class={cx(row, 'cursor-ew-resize touch-none')} {...scrub}>
@@ -439,7 +448,35 @@ function GroupRows({ timeline, group, x, perFrame, scrub }: { timeline: Timeline
       {group.tracks.map((track) => (
         <TrackRow key={targetKey(track.target)} timeline={timeline} track={track} group={group.name} x={x} perFrame={perFrame} scrub={scrub} row={row} />
       ))}
+      {group.others.map((other, i) => (
+        <Fragment key={i}>
+          <TrackName name={other.path} interpolation={other.interpolation} />
+          <div class={cx(row, 'cursor-ew-resize touch-none')} {...scrub}>
+            {other.times.map((time) => (
+              <span
+                key={time}
+                role="img"
+                aria-label={t('anim.fixedKey', { name: `${group.name}・${other.path}`, frame: formatNumber(Math.round(time * timeline.fps)) })}
+                class="absolute top-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rotate-45 rounded-[1px] border border-muted"
+                style={{ left: `${x(time)}px` }}
+              />
+            ))}
+          </div>
+        </Fragment>
+      ))}
     </>
+  );
+}
+
+/** A track's name, and how it goes from key to key */
+function TrackName({ name, interpolation }: { name: string; interpolation: Interpolation }) {
+  return (
+    <span class="flex h-6 min-w-0 items-center gap-1.5 border-b border-line/50 pr-2 pl-7 text-xs text-muted pointer-coarse:h-8">
+      <span class="min-w-0 flex-1 truncate" data-tip={name}>
+        {name}
+      </span>
+      <span class="shrink-0 text-[11px] text-faint">{t(`anim.${interpolation}`)}</span>
+    </span>
   );
 }
 
@@ -447,9 +484,7 @@ function TrackRow({ timeline, track, group, x, perFrame, scrub, row }: { timelin
   const name = nameOf(track.target);
   return (
     <>
-      <span class="flex h-6 min-w-0 items-center border-b border-line/50 pr-2 pl-7 text-xs text-muted pointer-coarse:h-8">
-        <span class="truncate">{name}</span>
-      </span>
+      <TrackName name={name} interpolation={track.interpolation} />
       <div class={cx(row, 'cursor-ew-resize touch-none')} {...scrub}>
         <Lane timeline={timeline} tracks={[track]} name={`${group}・${name}`} x={x} perFrame={perFrame} />
       </div>

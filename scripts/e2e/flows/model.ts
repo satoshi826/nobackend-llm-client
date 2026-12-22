@@ -1,8 +1,11 @@
 // A 3D model made in code: node imports three.js by its bare name (a library the app carries, sent to the sandbox when
 // first imported) and writes a .glb with its GLTFExporter, gltf-transform inspects it, preview_3d shows it from its
 // sides, and the user turns it in the Files tab; all with the sandbox's network off
+import { readFileSync } from 'node:fs';
+import type { Locator } from 'playwright';
+import { fieldsOf, listOf } from '../../../src/lib/parse.ts';
 import { everything, NOTES } from '../everything.ts';
-import { addVenice, entryName, type Flow, openFilesTab, openSettings, pickModel, previewLayer, send, sentMessages, settled, until } from './helpers.ts';
+import { addVenice, entryName, type Flow, found, openFilesTab, openSettings, pickModel, previewLayer, send, sentMessages, settled, until } from './helpers.ts';
 
 const latest = (page: Parameters<Flow['run']>[0]['page']) => page.locator('[data-message-id]').last();
 /** Unfolds the list of the files the last answer changed, and waits until it has opened: a row pressed while it still slides can move from under the pointer between down and up, which is no press of it */
@@ -186,7 +189,7 @@ export const model3d: Flow = {
     const frame = layer.frameLocator('iframe[src*="/sandbox/"]');
     const canvas = frame.getByRole('img', { name: /^3D model\./ });
     await canvas.waitFor({ timeout: 30_000 });
-    await frame.getByRole('button', { name: 'Front' }).click();
+    await layer.getByRole('button', { name: 'Front' }).click();
     // A drag turns the model: the camera moves, and the preview stays open
     const camera = () => frame.locator('canvas').evaluate((c: HTMLCanvasElement) => c.toDataURL().length);
     const before = await camera();
@@ -203,7 +206,7 @@ export const model3d: Flow = {
     // Its card, behind the preview, gets a picture of the view a moment after it shows (later in WebKit)
     const card = page.locator('main [data-entry]', { hasText: 'table.glb' });
     await until('the card to get a picture of the view', async () => (await card.locator('img').count()) > 0, 20_000);
-    // The focus is in the frame, whose keys turn the model: the preview closes by its button
+    // The drag put the focus in the frame, whose keys turn the model: the preview closes by its button
     await layer.getByRole('button', { name: 'Close', exact: true }).click();
     await layer.waitFor({ state: 'detached' });
     await card.locator('img').waitFor();
@@ -216,7 +219,7 @@ export const model3d: Flow = {
  */
 const WALL = `import { Document, NodeIO } from '@gltf-transform/core';
 import { createCanvas } from 'canvas';
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 
 const c = createCanvas(64, 64), g = c.getContext('2d');
 g.fillStyle = '#e02010';
@@ -226,7 +229,7 @@ g.fillRect(0, 32, 64, 32);
 const doc = new Document();
 const buffer = doc.createBuffer();
 const accessor = (type, array) => doc.createAccessor().setType(type).setArray(array).setBuffer(buffer);
-const picture = doc.createTexture('paint').setImage(c.toBuffer('image/png')).setMimeType('image/png').setURI('paint.png');
+const picture = doc.createTexture('paint').setImage(c.toBuffer('image/png')).setMimeType('image/png').setURI('textures/paint.png');
 const wall = doc.createPrimitive()
   .setAttribute('POSITION', accessor('VEC3', new Float32Array([-1, 0, 0, 1, 0, 0, 1, 2, 0, -1, 2, 0])))
   .setAttribute('NORMAL', accessor('VEC3', new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1])))
@@ -237,6 +240,7 @@ const camera = doc.createNode('Front').setTranslation([0, 1, 4]).setCamera(doc.c
 doc.createScene().addChild(doc.createNode('Wall').setMesh(doc.createMesh('Wall').addPrimitive(wall))).addChild(camera);
 const io = new NodeIO();
 await io.write('wall.glb', doc);
+mkdirSync('textures', { recursive: true });
 await io.write('linked.gltf', doc);
 const { json, resources } = await io.writeJSON(doc);
 for (const x of [...json.buffers, ...json.images]) x.uri = 'data:' + (x.mimeType ?? 'application/octet-stream') + ';base64,' + Buffer.from(resources[x.uri]).toString('base64');
@@ -327,7 +331,7 @@ export const modelPictures: Flow = {
       await main.getByText(file, { exact: true }).click();
       const frame = layer.frameLocator('iframe[src*="/sandbox/"]');
       await frame.getByRole('img', { name: /^3D model\./ }).waitFor({ timeout: 30_000 });
-      await frame.getByRole('button', { name: 'Front' }).click();
+      await layer.getByRole('button', { name: 'Front' }).click();
       await page.waitForTimeout(500);
       await seen(`3D view ${file}`, frame.locator('canvas'));
       if (file === 'wall.glb') await shot('a picture in a model, 3D view');
@@ -691,5 +695,192 @@ export const keptLibraries: Flow = {
     await main.getByText('kept.html', { exact: true }).click();
     await shown.waitFor({ timeout: 30_000 });
     if (!(await keptThree(page)).some((p) => p.endsWith('/build/three.module.js'))) throw new Error('three.js was not kept again once used');
+  }
+};
+
+/** A scene's JSON with more in it */
+const withMore = (scene: string, more: (json: Record<string, unknown>) => Record<string, unknown>) => {
+  const json = fieldsOf(JSON.parse(scene));
+  return JSON.stringify({ ...json, ...more(json) });
+};
+const BLOCKS = boxScene([['Block', [0, 0.25, 0], [0.5, 0.5, 0.5], 0], ['Post', [0.6, 0.5, 0], [0.2, 1, 0.2], 1]], [WOOD, CLOTH]);
+/** The blocks with a light and a background of their own */
+const LIT = withMore(BLOCKS, (json) => ({ scenes: [{ ...fieldsOf(listOf(json.scenes)[0]), extras: { environment: { type: 'studio', intensity: 0.5 }, background: { type: 'color', color: [0.02, 0.1, 0.4] } } }] }));
+/** The blocks with two clips: the block slides, the post rises */
+const MOVING = withMore(BLOCKS, (json) => {
+  const values = Buffer.from(new Float32Array([0, 1, 0, 0.25, 0, -1.5, 0.25, 0, 0.6, 0.5, 0, 0.6, 2, 0]).buffer);
+  const [buffers, bufferViews, accessors] = [listOf(json.buffers), listOf(json.bufferViews), listOf(json.accessors)];
+  const clip = (name: string, node: number, output: number) => ({ name, samplers: [{ input: accessors.length, output }], channels: [{ sampler: 0, target: { node, path: 'translation' } }] });
+  return {
+    buffers: [...buffers, { byteLength: values.length, uri: `data:application/octet-stream;base64,${values.toString('base64')}` }],
+    bufferViews: [...bufferViews, ...[[0, 8], [8, 24], [32, 24]].map(([byteOffset, byteLength]) => ({ buffer: buffers.length, byteOffset, byteLength }))],
+    accessors: [
+      ...accessors,
+      { bufferView: bufferViews.length, componentType: 5126, count: 2, type: 'SCALAR', min: [0], max: [1] },
+      { bufferView: bufferViews.length + 1, componentType: 5126, count: 2, type: 'VEC3' },
+      { bufferView: bufferViews.length + 2, componentType: 5126, count: 2, type: 'VEC3' }
+    ],
+    animations: [clip('Slide', 0, accessors.length + 1), clip('Rise', 1, accessors.length + 2)]
+  };
+});
+
+export const modelViewer: Flow = {
+  name: 'model-viewer',
+  label:
+    "a model without a light is seen in the studio's, drawn only when something changes; another light, the light turned by the keys and by a drag, and a plain background each change the picture → one with a light and a background of its own is seen in those → one with two clips plays, pauses and shows the other → none of it is written to a file → beside the chat, a light chosen is offered in the editor, which writes it only once the user takes it",
+  async run({ page, url, a11y, focus, shot }) {
+    await page.goto(url);
+    await addVenice(page);
+    await openFilesTab(page);
+    const main = page.getByRole('main');
+    const models = { 'blocks.gltf': BLOCKS, 'lit.gltf': LIT, 'moving.gltf': MOVING };
+    await main.locator('input[type="file"]').setInputFiles(Object.entries(models).map(([name, text]) => ({ name, mimeType: 'model/gltf+json', buffer: Buffer.from(text) })));
+    const layer = previewLayer(page);
+    const canvas = layer.frameLocator('iframe[src*="/sandbox/"]').locator('canvas');
+    const picture = () => canvas.evaluate((c: HTMLCanvasElement) => c.toDataURL());
+    /** The picture once it holds still */
+    const still = async () => {
+      let last = '';
+      await until('the view to hold still', async () => {
+        const now = await picture();
+        const same = now === last;
+        last = now;
+        if (!same) await page.waitForTimeout(150);
+        return same;
+      });
+      return last;
+    };
+    const changes = async (what: string, act: () => Promise<unknown>) => {
+      const before = await still();
+      await act();
+      await until(`${what} to change the view`, async () => (await picture()) !== before);
+      await still();
+    };
+    const open = async (name: string) => {
+      await entryName(page, name).click();
+      await canvas.waitFor({ timeout: 30_000 });
+      // Until its first picture the canvas is empty
+      await until('the first picture', async () => ((await colours(page, await picture(), [[0.5, 0.05]]))[0] ?? []).some((c) => c > 0), 30_000);
+    };
+    const saved = async (on: Locator) => {
+      const download = page.waitForEvent('download');
+      await on.getByRole('button', { name: 'Download', exact: true }).click();
+      return readFileSync(await (await download).path(), 'utf8');
+    };
+    const unchanged = async (on: Locator, name: string, text: string) => {
+      if ((await saved(on)) !== text) throw new Error(`${name} was written by looking at it`);
+    };
+    const close = async () => {
+      await layer.getByRole('button', { name: 'Close', exact: true }).click();
+      await layer.waitFor({ state: 'detached' });
+    };
+    const light = layer.getByRole('combobox', { name: 'Light', exact: true });
+    const direction = layer.getByRole('slider', { name: 'Light direction' });
+    const plain = layer.getByRole('button', { name: 'Plain background' });
+
+    await open('blocks.gltf');
+    if ((await light.inputValue()) !== 'studio' || (await light.locator('option').count()) !== 4) throw new Error('A model without a light is not seen in the studio, or offers a light of its own');
+    if (await layer.getByRole('button', { name: 'Play' }).count()) throw new Error('A model that does not move offers to play');
+    await still();
+    const drawn = await canvas.evaluate(async () => {
+      let count = 0;
+      const draw = WebGL2RenderingContext.prototype.drawElements;
+      WebGL2RenderingContext.prototype.drawElements = function (...a) {
+        count++;
+        draw.apply(this, a);
+      };
+      await new Promise((r) => setTimeout(r, 500));
+      WebGL2RenderingContext.prototype.drawElements = draw;
+      return count;
+    });
+    if (drawn) throw new Error(`The view at rest drew ${drawn} times in half a second`);
+    await a11y('viewer');
+    await focus('viewer');
+    await shot('viewer studio');
+    for (const name of ['sky', 'evening', 'room']) {
+      await changes(`the light ${name}`, () => light.selectOption(name));
+      await shot(`viewer ${name}`);
+    }
+    const from = await direction.getAttribute('aria-valuetext');
+    await changes('an arrow key on the light', () => direction.press('ArrowRight'));
+    const at = found(await direction.boundingBox(), "light dial's box");
+    await changes('a drag of the light', async () => {
+      await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(at.x + at.width / 2 + 60, at.y + at.height / 2 - 40, { steps: 5 });
+      await page.mouse.up();
+    });
+    if ((await direction.getAttribute('aria-valuetext')) === from) throw new Error('The dial does not tell where the light is');
+    await changes('a plain background', () => plain.click());
+    if ((await plain.getAttribute('aria-pressed')) !== 'true') throw new Error('The plain background is not marked as chosen');
+    await changes('the view from the back', () => layer.getByRole('button', { name: 'Back', exact: true }).click());
+    await unchanged(layer, 'blocks.gltf', BLOCKS);
+    await close();
+
+    await open('lit.gltf');
+    if ((await light.inputValue()) !== 'own') throw new Error('A model with a light of its own is not seen in it');
+    await still();
+    const [behind = []] = await colours(page, await picture(), [[0.5, 0.05]]);
+    const [r = 0, , b = 0] = behind;
+    if (b < r + 60) throw new Error(`The background is not the file's blue: ${behind.join(',')}`);
+    await changes('the studio', () => light.selectOption('studio'));
+    await changes("the file's light", () => light.selectOption('own'));
+    await unchanged(layer, 'lit.gltf', LIT);
+    await close();
+
+    await open('moving.gltf');
+    const first = await still();
+    await layer.getByRole('button', { name: 'Play' }).click();
+    await until('the clip to move', async () => (await picture()) !== first);
+    await layer.getByRole('button', { name: 'Pause' }).click();
+    await still();
+    await shot('viewer clips');
+    await changes('the other clip', () => layer.getByRole('combobox', { name: 'Animation' }).selectOption({ label: 'Rise' }));
+    await unchanged(layer, 'moving.gltf', MOVING);
+    await close();
+
+    // Beside the chat, on to the editor
+    await page.getByRole('tab', { name: 'Chats' }).click();
+    await send(page, `#call write_file ${JSON.stringify({ path: '/user/room/blocks.gltf', content: BLOCKS })}`);
+    await settled(page);
+    await latest(page).getByRole('button', { name: 'Files changed: 1' }).click();
+    await latest(page).getByRole('button', { name: 'Open room/blocks.gltf' }).click();
+    const pane = page.getByRole('complementary', { name: 'File' });
+    const editor = pane.getByRole('region', { name: '3D scene editor' });
+    const seenIn = pane.getByRole('combobox', { name: 'Light', exact: true });
+    const edit = async () => {
+      await pane.getByRole('button', { name: 'Edit', exact: true }).click();
+      await editor.getByRole('application').waitFor({ timeout: 60_000 });
+    };
+    const done = async () => {
+      await pane.getByRole('button', { name: 'Done editing' }).click();
+      await seenIn.waitFor({ timeout: 60_000 });
+    };
+    const offer = pane.getByRole('button', { name: 'Use this light' });
+    await seenIn.waitFor({ timeout: 60_000 });
+    await edit();
+    if (await offer.count()) throw new Error('The editor offers a light nobody chose');
+    await done();
+    await seenIn.selectOption('evening');
+    await edit();
+    await offer.waitFor();
+    await a11y('editor offers the light');
+    await shot('editor offers the light');
+    // Longer than the editor waits before it writes
+    await page.waitForTimeout(1500);
+    await done();
+    await unchanged(pane, 'room/blocks.gltf', BLOCKS);
+    await seenIn.selectOption('evening');
+    await edit();
+    await offer.click();
+    await offer.waitFor({ state: 'detached' });
+    await done();
+    await until("the file's own light to be the one shown", async () => (await seenIn.inputValue()) === 'own');
+    const text = await saved(pane);
+    // The sun as it arrives, orange (its sky is a new scene's own, which goes without saying)
+    const [sun] = listOf(fieldsOf(fieldsOf(fieldsOf(JSON.parse(text)).extensions).KHR_lights_punctual).lights).map(fieldsOf);
+    const [red = 0, , blue = 0] = listOf(sun?.color).map(Number);
+    if (sun?.type !== 'directional' || !(blue < red / 2)) throw new Error(`The evening's light was not written: ${JSON.stringify(sun)}`);
+    await shot('viewer with the light written');
   }
 };

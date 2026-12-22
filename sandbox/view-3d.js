@@ -3,15 +3,15 @@
 // (scripts/carried.ts) and hands it to a page it makes (src/lib/sandbox/view-3d.on-use.ts) with the model and its resources as
 // the page's site files; it reaches no address (a resource at one is refused) and loads nothing until a model is shown.
 //   start(o): o = { model: the model's path in the site ('table.glb'), mode: 'orbit' | 'views', labels? }
-//   - 'orbit' (the file preview): the model to turn by drag or touch, zoom by wheel or pinch, the keyboard (arrows turn,
-//     + and - zoom, 0 resets), and buttons for the views and a reset (labels: { front, right, back, top, reset, failed,
-//     view }, in the user's language).
+//   - 'orbit' (the file preview): the model to turn by drag or touch, zoom by wheel or pinch and by the keyboard (arrows
+//     turn, + and - zoom, 0 resets), in the light and from the side the app's controls tell it (orbit(); labels:
+//     { view, failed }, in the user's language; sunInFile: whether the file has a sun of its own).
 //   - 'views' (preview_3d): the model from the sides asked (views: of 'front', 'right', 'back', 'left', 'top',
 //     'bottom'; none: only its numbers), drawn in style ('shaded', 'wireframe' or 'points'), each size px square, in one image with each view
 //     named, and its numbers (engine: gltf-transform's module, sandbox/gltf-engine.ts, is the site's gltf-transform.js).
 //     window.view3dResult resolves to JSON: { image (a data: URL), report, missing }, or { error, report? }.
 //   - 'shot' (the shell's render): the scene through each of its cameras called in shots (none: its first), each
-//     width × height px, as a PNG, lit and finished as the scene editor's preview has it (look and sky: see light()),
+//     width × height px, as a PNG, lit and finished as the scene editor's preview has it (look and sky: see finish()),
 //     drawn by the app's path tracer where it can (tracer: its module, src/lib/pathtracer, is the site's
 //     pathtracer.js; samples and bounces: the scene's render settings; until: when the last shot's samples end, as
 //     Date.now() tells it), else by three.js. window.view3dResult resolves to JSON: { shots: [{ image (a data: URL), past?, and samples and of
@@ -198,12 +198,105 @@ async function fetchOk(p) {
 const round = (v) => Math.round(v * 1000) / 1000;
 const message = (e) => String((e && e.message) || e);
 
+/** A frame that takes longer than this (ms) is slow; after a run of them the view draws less */
+const SLOW_MS = 45;
+/**
+ * What a slow GPU leaves out, step by step: pixels for each CSS pixel at most, how fine what is seen through glass is
+ * (which is drawn on its own first), then the shadow
+ */
+const STEPS = [
+  { pixels: 2, through: 1, shadow: true },
+  { pixels: 1, through: 0.25, shadow: true },
+  { pixels: 0.75, through: 0.25, shadow: false }
+];
+
+/**
+ * A ground that shows nothing but the shadow on it, blurred over `spread` of the shadow's picture (0 to 1): three.js's
+ * own takes 5 samples, too few for a soft one
+ */
+function shadowGround() {
+  const material = new THREE.ShadowMaterial({ depthWrite: false });
+  const spread = { value: 0 };
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.spread = spread;
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <shadowmask_pars_fragment>',
+      `uniform float spread;
+      float getShadowMask() {
+        float lit = 1.0;
+        #if NUM_DIR_LIGHT_SHADOWS > 0
+          vec3 at = vDirectionalShadowCoord[ 0 ].xyz / vDirectionalShadowCoord[ 0 ].w;
+          at.z += directionalLightShadows[ 0 ].shadowBias;
+          if ( at.z <= 1.0 ) {
+            float turn = interleavedGradientNoise( gl_FragCoord.xy ) * PI2;
+            lit = 0.0;
+            for ( int i = 0; i < 32; i ++ ) {
+              vec2 to = at.xy + vogelDiskSample( i, 32, turn ) * spread;
+              bool seen = all( greaterThan( to, vec2( 0.0 ) ) ) && all( lessThan( to, vec2( 1.0 ) ) );
+              lit += seen ? texture( directionalShadowMap[ 0 ], vec3( to, at.z ) ) : 1.0;
+            }
+            lit /= 32.0;
+          }
+        #endif
+        return lit;
+      }`
+    );
+  };
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material);
+  ground.rotation.x = -Math.PI / 2;
+  ground.receiveShadow = true;
+  return { ground, spread };
+}
+
+/** The shadow of a clear material, thinner than a solid one's: every fourth texel of it, which the blur evens out */
+function thinShadow() {
+  const material = new THREE.MeshDepthMaterial();
+  material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace('void main() {', 'void main() {\nif ( mod( floor( gl_FragCoord.x ), 2.0 ) + mod( floor( gl_FragCoord.y ), 2.0 ) > 0.5 ) discard;');
+  };
+  return material;
+}
+
+/** The most the sun's disc shines, where white is about 1 */
+const BRIGHTEST = 60;
+
+/** Whether the browser draws WebGL without a GPU */
+function withoutGpu(renderer) {
+  const gl = renderer.getContext();
+  const info = gl.getExtension('WEBGL_debug_renderer_info');
+  return /swiftshader|llvmpipe|software/i.test(String(info && gl.getParameter(info.UNMASKED_RENDERER_WEBGL)));
+}
+
+/**
+ * The view for the user. The app's controls over it tell it how to show the model (window.appTold, and the event
+ * 'app-told': sandbox.html), each part where it changes:
+ *   sky: { width, height, data } the environment's picture, or null
+ *   look: preview-look.ts's, with soft (how wide its sun looks, in degrees) and ground (whether a ground takes the shadow)
+ *   play: { clip (an index), playing }
+ *   side: { name } of 'front', 'right', 'back', 'top', 'reset': turned to it once
+ * It draws only when something changes
+ */
 async function orbit(o) {
   const L = o.labels || {};
-  document.documentElement.style.cssText = 'height:100%;margin:0;background:#' + BACKGROUND.toString(16);
+  document.documentElement.style.cssText = 'height:100%;margin:0';
   document.body.style.cssText = 'height:100%;margin:0;overflow:hidden;font:13px system-ui,sans-serif';
-  const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
-  renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1));
+  let renderer;
+  let model;
+  let clips;
+  try {
+    renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+    // The browser gives a page only so many contexts, a closed view's among them until it is collected
+    addEventListener('pagehide', () => release(renderer));
+    ({ scene: model, animations: clips } = await loadModel(o.model, []));
+  } catch (e) {
+    console.error(message(e));
+    const p = document.createElement('p');
+    p.setAttribute('role', 'alert');
+    p.textContent = L.failed || 'The model could not be shown.';
+    p.style.cssText = 'position:fixed;inset:0;display:grid;place-items:center;margin:0;padding:16px;text-align:center;color:#1f2329;background:#' + BACKGROUND.toString(16);
+    document.body.append(p);
+    return;
+  }
   const canvas = renderer.domElement;
   canvas.tabIndex = 0;
   canvas.setAttribute('role', 'img');
@@ -211,16 +304,53 @@ async function orbit(o) {
   canvas.style.cssText = 'display:block;width:100%;height:100%;touch-action:none;outline:none';
   document.body.append(canvas);
   const scene = new THREE.Scene();
-  lit(scene);
+  scene.add(model);
+
+  // The app tells of the file's sun as it does of any other (sunInFile): the model's own is not drawn beside it
+  let sun = null;
+  const thin = thinShadow();
+  model.traverse((x) => {
+    if (o.sunInFile && !sun && x.isDirectionalLight) sun = x;
+    if (x.isMesh) {
+      x.castShadow = x.receiveShadow = true;
+      if ([x.material].flat().every((m) => m.transmission > 0.5)) x.customDepthMaterial = thin;
+    }
+    // Its bounds are of the pose it was loaded in
+    if (x.isSkinnedMesh) x.frustumCulled = false;
+  });
+  // What hangs under it stays
+  if (sun) sun.isLight = false;
+
+  const box = new THREE.Box3().setFromObject(model);
+  if (box.isEmpty()) box.set(new THREE.Vector3(-0.5, 0, -0.5), new THREE.Vector3(0.5, 1, 0.5));
+  const center = box.getCenter(new THREE.Vector3());
+  const radius = Math.max(box.getSize(new THREE.Vector3()).length() / 2, 1e-4);
+
+  const { ground, spread } = shadowGround();
+  ground.scale.setScalar(radius * 60);
+  ground.position.set(center.x, box.min.y - radius * 1e-3, center.z);
+  scene.add(ground);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.shadowMap.autoUpdate = false;
+  const lamp = new THREE.DirectionalLight();
+  lamp.shadow.mapSize.set(1024, 1024);
+  lamp.shadow.bias = -0.0005;
+  lamp.shadow.normalBias = radius * 0.01;
+  lamp.shadow.radius = 2.5;
+  lamp.target.position.copy(center);
+  scene.add(lamp, lamp.target);
+  // The sun as it is seen: the sky's picture leaves it out, as the lamp gives its light
+  const disc = new THREE.Mesh(new THREE.CircleGeometry(1, 48), new THREE.MeshBasicMaterial({ depthWrite: false }));
+  disc.frustumCulled = false;
+  scene.add(disc);
+
   const camera = new THREE.PerspectiveCamera(40, 1, 0.01, 1e5);
   const controls = new OrbitControls(camera, canvas);
   controls.enableDamping = true;
-  let box = new THREE.Box3(new THREE.Vector3(-0.5, 0, -0.5), new THREE.Vector3(0.5, 1, 0.5));
   /** The camera looking at the model from a direction, far enough to see all of it */
   const look = (dir, up = [0, 1, 0]) => {
-    const center = box.getCenter(new THREE.Vector3());
-    const radius = Math.max(box.getSize(new THREE.Vector3()).length() / 2, 0.05);
-    const dist = radius / Math.sin((camera.fov * Math.PI) / 360) / Math.min(1, camera.aspect) * 1.1;
+    const dist = (radius / Math.sin((camera.fov * Math.PI) / 360) / Math.min(1, camera.aspect)) * 1.1;
     camera.up.set(...up);
     camera.position.copy(center).addScaledVector(new THREE.Vector3(...dir).normalize(), dist);
     camera.near = dist / 100;
@@ -228,44 +358,155 @@ async function orbit(o) {
     camera.updateProjectionMatrix();
     controls.target.copy(center);
     controls.update();
+    request();
   };
   // Framed again when the view changes size, until the user turns or zooms it
   let turned = false;
   controls.addEventListener('start', () => (turned = true));
   const home = () => {
     turned = false;
-    look([1, 0.8, 1.6]);
+    look([1, 0.45, 1.6]);
   };
+  const VIEWS = { front: () => look(SIDES.front.from), right: () => look(SIDES.right.from), back: () => look(SIDES.back.from), top: () => look([0, 1, 0.0001], [0, 0, -1]), reset: home };
+
+  // Without a GPU the first frame alone could take so long that the app closes the view as stuck
+  let step = withoutGpu(renderer) ? STEPS.length - 1 : 0;
   const resize = () => {
-    const w = innerWidth;
-    const h = innerHeight;
-    renderer.setSize(w, h, false);
-    camera.aspect = w / h;
+    renderer.setPixelRatio(Math.min(STEPS[step].pixels, devicePixelRatio || 1));
+    renderer.transmissionResolutionScale = STEPS[step].through;
+    renderer.setSize(innerWidth, innerHeight, false);
+    camera.aspect = innerWidth / innerHeight;
     camera.updateProjectionMatrix();
-    if (!turned) look([1, 0.8, 1.6]);
+    if (!turned) home();
+    request();
   };
-  addEventListener('resize', resize);
-  resize();
-  // Buttons for the views and a reset, the keyboard's and the gesture's alternatives
-  const bar = document.createElement('div');
-  bar.style.cssText = 'position:fixed;left:8px;bottom:8px;display:flex;flex-wrap:wrap;gap:4px';
-  const button = (label, act) => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.textContent = label;
-    b.style.cssText = 'min-height:32px;padding:0 12px;border:1px solid rgba(31,35,41,.25);border-radius:10px;background:rgba(255,255,255,.85);color:#1f2329;font:inherit;cursor:pointer';
-    b.addEventListener('click', () => {
-      turned = true;
-      act();
+
+  const mixer = clips.length ? new THREE.AnimationMixer(model) : null;
+  let told = {};
+  let sky = null;
+  let backdrop = null;
+  const pictureOf = (told) => (told ? skyTexture(told.data, told.width, told.height, true) : null);
+  let built;
+  let ready = false;
+  let news = false;
+  /** The look's sun, with its shadow */
+  const shine = () => {
+    const { sun: light, soft, shade, disc: angle, ground: grounded } = told.look;
+    const { shadow } = STEPS[step];
+    lamp.visible = !!light;
+    // Its light over its size, kept to what stays white and does not flood what is seen through glass
+    disc.visible = !!light && !!angle && !told.look.background.color && Math.max(...light.color) > 0;
+    if (disc.visible) {
+      const over = light.intensity / (Math.PI * (angle / 2) ** 2);
+      const most = Math.max(...light.color) * over;
+      disc.material.color.setRGB(...light.color.map((c) => c * over * Math.min(1, BRIGHTEST / most)), THREE.LinearSRGBColorSpace);
+      disc.userData.toward = new THREE.Vector3(...light.direction);
+      disc.userData.size = Math.tan(angle / 2);
+    }
+    ground.visible = !!light && grounded && shadow && light.direction[1] > 0.02;
+    renderer.shadowMap.needsUpdate = true;
+    if (!light) return;
+    lamp.color.setRGB(...light.color, THREE.LinearSRGBColorSpace);
+    lamp.intensity = light.intensity;
+    lamp.castShadow = shadow;
+    // What moves may leave the box it was loaded in
+    const reach = radius * (mixer ? 1.5 : 1.05);
+    lamp.position.copy(center).addScaledVector(new THREE.Vector3(...light.direction), reach * 2);
+    const cam = lamp.shadow.camera;
+    cam.left = cam.bottom = -reach;
+    cam.right = cam.top = reach;
+    cam.near = reach * 0.01;
+    // As far as the shadow falls on the ground behind the model
+    cam.far = reach * (3 + 2 / Math.max(light.direction[1], 0.1));
+    cam.updateProjectionMatrix();
+    // As wide as the edge of a shadow cast from half the model's height
+    spread.value = Math.max(0.004, Math.tan((Math.min(soft, 40) * Math.PI) / 360) * (radius / reach) * 0.3);
+    ground.material.opacity = shade;
+  };
+  /** The clip at its start when it is another; the pose it was loaded in is no clip's */
+  let action = null;
+  const play = ({ clip }) => {
+    const next = clips[clip];
+    if (!next || action?.getClip() === next) return;
+    mixer.stopAllAction();
+    action = mixer.clipAction(next).play();
+    mixer.setTime(0);
+    renderer.shadowMap.needsUpdate = true;
+  };
+  const take = () => {
+    news = false;
+    const was = told;
+    told = window.appTold || {};
+    if (!told.look) return;
+    if (told.sky !== was.sky) {
+      sky?.dispose();
+      backdrop?.dispose();
+      sky = pictureOf(told.sky);
+      backdrop = pictureOf(told.backdrop);
+    }
+    if (told.look !== was.look || told.sky !== was.sky) {
+      finish(renderer, scene, told.look, sky);
+      if (backdrop && scene.background === sky) scene.background = backdrop;
+      shine();
+    }
+    if (mixer && told.play && told.play !== was.play) play(told.play);
+    if (told.side && told.side !== was.side) {
+      VIEWS[told.side.name]?.();
+      turned = told.side.name !== 'reset';
+    }
+    // The first shaders are built while the page goes on answering: on a slow GPU they take seconds
+    built ??= renderer.compileAsync(scene, camera).finally(() => {
+      ready = true;
+      request();
     });
-    bar.append(b);
+    request();
   };
-  button(L.front || 'front', () => look(SIDES.front.from));
-  button(L.right || 'right', () => look(SIDES.right.from));
-  button(L.back || 'back', () => look(SIDES.back.from));
-  button(L.top || 'top', () => look([0, 1, 0.0001], [0, 0, -1]));
-  button(L.reset || 'reset', home);
-  document.body.append(bar);
+
+  // Frames asked for right after one another tell how long one takes; one after a pause does not
+  let pending = 0;
+  let last = 0;
+  let times = [];
+  const measure = (now) => {
+    if (last) times.push(now - last);
+    if (times.length < 8) return;
+    const middle = times.sort((a, b) => a - b)[4];
+    times = [];
+    if (middle <= SLOW_MS || step === STEPS.length - 1) return;
+    step++;
+    resize();
+    shine();
+  };
+  function request() {
+    pending ||= requestAnimationFrame(draw);
+  }
+  function draw(now) {
+    pending = 0;
+    if (news) take();
+    if (!ready) return;
+    measure(now);
+    const moving = mixer && action && told.play.playing;
+    if (moving) {
+      // From where it stood when it was paused, or after a hidden tab
+      mixer.update(last ? Math.min((now - last) / 1000, 0.1) : 0);
+      renderer.shadowMap.needsUpdate = true;
+      request();
+    }
+    controls.update();
+    if (disc.visible) {
+      const far = camera.far * 0.9;
+      disc.position.copy(camera.position).addScaledVector(disc.userData.toward, far);
+      disc.scale.setScalar(disc.userData.size * far);
+      disc.lookAt(camera.position);
+    }
+    renderer.render(scene, camera);
+    last = pending ? now : 0;
+  }
+  controls.addEventListener('change', request);
+  canvas.addEventListener('webglcontextrestored', () => {
+    renderer.shadowMap.needsUpdate = true;
+    request();
+  });
+  addEventListener('resize', resize);
   canvas.addEventListener('keydown', (e) => {
     const turn = (az, pol) => {
       const off = camera.position.clone().sub(controls.target);
@@ -286,46 +527,32 @@ async function orbit(o) {
     turned = true;
     act();
   });
-  const draw = () => {
-    controls.update();
-    renderer.render(scene, camera);
-    requestAnimationFrame(draw);
-  };
-  try {
-    const gltf = await loadModel(o.model, []);
-    scene.add(gltf.scene);
-    box = stage(scene, gltf.scene).box;
-    if (box.isEmpty()) box = new THREE.Box3(new THREE.Vector3(-0.5, 0, -0.5), new THREE.Vector3(0.5, 1, 0.5));
-  } catch (e) {
-    console.error(message(e));
-    const p = document.createElement('p');
-    p.setAttribute('role', 'alert');
-    p.textContent = L.failed || 'The model could not be shown.';
-    p.style.cssText = 'position:fixed;inset:0;display:grid;place-items:center;margin:0;padding:16px;text-align:center;color:#1f2329';
-    document.body.append(p);
-  }
-  home();
-  draw();
+  resize();
+  // Taken with the next frame: a light being turned may be told faster than a slow GPU draws
+  addEventListener('app-told', () => {
+    news = true;
+    request();
+  });
+  take();
 }
 
 const TONE = { neutral: THREE.NeutralToneMapping, agx: THREE.AgXToneMapping, aces: THREE.ACESFilmicToneMapping };
 
+/** The environment's picture (raw linear floats, the bottom row first) as a texture; half: in half floats, which every GPU filters */
+function skyTexture(data, width, height, half = false) {
+  const sky = new THREE.DataTexture(half ? Uint16Array.from(data, THREE.DataUtils.toHalfFloat) : data, width, height, THREE.RGBAFormat, half ? THREE.HalfFloatType : THREE.FloatType);
+  sky.mapping = THREE.EquirectangularReflectionMapping;
+  sky.colorSpace = THREE.LinearSRGBColorSpace;
+  sky.magFilter = sky.minFilter = THREE.LinearFilter;
+  sky.needsUpdate = true;
+  return sky;
+}
+
 /**
- * The scene's light and finish as the scene editor's preview has them (o.look: src/lib/scene/preview-look.ts, made by
- * the app from the scene's settings; o.sky: the procedural environment's picture, raw 32-bit floats, in the site's
- * files). Gives the environment's texture, to dispose of
+ * The scene's environment, background and finish as the scene editor's preview has them (look:
+ * src/lib/scene/preview-look.ts, made by the app from the scene's settings; sky: the environment's texture, or null)
  */
-async function light(renderer, scene, o) {
-  const look = o.look;
-  let sky = null;
-  if (o.sky) {
-    const res = await fetch('/' + o.sky.file);
-    sky = new THREE.DataTexture(new Float32Array(await res.arrayBuffer()), o.sky.width, o.sky.height, THREE.RGBAFormat, THREE.FloatType);
-    sky.mapping = THREE.EquirectangularReflectionMapping;
-    sky.colorSpace = THREE.LinearSRGBColorSpace;
-    sky.magFilter = sky.minFilter = THREE.LinearFilter;
-    sky.needsUpdate = true;
-  }
+function finish(renderer, scene, look, sky) {
   renderer.toneMapping = TONE[look.toneMapping] ?? THREE.NeutralToneMapping;
   renderer.toneMappingExposure = look.exposure;
   scene.environment = sky;
@@ -338,7 +565,6 @@ async function light(renderer, scene, o) {
     scene.backgroundIntensity = sky ? look.environmentIntensity : 1;
     scene.backgroundRotation.set(0, look.environmentRotation, 0);
   }
-  return sky;
 }
 
 /**
@@ -451,7 +677,9 @@ async function shot(o) {
   renderer.setPixelRatio(1);
   renderer.setSize(width, height);
   const scene = new THREE.Scene();
-  const room = await light(renderer, scene, o);
+  // The procedural environment's picture is one of the site's files
+  const room = o.sky ? skyTexture(new Float32Array(await (await fetch('/' + o.sky.file)).arrayBuffer()), o.sky.width, o.sky.height) : null;
+  finish(renderer, scene, o.look, room);
   if (o.look?.sun) {
     const { color, intensity, direction } = o.look.sun;
     const sun = new THREE.DirectionalLight(new THREE.Color().setRGB(color[0], color[1], color[2], THREE.LinearSRGBColorSpace), intensity);

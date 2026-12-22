@@ -3,6 +3,12 @@
 // and its resources as its site's files; it reaches no address. Loaded only when a model is shown.
 import { fromBase64 } from '../base64';
 import { isRecord, listOf } from '../parse';
+import type { LightSettings } from '../scene/gltf';
+import { daylight } from '../scene/atmosphere';
+import { EMPTY_SCENE, type Vec3 } from '../scene/model';
+import { previewLook } from '../scene/preview-look';
+import { litStudioPicture, skyPicture } from '../scene/sky';
+import { firstLight, litBy, underSky, type Viewing } from '../scene/view-light';
 import { gltfEngineFile, pathtracerSource, view3dSource } from './carried';
 import { inspectPage } from './inspect';
 import type { SandboxPage } from './client';
@@ -15,14 +21,9 @@ export interface ModelFiles {
   files: Record<string, string | Blob>;
 }
 
-/** The labels of the user's view, in their language */
+/** The words of the user's view, in their language: its name, and what it says when the model cannot be shown */
 export interface OrbitLabels {
   view: string;
-  front: string;
-  right: string;
-  back: string;
-  top: string;
-  reset: string;
   failed: string;
 }
 
@@ -37,10 +38,68 @@ const pageHtml = (o: Record<string, unknown>) =>
 /** A path the view's own files do not take */
 const siteFiles = (model: ModelFiles, own: Record<string, string>) => ({ ...model.files, ...own });
 
-/** The user's view of a model, to turn: the page and its files, for SandboxFrame */
-export async function orbitPage(model: ModelFiles, labels: OrbitLabels, picture?: SandboxPage['picture']): Promise<{ html: string; page: SandboxPage }> {
+/** The user's view of a model, to turn, which `tell` tells how to show it: the page and its files, for SandboxFrame */
+export async function orbitPage(model: ModelFiles, labels: OrbitLabels, o: { sunInFile: boolean } & Required<Pick<SandboxPage, 'picture' | 'tell'>>): Promise<{ html: string; page: SandboxPage }> {
   const view = await view3dSource();
-  return { html: pageHtml({ mode: 'orbit', model: model.path, labels }), page: { path: 'index.html', files: siteFiles(model, { [VIEW_FILE]: view }), ...(picture ? { picture } : {}) } };
+  const { sunInFile, picture, tell } = o;
+  return { html: pageHtml({ mode: 'orbit', model: model.path, labels, sunInFile }), page: { path: 'index.html', files: siteFiles(model, { [VIEW_FILE]: view }), picture, tell } };
+}
+
+/**
+ * What the view is told of a user's viewing (sandbox/view-3d.js orbit()), by name. own: the light the file says. Gives
+ * only what is not as it was told last; with `draft`, a sky small enough to follow the light as it is turned
+ */
+export function teller(own: LightSettings): (viewing: Viewing, draft?: boolean) => Record<string, unknown> {
+  let sky = '';
+  let look = '';
+  let last: Partial<Viewing> = {};
+  return (viewing, draft = false) => {
+    const lit = litBy(viewing, own);
+    const told: Record<string, unknown> = {};
+    const { type, intensity } = lit.environment;
+    const ofFile = (viewing.light ?? firstLight(own)) === 'own';
+    const day = underSky(viewing, own) ? daylight(lit.sun) : null;
+    // The picture is large: sent again only when it is another
+    if (sky !== (sky = JSON.stringify(day ? [lit.sun, draft] : [ofFile, type, intensity]))) {
+      // The viewer's own studio is reflected with its lamps, and seen behind the model without them
+      const lamps = !ofFile && type === 'studio';
+      const width = draft ? DRAFT_WIDTH : DAY_WIDTH;
+      told.sky = day ? { width, height: width / 2, data: day.picture(width, 'down') } : type === 'image' ? null : lamps ? litStudioPicture(intensity, SKY_WIDTH) : skyPicture(lit.environment, null, SKY_WIDTH);
+      told.backdrop = lamps ? skyPicture(lit.environment, null, BACKDROP_WIDTH) : null;
+    }
+    const seen = previewLook({ render: own.render ?? EMPTY_SCENE.render, ...lit });
+    const now = {
+      ...seen,
+      ...(day && seen.sun ? { sun: { ...seen.sun, color: day.sun.irradiance, intensity: 1 }, disc: day.sun.angle } : {}),
+      soft: lit.sun.angularDiameter,
+      shade: seen.sun ? (day ? shadeOf(luminance(day.sun.irradiance) * seen.sun.direction[1], luminance(day.sky)) : 0.8 * shareOf(seen.sun.intensity * Math.max(...seen.sun.color) * seen.sun.direction[1], 1.6 * intensity)) : 0,
+      // The file's own light shows what the file holds, and no ground it does not
+      ground: !ofFile
+    };
+    if (look !== (look = JSON.stringify(now))) told.look = now;
+    if (viewing.play !== last.play) told.play = viewing.play;
+    if (viewing.side && viewing.side !== last.side) told.side = viewing.side;
+    last = viewing;
+    return told;
+  };
+}
+
+const luminance = ([r, g, b]: Vec3) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+/** The share of the ground's light that is the sun's, which a shadow on it takes */
+const shareOf = (sun: number, around: number) => Math.max(0, sun) / Math.max(1e-6, Math.max(0, sun) + around);
+/** How dark that is laid over the finished picture, whose numbers go up by about the 2.2nd root of the light */
+const shadeOf = (sun: number, around: number) => 1 - (1 - shareOf(sun, around)) ** (1 / 2.2);
+
+/** A model's own light and its clips' names; nothing of a file that cannot be read (the view then says so) */
+export async function lightAndClips(model: ModelFiles): Promise<{ own: LightSettings; clips: string[] }> {
+  const { readFileLight } = await import('../scene/gltf');
+  const file = model.files[model.path];
+  try {
+    const { settings, clips } = await readFileLight(typeof file === 'string' ? new TextEncoder().encode(file) : new Uint8Array((await file?.arrayBuffer()) ?? []));
+    return { own: settings, clips };
+  } catch {
+    return { own: {}, clips: [] };
+  }
 }
 
 export interface ModelViews {
@@ -116,6 +175,11 @@ export function parseShots(text: string): Drawn[] | string {
 const SKY_FILE = 'sky.f32';
 /** The procedural environment's width in texels: the scene editor's preview's */
 const SKY_WIDTH = 512;
+/** The studio's behind the model: only shades from top to bottom */
+const BACKDROP_WIDTH = 128;
+/** The day's sky, seen sharp behind the model; and while its sun is turned */
+const DAY_WIDTH = 1024;
+const DRAFT_WIDTH = 256;
 
 /**
  * How the scene editor's preview lights and finishes the scene (preview-look.ts), from the scene's own settings, as
@@ -124,12 +188,12 @@ const SKY_WIDTH = 512;
  * render settings have the path tracer go (samples, bounces)
  */
 export async function sceneLight(shot: Pick<Shots, 'path' | 'files'>): Promise<{ options: Record<string, unknown>; files: Record<string, Blob> }> {
-  const [{ readModel }, { previewLook }, { skyPicture }, model] = await Promise.all([import('../scene/gltf'), import('../scene/preview-look'), import('../scene/sky'), import('../scene/model')]);
+  const { readModel } = await import('../scene/gltf');
   const picked = Object.entries(shot.files).map(([name, bytes]) => ({ name, bytes }));
   const main = picked.find((f) => f.name === shot.path);
   const { settings } = await readModel(main ? [main, ...picked.filter((f) => f !== main)] : picked, 'a');
   // What the scene does not set is as a new scene in the editor has it
-  const state = { ...model.EMPTY_SCENE, ...settings };
+  const state = { ...EMPTY_SCENE, ...settings };
   const look = previewLook(state);
   // An HDR picture the scene names is not read here: the scene is lit by its sun and lights alone
   const sky = state.environment.type === 'image' ? null : skyPicture(state.environment, null, SKY_WIDTH);

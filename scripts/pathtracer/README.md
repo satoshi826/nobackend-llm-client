@@ -18,7 +18,7 @@ draws a scene's shot (`sandbox/view-3d.js`); the rest here is no part of the app
 | `probe.ts` | Calls the shader's functions one by one and compares them with TypeScript's |
 | `sandbox-probe/probe.ts` | Whether WebGPU and the renderer work in the app's sandbox pages, on a production build (`npx vite build` first): the bits and the times against the top level, main thread and worker |
 | `integration-plan.md` | The plan for putting the renderer in the app, with what that probe found |
-| `refactor.md` | A design, not yet decided on: what the renderer's structure would be if it were written today, and the steps there |
+| `refactor.md` | The borders between the renderer's parts, and what its refactor left to do: steps, ideas for speed, the owner's open decisions |
 | `scenes.ts`, `common.ts` | The test scenes by name; reading the references and the statistics |
 | `trial/src/material-scenes.js` | Scenes for the layered materials and the lights, as three.js scenes, so TGP draws them too (`measure.ts materials`, `lights`), the scenes with caustics (`measure.ts caustics`, `caustics2`, `chosen`), and the scene editor's frosted glass and jade presets under a sky, a small lamp and a sun (`preset_…`, in `caustics2` too) |
 | `trial/src/held-out.js` | Scenes that are measured and never used to choose a change (three by `measure.ts heldOut`; a desk, a corridor and a bath by `chosen`, with a lit room that was held out until the choice's rule was changed on it): no change is made, kept or dropped because of a number from them |

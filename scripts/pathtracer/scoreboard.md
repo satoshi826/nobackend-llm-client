@@ -40,7 +40,7 @@ MuTracer 0.4.0 (MU), Mitsuba 3, the CPU reference (`cpu.ts`) and Blender 5.3.0's
   light, which the render keeps only where it pays (16 samples decide; `cache: false` for none). The README's "What
   an image may change" has the rule.
 - **Drawn, none refused**: all 157 of Khronos' glTF sample models. Not drawn: points and lines, retroreflection.
-- **Behind**: a large scene is ready later (Sponza 1.8 to 2.1 s; TGP's 610 to 620 ms, MU's 130 to 140 ms).
+- **Behind**: a large scene is ready later (Sponza 1.2 to 1.3 s; TGP's 610 to 620 ms, MU's 130 to 140 ms).
 - **Not known**: how it runs on a phone (no real device has drawn it; WebKit on the Mac is the check) or on another
   GPU; time to an error beside TGP as the renderer is now under lights and the sky and at other sample counts
   (those tables are older than the three kernels and the caustics; the Cornell box, Sponza, the held-out scenes
@@ -218,8 +218,18 @@ second bounce; `cache: false`; caustics as the default has them; median of 3 run
 
 - The wait for a new page's first two samples, the kernels' compiling with them: "The pool of paths" below has it
   (59 ms to 372 ms). With the cache or with 'auto' the first picture comes 5 to 17 ms later.
-- Sponza (262,267 triangles) is ready after 1.8 to 2.1 s: the tree is made once for a mesh, and its builder may
-  cut the space, not only the list. No switch for a quicker build: the app is to make the tree in a worker.
+- Sponza with its maps (262,267 triangles) is ready after 1.2 to 1.3 s in the page: 0.4 s to take it from
+  three.js, 0.8 s to make it ready (1.5 s with the builder before this one). Measured 2026-12-23, 4 runs.
+- A mesh's tree, in node on one thread: Sponza as one mesh 0.5 to 0.6 s (1.4 to 2.4 s before); a regular sheet of
+  2,775,556 triangles 3.8 to 4.4 s (9.6 to 13.3 s); 1,597,952 triangles of a town 4.6 s (13.4 s). The same tree bit
+  for bit as the builder before: 120 kinds of boxes and meshes, and these three.
+- The whole of making a scene ready, in node: 2,784,002 triangles as one mesh, two thirds of them a mirror's or
+  glass, with a sky picture and a sun, 7.6 s (21.2 s before the links were gathered into balls as they are now;
+  the same tables and tree).
+- A small scene (a few thousand triangles, glass, a sky picture 1,024 wide) is ready 0.4 s after its upload starts
+  in `render`'s page, where the worker and its code are new each time; the same scene again in one worker takes
+  0.12 s. The two tables of lost light take 0.1 s each (0.17 to 0.22 s before), the sky picture's table grows with
+  its pixels (2,048 wide: 0.3 s more).
 
 ### Where the time goes
 
@@ -359,8 +369,8 @@ sky only, and of each material its color, its color texture and its alpha cutoff
 - There is no reference from outside for this scene. Ours and MU are held against TGP's render of 1,024 samples, TGP
   against ours; the two long renders differ by 0.01% in the mean and by a relMSE of 0.00004, which is the floor of
   the row.
-- Scene ready: TGP's after 610 to 620 ms, MU's after 130 to 140 ms. Ours after 1.8 to 2.1 s (measured later than
-  the table, with the cuts in the tree).
+- Scene ready: TGP's after 610 to 620 ms, MU's after 130 to 140 ms. Ours after 1.2 to 1.3 s (measured later than
+  the table, 2026-12-23: "A new page's first picture, and a scene made ready").
 - Ours' peak of memory is of a path for every pixel at 64 bytes; "Memory" has what the pool takes now.
 - The same bits on this scene (320×180, 16 samples): a second run, in a worker, cut up differently, stopped and gone
   on. Dropped 0, cut off 0.
@@ -488,6 +498,19 @@ noise is the floor in the last column: an error near it cannot be told from none
   0.80, 0.85 and 0.86. The albedo guide keeps the textures' edges; the finest grain is smoothed, at every count.
 - **The same bits**: the guides and the denoised image, made twice, in every row.
 - MuTracer's own denoised output was not measured (its denoiser is not wired into the harness).
+
+**In the product** the shell's `render` and the editor's final picture are denoised with this network
+(`sandbox/denoiser.ts`), after `renderShot` has taken the samples. As it runs there (1280×720, guides of 16 rays,
+2026-12-23; the samples' time, then the relMSE as gathered → denoised; denoising adds 0.19 to 0.25 s):
+
+| Scene | 16 samples | 64 samples | 256 samples |
+|---|---|---|---|
+| Sponza with its maps | 0.31 s: 0.0049 → 0.00039 | 1.2 s: 0.0011 → 0.00022 | 5.6 s: 0.00028 → 0.00014 |
+| Open room | 0.14 s: 0.0124 → 0.00028 | 0.53 s: 0.0031 → 0.00024 | 2.1 s: 0.00088 → 0.00021 |
+| Glass balls | 0.26 s: 0.0325 → 0.00098 | 0.98 s: 0.0081 → 0.00082 | 4.5 s: 0.0024 → 0.00067 |
+| Sky balls | 0.57 s: 0.0402 → 0.0050 | 2.3 s: 0.0162 → 0.0050 | 9.1 s: 0.0072 → 0.0049 |
+
+In all four, 64 samples denoised have less error than 256 as gathered, in a quarter of the time.
 
 Pictures (noisy, denoised, the long render; and the guides): `out/show/denoise/`.
 

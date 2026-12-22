@@ -1,7 +1,7 @@
 // A 3D model made in code: node imports three.js by its bare name (a library the app carries, sent to the sandbox when
 // first imported) and writes a .glb with its GLTFExporter, gltf-transform inspects it, preview_3d shows it from its
 // sides, and the user turns it in the Files tab; all with the sandbox's network off
-import { addVenice, type Flow, openFilesTab, openSettings, pickModel, previewLayer, send, sentMessages, settled, until } from './helpers.ts';
+import { addVenice, entryName, type Flow, openFilesTab, openSettings, pickModel, previewLayer, send, sentMessages, settled, until } from './helpers.ts';
 
 const latest = (page: Parameters<Flow['run']>[0]['page']) => page.locator('[data-message-id]').last();
 const bash = (command: string) => `#call bash ${JSON.stringify({ command })}`;
@@ -69,7 +69,7 @@ export const model3d: Flow = {
     await send(page, bash('node make.mjs'));
     const approval = page.getByRole('group', { name: 'Confirm tool run' });
     await approval.getByRole('button', { name: 'Run', exact: true }).click();
-    await latest(page).getByText(/wrote table\.glb 187\s*\[saved: 1 file made\]/).waitFor({ timeout: 60_000 });
+    await latest(page).getByText(/wrote table\.glb 187\s*\[saved: 1 file made\]/).first().waitFor({ timeout: 60_000 });
     await settled(page);
 
     // What the model is given: the next request to the provider holds the report whole
@@ -85,11 +85,11 @@ export const model3d: Flow = {
     await settled(page);
     await send(page, bash('node scene.mjs'));
     await approval.getByRole('button', { name: 'Run', exact: true }).click();
-    await latest(page).getByText(/scene\.gltf KHR_materials_scatter 0\.5 table table\.glb\s*\[saved: 2 files made\]/).waitFor({ timeout: 60_000 });
+    await latest(page).getByText(/scene\.gltf KHR_materials_scatter 0\.5 table table\.glb\s*\[saved: 2 files made\]/).first().waitFor({ timeout: 60_000 });
     await settled(page);
     // Drawn through its camera into a picture
     await send(page, bash('render scene.gltf --shot Front --size 320x240'));
-    await latest(page).getByText(/wrote \/user\/table\/scene-Front\.png \(320×240 px\), the scene going past its bottom edge(: read_file shows it to you)?\s*\[saved: 1 file made\]/).waitFor({ timeout: 60_000 });
+    await latest(page).getByText(/wrote \/user\/table\/scene-Front\.png \(320×240 px\), the scene going past its bottom edge(: read_file shows it to you)?\s*\[saved: 1 file made\]/).first().waitFor({ timeout: 60_000 });
     await settled(page);
 
     // A model that sees images gets the views
@@ -385,7 +385,7 @@ export const keptLibraries: Flow = {
     await main.locator('input[type="file"]').setInputFiles([{ name: 'kept.html', mimeType: 'text/html', buffer: Buffer.from(PAGE) }]);
     const shown = page.frameLocator('iframe[src*="/sandbox/"]').getByText('three 187 function');
     const layer = previewLayer(page);
-    await main.getByText('kept.html', { exact: true }).click();
+    await entryName(page, 'kept.html').click();
     await shown.waitFor({ timeout: 30_000 });
     await page.keyboard.press('Escape');
     await layer.waitFor({ state: 'detached' });

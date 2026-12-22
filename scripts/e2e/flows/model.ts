@@ -488,7 +488,7 @@ console.log('moved to', now.nodes[0].translation?.[0] > 0 ? 'the right' : 'nowhe
 export const sceneEverything: Flow = {
   name: 'scene-everything',
   label:
-    'a scene that sets one of everything glTF can hold, opened in the editor: its lights, cameras, morphs, skeleton, hidden objects, opacity, textures, animation, notes and unknown extensions each show with their values → the table is moved and the file saved: everything else in it is as it was',
+    'a scene that sets one of everything glTF can hold, opened in the editor: its lights, cameras, morphs, skeleton, hidden objects, opacity, textures, animation, notes and unknown extensions each show with their values → the table is moved and the file saved: everything else in it is as it was → the easing chosen for the face\'s first key is there when the file is edited again',
   async run({ page, url, a11y, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -593,6 +593,24 @@ export const sceneEverything: Flow = {
     const result = (await said.textContent()) ?? '';
     if (!result.includes('moved to the right | compared all | other changes: none')) throw new Error(`Saving changed what the user did not: ${result.slice(0, 900)}`);
     await settled(page);
+
+    // An ease chosen for a key reads as chosen once the file is saved and opened again
+    const edit = async () => {
+      await pane.getByRole('button', { name: 'Edit', exact: true }).click();
+      await editor.getByRole('application').waitFor({ timeout: 60_000 });
+      await select('Face');
+      await editor.getByRole('button', { name: 'Layout', exact: true }).click();
+      await page.getByRole('menuitem', { name: 'Animation', exact: true }).click();
+    };
+    await page.getByRole('button', { name: 'Open all/scene.gltf' }).click();
+    await edit();
+    await editor.getByRole('button', { name: 'Easing: Linear', exact: true }).click();
+    await page.getByRole('menuitemcheckbox', { name: 'Ease in and out', exact: true }).click();
+    await editor.getByRole('button', { name: 'Easing: Ease in and out', exact: true }).waitFor();
+    await a11y('everything, easing');
+    await pane.getByRole('button', { name: 'Done editing' }).click();
+    await edit();
+    await editor.getByRole('button', { name: 'Easing: Ease in and out', exact: true }).waitFor();
   }
 };
 

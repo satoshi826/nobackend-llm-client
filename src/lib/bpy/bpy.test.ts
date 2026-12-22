@@ -225,6 +225,35 @@ result = [corner(2), corner(3), corner(4), corner(7), prism(3), prism(4)]`);
     expect(r).toEqual([[7, true, true], [12, true, true], [19, true, true], [48, true, true], [120, [11.21, 11.34], true], [190, [17.78, 17.99], true]]);
   });
 
+  test('the UVs of a bevel come from the faces beside it, evened out where the map runs on', () => {
+    const r = run(`import bpy, bmesh
+from mathutils import Vector
+def beveled(slope, joined, segments):
+    bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=2)
+    uv = bm.loops.layers.uv.new("UVMap")
+    for v in bm.verts:
+        v.co.z += slope * v.co.x
+    bm.normal_update()
+    for f in bm.faces:
+        side = joined and abs(f.normal.z) < 0.5
+        for l in f.loops:
+            x, y, z = l.vert.co
+            l[uv].uv = (x + 2 * y if side else x + y / 2 + 9 * f.index, z)
+    bmesh.ops.bevel(bm, geom=bm.edges[:], offset=0.2, segments=segments, affect="EDGES", profile=0.5)
+    def near(corners, place):
+        f = min((f for f in bm.faces if len(f.verts) == corners), key=lambda f: (f.calc_center_median() - Vector(place)).length)
+        return [[round(x, 2) for x in l[uv].uv] for l in sorted(f.loops, key=lambda l: (round(l.vert.co.z, 3), l.vert.co.x))]
+    return [near(3, (1, 1, 1 + slope)), near(4, (1, 1, 0))]
+result = [beveled(0, False, 1), beveled(0.5, False, 1), beveled(0.5, True, 1), beveled(0.5, True, 3)]`);
+    expect(r).toEqual([
+      [[[46.3, 1.0], [46.4, 1.0], [46.2, 1.0]], [[19.5, -0.8], [19.4, -0.8], [19.5, 0.8], [19.4, 0.8]]],
+      [[[46.21, 1.36], [46.36, 1.48], [46.22, 1.41]], [[19.5, -0.38], [19.4, -0.3], [19.5, 1.18], [19.4, 1.3]]],
+      [[[46.21, 1.36], [46.36, 1.48], [46.22, 1.41]], [[2.8, -0.38], [2.7, -0.3], [2.8, 1.18], [2.6, 1.3]]],
+      [[[46.35, 1.43], [46.45, 1.5], [46.33, 1.44]], [[2.9, -0.44], [2.83, -0.42], [2.9, -0.34], [2.8, -0.31]]],
+    ]);
+  });
+
   test('the strips of a beveled rim share their points, also where an edge meets the rim, and its sharp edges stay sharp', () => {
     const r = run(`import bpy, bmesh
 def rim(fan):

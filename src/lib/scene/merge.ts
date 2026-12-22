@@ -8,7 +8,7 @@
 import { focalLength, materialsUnder, withoutObject, type Quat, type SceneState, type Track, type Vec3 } from './model';
 
 /** Where an object or a material of a scene is, by its key, and the other way */
-interface Names {
+export interface Names {
   objects: Map<string, string>;
   materials: Map<string, string>;
   objectIds: Map<string, string>;
@@ -52,7 +52,7 @@ export interface Declined {
 const key = (name: string, n: number) => (n === 1 ? name : `${name}#${n}`);
 
 /** Each object's and material's key, and back */
-function namesOf(scene: SceneState): Names {
+export function namesOf(scene: SceneState): Names {
   const objects = new Map<string, string>();
   const visit = (ids: readonly string[], above: string) => {
     const seen = new Map<string, number>();
@@ -168,8 +168,8 @@ export function same(a: unknown, b: unknown): boolean {
 }
 
 const objectKeys = (names: Names) => new Set(names.objectIds.keys());
-const keyOf = (of: Owner, field: string) => `${of.kind}:${of.name ?? ''}|${field}`;
-const objectNamed = (path: string): Owner => ({ kind: 'object', name: path });
+export const keyOf = (of: Owner, field: string) => `${of.kind}:${of.name ?? ''}|${field}`;
+export const objectNamed = (path: string): Owner => ({ kind: 'object', name: path });
 
 /** What changed from one scene to the other: objects added and removed (field "added", "removed"), then each value */
 export function sceneChanges(before: SceneState, after: SceneState): ValueChange[] {
@@ -280,6 +280,12 @@ export function withDeclined(scene: SceneState, declined: readonly Declined[]): 
   return declined.reduce((s, d) => (d.value ? d.value.put(s, names) : s), scene);
 }
 
+/** Objects by their paths of names ("Table/Vase"), as a model is told of them; those not in the scene left out */
+export function objectPaths(scene: SceneState, ids: readonly string[]): string[] {
+  const names = namesOf(scene).objects;
+  return ids.flatMap((id) => names.get(id) ?? []);
+}
+
 /** The ids of `from` as the same objects' ids in `to` (by their names), where it has them */
 export function sameObjects(from: SceneState, to: SceneState, ids: readonly string[]): string[] {
   const nf = namesOf(from);
@@ -341,22 +347,21 @@ function noteValue(of: Owner, field: string, v: unknown): string {
 /**
  * What the user changed in a scene in the editor since the model last knew it (`before`), as the model is told with
  * the next message: each change as the panels show it, and what is selected (the ids of `after`'s objects); '' when
- * nothing changed. name: the file, as the model names it
+ * nothing changed. name: the file, as the model names it; tookBack: the user took back what the last answer changed
+ * (lib/scene/turn.ts), so the changes are not wishes of their own
  */
-export function changesNote(name: string, before: SceneState, after: SceneState, selected: readonly string[]): string {
+export function changesNote(name: string, before: SceneState, after: SceneState, selected: readonly string[], tookBack = false): string {
   const changes = sceneChanges(before, after);
   if (!changes.length) return '';
   const lines = changes
     .slice(0, NOTE_CHANGES)
     .map((c) => `- ${ownerText(c.of)}: ${c.field === 'added' || c.field === 'removed' ? c.field : `${fieldText(c.of, c.field)} ${noteValue(c.of, c.field, c.from)} → ${noteValue(c.of, c.field, c.to)}`}`);
   if (changes.length > NOTE_CHANGES) lines.push(`- and ${changes.length - NOTE_CHANGES} more changes`);
-  const names = namesOf(after).objects;
-  const chosen = selected.flatMap((id) => {
-    const path = names.get(id);
-    return path === undefined ? [] : [JSON.stringify(path)];
-  });
+  const chosen = objectPaths(after, selected).map((path) => JSON.stringify(path));
   return [
-    `The user changed ${name} in the editor since you last read or wrote it:`,
+    tookBack
+      ? `The user took back what your last answer changed in ${name} in the editor. What differs from what you last read or wrote:`
+      : `The user changed ${name} in the editor since you last read or wrote it:`,
     ...lines,
     ...(chosen.length ? [`Selected in the editor: ${chosen.length === 1 ? 'object' : 'objects'} ${chosen.join(', ')}.`] : []),
     "Read the file again before changing it. Where you and the user change the same value, the user's value stays."

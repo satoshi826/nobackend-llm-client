@@ -3,5 +3,6 @@
 import type { Extension } from '../core/editor';
 import { animation } from './animation';
 import { layout } from './layout';
+import { together } from './together';
 
-export const EXTENSIONS: readonly Extension[] = [layout, animation];
+export const EXTENSIONS: readonly Extension[] = [layout, animation, together];

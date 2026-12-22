@@ -496,7 +496,7 @@ export const sceneEverything: Flow = {
   name: 'scene-everything',
   draws3d: true,
   label:
-    'a scene that sets one of everything glTF can hold, opened in the editor: its lights, cameras, morphs, skeleton, hidden objects, opacity, textures, animation, notes and unknown extensions each show with their values → the table is moved and the file saved: everything else in it is as it was → the easing chosen for the face\'s first key is there when the file is edited again',
+    'a scene that sets one of everything glTF can hold, opened in the editor: its lights, cameras, morphs, skeleton, hidden objects, opacity, textures, animation, notes and unknown extensions each show with their values → the table is moved and the file saved: everything else in it is as it was → the easing chosen for the face\'s first key, and keys made of a material and of the sun, are there when the file is edited again',
   async run({ page, url, a11y, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -546,14 +546,16 @@ export const sceneEverything: Flow = {
     const select = async (name: string) => {
       await panel('Scene');
       await unfold(objects.locator('button[aria-expanded="false"]'));
-      await objects.getByRole('button', { name, exact: true }).click();
+      await objects.getByRole('button', { name: new RegExp(`^${name}( Parent: .*)?$`) }).click();
     };
 
-    await shows('scene', 'Scene', ['Lamp', 'Ghost', 'Storage', 'Spare chair', 'Unused paint', 'pbrMetallicRoughness/roughnessFactor', 'Bulb']);
+    await shows('scene', 'Scene', ['Lamp', 'Ghost', 'Storage', 'Spare chair', 'Unused paint', 'Marker', 'perspective/yfov', 'Close-up lens']);
     await a11y('everything, scene');
     await shot('everything, scene');
     await select('Lamp');
     await shows('Lamp', 'Object', ['Point light'], { Brightness: '20 cd', Range: '8 m' });
+    await select('Marker');
+    await shows('Marker', 'Object', ['Parent', 'Linear', 'Greeting']);
     await select('Spot');
     await shows('Spot', 'Object', ['Spotlight'], { Brightness: '60 cd', 'Inner cone angle': '11.5°', 'Outer cone angle': '28.6°' });
     await select('Close-up');
@@ -572,7 +574,7 @@ export const sceneEverything: Flow = {
     const drawn = (await panel('Object')).getByRole('switch', { name: 'Visible' });
     if (await drawn.isChecked()) missing.push('Ghost: hidden');
     await select('Table');
-    await shows('Table', 'Material', ['planks', '64 × 64', 'UV 1', 'dents', 'Strength 0.5', 'wearTexture', 'ACME_wear.amount']);
+    await shows('Table', 'Material', ['planks', '64 × 64', 'UV 1', 'dents', 'Strength 0.5', 'wearTexture', 'ACME_wear.amount', 'Roughness', 'Offset (Base color)', 'Greeting']);
     await a11y('everything, material');
     await shot('everything, material');
     // A picture at a phone's width opens the editor anew
@@ -581,7 +583,7 @@ export const sceneEverything: Flow = {
     await a11y('everything, object');
     await shot('everything, object');
     await shows('cameras', 'Camera', ['Close-up', 'Plan']);
-    await shows('lights', 'Light', ['Lamp', 'Spot', 'Rim', 'Daylight']);
+    await shows('lights', 'Light', ['Lamp', 'Spot', 'Rim', 'Daylight', 'Direction', 'Greeting']);
     for (const note of NOTES) if (!told.includes(note)) missing.push(note);
     if (missing.length) throw new Error(`Set in the file and not shown: ${missing.join('; ')}`);
 
@@ -615,10 +617,18 @@ export const sceneEverything: Flow = {
     await editor.getByRole('button', { name: 'Easing: Linear', exact: true }).click();
     await page.getByRole('menuitemcheckbox', { name: 'Ease in and out', exact: true }).click();
     await editor.getByRole('button', { name: 'Easing: Ease in and out', exact: true }).waitFor();
-    await a11y('everything, easing');
+    // A material and the sun are keyed by the mark beside a value
+    await select('Table');
+    await (await panel('Material')).getByRole('button', { name: 'Add a key for Metallic', exact: true }).click();
+    await (await panel('Light')).getByRole('button', { name: 'Add a key for Sun brightness', exact: true }).click();
     await pane.getByRole('button', { name: 'Done editing' }).click();
     await edit();
     await editor.getByRole('button', { name: 'Easing: Ease in and out', exact: true }).waitFor();
+    await select('Table');
+    await (await panel('Material')).getByRole('button', { name: 'Remove the key for Metallic', exact: true }).waitFor();
+    await (await panel('Light')).getByRole('button', { name: 'Remove the key for Sun brightness', exact: true }).waitFor();
+    // Last, as it opens the editor anew at a phone's width
+    await a11y('everything, easing');
   }
 };
 
@@ -730,6 +740,7 @@ const MOVING = withMore(BLOCKS, (json) => {
 
 export const modelViewer: Flow = {
   name: 'model-viewer',
+  draws3d: true,
   label:
     "a model without a light is seen in the studio's, drawn only when something changes; another light, the light turned by the keys and by a drag, and a plain background each change the picture → one with a light and a background of its own is seen in those → one with two clips plays, pauses and shows the other → none of it is written to a file → beside the chat, a light chosen is offered in the editor, which writes it only once the user takes it",
   async run({ page, url, a11y, focus, shot }) {

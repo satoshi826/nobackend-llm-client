@@ -5,32 +5,12 @@ import { Section } from '../../../../../components/ui/dense';
 import { formatBytes, formatNumber } from '../../../../../lib/i18n';
 import type { TextureFact } from '../../../../../lib/scene/model';
 import { ICONS } from '../../../icons';
+import { textureName } from '../../../labels';
 import type { EditorStore } from '../../../store';
 import { t } from '../../../texts';
 
 /** A thumbnail's side, in pixels of the picture drawn (twice what it shows at) */
 const SIDE = 80;
-
-const NAMES: Partial<Record<string, () => string>> = {
-  baseColorTexture: () => t('texture.baseColorTexture'),
-  metallicRoughnessTexture: () => t('texture.metallicRoughnessTexture'),
-  normalTexture: () => t('texture.normalTexture'),
-  occlusionTexture: () => t('texture.occlusionTexture'),
-  emissiveTexture: () => t('texture.emissiveTexture'),
-  transmissionTexture: () => t('material.transmission'),
-  thicknessTexture: () => t('material.thickness'),
-  clearcoatTexture: () => t('material.clearcoat'),
-  clearcoatRoughnessTexture: () => t('material.clearcoatRoughness'),
-  sheenColorTexture: () => t('material.sheen'),
-  sheenRoughnessTexture: () => t('material.sheenRoughness'),
-  specularTexture: () => t('material.specular'),
-  specularColorTexture: () => t('material.specularColor'),
-  anisotropyTexture: () => t('material.anisotropy'),
-  iridescenceTexture: () => t('material.iridescence'),
-  iridescenceThicknessTexture: () => t('material.iridescenceThickness'),
-  diffuseTransmissionTexture: () => t('material.diffuseTransmission'),
-  diffuseTransmissionColorTexture: () => t('material.diffuseTransmissionColor')
-};
 
 const number = (v: number) => formatNumber(v, { maximumFractionDigits: 3 });
 
@@ -76,7 +56,7 @@ export function TextureSection({ store, material, textures }: { store: EditorSto
           <li key={x.slot} class="flex gap-2.5 text-xs">
             <Thumbnail picture={store.models.picture(material, x.slot)} />
             <div class="min-w-0 flex-1">
-              <p class="text-muted">{NAMES[x.slot]?.() ?? x.slot}</p>
+              <p class="text-muted">{textureName(x.slot)}</p>
               <p class="break-words text-ink">{x.name || t('texture.unnamed')}</p>
               <p class="break-words text-muted">{[x.size, x.type.replace('image/', '').toUpperCase(), formatBytes(x.bytes)].filter(Boolean).join(' · ')}</p>
               <p class="break-words text-muted">{laid(x).join(' · ')}</p>

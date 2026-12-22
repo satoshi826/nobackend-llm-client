@@ -1,9 +1,11 @@
 // What a file sets that the editor does not change, by name and value: rows among a panel's own, and its "Other" group
 import { PropRow, Section } from '../../../../../components/ui/dense';
 import { Button } from '../../../../../components/ui';
-import type { Fact } from '../../../../../lib/scene/model';
+import { formatList, formatNumber } from '../../../../../lib/i18n';
+import { easesOf, type Fact, type SceneState, type TrackTarget } from '../../../../../lib/scene/model';
 import type { Editor } from '../../../core/editor';
 import type { IconSpec } from '../../../core/editor';
+import { EASE_NAMES, targetName } from '../../../labels';
 import { t } from '../../../texts';
 import { CommandIcon } from '../../../workspace/parts';
 
@@ -39,6 +41,19 @@ export function OtherSection({ facts }: { facts: readonly Fact[] }) {
   return (
     <Section title={t('other')} defaultOpen={facts.some((f) => !USUAL.test(f.name))}>
       <FactList facts={facts} />
+    </Section>
+  );
+}
+
+/** What of a thing (`of`: whether a target is its own) the clips animate, and how each goes between its keys */
+export function TrackRows({ state, of }: { state: SceneState; of: (target: TrackTarget) => boolean }) {
+  const tracks = state.animation.clips.flatMap((clip) => clip.tracks.flatMap((track) => (of(track.target) ? [{ clip: clip.name, track }] : [])));
+  if (tracks.length === 0) return null;
+  return (
+    <Section title={t('mode.animation')}>
+      {tracks.map(({ clip, track }, i) => (
+        <ShownRow key={i} label={targetName(track.target)} value={t('anim.track', { clip, easing: formatList(easesOf(track).map((e) => t(EASE_NAMES[e]))), n: formatNumber(track.keys.length) })} />
+      ))}
     </Section>
   );
 }

@@ -5,7 +5,7 @@
 // the top (the second of two siblings of one name gets "#2"), materials by their names. Each value has a key (an
 // object's translation, a material's roughness, the camera's field of view…), a form to compare and show, with ids
 // turned into those names, and a way to put it into another scene.
-import { focalLength, materialsUnder, withoutObject, type Quat, type SceneObject, type SceneState, type Track, type Vec3 } from './model';
+import { focalLength, materialsUnder, withoutObject, type Quat, type SceneObject, type SceneState, type Track, type TrackTarget, type Vec3 } from './model';
 
 /** Where an object or a material of a scene is, by its key, and the other way */
 export interface Names {
@@ -78,12 +78,22 @@ export function namesOf(scene: SceneState): Names {
   return { objects, materials, objectIds: back(objects), materialIds: back(materials) };
 }
 
-/** A track's target by name, or null when its object has none */
-function trackNamed(t: Track, names: Names): Track | null {
-  if ('camera' in t.target) return t;
-  const named = names.objects.get(t.target.object);
-  return named === undefined ? null : { ...t, target: { ...t.target, object: named } };
-}
+/** The tracks with what they animate called otherwise (names for ids, or back); those whose object or material has no other name left out */
+const renamed = (tracks: readonly Track[], objects: ReadonlyMap<string, string>, materials: ReadonlyMap<string, string>): Track[] =>
+  tracks.flatMap((t) => {
+    const { target } = t;
+    const to = (): TrackTarget | undefined => {
+      if ('object' in target) {
+        const object = objects.get(target.object);
+        return object === undefined ? undefined : { ...target, object };
+      }
+      if (!('material' in target)) return target;
+      const material = materials.get(target.material);
+      return material === undefined ? undefined : { ...target, material };
+    };
+    const now = to();
+    return now ? [{ ...t, target: now }] : [];
+  });
 
 /** A record's own fields, typed */
 const fieldsOf = <T extends object>(o: T): (keyof T & string)[] => Object.keys(o).filter((k): k is keyof T & string => k in o);
@@ -116,6 +126,7 @@ export function valuesOf(scene: SceneState, names = namesOf(scene)): Map<string,
     if (lens)
       for (const [field, value] of Object.entries(lens).filter(([f]) => f !== 'kind'))
         add(owner, `lens.${field}`, value, put((there) => (there.lens?.kind === lens.kind ? { ...there, lens: { ...there.lens, [field]: value } } : there)));
+    add(owner, 'fixedTo', o.fixedTo, stays);
     add(owner, 'morphs', o.morphs, stays);
     add(owner, 'skin', o.skin && { ...o.skin, joints: o.skin.joints.map((j) => names.objects.get(j) ?? j) }, stays);
     add(owner, 'facts', o.facts, stays);
@@ -160,19 +171,15 @@ export function valuesOf(scene: SceneState, names = namesOf(scene)): Map<string,
     [{ kind: 'file' }, 'facts', file.facts.filter((f) => !f.name.startsWith('asset.'))]
   ] satisfies [Owner, string, unknown][])
     add(of, field, shown, stays);
-  // Animation as a whole: its tracks by their objects' names
-  const named = { ...scene.animation, clips: scene.animation.clips.map((c) => ({ ...c, tracks: c.tracks.flatMap((t) => trackNamed(t, names) ?? []) })) };
+  // Animation as a whole: its tracks by the names of what they animate
+  const named = { ...scene.animation, clips: scene.animation.clips.map((c) => ({ ...c, tracks: renamed(c.tracks, names.objects, names.materials) })) };
   add({ kind: 'animation' }, 'all', named, (s, n) => ({
     ...s,
     animation: {
       ...named,
       clips: named.clips.map((c) => ({
         ...c,
-        tracks: c.tracks.flatMap((t): Track[] => {
-          if ('camera' in t.target) return [t];
-          const there = n.objectIds.get(t.target.object);
-          return there === undefined ? [] : [{ ...t, target: { ...t.target, object: there } }];
-        }),
+        tracks: renamed(c.tracks, n.objectIds, n.materialIds),
         others: s.animation.clips.find((x) => x.name === c.name)?.others ?? []
       }))
     }

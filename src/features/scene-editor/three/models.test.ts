@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Light, Mesh, MeshBasicMaterial, SpotLight, type Object3D } from 'three';
+import { Light, Mesh, MeshBasicMaterial, Points, PointsMaterial, SpotLight, type Object3D } from 'three';
 import { everything } from '../../../../scripts/e2e/everything';
 import { extractScene } from '../../../lib/pathtracer';
 import { applyPreset, type Preset } from '../../../lib/scene/presets';
@@ -91,6 +91,34 @@ describe('Models', () => {
     store.update((s) => ({ ...s, materials: Object.fromEntries(Object.entries(s.materials).map(([k, m]) => [k, { ...m, unlit: false }])) }));
     store.models.sync(store.state);
     expect(worn()).toBe(false);
+  });
+
+  it('shows a changed material on points too', async () => {
+    const { store, id, object } = await openedEverything();
+    const [skin = ''] = store.state.objects[id('Dust')]?.materials ?? [];
+    store.update((s) => ({ ...s, materials: Object.fromEntries(Object.entries(s.materials).map(([k, m]) => [k, k === skin ? { ...m, baseColor: [0, 0, 1], alphaMode: 'blend', opacity: 0.5 } : m])) }));
+    const dust = object('Dust');
+    const worn: unknown = dust instanceof Points ? dust.material : null;
+    if (!(worn instanceof PointsMaterial)) throw new Error('no points');
+    expect([worn.color.toArray(), worn.opacity, worn.transparent]).toEqual([[0, 0, 1], 0.5, true]);
+  });
+
+  it('is at a time as its clip has it: materials, lights, the sun, and what is fixed to the camera', async () => {
+    const { store, id, object } = await openedEverything();
+    store.seek(1);
+    expect(object('Marker').position.x).toBeCloseTo(0.5, 5);
+    const [lamp, table] = [object('Lamp'), object('Table')];
+    expect(lamp instanceof Light && lamp.intensity).toBeCloseTo(60, 4);
+    const oak: unknown = table instanceof Mesh ? table.material : null;
+    expect(Reflect.get(Object(oak), 'roughness')).toBeCloseTo(0.1, 5);
+    expect(store.state.sun.azimuth).not.toBeCloseTo(store.base.value.sun.azimuth, 0);
+    // An object fixed to the camera is one as any other: boxed where it is in the world, deleted, and there again
+    const box = store.models.boundsIn(store.state, id('Marker'));
+    expect(box?.min.distanceTo(store.models.bounds(object('Marker'))?.min ?? box.max)).toBeLessThan(1e-4);
+    store.remove([id('Marker')]);
+    expect(object('Marker').visible).toBe(false);
+    store.undo();
+    expect(object('Marker').visible).toBe(true);
   });
 
   it("draws what hangs under the file's camera where that is, and leaves the sun's light to the drawer", async () => {

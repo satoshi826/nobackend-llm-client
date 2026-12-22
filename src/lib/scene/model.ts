@@ -63,8 +63,10 @@ export interface SceneObject {
   name: string;
   /** The object it hangs under in its model, null at the top */
   parent: string | null;
+  /** For one at the top (among the roots): what it is fixed to instead of the scene, the shot's camera or the sun, and is placed relative to */
+  fixedTo: 'camera' | 'sun' | null;
   children: readonly string[];
-  /** Where it is relative to its parent */
+  /** Where it is relative to its parent, or to what it is fixed to */
   translation: Vec3;
   rotation: Quat;
   scale: Vec3;
@@ -89,6 +91,7 @@ export interface SceneObject {
 export const PLAIN_OBJECT: SceneObject = {
   name: '',
   parent: null,
+  fixedTo: null,
   children: [],
   translation: [0, 0, 0],
   rotation: [0, 0, 0, 1],
@@ -259,15 +262,32 @@ export interface RenderSettings {
   toneMapping: ToneMapping;
 }
 
-/** An object's values a track animates (a glTF channel's path) */
-export const OBJECT_PATHS = ['translation', 'rotation', 'scale', 'weights'] as const;
-export type ObjectPath = (typeof OBJECT_PATHS)[number];
+/** The values of an object's node a track animates (a glTF channel's path) */
+export const NODE_PATHS = ['translation', 'rotation', 'scale', 'weights'] as const;
+export type NodePath = (typeof NODE_PATHS)[number];
+/** An object's light's (LightValues) */
+export const LIGHT_PATHS = ['color', 'intensity', 'range', 'innerCone', 'outerCone'] as const;
+export type LightPath = (typeof LIGHT_PATHS)[number];
+export type ObjectPath = NodePath | `light.${LightPath}`;
+/** A material's (MaterialValues) */
+export const MATERIAL_PATHS = [
+  'baseColor', 'metallic', 'roughness', 'transmission', 'ior', 'thickness', 'attenuationColor', 'attenuationDistance', 'dispersion', 'clearcoat', 'clearcoatRoughness', 'sheenColor', 'sheenRoughness',
+  'specular', 'specularColor', 'anisotropy', 'anisotropyRotation', 'iridescence', 'iridescenceIor', 'iridescenceThickness', 'diffuseTransmission', 'diffuseTransmissionColor',
+  'scatter', 'scatterColor', 'scatterAnisotropy', 'emissive', 'emissiveStrength', 'opacity', 'alphaCutoff'
+] as const satisfies (keyof MaterialValues)[];
+/** Where one of its textures is laid, and its strength (TextureFact), by the texture's slot: 'baseColorTexture.offset' */
+export const TEXTURE_VALUES = ['offset', 'rotation', 'scale', 'strength'] as const;
+export type TextureValue = (typeof TEXTURE_VALUES)[number];
+export type MaterialPath = (typeof MATERIAL_PATHS)[number] | `${string}.${TextureValue}`;
+/** The sun's */
+export const SUN_PATHS = ['azimuth', 'elevation', 'angularDiameter', 'intensity', 'color'] as const;
+export type SunPath = (typeof SUN_PATHS)[number];
 /** The shot camera's values a track animates */
 export const CAMERA_PATHS = ['position', 'target', 'fovY', 'fStop', 'focusDistance'] as const;
 export type CameraPath = (typeof CAMERA_PATHS)[number];
 
-/** What a track animates: a value of an object, or of the shot's camera */
-export type TrackTarget = { object: string; path: ObjectPath } | { camera: CameraPath };
+/** What a track animates: a value of an object, a material, the shot's camera or the sun */
+export type TrackTarget = { object: string; path: ObjectPath } | { material: string; path: MaterialPath } | { camera: CameraPath } | { sun: SunPath };
 
 /** The value at a time: a vector (a rotation as a quaternion; the weights of every morph target), or one number in a list of one */
 export interface Key {
@@ -294,7 +314,7 @@ export interface Track {
 /** The ways a track goes between its keys, each once (the last key goes nowhere yet) */
 export const easesOf = ({ keys }: Track): Ease[] => [...new Set((keys.length > 1 ? keys.slice(0, -1) : keys).map((k) => k.ease))];
 
-/** A track of the file's for something the editor does not animate yet (a material, a light): shown, and kept as it is */
+/** A track of the file's for something the editor does not animate: shown, and kept as it is */
 export interface OtherTrack {
   /** Whose value it is, and which, as the file names it */
   of: string;

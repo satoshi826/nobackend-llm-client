@@ -1,7 +1,26 @@
 // Animation over a SceneState: the scene at a time (pose), an edit made to that pose put back as keys (edited), and
 // what the timeline does to keys. Plain values in, new values out, as everywhere in the scene. Loaded with the first
 // scene that has animation, or when the animation mode opens; the layout alone does not need it.
-import { OBJECT_PATHS, type AnimationState, type CameraPath, type CameraState, type Clip, type Ease, type Key, type SceneState, type Track, type TrackTarget } from './model';
+import {
+  CAMERA_PATHS,
+  LIGHT_PATHS,
+  MATERIAL_PATHS,
+  NODE_PATHS,
+  SUN_PATHS,
+  TEXTURE_VALUES,
+  type AnimationState,
+  type Clip,
+  type Ease,
+  type Key,
+  type LightPath,
+  type MaterialPath,
+  type MaterialValues,
+  type SceneObject,
+  type SceneState,
+  type TextureValue,
+  type Track,
+  type TrackTarget
+} from './model';
 
 /** Two keys closer than this, in seconds, are at one time */
 const SAME_TIME = 1e-4;
@@ -11,37 +30,75 @@ const REACHED = 1e-5;
 export const isObjectTarget = (t: TrackTarget): t is Extract<TrackTarget, { object: string }> => 'object' in t;
 
 /** A name for a target, the same for the same target: tracks and keys are found by it */
-export const targetKey = (t: TrackTarget): string => (isObjectTarget(t) ? `${t.object}:${t.path}` : `camera:${t.camera}`);
+export function targetKey(t: TrackTarget): string {
+  if (isObjectTarget(t)) return `${t.object}:${t.path}`;
+  if ('material' in t) return `${t.material}:${t.path}`;
+  return 'camera' in t ? `camera:${t.camera}` : `sun:${t.sun}`;
+}
 
 export const activeClip = (a: AnimationState): Clip | undefined => a.clips[a.active];
 
 // ---- values ----
 
-const cameraValue = (c: CameraState, path: CameraPath): number[] => {
-  const v = c[path];
-  return typeof v === 'number' ? [v] : [...v];
-};
+type Value = number | readonly number[];
+const numbersOf = (v: Value): number[] => (typeof v === 'number' ? [v] : [...v]);
 
-/** The value a target has in a state; undefined for an object the state does not have */
-export function valueOf(state: SceneState, t: TrackTarget): number[] | undefined {
-  if (!isObjectTarget(t)) return cameraValue(state.camera, t.camera);
-  const o = state.objects[t.object];
-  return o ? [...o[t.path]] : undefined;
+/** A path as the light's value it names, or as a texture's; null for one of the object's or the material's own */
+const lightPath = (path: string): LightPath | null => LIGHT_PATHS.find((p) => path === `light.${p}`) ?? null;
+function texturePath(path: MaterialPath): { slot: string; value: TextureValue } | null {
+  const dot = path.lastIndexOf('.');
+  const value = TEXTURE_VALUES.find((v) => v === path.slice(dot + 1));
+  return dot > 0 && value ? { slot: path.slice(0, dot), value } : null;
 }
 
-const vec3 = (v: readonly number[]): readonly [number, number, number] => [v[0] ?? 0, v[1] ?? 0, v[2] ?? 0];
-const quat = (v: readonly number[]): readonly [number, number, number, number] => [v[0] ?? 0, v[1] ?? 0, v[2] ?? 0, v[3] ?? 1];
+function objectValue(o: SceneObject, path: string): Value | undefined {
+  const light = lightPath(path);
+  if (light) return o.light?.[light];
+  const own = NODE_PATHS.find((p) => p === path);
+  return own && o[own];
+}
 
-/** The state with a target's value set (an object the state does not have is left out) */
+function materialValue(m: MaterialValues, path: MaterialPath): Value | undefined {
+  const at = texturePath(path);
+  if (at) return m.textures.find((x) => x.slot === at.slot)?.[at.value];
+  const own = MATERIAL_PATHS.find((p) => p === path);
+  return own && m[own];
+}
+
+/** The value a target has in a state; undefined for what the state does not have (an object that is gone, a light that is none) */
+export function valueOf(state: SceneState, t: TrackTarget): number[] | undefined {
+  const value = (): Value | undefined => {
+    if ('camera' in t) return state.camera[t.camera];
+    if ('sun' in t) return state.sun[t.sun];
+    if (isObjectTarget(t)) {
+      const o = state.objects[t.object];
+      return o && objectValue(o, t.path);
+    }
+    const m = state.materials[t.material];
+    return m && materialValue(m, t.path);
+  };
+  const v = value();
+  return v === undefined ? undefined : numbersOf(v);
+}
+
+/** The state with a target's value set (what the state does not have is left out) */
 export function withValue(state: SceneState, t: TrackTarget, value: readonly number[]): SceneState {
+  const now = valueOf(state, t);
+  if (!now) return state;
+  const v = now.length === 1 && !(isObjectTarget(t) && t.path === 'weights') ? (value[0] ?? 0) : [...value];
+  if ('camera' in t) return { ...state, camera: { ...state.camera, [t.camera]: v } };
+  if ('sun' in t) return { ...state, sun: { ...state.sun, [t.sun]: v } };
   if (isObjectTarget(t)) {
     const o = state.objects[t.object];
     if (!o) return state;
-    const next = t.path === 'rotation' ? { ...o, rotation: quat(value) } : { ...o, [t.path]: t.path === 'weights' ? [...value] : vec3(value) };
-    return { ...state, objects: { ...state.objects, [t.object]: next } };
+    const light = lightPath(t.path);
+    return { ...state, objects: { ...state.objects, [t.object]: light && o.light ? { ...o, light: { ...o.light, [light]: v } } : { ...o, [t.path]: v } } };
   }
-  const v = t.camera === 'position' || t.camera === 'target' ? vec3(value) : (value[0] ?? 0);
-  return { ...state, camera: { ...state.camera, [t.camera]: v } };
+  const m = state.materials[t.material];
+  if (!m) return state;
+  const at = texturePath(t.path);
+  const next = at ? { ...m, textures: m.textures.map((x) => (x.slot === at.slot ? { ...x, [at.value]: v } : x)) } : { ...m, [t.path]: v };
+  return { ...state, materials: { ...state.materials, [t.material]: next } };
 }
 
 const differs = (a: readonly number[] | undefined, b: readonly number[] | undefined): boolean => !a || !b || a.length !== b.length || a.some((v, i) => v !== b[i]);
@@ -298,20 +355,21 @@ export function edited(base: SceneState, time: number, change: (s: SceneState) =
   return { ...next, animation: withClip(after.animation, (c) => ({ ...c, tracks })) };
 }
 
-/** The animatable values that differ between two states (of objects both have) */
+/** The animatable values that differ between two states (of objects and materials both have) */
 function changedTargets(a: SceneState, b: SceneState): TrackTarget[] {
-  const out: TrackTarget[] = [];
-  if (a.objects !== b.objects) {
-    for (const [id, o] of Object.entries(b.objects)) {
-      const was = a.objects[id];
-      if (!was || was === o) continue;
-      for (const path of OBJECT_PATHS) if (differs(was[path], o[path])) out.push({ object: id, path });
-    }
-  }
-  if (a.camera !== b.camera) {
-    for (const path of ['position', 'target', 'fovY', 'fStop', 'focusDistance'] as const) if (differs(cameraValue(a.camera, path), cameraValue(b.camera, path))) out.push({ camera: path });
-  }
-  return out;
+  /** The things of one kind that differ, with a target for each of their values */
+  const among = (was: Readonly<Record<string, unknown>>, now: Readonly<Record<string, unknown>>, targets: (id: string) => TrackTarget[]) =>
+    was === now ? [] : Object.keys(now).flatMap((id) => (was[id] !== undefined && was[id] !== now[id] ? targets(id) : []));
+  const targets: TrackTarget[] = [
+    ...among(a.objects, b.objects, (object) => [...NODE_PATHS, ...LIGHT_PATHS.map((p) => `light.${p}` as const)].map((path) => ({ object, path }))),
+    ...among(a.materials, b.materials, (material) => MATERIAL_PATHS.map((path) => ({ material, path }))),
+    ...(a.camera === b.camera ? [] : CAMERA_PATHS.map((camera) => ({ camera }))),
+    ...(a.sun === b.sun ? [] : SUN_PATHS.map((sun) => ({ sun })))
+  ];
+  return targets.filter((t) => {
+    const [was, now] = [valueOf(a, t), valueOf(b, t)];
+    return was && now && differs(was, now);
+  });
 }
 
 /** The times of the tracks' keys, each once, in order */

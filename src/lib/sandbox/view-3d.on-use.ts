@@ -7,7 +7,7 @@ import type { LightSettings } from '../scene/gltf';
 import { daylight } from '../scene/atmosphere';
 import { EMPTY_SCENE, type Vec3 } from '../scene/model';
 import { previewLook } from '../scene/preview-look';
-import { litStudioPicture, skyPicture } from '../scene/sky';
+import { FINAL_SKY_WIDTH, litStudioPicture, skyPicture } from '../scene/sky';
 import { firstLight, litBy, underSky, type Viewing } from '../scene/view-light';
 import { gltfEngineFile, pathtracerSource, view3dSource } from './carried';
 import { inspectPage } from './inspect';
@@ -60,12 +60,12 @@ export function teller(own: LightSettings): (viewing: Viewing, draft?: boolean) 
     const ofFile = (viewing.light ?? firstLight(own)) === 'own';
     const day = underSky(viewing, own) ? daylight(lit.sun) : null;
     // The picture is large: sent again only when it is another
-    if (sky !== (sky = JSON.stringify(day ? [lit.sun, draft] : [ofFile, type, intensity]))) {
+    if (sky !== (sky = JSON.stringify(day ? [lit.sun, draft] : [ofFile, type, intensity, type === 'sky' ? lit.sun : null]))) {
       // The viewer's own studio is reflected with its lamps, and seen behind the model without them
       const lamps = !ofFile && type === 'studio';
       const width = draft ? DRAFT_WIDTH : DAY_WIDTH;
-      told.sky = day ? { width, height: width / 2, data: day.picture(width, 'down') } : type === 'image' ? null : lamps ? litStudioPicture(intensity, SKY_WIDTH) : skyPicture(lit.environment, null, SKY_WIDTH);
-      told.backdrop = lamps ? skyPicture(lit.environment, null, BACKDROP_WIDTH) : null;
+      told.sky = day ? { width, height: width / 2, data: day.picture(width, 'down') } : type === 'image' ? null : lamps ? litStudioPicture(intensity, SKY_WIDTH) : skyPicture(lit.environment, lit.sun, SKY_WIDTH);
+      told.backdrop = lamps ? skyPicture(lit.environment, lit.sun, BACKDROP_WIDTH) : null;
     }
     const seen = previewLook({ render: own.render ?? EMPTY_SCENE.render, ...lit });
     const now = {
@@ -182,10 +182,11 @@ const DAY_WIDTH = 1024;
 const DRAFT_WIDTH = 256;
 
 /**
- * How the scene editor's preview lights and finishes the scene (preview-look.ts), from the scene's own settings, as
- * options and files for the view: the look, the procedural environment's picture (raw 32-bit floats), the sun to
- * add where the scene has no sun of its own (one it has is a light the view reads with the scene), and how far its
- * render settings have the path tracer go (samples, bounces)
+ * How the scene editor lights and finishes the scene (preview-look.ts), from the scene's own settings, as options and
+ * files for the view: the look, the procedural environment's picture as the editor's final picture has it (raw 32-bit
+ * floats), the sun to add where the scene has no sun of its own (one it has is a light the view reads with the
+ * scene), the angle the sun's disc spans for the path tracer (radians), and how far its render settings have the
+ * path tracer go (samples, bounces)
  */
 export async function sceneLight(shot: Pick<Shots, 'path' | 'files'>): Promise<{ options: Record<string, unknown>; files: Record<string, Blob> }> {
   const { readModel } = await import('../scene/gltf');
@@ -196,9 +197,15 @@ export async function sceneLight(shot: Pick<Shots, 'path' | 'files'>): Promise<{
   const state = { ...EMPTY_SCENE, ...settings };
   const look = previewLook(state);
   // An HDR picture the scene names is not read here: the scene is lit by its sun and lights alone
-  const sky = state.environment.type === 'image' ? null : skyPicture(state.environment, null, SKY_WIDTH);
+  const sky = state.environment.type === 'image' ? null : skyPicture(state.environment, state.sun, FINAL_SKY_WIDTH);
   return {
-    options: { look: { ...look, sun: settings.sun ? null : look.sun }, ...(sky ? { sky: { file: SKY_FILE, width: sky.width, height: sky.height } } : {}), samples: state.render.samples, bounces: state.render.bounces },
+    options: {
+      look: { ...look, sun: settings.sun ? null : look.sun },
+      ...(sky ? { sky: { file: SKY_FILE, width: sky.width, height: sky.height } } : {}),
+      sunAngle: (state.sun.angularDiameter * Math.PI) / 180,
+      samples: state.render.samples,
+      bounces: state.render.bounces
+    },
     files: sky ? { [SKY_FILE]: new Blob([sky.data.slice().buffer]) } : {}
   };
 }

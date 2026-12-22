@@ -13,10 +13,10 @@
 //   - 'shot' (the shell's render): the scene through each of its cameras called in shots (none: its first), each
 //     width × height px, as a PNG, lit and finished as the scene editor's preview has it (look and sky: see finish()),
 //     drawn by the app's path tracer where it can (tracer: its module, src/lib/pathtracer, is the site's
-//     pathtracer.js; samples and bounces: the scene's render settings; until: when the last shot's samples end, as
-//     Date.now() tells it), else by three.js. window.view3dResult resolves to JSON: { shots: [{ image (a data: URL), past?, and samples and of
-//     (those each pixel got from the path tracer, of those asked) or rasterized (why three.js drew it) }] }, or
-//     { error }.
+//     pathtracer.js; sunAngle: the angle its sun's disc spans, in radians; samples and bounces: the scene's render
+//     settings; until: when the last shot's samples end, as Date.now() tells it), else by three.js.
+//     window.view3dResult resolves to JSON: { shots: [{ image (a data: URL), past?, and samples and of (those each
+//     pixel got from the path tracer, of those asked) or rasterized (why three.js drew it) }] }, or { error }.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -568,36 +568,14 @@ function finish(renderer, scene, look, sky) {
 }
 
 /**
- * The most triangles a scene has for the path tracer to draw it here. It makes the scene ready in one piece, in which
- * the page answers nothing, and a page silent for 5 s is closed (src/lib/sandbox/inspect.ts): on a fast laptop that
- * piece takes about 4 μs a triangle, and as much again for a triangle of a mirror or of clear glass
- */
-const TRACED_TRIANGLES = 300_000;
-
-/** The triangles of the meshes under an object, each copy of an instanced one counted */
-function triangles(root) {
-  let count = 0;
-  root.traverse((o) => {
-    const position = o.isMesh && o.visible && o.geometry.attributes.position;
-    if (position) count += ((o.geometry.index ?? position).count / 3) * (o.isInstancedMesh ? o.count : 1);
-  });
-  return Math.round(count);
-}
-
-/**
  * What the path tracer (its module) draws a scene's shots with: its renderer on a device of its own, and the scene as
- * it takes it; or { why } it draws none
+ * it takes it (sunAngle: the angle its sun's disc spans, in radians); or { why } it draws none
  */
-async function tracerOf(tracer, scene) {
-  const count = triangles(scene);
-  if (count > TRACED_TRIANGLES) return { why: `the scene has ${count} triangles, and the path tracer draws up to ${TRACED_TRIANGLES} here` };
+async function tracerOf(tracer, scene, sunAngle) {
   let renderer;
   try {
     renderer = await tracer.Renderer.create();
-    // A device that is lost answers nothing more: what waits on it ends then (also once it is destroyed here, when nothing waits)
-    const lost = renderer.device.lost.then((info) => Promise.reject(new Error('the GPU was lost' + (info.message ? ': ' + info.message : ''))));
-    lost.catch(() => {});
-    return { renderer, lost, scene: tracer.extractScene(scene, [0, 0, 0]), cameraOf: tracer.extractCamera };
+    return { renderer, shot: tracer.renderShot, scene: tracer.extractScene(scene, [0, 0, 0], { sunAngle }), cameraOf: tracer.extractCamera };
   } catch (e) {
     renderer?.destroy();
     return { why: message(e) };
@@ -607,36 +585,16 @@ async function tracerOf(tracer, scene) {
 /**
  * The scene through a camera by the path tracer (t: tracerOf's), width × height px, with o.samples samples for each
  * pixel at most and o.bounces bounces: { pixels (linear light, r, g, b, 1, rows from the top), samples, of }, or
- * { why } it drew nothing. Its samples end when its share of the time is over: of what is left until `until`
- * (Date.now()) once its first sample is there (the first shot's makes the scene ready and builds the shaders), one
- * part in `shots`, the shots still to draw. Without a first sample by `until`, nothing: the tracer draws no more
+ * { why } it drew nothing (the scene is larger than the device's memory, its time allowed no sample, the GPU was
+ * lost: the tracer draws no more then). Its samples end when its share of the time is over: of what is left until
+ * `until` (Date.now()) once its first sample is there (the first shot's makes the scene ready and builds the
+ * shaders), one part in `shots`, the shots still to draw
  */
 async function trace(t, camera, o, width, height, until, shots) {
   if (t.why) return t;
   if (!camera.isPerspectiveCamera) return { why: 'the path tracer has no orthographic camera' };
-  const late = new Promise((_, reject) => setTimeout(() => reject(new Error("the line's timeout allowed the path tracer no sample")), Math.max(0, until - Date.now())));
-  late.catch(() => {});
   try {
-    const of = Math.max(1, Math.round(o.samples || 256));
-    const options = { width, height, maxBounces: Math.max(1, Math.round(o.bounces || 12)), rrStart: 3, seed: 1, frame: 0 };
-    const view = t.cameraOf(camera);
-    let samples = 0;
-    let end = until;
-    // Step by step, each as many samples as the last step's pace says the time left holds, at most as many again
-    // (the first step's time is not a pace: one more sample follows it)
-    for (let next = 1; next > samples; ) {
-      const from = Date.now();
-      const step = t.renderer.render(t.scene, view, { ...options, samples: next });
-      // One given up on ends on its own, when the device goes
-      step.catch(() => {});
-      await Promise.race([step, t.lost, ...(samples ? [] : [late])]);
-      const now = Date.now();
-      if (!samples) end = now + (until - now) / shots;
-      const fit = end <= now ? 0 : samples ? Math.floor(((end - now) * (next - samples)) / Math.max(now - from, 1)) : 1;
-      samples = next;
-      next = Math.min(of, samples + Math.min(fit, samples));
-    }
-    return { pixels: await Promise.race([t.renderer.read(), t.lost]), samples, of };
+    return await t.shot(t.renderer, t.scene, t.cameraOf(camera), { width, height, samples: o.samples || 256, bounces: Math.max(1, Math.round(o.bounces || 12)) }, { time: { until, shots } });
   } catch (e) {
     t.renderer.destroy();
     t.why = message(e);
@@ -691,7 +649,7 @@ async function shot(o) {
   }
   scene.add(gltf.scene);
   scene.updateMatrixWorld(true);
-  const t = tracer ? await tracerOf(tracer, scene) : { why: 'this browser has no WebGPU, which the path tracer needs' };
+  const t = tracer ? await tracerOf(tracer, scene, o.sunAngle) : { why: 'this browser has no WebGPU, which the path tracer needs' };
   const shots = [];
   for (const [i, camera] of cameras.entries()) {
     if (camera.isPerspectiveCamera) {

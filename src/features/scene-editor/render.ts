@@ -3,13 +3,19 @@
 // loads it nor depends on how it draws.
 import type { Color, Object3D } from 'three';
 import { lensRadius, type SceneState, type Vec3 } from '../../lib/scene/model';
+import { previewLook } from '../../lib/scene/preview-look';
 import type { Look } from './three/environment';
 
 export interface RenderInput {
   /** The scene's objects (Models.root), world matrices up to date. Read when the render starts; later edits do not reach it */
   models: Object3D;
-  /** The environment, with the sun's disc in it */
+  /** The environment (the sun is not in it) */
   look: Look;
+  /**
+   * The sun, or null without one: towards it (unit), what arrives on a surface facing it (linear r, g, b), and the
+   * angle its disc spans, in radians
+   */
+  sun: { direction: Vec3; irradiance: Vec3; angle: number } | null;
   /** What the camera sees behind the scene: a colour, or null for the environment */
   background: Color | null;
   camera: { position: Vec3; target: Vec3; fovY: number; lensRadius: number; focusDistance: number };
@@ -36,6 +42,12 @@ export interface FinalRenderer {
 
 /** The renderer cannot run in this browser (no WebGPU) */
 export class NoRenderer extends Error {}
+
+/** The sun as a renderer takes it: the preview's light (preview-look.ts), with the size of its disc */
+export function renderSun(state: Pick<SceneState, 'render' | 'background' | 'environment' | 'sun'>): RenderInput['sun'] {
+  const { sun } = previewLook(state);
+  return sun && { direction: sun.direction, irradiance: [sun.color[0] * sun.intensity, sun.color[1] * sun.intensity, sun.color[2] * sun.intensity], angle: (state.sun.angularDiameter * Math.PI) / 180 };
+}
 
 /** The camera as a renderer takes it */
 export const renderCamera = (camera: SceneState['camera']): RenderInput['camera'] => ({

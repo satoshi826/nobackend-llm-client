@@ -1,11 +1,11 @@
-// The environment as three.js textures, made from the SceneState: one for a preview (small, half floats, without the
-// sun, which a preview draws as a light of its own) and one for the final picture (large, 32-bit floats, with the
-// sun's disc in it). An HDR picture the user loads is the environment as it is, turned and scaled, with no sun.
+// The environment as three.js textures, made from the SceneState: one for a preview (small, half floats) and one for
+// the final picture (larger, 32-bit floats). The sun is in neither: each drawer has it as a light of its own. An HDR
+// picture the user loads is the environment as it is, turned and scaled, with no sun.
 import { DataTexture, EquirectangularReflectionMapping, FloatType, HalfFloatType, LinearFilter, LinearSRGBColorSpace, RGBAFormat, type Texture } from 'three';
 import { DataUtils } from 'three';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import type { SceneState } from '../../../lib/scene/model';
-import { skyPicture, type SkyPicture } from '../../../lib/scene/sky';
+import { FINAL_SKY_WIDTH, skyPicture, type SkyPicture } from '../../../lib/scene/sky';
 
 /** An HDR picture loaded for the environment, by its file name */
 export interface EnvironmentImage {
@@ -22,9 +22,8 @@ export interface Look {
   rotation: number;
 }
 
-/** The light's width, in texels, for the preview and for the final picture (a sun of 0.53° is three texels wide) */
+/** The light's width, in texels, for the preview */
 const PREVIEW_WIDTH = 512;
-const FINAL_WIDTH = 2048;
 
 function texture(picture: SkyPicture, half: boolean): DataTexture {
   const data = half ? Uint16Array.from(picture.data, (v) => DataUtils.toHalfFloat(v)) : picture.data;
@@ -44,8 +43,8 @@ function look(state: SceneState, image: EnvironmentImage | null, final: boolean)
     if (!image || image.name !== environment.image) return null;
     return { texture: image.texture, intensity: environment.intensity, rotation: (environment.rotation * Math.PI) / 180 };
   }
-  // The procedural sky is the same all round but for the sun, which is placed by its own angles: not turned
-  const picture = skyPicture(environment, final ? state.sun : null, final ? FINAL_WIDTH : PREVIEW_WIDTH);
+  // The procedural environment is not turned: the sky is placed by its sun's own angles, the studio is the same all round
+  const picture = skyPicture(environment, state.sun, final ? FINAL_SKY_WIDTH : PREVIEW_WIDTH);
   return { texture: texture(picture, !final), intensity: 1, rotation: 0 };
 }
 
@@ -56,7 +55,9 @@ export class PreviewEnvironment {
 
   get(state: SceneState, image: EnvironmentImage | null): Look | null {
     const { type, intensity, rotation, image: name } = state.environment;
-    const key = JSON.stringify([type, type === 'image' ? [rotation, intensity, name, image?.name] : intensity]);
+    const { azimuth, elevation, intensity: light, color } = state.sun;
+    // (the sky is its sun's: another for another sun, on or off)
+    const key = JSON.stringify([type, type === 'image' ? [rotation, intensity, name, image?.name] : type === 'sky' ? [intensity, azimuth, elevation, light, color] : intensity]);
     if (key === this.key) return this.made;
     this.dispose(image);
     this.key = key;
@@ -70,7 +71,7 @@ export class PreviewEnvironment {
   }
 }
 
-/** The final picture's environment, with the sun in it (made for each render; the caller disposes of its texture when it is not the user's picture) */
+/** The final picture's environment (made for each render; the caller disposes of its texture when it is not the user's picture) */
 export const finalEnvironment = (state: SceneState, image: EnvironmentImage | null): Look | null => look(state, image, true);
 
 /** An HDR (Radiance .hdr) file as an environment picture */

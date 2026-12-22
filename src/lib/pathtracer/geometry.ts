@@ -4,7 +4,7 @@
 import { buildBvh, type Clip, NODE, NODE_WORDS } from './bvh.ts';
 import { ATTRIBUTE, ATTRIBUTE_WORDS, EXTRA, EXTRA_WORDS, TRIANGLE, TRIANGLE_WORDS } from './layout.ts';
 import type { Instance, Mesh } from './scene.ts';
-import { at, cross, dot, length, sub, type Vec3 } from './vec.ts';
+import { at, cross, dot, length, type Vec3 } from './vec.ts';
 
 // ---- A mesh
 
@@ -52,7 +52,7 @@ export function prepareMeshes(meshes: Mesh[]): PreparedMesh[] {
 
 /**
  * A key of what a mesh holds: each array's length, and two 32-bit sums over the words of them all (6 to 10 ms for
- * 262,144 triangles; their tree takes 1.5 s)
+ * 262,144 triangles; their tree takes 0.5 s)
  */
 function contentKey(mesh: Mesh): string {
   const lengths: number[] = [];
@@ -72,66 +72,72 @@ function contentKey(mesh: Mesh): string {
 }
 
 function prepareMesh(mesh: Mesh): PreparedMesh {
-  const { positions, indices } = mesh;
+  const { positions, indices, normals, uvs, uvs2, colors, materials } = mesh;
   const count = (indices ? indices.length : positions.length / 3) / 3;
-  /** The number of the vertex at a triangle's corner */
-  const vertex = (triangle: number, k: number): number => (indices ? at(indices, triangle * 3 + k) : triangle * 3 + k);
   // For the tree's builder: each triangle's corners (nine numbers) and its box. And the mesh's box.
   const corners = new Float64Array(count * 9);
   const boxes = new Float64Array(count * 6);
   const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
   for (let t = 0; t < count; t++) {
     for (let k = 0; k < 3; k++) {
-      const v = vertex(t, k);
-      for (let axis = 0; axis < 3; axis++) corners[t * 9 + k * 3 + axis] = at(positions, v * 3 + axis);
+      const v = indices ? (indices[t * 3 + k] ?? 0) : t * 3 + k;
+      for (let axis = 0; axis < 3; axis++) corners[t * 9 + k * 3 + axis] = positions[v * 3 + axis] ?? 0;
     }
     for (let axis = 0; axis < 3; axis++) {
-      const lo = Math.min(at(corners, t * 9 + axis), at(corners, t * 9 + 3 + axis), at(corners, t * 9 + 6 + axis));
-      const hi = Math.max(at(corners, t * 9 + axis), at(corners, t * 9 + 3 + axis), at(corners, t * 9 + 6 + axis));
+      const [a, b, c] = [corners[t * 9 + axis] ?? 0, corners[t * 9 + 3 + axis] ?? 0, corners[t * 9 + 6 + axis] ?? 0];
+      const lo = Math.min(a, b, c);
+      const hi = Math.max(a, b, c);
       boxes[t * 6 + axis] = lo;
       boxes[t * 6 + 3 + axis] = hi;
-      box[axis] = Math.min(at(box, axis), lo);
-      box[3 + axis] = Math.max(at(box, 3 + axis), hi);
+      box[axis] = Math.min(box[axis] ?? 0, lo);
+      box[3 + axis] = Math.max(box[3 + axis] ?? 0, hi);
     }
   }
-  const corner = (triangle: number, k: number): Vec3 => [at(corners, triangle * 9 + k * 3), at(corners, triangle * 9 + k * 3 + 1), at(corners, triangle * 9 + k * 3 + 2)];
   const bvh = count > 0 ? buildBvh(boxes, triangleClip(corners)) : undefined;
 
   // The triangles and what goes with them, in the order the tree holds them
   const triangles = new Float32Array(count * TRIANGLE_WORDS);
   const triangleWords = new Uint32Array(triangles.buffer);
   const attributes = new Float32Array(count * ATTRIBUTE_WORDS);
-  const extras = mesh.uvs2 || mesh.colors ? new Float32Array(count * EXTRA_WORDS).fill(1) : undefined;
+  const extras = uvs2 || colors ? new Float32Array(count * EXTRA_WORDS).fill(1) : undefined;
   let lastMaterial = 0;
   let smooth = false;
   for (let i = 0; i < count; i++) {
-    const source = at(bvh?.order ?? [], i);
-    if (mesh.materials) {
-      triangleWords[i * TRIANGLE_WORDS + TRIANGLE.material] = at(mesh.materials, source) + 1;
-      lastMaterial = Math.max(lastMaterial, at(mesh.materials, source));
+    const source = bvh?.order[i] ?? 0;
+    if (materials) {
+      const material = materials[source] ?? 0;
+      triangleWords[i * TRIANGLE_WORDS + TRIANGLE.material] = material + 1;
+      lastMaterial = Math.max(lastMaterial, material);
     }
-    const c0 = corner(source, 0);
-    const flat = cross(sub(corner(source, 1), c0), sub(corner(source, 2), c0));
+    // The triangle's own normal: the cross product of two of its edges
+    const c = source * 9;
+    const [ux, uy, uz] = [(corners[c + 3] ?? 0) - (corners[c] ?? 0), (corners[c + 4] ?? 0) - (corners[c + 1] ?? 0), (corners[c + 5] ?? 0) - (corners[c + 2] ?? 0)];
+    const [vx, vy, vz] = [(corners[c + 6] ?? 0) - (corners[c] ?? 0), (corners[c + 7] ?? 0) - (corners[c + 1] ?? 0), (corners[c + 8] ?? 0) - (corners[c + 2] ?? 0)];
+    const flat: Vec3 = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
     for (let k = 0; k < 3; k++) {
-      triangles.set(corner(source, k), i * TRIANGLE_WORDS + at(TRIANGLE.corners, k));
-      const v = vertex(source, k);
-      attributes.set(mesh.normals ? mesh.normals.subarray(v * 3, v * 3 + 3) : flat, i * ATTRIBUTE_WORDS + at(ATTRIBUTE.normals, k));
-      if (mesh.normals && !smooth) {
-        const n: Vec3 = [at(mesh.normals, v * 3), at(mesh.normals, v * 3 + 1), at(mesh.normals, v * 3 + 2)];
+      const v = indices ? (indices[source * 3 + k] ?? 0) : source * 3 + k;
+      const corner = i * TRIANGLE_WORDS + at(TRIANGLE.corners, k);
+      const normal = i * ATTRIBUTE_WORDS + at(ATTRIBUTE.normals, k);
+      for (let axis = 0; axis < 3; axis++) {
+        triangles[corner + axis] = corners[c + k * 3 + axis] ?? 0;
+        attributes[normal + axis] = normals ? (normals[v * 3 + axis] ?? 0) : (flat[axis] ?? 0);
+      }
+      if (normals && !smooth) {
+        const n: Vec3 = [normals[v * 3] ?? 0, normals[v * 3 + 1] ?? 0, normals[v * 3 + 2] ?? 0];
         smooth = length(flat) > 0 && !(Math.abs(dot(n, flat)) > (1 - 1e-6) * length(n) * length(flat));
       }
-      if (mesh.uvs) {
-        attributes[i * ATTRIBUTE_WORDS + at(ATTRIBUTE.uvs, k * 2)] = at(mesh.uvs, v * 2);
-        attributes[i * ATTRIBUTE_WORDS + at(ATTRIBUTE.uvs, k * 2 + 1)] = at(mesh.uvs, v * 2 + 1);
+      if (uvs) {
+        attributes[i * ATTRIBUTE_WORDS + at(ATTRIBUTE.uvs, k * 2)] = uvs[v * 2] ?? 0;
+        attributes[i * ATTRIBUTE_WORDS + at(ATTRIBUTE.uvs, k * 2 + 1)] = uvs[v * 2 + 1] ?? 0;
       }
       if (extras) {
-        extras[i * EXTRA_WORDS + at(EXTRA.uvs, k * 2)] = mesh.uvs2 ? at(mesh.uvs2, v * 2) : 0;
-        extras[i * EXTRA_WORDS + at(EXTRA.uvs, k * 2 + 1)] = mesh.uvs2 ? at(mesh.uvs2, v * 2 + 1) : 0;
-        if (mesh.colors) extras.set(mesh.colors.subarray(v * 4, v * 4 + 4), i * EXTRA_WORDS + at(EXTRA.colors, k));
+        extras[i * EXTRA_WORDS + at(EXTRA.uvs, k * 2)] = uvs2 ? (uvs2[v * 2] ?? 0) : 0;
+        extras[i * EXTRA_WORDS + at(EXTRA.uvs, k * 2 + 1)] = uvs2 ? (uvs2[v * 2 + 1] ?? 0) : 0;
+        if (colors) for (let channel = 0; channel < 4; channel++) extras[i * EXTRA_WORDS + at(EXTRA.colors, k) + channel] = colors[v * 4 + channel] ?? 0;
       }
     }
   }
-  return { count, box, nodes: new Uint32Array(bvh?.nodes ?? new ArrayBuffer(0)), triangles, attributes, ownMaterials: !!mesh.materials, lastMaterial, smooth, extras, colored: !!mesh.colors };
+  return { count, box, nodes: new Uint32Array(bvh?.nodes ?? new ArrayBuffer(0)), triangles, attributes, ownMaterials: !!materials, lastMaterial, smooth, extras, colored: !!colors };
 }
 
 /** For the tree's builder: the box of the part of a triangle (nine numbers each in `corners`) between two planes */
@@ -143,35 +149,35 @@ function triangleClip(corners: Float64Array): Clip {
   const cut = (from: Float64Array, count: number, to: Float64Array, axis: number, plane: number, sign: number): number => {
     let made = 0;
     for (let i = 0; i < count; i++) {
-      const j = (i + 1) % count;
-      const di = sign * (at(from, i * 3 + axis) - plane);
-      const dj = sign * (at(from, j * 3 + axis) - plane);
+      const j = i + 1 === count ? 0 : i + 1;
+      const di = sign * ((from[i * 3 + axis] ?? 0) - plane);
+      const dj = sign * ((from[j * 3 + axis] ?? 0) - plane);
       if (di >= 0) {
-        for (let k = 0; k < 3; k++) to[made * 3 + k] = at(from, i * 3 + k);
+        for (let k = 0; k < 3; k++) to[made * 3 + k] = from[i * 3 + k] ?? 0;
         made++;
       }
       if (di >= 0 !== dj >= 0) {
         const t = di / (di - dj);
-        for (let k = 0; k < 3; k++) to[made * 3 + k] = k === axis ? plane : at(from, i * 3 + k) + t * (at(from, j * 3 + k) - at(from, i * 3 + k));
+        for (let k = 0; k < 3; k++) to[made * 3 + k] = k === axis ? plane : (from[i * 3 + k] ?? 0) + t * ((from[j * 3 + k] ?? 0) - (from[i * 3 + k] ?? 0));
         made++;
       }
     }
     return made;
   };
   return (item, axis, low, high, out) => {
-    for (let k = 0; k < 9; k++) a[k] = at(corners, item * 9 + k);
+    for (let k = 0; k < 9; k++) a[k] = corners[item * 9 + k] ?? 0;
     let count = 3;
     if (low > -Infinity) count = cut(a, count, b, axis, low, 1);
-    else for (let k = 0; k < 9; k++) b[k] = at(a, k);
+    else for (let k = 0; k < 9; k++) b[k] = a[k] ?? 0;
     if (high < Infinity) count = cut(b, count, a, axis, high, -1);
-    else for (let k = 0; k < count * 3; k++) a[k] = at(b, k);
+    else for (let k = 0; k < count * 3; k++) a[k] = b[k] ?? 0;
     if (count === 0) return false;
     out[0] = out[1] = out[2] = Infinity;
     out[3] = out[4] = out[5] = -Infinity;
     for (let i = 0; i < count; i++) {
       for (let k = 0; k < 3; k++) {
-        out[k] = Math.min(at(out, k), at(a, i * 3 + k));
-        out[3 + k] = Math.max(at(out, 3 + k), at(a, i * 3 + k));
+        out[k] = Math.min(out[k] ?? 0, a[i * 3 + k] ?? 0);
+        out[3 + k] = Math.max(out[3 + k] ?? 0, a[i * 3 + k] ?? 0);
       }
     }
     return true;

@@ -323,8 +323,8 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
       ...(kind === 'meshes' && {
         new_from_object: (a: unknown[]) => {
           const obj = argument(a[0], Obj, 'Object', `${type}.new_from_object()`, 'object');
-        if (!(obj.data instanceof Mesh)) throw unsupported(`new_from_object() on a ${obj.type} object`, 'Use mesh objects.');
-        return s.id(copyMesh(obj.data, s.blend.newMesh(obj.data.name)));
+          if (!(obj.data instanceof Mesh)) throw unsupported(`new_from_object() on a ${obj.type} object`, 'Use mesh objects.');
+          return s.id(copyMesh(obj.data, s.blend.newMesh(obj.data.name)));
         }
       }),
       remove: (a) => {
@@ -510,7 +510,10 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
         transform: (o, a, kw) => o.data.transform(matrix(a[0] ?? kw.matrix, 'matrix')),
         shade_smooth: (o) => {
           o.data.sharpFace = o.data.sharpFace.map(() => false);
-          o.data.sharpEdge = o.data.sharpEdge.map(() => false);
+        },
+        set_sharp_from_angle: (o, a, kw) => {
+          if (a.length) throw new BpyError('TypeError', 'Mesh.set_sharp_from_angle(): required parameter "angle" to be a keyword argument!');
+          o.data.sharpenByAngle(f32(num(kw.angle ?? Math.PI, 'angle')));
         },
         shade_flat: (o) => {
           o.data.sharpFace = o.data.sharpFace.map(() => true);

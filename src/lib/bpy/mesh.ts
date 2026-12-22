@@ -1,6 +1,6 @@
 // A mesh as Blender keeps one: vertices, edges, and faces (polygons) as runs of corners (loops), with the face
 // attributes the survey's scripts touch (sharp_face, material_index) and UV maps on the corners
-import { add, angle, at, cross, f32, normalize, sub, transformPoint, normalMatrix, transformDir, type Mat4, type Vec3 } from './math';
+import { add, angle, at, cross, dot, f32, f32v, normalize, sub, transformPoint, normalMatrix, transformDir, type Mat4, type Vec3 } from './math';
 
 /** One number for the edge between two vertices, whichever comes first */
 export const edgeKey = (a: number, b: number): number => (a < b ? a * 0x4000000 + b : b * 0x4000000 + a);
@@ -228,6 +228,34 @@ export class MeshData {
       for (let l = s; l < s + at(this.loopTotal, f); l++) out[l] = this.sharpFace[f] ? (faceN[f] ?? [0, 0, 1]) : normalize(sums.get(find(l)) ?? [0, 0, 1]);
     }
     return out;
+  }
+
+  /**
+   * Smooths all faces and marks the edges sharp whose first two faces meet at more than an angle; edges marked before
+   * keep their mark when asked. No angle at all is flat shading
+   */
+  sharpenByAngle(angle: number, keep = false): void {
+    this.sharpFace = this.sharpFace.map(() => angle <= 0);
+    const before = this.sharpEdge;
+    this.sharpEdge = before.map((x) => keep && x);
+    if (angle <= 0 || angle >= f32(Math.PI)) return;
+    const limit = f32(Math.cos(angle));
+    const meets = new Map<number, Vec3[]>();
+    for (let f = 0; f < this.faceCount; f++) {
+      const n = f32v(this.faceNormal(f));
+      const vs = this.faceVerts(f);
+      vs.forEach((a, i) => {
+        const b = at(vs, (i + 1) % vs.length);
+        const key = edgeKey(a, b);
+        const list = meets.get(key);
+        if (list) list.push(n);
+        else meets.set(key, [n]);
+      });
+    }
+    for (let e = 0; e < this.sharpEdge.length; e++) {
+      const [p, q] = meets.get(edgeKey(at(this.edges, e * 2), at(this.edges, e * 2 + 1))) ?? [];
+      if (p && q && f32(dot(p, q)) < limit) this.sharpEdge[e] = true;
+    }
   }
 
   /** Mesh.transform(matrix): every vertex moved by the matrix */

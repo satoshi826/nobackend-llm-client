@@ -260,6 +260,17 @@ const OPERATORS: Record<string, OpFn> = {
     }
     return any ? FINISHED : CANCELLED;
   },
+  'object.shade_smooth_by_angle': (s, a) => {
+    const angle = f32(a.num('angle', Math.PI / 6, 0, Math.PI));
+    const keep = a.bool('keep_sharp_edges', true);
+    let any = false;
+    for (const o of s.blend.selectedObjects()) {
+      if (!(o.data instanceof Mesh)) continue;
+      any = true;
+      o.data.data.sharpenByAngle(angle, keep);
+    }
+    return any ? FINISHED : CANCELLED;
+  },
   'object.shade_flat': (s, a) => {
     a.bool('keep_sharp_edges', true);
     let any = false;

@@ -20,12 +20,14 @@ function scripts(dir: string): string[] {
 }
 
 test('this bpy against Blender 5.3', async () => {
-  const report: { script: string; result: string; details: string[] }[] = [];
+  const report: { script: string; result: string; seconds: number; details: string[] }[] = [];
   for (const file of scripts(DIR)) {
     const name = relative(DIR, file);
     if (ONLY && !name.includes(ONLY)) continue;
     const src = readFileSync(file, 'utf8');
+    const start = performance.now();
     const ours = await runOurs(src);
+    const seconds = (performance.now() - start) / 1000;
     const blender = runBlender([...new Set([...ours.files.keys(), ...written(src)])], file);
     let result: string;
     let details: string[] = [];
@@ -53,8 +55,8 @@ test('this bpy against Blender 5.3', async () => {
       result = !diffs.length ? 'match' : diffs.every((d) => d.includes(SAME_SURFACE)) ? 'same surface' : 'differs';
       details = diffs;
     }
-    report.push({ script: name, result, details });
-    console.log(`${result.padEnd(14)} ${name}  ${details[0] ?? ''}`);
+    report.push({ script: name, result, seconds, details });
+    console.log(`${result.padEnd(14)} ${name} ${seconds.toFixed(1)}s  ${details[0] ?? ''}`);
   }
   const count = (r: string) => report.filter((x) => x.result === r).length;
   console.log(`\nmatch ${count('match')}, same surface ${count('same surface')}, differs ${count('differs')}, ours failed ${count('ours failed')}, blender failed ${count('blender failed')} of ${report.length}`);

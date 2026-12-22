@@ -301,7 +301,7 @@ class Object(ID):
 class Mesh(ID):
     __slots__ = ()
     _colls = ("vertices", "edges", "polygons", "loops", "materials", "uv_layers")
-    _methods = ("update", "validate", "transform", "shade_smooth", "shade_flat", "clear_geometry", "copy", "calc_loop_triangles")
+    _methods = ("update", "validate", "transform", "shade_smooth", "shade_flat", "set_sharp_from_angle", "clear_geometry", "copy", "calc_loop_triangles")
 
     def from_pydata(self, vertices, edges, faces, shade_flat=True):
         call("call", self._r, "from_pydata", [vertices, edges, faces, shade_flat], {})

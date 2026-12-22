@@ -2,6 +2,11 @@
 // attributes the survey's scripts touch (sharp_face, material_index) and UV maps on the corners
 import { add, angle, at, cross, f32, normalize, sub, transformPoint, normalMatrix, transformDir, type Mat4, type Vec3 } from './math';
 
+/** One number for the edge between two vertices, whichever comes first */
+export const edgeKey = (a: number, b: number): number => (a < b ? a * 0x4000000 + b : b * 0x4000000 + a);
+/** The two vertices of an edge key, the lower first */
+export const edgeEnds = (k: number): [number, number] => [Math.floor(k / 0x4000000), k % 0x4000000];
+
 export interface UvLayer {
   name: string;
   /** Two numbers per corner */
@@ -82,18 +87,17 @@ export class MeshData {
 
   /** The edges the faces need that are not there yet, added after the existing ones (Mesh.update(calc_edges=True)) */
   calcEdges(): void {
-    // Blender's mesh edges run from the lower vertex index to the higher
-    const key = (a: number, b: number) => (a < b ? a * 0x100000 + b : b * 0x100000 + a);
     const have = new Set<number>();
-    for (let e = 0; e < this.edges.length; e += 2) have.add(key(at(this.edges, e), at(this.edges, e + 1)));
+    for (let e = 0; e < this.edges.length; e += 2) have.add(edgeKey(at(this.edges, e), at(this.edges, e + 1)));
     for (let f = 0; f < this.faceCount; f++) {
       const vs = this.faceVerts(f);
       for (let i = 0; i < vs.length; i++) {
         const a = at(vs, (i + vs.length - 1) % vs.length);
         const b = at(vs, i);
-        const k = key(a, b);
+        const k = edgeKey(a, b);
         if (have.has(k)) continue;
         have.add(k);
+        // Blender's mesh edges run from the lower vertex index to the higher
         this.edges.push(Math.min(a, b), Math.max(a, b));
         this.sharpEdge.push(false);
       }
@@ -169,21 +173,20 @@ export class MeshData {
       return out;
     }
     // The faces of each edge, with the direction each runs it
-    const key = (a: number, b: number) => (a < b ? `${a},${b}` : `${b},${a}`);
-    const sharpKeys = new Set<string>();
-    for (let e = 0; e < this.edges.length / 2; e++) if (this.sharpEdge[e]) sharpKeys.add(key(at(this.edges, e * 2), at(this.edges, e * 2 + 1)));
-    const edgeFaces = new Map<string, { f: number; fwd: boolean }[]>();
+    const sharpKeys = new Set<number>();
+    for (let e = 0; e < this.edges.length / 2; e++) if (this.sharpEdge[e]) sharpKeys.add(edgeKey(at(this.edges, e * 2), at(this.edges, e * 2 + 1)));
+    const edgeFaces = new Map<number, { f: number; fwd: boolean }[]>();
     for (let f = 0; f < this.faceCount; f++) {
       const vs = this.faceVerts(f);
       vs.forEach((a, i) => {
         const b = at(vs, (i + 1) % vs.length);
-        const k = key(a, b);
-        const list = edgeFaces.get(k) ?? [];
-        list.push({ f, fwd: a < b });
-        edgeFaces.set(k, list);
+        const k = edgeKey(a, b);
+        const list = edgeFaces.get(k);
+        if (list) list.push({ f, fwd: a < b });
+        else edgeFaces.set(k, [{ f, fwd: a < b }]);
       });
     }
-    const smoothJoin = (k: string): [number, number] | undefined => {
+    const smoothJoin = (k: number): [number, number] | undefined => {
       const list = edgeFaces.get(k);
       if (!list || list.length !== 2 || sharpKeys.has(k)) return undefined;
       const [p, q] = list;
@@ -204,8 +207,7 @@ export class MeshData {
     for (const [k] of edgeFaces) {
       const join = smoothJoin(k);
       if (!join) continue;
-      const [a, b] = k.split(',').map(Number);
-      for (const v of [a ?? 0, b ?? 0]) {
+      for (const v of edgeEnds(k)) {
         const la = cornerOf(join[0], v);
         const lb = cornerOf(join[1], v);
         if (la >= 0 && lb >= 0) parent[find(la)] = find(lb);
@@ -233,7 +235,7 @@ export class MeshData {
     for (let v = 0; v < this.vertCount; v++) this.setVert(v, transformPoint(m, this.vert(v)));
     for (let l = 0; l * 3 < this.customNormals.length; l++) {
       const n = transformNormal(m, [at(this.customNormals, l * 3), at(this.customNormals, l * 3 + 1), at(this.customNormals, l * 3 + 2)]);
-      this.customNormals.splice(l * 3, 3, f32(n[0]), f32(n[1]), f32(n[2]));
+      for (let i = 0; i < 3; i++) this.customNormals[l * 3 + i] = f32(at(n, i));
     }
   }
 
@@ -268,14 +270,14 @@ export class MeshData {
       if (!this.customNormals.length) this.customNormals = this.cornerNormals().flat();
       const moved = other.copy();
       moved.transform(m);
-      this.customNormals.push(...moved.cornerNormals().flat());
+      this.customNormals = this.customNormals.concat(moved.cornerNormals().flat());
     }
     for (let v = 0; v < other.vertCount; v++) {
       const p = transformPoint(m, other.vert(v));
       this.co.push(f32(p[0]), f32(p[1]), f32(p[2]));
     }
     for (let e = 0; e < other.edges.length; e++) this.edges.push(at(other.edges, e) + base);
-    this.sharpEdge.push(...other.sharpEdge);
+    this.sharpEdge = this.sharpEdge.concat(other.sharpEdge);
     for (let f = 0; f < other.faceCount; f++) {
       this.loopStart.push(at(other.loopStart, f) + loopBase);
       this.loopTotal.push(at(other.loopTotal, f));

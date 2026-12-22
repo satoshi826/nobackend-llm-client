@@ -3,7 +3,7 @@
 // triangles of one face join back into one face where they make a single loop. Each new face keeps its source face's
 // material, shading and UVs (interpolated where the face was cut)
 import { at, cross, dot, f32, normalize, sub, type Vec3 } from './math';
-import { MeshData } from './mesh';
+import { edgeKey, MeshData } from './mesh';
 import type { EvalContext, Settings } from './modifiers';
 import { evalNotes } from './eval-notes';
 import { triangulate } from './polyfill';
@@ -119,6 +119,7 @@ function fromManifold(m: ManifoldMesh, sources: Source[], self: MeshData): MeshD
     const src = [...sources].reverse().find((x) => id >= x.base) ?? sources[0];
     if (!src) continue;
     const f = id - src.base;
+    const cut = triangulate(src.me, f);
     const faces = joinLoop(tris, tv) ?? tris.map((t) => [tv(t, 0), tv(t, 1), tv(t, 2)]);
     for (const vs of faces) {
       out.loopStart.push(out.loopVert.length);
@@ -128,7 +129,7 @@ function fromManifold(m: ManifoldMesh, sources: Source[], self: MeshData): MeshD
       out.materialIndex.push(src.me.materialIndex[f] ?? 0);
       out.uvLayers.forEach((l) => {
         const sl = src.me.uvLayers.find((x) => x.name === l.name);
-        for (const v of vs) l.uv.push(...(sl ? uvAt(src.me, f, sl.uv, out.vert(v)) : [0, 0]));
+        for (const v of vs) l.uv.push(...(sl ? uvAt(src.me, cut, sl.uv, out.vert(v)) : [0, 0]));
       });
     }
   }
@@ -142,19 +143,20 @@ function joinLoop(tris: number[], tv: (t: number, i: number) => number): number[
     const t = at(tris, 0);
     return [[tv(t, 0), tv(t, 1), tv(t, 2)]];
   }
-  const half = new Map<string, [number, number]>();
+  // Half-edges by where they start and end, the two directions apart
+  const half = new Map<number, [number, number]>();
+  const way = (a: number, b: number) => edgeKey(a, b) * 2 + (a < b ? 0 : 1);
   for (const t of tris) for (let i = 0; i < 3; i++) {
     const a = tv(t, i), b = tv(t, (i + 1) % 3);
-    const back = `${b},${a}`;
-    if (half.has(back)) half.delete(back);
-    else half.set(`${a},${b}`, [a, b]);
+    if (!half.delete(way(b, a))) half.set(way(a, b), [a, b]);
   }
   const next = new Map<number, number>();
   for (const [a, b] of half.values()) {
     if (next.has(a)) return undefined;
     next.set(a, b);
   }
-  const start = Math.min(...next.keys());
+  let start = Infinity;
+  for (const v of next.keys()) start = Math.min(start, v);
   const loop = [start];
   for (let v = next.get(start); v !== undefined && v !== start; v = next.get(v)) {
     loop.push(v);
@@ -163,11 +165,10 @@ function joinLoop(tris: number[], tv: (t: number, i: number) => number): number[
   return loop.length === next.size ? [loop] : undefined;
 }
 
-/** A point's UV in a source face: interpolated in the face's triangle nearest to it */
-function uvAt(me: MeshData, f: number, uv: number[], p: Vec3): [number, number] {
+/** A point's UV in a source face, given as its triangles: interpolated in the triangle nearest to it */
+function uvAt(me: MeshData, t: number[], uv: number[], p: Vec3): [number, number] {
   let best: [number, number] = [0, 0];
   let bestD = Infinity;
-  const t = triangulate(me, f);
   for (let i = 0; i < t.length; i += 3) {
     const ls = [at(t, i), at(t, i + 1), at(t, i + 2)];
     const [A, B, C] = ls.map((l) => me.vert(at(me.loopVert, l)));

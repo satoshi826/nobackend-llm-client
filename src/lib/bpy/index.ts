@@ -49,7 +49,7 @@ export type { ManifoldLib };
 export function installBpy(py: PyodideLike, manifold?: ManifoldLib): Session {
   if (manifold) setManifold(manifold);
   const session = new Session();
-  py.registerJsModule('_bpy_core', { call: (name: string, payload: string) => session.call(name, payload) });
+  py.registerJsModule('_bpy_core', { call: (name: string, payload: string) => session.call(name, payload), take_files: () => session.takeFiles() });
   for (const dir of ['bpy', 'bmesh']) py.FS.mkdirTree(`${BPY_PATH}/${dir}`);
   for (const [path, text] of FILES) py.FS.writeFile(`${BPY_PATH}/${path}`, text);
   return session;

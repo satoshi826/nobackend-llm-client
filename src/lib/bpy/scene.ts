@@ -21,6 +21,10 @@ export const unsupported = (what: string, instead: string): BpyError => new BpyE
 
 export type IdKind = 'objects' | 'meshes' | 'curves' | 'materials' | 'cameras' | 'lights' | 'worlds' | 'collections' | 'scenes';
 
+/** Blender's name for each kind */
+export const ID_TYPES: Record<IdKind, string> = { objects: 'Object', meshes: 'Mesh', curves: 'Curve', materials: 'Material', cameras: 'Camera', lights: 'Light', worlds: 'World', collections: 'Collection', scenes: 'Scene' };
+export const isIdKind = (k: string): k is IdKind => Object.hasOwn(ID_TYPES, k);
+
 export abstract class ID {
   abstract readonly kind: IdKind;
   name = '';
@@ -76,8 +80,6 @@ export class Curve extends ID {
   splines: Spline[] = [];
   materials: (Material | null)[] = [];
 }
-
-/** The inputs of the Principled BSDF node a new material has, with Blender 5.3's defaults */
 
 export type SocketValue = number | boolean | number[] | string;
 
@@ -373,6 +375,28 @@ export class Scene extends ID {
     super();
     this.collection.name = 'Scene Collection';
   }
+}
+
+/** What a copy of an ID does not take from it: its name, its fake user, and whether it is hidden in the view layer */
+const OWN = new Set(['name', 'useFakeUser', 'hidden']);
+
+/** Gives an ID all another has, but what is its own. IDs it refers to are shared, everything else is copied */
+export function copyInto<T extends ID>(from: T, to: T): T {
+  // Values that never change. Made here, since a set made on loading would keep the node types in the shell's worker
+  const shared = new Set<unknown>(Object.values(NODE_TYPES));
+  const copies = new Map<unknown, unknown>();
+  const copy = (v: unknown): unknown => {
+    if (typeof v !== 'object' || v === null || v instanceof ID || shared.has(v)) return v;
+    if (copies.has(v)) return copies.get(v);
+    if (Array.isArray(v)) return v.map(copy);
+    if (v instanceof Map) return new Map([...v].map(([k, x]) => [k, copy(x)]));
+    const c = {};
+    Reflect.setPrototypeOf(c, Reflect.getPrototypeOf(v));
+    copies.set(v, c);
+    return Object.assign(c, fields(v));
+  };
+  const fields = (o: object): object => Object.fromEntries(Object.entries(o).flatMap(([k, x]) => (o === from && OWN.has(k) ? [] : [[k, copy(x)]])));
+  return Object.assign(to, fields(from));
 }
 
 /** The view layer: which objects are selected and which one is active */

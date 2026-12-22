@@ -1,7 +1,7 @@
 // The Subdivision Surface modifier: Catmull-Clark as Blender 5.3 evaluates it with OpenSubdiv, each level split into
 // quads, the last moved to the limit surface; UVs refined on their own islands, linear along island borders
 import { at } from './math';
-import { MeshData } from './mesh';
+import { edgeKey, MeshData } from './mesh';
 import type { Settings } from './modifiers';
 import { unsupported } from './scene';
 
@@ -22,37 +22,36 @@ interface Rules {
 const pt = (vs: number[][], i: number): number[] => vs[i] ?? [];
 const avg = (vs: number[][]) => {
   const out = vs[0] ? vs[0].map(() => 0) : [];
-  for (const v of vs) v.forEach((x, k) => (out[k] = at(out, k) + x / vs.length));
+  for (const v of vs) for (let k = 0; k < v.length; k++) out[k] = at(out, k) + at(v, k) / vs.length;
   return out;
 };
 const comb = (terms: [number, number[]][]) => {
   const out = terms[0] ? terms[0][1].map(() => 0) : [];
-  for (const [w, v] of terms) v.forEach((x, k) => (out[k] = at(out, k) + w * x));
+  for (const [w, v] of terms) for (let k = 0; k < v.length; k++) out[k] = at(out, k) + w * at(v, k);
   return out;
 };
 
 /** The edges of a grid by their two points, with the faces on each */
-function edgesOf(g: Grid): Map<string, { a: number; b: number; faces: number[] }> {
-  const m = new Map<string, { a: number; b: number; faces: number[] }>();
+function edgesOf(g: Grid): Map<number, { a: number; b: number; faces: number[] }> {
+  const m = new Map<number, { a: number; b: number; faces: number[] }>();
   g.faces.forEach((f, fi) =>
     f.forEach((a, i) => {
       const b = at(f, (i + 1) % f.length);
-      const k = a < b ? `${a},${b}` : `${b},${a}`;
-      const e = m.get(k) ?? { a: Math.min(a, b), b: Math.max(a, b), faces: [] };
-      e.faces.push(fi);
-      m.set(k, e);
+      const k = edgeKey(a, b);
+      const e = m.get(k);
+      if (e) e.faces.push(fi);
+      else m.set(k, { a: Math.min(a, b), b: Math.max(a, b), faces: [fi] });
     })
   );
   return m;
 }
-const ek = (a: number, b: number) => (a < b ? `${a},${b}` : `${b},${a}`);
 
 /** One level: the face's points, then the edges' and the old points moved; each corner of a face becomes a quad */
 function refine(g: Grid, r: Rules): Grid {
   const n = g.values.length;
   const edges = edgesOf(g);
   const facePts = g.faces.map((f) => avg(f.map((v) => pt(g.values, v))));
-  const edgeIndex = new Map<string, number>();
+  const edgeIndex = new Map<number, number>();
   const values: number[][] = [];
   const border = (e: { faces: number[] }) => e.faces.length !== 2;
   // Old points
@@ -96,7 +95,7 @@ function refine(g: Grid, r: Rules): Grid {
       const prev = at(f, (i + f.length - 1) % f.length);
       // A quad's children keep its directions (Blender's grid over the quad): the i-th starts i places on. An n-gon's
       // children each start at their corner, as Blender's grid per corner does
-      const q = [v, edgeIndex.get(ek(v, next)) ?? 0, n + fi, edgeIndex.get(ek(prev, v)) ?? 0];
+      const q = [v, edgeIndex.get(edgeKey(v, next)) ?? 0, n + fi, edgeIndex.get(edgeKey(prev, v)) ?? 0];
       const k = f.length === 4 ? (4 - i) % 4 : 0;
       faces.push([...q.slice(k), ...q.slice(0, k)]);
     })

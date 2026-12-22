@@ -1,0 +1,1504 @@
+// What Python sees of each type: its properties, its methods and its collections. A reference names an object here and,
+// for the types that are an item of one (a mesh's vertex, a curve's point), which item
+import { BMEdge, BMesh, BMFace, BMVert, faceArea, faceCenter, type BMElem } from './bmesh';
+import type { Session } from './api';
+import { calcHandles } from './curve-mesh';
+import { add, at, cross, f32, f32v, invert, length, mul, normalize, sub, type Mat4, type Vec3 } from './math';
+import { MeshData } from './mesh';
+import { evaluatedMesh, MODIFIER_RNA, MODIFIERS, newModifier, type PropRna } from './modifiers';
+import { missing } from './rna';
+import {
+  BpyError, Camera, Collection, copyInto, Curve, ID, ID_TYPES, isIdKind, Light, linkedInput, Material, Mesh, newBezierPoint, newSplinePoint, NODE_TYPES, Obj, Scene, ShaderNode, unsupported, World,
+  type BezierPoint, type HandleType, type IdKind, type LightType, type Modifier, type NodeLink, type RampStop, type SocketType, type Spline, type SplinePoint, type ViewLayer
+} from './scene';
+import { argument, ASSIGN, bool, enumOf, floats, int, isRecord, matrix, num, pointer, pyType, refOf, sequence, str, vec3, vec4, type Ref } from './values';
+
+/** Which item of its object a reference names (0 when it names the object itself), and the reference as it came */
+export interface Place {
+  i: number;
+  j: number;
+  ref: Ref;
+  /** The property or collection asked for, and how an error of setting it names it (Object.location) */
+  name: string;
+  what: string;
+}
+interface Prop<T> {
+  get(o: T, p: Place): unknown;
+  set?(o: T, v: unknown, p: Place): void;
+}
+type Props<T> = Record<string, Prop<T>>;
+/** The functions of a type T are given what its references name, so a table of all types can hold them */
+type Method<T> = { run(o: T, a: unknown[], kw: Record<string, unknown>): unknown }['run'];
+type MakeList<T> = { run(o: T, p: Place): List | undefined }['run'];
+
+/** A collection as it is now */
+export interface List {
+  size: number;
+  item(i: number): unknown;
+  /** The names its items are found by, when it is a collection to look names up in */
+  key?: (i: number) => string;
+  /** Another name an item is found by, after every key */
+  alias?: (i: number) => string | undefined;
+  /** The arguments with references resolved, and as they came */
+  ops?: Record<string, (a: unknown[], raw: unknown[]) => unknown>;
+}
+
+export interface Struct<T> {
+  /** The type's name in Blender, when it depends on the object */
+  type?: { run(o: T, p: Pick<Place, 'i' | 'j'>): string }['run'];
+  props?: Props<T>;
+  methods?: Record<string, Method<T>>;
+  lists?: Record<string, MakeList<T>>;
+}
+
+/** A property nothing here reads: a value of its type is taken and dropped */
+const fixed = (value: unknown, check: (v: unknown, what: string) => unknown): Prop<unknown> => ({ get: () => value, set: (_o, v, p) => void check(v, p.what) });
+/** A property that only ever reads the same */
+const always = (value: unknown): Prop<unknown> => ({ get: () => value });
+
+// Properties that are a field of the object
+const float = <K extends string>(key: K, min = -Infinity, max = Infinity): Prop<Record<K, number>> => ({
+  get: (o) => o[key],
+  set: (o, v, p) => (o[key] = f32(Math.min(max, Math.max(min, num(v, p.what)))))
+});
+const integer = <K extends string>(key: K, min = -Infinity, max = Infinity): Prop<Record<K, number>> => ({
+  get: (o) => o[key],
+  set: (o, v, p) => (o[key] = Math.min(max, Math.max(min, int(v, p.what))))
+});
+const flag = <K extends string>(key: K): Prop<Record<K, boolean>> => ({
+  get: (o) => o[key],
+  set: (o, v, p) => (o[key] = bool(v, p.what))
+});
+const choice = <K extends string, E extends string>(key: K, items: readonly E[]): Prop<Record<K, E>> => ({
+  get: (o) => o[key],
+  set: (o, v) => (o[key] = enumOf(v, items, ASSIGN))
+});
+
+const index: Prop<unknown> = { get: (_o, p) => p.i };
+const nothing = (): undefined => undefined;
+/** The name, or its first free numbered one */
+const free = (name: string, taken: (n: string) => boolean, base = name): string => {
+  let n = name;
+  for (let i = 1; taken(n); i++) n = `${base}.${String(i).padStart(3, '0')}`;
+  return n;
+};
+/** Any value but the one this supports fails */
+const onlyAs = (name: string, value: string | number | null, hint: string): Prop<unknown> => ({
+  get: () => value,
+  set: (_o, v) => {
+    if (v !== value) throw unsupported(`curve.${name} = ${JSON.stringify(v)}`, hint);
+  }
+});
+/** Which item a reference as it came names, when it is of this type */
+const itemOf = (v: unknown, t: string): number => {
+  const r = refOf(v);
+  return r?.t === t ? (r.i ?? -1) : -1;
+};
+
+/** The tables, by the type a reference shows as */
+export function structs(s: Session): Record<string, Struct<unknown> | undefined> {
+  // Evaluated objects (evaluated_get), each with the object it came from
+  const originals = new WeakMap<Obj, Obj>();
+  const depsgraph = (v: unknown): void => {
+    if (v !== s.depsgraph) throw new BpyError('TypeError', `Object.evaluated_get(): expected a Depsgraph, not ${pyType(v)}`);
+  };
+
+  const idProps: Props<ID> = {
+    name: { get: (o) => o.name, set: (o, v, p) => s.blend.rename(o, str(v, p.what)) },
+    users: { get: (o) => s.blend.users(o) },
+    use_fake_user: flag('useFakeUser'),
+    name_full: { get: (o) => o.name }
+  };
+  const customProps: Record<string, Method<ID>> = {
+    prop_get: (o, a) => {
+      const k = str(a[0], 'key');
+      if (!o.props.has(k)) throw new BpyError('KeyError', `'bpy_struct[key]: key "${k}" not found'`);
+      return o.props.get(k);
+    },
+    prop_set: (o, a) => {
+      const ok = (x: unknown): boolean => typeof x === 'number' || typeof x === 'string' || typeof x === 'boolean' || (Array.isArray(x) ? x.every(ok) : isRecord(x) && Object.values(x).every(ok));
+      if (!ok(a[1])) throw unsupported('A custom property of this type (an ID or other object)', 'Store numbers, strings, lists or dicts of them.');
+      o.props.set(str(a[0], 'key'), a[1]);
+    },
+    prop_del: (o, a) => {
+      if (!o.props.delete(str(a[0], 'key'))) throw new BpyError('KeyError', `'del bpy_struct[key]: key "${String(a[0])}" not found'`);
+    },
+    prop_keys: (o) => [...o.props.keys()]
+  };
+  const noCopy = (t: string): Record<string, Method<ID>> => ({
+    ...customProps,
+    copy: () => {
+      throw unsupported(`${t}.copy()`, 'Make a new one with bpy.data.*.new instead.');
+    }
+  });
+
+  // Values bound to their property: changing one in Python writes it back
+  const color = <K extends string>(key: K, n: number): Prop<Record<K, number[]>> => ({
+    get: (o, p) => s.math(n === 3 ? 'Color' : 'Array', o[key], [p.ref, p.name]),
+    set: (o, v) => (o[key] = floats(v, n, ASSIGN))
+  });
+  const vector = <K extends string>(key: K): Prop<Record<K, Vec3>> => ({
+    get: (o, p) => s.math('Vector', o[key], [p.ref, p.name]),
+    set: (o, v) => (o[key] = vec3(v, ASSIGN))
+  });
+  const matrixProp = (get: (o: Obj) => Mat4, set: (o: Obj, m: Mat4) => void): Prop<Obj> => ({
+    get: (o, p) => {
+      const m = get(o).map(f32);
+      return s.math('Matrix', [0, 4, 8, 12].map((k) => m.slice(k, k + 4)), [p.ref, p.name]);
+    },
+    set: (o, v, p) => set(o, matrix(v, p.what))
+  });
+  /** The two UVs from a place in a flat list */
+  const uv = <T>(of: (o: T, j: number) => number[] | undefined): Prop<T> => ({
+    get: (o, p) => {
+      const l = of(o, p.j);
+      return l && s.math('Vector', [at(l, p.i * 2), at(l, p.i * 2 + 1)], [p.ref, p.name]);
+    },
+    set: (o, v, p) => {
+      const l = of(o, p.j);
+      floats(v, 2, ASSIGN).forEach((x, k) => {
+        if (l) l[p.i * 2 + k] = x;
+      });
+    }
+  });
+
+  /** A handle: worked out from the points while it is automatic */
+  const handle = (key: 'handleLeft' | 'handleRight'): Prop<Curve> => {
+    const prop = ofItem(bezierPoint, vector(key));
+    return {
+      get: (o, p) => {
+        const x = spline(o, p);
+        if (x) calcHandles(x);
+        return prop.get(o, p);
+      },
+      set: (o, v, p) => {
+        prop.set?.(o, v, p);
+        // A handle moved by hand is no longer automatic, as in Blender
+        const x = bezierPoint(o, p);
+        const type = `${key}Type` as const;
+        if (x && (x[type] === 'AUTO' || x[type] === 'VECTOR')) x[type] = 'FREE';
+      }
+    };
+  };
+
+  // Collections by what they hold
+  const ids = (list: (ID | null)[], ops?: List['ops']): List => ({
+    size: list.length,
+    item: (i) => s.id(list[i] ?? null),
+    key: (i) => list[i]?.name ?? '',
+    ops
+  });
+  const objects = <X>(list: X[], ref: (x: X) => unknown, key: ((x: X) => string) | undefined, ops: List['ops']): List => {
+    const of = <T>(i: number, f: (x: X) => T): T | undefined => list.slice(i, i + 1).map(f)[0];
+    return { size: list.length, item: (i) => of(i, ref), key: key && ((i) => of(i, key) ?? ''), ops };
+  };
+  /** Items that are places of an object: vertices, points, slots */
+  const places = (size: number, o: object, t: string, more: Partial<List> = {}): List => ({ size, item: (i) => s.ref(o, t, i), ...more });
+  const materials = (o: Mesh | Curve, ops: List['ops'] = {}): List =>
+    ids(o.materials, {
+      append: (a) => void o.materials.push(a[0] === null ? null : argument(a[0], Material, 'Material', 'IDMaterials.append()', 'material')),
+      clear: () => {
+        o.materials = [];
+      },
+      ...ops
+    });
+
+  /** Vertices, edges, polygons or loops of a mesh, with foreach_get and foreach_set on their columns */
+  const elements = (o: Mesh, name: keyof typeof COLUMNS, size: number, t: string, ops: List['ops'] = {}): List => {
+    const columns: Record<string, Column | undefined> = COLUMNS[name];
+    return places(size, o, t, {
+      ops: {
+        foreach_get: (a) => {
+          const attr = str(a[0], 'attr');
+          const c = columns[attr];
+          if (!c) throw unsupported(`${name}.foreach_get("${attr}")`, 'Supported: vertices co; polygons use_smooth, material_index, loop_start, loop_total, vertices; edges vertices; loops vertex_index.');
+          return c.get(o.data);
+        },
+        foreach_set: (a) => {
+          const attr = str(a[0], 'attr');
+          if (!Array.isArray(a[1])) throw new BpyError('TypeError', 'foreach_set(attr, seq): expected a sequence');
+          const values = a[1].map((x) => num(x, attr));
+          const c = columns[attr];
+          if (!c?.set) throw unsupported(`${name}.foreach_set("${attr}")`, 'Supported: vertices co; polygons use_smooth, material_index; edges vertices. Use from_pydata to make faces.');
+          c.set(o.data, values);
+        },
+        ...ops
+      }
+    });
+  };
+
+  /** The points of a curve's spline */
+  const points = (o: Curve, i: number, name: 'bezier_points' | 'points'): List => {
+    const sp = o.splines[i];
+    if (!sp) throw new BpyError('ReferenceError', 'StructRNA of type Spline has been removed');
+    const bezier = name === 'bezier_points';
+    return {
+      size: (bezier ? sp.bezierPoints : sp.points).length,
+      item: (j) => s.ref(o, bezier ? 'BezierSplinePoint' : 'SplinePoint', i, j),
+      ops: {
+        add: (a) => {
+          const n = a[0] === undefined ? 1 : int(a[0], 'count');
+          if (bezier !== (sp.type === 'BEZIER')) throw new BpyError('TypeError', `${name}.add(): this spline has no ${name}`);
+          for (let k = 0; k < n; k++) {
+            if (bezier) sp.bezierPoints.push(newBezierPoint());
+            else sp.points.push(newSplinePoint());
+          }
+        }
+      }
+    };
+  };
+
+  const socketRef = (v: unknown): { node: ShaderNode; i: number; output: boolean } => {
+    const r = refOf(v);
+    const node = r?.t === 'NodeSocket' ? s.arg(v) : undefined;
+    if (!r || !(node instanceof ShaderNode)) throw new BpyError('TypeError', 'NodeLinks.new(): error with argument 1, "input" - Function.input expected a NodeSocket type');
+    return { node, i: r.i ?? 0, output: r.j === 1 };
+  };
+  const socket = (o: ShaderNode, p: Pick<Place, 'i' | 'j'>): SocketType | undefined => (p.j === 1 ? o.kind.outputs : o.kind.inputs)[p.i];
+  const sockets = (o: ShaderNode, list: SocketType[], j: number): List => ({ size: list.length, item: (i) => s.ref(o, 'NodeSocket', i, j), key: (i) => list[i]?.n ?? '', alias: (i) => list[i]?.id });
+  const isLinked = (n: ShaderNode, id: string, output: boolean): boolean => {
+    const t = [...s.blend.materials, ...s.blend.worlds].find((m) => m.nodes.includes(n));
+    return !!t && (output ? t.links.some((l) => l.from === n && l.fromSocket === id) : linkedInput(t, n, id));
+  };
+
+  const bmSeq = (bm: BMesh, a: unknown[]) => {
+    const seq = str(a[0], 'seq');
+    return seq === 'verts' ? bm.verts : seq === 'edges' ? bm.edges : bm.faces;
+  };
+  const elems = (list: readonly BMElem[]) => list.map((e) => s.elem(e));
+  const elemProps = {
+    index: integer('index'),
+    select: flag('select'),
+    hide: flag('hide'),
+    is_valid: { get: (o) => o.alive }
+  } satisfies Props<BMElem>;
+
+  const newData = (kind: IdKind, a: unknown[]): ID => {
+    const name = str(a[0], 'name');
+    const b = s.blend;
+    switch (kind) {
+      case 'objects': {
+        const d = a[1] ?? null;
+        if (d === null || d instanceof Mesh || d instanceof Curve || d instanceof Camera || d instanceof Light) return b.newObject(name, d);
+        throw d instanceof ID ? unsupported(`An object with data of type ${ID_TYPES[d.kind]}`, 'Use a mesh, curve, camera or light, or None for an empty.') : new BpyError('TypeError', `BlendDataObjects.new(): error with argument 2, "object_data" -  Function.object_data expected a ID type, not ${pyType(d)}`);
+      }
+      case 'meshes':
+        return b.newMesh(name);
+      case 'curves': {
+        const type = enumOf(a[1], ['CURVE', 'SURFACE', 'FONT'], 'type');
+        if (type !== 'CURVE') throw unsupported(`bpy.data.curves.new(type='${type}')`, "Use type='CURVE'.");
+        return b.newCurve(name);
+      }
+      case 'materials':
+        return b.newMaterial(name);
+      case 'cameras':
+        return b.newCamera(name);
+      case 'lights':
+        return b.newLight(name, enumOf<LightType>(a[1], ['POINT', 'SUN', 'SPOT', 'AREA'], 'type'));
+      case 'worlds':
+        return b.newWorld(name);
+      case 'collections':
+        return b.newCollection(name);
+      case 'scenes':
+        throw unsupported('bpy.data.scenes.new()', 'Work in the one scene, bpy.context.scene.');
+    }
+  };
+  const blendData = (kind: IdKind): List => {
+    const type = `BlendData${kind.charAt(0).toUpperCase()}${kind.slice(1)}`;
+    return ids(s.blend.list(kind), {
+      new: (a) => s.id(newData(kind, a)),
+      new_from_object: (a) => {
+        if (kind !== 'meshes') throw missing(type, 'new_from_object');
+        const obj = argument(a[0], Obj, 'Object', `${type}.new_from_object()`, 'object');
+        if (!(obj.data instanceof Mesh)) throw unsupported(`new_from_object() on a ${obj.type} object`, 'Use mesh objects.');
+        return s.id(copyMesh(obj.data, s.blend.newMesh(obj.data.name)));
+      },
+      remove: (a) => {
+        const id = argument(a[0], ID, ID_TYPES[kind], `${type}.remove()`, ID_TYPES[kind].toLowerCase());
+        s.blend.remove(id);
+      }
+    });
+  };
+
+  /** The object as the depsgraph evaluates it: a copy, outside bpy.data, whose mesh has the modifiers applied */
+  const evaluated = (o: Obj): Obj => {
+    if (originals.has(o) || !(o.data instanceof Mesh)) return o;
+    const me = new Mesh();
+    me.name = o.data.name;
+    me.data = evaluatedMesh(o, o.data);
+    me.materials = [...o.data.materials];
+    const e = Object.assign(copyInto(o, new Obj(null)), { name: o.name, data: me, modifiers: [] });
+    originals.set(e, o);
+    return e;
+  };
+
+  const tables = {
+    BlendData: { lists: Object.fromEntries(Object.keys(ID_TYPES).filter(isIdKind).map((kind) => [kind, () => blendData(kind)])) },
+
+    Object: {
+      props: {
+        ...idProps,
+        type: { get: (o) => o.type },
+        is_evaluated: { get: (o) => originals.has(o) },
+        original: { get: (o) => s.id(originals.get(o) ?? o) },
+        data: {
+          get: (o) => s.id(o.data),
+          set: (o, v, p) => {
+            if ((o.type === 'MESH' && v instanceof Mesh) || (o.type === 'CAMERA' && v instanceof Camera) || (o.type === 'LIGHT' && v instanceof Light)) o.data = v;
+            else throw o.data ? new BpyError('TypeError', `${p.what} expected a ${ID_TYPES[o.data.kind]} type, not ${pyType(v)}`) : unsupported('Giving data to an empty', 'Make the object with its data: bpy.data.objects.new(name, data).');
+          }
+        },
+        location: vector('location'),
+        scale: vector('scale'),
+        delta_location: vector('deltaLocation'),
+        rotation_euler: {
+          get: (o, p) => s.math('Euler', o.rotationEuler, [p.ref, p.name], o.rotationMode.length === 3 ? o.rotationMode : 'XYZ'),
+          set: (o, v) => (o.rotationEuler = vec3(v, ASSIGN))
+        },
+        rotation_quaternion: {
+          get: (o, p) => s.math('Quaternion', o.rotationQuaternion, [p.ref, p.name]),
+          set: (o, v) => (o.rotationQuaternion = vec4(v, ASSIGN))
+        },
+        rotation_axis_angle: {
+          get: (o, p) => s.math('Array', o.rotationAxisAngle, [p.ref, p.name]),
+          set: (o, v) => (o.rotationAxisAngle = vec4(v, ASSIGN))
+        },
+        rotation_mode: choice('rotationMode', ['QUATERNION', 'XYZ', 'XZY', 'YXZ', 'YZX', 'ZXY', 'ZYX', 'AXIS_ANGLE']),
+        dimensions: {
+          get: (o, p) => s.math('Vector', boundsSize(o).map((x, i) => f32(x * Math.abs(at(o.scale, i)))), [p.ref, p.name]),
+          set: (o, v) => {
+            const want = vec3(v, ASSIGN);
+            const size = boundsSize(o);
+            const k = (i: number) => (at(size, i) > 0 ? at(want, i) / at(size, i) : at(o.scale, i));
+            o.scale = f32v([k(0), k(1), k(2)]);
+          }
+        },
+        parent: {
+          get: (o) => s.id(o.parent),
+          set: (o, v, p) => {
+            const parent = pointer(v, Obj, 'Object', p.what);
+            for (let x = parent; x; x = x.parent) if (x === o) throw new BpyError('RuntimeError', `Loop in parents`);
+            o.parent = parent;
+          }
+        },
+        matrix_world: matrixProp((o) => o.matrixWorld, (o, m) => (o.matrixWorld = m)),
+        matrix_basis: matrixProp((o) => o.matrixBasis, (o, m) => (o.matrixBasis = m)),
+        matrix_local: matrixProp(
+          (o) => (o.parent ? mul(o.matrixParentInverse, o.matrixBasis) : o.matrixBasis),
+          (o, m) => (o.matrixBasis = o.parent ? mul(invert(o.matrixParentInverse), m) : m)
+        ),
+        matrix_parent_inverse: matrixProp((o) => o.matrixParentInverse, (o, m) => (o.matrixParentInverse = m.map(f32))),
+        hide_viewport: flag('hideViewport'),
+        hide_render: flag('hideRender'),
+        display_type: choice('displayType', ['BOUNDS', 'WIRE', 'SOLID', 'TEXTURED']),
+        active_material_index: {
+          get: (o) => o.activeMaterialIndex,
+          set: (o, v, p) => (o.activeMaterialIndex = Math.max(0, Math.min(int(v, p.what), Math.max(o.slotCount - 1, 0))))
+        },
+        active_material: {
+          get: (o) => s.id(o.slotMaterialAt(o.activeMaterialIndex)),
+          set: (o, v, p) => {
+            const m = pointer(v, Material, 'Material', p.what);
+            if (!(o.data instanceof Mesh)) throw unsupported(`active_material on a ${o.type} object`, 'Give materials to mesh objects.');
+            if (!o.slotCount) o.data.materials.push(m);
+            else setSlot(o, o.data, o.activeMaterialIndex, m);
+          }
+        },
+        children: { get: (o) => s.blend.objects.filter((c) => c.parent === o).map((c) => s.id(c)) },
+        users_collection: { get: (o) => s.blend.usersCollection(o).map((c) => s.id(c)) },
+        mode: { get: (o) => (o === s.blend.viewLayer.active ? s.blend.mode : 'OBJECT') }
+      },
+      methods: {
+        ...customProps,
+        select_set: (o, a, kw) => s.blend.select(o, bool(a[0] ?? kw.state, 'state')),
+        select_get: (o) => s.blend.inViewLayer(o) && s.blend.viewLayer.selected.has(o),
+        hide_set: (o, a, kw) => {
+          o.hidden = bool(a[0] ?? kw.state, 'state');
+        },
+        hide_get: (o) => o.hidden,
+        visible_get: (o) => s.blend.inViewLayer(o) && !o.hidden && !o.hideViewport,
+        copy: (o) => {
+          const c = copyInto(o, s.blend.newObject(o.name, o.data));
+          // A copy of a selected object is selected once it is linked, as in Blender
+          if (s.blend.viewLayer.selected.has(o)) s.blend.viewLayer.selected.add(c);
+          return s.id(c);
+        },
+        evaluated_get: (o, a, kw) => {
+          depsgraph(a[0] ?? kw.depsgraph);
+          return s.id(evaluated(o));
+        },
+        to_mesh: (o, a, kw) => {
+          const given = a[1] ?? kw.depsgraph;
+          if (given) depsgraph(given);
+          if (!(o.data instanceof Mesh)) throw unsupported(`Object.to_mesh() on a ${o.type} object`, 'Call it on mesh objects.');
+          const me = new Mesh();
+          me.name = o.data.name;
+          return s.id(copyMesh(o.data, me));
+        },
+        to_mesh_clear: nothing
+      },
+      lists: {
+        material_slots: (o) => places(o.slotCount, o, 'MaterialSlot', { key: (i) => o.slotMaterialAt(i)?.name ?? '' }),
+        modifiers: (o) => {
+          const ref = (m: Modifier) => s.ref(m, modifierClass(m.type));
+          return objects(o.modifiers, ref, (m) => m.name, {
+            new: (a) => {
+              if (!(o.data instanceof Mesh)) throw unsupported(`Modifiers on a ${o.type} object`, 'Add modifiers to mesh objects.');
+              return ref(newModifier(o, str(a[0], 'name'), str(a[1], 'type')));
+            },
+            remove: (a) => {
+              o.modifiers = o.modifiers.filter((m) => m !== a[0]);
+            },
+            clear: () => {
+              o.modifiers = [];
+            },
+            move: (a) => {
+              const from = int(a[0], 'from_index');
+              const to = int(a[1], 'to_index');
+              const n = o.modifiers.length;
+              if (from < 0 || from >= n || to < 0 || to >= n) throw new BpyError('RuntimeError', 'Error: Cannot move modifier beyond the end of the stack');
+              o.modifiers.splice(to, 0, ...o.modifiers.splice(from, 1));
+            }
+          });
+        }
+      }
+    } satisfies Struct<Obj>,
+
+    MaterialSlot: {
+      props: {
+        material: {
+          get: (o, p) => s.id(o.slotMaterialAt(p.i)),
+          set: (o, v, p) => {
+            const m = pointer(v, Material, 'Material', p.what);
+            if (o.data instanceof Mesh) setSlot(o, o.data, p.i, m);
+          }
+        },
+        link: {
+          get: (o, p) => o.slotLink[p.i] ?? 'DATA',
+          set: (o, v, p) => (o.slotLink[p.i] = enumOf(v, ['DATA', 'OBJECT'], ASSIGN))
+        },
+        name: { get: (o, p) => o.slotMaterialAt(p.i)?.name ?? '' }
+      }
+    } satisfies Struct<Obj>,
+
+    Mesh: {
+      props: { ...idProps, is_editmode: always(false) },
+      methods: {
+        ...customProps,
+        from_pydata: (o, a, kw) => {
+          const [verts = kw.vertices, edges = kw.edges, faces = kw.faces, shadeFlat = kw.shade_flat ?? true] = a;
+          fromPydata(o.data, verts, edges, faces, bool(shadeFlat, 'shade_flat'));
+        },
+        update: (o, a, kw) => {
+          if (bool(a[0] ?? kw.calc_edges ?? false, 'calc_edges')) o.data.calcEdges();
+        },
+        validate: (o) => validate(o.data),
+        transform: (o, a, kw) => o.data.transform(matrix(a[0] ?? kw.matrix, 'matrix')),
+        shade_smooth: (o) => {
+          o.data.sharpFace = o.data.sharpFace.map(() => false);
+          o.data.sharpEdge = o.data.sharpEdge.map(() => false);
+        },
+        shade_flat: (o) => {
+          o.data.sharpFace = o.data.sharpFace.map(() => true);
+        },
+        clear_geometry: (o) => {
+          o.data = new MeshData();
+        },
+        copy: (o) => s.id(copyInto(o, s.blend.newMesh(o.name))),
+        calc_loop_triangles: nothing
+      },
+      lists: {
+        vertices: (o) =>
+          elements(o, 'vertices', o.data.vertCount, 'MeshVertex', {
+            add: (a) => {
+              for (let i = int(a[0], 'count'); i > 0; i--) o.data.co.push(0, 0, 0);
+            }
+          }),
+        edges: (o) =>
+          elements(o, 'edges', o.data.edges.length / 2, 'MeshEdge', {
+            add: (a) => {
+              for (let i = int(a[0], 'count'); i > 0; i--) {
+                o.data.edges.push(0, 0);
+                o.data.sharpEdge.push(false);
+              }
+            }
+          }),
+        polygons: (o) => elements(o, 'polygons', o.data.faceCount, 'MeshPolygon'),
+        loops: (o) => elements(o, 'loops', o.data.loopCount, 'MeshLoop'),
+        uv_layers: (o) => {
+          const { data } = o;
+          return places(data.uvLayers.length, o, 'MeshUVLoopLayer', {
+            key: (i) => data.uvLayers[i]?.name ?? '',
+            ops: {
+              new: (a) => {
+                const name = free(typeof a[0] === 'string' ? a[0] : 'UVMap', (n) => data.uvLayers.some((l) => l.name === n), 'UVMap');
+                const src = data.uvLayers[data.activeUv];
+                data.uvLayers.push({ name, uv: src ? [...src.uv] : Array.from({ length: data.loopCount * 2 }, () => 0) });
+                if (data.uvLayers.length === 1) data.activeUv = 0;
+                return s.ref(o, 'MeshUVLoopLayer', data.uvLayers.length - 1);
+              },
+              active: () => (data.uvLayers.length ? s.ref(o, 'MeshUVLoopLayer', data.activeUv) : null),
+              remove: (_a, raw) => {
+                const i = itemOf(raw[0], 'MeshUVLoopLayer');
+                if (i < 0 || i >= data.uvLayers.length) throw new BpyError('ValueError', 'Unable to remove UV layer');
+                data.uvLayers.splice(i, 1);
+                if (data.activeUv >= i && data.activeUv > 0) data.activeUv--;
+              }
+            }
+          });
+        },
+        materials: (o) =>
+          materials(o, {
+            pop: (a) => s.id(o.materials.splice(a[0] === undefined ? o.materials.length - 1 : int(a[0], 'index'), 1)[0] ?? null),
+            setitem: (a) => {
+              const i = int(a[0], 'index');
+              if (i < 0 || i >= o.materials.length) throw new BpyError('IndexError', `bpy_prop_collection[index] = value: index ${i} out of range`);
+              const m = a[1];
+              if (m !== null && !(m instanceof Material)) throw new BpyError('TypeError', `bpy_prop_collection[key] = value: invalid, expected a StructRNA type or None, not a ${pyType(m)}`);
+              o.materials[i] = m;
+            }
+          })
+      }
+    } satisfies Struct<Mesh>,
+
+    MeshVertex: {
+      props: {
+        co: { get: (o, p) => s.math('Vector', o.data.vert(p.i), [p.ref, p.name]), set: (o, v, p) => o.data.setVert(p.i, vec3(v, ASSIGN)) },
+        index,
+        normal: { get: (o, p) => s.math('Vector', s.normalsOf(o.data, 'vertexNormals')[p.i] ?? [0, 0, 0]) },
+        select: selected('vert'),
+        hide: always(false)
+      }
+    } satisfies Struct<Mesh>,
+
+    MeshEdge: {
+      props: {
+        index,
+        vertices: { get: (o, p) => s.math('Array', edgeVerts(o, p)) },
+        key: { get: (o, p) => edgeVerts(o, p).sort((a, b) => a - b) },
+        use_edge_sharp: {
+          get: (o, p) => !!o.data.sharpEdge[p.i],
+          set: (o, v, p) => (o.data.sharpEdge[p.i] = bool(v, p.what))
+        },
+        select: selected('edge')
+      }
+    } satisfies Struct<Mesh>,
+
+    MeshPolygon: {
+      props: {
+        index,
+        vertices: {
+          get: (o, p) => s.math('Array', o.data.faceVerts(p.i)),
+          set: (o, v, p) => {
+            const start = at(o.data.loopStart, p.i);
+            if (Array.isArray(v)) v.forEach((x, k) => (o.data.loopVert[start + k] = int(x, 'vertices')));
+          }
+        },
+        loop_start: { get: (o, p) => at(o.data.loopStart, p.i) },
+        loop_total: { get: (o, p) => at(o.data.loopTotal, p.i) },
+        loop_indices: { get: (o, p) => Array.from({ length: at(o.data.loopTotal, p.i) }, (_, k) => at(o.data.loopStart, p.i) + k) },
+        use_smooth: {
+          get: (o, p) => !o.data.sharpFace[p.i],
+          set: (o, v, p) => (o.data.sharpFace[p.i] = !bool(v, p.what))
+        },
+        material_index: {
+          get: (o, p) => at(o.data.materialIndex, p.i),
+          set: (o, v, p) => (o.data.materialIndex[p.i] = Math.max(0, Math.min(32766, int(v, p.what))))
+        },
+        normal: { get: (o, p) => s.math('Vector', o.data.faceNormal(p.i).map(f32)) },
+        center: { get: (o, p) => s.math('Vector', o.data.faceCenter(p.i).map(f32)) },
+        area: { get: (o, p) => f32(polygonArea(o.data.faceVerts(p.i).map((v) => o.data.vert(v)))) },
+        select: selected('face'),
+        hide: always(false)
+      }
+    } satisfies Struct<Mesh>,
+
+    MeshLoop: {
+      props: {
+        index,
+        vertex_index: {
+          get: (o, p) => at(o.data.loopVert, p.i),
+          set: (o, v, p) => (o.data.loopVert[p.i] = int(v, p.what))
+        },
+        normal: { get: (o, p) => s.math('Vector', (s.normalsOf(o.data, 'cornerNormals')[p.i] ?? [0, 0, 0]).map(f32)) }
+      }
+    } satisfies Struct<Mesh>,
+
+    MeshUVLoopLayer: {
+      props: {
+        name: {
+          get: (o, p) => o.data.uvLayers[p.i]?.name ?? '',
+          set: (o, v, p) => {
+            const l = o.data.uvLayers[p.i];
+            if (l) l.name = str(v, p.what);
+          }
+        },
+        active: {
+          get: (o, p) => o.data.activeUv === p.i,
+          set: (o, v, p) => {
+            if (bool(v, p.what)) o.data.activeUv = p.i;
+          }
+        },
+        active_render: { get: (_o, p) => p.i === 0 }
+      },
+      lists: { data: (o, p) => ({ size: o.data.loopCount, item: (i) => s.ref(o, 'MeshUVLoop', i, p.i) }) }
+    } satisfies Struct<Mesh>,
+
+    MeshUVLoop: { props: { uv: uv((o, j) => o.data.uvLayers[j]?.uv) } } satisfies Struct<Mesh>,
+
+    Material: {
+      props: {
+        ...idProps,
+        use_nodes: fixed(true, bool),
+        node_tree: { get: (o) => s.ref(o, 'NodeTree') },
+        diffuse_color: color('diffuseColor', 4),
+        metallic: float('metallic', 0, 1),
+        roughness: float('roughness', 0, 1),
+        use_backface_culling: flag('useBackfaceCulling'),
+        blend_method: choice('blendMethod', ['OPAQUE', 'CLIP', 'HASHED', 'BLEND']),
+        surface_render_method: choice('surfaceRenderMethod', ['DITHERED', 'BLENDED'])
+      },
+      methods: {
+        ...customProps,
+        copy: (o) => s.id(copyInto(o, s.blend.newMaterial(o.name)))
+      }
+    } satisfies Struct<Material>,
+
+    NodeTree: {
+      type: () => 'ShaderNodeTree',
+      props: { name: { get: (o) => (o instanceof Material ? 'Shader Nodetree' : 'World Nodetree') }, type: always('SHADER') },
+      lists: {
+        nodes: (o) => {
+          const ref = (n: ShaderNode) => s.ref(n, 'ShaderNode');
+          return objects(o.nodes, ref, (n) => n.name, {
+            new: (a) => {
+              const type = str(a[0], 'type');
+              const kind = NODE_TYPES[type];
+              if (!kind) throw new BpyError('RuntimeError', `Error: Node type ${type} undefined`);
+              const n = new ShaderNode(free(kind.name, (x) => o.nodes.some((y) => y.name === x)), type);
+              o.nodes.push(n);
+              return ref(n);
+            },
+            remove: (a) => {
+              const n = a[0];
+              if (!o.nodes.some((x) => x === n)) throw new BpyError('RuntimeError', 'Error: Unable to locate node in node tree');
+              o.nodes = o.nodes.filter((x) => x !== n);
+              o.links = o.links.filter((l) => l.from !== n && l.to !== n);
+            },
+            clear: () => {
+              o.nodes = [];
+              o.links = [];
+            }
+          });
+        },
+        links: (o) => {
+          const ref = (l: NodeLink) => s.ref(l, 'NodeLink');
+          return objects(o.links, ref, undefined, {
+            new: (_a, raw) => {
+              const [a, b] = [socketRef(raw[0]), socketRef(raw[1])];
+              // Either order works, as in Blender: the output feeds the input
+              const [from, to] = a.output ? [a, b] : [b, a];
+              if (!from.output || to.output || !o.nodes.includes(from.node) || !o.nodes.includes(to.node)) throw new BpyError('RuntimeError', 'Error: Same input/output direction of sockets');
+              const link: NodeLink = { from: from.node, fromSocket: from.node.kind.outputs[from.i]?.id ?? '', to: to.node, toSocket: to.node.kind.inputs[to.i]?.id ?? '' };
+              // An input takes one link: a new one replaces it
+              o.links = [...o.links.filter((l) => !(l.to === link.to && l.toSocket === link.toSocket)), link];
+              return ref(link);
+            },
+            remove: (a) => {
+              o.links = o.links.filter((x) => x !== a[0]);
+            },
+            clear: () => {
+              o.links = [];
+            }
+          });
+        }
+      }
+    } satisfies Struct<Material | World>,
+
+    ShaderNode: {
+      type: (o) => o.idname,
+      props: {
+        name: {
+          get: (o) => o.name,
+          set: (o, v, p) => (o.name = str(v, p.what))
+        },
+        label: always(''),
+        bl_idname: { get: (o) => o.idname },
+        type: { get: (o) => o.kind.type },
+        location: {
+          get: (o, p) => s.math('Vector', o.location, [p.ref, p.name]),
+          set: (o, v) => {
+            const a = floats(v, 2, ASSIGN);
+            o.location = [at(a, 0), at(a, 1)];
+          }
+        },
+        color_ramp: {
+          get: (o) => {
+            if (!o.ramp) throw missing(o.idname, 'color_ramp');
+            return s.ref(o, 'ColorRamp');
+          }
+        },
+        ...nodeSettings()
+      },
+      lists: { inputs: (o) => sockets(o, o.kind.inputs, 0), outputs: (o) => sockets(o, o.kind.outputs, 1) }
+    } satisfies Struct<ShaderNode>,
+
+    NodeSocket: {
+      type: (o, p) => socketType(socket(o, p)),
+      props: {
+        name: { get: (o, p) => socket(o, p)?.n ?? '' },
+        identifier: { get: (o, p) => socket(o, p)?.id ?? '' },
+        enabled: { get: (o, p) => !socket(o, p)?.off },
+        is_output: { get: (_o, p) => p.j === 1 },
+        is_linked: { get: (o, p) => isLinked(o, socket(o, p)?.id ?? '', p.j === 1) },
+        type: { get: (o, p) => socket(o, p)?.t ?? '' },
+        node: { get: (o) => s.ref(o, 'ShaderNode') },
+        default_value: {
+          get: (o, p) => {
+            const k = socket(o, p);
+            if (k?.d === undefined) throw missing(socketType(k), p.name);
+            const v = p.j === 1 ? k.d : o.inputs.get(k.id);
+            if (v === undefined) throw missing(socketType(k), p.name);
+            return Array.isArray(v) ? s.math(v.length === 3 && k.t !== 'RGBA' ? 'Vector' : 'Array', v, [p.ref, p.name]) : v;
+          },
+          set: (o, v, p) => {
+            const k = socket(o, p);
+            if (!k || p.j === 1) return;
+            const old = o.inputs.get(k.id);
+            if (old === undefined) throw missing(socketType(k), p.name);
+            o.inputs.set(k.id, Array.isArray(old) ? floats(v, old.length, ASSIGN) : typeof old === 'boolean' ? bool(v, p.what) : typeof old === 'string' ? str(v, p.what) : k.t === 'INT' ? int(v, p.what) : f32(num(v, p.what)));
+          }
+        }
+      }
+    } satisfies Struct<ShaderNode>,
+
+    NodeLink: {
+      props: {
+        from_node: { get: (o) => s.ref(o.from, 'ShaderNode') },
+        to_node: { get: (o) => s.ref(o.to, 'ShaderNode') },
+        from_socket: { get: (o) => s.ref(o.from, 'NodeSocket', o.from.kind.outputs.findIndex((x) => x.id === o.fromSocket), 1) },
+        to_socket: { get: (o) => s.ref(o.to, 'NodeSocket', o.to.kind.inputs.findIndex((x) => x.id === o.toSocket), 0) },
+        is_valid: always(true)
+      }
+    } satisfies Struct<NodeLink>,
+
+    ColorRamp: {
+      props: {
+        interpolation: {
+          get: (o) => o.ramp?.interpolation,
+          set: (o, v) => {
+            if (o.ramp) o.ramp.interpolation = enumOf(v, ['EASE', 'CARDINAL', 'LINEAR', 'B_SPLINE', 'CONSTANT'], ASSIGN);
+          }
+        },
+        color_mode: {
+          get: (o) => o.ramp?.colorMode,
+          set: (o, v) => {
+            if (o.ramp) o.ramp.colorMode = enumOf(v, ['RGB', 'HSV', 'HSL'], ASSIGN);
+          }
+        }
+      },
+      lists: {
+        elements: (o) => {
+          const stops = o.ramp?.stops;
+          if (!stops) return undefined;
+          return places(stops.length, o, 'ColorRampElement', {
+            ops: {
+              new: (a) => {
+                if (stops.length >= 32) throw new BpyError('RuntimeError', 'Error: Unable to add element to colorband (limit 32)');
+                const position = f32(num(a[0], 'position'));
+                const stop = { position, color: rampColor(stops, position) };
+                stops.push(stop);
+                sortStops(stops);
+                return s.ref(o, 'ColorRampElement', stops.indexOf(stop));
+              },
+              remove: (_a, raw) => {
+                const i = itemOf(raw[0], 'ColorRampElement');
+                if (stops.length <= 1) throw new BpyError('RuntimeError', 'Error: Unable to remove last element from colorband');
+                if (i < 0 || i >= stops.length) throw new BpyError('ValueError', 'Element not found in element collection or last element');
+                stops.splice(i, 1);
+              }
+            }
+          });
+        }
+      }
+    } satisfies Struct<ShaderNode>,
+
+    ColorRampElement: {
+      props: {
+        position: {
+          get: (o, p) => o.ramp?.stops[p.i]?.position ?? 0,
+          set: (o, v, p) => {
+            const stops = o.ramp?.stops ?? [];
+            const stop = stops[p.i];
+            if (stop) stop.position = f32(Math.min(1, Math.max(0, num(v, p.what))));
+            sortStops(stops);
+          }
+        },
+        color: {
+          get: (o, p) => s.math('Array', o.ramp?.stops[p.i]?.color ?? [0, 0, 0, 1], [p.ref, p.name]),
+          set: (o, v, p) => {
+            const stop = o.ramp?.stops[p.i];
+            if (stop) stop.color = floats(v, 4, ASSIGN);
+          }
+        },
+        alpha: {
+          get: (o, p) => o.ramp?.stops[p.i]?.color[3] ?? 1,
+          set: (o, v, p) => {
+            const stop = o.ramp?.stops[p.i];
+            if (stop) stop.color[3] = f32(num(v, p.what));
+          }
+        }
+      }
+    } satisfies Struct<ShaderNode>,
+
+    Curve: {
+      props: {
+        ...idProps,
+        dimensions: choice('dimensions', ['2D', '3D']),
+        bevel_depth: float('bevelDepth'),
+        bevel_resolution: integer('bevelResolution', 0, 32),
+        resolution_u: integer('resolutionU', 1, 1024),
+        render_resolution_u: fixed(0, int),
+        use_fill_caps: flag('useFillCaps'),
+        extrude: float('extrude', 0),
+        fill_mode: {
+          get: (o) => (o.dimensions === '3D' ? 'FULL' : 'NONE'),
+          set: (o, v) => {
+            const m = enumOf(v, ['FULL', 'BACK', 'FRONT', 'HALF', 'NONE', 'BOTH'], ASSIGN);
+            if (m !== (o.dimensions === '3D' ? 'FULL' : 'NONE')) throw unsupported(`curve.fill_mode = '${m}'`, "Leave fill_mode as it is ('FULL' for a 3D curve).");
+          }
+        },
+        twist_mode: onlyAs('twist_mode', 'MINIMUM', "Leave twist_mode at 'MINIMUM'."),
+        bevel_mode: onlyAs('bevel_mode', 'ROUND', "Leave bevel_mode at 'ROUND'."),
+        offset: onlyAs('offset', 0, 'Leave offset at 0.'),
+        twist_smooth: onlyAs('twist_smooth', 0, 'Leave twist_smooth at 0.'),
+        use_radius: fixed(true, bool),
+        bevel_object: onlyAs('bevel_object', null, 'Use bevel_depth for a round tube.'),
+        taper_object: onlyAs('taper_object', null, "Use the points' radius to vary the thickness.")
+      },
+      lists: {
+        materials: (o) => materials(o),
+        splines: (o) =>
+          places(o.splines.length, o, 'Spline', {
+            ops: {
+              new: (a) => {
+                const type = enumOf(a[0], ['POLY', 'BEZIER', 'NURBS'], 'type');
+                if (type === 'NURBS') throw unsupported("splines.new('NURBS')", "Use 'BEZIER' or 'POLY'.");
+                o.splines.push({ type, bezierPoints: type === 'BEZIER' ? [newBezierPoint()] : [], points: type === 'POLY' ? [newSplinePoint()] : [], resolutionU: o.resolutionU, useCyclicU: false, useSmooth: true, materialIndex: 0 });
+                return s.ref(o, 'Spline', o.splines.length - 1);
+              },
+              remove: (_a, raw) => {
+                const i = itemOf(raw[0], 'Spline');
+                if (i < 0 || i >= o.splines.length) throw new BpyError('ValueError', 'Curve.splines.remove: spline not found');
+                o.splines.splice(i, 1);
+              },
+              clear: () => {
+                o.splines = [];
+              }
+            }
+          })
+      }
+    } satisfies Struct<Curve>,
+
+    Spline: {
+      props: {
+        type: { get: (o, p) => o.splines[p.i]?.type ?? '' },
+        resolution_u: ofItem(spline, integer('resolutionU', 1, 1024)),
+        use_cyclic_u: ofItem(spline, flag('useCyclicU')),
+        use_smooth: ofItem(spline, flag('useSmooth')),
+        material_index: ofItem(spline, integer('materialIndex', 0)),
+        use_endpoint_u: fixed(false, bool),
+        order_u: fixed(4, int)
+      },
+      lists: { bezier_points: (o, p) => points(o, p.i, 'bezier_points'), points: (o, p) => points(o, p.i, 'points') }
+    } satisfies Struct<Curve>,
+
+    BezierSplinePoint: {
+      props: {
+        co: ofItem(bezierPoint, vector('co')),
+        handle_left: handle('handleLeft'),
+        handle_right: handle('handleRight'),
+        handle_left_type: ofItem(bezierPoint, choice('handleLeftType', HANDLES)),
+        handle_right_type: ofItem(bezierPoint, choice('handleRightType', HANDLES)),
+        radius: ofItem(bezierPoint, float('radius')),
+        tilt: ofItem(bezierPoint, float('tilt')),
+        select_control_point: fixed(false, bool)
+      }
+    } satisfies Struct<Curve>,
+
+    SplinePoint: {
+      props: {
+        co: {
+          get: (o, p) => {
+            const x = splinePoint(o, p);
+            return x && s.math('Vector', x.co, [p.ref, p.name]);
+          },
+          set: (o, v, p) => {
+            const x = splinePoint(o, p);
+            if (!x) return;
+            x.co = Array.isArray(v) && v.length === 3 ? [...vec3(v, ASSIGN), x.co[3]] : vec4(v, ASSIGN);
+          }
+        },
+        radius: ofItem(splinePoint, float('radius')),
+        tilt: ofItem(splinePoint, float('tilt')),
+        weight: ofItem(splinePoint, float('weight'))
+      }
+    } satisfies Struct<Curve>,
+
+    Camera: {
+      props: {
+        ...idProps,
+        type: choice('type', ['PERSP', 'ORTHO']),
+        lens: float('lens', 1),
+        sensor_width: float('sensorWidth', 1),
+        sensor_height: float('sensorHeight', 1),
+        sensor_fit: choice('sensorFit', ['AUTO', 'HORIZONTAL', 'VERTICAL']),
+        clip_start: float('clipStart', 1e-6),
+        clip_end: float('clipEnd', 1e-6),
+        ortho_scale: float('orthoScale', 0),
+        shift_x: float('shiftX'),
+        shift_y: float('shiftY'),
+        lens_unit: always('MILLIMETERS'),
+        angle: {
+          get: (o) => f32(o.angle),
+          set: (o, v, p) => (o.lens = f32(o.sensorWidth / 2 / Math.tan(num(v, p.what) / 2)))
+        }
+      },
+      methods: noCopy('Camera')
+    } satisfies Struct<Camera>,
+
+    Light: {
+      type: (o) => `${o.type.charAt(0)}${o.type.slice(1).toLowerCase()}Light`,
+      props: {
+        ...idProps,
+        type: choice('type', ['POINT', 'SUN', 'SPOT', 'AREA']),
+        energy: float('energy'),
+        color: color('color', 3),
+        shadow_soft_size: float('shadowSoftSize', 0),
+        spot_size: float('spotSize', Math.PI / 180, Math.PI),
+        spot_blend: float('spotBlend', 0, 1),
+        angle: float('angle', 0, Math.PI),
+        shape: choice('shape', ['SQUARE', 'RECTANGLE', 'DISK', 'ELLIPSE']),
+        size: float('size', 0),
+        size_y: float('sizeY', 0),
+        use_custom_distance: flag('useCustomDistance'),
+        cutoff_distance: float('cutoffDistance', 0),
+        exposure: float('exposure'),
+        normalize: flag('normalize'),
+        use_shadow: fixed(true, bool)
+      },
+      methods: noCopy('Light')
+    } satisfies Struct<Light>,
+
+    World: {
+      props: { ...idProps, color: color('color', 3), use_nodes: fixed(true, bool), node_tree: { get: (o) => s.ref(o, 'NodeTree') } },
+      methods: noCopy('World')
+    } satisfies Struct<World>,
+
+    Collection: {
+      props: { ...idProps, hide_viewport: flag('hideViewport'), hide_render: flag('hideRender'), all_objects: { get: (o) => [...allObjects(o)].map((x) => s.id(x)) } },
+      methods: noCopy('Collection'),
+      lists: {
+        objects: (o) => ids(o.objects, { link: (a) => s.blend.link(o, argument(a[0], Obj, 'Object', 'CollectionObjects.link()', 'object')), unlink: (a) => s.blend.unlink(o, argument(a[0], Obj, 'Object', 'CollectionObjects.unlink()', 'object')) }),
+        children: (o) =>
+          ids(o.children, {
+            link: (a) => {
+              const c = argument(a[0], Collection, 'Collection', 'CollectionChildren.link()', 'child');
+              if (o.children.includes(c)) throw new BpyError('RuntimeError', `Collection '${c.name}' already in collection '${o.name}'`);
+              o.children.push(c);
+            },
+            unlink: (a) => {
+              o.children = o.children.filter((c) => c !== a[0]);
+            }
+          })
+      }
+    } satisfies Struct<Collection>,
+
+    Scene: {
+      props: {
+        ...idProps,
+        collection: { get: (o) => s.id(o.collection) },
+        camera: {
+          get: (o) => s.id(o.camera),
+          set: (o, v, p) => (o.camera = pointer(v, Obj, 'Object', p.what))
+        },
+        world: {
+          get: (o) => s.id(o.world),
+          set: (o, v, p) => (o.world = pointer(v, World, 'World', p.what))
+        },
+        render: { get: (o) => s.ref(o, 'RenderSettings') },
+        cursor: { get: (o) => s.ref(o, 'View3DCursor') },
+        unit_settings: { get: (o) => s.ref(o, 'UnitSettings') },
+        frame_current: integer('frameCurrent'),
+        frame_start: integer('frameStart'),
+        frame_end: integer('frameEnd')
+      },
+      methods: noCopy('Scene'),
+      lists: { objects: () => ids(s.blend.sceneObjects()) }
+    } satisfies Struct<Scene>,
+
+    RenderSettings: {
+      props: {
+        resolution_x: integer('resolutionX', 4),
+        resolution_y: integer('resolutionY', 4),
+        resolution_percentage: integer('resolutionPercentage'),
+        pixel_aspect_x: float('pixelAspectX', 1),
+        pixel_aspect_y: float('pixelAspectY', 1),
+        engine: choice('engine', ['BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'])
+      }
+    } satisfies Struct<Scene>,
+
+    // Kept for scripts that set them; Blender's glTF export does not read them
+    UnitSettings: {
+      props: {
+        system: choice('unitSystem', ['NONE', 'METRIC', 'IMPERIAL']),
+        system_rotation: choice('unitRotation', ['DEGREES', 'RADIANS']),
+        scale_length: float('unitScale', 1e-5, 1e5),
+        length_unit: choice('lengthUnit', ['ADAPTIVE', 'KILOMETERS', 'METERS', 'CENTIMETERS', 'MILLIMETERS', 'MICROMETERS', 'MILES', 'FEET', 'INCHES', 'THOU']),
+        mass_unit: choice('massUnit', ['ADAPTIVE', 'TONNES', 'KILOGRAMS', 'GRAMS', 'MILLIGRAMS', 'POUNDS', 'OUNCES']),
+        use_separate: flag('unitSeparate')
+      }
+    } satisfies Struct<Scene>,
+
+    View3DCursor: {
+      props: {
+        location: {
+          get: (_o, p) => s.math('Vector', s.blend.cursor, [p.ref, p.name]),
+          set: (_o, v) => (s.blend.cursor = vec3(v, ASSIGN))
+        }
+      }
+    } satisfies Struct<Scene>,
+
+    ViewLayer: {
+      props: { name: { get: (o) => o.name }, depsgraph: { get: () => s.ref(s.depsgraph, 'Depsgraph') } },
+      methods: { update: nothing },
+      lists: { objects: () => ids(s.blend.sceneObjects()) }
+    } satisfies Struct<ViewLayer>,
+
+    Depsgraph: { props: { scene: { get: () => s.id(s.blend.scene) }, view_layer: { get: () => s.ref(s.blend.viewLayer, 'ViewLayer') } }, methods: { update: nothing } },
+
+    BMesh: {
+      props: { is_wrapped: always(false), select_mode: always(['VERT']) },
+      methods: {
+        free: (o) => {
+          o.clear();
+          o.freed = true;
+        },
+        to_mesh: (o, a, kw) => {
+          const me = a[0] ?? kw.mesh;
+          if (!(me instanceof Mesh)) throw new BpyError('TypeError', 'to_mesh(mesh): expected a Mesh');
+          me.data = o.toMesh();
+        },
+        from_mesh: (o, a, kw) => {
+          const me = a[0] ?? kw.mesh;
+          if (!(me instanceof Mesh)) throw new BpyError('TypeError', 'from_mesh(mesh): expected a Mesh');
+          o.fromMesh(me.data);
+        },
+        from_object: (o, a) => {
+          const obj = a[0];
+          depsgraph(a[1]);
+          if (!(obj instanceof Obj) || !(obj.data instanceof Mesh)) throw new BpyError('TypeError', 'from_object(object, depsgraph): expected a mesh Object');
+          o.fromMesh(originals.has(obj) ? obj.data.data : evaluatedMesh(obj, obj.data));
+        },
+        normal_update: (o) => o.normalUpdate(),
+        clear: (o) => o.clear(),
+        copy: (o) => {
+          const c = new BMesh();
+          c.fromMesh(o.toMesh());
+          return s.ref(c, 'BMesh');
+        },
+        calc_volume: (o, a, kw) => bmVolume(o, bool(a[0] ?? kw.signed ?? false, 'signed')),
+        // The sequences bm.verts, bm.edges and bm.faces, named by the first argument
+        seq_new: (o, a) => {
+          const seq = str(a[0], 'seq');
+          o.lookup.delete(seq);
+          if (seq === 'verts') return s.elem(o.newVert(a[1] === undefined || a[1] === null ? [0, 0, 0] : vec3(a[1], 'verts.new(co)')));
+          const vs = Array.isArray(a[1]) ? a[1] : [];
+          if (!vs.every((v): v is BMVert => v instanceof BMVert)) throw new BpyError('TypeError', `${seq}.new(verts): expected a sequence of BMVert`);
+          if (seq === 'faces') return s.elem(o.newFace(vs));
+          const [p, q] = vs;
+          if (vs.length !== 2 || !p || !q) throw new BpyError('ValueError', 'edges.new(): sequence must have 2 vertices');
+          return s.elem(o.newEdge(p, q));
+        },
+        seq_len: (o, a) => bmSeq(o, a).size,
+        seq_item: (o, a) => {
+          const { all } = bmSeq(o, a);
+          if (!o.lookup.has(str(a[0], 'seq'))) throw new BpyError('IndexError', `BMElemSeq[index]: outdated internal index table, run ensure_lookup_table() first`);
+          const i = int(a[1], 'index');
+          const e = all[i < 0 ? all.length + i : i];
+          if (!e) throw new BpyError('IndexError', `BMElemSeq[index]: index ${i} out of range`);
+          return s.elem(e);
+        },
+        seq_all: (o, a) => elems(bmSeq(o, a).all),
+        seq_lookup: (o, a) => void o.lookup.add(str(a[0], 'seq')),
+        seq_index_update: (o, a) => bmSeq(o, a).all.forEach((e, i) => (e.index = i)),
+        seq_remove: (o, a) => {
+          const e = a[1];
+          if (e instanceof BMFace) o.killFace(e);
+          else if (e instanceof BMEdge) o.killEdge(e);
+          else if (e instanceof BMVert) o.killVert(e);
+          o.lookup.clear();
+        },
+        seq_get: (o, a) => {
+          const vs = Array.isArray(a[1]) ? a[1].filter((x): x is BMVert => x instanceof BMVert) : [];
+          const [p, q] = vs;
+          const hit = a[0] === 'faces' ? o.faceWithVerts(vs) : vs.length === 2 && p && q ? o.edgeBetween(p, q) : undefined;
+          return hit ? s.elem(hit) : a[2];
+        },
+        uv_layers: (o) => o.uvLayers,
+        uv_layer_new: (o, a) => {
+          const name = free(typeof a[0] === 'string' ? a[0] : 'UVMap', (n) => o.uvLayers.includes(n), 'UVMap');
+          for (const f of o.faces.all) bmUv(f, name);
+          return o.uvLayers.push(name) - 1;
+        }
+      }
+    } satisfies Struct<BMesh>,
+
+    BMVert: {
+      props: { ...elemProps, co: vector('co'), normal: { get: (o) => s.math('Vector', bmVertNormal(o)) } },
+      methods: { link_faces: (o) => elems(o.bm.facesOfVert(o)), link_edges: (o) => elems(o.bm.edgesOfVert(o)), copy_from: nothing }
+    } satisfies Struct<BMVert>,
+
+    BMEdge: {
+      props: {
+        ...elemProps,
+        verts: { get: (o) => elems([o.v1, o.v2]) },
+        smooth: flag('smooth'),
+        seam: flag('seam'),
+        is_boundary: { get: (o) => o.bm.facesOfEdge(o).length === 1 },
+        is_manifold: { get: (o) => o.bm.facesOfEdge(o).length === 2 },
+        is_wire: { get: (o) => o.bm.facesOfEdge(o).length === 0 }
+      },
+      methods: {
+        link_faces: (o) => elems(o.bm.facesOfEdge(o)),
+        other_vert: (o, a) => (a[0] === o.v1 ? s.elem(o.v2) : a[0] === o.v2 ? s.elem(o.v1) : null),
+        calc_length: (o) => length(sub(o.v1.co, o.v2.co))
+      }
+    } satisfies Struct<BMEdge>,
+
+    BMFace: {
+      props: {
+        ...elemProps,
+        verts: { get: (o) => elems(o.verts) },
+        normal: {
+          get: (o, p) => s.math('Vector', o.normal.map(f32), [p.ref, p.name]),
+          set: (o, v) => (o.normal = vec3(v, ASSIGN))
+        },
+        smooth: flag('smooth'),
+        material_index: integer('materialIndex')
+      },
+      methods: {
+        edges: (o) => elems(o.bm.faceEdges(o)),
+        calc_center_median: (o) => s.math('Vector', faceCenter(o).map(f32)),
+        calc_center_bounds: (o) =>
+          s.math(
+            'Vector',
+            [0, 1, 2].map((k) => {
+              const xs = o.verts.map((v) => at(v.co, k));
+              return f32((Math.min(...xs) + Math.max(...xs)) / 2);
+            })
+          ),
+        calc_area: (o) => faceArea(o),
+        normal_update: (o) => {
+          o.normal = o.bm.calcNormal(o);
+        },
+        normal_flip: (o) => o.bm.reverseFace(o),
+        copy_from: nothing
+      }
+    } satisfies Struct<BMFace>,
+
+    BMLoop: {
+      props: {
+        vert: {
+          get: (o, p) => {
+            const v = o.verts[p.i] ?? o.verts[0];
+            return v && s.elem(v);
+          }
+        },
+        face: { get: (o) => s.elem(o) },
+        index
+      }
+    } satisfies Struct<BMFace>,
+
+    BMLoopUV: { props: { uv: uv((o, j) => bmUv(o, o.bm.uvLayers[j] ?? 'UVMap')) } } satisfies Struct<BMFace>
+  };
+  return { ...tables, ...Object.fromEntries([...MODIFIERS.keys()].map((type) => [modifierClass(type), { props: modifierProps(s, type) }])) };
+}
+
+// Blender's data, read and changed ------------------------------------------------------------------------------------
+
+/** The property of an item an object holds, such as a spline of a curve */
+function ofItem<T, X>(of: (o: T, p: Place) => X | undefined, prop: Prop<X>): Prop<T> {
+  return {
+    get: (o, p) => {
+      const x = of(o, p);
+      return x && prop.get(x, p);
+    },
+    set: (o, v, p) => {
+      const x = of(o, p);
+      if (x) prop.set?.(x, v, p);
+    }
+  };
+}
+const spline = (o: Curve, p: Place): Spline | undefined => o.splines[p.i];
+const bezierPoint = (o: Curve, p: Place): BezierPoint | undefined => o.splines[p.i]?.bezierPoints[p.j];
+const splinePoint = (o: Curve, p: Place): SplinePoint | undefined => o.splines[p.i]?.points[p.j];
+const HANDLES: HandleType[] = ['FREE', 'AUTO', 'VECTOR', 'ALIGNED'];
+
+/** The class of a socket, but for the variants a unit or a range gives a number's */
+const SOCKETS: Record<string, string | undefined> = { RGBA: 'Color', VALUE: 'Float', INT: 'Int', BOOLEAN: 'Bool', VECTOR: 'Vector', STRING: 'String', SHADER: 'Shader' };
+const socketType = (k: SocketType | undefined): string => `NodeSocket${SOCKETS[k?.t ?? ''] ?? ''}`;
+
+const edgeVerts = (o: Mesh, p: Place): number[] => [at(o.data.edges, p.i * 2), at(o.data.edges, p.i * 2 + 1)];
+
+/** select of a mesh's vertex, edge or face */
+function selected(kind: 'vert' | 'edge' | 'face'): Prop<Mesh> {
+  return {
+    get: (o, p) => o.data.select?.[kind][p.i] ?? true,
+    set: (o, v, p) => {
+      const d = o.data;
+      const all = (n: number) => Array.from({ length: n }, () => true);
+      d.select ??= { vert: all(d.vertCount), edge: all(d.edges.length / 2), face: all(d.faceCount) };
+      d.select[kind][p.i] = bool(v, p.what);
+    }
+  };
+}
+
+interface Column {
+  get(me: MeshData): number[] | boolean[];
+  set?(me: MeshData, v: number[]): void;
+}
+/** What foreach_get and foreach_set reach of a mesh */
+const COLUMNS = {
+  vertices: {
+    co: {
+      get: (me) => me.co,
+      set: (me, v) => (me.co = v.map(f32))
+    }
+  },
+  edges: {
+    vertices: {
+      get: (me) => me.edges,
+      set: (me, v) => {
+        me.edges = v.map(Math.trunc);
+        while (me.sharpEdge.length < me.edges.length / 2) me.sharpEdge.push(false);
+      }
+    }
+  },
+  polygons: {
+    use_smooth: {
+      get: (me) => me.sharpFace.map((x) => !x),
+      set: (me, v) => (me.sharpFace = v.map((x) => !x))
+    },
+    material_index: {
+      get: (me) => me.materialIndex,
+      set: (me, v) => (me.materialIndex = v.map(Math.trunc))
+    },
+    loop_start: { get: (me) => me.loopStart },
+    loop_total: { get: (me) => me.loopTotal },
+    vertices: { get: (me) => me.loopVert }
+  },
+  loops: { vertex_index: { get: (me) => me.loopVert } }
+} satisfies Record<string, Record<string, Column>>;
+
+/** Mesh.from_pydata, as Blender's Python does it: vertices, edges, faces, then the edges the faces need */
+function fromPydata(me: MeshData, verts: unknown, edges: unknown, faces: unknown, shadeFlat: boolean): void {
+  const list = (v: unknown, what: string): unknown[] => {
+    if (v === undefined || v === null) return [];
+    if (!Array.isArray(v)) throw new BpyError('TypeError', `from_pydata(): ${what} must be a sequence`);
+    return v;
+  };
+  const [vs, es, fs] = [list(verts, 'vertices'), list(edges, 'edges'), list(faces, 'faces')];
+  for (const v of vs) me.co.push(...vec3(v, ASSIGN));
+  for (const e of es) {
+    if (!Array.isArray(e) || e.length !== 2) throw new BpyError('ValueError', 'from_pydata(): each edge must be two indices');
+    me.edges.push(int(e[0], 'edges'), int(e[1], 'edges'));
+    me.sharpEdge.push(false);
+  }
+  me.addFaces(
+    fs.map((f) => {
+      if (!Array.isArray(f)) throw new BpyError('TypeError', 'from_pydata(): each face must be a sequence of indices');
+      return f.map((x) => int(x, 'faces'));
+    })
+  );
+  if (shadeFlat) me.sharpFace = me.sharpFace.map(() => true);
+  if (fs.length) me.calcEdges();
+}
+
+function validate(me: MeshData): boolean {
+  const bad = (v: number) => v < 0 || v >= me.vertCount;
+  if (me.loopVert.some(bad) || me.edges.some(bad)) throw unsupported('Mesh.validate() on a mesh with indices out of range', 'Fix the indices given to from_pydata.');
+  return false;
+}
+
+/** Gives a mesh another's geometry and materials: what a mesh made from an object has of it */
+function copyMesh(from: Mesh, to: Mesh): Mesh {
+  to.data = from.data.copy();
+  to.materials = [...from.materials];
+  return to;
+}
+
+/** Gives a slot a material, in the object or its data as the slot links */
+function setSlot(o: Obj, data: Mesh, i: number, m: Material | null): void {
+  (o.slotLink[i] === 'OBJECT' ? o.slotMaterial : data.materials)[i] = m;
+}
+
+/** The object's bounding box size in its own axes, before scale */
+function boundsSize(o: Obj): number[] {
+  if (!(o.data instanceof Mesh) || !o.data.data.vertCount) return [0, 0, 0];
+  const { co } = evaluatedMesh(o, o.data);
+  const min = [Infinity, Infinity, Infinity];
+  const max = [-Infinity, -Infinity, -Infinity];
+  co.forEach((x, i) => {
+    min[i % 3] = Math.min(at(min, i % 3), x);
+    max[i % 3] = Math.max(at(max, i % 3), x);
+  });
+  return max.map((x, i) => x - at(min, i));
+}
+
+function allObjects(c: Collection): Set<Obj> {
+  return new Set([...c.objects, ...c.children.flatMap((k) => [...allObjects(k)])]);
+}
+
+function polygonArea(vs: Vec3[]): number {
+  let n: Vec3 = [0, 0, 0];
+  vs.forEach((p, i) => (n = add(n, cross(p, vs[(i + 1) % vs.length] ?? p))));
+  return length(n) / 2;
+}
+
+function bmUv(f: BMFace, layer: string): number[] {
+  let uv = f.uv.get(layer);
+  if (!uv) {
+    uv = Array.from({ length: f.verts.length * 2 }, () => 0);
+    f.uv.set(layer, uv);
+  }
+  return uv;
+}
+
+/** The sum of the normals of the faces around a vertex, as they were last computed */
+function bmVertNormal(v: BMVert): number[] {
+  return normalize(v.bm.facesOfVert(v).reduce<Vec3>((n, f) => add(n, f.normal), [0, 0, 0])).map(f32);
+}
+
+function bmVolume(bm: BMesh, signed: boolean): number {
+  let v = 0;
+  for (const f of bm.faces.all) {
+    const [a, ...rest] = f.verts.map((x) => x.co);
+    if (!a) continue;
+    for (let i = 0; i + 1 < rest.length; i++) {
+      const b = rest[i] ?? a;
+      const c = rest[i + 1] ?? a;
+      v += (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6;
+    }
+  }
+  return signed ? v : Math.abs(v);
+}
+
+/** The settings of every node type (shader-nodes.json): each node answers those of its own type */
+function nodeSettings(): Props<ShaderNode> {
+  const names = new Set(Object.values(NODE_TYPES).flatMap((k) => Object.keys(k?.props ?? {})));
+  return Object.fromEntries(
+    [...names].map((k): [string, Prop<ShaderNode>] => [
+      k,
+      {
+        get: (o) => {
+          if (!o.props.has(k)) throw missing(o.idname, k);
+          const v = o.props.get(k);
+          return typeof v === 'number' || typeof v === 'string' || typeof v === 'boolean' ? v : null;
+        },
+        set: (o, v, { what }) => {
+          const p = o.kind.props[k];
+          if (!p) throw missing(o.idname, k);
+          o.props.set(k, p.t === 'enum' ? enumOf(v, p.items ?? [], ASSIGN) : p.t === 'bool' ? bool(v, what) : p.t === 'int' ? int(v, what) : f32(num(v, what)));
+        }
+      }
+    ])
+  );
+}
+
+/** Blender keeps a color ramp's stops in order of position */
+const sortStops = (stops: RampStop[]) => stops.sort((a, b) => a.position - b.position);
+
+/** The color a ramp gives at a position, as a new stop there takes it */
+function rampColor(stops: RampStop[], p: number): number[] {
+  const after = stops.findIndex((x) => x.position >= p);
+  const b = stops[after];
+  const a = stops[after - 1];
+  if (!b) return [...(stops.at(-1)?.color ?? [0, 0, 0, 1])];
+  if (!a || b.position === a.position) return [...b.color];
+  const t = (p - a.position) / (b.position - a.position);
+  return a.color.map((c, k) => f32(c + ((b.color[k] ?? 0) - c) * t));
+}
+
+// Modifiers -----------------------------------------------------------------------------------------------------------
+
+/** Blender's class of a modifier type */
+const modifierClass = (type: string): string => `${{ SUBSURF: 'Subsurf', SIMPLE_DEFORM: 'SimpleDeform', EDGE_SPLIT: 'EdgeSplit' }[type] ?? type.charAt(0) + type.slice(1).toLowerCase()}Modifier`;
+
+/** A modifier's properties: its name and switches, and the settings of its type (modifier-rna.json) */
+function modifierProps(s: Session, type: string): Props<Modifier> {
+  const t = modifierClass(type);
+  const kept = (value: boolean): Prop<unknown> => ({ get: () => value, set: () => undefined });
+  const props: Props<Modifier> = {
+    name: {
+      get: (o) => o.name,
+      set: (o, v, p) => (o.name = str(v, p.what))
+    },
+    type: { get: (o) => o.type },
+    show_viewport: flag('showViewport'),
+    show_render: flag('showRender'),
+    show_in_editmode: kept(true),
+    show_on_cage: kept(false),
+    show_expanded: kept(true)
+  };
+  const unchangeable = MODIFIERS.get(type)?.fixed ?? {};
+  for (const [k, p] of Object.entries(MODIFIER_RNA[type] ?? {})) {
+    props[k] = {
+      get: (o, { ref }) => {
+        const v = o.settings.get(k);
+        if (v instanceof ID) return s.id(v);
+        if (!Array.isArray(v) || p.flag) return v;
+        return s.math(p.t === 'float' && v.length === 3 ? 'Vector' : 'Array', p.t === 'bool' ? v.map((x) => x === true) : v.map(Number), [ref, k]);
+      },
+      set: (o, raw, { what }) => {
+        const v = modifierValue(p, raw, what);
+        if (v instanceof Obj && v.modifiers.includes(o)) throw new BpyError('TypeError', `${what} ID type does not support assignment to itself`);
+        const hint = unchangeable[k];
+        if (hint !== undefined && (v instanceof ID || JSON.stringify(v) !== JSON.stringify(p.d))) throw unsupported(`${t}.${k} other than ${JSON.stringify(p.d)}`, hint);
+        o.settings.set(k, v);
+        // Simple Deform keeps one value for its angle (twist, bend) and its factor (taper, stretch)
+        if (type === 'SIMPLE_DEFORM' && (k === 'angle' || k === 'factor')) o.settings.set(k === 'angle' ? 'factor' : 'angle', v);
+      }
+    };
+  }
+  return props;
+}
+
+/** A value for a modifier setting, checked and stored as Blender stores it */
+function modifierValue(p: PropRna, v: unknown, what: string): unknown {
+  const clamp = (x: number) => Math.min(p.max ?? Infinity, Math.max(p.min ?? -Infinity, x));
+  if (Array.isArray(p.d) && !p.flag) {
+    const n = p.d.length;
+    if (p.t === 'bool') {
+      return sequence(v, n, ASSIGN).map((x) => bool(x, what));
+    }
+    return floats(v, n, ASSIGN).map((x) => (p.t === 'int' ? Math.trunc(clamp(x)) : f32(clamp(x))));
+  }
+  switch (p.t) {
+    case 'bool':
+      return bool(v, what);
+    case 'int':
+      return clamp(int(v, what));
+    case 'float':
+      return f32(clamp(num(v, what)));
+    case 'str':
+      return str(v, what);
+    case 'enum': {
+      const items = p.items ?? [];
+      return p.flag ? [...new Set((Array.isArray(v) ? v : []).map((x) => enumOf(x, items, ASSIGN)))].sort() : enumOf(v, items, ASSIGN);
+    }
+    case 'ptr':
+      if (v === null || (p.fixed === 'Object' && v instanceof Obj) || (p.fixed === 'Collection' && v instanceof Collection)) return v;
+      throw new BpyError('TypeError', `${what} expected a ${p.fixed ?? 'ID'} type, not ${pyType(v)}`);
+  }
+}

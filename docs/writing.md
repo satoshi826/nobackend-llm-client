@@ -42,6 +42,7 @@ Natural mainland UI wording, full-width punctuation, and a half-width space betw
 | API キー | API key | API 密钥 |
 | キー金庫 | key vault | 密钥保险库 |
 | モデル | model | 模型 |
+| AI（3D の画面で LLM を指すとき。3D モデルと紛れるため） | AI (for the LLM, in a 3D screen, where "model" reads as a 3D model) | AI（在 3D 界面中指 LLM，以免与 3D 模型混淆） |
 | スキル | skill | 技能 |
 | ファイル | file | 文件 |
 | 添付 | attach / attachment | 附件 |

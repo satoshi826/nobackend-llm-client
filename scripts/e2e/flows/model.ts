@@ -474,6 +474,123 @@ export const sceneTogether: Flow = {
   }
 };
 
+/** A post turned a quarter, a sign fixed to it two meters along its own X, and a stone apart from both */
+const POST = boxScene([['Post', [0, 0.5, 0], [1, 1, 1], 0], ['Sign', [2, 0, 0], [1, 1, 1], 1], ['Stone', [2, 0.5, 0], [1, 1, 1], 0]], [WOOD, CLOTH])
+  .replace('"nodes":[0,1,2]', '"nodes":[0,2]')
+  .replace('"name":"Post",', `"name":"Post","rotation":[0,${Math.SQRT1_2},0,${Math.SQRT1_2}],"children":[1],`);
+
+export const sceneDrag: Flow = {
+  name: 'scene-drag',
+  draws3d: true,
+  label:
+    'an object, one fixed to it and one apart are chosen together and dragged by the gizmo: moved along X, those apart go the same way by as much; turned, they turn; and the fixed one stays where it was on its parent → each drag is one step of undo',
+  async run({ page, url }) {
+    await page.goto(url);
+    await addVenice(page);
+    await send(page, `#call write_file ${JSON.stringify({ path: '/user/post/scene.gltf', content: POST })}`);
+    await settled(page);
+    await unfoldChanges(page);
+    await latest(page).getByRole('button', { name: 'Open post/scene.gltf' }).click();
+    const pane = page.getByRole('complementary', { name: 'File' });
+    await pane.getByRole('button', { name: 'Edit', exact: true }).click();
+    const editor = pane.getByRole('region', { name: '3D scene editor' });
+    const view = editor.getByRole('application');
+    await view.waitFor({ timeout: 60_000 });
+    const objects = editor.getByRole('list', { name: 'Objects' });
+    const show = async (name: string) => {
+      const body = editor.locator(`div[aria-label="${name}"]`);
+      if (!(await body.isVisible())) await editor.getByRole('button', { name, exact: true }).click();
+      await body.waitFor();
+      return body;
+    };
+    const press = async (name: string, more = false) => {
+      await show('Scene');
+      const closed = objects.locator('button[aria-expanded="false"]');
+      while ((await closed.count()) > 0) await closed.first().click();
+      await objects.getByRole('button', { name: new RegExp(`^${name}( Parent: .*)?$`) }).click(more ? { modifiers: ['Shift'] } : {});
+      // Choosing turns a narrow pane from the list to the object: the next press waits for that
+      await show('Object');
+    };
+    const chooseAll = async () => {
+      await press('Post');
+      await press('Sign', true);
+      await press('Stone', true);
+    };
+    /** Each object's position and rotation, as the panel has them */
+    const places = async () => {
+      const all: Record<string, number[]> = {};
+      for (const name of ['Post', 'Sign', 'Stone']) {
+        await press(name);
+        const panel = await show('Object');
+        const values: number[] = [];
+        all[name] = values;
+        for (const value of ['Position', 'Rotation']) for (const axis of 'XYZ') values.push(Number(await panel.getByRole('slider', { name: `${value} ${axis}`, exact: true }).getAttribute('aria-valuenow')));
+      }
+      await chooseAll();
+      return all;
+    };
+    /** Where the view draws a handle's own color: the tip of X's arrow (the rightmost red), the front of Y's ring (the lowest green) */
+    const handle = async (axis: 'X' | 'Y') => {
+      await page.waitForTimeout(300);
+      const box = await view.boundingBox();
+      if (!box) throw new Error('No view');
+      const picture = (await page.screenshot({ clip: box, scale: 'css' })).toString('base64');
+      const at = await page.evaluate(
+        async ({ picture, axis }) => {
+          const channel = axis === 'X' ? 0 : 1;
+          const image = await createImageBitmap(new Blob([Uint8Array.from(atob(picture), (c) => c.charCodeAt(0))], { type: 'image/png' }));
+          const g = new OffscreenCanvas(image.width, image.height).getContext('2d');
+          if (!g) return null;
+          g.drawImage(image, 0, 0);
+          const { data } = g.getImageData(0, 0, image.width, image.height);
+          const found: [number, number][] = [];
+          for (let i = 0; i < data.length; i += 4) if ([0, 1, 2].every((c) => (c === channel ? (data[i + c] ?? 0) > 235 : (data[i + c] ?? 255) < 25))) found.push([(i / 4) % image.width, Math.floor(i / 4 / image.width)]);
+          if (found.length === 0) return null;
+          return axis === 'X' ? found.reduce((a, b) => (b[0] > a[0] ? b : a)) : found.at(-1);
+        },
+        { picture, axis }
+      );
+      if (!at) throw new Error('The gizmo is not in the view');
+      return { x: box.x + at[0] - (axis === 'X' ? 3 : 0), y: box.y + at[1] };
+    };
+    const drag = async (from: { x: number; y: number }, by: { x: number; y: number }) => {
+      await page.mouse.move(from.x, from.y);
+      await page.mouse.down();
+      await page.mouse.move(from.x + by.x, from.y + by.y, { steps: 8 });
+      await page.mouse.up();
+    };
+    const near = (a: number[] = [], b: number[] = [], by = 0.02) => a.length === b.length && a.every((v, i) => Math.abs(v - (b[i] ?? NaN)) <= by);
+    const minus = (a: number[] = [], b: number[] = []) => a.map((v, i) => v - (b[i] ?? 0));
+    const check = (ok: boolean, what: string, all: unknown) => {
+      if (!ok) throw new Error(`${what}: ${JSON.stringify(all)}`);
+    };
+
+    await chooseAll();
+    const start = await places();
+    await editor.getByRole('button', { name: 'Move', exact: true }).click();
+    await drag(await handle('X'), { x: 60, y: 0 });
+    const moved = await places();
+    const by = minus(moved.Post, start.Post);
+    check((by[0] ?? 0) !== 0 && near(by.slice(1), [0, 0, 0, 0, 0]), 'Dragged along X, the post did not move along X alone', { start, moved });
+    check(near(minus(moved.Stone, start.Stone), by), 'The stone did not move as the post did', { start, moved });
+    check(near(moved.Sign, start.Sign), 'The sign moved on the post that carries it', { start, moved });
+    await editor.getByRole('button', { name: 'Undo' }).click();
+    check(Object.entries(await places()).every(([k, v]) => near(v, start[k])), 'One undo did not take the move back', start);
+
+    await chooseAll();
+    await editor.getByRole('button', { name: 'Rotate', exact: true }).click();
+    await drag(await handle('Y'), { x: 40, y: 0 });
+    const turned = await places();
+    const angle = minus(turned.Stone, start.Stone)[4] ?? 0;
+    check(Math.abs(angle) > 5, 'Dragged on the Y ring, the stone did not turn', { start, turned });
+    const middle = (all: Record<string, number[]>) => [0, 1, 2].map((i) => ((all.Post?.[i] ?? NaN) + (all.Stone?.[i] ?? NaN)) / 2);
+    check(near(middle(turned), middle(start)) && !near(turned.Post?.slice(0, 3), start.Post?.slice(0, 3)), 'The post and the stone did not turn about their middle', { start, turned });
+    check(near(turned.Sign, start.Sign), 'The sign turned on the post that carries it', { start, turned });
+    await editor.getByRole('button', { name: 'Undo' }).click();
+    check(Object.entries(await places()).every(([k, v]) => near(v, start[k])), 'One undo did not take the turn back', start);
+  }
+};
+
 /**
  * Compares two .gltf files by what they set: leaves out where the numbers of the arrays and pictures are, and what glTF
  * says is so when it is not said, both of which the writer may put its own way

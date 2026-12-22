@@ -347,9 +347,11 @@ export class EditorStore {
 
   private async place(asset: string, model: ReadModel): Promise<void> {
     if (model.animation) await this.loadAnimator();
-    // Its clips join the scene's, with what they do to its objects (its camera is not taken)
+    // Its camera and sun are not taken, nor what is fixed to them
+    const roots = model.roots.filter((id) => model.objects[id]?.fixedTo === null);
+    // Its clips join the scene's, with what they do to its objects and materials
     const clips = (model.animation?.clips ?? []).flatMap((c) => {
-      const tracks = c.tracks.filter((t) => 'object' in t.target);
+      const tracks = c.tracks.filter((t) => 'object' in t.target || 'material' in t.target);
       return tracks.length > 0 || c.others.length > 0 ? [{ ...c, tracks }] : [];
     });
     await this.models.add(asset, model.asset);
@@ -359,14 +361,14 @@ export class EditorStore {
       ...s,
       assets: [...s.assets, asset],
       objects: { ...s.objects, ...model.objects },
-      roots: [...s.roots, ...model.roots],
+      roots: [...s.roots, ...roots],
       materials: { ...s.materials, ...model.materials },
       animation: clips.length > 0 ? { ...s.animation, clips: [...s.animation.clips, ...clips] } : s.animation,
       // The first thing in an empty scene is framed
       camera: empty ? this.frameModel(model) : s.camera
     }));
     if (empty) this.view.value = this.state.camera;
-    this.select(model.roots[0] ?? null);
+    this.select(roots[0] ?? null);
   }
 
   private frameModel(model: ReadModel): CameraState {

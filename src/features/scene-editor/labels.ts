@@ -2,7 +2,8 @@
 // user about a value changed elsewhere
 import type { Owner } from '../../lib/scene/merge';
 import type { ChangeKind } from '../../lib/scene/turn';
-import type { Ease, ObjectPath } from '../../lib/scene/model';
+import { TEXTURE_VALUES, type Ease, type TextureValue, type TrackTarget } from '../../lib/scene/model';
+import { isOneOf } from '../../lib/parse';
 import type { IconSpec } from './core/editor';
 import { ICONS } from './icons';
 import { t } from './texts';
@@ -13,11 +14,9 @@ type Key = Parameters<typeof t>[0];
 export const EASE_NAMES = { linear: 'anim.linear', step: 'anim.step', in: 'anim.easeIn', out: 'anim.easeOut', inOut: 'anim.easeInOut', spline: 'anim.spline' } as const satisfies Record<Ease, Key>;
 export const EASE_ICONS = { linear: ICONS.easeLinear, step: ICONS.easeStep, in: ICONS.easeIn, out: ICONS.easeOut, inOut: ICONS.easeInOut, spline: ICONS.easeSpline } as const satisfies Record<Ease, IconSpec>;
 
-export const OBJECT_PATH_NAMES = { translation: 'object.position', rotation: 'object.rotation', scale: 'object.scale', weights: 'morph' } as const satisfies Record<ObjectPath, Key>;
-
 const FIELDS: Record<Owner['kind'], Partial<Record<string, Key>>> = {
   object: {
-    translation: 'object.position', rotation: 'object.rotation', scale: 'object.scale', materials: 'panel.material', visible: 'object.visible', weights: 'morph', morphs: 'morph', skin: 'skin', facts: 'other',
+    translation: 'object.position', rotation: 'object.rotation', scale: 'object.scale', materials: 'panel.material', visible: 'object.visible', weights: 'morph', morphs: 'morph', skin: 'skin', facts: 'other', fixedTo: 'object.fixedTo',
     light: 'light.kind', 'light.color': 'light.color', 'light.intensity': 'light.intensity', 'light.range': 'light.range', 'light.innerCone': 'light.innerCone', 'light.outerCone': 'light.outerCone',
     lens: 'panel.camera', 'lens.fovY': 'camera.focalLength', 'lens.near': 'lens.near', 'lens.far': 'lens.far', 'lens.halfWidth': 'lens.width', 'lens.halfHeight': 'lens.height'
   },
@@ -27,7 +26,7 @@ const FIELDS: Record<Owner['kind'], Partial<Record<string, Key>>> = {
     roughness: 'material.roughness',
     transmission: 'material.transmission',
     ior: 'material.ior',
-    thickness: 'material.solid',
+    thickness: 'material.thickness',
     attenuationColor: 'material.tint',
     attenuationDistance: 'material.tintDistance',
     dispersion: 'material.dispersion',
@@ -65,6 +64,44 @@ const FIELDS: Record<Owner['kind'], Partial<Record<string, Key>>> = {
   animation: {},
   file: { scenes: 'file.scenes', unused: 'file.unused', facts: 'other' }
 };
+
+const TEXTURES: Partial<Record<string, Key>> = {
+  baseColorTexture: 'texture.baseColorTexture',
+  metallicRoughnessTexture: 'texture.metallicRoughnessTexture',
+  normalTexture: 'texture.normalTexture',
+  occlusionTexture: 'texture.occlusionTexture',
+  emissiveTexture: 'texture.emissiveTexture',
+  transmissionTexture: 'material.transmission',
+  thicknessTexture: 'material.thickness',
+  clearcoatTexture: 'material.clearcoat',
+  clearcoatRoughnessTexture: 'material.clearcoatRoughness',
+  sheenColorTexture: 'material.sheen',
+  sheenRoughnessTexture: 'material.sheenRoughness',
+  specularTexture: 'material.specular',
+  specularColorTexture: 'material.specularColor',
+  anisotropyTexture: 'material.anisotropy',
+  iridescenceTexture: 'material.iridescence',
+  iridescenceThicknessTexture: 'material.iridescenceThickness',
+  diffuseTransmissionTexture: 'material.diffuseTransmission',
+  diffuseTransmissionColorTexture: 'material.diffuseTransmissionColor'
+};
+/** What a material's texture is for, by the file's name for it (that name, for one the editor does not know) */
+export function textureName(slot: string): string {
+  const key = TEXTURES[slot];
+  return key ? t(key) : slot;
+}
+const TEXTURE_NAMES = { offset: 'anim.uvOffset', rotation: 'anim.uvRotation', scale: 'anim.uvScale', strength: 'anim.textureStrength' } as const satisfies Record<TextureValue, Key>;
+
+/** A value a track animates, as its panel names it */
+export function targetName(target: TrackTarget): string {
+  if ('object' in target && target.path === 'weights') return t('anim.morph');
+  const [kind, field] =
+    'object' in target ? (['object', target.path] as const) : 'material' in target ? (['material', target.path] as const) : 'camera' in target ? (['camera', target.camera] as const) : (['sun', target.sun] as const);
+  const key = FIELDS[kind][field];
+  if (key) return t(key);
+  const [slot = '', value = ''] = field.split('.');
+  return isOneOf(TEXTURE_VALUES, value) ? t('anim.ofTexture', { texture: textureName(slot), value: t(TEXTURE_NAMES[value]) }) : field;
+}
 
 const OWNERS: Record<Exclude<Owner['kind'], 'object' | 'material'>, Key> = {
   camera: 'camera.shot',

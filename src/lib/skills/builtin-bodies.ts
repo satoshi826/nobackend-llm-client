@@ -1,7 +1,8 @@
-// The built-in skills' bodies (their names and descriptions: builtin.ts, messages.ts), translated, and their worked
-// examples (code, not translated). Only a skill that is read needs its body, so this module is not in the first
+// The built-in skills' bodies (their names and descriptions: builtin.ts, messages.ts), translated, their worked
+// examples (code) and the other files of their folders, both not translated. Only a skill that is read needs them, so this module is not in the first
 // screen: the skills feature loads it once the screen is there, before a reply is made (laterDataLoaded)
 import { defineMessages } from '../i18n';
+import type { BuiltinFile } from './builtin';
 
 const t = defineMessages(
   {
@@ -335,10 +336,15 @@ else {
 </script>
 ${FENCE}`;
 
-/** A built-in skill's body, in the current language */
-export function builtinBody(name: string): string {
-  if (name === 'skill-creator') return t('creator.body');
-  if (name === 'page-api') return `${t('pageApi.body')}\n\n${PAGE_API_EXAMPLE}`;
-  if (name === 'scene-3d') return t('scene3d.body');
-  return '';
+/** What a built-in skill holds: its body in the current language, and the other files of its folder, in English only */
+interface BuiltinContent {
+  body: () => string;
+  files?: BuiltinFile[];
 }
+
+/** By the skill's name */
+export const BUILTIN_CONTENTS: Record<string, BuiltinContent> = {
+  'skill-creator': { body: () => t('creator.body') },
+  'page-api': { body: () => `${t('pageApi.body')}\n\n${PAGE_API_EXAMPLE}` },
+  'scene-3d': { body: () => t('scene3d.body') }
+};

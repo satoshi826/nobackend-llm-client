@@ -3,17 +3,18 @@ import type { RefObject, TargetedEvent } from 'preact';
 import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 import { memo } from 'preact/compat';
 import { showToast } from '../../../state/ui';
-import type { Skill } from '../../../lib/db/schema';
+import { textBytes, type Skill } from '../../../lib/db/schema';
 import { DESCRIPTION_MAX, type SkillDraft } from '../../../lib/skills/skill';
 import { NAME_MAX } from '../../../lib/skills/files';
 import { askConfirm } from '../../../components/ConfirmDialog';
 import { Button, Chevron, Collapse, EmptyState, HelpTip, Icon, IconButton, MoreMark, ScrollArea, TextArea, TextField, Checkbox, cx, useBatches, useInPlace } from '../../../components/ui';
-import { skillSettings, builtinSkills, downloadSkill, removeSkill, saveImported, saveSkill, setBuiltinEnabled, setModelInvocable, skills } from '../state';
+import { skillSettings, builtinFilesOf, builtinSkills, downloadSkill, removeSkill, saveImported, saveSkill, setBuiltinEnabled, setModelInvocable, skills } from '../state';
 import { listSkillFiles } from '../../../lib/db/skills';
 import { readSkillSources, type ImportSource, type SkillPackage } from '../../../lib/skills/package';
 import { droppedSources, pickedSources } from '../sources';
 import { SkillFiles, type DraftFile } from './SkillFiles';
 import { ImportReview } from './ImportReview';
+import { FileRow } from '../../../components/FileRow';
 import { t } from '../messages';
 import { messageOf } from '../../../lib/parse';
 
@@ -104,6 +105,7 @@ function SkillEditor({ skill, area, onDone }: { skill?: Skill; area: RefObject<H
 /** Built-in skills (read-only; can only be turned on/off) */
 function BuiltinRow({ s }: { s: Skill }) {
   const on = !skillSettings.value.value.disabledBuiltinSkills.includes(s.name);
+  const files = builtinFilesOf(s.id) ?? [];
   const [open, setOpen] = useState(false);
   return (
     <li class="rounded-lg border border-line p-3">
@@ -126,6 +128,16 @@ function BuiltinRow({ s }: { s: Skill }) {
           </div>
           <Collapse open={open} class="pt-2">
             <pre class="max-h-64 overflow-auto rounded-lg bg-sunken p-2 text-xs leading-5 whitespace-pre-wrap">{s.body}</pre>
+            {files.length > 0 && (
+              <section class="mt-2 space-y-1" aria-label={t('files.title')}>
+                <h5 class="text-xs font-semibold text-muted">{t('files.title')}</h5>
+                <ul class="divide-y divide-line rounded-xl border border-line bg-glass">
+                  {files.map((f) => (
+                    <FileRow key={f.path} path={f.path} bytes={textBytes(f.text)} text={async () => f.text} />
+                  ))}
+                </ul>
+              </section>
+            )}
           </Collapse>
         </div>
       </div>

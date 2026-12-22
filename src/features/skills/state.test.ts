@@ -1,12 +1,14 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { db } from '../../lib/db/schema';
+import { db, textBytes } from '../../lib/db/schema';
+import { BUILTIN_CONTENTS } from '../../lib/skills/builtin-bodies';
+import { cleanSkillPath, skillFilesProblem } from '../../lib/skills/files';
 import { readSkillSources } from '../../lib/skills/package';
 import { zip } from '../../lib/zip';
-import { allSkills, builtinSkills, loadSkills, readSkillFile, reviewImport, saveImported, saveSkill, skillFileList, skills } from './state';
+import { allSkills, builtinSkills, filesOf, loadSkills, readSkillFile, reviewImport, saveImported, saveSkill, skillFileList, skills } from './state';
 import { saveSettings } from '../../state/settings';
 import { loadLaterData } from '../../state/lifecycle';
-import { contributedDynamicTools, type ToolProviderContext } from '../../state/tool-registry';
+import { contributedDynamicTools, contributedTools, type ToolProviderContext } from '../../state/tool-registry';
 import type { Conversation, MessageRecord } from '../../lib/db/schema';
 import type { ModelInfo } from '../../lib/providers/types';
 import { toDefinition, type ToolContext } from '../../lib/tools/types';
@@ -54,7 +56,6 @@ describe('skills brought in, and their files for the tools', () => {
     expect(png.type).toBe('image/png');
     expect(await readSkillFile(s.id, 'nope.md')).toBeUndefined();
     await expect(readSkillFile(s.id, '../x')).rejects.toThrow();
-    expect(await skillFileList('builtin:skill-creator')).toEqual([]);
   });
 
   it('reviews an update: the existing skill, files added, changed, the same and removed; saving replaces them all', async () => {
@@ -142,5 +143,28 @@ describe('built-in skills', () => {
       await saveSettings({ pageApi: false });
     }
     expect(names()).not.toContain('page-api');
+  });
+
+  it("lists a built-in skill's other files when it is loaded, and lets tools read them and change none", async () => {
+    await loadLaterData();
+    conversations.value = [fake<Conversation>({ id: 'c', workDirId: await makeFolder('work/') })];
+    const tool = (name: string) => [...contributedTools(ctx), ...contributedDynamicTools({ ...ctx, conv: conversations.value[0]! }, call('load_skill', { name: 'skill-creator' }))].find((x) => x.name === name)!;
+    const run = async (name: string, raw: unknown) => tool(name).execute(tool(name).prepare(raw), fake<ToolContext>({ signal: new AbortController().signal }));
+    const content = BUILTIN_CONTENTS['skill-creator']!;
+    content.files = [{ path: 'reference/a.md', text: '# Ä' }];
+    try {
+      expect((await run('load_skill', { name: 'skill-creator' })).content).toMatch(/\n\nFiles in \/skills\/skill-creator\/ \(1; read-only; read with read_file, run a script.*\):\n- \/skills\/skill-creator\/reference\/a\.md \(4 bytes\)$/);
+      expect((await run('read_file', { path: '/skills/skill-creator/reference/a.md' })).content).toContain('# Ä');
+      expect((await run('read_file', { path: '/skills/skill-creator/Reference/A.md' })).content).toContain('# Ä');
+      await expect(run('edit_file', { path: '/skills/skill-creator/reference/a.md', old_string: 'Ä', new_string: 'B' })).rejects.toThrow('組み込み');
+      await expect(run('write_file', { path: '/skills/skill-creator/reference/b.md', content: 'B' })).rejects.toThrow('組み込み');
+      expect(filesOf('builtin:skill-creator')).toEqual([{ path: 'reference/a.md', mime: 'text/markdown', bytes: 4 }]);
+    } finally {
+      delete content.files;
+    }
+  });
+
+  it('ships files that a skill may hold', () => {
+    for (const { files = [] } of Object.values(BUILTIN_CONTENTS)) expect(skillFilesProblem(files.map((f) => ({ path: cleanSkillPath(f.path), bytes: textBytes(f.text) })))).toBeNull();
   });
 });

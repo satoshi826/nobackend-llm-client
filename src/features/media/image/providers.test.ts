@@ -334,3 +334,15 @@ describe('fitting a reference image to a provider', () => {
     expect(fitSize(800, 600, { pixels: 3_000_000 }, 0.25)).toEqual({ width: 400, height: 300 });
   });
 });
+
+describe("what a provider's list says of a model", () => {
+  it('is kept as its marks and its date: Venice by traits and its recommended set, NanoGPT by its featured rows', () => {
+    const venice = (spec: object, created?: number) => mapImageModel({ id: 'x', created, model_spec: { constraints: {}, ...spec } });
+    expect(venice({ traits: ['highest_quality', 'default'], model_sets: ['venice_recommendations'] })?.marks).toEqual(['highest quality', 'recommended']);
+    expect(venice({ traits: ['default'] })?.marks).toBeUndefined();
+    expect(venice({}, 1_776_729_600)?.releasedAt).toBe(1_776_729_600_000);
+    const featured = lists.nanogpt.find((m) => m.category === 'Featured');
+    expect(mapNanoImageModel(featured)?.marks).toEqual(['featured']);
+    expect(mapNanoImageModel(lists.nanogpt.find((m) => m.category !== 'Featured'))?.marks).toBeUndefined();
+  });
+});

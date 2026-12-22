@@ -6,10 +6,10 @@ Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it 
 
 | Sent with every request | Tokens |
 | --- | --- |
-| Tool definitions (12) | 3039 |
+| Tool definitions (11) | 2859 |
 | System prompt | 208 |
 | Messages (text) | 254 |
-| Total | 3501 |
+| Total | 3321 |
 
 ## System prompt
 
@@ -46,7 +46,7 @@ Today's date: 2026-11-30 (Monday).
 [REQUEST]
 ```
 
-## Tools sent (12)
+## Tools sent (11)
 
 ### web_search (173 tokens)
 
@@ -132,51 +132,6 @@ Get facts about the app you are running in: what it can do, where data and keys 
 {
   "type": "object",
   "properties": {}
-}
-```
-
-### list_models (213 tokens)
-
-```
-List the models this app can use now, each with its price, context length, capabilities, release date and privacy: at most 50, so narrow them with the arguments. Use it when the user asks which model to use, or about models' prices or features.
-```
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "query": {
-      "type": "string",
-      "description": "Words that must all be in the id, name, description or family."
-    },
-    "kind": {
-      "type": "string",
-      "enum": [
-        "chat",
-        "image",
-        "video"
-      ]
-    },
-    "capability": {
-      "type": "string",
-      "enum": [
-        "vision",
-        "tools",
-        "reasoning",
-        "web_search",
-        "json_schema",
-        "image_output",
-        "image_references",
-        "style_references",
-        "first_frame",
-        "audio"
-      ],
-      "description": "image_references: makes an image from other images; style_references: takes the style of other images; first_frame: makes a video from an image."
-    },
-    "provider": {
-      "type": "string"
-    }
-  }
 }
 ```
 
@@ -441,10 +396,11 @@ Open an .html page of the working folder as the user would see it, in the sandbo
 }
 ```
 
-### load_tools (123 tokens)
+### load_tools (156 tokens)
 
 ```
 More tools you can use, not loaded yet: call load_tools with the names of those you need, and call them from your next step on:
+- list_models: the models this app can use, with prices and features: which model to use, what one costs or can do
 - ask_user: ask the user to choose, showing files as cards
 - preview_3d: see and check a 3D model (.glb, .gltf): one you made or changed, before telling the user it is done
 ```
@@ -458,6 +414,7 @@ More tools you can use, not loaded yet: call load_tools with the names of those 
       "items": {
         "type": "string",
         "enum": [
+          "list_models",
           "ask_user",
           "preview_3d"
         ]
@@ -470,7 +427,7 @@ More tools you can use, not loaded yet: call load_tools with the names of those 
 }
 ```
 
-## Deferred tools (2)
+## Deferred tools (3)
 
 Not sent until the model loads them with load_tools (or calls one); then sent with every request after that.
 
@@ -585,5 +542,54 @@ See a 3D model (.glb, .gltf) from its sides, in one image, with its meshes, tria
   "required": [
     "path"
   ]
+}
+```
+
+### list_models (254 tokens)
+
+```
+List the models this app can use, each with its price, context length, capabilities, release date and privacy, and for image models what their provider marks them as and the user's own notes. Use it when the user asks which model to use, or what one costs or can do, and to choose a model for generate_image.
+```
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "query": {
+      "type": "string",
+      "description": "Words that must all be in the id, name, description or note."
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "chat",
+        "image",
+        "video"
+      ]
+    },
+    "capability": {
+      "type": "string",
+      "enum": [
+        "vision",
+        "tools",
+        "reasoning",
+        "web_search",
+        "json_schema",
+        "image_output",
+        "image_references",
+        "style_references",
+        "first_frame",
+        "audio"
+      ],
+      "description": "image_references: makes an image from other images; style_references: takes the style of other images; first_frame: makes a video from an image."
+    },
+    "provider": {
+      "type": "string"
+    },
+    "all": {
+      "type": "boolean",
+      "description": "Image models: true lists all, not only the bookmarked ones."
+    }
+  }
 }
 ```

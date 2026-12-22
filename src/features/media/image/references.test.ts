@@ -95,15 +95,15 @@ describe('reference images a chat model names for generate_image', () => {
   });
   it('are refused for an image model that takes none or fewer, and cleaned', () => {
     const run = async () => ({ fileIds: [], sizes: {}, paths: [], inWorkDir: false, model: 'm', blurred: false });
-    const textOnly = makeImageTool(run, { promptStyle: 'natural' });
+    const textOnly = makeImageTool(run, () => ({ name: 'Flux', promptStyle: 'natural' }));
     // Refused with what the user can do; the note on the image model says it takes none
     expect(() => textOnly.prepare({ prompt: 'a cat', reference_images: ['/attachments/cat.png'] })).toThrow(
-      expect.objectContaining({ english: matching(/^This conversation's image model takes no reference images\..*Settings → Images/) })
+      expect.objectContaining({ english: matching(/^The model Flux takes no reference images\..*list_models \(kind image, capability image_references\)/) })
     );
-    expect(imageModelNote({ promptStyle: 'natural' })).toContain('It takes no reference images.');
-    const takes = makeImageTool(run, { promptStyle: 'natural', references: { max: 3, role: 'content' } });
-    expect(imageModelNote({ promptStyle: 'natural', references: { max: 3, role: 'content' } })).toContain('It takes up to 3 reference images to make the image from.');
-    expect(() => takes.prepare({ prompt: 'a cat', reference_images: ['a', 'b', 'c', 'd'] })).toThrow(expect.objectContaining({ english: "This conversation's image model takes at most 3 reference images. Call again with fewer reference_images." }));
+    expect(imageModelNote({ name: 'Flux', promptStyle: 'natural' })).toContain('It takes no reference images.');
+    const takes = makeImageTool(run, () => ({ name: 'Flux', promptStyle: 'natural', references: { max: 3, role: 'content' } }));
+    expect(imageModelNote({ name: 'Flux', promptStyle: 'natural', references: { max: 3, role: 'content' } })).toContain('It takes up to 3 reference images to make the image from.');
+    expect(() => takes.prepare({ prompt: 'a cat', reference_images: ['a', 'b', 'c', 'd'] })).toThrow(expect.objectContaining({ english: 'The model Flux takes at most 3 reference images. Call again with fewer reference_images.' }));
     expect(() => takes.prepare({ prompt: 'a cat', reference_images: ['a', 4] })).toThrow(expect.objectContaining({ english: 'Parameter "reference_images[1]" must be a string.' }));
     const input = takes.prepare({ prompt: 'a cat', reference_images: [' a ', 'a', '', 'b'] });
     expect(input).toMatchObject({ reference_images: ['a', 'b'] });

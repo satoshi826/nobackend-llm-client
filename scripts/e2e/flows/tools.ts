@@ -161,13 +161,12 @@ export const keepAnswering: Flow = {
 
 export const aboutApp: Flow = {
   name: 'about-app',
-  label: "with Settings → About letting models use about_app and list_models, and the image models loaded by Settings → Images, the model loads about_app with load_tools and calls it → its card shows, and the answer quotes the app's text and this session's setup → in a new chat the model loads list_models and asks for image models that take style references → its card shows, and the answer names the one the list gave",
+  label: "with Settings → About letting models use about_app, and the image models loaded by Settings → Images, the model loads about_app with load_tools and calls it → its card shows, and the answer quotes the app's text and this session's setup → in a new chat the model asks list_models for image models that take style references → its card shows, and the answer names the one the list gave",
   async run({ page, url, a11y }) {
     await page.goto(url);
     await addVenice(page);
     await openSettings(page, 'About');
     await page.getByRole('switch', { name: /about_app/ }).check();
-    await page.getByRole('switch', { name: /list_models/ }).check();
     await a11y('settings: about_app on');
     await page.getByRole('tab', { name: 'Images' }).click();
     await page.getByRole('dialog').getByText('Mock Image Flux').first().waitFor();

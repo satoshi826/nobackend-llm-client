@@ -10,20 +10,20 @@ import { conversations, writingOf } from '../../../state/conversations';
 import { storeImages } from '../../../state/media';
 import { claimWorkDir, conversationFile, conversationPath, modelPathOf } from '../../files';
 import { folderPath } from '../../../lib/db/catalog';
-import { hasOption, referenceMax, referenceRole, sizeOf } from './providers/common';
+import { hasOption, referenceMax, referenceRole, sizeOf, type ImageModelInfo } from './providers/common';
 import { TAG_PRESETS, sentPrompt } from './presets';
-import { imageModelFor, imageModels, loadImageModels, promptRoom, promptTooLong } from './models';
-import { paramsFor } from './requests';
+import { imageModels, isUsersImageModel, loadImageModels, namedImageModel, promptRoom, promptTooLong } from './models';
+import { paramsWith } from './requests';
 import { generate, randomSeed } from './jobs';
 import { recordImageUsage } from './cost';
-import { providerName } from '../state';
+import { modelRef, providerName } from '../state';
+import { imageBookmarks } from './settings';
 import { imageStems, type ImageToolInput, type ImageToolModel } from './tool';
 import { t } from './messages';
 
-/** The request the generate_image tool makes for an input (shown in full on its card before and after running) */
-export function toolParams(conv: Conversation | undefined, input: Partial<ImageToolInput>): ImageParams {
-  const base = paramsFor(conv, input.prompt ?? '');
-  const m = imageModelFor(conv);
+/** The request the generate_image tool makes for an input with a model (shown in full on its card before and after running) */
+export function toolParams(m: ImageModelInfo | undefined, input: Partial<ImageToolInput>): ImageParams {
+  const base = paramsWith(m, input.prompt ?? '');
   // The aspect the chat model asked for, in image mode's tier (when the image model has that aspect)
   const asked = input.aspect_ratio ? sizeOf(m, { aspectRatio: input.aspect_ratio, resolution: base.resolution }) : undefined;
   const sized = asked && asked.aspect === input.aspect_ratio ? { size: asked.id, aspectRatio: asked.aspect, resolution: asked.tier } : {};
@@ -70,10 +70,10 @@ export async function runImageTool(conv: Conversation, history: MessageRecord[],
   // Refused before anything is sent
   const save = input.path ? await imageSavePath(now, seen, input.path) : undefined;
   if (!imageModels.value.length) await loadImageModels();
-  const model = imageModelFor(conv);
+  const model = namedImageModel(conv, input.model);
   const ids = await toolReferenceIds(conv, seen, input.reference_images ?? []);
   const role = referenceRole(model) ?? 'content';
-  const p: ImageParams = { ...toolParams(conv, input), ...(ids.length ? { references: ids.map((fileId) => ({ fileId, role })) } : {}) };
+  const p: ImageParams = { ...toolParams(model, input), ...(ids.length ? { references: ids.map((fileId) => ({ fileId, role })) } : {}) };
   // The app's own errors and the provider's are read by the chat model in English (TranslatedError)
   if (!p.model) throw new TranslatedError(() => t('err.modelsFailed'));
   const tooLong = promptTooLong(p);
@@ -112,13 +112,12 @@ export async function runImageTool(conv: Conversation, history: MessageRecord[],
   };
 }
 
-
-/** What generate_image's description says of the conversation's image model (undefined until the model lists load, which this starts) */
-export function imageToolModel(conv: Conversation): ImageToolModel | undefined {
+/** What generate_image is told of a model, by the name a call gives or the conversation's (undefined until the model lists load, which this starts) */
+export function imageToolModel(conv: Conversation, name?: string): ImageToolModel | undefined {
   if (!imageModels.value.length) void loadImageModels();
-  const m = imageModelFor(conv);
+  const m = namedImageModel(conv, name);
   if (!m) return undefined;
-  const p = toolParams(conv, {});
+  const p = toolParams(m, {});
   const role = referenceRole(m);
-  return { promptStyle: m.promptStyle, promptLimit: promptRoom(p), qualityTags: p.qualityTags?.text, ...(role ? { references: { max: referenceMax(m), role } } : {}) };
+  return { name: m.name, asks: !isUsersImageModel(conv, name), notes: imageModels.value.flatMap((x) => (x !== m && !x.offline && imageBookmarks.value[modelRef(x)]?.trim()) || []), promptStyle: m.promptStyle, promptLimit: promptRoom(p), qualityTags: p.qualityTags?.text, ...(role ? { references: { max: referenceMax(m), role, ...(m.references?.content?.required ? { required: true } : {}) } } : {}) };
 }

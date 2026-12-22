@@ -48,6 +48,8 @@ export const sidebarFolded = computed(() => !!pane.value && layoutWidth.value ==
 export const heldEdit = signal<{ messageId: string; text: string } | null>(null);
 /** Signal to move focus to the input box (moves each time the value changes) */
 export const composerFocus = signal(0);
+/** A message of the open conversation's path to bring into view (its list does, then clears it) */
+export const messageToSee = signal<string | null>(null);
 /** The chat header's context panel (where the context goes, and compaction) is open */
 export const contextPanelOpen = signal(false);
 export const toast = signal<{ text: string; kind: 'info' | 'error' } | null>(null);

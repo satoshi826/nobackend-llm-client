@@ -18,6 +18,7 @@ Concise rules for how every screen looks, answers and moves. MUST is always, SHO
 - MUST: Errors say what happened and what to do, in the app's words; the provider's message under Details
 - MUST: What the app can do about an error is a button on it (open keys, compact, regenerate, another model)
 - MUST: Notices announce themselves (`role="status"`, errors `role="alert"`)
+- MUST: The one line above the input box shows approvals first, then tasks. *Why:* an answer waits for an approval, and nothing waits for a task
 
 ## Motion
 
@@ -81,6 +82,7 @@ Concise rules for how every screen looks, answers and moves. MUST is always, SHO
 - MUST: Accessible names contain the words shown; a control repeated on every row names its row
 - NEVER: A control inside another control; a list to choose from is buttons with the chosen one marked (`aria-current`)
 - MUST: One meaning, one icon; actions, navigation and kinds of things each have one
+- MUST: A way of moving between two values (linear, step, ease in, out) shows as a small icon of its curve, and values that differ among the things chosen as a dash; each keeps its name in words (label or tooltip)
 - SHOULD: An action that asks for more before it runs ends with `…`
 - MUST: UI words follow [writing.md](writing.md) (check: `npm run e2e` runs axe)
 
@@ -104,6 +106,7 @@ Concise rules for how every screen looks, answers and moves. MUST is always, SHO
 - MUST: Before adding UI, find where the app does the same thing and do it that way
 - MUST: UI that should be the same is one shared component (`components/ui/`, `components/settings/settings-ui.tsx`)
 - NEVER: Re-create a shared component with its own markup (a bare range input instead of `Slider`)
+- MUST: A value that cannot be edited sits in the same row layout as one that can, as plain text. *Why:* it must be found where its kind is looked for, and not look like a field that fails to answer
 
 ## Color & Type
 

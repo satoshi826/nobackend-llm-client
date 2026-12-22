@@ -645,6 +645,18 @@ export const SCENARIOS: Scenario[] = [
       return out;
     }
   },
+  {
+    name: 'tasks',
+    label: 'Opening the app with 1,000 tasks stored that wait for a key',
+    async run(probe, base, cpu) {
+      await prepare(probe, base, 1, { conversations: 200, tasks: 1000 });
+      await probe.page.goto('about:blank');
+      await probe.throttle(cpu);
+      const out: Record<string, Metrics> = {};
+      out.open = await probe.load(`${base}/#/c/perf-c0`, `document.querySelector('button[aria-haspopup="dialog"].glass.rise')`);
+      return out;
+    }
+  },
   writtenScenario('table', 'An answer that is one long table (200 rows), written', { tokens: 7200, perFrame: 8, table: true }),
   writtenScenario('list', 'An answer that is one long list (150 items), written', { tokens: 4500, perFrame: 5, list: true }),
   writtenScenario('call', 'A tool call whose arguments are written: a shell line that writes a 600-line file', { tokens: 7200, perFrame: 8, call: true }),

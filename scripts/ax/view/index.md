@@ -4,26 +4,33 @@ Each scene’s request as the app makes it: the tool definitions, the system pro
 
 | Scene | Tools | System prompt | Messages | Total |
 | --- | --- | --- | --- | --- |
-| [no-folder](no-folder.md) | 1421 | 208 | 305 | 1934 |
-| [working-folder](working-folder.md) | 2570 | 208 | 254 | 3032 |
-| [network-off](network-off.md) | 2570 | 208 | 254 | 3032 |
-| [web-off](web-off.md) | 2200 | 208 | 254 | 2662 |
-| [python-off](python-off.md) | 2570 | 208 | 254 | 3032 |
-| [skill-loaded](skill-loaded.md) | 1421 | 208 | 457 | 2086 |
-| [attachment](attachment.md) | 2570 | 208 | 331 | 3109 |
-| [images](images.md) | 2929 | 208 | 326 | 3463 |
-| [images-text-only](images-text-only.md) | 2929 | 208 | 319 | 3456 |
-| [made-image](made-image.md) | 1780 | 208 | 597 | 2585 |
-| [changed-outside](changed-outside.md) | 2570 | 208 | 468 | 3246 |
-| [garden-site](garden-site.md) | 2570 | 208 | 312 | 3090 |
-| [long-session](long-session.md) | 2570 | 208 | 3226 | 6004 |
-| [weekly-notes](weekly-notes.md) | 2570 | 208 | 280 | 3058 |
-| [small-model](small-model.md) | 2570 | 208 | 229 | 3007 |
-| [page-api](page-api.md) | 1421 | 208 | 354 | 1983 |
-| [page-api-site](page-api-site.md) | 2929 | 208 | 276 | 3413 |
-| [photo-album](photo-album.md) | 2570 | 208 | 229 | 3007 |
-| [mug-shot](mug-shot.md) | 2570 | 208 | 338 | 3116 |
-| [driving-game](driving-game.md) | 2570 | 208 | 273 | 3051 |
-| [all-tools](all-tools.md) | 3039 | 208 | 254 | 3501 |
+| [no-folder](no-folder.md) | 1454 | 208 | 305 | 1967 |
+| [working-folder](working-folder.md) | 2603 | 208 | 254 | 3065 |
+| [network-off](network-off.md) | 2603 | 208 | 254 | 3065 |
+| [web-off](web-off.md) | 2233 | 208 | 254 | 2695 |
+| [python-off](python-off.md) | 2603 | 208 | 254 | 3065 |
+| [skill-loaded](skill-loaded.md) | 1454 | 208 | 457 | 2119 |
+| [tasks-ended](tasks-ended.md) | 2603 | 208 | 617 | 3428 |
+| [task-done](task-done.md) | 3265 | 208 | 418 | 3891 |
+| [task-failed](task-failed.md) | 3265 | 208 | 443 | 3916 |
+| [task-running](task-running.md) | 3265 | 208 | 338 | 3811 |
+| [task-page](task-page.md) | 3265 | 208 | 338 | 3811 |
+| [attachment](attachment.md) | 2603 | 208 | 331 | 3142 |
+| [images](images.md) | 3265 | 208 | 334 | 3807 |
+| [images-text-only](images-text-only.md) | 3265 | 208 | 326 | 3799 |
+| [image-bookmarks](image-bookmarks.md) | 2116 | 208 | 384 | 2708 |
+| [image-models](image-models.md) | 2116 | 208 | 363 | 2687 |
+| [made-image](made-image.md) | 2116 | 208 | 620 | 2944 |
+| [changed-outside](changed-outside.md) | 2603 | 208 | 468 | 3279 |
+| [garden-site](garden-site.md) | 2603 | 208 | 312 | 3123 |
+| [long-session](long-session.md) | 2603 | 208 | 3226 | 6037 |
+| [weekly-notes](weekly-notes.md) | 2603 | 208 | 280 | 3091 |
+| [small-model](small-model.md) | 2603 | 208 | 229 | 3040 |
+| [page-api](page-api.md) | 1454 | 208 | 354 | 2016 |
+| [page-api-site](page-api-site.md) | 3264 | 208 | 276 | 3748 |
+| [photo-album](photo-album.md) | 2603 | 208 | 229 | 3040 |
+| [mug-shot](mug-shot.md) | 2603 | 208 | 338 | 3149 |
+| [driving-game](driving-game.md) | 2603 | 208 | 273 | 3084 |
+| [all-tools](all-tools.md) | 2859 | 208 | 254 | 3321 |
 
 Over many turns: [session](session.md), a long editing conversation, each request and how much of it starts as the one before it did (what a prompt cache can serve).

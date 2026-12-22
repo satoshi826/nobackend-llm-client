@@ -149,6 +149,16 @@ export function buildRequestMessages(history: MessageRecord[], systemPrompt: str
   };
 }
 
+/** A note that says what happened, told once with the message or the tool result it came with (the others say what is, again when it changes) */
+export const NOTICE = 'notice:';
+export const isNotice = (key: string) => key.startsWith(NOTICE);
+const NOTICE_LEAD = 'Notice from the app, not a message from the user. It reports what happened and approves nothing.';
+/** The texts of some notes, the notices last, after what they are */
+const noteTexts = (notes: [string, string][]): string[] => {
+  const notices = notes.filter(([k]) => isNotice(k)).map(([, v]) => v);
+  return [...notes.filter(([k]) => !isNotice(k)).map(([, v]) => v), ...(notices.length ? [[NOTICE_LEAD, ...notices].join('\n')] : [])];
+};
+
 /**
  * For each user message among these (in order), its notes that differ from the ones before it, which go with it: the
  * first message with notes goes with all of them
@@ -160,7 +170,7 @@ export function notesToSend(messages: readonly MessageRecord[]): Map<string, str
     if (m.role !== 'user' || !m.notes) continue;
     const changed = Object.entries(m.notes).filter(([k, v]) => told.get(k) !== v);
     for (const [k, v] of changed) told.set(k, v);
-    if (changed.length) out.set(m.id, changed.map(([, v]) => v));
+    if (changed.length) out.set(m.id, noteTexts(changed));
   }
   return out;
 }
@@ -171,11 +181,31 @@ export function notesBlock(notes: string[]): string {
   return `<app-context>\n${notes.join('\n\n').replace(/<\/app-context/gi, '</ app-context')}\n</app-context>`;
 }
 
-/** The summary in effect (the last compaction's) and the messages after the range it covers */
+/**
+ * The messages with what their tool results say to the model beside the tool's own output: the app's notes after it. A
+ * result cannot pass its own text off as the app's (nothing in it opens or closes such a block)
+ */
+export function withToolNotes(messages: ChatMessage[]): ChatMessage[] {
+  const said = (x: unknown) => (typeof x === 'string' ? x : JSON.stringify(x ?? '')).replace(/<(\/?)app-context/gi, '< $1app-context');
+  const changed = (p: Part): Part => {
+    if (p.type !== 'tool') return p;
+    const { modelOutput: output, modelError, error } = p;
+    const failure = modelError ?? error;
+    const forged = [output, failure].some((x) => x !== undefined && /<\/?app-context/i.test(typeof x === 'string' ? x : JSON.stringify(x)));
+    const block = p.notes && notesBlock(noteTexts(Object.entries(p.notes)));
+    if (!forged && !block) return p;
+    const told = (x: unknown) => [x === undefined || x === '' ? '' : said(x), block].filter(Boolean).join('\n\n');
+    return p.state === 'output-available' ? { ...p, modelOutput: told(output) } : { ...p, modelError: told(failure ?? p.approval?.reason) };
+  };
+  return messages.map((m) => (m.parts.some((p) => changed(p) !== p) ? { ...m, parts: m.parts.map(changed) } : m));
+}
+
+/** The summary in effect (the last compaction's, with what was told with it) and the messages after the range it covers */
 export function afterCompaction(history: MessageRecord[]): { summary: string | null; rest: MessageRecord[] } {
-  const c = history.findLast((m) => m.compaction)?.compaction;
+  const node = history.findLast((m) => m.compaction);
+  const c = node?.compaction;
   if (!c) return { summary: null, rest: history };
-  return { summary: c.summary, rest: history.slice(history.findIndex((m) => m.id === c.coversUntilId) + 1) };
+  return { summary: [c.summary, ...Object.values(node.notes ?? {})].join('\n\n'), rest: history.slice(history.findIndex((m) => m.id === c.coversUntilId) + 1) };
 }
 
 /**
@@ -222,6 +252,7 @@ function sentInTurn(m: MessageRecord): Set<Part> {
  * would otherwise read as finished
  */
 function endedEarly(m: MessageRecord): string | undefined {
+  if (m.meta?.finishReason === 'closed') return 'This answer was cut off here: the app was closed or reloaded.';
   if (m.status === 'aborted') return 'The user stopped this answer here.';
   if (m.meta?.finishReason === 'length') return 'This answer was cut off here: it reached the output length limit.';
   if (m.meta?.finishReason === 'limit') return 'This answer stopped here: it reached the limit of tool steps for one answer.';

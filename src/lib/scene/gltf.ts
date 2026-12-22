@@ -137,6 +137,9 @@ export interface PickedFile {
   bytes: Uint8Array;
 }
 
+/** What a file says of its light, what is behind the scene and how the picture is finished, where it says it */
+export type LightSettings = Partial<Pick<SceneState, 'sun' | 'environment' | 'background' | 'render'>>;
+
 /** What a model file holds, read into the editor's terms */
 export interface ReadModel {
   /** The model as normalized GLB bytes (a .gltf and its resources become one GLB) */
@@ -145,7 +148,7 @@ export interface ReadModel {
   roots: string[];
   materials: Record<string, MaterialValues>;
   /** What the file says of the editor's settings, where it says it (a scene this editor saved, or one an LLM wrote) */
-  settings: Partial<Pick<SceneState, 'camera' | 'sun' | 'environment' | 'background' | 'render'>>;
+  settings: LightSettings & Partial<Pick<SceneState, 'camera'>>;
   /** Box of the model's meshes in world space (for framing it); null when it has none */
   bounds: { min: Vec3; max: Vec3 } | null;
   /** The nodes that are the editor's camera and sun, by the ids they would have as objects */
@@ -356,15 +359,14 @@ function readMaterial(material: Material, index: number): Omit<MaterialValues, '
 const isGlb = (b: Uint8Array): boolean => b.byteLength >= 12 && b[0] === 0x67 && b[1] === 0x6c && b[2] === 0x54 && b[3] === 0x46;
 const isGltf = (v: unknown): v is GLTF.IGLTF => isRecord(v) && isRecord(v.asset);
 
-/** A resource's name as a .gltf writes it (maybe %-encoded, with a folder) and as a picked file is named */
-const baseName = (uri: string): string => {
-  let decoded = uri;
+/** A resource's path from its .gltf, which may write it %-encoded */
+const resourcePath = (uri: string): string => {
   try {
-    decoded = decodeURIComponent(uri);
+    return decodeURIComponent(uri).replace(/^(?:\.\/)+/, '');
   } catch {
-    // keep the name as written
+    // as written
+    return uri;
   }
-  return decoded.slice(decoded.search(/[^/\\]*$/));
 };
 
 /** glTF-Transform's failure, told in what the user can act on */
@@ -388,10 +390,13 @@ async function readDocument(main: PickedFile, files: readonly PickedFile[]): Pro
   }
   if (!isGltf(json)) throw new Error(`${main.name} is not a glTF model`);
   const resources: Record<string, Uint8Array<ArrayBuffer>> = {};
-  for (const item of [...listOf(json.buffers), ...listOf(json.images)]) {
-    const uri = stringOf(fieldsOf(item).uri);
-    if (uri === undefined || /^data:/i.test(uri)) continue;
-    const file = files.find((f) => f !== main && f.name === baseName(uri));
+  const uris = [...listOf(json.buffers), ...listOf(json.images)].flatMap((item) => stringOf(fieldsOf(item).uri) ?? []).filter((uri) => !/^data:/i.test(uri));
+  const paths = new Set(uris.map(resourcePath));
+  for (const uri of uris) {
+    const path = resourcePath(uri);
+    // A file the user picked has no folder in its name: taken by its name alone, unless that is another resource's path
+    const name = path.slice(path.search(/[^/\\]*$/));
+    const file = files.find((f) => f !== main && f.name === path) ?? (paths.has(name) ? undefined : files.find((f) => f !== main && f.name === name));
     if (!file) throw new Error(`${main.name} names ${uri}, which was not picked: pick it together with the .gltf`);
     resources[uri] = new Uint8Array(file.bytes);
   }
@@ -475,6 +480,46 @@ function settingNodes(scene: Scene | undefined): { camera?: Node; sun?: Node } {
   return found;
 }
 
+/** What a scene says of its light, what is behind it and how it is finished, each where it says it */
+function lightSettings(scene: Scene | undefined, sunNode: Node | undefined): LightSettings {
+  const extras = scene?.getExtras() ?? {};
+  const light = sunNode?.getExtension<Light>(KHRLightsPunctual.EXTENSION_NAME);
+  const d = sunNode && worldZ(sunNode);
+  const lit: SunState | undefined =
+    light && d
+      ? {
+          on: true,
+          azimuth: Math.atan2(d[0], d[2]) * DEG,
+          elevation: Math.asin(Math.max(-1, Math.min(1, d[1]))) * DEG,
+          angularDiameter: finiteOf(light.getExtras().angularDiameter) ?? DEFAULT_SUN.angularDiameter,
+          intensity: light.getIntensity(),
+          color: light.getColor()
+        }
+      : undefined;
+  const sun = readSunOff(extras.sun) ?? lit;
+  const environment = readEnvironment(extras.environment);
+  const background = readBackground(extras.background);
+  const render = readRender(extras.render);
+  return { ...(sun ? { sun } : {}), ...(environment ? { environment } : {}), ...(background ? { background } : {}), ...(render ? { render } : {}) };
+}
+
+/**
+ * A model's own light, and its animations' names in the file's order ('' for one without), from its JSON alone: for a
+ * look at a model, however large, or one whose resources are missing
+ */
+export async function readFileLight(bytes: Uint8Array): Promise<{ settings: LightSettings; clips: string[] }> {
+  // A .glb's first part is its JSON, its length at byte 12
+  const text = isGlb(bytes) ? bytes.subarray(20, 20 + new DataView(bytes.buffer, bytes.byteOffset).getUint32(12, true)) : bytes;
+  const json: unknown = JSON.parse(new TextDecoder().decode(text));
+  if (!isGltf(json)) throw new Error('not a glTF model');
+  const lights = [KHRLightsPunctual.EXTENSION_NAME];
+  const nodes = (json.nodes ?? []).map(({ mesh: _mesh, skin: _skin, camera: _camera, weights: _weights, ...node }) => node);
+  const { asset, scene, scenes, extensions } = json;
+  const doc = await io.readJSON({ json: { asset, scene, scenes, nodes, extensions, extensionsUsed: lights }, resources: {} });
+  const own = mainScene(doc);
+  return { settings: lightSettings(own, settingNodes(own).sun), clips: listOf(json.animations).map((a) => stringOf(fieldsOf(a).name) ?? '') };
+}
+
 /** Reads a model file (and, for a .gltf, the resources among `files`) into the editor's terms */
 export async function readModel(files: PickedFile[], assetId: string): Promise<ReadModel> {
   const main = files.find((f) => /\.(glb|gltf)$/i.test(f.name));
@@ -486,8 +531,6 @@ export async function readModel(files: PickedFile[], assetId: string): Promise<R
   const materialIndex = new Map(materialList.map((m, i) => [m, i]));
   const scene = mainScene(doc);
   const top = scene ? scene.listChildren() : [];
-  const sunOff = readSunOff(scene?.getExtras().sun);
-
   const { camera: cameraNode, sun: sunNode } = settingNodes(scene);
 
   // Its facts are read from the file as it is kept, whose indices are the document's
@@ -592,25 +635,7 @@ export async function readModel(files: PickedFile[], assetId: string): Promise<R
       focusOn: focusOnOf(extras.focusOn)
     };
   }
-  const light = sunNode && lightOf(sunNode);
-  if (sunNode && light) {
-    const d = worldZ(sunNode);
-    settings.sun = {
-      on: true,
-      azimuth: Math.atan2(d[0], d[2]) * DEG,
-      elevation: Math.asin(Math.max(-1, Math.min(1, d[1]))) * DEG,
-      angularDiameter: finiteOf(light.getExtras().angularDiameter) ?? DEFAULT_SUN.angularDiameter,
-      intensity: light.getIntensity(),
-      color: light.getColor()
-    };
-  }
-  if (sunOff) settings.sun = sunOff;
-  const environment = readEnvironment(scene?.getExtras().environment);
-  const background = readBackground(scene?.getExtras().background);
-  const render = readRender(scene?.getExtras().render);
-  if (environment) settings.environment = environment;
-  if (background) settings.background = background;
-  if (render) settings.render = render;
+  Object.assign(settings, lightSettings(scene, sunNode));
   const camera = settings.camera;
   const materials = Object.fromEntries(materialList.map((m, i) => [`${assetId}/m${i}`, { ...readMaterial(m, i), ...facts.material(i) }]));
   const animation = root.listAnimations().length + listOf(fieldsOf(scene?.getExtras().animation).unplayed).length > 0

@@ -7,6 +7,7 @@ import { currentId, shownId } from '../../state/conversations';
 import { chatProviderId, shownSetup } from '../../state/setup';
 import { Header } from './Header';
 import { Composer } from './Composer';
+import { TaskLine } from './TaskCard';
 import { KeepNote } from './KeepNote';
 import { LossNote } from './LossNote';
 import { MessageList, MessageSkeleton } from './MessageList';
@@ -104,6 +105,7 @@ export function ChatView() {
         <div key="bottom" ref={bottom} class="motion-chat-bottom pointer-events-none absolute inset-x-0 bottom-0 z-20 [&>*]:pointer-events-auto">
           <KeepNote />
           {pane.value && layoutWidth.value === 'phone' && <PaneSheet />}
+          <TaskLine />
           <Composer />
         </div>
       )}

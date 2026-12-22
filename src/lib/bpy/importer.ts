@@ -4,7 +4,7 @@ import { arr, isJson, numOr, obj, type GltfFile, type Json } from './gltfread';
 import { DEFAULT_EXPORT, lightUnit, type LightingMode } from './gltf';
 import { f32, f32v, invert, mul, quatToMat, scaling, translation, type Mat4, type Quat } from './math';
 import { MeshData } from './mesh';
-import { Camera, Light, Material, Mesh, Obj, type Blend } from './scene';
+import { BpyError, Camera, Light, Material, Mesh, Obj, type Blend } from './scene';
 
 /** Blender's +Z up from glTF's +Y up: (x, y, z) in glTF is (x, -z, y) in Blender */
 const TO_BLENDER: Mat4 = [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1];
@@ -26,6 +26,24 @@ export function nodeMatrix(n: Json): Mat4 {
 
 /** A glTF matrix in Blender's axes */
 export const toBlender = (m: Mat4): Mat4 => mul(mul(TO_BLENDER, m), TO_GLTF);
+
+/** What a glTF has that importGltf leaves out, as a warning, or nothing. A compressed file, which it cannot read, fails */
+export function leftOut({ json }: GltfFile): string[] {
+  const packed = arr(json.extensionsRequired).find((x) => x === 'KHR_draco_mesh_compression' || x === 'EXT_meshopt_compression' || x === 'KHR_meshopt_compression');
+  if (packed !== undefined) throw new BpyError('NotImplementedError', `import_scene.gltf does not read ${String(packed)}. Use a copy of the file without compression.`);
+  const primitives = arr(json.meshes).flatMap((m) => arr(obj(m).primitives)).map(obj);
+  const has = (key: string) => primitives.some((p) => obj(p.attributes)[key] !== undefined);
+  const out = [
+    ...(arr(json.textures).length ? ['textures'] : []),
+    ...(has('COLOR_0') ? ['vertex colors'] : []),
+    ...(has('TEXCOORD_1') ? ['UV maps after the first'] : []),
+    ...(primitives.some((p) => arr(p.targets).length) ? ['shape keys'] : []),
+    ...(primitives.some((p) => numOr(p.mode, 4) !== 4) ? ['points, lines, triangle strips and fans'] : []),
+    ...(arr(json.skins).length ? ['skins'] : []),
+    ...(arr(json.animations).length ? ['animations'] : [])
+  ];
+  return out.length ? [`Warning: the glTF file was imported without its ${out.join(', ')}; this bpy does not import them yet.`] : [];
+}
 
 /** Imports a glTF into the blend: the objects it made, roots first */
 export function importGltf(blend: Blend, file: GltfFile, lighting = DEFAULT_EXPORT.lighting): Obj[] {

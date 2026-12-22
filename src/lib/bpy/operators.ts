@@ -9,7 +9,7 @@ import { duplicate, extrudeFaceRegion } from './extrude';
 import { DEFAULT_EXPORT, LIGHTING_MODES } from './gltf';
 import { readGltf } from './gltfread';
 import { convexHull } from './hull';
-import { importGltf } from './importer';
+import { importGltf, leftOut } from './importer';
 import { openMain } from './mainfile';
 import { at, det3, f32, f32v, identity, invert, mul, normalize, scaling, translation, type Mat4, type Vec3 } from './math';
 import type { MeshData } from './mesh';
@@ -578,7 +578,9 @@ const OPERATORS: Record<string, OpFn> = {
     const lighting = a.enum('export_import_convert_lighting_mode', LIGHTING_MODES, DEFAULT_EXPORT.lighting);
     const files = filesArg(a);
     if (!files.has(path)) throw new BpyError('RuntimeError', `Error: ${path} could not be opened: No such file or directory`);
-    importGltf(s.blend, readGltf(path, files), lighting);
+    const file = readGltf(path, files);
+    s.messages.push(...leftOut(file));
+    importGltf(s.blend, file, lighting);
     return FINISHED;
   },
   'wm.save_as_mainfile': (s, a) => {

@@ -2,6 +2,7 @@
 // attributes the survey's scripts touch (sharp_face, material_index) and UV maps on the corners
 import type { ColorAttribute } from './colors';
 import { add, angle, at, cross, dot, f32, f32v, normalize, sub, transformPoint, normalMatrix, transformDir, type Mat4, type Vec3 } from './math';
+import type { Material } from './scene';
 
 /** One number for the edge between two vertices, whichever comes first */
 export const edgeKey = (a: number, b: number): number => (a < b ? a * 0x4000000 + b : b * 0x4000000 + a);
@@ -35,6 +36,8 @@ export class MeshData {
   renderColor = 0;
   /** Custom normals, three numbers per corner (an imported mesh has them); empty when there are none */
   customNormals: number[] = [];
+  /** The material slots a modifier gave the evaluated mesh, in place of the object's */
+  slots: (Material | null)[] | undefined;
   /** What is selected, per vertex, edge and face; none: all of it, as a new primitive has it */
   select: { vert: boolean[]; edge: boolean[]; face: boolean[] } | undefined;
 

@@ -3,7 +3,7 @@
 // the glTF parts were when saved. Opening restores bpy.data, then takes from the glTF parts whatever another tool
 // changed since (a node's transform, a mesh, a material), and imports nodes it added
 import { arr, fingerprint, numOr, obj, readGltf, type GltfFile, type Json } from './gltfread';
-import { importGltf, nodeMatrix, toBlender, UNCORRECT } from './importer';
+import { importGltf, leftOut, nodeMatrix, toBlender, UNCORRECT } from './importer';
 import { f32v, mul, type Mat4 } from './math';
 import { MeshData } from './mesh';
 import { deflate, inflate } from './png';
@@ -146,8 +146,9 @@ export function openMain(path: string, files: Map<string, Uint8Array>): { blend:
   const bpy = obj(obj(file.json.extras).bpy);
   const blend = new Blend();
   if (bpy.version === undefined) {
+    const notes = leftOut(file);
     importGltf(blend, file);
-    return { blend, notes: [] };
+    return { blend, notes };
   }
   if (numOr(bpy.version, 0) > MAINFILE_VERSION) throw new BpyError('RuntimeError', `Error: ${path} was saved by a newer version of this bpy`);
   restore(blend, obj(bpy.data));

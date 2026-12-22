@@ -1,10 +1,10 @@
 // glTF export as Blender 5.3's exporter (io_scene_gltf2) writes it with the options the survey's scripts use: the
 // same nodes, transforms (+Z up to +Y up), meshes split by material, corner normals, UV maps, materials from the
 // Principled BSDF, cameras, KHR_lights_punctual lights and extras from custom properties
-import { at, decompose, invert as decomposeInvert, mul, quatToMat, type Mat4, type Quat, type Vec3 } from './math';
+import { at, decompose, f32, invert as decomposeInvert, mul, quatToMat, type Mat4, type Quat, type Vec3 } from './math';
 import type { ColorAttribute } from './colors';
 import type { MeshData } from './mesh';
-import { evaluatedMesh } from './modifiers';
+import { evaluatedMesh, materialSlots } from './modifiers';
 import { triangulate } from './polyfill';
 import { curveToMesh } from './curve-mesh';
 import { animator, curvesOf } from './animation';
@@ -206,13 +206,13 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
   };
 
   const mesh = (o: Obj, me: Mesh): number | undefined => {
-    const slots = Array.from({ length: Math.max(o.slotCount, 0) }, (_, i) => o.slotMaterialAt(i));
+    const own = materialSlots(o, me.data);
     const mods = opt.applyModifiers && o.modifiers.some((m) => m.showViewport);
-    const key = `${blend.meshes.indexOf(me)}|${slots.map((s) => (s ? blend.materials.indexOf(s) : -1)).join(',')}|${mods ? blend.objects.indexOf(o) : ''}`;
+    const key = `${blend.meshes.indexOf(me)}|${own.map((s) => (s ? blend.materials.indexOf(s) : -1)).join(',')}|${mods ? blend.objects.indexOf(o) : ''}`;
     const have = meshCache.get(key);
     if (have !== undefined) return have;
     const data = mods ? evaluate(o, me) : me.data;
-    const prims = primitives(data, slots, opt, w, material);
+    const prims = primitives(data, materialSlots(o, data), opt, w, material);
     if (!prims.length) return undefined;
     const json: Json = { name: me.name, primitives: prims };
     const ex = opt.extras ? extrasOf(me.props) : undefined;
@@ -362,39 +362,55 @@ function primitives(me: MeshData, slots: (Material | null)[], opt: ExportOptions
     if (g) g.push(f);
     else groups.set(mi, [f]);
   }
+  // Each vertex's position as written, and the first vertex that has the same one
+  const places: Vec3[] = [];
+  const firstAt = new Map<string, number>();
+  const same = Array.from({ length: me.vertCount }, (_, v) => {
+    const [x, y, z] = swizzle(me.vert(v), opt.yUp);
+    // Adding 0 makes −0 the 0 it equals
+    places.push([f32(x) + 0, f32(y) + 0, f32(z) + 0]);
+    const key = places[v]?.join() ?? '';
+    const first = firstAt.get(key) ?? v;
+    firstAt.set(key, first);
+    return first;
+  });
   const out: Json[] = [];
   for (const [mi, faces] of [...groups].sort((a, b) => a[0] - b[0])) {
     const pos: number[] = [];
     const nrm: number[] = [];
     const uvs: number[][] = uvLayers.map(() => []);
     const index: number[] = [];
-    // A corner's floats, and their bits as a string to find an equal corner by
     const m = opt.materials === 'EXPORT' ? slots[mi] : null;
     const shown = shownColors(me, m ?? null, opt);
     const cols: number[][] = shown.list.map(() => []);
-    const row = new Float32Array(3 + (opt.normals ? 3 : 0) + uvLayers.length * 2 + shown.list.length * 4);
-    const bits = new Uint16Array(row.buffer);
-    const seen = new Map<string, number>();
+    // The corners kept: what each has beside its position, and for each place the ones there
+    const kept: Float32Array[] = [];
+    const keptAt = new Map<number, number[]>();
+    const row = new Float32Array((opt.normals ? 3 : 0) + uvLayers.length * 2 + shown.list.length * 4);
     for (const f of faces) for (const l of triangulate(me, f)) {
-      const p = swizzle(me.vert(at(me.loopVert, l)), opt.yUp);
-      const n = normals[l] ? swizzle(normals[l], opt.yUp) : undefined;
-      const t = uvLayers.map((u) => [at(u.uv, l * 2), 1 - at(u.uv, l * 2 + 1)]);
+      const v = at(me.loopVert, l);
+      const place = at(same, v);
+      const p = places[place] ?? [0, 0, 0];
       let i = 0;
-      // Adding 0 makes −0 the 0 it equals
-      const c = shown.list.map((a) => {
-        const at = (a.domain === 'POINT' ? (me.loopVert[l] ?? 0) : l) * 4;
-        return a.v.slice(at, at + 4);
-      });
-      for (const part of n ? [p, n, ...t, ...c] : [p, ...t, ...c]) for (const x of part) row[i++] = x + 0;
-      const key = String.fromCharCode(...bits);
-      let k = seen.get(key);
+      const n = normals[l] && swizzle(normals[l], opt.yUp);
+      if (n) for (const x of n) row[i++] = x + 0;
+      for (const u of uvLayers) {
+        row[i++] = at(u.uv, l * 2) + 0;
+        row[i++] = 1 - at(u.uv, l * 2 + 1);
+      }
+      for (const a of shown.list) for (let c = 0; c < 4; c++) row[i++] = at(a.v, (a.domain === 'POINT' ? v : l) * 4 + c) + 0;
+      let here = keptAt.get(place);
+      if (!here) keptAt.set(place, (here = []));
+      let k = here.find((x) => kept[x]?.every((value, c) => value === row[c]));
       if (k === undefined) {
-        k = pos.length / 3;
-        seen.set(key, k);
-        pos.push(...p);
-        if (n) nrm.push(...n);
-        t.forEach((uv, i) => uvs[i]?.push(...uv));
-        c.forEach((x, i) => cols[i]?.push(...x));
+        k = kept.length;
+        here.push(k);
+        kept.push(row.slice());
+        pos.push(p[0], p[1], p[2]);
+        if (n) nrm.push(at(row, 0), at(row, 1), at(row, 2));
+        let c = n ? 3 : 0;
+        for (const u of uvs) u.push(at(row, c++), at(row, c++));
+        for (const x of cols) x.push(at(row, c++), at(row, c++), at(row, c++), at(row, c++));
       }
       index.push(k);
     }

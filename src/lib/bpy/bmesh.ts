@@ -3,6 +3,7 @@
 // the edges and faces that use it, so what meets at an element is found without going through the whole mesh, and is
 // given in the order of the slots
 import { add, at, cross, dot, f32, length, normalize, scale, sub, transformPoint, type Mat4, type Vec3 } from './math';
+import { doubleTargets } from './doubles';
 import { colorLayers, layersOf, restoreColors, type ColorAttribute } from './colors';
 import { MeshData } from './mesh';
 import { BpyError } from './scene';
@@ -482,32 +483,29 @@ export function faceArea(f: BMFace): number {
   return length(n) / 2;
 }
 
-/**
- * remove_doubles: vertices closer than dist are welded into the first of them in the order of the sum of their
- * coordinates; faces left with fewer than three corners go, and edges that collapse
- */
+/** remove_doubles: faces left with fewer than three corners go, and edges that collapse */
 export function removeDoubles(bm: BMesh, verts: BMVert[], dist: number): void {
-  const sorted = [...verts].sort((a, b) => a.co[0] + a.co[1] + a.co[2] - (b.co[0] + b.co[1] + b.co[2]));
   const target = new Map<BMVert, BMVert>();
-  for (let i = 0; i < sorted.length; i++) {
-    const v = sorted[i];
-    if (!v || target.has(v)) continue;
-    const sv = v.co[0] + v.co[1] + v.co[2];
-    for (let j = i + 1; j < sorted.length; j++) {
-      const w = sorted[j];
-      if (!w) continue;
-      if (w.co[0] + w.co[1] + w.co[2] - sv > dist * 3) break;
-      if (target.has(w)) continue;
-      if (Math.abs(w.co[0] - v.co[0]) <= dist && Math.abs(w.co[1] - v.co[1]) <= dist && Math.abs(w.co[2] - v.co[2]) <= dist && length(sub(w.co, v.co)) <= dist) target.set(w, v);
-    }
+  for (const [i, j] of doubleTargets(verts.map((v) => v.co), dist)) {
+    const v = verts[i];
+    const into = verts[j];
+    if (v && into) target.set(v, into);
   }
-  if (!target.size) return;
-  weld(bm, target);
+  if (target.size) weld(bm, target);
 }
 
-/** Welds each vertex of the map into its target */
+/** Welds each vertex of the map into its target. Edges at a welded vertex are made anew, after all others */
 export function weld(bm: BMesh, target: Map<BMVert, BMVert>): void {
   const map = (v: BMVert) => target.get(v) ?? v;
+  for (const e of bm.edges.all) {
+    if (!target.has(e.v1) && !target.has(e.v2)) continue;
+    const a = map(e.v1);
+    const b = map(e.v2);
+    if (a === b || bm.edgeBetween(a, b)) continue;
+    const made = bm.newEdge(a, b);
+    made.smooth = e.smooth;
+    made.select = e.select;
+  }
   for (const f of bm.faces.all) {
     if (!f.verts.some((v) => target.has(v))) continue;
     const vs: BMVert[] = [];
@@ -530,21 +528,7 @@ export function weld(bm: BMesh, target: Map<BMVert, BMVert>): void {
     bm.setFaceVerts(f, vs);
     for (const [k, uv] of f.uv) f.uv.set(k, uvKeep.flatMap((i) => [at(uv, i * 2), at(uv, i * 2 + 1)]));
   }
-  for (const e of bm.edges.all) {
-    const a = map(e.v1);
-    const b = map(e.v2);
-    // One that collapsed, or now repeats an edge before it, goes
-    const first = a === b ? undefined : bm.edgeBetween(a, b);
-    if (a === b || (first && first.slot < e.slot)) bm.killLooseEdge(e);
-    else if (a !== e.v1 || b !== e.v2) bm.setEdgeVerts(e, a, b);
-  }
-  for (const [v] of target) bm.verts.kill(v);
-  // Edges the faces need but lost to a weld are made again
-  for (const f of bm.faces.all) for (let i = 0; i < f.verts.length; i++) {
-    const a = f.verts[i];
-    const b = f.verts[(i + 1) % f.verts.length];
-    if (a && b) bm.newEdge(a, b, false);
-  }
+  for (const v of [...target.keys()].sort(bySlot)) bm.killVert(v);
   bm.normalUpdate();
 }
 

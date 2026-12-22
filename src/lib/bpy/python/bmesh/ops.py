@@ -1,5 +1,5 @@
 """bmesh.ops: each operator call goes to the core; its result is the dict Blender gives"""
-from _bpy_rt import bmesh_op
+from _bpy_rt import _floats, call
 
 
 def __getattr__(name):
@@ -7,7 +7,7 @@ def __getattr__(name):
         raise AttributeError(name)
 
     def op(bm, **kw):
-        return bmesh_op(name, bm=bm, **kw)
+        return call("bmesh_op", name, _floats({"bm": bm, **kw}))
 
     op.__name__ = name
     return op

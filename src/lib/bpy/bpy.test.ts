@@ -207,7 +207,7 @@ result = [me.name, len(me.vertices), len(me.polygons), len(me.edges), [round(x, 
     expect(r).toEqual(['Ring', 16, 16, 32, [0.068, 0.073, 0.009]]);
   });
 
-  test('a box beveled all round has round corners at any number of segments, and one of other angles says so', () => {
+  test('a solid beveled all round has round corners: a box\'s are part of a sphere, others are as Blender\'s', () => {
     const r = run(`import bpy, bmesh
 def corner(segments):
     bm = bmesh.new()
@@ -215,15 +215,75 @@ def corner(segments):
     bmesh.ops.bevel(bm, geom=bm.edges[:], offset=1, segments=segments, affect="EDGES", profile=0.5)
     points = [v.co for v in bm.verts if min(v.co) > 0.9999]
     return [len(points), max(abs((p - type(p)((1, 1, 1))).length - 1) for p in points) < 1e-5, all(len(e.link_faces) == 2 for e in bm.edges)]
-bm = bmesh.new()
-bmesh.ops.create_cone(bm, cap_ends=True, segments=5, radius1=1, radius2=1, depth=2)
-try:
-    bmesh.ops.bevel(bm, geom=bm.edges[:], offset=0.1, segments=3, affect="EDGES", profile=0.5)
-    refused = ""
-except NotImplementedError as e:
-    refused = str(e)
-result = [corner(2), corner(3), corner(4), corner(7), refused]`);
-    expect(r).toEqual([[7, true, true], [12, true, true], [19, true, true], [48, true, true], expect.stringContaining('other than right angles')]);
+def prism(segments):
+    bm = bmesh.new()
+    bmesh.ops.create_cone(bm, cap_ends=True, segments=5, radius1=1, radius2=1, depth=2)
+    bmesh.ops.bevel(bm, geom=bm.edges[:], offset=0.1, segments=segments, affect="EDGES", profile=0.5)
+    near = [v.co for v in bm.verts if v.co.y > 0.8 and v.co.z > 0.8]
+    return [len(bm.verts), [round(sum(p[i] for p in near), 2) for i in (1, 2)], all(len(e.link_faces) == 2 for e in bm.edges)]
+result = [corner(2), corner(3), corner(4), corner(7), prism(3), prism(4)]`);
+    expect(r).toEqual([[7, true, true], [12, true, true], [19, true, true], [48, true, true], [120, [11.21, 11.34], true], [190, [17.78, 17.99], true]]);
+  });
+
+  test('the UVs of a bevel come from the faces beside it, evened out where the map runs on', () => {
+    const r = run(`import bpy, bmesh
+from mathutils import Vector
+def beveled(slope, joined, segments):
+    bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=2)
+    uv = bm.loops.layers.uv.new("UVMap")
+    for v in bm.verts:
+        v.co.z += slope * v.co.x
+    bm.normal_update()
+    for f in bm.faces:
+        side = joined and abs(f.normal.z) < 0.5
+        for l in f.loops:
+            x, y, z = l.vert.co
+            l[uv].uv = (x + 2 * y if side else x + y / 2 + 9 * f.index, z)
+    bmesh.ops.bevel(bm, geom=bm.edges[:], offset=0.2, segments=segments, affect="EDGES", profile=0.5)
+    def near(corners, place):
+        f = min((f for f in bm.faces if len(f.verts) == corners), key=lambda f: (f.calc_center_median() - Vector(place)).length)
+        return [[round(x, 2) for x in l[uv].uv] for l in sorted(f.loops, key=lambda l: (round(l.vert.co.z, 3), l.vert.co.x))]
+    return [near(3, (1, 1, 1 + slope)), near(4, (1, 1, 0))]
+result = [beveled(0, False, 1), beveled(0.5, False, 1), beveled(0.5, True, 1), beveled(0.5, True, 3)]`);
+    expect(r).toEqual([
+      [[[46.3, 1.0], [46.4, 1.0], [46.2, 1.0]], [[19.5, -0.8], [19.4, -0.8], [19.5, 0.8], [19.4, 0.8]]],
+      [[[46.21, 1.36], [46.36, 1.48], [46.22, 1.41]], [[19.5, -0.38], [19.4, -0.3], [19.5, 1.18], [19.4, 1.3]]],
+      [[[46.21, 1.36], [46.36, 1.48], [46.22, 1.41]], [[2.8, -0.38], [2.7, -0.3], [2.8, 1.18], [2.6, 1.3]]],
+      [[[46.35, 1.43], [46.45, 1.5], [46.33, 1.44]], [[2.9, -0.44], [2.83, -0.42], [2.9, -0.34], [2.8, -0.31]]],
+    ]);
+  });
+
+  test('the strips of a beveled rim share their points, also where an edge meets the rim, and its sharp edges stay sharp', () => {
+    const r = run(`import bpy, bmesh
+def rim(fan):
+    bm = bmesh.new()
+    bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=fan, segments=7, radius1=1, radius2=1, depth=2)
+    edges = [e for e in bm.edges if min(v.co.z for v in e.verts) > 0 and len([v for v in e.verts if v.co.length > 1.01]) == 2]
+    edges[0].smooth = False
+    bmesh.ops.bevel(bm, geom=edges, offset=0.1, segments=3, affect="EDGES", profile=0.5)
+    return [len(edges), len(bm.verts), len(bm.faces), all(e.is_manifold for e in bm.edges), len([e for e in bm.edges if not e.smooth])]
+result = [rim(False), rim(True)]`);
+    expect(r).toEqual([[7, 35, 30, true, 2], [7, 37, 42, true, 2]]);
+  });
+
+  test('a Bevel too wide for the mesh is taken down to what fits, and its borders meet on the edges between', () => {
+    const r = run(`import bpy
+from math import radians
+def beveled(**settings):
+    m = bpy.context.object.modifiers.new("Bevel", "BEVEL")
+    for k, v in settings.items():
+        setattr(m, k, v)
+    bpy.ops.object.modifier_apply(modifier=m.name)
+    return bpy.context.object.data
+bpy.ops.mesh.primitive_cube_add(size=2)
+clamped = beveled(width=5, segments=1)
+bpy.ops.mesh.primitive_cylinder_add(vertices=5, radius=1, depth=2, end_fill_type="TRIFAN")
+fan = bpy.context.object.data
+fan.vertices[0].co.x += 0.3
+top = [v for v in beveled(width=0.1, segments=1, limit_method="ANGLE", angle_limit=radians(80)).vertices if v.co.z == -1]
+result = [round(max(min(abs(c) for c in v.co) for v in clamped.vertices), 4), [round(v.co.xy.length, 3) for v in top]]`);
+    expect(r).toEqual([0, [0.3, 0.885, 0.915, 0.904, 0.865, 0.853]]);
   });
 
   test('a beveled curve becomes Blender\'s tube: auto handles, rings turned with the least twist, caps', () => {
@@ -337,6 +397,90 @@ bpy.context.view_layer.objects.active = cube
 bpy.ops.object.modifier_apply(modifier="B")
 result = [before, len(cube.data.vertices), [x.name for x in cube.modifiers], m.solver, list(mirror.use_axis), err[:39]]`);
     expect(r).toEqual([14, 14, ['M', 'Bv'], 'EXACT', [true, true, false], 'BevelModifier.profile other than 0.5 is']);
+  });
+
+  test('triangulate, subdivide_edges and convex_hull make Blender\'s faces in its order, and give back what it gives', () => {
+    const r = run(`import bpy, bmesh
+def part(points, faces):
+    bm = bmesh.new()
+    vs = [bm.verts.new(p) for p in points]
+    for f in faces:
+        bm.faces.new([vs[i] for i in f])
+    bm.normal_update()
+    return bm
+def shape(bm):
+    return [[v.index for v in f.verts] for f in bm.faces]
+QUAD = [(0, 0, 0), (4, 0, 0), (4, 4, 0), (0, 4, 0)]
+out = []
+bm = part([(0, 0, 0), (4, 0, 0), (5, 3, 0), (2, 1, 0), (-1, 3, 0)], [(0, 1, 2, 3, 4)])
+r = bmesh.ops.triangulate(bm, faces=bm.faces)
+out.append([shape(bm), [[v.index for v in e.verts] for e in r["edges"]], len(r["faces"])])
+bm = part(QUAD, [(0, 1, 2, 3)])
+r = bmesh.ops.subdivide_edges(bm, edges=bm.edges, cuts=1, use_grid_fill=True)
+out.append([shape(bm), [len(r[k]) for k in ("geom_inner", "geom_split", "geom")]])
+bm = part(QUAD, [(0, 1, 2, 3)])
+bm.edges.ensure_lookup_table()
+r = bmesh.ops.subdivide_edges(bm, edges=bm.edges[:2], cuts=2)
+out.append([shape(bm), [len(r[k]) for k in ("geom_inner", "geom_split", "geom")]])
+bm = part([(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1), (0.1, 0.1, 0.1)], [])
+r = bmesh.ops.convex_hull(bm, input=bm.verts)
+out.append([sorted(sorted(f) for f in shape(bm)), [len(r[k]) for k in ("geom", "geom_interior", "geom_unused", "geom_holes")], [round(x, 3) for x in bm.faces[:][0].normal] != [0, 0, 0]])
+result = out
+`);
+    expect(r).toEqual([
+      [[[0, 1, 3], [1, 2, 3], [3, 4, 0]], [[3, 1], [0, 3]], 3],
+      [[[8, 6, 2, 7], [4, 8, 7, 3], [0, 5, 8, 4], [5, 1, 6, 8]], [12, 12, 21]],
+      [[[7, 1, 2, 3, 4], [0, 6, 5], [6, 7, 4, 5]], [6, 10, 13]],
+      [[[0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 3]], [14, 1, 1, 0], true]
+    ]);
+  });
+
+  test('Screw closes a cup on its axis and faces it out, and a Boolean brings the cutter\'s material or not', () => {
+    const r = run(`import bpy, math
+bpy.ops.wm.read_factory_settings(use_empty=True)
+out = []
+me = bpy.data.meshes.new("Cup")
+me.from_pydata([(0, 0, 0), (1, 0, 0), (1, 0, 1)], [(0, 1), (1, 2)], [])
+cup = bpy.data.objects.new("Cup", me)
+bpy.context.collection.objects.link(cup)
+m = cup.modifiers.new("Screw", "SCREW")
+m.steps = m.render_steps = 3
+m.use_merge_vertices = m.use_normal_calculate = True
+got = cup.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+out.append([len(got.vertices), [list(p.vertices) for p in got.polygons]])
+for mode in ("TRANSFER", "INDEX"):
+    cubes = []
+    for at, name in ((0, "Own"), (1, "Tool")):
+        bpy.ops.mesh.primitive_cube_add(location=(at, at, at))
+        cubes.append(bpy.context.object)
+        cubes[-1].data.materials.append(bpy.data.materials.new(name + mode))
+    b = cubes[0].modifiers.new("Cut", "BOOLEAN")
+    b.object, b.material_mode = cubes[1], mode
+    bpy.context.view_layer.objects.active = cubes[0]
+    bpy.ops.object.modifier_apply(modifier="Cut")
+    out.append([[x.name for x in cubes[0].data.materials], sorted(p.material_index for p in cubes[0].data.polygons)])
+result = out
+`);
+    expect(r).toEqual([
+      [7, [[1, 0, 3], [3, 0, 5], [5, 0, 1], [2, 1, 3, 4], [4, 3, 5, 6], [6, 5, 1, 2]]],
+      [['OwnTRANSFER', 'ToolTRANSFER'], [0, 0, 0, 0, 0, 0, 1, 1, 1]],
+      [['OwnINDEX', 'ToolINDEX'], [0, 0, 0, 0, 0, 0, 0, 0, 0]]
+    ]);
+  });
+
+  test('a UV sphere\'s vertices, and those remove_doubles leaves, are the ones Blender leaves, in its order', () => {
+    const r = run(`
+import bmesh
+bm = bmesh.new()
+bmesh.ops.create_uvsphere(bm, u_segments=7, v_segments=4, radius=1)
+sphere = [[round(x, 3) + 0.0 for x in v.co] for v in bm.verts]
+bm = bmesh.new()
+for p in ((0, 0, 0), (0.1, 0, 0), (-0.1, 0.05, 0), (5, 5, 5), (5, 5, 5), (0.2, 0, 0)):
+    bm.verts.new(p)
+bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=0.25)
+result = [len(sphere), sphere[:3], sphere[-1], [[round(x, 3) for x in v.co] for v in bm.verts]]
+`);
+    expect(r).toEqual([23, [[0, 0, 1], [0, 0.707, 0.707], [0, 0.707, -0.707]], [0, 1, 0], [[0.1, 0, 0], [5, 5, 5]]]);
   });
 
   test('a mirrored object joins with its faces and UVs as they are', () => {
@@ -675,6 +819,36 @@ result = [failure(f) for f in (short, resize, lambda: img.pixels.foreach_set([0]
       expect.stringContaining('NotImplementedError: BlendDataImages.load'),
       'TypeError: BlendDataImages.new(): required parameter "width" not specified',
       expect.stringContaining('NotImplementedError: The Bevel modifier on a mesh with several vertex colors')
+    ]);
+  });
+
+  test('importing a glTF says what it leaves out, and refuses a compressed one', () => {
+    const r = run(`
+import bpy, contextlib, io, json
+bpy.ops.wm.read_factory_settings()
+cube = bpy.data.objects["Cube"]
+cube.data.color_attributes.new("Col", "BYTE_COLOR", "CORNER")
+cube.keyframe_insert("location", frame=1)
+cube.location.x = 2
+cube.keyframe_insert("location", frame=9)
+bpy.ops.export_scene.gltf(filepath="/tmp/rich.gltf", export_format="GLTF_SEPARATE", export_vertex_color="ACTIVE")
+result = []
+for packed in (False, True):
+    if packed:
+        d = json.load(open("/tmp/rich.gltf"))
+        d["extensionsRequired"] = ["KHR_draco_mesh_compression"]
+        json.dump(d, open("/tmp/rich.gltf", "w"))
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        try:
+            bpy.ops.import_scene.gltf(filepath="/tmp/rich.gltf")
+        except NotImplementedError as e:
+            print(e)
+    result.append(out.getvalue())
+`);
+    expect(r).toEqual([
+      expect.stringContaining('without its vertex colors, animations;'),
+      expect.stringContaining('does not read KHR_draco_mesh_compression')
     ]);
   });
 

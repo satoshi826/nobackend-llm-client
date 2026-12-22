@@ -8,9 +8,11 @@ import { editOps, fillLoops, flushSelect } from './edit';
 import { duplicate, extrudeFaceRegion } from './extrude';
 import { DEFAULT_EXPORT, LIGHTING_MODES } from './gltf';
 import { readGltf } from './gltfread';
-import { importGltf } from './importer';
+import { convexHull } from './hull';
+import { importGltf, leftOut } from './importer';
 import { openMain } from './mainfile';
 import { at, det3, f32, f32v, identity, invert, mul, normalize, scaling, translation, type Mat4, type Vec3 } from './math';
+import type { MeshData } from './mesh';
 import { applyModifier, evalContext, evaluatedMesh, MODIFIER_NAMES, newModifier } from './modifiers';
 import OP_ARGS from './op-args.json';
 import { createCircle, createCone, createCube, createGrid, createIcosphere, createUvSphere, torusMesh, type Fill } from './primitives';
@@ -19,6 +21,8 @@ import { BpyError, Curve, EMPTY_TYPES, Mesh, unsupported, type ObjectData } from
 import { isBlenderBmeshOp, isBlenderOp } from './rna';
 import { spin } from './spin';
 import { factorySettings } from './startup';
+import { subdivideEdges } from './subdivide';
+import { triangulateFaces, type NgonMethod, type QuadMethod } from './triangulate';
 import { smartProject } from './uv-smart';
 import { bool, enumOf, int, isRecord, matrix, num, str, vec3 } from './values';
 
@@ -403,7 +407,7 @@ const OPERATORS: Record<string, OpFn> = {
       o.data = copy;
     }
     if (o.modifiers[0] !== m) s.messages.push('Info: Applied modifier was not first, result may not be as expected');
-    o.data.data = applyModifier(o.data.data.copy(), m, o, evalContext(o));
+    bake(o.data, applyModifier(o.data.data.copy(), m, o, evalContext(o)));
     o.modifiers = o.modifiers.filter((x) => x !== m);
     return FINISHED;
   },
@@ -431,9 +435,9 @@ const OPERATORS: Record<string, OpFn> = {
       if (s.blend.users(o.data) > 1) {
         const copy = s.blend.newMesh(o.data.name);
         copy.materials = [...o.data.materials];
-        copy.data = evaluatedMesh(o, o.data);
+        bake(copy, evaluatedMesh(o, o.data));
         o.data = copy;
-      } else o.data.data = evaluatedMesh(o, o.data);
+      } else bake(o.data, evaluatedMesh(o, o.data));
       o.modifiers = [];
     }
     return any ? FINISHED : CANCELLED;
@@ -574,7 +578,9 @@ const OPERATORS: Record<string, OpFn> = {
     const lighting = a.enum('export_import_convert_lighting_mode', LIGHTING_MODES, DEFAULT_EXPORT.lighting);
     const files = filesArg(a);
     if (!files.has(path)) throw new BpyError('RuntimeError', `Error: ${path} could not be opened: No such file or directory`);
-    importGltf(s.blend, readGltf(path, files), lighting);
+    const file = readGltf(path, files);
+    s.messages.push(...leftOut(file));
+    importGltf(s.blend, file, lighting);
     return FINISHED;
   },
   'wm.save_as_mainfile': (s, a) => {
@@ -631,6 +637,13 @@ function primitive(s: Session, a: OpArgs, name: string, build: (bm: BMesh, m: Ma
   // A new primitive is all selected, as in Blender
   me.data.select = undefined;
   return addObject(s, name, me, a);
+}
+
+/** Gives a mesh its evaluated data, with the material slots the modifiers gave it */
+function bake(me: Mesh, data: MeshData): void {
+  if (data.slots) me.materials = data.slots;
+  data.slots = undefined;
+  me.data = data;
 }
 
 /** The files the Python side read for an operator that opens one, by path */
@@ -732,9 +745,7 @@ const BMESH_OPS: Record<string, BmOpFn> = {
     const segments = a.int('segments', 1, 1, 1000);
     const profile = a.num('profile', 0, 0, 1);
     a.enum('affect', ['VERTICES', 'EDGES'], 'VERTICES', ['EDGES']);
-    a.bool('clamp_overlap', false);
     a.onlyDefault('material', -1, 'Leave material out.');
-    a.bool('loop_slide', true);
     a.onlyDefault('mark_seam', false, 'Leave mark_seam out.');
     a.onlyDefault('mark_sharp', false, 'Leave mark_sharp out.');
     a.onlyDefault('harden_normals', false, 'Leave harden_normals out.');
@@ -749,7 +760,7 @@ const BMESH_OPS: Record<string, BmOpFn> = {
     if (!edges.length || offset <= 0) return { faces: [], edges: [], verts: [] };
     const ends = new Set(geom.flatMap((e) => (e instanceof BMEdge ? [e.v1, e.v2] : [])));
     const untouched = bm.verts.size - ends.size;
-    const r = bevel(before, edges, offset, segments, f32(profile) === f32(0.5) ? 0.5 : profile);
+    const r = bevel(before, edges, offset, segments, { profile: f32(profile) === f32(0.5) ? 0.5 : profile, slide: a.bool('loop_slide', false), clamp: a.bool('clamp_overlap', false) });
     bm.clear();
     bm.fromMesh(r.mesh);
     const faces = r.newFaces.map((i) => bm.faces.all[i]).filter((f): f is BMFace => f !== undefined);
@@ -762,6 +773,30 @@ const BMESH_OPS: Record<string, BmOpFn> = {
     const faces = fillLoops(bm, edges, a.int('mat_nr', 0), a.bool('use_smooth', false));
     if (!faces) throw new BpyError('RuntimeError', 'Select two or more edge loops');
     return { faces: faces.map((f) => s.elem(f)) };
+  },
+  triangulate: (s, bm, a) => {
+    const faces = a.elems('faces', BMFace);
+    const r = triangulateFaces(bm, faces, a.enum<QuadMethod>('quad_method', ['BEAUTY', 'FIXED', 'ALTERNATE', 'SHORT_EDGE', 'LONG_EDGE'], 'BEAUTY'), a.enum<NgonMethod>('ngon_method', ['BEAUTY', 'EAR_CLIP'], 'BEAUTY'));
+    return { edges: r.edges.map((e) => s.elem(e)), faces: r.faces.map((f) => s.elem(f)) };
+  },
+  convex_hull: (s, bm, a) => {
+    const input = a.geom('input');
+    a.onlyDefault('use_existing_faces', false, 'Leave it out; bmesh.ops.delete removes the old faces.');
+    const r = convexHull(bm, input);
+    const out = (es: BMElem[]) => es.map((e) => s.elem(e));
+    return { geom: out(r.geom), geom_interior: out(r.interior), geom_unused: out(r.unused), geom_holes: [] };
+  },
+  subdivide_edges: (s, bm, a) => {
+    const edges = a.elems('edges', BMEdge);
+    const plain = 'Leave it out; it is not supported here.';
+    for (const k of ['smooth', 'fractal', 'along_normal']) a.onlyDefault(k, 0, plain);
+    for (const k of ['use_single_edge', 'use_only_quads', 'use_sphere', 'use_smooth_even']) a.onlyDefault(k, false, plain);
+    a.enum('quad_corner_type', ['STRAIGHT_CUT', 'INNER_VERT', 'PATH', 'FAN'], 'STRAIGHT_CUT', ['STRAIGHT_CUT']);
+    for (const k of ['smooth_falloff', 'seed']) a.any(k);
+    for (const k of ['custom_patterns', 'edge_percents']) a.onlyDefault(k, {}, plain);
+    const r = subdivideEdges(bm, edges, a.int('cuts', 0), a.bool('use_grid_fill', false));
+    const out = (es: BMElem[]) => es.map((e) => s.elem(e));
+    return { geom_inner: out(r.inner), geom_split: out(r.split), geom: out(r.geom) };
   },
   duplicate: (s, bm, a) => {
     const d = duplicate(bm, a.geom('geom'));

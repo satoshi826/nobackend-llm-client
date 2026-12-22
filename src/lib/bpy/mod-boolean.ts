@@ -7,7 +7,7 @@ import { edgeKey, MeshData } from './mesh';
 import type { EvalContext, Settings } from './modifiers';
 import { evalNotes } from './eval-notes';
 import { triangulate } from './polyfill';
-import { BpyError, Collection, Obj, unsupported } from './scene';
+import { BpyError, Collection, Obj, unsupported, type Material } from './scene';
 
 /** What this uses of Manifold's module */
 export interface ManifoldLib {
@@ -46,6 +46,8 @@ interface Source {
   me: MeshData;
   /** The first face ID of this mesh */
   base: number;
+  /** The result's material index of each of this mesh's */
+  materials: Map<number, number>;
 }
 
 export function boolean(me: MeshData, s: Settings, ctx: EvalContext, o?: Obj): MeshData {
@@ -66,7 +68,7 @@ export function boolean(me: MeshData, s: Settings, ctx: EvalContext, o?: Obj): M
   const sources: Source[] = [];
   let base = 0;
   const solid = (m: MeshData): Solid => {
-    sources.push({ me: m, base });
+    sources.push({ me: m, base, materials: new Map() });
     const tris: number[] = [];
     const ids: number[] = [];
     for (let f = 0; f < m.faceCount; f++) {
@@ -98,9 +100,30 @@ export function boolean(me: MeshData, s: Settings, ctx: EvalContext, o?: Obj): M
   const who = o ? ` on ${o.name}` : '';
   if (r.isEmpty()) evalNotes.add(`Warning: the Boolean${who} leaves nothing.`);
   else if (op === 'DIFFERENCE' && Math.abs(a.volume() - r.volume()) <= 1e-6 * Math.max(a.volume(), 1e-12)) evalNotes.add(`Warning: the Boolean${who} cuts nothing: the cutter does not reach the mesh.`);
+  const slots = joinSlots(sources, ctx.slotsOf(me), s.str('material_mode') === 'TRANSFER');
   const out = fromManifold(r.getMesh(), sources, me);
+  out.slots = slots;
   for (const x of new Set([a, b, r, ...others])) x.delete();
   return out;
+}
+
+/**
+ * The result's material slots: the object's, then those only the operands have. TRANSFER gives a face its own material;
+ * INDEX looks for it among the object's own and else leaves the slot number, or the first slot when there is no such
+ */
+function joinSlots([self, ...operands]: Source[], own: (Material | null)[], transfer: boolean): (Material | null)[] {
+  const given = operands.flatMap((x) => x.me.slots ?? []);
+  const slots = transfer ? [...new Set(own)] : [...own];
+  if (!slots.length && given.length) slots.push(null);
+  for (const m of given) if (m && !slots.includes(m)) slots.push(m);
+  if (transfer) own.forEach((m, i) => self?.materials.set(i, slots.indexOf(m)));
+  for (const { me, materials } of operands) for (const i of new Set(me.materialIndex)) {
+    const m = me.slots?.[i];
+    if (transfer && m === null) throw unsupported("BooleanModifier.material_mode 'TRANSFER' with an empty material slot on the cutter", 'Give the slot a material.');
+    if (m && (transfer || own.includes(m))) materials.set(i, slots.indexOf(m));
+    else if (!transfer && i >= own.length) materials.set(i, 0);
+  }
+  return slots;
 }
 
 function allObjects(c: Collection): Obj[] {
@@ -133,7 +156,8 @@ function fromManifold(m: ManifoldMesh, sources: Source[], self: MeshData): MeshD
       out.loopTotal.push(vs.length);
       out.loopVert.push(...vs);
       out.sharpFace.push(src.me.sharpFace[f] ?? false);
-      out.materialIndex.push(src.me.materialIndex[f] ?? 0);
+      const material = src.me.materialIndex[f] ?? 0;
+      out.materialIndex.push(src.materials.get(material) ?? material);
       out.uvLayers.forEach((l) => {
         const sl = src.me.uvLayers.find((x) => x.name === l.name);
         for (const v of vs) l.uv.push(...(sl ? uvAt(src.me, cut, sl.uv, out.vert(v)) : [0, 0]));

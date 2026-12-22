@@ -3,16 +3,17 @@
 import { at, dot, f32, length, sub, type Vec3 } from './math';
 import { edgeKey, MeshData } from './mesh';
 import type { Settings } from './modifiers';
-import { triangulate } from './polyfill';
 import { unsupported } from './scene';
+import { splitNgon, splitsFromFirst, type QuadMethod } from './triangulate';
 import { nearX, weld } from './weld';
 
-/** Triangulate: quads by the chosen diagonal, n-gons by ear clipping (CLIP); faces under min_vertices stay */
+const QUAD_METHODS: Record<string, QuadMethod | undefined> = { BEAUTY: 'BEAUTY', FIXED: 'FIXED', FIXED_ALTERNATE: 'ALTERNATE', SHORTEST_DIAGONAL: 'SHORT_EDGE', LONGEST_DIAGONAL: 'LONG_EDGE' };
+
+/** Triangulate: quads by the chosen diagonal, n-gons by ear clipping (CLIP), evened out with BEAUTY; faces under min_vertices stay */
 export function triangulateModifier(me: MeshData, s: Settings): MeshData {
-  const quad = s.str('quad_method');
-  const ngon = s.str('ngon_method');
+  const quad = QUAD_METHODS[s.str('quad_method')] ?? 'SHORT_EDGE';
+  const ngon = s.str('ngon_method') === 'BEAUTY' ? 'BEAUTY' : 'EAR_CLIP';
   const min = Math.max(4, s.num('min_vertices'));
-  if (quad === 'BEAUTY') throw unsupported("TriangulateModifier.quad_method 'BEAUTY'", 'Use SHORTEST_DIAGONAL, FIXED, FIXED_ALTERNATE or LONGEST_DIAGONAL.');
   const out = new MeshData();
   out.co = [...me.co];
   out.uvLayers = me.uvLayers.map((l) => ({ name: l.name, uv: [] }));
@@ -32,26 +33,9 @@ export function triangulateModifier(me: MeshData, s: Settings): MeshData {
       push(Array.from({ length: n }, (_, i) => s0 + i), f);
       continue;
     }
-    if (n === 4) {
-      const p = [0, 1, 2, 3].map((i) => me.vert(at(me.loopVert, s0 + i)));
-      const [p0, p1, p2, p3] = p;
-      if (!p0 || !p1 || !p2 || !p3) continue;
-      const d02 = length(sub(p0, p2));
-      const d13 = length(sub(p1, p3));
-      // A tie splits from the second corner
-      const alt = quad === 'FIXED_ALTERNATE' || (quad === 'SHORTEST_DIAGONAL' && d13 <= d02) || (quad === 'LONGEST_DIAGONAL' && d13 > d02);
-      if (alt) {
-        push([s0 + 1, s0 + 2, s0 + 3], f);
-        push([s0 + 3, s0, s0 + 1], f);
-      } else {
-        push([s0, s0 + 1, s0 + 2], f);
-        push([s0, s0 + 2, s0 + 3], f);
-      }
-      continue;
-    }
-    if (ngon === 'BEAUTY') throw unsupported("TriangulateModifier.ngon_method 'BEAUTY' on faces of more than four corners", 'Set ngon_method to CLIP.');
-    const t = triangulate(me, f);
-    for (let i = 0; i < t.length; i += 3) push([at(t, i), at(t, i + 1), at(t, i + 2)], f);
+    const vs = me.faceVerts(f).map((v) => me.vert(v));
+    const corners = n > 4 ? splitNgon(vs, me.faceNormal(f), ngon) : splitsFromFirst(vs, me.faceNormal(f), quad) ? [0, 1, 2, 0, 2, 3] : [1, 2, 3, 3, 0, 1];
+    for (let i = 0; i < corners.length; i += 3) push(corners.slice(i, i + 3).map((c) => s0 + c), f);
   }
   out.calcEdges();
   return out;
@@ -246,52 +230,6 @@ export function edgeSplit(me: MeshData, s: Settings): MeshData {
     for (const [l, id] of fan) out.loopVert[l] = at(copies, id);
   }
   out.select = undefined;
-  out.calcEdges();
-  return out;
-}
-
-/** Screw: the profile turned about an axis of the object, in steps, rising by the screw offset, as many times as the iterations */
-export function screw(me: MeshData, s: Settings): MeshData {
-  const axis = 'XYZ'.indexOf(s.str('axis'));
-  const steps = Math.max(1, Math.round(s.num('steps')));
-  const iterations = Math.max(1, Math.round(s.num('iterations')));
-  const angle = s.num('angle');
-  const offset = s.num('screw_offset');
-  const flip = s.bool('use_normal_flip');
-  const n = me.vertCount;
-  const closed = Math.abs(Math.abs(angle) - 2 * Math.PI) < 1e-6 && offset === 0 && iterations === 1;
-  const rings = closed ? steps : steps * iterations + 1;
-  const out = new MeshData();
-  const total = angle * iterations;
-  for (let k = 0; k < rings; k++) {
-    const t = (total * k) / (steps * iterations);
-    const c = Math.cos(t);
-    const sn = Math.sin(t);
-    const rise = (offset * iterations * k) / (steps * iterations);
-    for (let v = 0; v < n; v++) {
-      const p = me.vert(v);
-      const [a, b] = axis === 0 ? [1, 2] : axis === 1 ? [2, 0] : [0, 1];
-      const q: Vec3 = [...p];
-      q[a] = at(p, a) * c - at(p, b) * sn;
-      q[b] = at(p, a) * sn + at(p, b) * c;
-      q[axis] = at(p, axis) + rise;
-      out.co.push(f32(q[0]), f32(q[1]), f32(q[2]));
-    }
-  }
-  const smooth = s.bool('use_smooth_shade');
-  for (let k = 0; k < (closed ? rings : rings - 1); k++) {
-    const k1 = (k + 1) % rings;
-    for (let e = 0; e < me.edges.length / 2; e++) {
-      const v1 = at(me.edges, e * 2);
-      const v2 = at(me.edges, e * 2 + 1);
-      const quad = [k * n + v1, k * n + v2, k1 * n + v2, k1 * n + v1];
-      out.loopStart.push(out.loopVert.length);
-      out.loopTotal.push(4);
-      out.loopVert.push(...(flip !== angle < 0 ? quad.reverse() : quad));
-      out.sharpFace.push(!smooth);
-      out.materialIndex.push(0);
-    }
-  }
   out.calcEdges();
   return out;
 }

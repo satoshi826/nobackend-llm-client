@@ -18,7 +18,7 @@ import { authFor } from './keys';
 import { accountInUse, modelOf, providerById } from './models';
 import { currentConv, currentId, currentPath, messages, saveMessage, updateConversation, whenMessagesLoaded } from './conversations';
 import { showToast } from './ui';
-import { beginRun, endRun, runs } from './runs';
+import { beginRun, endRun } from './runs';
 import { parseModelRef, providerOptionsFor, recordUsage } from './request-helpers';
 import { t } from './messages';
 import { systemPromptFor } from './tool-registry';
@@ -120,7 +120,7 @@ export const compactedSinceFailed = computed(() => {
 export async function compactConversation(auto = false): Promise<boolean> {
   await whenMessagesLoaded();
   const conv = currentConv.value;
-  if (!currentId.value || runs.value.has(conv.id)) return false;
+  if (!currentId.value) return false;
   const path = currentPath.value;
   const plan = planCompaction(path);
   if (!plan) {
@@ -134,6 +134,7 @@ export async function compactConversation(auto = false): Promise<boolean> {
   // Taken now: the run keeps this conversation's tree as it is, and the user may open another one meanwhile
   const below = moveChildren(messages.value, plan.parentId, nodeId);
   const ctrl = beginRun(conv.id);
+  if (!ctrl) return false;
   compactingConv.value = conv.id;
   try {
     const summary = ref.own

@@ -222,6 +222,7 @@ function sentInTurn(m: MessageRecord): Set<Part> {
  * would otherwise read as finished
  */
 function endedEarly(m: MessageRecord): string | undefined {
+  if (m.meta?.finishReason === 'closed') return 'This answer was cut off here: the app was closed or reloaded.';
   if (m.status === 'aborted') return 'The user stopped this answer here.';
   if (m.meta?.finishReason === 'length') return 'This answer was cut off here: it reached the output length limit.';
   if (m.meta?.finishReason === 'limit') return 'This answer stopped here: it reached the limit of tool steps for one answer.';

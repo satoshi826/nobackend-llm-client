@@ -196,6 +196,8 @@ export async function runVideoJob(convId: string, userMsgId: string, override: P
   if (!conv || !user?.videoRequest) return;
   const p: VideoParams = { ...user.videoRequest, ...override };
   if (!ensureVideoKey(p.providerId)) return;
+  const ctrl = beginRun(conv.id);
+  if (!ctrl) return;
   const draft: VideoMessage = {
     id: repo.newId(),
     conversationId: conv.id,
@@ -207,9 +209,14 @@ export async function runVideoJob(convId: string, userMsgId: string, override: P
     meta: { providerId: p.providerId, model: p.model },
     video: { params: p }
   };
-  await saveMessage(draft);
-  await updateConversation({ currentLeafId: draft.id, updatedAt: Date.now() }, conv.id);
-  await follow(conv, draft);
+  try {
+    await saveMessage(draft);
+    await updateConversation({ currentLeafId: draft.id, updatedAt: Date.now() }, conv.id);
+  } catch (e) {
+    endRun(conv.id);
+    throw e;
+  }
+  await follow(conv, draft, ctrl);
 }
 
 /** Wait again for an answer whose waiting was stopped or cut by a reload */
@@ -237,10 +244,10 @@ const sleep = (ms: number, signal: AbortSignal) =>
   });
 
 /** Run (or go on with) an answer's job until the video is stored, the job fails, or the user stops waiting */
-async function follow(conv: Conversation, msg: VideoMessage) {
+async function follow(conv: Conversation, msg: VideoMessage, ctrl = beginRun(conv.id)) {
+  if (!ctrl) return;
   const p = msg.video.params;
   const provider = videos.providerFor(p.providerId);
-  const ctrl = beginRun(conv.id);
   let cur = msg;
   const show = (m: VideoMessage) => {
     cur = m;

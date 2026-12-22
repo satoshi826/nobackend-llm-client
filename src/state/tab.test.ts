@@ -36,8 +36,10 @@ async function openTab(session = fakeSessionStorage()) {
   const schema = await import('../lib/db/schema');
   schema.setDatabaseName(dbName());
   const tab = await import('./tab');
-  const holds = await tab.holdData();
-  return { tab, db: schema.db, holds, session, reload };
+  /** Whether the database still took writes when the tab was told to stop */
+  const stopped = { open: false };
+  const holds = await tab.holdData(() => (stopped.open = schema.db().isOpen()));
+  return { tab, db: schema.db, holds, session, reload, stopped };
 }
 
 beforeEach(() => {
@@ -67,6 +69,8 @@ describe('one tab at a time uses the data', () => {
     expect(reloaded.holds).toBe(true);
 
     await vi.waitFor(() => expect(first.tab.tabState.value).toBe('left'));
+    // It was told to stop what it runs while the database was still open
+    expect(first.stopped.open).toBe(true);
     // The tab that had the data writes nothing more (its copy in memory would overwrite the new tab's changes)
     await expect(first.db().settings.put({ key: 'x', value: 2 })).rejects.toThrow();
     expect((await reloaded.db().settings.get('x'))?.value).toBe(1);

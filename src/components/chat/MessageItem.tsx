@@ -346,7 +346,7 @@ function AssistantMessage({ m, last }: { m: MessageRecord; last?: boolean }) {
           otherModel={rerunnable && !owned ? () => openModelPicker({ kind: 'regenerate', assistantId: m.id }) : undefined}
         />
       )}
-      {m.status === 'aborted' && <div class="mt-1 text-xs text-muted">{t('msg.stopped')}</div>}
+      {m.status === 'aborted' && <div class="mt-1 text-xs text-muted">{t(ended === 'closed' ? 'msg.closed' : 'msg.stopped')}</div>}
       {!!m.meta?.truncated && (
         <div class="mt-1 text-xs text-warn">
           {t('msg.truncated', { n: formatNumber(m.meta.truncated) })}

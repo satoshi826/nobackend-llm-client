@@ -7,15 +7,16 @@
 import { effect, signal } from '@preact/signals';
 import { Fragment } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { cx, Icon, IconButton, Select } from '../../../../components/ui';
+import { MenuItem, Popover } from '../../../../components/menu';
+import { Button, Chevron, cx, Icon, IconButton, Select } from '../../../../components/ui';
 import { NumberField } from '../../../../components/ui/dense';
 import { Switch } from '../../../../components/settings/settings-ui';
-import { formatNumber } from '../../../../lib/i18n';
-import { activeClip, isObjectTarget, keyed, keyTimes, movedKeys, targetKey, withClip, withoutKeys, type KeyRef } from '../../../../lib/scene/animation';
-import { reachable, type CameraPath, type Clip, type Interpolation, type OtherTrack, type SceneState, type Track, type TrackTarget } from '../../../../lib/scene/model';
+import { formatList, formatNumber } from '../../../../lib/i18n';
+import { activeClip, easedKeys, isObjectTarget, keyed, keysAt, keyTimes, movedKeys, targetKey, withClip, withoutKeys, type KeyRef } from '../../../../lib/scene/animation';
+import { EASES, easesOf, reachable, type CameraPath, type Clip, type Ease, type OtherTrack, type SceneState, type Track, type TrackTarget } from '../../../../lib/scene/model';
 import type { Editor, ModeView } from '../../core/editor';
 import { ICONS } from '../../icons';
-import { OBJECT_PATH_NAMES } from '../../labels';
+import { EASE_ICONS, EASE_NAMES, OBJECT_PATH_NAMES } from '../../labels';
 import { t } from '../../texts';
 import { CommandButton, CommandIcon, CommandIconButton } from '../../workspace/parts';
 
@@ -116,6 +117,30 @@ class Timeline {
     this.store.update((s) => keyed(s, targets, time));
   }
 
+  /**
+   * The keys the easing is chosen for: those selected on the timeline; else, for the selected objects (with none, the
+   * shot), the keys the motion at this frame comes from
+   */
+  get easing(): readonly KeyRef[] {
+    const selected = this.selected.value;
+    // An undo may have taken away what was selected
+    if (keysAt(this.store.scene.value.animation, selected).length > 0) return selected;
+    const { ids } = this.store.selection.value;
+    const now = this.store.time.value + SAME;
+    return (this.clip?.tracks ?? []).flatMap((tr) => {
+      if (isObjectTarget(tr.target) ? !ids.includes(tr.target.object) : ids.length > 0) return [];
+      const key = tr.keys.findLast((k) => k.time <= now);
+      return key ? [{ track: targetKey(tr.target), time: key.time }] : [];
+    });
+  }
+
+  ease(ease: Ease): void {
+    this.store.update((s) => {
+      const animation = easedKeys(s.animation, this.easing, ease);
+      return animation === s.animation ? s : { ...s, animation };
+    });
+  }
+
   deleteSelected(): void {
     const refs = this.selected.value;
     if (refs.length === 0) return;
@@ -160,7 +185,7 @@ const CAMERA_NAMES: Record<CameraPath, () => string> = {
   fStop: () => t('camera.fStop'),
   focusDistance: () => t('camera.focusDistance')
 };
-const nameOf = (target: TrackTarget): string => (isObjectTarget(target) ? t(OBJECT_PATH_NAMES[target.path]) : CAMERA_NAMES[target.camera]());
+const nameOf = (target: TrackTarget): string => (isObjectTarget(target) ? t(target.path === 'weights' ? 'anim.morph' : OBJECT_PATH_NAMES[target.path]) : CAMERA_NAMES[target.camera]());
 
 /** A group of rows: an object's tracks, or the camera's, under its name */
 interface Group {
@@ -257,6 +282,7 @@ function KeyDiamond({ timeline, refs, x, perFrame, label, strong }: { timeline: 
     <button
       type="button"
       aria-label={label}
+      data-tip={label}
       aria-pressed={on}
       class="absolute top-1/2 grid size-6 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-line-strong"
       style={{ left: `${x}px` }}
@@ -309,10 +335,11 @@ function KeyDiamond({ timeline, refs, x, perFrame, label, strong }: { timeline: 
 /** The keys of some tracks in one lane, each time once */
 function Lane({ timeline, tracks, name, x, perFrame, strong }: { timeline: Timeline; tracks: readonly Track[]; name: string; x: (time: number) => number; perFrame: number; strong?: boolean }) {
   const times = keyTimes(tracks);
+  const easingAt = (time: number) => formatList([...new Set(tracks.flatMap((tr) => tr.keys.filter((k) => Math.abs(k.time - time) < SAME).map((k) => t(EASE_NAMES[k.ease]))))]);
   return (
     <>
       {times.map((time) => (
-        <KeyDiamond key={time} timeline={timeline} refs={refsAt(tracks, time)} x={x(time)} perFrame={perFrame} strong={strong} label={t('anim.keyAt', { name, frame: formatNumber(Math.round(time * timeline.fps)) })} />
+        <KeyDiamond key={time} timeline={timeline} refs={refsAt(tracks, time)} x={x(time)} perFrame={perFrame} strong={strong} label={t('anim.keyAt', { name, frame: formatNumber(Math.round(time * timeline.fps)), easing: easingAt(time) })} />
       ))}
     </>
   );
@@ -356,6 +383,54 @@ function FrameField({ timeline, class: className }: { timeline: Timeline; class?
   );
 }
 
+/** How the keys go on to the next ones: the choice they have, and a menu of the others (`bare`: its curve alone) */
+function Easing({ timeline, bare }: { timeline: Timeline; bare?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const anchor = useRef<HTMLDivElement>(null);
+  const eases = [...new Set(keysAt(timeline.editor.store.scene.value.animation, timeline.easing).map((k) => k.ease))];
+  const [ease] = eases;
+  const mixed = eases.length > 1;
+  const name = !ease ? t('anim.easing') : mixed ? t('anim.mixed') : t(EASE_NAMES[ease]);
+  const icon = <CommandIcon icon={mixed ? ICONS.easeMixed : EASE_ICONS[ease ?? 'inOut']} class="size-3.5 shrink-0" />;
+  const press = { 'aria-haspopup': 'menu', 'aria-expanded': open, disabled: !ease, onClick: () => setOpen(!open) } as const;
+  const label = ease ? t('anim.easingNow', { name }) : t('anim.easing');
+  return (
+    <div ref={anchor} class="shrink-0">
+      {bare ? (
+        <IconButton size="dense" label={label} {...press}>
+          {icon}
+        </IconButton>
+      ) : (
+        <Button size="dense" variant="outline" aria-label={label} title={t('anim.easingTip')} {...press}>
+          {icon}
+          {name}
+          <Chevron open={open} class="size-3.5 shrink-0 text-faint" />
+        </Button>
+      )}
+      {open && (
+        <Popover anchor={anchor.current} onClose={() => setOpen(false)} placement="top-start" label={t('anim.easing')} class="w-52">
+          {EASES.map((e) => (
+            <MenuItem
+              key={e}
+              checked={!mixed && e === ease}
+              icon={<Icon name="check" class={cx('mt-0.5 size-4 shrink-0', !mixed && e === ease ? 'text-ink-strong' : 'invisible')} />}
+              onSelect={() => {
+                setOpen(false);
+                timeline.ease(e);
+              }}
+            >
+              <span class="flex items-center gap-2">
+                <CommandIcon icon={EASE_ICONS[e]} class="size-4 shrink-0 text-muted" />
+                {t(EASE_NAMES[e])}
+              </span>
+            </MenuItem>
+          ))}
+        </Popover>
+      )}
+    </div>
+  );
+}
+
 function TimelineDock({ editor }: { editor: Editor }) {
   const timeline = timelineNow(editor);
   const { store } = editor;
@@ -394,6 +469,7 @@ function TimelineDock({ editor }: { editor: Editor }) {
           </Select>
         )}
         <CommandButton editor={editor} id="anim.key" class="ml-1 shrink-0" />
+        <Easing timeline={timeline} />
         {timeline.selected.value.length > 0 && (
           <IconButton size="dense" label={t('anim.deleteKeys')} title={`${t('anim.deleteKeys')}  Delete`} class="text-muted hover:text-ink" onClick={() => timeline.deleteSelected()}>
             <Icon name="trash" />
@@ -450,7 +526,7 @@ function GroupRows({ timeline, group, x, perFrame, scrub }: { timeline: Timeline
       ))}
       {group.others.map((other, i) => (
         <Fragment key={i}>
-          <TrackName name={other.path} interpolation={other.interpolation} />
+          <TrackName name={other.path} eases={[other.interpolation]} />
           <div class={cx(row, 'cursor-ew-resize touch-none')} {...scrub}>
             {other.times.map((time) => (
               <span
@@ -468,14 +544,18 @@ function GroupRows({ timeline, group, x, perFrame, scrub }: { timeline: Timeline
   );
 }
 
-/** A track's name, and how it goes from key to key */
-function TrackName({ name, interpolation }: { name: string; interpolation: Interpolation }) {
+/** A track's name, and how it goes from key to key: a curve, or that its keys differ (each says its own) */
+function TrackName({ name, eases }: { name: string; eases: readonly Ease[] }) {
+  const [ease] = eases;
+  const names = formatList(eases.map((e) => t(EASE_NAMES[e])));
   return (
     <span class="flex h-6 min-w-0 items-center gap-1.5 border-b border-line/50 pr-2 pl-7 text-xs text-muted pointer-coarse:h-8">
       <span class="min-w-0 flex-1 truncate" data-tip={name}>
         {name}
       </span>
-      <span class="shrink-0 text-[11px] text-faint">{t(`anim.${interpolation}`)}</span>
+      <span class="shrink-0 text-[11px] text-faint" role="img" aria-label={names} data-tip={names}>
+        {eases.length > 1 ? t('anim.mixed') : ease && <CommandIcon icon={EASE_ICONS[ease]} class="size-3.5" />}
+      </span>
     </span>
   );
 }
@@ -484,7 +564,7 @@ function TrackRow({ timeline, track, group, x, perFrame, scrub, row }: { timelin
   const name = nameOf(track.target);
   return (
     <>
-      <TrackName name={name} interpolation={track.interpolation} />
+      <TrackName name={name} eases={easesOf(track)} />
       <div class={cx(row, 'cursor-ew-resize touch-none')} {...scrub}>
         <Lane timeline={timeline} tracks={[track]} name={`${group}・${name}`} x={x} perFrame={perFrame} />
       </div>
@@ -527,6 +607,7 @@ function TimelineStrip({ editor }: { editor: Editor }) {
         {lane.width > 0 && <span aria-hidden="true" class="absolute inset-y-1 w-0.5 -translate-x-1/2 rounded-full bg-ink-strong" style={{ left: `${scale.x(store.time.value)}px` }} />}
       </div>
       <FrameField timeline={timeline} class="w-14 shrink-0" />
+      <Easing timeline={timeline} bare />
       <CommandIconButton editor={editor} id="anim.key" />
     </div>
   );

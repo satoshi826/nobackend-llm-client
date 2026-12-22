@@ -1,17 +1,46 @@
 // 3D models (.glb, .gltf): the files one needs to be shown, and the picture of it its file's card keeps; the 3D view of
 // one for the user, and its views for a model (lib/sandbox/view-3d.on-use.ts). Loaded when a model is first shown or
 // checked
+import { effect, type ReadonlySignal } from '@preact/signals';
 import * as fdb from '../../../lib/db/files';
 import { atPath, catalogFile, ensureCatalog, type FileEntry } from '../../../lib/db/catalog';
 import { newId } from '../../../lib/db/repo';
 import { folderOf, isInside } from '../../../lib/paths';
 import { isRecord } from '../../../lib/parse';
-import { orbitPage, viewModel, type ModelFiles, type ModelViews, type OrbitLabels } from '../../../lib/sandbox/view-3d.on-use';
+import { lightAndClips, orbitPage, teller, viewModel, type ModelFiles, type ModelViews, type OrbitLabels } from '../../../lib/sandbox/view-3d.on-use';
+import type { Viewing } from '../../../lib/scene/view-light';
 import { isModel, type Side, type Style } from '../../../lib/sandbox/view-3d-options';
 
-/** A model's 3D view in the preview, with the labels of its controls; it gives its file's card a picture of it */
-export async function modelView(f: FileEntry, labels: OrbitLabels) {
-  return orbitPage(await modelFilesOf(f), labels, () => modelPicture(f.id));
+/** How long the light stays where it is before it is taken to rest, in ms */
+const RESTS_MS = 150;
+
+/**
+ * A model's 3D view in the preview, which shows it as `viewing` says and gives its file's card a picture of it; with
+ * the light the file says and its clips' names
+ */
+export async function modelView(f: FileEntry, labels: OrbitLabels, viewing: ReadonlySignal<Viewing>) {
+  const files = await modelFilesOf(f);
+  const { own, clips } = await lightAndClips(files);
+  const shown = await orbitPage(files, labels, {
+    sunInFile: !!own.sun?.on,
+    picture: () => modelPicture(f.id),
+    tell: (send) => {
+      const told = teller(own);
+      let shown: Viewing['direction'];
+      let resting: ReturnType<typeof setTimeout> | undefined;
+      const end = effect(() => {
+        const now = viewing.value;
+        clearTimeout(resting);
+        // While the light is turned its sky is a small one, and the whole one follows once it rests
+        const turning = now.direction !== shown && now.direction !== undefined;
+        shown = now.direction;
+        send(told(now, turning));
+        if (turning) resting = setTimeout(() => send(told(now)), RESTS_MS);
+      });
+      return () => (clearTimeout(resting), end());
+    }
+  });
+  return { ...shown, own, clips };
 }
 
 /** A model seen from `views` (none: only its numbers), for preview_3d */

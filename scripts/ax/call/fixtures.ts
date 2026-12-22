@@ -2,6 +2,7 @@
 // scenarios (scripts/ax/scenarios.ts) fetch, and search results. An address not here fails as the fetch page reports a failure (not found on a host
 // listed here, unreachable on any other). Also what the scenes' image provider answers (imageApi).
 import { nameFor, type Fetched, type FetchFailure } from '../../../src/lib/fetcher/protocol';
+import { fieldsOf, stringOf } from '../../../src/lib/parse';
 import type { Transport } from '../../../src/lib/providers/types';
 
 const enc = new TextEncoder();
@@ -310,19 +311,30 @@ const ASPECTS = { type: 'enum', values: ['1:1', '4:3', '3:4', '16:9', '9:16'] };
 /** OpenRouter's /images/models, in its shape (scripts/mock/openrouter.mjs has the same): one model that makes an image from up to four others, one from text only */
 const OPENROUTER_IMAGE_MODELS = [
   { id: IMAGE_MODELS.references, name: 'FLUX.1 Kontext Pro', architecture: { input_modalities: ['text', 'image'], output_modalities: ['image'] }, supported_parameters: { aspect_ratio: ASPECTS, input_references: { type: 'range', min: 0, max: 4 } } },
-  { id: IMAGE_MODELS.textOnly, name: 'FLUX.1 Schnell', architecture: { input_modalities: ['text'], output_modalities: ['image'] }, supported_parameters: { aspect_ratio: ASPECTS, seed: { type: 'boolean' } } }
+  { id: IMAGE_MODELS.textOnly, name: 'FLUX.1 Schnell', architecture: { input_modalities: ['text'], output_modalities: ['image'] }, supported_parameters: { aspect_ratio: ASPECTS, seed: { type: 'boolean' } } },
+  { id: 'black-forest-labs/flux.2-pro', created: 1764028800, name: 'FLUX.2 Pro', architecture: { input_modalities: ['text', 'image'], output_modalities: ['image'] }, supported_parameters: { aspect_ratio: ASPECTS, input_references: { type: 'range', min: 0, max: 8 } } },
+  { id: 'bytedance/seedream-4.5', created: 1764720000, name: 'Seedream 4.5', architecture: { input_modalities: ['text', 'image'], output_modalities: ['image'] }, supported_parameters: { aspect_ratio: ASPECTS, input_references: { type: 'range', min: 0, max: 10 } } },
+  { id: 'recraft/recraft-v3', created: 1730246400, name: 'Recraft V3', architecture: { input_modalities: ['text'], output_modalities: ['image'] }, supported_parameters: { aspect_ratio: ASPECTS } },
+  { id: 'community/wai-illustrious-sdxl', created: 1741132800, name: 'WAI Illustrious SDXL', architecture: { input_modalities: ['text'], output_modalities: ['image'] }, supported_parameters: { aspect_ratio: ASPECTS, seed: { type: 'boolean' } } }
 ];
+/** USD per image, by model (0.04 for the others) */
+const IMAGE_PRICES: Record<string, number> = { 'black-forest-labs/flux.1-schnell': 0.003, 'black-forest-labs/flux.2-pro': 0.06, 'community/wai-illustrious-sdxl': 0.01 };
+/** The image models the user bookmarked in the scene image-bookmarks, with their notes */
+export const IMAGE_BOOKMARKS = { 'black-forest-labs/flux.2-pro': 'high quality, photos', 'community/wai-illustrious-sdxl': 'anime' };
 /** What every image made is: a small PNG (8×8, one colour), the same each time */
 const MADE_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR42mNwa9qCFTEMLQkAA3NfAXI24n8AAAAASUVORK5CYII=';
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
+/** The price of the model a path or an id names */
+const priceOf = (at: string) => Object.entries(IMAGE_PRICES).find(([id]) => at.includes(id))?.[1] ?? 0.04;
 
 /** OpenRouter's image API (its model list, a model's prices, POST /images), as the scenes' image provider reaches it */
 export const imageApi: Transport = {
   async fetch(url, init) {
     const path = new URL(url).pathname;
     if (path.endsWith('/images/models')) return json({ data: OPENROUTER_IMAGE_MODELS });
-    if (path.endsWith('/endpoints')) return json({ endpoints: [{ provider_name: 'Fixture', pricing: [{ billable: 'output_image', unit: 'image', cost_usd: 0.04 }] }] });
-    if (path.endsWith('/images') && init.method === 'POST') return json({ created: 1, data: [{ b64_json: MADE_PNG, media_type: 'image/png' }], usage: { cost: 0.04 } });
+    if (path.endsWith('/endpoints')) return json({ endpoints: [{ provider_name: 'Fixture', pricing: [{ billable: 'output_image', unit: 'image', cost_usd: priceOf(decodeURIComponent(path)) }] }] });
+    if (path.endsWith('/images') && init.method === 'POST') return json({ created: 1, data: [{ b64_json: MADE_PNG, media_type: 'image/png' }], usage: { cost: priceOf(stringOf(fieldsOf(JSON.parse(String(init.body))).model) ?? '') } });
     return json({ error: { message: `No route ${path}` } }, 404);
   }
 };

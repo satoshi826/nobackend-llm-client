@@ -4,6 +4,7 @@
 // latest ones show: they join the path above what is rendered, and nothing on screen moves.
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { shownPath } from '../../state/conversations';
+import { messageToSee } from '../../state/ui';
 import { suggestingFor } from '../../state/suggestions';
 import { MessageItem } from './MessageItem';
 import { Bone, BoneLines, Placeholder, ScrollArea } from '../ui';
@@ -92,6 +93,20 @@ export function MessageList({ inert }: { inert?: boolean }) {
     if (el && anchor.current !== null && !stick.current) el.scrollTop = el.scrollHeight - anchor.current;
     anchor.current = null;
   }, [from]);
+
+  // A message asked to be seen: drawn first when it is older than what is, then in the middle (the last one: the end)
+  const see = messageToSee.value;
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    const at = see ? path.findIndex((m) => m.id === see) : -1;
+    const target = path[at];
+    if (!el || !target) return;
+    if (at < from) return setOldest({ id: target.id, at });
+    messageToSee.value = null;
+    stick.current = target === last;
+    if (stick.current) toEnd(el);
+    else el.querySelector(`[data-message-id="${target.id}"]`)?.scrollIntoView({ block: 'center' });
+  }, [see, path, from, last]);
 
   return (
     <div

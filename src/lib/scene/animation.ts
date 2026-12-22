@@ -1,10 +1,12 @@
 // Animation over a SceneState: the scene at a time (pose), an edit made to that pose put back as keys (edited), and
 // what the timeline does to keys. Plain values in, new values out, as everywhere in the scene. Loaded with the first
 // scene that has animation, or when the animation mode opens; the layout alone does not need it.
-import { OBJECT_PATHS, type AnimationState, type CameraPath, type CameraState, type Clip, type Interpolation, type Key, type SceneState, type Track, type TrackTarget } from './model';
+import { OBJECT_PATHS, type AnimationState, type CameraPath, type CameraState, type Clip, type Ease, type Key, type SceneState, type Track, type TrackTarget } from './model';
 
 /** Two keys closer than this, in seconds, are at one time */
 const SAME_TIME = 1e-4;
+/** A key this little ahead, in seconds, is reached: a file's times are 32-bit, so a key on a frame may come back just after it */
+const REACHED = 1e-5;
 
 export const isObjectTarget = (t: TrackTarget): t is Extract<TrackTarget, { object: string }> => 'object' in t;
 
@@ -66,7 +68,46 @@ function slerp(a: readonly number[], b: readonly number[], u: number): number[] 
   return a.map((v, i) => v * ka + (to[i] ?? 0) * kb);
 }
 
-/** A track's value at a time: held before its first key and after its last */
+/**
+ * How glTF writes a track, whose sampler goes one way through all its keys: as lines or steps where every key goes so,
+ * else as a cubic spline, whose tangents can say a line and each ease. The last key's own ease counts for nothing yet.
+ */
+export function samplerOf(keys: readonly Key[]): 'LINEAR' | 'STEP' | 'CUBICSPLINE' {
+  const going = keys.length > 1 ? keys.slice(0, -1) : keys;
+  if (going.every((k) => k.ease === 'linear')) return 'LINEAR';
+  return going.every((k) => k.ease === 'step') ? 'STEP' : 'CUBICSPLINE';
+}
+
+/** The way from one key to the next as a cubic: the tangents per second at its ends, and where it ends */
+export interface Cubic {
+  out: number[];
+  in: number[];
+  /** The next key's value; the negative of a rotation's, the same rotation, where that is the shorter turn */
+  to: number[];
+}
+
+/**
+ * The cubic from a key to the next. An ease's tangents are flat where it is slow and twice the line's where it is
+ * fast, which makes an ease in t², an ease out its mirror and both the smooth step between. A rotation's line is the
+ * arc of its shortest turn, which the cubic follows to a fraction of a degree. A step, which holds, has none: flat.
+ */
+export function cubicOf(a: Key, b: Key, rotation: boolean): Cubic {
+  const flat = a.value.map(() => 0);
+  if (a.ease === 'spline') return { out: [...(a.tangents?.out ?? flat)], in: [...(b.tangents?.in ?? flat)], to: [...b.value] };
+  const dot = rotation ? a.value.reduce((sum, v, i) => sum + v * (b.value[i] ?? 0), 0) : 1;
+  const to = dot < 0 ? b.value.map((v) => -v) : [...b.value];
+  if (a.ease === 'step' || a.ease === 'inOut') return { out: flat, in: flat, to };
+  const cos = Math.min(1, Math.abs(dot));
+  const angle = Math.acos(cos);
+  const rate = (angle > 1e-3 ? angle / Math.sin(angle) : 1) / (b.time - a.time);
+  const leaving = a.value.map((v, i) => ((to[i] ?? 0) - v * cos) * rate);
+  const arriving = a.value.map((v, i) => ((to[i] ?? 0) * cos - v) * rate);
+  if (a.ease === 'in') return { out: flat, in: arriving.map((v) => 2 * v), to };
+  if (a.ease === 'out') return { out: leaving.map((v) => 2 * v), in: flat, to };
+  return { out: leaving, in: arriving, to };
+}
+
+/** A track's value at a time: held before its first key and after its last. As a glTF player has it once saved (samplerOf) */
 export function valueAt(track: Track, time: number): number[] {
   const { keys } = track;
   const first = keys[0];
@@ -77,26 +118,26 @@ export function valueAt(track: Track, time: number): number[] {
   let hi = keys.length - 1;
   while (lo < hi) {
     const mid = (lo + hi + 1) >> 1;
-    if ((keys[mid]?.time ?? 0) <= time) lo = mid;
+    if ((keys[mid]?.time ?? 0) <= time + REACHED) lo = mid;
     else hi = mid - 1;
   }
   const a = keys[lo];
   const b = keys[lo + 1];
   if (!a) return [];
-  if (!b || track.interpolation === 'step') return [...a.value];
+  if (!b || a.ease === 'step') return [...a.value];
   const dt = b.time - a.time;
-  const u = dt > 0 ? (time - a.time) / dt : 0;
-  if (track.interpolation === 'cubic') {
+  const u = dt > 0 ? Math.max(0, time - a.time) / dt : 0;
+  const rotation = isRotation(track.target);
+  if (a.ease === 'linear' && !rotation) return a.value.map((v, i) => v + ((b.value[i] ?? 0) - v) * u);
+  if (samplerOf(keys) !== 'LINEAR') {
     // glTF's Hermite spline, tangents in units per second
     const u2 = u * u;
     const u3 = u2 * u;
-    const out = a.tangents?.out ?? [];
-    const into = b.tangents?.in ?? [];
-    const v = a.value.map((p0, i) => (2 * u3 - 3 * u2 + 1) * p0 + (u3 - 2 * u2 + u) * dt * (out[i] ?? 0) + (-2 * u3 + 3 * u2) * (b.value[i] ?? 0) + (u3 - u2) * dt * (into[i] ?? 0));
-    return isRotation(track.target) ? normalize(v) : v;
+    const { out, in: into, to } = cubicOf(a, b, rotation);
+    const v = a.value.map((p0, i) => (2 * u3 - 3 * u2 + 1) * p0 + (u3 - 2 * u2 + u) * dt * (out[i] ?? 0) + (-2 * u3 + 3 * u2) * (to[i] ?? 0) + (u3 - u2) * dt * (into[i] ?? 0));
+    return rotation ? normalize(v) : v;
   }
-  if (isRotation(track.target)) return slerp(a.value, b.value, u);
-  return a.value.map((v, i) => v + ((b.value[i] ?? 0) - v) * u);
+  return slerp(a.value, b.value, u);
 }
 
 /** The scene at a time of its active clip (the state itself where nothing is animated) */
@@ -108,12 +149,31 @@ export function pose(state: SceneState, time: number): SceneState {
 
 // ---- keys ----
 
-/** The track with a key at a time: a new one, or the value of the one there replaced (its tangents kept) */
+/**
+ * How a new key goes on: as the key before it (else the one after it). In a spline of the file's own it takes the
+ * slope there, so that the curve on both sides stays; past the spline's ends there is no curve to keep.
+ */
+function joining(keys: readonly Key[], time: number): Pick<Key, 'ease' | 'tangents'> {
+  const before = keys.findLast((k) => k.time < time);
+  const after = keys.find((k) => k.time > time);
+  const ease = before?.ease ?? after?.ease ?? 'linear';
+  if (ease !== 'spline') return { ease };
+  if (!before || !after) return { ease: 'inOut' };
+  const dt = after.time - before.time;
+  const u = (time - before.time) / dt;
+  const { out, in: into, to } = cubicOf(before, after, false);
+  const slope = before.value.map((v, i) => ((6 * u * u - 6 * u) * (v - (to[i] ?? 0))) / dt + (3 * u * u - 4 * u + 1) * (out[i] ?? 0) + (3 * u * u - 2 * u) * (into[i] ?? 0));
+  return { ease, tangents: { in: slope, out: slope } };
+}
+
+/** The track with a key at a time: a new one, or the value of the one there replaced (how it goes on kept) */
 export function withKey(track: Track, time: number, value: readonly number[]): Track {
   const at = track.keys.findIndex((k) => Math.abs(k.time - time) < SAME_TIME);
-  if (at >= 0) return { ...track, keys: track.keys.map((k, i) => (i === at ? { ...k, value: [...value] } : k)) };
-  const key: Key = track.interpolation === 'cubic' ? { time, value: [...value], tangents: { in: value.map(() => 0), out: value.map(() => 0) } } : { time, value: [...value] };
-  return { ...track, keys: [...track.keys, key].sort((a, b) => a.time - b.time) };
+  // Of the two quaternions of a rotation, the one on the side of the one there: a spline's own tangents go with it
+  const other = isRotation(track.target) && valueAt(track, time).reduce((sum, v, i) => sum + v * (value[i] ?? 0), 0) < 0;
+  const set = value.map((v) => (other ? -v : v));
+  if (at >= 0) return { ...track, keys: track.keys.map((k, i) => (i === at ? { ...k, value: set } : k)) };
+  return { ...track, keys: [...track.keys, { time, value: set, ...joining(track.keys, time) }].sort((a, b) => a.time - b.time) };
 }
 
 /** The animation with the active clip changed; a new clip is made for it where there is none */
@@ -128,7 +188,7 @@ export function withClip(a: AnimationState, change: (clip: Clip) => Clip, length
  * The state with keys at a time for the targets, at the values they have then; a target with no track gets one
  * (linear). One the state does not have (an object deleted) is left out.
  */
-export function keyed(state: SceneState, targets: readonly TrackTarget[], time: number, interpolation: Interpolation = 'linear'): SceneState {
+export function keyed(state: SceneState, targets: readonly TrackTarget[], time: number): SceneState {
   const posed = pose(state, time);
   const animation = withClip(state.animation, (clip) => {
     let tracks = [...clip.tracks];
@@ -137,7 +197,7 @@ export function keyed(state: SceneState, targets: readonly TrackTarget[], time: 
       if (!value) continue;
       const k = targetKey(target);
       const at = tracks.findIndex((t) => targetKey(t.target) === k);
-      const track = tracks[at] ?? { target, interpolation, keys: [] };
+      const track = tracks[at] ?? { target, keys: [] };
       if (at >= 0) tracks[at] = withKey(track, time, value);
       else tracks = [...tracks, withKey(track, time, value)];
     }
@@ -156,6 +216,15 @@ const refers = (refs: readonly KeyRef[], track: Track, key: Key): boolean => {
   const k = targetKey(track.target);
   return refs.some((r) => r.track === k && Math.abs(r.time - key.time) < SAME_TIME);
 };
+
+/** The keys that are there of those named */
+export const keysAt = (a: AnimationState, refs: readonly KeyRef[]): Key[] => activeClip(a)?.tracks.flatMap((t) => t.keys.filter((k) => refers(refs, t, k))) ?? [];
+
+/** The keys going on to the next one by an ease */
+export function easedKeys(a: AnimationState, refs: readonly KeyRef[], ease: Ease): AnimationState {
+  if (keysAt(a, refs).every((k) => k.ease === ease)) return a;
+  return withClip(a, (clip) => ({ ...clip, tracks: clip.tracks.map((t) => ({ ...t, keys: t.keys.map((k) => (refers(refs, t, k) ? { ...k, ease } : k)) })) }));
+}
 
 /** The keys taken away; a track left with none goes too */
 export function withoutKeys(a: AnimationState, refs: readonly KeyRef[]): AnimationState {
@@ -221,7 +290,7 @@ export function edited(base: SceneState, time: number, change: (s: SceneState) =
       if (tracked.has(targetKey(target))) continue;
       const now = valueOf(after, target);
       if (!now) continue;
-      tracks = [...tracks, withKey({ target, interpolation: 'linear', keys: [] }, time, now)];
+      tracks = [...tracks, withKey({ target, keys: [] }, time, now)];
       keysChanged = true;
     }
   }

@@ -147,6 +147,7 @@ export function Viewport({ editor, makeDrawer, children }: { editor: Editor; mak
       overlay.dispose();
       drawer.dispose();
       store.models.release();
+      environment.dispose(store.environmentImage.peek());
       drawer.canvas.remove();
       overlay.canvas.remove();
       parts.current = null;

@@ -2,10 +2,16 @@
 // user about a value changed elsewhere
 import type { Owner } from '../../lib/scene/merge';
 import type { ChangeKind } from '../../lib/scene/turn';
-import type { ObjectPath } from '../../lib/scene/model';
+import type { Ease, ObjectPath } from '../../lib/scene/model';
+import type { IconSpec } from './core/editor';
+import { ICONS } from './icons';
 import { t } from './texts';
 
 type Key = Parameters<typeof t>[0];
+
+/** How a key goes on to the next one: its name, and its curve */
+export const EASE_NAMES = { linear: 'anim.linear', step: 'anim.step', in: 'anim.easeIn', out: 'anim.easeOut', inOut: 'anim.easeInOut', spline: 'anim.spline' } as const satisfies Record<Ease, Key>;
+export const EASE_ICONS = { linear: ICONS.easeLinear, step: ICONS.easeStep, in: ICONS.easeIn, out: ICONS.easeOut, inOut: ICONS.easeInOut, spline: ICONS.easeSpline } as const satisfies Record<Ease, IconSpec>;
 
 export const OBJECT_PATH_NAMES = { translation: 'object.position', rotation: 'object.rotation', scale: 'object.scale', weights: 'morph' } as const satisfies Record<ObjectPath, Key>;
 

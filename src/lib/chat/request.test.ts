@@ -81,6 +81,7 @@ describe('requestMessage', () => {
     expect(note({ meta: { finishReason: 'length' } })).toEqual(text('\n\n[This answer was cut off here: it reached the output length limit.]'));
     expect(note({ meta: { finishReason: 'limit' } })).toEqual(text('\n\n[This answer stopped here: it reached the limit of tool steps for one answer.]'));
     expect(note({ status: 'aborted' })).toEqual(text('\n\n[The user stopped this answer here.]'));
+    expect(note({ status: 'aborted', meta: { finishReason: 'closed' } })).toEqual(text('\n\n[This answer was cut off here: the app was closed or reloaded.]'));
     expect(requestMessage(rec('a', 'assistant', [text('whole')], { meta: { finishReason: 'stop' } }))?.parts).toEqual([text('whole')]);
     // An answer that wrote nothing it sends is still no message
     expect(requestMessage(rec('a', 'assistant', [{ type: 'reasoning', text: 'r' }], { meta: { finishReason: 'length' } }))).toBeNull();

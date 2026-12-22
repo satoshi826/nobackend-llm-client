@@ -10,6 +10,7 @@ import { blobToDataUrl } from '../../../../lib/base64';
 import { joinUrl } from '../../../../lib/providers/send';
 import { ProviderFailure } from '../../../../lib/providers/errors';
 import { b64Images, fetchModelList, jsonPost, send, type CallContext } from '../../api';
+import { timeOf } from '../../../../lib/providers/presets/hosts';
 import { fieldsOf, finiteOf, listOf, stringOf, stringsOf } from '../../../../lib/parse';
 import type { ImageProvider } from './types';
 import { aspectAndTier, hasOption, imageCount, promptStyleOf, sizeGrid, sizeOf, type ExtraParam, type ImageModelInfo, type ReferenceCapability } from './common';
@@ -100,6 +101,9 @@ export function mapNanoImageModel(raw: unknown, providerId = 'nanogpt'): ImageMo
     name,
     privacy: 'unknown',
     traits: [],
+    // The rows it puts forward itself (the others say "image")
+    ...(r.category === 'Featured' ? { marks: ['featured' as const] } : {}),
+    releasedAt: timeOf(r.created),
     ...promptStyleOf(name, stringOf(r.description)),
     ...(limit ? { promptLimit: limit } : {}),
     // The provider's own size names (e.g. square_hd, landscape_16_9, 2048x2048), each with its price
@@ -225,6 +229,7 @@ export function mapTogetherImageModel(raw: unknown, providerId = 'together'): Im
     name,
     privacy: 'unknown',
     traits: [],
+    releasedAt: timeOf(r.created),
     ...promptStyleOf(name),
     constraints: { sizes: sizeGrid(ASPECTS), defaultSize: '1:1' },
     pricing: {},

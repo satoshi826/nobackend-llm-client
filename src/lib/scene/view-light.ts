@@ -1,0 +1,86 @@
+// The light a model is looked at in (the 3D view of a file): the file's own where it has one, or one of a few to choose
+// from. Each is in the scene editor's terms (its sun, environment and background), so that what the user looked at can
+// become the scene's own there, and looks the same.
+import { daylight } from './atmosphere';
+import type { LightSettings } from './gltf';
+import { DEFAULT_SUN, EMPTY_SCENE, type SceneState, type SunState, type Vec3 } from './model';
+
+/** The lights to choose from; own: the file's */
+export const VIEW_LIGHTS = ['own', 'studio', 'sky', 'evening', 'room'] as const;
+export type ViewLight = (typeof VIEW_LIGHTS)[number];
+
+/** What the user chose for looking; what is left out is as the light has it */
+export interface ViewChoice {
+  light?: ViewLight;
+  /** Where its sun or lamp is, in degrees (SunState) */
+  direction?: Pick<SunState, 'azimuth' | 'elevation'>;
+  /** A plain colour behind the model, or the environment */
+  plain?: boolean;
+}
+
+/** The views the user turns to in one press */
+export const TURNS = ['front', 'right', 'back', 'top', 'reset'] as const;
+export type Turn = (typeof TURNS)[number];
+
+/** How the user looks at a model: the light they chose, the clip that plays, and the view they turned to last */
+export interface Viewing extends ViewChoice {
+  play: { clip: number; playing: boolean };
+  side?: { name: Turn };
+}
+
+export type Lit = Pick<SceneState, 'sun' | 'environment' | 'background'>;
+
+const lit = (sun: Partial<SunState>, type: 'sky' | 'studio', intensity: number): Lit => ({
+  sun: { ...DEFAULT_SUN, ...sun },
+  environment: { type, intensity, rotation: 0 },
+  background: { type: 'environment' }
+});
+
+/** A wide lamp gives a soft shadow (angularDiameter); a sun, a sharp one */
+const LIGHTS: Record<Exclude<ViewLight, 'own'>, Lit> = {
+  studio: lit({ azimuth: 50, elevation: 55, angularDiameter: 16, intensity: 2.2, color: [1, 1, 1] }, 'studio', 1.2),
+  // One sky (atmosphere.ts) with its sun high and low: the evening's colours come of the height alone
+  sky: lit({ intensity: 4.5, color: [1, 1, 1] }, 'sky', 1),
+  evening: lit({ azimuth: -92, elevation: 5, intensity: 4.5, color: [1, 1, 1] }, 'sky', 1),
+  room: lit({ azimuth: -50, elevation: 40, angularDiameter: 10, intensity: 3.5, color: [1, 0.86, 0.7] }, 'studio', 0.14)
+};
+
+/** The plain colour behind a model whose file names none (linear) */
+const PLAIN: Vec3 = [0.55, 0.57, 0.61];
+
+/** Whether the file sets a light the view can show: not a picture it names, which the file does not hold */
+export const hasOwnLight = ({ sun, environment, background }: LightSettings): boolean => (sun !== undefined || environment !== undefined || background !== undefined) && environment?.type !== 'image';
+
+/** The light a model is shown in before the user chooses */
+export const firstLight = (own: LightSettings): ViewLight => (hasOwnLight(own) ? 'own' : 'studio');
+
+/** How much longer a camera would expose under a low sun, whose light the air takes most of */
+const exposed = (elevation: number) => 1 + 9 * Math.exp(-elevation / 4);
+
+/** Whether the light is the sky of atmosphere.ts, whose sun is told as it is above the air */
+export const underSky = (choice: ViewChoice, own: LightSettings): boolean => ['sky', 'evening'].includes(choice.light ?? firstLight(own));
+
+/** The choice as a scene takes it, whose sun is what arrives */
+export function sceneLit(choice: ViewChoice, own: LightSettings): Lit {
+  const seen = litBy(choice, own);
+  if (!underSky(choice, own)) return seen;
+  const [r, g, b] = daylight(seen.sun).sun.irradiance;
+  const intensity = Math.max(r, g, b);
+  return { ...seen, sun: { ...seen.sun, intensity, color: intensity > 0 ? [r / intensity, g / intensity, b / intensity] : seen.sun.color } };
+}
+
+/** The choice in the editor's terms. own: what the file says, on what a new scene has, as the editor and `render` read it */
+export function litBy(choice: ViewChoice, own: LightSettings): Lit {
+  const light = choice.light ?? firstLight(own);
+  const { sun, environment, background } = light === 'own' ? { ...EMPTY_SCENE, ...own } : LIGHTS[light];
+  const plain = own.background?.type === 'color' ? own.background : { type: 'color' as const, color: PLAIN };
+  const turned = { ...sun, ...choice.direction };
+  return {
+    sun: underSky(choice, own) ? { ...turned, intensity: turned.intensity * exposed(turned.elevation) } : turned,
+    environment,
+    background: choice.plain === undefined ? background : choice.plain ? plain : { type: 'environment' }
+  };
+}
+
+/** Whether the user chose to look at the model in another light than it is first shown in */
+export const choseLight = ({ light, direction, plain }: ViewChoice, own: LightSettings): boolean => (light !== undefined && light !== firstLight(own)) || direction !== undefined || plain !== undefined;

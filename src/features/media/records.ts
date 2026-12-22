@@ -142,6 +142,9 @@ export interface VideoJob {
 /** What came back for a video request (saved on the assistant message; the video itself is a file part) */
 export interface VideoResult {
   params: VideoParams;
+  /** The provider was asked for it (set right before it is): it may be paid for, whatever came of it */
+  sent?: true;
+  /** The provider's job, while it can still be waited for */
   job?: VideoJob;
   /** USD: as the provider reported it, else the estimate shown before sending */
   costUsd?: number;
@@ -151,6 +154,11 @@ export interface VideoResult {
 }
 
 declare module '../../lib/db/schema' {
+  interface TaskRecord {
+    /** A video task: its request and how far it got (its card keeps it once it ends) */
+    video?: VideoResult;
+  }
+
   interface Conversation {
     /** Image mode: messages sent from the input box are image prompts */
     imageMode?: boolean;

@@ -2,10 +2,11 @@
 // picking objects, the boxes of what is selected, the shot's camera and the ground's grid; and the tool in use, which
 // gets each press first (a drag of its own) and draws its own parts in `layer`. It finds objects by casting rays at
 // the three.js graph (no drawing needed), so it works over any drawer.
-import { Box3, Box3Helper, BufferGeometry, Color, GridHelper, Group, LineBasicMaterial, LineDashedMaterial, LineSegments, Material, Mesh, MeshBasicMaterial, MOUSE, PerspectiveCamera, Raycaster, Scene, Vector2, Vector3, WebGLRenderer, type Object3D } from 'three';
+import { Box3, Box3Helper, BufferGeometry, Color, GridHelper, Group, LineBasicMaterial, LineDashedMaterial, LineSegments, Material, Mesh, MeshBasicMaterial, MOUSE, PerspectiveCamera, Raycaster, Scene, Vector2, Vector3, type Object3D, type WebGLRenderer } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { CameraState, Vec3 } from '../../../lib/scene/model';
 import type { ToolDrag, ToolView, ViewPointer } from '../core/editor';
+import { leaveRenderer, takeRenderer } from './renderers';
 
 export interface OverlayEvents {
   /** The user turned, moved or zoomed the camera */
@@ -52,20 +53,23 @@ export class Overlay {
   private tool: ToolView | null = null;
   private drag: { drag: ToolDrag; pointer: number } | null = null;
   private readonly events: OverlayEvents;
+  /** Ends the listening to the canvas, which outlives the overlay (renderers.ts) */
+  private readonly listening = new AbortController();
 
   constructor(events: OverlayEvents) {
     this.events = events;
-    this.renderer = new WebGLRenderer({ antialias: true, alpha: true });
+    this.renderer = takeRenderer('overlay');
     this.renderer.setClearColor(0x000000, 0);
     this.renderer.autoClear = false;
     this.canvas = this.renderer.domElement;
     this.canvas.style.touchAction = 'none';
+    const { signal } = this.listening;
     // Before the camera's controls hear of a press: a tool that takes it stops them for its drag
-    this.canvas.addEventListener('pointerdown', (e) => this.pressed(e));
-    this.canvas.addEventListener('pointermove', (e) => this.moved(e));
-    this.canvas.addEventListener('pointerup', (e) => this.released(e));
-    this.canvas.addEventListener('pointercancel', () => this.cancelDrag());
-    this.canvas.addEventListener('dblclick', (e) => this.pick(e, true));
+    this.canvas.addEventListener('pointerdown', (e) => this.pressed(e), { signal });
+    this.canvas.addEventListener('pointermove', (e) => this.moved(e), { signal });
+    this.canvas.addEventListener('pointerup', (e) => this.released(e), { signal });
+    this.canvas.addEventListener('pointercancel', () => this.cancelDrag(), { signal });
+    this.canvas.addEventListener('dblclick', (e) => this.pick(e, true), { signal });
     this.orbit = new OrbitControls(this.camera, this.canvas);
     // The middle button turns the view too, so a tool that takes the left one leaves a way to turn it
     this.orbit.mouseButtons = { LEFT: MOUSE.ROTATE, MIDDLE: MOUSE.ROTATE, RIGHT: MOUSE.PAN };
@@ -273,9 +277,8 @@ export class Overlay {
     this.shot.material.dispose();
     this.marks.geometry.dispose();
     this.marks.material.dispose();
-    this.renderer.dispose();
-    // As in webgl-drawer.ts: dispose() alone keeps the context
-    this.renderer.forceContextLoss();
+    this.listening.abort();
+    leaveRenderer('overlay', this.renderer);
   }
 }
 

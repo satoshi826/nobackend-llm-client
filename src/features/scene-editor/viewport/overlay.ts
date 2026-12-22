@@ -274,6 +274,8 @@ export class Overlay {
     this.marks.geometry.dispose();
     this.marks.material.dispose();
     this.renderer.dispose();
+    // As in webgl-drawer.ts: dispose() alone keeps the context
+    this.renderer.forceContextLoss();
   }
 }
 

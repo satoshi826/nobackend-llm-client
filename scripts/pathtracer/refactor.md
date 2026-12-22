@@ -61,7 +61,8 @@ None is measured; each says what it might bring and what would show it.
 | **Counts kept on the device, the passes dispatched indirectly** | the wait for a read-back after every batch of lists; needed by a driver for frames in any case | ms a sample with the read-back against a fixed number of passes |
 | **A mesh's tree built on several threads** (the first levels on one, each part below on its own) | the trees are half or more of a large scene's wait before its first sample, on one thread: a third of that or less on eight | the time to make 2.8 million triangles ready; the same tree by hash |
 | **The cuts of the links chosen from a part of them** (each ball still around all of its triangles) | 2.5 s of the 7.6 s that 2.8 million triangles of glass and mirrors take to be made ready; nothing where the links are few | that time; the balls beside today's, and a caustic's picture at equal samples |
-| **The two tables of lost light carried as bytes** (they are the same for every scene) | 0.2 s of the 0.4 s a small scene waits to be made ready in a new page, and `render` makes a new page for each line | the time from a scene's upload to its first sample in `render` |
+| **The two tables of lost light carried as bytes** (they are the same for every scene; the glass's is made only where a scene has glass) | 0.1 to 0.2 s of the 0.4 s a small scene waits to be made ready in a new page, and `render` makes a new page for each line: 3% to 7% of a line of 3 s, 1% to 2% at the default size and samples; about 0.1 MB more to download | the time from a scene's upload to its first sample in `render` |
+| **The kernels compiled while the scene is made ready** (what a scene uses is known from its materials and lights before its trees are) | 0.1 s of a new page's first picture: the device has no work while the worker builds | the time from a shot's start to its first sample |
 | **What stands still as one mesh, what moves as instances** | a moved object without a new tree and without the 3 times of instances everywhere | Sponza with one object moved: ms a sample and ms to make ready |
 | **A tree over the lamps** | scenes with many lamps: less error at the same time; nothing with few | a scene of 100 lamps and more, error at equal time |
 | **Large pictures in tiles** | caustics at 3840×2160, refused today (sums of 265 MB over a buffer's 128 MiB); memory bounded for any size | that picture renders; its time beside four of 1920×1080 |
@@ -92,6 +93,8 @@ Weighed as background; nothing here builds it.
 
 - **The editor's Render in the app.** It is on the dev page only (`scripts/scene-editor`).
 - **How many samples a scene asks for by default** (256), now that its picture is denoised: the scoreboard's
-  "Denoising" has what fewer samples cost in error.
+  "Denoising" has what fewer samples cost in error, and "A new page's first picture" what a `render` line takes at
+  64, 256 and 1,024. The samples are nine tenths of the wait for a default picture: nothing else left shortens it
+  by as much.
 - **The real-time version** as above, and whether `src/lib/realtime` may use the shared shaders.
 - **Which rows of the two tables are worth doing**, and in what order.

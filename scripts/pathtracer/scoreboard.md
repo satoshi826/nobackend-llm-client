@@ -231,6 +231,17 @@ second bounce; `cache: false`; caustics as the default has them; median of 3 run
   in `render`'s page, where the worker and its code are new each time; the same scene again in one worker takes
   0.12 s. The two tables of lost light take 0.1 s each (0.17 to 0.22 s before), the sky picture's table grows with
   its pixels (2,048 wide: 0.3 s more).
+- A line of the shell's `render` for such a small scene (960×540, 96 samples, denoised) takes 3.0 s (3.6 s while
+  the page's answer waited for the page inspection's reading: 0.56 s then, 5 ms now). Of the 3.0 s, by marks of the
+  clock through four lines (2026-12-23): the app's side before the page 0.02 s (0.23 s in the first line of a
+  session: the scene's reader and the sky), the page's start 0.05 to 0.15 s, the renderer made and the scene taken
+  0.09 s, the scene made ready 0.38 s, the kernels and the first sample 0.15 s, the other 95 samples 1.6 to 2.1 s,
+  the picture read and the guides 0.08 s, the denoiser 0.15 s, the picture shown and its PNG 0.03 s.
+- At the default size and samples (1,280×960, 256) such a line takes 11.0 to 14.1 s, the samples nine tenths of it;
+  at 64 samples 3.8 to 5.2 s, at 1,024 samples 40 to 53 s (a glass and a chrome ball under the day's sky, by day and
+  at evening, denoised). From the picture at 1,024 samples, the one at 64 has 2.3% to 2.8% of its pixels over 2 of
+  255 and 0.06% to 0.08% over 10; the one at 256 has 1.2% and 0.03% to 0.04%. What is seen of it is grain inside
+  the clear glass.
 
 ### Where the time goes
 
@@ -1063,6 +1074,10 @@ image, and at 256 samples on the floor around them; time for a sample at 64:
   floor): the long renders' means are 0.03% apart, 80×80 blocks within 1.1%.
 - Straight up has no angle around, and `atan2(0, 0)` is not a number on this GPU (a diffuse floor scatters exactly
   along its normal once in 17 million samples): 0 samples are dropped for it.
+- The app's sky of a clear day (`src/lib/scene/atmosphere.ts`, 1,024 texels wide, its sun a light of its own and
+  not in the picture) is not a lamp of the light's kernel at any height of the sun: its brightest radiance is 2.7
+  times its mean with the sun at 80°, 5.1 at 40°, 44 at 7° and 49 at 3°, under the 100 from which a picture counts
+  as having a sun. Its table takes 0.09 s.
 
 ### Lights without a size
 

@@ -108,7 +108,10 @@ const notInstalled = (node: boolean) =>
  * its own
  */
 const codeAsks = (languages: CodeLanguage[], curl: boolean) =>
-  `a line that runs ${commandsOf(languages, curl, 'or')} cannot change anything under /skills, make or change an AGENTS.md, or delete files unless the user lets models delete files without asking: the user approves those change by change. Run the code so that it does not, then make those changes in a bash line of their own, without ${commandsOf(languages, curl, 'or')}; the user is asked about them there.`;
+  `a line that runs ${commandsOf(languages, curl, 'or')} cannot change anything under /skills, make or change an AGENTS.md, or delete files unless the user lets models delete files without asking: the user approves those change by change. Run it again without those changes, then make them (a deletion too) in a bash line of their own, without ${commandsOf(languages, curl, 'or')}; the user is asked about them there.`;
+
+/** What the model reads of a line whose changes were not made: it ran (its output is above), and why nothing of it stays */
+const notKept = (why: string) => `[The line ran, but none of its file changes were kept, whatever it printed: ${why}]`;
 
 /** A line of stderr saying a file under /tmp is not there (the shell's commands, node and Python each say it their way) */
 const TMP_MISSING = /^(?=.*(?:^|[\s'"(])\/tmp\/)(?=.*(?:No such file|ENOENT)).*$/m;
@@ -195,12 +198,12 @@ export const bashTool = (c: ToolContext, refetch: boolean, sees: boolean): Tool<
       // Cut off, it says so in place of its exit code
       const exit = r.stopped ? [`[${r.stopped}]`] : r.code ? [`[exit code ${r.code}]`] : [];
       const refused = r.refused ?? (runsCode && asks(r.verdict) ? codeAsks(now, curlNow) : undefined);
-      if (refused) return { content: [...out, ...exit, `[Nothing was changed: ${refused}]`].join('\n'), isError: true, details };
+      if (refused) return { content: [...out, ...exit, notKept(refused)].join('\n'), isError: true, details };
       let done: { said: string; files: FileChange[] };
       try {
         done = await r.apply();
       } catch (e) {
-        return { content: [...out, ...exit, `[Nothing was changed: ${e instanceof Error && 'english' in e && typeof e.english === 'string' ? e.english : messageOf(e)}]`].join('\n'), isError: true, details };
+        return { content: [...out, ...exit, notKept(e instanceof Error && 'english' in e && typeof e.english === 'string' ? e.english : messageOf(e))].join('\n'), isError: true, details };
       }
       const said = r.stopped ? [done.said ? `[What it changed until then is kept.]\n${done.said}` : '[Nothing was changed.]'] : done.said ? [done.said] : [];
       return { content: [...out, ...exit, ...said].join('\n') || '(no output)', details: done.files.length ? { ...details, files: done.files } : details, ...(r.stopped ? { isError: true } : {}) };

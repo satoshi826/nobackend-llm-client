@@ -59,7 +59,7 @@ response_format: { type: 'json_object' } か { type: 'json_schema', json_schema:
 
 ## 例: キャラクターと話すページ
 魔女と話す 1 枚の index.html。返事を流しながら表示し、ツール give_item で持ち物を渡し、戻ってきたときのあいさつと機嫌を response_format の JSON で受け取り、会話と状態を save.json に残す。`,
-    'scene3d.body': `# 3D のモデルとシーン
+    '3d.body': `# 3D のモデルとシーン
 
 ユーザーは .glb や .gltf をチャットの横のシーンエディタで開いて、そこで変えられる。あなたはスクリプトとテキストの編集で変える。同じファイルを両方が触り続けられるように、次を守る。
 
@@ -137,7 +137,7 @@ response_format: { type: 'json_object' } or { type: 'json_schema', json_schema: 
 
 ## Example: talking with a character
 One index.html where the player talks with a witch. It streams her replies, lets her give items with the give_item tool, gets her greeting and mood as JSON with response_format when the player comes back, and keeps the conversation and state in save.json.`,
-      'scene3d.body': `# 3D models and scenes
+      '3d.body': `# 3D models and scenes
 
 The user can open a .glb or .gltf in the scene editor beside the chat and change it there; you change it with scripts and text edits. Keep to these, so both of you can go on working on the same files.
 
@@ -214,7 +214,7 @@ response_format：{ type: 'json_object' } 或 { type: 'json_schema', json_schema
 
 ## 示例：与角色对话
 一个 index.html，玩家与女巫对话。它流式显示她的回复，让她用 give_item 工具给出物品，玩家回来时用 response_format 以 JSON 获取她的问候和心情，并把对话和状态保存在 save.json 中。`,
-      'scene3d.body': `# 3D 模型和场景
+      '3d.body': `# 3D 模型和场景
 
 用户可以在聊天旁边的场景编辑器中打开 .glb 或 .gltf 并在其中修改；你通过脚本和文本编辑来修改。请遵守以下内容，这样双方都能继续处理同样的文件。
 
@@ -346,5 +346,5 @@ interface BuiltinContent {
 export const BUILTIN_CONTENTS: Record<string, BuiltinContent> = {
   'skill-creator': { body: () => t('creator.body') },
   'page-api': { body: () => `${t('pageApi.body')}\n\n${PAGE_API_EXAMPLE}` },
-  'scene-3d': { body: () => t('scene3d.body') }
+  '3d': { body: () => t('3d.body') }
 };

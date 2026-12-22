@@ -44,7 +44,7 @@ function builtin(name: string, description: () => string, needs?: 'pageApi'): Bu
 export const BUILTIN_SKILLS: BuiltinSkill[] = [
   builtin('skill-creator', () => t('creator.description')),
   builtin('page-api', () => t('pageApi.description'), 'pageApi'),
-  builtin('scene-3d', () => t('scene3d.description'))
+  builtin('3d', () => t('3d.description'))
 ];
 
 export const BUILTIN_NAMES = new Set(BUILTIN_SKILLS.map((s) => s.name));

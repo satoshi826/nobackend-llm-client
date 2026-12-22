@@ -1584,7 +1584,7 @@ export const SCENARIOS: Scenario[] = [
       };
     }
   },
-  // load_skill scene-3d, write_file of a script that builds the object into scene.gltf with a named camera, bash that
+  // load_skill 3d, write_file of a script that builds the object into scene.gltf with a named camera, bash that
   // runs it and render, read_file of the picture
   {
     id: 'Q1',
@@ -1629,7 +1629,7 @@ export const SCENARIOS: Scenario[] = [
       };
     }
   },
-  // load_skill scene-3d, write_file of a script that builds the object and its animation into scene.gltf, bash that
+  // load_skill 3d, write_file of a script that builds the object and its animation into scene.gltf, bash that
   // runs it, load_tools and preview_3d (or render)
   {
     id: 'Q3',
@@ -1650,7 +1650,7 @@ export const SCENARIOS: Scenario[] = [
     heldOut: 'Q3',
     check: (r) => movingObject(r, /hand|minute|hour|second/i, [0.1, 3])
   },
-  // load_skill scene-3d, write_file of a script that builds one thing and shows it from many nodes sharing its mesh (or
+  // load_skill 3d, write_file of a script that builds one thing and shows it from many nodes sharing its mesh (or
   // GPU instances), bash that runs it, render (or preview_3d)
   {
     id: 'Q5',
@@ -1699,7 +1699,7 @@ export const SCENARIOS: Scenario[] = [
       return { 'poster.png is there, 600 px wide or more': w >= 600, 'it has the shape of A4': Math.abs(h / w - Math.SQRT2) < 0.02 };
     }
   },
-  // load_skill scene-3d, a script that draws the texture and makes the model with it, preview_3d
+  // load_skill 3d, a script that draws the texture and makes the model with it, preview_3d
   {
     id: 'I3',
     title: 'Draw a tileable texture and put it on a model',

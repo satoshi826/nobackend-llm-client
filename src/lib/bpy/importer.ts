@@ -1,6 +1,7 @@
 // import_scene.gltf: a glTF's nodes become objects in the active collection, as Blender's importer makes them
 // (one vertex per glTF vertex, triangles, the file's normals as custom normals, rotations as quaternions)
 import { arr, isJson, numOr, obj, type GltfFile, type Json } from './gltfread';
+import { DEFAULT_EXPORT, lightUnit, type LightingMode } from './gltf';
 import { f32, f32v, invert, mul, quatToMat, scaling, translation, type Mat4, type Quat } from './math';
 import { MeshData } from './mesh';
 import { Camera, Light, Material, Mesh, Obj, type Blend } from './scene';
@@ -27,7 +28,7 @@ export function nodeMatrix(n: Json): Mat4 {
 export const toBlender = (m: Mat4): Mat4 => mul(mul(TO_BLENDER, m), TO_GLTF);
 
 /** Imports a glTF into the blend: the objects it made, roots first */
-export function importGltf(blend: Blend, file: GltfFile): Obj[] {
+export function importGltf(blend: Blend, file: GltfFile, lighting = DEFAULT_EXPORT.lighting): Obj[] {
   const j = file.json;
   const made: Obj[] = [];
   const materials = arr(j.materials).map((m, i) => importMaterial(blend, obj(m), i));
@@ -52,7 +53,7 @@ export function importGltf(blend: Blend, file: GltfFile): Obj[] {
     } else {
       const li = obj(obj(n.extensions).KHR_lights_punctual).light;
       if (typeof li === 'number') {
-        data = importLight(blend, obj(lights[li]));
+        data = importLight(blend, obj(lights[li]), lighting);
         corrected = true;
       }
     }
@@ -187,13 +188,12 @@ function importCamera(blend: Blend, c: Json): Camera {
   return cam;
 }
 
-function importLight(blend: Blend, l: Json): Light {
+function importLight(blend: Blend, l: Json, lighting: LightingMode): Light {
   const type = l.type === 'directional' ? 'SUN' : l.type === 'spot' ? 'SPOT' : 'POINT';
   const light = blend.newLight(typeof l.name === 'string' ? l.name : type === 'SUN' ? 'Sun' : type === 'SPOT' ? 'Spot' : 'Point', type);
   const c = arr(l.color).map((x) => numOr(x, 1));
   if (c.length === 3) light.color = f32v([c[0] ?? 1, c[1] ?? 1, c[2] ?? 1]);
-  const i = numOr(l.intensity, 1);
-  light.energy = f32(type === 'SUN' ? i / 683 : (i / 683) * 4 * Math.PI);
+  light.energy = f32(numOr(l.intensity, 1) / lightUnit(type, lighting));
   light.shadowSoftSize = 0;
   if (type === 'SPOT') {
     const s = obj(l.spot);

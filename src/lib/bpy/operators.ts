@@ -6,6 +6,7 @@ import type { Session } from './api';
 import { curveToMesh } from './curve-mesh';
 import { editOps, fillLoops, flushSelect } from './edit';
 import { duplicate, extrudeFaceRegion } from './extrude';
+import { DEFAULT_EXPORT, LIGHTING_MODES } from './gltf';
 import { readGltf } from './gltfread';
 import { importGltf } from './importer';
 import { openMain } from './mainfile';
@@ -563,10 +564,11 @@ const OPERATORS: Record<string, OpFn> = {
     a.any('directory');
     a.any('filter_glob');
     a.onlyDefault('merge_vertices', false, 'Leave merge_vertices out; bmesh.ops.remove_doubles merges vertices afterwards.');
-    for (const k of ['loglevel', 'import_pack_images', 'import_shading', 'bone_heuristic', 'guess_original_bind_pose', 'import_webp_texture', 'export_import_convert_lighting_mode', 'import_select_created_objects', 'import_scene_extras', 'import_scene_as_collection', 'import_merge_material_slots', 'disable_bone_shape', 'bone_shape_scale_factor', 'import_unused_materials', 'import_vertex_color', 'import_shading']) a.any(k);
+    for (const k of ['loglevel', 'import_pack_images', 'import_shading', 'bone_heuristic', 'guess_original_bind_pose', 'import_webp_texture', 'import_select_created_objects', 'import_scene_extras', 'import_scene_as_collection', 'import_merge_material_slots', 'disable_bone_shape', 'bone_shape_scale_factor', 'import_unused_materials', 'import_vertex_color', 'import_shading']) a.any(k);
+    const lighting = a.enum('export_import_convert_lighting_mode', LIGHTING_MODES, DEFAULT_EXPORT.lighting);
     const files = filesArg(a);
     if (!files.has(path)) throw new BpyError('RuntimeError', `Error: ${path} could not be opened: No such file or directory`);
-    importGltf(s.blend, readGltf(path, files));
+    importGltf(s.blend, readGltf(path, files), lighting);
     return FINISHED;
   },
   'wm.save_as_mainfile': (s, a) => {

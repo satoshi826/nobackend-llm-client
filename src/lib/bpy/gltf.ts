@@ -20,6 +20,16 @@ export interface ExportOptions {
   materials: 'EXPORT' | 'PLACEHOLDER' | 'NONE';
   normals: boolean;
   texcoords: boolean;
+  lighting: LightingMode;
+}
+
+/** Blender's export_import_convert_lighting_mode: glTF's lux and candela, the same without 683 lm/W, or Blender's numbers */
+export type LightingMode = 'SPEC' | 'COMPAT' | 'RAW';
+export const LIGHTING_MODES: LightingMode[] = ['SPEC', 'COMPAT', 'RAW'];
+
+/** A light's glTF intensity per unit of its energy in Blender */
+export function lightUnit(type: Light['type'], mode: LightingMode): number {
+  return (mode === 'SPEC' ? 683 : 1) / (mode === 'RAW' || type === 'SUN' ? 1 : 4 * Math.PI);
 }
 
 export const DEFAULT_EXPORT: ExportOptions = {
@@ -33,7 +43,9 @@ export const DEFAULT_EXPORT: ExportOptions = {
   extras: false,
   materials: 'EXPORT',
   normals: true,
-  texcoords: true
+  texcoords: true,
+  // Not Blender's default (SPEC): a sun of 3 would be 2049 lux, which viewers without exposure control show as white
+  lighting: 'COMPAT'
 };
 
 type Json = Record<string, unknown>;
@@ -203,7 +215,7 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
       node.camera = cameras.length - 1;
     }
     if (o.data instanceof Light && opt.lights) {
-      const l = lightJson(o.data);
+      const l = lightJson(o.data, opt.lighting);
       if (l) {
         lights.push(l);
         node.extensions = { KHR_lights_punctual: { light: lights.length - 1 } };
@@ -448,10 +460,10 @@ function yfov(c: Camera, width: number, height: number): number {
   return fit === 'HORIZONTAL' ? 2 * Math.atan(Math.tan(angle * 0.5) / aspect) : angle;
 }
 
-function lightJson(l: Light): Json | undefined {
+function lightJson(l: Light, mode: LightingMode): Json | undefined {
   if (l.type === 'AREA') return undefined;
   const type = l.type === 'SUN' ? 'directional' : l.type === 'SPOT' ? 'spot' : 'point';
-  const intensity = (l.type === 'SUN' ? l.energy * 683 : (l.energy / (4 * Math.PI)) * 683) * 2 ** l.exposure;
+  const intensity = l.energy * lightUnit(l.type, mode) * 2 ** l.exposure;
   const json: Json = { color: [...l.color], intensity };
   if (l.type === 'SPOT') {
     const outer = l.spotSize / 2;

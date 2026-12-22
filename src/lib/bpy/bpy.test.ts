@@ -473,6 +473,26 @@ result = [[round(v, 4) for v in cube.location], cube.rotation_mode, [round(v, 4)
     expect(r).toEqual([[1, 3, 2], 'XZY', [0.1, 0.2, 0.3], true, true, expect.any(Array)]);
   });
 
+  test('lights keep their energies through the main file and through a plain glTF, in units a viewer without exposure can show', () => {
+    const r = run(`import bpy, json
+bpy.ops.wm.read_factory_settings(use_empty=True)
+for kind in ("SUN", "POINT", "SPOT"):
+    light = bpy.data.lights.new(kind, kind)
+    light.energy = 3
+    bpy.context.collection.objects.link(bpy.data.objects.new(kind, light))
+bpy.ops.wm.save_as_mainfile(filepath="/tmp/lit.gltf")
+bpy.ops.export_scene.gltf(filepath="/tmp/plain_lit.gltf", export_format="GLTF_SEPARATE", export_lights=True)
+def intensities(path):
+    return [round(l["intensity"], 4) for l in json.load(open(path))["extensions"]["KHR_lights_punctual"]["lights"]]
+result = [intensities("/tmp/lit.gltf"), intensities("/tmp/plain_lit.gltf")]
+bpy.ops.wm.open_mainfile(filepath="/tmp/lit.gltf")
+result.append([l.energy for l in bpy.data.lights])
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.import_scene.gltf(filepath="/tmp/plain_lit.gltf")
+result.append([l.energy for l in bpy.data.lights])`);
+    expect(r).toEqual([[0.2387, 0.2387, 3], [0.2387, 0.2387, 3], [3, 3, 3], [3, 3, 3]]);
+  });
+
   test('a glTF without bpy data is imported', () => {
     const r = run(`import bpy
 bpy.ops.wm.read_factory_settings()

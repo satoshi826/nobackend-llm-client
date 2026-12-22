@@ -12,7 +12,16 @@ interface Gltf {
   bin: Uint8Array;
 }
 
-export function parseGltf(bytes: Uint8Array, sidecar?: Uint8Array): Gltf {
+/** Reads a glTF; compat: its lights, written in the SPEC lighting mode, as the COMPAT one writes them */
+export function parseGltf(bytes: Uint8Array, sidecar?: Uint8Array, compat = false): Gltf {
+  const g = read(bytes, sidecar);
+  if (compat) for (const l of lightsOf(g)) if (isRecord(l) && typeof l.intensity === 'number') l.intensity /= 683;
+  return g;
+}
+
+const lightsOf = (g: Gltf): unknown[] => arr(fieldsOf(fieldsOf(g.json.extensions).KHR_lights_punctual).lights);
+
+function read(bytes: Uint8Array, sidecar?: Uint8Array): Gltf {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (dv.getUint32(0, true) === 0x46546c67) {
     const jl = dv.getUint32(12, true);
@@ -380,8 +389,7 @@ export function compareGltf(blender: Gltf, ours: Gltf): string[] {
   for (const [name, b] of bmat) close(b, omat.get(name), `material ${name}`, out);
   for (const name of omat.keys()) if (!bmat.has(name)) out.push(`material ${name}: only in ours`);
   close(byNameObj(arr(blender.json.cameras)), byNameObj(arr(ours.json.cameras)), 'cameras', out);
-  const lights = (g: Gltf) => byNameObj(arr(fieldsOf(fieldsOf(g.json.extensions).KHR_lights_punctual).lights));
-  close(lights(blender), lights(ours), 'lights', out);
+  close(byNameObj(lightsOf(blender)), byNameObj(lightsOf(ours)), 'lights', out);
   close(animations(blender), animations(ours), 'animation', out, 1e-4);
   return out;
 }

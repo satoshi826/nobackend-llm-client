@@ -1,6 +1,8 @@
 // A scene's file edited in the pane: what a model writes meanwhile is merged as its turn, taken back as one thing and
 // written so, with the editor open or closed; and what is pointed at in it goes with the next message
 import 'fake-indexeddb/auto';
+import { NodeIO } from '@gltf-transform/core';
+import { KHRLightsPunctual } from '@gltf-transform/extensions';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { catalogFile, folderAt, resetCatalog } from '../../lib/db/catalog';
 import { createBytes, readBytes, setContent } from '../../lib/db/files';
@@ -143,5 +145,62 @@ describe('a scene edited with a model', () => {
     expect(draftOf('c1').pointed).toBeUndefined();
     const m: MessageRecord = { id: 'm1', conversationId: 'c1', parentId: null, role: 'user', parts: [{ type: 'text', text: 'Make this bigger' }], createdAt: 1, status: 'done', pointed };
     expect(attachmentsTransform(m, m.parts, [m])).toEqual([{ type: 'text', text: '[Selected in the 3D editor, meant by "this": object "Table/Vase" in /user/Room/five.glb]\n\nMake this bigger' }]);
+  });
+
+  /** A scene as a model's script writes it: a box, a camera called view after it, and nothing of the editor's settings */
+  async function scripted(id: string) {
+    const doc = await new NodeIO().readBinary(await makeShape('box'));
+    const view = doc.createNode('view').setTranslation([0, 1, 5]).setCamera(doc.createCamera('lens').setYFov(0.6).setExtras({ made: 'camera.mjs' }));
+    doc.getRoot().listScenes()[0]?.addChild(view);
+    await createBytes({ id, path: `Room/${id}.glb`, mime: GLB, origin: { kind: 'made' }, by: 'model' }, new Blob([(await new NodeIO().writeBinary(doc)).slice()], { type: GLB }));
+    const session = sceneSession(id);
+    await session.read();
+    return session;
+  }
+  const written = async (id: string) => {
+    const io = new NodeIO().registerExtensions([KHRLightsPunctual]);
+    const { json } = await io.writeJSON(await io.readBinary(new Uint8Array(await ((await readBytes(id)) ?? fail()).arrayBuffer())));
+    return { nodes: json.nodes?.map((n) => n.name), extras: json.scenes?.[0]?.extras, camera: json.cameras?.[0] };
+  };
+  const told = (id: string) => {
+    sceneSession(id).tell();
+    messageSent('c1');
+    return sceneNotesFor('c1').flatMap((n) => (n.path === file(id).path ? [n.note('scene.glb')] : [])).join();
+  };
+
+  it('writes nothing the model is not told of: an object moved and moved back leaves the file as the model wrote it', async () => {
+    const session = await scripted('f6');
+    const before = await written('f6');
+    expect(before).toMatchObject({ nodes: ['Box', 'view'], camera: { name: 'lens', extras: { made: 'camera.mjs' } } });
+    move(session.store, 'Box', 3);
+    await session.write();
+    expect(await written('f6')).toEqual(before);
+    move(session.store, 'Box', 0);
+    await session.write();
+    expect(await written('f6')).toEqual(before);
+    expect(told('f6')).toBe('');
+  });
+
+  it('leaves a camera out that the model took from the file, unless the user moves it', async () => {
+    const session = await scripted('f8');
+    await setContent('f8', new Blob([(await makeShape('box')).slice()], { type: GLB }), GLB, 'model');
+    await session.read();
+    move(session.store, 'Box', 3);
+    await session.write();
+    expect((await written('f8')).nodes).toEqual(['Box']);
+    expect(told('f8')).not.toContain('camera');
+    session.store.update((s) => ({ ...s, camera: { ...s.camera, fStop: 2 } }));
+    await session.write();
+    expect((await written('f8')).nodes).toEqual(['Box', 'Camera']);
+    expect(told('f8')).toContain('- camera: fStop 0 → 2');
+  });
+
+  it('writes a setting once the user sets it, that one alone, and tells the model', async () => {
+    const session = await scripted('f7');
+    session.store.update((s) => ({ ...s, render: { ...s.render, exposure: 1 }, sun: { ...s.sun, azimuth: 90 } }));
+    await session.write();
+    expect(await written('f7')).toMatchObject({ nodes: ['Box', 'view', 'Sun'] });
+    expect((await written('f7')).extras).toEqual({ render: { exposure: 1 } });
+    expect(told('f7')).toContain('- sun: azimuth 35 → 90\n- render: exposure 0 → 1');
   });
 });

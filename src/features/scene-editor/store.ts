@@ -101,6 +101,8 @@ export class EditorStore {
   private turnOver = false;
   readonly models = new Models();
   private readonly assets = new Map<string, Uint8Array>();
+  /** Each version of the file as it was read, by its asset: what of it the user did not change is saved as it was */
+  private readonly asRead = new Map<string, SceneState>();
   private nextAsset = 1;
 
   constructor() {
@@ -209,6 +211,7 @@ export class EditorStore {
       this.images.value.forEach((image) => image.texture.dispose());
       this.images.value = new Map();
       const next: SceneState = { ...EMPTY_SCENE, ...settings, camera, assets: [asset], objects: model.objects, roots: model.roots, materials: model.materials, animation: model.animation ?? EMPTY_SCENE.animation };
+      this.asRead.set(asset, next);
       this.time.value = 0;
       this.history.value = startHistory({ scene: next, selection: NOTHING, turn: null });
       this.models.sync(this.state);
@@ -218,24 +221,32 @@ export class EditorStore {
     });
   }
 
-  /** A file's scene, as a new asset beside those there (for reading a file again) */
-  private async readScene(files: readonly File[]): Promise<SceneState> {
+  /** A file's scene, as a new asset beside those there (for reading a file again); camera: the one it has where the file has none */
+  private async readScene(files: readonly File[], camera: CameraState): Promise<SceneState> {
     const asset = `a${this.nextAsset++}`;
     const model = await readModel(await picked(files), asset);
     await this.models.add(asset, model.asset);
     this.assets.set(asset, model.asset);
     if (model.animation) await this.loadAnimator();
     const { settings } = model;
-    return {
+    const scene: SceneState = {
       ...EMPTY_SCENE,
       ...settings,
-      camera: settings.camera ?? this.base.value.camera,
+      // What it follows is an object of the scene it comes from
+      camera: settings.camera ?? { ...camera, focusOn: null },
       assets: [asset],
       objects: model.objects,
       roots: model.roots,
       materials: model.materials,
       animation: model.animation ?? EMPTY_SCENE.animation
     };
+    this.asRead.set(asset, scene);
+    return scene;
+  }
+
+  /** The file's version the scene comes from, as it was read (EMPTY_SCENE: it comes from none) */
+  private get read(): SceneState {
+    return this.base.value.assets.flatMap((a) => this.asRead.get(a) ?? [])[0] ?? EMPTY_SCENE;
   }
 
   /** A new scene as one step of undo, the selection kept on the same objects (by their names) */
@@ -256,7 +267,7 @@ export class EditorStore {
    */
   async merge(files: readonly File[], since: SceneState, byModel: boolean): Promise<SceneState | undefined> {
     return this.loading(async () => {
-      const theirs = await this.readScene(files);
+      const theirs = await this.readScene(files, since.camera);
       const ours = this.base.value;
       const { scene, declined } = mergeScenes(since, ours, theirs);
       this.take(scene, byModel ? nextTurn(this.turnOver ? null : this.turn.value, ours, scene, (a, b) => this.models.reshaped(a, b)) : null);
@@ -451,14 +462,14 @@ export class EditorStore {
   /** The scene as one GLB file; nothing if it could not be written (the error says why) */
   async save(): Promise<Blob | undefined> {
     return this.loading(async () => {
-      const bytes = await writeScene(this.base.value, this.assets);
+      const bytes = await writeScene(this.base.value, this.assets, this.read);
       return new Blob([bytes.slice().buffer], { type: 'model/gltf-binary' });
     }, 'save');
   }
 
   /** The scene as a .gltf named `name` and the files it names beside it (writeSceneFiles); nothing if it could not be written */
   async saveFiles(name: string): Promise<{ json: string; resources: Record<string, Uint8Array> } | undefined> {
-    return this.loading(() => writeSceneFiles(this.base.value, this.assets, name), 'save');
+    return this.loading(() => writeSceneFiles(this.base.value, this.assets, this.read, name), 'save');
   }
 
   async loadEnvironment(file: File): Promise<void> {

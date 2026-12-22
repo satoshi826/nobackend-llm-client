@@ -16,7 +16,7 @@ const MOST = 2048;
 export function renderCommand(draw: (shots: Shots) => Promise<Drawn[]>, sees: boolean): Command {
   return {
     name: 'render',
-    summary: "draw a scene through its cameras into PNGs, lit as the scene editor's preview",
+    summary: "draw a scene through its cameras into PNGs, path traced where the browser has WebGPU and rasterized elsewhere, lit as the scene editor's preview",
     usage: USAGE,
     async run(ctx) {
       const fail = async (why: string) => {

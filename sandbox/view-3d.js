@@ -463,7 +463,7 @@ async function shot(o) {
   }
   scene.add(gltf.scene);
   scene.updateMatrixWorld(true);
-  const t = tracer ? await tracerOf(tracer, scene) : { why: 'this browser has no WebGPU' };
+  const t = tracer ? await tracerOf(tracer, scene) : { why: 'this browser has no WebGPU, which the path tracer needs' };
   const shots = [];
   for (const [i, camera] of cameras.entries()) {
     if (camera.isPerspectiveCamera) {

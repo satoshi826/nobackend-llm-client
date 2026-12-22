@@ -868,7 +868,8 @@ function nodeScript(job, host) {
       requests.add(p);
       const done = () => requests.delete(p);
       p.then(done, done);
-      return p;
+      // Not p: a failure of it counts as handled by the line above, and one the script does not handle must end the run
+      return p.then((v) => v);
     };
     function fetch(input, init) {
       const href = input && typeof input === 'object' && !(input instanceof URL) ? input.url : String(input);
@@ -1253,15 +1254,20 @@ function nodeScript(job, host) {
     /**
      * Node ends once nothing is left to do: here, once the promises have settled, no timer, request or blob read is
      * pending and no test runs. Tests still running with nothing pending wait for what nothing will settle: once that
-     * has lasted STALL_MS (what the run does not see, as a crypto.subtle call, may settle meanwhile), they are cancelled
+     * has lasted STALL_MS (what the run does not see, as a crypto.subtle call, may settle meanwhile), they are cancelled.
+     * Nothing left is seen twice before the end: Chromium tells of a rejection nothing handled in a task of its own,
+     * which may come after the first look
      */
     const STALL_MS = 200;
     const settled = (then) => {
       let still = null;
+      let seen = false;
       const check = () => {
         if (done) return;
-        if (pending.size || requests.size) still = null;
-        else if (!kit.busy()) return then();
+        const nothing = !pending.size && !requests.size && !kit.busy();
+        if (nothing && seen) return then();
+        seen = nothing;
+        if (nothing || pending.size || requests.size) still = null;
         else if (still === null) still = performance.now();
         else if (performance.now() - still >= STALL_MS) {
           still = null;

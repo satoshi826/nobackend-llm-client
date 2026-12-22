@@ -2,7 +2,6 @@
 
 A value read from a bpy property (obj.location, vert.co) is bound to it: changing the value changes the property.
 """
-import colorsys
 import math
 from array import array
 
@@ -23,6 +22,21 @@ def _seq(v, what="Vector"):
     except TypeError:
         raise TypeError(f"{what}(): expected a sequence of numbers")
     return out
+
+
+class _Later:
+    """A method that lies in a module of its own (_vector.py for Vector's): the first one used brings in them all"""
+
+    def __init__(self, cls, name):
+        self.cls = cls
+        self.name = name
+
+    def __get__(self, value, cls=None):
+        from importlib import import_module
+        for name, method in vars(import_module(f"mathutils._{self.cls.__name__.lower()}").Methods).items():
+            if not name.startswith("__"):
+                setattr(self.cls, name, method)
+        return getattr(self.cls if value is None else value, self.name)
 
 
 class _Bound:
@@ -76,75 +90,6 @@ class Vector(_Bound):
         object.__setattr__(v, "_owner", owner)
         return v
 
-    @classmethod
-    def Fill(cls, size, fill=0.0):
-        return cls([fill] * size)
-
-    @classmethod
-    def Range(cls, start, stop=None, step=1):
-        return cls(range(start) if stop is None else range(start, stop, step))
-
-    @classmethod
-    def Linspace(cls, start, stop, size):
-        return cls([start + (stop - start) * i / (size - 1) for i in range(size)])
-
-    @classmethod
-    def Repeat(cls, vector, size):
-        vals = _seq(vector)
-        return cls([vals[i % len(vals)] for i in range(size)])
-
-    def _resize(self, size):
-        if self._owner is not None:
-            raise TypeError("Vector.resize(): cannot resize wrapped data - only Python vectors")
-        object.__setattr__(self, "_v", array("f", (self._v.tolist() + [0.0] * size)[:size]))
-
-    resize = _resize
-
-    def resize_2d(self):
-        self._resize(2)
-
-    def resize_3d(self):
-        self._resize(3)
-
-    def resize_4d(self):
-        self._v.__len__() == 4 or (self._resize(3), self._v.append(1.0))
-
-    def orthogonal(self):
-        """A vector at a right angle to this one"""
-        if len(self._v) == 2:
-            return Vector._new([-self._v[1], self._v[0]])
-        x, y, z = self._v[:3]
-        ax, ay, az = abs(x), abs(y), abs(z)
-        if ax > ay and ax > az:
-            return Vector._new([-y - z, x, x])
-        if ay > az and ay >= ax:
-            return Vector._new([y, -x - z, y])
-        return Vector._new([z, z, -x - y])
-
-    def angle_signed(self, o, fallback=None):
-        """The angle to another 2D vector, clockwise positive"""
-        if len(self._v) != 2:
-            raise AttributeError("Vector.angle_signed(other): vector must have a size of 2")
-        a, b = self._v, _seq(o)
-        if not self.length or not math.hypot(*b):
-            if fallback is None:
-                raise ValueError("Vector.angle_signed(other): zero length vectors have no valid angle")
-            return fallback
-        return math.atan2(a[1] * b[0] - a[0] * b[1], a[0] * b[0] + a[1] * b[1])
-
-    def slerp(self, o, factor, fallback=None):
-        """Turned a part of the way to another vector, both taken as directions"""
-        a, b = self.normalized(), Vector(o).normalized()
-        d = max(-1.0, min(1.0, a.dot(b)))
-        if a.length == 0 or b.length == 0 or d < -0.999999:
-            if fallback is None:
-                raise ValueError("Vector.slerp(): zero length vectors unsupported" if a.length == 0 or b.length == 0 else "Vector.slerp(): opposite vectors unsupported")
-            return fallback
-        th = math.acos(d)
-        if th < 1e-6:
-            return a.lerp(b, factor)
-        s = math.sin(th)
-        return a * (math.sin((1 - factor) * th) / s) + b * (math.sin(factor * th) / s)
 
     def __len__(self):
         return len(self._v)
@@ -205,11 +150,6 @@ class Vector(_Bound):
         return "Vector((" + ", ".join(f"{x:.4f}" for x in self._v) + "))"
 
     __str__ = __repr__
-
-    def to_tuple(self, precision=-1):
-        if precision == -1:
-            return tuple(self._v.tolist())
-        return tuple(round(x, precision) for x in self._v)
 
     def copy(self):
         return Vector._new(self._v)
@@ -339,14 +279,6 @@ class Vector(_Bound):
     def length(self):
         return math.sqrt(sum(a * a for a in self._v))
 
-    @property
-    def length_squared(self):
-        return sum(a * a for a in self._v)
-
-    @property
-    def magnitude(self):
-        return self.length
-
     def dot(self, o):
         vals = _seq(o)
         if len(vals) != len(self._v):
@@ -372,78 +304,6 @@ class Vector(_Bound):
         if l > 1e-35:
             self._v[:] = array("f", [a / l for a in self._v])
         self._write()
-
-    def resized(self, size):
-        vals = self._v.tolist()[:size]
-        return Vector._new(vals + [0.0] * (size - len(vals)))
-
-    def to_2d(self):
-        return self.resized(2)
-
-    def to_3d(self):
-        return self.resized(3)
-
-    def to_4d(self):
-        v = self.resized(4)
-        if len(self._v) < 4:
-            v._v[3] = 1.0
-        return v
-
-    def zero(self):
-        for i in range(len(self._v)):
-            self._v[i] = 0.0
-        self._write()
-
-    def negate(self):
-        self._v[:] = array("f", [-a for a in self._v])
-        self._write()
-
-    def lerp(self, o, factor):
-        vals = _seq(o)
-        return Vector._new([a + (b - a) * factor for a, b in zip(self._v, vals)])
-
-    def angle(self, o, fallback=None):
-        b = Vector(o)
-        la, lb = self.length, b.length
-        if la == 0 or lb == 0:
-            if fallback is not None:
-                return fallback
-            raise ValueError("Vector.angle(other): zero length vectors have no valid angle")
-        d = self.dot(b) / (la * lb)
-        return math.acos(max(-1.0, min(1.0, d)))
-
-    def project(self, o):
-        b = Vector(o)
-        d = b.dot(b)
-        if d == 0:
-            return Vector._new([0.0] * len(self._v))
-        return b * (self.dot(b) / d)
-
-    def reflect(self, mirror):
-        n = Vector(mirror).normalized()
-        return self - n * (2 * self.dot(n))
-
-    def rotate(self, other):
-        m = other.to_matrix() if not isinstance(other, Matrix) else other.to_3x3()
-        r = m @ self
-        self._v[:] = r._v
-        self._write()
-
-    def rotation_difference(self, o):
-        """The shortest rotation from this vector to another (Blender's rotation_between_vecs_to_quat)"""
-        a = self.normalized()
-        b = Vector(o).normalized()
-        axis = a.cross(b)
-        if axis.length > 1e-12:
-            axis.normalize()
-            ang = math.acos(max(-1.0, min(1.0, a.dot(b))))
-            return Quaternion(axis, ang)
-        if a.dot(b) > 0:
-            return Quaternion((1.0, 0.0, 0.0, 0.0))
-        # Opposite: half a turn about an axis perpendicular to a
-        ortho = Vector((1.0, 0.0, 0.0)) if abs(a.x) < 0.9 else Vector((0.0, 1.0, 0.0))
-        axis = a.cross(ortho).normalized()
-        return Quaternion(axis, math.pi)
 
     def to_track_quat(self, track="Z", up="Y"):
         # Blender's vec_to_quat
@@ -571,9 +431,6 @@ class Euler(_Bound):
     def copy(self):
         return Euler._new(self._v, self._order)
 
-    def to_tuple(self, precision=-1):
-        return tuple(self._v.tolist()) if precision == -1 else tuple(round(x, precision) for x in self._v)
-
     def to_matrix(self):
         x, y, z = self._v
         rot = {
@@ -588,22 +445,6 @@ class Euler(_Bound):
 
     def to_quaternion(self):
         return self.to_matrix().to_quaternion()
-
-    def zero(self):
-        self._v[:] = array("f", [0.0, 0.0, 0.0])
-        self._write()
-
-    def rotate_axis(self, axis, angle):
-        """Turns it about one of its own axes, after its rotation"""
-        if axis not in ("X", "Y", "Z"):
-            raise ValueError("Euler.rotate_axis(): expected axis to be 'X', 'Y' or 'Z'")
-        self._set((self.to_matrix() @ Matrix.Rotation(angle, 3, axis)).to_euler(self._order))
-
-    def rotate(self, other):
-        self._set((_rotation(other) @ self.to_matrix()).to_euler(self._order, self))
-
-    def make_compatible(self, other):
-        self._set(_continuous(self._v, other))
 
 
     def freeze(self):
@@ -708,10 +549,6 @@ class Quaternion(_Bound):
         w, x, y, z = self._v
         return Quaternion._new([w / n, -x / n, -y / n, -z / n])
 
-    def invert(self):
-        self._v[:] = self.inverted()._v
-        self._write()
-
     def to_matrix(self):
         w, x, y, z = self.normalized()._v
         return Matrix((
@@ -723,48 +560,8 @@ class Quaternion(_Bound):
     def to_euler(self, order="XYZ", euler_compat=None):
         return self.to_matrix().to_euler(order, euler_compat)
 
-    def to_axis_angle(self):
-        return self.axis, self.angle
-
     def dot(self, o):
         return sum(a * b for a, b in zip(self._v, o))
-
-    def rotation_difference(self, o):
-        return self.inverted() @ Quaternion(o)
-
-    def conjugate(self):
-        self._set(self.conjugated()._v)
-
-    def negate(self):
-        self._set([-x for x in self._v])
-
-    def identity(self):
-        self._set([1.0, 0.0, 0.0, 0.0])
-
-    def cross(self, o):
-        return self @ Quaternion(o)
-
-    def rotate(self, other):
-        self._set((_rotation(other) @ self.to_matrix()).to_quaternion())
-
-    def make_compatible(self, other):
-        if self.dot(Quaternion(other)) < 0:
-            self.negate()
-
-    def to_exponential_map(self):
-        """The axis, as long as the angle"""
-        q = self if self._v[0] >= 0 else -self
-        return q.axis * q.angle
-
-    def to_swing_twist(self, axis):
-        """The rotation without its turn about an axis, and that turn"""
-        i = 1 + "XYZ".index(axis)
-        n = self.normalized()._v
-        t = 2 * math.atan2(n[i], n[0])
-        t -= round(t / (2 * math.pi)) * 2 * math.pi
-        about = [math.cos(t / 2), 0.0, 0.0, 0.0]
-        about[i] = math.sin(t / 2)
-        return self.normalized() @ Quaternion._new(about).conjugated(), t
 
     def __add__(self, o):
         return Quaternion._new([a + b for a, b in zip(self._v, o._v)]) if isinstance(o, Quaternion) else NotImplemented
@@ -774,21 +571,6 @@ class Quaternion(_Bound):
 
     def __pos__(self):
         return self.copy()
-
-    def slerp(self, o, factor):
-        a = self.normalized()
-        b = Quaternion(o).normalized()
-        d = a.dot(b)
-        if d < 0:
-            b = Quaternion._new([-x for x in b._v])
-            d = -d
-        if d > 0.9995:
-            return Quaternion._new([x + (y - x) * factor for x, y in zip(a._v, b._v)]).normalized()
-        th = math.acos(d)
-        s = math.sin(th)
-        wa = math.sin((1 - factor) * th) / s
-        wb = math.sin(factor * th) / s
-        return Quaternion._new([wa * x + wb * y for x, y in zip(a._v, b._v)])
 
     def __matmul__(self, o):
         if isinstance(o, Quaternion):
@@ -864,10 +646,6 @@ class Color(_Bound):
             return self.hsv["hsv".index(name)]
         raise AttributeError(f"'Color' object has no attribute '{name}'")
 
-    @property
-    def hsv(self):
-        return colorsys.rgb_to_hsv(*self._v)
-
     def __setattr__(self, name, value):
         if name in ("r", "g", "b"):
             self._v["rgb".index(name)] = float(value)
@@ -879,6 +657,7 @@ class Color(_Bound):
             else:
                 hsv = list(self.hsv)
                 hsv["hsv".index(name)] = float(value)
+            import colorsys
             self._set(colorsys.hsv_to_rgb(*[max(0.0, min(1.0, x)) for x in hsv]))
             return
         raise AttributeError(f"'Color' object attribute '{name}' is read-only")
@@ -896,18 +675,6 @@ class Color(_Bound):
 
     def freeze(self):
         return self
-
-    def from_scene_linear_to_srgb(self):
-        return Color._new([max(c, 0.0) * 12.92 if c < 0.0031308 else 1.055 * c ** (1 / 2.4) - 0.055 for c in self._v])
-
-    def from_srgb_to_scene_linear(self):
-        return Color._new([max(c, 0.0) / 12.92 if c < 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in self._v])
-
-    # Blender's scene linear space is Rec. 709's
-    def from_scene_linear_to_rec709_linear(self):
-        return self.copy()
-
-    from_rec709_linear_to_scene_linear = from_scene_linear_to_rec709_linear
 
     def __add__(self, o):
         return Color._new([a + b for a, b in zip(self._v, o._v)]) if isinstance(o, Color) else NotImplemented
@@ -1064,39 +831,6 @@ class Matrix(_Bound):
         m = cls._new(m3)
         return m.to_4x4() if size == 4 else m
 
-    @classmethod
-    def OrthoProjection(cls, axis, size):
-        n = Vector(axis if not isinstance(axis, str) else [1.0 if c in axis else 0.0 for c in ("XY" if size == 2 else "XYZ")])
-        if isinstance(axis, str):
-            # Named by the axes it keeps
-            return cls([[n[r] if r == c and r < len(n) else float(r == c and r == 3) for c in range(size)] for r in range(size)])
-        n = n.normalized()
-        return cls([[(1.0 if r == c else 0.0) - (n[r] * n[c] if r < len(n) and c < len(n) else 0.0) for c in range(size)] for r in range(size)])
-
-    @classmethod
-    def Shear(cls, plane, size, factor):
-        m = cls.Identity(size)
-        if size == 2:
-            m._m[0 if plane == "X" else 1][1 if plane == "X" else 0] = factor
-            return m
-        rows = ["XYZ".index(c) for c in plane]
-        by = ({0, 1, 2} - set(rows)).pop()
-        for r, f in zip(rows, factor):
-            m._m[r][by] = f
-        return m
-
-    @classmethod
-    def LocRotScale(cls, location, rotation, scale):
-        t = cls.Translation(location if location is not None else (0, 0, 0))
-        if rotation is None:
-            r = cls.Identity(4)
-        elif isinstance(rotation, Matrix):
-            r = rotation.to_4x4()
-        else:
-            r = rotation.to_matrix().to_4x4()
-        s = cls.Diagonal(list(scale) + [1.0]) if scale is not None else cls.Identity(4)
-        return t @ r @ s
-
     def __len__(self):
         return len(self._m)
 
@@ -1136,14 +870,6 @@ class Matrix(_Bound):
         return self.copy()
 
     @property
-    def col(self):
-        return tuple(Vector._new([r[c] for r in self._m]) for c in range(self.col_size_))
-
-    @property
-    def row(self):
-        return tuple(_Row(self, r) for r in range(len(self._m)))
-
-    @property
     def translation(self):
         if len(self._m) < 3 or self.col_size_ != 4:
             raise AttributeError("Matrix.translation: matrix must be 4x4")
@@ -1168,20 +894,6 @@ class Matrix(_Bound):
             Matrix.translation.fset(self, value)
             return
         raise AttributeError(f"'Matrix' object attribute '{name}' is read-only")
-
-    @property
-    def is_negative(self):
-        return self.to_3x3().determinant() < 0
-
-    @property
-    def is_orthogonal(self):
-        m = self.to_3x3()
-        return all(abs(Vector(m.col[i]).dot(m.col[j]) - (1 if i == j else 0)) < 1e-5 for i in range(3) for j in range(3))
-
-    @property
-    def median_scale(self):
-        s = self.to_scale()
-        return (abs(s[0]) + abs(s[1]) + abs(s[2])) / 3
 
     def __matmul__(self, o):
         if isinstance(o, Matrix):
@@ -1232,68 +944,11 @@ class Matrix(_Bound):
     def transposed(self):
         return Matrix._new([[self._m[r][c] for r in range(self.row_size_)] for c in range(self.col_size_)])
 
-    def transpose(self):
-        object.__setattr__(self, "_m", self.transposed()._m)
-        self._write()
-
     def to_3x3(self):
         return Matrix._new([[self._m[r][c] if r < self.row_size_ and c < self.col_size_ else (1.0 if r == c else 0.0) for c in range(3)] for r in range(3)])
 
     def to_4x4(self):
         return Matrix._new([[self._m[r][c] if r < self.row_size_ and c < self.col_size_ else (1.0 if r == c else 0.0) for c in range(4)] for r in range(4)])
-
-    def to_2x2(self):
-        return Matrix._new([[self._m[r][c] for c in range(2)] for r in range(2)])
-
-    def determinant(self):
-        m = self._rows()
-        n = len(m)
-        if n != len(m[0]):
-            raise ValueError("Matrix.determinant(): only square matrices are supported")
-        if n == 2:
-            return m[0][0] * m[1][1] - m[0][1] * m[1][0]
-        if n == 3:
-            return (m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]))
-        return sum(((-1) ** c) * m[0][c] * Matrix._new([r[:c] + r[c + 1:] for r in m[1:]]).determinant() for c in range(n))
-
-    def inverted(self, fallback=None):
-        m = self._rows()
-        n = len(m)
-        if n != len(m[0]):
-            raise ValueError("Matrix.inverted(): only square matrices are supported")
-        a = [r[:] + [1.0 if i == j else 0.0 for j in range(n)] for i, r in enumerate(m)]
-        for c in range(n):
-            p = max(range(c, n), key=lambda r: abs(a[r][c]))
-            if abs(a[p][c]) < 1e-12:
-                if fallback is not None:
-                    return fallback
-                raise ValueError("Matrix.inverted(): matrix does not have an inverse")
-            a[c], a[p] = a[p], a[c]
-            piv = a[c][c]
-            a[c] = [x / piv for x in a[c]]
-            for r in range(n):
-                if r != c:
-                    f = a[r][c]
-                    a[r] = [x - f * y for x, y in zip(a[r], a[c])]
-        return Matrix._new([r[n:] for r in a])
-
-    def inverted_safe(self):
-        try:
-            return self.inverted()
-        except ValueError:
-            return Matrix.Identity(len(self._m))
-
-    def invert(self, fallback=None):
-        object.__setattr__(self, "_m", self.inverted(fallback)._m)
-        self._write()
-
-    def invert_safe(self):
-        object.__setattr__(self, "_m", self.inverted_safe()._m)
-        self._write()
-
-    def identity(self):
-        object.__setattr__(self, "_m", Matrix.Identity(len(self._m))._m)
-        self._write()
 
     def normalized(self):
         m = self.copy()
@@ -1304,82 +959,8 @@ class Matrix(_Bound):
                     m._m[r][c] /= l
         return m
 
-    def normalize(self):
-        self._become(self.normalized())
-
-    def rotate(self, other):
-        self._become(_rotation(other) @ self)
-
-    def resize_4x4(self):
-        object.__setattr__(self, "_m", self.to_4x4()._m)
-
-    def _become(self, m):
-        object.__setattr__(self, "_m", m._m)
-        self._write()
-
-    def to_translation(self):
-        return Vector._new([self._m[0][3], self._m[1][3], self._m[2][3]])
-
-    def adjugated(self):
-        n = len(self._m)
-
-        def minor(r, c):
-            rows = [[x for k, x in enumerate(row) if k != c] for i, row in enumerate(self._m) if i != r]
-            return rows[0][0] if n == 2 else Matrix(rows).determinant()
-        return Matrix([[(-1) ** (r + c) * minor(c, r) for c in range(n)] for r in range(n)])
-
-    def adjugate(self):
-        self._become(self.adjugated())
-
-    @property
-    def is_identity(self):
-        return all(x == (1.0 if r == c else 0.0) for r, row in enumerate(self._m) for c, x in enumerate(row))
-
-    @property
-    def is_orthogonal_axis_vectors(self):
-        cols = [Vector([self._m[r][c] for r in range(3)]) for c in range(3)]
-        return all(abs(a.normalized().dot(b.normalized())) < 1e-5 for a, b in ((cols[0], cols[1]), (cols[1], cols[2]), (cols[2], cols[0])))
-
     def __invert__(self):
         return self.inverted()
-
-    def to_scale(self):
-        m = self.to_3x3()
-        s = [math.sqrt(sum(m._m[r][c] ** 2 for r in range(3))) for c in range(3)]
-        if m.determinant() < 0:
-            s = [-x for x in s]
-        return Vector._new(s)
-
-    def to_quaternion(self):
-        m = self.to_3x3().normalized()
-        # mat[i][j] in Blender is column i, row j
-        def M(i, j):
-            return m._m[j][i]
-        if M(2, 2) < 0:
-            if M(0, 0) > M(1, 1):
-                t = 1 + M(0, 0) - M(1, 1) - M(2, 2)
-                s = 2 * math.sqrt(t)
-                if M(1, 2) < M(2, 1):
-                    s = -s
-                q = [(M(1, 2) - M(2, 1)) / s, 0.25 * s, (M(0, 1) + M(1, 0)) / s, (M(2, 0) + M(0, 2)) / s]
-            else:
-                t = 1 - M(0, 0) + M(1, 1) - M(2, 2)
-                s = 2 * math.sqrt(t)
-                if M(2, 0) < M(0, 2):
-                    s = -s
-                q = [(M(2, 0) - M(0, 2)) / s, (M(0, 1) + M(1, 0)) / s, 0.25 * s, (M(1, 2) + M(2, 1)) / s]
-        else:
-            if M(0, 0) < -M(1, 1):
-                t = 1 - M(0, 0) - M(1, 1) + M(2, 2)
-                s = 2 * math.sqrt(t)
-                if M(0, 1) < M(1, 0):
-                    s = -s
-                q = [(M(0, 1) - M(1, 0)) / s, (M(2, 0) + M(0, 2)) / s, (M(1, 2) + M(2, 1)) / s, 0.25 * s]
-            else:
-                t = 1 + M(0, 0) + M(1, 1) + M(2, 2)
-                s = 2 * math.sqrt(t)
-                q = [0.25 * s, (M(1, 2) - M(2, 1)) / s, (M(2, 0) - M(0, 2)) / s, (M(0, 1) - M(1, 0)) / s]
-        return Quaternion._new(q).normalized()
 
     def to_euler(self, order="XYZ", euler_compat=None):
         i, j, k = ("XYZ".index(c) for c in order)
@@ -1406,25 +987,6 @@ class Matrix(_Bound):
         far = [sum(abs(x - y) for x, y in zip(e, old)) for e in (a, b)]
         return Euler._new(b if far[0] > far[1] else a, order)
 
-    def decompose(self):
-        t = Vector._new([self._m[0][3], self._m[1][3], self._m[2][3]])
-        s = self.to_scale()
-        m3 = self.to_3x3()
-        for c in range(3):
-            if s[c] != 0:
-                for r in range(3):
-                    m3._m[r][c] /= s[c]
-        return t, m3.to_quaternion(), s
-
-    def lerp(self, o, factor):
-        return Matrix._new([[a + (b - a) * factor for a, b in zip(r1, r2)] for r1, r2 in zip(self._m, o._m)])
-
-    def zero(self):
-        for r in self._m:
-            for c in range(len(r)):
-                r[c] = 0.0
-        self._write()
-
     def freeze(self):
         return self
 
@@ -1441,6 +1003,17 @@ def _rotation(o):
 def _continuous(e, old):
     """Angles moved by whole turns to lie next to others"""
     return [a - round((a - b) / (2 * math.pi)) * 2 * math.pi if abs(a - b) > math.pi else a for a, b in zip(e, old)]
+
+
+for _cls, _names in (
+    (Vector, "Fill Range Linspace Repeat _resize resize resize_2d resize_3d resize_4d orthogonal angle_signed slerp to_tuple length_squared magnitude resized to_2d to_3d to_4d zero negate lerp angle project reflect rotate rotation_difference"),
+    (Euler, "to_tuple zero rotate_axis rotate make_compatible"),
+    (Quaternion, "to_axis_angle rotation_difference conjugate negate identity cross rotate make_compatible to_exponential_map to_swing_twist slerp invert"),
+    (Color, "hsv from_scene_linear_to_srgb from_srgb_to_scene_linear from_scene_linear_to_rec709_linear from_rec709_linear_to_scene_linear"),
+    (Matrix, "OrthoProjection Shear LocRotScale is_negative is_orthogonal median_scale transpose to_2x2 determinant inverted inverted_safe invert invert_safe identity normalize rotate resize_4x4 _become to_translation adjugated adjugate is_identity is_orthogonal_axis_vectors to_scale to_quaternion decompose lerp zero col row"),
+):
+    for _name in _names.split():
+        setattr(_cls, _name, _Later(_cls, _name))
 
 
 def __getattr__(name):

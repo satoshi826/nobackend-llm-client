@@ -5,6 +5,11 @@ import { isManifoldLib, setManifold, type ManifoldLib } from './mod-boolean';
 import { setZlib, type ZlibHost } from './png';
 import rt from './python/_bpy_rt.py?raw';
 import mathutils from './python/mathutils/__init__.py?raw';
+import mathutilsVector from './python/mathutils/_vector.py?raw';
+import mathutilsEuler from './python/mathutils/_euler.py?raw';
+import mathutilsQuaternion from './python/mathutils/_quaternion.py?raw';
+import mathutilsColor from './python/mathutils/_color.py?raw';
+import mathutilsMatrix from './python/mathutils/_matrix.py?raw';
 import mathutilsBvhtree from './python/mathutils/bvhtree.py?raw';
 import mathutilsGeometry from './python/mathutils/geometry.py?raw';
 import mathutilsInterpolate from './python/mathutils/interpolate.py?raw';
@@ -34,6 +39,11 @@ export const BPY_PATH = '/lib/bpy';
 const FILES: [string, string][] = [
   ['_bpy_rt.py', rt],
   ['mathutils/__init__.py', mathutils],
+  ['mathutils/_vector.py', mathutilsVector],
+  ['mathutils/_euler.py', mathutilsEuler],
+  ['mathutils/_quaternion.py', mathutilsQuaternion],
+  ['mathutils/_color.py', mathutilsColor],
+  ['mathutils/_matrix.py', mathutilsMatrix],
   ['mathutils/bvhtree.py', mathutilsBvhtree],
   ['mathutils/geometry.py', mathutilsGeometry],
   ['mathutils/interpolate.py', mathutilsInterpolate],

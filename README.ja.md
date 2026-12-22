@@ -38,6 +38,7 @@
 npm install
 npm run dev         # http://localhost:5173
 npm test            # 単体テスト（Vitest）
+npm run test:changed # main からの変更が関わる単体テストだけ
 npm run typecheck   # TypeScript
 npm run lint        # oxlint
 npm run lint:deps   # 層の間の import が一方向か（docs/principles.md §5）
@@ -47,7 +48,7 @@ npm run perf        # 2 つの版の UI の性能を比べる（scripts/perf/REA
 npm run tags:update # 同梱の Danbooru タグ一覧を、アーカイブの最新の一覧から作り直す（手で実行。ビルドでは実行しない）
 ```
 
-`npm run e2e` は、CSP 違反、コンソールのエラー、アプリとモック以外のオリジンへのリクエスト、新しい重大なアクセシビリティの問題（axe-core、WCAG 2.1 AA。Chromium でだけ確かめます）が 1 つでもあれば失敗します。`npm run e2e -- --flows chat,backup` で一部の流れだけを実行できます。
+`npm run e2e` は、CSP 違反、コンソールのエラー、アプリとモック以外のオリジンへのリクエスト、新しい重大なアクセシビリティの問題（axe-core、WCAG 2.1 AA。Chromium でだけ確かめます）が 1 つでもあれば失敗します。`npm run e2e -- --flows chat,backup` で一部の流れだけを、`npm run e2e -- --changed` で main からの変更が関わる流れだけを実行できます（省いた流れを表示します）。CI はすべての流れを実行します。
 
 ### 実際の API を使わずに試す（モックサーバー）
 

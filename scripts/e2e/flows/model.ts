@@ -55,6 +55,7 @@ console.log('scene.gltf', back.getRoot().listExtensionsUsed().map((e) => e.exten
 
 export const model3d: Flow = {
   name: 'model-3d',
+  draws3d: true,
   label:
     "with the sandbox's network on None: a node script imports three and its GLTFExporter by name and writes table.glb → gltf-transform inspect gives its numbers in meters and no warning → another imports glTF-Transform by name and what the app adds to it, places the table as a part in a scene, gives its wood KHR_materials_scatter and writes it as scene.gltf, which it reads back with the extension and the part's source → render draws it through its camera into a PNG, saying the table's legs go past the picture's bottom edge → preview_3d shows it from four sides, its card showing the views → a page imports three and an addon by the same names → ask_user shows the model (with a picture of its view) and the page side by side; the model opens in the pane beside the chat and is edited there (a sphere added), and the answer, which says the user changed it, chosen and typed goes back as its result → the next message tells the model what the user changed in the editor → opened from the Files tab it shows in a 3D view, turned by a drag and by its buttons, and its card then shows a picture of it",
   async run({ page, url, a11y, shot }) {
@@ -251,6 +252,7 @@ const colours = (page: Parameters<Flow['run']>[0]['page'], src: string, at: [num
 
 export const modelPictures: Flow = {
   name: 'model-pictures',
+  draws3d: true,
   label: "a wall painted with a picture, red above and blue below, that a .glb holds, a .gltf names beside itself and another has as a data: URI: the scene editor, preview_3d, render and the 3D view of the Files tab each draw it, right way up",
   async run({ page, url, shot }) {
     await page.goto(url);
@@ -379,6 +381,7 @@ export const ROOM_CHANGED = boxScene([FLOOR, ['Table', [0, 0.35, 0], [1.4, 0.7, 
 
 export const sceneTogether: Flow = {
   name: 'scene-together',
+  draws3d: true,
   label:
     'a model writes a scene, opened from its answer and edited in the pane → the vase, selected, is pointed at: the input box shows it, and the message sent names it to the model as "this" → the model writes the scene again: the editor says what changed (the list: a lamp added, the vase deleted, the chair moved, the cloth in another colour) and marks it in the view → the user adds a sphere, then takes the model\'s changes back as one thing: the vase is back, the lamp gone, the sphere stays → undo brings them back, redo takes them back again → the next message tells the model they were taken back',
   async run({ page, url, a11y, shot }) {

@@ -10,7 +10,7 @@ declare global {
   interface Window {
     /** Set in the page shown in the preview: gone if the page is loaded again (files) */
     kept?: boolean;
-    /** The long animation frames seen, in ms (code-editor) */
+    /** The long animation frames seen, in ms (long-text) */
     frames_?: number[];
     /** What window.print would have printed (code-editor) */
     printed?: string | null;
@@ -677,19 +677,16 @@ function longText(): { text: string; last: string } {
 export const codeEditor: Flow = {
   name: 'code-editor',
   label:
-    'a script uploaded in the Files tab shows in the preview as code with line numbers, highlighted as in the chat, under a strip that names its language and its lines → the strip unwraps and wraps the lines, and copies the whole text (in Chromium) → Ctrl/Cmd+F in the code opens the search box: the count says which match is selected among how many, and follows Enter, Shift+Enter and the step buttons; match case, whole word and regular expression change what matches, and a regular expression that is not valid is told; Esc closes the box, not the preview → a change shows Save in the bar; the search box opens a replace row, whose field takes the focus, and replaces all; Esc closes the box, and undoing the changes takes Save away → a change saved shows in the preview → a text of 2,000,000 characters opens and is searched with no long frame (in Chromium, on a 4× slower CPU), copies whole once all is selected (in Chromium) and prints whole, its last line too, though only the lines in view are drawn → a Markdown file prints as it is shown',
+    'a script uploaded in the Files tab shows in the preview as code with line numbers, highlighted as in the chat, under a strip that names its language and its lines → the strip unwraps and wraps the lines, and copies the whole text (in Chromium) → Ctrl/Cmd+F in the code opens the search box: the count says which match is selected among how many, and follows Enter, Shift+Enter and the step buttons; match case, whole word and regular expression change what matches, and a regular expression that is not valid is told; Esc closes the box, not the preview → a change shows Save in the bar; the search box opens a replace row, whose field takes the focus, and replaces all; Esc closes the box, and undoing the changes takes Save away → a change saved shows in the preview',
   async run({ page, url, a11y, focus, shot }) {
     await page.goto(url);
     await addVenice(page);
-    const long = longText();
     await openFilesTab(page);
     const main = page.getByRole('main');
     await main.locator('input[type="file"]').setInputFiles([
-      { name: 'app.js', mimeType: 'text/javascript', buffer: Buffer.from(SAMPLE_JS) },
-      { name: 'long.txt', mimeType: 'text/plain', buffer: Buffer.from(long.text) },
-      { name: 'notes.md', mimeType: 'text/markdown', buffer: Buffer.from('# Notes\n\nPrinted as shown.\n') }
+      { name: 'app.js', mimeType: 'text/javascript', buffer: Buffer.from(SAMPLE_JS) }
     ]);
-    for (const name of ['app.js', 'long.txt', 'notes.md']) await entryName(page, name).waitFor();
+    await entryName(page, 'app.js').waitFor();
 
     // The script as code: line numbers, and its keywords coloured as a code block in the chat colours them
     await main.getByText('app.js', { exact: true }).click();
@@ -807,6 +804,35 @@ export const codeEditor: Flow = {
     await code.getByText('// saved').waitFor();
     await page.keyboard.press('Escape');
     await layer.waitFor({ state: 'detached' });
+  }
+};
+
+export const longTexts: Flow = {
+  name: 'long-text',
+  label:
+    'a text of 2,000,000 characters opens and is searched with no long frame (in Chromium, on a 4× slower CPU), copies whole once all is selected (in Chromium) and prints whole, its last line too, though only the lines in view are drawn → a Markdown file prints as it is shown',
+  alone: true,
+  async run({ page, url }) {
+    await page.goto(url);
+    await addVenice(page);
+    const long = longText();
+    await openFilesTab(page);
+    const main = page.getByRole('main');
+    await main.locator('input[type="file"]').setInputFiles([
+      { name: 'app.js', mimeType: 'text/javascript', buffer: Buffer.from(SAMPLE_JS) },
+      { name: 'long.txt', mimeType: 'text/plain', buffer: Buffer.from(long.text) },
+      { name: 'notes.md', mimeType: 'text/markdown', buffer: Buffer.from('# Notes\n\nPrinted as shown.\n') }
+    ]);
+    for (const name of ['app.js', 'long.txt', 'notes.md']) await entryName(page, name).waitFor();
+    const layer = previewLayer(page);
+    const code = layer.getByRole('textbox', { name: 'File contents' });
+    const find = layer.getByRole('textbox', { name: 'Find' });
+    const chromium = page.context().browser()?.browserType().name() === 'chromium';
+    // The editor's code has run once: what is measured is the text
+    await main.getByText('app.js', { exact: true }).click();
+    await code.locator('.hljs-keyword').first().waitFor();
+    await page.keyboard.press('Escape');
+    await layer.waitFor({ state: 'detached' });
 
     // A long text: no long frame as it opens or as a word is searched for in it (Chromium measures frames), and printed whole
     const cdp = chromium ? await page.context().newCDPSession(page) : null;
@@ -838,7 +864,7 @@ export const codeEditor: Flow = {
     await code.click();
     await page.keyboard.press('ControlOrMeta+f');
     await page.keyboard.type('zebra', { delay: 50 });
-    await countIs('None');
+    await until('the count to say None', async () => (await layer.getByRole('search').locator('span.tabular-nums').textContent())?.trim() === 'None');
     const searching = await longest();
     if (searching > 400) throw new Error(`Searching a long text held the page for a frame of ${Math.round(searching)} ms`);
     await cdp?.send('Emulation.setCPUThrottlingRate', { rate: 1 });
@@ -847,6 +873,7 @@ export const codeEditor: Flow = {
     if (await code.getByText(long.last).count()) throw new Error('The last line of the long text is drawn though it is out of view');
     // Selected whole and copied, it is the whole text (in Chromium, which lets the page read the clipboard)
     if (chromium) {
+      await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
       await code.click();
       await page.keyboard.press('ControlOrMeta+a');
       await page.keyboard.press('ControlOrMeta+c');

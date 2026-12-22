@@ -1,6 +1,4 @@
 import 'fake-indexeddb/auto';
-import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import '../../src/features';
 import { Document, NodeIO } from '@gltf-transform/core';
@@ -15,12 +13,8 @@ beforeAll(() => {
 });
 
 /** Every tool a scene's model may be sent (view/), loaded or not */
-const VIEW = join(import.meta.dirname, 'view');
-const TOOLS = new Set(
-  readdirSync(VIEW, { recursive: true, encoding: 'utf8' })
-    .filter((f) => f.endsWith('.md'))
-    .flatMap((f) => [...readFileSync(join(VIEW, f), 'utf8').matchAll(/^### (\w+) \(\d+ tokens\)$/gm)].map((m) => m[1]))
-);
+const VIEW = import.meta.glob<string>('./view/**/*.md', { query: '?raw', import: 'default', eager: true });
+const TOOLS = new Set(Object.values(VIEW).flatMap((text) => [...text.matchAll(/^### (\w+) \(\d+ tokens\)$/gm)].map((m) => m[1])));
 
 describe('the scenarios', () => {
   it('have ids of their own, scenes and tools there are', () => {

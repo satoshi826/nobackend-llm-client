@@ -1,10 +1,11 @@
 // The shell's python3: Pyodide in the sandbox, run on copies of the files a line reaches, giving back what it changed;
 // installed in the browser when its first line is approved, its packages kept as they first load
+import type { Page } from 'playwright';
 import { pyodidePackage, PYODIDE_CDN } from '../../pyodide-packages.ts';
 import { PYTHON_PACKAGES } from '../../../src/lib/sandbox/python-packages.ts';
 import { addVenice, type Flow, openFilesTab, openSettings, previewLayer, send, settled, until } from './helpers.ts';
 
-const latest = (page: Parameters<Flow['run']>[0]['page']) => page.locator('[data-message-id]').last();
+const latest = (page: Page) => page.locator('[data-message-id]').last();
 const bash = (command: string) => `#call bash ${JSON.stringify({ command })}`;
 
 const ANALYZE = `import csv, sys
@@ -109,38 +110,52 @@ except Exception as e:
     print("failed:", e)
 EOF`;
 
+/**
+ * The steps every Python flow starts with: the chat set up, Pyodide's CDN (served from the sha256-checked cache) and
+ * Pyodide's packages the page fetched from it. With `installed`, Python installed by a first line that runs code always
+ */
+async function pythonChat(page: Page, url: string, { installed = true } = {}) {
+  const fetched: string[] = [];
+  await page.context().route(`${PYODIDE_CDN}**`, async (route) => {
+    fetched.push(route.request().url());
+    const body = await pyodidePackage(route.request().url());
+    if (!body) return route.fulfill({ status: 404, headers: { 'Access-Control-Allow-Origin': '*' } });
+    return route.fulfill({ status: 200, body, headers: { 'Content-Type': 'application/octet-stream', 'Access-Control-Allow-Origin': '*' } });
+  });
+  await page.goto(url);
+  await addVenice(page);
+  await send(page, `#call write_file ${JSON.stringify({ path: '/user/py/data.csv', content: 'name,score\na,3\nb,5\nc,10\n' })}`);
+  await settled(page);
+  if (installed) {
+    await send(page, bash("python3 -c 'print(6 * 7)'"));
+    await page.getByRole('group', { name: 'Confirm tool run' }).getByRole('button', { name: 'Always allow' }).click();
+    await latest(page).getByText(/^結果: 42$/).waitFor({ timeout: 30_000 });
+    await settled(page);
+  }
+  return fetched;
+}
+
+/** The question that installs Python, on a line's card */
+const installQuestion = (page: Page) =>
+  page.getByRole('group', { name: 'Confirm tool run' }).getByText(/^Python is not installed yet\. Running this first installs Python \(Pyodide 314\.0\.8, [\d.]+ MB\) in this browser\.$/);
+const settingsOf = (page: Page) => page.getByRole('dialog', { name: 'Settings' });
+
+/** Turns the sandbox's network to None or Ask in Settings */
+async function setNetwork(page: Page, to: 'None' | 'Ask') {
+  await openSettings(page, 'Running code');
+  await page.getByRole('tablist', { name: 'Network' }).getByRole('tab', { name: to }).click();
+  await settingsOf(page).getByRole('button', { name: 'Close' }).click();
+}
+
 export const python: Flow = {
   name: 'python',
   label:
-    "Settings shows Python not installed → a bash line running python3 -c asks first, its card showing the code and that it installs Python → once run, it is installed and what it printed comes back → a script given args, allowed always, reads the working folder's CSV and its file is saved → a heredoc writes a PNG → stdin piped in is read → an exit code and a traceback come back as Python gives them → with the network off, numpy fails at once, fetching nothing → numpy loads from Pyodide's CDN (served from the sha256-checked cache) → the next python3 finds numpy imported ahead → the packages the app ships come from the app, never the CDN: XlsxWriter writes an .xlsx that pandas reads, openpyxl writes one pandas reads back, python-docx writes a .docx, pypdf reads a PDF, seaborn draws a PNG → with the network off, the packages kept still load: openpyxl, and python-docx with lxml from the CDN → a run stopped by the user gives what it printed until then and changes nothing, in python3 and in node → a request to a site not allowed fails saying why, and the line's card asks about the site: Allow once, and the next line reaches it; the same with urllib and pandas reading the address → Settings shows Python installed, its packages folded and opened; Remove, and the next line asks to install it again",
-  // The sandbox's CSP refuses a site not allowed, and the browser says so
-  expected: ['api.example'],
-  sandboxReach: [new URL(PYODIDE_CDN).origin, 'https://api.example'],
+    "Settings shows Python not installed → a bash line running python3 -c asks first, its card showing the code and that it installs Python → once run, it is installed and what it printed comes back → a script given args, allowed always, reads the working folder's CSV and its file is saved → a heredoc writes a PNG → stdin piped in is read → an exit code and a traceback come back as Python gives them → with the network off, numpy fails at once, fetching nothing",
   async run({ page, url, a11y, shot }) {
-    await page.context().route('https://api.example/**', (route) => route.fulfill({ status: 200, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }, body: '[1, 2]' }));
-    let running = 0;
-    await page.context().route(RUNNING, (route) => {
-      running++;
-      return route.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, body: '' });
-    });
-    const fetched: string[] = [];
-    const fromApp: string[] = [];
-    page.on('request', (r) => {
-      if (/\/assets\/[^/]+\.whl$/.test(new URL(r.url()).pathname)) fromApp.push(r.url());
-    });
-    await page.context().route(`${PYODIDE_CDN}**`, async (route) => {
-      fetched.push(route.request().url());
-      const body = await pyodidePackage(route.request().url());
-      if (!body) return route.fulfill({ status: 404, headers: { 'Access-Control-Allow-Origin': '*' } });
-      return route.fulfill({ status: 200, body, headers: { 'Content-Type': 'application/octet-stream', 'Access-Control-Allow-Origin': '*' } });
-    });
-    await page.goto(url);
-    await addVenice(page);
-    await send(page, `#call write_file ${JSON.stringify({ path: '/user/py/data.csv', content: 'name,score\na,3\nb,5\nc,10\n' })}`);
-    await settled(page);
+    const fetched = await pythonChat(page, url, { installed: false });
 
     // Not installed yet: Settings says so, and what installing it takes
-    const settings = page.getByRole('dialog', { name: 'Settings' });
+    const settings = settingsOf(page);
     await openSettings(page, 'Running code');
     await settings.getByText(/^Pyodide 314\.0\.8 · [\d.]+ MB · not downloaded$/).scrollIntoViewIfNeeded();
     await a11y('python settings not installed');
@@ -150,7 +165,7 @@ export const python: Flow = {
     // -c asks first, with the code on the card, and installs Python first
     await send(page, bash("python3 -c 'print(6 * 7)'"));
     const approval = page.getByRole('group', { name: 'Confirm tool run' });
-    const installs = approval.getByText(/^Python is not installed yet\. Running this first installs Python \(Pyodide 314\.0\.8, [\d.]+ MB\) in this browser\.$/);
+    const installs = installQuestion(page);
     await installs.waitFor();
     await approval.getByText('Code it runs').waitFor();
     await approval.getByText('print(6 * 7)', { exact: true }).waitFor();
@@ -198,19 +213,30 @@ export const python: Flow = {
     await settled(page);
 
     // The network off, before any package was loaded: a package fails at once, naming the setting, and nothing is
-    // fetched; then back on
+    // fetched
     await openSettings(page, 'Running code');
     if ((await page.getByRole('combobox', { name: 'Let models run code (JavaScript, Python)' }).inputValue()) !== 'allow') throw new Error('Always allow on a Python card did not allow running code');
-    await page.getByRole('tablist', { name: 'Network' }).getByRole('tab', { name: 'None' }).click();
-    await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Close' }).click();
+    await settings.getByRole('button', { name: 'Close' }).click();
+    await setNetwork(page, 'None');
     const before = fetched.length;
     await send(page, bash("python3 -c 'import numpy'"));
     await latest(page).getByText(/^python3: numpy is not in Python's standard library .* the sandbox's network is off \(Settings → Running code\)/s).waitFor({ timeout: 30_000 });
     await settled(page);
     if (fetched.length !== before) throw new Error(`With the network off, Python fetched ${JSON.stringify(fetched.slice(before))}`);
-    await openSettings(page, 'Running code');
-    await page.getByRole('tablist', { name: 'Network' }).getByRole('tab', { name: 'Ask' }).click();
-    await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Close' }).click();
+  }
+};
+
+export const pythonPackages: Flow = {
+  name: 'python-packages',
+  label:
+    "numpy loads from Pyodide's CDN (served from the sha256-checked cache) → the next python3 finds numpy imported ahead → the packages the app ships come from the app, never the CDN: XlsxWriter writes an .xlsx that pandas reads, openpyxl writes one pandas reads back, python-docx writes a .docx, pypdf reads a PDF, seaborn draws a PNG → with the network off, the packages kept still load: openpyxl, and python-docx with lxml from the CDN → Settings shows Python installed, its packages folded and opened; Remove, and the next line asks to install it again",
+  sandboxReach: [new URL(PYODIDE_CDN).origin],
+  async run({ page, url, a11y, shot }) {
+    const fromApp: string[] = [];
+    page.on('request', (r) => {
+      if (/\/assets\/[^/]+\.whl$/.test(new URL(r.url()).pathname)) fromApp.push(r.url());
+    });
+    const fetched = await pythonChat(page, url);
 
     // A package: numpy, from Pyodide's CDN (its wheel checked against the lock file, here and by Pyodide)
     await send(page, bash("python3 -c 'import numpy as np; print(np.arange(5).sum())'"));
@@ -257,9 +283,7 @@ export const python: Flow = {
       n = fetched.length;
       await page.waitForTimeout(3000);
     }
-    await openSettings(page, 'Running code');
-    await page.getByRole('tablist', { name: 'Network' }).getByRole('tab', { name: 'None' }).click();
-    await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Close' }).click();
+    await setNetwork(page, 'None');
     const offline = fetched.length;
     await send(page, bash(`python3 -c 'import openpyxl; print(openpyxl.load_workbook("report.xlsx").active["A2"].value)'`));
     await latest(page).getByText(/^結果: x$/).waitFor({ timeout: 90_000 });
@@ -268,9 +292,43 @@ export const python: Flow = {
     await latest(page).getByText(/^結果: Report$/).waitFor({ timeout: 90_000 });
     await settled(page);
     if (fetched.length !== offline) throw new Error(`With the network off, Python fetched ${JSON.stringify(fetched.slice(offline))}`);
+    await setNetwork(page, 'Ask');
+
+    // Settings: Python installed, with the packages kept (folded at first); removed, the next line asks to install it
+    // again, and a denied card leaves it so
+    const settings = settingsOf(page);
     await openSettings(page, 'Running code');
-    await page.getByRole('tablist', { name: 'Network' }).getByRole('tab', { name: 'Ask' }).click();
-    await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Close' }).click();
+    await settings.getByText(/^Pyodide 314\.0\.8 · [\d.]+ MB · downloaded$/).scrollIntoViewIfNeeded();
+    const packages = settings.getByRole('list', { name: /^Packages/ });
+    if (await packages.count()) throw new Error('The packages are not folded at first');
+    await settings.getByRole('button', { name: /^Packages \(\d+\)$/ }).click();
+    for (const name of ['numpy', 'lxml', 'xlsxwriter', 'openpyxl']) await packages.getByText(new RegExp(`^${name} `)).waitFor();
+    await a11y('python settings installed');
+    await shot('python settings installed');
+    await settings.getByRole('button', { name: 'Remove Python', exact: true }).click();
+    await settings.getByText(/^Pyodide 314\.0\.8 · [\d.]+ MB · not downloaded$/).waitFor();
+    await settings.getByRole('button', { name: 'Close' }).click();
+    await send(page, bash("python3 -c 'print(1)'"));
+    await installQuestion(page).waitFor();
+    await page.getByRole('group', { name: 'Confirm tool run' }).getByRole('button', { name: 'Deny', exact: true }).click();
+    await settled(page);
+    await openSettings(page, 'Running code');
+    await settings.getByText(/^Pyodide 314\.0\.8 · [\d.]+ MB · not downloaded$/).waitFor();
+    await settings.getByRole('button', { name: 'Close' }).click();
+  }
+};
+
+export const pythonStop: Flow = {
+  name: 'python-stop',
+  label: 'a run stopped by the user gives what it printed until then and changes nothing, in python3 and in node',
+  sandboxReach: [new URL(PYODIDE_CDN).origin],
+  async run({ page, url }) {
+    let running = 0;
+    await page.context().route(RUNNING, (route) => {
+      running++;
+      return route.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, body: '' });
+    });
+    await pythonChat(page, url);
 
     // Stopped by the user while its code runs: what it printed until then comes back, what it wrote is not made; the
     // same in node
@@ -287,6 +345,18 @@ export const python: Flow = {
     await page.getByRole('button', { name: 'Stop', exact: true }).click();
     await settled(page);
     await latest(page).getByText('begun', { exact: true }).waitFor();
+  }
+};
+
+export const pythonNetwork: Flow = {
+  name: 'python-network',
+  label: "a python3 request to a site not allowed fails saying why, and the line's card asks about the site: Allow once, and the next line reaches it; the same with urllib and pandas reading the address",
+  // The sandbox's CSP refuses a site not allowed, and the browser says so
+  expected: ['api.example'],
+  sandboxReach: [new URL(PYODIDE_CDN).origin, 'https://api.example'],
+  async run({ page, url }) {
+    await page.context().route('https://api.example/**', (route) => route.fulfill({ status: 200, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }, body: '[1, 2]' }));
+    await pythonChat(page, url);
 
     // A request to a site not allowed fails saying why, and the line's card asks about the site; allowed once, the
     // next line reaches it
@@ -306,27 +376,6 @@ export const python: Flow = {
     await send(page, bash(URLLIB));
     await latest(page).getByText(/^結果: got b'\[1, 2\]' 3$/).waitFor({ timeout: 90_000 });
     await settled(page);
-
-    // Settings: Python installed, with the packages kept (folded at first); removed, the next line asks to install it
-    // again, and a denied card leaves it so
-    await openSettings(page, 'Running code');
-    await settings.getByText(/^Pyodide 314\.0\.8 · [\d.]+ MB · downloaded$/).scrollIntoViewIfNeeded();
-    const packages = settings.getByRole('list', { name: /^Packages/ });
-    if (await packages.count()) throw new Error('The packages are not folded at first');
-    await settings.getByRole('button', { name: /^Packages \(\d+\)$/ }).click();
-    for (const name of ['numpy', 'lxml', 'xlsxwriter', 'openpyxl']) await packages.getByText(new RegExp(`^${name} `)).waitFor();
-    await a11y('python settings installed');
-    await shot('python settings installed');
-    await settings.getByRole('button', { name: 'Remove Python', exact: true }).click();
-    await settings.getByText(/^Pyodide 314\.0\.8 · [\d.]+ MB · not downloaded$/).waitFor();
-    await settings.getByRole('button', { name: 'Close' }).click();
-    await send(page, bash("python3 -c 'print(1)'"));
-    await installs.waitFor();
-    await approval.getByRole('button', { name: 'Deny', exact: true }).click();
-    await settled(page);
-    await openSettings(page, 'Running code');
-    await settings.getByText(/^Pyodide 314\.0\.8 · [\d.]+ MB · not downloaded$/).waitFor();
-    await settings.getByRole('button', { name: 'Close' }).click();
   }
 };
 

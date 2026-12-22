@@ -27,12 +27,21 @@ const SHA256 = new Map(
 );
 const sha256 = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 
+/** The files being read or taken now, by name: flows side by side ask for the same one */
+const taking = new Map<string, Promise<Buffer>>();
+
 /** The file at a URL under PYODIDE_CDN, as its lock file has it; undefined for a file the lock does not list */
 export async function pyodidePackage(url: string): Promise<Buffer | undefined> {
   if (!url.startsWith(PYODIDE_CDN)) return undefined;
   const name = url.slice(PYODIDE_CDN.length).replace(/[?#].*/, '');
   const want = SHA256.get(name);
   if (!want) return undefined;
+  const taken = taking.get(name) ?? take(name, url, want).finally(() => taking.delete(name));
+  taking.set(name, taken);
+  return taken;
+}
+
+async function take(name: string, url: string, want: string): Promise<Buffer> {
   const file = join(DIR, name);
   if (existsSync(file)) {
     const kept = readFileSync(file);

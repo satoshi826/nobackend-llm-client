@@ -1,7 +1,7 @@
 # Checks every push and pull request the way a deploy does (npm run build: types, lint, layers, tests, the app),
 # builds the separately deployed key vault and fetch page, compares the shell with bash and GNU coreutils in the
-# container they are fixed in (npm run shell-diff), and runs the end-to-end flows on a production build, in Chromium
-# and in WebKit (Safari's engine), side by side
+# container they are fixed in (npm run shell-diff), and runs every end-to-end flow on a production build, in Chromium
+# and in WebKit (Safari's engine), each shared over machines by how long the flows take
 name: CI
 on:
   push:
@@ -41,10 +41,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - browser: chromium
-            os: ubuntu-latest
-          - browser: webkit
-            os: macos-latest
+          - { browser: chromium, os: ubuntu-latest, part: 1, of: 3 }
+          - { browser: chromium, os: ubuntu-latest, part: 2, of: 3 }
+          - { browser: chromium, os: ubuntu-latest, part: 3, of: 3 }
+          - { browser: webkit, os: macos-latest, part: 1, of: 2 }
+          - { browser: webkit, os: macos-latest, part: 2, of: 2 }
     permissions:
       contents: read # check out the code
     steps:
@@ -57,11 +58,40 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps ${{ matrix.browser }}
-      - run: npm run e2e -- --browser ${{ matrix.browser }}
+      - run: npm run e2e -- --browser ${{ matrix.browser }} --shard ${{ matrix.part }}/${{ matrix.of }}
+      # What this part found, for the report over all of them (accessibility is checked in Chromium only)
+      - if: ${{ !cancelled() && matrix.browser == 'chromium' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-a11y-${{ matrix.part }}
+          path: .claude/artifacts/branches/*/screens/e2e/a11y-report.json
+          if-no-files-found: error
+          retention-days: 7
       # A failed flow's screenshots, the only view of what the page showed on the runner
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-screens-${{ matrix.browser }}
+          name: e2e-screens-${{ matrix.browser }}-${{ matrix.part }}
           path: .claude/artifacts/branches/*/screens/e2e
           retention-days: 7
+  e2e-report:
+    # The accessibility report over the whole set, and that no flow was left out of every part
+    needs: e2e
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # check out the code
+      actions: read # get the parts' reports
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - run: gh run download "$GITHUB_RUN_ID" --pattern 'e2e-a11y-*' --dir reports
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: npm run e2e -- --report reports

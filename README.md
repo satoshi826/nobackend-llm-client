@@ -38,6 +38,7 @@ What the security design protects, and where it stops: [docs/security.md](docs/s
 npm install
 npm run dev         # http://localhost:5173
 npm test            # unit tests (Vitest)
+npm run test:changed # only the unit tests a change since main reaches
 npm run typecheck   # TypeScript
 npm run lint        # oxlint
 npm run lint:deps   # imports between layers point one way (docs/principles.md §5)
@@ -47,7 +48,7 @@ npm run perf        # compares the UI performance of two versions (scripts/perf/
 npm run tags:update # rebuilds the bundled Danbooru tag list from the archive's newest list (by hand, not in the build)
 ```
 
-`npm run e2e` fails on any CSP violation, console error or request to an origin other than the app's and the mock's, and on new serious accessibility findings (axe-core, WCAG 2.1 AA; checked in Chromium only). `npm run e2e -- --flows chat,backup` runs some of the flows, and `npm run e2e -- --browser webkit` runs them in WebKit, Safari's engine (first: npx playwright install webkit); CI runs them in both.
+`npm run e2e` fails on any CSP violation, console error or request to an origin other than the app's and the mock's, and on new serious accessibility findings (axe-core, WCAG 2.1 AA; checked in Chromium only). `npm run e2e -- --flows chat,backup` runs some of the flows, `npm run e2e -- --changed` those that load what a change since main touches (saying which it leaves out), and `npm run e2e -- --browser webkit` runs them in WebKit, Safari's engine (first: npx playwright install webkit); CI runs them all, in both.
 
 ### Try it without real APIs (mock server)
 

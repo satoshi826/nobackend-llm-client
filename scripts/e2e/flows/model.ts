@@ -69,7 +69,7 @@ export const model3d: Flow = {
     await send(page, bash('node make.mjs'));
     const approval = page.getByRole('group', { name: 'Confirm tool run' });
     await approval.getByRole('button', { name: 'Run', exact: true }).click();
-    await latest(page).getByText(/wrote table\.glb 187\s*\[saved: 1 file made\]/).waitFor({ timeout: 60_000 });
+    await latest(page).getByText(/wrote table\.glb 187\s*\[saved: 1 file made\]/).first().waitFor({ timeout: 60_000 });
     await settled(page);
 
     // What the model is given: the next request to the provider holds the report whole
@@ -85,11 +85,11 @@ export const model3d: Flow = {
     await settled(page);
     await send(page, bash('node scene.mjs'));
     await approval.getByRole('button', { name: 'Run', exact: true }).click();
-    await latest(page).getByText(/scene\.gltf KHR_materials_scatter 0\.5 table table\.glb\s*\[saved: 2 files made\]/).waitFor({ timeout: 60_000 });
+    await latest(page).getByText(/scene\.gltf KHR_materials_scatter 0\.5 table table\.glb\s*\[saved: 2 files made\]/).first().waitFor({ timeout: 60_000 });
     await settled(page);
     // Drawn through its camera into a picture
     await send(page, bash('render scene.gltf --shot Front --size 320x240'));
-    await latest(page).getByText(/wrote \/user\/table\/scene-Front\.png \(320×240 px\), the scene going past its bottom edge(: read_file shows it to you)?\s*\[saved: 1 file made\]/).waitFor({ timeout: 60_000 });
+    await latest(page).getByText(/wrote \/user\/table\/scene-Front\.png \(320×240 px\), the scene going past its bottom edge(: read_file shows it to you)?\s*\[saved: 1 file made\]/).first().waitFor({ timeout: 60_000 });
     await settled(page);
 
     // A model that sees images gets the views

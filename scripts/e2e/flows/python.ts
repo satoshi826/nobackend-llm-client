@@ -373,7 +373,7 @@ export const codeRun: Flow = {
     // A model's node --check: the write already tells of the syntax error; node --check tells it as Node does, running
     // nothing, so with no card
     await send(page, `#call write_file ${JSON.stringify({ path: 'broken.js', content: 'function total(a, b) {\n  return a +;\n}\n' })}`);
-    await latest(page).getByText(/Syntax error at \/user\/run\/broken\.js:2(:\d+)?: /).waitFor({ timeout: 30_000 });
+    await latest(page).getByText(/Syntax error at \/user\/run\/broken\.js:2(:\d+)?: /).first().waitFor({ timeout: 30_000 });
     await settled(page);
     await send(page, bash('node --check broken.js'));
     // The tool card's output
@@ -479,7 +479,7 @@ export const codeRun: Flow = {
 
     // The model's python3 line says Python is off, and points to node
     await send(page, bash("python3 -c 'print(1)'"));
-    await latest(page).getByText(/python3: not in this shell, which has file and text commands, node and curl only .*The user turned off Python \(Settings → Running code\)\. For code, use node/s).waitFor();
+    await output(/python3: not in this shell, which has file and text commands, node and curl only .*The user turned off Python \(Settings → Running code\)\. For code, use node/s).waitFor();
     await settled(page);
 
     // JavaScript, the last one on, turned off: running code is "Don't use", the switches are gone and Python stays

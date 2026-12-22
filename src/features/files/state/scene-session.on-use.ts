@@ -124,9 +124,12 @@ export class SceneSession {
   /** A message was sent: what the user changed so far is a version of its own, and the scene the model knows from then */
   sent(): void {
     this.store.endTurn();
+    const { since } = this;
+    const scene = this.store.base.peek();
     void this.write().then(() => {
       this.amend = false;
-      this.since = this.store.base.peek();
+      // What the user changed while it was written goes with the next message (a version merged meanwhile is the base anew)
+      this.since = this.since === since ? scene : this.store.base.peek();
       this.tell();
     });
   }

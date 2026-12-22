@@ -117,6 +117,21 @@ describe('a scene edited with a model', () => {
     expect(session.store.changed.value).toEqual([]);
   });
 
+  it('tells with the next message what the user changed right after sending one, before it was written', async () => {
+    const id = await saved('f9', 'Room/nine.glb');
+    const session = sceneSession(id);
+    await session.read();
+    move(session.store, 'Box', 1);
+    session.tell();
+    messageSent('c1');
+    move(session.store, 'Box', 2);
+    await settled();
+    await session.write();
+    session.tell();
+    messageSent('c1');
+    expect(sceneNotesFor('c1').map((n) => n.note(n.path))).toContainEqual(expect.stringContaining('- object "Box": translation [1, 0, 0] → [2, 0, 0]'));
+  });
+
   it('sends what is pointed at before the text, named by its path in the scene and the file’s', async () => {
     const id = await saved('f5', 'Room/five.glb');
     const conv: Conversation = { id: 'c1', title: 'c1', createdAt: 1, updatedAt: 1, currentLeafId: null, providerId: 'p', modelId: 'm', pinned: 0, tags: [], workDirId: folderAt('Room/')?.id };

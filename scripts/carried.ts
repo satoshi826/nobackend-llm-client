@@ -55,10 +55,10 @@ export function libraryFiles(lib: CarriedLibrary): string[] {
 
 export const libraryFile = (lib: CarriedLibrary, rel: string) => readFileSync(resolve(root, 'node_modules', lib.name, rel));
 
-/** The app's own 3D files, each under its hashed name ('lib/gltf-transform-1a2b3c4d.js'), and those names */
+/** The app's own files, each under its hashed name ('lib/gltf-transform-1a2b3c4d.js'), and those names */
 export interface OwnFiles {
   files: Map<string, string>;
-  names: { gltfTransform: string; view3d: string; gltfLibrary: string; gltfApp: string };
+  names: { gltfTransform: string; view3d: string; gltfLibrary: string; gltfApp: string; canvas: string; svg: string };
 }
 
 const hashed = (name: string, code: string) => `lib/${name}-${createHash('sha256').update(code).digest('hex').slice(0, 8)}.js`;
@@ -79,24 +79,30 @@ async function bundled(entry: string, minify: boolean, external: RegExp[]): Prom
 export async function ownFiles(minify: boolean): Promise<OwnFiles> {
   // The command line's glTF-Transform's NodeIO names node:fs and node:path, which its bundle leaves empty: its
   // PlatformIO is the one used. A script's NodeIO uses them: left for the script's node to give
-  const [engine, library, appExtensions] = await Promise.all([
+  const [engine, library, appExtensions, canvas, svg] = await Promise.all([
     bundled('sandbox/gltf-engine.ts', minify, []),
     bundled('sandbox/gltf-library.ts', minify, [/^node:/]),
-    bundled('sandbox/gltf-app.ts', minify, [/^@gltf-transform\/core$/])
+    bundled('sandbox/gltf-app.ts', minify, [/^@gltf-transform\/core$/]),
+    bundled('sandbox/canvas-library.ts', minify, [/^node:/]),
+    bundled('sandbox/svg-engine.ts', minify, [])
   ]);
   const view = readFileSync(resolve(root, 'sandbox/view-3d.js'), 'utf8');
   const names = {
     gltfTransform: hashed('gltf-transform', engine),
     view3d: hashed('view-3d', view),
     gltfLibrary: hashed('gltf-transform-library', library),
-    gltfApp: hashed('gltf-app', appExtensions)
+    gltfApp: hashed('gltf-app', appExtensions),
+    canvas: hashed('canvas', canvas),
+    svg: hashed('svg', svg)
   };
   return {
     files: new Map([
       [names.gltfTransform, engine],
       [names.view3d, view],
       [names.gltfLibrary, library],
-      [names.gltfApp, appExtensions]
+      [names.gltfApp, appExtensions],
+      [names.canvas, canvas],
+      [names.svg, svg]
     ]),
     names
   };
@@ -106,7 +112,7 @@ export async function ownFiles(minify: boolean): Promise<OwnFiles> {
 export interface CarriedPart {
   id: string;
   name: string;
-  version: string;
+  version?: string;
   files: [path: string, bytes: number][];
 }
 
@@ -120,14 +126,14 @@ export function carriedParts({ files, names }: OwnFiles): CarriedPart[] {
   }));
   // The 3D view draws with three.js, and goes with it
   for (const l of libraries) if (l.id === 'three') l.files.push(own(names.view3d));
-  return [...libraries, { id: 'gltf-transform', name: 'glTF-Transform', version: installedVersion('@gltf-transform/core'), files: [own(names.gltfTransform), own(names.gltfLibrary), own(names.gltfApp)] }];
+  return [...libraries, { id: 'gltf-transform', name: 'glTF-Transform', version: installedVersion('@gltf-transform/core'), files: [own(names.gltfTransform), own(names.gltfLibrary), own(names.gltfApp)] }, { id: 'pictures', name: 'canvas, rsvg-convert', files: [own(names.canvas), own(names.svg)] }];
 }
 
 /** The licenses of what is carried, as one text */
 export function carriedLicenses(): string {
   const parts = LIBRARIES.map((l) => `${l.name} ${l.version}\n\n${readFileSync(resolve(root, 'node_modules', l.name, l.license), 'utf8').trim()}`);
-  // What the bundled gltf-transform holds, with their license files
-  for (const [p, file] of [['@gltf-transform/core', 'LICENSE.md'], ['@gltf-transform/extensions', 'LICENSE.md'], ['property-graph', 'LICENSE'], ['ktx-parse', 'LICENSE']] as const)
+  // What the app's own files hold (gltf-transform; the pictures' deflate, in three.js's copy), with their license files
+  for (const [p, file] of [['@gltf-transform/core', 'LICENSE.md'], ['@gltf-transform/extensions', 'LICENSE.md'], ['property-graph', 'LICENSE'], ['ktx-parse', 'LICENSE'], ['fflate', 'LICENSE']] as const)
     parts.push(`${p} ${installedVersion(p)}\n\n${readFileSync(resolve(root, 'node_modules', p, file), 'utf8').trim()}`);
   return `${parts.join('\n\n---\n\n')}\n`;
 }

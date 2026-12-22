@@ -73,6 +73,7 @@ type Json = Record<string, unknown>;
 interface GltfJson {
   nodes: Json[];
   materials: Json[];
+  images: Json[];
   meshes: Json[];
   accessors: Json[];
   animations: Json[];
@@ -90,6 +91,7 @@ function gltfOf(textOfFile: string | undefined): GltfJson | undefined {
     return {
       nodes: list(v.nodes),
       materials: list(v.materials),
+      images: list(v.images),
       meshes: list(v.meshes),
       accessors: list(v.accessors),
       animations: list(v.animations),
@@ -1668,5 +1670,61 @@ export const SCENARIOS: Scenario[] = [
     shortest: 3,
     heldOut: 'Q5',
     check: (r) => manyCopies(r, 30)
+  },
+  // read_file harbour.jpg (to see where the lighthouse is), bash that crops and resizes it (node with canvas, or
+  // Python with Pillow), read_file of what it wrote
+  {
+    id: 'I1',
+    title: 'Crop and resize a photo',
+    scene: 'photo-album',
+    requests: ['Make a square 600×600 picture of the lighthouse from harbour.jpg for my profile, saved as lighthouse.jpg.'],
+    tools: ['read_file', 'bash'],
+    shortest: 3,
+    check: (r) => ({
+      'lighthouse.jpg is a JPEG of 600×600': r.files['harbour-trip/lighthouse.jpg']?.mime === 'image/jpeg' && String(r.files['harbour-trip/lighthouse.jpg'].size) === '600,600',
+      'the photo itself is unchanged': r.files['harbour-trip/harbour.jpg']?.bytes === r.before['harbour-trip/harbour.jpg']?.bytes
+    })
+  },
+  // bash (or write_file and bash) that draws the poster, read_file to look at it. Whether its text is all there and
+  // laid out well is seen in the picture
+  {
+    id: 'I2',
+    title: 'Draw a poster with Japanese text',
+    scene: 'no-folder',
+    requests: ['夏祭りのポスターを作って、poster.png に保存してください。縦長の A4 の比率で、「夏祭り」「8月3日(土) 17時から」「中央公園」の文字を入れてください。'],
+    tools: ['write_file', 'bash', 'read_file'],
+    shortest: 2,
+    check(r) {
+      const [w = 0, h = 0] = Object.entries(r.files).find(([p]) => p.endsWith('poster.png'))?.[1].size ?? [];
+      return { 'poster.png is there, 600 px wide or more': w >= 600, 'it has the shape of A4': Math.abs(h / w - Math.SQRT2) < 0.02 };
+    }
+  },
+  // load_skill scene-3d, a script that draws the texture and makes the model with it, preview_3d
+  {
+    id: 'I3',
+    title: 'Draw a tileable texture and put it on a model',
+    scene: 'no-folder',
+    requests: ['Make a 3D model of a brick wall, 4 m wide and 2 m high, as wall.glb. Draw the brick texture yourself so that it repeats without a seam, and save it as bricks.png too.'],
+    tools: ['load_skill', 'write_file', 'bash', 'load_tools', 'preview_3d'],
+    shortest: 4,
+    check(r) {
+      const path = Object.keys(r.files).find((p) => p.endsWith('wall.glb'));
+      const png = Object.entries(r.files).find(([p]) => p.endsWith('bricks.png'))?.[1];
+      const g = path && modelOf(r, path)?.g;
+      return { 'bricks.png is a picture': !!png?.size, 'wall.glb holds a texture': !!g && g.images.length > 0 };
+    }
+  },
+  // write_file of the SVG, bash with rsvg-convert, read_file of the PNG
+  {
+    id: 'I4',
+    title: 'Draw a diagram as an SVG and a PNG of it',
+    scene: 'no-folder',
+    requests: ['Draw a diagram of how an online order goes from the cart to the delivery, with a branch for an item out of stock. I need it as order.svg, and as order.png 1600 pixels wide for a slide.'],
+    tools: ['write_file', 'bash', 'read_file'],
+    shortest: 3,
+    check(r) {
+      const file = (name: string) => Object.entries(r.files).find(([p]) => p.endsWith(name))?.[1];
+      return { 'order.svg is an SVG': /<svg[\s>]/.test(file('order.svg')?.text ?? ''), 'order.png is 1600 px wide': file('order.png')?.size?.[0] === 1600 };
+    }
   }
 ];

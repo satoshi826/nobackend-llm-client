@@ -614,6 +614,12 @@ describe("what a browser's worker has and Node does not", () => {
     expect(r.stderr).not.toContain('Cannot find module');
   });
 
+  it('gives a carried library a file requires by its name, loaded before the run', async () => {
+    const libraryHost = { ...host, libraryFile: (spec: string) => (spec === 'late' ? '/libs/late/index.js' : null), libraries: async () => ({ files: { '/libs/late/index.js': 'export const later = 7;' }, failed: {} }) };
+    const r = await nodeScript({ code: "console.log(require('late').later)", args: [], cwd: '/work', files: {} }, libraryHost);
+    expect(r).toMatchObject({ code: 0, stdout: '7\n', stderr: '' });
+  });
+
   it('refuses to require a carried library, or resolve it, saying it is an ES module to import', async () => {
     const libraryHost = { ...host, libraryFile: (spec: string) => (/^late(\/|$)/.test(spec) ? '/libs/late/index.js' : null), libraries: async () => ({ files: {}, failed: {} }) };
     const code = "for (const f of [require, require.resolve]) for (const id of ['late', 'late/more.js']) try { f(id) } catch (e) { console.log(e.code, e.message) }";

@@ -3,7 +3,29 @@
 // collapse or repeat an earlier one go, faces lose corners that repeat the one before, and a face with fewer than
 // three corners left, or with the same vertices as an earlier face, goes
 import { at } from './math';
-import { MeshData } from './mesh';
+import { edgeKey, MeshData } from './mesh';
+
+/**
+ * For finding the vertices near a point: gives those from `first` to `end` whose X lies within dist of a given one, in
+ * no order (the caller measures the distance)
+ */
+export function nearX(me: MeshData, dist: number, first = 0, end = me.vertCount): (x: number) => number[] {
+  const x = (v: number) => at(me.co, v * 3);
+  const sorted = Array.from({ length: end - first }, (_, i) => first + i).sort((a, b) => x(a) - x(b));
+  // A little over, so that rounding leaves no vertex out
+  const reach = dist * (1 + 1e-6);
+  return (px) => {
+    let lo = 0;
+    for (let hi = sorted.length; lo < hi; ) {
+      const mid = (lo + hi) >> 1;
+      if (x(at(sorted, mid)) < px - reach) lo = mid + 1;
+      else hi = mid;
+    }
+    let last = lo;
+    while (last < sorted.length && x(at(sorted, last)) <= px + reach) last++;
+    return sorted.slice(lo, last);
+  };
+}
 
 export function weld(me: MeshData, map: number[]): MeshData {
   const root = (v: number): number => {
@@ -20,13 +42,12 @@ export function weld(me: MeshData, map: number[]): MeshData {
     }
   }
   const idx = (v: number) => at(newIndex, root(v));
-  const key = (a: number, b: number) => (a < b ? a * 0x100000 + b : b * 0x100000 + a);
   const seen = new Set<number>();
   for (let e = 0; e < me.edges.length / 2; e++) {
     const a = idx(at(me.edges, e * 2));
     const b = idx(at(me.edges, e * 2 + 1));
-    if (a === b || seen.has(key(a, b))) continue;
-    seen.add(key(a, b));
+    if (a === b || seen.has(edgeKey(a, b))) continue;
+    seen.add(edgeKey(a, b));
     out.edges.push(a, b);
     out.sharpEdge.push(me.sharpEdge[e] ?? false);
   }

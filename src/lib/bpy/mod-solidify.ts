@@ -3,7 +3,7 @@
 // each scaled by its faces' angle-weighted 1/cos to its normal). The copies make a shell with the faces reversed, and
 // each edge of a single face gets a rim face joining it to its copy
 import { angle, at, dot, f32, sub } from './math';
-import { MeshData } from './mesh';
+import { edgeKey, MeshData } from './mesh';
 import type { Settings } from './modifiers';
 
 export function solidify(me: MeshData, s: Settings): MeshData {
@@ -43,22 +43,21 @@ export function solidify(me: MeshData, s: Settings): MeshData {
   for (let v = 0; v < n; v++) place(ofsOrig)(v);
   for (let v = 0; v < n; v++) place(ofsNew)(v);
   // The edges with one face, each with the face's direction along it
-  const key = (a: number, b: number) => (a < b ? a * 0x100000 + b : b * 0x100000 + a);
   const uses = new Map<number, { count: number; from: number; to: number; f: number; l: number }>();
   for (let f = 0; f < me.faceCount; f++) {
     const vs = me.faceVerts(f);
     vs.forEach((a, i) => {
       const b = at(vs, (i + 1) % vs.length);
-      const u = uses.get(key(a, b));
+      const u = uses.get(edgeKey(a, b));
       if (u) u.count++;
-      else uses.set(key(a, b), { count: 1, from: a, to: b, f, l: at(me.loopStart, f) + i });
+      else uses.set(edgeKey(a, b), { count: 1, from: a, to: b, f, l: at(me.loopStart, f) + i });
     });
   }
   const rim = s.bool('use_rim');
   const edges = me.edges.length / 2;
   const boundary: { a: number; b: number; f: number; l: number }[] = [];
   for (let e = 0; e < edges; e++) {
-    const u = uses.get(key(at(me.edges, e * 2), at(me.edges, e * 2 + 1)));
+    const u = uses.get(edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1)));
     if (u && u.count === 1) boundary.push({ a: u.from, b: u.to, f: u.f, l: u.l });
   }
   out.edges = [...me.edges, ...me.edges.map((v) => v + n)];

@@ -1,7 +1,7 @@
 // The flows npm run e2e runs (../run.ts), each in a fresh browser context on the production build with mock providers.
 // They find things the way a user does: by role and visible (English) label.
 import { branches, builtinSearch, chat, drafts, errors, instructions, newChatEntries, sidebar, switching, temporary, thinking, usage } from './chat.ts';
-import { backup, cleared, install, mirror } from './data.ts';
+import { backup, cleared, install, mirror, storageLost } from './data.ts';
 import { fetchAsk, fetchFail } from './fetch.ts';
 import { fonts } from './fonts.ts';
 import { binaryFiles, codeEditor, files, folderBackup, pickedFolder, siteFiles, trash, triedPage, vision, workingFolder } from './files.ts';
@@ -27,4 +27,4 @@ import { aboutApp, backgroundCut, keepAnswering, stepLimit } from './tools.ts';
 
 export type { Flow } from './helpers.ts';
 
-export const FLOWS: Flow[] = [chat, backup, install, mirror, cleared, files, triedPage, images, keyboardChatFiles, keyboardSettingsFirst, keyboardSettingsSecond, fetchAsk, fetchFail, sandboxNetwork, sandboxEscape, sandboxRefetch, pageApi, binaryFiles, vision, siteFiles, update, phone, temporary, skillScripts, approvalPlan, python, codeRun, bpyBoolean, shell, shellCurl, usage, errors, video, imageReferences, sidebar, switching, drafts, branches, stepLimit, backgroundCut, keepAnswering, aboutApp, thinking, builtinSearch, openai, instructions, newChatEntries, workingFolder, trash, codeEditor, filePreview, local, pickedFolder, folderBackup, notifications, backCloses, phoneBack, shareTarget, shortcuts, motionPhone, motionWide, drawerSwipe, modelWeb, fonts, model3d, sceneTogether, keptLibraries];
+export const FLOWS: Flow[] = [chat, backup, install, mirror, storageLost, cleared, files, triedPage, images, keyboardChatFiles, keyboardSettingsFirst, keyboardSettingsSecond, fetchAsk, fetchFail, sandboxNetwork, sandboxEscape, sandboxRefetch, pageApi, binaryFiles, vision, siteFiles, update, phone, temporary, skillScripts, approvalPlan, python, codeRun, bpyBoolean, shell, shellCurl, usage, errors, video, imageReferences, sidebar, switching, drafts, branches, stepLimit, backgroundCut, keepAnswering, aboutApp, thinking, builtinSearch, openai, instructions, newChatEntries, workingFolder, trash, codeEditor, filePreview, local, pickedFolder, folderBackup, notifications, backCloses, phoneBack, shareTarget, shortcuts, motionPhone, motionWide, drawerSwipe, modelWeb, fonts, model3d, sceneTogether, keptLibraries];

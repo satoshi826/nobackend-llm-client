@@ -15,7 +15,7 @@ import { loadFeatureData, loadLaterData } from './lifecycle';
 import { holdData, tabState } from './tab';
 import { checkDataKept } from './keep-data';
 import { newWorkerSettled } from './worker-update';
-import { checkStoredData, noteCleared, watchStoredData } from './mirror';
+import { checkStoredData, noteCleared, surveyStart, watchStoredData } from './mirror';
 import { stopFolderCopy, watchFolderCopy } from './folder-copy';
 import { watchFolderBackup } from './folder-backup';
 
@@ -44,12 +44,14 @@ export async function restoreHeldData() {
 }
 
 export async function init() {
+  // First of all: what the browser kept, before anything here makes it anew
+  const survey = surveyStart();
   try {
     if (!(await holdData())) {
       tabState.value = 'waiting';
       return;
     }
-    await start();
+    await start(await survey);
   } catch (e) {
     console.error('Initialization failed', e);
     startFailed.value = messageOf(e);
@@ -70,11 +72,11 @@ function watchLaunches() {
   });
 }
 
-async function start() {
+async function start(survey: Awaited<ReturnType<typeof surveyStart>>) {
   // The first start of a new build: its worker's cache is written before the database is opened (worker-update.ts)
   const waited = await newWorkerSettled(8000, { check: true });
   // Before anything is written: whether the database lost what it held (state/mirror.ts)
-  await checkStoredData(waited);
+  await checkStoredData(survey, waited);
   watchStoredData();
   watchFolderCopy();
   watchFolderBackup();

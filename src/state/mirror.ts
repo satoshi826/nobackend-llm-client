@@ -1,16 +1,17 @@
-// The copy of skills and settings kept in localStorage, the copy of conversations kept in Cache Storage, and the
-// marker of how much was stored (lib/db/mirror.ts, lib/db/conversation-copy.ts). Written in the tab that uses the
-// data, a few seconds after the data changes (gathered: a localStorage write holds the page up), and when the page is
-// hidden; a conversation's copy only when its rows changed (the ones not written yet are kept for the next start). At start, an empty database that the marker
-// says held data is a loss: it is told to the user, with the copy to restore, until restored or declined, and the
-// copy is not written over meanwhile.
-import { fieldsOf, finiteOf, messageOf, stringOf, stringsOf } from '../lib/parse';
+// The copies of skills, settings and conversations kept in localStorage, and the marker of how much was stored
+// (lib/db/mirror.ts, lib/db/conversation-copy.ts). Written in the tab that uses the data, a few seconds after the data
+// changes (gathered: a localStorage write holds the page up), and when the page is hidden; a conversation's copy only
+// when its rows changed, and not while it is being answered (the ones not written yet are kept for the next start).
+// At start, an empty database that the marker says held data is a loss: it is told to the user, with the copy to
+// restore, until restored or declined, and the copy is not written over meanwhile.
+import { fieldsOf, finiteOf, listOf, messageOf, stringOf, stringsOf } from '../lib/parse';
 import { signal } from '@preact/signals';
 import { onTableWrite } from '../lib/db/changes';
-import { clearMirror, countsOf, countsTotal, markerOf, MIRRORED_TABLES, mirrorSummary, mirrorSummaryOf, openedAnew, readStored, restoreMirror, restoreResultOf, storedCounts, writeMarker, writeMirror, writeStored, type Counts, type Marker, type MirrorPart, type MirrorSummary, type RestoreResult } from '../lib/db/mirror';
-import { clearConversationCopy, conversationOf, copiedConversations, restoreConversationCopy, unmatchedConversations, writeConversationCopy } from '../lib/db/conversation-copy';
+import { clearMirror, countsOf, countsTotal, markerOf, MIRRORED_TABLES, mirrorSummary, mirrorSummaryOf, readStored, restoreMirror, restoreResultOf, storedCounts, writeMarker, writeMirror, writeStored, type Counts, type Marker, type MirrorPart, type MirrorSummary, type RestoreResult } from '../lib/db/mirror';
+import { clearConversationCopy, conversationOf, copiedConversations, restoreConversationCopy, writeConversationCopy } from '../lib/db/conversation-copy';
+import { kindsOf, leaveMarks, removeMarks, surveyStorage, type StorageKind } from '../lib/db/storage-marks';
 import { appendLog, dbEventOf, readLog, setLogBuild, type DbEvent } from '../lib/db/db-log';
-import { databaseName } from '../lib/db/schema';
+import { databaseName, db } from '../lib/db/schema';
 import { noteError } from '../lib/error-log';
 import { registerDataLoader } from './lifecycle';
 import { tabState } from './tab';
@@ -25,7 +26,7 @@ export interface Loss {
   before: Counts;
   /** What the copy held then (null: there was none) */
   copy: MirrorSummary | null;
-  /** Conversations the copy in Cache Storage held then */
+  /** Conversations the copy held then */
   conversations: number;
   /** The copy was restored: what came back (told once, then closed) */
   restored?: Restored;
@@ -85,14 +86,33 @@ export interface Start {
   controlled: boolean;
   /** How long the start waited for a new Service Worker to finish installing (ms; left out: none was installing) */
   workerWait?: number;
+  /** The browser's full version and the system's ('' where it does not say) */
+  browser: string;
+  /** How the page was opened: 'navigate' (the app opened), 'reload', 'back_forward' ('' when not known) */
+  opened: string;
+  /** The browser was not keeping the data then (persistent storage) */
+  notKept: boolean;
+  /** Storage whose mark was gone (lib/db/storage-marks.ts) */
+  gone: StorageKind[];
 }
 function startOf(v: unknown): Start | null {
   const f = fieldsOf(v);
   const at = finiteOf(f.at);
   const version = stringOf(f.version);
   const commit = stringOf(f.commit);
-    const workerWait = finiteOf(f.workerWait);
-  return at === undefined || version === undefined || commit === undefined ? null : { at, version, commit, controlled: f.controlled === true, ...(workerWait === undefined ? {} : { workerWait }) };
+  const workerWait = finiteOf(f.workerWait);
+  if (at === undefined || version === undefined || commit === undefined) return null;
+  return {
+    at,
+    version,
+    commit,
+    controlled: f.controlled === true,
+    ...(workerWait === undefined ? {} : { workerWait }),
+    browser: stringOf(f.browser) ?? '',
+    opened: stringOf(f.opened) ?? '',
+    notKept: f.notKept === true,
+    gone: kindsOf(f.gone)
+  };
 }
 
 /** A loss as the history keeps it: never cleared by restoring or declining the copy (diagnostics) */
@@ -101,9 +121,13 @@ export interface LossRecord {
   /** What the marker said was stored, and when it was last written */
   before: Counts;
   markerAt: number;
-  /** The start before this one (null: none recorded) and the build running now */
+  /** The start before this one (null: none recorded), and the build and the browser running now */
   lastRun: Start | null;
   build: { version: string; commit: string };
+  browser: string;
+  /** Storage whose mark was still there, and whose was gone */
+  kept: StorageKind[];
+  gone: StorageKind[];
   /** The database did not exist at this start, and what Chrome said it lost then */
   anew: boolean;
   dataLoss?: string;
@@ -126,6 +150,9 @@ function lossRecordOf(v: unknown): LossRecord | null {
     markerAt,
     lastRun: startOf(f.lastRun),
     build: { version, commit },
+    browser: stringOf(f.browser) ?? '',
+    kept: kindsOf(f.kept),
+    gone: kindsOf(f.gone),
     anew: f.anew === true,
     ...(dataLoss === undefined ? {} : { dataLoss }),
     ...(message === undefined ? {} : { message })
@@ -141,6 +168,8 @@ const PENDING = 'conversationCopyPending';
 const pending = new Set(stringsOf(readStored(PENDING)));
 /** The copy of conversations is checked against the database (at start, after an import or a whole table changed) */
 let matchAll = false;
+/** Conversations being answered: copied once the answer is there, so the copy never works beside it */
+const answering = new Set<string>();
 let timer: ReturnType<typeof setTimeout> | undefined;
 let writing: Promise<void> = Promise.resolve();
 let stopped = false;
@@ -148,29 +177,56 @@ let stopped = false;
 /** A loss not yet restored or declined: the copy is kept as it is */
 const holding = () => !!loss.value && !loss.value.restored;
 
+declare global {
+  interface Navigator {
+    /** Chromium only: not in lib.dom */
+    userAgentData?: { platform: string; brands: { brand: string; version: string }[]; getHighEntropyValues(hints: string[]): Promise<unknown> };
+  }
+}
+
+/** The browser's full version and the system's, as Chromium tells them: an update of either shows between two starts */
+async function browserVersion(): Promise<string> {
+  const v = fieldsOf(await globalThis.navigator?.userAgentData?.getHighEntropyValues(['fullVersionList', 'platformVersion']));
+  if (!v.fullVersionList) return '';
+  const brands = listOf(v.fullVersionList).map(fieldsOf).filter((b) => !/not.*brand/i.test(String(b.brand)));
+  return [...brands.map((b) => `${String(b.brand)} ${String(b.version)}`), `${String(v.platform)} ${String(v.platformVersion)}`].join(', ');
+}
+
+/** What the browser says of this start; taken first, before the app makes any storage or registers the Service Worker */
+export async function surveyStart() {
+  const nav = globalThis.performance?.getEntriesByType?.('navigation')[0];
+  const controlled = !!globalThis.navigator?.serviceWorker?.controller;
+  const [storage, browser, persisted] = await Promise.all([surveyStorage(), browserVersion().catch(() => ''), globalThis.navigator?.storage?.persisted?.().catch(() => undefined)]);
+  return { ...storage, controlled, browser, how: stringOf(fieldsOf(nav).type) ?? '', notKept: persisted === false };
+}
+
 /**
  * At start, before anything is written: records whether the database was made anew (and what Chrome says it lost),
  * and finds a loss
  */
-export async function checkStoredData(workerWait: number | null = null) {
+export async function checkStoredData(survey: Awaited<ReturnType<typeof surveyStart>>, workerWait: number | null = null) {
   const name = databaseName();
+  const { opened, browser, kept, gone, controlled, how, notKept } = survey;
+  const build = { version: APP_BUILD.version, commit: APP_BUILD.commit };
   const lastRun = startOf(readLog(name, 'starts').at(-1));
-  appendLog(name, 'starts', { at: Date.now(), version: APP_BUILD.version, commit: APP_BUILD.commit, controlled: !!globalThis.navigator?.serviceWorker?.controller, ...(workerWait === null ? {} : { workerWait }) } satisfies Start);
-  const opened = await openedAnew();
+  appendLog(name, 'starts', { at: Date.now(), ...build, controlled, ...(workerWait === null ? {} : { workerWait }), browser, opened: how, notKept, gone } satisfies Start);
   try {
     if (opened.anew) writeStored('created', { at: Date.now(), ...(opened.dataLoss ? { dataLoss: opened.dataLoss, message: opened.message } : {}) } satisfies Created);
     let found = lossOf(readStored('lost'));
     const marker = markerOf(readStored('marker'));
     if (!found && marker && countsTotal(marker) > 0 && countsTotal(await storedCounts()) === 0) {
       const { conversations, messages, skills, files } = marker;
-      found = { at: Date.now(), before: { conversations, messages, skills, files }, copy: mirrorSummary(), conversations: (await copiedConversations()).length };
+      found = { at: Date.now(), before: { conversations, messages, skills, files }, copy: mirrorSummary(), conversations: copiedConversations().ids.length };
       writeStored('lost', found);
       appendLog(name, 'losses', {
         at: found.at,
         before: found.before,
         markerAt: marker.at,
         lastRun,
-        build: { version: APP_BUILD.version, commit: APP_BUILD.commit },
+        build,
+        browser,
+        kept,
+        gone,
         anew: opened.anew,
         ...(opened.dataLoss ? { dataLoss: opened.dataLoss, message: opened.message } : {})
       } satisfies LossRecord);
@@ -192,7 +248,9 @@ export function watchStoredData() {
         const before = pending.size;
         for (const row of rows) {
           const id = conversationOf(table, row);
-          if (id) pending.add(id);
+          if (!id) continue;
+          pending.add(id);
+          if (table === 'messages') answering[fieldsOf(row).status === 'streaming' ? 'add' : 'delete'](id);
         }
         // Kept only when a conversation is added: a reply streaming into one message adds none
         if (pending.size !== before) keepPending();
@@ -203,7 +261,7 @@ export function watchStoredData() {
   });
   // A tab closed right after a change still writes it
   addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden' && timer !== undefined) void flush();
+    if (document.visibilityState === 'hidden' && (timer !== undefined || pending.size)) void flush(true);
   });
 }
 
@@ -215,7 +273,8 @@ function keepPending() {
   }
 }
 
-function flush(): Promise<void> {
+/** all: conversations being answered too (the page may be going away) */
+function flush(all = false): Promise<void> {
   clearTimeout(timer);
   timer = undefined;
   writing = writing.then(async () => {
@@ -237,12 +296,14 @@ function flush(): Promise<void> {
     }
     const whole = matchAll;
     matchAll = false;
-    const ids = [...pending];
+    const ids = new Set<string>();
+    // One being answered waits, unless it was deleted meanwhile: it leaves the copy at once
+    for (const id of pending) if (all || !answering.has(id) || !(await db().conversations.get(id))) ids.add(id);
     // Taken out before writing: a change made meanwhile is written next time
-    pending.clear();
+    for (const id of ids) pending.delete(id);
     try {
-      await writeConversationCopy(whole ? new Set([...ids, ...(await unmatchedConversations())]) : ids);
-      if (ids.length) keepPending();
+      if (whole || ids.size) await writeConversationCopy(ids);
+      if (ids.size) keepPending();
     } catch (e) {
       for (const id of ids) pending.add(id);
       matchAll ||= whole;
@@ -253,7 +314,7 @@ function flush(): Promise<void> {
 }
 
 /** Writes what is waiting to be written now (before a reload) */
-export const flushStoredData = () => (timer === undefined ? writing : flush());
+export const flushStoredData = () => (timer === undefined && !pending.size ? writing : flush(true));
 
 /** Everything once the data is loaded: at start, and after a backup is imported */
 function writeAll() {
@@ -263,6 +324,7 @@ function writeAll() {
   return flush();
 }
 registerDataLoader(writeAll, { later: true });
+registerDataLoader(leaveMarks, { later: true });
 
 /**
  * Puts the copy back into the database, then reloads, so every setting
@@ -304,10 +366,13 @@ export function noteCleared() {
 export async function forgetStoredData() {
   stopped = true;
   clearTimeout(timer);
+  // A write under way would put back what is removed here
+  await writing;
   clearMirror();
   pending.clear();
   keepPending();
-  await clearConversationCopy().catch(() => {});
+  clearConversationCopy();
+  await removeMarks();
 }
 
 /**

@@ -34,6 +34,36 @@ function studio(y: number): Vec3 {
   return [v, v, v];
 }
 
+/** The lamps around the viewer's studio, evenly, and how wide each is (as a cosine of half of it) */
+const LAMPS = 5;
+const LAMP_EDGE = Math.cos((10 * Math.PI) / 180);
+
+/**
+ * The studio as a photographer lights it for metal and glass: tall lamps around on dark walls, so that a metal has
+ * bright and dark to reflect, and glass a dark or bright rim whichever way it is seen. A plain material gets about the
+ * light the studio gives it
+ */
+function litStudio([x, y, z]: Vec3): number {
+  const step = (2 * Math.PI) / LAMPS;
+  const phi = Math.atan2(z, x);
+  const off = phi - Math.round(phi / step) * step;
+  const lamp = smooth(LAMP_EDGE - 0.012, LAMP_EDGE + 0.012, Math.cos(off)) * smooth(-0.25, -0.15, y) * (1 - smooth(0.6, 0.7, y));
+  const wall = 0.12 + 0.08 * smooth(-0.3, 0.6, y);
+  return wall + 1.2 * lamp + 1.9 * smooth(0.72, 0.8, y) + 0.1 * smooth(0, 0.6, -y);
+}
+
+/** litStudio as a picture, times `intensity`, `width` texels wide */
+export function litStudioPicture(intensity: number, width: number): SkyPicture {
+  const height = width / 2;
+  const data = new Float32Array(width * height * 4).fill(1);
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++) {
+      const v = litStudio(direction(x, y, width, height)) * intensity;
+      data.fill(v, (y * width + x) * 4, (y * width + x) * 4 + 3);
+    }
+  return { width, height, data };
+}
+
 /** Direction of a texel's middle */
 function direction(x: number, y: number, width: number, height: number): Vec3 {
   const phi = 2 * Math.PI * ((x + 0.5) / width - 0.5);

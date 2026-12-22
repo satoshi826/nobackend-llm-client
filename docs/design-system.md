@@ -18,6 +18,7 @@ Concise rules for how every screen looks, answers and moves. MUST is always, SHO
 - MUST: Errors say what happened and what to do, in the app's words; the provider's message under Details
 - MUST: What the app can do about an error is a button on it (open keys, compact, regenerate, another model)
 - MUST: Notices announce themselves (`role="status"`, errors `role="alert"`)
+- MUST: The one line above the input box shows approvals first, then tasks. *Why:* an answer waits for an approval, and nothing waits for a task
 
 ## Motion
 

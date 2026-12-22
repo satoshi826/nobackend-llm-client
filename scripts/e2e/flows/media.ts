@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { crc32 } from 'node:zlib';
 import type { Page } from 'playwright';
 import { fieldsOf, listOf, stringOf } from '../../../src/lib/parse.ts';
-import { addVenice, composer, type Flow, type FlowContext, pickFiles, previewLayer, samplePng, send, settled, until } from './helpers.ts';
+import { addVenice, answer, composer, type Flow, type FlowContext, openSettings, pickFiles, previewLayer, samplePng, send, settled, until } from './helpers.ts';
 
 export const images: Flow = {
   name: 'images',
@@ -142,7 +142,7 @@ function pngParameters(png: Buffer): string | undefined {
 async function tagModel(page: Page, a11y: FlowContext['a11y'], shot: FlowContext['shot']) {
   // Marked by its family before it is picked
   await page.getByRole('button', { name: /^Image model:/ }).click();
-  const anime = page.getByRole('menuitemcheckbox', { name: /Mock Anime \(WAI\)/ });
+  const anime = page.getByRole('menuitemcheckbox', { name: /^Mock Anime \(WAI\)/ });
   await anime.getByText('Illustrious', { exact: true }).waitFor();
   await shot('tag model in the picker', { phone: false });
   await anime.click();
@@ -235,6 +235,100 @@ export const video: Flow = {
   }
 };
 
+/** Video mode on, and a video asked for */
+async function makeVideo(page: Page, prompt: string) {
+  const box = page.getByPlaceholder('Describe the video');
+  if (!(await box.count())) await page.getByRole('button', { name: 'Video', exact: true }).click();
+  await box.fill(prompt);
+  await page.getByRole('button', { name: 'Generate', exact: true }).click();
+  await page.locator('[data-message-id]').filter({ hasText: prompt }).first().waitFor();
+}
+
+/** The answer that is the card of the video asked for with prompt (its question says it too, so by the card's name) */
+const videoCard = (page: Page, prompt: string) => page.locator('[data-message-id]').filter({ hasText: 'Make a video' }).filter({ hasText: prompt });
+
+export const tasks: Flow = {
+  name: 'tasks',
+  label:
+    'a video asked for runs as a task: its card and the line above the input box say so while the conversation goes on → a second one, and a tool that asks for approval: the line shows the approval first, its list both tasks → "Show" brings a card into view → one stopped from the list can be waited for again → a reload goes on with the rest until it plays, and one closed before its provider answered is shown as interrupted and not asked for again → deleting the conversation says a task stops with it',
+  // The refused prompt
+  expected: ['status of 422'],
+  async run({ page, url, mock, a11y, focus, shot }) {
+    // How often the provider was asked for a video since the flow began
+    const allAsked = async () => listOf(await (await fetch(`${mock}/api/v1/video/asked`)).json());
+    const before = (await allAsked()).length;
+    const asked = async (prompt: string) => (await allAsked()).slice(before).filter((p) => p === prompt).length;
+    const line = page.getByRole('button', { expanded: false }).filter({ hasText: /Making the video|\d running|Waiting for your approval/ });
+    const list = page.getByRole('dialog', { name: 'Running tasks' });
+    // The videos are being made until the flow says so, however long its steps take on a busy machine
+    let ready = false;
+    await page.route('**/video/retrieve', (r) => (ready || r.request().method() !== 'POST' ? r.continue() : r.fulfill({ json: { status: 'PROCESSING', average_execution_time: 15_000, execution_duration: 5000 }, headers: { 'access-control-allow-origin': '*' } })));
+    await page.goto(url);
+    await addVenice(page);
+    await makeVideo(page, 'Waves under a pier');
+    await line.filter({ hasText: 'Making the video' }).waitFor();
+    await shot('one running');
+    await a11y('one task running');
+    // The conversation goes on while it runs
+    await page.getByRole('button', { name: 'Video', exact: true }).click();
+    await send(page, 'Meanwhile');
+    await answer(page, 'Meanwhile').waitFor();
+    await line.filter({ hasText: 'Making the video' }).waitFor();
+    await makeVideo(page, 'A boat at dawn');
+    await line.filter({ hasText: '2 running' }).waitFor();
+    await page.getByRole('button', { name: 'Video', exact: true }).click();
+    await send(page, '#call generate_image {"prompt":"Tides"}');
+    await line.filter({ hasText: 'Waiting for your approval' }).waitFor();
+    await shot('approval first');
+    await line.click();
+    await list.waitFor();
+    if ((await list.getByRole('button', { name: /^Stop/ }).count()) !== 2) throw new Error('The list does not show both tasks');
+    await shot('list');
+    await a11y('running tasks');
+    await focus('running tasks');
+    await list.getByRole('button', { name: /^Show: .*A boat at dawn/ }).click();
+    await list.waitFor({ state: 'detached' });
+    await until('the card to be in view', () => videoCard(page, 'A boat at dawn').evaluate((e) => e.getBoundingClientRect().top >= 0 && e.getBoundingClientRect().bottom <= innerHeight));
+    await page.getByRole('group', { name: 'Confirm tool run' }).getByRole('button', { name: 'Deny' }).click();
+    await line.filter({ hasText: '2 running' }).click();
+    await list.getByRole('button', { name: /^Stop: .*A boat at dawn/ }).click();
+    await page.keyboard.press('Escape');
+    const boat = videoCard(page, 'A boat at dawn');
+    await boat.getByText('Stopped', { exact: false }).first().waitFor();
+    await shot('stopped');
+    await boat.getByRole('button', { name: 'Wait again' }).click();
+    await line.filter({ hasText: '2 running' }).waitFor();
+    ready = true;
+    await page.reload();
+    const plays = page.getByRole('button', { name: 'Play the video' });
+    await until('both videos to be made', async () => (await plays.count()) === 2, 40_000);
+    await line.waitFor({ state: 'detached' });
+    for (const prompt of ['Waves under a pier', 'A boat at dawn']) if ((await asked(prompt)) !== 1) throw new Error(`Not asked for once: ${prompt}`);
+    await shot('done');
+    await a11y('finished tasks');
+    // Closed while the provider's answer to the request is on its way
+    await makeVideo(page, 'Fog over hills #hold');
+    await until('the provider to be asked', async () => (await asked('Fog over hills #hold')) === 1);
+    await page.reload();
+    await videoCard(page, 'Fog over hills').getByText('Interrupted').waitFor();
+    await shot('interrupted');
+    await a11y('an interrupted task');
+    await makeVideo(page, '違反');
+    await videoCard(page, '違反').getByText('Failed').waitFor();
+    await shot('failed');
+    await a11y('a failed task');
+    if ((await asked('Fog over hills #hold')) !== 1) throw new Error('An interrupted video was asked for again by itself');
+    ready = false;
+    await makeVideo(page, 'Rain on a lake');
+    await line.waitFor();
+    const chats = page.getByRole('navigation');
+    await chats.getByRole('button', { name: 'Waves under a pier' }).first().hover();
+    await chats.locator('div').filter({ has: page.getByRole('button', { name: 'Waves under a pier' }) }).last().getByRole('button', { name: 'Delete' }).click();
+    await page.getByText('Its running tasks (1) stop too.').waitFor();
+    await shot('delete with a task running');
+  }
+};
+
 export const imageReferences: Flow = {
   name: 'image-references',
   label:
@@ -266,8 +360,8 @@ export const imageReferences: Flow = {
     await shot('references the model cannot use');
     // The list shows the edit model while images are attached, and says which models cannot use them
     await page.getByRole('button', { name: /^Image model:/ }).click();
-    await page.getByRole('menuitemcheckbox', { name: /Mock Image Flux/ }).getByText(/Can't use reference images/).waitFor();
-    await page.getByRole('menuitemcheckbox', { name: /Mock Image Edit/ }).click();
+    await page.getByRole('menuitemcheckbox', { name: /^Mock Image Flux/ }).getByText(/Can't use reference images/).waitFor();
+    await page.getByRole('menuitemcheckbox', { name: /^Mock Image Edit/ }).click();
     await page.getByRole('button', { name: 'Image model: Mock Image Edit' }).waitFor();
     // $0.05 with one image included, $0.01 for the second
     await page.getByRole('button', { name: /^Image settings: .*2 refs.*\$0\.06/ }).waitFor();
@@ -294,7 +388,7 @@ export const imageReferences: Flow = {
       { name: 'paper.png', mimeType: 'image/png', buffer: samplePng() }
     ]);
     await page.getByRole('button', { name: /^Image model:/ }).click();
-    await page.getByRole('menuitemcheckbox', { name: /Mock Image Style/ }).click();
+    await page.getByRole('menuitemcheckbox', { name: /^Mock Image Style/ }).click();
     await until('both labelled as styles', async () => (await page.getByText('Style', { exact: true }).count()) === 2);
     await page.getByRole('button', { name: /^Image settings/ }).click();
     await page.getByRole('slider', { name: /Style strength/ }).waitFor();
@@ -302,7 +396,7 @@ export const imageReferences: Flow = {
     await page.keyboard.press('Escape');
     // Taken off, the edit model asks for one
     await page.getByRole('button', { name: /^Image model:/ }).click();
-    await page.getByRole('menuitemcheckbox', { name: /Mock Image Edit/ }).click();
+    await page.getByRole('menuitemcheckbox', { name: /^Mock Image Edit/ }).click();
     for (const name of ['ink.png', 'paper.png']) await page.getByRole('button', { name: `Remove ${name}` }).click();
     await page.getByText('This model needs a reference image. Attach one, or choose another model.').waitFor();
     if (await page.getByRole('button', { name: 'Generate', exact: true }).isEnabled()) throw new Error('Generate is enabled for an edit model without an image');
@@ -328,5 +422,74 @@ export const imageReferences: Flow = {
     await page.getByRole('button', { name: 'Run', exact: true }).click();
     await until('the tool request with the photo', () => sent[2] === 1, 20_000);
     await settled(page);
+  }
+};
+
+export const imageBookmarks: Flow = {
+  name: 'image-bookmarks',
+  label:
+    'image mode: a star in the model list bookmarks a model, which goes to the top → Settings → Images: a note on it, another added and removed, still there after a reload → list_models lists the model set and the bookmarked one with its note, what its provider marks it as, and how many others there are → with "always allow", the model set and the bookmarked one run without asking, another asks and says why, with its price → a name that is no model is refused, and nothing is made',
+  async run({ page, url, a11y, shot }) {
+    const chats: string[] = [];
+    const made: unknown[] = [];
+    page.on('request', (r) => {
+      if (r.url().endsWith('/chat/completions')) chats.push(r.postData() ?? '');
+      if (r.url().endsWith('/image/generate')) made.push(fieldsOf(r.postDataJSON()).model);
+    });
+    await page.goto(url);
+    await addVenice(page);
+    await page.getByRole('button', { name: /^Image$/ }).first().click();
+    await page.getByRole('button', { name: /^Image model: / }).click();
+    const menu = page.getByRole('menu', { name: 'Image model' });
+    await menu.getByRole('menuitemcheckbox', { name: 'Bookmark Mock Image Aspect' }).click();
+    const top = menu.getByRole('group', { name: 'Bookmarks' });
+    await top.getByText(/Venice says: highest quality/).waitFor();
+    await a11y('a bookmark in the model list');
+    await shot('a bookmark in the model list');
+    await page.keyboard.press('Escape');
+    await openSettings(page, 'Images');
+    const panel = page.getByRole('dialog', { name: 'Settings' });
+    const note = panel.getByRole('textbox', { name: 'Note on Mock Image Aspect' });
+    await note.fill('posters, high quality');
+    await panel.getByRole('button', { name: /^Bookmarks: / }).click();
+    await panel.getByRole('button', { name: /^Mock Anime/ }).click();
+    await panel.getByRole('textbox', { name: 'Note on Mock Anime (WAI)' }).waitFor();
+    await a11y('bookmarks in Settings');
+    await shot('bookmarks in Settings');
+    await panel.getByRole('button', { name: 'Remove bookmark for Mock Anime (WAI)' }).click();
+    await panel.getByRole('textbox', { name: 'Note on Mock Anime (WAI)' }).waitFor({ state: 'detached' });
+    await page.reload();
+    await openSettings(page, 'Images');
+    await until('the note to be kept', async () => (await note.inputValue()) === 'posters, high quality');
+    await panel.getByRole('combobox', { name: 'Confirm before creating images' }).selectOption('allow');
+    await panel.getByRole('button', { name: 'Close' }).click();
+    // In a chat, not in image mode
+    const last = page.locator('[data-message-id]').last();
+    const run = page.getByRole('button', { name: 'Run', exact: true });
+    await send(page, '#call list_models {"kind": "image"}');
+    const listed = () => chats.find((c) => c.includes('image; the one the user set'));
+    await until('the list to go back to the model', async () => listed() !== undefined);
+    await settled(page);
+    const list = (listed() ?? '').replaceAll('\\', '');
+    for (const x of ['mock-image-flux [venice] image; the one the user set', `the user's note: "posters, high quality"`, 'marked by venice: highest quality, recommended', 'image models the user has not bookmarked'])
+      if (!list.includes(x)) throw new Error(`list_models does not say: ${x}`);
+    await send(page, '#call generate_image {"prompt": "a cat"}');
+    await settled(page);
+    await send(page, '#call generate_image {"prompt": "a poster", "model": "mock-image-aspect [venice]"}');
+    await settled(page);
+    await until('both to be made without asking', async () => made.join() === 'mock-image-flux,mock-image-aspect');
+    await shot('made with the bookmarked model');
+    await send(page, '#call generate_image {"prompt": "a harbour", "model": "mock-image-style"}');
+    await last.getByText(/neither the model set in Settings nor a bookmarked one/).waitFor();
+    await last.getByText(/Mock Image Style.*\$0\.02/).first().waitFor();
+    if (made.length !== 2) throw new Error('A model that is not bookmarked ran without asking');
+    await a11y('asks for another model');
+    await shot('asks for another model');
+    await run.click();
+    await settled(page);
+    await send(page, '#call generate_image {"prompt": "a cat", "model": "midjourney-v7"}');
+    await last.getByText(/No image model the user can use is called/).first().waitFor();
+    await settled(page);
+    if (made.join() !== 'mock-image-flux,mock-image-aspect,mock-image-style') throw new Error(`Made with: ${made.join()}`);
   }
 };

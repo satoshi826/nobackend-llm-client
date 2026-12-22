@@ -151,6 +151,8 @@ export type Part =
        * it: the model then reads `error` / `approval.reason`
        */
       modelError?: string;
+      /** What the app tells the model after the result (as MessageRecord.notes with a user's message), by what tells it */
+      notes?: Record<string, string>;
       startedAt?: number;
       endedAt?: number;
     }

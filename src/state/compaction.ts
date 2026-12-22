@@ -18,12 +18,13 @@ import { authFor } from './keys';
 import { accountInUse, modelOf, providerById } from './models';
 import { currentConv, currentId, currentPath, messages, saveMessage, updateConversation, whenMessagesLoaded } from './conversations';
 import { showToast } from './ui';
-import { beginRun, endRun, runs } from './runs';
+import { beginRun, endRun } from './runs';
 import { parseModelRef, providerOptionsFor, recordUsage } from './request-helpers';
 import { t } from './messages';
 import { systemPromptFor } from './tool-registry';
 import { currentInstructions } from './instructions';
 import { replyRequest } from './reply-request';
+import { stillRunning } from './notices';
 
 export const compactingConv = signal<string | null>(null);
 
@@ -120,7 +121,7 @@ export const compactedSinceFailed = computed(() => {
 export async function compactConversation(auto = false): Promise<boolean> {
   await whenMessagesLoaded();
   const conv = currentConv.value;
-  if (!currentId.value || runs.value.has(conv.id)) return false;
+  if (!currentId.value) return false;
   const path = currentPath.value;
   const plan = planCompaction(path);
   if (!plan) {
@@ -134,6 +135,7 @@ export async function compactConversation(auto = false): Promise<boolean> {
   // Taken now: the run keeps this conversation's tree as it is, and the user may open another one meanwhile
   const below = moveChildren(messages.value, plan.parentId, nodeId);
   const ctrl = beginRun(conv.id);
+  if (!ctrl) return false;
   compactingConv.value = conv.id;
   try {
     const summary = ref.own
@@ -159,11 +161,13 @@ export async function compactConversation(auto = false): Promise<boolean> {
       createdAt: Date.now(),
       status: 'done',
       meta: { providerId: cfg.id, model: ref.modelId },
-      compaction: { summary, coversUntilId: plan.coversUntilId, count: plan.toSummarize.length, model: ref.modelId, auto }
+      compaction: { summary, coversUntilId: plan.coversUntilId, count: plan.toSummarize.length, model: ref.modelId, auto },
+      notes: stillRunning(path.slice(0, path.findIndex((m) => m.id === plan.coversUntilId) + 1))
     };
     // The node before what goes under it: stopped in between, the tree stays whole (the node is a leaf off the path)
     await saveMessage(node);
-    for (const m of below) await saveMessage(m);
+    // As they are now: a task's card may have changed since (the task ended)
+    for (const m of below) await saveMessage({ ...((await repo.getMessage(m.id)) ?? m), parentId: m.parentId });
     await updateConversation({ updatedAt: Date.now() }, conv.id);
     showToast(t(auto ? 'compact.autoDone' : 'compact.done', { n: formatNumber(plan.toSummarize.length) }));
     return true;

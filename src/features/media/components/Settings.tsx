@@ -1,22 +1,37 @@
 // Settings → 画像: the default image model, the format images are saved in, what downloaded images carry, and the
 // generate_image tool
 import { useEffect } from 'preact/hooks';
-import { SearchChoice, Select } from '../../../components/ui';
+import { Icon, IconButton, SearchChoice, Select, TextField, type Choice } from '../../../components/ui';
 import { Group, PermissionRow, Row, ToggleRow } from '../../../components/settings/settings-ui';
 import { formatList, formatUsd } from '../../../lib/i18n';
 import { isOneOf } from '../../../lib/parse';
 import { IMAGE_FORMATS } from '../records';
-import { imageSettings } from '../image/settings';
+import { bookmarkImage, imageBookmarks, imageSettings, isImageBookmark, NOTE_MAX, unbookmarkImage } from '../image/settings';
 import { defaultImageModel, generationModels, loadImageModels, privacyLabelOf, setDefaultImageModel } from '../image/models';
 import { IMAGE_PROVIDERS, imageReady, modelRef, providerName } from '../state';
 import { estimateCost } from '../image/cost';
 import { toolParams } from '../image/tool-run';
 import { tagModelLabel } from '../image/presets';
+import type { ImageModelInfo } from '../image/providers/common';
 import { t } from '../image/messages';
-import { sentences } from '../../../components/messages';
+import { marksText, t as tb } from '../image/bookmark-messages';
+import { sentences, t as tc } from '../../../components/messages';
 
 /** Every image provider, A to Z (for texts that name them) */
 const imageProviderNames = () => formatList(IMAGE_PROVIDERS.map(providerName).sort((a, b) => a.localeCompare(b)));
+
+/** A model's provider, and what that provider marks it as */
+const subOf = (m: ImageModelInfo) => [providerName(m.providerId), marksText(m)].filter(Boolean).join(' · ');
+
+function choiceOf(m: ImageModelInfo): Choice {
+  const kind = tagModelLabel(m);
+  return {
+    value: modelRef(m),
+    label: m.privacy === 'anonymized' ? t('bar.relayed', { name: m.name }) : m.name,
+    sub: subOf(m),
+    badge: kind ? { label: kind, title: t('model.tagsTitle') } : undefined
+  };
+}
 
 /** The default image model (tool and image mode) */
 function DefaultModelRow() {
@@ -40,15 +55,7 @@ function DefaultModelRow() {
           <SearchChoice
             label={t('settings.model')}
             value={m ? modelRef(m) : ''}
-            choices={list.map((x) => {
-              const kind = tagModelLabel(x);
-              return {
-                value: modelRef(x),
-                label: x.privacy === 'anonymized' ? t('bar.relayed', { name: x.name }) : x.name,
-                sub: providerName(x.providerId),
-                badge: kind ? { label: kind, title: t('model.tagsTitle') } : undefined
-              };
-            })}
+            choices={list.map(choiceOf)}
             onChange={(v) => {
               const x = list.find((y) => modelRef(y) === v);
               if (x) void setDefaultImageModel(x);
@@ -65,6 +72,42 @@ function DefaultModelRow() {
   );
 }
 
+/** The bookmarked image models, each with a note chat models choose by, and a field to add one */
+function BookmarksRow() {
+  const notes = imageBookmarks.value;
+  const [marked, others] = [true, false].map((on) => generationModels.value.filter((m) => isImageBookmark(modelRef(m)) === on));
+  if (!marked || !others || !generationModels.value.length) return null;
+  const label = tb('settings.bookmarks');
+  const add = tb('settings.bookmarkAdd');
+  return (
+    <Row
+      label={label}
+      help={tb('settings.bookmarksHelp')}
+      below={
+        <div class="space-y-3">
+          {marked.map((m) => {
+            const ref = modelRef(m);
+            const unmark = tc('picker.unbookmarkNamed', { name: m.name });
+            return (
+              <div key={ref} class="grid grid-cols-[1fr_auto] items-center gap-x-2 gap-y-1">
+                <p class="min-w-0 text-sm [overflow-wrap:anywhere]">
+                  {m.name}
+                  <span class="block text-xs text-muted">{subOf(m)}</span>
+                </p>
+                <IconButton label={unmark} title={unmark} onClick={() => void unbookmarkImage(ref)}>
+                  <Icon name="star" filled class="size-4 text-ink-strong" />
+                </IconButton>
+                <TextField compact class="col-span-2 w-full" maxLength={NOTE_MAX} placeholder={tb('settings.bookmarkHint')} aria-label={tb('settings.bookmarkNote', { name: m.name })} value={notes[ref]} onInput={(e) => void bookmarkImage(ref, e.currentTarget.value)} />
+              </div>
+            );
+          })}
+          {others.length > 0 && <SearchChoice label={label} value={add} choices={others.map(choiceOf)} onChange={(ref) => void bookmarkImage(ref)} />}
+        </div>
+      }
+    />
+  );
+}
+
 export function ImageSettings() {
   const s = imageSettings.value.value;
   const saveImage = imageSettings.save;
@@ -72,6 +115,7 @@ export function ImageSettings() {
     <div class="space-y-8">
       <Group>
         <DefaultModelRow />
+        <BookmarksRow />
         <Row
           label={t('settings.format')}
           control={

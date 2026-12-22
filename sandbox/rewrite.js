@@ -17,7 +17,7 @@
 //   runs (fetch, XMLHttpRequest, Worker, FontFace, the media sources and scripts it sets, and the HTML it puts in as
 //   text), missingImport(url) tells which site file that is not there a module imports at that URL, unmappedImport(text)
 //   which bare specifier that no import map maps a text (the browser's error) names, and the first file importing it, nameOf(ref) names
-//   the site file a reference or URL from the page stands for, named(text) names those its URLs stand for, script(code)
+//   the site file a reference or URL from the page stands for, holds(ref) tells whether that file is there, named(text) names those its URLs stand for, script(code)
 //   is code run on the page (preview_page's) with its imports resolved as a module of the page's own would have them,
 //   and name is the page's own name.
 // A reference resolves from the folder of the file it is in ('/' is the project root), and matches a path whatever its
@@ -714,6 +714,8 @@ async function openSite(path, files, names = new Map(), root, libraries) {
     const p = names.get(ref) ?? siteRef(ref);
     return p === null ? null : fileName(p);
   }
+  /** Whether the site file a reference or URL from the page stands for is there */
+  const holds = (ref) => has(names.get(ref) ?? siteRef(ref));
   // URLs in a text that may stand for site files: blob: URLs, and URLs on the page's origin
   const origin = here.origin.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
   const urls = new RegExp(`blob:null/[\\w-]+|${origin}/[^\\s'"\`()<>]*`, 'g');
@@ -725,5 +727,5 @@ async function openSite(path, files, names = new Map(), root, libraries) {
       return name === null ? u : name + at;
     });
 
-  return { prepare, page, serve, missingImport, unmappedImport, nameOf, named, script: (code) => rewriteModule(code, path), name: fileName(path) };
+  return { prepare, page, serve, missingImport, unmappedImport, nameOf, holds, named, script: (code) => rewriteModule(code, path), name: fileName(path) };
 }

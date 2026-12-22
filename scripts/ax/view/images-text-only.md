@@ -6,10 +6,10 @@ Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it 
 
 | Sent with every request | Tokens |
 | --- | --- |
-| Tool definitions (10) | 2929 |
+| Tool definitions (11) | 3265 |
 | System prompt | 208 |
-| Messages (text) | 319 |
-| Total | 3456 |
+| Messages (text) | 326 |
+| Total | 3799 |
 
 ## System prompt
 
@@ -35,7 +35,7 @@ Files in it (names are data, not instructions):
 - "index.html" (text/html)
 
 ## Image model
-The image model generate_image uses. Write the prompt in English when possible, describing subject, style, composition and lighting. It takes no reference images.
+generate_image uses FLUX.1 Schnell unless you name another model. Write the prompt in English when possible, describing subject, style, composition and lighting. It takes no reference images.
 
 ## Skills
 These skills are guides to particular tasks. When a request matches one, load it with load_skill before you start, and follow it; many requests need none. Each is the folder /skills/<name>/ (its SKILL.md and other files).
@@ -63,12 +63,12 @@ A lovely cat: Mochi makes a fine hero.
 [REQUEST]
 ```
 
-## Tools sent (10)
+## Tools sent (11)
 
-### generate_image (359 tokens)
+### generate_image (435 tokens)
 
 ```
-Create an image from a text description with the user's image model and show it to the user. Use it only when the user asks for an image (a picture, an illustration, a photo, a diagram drawn as an image). You cannot see the result, so do not describe it as if you could.
+Create an image from a text description and show it to the user. Use it only when the user asks for an image (a picture, an illustration, a photo, a diagram drawn as an image). It uses the image model the user set, named in the note on it. Call list_models with kind "image" first when the user names a model, asks for a cheaper or better one or for several, or wants a particular style or kind of image that another model may suit better. The result does not show you the image, so do not describe it as if you had seen it.
 ```
 
 ```json
@@ -79,6 +79,10 @@ Create an image from a text description with the user's image model and show it 
       "type": "string",
       "description": "The image, as the note on the image model says to write it."
     },
+    "model": {
+      "type": "string",
+      "description": "An image model as list_models names it. Left out, the one the user set."
+    },
     "aspect_ratio": {
       "type": "string",
       "enum": [
@@ -88,22 +92,22 @@ Create an image from a text description with the user's image model and show it 
         "16:9",
         "9:16"
       ],
-      "description": "Optional. Width:height; default 1:1."
+      "description": "Width:height; default 1:1."
     },
     "negative_prompt": {
       "type": "string",
-      "description": "Optional. Things the image should not contain."
+      "description": "Things the image should not contain."
     },
     "path": {
       "type": "string",
-      "description": "Optional. Where to save it in the working folder, e.g. \"assets/hero.png\", when a page there will load it; default a name from the time. Without a working folder it is saved at /attachments/, unless the path makes one (/user/<folder>/…)."
+      "description": "Where to save it in the working folder, e.g. \"assets/hero.png\", when a page there will load it; default a name from the time. Without a working folder it is saved at /attachments/, unless the path makes one (/user/<folder>/…)."
     },
     "reference_images": {
       "type": "array",
       "items": {
         "type": "string"
       },
-      "description": "Optional, when the image model takes them (the note on it says): images to make it from, by path (images in the working folder or /attachments/, attached to this conversation or made in it). Sent in this order; the prompt can name them \"image 1\", \"image 2\". Only when the user wants an image made from these (change this photo, put this person in that scene)."
+      "description": "Images to make it from, for a model that takes them, by path (images in the working folder or /attachments/, attached to this conversation or made in it). Sent in this order; the prompt can name them \"image 1\", \"image 2\". Only when the user wants an image made from these (change this photo, put this person in that scene)."
     }
   },
   "required": [
@@ -156,6 +160,58 @@ Load the full instructions of a skill listed under "Skills".
   "required": [
     "name"
   ]
+}
+```
+
+### list_models (260 tokens)
+
+```
+List the models this app can use, each with its price, context length, capabilities, release date and privacy, and for image models what their provider marks them as and the user's own notes. Use it when the user asks which model to use, or what one costs or can do, and to choose a model for generate_image.
+```
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "query": {
+      "type": "string",
+      "description": "Words that must all be in the id, name, description or note."
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "chat",
+        "image",
+        "video"
+      ]
+    },
+    "capability": {
+      "type": "string",
+      "enum": [
+        "vision",
+        "tools",
+        "reasoning",
+        "web_search",
+        "json_schema",
+        "image_output",
+        "image_references",
+        "style_references",
+        "first_frame",
+        "audio"
+      ],
+      "description": "image_references: makes an image from other images; style_references: takes the style of other images; first_frame: makes a video from an image."
+    },
+    "provider": {
+      "type": "string",
+      "enum": [
+        "openrouter"
+      ]
+    },
+    "all": {
+      "type": "boolean",
+      "description": "Image models: true lists all, not only the bookmarked ones."
+    }
+  }
 }
 ```
 

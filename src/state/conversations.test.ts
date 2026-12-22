@@ -176,7 +176,8 @@ describe('opening a conversation', () => {
     liveMessages.set('a3', msg('a3', 'u1', 4, { status: 'streaming' }));
     await openConversation('c');
     const byId = Object.fromEntries(messages.value.map((m) => [m.id, m]));
-    expect(byId.a1!.status).toBe('aborted');
+    // Not told, to the user or the model, as the user's stop
+    expect(byId.a1).toMatchObject({ status: 'aborted', meta: { finishReason: 'closed' } });
     expect(byId.a2!.parts).toEqual([{ type: 'text', text: 'live' }]);
     expect(byId.a3!.status).toBe('streaming');
     expect(location.hash).toBe('#/c/c');

@@ -6,6 +6,7 @@ import { saveSettings, settings } from './settings';
 import { loadConversations } from './conversations';
 import { loadFeatureData, loadLaterData } from './lifecycle';
 import { stopAll } from './runs';
+import { dropTasks } from './tasks';
 import { clearAllKeys, LOCAL_KEY_COPY } from './keys';
 import { t } from './messages';
 import { keepData } from './keep-data';
@@ -62,6 +63,7 @@ export async function importFromFile(file: File) {
 /** Delete this app's data in this browser (including keys in a same-origin key vault) */
 export async function wipeEverything() {
   stopAll();
+  dropTasks();
   // Nothing left to tell a loss by, nor to restore
   await forgetStoredData();
   await forgetFolderCopy();

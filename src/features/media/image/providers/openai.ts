@@ -6,6 +6,7 @@ import { joinUrl } from '../../../../lib/providers/send';
 import { blobToDataUrl } from '../../../../lib/base64';
 import { ProviderFailure } from '../../../../lib/providers/errors';
 import { b64Images, fetchModelList, jsonPost, send } from '../../api';
+import { timeOf } from '../../../../lib/providers/presets/hosts';
 import { fieldsOf, stringOf } from '../../../../lib/parse';
 import type { ImageParams } from '../../records';
 import type { ImageProvider } from './types';
@@ -51,6 +52,7 @@ export function mapOpenAIImageModel(raw: unknown, providerId = 'openai'): ImageM
     name: id,
     privacy: 'unknown',
     traits: [],
+    releasedAt: timeOf(fieldsOf(raw).created),
     promptStyle: 'natural',
     constraints: {
       // Square and other sizes cost differently, per quality; the table prices only the three standard sizes

@@ -90,7 +90,7 @@ describe('keeping the app alive while an answer runs', () => {
   it('stops while every run waits for the approval of the user, and when the setting is turned off', () => {
     settings.value = { ...settings.value, keepAnswering: true };
     beginRun('a');
-    pendingApprovals.value = { call1: { toolName: 'web_search', canAlwaysAllow: true } };
+    pendingApprovals.value = { call1: { conversationId: 'a', messageId: 'm', toolName: 'web_search', canAlwaysAllow: true } };
     expect(playing()).toBe(false);
     pendingApprovals.value = {};
     expect(playing()).toBe(true);

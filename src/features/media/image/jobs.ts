@@ -79,6 +79,8 @@ export async function runImageJob(convId: string, userMsgId: string, override: P
   if (!conv || !user?.imageRequest || !ensureImageKey()) return;
   const p: ImageParams = { ...user.imageRequest, ...override };
   if (!ensureImageKey(p.providerId)) return;
+  const ctrl = beginRun(conv.id);
+  if (!ctrl) return;
   // Only the settings of its own the model takes (a retry may run on another model than the request's)
   const m = imageModelOf(p.providerId, p.model);
   if (p.extra && m) p.extra = extrasFor(m, p.extra, p);
@@ -95,12 +97,11 @@ export async function runImageJob(convId: string, userMsgId: string, override: P
     meta: { providerId: p.providerId, model: p.model || p.op },
     image: { params: p }
   };
-  // Kept in memory while it is made (saveMessage), so opening the conversation again shows it as still being made
-  await saveMessage(draft);
-  await updateConversation({ currentLeafId: draft.id, updatedAt: Date.now() }, conv.id);
-  const ctrl = beginRun(conv.id);
   let final: MessageRecord = draft;
   try {
+    // Kept in memory while it is made (saveMessage), so opening the conversation again shows it as still being made
+    await saveMessage(draft);
+    await updateConversation({ currentLeafId: draft.id, updatedAt: Date.now() }, conv.id);
     const { blobs, result, costUsd } = await call(p, ctrl.signal);
     if (!blobs.length)
       throw new ProviderFailure(result.violations ? { kind: 'content-policy', message: t('err.policy') } : { kind: 'bad-request', message: t('err.noImage') });

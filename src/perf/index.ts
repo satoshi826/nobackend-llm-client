@@ -52,6 +52,8 @@ export interface SeedSpec {
   skills?: number;
   /** Entries of the fetch log, spread over the last week, each with a long address (a search with its words) */
   fetchLog?: number;
+  /** Tasks that wait for a key, one card each, spread over the short conversations */
+  tasks?: number;
   /** A page in site/ (index.html, its stylesheet and its script), whose script draws a table of SITE_ROWS rows */
   site?: boolean;
   /** Answers of the changes conversation (CHANGES_CONVERSATION), each editing the same text file of its working folder */
@@ -233,6 +235,12 @@ async function seed(spec: SeedSpec) {
     await db().messages.bulkPut(msgs);
     await db().conversations.bulkPut(convs);
   });
+  for (let i = 0; i < (spec.tasks ?? 0); i++) {
+    const conversationId = `perf-c${i % (spec.conversations ?? 1)}`;
+    const video = { params: { providerId: 'venice', model: 'perf-video', prompt: `Video ${i}`, duration: 5 }, sent: true as const, job: { id: `job-${i}` } };
+    const card: MessageRecord = { ...message(`perf-t${i}-card`, conversationId, `${conversationId}-q`, 'assistant', '', now), parts: [], video: { params: video.params } };
+    await repo.addTask({ id: `perf-t${i}`, kind: 'video', conversationId, messageId: card.id, createdAt: now, startedAt: now, fileId: `perf-t${i}-file`, video }, card);
+  }
   const n = spec.longMessages ?? 0;
   if (n && spec.longMixed) {
     const rows = mixedConversation(n, now);

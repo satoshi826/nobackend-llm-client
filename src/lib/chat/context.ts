@@ -12,7 +12,8 @@ export function estimateTokens(text: string): number {
 /** Tokens of one part of a message (as messageTokens counts it) */
 export function partTokens(p: Part): number {
   if (p.type === 'text' || p.type === 'reasoning') return estimateTokens(p.text);
-  if (p.type === 'tool') return estimateTokens(p.argsText) + estimateTokens(typeof p.modelOutput === 'string' ? p.modelOutput : JSON.stringify(p.modelOutput ?? ''));
+  if (p.type === 'tool')
+    return estimateTokens(p.argsText) + estimateTokens(typeof p.modelOutput === 'string' ? p.modelOutput : JSON.stringify(p.modelOutput ?? '')) + Object.values(p.notes ?? {}).reduce((n, x) => n + estimateTokens(x), 0);
   return 0;
 }
 

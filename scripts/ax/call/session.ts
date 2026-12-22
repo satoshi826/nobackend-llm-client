@@ -256,9 +256,11 @@ export async function runSession(sceneName: string, turns: Turn[]): Promise<{ re
         toolTransport: services,
         tool: standIn,
         contextLength: scene.contextLength,
-        onRequest: (body, i) => {
+        onRequest: async (body, i) => {
           now = first + i;
-          if (n === 0 && i === 0) state.offered = (body.tools ?? []).map((t) => t.function.name);
+          if (n > 0 || i > 0) return;
+          state.offered = (body.tools ?? []).map((t) => t.function.name);
+          await scene.meanwhile?.();
         }
       });
       state.tokens.requests += requests.length;

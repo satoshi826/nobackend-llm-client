@@ -7,9 +7,10 @@ import { base64ToBlob, blobToBase64 } from '../../../../lib/base64';
 import type { ImageParams } from '../../records';
 import { ProviderFailure } from '../../../../lib/providers/errors';
 import { fetchModelList, getJson, MediaApiError, send as sendTo, type CallContext } from '../../api';
+import { timeOf } from '../../../../lib/providers/presets/hosts';
 import { fieldsOf, finiteOf, listOf, stringOf, stringsOf } from '../../../../lib/parse';
 import type { ImageProvider, SentReference } from './types';
-import { perImage, promptStyleOf, sizeGrid, sizeOf, type ExtraParam, type ImageModelInfo } from './common';
+import { perImage, promptStyleOf, sizeGrid, sizeOf, type ExtraParam, type ImageModelInfo, MODEL_MARKS, type ModelMark } from './common';
 import { ASPECTS } from '../settings';
 import { t } from '../messages';
 
@@ -65,6 +66,13 @@ function extrasBody(p: ImageParams, steps: boolean): Record<string, unknown> {
   };
 }
 
+/** What Venice's list marks a model as: its traits, and the set of its own recommendations */
+function marksOf(spec: Record<string, unknown>): ModelMark[] | undefined {
+  const traits = stringsOf(spec.traits);
+  const marks = MODEL_MARKS.filter((m) => traits.includes(m.replace(' ', '_')) || (m === 'recommended' && stringsOf(spec.model_sets).includes('venice_recommendations')));
+  return marks.length ? marks : undefined;
+}
+
 /**
  * A model of either list: image models (type image) make images from text, some with style references; edit models
  * (type inpaint) make one from the images given, the first as the base (/image/multi-edit)
@@ -98,6 +106,8 @@ export function mapImageModel(raw: unknown, providerId = 'venice'): ImageModelIn
     name,
     privacy: spec.privacy === 'private' ? 'private' : spec.privacy === 'anonymized' ? 'anonymized' : 'unknown',
     traits: stringsOf(spec.traits),
+    marks: marksOf(spec),
+    releasedAt: timeOf(r.created),
     ...promptStyleOf(name, stringOf(spec.description)),
     ...(typeof c.promptCharacterLimit === 'number' && c.promptCharacterLimit > 0 ? { promptLimit: c.promptCharacterLimit } : {}),
     constraints: {

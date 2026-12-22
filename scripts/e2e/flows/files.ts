@@ -372,15 +372,19 @@ export const trash: Flow = {
 
 export const triedPage: Flow = {
   name: 'tried-page',
-  label: "a model tries a page with preview_page whose module imports a saved library that imports another by a bare name no import map maps, and that warns and makes a sound, with a script that waits past its time limit → the result tells the warning, that its AudioContext stays suspended (its resume() does not end), the browser's error on that name with the import map to add, and says the script had not ended after 10 s while the page answered, with what the script logged and the page's text as it was then → it tries a page whose module imports a saved library that imports a file not saved beside it, and whose classic script has a syntax error → the result tells that file by its /user path and its importer's, and nothing for the module script that failed with it, and the syntax error as it is, with the page's /user path, which inline script and the line in it",
+  label: "a model tries a page with preview_page whose module imports a saved library that imports another by a bare name no import map maps, and that warns and makes a sound, with a script that waits past its time limit → the result tells the warning, that its AudioContext stays suspended (its resume() does not end), the browser's error on that name with the import map to add, and says the script had not ended after 10 s while the page answered, with what the script logged and the page's text as it was then → it tries a page whose module imports a saved library that imports a file not saved beside it, and whose classic script has a syntax error → the result tells that file by its /user path and its importer's, and nothing for the module script that failed with it, and the syntax error as it is, with the page's /user path, which inline script and the line in it → one whose videos, sound and picture are there but broken has them told as there and not usable, and only the ones that are not there as missing",
   expected: [
     // The browser's own error on the bare name (Chromium's words, and WebKit's)
     'Failed to resolve module specifier "lil-gui"',
     "Module name, 'lil-gui' does not resolve",
-    // The sandbox's CSP refuses the missing file's URL, and the browser says so; the page's syntax error is the
+    // The sandbox's CSP refuses a missing file's URL, and the browser says so; the page's syntax error is the
     // browser's too (in Chromium's words, and WebKit's)
     "vendor/three.core.js' violates",
     'vendor/three.core.js because it does not appear in the script-src directive',
+    "/gone.png' violates",
+    "/gone.mp4' violates",
+    'gone.png because it does not appear in the img-src directive',
+    'gone.mp4 because it does not appear in the media-src directive',
     'missing ) after argument list',
     "Expected ')' to end an argument list"
   ],
@@ -418,6 +422,22 @@ export const triedPage: Flow = {
     ];
     const missingText = (await missing.textContent()) ?? '';
     for (const line of missingLines) if (typeof line === 'string' ? !missingText.includes(line) : !line.test(missingText)) throw new Error(`The page did not log ${line}: ${missingText}`);
+
+    // A file that is there but cannot be used is told as that, and only one that is not there as missing
+    await page.getByRole('button', { name: 'New chat' }).click();
+    await send(page, '壊れたファイルのページを試して');
+    await page.getByRole('button', { name: 'Run', exact: true }).click();
+    const broken = page.locator('[data-message-id]').last();
+    await broken.getByText('Text on the page:').waitFor({ timeout: 30_000 });
+    await settled(page);
+    const brokenText = (await broken.textContent()) ?? '';
+    const told = (name: string, why: string) => `[resource] Did not load: /user/broken-files/${name} (${why}`;
+    const unusable = [
+      ...['clip.mp4', 'more.webm', 'tone.mp3'].map((n) => told(n, 'the file is there, but this browser cannot play it: it is broken, or of a format or codec the browser does not support')),
+      told('photo.png', 'the file is there, but this browser cannot show it as an image: it is broken, or of a format the browser does not support)'),
+      ...['gone.png', 'gone.mp4'].map((n) => told(n, 'no such file in the site)'))
+    ];
+    for (const line of unusable) if (!brokenText.includes(line)) throw new Error(`The page did not log ${line}: ${brokenText}`);
   }
 };
 

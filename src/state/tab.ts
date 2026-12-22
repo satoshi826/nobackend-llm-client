@@ -10,8 +10,11 @@ export const tabState = signal<'active' | 'waiting' | 'left'>('active');
 /** Set before a reload: the reloaded tab takes the data over from the other tab */
 const TAKE = 'nbl-take-over';
 
-/** Hold the data for this tab, taking it over when the user chose so. false: another tab holds it */
-export function holdData(): Promise<boolean> {
+/**
+ * Hold the data for this tab, taking it over when the user chose so. false: another tab holds it. onTaken: another tab
+ * takes it over later: stop what writes it, before the database closes
+ */
+export function holdData(onTaken: () => void): Promise<boolean> {
   // Browsers without Web Locks: every tab uses the data (and writes it)
   if (!navigator.locks) return Promise.resolve(true);
   const steal = sessionStorage.getItem(TAKE) === '1';
@@ -25,6 +28,9 @@ export function holdData(): Promise<boolean> {
       })
       // Taken over by another tab: stop using the data
       .catch(() => {
+        // What was being written has nowhere to go: the other tab has the data as it was last written
+        if (typeof window !== 'undefined') window.addEventListener('unhandledrejection', (e) => e.reason instanceof Error && e.reason.name === 'DatabaseClosedError' && e.preventDefault());
+        onTaken();
         closeDatabase();
         tabState.value = 'left';
       });

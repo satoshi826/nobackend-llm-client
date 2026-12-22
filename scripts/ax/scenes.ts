@@ -24,12 +24,12 @@ import { instructionsFor } from '../../src/state/instructions';
 import { refreshFiles } from '../../src/features/files/state';
 import { loadBuiltinSkillBodies, loadSkills, saveSkill } from '../../src/features/skills/state';
 import { webSettings } from '../../src/features/web/state';
-import { setImageDefaults } from '../../src/features/media/image/settings';
+import { imageSettings, setImageDefaults } from '../../src/features/media/image/settings';
 import { loadImageModels } from '../../src/features/media/image/models';
 import { PROVIDERS } from '../../src/features/media/models';
 import { openrouterImageProvider } from '../../src/features/media/image/providers/openrouter';
 import { loadRuntime } from '../../src/features/media/lazy';
-import { IMAGE_MODELS, imageApi } from './call/fixtures';
+import { IMAGE_BOOKMARKS, IMAGE_MODELS, imageApi } from './call/fixtures';
 import { harbourPhoto } from './photo';
 import { accessLog, HERO_BY_USER, HERO_BY_MODEL, JOURNAL, WEEKS, weeklyNote } from './scenarios';
 import { fieldsOf, isRecord } from '../../src/lib/parse';
@@ -277,7 +277,7 @@ const READER_HTML =
  * Image generation on, through OpenRouter answering from the fixtures (its own code, its transport replaced), with
  * `model` as the default image model (Settings → Images)
  */
-async function imageProvider(model: string) {
+async function imageProvider(model: string, notes: Record<string, string> = {}) {
   PROVIDERS.image.openrouter = {
     ...openrouterImageProvider,
     listModels: (c) => openrouterImageProvider.listModels({ ...c, transport: imageApi }),
@@ -292,6 +292,7 @@ async function imageProvider(model: string) {
   keyInfos.value = { openrouter: { ...EMPTY_KEY_STATUS, present: true } };
   settings.value = { ...DEFAULT_SETTINGS, enabledProviders: ['openrouter'] };
   await setImageDefaults({ providerId: 'openrouter', model });
+  await imageSettings.save({ bookmarks: Object.fromEntries(Object.entries(notes).map(([id, note]) => [`openrouter|${id}`, note])) });
   // A load started by the keys of the scene before may still be running: wait for it, then load with these
   await loadImageModels();
   await loadImageModels(true);
@@ -862,6 +863,24 @@ export const SCENES: Scene[] = [
     about: 'The images scene with FLUX.1 Schnell as the default image model, which makes images from text only.',
     conv: conversation('c-images-text', 'cat-jump/'),
     setup: (conv) => gameWithPhoto(conv, IMAGE_MODELS.textOnly)
+  },
+  {
+    name: 'image-bookmarks',
+    about: 'A new conversation with no working folder. Image generation is on through OpenRouter, with six image models: the one set is FLUX.1 Schnell, and two others are bookmarked, each with a note.',
+    conv: conversation('c-image-bookmarks'),
+    async setup(conv) {
+      await imageProvider(IMAGE_MODELS.textOnly, IMAGE_BOOKMARKS);
+      return [userMessage(conv, [], REQUEST)];
+    }
+  },
+  {
+    name: 'image-models',
+    about: 'A new conversation with no working folder. Image generation is on through OpenRouter, with six image models and none bookmarked; the one set is FLUX.2 Pro.',
+    conv: conversation('c-image-models'),
+    async setup(conv) {
+      await imageProvider('black-forest-labs/flux.2-pro');
+      return [userMessage(conv, [], REQUEST)];
+    }
   },
   {
     name: 'made-image',

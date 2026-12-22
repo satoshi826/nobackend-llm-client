@@ -600,8 +600,8 @@ describe('generate_image', () => {
     const run = async () => {
       throw new Error('Not run');
     };
-    const tags = { promptStyle: 'tags', promptLimit: 500, qualityTags: 'masterpiece', references: { max: 4, role: 'content' } } as const;
-    expect(toDefinition(makeImageTool(run, tags))).toEqual(toDefinition(makeImageTool(run)));
-    expect(toDefinition(makeImageTool(run, { promptStyle: 'natural' }))).toEqual(toDefinition(makeImageTool(run)));
+    const tags = { name: 'WAI', promptStyle: 'tags', promptLimit: 500, qualityTags: 'masterpiece', references: { max: 4, role: 'content' } } as const;
+    expect(toDefinition(makeImageTool(run, () => tags))).toEqual(toDefinition(makeImageTool(run)));
+    expect(toDefinition(makeImageTool(run, () => ({ name: 'Flux', promptStyle: 'natural' })))).toEqual(toDefinition(makeImageTool(run)));
   });
 });

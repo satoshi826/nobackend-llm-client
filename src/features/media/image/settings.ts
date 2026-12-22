@@ -32,6 +32,9 @@ export interface ImageDefaults {
   /** The settings of its own changed for each model (by modelRef), only those that differ from its default */
   extras: Record<string, ImageExtras>;
 }
+/** Characters of a bookmark's note */
+export const NOTE_MAX = 80;
+
 interface ImageFeatureSettings {
   /** Format images are saved in */
   imageFormat: ImageFormat;
@@ -41,6 +44,8 @@ interface ImageFeatureSettings {
   downloadParameters: boolean;
   /** Let chat models create images with the generate_image tool */
   imageTool: boolean;
+  /** Bookmarked image models (by modelRef), each with the user's note on it ('' for none): list_models names these first */
+  bookmarks: Record<string, string>;
   /** Tag suggestions while an image prompt is typed */
   tagSuggestions: TagSuggestions;
 }
@@ -49,6 +54,7 @@ const DEFAULT_IMAGE_SETTINGS: ImageFeatureSettings = {
   imageDefaults: { providerId: '', model: '', size: '', aspectRatio: '1:1', variants: 1, style: '', negativePrompt: '', enhancePrompt: false, seed: '', qualityTags: true, qualityTagsByFamily: {}, strength: 0.6, styleStrength: 0.5, extras: {} },
   downloadParameters: true,
   imageTool: true,
+  bookmarks: {},
   tagSuggestions: 'auto'
 };
 
@@ -83,6 +89,7 @@ function imageSettingsOf(v: unknown): ImageFeatureSettings {
     imageDefaults: imageDefaultsOf(f.imageDefaults),
     downloadParameters: booleanOf(f.downloadParameters) ?? d.downloadParameters,
     imageTool: booleanOf(f.imageTool) ?? d.imageTool,
+    bookmarks: recordOf(f.bookmarks, (v) => stringOf(v)?.replace(/\s+/g, ' ').slice(0, NOTE_MAX)),
     tagSuggestions: isOneOf(TAG_SUGGESTIONS, f.tagSuggestions) ? f.tagSuggestions : d.tagSuggestions
   };
 }
@@ -91,6 +98,17 @@ export const imageSettings = defineFeatureSettings('images', imageSettingsOf);
 
 /** Image mode's options */
 export const imageDefaults = computed((): ImageDefaults => imageSettings.value.value.imageDefaults);
+
+/** The bookmarked image models, by reference, each with its note */
+export const imageBookmarks = computed(() => imageSettings.value.value.bookmarks);
+export const isImageBookmark = (ref: string) => Object.hasOwn(imageBookmarks.value, ref);
+
+/** Bookmark an image model, or change its note */
+export const bookmarkImage = (ref: string, note = '') => imageSettings.save({ bookmarks: { ...imageBookmarks.value, [ref]: note.slice(0, NOTE_MAX) } });
+export async function unbookmarkImage(ref: string) {
+  const { [ref]: _, ...others } = imageBookmarks.value;
+  await imageSettings.save({ bookmarks: others });
+}
 
 /** The aspect ratios offered for models sized by width and height, and to generate_image */
 export const ASPECTS = ['1:1', '4:3', '3:4', '16:9', '9:16'];

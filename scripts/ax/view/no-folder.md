@@ -6,10 +6,10 @@ Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it 
 
 | Sent with every request | Tokens |
 | --- | --- |
-| Tool definitions (6) | 1421 |
+| Tool definitions (6) | 1454 |
 | System prompt | 208 |
 | Messages (text) | 305 |
-| Total | 1934 |
+| Total | 1967 |
 
 ## System prompt
 
@@ -190,10 +190,11 @@ Save a file of any type from an https address into the working folder, as it is.
 }
 ```
 
-### load_tools (91 tokens)
+### load_tools (124 tokens)
 
 ```
 More tools you can use, not loaded yet: call load_tools with the names of those you need, and call them from your next step on:
+- list_models: the models this app can use, with prices and features: which model to use, what one costs or can do
 - ask_user: ask the user to choose, showing files as cards
 ```
 
@@ -206,6 +207,7 @@ More tools you can use, not loaded yet: call load_tools with the names of those 
       "items": {
         "type": "string",
         "enum": [
+          "list_models",
           "ask_user"
         ]
       }
@@ -217,7 +219,7 @@ More tools you can use, not loaded yet: call load_tools with the names of those 
 }
 ```
 
-## Deferred tools (1)
+## Deferred tools (2)
 
 Not sent until the model loads them with load_tools (or calls one); then sent with every request after that.
 
@@ -283,5 +285,54 @@ Ask the user and wait for the answer. Use it only for a choice that is theirs to
   "required": [
     "questions"
   ]
+}
+```
+
+### list_models (254 tokens)
+
+```
+List the models this app can use, each with its price, context length, capabilities, release date and privacy, and for image models what their provider marks them as and the user's own notes. Use it when the user asks which model to use, or what one costs or can do, and to choose a model for generate_image.
+```
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "query": {
+      "type": "string",
+      "description": "Words that must all be in the id, name, description or note."
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "chat",
+        "image",
+        "video"
+      ]
+    },
+    "capability": {
+      "type": "string",
+      "enum": [
+        "vision",
+        "tools",
+        "reasoning",
+        "web_search",
+        "json_schema",
+        "image_output",
+        "image_references",
+        "style_references",
+        "first_frame",
+        "audio"
+      ],
+      "description": "image_references: makes an image from other images; style_references: takes the style of other images; first_frame: makes a video from an image."
+    },
+    "provider": {
+      "type": "string"
+    },
+    "all": {
+      "type": "boolean",
+      "description": "Image models: true lists all, not only the bookmarked ones."
+    }
+  }
 }
 ```

@@ -44,7 +44,7 @@ export function paramsFor(conv: Conversation | undefined, prompt: string): Image
  * Parameters for a new request with a model, image mode's options (options the model lacks are left out) and the
  * reference images given
  */
-function paramsWith(m: ImageModelInfo | undefined, prompt: string, references: ImageReference[] = []): ImageParams {
+export function paramsWith(m: ImageModelInfo | undefined, prompt: string, references: ImageReference[] = []): ImageParams {
   const d = imageDefaults.value;
   const seed = d.seed.trim() ? Number(d.seed) : undefined;
   const size = sizeOf(m, d);

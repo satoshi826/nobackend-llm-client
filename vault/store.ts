@@ -237,10 +237,15 @@ export async function remove(id: string) {
   changed();
 }
 
-/** Delete all keys */
+/** Delete all keys, their copy and the log of its restores */
 export async function clearAll() {
   await idb('readwrite', (s) => s.clear());
   writeCopy([]);
+  try {
+    storage()?.removeItem(RESTORES);
+  } catch {
+    /* not available */
+  }
   changed();
 }
 

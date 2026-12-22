@@ -27,13 +27,13 @@
 // - what another app shares to the installed app (the manifest's share_target: a POST of title, text, url and files)
 //   is kept in a cache of its own and the page is sent to #/share, which takes it into a new chat's input box
 //   (src/lib/shared.ts). Nothing of it goes anywhere else; it stays only until the app takes it
-// - the app's copy of the conversations (src/lib/db/conversation-copy.ts) is a cache this worker never writes and
-//   never removes
+// - the mark the app leaves to tell which storage the browser emptied (src/lib/db/storage-marks.ts) is a cache this
+//   worker never writes and never removes
 const CACHE = 'app-shell-v3';
 /** Where shared items wait for the app: `${SHARED_AT}<id>` the share's text and file names, `${SHARED_AT}<id>/<n>` its files */
 const SHARED = 'shared-v1';
-/** The copy of the conversations the app keeps apart from IndexedDB (src/lib/db/conversation-copy.ts): kept across updates */
-const DATA_COPY = 'data-copy-v1';
+/** The app's mark in Cache Storage (src/lib/db/storage-marks.ts): kept across updates */
+const MARK = 'storage-mark';
 const BASE = new URL(self.registration.scope).pathname;
 const ASSETS = `${BASE}assets/`;
 const LIB = `${BASE}lib/`;
@@ -93,7 +93,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     (async () => {
-      for (const k of await caches.keys()) if (k !== CACHE && k !== SHARED && k !== DATA_COPY) await caches.delete(k);
+      for (const k of await caches.keys()) if (k !== CACHE && k !== SHARED && k !== MARK) await caches.delete(k);
       // Drop assets neither this build nor the one before has (none when the one before is not known)
       if (KNOWN.size) {
         const cache = await caches.open(CACHE);

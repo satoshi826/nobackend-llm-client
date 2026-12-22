@@ -70,15 +70,15 @@ export const editTool = (c: ToolContext): Tool<EditInput> => pathTool(c, 'write'
   name: EDIT_FILE,
   label: t('tool.edit'),
   description:
-    'Replace text in a file: old_string, copied exactly from its current text (without the line numbers read_file adds), becomes new_string. Read the file first unless you have seen its current text. The result shows the changed lines: check them there instead of reading the file again.',
+    "Change part of a text file: old_string becomes new_string. Copy old_string exactly from the file's current text, without the line numbers read_file adds, and long enough to occur only once (or set replace_all). Read the file first unless you have seen its current text. The result shows the changed lines, so there is no need to read the file again.",
   args: args(EDIT_FILE, {
     path: c.PATH,
     old_string: optional(string({ description: 'The text to replace.' })),
-    new_string: optional(string({ description: 'The text that replaces it (empty deletes it).' })),
-    replace_all: optional(boolean({ description: 'Optional. true to replace every occurrence.' })),
+    new_string: optional(string({ description: 'The text to put in its place; empty deletes it.' })),
+    replace_all: optional(boolean({ description: 'true replaces every occurrence.' })),
     edits: optional(
       array(object({ old_string: string({ missing: () => t('tool.missingOld') }), new_string: string({ missing: () => t('tool.missingNew') }), replace_all: optional(boolean()) }), {
-        description: 'Optional, in place of the three above: several changes in one call, all made or none.'
+        description: 'Several changes in one call, in place of the three above: all are made, or none.'
       })
     )
   }),

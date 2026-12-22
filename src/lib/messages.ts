@@ -39,7 +39,7 @@ export const t = defineMessages(
       'modelPath.noPath': 'No path given. Name the file as /user/… or /skills/<name>/…, or by its path relative to the working folder.',
       'modelPath.outside': '"{path}" is not a place file tools reach. This conversation\'s files are at {dir}… (a relative path starts there), and each skill is at /skills/<name>/….',
       'modelPath.outsideNoFolder': '"{path}" is not a place file tools reach. Each skill is at /skills/<name>/…; this conversation has no working folder yet: write, copy or fetch its first file into /user/<folder>/<path> to make it.',
-      'modelPath.noFolder': 'This conversation has no working folder yet: write, copy or fetch its first file into /user/<folder>/<path> to make it, naming <folder> after what you are making, not after a file in it (a few lowercase words joined by hyphens, e.g. /user/<what-you-make>/index.html, /user/<what-you-make>/vendor/<library file>).',
+      'modelPath.noFolder': 'This conversation has no working folder yet: the first file you write, copy or fetch to /user/<folder>/<path> makes it. Name <folder> after what you are making, not after a file in it: a few lowercase words joined by hyphens, e.g. /user/<what-you-make>/index.html or /user/<what-you-make>/vendor/<library file>.',
       'modelPath.otherFolder': '"{path}" is outside this conversation\'s working folder: file tools reach only {dir}… (a relative path starts there).',
       'modelPath.folder': '"{path}" is a folder, not a file: `ls {path}` lists what is in it.',
       'modelPath.escapes': '"{path}" has a ".." or drive-letter part: name the file by its path in /user/… or /skills/<name>/…, without them.',

@@ -48,7 +48,7 @@ export function makeSkillTool(list: Pick<Skill, 'id' | 'name' | 'body' | 'builti
       // After the instructions, so the model knows what the skill has, at the paths file tools take
       const lines = own.slice(0, LISTED_FILES).map((f) => `- ${skillPath(s.name, f.path)} (${isTextMime(f.mime) ? '' : `binary: ${f.mime}, `}${f.bytes} bytes)`);
       const more = own.length > LISTED_FILES ? `\n[${own.length - LISTED_FILES} more; \`ls -R ${skillPath(s.name, '').slice(0, -1)}\` (bash) lists them all]` : '';
-      const listed = own.length ? `\n\nFiles in ${skillPath(s.name, '')} (${own.length}; ${s.builtin ? 'read-only; ' : ''}read with read_file${s.builtin ? '' : ', change with edit_file'}${run.length ? `, run a script with bash: ${run.join(', ')}` : ''}):\n${lines.join('\n')}${more}` : '';
+      const listed = own.length ? `\n\nFiles in ${skillPath(s.name, '')} (${[String(own.length), s.builtin ? 'read-only' : '', run.length ? `run a script with bash: ${run.join(', ')}` : ''].filter(Boolean).join('; ')}):\n${lines.join('\n')}${more}` : '';
       return { content: skillBlock(s) + listed, details: { name: s.name, chars: s.body.length } };
     }
   };

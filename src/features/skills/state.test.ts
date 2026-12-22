@@ -153,7 +153,7 @@ describe('built-in skills', () => {
     const content = BUILTIN_CONTENTS['skill-creator']!;
     content.files = [{ path: 'reference/a.md', text: '# Ä' }];
     try {
-      expect((await run('load_skill', { name: 'skill-creator' })).content).toMatch(/\n\nFiles in \/skills\/skill-creator\/ \(1; read-only; read with read_file, run a script.*\):\n- \/skills\/skill-creator\/reference\/a\.md \(4 bytes\)$/);
+      expect((await run('load_skill', { name: 'skill-creator' })).content).toMatch(/\n\nFiles in \/skills\/skill-creator\/ \(1; read-only; run a script.*\):\n- \/skills\/skill-creator\/reference\/a\.md \(4 bytes\)$/);
       expect((await run('read_file', { path: '/skills/skill-creator/reference/a.md' })).content).toContain('# Ä');
       expect((await run('read_file', { path: '/skills/skill-creator/Reference/A.md' })).content).toContain('# Ä');
       await expect(run('edit_file', { path: '/skills/skill-creator/reference/a.md', old_string: 'Ä', new_string: 'B' })).rejects.toThrow('組み込み');

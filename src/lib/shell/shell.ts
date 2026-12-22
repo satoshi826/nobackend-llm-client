@@ -430,7 +430,7 @@ class Run {
     }
     const cmd = this.table.get(name);
     if (cmd) {
-      if (argv[1] === '--help' && !NO_HELP.has(name)) {
+      if (argv[1] === '--help' && !cmd.ownHelp && !NO_HELP.has(name)) {
         await io.stdout.write(`Usage: ${cmd.usage}\n${cmd.summary}\n`);
         return 0;
       }

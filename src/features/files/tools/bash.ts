@@ -40,17 +40,8 @@ export interface BashPlan {
   installsPython?: true;
 }
 
-/** The commands that run code in these languages, and curl when it is there */
-const commandList = (languages: CodeLanguage[], curl: boolean) => [...languages.map((l) => CODE_COMMANDS[l]).reverse(), ...(curl ? ['curl'] : [])];
-/** Those commands in words ('python3, node or curl') */
-const commandsOf = (languages: CodeLanguage[], curl: boolean, and: 'and' | 'or') => inWords(commandList(languages, curl), and);
-
-/** What each program is, as the bash description says */
-const ABOUT = [
-  `python3 (Pyodide, Python ${PYTHON_VERSION.replace(/\.\d+$/, '')}): the standard library, and Pyodide's packages such as numpy, pandas, matplotlib, Pillow and OpenCV, loaded when imported; save figures with savefig`,
-  `node: JavaScript as Node runs it, with its built-in modules (fs over these same files; node:test for node --test) and node --check, no npm packages but the libraries the app carries, imported by name (import * as THREE from 'three'; require('canvas'), node-canvas, draws and edits pictures)`,
-  'curl'
-];
+/** The commands that run code in these languages, and curl when it is there, in words ('python3, node or curl') */
+const commandsOf = (languages: CodeLanguage[], curl: boolean) => inWords([...languages.map((l) => CODE_COMMANDS[l]).reverse(), ...(curl ? ['curl'] : [])], 'or');
 
 /**
  * What "command not found" says instead, for programs a model reaches for that the shell does not have: that it is not
@@ -60,7 +51,7 @@ const ABOUT = [
 export function missingCommands(languages: CodeLanguage[], curl: boolean): Record<string, string> {
   const python = languages.includes('python');
   const node = languages.includes('javascript');
-  const lead = `not in this shell, which has ${inWords(['file and text commands', ...commandList(languages, curl)], 'and')} only (\`help\` lists them).`;
+  const lead = 'not in this shell (`help` lists what is).';
   const others = 'Do it with the commands there are (sed, cut, sort, uniq, grep …).';
   const code = [...(python ? ['python3'] : []), ...(node ? ['node: JavaScript as Node runs it, with fs over these same files'] : [])];
   const run = code.length ? `For code, use ${code.join(', or ')}.` : others;
@@ -109,7 +100,7 @@ const notInstalled = (node: boolean) =>
  * its own
  */
 const codeAsks = (languages: CodeLanguage[], curl: boolean) =>
-  `a line that runs ${commandsOf(languages, curl, 'or')} cannot change anything under /skills, make or change an AGENTS.md, or delete files unless the user lets models delete files without asking: the user approves those change by change. Run it again without those changes, then make them (a deletion too) in a bash line of their own, without ${commandsOf(languages, curl, 'or')}; the user is asked about them there.`;
+  `a line that runs ${commandsOf(languages, curl)} cannot change anything under /skills, make or change an AGENTS.md, or delete files unless the user lets models delete files without asking: the user approves those change by change. Run it again without those changes, then make them (a deletion too) in a bash line of their own, without ${commandsOf(languages, curl)}; the user is asked about them there.`;
 
 /** What the model reads of a line whose changes were not made: it ran (its output is above), and why nothing of it stays */
 const notKept = (why: string) => `[The line ran, but none of its file changes were kept, whatever it printed: ${why}]`;
@@ -134,12 +125,26 @@ export const bashTool = (c: ToolContext, refetch: boolean, sees: boolean): Tool<
   const runs = new WeakMap<BashInput, ShellCall | 'code' | 'install'>();
   const a = args(BASH, {
     command: string({ description: 'The command line.' }),
-    timeout: optional(integer({ minimum: 1, maximum: CODE_RUN_MS / 1000, description: `Optional. Seconds, at most ${CODE_RUN_MS / 1000}.` }))
+    timeout: optional(integer({ minimum: 1, maximum: CODE_RUN_MS / 1000, description: `Seconds until the line is stopped, for one that needs more than ${RUN_TIMEOUT_MS / 1000} without python3, node, blender or curl.` }))
   });
   return {
     name: BASH,
     label: BASH,
-    description: `Run a bash command line on the files you reach: the working folder (where it starts; /user while there is none), /skills/<name>/, /attachments/, and /tmp for this call only. It has the usual file and text commands (ls, cat, head, tail, grep, find, sed, sort, uniq, wc, cut, tr, xargs, mv, cp, rm, mkdir, date and more; \`help\` lists them), sqlite3 and rsvg-convert (SVG to PNG), with pipes, redirection, loops and functions; no package managers, no other programs but ${ABOUT.join('; and ')}. Use python3 and node for exact arithmetic, statistics and data processing, and date for dates, instead of working them out in your head. Their code (Python's requests, urllib or pyodide.http.open_url; node's fetch) and curl reach ${SANDBOX_WEB}.${refetchNote(refetch)} Each call is a new shell. A line stops after ${RUN_TIMEOUT_MS / 1000} s (${CODE_RUN_MS / 1000} s with python3, node or curl, or as timeout asks), giving what it printed and keeping the changes it made. Changes the user must approve (rm, unless the user lets models delete files without asking, and anything under /skills) are shown to them first; then all are made, or none.`,
+    description: [
+      `Run a bash command line on your files: the working folder (where it starts; /user until there is one), /skills/<name>/, /attachments/, and /tmp, which is emptied after each call. Each call is a new shell: cd and variables do not carry over.`,
+      [
+        'Besides the usual file and text commands (ls, grep, find, sed, awk, jq, sort, diff, mv, cp, rm, date and more; `help` lists them all), it has:',
+        `- python3: Python ${PYTHON_VERSION.replace(/\.\d+$/, '')} (Pyodide) with its standard library and, loaded when imported, packages such as numpy, pandas, matplotlib (save figures with savefig), Pillow, OpenCV, openpyxl, python-docx, python-pptx and pypdf.`,
+        "- node: JavaScript with Node's built-in modules, node --test and node --check. Of npm packages, only those the app carries, imported by name, such as three and canvas (node-canvas, to draw and edit pictures).",
+        '- curl, sqlite3 and rsvg-convert (SVG to PNG).',
+        '- for 3D: blender (Blender 5.3 in the background, for bpy scripts), render (pictures of a glTF scene through its cameras) and gltf-transform (inspect, center or copy a glTF model).',
+        'Nothing else is installed, and nothing can be.'
+      ].join('\n'),
+      'Do arithmetic, statistics and data processing with python3 or node, and dates with date, instead of in your head.',
+      `python3, node and curl reach ${SANDBOX_WEB}.${refetchNote(refetch)}`,
+      `A line is stopped after ${RUN_TIMEOUT_MS / 1000} s, or ${CODE_RUN_MS / 1000} s with python3, node, blender or curl in it; what it printed and changed until then is kept.`,
+      'Deleting files and changing an AGENTS.md or anything under /skills asks the user first. Do these in a line without python3, node, blender and curl: a line with them cannot ask, and then none of its changes are kept.'
+    ].join('\n\n'),
     parameters: a.schema,
     risk: 'write',
     defaultPermission: 'allow',

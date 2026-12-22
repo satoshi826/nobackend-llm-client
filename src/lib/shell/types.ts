@@ -87,6 +87,8 @@ export interface Command {
   summary: string;
   /** Its synopsis with the options it takes, for --help ('sort [-fhnru] [-k KEY] [-t SEP] [-o FILE] [FILE]...') */
   usage: string;
+  /** It answers --help itself, with more than its synopsis and summary */
+  ownHelp?: true;
   /** Its exit status */
   run(ctx: CommandContext): Promise<number>;
 }

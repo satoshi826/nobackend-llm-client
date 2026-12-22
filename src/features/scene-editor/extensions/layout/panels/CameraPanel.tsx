@@ -4,10 +4,12 @@ import { Select } from '../../../../../components/ui';
 import { NumberField, PropRow, Section, Vec3Field } from '../../../../../components/ui/dense';
 import { Switch } from '../../../../../components/settings/settings-ui';
 import { formatNumber } from '../../../../../lib/i18n';
-import { focalLength, type CameraState } from '../../../../../lib/scene/model';
+import { focalLength, reachable, type CameraState } from '../../../../../lib/scene/model';
 import type { Editor } from '../../../core/editor';
 import { t } from '../../../texts';
+import { ICONS } from '../../../icons';
 import { CommandButton, ModeMark } from '../../../workspace/parts';
+import { ObjectLinks, OtherSection } from './facts';
 
 export function CameraPanel({ editor }: { editor: Editor }) {
   const { store } = editor;
@@ -19,6 +21,11 @@ export function CameraPanel({ editor }: { editor: Editor }) {
   const choices = [...new Set([...scene.roots, ...(camera.focusOn === null ? [] : [camera.focusOn])])].flatMap((id) => {
     const o = scene.objects[id];
     return o ? [{ id, name: o.name }] : [];
+  });
+  const toTarget = Math.hypot(...camera.position.map((p, i) => p - (camera.target[i] ?? 0)));
+  const others = reachable(scene).flatMap((id) => {
+    const o = scene.objects[id];
+    return o?.lens ? [{ id, name: o.name, detail: t(`lens.${o.lens.kind}`), icon: ICONS.camera }] : [];
   });
   return (
     <>
@@ -47,11 +54,14 @@ export function CameraPanel({ editor }: { editor: Editor }) {
             }}
           />
         </PropRow>
-        {blur && (
+        {/* Without blur, what the file says of the focus */}
+        {(blur || camera.focusOn !== null || Math.abs(camera.focusDistance - toTarget) > 1e-3) && (
           <>
-            <PropRow label={t('camera.fStop')} field="camera.fStop" help={t('camera.fStopHelp')} mark={<ModeMark editor={editor} target={{ camera: 'fStop' }} />}>
-              <NumberField label={t('camera.fStop')} value={camera.fStop} min={0.7} max={32} step={0.02} format={(v) => `f/${formatNumber(v, { maximumFractionDigits: 1 })}`} onChange={(v) => set({ fStop: v }, 'fStop')} />
-            </PropRow>
+            {blur && (
+              <PropRow label={t('camera.fStop')} field="camera.fStop" help={t('camera.fStopHelp')} mark={<ModeMark editor={editor} target={{ camera: 'fStop' }} />}>
+                <NumberField label={t('camera.fStop')} value={camera.fStop} min={0.7} max={32} step={0.02} format={(v) => `f/${formatNumber(v, { maximumFractionDigits: 1 })}`} onChange={(v) => set({ fStop: v }, 'fStop')} />
+              </PropRow>
+            )}
             <PropRow label={t('camera.focusOn')} field="camera.focusOn" help={t('camera.focusOnHelp')}>
               <Select compact class="w-full" aria-label={t('camera.focusOn')} value={camera.focusOn ?? ''} onChange={(e) => store.focusOn(e.currentTarget.value || null)}>
                 <option value="">{t('camera.focusByDistance')}</option>
@@ -73,6 +83,12 @@ export function CameraPanel({ editor }: { editor: Editor }) {
           </>
         )}
       </Section>
+      {others.length > 0 && (
+        <Section title={t('camera.others')}>
+          <ObjectLinks editor={editor} items={others} />
+        </Section>
+      )}
+      <OtherSection key={scene.assets[0]} facts={scene.file.camera} />
     </>
   );
 }

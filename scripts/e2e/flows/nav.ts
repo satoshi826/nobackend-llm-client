@@ -339,7 +339,7 @@ export const motionPhone: Flow = {
     await page.keyboard.press('Escape');
     await settings(page).waitFor({ state: 'detached' });
     await expectMoves(page, 'Under reduced motion at a phone width', []);
-    await page.emulateMedia({ reducedMotion: null });
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
   }
 };
 
@@ -487,7 +487,7 @@ export const motionWide: Flow = {
     await send(page, 'Sent under reduced motion');
     await settled(page);
     await expectMoves(page, 'Under reduced motion at a wide width', []);
-    await page.emulateMedia({ reducedMotion: null });
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
 
     // reflow: a conversation deleted leaves the list at the press, as its confirmation closes, and the rest move up
     await row('The second conversation').hover();

@@ -15,6 +15,7 @@ Rules for bpy, bmesh and mathutils in the sandbox's Python (`python3` and `blend
 - A beveled curve's end caps: the same surface as Blender's, split into other triangles.
 - `export_scene.gltf(export_format='GLTF_EMBEDDED')`: writes one `.gltf` with its buffer inline. Blender 5.3 offers it only after a preference is turned on.
 - `export_scene.gltf` takes every argument Blender's does. One that would change the file but is not done here (Draco or meshopt compression, tangents, loose edges and points, a collection to export) prints a warning naming it instead of failing.
+- `export_scene.gltf` and `import_scene.gltf`: `export_import_convert_lighting_mode` is `COMPAT` by default, Blender's is `SPEC`. In `SPEC` a sun of 3 is written as 2049 lux, which viewers without exposure control show as plain white. The main file uses `COMPAT` too.
 - A wrong argument name: the error also names the closest argument the operator has.
 - `export_scene.gltf` prints one warning line for each likely mistake, and nothing when there is none: modifiers left out without `export_apply`, meshes with no faces or with no material, nothing exported, faces whose normals disagree or point inward, edges shared by more than two faces, a modifier with widths stretched by an object's unapplied non-uniform scale, an object sunk a little below the ground, and a Boolean that failed or cut nothing.
 - `blender -b` ends with a one-line summary of the scene: the objects, their bounds, and the files written.
@@ -28,3 +29,4 @@ Rules for bpy, bmesh and mathutils in the sandbox's Python (`python3` and `blend
 
 - `npm run bpy-diff` runs the scripts in `scripts/bpy-diff/cases` in Blender 5.3 and in bpy, and compares the glTF files they write. A departure listed above may differ; every other difference is a bug.
 - `src/lib/bpy/op-args.json` holds the argument names of each supported operator, as Blender 5.3 has them (`scripts/bpy-diff/op-args.py` writes them).
+- `src/lib/bpy/rna.json` holds the names Blender 5.3 has, so that one missing here is told apart from a mistake (`scripts/bpy-diff/rna.py` writes it).

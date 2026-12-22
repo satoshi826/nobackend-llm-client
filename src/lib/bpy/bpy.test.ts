@@ -166,6 +166,66 @@ bpy.ops.wm.read_factory_settings()`);
     ]);
   });
 
+  test('elements are numbered after a bmesh op, and an icosphere has the points of cut edges and its UVs', () => {
+    const r = run(`import bpy, bmesh
+bm = bmesh.new()
+made = bm.verts.new((9, 9, 9))
+before = made.index
+bmesh.ops.create_icosphere(bm, subdivisions=3, radius=1)
+face = [v.index for v in list(bm.faces)[0].verts]
+bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=3, radius=1)
+me = bpy.context.object.data
+result = [before, [v.index for v in bm.verts] == list(range(163)), face, len(bm.loops.layers.uv), [round(c, 4) for c in me.vertices[14].co], [round(c, 4) for c in me.uv_layers[0].data[1].uv]]`);
+    expect(r).toEqual([-1, true, [1, 16, 15], 0, [-0.0776, -0.2389, -0.9679], [0.2045, 0.0394]]);
+  });
+
+  test('recalc_face_normals turns a valley down, and one far from the origin away from it, as Blender does', () => {
+    const r = run(`import bpy, bmesh
+def normal(z, h):
+    bm = bmesh.new()
+    v = [bm.verts.new(p) for p in ((-1, 0, z), (1, 0, z), (0, 1, z + h), (0, -1, z + h))]
+    faces = [bm.faces.new((v[0], v[1], v[2])), bm.faces.new((v[1], v[0], v[3]))]
+    bmesh.ops.recalc_face_normals(bm, faces=faces)
+    bm.normal_update()
+    return [round(f.normal.z, 2) for f in faces]
+result = [normal(0, 0.5), normal(0, -0.5), normal(5, 0.5), normal(-5, 0.5)]`);
+    expect(r).toEqual([[-0.89, -0.89], [0.89, 0.89], [0.89, 0.89], [-0.89, -0.89]]);
+  });
+
+  test('a cyclic beveled spline is a closed tube, also as a mesh made from the object', () => {
+    const r = run(`import bpy
+c = bpy.data.curves.new("Ring", "CURVE")
+c.dimensions = "3D"
+c.bevel_depth, c.bevel_resolution, c.use_fill_caps = 0.1, 0, True
+s = c.splines.new("POLY")
+s.points.add(3)
+for p, co in zip(s.points, ((0, 0, 0), (2, 0, 0.3), (2, 2, 1), (0, 1.5, -0.4))):
+    p.co = (*co, 1)
+s.use_cyclic_u = True
+me = bpy.data.meshes.new_from_object(bpy.data.objects.new("Ring", c))
+result = [me.name, len(me.vertices), len(me.polygons), len(me.edges), [round(x, 3) for x in me.vertices[3].co]]`);
+    expect(r).toEqual(['Ring', 16, 16, 32, [0.068, 0.073, 0.009]]);
+  });
+
+  test('a box beveled all round has round corners at any number of segments, and one of other angles says so', () => {
+    const r = run(`import bpy, bmesh
+def corner(segments):
+    bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=4)
+    bmesh.ops.bevel(bm, geom=bm.edges[:], offset=1, segments=segments, affect="EDGES", profile=0.5)
+    points = [v.co for v in bm.verts if min(v.co) > 0.9999]
+    return [len(points), max(abs((p - type(p)((1, 1, 1))).length - 1) for p in points) < 1e-5, all(len(e.link_faces) == 2 for e in bm.edges)]
+bm = bmesh.new()
+bmesh.ops.create_cone(bm, cap_ends=True, segments=5, radius1=1, radius2=1, depth=2)
+try:
+    bmesh.ops.bevel(bm, geom=bm.edges[:], offset=0.1, segments=3, affect="EDGES", profile=0.5)
+    refused = ""
+except NotImplementedError as e:
+    refused = str(e)
+result = [corner(2), corner(3), corner(4), corner(7), refused]`);
+    expect(r).toEqual([[7, true, true], [12, true, true], [19, true, true], [48, true, true], expect.stringContaining('other than right angles')]);
+  });
+
   test('a beveled curve becomes Blender\'s tube: auto handles, rings turned with the least twist, caps', () => {
     const r = run(`import bpy
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -354,6 +414,41 @@ result = [
     ]);
   });
 
+  test('a name of Blender\'s that is missing here says so and what to use, any other fails as in Blender', () => {
+    const r = run(`import bpy, bmesh
+def error(f):
+    try:
+        return f()
+    except Exception as e:
+        return f"{type(e).__name__}: {e.args[0]}"
+cube = bpy.data.objects["Cube"]
+result = [
+    error(lambda: cube.constraints),
+    error(lambda: cube.constraint),
+    error(lambda: bpy.data.lattices),
+    error(lambda: bpy.ops.object.origin_clear()),
+    error(lambda: bpy.ops.object.origin_wipe()),
+    error(lambda: bmesh.ops.wireframe(bmesh.new())),
+    error(lambda: bmesh.ops.wires(bmesh.new())),
+    error(lambda: cube.modifiers.new("a", "CLOTH")),
+    error(lambda: cube.modifiers.new("a", "CLOTHES")),
+    error(lambda: cube.data.vertices.foo),
+]`);
+    const lacks = /^NotImplementedError: .* is not supported by this bpy/;
+    expect(r).toEqual([
+      expect.stringMatching(/^NotImplementedError: Object\.constraints is not supported .*to_track_quat/),
+      `AttributeError: 'Object' object has no attribute 'constraint'`,
+      expect.stringMatching(lacks),
+      expect.stringMatching(lacks),
+      expect.stringMatching(/^AttributeError: /),
+      expect.stringMatching(lacks),
+      expect.stringMatching(/^AttributeError: /),
+      expect.stringMatching(lacks),
+      expect.stringMatching(/^TypeError: ObjectModifiers\.new\(\): error with argument 2, "type" -  enum "CLOTHES" not found/),
+      'AttributeError: bpy_prop_collection: attribute "foo" not found'
+    ]);
+  });
+
   test('a keyword the operator does not have is a TypeError, as in Blender', () => {
     expect(run(`import bpy\ntry:\n    bpy.ops.mesh.primitive_cube_add(nonsense=1)\n    result = ''\nexcept TypeError as e:\n    result = str(e)`)).toMatch(/keyword "nonsense" unrecognized/);
   });
@@ -436,6 +531,151 @@ after = state()
 cube = bpy.data.objects["Cube"]
 result = [[round(v, 4) for v in cube.location], cube.rotation_mode, [round(v, 4) for v in cube.rotation_euler], after[1] == before[1], after[0]["Light"] == before[0]["Light"], [round(v, 4) for v in bpy.data.objects["Cylinder"].matrix_world.translation]]`);
     expect(r).toEqual([[1, 3, 2], 'XZY', [0.1, 0.2, 0.3], true, true, expect.any(Array)]);
+  });
+
+  test('lights keep their energies through the main file and through a plain glTF, in units a viewer without exposure can show', () => {
+    const r = run(`import bpy, json
+bpy.ops.wm.read_factory_settings(use_empty=True)
+for kind in ("SUN", "POINT", "SPOT"):
+    light = bpy.data.lights.new(kind, kind)
+    light.energy = 3
+    bpy.context.collection.objects.link(bpy.data.objects.new(kind, light))
+bpy.ops.wm.save_as_mainfile(filepath="/tmp/lit.gltf")
+bpy.ops.export_scene.gltf(filepath="/tmp/plain_lit.gltf", export_format="GLTF_SEPARATE", export_lights=True)
+def intensities(path):
+    return [round(l["intensity"], 4) for l in json.load(open(path))["extensions"]["KHR_lights_punctual"]["lights"]]
+result = [intensities("/tmp/lit.gltf"), intensities("/tmp/plain_lit.gltf")]
+bpy.ops.wm.open_mainfile(filepath="/tmp/lit.gltf")
+result.append([l.energy for l in bpy.data.lights])
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.import_scene.gltf(filepath="/tmp/plain_lit.gltf")
+result.append([l.energy for l in bpy.data.lights])`);
+    expect(r).toEqual([[0.2387, 0.2387, 3], [0.2387, 0.2387, 3], [3, 3, 3], [3, 3, 3]]);
+  });
+
+  test('color attributes and images show in the glTF, and come back with the main file', () => {
+    const r = run(`import bpy, json, struct
+bpy.ops.wm.read_factory_settings(use_empty=True)
+me = bpy.data.meshes.new("M")
+me.from_pydata([(0, 0, 0), (1, 0, 0), (1, 1, 0)], [], [(0, 1, 2)])
+me.uv_layers.new(name="UV")
+for name, kind, domain in (("Tint", "FLOAT_COLOR", "POINT"), ("Bytes", "BYTE_COLOR", "CORNER")):
+    me.color_attributes.new(name, kind, domain).data[1].color = (0.2, 0.4, 0.6, 1)
+me.color_attributes.render_color_index = 1
+img = bpy.data.images.new("Pic", 2, 1, alpha=True)
+img.pixels = [1, 0, 0, 1, 0, 1, 0, 0.5]
+img.pack()
+mat = bpy.data.materials.new("Mat")
+tex = mat.node_tree.nodes.new("ShaderNodeTexImage")
+tex.image = img
+color = mat.node_tree.nodes.new("ShaderNodeVertexColor")
+color.layer_name = "Tint"
+mix = mat.node_tree.nodes.new("ShaderNodeMix")
+mix.data_type, mix.blend_type = "RGBA", "MULTIPLY"
+mix.inputs[0].default_value = 1
+link = mat.node_tree.links.new
+link(color.outputs[0], mix.inputs[6])
+link(tex.outputs[0], mix.inputs[7])
+link(mix.outputs[2], mat.node_tree.nodes["Principled BSDF"].inputs["Base Color"])
+me.materials.append(mat)
+bpy.context.collection.objects.link(bpy.data.objects.new("O", me))
+def state():
+    me, img = bpy.data.meshes["M"], bpy.data.images["Pic"]
+    node = next(n for n in bpy.data.materials["Mat"].node_tree.nodes if n.type == "TEX_IMAGE")
+    return [[(c.name, c.data_type, c.domain, [tuple(d.color) for d in c.data]) for c in me.color_attributes], me.color_attributes.render_color_index, img.pixels[:], img.packed_file.size > 0, node.image == img]
+before = state()
+bpy.ops.wm.save_as_mainfile(filepath="/tmp/shown.gltf")
+g = json.load(open("/tmp/shown.gltf"))
+bpy.ops.wm.open_mainfile(filepath="/tmp/shown.gltf")
+attributes = g["meshes"][0]["primitives"][0]["attributes"]
+result = [before == state(), sorted(attributes), [g["accessors"][attributes[k]]["componentType"] for k in ("COLOR_0", "COLOR_1")], g["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"], g["images"][0]["name"]]`);
+    expect(r).toEqual([true, ['COLOR_0', 'COLOR_1', 'NORMAL', 'POSITION', 'TEXCOORD_0'], [5126, 5123], { index: 0 }, 'Pic']);
+  });
+
+  test('keyed objects are sampled into the glTF, stand at the current frame after, and come back with the main file', () => {
+    const r = run(`import bpy, json
+bpy.ops.wm.read_factory_settings(use_empty=True)
+scene = bpy.context.scene
+scene.render.fps = 10
+o = bpy.data.objects.new("O", None)
+scene.collection.objects.link(o)
+for frame, x in ((0, 0), (2, 1), (4, 4)):
+    o.location.x = x
+    o.keyframe_insert("location", frame=frame)
+fcurves = o.animation_data.action.layers[0].strips[0].channelbags[0].fcurves
+fcurves.find("location").keyframe_points[1].interpolation = "LINEAR"
+fcurves[0].modifiers.new("CYCLES").mode_after = "MIRROR"
+scene.frame_set(3)
+o.location.x = 9
+def state():
+    a = o.animation_data
+    c = a.action.layers[0].strips[0].channelbag(a.action_slot).fcurves[0]
+    return [o.location[:], a.action.name, a.action_slot.identifier, [(k.co[:], k.interpolation) for k in c.keyframe_points], c.modifiers[0].mode_after, scene.render.fps, scene.frame_current]
+before = state()
+bpy.ops.wm.save_as_mainfile(filepath="/tmp/moving.gltf")
+kept = before == state()
+bpy.ops.wm.open_mainfile(filepath="/tmp/moving.gltf")
+scene, o = bpy.context.scene, bpy.data.objects["O"]
+opened = before == state()
+bpy.ops.export_scene.gltf(filepath="/tmp/moved.gltf", export_format="GLTF_SEPARATE")
+g = json.load(open("/tmp/moved.gltf"))
+a = g["animations"][0]
+result = [kept, opened, o.location.x, a["name"], [c["target"] for c in a["channels"]], g["accessors"][a["samplers"][0]["input"]]["max"], "translation" in g["nodes"][0]]`);
+    expect(r).toEqual([true, true, 2.5, 'OAction', [{ node: 0, path: 'translation' }], [Math.fround(0.4)], false]);
+  });
+
+  test('a key that cannot be set says why, as Blender does or by what to use', () => {
+    const r = run(`import bpy
+def failure(f):
+    try:
+        f()
+    except Exception as e:
+        return f"{type(e).__name__}: {str(e)[:90]}"
+bpy.ops.wm.read_factory_settings()
+o = bpy.data.objects["Cube"]
+o.keyframe_insert("location", frame=1)
+o.keyframe_insert("location", frame=5)
+curve = o.animation_data.action.layers[0].strips[0].channelbags[0].fcurves[0]
+curve.keyframe_points[0].co.y = 3
+result = [failure(f) for f in (lambda: o.keyframe_insert("location.x"), lambda: o.keyframe_insert("nothing"), lambda: o.keyframe_insert("name"), lambda: o.keyframe_insert("location", index=3), lambda: o.active_material.keyframe_insert("diffuse_color"), lambda: bpy.context.scene.frame_set(1), lambda: o.animation_data.action.fcurves)]`);
+    expect(r).toEqual([
+      'ValueError: bpy_struct.keyframe_insert() path includes index, must be a separate argument',
+      'TypeError: bpy_struct.keyframe_insert() property "nothing" not found',
+      'TypeError: bpy_struct.keyframe_insert() property "name" not animatable',
+      'TypeError: bpy_struct.keyframe_insert() index out of range "location", given 3, array length is 3',
+      expect.stringContaining('NotImplementedError: Material.keyframe_insert is not supported'),
+      expect.stringContaining('NotImplementedError: Moving the keys of an F-curve without updating it'),
+      "AttributeError: 'Action' object has no attribute 'fcurves'"
+    ]);
+  });
+
+  test('a color or image that would come out other than in Blender says so', () => {
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+def failure(f):
+    try:
+        f()
+    except Exception as e:
+        return f"{type(e).__name__}: {str(e)[:75]}"
+img = bpy.data.images.new("I", 2, 1)
+bpy.ops.mesh.primitive_cube_add()
+cube = bpy.context.object
+colors = cube.data.color_attributes.new("C", "FLOAT_COLOR", "POINT")
+colors.data[0].color = (0, 0, 0, 1)
+cube.modifiers.new("B", "BEVEL")
+def short():
+    img.pixels = [1, 2, 3]
+def resize():
+    img.pixels[0:4] = [1]
+result = [failure(f) for f in (short, resize, lambda: img.pixels.foreach_set([0]), lambda: bpy.data.images.load("/x.png"), lambda: bpy.data.images.new("X"), lambda: cube.evaluated_get(bpy.context.evaluated_depsgraph_get()).data.vertices[0])]`);
+    expect(r).toEqual([
+      'ValueError: bpy_struct: item.attr = val: Image.pixels: array length cannot be changed t',
+      "TypeError: bpy_prop_array[slice] = value: re-sizing bpy_struct arrays isn't supported",
+      'TypeError: expected sequence size 8, got 1',
+      expect.stringContaining('NotImplementedError: BlendDataImages.load'),
+      'TypeError: BlendDataImages.new(): required parameter "width" not specified',
+      expect.stringContaining('NotImplementedError: The Bevel modifier on a mesh with several vertex colors')
+    ]);
   });
 
   test('a glTF without bpy data is imported', () => {

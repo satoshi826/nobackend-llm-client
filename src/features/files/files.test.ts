@@ -705,13 +705,11 @@ describe('file tools', () => {
     expect(note).not.toContain('"p3.md"');
     expect(note).toContain('[2 more; `ls -R` lists them]');
   });
-  it('tells the model about fetching again through the app only in a build with a relay, and of each choice of what pages reach', () => {
+  it('tells the model about fetching again through the app only in a build with a relay, and what pages reach of the web', () => {
     const described = (o: { refetch?: boolean }) => makeFileTools(memDeps().deps, { sees: false, ...o }).find((t) => t.name === 'write_file')!.description;
     expect(described({})).not.toContain('CORS');
-    expect(described({ refetch: true })).toContain(" A GET to an https site that refuses browsers (CORS) is fetched again through the app's fetch page, which asks the user while the request waits.");
-    expect(described({})).toContain(
-      'and from the web (CDN scripts, web fonts, APIs) what the user lets the sandbox reach (Settings → Running code): any https address, only the sites the user allows (the library CDNs, such as cdn.jsdelivr.net, unpkg.com and esm.sh, at first; the user is asked about another), or nothing.'
-    );
+    expect(described({ refetch: true })).toContain(' A GET that a site refuses to browsers (CORS) is fetched again through the app, which asks the user while the request waits.');
+    expect(described({})).toContain('From the web (scripts, fonts, APIs) it loads from the https sites the user allows (Settings → Running code): at first the library CDNs');
   });
   it('offers bash, write_file and fetch_file until the working folder is made, the others after them with it, defined the same whatever the settings are', () => {
     const made = (folder: string, d: Partial<FileToolDeps> = {}) => makeFileTools({ ...memDeps(new Set(), folder).deps, ...d }, { sees: false }).map(toDefinition);
@@ -725,7 +723,7 @@ describe('file tools', () => {
     expect(tool(memDeps(new Set(), '').deps, 'write_file').parameters.required).toEqual(['path', 'content']);
     // Sent in full from the start
     expect(tool(memDeps(new Set(), '').deps, 'bash').deferred).toBeUndefined();
-    expect(NO_FOLDER_NOTE).toContain('write, copy or fetch its first file into /user/<folder>/<path> to make it, naming <folder> after what you are making, not after a file in it');
+    expect(NO_FOLDER_NOTE).toContain('the first file you write, copy or fetch to /user/<folder>/<path> makes it. Name <folder> after what you are making, not after a file in it');
   });
   it('reads the files of /attachments/, and changes none where it is, saying how to bring one into the working folder', async () => {
     const { deps, images, files, texts, scope, own } = memDeps(new Set(), 'work/');
@@ -755,7 +753,7 @@ describe('file tools in skills', () => {
     const md = await run(deps, 'read_file', { path: '/skills/skill-creator/SKILL.md' });
     expect(md.content).toBe(`<file name="/skills/skill-creator/SKILL.md">\n     1\t---\n     2\tname: skill-creator\n     3\tdescription: "Makes skills."\n     4\t---\n     5\t\n     6\tSteps.\n     7\t\n</file>\n[end of file; 7 lines]`);
     expect(md.details).toEqual({ name: '/skills/skill-creator/SKILL.md' });
-    expect((await run(deps, 'read_file', { path: '/skills/pdf-filler/assets/logo.png' })).content).toBe('"/skills/pdf-filler/assets/logo.png" is image/png, 3 bytes: it is not text, so it cannot be read.');
+    expect((await run(deps, 'read_file', { path: '/skills/pdf-filler/assets/logo.png' })).content).toBe('"/skills/pdf-filler/assets/logo.png" is image/png, 3 bytes: it is not text, so it cannot be read here; commands in bash can work on it.');
     expect((await run(deps, 'read_file', { path: '/skills/pdf-filler/scripts/fill.js', previous: true })).content).toContain("a skill's files keep no earlier version");
     expect(await refusal(deps, 'read_file', { path: '/skills/pdf-filler/nope.md' })).toBe('There is no file "/skills/pdf-filler/nope.md". `ls -R /skills/pdf-filler` (bash) lists the skill\'s files.');
     expect(await refusal(deps, 'read_file', { path: '/skills/nope/SKILL.md' })).toMatch(/^There is no skill "nope"\. Available skills: skill-creator, pdf-filler/);
@@ -1056,8 +1054,8 @@ describe('fetch_file', () => {
     const file = await run(deps, 'fetch_file', { url: 'https://example.com/a.txt' });
     expect(file.content).toMatch(/^Saved "\/user\/work\/page.txt" from https:\/\/example.com\/a.txt \(text\/plain, 12 bytes\)\. Read it with read_file\.$/);
     expect((await run(deps, 'read_file', { path: 'page.txt' })).content).toContain('fetched text');
-    expect((await run(deps, 'fetch_file', { url: 'https://example.com/cat.png' })).content).toMatch(/^Saved "\/user\/work\/cat.png" .*image\/png, 3 bytes\)\. It is shown to the user in the Files tab; you cannot see it\.$/);
-    expect((await run(deps, 'fetch_file', { url: 'https://example.com/data.zip' })).content).toMatch(/application\/zip.*It is not text, so you cannot read it/);
+    expect((await run(deps, 'fetch_file', { url: 'https://example.com/cat.png' })).content).toMatch(/^Saved "\/user\/work\/cat.png" .*image\/png, 3 bytes\)\. The user sees it in the Files tab, but you cannot see it\.$/);
+    expect((await run(deps, 'fetch_file', { url: 'https://example.com/data.zip' })).content).toMatch(/application\/zip.*It is not text: read_file cannot read it, but commands in bash can work on it\./);
     // Nothing fetched: why comes as the tool's error
     await expect(run(deps, 'fetch_file', { url: 'https://example.com/decline' })).rejects.toThrow(tm('miss.declined'));
   });

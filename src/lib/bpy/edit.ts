@@ -62,6 +62,8 @@ function flush(bm: BMesh): void {
 function write(me: MeshData, bm: BMesh): void {
   const m = bm.toMesh();
   m.activeUv = me.activeUv;
+  m.activeColor = me.activeColor;
+  m.renderColor = me.renderColor;
   Object.assign(me, m);
 }
 
@@ -131,7 +133,7 @@ export const editOps: Record<string, (me: MeshData, a: Args) => EditResult> = {
 /** Each corner of a new face takes the UVs of the corner at its vertex in the face across the edge it ends */
 function copyUvs(bm: BMesh, f: BMFace): void {
   const n = f.verts.length;
-  for (const name of bm.uvLayers) {
+  for (const name of bm.cornerLayers) {
     const uv: number[] = [];
     f.verts.forEach((v, i) => {
       const w = f.verts[(i + n - 1) % n];

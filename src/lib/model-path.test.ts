@@ -66,7 +66,7 @@ describe('a conversation with no working folder yet', () => {
   });
 
   it('refuses reads, deletes and relative writes, saying how the folder is made (R4)', () => {
-    const r4 = /no working folder yet: write, copy or fetch its first file into \/user\/<folder>\/<path> to make it, naming <folder> after what you are making/;
+    const r4 = /no working folder yet: the first file you write, copy or fetch to \/user\/<folder>\/<path> makes it\. Name <folder> after what you are making/;
     expect(refusal(() => resolveModelPath('index.html', none, 'write'))).toMatch(r4);
     expect(refusal(() => resolveModelPath('/user/a/x.md', none, 'read'))).toMatch(r4);
     expect(refusal(() => resolveModelPath('/user/a/x.md', none, 'delete'))).toMatch(r4);

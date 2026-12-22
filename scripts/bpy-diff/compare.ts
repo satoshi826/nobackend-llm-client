@@ -1,6 +1,7 @@
 // Compares two glTF files as Blender's exporter writes them: nodes by name (transforms, hierarchy, extras), meshes by
-// their triangles (positions, normals, UVs, whatever the order of vertices), materials, cameras and lights. Returns
-// the differences, first ones first; none means they match
+// their triangles (positions, normals, UVs, colors, whatever the order of vertices), materials with their pictures,
+// cameras, lights and animations. Returns the differences, first ones first; none means they match
+import { inflateSync } from 'node:zlib';
 import { fieldsOf, isRecord } from '../../src/lib/parse';
 
 type Json = Record<string, unknown>;
@@ -11,7 +12,16 @@ interface Gltf {
   bin: Uint8Array;
 }
 
-export function parseGltf(bytes: Uint8Array, sidecar?: Uint8Array): Gltf {
+/** Reads a glTF; compat: its lights, written in the SPEC lighting mode, as the COMPAT one writes them */
+export function parseGltf(bytes: Uint8Array, sidecar?: Uint8Array, compat = false): Gltf {
+  const g = read(bytes, sidecar);
+  if (compat) for (const l of lightsOf(g)) if (isRecord(l) && typeof l.intensity === 'number') l.intensity /= 683;
+  return g;
+}
+
+const lightsOf = (g: Gltf): unknown[] => arr(fieldsOf(fieldsOf(g.json.extensions).KHR_lights_punctual).lights);
+
+function read(bytes: Uint8Array, sidecar?: Uint8Array): Gltf {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (dv.getUint32(0, true) === 0x46546c67) {
     const jl = dv.getUint32(12, true);
@@ -34,13 +44,14 @@ function accessor(g: Gltf, i: unknown): number[][] {
   const off = (typeof bv.byteOffset === 'number' ? bv.byteOffset : 0) + (typeof a.byteOffset === 'number' ? a.byteOffset : 0);
   const dv = new DataView(g.bin.buffer, g.bin.byteOffset + off);
   const ct = a.componentType;
+  const scale = a.normalized === true ? (ct === 5123 ? 65535 : 255) : 1;
   const size = ct === 5126 || ct === 5125 ? 4 : ct === 5123 ? 2 : 1;
   const out: number[][] = [];
   for (let k = 0; k < count; k++) {
     const e: number[] = [];
     for (let c = 0; c < n; c++) {
       const o = (k * n + c) * size;
-      e.push(ct === 5126 ? dv.getFloat32(o, true) : ct === 5125 ? dv.getUint32(o, true) : ct === 5123 ? dv.getUint16(o, true) : dv.getUint8(o));
+      e.push((ct === 5126 ? dv.getFloat32(o, true) : ct === 5125 ? dv.getUint32(o, true) : ct === 5123 ? dv.getUint16(o, true) : dv.getUint8(o)) / scale);
     }
     out.push(e);
   }
@@ -54,7 +65,8 @@ function triangles(g: Gltf, prim: Json): number[][] {
   const nrm = attrs.NORMAL === undefined ? [] : accessor(g, attrs.NORMAL);
   const uvs = Object.keys(attrs).filter((k) => k.startsWith('TEXCOORD_')).sort().map((k) => accessor(g, attrs[k]));
   const idx = accessor(g, prim.indices).map((x) => x[0] ?? 0);
-  const corner = (i: number) => [...(pos[i] ?? []), ...(nrm[i] ?? []), ...uvs.flatMap((u) => u[i] ?? [])];
+  const colors = Object.keys(attrs).filter((k) => k.startsWith('COLOR_')).sort().map((k) => accessor(g, attrs[k]));
+  const corner = (i: number) => [...(pos[i] ?? []), ...(nrm[i] ?? []), ...[...uvs, ...colors].flatMap((u) => u[i] ?? [])];
   const out: number[][] = [];
   for (let t = 0; t + 2 < idx.length; t += 3) {
     const cs = [corner(idx[t] ?? 0), corner(idx[t + 1] ?? 0), corner(idx[t + 2] ?? 0)];
@@ -174,6 +186,79 @@ function samePolygons(a: number[][], b: number[][]): boolean {
   return true;
 }
 
+/** A material with what each of its textures shows in place of the texture's index: the picture and how it is sampled */
+function withTextures(g: Gltf, m: unknown): unknown {
+  if (Array.isArray(m)) return m.map((x) => withTextures(g, x));
+  if (!isRecord(m)) return m;
+  return Object.fromEntries(
+    Object.entries(m).map(([k, v]) => {
+      if (!k.endsWith('Texture') || !isRecord(v)) return [k, withTextures(g, v)];
+      const { index, ...info } = v;
+      const t = rec(arr(g.json.textures)[Number(index)]);
+      const image = rec(arr(g.json.images)[Number(t.source)]);
+      const view = rec(arr(g.json.bufferViews)[Number(image.bufferView)]);
+      const start = Number(view.byteOffset ?? 0);
+      return [k, { ...info, sampler: arr(g.json.samplers)[Number(t.sampler)], name: image.name, mimeType: image.mimeType, picture: picture(g.bin.subarray(start, start + Number(view.byteLength))) }];
+    })
+  );
+}
+
+/** A PNG's size and pixels as RGBA, 0 to 255, as one text; another file by its bytes */
+function picture(file: Uint8Array): string {
+  const dv = new DataView(file.buffer, file.byteOffset, file.byteLength);
+  if (dv.getUint32(0) !== 0x89504e47) return Buffer.from(file).toString('base64');
+  const [w, h, depth, type] = [dv.getUint32(16), dv.getUint32(20), dv.getUint8(24), dv.getUint8(25)];
+  const parts: Uint8Array[] = [];
+  for (let o = 8; o < file.length; o += 12 + dv.getUint32(o)) if (dv.getUint32(o + 4) === 0x49444154) parts.push(file.subarray(o + 8, o + 8 + dv.getUint32(o)));
+  const raw = inflateSync(Buffer.concat(parts));
+  const channels = { 0: 1, 2: 3, 4: 2, 6: 4 }[type] ?? 0;
+  const bpp = (channels * depth) / 8;
+  const stride = w * bpp;
+  let above = new Uint8Array(stride);
+  const out: number[] = [];
+  for (let y = 0; y < h; y++) {
+    const filter = raw[y * (stride + 1)] ?? 0;
+    const row = new Uint8Array(raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1)));
+    for (let i = 0; i < stride; i++) {
+      const [a, b, c] = [i < bpp ? 0 : (row[i - bpp] ?? 0), above[i] ?? 0, i < bpp ? 0 : (above[i - bpp] ?? 0)];
+      const p = a + b - c;
+      const [pa, pb, pc] = [Math.abs(p - a), Math.abs(p - b), Math.abs(p - c)];
+      row[i] = (row[i] ?? 0) + ([0, a, b, (a + b) >> 1, pa <= pb && pa <= pc ? a : pb <= pc ? b : c][filter] ?? 0);
+    }
+    for (let x = 0; x < w; x++) for (let k = 0; k < 4; k++) out.push(k === 3 && channels !== 4 ? 255 : (row[x * bpp + (k * depth) / 8] ?? 0));
+    above = row;
+  }
+  return `${w}x${h} ${out.join(' ')}`;
+}
+
+/** Every animation's channels, by node and what they move: the times and the values there */
+function animations(g: Gltf): Json {
+  const flat = (x: number[][]) => x.flat();
+  return Object.fromEntries(
+    arr(g.json.animations).map((a) => {
+      const { name, channels, samplers } = rec(a);
+      return [
+        String(name),
+        Object.fromEntries(
+          arr(channels).map((c) => {
+            const target = rec(rec(c).target);
+            const s = rec(arr(samplers)[Number(rec(c).sampler)]);
+            const values = accessor(g, s.output);
+            // A value that stays the same is the same however it is said to run between its keys
+            const still = values.every((v) => v.every((x, k) => Math.abs(x - (values[0]?.[k] ?? NaN)) < 1e-6));
+            // q and -q are the same rotation: each made to have its first part not near 0 positive
+            const turn = (q: number[]) => ((q.find((x) => Math.abs(x) > 1e-3) ?? 1) < 0 ? q.map((x) => -x) : q);
+            return [
+              `${String(rec(arr(g.json.nodes)[Number(target.node)]).name)}.${String(target.path)}`,
+              { interpolation: still ? 'still' : s.interpolation, times: flat(accessor(g, s.input)), values: flat(target.path === 'rotation' ? values.map(turn) : values) }
+            ];
+          })
+        )
+      ];
+    })
+  );
+}
+
 export function compareGltf(blender: Gltf, ours: Gltf): string[] {
   const out: string[] = [];
   const bn = arr(blender.json.nodes);
@@ -223,8 +308,15 @@ export function compareGltf(blender: Gltf, ours: Gltf): string[] {
     for (const [m, p] of bp) {
       const q = op.get(m);
       if (!q) continue;
-      const ba = Object.keys(rec(p.attributes)).sort();
-      const oa = Object.keys(rec(q.attributes)).sort();
+      const attributes = (g: Gltf, prim: Json) =>
+        Object.entries(rec(prim.attributes))
+          .map(([k, i]) => {
+            const a = rec(arr(g.json.accessors)[typeof i === 'number' ? i : -1]);
+            return k.startsWith('COLOR_') ? `${k}:${String(a.componentType)}/${String(a.type)}` : k;
+          })
+          .sort();
+      const ba = attributes(blender, p);
+      const oa = attributes(ours, q);
       if (ba.join() !== oa.join()) {
         out.push(`mesh ${name} [${m}] attributes: blender ${ba.join(' ')}, ours ${oa.join(' ')}`);
         continue;
@@ -236,44 +328,39 @@ export function compareGltf(blender: Gltf, ours: Gltf): string[] {
         out.push(surface() ?? `mesh ${name} [${m}]: blender ${bt.length} triangles, ours ${ot.length}`);
         continue;
       }
-      // Pair triangles by their positions; then compare what the pairs carry
-      const pk = (t: number[]) => {
+      // Pair triangles by where their middle is; then compare what the pairs carry
+      const cell = (t: number[]) => {
         const per = t.length / 3;
-        return [0, 1, 2].flatMap((c) => t.slice(c * per, c * per + 3)).map((x) => Math.round(x * 1000)).join(',');
+        return [0, 1, 2].map((k) => Math.floor(((t[k] ?? 0) + (t[per + k] ?? 0) + (t[2 * per + k] ?? 0)) / 3 / (TOL * 10)));
       };
       const pool = new Map<string, number[][]>();
       for (const t of ot) {
-        const list = pool.get(pk(t)) ?? [];
-        list.push(t);
-        pool.set(pk(t), list);
+        const key = cell(t).join();
+        const list = pool.get(key);
+        if (list) list.push(t);
+        else pool.set(key, [t]);
       }
       const r4 = (t: number[]) => JSON.stringify(t.map((x) => +x.toFixed(4)));
       const per = (bt[0]?.length ?? 9) / 3;
       const rot = (t: number[], r: number) => [...t.slice(r * per), ...t.slice(0, r * per)];
       const same = (a: number[], b: number[], n: number) => [0, 1, 2].every((c) => Array.from({ length: n }, (_, j) => j).every((j) => Math.abs((a[c * per + j] ?? 0) - (b[c * per + j] ?? 0)) < TOL * 10));
+      const AROUND = [0, -1, 1].flatMap((x) => [0, -1, 1].flatMap((y) => [0, -1, 1].map((z) => [x, y, z])));
       /** The triangle of ours that matches t: all it carries if one does, else its positions only */
       const take = (t: number[]): { u: number[]; full: boolean } | undefined => {
-        let fallback: { list: number[][]; i: number; r: number } | undefined;
-        for (const key of [pk(t), ...pool.keys()]) {
-          const l = pool.get(key);
-          if (!l) continue;
-          for (let i = 0; i < l.length; i++) for (let r = 0; r < 3; r++) {
-            const u = rot(l[i] ?? [], r);
-            if (same(t, u, per)) {
-              l.splice(i, 1);
-              return { u, full: true };
-            }
-            if (!fallback && same(t, u, 3)) fallback = { list: l, i, r };
-          }
-          if (key === pk(t) && fallback) break;
+        const at = cell(t);
+        const lists = AROUND.flatMap((d) => pool.get(at.map((x, k) => x + (d[k] ?? 0)).join()) ?? []);
+        for (const n of [per, 3]) for (const u of lists) for (let r = 0; r < 3; r++) {
+          const turned = rot(u, r);
+          if (!same(t, turned, n)) continue;
+          const own = pool.get(cell(u).join()) ?? [];
+          own.splice(own.indexOf(u), 1);
+          return { u: turned, full: n === per };
         }
-        if (!fallback) return undefined;
-        const u = rot(fallback.list[fallback.i] ?? [], fallback.r);
-        fallback.list.splice(fallback.i, 1);
-        return { u, full: false };
+        return undefined;
       };
       // Every triangle is looked at: the counts say whether only UVs (or only normals) differ
-      const differ: Record<'normal' | 'uv', string[]> = { normal: [], uv: [] };
+      const differ: Record<'normal' | 'uv' | 'color', string[]> = { normal: [], uv: [], color: [] };
+      const colorsFrom = 6 + 2 * ba.filter((k) => k.startsWith('TEXCOORD_')).length;
       let missing = '';
       const left: number[][] = [];
       for (const t of bt) {
@@ -284,7 +371,7 @@ export function compareGltf(blender: Gltf, ours: Gltf): string[] {
         }
         if (!hit.full) {
           const k = t.findIndex((x, j) => Math.abs(x - (hit.u[j] ?? NaN)) > TOL * 10);
-          differ[k % per < 6 ? 'normal' : 'uv'].push(`blender ${r4(t)}, ours ${r4(hit.u)}`);
+          differ[k % per < 6 ? 'normal' : k % per < colorsFrom ? 'uv' : 'color'].push(`blender ${r4(t)}, ours ${r4(hit.u)}`);
         }
       }
       // Blender cuts a flat n-gon whose cuts tie (a regular polygon) differently from run to run: triangles that cut the
@@ -292,17 +379,18 @@ export function compareGltf(blender: Gltf, ours: Gltf): string[] {
       const first = left[0];
       if (first && !samePolygons(left, [...pool.values()].flat())) missing = (process.env.BPY_DIFF_STRICT ? undefined : surface()) ?? `mesh ${name} [${m}]: a triangle only in blender (triangulation or topology): ${r4(first)}`;
       if (missing) out.push(missing);
-      else for (const what of ['normal', 'uv'] as const) if (differ[what].length) out.push(`mesh ${name} [${m}]: ${differ[what].length} of ${bt.length} triangles differ in ${what}; first: ${differ[what][0]}`);
+      else for (const what of ['normal', 'uv', 'color'] as const) if (differ[what].length) out.push(`mesh ${name} [${m}]: ${differ[what].length} of ${bt.length} triangles differ in ${what}; first: ${differ[what][0]}`);
     }
   }
   for (const name of om.keys()) if (!bm.has(name)) out.push(`mesh ${name}: only in ours`);
-  const bmat = byName(arr(blender.json.materials));
-  const omat = byName(arr(ours.json.materials));
+  const materials = (g: Gltf) => byName(arr(g.json.materials).map((m) => withTextures(g, m)));
+  const bmat = materials(blender);
+  const omat = materials(ours);
   for (const [name, b] of bmat) close(b, omat.get(name), `material ${name}`, out);
   for (const name of omat.keys()) if (!bmat.has(name)) out.push(`material ${name}: only in ours`);
   close(byNameObj(arr(blender.json.cameras)), byNameObj(arr(ours.json.cameras)), 'cameras', out);
-  const lights = (g: Gltf) => byNameObj(arr(fieldsOf(fieldsOf(g.json.extensions).KHR_lights_punctual).lights));
-  close(lights(blender), lights(ours), 'lights', out);
+  close(byNameObj(lightsOf(blender)), byNameObj(lightsOf(ours)), 'lights', out);
+  close(animations(blender), animations(ours), 'animation', out, 1e-4);
   return out;
 }
 

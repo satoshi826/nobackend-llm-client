@@ -5,7 +5,7 @@ import { inWords } from './context';
 
 /** The note for a conversation with no working folder yet: how its first file (written, copied or fetched) makes one */
 export const NO_FOLDER_NOTE =
-  '## Files\nThis conversation has no working folder yet: write, copy or fetch its first file into /user/<folder>/<path> to make it, naming <folder> after what you are making, not after a file in it (a few lowercase words joined by hyphens, e.g. /user/<what-you-make>/index.html, /user/<what-you-make>/vendor/<library file>). read_file, edit_file and preview_page come with it: until then, read and change files (in /skills/ and /attachments/ too) with bash.';
+  '## Files\nThis conversation has no working folder yet: the first file you write, copy or fetch to /user/<folder>/<path> makes it. Name <folder> after what you are making, not after a file in it: a few lowercase words joined by hyphens, e.g. /user/<what-you-make>/index.html or /user/<what-you-make>/vendor/<library file>. read_file, edit_file and preview_page come with it. Until then, read files with bash (those in /skills/ and /attachments/ too), and edit a skill with it.';
 
 /**
  * The note on the working folder and the files in it (paths relative to it, and their types: no sizes, which change

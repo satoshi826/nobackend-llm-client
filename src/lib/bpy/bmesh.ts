@@ -3,6 +3,7 @@
 // the edges and faces that use it, so what meets at an element is found without going through the whole mesh, and is
 // given in the order of the slots
 import { add, at, cross, dot, f32, length, normalize, scale, sub, transformPoint, type Mat4, type Vec3 } from './math';
+import { colorLayers, layersOf, restoreColors, type ColorAttribute } from './colors';
 import { MeshData } from './mesh';
 import { BpyError } from './scene';
 
@@ -106,9 +107,16 @@ export class BMesh {
   readonly edges = new Pool<BMEdge>();
   readonly faces = new Pool<BMFace>();
   uvLayers: string[] = [];
+  /** The color attributes; their values go with the corners, beside the UVs */
+  colors: Omit<ColorAttribute, 'v'>[] = [];
   freed = false;
   /** The sequences whose index table is current (ensure_lookup_table) */
   lookup = new Set<string>();
+
+  /** What each corner holds two numbers of: the UV maps, and the halves of the colors */
+  get cornerLayers(): string[] {
+    return [...this.uvLayers, ...this.colors.flatMap(layersOf)];
+  }
 
   check(): void {
     if (this.freed) throw new BpyError('ReferenceError', 'BMesh data of type BMesh has been removed');
@@ -153,7 +161,7 @@ export class BMesh {
     }
     const f = this.faces.add(new BMFace(this, [...verts]));
     for (const v of verts) v.faces.push(f);
-    for (const l of this.uvLayers) f.uv.set(l, Array.from({ length: verts.length * 2 }, () => 0));
+    for (const l of this.cornerLayers) f.uv.set(l, Array.from({ length: verts.length * 2 }, () => 0));
     f.normal = this.calcNormal(f);
     return f;
   }
@@ -178,8 +186,16 @@ export class BMesh {
     return normalize(n);
   }
 
+  /** Numbers the elements in order, as every bmesh.ops call leaves them */
+  index(): void {
+    for (const { all } of [this.verts, this.edges, this.faces]) all.forEach((x, i) => (x.index = i));
+  }
+
   normalUpdate(): void {
-    for (const f of this.faces.all) f.normal = this.calcNormal(f);
+    this.faces.all.forEach((f, i) => {
+      f.normal = this.calcNormal(f);
+      f.index = i;
+    });
   }
 
   /** The faces that run between the edge's vertices */
@@ -256,51 +272,55 @@ export class BMesh {
   /** bm.to_mesh(me): indices follow the slots */
   toMesh(): MeshData {
     const m = new MeshData();
+    this.index();
     const vs = this.verts.all;
-    vs.forEach((v, i) => {
-      v.index = i;
-      m.co.push(v.co[0], v.co[1], v.co[2]);
-    });
+    for (const v of vs) m.co.push(v.co[0], v.co[1], v.co[2]);
     m.select = { vert: vs.map((v) => v.select), edge: this.edges.all.map((e) => e.select), face: this.faces.all.map((f) => f.select) };
-    this.edges.all.forEach((e, i) => {
-      e.index = i;
+    for (const e of this.edges.all) {
       m.edges.push(e.v1.index, e.v2.index);
       m.sharpEdge.push(!e.smooth);
-    });
-    m.uvLayers = this.uvLayers.map((name) => ({ name, uv: [] }));
-    this.faces.all.forEach((f, i) => {
-      f.index = i;
+    }
+    m.uvLayers = this.cornerLayers.map((name) => ({ name, uv: [] }));
+    for (const f of this.faces.all) {
       m.loopStart.push(m.loopVert.length);
       m.loopTotal.push(f.verts.length);
       for (const v of f.verts) m.loopVert.push(v.index);
       m.sharpFace.push(!f.smooth);
       m.materialIndex.push(f.materialIndex);
       for (const l of m.uvLayers) l.uv.push(...(f.uv.get(l.name) ?? Array.from({ length: f.verts.length * 2 }, () => 0)));
-    });
+    }
+    if (this.colors.length) restoreColors(m, this.colors);
     return m;
   }
 
-  /** bm.from_mesh(me): appends the mesh's elements */
+  /** bm.from_mesh(me): appends the mesh's elements; its vertices and edges have their index in the mesh */
   fromMesh(m: MeshData): void {
     const vs: BMVert[] = [];
     for (let i = 0; i < m.vertCount; i++) vs.push(this.newVert(m.vert(i)));
-    vs.forEach((v, i) => (v.select = m.select?.vert[i] ?? true));
+    vs.forEach((v, i) => {
+      v.index = i;
+      v.select = m.select?.vert[i] ?? true;
+    });
     for (const l of m.uvLayers) if (!this.uvLayers.includes(l.name)) this.uvLayers.push(l.name);
+    for (const { name, type, domain } of m.colors) if (!this.colors.some((c) => c.name === name)) this.colors.push({ name, type, domain });
+    const layers = [...m.uvLayers, ...colorLayers(m)];
     for (let e = 0; e < m.edges.length / 2; e++) {
       const a = vs[at(m.edges, e * 2)];
       const b = vs[at(m.edges, e * 2 + 1)];
       if (!a || !b) continue;
       const edge = this.newEdge(a, b, false);
+      edge.index = e;
       edge.smooth = !m.sharpEdge[e];
       edge.select = m.select?.edge[e] ?? true;
     }
     for (let f = 0; f < m.faceCount; f++) {
       const face = this.newFace(m.faceVerts(f).map((i) => vs[i]).filter((v): v is BMVert => v !== undefined), false);
+      face.index = this.faces.size - 1;
       face.smooth = !m.sharpFace[f];
       face.select = m.select?.face[f] ?? true;
       face.materialIndex = at(m.materialIndex, f);
       const s = at(m.loopStart, f);
-      for (const l of m.uvLayers) face.uv.set(l.name, l.uv.slice(s * 2, (s + at(m.loopTotal, f)) * 2));
+      for (const l of layers) face.uv.set(l.name, l.uv.slice(s * 2, (s + at(m.loopTotal, f)) * 2));
     }
   }
 
@@ -341,31 +361,25 @@ function islands(bm: BMesh, faces: BMFace[]): BMFace[][] {
 }
 
 /**
- * recalc_face_normals: each island's faces are made to agree with their neighbours, and the island turned to face
- * out: the face furthest from the island's area-weighted centre must point away from it
+ * recalc_face_normals: each island's faces are made to agree with their neighbours, and the island turned so that the
+ * face at its corner furthest out points away from the centre. As in Blender, the centre is the faces' area-weighted
+ * mean divided once more by their number, so it lies near the origin and an island beside it may be turned inward.
  */
 export function recalcFaceNormals(bm: BMesh, faces: BMFace[]): void {
   bm.normalUpdate();
   for (const island of islands(bm, faces)) {
     let total = 0;
-    let cent: Vec3 = [0, 0, 0];
+    let sum: Vec3 = [0, 0, 0];
     for (const f of island) {
       const a = faceArea(f);
       total += a;
-      cent = add(cent, scale(faceCenter(f), a));
+      sum = add(sum, scale(edgeWeightedCenter(f), a));
     }
-    if (total > 0) cent = [cent[0] / total, cent[1] / total, cent[2] / total];
-    let best: BMFace | undefined;
-    let bestDist = -1;
-    for (const f of island) {
-      const d = length(sub(faceCenter(f), cent));
-      if (d > bestDist) {
-        bestDist = d;
-        best = f;
-      }
-    }
+    const cent = total > 0 ? scale(sum, 1 / total / island.length) : sum;
+    const { face: best, facing } = outermost(bm, island, cent);
     if (!best) continue;
-    if (dot(best.normal, sub(faceCenter(best), cent)) < 0) bm.reverseFace(best);
+    // A lone flat face faces neither way: it stays
+    if (facing < -1e-6) bm.reverseFace(best);
     // Flood from it: a neighbour that runs a shared edge the same way is flipped
     const done = new Set([best]);
     const queue = [best];
@@ -392,6 +406,64 @@ export function recalcFaceNormals(bm: BMesh, faces: BMFace[]): void {
       }
     }
   }
+}
+
+/**
+ * The face of an island that says which way is out, and how far it faces out (the cosine): at the vertex furthest from
+ * the centre, along the edge most square to that direction, the face whose corner there faces most along it
+ */
+function outermost(bm: BMesh, island: BMFace[], cent: Vec3): { face?: BMFace; facing: number } {
+  let far: BMVert | undefined;
+  let dist = -1;
+  for (const f of island) for (const v of f.verts) {
+    const d = length(sub(v.co, cent));
+    if (d > dist) {
+      dist = d;
+      far = v;
+    }
+  }
+  if (!far) return { facing: 0 };
+  const out = normalize(sub(far.co, cent));
+  let square = Infinity;
+  let faces: BMFace[] = [];
+  const inIsland = new Set(island);
+  for (const e of far.edges) {
+    const own = bm.facesOfEdge(e).filter((f) => inIsland.has(f));
+    const along = Math.abs(dot(normalize(sub(e.other(far).co, far.co)), out));
+    if (own.length && along < square) {
+      square = along;
+      faces = own;
+    }
+  }
+  let best: { face?: BMFace; facing: number } = { facing: 0 };
+  for (const face of faces) {
+    const facing = dot(cornerNormal(face, far), out);
+    if (!best.face || Math.abs(facing) > Math.abs(best.facing)) best = { face, facing };
+  }
+  return best;
+}
+
+/** The normal of a face at one of its corners, on the side the face's own normal is; the face's own at a corner with no angle */
+function cornerNormal(f: BMFace, v: BMVert): Vec3 {
+  const i = f.verts.indexOf(v);
+  const n = f.verts.length;
+  const co = (k: number): Vec3 => f.verts[k % n]?.co ?? v.co;
+  const c = cross(sub(co(i + 1), v.co), sub(co(i + n - 1), v.co));
+  if (length(c) < 1e-12) return f.normal;
+  return scale(c, (dot(c, f.normal) < 0 ? -1 : 1) / length(c));
+}
+
+/** The mean of a face's corners, each weighted by the length of its two edges */
+function edgeWeightedCenter(f: BMFace): Vec3 {
+  let c: Vec3 = [0, 0, 0];
+  let total = 0;
+  const n = f.verts.length;
+  f.verts.forEach((v, i) => {
+    const w = length(sub(v.co, f.verts[(i + 1) % n]?.co ?? v.co)) + length(sub(v.co, f.verts[(i + n - 1) % n]?.co ?? v.co));
+    c = add(c, scale(v.co, w));
+    total += w;
+  });
+  return total > 0 ? scale(c, 1 / total) : faceCenter(f);
 }
 
 export function faceCenter(f: BMFace): Vec3 {

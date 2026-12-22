@@ -80,6 +80,10 @@ export function missingCommands(languages: CodeLanguage[], curl: boolean): Recor
   if (!languages.length) groups.unshift([['python', 'python3', 'node'], `The user turned off running code (Settings → Running code). ${others}`]);
   else if (!python) groups.unshift([['python', 'python3'], `The user turned off Python (Settings → Running code). ${run}`]);
   else if (!node) groups.unshift([['node'], `The user turned off JavaScript (Settings → Running code). ${run}`]);
+  if (!python) {
+    const off = languages.length ? 'The user turned off Python, which it runs on (Settings → Running code), so Blender and bpy are not available.' : 'The user turned off running code (Settings → Running code), so Blender and bpy are not available.';
+    groups.unshift([['blender'], `${off}${node ? " A 3D model can be made in node: build it with three (import * as THREE from 'three') and write a .glb with its GLTFExporter (import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js')." : ''}`]);
+  }
   return Object.fromEntries(groups.flatMap(([names, next]) => names.map((n) => [n, `${lead} ${next}`])));
 }
 

@@ -22,6 +22,7 @@ export function factorySettings(empty: boolean): Blend {
   b.newMaterial('Dots Stroke');
   const mat = b.newMaterial('Material');
   const bm = new BMesh();
+  bm.uvLayers.push('UVMap');
   createCube(bm, identity(), 2, true);
   const me: Mesh = b.newMesh('Cube');
   me.data = bm.toMesh();

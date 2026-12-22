@@ -1,6 +1,7 @@
 // A mesh as Blender keeps one: vertices, edges, and faces (polygons) as runs of corners (loops), with the face
 // attributes the survey's scripts touch (sharp_face, material_index) and UV maps on the corners
-import { add, angle, at, cross, f32, normalize, sub, transformPoint, normalMatrix, transformDir, type Mat4, type Vec3 } from './math';
+import type { ColorAttribute } from './colors';
+import { add, angle, at, cross, dot, f32, f32v, normalize, sub, transformPoint, normalMatrix, transformDir, type Mat4, type Vec3 } from './math';
 
 /** One number for the edge between two vertices, whichever comes first */
 export const edgeKey = (a: number, b: number): number => (a < b ? a * 0x4000000 + b : b * 0x4000000 + a);
@@ -29,6 +30,9 @@ export class MeshData {
   sharpEdge: boolean[] = [];
   uvLayers: UvLayer[] = [];
   activeUv = 0;
+  colors: ColorAttribute[] = [];
+  activeColor = 0;
+  renderColor = 0;
   /** Custom normals, three numbers per corner (an imported mesh has them); empty when there are none */
   customNormals: number[] = [];
   /** What is selected, per vertex, edge and face; none: all of it, as a new primitive has it */
@@ -68,6 +72,9 @@ export class MeshData {
     m.sharpEdge = [...this.sharpEdge];
     m.uvLayers = this.uvLayers.map((l) => ({ name: l.name, uv: [...l.uv] }));
     m.activeUv = this.activeUv;
+    m.colors = this.colors.map((c) => ({ ...c, v: [...c.v] }));
+    m.activeColor = this.activeColor;
+    m.renderColor = this.renderColor;
     m.customNormals = [...this.customNormals];
     if (this.select) m.select = { vert: [...this.select.vert], edge: [...this.select.edge], face: [...this.select.face] };
     return m;
@@ -83,6 +90,12 @@ export class MeshData {
       this.materialIndex.push(0);
     }
     for (const l of this.uvLayers) while (l.uv.length < this.loopVert.length * 2) l.uv.push(0);
+    this.fitColors();
+  }
+
+  /** Gives the vertices and corners added to the mesh a color of zeros in every attribute, as Blender does */
+  fitColors(): void {
+    for (const c of this.colors) while (c.v.length < (c.domain === 'POINT' ? this.vertCount : this.loopCount) * 4) c.v.push(0);
   }
 
   /** The edges the faces need that are not there yet, added after the existing ones (Mesh.update(calc_edges=True)) */
@@ -230,6 +243,34 @@ export class MeshData {
     return out;
   }
 
+  /**
+   * Smooths all faces and marks the edges sharp whose first two faces meet at more than an angle; edges marked before
+   * keep their mark when asked. No angle at all is flat shading
+   */
+  sharpenByAngle(angle: number, keep = false): void {
+    this.sharpFace = this.sharpFace.map(() => angle <= 0);
+    const before = this.sharpEdge;
+    this.sharpEdge = before.map((x) => keep && x);
+    if (angle <= 0 || angle >= f32(Math.PI)) return;
+    const limit = f32(Math.cos(angle));
+    const meets = new Map<number, Vec3[]>();
+    for (let f = 0; f < this.faceCount; f++) {
+      const n = f32v(this.faceNormal(f));
+      const vs = this.faceVerts(f);
+      vs.forEach((a, i) => {
+        const b = at(vs, (i + 1) % vs.length);
+        const key = edgeKey(a, b);
+        const list = meets.get(key);
+        if (list) list.push(n);
+        else meets.set(key, [n]);
+      });
+    }
+    for (let e = 0; e < this.sharpEdge.length; e++) {
+      const [p, q] = meets.get(edgeKey(at(this.edges, e * 2), at(this.edges, e * 2 + 1))) ?? [];
+      if (p && q && f32(dot(p, q)) < limit) this.sharpEdge[e] = true;
+    }
+  }
+
   /** Mesh.transform(matrix): every vertex moved by the matrix */
   transform(m: Mat4): void {
     for (let v = 0; v < this.vertCount; v++) this.setVert(v, transformPoint(m, this.vert(v)));
@@ -252,6 +293,11 @@ export class MeshData {
         for (let i = n - 1; i >= 1; i--) uv.push(at(l.uv, (s + i) * 2), at(l.uv, (s + i) * 2 + 1));
         for (let i = 0; i < uv.length; i++) l.uv[(s + 1) * 2 + i] = at(uv, i);
       }
+      for (const c of this.colors) {
+        if (c.domain === 'POINT') continue;
+        const old = c.v.slice(s * 4, (s + n) * 4);
+        for (let i = 4; i < old.length; i++) c.v[s * 4 + i] = at(old, (n - Math.floor(i / 4)) * 4 + (i % 4));
+      }
       if (this.customNormals.length) {
         const cn: number[] = [];
         for (let i = n - 1; i >= 1; i--) cn.push(...this.customNormals.slice((s + i) * 3, (s + i) * 3 + 3));
@@ -263,6 +309,12 @@ export class MeshData {
 
   /** Appends another mesh's geometry moved by a matrix, its material indices shifted through a map (join) */
   append(other: MeshData, m: Mat4, materialMap: number[]): void {
+    // Color attributes join by name, as UV maps do; both meshes have one on the same domain
+    for (const c of other.colors) if (!this.colors.some((x) => x.name === c.name)) this.colors.push({ ...c, v: Array.from({ length: (c.domain === 'POINT' ? this.vertCount : this.loopCount) * 4 }, () => 0) });
+    for (const c of this.colors) {
+      const src = other.colors.find((x) => x.name === c.name && x.domain === c.domain);
+      for (const x of src?.v ?? Array.from({ length: (c.domain === 'POINT' ? other.vertCount : other.loopCount) * 4 }, () => 0)) c.v.push(x);
+    }
     const base = this.vertCount;
     const loopBase = this.loopCount;
     // Custom normals join too: the mesh without them gives its own

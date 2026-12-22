@@ -3,6 +3,7 @@
 import { at } from './math';
 import { edgeKey, MeshData } from './mesh';
 import type { Settings } from './modifiers';
+import { isColorLayer } from './colors';
 import { unsupported } from './scene';
 
 /** A mesh as faces over points with values of one dimension (positions, or UVs) */
@@ -168,10 +169,11 @@ export function subsurf(me: MeshData, s: Settings): MeshData {
   if (levels <= 0 || !me.faceCount) return me;
   const simple = s.str('subdivision_type') === 'SIMPLE';
   const uvSmooth = s.str('uv_smooth');
-  if (!simple && uvSmooth !== 'PRESERVE_BOUNDARIES' && uvSmooth !== 'NONE' && me.uvLayers.length) throw unsupported(`SubsurfModifier.uv_smooth '${uvSmooth}'`, 'Use PRESERVE_BOUNDARIES or NONE.');
+  if (!simple && uvSmooth !== 'PRESERVE_BOUNDARIES' && uvSmooth !== 'NONE' && me.uvLayers.some((l) => !isColorLayer(l.name))) throw unsupported(`SubsurfModifier.uv_smooth '${uvSmooth}'`, 'Use PRESERVE_BOUNDARIES or NONE.');
   const useLimit = s.bool('use_limit_surface') && !simple;
   const pos: Rules = { linear: simple, linearBorder: false, keepCorners: s.str('boundary_smooth') === 'PRESERVE_CORNERS' };
-  const uvRules: Rules = { linear: simple || uvSmooth === 'NONE', linearBorder: true, keepCorners: true };
+  // Colors are carried as UV maps are, and never smoothed
+  const uvRules = me.uvLayers.map((l): Rules => ({ linear: simple || uvSmooth === 'NONE' || isColorLayer(l.name), linearBorder: true, keepCorners: true }));
   // A corner of an open mesh (a vertex of one face) smoothed and moved to the limit: OpenSubdiv evaluates it from its
   // patches, which this does not reproduce
   if (useLimit && !pos.keepCorners) {
@@ -188,11 +190,11 @@ export function subsurf(me: MeshData, s: Settings): MeshData {
   for (let i = 0; i < levels; i++) {
     const next = refine(g, pos);
     origin = g.faces.flatMap((f, fi) => f.map(() => at(origin, fi)));
-    uvs = uvs.map((u) => refine(u, uvRules));
+    uvs = uvs.map((u, k) => refine(u, uvRules[k] ?? pos));
     g = next;
   }
   const values = useLimit ? limit(g, pos) : g.values;
-  const uvValues = uvs.map((u) => (useLimit && !uvRules.linear ? limit(u, uvRules) : u.values));
+  const uvValues = uvs.map((u, k) => (useLimit && uvRules[k] && !uvRules[k].linear ? limit(u, uvRules[k]) : u.values));
   const out = new MeshData();
   for (const v of values) out.co.push(...v.map(Math.fround));
   g.faces.forEach((f, fi) => {

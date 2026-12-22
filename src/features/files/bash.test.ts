@@ -644,6 +644,8 @@ describe('missingCommands', () => {
     expect(node.perl).toMatch(/^not in this shell \(`help` lists what is\)\. For code, use node: JavaScript as Node runs it, with fs over these same files\.$/);
     expect(node.python3).toMatch(/The user turned off Python \(Settings → Running code\)\. For code, use node/);
     expect(node.node).toBeUndefined();
+    expect(node.blender).toMatch(/The user turned off Python, .* so Blender and bpy are not available\. .* in node: .*GLTFExporter/);
+    expect(on.blender).toBeUndefined();
     const python = missingCommands(['python'], true);
     expect(python.ruby).toMatch(/^not in this shell \(`help` lists what is\)\. For code, use python3\.$/);
     expect(python.node).toMatch(/The user turned off JavaScript \(Settings → Running code\)\. For code, use python3\.$/);
@@ -651,6 +653,7 @@ describe('missingCommands', () => {
     expect(python.python3).toBeUndefined();
     const off = missingCommands([], false);
     for (const name of ['python3', 'node']) expect(off[name]).toMatch(/The user turned off running code \(Settings → Running code\)\. Do it with the commands there are/);
+    expect(off.blender).toMatch(/Blender and bpy are not available\.$/);
     expect(off.pip).not.toMatch(/python3/);
   });
 });

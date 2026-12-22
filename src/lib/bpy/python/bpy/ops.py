@@ -1,5 +1,5 @@
 """bpy.ops: each operator call goes to the core with its keyword arguments, and returns Blender's result set"""
-from _bpy_rt import call, flush
+from _bpy_rt import _floats, call, flush
 
 _EXEC = ("EXEC_DEFAULT", "INVOKE_DEFAULT", "EXEC_REGION_WIN", "INVOKE_REGION_WIN", "EXEC_AREA", "INVOKE_AREA", "EXEC_SCREEN", "INVOKE_SCREEN")
 
@@ -45,7 +45,7 @@ class _Op:
                 raise ValueError(f"bpy.ops.{self._id}(): expected an execution context string or keyword arguments")
         if self._id in _READS:
             kw = dict(kw, _files=_read_files(kw.get("filepath", "")))
-        result = call("op", self._id, kw)
+        result = call("op", self._id, _floats(kw))
         flush()
         return set(result)
 

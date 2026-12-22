@@ -19,10 +19,10 @@ export class BpyError extends Error {
 /** What is not supported: it fails at once, naming what and what to use instead */
 export const unsupported = (what: string, instead: string): BpyError => new BpyError('NotImplementedError', `${what} is not supported by this bpy (Blender 5.3 compatible). ${instead}`);
 
-export type IdKind = 'objects' | 'meshes' | 'curves' | 'materials' | 'cameras' | 'lights' | 'worlds' | 'collections' | 'scenes';
+export type IdKind = 'objects' | 'actions' | 'images' | 'meshes' | 'curves' | 'materials' | 'cameras' | 'lights' | 'worlds' | 'collections' | 'scenes';
 
 /** Blender's name for each kind */
-export const ID_TYPES: Record<IdKind, string> = { objects: 'Object', meshes: 'Mesh', curves: 'Curve', materials: 'Material', cameras: 'Camera', lights: 'Light', worlds: 'World', collections: 'Collection', scenes: 'Scene' };
+export const ID_TYPES: Record<IdKind, string> = { objects: 'Object', actions: 'Action', images: 'Image', meshes: 'Mesh', curves: 'Curve', materials: 'Material', cameras: 'Camera', lights: 'Light', worlds: 'World', collections: 'Collection', scenes: 'Scene' };
 export const isIdKind = (k: string): k is IdKind => Object.hasOwn(ID_TYPES, k);
 
 export abstract class ID {
@@ -81,6 +81,33 @@ export class Curve extends ID {
   materials: (Material | null)[] = [];
 }
 
+/** A picture made by the script: 8 bits a channel, the bottom row first, red, green, blue and alpha */
+export class Image extends ID {
+  readonly kind = 'images';
+  width = 0;
+  height = 0;
+  /** Whether its alpha is written to the file */
+  alpha = false;
+  pixels = new Uint8Array();
+  colorspace: 'sRGB' | 'Non-Color' = 'sRGB';
+  /** The pixels as pack() keeps them */
+  packed?: Uint8Array;
+  /** Whether they were written after that */
+  dirty = false;
+
+  /** Reads its pixels again, as Blender does for a copy or another color space: what is not packed is lost */
+  reload(): void {
+    this.dirty = false;
+    this.pixels = this.packed?.slice() ?? new Uint8Array(this.width * this.height * 4).map((_, i) => (i % 4 === 3 ? 255 : 0));
+  }
+
+  /** The pixels as Blender's exporter writes them to a file: without alpha, those not packed are darkened by theirs */
+  written(): Uint8Array {
+    if (this.packed && !this.dirty) return this.packed;
+    return this.alpha ? this.pixels : this.pixels.map((x, i) => Math.floor((x * (this.pixels[i | 3] ?? 255)) / 255));
+  }
+}
+
 export type SocketValue = number | boolean | number[] | string;
 
 /** A socket of a node type: its name, identifier, Blender's socket type, its default and whether it is off */
@@ -112,9 +139,12 @@ export interface RampStop {
 export class ShaderNode {
   inputs = new Map<string, SocketValue>();
   props = new Map<string, unknown>();
+  /** The outputs given a value: an RGB or Value node's */
+  outputs = new Map<string, SocketValue>();
   /** A Color Ramp node's stops, with its interpolation */
   ramp: { stops: RampStop[]; interpolation: string; colorMode: string } | undefined;
   location: [number, number] = [0, 0];
+  label = '';
   name: string;
   readonly idname: string;
   readonly kind: ShaderNodeType;
@@ -127,6 +157,9 @@ export class ShaderNode {
     for (const s of kind.inputs) if (s.d !== undefined) this.inputs.set(s.id, typeof s.d === 'number' ? f32(s.d) : Array.isArray(s.d) ? f32v(s.d) : s.d);
     for (const [k, p] of Object.entries(kind.props)) this.props.set(k, typeof p.d === 'number' && p.t === 'float' ? f32(p.d) : p.d);
     if (idname === 'ShaderNodeValToRGB') this.ramp = { stops: [{ position: 0, color: [0, 0, 0, 1] }, { position: 1, color: [1, 1, 1, 1] }], interpolation: 'LINEAR', colorMode: 'RGB' };
+  }
+  outputValue(id: string): SocketValue | undefined {
+    return this.outputs.get(id) ?? this.kind.outputs.find((o) => o.id === id)?.d;
   }
 }
 
@@ -147,7 +180,6 @@ export class Material extends ID {
   metallic = 0;
   roughness = f32(0.4);
   useBackfaceCulling = false;
-  blendMethod = 'HASHED';
   surfaceRenderMethod = 'DITHERED';
   nodes: ShaderNode[] = [];
   /** The links of the tree: so far only the default BSDF → Material Output */
@@ -185,6 +217,7 @@ export class Camera extends ID {
   orthoScale = f32(7.314285755157471);
   shiftX = 0;
   shiftY = 0;
+  lensUnit = 'MILLIMETERS';
   /** The field of view the lens gives across the sensor's fitted side (Camera.angle) */
   get angle(): number {
     const sensor = this.sensorFit === 'VERTICAL' ? this.sensorHeight : this.sensorWidth;
@@ -264,6 +297,48 @@ export interface Modifier {
   settings: Map<string, unknown>;
 }
 
+/** How an empty is drawn in Blender's window */
+export const EMPTY_TYPES = ['PLAIN_AXES', 'ARROWS', 'SINGLE_ARROW', 'CIRCLE', 'CUBE', 'SPHERE', 'CONE', 'IMAGE'] as const;
+
+export type Interpolation = 'CONSTANT' | 'LINEAR' | 'BEZIER';
+/** A key of an F-curve: its value, and how the curve runs on to the next */
+export interface Key {
+  frame: number;
+  value: number;
+  interpolation: Interpolation;
+}
+export const CYCLE_MODES = ['NONE', 'REPEAT', 'REPEAT_OFFSET', 'MIRROR'] as const;
+export interface Cycles {
+  before: (typeof CYCLE_MODES)[number];
+  after: (typeof CYCLE_MODES)[number];
+  timesBefore: number;
+  timesAfter: number;
+}
+/** One number of a property over time */
+export interface FCurve {
+  path: string;
+  index: number;
+  keys: Key[];
+  /** Keys were moved since their handles were last worked out: Blender leaves those where they were until update() */
+  loose?: boolean;
+  /** Its Cycles modifier: how it goes on outside its keys, and how many times (0: for ever) */
+  cycles?: Cycles;
+}
+/** What one object runs of an action */
+export interface ActionSlot {
+  handle: number;
+  name: string;
+  /** Its curves in the action's strip (a channelbag); null until there is one */
+  curves: FCurve[] | null;
+}
+export class Action extends ID {
+  readonly kind = 'actions';
+  slots: ActionSlot[] = [];
+  /** The name of its one layer, and whether that has its strip */
+  layer: string | null = null;
+  strip = false;
+}
+
 export class Obj extends ID {
   readonly kind = 'objects';
   location: Vec3 = [0, 0, 0];
@@ -285,6 +360,10 @@ export class Obj extends ID {
   slotMaterial: (Material | null)[] = [];
   activeMaterialIndex = 0;
   displayType = 'TEXTURED';
+  emptyDisplayType: (typeof EMPTY_TYPES)[number] = 'PLAIN_AXES';
+  emptyDisplaySize = 1;
+  /** The action it runs, the handle of its slot (0: none), and the name of the slot it had last */
+  animation: { action: Action | null; slot: number; last?: string } | null = null;
   data: ObjectData;
   constructor(data: ObjectData) {
     super();
@@ -364,6 +443,11 @@ export class Scene extends ID {
   frameCurrent = 1;
   frameStart = 1;
   frameEnd = 250;
+  frameStep = 1;
+  /** What the frame has beyond its whole number */
+  subframe = 0;
+  fps = 24;
+  fpsBase = 1;
   engine = 'BLENDER_EEVEE';
   unitScale = 1;
   unitSystem = 'METRIC';
@@ -388,6 +472,7 @@ export function copyInto<T extends ID>(from: T, to: T): T {
   const copy = (v: unknown): unknown => {
     if (typeof v !== 'object' || v === null || v instanceof ID || shared.has(v)) return v;
     if (copies.has(v)) return copies.get(v);
+    if (v instanceof Uint8Array) return v.slice();
     if (Array.isArray(v)) return v.map(copy);
     if (v instanceof Map) return new Map([...v].map(([k, x]) => [k, copy(x)]));
     const c = {};
@@ -411,6 +496,8 @@ export class Blend {
   objects: Obj[] = [];
   meshes: Mesh[] = [];
   curves: Curve[] = [];
+  images: Image[] = [];
+  actions: Action[] = [];
   materials: Material[] = [];
   cameras: Camera[] = [];
   lights: Light[] = [];
@@ -420,6 +507,8 @@ export class Blend {
   scene: Scene;
   viewLayer = new ViewLayer();
   mode: 'OBJECT' | 'EDIT' = 'OBJECT';
+  /** The frame was set, or a curve changed, since the objects were last put where their curves have them */
+  stale = false;
   /** The 3D cursor, where new objects go */
   cursor: Vec3 = [0, 0, 0];
   /** The collection new objects go in: the active one */
@@ -471,6 +560,12 @@ export class Blend {
   }
   newCurve(name: string): Curve {
     return this.add(new Curve(), name);
+  }
+  newImage(name: string): Image {
+    return this.add(new Image(), name);
+  }
+  newAction(name: string): Action {
+    return this.add(new Action(), name);
   }
   newMaterial(name: string): Material {
     return this.add(new Material(), name);
@@ -563,6 +658,10 @@ export class Blend {
     } else if (id instanceof Material) {
       for (const m of [...this.meshes, ...this.curves]) m.materials = m.materials.map((x) => (x === id ? null : x));
       for (const o of this.objects) o.slotMaterial = o.slotMaterial.map((x) => (x === id ? null : x));
+    } else if (id instanceof Image) {
+      for (const n of this.shaderNodes()) if (n.props.get('image') === id) n.props.set('image', null);
+    } else if (id instanceof Action) {
+      for (const o of this.objects) if (o.animation?.action === id) o.animation = { ...o.animation, action: null, slot: 0 };
     } else if (id instanceof World) {
       if (this.scene.world === id) this.scene.world = null;
     } else if (id instanceof Collection) {
@@ -571,11 +670,17 @@ export class Blend {
     }
   }
 
+  private shaderNodes(): ShaderNode[] {
+    return [...this.materials, ...this.worlds].flatMap((t) => t.nodes);
+  }
+
   /** How many users an ID has, as Blender counts them for the cases scripts read */
   users(id: ID): number {
     if (id instanceof Mesh || id instanceof Curve || id instanceof Camera || id instanceof Light) return this.objects.filter((o) => o.data === id).length + (id.useFakeUser ? 1 : 0);
     if (id instanceof Material) return [...this.meshes, ...this.curves].reduce((n, m) => n + m.materials.filter((x) => x === id).length, 0) + this.objects.reduce((n, o) => n + o.slotMaterial.filter((x) => x === id).length, 0) + (id.useFakeUser ? 1 : 0);
     if (id instanceof Obj) return [this.scene.collection, ...this.collections].filter((c) => c.objects.includes(id)).length;
+    if (id instanceof Image) return this.shaderNodes().filter((n) => n.props.get('image') === id).length + (id.useFakeUser ? 1 : 0);
+    if (id instanceof Action) return this.objects.filter((o) => o.animation?.action === id).length + (id.useFakeUser ? 1 : 0);
     if (id instanceof World) return this.scene.world === id ? 1 : 0;
     if (id instanceof Collection) return [this.scene.collection, ...this.collections].filter((c) => c.children.includes(id)).length;
     return 1;

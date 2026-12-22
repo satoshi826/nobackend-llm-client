@@ -36,7 +36,7 @@ export const t = defineMessages(
     'pageApi.description': 'モデルを使うページ（会話するキャラクター、文章を作るツールなど）や、自分のファイルを読み書きするページを作るときに使う。ページから window.nbl でモデルとサイトのファイルを使える。',
 
     // ---- Built-in skill: 3d ----
-    '3d.description': '3D のモデルやシーン（.glb、.gltf）を作る・直すときに使う。物、製品の写真、部屋、3D ゲームの舞台など。ユーザーがシーンエディタで同じファイルを直せるようにするための決まりと、作り方、確かめ方、描き方。',
+    '3d.description': '3D のモデルやシーンのファイル（.glb、.gltf）を作る・直すときに使う。1 つのモデル、製品の写真、部屋、画像に合わせたモデルなど。ユーザーがシーンエディタで同じファイルを直せるようにするための決まりと、作り方、確かめ方、描き方。',
   },
   {
     en: {
@@ -67,7 +67,7 @@ export const t = defineMessages(
 
       'pageApi.description': 'Use when making a page that uses the model (a character to talk with, a writing tool) or reads and writes its own files. Through window.nbl a page uses the model and its site\'s files.',
 
-      '3d.description': 'Use when making or changing 3D models and scenes (.glb, .gltf): an object, a product still, a room, a 3D game\'s world. The conventions that let the user change the same files in the scene editor, and how to build, check and render them.',
+      '3d.description': 'Use when making or changing 3D model and scene files (.glb, .gltf): a single model, a product still, a room, a model that matches a picture. The conventions that let the user change the same files in the scene editor, and how to build, check and render them.',
     },
     zh: {
       'validate.nameRequired': '请输入名称。',
@@ -97,7 +97,7 @@ export const t = defineMessages(
 
       'pageApi.description': '在制作使用模型的页面（可以对话的角色、写作工具等）或读写自身文件的页面时使用。页面通过 window.nbl 使用模型和站点的文件。',
 
-      '3d.description': '在制作或修改 3D 模型和场景（.glb、.gltf）时使用：一个物体、产品照片、房间、3D 游戏的场景等。让用户能在场景编辑器中修改同样文件的约定，以及如何构建、检查和渲染它们。',
+      '3d.description': '在制作或修改 3D 模型和场景文件（.glb、.gltf）时使用：单个模型、产品照片、房间、与图片一致的模型等。让用户能在场景编辑器中修改同样文件的约定，以及如何构建、检查和渲染它们。',
     }
   }
 );

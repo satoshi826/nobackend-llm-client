@@ -118,6 +118,7 @@ export function exportOp(s: Session, a: OpArgs): string[] {
   s.messages.push(...exportWarnings(s, opt, evaluate), ...evalNotes);
   for (const f of files) s.written.push({ path: f.suffix ? path.replace(/\.[^./]*$/, '') + f.suffix : path, bytes: f.bytes });
   evalNotes.clear();
+  s.exported.push(path);
   return ['FINISHED'];
 }
 

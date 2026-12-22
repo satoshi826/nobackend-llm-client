@@ -22,6 +22,9 @@ interface MathValue {
   order?: string;
 }
 
+/** Methods scripts look at the result with, which change nothing a file holds */
+const READS = new Set(['evaluated_get', 'to_mesh', 'to_mesh_clear', 'free', 'select_get', 'hide_get', 'visible_get', 'calc_loop_triangles', 'calc_volume', 'calc_area', 'calc_length', 'calc_center_median', 'calc_center_bounds', 'evaluate', 'range']);
+
 export class Session {
   blend: Blend = factorySettings(false);
   /** Files written by export_scene.gltf and save_mainfile, for the host to put where they go */
@@ -29,6 +32,8 @@ export class Session {
   /** The file the session was opened from (save_mainfile writes it) */
   mainfile = '';
   dirty = false;
+  /** The files export_scene.gltf wrote since the last change: what they hold is not lost */
+  exported: string[] = [];
   /** Lines for the script's output: what an operator could not do in full (Blender prints these as warnings) */
   messages: string[] = [];
   /** What evaluated_depsgraph_get gives: one for the session */
@@ -130,6 +135,8 @@ export class Session {
         const type = str(a0, 'name');
         throw isBlenderType(type) ? unsupported(`bpy.types.${type}`, 'Nothing here is of this type.') : new BpyError('AttributeError', `module 'bpy.types' has no attribute '${type}'`);
       }
+      case 'exported':
+        return this.exported;
       case 'scene_summary':
         return sceneSummary(this, this.wrote);
       case 'take_messages': {
@@ -161,7 +168,9 @@ export class Session {
     const run = this.struct(ref).methods?.[name];
     if (!run) throw this.missing(ref, target, name);
     const out = run(target, args.map((a) => this.arg(a)), Object.fromEntries(Object.entries(kw).map(([k, v]) => [k, this.arg(v)])));
+    const { exported } = this;
     this.touch();
+    if (READS.has(name)) this.exported = exported;
     return out;
   }
   /** The error for a name the type has not here, which may have others */
@@ -260,6 +269,7 @@ export class Session {
   /** The data may have changed: the file is not saved, and what was worked out from it no longer holds */
   touch(): void {
     this.dirty = true;
+    this.exported = [];
     this.normals.clear();
   }
 

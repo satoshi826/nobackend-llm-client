@@ -8,6 +8,7 @@ import {
   registerComposerAddon,
   registerConnectionFeature,
   registerSettingsTab,
+  registerTaskView,
   registerToolView,
   registerUserMessageExtra
 } from '../../components/extensions';
@@ -29,7 +30,7 @@ import { parseImageToolDetails } from './image/tool-details';
 import { imageSettings } from './image/settings';
 import { imageCount, t as ti } from './image/messages';
 import { t as tv } from './video/messages';
-import { IMAGE_PROVIDERS, imageProviderReady, VIDEO_PROVIDERS, videoProviderReady } from './state';
+import { IMAGE_PROVIDERS, imageProviderReady, VIDEO_PROVIDERS, VIDEO_TASK, videoProviderReady } from './state';
 import { lazyPart, loadRuntime, runtime } from './lazy';
 import { isOneOf } from '../../lib/parse';
 
@@ -52,6 +53,14 @@ registerAssistantExtra({ id: 'images', Component: ImageAnswer, owns: (m) => !!m.
 registerAssistantExtra({ id: 'video', Component: VideoAnswer, owns: (m) => !!m.video, Footer: VideoFooter });
 // Images a chat model put in its reply (native image output; stored by state/media.ts)
 registerAssistantExtra({ id: 'reply-images', Component: ReplyImages });
+registerTaskView({
+  kind: VIDEO_TASK,
+  icon: 'video',
+  label: () => tv('task.label'),
+  doing: () => tv('answer.making'),
+  summary: ({ video: v }) => (v ? tv('task.summary', { model: runtime.value?.videoModelOf(v.params.providerId, v.params.model)?.name ?? v.params.model, prompt: v.params.prompt }) : ''),
+  stopNote: (x) => (x.video?.sent ? tv('task.stopNote') : undefined)
+});
 registerUserMessageExtra(UserMediaRequest);
 registerToolView({
   names: [GENERATE_IMAGE],
@@ -81,7 +90,7 @@ registerUserRequestHandler({
 registerUserRequestHandler({
   id: 'video',
   matches: (m) => !!m.videoRequest,
-  run: async (convId, userMsgId) => (await loadRuntime()).runVideoJob(convId, userMsgId),
+  run: async (convId, userMsgId) => (await loadRuntime()).startVideo(convId, userMsgId),
   ready: (m) => !!m.videoRequest && videoProviderReady(m.videoRequest.providerId),
   edit: (orig, text) => (orig.videoRequest ? { videoRequest: { ...orig.videoRequest, prompt: text } } : undefined)
 });
@@ -93,6 +102,8 @@ registerMessageTransform(imageNote);
 // tool descriptions)
 registerMessageTransform((m: MessageRecord, parts: Part[]): Part[] => {
   if (m.role !== 'assistant' || !m.video) return parts;
+  // A task's is the same however it ended: what was sent once stays
+  if (m.task) return [{ type: 'text', text: `[Video task ${m.task.n} started here: ${m.video.params.prompt.slice(0, 200)}]` }];
   if (m.status !== 'done') return [];
   const prompt = m.video.params.prompt.slice(0, 200);
   return [{ type: 'text', text: m.parts.some((p) => p.type === 'file') ? `[Made a video: ${prompt}]` : `[The video made here was deleted: ${prompt}]` }];

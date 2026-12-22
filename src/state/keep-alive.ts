@@ -1,4 +1,4 @@
-// Settings → Chat "Keep answering in the background" (off by default): while an answer runs, near-silent audio plays,
+// Settings → Chat "Keep answering in the background" (off by default): while an answer or a task runs, near-silent audio plays,
 // so a phone's browser treats the app as playing media and does not pause it, and the media session it shows (the
 // notification shade, the lock screen) says what the app is doing
 import { computed, effect } from '@preact/signals';
@@ -6,6 +6,7 @@ import { platform } from '#platform';
 import { runs } from './runs';
 import { pendingApprovals } from './approvals';
 import { pendingQuestions } from './questions';
+import { activeTasks } from './tasks';
 import { settings } from './settings';
 import { conversations, currentId } from './conversations';
 import { t } from './messages';
@@ -19,14 +20,18 @@ export const keepAliveOffered = platform.pausedInBackground && typeof matchMedia
 /**
  * What the media session shows while the audio plays: the title of the conversation answered (the open one when it
  * runs). Null while nothing needs the app kept alive: no
- * run, or every run waiting for the user's approval or answer (one at a time each), which sends nothing meanwhile
+ * run, or every run waiting for the user's approval or answer (one at a time each), which sends nothing meanwhile; and no task
  */
-const playing = computed((): { title: string } | null => {
+const playing = computed((): { what: string; title: string } | null => {
   if (!keepAliveOffered || !settings.value.keepAnswering) return null;
   const running = [...runs.value.keys()];
-  if (running.length <= Object.keys(pendingApprovals.value).length + Object.keys(pendingQuestions.value).length) return null;
+  const titleOf = (id: string | undefined) => conversations.value.find((c) => c.id === id)?.title ?? '';
+  if (running.length <= Object.keys(pendingApprovals.value).length + Object.keys(pendingQuestions.value).length) {
+    const task = activeTasks.value.find((x) => x.startedAt !== undefined);
+    return task ? { what: t('keepAlive.task'), title: titleOf(task.conversationId) } : null;
+  }
   const id = currentId.value && running.includes(currentId.value) ? currentId.value : running[0];
-  return { title: conversations.value.find((c) => c.id === id)?.title ?? '' };
+  return { what: t('keepAlive.writing'), title: titleOf(id) };
 });
 
 /**
@@ -57,7 +62,7 @@ export function quietWav(): Blob {
 
 let audio: HTMLAudioElement | undefined;
 
-function play(title: string) {
+function play({ what, title }: { what: string; title: string }) {
   if (!audio) {
     audio = new Audio(URL.createObjectURL(quietWav()));
     audio.loop = true;
@@ -65,7 +70,7 @@ function play(title: string) {
   // Refused without the user's activation (a run they did not start): the app is then paused as it would be
   if (audio.paused) audio.play().catch(() => {});
   if (!('mediaSession' in navigator)) return;
-  navigator.mediaSession.metadata = new MediaMetadata({ title: t('keepAlive.writing'), artist: title });
+  navigator.mediaSession.metadata = new MediaMetadata({ title: what, artist: title });
   navigator.mediaSession.playbackState = 'playing';
 }
 
@@ -81,7 +86,7 @@ function stop() {
 export function keepAliveWhileRunning() {
   effect(() => {
     const now = playing.value;
-    if (now) play(now.title);
+    if (now) play(now);
     else stop();
   });
 }

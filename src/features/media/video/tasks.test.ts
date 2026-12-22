@@ -1,0 +1,258 @@
+// @vitest-environment jsdom
+// A video's task from its start to its end, the app closed at each step of it: each `open` is the app started again on
+// the same database, with whatever the one before it was doing left hanging
+import 'fake-indexeddb/auto';
+import { Blob as StoredBlob } from 'node:buffer';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Conversation, MessageRecord } from '../../../lib/db/schema';
+import type { VideoDone, VideoWaiting } from './providers/types';
+import type { VideoJob, VideoResult } from '../records';
+
+// jsdom's Blob cannot be stored
+vi.stubGlobal('Blob', StoredBlob);
+/** The app's code is loaded anew each time it is opened */
+const WAIT = { timeout: 15_000 };
+vi.setConfig({ testTimeout: 30_000 });
+
+const never = () => new Promise<never>(() => {});
+const mp4 = () => new Blob(['film'], { type: 'video/mp4' });
+
+/** The provider: what it was asked for, and how it answers */
+const provider = vi.hoisted((): { asked: string[]; quote(): Promise<number | undefined>; start(): Promise<VideoJob | VideoDone>; check(): Promise<VideoDone | VideoWaiting> } => ({
+  asked: [],
+  quote: async () => 0.2,
+  start: async () => ({ id: 'job-1' }),
+  check: async () => ({})
+}));
+vi.mock('./providers/venice', () => ({
+  veniceVideoProvider: {
+    params: {},
+    listModels: async () => [{ providerId: 'venice', id: 'm', name: 'M', privacy: 'private', input: 'text', durations: [5], resolutions: [], aspects: [], audio: 'none' }],
+    quoteIsPrice: true,
+    pollSeconds: 0.01,
+    quote: () => (provider.asked.push('quote'), provider.quote()),
+    start: () => (provider.asked.push('start'), provider.start()),
+    check: () => (provider.asked.push('check'), provider.check()),
+    privacyLabel: () => ({ tone: 'green', label: '', title: '' })
+  }
+}));
+vi.mock('./poster', () => ({ posterOf: async () => ({ poster: null, width: 160, height: 90 }) }));
+
+const conversation: Conversation = { id: 'c', title: 'c', createdAt: 1, updatedAt: 1, currentLeafId: 'q', providerId: 'venice', modelId: 'm', pinned: 0, tags: [] };
+const question: MessageRecord = { id: 'q', conversationId: 'c', parentId: null, role: 'user', parts: [{ type: 'text', text: 'the sea' }], createdAt: 1, status: 'done', videoRequest: { providerId: 'venice', model: 'm', prompt: 'the sea', duration: 5 } };
+
+/** The app started on the database as it is (locked: with no key that can be used) */
+async function open({ locked = false } = {}) {
+  vi.resetModules();
+  const { keyInfos } = await import('../../../state/keys');
+  const { settings, DEFAULT_SETTINGS } = await import('../../../state/settings');
+  settings.value = { ...DEFAULT_SETTINGS, enabledProviders: ['venice'] };
+  const key = { venice: { present: true } };
+  keyInfos.value = locked ? {} : key;
+  const repo = await import('../../../lib/db/repo');
+  const schema = await import('../../../lib/db/schema');
+  const files = await import('../../../lib/db/files');
+  const conv = await import('../../../state/conversations');
+  const tasks = await import('../../../state/tasks');
+  await import('../state');
+  const video = await import('./state');
+  await conv.loadConversations();
+  await (await import('../../../state/lifecycle')).loadLaterData();
+  const cards = async () => (await repo.listMessages('c')).filter((m) => m.role === 'assistant').sort((a, b) => a.createdAt - b.createdAt);
+  return {
+    repo, files, conv, tasks, video, cards,
+    db: schema.db(),
+    unlock: () => (keyInfos.value = key),
+    start: async () => {
+      await conv.openConversation('c');
+      await video.startVideo('c', 'q');
+    },
+    card: async () => (await cards()).at(-1)!,
+    ended: (how: string) => vi.waitFor(async () => expect((await cards()).at(-1)?.task?.ended?.how).toBe(how), WAIT),
+    asked: (what: string) => vi.waitFor(() => expect(provider.asked).toContain(what), WAIT)
+  };
+}
+
+beforeEach(async () => {
+  Object.assign(provider, { asked: [], quote: async () => 0.2, start: async () => ({ id: 'job-1' }), check: async () => ({ video: mp4() }) });
+  const { db } = await import('../../../lib/db/schema');
+  await Promise.all(db().tables.map((t) => t.clear()));
+  await db().conversations.put(conversation);
+  await db().messages.put(question);
+});
+
+describe('a video task', () => {
+  it('ends with its file, its cost and its card, and leaves no row', async () => {
+    const app = await open();
+    await app.start();
+    await app.ended('done');
+    const card = await app.card();
+    expect(card).toMatchObject({ status: 'done', task: { n: 1 }, video: { params: { prompt: 'the sea' }, costUsd: 0.2 }, parts: [{ type: 'file', mimeType: 'video/mp4', width: 160 }] });
+    expect(card.video?.job).toBeUndefined();
+    expect(await app.db.tasks.count()).toBe(0);
+    expect((await app.db.usage.toArray()).map((u) => [u.id, u.costUsd])).toEqual([[card.task!.id, 0.2]]);
+    expect(app.conv.conversations.value[0]?.currentLeafId).toBe(card.id);
+  });
+
+  it('leaves the conversation free to write in while it runs', async () => {
+    provider.check = async () => ({ progress: 0.5 });
+    const app = await open();
+    await app.start();
+    await vi.waitFor(() => expect([...app.tasks.taskProgress.value.values()]).toEqual([0.5]), WAIT);
+    expect((await import('../../../state/runs')).runs.value.size).toBe(0);
+  });
+
+  it('closed before the provider was asked: it is asked for once the app is open again', async () => {
+    provider.quote = never;
+    const app = await open();
+    await app.start();
+    await app.asked('quote');
+    provider.quote = async () => 0.2;
+    const again = await open();
+    await again.ended('done');
+    expect(provider.asked.filter((x) => x === 'start')).toHaveLength(1);
+  });
+
+  it('closed between asking and its job: lost, said to be asked for, and not asked for again', async () => {
+    provider.start = never;
+    const app = await open();
+    await app.start();
+    await app.asked('start');
+    const again = await open();
+    await again.ended('lost');
+    expect(await again.card()).toMatchObject({ video: { sent: true }, parts: [] });
+    expect(await again.db.tasks.count()).toBe(0);
+    expect(provider.asked.filter((x) => x === 'start')).toHaveLength(1);
+  });
+
+  it('closed while the job runs: it is waited for again', async () => {
+    provider.check = never;
+    const app = await open();
+    await app.start();
+    await app.asked('check');
+    provider.check = async () => ({ video: mp4() });
+    const again = await open();
+    await again.ended('done');
+    expect(provider.asked.filter((x) => x === 'start')).toHaveLength(1);
+  });
+
+  it('closed once its file is stored: done, with nothing asked and its cost counted once', async () => {
+    provider.check = never;
+    const app = await open();
+    await app.start();
+    await app.asked('check');
+    const [row] = await app.db.tasks.toArray();
+    await app.files.storeBytes({ id: row!.fileId, conversationId: 'c', messageId: row!.messageId, mime: 'video/mp4', origin: { kind: 'made' } }, mp4(), false);
+    await app.db.usage.put({ id: row!.id, at: 1, providerId: 'venice', model: 'm', kind: 'video', inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, reasoningTokens: 0, costUsd: 0.2 });
+    provider.asked = [];
+    const again = await open();
+    await again.ended('done');
+    expect((await again.card()).parts).toMatchObject([{ type: 'file', fileId: row!.fileId }]);
+    expect(provider.asked).toEqual([]);
+    expect(await again.db.usage.count()).toBe(1);
+  });
+
+  it('waits for its key after a reload', async () => {
+    provider.check = never;
+    const app = await open();
+    await app.start();
+    await app.asked('check');
+    provider.check = async () => ({ video: mp4() });
+    const again = await open({ locked: true });
+    expect(again.tasks.activeTasks.value).toHaveLength(1);
+    expect((await again.card()).task?.ended).toBeUndefined();
+    again.unlock();
+    await again.ended('done');
+  });
+
+  it('stopped while its job runs: it is waited for again under its number', async () => {
+    provider.check = async () => ({});
+    const app = await open();
+    await app.start();
+    await app.asked('check');
+    await app.tasks.stopTask(app.tasks.activeTasks.value[0]!.id);
+    await app.ended('stopped');
+    const card = await app.card();
+    expect(card.video?.job).toEqual({ id: 'job-1' });
+    provider.check = async () => ({ video: mp4() });
+    await app.video.waitAgain(card.id);
+    await app.ended('done');
+    expect((await app.card()).task).toMatchObject({ id: card.task!.id, n: 1 });
+  });
+
+  it('failed by the provider: its card says why, with nothing to wait for', async () => {
+    const app = await open();
+    const { ProviderFailure } = await import('../../../lib/providers/errors');
+    provider.check = async () => {
+      throw new ProviderFailure({ kind: 'content-policy', message: 'refused', status: 422 });
+    };
+    await app.start();
+    await app.ended('failed');
+    expect((await app.card()).task?.ended?.error).toMatchObject({ kind: 'content-policy', message: 'refused' });
+    expect((await app.card()).video?.job).toBeUndefined();
+  });
+
+  it('made again while the first is made: a second one beside it, with its own number', async () => {
+    provider.check = async () => ({});
+    const app = await open();
+    await app.start();
+    await app.start();
+    expect((await app.cards()).map((m) => [m.parentId, m.task?.n])).toEqual([['q', 1], ['q', 2]]);
+    expect(app.tasks.activeTasks.value).toHaveLength(2);
+    provider.check = async () => ({ video: mp4() });
+    await app.ended('done');
+  });
+
+  it('goes with its conversation, and writes nothing after it', async () => {
+    const late: ((d: VideoDone) => void)[] = [];
+    provider.check = () => new Promise((r) => late.push(r));
+    const app = await open();
+    await app.start();
+    await app.asked('check');
+    await app.conv.removeConversation('c', { beforeRemove: app.tasks.dropTasks });
+    late[0]?.({ video: mp4() });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(await Promise.all([app.db.tasks.count(), app.db.messages.count(), app.db.nodes.count(), app.db.usage.count()])).toEqual([0, 0, 0, 0]);
+  });
+
+  it('goes on in the tab that takes the data over, and the one it left writes nothing more', async () => {
+    const late: ((d: VideoDone) => void)[] = [];
+    provider.check = () => new Promise((r) => late.push(r));
+    const first = await open();
+    await first.start();
+    await first.asked('check');
+    first.tasks.dropTasks();
+    expect(first.tasks.activeTasks.value).toEqual([]);
+    late[0]?.({ video: mp4() });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(await Promise.all([first.db.tasks.count(), first.db.usage.count()])).toEqual([1, 0]);
+    provider.check = async () => ({ video: mp4() });
+    const second = await open();
+    await second.ended('done');
+    expect(await second.db.usage.count()).toBe(1);
+  });
+
+  it("a temporary chat's is kept in memory only", async () => {
+    const app = await open();
+    await app.repo.putConversation({ ...conversation, id: 't', temporary: true, currentLeafId: 'tq' });
+    await app.repo.putMessage({ ...question, id: 'tq', conversationId: 't' });
+    await app.conv.loadConversations();
+    await app.conv.openConversation('t');
+    await app.video.startVideo('t', 'tq');
+    expect(await app.db.tasks.count()).toBe(0);
+    await vi.waitFor(() => expect(app.conv.messages.value.at(-1)?.task?.ended?.how).toBe('done'), WAIT);
+    expect(await Promise.all([app.db.messages.where('conversationId').equals('t').count(), app.db.usage.count(), app.db.nodes.count()])).toEqual([0, 0, 0]);
+  });
+
+  it('takes over a video waited for before videos were tasks', async () => {
+    const { db } = await import('../../../lib/db/schema');
+    const video: VideoResult = { params: question.videoRequest!, job: { id: 'old' }, costUsd: 0.3 };
+    await db().messages.put({ id: 'a', conversationId: 'c', parentId: 'q', role: 'assistant', parts: [], createdAt: 2, status: 'streaming', video });
+    await db().settings.put({ key: 'video:pending', value: [{ convId: 'c', messageId: 'a' }] });
+    const app = await open();
+    await app.ended('done');
+    expect(await app.card()).toMatchObject({ id: 'a', status: 'done', task: { n: 1 }, video: { costUsd: 0.3 } });
+    expect(provider.asked).toEqual(['check']);
+    expect((await app.db.settings.get('video:pending'))?.value).toEqual([]);
+  });
+});

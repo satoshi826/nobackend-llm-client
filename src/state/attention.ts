@@ -1,4 +1,4 @@
-// Telling the user that something needs them while the app is not in front: an answer that ended, a tool call waiting
+// Telling the user that something needs them while the app is not in front: an answer or a task that ended, a tool call waiting
 // for approval, a question of the model's (ask_user). The app's icon counts the conversations with such an event not seen yet (the badge, where the browser
 // shows one); a notification, turned on in Settings → Chat, says what happened. Only while the app runs (a tab in the
 // background, a window minimized): there is no server and no push
@@ -10,7 +10,7 @@ import { conversations, currentId, openConversation } from './conversations';
 import { saveSettings, settings } from './settings';
 import { t } from './messages';
 
-export type Attention = 'done' | 'error' | 'limit' | 'approval' | 'question';
+export type Attention = 'done' | 'error' | 'limit' | 'approval' | 'question' | 'task';
 
 /** What an answer that ended asks of the user: nothing when the user stopped it */
 export function attentionOf(answer: Pick<MessageRecord, 'status' | 'meta'>): Attention | null {

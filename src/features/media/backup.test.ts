@@ -23,6 +23,12 @@ describe('image and video fields of a backup', () => {
     expect(a.image).toEqual({ params: containingObject({ qualityTags: { text: 'best quality', at: 'start' } }), costUsd: 0.04, costEstimated: true, enhancedPrompt: 'A temple, dusk' });
   });
 
+  it('brings in no task: its answer keeps what was made and its cost', () => {
+    const a = imported({ role: 'assistant', video: { params: { providerId: 'v', model: 'm', prompt: 'p', duration: 5 }, job: { id: 'j' }, sent: true, costUsd: 0.2 }, task: { id: 't', kind: 'video', n: 1 } });
+    expect(a.task).toBeUndefined();
+    expect(a.video).toEqual({ params: containingObject({ prompt: 'p' }), costUsd: 0.2 });
+  });
+
   it('cleans image requests: clamps variants and falls back to safe values', () => {
     const m = imported({ imageRequest: { op: 'generate', providerId: 'venice', variants: 9, format: 'gif', safeMode: undefined, scale: 3, seed: 'x', prompt: 4 } });
     expect(m.imageRequest).toMatchObject({ op: 'generate', providerId: 'venice', model: '', prompt: '', variants: 4, format: 'webp', safeMode: true, scale: undefined, seed: undefined });

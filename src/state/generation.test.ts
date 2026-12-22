@@ -2,11 +2,12 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { conversations, currentConv, loadConversations, openConversation } from './conversations';
-import { regenerate, sendMessage, switchSibling } from './generation';
+import { regenerate, seeMessage, sendMessage, switchSibling } from './generation';
 import { keyInfos } from './keys';
 import { models } from './models';
 import { runs } from './runs';
 import { DEFAULT_SETTINGS, settings } from './settings';
+import { messageToSee } from './ui';
 import * as repo from '../lib/db/repo';
 import type { RunOptions } from '../lib/chat/runner';
 import { db, type Conversation, type MessageRecord } from '../lib/db/schema';
@@ -43,6 +44,17 @@ describe('switching versions', () => {
     expect(currentConv.value.currentLeafId).toBe('a2');
     await switchSibling('a2', -1);
     expect(currentConv.value.currentLeafId).toBe('f1');
+  });
+});
+
+describe('showing a message of another version', () => {
+  it('goes to the version it is in, and asks its list to bring it into view', async () => {
+    for (const m of [msg('s-q', null, 'user', 1), msg('s-a1', 's-q', 'assistant', 2), msg('s-f', 's-a1', 'user', 3), msg('s-a2', 's-q', 'assistant', 4)]) await repo.putMessage({ ...m, conversationId: 'see' });
+    await repo.putConversation({ id: 'see', title: 'c', createdAt: 1, updatedAt: 1, currentLeafId: 's-a2', providerId: 'venice', modelId: 'm', pinned: 0, tags: [] });
+    await loadConversations();
+    await openConversation('see');
+    await seeMessage('s-a1');
+    expect([currentConv.value.currentLeafId, messageToSee.value]).toEqual(['s-f', 's-a1']);
   });
 });
 

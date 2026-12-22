@@ -1,27 +1,28 @@
-// Video generation: video mode's model list, options and price, and jobs.
-// A job runs for minutes: it is saved on its answer as soon as the provider takes it, so waiting goes on after a
-// reload (Gemini answers in one request and cannot be resumed). Stopping only stops waiting, and so does a check
-// that keeps failing (network, the provider's own trouble): the answer keeps the job, and waiting can start again
-// from it. Videos are stored as files (lib/db/files.ts).
+// Video generation: video mode's model list, options and price, and the tasks that make videos (state/tasks.ts).
+// The provider's job is saved on its task as soon as the provider takes it, so waiting goes on after a reload (Gemini
+// answers in one request and cannot be waited for again). Stopping only stops waiting, and so does a check that keeps
+// failing (network, the provider's own trouble): the card keeps the job, and waiting can start again from it. Videos
+// are stored as files (lib/db/files.ts).
 import { computed, effect, signal } from '@preact/signals';
 import * as repo from '../../../lib/db/repo';
-import type { Conversation, MessageRecord } from '../../../lib/db/schema';
+import type { Conversation, MessageRecord, TaskRecord } from '../../../lib/db/schema';
 import type { VideoParams, VideoResult } from '../records';
-import { readBytes, storeBytes } from '../../../lib/db/files';
+import { getFile, readBytes, storeBytes } from '../../../lib/db/files';
 import { folderPath } from '../../../lib/db/catalog';
-import { baseName } from '../../../lib/paths';
+import { userPath } from '../../../lib/model-path';
+import { baseName, isInside } from '../../../lib/paths';
 import { isAbort, ProviderFailure } from '../../../lib/providers/errors';
-import { keyReady } from '../../../state/keys';
 import { recordUsage } from '../../../state/request-helpers';
-import { conversations, currentConv, currentId, messages, persistDraft, saveMessage, showMessage, updateConversation } from '../../../state/conversations';
+import { conversations, currentConv, currentId, messages, persistDraft, saveMessage, updateConversation } from '../../../state/conversations';
 import { beginRun, endRun } from '../../../state/runs';
+import { startTask, type TaskContext, type TaskResult } from '../../../state/tasks';
 import { cancelSuggestions } from '../../../state/suggestions';
 import { showToast } from '../../../state/ui';
 import { isDone, videoModelInfoOf, type VideoDone, type VideoModelInfo, type VideoProvider } from './providers/types';
 import { posterOf } from './poster';
 import { callContext, mediaModels, messageErrorOf, PROVIDERS } from '../models';
 import { MediaApiError } from '../api';
-import { modelRef, PENDING_VIDEOS, pendingVideosOf, readyVideoProviders, setVideoMode, videoProgress, videoReady } from '../state';
+import { modelRef, PENDING_VIDEOS, pendingVideosOf, readyVideoProviders, setVideoMode, VIDEO_TASK, videoReady } from '../state';
 import { setVideoDefaults, videoSettings } from './settings';
 import { t } from './messages';
 
@@ -148,17 +149,7 @@ export async function makeVideoFrom(fileId: string, name?: string) {
   await setVideoMode(true);
 }
 
-// ---- jobs ----
-let pendingWrites = Promise.resolve();
-/** One change at a time (jobs finishing together must not drop each other's entry) */
-function setPending(convId: string, messageId: string, on: boolean): Promise<void> {
-  pendingWrites = pendingWrites.then(async () => {
-    const list = (await repo.getSetting(PENDING_VIDEOS, pendingVideosOf)).filter((x) => x.messageId !== messageId);
-    await repo.setSetting(PENDING_VIDEOS, on ? [...list, { convId, messageId }] : list);
-  });
-  return pendingWrites;
-}
-
+// ---- tasks ----
 /** Send a video prompt from the input box */
 export async function sendVideoPrompt(prompt: string) {
   if (!prompt.trim() || !ensureVideoKey()) return;
@@ -183,48 +174,65 @@ export async function sendVideoPrompt(prompt: string) {
   };
   await saveMessage(user);
   firstFrame.value = null;
-  await runVideoJob(conv.id, user.id);
+  await startVideo(conv.id, user.id);
 }
 
-/** An answer that makes a video */
-type VideoMessage = MessageRecord & { video: VideoResult };
-
-/** Make a video for a user message (sending, regenerating) */
-export async function runVideoJob(convId: string, userMsgId: string, override: Partial<VideoParams> = {}) {
-  const conv = conversations.value.find((c) => c.id === convId);
+/** Start making a video for a user message (sending, regenerating): a task with its card as the message's answer */
+export async function startVideo(convId: string, userMsgId: string, override: Partial<VideoParams> = {}) {
   const user = messages.value.find((m) => m.id === userMsgId);
-  if (!conv || !user?.videoRequest) return;
+  if (!conversations.value.some((c) => c.id === convId) || !user?.videoRequest) return;
   const p: VideoParams = { ...user.videoRequest, ...override };
   if (!ensureVideoKey(p.providerId)) return;
-  const ctrl = beginRun(conv.id);
-  if (!ctrl) return;
-  const draft: VideoMessage = {
-    id: repo.newId(),
-    conversationId: conv.id,
-    parentId: user.id,
-    role: 'assistant',
-    parts: [],
-    createdAt: Date.now(),
-    status: 'streaming',
-    meta: { providerId: p.providerId, model: p.model },
-    video: { params: p }
-  };
+  // While its card is put in the conversation only: the video is made beside what is written there
+  if (!beginRun(convId)) return;
   try {
-    await saveMessage(draft);
-    await updateConversation({ currentLeafId: draft.id, updatedAt: Date.now() }, conv.id);
-  } catch (e) {
-    endRun(conv.id);
-    throw e;
+    const card: MessageRecord = {
+      id: repo.newId(),
+      conversationId: convId,
+      parentId: user.id,
+      role: 'assistant',
+      parts: [],
+      createdAt: Date.now(),
+      status: 'done',
+      meta: { providerId: p.providerId, model: p.model },
+      video: { params: p }
+    };
+    await startTask(videoTask(card, repo.newId(), { params: p }), card);
+    await updateConversation({ currentLeafId: card.id, updatedAt: Date.now() }, convId);
+  } finally {
+    endRun(convId);
   }
-  await follow(conv, draft, ctrl);
 }
 
-/** Wait again for an answer whose waiting was stopped or cut by a reload */
-export async function resumeVideoJob(messageId: string) {
+const videoTask = (card: MessageRecord, id: string, video: VideoResult): TaskRecord => ({
+  id,
+  kind: VIDEO_TASK,
+  conversationId: card.conversationId,
+  messageId: card.id,
+  createdAt: Date.now(),
+  fileId: repo.newId(),
+  video
+});
+
+/** Wait again for a video whose waiting was stopped or kept failing: its task goes on under its number */
+export async function waitAgain(messageId: string) {
   const m = messages.value.find((x) => x.id === messageId);
-  const conv = m && conversations.value.find((c) => c.id === m.conversationId);
-  if (!m?.video?.job || !conv || !ensureVideoKey(m.video.params.providerId)) return;
-  await follow(conv, { ...m, video: m.video, status: 'streaming', error: undefined });
+  if (m?.video?.job && ensureVideoKey(m.video.params.providerId)) await waitFor(m, m.video);
+}
+
+function waitFor(m: MessageRecord, video: VideoResult) {
+  // As it is now, asked for (an answer stored before videos were tasks may not say so)
+  const { error: _error, ...card } = m;
+  return startTask(videoTask(m, m.task?.id ?? repo.newId(), { ...video, sent: true }), { ...card, status: 'done', video: { params: video.params } });
+}
+
+/** The videos waited for when the app was last closed, before they were tasks (a list in the settings), go on as tasks */
+export async function takePendingVideos() {
+  for (const { convId, messageId } of await repo.getSetting(PENDING_VIDEOS, pendingVideosOf)) {
+    const m = await repo.getMessage(messageId);
+    if (m?.video?.job && !m.task && conversations.value.some((c) => c.id === convId)) await waitFor(m, m.video);
+  }
+  await repo.setSetting(PENDING_VIDEOS, []);
 }
 
 /**
@@ -243,98 +251,80 @@ const sleep = (ms: number, signal: AbortSignal) =>
     signal.addEventListener('abort', () => (clearTimeout(timer), reject(new DOMException('aborted', 'AbortError'))), { once: true });
   });
 
-/** Run (or go on with) an answer's job until the video is stored, the job fails, or the user stops waiting */
-async function follow(conv: Conversation, msg: VideoMessage, ctrl = beginRun(conv.id)) {
-  if (!ctrl) return;
-  const p = msg.video.params;
-  const provider = videos.providerFor(p.providerId);
-  let cur = msg;
-  const show = (m: VideoMessage) => {
-    cur = m;
-    showMessage(m);
+/** Run a video's task from where it is, until the video is stored or the provider failed it */
+export async function runVideo(first: TaskRecord, c: TaskContext): Promise<TaskResult> {
+  let task = first;
+  const conv = conversations.peek().find((x) => x.id === first.conversationId);
+  const v = first.video;
+  if (!conv || !v) throw new Error('A video task without its conversation or its request');
+  const p = v.params;
+  let video = v;
+  const save = (next: VideoResult) => {
+    video = next;
+    return c.save((task = { ...task, video }));
   };
-  show(cur);
+  // Stored before the app was closed: all that was left is to say so
+  const made = await getFile(task.fileId);
   try {
-    const ctx = callContext(p.providerId, ctrl.signal);
-    const model = videoModelOf(p.providerId, p.model);
     let done: VideoDone | undefined;
-    if (!cur.video.job) {
-      // The price shown before sending, recorded unless the provider reports what it charged
-      const quote = await provider.quote(p, model, ctx).catch(() => undefined);
-      const frame = p.startFileId ? await readBytes(p.startFileId) : null;
-      const last = p.endFileId ? await readBytes(p.endFileId) : null;
-      if ((p.startFileId && !frame) || (p.endFileId && !last)) throw new ProviderFailure({ kind: 'bad-request', message: t('err.noFrame') });
-      const started = await provider.start(p, model, { first: frame, last }, ctx);
-      const video = { ...cur.video, costUsd: quote, costEstimated: !provider.quoteIsPrice };
-      if (isDone(started)) {
-        done = started;
-        cur = { ...cur, video };
-      } else {
-        // Saved at once: from here on the job can be waited for again after a reload
-        cur = { ...cur, video: { ...video, job: started } };
-        await saveMessage(cur);
-        if (!conv.temporary) await setPending(conv.id, cur.id, true);
+    if (!made) {
+      const provider = videos.providerFor(p.providerId);
+      const ctx = callContext(p.providerId, c.signal);
+      if (!video.job) {
+        // What the provider's model takes is in the list
+        if (!videoModels.value.length) await loadVideoModels();
+        const model = videoModelOf(p.providerId, p.model);
+        // The price shown before sending, recorded unless the provider reports what it charged
+        const quote = await provider.quote(p, model, ctx).catch(() => undefined);
+        const frame = p.startFileId ? await readBytes(p.startFileId) : null;
+        const last = p.endFileId ? await readBytes(p.endFileId) : null;
+        if ((p.startFileId && !frame) || (p.endFileId && !last)) throw new ProviderFailure({ kind: 'bad-request', message: t('err.noFrame') });
+        // Stored right before it is asked for: from here to the job's id, a reload cannot tell whether it was, so it is
+        // told as lost and never asked for again by itself
+        await save({ ...video, sent: true, costUsd: quote, costEstimated: !provider.quoteIsPrice || undefined });
+        const started = await provider.start(p, model, { first: frame, last }, ctx);
+        if (isDone(started)) done = started;
+        else await save({ ...video, job: started });
+      }
+      let failures = 0;
+      while (!done) {
+        // A provider that answers in one request has no job to ask about
+        if (!video.job || !provider.check) throw new ProviderFailure({ kind: 'server', message: t('err.noVideo') });
+        try {
+          const r = await provider.check(video.job, ctx);
+          failures = 0;
+          if (isDone(r)) done = r;
+          else if (r.progress !== undefined) c.progress(r.progress);
+        } catch (e) {
+          // A check that fails for a while (offline, the provider's trouble) does not end the job, which keeps running there
+          if (!transient(e) || ++failures >= 5) throw e;
+        }
+        if (!done) await sleep((provider.pollSeconds ?? 10) * 1000, c.signal);
       }
     }
-    let failures = 0;
-    while (!done) {
-      const job = cur.video.job;
-      // A provider that answers in one request has no job to ask about
-      if (!job || !provider.check) throw new ProviderFailure({ kind: 'server', message: t('err.noVideo') });
-      try {
-        const r = await provider.check(job, ctx);
-        failures = 0;
-        if (isDone(r)) done = r;
-        else if (r.progress !== undefined) videoProgress.value = { ...videoProgress.value, [cur.id]: r.progress };
-      } catch (e) {
-        // A check that fails for a while (offline, the provider's trouble) does not end the job, which keeps running there
-        if (!transient(e) || ++failures >= 5) throw e;
-      }
-      if (!done) await sleep((provider.pollSeconds ?? 10) * 1000, ctrl.signal);
-    }
-    const part = await storeVideo(conv, cur.id, done.video);
-    const costUsd = done.costUsd ?? cur.video.costUsd;
-    const costEstimated = done.costUsd === undefined && cur.video.costEstimated;
-    cur = { ...cur, parts: [part], status: 'done', video: { ...cur.video, job: undefined, costUsd, costEstimated } };
-    recordUsage({ id: repo.newId(), conversationId: conv.id, providerId: p.providerId, model: p.model, kind: 'video', costUsd, costEstimated, temporary: conv.temporary });
+    const file = await storeVideo(conv, task, done?.video, c.signal);
+    const costUsd = done?.costUsd ?? video.costUsd;
+    const costEstimated = done?.costUsd === undefined ? video.costEstimated : undefined;
+    // Under the task's id: told again after a reload, it is the same use
+    recordUsage({ id: task.id, conversationId: conv.id, providerId: p.providerId, model: p.model, kind: 'video', costUsd, costEstimated, temporary: conv.temporary });
+    return { task: { ...task, video: { ...video, job: undefined, costUsd, costEstimated } }, file };
   } catch (e) {
-    if (ctrl.signal.aborted) cur = { ...cur, status: 'aborted' };
-    else {
-      // A job the provider failed or refused is over; one that could not be checked may still finish (waited for again)
-      const job = transient(e) ? cur.video.job : undefined;
-      const suggested = e instanceof MediaApiError ? e.suggestion?.model : undefined;
-      cur = { ...cur, status: 'error', error: messageErrorOf(e), video: { ...cur.video, job, ...(suggested ? { suggestedModel: suggested } : {}) } };
-    }
-  } finally {
-    endRun(conv.id, cur);
-    const { [cur.id]: _, ...rest } = videoProgress.value;
-    videoProgress.value = rest;
+    if (c.signal.aborted) throw e;
+    // A job the provider failed or refused is over; one that could not be checked may still finish (waited for again)
+    const suggested = e instanceof MediaApiError ? e.suggestion?.model : undefined;
+    return { task: { ...task, video: { ...video, job: transient(e) ? video.job : undefined, ...(suggested ? { suggestedModel: suggested } : {}) } }, error: messageErrorOf(e) };
   }
-  await saveMessage(cur);
-  // No longer waited for (done, failed, or stopped: waiting again is the user's choice)
-  if (!conv.temporary) await setPending(conv.id, cur.id, false);
-  await updateConversation({ updatedAt: Date.now() }, conv.id);
 }
 
-/** Store a finished video (with a frame for its thumbnail) and return its file part */
-async function storeVideo(conv: Conversation, messageId: string, video: Blob) {
-  const blob = video.type.startsWith('video/') ? video : new Blob([video], { type: 'video/mp4' });
+/** Store a task's finished video (with a frame for its thumbnail; none: it is stored already) and return its file part */
+async function storeVideo(conv: Conversation, task: TaskRecord, video: Blob | undefined, signal: AbortSignal) {
+  const got = video ?? (await readBytes(task.fileId)) ?? new Blob();
+  const blob = got.type.startsWith('video/') ? got : new Blob([got], { type: 'video/mp4' });
   const { poster, width, height } = await posterOf(blob);
-  const fileId = repo.newId();
-  // In the chat's working folder (the top without one), named by the time it is saved
-  const { path } = await storeBytes({ id: fileId, conversationId: conv.id, messageId, mime: blob.type, origin: { kind: 'made' }, folder: folderPath(conv.workDirId) }, blob, !!conv.temporary, poster ?? undefined);
-  return { type: 'file' as const, fileId, name: baseName(path), mimeType: blob.type, ...(width ? { width, height } : {}) };
-}
-
-/** Go on waiting for the jobs a reload (or locking) cut (state.ts asks once the data can be read) */
-export async function resumeVideoJobs() {
-  for (const { convId, messageId } of await repo.getSetting(PENDING_VIDEOS, pendingVideosOf)) {
-    const conv = conversations.value.find((c) => c.id === convId);
-    const m = conv && (await repo.listMessages(convId)).find((x) => x.id === messageId);
-    if (!conv || !m?.video?.job || !keyReady(m.video.params.providerId)) {
-      await setPending(convId, messageId, false);
-      continue;
-    }
-    void follow(conv, { ...m, video: m.video, status: 'streaming' });
-  }
+  signal.throwIfAborted();
+  // In the chat's working folder (the top without one, or when it is gone), named by the time it is saved
+  const folder = folderPath(conversations.peek().find((c) => c.id === conv.id)?.workDirId);
+  const made = { id: task.fileId, conversationId: conv.id, messageId: task.messageId, mime: blob.type, origin: { kind: 'made' as const }, folder };
+  const f = video ? await storeBytes(made, blob, !!conv.temporary, poster ?? undefined) : await getFile(task.fileId);
+  return { type: 'file' as const, fileId: task.fileId, name: baseName(f?.path ?? ''), mimeType: blob.type, ...(width ? { width, height } : {}), ...(f && folder && isInside(f.path, folder) ? { path: userPath(f.path) } : {}) };
 }

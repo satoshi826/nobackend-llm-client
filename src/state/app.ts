@@ -14,6 +14,7 @@ import { closeLayers, restoreRoute, routerReady } from './router';
 import { loadFeatureData, loadLaterData } from './lifecycle';
 import { holdData, tabState } from './tab';
 import { stopAll } from './runs';
+import { dropTasks } from './tasks';
 import { checkDataKept } from './keep-data';
 import { newWorkerSettled } from './worker-update';
 import { checkStoredData, noteCleared, surveyStart, watchStoredData } from './mirror';
@@ -48,7 +49,7 @@ export async function init() {
   // First of all: what the browser kept, before anything here makes it anew
   const survey = surveyStart();
   try {
-    if (!(await holdData(stopAll))) {
+    if (!(await holdData(() => (stopAll(), dropTasks())))) {
       tabState.value = 'waiting';
       return;
     }

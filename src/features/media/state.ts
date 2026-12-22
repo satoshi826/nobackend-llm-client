@@ -1,11 +1,13 @@
 // What the first screen needs of image and video work: which providers make them and whether one can be used now,
-// turning a mode on and off, how far each video job is, and waiting again for the jobs a reload cut. The rest
-// (models, jobs) is in the chunk lazy.ts loads.
-import { computed, effect, signal } from '@preact/signals';
+// turning a mode on and off, and the tasks that make videos. The rest (models, what makes them) is in the chunk lazy.ts
+// loads.
+import { computed } from '@preact/signals';
 import * as repo from '../../lib/db/repo';
 import { ENDPOINTS } from '../../lib/providers/endpoints';
 import { accountInUse } from '../../state/models';
-import { conversations, updateConversation } from '../../state/conversations';
+import { updateConversation } from '../../state/conversations';
+import { registerDataLoader } from '../../state/lifecycle';
+import { registerTaskRunner } from '../../state/tasks';
 import { loadRuntime } from './lazy';
 import { fieldsOf, isOneOf, listOf, stringOf } from '../../lib/parse';
 
@@ -39,10 +41,10 @@ export const setImageMode = (on: boolean) => updateConversation(on ? { imageMode
 /** Turn video mode on or off for the current conversation; it takes the input box over from image mode */
 export const setVideoMode = (on: boolean) => updateConversation(on ? { videoMode: true, imageMode: false } : { videoMode: false });
 
-/** How far each running video job is (0–1), by answer id */
-export const videoProgress = signal<Record<string, number>>({});
+/** The kind of the tasks that make videos (state/tasks.ts) */
+export const VIDEO_TASK = 'video';
 
-/** Answers whose video job is waited for (their ids), so waiting goes on after a reload */
+/** The setting that listed the answers whose video was waited for, before videos were tasks: taken over once */
 export const PENDING_VIDEOS = 'video:pending';
 export interface PendingVideo {
   convId: string;
@@ -57,12 +59,13 @@ export const pendingVideosOf = (v: unknown): PendingVideo[] =>
     return convId === undefined || messageId === undefined ? [] : [{ convId, messageId }];
   });
 
-// After a reload, waiting goes on for the jobs that were running
-let resumed = false;
-effect(() => {
-  if (resumed || !videoReady.value || !conversations.value.length) return;
-  resumed = true;
-  void repo.getSetting(PENDING_VIDEOS, pendingVideosOf).then(async (pending) => {
-    if (pending.length) await (await loadRuntime()).resumeVideoJobs();
-  });
+registerTaskRunner(VIDEO_TASK, {
+  ready: (x) => !!x.video && videoProviderReady(x.video.params.providerId),
+  // Asked for, with no job to wait for: whether the provider took it is unknown
+  resumable: ({ video }) => !!video && (!video.sent || !!video.job),
+  run: async (x, c) => (await loadRuntime()).runVideo(x, c),
+  card: (x) => ({ video: x.video })
 });
+registerDataLoader(async () => {
+  if ((await repo.getSetting(PENDING_VIDEOS, pendingVideosOf)).length) await (await loadRuntime()).takePendingVideos();
+}, { later: true });

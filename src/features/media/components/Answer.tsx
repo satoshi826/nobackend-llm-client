@@ -1,19 +1,22 @@
-// Image and video answers in the chat, one pattern for both: while made, the same working line; then the result in its
+// Image and video answers in the chat, one pattern for both: an image shows a working line while it is made, a video its task’s card; then the result in its
 // own shape; recovery (a suggested prompt or model, waiting again) as buttons in the answer. What every answer has
 // (regenerate, the model, the cost) is in the line under it, as for a chat answer (AssistantExtra.Footer). On the first
 // screen: model names show as stored until the media chunk is here, and a press waits for it
 import { useEffect, useState } from 'preact/hooks';
 import type { MessageRecord } from '../../../lib/db/schema';
-import type { ImageReference, VideoResult } from '../records';
+import type { ImageReference, VideoParams, VideoResult } from '../records';
 import type { Part } from '../../../lib/providers/types';
 import { formatNumber, formatUsd } from '../../../lib/i18n';
+import { TaskCard, taskState } from '../../../components/chat/TaskCard';
+import { ErrorNotice } from '../../../components/ErrorNotice';
+import { sentences } from '../../../components/messages';
 import { IdleButton, IdleIconButton } from '../../../components/IdleButton';
 import { Disclosure, Icon, IconButton, Shimmer, Spinner, cx } from '../../../components/ui';
 import { MediaGrid, singleBox } from '../../../components/media/Thumb';
 import { useBlobUrl, useImageUrl } from '../../../components/media/urls';
 import { openPreview } from '../../../state/preview';
 import { extrasText, t as ti } from '../image/messages';
-import { imageProviderReady, videoProgress, videoProviderReady } from '../state';
+import { imageProviderReady, videoProviderReady } from '../state';
 import { t as tv } from '../video/messages';
 import { loadRuntime, runtime } from '../lazy';
 import { referenceMax } from '../image/providers/common';
@@ -32,17 +35,13 @@ function Elapsed({ since }: { since: number }) {
   return <span class="tabular-nums">{t('working.elapsed', { n: formatNumber(Math.max(0, Math.round((now - since) / 1000))) })}</span>;
 }
 
-/** While an image or a video is made */
-function Working({ label, since, progress, note }: { label: string; since: number; progress?: number; note?: string }) {
+/** While an image is made */
+function Working({ label, since }: { label: string; since: number }) {
   return (
-    <div class="space-y-1 text-sm text-muted" role="status">
-      <div class="flex items-center gap-2">
-        <Spinner class="size-4" />
-        <Shimmer>{label}</Shimmer>
-        {progress !== undefined && <span class="tabular-nums">{tv('answer.progress', { p: formatNumber(Math.round(progress * 100)) })}</span>}
-        <Elapsed since={since} />
-      </div>
-      {note && <p class="text-xs">{note}</p>}
+    <div class="flex items-center gap-2 text-sm text-muted" role="status">
+      <Spinner class="size-4" />
+      <Shimmer>{label}</Shimmer>
+      <Elapsed since={since} />
     </div>
   );
 }
@@ -140,61 +139,89 @@ export function ImageFooter({ m }: { m: MessageRecord }) {
 }
 
 // ---- videos ----
-/** A video answer (renders nothing for other messages) */
+/** A video answer (renders nothing for other messages): its task's card, or as it was stored before videos were tasks */
 export function VideoAnswer({ m }: { m: MessageRecord }) {
-  return m.video ? <VideoAnswerBody m={m} v={m.video} /> : null;
+  if (!m.video) return null;
+  return m.task ? (
+    <TaskCard m={m}>
+      <VideoTask m={m} v={m.video} />
+    </TaskCard>
+  ) : (
+    <div class="space-y-2">
+      {m.status === 'aborted' && m.video.job && <p class="text-sm text-muted">{tv('answer.stopped')}</p>}
+      {m.status === 'done' && <VideoFile m={m} />}
+      <VideoActions m={m} v={m.video} />
+    </div>
+  );
 }
 
-function VideoAnswerBody({ m, v }: { m: MessageRecord; v: VideoResult }) {
-  const p = v.params;
+/** What a video's card says and shows under its first line */
+function VideoTask({ m, v }: { m: MessageRecord; v: VideoResult }) {
+  const { how } = taskState(m);
+  const error = m.task?.ended?.error;
+  // One that answers in one request cannot be waited for again after a reload
+  const once = !!runtime.value && !runtime.value.videoProviderOf(v.params.providerId)?.check;
+  if (!how) return videoProviderReady(v.params.providerId) ? once && <p>{tv('answer.waitNoteOnce')}</p> : <p>{tv('answer.needsKey')}</p>;
+  if (how === 'done') return <VideoFile m={m} />;
+  return (
+    <>
+      {how === 'failed' && error && <ErrorNotice error={error} providerId={v.params.providerId} />}
+      {how === 'stopped' && <p>{v.job ? tv('answer.stopped') : sentences(tv('answer.stoppedEarly'), v.sent && tv('answer.maybeBilled'))}</p>}
+      {how === 'lost' && <p>{tv('answer.lost')}</p>}
+      <VideoActions m={m} v={v} again={tv(how === 'failed' ? 'answer.again' : 'answer.fromStart')} />
+    </>
+  );
+}
+
+/** A video that was not made: waiting for it again, or making it again (again: its label, where no other control does it), with another model when the provider named one */
+function VideoActions({ m, v, again }: { m: MessageRecord; v: VideoResult; again?: string }) {
+  const parentId = m.parentId;
+  // Both need the provider's key
+  if (!videoProviderReady(v.params.providerId) || !parentId) return null;
+  const make = async (params?: Partial<VideoParams>) => (await loadRuntime()).startVideo(m.conversationId, parentId, params);
+  const buttons = [
+    v.job && (
+      <IdleButton key="wait" class="text-xs pointer-coarse:h-10" variant="outline" onClick={async () => (await loadRuntime()).waitAgain(m.id)}>
+        <Icon name="refresh" class="size-3.5" />
+        {tv('answer.waitAgain')}
+      </IdleButton>
+    ),
+    again && !v.job && (
+      <IdleButton key="again" class="text-xs pointer-coarse:h-10" variant="outline" onClick={() => void make()}>
+        <Icon name="refresh" class="size-3.5" />
+        {again}
+      </IdleButton>
+    ),
+    v.suggestedModel && (
+      <IdleButton key="model" class="text-xs pointer-coarse:h-10" variant="outline" onClick={() => void make({ model: v.suggestedModel })}>
+        <Icon name="swap" class="size-3.5" />
+        {tv('answer.tryModel', { model: v.suggestedModel })}
+      </IdleButton>
+    )
+  ].filter(Boolean);
+  return buttons.length ? <div class="flex flex-wrap gap-1.5">{buttons}</div> : null;
+}
+
+/** The video made: its poster first; the video itself (megabytes) only once it is played */
+function VideoFile({ m }: { m: MessageRecord }) {
   const file = filesOf(m)[0];
-  // The poster first; the video itself (megabytes) only once it is played
   const [playing, setPlaying] = useState(false);
   const poster = useBlobUrl(file?.fileId, 'thumb');
   const src = useBlobUrl(playing ? file?.fileId : undefined);
-  const resumable = !!runtime.value?.videoProviderOf(p.providerId)?.check;
-  if (m.status === 'streaming') return <Working label={tv('answer.making')} since={m.createdAt} progress={videoProgress.value[m.id]} note={resumable ? tv('answer.waitNote') : tv('answer.waitNoteOnce')} />;
-  // Waiting again and making again need the provider's key
-  const rerun = videoProviderReady(p.providerId);
-  const parentId = m.parentId;
   // The box keeps the video's shape (stored with it), so nothing moves when it starts
   const box = singleBox(file?.width ?? 16, file?.height ?? 9);
+  if (!file) return <p class="text-sm text-muted">{tv('answer.deleted')}</p>;
+  if (playing && src === null) return <p class="text-sm text-muted">{tv('answer.missing')}</p>;
+  if (playing && src) return <video src={src} poster={poster ?? undefined} controls autoPlay playsInline class="block rounded-lg bg-black" style={box} />;
   return (
-    <div class="space-y-2">
-      {m.status === 'aborted' && v.job && <p class="text-sm text-muted">{tv('answer.stopped')}</p>}
-      {m.status === 'done' && !file && <p class="text-sm text-muted">{tv('answer.deleted')}</p>}
-      {file &&
-        (playing && src === null ? (
-          <p class="text-sm text-muted">{tv('answer.missing')}</p>
-        ) : playing && src ? (
-          <video src={src} poster={poster ?? undefined} controls autoPlay playsInline class="block rounded-lg bg-black" style={box} />
-        ) : (
-          <button type="button" class="group relative block overflow-hidden rounded-lg bg-black" style={box} onClick={() => setPlaying(true)} aria-label={tv('answer.play')}>
-            {poster && <img src={poster} alt="" class="h-full w-full object-contain" />}
-            <span class="absolute inset-0 grid place-items-center">
-              <span class="grid size-12 place-items-center rounded-full bg-black/50 text-white backdrop-blur-sm transition group-hover:bg-black/70">
-                {playing ? <Spinner class="size-5" /> : <Icon name="play" class="size-5" />}
-              </span>
-            </span>
-          </button>
-        ))}
-      {rerun && (((m.status === 'aborted' || m.status === 'error') && v.job) || (m.status === 'error' && v.suggestedModel && parentId)) && (
-        <div class="flex flex-wrap gap-1.5">
-          {(m.status === 'aborted' || m.status === 'error') && v.job && (
-            <IdleButton class="text-xs" variant="outline" onClick={async () => (await loadRuntime()).resumeVideoJob(m.id)}>
-              <Icon name="refresh" class="size-3.5" />
-              {tv('answer.waitAgain')}
-            </IdleButton>
-          )}
-          {m.status === 'error' && v.suggestedModel && parentId && (
-            <IdleButton class="text-xs" variant="outline" onClick={async () => (await loadRuntime()).runVideoJob(m.conversationId, parentId, { model: v.suggestedModel })}>
-              <Icon name="swap" class="size-3.5" />
-              {tv('answer.tryModel', { model: v.suggestedModel })}
-            </IdleButton>
-          )}
-        </div>
-      )}
-    </div>
+    <button type="button" class="group relative block overflow-hidden rounded-lg bg-black" style={box} onClick={() => setPlaying(true)} aria-label={tv('answer.play')}>
+      {poster && <img src={poster} alt="" class="h-full w-full object-contain" />}
+      <span class="absolute inset-0 grid place-items-center">
+        <span class="grid size-12 place-items-center rounded-full bg-black/50 text-white backdrop-blur-sm transition group-hover:bg-black/70">
+          {playing ? <Spinner class="size-5" /> : <Icon name="play" class="size-5" />}
+        </span>
+      </span>
+    </button>
   );
 }
 
@@ -203,7 +230,9 @@ export function VideoFooter({ m }: { m: MessageRecord }) {
   const v = m.video;
   if (!v) return null;
   const p = v.params;
-  const cost = costText(v.costUsd, v.costEstimated);
+  // Whether one that failed or was lost is charged for is not known
+  const how = m.task?.ended?.how;
+  const cost = how !== 'failed' && how !== 'lost' && costText(v.costUsd, v.costEstimated);
   return (
     <>
       <span class="ml-1 truncate">{runtime.value?.videoModelOf(p.providerId, p.model)?.name ?? p.model}</span>

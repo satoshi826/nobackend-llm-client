@@ -54,6 +54,7 @@ Natural mainland UI wording, full-width punctuation, and a half-width space betw
 | 圧縮 | compact | 压缩 |
 | 返信候補 | reply suggestions | 回复建议 |
 | 使用量 | usage | 用量 |
+| タスク（会話のそばで進む長い処理） | task (long work that goes on beside the conversation) | 任务（在对话之外进行的长时间工作） |
 | バックアップ / 書き出す / 読み込む | backup / export / import | 备份 / 导出 / 导入 |
 | 外部中継 | relayed | 外部中转 |
 | 取得用ページ | fetch page | 获取页面 |

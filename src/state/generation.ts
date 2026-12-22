@@ -15,7 +15,7 @@ import { settings, saveSettings } from './settings';
 import { authFor } from './keys';
 import { accountInUse, modelOf, providerById } from './models';
 import { conversations, currentConv, currentId, endWriting, messages, pathTo, persistDraft, saveMessage, showMessage, shownPath, touchConversation, updateConversation, whenMessagesLoaded } from './conversations';
-import { heldEdit, openSettings, showToast } from './ui';
+import { heldEdit, messageToSee, openSettings, showToast } from './ui';
 import type { ProviderConfig, Usage } from '../lib/providers/types';
 import { permissionOf, requestHandlerFor, withNotes } from './tool-registry';
 import { replyRequest } from './reply-request';
@@ -187,7 +187,7 @@ async function runReply(conv: Conversation, cfg: ProviderConfig, modelId: string
       permissionFor: permissionOf,
       requestApproval: (req) => {
         attend(conv.id, 'approval');
-        return waitForApproval(req);
+        return waitForApproval(req, draft);
       },
       draft,
       signal: run.signal,
@@ -282,6 +282,13 @@ export async function switchSibling(msgId: string, dir: -1 | 1) {
   const sibs = childrenOf(all, m.parentId);
   const target = sibs[sibs.findIndex((s) => s.id === msgId) + dir];
   if (target) await updateConversation({ currentLeafId: deepestLatestLeaf(all, target.id, shownUnder) });
+}
+
+/** Bring a message of the open conversation into view, from another version when it is not in the one shown */
+export async function seeMessage(id: string) {
+  await whenMessagesLoaded();
+  if (!shownPath.value.some((m) => m.id === id)) await updateConversation({ currentLeafId: deepestLatestLeaf(messages.value, id, shownUnder) });
+  messageToSee.value = id;
 }
 
 /** Change the conversation's model (also becomes the default for new chats) */

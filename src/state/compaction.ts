@@ -164,7 +164,8 @@ export async function compactConversation(auto = false): Promise<boolean> {
     };
     // The node before what goes under it: stopped in between, the tree stays whole (the node is a leaf off the path)
     await saveMessage(node);
-    for (const m of below) await saveMessage(m);
+    // As they are now: a task's card may have changed since (the task ended)
+    for (const m of below) await saveMessage({ ...((await repo.getMessage(m.id)) ?? m), parentId: m.parentId });
     await updateConversation({ updatedAt: Date.now() }, conv.id);
     showToast(t(auto ? 'compact.autoDone' : 'compact.done', { n: formatNumber(plan.toSummarize.length) }));
     return true;

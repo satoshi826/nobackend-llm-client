@@ -1,7 +1,7 @@
 // UI extension points. Features (src/features/*) register their pieces here at startup, so the core
 // screens (sidebar, composer, header, message list, tool cards, settings, main area) never import feature code.
 import type { ComponentType } from 'preact';
-import type { Conversation, MessageRecord } from '../lib/db/schema';
+import type { Conversation, MessageRecord, TaskRecord } from '../lib/db/schema';
 import type { Part } from '../lib/providers/types';
 import type { SendExtras } from '../state/generation';
 import type { MediaItem } from '../state/media';
@@ -138,6 +138,19 @@ export interface ToolView {
   Plan?: ComponentType<{ plan: unknown }>;
 }
 
+/** How a kind of task (state/tasks.ts) is named: on its card, on the line above the input box and in its list */
+export interface TaskView {
+  kind: string;
+  icon: IconName;
+  label(): string;
+  /** While it runs, as the line says it */
+  doing(): string;
+  /** What this one makes, from its row or its card */
+  summary(x: TaskRecord | MessageRecord): string;
+  /** What stopping it does not undo, for the list */
+  stopNote?(x: TaskRecord): string | undefined;
+}
+
 /** Content a feature renders inside an assistant message (e.g. generated images) */
 export interface AssistantExtra {
   id: string;
@@ -172,6 +185,7 @@ export const sidebarTabs: SidebarTab[] = [];
 export const mainViews: MainView[] = [];
 export const chatHeaderParts: ChatHeaderPart[] = [];
 export const toolViews: ToolView[] = [];
+export const taskViews: TaskView[] = [];
 export const assistantExtras: AssistantExtra[] = [];
 export const userMessageExtras: MessageExtra[] = [];
 export const settingsTabs: SettingsTabDef[] = [];
@@ -190,10 +204,12 @@ export const registerSidebarTab = (t: SidebarTab) => upsert(sidebarTabs, t, 'id'
 export const registerMainView = (v: MainView) => upsert(mainViews, v, 'kind');
 export const registerChatHeaderPart = (p: ChatHeaderPart) => upsert(chatHeaderParts, p, 'id');
 export const registerToolView = (v: ToolView) => once(toolViews, v);
+export const registerTaskView = (v: TaskView) => upsert(taskViews, v, 'kind');
 export const registerAssistantExtra = (x: AssistantExtra) => upsert(assistantExtras, x, 'id');
 export const registerUserMessageExtra = (c: MessageExtra) => once(userMessageExtras, c);
 export const registerSettingsTab = (t: SettingsTabDef) => upsert(settingsTabs, t, 'id');
 
+export const taskViewFor = (kind: string) => taskViews.find((v) => v.kind === kind);
 export const toolViewFor = (name: string) => toolViews.find((v) => v.names.includes(name));
 
 /** The active input mode for a conversation, and the add-on that owns it */

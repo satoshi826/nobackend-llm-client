@@ -36,12 +36,16 @@ const INSTEAD: Record<string, string | undefined> = {
   'Object.particle_systems': 'Place linked copies in a loop: bpy.data.objects.new(name, mesh).',
   'Object.instance_type': 'Place linked copies in a loop: bpy.data.objects.new(name, mesh).',
   'Object.instance_collection': 'Link copies of the objects instead: obj.copy().',
+  keyframe_insert: "glTF holds an object's movement only: key location, rotation and scale on objects.",
   'Mesh.vertex_colors': 'Use mesh.color_attributes.',
   'Mesh.normals_split_custom_set': 'Use shade_smooth, set_sharp_from_angle or edge.use_edge_sharp.',
   'Mesh.normals_split_custom_set_from_vertices': 'Use shade_smooth, set_sharp_from_angle or edge.use_edge_sharp.',
   'Mesh.shape_keys': 'Write the final vertex positions into the mesh.',
   'Context.temp_override': 'Set what the operator reads instead: view_layer.objects.active and select_set.',
   'BlendDataImages.load': 'Make the picture in the script: bpy.data.images.new(name, width, height) and image.pixels.foreach_set(values).',
+  'AnimData.nla_tracks': 'Give each object one action.',
+  'AnimData.drivers': 'Work out the values in the script and key them.',
+  'Object.driver_add': 'Work out the values in the script and key them.',
   'BlendData.armatures': 'Animate objects instead: parent the parts to empties and give those keyframes.',
   'BlendData.node_groups': 'Build the shape with bmesh or modifiers, and put the nodes in the material itself.',
   'BlendData.textures': 'Move the vertices with mathutils.noise instead of a texture.',
@@ -57,7 +61,7 @@ const INSTEAD: Record<string, string | undefined> = {
  */
 export function missing(type: string, name: string, supported: string[] = []): BpyError {
   if (!blenderHas(type, name)) return new BpyError('AttributeError', `'${type}' object has no attribute '${name}'`);
-  return unsupported(`${type}.${name}`, INSTEAD[`${type}.${name}`] ?? (supported.length ? `${type} has here: ${[...supported].sort().join(', ')}.` : 'Reach the same result another way.'));
+  return unsupported(`${type}.${name}`, INSTEAD[`${type}.${name}`] ?? INSTEAD[name] ?? (supported.length ? `${type} has here: ${[...supported].sort().join(', ')}.` : 'Reach the same result another way.'));
 }
 
 /** Blender's type of a collection, by what holds it */

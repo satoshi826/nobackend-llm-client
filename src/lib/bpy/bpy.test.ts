@@ -532,6 +532,63 @@ result = [before == state(), sorted(attributes), [g["accessors"][attributes[k]][
     expect(r).toEqual([true, ['COLOR_0', 'COLOR_1', 'NORMAL', 'POSITION', 'TEXCOORD_0'], [5126, 5123], { index: 0 }, 'Pic']);
   });
 
+  test('keyed objects are sampled into the glTF, stand at the current frame after, and come back with the main file', () => {
+    const r = run(`import bpy, json
+bpy.ops.wm.read_factory_settings(use_empty=True)
+scene = bpy.context.scene
+scene.render.fps = 10
+o = bpy.data.objects.new("O", None)
+scene.collection.objects.link(o)
+for frame, x in ((0, 0), (2, 1), (4, 4)):
+    o.location.x = x
+    o.keyframe_insert("location", frame=frame)
+fcurves = o.animation_data.action.layers[0].strips[0].channelbags[0].fcurves
+fcurves.find("location").keyframe_points[1].interpolation = "LINEAR"
+fcurves[0].modifiers.new("CYCLES").mode_after = "MIRROR"
+scene.frame_set(3)
+o.location.x = 9
+def state():
+    a = o.animation_data
+    c = a.action.layers[0].strips[0].channelbag(a.action_slot).fcurves[0]
+    return [o.location[:], a.action.name, a.action_slot.identifier, [(k.co[:], k.interpolation) for k in c.keyframe_points], c.modifiers[0].mode_after, scene.render.fps, scene.frame_current]
+before = state()
+bpy.ops.wm.save_as_mainfile(filepath="/tmp/moving.gltf")
+kept = before == state()
+bpy.ops.wm.open_mainfile(filepath="/tmp/moving.gltf")
+scene, o = bpy.context.scene, bpy.data.objects["O"]
+opened = before == state()
+bpy.ops.export_scene.gltf(filepath="/tmp/moved.gltf", export_format="GLTF_SEPARATE")
+g = json.load(open("/tmp/moved.gltf"))
+a = g["animations"][0]
+result = [kept, opened, o.location.x, a["name"], [c["target"] for c in a["channels"]], g["accessors"][a["samplers"][0]["input"]]["max"], "translation" in g["nodes"][0]]`);
+    expect(r).toEqual([true, true, 2.5, 'OAction', [{ node: 0, path: 'translation' }], [Math.fround(0.4)], false]);
+  });
+
+  test('a key that cannot be set says why, as Blender does or by what to use', () => {
+    const r = run(`import bpy
+def failure(f):
+    try:
+        f()
+    except Exception as e:
+        return f"{type(e).__name__}: {str(e)[:90]}"
+bpy.ops.wm.read_factory_settings()
+o = bpy.data.objects["Cube"]
+o.keyframe_insert("location", frame=1)
+o.keyframe_insert("location", frame=5)
+curve = o.animation_data.action.layers[0].strips[0].channelbags[0].fcurves[0]
+curve.keyframe_points[0].co.y = 3
+result = [failure(f) for f in (lambda: o.keyframe_insert("location.x"), lambda: o.keyframe_insert("nothing"), lambda: o.keyframe_insert("name"), lambda: o.keyframe_insert("location", index=3), lambda: o.active_material.keyframe_insert("diffuse_color"), lambda: bpy.context.scene.frame_set(1), lambda: o.animation_data.action.fcurves)]`);
+    expect(r).toEqual([
+      'ValueError: bpy_struct.keyframe_insert() path includes index, must be a separate argument',
+      'TypeError: bpy_struct.keyframe_insert() property "nothing" not found',
+      'TypeError: bpy_struct.keyframe_insert() property "name" not animatable',
+      'TypeError: bpy_struct.keyframe_insert() index out of range "location", given 3, array length is 3',
+      expect.stringContaining('NotImplementedError: Material.keyframe_insert is not supported'),
+      expect.stringContaining('NotImplementedError: Moving the keys of an F-curve without updating it'),
+      "AttributeError: 'Action' object has no attribute 'fcurves'"
+    ]);
+  });
+
   test('a color or image that would come out other than in Blender says so', () => {
     const r = run(`import bpy
 bpy.ops.wm.read_factory_settings(use_empty=True)

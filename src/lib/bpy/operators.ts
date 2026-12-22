@@ -15,7 +15,7 @@ import { applyModifier, evalContext, evaluatedMesh, MODIFIER_NAMES, newModifier 
 import OP_ARGS from './op-args.json';
 import { createCircle, createCone, createCube, createGrid, createIcosphere, createUvSphere, torusMesh, type Fill } from './primitives';
 import { exportOp, saveMain } from './roundtrip';
-import { BpyError, Curve, Mesh, unsupported, type ObjectData } from './scene';
+import { BpyError, Curve, EMPTY_TYPES, Mesh, unsupported, type ObjectData } from './scene';
 import { isBlenderBmeshOp, isBlenderOp } from './rna';
 import { spin } from './spin';
 import { factorySettings } from './startup';
@@ -496,9 +496,11 @@ const OPERATORS: Record<string, OpFn> = {
     return addObject(s, type.charAt(0) + type.slice(1).toLowerCase(), l, a);
   },
   'object.empty_add': (s, a) => {
-    a.enum('type', ['PLAIN_AXES', 'ARROWS', 'SINGLE_ARROW', 'CIRCLE', 'CUBE', 'SPHERE', 'CONE', 'IMAGE'], 'PLAIN_AXES');
-    a.num('radius', 1);
-    return addObject(s, 'Empty', null, a);
+    const emptyDisplayType = a.enum('type', EMPTY_TYPES, 'PLAIN_AXES');
+    const emptyDisplaySize = f32(a.num('radius', 1));
+    const done = addObject(s, 'Empty', null, a);
+    if (s.blend.viewLayer.active) Object.assign(s.blend.viewLayer.active, { emptyDisplayType, emptyDisplaySize });
+    return done;
   },
   'mesh.primitive_cube_add': (s, a) => primitive(s, a, 'Cube', (bm, m) => createCube(bm, m, a.num('size', 2, 0), a.bool('calc_uvs', true))),
   'mesh.primitive_plane_add': (s, a) => primitive(s, a, 'Plane', (bm, m) => createGrid(bm, m, 1, 1, a.num('size', 2, 0) / 2, a.bool('calc_uvs', true))),

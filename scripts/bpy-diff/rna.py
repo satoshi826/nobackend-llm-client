@@ -12,7 +12,7 @@ import bpy
 TYPES = """ID Object Mesh Material Curve TextCurve Camera Light PointLight SunLight SpotLight AreaLight World Collection Scene
 Image PackedFile ColorManagedInputColorspaceSettings
 Action AnimData ActionSlot ActionLayer ActionStrip ActionKeyframeStrip ActionChannelbag ActionSlots ActionLayers
-ActionStrips ActionChannelbags ActionChannelbagFCurves FCurve FCurveKeyframePoints Keyframe Preferences PreferencesEdit
+ActionStrips ActionChannelbags ActionChannelbagFCurves FCurve FCurveKeyframePoints FCurveModifiers FModifier FModifierCycles Keyframe Preferences PreferencesEdit
 ActionGroup Armature Lattice MetaBall VectorFont NodeTree
 MaterialSlot MeshVertex MeshEdge MeshPolygon MeshLoop MeshUVLoopLayer MeshUVLoop MeshLoopTriangle Attribute
 ByteColorAttribute FloatColorAttribute FloatColorAttributeValue ByteColorAttributeValue VertexGroup

@@ -7,6 +7,8 @@ import type { MeshData } from './mesh';
 import { evaluatedMesh } from './modifiers';
 import { triangulate } from './polyfill';
 import { curveToMesh } from './curve-mesh';
+import { animator, curvesOf } from './animation';
+import { animationsJson, DEFAULT_ANIMATION, type AnimationOptions, type Trs } from './gltf-animation';
 import { materialJson, namesUvs, Textures, usedColors } from './gltf-material';
 import { toBase64 } from './values';
 import { Camera, Curve, Light, type Material, Mesh, type Blend, type Obj } from './scene';
@@ -24,6 +26,10 @@ export interface ExportOptions {
   normals: boolean;
   texcoords: boolean;
   lighting: LightingMode;
+  /** null: no animations */
+  animation: AnimationOptions | null;
+  /** The nodes stand as at the current frame, not at frame 0 */
+  currentFrame: boolean;
   /** Which color attributes go out: first the material's, the active or a named one; then all; bare: also without a material */
   colors: { mode: 'MATERIAL' | 'ACTIVE' | 'NAME' | 'NONE'; name: string; all: boolean; bare: boolean };
 }
@@ -51,6 +57,8 @@ export const DEFAULT_EXPORT: ExportOptions = {
   texcoords: true,
   // Not Blender's default (SPEC): a sun of 3 would be 2049 lux, which viewers without exposure control show as white
   lighting: 'COMPAT',
+  animation: DEFAULT_ANIMATION,
+  currentFrame: false,
   colors: { mode: 'MATERIAL', name: 'Color', all: true, bare: true }
 };
 
@@ -95,6 +103,13 @@ class Writer {
 
   bytes(data: Uint8Array): number {
     return this.view(data);
+  }
+
+  /** Numbers an animation reads: times, whose first and last the accessor tells, or values */
+  samples(data: number[], type: 'SCALAR' | 'VEC3' | 'VEC4'): number {
+    const a = new Float32Array(data);
+    this.accessors.push({ bufferView: this.view(new Uint8Array(a.buffer)), componentType: 5126, count: data.length / { SCALAR: 1, VEC3: 3, VEC4: 4 }[type], ...(type === 'SCALAR' && { min: [at(a, 0)], max: [at(a, a.length - 1)] }), type });
+    return this.accessors.length - 1;
   }
 
   floats(data: number[], type: 'VEC2' | 'VEC3', minMax = false): number {
@@ -207,16 +222,26 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
     return meshes.length - 1;
   };
 
+  /** Where an object's node is, from its parent's in the file */
+  const trs = (o: Obj, parentMatrix = worldMatrix): Trs => {
+    const parent = exportedParent(o);
+    const { t, r, s } = decompose(parent ? mul(invertSafe(parentMatrix(parent)), worldMatrix(o)) : worldMatrix(o));
+    const q = normalizeQ(r);
+    return { translation: swizzle(t, opt.yUp), rotation: opt.yUp ? [q[1], q[3], -q[2], q[0]] : [q[1], q[2], q[3], q[0]], scale: opt.yUp ? [s[0], s[2], s[1]] : s };
+  };
+
+  // Blender reads the nodes' places at frame 0, and leaves the objects as they are at the current frame
+  const animated = blend.objects.some((o) => curvesOf(o).length);
+  const now = blend.scene.frameCurrent + blend.scene.subframe;
+  if (animated) animator(blend.objects)(opt.currentFrame ? now : 0);
+
   const nodeOf = new Map<Obj, number>();
   const makeNode = (o: Obj): number => {
     const node: Json = { name: o.name };
-    const parent = exportedParent(o);
-    const local = parent ? mul(invertSafe(worldMatrix(parent)), worldMatrix(o)) : worldMatrix(o);
-    const { t, r, s } = decompose(local);
-    const q = normalizeQ(r);
-    const T = swizzle(t, opt.yUp).map((x) => near(x, 0));
-    const R = (opt.yUp ? [q[0], q[1], q[3], -q[2]] : q).map((x, i) => near(x, i === 0 ? 1 : 0));
-    const S = (opt.yUp ? [s[0], s[2], s[1]] : s).map((x) => near(x, 1));
+    const { translation, rotation, scale } = trs(o);
+    const T = translation.map((x) => near(x, 0));
+    const R = rotation.map((x, i) => near(x, i === 3 ? 1 : 0));
+    const S = scale.map((x) => near(x, 1));
     if (o.data instanceof Mesh) {
       const mi = mesh(o, o.data);
       if (mi !== undefined) node.mesh = mi;
@@ -242,7 +267,7 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
         used.add('KHR_lights_punctual');
       }
     }
-    if (R.some((x, i) => x !== (i === 0 ? 1 : 0))) node.rotation = [R[1], R[2], R[3], R[0]];
+    if (R.some((x, i) => x !== (i === 3 ? 1 : 0))) node.rotation = R;
     if (S.some((x) => x !== 1)) node.scale = S;
     if (T.some((x) => x !== 0)) node.translation = T;
     const ex = opt.extras ? extrasOf(o.props) : undefined;
@@ -256,6 +281,15 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
   };
   const roots = objects.filter((o) => !exportedParent(o)).sort(byName).map(makeNode);
 
+  const animations = animated && opt.animation ? animationsJson(blend, opt.animation, [...objects].sort(byName), {
+    node: (o) => nodeOf.get(o),
+    // Blender's exporter leaves out the turn of a camera or light above an animated node
+    trs: (o) => trs(o, (parent) => parent.matrixWorld),
+    parent: exportedParent,
+    store: (v, type) => w.samples(v, type)
+  }) : [];
+  if (animated) animator(blend.objects)(now);
+
   const scene: Json = { name: blend.scene.name, nodes: roots };
   const sx = opt.extras ? extrasOf(blend.scene.props) : undefined;
   if (sx) scene.extras = sx;
@@ -265,6 +299,7 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
   gltf.scene = 0;
   gltf.scenes = [scene];
   gltf.nodes = nodes;
+  if (animations.length) gltf.animations = animations;
   if (cameras.length) gltf.cameras = cameras;
   if (materials.length) gltf.materials = materials;
   if (meshes.length) gltf.meshes = meshes;

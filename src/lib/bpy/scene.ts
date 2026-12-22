@@ -19,10 +19,10 @@ export class BpyError extends Error {
 /** What is not supported: it fails at once, naming what and what to use instead */
 export const unsupported = (what: string, instead: string): BpyError => new BpyError('NotImplementedError', `${what} is not supported by this bpy (Blender 5.3 compatible). ${instead}`);
 
-export type IdKind = 'objects' | 'images' | 'meshes' | 'curves' | 'materials' | 'cameras' | 'lights' | 'worlds' | 'collections' | 'scenes';
+export type IdKind = 'objects' | 'actions' | 'images' | 'meshes' | 'curves' | 'materials' | 'cameras' | 'lights' | 'worlds' | 'collections' | 'scenes';
 
 /** Blender's name for each kind */
-export const ID_TYPES: Record<IdKind, string> = { objects: 'Object', images: 'Image', meshes: 'Mesh', curves: 'Curve', materials: 'Material', cameras: 'Camera', lights: 'Light', worlds: 'World', collections: 'Collection', scenes: 'Scene' };
+export const ID_TYPES: Record<IdKind, string> = { objects: 'Object', actions: 'Action', images: 'Image', meshes: 'Mesh', curves: 'Curve', materials: 'Material', cameras: 'Camera', lights: 'Light', worlds: 'World', collections: 'Collection', scenes: 'Scene' };
 export const isIdKind = (k: string): k is IdKind => Object.hasOwn(ID_TYPES, k);
 
 export abstract class ID {
@@ -297,6 +297,48 @@ export interface Modifier {
   settings: Map<string, unknown>;
 }
 
+/** How an empty is drawn in Blender's window */
+export const EMPTY_TYPES = ['PLAIN_AXES', 'ARROWS', 'SINGLE_ARROW', 'CIRCLE', 'CUBE', 'SPHERE', 'CONE', 'IMAGE'] as const;
+
+export type Interpolation = 'CONSTANT' | 'LINEAR' | 'BEZIER';
+/** A key of an F-curve: its value, and how the curve runs on to the next */
+export interface Key {
+  frame: number;
+  value: number;
+  interpolation: Interpolation;
+}
+export const CYCLE_MODES = ['NONE', 'REPEAT', 'REPEAT_OFFSET', 'MIRROR'] as const;
+export interface Cycles {
+  before: (typeof CYCLE_MODES)[number];
+  after: (typeof CYCLE_MODES)[number];
+  timesBefore: number;
+  timesAfter: number;
+}
+/** One number of a property over time */
+export interface FCurve {
+  path: string;
+  index: number;
+  keys: Key[];
+  /** Keys were moved since their handles were last worked out: Blender leaves those where they were until update() */
+  loose?: boolean;
+  /** Its Cycles modifier: how it goes on outside its keys, and how many times (0: for ever) */
+  cycles?: Cycles;
+}
+/** What one object runs of an action */
+export interface ActionSlot {
+  handle: number;
+  name: string;
+  /** Its curves in the action's strip (a channelbag); null until there is one */
+  curves: FCurve[] | null;
+}
+export class Action extends ID {
+  readonly kind = 'actions';
+  slots: ActionSlot[] = [];
+  /** The name of its one layer, and whether that has its strip */
+  layer: string | null = null;
+  strip = false;
+}
+
 export class Obj extends ID {
   readonly kind = 'objects';
   location: Vec3 = [0, 0, 0];
@@ -318,6 +360,10 @@ export class Obj extends ID {
   slotMaterial: (Material | null)[] = [];
   activeMaterialIndex = 0;
   displayType = 'TEXTURED';
+  emptyDisplayType: (typeof EMPTY_TYPES)[number] = 'PLAIN_AXES';
+  emptyDisplaySize = 1;
+  /** The action it runs, the handle of its slot (0: none), and the name of the slot it had last */
+  animation: { action: Action | null; slot: number; last?: string } | null = null;
   data: ObjectData;
   constructor(data: ObjectData) {
     super();
@@ -397,6 +443,11 @@ export class Scene extends ID {
   frameCurrent = 1;
   frameStart = 1;
   frameEnd = 250;
+  frameStep = 1;
+  /** What the frame has beyond its whole number */
+  subframe = 0;
+  fps = 24;
+  fpsBase = 1;
   engine = 'BLENDER_EEVEE';
   unitScale = 1;
   unitSystem = 'METRIC';
@@ -446,6 +497,7 @@ export class Blend {
   meshes: Mesh[] = [];
   curves: Curve[] = [];
   images: Image[] = [];
+  actions: Action[] = [];
   materials: Material[] = [];
   cameras: Camera[] = [];
   lights: Light[] = [];
@@ -455,6 +507,8 @@ export class Blend {
   scene: Scene;
   viewLayer = new ViewLayer();
   mode: 'OBJECT' | 'EDIT' = 'OBJECT';
+  /** The frame was set, or a curve changed, since the objects were last put where their curves have them */
+  stale = false;
   /** The 3D cursor, where new objects go */
   cursor: Vec3 = [0, 0, 0];
   /** The collection new objects go in: the active one */
@@ -509,6 +563,9 @@ export class Blend {
   }
   newImage(name: string): Image {
     return this.add(new Image(), name);
+  }
+  newAction(name: string): Action {
+    return this.add(new Action(), name);
   }
   newMaterial(name: string): Material {
     return this.add(new Material(), name);
@@ -603,6 +660,8 @@ export class Blend {
       for (const o of this.objects) o.slotMaterial = o.slotMaterial.map((x) => (x === id ? null : x));
     } else if (id instanceof Image) {
       for (const n of this.shaderNodes()) if (n.props.get('image') === id) n.props.set('image', null);
+    } else if (id instanceof Action) {
+      for (const o of this.objects) if (o.animation?.action === id) o.animation = { ...o.animation, action: null, slot: 0 };
     } else if (id instanceof World) {
       if (this.scene.world === id) this.scene.world = null;
     } else if (id instanceof Collection) {
@@ -621,6 +680,7 @@ export class Blend {
     if (id instanceof Material) return [...this.meshes, ...this.curves].reduce((n, m) => n + m.materials.filter((x) => x === id).length, 0) + this.objects.reduce((n, o) => n + o.slotMaterial.filter((x) => x === id).length, 0) + (id.useFakeUser ? 1 : 0);
     if (id instanceof Obj) return [this.scene.collection, ...this.collections].filter((c) => c.objects.includes(id)).length;
     if (id instanceof Image) return this.shaderNodes().filter((n) => n.props.get('image') === id).length + (id.useFakeUser ? 1 : 0);
+    if (id instanceof Action) return this.objects.filter((o) => o.animation?.action === id).length + (id.useFakeUser ? 1 : 0);
     if (id instanceof World) return this.scene.world === id ? 1 : 0;
     if (id instanceof Collection) return [this.scene.collection, ...this.collections].filter((c) => c.children.includes(id)).length;
     return 1;

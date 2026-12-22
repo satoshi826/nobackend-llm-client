@@ -8,10 +8,10 @@ import { f32v, mul, type Mat4 } from './math';
 import { MeshData } from './mesh';
 import { deflate, inflate } from './png';
 import { fromBase64, toBase64 } from './values';
-import { Blend, BpyError, Camera, Collection, Curve, ID, Image, Light, Material, Mesh, Obj, Scene, ShaderNode, World, type IdKind } from './scene';
+import { Action, Blend, BpyError, Camera, Collection, Curve, ID, Image, Light, Material, Mesh, Obj, Scene, ShaderNode, World, type IdKind } from './scene';
 
 export const MAINFILE_VERSION = 1;
-const KINDS: IdKind[] = ['images', 'meshes', 'curves', 'materials', 'cameras', 'lights', 'worlds', 'collections', 'objects', 'scenes'];
+const KINDS: IdKind[] = ['images', 'meshes', 'curves', 'materials', 'cameras', 'lights', 'worlds', 'actions', 'collections', 'objects', 'scenes'];
 
 // Writing -------------------------------------------------------------------------------------------------------
 
@@ -175,6 +175,7 @@ function restore(blend: Blend, data: Json): void {
       else if (kind === 'cameras') id = new Camera();
       else if (kind === 'lights') id = new Light(j.type === 'SUN' ? 'SUN' : j.type === 'SPOT' ? 'SPOT' : j.type === 'AREA' ? 'AREA' : 'POINT');
       else if (kind === 'worlds') id = new World();
+      else if (kind === 'actions') id = new Action();
       else if (kind === 'collections') id = new Collection();
       else if (kind === 'scenes') id = new Scene();
       else {

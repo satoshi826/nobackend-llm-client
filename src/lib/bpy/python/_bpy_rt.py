@@ -286,7 +286,7 @@ class ID(bpy_struct):
 class Object(ID):
     __slots__ = ()
     _colls = ("modifiers", "material_slots")
-    _methods = ("select_set", "select_get", "hide_set", "hide_get", "visible_get", "copy", "evaluated_get", "to_mesh", "to_mesh_clear")
+    _methods = ("select_set", "select_get", "hide_set", "hide_get", "visible_get", "copy", "evaluated_get", "to_mesh", "to_mesh_clear", "animation_data_create", "animation_data_clear", "keyframe_insert", "keyframe_delete")
 
     @property
     def is_evaluated(self):
@@ -391,6 +391,37 @@ class ColorAttribute(bpy_struct):
     _colls = ("data",)
 
 
+class Action(ID):
+    __slots__ = ()
+    _colls = ("slots", "layers")
+    _methods = ("copy", "fcurve_ensure_for_datablock")
+
+
+class ActionLayer(bpy_struct):
+    __slots__ = ()
+    _colls = ("strips",)
+
+
+class ActionKeyframeStrip(bpy_struct):
+    __slots__ = ()
+    _colls = ("channelbags",)
+    _methods = ("channelbag",)
+
+
+class ActionChannelbag(bpy_struct):
+    __slots__ = ()
+    _colls = ("fcurves",)
+
+
+class FCurve(bpy_struct):
+    __slots__ = ()
+    _colls = ("keyframe_points", "modifiers")
+    _methods = ("range", "update")
+
+    def evaluate(self, frame):
+        return float(call("call", self._r, "evaluate", [frame], {}))
+
+
 class Curve(ID):
     __slots__ = ()
     _colls = ("splines", "materials")
@@ -425,6 +456,7 @@ class Collection(ID):
 class Scene(ID):
     __slots__ = ()
     _colls = ("objects",)
+    _methods = ("copy", "frame_set")
 
     @property
     def view_layers(self):
@@ -688,7 +720,12 @@ _ARGS = {
         "images": ("name", "width", "height", "alpha", "float_buffer", "stereo3d", "is_data", "tiled"),
         "color_attributes": ("name", "type", "domain"),
         "splines": ("type",),
+        "fcurves": ("data_path", "index", "group_name"),
+        "slots": ("id_type", "name"),
+        "strips": ("type",),
     },
+    "insert": ("frame", "value", "options", "keyframe_type"),
+    "ensure": ("data_path", "index", "group_name"),
     "add": ("count",),
     "remove": ("object", "do_unlink", "do_id_user", "do_ui_user"),
     "new_from_object": ("object", "preserve_all_data_layers", "depsgraph"),
@@ -831,6 +868,13 @@ class _ColorAttributes(bpy_prop_collection):
             object.__setattr__(self, name, value)
 
 
+class _FCurves(bpy_prop_collection):
+    __slots__ = ()
+
+    def find(self, data_path, *, index=0):
+        return self._op("find_curve", data_path, index)
+
+
 class Depsgraph(bpy_struct):
     __slots__ = ()
     _methods = ("update",)
@@ -841,6 +885,11 @@ TYPES = {
     "Object": Object,
     "Mesh": Mesh,
     "Curve": Curve,
+    "Action": Action,
+    "ActionLayer": ActionLayer,
+    "ActionKeyframeStrip": ActionKeyframeStrip,
+    "ActionChannelbag": ActionChannelbag,
+    "FCurve": FCurve,
     "Image": Image,
     "ColorAttribute": ColorAttribute,
     "Spline": Spline,
@@ -862,8 +911,8 @@ TYPES = {
     "BMFace": BMFace,
     "BMLoop": BMLoop,
 }
-COLLS = {("ViewLayer", "objects"): _LayerObjects, ("Mesh", "color_attributes"): _ColorAttributes}
-KINDS = {"Object": "objects", "Mesh": "meshes", "Curve": "curves", "Image": "images", "Material": "materials", "Camera": "cameras", "Light": "lights", "World": "worlds", "Collection": "collections", "Scene": "scenes"}
+COLLS = {("ViewLayer", "objects"): _LayerObjects, ("Mesh", "color_attributes"): _ColorAttributes, ("ActionChannelbag", "fcurves"): _FCurves}
+KINDS = {"Object": "objects", "Mesh": "meshes", "Curve": "curves", "Action": "actions", "Image": "images", "Material": "materials", "Camera": "cameras", "Light": "lights", "World": "worlds", "Collection": "collections", "Scene": "scenes"}
 
 
 def ensure_dir_of(path):

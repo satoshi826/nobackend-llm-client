@@ -2,6 +2,7 @@
 // references to what lives here; reading or writing a property, calling a method or an operator is one call. What each
 // type has is in structs.ts, the operators in operators.ts. Everything not there fails with the error Blender would
 // give for a name it lacks, or with "not supported" for a name Blender has and this does not
+import { animator } from './animation';
 import { BMEdge, BMesh, BMFace, BMVert, type BMElem } from './bmesh';
 import type { MeshData } from './mesh';
 import { runBmeshOp, runOperator } from './operators';
@@ -32,6 +33,8 @@ export class Session {
   messages: string[] = [];
   /** What evaluated_depsgraph_get gives: one for the session */
   readonly depsgraph = { depsgraph: true };
+  /** What a script sets of bpy.context.preferences: nothing here reads it, as Blender without its window does not */
+  readonly preferences = { interpolation: 'BEZIER' };
   /** The paths of every file written in this session */
   private wrote: string[] = [];
   private handles = new Map<number, object>();
@@ -105,6 +108,8 @@ export class Session {
         this.listOp(refArg(a0), str(a1, 'name'), str(a2, 'op'));
         return null;
       case 'op':
+        // Opening another file does not need this one's objects in place
+        if (!str(a0, 'op').startsWith('wm.')) this.update();
         return runOperator(this, str(a0, 'op'), isRecord(a1) ? a1 : {});
       case 'bmesh_new':
         return this.ref(new BMesh(), 'BMesh');
@@ -235,6 +240,13 @@ export class Session {
     return list;
   }
 
+  /** Puts the animated objects where they are at the current frame, when that may have changed (Blender's view_layer.update) */
+  update(): void {
+    const { scene, objects, stale } = this.blend;
+    if (stale) animator(objects)(scene.frameCurrent + scene.subframe);
+    this.blend.stale = false;
+  }
+
   /** Normals of a mesh a script reads one by one: kept until something may have changed */
   private normals = new Map<'vertexNormals' | 'cornerNormals', { of: MeshData; list: number[][] }>();
   normalsOf(me: MeshData, kind: 'vertexNormals' | 'cornerNormals'): number[][] {
@@ -275,9 +287,12 @@ export class Session {
         return this.id(b.activeCollection);
       case 'view_layer':
         return this.ref(b.viewLayer, 'ViewLayer');
+      case 'preferences':
+        return this.ref(this.preferences, 'Preferences');
       case 'mode':
         return b.mode === 'EDIT' ? 'EDIT_MESH' : 'OBJECT';
       case 'depsgraph':
+        this.update();
         return this.ref(this.depsgraph, 'Depsgraph');
       default:
         throw missing('Context', name);

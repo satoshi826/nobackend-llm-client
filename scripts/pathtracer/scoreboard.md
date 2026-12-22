@@ -225,7 +225,8 @@ second bounce; `cache: false`; caustics as the default has them; median of 3 run
   for bit as the builder before: 120 kinds of boxes and meshes, and these three.
 - The whole of making a scene ready, in node: 2,784,002 triangles as one mesh, two thirds of them a mirror's or
   glass, with a sky picture and a sun, 7.6 s (21.2 s before the links were gathered into balls as they are now;
-  the same tables and tree).
+  the same tables and tree). A line of the shell's `render` for a scene like it (2,784,024 triangles, 960×540, 96
+  samples, denoised) takes 13.3 s from start to its PNG (22.5 s before; the same picture).
 - A small scene (a few thousand triangles, glass, a sky picture 1,024 wide) is ready 0.4 s after its upload starts
   in `render`'s page, where the worker and its code are new each time; the same scene again in one worker takes
   0.12 s. The two tables of lost light take 0.1 s each (0.17 to 0.22 s before), the sky picture's table grows with

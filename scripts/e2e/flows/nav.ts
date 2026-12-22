@@ -283,6 +283,8 @@ export const motionPhone: Flow = {
     await settings(page).getByRole('button', { name: /Chat/ }).first().click();
     await settings(page).getByText('Instructions for every chat').waitFor();
     await calm(page);
+    // Only what is in view moves
+    await suggestions(page).scrollIntoViewIfNeeded();
     await midway(page, shot, 'reflow-midway', () => toggle(settings(page), SUGGEST));
     await suggestions(page).waitFor({ state: 'detached' });
     await calm(page);
@@ -433,6 +435,8 @@ export const motionWide: Flow = {
     await calm(page);
     await tabs.getByRole('tab', { name: /Chat/ }).click();
     await calm(page);
+    // Only what is in view moves
+    await suggestions(page).scrollIntoViewIfNeeded();
     await midway(page, shot, 'reflow-midway', () => toggle(settings(page), SUGGEST));
     await suggestions(page).waitFor({ state: 'detached' });
     await calm(page);

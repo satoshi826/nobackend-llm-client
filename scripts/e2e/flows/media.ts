@@ -253,17 +253,19 @@ export const tasks: Flow = {
     'a video asked for runs as a task: its card and the line above the input box say so while the conversation goes on → a second one, and a tool that asks for approval: the line shows the approval first, its list both tasks → "Show" brings a card into view → one stopped from the list can be waited for again → a reload goes on with the rest until it plays, and one closed before its provider answered is shown as interrupted and not asked for again → deleting the conversation says a task stops with it',
   // The refused prompt
   expected: ['status of 422'],
-  async run({ page, url, a11y, focus, shot }) {
-    const queued: string[] = [];
-    const asked = () => queued.length;
-    page.on('request', (r) => {
-      if (r.url().endsWith('/video/queue')) queued.push(r.url());
-    });
+  async run({ page, url, mock, a11y, focus, shot }) {
+    // How often the provider was asked for a video since the flow began
+    const allAsked = async () => listOf(await (await fetch(`${mock}/api/v1/video/asked`)).json());
+    const before = (await allAsked()).length;
+    const asked = async (prompt: string) => (await allAsked()).slice(before).filter((p) => p === prompt).length;
     const line = page.getByRole('button', { expanded: false }).filter({ hasText: /Making the video|\d running|Waiting for your approval/ });
     const list = page.getByRole('dialog', { name: 'Running tasks' });
+    // The videos are being made until the flow says so, however long its steps take on a busy machine
+    let ready = false;
+    await page.route('**/video/retrieve', (r) => (ready || r.request().method() !== 'POST' ? r.continue() : r.fulfill({ json: { status: 'PROCESSING', average_execution_time: 15_000, execution_duration: 5000 }, headers: { 'access-control-allow-origin': '*' } })));
     await page.goto(url);
     await addVenice(page);
-    await makeVideo(page, 'Waves on a quiet beach');
+    await makeVideo(page, 'Waves under a pier');
     await line.filter({ hasText: 'Making the video' }).waitFor();
     await shot('one running');
     await a11y('one task running');
@@ -296,32 +298,32 @@ export const tasks: Flow = {
     await shot('stopped');
     await boat.getByRole('button', { name: 'Wait again' }).click();
     await line.filter({ hasText: '2 running' }).waitFor();
+    ready = true;
     await page.reload();
     const plays = page.getByRole('button', { name: 'Play the video' });
     await until('both videos to be made', async () => (await plays.count()) === 2, 40_000);
     await line.waitFor({ state: 'detached' });
-    if (asked() !== 2) throw new Error(`The provider was asked ${asked()} times for 2 videos`);
+    for (const prompt of ['Waves under a pier', 'A boat at dawn']) if ((await asked(prompt)) !== 1) throw new Error(`Not asked for once: ${prompt}`);
     await shot('done');
     await a11y('finished tasks');
     // Closed while the provider's answer to the request is on its way
-    await page.route('**/video/queue', () => {});
-    await makeVideo(page, 'Fog over hills');
-    await until('the provider to be asked', () => asked() === 3);
+    await makeVideo(page, 'Fog over hills #hold');
+    await until('the provider to be asked', async () => (await asked('Fog over hills #hold')) === 1);
     await page.reload();
     await videoCard(page, 'Fog over hills').getByText('Interrupted').waitFor();
     await shot('interrupted');
     await a11y('an interrupted task');
-    await page.unroute('**/video/queue');
     await makeVideo(page, '違反');
     await videoCard(page, '違反').getByText('Failed').waitFor();
     await shot('failed');
     await a11y('a failed task');
-    if (asked() !== 4) throw new Error('An interrupted video was asked for again by itself');
+    if ((await asked('Fog over hills #hold')) !== 1) throw new Error('An interrupted video was asked for again by itself');
+    ready = false;
     await makeVideo(page, 'Rain on a lake');
     await line.waitFor();
     const chats = page.getByRole('navigation');
-    await chats.getByRole('button', { name: 'Waves on a quiet beach' }).first().hover();
-    await chats.locator('div').filter({ has: page.getByRole('button', { name: 'Waves on a quiet beach' }) }).last().getByRole('button', { name: 'Delete' }).click();
+    await chats.getByRole('button', { name: 'Waves under a pier' }).first().hover();
+    await chats.locator('div').filter({ has: page.getByRole('button', { name: 'Waves under a pier' }) }).last().getByRole('button', { name: 'Delete' }).click();
     await page.getByText('Its running tasks (1) stop too.').waitFor();
     await shot('delete with a task running');
   }

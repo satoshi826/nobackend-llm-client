@@ -192,6 +192,21 @@ describe('a video task', () => {
     expect((await app.card()).video?.job).toBeUndefined();
   });
 
+  it('cut off by the network as it was asked for: failed a moment later, so that a page that goes writes nothing', async () => {
+    const app = await open();
+    const { ProviderFailure } = await import('../../../lib/providers/errors');
+    provider.start = async () => {
+      throw new ProviderFailure({ kind: 'network-or-cors', message: 'gone' });
+    };
+    await app.start();
+    await app.asked('start');
+    await new Promise((r) => setTimeout(r, 200));
+    expect((await app.card()).task?.ended).toBeUndefined();
+    expect(await app.db.tasks.count()).toBe(1);
+    await app.ended('failed');
+    expect((await app.card()).video).toMatchObject({ sent: true });
+  });
+
   it('made again while the first is made: a second one beside it, with its own number', async () => {
     provider.check = async () => ({});
     const app = await open();

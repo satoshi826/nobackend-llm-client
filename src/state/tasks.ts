@@ -42,6 +42,9 @@ export const registerTaskRunner = (kind: string, r: TaskRunner) => runners.set(k
 /** Tasks run at once. They all run elsewhere (at a provider): what they share is its limits, not this device */
 const AT_ONCE = 4;
 
+/** The longest a page still runs once its requests broke because it goes */
+const LEAVING_MS = 1000;
+
 const active = signal<ReadonlyMap<string, TaskRecord>>(new Map());
 /** The tasks that have not ended, the first started first */
 export const activeTasks = computed(() => [...active.value.values()].sort((a, b) => a.createdAt - b.createdAt));
@@ -92,6 +95,9 @@ async function run(first: TaskRecord) {
     result = await runner.run(t, { signal: ctrl.signal, progress: (share) => (taskProgress.value = new Map(taskProgress.value).set(t.id, share)), save });
     t = result.task;
     if ('error' in result) error = result.error;
+    // Safari breaks a page's requests as the page goes, and lets it run on for a moment: the task was not failed by
+    // the network then, and is gone on with or told as lost at the next start
+    if (error?.kind === 'network-or-cors') await new Promise((done) => setTimeout(done, LEAVING_MS));
   } catch (e) {
     error = { kind: 'server', message: messageOf(e) };
   }

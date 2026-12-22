@@ -147,10 +147,9 @@ export function Popover({
       if (!ref.current) return;
       const list = focusables(ref.current);
       const at = list.findIndex((x) => x === document.activeElement);
-      if (e.shiftKey ? at <= 0 : at === list.length - 1) {
-        e.preventDefault();
-        list.at(e.shiftKey ? -1 : 0)?.focus();
-      }
+      // Each step here, not only from the ends: Safari's Tab passes buttons over, and would leave a dialog of buttons
+      e.preventDefault();
+      list.at(e.shiftKey ? Math.max(at, 0) - 1 : (at + 1) % list.length)?.focus();
       return;
     }
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') return;

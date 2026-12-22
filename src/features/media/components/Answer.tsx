@@ -166,6 +166,7 @@ function VideoTask({ m, v }: { m: MessageRecord; v: VideoResult }) {
   return (
     <>
       {how === 'failed' && error && <ErrorNotice error={error} providerId={v.params.providerId} />}
+      {how === 'failed' && ['network-or-cors', 'timeout'].includes(error?.kind ?? '') && !v.job && v.sent && <p>{tv('answer.maybeBilled')}</p>}
       {how === 'stopped' && <p>{v.job ? tv('answer.stopped') : sentences(tv('answer.stoppedEarly'), v.sent && tv('answer.maybeBilled'))}</p>}
       {how === 'lost' && <p>{tv('answer.lost')}</p>}
       <VideoActions m={m} v={v} again={tv(how === 'failed' ? 'answer.again' : 'answer.fromStart')} />

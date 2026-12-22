@@ -74,24 +74,25 @@ export function albedoTable(): Float32Array {
       for (let n = 0; n < TRIES; n++) {
         const cz = (1 - (n + 0.5) / TRIES) * (1 + sz) - sz;
         const r = Math.sqrt(Math.max(0, 1 - cz * cz));
-        const mx = (r * at(turn.cos, n) + sx) * alpha;
-        const my = r * at(turn.sin, n) * alpha;
+        const mx = (r * (turn.cos[n] ?? 0) + sx) * alpha;
+        const my = r * (turn.sin[n] ?? 0) * alpha;
         const mz = cz + sz;
-        const ml = Math.hypot(mx, my, mz);
+        const ml = Math.sqrt(mx * mx + my * my + mz * mz);
         const cos = (x * mx + z * mz) / ml;
         const wz = (2 * cos * mz) / ml - z;
         if (!(wz > 0)) continue;
         // What the height-correlated masking lets through of what the facets seen from the direction reflect
         const share = (1 + lo) / (1 + lo + lambda(alpha, wz));
         once += share;
-        edge += share * Math.pow(Math.max(1 - cos, 0), 5);
+        const e = Math.max(1 - cos, 0);
+        edge += share * e * e * e * e * e;
       }
       // The sheen's lobe over its directions
       const sheenOut = sheenLambda(z, fibres);
       let sheen = 0;
       for (let n = 0; n < TRIES; n++) {
-        const wz = at(sheenZ, n);
-        sheen += sheenFibres(fibres, (z + wz) / Math.sqrt(2 + 2 * (x * at(sheenX, n) + z * wz))) / ((1 + sheenOut + at(sheenIn, n)) * 4 * z);
+        const wz = sheenZ[n] ?? 0;
+        sheen += sheenFibres(fibres, (z + wz) / Math.sqrt(2 + 2 * (x * (sheenX[n] ?? 0) + z * wz))) / ((1 + sheenOut + (sheenIn[n] ?? 0)) * 4 * z);
       }
       put(made, (j * ALBEDO_SIZE + i) * ALBEDO_WORDS, ALBEDO, { once: once / TRIES, edge: edge / TRIES, sheen: (sheen / TRIES) * 2 * Math.PI });
     }
@@ -204,10 +205,10 @@ export function glassTable(): Float32Array {
       for (let t = 0; t < GLASS_TRIES; t++) {
         const cz = (1 - (t + 0.5) / GLASS_TRIES) * (1 + sz) - sz;
         const r = Math.sqrt(Math.max(0, 1 - cz * cz));
-        const mx = (r * at(turn.cos, t) + sx) * alpha;
-        const my = r * at(turn.sin, t) * alpha;
+        const mx = (r * (turn.cos[t] ?? 0) + sx) * alpha;
+        const my = r * (turn.sin[t] ?? 0) * alpha;
         const mz = cz + sz;
-        const ml = Math.hypot(mx, my, mz);
+        const ml = Math.sqrt(mx * mx + my * my + mz * mz);
         const cos = (x * mx + z * mz) / ml;
         const up = (2 * cos * mz) / ml - z;
         facetCos[t] = cos;
@@ -220,12 +221,12 @@ export function glassTable(): Float32Array {
           const eta = side === GLASS.outside ? ior : 1 / ior;
           let sum = 0;
           for (let t = 0; t < GLASS_TRIES; t++) {
-            const cos = at(facetCos, t);
+            const cos = facetCos[t] ?? 0;
             const reflected = dielectric(cos, eta);
-            const masked = at(upward, t);
+            const masked = upward[t] ?? 0;
             if (masked > 0) sum += (reflected * (1 + lo)) / masked;
             if (reflected < 1) {
-              const down = -z / eta + at(facetZ, t) * (cos / eta - Math.sqrt(Math.max(0, 1 - (1 - cos * cos) / (eta * eta))));
+              const down = -z / eta + (facetZ[t] ?? 0) * (cos / eta - Math.sqrt(Math.max(0, 1 - (1 - cos * cos) / (eta * eta))));
               if (down < 0) sum += ((1 - reflected) * (1 + lo)) / (1 + lo + lambda(alpha, down));
             }
           }

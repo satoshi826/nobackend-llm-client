@@ -7,7 +7,7 @@ import { parseToVault, VAULT_PROTOCOL, type FromVaultView } from '../src/lib/vau
 import { isRecord } from '../src/lib/parse';
 import { detectLang, formatList, getLang, setLang } from '../src/lib/i18n';
 import { handle } from './core';
-import { allowedHosts, allStatus, clearAll, label as providerLabel, lastFour, onChange, remove, revealKey, saveKey, status } from './store';
+import { allowedHosts, clearAll, statusMessage, label as providerLabel, lastFour, onChange, remove, revealKey, saveKey, status } from './store';
 import { ACCOUNT_IDS as PROVIDER_IDS, accountById } from '../src/lib/keys/accounts';
 import './style.css';
 import { h, pageRoot, trashIcon, type Child } from './dom';
@@ -70,14 +70,14 @@ window.addEventListener('message', (e) => {
       port.postMessage(out, transfer ?? []);
     });
   };
-  void allStatus().then((providers) => {
-    port.postMessage({ type: 'status', providers });
+  void statusMessage().then((m) => {
+    port.postMessage(m);
   });
 });
 
 onChange(() => {
-  void allStatus().then((providers) => {
-    for (const p of ports) p.postMessage({ type: 'status', providers });
+  void statusMessage().then((m) => {
+    for (const p of ports) p.postMessage(m);
   });
   shown = null; // hide the shown key whenever the keys change (replace, delete)
   if (view === 'keys' || view === 'clear') void render();

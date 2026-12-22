@@ -1,8 +1,8 @@
 // Diagnostics text for bug reports (Settings → 情報 → 診断情報をコピー).
 // What it includes: build, browser and its features, storage (by kind, the names of this origin's databases, the copy in
-// localStorage and the marker as counts, when the database was made anew and what the browser said it lost, the
+// localStorage, the conversations copied to Cache Storage and the marker as counts, when the database was made anew and what the browser said it lost, the
 // logs of losses found, starts by build and what happened to the database: times, versions and counts), vault
-// placement, lock state and how many keys it holds, which providers are on and whether they have a key, model counts,
+// placement, lock state, how many keys it holds and when it last restored them from its copy, which providers are on and whether they have a key, model counts,
 // settings that are switches or numbers, row counts, recent errors.
 // What it never includes: keys (not even the last digits), conversation text, titles, prompts, skills, file
 // names, system prompts, URLs of this deployment or of custom endpoints.
@@ -14,6 +14,8 @@ import { keyInfos } from './keys';
 import { enabledProviders, models, modelsStates } from './models';
 import { settings } from './settings';
 import { storedDataInfo } from './mirror';
+import { copiedConversations } from '../lib/db/conversation-copy';
+import { keysRestored } from './keys';
 import { APP_BUILD, newerBuild, shortCommit } from './version';
 
 const yes = (b: unknown) => (b ? 'yes' : 'no');
@@ -69,6 +71,11 @@ export async function diagnosticsText(): Promise<string> {
   const when = (at: number) => new Date(at).toISOString();
   const c = kept.copy;
   lines.push(`Copy in localStorage: ${c ? `${c.size} chars, skills ${c.skills}, skill files ${c.files} (left out ${c.left}), settings ${c.settings}` : 'none'}`);
+  try {
+    lines.push(`Conversations copied to Cache Storage: ${(await copiedConversations()).length}`);
+  } catch {
+    lines.push('Conversations copied to Cache Storage: unavailable');
+  }
   const m = kept.marker;
   lines.push(`Marker: ${m ? `conversations ${m.conversations}, messages ${m.messages}, skills ${m.skills}, files ${m.files}, at ${when(m.at)}` : 'none'}`);
   const made = kept.created;
@@ -95,7 +102,8 @@ export async function diagnosticsText(): Promise<string> {
     '',
     '## Vault',
     `Vault: ${vaultIsolated ? 'separate origin' : 'same origin'}`,
-    `Keys stored: ${keys.filter((k) => k?.present).length}`
+    `Keys stored: ${keys.filter((k) => k?.present).length}`,
+    `Keys restored from the vault's localStorage copy: ${keysRestored.value ? `${keysRestored.value.keys} at ${when(keysRestored.value.at)}` : 'never'}`
   );
 
   lines.push('', '## Providers');

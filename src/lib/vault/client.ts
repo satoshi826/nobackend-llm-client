@@ -4,7 +4,7 @@
 import { ProviderFailure } from '../providers/errors';
 import type { Transport } from '../providers/types';
 import { plainTransport } from '../providers/transport';
-import { parseFromVault, VAULT_PROTOCOL, type FromVault, type ToVault } from './protocol';
+import { parseFromVault, VAULT_PROTOCOL, type FromVault, type KeysRestored, type ToVault } from './protocol';
 import type { KeyStatus } from '../keys/accounts';
 import { getLang } from '../i18n';
 import { t } from './messages';
@@ -42,7 +42,7 @@ class VaultConnection {
   private port: MessagePort | null = null;
   private ready: Promise<void> | null = null;
   private pending = new Map<string, Pending>();
-  private statusListeners = new Set<(s: Record<string, KeyStatus>) => void>();
+  private statusListeners = new Set<(s: Record<string, KeyStatus>, restored?: KeysRestored) => void>();
   private acks = new Map<string, () => void>();
   private seq = 0;
 
@@ -88,7 +88,7 @@ class VaultConnection {
     return this.ready;
   }
 
-  onStatus(fn: (s: Record<string, KeyStatus>) => void): () => void {
+  onStatus(fn: (s: Record<string, KeyStatus>, restored?: KeysRestored) => void): () => void {
     this.statusListeners.add(fn);
     return () => this.statusListeners.delete(fn);
   }
@@ -126,7 +126,7 @@ class VaultConnection {
 
   private onMessage(m: FromVault) {
     if (m.type === 'status') {
-      for (const l of this.statusListeners) l(m.providers);
+      for (const l of this.statusListeners) l(m.providers, m.restored);
       return;
     }
     if (m.type === 'ack') {

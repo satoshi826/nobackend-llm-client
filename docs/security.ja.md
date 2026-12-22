@@ -32,7 +32,7 @@ nobackend-llm-client が API キー・会話・お金をどう守るかをまと
 flowchart LR
   subgraph B[ブラウザ]
     app["アプリ<br>会話・ファイル・設定<br>（アプリのオリジンの IndexedDB）"]
-    vault["キー金庫<br>/vault/ または専用オリジン<br>API キー（IndexedDB 'key-vault'）"]
+    vault["キー金庫<br>/vault/ または専用オリジン<br>API キー（IndexedDB 'key-vault' と localStorage）"]
     fetchp["取得用ページ<br>/fetch/ または専用オリジン<br>確認しないサイト・Jina のキー（localStorage）"]
     sandbox["サンドボックス<br>/sandbox/（オリジンなし）<br>モデルやファイルの HTML・JS"]
   end

@@ -6,8 +6,12 @@ import { isLoopbackUrl, LOOPBACK_HOSTS } from '../src/lib/providers/loopback';
 import { isRecord } from '../src/lib/parse';
 import { formatList } from '../src/lib/i18n';
 import { t } from './messages';
+import type { FromVault, KeysRestored } from '../src/lib/vault/protocol';
 
-// ---- Storage (IndexedDB) ----
+// ---- Storage (IndexedDB, and a copy in localStorage) ----
+// Browsers clear a site's IndexedDB without telling it, and localStorage has been seen to survive it. The keys are
+// kept in both: whoever can read one can read the other, so the copy shows them to no one more. When one is found
+// empty and the other holds keys, it is filled from the other (a restore of IndexedDB is logged)
 /** A provider's stored key, by the provider's id */
 interface KeyRec {
   id: string;
@@ -21,7 +25,8 @@ function openDB(): Promise<IDBDatabase> {
     dbp = new Promise((resolve, reject) => {
       const req = indexedDB.open('key-vault', 1);
       req.onupgradeneeded = () => req.result.createObjectStore('secrets', { keyPath: 'id' });
-      req.onsuccess = () => {
+      req.onsuccess = async () => {
+        await matchCopy(req.result).catch(() => undefined);
         // Another tab's newer vault upgrades the store: let it go at once (an open connection would hold the upgrade
         // back), and open again on the next use (an older vault then fails to open instead of writing old records)
         req.result.onversionchange = () => {
@@ -34,6 +39,84 @@ function openDB(): Promise<IDBDatabase> {
     });
   }
   return dbp;
+}
+
+const COPY = 'key-vault:keys';
+/** The restores of IndexedDB from the copy, the latest RESTORES_KEPT */
+const RESTORES = 'key-vault:restores';
+const RESTORES_KEPT = 20;
+
+function storage(): Storage | null {
+  try {
+    return globalThis.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function readJson(key: string): unknown {
+  try {
+    return JSON.parse(storage()?.getItem(key) ?? 'null');
+  } catch {
+    return null;
+  }
+}
+
+const readCopy = (): KeyRec[] => {
+  const v = readJson(COPY);
+  return Array.isArray(v) ? v.flatMap((r: unknown) => parseKeyRec(r) ?? []) : [];
+};
+
+/** Writes the copy (none when there is no key); a browser refusing it leaves IndexedDB the only place */
+function writeCopy(recs: KeyRec[]) {
+  try {
+    if (recs.length) storage()?.setItem(COPY, JSON.stringify(recs));
+    else storage()?.removeItem(COPY);
+  } catch {
+    /* full or not available */
+  }
+}
+
+function parseRestored(v: unknown): KeysRestored | undefined {
+  return isRecord(v) && typeof v.at === 'number' && typeof v.keys === 'number' ? { at: v.at, keys: v.keys } : undefined;
+}
+const readRestores = (): KeysRestored[] => {
+  const v = readJson(RESTORES);
+  return Array.isArray(v) ? v.flatMap((r: unknown) => parseRestored(r) ?? []) : [];
+};
+
+const allOf = (db: IDBDatabase) =>
+  new Promise<KeyRec[]>((resolve, reject) => {
+    const req = db.transaction('secrets', 'readonly').objectStore('secrets').getAll();
+    req.onsuccess = () => {
+      const all: unknown = req.result;
+      resolve(Array.isArray(all) ? all.flatMap((r: unknown) => parseKeyRec(r) ?? []) : []);
+    };
+    req.onerror = () => reject(req.error);
+  });
+
+/** At open: an empty IndexedDB takes the copy's keys back; an empty copy takes IndexedDB's */
+async function matchCopy(db: IDBDatabase) {
+  const stored = await allOf(db);
+  const copy = readCopy();
+  if (!stored.length && copy.length) {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction('secrets', 'readwrite', { durability: 'strict' });
+      for (const r of copy) tx.objectStore('secrets').put(r);
+      tx.oncomplete = () => resolve();
+      tx.onerror = tx.onabort = () => reject(tx.error);
+    });
+    try {
+      storage()?.setItem(RESTORES, JSON.stringify([...readRestores(), { at: Date.now(), keys: copy.length }].slice(-RESTORES_KEPT)));
+    } catch {
+      /* not kept */
+    }
+  } else if (stored.length && JSON.stringify(stored) !== JSON.stringify(copy)) writeCopy(stored);
+}
+
+/** The copy follows IndexedDB after a change */
+async function syncCopy() {
+  writeCopy(await allOf(await openDB()));
 }
 
 /** What a request on the store gives, still unread */
@@ -52,8 +135,14 @@ function parseKeyRec(v: unknown): KeyRec | undefined {
 }
 
 const getRec = async (id: string) => parseKeyRec(await idb('readonly', (s) => s.get(id)));
-const putRec = (r: KeyRec) => idb('readwrite', (s) => s.put(r));
-const delRec = (id: string) => idb('readwrite', (s) => s.delete(id));
+const putRec = async (r: KeyRec) => {
+  await idb('readwrite', (s) => s.put(r));
+  await syncCopy();
+};
+const delRec = async (id: string) => {
+  await idb('readwrite', (s) => s.delete(id));
+  await syncCopy();
+};
 
 // ---- Telling the other vault pages ----
 const listeners = new Set<() => void>();
@@ -108,6 +197,13 @@ export async function allStatus(): Promise<Record<string, KeyStatus>> {
   return keys;
 }
 
+/** The status the app is told: each key's, and when the keys were last restored from the copy */
+export async function statusMessage(): Promise<FromVault> {
+  const providers = await allStatus();
+  const restored = readRestores().at(-1);
+  return { type: 'status', providers, ...(restored ? { restored } : {}) };
+}
+
 // ---- Saving and deleting keys ----
 /**
  * Ask the browser to keep this page's storage when it clears data on its own (low on space; Safari clears sites not
@@ -144,6 +240,7 @@ export async function remove(id: string) {
 /** Delete all keys */
 export async function clearAll() {
   await idb('readwrite', (s) => s.clear());
+  writeCopy([]);
   changed();
 }
 

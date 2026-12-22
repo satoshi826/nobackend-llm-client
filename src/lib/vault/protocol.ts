@@ -19,9 +19,16 @@ export type ToVault =
   /** Delete all keys (ack when done) */
   | { type: 'clear-all'; id: string };
 
+/** The vault's last restore of its keys from its copy in localStorage, after its IndexedDB was found empty */
+export interface KeysRestored {
+  at: number;
+  /** How many keys came back */
+  keys: number;
+}
+
 /** Vault → app (via MessagePort) */
 export type FromVault =
-  | { type: 'status'; providers: Record<string, KeyStatus> }
+  | { type: 'status'; providers: Record<string, KeyStatus>; restored?: KeysRestored }
   | { type: 'ack'; id: string }
   | { type: 'head'; id: string; status: number; statusText: string; headers: [string, string][] }
   | { type: 'chunk'; id: string; chunk: Uint8Array }
@@ -89,7 +96,9 @@ export function parseFromVault(raw: unknown): FromVault | undefined {
       if (!s) return undefined;
       providers[k] = s;
     }
-    return { type, providers };
+    const r = raw.restored;
+    const restored = isRecord(r) && typeof r.at === 'number' && typeof r.keys === 'number' ? { at: r.at, keys: r.keys } : undefined;
+    return { type, providers, ...(restored ? { restored } : {}) };
   }
   if (typeof id !== 'string') return undefined;
   switch (type) {

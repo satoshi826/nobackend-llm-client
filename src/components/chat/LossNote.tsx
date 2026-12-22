@@ -1,5 +1,5 @@
-// The notice of an emptied database (state/mirror.ts): what happened, the copy kept in localStorage to restore
-// (skills, settings) and that conversations and files come back only from a backup; once restored,
+// The notice of an emptied database (state/mirror.ts): what happened, the copies kept apart from it to restore
+// (conversations, skills, settings) and that files come back only from a backup; once restored,
 // what came back. Above the setup and empty screens, which are what shows once the data is gone; it stays until the
 // copy is restored or declined, and declining, which gives the copy up, is confirmed first
 import { useState } from 'preact/hooks';
@@ -21,7 +21,7 @@ export function LossNote() {
   const n = (x: number) => formatNumber(x);
   const list = (items: string[]) => items.join(t('loss.sep'));
   const r = l.restored;
-  const copy = l.copy && l.copy.skills + l.copy.settings > 0 ? l.copy : null;
+  const copy = (l.copy?.skills ?? 0) + (l.copy?.settings ?? 0) + l.conversations > 0 ? { skills: l.copy?.skills ?? 0, conversations: l.conversations } : null;
   const restore = async () => {
     setBusy(true);
     try {
@@ -48,7 +48,7 @@ export function LossNote() {
           {r ? (
             <>
               <p>
-                <WithSettingsLink text={t('loss.restored', { skills: n(r.skills) })} label={t('onb.backupLink')} tab="privacy" />
+                <WithSettingsLink text={t('loss.restored', { conversations: n(r.conversations), skills: n(r.skills) })} label={t('onb.backupLink')} tab="privacy" />
               </p>
               {r.partial.length > 0 && <p>{t('loss.partial', { list: list(r.partial.map((p) => t('loss.item', { name: p.name, n: n(p.files) }))) })}</p>}
               {r.skipped.length > 0 && <p>{t('loss.skipped', { list: list(r.skipped) })}</p>}
@@ -56,7 +56,7 @@ export function LossNote() {
           ) : (
             <>
               <p>{t('loss.what', { conversations: n(l.before.conversations), skills: n(l.before.skills), files: n(l.before.files) })}</p>
-              <p>{copy ? t('loss.copy', { skills: n(copy.skills) }) : t('loss.noCopy')}</p>
+              <p>{copy ? t('loss.copy', { conversations: n(copy.conversations), skills: n(copy.skills) }) : t('loss.noCopy')}</p>
               {canPickFolder && <p>{t('loss.folder')}</p>}
             </>
           )}

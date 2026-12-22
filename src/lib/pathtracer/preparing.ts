@@ -31,15 +31,18 @@ const here = async (scene: Scene): Promise<PreparedScene> => {
   return prepareScene(scene);
 };
 
-/** A worker that runs servePreparing of this module (of the file it is bundled into: index.ts names it too) */
+/** What the worker is called: this module, run in a worker of this name, serves (the end of this file) */
+const NAME = 'pathtracer: scenes made ready';
+
+/**
+ * A worker of this module's own file (the file it is bundled into), which serves there. By the file's address, not a
+ * script made here: a page without an origin (the app's sandbox) starts a worker only from a file it knows
+ */
 function start(): Worker | null {
   if (typeof Worker === 'undefined') return null;
   let started: Worker;
   try {
-    const script = URL.createObjectURL(new Blob([`import { servePreparing } from ${JSON.stringify(import.meta.url)};\nservePreparing();\n`], { type: 'text/javascript' }));
-    started = new Worker(script, { type: 'module' });
-    // (the worker has its script once it answers; a page that is gone frees the URL too)
-    started.addEventListener('message', () => URL.revokeObjectURL(script), { once: true });
+    started = new Worker(import.meta.url, { type: 'module', name: NAME });
   } catch {
     return null;
   }
@@ -60,7 +63,7 @@ function start(): Worker | null {
 }
 
 /** The worker's side: every scene it is sent, made ready and sent back, its buffers moved, not copied */
-export function servePreparing(): void {
+function serve(): void {
   self.onmessage = ({ data }: MessageEvent<Request>): void => {
     let reply: Reply;
     let moved: ArrayBuffer[] = [];
@@ -74,3 +77,6 @@ export function servePreparing(): void {
     self.postMessage(reply, { transfer: moved });
   };
 }
+
+// This module in the worker it started
+if (typeof document === 'undefined' && typeof self !== 'undefined' && self.name === NAME) serve();

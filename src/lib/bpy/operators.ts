@@ -53,6 +53,7 @@ export function runBmeshOp(s: Session, op: string, kw: Record<string, unknown>):
   const out = fn(s, bm, args);
   args.done();
   bm.lookup.clear();
+  bm.index();
   return out;
 }
 
@@ -516,8 +517,8 @@ const OPERATORS: Record<string, OpFn> = {
   'mesh.primitive_uv_sphere_add': (s, a) => primitive(s, a, 'Sphere', (bm, m) => createUvSphere(bm, m, a.int('segments', 32, 3), a.int('ring_count', 16, 3), a.num('radius', 1, 0), a.bool('calc_uvs', true))),
   'mesh.primitive_ico_sphere_add': (s, a) =>
     primitive(s, a, 'Icosphere', (bm, m) => {
-      if (a.bool('calc_uvs', true)) throw unsupported('primitive_ico_sphere_add with UVs', 'Pass calc_uvs=False.');
-      return createIcosphere(bm, m, a.int('subdivisions', 2, 1, 10), a.num('radius', 1, 0));
+      const calcUvs = a.bool('calc_uvs', true);
+      return createIcosphere(bm, m, a.int('subdivisions', 2, 1, 10), a.num('radius', 1, 0), calcUvs);
     }),
   'mesh.primitive_torus_add': (s, a) => {
     const majorSeg = a.int('major_segments', 48, 3);
@@ -622,6 +623,7 @@ function moveModifier(s: Session, a: OpArgs, to: (i: number) => number): unknown
 /** The primitive operators: the mesh built in a BMesh through the object's own space, then given to a new object */
 function primitive(s: Session, a: OpArgs, name: string, build: (bm: BMesh, m: Mat4) => unknown): unknown {
   const bm = new BMesh();
+  if (a.bool('calc_uvs', true)) bm.uvLayers.push('UVMap');
   build(bm, identity());
   const me = s.blend.newMesh(name);
   me.data = bm.toMesh();
@@ -659,8 +661,7 @@ const BMESH_OPS: Record<string, BmOpFn> = {
   create_uvsphere: (s, bm, a) => vertsOut(s, createUvSphere(bm, a.matrix('matrix'), a.int('u_segments', 0), a.int('v_segments', 0), a.num('radius', 0), a.bool('calc_uvs', false))),
   create_icosphere: (s, bm, a) => {
     const m = a.matrix('matrix');
-    if (a.bool('calc_uvs', false)) throw unsupported('create_icosphere with calc_uvs=True', 'Leave calc_uvs out.');
-    return vertsOut(s, createIcosphere(bm, m, a.int('subdivisions', 0), a.num('radius', 0)));
+    return vertsOut(s, createIcosphere(bm, m, a.int('subdivisions', 0), a.num('radius', 0), a.bool('calc_uvs', false)));
   },
   recalc_face_normals: (_s, bm, a) => {
     recalcFaceNormals(bm, a.elems('faces', BMFace));

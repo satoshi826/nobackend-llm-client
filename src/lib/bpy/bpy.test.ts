@@ -166,6 +166,19 @@ bpy.ops.wm.read_factory_settings()`);
     ]);
   });
 
+  test('elements are numbered after a bmesh op, and an icosphere has the points of cut edges and its UVs', () => {
+    const r = run(`import bpy, bmesh
+bm = bmesh.new()
+made = bm.verts.new((9, 9, 9))
+before = made.index
+bmesh.ops.create_icosphere(bm, subdivisions=3, radius=1)
+face = [v.index for v in list(bm.faces)[0].verts]
+bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=3, radius=1)
+me = bpy.context.object.data
+result = [before, [v.index for v in bm.verts] == list(range(163)), face, len(bm.loops.layers.uv), [round(c, 4) for c in me.vertices[14].co], [round(c, 4) for c in me.uv_layers[0].data[1].uv]]`);
+    expect(r).toEqual([-1, true, [1, 16, 15], 0, [-0.0776, -0.2389, -0.9679], [0.2045, 0.0394]]);
+  });
+
   test('a cyclic beveled spline is a closed tube, also as a mesh made from the object', () => {
     const r = run(`import bpy
 c = bpy.data.curves.new("Ring", "CURVE")

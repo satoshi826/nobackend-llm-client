@@ -186,8 +186,16 @@ export class BMesh {
     return normalize(n);
   }
 
+  /** Numbers the elements in order, as every bmesh.ops call leaves them */
+  index(): void {
+    for (const { all } of [this.verts, this.edges, this.faces]) all.forEach((x, i) => (x.index = i));
+  }
+
   normalUpdate(): void {
-    for (const f of this.faces.all) f.normal = this.calcNormal(f);
+    this.faces.all.forEach((f, i) => {
+      f.normal = this.calcNormal(f);
+      f.index = i;
+    });
   }
 
   /** The faces that run between the edge's vertices */
@@ -264,36 +272,35 @@ export class BMesh {
   /** bm.to_mesh(me): indices follow the slots */
   toMesh(): MeshData {
     const m = new MeshData();
+    this.index();
     const vs = this.verts.all;
-    vs.forEach((v, i) => {
-      v.index = i;
-      m.co.push(v.co[0], v.co[1], v.co[2]);
-    });
+    for (const v of vs) m.co.push(v.co[0], v.co[1], v.co[2]);
     m.select = { vert: vs.map((v) => v.select), edge: this.edges.all.map((e) => e.select), face: this.faces.all.map((f) => f.select) };
-    this.edges.all.forEach((e, i) => {
-      e.index = i;
+    for (const e of this.edges.all) {
       m.edges.push(e.v1.index, e.v2.index);
       m.sharpEdge.push(!e.smooth);
-    });
+    }
     m.uvLayers = this.cornerLayers.map((name) => ({ name, uv: [] }));
-    this.faces.all.forEach((f, i) => {
-      f.index = i;
+    for (const f of this.faces.all) {
       m.loopStart.push(m.loopVert.length);
       m.loopTotal.push(f.verts.length);
       for (const v of f.verts) m.loopVert.push(v.index);
       m.sharpFace.push(!f.smooth);
       m.materialIndex.push(f.materialIndex);
       for (const l of m.uvLayers) l.uv.push(...(f.uv.get(l.name) ?? Array.from({ length: f.verts.length * 2 }, () => 0)));
-    });
+    }
     if (this.colors.length) restoreColors(m, this.colors);
     return m;
   }
 
-  /** bm.from_mesh(me): appends the mesh's elements */
+  /** bm.from_mesh(me): appends the mesh's elements; its vertices and edges have their index in the mesh */
   fromMesh(m: MeshData): void {
     const vs: BMVert[] = [];
     for (let i = 0; i < m.vertCount; i++) vs.push(this.newVert(m.vert(i)));
-    vs.forEach((v, i) => (v.select = m.select?.vert[i] ?? true));
+    vs.forEach((v, i) => {
+      v.index = i;
+      v.select = m.select?.vert[i] ?? true;
+    });
     for (const l of m.uvLayers) if (!this.uvLayers.includes(l.name)) this.uvLayers.push(l.name);
     for (const { name, type, domain } of m.colors) if (!this.colors.some((c) => c.name === name)) this.colors.push({ name, type, domain });
     const layers = [...m.uvLayers, ...colorLayers(m)];
@@ -302,11 +309,13 @@ export class BMesh {
       const b = vs[at(m.edges, e * 2 + 1)];
       if (!a || !b) continue;
       const edge = this.newEdge(a, b, false);
+      edge.index = e;
       edge.smooth = !m.sharpEdge[e];
       edge.select = m.select?.edge[e] ?? true;
     }
     for (let f = 0; f < m.faceCount; f++) {
       const face = this.newFace(m.faceVerts(f).map((i) => vs[i]).filter((v): v is BMVert => v !== undefined), false);
+      face.index = this.faces.size - 1;
       face.smooth = !m.sharpFace[f];
       face.select = m.select?.face[f] ?? true;
       face.materialIndex = at(m.materialIndex, f);

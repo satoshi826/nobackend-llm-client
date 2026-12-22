@@ -26,23 +26,18 @@ def unsupported(what, instead):
     return NotImplementedError(f"{what} is not supported by this bpy ({COMPATIBLE}). {instead}")
 
 
-def _enc(v):
-    if v is None or isinstance(v, (bool, int, float, str)):
-        return v
+def _plain(v):
+    """What crosses for a value JSON has no form for"""
     if isinstance(v, bpy_struct):
         return {"$r": v._r}
     if isinstance(v, (Vector, Euler, Quaternion, Color)):
         return list(v._v)
     if isinstance(v, Matrix):
         return [r.tolist() for r in v._m]
-    if isinstance(v, _Row):
-        return list(v)
-    if isinstance(v, dict):
-        return {str(k): _enc(x) for k, x in v.items()}
     if hasattr(v, "tolist"):
-        return _enc(v.tolist())
-    if isinstance(v, (list, tuple, range, set, frozenset)) or hasattr(v, "__iter__"):
-        return [_enc(x) for x in v]
+        return v.tolist()
+    if hasattr(v, "__iter__"):
+        return list(v)
     if hasattr(v, "__float__"):
         return float(v)
     raise TypeError(f"bpy: a value of type {type(v).__name__} cannot be passed")
@@ -51,26 +46,27 @@ def _enc(v):
 _cache = {}
 
 
-def _dec(v):
-    if isinstance(v, list):
-        return [_dec(x) for x in v]
-    if isinstance(v, dict):
-        if "$m" in v:
-            return _math(v)
-        if "$r" in v:
-            r = v["$r"]
-            if r["t"] == "BlendData":
-                return bpy_prop_collection(r, v["kind"])
-            key = (r["h"], r["t"], r.get("i"), r.get("j"))
-            s = _cache.get(key)
-            if s is None:
-                cls = TYPES.get(r["t"], bpy_struct)
-                s = cls.__new__(cls)
-                object.__setattr__(s, "_r", r)
-                _cache[key] = s
-            return s
-        return {k: _dec(x) for k, x in v.items()}
+def _object(v):
+    """What a JSON object from the core stands for: a reference, a value bound to its property, or itself"""
+    if "$r" in v:
+        r = v["$r"]
+        t = r["t"]
+        if t == "BlendData":
+            return bpy_prop_collection(r, v["kind"])
+        return _struct(r["h"], t, r.get("i"), r.get("j"), r)
+    if "$m" in v:
+        return _math(v)
     return v
+
+
+def _struct(h, t, i, j, r):
+    key = (h, t, i, j)
+    s = _cache.get(key)
+    if s is None:
+        cls = TYPES.get(t, bpy_struct)
+        s = _cache[key] = cls.__new__(cls)
+        object.__setattr__(s, "_r", r)
+    return s
 
 
 def _math(v):
@@ -95,23 +91,26 @@ def _math(v):
     return bpy_prop_array(v["v"], owner)
 
 
+_encode = json.JSONEncoder(default=_plain).encode
+_decode = json.JSONDecoder(object_hook=_object).decode
+
+
 def call(name, *args):
-    r = json.loads(_bpy_core.call(name, json.dumps([_enc(a) for a in args])))
+    r = _decode(_bpy_core.call(name, _encode(args)))
     if "err" in r:
         t, msg = r["err"]
         raise _EXC.get(t, RuntimeError)(msg)
-    return _dec(r["ok"])
+    return r["ok"]
 
 
 def flush():
     """Writes the files the last operator made (export, save) where it was asked to"""
-    import base64
-
-    r = call("take_written")
-    for f in r["files"]:
-        with open(f["path"], "wb") as out:
-            out.write(base64.b64decode(f["b64"]))
-    for m in r["messages"]:
+    files = _bpy_core.take_files()
+    messages = call("take_messages")
+    for f in files:
+        with open(f.path, "wb") as out:
+            out.write(f.bytes.to_bytes())
+    for m in messages:
         print(m)
 
 
@@ -226,6 +225,18 @@ class _Method:
         return call("call", self._r, self._name, list(args), kw)
 
 
+def _check_keys(v):
+    """Custom properties have only strings for keys, in the dicts they hold too"""
+    if isinstance(v, dict):
+        for k, x in v.items():
+            if not isinstance(k, str):
+                raise KeyError(f"invalid id-property key, expected a string, not a {type(k).__name__}")
+            _check_keys(x)
+    elif isinstance(v, (list, tuple)):
+        for x in v:
+            _check_keys(x)
+
+
 class ID(bpy_struct):
     __slots__ = ()
     _methods = ("copy",)
@@ -234,6 +245,7 @@ class ID(bpy_struct):
         return call("call", self._r, "prop_get", [key], {})
 
     def __setitem__(self, key, value):
+        _check_keys({key: value})
         call("call", self._r, "prop_set", [key, value], {})
 
     def __delitem__(self, key):
@@ -366,7 +378,7 @@ class MeshUVLoopLayer(bpy_struct):
 
     def __getattr__(self, name):
         if name == "data":
-            return bpy_prop_collection(self._r, "uv_data")
+            return bpy_prop_collection(self._r, "data")
         return bpy_struct.__getattr__(self, name)
 
 
@@ -435,7 +447,7 @@ class BMFace(bpy_struct):
     @property
     def loops(self):
         n = len(call("get", self._r, "verts"))
-        return [_dec({"$r": {"h": self._r["h"], "t": "BMLoop", "i": i}}) for i in range(n)]
+        return [_struct(self._r["h"], "BMLoop", i, None, {"h": self._r["h"], "t": "BMLoop", "i": i}) for i in range(n)]
 
     def calc_center_median_weighted(self):
         return self.calc_center_median()
@@ -447,7 +459,7 @@ class BMLoop(bpy_struct):
     def __getitem__(self, layer):
         if not isinstance(layer, BMLayerItem):
             raise TypeError("BMLoop[key]: invalid key, must be a BMLayerItem")
-        return _dec({"$r": {"h": self._r["h"], "t": "BMLoopUV", "i": self._r["i"], "j": layer._i}})
+        return _struct(self._r["h"], "BMLoopUV", self._r["i"], layer._i, {"h": self._r["h"], "t": "BMLoopUV", "i": self._r["i"], "j": layer._i})
 
 
 class BMLayerItem:
@@ -619,6 +631,8 @@ class bpy_prop_collection:
         self._op("setitem", k, v)
 
     def __contains__(self, k):
+        if not isinstance(k, (str, tuple)):
+            raise TypeError("bpy_prop_collection.__contains__: expected a string or a tuple of strings")
         return self._op("contains", k)
 
     def __bool__(self):

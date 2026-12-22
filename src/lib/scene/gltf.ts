@@ -8,9 +8,13 @@
 // `${asset}/m${i}`, i the index of the node or material in the file; the editor keeps each model as GLB bytes whose
 // indices are these, so three.js reading the same bytes finds its objects by glTF index.
 //
+// Saving changes only what was changed in the editor since the file was read. What a file does not say has a value in
+// the editor (EMPTY_SCENE's; the camera frames the model), which goes into the file once the user changes it; what it
+// says stays as it was written: names, order, extras, and the nodes that are no objects of the editor.
+//
 // Camera: the first node (depth first) holding a perspective camera is the editor's camera, not an object (nor is
-// anything under it); the editor writes its camera and sun first among the scene's nodes, so another camera or light
-// it keeps as an object stays one. It looks down the node's world -Z from the node's world position; yfov is fovY
+// anything under it). It keeps its node, name and place; one the file did not have is written first among the scene's
+// nodes as `Camera` (the sun as `Sun`), so another camera or light kept as an object stays one. It looks down the node's world -Z from the node's world position; yfov is fovY
 // (between 0 and 180°, else 35°). The camera's
 // extras hold the lens: `fStop` (number >= 0, 0: everything sharp), `focusDistance` (metres, > 0), `target`
 // ([x, y, z], the point it turns around). Where `target` is missing it is the point focusDistance away along the
@@ -47,8 +51,11 @@ import {
   Material,
   Node,
   PlatformIO,
+  Scene,
+  type Animation,
   type Camera,
-  type GLTF
+  type GLTF,
+  type Property
 } from '@gltf-transform/core';
 import {
   ALL_EXTENSIONS,
@@ -100,6 +107,7 @@ import {
   type SunState,
   type Vec3
 } from './model';
+import { same } from './merge';
 import { MATERIAL_DEFAULTS } from './presets';
 import { copyInto, dropUnused } from './parts';
 import { KHRMaterialsScatter, type Scatter } from './scatter';
@@ -345,6 +353,25 @@ async function readDocument(main: PickedFile, files: readonly PickedFile[]): Pro
   return parsed(io.readJSON({ json, resources }), main.name);
 }
 
+/** The node's light, if it is directional: one the sun is read from */
+const sunOf = (n: Node): Light | undefined => {
+  const light = n.getExtension<Light>(KHRLightsPunctual.EXTENSION_NAME);
+  return light?.getType() === 'directional' ? light : undefined;
+};
+const cameraOf = (n: Node): Camera | undefined => (n.getCamera()?.getType() === 'perspective' ? (n.getCamera() ?? undefined) : undefined);
+const mainScene = (doc: Document): Scene | undefined => doc.getRoot().getDefaultScene() ?? doc.getRoot().listScenes()[0];
+
+/** The nodes of a scene that are the editor's camera and sun, not objects */
+function settingNodes(scene: Scene | undefined): { camera?: Node; sun?: Node } {
+  const found: { camera?: Node; sun?: Node } = {};
+  const sunOff = readSunOff(scene?.getExtras().sun);
+  scene?.traverse((n) => {
+    if (!found.camera && cameraOf(n)) found.camera = n;
+    if (!found.sun && !sunOff && sunOf(n)) found.sun = n;
+  });
+  return found;
+}
+
 /** Reads a model file (and, for a .gltf, the resources among `files`) into the editor's terms */
 export async function readModel(files: PickedFile[], assetId: string): Promise<ReadModel> {
   const main = files.find((f) => /\.(glb|gltf)$/i.test(f.name));
@@ -354,23 +381,11 @@ export async function readModel(files: PickedFile[], assetId: string): Promise<R
   const nodeIndex = new Map(root.listNodes().map((n, i) => [n, i]));
   const materialList = root.listMaterials();
   const materialIndex = new Map(materialList.map((m, i) => [m, i]));
-  const scene = root.getDefaultScene() ?? root.listScenes()[0];
+  const scene = mainScene(doc);
   const top = scene ? scene.listChildren() : [];
   const sunOff = readSunOff(scene?.getExtras().sun);
 
-  const sunOf = (n: Node): Light | undefined => {
-    const light = n.getExtension<Light>(KHRLightsPunctual.EXTENSION_NAME);
-    return light?.getType() === 'directional' ? light : undefined;
-  };
-  const cameraOf = (n: Node): Camera | undefined => (n.getCamera()?.getType() === 'perspective' ? (n.getCamera() ?? undefined) : undefined);
-  let cameraNode: Node | undefined;
-  let sunNode: Node | undefined;
-  const find = (n: Node) => {
-    if (!cameraNode && cameraOf(n)) cameraNode = n;
-    if (!sunNode && !sunOff && sunOf(n)) sunNode = n;
-    n.listChildren().forEach(find);
-  };
-  top.forEach(find);
+  const { camera: cameraNode, sun: sunNode } = settingNodes(scene);
 
   const objects: Record<string, SceneObject> = {};
   const min: [number, number, number] = [Infinity, Infinity, Infinity];
@@ -595,9 +610,9 @@ function applyMaterial(doc: Document, material: Material, v: MaterialValues): vo
 
 
 /** A camera node's translation and rotation for a camera: it looks down its -Z at the target */
-function cameraTRS(camera: Pick<CameraState, 'position' | 'target'>): { translation: [number, number, number]; rotation: [number, number, number, number] } {
+function cameraTRS(camera: Pick<CameraState, 'position' | 'target'>): Pose {
   const toTarget = sub(camera.target, camera.position);
-  return { translation: mutable(camera.position), rotation: mutable4(lookQuat(scale(length(toTarget) > 0 ? unit(toTarget) : [0, 0, -1], -1))) };
+  return { translation: camera.position, rotation: lookQuat(scale(length(toTarget) > 0 ? unit(toTarget) : [0, 0, -1], -1)) };
 }
 
 /** The document with its data in one buffer, as GLB holds */
@@ -609,17 +624,21 @@ function oneBuffer(doc: Document): Document {
   return doc;
 }
 
-/** The scene as one GLB: every asset's objects still in the scene, with the state's values, and the editor's settings */
-export async function writeScene(state: SceneState, assets: ReadonlyMap<string, Uint8Array>): Promise<Uint8Array> {
-  return io.writeBinary(await sceneDocument(state, assets));
+/**
+ * The scene as one GLB: every asset's objects still in the scene, with the state's values. read: the scene as the file
+ * was read (its first asset is the file), of which what the state did not change is written as the file had it;
+ * EMPTY_SCENE for a scene that comes from no file
+ */
+export async function writeScene(state: SceneState, assets: ReadonlyMap<string, Uint8Array>, read: SceneState): Promise<Uint8Array> {
+  return io.writeBinary(await sceneDocument(state, assets, read));
 }
 
 /**
  * The scene as a .gltf named `name` ('scene.gltf'): its JSON, laid out to read and edit as text, and the files it
  * names beside it: its data in `<base>.bin`, each image under the name it came with, or `<base>-<n>.<ext>`
  */
-export async function writeSceneFiles(state: SceneState, assets: ReadonlyMap<string, Uint8Array>, name: string): Promise<{ json: string; resources: Record<string, Uint8Array> }> {
-  const doc = await sceneDocument(state, assets);
+export async function writeSceneFiles(state: SceneState, assets: ReadonlyMap<string, Uint8Array>, read: SceneState, name: string): Promise<{ json: string; resources: Record<string, Uint8Array> }> {
+  const doc = await sceneDocument(state, assets, read);
   const base = name.replace(/\.gltf$/i, '');
   doc.getRoot().listBuffers()[0]?.setURI(`${base}.bin`);
   doc.getRoot().listTextures().forEach((t, i) => {
@@ -629,15 +648,69 @@ export async function writeSceneFiles(state: SceneState, assets: ReadonlyMap<str
   return { json: `${JSON.stringify(json, null, 2)}\n`, resources };
 }
 
-async function sceneDocument(state: SceneState, assets: ReadonlyMap<string, Uint8Array>): Promise<Document> {
+/** What the file said, with what changed since it was read */
+const patched = (said: unknown, was: object, now: object): Record<string, unknown> => ({
+  ...fieldsOf(said),
+  ...Object.fromEntries(Object.entries(now).filter(([k, v]) => !same(v, Reflect.get(was, k))))
+});
+
+/** A vector turned by a unit quaternion's inverse */
+function turnedBack(q: readonly number[], v: Vec3): Vec3 {
+  const [x = 0, y = 0, z = 0, w = 1] = q;
+  const axis: Vec3 = [-x, -y, -z];
+  const t = scale(cross(axis, v), 2);
+  return add(add(v, scale(t, w)), cross(axis, t));
+}
+
+/** Two rotations as one, the first undone: a⁻¹ × b */
+function rotationFrom(a: readonly number[], b: readonly number[]): Quat {
+  const [x = 0, y = 0, z = 0, w = 1] = a;
+  const [bx = 0, by = 0, bz = 0, bw = 1] = b;
+  return [w * bx - x * bw - y * bz + z * by, w * by + x * bz - y * bw - z * bx, w * bz - x * by + y * bx - z * bw, w * bw + x * bx + y * by + z * bz];
+}
+
+interface Pose {
+  translation: Vec3;
+  rotation: Quat;
+}
+
+/** A place in the world as the node's own translation and rotation, under the nodes it hangs from */
+function localPose(node: Node, world: Pose): { translation: [number, number, number]; rotation: [number, number, number, number] } {
+  const above: Node[] = [];
+  for (let p = node.getParentNode(); p; p = p.getParentNode()) above.unshift(p);
+  let { translation, rotation } = world;
+  for (const p of above) {
+    const s = p.getScale();
+    const back = turnedBack(p.getRotation(), sub(translation, p.getTranslation()));
+    translation = [back[0] / (s[0] || 1), back[1] / (s[1] || 1), back[2] / (s[2] || 1)];
+    rotation = rotationFrom(p.getRotation(), rotation);
+  }
+  return { translation: mutable(translation), rotation: mutable4(rotation) };
+}
+
+const worldPose = (node: Node): Pose => ({ translation: node.getWorldTranslation(), rotation: node.getWorldRotation() });
+
+/** The part a node holds (its camera, its light), to change: a copy of its own where other nodes hold the same one */
+function owned<P extends Property>(part: P, hold: (part: P) => unknown): P {
+  if (part.listParents().filter((p) => p instanceof Node).length < 2) return part;
+  const own = part.clone();
+  hold(own);
+  return own;
+}
+
+async function sceneDocument(state: SceneState, assets: ReadonlyMap<string, Uint8Array>, read: SceneState): Promise<Document> {
   const doc = new Document().setLogger(silent);
   const root = doc.getRoot();
   const nodes = new Map<string, Node>();
   const materials = new Map<string, Material>();
+  /** The file's own scene and animations */
+  let own: Scene | undefined;
+  const ownAnimations = new Set<Animation>();
   for (const asset of state.assets) {
     const bytes = assets.get(asset);
     if (!bytes) throw new Error(`The model ${asset} is missing`);
     const source = await io.readBinary(bytes);
+    const before = new Set(root.listAnimations());
     const counterpart = copyInto(doc, source);
     source.getRoot().listNodes().forEach((n, i) => {
       const copy = counterpart.get(n);
@@ -647,9 +720,18 @@ async function sceneDocument(state: SceneState, assets: ReadonlyMap<string, Uint
       const copy = counterpart.get(m);
       if (copy instanceof Material) materials.set(`${asset}/m${i}`, copy);
     });
+    if (asset !== read.assets[0]) continue;
+    const from = mainScene(source);
+    const copy = from && counterpart.get(from);
+    if (copy instanceof Scene) own = copy;
+    root.listAnimations().forEach((a) => !before.has(a) && ownAnimations.add(a));
+    root.setExtras(source.getRoot().getExtras());
+    Object.assign(root.getAsset(), source.getRoot().getAsset());
   }
-  // The assets' own scenes, cameras and suns give way to the state's
-  root.listScenes().forEach((s) => s.dispose());
+  const scene = own ?? doc.createScene('Scene');
+  root.setDefaultScene(scene);
+  // The other assets' scenes, cameras and suns give way to the file's
+  root.listScenes().forEach((s) => s !== scene && s.dispose());
 
   const live = reachable(state).flatMap((id) => {
     const node = nodes.get(id);
@@ -662,89 +744,161 @@ async function sceneDocument(state: SceneState, assets: ReadonlyMap<string, Uint
     const node = nodes.get(id);
     return node && keep.has(node) ? node : undefined;
   };
+
+  // The file's camera and sun, with what hangs under them, stay where they are among its nodes
+  const { camera, sun } = state;
+  let { camera: cameraNode, sun: sunNode } = settingNodes(own);
+  const settings = [cameraNode, sunNode].flatMap((node) => (node ? [{ node, was: worldPose(node) }] : []));
+  const fixed = new Set<Node>();
+  settings.forEach(({ node }) => node.traverse((n) => fixed.add(n)));
+  const held = new Map([scene, ...keep].map((n) => [n, n.listChildren()]));
+  /** An object's children (or the scene's) in the file's order, those new to it after them */
+  const place = (parent: Scene | Node, ids: readonly string[]) => {
+    const now = new Set(ids.flatMap((id) => written(id) ?? []));
+    const before = held.get(parent) ?? [];
+    for (const n of [...before.filter((n) => now.has(n) || fixed.has(n)), ...[...now].filter((n) => !before.includes(n))]) parent.addChild(n);
+  };
+  for (const [parent, children] of held) children.forEach((c) => parent.removeChild(c));
   for (const { node, object } of live) {
     node.setTranslation(mutable(object.translation)).setRotation(mutable4(object.rotation)).setScale(mutable(object.scale));
-    node.listChildren().forEach((c) => node.removeChild(c));
+    place(node, object.children);
   }
-  for (const { node, object } of live) {
-    for (const child of object.children) {
-      const c = nodes.get(child);
-      if (c && keep.has(c)) node.addChild(c);
-    }
+  place(scene, state.roots);
+  /** Put first among the scene's nodes, where a reader finds it before any other of its kind */
+  const putFirst = (node: Node) => {
+    const others = scene.listChildren().filter((n) => n !== node);
+    others.forEach((n) => scene.removeChild(n));
+    [node, ...others].forEach((n) => scene.addChild(n));
+  };
+  // Of an object deleted, the camera or sun that hung under it is left
+  for (const { node } of [...settings].reverse()) {
+    const parent = node.getParentNode();
+    if (parent && !keep.has(parent) && !fixed.has(parent)) putFirst(node);
   }
-  const scene = doc.createScene('Scene');
-  root.setDefaultScene(scene);
   root.listNodes().forEach((n) => {
-    if (!keep.has(n)) n.dispose();
+    if (!keep.has(n) && !fixed.has(n)) n.dispose();
   });
-  // The assets' own motion of objects gives way to the state's animation; what else they animate (a morph's weights)
-  // stays, while its node does (dropUnused drops the samplers and animations left with no channel)
-  for (const animation of root.listAnimations()) {
-    for (const channel of animation.listChannels()) if (channel.getTargetPath() !== 'weights') channel.dispose();
-  }
+  /** Where the file had it in the world, whatever it hangs under was moved to */
+  const stay = (node: Node | undefined) => {
+    const was = settings.find((x) => x.node === node)?.was;
+    if (!node || !was) return;
+    const now = worldPose(node);
+    if (!same(now.translation, was.translation) || !same(now.rotation, was.rotation)) {
+      const { translation, rotation } = localPose(node, was);
+      node.setTranslation(translation).setRotation(rotation);
+    }
+  };
+
   for (const id of new Set(live.flatMap((l) => l.object.materials))) {
     const material = materials.get(id);
     const values = state.materials[id];
-    if (material && values) applyMaterial(doc, material, values);
+    if (material && values && !same(values, read.materials[id])) applyMaterial(doc, material, values);
   }
+
+  // The file's animations stay as written while the state has them as read and all they move is there; else the
+  // state's clips take their place, by their names. What they move that is no value of the editor's (a morph's
+  // weights, a node under the camera) stays, while its node does
+  const { clips } = state.animation;
+  const animated = !same(state.animation, read.animation) || clips.some((c) => c.tracks.some((t) => 'object' in t.target && !written(t.target.object)));
+  const movesCamera = (s: SceneState) => s.animation.clips.some((c) => c.tracks.some((t) => 'camera' in t.target));
+  const spoken = new Set(Object.keys(state.objects).flatMap((id) => nodes.get(id) ?? []));
+  if (cameraNode && (movesCamera(state) || movesCamera(read))) spoken.add(cameraNode);
+  for (const animation of root.listAnimations()) {
+    if (ownAnimations.has(animation) && !animated) continue;
+    for (const channel of animation.listChannels()) {
+      const node = channel.getTargetNode();
+      if (channel.getTargetPath() !== 'weights' && node && spoken.has(node)) channel.dispose();
+    }
+  }
+
+  const objectNodes = live.map((l) => l.node);
+  const moved = !same(camera.position, read.camera.position) || !same(camera.target, read.camera.target);
+  stay(cameraNode);
+  const made = !cameraNode && (!same(camera, read.camera) || (animated && movesCamera(state)) || objectNodes.some(cameraOf));
+  if (made) {
+    cameraNode = doc.createNode('Camera').setCamera(doc.createCamera('Camera').setType('perspective').setZNear(0.01).setZFar(1000));
+    putFirst(cameraNode);
+    writeCamera(cameraNode, state, null, true);
+  } else if (cameraNode) writeCamera(cameraNode, state, read, moved);
+
+  stay(sunNode);
+  if (!sunNode && sun.on && (!same(sun, read.sun) || objectNodes.some(sunOf))) {
+    const light = doc.createExtension(KHRLightsPunctual).createLight('Sun').setType('directional');
+    sunNode = doc.createNode('Sun').setExtension(KHRLightsPunctual.EXTENSION_NAME, light);
+    putFirst(sunNode);
+    if (made && cameraNode) putFirst(cameraNode);
+    writeSun(sunNode, sun, null);
+  } else if (sunNode && sun.on) writeSun(sunNode, sun, read.sun);
+  else if (sunNode) {
+    // Off, it is no light; its node stays only for what else it holds
+    if (sunNode.getMesh() || sunNode.listChildren().length > 0) sunNode.setExtension(KHRLightsPunctual.EXTENSION_NAME, null);
+    else sunNode.dispose();
+  }
+
+  const extras: Record<string, unknown> = { ...scene.getExtras() };
+  if (animated) {
+    const shown = await writeAnimations(doc, state, written, cameraNode, ownAnimations);
+    const said = patched(extras.animation, read.animation, shown);
+    if (Object.keys(said).length > 0) extras.animation = said;
+  }
+  if (sun.on) delete extras.sun;
+  else if (!same(sun, read.sun)) {
+    const { on: _, ...off } = sun;
+    extras.sun = { ...fieldsOf(extras.sun), ...off };
+  }
+  if (!same(state.environment, read.environment)) extras.environment = { ...state.environment };
+  if (!same(state.background, read.background)) extras.background = { ...state.background };
+  if (!same(state.render, read.render)) extras.render = patched(extras.render, read.render, state.render);
+  scene.setExtras(extras);
   dropUnused(doc);
   oneBuffer(doc);
 
-  const { camera, sun, environment, background, render } = state;
-  // The node's index as written: the root's list is the file's, and the nodes made from here on go after it
-  const focused = camera.focusOn === null ? undefined : written(camera.focusOn);
-  const lensExtras = { fStop: camera.fStop, focusDistance: camera.focusDistance, target: [...camera.target], ...(focused ? { focusOn: root.listNodes().indexOf(focused) } : {}) };
-  const cameraNode = doc.createNode('Camera');
-  const { translation, rotation } = cameraTRS(camera);
-  scene.addChild(
-    cameraNode
-      .setTranslation(translation)
-      .setRotation(rotation)
-      .setCamera(
-        doc
-          .createCamera('Camera')
-          .setType('perspective')
-          .setYFov(camera.fovY / DEG)
-          .setZNear(0.01)
-          .setZFar(1000)
-          .setAspectRatio(render.width / render.height)
-          .setExtras(lensExtras)
-      )
-  );
-  if (sun.on) {
-    scene.addChild(
-      doc
-        .createNode('Sun')
-        .setRotation(mutable4(lookQuat(sunDirection(sun))))
-        .setExtension(
-          KHRLightsPunctual.EXTENSION_NAME,
-          doc
-            .createExtension(KHRLightsPunctual)
-            .createLight('Sun')
-            .setType('directional')
-            .setIntensity(sun.intensity)
-            .setColor(mutable(sun.color))
-            .setExtras({ angularDiameter: sun.angularDiameter })
-        )
-    );
+  // The node's index as written: the root's list is the file's
+  const lens = cameraNode?.getCamera();
+  if (lens && (camera.focusOn !== null || read.camera.focusOn !== null)) {
+    const { focusOn: _, ...rest } = lens.getExtras();
+    const focused = camera.focusOn === null ? undefined : written(camera.focusOn);
+    lens.setExtras(focused ? { ...rest, focusOn: root.listNodes().indexOf(focused) } : rest);
   }
-  // After the camera and sun, which a reader takes first
-  for (const id of state.roots) {
-    const n = nodes.get(id);
-    if (n && keep.has(n)) scene.addChild(n);
-  }
-  const animation = state.animation.clips.length
-    ? (await import('./gltf-animation')).writeAnimation(doc, state, { nodeOf: written, camera: { node: cameraNode, trs: cameraTRS } })
-    : undefined;
-  const { on, ...off } = sun;
-  scene.setExtras({
-    ...(animation ? { animation } : {}),
-    ...(on ? {} : { sun: { ...off, color: [...off.color] } }),
-    environment: { type: environment.type, intensity: environment.intensity, rotation: environment.rotation, ...(environment.image === undefined ? {} : { image: environment.image }) },
-    background: background.type === 'color' ? { type: 'color', color: [...background.color] } : { type: 'environment' },
-    render: { ...render }
-  });
   return doc;
+}
+
+/** The state's camera on its node: what changed since it was read (all of it, for one not read). moved: it stands or looks elsewhere */
+function writeCamera(node: Node, { camera, render }: SceneState, read: SceneState | null, moved: boolean): void {
+  if (moved) {
+    const { translation, rotation } = localPose(node, cameraTRS(camera));
+    node.setTranslation(translation).setRotation(rotation);
+  }
+  const { fStop, focusDistance, target, focusOn, fovY } = camera;
+  const was = read?.camera;
+  const turned = !was || !same(fovY, was.fovY);
+  const sized = !read || render.width / render.height !== read.render.width / read.render.height;
+  // The target and the distances are read by one another, so they are written together
+  const focused = moved || !was || !same([fStop, focusDistance], [was.fStop, was.focusDistance]);
+  const followed = !!was && focusOn !== was.focusOn;
+  const lens = node.getCamera();
+  if (!lens || !(turned || sized || focused || followed)) return;
+  const own = owned(lens, (c) => node.setCamera(c));
+  if (turned) own.setYFov(fovY / DEG);
+  if (sized) own.setAspectRatio(render.width / render.height);
+  if (focused) own.setExtras({ ...own.getExtras(), fStop, focusDistance, target: [...target] });
+}
+
+/** The state's sun on its node: what changed since it was read (all of it, for one not read) */
+function writeSun(node: Node, sun: SunState, was: SunState | null): void {
+  if (!was || !same([sun.azimuth, sun.elevation], [was.azimuth, was.elevation])) node.setRotation(localPose(node, { translation: [0, 0, 0], rotation: lookQuat(sunDirection(sun)) }).rotation);
+  const light = node.getExtension<Light>(KHRLightsPunctual.EXTENSION_NAME);
+  if (!light || (was && same({ ...sun, azimuth: 0, elevation: 0 }, { ...was, azimuth: 0, elevation: 0 }))) return;
+  const own = owned(light, (l) => node.setExtension(KHRLightsPunctual.EXTENSION_NAME, l));
+  own.setIntensity(sun.intensity).setColor(mutable(sun.color));
+  if (!was || !same(sun.angularDiameter, was.angularDiameter)) own.setExtras({ ...own.getExtras(), angularDiameter: sun.angularDiameter });
+}
+
+/** The state's clips written, those of the file's names in its animations; the frame rate and the clip shown, for the scene's extras */
+async function writeAnimations(doc: Document, state: SceneState, nodeOf: (id: string) => Node | undefined, camera: Node | undefined, own: ReadonlySet<Animation>): Promise<{ fps: number; active: number }> {
+  if (state.animation.clips.length === 0) return { fps: state.animation.fps, active: 0 };
+  const { writeAnimation } = await import('./gltf-animation');
+  return writeAnimation(doc, state, { nodeOf, own: [...own], ...(camera ? { camera: { node: camera, trs: (c) => localPose(camera, cameraTRS(c)) } } : {}) });
 }
 
 // ---- shapes ----

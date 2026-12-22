@@ -4,7 +4,7 @@
 import { at, f32, translation, type Vec3 } from './math';
 import type { MeshData } from './mesh';
 import type { Settings } from './modifiers';
-import { weld } from './weld';
+import { nearX, weld } from './weld';
 
 export function array(me: MeshData, s: Settings): MeshData {
   const count = Math.max(1, Math.round(s.num('count')));
@@ -29,16 +29,18 @@ export function array(me: MeshData, s: Settings): MeshData {
   const thr = s.num('merge_threshold');
   const map = Array.from({ length: out.vertCount }, (_, i) => i);
   for (let k = 1; k < count; k++) {
+    const near = nearX(out, thr, (k - 1) * n, k * n);
     for (let v = 0; v < n; v++) {
       const p = out.vert(k * n + v);
       let best = -1;
       let bestD = thr;
-      for (let u = 0; u < n; u++) {
-        const q = out.vert((k - 1) * n + u);
+      // The nearest; of those as near, the first
+      for (const u of near(p[0])) {
+        const q = out.vert(u);
         const d = Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
-        if (d < bestD) {
+        if (d < bestD || (d === bestD && best >= 0 && u < best)) {
           bestD = d;
-          best = (k - 1) * n + u;
+          best = u;
         }
       }
       if (best >= 0) map[k * n + v] = best;

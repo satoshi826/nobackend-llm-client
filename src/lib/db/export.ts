@@ -5,7 +5,7 @@
 import { db, type Conversation, type MessageRecord, type Skill } from './schema';
 import { FRONTMATTER_MAX, validateSkill } from '../skills/skill';
 import { DATA_TABLES, type CleanedRows } from './data-tables';
-import type { Attachment, SavedChatOptions } from './schema';
+import type { Attachment, Pointed, SavedChatOptions } from './schema';
 import type { Part } from '../providers/types';
 import { t } from './messages';
 import { cleanFolderName, extOf, pathFits } from '../paths';
@@ -20,7 +20,7 @@ export const EXPORT_FORMAT = 'nobackend-llm-client/export';
  * The backup format's version. Raise it when what a backup holds changes, and add a backup of the new version to
  * backups/ (backups.test.ts): every version the app has written stays readable
  */
-export const EXPORT_VERSION = 11;
+export const EXPORT_VERSION = 12;
 /** The JSON document's name in a zip backup */
 export const BACKUP_ENTRY = 'backup.json';
 /**
@@ -199,12 +199,22 @@ function cleanAttachments(x: unknown): Attachment[] | undefined {
   return out.length ? out : undefined;
 }
 
+/** The path in the working folder a message's file was sent by */
+const attachedPath = (x: unknown): { path?: string } => (typeof x === 'string' && x.startsWith('/user/') ? { path: x.slice(0, 1000) } : {});
+
 function cleanAttachment(a: unknown): Attachment | undefined {
   if (!isRecord(a) || typeof a.fileId !== 'string' || typeof a.name !== 'string') return undefined;
   // Its version is not kept: the restored file's stamps are those of the restore
-  const base = { fileId: a.fileId, name: a.name.slice(0, 200), ...(typeof a.path === 'string' && a.path.startsWith('/user/') ? { path: a.path.slice(0, 1000) } : {}) };
+  const base = { fileId: a.fileId, name: a.name.slice(0, 200), ...attachedPath(a.path) };
   if (typeof a.text === 'string') return { ...base, mime: typeof a.mime === 'string' ? a.mime.slice(0, 120) : 'text/plain', text: a.text, totalChars: Number(a.totalChars) || a.text.length };
   return typeof a.mime === 'string' && Number(a.bytes) >= 0 ? { ...base, mime: a.mime.slice(0, 120), bytes: Number(a.bytes) } : undefined;
+}
+
+/** What a message pointed at in a scene, its file named as an attachment's is */
+function cleanPointed(p: unknown): Pointed | undefined {
+  if (!isRecord(p) || typeof p.fileId !== 'string' || typeof p.name !== 'string') return undefined;
+  const objects = stringsOf(p.objects);
+  return objects.length ? { fileId: p.fileId, name: p.name.slice(0, 200), ...attachedPath(p.path), objects } : undefined;
 }
 
 /** A conversation's working folder, cleaned: none when nothing is left of it or it is too deep or too long */
@@ -326,7 +336,8 @@ function cleanMessage(m: unknown, conversationIds: ReadonlySet<string>): Message
     meta: cleanMeta(m.meta),
     compaction,
     skills: Array.isArray(m.skills) ? m.skills.flatMap((s: unknown) => (isRecord(s) && typeof s.name === 'string' && typeof s.body === 'string' ? [{ name: s.name, body: s.body }] : [])) : undefined,
-    attachments: cleanAttachments(m.attachments)
+    attachments: cleanAttachments(m.attachments),
+    pointed: cleanPointed(m.pointed)
   };
 }
 

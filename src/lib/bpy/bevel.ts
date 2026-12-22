@@ -6,7 +6,7 @@
 // The shape and normals are Blender's; the UVs are interpolated in one face per new face, which Blender then evens
 // out across the bevel: those differ
 import { add, at, cross, dot, f32, length, normalize, scale, sub, type Vec3 } from './math';
-import { MeshData } from './mesh';
+import { edgeEnds, edgeKey, MeshData } from './mesh';
 import type { Settings } from './modifiers';
 import { unsupported } from './scene';
 
@@ -30,7 +30,7 @@ export function bevelModifier(me: MeshData, s: Settings): MeshData {
   const edges: number[] = [];
   const faces = edgeFaces(me);
   for (let e = 0; e < me.edges.length / 2; e++) {
-    const fs = faces.get(ekey(at(me.edges, e * 2), at(me.edges, e * 2 + 1)));
+    const fs = faces.get(edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1)));
     if (!fs || fs.length !== 2) continue;
     if (limit === 'ANGLE') {
       const [a, b] = fs;
@@ -43,8 +43,6 @@ export function bevelModifier(me: MeshData, s: Settings): MeshData {
   return bevel(me, edges, s.num('width'), Math.max(1, Math.round(s.num('segments')))).mesh;
 }
 
-const ekey = (a: number, b: number) => (a < b ? a * 0x100000 + b : b * 0x100000 + a);
-
 /** Each edge's faces, with the corner that starts the edge in each (the face runs from → to there) */
 function edgeFaces(me: MeshData): Map<number, (Corner & { from: number; to: number })[]> {
   const out = new Map<number, (Corner & { from: number; to: number })[]>();
@@ -52,9 +50,9 @@ function edgeFaces(me: MeshData): Map<number, (Corner & { from: number; to: numb
     const vs = me.faceVerts(f);
     vs.forEach((a, i) => {
       const b = at(vs, (i + 1) % vs.length);
-      const list = out.get(ekey(a, b)) ?? [];
+      const list = out.get(edgeKey(a, b)) ?? [];
       list.push({ f, i, from: a, to: b });
-      out.set(ekey(a, b), list);
+      out.set(edgeKey(a, b), list);
     });
   }
   return out;
@@ -97,14 +95,10 @@ export function bevel(me: MeshData, edgeList: number[], width: number, segments:
   const half = Math.floor(n / 2);
   const legAt = (j: number) => (n % 2 ? j / (half + Math.SQRT1_2) : j / half);
   const efaces = edgeFaces(me);
-  const bev = new Set(edgeList.map((e) => ekey(at(me.edges, e * 2), at(me.edges, e * 2 + 1))));
+  const bev = new Set(edgeList.map((e) => edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1))));
   const out = new MeshData();
   const vertOf: number[] = [];
-  const touched = new Set<number>();
-  for (const k of bev) {
-    touched.add(Math.floor(k / 0x100000));
-    touched.add(k % 0x100000);
-  }
+  const touched = new Set([...bev].flatMap(edgeEnds));
   for (let v = 0; v < me.vertCount; v++) if (!touched.has(v)) {
     vertOf[v] = out.vertCount;
     out.co.push(at(me.co, v * 3), at(me.co, v * 3 + 1), at(me.co, v * 3 + 2));
@@ -115,6 +109,17 @@ export function bevel(me: MeshData, edgeList: number[], width: number, segments:
   };
   const P = (v: number) => me.vert(v);
   const dir = (v: number, w: number) => normalize(sub(P(w), P(v)));
+  // The faces and the first edge of each vertex
+  const facesOf = new Map<number, number[]>();
+  for (let f = 0; f < me.faceCount; f++) for (const v of me.faceVerts(f)) {
+    const list = facesOf.get(v);
+    if (list) list.push(f);
+    else facesOf.set(v, [f]);
+  }
+  const firstEdgeOf = new Map<number, number>();
+  me.edges.forEach((v, i) => {
+    if (!firstEdgeOf.has(v)) firstEdgeOf.set(v, i >> 1);
+  });
   // The vertices' rings
   const bvs = new Map<number, BevVert>();
   for (const v of [...touched].sort((a, b) => a - b)) {
@@ -122,20 +127,18 @@ export function bevel(me: MeshData, edgeList: number[], width: number, segments:
     const faces: number[] = [];
     // The corner of each face at v: the edge out of v and the one in
     const outOf = new Map<number, { f: number; prev: number }>();
-    for (let f = 0; f < me.faceCount; f++) {
+    for (const f of facesOf.get(v) ?? []) {
       const vs = me.faceVerts(f);
       const i = vs.indexOf(v);
-      if (i < 0) continue;
       outOf.set(at(vs, (i + 1) % vs.length), { f, prev: at(vs, (i + vs.length - 1) % vs.length) });
     }
     // Blender starts from v's first edge (in edge order); when that edge's first face runs out of v along it, from
     // the edge before it around v
-    let firstEdge = -1;
-    for (let e = 0; e < me.edges.length / 2 && firstEdge < 0; e++) if (at(me.edges, e * 2) === v || at(me.edges, e * 2 + 1) === v) firstEdge = e;
+    const firstEdge = firstEdgeOf.get(v) ?? -1;
     const ea = at(me.edges, firstEdge * 2);
     const eb = at(me.edges, firstEdge * 2 + 1);
     const other = ea === v ? eb : ea;
-    const l0 = (efaces.get(ekey(ea, eb)) ?? []).reduce<{ f: number; from: number } | undefined>((m, x) => (!m || x.f < m.f ? x : m), undefined);
+    const l0 = (efaces.get(edgeKey(ea, eb)) ?? []).reduce<{ f: number; from: number } | undefined>((m, x) => (!m || x.f < m.f ? x : m), undefined);
     const first = l0 && l0.from === v ? (outOf.get(other)?.prev ?? other) : other;
     let w = first;
     for (let guard = 0; guard < 64; guard++) {
@@ -146,7 +149,7 @@ export function bevel(me: MeshData, edgeList: number[], width: number, segments:
       w = c.prev;
       if (w === first) break;
     }
-    const bevel = ring.map((x) => bev.has(ekey(v, x)));
+    const bevel = ring.map((x) => bev.has(edgeKey(v, x)));
     const count = bevel.filter(Boolean).length;
     if (ring.length !== 3 || count < 2) throw unsupported(`Bevel where ${ring.length} edges meet and ${count} of them are beveled`, 'Bevel edges whose ends meet two other edges, as on boxes and the rims of cylinders.');
     if (count === 3 && n > 2 && !squareIn) throw unsupported(`Bevel with ${n} segments at a corner where three beveled edges meet`, 'Use 1 or 2 segments there, or profile 0.');
@@ -184,7 +187,7 @@ export function bevel(me: MeshData, edgeList: number[], width: number, segments:
     for (let k = 0; k < 3; k++) {
       if (!b.bevel[k]) continue;
       const w = at(b.ring, k);
-      const fs = efaces.get(ekey(b.v, w)) ?? [];
+      const fs = efaces.get(edgeKey(b.v, w)) ?? [];
       const fa = fs.find((x) => x.from === w)?.f ?? -1;
       const fb = fs.find((x) => x.from === b.v)?.f ?? -1;
       const s = boundOn(b, fa);
@@ -265,8 +268,8 @@ export function bevel(me: MeshData, edgeList: number[], width: number, segments:
   for (let e = 0; e < me.edges.length / 2; e++) {
     const a = at(me.edges, e * 2);
     const c = at(me.edges, e * 2 + 1);
-    if (!bev.has(ekey(a, c))) continue;
-    const fs = efaces.get(ekey(a, c)) ?? [];
+    if (!bev.has(edgeKey(a, c))) continue;
+    const fs = efaces.get(edgeKey(a, c)) ?? [];
     const f1 = fs.find((x) => x.from === c)?.f ?? 0;
         const ba = bvs.get(a);
     const bc = bvs.get(c);

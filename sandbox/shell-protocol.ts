@@ -380,9 +380,10 @@ export function parseParsed(v: unknown): Parsed[] | undefined {
  * Page → shell worker: { pythonEnded: n, why } when a Python worker failed by itself; { nodeOut: n, out: [stream,
  * text] } for each write a node run makes as it makes it; { nodeEnded: n, result } when a node run ended (NodeResult).
  * For node --check: { parse: { n, scripts } } has the page parse scripts, answered with { parsed: n, result } (Parsed
- * of each). For curl: { refetch: { n, url } } has the app fetch again a GET the site refused (the shell worker's fetch is
- * sandbox/net.js's, which the page puts before its script), answered with { refetched: RefetchAnswer }; { blocked: url }
- * tells of an address the network refused
+ * of each). For rsvg-convert: { svg: true } with a port, over which the page gives its module and then draws
+ * (svg-engine.ts). For curl: { refetch: { n, url } } has the app fetch again a GET the site refused (the shell worker's
+ * fetch is sandbox/net.js's, which the page puts before its script), answered with { refetched: RefetchAnswer };
+ * { blocked: url } tells of an address the network refused
  */
 export type PageRequest =
   | { pythonStart: { n: number; source: string; files: Omit<PyodideFiles, 'worker'> } }
@@ -390,6 +391,7 @@ export type PageRequest =
   | { hold: boolean }
   | { nodeStart: { n: number; job: NodeJob } }
   | { parse: { n: number; scripts: ParseScript[] } }
+  | { svg: true }
   | { refetch: { n: number; url: string } }
   | { blocked: string };
 

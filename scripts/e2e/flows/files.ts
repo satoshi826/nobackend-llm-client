@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { crc32 } from 'node:zlib';
 import type { Page } from 'playwright';
 import { drawerOpen, sidebar } from './back.ts';
-import { addVenice, answer, ask, type Flow, found, openFilesTab, openSettings, pickFiles, pickModel, previewLayer, samplePdf, samplePng, send, settled, toolResult, until } from './helpers.ts';
+import { addVenice, answer, ask, entryName, type Flow, found, openFilesTab, openSettings, pickFiles, pickModel, previewLayer, samplePdf, samplePng, send, settled, toolResult, until } from './helpers.ts';
 
 declare global {
   interface Window {
@@ -600,8 +600,8 @@ export const binaryFiles: Flow = {
     await page.getByRole('main').locator('input[type="file"]').setInputFiles([zipFile, pdfFile]);
     await page.getByRole('button', { name: /^Other files/ }).click();
     const main = page.getByRole('main');
-    await main.getByText('photos.zip').waitFor();
-    await main.getByText('guide.pdf').waitFor();
+    await entryName(page, 'photos.zip').waitFor();
+    await entryName(page, 'guide.pdf').waitFor();
     await a11y('other files');
     // Downloaded, it is the same bytes
     await main.locator('[data-entry]').filter({ hasText: 'photos.zip' }).click({ button: 'right' });
@@ -689,7 +689,7 @@ export const codeEditor: Flow = {
       { name: 'long.txt', mimeType: 'text/plain', buffer: Buffer.from(long.text) },
       { name: 'notes.md', mimeType: 'text/markdown', buffer: Buffer.from('# Notes\n\nPrinted as shown.\n') }
     ]);
-    for (const name of ['app.js', 'long.txt', 'notes.md']) await main.getByText(name, { exact: true }).waitFor();
+    for (const name of ['app.js', 'long.txt', 'notes.md']) await entryName(page, name).waitFor();
 
     // The script as code: line numbers, and its keywords coloured as a code block in the chat colours them
     await main.getByText('app.js', { exact: true }).click();

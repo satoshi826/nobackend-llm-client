@@ -63,6 +63,8 @@ export interface MessageRecord extends ChatMessage {
   skills?: { name: string; body: string }[];
   /** Files the user attached (text saved as of sending, so regeneration sends the same content) */
   attachments?: Attachment[];
+  /** What the user pointed at in a scene ("this" in the text) */
+  pointed?: Pointed;
   /**
    * What the app told the model with this user message of the state it worked in (the working folder's files, the
    * skills, the date), by what told it, as it was when an answer to it was last started; each is sent again with a
@@ -89,6 +91,14 @@ export type Attachment = {
   /** Any other file: sent by its id (an image to a model that sees, else its name, type and size) */
   | { bytes: number }
 );
+
+/** Objects of a scene's file, by their paths of names ("Table/Vase"); the file named as an Attachment is */
+export interface Pointed {
+  fileId: string;
+  name: string;
+  path?: string;
+  objects: string[];
+}
 
 /** Where a file came from: made in a chat (by a model, or a page saving its data), the user's device, or the web */
 export type Origin = { kind: 'made' } | { kind: 'upload' } | { kind: 'web'; url: string };

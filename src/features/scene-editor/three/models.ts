@@ -1,10 +1,23 @@
 // The scene's objects as a three.js object graph: what every way of drawing reads (the preview draws it, the path
 // tracer's extractScene reads it), never a renderer itself. Each asset's GLB is parsed once; after that the graph
 // follows the SceneState (sync): where each object is, whether it is in the scene, and its materials' values.
-import { Box3, BufferGeometry, Color, Material, Mesh, MeshPhysicalMaterial, MeshStandardMaterial, Scene, ShaderChunk, Vector3, type Object3D } from 'three';
+import { Box3, BufferGeometry, Color, Material, Matrix4, Mesh, MeshPhysicalMaterial, MeshStandardMaterial, Quaternion, Scene, ShaderChunk, Texture, TextureLoader, Vector3, type Object3D } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import type { MaterialValues, SceneState, Vec3 } from '../../../lib/scene/model';
 import { reachable } from '../../../lib/scene/model';
+import { sameShape, shapeOf, type Shape } from './shape';
+
+/**
+ * GLTFLoader, loading the pictures a GLB holds as an image element does: it makes a blob: URL of each and would fetch
+ * it for an ImageBitmap, which the app's CSP refuses
+ */
+const gltfLoader = () =>
+  new GLTFLoader().register((parser) => {
+    parser.textureLoader = new TextureLoader(parser.options.manager);
+    return { name: 'pictures-without-fetch' };
+  });
+
+const isGeometry = (x: unknown): x is BufferGeometry => x instanceof BufferGeometry;
 
 export class Models {
   /**
@@ -16,6 +29,7 @@ export class Models {
   private readonly objects = new Map<string, Object3D>();
   private readonly ids = new WeakMap<Object3D, string>();
   private readonly materials = new Map<string, MeshPhysicalMaterial[]>();
+  private readonly shapes = new Map<string, Shape | null>();
   private last: SceneState | null = null;
   /** Bumped whenever what the graph shows changes, for views that redraw on change */
   version = 0;
@@ -26,7 +40,7 @@ export class Models {
 
   /** Parses an asset's GLB and adds its objects (hidden until a sync says they are in the scene) */
   async add(asset: string, bytes: Uint8Array): Promise<void> {
-    const gltf = await new GLTFLoader().parseAsync(bytes.slice().buffer, '');
+    const gltf = await gltfLoader().parseAsync(bytes.slice().buffer, '');
     const { associations } = gltf.parser;
     const physical = new Map<Material, MeshPhysicalMaterial>();
     gltf.scene.traverse((o) => {
@@ -116,6 +130,65 @@ export class Models {
       if (o instanceof Mesh) box.union(new Box3().setFromObject(o, false));
     });
     return box.isEmpty() ? null : box;
+  }
+
+  /** An object's own surfaces (not those of the objects under it), each with where it is in the object */
+  private surfacesOf(id: string): { geometry: BufferGeometry; at: Matrix4 }[] {
+    const out: { geometry: BufferGeometry; at: Matrix4 }[] = [];
+    const visit = (o: Object3D, at: Matrix4) => {
+      const geometry: unknown = o instanceof Mesh ? o.geometry : null;
+      if (isGeometry(geometry)) out.push({ geometry, at });
+      for (const c of o.children) if (!this.ids.has(c)) visit(c, new Matrix4().multiplyMatrices(at, c.matrix));
+    };
+    const object = this.objects.get(id);
+    if (object) visit(object, new Matrix4());
+    return out;
+  }
+
+  /** The box in world space of an object, with what is under it, as it is in any state (one not shown now too) */
+  boundsIn(state: SceneState, id: string): Box3 | null {
+    const local = (at: string) => {
+      const o = state.objects[at];
+      return o ? new Matrix4().compose(new Vector3(...o.translation), new Quaternion(...o.rotation), new Vector3(...o.scale)) : new Matrix4();
+    };
+    const above = new Matrix4();
+    for (let up = state.objects[id]?.parent; up; up = state.objects[up]?.parent) above.premultiply(local(up));
+    const box = new Box3();
+    const visit = (at: string, parent: Matrix4) => {
+      const world = new Matrix4().multiplyMatrices(parent, local(at));
+      for (const { geometry, at: inside } of this.surfacesOf(at)) {
+        if (!geometry.boundingBox) geometry.computeBoundingBox();
+        if (geometry.boundingBox) box.union(geometry.boundingBox.clone().applyMatrix4(new Matrix4().multiplyMatrices(world, inside)));
+      }
+      state.objects[at]?.children.forEach((c) => visit(c, world));
+    };
+    visit(id, above);
+    return box.isEmpty() ? null : box;
+  }
+
+  /** Whether two objects' own surfaces differ, wherever they stand (shape.ts) */
+  reshaped(a: string, b: string): boolean {
+    const shape = (id: string) => {
+      const known = this.shapes.get(id);
+      if (known !== undefined) return known;
+      const made = shapeOf(this.surfacesOf(id));
+      this.shapes.set(id, made);
+      return made;
+    };
+    return !sameShape(shape(a), shape(b));
+  }
+
+  /** What a renderer keeps of the objects on the GPU let go, as the view that drew them closes; another draws them anew */
+  release(): void {
+    this.root.traverse((o) => {
+      if (!(o instanceof Mesh)) return;
+      const geometry: unknown = o.geometry;
+      if (geometry instanceof BufferGeometry) geometry.dispose();
+    });
+    for (const m of new Set([...this.materials.values()].flat())) {
+      for (const v of Object.values(m)) if (v instanceof Texture) v.dispose();
+      m.dispose();
+    }
   }
 
   /** The middle and the radius of what is in the scene (a 1 m ball at the origin when it is empty) */

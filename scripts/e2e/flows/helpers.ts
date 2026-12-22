@@ -105,6 +105,12 @@ export async function openFilesTab(page: Page) {
   await page.getByRole('main').getByRole('tablist', { name: 'Layout' }).waitFor();
 }
 
+/**
+ * The name of a file or folder on its entry in the Files tab, there once an upload is done: until then its name shows
+ * on a mark in its place, which opens nothing
+ */
+export const entryName = (page: Page, name: string) => page.getByRole('main').locator('[data-entry]').getByText(name, { exact: true });
+
 /** The preview every file and image opens in, over the screen it was opened from */
 export const previewLayer = (page: Page) => page.getByRole('dialog', { name: 'Preview', exact: true });
 

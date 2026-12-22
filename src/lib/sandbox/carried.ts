@@ -16,7 +16,7 @@ const at = (path: string) => `${import.meta.env.BASE_URL}${path}`;
  */
 export async function libraryBlob(path: string): Promise<Blob | null> {
   // glTF-Transform as a script imports it, and the app's extensions to it: the app's own modules (sandbox/libraries.js)
-  const own = path === 'gltf-transform/index.js' ? carried.gltfLibrary : path === 'gltf-transform/app.js' ? carried.gltfApp : undefined;
+  const own = { 'gltf-transform/index.js': carried.gltfLibrary, 'gltf-transform/app.js': carried.gltfApp, 'canvas/index.js': carried.canvas, 'svg/index.js': carried.svg }[path];
   if (own) return fetchBlob(at(own), 'text/javascript');
   const lib = Object.entries(LIBRARIES).find(([name, l]) => path.startsWith(`${name}@${l.version}/`));
   if (!lib) return null;

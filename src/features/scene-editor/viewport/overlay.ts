@@ -2,7 +2,7 @@
 // picking objects, the boxes of what is selected, the shot's camera and the ground's grid; and the tool in use, which
 // gets each press first (a drag of its own) and draws its own parts in `layer`. It finds objects by casting rays at
 // the three.js graph (no drawing needed), so it works over any drawer.
-import { Box3, Box3Helper, BufferGeometry, Color, GridHelper, Group, LineBasicMaterial, LineSegments, Material, MeshBasicMaterial, MOUSE, PerspectiveCamera, Raycaster, Scene, Vector2, Vector3, WebGLRenderer, type Object3D } from 'three';
+import { Box3, Box3Helper, BufferGeometry, Color, GridHelper, Group, LineBasicMaterial, LineDashedMaterial, LineSegments, Material, MeshBasicMaterial, MOUSE, PerspectiveCamera, Raycaster, Scene, Vector2, Vector3, WebGLRenderer, type Object3D } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { CameraState, Vec3 } from '../../../lib/scene/model';
 import type { ToolDrag, ToolView, ViewPointer } from '../core/editor';
@@ -45,6 +45,8 @@ export class Overlay {
   /** Writes depth only: the objects drawn with it hide the grid and the box behind them, as they hide each other in the drawer's picture */
   private readonly occluder = new MeshBasicMaterial({ colorWrite: false });
   private readonly shot = new LineSegments(new BufferGeometry(), new LineBasicMaterial({ color: token('--accent', '#cbd5e1') }));
+  /** What the model changed, dashed where the selection is solid: a box where each object is, one where it was, a line between */
+  private readonly marks = new LineSegments(new BufferGeometry(), new LineDashedMaterial({ color: token('--ink-strong', '#ffffff') }));
   private applying = false;
   private down: { x: number; y: number } | null = null;
   private tool: ToolView | null = null;
@@ -72,7 +74,8 @@ export class Overlay {
     });
     this.orbit.addEventListener('end', () => events.settled());
     this.shot.visible = false;
-    this.scene.add(this.shot, this.layer);
+    this.marks.visible = false;
+    this.scene.add(this.shot, this.marks, this.layer);
   }
 
   /** The tool in use (null: none, a press selects and a drag turns the view) */
@@ -200,6 +203,18 @@ export class Overlay {
     this.boxes.forEach((box, i) => (box.visible = i < objects.length));
   }
 
+  /** The boxes of what changed (now; was, where it is no longer there) */
+  showMarks(marks: readonly { now: Box3 | null; was: Box3 | null }[], radius: number): void {
+    const lines = marks.flatMap(({ now, was }) => [...(now ? edgesOf(now) : []), ...(was ? edgesOf(was) : []), ...(now && was ? [was.getCenter(new Vector3()), now.getCenter(new Vector3())] : [])]);
+    this.marks.visible = lines.length > 0;
+    if (!lines.length) return;
+    // As many points as before or not, a geometry is made anew: setFromPoints keeps the first size
+    this.marks.geometry.dispose();
+    this.marks.geometry = new BufferGeometry().setFromPoints(lines);
+    this.marks.computeLineDistances();
+    this.marks.material.dashSize = this.marks.material.gapSize = radius * 0.03;
+  }
+
   /** The shot's camera drawn as the pyramid of what it sees, `aspect` its picture's width over height (null: not drawn) */
   showShot(camera: CameraState | null, aspect: number): void {
     this.shot.visible = !!camera;
@@ -251,8 +266,16 @@ export class Overlay {
     this.occluder.dispose();
     this.shot.geometry.dispose();
     this.shot.material.dispose();
+    this.marks.geometry.dispose();
+    this.marks.material.dispose();
     this.renderer.dispose();
   }
+}
+
+/** The twelve edges of a box, a pair of points each */
+function edgesOf(b: Box3): Vector3[] {
+  const corner = (i: number) => new Vector3(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z);
+  return [0, 1, 2, 3, 4, 5, 6, 7].flatMap((i) => [1, 2, 4].flatMap((bit) => (i & bit ? [] : [corner(i), corner(i | bit)])));
 }
 
 /** Whether an object is drawn: it and everything above it visible */

@@ -4,13 +4,15 @@
 // for Pyodide's files over the same port and the sandbox page (`page`) to start its Python worker, and node
 // (node-command.ts), whose run the page makes in a worker of its own, and whose --check the page parses; and curl
 // (curl-command.ts), over the network the page gives this worker. So do sqlite3, for SQLite's files,
-// gltf-transform (gltf-command.ts), for its module, and render (render-command.ts), which the app draws.
+// gltf-transform (gltf-command.ts), for its module, render (render-command.ts), which the app draws, and rsvg-convert
+// (rsvg-command.ts), which the page draws.
 import { COMMANDS, FsError, makeShell, sqliteCommand, type SqlEngine } from '../src/lib/shell';
 import { OverlayFs } from './overlay';
 import type { CodeHost } from './code-command';
 import { curlCommand } from './curl-command';
 import { gltfCommand, loadGltfEngine, type GltfEngine } from './gltf-command';
 import { renderCommand } from './render-command';
+import { rsvgCommand } from './rsvg-command';
 import { nodeCommand } from './node-command';
 import { pythonCommands, type PythonHost } from './python-command';
 import { blenderCommand } from './blender-command';
@@ -86,7 +88,7 @@ export async function runJob(job: ShellJob, port: MessagePort, page?: PageLink, 
     const code = job.languages.length ? codeCommands(job.languages, { mode: job.code, record: (s) => scripts.push(s), first: ['/user', ...job.scratch] }, page, pyodide) : [];
     let reachesWeb = false;
     const curl = job.curl ? [curlCommand({ mode: job.code, reached: () => (reachesWeb = true), ...(page?.fetch ? { fetch: page.fetch } : {}) })] : [];
-    const shell = makeShell({ commands: [...COMMANDS, sqlite, gltf, renderCommand(draw, job.sees), ...code, ...curl], missing: (name) => missing.get(name), limits: job.limits });
+    const shell = makeShell({ commands: [...COMMANDS, sqlite, gltf, renderCommand(draw, job.sees), rsvgCommand(page && ((p) => page.post({ svg: true }, [p])), job.sees), ...code, ...curl], missing: (name) => missing.get(name), limits: job.limits });
     const r = await shell.run(job.line, { fs, cwd: job.cwd, env: job.env, tty: job.tty, signal });
     return { ...r, changes: fs.changes(), scripts, ...(reachesWeb ? { reachesWeb: true as const } : {}) };
   } catch (e) {

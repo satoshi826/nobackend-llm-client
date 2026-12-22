@@ -3,7 +3,7 @@
 // telling it (Chrome when space runs low, which leaves localStorage; a damaged database, recreated empty), and the
 // marker then tells the app that the database it finds empty held data, and the copy brings those back.
 // The copy holds the rows as the database stores them. Never an API key (the key vault keeps those), never a
-// conversation or a file.
+// conversation (conversation-copy.ts) or a file.
 import { isTextMime } from '../paths';
 import { db, databaseName, type SettingRecord, type SkillFileRecord } from './schema';
 import { putSkill } from './skills';
@@ -70,7 +70,7 @@ const keyOf = (what: string) => `${databaseName()}:${what}`;
 const partKey = (part: MirrorPart) => keyOf(`mirror:${part}`);
 
 /** localStorage, or null where the browser has none or refuses it */
-function storage(): Storage | null {
+export function storage(): Storage | null {
   try {
     return globalThis.localStorage ?? null;
   } catch {
@@ -95,6 +95,9 @@ export function writeStored(what: string, value: unknown) {
   if (value === null) s.removeItem(keyOf(what));
   else s.setItem(keyOf(what), JSON.stringify(value));
 }
+
+/** What the copy takes in localStorage now (characters) */
+export const mirrorSize = (): number => (['settings', 'skills'] as const).reduce((n, p) => n + (storage()?.getItem(partKey(p))?.length ?? 0), 0);
 
 const packed = async (v: unknown) => JSON.stringify(await pack(v));
 

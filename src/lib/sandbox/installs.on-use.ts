@@ -1,5 +1,5 @@
 // What the app keeps in this browser for running code, as Settings → Running code lists it: Python (Pyodide and the
-// packages its code imported, in the database: python.ts) and what the app carries (three.js, glTF-Transform: under
+// packages its code imported, in the database: python.ts) and what the app carries (three.js, glTF-Transform, what draws pictures: under
 // lib/, kept by the Service Worker once fetched: sw/sw.js). For each, how much is kept of the whole, fetching the rest
 // now, and removing it: the next use fetches it again (and Python asks first, as on its first run). Loaded only while
 // that list shows: its list of files is long.
@@ -18,7 +18,8 @@ export interface Kept {
 export interface DevicePart {
   id: string;
   name: string;
-  version: string;
+  /** None for what is the app's own */
+  version?: string;
   kept: () => Promise<Kept>;
   /** Fetch and keep what is not kept yet, telling onBytes of what arrives; none where nothing would be kept */
   download?: (signal: AbortSignal, onBytes: (n: number) => void) => Promise<void>;

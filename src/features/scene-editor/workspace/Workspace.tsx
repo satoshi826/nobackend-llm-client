@@ -17,6 +17,7 @@ import { ICONS } from '../icons';
 import { t } from '../texts';
 import type { PreviewDrawer } from '../viewport/drawer';
 import { Viewport } from '../viewport/Viewport';
+import { changesShown, ModelChanges } from './ModelChanges';
 import { CommandButton, CommandIcon, CommandIconButton, CommandItem, IconBar, tipOf } from './parts';
 
 /** The size of an element, following it as it changes (the window's until it is drawn) */
@@ -42,6 +43,9 @@ const ACCEPT: Record<Pick, string> = { open: '.glb,.gltf,.bin,image/*', add: '.g
 
 /** How long a tapped icon's name stays over the view, in ms */
 const NAME_FOR = 1400;
+
+/** The height, in px, under which the panel under the view folds */
+const LOW = 400;
 
 export function Workspace({ editor, makeDrawer }: { editor: Editor; makeDrawer: () => PreviewDrawer }) {
   const { store } = editor;
@@ -102,6 +106,19 @@ export function Workspace({ editor, makeDrawer }: { editor: Editor; makeDrawer: 
     if (selected && !shown?.selection && first) editor.panel.value = first.id;
   }, [selected, editor]);
 
+  // In a room too low for both (a phone's sheet at half), the view has it: the panel folds, and comes back with the room
+  const low = box.height > 0 && box.height < LOW && !side;
+  const folded = useRef(false);
+  useEffect(() => {
+    if (low && editor.dockOpen.peek()) {
+      folded.current = true;
+      editor.dockOpen.value = false;
+    } else if (!low && folded.current) {
+      folded.current = false;
+      editor.dockOpen.value = true;
+    }
+  }, [low, editor]);
+
   const empty = store.scene.value.roots.length === 0;
   const PanelView = panel?.view;
   const mode = editor.modes.find((m) => m.id === editor.mode.value);
@@ -123,6 +140,7 @@ export function Workspace({ editor, makeDrawer }: { editor: Editor; makeDrawer: 
               )}
               {!empty && <ViewBar editor={editor} />}
               {!empty && !fine && <TouchHint editor={editor} />}
+              <ModelChanges editor={editor} />
               {empty && <Welcome editor={editor} />}
               {named.text && <TappedName key={named.key} text={named.text} />}
             </Viewport>
@@ -338,12 +356,20 @@ function Tools({ editor, vertical }: { editor: Editor; vertical?: boolean }) {
   );
 }
 
-/** Over the view, at its top right: looking through the shot's camera, and setting that camera to the view */
+/** Over the view, at its top right: pointing at what is selected in the chat; looking through the shot's camera, and setting that camera to the view */
 function ViewBar({ editor }: { editor: Editor }) {
+  const point = editor.command('chat.point');
   return (
-    <div class="frosted absolute top-2 right-2 flex gap-0.5 rounded-[14px] p-0.5">
-      <CommandIconButton editor={editor} id="view.through" />
-      {!editor.store.through.value && <CommandIconButton editor={editor} id="camera.toView" />}
+    <div class="absolute top-2 right-2 flex gap-1.5">
+      {point && editor.can(point) && (
+        <div class="fade-in frosted rounded-[14px] p-0.5">
+          <CommandButton editor={editor} id="chat.point" variant="ghost" />
+        </div>
+      )}
+      <div class="frosted flex gap-0.5 rounded-[14px] p-0.5">
+        <CommandIconButton editor={editor} id="view.through" />
+        {!editor.store.through.value && <CommandIconButton editor={editor} id="camera.toView" />}
+      </div>
     </div>
   );
 }
@@ -351,7 +377,8 @@ function ViewBar({ editor }: { editor: Editor }) {
 /** On a touch screen, over the view's foot: what a finger does with the tool chosen (its own words name it) */
 function TouchHint({ editor }: { editor: Editor }) {
   const { store } = editor;
-  if (store.pickingFocus.value) return null;
+  // The bar of what the model changed takes its place
+  if (store.pickingFocus.value || changesShown(store)) return null;
   const tool = editor.tool(store.tool.value);
   const [hint] = tool?.hints(true) ?? [];
   if (!tool || !hint) return null;

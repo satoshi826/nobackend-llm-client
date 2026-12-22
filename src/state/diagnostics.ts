@@ -1,6 +1,7 @@
 // Diagnostics text for bug reports (Settings → 情報 → 診断情報をコピー).
 // What it includes: build, browser and its features, storage (by kind, the names of this origin's databases, the copy in
-// localStorage, the conversations copied to Cache Storage and the marker as counts, when the database was made anew and what the browser said it lost, the
+// localStorage and the marker as counts, which marks left in each kind of storage were gone at a start, the browser's
+// version at each start, when the database was made anew and what the browser said it lost, the
 // logs of losses found, starts by build and what happened to the database: times, versions and counts), vault
 // placement, lock state, how many keys it holds and when it last restored them from its copy, which providers are on and whether they have a key, model counts,
 // settings that are switches or numbers, row counts, recent errors.
@@ -71,11 +72,8 @@ export async function diagnosticsText(): Promise<string> {
   const when = (at: number) => new Date(at).toISOString();
   const c = kept.copy;
   lines.push(`Copy in localStorage: ${c ? `${c.size} chars, skills ${c.skills}, skill files ${c.files} (left out ${c.left}), settings ${c.settings}` : 'none'}`);
-  try {
-    lines.push(`Conversations copied to Cache Storage: ${(await copiedConversations()).length}`);
-  } catch {
-    lines.push('Conversations copied to Cache Storage: unavailable');
-  }
+  const copied = copiedConversations();
+  lines.push(`Conversations copied to localStorage: ${copied.ids.length}, ${copied.size} chars`);
   const m = kept.marker;
   lines.push(`Marker: ${m ? `conversations ${m.conversations}, messages ${m.messages}, skills ${m.skills}, files ${m.files}, at ${when(m.at)}` : 'none'}`);
   const made = kept.created;
@@ -87,10 +85,10 @@ export async function diagnosticsText(): Promise<string> {
   lines.push(`Losses found (${kept.losses.length}):`);
   for (const l of kept.losses)
     lines.push(
-      `- ${when(l.at)}: before ${counts(l.before)}, marker at ${when(l.markerAt)}; last run ${l.lastRun ? `${l.lastRun.version} ${shortCommit(l.lastRun.commit)} at ${when(l.lastRun.at)}` : 'unknown'}; now ${l.build.version} ${shortCommit(l.build.commit)}; made anew ${yes(l.anew)}${lost(l)}`
+      `- ${when(l.at)}: before ${counts(l.before)}, marker at ${when(l.markerAt)}; last run ${l.lastRun ? `${l.lastRun.version} ${shortCommit(l.lastRun.commit)} at ${when(l.lastRun.at)} on ${l.lastRun.browser || '?'}` : 'unknown'}; now ${l.build.version} ${shortCommit(l.build.commit)} on ${l.browser || '?'}; storage gone: ${l.gone.join(', ') || 'none'}, kept: ${l.kept.join(', ') || 'none'}; made anew ${yes(l.anew)}${lost(l)}`
     );
   lines.push(`Starts (${kept.starts.length}):`);
-  for (const st of kept.starts) lines.push(`- ${when(st.at)}: ${st.version} ${shortCommit(st.commit)}${st.controlled ? '' : ', not controlled by the Service Worker'}${st.workerWait === undefined ? '' : `, waited ${st.workerWait} ms for a new Service Worker`}`);
+  for (const st of kept.starts) lines.push(`- ${when(st.at)}: ${st.version} ${shortCommit(st.commit)}${st.controlled ? '' : ', not controlled by the Service Worker'}${st.workerWait === undefined ? '' : `, waited ${st.workerWait} ms for a new Service Worker`}${st.opened && `, ${st.opened}`}${st.notKept ? ', data not kept by the browser' : ''}${st.gone.length ? `, storage gone: ${st.gone.join(', ')}` : ''}${st.browser && `, ${st.browser}`}`);
   lines.push(`Database events (${kept.events.length}):`);
   for (const e of kept.events)
     lines.push(

@@ -135,7 +135,7 @@ describe('a part that moves', () => {
       ...(model.animation ? { animation: model.animation } : {})
     };
     // The GLB of the same document the editor saves as scene.gltf
-    const back = await io.readBinary(await writeScene(state, new Map([['a', model.asset]])));
+    const back = await io.readBinary(await writeScene(state, new Map([['a', model.asset]]), state));
     expect(motion(back)).toEqual({
       clips: ['Spin: Blades.rotation 0..4', 'Wave: Arm.rotation 0..1'],
       skins: ['Body: Hips Arm ibm 2']

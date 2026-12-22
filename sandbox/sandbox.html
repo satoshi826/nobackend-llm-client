@@ -250,8 +250,9 @@ const host = {
   load: (url) => import(url),
   blocked: (url) => postMessage({ blocked: url }),
   out: (stream, text) => postMessage({ out: [stream, text] }),
-  libraryFile,
-  libraryNames: Object.keys(LIBRARIES),
+  // node-canvas over OffscreenCanvas, for node only: a page has a canvas of its own
+  libraryFile: (spec) => (spec === 'canvas' ? 'canvas/index.js' : libraryFile(spec)),
+  libraryNames: [...Object.keys(LIBRARIES), 'canvas'],
   libraries: (files) => new Promise((resolve) => {
     const n = ++lastLoad;
     loading.set(n, resolve);
@@ -553,6 +554,22 @@ onmessage = async (e) => {
             endPython(p);
             startSpare(p.source, p.files, p.imported);
           }
+          // rsvg-convert: its module, given over the command's port, whose other half then draws on this page for it
+          // (svg-engine.ts). The time it takes to come is not the job's
+          async function serveSvg(p) {
+            time.hold();
+            try {
+              const text = await libraryText('svg/index.js');
+              if (typeof text !== 'string') throw new Error((text && text.error) || 'the app did not hand it over');
+              const svgUrl = URL.createObjectURL(new Blob([text], { type: 'text/javascript' }));
+              (await import(svgUrl)).serveSvg(p);
+              URL.revokeObjectURL(svgUrl);
+              p.postMessage(text);
+            } catch (e) {
+              p.postMessage({ error: String((e && e.message) || e) });
+            }
+            time.release();
+          }
           // A run of the job's node: it asks for requests to be fetched again and tells what the CSP blocks in it; its
           // result goes to the shell's worker
           function startNode(p) {
@@ -610,6 +627,7 @@ onmessage = async (e) => {
                 });
               return;
             }
+            if (data && 'svg' in data) return void serveSvg(m.ports[0]);
             if (data && 'hold' in data) {
               if (!!data.hold === held || done) return;
               held = !!data.hold;

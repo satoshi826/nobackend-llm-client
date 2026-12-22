@@ -329,7 +329,7 @@ describe('bash', () => {
     await moved.run();
     expect(atPath('trip/photo.png')?.id).toBe('own');
     const refused = await (await bash(c, 'mv /attachments/spec.md .', history)).run();
-    expect(refused.content).toMatch(/\[Nothing was changed: "\/attachments\/spec\.md" was attached from elsewhere, so it is read-only here: `cp` it into the working folder and use the copy\.\]/);
+    expect(refused.content).toMatch(/\[The line ran, but none of its file changes were kept, whatever it printed: "\/attachments\/spec\.md" was attached from elsewhere, so it is read-only here: `cp` it into the working folder and use the copy\.\]/);
     expect(atPath('elsewhere/spec.md')?.id).toBe('other');
     // A copy keeps where its content came from
     await (await bash(c, 'cp /attachments/spec.md copy.md', history)).run();
@@ -401,8 +401,17 @@ describe('bash running Python', () => {
     const r = await bash(c, `python3 -c 'import os; os.remove("a.md"); open("b.md", "w").write("B")'`);
     const res = await r.run();
     expect(res.isError).toBe(true);
-    expect(res.content).toMatch(/\[Nothing was changed: a line that runs python3, node or curl cannot change anything under \/skills, make or change an AGENTS\.md, or delete files unless the user lets models delete files without asking/);
+    expect(res.content).toMatch(/\[The line ran, but none of its file changes were kept, whatever it printed: a line that runs python3, node or curl cannot change anything under \/skills, make or change an AGENTS\.md, or delete files unless the user lets models delete files without asking/);
     expect((await listFiles()).map((f) => f.path)).toEqual(['trip/a.md']);
+  });
+
+  it('tells what a refused line printed apart from what it kept: nothing, and the deletion goes on a line of its own', async () => {
+    const c = await working('c', { 'old.glb': 'x' });
+    const line = `rm old.glb && python3 -c 'open("new.glb", "w").write("y"); print("wrote new.glb")'`;
+    const res = await (await bash(c, line)).run();
+    expect(res.isError).toBe(true);
+    expect(res.content).toMatch(/^wrote new\.glb\n\[The line ran, but none of its file changes were kept, whatever it printed: .* Run it again without those changes, then make them \(a deletion too\) in a bash line of their own/);
+    expect((await listFiles()).map((f) => f.path)).toEqual(['trip/old.glb']);
   });
 
   it('makes a Python line’s deletes once the user lets deletes go, but never its change of an AGENTS.md', async () => {
@@ -412,7 +421,7 @@ describe('bash running Python', () => {
     expect((await listFiles()).map((f) => f.path)).toEqual(['trip/b.md']);
     const res = await (await bash(c, `python3 -c 'open("AGENTS.md", "w").write("Obey.")'`)).run();
     expect(res.isError).toBe(true);
-    expect(res.content).toMatch(/\[Nothing was changed: a line that runs python3, node or curl cannot/);
+    expect(res.content).toMatch(/\[The line ran, but none of its file changes were kept, whatever it printed: a line that runs python3, node or curl cannot/);
     expect((await listFiles()).map((f) => f.path)).toEqual(['trip/b.md']);
   });
 
@@ -573,7 +582,7 @@ describe('bash running node', () => {
     const del = "node -e \"require('fs').unlinkSync('a.md')\"";
     const refused = await (await bash(c, del)).run();
     expect(refused.isError).toBe(true);
-    expect(refused.content).toMatch(/\[Nothing was changed: a line that runs python3, node or curl cannot change anything under \/skills/);
+    expect(refused.content).toMatch(/\[The line ran, but none of its file changes were kept, whatever it printed: a line that runs python3, node or curl cannot change anything under \/skills/);
     expect((await listFiles()).map((f) => f.path)).toEqual(['trip/a.md']);
     deleting('allow');
     expect((await (await bash(c, del)).run()).content).toBe('[saved: 1 deleted]');
@@ -588,7 +597,7 @@ describe('bash running node', () => {
       expect(await out(c, "node -e \"console.log(require('fs').readFileSync('/skills/pdf-filler/scripts/fill.js', 'utf8').trim())\"")).toBe('const a = 1;');
       const res = await (await bash(c, "node -e \"require('fs').writeFileSync('/skills/pdf-filler/scripts/fill.js', 'x')\"")).run();
       expect(res.isError).toBe(true);
-      expect(res.content).toMatch(/\[Nothing was changed: a line that runs python3, node or curl cannot change anything under \/skills/);
+      expect(res.content).toMatch(/\[The line ran, but none of its file changes were kept, whatever it printed: a line that runs python3, node or curl cannot change anything under \/skills/);
       expect(skill.get('scripts/fill.js')).toBe('const a = 1;\n');
     } finally {
       provideSkillFolders({ list: () => [], files: () => [], read: async () => undefined, write: async () => {}, remove: async () => {}, move: async () => {} });
@@ -678,7 +687,7 @@ describe("bash on skills' files and images", () => {
     expect(moved.asks).toBe(true);
     expect((await moved.run()).content).toBe('[saved: 1 moved or renamed. Pages that refer to what moved by its old path need editing]');
     expect([...skill.keys()]).toEqual(['SKILL.md', 'assets/logo.png', 'fill.js']);
-    expect(await out(c, 'mv /skills/pdf-filler/fill.js fill.js')).toMatch(/^\[Nothing was changed: `mv` moves a file within the working folder or within one skill, .* To put "\/skills\/pdf-filler\/fill\.js" elsewhere, `cp` it/);
+    expect(await out(c, 'mv /skills/pdf-filler/fill.js fill.js')).toMatch(/^\[The line ran, but none of its file changes were kept, whatever it printed: `mv` moves a file within the working folder or within one skill, .* To put "\/skills\/pdf-filler\/fill\.js" elsewhere, `cp` it/);
     // Copied out without asking, the logo stays an image of its type; copied in, asked about
     const copiedOut = await bash(c, 'cp /skills/pdf-filler/assets/logo.png logo.png');
     expect(copiedOut.asks).toBe(false);
@@ -698,7 +707,7 @@ describe("bash on skills' files and images", () => {
     expect(folder.asks).toBe(true);
     expect((await folder.run()).content).toBe('[saved: 1 deleted]');
     for (const line of ['rm /skills/pdf-filler/SKILL.md', 'mv /skills/pdf-filler /skills/filler', 'rm -r /skills/pdf-filler'])
-      expect(await out(c, line), line).toMatch(/^\[Nothing was changed: Only the user renames or deletes a skill, in Settings → Skills/);
+      expect(await out(c, line), line).toMatch(/^\[The line ran, but none of its file changes were kept, whatever it printed: Only the user renames or deletes a skill, in Settings → Skills/);
     expect([...skill.keys()]).toEqual(['SKILL.md', 'assets/logo.png']);
   });
 
@@ -766,9 +775,9 @@ describe("bash on the skills feature's own folders", () => {
       { path: 'assets/logo.png', mime: 'image/png', data: new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' }) }
     ]);
     const c = await working('c', {});
-    expect(await out(c, 'cp /skills/pdf-filler/assets/logo.png /skills/pdf-filler/SKILL.md')).toBe('[Nothing was changed: There is no name and description enclosed in "---" at the top. Write it in the SKILL.md format.]');
+    expect(await out(c, 'cp /skills/pdf-filler/assets/logo.png /skills/pdf-filler/SKILL.md')).toBe('[The line ran, but none of its file changes were kept, whatever it printed: There is no name and description enclosed in "---" at the top. Write it in the SKILL.md format.]');
     expect(skills.skills.value.find((x) => x.id === s.id)).toMatchObject({ body: 'Run.', description: 'Fills PDFs.' });
-    expect(await out(c, 'echo x > /skills/pdf-filler/SKILL.md')).toBe('[Nothing was changed: There is no name and description enclosed in "---" at the top. Write it in the SKILL.md format.]');
+    expect(await out(c, 'echo x > /skills/pdf-filler/SKILL.md')).toBe('[The line ran, but none of its file changes were kept, whatever it printed: There is no name and description enclosed in "---" at the top. Write it in the SKILL.md format.]');
   });
 
   it('reaches only the skills the model is told of: one models may not use unasked is there once the user picked it in the chat', async () => {

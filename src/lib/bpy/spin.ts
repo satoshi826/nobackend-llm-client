@@ -1,5 +1,6 @@
 // bmesh.ops.spin: extrudes (or duplicates) geometry around an axis in steps, as Blender's bmo_spin_exec does
-import type { OpArgs, Session } from './api';
+import type { Session } from './api';
+import type { OpArgs } from './operators';
 import { BMVert, weld, type BMElem, type BMesh } from './bmesh';
 import { duplicate, extrudeFaceRegion } from './extrude';
 import { at, f32, invert, mul, normalize, translation, type Mat4, type Vec3 } from './math';
@@ -47,7 +48,7 @@ export function spin(s: Session, bm: BMesh, a: OpArgs): Record<string, unknown> 
       bm.transformVerts(mul(mul(invert(space), translation(dvec)), space), vertsOf(last));
     }
   }
-  return { geom_last: last.filter((x) => x.alive).map((x) => s.bmRef(x)) };
+  return { geom_last: last.filter((x) => x.alive).map((x) => s.elem(x)) };
 }
 
 /** axis_angle_normalized_to_mat3, in float32 as Blender keeps it */

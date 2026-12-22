@@ -868,7 +868,8 @@ function nodeScript(job, host) {
       requests.add(p);
       const done = () => requests.delete(p);
       p.then(done, done);
-      return p;
+      // Not p: a failure of it counts as handled by the line above, and one the script does not handle must end the run
+      return p.then((v) => v);
     };
     function fetch(input, init) {
       const href = input && typeof input === 'object' && !(input instanceof URL) ? input.url : String(input);
@@ -978,10 +979,11 @@ function nodeScript(job, host) {
     const notFound = (id) => {
       // A data: or blob: URL can hold a whole script: it is named by its start only
       const named = id.length > 80 ? id.slice(0, 48) + '… (' + id.length + ' characters)' : id;
+      const draws = /^(@napi-rs\/canvas|skia-canvas|sharp|jimp|pngjs|jpeg-js|gl|pureimage)$/.test(id) && host.libraryNames?.includes('canvas') ? " To draw or edit pictures, use require('canvas') (node-canvas), which is here." : '';
       const e = new Error(
         /^(data|blob):/i.test(id)
           ? `Cannot import '${named}': a script here imports files, not data: or blob: URLs. Write the code to a file and import it by a relative path.`
-          : `Cannot find module '${named}'. A script here can require or import fs, path, util, url, buffer, module, assert, node:test and files by a relative path or a file: URL (.js, .mjs, .cjs, .json)${carried}: this is not Node, and no other package is installed.`
+          : `Cannot find module '${named}'. A script here can require or import fs, path, util, url, buffer, module, assert, node:test and files by a relative path or a file: URL (.js, .mjs, .cjs, .json)${carried}: this is not Node, and no other package is installed.${draws}`
       );
       e.code = 'MODULE_NOT_FOUND';
       return e;
@@ -991,6 +993,8 @@ function nodeScript(job, host) {
       for (const c of [a, a + '.js', a + '.cjs', a + '.json', a + '/index.js', a + '/index.json']) if (isFile(c)) return c;
       throw notFound(id);
     }
+    /** The carried libraries loaded before the run because a file requires them by name, as Node 22 lets an ES module be */
+    const required = new Map();
     /** A bare name that is no built-in: a carried library is an ES module, which require does not load */
     const bare = (id) => {
       if (host.libraryFile && host.libraryFile(id)) {
@@ -1008,6 +1012,8 @@ function nodeScript(job, host) {
         if (id === 'node:test') return kit.test;
         if (Object.hasOwn(builtins, name)) return builtins[name];
         if (relative(id)) return load(resolveFile(id, dir));
+        const ready = host.libraryFile && required.get(host.libraryFile(id));
+        if (ready) return ready;
         throw bare(id);
       };
       req.resolve = (id) => {
@@ -1066,6 +1072,7 @@ function nodeScript(job, host) {
     // What Node gives every module as a global
     const SCOPE = ['process', 'console', 'global', 'Buffer', 'setTimeout', 'setInterval', 'setImmediate', 'clearTimeout', 'clearInterval', 'clearImmediate', 'fetch', 'FileReader'];
     const bridge = { scope: { process, console, global: globalThis, Buffer, ...timers, fetch, FileReader }, values: [] };
+    bridge.track = track; // for `canvas`, whose pictures are read asynchronously
     globalThis[Symbol.for('nodeScript')] = bridge;
     const moduleUrls = new Map(); // a file or 'node:fs' → the URL of its module
     // A JSON file is a JavaScript module of its value: the CSP blocks JSON modules (they load as connect-src), so the
@@ -1190,6 +1197,7 @@ function nodeScript(job, host) {
     async function loadLibraries(entries) {
       if (!host.libraries || !host.libraryFile) return;
       const wanted = new Set();
+      const byRequire = new Set();
       const walked = new Set();
       const walk = (file) => {
         if (walked.has(file) || (file !== EVAL && !isFile(file))) return;
@@ -1202,12 +1210,22 @@ function nodeScript(job, host) {
               walk(resolveFile(m[3], file === EVAL ? cwd : path.dirname(file)));
             } catch {}
         }
+        for (const m of textOf(file).matchAll(/\brequire\s*\(\s*(['"])([^'"\n]+)\1/g)) {
+          const lib = host.libraryFile(m[2]);
+          if (lib) byRequire.add(lib);
+          else if (relative(m[2]))
+            try {
+              walk(resolveFile(m[2], file === EVAL ? cwd : path.dirname(file)));
+            } catch {}
+        }
       };
       for (const f of entries) walk(f);
+      for (const f of byRequire) wanted.add(f);
       if (!wanted.size) return;
       const got = await host.libraries([...wanted]);
       for (const [f, text] of Object.entries(got.files)) libs.set(f, text);
       for (const [f, why] of Object.entries(got.failed ?? {})) unfetched.set(f, why);
+      for (const f of byRequire) if (libs.has(f)) required.set(f, await host.load(libraryUrl(f)));
     }
 
     // The statements of a module that import or may declare one of them: few, even in a long library
@@ -1253,15 +1271,20 @@ function nodeScript(job, host) {
     /**
      * Node ends once nothing is left to do: here, once the promises have settled, no timer, request or blob read is
      * pending and no test runs. Tests still running with nothing pending wait for what nothing will settle: once that
-     * has lasted STALL_MS (what the run does not see, as a crypto.subtle call, may settle meanwhile), they are cancelled
+     * has lasted STALL_MS (what the run does not see, as a crypto.subtle call, may settle meanwhile), they are cancelled.
+     * Nothing left is seen twice before the end: Chromium tells of a rejection nothing handled in a task of its own,
+     * which may come after the first look
      */
     const STALL_MS = 200;
     const settled = (then) => {
       let still = null;
+      let seen = false;
       const check = () => {
         if (done) return;
-        if (pending.size || requests.size) still = null;
-        else if (!kit.busy()) return then();
+        const nothing = !pending.size && !requests.size && !kit.busy();
+        if (nothing && seen) return then();
+        seen = nothing;
+        if (nothing || pending.size || requests.size) still = null;
         else if (still === null) still = performance.now();
         else if (performance.now() - still >= STALL_MS) {
           still = null;

@@ -29,10 +29,10 @@ export function fillLoops(bm: BMesh, edges: BMEdge[], mat: number, smooth: boole
     let votes = 0;
     vs.forEach((x, i) => {
       const y = vs[(i + 1) % vs.length];
-      for (const f of bm.faces.all) {
+      for (const f of x.faces) {
         const k = f.verts.indexOf(x);
-        if (k >= 0 && f.verts[(k + 1) % f.verts.length] === y) votes++;
-        else if (k >= 0 && f.verts[(k + f.verts.length - 1) % f.verts.length] === y) votes--;
+        if (f.verts[(k + 1) % f.verts.length] === y) votes++;
+        else if (f.verts[(k + f.verts.length - 1) % f.verts.length] === y) votes--;
       }
     });
     const run = votes > 0 ? [...vs].reverse() : vs;
@@ -120,10 +120,10 @@ export const editOps: Record<string, (me: MeshData, a: Args) => EditResult> = {
   },
   remove_doubles(me, a) {
     const bm = load(me);
-    const before = bm.verts.all.length;
+    const before = bm.verts.size;
     removeDoubles(bm, bm.verts.all.filter((v) => v.select), Number(a.threshold));
     write(me, bm);
-    const n = before - bm.verts.all.length;
+    const n = before - bm.verts.size;
     return { result: 'FINISHED', info: `Info: Removed ${n} vertice(s)` };
   }
 };
@@ -135,7 +135,7 @@ function copyUvs(bm: BMesh, f: BMFace): void {
     const uv: number[] = [];
     f.verts.forEach((v, i) => {
       const w = f.verts[(i + n - 1) % n];
-      const across = bm.faces.all.find((g) => g !== f && g.verts.includes(v) && w !== undefined && g.verts.includes(w));
+      const across = bm.facesOfVert(v).find((g) => g !== f && w !== undefined && g.verts.includes(w));
       const k = across ? across.verts.indexOf(v) : -1;
       const src = across?.uv.get(name);
       uv.push(src ? (src[k * 2] ?? 0) : 0, src ? (src[k * 2 + 1] ?? 0) : 0);

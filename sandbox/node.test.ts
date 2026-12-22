@@ -1,5 +1,5 @@
 import { runInThisContext } from 'node:vm';
-import { afterEach, assert, describe, expect, it, vi } from 'vitest';
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest';
 // The files as the build puts them into the sandbox page's script: plain scripts that declare nodeScript, and
 // sandboxRefuses and nodeTestKit, which it uses
 import source from './node.js?raw';
@@ -614,12 +614,52 @@ describe("what a browser's worker has and Node does not", () => {
     expect(r.stderr).not.toContain('Cannot find module');
   });
 
+  it('gives a carried library a file requires by its name, loaded before the run', async () => {
+    const libraryHost = { ...host, libraryFile: (spec: string) => (spec === 'late' ? '/libs/late/index.js' : null), libraries: async () => ({ files: { '/libs/late/index.js': 'export const later = 7;' }, failed: {} }) };
+    const r = await nodeScript({ code: "console.log(require('late').later)", args: [], cwd: '/work', files: {} }, libraryHost);
+    expect(r).toMatchObject({ code: 0, stdout: '7\n', stderr: '' });
+  });
+
   it('refuses to require a carried library, or resolve it, saying it is an ES module to import', async () => {
     const libraryHost = { ...host, libraryFile: (spec: string) => (/^late(\/|$)/.test(spec) ? '/libs/late/index.js' : null), libraries: async () => ({ files: {}, failed: {} }) };
     const code = "for (const f of [require, require.resolve]) for (const id of ['late', 'late/more.js']) try { f(id) } catch (e) { console.log(e.code, e.message) }";
     const r = await nodeScript({ code, args: [], cwd: '/work', files: {} }, libraryHost);
     const said = (id: string) => `ERR_REQUIRE_ESM Cannot require '${id}': it is a library the sandbox carries, an ES module, so load it with import: import ... from '${id}' (await import('${id}') in CommonJS).`;
     expect(r.stdout.split('\n').slice(0, -1)).toEqual([said('late'), said('late/more.js'), said('late'), said('late/more.js')]);
+  });
+});
+
+describe('a failure nothing handles', () => {
+  const others = process.listeners('unhandledRejection');
+  /** The browser's event for a rejection nothing handled, told as late as Chromium may tell it: after a timer of 0 ms */
+  const told = (reason: unknown) => void setTimeout(() => listener?.({ reason, preventDefault: () => {} }), 2);
+  let listener: ((e: { reason: unknown; preventDefault(): void }) => void) | undefined;
+  beforeEach(() => {
+    vi.stubGlobal('addEventListener', (type: string, f: typeof listener) => type === 'unhandledrejection' && (listener = f));
+    process.removeAllListeners('unhandledRejection').on('unhandledRejection', told);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    process.removeAllListeners('unhandledRejection');
+    for (const f of others) process.on('unhandledRejection', f);
+  });
+  const code = (text: string, network?: unknown) => nodeScript({ code: text, args: [], cwd: '/work', files: {}, network }, host);
+
+  it('ends the run with the error and exit code 1, also when it comes as the last thing', async () => {
+    for (const text of ["(async () => { throw new Error('late'); })();", "Promise.reject(new Error('late'));", "setTimeout(async () => { throw new Error('late'); }, 5);"]) {
+      const r = await code(text);
+      expect(r).toMatchObject({ code: 1, stdout: '' });
+      expect(r.stderr).toContain('Error: late');
+    }
+  });
+
+  it('ends it so for a request that failed, and not for one the script handled', async () => {
+    vi.stubGlobal('fetch', () => Promise.reject(new TypeError('no answer')));
+    const web = { network: 'web', hosts: [] };
+    const r = await code("fetch('https://a.example/');", web);
+    expect(r).toMatchObject({ code: 1, stdout: '' });
+    expect(r.stderr).toContain('TypeError: no answer');
+    expect(await code("fetch('https://a.example/').catch((e) => console.log(e.message));", web)).toMatchObject({ code: 0, stdout: 'no answer\n', stderr: '' });
   });
 });
 

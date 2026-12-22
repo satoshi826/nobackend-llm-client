@@ -1,7 +1,7 @@
 // A 3D model made in code: node imports three.js by its bare name (a library the app carries, sent to the sandbox when
 // first imported) and writes a .glb with its GLTFExporter, gltf-transform inspects it, preview_3d shows it from its
 // sides, and the user turns it in the Files tab; all with the sandbox's network off
-import { addVenice, type Flow, openFilesTab, openSettings, pickModel, previewLayer, send, sentMessages, settled, until } from './helpers.ts';
+import { addVenice, entryName, type Flow, openFilesTab, openSettings, pickModel, previewLayer, send, sentMessages, settled, until } from './helpers.ts';
 
 const latest = (page: Parameters<Flow['run']>[0]['page']) => page.locator('[data-message-id]').last();
 const bash = (command: string) => `#call bash ${JSON.stringify({ command })}`;
@@ -69,7 +69,7 @@ export const model3d: Flow = {
     await send(page, bash('node make.mjs'));
     const approval = page.getByRole('group', { name: 'Confirm tool run' });
     await approval.getByRole('button', { name: 'Run', exact: true }).click();
-    await latest(page).getByText(/wrote table\.glb 187\s*\[saved: 1 file made\]/).waitFor({ timeout: 60_000 });
+    await latest(page).getByText(/wrote table\.glb 187\s*\[saved: 1 file made\]/).first().waitFor({ timeout: 60_000 });
     await settled(page);
 
     // What the model is given: the next request to the provider holds the report whole
@@ -85,12 +85,13 @@ export const model3d: Flow = {
     await settled(page);
     await send(page, bash('node scene.mjs'));
     await approval.getByRole('button', { name: 'Run', exact: true }).click();
-    await latest(page).getByText(/scene\.gltf KHR_materials_scatter 0\.5 table table\.glb\s*\[saved: 2 files made\]/).waitFor({ timeout: 60_000 });
+    await latest(page).getByText(/scene\.gltf KHR_materials_scatter 0\.5 table table\.glb\s*\[saved: 2 files made\]/).first().waitFor({ timeout: 60_000 });
     await settled(page);
     // Drawn through its camera into a picture: by the path tracer where the browser has WebGPU, else by three.js
     await send(page, bash('render scene.gltf --shot Front --size 320x240'));
     await latest(page)
       .getByText(/wrote \/user\/table\/scene-Front\.png \(320×240 px, (path traced with \d+ (of its \d+ samples: the line's timeout allowed no more|samples?)|rasterized, without shadows or refraction: [^)]+)\), the scene going past its bottom edge(: read_file shows it to you)?\s*\[saved: 1 file made\]/)
+      .first()
       .waitFor({ timeout: 60_000 });
     await settled(page);
 
@@ -197,6 +198,263 @@ export const model3d: Flow = {
   }
 };
 
+/**
+ * A wall 2 m wide and high, its texture red above and blue below, with a camera before it: wall.glb holds the picture,
+ * linked.gltf names it beside itself, inline.gltf has it as a data: URI
+ */
+const WALL = `import { Document, NodeIO } from '@gltf-transform/core';
+import { createCanvas } from 'canvas';
+import { writeFileSync } from 'node:fs';
+
+const c = createCanvas(64, 64), g = c.getContext('2d');
+g.fillStyle = '#e02010';
+g.fillRect(0, 0, 64, 32);
+g.fillStyle = '#1030e0';
+g.fillRect(0, 32, 64, 32);
+const doc = new Document();
+const buffer = doc.createBuffer();
+const accessor = (type, array) => doc.createAccessor().setType(type).setArray(array).setBuffer(buffer);
+const picture = doc.createTexture('paint').setImage(c.toBuffer('image/png')).setMimeType('image/png').setURI('paint.png');
+const wall = doc.createPrimitive()
+  .setAttribute('POSITION', accessor('VEC3', new Float32Array([-1, 0, 0, 1, 0, 0, 1, 2, 0, -1, 2, 0])))
+  .setAttribute('NORMAL', accessor('VEC3', new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1])))
+  .setAttribute('TEXCOORD_0', accessor('VEC2', new Float32Array([0, 1, 1, 1, 1, 0, 0, 0])))
+  .setIndices(accessor('SCALAR', new Uint16Array([0, 1, 2, 0, 2, 3])))
+  .setMaterial(doc.createMaterial('Paint').setBaseColorTexture(picture).setMetallicFactor(0).setRoughnessFactor(1));
+const camera = doc.createNode('Front').setTranslation([0, 1, 4]).setCamera(doc.createCamera('Front').setYFov(0.6));
+doc.createScene().addChild(doc.createNode('Wall').setMesh(doc.createMesh('Wall').addPrimitive(wall))).addChild(camera);
+const io = new NodeIO();
+await io.write('wall.glb', doc);
+await io.write('linked.gltf', doc);
+const { json, resources } = await io.writeJSON(doc);
+for (const x of [...json.buffers, ...json.images]) x.uri = 'data:' + (x.mimeType ?? 'application/octet-stream') + ';base64,' + Buffer.from(resources[x.uri]).toString('base64');
+writeFileSync('inline.gltf', JSON.stringify(json));
+console.log('wrote', json.images.length);
+`;
+
+/** The colours at points of a picture (0 to 1 across and down) */
+const colours = (page: Parameters<Flow['run']>[0]['page'], src: string, at: [number, number][]) =>
+  page.evaluate(
+    async ({ src: from, at: points }) => {
+      const img = new Image();
+      img.src = from;
+      await img.decode();
+      const c = document.createElement('canvas');
+      [c.width, c.height] = [img.naturalWidth, img.naturalHeight];
+      const g = c.getContext('2d');
+      g?.drawImage(img, 0, 0);
+      return points.map(([x, y]) => [...(g?.getImageData(Math.round(x * c.width), Math.round(y * c.height), 1, 1).data ?? [])].slice(0, 3));
+    },
+    { src, at }
+  );
+
+export const modelPictures: Flow = {
+  name: 'model-pictures',
+  label: "a wall painted with a picture, red above and blue below, that a .glb holds, a .gltf names beside itself and another has as a data: URI: the scene editor, preview_3d, render and the 3D view of the Files tab each draw it, right way up",
+  async run({ page, url, shot }) {
+    await page.goto(url);
+    await addVenice(page);
+    await send(page, `#call write_file ${JSON.stringify({ path: '/user/wall/make.mjs', content: WALL })}`);
+    await settled(page);
+    await send(page, bash('node make.mjs'));
+    await page.getByRole('group', { name: 'Confirm tool run' }).getByRole('button', { name: 'Run', exact: true }).click();
+    await latest(page).getByText(/結果: wrote 1/).waitFor({ timeout: 60_000 });
+    await settled(page);
+    const wrong: string[] = [];
+    const check = async (what: string, src: string, at: [number, number][]) => {
+      const [above = [], below = []] = await colours(page, src, at);
+      const [r = 0, , b = 0] = above;
+      const [r2 = 0, , b2 = 0] = below;
+      if (r < b + 60 || b2 < r2 + 60) wrong.push(`${what}: ${above.join(',')} above and ${below.join(',')} below`);
+    };
+    const FILES = ['wall.glb', 'linked.gltf', 'inline.gltf'];
+    // By the page's own screenshot, whose <style> the run knows (webkitNoise)
+    const seen = async (what: string, on: ReturnType<typeof page.locator>) => {
+      const clip = await on.boundingBox();
+      if (!clip) throw new Error(`No box for the ${what}`);
+      await check(what, `data:image/png;base64,${(await page.screenshot({ clip })).toString('base64')}`, [[0.5, 0.4], [0.5, 0.6]]);
+    };
+    const pane = page.getByRole('complementary', { name: 'File' });
+    await latest(page).getByRole('button', { name: /^Files changed: / }).click();
+    for (const file of FILES) {
+      await latest(page).getByRole('button', { name: `Open wall/${file}` }).click();
+      await pane.getByText(file, { exact: true }).waitFor();
+      await pane.getByRole('button', { name: 'Edit', exact: true }).click();
+      const view = pane.getByRole('region', { name: '3D scene editor' }).getByRole('application');
+      await view.waitFor({ timeout: 60_000 });
+      await page.waitForTimeout(1500);
+      await seen(`editor ${file}`, view);
+      if (file === 'wall.glb') await shot('a picture in a model, editor');
+      await pane.getByRole('button', { name: 'Done editing' }).click();
+      await pane.getByRole('button', { name: 'Close', exact: true }).click();
+      await pane.waitFor({ state: 'detached' });
+    }
+
+    await pickModel(page, 'Mock Anonymized Frontier');
+    for (const file of FILES) {
+      await send(page, `#call preview_3d ${JSON.stringify({ path: file, views: ['front'] })}`);
+      const views = latest(page).getByRole('img', { name: `wall/${file} seen from each side` }).first();
+      await views.waitFor({ timeout: 60_000 });
+      await settled(page);
+      await check(`preview_3d ${file}`, await views.evaluate((img: HTMLImageElement) => img.src), [[0.5, 0.4], [0.5, 0.6]]);
+      if (file === 'wall.glb') await shot('a picture in a model, preview_3d');
+      // The picture render wrote, read as a data: URL by a script that prints it: small, so that the path tracer's
+      // picture, whose noise a PNG hardly packs, fits in the output the shell keeps whole
+      await send(page, bash(`render ${file} --shot Front --size 32x24 -o shot.png && base64 -w0 shot.png`));
+      const said = latest(page).locator('pre').filter({ hasText: 'iVBOR' }).first();
+      await said.waitFor({ timeout: 60_000 });
+      await check(`render ${file}`, `data:image/png;base64,${/iVBOR[\w+/=]+/.exec((await said.textContent()) ?? '')?.[0] ?? ''}`, [[0.5, 0.35], [0.5, 0.65]]);
+      await settled(page);
+    }
+
+    await openFilesTab(page);
+    const main = page.getByRole('main');
+    await main.getByText('wall', { exact: true }).click();
+    const layer = previewLayer(page);
+    for (const file of FILES) {
+      await main.getByText(file, { exact: true }).click();
+      const frame = layer.frameLocator('iframe[src*="/sandbox/"]');
+      await frame.getByRole('img', { name: /^3D model\./ }).waitFor({ timeout: 30_000 });
+      await frame.getByRole('button', { name: 'Front' }).click();
+      await page.waitForTimeout(500);
+      await seen(`3D view ${file}`, frame.locator('canvas'));
+      if (file === 'wall.glb') await shot('a picture in a model, 3D view');
+      await layer.getByRole('button', { name: 'Close', exact: true }).click();
+      await layer.waitFor({ state: 'detached' });
+    }
+    if (wrong.length) throw new Error(`Not painted: ${wrong.join('; ')}`);
+  }
+};
+
+/** A thing of a scene: a box where it stands, its size, and the material it is made of */
+type Thing = [name: string, at: number[], size: number[], material: number];
+
+/** A .gltf of boxes, whole in its JSON, as a model writes one by hand */
+export function boxScene(things: Thing[], colors: [name: string, color: number[]][]): string {
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const indices: number[] = [];
+  for (let axis = 0; axis < 3; axis++)
+    for (const side of [-1, 1]) {
+      const first = positions.length / 3;
+      for (const [u, v] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+        const p = [0, 0, 0];
+        p[axis] = side / 2;
+        p[(axis + 1) % 3] = (side * (u ?? 0)) / 2;
+        p[(axis + 2) % 3] = (v ?? 0) / 2;
+        positions.push(...p);
+        normals.push(...[0, 1, 2].map((i) => (i === axis ? side : 0)));
+      }
+      indices.push(...[0, 1, 2, 0, 2, 3].map((i) => first + i));
+    }
+  const bin = Buffer.concat([Buffer.from(new Float32Array([...positions, ...normals]).buffer), Buffer.from(new Uint16Array(indices).buffer)]);
+  return JSON.stringify({
+    asset: { version: '2.0' },
+    scene: 0,
+    scenes: [{ nodes: things.map((_, i) => i) }],
+    nodes: things.map(([name, translation, scale, material]) => ({ name, translation, scale, mesh: material })),
+    meshes: colors.map(([name], material) => ({ name, primitives: [{ attributes: { POSITION: 0, NORMAL: 1 }, indices: 2, material }] })),
+    materials: colors.map(([name, color]) => ({ name, pbrMetallicRoughness: { baseColorFactor: [...color, 1], metallicFactor: 0, roughnessFactor: 0.6 } })),
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 24, type: 'VEC3', min: [-0.5, -0.5, -0.5], max: [0.5, 0.5, 0.5] },
+      { bufferView: 1, componentType: 5126, count: 24, type: 'VEC3' },
+      { bufferView: 2, componentType: 5123, count: 36, type: 'SCALAR' }
+    ],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: 288 },
+      { buffer: 0, byteOffset: 288, byteLength: 288 },
+      { buffer: 0, byteOffset: 576, byteLength: 72 }
+    ],
+    buffers: [{ byteLength: bin.length, uri: `data:application/octet-stream;base64,${bin.toString('base64')}` }]
+  });
+}
+
+const WOOD: [string, number[]] = ['Wood', [0.35, 0.2, 0.1]];
+const CLOTH: [string, number[]] = ['Cloth', [0.1, 0.25, 0.5]];
+const FLOOR: Thing = ['Floor', [0, -0.02, 0], [4, 0.04, 3], 0];
+/** A room before and after a model's change: the vase gone, the chair moved, a lamp added, the cloth in another colour */
+export const ROOM = boxScene([FLOOR, ['Table', [0, 0.35, 0], [1.4, 0.7, 0.8], 0], ['Vase', [0, 0.85, 0], [0.2, 0.3, 0.2], 1], ['Chair', [-1.3, 0.25, 0.3], [0.5, 0.5, 0.5], 1]], [WOOD, CLOTH]);
+export const ROOM_CHANGED = boxScene([FLOOR, ['Table', [0, 0.35, 0], [1.4, 0.7, 0.8], 0], ['Chair', [0.2, 0.25, 1.1], [0.5, 0.5, 0.5], 1], ['Lamp', [1.4, 0.6, -0.4], [0.2, 1.2, 0.2], 0]], [WOOD, ['Cloth', [0.6, 0.1, 0.1]]]);
+
+export const sceneTogether: Flow = {
+  name: 'scene-together',
+  label:
+    'a model writes a scene, opened from its answer and edited in the pane → the vase, selected, is pointed at: the input box shows it, and the message sent names it to the model as "this" → the model writes the scene again: the editor says what changed (the list: a lamp added, the vase deleted, the chair moved, the cloth in another colour) and marks it in the view → the user adds a sphere, then takes the model\'s changes back as one thing: the vase is back, the lamp gone, the sphere stays → undo brings them back, redo takes them back again → the next message tells the model they were taken back',
+  async run({ page, url, a11y, shot }) {
+    await page.goto(url);
+    await addVenice(page);
+    const write = (content: string) => send(page, `#call write_file ${JSON.stringify({ path: '/user/room/scene.gltf', content })}`);
+    await write(ROOM);
+    await settled(page);
+    await latest(page).getByRole('button', { name: 'Files changed: 1' }).click();
+    await latest(page).getByRole('button', { name: 'Open room/scene.gltf' }).click();
+    const pane = page.getByRole('complementary', { name: 'File' });
+    await pane.getByRole('button', { name: 'Edit', exact: true }).click();
+    const editor = pane.getByRole('region', { name: '3D scene editor' });
+    await editor.getByRole('application').waitFor({ timeout: 60_000 });
+
+    // Pointed at: chosen in the scene's list, shown in the input box, named to the model before the text
+    const point = editor.getByRole('button', { name: 'Ask about this' });
+    if (await point.count()) throw new Error('With nothing selected there is something to point at');
+    const objects = editor.getByRole('list', { name: 'Objects' });
+    if (!(await objects.isVisible())) await editor.getByRole('button', { name: 'Scene', exact: true }).click();
+    await objects.getByRole('button', { name: 'Vase' }).click();
+    await point.click();
+    const chip = page.getByText('This: Vase', { exact: true });
+    await chip.waitFor();
+    await a11y('pointed at');
+    await shot('pointed at');
+    const asked = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('Make this bigger'));
+    await send(page, 'Make this bigger');
+    const text = JSON.stringify(sentMessages(await asked).at(-1)?.content);
+    if (!text.includes('[Selected in the 3D editor, meant by \\"this\\": object \\"Vase\\" in /user/room/scene.gltf]')) throw new Error(`The message did not say what "this" is: ${text.slice(0, 600)}`);
+    await settled(page);
+    // Gone from the input box, shown with the message sent
+    if ((await chip.count()) !== 1) throw new Error('What was pointed at does not show once, with the message');
+
+    // The model's change, told by thing and marked in the view
+    await write(ROOM_CHANGED);
+    await settled(page);
+    const changes = editor.getByRole('button', { name: 'AI changes: 4' });
+    await changes.waitFor({ timeout: 30_000 });
+    await until('the marks in the view', () => editor.locator('[data-marks] p').evaluateAll((l) => l.filter((x) => x instanceof HTMLElement && x.style.visibility === 'visible').length >= 2));
+    await a11y('model changed the scene');
+    await shot('model changed the scene');
+    await changes.click();
+    const list = page.getByRole('dialog', { name: "The AI's changes" });
+    for (const row of [/^Lamp\s*Added$/, /^Vase\s*Deleted$/, /^Chair\s*Moved$/, /^Cloth\s*→?\s*Color$/]) await list.getByRole('listitem').filter({ hasText: row }).waitFor();
+    await a11y('list of the changes');
+    await shot('list of the changes');
+    await page.keyboard.press('Escape');
+
+    // Taken back as one thing, the user's own sphere kept
+    await editor.getByRole('button', { name: /^Add/ }).first().click();
+    await page.getByRole('menuitem', { name: 'Add sphere' }).click();
+    // A selection made by an edit or its undo turns the panel from the scene's list to the object
+    const names = async () => {
+      if (!(await objects.isVisible())) await editor.getByRole('button', { name: 'Scene', exact: true }).click();
+      return (await objects.getByRole('button').allTextContents()).filter(Boolean).sort().join(' ');
+    };
+    await until('the sphere in the scene', async () => (await names()).includes('Sphere'));
+    await editor.getByRole('button', { name: 'Take back', exact: true }).click();
+    await editor.getByText("The AI's changes are taken back.").waitFor();
+    await until('the scene without the changes', async () => (await names()) === 'Chair Floor Sphere Table Vase');
+    await a11y('taken back');
+    await shot('taken back');
+    await editor.getByRole('button', { name: 'Undo' }).click();
+    await changes.waitFor();
+    await until('the changes back', async () => (await names()) === 'Chair Floor Lamp Sphere Table');
+    await editor.getByRole('button', { name: 'Redo' }).click();
+    await until('the changes taken back again', async () => (await names()) === 'Chair Floor Sphere Table Vase');
+
+    const noted = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('The user took back what your last answer changed in scene.gltf'));
+    await send(page, 'Keep it as it was');
+    const note = JSON.stringify(sentMessages(await noted).at(-1)?.content);
+    for (const line of ['object \\"Vase\\": added', 'object \\"Lamp\\": removed', 'object \\"Sphere\\": added']) if (!note.includes(line)) throw new Error(`The note does not say ${line}: ${note.slice(0, 900)}`);
+    await settled(page);
+  }
+};
+
 /** The paths of three.js the browser's caches hold */
 const keptThree = (page: Parameters<Flow['run']>[0]['page']) =>
   page.evaluate(async () => {
@@ -258,7 +516,7 @@ export const keptLibraries: Flow = {
     await main.locator('input[type="file"]').setInputFiles([{ name: 'kept.html', mimeType: 'text/html', buffer: Buffer.from(PAGE) }]);
     const shown = page.frameLocator('iframe[src*="/sandbox/"]').getByText('three 187 function');
     const layer = previewLayer(page);
-    await main.getByText('kept.html', { exact: true }).click();
+    await entryName(page, 'kept.html').click();
     await shown.waitFor({ timeout: 30_000 });
     await page.keyboard.press('Escape');
     await layer.waitFor({ state: 'detached' });

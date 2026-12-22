@@ -67,7 +67,10 @@ const SANDBOX_CODE = /^(src\/lib\/shell\/|src\/lib\/vfs\/names\.ts$|src\/lib\/pa
 /** A library the app carries, bundled into one file of its own (scripts/carried.ts): its entry may import its packages */
 const CARRIED = new Map([
   ['sandbox/gltf-engine.ts', /^@gltf-transform\/(core|extensions)$/],
-  ['sandbox/gltf-library.ts', /^@gltf-transform\/(core|extensions)$/]
+  ['sandbox/gltf-library.ts', /^@gltf-transform\/(core|extensions)$/],
+  // Node's modules as the shell's node gives them to the script that loads this one (sandbox/node.js), left out of its bundle
+  ['sandbox/canvas-library.ts', /^node:(fs|buffer)$/],
+  ['sandbox/png.ts', /^three\/examples\/jsm\/libs\/fflate\.module\.js$/]
 ]);
 const problems = [];
 let edges = 0;
@@ -76,7 +79,7 @@ for (const file of files) {
   for (const { spec, typeOnly } of importsOf(file)) {
     const target = resolveImport(file, spec);
     if (from.startsWith('sandbox/') && !typeOnly && !CARRIED.get(from)?.test(spec) && !(target && (rel(target).startsWith('sandbox/') || SANDBOX_CODE.test(rel(target)))))
-      problems.push(`sandbox-runs-little: ${from} → ${target ? rel(target) : spec} (the sandbox runs only its own code, the shell, src/lib/vfs/names.ts, src/lib/parse.ts, and src/lib/scene/scatter.ts and parts.ts, src/lib/bpy, glTF code on glTF-Transform alone)`);
+      problems.push(`sandbox-runs-little: ${from} → ${target ? rel(target) : spec} (the sandbox runs only its own code, the shell, src/lib/vfs/names.ts, src/lib/parse.ts, and src/lib/scene/scatter.ts and parts.ts, src/lib/bpy, and a carried library’s file the packages CARRIED lists for it)`);
     // The shell knows files only through its ShellFs and nothing of models or the app: no package, no other module
     if (from.startsWith('src/lib/shell/') && !(target && rel(target).startsWith('src/lib/shell/')))
       problems.push(`shell-is-alone: ${from} → ${target ? rel(target) : spec} (src/lib/shell imports nothing outside itself)`);

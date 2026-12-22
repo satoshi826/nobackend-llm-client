@@ -11,8 +11,9 @@ import { Box3, Vector3 } from 'three';
 import { readModel, writeScene, writeSceneFiles, makeShape, type PickedFile, type ReadModel } from '../../lib/scene/gltf';
 import { cancel, commit, record, redo, replace, startHistory, undo, type History } from '../../lib/scene/history';
 import { alongView, EMPTY_SCENE, materialsUnder, reachable, withoutObject, type CameraState, type SceneState, type Vec3 } from '../../lib/scene/model';
-import { NOTHING, only, within, type Selection } from '../../lib/scene/selection';
 import { mergeScenes, sameObjects, withDeclined, type Declined } from '../../lib/scene/merge';
+import { NOTHING, only, within, type Selection } from '../../lib/scene/selection';
+import { changedThings, changesLeft, marksOf, nextTurn, takeBack, type Turn } from '../../lib/scene/turn';
 import { readHdr, type EnvironmentImage } from './three/environment';
 import { Models } from './three/models';
 
@@ -34,6 +35,8 @@ function framing(centre: Vec3, radius: number, fovY: number): CameraState {
 interface Present {
   scene: SceneState;
   selection: Selection;
+  /** What the model changed in its last turn, so undo and redo bring it with the scene */
+  turn: Turn | null;
 }
 
 type Animator = typeof import('../../lib/scene/animation');
@@ -41,7 +44,7 @@ type Animator = typeof import('../../lib/scene/animation');
 const picked = async (files: readonly File[]): Promise<PickedFile[]> => Promise.all(files.map(async (f) => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) })));
 
 export class EditorStore {
-  readonly history = signal<History<Present>>(startHistory({ scene: EMPTY_SCENE, selection: NOTHING }));
+  readonly history = signal<History<Present>>(startHistory({ scene: EMPTY_SCENE, selection: NOTHING, turn: null }));
   /** Whether an edit is under way (a drag), which a change from elsewhere waits for */
   readonly editing = computed(() => this.history.value.step !== null);
   /** The scene as stored: what undo steps through and what is saved */
@@ -83,8 +86,23 @@ export class EditorStore {
     const { image } = this.scene.value.environment;
     return (image !== undefined && this.images.value.get(image)) || null;
   });
+  /** What the model changed in its last turn, while it can be taken back */
+  readonly turn = computed(() => this.history.value.present.turn);
+  /** The scene between edits: during a drag, as it was before it (what is worked out from the whole scene waits for its end) */
+  private readonly settled = computed(() => (this.history.value.step?.before ?? this.history.value).present.scene);
+  /** What of the model's last turn is still as it left it */
+  readonly changed = computed(() => (this.turn.value ? changedThings(changesLeft(this.turn.value, this.settled.value)) : []));
+  /** The model's changes not made because the user changed the same values */
+  readonly declined = signal<readonly Declined[]>([]);
+  /** Whether what the model changed is shown: in the bar and marked in the view, in the bar alone, or not (put away) */
+  readonly showing = signal<'marked' | 'bar' | 'none'>('marked');
+  readonly marks = computed(() => (this.turn.value && this.showing.value === 'marked' ? marksOf(this.turn.value, this.changed.value, this.settled.value) : []));
+  /** The user went on (sent a message): what the model writes next is another turn */
+  private turnOver = false;
   readonly models = new Models();
   private readonly assets = new Map<string, Uint8Array>();
+  /** Each version of the file as it was read, by its asset: what of it the user did not change is saved as it was */
+  private readonly asRead = new Map<string, SceneState>();
   private nextAsset = 1;
 
   constructor() {
@@ -122,7 +140,7 @@ export class EditorStore {
     if (next === base) return;
     this.models.sync(animator ? animator.pose(next, this.time.value) : next);
     const there = new Set(reachable(next));
-    this.history.value = record(this.history.value, { scene: next, selection: within(this.selection.value, (id) => there.has(id)) }, key);
+    this.history.value = record(this.history.value, { ...this.history.value.present, scene: next, selection: within(this.selection.value, (id) => there.has(id)) }, key);
   }
 
   /** The scene shown at another time (seconds, 0 or later) */
@@ -171,7 +189,7 @@ export class EditorStore {
     const there = new Set(reachable(this.state));
     const next = within(selection, (id) => there.has(id));
     const was = this.selected.value;
-    this.history.value = replace(this.history.value, { scene: this.state, selection: next });
+    this.history.value = replace(this.history.value, { ...this.history.value.present, selection: next });
     if (next.active !== was) this.material.value = next.active ? (materialsUnder(this.state, next.active)[0] ?? null) : null;
   }
 
@@ -193,8 +211,9 @@ export class EditorStore {
       this.images.value.forEach((image) => image.texture.dispose());
       this.images.value = new Map();
       const next: SceneState = { ...EMPTY_SCENE, ...settings, camera, assets: [asset], objects: model.objects, roots: model.roots, materials: model.materials, animation: model.animation ?? EMPTY_SCENE.animation };
+      this.asRead.set(asset, next);
       this.time.value = 0;
-      this.history.value = startHistory({ scene: next, selection: NOTHING });
+      this.history.value = startHistory({ scene: next, selection: NOTHING, turn: null });
       this.models.sync(this.state);
       this.view.value = camera;
       this.fileName.value = (files.find((f) => /\.gl(b|tf)$/i.test(f.name))?.name ?? 'scene.glb').replace(/\.gltf$/i, '.glb');
@@ -202,53 +221,84 @@ export class EditorStore {
     });
   }
 
-  /** A file's scene, as a new asset beside those there (for reading a file again) */
-  private async readScene(files: readonly File[]): Promise<SceneState> {
+  /** A file's scene, as a new asset beside those there (for reading a file again); camera: the one it has where the file has none */
+  private async readScene(files: readonly File[], camera: CameraState): Promise<SceneState> {
     const asset = `a${this.nextAsset++}`;
     const model = await readModel(await picked(files), asset);
     await this.models.add(asset, model.asset);
     this.assets.set(asset, model.asset);
     if (model.animation) await this.loadAnimator();
     const { settings } = model;
-    return {
+    const scene: SceneState = {
       ...EMPTY_SCENE,
       ...settings,
-      camera: settings.camera ?? this.base.value.camera,
+      // What it follows is an object of the scene it comes from
+      camera: settings.camera ?? { ...camera, focusOn: null },
       assets: [asset],
       objects: model.objects,
       roots: model.roots,
       materials: model.materials,
       animation: model.animation ?? EMPTY_SCENE.animation
     };
+    this.asRead.set(asset, scene);
+    return scene;
+  }
+
+  /** The file's version the scene comes from, as it was read (EMPTY_SCENE: it comes from none) */
+  private get read(): SceneState {
+    return this.base.value.assets.flatMap((a) => this.asRead.get(a) ?? [])[0] ?? EMPTY_SCENE;
   }
 
   /** A new scene as one step of undo, the selection kept on the same objects (by their names) */
-  private take(next: SceneState): void {
+  private take(next: SceneState, turn: Turn | null): void {
     const from = this.base.value;
     const { ids, active } = this.selection.value;
     const kept = sameObjects(from, next, ids);
     const keptActive = active === null ? [] : sameObjects(from, next, [active]);
-    this.history.value = record(this.history.value, { scene: next, selection: { ids: kept, active: keptActive[0] ?? kept[0] ?? null } }, null);
+    this.history.value = record(this.history.value, { scene: next, selection: { ids: kept, active: keptActive[0] ?? kept[0] ?? null }, turn }, null);
     this.models.sync(this.state);
   }
 
   /**
-   * The scene a model wrote to its file, with what the user changed since `since` (the scene the model last knew) put
-   * back in (lib/scene/merge.ts), as one step of undo. Gives the model's scene as read, and its changes declined
-   * because the user changed the same values; nothing if the file could not be read
+   * The scene written to its file elsewhere, with what the user changed since `since` (the scene the model last knew)
+   * put back in (lib/scene/merge.ts), as one step of undo; the changes declined because the user changed the same
+   * values are kept in `declined`. byModel: a model wrote it, so it is told as what the model changed in this turn.
+   * Gives the scene as read; nothing if the file could not be read
    */
-  async merge(files: readonly File[], since: SceneState): Promise<{ theirs: SceneState; declined: Declined[] } | undefined> {
+  async merge(files: readonly File[], since: SceneState, byModel: boolean): Promise<SceneState | undefined> {
     return this.loading(async () => {
-      const theirs = await this.readScene(files);
-      const { scene, declined } = mergeScenes(since, this.base.value, theirs);
-      this.take(scene);
-      return { theirs, declined };
+      const theirs = await this.readScene(files, since.camera);
+      const ours = this.base.value;
+      const { scene, declined } = mergeScenes(since, ours, theirs);
+      this.take(scene, byModel ? nextTurn(this.turnOver ? null : this.turn.value, ours, scene, (a, b) => this.models.reshaped(a, b)) : null);
+      this.turnOver = false;
+      this.declined.value = declined;
+      this.showing.value = 'marked';
+      return theirs;
     });
   }
 
   /** The model's declined changes made after all, one step of undo */
-  takeDeclined(declined: readonly Declined[]): void {
+  takeDeclined(): void {
+    const declined = this.declined.value;
+    this.declined.value = [];
     this.update((s) => withDeclined(s, declined));
+  }
+
+  /** What the model changed in its last turn taken back as one step of undo; what the user changed since stays */
+  takeBack(): void {
+    const turn = this.turn.value;
+    if (!turn || turn.takenBack) return;
+    const back = takeBack(turn, this.base.value);
+    this.declined.value = [];
+    this.take(back.takenBack.scene, back);
+  }
+
+  /** The user sent a message: the marks go (the bar stays until the next change), and one taken back is told and over */
+  endTurn(): void {
+    this.turnOver = true;
+    if (this.showing.value === 'marked') this.showing.value = 'bar';
+    if (this.turn.value?.takenBack) this.history.value = replace(this.history.value, { ...this.history.value.present, turn: null });
   }
 
   /** A model added to the scene beside what is there (its file's camera, sun and settings are not taken) */
@@ -412,14 +462,14 @@ export class EditorStore {
   /** The scene as one GLB file; nothing if it could not be written (the error says why) */
   async save(): Promise<Blob | undefined> {
     return this.loading(async () => {
-      const bytes = await writeScene(this.base.value, this.assets);
+      const bytes = await writeScene(this.base.value, this.assets, this.read);
       return new Blob([bytes.slice().buffer], { type: 'model/gltf-binary' });
     }, 'save');
   }
 
   /** The scene as a .gltf named `name` and the files it names beside it (writeSceneFiles); nothing if it could not be written */
   async saveFiles(name: string): Promise<{ json: string; resources: Record<string, Uint8Array> } | undefined> {
-    return this.loading(() => writeSceneFiles(this.base.value, this.assets, name), 'save');
+    return this.loading(() => writeSceneFiles(this.base.value, this.assets, this.read, name), 'save');
   }
 
   async loadEnvironment(file: File): Promise<void> {

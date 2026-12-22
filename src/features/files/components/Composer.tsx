@@ -7,6 +7,7 @@ import { Button, Icon, Spinner, cx } from '../../../components/ui';
 import { MenuItem, Popover } from '../../../components/menu';
 import { FilePicker } from '../../../components/FilePicker';
 import { ATTACH_INLINE_CHARS, attachExisting, detach, uploadFiles } from '../state';
+import { unpoint } from '../state/pointed';
 import { currentDraft } from '../../../state/conversations';
 import { MediaImage } from '../../../components/media/Thumb';
 import { modelOf } from '../../../state/models';
@@ -16,6 +17,13 @@ import { t } from '../messages';
 
 /** The files attached in the open conversation's input box: the same list while only its text changes */
 const attached = computed(() => currentDraft.value.attachments);
+const pointed = computed(() => currentDraft.value.pointed);
+
+/** Objects of a scene in a few words: the first one's own name, and how many more */
+export function pointedName(objects: readonly string[]): string {
+  const name = (objects[0] ?? '').split('/').at(-1) ?? '';
+  return objects.length > 1 ? t('pointed.more', { name, n: formatNumber(objects.length - 1) }) : name;
+}
 
 /** The attach menu is open (its button, or the way in on a new chat's empty screen, opens it) */
 const attachMenu = signal(false);
@@ -94,13 +102,24 @@ export function AttachButton({ conv }: { conv: Conversation }) {
   );
 }
 
-/** Above the text area: the attached files */
+/** Above the text area: what the message points at in a scene, and the attached files */
 export function AttachmentChips({ conv }: { conv: Conversation }) {
   const list = attached.value;
   const sees = !!modelOf(conv.providerId, conv.modelId)?.capabilities.vision;
-  if (!list.length) return null;
+  const at = pointed.value;
+  if (!list.length && !at) return null;
+  const name = at && pointedName(at.objects);
   return (
     <div class="flex flex-wrap gap-1 px-3 pt-2.5">
+      {at && (
+        <span class="inline-flex max-w-full items-center gap-1 rounded-full border border-line bg-glass-strong py-0.5 pr-1 pl-2 text-xs text-ink" data-tip={t('pointed.help')}>
+          <Icon name="chat" class="size-3 shrink-0" />
+          <span class="truncate">{t('pointed.this', { name: name ?? '' })}</span>
+          <button type="button" aria-label={t('attach.remove', { name: name ?? '' })} data-tip={t('attach.remove', { name: name ?? '' })} class="grid size-6 shrink-0 place-items-center rounded-full hover:bg-glass-strong" onClick={() => unpoint(conv)}>
+            <Icon name="x" class="size-3" />
+          </button>
+        </span>
+      )}
       {list.map((a) => {
         const image = !!a.mime?.startsWith('image/');
         // An image a model that cannot see gets only by its name, type and size

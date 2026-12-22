@@ -1,12 +1,13 @@
 // export_scene.gltf as Blender's exporter takes its arguments, and the main file: the session's data saved as glTF
 // (the evaluated meshes, as every reader of glTF sees them) with what bpy needs to go on in extras
-import type { OpArgs, Session } from './api';
+import type { Session } from './api';
+import type { OpArgs } from './operators';
 import { DEFAULT_EXPORT, exportGltf, glb as packGlb, type ExportOptions } from './gltf';
 import { readGltf } from './gltfread';
 import { addSnapshot } from './mainfile';
 import { evalNotes } from './eval-notes';
 import { at, cross, dot, transformPoint } from './math';
-import type { MeshData } from './mesh';
+import { edgeKey, type MeshData } from './mesh';
 import { evaluatedMesh } from './modifiers';
 import { Mesh, type Obj, unsupported } from './scene';
 
@@ -68,10 +69,18 @@ export function exportOp(s: Session, a: OpArgs): string[] {
   a.done();
   // Not Blender's: an option that would change the file but is not done here is named, so the model knows
   if (ignored.length) s.messages.push(`Warning: export_scene.gltf ignored ${ignored.join(', ')}; the file is written without them.`);
-  s.messages.push(...exportWarnings(s, opt));
+  // Each object's modifiers are evaluated once, for the file and for the warnings
+  const evaluated = new Map<Obj, MeshData>();
+  const evaluate = (o: Obj, me: Mesh): MeshData => {
+    const data = evaluated.get(o) ?? evaluatedMesh(o, me);
+    evaluated.set(o, data);
+    return data;
+  };
   evalNotes.clear();
-  writeExport(s, path, opt);
-  s.messages.push(...evalNotes);
+  const base = path.replace(/^.*\//, '').replace(/\.[^.]*$/, '');
+  const files = exportGltf(s.blend, opt, `${base}.bin`, evaluate);
+  s.messages.push(...exportWarnings(s, opt, evaluate), ...evalNotes);
+  for (const f of files) s.written.push({ path: f.suffix ? path.replace(/\.[^./]*$/, '') + f.suffix : path, bytes: f.bytes });
   evalNotes.clear();
   return ['FINISHED'];
 }
@@ -80,7 +89,7 @@ export function exportOp(s: Session, a: OpArgs): string[] {
  * What a script most likely did not mean, which Blender's exporter passes over in silence: one line each, none when
  * all is well. Not Blender's: it is there so the model sees the mistake in the run's output.
  */
-function exportWarnings(s: Session, opt: ExportOptions): string[] {
+function exportWarnings(s: Session, opt: ExportOptions, evaluate: (o: Obj, me: Mesh) => MeshData): string[] {
   const objects = s.blend.sceneObjects().filter((o) => (!opt.useSelection || s.blend.viewLayer.selected.has(o)) && (!opt.useVisible || (!o.hidden && !o.hideViewport)));
   const meshes = objects.filter((o) => o.data instanceof Mesh);
   const names = (os: Obj[]): string => os.slice(0, 5).map((o) => o.name).join(', ') + (os.length > 5 ? ` and ${os.length - 5} more` : '');
@@ -95,7 +104,7 @@ function exportWarnings(s: Session, opt: ExportOptions): string[] {
   const shape: Record<'flipped' | 'inward' | 'fan', Obj[]> = { flipped: [], inward: [], fan: [] };
   for (const o of meshes) {
     if (!(o.data instanceof Mesh)) continue;
-    const me = opt.applyModifiers ? evaluatedMesh(o, o.data) : o.data.data;
+    const me = opt.applyModifiers ? evaluate(o, o.data) : o.data.data;
     const g = shapeOf(me);
     if (g.flipped) shape.flipped.push(o);
     else if (g.inward) shape.inward.push(o);
@@ -103,9 +112,14 @@ function exportWarnings(s: Session, opt: ExportOptions): string[] {
     const stretched = o.modifiers.find((m) => m.type === 'BEVEL' || m.type === 'SOLIDIFY');
     const sc = o.scale.map(Math.abs);
     if (stretched && Math.max(...sc) > Math.min(...sc) * 1.01) out.push(`Warning: the ${stretched.name} width on ${o.name} is stretched by its scale (${o.scale.map((x) => +x.toFixed(3)).join(', ')}). Apply the scale first: bpy.ops.object.transform_apply(scale=True).`);
-    const zs = Array.from({ length: me.vertCount }, (_, i) => transformPoint(o.matrixWorld, me.vert(i))[2]);
-    const lo = Math.min(...zs);
-    const hi = Math.max(...zs);
+    const world = o.matrixWorld;
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let i = 0; i < me.vertCount; i++) {
+      const z = transformPoint(world, me.vert(i))[2];
+      lo = Math.min(lo, z);
+      hi = Math.max(hi, z);
+    }
     if (lo < -1e-4 && hi > 0 && -lo < 0.1 * (hi - lo)) out.push(`Warning: ${o.name} sinks ${+(-lo).toFixed(4)} below the ground (z = 0).`);
   }
   if (shape.flipped.length) out.push(`Warning: ${names(shape.flipped)}: some faces point the other way from their neighbours. bmesh.ops.recalc_face_normals fixes them.`);
@@ -116,12 +130,12 @@ function exportWarnings(s: Session, opt: ExportOptions): string[] {
 
 /** How a mesh's faces meet: neighbours facing opposite ways, a closed mesh facing inward, edges of three faces or more */
 function shapeOf(me: MeshData): { flipped: boolean; inward: boolean; fan: boolean } {
-  const uses = new Map<string, number[]>();
+  const uses = new Map<number, number[]>();
   for (let f = 0; f < me.faceCount; f++) {
     const vs = me.faceVerts(f);
     vs.forEach((a, i) => {
       const b = at(vs, (i + 1) % vs.length);
-      const k = a < b ? `${a},${b}` : `${b},${a}`;
+      const k = edgeKey(a, b);
       const l = uses.get(k);
       const dir = a < b ? 1 : -1;
       if (l) l.push(dir);
@@ -144,11 +158,6 @@ function shapeOf(me: MeshData): { flipped: boolean; inward: boolean; fan: boolea
   return { flipped, inward: volume < 0, fan };
 }
 
-function writeExport(s: Session, path: string, opt: ExportOptions): void {
-  const base = path.replace(/^.*\//, '').replace(/\.[^.]*$/, '');
-  for (const f of exportGltf(s.blend, opt, `${base}.bin`)) s.written.push({ path: f.suffix ? path.replace(/\.[^./]*$/, '') + f.suffix : path, bytes: f.bytes });
-}
-
 /** One line on the scene, for the end of a blender run: its objects, their faces and bounds, and the files written */
 export function sceneSummary(s: Session, written: string[]): string {
   const objects = s.blend.sceneObjects();
@@ -158,9 +167,10 @@ export function sceneSummary(s: Session, written: string[]): string {
   for (const o of objects) {
     if (!(o.data instanceof Mesh)) continue;
     const me = evaluatedMesh(o, o.data);
+    const world = o.matrixWorld;
     faces += me.faceCount;
     for (let i = 0; i < me.vertCount; i++) {
-      const p = transformPoint(o.matrixWorld, me.vert(i));
+      const p = transformPoint(world, me.vert(i));
       for (let k = 0; k < 3; k++) {
         lo[k] = Math.min(at(lo, k), at(p, k));
         hi[k] = Math.max(at(hi, k), at(p, k));

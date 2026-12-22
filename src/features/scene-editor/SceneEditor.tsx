@@ -2,7 +2,7 @@
 // The host gives it what draws the final picture, where saved scenes go, and may give it the store, to put a scene
 // in it and read the user's edits back.
 import { useMemo } from 'preact/hooks';
-import { Editor } from './core/editor';
+import { Editor, type EditorHost } from './core/editor';
 import { EXTENSIONS } from './extensions';
 import type { FinalRenderer } from './render';
 import { download, RenderView } from './RenderView';
@@ -21,11 +21,13 @@ export interface SceneEditorProps {
   onSave?: (file: Blob, name: string) => void;
   /** The scene and its undo, held by the host (a new one without it) */
   store?: EditorStore;
+  /** The chat beside it, if there is one */
+  chat?: EditorHost['chat'];
 }
 
-export function SceneEditor({ renderer, makeDrawer = () => new WebglDrawer(), onSave = download, store }: SceneEditorProps) {
+export function SceneEditor({ renderer, makeDrawer = () => new WebglDrawer(), onSave = download, store, chat }: SceneEditorProps) {
   // oxlint-disable-next-line react/exhaustive-deps -- made once: another store or renderer is another editor
-  const editor = useMemo(() => new Editor(store ?? new EditorStore(), EXTENSIONS, { renderer, onSave }), []);
+  const editor = useMemo(() => new Editor(store ?? new EditorStore(), EXTENSIONS, { renderer, onSave, chat }), []);
   return (
     <>
       <Workspace editor={editor} makeDrawer={makeDrawer} />

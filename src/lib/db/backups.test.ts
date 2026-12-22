@@ -1,6 +1,6 @@
 // Every backup version the app has written stays readable: backups/v<N>.zip (from v10 with folders that hold nothing;
-// from v11 with a chat's options) holds one of each, made by that version's export, and each is imported into an empty
-// app here
+// from v11 with a chat's options; from v12 with what a message points at in a scene) holds one of each, made by that
+// version's export, and each is imported into an empty app here
 import 'fake-indexeddb/auto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -48,6 +48,7 @@ describe('backups of every released version', () => {
     expect((await listFolders()).map((f) => f.path).sort()).toEqual(v >= 10 ? ['drafts/', 'trip/', 'trip/days/', 'trip/days/kyoto/'] : ['trip/']);
     const byId = new Map((await repo.listMessages('conv-1')).map((m) => [m.id, m]));
     expect(byId.get('m-1')).toMatchObject({ skills: [{ name: 'planner' }], attachments: [{ fileId: 'file-1', name: 'trip/notes.md' }] });
+    if (v >= 12) expect(byId.get('m-1')?.pointed).toEqual({ fileId: 'file-1', name: 'trip/scene.gltf', path: '/user/trip/scene.gltf', objects: ['Table/Vase'] });
     expect(byId.get('m-2')?.parts.map((p) => p.type)).toEqual(['reasoning', 'server-tool', 'text', 'source']);
     expect(byId.get('m-2')?.parts[3]).toMatchObject({ url: 'https://example.com/kyoto', title: 'Kyoto in two days' });
     expect(byId.get('m-2')?.meta).toMatchObject({ providerId: 'venice', usage: { inputTokens: 120, outputTokens: 48 }, costUsd: 0.0012 });

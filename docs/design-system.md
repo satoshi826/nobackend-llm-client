@@ -110,6 +110,7 @@ Concise rules for how every screen looks, answers and moves. MUST is always, SHO
 - MUST: Silver is the only accent (focus, selection, primary action)
 - MUST: Green = protected, amber = relayed / caution, rose = danger / error
 - NEVER: A color of a feature's own; tell features apart by icon and label
+- MUST: In a view (the scene editor's), what the AI changed is marked by a dashed outline and words, never by color; a solid outline means selection only
 - MUST: A mode that changes what sending makes edges the input box with its gradient (`--mode-*`), the one exception
 - MUST: Charts take `--series-*` in order, with a legend or labels
 - MUST: Body text ≥ 4.5:1 on its glass; secondary text ≤ 14 px too

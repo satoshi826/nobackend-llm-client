@@ -30,6 +30,7 @@ import { PROVIDERS } from '../../src/features/media/models';
 import { openrouterImageProvider } from '../../src/features/media/image/providers/openrouter';
 import { loadRuntime } from '../../src/features/media/lazy';
 import { IMAGE_MODELS, imageApi } from './call/fixtures';
+import { harbourPhoto } from './photo';
 import { accessLog, HERO_BY_USER, HERO_BY_MODEL, JOURNAL, WEEKS, weeklyNote } from './scenarios';
 import { fieldsOf, isRecord } from '../../src/lib/parse';
 
@@ -869,6 +870,15 @@ export const SCENES: Scene[] = [
       keyInfos.value = { [MODEL.providerId]: { ...EMPTY_KEY_STATUS, present: true } };
       settings.value = { ...DEFAULT_SETTINGS, pageApi: true, enabledProviders: [MODEL.providerId] };
       await text('reader/index.html', READER_HTML, conv.id);
+      return [userMessage(conv, [], REQUEST)];
+    }
+  },
+  {
+    name: 'photo-album',
+    about: 'A conversation whose working folder /user/harbour-trip/ holds one photo, harbour.jpg (1600×1200). No image generation.',
+    conv: conversation('c-photo', 'harbour-trip/'),
+    async setup(conv) {
+      await storeBytes({ id: id('f'), mime: 'image/jpeg', origin: { kind: 'upload' }, folder: 'harbour-trip/', name: 'harbour.jpg' }, new Blob([harbourPhoto().slice().buffer], { type: 'image/jpeg' }), false);
       return [userMessage(conv, [], REQUEST)];
     }
   },

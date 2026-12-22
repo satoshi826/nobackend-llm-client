@@ -119,8 +119,8 @@ export interface ExportedFile {
   bytes: Uint8Array;
 }
 
-/** Exports the scene; the main file's name is given for the separate buffer's URI */
-export function exportGltf(blend: Blend, opt: ExportOptions, binName: string): ExportedFile[] {
+/** Exports the scene; the main file's name is given for the separate buffer's URI, and what evaluates an object's modifiers */
+export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, evaluate = evaluatedMesh): ExportedFile[] {
   const w = new Writer();
   // A camera or light is left out when cameras or lights are not exported, as Blender's exporter does: its children
   // become roots
@@ -164,7 +164,7 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string): E
     const key = `${blend.meshes.indexOf(me)}|${slots.map((s) => (s ? blend.materials.indexOf(s) : -1)).join(',')}|${mods ? blend.objects.indexOf(o) : ''}`;
     const have = meshCache.get(key);
     if (have !== undefined) return have;
-    const data = mods ? evaluatedMesh(o, me) : me.data;
+    const data = mods ? evaluate(o, me) : me.data;
     const prims = primitives(data, slots, opt, w, material);
     if (!prims.length) return undefined;
     const json: Json = { name: me.name, primitives: prims };
@@ -290,9 +290,9 @@ function primitives(me: MeshData, slots: (Material | null)[], opt: ExportOptions
   for (let f = 0; f < me.faceCount; f++) {
     // A face's material index past the last slot takes the last one, as Blender draws it
     const mi = slots.length ? Math.min(Math.max(at(me.materialIndex, f), 0), slots.length - 1) : 0;
-    const g = groups.get(mi) ?? [];
-    g.push(f);
-    groups.set(mi, g);
+    const g = groups.get(mi);
+    if (g) g.push(f);
+    else groups.set(mi, [f]);
   }
   const out: Json[] = [];
   for (const [mi, faces] of [...groups].sort((a, b) => a[0] - b[0])) {
@@ -300,12 +300,18 @@ function primitives(me: MeshData, slots: (Material | null)[], opt: ExportOptions
     const nrm: number[] = [];
     const uvs: number[][] = uvLayers.map(() => []);
     const index: number[] = [];
+    // A corner's floats, and their bits as a string to find an equal corner by
+    const row = new Float32Array(3 + (opt.normals ? 3 : 0) + uvLayers.length * 2);
+    const bits = new Uint16Array(row.buffer);
     const seen = new Map<string, number>();
     for (const f of faces) for (const l of triangulate(me, f)) {
       const p = swizzle(me.vert(at(me.loopVert, l)), opt.yUp);
       const n = normals[l] ? swizzle(normals[l], opt.yUp) : undefined;
       const t = uvLayers.map((u) => [at(u.uv, l * 2), 1 - at(u.uv, l * 2 + 1)]);
-      const key = [p, n ?? [], ...t].flat().map((x) => Math.fround(x)).join(',');
+      let i = 0;
+      // Adding 0 makes −0 the 0 it equals
+      for (const part of n ? [p, n, ...t] : [p, ...t]) for (const x of part) row[i++] = x + 0;
+      const key = String.fromCharCode(...bits);
       let k = seen.get(key);
       if (k === undefined) {
         k = pos.length / 3;

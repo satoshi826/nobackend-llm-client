@@ -14,7 +14,8 @@ import { t } from './messages';
 const KEPT_HELP: Record<string, () => string> = {
   'python': () => t('pythonHelp'),
   'three': () => t('threeHelp'),
-  'gltf-transform': () => t('gltfHelp')
+  'gltf-transform': () => t('gltfHelp'),
+  'pictures': () => t('picturesHelp')
 };
 
 /**
@@ -48,15 +49,15 @@ function KeptRow({ part, kept: first, list }: { part: DevicePart; kept: Kept; li
   };
   const { name } = part;
   const all = kept.bytes >= kept.total;
-  const sizes = { version: part.version, bytes: formatBytes(kept.bytes), total: formatBytes(kept.total) };
-  const hint = all ? t('all', sizes) : kept.bytes || job ? t('part', sizes) : t('none', sizes);
+  const sizes = { bytes: formatBytes(kept.bytes), total: formatBytes(kept.total) };
+  const state = all ? t('all', sizes) : kept.bytes || job ? t('part', sizes) : t('none', sizes);
   const packages = kept.packages ?? [];
   const packagesLabel = t('packages', { n: formatNumber(packages.length) });
   return (
     <Row
       label={name}
       help={KEPT_HELP[part.id]?.()}
-      hint={hint}
+      hint={part.version ? t('versioned', { version: part.version, state }) : state}
       below={
         ((part.download && !all) || kept.bytes > 0) && (
           <div class="space-y-2.5">

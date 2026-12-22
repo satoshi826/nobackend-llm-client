@@ -59,6 +59,22 @@ export interface FileState {
   text?: string;
   /** A .bin's or .glb's bytes in base64, for a check that reads a model's accessors */
   data?: string;
+  /** A PNG's or JPEG's size in px */
+  size?: [width: number, height: number];
+}
+
+/** The size a PNG's or JPEG's header gives */
+async function imageSize(id: string, mime: string): Promise<{ size: [number, number] } | Record<string, never>> {
+  if (mime !== 'image/png' && mime !== 'image/jpeg') return {};
+  const buffer = await (await readBytes(id))?.arrayBuffer();
+  if (!buffer || buffer.byteLength < 24) return {};
+  const view = new DataView(buffer);
+  if (view.getUint32(0) === 0x89504e47) return { size: [view.getUint32(16), view.getUint32(20)] };
+  for (let at = 2; at + 9 < view.byteLength; at += 2 + view.getUint16(at + 2)) {
+    const marker = view.getUint16(at);
+    if (marker >= 0xffc0 && marker <= 0xffc2) return { size: [view.getUint16(at + 7), view.getUint16(at + 5)] };
+  }
+  return {};
 }
 
 /** The bytes of a .bin or .glb, in base64 */
@@ -101,7 +117,7 @@ export interface AxState {
 async function filesNow(): Promise<Files> {
   await ensureCatalog();
   const out: [string, FileState][] = [];
-  for (const f of allFiles()) out.push([f.path, { mime: f.mime, bytes: f.bytes, ...(f.kind === 'text' ? { text: await readText(f.id) } : await modelData(f.id, f.path)) }]);
+  for (const f of allFiles()) out.push([f.path, { mime: f.mime, bytes: f.bytes, ...(f.kind === 'text' ? { text: await readText(f.id) } : { ...(await modelData(f.id, f.path)), ...(await imageSize(f.id, f.mime)) }) }]);
   for (const s of allSkills.value) {
     const md = serializeSkillMd(s);
     out.push([`/skills/${s.name}/SKILL.md`, { mime: 'text/markdown', bytes: new TextEncoder().encode(md).length, text: md }]);

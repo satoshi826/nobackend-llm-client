@@ -1,4 +1,5 @@
-// What waits in each conversation's input box to be sent: its text and the files attached to it, always together.
+// What waits in each conversation's input box to be sent: its text, the files attached to it and what it points at in
+// a scene, always together.
 // Each conversation has its own (a new chat's under the id it keeps once saved); kept in memory only, as the input box
 // is: a reload or a lock clears them
 import { signal } from '@preact/signals';
@@ -18,6 +19,8 @@ export interface PendingAttachment {
 export interface Draft {
   readonly text: string;
   readonly attachments: readonly PendingAttachment[];
+  /** Objects of a scene's file the message is about, by their paths of names */
+  readonly pointed?: { readonly fileId: string; readonly objects: string[] };
 }
 
 const EMPTY: Draft = { text: '', attachments: [] };
@@ -29,7 +32,7 @@ const drafts = signal<ReadonlyMap<string, Draft>>(new Map());
 export const draftOf = (id: string): Draft => drafts.value.get(id) ?? EMPTY;
 
 function put(map: Map<string, Draft>, id: string, d: Draft) {
-  if (d.text || d.attachments.length) map.set(id, d);
+  if (d.text || d.attachments.length || d.pointed) map.set(id, d);
   else map.delete(id);
 }
 

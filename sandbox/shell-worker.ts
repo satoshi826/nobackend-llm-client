@@ -34,6 +34,11 @@ const again = (url: string) =>
   });
 const netFetch = typeof explainFetch === 'function' ? explainFetch(self.fetch.bind(self), NETWORK, '', again, (url) => postMessage({ blocked: url })) : undefined;
 
+// WebKit hands a worker that has waited a second or two for a message the next ones up to a second late: what a Python
+// that took that long to start printed, and the stop, came after the page had given up on the answer. A timer that
+// keeps running (for one line: the page ends the worker with it) has them come at once
+setInterval(() => {}, 50);
+
 onmessage = async (e: MessageEvent) => {
   const m = parseToShellWorker(e.data);
   if (!m) return;

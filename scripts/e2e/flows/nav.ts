@@ -4,7 +4,7 @@
 // under reduced motion
 import type { Locator, Page } from 'playwright';
 import { back, drawerOpen, settings, sidebar } from './back.ts';
-import { addVenice, ask, type Flow, type FlowContext, previewLayer, send, settled, until } from './helpers.ts';
+import { addVenice, ask, entryName, type Flow, type FlowContext, previewLayer, send, settled, until } from './helpers.ts';
 
 declare global {
   interface Window {
@@ -17,7 +17,8 @@ declare global {
  * Every motion the page makes (src/state/motion.ts, styles.css), as it starts: "<kind> <way> <part>" for a part that
  * goes in, back or swaps (its copy leaving, or the part coming in), "layer <in|out> <look>" for a layer (a dialog, a
  * sheet, a menu; the phone's drawer: drawer), "reflow" for the rows of a reflow. The same one again within
- * 150 ms is the same motion (a part's copy leaves at the press, the part comes in a frame later; each row of a reflow)
+ * 150 ms, or within 3 frames where frames are slower than that, is the same motion (a part's copy leaves at the press,
+ * the part comes in a frame later; each row of a reflow)
  */
 async function watchMotions(page: Page) {
   await page.addInitScript(() => {
@@ -25,15 +26,21 @@ async function watchMotions(page: Page) {
     if (window.top !== window) return;
     // Kept across reloads
     const lines = (sessionStorage.getItem('e2e-motion') ?? '').split('\n').filter(Boolean);
-    const last = new Map<string, number>();
+    const last = new Map<string, { at: number; frame: number }>();
+    let frame = 0;
+    const count = () => {
+      frame++;
+      requestAnimationFrame(count);
+    };
+    requestAnimationFrame(count);
     /** The way each layer was last seen moving (a layer comes in once; the drawer in and out) */
     const layers = new WeakMap<Element, string>();
     const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
     const add = (line: string) => {
       const now = performance.now();
       const before = last.get(line);
-      last.set(line, now);
-      if (before !== undefined && now - before < 150) return;
+      last.set(line, { at: now, frame });
+      if (before && (now - before.at < 150 || frame - before.frame <= 3)) return;
       lines.push(line);
       sessionStorage.setItem('e2e-motion', lines.join('\n'));
     };
@@ -78,31 +85,37 @@ async function watchMotions(page: Page) {
 const MOVING = '[data-motion-in], [data-motion-out], .layer-enter, .drawer';
 
 /**
- * Holds what moves halfway, watched from before the press: once something moves, a frame or two later (a part comes in
- * a frame after its copy starts leaving), every motion under way is held halfway; resolved false when nothing moved
- * within 2 s
+ * Holds what moves halfway, watched from before the press: each motion is paused as the page's change starts it, not
+ * at a later frame (on a slow machine a frame lasts longer than a motion), and a few frames after the first (a part
+ * comes in a frame after its copy starts leaving) all are set halfway; resolved false when nothing moved within 10 s
  */
 const arm = (page: Page) =>
   page.evaluate((moving) => {
     const w = window;
     w.held = new Promise<boolean>((done) => {
-      const motions = () =>
-        document.getAnimations().filter((a) => {
+      const caught = new Set<Animation>();
+      const hold = () => {
+        for (const a of document.getAnimations()) {
           const target = a.effect instanceof KeyframeEffect && !a.effect.pseudoElement ? a.effect.target : null;
-          return a.playState === 'running' && target instanceof Element && target.matches(moving) && a.effect?.getComputedTiming().endTime !== Infinity;
-        });
+          if (a.playState !== 'running' || !(target instanceof Element) || !target.matches(moving) || a.effect?.getComputedTiming().endTime === Infinity) continue;
+          a.pause();
+          caught.add(a);
+        }
+      };
+      const changes = new MutationObserver(hold);
+      changes.observe(document.documentElement, { subtree: true, childList: true, attributeFilter: ['class', 'data-motion-in', 'data-motion-out'] });
+      const end = (moved: boolean) => {
+        changes.disconnect();
+        done(moved);
+      };
       const since = performance.now();
       let seen = 0;
       const look = () => {
-        const now = motions();
-        if (now.length && ++seen > 2) {
-          for (const a of now) {
-            a.pause();
-            a.currentTime = Number(a.effect?.getComputedTiming().duration ?? 200) / 2;
-          }
-          return done(true);
+        if (caught.size && ++seen > 2) {
+          for (const a of caught) a.currentTime = Number(a.effect?.getComputedTiming().duration ?? 200) / 2;
+          return end(true);
         }
-        if (performance.now() - since > 2000) return done(false);
+        if (performance.now() - since > 10_000) return end(false);
         requestAnimationFrame(look);
       };
       look();
@@ -147,9 +160,10 @@ const lines = async (page: Page) => (await page.evaluate(() => sessionStorage.ge
 
 /** Waits until what moves has moved, as a person, slower than a flow, does before the next press */
 async function calm(page: Page) {
-  // One starts on the press (a swap from a list a frame later, a part coming in a frame after its copy)
-  await page.waitForTimeout(100);
   await page.evaluate(async (moving) => {
+    // One starts on the press (a swap from a list a frame later, a part coming in a frame after its copy)
+    const since = performance.now();
+    for (let frames = 0; frames < 5 || performance.now() - since < 100; frames++) await new Promise((r) => requestAnimationFrame(r));
     for (;;) {
       const now = document.getAnimations().filter((a) => {
         const target = a.effect instanceof KeyframeEffect ? a.effect.target : null;
@@ -250,7 +264,7 @@ export const motionPhone: Flow = {
     await inFolder(page, 'trips/kyoto/');
     await calm(page);
     await main.locator('input[type="file"]').setInputFiles({ name: 'plan.md', mimeType: 'text/markdown', buffer: Buffer.from('# Day 1\n\nTemples.\n') });
-    await main.getByText('plan.md', { exact: true }).click();
+    await entryName(page, 'plan.md').click();
     await previewLayer(page).getByRole('heading', { name: 'Day 1' }).waitFor();
     await expectMoves(page, 'A folder and a file opened at a phone width', ['nav forward main', 'nav forward preview']);
     await midway(page, shot, 'nav-back-preview-midway', () => back(page));
@@ -299,7 +313,7 @@ export const motionPhone: Flow = {
     // A menu opens and closes as a layer
     await midway(page, shot, 'layer-menu-in-midway', () => page.getByRole('button', { name: 'Attach', exact: true }).click());
     await page.getByRole('menu').waitFor();
-    await page.waitForTimeout(300);
+    await calm(page);
     await midway(page, shot, 'layer-menu-out-midway', () => page.keyboard.press('Escape'));
     await page.getByRole('menu').waitFor({ state: 'detached' });
     await until('the copy of the menu gone', async () => !(await page.locator('[data-motion-out]').count()));
@@ -390,10 +404,10 @@ export const motionWide: Flow = {
     // A press on a part as it moves lands: the preview of a page, held halfway as it comes in, takes a click in its page,
     // and stays open
     await main.locator('input[type="file"]').setInputFiles({ name: 'press.html', mimeType: 'text/html', buffer: Buffer.from(PAGE) });
-    await main.getByText('press.html', { exact: true }).waitFor();
+    await entryName(page, 'press.html').waitFor();
     await calm(page);
     await arm(page);
-    await main.getByText('press.html', { exact: true }).click();
+    await entryName(page, 'press.html').click();
     if (!(await held(page))) throw new Error('The preview did not move in');
     await shot('nav-forward-preview-midway', { moving: true });
     const frame = previewLayer(page).frameLocator('iframe[src*="/sandbox/"]');

@@ -1,11 +1,11 @@
 // The smaller modifiers: Triangulate, Weld, Displace (by strength, without a texture), Simple Deform, Smooth, Edge Split and Screw, as
 // Blender 5.3 computes them
 import { at, dot, f32, length, sub, type Vec3 } from './math';
-import { MeshData } from './mesh';
+import { edgeKey, MeshData } from './mesh';
 import type { Settings } from './modifiers';
 import { triangulate } from './polyfill';
 import { unsupported } from './scene';
-import { weld } from './weld';
+import { nearX, weld } from './weld';
 
 /** Triangulate: quads by the chosen diagonal, n-gons by ear clipping (CLIP); faces under min_vertices stay */
 export function triangulateModifier(me: MeshData, s: Settings): MeshData {
@@ -61,10 +61,11 @@ export function triangulateModifier(me: MeshData, s: Settings): MeshData {
 export function weldModifier(me: MeshData, s: Settings): MeshData {
   const thr = s.num('merge_threshold');
   const map = Array.from({ length: me.vertCount }, (_, i) => i);
+  const near = nearX(me, thr);
   for (let v = 0; v < me.vertCount; v++) {
     if (map[v] !== v) continue;
     const p = me.vert(v);
-    for (let u = v + 1; u < me.vertCount; u++) if (map[u] === u && length(sub(p, me.vert(u))) <= thr) map[u] = v;
+    for (const u of near(p[0])) if (u > v && map[u] === u && length(sub(p, me.vert(u))) <= thr) map[u] = v;
   }
   return weld(me, map);
 }
@@ -181,18 +182,19 @@ export function edgeSplit(me: MeshData, s: Settings): MeshData {
   const bySharp = s.bool('use_edge_sharp');
   const cosLimit = Math.cos(s.num('split_angle'));
   const normals = Array.from({ length: me.faceCount }, (_, f) => me.faceNormal(f));
-  const key = (a: number, b: number) => (a < b ? `${a},${b}` : `${b},${a}`);
-  const edgeFaces = new Map<string, number[]>();
+  const edgeFaces = new Map<number, number[]>();
   for (let f = 0; f < me.faceCount; f++) {
     const vs = me.faceVerts(f);
     vs.forEach((v, i) => {
-      const k = key(v, at(vs, (i + 1) % vs.length));
-      edgeFaces.set(k, [...(edgeFaces.get(k) ?? []), f]);
+      const k = edgeKey(v, at(vs, (i + 1) % vs.length));
+      const list = edgeFaces.get(k);
+      if (list) list.push(f);
+      else edgeFaces.set(k, [f]);
     });
   }
-  const sharpKeys = new Set<string>();
-  for (let e = 0; e < me.edges.length / 2; e++) if (me.sharpEdge[e]) sharpKeys.add(key(at(me.edges, e * 2), at(me.edges, e * 2 + 1)));
-  const split = (k: string) => {
+  const sharpKeys = new Set<number>();
+  for (let e = 0; e < me.edges.length / 2; e++) if (me.sharpEdge[e]) sharpKeys.add(edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1)));
+  const split = (k: number) => {
     const fs = edgeFaces.get(k) ?? [];
     if (fs.length !== 2) return true;
     if (bySharp && sharpKeys.has(k)) return true;
@@ -203,12 +205,12 @@ export function edgeSplit(me: MeshData, s: Settings): MeshData {
   // Corners by vertex, then fans: corners joined across an edge that is not split
   const out = me.copy();
   const cornersOf = new Map<number, number[]>();
-  for (let l = 0; l < me.loopCount; l++) cornersOf.set(at(me.loopVert, l), [...(cornersOf.get(at(me.loopVert, l)) ?? []), l]);
-  const faceOf = (l: number) => {
-    let f = 0;
-    while (f + 1 < me.faceCount && at(me.loopStart, f + 1) <= l) f++;
-    return f;
-  };
+  me.loopVert.forEach((v, l) => {
+    const list = cornersOf.get(v);
+    if (list) list.push(l);
+    else cornersOf.set(v, [l]);
+  });
+  const faceOf = me.loopTotal.flatMap((n, f) => Array.from({ length: n }, () => f));
   for (const [v, corners] of cornersOf) {
     const fan = new Map<number, number>();
     let fans = 0;
@@ -219,11 +221,11 @@ export function edgeSplit(me: MeshData, s: Settings): MeshData {
       fan.set(c, id);
       while (stack.length) {
         const l = stack.pop() ?? 0;
-        const f = faceOf(l);
+        const f = at(faceOf, l);
         const vs = me.faceVerts(f);
         const i = vs.indexOf(v);
         for (const w of [at(vs, (i + 1) % vs.length), at(vs, (i + vs.length - 1) % vs.length)]) {
-          const k = key(v, w);
+          const k = edgeKey(v, w);
           if (split(k)) continue;
           for (const g of edgeFaces.get(k) ?? []) {
             if (g === f) continue;

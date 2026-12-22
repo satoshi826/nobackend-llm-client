@@ -11,7 +11,7 @@
 // camera node (at the top of the scene) is animated has that motion read as the camera's position and target keys.
 // The scene's extras `animation: { fps, active }` give the frame rate (24 where missing) and the clip shown.
 // glTF-Transform 4.5 and three.js r187 read and write no KHR_animation_pointer, so nothing here uses it.
-import { Node, type Accessor, type Document, type GLTF } from '@gltf-transform/core';
+import { Node, type Accessor, type Animation, type Document, type GLTF } from '@gltf-transform/core';
 import { fieldsOf, finiteOf, isOneOf, listOf } from '../parse';
 import { activeClip, isObjectTarget, pose, valueAt } from './animation';
 import { CAMERA_PATHS, EMPTY_ANIMATION, type AnimationState, type CameraPath, type CameraState, type Clip, type Interpolation, type Key, type ObjectPath, type SceneState, type Track } from './model';
@@ -137,8 +137,10 @@ export function readAnimation(doc: Document, sceneExtras: unknown, reading: Anim
 export interface AnimationWriting {
   /** The node an object is written as, if it is written */
   nodeOf(id: string): Node | undefined;
-  /** The editor's camera node, and its translation and rotation for a camera */
-  camera: { node: Node; trs(camera: CameraState): { translation: number[]; rotation: number[] } };
+  /** The file's own animations: a clip of one's name is written there, beside what of it the editor does not hold */
+  own: readonly Animation[];
+  /** The editor's camera node, and its translation and rotation for a camera; there where a track moves the camera */
+  camera?: { node: Node; trs(camera: CameraState): { translation: number[]; rotation: number[] } };
 }
 
 /** The state's clips as the document's animations, with what the scene's extras keep of them */
@@ -147,8 +149,10 @@ export function writeAnimation(doc: Document, state: SceneState, writing: Animat
   const buffer = doc.getRoot().listBuffers()[0] ?? doc.createBuffer();
   const accessor = (array: number[], type: GLTF.AccessorType) => doc.createAccessor().setBuffer(buffer).setType(type).setArray(new Float32Array(array));
   const written: Clip[] = [];
+  const free = [...writing.own];
   state.animation.clips.forEach((clip) => {
-    const animation = doc.createAnimation(clip.name);
+    const at = free.findIndex((a) => a.getName() === clip.name);
+    const animation = free.splice(at, at < 0 ? 0 : 1)[0] ?? doc.createAnimation(clip.name);
     const channel = (node: Node, path: ObjectPath, track: Pick<Track, 'interpolation' | 'keys'>) => {
       const values = track.keys.flatMap((k) => (track.interpolation === 'cubic' ? [...(k.tangents?.in ?? k.value.map(() => 0)), ...k.value, ...(k.tangents?.out ?? k.value.map(() => 0))] : [...k.value]));
       const sampler = doc
@@ -171,23 +175,25 @@ export function writeAnimation(doc: Document, state: SceneState, writing: Animat
       // A curve's tangents are this editor's own: its camera keys go as straight lines
       camera[target.camera] = { interpolation: track.interpolation === 'step' ? 'step' : 'linear', keys: track.keys.map((k) => ({ time: k.time, value: scalar ? (k.value[0] ?? 0) : [...k.value] })) };
     }
-    if (Object.keys(camera).length > 0) {
+    const shot = writing.camera;
+    if (shot && Object.keys(camera).length > 0) {
       // The camera's motion as every reader plays it, a key at each frame
       const frames = Math.max(1, Math.round(clip.length * fps));
       const keys = Array.from({ length: frames + 1 }, (_, i) => {
         const time = Math.min(i / fps, clip.length);
         const at = pose({ ...state, animation: { ...state.animation, clips: [clip], active: 0 } }, time);
-        return { time, ...writing.camera.trs(at.camera) };
+        return { time, ...shot.trs(at.camera) };
       });
-      channel(writing.camera.node, 'translation', { interpolation: 'linear', keys: keys.map((k) => ({ time: k.time, value: k.translation })) });
-      channel(writing.camera.node, 'rotation', { interpolation: 'linear', keys: keys.map((k) => ({ time: k.time, value: k.rotation })) });
+      channel(shot.node, 'translation', { interpolation: 'linear', keys: keys.map((k) => ({ time: k.time, value: k.translation })) });
+      channel(shot.node, 'rotation', { interpolation: 'linear', keys: keys.map((k) => ({ time: k.time, value: k.rotation })) });
     }
     if (animation.listChannels().length === 0) {
       // glTF has no animation without a channel: a clip of nothing written is not kept
       animation.dispose();
       return;
     }
-    animation.setExtras({ length: clip.length, ...(Object.keys(camera).length > 0 ? { camera } : {}) });
+    const { camera: _, ...extras } = animation.getExtras();
+    animation.setExtras({ ...extras, length: clip.length, ...(Object.keys(camera).length > 0 ? { camera } : {}) });
     written.push(clip);
   });
   const shown = activeClip(state.animation);

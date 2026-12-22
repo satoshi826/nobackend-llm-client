@@ -2,7 +2,8 @@
 // install the app
 import { join } from 'node:path';
 import type { Page } from 'playwright';
-import { addVenice, answer, ask, composer, conversation, deflatedZip, exportBackup, type Flow, importBackup, openSettings, pickFiles, settled, stored, until } from './helpers.ts';
+import { addVenice, answer, ask, composer, conversation, deflatedZip, exportBackup, type Flow, found, importBackup, openSettings, pickFiles, settled, stored, until } from './helpers.ts';
+import { fieldsOf, listOf, stringsOf } from '../../../src/lib/parse.ts';
 
 declare global {
   interface Window {
@@ -49,6 +50,17 @@ async function skillRestored(page: Page) {
   await until("the script's text", async () => (await text.inputValue()) === 'export const days = 2;\n');
 }
 
+/** Settings → Privacy and data is open: deletes everything, and waits for the first run's screen */
+async function deleteEverything(page: Page) {
+  await page.getByRole('button', { name: 'Delete all data' }).click();
+  const confirm = page.getByRole('alertdialog');
+  // Typed once the dialog has focused its field (opening it clears the field)
+  await until('the confirmation field to be focused', () => confirm.getByRole('textbox').evaluate((e) => e === document.activeElement));
+  await confirm.getByRole('textbox').fill('delete');
+  await confirm.getByRole('button', { name: 'Delete everything' }).click();
+  await page.getByText('Add your first provider').waitFor();
+}
+
 export const backup: Flow = {
   name: 'backup',
   label: "import a skill from a zip with a SKILL.md and files in folders → every file is shown before saving, a script's text read → the skill lists its files → export a backup → import it into a browser that never opened the app, and here after deleting everything → the conversation reads before a key is set, and sends once it is, and the skill has its files",
@@ -90,13 +102,7 @@ export const backup: Flow = {
     await other.close();
 
     // Here, after deleting everything
-    await page.getByRole('button', { name: 'Delete all data' }).click();
-    const confirm = page.getByRole('alertdialog');
-    // Typed once the dialog has focused its field (opening it clears the field)
-    await until('the confirmation field to be focused', () => confirm.getByRole('textbox').evaluate((e) => e === document.activeElement));
-    await confirm.getByRole('textbox').fill('delete');
-    await confirm.getByRole('button', { name: 'Delete everything' }).click();
-    await page.getByText('Add your first provider').waitFor();
+    await deleteEverything(page);
     await openSettings(page, 'Privacy and data');
     await importBackup(page, plainFile);
     await restored(page, message);
@@ -255,19 +261,46 @@ const clearSiteData = (page: Page, withLocalStorage: boolean) =>
 const copied = (page: Page, text: string) =>
   until(`the copy to hold ${text}`, () => page.evaluate((t) => Object.keys(localStorage).some((k) => /:mirror:/.test(k) && (localStorage.getItem(k) ?? '').includes(t)), text));
 
-/** The copy of conversations in Cache Storage holds the text (written a moment after the data changes) */
-const conversationCopied = (page: Page, text: string) =>
-  until(`the conversation copy to hold ${text}`, () =>
-    page.evaluate(async (t) => {
-      const cache = await caches.open('data-copy-v1');
-      for (const req of await cache.keys()) if ((await (await cache.match(req))?.text())?.includes(t)) return true;
-      return false;
-    }, text)
-  );
+/** The conversations the copy in localStorage holds, as JSON */
+const conversationCopies = (page: Page) =>
+  page.evaluate(async () => {
+    const out: string[] = [];
+    for (const k of Object.keys(localStorage)) {
+      // An empty entry stands for one too large
+      if (!k.includes(':conversation:') || !localStorage.getItem(k)) continue;
+      const bytes = Uint8Array.from(atob(localStorage.getItem(k) ?? ''), (c) => c.charCodeAt(0));
+      out.push(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text());
+    }
+    return out;
+  });
+/** The copy of conversations holds the text (written a moment after the data changes) */
+const conversationCopied = (page: Page, text: string) => until(`the conversation copy to hold ${text}`, async () => (await conversationCopies(page)).some((c) => c.includes(text)));
+
+/** Removes all the browser keeps for the site but localStorage, the Service Worker too, with no page of the app open */
+async function loseAllButLocalStorage(page: Page, url: string) {
+  // A file of the app's origin, which runs none of its code
+  await page.goto(`${url}favicon.svg`);
+  await clearSiteData(page, false);
+  await page.evaluate(async () => {
+    for (const name of await caches.keys()) await caches.delete(name);
+    const files = await navigator.storage.getDirectory();
+    for await (const name of files.keys()) await files.removeEntry(name, { recursive: true });
+    for (const name of (await navigator.storageBuckets?.keys()) ?? []) await navigator.storageBuckets?.delete(name);
+    for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister();
+  });
+  // The registration goes once no page is under it
+  await page.goto('about:blank');
+}
+
+/** The app's logs of starts or losses in localStorage, the newest last */
+const logged = async (page: Page, log: 'starts' | 'losses') => {
+  const text = await page.evaluate((k) => localStorage.getItem(`nobackend-llm-client:log:${k}`), log);
+  return listOf(JSON.parse(text ?? '[]')).map(fieldsOf);
+};
 
 export const mirror: Flow = {
   name: 'mirror',
-  label: 'make a skill, change a setting and save a conversation → the browser empties IndexedDB (the key vault\'s too) but keeps localStorage and Cache Storage → reload → the key is back at once, the app says the data is gone and offers the copy → restored, the skill, the setting and the conversation are back, and sending needs no key again; with localStorage and Cache Storage cleared too → no notice, the first run mentions backups',
+  label: 'make a skill, change a setting and save a conversation → the browser empties IndexedDB (the key vault\'s too) but keeps localStorage → reload → the key is back at once, the app says the data is gone and offers the copy → restored, the skill, the setting and the conversation are back, and sending needs no key again; with localStorage cleared too → no notice, the first run mentions backups',
   async run({ page, url, a11y, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -317,6 +350,92 @@ export const mirror: Flow = {
     await page.reload();
     await page.getByRole('button', { name: 'Settings → Privacy and data' }).waitFor();
     if (await note.count()) throw new Error('The notice shows with nothing to compare against');
+  }
+};
+
+export const storageLost: Flow = {
+  name: 'storage-lost',
+  deploys: true,
+  label: 'save two conversations and have a temporary chat → a new release, and the browser empties all it keeps for the site but localStorage, the Service Worker too → the new release says so, both conversations come back with their messages and can be gone on with, and the log says which storage was gone → a deleted conversation leaves the copy, the temporary chat was never in it, and deleting everything leaves nothing in localStorage',
+  async run({ page, url, deploy, a11y, shot }) {
+    await page.goto(url);
+    await addVenice(page);
+    await ask(page, 'Plan three days in Kyoto');
+    await ask(page, 'Make the second day slower');
+    await page.getByRole('button', { name: 'New chat' }).click();
+    await ask(page, 'Name five short novels');
+    await page.getByRole('button', { name: 'New chat' }).click();
+    await page.getByRole('button', { name: 'Temporary chat', exact: true }).click();
+    await ask(page, 'A message not to keep');
+    await conversationCopied(page, 'Make the second day slower');
+    await conversationCopied(page, 'Name five short novels');
+    // The marks are left once the Service Worker is there, at the second start
+    await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+    await page.reload();
+    const kinds = await until('the marks to be left', async () => {
+      const left = stringsOf(JSON.parse((await page.evaluate(() => localStorage.getItem('nobackend-llm-client:marks'))) ?? '[]'));
+      return left.includes('worker') ? left : null;
+    });
+    await until('the start to be logged as a reload', async () => (await logged(page, 'starts')).at(-1)?.opened === 'reload');
+
+    // One too large for the copy: said in Settings, and in the notice
+    await page.evaluate(async () => {
+      const db = await new Promise<IDBDatabase>((ok, fail) => {
+        const req = indexedDB.open('nobackend-llm-client');
+        req.onsuccess = () => ok(req.result);
+        req.onerror = () => fail(new Error('The database did not open'));
+      });
+      const tx = db.transaction(['conversations', 'messages'], 'readwrite');
+      const at = Date.now() - 1000;
+      // Random letters hardly compress
+      const text = Array.from({ length: 40 }, () => String.fromCharCode(...crypto.getRandomValues(new Uint8Array(65_536)).map((b) => 33 + (b % 90)))).join('');
+      tx.objectStore('conversations').put({ id: 'large', title: 'Notes on a long book', createdAt: at, updatedAt: at, currentLeafId: 'large-1', providerId: 'venice', modelId: 'm', pinned: 0, tags: [] });
+      tx.objectStore('messages').put({ id: 'large-1', conversationId: 'large', parentId: null, createdAt: at, status: 'done', role: 'user', parts: [{ type: 'text', text }] });
+      await new Promise<void>((ok) => (tx.oncomplete = () => ok()));
+      db.close();
+    });
+    await page.reload();
+    await openSettings(page, 'Privacy and data');
+    await page.getByText('Conversations copied: 2 of 3').scrollIntoViewIfNeeded();
+    await a11y('conversations without a copy');
+    await shot('conversations without a copy');
+    await page.keyboard.press('Escape');
+
+    await deploy();
+    await loseAllButLocalStorage(page, url);
+    await page.goto(url);
+    const note = page.getByRole('region', { name: "This browser's data is gone" });
+    await note.getByText('conversations: 3, skills: 0, files: 0').waitFor();
+    const renamed = (await page.evaluate(() => [...document.scripts].map((s) => s.src))).some((src) => src.endsWith('-r1.js'));
+    if (!renamed) throw new Error('The page does not run the new release');
+    const lost = found((await logged(page, 'losses')).at(-1), 'loss in the log');
+    if (stringsOf(lost.gone).sort().join() !== kinds.sort().join() || listOf(lost.kept).length) throw new Error(`Of ${JSON.stringify(kinds)}, the log says gone ${JSON.stringify(lost.gone)}, kept ${JSON.stringify(lost.kept)}`);
+    await note.getByText('The other conversations (1) are not in the copy').waitFor();
+    if ((await conversationCopies(page)).some((c) => c.includes('A message not to keep'))) throw new Error('The temporary chat is in the copy');
+    await a11y('all storage gone');
+    await shot('all storage gone');
+    await note.getByRole('button', { name: 'Restore', exact: true }).click();
+    const restored = page.getByRole('region', { name: 'Restored from the copy' });
+    await restored.getByText('Conversations (2), skills (0) and settings are back.').waitFor();
+    await restored.getByText('Conversations that were not in the copy (1) are not back.').waitFor();
+    await shot('all storage gone, restored');
+    await restored.getByRole('button', { name: 'Close' }).click();
+    await page.getByRole('navigation').getByRole('button', { name: 'Plan three days in Kyoto', exact: true }).click();
+    await answer(page, 'Make the second day slower').waitFor();
+    await ask(page, 'And a fourth day');
+    await shot('conversation back');
+    await conversationCopied(page, 'And a fourth day');
+
+    await page.getByRole('navigation').getByRole('button', { name: 'Plan three days in Kyoto', exact: true }).hover();
+    await page.getByRole('navigation').locator('div').filter({ has: page.getByRole('button', { name: 'Plan three days in Kyoto', exact: true }) }).last().getByRole('button', { name: 'Delete' }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
+    await until('the deleted conversation to leave the copy', async () => !(await conversationCopies(page)).some((c) => c.includes('Kyoto')));
+
+    await openSettings(page, 'Privacy and data');
+    await deleteEverything(page);
+    // The new start writes its own settings and marks; nothing of before is left, compressed or not
+    const left = await page.evaluate(() => Object.keys(localStorage).filter((k) => /:conversation|:lost$|key-vault/.test(k) || localStorage.getItem(k)?.includes('mock-key')));
+    if (left.length) throw new Error(`Left in localStorage after deleting everything: ${left.join(', ')}`);
   }
 };
 

@@ -153,7 +153,7 @@ describe('writeScene', () => {
     doc.getRoot().listNodes()[0]?.setExtras({ source: 'parts/table.glb' });
     const { state, asset } = await stateOf('a', doc);
     const moved: SceneState = { ...state, objects: { ...state.objects, 'a/n0': { ...(state.objects['a/n0'] ?? fail()), translation: [1, 2, 3] } } };
-    const { json, resources } = await writeSceneFiles(moved, new Map([['a', asset]]), 'scene.gltf');
+    const { json, resources } = await writeSceneFiles(moved, new Map([['a', asset]]), state, 'scene.gltf');
     expect(json).toContain('\n  "asset": {');
     expect(Object.keys(resources)).toEqual(['scene.bin']);
     const back = await readModel([{ name: 'scene.gltf', bytes: new TextEncoder().encode(json) }, ...Object.entries(resources).map(([name, bytes]) => ({ name, bytes }))], 'b');
@@ -172,7 +172,7 @@ describe('writeScene', () => {
       sun: { ...state.sun, azimuth: -120, elevation: 70, intensity: 7 },
       background: { type: 'environment' }
     };
-    const back = await readModel([{ name: 'x.glb', bytes: await writeScene(moved, new Map([['a', asset]])) }], 'b');
+    const back = await readModel([{ name: 'x.glb', bytes: await writeScene(moved, new Map([['a', asset]]), state) }], 'b');
     expect(Object.keys(back.objects)).toEqual(['b/n0', 'b/n1']);
     close(back.objects['b/n0']?.translation ?? [], [4, 5, 6]);
     close(back.objects['b/n0']?.rotation ?? [], [0, 0.7071068, 0, 0.7071068]);
@@ -196,7 +196,7 @@ describe('writeScene', () => {
   it.each(PRESETS)('round-trips the values of the preset %s', async (preset) => {
     const { state, asset } = await stateOf('a', build());
     const look = applyPreset(state.materials['a/m0'] ?? fail(), preset);
-    const back = await readModel([{ name: 'x.glb', bytes: await writeScene({ ...state, materials: { 'a/m0': look } }, new Map([['a', asset]])) }], 'b');
+    const back = await readModel([{ name: 'x.glb', bytes: await writeScene({ ...state, materials: { 'a/m0': look } }, new Map([['a', asset]]), state) }], 'b');
     const numbers = (v: unknown): unknown[] => (Array.isArray(v) ? v : [v]);
     const read = new Map<string, unknown>(Object.entries(back.materials['b/m0'] ?? fail()));
     for (const [key, value] of Object.entries(look)) {
@@ -216,16 +216,16 @@ describe('writeScene', () => {
     json.json.extensionsUsed = [...(json.json.extensionsUsed ?? []), 'KHR_materials_scatter'];
     const { state, asset } = await stateOf('a', await io.readJSON(json));
     expect(state.materials['a/m0']?.scatter).toBe(0.5);
-    const written = await io.writeJSON(await io.readBinary(await writeScene(state, new Map([['a', asset]]))));
+    const written = await io.writeJSON(await io.readBinary(await writeScene(state, new Map([['a', asset]]), state)));
     expect(written.json.materials?.[0]?.extensions?.KHR_materials_scatter).toMatchObject({ scatterStrengthFactor: 0.5, multiscatterColorTexture: { index: 0 } });
   });
 
   it('leaves out a deleted object with the mesh and material only it used, and the sun when off', async () => {
     const { state, asset } = await stateOf('a', build());
-    const bytes = await writeScene({ ...state, roots: [], sun: { ...state.sun, on: false } }, new Map([['a', asset]]));
+    const bytes = await writeScene({ ...state, roots: [], sun: { ...state.sun, on: false } }, new Map([['a', asset]]), state);
     const doc = await io.readBinary(bytes);
     const root = doc.getRoot();
-    expect(root.listNodes().map((n) => n.getName())).toEqual(['Camera']);
+    expect(root.listNodes().map((n) => n.getName())).toEqual(['Cam']);
     expect([root.listMeshes().length, root.listMaterials().length, root.listAccessors().length, root.listBuffers().length]).toEqual([0, 0, 0, 1]);
   });
 
@@ -237,14 +237,99 @@ describe('writeScene', () => {
     const scene = doc.createScene('s').addChild(light('L1', 5)).addChild(doc.createNode('C1').setTranslation([0, 0, 5]).setCamera(doc.createCamera('c1').setYFov(0.5))).addChild(group);
     doc.getRoot().setDefaultScene(scene);
     const { state, asset } = await stateOf('a', doc);
-    const back = await readModel([{ name: 'x.glb', bytes: await writeScene(state, new Map([['a', asset]])) }], 'b');
+    const back = await readModel([{ name: 'x.glb', bytes: await writeScene(state, new Map([['a', asset]]), state) }], 'b');
     expect(back.settings.sun?.intensity).toBe(5);
     close(back.settings.camera?.position ?? [], [0, 0, 5]);
     expect(Object.values(back.objects).map((o) => o.name)).toEqual(['G', 'L2', 'C2']);
     // Off, the sun is no node: its values are kept, and the light left is not taken for it
-    const off = await readModel([{ name: 'y.glb', bytes: await writeScene({ ...state, sun: { ...state.sun, on: false, azimuth: -40 } }, new Map([['a', asset]])) }], 'c');
+    const off = await readModel([{ name: 'y.glb', bytes: await writeScene({ ...state, sun: { ...state.sun, on: false, azimuth: -40 } }, new Map([['a', asset]]), state) }], 'c');
     expect(off.settings.sun).toMatchObject({ on: false, azimuth: -40, intensity: 5 });
     expect(Object.values(off.objects).map((o) => o.name)).toEqual(['G', 'L2', 'C2']);
+  });
+
+  /** A light, a set with a crane that holds the camera and a mark, a second camera and lamp, each named and noted */
+  function studio(): Document {
+    const doc = new Document();
+    const lights = doc.createExtension(KHRLightsPunctual);
+    const light = (name: string) => doc.createNode(name).setExtras({ of: name }).setExtension('KHR_lights_punctual', lights.createLight(`${name} light`).setType('directional').setIntensity(4).setExtras({ note: name }));
+    const camera = (name: string) => doc.createNode(name).setExtras({ of: name }).setCamera(doc.createCamera(`${name} lens`).setYFov(0.5).setZNear(0.2).setZFar(50).setExtras({ note: name }));
+    // Rolled, as the editor's camera never is
+    const view = camera('view').setTranslation([0, 2, 0]).setRotation([0, 0, Math.SQRT1_2, Math.SQRT1_2]).addChild(doc.createNode('mark').setExtras({ of: 'mark' }));
+    const crane = doc.createNode('crane').setTranslation([3, 0, 0]).setScale([2, 2, 2]).addChild(doc.createNode('arm')).addChild(view).addChild(doc.createNode('hook'));
+    const scene = doc.createScene('Studio').setExtras({ source: 'scene.mjs' }).addChild(doc.createNode('floor')).addChild(crane).addChild(camera('close-up')).addChild(light('key')).addChild(light('rim'));
+    const buffer = doc.createBuffer();
+    const times = doc.createAccessor().setType('SCALAR').setArray(new Float32Array([0, 2])).setBuffer(buffer);
+    const animation = doc.createAnimation('Pan').setExtras({ by: 'pan.mjs' });
+    for (const n of [view, scene.listChildren()[2] ?? fail(), scene.listChildren()[0] ?? fail()]) {
+      const sampler = doc.createAnimationSampler().setInput(times).setOutput(doc.createAccessor().setType('VEC3').setArray(new Float32Array([0, 1, 5, 4, 1, 5])).setBuffer(buffer));
+      animation.addSampler(sampler).addChannel(doc.createAnimationChannel().setTargetNode(n).setTargetPath('translation').setSampler(sampler));
+    }
+    doc.getRoot().setDefaultScene(scene).setExtras({ project: 'studio' });
+    return doc;
+  }
+  const readStudio = async () => {
+    const file = await glb(studio());
+    const model = await readModel([file], 'a');
+    const state: SceneState = { ...EMPTY_SCENE, assets: ['a'], objects: model.objects, roots: model.roots, materials: model.materials, ...model.settings, animation: model.animation ?? fail() };
+    const id = (name: string) => Object.entries(state.objects).find(([, o]) => o.name === name)?.[0] ?? fail();
+    const write = async (s: SceneState) => (await io.writeJSON(await io.readBinary(await writeScene(s, new Map([['a', model.asset]]), state)))).json;
+    return { state, id, write, json: (await io.writeJSON(await io.readBinary(file.bytes))).json };
+  };
+  const node = <T extends { name?: string }>(json: { nodes?: T[] }, name: string) => json.nodes?.find((n) => n.name === name) ?? fail();
+
+  it('writes a scene nothing was changed in as it was: names, order, extras, cameras, lights and animations', async () => {
+    const { state, write, json } = await readStudio();
+    expect(await write(state)).toEqual(json);
+  });
+
+  it('writes the camera and sun changed on their own nodes, and what else the file says as it was', async () => {
+    const { state, write, json } = await readStudio();
+    const out = await write({ ...state, camera: { ...state.camera, position: [9, 1, 0], target: [9, 1, -4], focusDistance: 4 }, sun: { ...state.sun, azimuth: 90, elevation: 0 } });
+    expect(out.nodes?.map((n) => n.name)).toEqual(json.nodes?.map((n) => n.name));
+    expect(out.scenes).toEqual(json.scenes);
+    expect(out.cameras?.map((c) => c.name)).toEqual(json.cameras?.map((c) => c.name));
+    // Under the crane, at 3 on x and twice the size
+    close(node(out, 'view').translation ?? [], [3, 0.5, 0]);
+    expect(node(out, 'view').extras).toEqual({ of: 'view' });
+    expect(out.cameras?.find((c) => c.name === 'view lens')).toMatchObject({ extras: { note: 'view', fStop: 0, focusDistance: 4, target: [9, 1, -4] }, perspective: { yfov: 0.5, znear: 0.2, zfar: 50 } });
+    close(node(out, 'key').rotation ?? [], [0, Math.SQRT1_2, 0, Math.SQRT1_2]);
+    for (const same of ['close-up', 'rim', 'mark', 'crane']) expect(node(out, same)).toEqual(node(json, same));
+  });
+
+  it('keeps the camera where it stands in the world when what it hangs from is moved or deleted', async () => {
+    const { state, id, write } = await readStudio();
+    const crane = state.objects[id('crane')] ?? fail();
+    const moved = await write({ ...state, objects: { ...state.objects, [id('crane')]: { ...crane, translation: [5, 0, 0], rotation: [0, 1, 0, 0] } } });
+    close(node(moved, 'view').translation ?? [], [1, 2, 0]);
+    const gone = await write({ ...state, roots: state.roots.filter((r) => r !== id('crane')) });
+    expect(gone.scenes?.[0]?.nodes?.map((n) => gone.nodes?.[n]?.name)).toEqual(['view', 'floor', 'close-up', 'key', 'rim']);
+    close(node(gone, 'view').translation ?? [], [3, 4, 0]);
+    close(node(gone, 'view').rotation ?? [], [0, 0, Math.SQRT1_2, Math.SQRT1_2]);
+    expect(node(gone, 'mark').extras).toEqual({ of: 'mark' });
+  });
+
+  it("changes a clip in the file's animation of its name, keeping its extras and what the editor does not hold", async () => {
+    const { state, write } = await readStudio();
+    const [clip = fail()] = state.animation.clips;
+    const out = await write({ ...state, animation: { ...state.animation, clips: [{ ...clip, length: 3 }] } });
+    expect(out.animations?.map((a) => [a.name, a.extras])).toEqual([['Pan', { by: 'pan.mjs', length: 3 }]]);
+    // The camera under the crane is moved by no track of the editor's
+    expect(out.animations?.[0]?.channels.map((c) => out.nodes?.[c.target.node ?? -1]?.name).sort()).toEqual(['close-up', 'floor', 'view']);
+  });
+
+  it('gives a camera or a sun the file lacks a node of its own, before those it holds as objects', async () => {
+    const doc = new Document();
+    const scene = doc.createScene().addChild(doc.createNode('desk'));
+    doc.getRoot().setDefaultScene(scene);
+    const { state, asset } = await stateOf('a', doc);
+    const names = async (s: SceneState) => {
+      const { json } = await io.writeJSON(await io.readBinary(await writeScene(s, new Map([['a', asset]]), state)));
+      return [json.scenes?.[0]?.nodes?.map((n) => json.nodes?.[n]?.name), json.scenes?.[0]?.extras];
+    };
+    expect(await names(state)).toEqual([['desk'], undefined]);
+    expect(await names({ ...state, camera: { ...state.camera, fStop: 2 }, sun: { ...state.sun, intensity: 9 } })).toEqual([['Camera', 'Sun', 'desk'], undefined]);
+    expect(await names({ ...state, sun: { ...state.sun, on: false } })).toEqual([['desk'], { sun: { azimuth: 35, elevation: 40, angularDiameter: 0.53, intensity: 3, color: [1, 0.96, 0.9] } }]);
+    expect(await names({ ...state, environment: { ...state.environment, type: 'studio' } })).toEqual([['desk'], { environment: { type: 'studio', intensity: 1, rotation: 0 } }]);
   });
 
   it('merges two assets into one file', async () => {
@@ -258,7 +343,7 @@ describe('writeScene', () => {
       roots: [...a.state.roots, ...b.roots],
       materials: { ...a.state.materials, ...b.materials }
     };
-    const back = await readModel([{ name: 'x.glb', bytes: await writeScene(state, new Map([['a', a.asset], ['b', shape]])) }], 'm');
+    const back = await readModel([{ name: 'x.glb', bytes: await writeScene(state, new Map([['a', a.asset], ['b', shape]]), a.state) }], 'm');
     expect(Object.values(back.objects).map((o) => o.name).sort()).toEqual(['Box', 'Lamp', 'TriMesh']);
     expect(Object.values(back.materials).map((m) => m.name)).toEqual(['Glass', 'Box']);
     expect(back.bounds?.min[0]).toBe(-0.5);
@@ -293,7 +378,7 @@ describe('animation', () => {
 
   it('round-trips clips: objects as channels, the camera in extras, the frame rate, the clip shown and the focus target', async () => {
     const { state, asset } = await stateOf('a', build());
-    const back = await readModel([{ name: 'x.glb', bytes: await writeScene(animated(state), new Map([['a', asset]])) }], 'b');
+    const back = await readModel([{ name: 'x.glb', bytes: await writeScene(animated(state), new Map([['a', asset]]), state) }], 'b');
     const rename = (t: Track): Track => ('object' in t.target ? { ...t, target: { ...t.target, object: t.target.object.replace('a/', 'b/') } } : t);
     expect(back.animation?.fps).toBe(30);
     expect(back.animation?.active).toBe(1);
@@ -318,7 +403,7 @@ describe('animation', () => {
 
   it('moves the camera node at every frame for other readers, and reads the extras rather than that motion', async () => {
     const { state, asset } = await stateOf('a', build());
-    const doc = await io.readBinary(await writeScene(animated(state), new Map([['a', asset]])));
+    const doc = await io.readBinary(await writeScene(animated(state), new Map([['a', asset]]), state));
     const camera = doc.getRoot().listNodes().find((n) => n.getCamera());
     const shot = doc.getRoot().listAnimations()[1];
     const moves = shot?.listChannels().filter((c) => c.getTargetNode() === camera) ?? [];
@@ -360,9 +445,9 @@ describe('animation', () => {
     const { state, asset } = await stateOf('a', doc);
     expect(state.animation.clips[0]?.tracks.map((t) => t.target)).toEqual([{ object: 'a/n0', path: 'translation' }]);
     const still: SceneState = { ...state, animation: { ...state.animation, clips: [] } };
-    const written = await io.readBinary(await writeScene(still, new Map([['a', asset]])));
+    const written = await io.readBinary(await writeScene(still, new Map([['a', asset]]), state));
     expect(written.getRoot().listAnimations().flatMap((a) => a.listChannels().map((c) => c.getTargetPath()))).toEqual(['weights']);
-    const again = await io.readBinary(await writeScene(state, new Map([['a', asset]])));
+    const again = await io.readBinary(await writeScene(state, new Map([['a', asset]]), state));
     expect(again.getRoot().listAnimations().flatMap((a) => a.listChannels().map((c) => c.getTargetPath())).sort((x, y) => (x ?? '').localeCompare(y ?? ''))).toEqual(['translation', 'weights']);
   });
 });

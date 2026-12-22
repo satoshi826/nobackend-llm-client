@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { loadPyodide } from 'pyodide';
+import { freshPython } from '../src/test-python';
 import { PYTHON_PACKAGES_DIR, pythonWheels } from '../scripts/python-packages';
 import { withPythonPackages } from '../src/lib/sandbox/python-packages';
 import { fieldsOf } from '../src/lib/parse';
@@ -25,7 +26,7 @@ const dec = (b: Uint8Array) => new TextDecoder().decode(b);
 async function run(main: PyRun['main'], o: { files?: Record<string, string>; argv?: string[]; stdin?: string; asked?: string[][]; shipped?: boolean; web?: boolean } = {}) {
   const lockText = o.shipped ? (await pythonWheels(), withPythonPackages(LOCK_TEXT, `${resolve(PYTHON_PACKAGES_DIR)}/`)) : LOCK_TEXT;
   const lock = parseLock(lockText);
-  const py = await loadPyodide(o.shipped ? { lockFileContents: lockText } : {});
+  const py = await freshPython(o.shipped ? lockText : undefined);
   const files = Object.fromEntries(Object.entries(o.files ?? {}).map(([n, s]) => [`/user/w/${n}`, enc(s)]));
   const r = await runPython(
     py,

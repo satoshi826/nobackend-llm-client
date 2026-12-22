@@ -274,35 +274,23 @@ async function deleteChat(page: Page, title: string) {
 export const leftRunning: Flow = {
   name: 'left-running',
   label: 'a conversation left as its answer is written, and again as it is compacted → another one answers meanwhile, and shows nothing of it → back in the first, the whole answer and the summary are there',
-  async run({ page, url, mock, shot }) {
+  async run({ page, url, shot }) {
     const chats = page.getByRole('navigation');
     await page.goto(url);
     await addVenice(page);
-    for (const n of ['one', 'two', 'three', 'four']) await ask(page, `Message ${n}`);
+    for (const n of ['one', 'two', 'three', 'four #slow']) await ask(page, `Message ${n}`);
     await send(page, 'Message five #slow');
     await page.getByRole('button', { name: 'New chat' }).click();
     await ask(page, 'Another one');
     await chats.getByRole('button', { name: 'Message one', exact: true }).click();
     await answer(page, 'Message five #slow').waitFor();
     await settled(page);
-    // The summary is asked for, and comes only once the other conversation is open
-    let release = () => {};
-    const held = new Promise<void>((r) => (release = r));
-    let asked = false;
-    await page.context().route(`${mock}/**/chat/completions`, async (r) => {
-      if (r.request().postData()?.includes('The app asks for a summary')) {
-        asked = true;
-        await held;
-      }
-      await r.continue();
-    });
+    // The summary comes at the usual pace: the message it stops at says #slow, and the ask names it
     await page.getByRole('button', { name: 'Compact conversation' }).or(page.getByRole('button', { name: /^Context usage/ })).first().click();
     await page.getByRole('dialog', { name: 'Context usage' }).getByRole('button', { name: 'Compact now' }).click();
-    await until('the summary to be asked for', () => asked);
     await page.keyboard.press('Escape');
     await chats.getByRole('button', { name: 'Another one', exact: true }).click();
     await answer(page, 'Another one').waitFor();
-    release();
     await ask(page, 'And one more');
     if (await page.getByText(/^Summarized the older/).count()) throw new Error('The other conversation shows the summary');
     await chats.getByRole('button', { name: 'Message one', exact: true }).click();

@@ -1,6 +1,7 @@
 // Blender's primitives (bmesh.ops.create_* and the mesh.primitive_*_add operators): the same vertices, faces, corner
 // order, edges and UVs as Blender 5.3 makes them, built into a BMesh through a matrix
-import { add, at, normalize, scale, transformPoint, type Mat4, type Vec3 } from './math';
+import { add, at, f32, normalize, scale, transformPoint, type Mat4, type Vec3 } from './math';
+import { doubleTargets } from './doubles';
 import { BMesh, BMVert, type BMFace } from './bmesh';
 import { MeshData } from './mesh';
 
@@ -189,42 +190,66 @@ export function createCone(bm: BMesh, m: Mat4, segments: number, r1: number, r2:
   return out;
 }
 
+/** How near the copies of a point have to be, against the sphere's radius */
+const MERGE = 1e-5;
+
 /** create_uvsphere: the poles and rings of each meridian, from the top */
 export function createUvSphere(bm: BMesh, m: Mat4, u: number, v: number, radius: number, calcUvs: boolean): BMVert[] {
-  const pos = (j: number, r: number): Vec3 => {
-    const th = (Math.PI * r) / v;
-    const ph = (2 * Math.PI * j) / u;
-    return [radius * Math.sin(th) * Math.sin(ph), radius * Math.sin(th) * Math.cos(ph), radius * Math.cos(th)];
-  };
-  const top = vert(bm, m, [0, 0, radius]);
-  const mer: BMVert[][] = [];
-  const first: BMVert[] = [];
-  for (let r = 1; r < v; r++) first.push(vert(bm, m, pos(0, r)));
-  const bottom = vert(bm, m, [0, 0, -radius]);
-  mer.push(first);
-  for (let j = 1; j < u; j++) {
-    const ring: BMVert[] = [];
-    for (let r = 1; r < v; r++) ring.push(vert(bm, m, pos(j, r)));
-    mer.push(ring);
+  // A half circle turned about its lower pole in u steps; then the poles' copies merge, and the last half circle with
+  // the first. The steps are in 32 bits, as their rounding decides which copy stays, and so the order of the vertices
+  const R = f32(radius);
+  if (!R) return [vert(bm, m, [0, 0, 0])];
+  const turn = f32((2 * Math.PI) / u);
+  const c = f32(Math.cos(turn));
+  const s = f32(Math.sin(turn));
+  const zz = f32(f32(1 - c) + c);
+  const drop = f32(f32(zz * R) - R);
+  let arc = Array.from({ length: v + 1 }, (_, r): Vec3 => {
+    const [y, z] = unitCircle(r, 2 * v);
+    return [0, f32(R * y), f32(R * z)];
+  });
+  const points: Vec3[] = [];
+  for (let j = 0; j <= u; j++) {
+    points.push(...arc);
+    arc = arc.map(([x, y, z]): Vec3 => [f32(f32(c * x) + f32(s * y)), f32(f32(-s * x) + f32(c * y)), f32(f32(zz * z) + drop)]);
   }
+  const into = doubleTargets(points, MERGE * radius);
+  const made = points.map((p) => vert(bm, m, p));
+  const corner = (j: number, r: number): BMVert[] => {
+    const i = j * (v + 1) + r;
+    const x = made[into.get(i) ?? i];
+    return x ? [x] : [];
+  };
   const k = Math.floor((3 * u) / 4);
   for (let j = 0; j < u; j++) {
     const a = (((k - j) % u) + u) % u || u;
     const uL = a / u;
     const uR = (a - 1) / u;
-    const L = mer[j] ?? [];
-    const R = mer[(j + 1) % u] ?? [];
     const vv = (r: number) => 1 - r / v;
     for (let r = 1; r < v - 1; r++) {
-      const f = bm.newFace([L[r], L[r - 1], R[r - 1], R[r]].filter((x): x is BMVert => !!x), false);
+      const f = bm.newFace([...corner(j, r + 1), ...corner(j, r), ...corner(j + 1, r), ...corner(j + 1, r + 1)], false);
       if (calcUvs) setUv(bm, f, [uL, vv(r + 1), uL, vv(r), uR, vv(r), uR, vv(r + 1)]);
     }
-    const ft = bm.newFace([L[0], top, R[0]].filter((x): x is BMVert => !!x), false);
+    const ft = bm.newFace([...corner(j, 1), ...corner(j, 0), ...corner(j + 1, 1)], false);
     if (calcUvs) setUv(bm, ft, [uL, vv(1), (uL + uR) / 2, 1, uR, vv(1)]);
-    const fb = bm.newFace([bottom, L[v - 2], R[v - 2]].filter((x): x is BMVert => !!x), false);
+    const fb = bm.newFace([...corner(j, v), ...corner(j, v - 1), ...corner(j + 1, v - 1)], false);
     if (calcUvs) setUv(bm, fb, [(uL + uR) / 2, 0, uL, vv(v - 1), uR, vv(v - 1)]);
   }
-  return [top, ...first, bottom, ...mer.slice(1).flat()];
+  for (const i of [...into.keys()].sort((a, b) => a - b)) {
+    const x = made[i];
+    if (x) bm.verts.kill(x);
+  }
+  return made.filter((x) => x.alive);
+}
+
+/** The y and z of a point down from the top of the unit circle, exact where a whole one is and alike in each eighth */
+function unitCircle(r: number, n: number): [number, number] {
+  const quarter = Math.round((4 * r) / n);
+  const rest = 4 * r - quarter * n;
+  const angle = f32(f32(Math.PI / 2) * f32(Math.abs(rest) / n));
+  const s = f32(Math.sin(angle)) * Math.sign(rest);
+  const c = f32(Math.cos(angle));
+  return quarter === 0 ? [s, c] : quarter === 1 ? [c, -s] : [-s, -c];
 }
 
 const ICO_VERTS: Vec3[] = [

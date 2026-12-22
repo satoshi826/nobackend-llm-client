@@ -408,6 +408,21 @@ result = out
     ]);
   });
 
+  test('a UV sphere\'s vertices, and those remove_doubles leaves, are the ones Blender leaves, in its order', () => {
+    const r = run(`
+import bmesh
+bm = bmesh.new()
+bmesh.ops.create_uvsphere(bm, u_segments=7, v_segments=4, radius=1)
+sphere = [[round(x, 3) + 0.0 for x in v.co] for v in bm.verts]
+bm = bmesh.new()
+for p in ((0, 0, 0), (0.1, 0, 0), (-0.1, 0.05, 0), (5, 5, 5), (5, 5, 5), (0.2, 0, 0)):
+    bm.verts.new(p)
+bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=0.25)
+result = [len(sphere), sphere[:3], sphere[-1], [[round(x, 3) for x in v.co] for v in bm.verts]]
+`);
+    expect(r).toEqual([23, [[0, 0, 1], [0, 0.707, 0.707], [0, 0.707, -0.707]], [0, 1, 0], [[0.1, 0, 0], [5, 5, 5]]]);
+  });
+
   test('a mirrored object joins with its faces and UVs as they are', () => {
     const r = run(`import bpy
 bpy.ops.wm.read_factory_settings()
@@ -744,6 +759,36 @@ result = [failure(f) for f in (short, resize, lambda: img.pixels.foreach_set([0]
       expect.stringContaining('NotImplementedError: BlendDataImages.load'),
       'TypeError: BlendDataImages.new(): required parameter "width" not specified',
       expect.stringContaining('NotImplementedError: The Bevel modifier on a mesh with several vertex colors')
+    ]);
+  });
+
+  test('importing a glTF says what it leaves out, and refuses a compressed one', () => {
+    const r = run(`
+import bpy, contextlib, io, json
+bpy.ops.wm.read_factory_settings()
+cube = bpy.data.objects["Cube"]
+cube.data.color_attributes.new("Col", "BYTE_COLOR", "CORNER")
+cube.keyframe_insert("location", frame=1)
+cube.location.x = 2
+cube.keyframe_insert("location", frame=9)
+bpy.ops.export_scene.gltf(filepath="/tmp/rich.gltf", export_format="GLTF_SEPARATE", export_vertex_color="ACTIVE")
+result = []
+for packed in (False, True):
+    if packed:
+        d = json.load(open("/tmp/rich.gltf"))
+        d["extensionsRequired"] = ["KHR_draco_mesh_compression"]
+        json.dump(d, open("/tmp/rich.gltf", "w"))
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        try:
+            bpy.ops.import_scene.gltf(filepath="/tmp/rich.gltf")
+        except NotImplementedError as e:
+            print(e)
+    result.append(out.getvalue())
+`);
+    expect(r).toEqual([
+      expect.stringContaining('without its vertex colors, animations;'),
+      expect.stringContaining('does not read KHR_draco_mesh_compression')
     ]);
   });
 

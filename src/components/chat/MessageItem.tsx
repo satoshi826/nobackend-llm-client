@@ -7,7 +7,7 @@ import { messages, messagesById, writingOf } from '../../state/conversations';
 import { continueReply, editUserMessage, regenerate, switchSibling } from '../../state/generation';
 import { requestHandlerFor } from '../../state/tool-registry';
 import { IdleButton, IdleIconButton } from '../IdleButton';
-import { suggestingFor } from '../../state/suggestions';
+import { isSuggesting } from '../../state/suggestions';
 import { compactedSinceFailed } from '../../state/compaction';
 import { modelOf } from '../../state/models';
 import { settings } from '../../state/settings';
@@ -359,7 +359,7 @@ function AssistantMessage({ m, last }: { m: MessageRecord; last?: boolean }) {
         <div class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
           <span class="text-xs text-warn">{ended === 'limit' ? t('msg.stepLimit', { n: formatNumber(m.parts.filter((p) => p.type === 'step-start').length + 1) }) : t('msg.background')}</span>
           {last && (
-            <IdleButton class="text-xs" variant="outline" onClick={() => void continueReply(m.id)}>
+            <IdleButton class="text-xs" variant="outline" onClick={() => void continueReply(m)}>
               <Icon name="play" class="size-3.5" />
               {t('msg.continue')}
             </IdleButton>
@@ -476,7 +476,7 @@ function CompactionDivider({ m, c }: { m: MessageRecord; c: NonNullable<MessageR
 
 /** Reply suggestions shown below the latest answer. Clicking one puts it in the input box (it can be edited before sending) */
 function Suggestions({ m }: { m: MessageRecord }) {
-  const loading = suggestingFor.value === m.id;
+  const loading = isSuggesting(m);
   const suggestions = m.suggestions ?? [];
   if (!settings.value.replySuggestions || (!loading && !suggestions.length)) return null;
   return (

@@ -13,7 +13,7 @@ import { userPath } from '../../../lib/model-path';
 import { baseName, isInside } from '../../../lib/paths';
 import { isAbort, ProviderFailure } from '../../../lib/providers/errors';
 import { recordUsage } from '../../../state/request-helpers';
-import { conversations, currentConv, currentId, messages, persistDraft, saveMessage, updateConversation } from '../../../state/conversations';
+import { conversations, currentConv, currentId, persistDraft, saveMessage, updateConversation } from '../../../state/conversations';
 import { beginRun, endRun } from '../../../state/runs';
 import { startTask, type TaskContext, type TaskResult } from '../../../state/tasks';
 import { cancelSuggestions } from '../../../state/suggestions';
@@ -151,7 +151,7 @@ export async function makeVideoFrom(fileId: string, name?: string) {
 
 // ---- tasks ----
 /** Send a video prompt from the input box */
-export async function sendVideoPrompt(prompt: string) {
+export async function sendVideoPrompt(chat: Conversation, prompt: string) {
   if (!prompt.trim() || !ensureVideoKey()) return;
   if (!videoModels.value.length) await loadVideoModels();
   const p = modeParams(prompt.trim());
@@ -160,12 +160,12 @@ export async function sendVideoPrompt(prompt: string) {
     return;
   }
   if (!ensureVideoKey(p.providerId)) return;
-  cancelSuggestions();
-  const conv = await persistDraft(prompt);
+  cancelSuggestions(chat.id);
+  const conv = await persistDraft(prompt, chat);
   const user: MessageRecord = {
     id: repo.newId(),
     conversationId: conv.id,
-    parentId: currentConv.value.currentLeafId,
+    parentId: conv.currentLeafId,
     role: 'user',
     parts: [{ type: 'text', text: prompt.trim() }],
     createdAt: Date.now(),
@@ -179,7 +179,7 @@ export async function sendVideoPrompt(prompt: string) {
 
 /** Start making a video for a user message (sending, regenerating): a task with its card as the message's answer */
 export async function startVideo(convId: string, userMsgId: string, override: Partial<VideoParams> = {}) {
-  const user = messages.value.find((m) => m.id === userMsgId);
+  const user = await repo.getMessage(userMsgId);
   if (!conversations.value.some((c) => c.id === convId) || !user?.videoRequest) return;
   const p: VideoParams = { ...user.videoRequest, ...override };
   if (!ensureVideoKey(p.providerId)) return;
@@ -216,7 +216,7 @@ const videoTask = (card: MessageRecord, id: string, video: VideoResult): TaskRec
 
 /** Wait again for a video whose waiting was stopped or kept failing: its task goes on under its number */
 export async function waitAgain(messageId: string) {
-  const m = messages.value.find((x) => x.id === messageId);
+  const m = await repo.getMessage(messageId);
   if (m?.video?.job && ensureVideoKey(m.video.params.providerId)) await waitFor(m, m.video);
 }
 

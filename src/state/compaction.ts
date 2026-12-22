@@ -2,55 +2,56 @@
 import { messageOf } from '../lib/parse';
 import { computed, signal } from '@preact/signals';
 import type { Conversation, MessageRecord } from '../lib/db/schema';
-import type { ProviderConfig } from '../lib/providers/types';
+import type { ModelInfo, ProviderConfig } from '../lib/providers/types';
 import * as repo from '../lib/db/repo';
 import { getPreset } from '../lib/providers/registry';
 import { formatNumber } from '../lib/i18n';
-import { buildTranscript, estimateRequest, planCompaction, summarize, summaryAsk, summaryInstruction, type CompactionPlan, type RequestEstimate } from '../lib/chat/compact';
+import { buildTranscript, compactionDue, estimateRequest, planCompaction, summarize, summaryAsk, summaryInstruction, type CompactionPlan, type RequestEstimate } from '../lib/chat/compact';
 import { runAssistant } from '../lib/chat/runner';
 import { TranslatedError } from '../lib/i18n';
 import { t as tc } from '../lib/chat/messages';
 import { estimateTokens, inputBudget } from '../lib/chat/context';
-import { moveChildren } from '../lib/chat/tree';
+import { moveChildren, pathToLeaf } from '../lib/chat/tree';
 import { vaultTransport as transport } from '../lib/vault/client';
 import { settings } from './settings';
 import { authFor } from './keys';
 import { accountInUse, modelOf, providerById } from './models';
-import { currentConv, currentId, currentPath, messages, saveMessage, updateConversation, whenMessagesLoaded } from './conversations';
+import { currentConv, currentId, currentPath, messagesOf, pathTo, saveMessage, updateConversation } from './conversations';
 import { showToast } from './ui';
 import { beginRun, endRun } from './runs';
 import { parseModelRef, providerOptionsFor, recordUsage } from './request-helpers';
 import { t } from './messages';
-import { systemPromptFor } from './tool-registry';
-import { currentInstructions } from './instructions';
+import { systemPromptFor, type Instructions } from './tool-registry';
+import { currentInstructions, instructionsFor } from './instructions';
 import { replyRequest } from './reply-request';
 import { stillRunning } from './notices';
 
-export const compactingConv = signal<string | null>(null);
+/** The conversations being compacted */
+export const compacting = signal<ReadonlySet<string>>(new Set());
+const setCompacting = (id: string, on: boolean) => (compacting.value = new Set([...compacting.peek()].filter((x) => x !== id).concat(on ? id : [])));
 
 /** The open conversation's model: the same while the conversation changes otherwise */
 const currentModel = computed(() => modelOf(currentConv.value.providerId, currentConv.value.modelId));
 
-/** The estimate of what the current path sends, the model's context length, the share of it used, and the input budget */
 /** agentsMd: the part of the instructions that is the working folder's AGENTS.md */
-export const contextUsage = computed<RequestEstimate & { agentsMd: number; limit: number | null; ratio: number | null; budget: number | null }>(() => {
-  const model = currentModel.value;
+type ContextUsage = RequestEstimate & { agentsMd: number; limit: number | null; ratio: number | null; budget: number | null };
+
+/** The estimate of what a path sends, the model's context length, the share of it used, and the input budget */
+function usageOf(path: MessageRecord[], instructions: Instructions, model: ModelInfo | undefined): ContextUsage {
   const budget = inputBudget(model?.contextLength, model?.maxOutputTokens);
-  const path = currentPath.value;
-  const instructions = currentInstructions.value;
-  // The system prompt is made from the instructions, the model and the path: another change of the conversation
-  // estimates nothing again
   const e = estimateRequest(path, systemPromptFor(instructions), budget);
   const limit = model?.contextLength ?? null;
   return { ...e, agentsMd: instructions.folder ? estimateTokens(instructions.folder) : 0, limit, ratio: limit ? e.total / limit : null, budget };
-});
+}
+
+/** The open conversation's, made from its instructions, model and path: another change of it estimates nothing again */
+export const contextUsage = computed(() => usageOf(currentPath.value, currentInstructions.value, currentModel.value));
 
 /**
  * The model that writes summaries: the one set in settings if it can be used, else the conversation's own; own: it is
  * the conversation's model, which is asked after the conversation as the chat sends it (ownSummary)
  */
-function compactionModel(): { providerId: string; modelId: string; own: boolean } {
-  const conv = currentConv.value;
+function compactionModel(conv: Conversation): { providerId: string; modelId: string; own: boolean } {
   const ref = parseModelRef(settings.value.compactModel);
   const { providerId, modelId } = ref && modelOf(ref.providerId, ref.modelId) && accountInUse(ref.providerId) ? ref : conv;
   return { providerId, modelId, own: providerId === conv.providerId && modelId === conv.modelId };
@@ -88,7 +89,7 @@ async function ownSummary(conv: Conversation, cfg: ProviderConfig, modelId: stri
 export const compactionPreview = computed(() => {
   const plan = planCompaction(currentPath.value);
   if (!plan) return null;
-  const ref = compactionModel();
+  const ref = compactionModel(currentConv.value);
   const model = modelOf(ref.providerId, ref.modelId);
   // The conversation's own model is sent the conversation, as the chat sends it, and the ask
   const tokens = ref.own
@@ -114,29 +115,34 @@ export const compactedSinceFailed = computed(() => {
   return out;
 });
 
+/** Compact a conversation before `text` is sent in it, once what would be sent is due for it */
+export async function compactIfDue(conv: Conversation, text: string): Promise<void> {
+  if (!settings.value.autoCompact || !conv.currentLeafId) return;
+  const u = usageOf(await pathTo(conv.id, conv.currentLeafId), await instructionsFor(conv), modelOf(conv.providerId, conv.modelId));
+  if (compactionDue(u.total + estimateTokens(text), u.limit, u.budget, settings.value.compactThreshold)) await compactConversation(conv, true);
+}
+
 /**
  * Summarize the older part and put a compaction node above the last question (the original history is kept), so
  * regenerating its answer or editing it keeps the summary. Returns true if compacted
  */
-export async function compactConversation(auto = false): Promise<boolean> {
-  await whenMessagesLoaded();
-  const conv = currentConv.value;
-  if (!currentId.value) return false;
-  const path = currentPath.value;
+export async function compactConversation(conv: Conversation, auto = false): Promise<boolean> {
+  const all = await messagesOf(conv.id);
+  const path = pathToLeaf(all, conv.currentLeafId);
   const plan = planCompaction(path);
   if (!plan) {
     if (!auto) showToast(t('compact.tooShort'));
     return false;
   }
-  const ref = compactionModel();
+  const ref = compactionModel(conv);
   const cfg = providerById(ref.providerId);
   if (!cfg) return false;
   const nodeId = repo.newId();
-  // Taken now: the run keeps this conversation's tree as it is, and the user may open another one meanwhile
-  const below = moveChildren(messages.value, plan.parentId, nodeId);
+  // The run keeps the conversation's tree as it is
+  const below = moveChildren([...all.values()], plan.parentId, nodeId);
   const ctrl = beginRun(conv.id);
   if (!ctrl) return false;
-  compactingConv.value = conv.id;
+  setCompacting(conv.id, true);
   try {
     const summary = ref.own
       ? await ownSummary(conv, cfg, ref.modelId, plan, path, ctrl.signal)
@@ -164,18 +170,21 @@ export async function compactConversation(auto = false): Promise<boolean> {
       compaction: { summary, coversUntilId: plan.coversUntilId, count: plan.toSummarize.length, model: ref.modelId, auto },
       notes: stillRunning(path.slice(0, path.findIndex((m) => m.id === plan.coversUntilId) + 1))
     };
+    // Stopped, or deleted with its conversation, as the summary came
+    ctrl.signal.throwIfAborted();
     // The node before what goes under it: stopped in between, the tree stays whole (the node is a leaf off the path)
     await saveMessage(node);
     // As they are now: a task's card may have changed since (the task ended)
     for (const m of below) await saveMessage({ ...((await repo.getMessage(m.id)) ?? m), parentId: m.parentId });
     await updateConversation({ updatedAt: Date.now() }, conv.id);
-    showToast(t(auto ? 'compact.autoDone' : 'compact.done', { n: formatNumber(plan.toSummarize.length) }));
+    // Its summary shows where it is: told only there, as the toast names no conversation
+    if (currentId.peek() === conv.id) showToast(t(auto ? 'compact.autoDone' : 'compact.done', { n: formatNumber(plan.toSummarize.length) }));
     return true;
   } catch (e) {
     if (!ctrl.signal.aborted) showToast(t('compact.failed', { message: messageOf(e) }), 'error');
     return false;
   } finally {
     endRun(conv.id);
-    compactingConv.value = null;
+    setCompacting(conv.id, false);
   }
 }

@@ -91,7 +91,7 @@ export function Composer() {
     if (active) return void active.mode.send(sent, conv);
     // Not sent (e.g. it could not be saved): what was typed comes back to its conversation's box, unless something new
     // was typed there meanwhile
-    if (!(await sendMessage(sent, await collectComposerExtras(conv)))) changeDraft(conv.id, (d) => (d.text ? d : { ...d, text: sent }));
+    if (!(await sendMessage(conv, sent, await collectComposerExtras(conv)))) changeDraft(conv.id, (d) => (d.text ? d : { ...d, text: sent }));
   };
   // Files dropped or pasted: to the active mode when it takes them, else to the add-on that takes files (attaching)
   const takeFiles = (files: File[]) => {
@@ -160,7 +160,7 @@ export function Composer() {
           onInput={(e) => {
             const v = e.currentTarget.value;
             // Once the user starts typing, in-progress reply suggestions are no longer needed
-            if (v && !text) cancelSuggestions();
+            if (v && !text) cancelSuggestions(conv.id);
             setText(v);
           }}
           onKeyDown={(e) => {

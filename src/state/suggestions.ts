@@ -8,18 +8,19 @@ import { vaultTransport as transport } from '../lib/vault/client';
 import { settings } from './settings';
 import { authFor } from './keys';
 import { accountInUse, modelOf, providerById } from './models';
-import { messages, saveMessage } from './conversations';
+import { saveMessage } from './conversations';
 import { parseModelRef, providerOptionsFor, recordUsage } from './request-helpers';
 
-/** ID of the answer whose reply suggestions are being generated */
-export const suggestingFor = signal<string | null>(null);
-let suggestCtrl: AbortController | null = null;
+/** The answers whose reply suggestions are being generated, one per conversation, by conversation id */
+const suggesting = signal<ReadonlyMap<string, { answer: string; ctrl: AbortController }>>(new Map());
+export const isSuggesting = (m: MessageRecord): boolean => suggesting.value.get(m.conversationId)?.answer === m.id;
 
-/** Cancel in-progress reply suggestions (on send, or when the user starts typing) */
-export function cancelSuggestions() {
-  suggestCtrl?.abort();
-  suggestCtrl = null;
-  suggestingFor.value = null;
+/** Cancel a conversation's in-progress reply suggestions (on send, or when the user starts typing) */
+export function cancelSuggestions(convId: string) {
+  const s = suggesting.peek().get(convId);
+  if (!s) return;
+  s.ctrl.abort();
+  suggesting.value = new Map([...suggesting.peek()].filter(([id]) => id !== convId));
 }
 
 /** After an answer, generate reply suggestions and save them on the answer (shows nothing on failure) */
@@ -30,10 +31,9 @@ export async function suggestReplies(conv: Conversation, final: MessageRecord, h
   const ref = parseModelRef(s.suggestionModel) ?? { providerId: conv.providerId, modelId: conv.modelId };
   const cfg = providerById(ref.providerId);
   if (!cfg || !ref.modelId || !accountInUse(cfg.id)) return;
-  cancelSuggestions();
+  cancelSuggestions(conv.id);
   const ctrl = new AbortController();
-  suggestCtrl = ctrl;
-  suggestingFor.value = final.id;
+  suggesting.value = new Map(suggesting.peek()).set(conv.id, { answer: final.id, ctrl });
   try {
     const list = await generateSuggestions([...history, final], Math.max(1, s.suggestionTurns), Math.max(1, s.suggestionCount), {
       provider: cfg,
@@ -47,14 +47,10 @@ export async function suggestReplies(conv: Conversation, final: MessageRecord, h
       onUsage: (usage, costUsd) => recordUsage({ id: repo.newId(), conversationId: conv.id, providerId: cfg.id, model: ref.modelId, kind: 'suggest', usage, costUsd, temporary: conv.temporary })
     });
     if (ctrl.signal.aborted || !list.length) return;
-    const latest = messages.value.find((m) => m.id === final.id) ?? final;
-    await saveMessage({ ...latest, suggestions: list });
+    await saveMessage({ ...((await repo.getMessage(final.id)) ?? final), suggestions: list });
   } catch {
     /* Reply suggestions are only an aid, so failures are not reported */
   } finally {
-    if (suggestCtrl === ctrl) {
-      suggestCtrl = null;
-      suggestingFor.value = null;
-    }
+    if (suggesting.peek().get(conv.id)?.ctrl === ctrl) cancelSuggestions(conv.id);
   }
 }

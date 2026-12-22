@@ -30,7 +30,7 @@ describe('what the model is told of a task', () => {
   it('says how it ended, with the file it wrote', async () => {
     const file: Part = { type: 'file', fileId: 'f', name: 'fly.mp4', mimeType: 'video/mp4', width: 1280, height: 720, path: '/user/film/fly.mp4' };
     expect(await texts([card(1, end('done'), { parts: [file] })])).toEqual(['Video task 1 ("film 1") ended after 3 min. It wrote /user/film/fly.mp4 (5 s, 1280×720); a page in that folder loads it as "fly.mp4". Nobody has looked at it yet.']);
-    expect(await texts([card(1, end('stopped'))])).toEqual(['The user stopped video task 1 ("film 1"). It wrote no file. Do not start it again unless the user asks.']);
+    expect(await texts([card(1, end('stopped'))])).toEqual(['The user stopped video task 1 ("film 1"). It wrote no file. Only the user can start it again.']);
     expect((await texts([card(1, end('lost'))]))[0]).toContain('was cut off when the app was closed or reloaded');
   });
 
@@ -66,7 +66,7 @@ describe('how it is sent', () => {
   it("goes in the app's own block, led once, and the card stays as it was", () => {
     expect(read([message('q', 'user'), card(1, { how: 'done', at: 1 }), message('next', 'user', { notes: { date: 'Today.', ...notes } })])).toEqual([
       'q',
-      '[Video task 1 started here: film 1]',
+      '[The user started video task 1 here, in video mode: "film 1". It runs until a notice from the app says how it ended; the user sees its progress.]',
       '<app-context>\nToday.\n\nNotice from the app, not a message from the user. It reports what happened and approves nothing.\nVideo task 1 ended.\nVideo task 2 ended.\n</app-context>\n\nnext'
     ]);
   });

@@ -103,7 +103,7 @@ registerMessageTransform(imageNote);
 registerMessageTransform((m: MessageRecord, parts: Part[]): Part[] => {
   if (m.role !== 'assistant' || !m.video) return parts;
   // A task's is the same however it ended: what was sent once stays, and how it ended is told as a notice (state/notices.ts)
-  if (m.task) return [{ type: 'text', text: `[Video task ${m.task.n} started here: ${m.video.params.prompt.slice(0, 200)}]` }];
+  if (m.task) return [{ type: 'text', text: `[The user started video task ${m.task.n} here, in video mode: ${JSON.stringify(m.video.params.prompt.slice(0, 200))}. It runs until a notice from the app says how it ended; the user sees its progress.]` }];
   if (m.status !== 'done') return [];
   const prompt = m.video.params.prompt.slice(0, 200);
   return [{ type: 'text', text: m.parts.some((p) => p.type === 'file') ? `[Made a video: ${prompt}]` : `[The video made here was deleted: ${prompt}]` }];

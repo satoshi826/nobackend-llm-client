@@ -9,6 +9,7 @@ import mathutilsBvhtree from './python/mathutils/bvhtree.py?raw';
 import mathutilsGeometry from './python/mathutils/geometry.py?raw';
 import mathutilsInterpolate from './python/mathutils/interpolate.py?raw';
 import mathutilsKdtree from './python/mathutils/kdtree.py?raw';
+import mathutilsNoise from './python/mathutils/noise.py?raw';
 import bpyInit from './python/bpy/__init__.py?raw';
 import bpyApp from './python/bpy/app.py?raw';
 import bpyOps from './python/bpy/ops.py?raw';
@@ -37,6 +38,7 @@ const FILES: [string, string][] = [
   ['mathutils/geometry.py', mathutilsGeometry],
   ['mathutils/interpolate.py', mathutilsInterpolate],
   ['mathutils/kdtree.py', mathutilsKdtree],
+  ['mathutils/noise.py', mathutilsNoise],
   ['bpy/__init__.py', bpyInit],
   ['bpy/app.py', bpyApp],
   ['bpy/ops.py', bpyOps],

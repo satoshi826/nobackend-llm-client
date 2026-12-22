@@ -378,21 +378,46 @@ export const storageLost: Flow = {
     });
     await until('the start to be logged as a reload', async () => (await logged(page, 'starts')).at(-1)?.opened === 'reload');
 
+    // One too large for the copy: said in Settings, and in the notice
+    await page.evaluate(async () => {
+      const db = await new Promise<IDBDatabase>((ok, fail) => {
+        const req = indexedDB.open('nobackend-llm-client');
+        req.onsuccess = () => ok(req.result);
+        req.onerror = () => fail(new Error('The database did not open'));
+      });
+      const tx = db.transaction(['conversations', 'messages'], 'readwrite');
+      const at = Date.now() - 1000;
+      // Random letters hardly compress
+      const text = Array.from({ length: 40 }, () => String.fromCharCode(...crypto.getRandomValues(new Uint8Array(65_536)).map((b) => 33 + (b % 90)))).join('');
+      tx.objectStore('conversations').put({ id: 'large', title: 'Notes on a long book', createdAt: at, updatedAt: at, currentLeafId: 'large-1', providerId: 'venice', modelId: 'm', pinned: 0, tags: [] });
+      tx.objectStore('messages').put({ id: 'large-1', conversationId: 'large', parentId: null, createdAt: at, status: 'done', role: 'user', parts: [{ type: 'text', text }] });
+      await new Promise<void>((ok) => (tx.oncomplete = () => ok()));
+      db.close();
+    });
+    await page.reload();
+    await openSettings(page, 'Privacy and data');
+    await page.getByText('Conversations copied: 2 of 3').scrollIntoViewIfNeeded();
+    await a11y('conversations without a copy');
+    await shot('conversations without a copy');
+    await page.keyboard.press('Escape');
+
     await deploy();
     await loseAllButLocalStorage(page, url);
     await page.goto(url);
     const note = page.getByRole('region', { name: "This browser's data is gone" });
-    await note.getByText('conversations: 2, skills: 0, files: 0').waitFor();
+    await note.getByText('conversations: 3, skills: 0, files: 0').waitFor();
     const renamed = (await page.evaluate(() => [...document.scripts].map((s) => s.src))).some((src) => src.endsWith('-r1.js'));
     if (!renamed) throw new Error('The page does not run the new release');
     const lost = found((await logged(page, 'losses')).at(-1), 'loss in the log');
     if (stringsOf(lost.gone).sort().join() !== kinds.sort().join() || listOf(lost.kept).length) throw new Error(`Of ${JSON.stringify(kinds)}, the log says gone ${JSON.stringify(lost.gone)}, kept ${JSON.stringify(lost.kept)}`);
+    await note.getByText('The other conversations (1) are not in the copy').waitFor();
     if ((await conversationCopies(page)).some((c) => c.includes('A message not to keep'))) throw new Error('The temporary chat is in the copy');
     await a11y('all storage gone');
     await shot('all storage gone');
     await note.getByRole('button', { name: 'Restore', exact: true }).click();
     const restored = page.getByRole('region', { name: 'Restored from the copy' });
     await restored.getByText('Conversations (2), skills (0) and settings are back.').waitFor();
+    await restored.getByText('Conversations that were not in the copy (1) are not back.').waitFor();
     await shot('all storage gone, restored');
     await restored.getByRole('button', { name: 'Close' }).click();
     await page.getByRole('navigation').getByRole('button', { name: 'Plan three days in Kyoto', exact: true }).click();

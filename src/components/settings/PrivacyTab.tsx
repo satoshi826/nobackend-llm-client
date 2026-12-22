@@ -4,7 +4,8 @@ import { downloadExport, binaryUsage, importFromFile, storageBreakdown, wipeEver
 import { enabledProviders, hostOfProvider } from '../../state/models';
 import { saveSettings, settings } from '../../state/settings';
 import { showToast } from '../../state/ui';
-import { dataKept } from '../../state/keep-data';
+import { dataKept, dataMayBeDeleted } from '../../state/keep-data';
+import { conversationCoverage } from '../../state/mirror';
 import { getPreset } from '../../lib/providers/registry';
 import { SERVICES } from '../../lib/tools/services';
 import { FETCH_ROUTES } from '../../lib/fetcher/config';
@@ -55,6 +56,11 @@ export function PrivacyTab() {
     const f = filesFolder();
     if (f) void Promise.all([f.location(), fileUsage()]).then(([location, use]) => setFolder({ location, ...use }));
   }, []);
+  // The conversations' copy kept apart from the database: not all of them may fit
+  const [copy, setCopy] = useState<{ total: number; copied: number } | null>(null);
+  useEffect(() => {
+    if (dataMayBeDeleted) void conversationCoverage().then(setCopy);
+  }, []);
   const s = settings.value;
   useEffect(() => {
     void navigator.storage?.estimate?.().then((est) => setUsage({ used: est?.usage ?? 0, quota: est?.quota ?? 0 }));
@@ -100,6 +106,13 @@ export function PrivacyTab() {
             label={t('privacy.usage', { used: formatBytes(usage.used), quota: formatBytes(usage.quota) })}
             hint={kept ? t('privacy.persisted') : t('privacy.notPersisted')}
             help={t('privacy.persistHelp')}
+          />
+        )}
+        {copy && copy.total > 0 && (
+          <Row
+            label={t('privacy.copy', { n: formatNumber(copy.copied), total: formatNumber(copy.total) })}
+            hint={copy.copied < copy.total ? t('privacy.copyLeft', { left: formatNumber(copy.total - copy.copied) }) : undefined}
+            help={t('privacy.copyHelp')}
           />
         )}
         {folder && <Row label={t('privacy.folderUsage', { size: formatBytes(folder.bytes), n: formatNumber(folder.count) })} hint={folder.location} />}

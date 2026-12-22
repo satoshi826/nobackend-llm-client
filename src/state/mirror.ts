@@ -316,6 +316,12 @@ function flush(all = false): Promise<void> {
 /** Writes what is waiting to be written now (before a reload) */
 export const flushStoredData = () => (timer === undefined && !pending.size ? writing : flush(true));
 
+/** How many conversations are stored, and how many of them have a copy (Settings), once what waits is written */
+export async function conversationCoverage(): Promise<{ total: number; copied: number }> {
+  await flushStoredData();
+  return { total: (await storedCounts()).conversations, copied: copiedConversations().ids.length };
+}
+
 /** Everything once the data is loaded: at start, and after a backup is imported */
 function writeAll() {
   for (const p of ALL_PARTS) dirty.add(p);

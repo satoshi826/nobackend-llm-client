@@ -50,6 +50,7 @@ export function LossNote() {
               <p>
                 <WithSettingsLink text={t('loss.restored', { conversations: n(r.conversations), skills: n(r.skills) })} label={t('onb.backupLink')} tab="privacy" />
               </p>
+              {l.before.conversations > r.conversations && <p>{t('loss.notBack', { n: n(l.before.conversations - r.conversations) })}</p>}
               {r.partial.length > 0 && <p>{t('loss.partial', { list: list(r.partial.map((p) => t('loss.item', { name: p.name, n: n(p.files) }))) })}</p>}
               {r.skipped.length > 0 && <p>{t('loss.skipped', { list: list(r.skipped) })}</p>}
             </>
@@ -57,6 +58,7 @@ export function LossNote() {
             <>
               <p>{t('loss.what', { conversations: n(l.before.conversations), skills: n(l.before.skills), files: n(l.before.files) })}</p>
               <p>{copy ? t('loss.copy', { conversations: n(copy.conversations), skills: n(copy.skills) }) : t('loss.noCopy')}</p>
+              {copy && l.before.conversations > copy.conversations && <p>{t('loss.left', { n: n(l.before.conversations - copy.conversations) })}</p>}
               {canPickFolder && <p>{t('loss.folder')}</p>}
             </>
           )}

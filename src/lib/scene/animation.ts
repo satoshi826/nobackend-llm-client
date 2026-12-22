@@ -5,6 +5,8 @@ import {
   CAMERA_PATHS,
   LIGHT_PATHS,
   MATERIAL_PATHS,
+  morphAt,
+  morphPath,
   NODE_PATHS,
   SUN_PATHS,
   TEXTURE_VALUES,
@@ -54,6 +56,8 @@ function texturePath(path: MaterialPath): { slot: string; value: TextureValue } 
 function objectValue(o: SceneObject, path: string): Value | undefined {
   const light = lightPath(path);
   if (light) return o.light?.[light];
+  const morph = morphAt(path);
+  if (morph !== undefined) return o.weights[morph];
   const own = NODE_PATHS.find((p) => p === path);
   return own && o[own];
 }
@@ -85,12 +89,14 @@ export function valueOf(state: SceneState, t: TrackTarget): number[] | undefined
 export function withValue(state: SceneState, t: TrackTarget, value: readonly number[]): SceneState {
   const now = valueOf(state, t);
   if (!now) return state;
-  const v = now.length === 1 && !(isObjectTarget(t) && t.path === 'weights') ? (value[0] ?? 0) : [...value];
+  const v = now.length === 1 ? (value[0] ?? 0) : [...value];
   if ('camera' in t) return { ...state, camera: { ...state.camera, [t.camera]: v } };
   if ('sun' in t) return { ...state, sun: { ...state.sun, [t.sun]: v } };
   if (isObjectTarget(t)) {
     const o = state.objects[t.object];
     if (!o) return state;
+    const morph = morphAt(t.path);
+    if (morph !== undefined) return { ...state, objects: { ...state.objects, [t.object]: { ...o, weights: o.weights.map((w, i) => (i === morph ? (value[0] ?? 0) : w)) } } };
     const light = lightPath(t.path);
     return { ...state, objects: { ...state.objects, [t.object]: light && o.light ? { ...o, light: { ...o.light, [light]: v } } : { ...o, [t.path]: v } } };
   }
@@ -361,7 +367,7 @@ function changedTargets(a: SceneState, b: SceneState): TrackTarget[] {
   const among = (was: Readonly<Record<string, unknown>>, now: Readonly<Record<string, unknown>>, targets: (id: string) => TrackTarget[]) =>
     was === now ? [] : Object.keys(now).flatMap((id) => (was[id] !== undefined && was[id] !== now[id] ? targets(id) : []));
   const targets: TrackTarget[] = [
-    ...among(a.objects, b.objects, (object) => [...NODE_PATHS, ...LIGHT_PATHS.map((p) => `light.${p}` as const)].map((path) => ({ object, path }))),
+    ...among(a.objects, b.objects, (object) => [...NODE_PATHS, ...LIGHT_PATHS.map((p) => `light.${p}` as const), ...(b.objects[object]?.weights ?? []).map((_, i) => morphPath(i))].map((path) => ({ object, path }))),
     ...among(a.materials, b.materials, (material) => MATERIAL_PATHS.map((path) => ({ material, path }))),
     ...(a.camera === b.camera ? [] : CAMERA_PATHS.map((camera) => ({ camera }))),
     ...(a.sun === b.sun ? [] : SUN_PATHS.map((sun) => ({ sun })))

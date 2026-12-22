@@ -2,7 +2,7 @@
 // user about a value changed elsewhere
 import type { Owner } from '../../lib/scene/merge';
 import type { ChangeKind } from '../../lib/scene/turn';
-import { TEXTURE_VALUES, type Ease, type TextureValue, type TrackTarget } from '../../lib/scene/model';
+import { morphAt, TEXTURE_VALUES, type Ease, type SceneState, type TextureValue, type TrackTarget } from '../../lib/scene/model';
 import { isOneOf } from '../../lib/parse';
 import type { IconSpec } from './core/editor';
 import { ICONS } from './icons';
@@ -93,8 +93,9 @@ export function textureName(slot: string): string {
 const TEXTURE_NAMES = { offset: 'anim.uvOffset', rotation: 'anim.uvRotation', scale: 'anim.uvScale', strength: 'anim.textureStrength' } as const satisfies Record<TextureValue, Key>;
 
 /** A value a track animates, as its panel names it */
-export function targetName(target: TrackTarget): string {
-  if ('object' in target && target.path === 'weights') return t('anim.morph');
+export function targetName(target: TrackTarget, state: SceneState): string {
+  const morph = 'object' in target ? morphAt(target.path) : undefined;
+  if ('object' in target && morph !== undefined) return state.objects[target.object]?.morphs[morph] ?? String(morph);
   const [kind, field] =
     'object' in target ? (['object', target.path] as const) : 'material' in target ? (['material', target.path] as const) : 'camera' in target ? (['camera', target.camera] as const) : (['sun', target.sun] as const);
   const key = FIELDS[kind][field];

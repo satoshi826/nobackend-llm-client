@@ -107,6 +107,7 @@ import {
   reachable,
   sunDirection,
   type AnimationState,
+  morphAt,
   type BackgroundState,
   type CameraState,
   type EnvironmentState,
@@ -640,7 +641,10 @@ export async function readModel(files: PickedFile[], assetId: string): Promise<R
   const materials = Object.fromEntries(materialList.map((m, i) => [`${assetId}/m${i}`, { ...readMaterial(m, i), ...facts.material(i) }]));
   const animation = root.listAnimations().length + listOf(fieldsOf(scene?.getExtras().animation).unplayed).length > 0
     ? (await import('./gltf-animation')).readAnimation(doc, scene?.getExtras().animation, {
-        objectOf: (n) => (objects[idOf(n)] && isObject(n) ? idOf(n) : undefined),
+        objectOf: (n) => {
+          const object = isObject(n) ? objects[idOf(n)] : undefined;
+          return object && { id: idOf(n), weights: object.weights };
+        },
         materialOf: (m) => {
           const id = `${assetId}/m${materialIndex.get(m)}`;
           const values = materials[id];
@@ -1004,7 +1008,7 @@ async function sceneDocument(state: SceneState, assets: ReadonlyMap<string, Uint
   const targets = clips.flatMap((c) => c.tracks.map((t) => t.target));
   const lightsDiffer = () => !same(sun, read.sun) || Object.entries(read.objects).some(([id, was]) => written(id) && !same(state.objects[id]?.light, was.light));
   const stale = (t: TrackTarget): boolean => {
-    if ('object' in t) return !written(t.object) || (t.path.startsWith('light.') && lightsDiffer());
+    if ('object' in t) return !written(t.object) || (morphAt(t.path) !== undefined && !same(state.objects[t.object]?.weights, read.objects[t.object]?.weights)) || (t.path.startsWith('light.') && lightsDiffer());
     if ('sun' in t) return lightsDiffer();
     if (!('material' in t)) return false;
     const [now, was] = [state.materials[t.material], read.materials[t.material]];
@@ -1025,7 +1029,8 @@ async function sceneDocument(state: SceneState, assets: ReadonlyMap<string, Uint
           ? sunMoves && path === 'rotation'
           : node === cameraNode
             ? shotMoves && path !== 'scale'
-            : spoken.has(node)
+            : // Weights of a mesh without morph targets are none of the editor's
+              spoken.has(node) && (path !== 'weights' || weightsOf(node).length > 0)
         : animating?.isPointedValue(channel, (of) => spoken.has(of));
       if (held) channel.dispose();
     }

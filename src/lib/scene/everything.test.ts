@@ -105,7 +105,7 @@ describe('a file that sets one of everything, read', () => {
     const [clip = fail()] = state.animation.clips;
     expect(clip.tracks.map((t) => [t.target, easesOf(t)])).toEqual([
       [{ object: id('Arm'), path: 'rotation' }, ['step']],
-      [{ object: id('Face'), path: 'weights' }, ['linear']],
+      [{ object: id('Face'), path: 'morph.0' }, ['linear']],
       [{ object: id('Veil'), path: 'translation' }, ['inOut']],
       [{ material: materialId('Oak'), path: 'roughness' }, ['linear']],
       [{ object: id('Lamp'), path: 'light.intensity' }, ['linear']],
@@ -189,10 +189,10 @@ describe('a file that sets one of everything, saved', () => {
   it('writes keys of morphs, and leaves what else the clip moves', async () => {
     const { state, again } = await opened();
     const [clip = fail()] = state.animation.clips;
-    const tracks = clip.tracks.map((t) => ('object' in t.target && t.target.path === 'weights' ? { ...t, keys: t.keys.map((k) => ({ ...k, value: [1, 0.5] })) } : t));
+    const tracks = clip.tracks.map((t) => ('object' in t.target && t.target.path === 'morph.0' ? { ...t, keys: t.keys.map((k) => ({ ...k, value: [0.8] })) } : t));
     const back = await again({ ...state, animation: { ...state.animation, clips: [{ ...clip, tracks }] } });
     const [now = fail()] = back.animation.clips;
-    expect(now.tracks.find((t) => 'object' in t.target && t.target.path === 'weights')?.keys.map((k) => k.value)).toEqual([[1, 0.5], [1, 0.5], [1, 0.5]]);
+    expect(now.tracks.find((t) => 'object' in t.target && t.target.path === 'morph.0')?.keys.map((k) => k.value[0]?.toFixed(3))).toEqual(['0.800', '0.800', '0.800']);
     expect(now.others).toEqual(clip.others);
   });
 
@@ -206,7 +206,7 @@ describe('a file that sets one of everything, saved', () => {
 describe("a model's changes to all of it", () => {
   it('are told, and taken back with what the user changed since kept', async () => {
     const { state, id, object, again } = await opened();
-    const json = everything().replace('"intensity":20', '"intensity":40').replace('worn at the edges', 'worn all over').replace('"weights":[0.5,0]', '"weights":[0,1]').replace('"alphaMode":"BLEND"', '"alphaMode":"MASK"').replace('Storage', 'Attic');
+    const json = everything().replace('"intensity":20', '"intensity":40').replace('worn at the edges', 'worn all over').replace('"weights":[0.5,0]', '"weights":[0.2,0]').replace('"alphaMode":"BLEND"', '"alphaMode":"MASK"').replace('Storage', 'Attic');
     const { state: theirs } = await opened(json, 'c');
     const changes = sceneChanges(state, theirs).map((c) => `${c.of.name ?? c.of.kind}.${c.field}`);
     expect(changes.sort()).toEqual(['Face.weights', 'Gauze.alphaMode', 'Lamp.light.intensity', 'Oak.facts', 'file.scenes']);

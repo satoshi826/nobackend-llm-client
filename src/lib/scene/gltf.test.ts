@@ -472,6 +472,8 @@ describe('animation', () => {
     const doc = build();
     const table = doc.getRoot().listNodes()[0] ?? fail();
     const buffer = doc.getRoot().listBuffers()[0] ?? null;
+    const [part = fail()] = table.getMesh()?.listPrimitives() ?? [];
+    part.addTarget(doc.createPrimitiveTarget().setAttribute('POSITION', part.getAttribute('POSITION')));
     const times = doc.createAccessor().setType('SCALAR').setArray(new Float32Array([0, 1])).setBuffer(buffer);
     const slide = doc.createAnimationSampler().setInput(times).setOutput(doc.createAccessor().setType('VEC3').setArray(new Float32Array([0, 0, 0, 1, 0, 0])).setBuffer(buffer));
     const morph = doc.createAnimationSampler().setInput(times).setOutput(doc.createAccessor().setType('SCALAR').setArray(new Float32Array([0, 1])).setBuffer(buffer));
@@ -482,7 +484,7 @@ describe('animation', () => {
       .addChannel(doc.createAnimationChannel().setTargetNode(table).setTargetPath('translation').setSampler(slide))
       .addChannel(doc.createAnimationChannel().setTargetNode(table).setTargetPath('weights').setSampler(morph));
     const { state, asset } = await stateOf('a', doc);
-    expect(state.animation.clips[0]?.tracks.map((t) => t.target)).toEqual([{ object: 'a/n0', path: 'translation' }, { object: 'a/n0', path: 'weights' }]);
+    expect(state.animation.clips[0]?.tracks.map((t) => t.target)).toEqual([{ object: 'a/n0', path: 'translation' }, { object: 'a/n0', path: 'morph.0' }]);
     const still: SceneState = { ...state, animation: { ...state.animation, clips: [] } };
     const written = await io.readBinary(await writeScene(still, new Map([['a', asset]]), state));
     expect(written.getRoot().listAnimations().flatMap((a) => a.listChannels().map((c) => c.getTargetPath()))).toEqual([]);

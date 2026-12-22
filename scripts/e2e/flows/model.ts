@@ -492,7 +492,7 @@ console.log('moved to', now.nodes[0].translation?.[0] > 0 ? 'the right' : 'nowhe
 export const sceneEverything: Flow = {
   name: 'scene-everything',
   label:
-    'a scene that sets one of everything glTF can hold, opened in the editor: its lights, cameras, morphs, skeleton, hidden objects, opacity, textures, animation, notes and unknown extensions each show with their values → the table is moved and the file saved: everything else in it is as it was → the easing chosen for the face\'s first key, and keys made of a material and of the sun, are there when the file is edited again',
+    'a scene that sets one of everything glTF can hold, opened in the editor: its lights, cameras, morphs, skeleton, hidden objects, opacity, textures, animation, notes and unknown extensions each show with their values → the table is moved and the file saved: everything else in it is as it was → the easing chosen for the face\'s first key, and keys made of another of its morphs, of a material and of the sun, are there when the file is edited again',
   async run({ page, url, a11y, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -613,13 +613,14 @@ export const sceneEverything: Flow = {
     await editor.getByRole('button', { name: 'Easing: Linear', exact: true }).click();
     await page.getByRole('menuitemcheckbox', { name: 'Ease in and out', exact: true }).click();
     await editor.getByRole('button', { name: 'Easing: Ease in and out', exact: true }).waitFor();
-    // A material and the sun are keyed by the mark beside a value
+    // A morph target of its own, a material and the sun are keyed by the mark beside a value
+    await (await panel('Object')).getByRole('button', { name: 'Add a key for Blink', exact: true }).click();
     await select('Table');
     await (await panel('Material')).getByRole('button', { name: 'Add a key for Metallic', exact: true }).click();
     await (await panel('Light')).getByRole('button', { name: 'Add a key for Sun brightness', exact: true }).click();
     await pane.getByRole('button', { name: 'Done editing' }).click();
     await edit();
-    await editor.getByRole('button', { name: 'Easing: Ease in and out', exact: true }).waitFor();
+    await (await panel('Object')).getByRole('button', { name: 'Remove the key for Blink', exact: true }).waitFor();
     await select('Table');
     await (await panel('Material')).getByRole('button', { name: 'Remove the key for Metallic', exact: true }).waitFor();
     await (await panel('Light')).getByRole('button', { name: 'Remove the key for Sun brightness', exact: true }).waitFor();

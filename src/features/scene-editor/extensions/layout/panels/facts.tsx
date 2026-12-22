@@ -52,7 +52,7 @@ export function TrackRows({ state, of }: { state: SceneState; of: (target: Track
   return (
     <Section title={t('mode.animation')}>
       {tracks.map(({ clip, track }, i) => (
-        <ShownRow key={i} label={targetName(track.target)} value={t('anim.track', { clip, easing: formatList(easesOf(track).map((e) => t(EASE_NAMES[e]))), n: formatNumber(track.keys.length) })} />
+        <ShownRow key={i} label={targetName(track.target, state)} value={t('anim.track', { clip, easing: formatList(easesOf(track).map((e) => t(EASE_NAMES[e]))), n: formatNumber(track.keys.length) })} />
       ))}
     </Section>
   );

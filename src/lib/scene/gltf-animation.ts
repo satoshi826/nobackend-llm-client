@@ -21,9 +21,10 @@
 // with a rotation channel of its node's, sampled at every frame; a file without them has its node's turning read as
 // the sun's azimuth and elevation.
 // A material's values and a light's (the sun's colour and intensity among them) are channels of KHR_animation_pointer
-// (gltf-pointer.ts). The base colour and the opacity are one value there: where the editor has keys for one or both,
-// the sampler's extras `parts: { baseColor | opacity: { times, easing } }` say which are whose; a file without them
-// has both, but for one that stays what it is without the clip. A light that several nodes hold is animated for all of them.
+// (gltf-pointer.ts). The base colour and the opacity are one value there, as an object's morph weights are one channel:
+// the sampler's extras `parts: { baseColor | opacity | (a morph target's place): { times?, easing? } }` say which keys
+// are whose (times: at every one where missing; easing: linear where missing). A file without them has a key of each
+// at each, but for those that stay what they are without the clip. A light that several nodes hold is animated for all of them.
 // The scene's extras `animation: { fps, active }` give the frame rate (24 where missing) and the clip shown.
 // glTF has no animation without a channel, which a clip of nothing but a sun that is off would be: the scene's extras
 // `animation.unplayed: [{ at, name, extras }]` hold it, at its place among the clips, extras as the animation's would be.
@@ -31,7 +32,7 @@
 import { Material, Node, type Accessor, type Animation, type AnimationSampler, type Document, type GLTF, type Property } from '@gltf-transform/core';
 import { Light } from '@gltf-transform/extensions';
 import { fieldsOf, finiteOf, isOneOf, listOf } from '../parse';
-import { activeClip, cubicOf, isObjectTarget, pose, samplerOf, valueAt } from './animation';
+import { activeClip, cubicOf, isObjectTarget, pose, samplerOf, targetKey, valueAt, valueOf } from './animation';
 import { pointAt, pointed } from './gltf-keep';
 import { BASE_COLOR, inDegrees, lightPathAt, lightPointer, materialPathAt, materialPointer } from './gltf-pointer';
 import {
@@ -39,6 +40,8 @@ import {
   EASES,
   EMPTY_ANIMATION,
   LIGHT_PATHS,
+  morphAt,
+  morphPath,
   NODE_PATHS,
   SUN_PATHS,
   sunDirection,
@@ -57,7 +60,7 @@ import {
   type Vec3
 } from './model';
 
-const isNodePath = (p: unknown): p is NodePath => isOneOf(NODE_PATHS, p);
+const isNodePath = (p: unknown): p is NodePath | 'weights' => p === 'weights' || isOneOf(NODE_PATHS, p);
 
 const isEase = (v: unknown): v is Ease => v === 'spline' || isOneOf(EASES, v);
 
@@ -179,15 +182,34 @@ const scaled = (keys: readonly Key[], by: number): Key[] => {
 const numbersOf = (keys: readonly SplineKey[], a: number, b: number): SplineKey[] =>
   keys.map((k) => ({ time: k.time, value: k.value.slice(a, b), tangents: { in: k.tangents.in.slice(a, b), out: k.tangents.out.slice(a, b) } }));
 
-/** The base colour's keys as those of the colour and of the opacity: as the extras `parts` say, where the numbers bear it out */
-function colourTracks(material: string, sampler: AnimationSampler, keys: readonly SplineKey[], still: MaterialValues): Track[] {
-  const parts = sampler.getExtras().parts;
-  return (['baseColor', 'opacity'] as const).flatMap((path): Track[] => {
-    const target = { material, path };
-    const own = path === 'opacity' ? numbersOf(keys, 3, 4) : numbersOf(keys, 0, 3);
-    const all: Track = { target, keys: easedBy(sampler, own, undefined, false) };
-    const said = fieldsOf(fieldsOf(parts)[path]);
-    const times = listOf(said.times).flatMap((t) => finiteOf(t) ?? []);
+/** A value of the editor's that is some of a channel's numbers: from `from` up to `to`, and what they are without the clip */
+interface Part {
+  /** What the sampler's extras `parts` call it */
+  name: string;
+  target: TrackTarget;
+  from: number;
+  to: number;
+  still: readonly number[];
+}
+
+/** The base colour's parts: the colour and the opacity */
+const colourParts = (material: string, { baseColor, opacity }: Pick<MaterialValues, 'baseColor' | 'opacity'>): Part[] => [
+  { name: 'baseColor', target: { material, path: 'baseColor' }, from: 0, to: 3, still: baseColor },
+  { name: 'opacity', target: { material, path: 'opacity' }, from: 3, to: 4, still: [opacity] }
+];
+/** The parts of a node's weights: each morph target's */
+const morphParts = (object: string, weights: readonly number[]): Part[] => weights.map((w, i) => ({ name: String(i), target: { object, path: morphPath(i) }, from: i, to: i + 1, still: [w] }));
+
+/** A channel's keys as those of its parts: as the extras `parts` say, where the numbers bear it out; else at each of its keys, for those it changes */
+function partTracks(of: readonly Part[], sampler: AnimationSampler, keys: readonly SplineKey[]): Track[] {
+  const { parts, easing: whole } = sampler.getExtras();
+  const read = of.map(({ name, target, from, to, still }) => {
+    const own = numbersOf(keys, from, to);
+    const all: Track = { target, keys: easedBy(sampler, own, whole, false) };
+    const word = fieldsOf(parts)[name];
+    const said = fieldsOf(word);
+    // Without times, it has a key wherever the channel has
+    const times = word === undefined ? [] : said.times === undefined ? own.map((k) => k.time) : listOf(said.times).flatMap((t) => finiteOf(t) ?? []);
     const chosen = own.filter((k) => times.some((t) => Math.abs(t - k.time) < 1e-5));
     // Of two keys that close, the first holds a step up to the second
     const kept = chosen.filter((k, i) => (chosen[i + 1]?.time ?? Infinity) - k.time > 1e-5);
@@ -196,12 +218,30 @@ function colourTracks(material: string, sampler: AnimationSampler, keys: readonl
       const track: Track = { target, keys: kept.map((k, i) => ({ ...k, ease: isEase(easing[i]) ? easing[i] : 'linear' })) };
       const checked = own.flatMap(({ time }, i) => [time, (time + (own[i + 1]?.time ?? time)) / 2]).filter((t) => !own.some((k) => k.time > t && k.time - t < 1e-5));
       const [was, now] = [checked.map((t) => valueAt(all, t)), checked.map((t) => valueAt(track, t))];
-      if (was.every((v, i) => v.every((x, k) => Math.abs(x - (now[i]?.[k] ?? 0)) < 1e-4))) return [track.keys.some((k) => k.ease === 'spline') ? track : { target, keys: track.keys.map(({ time, value, ease }) => ({ time, value, ease })) }];
+      if (was.every((v, i) => v.every((x, k) => Math.abs(x - (now[i]?.[k] ?? 0)) < 1e-4)))
+        return { track: track.keys.some((k) => k.ease === 'spline') ? track : { target, keys: track.keys.map(({ time, value, ease }) => ({ time, value, ease })) }, stays: false };
     }
-    const rest = path === 'opacity' ? [still.opacity] : still.baseColor;
-    const stays = own.every((k) => [k.tangents.in, k.tangents.out].every(isFlat) && k.value.every((v, i) => Math.abs(v - (rest[i] ?? 0)) < 1e-6));
-    return stays ? [] : [all];
+    return { track: all, stays: own.every((k) => [k.tangents.in, k.tangents.out].every(isFlat) && k.value.every((v, i) => Math.abs(v - (still[i] ?? 0)) < 1e-6)) };
   });
+  const moving = read.filter((x) => !x.stays);
+  // One that changes nothing is there all the same
+  return (moving.length > 0 ? moving : read).map((x) => x.track);
+}
+
+/** The keys of a channel's parts as the channel's, `extras` saying which are whose; a part without keys stays as it is */
+function partKeys(of: readonly Part[], keysOf: (part: Part) => readonly Key[] | undefined): { interpolation: ReturnType<typeof samplerOf>; keys: SplineKey[]; extras: Record<string, unknown> } {
+  const start = Math.min(...of.map((part) => keysOf(part)?.[0]?.time ?? Infinity));
+  const all = of.map((part) => {
+    const keys = keysOf(part) ?? [{ time: start, value: part.still, ease: 'linear' as const }];
+    return { name: part.name, keys, own: keysOf(part) !== undefined, way: samplerOf(keys) };
+  });
+  const linear = all.every((x) => x.keys.length < 2 || x.way === 'LINEAR');
+  const keys = sideBySide(all.map((x) => splined(x.keys, false)));
+  const everywhere = (own: readonly Key[]) => own.length === keys.length && own.every((k, i) => Math.fround(k.time) === keys[i]?.time);
+  const parts = Object.fromEntries(
+    all.filter((x) => x.own).map((x) => [x.name, { ...(everywhere(x.keys) ? {} : { times: x.keys.map((k) => k.time) }), ...(x.keys.every((k) => k.ease === 'linear') ? {} : { easing: x.keys.map((k) => k.ease) }) }])
+  );
+  return { interpolation: linear ? 'LINEAR' : 'CUBICSPLINE', keys, extras: { parts } };
 }
 
 /** A track kept in the animation's extras (of the camera, the sun): its keys as written there, each of `wide` numbers */
@@ -332,8 +372,8 @@ function sunFromNode(turn: Track, still: SunState): Track[] {
 }
 
 export interface AnimationReading {
-  /** The object id of a node, if it is an object */
-  objectOf(node: Node): string | undefined;
+  /** The object a node is, if it is one: its id, and how much of each morph target it has */
+  objectOf(node: Node): { id: string; weights: readonly number[] } | undefined;
   /** A material's id, and its values */
   materialOf(material: Material): { id: string; values: MaterialValues } | undefined;
   /** The editor's camera node, and how far ahead its target is */
@@ -362,7 +402,7 @@ export function readAnimation(doc: Document, sceneExtras: unknown, reading: Anim
       const material = reading.materialOf(of);
       const at = materialPathAt(path);
       if (!material || !at) return [];
-      if (path === BASE_COLOR) return wide === 4 ? colourTracks(material.id, sampler, sample, material.values) : [];
+      if (path === BASE_COLOR) return wide === 4 ? partTracks(colourParts(material.id, material.values), sampler, sample) : [];
       const target: TrackTarget = { material: material.id, path: at };
       return [{ target, keys: keysIn(at) }];
     }
@@ -370,7 +410,7 @@ export function readAnimation(doc: Document, sceneExtras: unknown, reading: Anim
     if (!of || !at || wide !== (at === 'color' ? 3 : 1)) return [];
     return holdersOf(of).flatMap((node): Track[] => {
       const object = reading.objectOf(node);
-      if (object) return [{ target: { object, path: `light.${at}` }, keys: keysIn(at) }];
+      if (object) return [{ target: { object: object.id, path: `light.${at}` }, keys: keysIn(at) }];
       return node === reading.sun?.node && (at === 'color' || at === 'intensity') ? [{ target: { sun: at }, keys: keysIn(at) }] : [];
     });
   };
@@ -400,9 +440,15 @@ export function readAnimation(doc: Document, sceneExtras: unknown, reading: Anim
         else unknown();
         continue;
       }
-      const keys = easedBy(sampler, sample, sampler.getExtras().easing, path === 'rotation');
       const object = reading.objectOf(node);
-      if (object) tracks.push({ target: { object, path }, keys });
+      if (path === 'weights') {
+        const weights = object?.weights ?? [];
+        if (object && weights.length > 0 && weights.length === sample[0]?.value.length) tracks.push(...partTracks(morphParts(object.id, weights), sampler, sample));
+        else unknown();
+        continue;
+      }
+      const keys = easedBy(sampler, sample, sampler.getExtras().easing, path === 'rotation');
+      if (object) tracks.push({ target: { object: object.id, path }, keys });
       // Read as the motion of a node with no id: only valueAt reads these, which turns a rotation by the shortest turn
       else if (node === reading.camera?.node && (path === 'translation' || path === 'rotation')) cameraNode[path] = { target: { object: '', path }, keys };
       else if (node === reading.sun?.node && path === 'rotation') sunNode = { target: { object: '', path }, keys };
@@ -466,8 +512,8 @@ export interface AnimationWriting {
   sun?: { node: Node; rotation(sun: SunState): number[] };
 }
 
-/** Two tracks' keys as those of one value, the first's numbers and then the second's, wherever either has a key */
-function sideBySide(a: readonly SplineKey[], b: readonly SplineKey[]): SplineKey[] {
+/** Tracks' keys as those of one value, their numbers in a row, wherever one of them has a key */
+function sideBySide(tracks: readonly (readonly SplineKey[])[]): SplineKey[] {
   /** A spline's own key at a time: one there, else one put in without changing the curve; past an end it stands */
   const keyAt = (keys: readonly SplineKey[], time: number): SplineKey => {
     const at = keys.findLastIndex((k) => k.time <= time);
@@ -487,15 +533,15 @@ function sideBySide(a: readonly SplineKey[], b: readonly SplineKey[]): SplineKey
     });
     return { time, value, tangents: { in: slope, out: slope } };
   };
-  const times = [...new Set([...a, ...b].map((k) => k.time))].sort((x, y) => x - y);
+  const times = [...new Set(tracks.flatMap((keys) => keys.map((k) => k.time)))].sort((x, y) => x - y);
   return times.map((time) => {
-    const [x, y] = [keyAt(a, time), keyAt(b, time)];
-    return { time, value: [...x.value, ...y.value], tangents: { in: [...x.tangents.in, ...y.tangents.in], out: [...x.tangents.out, ...y.tangents.out] } };
+    const at = tracks.map((keys) => keyAt(keys, time));
+    return { time, value: at.flatMap((k) => k.value), tangents: { in: at.flatMap((k) => k.tangents.in), out: at.flatMap((k) => k.tangents.out) } };
   });
 }
 
 /** What a channel animates in the document: a value of a node's, or what a pointer names from a thing on */
-type Aim = { node: Node; path: NodePath } | { of: Property; pointer: string };
+type Aim = { node: Node; path: NodePath | 'weights' } | { of: Property; pointer: string };
 
 /** A clip without a channel, in the scene's extras */
 export interface Unplayed {
@@ -546,7 +592,15 @@ export function writeAnimation(doc: Document, state: SceneState, writing: Animat
       add(aim, interpolation, interpolation === 'CUBICSPLINE' ? splined(keys, 'node' in aim && aim.path === 'rotation') : keys, easingOf(keys, interpolation) ?? {});
     };
     const kept: Record<'camera' | 'sun', Record<string, unknown>> = { camera: {}, sun: {} };
-    const colours = new Map<string, Partial<Record<'baseColor' | 'opacity', readonly Key[]>>>();
+    const keysOf = new Map(clip.tracks.flatMap((t) => (t.keys.length > 0 ? [[targetKey(t.target), t.keys]] : [])));
+    const shared = new Set<Property>();
+    /** The one channel of the parts of `of`'s value, where the first of their tracks is */
+    const whole = (of: Property, aim: Aim, parts: readonly Part[]) => {
+      if (shared.has(of)) return;
+      shared.add(of);
+      const { interpolation, keys, extras } = partKeys(parts, (part) => keysOf.get(targetKey(part.target)));
+      add(aim, interpolation, keys, extras);
+    };
     const animated: { of: Property; pointer: string }[] = [];
     for (const track of clip.tracks) {
       const { target, keys } = track;
@@ -562,29 +616,20 @@ export function writeAnimation(doc: Document, state: SceneState, writing: Animat
       else if ('sun' in target) kept.sun[target.sun] = forExtras(track);
       else if ('material' in target) {
         const material = writing.materialOf(target.material);
-        if (!material) continue;
+        const still = state.materials[target.material];
+        if (!material || !still) continue;
         const { path } = target;
         const pointer = materialPointer(path);
-        if (path === 'baseColor' || path === 'opacity') colours.set(target.material, { ...colours.get(target.material), [path]: keys });
+        if (path === 'baseColor' || path === 'opacity') whole(material, { of: material, pointer: BASE_COLOR }, colourParts(target.material, still));
         else if (pointer) channel({ of: material, pointer }, scaled(keys, 1 / inDegrees(path)));
+      } else if (morphAt(target.path) !== undefined) {
+        const [node, still] = [writing.nodeOf(target.object), state.objects[target.object]];
+        if (node && still && valueOf(state, target)) whole(node, { node, path: 'weights' }, morphParts(target.object, still.weights));
       } else {
         const node = writing.nodeOf(target.object);
         const path = NODE_PATHS.find((p) => p === target.path);
         if (node && path) channel({ node, path }, keys);
       }
-    }
-    for (const [id, { baseColor, opacity }] of colours) {
-      const [material, still] = [writing.materialOf(id), state.materials[id]];
-      if (!material || !still) continue;
-      const stands = (value: readonly number[]): Key[] => [{ time: (baseColor ?? opacity)?.[0]?.time ?? 0, value, ease: 'linear' }];
-      const both = [baseColor ?? stands(still.baseColor), opacity ?? stands([still.opacity])].map((keys) => ({ interpolation: samplerOf(keys), keys }));
-      const ways = new Set(both.filter((x) => x.keys.length > 1).map((x) => x.interpolation));
-      const [way = 'LINEAR'] = ways;
-      const plain = ways.size < 2 && way === 'LINEAR';
-      const [a = [], b = []] = both.map((x) => splined(x.keys, false));
-      const said = (keys: readonly Key[] | undefined) => keys && { times: keys.map((k) => k.time), easing: keys.map((k) => k.ease) };
-      const parts = Object.fromEntries(Object.entries({ baseColor: said(baseColor), opacity: said(opacity) }).filter(([, v]) => v));
-      add({ of: material, pointer: BASE_COLOR }, plain ? 'LINEAR' : 'CUBICSPLINE', sideBySide(a, b), { parts });
     }
     // The motion of the camera and the sun as every reader plays it, a key at each frame
     const frames = Math.max(1, Math.round(clip.length * fps));

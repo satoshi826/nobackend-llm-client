@@ -5,7 +5,7 @@ import { ColorField, NumberField, PropRow, Section, Vec3Field } from '../../../.
 import { Switch } from '../../../../../components/settings/settings-ui';
 import { formatList, formatNumber } from '../../../../../lib/i18n';
 import { hexOf, linearOf } from '../../../../../lib/scene/color';
-import { focalLength, reachable, type LensValues, type LightPath, type LightValues, type SceneObject, type SceneState, type Vec3 } from '../../../../../lib/scene/model';
+import { focalLength, morphPath, reachable, type LensValues, type LightPath, type LightValues, type SceneObject, type SceneState, type Vec3 } from '../../../../../lib/scene/model';
 import type { Editor } from '../../../core/editor';
 import { t } from '../../../texts';
 import { ICONS } from '../../../icons';
@@ -59,7 +59,7 @@ export function ObjectPanel({ editor }: { editor: Editor }) {
       {object.weights.length > 0 && (
         <Section key={`${id}:morph`} title={t('morph')} defaultOpen={object.weights.some((w) => w !== 0)}>
           {object.weights.map((w, i) => (
-            <PropRow key={i} label={object.morphs[i] ?? String(i)} mark={i === 0 ? <ModeMark editor={editor} target={{ object: id, path: 'weights' }} /> : undefined}>
+            <PropRow key={i} label={object.morphs[i] ?? String(i)} mark={<ModeMark editor={editor} target={{ object: id, path: morphPath(i) }} />}>
               <NumberField label={object.morphs[i] ?? String(i)} value={w} min={Math.min(0, w)} max={Math.max(1, w)} format={two} onChange={(v) => set({ weights: object.weights.map((x, k) => (k === i ? v : x)) }, `weight.${i}`)} />
             </PropRow>
           ))}

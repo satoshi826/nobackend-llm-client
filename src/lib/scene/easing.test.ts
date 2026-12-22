@@ -81,14 +81,14 @@ describe('easing', () => {
     const chosen = withTracks(state, [
       { target: { object, path: 'translation' }, keys: keysOf(PLACES, places) },
       { target: { object, path: 'rotation' }, keys: keysOf(TURNS, turns) },
-      { target: { object, path: 'weights' }, keys: keysOf([[0], [1], [0.2]], ['out', 'step', 'step']) }
+      { target: { object, path: 'morph.0' }, keys: keysOf([[0], [1], [0.2]], ['out', 'step', 'step']) }
     ]);
     const bytes = await save(chosen);
     await agrees(chosen, object, bytes, 3.5);
     const doc = await io.readBinary(bytes);
     expect(doc.getRoot().listAnimations()[0]?.listSamplers().map((s) => s.getInterpolation())).toEqual(['CUBICSPLINE', 'CUBICSPLINE', 'CUBICSPLINE']);
     const back = await opened(bytes, 'b');
-    expect(easing(back.state)).toEqual({ translation: places, rotation: turns, weights: ['out', 'step', 'step'] });
+    expect(easing(back.state)).toEqual({ translation: places, rotation: turns, 'morph.0': ['out', 'step', 'step'] });
     expect(tracksOf(back.state).map((t) => t.keys.length)).toEqual([6, 6, 3]);
     await agrees(back.state, back.object, bytes, 3.5);
     // And again, with a change: nothing piles up
@@ -97,7 +97,7 @@ describe('easing', () => {
     expect(easing(again.state)).toEqual(easing(back.state));
     // Another tool that keeps no extras loses only what the tangents cannot say
     doc.getRoot().listAnimations()[0]?.listSamplers().forEach((s) => s.setExtras({}));
-    expect(easing((await opened(await io.writeBinary(doc), 'd')).state)).toEqual({ translation: ['in', 'inOut', 'step', 'linear', 'inOut', 'inOut'], rotation: ['linear', 'in', 'step', 'out', 'inOut', 'inOut'], weights: ['out', 'step', 'step'] });
+    expect(easing((await opened(await io.writeBinary(doc), 'd')).state)).toEqual({ translation: ['in', 'inOut', 'step', 'linear', 'inOut', 'inOut'], rotation: ['linear', 'in', 'step', 'out', 'inOut', 'inOut'], 'morph.0': ['out', 'step', 'step'] });
   });
 
   it.each(EASES)('all %s, reads back so, on frames whose times are no whole 32-bit numbers', async (ease) => {

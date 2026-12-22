@@ -263,12 +263,17 @@ export interface RenderSettings {
 }
 
 /** The values of an object's node a track animates (a glTF channel's path) */
-export const NODE_PATHS = ['translation', 'rotation', 'scale', 'weights'] as const;
+export const NODE_PATHS = ['translation', 'rotation', 'scale'] as const;
 export type NodePath = (typeof NODE_PATHS)[number];
 /** An object's light's (LightValues) */
 export const LIGHT_PATHS = ['color', 'intensity', 'range', 'innerCone', 'outerCone'] as const;
 export type LightPath = (typeof LIGHT_PATHS)[number];
-export type ObjectPath = NodePath | `light.${LightPath}`;
+/** How much of one of its morph targets, by the target's place */
+export type MorphPath = `morph.${number}`;
+export const morphPath = (i: number): MorphPath => `morph.${i}`;
+/** The place of the morph target a path names; undefined for another path */
+export const morphAt = (path: string): number | undefined => (path.startsWith('morph.') ? Number(path.slice('morph.'.length)) : undefined);
+export type ObjectPath = NodePath | MorphPath | `light.${LightPath}`;
 /** A material's (MaterialValues) */
 export const MATERIAL_PATHS = [
   'baseColor', 'metallic', 'roughness', 'transmission', 'ior', 'thickness', 'attenuationColor', 'attenuationDistance', 'dispersion', 'clearcoat', 'clearcoatRoughness', 'sheenColor', 'sheenRoughness',
@@ -289,7 +294,7 @@ export type CameraPath = (typeof CAMERA_PATHS)[number];
 /** What a track animates: a value of an object, a material, the shot's camera or the sun */
 export type TrackTarget = { object: string; path: ObjectPath } | { material: string; path: MaterialPath } | { camera: CameraPath } | { sun: SunPath };
 
-/** The value at a time: a vector (a rotation as a quaternion; the weights of every morph target), or one number in a list of one */
+/** The value at a time: a vector (a rotation as a quaternion), or one number in a list of one */
 export interface Key {
   /** Seconds from the clip's start */
   time: number;

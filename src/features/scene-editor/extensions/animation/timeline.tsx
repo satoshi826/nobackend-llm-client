@@ -13,7 +13,7 @@ import { NumberField } from '../../../../components/ui/dense';
 import { Switch } from '../../../../components/settings/settings-ui';
 import { formatList, formatNumber } from '../../../../lib/i18n';
 import { activeClip, easedKeys, isObjectTarget, keyed, keysAt, keyTimes, movedKeys, targetKey, withClip, withoutKeys, type KeyRef } from '../../../../lib/scene/animation';
-import { EASES, easesOf, materialsUnder, reachable, type Clip, type Ease, type OtherTrack, type SceneState, type Track, type TrackTarget } from '../../../../lib/scene/model';
+import { EASES, easesOf, materialsUnder, morphAt, reachable, type Clip, type Ease, type OtherTrack, type SceneState, type Track, type TrackTarget } from '../../../../lib/scene/model';
 import type { Editor, IconSpec, ModeView } from '../../core/editor';
 import { ICONS } from '../../icons';
 import { EASE_ICONS, EASE_NAMES, targetName } from '../../labels';
@@ -524,10 +524,19 @@ function TimelineDock({ editor }: { editor: Editor }) {
   );
 }
 
+/** The most morph targets an object's rows show from the start */
+const MORPHS_OPEN = 8;
+
 function GroupRows({ timeline, group, x, perFrame, scrub }: { timeline: Timeline; group: Group; x: (time: number) => number; perFrame: number; scrub: { onPointerDown: (e: PointerEvent) => void } }) {
   const { store } = timeline.editor;
   const chosen = group.object !== undefined && store.selection.value.ids.includes(group.object);
   const row = 'relative h-6 border-b border-line/50 pointer-coarse:h-8';
+  // Morph targets are often many: under a row of their own, which folds them
+  const morphs = group.tracks.filter((tr) => 'object' in tr.target && morphAt(tr.target.path) !== undefined);
+  const [unfolded, setUnfolded] = useState<boolean | null>(null);
+  const open = unfolded ?? morphs.length <= MORPHS_OPEN;
+  const of = (tracks: readonly Track[], under = false) =>
+    tracks.map((track) => <TrackRow key={targetKey(track.target)} timeline={timeline} track={track} group={group.name} x={x} perFrame={perFrame} scrub={scrub} row={row} under={under} />);
   return (
     <>
       <button
@@ -541,9 +550,16 @@ function GroupRows({ timeline, group, x, perFrame, scrub }: { timeline: Timeline
       <div class={cx(row, 'cursor-ew-resize touch-none')} {...scrub}>
         <Lane timeline={timeline} tracks={group.tracks} name={group.name} x={x} perFrame={perFrame} strong />
       </div>
-      {group.tracks.map((track) => (
-        <TrackRow key={targetKey(track.target)} timeline={timeline} track={track} group={group.name} x={x} perFrame={perFrame} scrub={scrub} row={row} />
-      ))}
+      {of(group.tracks.filter((tr) => !morphs.includes(tr)))}
+      {morphs.length > 1 && (
+        <>
+          <TrackName name={t('anim.morph')} eases={[...new Set(morphs.flatMap(easesOf))]} open={open} onToggle={() => setUnfolded(!open)} />
+          <div class={cx(row, 'cursor-ew-resize touch-none')} {...scrub}>
+            <Lane timeline={timeline} tracks={morphs} name={`${group.name}・${t('anim.morph')}`} x={x} perFrame={perFrame} />
+          </div>
+        </>
+      )}
+      {(morphs.length === 1 || open) && of(morphs, morphs.length > 1)}
       {group.others.map((other, i) => (
         <Fragment key={i}>
           <TrackName name={other.path} eases={[other.interpolation]} />
@@ -564,15 +580,24 @@ function GroupRows({ timeline, group, x, perFrame, scrub }: { timeline: Timeline
   );
 }
 
-/** A track's name, and how it goes from key to key: a curve, or that its keys differ (each says its own) */
-function TrackName({ name, eases }: { name: string; eases: readonly Ease[] }) {
+/** A track's name, and how it goes from key to key: a curve, or that its keys differ (each says its own). onToggle: a row that folds those under it */
+function TrackName({ name, eases, under, open = false, onToggle }: { name: string; eases: readonly Ease[]; under?: boolean; open?: boolean; onToggle?: () => void }) {
   const [ease] = eases;
   const names = formatList(eases.map((e) => t(EASE_NAMES[e])));
   return (
-    <span class="flex h-6 min-w-0 items-center gap-1.5 border-b border-line/50 pr-2 pl-7 text-xs text-muted pointer-coarse:h-8">
-      <span class="min-w-0 flex-1 truncate" data-tip={name}>
-        {name}
-      </span>
+    <span class={cx('flex h-6 min-w-0 items-center gap-1.5 border-b border-line/50 pr-2 text-xs text-muted pointer-coarse:h-8', under ? 'pl-10' : 'pl-7')}>
+      {onToggle ? (
+        <button type="button" aria-expanded={open} class="flex h-full min-w-0 flex-1 items-center gap-1 text-left hover:text-ink" onClick={onToggle}>
+          <span class="truncate" data-tip={name}>
+            {name}
+          </span>
+          <Chevron open={open} />
+        </button>
+      ) : (
+        <span class="min-w-0 flex-1 truncate" data-tip={name}>
+          {name}
+        </span>
+      )}
       <span class="shrink-0 text-[11px] text-faint" role="img" aria-label={names} data-tip={names}>
         {eases.length > 1 ? t('anim.mixed') : ease && <CommandIcon icon={EASE_ICONS[ease]} class="size-3.5" />}
       </span>
@@ -580,11 +605,11 @@ function TrackName({ name, eases }: { name: string; eases: readonly Ease[] }) {
   );
 }
 
-function TrackRow({ timeline, track, group, x, perFrame, scrub, row }: { timeline: Timeline; track: Track; group: string; x: (time: number) => number; perFrame: number; scrub: { onPointerDown: (e: PointerEvent) => void }; row: string }) {
-  const name = targetName(track.target);
+function TrackRow({ timeline, track, group, x, perFrame, scrub, row, under }: { timeline: Timeline; track: Track; group: string; x: (time: number) => number; perFrame: number; scrub: { onPointerDown: (e: PointerEvent) => void }; row: string; under: boolean }) {
+  const name = targetName(track.target, timeline.editor.store.scene.value);
   return (
     <>
-      <TrackName name={name} eases={easesOf(track)} />
+      <TrackName name={name} eases={easesOf(track)} under={under} />
       <div class={cx(row, 'cursor-ew-resize touch-none')} {...scrub}>
         <Lane timeline={timeline} tracks={[track]} name={`${group}・${name}`} x={x} perFrame={perFrame} />
       </div>
@@ -642,7 +667,7 @@ function KeyMark({ editor, target }: { editor: Editor; target: TrackTarget }) {
   const time = timeline.snap(store.time.value);
   const track = timeline.clip?.tracks.find((tr) => targetKey(tr.target) === targetKey(target));
   const here = track?.keys.some((k) => Math.abs(k.time - time) < SAME) ?? false;
-  const name = targetName(target);
+  const name = targetName(target, store.scene.value);
   return (
     <IconButton
       size="dense"

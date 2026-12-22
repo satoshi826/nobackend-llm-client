@@ -6,6 +6,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { shownPath } from '../../state/conversations';
 import { messageToSee } from '../../state/ui';
 import { isSuggesting } from '../../state/suggestions';
+import { GoOnAsk } from './TaskCard';
 import { MessageItem } from './MessageItem';
 import { Bone, BoneLines, Placeholder, ScrollArea } from '../ui';
 import { t } from './messages';
@@ -128,6 +129,7 @@ export function MessageList({ inert }: { inert?: boolean }) {
         {path.slice(from).map((m, i, shown) => (
           <MessageItem key={m.id} m={m} isLast={i === shown.length - 1} />
         ))}
+        <GoOnAsk />
       </div>
       </ScrollArea.Provider>
     </div>

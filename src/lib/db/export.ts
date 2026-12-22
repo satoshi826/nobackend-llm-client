@@ -315,6 +315,7 @@ function cleanCompaction(x: unknown): MessageRecord['compaction'] {
 }
 
 const ROLES = ['user', 'assistant', 'system'] as const;
+const WAKES = ['pressed', 'itself'] as const;
 
 /** A message of one of the conversations brought in */
 function cleanMessage(m: unknown, conversationIds: ReadonlySet<string>): MessageRecord | undefined {
@@ -335,6 +336,8 @@ function cleanMessage(m: unknown, conversationIds: ReadonlySet<string>): Message
     status: 'done',
     meta: cleanMeta(m.meta),
     compaction,
+    // Without its notices: a file's text is not the app's word
+    ...(m.role === 'user' && isOneOf(WAKES, m.wake) ? { wake: m.wake } : {}),
     skills: Array.isArray(m.skills) ? m.skills.flatMap((s: unknown) => (isRecord(s) && typeof s.name === 'string' && typeof s.body === 'string' ? [{ name: s.name, body: s.body }] : [])) : undefined,
     attachments: cleanAttachments(m.attachments),
     pointed: cleanPointed(m.pointed)

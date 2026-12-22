@@ -18,6 +18,7 @@ import { copyText } from '../clipboard';
 import { composerFocus, heldEdit, openModelPicker } from '../../state/ui';
 import { setDraftText } from '../../state/drafts';
 import { Markdown } from '../Markdown';
+import { WentOn } from './TaskCard';
 import { ToolCallCard } from './ToolCallCard';
 import { assistantExtras, toolViewFor, userMessageExtras } from '../extensions';
 import { pendingApprovals } from '../../state/approvals';
@@ -513,7 +514,7 @@ export const MessageItem = memo(function MessageItem({ m: stored, isLast }: { m:
   if (m.compaction) return <CompactionDivider m={m} c={m.compaction} />;
   return (
     <div class={cx('py-3', Date.now() - m.createdAt < 4000 && 'rise')} data-message-id={m.id}>
-      {m.role === 'user' ? <UserMessage m={m} /> : <AssistantMessage m={m} last={isLast} />}
+      {m.wake ? <WentOn m={m} /> : m.role === 'user' ? <UserMessage m={m} /> : <AssistantMessage m={m} last={isLast} />}
       {isLast && m.role === 'assistant' && m.status !== 'streaming' && <Suggestions m={m} />}
     </div>
   );

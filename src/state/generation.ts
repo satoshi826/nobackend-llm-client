@@ -33,7 +33,7 @@ import { laterDataLoaded } from './lifecycle';
 
 // ---- Sending and generation ----
 /** If the connection cannot be used now (removed, turned off, or locked), open settings and return false */
-function ensureKey(providerId: string): boolean {
+export function ensureKey(providerId: string): boolean {
   if (accountInUse(providerId)) return true;
   openSettings('connections');
   showToast(t('gen.notInUse', { name: providerById(providerId)?.name ?? providerId }), 'error');
@@ -84,7 +84,7 @@ export async function sendMessage(chat: Conversation, text: string, extras: Send
     await saveMessage(user);
   } catch (e) {
     endRun(cur.id);
-    showToast(storageFull(e) ? t('gen.storageFull') : t('gen.notSaved', { message: messageOf(e) }), 'error');
+    notSaved(e);
     return false;
   }
   void generateReply(conv.id, user.id, run);
@@ -94,8 +94,11 @@ export async function sendMessage(chat: Conversation, text: string, extras: Send
 /** The browser refused to store more (Dexie passes the browser's error on, or wraps it) */
 const storageFull = (e: unknown): boolean => isRecord(e) && (e.name === 'QuotaExceededError' || (isRecord(e.inner) && e.inner.name === 'QuotaExceededError'));
 
+/** Say that a message could not be saved */
+export const notSaved = (e: unknown) => showToast(storageFull(e) ? t('gen.storageFull') : t('gen.notSaved', { message: messageOf(e) }), 'error');
+
 /** Generate an assistant answer as a child of parentUserId (also used for regeneration), in the conversation's run (none: another answer is being made) */
-async function generateReply(convId: string, parentUserId: string, run = beginRun(convId)) {
+export async function generateReply(convId: string, parentUserId: string, run = beginRun(convId)) {
   if (!run) return;
   cancelSuggestions(convId);
   let final: MessageRecord | undefined;

@@ -3,6 +3,7 @@
 import { useState } from 'preact/hooks';
 import { saveSettings, settings, textSettings } from '../../state/settings';
 import { canNotify, setNotifications } from '../../state/attention';
+import { MOST_BY_ITSELF } from '../../state/go-on';
 import { keepAliveOffered } from '../../state/keep-alive';
 import { formatNumber } from '../../lib/i18n';
 import { Select, TextArea, TextField } from '../ui';
@@ -63,6 +64,7 @@ export function ChatTab() {
             </Select>
           }
         />
+        <ToggleRow checked={s.goOnAfterTasks} onChange={(v) => saveSettings({ goOnAfterTasks: v })} label={t('chat.goOn')} hint={t('chat.goOnHint')} help={t('chat.goOnHelp', { n: formatNumber(MOST_BY_ITSELF) })} />
       </Group>
 
       <Group title={t('chat.suggestions')}>

@@ -125,6 +125,7 @@ export async function diagnosticsText(): Promise<string> {
     `Temperature: ${s.temperature ?? 'default'}`,
     `Reply suggestions: ${yes(s.replySuggestions)} (${s.suggestionCount})`,
     `Keep answering in the background: ${yes(s.keepAnswering)}`,
+    `Go on after tasks: ${yes(s.goOnAfterTasks)}`,
     `Tool permissions: ${Object.entries(s.toolPermissions).map(([k, x]) => `${k}=${x}`).join(', ') || 'default'}`,
     `Provider switches: ${JSON.stringify(s.providerSettings)}`
   );

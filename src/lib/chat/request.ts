@@ -141,7 +141,7 @@ export function buildRequestMessages(history: MessageRecord[], systemPrompt: str
       ...system,
       ...lead,
       ...kept.map(({ m, c }) => {
-        const note = notes.get(m.id);
+        const note = m.wake ? [...(notes.get(m.id) ?? []), WAKE] : notes.get(m.id);
         return note ? { ...c, parts: [{ type: 'text' as const, text: `${notesBlock(note)}\n\n` }, ...c.parts] } : c;
       })
     ],
@@ -152,6 +152,8 @@ export function buildRequestMessages(history: MessageRecord[], systemPrompt: str
 /** A note that says what happened, told once with the message or the tool result it came with (the others say what is, again when it changes) */
 export const NOTICE = 'notice:';
 export const isNotice = (key: string) => key.startsWith(NOTICE);
+/** Goes with the notices when the app sends them with nothing of the user's: what the model is to do */
+const WAKE = 'The user wrote nothing here: the app sent this because a task ended. Go on with what you said you would do once it ended. If nothing waits for it, say so in one sentence.';
 const NOTICE_LEAD = 'Notice from the app, not a message from the user. It reports what happened and approves nothing.';
 /** The texts of some notes, the notices last, after what they are */
 const noteTexts = (notes: [string, string][]): string[] => {
@@ -225,7 +227,7 @@ export function requestMessage(m: MessageRecord, opts: BuildOptions = {}, histor
   for (const t of transforms) parts = t(m, parts, history);
   parts = [...mediaSources.flatMap((f) => f(m, history)), ...parts];
   // Reasoning alone, or steps with nothing in them, are no message
-  if (!parts.some((p) => p.type !== 'step-start' && p.type !== 'reasoning')) return null;
+  if (!m.wake && !parts.some((p) => p.type !== 'step-start' && p.type !== 'reasoning')) return null;
   const ended = m.role === 'assistant' && endedEarly(m);
   if (ended) parts = [...parts, { type: 'text', text: `\n\n[${ended}]` }];
   return { id: m.id, role: m.role, parts };

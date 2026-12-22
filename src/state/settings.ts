@@ -73,6 +73,8 @@ export interface Settings {
   notifications: boolean;
   /** Near-silent audio plays while an answer runs, so a phone's browser does not pause the app (state/keep-alive.ts) */
   keepAnswering: boolean;
+  /** A task that ended starts an answer by itself; off, the conversation asks (state/go-on.ts) */
+  goOnAfterTasks: boolean;
   /** Developer view: show the request bodies sent for each reply (Settings → 情報) */
   developerMode: boolean;
   /** Offer models the tool that tells about this app: about_app (Settings → 情報; features/about) */
@@ -140,6 +142,7 @@ export const DEFAULT_SETTINGS: Settings = {
   replySuggestions: true,
   notifications: false,
   keepAnswering: false,
+  goOnAfterTasks: false,
   developerMode: false,
   appInfoTools: false,
   codeRunButtons: true,
@@ -203,6 +206,7 @@ export function settingsFrom(stored: unknown): Settings {
     replySuggestions: bool(f.replySuggestions, d.replySuggestions),
     notifications: bool(f.notifications, d.notifications),
     keepAnswering: bool(f.keepAnswering, d.keepAnswering),
+    goOnAfterTasks: bool(f.goOnAfterTasks, d.goOnAfterTasks),
     developerMode: bool(f.developerMode, d.developerMode),
     appInfoTools: bool(f.appInfoTools, d.appInfoTools),
     codeRunButtons: bool(f.codeRunButtons, d.codeRunButtons),

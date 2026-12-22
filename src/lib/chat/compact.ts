@@ -35,10 +35,10 @@ export function planCompaction(path: MessageRecord[], keepRecent = KEEP_RECENT):
   const last = path.findLast((m) => m.compaction)?.compaction;
   const previousSummary = last?.summary ?? null;
   const start = last ? path.findIndex((m) => m.id === last.coversUntilId) + 1 : 0;
-  const candidates = path.slice(start).filter((m) => !m.compaction && m.parts.some((p) => p.type === 'text' && p.text.trim()));
+  const candidates = path.slice(start).filter((m) => m.wake || (!m.compaction && m.parts.some((p) => p.type === 'text' && p.text.trim())));
   if (candidates.length <= keepRecent) return null;
-  // The boundary, moved back so the kept part starts with a user message
-  const cut = candidates.findLastIndex((m, i) => i <= candidates.length - keepRecent && m.role === 'user');
+  // The boundary, moved back so the kept part starts with a message the user wrote
+  const cut = candidates.findLastIndex((m, i) => i <= candidates.length - keepRecent && m.role === 'user' && !m.wake);
   if (cut <= 0) return null;
   const toSummarize = candidates.slice(0, cut);
   const covered = toSummarize.at(-1);
@@ -101,7 +101,7 @@ export function buildTranscript(plan: CompactionPlan, maxTokens?: number | null)
   const lines: string[] = [];
   for (const m of plan.toSummarize) {
     const text = m.parts.map((p) => (p.type === 'text' ? p.text : '')).join('');
-    lines.push(`${m.role === 'user' ? '[User]' : '[Assistant]'}\n${text}`);
+    if (!m.wake) lines.push(`${m.role === 'user' ? '[User]' : '[Assistant]'}\n${text}`);
     // What the app told once would be forgotten with these messages
     const told = [m.notes, ...m.parts.map((p) => (p.type === 'tool' ? p.notes : undefined))].flatMap((n) => Object.entries(n ?? {}).flatMap(([k, v]) => (isNotice(k) ? [v] : [])));
     if (told.length) lines.push(`[App]\n${told.join('\n')}`);

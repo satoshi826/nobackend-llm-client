@@ -84,8 +84,10 @@ export interface MessageRecord extends ChatMessage {
   error?: MessageError;
   /** Compaction node: the conversation up to coversUntilId is replaced by summary when sending */
   compaction?: { summary: string; coversUntilId: string; count: number; model?: string; auto?: boolean };
-  /** The message is the card of a task: which one, of which kind (n: its number in the conversation, never used again), and how it ended once it has */
-  task?: { id: string; kind: string; n: number; ended?: TaskEnd };
+  /** The message is the card of a task: which one, of which kind (n: its number in the conversation, never used again), and how it ended once it has (later: the user, asked whether the model goes on from there, said not now) */
+  task?: { id: string; kind: string; n: number; ended?: TaskEnd; later?: true };
+  /** A user message with nothing of the user's: the notices of tasks that ended, which the model goes on from. Who started it: the user's press, or the app itself (state/go-on.ts) */
+  wake?: 'pressed' | 'itself';
   /** Reply suggestions (made after an answer) */
   suggestions?: string[];
   /** Skills the user picked in the input box (body saved as of sending, so regeneration sends the same content) */

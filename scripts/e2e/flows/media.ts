@@ -329,6 +329,91 @@ export const tasks: Flow = {
   }
 };
 
+/** How many answers to the end of a task are written whole */
+const answersAfterTasks = async (page: Page) => {
+  const read = await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((ok, fail) => {
+      const r = indexedDB.open('nobackend-llm-client');
+      r.onsuccess = () => ok(r.result);
+      r.onerror = () => fail(r.error);
+    });
+    const rows = await new Promise<unknown[]>((ok) => {
+      const r = db.transaction('messages').objectStore('messages').getAll();
+      r.onsuccess = () => ok(r.result);
+    });
+    db.close();
+    return rows;
+  });
+  const all = read.map(fieldsOf);
+  const wakes = new Set(all.flatMap((m) => (m.wake ? [m.id] : [])));
+  return all.filter((m) => wakes.has(m.parentId) && m.status === 'done').length;
+};
+
+export const goOn: Flow = {
+  name: 'go-on',
+  label:
+    'two videos end beside a conversation: once both have, it asks whether the model goes on → "Later" takes the question away, also after a reload → another fails: "Always go on" goes on, with a line that opens to what the model was told → four more fail while another conversation is open: it goes on by itself three times, then asks',
+  // The videos refused by the provider
+  expected: ['status of 422'],
+  async run({ page, url, mock, a11y, focus, shot }) {
+    // Each video is being made until the flow says how it ends
+    const ends = (prompt: string, how: 'made' | 'refused') => fetch(`${mock}/api/v1/video/ends?${new URLSearchParams({ prompt, how })}`);
+    const ask = page.getByRole('group', { name: 'Whether the model goes on after the task' });
+    const went = page.getByRole('button', { name: 'A task ended, and the model went on' });
+    // A running task has a Stop button too: the input box's is Send again
+    const idle = () => page.getByRole('button', { name: 'Send', exact: true }).waitFor();
+    const chatOn = (message: string) => page.getByRole('button', { name: 'Video', exact: true }).click().then(() => send(page, message)).then(() => answer(page, message).waitFor()).then(() => idle());
+    const card = (prompt: string, how: string) => videoCard(page, prompt).getByText(how, { exact: false }).first().waitFor({ timeout: 30_000 });
+    await page.goto(url);
+    await addVenice(page);
+    await makeVideo(page, 'Reeds in the wind #until');
+    await makeVideo(page, 'A ferry at noon #until');
+    await chatOn('Put both on a page once they are ready');
+    await ends('Reeds in the wind #until', 'made');
+    await card('Reeds in the wind #until', 'Done');
+    if (await ask.count()) throw new Error('It asks while another task runs');
+    await ends('A ferry at noon #until', 'made');
+    await ask.waitFor({ timeout: 30_000 });
+    await shot('asked to go on');
+    await a11y('asked to go on');
+    await focus('asked to go on');
+    await ask.getByRole('button', { name: 'Later' }).click();
+    await ask.waitFor({ state: 'detached' });
+    await page.reload();
+    await videoCard(page, 'A ferry at noon #until').waitFor();
+    await idle();
+    if (await ask.count()) throw new Error('It asks again after "Later"');
+
+    await makeVideo(page, 'Mist over fields #until');
+    await chatOn('And that one');
+    await ends('Mist over fields #until', 'refused');
+    await ask.getByRole('button', { name: 'Always go on' }).click({ timeout: 30_000 });
+    await went.waitFor();
+    await idle();
+    await went.click();
+    await page.getByText(/Video task 3 \("Mist over fields #until"\) failed/).waitFor();
+    await shot('went on');
+    await a11y('went on');
+
+    const more = ['Rain on a lake #until', 'Snow on a roof #until', 'Hail on a car #until', 'Ice on a river #until'];
+    for (const prompt of more) await makeVideo(page, prompt);
+    await chatOn('These as well');
+    await page.getByRole('button', { name: 'New chat' }).click();
+    await composer(page).fill('Something else');
+    for (const [i, prompt] of more.entries()) {
+      await ends(prompt, 'refused');
+      // The next one ends once this one's answer is written: the "Always" one, then one for each
+      if (i < 3) await until('it to go on by itself', async () => (await answersAfterTasks(page)) === i + 2, 30_000);
+    }
+    await page.getByRole('navigation').getByRole('button', { name: 'Reeds in the wind #until' }).first().click();
+    await ask.getByText(/by itself 3 times/).waitFor({ timeout: 30_000 });
+// Counted as saved: the list draws a long conversation a page at a time
+    const by = (await answersAfterTasks(page)) - 1;
+    if (by !== 3) throw new Error(`It went on ${by} times by itself, not 3`);
+    await shot('asks after three times');
+  }
+};
+
 export const imageReferences: Flow = {
   name: 'image-references',
   label:

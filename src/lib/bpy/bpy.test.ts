@@ -166,6 +166,25 @@ bpy.ops.wm.read_factory_settings()`);
     ]);
   });
 
+  test('a box beveled all round has round corners at any number of segments, and one of other angles says so', () => {
+    const r = run(`import bpy, bmesh
+def corner(segments):
+    bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=4)
+    bmesh.ops.bevel(bm, geom=bm.edges[:], offset=1, segments=segments, affect="EDGES", profile=0.5)
+    points = [v.co for v in bm.verts if min(v.co) > 0.9999]
+    return [len(points), max(abs((p - type(p)((1, 1, 1))).length - 1) for p in points) < 1e-5, all(len(e.link_faces) == 2 for e in bm.edges)]
+bm = bmesh.new()
+bmesh.ops.create_cone(bm, cap_ends=True, segments=5, radius1=1, radius2=1, depth=2)
+try:
+    bmesh.ops.bevel(bm, geom=bm.edges[:], offset=0.1, segments=3, affect="EDGES", profile=0.5)
+    refused = ""
+except NotImplementedError as e:
+    refused = str(e)
+result = [corner(2), corner(3), corner(4), corner(7), refused]`);
+    expect(r).toEqual([[7, true, true], [12, true, true], [19, true, true], [48, true, true], expect.stringContaining('other than right angles')]);
+  });
+
   test('a beveled curve becomes Blender\'s tube: auto handles, rings turned with the least twist, caps', () => {
     const r = run(`import bpy
 bpy.ops.wm.read_factory_settings(use_empty=True)

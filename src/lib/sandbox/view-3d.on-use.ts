@@ -121,7 +121,7 @@ const VIEWS_SCRIPT = 'for (let i = 0; i < 360 && !window.view3dResult; i++) awai
 export async function viewModel(model: ModelFiles, o: { views: Side[]; style: Style; size: number }, signal: AbortSignal): Promise<ModelViews> {
   const [view, engine] = await Promise.all([view3dSource(), gltfEngineFile().then((b) => b.text())]);
   const html = pageHtml({ mode: 'views', model: model.path, views: o.views, style: o.style, size: o.size, engine: true });
-  const r = await inspectPage(html, { path: 'index.html', files: siteFiles(model, { [VIEW_FILE]: view, [ENGINE_FILE]: engine }) }, { waitMs: 0, script: VIEWS_SCRIPT, reach: 'none', signal });
+  const r = await inspectPage(html, { path: 'index.html', files: siteFiles(model, { [VIEW_FILE]: view, [ENGINE_FILE]: engine }) }, { waitMs: 0, script: VIEWS_SCRIPT, scriptAlone: true, reach: 'none', signal });
   const problems = r.logs.filter((l) => l.level === 'error' || l.level === 'exception').map((l) => l.text);
   if (r.scriptError || r.scriptResult === undefined)
     return { report: '', missing: [], error: r.scriptError ?? (r.scriptTimedOut ? 'drawing the views took too long' : r.closed ? 'the 3D view stopped answering' : (problems[0] ?? 'the 3D view did not answer')) };
@@ -154,7 +154,7 @@ export async function shotPictures(shots: Shots, ends: number): Promise<Drawn[]>
   const html = pageHtml({ mode: 'shot', model: shots.path, ...(shots.shots ? { shots: shots.shots } : {}), width: shots.width, height: shots.height, ...(traced === undefined ? {} : { tracer: true, until: ends - afterDrawingMs(shots) }), ...light.options });
   const files: Record<string, string | Blob> = Object.fromEntries(Object.entries(shots.files).map(([k, v]) => [k, new Blob([v.slice().buffer])]));
   const own = { [VIEW_FILE]: view, ...(traced === undefined ? {} : { [TRACER_FILE]: traced.tracer }) };
-  const r = await inspectPage(html, { path: 'index.html', files: { ...siteFiles({ path: shots.path, files }, own), ...(traced === undefined ? {} : { [DENOISER_FILE]: traced.denoiser }), ...light.files } }, { waitMs: 0, script: VIEWS_SCRIPT, scriptMs: Math.max(0, ends - Date.now()), reach: 'none', signal });
+  const r = await inspectPage(html, { path: 'index.html', files: { ...siteFiles({ path: shots.path, files }, own), ...(traced === undefined ? {} : { [DENOISER_FILE]: traced.denoiser }), ...light.files } }, { waitMs: 0, script: VIEWS_SCRIPT, scriptMs: Math.max(0, ends - Date.now()), scriptAlone: true, reach: 'none', signal });
   if (r.scriptError || r.scriptResult === undefined) throw new Error(r.scriptError ?? (r.scriptTimedOut ? 'drawing the scene took too long' : 'the 3D view did not answer'));
   const drawn = parseShots(r.scriptResult);
   if (typeof drawn === 'string') throw new Error(drawn);

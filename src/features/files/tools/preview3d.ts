@@ -28,9 +28,9 @@ export function preview3dTool(c: ToolContext, sees: boolean): Tool<{ path: strin
         path: c.PATH,
         ...(sees
           ? {
-              views: optional(array(oneOf([...SIDES]), { description: `Optional. The sides to see it from; default ${JSON.stringify(DEFAULT_SIDES)}.` })),
-              mode: optional(oneOf([...STYLES], { description: 'Optional. "wireframe" shows its triangles, "points" its vertices; default "shaded".' })),
-              size: optional(number({ description: `Optional. Each view's width and height in px, ${SIZE.min} to ${SIZE.max}; default ${SIZE.default}.` }))
+              views: optional(array(oneOf([...SIDES]), { description: `The sides to see it from; default ${JSON.stringify(DEFAULT_SIDES)}.` })),
+              mode: optional(oneOf([...STYLES], { description: '"wireframe" shows its triangles, "points" its vertices; default "shaded".' })),
+              size: optional(number({ description: `Each view's width and height in px, ${SIZE.min} to ${SIZE.max}; default ${SIZE.default}.` }))
             }
           : {})
       },

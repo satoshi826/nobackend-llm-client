@@ -10,8 +10,13 @@
 //     'bottom'; none: only its numbers), drawn in style ('shaded', 'wireframe' or 'points'), each size px square, in one image with each view
 //     named, and its numbers (engine: gltf-transform's module, sandbox/gltf-engine.ts, is the site's gltf-transform.js).
 //     window.view3dResult resolves to JSON: { image (a data: URL), report, missing }, or { error, report? }.
-//   - 'shot' (the shell's render): the scene through its camera called shot (none: its first), width × height px, as
-//     a PNG, lit and finished as the scene editor's preview has it (look and sky: see light()). window.view3dResult resolves to JSON as for 'views': { image } or { error }.
+//   - 'shot' (the shell's render): the scene through each of its cameras called in shots (none: its first), each
+//     width × height px, as a PNG, lit and finished as the scene editor's preview has it (look and sky: see light()),
+//     drawn by the app's path tracer where it can (tracer: its module, src/lib/pathtracer, is the site's
+//     pathtracer.js; samples and bounces: the scene's render settings; until: when the last shot's samples end, as
+//     Date.now() tells it), else by three.js. window.view3dResult resolves to JSON: { shots: [{ image (a data: URL), past?, and samples and of
+//     (those each pixel got from the path tracer, of those asked) or rasterized (why three.js drew it) }] }, or
+//     { error }.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -50,8 +55,11 @@ export function withoutFetch(loader) {
   });
 }
 
-/** The model's file and its resources, from the site: an address is refused, so nothing leaves the sandbox */
-async function loadModel(path, missing) {
+/**
+ * The model's file and its resources, from the site: an address is refused, so nothing leaves the sandbox. plugins:
+ * more of the loader's plugins, for what it leaves out of a model
+ */
+async function loadModel(path, missing, plugins = []) {
   const manager = new THREE.LoadingManager();
   manager.setURLModifier((url) => (/^(?:https?:|\/\/)/i.test(url) ? 'data:,' : url));
   manager.onError = (url) => missing.push(url.startsWith('blob:') ? 'a texture' : decodeURIComponent(url.replace(/^.*\/sandbox\/+/, '')));
@@ -59,7 +67,18 @@ async function loadModel(path, missing) {
   if (!res.ok) throw new Error(path + ': no such file');
   const data = await res.arrayBuffer();
   const base = '/' + path.replace(/[^/]*$/, '');
-  return new Promise((resolve, reject) => withoutFetch(new GLTFLoader(manager)).parse(data, base, resolve, (e) => reject(new Error(String((e && e.message) || e)))));
+  const loader = plugins.reduce((l, plugin) => l.register(plugin), withoutFetch(new GLTFLoader(manager)));
+  return new Promise((resolve, reject) => loader.parse(data, base, resolve, (e) => reject(new Error(String((e && e.message) || e)))));
+}
+
+/**
+ * A renderer whose pictures are taken gives its WebGL context back at once: dispose() alone leaves it to the garbage
+ * collector, and a browser lets a page and its frames hold only so many (WebKit 16, the oldest lost with a console
+ * error), which the app's own views count towards
+ */
+function release(renderer) {
+  renderer.dispose();
+  renderer.forceContextLoss();
 }
 
 /** The model's box, with what to draw it on: a ground of 1 m cells around it, and the axes through the origin */
@@ -165,7 +184,7 @@ async function views(o) {
   g.fillRect(0, out.height - 20, g.measureText(scale).width + 12, 20);
   g.fillStyle = '#1f2329';
   g.fillText(scale, 6, out.height - 6);
-  renderer.dispose();
+  release(renderer);
   const n = await numbers;
   return { image: out.toDataURL('image/webp', 0.85), views: want, size: px, ...n, missing: [...new Set(missing)] };
 }
@@ -322,13 +341,109 @@ async function light(renderer, scene, o) {
   return sky;
 }
 
+/**
+ * The most triangles a scene has for the path tracer to draw it here. It makes the scene ready in one piece, in which
+ * the page answers nothing, and a page silent for 5 s is closed (src/lib/sandbox/inspect.ts): on a fast laptop that
+ * piece takes about 4 μs a triangle, and as much again for a triangle of a mirror or of clear glass
+ */
+const TRACED_TRIANGLES = 300_000;
+
+/** The triangles of the meshes under an object, each copy of an instanced one counted */
+function triangles(root) {
+  let count = 0;
+  root.traverse((o) => {
+    const position = o.isMesh && o.visible && o.geometry.attributes.position;
+    if (position) count += ((o.geometry.index ?? position).count / 3) * (o.isInstancedMesh ? o.count : 1);
+  });
+  return Math.round(count);
+}
+
+/**
+ * What the path tracer (its module) draws a scene's shots with: its renderer on a device of its own, and the scene as
+ * it takes it; or { why } it draws none
+ */
+async function tracerOf(tracer, scene) {
+  const count = triangles(scene);
+  if (count > TRACED_TRIANGLES) return { why: `the scene has ${count} triangles, and the path tracer draws up to ${TRACED_TRIANGLES} here` };
+  let renderer;
+  try {
+    renderer = await tracer.Renderer.create();
+    // A device that is lost answers nothing more: what waits on it ends then (also once it is destroyed here, when nothing waits)
+    const lost = renderer.device.lost.then((info) => Promise.reject(new Error('the GPU was lost' + (info.message ? ': ' + info.message : ''))));
+    lost.catch(() => {});
+    return { renderer, lost, scene: tracer.extractScene(scene, [0, 0, 0]), cameraOf: tracer.extractCamera };
+  } catch (e) {
+    renderer?.destroy();
+    return { why: message(e) };
+  }
+}
+
+/**
+ * The scene through a camera by the path tracer (t: tracerOf's), width × height px, with o.samples samples for each
+ * pixel at most and o.bounces bounces: { pixels (linear light, r, g, b, 1, rows from the top), samples, of }, or
+ * { why } it drew nothing. Its samples end when its share of the time is over: of what is left until `until`
+ * (Date.now()) once its first sample is there (the first shot's makes the scene ready and builds the shaders), one
+ * part in `shots`, the shots still to draw. Without a first sample by `until`, nothing: the tracer draws no more
+ */
+async function trace(t, camera, o, width, height, until, shots) {
+  if (t.why) return t;
+  if (!camera.isPerspectiveCamera) return { why: 'the path tracer has no orthographic camera' };
+  const late = new Promise((_, reject) => setTimeout(() => reject(new Error("the line's timeout allowed the path tracer no sample")), Math.max(0, until - Date.now())));
+  late.catch(() => {});
+  try {
+    const of = Math.max(1, Math.round(o.samples || 256));
+    const options = { width, height, maxBounces: Math.max(1, Math.round(o.bounces || 12)), rrStart: 3, seed: 1, frame: 0 };
+    const view = t.cameraOf(camera);
+    let samples = 0;
+    let end = until;
+    // Step by step, each as many samples as the last step's pace says the time left holds, at most as many again
+    // (the first step's time is not a pace: one more sample follows it)
+    for (let next = 1; next > samples; ) {
+      const from = Date.now();
+      const step = t.renderer.render(t.scene, view, { ...options, samples: next });
+      // One given up on ends on its own, when the device goes
+      step.catch(() => {});
+      await Promise.race([step, t.lost, ...(samples ? [] : [late])]);
+      const now = Date.now();
+      if (!samples) end = now + (until - now) / shots;
+      const fit = end <= now ? 0 : samples ? Math.floor(((end - now) * (next - samples)) / Math.max(now - from, 1)) : 1;
+      samples = next;
+      next = Math.min(of, samples + Math.min(fit, samples));
+    }
+    return { pixels: await Promise.race([t.renderer.read(), t.lost]), samples, of };
+  } catch (e) {
+    t.renderer.destroy();
+    t.why = message(e);
+    return t;
+  }
+}
+
+/** The path tracer's picture through three.js's tone mapping and sRGB, as a picture three.js draws is finished */
+function show(renderer, pixels, width, height) {
+  const picture = new THREE.DataTexture(pixels, width, height, THREE.RGBAFormat, THREE.FloatType);
+  picture.colorSpace = THREE.LinearSRGBColorSpace;
+  picture.needsUpdate = true;
+  const material = new THREE.MeshBasicMaterial({ map: picture, side: THREE.DoubleSide });
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material);
+  // Its rows are from the top, a texture's from the bottom: seen through a camera whose top and bottom are swapped
+  const camera = new THREE.OrthographicCamera(-1, 1, -1, 1, 0, 2);
+  camera.position.z = 1;
+  renderer.render(quad, camera);
+  quad.geometry.dispose();
+  material.dispose();
+  picture.dispose();
+}
+
 async function shot(o) {
-  const gltf = await loadModel(o.model, []);
-  const cameras = gltf.cameras || [];
-  const camera = o.shot === undefined ? cameras[0] : cameras.find((c) => c.name === o.shot);
-  if (!camera) {
-    const names = cameras.map((c) => c.name).filter(Boolean);
-    return { error: (o.shot === undefined ? 'the scene has no camera' : 'the scene has no camera called ' + o.shot) + (names.length ? ': its cameras are ' + names.join(', ') : '') };
+  // What the path tracer needs of a model that three.js's loader leaves out goes with it into the loader
+  const tracer = o.tracer && navigator.gpu ? await import('./pathtracer.js') : null;
+  const gltf = await loadModel(o.model, [], tracer ? [tracer.diffuseTransmission, tracer.scatter] : []);
+  const all = gltf.cameras || [];
+  const cameras = (o.shots ?? [undefined]).map((name) => (name === undefined ? all[0] : all.find((c) => c.name === name)));
+  const missing = cameras.indexOf(undefined);
+  if (missing >= 0) {
+    const names = all.map((c) => c.name).filter(Boolean);
+    return { error: (o.shots ? 'the scene has no camera called ' + o.shots[missing] : 'the scene has no camera') + (names.length ? ': its cameras are ' + names.join(', ') : '') };
   }
   const width = Math.max(16, Math.min(2048, Math.round(o.width || 1280)));
   const height = Math.max(16, Math.min(2048, Math.round(o.height || 960)));
@@ -348,16 +463,23 @@ async function shot(o) {
   }
   scene.add(gltf.scene);
   scene.updateMatrixWorld(true);
-  if (camera.isPerspectiveCamera) {
-    camera.aspect = width / height;
-    camera.updateProjectionMatrix();
+  const t = tracer ? await tracerOf(tracer, scene) : { why: 'this browser has no WebGPU, which the path tracer needs' };
+  const shots = [];
+  for (const [i, camera] of cameras.entries()) {
+    if (camera.isPerspectiveCamera) {
+      camera.aspect = width / height;
+      camera.updateProjectionMatrix();
+    }
+    const traced = await trace(t, camera, o, width, height, o.until, cameras.length - i);
+    if (traced.pixels) show(renderer, traced.pixels, width, height);
+    else renderer.render(scene, camera);
+    const past = framing(gltf.scene, camera);
+    shots.push({ image: renderer.domElement.toDataURL('image/png'), ...(past ? { past } : {}), ...(traced.pixels ? { samples: traced.samples, of: traced.of } : { rasterized: traced.why }) });
   }
-  renderer.render(scene, camera);
-  const image = renderer.domElement.toDataURL('image/png');
+  if (!t.why) t.renderer.destroy();
   room?.dispose();
-  renderer.dispose();
-  const past = framing(gltf.scene, camera);
-  return past ? { image, past } : { image };
+  release(renderer);
+  return { shots };
 }
 
 /**

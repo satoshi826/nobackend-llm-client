@@ -1,7 +1,7 @@
 // What the app and the sandbox's shell worker (shell-host.ts) say to each other. The app sends a job with the tree the
 // shell reaches (paths, types, sizes: no contents) and a port of its own; the worker asks over that port for a file's
 // content when a command reads it, and answers with what the line printed and what it changed.
-import { isOneOf, isRecord, isStringMap, isStrings, listOf } from '../src/lib/parse';
+import { isOneOf, isRecord, isStringMap, isStrings, listOf, stringsOf } from '../src/lib/parse';
 import type { Errno, Gap, ShellLimits, ShellStat } from '../src/lib/shell/types';
 
 export type { Gap };
@@ -150,16 +150,16 @@ export type GltfAnswer = { n: number; gltf: Blob } | { n: number; error: string 
 
 /**
  * Worker → app over the job's port, when render runs: a scene (its path among `files`, which hold it and the files it
- * names) drawn through its camera called `shot` (none: its first), `width` × `height` px
+ * names) drawn through each of its cameras called in `shots` (none: its first), each `width` × `height` px
  */
 export interface RenderRequest {
   n: number;
-  render: Shot;
+  render: Shots;
 }
-export interface Shot {
+export interface Shots {
   path: string;
   files: Record<string, Uint8Array>;
-  shot?: string;
+  shots?: string[];
   width: number;
   height: number;
 }
@@ -167,15 +167,27 @@ export interface Shot {
 export const SIDES = ['left', 'right', 'top', 'bottom'] as const;
 export type Side = (typeof SIDES)[number];
 /**
- * A scene drawn: its picture, a PNG, and where its objects fall outside it: the edges they go past, or 'all' when none
- * of them is in the picture (none: all are in it)
+ * How a shot was drawn: by the path tracer, with `samples` samples for each pixel `of` those the scene's render
+ * settings ask for (fewer where the line's time allowed no more); or by three.js, and why ('' when it is not known)
  */
-export interface Drawn {
-  png: Blob;
-  past?: Side[] | 'all';
+export type DrawnBy = { samples: number; of: number } | { rasterized: string };
+/**
+ * A shot drawn: its picture, a PNG, how it was drawn, and where the scene's objects fall outside it: the edges they go
+ * past, or 'all' when none of them is in the picture (none: all are in it)
+ */
+export type Drawn = { png: Blob; past?: Side[] | 'all' } & DrawnBy;
+/** App → worker: the shots drawn, in the order asked; or why they were not */
+export type RenderAnswer = { n: number; drawn: Drawn[] } | { n: number; error: string };
+
+/** A shot drawn, as it arrives with its picture: a reason is kept to its first 200 characters */
+export function parseDrawn(png: Blob, v: Record<string, unknown>): Drawn {
+  const { samples, of, rasterized } = v;
+  const count = (n: unknown) => (typeof n === 'number' && n >= 1 ? Math.floor(n) : undefined);
+  const traced = count(samples);
+  const by: DrawnBy = traced === undefined ? { rasterized: typeof rasterized === 'string' ? rasterized.slice(0, 200) : '' } : { samples: traced, of: Math.max(traced, count(of) ?? 0) };
+  const past = parsePast(v.past);
+  return { png, ...by, ...(past ? { past } : {}) };
 }
-/** App → worker: the scene drawn; or why it was not */
-export type RenderAnswer = ({ n: number } & Drawn) | { n: number; error: string };
 
 /** Where a drawn scene's objects fall outside its picture, as it arrives: undefined when it says nothing valid */
 export function parsePast(v: unknown): Drawn['past'] {
@@ -193,17 +205,20 @@ export function parseWorkerAsk(v: unknown): ReadRequest | PyodideRequest | Sqlit
   if (sqlite === true) return { n, sqlite };
   if (gltf === true) return { n, gltf };
   if (isRecord(render)) {
-    const shot = parseShot(render);
-    return shot && { n, render: shot };
+    const shots = parseShots(render);
+    return shots && { n, render: shots };
   }
   return typeof id === 'string' ? { n, id } : undefined;
 }
 
-function parseShot(v: Record<string, unknown>): Shot | undefined {
-  const { path, files, shot, width, height } = v;
-  if (typeof path !== 'string' || !isRecord(files) || typeof width !== 'number' || typeof height !== 'number' || (shot !== undefined && typeof shot !== 'string')) return undefined;
+function parseShots(v: Record<string, unknown>): Shots | undefined {
+  const { path, files, shots, width, height } = v;
+  if (typeof path !== 'string' || !isRecord(files) || typeof width !== 'number' || typeof height !== 'number') return undefined;
+  // The cameras' names, when it names any: all of them names
+  const names = shots === undefined ? undefined : stringsOf(shots);
+  if (names && (!names.length || names.length !== listOf(shots).length)) return undefined;
   const bytes = Object.entries(files).flatMap(([k, b]): [string, Uint8Array][] => (b instanceof Uint8Array ? [[k, b]] : []));
-  return { path, files: Object.fromEntries(bytes), width, height, ...(shot === undefined ? {} : { shot }) };
+  return { path, files: Object.fromEntries(bytes), width, height, ...(names ? { shots: names } : {}) };
 }
 
 /** Pyodide's own files, as a Python worker is given them */
@@ -217,11 +232,11 @@ export function parsePyodideFiles(v: unknown): Omit<PyodideFiles, 'worker'> | un
 /** The app's answer to what the worker asked, as the worker takes it: undefined when it is not one */
 export function parseHostAnswer(v: unknown): ReadAnswer | PyodideAnswer | SqliteAnswer | GltfAnswer | RenderAnswer | undefined {
   if (!isRecord(v) || typeof v.n !== 'number') return undefined;
-  const { n, data, code, message, pyodide, sqlite, gltf, png, past, error } = v;
+  const { n, data, code, message, pyodide, sqlite, gltf, drawn, error } = v;
   if (gltf instanceof Blob) return { n, gltf };
-  if (png instanceof Blob) {
-    const p = parsePast(past);
-    return p ? { n, png, past: p } : { n, png };
+  if (Array.isArray(drawn)) {
+    const shots = drawn.flatMap((d: unknown) => (isRecord(d) && d.png instanceof Blob ? [parseDrawn(d.png, d)] : []));
+    return shots.length === drawn.length ? { n, drawn: shots } : undefined;
   }
   if (data instanceof Uint8Array) return { n, data };
   if (isErrno(code)) return message === undefined ? { n, code } : typeof message === 'string' ? { n, code, message } : undefined;

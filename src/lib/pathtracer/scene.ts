@@ -361,7 +361,7 @@ export interface RenderOptions {
   /**
    * Where a scene has mirrors or clear glass and a lamp that is small or has no size (not the sky), the GPU renderer
    * follows the light that meets them from the lamp's side too (caustics), and the two sides share it so that none
-   * is counted twice or lost; a sample then takes about four times as long. Without the option the render
+   * is counted twice or lost; a sample then takes about three times as long. Without the option the render
    * starts so and, where every such lamp is large enough for the paths from the eye to meet it often (prepare.ts
    * CAUSTIC_TRIED_ANGLE), chooses after 8 samples whether to go on so or with the paths from the eye alone: by
    * what those samples gave and what the same samples give by the paths from the eye alone, which the image does

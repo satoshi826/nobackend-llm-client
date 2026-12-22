@@ -2,6 +2,7 @@
 
 A value read from a bpy property (obj.location, vert.co) is bound to it: changing the value changes the property.
 """
+import colorsys
 import math
 from array import array
 
@@ -25,7 +26,31 @@ def _seq(v, what="Vector"):
 
 
 class _Bound:
+    """What all the types share: a value read from a property writes it back when it changes"""
     __slots__ = ()
+    is_valid = True
+
+    @property
+    def is_wrapped(self):
+        return self._owner is not None
+
+    @property
+    def is_frozen(self):
+        return False
+
+    @property
+    def owner(self):
+        return None
+
+    def __copy__(self):
+        return self.copy()
+
+    def __deepcopy__(self, memo):
+        return self.copy()
+
+    def _set(self, vals):
+        self._v[:] = array("f", vals)
+        self._write()
 
     def _write(self):
         owner = self._owner
@@ -54,6 +79,72 @@ class Vector(_Bound):
     @classmethod
     def Fill(cls, size, fill=0.0):
         return cls([fill] * size)
+
+    @classmethod
+    def Range(cls, start, stop=None, step=1):
+        return cls(range(start) if stop is None else range(start, stop, step))
+
+    @classmethod
+    def Linspace(cls, start, stop, size):
+        return cls([start + (stop - start) * i / (size - 1) for i in range(size)])
+
+    @classmethod
+    def Repeat(cls, vector, size):
+        vals = _seq(vector)
+        return cls([vals[i % len(vals)] for i in range(size)])
+
+    def _resize(self, size):
+        if self._owner is not None:
+            raise TypeError("Vector.resize(): cannot resize wrapped data - only Python vectors")
+        object.__setattr__(self, "_v", array("f", (self._v.tolist() + [0.0] * size)[:size]))
+
+    resize = _resize
+
+    def resize_2d(self):
+        self._resize(2)
+
+    def resize_3d(self):
+        self._resize(3)
+
+    def resize_4d(self):
+        self._v.__len__() == 4 or (self._resize(3), self._v.append(1.0))
+
+    def orthogonal(self):
+        """A vector at a right angle to this one"""
+        if len(self._v) == 2:
+            return Vector._new([-self._v[1], self._v[0]])
+        x, y, z = self._v[:3]
+        ax, ay, az = abs(x), abs(y), abs(z)
+        if ax > ay and ax > az:
+            return Vector._new([-y - z, x, x])
+        if ay > az and ay >= ax:
+            return Vector._new([y, -x - z, y])
+        return Vector._new([z, z, -x - y])
+
+    def angle_signed(self, o, fallback=None):
+        """The angle to another 2D vector, clockwise positive"""
+        if len(self._v) != 2:
+            raise AttributeError("Vector.angle_signed(other): vector must have a size of 2")
+        a, b = self._v, _seq(o)
+        if not self.length or not math.hypot(*b):
+            if fallback is None:
+                raise ValueError("Vector.angle_signed(other): zero length vectors have no valid angle")
+            return fallback
+        return math.atan2(a[1] * b[0] - a[0] * b[1], a[0] * b[0] + a[1] * b[1])
+
+    def slerp(self, o, factor, fallback=None):
+        """Turned a part of the way to another vector, both taken as directions"""
+        a, b = self.normalized(), Vector(o).normalized()
+        d = max(-1.0, min(1.0, a.dot(b)))
+        if a.length == 0 or b.length == 0 or d < -0.999999:
+            if fallback is None:
+                raise ValueError("Vector.slerp(): zero length vectors unsupported" if a.length == 0 or b.length == 0 else "Vector.slerp(): opposite vectors unsupported")
+            return fallback
+        th = math.acos(d)
+        if th < 1e-6:
+            return a.lerp(b, factor)
+        s = math.sin(th)
+        return a * (math.sin((1 - factor) * th) / s) + b * (math.sin(factor * th) / s)
 
     def __len__(self):
         return len(self._v)
@@ -122,11 +213,6 @@ class Vector(_Bound):
 
     def copy(self):
         return Vector._new(self._v)
-
-    __copy__ = copy
-
-    def __deepcopy__(self, memo):
-        return self.copy()
 
     def _other(self, o, op):
         if isinstance(o, Vector):
@@ -413,18 +499,6 @@ class Vector(_Bound):
     def freeze(self):
         return self
 
-    @property
-    def is_frozen(self):
-        return False
-
-    @property
-    def is_wrapped(self):
-        return False
-
-    @property
-    def owner(self):
-        return None
-
 
 class Euler(_Bound):
     __slots__ = ("_v", "_owner", "_order")
@@ -520,7 +594,17 @@ class Euler(_Bound):
         self._write()
 
     def rotate_axis(self, axis, angle):
-        raise _unsupported("Euler.rotate_axis()", "Add the angle to the component, or build the rotation with Matrix.Rotation.")
+        """Turns it about one of its own axes, after its rotation"""
+        if axis not in ("X", "Y", "Z"):
+            raise ValueError("Euler.rotate_axis(): expected axis to be 'X', 'Y' or 'Z'")
+        self._set((self.to_matrix() @ Matrix.Rotation(angle, 3, axis)).to_euler(self._order))
+
+    def rotate(self, other):
+        self._set((_rotation(other) @ self.to_matrix()).to_euler(self._order, self))
+
+    def make_compatible(self, other):
+        self._set(_continuous(self._v, other))
+
 
     def freeze(self):
         return self
@@ -648,6 +732,49 @@ class Quaternion(_Bound):
     def rotation_difference(self, o):
         return self.inverted() @ Quaternion(o)
 
+    def conjugate(self):
+        self._set(self.conjugated()._v)
+
+    def negate(self):
+        self._set([-x for x in self._v])
+
+    def identity(self):
+        self._set([1.0, 0.0, 0.0, 0.0])
+
+    def cross(self, o):
+        return self @ Quaternion(o)
+
+    def rotate(self, other):
+        self._set((_rotation(other) @ self.to_matrix()).to_quaternion())
+
+    def make_compatible(self, other):
+        if self.dot(Quaternion(other)) < 0:
+            self.negate()
+
+    def to_exponential_map(self):
+        """The axis, as long as the angle"""
+        q = self if self._v[0] >= 0 else -self
+        return q.axis * q.angle
+
+    def to_swing_twist(self, axis):
+        """The rotation without its turn about an axis, and that turn"""
+        i = 1 + "XYZ".index(axis)
+        n = self.normalized()._v
+        t = 2 * math.atan2(n[i], n[0])
+        t -= round(t / (2 * math.pi)) * 2 * math.pi
+        about = [math.cos(t / 2), 0.0, 0.0, 0.0]
+        about[i] = math.sin(t / 2)
+        return self.normalized() @ Quaternion._new(about).conjugated(), t
+
+    def __add__(self, o):
+        return Quaternion._new([a + b for a, b in zip(self._v, o._v)]) if isinstance(o, Quaternion) else NotImplemented
+
+    def __sub__(self, o):
+        return Quaternion._new([a - b for a, b in zip(self._v, o._v)]) if isinstance(o, Quaternion) else NotImplemented
+
+    def __pos__(self):
+        return self.copy()
+
     def slerp(self, o, factor):
         a = self.normalized()
         b = Quaternion(o).normalized()
@@ -733,12 +860,26 @@ class Color(_Bound):
     def __getattr__(self, name):
         if name in ("r", "g", "b"):
             return self._v["rgb".index(name)]
+        if name in ("h", "s", "v"):
+            return self.hsv["hsv".index(name)]
         raise AttributeError(f"'Color' object has no attribute '{name}'")
+
+    @property
+    def hsv(self):
+        return colorsys.rgb_to_hsv(*self._v)
 
     def __setattr__(self, name, value):
         if name in ("r", "g", "b"):
             self._v["rgb".index(name)] = float(value)
             self._write()
+            return
+        if name in ("h", "s", "v", "hsv"):
+            if name == "hsv":
+                hsv = _seq(value, "Color")
+            else:
+                hsv = list(self.hsv)
+                hsv["hsv".index(name)] = float(value)
+            self._set(colorsys.hsv_to_rgb(*[max(0.0, min(1.0, x)) for x in hsv]))
             return
         raise AttributeError(f"'Color' object attribute '{name}' is read-only")
 
@@ -752,6 +893,41 @@ class Color(_Bound):
 
     def copy(self):
         return Color._new(self._v)
+
+    def freeze(self):
+        return self
+
+    def from_scene_linear_to_srgb(self):
+        return Color._new([max(c, 0.0) * 12.92 if c < 0.0031308 else 1.055 * c ** (1 / 2.4) - 0.055 for c in self._v])
+
+    def from_srgb_to_scene_linear(self):
+        return Color._new([max(c, 0.0) / 12.92 if c < 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in self._v])
+
+    # Blender's scene linear space is Rec. 709's
+    def from_scene_linear_to_rec709_linear(self):
+        return self.copy()
+
+    from_rec709_linear_to_scene_linear = from_scene_linear_to_rec709_linear
+
+    def __add__(self, o):
+        return Color._new([a + b for a, b in zip(self._v, o._v)]) if isinstance(o, Color) else NotImplemented
+
+    def __sub__(self, o):
+        return Color._new([a - b for a, b in zip(self._v, o._v)]) if isinstance(o, Color) else NotImplemented
+
+    def __mul__(self, k):
+        return Color._new([a * k for a in self._v]) if isinstance(k, (int, float)) else NotImplemented
+
+    __rmul__ = __mul__
+
+    def __truediv__(self, k):
+        return Color._new([a / k for a in self._v]) if isinstance(k, (int, float)) else NotImplemented
+
+    def __neg__(self):
+        return Color._new([-a for a in self._v])
+
+    def __pos__(self):
+        return self.copy()
 
 
 class _Row:
@@ -890,11 +1066,24 @@ class Matrix(_Bound):
 
     @classmethod
     def OrthoProjection(cls, axis, size):
-        raise _unsupported("Matrix.OrthoProjection()", "Build the matrix from rows.")
+        n = Vector(axis if not isinstance(axis, str) else [1.0 if c in axis else 0.0 for c in ("XY" if size == 2 else "XYZ")])
+        if isinstance(axis, str):
+            # Named by the axes it keeps
+            return cls([[n[r] if r == c and r < len(n) else float(r == c and r == 3) for c in range(size)] for r in range(size)])
+        n = n.normalized()
+        return cls([[(1.0 if r == c else 0.0) - (n[r] * n[c] if r < len(n) and c < len(n) else 0.0) for c in range(size)] for r in range(size)])
 
     @classmethod
     def Shear(cls, plane, size, factor):
-        raise _unsupported("Matrix.Shear()", "Build the matrix from rows.")
+        m = cls.Identity(size)
+        if size == 2:
+            m._m[0 if plane == "X" else 1][1 if plane == "X" else 0] = factor
+            return m
+        rows = ["XYZ".index(c) for c in plane]
+        by = ({0, 1, 2} - set(rows)).pop()
+        for r, f in zip(rows, factor):
+            m._m[r][by] = f
+        return m
 
     @classmethod
     def LocRotScale(cls, location, rotation, scale):
@@ -1115,6 +1304,45 @@ class Matrix(_Bound):
                     m._m[r][c] /= l
         return m
 
+    def normalize(self):
+        self._become(self.normalized())
+
+    def rotate(self, other):
+        self._become(_rotation(other) @ self)
+
+    def resize_4x4(self):
+        object.__setattr__(self, "_m", self.to_4x4()._m)
+
+    def _become(self, m):
+        object.__setattr__(self, "_m", m._m)
+        self._write()
+
+    def to_translation(self):
+        return Vector._new([self._m[0][3], self._m[1][3], self._m[2][3]])
+
+    def adjugated(self):
+        n = len(self._m)
+
+        def minor(r, c):
+            rows = [[x for k, x in enumerate(row) if k != c] for i, row in enumerate(self._m) if i != r]
+            return rows[0][0] if n == 2 else Matrix(rows).determinant()
+        return Matrix([[(-1) ** (r + c) * minor(c, r) for c in range(n)] for r in range(n)])
+
+    def adjugate(self):
+        self._become(self.adjugated())
+
+    @property
+    def is_identity(self):
+        return all(x == (1.0 if r == c else 0.0) for r, row in enumerate(self._m) for c, x in enumerate(row))
+
+    @property
+    def is_orthogonal_axis_vectors(self):
+        cols = [Vector([self._m[r][c] for r in range(3)]) for c in range(3)]
+        return all(abs(a.normalized().dot(b.normalized())) < 1e-5 for a, b in ((cols[0], cols[1]), (cols[1], cols[2]), (cols[2], cols[0])))
+
+    def __invert__(self):
+        return self.inverted()
+
     def to_scale(self):
         m = self.to_3x3()
         s = [math.sqrt(sum(m._m[r][c] ** 2 for r in range(3))) for c in range(3)]
@@ -1154,26 +1382,29 @@ class Matrix(_Bound):
         return Quaternion._new(q).normalized()
 
     def to_euler(self, order="XYZ", euler_compat=None):
-        if order != "XYZ":
-            raise _unsupported(f"Matrix.to_euler('{order}')", "Use the order 'XYZ'.")
+        i, j, k = ("XYZ".index(c) for c in order)
+        # An odd order is an even one seen in a mirror
+        sign = 1 if (i, j, k) in ((0, 1, 2), (1, 2, 0), (2, 0, 1)) else -1
         m = self.to_3x3().normalized()
 
-        def M(i, j):
-            return m._m[j][i]
-        cy = math.hypot(M(0, 0), M(0, 1))
+        def M(a, b):
+            return m._m[b][a]
+        cy = math.hypot(M(i, i), M(i, j))
         if cy > 16 * 1.1920929e-07:
-            e1 = [math.atan2(M(1, 2), M(2, 2)), math.atan2(-M(0, 2), cy), math.atan2(M(0, 1), M(0, 0))]
-            e2 = [math.atan2(-M(1, 2), -M(2, 2)), math.atan2(-M(0, 2), -cy), math.atan2(-M(0, 1), -M(0, 0))]
-            e = e2 if sum(map(abs, e1)) > sum(map(abs, e2)) else e1
+            e1 = (math.atan2(M(j, k), M(k, k)), math.atan2(-M(i, k), cy), math.atan2(M(i, j), M(i, i)))
+            e2 = (math.atan2(-M(j, k), -M(k, k)), math.atan2(-M(i, k), -cy), math.atan2(-M(i, j), -M(i, i)))
         else:
-            e = [math.atan2(-M(2, 1), M(1, 1)), math.atan2(-M(0, 2), cy), 0.0]
-        if euler_compat is not None:
-            old = list(euler_compat)
-            for i in range(3):
-                d = e[i] - old[i]
-                if abs(d) > math.pi:
-                    e[i] -= round(d / (2 * math.pi)) * 2 * math.pi
-        return Euler._new(e, order)
+            e1 = e2 = (math.atan2(-M(k, j), M(j, j)), math.atan2(-M(i, k), cy), 0.0)
+
+        def placed(t):
+            out = [0.0, 0.0, 0.0]
+            for axis, a in zip((i, j, k), t):
+                out[axis] = sign * a
+            return out if euler_compat is None else _continuous(out, euler_compat)
+        a, b = placed(e1), placed(e2)
+        old = (0.0, 0.0, 0.0) if euler_compat is None else list(euler_compat)
+        far = [sum(abs(x - y) for x, y in zip(e, old)) for e in (a, b)]
+        return Euler._new(b if far[0] > far[1] else a, order)
 
     def decompose(self):
         t = Vector._new([self._m[0][3], self._m[1][3], self._m[2][3]])
@@ -1198,13 +1429,18 @@ class Matrix(_Bound):
         return self
 
 
-class _Unsupported:
-    def __init__(self, name):
-        self._name = name
+def _rotation(o):
+    """A rotation given as an Euler, a quaternion or a matrix, as a 3x3 matrix"""
+    if isinstance(o, Matrix):
+        return o.to_3x3()
+    if isinstance(o, (Euler, Quaternion)):
+        return o.to_matrix()
+    raise TypeError("rotate(other): expected an Euler, Quaternion or Matrix")
 
-    def __getattr__(self, attr):
-        raise _unsupported(f"mathutils.{self._name}.{attr}", "Compute it with math and mathutils.Vector.")
 
+def _continuous(e, old):
+    """Angles moved by whole turns to lie next to others"""
+    return [a - round((a - b) / (2 * math.pi)) * 2 * math.pi if abs(a - b) > math.pi else a for a, b in zip(e, old)]
 
 
 
@@ -1493,7 +1729,14 @@ def _make_noise():
 
 
 noise = _make_noise()
-geometry = _Unsupported("geometry")
-kdtree = _Unsupported("kdtree")
-bvhtree = _Unsupported("bvhtree")
-interpolate = _Unsupported("interpolate")
+
+
+def __getattr__(name):
+    """geometry, kdtree, bvhtree and interpolate, read when they are first used"""
+    if name in _SUBMODULES:
+        import importlib
+        return importlib.import_module(f"mathutils.{name}")
+    raise AttributeError(f"module 'mathutils' has no attribute '{name}'")
+
+
+_SUBMODULES = ("geometry", "kdtree", "bvhtree", "interpolate")

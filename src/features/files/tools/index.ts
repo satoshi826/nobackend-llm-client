@@ -44,7 +44,7 @@ export function makeFileTools(
   { sees, refetch = false, scale, preview3d = true }: { sees: boolean; refetch?: boolean; scale?: number; preview3d?: boolean }
 ): Tool[] {
   const c = toolContext(deps, scale);
-  const always: Tool[] = [bashTool(c, refetch, sees), writeTool(c, refetch), ...(deps.webUse() ? [fetchTool(c)] : []), askTool(c)];
+  const always: Tool[] = [bashTool(c, refetch, sees), writeTool(c, refetch), ...(deps.webUse() ? [fetchTool(c, sees)] : []), askTool(c)];
   const withFolder = [readTool(c, sees), editTool(c), previewTool(c, sees), ...(preview3d ? [preview3dTool(c, sees)] : [])];
   if (deps.workDir()) return [...always, ...withFolder];
   // A call that makes the working folder says so, with the tools that come with it: the note sent with the user's

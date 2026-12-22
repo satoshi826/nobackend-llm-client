@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { edited, keyed, keyTimes, movedKeys, pose, valueAt, withoutKeys } from './animation';
-import { EMPTY_SCENE, type SceneObject, type SceneState, type Track } from './model';
+import { EMPTY_SCENE, PLAIN_OBJECT, type SceneObject, type SceneState, type Track } from './model';
 
-const box: SceneObject = { name: 'Box', parent: null, children: [], translation: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1], materials: [], mesh: true };
+const box: SceneObject = { ...PLAIN_OBJECT, name: 'Box', parent: null, children: [], translation: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1], materials: [], mesh: true };
 const scene: SceneState = { ...EMPTY_SCENE, objects: { b: box }, roots: ['b'] };
 const close = (a: readonly number[], b: readonly number[]) => {
   expect(a.length).toBe(b.length);
@@ -12,7 +12,7 @@ const close = (a: readonly number[], b: readonly number[]) => {
 /** The scene with a track of the box's translation */
 const moving = (track: Partial<Track> = {}): SceneState => ({
   ...scene,
-  animation: { ...scene.animation, clips: [{ name: 'A', length: 2, tracks: [{ target: { object: 'b', path: 'translation' }, interpolation: 'linear', keys: [{ time: 0, value: [0, 0, 0] }, { time: 1, value: [2, 0, 0] }], ...track }] }] }
+  animation: { ...scene.animation, clips: [{ name: 'A', length: 2, others: [], tracks: [{ target: { object: 'b', path: 'translation' }, interpolation: 'linear', keys: [{ time: 0, value: [0, 0, 0] }, { time: 1, value: [2, 0, 0] }], ...track }] }] }
 });
 
 describe('valueAt', () => {
@@ -90,7 +90,7 @@ describe('edited', () => {
   });
 
   it('keys the camera\'s values like an object\'s', () => {
-    const camera: SceneState = { ...scene, animation: { ...scene.animation, clips: [{ name: 'A', length: 2, tracks: [{ target: { camera: 'focusDistance' }, interpolation: 'linear', keys: [{ time: 0, value: [3] }] }] }] } };
+    const camera: SceneState = { ...scene, animation: { ...scene.animation, clips: [{ name: 'A', length: 2, others: [], tracks: [{ target: { camera: 'focusDistance' }, interpolation: 'linear', keys: [{ time: 0, value: [3] }] }] }] } };
     const next = edited(camera, 1, (s) => ({ ...s, camera: { ...s.camera, focusDistance: 1 } }));
     expect(next.camera.focusDistance).toBe(EMPTY_SCENE.camera.focusDistance);
     expect(pose(next, 1).camera.focusDistance).toBe(1);

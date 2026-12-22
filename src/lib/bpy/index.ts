@@ -2,8 +2,13 @@
 // Pyodide; installBpy puts the Python modules in its filesystem and the core where they reach it (_bpy_core)
 import { Session } from './api';
 import { isManifoldLib, setManifold, type ManifoldLib } from './mod-boolean';
+import { setZlib, type ZlibHost } from './png';
 import rt from './python/_bpy_rt.py?raw';
-import mathutils from './python/mathutils.py?raw';
+import mathutils from './python/mathutils/__init__.py?raw';
+import mathutilsBvhtree from './python/mathutils/bvhtree.py?raw';
+import mathutilsGeometry from './python/mathutils/geometry.py?raw';
+import mathutilsInterpolate from './python/mathutils/interpolate.py?raw';
+import mathutilsKdtree from './python/mathutils/kdtree.py?raw';
 import bpyInit from './python/bpy/__init__.py?raw';
 import bpyApp from './python/bpy/app.py?raw';
 import bpyOps from './python/bpy/ops.py?raw';
@@ -17,7 +22,7 @@ import bmeshTypes from './python/bmesh/types.py?raw';
 export { Session };
 
 /** What installBpy needs of a Pyodide */
-export interface PyodideLike {
+export interface PyodideLike extends ZlibHost {
   registerJsModule(name: string, module: object): void;
   FS: { mkdirTree(path: string): void; writeFile(path: string, data: string): void };
 }
@@ -27,7 +32,11 @@ export const BPY_PATH = '/lib/bpy';
 
 const FILES: [string, string][] = [
   ['_bpy_rt.py', rt],
-  ['mathutils.py', mathutils],
+  ['mathutils/__init__.py', mathutils],
+  ['mathutils/bvhtree.py', mathutilsBvhtree],
+  ['mathutils/geometry.py', mathutilsGeometry],
+  ['mathutils/interpolate.py', mathutilsInterpolate],
+  ['mathutils/kdtree.py', mathutilsKdtree],
   ['bpy/__init__.py', bpyInit],
   ['bpy/app.py', bpyApp],
   ['bpy/ops.py', bpyOps],
@@ -48,9 +57,10 @@ export type { ManifoldLib };
  */
 export function installBpy(py: PyodideLike, manifold?: ManifoldLib): Session {
   if (manifold) setManifold(manifold);
+  setZlib(py);
   const session = new Session();
   py.registerJsModule('_bpy_core', { call: (name: string, payload: string) => session.call(name, payload), take_files: () => session.takeFiles() });
-  for (const dir of ['bpy', 'bmesh']) py.FS.mkdirTree(`${BPY_PATH}/${dir}`);
+  for (const dir of ['bpy', 'bmesh', 'mathutils']) py.FS.mkdirTree(`${BPY_PATH}/${dir}`);
   for (const [path, text] of FILES) py.FS.writeFile(`${BPY_PATH}/${path}`, text);
   return session;
 }

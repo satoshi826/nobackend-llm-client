@@ -6,6 +6,7 @@ import type { Session } from './api';
 import { curveToMesh } from './curve-mesh';
 import { editOps, fillLoops, flushSelect } from './edit';
 import { duplicate, extrudeFaceRegion } from './extrude';
+import { DEFAULT_EXPORT, LIGHTING_MODES } from './gltf';
 import { readGltf } from './gltfread';
 import { importGltf } from './importer';
 import { openMain } from './mainfile';
@@ -14,7 +15,8 @@ import { applyModifier, evalContext, evaluatedMesh, MODIFIER_NAMES, newModifier 
 import OP_ARGS from './op-args.json';
 import { createCircle, createCone, createCube, createGrid, createIcosphere, createUvSphere, torusMesh, type Fill } from './primitives';
 import { exportOp, saveMain } from './roundtrip';
-import { BpyError, Curve, Mesh, unsupported, type ObjectData } from './scene';
+import { BpyError, Curve, EMPTY_TYPES, Mesh, unsupported, type ObjectData } from './scene';
+import { isBlenderBmeshOp, isBlenderOp } from './rna';
 import { spin } from './spin';
 import { factorySettings } from './startup';
 import { smartProject } from './uv-smart';
@@ -22,10 +24,7 @@ import { bool, enumOf, int, isRecord, matrix, num, str, vec3 } from './values';
 
 export function runOperator(s: Session, op: string, kw: Record<string, unknown>): unknown {
   const fn = OPERATORS[op];
-  if (!fn) {
-    const [mod] = op.split('.');
-    throw mod && KNOWN_OP_MODULES.has(mod) ? unsupported(`bpy.ops.${op}`, opHint(op)) : new BpyError('AttributeError', `Calling operator "bpy.ops.${op}" error, could not be found`);
-  }
+  if (!fn) throw (isBlenderOp(op) ?? KNOWN_OP_MODULES.has(op.split('.')[0] ?? '')) ? unsupported(`bpy.ops.${op}`, opHint(op)) : new BpyError('AttributeError', `Calling operator "bpy.ops.${op}" error, could not be found`);
   checkArgs(op, kw, OP_ARGS.ops);
   const args = new OpArgs(op, kw, s);
   const said = s.messages.length;
@@ -45,7 +44,7 @@ export function runOperator(s: Session, op: string, kw: Record<string, unknown>)
 
 export function runBmeshOp(s: Session, op: string, kw: Record<string, unknown>): unknown {
   const fn = BMESH_OPS[op];
-  if (!fn) throw unsupported(`bmesh.ops.${op}`, 'The supported bmesh.ops are create_cube, create_cone, create_circle, create_grid, create_uvsphere, create_icosphere, recalc_face_normals, remove_doubles, translate, scale, rotate, transform, spin, extrude_face_region, duplicate, bevel, edgeloop_fill, bisect_plane, delete and reverse_faces.');
+  if (!fn) throw isBlenderBmeshOp(op) ? unsupported(`bmesh.ops.${op}`, `The supported bmesh.ops are ${Object.keys(BMESH_OPS).join(', ')}.`) : new BpyError('AttributeError', `BMeshOpsModule: operator "${op}" doesn't exist`);
   const bm = s.arg(kw.bm);
   if (!(bm instanceof BMesh)) throw new BpyError('TypeError', `bmesh.ops.${op}: keyword "bm" expected a BMesh`);
   bm.check();
@@ -54,12 +53,15 @@ export function runBmeshOp(s: Session, op: string, kw: Record<string, unknown>):
   const out = fn(s, bm, args);
   args.done();
   bm.lookup.clear();
+  bm.index();
   return out;
 }
 
 /** The arguments of one operator call: each is read once by name with its Blender default; done() fails on any left over */
 export class OpArgs {
   private left: Set<string>;
+  /** The arguments that came as a whole Python float, which a whole number or a boolean does not take */
+  private floats: Set<unknown>;
   readonly op: string;
   readonly kw: Record<string, unknown>;
   readonly s: Session;
@@ -67,7 +69,14 @@ export class OpArgs {
     this.op = op;
     this.kw = kw;
     this.s = s;
-    this.left = new Set(Object.keys(kw).filter((k) => !skip.includes(k)));
+    this.left = new Set(Object.keys(kw).filter((k) => !skip.includes(k) && k !== '_floats'));
+    this.floats = new Set(Array.isArray(kw._floats) ? kw._floats : []);
+  }
+  /** How Blender names an argument in the error for its value */
+  private what(name: string): string {
+    if (this.op.startsWith('bmesh.ops.')) return `${this.op.slice(10)}: keyword "${name}"`;
+    const [module = '', op = ''] = this.op.split('.');
+    return `Converting py args to operator properties: ${module.toUpperCase()}_OT_${op}.${name}`;
   }
   /** Every argument name the operator looked for: the names it knows */
   private asked = new Set<string>();
@@ -90,33 +99,33 @@ export class OpArgs {
   }
   num(name: string, d: number, min = -Infinity, max = Infinity): number {
     const v = this.take(name);
-    return v === undefined ? d : Math.min(max, Math.max(min, num(v, `${this.op}: ${name}`)));
+    return v === undefined ? d : Math.min(max, Math.max(min, num(v, this.what(name))));
   }
   int(name: string, d: number, min = -Infinity, max = Infinity): number {
     const v = this.take(name);
-    return v === undefined ? d : Math.min(max, Math.max(min, int(v, `${this.op}: ${name}`)));
+    return v === undefined ? d : Math.min(max, Math.max(min, int(v, this.what(name), this.floats.has(name))));
   }
   bool(name: string, d: boolean): boolean {
     const v = this.take(name);
-    return v === undefined ? d : bool(v, `${this.op}: ${name}`);
+    return v === undefined ? d : bool(v, this.what(name), this.floats.has(name));
   }
   str(name: string, d: string): string {
     const v = this.take(name);
-    return v === undefined ? d : str(v, `${this.op}: ${name}`);
+    return v === undefined ? d : str(v, this.what(name));
   }
   vec(name: string, d: Vec3): Vec3 {
     const v = this.take(name);
-    return v === undefined ? [...d] : vec3(v, `${this.op}: ${name}`);
+    return v === undefined ? [...d] : vec3(v, this.what(name));
   }
   matrix(name: string): Mat4 {
     const v = this.take(name);
-    return v === undefined ? identity() : matrix(v, `${this.op}: ${name}`);
+    return v === undefined ? identity() : matrix(v, this.what(name));
   }
   /** An enum, with the values this supports: another of Blender's values fails as not supported */
   enum<T extends string>(name: string, items: readonly T[], d: T, supported: readonly T[] = items): T {
     const v = this.take(name);
     if (v === undefined) return d;
-    const e = enumOf(v, items, `${this.op}: ${name}`);
+    const e = enumOf(v, items, this.what(name));
     if (!supported.includes(e)) throw unsupported(`${this.op}(${name}='${e}')`, `Supported: ${supported.map((x) => `'${x}'`).join(', ')}.`);
     return e;
   }
@@ -253,6 +262,17 @@ const OPERATORS: Record<string, OpFn> = {
     }
     return any ? FINISHED : CANCELLED;
   },
+  'object.shade_smooth_by_angle': (s, a) => {
+    const angle = f32(a.num('angle', Math.PI / 6, 0, Math.PI));
+    const keep = a.bool('keep_sharp_edges', true);
+    let any = false;
+    for (const o of s.blend.selectedObjects()) {
+      if (!(o.data instanceof Mesh)) continue;
+      any = true;
+      o.data.data.sharpenByAngle(angle, keep);
+    }
+    return any ? FINISHED : CANCELLED;
+  },
   'object.shade_flat': (s, a) => {
     a.bool('keep_sharp_edges', true);
     let any = false;
@@ -306,6 +326,9 @@ const OPERATORS: Record<string, OpFn> = {
     const others = b.selectedObjects().filter((o) => o !== active && o.data instanceof Mesh);
     if (!others.length) throw new BpyError('RuntimeError', 'Error: No mesh objects are selected');
     const target = active.data;
+    const colors = [active, ...others].flatMap((o) => (o.data instanceof Mesh ? o.data.data.colors : []));
+    const split = colors.find((c) => colors.some((d) => d.name === c.name && d.domain !== c.domain));
+    if (split) throw unsupported(`Joining meshes whose color attribute "${split.name}" is on vertices in one and on corners in another`, 'Give them the same domain.');
     // The active mesh is changed in place: other users of it see the join too
     const inv = invert(active.matrixWorld);
     const mats = target.materials;
@@ -474,9 +497,11 @@ const OPERATORS: Record<string, OpFn> = {
     return addObject(s, type.charAt(0) + type.slice(1).toLowerCase(), l, a);
   },
   'object.empty_add': (s, a) => {
-    a.enum('type', ['PLAIN_AXES', 'ARROWS', 'SINGLE_ARROW', 'CIRCLE', 'CUBE', 'SPHERE', 'CONE', 'IMAGE'], 'PLAIN_AXES');
-    a.num('radius', 1);
-    return addObject(s, 'Empty', null, a);
+    const emptyDisplayType = a.enum('type', EMPTY_TYPES, 'PLAIN_AXES');
+    const emptyDisplaySize = f32(a.num('radius', 1));
+    const done = addObject(s, 'Empty', null, a);
+    if (s.blend.viewLayer.active) Object.assign(s.blend.viewLayer.active, { emptyDisplayType, emptyDisplaySize });
+    return done;
   },
   'mesh.primitive_cube_add': (s, a) => primitive(s, a, 'Cube', (bm, m) => createCube(bm, m, a.num('size', 2, 0), a.bool('calc_uvs', true))),
   'mesh.primitive_plane_add': (s, a) => primitive(s, a, 'Plane', (bm, m) => createGrid(bm, m, 1, 1, a.num('size', 2, 0) / 2, a.bool('calc_uvs', true))),
@@ -492,8 +517,8 @@ const OPERATORS: Record<string, OpFn> = {
   'mesh.primitive_uv_sphere_add': (s, a) => primitive(s, a, 'Sphere', (bm, m) => createUvSphere(bm, m, a.int('segments', 32, 3), a.int('ring_count', 16, 3), a.num('radius', 1, 0), a.bool('calc_uvs', true))),
   'mesh.primitive_ico_sphere_add': (s, a) =>
     primitive(s, a, 'Icosphere', (bm, m) => {
-      if (a.bool('calc_uvs', true)) throw unsupported('primitive_ico_sphere_add with UVs', 'Pass calc_uvs=False.');
-      return createIcosphere(bm, m, a.int('subdivisions', 2, 1, 10), a.num('radius', 1, 0));
+      const calcUvs = a.bool('calc_uvs', true);
+      return createIcosphere(bm, m, a.int('subdivisions', 2, 1, 10), a.num('radius', 1, 0), calcUvs);
     }),
   'mesh.primitive_torus_add': (s, a) => {
     const majorSeg = a.int('major_segments', 48, 3);
@@ -545,10 +570,11 @@ const OPERATORS: Record<string, OpFn> = {
     a.any('directory');
     a.any('filter_glob');
     a.onlyDefault('merge_vertices', false, 'Leave merge_vertices out; bmesh.ops.remove_doubles merges vertices afterwards.');
-    for (const k of ['loglevel', 'import_pack_images', 'import_shading', 'bone_heuristic', 'guess_original_bind_pose', 'import_webp_texture', 'export_import_convert_lighting_mode', 'import_select_created_objects', 'import_scene_extras', 'import_scene_as_collection', 'import_merge_material_slots', 'disable_bone_shape', 'bone_shape_scale_factor', 'import_unused_materials', 'import_vertex_color', 'import_shading']) a.any(k);
+    for (const k of ['loglevel', 'import_pack_images', 'import_shading', 'bone_heuristic', 'guess_original_bind_pose', 'import_webp_texture', 'import_select_created_objects', 'import_scene_extras', 'import_scene_as_collection', 'import_merge_material_slots', 'disable_bone_shape', 'bone_shape_scale_factor', 'import_unused_materials', 'import_vertex_color', 'import_shading']) a.any(k);
+    const lighting = a.enum('export_import_convert_lighting_mode', LIGHTING_MODES, DEFAULT_EXPORT.lighting);
     const files = filesArg(a);
     if (!files.has(path)) throw new BpyError('RuntimeError', `Error: ${path} could not be opened: No such file or directory`);
-    importGltf(s.blend, readGltf(path, files));
+    importGltf(s.blend, readGltf(path, files), lighting);
     return FINISHED;
   },
   'wm.save_as_mainfile': (s, a) => {
@@ -597,6 +623,7 @@ function moveModifier(s: Session, a: OpArgs, to: (i: number) => number): unknown
 /** The primitive operators: the mesh built in a BMesh through the object's own space, then given to a new object */
 function primitive(s: Session, a: OpArgs, name: string, build: (bm: BMesh, m: Mat4) => unknown): unknown {
   const bm = new BMesh();
+  if (a.bool('calc_uvs', true)) bm.uvLayers.push('UVMap');
   build(bm, identity());
   const me = s.blend.newMesh(name);
   me.data = bm.toMesh();
@@ -634,8 +661,7 @@ const BMESH_OPS: Record<string, BmOpFn> = {
   create_uvsphere: (s, bm, a) => vertsOut(s, createUvSphere(bm, a.matrix('matrix'), a.int('u_segments', 0), a.int('v_segments', 0), a.num('radius', 0), a.bool('calc_uvs', false))),
   create_icosphere: (s, bm, a) => {
     const m = a.matrix('matrix');
-    if (a.bool('calc_uvs', false)) throw unsupported('create_icosphere with calc_uvs=True', 'Leave calc_uvs out.');
-    return vertsOut(s, createIcosphere(bm, m, a.int('subdivisions', 0), a.num('radius', 0)));
+    return vertsOut(s, createIcosphere(bm, m, a.int('subdivisions', 0), a.num('radius', 0), a.bool('calc_uvs', false)));
   },
   recalc_face_normals: (_s, bm, a) => {
     recalcFaceNormals(bm, a.elems('faces', BMFace));

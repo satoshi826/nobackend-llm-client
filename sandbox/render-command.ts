@@ -1,21 +1,22 @@
-// render: a scene (.gltf or .glb) drawn through one of its cameras into a PNG, added to the shell's commands by its
-// worker (shell-host.ts) as gltf-transform is. It reads the scene and the files a .gltf names through the shell's
-// filesystem, and the app draws it with the 3D view (src/lib/sandbox/view-3d.on-use.ts, sandbox/view-3d.js), lit and
-// finished as the scene editor's preview has it. What it writes comes back as the line's change.
+// render: a scene (.gltf or .glb) drawn through its cameras into PNGs, added to the shell's commands by its worker
+// (shell-host.ts) as gltf-transform is. It reads the scene and the files a .gltf names through the shell's
+// filesystem, and the app draws its shots with the 3D view (src/lib/sandbox/view-3d.on-use.ts, sandbox/view-3d.js),
+// lit and finished as the scene editor's preview has it: by the path tracer where the browser has WebGPU, as far as
+// the line's time goes, else by three.js, and it says which. What it writes comes back as the line's change.
 import type { Command, CommandContext } from '../src/lib/shell/types';
 import { errno, resolvePath } from '../src/lib/shell/args';
 import { isRecord } from '../src/lib/parse';
-import type { Drawn, Shot } from './shell-protocol';
+import type { Drawn, DrawnBy, Shots } from './shell-protocol';
 
 const USAGE = 'render <scene.gltf|scene.glb> [--shot <camera>[,<camera>…]] [--size <width>x<height>] [-o <out.png>]';
 /** The longest side drawn, in px */
 const MOST = 2048;
 
 /** sees: the one the output is for sees images, so it is told read_file shows the picture */
-export function renderCommand(draw: (shot: Shot) => Promise<Drawn>, sees: boolean): Command {
+export function renderCommand(draw: (shots: Shots) => Promise<Drawn[]>, sees: boolean): Command {
   return {
     name: 'render',
-    summary: "draw a scene through its cameras into PNGs, lit as the scene editor's preview",
+    summary: "draw a scene through its cameras into PNGs, path traced where the browser has WebGPU and rasterized elsewhere, lit as the scene editor's preview",
     usage: USAGE,
     async run(ctx) {
       const fail = async (why: string) => {
@@ -52,22 +53,34 @@ export function renderCommand(draw: (shot: Shot) => Promise<Drawn>, sees: boolea
         size ??= sizeOf(json);
       }
       const [width, height] = size ?? [1280, 960];
-      // Each shot in turn, into a picture of its own
-      for (const shot of a.shots ?? [undefined]) {
+      // The shots are drawn together (the scene is read and made ready once), each into a picture of its own
+      let drawn: Drawn[];
+      try {
+        drawn = await draw({ path: name, files, width, height, ...(a.shots ? { shots: a.shots } : {}) });
+      } catch (e) {
+        return fail(e instanceof Error ? e.message : String(e));
+      }
+      for (const [i, shot] of (a.shots ?? [undefined]).entries()) {
+        const picture = drawn[i];
+        if (!picture) return fail(`${shot ?? a.scene}: no picture came back`);
         const out = resolvePath(ctx.cwd, a.out ?? `${a.scene.replace(/\.gl(tf|b)$/i, '')}${shot ? `-${shot}` : ''}.png`);
-        let drawn: Drawn;
-        try {
-          drawn = await draw({ path: name, files, width, height, ...(shot === undefined ? {} : { shot }) });
-        } catch (e) {
-          return fail(`${shot ? `${shot}: ` : ''}${e instanceof Error ? e.message : String(e)}`);
-        }
-        const said = `wrote ${out} (${width}×${height} px)${pastOf(drawn.past)}${sees ? ': read_file shows it to you' : ''}`;
-        const code = await write(ctx, out, new Uint8Array(await drawn.png.arrayBuffer()), said);
+        const said = `wrote ${out} (${width}×${height} px, ${howOf(picture)})${pastOf(picture.past)}${sees ? ': read_file shows it to you' : ''}`;
+        const code = await write(ctx, out, new Uint8Array(await picture.png.arrayBuffer()), said);
         if (code) return code;
       }
       return 0;
     }
   };
+}
+
+/**
+ * How the picture was drawn, after its size. Fewer samples than the scene asks for name what gives more; what
+ * three.js's picture lacks is said, so it is not taken for the scene's fault
+ */
+function howOf(drawn: DrawnBy): string {
+  if ('rasterized' in drawn) return `rasterized, without shadows or refraction${drawn.rasterized ? `: ${drawn.rasterized}` : ''}`;
+  const { samples, of } = drawn;
+  return samples < of ? `path traced with ${samples} of its ${of} samples: the line's timeout allowed no more` : `path traced with ${samples} sample${samples === 1 ? '' : 's'}`;
 }
 
 /** Where the scene's objects fall outside the picture, as a clause after its size; nothing when all are in it */

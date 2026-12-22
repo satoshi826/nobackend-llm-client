@@ -51,10 +51,15 @@ export const LIGHT_HALF = LIGHT_CHOSEN_AT / 2;
 const JUDGED_PIXELS = 1 << 17;
 /**
  * How many samples of the eye's paths alone a sample with the kernel takes the time of (measured:
- * scripts/pathtracer/scoreboard.md): the kernel stays where a sample's spread with it is less than one in so many
- * of the spread without
+ * scripts/pathtracer/scoreboard.md)
  */
-const LIGHT_COST = 4;
+const LIGHT_COST = 3;
+/**
+ * What the two halves overstate the kernel's spread by, against the other kind's. The halves are of one sequence,
+ * whose samples fall where the ones before left room, so the halves lie further apart than two renders do, and
+ * the light's paths gain more from the sequence than the eye's (measured: scoreboard.md, the median of 8 scenes)
+ */
+const LIGHT_OVERSTATED = 1.2;
 
 /** The samples at which a render that chooses next reads the judged pixels: half-way to its choice, and at it */
 export const judgedAt = (reached: number): number => (reached < LIGHT_HALF ? LIGHT_HALF : reached < LIGHT_CHOSEN_AT ? LIGHT_CHOSEN_AT : Infinity);
@@ -88,31 +93,45 @@ export function halfMean(after: Float32Array, before?: Float32Array): Float32Arr
   return after.map((sum, pixel) => (sum - (before ? at(before, pixel) : 0)) / LIGHT_HALF);
 }
 
+/** The pixels on each side of a judged pixel, in its row, that give the image it is counted against */
+const LIGHT_AROUND = 4;
+
 /**
  * Whether the light's kernel pays in a render, from what the two halves of its first LIGHT_CHOSEN_AT samples gave
- * in the judged pixels (halfMean): with the kernel, and by the eye's paths alone, whose samples have the same
- * numbers and so the same paths from the eye.
+ * in the judged pixels (halfMean; whole rows of `width` pixels): with the kernel, and by the eye's paths alone,
+ * whose samples have the same numbers and so the same paths from the eye.
  *
  * The two halves of a kind held against each other give the spread of a sample of that kind. A pixel counts as
- * relMSE counts it against the image with the kernel, so a bright sample the eye's paths alone bring to a dark
- * pixel counts in full. The kernel stays where the error it leaves after some time is the smaller: a sample with
- * it takes LIGHT_COST times as long.
+ * relMSE counts it against the image with the kernel, and that image is the mean of the pixels beside it in its
+ * row (LIGHT_AROUND on each side), not the pixel's own: a bright sample would make its own pixel bright and so
+ * count for little, and the bright samples both kinds share (the same paths from the eye bring them) would be
+ * missing from both, which makes the kernel look better than it is. So a bright sample in a dark place counts in
+ * full, whichever kind brings it. The kernel stays where the error it leaves after some time is the smaller: a
+ * sample with it takes LIGHT_COST times as long, and the halves overstate its spread LIGHT_OVERSTATED times.
  */
-export function chooseLight([kernel1, kernel2]: readonly [Float32Array, Float32Array], [alone1, alone2]: readonly [Float32Array, Float32Array]): LightChoice {
+export function chooseLight([kernel1, kernel2]: readonly [Float32Array, Float32Array], [alone1, alone2]: readonly [Float32Array, Float32Array], width: number): LightChoice {
+  const image = (pixel: number): number => (at(kernel1, pixel) + at(kernel2, pixel)) / 2;
   let kernel = 0;
   let alone = 0;
-  for (let pixel = 0; pixel < kernel1.length; pixel++) {
-    const k1 = at(kernel1, pixel);
-    const k2 = at(kernel2, pixel);
-    const a1 = at(alone1, pixel);
-    const a2 = at(alone2, pixel);
-    const image = (k1 + k2) / 2;
-    const weight = 1 / (image * image + 0.01);
-    kernel += (k1 - k2) * (k1 - k2) * weight;
-    alone += (a1 - a2) * (a1 - a2) * weight;
+  for (let row = 0; row < kernel1.length; row += width) {
+    const last = Math.min(row + width, kernel1.length) - 1;
+    for (let pixel = row; pixel <= last; pixel++) {
+      let around = 0;
+      let count = 0;
+      for (let near = Math.max(row, pixel - LIGHT_AROUND); near <= Math.min(last, pixel + LIGHT_AROUND); near++) {
+        if (near === pixel) continue;
+        around += image(near);
+        count++;
+      }
+      // A row of one pixel has nothing beside it
+      const against = count > 0 ? around / count : image(pixel);
+      const weight = 1 / (against * against + 0.01);
+      kernel += (at(kernel1, pixel) - at(kernel2, pixel)) ** 2 * weight;
+      alone += (at(alone1, pixel) - at(alone2, pixel)) ** 2 * weight;
+    }
   }
   // No spread without the kernel (or nothing to judge by): nothing tells that the eye's paths alone do as well
-  return alone > 0 ? { kept: kernel * LIGHT_COST < alone, noise: kernel / alone } : { kept: true, noise: 1 };
+  return alone > 0 ? { kept: kernel * LIGHT_COST < alone * LIGHT_OVERSTATED, noise: kernel / alone } : { kept: true, noise: 1 };
 }
 
 /** The paths the light's kernel sends for each sample (a round), where it works */

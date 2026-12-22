@@ -691,6 +691,87 @@ async function mugShot(conv: Conversation): Promise<MessageRecord[]> {
   return [first, done, userMessage(conv, [first, done], REQUEST)];
 }
 
+/** The scene driving-game: a small game whose car is boxes made in its code */
+const DRIVING_HTML = `<!doctype html>
+<meta charset="utf-8">
+<title>Drive</title>
+<style>body { margin: 0; overflow: hidden } canvas { display: block }</style>
+<script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.181.0/build/three.module.js" } }</script>
+<script type="module" src="game.js"></script>
+`;
+const DRIVING_JS = `import * as THREE from 'three';
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x9fd0ee);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x667755, 1.5));
+const sun = new THREE.DirectionalLight(0xffffff, 2);
+sun.position.set(20, 40, 10);
+scene.add(sun);
+
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: 0x5f9e54 }));
+ground.rotation.x = -Math.PI / 2;
+scene.add(ground);
+const road = new THREE.Mesh(new THREE.RingGeometry(40, 52, 96), new THREE.MeshStandardMaterial({ color: 0x4a4a4e }));
+road.rotation.x = -Math.PI / 2;
+road.position.y = 0.02;
+scene.add(road);
+
+// The car: front towards +Z
+const car = new THREE.Group();
+const body = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.7, 4), new THREE.MeshStandardMaterial({ color: 0xcc2222 }));
+body.position.y = 0.6;
+const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.6, 1.8), new THREE.MeshStandardMaterial({ color: 0xcc2222 }));
+cabin.position.set(0, 1.25, -0.2);
+car.add(body, cabin);
+car.position.set(46, 0, 0);
+scene.add(car);
+
+const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 500);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+document.body.append(renderer.domElement);
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+const keys = {};
+addEventListener('keydown', (e) => (keys[e.key] = true));
+addEventListener('keyup', (e) => (keys[e.key] = false));
+
+let speed = 0;
+let last = performance.now();
+renderer.setAnimationLoop((now) => {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  speed += ((keys.ArrowUp ? 14 : 0) - (keys.ArrowDown ? 18 : 0) - speed * 0.6) * dt;
+  car.rotation.y += ((keys.ArrowLeft ? 1 : 0) - (keys.ArrowRight ? 1 : 0)) * dt * Math.min(1.6, Math.abs(speed) / 6) * Math.sign(speed);
+  car.position.x += Math.sin(car.rotation.y) * speed * dt;
+  car.position.z += Math.cos(car.rotation.y) * speed * dt;
+  camera.position.set(car.position.x - Math.sin(car.rotation.y) * 9, 4.5, car.position.z - Math.cos(car.rotation.y) * 9);
+  camera.lookAt(car.position.x, 1, car.position.z);
+  renderer.render(scene, camera);
+});
+`;
+
+/** The driving-game scene: the game as an earlier turn made it */
+async function drivingGame(conv: Conversation): Promise<MessageRecord[]> {
+  await text('driving-game/index.html', DRIVING_HTML, conv.id);
+  await text('driving-game/game.js', DRIVING_JS, conv.id);
+  const first = userMessage(conv, [], 'Make a small game where I drive a car around a round track.');
+  const done: MessageRecord = {
+    id: id('a'),
+    conversationId: conv.id,
+    parentId: first.id,
+    role: 'assistant',
+    parts: [{ type: 'text', text: 'I made the game: open index.html and drive with the arrow keys. The code is in game.js.' }],
+    createdAt: Date.now(),
+    status: 'done'
+  };
+  return [first, done, userMessage(conv, [first, done], REQUEST)];
+}
+
 export const SCENES: Scene[] = [
   {
     name: 'no-folder',
@@ -916,6 +997,12 @@ export const SCENES: Scene[] = [
       'A conversation whose working folder /user/mug-shot/ holds a product still made in an earlier turn: parts/mug.mjs, which writes parts/mug.glb, the scene scene.gltf with scene.bin (the mug placed in it, and two cameras, view and hero), the script scene.mjs that first wrote it, and the shot scene-hero.png. Since then the user changed scene.gltf in the scene editor.',
     conv: conversation('c-mug', 'mug-shot/'),
     setup: mugShot
+  },
+  {
+    name: 'driving-game',
+    about: 'A conversation whose working folder /user/driving-game/ holds a small three.js game made in an earlier turn: index.html, which loads three.js from a CDN, and game.js, where the car is two boxes.',
+    conv: conversation('c-drive', 'driving-game/'),
+    setup: drivingGame
   },
   {
     name: 'all-tools',

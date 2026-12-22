@@ -3,7 +3,7 @@
 // what it was under each such node: the node keeps where it stands and what it is called, and the scene keeps its
 // materials of the same names, so what the scene's author and the user set there stays. On glTF-Transform's core
 // alone: a node script in the shell runs it too (sandbox/gltf-app.ts).
-import { Buffer, Document, Extension, Mesh, Node, Property, Root, TextureInfo } from '@gltf-transform/core';
+import { Buffer, Document, Extension, ExtensionProperty, Mesh, Node, Property, Root, TextureInfo } from '@gltf-transform/core';
 
 /**
  * Copies every property of `source` into `target` and tells which target property stands for which source one.
@@ -11,7 +11,9 @@ import { Buffer, Document, Extension, Mesh, Node, Property, Root, TextureInfo } 
  */
 export function copyInto(target: Document, source: Document): Map<Property, Property> {
   for (const used of source.getRoot().listExtensionsUsed()) {
-    if (isExtensionClass(used.constructor)) target.createExtension(used.constructor);
+    if (!isExtensionClass(used.constructor)) continue;
+    const made = target.createExtension(used.constructor);
+    if (used.isRequired()) made.setRequired(true);
   }
   const counterpart = new Map<Property, Property>([[source.getRoot(), target.getRoot()]]);
   const resolve = (p: Property): Property => {
@@ -20,7 +22,8 @@ export function copyInto(target: Document, source: Document): Map<Property, Prop
     if (!found) throw new Error('A property of the model has no counterpart');
     return found;
   };
-  const sources = new Set<Property>();
+  // An extension's own first: in their order, and those that hang on nothing too (a light no node has)
+  const sources = new Set<Property>(source.getRoot().listExtensionsUsed().flatMap((e) => e.listProperties()));
   for (const edge of source.getGraph().listEdges()) {
     sources.add(edge.getParent());
     sources.add(edge.getChild());
@@ -42,17 +45,19 @@ const isExtensionClass = (c: unknown): c is new (doc: Document) => Extension => 
 
 /**
  * Disposes what nothing but the file's root holds, again until nothing is left to drop (a mesh frees its materials),
- * and an animation's channels whose node is gone, with the samplers and animations left with none
+ * and an animation's channels whose node is gone, with the samplers and animations left with none; not what is in
+ * `spare`, which a file may hold unused, nor a channel an extension points elsewhere
  */
-export function dropUnused(doc: Document): void {
+export function dropUnused(doc: Document, spare: ReadonlySet<Property> = new Set()): void {
   const root = doc.getRoot();
   for (const animation of root.listAnimations()) {
-    for (const channel of animation.listChannels()) if (!channel.getTargetNode()) channel.dispose();
+    for (const channel of animation.listChannels()) if (!channel.getTargetNode() && channel.listExtensions().length === 0) channel.dispose();
     const used = new Set(animation.listChannels().map((c) => c.getSampler()));
     for (const sampler of animation.listSamplers()) if (!used.has(sampler)) sampler.dispose();
     if (animation.listChannels().length === 0) animation.dispose();
   }
-  const unused = (p: Property) => p.listParents().every((q) => q instanceof Root);
+  // The root truly holds an extension's part (its own metadata), and only lists the others
+  const unused = (p: Property) => !spare.has(p) && (p instanceof ExtensionProperty ? p.listParents().length === 0 : p.listParents().every((q) => q instanceof Root));
   for (let changed = true; changed; ) {
     changed = false;
     const candidates: Property[] = [

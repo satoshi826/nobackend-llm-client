@@ -59,7 +59,7 @@ export function makeAboutAppTool(model: ModelInfo | undefined): Tool<Record<stri
     get label() {
       return t('aboutApp');
     },
-    description: 'Tells you what app you are running in and how it works (a browser-only client: data, keys, sandbox, web fetches, tool permissions, limits), with this session\'s version, setup, browser and model. Call it when the user asks about this app or for ideas to improve it.',
+    description: "Get facts about the app you are running in: what it can do, where data and keys are kept, what tools and code may reach, its limits, and this session's version, browser and model. Use it when the user asks about this app or for ideas to improve it.",
     parameters: ABOUT_ARGS.schema,
     risk: 'read',
     defaultPermission: 'allow',

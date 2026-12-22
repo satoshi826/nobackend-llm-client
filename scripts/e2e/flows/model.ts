@@ -1,6 +1,7 @@
 // A 3D model made in code: node imports three.js by its bare name (a library the app carries, sent to the sandbox when
 // first imported) and writes a .glb with its GLTFExporter, gltf-transform inspects it, preview_3d shows it from its
 // sides, and the user turns it in the Files tab; all with the sandbox's network off
+import { everything, NOTES } from '../everything.ts';
 import { addVenice, entryName, type Flow, openFilesTab, openSettings, pickModel, previewLayer, send, sentMessages, settled, until } from './helpers.ts';
 
 const latest = (page: Parameters<Flow['run']>[0]['page']) => page.locator('[data-message-id]').last();
@@ -87,9 +88,13 @@ export const model3d: Flow = {
     await approval.getByRole('button', { name: 'Run', exact: true }).click();
     await latest(page).getByText(/scene\.gltf KHR_materials_scatter 0\.5 table table\.glb\s*\[saved: 2 files made\]/).first().waitFor({ timeout: 60_000 });
     await settled(page);
-    // Drawn through its camera into a picture
+    // Drawn through its camera into a picture: by the path tracer where the browser has WebGPU, else by three.js
+    // (the mock provider's echo of the rasterized line is cut within "[saved: 1 file made]")
     await send(page, bash('render scene.gltf --shot Front --size 320x240'));
-    await latest(page).getByText(/wrote \/user\/table\/scene-Front\.png \(320×240 px\), the scene going past its bottom edge(: read_file shows it to you)?\s*\[saved: 1 file made\]/).first().waitFor({ timeout: 60_000 });
+    await latest(page)
+      .getByText(/wrote \/user\/table\/scene-Front\.png \(320×240 px, (path traced with \d+ (of its \d+ samples: the line's timeout allowed no more|samples?)|rasterized, without shadows or refraction: [^)]+)\), the scene going past its bottom edge(: read_file shows it to you)?\s*\[saved: 1 file/)
+      .first()
+      .waitFor({ timeout: 60_000 });
     await settled(page);
 
     // A model that sees images gets the views
@@ -295,8 +300,9 @@ export const modelPictures: Flow = {
       await settled(page);
       await check(`preview_3d ${file}`, await views.evaluate((img: HTMLImageElement) => img.src), [[0.5, 0.4], [0.5, 0.6]]);
       if (file === 'wall.glb') await shot('a picture in a model, preview_3d');
-      // The picture render wrote, read as a data: URL by a script that prints it
-      await send(page, bash(`render ${file} --shot Front --size 160x120 -o shot.png && base64 -w0 shot.png`));
+      // The picture render wrote, read as a data: URL by a script that prints it: small, so that the path tracer's
+      // picture, whose noise a PNG hardly packs, fits in the output the shell keeps whole
+      await send(page, bash(`render ${file} --shot Front --size 32x24 -o shot.png && base64 -w0 shot.png`));
       const said = latest(page).locator('pre').filter({ hasText: 'iVBOR' }).first();
       await said.waitFor({ timeout: 60_000 });
       await check(`render ${file}`, `data:image/png;base64,${/iVBOR[\w+/=]+/.exec((await said.textContent()) ?? '')?.[0] ?? ''}`, [[0.5, 0.35], [0.5, 0.65]]);
@@ -447,6 +453,135 @@ export const sceneTogether: Flow = {
     await send(page, 'Keep it as it was');
     const note = JSON.stringify(sentMessages(await noted).at(-1)?.content);
     for (const line of ['object \\"Vase\\": added', 'object \\"Lamp\\": removed', 'object \\"Sphere\\": added']) if (!note.includes(line)) throw new Error(`The note does not say ${line}: ${note.slice(0, 900)}`);
+    await settled(page);
+  }
+};
+
+/**
+ * Compares two .gltf files by what they set: leaves out where the numbers of the arrays and pictures are, and what glTF
+ * says is so when it is not said, both of which the writer may put its own way
+ */
+const COMPARE = `import { readFileSync } from 'node:fs';
+const [was, now] = ['original.gltf', 'scene.gltf'].map((f) => JSON.parse(readFileSync(f, 'utf8')));
+const PLACES = new Set(['accessors', 'bufferViews', 'buffers', 'images', 'textures', 'samplers', 'extensionsUsed', 'index', 'generator']);
+const plain = (k, v) => (k === 'interpolation' && v === 'LINEAR') || (k === 'mode' && v === 4) || (k === 'translation' && String(v) === '0,0,0') || (k === 'scale' && String(v) === '1,1,1');
+const leaves = (v, path = '', out = new Map()) => {
+  if (v === null || typeof v !== 'object') out.set(path, v);
+  else for (const [k, x] of Object.entries(v)) if (!PLACES.has(k) && !plain(k, x)) leaves(x, path + '/' + k, out);
+  return out;
+};
+const [a, b] = [leaves(was), leaves(now)];
+const other = [...new Set([...a.keys(), ...b.keys()])].filter((k) => a.get(k) !== b.get(k) && !k.startsWith('/nodes/0/translation'));
+console.log('moved to', now.nodes[0].translation?.[0] > 0 ? 'the right' : 'nowhere', '| compared', a.size > 150 ? 'all' : 'little', '| other changes:', other.join(' ') || 'none');
+`;
+
+export const sceneEverything: Flow = {
+  name: 'scene-everything',
+  label:
+    'a scene that sets one of everything glTF can hold, opened in the editor: its lights, cameras, morphs, skeleton, hidden objects, opacity, textures, animation, notes and unknown extensions each show with their values → the table is moved and the file saved: everything else in it is as it was',
+  async run({ page, url, a11y, shot }) {
+    await page.goto(url);
+    await addVenice(page);
+    for (const name of ['original', 'scene']) {
+      await send(page, `#call write_file ${JSON.stringify({ path: `/user/all/${name}.gltf`, content: everything() })}`);
+      await settled(page);
+    }
+    await latest(page).getByRole('button', { name: 'Files changed: 1' }).click();
+    await latest(page).getByRole('button', { name: 'Open all/scene.gltf' }).click();
+    const pane = page.getByRole('complementary', { name: 'File' });
+    await pane.getByRole('button', { name: 'Edit', exact: true }).click();
+    const editor = pane.getByRole('region', { name: '3D scene editor' });
+    await editor.getByRole('application').waitFor({ timeout: 60_000 });
+
+    const objects = editor.getByRole('list', { name: 'Objects' });
+    // Beside the view, or under it in a narrow pane
+    const panel = async (name: string) => {
+      const body = editor.locator(`div[aria-label="${name}"]`);
+      if (!(await body.isVisible())) await editor.getByRole('button', { name, exact: true }).click();
+      await body.waitFor();
+      return body;
+    };
+    // One opened may hold others that are closed
+    const unfold = async (closed: ReturnType<typeof page.locator>) => {
+      while ((await closed.count()) > 0) await closed.first().click();
+    };
+    const missing: string[] = [];
+    let told = '';
+    /** What a panel must show: words of it, and controls by name with what they say */
+    const shows = async (where: string, name: string, words: string[], values: Record<string, string> = {}) => {
+      const region = await panel(name);
+      await unfold(region.locator('h3 button[aria-expanded="false"]'));
+      // What was opened comes in over a moment
+      let text = '';
+      const lacks = () => words.filter((w) => !text.includes(w));
+      for (let tries = 0; tries < 20 && (tries === 0 || lacks().length > 0); tries++) {
+        if (tries > 0) await page.waitForTimeout(100);
+        text = await region.innerText();
+      }
+      told += text;
+      missing.push(...lacks().map((w) => `${where}: ${w}`));
+      for (const [label, value] of Object.entries(values)) {
+        const said = await region.getByRole('slider', { name: label, exact: true }).getAttribute('aria-valuetext');
+        if (said !== value) missing.push(`${where}: ${label} ${value} (${said})`);
+      }
+    };
+    const select = async (name: string) => {
+      await panel('Scene');
+      await unfold(objects.locator('button[aria-expanded="false"]'));
+      await objects.getByRole('button', { name, exact: true }).click();
+    };
+
+    await shows('scene', 'Scene', ['Lamp', 'Ghost', 'Storage', 'Spare chair', 'Unused paint', 'pbrMetallicRoughness/roughnessFactor', 'Bulb']);
+    await a11y('everything, scene');
+    await shot('everything, scene');
+    await select('Lamp');
+    await shows('Lamp', 'Object', ['Point light'], { Brightness: '20 cd', Range: '8 m' });
+    await select('Spot');
+    await shows('Spot', 'Object', ['Spotlight'], { Brightness: '60 cd', 'Inner cone angle': '11.5°', 'Outer cone angle': '28.6°' });
+    await select('Close-up');
+    await shows('Close-up', 'Object', ['Perspective']);
+    await select('Plan');
+    await shows('Plan', 'Object', ['Orthographic']);
+    await select('Face');
+    await shows('Face', 'Object', ['Linear', 'Greeting'], { Smile: '0.50', Blink: '0.00' });
+    await select('Arm');
+    await shows('Arm', 'Object', ['Stepped']);
+    await select('Body');
+    await shows('Body', 'Object', ['Rig', 'Hips & Arm']);
+    await select('Leaf');
+    await shows('Leaf', 'Material', ['Mask'], { Opacity: '0.90', 'Alpha cutoff': '0.30' });
+    await select('Ghost');
+    const drawn = (await panel('Object')).getByRole('switch', { name: 'Visible' });
+    if (await drawn.isChecked()) missing.push('Ghost: hidden');
+    await select('Table');
+    await shows('Table', 'Material', ['planks', '64 × 64', 'UV 1', 'dents', 'Strength 0.5', 'wearTexture', 'ACME_wear.amount']);
+    await a11y('everything, material');
+    await shot('everything, material');
+    // A picture at a phone's width opens the editor anew
+    await select('Table');
+    await shows('Table', 'Object', ['ACME_furniture.style', 'note of the table', 'note of the mesh', 'made by hand']);
+    await a11y('everything, object');
+    await shot('everything, object');
+    await shows('cameras', 'Camera', ['Close-up', 'Plan']);
+    await shows('lights', 'Light', ['Lamp', 'Spot', 'Rim', 'Daylight']);
+    for (const note of NOTES) if (!told.includes(note)) missing.push(note);
+    if (missing.length) throw new Error(`Set in the file and not shown: ${missing.join('; ')}`);
+
+    // One thing changed, and the file it is saved in
+    await select('Table');
+    const x = (await panel('Object')).getByRole('slider', { name: 'Position X' });
+    await x.focus();
+    for (let i = 0; i < 5; i++) await x.press('ArrowRight');
+    await pane.getByRole('button', { name: 'Done editing' }).click();
+    await pane.getByRole('button', { name: 'Close', exact: true }).click();
+    await send(page, `#call write_file ${JSON.stringify({ path: '/user/all/compare.mjs', content: COMPARE })}`);
+    await settled(page);
+    await send(page, bash('cd /user/all && node compare.mjs'));
+    await page.getByRole('group', { name: 'Confirm tool run' }).getByRole('button', { name: 'Run', exact: true }).click();
+    const said = latest(page).getByText(/other changes: /).first();
+    await said.waitFor({ timeout: 60_000 });
+    const result = (await said.textContent()) ?? '';
+    if (!result.includes('moved to the right | compared all | other changes: none')) throw new Error(`Saving changed what the user did not: ${result.slice(0, 900)}`);
     await settled(page);
   }
 };

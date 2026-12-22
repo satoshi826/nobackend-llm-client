@@ -19,7 +19,7 @@ import { conversations, currentId, messages, showMessage, shownId } from '../../
 import { fetchFromWeb, fetchRequest, type FetchAnswer } from '../../../src/state/fetch-page';
 import { permissionOf } from '../../../src/state/tool-registry';
 import { siteQuestions } from '../../../src/features/files/state/sites';
-import { allSkills, readSkillFile, skillFileList, skills } from '../../../src/features/skills/state';
+import { allSkills, filesOf, readSkillFile } from '../../../src/features/skills/state';
 import { answer, call, reply, SCENES, setUpScene, userMessage, type WireBody, type WireMessage, type WireTool } from '../scenes';
 import { fetchFixture, searchFixture } from './fixtures';
 
@@ -121,8 +121,7 @@ async function filesNow(): Promise<Files> {
   for (const s of allSkills.value) {
     const md = serializeSkillMd(s);
     out.push([`/skills/${s.name}/SKILL.md`, { mime: 'text/markdown', bytes: new TextEncoder().encode(md).length, text: md }]);
-    if (!skills.value.includes(s)) continue;
-    for (const f of await skillFileList(s.id)) {
+    for (const f of filesOf(s.id)) {
       const data = await readSkillFile(s.id, f.path);
       out.push([`/skills/${s.name}/${f.path}`, { mime: f.mime, bytes: f.bytes, ...(typeof data === 'string' ? { text: data } : {}) }]);
     }

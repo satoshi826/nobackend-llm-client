@@ -1,12 +1,79 @@
-// The property and method names Blender 5.3 has on each type (scripts/bpy-diff/rna.py writes rna.json from Blender):
-// a name in here that this bpy lacks fails as not supported, any other as Blender's AttributeError
+// The names Blender 5.3 has (scripts/bpy-diff/rna.py writes rna.json from Blender): one that this bpy lacks fails as
+// not supported, saying what to use, any other with Blender's own error
 import names from './rna.json';
 import { BpyError, unsupported } from './scene';
 
-const RNA: Record<string, string[] | undefined> = names;
+const list = (s: string | undefined): string[] => (s ? s.split(' ') : []);
+/** Each type's names, after the type it takes the rest from */
+const TYPES: Record<string, string[] | undefined> = names.types;
+const OPS: Record<string, string | undefined> = names.ops;
 
-/** The error for a name: not supported when Blender 5.3 has it, Blender's own AttributeError when it does not */
-export function missing(t: string, name: string): BpyError {
-  if (RNA[t]?.includes(name)) return unsupported(`${t}.${name}`, 'See which properties and methods are supported in the bpy help.');
-  return new BpyError('AttributeError', `'${t}' object has no attribute '${name}'`);
+/** Whether Blender has this name on a type, there or on a type it inherits from */
+export function blenderHas(type: string, name: string): boolean {
+  for (let t = type; t; ) {
+    const own = TYPES[t] ?? (t.startsWith('ShaderNode') ? ['ShaderNode', ''] : t.startsWith('NodeSocket') ? ['NodeSocket', ''] : t.endsWith('Modifier') ? ['Modifier', ''] : undefined);
+    if (!own) return false;
+    if (list(own[1]).includes(name)) return true;
+    t = own[0] ?? '';
+  }
+  return false;
+}
+export const isBlenderType = (name: string): boolean => list(names.classes).includes(name) || TYPES[name] !== undefined || name.startsWith('ShaderNode');
+export const isBlenderModifier = (type: string): boolean => list(names.modifiers).includes(type);
+export const isBlenderBmeshOp = (name: string): boolean => list(names.bmesh).includes(name);
+/** Whether bpy.ops has the operator; undefined for a module whose operators are not listed */
+export function isBlenderOp(id: string): boolean | undefined {
+  const [module = '', name = ''] = id.split('.');
+  const of = OPS[module];
+  return of === undefined ? undefined : list(of).includes(name);
+}
+
+/** What to use instead, for the names most scripts would reach for */
+const INSTEAD: Record<string, string | undefined> = {
+  'Object.constraints': 'Set the location and rotation the constraint would give: direction.to_track_quat("-Z", "Y").to_euler() aims a camera or light.',
+  'Object.vertex_groups': 'Choose vertices by position in the script and change them with bmesh.',
+  'Object.shape_key_add': 'Write the final vertex positions into the mesh.',
+  'Object.particle_systems': 'Place linked copies in a loop: bpy.data.objects.new(name, mesh).',
+  'Object.instance_type': 'Place linked copies in a loop: bpy.data.objects.new(name, mesh).',
+  'Object.instance_collection': 'Link copies of the objects instead: obj.copy().',
+  keyframe_insert: "glTF holds an object's movement only: key location, rotation and scale on objects.",
+  'Mesh.vertex_colors': 'Use mesh.color_attributes.',
+  'Mesh.normals_split_custom_set': 'Use shade_smooth, set_sharp_from_angle or edge.use_edge_sharp.',
+  'Mesh.normals_split_custom_set_from_vertices': 'Use shade_smooth, set_sharp_from_angle or edge.use_edge_sharp.',
+  'Mesh.shape_keys': 'Write the final vertex positions into the mesh.',
+  'Context.temp_override': 'Set what the operator reads instead: view_layer.objects.active and select_set.',
+  'BlendDataImages.load': 'Make the picture in the script: bpy.data.images.new(name, width, height) and image.pixels.foreach_set(values).',
+  'AnimData.nla_tracks': 'Give each object one action.',
+  'AnimData.drivers': 'Work out the values in the script and key them.',
+  'Object.driver_add': 'Work out the values in the script and key them.',
+  'BlendData.armatures': 'Animate objects instead: parent the parts to empties and give those keyframes.',
+  'BlendData.node_groups': 'Build the shape with bmesh or modifiers, and put the nodes in the material itself.',
+  'BlendData.textures': 'Move the vertices with mathutils.noise instead of a texture.',
+  'BlendData.fonts': 'Build the letters as meshes or curves.',
+  'BlendData.metaballs': 'Join spheres with a Boolean union, or shape one mesh with a Subdivision Surface modifier.',
+  'BlendData.lattices': 'Move the vertices with bmesh.',
+  'BlendData.libraries': 'Open glTF files with bpy.ops.import_scene.gltf.'
+};
+
+/**
+ * The error for a name a type lacks here: not supported when Blender 5.3 has it, with what there is instead, and
+ * Blender's own AttributeError when it does not
+ */
+export function missing(type: string, name: string, supported: string[] = []): BpyError {
+  if (!blenderHas(type, name)) return new BpyError('AttributeError', `'${type}' object has no attribute '${name}'`);
+  return unsupported(`${type}.${name}`, INSTEAD[`${type}.${name}`] ?? INSTEAD[name] ?? (supported.length ? `${type} has here: ${[...supported].sort().join(', ')}.` : 'Reach the same result another way.'));
+}
+
+/** Blender's type of a collection, by what holds it */
+const COLLECTIONS: Record<string, string | undefined> = {
+  'Mesh.vertices': 'MeshVertices', 'Mesh.edges': 'MeshEdges', 'Mesh.polygons': 'MeshPolygons', 'Mesh.loops': 'MeshLoops', 'Mesh.uv_layers': 'UVLoopLayers', 'Mesh.materials': 'IDMaterials',
+  'Curve.materials': 'IDMaterials', 'Curve.splines': 'CurveSplines', 'Spline.bezier_points': 'SplineBezierPoints', 'Spline.points': 'SplinePoints',
+  'Object.modifiers': 'ObjectModifiers', 'Collection.objects': 'CollectionObjects', 'Collection.children': 'CollectionChildren', 'Scene.objects': 'SceneObjects', 'ViewLayer.objects': 'LayerObjects',
+  'NodeTree.nodes': 'Nodes', 'NodeTree.links': 'NodeLinks', 'ColorRamp.elements': 'ColorRampElements', 'Mesh.color_attributes': 'AttributeGroupMesh'
+};
+/** The same for a collection, whose own errors Blender words differently */
+export function missingOp(owner: string, name: string, op: string, supported: string[]): BpyError {
+  const type = owner === 'BlendData' ? `BlendData${name.charAt(0).toUpperCase()}${name.slice(1)}` : (COLLECTIONS[`${owner}.${name}`] ?? '');
+  if (!blenderHas(type, op)) return new BpyError('AttributeError', `bpy_prop_collection: attribute "${op}" not found`);
+  return unsupported(`${type}.${op}`, INSTEAD[`${type}.${op}`] ?? `${type} has here: ${supported.length ? supported.join(', ') : 'only its items'}.`);
 }

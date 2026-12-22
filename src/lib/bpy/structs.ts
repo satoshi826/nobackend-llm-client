@@ -2,16 +2,18 @@
 // for the types that are an item of one (a mesh's vertex, a curve's point), which item
 import { BMEdge, BMesh, BMFace, BMVert, faceArea, faceCenter, type BMElem } from './bmesh';
 import type { Session } from './api';
-import { calcHandles } from './curve-mesh';
+import { keptColor, newColors, toSrgb } from './colors';
+import { calcHandles, curveToMesh } from './curve-mesh';
 import { add, at, cross, f32, f32v, invert, length, mul, normalize, sub, type Mat4, type Vec3 } from './math';
 import { MeshData } from './mesh';
 import { evaluatedMesh, MODIFIER_RNA, MODIFIERS, newModifier, type PropRna } from './modifiers';
-import { missing } from './rna';
+import { blenderHas, missing } from './rna';
 import {
-  BpyError, Camera, Collection, copyInto, Curve, ID, ID_TYPES, isIdKind, Light, linkedInput, Material, Mesh, newBezierPoint, newSplinePoint, NODE_TYPES, Obj, Scene, ShaderNode, unsupported, World,
-  type BezierPoint, type HandleType, type IdKind, type LightType, type Modifier, type NodeLink, type RampStop, type SocketType, type Spline, type SplinePoint, type ViewLayer
+  Action, BpyError, Camera, Collection, copyInto, Curve, CYCLE_MODES, EMPTY_TYPES, ID, ID_TYPES, Image, isIdKind, Light, linkedInput, Material, Mesh, newBezierPoint, newSplinePoint, NODE_TYPES, Obj, Scene, ShaderNode, unsupported, World,
+  type ActionSlot, type BezierPoint, type Cycles, type FCurve, type HandleType, type IdKind, type Key, type LightType, type Modifier, type NodeLink, type RampStop, type SocketType, type Spline, type SplinePoint, type ViewLayer
 } from './scene';
-import { argument, ASSIGN, bool, enumOf, floats, int, isRecord, matrix, num, pointer, pyType, refOf, sequence, str, vec3, vec4, type Ref } from './values';
+import { assignAction, bagOf, curvesOf, ensureCurves, frameRange, insertKey, INTERPOLATIONS, keyedPath, newSlot, sampler, settle, slotOf } from './animation';
+import { argument, ASSIGN, bool, enumOf, floats, fromBase64, int, isRecord, matrix, num, pointer, pyType, refOf, sequence, str, toBase64, vec3, vec4, type Ref } from './values';
 
 /** Which item of its object a reference names (0 when it names the object itself), and the reference as it came */
 export interface Place {
@@ -21,6 +23,8 @@ export interface Place {
   /** The property or collection asked for, and how an error of setting it names it (Object.location) */
   name: string;
   what: string;
+  /** What it is set to came as a Python float, which a whole number or a boolean does not take */
+  float?: boolean;
 }
 interface Prop<T> {
   get(o: T, p: Place): unknown;
@@ -52,7 +56,7 @@ export interface Struct<T> {
 }
 
 /** A property nothing here reads: a value of its type is taken and dropped */
-const fixed = (value: unknown, check: (v: unknown, what: string) => unknown): Prop<unknown> => ({ get: () => value, set: (_o, v, p) => void check(v, p.what) });
+const fixed = (value: unknown, check: (v: unknown, what: string, float?: boolean) => unknown): Prop<unknown> => ({ get: () => value, set: (_o, v, p) => void check(v, p.what, p.float) });
 /** A property that only ever reads the same */
 const always = (value: unknown): Prop<unknown> => ({ get: () => value });
 
@@ -63,11 +67,11 @@ const float = <K extends string>(key: K, min = -Infinity, max = Infinity): Prop<
 });
 const integer = <K extends string>(key: K, min = -Infinity, max = Infinity): Prop<Record<K, number>> => ({
   get: (o) => o[key],
-  set: (o, v, p) => (o[key] = Math.min(max, Math.max(min, int(v, p.what))))
+  set: (o, v, p) => (o[key] = Math.min(max, Math.max(min, int(v, p.what, p.float))))
 });
 const flag = <K extends string>(key: K): Prop<Record<K, boolean>> => ({
   get: (o) => o[key],
-  set: (o, v, p) => (o[key] = bool(v, p.what))
+  set: (o, v, p) => (o[key] = bool(v, p.what, p.float))
 });
 const choice = <K extends string, E extends string>(key: K, items: readonly E[]): Prop<Record<K, E>> => ({
   get: (o) => o[key],
@@ -83,12 +87,29 @@ const free = (name: string, taken: (n: string) => boolean, base = name): string 
   return n;
 };
 /** Any value but the one this supports fails */
-const onlyAs = (name: string, value: string | number | null, hint: string): Prop<unknown> => ({
+const onlyAs = (name: string, value: string | number | boolean | null, hint: string): Prop<unknown> => ({
   get: () => value,
   set: (_o, v) => {
-    if (v !== value) throw unsupported(`curve.${name} = ${JSON.stringify(v)}`, hint);
+    if (v !== value) throw unsupported(`${name} = ${JSON.stringify(v)}`, hint);
   }
 });
+const lightClass = (o: Light): string => `${o.type.charAt(0)}${o.type.slice(1).toLowerCase()}Light`;
+/** A property only some of the lights have */
+const ofLight = (prop: Prop<Light>): Prop<Light> => {
+  const check = (o: Light, name: string): void => {
+    if (!blenderHas(lightClass(o), name)) throw missing(lightClass(o), name);
+  };
+  return {
+    get: (o, p) => {
+      check(o, p.name);
+      return prop.get(o, p);
+    },
+    set: (o, v, p) => {
+      check(o, p.name);
+      prop.set?.(o, v, p);
+    }
+  };
+};
 /** Which item a reference as it came names, when it is of this type */
 const itemOf = (v: unknown, t: string): number => {
   const r = refOf(v);
@@ -125,12 +146,6 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
     },
     prop_keys: (o) => [...o.props.keys()]
   };
-  const noCopy = (t: string): Record<string, Method<ID>> => ({
-    ...customProps,
-    copy: () => {
-      throw unsupported(`${t}.copy()`, 'Make a new one with bpy.data.*.new instead.');
-    }
-  });
 
   // Values bound to their property: changing one in Python writes it back
   const color = <K extends string>(key: K, n: number): Prop<Record<K, number[]>> => ({
@@ -159,6 +174,14 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
       floats(v, 2, ASSIGN).forEach((x, k) => {
         if (l) l[p.i * 2 + k] = x;
       });
+    }
+  });
+
+  const attributeColor = (srgb: boolean): Prop<Mesh> => ({
+    get: (o, p) => s.math('Array', (o.data.colors[p.j]?.v.slice(p.i * 4, p.i * 4 + 4) ?? []).map((x, i) => (srgb && i < 3 ? f32(toSrgb(x)) : x)), [p.ref, p.name]),
+    set: (o, v, p) => {
+      const c = o.data.colors[p.j];
+      if (c) keptColor(c.type, floats(v, 4, ASSIGN), srgb).forEach((x, i) => (c.v[p.i * 4 + i] = x));
     }
   });
 
@@ -266,6 +289,29 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
     return seq === 'verts' ? bm.verts : seq === 'edges' ? bm.edges : bm.faces;
   };
   const elems = (list: readonly BMElem[]) => list.map((e) => s.elem(e));
+  /** A setting of an F-curve or a key, whose change shows at the next update */
+  const animated = <T>(prop: Prop<T>): Prop<T> => ({
+    ...prop,
+    set: (o, v, p) => {
+      prop.set?.(o, v, p);
+      s.blend.stale = true;
+    }
+  });
+  /** The keys at each number of the property a data path names: the curves are there, or made */
+  const keyArgs = (o: Obj, a: unknown[], kw: Record<string, unknown>, fn: string) => {
+    if (a.length > 1) throw new BpyError('TypeError', `${fn}() takes at most 1 positional argument (${a.length} given)`);
+    const path = a[0] ?? kw.data_path;
+    if (path === undefined) throw new BpyError('TypeError', `${fn}() missing required argument 'data_path' (pos 1)`);
+    if (Array.isArray(kw.options) && kw.options.length) throw unsupported(`${fn} options`, 'Leave options out.');
+    const { get, items } = keyedPath(str(path, 'data_path'), kw.index === undefined ? -1 : int(kw.index, 'index'), fn);
+    const { frameCurrent, subframe } = s.blend.scene;
+    const { frame = null } = kw;
+    if (frame !== null && typeof frame !== 'number') throw new BpyError('TypeError', `must be real number, not ${pyType(frame)}`);
+    return { path: str(path, 'data_path'), values: get(o), items: items(o), frame: frame ?? frameCurrent + subframe };
+  };
+  const slots = (list: ActionSlot[], ops?: List['ops']): List => objects(list, (x) => s.ref(x, 'ActionSlot'), (x) => `OB${x.name}`, ops);
+  const slotArg = (v: unknown, action: Action | null | undefined): ActionSlot | undefined => action?.slots.find((x) => x === v);
+
   const elemProps = {
     index: integer('index'),
     select: flag('select'),
@@ -289,6 +335,20 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
         if (type !== 'CURVE') throw unsupported(`bpy.data.curves.new(type='${type}')`, "Use type='CURVE'.");
         return b.newCurve(name);
       }
+      case 'images': {
+        for (const [i, k] of ['width', 'height'].entries()) if (a[i + 1] === undefined || a[i + 1] === null) throw new BpyError('TypeError', `BlendDataImages.new(): required parameter "${k}" not specified`);
+        const [alpha, float, stereo, isData, tiled] = a.slice(3).map((x) => x === true || x === 1);
+        if (float || stereo || tiled) throw unsupported(`bpy.data.images.new(${float ? 'float_buffer' : stereo ? 'stereo3d' : 'tiled'}=True)`, 'Leave it out: the image has 8 bits a channel.');
+        const image = b.newImage(name);
+        image.width = Math.max(1, int(a[1], 'width'));
+        image.height = Math.max(1, int(a[2], 'height'));
+        image.alpha = !!alpha;
+        image.colorspace = isData ? 'Non-Color' : 'sRGB';
+        image.reload();
+        return image;
+      }
+      case 'actions':
+        return b.newAction(name);
       case 'materials':
         return b.newMaterial(name);
       case 'cameras':
@@ -307,17 +367,29 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
     const type = `BlendData${kind.charAt(0).toUpperCase()}${kind.slice(1)}`;
     return ids(s.blend.list(kind), {
       new: (a) => s.id(newData(kind, a)),
-      new_from_object: (a) => {
-        if (kind !== 'meshes') throw missing(type, 'new_from_object');
-        const obj = argument(a[0], Obj, 'Object', `${type}.new_from_object()`, 'object');
-        if (!(obj.data instanceof Mesh)) throw unsupported(`new_from_object() on a ${obj.type} object`, 'Use mesh objects.');
-        return s.id(copyMesh(obj.data, s.blend.newMesh(obj.data.name)));
-      },
+      ...(kind === 'meshes' && {
+        new_from_object: (a: unknown[]) => {
+          const obj = argument(a[0], Obj, 'Object', `${type}.new_from_object()`, 'object');
+          return s.id(fillMesh(meshed(obj), s.blend.newMesh(meshed(obj).name)));
+        }
+      }),
       remove: (a) => {
         const id = argument(a[0], ID, ID_TYPES[kind], `${type}.remove()`, ID_TYPES[kind].toLowerCase());
         s.blend.remove(id);
       }
     });
+  };
+
+  /** The curve of a path and index among these, made when asked to */
+  const curveIn = (curves: FCurve[], v: unknown, i: unknown, make: boolean): unknown => {
+    const path = str(v, 'data_path');
+    const index = i === undefined || i === null ? 0 : int(i, 'index');
+    let c = curves.find((x) => x.path === path && x.index === index);
+    if (!c && make) {
+      keyedPath(path, index, 'fcurves.new()');
+      curves.push((c = { path, index, keys: [] }));
+    }
+    return c ? s.ref(c, 'FCurve') : null;
   };
 
   /** The object as the depsgraph evaluates it: a copy, outside bpy.data, whose mesh has the modifiers applied */
@@ -388,12 +460,15 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
           (o, m) => (o.matrixBasis = o.parent ? mul(invert(o.matrixParentInverse), m) : m)
         ),
         matrix_parent_inverse: matrixProp((o) => o.matrixParentInverse, (o, m) => (o.matrixParentInverse = m.map(f32))),
+        animation_data: { get: (o) => (o.animation ? s.ref(o, 'AnimData') : null) },
         hide_viewport: flag('hideViewport'),
         hide_render: flag('hideRender'),
         display_type: choice('displayType', ['BOUNDS', 'WIRE', 'SOLID', 'TEXTURED']),
+        empty_display_type: choice('emptyDisplayType', EMPTY_TYPES),
+        empty_display_size: float('emptyDisplaySize', 1e-4, 1000),
         active_material_index: {
           get: (o) => o.activeMaterialIndex,
-          set: (o, v, p) => (o.activeMaterialIndex = Math.max(0, Math.min(int(v, p.what), Math.max(o.slotCount - 1, 0))))
+          set: (o, v, p) => (o.activeMaterialIndex = Math.max(0, Math.min(int(v, p.what, p.float), Math.max(o.slotCount - 1, 0))))
         },
         active_material: {
           get: (o) => s.id(o.slotMaterialAt(o.activeMaterialIndex)),
@@ -410,6 +485,35 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
       },
       methods: {
         ...customProps,
+        animation_data_create: (o) => {
+          o.animation ??= { action: null, slot: 0 };
+          return s.ref(o, 'AnimData');
+        },
+        animation_data_clear: (o) => {
+          o.animation = null;
+        },
+        keyframe_insert: (o, a, kw) => {
+          const { path, values, items, frame } = keyArgs(o, a, kw, 'bpy_struct.keyframe_insert()');
+          const curves = ensureCurves(s.blend, o);
+          for (const index of items) {
+            let curve = curves.find((c) => c.path === path && c.index === index);
+            if (!curve) curves.push((curve = { path, index, keys: [] }));
+            insertKey(curve, frame, at(values, index));
+          }
+          return true;
+        },
+        keyframe_delete: (o, a, kw) => {
+          const { path, items, frame } = keyArgs(o, a, kw, 'bpy_struct.keyframe_delete()');
+          const slot = slotOf(o);
+          let found = false;
+          for (const c of curvesOf(o)) if (c.path === path && items.includes(c.index)) {
+            const left = c.keys.filter((k) => Math.abs(k.frame - frame) >= 0.01);
+            found ||= left.length < c.keys.length;
+            c.keys = left;
+          }
+          if (slot?.curves) slot.curves = slot.curves.filter((c) => c.keys.length || c.path !== path);
+          return found;
+        },
         select_set: (o, a, kw) => s.blend.select(o, bool(a[0] ?? kw.state, 'state')),
         select_get: (o) => s.blend.inViewLayer(o) && s.blend.viewLayer.selected.has(o),
         hide_set: (o, a, kw) => {
@@ -430,10 +534,9 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
         to_mesh: (o, a, kw) => {
           const given = a[1] ?? kw.depsgraph;
           if (given) depsgraph(given);
-          if (!(o.data instanceof Mesh)) throw unsupported(`Object.to_mesh() on a ${o.type} object`, 'Call it on mesh objects.');
           const me = new Mesh();
-          me.name = o.data.name;
-          return s.id(copyMesh(o.data, me));
+          me.name = meshed(o).name;
+          return s.id(fillMesh(meshed(o), me));
         },
         to_mesh_clear: nothing
       },
@@ -496,7 +599,10 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
         transform: (o, a, kw) => o.data.transform(matrix(a[0] ?? kw.matrix, 'matrix')),
         shade_smooth: (o) => {
           o.data.sharpFace = o.data.sharpFace.map(() => false);
-          o.data.sharpEdge = o.data.sharpEdge.map(() => false);
+        },
+        set_sharp_from_angle: (o, a, kw) => {
+          if (a.length) throw new BpyError('TypeError', 'Mesh.set_sharp_from_angle(): required parameter "angle" to be a keyword argument!');
+          o.data.sharpenByAngle(f32(num(kw.angle ?? Math.PI, 'angle')));
         },
         shade_flat: (o) => {
           o.data.sharpFace = o.data.sharpFace.map(() => true);
@@ -512,6 +618,7 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
           elements(o, 'vertices', o.data.vertCount, 'MeshVertex', {
             add: (a) => {
               for (let i = int(a[0], 'count'); i > 0; i--) o.data.co.push(0, 0, 0);
+              o.data.fitColors();
             }
           }),
         edges: (o) =>
@@ -547,6 +654,42 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
             }
           });
         },
+        color_attributes: (o) => {
+          const { data } = o;
+          const ref = (i: number) => (i < data.colors.length ? s.ref(o, 'ColorAttribute', i) : null);
+          return places(data.colors.length, o, 'ColorAttribute', {
+            key: (i) => data.colors[i]?.name ?? '',
+            ops: {
+              new: (a) => {
+                for (const [i, name] of ['name', 'type', 'domain'].entries()) if (a[i] === undefined || a[i] === null) throw new BpyError('TypeError', `AttributeGroupMesh.new(): required parameter "${name}" not specified`);
+                const type = str(a[1], 'type');
+                const domain = str(a[2], 'domain');
+                if (type !== 'FLOAT_COLOR' && type !== 'BYTE_COLOR') throw unsupported(`color_attributes.new(type='${type}')`, "Use type='FLOAT_COLOR' or 'BYTE_COLOR'.");
+                if (domain !== 'POINT' && domain !== 'CORNER') throw unsupported(`color_attributes.new(domain='${domain}')`, "Use domain='POINT' or 'CORNER'.");
+                data.colors.push(newColors(data, free(str(a[0], 'name') || 'Attribute', (n) => [...data.colors, ...data.uvLayers].some((c) => c.name === n)), type, domain));
+                return ref(data.colors.length - 1);
+              },
+              remove: (_a, raw) => {
+                const i = itemOf(raw[0], 'ColorAttribute');
+                if (i < 0 || i >= data.colors.length) throw new BpyError('RuntimeError', 'Error: Attribute not found in this group');
+                data.colors.splice(i, 1);
+                for (const k of ['activeColor', 'renderColor'] as const) if (data[k] >= i && data[k] > 0) data[k]--;
+              },
+              active_color: () => ref(data.activeColor),
+              active_color_index: () => (data.colors.length ? data.activeColor : -1),
+              active_color_name: () => data.colors[data.activeColor]?.name ?? '',
+              render_color_index: () => (data.colors.length ? data.renderColor : -1),
+              default_color_name: () => data.colors[data.renderColor]?.name ?? '',
+              set: (a, raw) => {
+                const name = str(a[0], 'name');
+                const i = name === 'active_color' ? itemOf(raw[1], 'ColorAttribute') : name.endsWith('_name') ? data.colors.findIndex((c) => c.name === a[1]) : int(a[1], name);
+                if (i < 0 || i >= data.colors.length) return;
+                if (name.startsWith('active')) data.activeColor = i;
+                else data.renderColor = i;
+              }
+            }
+          });
+        },
         materials: (o) =>
           materials(o, {
             pop: (a) => s.id(o.materials.splice(a[0] === undefined ? o.materials.length - 1 : int(a[0], 'index'), 1)[0] ?? null),
@@ -567,7 +710,7 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
         index,
         normal: { get: (o, p) => s.math('Vector', s.normalsOf(o.data, 'vertexNormals')[p.i] ?? [0, 0, 0]) },
         select: selected('vert'),
-        hide: always(false)
+        hide: onlyAs('hide', false, 'Delete the elements instead (bmesh.ops.delete).')
       }
     } satisfies Struct<Mesh>,
 
@@ -578,7 +721,7 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
         key: { get: (o, p) => edgeVerts(o, p).sort((a, b) => a - b) },
         use_edge_sharp: {
           get: (o, p) => !!o.data.sharpEdge[p.i],
-          set: (o, v, p) => (o.data.sharpEdge[p.i] = bool(v, p.what))
+          set: (o, v, p) => (o.data.sharpEdge[p.i] = bool(v, p.what, p.float))
         },
         select: selected('edge')
       }
@@ -599,17 +742,17 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
         loop_indices: { get: (o, p) => Array.from({ length: at(o.data.loopTotal, p.i) }, (_, k) => at(o.data.loopStart, p.i) + k) },
         use_smooth: {
           get: (o, p) => !o.data.sharpFace[p.i],
-          set: (o, v, p) => (o.data.sharpFace[p.i] = !bool(v, p.what))
+          set: (o, v, p) => (o.data.sharpFace[p.i] = !bool(v, p.what, p.float))
         },
         material_index: {
           get: (o, p) => at(o.data.materialIndex, p.i),
-          set: (o, v, p) => (o.data.materialIndex[p.i] = Math.max(0, Math.min(32766, int(v, p.what))))
+          set: (o, v, p) => (o.data.materialIndex[p.i] = Math.max(0, Math.min(32766, int(v, p.what, p.float))))
         },
         normal: { get: (o, p) => s.math('Vector', o.data.faceNormal(p.i).map(f32)) },
         center: { get: (o, p) => s.math('Vector', o.data.faceCenter(p.i).map(f32)) },
         area: { get: (o, p) => f32(polygonArea(o.data.faceVerts(p.i).map((v) => o.data.vert(v)))) },
         select: selected('face'),
-        hide: always(false)
+        hide: onlyAs('hide', false, 'Delete the elements instead (bmesh.ops.delete).')
       }
     } satisfies Struct<Mesh>,
 
@@ -618,7 +761,7 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
         index,
         vertex_index: {
           get: (o, p) => at(o.data.loopVert, p.i),
-          set: (o, v, p) => (o.data.loopVert[p.i] = int(v, p.what))
+          set: (o, v, p) => (o.data.loopVert[p.i] = int(v, p.what, p.float))
         },
         normal: { get: (o, p) => s.math('Vector', (s.normalsOf(o.data, 'cornerNormals')[p.i] ?? [0, 0, 0]).map(f32)) }
       }
@@ -636,7 +779,7 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
         active: {
           get: (o, p) => o.data.activeUv === p.i,
           set: (o, v, p) => {
-            if (bool(v, p.what)) o.data.activeUv = p.i;
+            if (bool(v, p.what, p.float)) o.data.activeUv = p.i;
           }
         },
         active_render: { get: (_o, p) => p.i === 0 }
@@ -645,6 +788,347 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
     } satisfies Struct<Mesh>,
 
     MeshUVLoop: { props: { uv: uv((o, j) => o.data.uvLayers[j]?.uv) } } satisfies Struct<Mesh>,
+
+    ColorAttribute: {
+      type: (o, p) => (o.data.colors[p.i]?.type === 'BYTE_COLOR' ? 'ByteColorAttribute' : 'FloatColorAttribute'),
+      props: {
+        name: {
+          get: (o, p) => o.data.colors[p.i]?.name ?? '',
+          set: (o, v, p) => {
+            const c = o.data.colors[p.i];
+            if (c) c.name = str(v, p.what);
+          }
+        },
+        data_type: { get: (o, p) => o.data.colors[p.i]?.type },
+        domain: { get: (o, p) => o.data.colors[p.i]?.domain }
+      },
+      lists: {
+        data: (o, p) => {
+          const c = o.data.colors[p.i];
+          if (!c) return undefined;
+          const srgbOf = (a: unknown): boolean => {
+            if (a !== 'color' && a !== 'color_srgb') throw missing('FloatColorAttributeValue', String(a));
+            return a === 'color_srgb';
+          };
+          return {
+            size: c.v.length / 4,
+            item: (i) => s.ref(o, 'ColorAttributeValue', i, p.i),
+            ops: {
+              foreach_get: (a) => (srgbOf(a[0]) ? c.v.map((x, i) => (i % 4 === 3 ? x : f32(toSrgb(x)))) : c.v),
+              foreach_set: (a) => {
+                const srgb = srgbOf(a[0]);
+                const v = Array.isArray(a[1]) ? a[1].map((x) => num(x, 'color')) : [];
+                if (v.length !== c.v.length) throw new BpyError('RuntimeError', 'internal error setting the array');
+                c.v = Array.from({ length: v.length / 4 }, (_, i) => keptColor(c.type, v.slice(i * 4, i * 4 + 4), srgb)).flat();
+              }
+            }
+          };
+        }
+      }
+    } satisfies Struct<Mesh>,
+
+    ColorAttributeValue: {
+      type: (o, p) => (o.data.colors[p.j]?.type === 'BYTE_COLOR' ? 'ByteColorAttributeValue' : 'FloatColorAttributeValue'),
+      props: { color: attributeColor(false), color_srgb: attributeColor(true) }
+    } satisfies Struct<Mesh>,
+
+    Image: {
+      props: {
+        ...idProps,
+        size: { get: (o) => s.math('Array', [o.width, o.height]) },
+        channels: always(4),
+        depth: { get: (o) => (o.alpha ? 32 : 24) },
+        is_float: always(false),
+        has_data: always(true),
+        is_dirty: { get: (o) => o.dirty },
+        source: { get: (o) => (o.packed ? 'FILE' : 'GENERATED') },
+        type: { get: (o) => (o.packed ? 'IMAGE' : 'UV_TEST') },
+        file_format: {
+          get: () => 'PNG',
+          set: (_o, v) => {
+            const f = str(v, ASSIGN);
+            if (f !== 'PNG') throw unsupported(`image.file_format = '${f}'`, "Leave it 'PNG': the glTF file holds its images as PNG.");
+          }
+        },
+        alpha_mode: onlyAs('image.alpha_mode', 'STRAIGHT', "Leave it 'STRAIGHT'."),
+        colorspace_settings: { get: (o) => s.ref(o, 'ColorManagedInputColorspaceSettings') },
+        packed_file: { get: (o) => (o.packed ? s.ref(o, 'PackedFile') : null) }
+      },
+      methods: {
+        ...customProps,
+        copy: (o) => {
+          const copy = copyInto(o, s.blend.newImage(o.name));
+          copy.reload();
+          return s.id(copy);
+        },
+        pack: (o) => {
+          o.packed = o.alpha ? o.pixels.slice() : o.pixels.map((x, i) => (i % 4 === 3 ? 255 : x));
+          o.dirty = false;
+        },
+        update: nothing,
+        // The pixels as bytes, whose floats Python has as an array
+        pixels_get: (o) => toBase64(new Uint8Array(Float32Array.from(o.pixels, (x) => x / 255).buffer)),
+        pixels_set: (o, a) => {
+          const v = new Float32Array(fromBase64(str(a[0], 'pixels')).buffer);
+          o.pixels = Uint8Array.from(v, (x) => Math.round(f32(Math.min(1, Math.max(0, x)) * 255)));
+          o.dirty = true;
+        },
+        ...Object.fromEntries(['save', 'save_render', 'reload', 'scale'].map((k) => [k, () => {
+          throw unsupported(`Image.${k}()`, k === 'scale' ? 'Make the image at the size it needs.' : 'export_scene.gltf writes the images its materials use into the file.');
+        }]))
+      }
+    } satisfies Struct<Image>,
+
+    AnimData: {
+      props: {
+        action: { get: (o) => s.id(o.animation?.action ?? null), set: (o, v, p) => assignAction(o, pointer(v, Action, 'Action', p.what)) },
+        action_slot: {
+          get: (o) => {
+            const slot = slotOf(o);
+            return slot ? s.ref(slot, 'ActionSlot') : null;
+          },
+          set: (o, v) => {
+            const { action = null } = o.animation ?? {};
+            const slot = slotArg(v, action);
+            if (v !== null && !slot) throw new BpyError('TypeError', `${ASSIGN} AnimData.action_slot expected a slot of its action`);
+            o.animation = { action, slot: slot?.handle ?? 0, last: slot?.name ?? o.animation?.last };
+          }
+        },
+        action_suitable_slots: { get: (o) => (o.animation?.action?.slots ?? []).map((x) => s.ref(x, 'ActionSlot')) }
+      }
+    } satisfies Struct<Obj>,
+
+    Action: {
+      props: {
+        ...idProps,
+        frame_range: { get: (o) => s.math('Vector', frameRange(o.slots.flatMap((x) => x.curves ?? []))) },
+        curve_frame_range: { get: (o) => s.math('Vector', frameRange(o.slots.flatMap((x) => x.curves ?? []))) },
+        is_action_layered: always(true),
+        is_action_legacy: always(false),
+        is_empty: { get: (o) => !o.slots.length && o.layer === null }
+      },
+      methods: {
+        ...customProps,
+        copy: (o) => s.id(copyInto(o, s.blend.newAction(o.name))),
+        fcurve_ensure_for_datablock: (o, a, kw) => {
+          const obj = argument(a[0] ?? kw.datablock, Obj, 'Object', 'Action.fcurve_ensure_for_datablock()', 'datablock');
+          if (obj.animation?.action !== o) throw new BpyError('RuntimeError', `Error: Assign action "${o.name}" to "${obj.name}" before calling this function`);
+          return curveIn(ensureCurves(s.blend, obj), a[1] ?? kw.data_path, kw.index, true);
+        }
+      },
+      lists: {
+        slots: (o) =>
+          slots(o.slots, {
+            new: (a) => {
+              if (a[0] !== 'OBJECT') throw unsupported(`An action's slot for ${String(a[0])}`, "Use id_type='OBJECT'.");
+              return s.ref(newSlot(o, str(a[1], 'name')), 'ActionSlot');
+            },
+            remove: (a) => {
+              o.slots = o.slots.filter((x) => x !== a[0]);
+              s.blend.stale = true;
+            }
+          }),
+        layers: (o) => ({
+          size: o.layer === null ? 0 : 1,
+          item: () => s.ref(o, 'ActionLayer'),
+          key: () => o.layer ?? '',
+          ops: {
+            new: (a) => {
+              if (o.layer !== null) throw new BpyError('RuntimeError', 'Error: An Action may not have more than one layer');
+              o.layer = str(a[0], 'name');
+              return s.ref(o, 'ActionLayer');
+            }
+          }
+        })
+      }
+    } satisfies Struct<Action>,
+
+    ActionLayer: {
+      props: { name: { get: (o) => o.layer, set: (o, v, p) => (o.layer = str(v, p.what)) } },
+      lists: {
+        strips: (o) => ({
+          size: o.strip ? 1 : 0,
+          item: () => s.ref(o, 'ActionKeyframeStrip'),
+          ops: {
+            new: () => {
+              if (o.strip) throw new BpyError('RuntimeError', 'Error: A layer may not have more than one strip');
+              o.strip = true;
+              return s.ref(o, 'ActionKeyframeStrip');
+            }
+          }
+        })
+      }
+    } satisfies Struct<Action>,
+
+    ActionKeyframeStrip: {
+      props: { type: always('KEYFRAME') },
+      methods: {
+        channelbag: (o, a, kw) => {
+          const slot = slotArg(a[0] ?? kw.slot, o);
+          if (!slot) throw new BpyError('TypeError', 'ActionKeyframeStrip.channelbag(): expected a slot of its action');
+          if (a[1] === true || kw.ensure === true) bagOf(o, slot);
+          return slot.curves && s.ref(slot, 'ActionChannelbag');
+        }
+      },
+      lists: { channelbags: (o) => objects(o.slots.filter((x) => x.curves), (x) => s.ref(x, 'ActionChannelbag'), undefined, {}) }
+    } satisfies Struct<Action>,
+
+    ActionSlot: {
+      props: {
+        identifier: { get: (o) => `OB${o.name}` },
+        name_display: { get: (o) => o.name },
+        handle: { get: (o) => o.handle },
+        target_id_type: always('OBJECT')
+      }
+    } satisfies Struct<ActionSlot>,
+
+    ActionChannelbag: {
+      props: { slot: { get: (o) => s.ref(o, 'ActionSlot') }, slot_handle: { get: (o) => o.handle } },
+      lists: {
+        fcurves: (o) => {
+          const curves = o.curves ?? [];
+          return objects(curves, (c) => s.ref(c, 'FCurve'), undefined, {
+            find_curve: (a) => curveIn(curves, a[0], a[1], false),
+            new: (a) => {
+              if (curveIn(curves, a[0], a[1], false)) throw new BpyError('RuntimeError', `Error: F-Curve '${String(a[0])}[${Number(a[1] ?? 0)}]' already exists in this channelbag`);
+              return curveIn(curves, a[0], a[1], true);
+            },
+            ensure: (a) => curveIn(curves, a[0], a[1], true),
+            remove: (a) => {
+              o.curves = curves.filter((c) => c !== a[0]);
+              s.blend.stale = true;
+            },
+            clear: () => {
+              o.curves = [];
+              s.blend.stale = true;
+            }
+          });
+        }
+      }
+    } satisfies Struct<ActionSlot>,
+
+    FCurve: {
+      props: {
+        data_path: { get: (o) => o.path },
+        array_index: { get: (o) => o.index },
+        extrapolation: onlyAs('fcurve.extrapolation', 'CONSTANT', 'Key the values out to where the motion ends.'),
+        is_valid: always(true),
+        is_empty: { get: (o) => !o.keys.length },
+        mute: onlyAs('fcurve.mute', false, 'Remove the curve instead.')
+      },
+      methods: {
+        evaluate: (o, a, kw) => f32(sampler(o)(num(a[0] ?? kw.frame, 'frame'))),
+        range: (o) => s.math('Vector', frameRange([o])),
+        update: (o) => {
+          settle(o);
+          s.blend.stale = true;
+        }
+      },
+      lists: {
+        modifiers: (o) =>
+          objects(o.cycles ? [o.cycles] : [], (x) => s.ref(x, 'FModifierCycles'), () => 'Cycles', {
+            new: (a) => {
+              if (a[0] !== 'CYCLES' || o.cycles) throw unsupported(o.cycles ? 'A second modifier on an F-curve' : `fcurve.modifiers.new('${String(a[0])}')`, 'Work out the values in the script and key them.');
+              o.cycles = { before: 'REPEAT', after: 'REPEAT', timesBefore: 0, timesAfter: 0 };
+              s.blend.stale = true;
+              return s.ref(o.cycles, 'FModifierCycles');
+            },
+            remove: () => {
+              delete o.cycles;
+              s.blend.stale = true;
+            }
+          }),
+        keyframe_points: (o) =>
+          objects(o.keys, (k) => s.ref(k, 'Keyframe'), undefined, {
+            insert: (a) => {
+              s.blend.stale = true;
+              return s.ref(insertKey(o, num(a[0], 'frame'), num(a[1], 'value')), 'Keyframe');
+            },
+            add: (a) => {
+              o.loose = true;
+              for (let i = 0; i < int(a[0] ?? 1, 'count'); i++) o.keys.push({ frame: 0, value: 0, interpolation: 'BEZIER' });
+            },
+            remove: (a) => {
+              o.keys = o.keys.filter((k) => k !== a[0]);
+              s.blend.stale = true;
+            },
+            clear: () => {
+              o.keys = [];
+              s.blend.stale = true;
+            },
+            foreach_get: (a) => {
+              if (a[0] !== 'co') throw unsupported(`keyframe_points.foreach_get("${String(a[0])}")`, 'Supported: co.');
+              return o.keys.flatMap((k) => [k.frame, k.value]);
+            },
+            foreach_set: (a) => {
+              if (a[0] !== 'co') throw unsupported(`keyframe_points.foreach_set("${String(a[0])}")`, 'Supported: co. Set interpolation on each key.');
+              const values = floats(a[1], o.keys.length * 2, 'foreach_set(attr, seq)');
+              o.keys.forEach((k, i) => Object.assign(k, { frame: at(values, i * 2), value: at(values, i * 2 + 1) }));
+              o.loose = true;
+              s.blend.stale = true;
+            }
+          })
+      }
+    } satisfies Struct<FCurve>,
+
+    Keyframe: {
+      props: {
+        co: animated({
+          get: (o, p) => s.math('Vector', [o.frame, o.value], [p.ref, p.name]),
+          set: (o, v) => {
+            const [frame = 0, value = 0] = floats(v, 2, ASSIGN);
+            Object.assign(o, { frame, value });
+            for (const x of s.blend.actions) for (const slot of x.slots) for (const c of slot.curves ?? []) c.loose ||= c.keys.includes(o);
+          }
+        }),
+        interpolation: animated({
+          get: (o) => o.interpolation,
+          set: (o, v) => {
+            const kind = enumOf(v, ['CONSTANT', 'LINEAR', 'BEZIER', 'SINE', 'QUAD', 'CUBIC', 'QUART', 'QUINT', 'EXPO', 'CIRC', 'BACK', 'BOUNCE', 'ELASTIC'], ASSIGN);
+            const kept = INTERPOLATIONS.find((x) => x === kind);
+            if (!kept) throw unsupported(`keyframe.interpolation = '${kind}'`, "Use 'BEZIER', 'LINEAR' or 'CONSTANT', and more keys for another way of moving.");
+            o.interpolation = kept;
+          }
+        }),
+        handle_left_type: onlyAs('keyframe.handle_left_type', 'AUTO_CLAMPED', 'Leave the handles automatic, and add keys to shape the curve.'),
+        handle_right_type: onlyAs('keyframe.handle_right_type', 'AUTO_CLAMPED', 'Leave the handles automatic, and add keys to shape the curve.'),
+        easing: onlyAs('keyframe.easing', 'AUTO', 'Leave it out.'),
+        type: always('KEYFRAME')
+      }
+    } satisfies Struct<Key>,
+
+    FModifierCycles: {
+      props: {
+        type: always('CYCLES'),
+        mode_before: animated(choice('before', CYCLE_MODES)),
+        mode_after: animated(choice('after', CYCLE_MODES)),
+        cycles_before: animated(integer('timesBefore', 0, 32767)),
+        cycles_after: animated(integer('timesAfter', 0, 32767))
+      }
+    } satisfies Struct<Cycles>,
+
+    Preferences: { props: { edit: { get: (o) => s.ref(o, 'PreferencesEdit') } } } satisfies Struct<Session['preferences']>,
+    PreferencesEdit: {
+      props: {
+        keyframe_new_interpolation_type: choice('interpolation', ['CONSTANT', 'LINEAR', 'BEZIER', 'SINE', 'QUAD', 'CUBIC', 'QUART', 'QUINT', 'EXPO', 'CIRC', 'BACK', 'BOUNCE', 'ELASTIC']),
+        keyframe_new_handle_type: onlyAs('keyframe_new_handle_type', 'AUTO_CLAMPED', 'Leave the handles automatic.')
+      }
+    } satisfies Struct<Session['preferences']>,
+
+    ColorManagedInputColorspaceSettings: {
+      props: {
+        name: {
+          get: (o) => o.colorspace,
+          set: (o, v) => {
+            if (v !== 'sRGB' && v !== 'Non-Color') throw unsupported(`colorspace_settings.name = ${JSON.stringify(v)}`, "Use 'sRGB' for colors and 'Non-Color' for data.");
+            o.colorspace = v;
+            o.reload();
+          }
+        }
+      }
+    } satisfies Struct<Image>,
+
+    PackedFile: { props: { size: { get: (o) => o.packed?.length ?? 0 } } } satisfies Struct<Image>,
 
     Material: {
       props: {
@@ -655,7 +1139,11 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
         metallic: float('metallic', 0, 1),
         roughness: float('roughness', 0, 1),
         use_backface_culling: flag('useBackfaceCulling'),
-        blend_method: choice('blendMethod', ['OPAQUE', 'CLIP', 'HASHED', 'BLEND']),
+        // Kept by Blender for old scripts: another way to say surface_render_method
+        blend_method: {
+          get: (o) => (o.surfaceRenderMethod === 'BLENDED' ? 'BLEND' : 'HASHED'),
+          set: (o, v) => (o.surfaceRenderMethod = enumOf(v, ['OPAQUE', 'CLIP', 'HASHED', 'BLEND'], ASSIGN) === 'BLEND' ? 'BLENDED' : 'DITHERED')
+        },
         surface_render_method: choice('surfaceRenderMethod', ['DITHERED', 'BLENDED'])
       },
       methods: {
@@ -722,7 +1210,10 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
           get: (o) => o.name,
           set: (o, v, p) => (o.name = str(v, p.what))
         },
-        label: always(''),
+        label: {
+          get: (o) => o.label,
+          set: (o, v, p) => (o.label = str(v, p.what))
+        },
         bl_idname: { get: (o) => o.idname },
         type: { get: (o) => o.kind.type },
         location: {
@@ -738,7 +1229,7 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
             return s.ref(o, 'ColorRamp');
           }
         },
-        ...nodeSettings()
+        ...nodeSettings(s)
       },
       lists: { inputs: (o) => sockets(o, o.kind.inputs, 0), outputs: (o) => sockets(o, o.kind.outputs, 1) }
     } satisfies Struct<ShaderNode>,
@@ -757,16 +1248,16 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
           get: (o, p) => {
             const k = socket(o, p);
             if (k?.d === undefined) throw missing(socketType(k), p.name);
-            const v = p.j === 1 ? k.d : o.inputs.get(k.id);
+            const v = p.j === 1 ? o.outputValue(k.id) : o.inputs.get(k.id);
             if (v === undefined) throw missing(socketType(k), p.name);
             return Array.isArray(v) ? s.math(v.length === 3 && k.t !== 'RGBA' ? 'Vector' : 'Array', v, [p.ref, p.name]) : v;
           },
           set: (o, v, p) => {
             const k = socket(o, p);
-            if (!k || p.j === 1) return;
-            const old = o.inputs.get(k.id);
+            if (!k) return;
+            const old = p.j === 1 ? o.outputValue(k.id) : o.inputs.get(k.id);
             if (old === undefined) throw missing(socketType(k), p.name);
-            o.inputs.set(k.id, Array.isArray(old) ? floats(v, old.length, ASSIGN) : typeof old === 'boolean' ? bool(v, p.what) : typeof old === 'string' ? str(v, p.what) : k.t === 'INT' ? int(v, p.what) : f32(num(v, p.what)));
+            (p.j === 1 ? o.outputs : o.inputs).set(k.id, Array.isArray(old) ? floats(v, old.length, ASSIGN) : typeof old === 'boolean' ? bool(v, p.what, p.float) : typeof old === 'string' ? str(v, p.what) : k.t === 'INT' ? int(v, p.what, p.float) : f32(num(v, p.what)));
           }
         }
       }
@@ -948,7 +1439,14 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
     Camera: {
       props: {
         ...idProps,
-        type: choice('type', ['PERSP', 'ORTHO']),
+        type: {
+          get: (o) => o.type,
+          set: (o, v) => {
+            const type = enumOf(v, ['PERSP', 'ORTHO', 'PANO', 'CUSTOM'], ASSIGN);
+            if (type === 'PANO' || type === 'CUSTOM') throw unsupported(`camera.type = '${type}'`, "glTF has no such camera: use 'PERSP' or 'ORTHO'.");
+            o.type = type;
+          }
+        },
         lens: float('lens', 1),
         sensor_width: float('sensorWidth', 1),
         sensor_height: float('sensorHeight', 1),
@@ -958,46 +1456,46 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
         ortho_scale: float('orthoScale', 0),
         shift_x: float('shiftX'),
         shift_y: float('shiftY'),
-        lens_unit: always('MILLIMETERS'),
+        lens_unit: choice('lensUnit', ['MILLIMETERS', 'FOV']),
         angle: {
           get: (o) => f32(o.angle),
           set: (o, v, p) => (o.lens = f32(o.sensorWidth / 2 / Math.tan(num(v, p.what) / 2)))
         }
       },
-      methods: noCopy('Camera')
+      methods: { ...customProps, copy: (o) => s.id(copyInto(o, s.blend.newCamera(o.name))) }
     } satisfies Struct<Camera>,
 
     Light: {
-      type: (o) => `${o.type.charAt(0)}${o.type.slice(1).toLowerCase()}Light`,
+      type: lightClass,
       props: {
         ...idProps,
         type: choice('type', ['POINT', 'SUN', 'SPOT', 'AREA']),
         energy: float('energy'),
         color: color('color', 3),
-        shadow_soft_size: float('shadowSoftSize', 0),
-        spot_size: float('spotSize', Math.PI / 180, Math.PI),
-        spot_blend: float('spotBlend', 0, 1),
-        angle: float('angle', 0, Math.PI),
-        shape: choice('shape', ['SQUARE', 'RECTANGLE', 'DISK', 'ELLIPSE']),
-        size: float('size', 0),
-        size_y: float('sizeY', 0),
+        shadow_soft_size: ofLight(float('shadowSoftSize', 0)),
+        spot_size: ofLight(float('spotSize', Math.PI / 180, Math.PI)),
+        spot_blend: ofLight(float('spotBlend', 0, 1)),
+        angle: ofLight(float('angle', 0, Math.PI)),
+        shape: ofLight(choice('shape', ['SQUARE', 'RECTANGLE', 'DISK', 'ELLIPSE'])),
+        size: ofLight(float('size', 0)),
+        size_y: ofLight(float('sizeY', 0)),
         use_custom_distance: flag('useCustomDistance'),
         cutoff_distance: float('cutoffDistance', 0),
         exposure: float('exposure'),
         normalize: flag('normalize'),
         use_shadow: fixed(true, bool)
       },
-      methods: noCopy('Light')
+      methods: { ...customProps, copy: (o) => s.id(copyInto(o, s.blend.newLight(o.name, o.type))) }
     } satisfies Struct<Light>,
 
     World: {
       props: { ...idProps, color: color('color', 3), use_nodes: fixed(true, bool), node_tree: { get: (o) => s.ref(o, 'NodeTree') } },
-      methods: noCopy('World')
+      methods: { ...customProps, copy: (o) => s.id(copyInto(o, s.blend.newWorld(o.name))) }
     } satisfies Struct<World>,
 
     Collection: {
       props: { ...idProps, hide_viewport: flag('hideViewport'), hide_render: flag('hideRender'), all_objects: { get: (o) => [...allObjects(o)].map((x) => s.id(x)) } },
-      methods: noCopy('Collection'),
+      methods: { ...customProps, copy: (o) => s.id(copyInto(o, s.blend.newCollection(o.name))) },
       lists: {
         objects: (o) => ids(o.objects, { link: (a) => s.blend.link(o, argument(a[0], Obj, 'Object', 'CollectionObjects.link()', 'object')), unlink: (a) => s.blend.unlink(o, argument(a[0], Obj, 'Object', 'CollectionObjects.unlink()', 'object')) }),
         children: (o) =>
@@ -1029,11 +1527,35 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
         render: { get: (o) => s.ref(o, 'RenderSettings') },
         cursor: { get: (o) => s.ref(o, 'View3DCursor') },
         unit_settings: { get: (o) => s.ref(o, 'UnitSettings') },
-        frame_current: integer('frameCurrent'),
+        frame_current: animated({
+          get: (o) => o.frameCurrent,
+          set: (o, v, p) => {
+            o.frameCurrent = int(v, p.what, p.float);
+            o.subframe = 0;
+          }
+        }),
+        frame_subframe: { get: (o) => o.subframe },
+        frame_current_final: { get: (o) => o.frameCurrent + o.subframe },
+        frame_float: { get: (o) => o.frameCurrent + o.subframe },
+        frame_step: integer('frameStep', 0),
         frame_start: integer('frameStart'),
         frame_end: integer('frameEnd')
       },
-      methods: noCopy('Scene'),
+      methods: {
+        ...customProps,
+        frame_set: (o, a, kw) => {
+          const frame = a[0] ?? kw.frame;
+          if (frame === undefined) throw new BpyError('TypeError', 'Scene.frame_set(): required parameter "frame" not specified');
+          if (typeof frame !== 'number' || !Number.isInteger(frame)) throw new BpyError('TypeError', `Scene.frame_set(): error with argument 1, "frame" -  Function.frame expected an int type, not ${typeof frame === 'number' ? 'float' : pyType(frame)}`);
+          o.frameCurrent = frame;
+          o.subframe = num(a[1] ?? kw.subframe ?? 0, 'subframe');
+          s.blend.stale = true;
+          s.update();
+        },
+        copy: () => {
+          throw unsupported('Scene.copy()', 'Work in the one scene, bpy.context.scene.');
+        }
+      },
       lists: { objects: () => ids(s.blend.sceneObjects()) }
     } satisfies Struct<Scene>,
 
@@ -1044,6 +1566,8 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
         resolution_percentage: integer('resolutionPercentage'),
         pixel_aspect_x: float('pixelAspectX', 1),
         pixel_aspect_y: float('pixelAspectY', 1),
+        fps: integer('fps', 1, 32767),
+        fps_base: float('fpsBase', 1e-5, 1e6),
         engine: choice('engine', ['BLENDER_EEVEE', 'BLENDER_WORKBENCH', 'CYCLES'])
       }
     } satisfies Struct<Scene>,
@@ -1071,11 +1595,11 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
 
     ViewLayer: {
       props: { name: { get: (o) => o.name }, depsgraph: { get: () => s.ref(s.depsgraph, 'Depsgraph') } },
-      methods: { update: nothing },
+      methods: { update: () => s.update() },
       lists: { objects: () => ids(s.blend.sceneObjects()) }
     } satisfies Struct<ViewLayer>,
 
-    Depsgraph: { props: { scene: { get: () => s.id(s.blend.scene) }, view_layer: { get: () => s.ref(s.blend.viewLayer, 'ViewLayer') } }, methods: { update: nothing } },
+    Depsgraph: { props: { scene: { get: () => s.id(s.blend.scene) }, view_layer: { get: () => s.ref(s.blend.viewLayer, 'ViewLayer') } }, methods: { update: () => s.update() } },
 
     BMesh: {
       props: { is_wrapped: always(false), select_mode: always(['VERT']) },
@@ -1087,7 +1611,8 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
         to_mesh: (o, a, kw) => {
           const me = a[0] ?? kw.mesh;
           if (!(me instanceof Mesh)) throw new BpyError('TypeError', 'to_mesh(mesh): expected a Mesh');
-          me.data = o.toMesh();
+          const { activeColor, renderColor } = me.data;
+          me.data = Object.assign(o.toMesh(), { activeColor, renderColor });
         },
         from_mesh: (o, a, kw) => {
           const me = a[0] ?? kw.mesh;
@@ -1259,7 +1784,7 @@ function selected(kind: 'vert' | 'edge' | 'face'): Prop<Mesh> {
       const d = o.data;
       const all = (n: number) => Array.from({ length: n }, () => true);
       d.select ??= { vert: all(d.vertCount), edge: all(d.edges.length / 2), face: all(d.faceCount) };
-      d.select[kind][p.i] = bool(v, p.what);
+      d.select[kind][p.i] = bool(v, p.what, p.float);
     }
   };
 }
@@ -1322,6 +1847,7 @@ function fromPydata(me: MeshData, verts: unknown, edges: unknown, faces: unknown
     })
   );
   if (shadeFlat) me.sharpFace = me.sharpFace.map(() => true);
+  me.fitColors();
   if (fs.length) me.calcEdges();
 }
 
@@ -1332,10 +1858,16 @@ function validate(me: MeshData): boolean {
 }
 
 /** Gives a mesh another's geometry and materials: what a mesh made from an object has of it */
-function copyMesh(from: Mesh, to: Mesh): Mesh {
-  to.data = from.data.copy();
+function fillMesh(from: Mesh | Curve, to: Mesh): Mesh {
+  to.data = from instanceof Mesh ? from.data.copy() : curveToMesh(from);
   to.materials = [...from.materials];
   return to;
+}
+
+/** What an object's mesh is made from */
+function meshed(o: Obj): Mesh | Curve {
+  if (o.data instanceof Mesh || o.data instanceof Curve) return o.data;
+  throw new BpyError('RuntimeError', 'Error: Object does not have geometry data');
 }
 
 /** Gives a slot a material, in the object or its data as the slot links */
@@ -1395,7 +1927,7 @@ function bmVolume(bm: BMesh, signed: boolean): number {
 }
 
 /** The settings of every node type (shader-nodes.json): each node answers those of its own type */
-function nodeSettings(): Props<ShaderNode> {
+function nodeSettings(s: Session): Props<ShaderNode> {
   const names = new Set(Object.values(NODE_TYPES).flatMap((k) => Object.keys(k?.props ?? {})));
   return Object.fromEntries(
     [...names].map((k): [string, Prop<ShaderNode>] => [
@@ -1404,12 +1936,12 @@ function nodeSettings(): Props<ShaderNode> {
         get: (o) => {
           if (!o.props.has(k)) throw missing(o.idname, k);
           const v = o.props.get(k);
-          return typeof v === 'number' || typeof v === 'string' || typeof v === 'boolean' ? v : null;
+          return v instanceof ID ? s.id(v) : typeof v === 'number' || typeof v === 'string' || typeof v === 'boolean' ? v : null;
         },
         set: (o, v, { what }) => {
           const p = o.kind.props[k];
           if (!p) throw missing(o.idname, k);
-          o.props.set(k, p.t === 'enum' ? enumOf(v, p.items ?? [], ASSIGN) : p.t === 'bool' ? bool(v, what) : p.t === 'int' ? int(v, what) : f32(num(v, what)));
+          o.props.set(k, p.t === 'enum' ? enumOf(v, p.items ?? [], ASSIGN) : p.t === 'string' ? str(v, what) : p.t === 'image' ? pointer(v, Image, 'Image', what) : p.t === 'bool' ? bool(v, what) : p.t === 'int' ? int(v, what) : f32(num(v, what)));
         }
       }
     ])
@@ -1460,8 +1992,8 @@ function modifierProps(s: Session, type: string): Props<Modifier> {
         if (!Array.isArray(v) || p.flag) return v;
         return s.math(p.t === 'float' && v.length === 3 ? 'Vector' : 'Array', p.t === 'bool' ? v.map((x) => x === true) : v.map(Number), [ref, k]);
       },
-      set: (o, raw, { what }) => {
-        const v = modifierValue(p, raw, what);
+      set: (o, raw, { what, float: isFloat }) => {
+        const v = modifierValue(p, raw, what, isFloat);
         if (v instanceof Obj && v.modifiers.includes(o)) throw new BpyError('TypeError', `${what} ID type does not support assignment to itself`);
         const hint = unchangeable[k];
         if (hint !== undefined && (v instanceof ID || JSON.stringify(v) !== JSON.stringify(p.d))) throw unsupported(`${t}.${k} other than ${JSON.stringify(p.d)}`, hint);
@@ -1475,7 +2007,7 @@ function modifierProps(s: Session, type: string): Props<Modifier> {
 }
 
 /** A value for a modifier setting, checked and stored as Blender stores it */
-function modifierValue(p: PropRna, v: unknown, what: string): unknown {
+function modifierValue(p: PropRna, v: unknown, what: string, isFloat = false): unknown {
   const clamp = (x: number) => Math.min(p.max ?? Infinity, Math.max(p.min ?? -Infinity, x));
   if (Array.isArray(p.d) && !p.flag) {
     const n = p.d.length;
@@ -1486,9 +2018,9 @@ function modifierValue(p: PropRna, v: unknown, what: string): unknown {
   }
   switch (p.t) {
     case 'bool':
-      return bool(v, what);
+      return bool(v, what, isFloat);
     case 'int':
-      return clamp(int(v, what));
+      return clamp(int(v, what, isFloat));
     case 'float':
       return f32(clamp(num(v, what)));
     case 'str':

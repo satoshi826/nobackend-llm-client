@@ -225,7 +225,7 @@ describe('the stand-in of a tried page: replies the model gives', () => {
     // With the call it answers
     expect(standInReply({ for: 'summary', content: '{}' })).toEqual({ content: '{}', toolCalls: [], for: 'summary' });
     expect(standInReply({ for: 'text', error: { code: 'timeout' } })).toEqual({ error: { code: 'timeout' }, for: 'text' });
-    for (const bad of [1, null, { role: 'user', content: 'x' }, { content: 3 }, { error: { code: 'nope' } }, { error: { code: 'auth', status: '401' } }, { tool_calls: [{ function: {} }] }, { for: '', content: 'x' }, { for: 3, content: 'x' }])
+    for (const bad of [1, null, { role: 'user', content: 'x' }, { content: 3 }, { for: 'summary', text: '{}' }, { error: { code: 'nope' } }, { error: { code: 'auth', status: '401' } }, { tool_calls: [{ function: {} }] }, { for: '', content: 'x' }, { for: 3, content: 'x' }])
       expect(standInReply(bad), JSON.stringify(bad)).toBeUndefined();
   });
 

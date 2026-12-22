@@ -203,14 +203,14 @@ export class EditorStore {
     await this.loading(async () => {
       const asset = `a${this.nextAsset++}`;
       const model = await readModel(await picked(files), asset);
-      await this.models.add(asset, model.asset);
+      await this.models.add(asset, model.asset, model.fixed);
       this.assets.set(asset, model.asset);
       const { settings } = model;
       if (model.animation) await this.loadAnimator();
       const camera = settings.camera ?? this.frameModel(model);
       this.images.value.forEach((image) => image.texture.dispose());
       this.images.value = new Map();
-      const next: SceneState = { ...EMPTY_SCENE, ...settings, camera, assets: [asset], objects: model.objects, roots: model.roots, materials: model.materials, animation: model.animation ?? EMPTY_SCENE.animation };
+      const next: SceneState = { ...EMPTY_SCENE, ...settings, camera, assets: [asset], objects: model.objects, roots: model.roots, materials: model.materials, animation: model.animation ?? EMPTY_SCENE.animation, file: model.file };
       this.asRead.set(asset, next);
       this.time.value = 0;
       this.history.value = startHistory({ scene: next, selection: NOTHING, turn: null });
@@ -225,7 +225,7 @@ export class EditorStore {
   private async readScene(files: readonly File[], camera: CameraState): Promise<SceneState> {
     const asset = `a${this.nextAsset++}`;
     const model = await readModel(await picked(files), asset);
-    await this.models.add(asset, model.asset);
+    await this.models.add(asset, model.asset, model.fixed);
     this.assets.set(asset, model.asset);
     if (model.animation) await this.loadAnimator();
     const { settings } = model;
@@ -238,7 +238,8 @@ export class EditorStore {
       objects: model.objects,
       roots: model.roots,
       materials: model.materials,
-      animation: model.animation ?? EMPTY_SCENE.animation
+      animation: model.animation ?? EMPTY_SCENE.animation,
+      file: model.file
     };
     this.asRead.set(asset, scene);
     return scene;
@@ -349,7 +350,7 @@ export class EditorStore {
     // Its clips join the scene's, with what they do to its objects (its camera is not taken)
     const clips = (model.animation?.clips ?? []).flatMap((c) => {
       const tracks = c.tracks.filter((t) => 'object' in t.target);
-      return tracks.length > 0 ? [{ ...c, tracks }] : [];
+      return tracks.length > 0 || c.others.length > 0 ? [{ ...c, tracks }] : [];
     });
     await this.models.add(asset, model.asset);
     this.assets.set(asset, model.asset);

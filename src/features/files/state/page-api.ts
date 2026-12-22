@@ -228,7 +228,7 @@ export function standInApi(served: SandboxPage, html: string, replies: StandInRe
           const reply = replies[at];
           if (!reply) {
             const none = `no unused reply in nbl_replies is for ${JSON.stringify(kind)} or for any call (${replies.length} given)`;
-            said(`${none}, so it threw`);
+            said(`${none}, so it threw${replies.length ? '' : '. To try the page with answers, pass nbl_replies: the skill page-api says how to write them'}`);
             throw new Error(`preview_page: ${none}.`);
           }
           taken.add(at);

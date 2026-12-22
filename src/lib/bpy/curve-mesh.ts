@@ -50,10 +50,10 @@ function samples(s: Spline): { pts: Sample[]; first?: Vec3; last?: Vec3 } {
   const ps = s.bezierPoints;
   const res = Math.max(1, s.resolutionU);
   const pts: Sample[] = [];
-  const segs = s.useCyclicU ? ps.length : ps.length - 1;
-  for (let i = 0; i < segs; i++) {
-    const a = ps[i];
-    const d = ps[(i + 1) % ps.length];
+  // A closed spline starts with the segment that closes it
+  for (let i = s.useCyclicU ? -1 : 0; i + 1 < ps.length; i++) {
+    const a = ps.at(i);
+    const d = ps[i + 1];
     if (!a || !d) continue;
     for (let k = 0; k < res; k++) pts.push(bezier(a, d, k / res));
   }
@@ -98,18 +98,29 @@ export function curveToMesh(c: Curve): MeshData {
       }
       continue;
     }
-    if (cyclic) throw unsupported('A cyclic spline with a bevel', 'Leave use_cyclic_u off (repeat the first point at the end), or build the ring as a mesh (primitive_torus_add).');
     const n = pts.length;
     // The tangent at each sample: the ends along their handles, the rest halfway between the two segments
     const dirs = pts.map((p, i) => {
-      const prev = pts[i - 1];
-      const next = pts[i + 1];
+      const prev = pts[i - 1] ?? (cyclic ? pts[n - 1] : undefined);
+      const next = pts[i + 1] ?? (cyclic ? pts[0] : undefined);
       if (!prev) return norm(first && len(first) > 0 ? first : sub(at2(pts, 1).co, p.co));
       if (!next) return norm(last && len(last) > 0 ? last : sub(p.co, prev.co));
       return norm(add(norm(sub(p.co, prev.co)), norm(sub(next.co, p.co))));
     });
-    const qs: Quat[] = [vecToQuat(at2(dirs, 0))];
+    // A closed tube's frame starts at its last sample
+    const from = at2(dirs, cyclic ? n - 1 : 0);
+    const qs: Quat[] = [qmul(between(from, at2(dirs, 0)), vecToQuat(from))];
     for (let i = 1; i < n; i++) qs.push(qmul(between(at2(dirs, i - 1), at2(dirs, i)), at2(qs, i - 1)));
+    if (cyclic) {
+      // Carried on to the start, the frame comes back turned: every ring takes its share of that,
+      // counted, as in Blender, from two samples before the first
+      const back = rotate(qmul(between(at2(dirs, n - 1), at2(dirs, 0)), at2(qs, n - 1)), [0, 0, 1]);
+      const start = rotate(at2(qs, 0), [0, 0, 1]);
+      const turn = Math.atan2(dot(cross(back, start), at2(dirs, 0)), dot(back, start));
+      qs.forEach((q, i) => {
+        qs[i] = qmul(axisAngle(at2(dirs, i), (turn * (i + 2)) / n), q);
+      });
+    }
     const nr = 4 + 2 * c.bevelResolution;
     const ring = (i: number): Vec3[] => {
       const p = at2(pts, i);
@@ -132,7 +143,7 @@ export function curveToMesh(c: Curve): MeshData {
       uv.push(...uvs);
     };
     let v = base;
-    if (c.useFillCaps) {
+    if (c.useFillCaps && !cyclic) {
       const capUv = (k: number) => [k / (nr - 1), 0];
       const end = v;
       for (const p of at2(rings, n - 1)) me.co.push(...p);
@@ -145,11 +156,12 @@ export function curveToMesh(c: Curve): MeshData {
       v = start + nr;
     }
     for (const r of rings) for (const p of r) me.co.push(...p);
-    for (let i = 0; i + 1 < n; i++) {
+    const steps = cyclic ? n : n - 1;
+    for (let i = 0; i < steps; i++) {
       const a = v + i * nr;
-      const b = a + nr;
-      const u0 = i / (n - 1);
-      const u1 = (i + 1) / (n - 1);
+      const b = v + ((i + 1) % n) * nr;
+      const u0 = i / steps;
+      const u1 = (i + 1) / steps;
       for (let k = 0; k < nr; k++) {
         const j = (k + nr - 1) % nr;
         const vk = (k === 0 ? nr : k) / nr;

@@ -238,6 +238,25 @@ result = [rim(False), rim(True)]`);
     expect(r).toEqual([[7, 35, 30, true, 2], [7, 37, 42, true, 2]]);
   });
 
+  test('a Bevel too wide for the mesh is taken down to what fits, and its borders meet on the edges between', () => {
+    const r = run(`import bpy
+from math import radians
+def beveled(**settings):
+    m = bpy.context.object.modifiers.new("Bevel", "BEVEL")
+    for k, v in settings.items():
+        setattr(m, k, v)
+    bpy.ops.object.modifier_apply(modifier=m.name)
+    return bpy.context.object.data
+bpy.ops.mesh.primitive_cube_add(size=2)
+clamped = beveled(width=5, segments=1)
+bpy.ops.mesh.primitive_cylinder_add(vertices=5, radius=1, depth=2, end_fill_type="TRIFAN")
+fan = bpy.context.object.data
+fan.vertices[0].co.x += 0.3
+top = [v for v in beveled(width=0.1, segments=1, limit_method="ANGLE", angle_limit=radians(80)).vertices if v.co.z == -1]
+result = [round(max(min(abs(c) for c in v.co) for v in clamped.vertices), 4), [round(v.co.xy.length, 3) for v in top]]`);
+    expect(r).toEqual([0, [0.3, 0.885, 0.915, 0.904, 0.865, 0.853]]);
+  });
+
   test('a beveled curve becomes Blender\'s tube: auto handles, rings turned with the least twist, caps', () => {
     const r = run(`import bpy
 bpy.ops.wm.read_factory_settings(use_empty=True)

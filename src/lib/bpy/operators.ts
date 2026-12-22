@@ -745,9 +745,7 @@ const BMESH_OPS: Record<string, BmOpFn> = {
     const segments = a.int('segments', 1, 1, 1000);
     const profile = a.num('profile', 0, 0, 1);
     a.enum('affect', ['VERTICES', 'EDGES'], 'VERTICES', ['EDGES']);
-    a.bool('clamp_overlap', false);
     a.onlyDefault('material', -1, 'Leave material out.');
-    a.bool('loop_slide', true);
     a.onlyDefault('mark_seam', false, 'Leave mark_seam out.');
     a.onlyDefault('mark_sharp', false, 'Leave mark_sharp out.');
     a.onlyDefault('harden_normals', false, 'Leave harden_normals out.');
@@ -762,7 +760,7 @@ const BMESH_OPS: Record<string, BmOpFn> = {
     if (!edges.length || offset <= 0) return { faces: [], edges: [], verts: [] };
     const ends = new Set(geom.flatMap((e) => (e instanceof BMEdge ? [e.v1, e.v2] : [])));
     const untouched = bm.verts.size - ends.size;
-    const r = bevel(before, edges, offset, segments, f32(profile) === f32(0.5) ? 0.5 : profile);
+    const r = bevel(before, edges, offset, segments, { profile: f32(profile) === f32(0.5) ? 0.5 : profile, slide: a.bool('loop_slide', false), clamp: a.bool('clamp_overlap', false) });
     bm.clear();
     bm.fromMesh(r.mesh);
     const faces = r.newFaces.map((i) => bm.faces.all[i]).filter((f): f is BMFace => f !== undefined);

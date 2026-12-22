@@ -5,9 +5,9 @@
 # bound vertex, p steps towards the next bound vertex and q towards the one before, both from 1 to half the segments.
 # - box, by the number of segments: a corner like a box's. In its own axes: its center is 0 and the bound vertices are
 #   at 1 on each.
-# - skew, for 2, 4 and 8 segments: any other corner. A point is a sum of the three bound vertices and the three points
+# - skew, for 4 and 8 segments: any other corner. A point is a sum of the three bound vertices and the three points
 #   the borders are arcs around, from the beveled vertex: the six weights of each.
-# - pull, for the numbers between, whose points are read off the next of those: how much more the beveled vertex weighs.
+# - pull, for the other numbers up to 8, whose points are read off the next of those: how much more the beveled vertex weighs.
 import json
 import math
 import os
@@ -99,7 +99,7 @@ table = {"box": {}, "skew": {}, "pull": {}}
 for n in range(2, 13):
     third = next(t for t in thirds(BOX, BOX_FACES, n, 6) if t[0, 0][0] > max(t[0, 0][1:]))
     table["box"][n] = [round((float(c) - 0.6) / 0.4, 6) for at in inner(n) for c in third[at]]
-for n in (2, 4, 8):
+for n in (4, 8):
     rows, want = [], {at: [] for at in inner(n)}
     for ps in solids:
         third = thirds(ps, FACES, n, 0)
@@ -111,8 +111,8 @@ for n in (2, 4, 8):
     table["skew"][n] = [round(float(c), 6) + 0.0 for at in want for c in np.linalg.lstsq(np.array(rows), np.array(want[at]), rcond=None)[0]]
 path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "src", "lib", "bpy", "bevel-corners.json")
 # The pulls: read from the point nearest the middle
-for n in (3, 5, 6, 7):
-    fine, half, pulls = 4 if n == 3 else 8, n // 2, []
+for n in (2, 3, 5, 6, 7):
+    fine, half, pulls = 4 if n < 4 else 8, n // 2, []
     for ps in solids:
         third, whole = thirds(ps, FACES, n, 0), thirds(ps, FACES, fine, 0)
         b, mids = controls(ps, third)

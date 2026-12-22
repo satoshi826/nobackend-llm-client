@@ -9,12 +9,20 @@ import { t } from '../messages';
 export const TAG_FAMILIES = ['animagine', 'noobai', 'pony', 'illustrious'] as const;
 export type TagFamily = (typeof TAG_FAMILIES)[number];
 
+/** What a provider's own list marks a model as */
+export const MODEL_MARKS = ['highest quality', 'recommended', 'featured', 'fastest'] as const;
+export type ModelMark = (typeof MODEL_MARKS)[number];
+
 export interface ImageModelInfo {
   providerId: string;
   id: string;
   name: string;
   privacy: ModelPrivacy;
   traits: string[];
+  /** What its provider's list says of it, in the app's words (undefined: nothing); a price or an age says nothing of quality */
+  marks?: ModelMark[];
+  /** When it came out or was added, as the list gives it (ms) */
+  releasedAt?: number;
   /** How the model wants its prompt: Danbooru-style tags (anime SDXL families) or natural sentences */
   promptStyle: 'tags' | 'natural';
   /** The tag family, when it is known */
@@ -81,6 +89,8 @@ export function imageModelInfoOf(v: unknown): ImageModelInfo | undefined {
     name,
     privacy: f.privacy,
     traits: stringsOf(f.traits),
+    marks: Array.isArray(f.marks) ? f.marks.filter((x) => isOneOf(MODEL_MARKS, x)) : undefined,
+    releasedAt: finiteOf(f.releasedAt),
     promptStyle: f.promptStyle,
     family: isOneOf(TAG_FAMILIES, f.family) ? f.family : undefined,
     promptLimit: finiteOf(f.promptLimit),

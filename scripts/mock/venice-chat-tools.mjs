@@ -276,11 +276,10 @@ export async function answerWithTools({ body, sys, told, last, ownIndex, send, f
     const lines = String(lastMsg?.content ?? '').split('\n');
     return finishText(`このアプリ: ${lines[0]} / ${lines.find((l) => l.startsWith('- Setup:')) ?? 'no setup line'}`);
   }
-  // "スタイル参照を使える画像モデルは？": loads list_models, asks it for image models that take style references, and
+  // "スタイル参照を使える画像モデルは？": asks list_models (sent in full while images can be made) for image models that take style references, and
   // answers with the first id it listed
   if (userText.includes('スタイル参照を使える画像モデルは') && offered('list_models')) {
-    if (lastMsg?.role === 'user') return finishTools('load_tools', { names: ['list_models'] });
-    if (lastCallName === 'load_tools') return finishTools('list_models', { kind: 'image', capability: 'style_references' });
+    if (lastMsg?.role === 'user') return finishTools('list_models', { kind: 'image', capability: 'style_references' });
     return finishText(`画像モデル: ${/^- (\S+) /m.exec(String(lastMsg?.content ?? ''))?.[1] ?? 'none listed'}`);
   }
   // Sandbox: "計算して" runs JavaScript with node, "ページを作って" creates a counter page in two files: its script (which keeps

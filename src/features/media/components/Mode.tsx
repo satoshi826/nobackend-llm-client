@@ -6,6 +6,7 @@ import { MenuItem, MenuSeparator, Popover } from '../../../components/menu';
 import { Badge, Button, Icon, Segmented, Select, Spinner, cx, type IconName } from '../../../components/ui';
 import { Switch } from '../../../components/settings/settings-ui';
 import { openSettings } from '../../../state/ui';
+import { t as tc } from '../../../components/messages';
 import { t } from '../messages';
 
 /** Choices as a segmented control when they are few, else a menu */
@@ -98,6 +99,8 @@ export interface ModelEntry {
   isDefault?: boolean;
   /** A badge of the model's own (what kind of prompt it takes), with what it means */
   badge?: { label: string; title: string };
+  /** Whether it is bookmarked, where models can be (ModelButton's bookmark) */
+  bookmarked?: boolean;
 }
 
 /**
@@ -113,7 +116,8 @@ export function ModelButton({
   loading,
   error,
   retry,
-  pick
+  pick,
+  bookmark
 }: {
   icon: IconName;
   /** What the button chooses ("Image model") */
@@ -126,6 +130,8 @@ export function ModelButton({
   error: string;
   retry(): void;
   pick(ref: string): void;
+  /** Bookmark a model, or remove its bookmark: a star at the end of its row */
+  bookmark?(m: ModelEntry): void;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLButtonElement>(null);
@@ -163,23 +169,30 @@ export function ModelButton({
               {i > 0 && <MenuSeparator />}
               <p class="px-2.5 pt-1.5 pb-1 text-xs text-faint">{g.provider}</p>
               {g.models.map((m) => (
-                <MenuItem
-                  key={m.ref}
-                  checked={m.ref === current?.ref}
-                  icon={<Icon name="check" class={cx('mt-0.5 size-4 shrink-0', m.ref !== current?.ref && 'invisible')} />}
-                  onSelect={() => {
-                    setOpen(false);
-                    pick(m.ref);
-                  }}
-                >
-                  <span class="flex flex-wrap items-center gap-1.5">
-                    <span class="break-words">{m.name}</span>
-                    {m.badge && <Badge title={m.badge.title}>{m.badge.label}</Badge>}
-                    {m.isDefault && <Badge>{t('model.default')}</Badge>}
-                    {m.relayed && <Badge tone="amber">{t('model.relayed')}</Badge>}
-                  </span>
-                  <span class="block text-xs text-muted">{m.sub}</span>
-                </MenuItem>
+                <div key={m.ref} role="none" class="flex">
+                  <MenuItem
+                    class="min-w-0 flex-1"
+                    checked={m.ref === current?.ref}
+                    icon={<Icon name="check" class={cx('mt-0.5 size-4 shrink-0', m.ref !== current?.ref && 'invisible')} />}
+                    onSelect={() => {
+                      setOpen(false);
+                      pick(m.ref);
+                    }}
+                  >
+                    <span class="flex flex-wrap items-center gap-1.5">
+                      <span class="break-words">{m.name}</span>
+                      {m.badge && <Badge title={m.badge.title}>{m.badge.label}</Badge>}
+                      {m.isDefault && <Badge>{t('model.default')}</Badge>}
+                      {m.relayed && <Badge tone="amber">{t('model.relayed')}</Badge>}
+                    </span>
+                    <span class="block text-xs text-muted">{m.sub}</span>
+                  </MenuItem>
+                  {bookmark && (
+                    <MenuItem class="w-auto! shrink-0" checked={!!m.bookmarked} icon={<Icon name="star" filled={m.bookmarked} class={cx('mt-0.5 size-4', m.bookmarked ? 'text-ink-strong' : 'text-faint')} />} onSelect={() => bookmark(m)}>
+                      <span class="sr-only">{tc('picker.bookmarkNamed', { name: m.name })}</span>
+                    </MenuItem>
+                  )}
+                </div>
               ))}
             </div>
           ))}

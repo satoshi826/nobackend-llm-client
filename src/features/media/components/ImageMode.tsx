@@ -6,13 +6,14 @@ import { formatNumber, formatUsd } from '../../../lib/i18n';
 import type { ImageExtras, ImageParams } from '../records';
 import { extraApplies, extraValue, hasOption, referenceMax, referencesUnpriced, sizeOf, type ExtraParam, type ImageModelInfo, type TagFamily } from '../image/providers/common';
 import { TAG_PRESETS, qualityTagsText, tagModelLabel, withQualityTags } from '../image/presets';
-import { imageDefaults, imageSettings, setExtra, setImageDefaults } from '../image/settings';
+import { bookmarkImage, imageBookmarks, imageDefaults, imageSettings, isImageBookmark, setExtra, setImageDefaults, unbookmarkImage } from '../image/settings';
 import { imageReady, modelRef, providerName } from '../state';
 import { currentImageModel, defaultImageModel, generationModels, imageModels, imageModelsError, imageStyles, loadImageModels, loadImageStyles, privacyLabelOf, promptUse, setConversationImageModel } from '../image/models';
 import { modeReferences } from '../image/references';
 import { modeParams } from '../image/requests';
 import { estimateCost } from '../image/cost';
 import { extrasText, extraValueText, imageCount, t as ti } from '../image/messages';
+import { marksText, t as tb } from '../image/bookmark-messages';
 import { Choose, ModelButton, ModeNotice, OptionRow, OptionsButton, SwitchRow, type ModelEntry } from './Mode';
 import { ReferenceStrip } from './References';
 import { TagSuggestions } from './TagSuggestions';
@@ -263,6 +264,7 @@ export function ImageModel() {
   const list = refs ? imageModels.value : generationModels.value;
   const def = defaultImageModel.value;
   const groups = new Map<string, ModelEntry[]>();
+  const bookmarked: ModelEntry[] = [];
   const base = modeParams('');
   for (const x of list) {
     const cost = estimateCost({ ...base, providerId: x.providerId, model: x.id, variants: 1, size: undefined, extra: undefined });
@@ -273,15 +275,18 @@ export function ImageModel() {
       name: x.name,
       sub: [
         cost !== undefined ? ti('model.perImage', { cost: formatUsd(cost) }) : t('cost.unknown'),
+        marksText(x),
         refs > 0 && (!max ? ti('model.noRefs') : refs > max && ti('model.fewerRefs', { n: formatNumber(max) }))
       ]
         .filter(Boolean)
         .join(' · '),
       relayed: x.privacy === 'anonymized',
       isDefault: !!def && modelRef(def) === modelRef(x),
-      badge: kind ? { label: kind, title: ti('model.tagsTitle') } : undefined
+      badge: kind ? { label: kind, title: ti('model.tagsTitle') } : undefined,
+      bookmarked: isImageBookmark(modelRef(x))
     };
     const key = providerName(x.providerId);
+    if (entry.bookmarked) bookmarked.push({ ...entry, sub: [key, entry.sub, imageBookmarks.value[entry.ref]].filter(Boolean).join(' · ') });
     groups.set(key, [...(groups.get(key) ?? []), entry]);
   }
   return (
@@ -290,7 +295,8 @@ export function ImageModel() {
       label={ti('imageModel')}
       current={m && { ref: modelRef(m), name: m.name }}
       note={[privacyLabelOf(m).title, ti('bar.thisChat')].filter(Boolean).join('\n')}
-      groups={[...groups].map(([provider, models]) => ({ provider, models }))}
+      groups={[...(bookmarked.length ? [[tb('settings.bookmarks'), bookmarked] as const] : []), ...groups].map(([provider, models]) => ({ provider, models }))}
+      bookmark={(x) => void (x.bookmarked ? unbookmarkImage(x.ref) : bookmarkImage(x.ref))}
       loading={!list.length && !imageModelsError.value}
       error={imageModelsError.value}
       retry={() => void loadImageModels(true)}

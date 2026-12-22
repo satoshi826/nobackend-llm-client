@@ -433,7 +433,7 @@ describe.each(KINDS)('every request %s is sent starts with the whole request bef
     const { db } = await import('../db/schema');
     const second = end(1);
     chat.history = chat.history.map((m) => (m.id === second.id ? cards[1]! : m));
-    const answering = chat.turn('List the files.', [{ calls: [['list_models', {}]] }, { text: 'Done.' }]);
+    const answering = chat.turn('List the files.', [{ calls: [['bash', { command: 'ls' }]] }, { text: 'Done.' }]);
     await db().messages.put(second);
     await answering;
     await chat.turn('Bye.', [{ text: 'Bye.' }]);
@@ -629,8 +629,8 @@ describe('generate_image', () => {
     const run = async () => {
       throw new Error('Not run');
     };
-    const tags = { promptStyle: 'tags', promptLimit: 500, qualityTags: 'masterpiece', references: { max: 4, role: 'content' } } as const;
-    expect(toDefinition(makeImageTool(run, tags))).toEqual(toDefinition(makeImageTool(run)));
-    expect(toDefinition(makeImageTool(run, { promptStyle: 'natural' }))).toEqual(toDefinition(makeImageTool(run)));
+    const tags = { name: 'WAI', promptStyle: 'tags', promptLimit: 500, qualityTags: 'masterpiece', references: { max: 4, role: 'content' } } as const;
+    expect(toDefinition(makeImageTool(run, () => tags))).toEqual(toDefinition(makeImageTool(run)));
+    expect(toDefinition(makeImageTool(run, () => ({ name: 'Flux', promptStyle: 'natural' })))).toEqual(toDefinition(makeImageTool(run)));
   });
 });

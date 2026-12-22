@@ -35,10 +35,10 @@ describe('prompt style', () => {
     expect(promptLength('猫😺')).toBe(2);
   });
   it('tell the chat model how to write the prompt for the image model, in the note on it', () => {
-    const tags = imageModelNote({ promptStyle: 'tags', promptLimit: 1500 });
+    const tags = imageModelNote({ name: 'Flux', promptStyle: 'tags', promptLimit: 1500 });
     expect(tags).toContain('Danbooru tags');
     expect(tags).toContain('within 1500 characters');
-    const natural = imageModelNote({ promptStyle: 'natural' });
+    const natural = imageModelNote({ name: 'Flux', promptStyle: 'natural' });
     expect(natural).not.toContain('Danbooru');
     expect(natural).not.toContain('characters.');
   });

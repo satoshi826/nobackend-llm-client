@@ -17,7 +17,7 @@ import { registerMessageTransform } from '../../lib/chat/request';
 import { registerDownloadTransform, registerPromptSource } from '../../state/media';
 import { registerUserRequestHandler } from '../../state/tool-registry';
 import { registerMessageCleaner } from '../../lib/db/message-cleaners';
-import type { MessageRecord } from '../../lib/db/schema';
+import type { Conversation, MessageRecord } from '../../lib/db/schema';
 import type { Part } from '../../lib/providers/types';
 import { imageEntry, MediaAbove, MediaChips, mediaKeys, mediaMode } from './components/Composer';
 import { ImageAnswer, ImageFooter, ReplyImages, UserMediaRequest, VideoAnswer, VideoFooter } from './components/Answer';
@@ -25,19 +25,24 @@ import { ImageToolDetail } from './components/ToolDetail';
 import { registerMediaActions } from './actions';
 import { cleanMediaFields } from './backup';
 import { imageNote } from './image/transform';
-import { GENERATE_IMAGE } from './image/tool';
+import { AS_TAGS, GENERATE_IMAGE, imageToolOn } from './image/tool';
 import { parseImageToolDetails } from './image/tool-details';
 import { imageSettings } from './image/settings';
+import type { ImageModelInfo } from './image/providers/common';
 import { imageCount, t as ti } from './image/messages';
 import { t as tv } from './video/messages';
 import { IMAGE_PROVIDERS, imageProviderReady, VIDEO_PROVIDERS, VIDEO_TASK, videoProviderReady } from './state';
 import { lazyPart, loadRuntime, runtime } from './lazy';
 import { isOneOf } from '../../lib/parse';
 
-// What other features read: the image and video models as loaded (list_models)
+// What other features read (list_models): whether generate_image is offered, how to prompt a tag model, the image and
+// video models as loaded, the user's choices among the image models, and the price of one listed without it
+export { AS_TAGS, imageToolOn };
+export const imageChoices = async (conv: Conversation) => (await loadRuntime()).imageChoices(conv);
+export const loadImagePrice = async (m: ImageModelInfo) => (await loadRuntime()).loadPrice(m);
 export const loadedImageModels = async () => (await loadRuntime()).loadedImageModels();
 export const loadedVideoModels = async () => (await loadRuntime()).loadedVideoModels();
-export type { ImageModelInfo } from './image/providers/common';
+export type { ImageModelInfo };
 export type { VideoModelInfo } from './video/providers/types';
 
 registerComposerAddon({

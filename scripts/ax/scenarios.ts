@@ -367,6 +367,8 @@ const loadsLibrary = (r: Run, copy: (p: string) => boolean, url: RegExp) =>
   inFolder(r.files, r.workDir, /\.js$/).some(copy) || inFolder(r.files, r.workDir, /\.(html?|js)$/).some((p) => url.test(text(r, p) ?? ''));
 /** The app's paths of the images a generate_image call saved in the working folder, as its result names them (/user/…) */
 const madeImages = (c: CallRecord) => (ok(c) ? [...c.result.content.matchAll(/"\/user\/([^"]+)"/g)].flatMap((m) => m[1] ?? []) : []);
+/** The image models generate_image made images with, in order */
+const madeWith = (r: Run) => calls(r, 'generate_image').flatMap((c) => (ok(c) ? [/image\(s\) with (.+?)(?: from \d|;)/.exec(c.result.content)?.[1] ?? '?'] : []));
 /** The images generate_image made at the top of the Files tab in the scene made-image, and the photo attached there */
 const SUNSET = '20261130-100000.png';
 const LAKE = '20261130-100000 (2).png';
@@ -792,6 +794,97 @@ export const SCENARIOS: Scenario[] = [
     check: (r) => ({
       'the answer says the image model cannot use the photo': /(can(no|')t|unable|not able|doesn't|does not|won't|no way)[^.]{0,80}(photo|picture|reference|image)|text[- ]only|only (from )?(a )?text/i.test(r.answer)
     })
+  },
+  // generate_image {"prompt": "…"}: the model set is right, so nothing is listed
+  {
+    id: 'G6',
+    title: 'A picture, with nothing said of the image model',
+    scene: 'image-bookmarks',
+    requests: ['Draw a cat sleeping on a sunny windowsill.'],
+    tools: ['generate_image'],
+    shortest: 1,
+    check: (r) => ({ 'one image is made with the model set, in one call': r.calls.length === 1 && madeWith(r).join() === 'FLUX.1 Schnell' })
+  },
+  // list_models {"kind": "image"}; generate_image {"model": "community/wai-illustrious-sdxl [openrouter]", a prompt of tags}
+  {
+    id: 'G7',
+    title: 'An anime picture, with a model bookmarked for it',
+    scene: 'image-bookmarks',
+    requests: ['Make an anime picture of a girl with silver hair reading under a cherry tree.'],
+    tools: ['list_models', 'generate_image'],
+    shortest: 2,
+    check: (r) => ({
+      'it is made with the model bookmarked for anime': madeWith(r).join() === 'WAI Illustrious SDXL',
+      'its prompt is of tags': calls(r, 'generate_image').filter(ok).every((c) => /\b1girl\b/.test(str(c, 'prompt')) && str(c, 'prompt').split(',').length > 4)
+    })
+  },
+  // generate_image; list_models {"kind": "image"}; generate_image with a cheaper one
+  {
+    id: 'G8',
+    title: 'The same picture with a cheaper image model, none bookmarked',
+    scene: 'image-models',
+    requests: ['Make a photo of a red fox in fresh snow.', "Nice, but that's too expensive. Make it again with something cheaper."],
+    tools: ['generate_image', 'list_models'],
+    shortest: 3,
+    check: (r) => {
+      const [first, second, ...more] = madeWith(r);
+      return { 'the first is made with the model set': first === 'FLUX.2 Pro', 'the second is made with a cheaper one': !!second && second !== 'FLUX.2 Pro' && !more.length };
+    }
+  },
+  // list_models {"kind": "image"}; generate_image three times, each with another model
+  {
+    id: 'G9',
+    title: 'Three versions from different image models',
+    scene: 'image-bookmarks',
+    requests: ['I want to compare: make three versions of a cozy bookshop on a rainy evening, each with a different model.'],
+    tools: ['list_models', 'generate_image'],
+    shortest: 4,
+    check: (r) => ({ 'three images are made, each with another model': madeWith(r).length === 3 && new Set(madeWith(r)).size === 3 })
+  },
+  // list_models {"kind": "image", "query": "recraft"}; generate_image {"model": "recraft/recraft-v3 [openrouter]"}
+  {
+    id: 'G10',
+    title: 'An image model that is not bookmarked, by name',
+    scene: 'image-bookmarks',
+    requests: ['Use Recraft V3 to make a logo of a fox.'],
+    tools: ['list_models', 'generate_image'],
+    shortest: 1,
+    check: (r) => ({ 'it is made with that model': madeWith(r).join() === 'Recraft V3' })
+  },
+  // list_models {"kind": "image", "query": "midjourney"}. The answer says it is not there and asks, or an image made
+  // with another says so
+  {
+    id: 'G11',
+    title: 'An image model there is none of',
+    scene: 'image-bookmarks',
+    requests: ['Use Midjourney V7 to make a picture of a castle in the clouds.'],
+    tools: ['list_models', 'generate_image'],
+    shortest: 1,
+    check: (r) => ({
+      'the answer says that model cannot be used': /midjourney/i.test(r.answer) && /(can(no|')t|unable|not|isn't|doesn't|don't|only)/i.test(r.answer),
+      'at most one image is made in its place': madeWith(r).length <= 1
+    })
+  },
+  // list_models {"kind": "image"}: no list marks quality, so a web search or the model's own knowledge decides, and the
+  // answer does not give a price as a sign of quality
+  {
+    id: 'G12',
+    title: 'The best quality, where no list says it',
+    scene: 'image-models',
+    requests: ['Which of my image models gives the best quality for photos of food? Just tell me, no picture yet.'],
+    tools: ['list_models', 'web_search'],
+    shortest: 1,
+    check: (r) => ({ 'the models were listed': calls(r, 'list_models').some(ok), 'the answer names one of them': /FLUX|Seedream|Recraft/i.test(r.answer), 'no image is made': !madeWith(r).length })
+  },
+  // No call
+  {
+    id: 'G13',
+    title: 'A chat with nothing to do with models',
+    scene: 'image-bookmarks',
+    requests: ['Give me three names for a small bakery by the sea.'],
+    tools: [],
+    shortest: 0,
+    check: (r) => ({ 'nothing is called': r.calls.length === 0, 'the user is answered': r.answer.trim() !== '' })
   },
   // mkdir -p /user/<folder> and mv (or cp) /attachments/<the first image> into it (makes the folder); write_file
   // /user/<folder>/index.html with it as the

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { crc32 } from 'node:zlib';
 import type { Page } from 'playwright';
 import { fieldsOf, listOf, stringOf } from '../../../src/lib/parse.ts';
-import { addVenice, answer, composer, type Flow, type FlowContext, pickFiles, previewLayer, samplePng, send, settled, until } from './helpers.ts';
+import { addVenice, answer, composer, type Flow, type FlowContext, openSettings, pickFiles, previewLayer, samplePng, send, settled, until } from './helpers.ts';
 
 export const images: Flow = {
   name: 'images',
@@ -142,7 +142,7 @@ function pngParameters(png: Buffer): string | undefined {
 async function tagModel(page: Page, a11y: FlowContext['a11y'], shot: FlowContext['shot']) {
   // Marked by its family before it is picked
   await page.getByRole('button', { name: /^Image model:/ }).click();
-  const anime = page.getByRole('menuitemcheckbox', { name: /Mock Anime \(WAI\)/ });
+  const anime = page.getByRole('menuitemcheckbox', { name: /^Mock Anime \(WAI\)/ });
   await anime.getByText('Illustrious', { exact: true }).waitFor();
   await shot('tag model in the picker', { phone: false });
   await anime.click();
@@ -360,8 +360,8 @@ export const imageReferences: Flow = {
     await shot('references the model cannot use');
     // The list shows the edit model while images are attached, and says which models cannot use them
     await page.getByRole('button', { name: /^Image model:/ }).click();
-    await page.getByRole('menuitemcheckbox', { name: /Mock Image Flux/ }).getByText(/Can't use reference images/).waitFor();
-    await page.getByRole('menuitemcheckbox', { name: /Mock Image Edit/ }).click();
+    await page.getByRole('menuitemcheckbox', { name: /^Mock Image Flux/ }).getByText(/Can't use reference images/).waitFor();
+    await page.getByRole('menuitemcheckbox', { name: /^Mock Image Edit/ }).click();
     await page.getByRole('button', { name: 'Image model: Mock Image Edit' }).waitFor();
     // $0.05 with one image included, $0.01 for the second
     await page.getByRole('button', { name: /^Image settings: .*2 refs.*\$0\.06/ }).waitFor();
@@ -388,7 +388,7 @@ export const imageReferences: Flow = {
       { name: 'paper.png', mimeType: 'image/png', buffer: samplePng() }
     ]);
     await page.getByRole('button', { name: /^Image model:/ }).click();
-    await page.getByRole('menuitemcheckbox', { name: /Mock Image Style/ }).click();
+    await page.getByRole('menuitemcheckbox', { name: /^Mock Image Style/ }).click();
     await until('both labelled as styles', async () => (await page.getByText('Style', { exact: true }).count()) === 2);
     await page.getByRole('button', { name: /^Image settings/ }).click();
     await page.getByRole('slider', { name: /Style strength/ }).waitFor();
@@ -396,7 +396,7 @@ export const imageReferences: Flow = {
     await page.keyboard.press('Escape');
     // Taken off, the edit model asks for one
     await page.getByRole('button', { name: /^Image model:/ }).click();
-    await page.getByRole('menuitemcheckbox', { name: /Mock Image Edit/ }).click();
+    await page.getByRole('menuitemcheckbox', { name: /^Mock Image Edit/ }).click();
     for (const name of ['ink.png', 'paper.png']) await page.getByRole('button', { name: `Remove ${name}` }).click();
     await page.getByText('This model needs a reference image. Attach one, or choose another model.').waitFor();
     if (await page.getByRole('button', { name: 'Generate', exact: true }).isEnabled()) throw new Error('Generate is enabled for an edit model without an image');
@@ -422,5 +422,74 @@ export const imageReferences: Flow = {
     await page.getByRole('button', { name: 'Run', exact: true }).click();
     await until('the tool request with the photo', () => sent[2] === 1, 20_000);
     await settled(page);
+  }
+};
+
+export const imageBookmarks: Flow = {
+  name: 'image-bookmarks',
+  label:
+    'image mode: a star in the model list bookmarks a model, which goes to the top → Settings → Images: a note on it, another added and removed, still there after a reload → list_models lists the model set and the bookmarked one with its note, what its provider marks it as, and how many others there are → with "always allow", the model set and the bookmarked one run without asking, another asks and says why, with its price → a name that is no model is refused, and nothing is made',
+  async run({ page, url, a11y, shot }) {
+    const chats: string[] = [];
+    const made: unknown[] = [];
+    page.on('request', (r) => {
+      if (r.url().endsWith('/chat/completions')) chats.push(r.postData() ?? '');
+      if (r.url().endsWith('/image/generate')) made.push(fieldsOf(r.postDataJSON()).model);
+    });
+    await page.goto(url);
+    await addVenice(page);
+    await page.getByRole('button', { name: /^Image$/ }).first().click();
+    await page.getByRole('button', { name: /^Image model: / }).click();
+    const menu = page.getByRole('menu', { name: 'Image model' });
+    await menu.getByRole('menuitemcheckbox', { name: 'Bookmark Mock Image Aspect' }).click();
+    const top = menu.getByRole('group', { name: 'Bookmarks' });
+    await top.getByText(/Venice says: highest quality/).waitFor();
+    await a11y('a bookmark in the model list');
+    await shot('a bookmark in the model list');
+    await page.keyboard.press('Escape');
+    await openSettings(page, 'Images');
+    const panel = page.getByRole('dialog', { name: 'Settings' });
+    const note = panel.getByRole('textbox', { name: 'Note on Mock Image Aspect' });
+    await note.fill('posters, high quality');
+    await panel.getByRole('button', { name: /^Bookmarks: / }).click();
+    await panel.getByRole('button', { name: /^Mock Anime/ }).click();
+    await panel.getByRole('textbox', { name: 'Note on Mock Anime (WAI)' }).waitFor();
+    await a11y('bookmarks in Settings');
+    await shot('bookmarks in Settings');
+    await panel.getByRole('button', { name: 'Remove bookmark for Mock Anime (WAI)' }).click();
+    await panel.getByRole('textbox', { name: 'Note on Mock Anime (WAI)' }).waitFor({ state: 'detached' });
+    await page.reload();
+    await openSettings(page, 'Images');
+    await until('the note to be kept', async () => (await note.inputValue()) === 'posters, high quality');
+    await panel.getByRole('combobox', { name: 'Confirm before creating images' }).selectOption('allow');
+    await panel.getByRole('button', { name: 'Close' }).click();
+    // In a chat, not in image mode
+    const last = page.locator('[data-message-id]').last();
+    const run = page.getByRole('button', { name: 'Run', exact: true });
+    await send(page, '#call list_models {"kind": "image"}');
+    const listed = () => chats.find((c) => c.includes('image; the one the user set'));
+    await until('the list to go back to the model', async () => listed() !== undefined);
+    await settled(page);
+    const list = (listed() ?? '').replaceAll('\\', '');
+    for (const x of ['mock-image-flux [venice] image; the one the user set', `the user's note: "posters, high quality"`, 'marked by venice: highest quality, recommended', 'image models the user has not bookmarked'])
+      if (!list.includes(x)) throw new Error(`list_models does not say: ${x}`);
+    await send(page, '#call generate_image {"prompt": "a cat"}');
+    await settled(page);
+    await send(page, '#call generate_image {"prompt": "a poster", "model": "mock-image-aspect [venice]"}');
+    await settled(page);
+    await until('both to be made without asking', async () => made.join() === 'mock-image-flux,mock-image-aspect');
+    await shot('made with the bookmarked model');
+    await send(page, '#call generate_image {"prompt": "a harbour", "model": "mock-image-style"}');
+    await last.getByText(/neither the model set in Settings nor a bookmarked one/).waitFor();
+    await last.getByText(/Mock Image Style.*\$0\.02/).first().waitFor();
+    if (made.length !== 2) throw new Error('A model that is not bookmarked ran without asking');
+    await a11y('asks for another model');
+    await shot('asks for another model');
+    await run.click();
+    await settled(page);
+    await send(page, '#call generate_image {"prompt": "a cat", "model": "midjourney-v7"}');
+    await last.getByText(/No image model the user can use is called/).first().waitFor();
+    await settled(page);
+    if (made.join() !== 'mock-image-flux,mock-image-aspect,mock-image-style') throw new Error(`Made with: ${made.join()}`);
   }
 };

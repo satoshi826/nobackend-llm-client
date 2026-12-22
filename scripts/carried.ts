@@ -8,7 +8,7 @@
 // own are named by their hash.
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { isAbsolute, resolve } from 'node:path';
 import { build } from 'vite';
 import LIBRARY_LIST from '../sandbox/libraries.json' with { type: 'json' };
 import { isRecord } from '../src/lib/parse';
@@ -57,16 +57,22 @@ export function libraryFiles(lib: CarriedLibrary): string[] {
 
 export const libraryFile = (lib: CarriedLibrary, rel: string) => readFileSync(resolve(root, 'node_modules', lib.name, rel));
 
+/** A bundled file: its code, and the files of the repository it was made of */
+interface OwnFile {
+  code: string;
+  madeOf: string[];
+}
+
 /** The app's own files, each under its hashed name ('lib/gltf-transform-1a2b3c4d.js'), and those names */
 export interface OwnFiles {
-  files: Map<string, string>;
+  files: Map<string, OwnFile>;
   names: { gltfTransform: string; view3d: string; gltfLibrary: string; gltfApp: string; canvas: string; svg: string; pathtracer: string; denoiser: string };
 }
 
-const hashed = (name: string, code: string) => `lib/${name}-${createHash('sha256').update(code).digest('hex').slice(0, 8)}.js`;
+const hashed = (name: string, { code }: OwnFile) => `lib/${name}-${createHash('sha256').update(code).digest('hex').slice(0, 8)}.js`;
 
 /** A module of the app's bundled into one file, with what it names in `external` left as imports */
-async function bundled(entry: string, minify: boolean, external: RegExp[]): Promise<string> {
+async function bundled(entry: string, minify: boolean, external: RegExp[]): Promise<OwnFile> {
   const out = await build({
     configFile: false,
     logLevel: 'error',
@@ -75,11 +81,11 @@ async function bundled(entry: string, minify: boolean, external: RegExp[]): Prom
   const chunks = (Array.isArray(out) ? out : [out]).flatMap((o) => ('output' in o ? o.output : [])).filter((c) => c.type === 'chunk');
   const [chunk, ...more] = chunks;
   if (!chunk || more.length) throw new Error(`${entry}: bundled into ${chunks.length} scripts, not one`);
-  return chunk.code;
+  return { code: chunk.code, madeOf: chunk.moduleIds.filter((m) => isAbsolute(m) && !m.includes('/node_modules/')) };
 }
 
 /** The path tracer's entry: the one place it joins the app, as a file of its own that only the 3D view imports */
-export const PATHTRACER = 'src/lib/pathtracer/index.ts';
+const PATHTRACER = 'src/lib/pathtracer/index.ts';
 
 export async function ownFiles(minify: boolean): Promise<OwnFiles> {
   // The command line's glTF-Transform's NodeIO names node:fs and node:path, which its bundle leaves empty: its
@@ -93,7 +99,8 @@ export async function ownFiles(minify: boolean): Promise<OwnFiles> {
     bundled(PATHTRACER, minify, []),
     bundled('sandbox/denoiser.ts', minify, [])
   ]);
-  const view = readFileSync(resolve(root, 'sandbox/view-3d.js'), 'utf8');
+  const viewFile = resolve(root, 'sandbox/view-3d.js');
+  const view = { code: readFileSync(viewFile, 'utf8'), madeOf: [viewFile] };
   const names = {
     gltfTransform: hashed('gltf-transform', engine),
     view3d: hashed('view-3d', view),
@@ -128,7 +135,7 @@ export interface CarriedPart {
 }
 
 export function carriedParts({ files, names }: OwnFiles): CarriedPart[] {
-  const own = (path: string): [string, number] => [path, Buffer.byteLength(files.get(path) ?? '')];
+  const own = (path: string): [string, number] => [path, Buffer.byteLength(files.get(path)?.code ?? '')];
   const libraries = LIBRARIES.map((l) => ({
     id: l.name,
     name: l.title,

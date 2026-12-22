@@ -1,6 +1,6 @@
 // The scenes the renderers are checked on. The same as scripts/pathtracer/trial/py/gen.py, which renders them with
 // Mitsuba 3: a change here is made there too.
-import type { Camera, EnvironmentMap, Material, Scene } from './scene.ts';
+import type { Camera, EnvironmentMap, Material, RenderOptions, Scene } from './scene.ts';
 import { at, cross, dot, normalize, sub, type Vec3 } from './vec.ts';
 
 export interface TestScene {
@@ -369,4 +369,15 @@ export function fogRoom(pane = false, fog = true): TestScene {
     { position: [0.5, 1.6, 6], target: [0, 1, 0], up: [0, 1, 0], fovY: 50 }
   );
   return { scene: fog ? { ...scene, fog: { density: 0.15, color: [0.9, 0.8, 0.7] } } : scene, camera };
+}
+
+// The statistical checks pass with other seeds too (tried: 1, 100, 200, 300)
+export const SEED = 1;
+export const OPTIONS: RenderOptions = { width: 24, height: 24, samples: 16, maxBounces: 16, rrStart: 8, seed: SEED, frame: 0 };
+
+/** The mean of r, g and b over the image */
+export function mean(pixels: Float32Array): number {
+  let sum = 0;
+  for (let i = 0; i < pixels.length; i += 4) sum += at(pixels, i) + at(pixels, i + 1) + at(pixels, i + 2);
+  return sum / ((pixels.length / 4) * 3);
 }

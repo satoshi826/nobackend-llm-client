@@ -81,6 +81,7 @@ interface Swipe {
   /** Once the drawer follows it: the drawer's width, how far it was out, and where the finger was then */
   follow?: { width: number; from: number; at: number };
   shown: number;
+  /** From where it was put down: a flick may reach the page as one move */
   moves: { x: number; t: number }[];
 }
 
@@ -102,7 +103,7 @@ export function useDrawerDrag(drawer: RefObject<HTMLElement | null>, scrim: RefO
       if (e.pointerType !== 'touch' || !e.isPrimary || !(target instanceof Element) || layerOverDrawer()) return;
       const open = sidebarOpen.peek();
       const zone = zoneOf(target, e.clientX, open, el, scrim.current);
-      if (zone) swipe = { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp, open, target, zone, shown: 0, moves: [] };
+      if (zone) swipe = { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp, open, target, zone, shown: 0, moves: [{ x: e.clientX, t: e.timeStamp }] };
     };
     const move = (e: PointerEvent) => {
       const s = swipe;

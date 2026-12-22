@@ -64,7 +64,7 @@ export function PropRow({ label, field, help, below, mark, children }: { label: 
       class={cx('min-w-0', below === true ? 'space-y-1 py-0.5' : 'grid grid-cols-subgrid items-center', below === 'narrow' && '@max-[24rem]:block @max-[24rem]:space-y-1 @max-[24rem]:py-0.5')}
     >
       <span class="flex min-h-6 min-w-0 items-center gap-1 text-xs text-muted pointer-coarse:min-h-8">
-        <span class="truncate">{label}</span>
+        <span class="min-w-0 break-words">{label}</span>
         {help && <HelpTip label={label} text={help} />}
         {mark && <span class="ml-auto flex shrink-0">{mark}</span>}
       </span>

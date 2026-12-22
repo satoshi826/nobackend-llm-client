@@ -13,10 +13,10 @@ import { NumberField } from '../../../../components/ui/dense';
 import { Switch } from '../../../../components/settings/settings-ui';
 import { formatList, formatNumber } from '../../../../lib/i18n';
 import { activeClip, easedKeys, isObjectTarget, keyed, keysAt, keyTimes, movedKeys, targetKey, withClip, withoutKeys, type KeyRef } from '../../../../lib/scene/animation';
-import { EASES, easesOf, reachable, type CameraPath, type Clip, type Ease, type OtherTrack, type SceneState, type Track, type TrackTarget } from '../../../../lib/scene/model';
-import type { Editor, ModeView } from '../../core/editor';
+import { EASES, easesOf, materialsUnder, reachable, type Clip, type Ease, type OtherTrack, type SceneState, type Track, type TrackTarget } from '../../../../lib/scene/model';
+import type { Editor, IconSpec, ModeView } from '../../core/editor';
 import { ICONS } from '../../icons';
-import { EASE_ICONS, EASE_NAMES, OBJECT_PATH_NAMES } from '../../labels';
+import { EASE_ICONS, EASE_NAMES, targetName } from '../../labels';
 import { t } from '../../texts';
 import { CommandButton, CommandIcon, CommandIconButton } from '../../workspace/parts';
 
@@ -118,17 +118,19 @@ class Timeline {
   }
 
   /**
-   * The keys the easing is chosen for: those selected on the timeline; else, for the selected objects (with none, the
-   * shot), the keys the motion at this frame comes from
+   * The keys the easing is chosen for: those selected on the timeline; else, for the selected objects and their
+   * materials (with none, the shot and the sun), the keys what they do at this frame comes from
    */
   get easing(): readonly KeyRef[] {
     const selected = this.selected.value;
     // An undo may have taken away what was selected
     if (keysAt(this.store.scene.value.animation, selected).length > 0) return selected;
     const { ids } = this.store.selection.value;
+    const materials = new Set(ids.flatMap((id) => materialsUnder(this.store.scene.value, id)));
+    const chosen = (target: TrackTarget) => (isObjectTarget(target) ? ids.includes(target.object) : 'material' in target ? materials.has(target.material) : ids.length === 0);
     const now = this.store.time.value + SAME;
     return (this.clip?.tracks ?? []).flatMap((tr) => {
-      if (isObjectTarget(tr.target) ? !ids.includes(tr.target.object) : ids.length > 0) return [];
+      if (!chosen(tr.target)) return [];
       const key = tr.keys.findLast((k) => k.time <= now);
       return key ? [{ track: targetKey(tr.target), time: key.time }] : [];
     });
@@ -178,21 +180,15 @@ export async function open(editor: Editor): Promise<ModeView> {
 
 // ---- rows ----
 
-const CAMERA_NAMES: Record<CameraPath, () => string> = {
-  position: () => t('camera.position'),
-  target: () => t('camera.target'),
-  fovY: () => t('camera.focalLength'),
-  fStop: () => t('camera.fStop'),
-  focusDistance: () => t('camera.focusDistance')
-};
-const nameOf = (target: TrackTarget): string => (isObjectTarget(target) ? t(target.path === 'weights' ? 'anim.morph' : OBJECT_PATH_NAMES[target.path]) : CAMERA_NAMES[target.camera]());
-
-/** A group of rows: an object's tracks, or the camera's, under its name */
+/** A group of rows: the tracks of an object, a material, the camera or the sun, under its name */
 interface Group {
   id: string;
   name: string;
-  /** The object it is, for a press on its name to select it */
-  object: string | null;
+  icon: IconSpec;
+  /** Shows it: an object selected, else its panel */
+  open(editor: Editor): void;
+  /** The object it is, if it is one */
+  object?: string;
   tracks: Track[];
   /** What of it the clip moves that is not edited here */
   others: OtherTrack[];
@@ -200,17 +196,41 @@ interface Group {
 
 function groupsOf(state: SceneState, clip: Clip | undefined): Group[] {
   const tracks = clip?.tracks ?? [];
-  const camera = tracks.filter((tr) => !isObjectTarget(tr.target));
-  const groups: Group[] = camera.length > 0 ? [{ id: 'camera', name: t('panel.camera'), object: null, tracks: camera, others: [] }] : [];
-  for (const id of reachable(state)) {
-    const own = tracks.filter((tr) => isObjectTarget(tr.target) && tr.target.object === id);
-    if (own.length > 0) groups.push({ id, name: state.objects[id]?.name ?? id, object: id, tracks: own, others: [] });
+  const groups: Group[] = [];
+  const add = (group: Omit<Group, 'tracks' | 'others'>, own: (target: TrackTarget) => boolean) => {
+    const its = tracks.filter((tr) => own(tr.target));
+    if (its.length > 0) groups.push({ ...group, tracks: its, others: [] });
+  };
+  const shows = (panel: string) => (e: Editor) => {
+    e.panel.value = panel;
+  };
+  add({ id: 'camera', name: t('panel.camera'), icon: ICONS.camera, open: shows('camera') }, (x) => 'camera' in x);
+  add({ id: 'sun', name: t('light.sun'), icon: ICONS.sun, open: shows('light') }, (x) => 'sun' in x);
+  const there = reachable(state);
+  for (const id of there) add({ id, name: state.objects[id]?.name ?? id, icon: ICONS.object, object: id, open: (e) => e.store.select(id) }, (x) => 'object' in x && x.object === id);
+  for (const [id, material] of Object.entries(state.materials)) {
+    const wears = (at: string) => state.objects[at]?.materials.includes(id) ?? false;
+    const object = there.find(wears);
+    // One of objects deleted alone has nothing to show for its keys; one the file holds unused does
+    if (!object && Object.keys(state.objects).some(wears)) continue;
+    const open = (e: Editor) => {
+      if (!object) {
+        shows('scene')(e);
+        return;
+      }
+      // One worn by the object selected, or under it, leaves that selected
+      const { active } = e.store.selection.value;
+      if (!active || !materialsUnder(state, active).includes(id)) e.store.select(object);
+      e.store.material.value = id;
+      e.panel.value = 'material';
+    };
+    add({ id, name: material.name, icon: ICONS.material, open }, (x) => 'material' in x && x.material === id);
   }
   for (const other of clip?.others ?? []) {
     const id = `other:${other.of}`;
     const group = groups.find((g) => g.id === id);
     if (group) group.others.push(other);
-    else groups.push({ id, name: other.of || t('file'), object: null, tracks: [], others: [other] });
+    else groups.push({ id, name: other.of || t('file'), icon: ICONS.scene, open: shows('scene'), tracks: [], others: [other] });
   }
   return groups;
 }
@@ -506,16 +526,16 @@ function TimelineDock({ editor }: { editor: Editor }) {
 
 function GroupRows({ timeline, group, x, perFrame, scrub }: { timeline: Timeline; group: Group; x: (time: number) => number; perFrame: number; scrub: { onPointerDown: (e: PointerEvent) => void } }) {
   const { store } = timeline.editor;
-  const chosen = group.object !== null && store.selection.value.ids.includes(group.object);
+  const chosen = group.object !== undefined && store.selection.value.ids.includes(group.object);
   const row = 'relative h-6 border-b border-line/50 pointer-coarse:h-8';
   return (
     <>
       <button
         type="button"
         class={cx('flex h-6 min-w-0 items-center gap-1.5 border-b border-line/50 px-2 text-left text-xs font-medium pointer-coarse:h-8', chosen ? 'bg-glass-strong text-ink-strong' : 'text-ink hover:bg-glass')}
-        onClick={() => (group.object === null ? (timeline.editor.panel.value = group.id === 'camera' ? 'camera' : 'scene') : store.select(group.object))}
+        onClick={() => group.open(timeline.editor)}
       >
-        <CommandIcon icon={group.object !== null ? ICONS.object : group.id === 'camera' ? ICONS.camera : ICONS.scene} class="size-3.5 shrink-0 text-faint" />
+        <CommandIcon icon={group.icon} class="size-3.5 shrink-0 text-faint" />
         <span class="truncate">{group.name}</span>
       </button>
       <div class={cx(row, 'cursor-ew-resize touch-none')} {...scrub}>
@@ -561,7 +581,7 @@ function TrackName({ name, eases }: { name: string; eases: readonly Ease[] }) {
 }
 
 function TrackRow({ timeline, track, group, x, perFrame, scrub, row }: { timeline: Timeline; track: Track; group: string; x: (time: number) => number; perFrame: number; scrub: { onPointerDown: (e: PointerEvent) => void }; row: string }) {
-  const name = nameOf(track.target);
+  const name = targetName(track.target);
   return (
     <>
       <TrackName name={name} eases={easesOf(track)} />
@@ -622,7 +642,7 @@ function KeyMark({ editor, target }: { editor: Editor; target: TrackTarget }) {
   const time = timeline.snap(store.time.value);
   const track = timeline.clip?.tracks.find((tr) => targetKey(tr.target) === targetKey(target));
   const here = track?.keys.some((k) => Math.abs(k.time - time) < SAME) ?? false;
-  const name = nameOf(target);
+  const name = targetName(target);
   return (
     <IconButton
       size="dense"

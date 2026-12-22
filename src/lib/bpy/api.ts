@@ -178,6 +178,14 @@ export class Session {
     }
   }
 
+  /** The files the last operator made, for Python to write */
+  takeFiles(): { path: string; bytes: Uint8Array }[] {
+    const files = this.written;
+    this.written = [];
+    this.wrote.push(...files.map((f) => f.path));
+    return files;
+  }
+
   private dispatch(name: string, args: unknown[]): Json {
     const [a0, a1, a2, a3] = args;
     switch (name) {
@@ -204,13 +212,10 @@ export class Session {
         return this.data(str(a0, 'kind'));
       case 'scene_summary':
         return sceneSummary(this, this.wrote);
-      case 'take_written': {
-        this.wrote.push(...this.written.map((f) => f.path));
-        const files = this.written.map((f) => ({ path: f.path, b64: toBase64(f.bytes) }));
+      case 'take_messages': {
         const messages = this.messages;
-        this.written = [];
         this.messages = [];
-        return { files, messages };
+        return messages;
       }
       default:
         throw new BpyError('RuntimeError', `bpy internal error: unknown call ${name}`);
@@ -2731,12 +2736,6 @@ function filesArg(a: OpArgs): Map<string, Uint8Array> {
   const v = a.take('_files');
   if (isRecord(v)) for (const [k, x] of Object.entries(v)) if (typeof x === 'string') out.set(k, Uint8Array.from(atob(x), (c) => c.charCodeAt(0)));
   return out;
-}
-
-function toBase64(bytes: Uint8Array): string {
-  let s = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(s);
 }
 
 // bmesh.ops -------------------------------------------------------------------------------------------------------

@@ -1,0 +1,96 @@
+// The shot: what a user of the renderer does around it for a picture. The samples are taken in steps until the
+// picture has them all or its time is over; the picture is handed on as it gathers where the caller shows it; the
+// noise is taken out at the end where the caller has a denoiser; a device that is lost ends the shot with an error.
+import type { Renderer } from './gpu/renderer.ts';
+import type { Camera, RenderOptions, Scene } from './scene.ts';
+
+/** A picture: its size in pixels, the samples each pixel gets, and the most surfaces a path scatters at */
+export interface Picture {
+  width: number;
+  height: number;
+  samples: number;
+  bounces: number;
+}
+
+export interface ShotHooks {
+  /**
+   * The time the shot has: its samples end when its share is over, short of the picture's. `until`: Date.now() at
+   * the end of the time; `shots`: the shots still to draw, among which what is left once the first sample is there
+   * is shared evenly (a scene's first sample makes it ready and builds the shaders). Without a first sample by
+   * `until` the shot fails.
+   */
+  time?: { until: number; shots: number };
+  /** Called with the picture as it gathers, at most every SHOW_EVERY ms (a step is then about that long) */
+  shown?: (gathered: Shot) => void;
+  /** Once aborted, the shot ends with the samples it has */
+  signal?: AbortSignal;
+  /** Takes the noise out of the picture the shot ends with (its time is not counted in the shot's) */
+  denoise?: Denoise;
+}
+
+/**
+ * What takes the noise out of a picture: given the picture and, for each pixel, the colour and the normal of the
+ * first surface (r, g, b, 1 each, as the pixels are), the picture without it
+ */
+export type Denoise = (noisy: { width: number; height: number; pixels: Float32Array; albedo: Float32Array; normal: Float32Array }) => Promise<Float32Array>;
+
+/** The picture: r, g, b, 1 for each pixel in linear light, rows from the top; the samples each pixel has, of how many */
+export interface Shot {
+  pixels: Float32Array;
+  samples: number;
+  of: number;
+}
+
+/** What a shot uses of a renderer */
+type Tracing = Pick<Renderer, 'render' | 'read' | 'guides'> & { device: Pick<GPUDevice, 'lost'> };
+
+/** The picture is handed on at most this often, in ms: each time it is read back from the GPU */
+export const SHOW_EVERY = 250;
+/** The bounce from which a path may end at random, and the seed, of every shot */
+const RR_START = 3;
+const SEED = 1;
+
+export async function renderShot(renderer: Tracing, scene: Scene, camera: Camera, picture: Picture, { time, shown, signal, denoise }: ShotHooks = {}): Promise<Shot> {
+  // A device that is lost answers nothing more: what waits on it ends then
+  const lost = renderer.device.lost.then((info) => Promise.reject(new Error(`The GPU was lost${info.message ? `: ${info.message}` : ''}`)));
+  lost.catch(() => {});
+  const late = new Promise<never>((_, reject) => {
+    if (time) setTimeout(() => reject(new Error("The shot's time allowed it no sample")), Math.max(0, time.until - Date.now()));
+  });
+  late.catch(() => {});
+  const options: RenderOptions = { width: picture.width, height: picture.height, samples: 0, maxBounces: picture.bounces, rrStart: RR_START, seed: SEED, frame: 0 };
+  const of = Math.max(1, Math.round(picture.samples));
+  const read = async (samples: number): Promise<Shot> => ({ pixels: await Promise.race([renderer.read(), lost]), samples, of });
+
+  let samples = 0;
+  let end = time ? time.until : Infinity;
+  let lastShown = Date.now();
+  // Step by step, each as many samples as the last step's pace says fit the time left and the time until the picture
+  // is next handed on, at most as many again. The first step's time is not a pace: one more sample follows it.
+  for (let next = 1; next > samples; ) {
+    const from = Date.now();
+    const step = renderer.render(scene, camera, { ...options, samples: next });
+    // One given up on ends on its own, when the device goes
+    step.catch(() => {});
+    await Promise.race([step, lost, ...(samples ? [] : [late])]);
+    const now = Date.now();
+    if (time && !samples) end = now + (time.until - now) / time.shots;
+    const pace = Math.max(now - from, 1) / (next - samples);
+    const fit = samples ? Math.floor(Math.max(0, end - now) / pace) : end > now ? 1 : 0;
+    const untilShown = shown ? Math.max(1, Math.floor(SHOW_EVERY / pace)) : Infinity;
+    samples = next;
+    next = signal?.aborted ? samples : Math.min(of, samples + Math.min(fit, untilShown, samples));
+    if (shown && next > samples) {
+      if (now - lastShown >= SHOW_EVERY) {
+        shown(await read(samples));
+        lastShown = Date.now();
+      }
+      // The page draws and takes a press between steps
+      await new Promise((resolve) => (typeof requestAnimationFrame === 'undefined' ? setTimeout(resolve) : requestAnimationFrame(resolve)));
+    }
+  }
+  const shot = await read(samples);
+  if (!denoise) return shot;
+  const guides = await Promise.race([renderer.guides(scene, camera, options), lost]);
+  return { ...shot, pixels: await Promise.race([denoise({ width: picture.width, height: picture.height, pixels: shot.pixels, ...guides }), lost]) };
+}

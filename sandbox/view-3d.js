@@ -71,6 +71,16 @@ async function loadModel(path, missing, plugins = []) {
   return new Promise((resolve, reject) => loader.parse(data, base, resolve, (e) => reject(new Error(String((e && e.message) || e)))));
 }
 
+/**
+ * A renderer whose pictures are taken gives its WebGL context back at once: dispose() alone leaves it to the garbage
+ * collector, and a browser lets a page and its frames hold only so many (WebKit 16, the oldest lost with a console
+ * error), which the app's own views count towards
+ */
+function release(renderer) {
+  renderer.dispose();
+  renderer.forceContextLoss();
+}
+
 /** The model's box, with what to draw it on: a ground of 1 m cells around it, and the axes through the origin */
 function stage(scene, model) {
   const box = new THREE.Box3().setFromObject(model);
@@ -174,7 +184,7 @@ async function views(o) {
   g.fillRect(0, out.height - 20, g.measureText(scale).width + 12, 20);
   g.fillStyle = '#1f2329';
   g.fillText(scale, 6, out.height - 6);
-  renderer.dispose();
+  release(renderer);
   const n = await numbers;
   return { image: out.toDataURL('image/webp', 0.85), views: want, size: px, ...n, missing: [...new Set(missing)] };
 }
@@ -468,7 +478,7 @@ async function shot(o) {
   }
   if (!t.why) t.renderer.destroy();
   room?.dispose();
-  renderer.dispose();
+  release(renderer);
   return { shots };
 }
 

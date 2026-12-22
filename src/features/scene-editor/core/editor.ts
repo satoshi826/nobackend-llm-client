@@ -144,6 +144,13 @@ export interface EditorHost {
   renderer?: FinalRenderer;
   /** Where a saved scene goes */
   onSave: (file: Blob, name: string) => void;
+  /** The chat beside the editor, where what is selected can be pointed at; none without one */
+  chat?: {
+    /** Whether the chat's model reaches the scene's file */
+    reaches(): boolean;
+    /** The next message is about these objects (by their paths of names) */
+    point(objects: string[]): void;
+  };
 }
 
 /** The files the workspace's pickers ask for */

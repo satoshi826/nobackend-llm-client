@@ -1,6 +1,7 @@
 // A scene's value as the editor's panels name it ("Oak · Roughness", "Shot camera · Focal length"), for telling the
 // user about a value changed elsewhere
 import type { Owner } from '../../lib/scene/merge';
+import type { ChangeKind } from '../../lib/scene/turn';
 import { t } from './texts';
 
 type Key = Parameters<typeof t>[0];
@@ -59,3 +60,6 @@ export function valueLabel(of: Owner, field: string): string {
   const key = FIELDS[of.kind][field];
   return key ? `${owner} · ${t(key)}` : owner;
 }
+
+/** The ways a thing changed, in words */
+export const kindsText = (kinds: readonly ChangeKind[]) => kinds.map((k) => t(`changed.${k}`)).join(t('changed.and'));

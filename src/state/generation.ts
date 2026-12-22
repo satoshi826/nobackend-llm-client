@@ -42,7 +42,7 @@ function ensureKey(providerId: string): boolean {
 }
 
 /** Extra content features add to the user message (attached files, picked skills, ...) */
-export type SendExtras = Partial<Pick<MessageRecord, 'attachments' | 'skills'>>;
+export type SendExtras = Partial<Pick<MessageRecord, 'attachments' | 'skills' | 'pointed'>>;
 
 /** Send a message and start the reply. false: it was not sent (nothing to send, no key or model, or it could not be saved) */
 export async function sendMessage(text: string, extras: SendExtras = {}): Promise<boolean> {
@@ -76,7 +76,8 @@ export async function sendMessage(text: string, extras: SendExtras = {}): Promis
       createdAt: Date.now(),
       status: 'done',
       ...(skills.length ? { skills } : {}),
-      ...(files.length ? { attachments: files } : {})
+      ...(files.length ? { attachments: files } : {}),
+      ...(extras.pointed ? { pointed: extras.pointed } : {})
     };
     await saveMessage(user);
   } catch (e) {

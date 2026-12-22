@@ -10,6 +10,7 @@ import { showToast } from '../../../state/ui';
 import { dropFromPreview } from '../../../state/preview';
 import { t } from '../messages';
 import { changeDrafts } from '../../../state/drafts';
+import { keepPointed } from './pointed';
 import { fileList, folderList, refreshFiles } from './lists';
 import { filerFolder, openFolder } from './navigation';
 import { formatNumber, TranslatedError } from '../../../lib/i18n';
@@ -213,9 +214,10 @@ export async function deletedFiles(files: readonly FileEntry[], forGood: boolean
   letGo(ids);
 }
 
-/** Deleted files leave every input box they were attached in */
+/** Deleted files leave every input box they were attached or pointed at in */
 function letGo(ids: readonly string[]) {
   changeDrafts((d) => (d.attachments.some((a) => ids.includes(a.fileId)) ? { ...d, attachments: d.attachments.filter((a) => !ids.includes(a.fileId)) } : d));
+  for (const id of ids) keepPointed(id, () => false);
 }
 
 function download(blob: Blob, name: string) {

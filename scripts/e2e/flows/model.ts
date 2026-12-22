@@ -195,6 +195,135 @@ export const model3d: Flow = {
   }
 };
 
+/** A thing of a scene: a box where it stands, its size, and the material it is made of */
+type Thing = [name: string, at: number[], size: number[], material: number];
+
+/** A .gltf of boxes, whole in its JSON, as a model writes one by hand */
+export function boxScene(things: Thing[], colors: [name: string, color: number[]][]): string {
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const indices: number[] = [];
+  for (let axis = 0; axis < 3; axis++)
+    for (const side of [-1, 1]) {
+      const first = positions.length / 3;
+      for (const [u, v] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+        const p = [0, 0, 0];
+        p[axis] = side / 2;
+        p[(axis + 1) % 3] = (side * (u ?? 0)) / 2;
+        p[(axis + 2) % 3] = (v ?? 0) / 2;
+        positions.push(...p);
+        normals.push(...[0, 1, 2].map((i) => (i === axis ? side : 0)));
+      }
+      indices.push(...[0, 1, 2, 0, 2, 3].map((i) => first + i));
+    }
+  const bin = Buffer.concat([Buffer.from(new Float32Array([...positions, ...normals]).buffer), Buffer.from(new Uint16Array(indices).buffer)]);
+  return JSON.stringify({
+    asset: { version: '2.0' },
+    scene: 0,
+    scenes: [{ nodes: things.map((_, i) => i) }],
+    nodes: things.map(([name, translation, scale, material]) => ({ name, translation, scale, mesh: material })),
+    meshes: colors.map(([name], material) => ({ name, primitives: [{ attributes: { POSITION: 0, NORMAL: 1 }, indices: 2, material }] })),
+    materials: colors.map(([name, color]) => ({ name, pbrMetallicRoughness: { baseColorFactor: [...color, 1], metallicFactor: 0, roughnessFactor: 0.6 } })),
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 24, type: 'VEC3', min: [-0.5, -0.5, -0.5], max: [0.5, 0.5, 0.5] },
+      { bufferView: 1, componentType: 5126, count: 24, type: 'VEC3' },
+      { bufferView: 2, componentType: 5123, count: 36, type: 'SCALAR' }
+    ],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: 288 },
+      { buffer: 0, byteOffset: 288, byteLength: 288 },
+      { buffer: 0, byteOffset: 576, byteLength: 72 }
+    ],
+    buffers: [{ byteLength: bin.length, uri: `data:application/octet-stream;base64,${bin.toString('base64')}` }]
+  });
+}
+
+const WOOD: [string, number[]] = ['Wood', [0.35, 0.2, 0.1]];
+const CLOTH: [string, number[]] = ['Cloth', [0.1, 0.25, 0.5]];
+const FLOOR: Thing = ['Floor', [0, -0.02, 0], [4, 0.04, 3], 0];
+/** A room before and after a model's change: the vase gone, the chair moved, a lamp added, the cloth in another colour */
+export const ROOM = boxScene([FLOOR, ['Table', [0, 0.35, 0], [1.4, 0.7, 0.8], 0], ['Vase', [0, 0.85, 0], [0.2, 0.3, 0.2], 1], ['Chair', [-1.3, 0.25, 0.3], [0.5, 0.5, 0.5], 1]], [WOOD, CLOTH]);
+export const ROOM_CHANGED = boxScene([FLOOR, ['Table', [0, 0.35, 0], [1.4, 0.7, 0.8], 0], ['Chair', [0.2, 0.25, 1.1], [0.5, 0.5, 0.5], 1], ['Lamp', [1.4, 0.6, -0.4], [0.2, 1.2, 0.2], 0]], [WOOD, ['Cloth', [0.6, 0.1, 0.1]]]);
+
+export const sceneTogether: Flow = {
+  name: 'scene-together',
+  label:
+    'a model writes a scene, opened from its answer and edited in the pane → the vase, selected, is pointed at: the input box shows it, and the message sent names it to the model as "this" → the model writes the scene again: the editor says what changed (the list: a lamp added, the vase deleted, the chair moved, the cloth in another colour) and marks it in the view → the user adds a sphere, then takes the model\'s changes back as one thing: the vase is back, the lamp gone, the sphere stays → undo brings them back, redo takes them back again → the next message tells the model they were taken back',
+  async run({ page, url, a11y, shot }) {
+    await page.goto(url);
+    await addVenice(page);
+    const write = (content: string) => send(page, `#call write_file ${JSON.stringify({ path: '/user/room/scene.gltf', content })}`);
+    await write(ROOM);
+    await settled(page);
+    await latest(page).getByRole('button', { name: 'Files changed: 1' }).click();
+    await latest(page).getByRole('button', { name: 'Open room/scene.gltf' }).click();
+    const pane = page.getByRole('complementary', { name: 'File' });
+    await pane.getByRole('button', { name: 'Edit', exact: true }).click();
+    const editor = pane.getByRole('region', { name: '3D scene editor' });
+    await editor.getByRole('application').waitFor({ timeout: 60_000 });
+
+    // Pointed at: chosen in the scene's list, shown in the input box, named to the model before the text
+    const point = editor.getByRole('button', { name: 'Ask about this' });
+    if (await point.count()) throw new Error('With nothing selected there is something to point at');
+    const objects = editor.getByRole('list', { name: 'Objects' });
+    if (!(await objects.isVisible())) await editor.getByRole('button', { name: 'Scene', exact: true }).click();
+    await objects.getByRole('button', { name: 'Vase' }).click();
+    await point.click();
+    const chip = page.getByText('This: Vase', { exact: true });
+    await chip.waitFor();
+    await a11y('pointed at');
+    await shot('pointed at');
+    const asked = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('Make this bigger'));
+    await send(page, 'Make this bigger');
+    const text = JSON.stringify(sentMessages(await asked).at(-1)?.content);
+    if (!text.includes('[Selected in the 3D editor, meant by \\"this\\": object \\"Vase\\" in /user/room/scene.gltf]')) throw new Error(`The message did not say what "this" is: ${text.slice(0, 600)}`);
+    await settled(page);
+    // Gone from the input box, shown with the message sent
+    if ((await chip.count()) !== 1) throw new Error('What was pointed at does not show once, with the message');
+
+    // The model's change, told by thing and marked in the view
+    await write(ROOM_CHANGED);
+    await settled(page);
+    const changes = editor.getByRole('button', { name: 'AI changes: 4' });
+    await changes.waitFor({ timeout: 30_000 });
+    await until('the marks in the view', () => editor.locator('[data-marks] p').evaluateAll((l) => l.filter((x) => x instanceof HTMLElement && x.style.visibility === 'visible').length >= 2));
+    await a11y('model changed the scene');
+    await shot('model changed the scene');
+    await changes.click();
+    const list = page.getByRole('dialog', { name: "The AI's changes" });
+    for (const row of [/^Lamp\s*Added$/, /^Vase\s*Deleted$/, /^Chair\s*Moved$/, /^Cloth\s*→?\s*Color$/]) await list.getByRole('listitem').filter({ hasText: row }).waitFor();
+    await a11y('list of the changes');
+    await shot('list of the changes');
+    await page.keyboard.press('Escape');
+
+    // Taken back as one thing, the user's own sphere kept
+    await editor.getByRole('button', { name: /^Add/ }).first().click();
+    await page.getByRole('menuitem', { name: 'Add sphere' }).click();
+    // A selection made by an edit or its undo turns the panel from the scene's list to the object
+    const names = async () => {
+      if (!(await objects.isVisible())) await editor.getByRole('button', { name: 'Scene', exact: true }).click();
+      return (await objects.getByRole('button').allTextContents()).filter(Boolean).sort().join(' ');
+    };
+    await until('the sphere in the scene', async () => (await names()).includes('Sphere'));
+    await editor.getByRole('button', { name: 'Take back', exact: true }).click();
+    await editor.getByText("The AI's changes are taken back.").waitFor();
+    await until('the scene without the changes', async () => (await names()) === 'Chair Floor Sphere Table Vase');
+    await a11y('taken back');
+    await shot('taken back');
+    await editor.getByRole('button', { name: 'Undo' }).click();
+    await changes.waitFor();
+    await until('the changes back', async () => (await names()) === 'Chair Floor Lamp Sphere Table');
+    await editor.getByRole('button', { name: 'Redo' }).click();
+    await until('the changes taken back again', async () => (await names()) === 'Chair Floor Sphere Table Vase');
+
+    const noted = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('The user took back what your last answer changed in scene.gltf'));
+    await send(page, 'Keep it as it was');
+    const note = JSON.stringify(sentMessages(await noted).at(-1)?.content);
+    for (const line of ['object \\"Vase\\": added', 'object \\"Lamp\\": removed', 'object \\"Sphere\\": added']) if (!note.includes(line)) throw new Error(`The note does not say ${line}: ${note.slice(0, 900)}`);
+    await settled(page);
+  }
+};
+
 /** The paths of three.js the browser's caches hold */
 const keptThree = (page: Parameters<Flow['run']>[0]['page']) =>
   page.evaluate(async () => {

@@ -15,6 +15,7 @@ import { openPane } from '../../../state/pane';
 import { filesVersion } from '../../../state/stored';
 import { parseFileToolDetails, PREVIEW_3D, PREVIEW_PAGE, type FileChange } from '../tools';
 import { INSPECT_VIEWS } from '../../../lib/sandbox/client';
+import { pointedName } from './Composer';
 import { SitesQuestion } from './Sites';
 import { formatBytes } from '../../../lib/i18n';
 import { formatNumber } from '../../../lib/i18n';
@@ -158,11 +159,31 @@ export const FileLink = lazyComponent(() => import('./Changes').then((m) => m.Fi
 });
 
 export function UserAttachments({ m }: { m: MessageRecord }) {
-  if (!m.attachments?.length) return null;
+  const { attachments = [], pointed } = m;
+  if (!attachments.length && !pointed) return null;
   return (
     <div class="mb-1 flex flex-wrap justify-end gap-1">
-      {m.attachments.map((a) => (a.mime.startsWith('image/') ? <AttachedImage key={a.fileId} a={a} /> : <AttachmentChip key={a.fileId} a={a} />))}
+      {pointed && <PointedChip p={pointed} />}
+      {attachments.map((a) => (a.mime.startsWith('image/') ? <AttachedImage key={a.fileId} a={a} /> : <AttachmentChip key={a.fileId} a={a} />))}
     </div>
+  );
+}
+
+/** What a message pointed at in a scene; it opens the scene */
+function PointedChip({ p }: { p: NonNullable<MessageRecord['pointed']> }) {
+  const file = useFile(p.fileId);
+  const inner = (
+    <>
+      <Icon name="chat" class="size-3 shrink-0" />
+      <span class="truncate">{t('pointed.this', { name: pointedName(p.objects) })}</span>
+    </>
+  );
+  const look = 'inline-flex max-w-full items-center gap-1 rounded-full border border-line px-2 py-0.5 text-xs';
+  if (file === null) return <span class={`${look} text-muted`}>{inner}</span>;
+  return (
+    <button type="button" class={`${look} bg-glass text-ink hover:border-line-strong hover:bg-glass-strong`} data-tip={p.name} onClick={() => openPane(p.fileId)}>
+      {inner}
+    </button>
   );
 }
 

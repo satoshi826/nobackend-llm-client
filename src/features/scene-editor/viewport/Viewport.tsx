@@ -10,6 +10,7 @@ import type { Editor, ToolHost } from '../core/editor';
 import type { EditorStore } from '../store';
 import { PreviewEnvironment } from '../three/environment';
 import type { PreviewDrawer } from './drawer';
+import { MarkLabels, placeMarks } from './marks';
 import { Overlay } from './overlay';
 
 /** Room left above and below the frame of the picture, in CSS pixels */
@@ -88,7 +89,10 @@ export function Viewport({ editor, makeDrawer, children }: { editor: Editor; mak
         overlay.setModels(store.models.root, store.models.extent().radius);
       }
       drawer.draw({ models: store.models.root, state, look: environment.get(state, store.environmentImage.value), camera: overlay.camera });
+      const boxes = store.marks.value.map(({ now, was }) => ({ now: now === null ? null : store.models.boundsIn(state, now), was: was === null ? null : store.models.boundsIn(store.turn.value?.without ?? state, was) }));
+      overlay.showMarks(boxes, boxes.length ? store.models.extent().radius : 0);
       overlay.draw();
+      placeMarks(el, boxes.map((b) => b.now ?? b.was), overlay.camera, size);
     };
     const request = () => {
       if (!pending) pending = requestAnimationFrame(draw);
@@ -142,6 +146,7 @@ export function Viewport({ editor, makeDrawer, children }: { editor: Editor; mak
       resize.disconnect();
       overlay.dispose();
       drawer.dispose();
+      store.models.release();
       drawer.canvas.remove();
       overlay.canvas.remove();
       parts.current = null;
@@ -162,6 +167,7 @@ export function Viewport({ editor, makeDrawer, children }: { editor: Editor; mak
   const image = store.environmentImage.value;
   const view = store.view.value;
   const through = store.through.value;
+  const marks = store.marks.value;
   useEffect(() => {
     const p = parts.current;
     if (!p) return;
@@ -170,12 +176,13 @@ export function Viewport({ editor, makeDrawer, children }: { editor: Editor; mak
       return o?.visible ? [o] : [];
     }));
     p.request();
-  }, [state, selection, image, view, through, store]);
+  }, [state, selection, image, view, through, marks, store]);
 
   return (
     <div ref={host} class="relative size-full overflow-hidden" data-picking={store.pickingFocus.value || undefined}>
       {/* The frame of the picture: what lies outside it is dimmed, and is not in the picture */}
       {frame && <div aria-hidden="true" class="pointer-events-none absolute rounded-sm outline outline-1 outline-line-strong" style={{ left: `${frame.left}px`, top: `${frame.top}px`, width: `${frame.width}px`, height: `${frame.height}px`, boxShadow: '0 0 0 100vmax color-mix(in srgb, var(--bg) 45%, transparent)' }} />}
+      <MarkLabels marks={marks} />
       {children}
       {store.pickingFocus.value && (
         <p role="status" class="frosted pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full px-3 py-1.5 text-xs text-ink">

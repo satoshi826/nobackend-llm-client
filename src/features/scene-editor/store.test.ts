@@ -120,8 +120,9 @@ describe('EditorStore', () => {
     const view = store.view.value;
     const mine = store.base.value;
     // Written elsewhere: the file as it was, the box alone; the user's sphere stays, still selected
-    const merged = await store.merge([new File([file], 'scene.glb')], since);
-    expect(merged?.declined).toEqual([]);
+    await store.merge([new File([file], 'scene.glb')], since, true);
+    expect(store.declined.value).toEqual([]);
+    expect(store.changed.value).toEqual([]);
     expect(store.state.roots).toHaveLength(2);
     expect(store.selected.value && store.state.objects[store.selected.value]?.name).toBe('Sphere');
     expect(store.view.value).toBe(view);

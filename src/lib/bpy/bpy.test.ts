@@ -179,6 +179,19 @@ result = [before, [v.index for v in bm.verts] == list(range(163)), face, len(bm.
     expect(r).toEqual([-1, true, [1, 16, 15], 0, [-0.0776, -0.2389, -0.9679], [0.2045, 0.0394]]);
   });
 
+  test('recalc_face_normals turns a valley down, and one far from the origin away from it, as Blender does', () => {
+    const r = run(`import bpy, bmesh
+def normal(z, h):
+    bm = bmesh.new()
+    v = [bm.verts.new(p) for p in ((-1, 0, z), (1, 0, z), (0, 1, z + h), (0, -1, z + h))]
+    faces = [bm.faces.new((v[0], v[1], v[2])), bm.faces.new((v[1], v[0], v[3]))]
+    bmesh.ops.recalc_face_normals(bm, faces=faces)
+    bm.normal_update()
+    return [round(f.normal.z, 2) for f in faces]
+result = [normal(0, 0.5), normal(0, -0.5), normal(5, 0.5), normal(-5, 0.5)]`);
+    expect(r).toEqual([[-0.89, -0.89], [0.89, 0.89], [0.89, 0.89], [-0.89, -0.89]]);
+  });
+
   test('a cyclic beveled spline is a closed tube, also as a mesh made from the object', () => {
     const r = run(`import bpy
 c = bpy.data.curves.new("Ring", "CURVE")

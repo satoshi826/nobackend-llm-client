@@ -361,31 +361,25 @@ function islands(bm: BMesh, faces: BMFace[]): BMFace[][] {
 }
 
 /**
- * recalc_face_normals: each island's faces are made to agree with their neighbours, and the island turned to face
- * out: the face furthest from the island's area-weighted centre must point away from it
+ * recalc_face_normals: each island's faces are made to agree with their neighbours, and the island turned so that the
+ * face at its corner furthest out points away from the centre. As in Blender, the centre is the faces' area-weighted
+ * mean divided once more by their number, so it lies near the origin and an island beside it may be turned inward.
  */
 export function recalcFaceNormals(bm: BMesh, faces: BMFace[]): void {
   bm.normalUpdate();
   for (const island of islands(bm, faces)) {
     let total = 0;
-    let cent: Vec3 = [0, 0, 0];
+    let sum: Vec3 = [0, 0, 0];
     for (const f of island) {
       const a = faceArea(f);
       total += a;
-      cent = add(cent, scale(faceCenter(f), a));
+      sum = add(sum, scale(edgeWeightedCenter(f), a));
     }
-    if (total > 0) cent = [cent[0] / total, cent[1] / total, cent[2] / total];
-    let best: BMFace | undefined;
-    let bestDist = -1;
-    for (const f of island) {
-      const d = length(sub(faceCenter(f), cent));
-      if (d > bestDist) {
-        bestDist = d;
-        best = f;
-      }
-    }
+    const cent = total > 0 ? scale(sum, 1 / total / island.length) : sum;
+    const { face: best, facing } = outermost(bm, island, cent);
     if (!best) continue;
-    if (dot(best.normal, sub(faceCenter(best), cent)) < 0) bm.reverseFace(best);
+    // A lone flat face faces neither way: it stays
+    if (facing < -1e-6) bm.reverseFace(best);
     // Flood from it: a neighbour that runs a shared edge the same way is flipped
     const done = new Set([best]);
     const queue = [best];
@@ -412,6 +406,64 @@ export function recalcFaceNormals(bm: BMesh, faces: BMFace[]): void {
       }
     }
   }
+}
+
+/**
+ * The face of an island that says which way is out, and how far it faces out (the cosine): at the vertex furthest from
+ * the centre, along the edge most square to that direction, the face whose corner there faces most along it
+ */
+function outermost(bm: BMesh, island: BMFace[], cent: Vec3): { face?: BMFace; facing: number } {
+  let far: BMVert | undefined;
+  let dist = -1;
+  for (const f of island) for (const v of f.verts) {
+    const d = length(sub(v.co, cent));
+    if (d > dist) {
+      dist = d;
+      far = v;
+    }
+  }
+  if (!far) return { facing: 0 };
+  const out = normalize(sub(far.co, cent));
+  let square = Infinity;
+  let faces: BMFace[] = [];
+  const inIsland = new Set(island);
+  for (const e of far.edges) {
+    const own = bm.facesOfEdge(e).filter((f) => inIsland.has(f));
+    const along = Math.abs(dot(normalize(sub(e.other(far).co, far.co)), out));
+    if (own.length && along < square) {
+      square = along;
+      faces = own;
+    }
+  }
+  let best: { face?: BMFace; facing: number } = { facing: 0 };
+  for (const face of faces) {
+    const facing = dot(cornerNormal(face, far), out);
+    if (!best.face || Math.abs(facing) > Math.abs(best.facing)) best = { face, facing };
+  }
+  return best;
+}
+
+/** The normal of a face at one of its corners, on the side the face's own normal is; the face's own at a corner with no angle */
+function cornerNormal(f: BMFace, v: BMVert): Vec3 {
+  const i = f.verts.indexOf(v);
+  const n = f.verts.length;
+  const co = (k: number): Vec3 => f.verts[k % n]?.co ?? v.co;
+  const c = cross(sub(co(i + 1), v.co), sub(co(i + n - 1), v.co));
+  if (length(c) < 1e-12) return f.normal;
+  return scale(c, (dot(c, f.normal) < 0 ? -1 : 1) / length(c));
+}
+
+/** The mean of a face's corners, each weighted by the length of its two edges */
+function edgeWeightedCenter(f: BMFace): Vec3 {
+  let c: Vec3 = [0, 0, 0];
+  let total = 0;
+  const n = f.verts.length;
+  f.verts.forEach((v, i) => {
+    const w = length(sub(v.co, f.verts[(i + 1) % n]?.co ?? v.co)) + length(sub(v.co, f.verts[(i + n - 1) % n]?.co ?? v.co));
+    c = add(c, scale(v.co, w));
+    total += w;
+  });
+  return total > 0 ? scale(c, 1 / total) : faceCenter(f);
 }
 
 export function faceCenter(f: BMFace): Vec3 {

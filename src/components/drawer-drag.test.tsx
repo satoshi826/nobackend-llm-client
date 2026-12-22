@@ -162,6 +162,11 @@ describe('the drawer under a finger', () => {
     expect(sidebarOpen.value).toBe(true);
   });
 
+  it('opens on a flick a busy page is told as one move', () => {
+    swipe($('text'), 60, [130], { ms: 50 });
+    expect(sidebarOpen.value).toBe(true);
+  });
+
   it('takes nothing that starts up or down, at the left edge, to the left, or after a long press', () => {
     swipe($('text'), 100, [104, 110, 140, 300], { ys: [310, 330, 360, 380] });
     swipe($('text'), EDGE - 4, [40, 100, 200]);

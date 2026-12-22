@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { changesNote } from './merge';
 import { MATERIAL_DEFAULTS } from './presets';
-import { EMPTY_SCENE, type SceneObject, type SceneState, type Vec3 } from './model';
+import { EMPTY_SCENE, PLAIN_OBJECT, type SceneObject, type SceneState, type Vec3 } from './model';
 import { changedThings, changesLeft, marksOf, nextTurn, takeBack } from './turn';
 
 /** A scene as a file read gives it: objects at the top by name, each where it is, all of one material */
@@ -9,7 +9,7 @@ function scene(asset: string, places: Record<string, Vec3>, color: Vec3 = [1, 1,
   const ids = Object.keys(places).map((name) => `${asset}/${name}`);
   const objects = Object.entries(places).map(([name, translation]): [string, SceneObject] => [
     `${asset}/${name}`,
-    { name, parent: null, children: [], translation, rotation: [0, 0, 0, 1], scale: [1, 1, 1], materials: [`${asset}/m0`], mesh: true }
+    { ...PLAIN_OBJECT, name, parent: null, children: [], translation, rotation: [0, 0, 0, 1], scale: [1, 1, 1], materials: [`${asset}/m0`], mesh: true }
   ]);
   return { ...EMPTY_SCENE, assets: [asset], objects: Object.fromEntries(objects), roots: ids, materials: { [`${asset}/m0`]: { ...MATERIAL_DEFAULTS, name: 'Paint', baseColor: color } } };
 }

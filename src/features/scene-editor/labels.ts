@@ -2,12 +2,19 @@
 // user about a value changed elsewhere
 import type { Owner } from '../../lib/scene/merge';
 import type { ChangeKind } from '../../lib/scene/turn';
+import type { ObjectPath } from '../../lib/scene/model';
 import { t } from './texts';
 
 type Key = Parameters<typeof t>[0];
 
+export const OBJECT_PATH_NAMES = { translation: 'object.position', rotation: 'object.rotation', scale: 'object.scale', weights: 'morph' } as const satisfies Record<ObjectPath, Key>;
+
 const FIELDS: Record<Owner['kind'], Partial<Record<string, Key>>> = {
-  object: { translation: 'object.position', rotation: 'object.rotation', scale: 'object.scale', materials: 'panel.material' },
+  object: {
+    translation: 'object.position', rotation: 'object.rotation', scale: 'object.scale', materials: 'panel.material', visible: 'object.visible', weights: 'morph', morphs: 'morph', skin: 'skin', facts: 'other',
+    light: 'light.kind', 'light.color': 'light.color', 'light.intensity': 'light.intensity', 'light.range': 'light.range', 'light.innerCone': 'light.innerCone', 'light.outerCone': 'light.outerCone',
+    lens: 'panel.camera', 'lens.fovY': 'camera.focalLength', 'lens.near': 'lens.near', 'lens.far': 'lens.far', 'lens.halfWidth': 'lens.width', 'lens.halfHeight': 'lens.height'
+  },
   material: {
     baseColor: 'material.color',
     metallic: 'material.metallic',
@@ -35,14 +42,22 @@ const FIELDS: Record<Owner['kind'], Partial<Record<string, Key>>> = {
     scatterColor: 'material.scatterColor',
     scatterAnisotropy: 'material.scatterAnisotropy',
     emissive: 'material.emission',
-    emissiveStrength: 'material.emissionStrength'
+    emissiveStrength: 'material.emissionStrength',
+    opacity: 'material.opacity',
+    alphaMode: 'material.alphaMode',
+    alphaCutoff: 'material.alphaCutoff',
+    doubleSided: 'material.doubleSided',
+    unlit: 'material.unlit',
+    textures: 'texture',
+    facts: 'other'
   },
-  camera: { position: 'camera.position', target: 'camera.target', fovY: 'camera.focalLength', fStop: 'camera.fStop', focusDistance: 'camera.focusDistance', focusOn: 'camera.focusOn' },
-  sun: { on: 'light.sunOn', azimuth: 'light.azimuth', elevation: 'light.elevation', angularDiameter: 'light.size', intensity: 'light.sunIntensity', color: 'light.sunColor' },
+  camera: { position: 'camera.position', target: 'camera.target', fovY: 'camera.focalLength', fStop: 'camera.fStop', focusDistance: 'camera.focusDistance', focusOn: 'camera.focusOn', facts: 'other' },
+  sun: { on: 'light.sunOn', azimuth: 'light.azimuth', elevation: 'light.elevation', angularDiameter: 'light.size', intensity: 'light.sunIntensity', color: 'light.sunColor', facts: 'other' },
   render: { width: 'output.width', height: 'output.height', samples: 'output.samples', bounces: 'output.bounces', exposure: 'output.exposure', toneMapping: 'output.toneMapping' },
   environment: {},
   background: {},
-  animation: {}
+  animation: {},
+  file: { scenes: 'file.scenes', unused: 'file.unused', facts: 'other' }
 };
 
 const OWNERS: Record<Exclude<Owner['kind'], 'object' | 'material'>, Key> = {
@@ -51,7 +66,8 @@ const OWNERS: Record<Exclude<Owner['kind'], 'object' | 'material'>, Key> = {
   render: 'panel.output',
   environment: 'light.environment',
   background: 'light.background',
-  animation: 'anim.timeline'
+  animation: 'anim.timeline',
+  file: 'file'
 };
 
 /** The value's owner and field as the panels name them; the field left out for a part changed as a whole */

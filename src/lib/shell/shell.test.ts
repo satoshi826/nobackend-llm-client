@@ -147,6 +147,10 @@ describe('the shell', () => {
     expect(r.out).not.toMatch(/python/);
     expect(r.out).toMatch(/^ {2}awk +run an awk program[^\n]*\n(?: {2}.*\n)* {2}jq +filter and reshape JSON/m);
     expect((await sh('sort --help')).out).toMatch(/^Usage: sort .*\nsort lines \(C locale/);
+    // A command with a help of its own prints that
+    const own = makeShell({ commands: [{ name: 'tool', summary: 'a tool', usage: 'tool X', ownHelp: true, run: async (c) => (await c.stdout.write(`own ${c.argv[1]}`), 0) }], missing: () => undefined, limits: { stdout: 8000, stderr: 2000, buffer: 1 << 20 } });
+    const r2 = await own.run('tool --help', { fs: new MemoryFs({}), cwd: '/', env: {}, signal: new AbortController().signal });
+    expect(new TextDecoder().decode(r2.stdout)).toBe('own --help');
     expect((await sh('sort -z')).err).toBe("sort: invalid option -- 'z'\nTry 'sort --help' for more information.\n");
   });
 

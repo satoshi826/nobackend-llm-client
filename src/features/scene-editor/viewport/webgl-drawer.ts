@@ -78,5 +78,7 @@ export class WebglDrawer implements PreviewDrawer {
 
   dispose(): void {
     this.renderer.dispose();
+    // dispose() keeps the context, and a browser allows a page only so many (WebKit 16)
+    this.renderer.forceContextLoss();
   }
 }

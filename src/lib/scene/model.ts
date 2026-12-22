@@ -12,6 +12,53 @@ export type Vec3 = readonly [number, number, number];
 /** A rotation as a unit quaternion x, y, z, w (glTF's) */
 export type Quat = readonly [number, number, number, number];
 
+/** Something the file sets that the editor shows and does not change: its name as the file has it, and its value as text */
+export interface Fact {
+  name: string;
+  value: string;
+}
+
+export const LIGHT_KINDS = ['point', 'spot', 'directional'] as const;
+/** A light on an object (KHR_lights_punctual): it shines from the object's place, down its -Z */
+export interface LightValues {
+  kind: (typeof LIGHT_KINDS)[number];
+  color: Vec3;
+  /** Candela for a point or a spot, lux for a directional light */
+  intensity: number;
+  /** Metres from it at which its light ends; 0: nowhere */
+  range: number;
+  /** A spot's cone, in degrees from its axis: whole up to `innerCone`, none past `outerCone` */
+  innerCone: number;
+  outerCone: number;
+}
+
+/** The lens of a camera on an object (not the shot's camera) */
+export type LensValues =
+  | { kind: 'perspective'; /** Vertical, in degrees */ fovY: number; near: number; /** 0: no end */ far: number }
+  | { kind: 'orthographic'; /** Half the width and the height of what it sees, in metres */ halfWidth: number; halfHeight: number; near: number; far: number };
+
+/** What moves an object's mesh as a skeleton does */
+export interface SkinFact {
+  name: string;
+  /** The objects that are its joints, by id (by name, one that is no object of the editor) */
+  joints: readonly string[];
+}
+
+/** What an object's own mesh is made of */
+export interface GeometryFact {
+  /** The mesh's own name ('' for none) */
+  name: string;
+  vertices: number;
+  triangles: number;
+  /** The kinds of its parts that are not triangles */
+  lines: boolean;
+  points: boolean;
+  uvSets: number;
+  colors: boolean;
+  /** How often it is drawn (EXT_mesh_gpu_instancing); 0: once, as an object is */
+  instances: number;
+}
+
 export interface SceneObject {
   name: string;
   /** The object it hangs under in its model, null at the top */
@@ -25,7 +72,66 @@ export interface SceneObject {
   materials: readonly string[];
   /** Whether it holds a mesh (not only a group of others, or a lamp) */
   mesh: boolean;
+  /** Whether it is drawn, with all under it (KHR_node_visibility) */
+  visible: boolean;
+  light: LightValues | null;
+  lens: LensValues | null;
+  /** How much of each morph target its mesh has (glTF's weights), and the targets' names */
+  weights: readonly number[];
+  morphs: readonly string[];
+  skin: SkinFact | null;
+  geometry: GeometryFact | null;
+  /** What else the file sets on it, its mesh, light, camera or skin */
+  facts: readonly Fact[];
 }
+
+/** An object with nothing but its place */
+export const PLAIN_OBJECT: SceneObject = {
+  name: '',
+  parent: null,
+  children: [],
+  translation: [0, 0, 0],
+  rotation: [0, 0, 0, 1],
+  scale: [1, 1, 1],
+  materials: [],
+  mesh: false,
+  visible: true,
+  light: null,
+  lens: null,
+  weights: [],
+  morphs: [],
+  skin: null,
+  geometry: null,
+  facts: []
+};
+
+export const ALPHA_MODES = ['opaque', 'mask', 'blend'] as const;
+/** What the opacity does: nothing; cut out where it is under the cutoff; the share of the surface that is there */
+export type AlphaMode = (typeof ALPHA_MODES)[number];
+
+/** A picture laid on a material, which the editor shows and does not change */
+export interface TextureFact {
+  /** Which value it is for, as the file names it ('baseColorTexture') */
+  slot: string;
+  name: string;
+  /** Of the picture: '1024 × 512' ('' where it cannot be told), its type, its bytes and a sum of them */
+  size: string;
+  type: string;
+  bytes: number;
+  sum: number;
+  /** The set of uvs it is laid by, and where it is laid (KHR_texture_transform; rotation in degrees) */
+  uv: number;
+  offset: readonly [number, number];
+  rotation: number;
+  scale: readonly [number, number];
+  /** What the values read from it are multiplied by (a normal map's scale, an occlusion map's strength) */
+  strength: number;
+  /** Past its edges, across and down */
+  wrap: readonly [TextureWrap, TextureWrap];
+  /** Drawn as squares when seen close (NEAREST) */
+  pixelated: boolean;
+}
+export type TextureWrap = 'repeat' | 'mirror' | 'clamp';
 
 /**
  * The values of a glTF material the editor changes (pbrMetallicRoughness and the KHR_materials_* extensions it
@@ -79,6 +185,17 @@ export interface MaterialValues {
   /** emissiveFactor, and KHR_materials_emissive_strength */
   emissive: Vec3;
   emissiveStrength: number;
+  /** The base colour's alpha, what it does (alphaMode), and, for 'mask', the least that is drawn */
+  opacity: number;
+  alphaMode: AlphaMode;
+  alphaCutoff: number;
+  /** Seen from behind too */
+  doubleSided: boolean;
+  /** KHR_materials_unlit: its colour as it is, whatever the light */
+  unlit: boolean;
+  /** Shown, not changed here */
+  textures: readonly TextureFact[];
+  facts: readonly Fact[];
 }
 
 export interface CameraState {
@@ -143,7 +260,7 @@ export interface RenderSettings {
 }
 
 /** An object's values a track animates (a glTF channel's path) */
-export const OBJECT_PATHS = ['translation', 'rotation', 'scale'] as const;
+export const OBJECT_PATHS = ['translation', 'rotation', 'scale', 'weights'] as const;
 export type ObjectPath = (typeof OBJECT_PATHS)[number];
 /** The shot camera's values a track animates */
 export const CAMERA_PATHS = ['position', 'target', 'fovY', 'fStop', 'focusDistance'] as const;
@@ -152,7 +269,7 @@ export type CameraPath = (typeof CAMERA_PATHS)[number];
 /** What a track animates: a value of an object, or of the shot's camera */
 export type TrackTarget = { object: string; path: ObjectPath } | { camera: CameraPath };
 
-/** The value at a time: a vector (a rotation as a quaternion), or one number in a list of one */
+/** The value at a time: a vector (a rotation as a quaternion; the weights of every morph target), or one number in a list of one */
 export interface Key {
   /** Seconds from the clip's start */
   time: number;
@@ -171,12 +288,22 @@ export interface Track {
   keys: readonly Key[];
 }
 
+/** A track of the file's for something the editor does not animate yet (a material, a light): shown, and kept as it is */
+export interface OtherTrack {
+  /** Whose value it is, and which, as the file names it */
+  of: string;
+  path: string;
+  interpolation: Interpolation;
+  times: readonly number[];
+}
+
 /** One animation (a glTF animation): its tracks over its length */
 export interface Clip {
   name: string;
   /** Seconds; the timeline runs from 0 to here */
   length: number;
   tracks: readonly Track[];
+  others: readonly OtherTrack[];
 }
 
 export interface AnimationState {
@@ -188,6 +315,20 @@ export interface AnimationState {
 }
 
 export const EMPTY_ANIMATION: AnimationState = { fps: 24, clips: [], active: 0 };
+
+export const FILE_THINGS = ['material', 'mesh', 'camera', 'light', 'skin', 'texture', 'node'] as const;
+/** What the file sets that belongs to no object or material of the scene; shown, and kept as it is */
+export interface FileFacts {
+  /** The file's scenes but the one edited, each with the names of what stands in it */
+  scenes: readonly { name: string; nodes: readonly string[] }[];
+  /** What the file holds and nothing uses */
+  unused: readonly { kind: (typeof FILE_THINGS)[number]; name: string }[];
+  /** Of the shot's camera and of the sun: what the editor has no value for */
+  camera: readonly Fact[];
+  sun: readonly Fact[];
+  /** Of the file as a whole, its scene and its clips */
+  facts: readonly Fact[];
+}
 
 export interface SceneState {
   /** The assets the objects come from, in the order they were added */
@@ -202,6 +343,7 @@ export interface SceneState {
   background: BackgroundState;
   render: RenderSettings;
   animation: AnimationState;
+  file: FileFacts;
 }
 
 export const DEFAULT_SUN: SunState = { on: true, azimuth: 35, elevation: 40, angularDiameter: 0.53, intensity: 3, color: [1, 0.96, 0.9] };
@@ -221,7 +363,8 @@ export const EMPTY_SCENE: SceneState = {
   environment: DEFAULT_ENVIRONMENT,
   background: { type: 'environment' },
   render: DEFAULT_RENDER,
-  animation: EMPTY_ANIMATION
+  animation: EMPTY_ANIMATION,
+  file: { scenes: [], unused: [], camera: [], sun: [], facts: [] }
 };
 
 /** The objects in the scene: those reached from its roots, each before its children */

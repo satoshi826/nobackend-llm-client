@@ -2,7 +2,7 @@
 // picking objects, the boxes of what is selected, the shot's camera and the ground's grid; and the tool in use, which
 // gets each press first (a drag of its own) and draws its own parts in `layer`. It finds objects by casting rays at
 // the three.js graph (no drawing needed), so it works over any drawer.
-import { Box3, Box3Helper, BufferGeometry, Color, GridHelper, Group, LineBasicMaterial, LineDashedMaterial, LineSegments, Material, MeshBasicMaterial, MOUSE, PerspectiveCamera, Raycaster, Scene, Vector2, Vector3, WebGLRenderer, type Object3D } from 'three';
+import { Box3, Box3Helper, BufferGeometry, Color, GridHelper, Group, LineBasicMaterial, LineDashedMaterial, LineSegments, Material, Mesh, MeshBasicMaterial, MOUSE, PerspectiveCamera, Raycaster, Scene, Vector2, Vector3, WebGLRenderer, type Object3D } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { CameraState, Vec3 } from '../../../lib/scene/model';
 import type { ToolDrag, ToolView, ViewPointer } from '../core/editor';
@@ -200,7 +200,6 @@ export class Overlay {
       this.boxes.push(box);
       this.scene.add(box);
     }
-    this.boxes.forEach((box, i) => (box.visible = i < objects.length));
   }
 
   /** The boxes of what changed (now; was, where it is no longer there) */
@@ -238,7 +237,13 @@ export class Overlay {
   }
 
   draw(): void {
-    this.held.forEach((o, i) => this.boxes[i]?.box.setFromObject(o));
+    this.boxes.forEach((b, i) => {
+      const o = this.held[i];
+      // A mesh's own box is of every morph target at once: one that has them is measured as it is shaped now
+      if (o) b.box.setFromObject(o, o instanceof Mesh && !!o.morphTargetInfluences?.length);
+      // What has no size (a lamp, a camera) has no box
+      b.visible = !!o && !b.box.isEmpty();
+    });
     this.tool?.update?.();
     this.renderer.clear();
     if (this.models) {
@@ -269,6 +274,8 @@ export class Overlay {
     this.marks.geometry.dispose();
     this.marks.material.dispose();
     this.renderer.dispose();
+    // As in webgl-drawer.ts: dispose() alone keeps the context
+    this.renderer.forceContextLoss();
   }
 }
 

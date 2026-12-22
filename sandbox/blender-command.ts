@@ -27,7 +27,7 @@ bpy.ops.wm.save_mainfile() saves it; bpy.ops.export_scene.gltf(filepath=...) wri
 export type Action = { kind: 'open' | 'file' | 'expr'; value: string };
 
 export function blenderCommand(host: PythonHost): Command {
-  return { name: 'blender', summary: 'Blender 5.3 in background (-b): open a .gltf/.glb, run a bpy script on it (--python), save with bpy.ops.wm.save_mainfile()', usage: BLENDER_USAGE, run: (ctx) => blender(ctx, host) };
+  return { name: 'blender', summary: 'Blender 5.3 in background (-b): open a .gltf/.glb, run a bpy script on it (--python), save with bpy.ops.wm.save_mainfile()', usage: BLENDER_USAGE, ownHelp: true, run: (ctx) => blender(ctx, host) };
 }
 
 async function blender(ctx: CommandContext, host: PythonHost): Promise<number> {

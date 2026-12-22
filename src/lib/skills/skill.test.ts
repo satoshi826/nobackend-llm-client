@@ -64,7 +64,7 @@ describe('skills sent to the model', () => {
     const cat = skillCatalog([{ name: 'a', description: 'does A\nwell' }]);
     expect(cat).toContain('- a: does A well');
     expect(cat).toContain('load_skill');
-    expect(cat).toContain('Each skill is the folder /skills/<name>/ (its SKILL.md and files).');
+    expect(cat).toContain('Each is the folder /skills/<name>/ (its SKILL.md and other files).');
   });
   it('attached skills are prepended to the user message', () => {
     const t = withAttachedSkills('please review', [{ name: 'review', body: 'Check bugs' }]);

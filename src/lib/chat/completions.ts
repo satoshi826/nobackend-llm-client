@@ -423,6 +423,8 @@ export function standInReply(raw: unknown): StandInReply | undefined {
   }
   if ((raw.role !== undefined && raw.role !== 'assistant') || (raw.content != null && typeof raw.content !== 'string')) return undefined;
   if (raw.tool_calls != null && !Array.isArray(raw.tool_calls)) return undefined;
+  // An answer under another key ('text', say) is told, not taken as an empty one
+  if (raw.content == null && raw.tool_calls == null) return undefined;
   const toolCalls: CompletionToolCall[] = [];
   for (const [i, c] of listOf(raw.tool_calls).entries()) {
     const call = fieldsOf(c);

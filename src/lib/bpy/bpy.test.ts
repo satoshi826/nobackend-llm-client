@@ -279,6 +279,22 @@ result = [before, len(cube.data.vertices), [x.name for x in cube.modifiers], m.s
     expect(r).toEqual([14, 14, ['M', 'Bv'], 'EXACT', [true, true, false], 'BevelModifier.profile other than 0.5 is']);
   });
 
+  test('a mirrored object joins with its faces and UVs as they are', () => {
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings()
+cube = bpy.data.objects["Cube"]
+bpy.ops.mesh.primitive_cube_add(location=(5, 0, 0))
+other = bpy.context.object
+faces = [list(p.vertices) for p in other.data.polygons]
+uvs = [list(d.uv) for d in other.data.uv_layers[0].data]
+other.scale.x = -1
+cube.select_set(True)
+bpy.context.view_layer.objects.active = cube
+bpy.ops.object.join()
+result = [[[v - 8 for v in p.vertices] for p in cube.data.polygons][6:] == faces, [list(d.uv) for d in cube.data.uv_layers[0].data][24:] == uvs]`);
+    expect(r).toEqual([true, true]);
+  });
+
   test('a keyword the operator does not have is a TypeError, as in Blender', () => {
     expect(run(`import bpy\ntry:\n    bpy.ops.mesh.primitive_cube_add(nonsense=1)\n    result = ''\nexcept TypeError as e:\n    result = str(e)`)).toMatch(/keyword "nonsense" unrecognized/);
   });

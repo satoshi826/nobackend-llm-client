@@ -10,7 +10,6 @@ import { readGltf } from './gltfread';
 import { importGltf } from './importer';
 import { openMain } from './mainfile';
 import { at, det3, f32, f32v, identity, invert, mul, normalize, scaling, translation, type Mat4, type Vec3 } from './math';
-import type { MeshData } from './mesh';
 import { applyModifier, evalContext, evaluatedMesh, MODIFIER_NAMES, newModifier } from './modifiers';
 import OP_ARGS from './op-args.json';
 import { createCircle, createCone, createCube, createGrid, createIcosphere, createUvSphere, torusMesh, type Fill } from './primitives';
@@ -323,11 +322,8 @@ const OPERATORS: Record<string, OpFn> = {
         return k;
       });
       const m = mul(inv, o.matrixWorld);
-      const before = target.data.faceCount;
+      // A mirrored object's faces keep their order of vertices, as in Blender: they end up facing the other way
       target.data.append(o.data.data, m, map);
-      if (det3(m) < 0) {
-        for (let f = before; f < target.data.faceCount; f++) flipFace(target.data, f);
-      }
       for (const c of b.objects) if (c.parent === o) {
         const w = c.matrixWorld;
         c.parent = active;
@@ -596,13 +592,6 @@ function moveModifier(s: Session, a: OpArgs, to: (i: number) => number): unknown
   const [m] = o.modifiers.splice(i, 1);
   if (m) o.modifiers.splice(j, 0, m);
   return FINISHED;
-}
-
-function flipFace(me: MeshData, f: number): void {
-  const s = at(me.loopStart, f);
-  const n = at(me.loopTotal, f);
-  const vs = me.loopVert.slice(s + 1, s + n).reverse();
-  vs.forEach((v, i) => (me.loopVert[s + 1 + i] = v));
 }
 
 /** The primitive operators: the mesh built in a BMesh through the object's own space, then given to a new object */

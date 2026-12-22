@@ -32,8 +32,9 @@ MuTracer 0.4.0 (MU), Mitsuba 3, the CPU reference (`cpu.ts`) and Blender 5.3.0's
   size, the sun and a sky's sun, seen directly, through glass and water, in a mirror, in fog, and with the colours
   of dispersive glass ("Caustics" has every such scene against a long reference). They cost time: 43.0 to 52.9 ms a
   sample in the bench's five such scenes, 4.56 to 28.1 ms in the others. Under a lamp that the paths from the eye
-  find often, the render keeps the light's kernel only where its first 8 samples say that it pays; in a held-out
-  room they say so where it does not ("Where the render chooses whether the light's kernel stays").
+  find often, the render keeps the light's kernel only where its first 8 samples say that it pays: the choice is
+  the one two seeds' errors call for in all fourteen scenes measured, three of them held out ("Where the render
+  chooses whether the light's kernel stays").
 - **Two things blur light**: the photons' radius, which shrinks to nothing with the samples, and the cache of
   light, which the render keeps only where it pays (16 samples decide; `cache: false` for none). The README's "What
   an image may change" has the rule.
@@ -268,8 +269,8 @@ roulette from the second bounce, as TGP has it. Measured 2026-12-21. Time × rel
 
 Three scenes that stress what the Cornell box and Sponza do not (`trial/src/held-out.js`). No change is made, kept
 or dropped because of a number here. 1280×720, 64 samples, times as medians of 3 (MU: of 2), `measure.ts heldOut`.
-A fourth, the lit room, is measured only for the choice of the light's kernel ("Where the render chooses whether
-the light's kernel stays").
+Four more (the lit room, the desk, the corridor and the bath) are measured only for the choice of the light's
+kernel ("Where the render chooses whether the light's kernel stays").
 
 - Dark rooms: two closed rooms and a doorway, one small light in the far room, the camera in the near one; 16
   bounces. Everything seen is lit by light that bounced several times.
@@ -277,6 +278,11 @@ the light's kernel stays").
 - Field: 1,000 balls (352,000 triangles) on a plane under a white sky, some of them metal; 8 bounces.
 - Lit room: a closed room under a 70 cm panel on its ceiling, a glass vase and a polished metal bowl on a table, a
   mirror on the wall; 12 bounces. Its setup was fixed before a picture of it was drawn.
+- Desk: a desk at night under a 25 cm by 8 cm lamp, a ball and a block of glass and a steel rule on it; 12 bounces.
+- Corridor: a closed corridor under a 50 cm panel, a picture behind a pane of glass and a glass ornament; 12
+  bounces.
+- Bath: a closed room of tiles under a 40 cm panel, a tub of rippled water with a metal tap; 12 bounces.
+  The setup of these three and the choice's rule were fixed before a picture of them was drawn.
 
 Each renderer is held against its own render of 1,024 samples (ours: with another seed), so the number is noise
 alone: there is no reference from outside for these scenes, and a reference from another renderer would count as
@@ -309,8 +315,8 @@ Time × relMSE (time, relMSE); ours and TGP measured 2026-12-21, MU 2026-12-13:
   a scene whose error is a few very bright pixels.
 - One tree is better on all three (by 47%, 28% and 38%).
 - The metal balls are not held out for the choice of the light's kernel: its first form was seen to go wrong on
-  them ("Tried and not kept"). The form kept was chosen on the scenes under the 40 cm and 1.5 m lamps, and the lit
-  room, which had no part in it, is its held-out check.
+  them ("Tried and not kept"). Nor is the lit room: the form of 2026-12-21 failed it, and how a pixel is weighed
+  was then changed on it. The desk, the corridor and the bath had no part in the rule and are its held-out check.
 
 How far the long renders are apart (ours against TGP's):
 
@@ -728,45 +734,58 @@ the pane, and from `inside`.
 
 ### Where the render chooses whether the light's kernel stays
 
-`measure.ts chosen`, 1280×720, at most 12 bounces, measured 2026-12-21. The scenes of the table above under a 40 cm
-lamp (`medium`, 0.0125 sr from the middle of the links) and under the 1.5 m lamp (`large`, 0.175 sr), and two
-held-out scenes, which are reported here and chose nothing: the metal balls (8 bounces, 0.239 sr) and the lit room
-(0.061 sr).
+`measure.ts chosen`, 1280×720, at most 12 bounces, measured 2026-12-22. The scenes of the table above under a 40 cm
+lamp (`medium`, 0.0125 sr from the middle of the links) and under the 1.5 m lamp (`large`, 0.175 sr), and five
+scenes of `held-out.js`, which are reported here and chose nothing: the metal balls (8 bounces, 0.239 sr), the lit
+room (0.061 sr), the desk, the corridor and the bath.
 
 - **Spread**: the first 8 samples in two halves of 4, with the kernel and by the paths from the eye alone (the same
   sample numbers, so the same paths from the eye). In up to 131,072 pixels, whole rows spread evenly over the image,
   the square of what the two halves' luminance differ by, divided as relMSE divides by the image with the kernel,
-  is summed for each kind; the number is the kernel's sum over the other's. The kernel stays below 1/4: a sample
-  with it takes about 4 times as long (2.9 to 5.2 times in the table).
+  is summed for each kind; the number is the kernel's sum over the other's. The image a pixel is divided by is the
+  mean of the 4 pixels on each side of it in its row, not the pixel's own. The kernel stays below 0.3: a sample
+  with it takes about 4 times as long (2.8 to 5.4 times in the table), and the halves overstate its spread about
+  1.2 times.
 - **The error in the same time**: relMSE over the whole image from two seeds of each kind (half the mean square
   they are apart by, against the mean of the four renders), at 64 samples with the kernel and, from 256 samples,
   at the samples the paths from the eye alone take in the time of those 64.
 
 | Scene | Spread | The kernel | ms a sample with it / without | relMSE at 64 samples with it | Without it, in the same time |
 |---|---|---|---|---|---|
-| `caustic_medium` | 0.011 | stays | 39.9 / 9.9 | 1.9·10⁻⁴ | 0.0029 |
-| `caustic_water_medium` | 0.0014 | stays | 44.4 / 12.5 | 0.0014 | 0.163 |
-| `caustic_fog_medium` | 0.22 | stays | 52.0 / 13.5 | 0.0102 | 0.0065 |
-| `caustic_large` | 0.18 | stays | 39.9 / 10.0 | 1.6·10⁻⁴ | 2.7·10⁻⁴ |
-| `caustic_fog_large` | 0.73 | goes | 52.5 / 13.7 | 0.0056 | 0.0018 |
-| `caustic_water_large` | 0.023 | stays | 44.8 / 12.6 | 0.0015 | 0.0106 |
-| `caustic_mirror_large` | 0.065 | stays | 28.9 / 10.1 | 6.9·10⁻⁴ | 0.0017 |
-| `caustic_prism_large` | 0.14 | stays | 46.6 / 9.0 | 0.0012 | 0.0011 |
-| `caustic_glossy_large` | 0.19 | stays | 40.3 / 10.2 | 2.0·10⁻⁴ | 3.0·10⁻⁴ |
-| Metal balls (held out) | 0.38 | goes | 38.6 / 10.9 | 0.0075 | 0.0029 |
-| Lit room (held out) | 0.056 | stays | 59.9 / 17.9 | 0.0181 | 0.0155 |
+| `caustic_medium` | 0.112 | stays | 40.2 / 10.0 | 1.9·10⁻⁴ | 0.0029 |
+| `caustic_water_medium` | 0.0017 | stays | 44.6 / 12.5 | 0.0014 | 0.162 |
+| `caustic_fog_medium` | 0.575 | goes | 52.3 / 13.5 | 0.0102 | 0.0064 |
+| `caustic_large` | 0.235 | stays | 40.3 / 10.1 | 1.6·10⁻⁴ | 2.7·10⁻⁴ |
+| `caustic_fog_large` | 0.852 | goes | 52.6 / 13.7 | 0.0056 | 0.0017 |
+| `caustic_water_large` | 0.030 | stays | 45.4 / 13.1 | 0.0015 | 0.0109 |
+| `caustic_mirror_large` | 0.136 | stays | 28.4 / 10.1 | 6.9·10⁻⁴ | 0.0017 |
+| `caustic_prism_large` | 0.352 | goes | 46.5 / 8.9 | 0.0012 | 0.0011 |
+| `caustic_glossy_large` | 0.250 | stays | 40.3 / 10.2 | 2.0·10⁻⁴ | 3.0·10⁻⁴ |
+| Metal balls | 0.711 | goes | 38.7 / 10.9 | 0.0075 | 0.0029 |
+| Lit room | 0.516 | goes | 59.6 / 18.5 | 0.0181 | 0.0160 |
+| Desk (held out) | 0.128 | stays | 42.3 / 7.9 | 5.4·10⁻⁴ | 0.0017 |
+| Corridor (held out) | 0.477 | goes | 59.1 / 17.7 | 0.0258 | 0.0225 |
+| Bath (held out) | 0.298 | stays | 100.0 / 34.1 | 0.0248 | 0.0361 |
 
-- **Eight of the eleven choices are the ones the errors call for.** Three keep the kernel where the paths from the
-  eye alone leave less error in the same time: the fog under the 40 cm lamp (0.63 of the kernel's), the prism
-  under the 1.5 m lamp (0.90) and the lit room (0.86). With the times measured, the spread puts the kernel 0.8 to
-  2.2 times as far ahead as the errors do in the first ten scenes, and 6.2 times in the lit room.
-- **The lit room is the held-out check of the choice, and the choice fails it.** The spread says the kernel leaves
-  5.3 times less error in the same time; two seeds say it leaves 1.16 times more. A pixel is weighed by the
-  kernel's own 8 samples, so a bright sample of the kernel lowers its own weight: weighed by a long render, the
-  same 8 samples give a spread of 0.51, with which the kernel would go, the kernel's sum being 17 times what the
-  choice counts and the other kind's 1.8 times. In the room the kernel's light comes as single bright samples over
-  the walls and the floor (41% of its error at 64 samples lies in 1% of the pixels; 17% of the other kind's). The
-  rule is as it was before the room was drawn.
+- **All fourteen choices are the ones the errors call for**, the three held-out scenes among them: on the desk the
+  kernel leaves 3.2 times less error in the same time and stays, in the corridor 1.15 times more and goes, in the
+  bath 1.45 times less and stays. With the times measured, the spread puts the kernel 0.55 to 1.8 times as far
+  ahead as the errors do (0.18 times in `caustic_medium`, far on the kernel's side either way); on the three
+  held-out scenes 0.55, 0.86 and 0.94 times, in the lit room 0.81 (6.2 times by the rule of 2026-12-21).
+- **Close calls stay close calls.** The bath's 0.298 is a hair under 0.3, `caustic_glossy_large` 0.250 and
+  `caustic_prism_large` 0.352 lie on each side of it, and in the four scenes between 0.235 and 0.352 the two kinds
+  are within 1.7 times of each other, so a wrong choice there costs little. The errors are of one pair of seeds
+  each; how far another pair would move them is not measured.
+- **What the rule of 2026-12-21 got wrong** (a pixel divided by its own image with the kernel; the kernel staying
+  below 1/4): it kept the kernel in the fog under the 40 cm lamp, behind the prism and in the lit room, where the
+  paths from the eye alone leave less error. A bright sample makes its own pixel bright and so counts for little,
+  and the bright samples both kinds share (the same paths from the eye bring them to the same pixel and half)
+  went missing from both sums: the part of the spread the kernel cannot lower was not counted. Divided by the
+  pixels beside it, the lit room's spread is 0.52 where its own pixel gave 0.054 and a long render gives 0.51;
+  from 1 to 32 pixels on each side the number is within 10% of the long render's in the eleven scenes then drawn.
+- **Why 1.2**: the halves of one render's 8 samples against two seeds' renders, the kernel's spread over the other
+  kind's: 1.02 to 1.42 times at 8 samples (median 1.17), 0.85 to 1.60 times against long renders (median 1.22), in
+  eight scenes (not the desk, the corridor or the bath).
 - **What the choice costs**: 120 to 160 ms at 1280×720 where the kernel stays (8 samples of the paths from the eye
   alone and four read-backs of the judged rows; the time of 3 to 4 samples with the kernel), and 75 ms more where
   it goes, to add the kernel's sums to the image. `caustic_large` at 64 samples, three rounds in turn: 42.2 ms a
@@ -1420,7 +1439,7 @@ otherwise; "+" is slower. The caustics' numbers are region or floor relMSE at 12
 | Caustics | Frosted glass (roughness 0.3) as a link: `CAUSTIC_ROUGHNESS` 0.25 → 0.35 | `preset_frosted_small` and `preset_frosted_sun` at 256 samples, relMSE on the whole image: 0.051 → 0.011 and 0.019 → 0.0049, but a sample takes 18.7 → 78.9 ms and 19.2 → 78.4 ms; without it in the same time (1,080 samples) 0.0125 and 0.0047, and on the floor around the glass 0.052 and 0.021 against 0.035 and 0.018 | the same error in the same time on the whole picture, 1.2 to 1.5 times less on the floor only |
 | Caustics | The kernel's choice from 8 samples with it and the next 8 by the paths from the eye alone | `caustic_large` and `caustic_glossy_large` dropped the kernel, which leaves 1.8 and 1.5 times less error in the same time | blocks of the Sobol' sequence that follow each other are not independent: what the two kinds differ by read as light the eye's paths gain. The samples of the same numbers are taken twice |
 | Caustics | The kernel's choice with a pixel weighed by the mean of all four halves, and a term for light the paths from the eye alone do not find (the product of what the two kinds differ by in each half), weighed at 256 samples | by the spread alone the kernel would go in `caustic_medium` and `caustic_large`, where it leaves 18 and 1.8 times less error in the same time; with the term the eight scenes under the 40 cm and 1.5 m lamps chose as they do now, and the held-out metal balls kept the kernel (spread 0.22, light not found 0.011) where the paths from the eye alone leave 0.41 of the error | the weight hides a bright sample in its own pixel, so the term carried the choice, and it counts light not yet found in 4 samples as never found. relMSE's weight against the image with the kernel counts a bright sample in a dark pixel in full, and the spread alone then tells |
-| Caustics | The kernel's choice with a pixel weighed by the kernel's image at the pixels beside it | one bright pixel moved the number 100 times | the number hung on single pixels |
+| Caustics | The kernel's choice with a pixel weighed by its own image with the kernel (the rule of 2026-12-21), by the median of the four halves, by the lesser half, or with the brighter half capped | its own image and the median: the lit room 0.054 and 0.058 where a long render's weights give 0.51, so the kernel stayed where it leaves 1.13 times the error. The lesser half: the room right (0.48 to 0.51), `caustic_large` and `caustic_glossy_large` 0.28 and 0.29 where the long render gives 0.23 and 0.24. The cap: all eleven scenes right only for a cap of 1.5 to 2 times and 0.05 to 0.1 | a bright sample both kinds share hides in its own pixel; the pixels beside it do not have it. (Weighing by the pixels beside it was dropped once because one bright pixel moved the number 100 times: that was this sample, counted) |
 | Caustics | The kernel's choice under the 10 cm lamp and the sun's disc | the paths from the eye alone found the light in 0 to 2 of the judged pixels in 8 samples | nothing to judge by; the kernel always stays below 0.01 sr |
 | Materials, lights | Fresnel's own formula for the shiny layer (index 1.5), as Cycles has it, not Schlick's | the ring at each ball's rim on the shiny balls (up to +2.6% a block against Cycles) goes away | glTF is the reference for what a material means, and three.js and three-gpu-pathtracer read it the same way |
 | Materials, lights | Thin-walled glass as one interface (1 − F), as glTF and three-gpu-pathtracer count it | against Cycles, % beyond noise, one interface → the slab of two: `pane_room` 1.81 → 0.05 (worst block −7.8% → −0.6%), `fog_pane` 1.40 → 0.32 (−6.3% → +1.8%), LightsPunctualLamp 5.89 → 2.49, CarConcept 5.26 → 1.75, CompareVolume 2.39 → 1.37, TransmissionThinwallTestGrid 2.26 → 0.68, CompareTransmission 1.58 → 0.00, CompareIor 1.28 → 0.00; the other way TransmissionRoughnessTest 1.73 → 2.30, SunglassesKhronos 13.23 → 13.78. A sunlit room through a window, region mean: from outside 0.990 → 0.999, from inside 1.041 → 1.000. Time the same (+0.2% over the bench) | the floor seen through a pane was 6% to 8% darker in Cycles |

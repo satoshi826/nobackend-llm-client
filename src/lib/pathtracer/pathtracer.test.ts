@@ -1257,27 +1257,88 @@ describe("the light's kernel where a render chooses whether it stays", () => {
     expect(Array.from(halfMean(Float32Array.of(8, 4)))).toEqual([8 / LIGHT_HALF, 4 / LIGHT_HALF]);
   });
 
-  it('stays where a sample with it has less than a quarter of the spread of a sample without', () => {
+  it('stays where a sample with it has less than 0.3 of the spread of a sample without: four times the time, the halves overstating it 1.2 times', () => {
+    // A row of four with the same spread in every pixel, so how a pixel is weighed drops out of the answer
     const kernel = halves([1, 1, 1, 1], [1.1, 0.9, 1.1, 0.9]);
-    const noisier = chooseLight(kernel, halves([1, 1, 1, 1], [1.4, 0.6, 1.4, 0.6]));
+    const noisier = chooseLight(kernel, halves([1, 1, 1, 1], [1.4, 0.6, 1.4, 0.6]), 4);
     expect(noisier.kept).toBe(true);
     expect(noisier.noise).toBeCloseTo(1 / 16, 5);
-    const alike = chooseLight(kernel, halves([1, 1, 1, 1], [1.15, 0.85, 1.15, 0.85]));
+    const alike = chooseLight(kernel, halves([1, 1, 1, 1], [1.15, 0.85, 1.15, 0.85]), 4);
     expect(alike.kept).toBe(false);
     expect(alike.noise).toBeCloseTo(4 / 9, 5);
+    // On each side of 0.3: (0.2 / 0.38)² = 0.277 and (0.2 / 0.34)² = 0.346
+    expect(chooseLight(kernel, halves([1, 1, 1, 1], [1.19, 0.81, 1.19, 0.81]), 4).kept).toBe(true);
+    expect(chooseLight(kernel, halves([1, 1, 1, 1], [1.17, 0.83, 1.17, 0.83]), 4).kept).toBe(false);
     // The same samples by both: the kernel only costs
-    expect(chooseLight(kernel, kernel)).toEqual({ kept: false, noise: 1 });
+    expect(chooseLight(kernel, kernel, 4)).toEqual({ kept: false, noise: 1 });
   });
 
   it('counts a bright sample that the paths from the eye alone bring to a dark pixel in full', () => {
-    const kernel = halves([0.5, 0.01], [0.6, 0.012]);
-    expect(chooseLight(kernel, halves([0.5, 0.01], [0.6, 0.012])).kept).toBe(false);
-    expect(chooseLight(kernel, halves([0.5, 0.01], [0.6, 5])).kept).toBe(true);
+    // Two rows of three: a bright one, where a sample gives 1.2 in one half and 0.2 in the other (image 0.7), and a black one
+    const kernel = halves([1.2, 1.2, 1.2, 0, 0, 0], [0.2, 0.2, 0.2, 0, 0, 0]);
+    // The same samples by both: only the bright row's spread, 1² × 2 a pixel
+    expect(chooseLight(kernel, kernel, 3)).toEqual({ kept: false, noise: 1 });
+    // A sample of 1 in the middle of the black row counts 1² × 100, more than the bright row's 6
+    const lit = chooseLight(kernel, halves([1.2, 1.2, 1.2, 0, 1, 0], [0.2, 0.2, 0.2, 0, 0, 0]), 3);
+    expect(lit.noise).toBeCloseTo(6 / 106, 5);
+    expect(lit.kept).toBe(true);
+  });
+
+  it('counts a bright sample of its own in a dark row in full', () => {
+    // A black row of three: the kernel brings 1.2 to the middle pixel in one half, the paths from the eye alone 1 to each end
+    const kernel = halves([0, 1.2, 0], [0, 0, 0]);
+    const alone = halves([1, 0, 1], [0, 0, 0]);
+    // The middle pixel against the black beside it: 1.2² × 100 = 144. An end against the mean of 0.6 and 0, 0.3: 1² × 10
+    const beside = chooseLight(kernel, alone, 3);
+    expect(beside.noise).toBeCloseTo(144 / 20, 5);
+    expect(beside.kept).toBe(false);
+    // Against its own image (each pixel a row of its own) a sample counts under 4 however bright, here 1.44 / 0.37, and an end 100: the kernel would stay
+    const own = chooseLight(kernel, alone, 1);
+    expect(own.noise).toBeCloseTo(1.44 / 0.37 / 200, 5);
+    expect(own.kept).toBe(true);
+  });
+
+  it('counts a bright sample that the same path from the eye brings with it and without for both', () => {
+    // A row of two. In the first pixel the kernel gives 0.3 and 0.1 (image 0.2), the paths from the eye alone 1 and 0; the second is black
+    const without = chooseLight(halves([0.3, 0], [0.1, 0]), halves([1, 0], [0, 0]), 2);
+    // The first pixel against the black beside it: 0.2² × 100 = 4 and 1² × 100
+    expect(without.noise).toBeCloseTo(4 / 100, 5);
+    expect(without.kept).toBe(true);
+    // 1.4 in the second pixel in one half, with the kernel and without: against the first pixel's 0.2 it counts 1.4² × 20 = 39.2 for both.
+    // The first pixel, now against 0.7: 0.2² × 2 = 0.08 and 1² × 2
+    const shared = chooseLight(halves([0.3, 1.4], [0.1, 0]), halves([1, 1.4], [0, 0]), 2);
+    expect(shared.noise).toBeCloseTo(39.28 / 41.2, 5);
+    expect(shared.kept).toBe(false);
+  });
+
+  it('counts a pixel against the pixels beside it in its own row only', () => {
+    // Four pixels: black, bright (2.2 and 2 in the halves, image 2.1), black, black; the paths from the eye alone bring 1 to the third
+    const kernel = halves([0, 2.2, 0, 0], [0, 2, 0, 0]);
+    const alone = halves([0, 2.2, 1, 0], [0, 2, 0, 0]);
+    // The bright pixel, against the black beside it however the rows lie: 0.2² × 100 = 4 for both.
+    // In two rows of two, the third pixel starts a black row: 1² × 100
+    const rows = chooseLight(kernel, alone, 2);
+    expect(rows.noise).toBeCloseTo(4 / 104, 5);
+    expect(rows.kept).toBe(true);
+    // In one row of four it lies beside the bright pixel, against the mean of 0, 2.1 and 0, 0.7: 1² × 2
+    const row = chooseLight(kernel, alone, 4);
+    expect(row.noise).toBeCloseTo(4 / 6, 5);
+    expect(row.kept).toBe(false);
+  });
+
+  it('counts a pixel at the end of a row against the pixels there are beside it, and a pixel alone in its row against its own image', () => {
+    // Three pixels of image 0.2, 0.2 and 0 with the kernel, which gives 0.3 and 0.1 in the first; the paths from the eye alone bring 1 to the last
+    const kernel = halves([0.3, 0.2, 0], [0.1, 0.2, 0]);
+    const alone = halves([0.2, 0.2, 1], [0.2, 0.2, 0]);
+    // A row of three. The first pixel against the mean of 0.2 and 0, 0.1: 0.2² × 50 = 2. The last against 0.2: 1² × 20
+    expect(chooseLight(kernel, alone, 3).noise).toBeCloseTo(2 / 20, 5);
+    // Three rows of one. The first pixel against its own 0.2: 0.2² × 20 = 0.8. The last against its own 0: 1² × 100
+    expect(chooseLight(kernel, alone, 1).noise).toBeCloseTo(0.8 / 100, 5);
   });
 
   it('stays where nothing tells that the paths from the eye alone do as well', () => {
-    expect(chooseLight(halves([], []), halves([], []))).toEqual({ kept: true, noise: 1 });
-    expect(chooseLight(halves([1], [2]), halves([1], [1]))).toEqual({ kept: true, noise: 1 });
+    expect(chooseLight(halves([], []), halves([], []), 1)).toEqual({ kept: true, noise: 1 });
+    expect(chooseLight(halves([1], [2]), halves([1], [1]), 1)).toEqual({ kept: true, noise: 1 });
   });
 });
 

@@ -8,7 +8,7 @@
 // differ the run says how far the image is from the kept one: a change that only moved how the shader is compiled
 // leaves the mean as it was, and large differences only in the few pixels where a path went another way; a change
 // of the image needs measure.ts for its error.
-// Needs the page of trial/ on 127.0.0.1:5199 (measure.ts starts it; `npx vite` in trial/).
+// Needs the page of trial/ on 127.0.0.1:5199 (measure.ts starts it; `npx vite` in trial/), or on PT_URL.
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -83,7 +83,7 @@ page.on('pageerror', (e) => console.log('pageerror', String(e).slice(0, 400)));
 page.on('console', (m) => {
   if (m.type() === 'error' || m.type() === 'warning') console.log(m.type(), m.text().slice(0, 1200));
 });
-await page.goto('http://127.0.0.1:5199/', { waitUntil: 'load' });
+await page.goto(process.env.PT_URL ?? 'http://127.0.0.1:5199/', { waitUntil: 'load' });
 await page.waitForFunction('window.ready === true', null, { timeout: 60000 });
 let product = 1;
 let count = 0;

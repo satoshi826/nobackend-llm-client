@@ -6,7 +6,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { execSync } from 'node:child_process';
 import { appHeadersFile, appPagePolicies, cspMetaTag, SANDBOX_NETWORKS, sandboxPage, sandboxPageCsp, separateOrigins, type SandboxNetwork } from './csp.config';
 import { PYTHON_PACKAGES_DIR, pythonLicenses, pythonWheels } from './scripts/python-packages';
-import { carriedLicenses, carriedParts, carriedPath, LIBRARIES, libraryFile, libraryFiles, ownFiles, PATHTRACER, sandboxLibraries, type OwnFiles } from './scripts/carried';
+import { carriedLicenses, carriedParts, carriedPath, LIBRARIES, libraryFile, libraryFiles, ownFiles, sandboxLibraries, type OwnFiles } from './scripts/carried';
 import { onUseFiles, serviceWorkerLists } from './scripts/sw-lists';
 import PAGE_CODE from './scripts/lint/page-code.json' with { type: 'json' };
 import { isOneOf, isRecord } from './src/lib/parse';
@@ -79,7 +79,7 @@ function sandboxPagePlugin(base: string): Plugin {
       });
     },
     generateBundle() {
-      for (const n of SANDBOX_NETWORKS) this.emitFile({ type: 'asset', fileName: `${sandboxPage(n)}index.html`, source: page(n) });
+      for (const n of SANDBOX_NETWORKS) this.emitFile({ type: 'asset', fileName: `${sandboxPage(n)}index.html`, originalFileName: resolve(__dirname, 'sandbox/sandbox.html'), source: page(n) });
     }
   };
 }
@@ -105,7 +105,7 @@ function sandboxWorkerPlugin(minify: boolean): Plugin {
       const [chunk, ...more] = chunks;
       if (!chunk || more.length) throw new Error(`${entry}: bundled into ${chunks.length} scripts, not one`);
       for (const m of chunk.moduleIds) this.addWatchFile(m);
-      return `export default ${JSON.stringify(chunk.code)};`;
+      return { code: `export default ${JSON.stringify(chunk.code)};`, meta: { madeOf: chunk.moduleIds } };
     }
   };
 }
@@ -227,9 +227,9 @@ function carriedPlugin(base: string, minify: boolean): Plugin {
     resolveId: (id) => (id === ID || id === PARTS ? `\0${id}` : undefined),
     async load(id) {
       if (id !== `\0${ID}` && id !== `\0${PARTS}`) return;
-      for (const f of ['sandbox/gltf-engine.ts', 'sandbox/gltf-library.ts', 'sandbox/gltf-app.ts', 'sandbox/view-3d.js', 'sandbox/canvas-library.ts', 'sandbox/canvas-filter.ts', 'sandbox/svg-engine.ts', 'sandbox/svg-command.ts', 'sandbox/svg-page.ts', 'sandbox/font-check.ts', 'sandbox/png.ts', 'sandbox/jpeg.ts', PATHTRACER]) this.addWatchFile(resolve(__dirname, f));
       const files = await ownOnce();
-      return `export default ${JSON.stringify(id === `\0${ID}` ? files.names : carriedParts(files))};`;
+      for (const { madeOf } of files.files.values()) for (const m of madeOf) this.addWatchFile(m);
+      return { code: `export default ${JSON.stringify(id === `\0${ID}` ? files.names : carriedParts(files))};`, meta: { files: Object.fromEntries([...files.files].map(([path, f]) => [path, f.madeOf])) } };
     },
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
@@ -238,7 +238,7 @@ function carriedPlugin(base: string, minify: boolean): Plugin {
         const rel = path.slice(base.length);
         const lib = LIBRARIES.find((l) => rel.startsWith(`lib/${l.name}@${l.version}/`));
         const inLib = lib && carriedPath(lib, rel.slice(`lib/${lib.name}@${lib.version}/`.length));
-        const ownFile = lib ? undefined : (await ownOnce()).files.get(rel);
+        const ownFile = lib ? undefined : (await ownOnce()).files.get(rel)?.code;
         if (!inLib && ownFile === undefined) return next();
         res.setHeader('Content-Type', 'text/javascript');
         try {
@@ -250,7 +250,7 @@ function carriedPlugin(base: string, minify: boolean): Plugin {
     },
     async generateBundle() {
       for (const lib of LIBRARIES) for (const f of libraryFiles(lib)) this.emitFile({ type: 'asset', fileName: `lib/${lib.name}@${lib.version}/${f}`, source: libraryFile(lib, f) });
-      for (const [fileName, source] of (await ownOnce()).files) this.emitFile({ type: 'asset', fileName, source });
+      for (const [fileName, { code }] of (await ownOnce()).files) this.emitFile({ type: 'asset', fileName, source: code });
       this.emitFile({ type: 'asset', fileName: 'licenses-libraries.txt', source: carriedLicenses() });
     }
   };
@@ -437,8 +437,11 @@ export default defineConfig(({ mode, command }) => {
       testTimeout: 30_000,
       setupFiles: ['src/test-setup.ts'],
       globalSetup: ['scripts/python-packages.ts'],
+      // npm run test:changed runs the test files whose imports reach a changed file (this config's and the setup files'
+      // included), and all of them for these, which no import names; src/test-setup.ts refuses a test's read of any other file by path
+      forceRerunTriggers: ['**/package.json', '**/package-lock.json', '**/tsconfig*.json', '**/{vitest,vite}.config.*'],
       // Not scripts/shell-diff, which holds only on one system's programs (npm run shell-diff runs it there)
-      include: ['src/**/*.test.ts', 'src/**/*.test.tsx', 'vault/**/*.test.ts', 'fetch/**/*.test.ts', 'relay/**/*.test.ts', 'sandbox/**/*.test.ts', 'scripts/ax/**/*.test.ts', 'scripts/variants.test.ts', 'scripts/sw-lists.test.ts', 'scripts/sizes.test.ts']
+      include: ['src/**/*.test.ts', 'src/**/*.test.tsx', 'vault/**/*.test.ts', 'fetch/**/*.test.ts', 'relay/**/*.test.ts', 'sandbox/**/*.test.ts', 'scripts/ax/**/*.test.ts', 'scripts/variants.test.ts', 'scripts/sw-lists.test.ts', 'scripts/sizes.test.ts', 'scripts/e2e/covers.test.ts']
     }
   };
 });

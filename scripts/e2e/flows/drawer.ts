@@ -31,12 +31,15 @@ async function swipe(page: Page, from: Point, to: Point, { ms = 300, steps = 12,
   if (page.context().browser()?.browserType().name() === 'chromium') {
     const cdp = sessions.get(page) ?? (await page.context().newCDPSession(page));
     sessions.set(page, cdp);
-    if (down) await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [from] });
+    // The times of the finger's moves, not of when a busy machine got to send them: the app measures its speed
+    const start = Date.now();
+    const timestamp = (i: number) => (start + (ms * i) / steps) / 1000;
+    if (down) await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [from], timestamp: timestamp(0) });
     for (let i = 1; i <= steps; i++) {
       await page.waitForTimeout(ms / steps);
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [at(i)] });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [at(i)], timestamp: timestamp(i) });
     }
-    if (lift) await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    if (lift) await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [], timestamp: timestamp(steps) });
     return;
   }
   await page.evaluate(

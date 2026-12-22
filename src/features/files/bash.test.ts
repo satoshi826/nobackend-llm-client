@@ -16,7 +16,6 @@ import { quoted } from './components/RunOutput';
 import { missingCommands, type BashPlan } from './tools/bash';
 import { settings } from '../../state/settings';
 import { readFileSync } from 'node:fs';
-import { loadPyodide } from 'pyodide';
 import { runInThisContext, Script } from 'node:vm';
 import type { PageLink } from '../../../sandbox/shell-host';
 import { parseNodeResult, type NodeJob, type NodeResult, type PageNews, type Parsed, type ParseScript } from '../../../sandbox/shell-protocol';
@@ -27,6 +26,7 @@ import { parseLock, runPython, type PyRun } from '../../../sandbox/python-runner
 import type { ModelInfo, Transport } from '../../lib/providers/types';
 import { isRecord } from '../../lib/parse';
 import { fake } from '../../test-fakes';
+import { freshPython } from '../../test-python';
 
 // SQLite's Node build, for the files the app would hand the sandbox
 vi.mock('../../../sandbox/sqlite-engine', async (original) => {
@@ -95,7 +95,7 @@ function codePage(): PageLink {
       if (!(port instanceof MessagePort)) throw new Error('no port');
       port.onmessage = async (e: MessageEvent<{ run: PyRun }>) => {
         port.postMessage({ started: true });
-        const py = await loadPyodide();
+        const py = await freshPython();
         port.postMessage({ running: true });
         port.postMessage({ result: await runPython(py, e.data.run, LOCK, async (names) => (names.length ? `python3: ${names.join(', ')}: no packages here` : undefined)) });
       };

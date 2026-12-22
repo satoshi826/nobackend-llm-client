@@ -69,6 +69,7 @@ console.log('scene.gltf', back.getRoot().listExtensionsUsed().map((e) => e.exten
 
 export const model3d: Flow = {
   name: 'model-3d',
+  draws3d: true,
   label:
     "with the sandbox's network on None: a node script imports three and its GLTFExporter by name and writes table.glb → gltf-transform inspect gives its numbers in meters and no warning → another imports glTF-Transform by name and what the app adds to it, places the table as a part in a scene, gives its wood KHR_materials_scatter and writes it as scene.gltf, which it reads back with the extension and the part's source → render draws it through its camera into a PNG, saying the table's legs go past the picture's bottom edge → preview_3d shows it from four sides, its card showing the views → a page imports three and an addon by the same names → ask_user shows the model (with a picture of its view) and the page side by side; the model opens in the pane beside the chat and is edited there (a sphere added), and the answer, which says the user changed it, chosen and typed goes back as its result → the next message tells the model what the user changed in the editor → opened from the Files tab it shows in a 3D view, turned by a drag and by its buttons, and its card then shows a picture of it",
   async run({ page, url, a11y, shot }) {
@@ -266,6 +267,7 @@ const colours = (page: Parameters<Flow['run']>[0]['page'], src: string, at: [num
 
 export const modelPictures: Flow = {
   name: 'model-pictures',
+  draws3d: true,
   label: "a wall painted with a picture, red above and blue below, that a .glb holds, a .gltf names beside itself and another has as a data: URI: the scene editor, preview_3d, render and the 3D view of the Files tab each draw it, right way up",
   async run({ page, url, shot }) {
     await page.goto(url);
@@ -394,6 +396,7 @@ export const ROOM_CHANGED = boxScene([FLOOR, ['Table', [0, 0.35, 0], [1.4, 0.7, 
 
 export const sceneTogether: Flow = {
   name: 'scene-together',
+  draws3d: true,
   label:
     'a model writes a scene, opened from its answer and edited in the pane → the vase, selected, is pointed at: the input box shows it, and the message sent names it to the model as "this" → the model writes the scene again: the editor says what changed (the list: a lamp added, the vase deleted, the chair moved, the cloth in another colour) and marks it in the view → the user adds a sphere, then takes the model\'s changes back as one thing: the vase is back, the lamp gone, the sphere stays → undo brings them back, redo takes them back again → the next message tells the model they were taken back',
   async run({ page, url, a11y, shot }) {
@@ -491,6 +494,7 @@ console.log('moved to', now.nodes[0].translation?.[0] > 0 ? 'the right' : 'nowhe
 
 export const sceneEverything: Flow = {
   name: 'scene-everything',
+  draws3d: true,
   label:
     'a scene that sets one of everything glTF can hold, opened in the editor: its lights, cameras, morphs, skeleton, hidden objects, opacity, textures, animation, notes and unknown extensions each show with their values → the table is moved and the file saved: everything else in it is as it was → the easing chosen for the face\'s first key, and keys made of another of its morphs, of a material, of the sun and of a whole skeleton, are there when the file is edited again',
   async run({ page, url, a11y, shot }) {
@@ -666,10 +670,13 @@ export const keptLibraries: Flow = {
     async function stopPartway() {
       const slow = '**/lib/three@*/**';
       let slowed = 0;
+      let held = 0;
       await page.context().route(slow, async (r) => {
         slowed++;
+        held++;
         await new Promise((ok) => setTimeout(ok, 40));
         await r.continue();
+        held--;
       });
       await settings.getByRole('button', { name: 'Download all of three.js' }).click();
       const cancel = settings.getByRole('button', { name: 'Cancel downloading three.js' });
@@ -679,6 +686,8 @@ export const keptLibraries: Flow = {
       await cancel.waitFor({ state: 'detached' });
       await settings.getByText(/^0\.187\.0 · [\d.]+ (KB|MB) of [\d.]+ MB downloaded$/).waitFor();
       await settings.getByRole('button', { name: 'Remove three.js' }).waitFor();
+      // Taking the route away answers what it still holds, and going on with that one would then throw
+      await until('the requests held back to go on', () => !held);
       await page.context().unroute(slow);
       if (!slowed) throw new Error('The download reached the network unseen by routes, so a route cannot tell what is fetched');
     }
@@ -746,6 +755,7 @@ const MOVING = withMore(BLOCKS, (json) => {
 
 export const modelViewer: Flow = {
   name: 'model-viewer',
+  draws3d: true,
   label:
     "a model without a light is seen in the studio's, drawn only when something changes; another light, the light turned by the keys and by a drag, and a plain background each change the picture → one with a light and a background of its own is seen in those → one with two clips plays, pauses and shows the other → none of it is written to a file → beside the chat, a light chosen is offered in the editor, which writes it only once the user takes it",
   async run({ page, url, a11y, focus, shot }) {

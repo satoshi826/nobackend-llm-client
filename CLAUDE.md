@@ -8,10 +8,10 @@
 
 ## Commands
 
-- `npm test`, `npm run typecheck`, `npm run lint` (oxlint, `.oxlintrc.json`), `npm run lint:deps` — all must pass.
+- `npm test`, `npm run typecheck`, `npm run lint` (oxlint, `.oxlintrc.json`), `npm run lint:deps` — all must pass. While working, `npm run test:changed` runs only the tests a change since main reaches.
 - `npm run dev` (http://localhost:5173); `npm run mock` plus the `VITE_*_BASE_URL` variables in the README to run without real providers.
 - `npm run perf` compares the UI performance of two versions ([scripts/perf/README.md](scripts/perf/README.md)).
-- `npm run e2e` runs the end-to-end flows on the production build with the mock provider, with no CSP violation or console error allowed (`scripts/e2e/`; `-- --flows chat,backup` for some; `-- --browser webkit` for Safari's engine). It also compares what everyone downloads with `scripts/sizes.json`; `npm run sizes -- --write` records new numbers.
+- `npm run e2e` runs the end-to-end flows on the production build with the mock provider, with no CSP violation or console error allowed (`scripts/e2e/`; `-- --changed` while working, for the flows a change since main needs; `-- --flows chat,backup` for some; `-- --browser webkit` for Safari's engine). It also compares what everyone downloads with `scripts/sizes.json`; `npm run sizes -- --write` records new numbers. A new flow, or one that loads other code, is recorded in `scripts/e2e/flows.json` with `-- --record --flows <name>`.
 - `npm run bpy-diff` compares bpy scripts' glTF output with Blender 5.3's (needs Blender; [docs/bpy.md](docs/bpy.md)).
 - `npm run shell-diff` compares the shell (`src/lib/shell`) with bash and GNU coreutils in a pinned container (needs Docker).
 

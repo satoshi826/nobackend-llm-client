@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { AxeBuilder } from '@axe-core/playwright';
 import type axe from 'axe-core';
 import type { Page } from 'playwright';
-import { fieldsOf } from '../../src/lib/parse.ts';
+import { fieldsOf, isRecord, isStrings, listOf } from '../../src/lib/parse.ts';
 
 export interface Finding {
   screen: string;
@@ -100,7 +100,8 @@ async function backFrames(page: Page): Promise<() => Promise<unknown>> {
     if (!element) continue;
     if (await element.evaluate((e: Element, sandbox) => e.matches(sandbox), SANDBOX)) continue;
     // A frame below the fold (the key vault's at the phone size) is checked too: what is behind it is read in view
-    await element.scrollIntoViewIfNeeded();
+    // (scrollIntoViewIfNeeded would wait for frames, which a page drawing in 3D without a GPU gives too seldom)
+    await element.evaluate((e: Element) => e.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' }));
     const box = await element.boundingBox();
     if (!box) continue;
     // The part in the viewport
@@ -144,6 +145,8 @@ export async function check(page: Page, screen: string): Promise<Finding[]> {
   await page.mouse.move(0, 0);
   for (const size of SIZES) {
     await page.setViewportSize(size);
+    // Laid out for the size, which may take a frame of the app's away or bring one
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     await still(page);
     const unback = await backFrames(page);
     const { violations, incomplete } = await new AxeBuilder({ page }).withTags(TAGS).exclude(SANDBOX).analyze();
@@ -162,15 +165,26 @@ export const failing = (f: Finding) => !f.undecided && FAILING.has(f.impact) && 
 
 export const describe = (f: Finding) => `${f.impact} ${f.rule} on ${f.target} (${f.screen}, ${f.width} px): ${f.summary}`;
 
+const isFinding = (v: unknown): v is Finding =>
+  isRecord(v) && ['screen', 'rule', 'impact', 'target', 'html', 'summary'].every((k) => typeof v[k] === 'string') && typeof v.width === 'number' && typeof v.undecided === 'boolean';
+
+/** The flows a run's report is of, and all they found */
+export function parseReport(raw: unknown): { flows: string[]; findings: Finding[] } {
+  const { flows, findings, undecided } = fieldsOf(raw);
+  const found = [...listOf(findings), ...listOf(undecided)];
+  if (!isStrings(flows) || !found.every(isFinding)) throw new Error('Not an accessibility report of npm run e2e');
+  return { flows, findings: found };
+}
+
 /**
  * Writes every finding to the report, and returns the lines to print: the count by impact, and, when every flow ran,
  * the allowed findings no longer seen (to take out of a11y-allowed.json)
  */
-export function report(all: Finding[], file: string, allFlows: boolean): string[] {
+export function report(all: Finding[], file: string, flows: string[], allFlows: boolean): string[] {
   const findings = all.filter((f) => !f.undecided);
   const undecided = all.filter((f) => f.undecided);
   const stale = allFlows ? allowedList.filter((a) => !findings.some((f) => matches(a, f))) : [];
-  writeFileSync(file, JSON.stringify({ findings: findings.map((f) => ({ ...f, allowed: allowance(f)?.reason })), undecided, stale }, null, 2) + '\n');
+  writeFileSync(file, JSON.stringify({ flows, findings: findings.map((f) => ({ ...f, allowed: allowance(f)?.reason })), undecided, stale }, null, 2) + '\n');
   const counts = new Map<string, number>();
   for (const f of findings) counts.set(f.impact, (counts.get(f.impact) ?? 0) + 1);
   const byImpact = [...counts].map(([impact, n]) => `${n} ${impact}`);

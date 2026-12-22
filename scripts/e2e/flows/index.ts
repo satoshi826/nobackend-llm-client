@@ -4,7 +4,7 @@ import { branches, builtinSearch, chat, drafts, errors, instructions, newChatEnt
 import { backup, cleared, install, mirror, storageLost } from './data.ts';
 import { fetchAsk, fetchFail } from './fetch.ts';
 import { fonts } from './fonts.ts';
-import { binaryFiles, codeEditor, files, folderBackup, pickedFolder, siteFiles, trash, triedPage, vision, workingFolder } from './files.ts';
+import { binaryFiles, codeEditor, files, folderBackup, longTexts, pickedFolder, siteFiles, trash, triedPage, vision, workingFolder } from './files.ts';
 import { backCloses, phoneBack } from './back.ts';
 import { drawerSwipe } from './drawer.ts';
 import { shareTarget, shortcuts } from './share.ts';
@@ -16,7 +16,7 @@ import { notifications } from './notify.ts';
 import { update } from './offline.ts';
 import { openai } from './openai.ts';
 import { filePreview } from './preview.ts';
-import { bpyBoolean, codeRun, python } from './python.ts';
+import { bpyBoolean, codeRun, python, pythonNetwork, pythonPackages, pythonStop } from './python.ts';
 import { pageApi, sandboxEscape, sandboxNetwork, sandboxRefetch } from './sandbox.ts';
 import { keyboardChatFiles, keyboardSettingsFirst, keyboardSettingsSecond, phone } from './screens.ts';
 import { shell, shellCurl, shellPictures } from './shell.ts';
@@ -28,4 +28,4 @@ import { aboutApp, backgroundCut, keepAnswering, stepLimit } from './tools.ts';
 
 export type { Flow } from './helpers.ts';
 
-export const FLOWS: Flow[] = [chat, backup, install, mirror, storageLost, cleared, files, triedPage, images, keyboardChatFiles, keyboardSettingsFirst, keyboardSettingsSecond, fetchAsk, fetchFail, sandboxNetwork, sandboxEscape, sandboxRefetch, pageApi, binaryFiles, vision, siteFiles, update, phone, temporary, skillScripts, approvalPlan, python, codeRun, bpyBoolean, shell, shellCurl, shellPictures, usage, errors, video, tasks, imageReferences, imageBookmarks, sidebar, switching, drafts, branches, stepLimit, backgroundCut, keepAnswering, aboutApp, thinking, builtinSearch, openai, instructions, newChatEntries, workingFolder, trash, codeEditor, filePreview, local, pickedFolder, folderBackup, notifications, backCloses, phoneBack, shareTarget, shortcuts, motionPhone, motionWide, drawerSwipe, modelWeb, fonts, model3d, modelPictures, modelViewer, sceneTogether, sceneEverything, keptLibraries, takenOver];
+export const FLOWS: Flow[] = [chat, backup, install, mirror, storageLost, cleared, files, triedPage, images, keyboardChatFiles, keyboardSettingsFirst, keyboardSettingsSecond, fetchAsk, fetchFail, sandboxNetwork, sandboxEscape, sandboxRefetch, pageApi, binaryFiles, vision, siteFiles, update, phone, temporary, skillScripts, approvalPlan, python, pythonPackages, pythonStop, pythonNetwork, codeRun, bpyBoolean, shell, shellCurl, shellPictures, usage, errors, video, tasks, imageReferences, imageBookmarks, sidebar, switching, drafts, branches, stepLimit, backgroundCut, keepAnswering, aboutApp, thinking, builtinSearch, openai, instructions, newChatEntries, workingFolder, trash, codeEditor, longTexts, filePreview, local, pickedFolder, folderBackup, notifications, backCloses, phoneBack, shareTarget, shortcuts, motionPhone, motionWide, drawerSwipe, modelWeb, fonts, model3d, modelPictures, modelViewer, sceneTogether, sceneEverything, keptLibraries, takenOver];

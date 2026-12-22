@@ -1,5 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Document, WebIO } from '@gltf-transform/core';
+import { KHRLightsPunctual } from '@gltf-transform/extensions';
+import { BoxGeometry, DirectionalLight, Group, Mesh, MeshStandardMaterial, Object3D, PerspectiveCamera, Scene } from 'three';
+import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { BUDGET, gltfTransform, inspectModel, type ModelFiles } from './gltf-engine';
 
 /**
@@ -71,6 +74,63 @@ describe('gltf-transform inspect', () => {
     expect(await warn({ y: 2 })).toMatch(/floats 2 m above the ground/);
     expect(await warn({ x: 30 })).toMatch(/bottom centre is at \(30, 0, 0\), 30 m from the origin/);
     expect(await warn({ w: 1, h: 0.02, d: 1.8 })).toMatch(/lying on its back \(Z up\)/);
+  });
+
+  /** What the exporter reads its buffers with, which Node lacks */
+  class Reader {
+    result = '';
+    onloadend = () => {};
+    readAsDataURL(b: Blob) {
+      void b.arrayBuffer().then((data) => {
+        this.result = `data:application/octet-stream;base64,${Buffer.from(data).toString('base64')}`;
+        this.onloadend();
+      });
+    }
+  }
+  /** A scene as three.js's exporter writes it */
+  async function exported(...objects: Object3D[]) {
+    vi.stubGlobal('FileReader', Reader);
+    const json = await new GLTFExporter().parseAsync(new Scene().add(...objects), { onlyVisible: false }).finally(() => vi.unstubAllGlobals());
+    return inspectModel('/user/t/s.gltf', filesOf({ '/user/t/s.gltf': new TextEncoder().encode(JSON.stringify(json)) }));
+  }
+  const named = <T extends Object3D>(o: T, name: string) => Object.assign(o, { name });
+  const board = () => new Mesh(new BoxGeometry(1, 1, 1).translate(0, 0.5, 0), new MeshStandardMaterial());
+  /** What a scene holds with no mesh, on purpose: a camera, a light with what it shines at, a socket, a group with a mesh under it */
+  const empties = () => {
+    const sun = named(new DirectionalLight(), 'sun');
+    sun.target.position.set(0, 0, -1);
+    sun.add(sun.target);
+    return [named(new PerspectiveCamera(), 'view'), sun, named(new Object3D(), 'socket'), named(new Group(), 'desk').add(named(board(), 'board'))];
+  };
+
+  it('names the nodes whose mesh the exporter dropped (materials in an array, no groups)', async () => {
+    const screen = new BoxGeometry(1, 1, 0.1);
+    screen.clearGroups();
+    const lost = named(new Mesh(screen, [new MeshStandardMaterial(), new MeshStandardMaterial()]), 'tablet-screen');
+    const r = await exported(lost, named(board(), 'board'), named(new PerspectiveCamera(), 'view'));
+    expect(r.warnings).toEqual([expect.stringMatching(/^A node has no mesh, and the file holds geometry that nothing uses, .*: "tablet-screen"\. three\.js's GLTFExporter .* geometry\.addGroup/)]);
+    // Alone, it is told beside the scene drawing nothing
+    expect((await exported(lost)).warnings).toEqual([expect.stringMatching(/^A node has no mesh/), expect.stringMatching(/^The scene draws nothing/)]);
+  });
+
+  it('says nothing of nodes empty on purpose, nor of joints', async () => {
+    expect((await exported(...empties())).warnings).toEqual([]);
+    const doc = await new WebIO().readBinary(await box());
+    const joint = doc.createNode('hand');
+    doc.createSkin().addJoint(joint);
+    doc.getRoot().listScenes()[0]?.addChild(joint).addChild(doc.createNode('lamp').setExtension('KHR_lights_punctual', doc.createExtension(KHRLightsPunctual).createLight()));
+    // Vertices nothing uses, and no node that could have held them
+    doc.createAccessor().setType('VEC3').setArray(new Float32Array(9)).setBuffer(doc.getRoot().listBuffers()[0] ?? null);
+    const io = new WebIO().registerExtensions([KHRLightsPunctual]);
+    expect((await inspectModel('/m.glb', filesOf({ '/m.glb': await io.writeBinary(doc) }))).warnings).toEqual([]);
+  });
+
+  it('names a mesh with no name of its own by its nodes', async () => {
+    const files = filesOf({ '/m.glb': await box({ copies: 5 }) });
+    const doc = await new WebIO().readBinary(await files.read('/m.glb'));
+    doc.getRoot().listMeshes()[0]?.setName('');
+    await files.write?.('/m.glb', await new WebIO().writeBinary(doc));
+    expect((await cli(['inspect', '/m.glb'], files)).out).toContain('| 0 | (node) table0, table1, table2 and 2 more | TRIANGLES |');
   });
 
   it("gives the generator the file names, not glTF-Transform's, which its reader puts in", async () => {

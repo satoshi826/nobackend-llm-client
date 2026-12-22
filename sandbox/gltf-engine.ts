@@ -5,7 +5,7 @@
 // gltf-transform (sandbox/gltf-command.ts) or a 3D view needs its numbers (sandbox/view-3d.js): never at startup.
 // Files are read and written through what it is given, by absolute path; it reaches no address. Not here: the real
 // CLI's other commands, and Draco or Meshopt decoding.
-import { Document, Format, getBounds, ImageUtils, Logger, PlatformIO, Primitive, PropertyType, type Accessor, type Mesh, type Texture } from '@gltf-transform/core';
+import { Accessor, Document, Format, getBounds, ImageUtils, Logger, PlatformIO, Primitive, PropertyType, type Mesh, type Node } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 
 export const VERSION = '4.5.1';
@@ -143,7 +143,8 @@ export interface Report {
   extensionsUsed: string[];
   extensionsRequired: string[];
   scenes: { name: string; nodes: number; min: Vec3 | null; max: Vec3 | null }[];
-  meshes: { name: string; modes: string[]; primitives: number; glPrimitives: number; vertices: number; indices: string; attributes: string[]; instances: number; bytes: number }[];
+  /** nodes: the names of the nodes that draw it */
+  meshes: { name: string; nodes: string[]; modes: string[]; primitives: number; glPrimitives: number; vertices: number; indices: string; attributes: string[]; instances: number; bytes: number }[];
   materials: { name: string; instances: number; textures: string[]; alphaMode: string; doubleSided: boolean }[];
   textures: { name: string; uri: string; slots: string[]; instances: number; mimeType: string; resolution: string; bytes: number; gpuBytes: number | null }[];
   animations: { name: string; channels: number; samplers: number; duration: number; keyframes: number }[];
@@ -151,6 +152,8 @@ export interface Report {
   triangles: number;
   /** The default scene's bounds, or null with nothing drawn */
   bounds: { min: Vec3; max: Vec3 } | null;
+  /** The nodes that likely lost their mesh when the file was written (lostMeshes) */
+  lost: string[];
   warnings: string[];
 }
 
@@ -169,7 +172,28 @@ function glPrimitives(p: Primitive): number {
 const isTriangles = (p: Primitive) => p.getMode() === Primitive.Mode.TRIANGLES || p.getMode() === Primitive.Mode.TRIANGLE_STRIP || p.getMode() === Primitive.Mode.TRIANGLE_FAN;
 
 const accessorBytes = (a: Accessor) => a.getCount() * a.getElementSize() * a.getComponentSize();
-const nodesOf = (m: Mesh | Texture) => m.listParents().filter((p) => p.propertyType === PropertyType.NODE).length;
+/** The nodes that draw a mesh */
+const nodesOf = (m: Mesh, nodes: Node[]) => nodes.filter((n) => n.getMesh() === m);
+
+/**
+ * The nodes that likely lost their mesh when the file was written. three.js's GLTFExporter writes a mesh with a list of
+ * materials and no geometry groups as a node with no mesh, and says nothing; but it has written the geometry by then,
+ * which nothing in the file uses. So a node with nothing on it or under it is named only where the file holds vertices
+ * that nothing uses: an empty made on purpose (a socket, a target, a group) leaves none, nor does a joint, a camera or
+ * a light count as empty
+ */
+function lostMeshes(doc: Document): string[] {
+  const root = doc.getRoot();
+  const unused = root.listAccessors().some((a) => a.getType() === Accessor.Type.VEC3 && a.listParents().every((p) => p.propertyType === PropertyType.ROOT));
+  if (!unused) return [];
+  const joints = new Set(root.listSkins().flatMap((s) => s.listJoints()));
+  return root.listNodes().flatMap((n, i) => {
+    const empty = !n.getMesh() && !n.getCamera() && !n.listChildren().length && !n.listExtensions().length && !joints.has(n);
+    // What a light shines at, which the exporter writes under it
+    const target = !n.getName() && !!n.getParentNode()?.listExtensions().length;
+    return empty && !target ? [n.getName() ? JSON.stringify(n.getName()) : `nodes[${i}]`] : [];
+  });
+}
 /** To a hundredth of a millimetre: what a model of any size shows, without float noise */
 const round = (v: number) => Math.round(v * 1e5) / 1e5 + 0;
 const vec = (v: ArrayLike<number>): Vec3 => [round(v[0] ?? 0), round(v[1] ?? 0), round(v[2] ?? 0)];
@@ -188,7 +212,8 @@ export function inspectDoc(doc: Document, path: string, bytes: number, generator
   let triangles = 0;
   const meshes = root.listMeshes().map((m) => {
     const prims = m.listPrimitives();
-    const instances = nodesOf(m);
+    const nodes = nodesOf(m, root.listNodes());
+    const instances = nodes.length;
     const accessors = new Set<Accessor>();
     for (const p of prims) {
       for (const a of p.listAttributes()) accessors.add(a);
@@ -201,6 +226,7 @@ export function inspectDoc(doc: Document, path: string, bytes: number, generator
     const indexTypes = [...new Set(prims.map((p) => p.getIndices()?.getComponentType()).map((c) => (c === undefined ? 'none' : c === 5125 ? 'u32' : c === 5123 ? 'u16' : 'u8')))];
     return {
       name: m.getName(),
+      nodes: nodes.flatMap((n) => n.getName() || []),
       modes: [...new Set(prims.map((p) => MODES[p.getMode()] ?? String(p.getMode())))],
       primitives: prims.length,
       glPrimitives: gl,
@@ -272,6 +298,7 @@ export function inspectDoc(doc: Document, path: string, bytes: number, generator
     animations,
     triangles,
     bounds,
+    lost: lostMeshes(doc),
     warnings: []
   };
   report.warnings = warningsOf(report);
@@ -280,11 +307,19 @@ export function inspectDoc(doc: Document, path: string, bytes: number, generator
 
 const fmt = (n: number) => n.toLocaleString('en-US');
 const mb = (n: number) => `${(n / 1024 / 1024).toFixed(1)} MB`;
+/** Nodes a warning names at most, and the table of meshes beside one mesh */
+const NAMED = 10;
+const NAMED_BY_MESH = 3;
+const some = (names: string[], most: number) => `${names.slice(0, most).join(', ')}${names.length > most ? ` and ${names.length - most} more` : ''}`;
 const m3 = (v: Vec3) => `(${v.map((x) => round(x)).join(', ')})`;
 
 /** The usual mistakes of a model made for hand-off (CONVENTION, BUDGET), each with what to do */
 export function warningsOf(r: Report): string[] {
   const out: string[] = [];
+  if (r.lost.length)
+    out.push(
+      `${r.lost.length === 1 ? 'A node has' : 'Nodes have'} no mesh, and the file holds geometry that nothing uses, so a mesh was likely lost when it was written: ${some(r.lost, NAMED)}. three.js's GLTFExporter does this, without an error, to a mesh with an array of materials whose geometry has no groups: give the mesh one material, or call geometry.addGroup(start, count, materialIndex) for each.`
+    );
   if (!r.meshes.length || !r.bounds) {
     out.push('The scene draws nothing: no mesh is placed in it (a mesh must be on a node of the scene).');
     return out;
@@ -338,7 +373,7 @@ export function reportText(r: Report): string {
     r.meshes.length
       ? table(
           ['#', 'name', 'mode', 'meshPrimitives', 'glPrimitives', 'vertices', 'indices', 'attributes', 'instances', 'size'],
-          r.meshes.map((m, i) => [i, m.name, m.modes.join(', '), m.primitives, fmt(m.glPrimitives), fmt(m.vertices), m.indices, m.attributes.join(', '), m.instances, kb(m.bytes)])
+          r.meshes.map((m, i) => [i, m.name || (m.nodes.length ? `(node) ${some(m.nodes, NAMED_BY_MESH)}` : ''), m.modes.join(', '), m.primitives, fmt(m.glPrimitives), fmt(m.vertices), m.indices, m.attributes.join(', '), m.instances, kb(m.bytes)])
         )
       : 'No meshes found.'
   );

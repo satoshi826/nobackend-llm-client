@@ -1257,7 +1257,7 @@ describe("the light's kernel where a render chooses whether it stays", () => {
     expect(Array.from(halfMean(Float32Array.of(8, 4)))).toEqual([8 / LIGHT_HALF, 4 / LIGHT_HALF]);
   });
 
-  it('stays where a sample with it has less than 0.3 of the spread of a sample without: four times the time, the halves overstating it 1.2 times', () => {
+  it('stays where a sample with it has less than 0.4 of the spread of a sample without: three times the time, the halves overstating it 1.2 times', () => {
     // A row of four with the same spread in every pixel, so how a pixel is weighed drops out of the answer
     const kernel = halves([1, 1, 1, 1], [1.1, 0.9, 1.1, 0.9]);
     const noisier = chooseLight(kernel, halves([1, 1, 1, 1], [1.4, 0.6, 1.4, 0.6]), 4);
@@ -1266,9 +1266,9 @@ describe("the light's kernel where a render chooses whether it stays", () => {
     const alike = chooseLight(kernel, halves([1, 1, 1, 1], [1.15, 0.85, 1.15, 0.85]), 4);
     expect(alike.kept).toBe(false);
     expect(alike.noise).toBeCloseTo(4 / 9, 5);
-    // On each side of 0.3: (0.2 / 0.38)² = 0.277 and (0.2 / 0.34)² = 0.346
-    expect(chooseLight(kernel, halves([1, 1, 1, 1], [1.19, 0.81, 1.19, 0.81]), 4).kept).toBe(true);
-    expect(chooseLight(kernel, halves([1, 1, 1, 1], [1.17, 0.83, 1.17, 0.83]), 4).kept).toBe(false);
+    // On each side of 0.4: (0.2 / 0.34)² = 0.346 and (0.2 / 0.31)² = 0.416
+    expect(chooseLight(kernel, halves([1, 1, 1, 1], [1.17, 0.83, 1.17, 0.83]), 4).kept).toBe(true);
+    expect(chooseLight(kernel, halves([1, 1, 1, 1], [1.155, 0.845, 1.155, 0.845]), 4).kept).toBe(false);
     // The same samples by both: the kernel only costs
     expect(chooseLight(kernel, kernel, 4)).toEqual({ kept: false, noise: 1 });
   });

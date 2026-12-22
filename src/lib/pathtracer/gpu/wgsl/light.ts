@@ -199,22 +199,49 @@ fn eyeOpen(pos: vec3f, way: EyeWay, instance: u32, triangle: u32) -> vec3f {
   return open;
 }
 
+// The three numbers a path is aimed at the links by: the ball (x) and the place in its cone or disc (y, z). The places
+// are the cells of a grid, one path of a round to a cell, and the ${GROUP} paths of a group of threads take a block of
+// 8 × 8 neighbouring cells and one ball: threads that walk the same boxes and triangles do not wait for each other,
+// which paths drawn from the sequence do, their neighbours in number being anywhere (measured: scoreboard.md).
+// Within its cell a path's place moves round by round along a sequence that fills the cell evenly, from a start of
+// the cell's own; which block a group takes and which of its cells a thread takes change each round, so every cell
+// is as likely to be left out where the round's paths do not fill the grid. nth: the path's number in its round.
+fn aimNumbers(nth: u32, round: u32, sequence: u32) -> vec3f {
+  let groups = (aim.paths + ${GROUP - 1}u) / ${GROUP}u;
+  let across = u32(ceil(sqrt(f32(groups))));
+  let down = (groups + across - 1u) / across;
+  let roundKey = hash32(sequence ^ hash32(round * 0x9e3779b9u + 0x7f4a7c15u));
+  let block = (nth / ${GROUP}u + roundKey % (across * down)) % (across * down);
+  let within = (nth + hash32(roundKey ^ 0x68bc21ebu)) % ${GROUP}u;
+  let cell = vec2u((block % across) * 8u + within % 8u, (block / across) * 8u + within / 8u);
+  let id = cell.y * across * 8u + cell.x;
+  // As fractions of 2³², which a sum wraps around: the cell's start, and the round times 1 / p and 1 / p², p the
+  // plastic number (the sequence R2)
+  let own = vec2u(hash32(sequence ^ hash32(id * 2u + 1u)), hash32(sequence ^ hash32(id * 2u + 2u)));
+  let inCell = vec2f((own + vec2u(round * 3242174889u, round * 2447445414u)) >> vec2u(8u)) / 16777216.0;
+  let place = (vec2f(cell) + inCell) / vec2f(f32(across * 8u), f32(down * 8u));
+  // The balls block by block and round by round along the golden ratio's sequence
+  let ball = f32((block * 2654435769u + round * 1779033703u + hash32(sequence ^ 0xc2b2ae35u)) >> 8u) / 16777216.0;
+  return vec3f(ball, min(place, vec2f(0.99999994)));
+}
+
 @compute @workgroup_size(${GROUP})
 fn light(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= params.sliceCount) { return; }
   let nth = params.sliceStart + id.x;
   let round = params.firstRound + nth / aim.paths;
   let key = pixelKey(params.seed ^ 0x6c696768u, params.frame, nth % aim.paths);
-  // What the path is made of is drawn from one sequence (random) for all the paths of all rounds, the path's number
-  // in it its index: the paths of a round, and the rounds, fill the lamps and the directions evenly. By dimension:
-  // the point on the lamp or the direction from a point (0, 1), the lamp (2), the ball (3; from an emitting
-  // triangle 6), the direction from an emitting triangle (4, 5); then at each link a direction (+ 0, 1), the lobe
-  // (+ 2), whether the path goes on (+ 3), a point on the lens (+ 4, 5), the wavelength (+ 6) and where the fog
-  // scatters the path before it (+ 7; from there a direction + 0, 1). The numbers are
-  // 32 bits: each block of rounds that fills them draws from a sequence of its own.
+  // What the path is made of, but where it is aimed (aimNumbers), is drawn from one sequence (random) for all the
+  // paths of all rounds, the path's number in it its index: the paths of a round, and the rounds, fill the lamps
+  // evenly. By dimension: the point on an emitting triangle (0, 1), the lamp (2), the direction in a sun's disc or
+  // from the sky's picture (4, 5); then at each link a direction (+ 0, 1), the lobe (+ 2), whether the path goes on
+  // (+ 3), a point on the lens (+ 4, 5), the wavelength (+ 6) and where the fog scatters the path before it (+ 7;
+  // from there a direction + 0, 1). The numbers are 32 bits: each block of rounds that fills them draws from a
+  // sequence of its own.
   let block = 0xffffffffu / aim.paths;
   let sequence = pixelKey(params.seed ^ 0x6c696768u, params.frame, NONE - round / block);
   let sample = round % block * aim.paths + nth % aim.paths;
+  let aimAt = aimNumbers(nth % aim.paths, round, sequence);
   cutoffs = 0u;
 
   // A lamp: a light without a size, the environment map's picture where it is one (SKY_LAMP_PEAK), or where those
@@ -237,8 +264,6 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
   let total = trianglePower + pointPower + skyPower;
   if (!(total > 0.0)) { return; }
   let u = random(sequence, sample, 2u) * total;
-  let u1 = random(sequence, sample, 0u);
-  let u2 = random(sequence, sample, 1u);
   var origin: vec3f;
   var direction: vec3f;
   var beta: vec3f;
@@ -270,7 +295,7 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
       // its own disc (4, 5), its paths weighed by the density they are made with, as an emitting triangle's
       direction = axis.xyz;
       if (cone.x > 0.0) { direction = -sunPoint(-axis.xyz, cone.x, random(sequence, sample, 4u), random(sequence, sample, 5u)); }
-      let line = acrossBalls(direction, random(sequence, sample, 3u), u1, u2);
+      let line = acrossBalls(direction, aimAt.x, aimAt.y, aimAt.z);
       origin = line.xyz;
       beta = color * line.w;
       if (cone.x > 0.0) {
@@ -280,7 +305,7 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
       }
     } else {
       origin = ${vec3f('lb', PUNCTUAL.position)};
-      let aimed = aimFrom(origin, random(sequence, sample, 3u), u1, u2);
+      let aimed = aimFrom(origin, aimAt.x, aimAt.y, aimAt.z);
       direction = aimed.direction;
       let cosine = dot(direction, axis.xyz);
       var share = aimed.solid;
@@ -294,7 +319,7 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
     let picked = skySample(sky, random(sequence, sample, 4u), random(sequence, sample, 5u));
     if (!(picked.w > 0.0)) { return; }
     direction = -fromSky(picked.xyz);
-    let line = acrossBalls(direction, random(sequence, sample, 3u), u1, u2);
+    let line = acrossBalls(direction, aimAt.x, aimAt.y, aimAt.z);
     origin = line.xyz;
     let chance = picked.w * skyPower / total;
     density = chance / line.w;
@@ -305,11 +330,12 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
     let lb = lampPick(chance);
     let le1 = ${vec3f('lb', EMITTER.edge1)};
     let le2 = ${vec3f('lb', EMITTER.edge2)};
-    let su = sqrt(u1);
+    let su = sqrt(random(sequence, sample, 0u));
+    let u2 = random(sequence, sample, 1u);
     let material = ${u32('lb', EMITTER.material)} >> 2u;
     let radiance = lampAt(material, ${u32('lb', EMITTER.triangle)}, su * (1.0 - u2), su * u2);
     let on = ${vec3f('lb', EMITTER.corner)} + le1 * (su * (1.0 - u2)) + le2 * (su * u2);
-    let aimed = aimFrom(on, random(sequence, sample, 6u), random(sequence, sample, 4u), random(sequence, sample, 5u));
+    let aimed = aimFrom(on, aimAt.x, aimAt.y, aimAt.z);
     direction = aimed.direction;
     let n = normalize(cross(le1, le2));
     let cosine = dot(n, direction);

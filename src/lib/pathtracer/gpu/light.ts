@@ -53,7 +53,7 @@ const JUDGED_PIXELS = 1 << 17;
  * How many samples of the eye's paths alone a sample with the kernel takes the time of (measured:
  * scripts/pathtracer/scoreboard.md)
  */
-const LIGHT_COST = 4;
+const LIGHT_COST = 3;
 /**
  * What the two halves overstate the kernel's spread by, against the other kind's. The halves are of one sequence,
  * whose samples fall where the ones before left room, so the halves lie further apart than two renders do, and

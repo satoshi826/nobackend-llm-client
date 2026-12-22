@@ -1,7 +1,7 @@
 // The animation part of the saved format (gltf.ts says the rest), loaded only for a file or a scene that has one.
 //
-// Each clip is a glTF animation of that name. An object's translation, rotation and scale are its node's channels, as
-// any glTF reader plays them: times in seconds, LINEAR (a rotation by the shortest turn), STEP or CUBICSPLINE. The
+// Each clip is a glTF animation of that name. An object's translation, rotation, scale and morph weights are its node's
+// channels, as any glTF reader plays them: times in seconds, LINEAR (a rotation by the shortest turn), STEP or CUBICSPLINE. The
 // shot camera's values are the animation's extras, which only this editor reads:
 //   length: seconds, the clip's end (else its last key's time)
 //   camera: { position | target | fovY | fStop | focusDistance: { interpolation: 'linear' | 'step', keys: [{ time, value }] } }
@@ -10,25 +10,26 @@
 // sampled at every frame, which this editor does not read back when the extras are there. A file without them whose
 // camera node (at the top of the scene) is animated has that motion read as the camera's position and target keys.
 // The scene's extras `animation: { fps, active }` give the frame rate (24 where missing) and the clip shown.
-// glTF-Transform 4.5 and three.js r187 read and write no KHR_animation_pointer, so nothing here uses it.
+// What else a file animates (by KHR_animation_pointer a material or a light, the sun's node, what hangs under the
+// camera) is a clip's `others`: when its keys are, for the timeline to show. It is kept on its channels as it is.
 import { Node, type Accessor, type Animation, type Document, type GLTF } from '@gltf-transform/core';
 import { fieldsOf, finiteOf, isOneOf, listOf } from '../parse';
 import { activeClip, isObjectTarget, pose, valueAt } from './animation';
-import { CAMERA_PATHS, EMPTY_ANIMATION, type AnimationState, type CameraPath, type CameraState, type Clip, type Interpolation, type Key, type ObjectPath, type SceneState, type Track } from './model';
+import { pointed } from './gltf-keep';
+import { CAMERA_PATHS, EMPTY_ANIMATION, OBJECT_PATHS, type AnimationState, type CameraPath, type CameraState, type Clip, type Interpolation, type Key, type ObjectPath, type OtherTrack, type SceneState, type Track } from './model';
 
-const PATHS: readonly ObjectPath[] = ['translation', 'rotation', 'scale'];
-const isObjectPath = (p: unknown): p is ObjectPath => isOneOf(PATHS, p);
+const isObjectPath = (p: unknown): p is ObjectPath => isOneOf(OBJECT_PATHS, p);
 
 const INTERPOLATION: Record<GLTF.AnimationSamplerInterpolation, Interpolation> = { LINEAR: 'linear', STEP: 'step', CUBICSPLINE: 'cubic' };
 const SAMPLER: Record<Interpolation, GLTF.AnimationSamplerInterpolation> = { linear: 'LINEAR', step: 'STEP', cubic: 'CUBICSPLINE' };
 
-const element = (a: Accessor, i: number): number[] => a.getElement(i, []);
-
-/** Keys from a sampler's times and values; empty where they do not fit together */
-function keysOf(input: Accessor, output: Accessor, interpolation: Interpolation): Key[] {
+/** Keys from a sampler's times and values; empty where they do not fit together. Weights are numbers in a row, each key's of every target */
+function keysOf(input: Accessor, output: Accessor, interpolation: Interpolation, path: ObjectPath): Key[] {
   const n = input.getCount();
   const cubic = interpolation === 'cubic';
-  if (output.getCount() !== (cubic ? n * 3 : n)) return [];
+  const wide = path === 'weights' ? output.getCount() / (cubic ? n * 3 : n) : 1;
+  if (!Number.isInteger(wide) || wide < 1 || output.getCount() !== (cubic ? n * 3 : n) * wide) return [];
+  const element = (a: Accessor, i: number): number[] => (path === 'weights' ? Array.from({ length: wide }, (_, k) => a.getElement(i * wide + k, [])[0] ?? 0) : a.getElement(i, []));
   const keys: Key[] = [];
   for (let i = 0; i < n; i++) {
     const time = input.getScalar(i);
@@ -90,14 +91,18 @@ export interface AnimationReading {
   camera?: { node: Node; reach: number };
 }
 
+/** What a clip is called: a file's animation, by its place where it has no name */
+const nameOf = (animation: Animation, place: number): string => animation.getName() || `Animation ${place + 1}`;
+
 /** The file's animations in the editor's terms, with the scene's extras `animation` */
 export function readAnimation(doc: Document, sceneExtras: unknown, reading: AnimationReading): AnimationState {
   const settings = fieldsOf(sceneExtras);
   const fps = finiteOf(settings.fps);
   const clips: Clip[] = [];
-  for (const animation of doc.getRoot().listAnimations()) {
+  for (const [place, animation] of doc.getRoot().listAnimations().entries()) {
     const extras = animation.getExtras();
     const tracks: Track[] = [];
+    const others: OtherTrack[] = [];
     const cameraNode: Partial<Record<'translation' | 'rotation', Track>> = {};
     for (const channel of animation.listChannels()) {
       const node = channel.getTargetNode();
@@ -105,14 +110,18 @@ export function readAnimation(doc: Document, sceneExtras: unknown, reading: Anim
       const sampler = channel.getSampler();
       const input = sampler?.getInput();
       const output = sampler?.getOutput();
-      if (!node || !isObjectPath(path) || !sampler || !input || !output) continue;
+      if (!sampler || !input || !output) continue;
       const interpolation = INTERPOLATION[sampler.getInterpolation()];
-      const keys = keysOf(input, output, interpolation);
-      if (keys.length === 0) continue;
-      const object = reading.objectOf(node);
-      if (object) tracks.push({ target: { object, path }, interpolation, keys });
+      const keys = node && isObjectPath(path) ? keysOf(input, output, interpolation, path) : [];
+      const object = node ? reading.objectOf(node) : undefined;
+      if (object && isObjectPath(path) && keys.length > 0) tracks.push({ target: { object, path }, interpolation, keys });
       // Read as the motion of a node with no id: only valueAt reads these, which turns a rotation by the shortest turn
-      else if (node === reading.camera?.node && path !== 'scale') cameraNode[path] = { target: { object: '', path }, interpolation, keys };
+      else if (node && node === reading.camera?.node && (path === 'translation' || path === 'rotation') && keys.length > 0) cameraNode[path] = { target: { object: '', path }, interpolation, keys };
+      else {
+        const at = pointed(channel);
+        const of = node ?? at?.of;
+        others.push({ of: of?.getName() ?? '', path: at?.path || String(path ?? ''), interpolation, times: Array.from({ length: input.getCount() }, (_, i) => input.getScalar(i)) });
+      }
     }
     const camera = fieldsOf(extras.camera);
     const written = CAMERA_PATHS.flatMap((p) => {
@@ -121,10 +130,12 @@ export function readAnimation(doc: Document, sceneExtras: unknown, reading: Anim
     });
     if (written.length > 0) tracks.push(...written);
     else if (reading.camera && !reading.camera.node.listParents().some((p) => p instanceof Node)) tracks.push(...cameraFromNode(reading.camera.node, cameraNode, reading.camera.reach));
-    if (tracks.length === 0) continue;
-    const last = Math.max(...tracks.flatMap((t) => t.keys.map((k) => k.time)));
+    // Under another node, its own motion is not the camera's in the world
+    else others.push(...Object.entries(cameraNode).map(([path, t]) => ({ of: reading.camera?.node.getName() ?? '', path, interpolation: t.interpolation, times: t.keys.map((k) => k.time) })));
+    if (tracks.length === 0 && others.length === 0) continue;
+    const last = Math.max(0, ...tracks.flatMap((t) => t.keys.map((k) => k.time)), ...others.flatMap((t) => t.times));
     const length = finiteOf(extras.length);
-    clips.push({ name: animation.getName() || `Animation ${clips.length + 1}`, length: length && length > 0 ? length : last > 0 ? last : 1, tracks });
+    clips.push({ name: nameOf(animation, place), length: length && length > 0 ? length : last > 0 ? last : 1, tracks, others });
   }
   const active = finiteOf(settings.active);
   return {
@@ -149,16 +160,16 @@ export function writeAnimation(doc: Document, state: SceneState, writing: Animat
   const buffer = doc.getRoot().listBuffers()[0] ?? doc.createBuffer();
   const accessor = (array: number[], type: GLTF.AccessorType) => doc.createAccessor().setBuffer(buffer).setType(type).setArray(new Float32Array(array));
   const written: Clip[] = [];
-  const free = [...writing.own];
+  const free = writing.own.map((animation, i) => ({ animation, name: nameOf(animation, i) }));
   state.animation.clips.forEach((clip) => {
-    const at = free.findIndex((a) => a.getName() === clip.name);
-    const animation = free.splice(at, at < 0 ? 0 : 1)[0] ?? doc.createAnimation(clip.name);
+    const at = free.findIndex((a) => a.name === clip.name);
+    const animation = free.splice(at, at < 0 ? 0 : 1)[0]?.animation ?? doc.createAnimation(clip.name);
     const channel = (node: Node, path: ObjectPath, track: Pick<Track, 'interpolation' | 'keys'>) => {
       const values = track.keys.flatMap((k) => (track.interpolation === 'cubic' ? [...(k.tangents?.in ?? k.value.map(() => 0)), ...k.value, ...(k.tangents?.out ?? k.value.map(() => 0))] : [...k.value]));
       const sampler = doc
         .createAnimationSampler()
         .setInput(accessor(track.keys.map((k) => k.time), 'SCALAR'))
-        .setOutput(accessor(values, path === 'rotation' ? 'VEC4' : 'VEC3'))
+        .setOutput(accessor(values, path === 'rotation' ? 'VEC4' : path === 'weights' ? 'SCALAR' : 'VEC3'))
         .setInterpolation(SAMPLER[track.interpolation]);
       animation.addSampler(sampler).addChannel(doc.createAnimationChannel().setTargetNode(node).setTargetPath(path).setSampler(sampler));
     };

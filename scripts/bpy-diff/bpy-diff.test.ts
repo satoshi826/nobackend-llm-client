@@ -20,12 +20,14 @@ function scripts(dir: string): string[] {
 }
 
 test('this bpy against Blender 5.3', async () => {
-  const report: { script: string; result: string; details: string[] }[] = [];
+  const report: { script: string; result: string; seconds: number; details: string[] }[] = [];
   for (const file of scripts(DIR)) {
     const name = relative(DIR, file);
     if (ONLY && !name.includes(ONLY)) continue;
     const src = readFileSync(file, 'utf8');
+    const start = performance.now();
     const ours = await runOurs(src);
+    const seconds = (performance.now() - start) / 1000;
     const blender = runBlender([...new Set([...ours.files.keys(), ...written(src)])], file);
     let result: string;
     let details: string[] = [];
@@ -42,19 +44,21 @@ test('this bpy against Blender 5.3', async () => {
       details = [blender.error];
     } else {
       const diffs: string[] = [];
+      // The stated departure: without a mode ours writes COMPAT, Blender SPEC
+      const asCompat = !src.includes('export_import_convert_lighting_mode');
       const sidecar = (files: Map<string, Uint8Array>, path: string) => files.get(path.replace(/\.gltf$/, '.bin'));
       for (const [path, b] of blender.files) {
         if (path.endsWith('.bin')) continue;
         const o = ours.files.get(path);
         if (!o) diffs.push(`${path}: not written by ours`);
-        else diffs.push(...compareGltf(parseGltf(b, sidecar(blender.files, path)), parseGltf(o, sidecar(ours.files, path))).map((d) => `${path.replace(/^.*\//, '')}: ${d}`));
+        else diffs.push(...compareGltf(parseGltf(b, sidecar(blender.files, path), asCompat), parseGltf(o, sidecar(ours.files, path))).map((d) => `${path.replace(/^.*\//, '')}: ${d}`));
       }
       if (!blender.files.size) diffs.push('blender wrote no file');
       result = !diffs.length ? 'match' : diffs.every((d) => d.includes(SAME_SURFACE)) ? 'same surface' : 'differs';
       details = diffs;
     }
-    report.push({ script: name, result, details });
-    console.log(`${result.padEnd(14)} ${name}  ${details[0] ?? ''}`);
+    report.push({ script: name, result, seconds, details });
+    console.log(`${result.padEnd(14)} ${name} ${seconds.toFixed(1)}s  ${details[0] ?? ''}`);
   }
   const count = (r: string) => report.filter((x) => x.result === r).length;
   console.log(`\nmatch ${count('match')}, same surface ${count('same surface')}, differs ${count('differs')}, ours failed ${count('ours failed')}, blender failed ${count('blender failed')} of ${report.length}`);

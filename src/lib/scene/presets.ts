@@ -1,6 +1,7 @@
 // Material presets: a few looks set in one press. A preset sets every value the editor changes back to glTF's
 // default, then its own; the material's name stays, and its colour too unless the preset has one of its own (a
-// metal's colour is what it reflects). Textures stay: the values multiply them.
+// metal's colour is what it reflects). Textures stay: the values multiply them. So does what goes with the mesh or
+// with a texture's alpha rather than with the look: what the opacity does, and whether the back is seen.
 import type { MaterialValues, Vec3 } from './model';
 
 /** glTF's defaults for every value but the name */
@@ -31,7 +32,14 @@ export const MATERIAL_DEFAULTS: Omit<MaterialValues, 'name'> = {
   scatterColor: [1, 1, 1],
   scatterAnisotropy: 0,
   emissive: [0, 0, 0],
-  emissiveStrength: 1
+  emissiveStrength: 1,
+  opacity: 1,
+  alphaMode: 'opaque',
+  alphaCutoff: 0.5,
+  doubleSided: false,
+  unlit: false,
+  textures: [],
+  facts: []
 };
 
 export const PRESETS = [
@@ -97,11 +105,15 @@ const VALUES: Record<Preset, Partial<Omit<MaterialValues, 'name'>>> = {
 
 /** The material with a preset's look */
 export function applyPreset(material: MaterialValues, preset: Preset): MaterialValues {
-  return { ...MATERIAL_DEFAULTS, name: material.name, baseColor: material.baseColor, ...VALUES[preset] };
+  const { name, baseColor, alphaMode, alphaCutoff, doubleSided, textures, facts } = material;
+  return { ...MATERIAL_DEFAULTS, name, baseColor, alphaMode, alphaCutoff, doubleSided, textures, facts, ...VALUES[preset] };
 }
 
-/** Every number of a material's values, in one order (a file holds them as 32-bit floats) */
-const numbers = (m: MaterialValues): number[] => Object.values({ ...MATERIAL_DEFAULTS, ...m, name: 0 }).flat();
+/** Every number of a material's look, in one order (a file holds them as 32-bit floats) */
+const numbers = (m: MaterialValues): number[] =>
+  Object.values({ ...MATERIAL_DEFAULTS, ...m, unlit: Number(m.unlit) })
+    .flat()
+    .filter((v) => typeof v === 'number');
 
 /** The preset whose look the material has now, if any */
 export function presetOf(material: MaterialValues): Preset | undefined {

@@ -10,7 +10,9 @@
 //
 // Saving changes only what was changed in the editor since the file was read. What a file does not say has a value in
 // the editor (EMPTY_SCENE's; the camera frames the model), which goes into the file once the user changes it; what it
-// says stays as it was written: names, order, extras, and the nodes that are no objects of the editor.
+// says stays as it was written: names, order, extras, the nodes that are no objects of the editor, the file's other
+// scenes, what it holds unused, and extensions nobody here knows (gltf-keep.ts). What it says that the editor has no
+// value for is shown as it is written (gltf-facts.ts).
 //
 // Camera: the first node (depth first) holding a perspective camera is the editor's camera, not an object (nor is
 // anything under it). It keeps its node, name and place; one the file did not have is written first among the scene's
@@ -25,7 +27,7 @@
 // light shines down its node's -Z, so the direction towards the sun is the node's world +Z: elevation is asin(y) and
 // azimuth atan2(x, z) of it, in degrees (sunDirection in model.ts is the inverse). Intensity and colour are the
 // light's; the light's extras `angularDiameter` (degrees) is the width of the disc, 0.53 where missing. Other
-// lights stay on their nodes, which are ordinary objects. A sun that is off has no node: the scene's extras `sun`
+// lights, and other cameras, are values of the objects that hold them. A sun that is off has no node: the scene's extras `sun`
 // hold its values, and no light is read as the sun.
 //
 // The scene's extras:
@@ -39,7 +41,10 @@
 // Materials: pbrMetallicRoughness and emissiveFactor, and KHR_materials_transmission, _ior, _volume (thickness,
 // attenuation; glTF's infinite distance is 0 here), _dispersion, _clearcoat, _sheen, _specular, _anisotropy,
 // _iridescence (the film's thickness is its maximum, which it has without a texture), _diffuse_transmission, the
-// draft _scatter (scatter.ts) and _emissive_strength.
+// draft _scatter (scatter.ts), _emissive_strength and _unlit; alphaMode, alphaCutoff, doubleSided, and the base
+// colour's alpha as the opacity.
+//
+// Objects also hold their morph targets' weights (the node's own, else its mesh's) and KHR_node_visibility.
 //
 // Animation: gltf-animation.ts. The camera's extras `focusOn` is the index of the node the focus follows (an object):
 // the plane kept sharp goes through the middle of its box, wherever it and the camera are.
@@ -55,6 +60,7 @@ import {
   type Animation,
   type Camera,
   type GLTF,
+  type JSONDocument,
   type Property
 } from '@gltf-transform/core';
 import {
@@ -70,18 +76,23 @@ import {
   KHRMaterialsSheen,
   KHRMaterialsSpecular,
   KHRMaterialsTransmission,
+  KHRMaterialsUnlit,
   KHRMaterialsVolume,
+  KHRNodeVisibility,
   type Anisotropy,
   type Clearcoat,
   type DiffuseTransmission,
   type Dispersion,
   type EmissiveStrength,
   type IOR,
+  type InstancedMesh,
   type Iridescence,
   type Light,
   type Sheen,
   type Specular,
   type Transmission,
+  type Unlit,
+  type Visibility,
   type Volume
 } from '@gltf-transform/extensions';
 import { fieldsOf, finiteOf, isOneOf, isRecord, listOf, stringOf } from '../parse';
@@ -99,6 +110,10 @@ import {
   type BackgroundState,
   type CameraState,
   type EnvironmentState,
+  type FileFacts,
+  type GeometryFact,
+  type LensValues,
+  type LightValues,
   type MaterialValues,
   type Quat,
   type RenderSettings,
@@ -107,6 +122,8 @@ import {
   type SunState,
   type Vec3
 } from './model';
+import { readFacts } from './gltf-facts';
+import { KeptParts, dropPointless, extensionNames, isEndless, keep, restore, setEndless } from './gltf-keep';
 import { same } from './merge';
 import { MATERIAL_DEFAULTS } from './presets';
 import { copyInto, dropUnused } from './parts';
@@ -132,16 +149,34 @@ export interface ReadModel {
   settings: LightSettings & Partial<Pick<SceneState, 'camera'>>;
   /** Box of the model's meshes in world space (for framing it); null when it has none */
   bounds: { min: Vec3; max: Vec3 } | null;
+  /** The nodes that are the editor's camera and sun, by the ids they would have as objects */
+  fixed: { camera?: string; sun?: string };
+  /** What the file sets beside its objects and materials */
+  file: FileFacts;
   /** The file's animations, where it has any (its camera's tracks among them) */
   animation?: AnimationState;
 }
 
-/** Reads and writes in memory: a .gltf's resources arrive with it, so nothing is fetched */
+const EXTENSIONS = [...ALL_EXTENSIONS, KHRMaterialsScatter];
+const KNOWN = new Set(EXTENSIONS.map((e) => e.EXTENSION_NAME));
+
+/** Reads and writes in memory (a .gltf's resources arrive with it, so nothing is fetched), with what glTF-Transform leaves out */
 class MemoryIO extends PlatformIO {
   constructor() {
     super();
     this.setLogger(new Logger(Logger.Verbosity.SILENT));
-    this.registerExtensions([...ALL_EXTENSIONS, KHRMaterialsScatter]);
+    this.registerExtensions([...EXTENSIONS, KeptParts]);
+  }
+  override async readJSON(file: JSONDocument): Promise<Document> {
+    // An extension used and not listed is read too; one unknown is no reason to refuse the file
+    const named = [...extensionNames(file.json)].filter((n) => KNOWN.has(n));
+    const json: GLTF.IGLTF = { ...file.json, extensionsUsed: [...new Set([...(file.json.extensionsUsed ?? []), ...named])], extensionsRequired: (file.json.extensionsRequired ?? []).filter((n) => KNOWN.has(n)) };
+    const doc = await super.readJSON({ ...file, json });
+    keep(doc, file.json, KNOWN);
+    return doc;
+  }
+  override async writeJSON(doc: Document, options?: Parameters<PlatformIO['writeJSON']>[1]): Promise<JSONDocument> {
+    return restore(doc, await super.writeJSON(doc, options));
   }
   protected readURI(uri: string): Promise<never> {
     return Promise.reject(new Error(`${uri} is not among the picked files`));
@@ -263,7 +298,10 @@ function readSunOff(v: unknown): SunState | undefined {
   };
 }
 
-function readMaterial(material: Material, index: number): MaterialValues {
+const ALPHA_MODE: Record<GLTF.MaterialAlphaMode, MaterialValues['alphaMode']> = { OPAQUE: 'opaque', MASK: 'mask', BLEND: 'blend' };
+const ALPHA: Record<MaterialValues['alphaMode'], GLTF.MaterialAlphaMode> = { opaque: 'OPAQUE', mask: 'MASK', blend: 'BLEND' };
+
+function readMaterial(material: Material, index: number): Omit<MaterialValues, 'textures' | 'facts'> {
   const d = MATERIAL_DEFAULTS;
   const [r, g, b] = material.getBaseColorFactor();
   const transmission = material.getExtension<Transmission>(KHRMaterialsTransmission.EXTENSION_NAME);
@@ -307,7 +345,12 @@ function readMaterial(material: Material, index: number): MaterialValues {
     scatterColor: scatter ? scatter.getColor() : d.scatterColor,
     scatterAnisotropy: scatter?.getAnisotropy() ?? d.scatterAnisotropy,
     emissive: material.getEmissiveFactor(),
-    emissiveStrength: emissiveStrength?.getEmissiveStrength() ?? d.emissiveStrength
+    emissiveStrength: emissiveStrength?.getEmissiveStrength() ?? d.emissiveStrength,
+    opacity: material.getAlpha(),
+    alphaMode: ALPHA_MODE[material.getAlphaMode()],
+    alphaCutoff: material.getAlphaCutoff(),
+    doubleSided: material.getDoubleSided(),
+    unlit: material.getExtension(KHRMaterialsUnlit.EXTENSION_NAME) !== null
   };
 }
 
@@ -358,9 +401,67 @@ async function readDocument(main: PickedFile, files: readonly PickedFile[]): Pro
   return parsed(io.readJSON({ json, resources }), main.name);
 }
 
+const lightOf = (n: Node): Light | null => n.getExtension<Light>(KHRLightsPunctual.EXTENSION_NAME);
+
+function readLight(n: Node): LightValues | null {
+  const light = lightOf(n);
+  return (
+    light && {
+      kind: light.getType(),
+      color: light.getColor(),
+      intensity: light.getIntensity(),
+      range: light.getRange() ?? 0,
+      innerCone: light.getInnerConeAngle() * DEG,
+      outerCone: light.getOuterConeAngle() * DEG
+    }
+  );
+}
+
+function readLens(n: Node): LensValues | null {
+  const camera = n.getCamera();
+  if (!camera) return null;
+  const [near, far] = [camera.getZNear(), camera.getZFar()];
+  return camera.getType() === 'perspective'
+    ? { kind: 'perspective', fovY: camera.getYFov() * DEG, near, far: isEndless(camera) ? 0 : far }
+    : { kind: 'orthographic', halfWidth: camera.getXMag(), halfHeight: camera.getYMag(), near, far };
+}
+
+/** How many morph targets a node's mesh has, and how much of each */
+function weightsOf(n: Node): number[] {
+  const mesh = n.getMesh();
+  const count = Math.max(0, ...(mesh?.listPrimitives() ?? []).map((p) => p.listTargets().length));
+  const set = n.getWeights().length > 0 ? n.getWeights() : (mesh?.getWeights() ?? []);
+  return Array.from({ length: count }, (_, i) => set[i] ?? 0);
+}
+
+const isVisible = (n: Node): boolean => n.getExtension<Visibility>(KHRNodeVisibility.EXTENSION_NAME)?.getVisible() ?? true;
+
+function readGeometry(n: Node): GeometryFact | null {
+  const mesh = n.getMesh();
+  if (!mesh) return null;
+  const parts = mesh.listPrimitives();
+  const modes = parts.map((p) => p.getMode());
+  const semantics = parts.map((p) => p.listSemantics());
+  const triangles = parts.map((p, i) => {
+    const count = p.getIndices()?.getCount() ?? p.getAttribute('POSITION')?.getCount() ?? 0;
+    return modes[i] === 4 ? Math.floor(count / 3) : modes[i] === 5 || modes[i] === 6 ? Math.max(0, count - 2) : 0;
+  });
+  const copies = n.getExtension<InstancedMesh>('EXT_mesh_gpu_instancing')?.listAttributes()[0]?.getCount() ?? 0;
+  return {
+    name: mesh.getName(),
+    vertices: [...new Set(parts.map((p) => p.getAttribute('POSITION')))].reduce((sum, a) => sum + (a?.getCount() ?? 0), 0),
+    triangles: triangles.reduce((sum, t) => sum + t, 0),
+    lines: modes.some((m) => m >= 1 && m <= 3),
+    points: modes.includes(0),
+    uvSets: Math.max(0, ...semantics.map((s) => s.filter((x) => x.startsWith('TEXCOORD_')).length)),
+    colors: semantics.some((s) => s.includes('COLOR_0')),
+    instances: copies
+  };
+}
+
 /** The node's light, if it is directional: one the sun is read from */
 const sunOf = (n: Node): Light | undefined => {
-  const light = n.getExtension<Light>(KHRLightsPunctual.EXTENSION_NAME);
+  const light = lightOf(n);
   return light?.getType() === 'directional' ? light : undefined;
 };
 const cameraOf = (n: Node): Camera | undefined => (n.getCamera()?.getType() === 'perspective' ? (n.getCamera() ?? undefined) : undefined);
@@ -430,6 +531,12 @@ export async function readModel(files: PickedFile[], assetId: string): Promise<R
   const top = scene ? scene.listChildren() : [];
   const { camera: cameraNode, sun: sunNode } = settingNodes(scene);
 
+  // Its facts are read from the file as it is kept, whose indices are the document's
+  const asset = await io.writeBinary(oneBuffer(doc));
+  const sceneAt = scene ? root.listScenes().indexOf(scene) : -1;
+  const at = (n: Node | undefined) => (n ? (nodeIndex.get(n) ?? -1) : -1);
+  const facts = readFacts(doc, (await io.binaryToJSON(asset)).json, { scene: sceneAt, camera: at(cameraNode), sun: at(sunNode) });
+
   const objects: Record<string, SceneObject> = {};
   const min: [number, number, number] = [Infinity, Infinity, Infinity];
   const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
@@ -455,6 +562,13 @@ export async function readModel(files: PickedFile[], assetId: string): Promise<R
   const idOf = (node: Node): string => `${assetId}/n${nodeIndex.get(node) ?? 0}`;
   // A camera or a sun is a setting; what hangs under one goes with it
   const isObject = (node: Node): boolean => node !== cameraNode && node !== sunNode;
+  const inScene = new Set<Node>();
+  const reach = (node: Node) => {
+    if (!isObject(node)) return;
+    inScene.add(node);
+    node.listChildren().forEach(reach);
+  };
+  top.forEach(reach);
   const take = (node: Node, parent: string | null): string[] => {
     if (!isObject(node)) return [];
     const i = nodeIndex.get(node) ?? 0;
@@ -467,6 +581,8 @@ export async function readModel(files: PickedFile[], assetId: string): Promise<R
     }
     grow(node);
     const kids = node.listChildren().filter(isObject);
+    const skin = node.getSkin();
+    const weights = weightsOf(node);
     objects[id] = {
       name: node.getName() || mesh?.getName() || `Object ${i + 1}`,
       parent,
@@ -475,7 +591,15 @@ export async function readModel(files: PickedFile[], assetId: string): Promise<R
       rotation: node.getRotation(),
       scale: node.getScale(),
       materials: [...used].map((m) => `${assetId}/m${materialIndex.get(m) ?? 0}`),
-      mesh: mesh !== null
+      mesh: mesh !== null,
+      visible: isVisible(node),
+      light: readLight(node),
+      lens: readLens(node),
+      weights,
+      morphs: weights.map((_, i) => stringOf(listOf(mesh?.getExtras().targetNames)[i]) ?? String(i)),
+      skin: skin && { name: skin.getName(), joints: skin.listJoints().map((j) => (inScene.has(j) ? idOf(j) : j.getName())) },
+      geometry: readGeometry(node),
+      facts: facts.object(i)
     };
     kids.forEach((c) => take(c, id));
     return [id];
@@ -522,10 +646,12 @@ export async function readModel(files: PickedFile[], assetId: string): Promise<R
     : undefined;
 
   return {
-    asset: await io.writeBinary(oneBuffer(doc)),
+    asset,
     objects,
     roots,
-    materials: Object.fromEntries(materialList.map((m, i) => [`${assetId}/m${i}`, readMaterial(m, i)])),
+    materials: Object.fromEntries(materialList.map((m, i) => [`${assetId}/m${i}`, { ...readMaterial(m, i), ...facts.material(i) }])),
+    file: facts.file,
+    fixed: { ...(cameraNode ? { camera: idOf(cameraNode) } : {}), ...(sunNode ? { sun: idOf(sunNode) } : {}) },
     settings,
     bounds,
     ...(animation && animation.clips.length > 0 ? { animation } : {})
@@ -556,7 +682,10 @@ function applyMaterial(doc: Document, material: Material, v: MaterialValues): vo
   const d = MATERIAL_DEFAULTS;
   material
     .setName(v.name)
-    .setBaseColorFactor([v.baseColor[0], v.baseColor[1], v.baseColor[2], material.getBaseColorFactor()[3]])
+    .setBaseColorFactor([v.baseColor[0], v.baseColor[1], v.baseColor[2], v.opacity])
+    .setAlphaMode(ALPHA[v.alphaMode])
+    .setAlphaCutoff(v.alphaCutoff)
+    .setDoubleSided(v.doubleSided)
     .setMetallicFactor(v.metallic)
     .setRoughnessFactor(v.roughness)
     .setEmissiveFactor(mutable(v.emissive));
@@ -631,8 +760,33 @@ function applyMaterial(doc: Document, material: Material, v: MaterialValues): vo
   extension(material, KHRMaterialsEmissiveStrength.EXTENSION_NAME, v.emissiveStrength !== d.emissiveStrength, () =>
     doc.createExtension(KHRMaterialsEmissiveStrength).createEmissiveStrength()
   )?.setEmissiveStrength(v.emissiveStrength);
+  if (v.unlit !== (material.getExtension<Unlit>(KHRMaterialsUnlit.EXTENSION_NAME) !== null))
+    material.setExtension(KHRMaterialsUnlit.EXTENSION_NAME, v.unlit ? doc.createExtension(KHRMaterialsUnlit).createUnlit() : null);
 }
 
+/** What an object holds beside its place, where it differs from what its node says */
+function applyObject(doc: Document, node: Node, { light, lens, weights, visible }: SceneObject): void {
+  const has = lightOf(node);
+  if (has && light && !same(light, readLight(node))) {
+    owned(has, (l) => node.setExtension(KHRLightsPunctual.EXTENSION_NAME, l))
+      .setColor(mutable(light.color))
+      .setIntensity(light.intensity)
+      .setRange(light.range > 0 ? light.range : null)
+      .setInnerConeAngle(light.innerCone / DEG)
+      .setOuterConeAngle(light.outerCone / DEG);
+  }
+  const camera = node.getCamera();
+  if (camera && lens && !same(lens, readLens(node))) {
+    const own = owned(camera, (c) => node.setCamera(c)).setZNear(lens.near);
+    if (lens.kind === 'perspective') {
+      setEndless(doc, own, lens.far === 0);
+      own.setYFov(lens.fovY / DEG);
+      if (lens.far > 0) own.setZFar(lens.far);
+    } else own.setZFar(lens.far).setXMag(lens.halfWidth).setYMag(lens.halfHeight);
+  }
+  if (!same(weights, weightsOf(node))) node.setWeights([...weights]);
+  if (visible !== isVisible(node)) node.setExtension(KHRNodeVisibility.EXTENSION_NAME, doc.createExtension(KHRNodeVisibility).createVisibility().setVisible(visible));
+}
 
 /** A camera node's translation and rotation for a camera: it looks down its -Z at the target */
 function cameraTRS(camera: Pick<CameraState, 'position' | 'target'>): Pose {
@@ -730,6 +884,8 @@ async function sceneDocument(state: SceneState, assets: ReadonlyMap<string, Uint
   const materials = new Map<string, Material>();
   /** The file's own scene and animations */
   let own: Scene | undefined;
+  /** Its nodes outside that scene, and what it holds unused */
+  const spare = new Set<Property>();
   const ownAnimations = new Set<Animation>();
   for (const asset of state.assets) {
     const bytes = assets.get(asset);
@@ -749,6 +905,15 @@ async function sceneDocument(state: SceneState, assets: ReadonlyMap<string, Uint
     const from = mainScene(source);
     const copy = from && counterpart.get(from);
     if (copy instanceof Scene) own = copy;
+    const inScene = new Set<Node>();
+    own?.traverse((n) => inScene.add(n));
+    root.listNodes().forEach((n) => !inScene.has(n) && spare.add(n));
+    for (const p of counterpart.values()) if (p !== root && !(p instanceof Node) && p.listParents().every((q) => q === root)) spare.add(p);
+    root.listScenes().forEach((s) => spare.add(s));
+    for (const extension of source.getRoot().listExtensions()) {
+      const part = counterpart.get(extension);
+      if (part instanceof ExtensionProperty) root.setExtension(part.extensionName, part);
+    }
     root.listAnimations().forEach((a) => !before.has(a) && ownAnimations.add(a));
     root.setExtras(source.getRoot().getExtras());
     Object.assign(root.getAsset(), source.getRoot().getAsset());
@@ -756,7 +921,7 @@ async function sceneDocument(state: SceneState, assets: ReadonlyMap<string, Uint
   const scene = own ?? doc.createScene('Scene');
   root.setDefaultScene(scene);
   // The other assets' scenes, cameras and suns give way to the file's
-  root.listScenes().forEach((s) => s !== scene && s.dispose());
+  root.listScenes().forEach((s) => s !== scene && !spare.has(s) && s.dispose());
 
   const live = reachable(state).flatMap((id) => {
     const node = nodes.get(id);
@@ -786,6 +951,7 @@ async function sceneDocument(state: SceneState, assets: ReadonlyMap<string, Uint
   for (const [parent, children] of held) children.forEach((c) => parent.removeChild(c));
   for (const { node, object } of live) {
     node.setTranslation(mutable(object.translation)).setRotation(mutable4(object.rotation)).setScale(mutable(object.scale));
+    applyObject(doc, node, object);
     place(node, object.children);
   }
   place(scene, state.roots);
@@ -800,8 +966,11 @@ async function sceneDocument(state: SceneState, assets: ReadonlyMap<string, Uint
     const parent = node.getParentNode();
     if (parent && !keep.has(parent) && !fixed.has(parent)) putFirst(node);
   }
+  // What another scene of the file shows stays there
+  const elsewhere = new Set<Node>();
+  root.listScenes().forEach((s) => s !== scene && s.traverse((n) => elsewhere.add(n)));
   root.listNodes().forEach((n) => {
-    if (!keep.has(n) && !fixed.has(n)) n.dispose();
+    if (!keep.has(n) && !fixed.has(n) && !elsewhere.has(n) && !spare.has(n)) n.dispose();
   });
   /** Where the file had it in the world, whatever it hangs under was moved to */
   const stay = (node: Node | undefined) => {
@@ -821,18 +990,18 @@ async function sceneDocument(state: SceneState, assets: ReadonlyMap<string, Uint
   }
 
   // The file's animations stay as written while the state has them as read and all they move is there; else the
-  // state's clips take their place, by their names. What they move that is no value of the editor's (a morph's
-  // weights, a node under the camera) stays, while its node does
+  // state's clips take their place, by their names. What they move that is no value of the editor's (a
+  // material, a node under the camera) stays, while it does
   const { clips } = state.animation;
   const animated = !same(state.animation, read.animation) || clips.some((c) => c.tracks.some((t) => 'object' in t.target && !written(t.target.object)));
   const movesCamera = (s: SceneState) => s.animation.clips.some((c) => c.tracks.some((t) => 'camera' in t.target));
   const spoken = new Set(Object.keys(state.objects).flatMap((id) => nodes.get(id) ?? []));
-  if (cameraNode && (movesCamera(state) || movesCamera(read))) spoken.add(cameraNode);
+  const shotMoves = movesCamera(state) || movesCamera(read);
   for (const animation of root.listAnimations()) {
     if (ownAnimations.has(animation) && !animated) continue;
     for (const channel of animation.listChannels()) {
       const node = channel.getTargetNode();
-      if (channel.getTargetPath() !== 'weights' && node && spoken.has(node)) channel.dispose();
+      if (node && (spoken.has(node) || (shotMoves && node === cameraNode && channel.getTargetPath() !== 'scale'))) channel.dispose();
     }
   }
 
@@ -875,7 +1044,8 @@ async function sceneDocument(state: SceneState, assets: ReadonlyMap<string, Uint
   if (!same(state.background, read.background)) extras.background = { ...state.background };
   if (!same(state.render, read.render)) extras.render = patched(extras.render, read.render, state.render);
   scene.setExtras(extras);
-  dropUnused(doc);
+  root.listAnimations().forEach(dropPointless);
+  dropUnused(doc, spare);
   oneBuffer(doc);
 
   // The node's index as written: the root's list is the file's

@@ -77,8 +77,14 @@ export function boolean(me: MeshData, s: Settings, ctx: EvalContext, o?: Obj): M
     base += m.faceCount;
     const mesh = new L.Mesh({ numProp: 3, vertProperties: Float32Array.from(m.co), triVerts: Uint32Array.from(tris), faceID: Uint32Array.from(ids) });
     mesh.merge();
-    const r = new L.Manifold(mesh);
-    if (r.status() !== 'NoError') throw new BpyError('RuntimeError', `Boolean: a mesh is not closed (${r.status()}); this bpy's Boolean works on closed meshes only. Close the mesh (fill its holes) or build the shape without a Boolean.`);
+    const open = (why: string) => new BpyError('RuntimeError', `Boolean: a mesh is not closed (${why}); this bpy's Boolean works on closed meshes only. Close the mesh (fill its holes) or build the shape without a Boolean.`);
+    let r: Solid;
+    try {
+      r = new L.Manifold(mesh);
+    } catch (e) {
+      throw open(e instanceof Error ? e.message : String(e));
+    }
+    if (r.status() !== 'NoError') throw open(r.status());
     return r;
   };
   const a = solid(me);
@@ -104,7 +110,8 @@ function allObjects(c: Collection): Obj[] {
 function fromManifold(m: ManifoldMesh, sources: Source[], self: MeshData): MeshData {
   const out = new MeshData();
   for (const x of m.vertProperties) out.co.push(f32(x));
-  out.uvLayers = self.uvLayers.map((l) => ({ name: l.name, uv: [] }));
+  // The mesh's own UV maps, then those only the others have
+  out.uvLayers = [...new Set([self, ...sources.map((x) => x.me)].flatMap((x) => x.uvLayers.map((l) => l.name)))].map((name) => ({ name, uv: [] }));
   out.activeUv = self.activeUv;
   // The triangles of each source face, in the order they come
   const groups = new Map<number, number[]>();

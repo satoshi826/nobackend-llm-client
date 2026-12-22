@@ -5,7 +5,7 @@
 // the top (the second of two siblings of one name gets "#2"), materials by their names. Each value has a key (an
 // object's translation, a material's roughness, the camera's field of view…), a form to compare and show, with ids
 // turned into those names, and a way to put it into another scene.
-import { focalLength, materialsUnder, withoutObject, type Quat, type SceneState, type Track, type Vec3 } from './model';
+import { focalLength, materialsUnder, withoutObject, type Quat, type SceneObject, type SceneState, type Track, type Vec3 } from './model';
 
 /** Where an object or a material of a scene is, by its key, and the other way */
 export interface Names {
@@ -17,7 +17,7 @@ export interface Names {
 
 /** What a value belongs to: an object (by its path of names, "Table/Leg"), a material (by name), or a part of the scene */
 export interface Owner {
-  kind: 'object' | 'material' | 'camera' | 'sun' | 'render' | 'environment' | 'background' | 'animation';
+  kind: 'object' | 'material' | 'camera' | 'sun' | 'render' | 'environment' | 'background' | 'animation' | 'file';
   name?: string;
 }
 
@@ -90,7 +90,10 @@ const fieldsOf = <T extends object>(o: T): (keyof T & string)[] => Object.keys(o
 /** A record with one field set */
 const withField = <T extends object, K extends keyof T>(o: T, k: K, v: T[K]): T => ({ ...o, [k]: v });
 
-/** Every value of the scene that the editor changes, by key */
+/** A value the editor only shows stays with the scene whose file holds it */
+const stays: SceneValue['put'] = (s) => s;
+
+/** Every value of the scene, by key */
 export function valuesOf(scene: SceneState, names = namesOf(scene)): Map<string, SceneValue> {
   const out = new Map<string, SceneValue>();
   const add = (of: Owner, field: string, shown: unknown, put: SceneValue['put']) => out.set(keyOf(of, field), { key: keyOf(of, field), of, field, shown, put });
@@ -99,12 +102,23 @@ export function valuesOf(scene: SceneState, names = namesOf(scene)): Map<string,
     if (!o) continue;
     const owner: Owner = { kind: 'object', name: path };
     const at = (n: Names) => n.objectIds.get(path);
-    for (const field of ['translation', 'rotation', 'scale'] as const)
-      add(owner, field, o[field], (s, n) => {
-        const there = at(n);
-        const object = there === undefined ? undefined : s.objects[there];
-        return there === undefined || !object ? s : { ...s, objects: { ...s.objects, [there]: { ...object, [field]: o[field] } } };
-      });
+    const put = (change: (there: SceneObject) => SceneObject): SceneValue['put'] => (s, n) => {
+      const there = at(n);
+      const object = there === undefined ? undefined : s.objects[there];
+      return there === undefined || !object ? s : { ...s, objects: { ...s.objects, [there]: change(object) } };
+    };
+    for (const field of ['translation', 'rotation', 'scale', 'visible', 'weights'] as const) add(owner, field, o[field], put((there) => ({ ...there, [field]: o[field] })));
+    const { light, lens } = o;
+    // What kind of light or camera one is, or none, is the file's; its values are put on one of the same kind
+    add(owner, 'light', light?.kind ?? null, stays);
+    if (light) for (const field of fieldsOf(light).filter((f) => f !== 'kind')) add(owner, `light.${field}`, light[field], put((there) => (there.light ? { ...there, light: withField(there.light, field, light[field]) } : there)));
+    add(owner, 'lens', lens?.kind ?? null, stays);
+    if (lens)
+      for (const [field, value] of Object.entries(lens).filter(([f]) => f !== 'kind'))
+        add(owner, `lens.${field}`, value, put((there) => (there.lens?.kind === lens.kind ? { ...there, lens: { ...there.lens, [field]: value } } : there)));
+    add(owner, 'morphs', o.morphs, stays);
+    add(owner, 'skin', o.skin && { ...o.skin, joints: o.skin.joints.map((j) => names.objects.get(j) ?? j) }, stays);
+    add(owner, 'facts', o.facts, stays);
     const mats = o.materials.map((m) => names.materials.get(m) ?? m);
     add(owner, 'materials', mats, (s, n) => {
       const there = at(n);
@@ -118,7 +132,7 @@ export function valuesOf(scene: SceneState, names = namesOf(scene)): Map<string,
     const m = scene.materials[id];
     if (!m) continue;
     for (const field of fieldsOf(m).filter((f) => f !== 'name'))
-      add({ kind: 'material', name }, field, m[field], (s, n) => {
+      add({ kind: 'material', name }, field, m[field], field === 'textures' || field === 'facts' ? stays : (s, n) => {
         const there = n.materialIds.get(name);
         const into = there === undefined ? undefined : s.materials[there];
         return there === undefined || !into ? s : { ...s, materials: { ...s.materials, [there]: withField(into, field, m[field]) } };
@@ -136,6 +150,16 @@ export function valuesOf(scene: SceneState, names = namesOf(scene)): Map<string,
   for (const field of fieldsOf(render)) add({ kind: 'render' }, field, render[field], (s) => ({ ...s, render: withField(s.render, field, render[field]) }));
   add({ kind: 'environment' }, 'all', scene.environment, (s) => ({ ...s, environment: scene.environment }));
   add({ kind: 'background' }, 'all', scene.background, (s) => ({ ...s, background: scene.background }));
+  // Which tool wrote the file last changes with every version, and is no change of the scene
+  const { file } = scene;
+  for (const [of, field, shown] of [
+    [{ kind: 'camera' }, 'facts', file.camera],
+    [{ kind: 'sun' }, 'facts', file.sun],
+    [{ kind: 'file' }, 'scenes', file.scenes],
+    [{ kind: 'file' }, 'unused', file.unused],
+    [{ kind: 'file' }, 'facts', file.facts.filter((f) => !f.name.startsWith('asset.'))]
+  ] satisfies [Owner, string, unknown][])
+    add(of, field, shown, stays);
   // Animation as a whole: its tracks by their objects' names
   const named = { ...scene.animation, clips: scene.animation.clips.map((c) => ({ ...c, tracks: c.tracks.flatMap((t) => trackNamed(t, names) ?? []) })) };
   add({ kind: 'animation' }, 'all', named, (s, n) => ({
@@ -148,7 +172,8 @@ export function valuesOf(scene: SceneState, names = namesOf(scene)): Map<string,
           if ('camera' in t.target) return [t];
           const there = n.objectIds.get(t.target.object);
           return there === undefined ? [] : [{ ...t, target: { ...t.target, object: there } }];
-        })
+        }),
+        others: s.animation.clips.find((x) => x.name === c.name)?.others ?? []
       }))
     }
   }));
@@ -157,6 +182,7 @@ export function valuesOf(scene: SceneState, names = namesOf(scene)): Map<string,
 
 /** Whether two shown values are the same (numbers within a millionth, as a file's floats come back) */
 export function same(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
   if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(a), Math.abs(b));
   if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((x, i) => same(x, b[i]));
   if (a && b && typeof a === 'object' && typeof b === 'object') {
@@ -164,7 +190,7 @@ export function same(a: unknown, b: unknown): boolean {
     const kb = Object.keys(b);
     return ka.length === kb.length && ka.every((k) => same(Reflect.get(a, k), Reflect.get(b, k)));
   }
-  return a === b;
+  return false;
 }
 
 const objectKeys = (names: Names) => new Set(names.objectIds.keys());

@@ -1,14 +1,18 @@
 // Blender's bevel of edges (the Bevel modifier and bmesh.ops.bevel), for the vertices it is reproduced at: where
-// three edges meet and all three are beveled (1 segment, or 2 at right-angled corners), and where three meet and two
+// three edges meet and all three are beveled (1 segment, or up to 12 at right angles), and where three meet and two
 // are beveled (any segments). Each beveled vertex is replaced by points where the edges' offset lines meet on its
 // faces; each beveled edge by a strip of quads across the profile, a quarter circle of `segments` steps; a corner of
 // three by a patch. The offset is the distance from the edge to the strip's border on each face (offset_type OFFSET).
 // The shape and normals are Blender's; the UVs are interpolated in one face per new face, which Blender then evens
 // out across the bevel: those differ
+import corners from './bevel-corners.json';
 import { add, at, cross, dot, f32, length, normalize, scale, sub, type Vec3 } from './math';
 import { edgeEnds, edgeKey, MeshData } from './mesh';
 import type { Settings } from './modifiers';
 import { unsupported } from './scene';
+
+/** By the number of segments: scripts/bpy-diff/bevel-corners.py says what the points are */
+const cornerPoints: Partial<Record<string, number[]>> = corners;
 
 export interface BevelResult {
   mesh: MeshData;
@@ -152,12 +156,12 @@ export function bevel(me: MeshData, edgeList: number[], width: number, segments:
     const bevel = ring.map((x) => bev.has(edgeKey(v, x)));
     const count = bevel.filter(Boolean).length;
     if (ring.length !== 3 || count < 2) throw unsupported(`Bevel where ${ring.length} edges meet and ${count} of them are beveled`, 'Bevel edges whose ends meet two other edges, as on boxes and the rims of cylinders.');
-    if (count === 3 && n > 2 && !squareIn) throw unsupported(`Bevel with ${n} segments at a corner where three beveled edges meet`, 'Use 1 or 2 segments there, or profile 0.');
+    if (count === 3 && n > 1 && !squareIn && !cornerPoints[n]) throw unsupported(`Bevel with ${n} segments at a corner where three beveled edges meet`, `Use at most ${Object.keys(cornerPoints).at(-1)} segments.`);
     // Blender builds a different corner where two beveled edges run almost straight on (a "pipe"); not made here
     const pipe = count === 3 && ring.some((a, i) => dot(dir(v, a), dir(v, at(ring, (i + 1) % 3))) < Math.cos(Math.PI - 0.1));
     if (pipe && squareIn && n > 1) throw unsupported(`Bevel with profile 0 and ${n} segments where two beveled edges run almost straight on (as along a finely rounded outline)`, 'Use 1 segment, or fewer points on the outline so that its edges turn by more than 6 degrees.');
     const right = ring.every((a, i) => Math.abs(dot(dir(v, a), dir(v, at(ring, (i + 1) % 3)))) < 1e-4);
-    if (count === 3 && n === 2 && !right && !squareIn) throw unsupported('Bevel with 2 segments at a corner where three beveled edges meet at other than right angles', 'Use 1 segment there, or limit the bevel by angle so that fewer edges meet.');
+    if (count === 3 && n > 1 && !right && !squareIn) throw unsupported('Bevel with 2 or more segments at a corner where three beveled edges meet at other than right angles', 'Use 1 segment there, or limit the bevel by angle so that fewer edges meet.');
     bvs.set(v, { v, ring, faces, bevel, bounds: [], profiles: new Map(), legs: new Map() });
   }
   // Bound vertices: between ring[k] and ring[k+1], on the face between them
@@ -253,15 +257,34 @@ export function bevel(me: MeshData, edgeList: number[], width: number, segments:
     }
     const sum = b.bounds.reduce<Vec3>((acc, x) => add(acc, x.co), [0, 0, 0]);
     const cc = scale(sub(sum, P(b.v)), 0.5);
-    const axes = b.bounds.map((x) => sub(x.co, cc));
-    const center = add3(add(cc, scale(add(add(axes[0] ?? [0, 0, 0], axes[1] ?? [0, 0, 0]), axes[2] ?? [0, 0, 0]), 1 / Math.sqrt(3))));
-    b.center = center;
+    const table = cornerPoints[n] ?? [];
+    // The points of each third: p steps from its bound vertex towards the next one, q towards the one before
+    const made = new Map<number, number>();
+    const point = (k: number, p: number, q: number): number => {
+      if (p > half || (p === half && n % 2 === 0 && q < half)) return point((k + 1) % 3, q, n - p);
+      if (p === 0 || q === 0) {
+        const { pts = [] } = b.profiles.get(at(b.ring, q === 0 ? (k + 1) % 3 : k)) ?? {};
+        return at(pts, pts[0] === at(bi, k) ? p + q : n - p - q);
+      }
+      const middle = n % 2 === 0 && p === half && q === half;
+      const key = middle ? -1 : (k * n + p) * n + q;
+      const have = made.get(key);
+      if (have !== undefined) return have;
+      const from = ((p - 1) * half + q - 1) * 3;
+      const co = [0, 1, 2].reduce<Vec3>((acc, i) => add(acc, scale(sub(b.bounds[(k + i) % 3]?.co ?? cc, cc), at(table, from + i))), cc);
+      const index = add3(co);
+      made.set(key, index);
+      return index;
+    };
     for (let k = 0; k < 3; k++) {
-      const next = b.profiles.get(at(b.ring, (k + 1) % 3));
-      const prev = b.profiles.get(at(b.ring, k));
-      const mid = (p: { pts: number[] } | undefined) => at(p?.pts ?? [], 1);
       const fk = b.bounds[k]?.face ?? 0;
-      newFaces.push(faceWithUv([at(bi, k), mid(next), center, mid(prev)], fk, [fk, fk, fk, fk]));
+      for (let q = 0; q < half; q++) {
+        for (let p = 0; p < n - half; p++) newFaces.push(faceWithUv([point(k, p, q), point(k, p + 1, q), point(k, p + 1, q + 1), point(k, p, q + 1)], fk, [fk, fk, fk, fk]));
+      }
+    }
+    if (n % 2) {
+      const fk = b.bounds[0]?.face ?? 0;
+      newFaces.push(faceWithUv([0, 1, 2].map((k) => point(k, half, half)), fk, [fk, fk, fk]));
     }
   }
   // Strips, in edge order

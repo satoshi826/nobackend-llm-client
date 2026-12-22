@@ -409,8 +409,8 @@ describe('animation', () => {
       fps: 30,
       active: 1,
       clips: [
-        { name: 'Idle', length: 3, tracks: [tracks[0] ?? fail()] },
-        { name: 'Shot', length: 1, tracks }
+        { name: 'Idle', length: 3, others: [], tracks: [tracks[0] ?? fail()] },
+        { name: 'Shot', length: 1, others: [], tracks }
       ]
     }
   });
@@ -468,7 +468,7 @@ describe('animation', () => {
     close(target?.keys[1]?.value ?? [], [4, 1, 0]);
   });
 
-  it('writes the assets\' own motion of objects only as the state has it, keeping their morph weights', async () => {
+  it('writes the assets\' own motion of objects only as the state has it, morph weights among it', async () => {
     const doc = build();
     const table = doc.getRoot().listNodes()[0] ?? fail();
     const buffer = doc.getRoot().listBuffers()[0] ?? null;
@@ -482,10 +482,10 @@ describe('animation', () => {
       .addChannel(doc.createAnimationChannel().setTargetNode(table).setTargetPath('translation').setSampler(slide))
       .addChannel(doc.createAnimationChannel().setTargetNode(table).setTargetPath('weights').setSampler(morph));
     const { state, asset } = await stateOf('a', doc);
-    expect(state.animation.clips[0]?.tracks.map((t) => t.target)).toEqual([{ object: 'a/n0', path: 'translation' }]);
+    expect(state.animation.clips[0]?.tracks.map((t) => t.target)).toEqual([{ object: 'a/n0', path: 'translation' }, { object: 'a/n0', path: 'weights' }]);
     const still: SceneState = { ...state, animation: { ...state.animation, clips: [] } };
     const written = await io.readBinary(await writeScene(still, new Map([['a', asset]]), state));
-    expect(written.getRoot().listAnimations().flatMap((a) => a.listChannels().map((c) => c.getTargetPath()))).toEqual(['weights']);
+    expect(written.getRoot().listAnimations().flatMap((a) => a.listChannels().map((c) => c.getTargetPath()))).toEqual([]);
     const again = await io.readBinary(await writeScene(state, new Map([['a', asset]]), state));
     expect(again.getRoot().listAnimations().flatMap((a) => a.listChannels().map((c) => c.getTargetPath())).sort((x, y) => (x ?? '').localeCompare(y ?? ''))).toEqual(['translation', 'weights']);
   });

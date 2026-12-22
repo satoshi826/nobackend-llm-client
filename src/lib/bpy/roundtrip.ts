@@ -2,7 +2,9 @@
 // (the evaluated meshes, as every reader of glTF sees them) with what bpy needs to go on in extras
 import type { Session } from './api';
 import type { OpArgs } from './operators';
-import { DEFAULT_EXPORT, exportGltf, glb as packGlb, type ExportOptions } from './gltf';
+import { keepValues } from './animation';
+import type { AnimationOptions } from './gltf-animation';
+import { DEFAULT_EXPORT, exportGltf, glb as packGlb, LIGHTING_MODES, type ExportOptions } from './gltf';
 import { readGltf } from './gltfread';
 import { addSnapshot } from './mainfile';
 import { evalNotes } from './eval-notes';
@@ -12,7 +14,7 @@ import { evaluatedMesh } from './modifiers';
 import { Mesh, type Obj, unsupported } from './scene';
 
 /** Blender's exporter arguments that change nothing this bpy writes (animation, skins, UI state...): taken in silence */
-const SILENT = ['check_existing', 'filter_glob', 'ui_tab', 'will_save_settings', 'gltf_export_id', 'export_loglevel', 'use_active_scene', 'export_keep_originals', 'export_copyright', 'export_texture_dir', 'export_image_format', 'export_image_quality', 'export_jpeg_quality', 'export_image_add_compressed_images', 'export_compressed_images_type', 'export_compressed_images_fallback', 'export_unused_images', 'export_unused_textures', 'export_original_specular', 'export_import_convert_lighting_mode', 'export_attributes', 'export_vertex_color', 'export_vertex_color_name', 'export_all_vertex_colors', 'export_active_vertex_color_when_no_material', 'export_shared_accessors', 'export_gpu_instances', 'export_gn_mesh', 'export_pointclouds', 'export_hierarchy_flatten_objs', 'export_hierarchy_full_collections', 'export_optimize_disable_viewport', 'collection_center_mode', 'collection_center_object', 'export_animations', 'export_animation_mode', 'export_frame_range', 'export_frame_step', 'export_force_sampling', 'export_sampling_interpolation_fallback', 'export_skins', 'export_influence_nb', 'export_all_influences', 'export_morph', 'export_morph_normal', 'export_morph_tangent', 'export_morph_animation', 'export_morph_reset_sk_data', 'export_try_sparse_sk', 'export_try_omit_sparse_sk', 'export_def_bones', 'export_leaf_bone', 'export_hierarchy_flatten_bones', 'export_armature_object_remove', 'export_rest_position_armature', 'export_reset_pose_bones', 'export_anim_single_armature', 'export_optimize_animation_size', 'export_optimize_animation_keep_anim_armature', 'export_optimize_animation_keep_anim_object', 'export_current_frame', 'export_nla_strips', 'export_nla_strips_merged_animation_name', 'export_merge_animation', 'export_bake_animation', 'export_anim_slide_to_zero', 'export_negative_frame', 'export_anim_scene_split_object', 'export_action_filter', 'export_extra_animations', 'export_convert_animation_pointer', 'export_pointer_animation'];
+const SILENT = ['check_existing', 'filter_glob', 'ui_tab', 'will_save_settings', 'gltf_export_id', 'export_loglevel', 'use_active_scene', 'export_keep_originals', 'export_copyright', 'export_texture_dir', 'export_image_format', 'export_image_quality', 'export_jpeg_quality', 'export_image_add_compressed_images', 'export_compressed_images_type', 'export_compressed_images_fallback', 'export_unused_images', 'export_unused_textures', 'export_original_specular', 'export_attributes', 'export_shared_accessors', 'export_gpu_instances', 'export_gn_mesh', 'export_pointclouds', 'export_hierarchy_flatten_objs', 'export_hierarchy_full_collections', 'export_optimize_disable_viewport', 'collection_center_mode', 'collection_center_object', 'export_skins', 'export_influence_nb', 'export_all_influences', 'export_morph', 'export_morph_normal', 'export_morph_tangent', 'export_morph_animation', 'export_morph_reset_sk_data', 'export_try_sparse_sk', 'export_try_omit_sparse_sk', 'export_def_bones', 'export_leaf_bone', 'export_hierarchy_flatten_bones', 'export_armature_object_remove', 'export_rest_position_armature', 'export_reset_pose_bones', 'export_anim_single_armature', 'export_optimize_animation_keep_anim_armature', 'export_nla_strips'];
 
 /** Blender's exporter arguments that would change the file but this bpy does not do: taken, with a line saying so when set */
 const NOTED: [name: string, plain: unknown][] = [
@@ -20,6 +22,15 @@ const NOTED: [name: string, plain: unknown][] = [
   ['use_active_collection', false],
   ['use_active_collection_with_nested', true],
   ['collection', ''],
+  ['export_force_sampling', true],
+  ['export_sampling_interpolation_fallback', 'LINEAR'],
+  ['export_optimize_animation_keep_anim_object', false],
+  ['export_merge_animation', 'ACTION'],
+  ['export_bake_animation', false],
+  ['export_action_filter', false],
+  ['export_extra_animations', false],
+  ['export_convert_animation_pointer', false],
+  ['export_pointer_animation', false],
   ['use_mesh_edges', false],
   ['use_mesh_vertices', false],
   ['export_tangents', false],
@@ -36,6 +47,22 @@ const NOTED: [name: string, plain: unknown][] = [
   ['export_use_ktx_compression', false],
   ['export_ktx_zstd_level', 1]
 ];
+
+function animationOptions(a: OpArgs): AnimationOptions | null {
+  const mode = a.enum('export_animation_mode', ['ACTIONS', 'ACTIVE_ACTIONS', 'BROADCAST', 'NLA_TRACKS', 'SCENE'], 'ACTIONS');
+  if (mode === 'BROADCAST' || mode === 'NLA_TRACKS') throw unsupported(`export_animation_mode='${mode}'`, "Use 'ACTIONS' or 'SCENE'.");
+  const options: AnimationOptions = {
+    mode,
+    split: a.bool('export_anim_scene_split_object', true),
+    sceneRange: a.bool('export_frame_range', false),
+    step: a.int('export_frame_step', 1, 1, 120),
+    negative: a.enum('export_negative_frame', ['SLIDE', 'CROP'], 'SLIDE'),
+    fromZero: a.bool('export_anim_slide_to_zero', false),
+    optimize: a.bool('export_optimize_animation_size', true),
+    merged: a.str('export_nla_strips_merged_animation_name', 'Animation')
+  };
+  return a.bool('export_animations', true) ? options : null;
+}
 
 export function exportOp(s: Session, a: OpArgs): string[] {
   const format = a.enum('export_format', ['GLB', 'GLTF_SEPARATE', 'GLTF_EMBEDDED'], 'GLB');
@@ -58,7 +85,16 @@ export function exportOp(s: Session, a: OpArgs): string[] {
     extras: a.bool('export_extras', false),
     materials: materials === 'NONE' ? 'NONE' : 'EXPORT',
     normals: a.bool('export_normals', true),
-    texcoords: a.bool('export_texcoords', true)
+    texcoords: a.bool('export_texcoords', true),
+    lighting: a.enum('export_import_convert_lighting_mode', LIGHTING_MODES, DEFAULT_EXPORT.lighting),
+    currentFrame: a.bool('export_current_frame', false),
+    animation: animationOptions(a),
+    colors: {
+      mode: a.enum('export_vertex_color', ['MATERIAL', 'ACTIVE', 'NAME', 'NONE'], 'MATERIAL'),
+      name: a.str('export_vertex_color_name', 'Color'),
+      all: a.bool('export_all_vertex_colors', true),
+      bare: a.bool('export_active_vertex_color_when_no_material', true)
+    }
   };
   for (const [k, plain] of NOTED) {
     const v = a.take(k);
@@ -82,6 +118,7 @@ export function exportOp(s: Session, a: OpArgs): string[] {
   s.messages.push(...exportWarnings(s, opt, evaluate), ...evalNotes);
   for (const f of files) s.written.push({ path: f.suffix ? path.replace(/\.[^./]*$/, '') + f.suffix : path, bytes: f.bytes });
   evalNotes.clear();
+  s.exported.push(path);
   return ['FINISHED'];
 }
 
@@ -191,7 +228,10 @@ export function sceneSummary(s: Session, written: string[]): string {
 export function saveMain(s: Session, path: string): void {
   const glb = path.toLowerCase().endsWith('.glb');
   const base = path.replace(/^.*\//, '').replace(/\.[^.]*$/, '');
-  const out = exportGltf(s.blend, { ...DEFAULT_EXPORT, format: glb ? 'GLB' : 'GLTF_SEPARATE', applyModifiers: true, cameras: true, lights: true, extras: true }, `${base}.bin`);
+  // Saving leaves the objects as the script has them
+  const restore = keepValues(s.blend.objects);
+  const out = exportGltf(s.blend, { ...DEFAULT_EXPORT, format: glb ? 'GLB' : 'GLTF_SEPARATE', applyModifiers: true, cameras: true, lights: true, extras: true, currentFrame: true }, `${base}.bin`);
+  restore();
   const files = new Map(out.map((f) => [f.suffix ? `/${base}${f.suffix}` : '/main', f.bytes]));
   const file = readGltf('/main', files);
   addSnapshot(s.blend, file.json, file);

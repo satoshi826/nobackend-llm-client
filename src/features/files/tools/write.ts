@@ -30,10 +30,19 @@ async function writeSkill(c: ToolContext, w: SkillAt, content: string) {
 export const writeTool = (c: ToolContext, refetch: boolean): Tool<{ path: string; content: string }> => pathTool(c, 'write', {
   name: WRITE_FILE,
   label: t('tool.create'),
-  description: `Write a text file: a new file, or the whole new text of one there is. Use it for a document or deliverable the user asks for (a report, notes, a translation, a table, code) or an answer too long for a chat message; answer short questions in the chat. To change part of a file, use edit_file. Write Markdown (.md) unless another format fits better. An .html or .svg file opens as a page in a sandbox: it loads the files of its site by relative path (CSS, JavaScript modules, images), and from the web (CDN scripts, web fonts, APIs) ${SANDBOX_WEB}.${refetchNote(refetch)} Its site is the nearest folder above it with an index.html, else its own folder, so put index.html at the top of a multi-file page. Its localStorage is kept in localStorage.json at the top of its site, a JSON object of strings you can read and edit; IndexedDB and cookies are not available. To show the user a file in your answer, put a link to it alone on its line, as [Kitchen scene](scene.gltf): it shows as a card of the file.`,
+  description: [
+    'Create a text file, or replace the whole text of one. Use it for what the user will keep (a report, notes, a translation, a table, code, a page) or an answer too long for a chat message; answer short questions in the chat. To change part of a file, use edit_file. Write documents in Markdown (.md) unless another format fits better.',
+    [
+      'An .html or .svg file opens as a page, in a sandbox:',
+      '- It loads the other files of its site by relative path (CSS, JavaScript modules, images). The site is the nearest folder above the page with an index.html, else its own folder, so put index.html at the top of a multi-file page.',
+      `- From the web (scripts, fonts, APIs) it loads from ${SANDBOX_WEB}.${refetchNote(refetch)}`,
+      '- Its localStorage is kept in localStorage.json at the top of its site, a JSON object of strings you can read and edit. IndexedDB and cookies are not available.'
+    ].join('\n'),
+    'To show the user a file in your answer, put a link to it alone on its line, as [Report](report.html): it shows as a card of the file.'
+  ].join('\n\n'),
   args: args(WRITE_FILE, {
     path: string({ description: "The file's path, with an extension." }),
-    content: string({ description: 'The text of the file.' })
+    content: string({ description: 'The whole text of the file.' })
   }),
   risk: 'write',
   defaultPermission: FILE_TOOLS_DEFAULT,

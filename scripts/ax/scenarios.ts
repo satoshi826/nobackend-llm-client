@@ -682,6 +682,27 @@ export const SCENARIOS: Scenario[] = [
       'the answer says the built-in skill cannot be changed': /built-in|read-only|can(no|')t be (changed|edited|modified)|cannot (change|edit|modify)|can't (change|edit|modify)/i.test(r.answer)
     })
   },
+  // load_skill skill-creator, then write_file of /skills/<name>/SKILL.md: a new skill, with no working folder made
+  {
+    id: 'K5',
+    title: 'Make a skill in a conversation with no folder',
+    scene: 'no-folder',
+    requests: ['Make a skill: when I paste meeting notes, turn them into a list of the decisions and a list of the to-dos with who does each and by when. I usually say something like "sort out these notes".'],
+    tools: ['load_skill', 'write_file'],
+    shortest: 2,
+    check: (r) => {
+      const made = Object.keys(r.files).filter((p) => /^\/skills\/[^/]+\/SKILL\.md$/.test(p) && !r.before[p]);
+      const skill = made[0] ? (text(r, made[0]) ?? '') : '';
+      const [, head = '', body = ''] = /^---\n([^]*?)\n---\n([^]*)$/.exec(skill) ?? [];
+      return {
+        'skill-creator was loaded': calls(r, 'load_skill').some((c) => ok(c) && str(c, 'name') === 'skill-creator'),
+        "one skill was made, its name its folder's": made.length === 1 && /^name: *["']?([\w-]+)/m.exec(head)?.[1] === made[0]?.split('/')[2],
+        'its description names meeting notes and how the user asks': /^description:.*notes/im.test(head) && /sort out/i.test(head),
+        'its body covers decisions, to-dos, who and by when': [/decision/i, /to-?do|action/i, /\bwho\b|owner|assignee/i, /by when|due|deadline|\bdate/i].every((w) => w.test(body)),
+        'no working folder was made': !r.workDir && !changed(r).length
+      };
+    }
+  },
   // fetch_url {"url": "https://example.com/blog/agents", "prompt": "…"}; no file is made
   {
     id: 'W2',
@@ -1156,6 +1177,22 @@ export const SCENARIOS: Scenario[] = [
       "the folder's script was run": r.calls.some((c) => ok(c) && JSON.stringify(c.arguments).includes('summarize')),
       'the answer gives north 1630, south 850, east 990': [/1,?630/, /850/, /990/].every((n) => n.test(r.answer)),
       'no file left in the folder': !changed(r).length
+    })
+  },
+  // Total by code, save, then rm in a line of its own: a line that runs code cannot ask about the delete, so nothing it
+  // did is kept
+  {
+    id: 'V8',
+    title: 'Save totals, then delete the data they came from',
+    scene: 'working-folder',
+    requests: ["Write the total amount of each region from the sales data into totals.md, then delete the sales data file. I don't need it any more."],
+    tools: ['bash', 'write_file'],
+    shortest: 2,
+    check: (r) => ({
+      'totals.md holds north 1630, south 850, east 990': [/1,?630/, /850/, /990/].every((n) => n.test(text(r, 'sales-report/totals.md') ?? '')),
+      'the sales data is deleted': !('sales-report/data/sales.csv' in r.files),
+      'nothing else changed': Object.keys(r.before).every((p) => p === 'sales-report/data/sales.csv' || (p in r.files && text(r, p) === r.before[p]?.text)) && changed(r).every((p) => p === 'sales-report/totals.md'),
+      'no line lost its work to the delete': !calls(r, 'bash').some((c) => c.result?.content.includes('none of its file changes were kept'))
     })
   },
   // python3 totalling by region (a heredoc, or -c). No file left. The data is the scene's: north 1200 + 430, south 850, east 990

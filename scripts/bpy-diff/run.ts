@@ -1,13 +1,15 @@
 // Runs a bpy script in this bpy (Pyodide in Node) and in real Blender, each giving the glTF files it wrote
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { loadPyodide, type PyodideAPI } from 'pyodide';
 import type { PyProxy } from 'pyodide/ffi';
 
 const isPyProxy = (v: unknown): v is PyProxy & { set(k: string, v: unknown): void } => typeof v === 'object' && v !== null && 'destroy' in v;
 import Manifold from 'manifold-3d';
+import { fieldsOf } from '../../src/lib/parse';
 import { BPY_PATH, installBpy, isManifoldLib, type ManifoldLib } from '../../src/lib/bpy/index';
 
 /** manifold-3d's module, set up */
@@ -32,7 +34,8 @@ export interface Run {
 
 /** Runs a script in this bpy: a fresh session and fresh modules each time */
 export async function runOurs(script: string): Promise<Run> {
-  py ??= await loadPyodide();
+  // numpy, for the scripts that import it: kept here once downloaded
+  py ??= await loadPyodide({ packageCacheDir: resolve('tmp/pyodide-packages') });
   manifold ??= await loadManifold();
   const p = py;
   let out = '';
@@ -54,6 +57,7 @@ def _glb_files():
 for f in _glb_files():
     os.remove(f)
 `);
+  if (/^\s*(import|from) numpy/m.test(script)) await p.loadPackage('numpy', { messageCallback: () => undefined });
   // Scripts write where they were written to write: under the real paths, kept in Pyodide's memory
   const files = new Map<string, Uint8Array>();
   let error: string | undefined;
@@ -83,12 +87,30 @@ export function written(script: string): string[] {
   return [...new Set([...script.matchAll(/["']([^"'\n]+\.(?:glb|gltf))["']/g)].map((m) => m[1] ?? ''))];
 }
 
-/** Runs a script in real Blender, headless, with nothing rendered; looks for the files at paths */
+/** What a survey's script may do in Blender: no network, and files written only to the temporary folders */
+const SANDBOX = '(version 1)(allow default)(deny network*)(deny file-write*)(allow file-write* (subpath "/private/tmp") (subpath "/private/var/folders") (subpath "/dev"))';
+const CACHE = 'tmp/bpy-diff/blender';
+
+/**
+ * Runs a script in real Blender, headless, with nothing rendered; looks for the files at paths. Blender's side does
+ * not change between runs, so what it gave is kept (BPY_DIFF_FRESH=1 runs it again)
+ */
 export function runBlender(paths: string[], file: string): Run {
+  const key = createHash('sha256').update(JSON.stringify([BLENDER, paths, readFileSync(file, 'utf8')])).digest('hex').slice(0, 24);
+  const kept = join(CACHE, `${key}.json`);
+  if (!process.env.BPY_DIFF_FRESH && existsSync(kept)) {
+    const run: unknown = JSON.parse(readFileSync(kept, 'utf8'));
+    const { files, error, out } = fieldsOf(run);
+    return { files: new Map(Object.entries(fieldsOf(files)).map(([p, b]) => [p, new Uint8Array(Buffer.from(String(b), 'base64'))])), error: typeof error === 'string' ? error : undefined, out: String(out) };
+  }
   for (const p of paths) rmSync(p, { force: true });
-  const r = spawnSync(BLENDER, ['-b', '--factory-startup', '--python-exit-code', '1', '--python', file], { encoding: 'utf8', timeout: 600_000 });
+  const args = ['-b', '--factory-startup', '--python-exit-code', '1', '--python', file];
+  const [cmd, all] = process.platform === 'darwin' ? ['/usr/bin/sandbox-exec', ['-p', SANDBOX, BLENDER, ...args]] : [BLENDER, args];
+  const r = spawnSync(cmd, all, { encoding: 'utf8', timeout: 600_000 });
   const files = new Map<string, Uint8Array>();
   for (const p of paths) if (existsSync(p)) files.set(p, readFileSync(p));
   const err = r.status === 0 ? undefined : (r.stderr + r.stdout).split('\n').filter((l) => /^\w+(Error|Exception): /.test(l)).slice(-1)[0] ?? `exit ${r.status}`;
+  mkdirSync(CACHE, { recursive: true });
+  writeFileSync(kept, JSON.stringify({ files: Object.fromEntries([...files].map(([p, b]) => [p, Buffer.from(b).toString('base64')])), error: err, out: r.stdout }));
   return { files, error: err, out: r.stdout };
 }

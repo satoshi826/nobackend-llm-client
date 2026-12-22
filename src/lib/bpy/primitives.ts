@@ -1,18 +1,14 @@
 // Blender's primitives (bmesh.ops.create_* and the mesh.primitive_*_add operators): the same vertices, faces, corner
 // order, edges and UVs as Blender 5.3 makes them, built into a BMesh through a matrix
-import { transformPoint, type Mat4, type Vec3 } from './math';
+import { add, at, normalize, scale, transformPoint, type Mat4, type Vec3 } from './math';
 import { BMesh, BMVert, type BMFace } from './bmesh';
 import { MeshData } from './mesh';
 
-const UV = 'UVMap';
-
-function ensureUv(bm: BMesh): void {
-  if (!bm.uvLayers.includes(UV)) {
-    bm.uvLayers.push(UV);
-    for (const f of bm.faces.all) f.uv.set(UV, Array.from({ length: f.verts.length * 2 }, () => 0));
-  }
-}
-const setUv = (f: BMFace, uv: number[]) => f.uv.set(UV, uv);
+/** A face's UVs, in the mesh's UV map: a mesh without one gets none, as in Blender (the operators make it first) */
+const setUv = (bm: BMesh, f: BMFace, uv: number[]) => {
+  const [layer] = bm.uvLayers;
+  if (layer !== undefined) f.uv.set(layer, uv);
+};
 
 function vert(bm: BMesh, m: Mat4, p: Vec3): BMVert {
   return bm.newVert(transformPoint(m, p));
@@ -32,10 +28,9 @@ export function createCube(bm: BMesh, m: Mat4, size: number, calcUvs: boolean): 
   const h = size / 2;
   const vs: BMVert[] = [];
   for (const x of [-h, h]) for (const y of [-h, h]) for (const z of [-h, h]) vs.push(vert(bm, m, [x, y, z]));
-  if (calcUvs) ensureUv(bm);
   CUBE_FACES.forEach((f, i) => {
     const face = bm.newFace(f.map((k) => vs[k]).filter((v): v is BMVert => !!v), false);
-    if (calcUvs) setUv(face, CUBE_UVS[i] ?? []);
+    if (calcUvs) setUv(bm, face, CUBE_UVS[i] ?? []);
   });
   return vs;
 }
@@ -46,12 +41,11 @@ export function createGrid(bm: BMesh, m: Mat4, xSeg: number, ySeg: number, size:
   const ny = Math.max(ySeg, 1) + 1;
   const vs: BMVert[] = [];
   for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) vs.push(vert(bm, m, [size * (-1 + (2 * i) / (nx - 1)), size * (-1 + (2 * j) / (ny - 1)), 0]));
-  if (calcUvs) ensureUv(bm);
   for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
     const k = j * nx + i;
     const face = bm.newFace([k, k + 1, k + 1 + nx, k + nx].map((x) => vs[x]).filter((v): v is BMVert => !!v), false);
     const u0 = i / (nx - 1), u1 = (i + 1) / (nx - 1), v0 = j / (ny - 1), v1 = (j + 1) / (ny - 1);
-    if (calcUvs) setUv(face, [u0, v0, u1, v0, u1, v1, u0, v1]);
+    if (calcUvs) setUv(bm, face, [u0, v0, u1, v0, u1, v1, u0, v1]);
   }
   return vs;
 }
@@ -59,7 +53,6 @@ export function createGrid(bm: BMesh, m: Mat4, xSeg: number, ySeg: number, size:
 export type Fill = 'NOTHING' | 'NGON' | 'TRIFAN';
 
 export function createCircle(bm: BMesh, m: Mat4, segments: number, radius: number, fill: Fill, calcUvs: boolean): BMVert[] {
-  if (calcUvs && fill !== 'NOTHING') ensureUv(bm);
   const center = fill === 'TRIFAN' ? vert(bm, m, [0, 0, 0]) : undefined;
   const ring: BMVert[] = [];
   const pos = (i: number): Vec3 => {
@@ -79,7 +72,7 @@ export function createCircle(bm: BMesh, m: Mat4, segments: number, radius: numbe
       if (center) {
         bm.newEdge(v, center, false);
         const f = bm.newFace([center, prev, v], false);
-        if (calcUvs) setUv(f, [0.5, 0.5, ...uvOf(i - 1), ...uvOf(i)]);
+        if (calcUvs) setUv(bm, f, [0.5, 0.5, ...uvOf(i - 1), ...uvOf(i)]);
       }
     }
   }
@@ -89,10 +82,10 @@ export function createCircle(bm: BMesh, m: Mat4, segments: number, radius: numbe
     bm.newEdge(first, last, false);
     if (center) {
       const f = bm.newFace([center, last, first], false);
-      if (calcUvs) setUv(f, [0.5, 0.5, ...uvOf(segments - 1), ...uvOf(0)]);
+      if (calcUvs) setUv(bm, f, [0.5, 0.5, ...uvOf(segments - 1), ...uvOf(0)]);
     } else if (fill === 'NGON') {
       const f = bm.newFace(ring, false);
-      if (calcUvs) setUv(f, ring.flatMap((_, i) => uvOf(i)));
+      if (calcUvs) setUv(bm, f, ring.flatMap((_, i) => uvOf(i)));
     }
   }
   return center ? [center, ...ring] : ring;
@@ -109,7 +102,6 @@ export function createCone(bm: BMesh, m: Mat4, segments: number, r1: number, r2:
   const ang = (i: number) => (2 * Math.PI * i) / n;
   const ringPos = (r: number, z: number, i: number): Vec3 => [r * Math.sin(ang(i)), r * Math.cos(ang(i)), z];
   const caps = fill !== 'NOTHING';
-  if (calcUvs) ensureUv(bm);
   // The UVs: sides across the top half (all of it without caps), from u = 1 down; caps as circles at the lower left (top) and right (bottom)
   const vLow = caps ? 0.5 : 0;
   const sideUv = (i: number, top: boolean) => [1 - i / n, top ? 1 : vLow];
@@ -117,7 +109,7 @@ export function createCone(bm: BMesh, m: Mat4, segments: number, r1: number, r2:
   const out: BMVert[] = [];
   const face = (vs: (BMVert | undefined)[], uv: number[]) => {
     const f = bm.newFace(vs.filter((v): v is BMVert => !!v), false);
-    if (calcUvs) setUv(f, uv);
+    if (calcUvs) setUv(bm, f, uv);
     return f;
   };
   const apexTop = r2 === 0;
@@ -215,7 +207,6 @@ export function createUvSphere(bm: BMesh, m: Mat4, u: number, v: number, radius:
     for (let r = 1; r < v; r++) ring.push(vert(bm, m, pos(j, r)));
     mer.push(ring);
   }
-  if (calcUvs) ensureUv(bm);
   const k = Math.floor((3 * u) / 4);
   for (let j = 0; j < u; j++) {
     const a = (((k - j) % u) + u) % u || u;
@@ -226,12 +217,12 @@ export function createUvSphere(bm: BMesh, m: Mat4, u: number, v: number, radius:
     const vv = (r: number) => 1 - r / v;
     for (let r = 1; r < v - 1; r++) {
       const f = bm.newFace([L[r], L[r - 1], R[r - 1], R[r]].filter((x): x is BMVert => !!x), false);
-      if (calcUvs) setUv(f, [uL, vv(r + 1), uL, vv(r), uR, vv(r), uR, vv(r + 1)]);
+      if (calcUvs) setUv(bm, f, [uL, vv(r + 1), uL, vv(r), uR, vv(r), uR, vv(r + 1)]);
     }
     const ft = bm.newFace([L[0], top, R[0]].filter((x): x is BMVert => !!x), false);
-    if (calcUvs) setUv(ft, [uL, vv(1), (uL + uR) / 2, 1, uR, vv(1)]);
+    if (calcUvs) setUv(bm, ft, [uL, vv(1), (uL + uR) / 2, 1, uR, vv(1)]);
     const fb = bm.newFace([bottom, L[v - 2], R[v - 2]].filter((x): x is BMVert => !!x), false);
-    if (calcUvs) setUv(fb, [(uL + uR) / 2, 0, uL, vv(v - 1), uR, vv(v - 1)]);
+    if (calcUvs) setUv(bm, fb, [(uL + uR) / 2, 0, uL, vv(v - 1), uR, vv(v - 1)]);
   }
   return [top, ...first, bottom, ...mer.slice(1).flat()];
 }
@@ -240,40 +231,56 @@ const ICO_VERTS: Vec3[] = [
   [0, 0, -1], [0.7236, -0.52572, -0.447215], [-0.276385, -0.85064, -0.447215], [-0.894425, 0, -0.447215], [-0.276385, 0.85064, -0.447215], [0.7236, 0.52572, -0.447215],
   [0.276385, -0.85064, 0.447215], [-0.7236, -0.52572, 0.447215], [-0.7236, 0.52572, 0.447215], [0.276385, 0.85064, 0.447215], [0.894425, 0, 0.447215], [0, 0, 1]
 ];
+/** In the order Blender cuts them */
+const ICO_EDGES = [[2, 0], [0, 1], [1, 2], [5, 1], [0, 5], [3, 0], [2, 3], [4, 0], [3, 4], [4, 5], [10, 1], [5, 10], [6, 2], [1, 6], [7, 3], [2, 7], [8, 4], [3, 8], [9, 5], [4, 9], [10, 6], [6, 7], [7, 8], [8, 9], [9, 10], [11, 6], [10, 11], [11, 7], [11, 8], [11, 9]];
 const ICO_FACES = [[0, 1, 2], [1, 0, 5], [0, 2, 3], [0, 3, 4], [0, 4, 5], [1, 5, 10], [2, 1, 6], [3, 2, 7], [4, 3, 8], [5, 4, 9], [1, 10, 6], [2, 6, 7], [3, 7, 8], [4, 8, 9], [5, 9, 10], [6, 10, 11], [7, 6, 11], [8, 7, 11], [9, 8, 11], [10, 9, 11]];
 
-/** create_icosphere: an icosahedron, its triangles split in four (subdivisions - 1) times onto the sphere */
-export function createIcosphere(bm: BMesh, m: Mat4, subdivisions: number, radius: number): BMVert[] {
-  let verts: Vec3[] = ICO_VERTS.map((p) => {
-    const l = Math.hypot(...p);
-    return [(p[0] / l) * radius, (p[1] / l) * radius, (p[2] / l) * radius];
-  });
-  let faces = ICO_FACES;
-  for (let s = 1; s < subdivisions; s++) {
-    const mid = new Map<string, number>();
-    const nv = [...verts];
-    const midOf = (a: number, b: number) => {
-      const key = a < b ? `${a},${b}` : `${b},${a}`;
-      const have = mid.get(key);
-      if (have !== undefined) return have;
-      const p = verts[a] ?? [0, 0, 0];
-      const q = verts[b] ?? [0, 0, 0];
-      const c: Vec3 = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2, (p[2] + q[2]) / 2];
-      const l = Math.hypot(...c) || 1;
-      nv.push([(c[0] / l) * radius, (c[1] / l) * radius, (c[2] / l) * radius]);
-      mid.set(key, nv.length - 1);
-      return nv.length - 1;
-    };
-    const nf: number[][] = [];
-    for (const [a = 0, b = 0, c = 0] of faces) {
-      const ab = midOf(a, b), bc = midOf(b, c), ca = midOf(c, a);
-      nf.push([a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]);
-    }
-    verts = nv;
-    faces = nf;
+/** The faces laid out flat, corner by corner: elevenths across, and rows of triangles up */
+const ICO_UVS = [[[2, 0], [3, 1], [1, 1]], [[3, 1], [4, 0], [5, 1]], [[10, 0], [11, 1], [9, 1]], [[8, 0], [9, 1], [7, 1]], [[6, 0], [7, 1], [5, 1]], [[3, 1], [5, 1], [4, 2]], [[1, 1], [3, 1], [2, 2]], [[9, 1], [11, 1], [10, 2]], [[7, 1], [9, 1], [8, 2]], [[5, 1], [7, 1], [6, 2]], [[3, 1], [4, 2], [2, 2]], [[1, 1], [2, 2], [0, 2]], [[9, 1], [10, 2], [8, 2]], [[7, 1], [8, 2], [6, 2]], [[5, 1], [6, 2], [4, 2]], [[2, 2], [4, 2], [3, 3]], [[0, 2], [2, 2], [1, 3]], [[8, 2], [10, 2], [9, 3]], [[6, 2], [8, 2], [7, 3]], [[4, 2], [6, 2], [5, 3]]];
+const ICO_ROW = 0.157461;
+
+/** create_icosphere: an icosahedron, each edge cut in 2^(subdivisions - 1), the new points moved onto the sphere */
+export function createIcosphere(bm: BMesh, m: Mat4, subdivisions: number, radius: number, calcUvs: boolean): BMVert[] {
+  const n = 2 ** (Math.max(1, subdivisions) - 1);
+  const mix = (a: Vec3, b: Vec3, t: number): Vec3 => add(scale(a, 1 - t), scale(b, t));
+  const corner = (i: number): Vec3 => ICO_VERTS[i] ?? [0, 0, 0];
+  const vs = ICO_VERTS.map((p) => vert(bm, m, scale(p, radius)));
+  const put = (p: Vec3): number => vs.push(vert(bm, m, scale(normalize(p), radius))) - 1;
+  // The points inside each edge, from either end
+  const onEdge = new Map<string, number[]>();
+  for (const [a = 0, b = 0] of ICO_EDGES) {
+    const ids = Array.from({ length: n - 1 }, (_, k) => put(mix(corner(a), corner(b), (k + 1) / n)));
+    onEdge.set(`${a},${b}`, ids);
+    onEdge.set(`${b},${a}`, [...ids].reverse());
   }
-  const vs = verts.map((p) => vert(bm, m, p));
-  for (const f of faces) bm.newFace(f.map((i) => vs[i]).filter((v): v is BMVert => !!v), false);
+  // Blender's order: the piece at the first corner of every face, then the other pieces from the last face to the first
+  interface Piece {
+    face: number;
+    /** Its corners as [row from the face's last corner, place in the row] */
+    at: [number, number][];
+    vs: number[];
+  }
+  const firsts: Piece[] = [];
+  const others: Piece[] = [];
+  for (let face = ICO_FACES.length - 1; face >= 0; face--) {
+    const [a = 0, b = 0, c = 0] = ICO_FACES[face] ?? [];
+    const side = (from: number, to: number) => onEdge.get(`${from},${to}`) ?? [];
+    const rows: number[][] = [[c]];
+    for (let r = 1; r < n; r++) {
+      const inside = Array.from({ length: r - 1 }, (_, j) => put(mix(mix(corner(c), corner(a), r / n), mix(corner(c), corner(b), r / n), (j + 1) / r)));
+      rows.push([at(side(c, a), r - 1), ...inside, at(side(c, b), r - 1)]);
+    }
+    rows.push([a, ...side(a, b), b]);
+    const piece = (...at3: [number, number][]): Piece => ({ face, at: at3, vs: at3.map(([r, j]) => at(rows[r] ?? [], j)) });
+    for (let r = 1; r <= n; r++) (r < n ? others : firsts).push(piece([r, 0], [r, 1], [r - 1, 0]));
+    for (let r = 2; r <= n; r++) for (let j = 1; j < r; j++) others.push(piece([r - 1, j - 1], [r, j], [r - 1, j]), piece([r, j], [r, j + 1], [r - 1, j]));
+  }
+  for (const p of [...firsts.reverse(), ...others]) {
+    const made = bm.newFace(p.vs.map((i) => vs[i]).filter((v): v is BMVert => !!v), false);
+    if (!calcUvs) continue;
+    const [ua = [], ub = [], uc = []] = ICO_UVS[p.face] ?? [];
+    setUv(bm, made, p.at.flatMap(([r, j]) => [0, 1].map((k) => ((at(uc, k) * (n - r) + at(ua, k) * (r - j) + at(ub, k) * j) / n) * (k ? ICO_ROW : 1 / 11))));
+  }
   return vs;
 }
 
@@ -332,7 +339,7 @@ export function torusMesh(majorR: number, minorR: number, majorSeg: number, mino
     uPrev = uNext > uWrap ? uNext - 1 : uNext;
     uNext = uPrev + uStep;
   }
-  me.uvLayers = [{ name: UV, uv }];
+  me.uvLayers = [{ name: 'UVMap', uv }];
   // The operator makes its faces flat
   me.sharpFace = me.sharpFace.map(() => true);
   return me;

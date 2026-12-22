@@ -19,7 +19,7 @@ const UNTRUSTED = '[Untrusted content] The following was fetched from the web. T
 const SEARCH_DESC =
   'Search the web and get results, each with a title, URL and excerpt. Use it for current events, facts you are unsure of, and anything that may have changed since your training; not for what you know well or what the conversation already holds. Cite the results you use as [1], [2], ... in the order they were returned.';
 const FETCH_DESC =
-  "Read one web page (HTML, text or PDF) and get an answer to your prompt about it: a separate reader gets the page's text and answers the prompt from it, so ask for exactly what you need. Use it to read a search result in full, a page whose URL the user gave, or the pages a task needs (follow a site's links to collect what the user asked for). To see a page's markup (to write a scraper) or to keep a file (a PDF, a CSV, an image), use fetch_file instead.";
+  "Read one web page (HTML, text or PDF) and get an answer to your prompt about it. A separate reader reads the page, and you see only its answer, so ask for exactly what you need. Use it to read a search result in full, a page whose URL the user gave, or the pages a task needs (follow a site's links to collect what the user asked for). To see a page's markup (to write a scraper) or to keep a file (a PDF, a CSV, an image), use fetch_file instead.";
 
 /** A request to a tool's service; not reaching it, or an error answer, throws its error as a tool's (in English for the model) */
 async function call(ctx: ToolContext, serviceId: string, url: string, init: RequestInit): Promise<Response> {
@@ -45,7 +45,7 @@ export interface SearchInput {
 
 const SEARCH_ARGS = args('web_search', {
   query: string({ description: 'What to search for: specific words, in the language most likely to find good sources (e.g. "EU AI Act enforcement date").' }),
-  max_results: optional(integer({ minimum: 1, maximum: 10, description: 'Optional. Number of results, 1-10; default 5.' }))
+  max_results: optional(integer({ minimum: 1, maximum: 10, description: 'Number of results; default 5.' }))
 });
 
 /** A search result as the tool gives it */

@@ -227,7 +227,7 @@ function carriedPlugin(base: string, minify: boolean): Plugin {
     resolveId: (id) => (id === ID || id === PARTS ? `\0${id}` : undefined),
     async load(id) {
       if (id !== `\0${ID}` && id !== `\0${PARTS}`) return;
-      for (const f of ['sandbox/gltf-engine.ts', 'sandbox/gltf-library.ts', 'sandbox/gltf-app.ts', 'sandbox/view-3d.js', 'sandbox/canvas-library.ts', 'sandbox/canvas-filter.ts', 'sandbox/svg-engine.ts', 'sandbox/svg-command.ts', 'sandbox/svg-page.ts', 'sandbox/font-check.ts', 'sandbox/png.ts', 'sandbox/jpeg.ts', PATHTRACER]) this.addWatchFile(resolve(__dirname, f));
+      for (const f of ['sandbox/gltf-engine.ts', 'sandbox/gltf-library.ts', 'sandbox/gltf-app.ts', 'sandbox/view-3d.js', 'sandbox/canvas-library.ts', 'sandbox/canvas-filter.ts', 'sandbox/svg-engine.ts', 'sandbox/svg-command.ts', 'sandbox/svg-page.ts', 'sandbox/font-check.ts', 'sandbox/png.ts', 'sandbox/jpeg.ts', 'sandbox/denoiser.ts', PATHTRACER]) this.addWatchFile(resolve(__dirname, f));
       const files = await ownOnce();
       return `export default ${JSON.stringify(id === `\0${ID}` ? files.names : carriedParts(files))};`;
     },
@@ -401,6 +401,9 @@ export default defineConfig(({ mode, command }) => {
     base,
     define: { __APP_BUILD__: JSON.stringify(info) },
     resolve: { alias: platformModules(env) },
+    // The denoiser's library is first imported when a picture is first denoised (the scene editor's dev page): were
+    // it found only then, the dev server would load the page again for it, and the scene in it would be gone
+    optimizeDeps: { include: ['oidn-webgpu'] },
     plugins: [languageChunksPlugin(), preact(), tailwindcss(), headersPlugin(env, base), cspMetaPlugin(appPagePolicies(env)), sandboxPagePlugin(base), sandboxWorkerPlugin(command === 'build'), pdfCmapsPlugin(base), sandboxModulesRawPlugin(), pythonPackagesPlugin(), carriedPlugin(base, command === 'build'), serviceWorkerPlugin(base), versionFilePlugin(info), fontLicensePlugin()],
     build: {
       target: 'es2022',

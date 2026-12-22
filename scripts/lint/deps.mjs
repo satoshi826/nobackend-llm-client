@@ -70,7 +70,8 @@ const CARRIED = new Map([
   ['sandbox/gltf-library.ts', /^@gltf-transform\/(core|extensions)$/],
   // Node's modules as the shell's node gives them to the script that loads this one (sandbox/node.js), left out of its bundle
   ['sandbox/canvas-library.ts', /^node:(fs|buffer)$/],
-  ['sandbox/png.ts', /^three\/examples\/jsm\/libs\/fflate\.module\.js$/]
+  ['sandbox/png.ts', /^three\/examples\/jsm\/libs\/fflate\.module\.js$/],
+  ['sandbox/denoiser.ts', /^oidn-webgpu$/]
 ]);
 const problems = [];
 let edges = 0;

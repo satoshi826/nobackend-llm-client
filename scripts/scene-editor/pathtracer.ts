@@ -1,11 +1,12 @@
 // The editor's final picture drawn by our path tracer (src/lib/pathtracer). It lives here, beside the dev page,
 // because no module of the app may import the path tracer (scripts/lint/deps.mjs). The tracer is loaded at the first
 // Render, not with the editor. The picture is the shell's render's of the same scene (sandbox/view-3d.js): both give
-// the tracer the scene's objects, its environment and its sun as a light, and take the picture by its renderShot.
+// the tracer the scene's objects, its environment and its sun as a light, take the picture by its renderShot, and
+// have the app's denoiser (sandbox/denoiser.ts) finish it.
 import { Color, DirectionalLight, Matrix4 } from 'three';
 import type { FinalRenderer, RenderInput } from '../../src/features/scene-editor/index.ts';
 import { NoRenderer } from '../../src/features/scene-editor/index.ts';
-import type { Camera } from '../../src/lib/pathtracer/index.ts';
+import type { Camera, Denoise } from '../../src/lib/pathtracer/index.ts';
 
 function sceneOf(input: RenderInput, extractScene: typeof import('../../src/lib/pathtracer/index.ts').extractScene) {
   input.models.updateMatrixWorld(true);
@@ -38,7 +39,9 @@ export const pathTracer: FinalRenderer = {
       const { position, target, fovY, lensRadius, focusDistance } = input.camera;
       const camera: Camera = { position, target, up: [0, 1, 0], fovY, ...(lensRadius > 0 ? { lensRadius, focusDistance } : {}) };
       const picture = { width: input.width, height: input.height, samples: input.samples, bounces: input.bounces };
-      progress(await renderShot(renderer, sceneOf(input, extractScene), camera, picture, { shown: progress, signal }));
+      const { device } = renderer;
+      const denoise: Denoise = async (noisy) => (await import('../../sandbox/denoiser.ts')).denoiserOn(device)(noisy);
+      progress(await renderShot(renderer, sceneOf(input, extractScene), camera, picture, { shown: progress, signal, denoise }));
     } finally {
       renderer.destroy();
     }

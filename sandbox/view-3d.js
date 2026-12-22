@@ -13,10 +13,11 @@
 //   - 'shot' (the shell's render): the scene through each of its cameras called in shots (none: its first), each
 //     width × height px, as a PNG, lit and finished as the scene editor's preview has it (look and sky: see finish()),
 //     drawn by the app's path tracer where it can (tracer: its module, src/lib/pathtracer, is the site's
-//     pathtracer.js; sunAngle: the angle its sun's disc spans, in radians; samples and bounces: the scene's render
-//     settings; until: when the last shot's samples end, as Date.now() tells it), else by three.js.
-//     window.view3dResult resolves to JSON: { shots: [{ image (a data: URL), past?, and samples and of (those each
-//     pixel got from the path tracer, of those asked) or rasterized (why three.js drew it) }] }, or { error }.
+//     pathtracer.js, and what takes the noise out of its pictures, sandbox/denoiser.ts, the site's denoiser.js;
+//     sunAngle: the angle its sun's disc spans, in radians; samples and bounces: the scene's render settings; until:
+//     when the last shot's samples end, as Date.now() tells it), else by three.js. window.view3dResult resolves to
+//     JSON: { shots: [{ image (a data: URL), past?, and samples and of (those each pixel got from the path tracer, of
+//     those asked) or rasterized (why three.js drew it) }] }, or { error }.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -568,14 +569,18 @@ function finish(renderer, scene, look, sky) {
 }
 
 /**
- * What the path tracer (its module) draws a scene's shots with: its renderer on a device of its own, and the scene as
- * it takes it (sunAngle: the angle its sun's disc spans, in radians); or { why } it draws none
+ * What the path tracer (its module) draws a scene's shots with: its renderer on a device of its own, the scene as it
+ * takes it (sunAngle: the angle its sun's disc spans, in radians), and what takes the noise out of its pictures (the
+ * site's denoiser.js, sandbox/denoiser.ts, loaded at the first picture); or { why } it draws none
  */
 async function tracerOf(tracer, scene, sunAngle) {
   let renderer;
   try {
     renderer = await tracer.Renderer.create();
-    return { renderer, shot: tracer.renderShot, scene: tracer.extractScene(scene, [0, 0, 0], { sunAngle }), cameraOf: tracer.extractCamera };
+    const { device } = renderer;
+    let denoiser;
+    const denoise = (noisy) => (denoiser ??= import('./denoiser.js').then((m) => m.denoiserOn(device))).then((run) => run(noisy));
+    return { renderer, shot: tracer.renderShot, denoise, scene: tracer.extractScene(scene, [0, 0, 0], { sunAngle }), cameraOf: tracer.extractCamera };
   } catch (e) {
     renderer?.destroy();
     return { why: message(e) };
@@ -594,7 +599,7 @@ async function trace(t, camera, o, width, height, until, shots) {
   if (t.why) return t;
   if (!camera.isPerspectiveCamera) return { why: 'the path tracer has no orthographic camera' };
   try {
-    return await t.shot(t.renderer, t.scene, t.cameraOf(camera), { width, height, samples: o.samples || 256, bounces: Math.max(1, Math.round(o.bounces || 12)) }, { time: { until, shots } });
+    return await t.shot(t.renderer, t.scene, t.cameraOf(camera), { width, height, samples: o.samples || 256, bounces: Math.max(1, Math.round(o.bounces || 12)) }, { time: { until, shots }, denoise: t.denoise });
   } catch (e) {
     t.renderer.destroy();
     t.why = message(e);

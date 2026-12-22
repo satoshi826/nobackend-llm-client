@@ -9,7 +9,7 @@ import { EMPTY_SCENE, type Vec3 } from '../scene/model';
 import { previewLook } from '../scene/preview-look';
 import { FINAL_SKY_WIDTH, litStudioPicture, skyPicture } from '../scene/sky';
 import { firstLight, litBy, underSky, type Viewing } from '../scene/view-light';
-import { gltfEngineFile, pathtracerSource, view3dSource } from './carried';
+import { denoiserFile, gltfEngineFile, pathtracerSource, view3dSource } from './carried';
 import { inspectPage } from './inspect';
 import type { SandboxPage } from './client';
 import type { Side, Style } from './view-3d-options';
@@ -30,6 +30,7 @@ export interface OrbitLabels {
 const VIEW_FILE = 'view-3d.js';
 const ENGINE_FILE = 'gltf-transform.js';
 const TRACER_FILE = 'pathtracer.js';
+const DENOISER_FILE = 'denoiser.js';
 
 /** The page that starts the view with `o`; '<' escaped, so no text in o ends its script */
 const pageHtml = (o: Record<string, unknown>) =>
@@ -129,13 +130,18 @@ export async function viewModel(model: ModelFiles, o: { views: Side[]; style: St
 
 /**
  * The part of the line's time, in ms, kept for what follows the last sample: the pictures are read, made PNGs, handed
- * to the app and to the shell, and written. About twice what a fast laptop takes in the slower engine (1.5 s for one
- * picture of 1280 × 960 px, 2.2 s for three of 2048 × 2048 px)
+ * to the app and to the shell, and written (about twice what a fast laptop takes in the slower engine: 1.5 s for one
+ * picture of 1280 × 960 px, 2.2 s for three of 2048 × 2048 px), and before that the path tracer's have their noise
+ * taken out (a second for the denoiser to load, and a quarter of a second for each million pixels)
  */
-const afterDrawingMs = (shots: Shots): number => 3000 + (150 * (shots.shots?.length ?? 1) * shots.width * shots.height) / 1e6;
+const afterDrawingMs = (shots: Shots): number => 4000 + (400 * (shots.shots?.length ?? 1) * shots.width * shots.height) / 1e6;
 
-/** The path tracer's module where the browser gives a GPU to WebGPU: it is fetched only there */
-const tracerSource = async (): Promise<string | undefined> => ('gpu' in navigator && (await navigator.gpu.requestAdapter().catch(() => null)) ? pathtracerSource() : undefined);
+/**
+ * The path tracer's module, and the denoiser's that finishes its pictures (as it is: nothing in it is the page's to
+ * resolve), where the browser gives a GPU to WebGPU: they are fetched only there
+ */
+const tracerFiles = async (): Promise<{ tracer: string; denoiser: Blob } | undefined> =>
+  'gpu' in navigator && (await navigator.gpu.requestAdapter().catch(() => null)) ? { tracer: await pathtracerSource(), denoiser: await denoiserFile() } : undefined;
 
 /**
  * A scene drawn through its cameras called in `shots` (none: its first), each `width` × `height` px, as PNGs (the
@@ -144,11 +150,11 @@ const tracerSource = async (): Promise<string | undefined> => ('gpu' in navigato
  */
 export async function shotPictures(shots: Shots, ends: number): Promise<Drawn[]> {
   const signal = AbortSignal.timeout(Math.max(0, ends - Date.now()));
-  const [view, tracer, light] = await Promise.all([view3dSource(), tracerSource(), sceneLight(shots)]);
-  const html = pageHtml({ mode: 'shot', model: shots.path, ...(shots.shots ? { shots: shots.shots } : {}), width: shots.width, height: shots.height, ...(tracer === undefined ? {} : { tracer: true, until: ends - afterDrawingMs(shots) }), ...light.options });
+  const [view, traced, light] = await Promise.all([view3dSource(), tracerFiles(), sceneLight(shots)]);
+  const html = pageHtml({ mode: 'shot', model: shots.path, ...(shots.shots ? { shots: shots.shots } : {}), width: shots.width, height: shots.height, ...(traced === undefined ? {} : { tracer: true, until: ends - afterDrawingMs(shots) }), ...light.options });
   const files: Record<string, string | Blob> = Object.fromEntries(Object.entries(shots.files).map(([k, v]) => [k, new Blob([v.slice().buffer])]));
-  const own = { [VIEW_FILE]: view, ...(tracer === undefined ? {} : { [TRACER_FILE]: tracer }) };
-  const r = await inspectPage(html, { path: 'index.html', files: { ...siteFiles({ path: shots.path, files }, own), ...light.files } }, { waitMs: 0, script: VIEWS_SCRIPT, scriptMs: Math.max(0, ends - Date.now()), reach: 'none', signal });
+  const own = { [VIEW_FILE]: view, ...(traced === undefined ? {} : { [TRACER_FILE]: traced.tracer }) };
+  const r = await inspectPage(html, { path: 'index.html', files: { ...siteFiles({ path: shots.path, files }, own), ...(traced === undefined ? {} : { [DENOISER_FILE]: traced.denoiser }), ...light.files } }, { waitMs: 0, script: VIEWS_SCRIPT, scriptMs: Math.max(0, ends - Date.now()), reach: 'none', signal });
   if (r.scriptError || r.scriptResult === undefined) throw new Error(r.scriptError ?? (r.scriptTimedOut ? 'drawing the scene took too long' : 'the 3D view did not answer'));
   const drawn = parseShots(r.scriptResult);
   if (typeof drawn === 'string') throw new Error(drawn);

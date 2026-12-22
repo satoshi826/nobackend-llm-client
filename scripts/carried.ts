@@ -1,7 +1,8 @@
 // The libraries the app carries (sandbox/libraries.json; the sandbox resolves them in sandbox/libraries.js), and the
 // app's own 3D files that go with them: glTF-Transform's command line (sandbox/gltf-engine.ts, bundled into one ES
-// module), the 3D view (sandbox/view-3d.js, as it is) and the path tracer the view draws a scene's shot with
-// (src/lib/pathtracer, bundled into one ES module). All are served under lib/ (vite.config.ts carriedPlugin), out
+// module), the 3D view (sandbox/view-3d.js, as it is), the path tracer the view draws a scene's shot with
+// (src/lib/pathtracer, bundled into one ES module) and the denoiser of its pictures (sandbox/denoiser.ts, bundled
+// with oidn-webgpu and its weights into one ES module). All are served under lib/ (vite.config.ts carriedPlugin), out
 // of the files the Service Worker caches at install (scripts/sw-lists.ts): fetched by the app on first use and handed to
 // the sandbox, never loaded at startup. A library's files are its package's, at lib/<name>@<version>/<path>; the app's
 // own are named by their hash.
@@ -59,7 +60,7 @@ export const libraryFile = (lib: CarriedLibrary, rel: string) => readFileSync(re
 /** The app's own files, each under its hashed name ('lib/gltf-transform-1a2b3c4d.js'), and those names */
 export interface OwnFiles {
   files: Map<string, string>;
-  names: { gltfTransform: string; view3d: string; gltfLibrary: string; gltfApp: string; canvas: string; svg: string; pathtracer: string };
+  names: { gltfTransform: string; view3d: string; gltfLibrary: string; gltfApp: string; canvas: string; svg: string; pathtracer: string; denoiser: string };
 }
 
 const hashed = (name: string, code: string) => `lib/${name}-${createHash('sha256').update(code).digest('hex').slice(0, 8)}.js`;
@@ -83,13 +84,14 @@ export const PATHTRACER = 'src/lib/pathtracer/index.ts';
 export async function ownFiles(minify: boolean): Promise<OwnFiles> {
   // The command line's glTF-Transform's NodeIO names node:fs and node:path, which its bundle leaves empty: its
   // PlatformIO is the one used. A script's NodeIO uses them: left for the script's node to give
-  const [engine, library, appExtensions, canvas, svg, pathtracer] = await Promise.all([
+  const [engine, library, appExtensions, canvas, svg, pathtracer, denoiser] = await Promise.all([
     bundled('sandbox/gltf-engine.ts', minify, []),
     bundled('sandbox/gltf-library.ts', minify, [/^node:/]),
     bundled('sandbox/gltf-app.ts', minify, [/^@gltf-transform\/core$/]),
     bundled('sandbox/canvas-library.ts', minify, [/^node:/]),
     bundled('sandbox/svg-engine.ts', minify, []),
-    bundled(PATHTRACER, minify, [])
+    bundled(PATHTRACER, minify, []),
+    bundled('sandbox/denoiser.ts', minify, [])
   ]);
   const view = readFileSync(resolve(root, 'sandbox/view-3d.js'), 'utf8');
   const names = {
@@ -99,7 +101,8 @@ export async function ownFiles(minify: boolean): Promise<OwnFiles> {
     gltfApp: hashed('gltf-app', appExtensions),
     canvas: hashed('canvas', canvas),
     svg: hashed('svg', svg),
-    pathtracer: hashed('pathtracer', pathtracer)
+    pathtracer: hashed('pathtracer', pathtracer),
+    denoiser: hashed('denoiser', denoiser)
   };
   return {
     files: new Map([
@@ -109,7 +112,8 @@ export async function ownFiles(minify: boolean): Promise<OwnFiles> {
       [names.gltfApp, appExtensions],
       [names.canvas, canvas],
       [names.svg, svg],
-      [names.pathtracer, pathtracer]
+      [names.pathtracer, pathtracer],
+      [names.denoiser, denoiser]
     ]),
     names
   };
@@ -131,8 +135,9 @@ export function carriedParts({ files, names }: OwnFiles): CarriedPart[] {
     version: l.version,
     files: libraryFiles(l).map((f): [string, number] => [`lib/${l.name}@${l.version}/${f}`, libraryFile(l, f).length])
   }));
-  // The 3D view draws with three.js, and its path tracer draws what three.js loaded: both go with it
-  for (const l of libraries) if (l.id === 'three') l.files.push(own(names.view3d), own(names.pathtracer));
+  // The 3D view draws with three.js, its path tracer draws what three.js loaded, and the denoiser finishes the path
+  // tracer's pictures: all go with it
+  for (const l of libraries) if (l.id === 'three') l.files.push(own(names.view3d), own(names.pathtracer), own(names.denoiser));
   return [...libraries, { id: 'gltf-transform', name: 'glTF-Transform', version: installedVersion('@gltf-transform/core'), files: [own(names.gltfTransform), own(names.gltfLibrary), own(names.gltfApp)] }, { id: 'pictures', name: 'canvas, rsvg-convert', files: [own(names.canvas), own(names.svg)] }];
 }
 
@@ -142,5 +147,9 @@ export function carriedLicenses(): string {
   // What the app's own files hold (gltf-transform; the pictures' deflate, in three.js's copy), with their license files
   for (const [p, file] of [['@gltf-transform/core', 'LICENSE.md'], ['@gltf-transform/extensions', 'LICENSE.md'], ['property-graph', 'LICENSE'], ['ktx-parse', 'LICENSE'], ['fflate', 'LICENSE']] as const)
     parts.push(`${p} ${installedVersion(p)}\n\n${readFileSync(resolve(root, 'node_modules', p, file), 'utf8').trim()}`);
+  // The denoiser (sandbox/denoiser.ts): oidn-webgpu, what it is built with, and the weights of Open Image Denoise
+  for (const [p, file] of [['oidn-webgpu', 'LICENSE'], ['@petamoriken/float16', 'LICENSE']] as const)
+    parts.push(`${p} ${installedVersion(p)}\n\n${readFileSync(resolve(root, 'node_modules', p, file), 'utf8').trim()}`);
+  parts.push(`Intel Open Image Denoise weights (rt_hdr_alb_nrm_small, RenderKit/oidn-weights 28883d17)\n\n${readFileSync(resolve(root, 'sandbox/denoiser/LICENSE.txt'), 'utf8').trim()}`);
   return `${parts.join('\n\n---\n\n')}\n`;
 }

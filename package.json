@@ -52,6 +52,7 @@
     "manifold-3d": "4.0.0",
     "marked": "^18.3.0",
     "modern-screenshot": "^4.7.0",
+    "oidn-webgpu": "0.7.1",
     "pdfjs-dist": "^6.5.438",
     "preact": "^11.2.0",
     "pyodide": "314.0.8",

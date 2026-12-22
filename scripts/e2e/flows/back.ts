@@ -67,6 +67,8 @@ export const backCloses: Flow = {
     // Reloaded with Settings open: they do not come back, no place of theirs is left, and Back closes them again
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await settings(page).waitFor();
+    // Their place too, which follows in a moment: a reload before it has the history a step ahead of the browser's
+    await page.waitForFunction(() => history.state !== null);
     await page.reload();
     await page.getByRole('button', { name: 'Settings', exact: true }).waitFor();
     if (await settings(page).count()) throw new Error('Settings reopened after a reload');

@@ -7,6 +7,11 @@
 //
 //   npm run e2e                       every flow
 //   npm run e2e -- --flows chat,backup  some of them
+//   npm run e2e -- --changed          those a change since main needs, committed or not (covers.ts), saying which were
+//                                     left out; --changed <ref> for a change since another commit
+//   npm run e2e -- --shard 1/3        the first of three parts, which take about as long as each other (CI's machines)
+//   npm run e2e -- --record           also writes in flows.json what the flows load (covers.ts)
+//   npm run e2e -- --report <folder>  runs nothing: the accessibility report over the parts whose reports are in the folder
 //   npm run e2e -- --workers 1        one at a time (by default as many at once as the CPU has cores, up to 4)
 //   npm run e2e -- --headed           in a visible browser
 //   npm run e2e -- --browser webkit   in WebKit or Firefox (chromium by default)
@@ -14,22 +19,24 @@
 // A flow that fails is run once more at the end, alone, and fails the run only if it fails again: on a busy machine
 // (CI's macOS runner) a page can miss a wait it meets alone. The flows that passed only then are named in the summary.
 // Flows run side by side, each worker in a browser of its own (in one shared browser the pages wait on each other's
-// drawing, and the run is hardly faster), and a flow that deploys on a server and a copy of the build of its own. Each line is printed as its flow
+// drawing, and the run is hardly faster), a flow that deploys on a server and a copy of the build of its own, and a flow that measures time (alone) after the
+// others, by itself. Each line is printed as its flow
 // ends. Starts its own mock server (scripts/mock/, on a free port: one already running may be an older
 // version) with its waits cut short, and stops everything it started. A screenshot at the end of each flow (and of a
 // failing one), the screenshots a flow takes at its steps (in a folder named after it, at the width it runs at and at
 // a phone's), and, in Chromium, the accessibility report (a11y-report.json) go to
 // .claude/artifacts/branches/<branch>/screens/e2e/.
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { availableParallelism } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { chromium, devices, firefox, webkit, type Browser, type BrowserContext, type BrowserContextOptions, type ConsoleMessage, type Page, type Request } from 'playwright';
-import { isOneOf, messageOf } from '../../src/lib/parse.ts';
+import { fieldsOf, isOneOf, messageOf, recordOf, stringsOf } from '../../src/lib/parse.ts';
 import { mockEnv } from '../mock/env.ts';
 import { checkSizes } from '../sizes.ts';
-import { check, describe, failing, report, type Finding } from './a11y.ts';
+import { check, describe, failing, parseReport, report, type Finding } from './a11y.ts';
+import { areasOf, changedSince, COVERS, coversFile, flowsFor, parseCovers, readFlows, shardOf, type Engine, type MadeOf } from './covers.ts';
 import { checkFocus } from './focus.ts';
 import { FLOWS, type Flow } from './flows/index.ts';
 
@@ -50,7 +57,25 @@ function args() {
   const engines = { chromium, firefox, webkit };
   const browser = value('--browser') ?? 'chromium';
   if (!isOneOf(['chromium', 'firefox', 'webkit'], browser)) throw new Error('--browser takes chromium, firefox or webkit');
-  return { flows: value('--flows')?.split(',') ?? FLOWS.map((f) => f.name), workers, headed: a.includes('--headed'), browser: engines[browser] };
+  const engine: Engine = browser === 'webkit' ? 'webkit' : 'chromium';
+  const names = value('--flows')?.split(',');
+  const unknown = names?.filter((n) => !FLOWS.some((f) => f.name === n));
+  if (unknown?.length) throw new Error(`--flows: there is no flow ${unknown.join(', ')}`);
+  const [, shard, of] = /^(\d+)\/(\d+)$/.exec(value('--shard') ?? '1/1')?.map(Number) ?? [];
+  if (!shard || !of || shard > of) throw new Error('--shard takes the part and how many there are, as 1/3');
+  const since = value('--changed');
+  return {
+    names,
+    changed: a.includes('--changed') ? (since && !since.startsWith('--') ? since : 'main') : undefined,
+    shard,
+    of,
+    record: a.includes('--record'),
+    report: value('--report'),
+    workers,
+    headed: a.includes('--headed'),
+    browser: engines[browser],
+    engine
+  };
 }
 
 const o = args();
@@ -103,13 +128,46 @@ function freePort(): Promise<number> {
   });
 }
 
-/** Runs vite build into outDir with the mock providers (and env) */
-const build = (mock: string, outDir: string, extra: string[] = [], env: Record<string, string> = {}) =>
-  new Promise<void>((ok, fail) =>
-    spawn('npx', ['vite', 'build', ...extra, '--outDir', outDir, '--emptyOutDir', '--logLevel', 'error'], { cwd: ROOT, env: { ...process.env, ...mockEnv(mock), ...env }, stdio: 'inherit' })
+/** What the files of every build so far were made of */
+const madeOf: MadeOf = { config: [], files: {} };
+
+/** Runs vite build (vite.config.ts here) into outDir with the mock providers (and env) */
+async function build(mock: string, outDir: string, env: Record<string, string> = {}) {
+  const file = `${outDir}.made-of.json`;
+  await new Promise<void>((ok, fail) =>
+    spawn('npx', ['vite', 'build', '--config', join(import.meta.dirname, 'vite.config.ts'), '--outDir', outDir, '--emptyOutDir', '--logLevel', 'error'], {
+      cwd: ROOT,
+      env: { ...process.env, ...mockEnv(mock), ...env, E2E_MADE_OF: file },
+      stdio: 'inherit'
+    })
       .on('error', fail)
       .on('exit', (code) => (code ? fail(new Error(`vite build ended with ${code}`)) : ok()))
   );
+  const { config, files } = fieldsOf(JSON.parse(readFileSync(file, 'utf8')));
+  madeOf.config = stringsOf(config);
+  Object.assign(madeOf.files, recordOf(files, stringsOf));
+}
+
+/** Adds what the context's pages request of the app to paths, as its files are named; not what the Service Worker keeps by itself */
+const watchLoads = (context: BrowserContext, url: string, paths: Set<string>) =>
+  context.on('request', (r) => {
+    if (r.url().startsWith(url) && !r.serviceWorker()) paths.add(decodeURIComponent(new URL(r.url()).pathname.slice(1)).replace(/^$|\/$/, '$&index.html'));
+  });
+
+/** The files whose code a visit to the app loads though nothing is done in it: what it starts with, and what it loads ahead once the browser is idle (src/components/lazy.tsx) */
+async function everyVisit(url: string): Promise<Set<string>> {
+  const browser = await o.browser.launch();
+  const context = await browser.newContext(CONTEXT);
+  const paths = new Set<string>();
+  watchLoads(context, url, paths);
+  const page = await context.newPage();
+  await page.goto(url);
+  // Asked for after the app asked: called back after it
+  await page.evaluate(() => new Promise<void>((done) => ('requestIdleCallback' in window ? requestIdleCallback(() => done()) : setTimeout(done, 2500))));
+  await page.waitForLoadState('networkidle');
+  await browser.close();
+  return new Set([...paths].flatMap((p) => madeOf.files[p] ?? []));
+}
 
 /** Serves dir with the real headers on a free port; the server goes in children, to be stopped */
 async function serve(dir: string, children: ChildProcess[]) {
@@ -226,8 +284,42 @@ async function newContext(fresh: () => Promise<BrowserContext>, problems: Set<st
   return context;
 }
 
+/** The report of a whole set run in parts: the findings of each, and that no flow was in none of them */
+function reportParts(folder: string) {
+  const parts = readdirSync(folder, { recursive: true, encoding: 'utf8' })
+    .filter((f) => basename(f) === 'a11y-report.json')
+    .map((f) => parseReport(JSON.parse(readFileSync(join(folder, f), 'utf8'))));
+  const ran = new Set(parts.flatMap((p) => p.flows));
+  const missing = FLOWS.filter((f) => !ran.has(f.name)).map((f) => f.name);
+  for (const line of report(parts.flatMap((p) => p.findings), join(folder, 'a11y-report-all.json'), [...ran], !missing.length)) console.error(line);
+  console.error(missing.length ? `No part ran ${missing.join(', ')}.` : `Every flow ran: ${ran.size} in ${parts.length} parts.`);
+  if (missing.length) process.exitCode = 1;
+}
+
+/** Compares what each flow loads with flows.json, and writes it there with --record; whether each load is in it */
+function checkCovers(loaded: Map<string, Set<string>>, visit: ReadonlySet<string>, seconds: Map<string, number>): boolean {
+  const covers = parseCovers(JSON.parse(readFileSync(join(ROOT, COVERS), 'utf8')));
+  const lacking: string[] = [];
+  for (const [name, paths] of loaded) {
+    const areas = areasOf(paths, madeOf.files, visit);
+    const cover = covers[name];
+    const missing = cover ? [...areas].filter((a) => !cover.loads.includes(a)) : [...areas];
+    if (missing.length || !cover) lacking.push(`  ${name}: ${missing.join(', ') || 'has no entry'}`);
+    const { loads = [], seconds: known } = cover ?? {};
+    // A run of every flow records what they load now; one of some, what they load besides
+    covers[name] = { seconds: { ...known, [o.engine]: known?.[o.engine] ?? seconds.get(name) }, loads: loaded.size === FLOWS.length ? [...areas] : [...new Set([...loads, ...areas])] };
+  }
+  if (o.record) {
+    writeFileSync(join(ROOT, COVERS), coversFile(Object.fromEntries(Object.entries(covers).filter(([name]) => FLOWS.some((f) => f.name === name)))));
+    console.error(`Wrote what the flows load: ${COVERS}`);
+    return true;
+  }
+  if (!lacking.length) return true;
+  console.error([`What a flow loads is missing in ${COVERS}, by which --changed chooses flows:`, ...lacking, `  Record it: npm run e2e -- --record --flows ${lacking.map((l) => l.trim().split(':')[0]).join(',')}`].join('\n'));
+  return false;
+}
+
 async function main() {
-  const flows = FLOWS.filter((f) => o.flows.includes(f.name));
   const children: ChildProcess[] = [];
   const stop = () => children.forEach((c) => c.kill());
   process.on('exit', stop);
@@ -243,6 +335,20 @@ async function main() {
     await build(mock, app);
     const sizes = checkSizes(app);
     const shared = await serve(app, children);
+    const visit = await everyVisit(shared);
+    const covers = parseCovers(JSON.parse(readFileSync(join(ROOT, COVERS), 'utf8')));
+    let chosen: Flow[] = FLOWS.filter((f) => !o.names || o.names.includes(f.name));
+    if (o.changed !== undefined) {
+      const changed = changedSince(o.changed, ROOT);
+      const { names, why } = flowsFor(changed, { flows: chosen.map((f) => f.name), covers, madeOf, everyVisit: visit, modules: readFlows(ROOT) });
+      const left = chosen.filter((f) => !names.has(f.name)).map((f) => f.name);
+      chosen = chosen.filter((f) => names.has(f.name));
+      console.error([`Changed since ${o.changed}: ${changed.length} files`, ...why, `Running ${chosen.length} flows${chosen.length ? `: ${chosen.map((f) => f.name).join(', ')}` : ''}`, left.length ? `Left out ${left.length}, which CI runs: ${left.join(', ')}` : 'Left out none'].join('\n'));
+    }
+    const flows = shardOf(chosen, covers, o.engine, o.shard, o.of);
+    if (o.of > 1) console.error(`Part ${o.shard} of ${o.of}: ${flows.length} of ${chosen.length} flows`);
+    const loaded = new Map(flows.map((f) => [f.name, new Set<string>()]));
+    const seconds = new Map<string, number>();
     /** Builds made with a flow's own values (Flow.env), and their servers, by those values */
     const built = new Map<string, Promise<string>>();
     const builtWith = (env: Record<string, string>) => {
@@ -251,7 +357,7 @@ async function main() {
       if (!site) {
         const dir = join(TMP, 'builds', String(built.size));
         site = (async () => {
-          await build(mock, dir, [], env);
+          await build(mock, dir, env);
           return serve(dir, children);
         })();
         built.set(key, site);
@@ -268,7 +374,7 @@ async function main() {
       cpSync(app, dir, { recursive: true });
       let releases = 0;
       const deploy = async () => {
-        await build(mock, `${dir}-next`, ['--config', join(ROOT, 'scripts/e2e/vite.renamed.config.ts')], { E2E_RENAME: `r${++releases}` });
+        await build(mock, `${dir}-next`, { E2E_RENAME: `r${++releases}` });
         renameSync(dir, `${dir}-old`);
         renameSync(`${dir}-next`, dir);
         rmSync(`${dir}-old`, { recursive: true, force: true });
@@ -296,6 +402,7 @@ async function main() {
         const reach = { fetch: { origins: flow.reach ?? [], page: `${url}fetch/` }, sandbox: { origins: flow.sandboxReach ?? [], page: `${url}sandbox/` } };
         const context = await newContext(() => fresh(options, phone), problems, allowed, flow.expected ?? [], reach);
         contexts.push(context);
+        watchLoads(context, url, loaded.get(flow.name) ?? new Set());
         return context;
       };
       const page = await (await open()).newPage();
@@ -335,6 +442,7 @@ async function main() {
         await page.screenshot({ path: join(screens, `${flow.name}.png`), animations: 'disabled' });
         if (problems.size) throw new Error('Problems in the pages');
         lines.push(`  ✓ ${flow.name}: ${flow.label} (${((Date.now() - t0) / 1000).toFixed(1)} s)`);
+        seconds.set(flow.name, Math.round((Date.now() - t0) / 1000));
         return true;
       } catch (e) {
         lines.push(`  ✗ ${flow.name}: ${flow.label} (${((Date.now() - t0) / 1000).toFixed(1)} s)`, `    ${messageOf(e).trim().replace(/\n+/g, '\n    ')}`);
@@ -354,9 +462,14 @@ async function main() {
     /** Runs the flows, as many at once as workers; the names of those that failed */
     const runAll = async (list: Flow[], workers: number) => {
       const queue = [...list];
+      // The first worker takes every flow that draws in 3D, one after the other, then what is left
+      const next = (worker: number) => {
+        const at = queue.findIndex((f) => !!f.draws3d === (worker === 0));
+        return at >= 0 ? queue.splice(at, 1)[0] : worker === 0 ? queue.shift() : undefined;
+      };
       const failed: string[] = [];
       await Promise.all(
-        Array.from({ length: Math.min(workers, list.length) }, async () => {
+        Array.from({ length: Math.min(workers, list.length) }, async (_, worker) => {
           // A browser for the worker's flows; in WebKit, whose fresh contexts are private browsing (its IndexedDB stores
           // no Blob), one with a profile on disk for each context. A phone's in Chromium is Chromium as Chrome is, not its
           // headless shell: Chrome's site isolation puts the sandbox's frames in processes of their own, which the
@@ -367,28 +480,30 @@ async function main() {
             if (phone && o.browser === chromium) return (await (phoneBrowser ??= chromium.launch({ headless: !o.headed, channel: 'chromium' }))).newContext({ ...CONTEXT, ...options });
             return browser ? browser.newContext({ ...CONTEXT, ...options }) : webkit.launchPersistentContext(mkdtempSync(join(TMP, 'profile-')), { ...CONTEXT, ...options, headless: !o.headed });
           };
-          for (let flow = queue.shift(); flow; flow = queue.shift()) if (!(await runFlow(fresh, flow))) failed.push(flow.name);
+          for (let flow = next(worker); flow; flow = next(worker)) if (!(await runFlow(fresh, flow))) failed.push(flow.name);
           await browser?.close();
           await (await phoneBrowser)?.close();
         })
       );
       return failed;
     };
-    const first = await runAll(flows, o.workers);
+    const first = [...(await runAll(flows.filter((f) => !f.alone), o.workers)), ...(await runAll(flows.filter((f) => f.alone), 1))];
     if (first.length) console.error(`Running again, alone: ${first.join(', ')}`);
     const failed = first.length ? await runAll(flows.filter((f) => first.includes(f.name)), 1) : [];
     const flaky = first.filter((name) => !failed.includes(name));
-    if (o.browser === chromium) for (const line of report(findings, join(screens, 'a11y-report.json'), flows.length === FLOWS.length)) console.error(line);
+    if (o.browser === chromium) for (const line of report(findings, join(screens, 'a11y-report.json'), flows.map((f) => f.name), flows.length === FLOWS.length)) console.error(line);
     else console.error('Accessibility: not checked (Chromium only).');
+    const covered = o.browser !== chromium || checkCovers(loaded, visit, seconds);
     console.error(sizes.lines.join('\n'));
     console.error(
       `${flows.length - failed.length}/${flows.length} flows passed in ${Math.round((Date.now() - started) / 1000)} s, ${Math.min(o.workers, flows.length)} at a time.${flaky.length ? ` Passed only when run again: ${flaky.join(', ')}.` : ''}${failed.length ? ` Failed: ${failed.join(', ')}.` : ''} Screenshots: ${screens}`
     );
-    if (failed.length || !sizes.ok) process.exitCode = 1;
+    if (failed.length || !sizes.ok || !covered) process.exitCode = 1;
   } finally {
     stop();
     rmSync(TMP, { recursive: true, force: true });
   }
 }
 
-await main();
+if (o.report) reportParts(resolve(o.report));
+else await main();

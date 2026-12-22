@@ -92,7 +92,11 @@ export function everything(): string {
     { input: times, output: accessor([0.5, 0, 1, 0, 0.5, 0], 'SCALAR') },
     { input: times, output: accessor([0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0.3, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0], 'VEC3'), interpolation: 'CUBICSPLINE' },
     { input: times, output: accessor([0.8, 0.1, 0.8], 'SCALAR') },
-    { input: times, output: accessor([20, 60, 20], 'SCALAR') }
+    { input: times, output: accessor([20, 60, 20], 'SCALAR') },
+    { input: times, output: accessor([-0.35, 0.2, 0.08, 0.91, -0.35, -0.2, -0.08, 0.91, -0.35, 0.2, 0.08, 0.91], 'VEC4') },
+    { input: times, output: accessor([-0.5, 0.35, -2, 0.5, 0.35, -2, -0.5, 0.35, -2], 'VEC3') },
+    { input: times, output: accessor([0.25, 0, 1.25, 0, 2.25, 0], 'VEC2') },
+    { input: times, output: accessor([0.4, 0.6, 0.4], 'SCALAR') }
   ];
   const image = (name: string, bytes: Buffer, extra: object = {}) => ({ name, mimeType: 'image/png', bufferView: view(bytes), ...extra });
   const images = [
@@ -195,7 +199,11 @@ export function everything(): string {
           { sampler: 1, target: { node: 1, path: 'weights' } },
           { sampler: 2, target: { node: 13, path: 'translation' } },
           { sampler: 3, target: { path: 'pointer', extensions: { KHR_animation_pointer: { pointer: '/materials/0/pbrMetallicRoughness/roughnessFactor' } } } },
-          { sampler: 4, target: { path: 'pointer', extensions: { KHR_animation_pointer: { pointer: '/extensions/KHR_lights_punctual/lights/1/intensity' } } } }
+          { sampler: 4, target: { path: 'pointer', extensions: { KHR_animation_pointer: { pointer: '/extensions/KHR_lights_punctual/lights/1/intensity' } } } },
+          { sampler: 5, target: { node: 19, path: 'rotation' } },
+          { sampler: 6, target: { node: 18, path: 'translation' } },
+          { sampler: 7, target: { path: 'pointer', extensions: { KHR_animation_pointer: { pointer: '/materials/0/pbrMetallicRoughness/baseColorTexture/extensions/KHR_texture_transform/offset' } } } },
+          { sampler: 8, target: { path: 'pointer', extensions: { KHR_animation_pointer: { pointer: '/cameras/1/perspective/yfov' } } } }
         ]
       }
     ],

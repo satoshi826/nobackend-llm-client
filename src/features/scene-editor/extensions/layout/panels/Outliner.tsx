@@ -46,6 +46,11 @@ export function Outliner({ store }: { store: EditorStore }) {
           <span class={cx('truncate', !o.visible && 'text-faint')} data-tip={o.name}>
             {o.name}
           </span>
+          {o.fixedTo && (
+            <span class="ml-auto shrink-0 text-faint" role="img" aria-label={`${t('object.fixedTo')}: ${t(o.fixedTo === 'camera' ? 'camera.shot' : 'light.sun')}`} data-tip={`${t('object.fixedTo')}: ${t(o.fixedTo === 'camera' ? 'camera.shot' : 'light.sun')}`}>
+              <IconPath d={(o.fixedTo === 'camera' ? ICONS.camera : ICONS.sun).d} class="size-3.5" />
+            </span>
+          )}
         </button>
         {parts && (
           <button type="button" aria-expanded={shown.has(id)} aria-label={t('outliner.parts', { name: o.name })} class="grid size-6 shrink-0 place-items-center rounded-md hover:bg-glass-strong pointer-coarse:size-9" onClick={() => toggle(id)}>

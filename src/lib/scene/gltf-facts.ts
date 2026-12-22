@@ -9,7 +9,7 @@ import type { Fact, FileFacts, TextureFact, TextureWrap } from './model';
 const SHOWN = {
   file: ['asset.version', 'scene', 'scenes', 'nodes', 'cameras', 'skins', 'textures', 'images', 'samplers', 'materials', 'meshes', 'animations', 'accessors', 'bufferViews', 'buffers', 'extensionsUsed', 'KHR_lights_punctual'],
   scene: ['nodes', 'extras.environment', 'extras.background', 'extras.render', 'extras.sun', 'extras.animation'],
-  animation: ['name', 'channels', 'samplers', 'extras.length', 'extras.camera'],
+  animation: ['name', 'channels', 'samplers', 'extras.length', 'extras.camera', 'extras.sun'],
   object: ['name', 'mesh', 'camera', 'skin', 'children', 'translation', 'rotation', 'scale', 'weights', 'KHR_lights_punctual', 'KHR_node_visibility.visible', 'EXT_mesh_gpu_instancing'],
   mesh: ['name', 'primitives', 'weights', 'extras.targetNames'],
   primitive: ['attributes', 'indices', 'material', 'mode', 'targets'],
@@ -20,7 +20,6 @@ const SHOWN = {
   shot: ['type', 'perspective.yfov', 'extras.fStop', 'extras.focusDistance', 'extras.target', 'extras.focusOn'],
   sun: ['rotation', 'children', 'KHR_lights_punctual'],
   sunLight: ['type', 'color', 'intensity', 'extras.angularDiameter'],
-  hanging: ['children', 'KHR_lights_punctual.light'],
   material: [
     'name', 'alphaMode', 'alphaCutoff', 'doubleSided', 'emissiveFactor',
     'pbrMetallicRoughness.baseColorFactor', 'pbrMetallicRoughness.metallicFactor', 'pbrMetallicRoughness.roughnessFactor',
@@ -121,12 +120,6 @@ export function readFacts(doc: Document, json: GLTF.IGLTF, { scene, camera, sun 
     return undefined;
   };
   const of = (def: unknown, shown: readonly string[], prefix = '') => facts(def, shown, prefix, named);
-  /** What hangs under a node that is no object, all of it: nothing else shows it */
-  const under = (node: number, prefix = ''): Fact[] =>
-    (json.nodes?.[node]?.children ?? []).flatMap((c) => {
-      const name = `${prefix}${nameAt(json.nodes, c) ?? ''}`;
-      return [{ name, value: '' }, ...of({ ...json.nodes?.[c], name: undefined }, SHOWN.hanging, `${name}.`), ...of(lightOf(c), [], `${name}.light.`), ...under(c, `${name}.`)];
-    });
   const mesh = (index: number | undefined): Fact[] => {
     const def = index === undefined ? undefined : json.meshes?.[index];
     const custom = [...new Set((def?.primitives ?? []).flatMap((p) => Object.keys(p.attributes)))].filter((a) => a.startsWith('_') || a === 'TANGENT');
@@ -196,8 +189,8 @@ export function readFacts(doc: Document, json: GLTF.IGLTF, { scene, camera, sun 
     };
     const rest = without(json.materials?.[index]);
     const textures = found.map(({ slot, def }) => textureOf(slot, def));
-    // An extension or a part left with nothing once its textures are out says nothing more
-    const left = of(rest, SHOWN.material).filter((f) => f.value !== '' || !found.length || !/^(KHR_|pbrMetallicRoughness)/.test(f.name));
+    // An extension or a part left with nothing once its textures are out, or whose values are all as they are unsaid, says nothing more
+    const left = of(rest, SHOWN.material).filter((f) => f.value !== '' || !((found.length > 0 && /^(KHR_|pbrMetallicRoughness)/.test(f.name)) || SHOWN.material.some((s) => s.startsWith(`${f.name}.`))));
     return { textures: textures.map((t) => t.texture), facts: [...left, ...textures.flatMap((t) => t.facts)] };
   };
 
@@ -235,12 +228,13 @@ export function readFacts(doc: Document, json: GLTF.IGLTF, { scene, camera, sun 
         ...unused('skin', root.listSkins()),
         ...unused('light', root.listExtensionsUsed().flatMap((e) => e.listProperties()).filter((p) => p.propertyType === 'Light'), (p) => p.listParents().length === 0)
       ],
-      camera: camera < 0 ? [] : [...of(json.nodes?.[camera], SHOWN.camera), ...of(lightOf(camera), [], 'light.'), ...of(shot, SHOWN.shot, 'camera.'), ...under(camera)],
-      sun: sun < 0 ? [] : [...of(json.nodes?.[sun], SHOWN.sun), ...of(lightOf(sun), SHOWN.sunLight, 'light.'), ...(sun === camera ? [] : under(sun))],
+      camera: camera < 0 ? [] : [...of(json.nodes?.[camera], SHOWN.camera), ...of(lightOf(camera), [], 'light.'), ...of(shot, SHOWN.shot, 'camera.')],
+      sun: sun < 0 ? [] : [...of(json.nodes?.[sun], SHOWN.sun), ...of(lightOf(sun), SHOWN.sunLight, 'light.')],
       facts: [
         ...of(json, SHOWN.file),
         ...of(json.scenes?.[scene], SHOWN.scene, 'scene.'),
-        ...(json.animations ?? []).flatMap((a, i) => of(a, SHOWN.animation, `${a.name || `Animation ${i + 1}`}.`))
+        // Those without a channel are in the scene's extras (gltf-animation.ts)
+        ...[...(json.animations ?? []), ...listOf(fieldsOf(fieldsOf(json.scenes?.[scene]?.extras).animation).unplayed).map((x) => ({ name: String(fieldsOf(x).name), extras: fieldsOf(fieldsOf(x).extras) }))].flatMap((a, i) => of(a, SHOWN.animation, `${a.name || `Animation ${i + 1}`}.`))
       ]
     }
   };

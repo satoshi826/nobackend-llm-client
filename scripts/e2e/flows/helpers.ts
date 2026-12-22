@@ -37,6 +37,10 @@ export interface Flow {
   reach?: string[];
   /** Sites the flow serves (with routes) that the sandbox's pages, and only they, may request */
   sandboxReach?: string[];
+  /** Every flow with a limit on how long the app takes has this: it runs with no other flow beside it, whose load would count too */
+  alone?: boolean;
+  /** Every flow that draws in 3D most of its time has this: without a GPU (CI) one takes most of the machine, so no two of them run side by side */
+  draws3d?: boolean;
   /** Calls deploy(): runs on a server and a copy of the build of its own, which no other flow loads */
   deploys?: boolean;
   /** Build values on top of the mock providers' (a relay, say): runs on a build made with them, shared by the flows that ask for the same */

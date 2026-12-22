@@ -9,8 +9,8 @@ import { DEFAULT_SUN, ENVIRONMENTS, reachable, type SceneState } from '../../../
 import type { Editor } from '../../../core/editor';
 import { t } from '../../../texts';
 import { ICONS } from '../../../icons';
-import { CommandButton } from '../../../workspace/parts';
-import { ObjectLinks, OtherSection } from './facts';
+import { CommandButton, ModeMark } from '../../../workspace/parts';
+import { ObjectLinks, OtherSection, TrackRows } from './facts';
 
 const deg = (v: number) => `${formatNumber(v, { maximumFractionDigits: 1 })}°`;
 const one = (v: number) => formatNumber(v, { minimumFractionDigits: 1, maximumFractionDigits: 2 });
@@ -64,19 +64,19 @@ export function LightPanel({ editor }: { editor: Editor }) {
           </PropRow>
           {(sun.on || !same({ ...sun, on: true }, DEFAULT_SUN)) && (
             <>
-              <PropRow label={t('light.azimuth')} field="light.azimuth">
+              <PropRow label={t('light.azimuth')} mark={<ModeMark editor={editor} target={{ sun: 'azimuth' }} />} field="light.azimuth">
                 <NumberField label={t('light.azimuth')} value={sun.azimuth} min={-180} max={180} format={deg} onChange={(v) => update((s) => ({ ...s, sun: { ...s.sun, azimuth: v } }), 'azimuth')} />
               </PropRow>
-              <PropRow label={t('light.elevation')} field="light.elevation">
+              <PropRow label={t('light.elevation')} mark={<ModeMark editor={editor} target={{ sun: 'elevation' }} />} field="light.elevation">
                 <NumberField label={t('light.elevation')} value={sun.elevation} min={0} max={90} format={deg} onChange={(v) => update((s) => ({ ...s, sun: { ...s.sun, elevation: v } }), 'elevation')} />
               </PropRow>
-              <PropRow label={t('light.size')} field="light.size" help={t('light.sizeHelp')}>
+              <PropRow label={t('light.size')} mark={<ModeMark editor={editor} target={{ sun: 'angularDiameter' }} />} field="light.size" help={t('light.sizeHelp')}>
                 <NumberField label={t('light.size')} value={sun.angularDiameter} min={0.1} max={20} format={deg} onChange={(v) => update((s) => ({ ...s, sun: { ...s.sun, angularDiameter: v } }), 'size')} />
               </PropRow>
-              <PropRow label={t('light.sunIntensity')} field="light.sunIntensity">
+              <PropRow label={t('light.sunIntensity')} mark={<ModeMark editor={editor} target={{ sun: 'intensity' }} />} field="light.sunIntensity">
                 <NumberField label={t('light.sunIntensity')} value={sun.intensity} min={0} max={20} format={one} onChange={(v) => update((s) => ({ ...s, sun: { ...s.sun, intensity: v } }), 'sunIntensity')} />
               </PropRow>
-              <PropRow label={t('light.sunColor')} field="light.sunColor">
+              <PropRow label={t('light.sunColor')} mark={<ModeMark editor={editor} target={{ sun: 'color' }} />} field="light.sunColor">
                 <ColorField label={t('light.sunColor')} value={hexOf(sun.color)} onChange={(hex) => update((s) => ({ ...s, sun: { ...s.sun, color: linearOf(hex) } }), 'sunColor')} />
               </PropRow>
             </>
@@ -103,6 +103,7 @@ export function LightPanel({ editor }: { editor: Editor }) {
           </PropRow>
         )}
       </Section>
+      <TrackRows state={scene} of={(x) => 'sun' in x} />
       {others.length > 0 && (
         <Section title={t('light.others')}>
           <ObjectLinks editor={editor} items={others} />

@@ -16,6 +16,8 @@ import { prefixTable, runEditingSession } from './session';
 vi.mock('../../src/lib/fetcher/config', async (original) => ({ ...(await original<typeof import('../../src/lib/fetcher/config')>()), SANDBOX_REFETCH: false }));
 
 const VIEW = './view/';
+// Vitest reads these by path: named here too, so that `npm run test:changed` runs this file when one changes
+import.meta.glob('./view/*.md');
 const UPDATE = 'run `npm run ax:view` to write it again, and commit the diff with the change';
 
 // ---- Writing a request out ----

@@ -9,7 +9,7 @@ import type { Editor } from '../../../core/editor';
 import { t } from '../../../texts';
 import { ICONS } from '../../../icons';
 import { CommandButton, ModeMark } from '../../../workspace/parts';
-import { ObjectLinks, OtherSection } from './facts';
+import { ObjectLinks, OtherSection, TrackRows } from './facts';
 
 export function CameraPanel({ editor }: { editor: Editor }) {
   const { store } = editor;
@@ -83,6 +83,7 @@ export function CameraPanel({ editor }: { editor: Editor }) {
           </>
         )}
       </Section>
+      <TrackRows state={scene} of={(x) => 'camera' in x} />
       {others.length > 0 && (
         <Section title={t('camera.others')}>
           <ObjectLinks editor={editor} items={others} />

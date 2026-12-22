@@ -1,16 +1,16 @@
 // The selected object: where it is, how it is turned and sized, and what it holds: a light, a camera, morphs, a skeleton
+import type { ComponentChildren } from 'preact';
 import { Euler, Quaternion } from 'three';
 import { ColorField, NumberField, PropRow, Section, Vec3Field } from '../../../../../components/ui/dense';
 import { Switch } from '../../../../../components/settings/settings-ui';
 import { formatList, formatNumber } from '../../../../../lib/i18n';
 import { hexOf, linearOf } from '../../../../../lib/scene/color';
-import { easesOf, focalLength, reachable, type LensValues, type LightValues, type SceneObject, type SceneState, type Vec3 } from '../../../../../lib/scene/model';
+import { focalLength, reachable, type LensValues, type LightPath, type LightValues, type SceneObject, type SceneState, type Vec3 } from '../../../../../lib/scene/model';
 import type { Editor } from '../../../core/editor';
-import { EASE_NAMES, OBJECT_PATH_NAMES } from '../../../labels';
 import { t } from '../../../texts';
 import { ICONS } from '../../../icons';
 import { CommandButton, Empty, ModeMark } from '../../../workspace/parts';
-import { OtherSection, ShownRow } from './facts';
+import { OtherSection, ShownRow, TrackRows } from './facts';
 
 const DEG = 180 / Math.PI;
 const eulerOf = (q: SceneObject['rotation']): Vec3 => {
@@ -45,6 +45,7 @@ export function ObjectPanel({ editor }: { editor: Editor }) {
         <PropRow label={t('object.scale')} field="object.scale" below="narrow" mark={<ModeMark editor={editor} target={{ object: id, path: 'scale' }} />}>
           <Vec3Field label={t('object.scale')} value={object.scale} onChange={(v) => set({ scale: v }, 'scale')} step={0.005} />
         </PropRow>
+        {object.fixedTo && <ShownRow label={t('object.fixedTo')} value={t(object.fixedTo === 'camera' ? 'camera.shot' : 'light.sun')} />}
         <PropRow label={t('object.visible')} field="object.visible">
           <Switch label={t('object.visible')} checked={object.visible} onChange={(on) => set({ visible: on }, 'visible')} />
         </PropRow>
@@ -53,7 +54,7 @@ export function ObjectPanel({ editor }: { editor: Editor }) {
           <CommandButton editor={editor} id="object.delete" variant="danger" />
         </div>
       </Section>
-      {light && <LightRows key={`${id}:light`} light={light} onChange={(change, key) => set({ light: { ...light, ...change } }, `light.${key}`)} />}
+      {light && <LightRows key={`${id}:light`} light={light} mark={(path) => <ModeMark editor={editor} target={{ object: id, path: `light.${path}` }} />} onChange={(change, key) => set({ light: { ...light, ...change } }, `light.${key}`)} />}
       {lens && <LensRows key={`${id}:lens`} lens={lens} onChange={(next, key) => set({ lens: next }, `lens.${key}`)} />}
       {object.weights.length > 0 && (
         <Section key={`${id}:morph`} title={t('morph')} defaultOpen={object.weights.some((w) => w !== 0)}>
@@ -76,33 +77,33 @@ export function ObjectPanel({ editor }: { editor: Editor }) {
           {geometry.instances > 0 && <ShownRow label={t('mesh.instances')} value={formatNumber(geometry.instances)} />}
         </Section>
       )}
-      <TrackRows key={`${id}:tracks`} state={store.scene.value} id={id} />
+      <TrackRows key={`${id}:tracks`} state={store.scene.value} of={(x) => 'object' in x && x.object === id} />
       <OtherSection key={`${id}:other`} facts={object.facts} />
     </>
   );
 }
 
-function LightRows({ light, onChange }: { light: LightValues; onChange: (change: Partial<LightValues>, key: string) => void }) {
+function LightRows({ light, mark, onChange }: { light: LightValues; mark: (path: LightPath) => ComponentChildren; onChange: (change: Partial<LightValues>, key: string) => void }) {
   return (
     <Section title={t('panel.light')}>
       <ShownRow label={t('light.kind')} value={t(`light.${light.kind}`)} />
-      <PropRow label={t('light.color')}>
+      <PropRow label={t('light.color')} mark={mark('color')}>
         <ColorField label={t('light.color')} value={hexOf(light.color)} onChange={(hex) => onChange({ color: linearOf(hex) }, 'color')} />
       </PropRow>
-      <PropRow label={t('light.intensity')}>
+      <PropRow label={t('light.intensity')} mark={mark('intensity')}>
         <NumberField label={t('light.intensity')} value={light.intensity} min={0} step={0.1} digits={2} unit={light.kind === 'directional' ? 'lx' : 'cd'} onChange={(v) => onChange({ intensity: v }, 'intensity')} />
       </PropRow>
       {(light.kind !== 'directional' || light.range > 0) && (
-        <PropRow label={t('light.range')}>
+        <PropRow label={t('light.range')} mark={mark('range')}>
           <NumberField label={t('light.range')} value={light.range} min={0} step={0.05} unit={light.range > 0 ? 'm' : undefined} format={(v) => (v > 0 ? formatNumber(v, { maximumFractionDigits: 2 }) : t('value.endless'))} onChange={(v) => onChange({ range: v }, 'range')} />
         </PropRow>
       )}
       {light.kind === 'spot' && (
         <>
-          <PropRow label={t('light.innerCone')}>
+          <PropRow label={t('light.innerCone')} mark={mark('innerCone')}>
             <NumberField label={t('light.innerCone')} value={light.innerCone} min={0} max={90} format={degrees} onChange={(v) => onChange({ innerCone: Math.min(v, light.outerCone) }, 'innerCone')} />
           </PropRow>
-          <PropRow label={t('light.outerCone')}>
+          <PropRow label={t('light.outerCone')} mark={mark('outerCone')}>
             <NumberField label={t('light.outerCone')} value={light.outerCone} min={0.1} max={90} format={degrees} onChange={(v) => onChange({ outerCone: v, innerCone: Math.min(v, light.innerCone) }, 'outerCone')} />
           </PropRow>
         </>
@@ -151,19 +152,6 @@ function SkinRows({ state, id }: { state: SceneState; id: string }) {
       {skin && skin.name !== '' && <ShownRow label={t('skin.name')} value={skin.name} />}
       {skin && <ShownRow label={t('skin.joints')} value={formatList(skin.joints.map((j) => state.objects[j]?.name ?? j))} />}
       {moves.length > 0 && <ShownRow label={t('skin.moves')} value={formatList(moves)} />}
-    </Section>
-  );
-}
-
-/** What of the object the clips move, and how each goes between its keys */
-function TrackRows({ state, id }: { state: SceneState; id: string }) {
-  const tracks = state.animation.clips.flatMap((clip) => clip.tracks.flatMap((track) => ('object' in track.target && track.target.object === id ? [{ clip: clip.name, path: track.target.path, track }] : [])));
-  if (tracks.length === 0) return null;
-  return (
-    <Section title={t('mode.animation')}>
-      {tracks.map(({ clip, path, track }, i) => (
-        <ShownRow key={i} label={t(OBJECT_PATH_NAMES[path])} value={t('anim.track', { clip, easing: formatList(easesOf(track).map((e) => t(EASE_NAMES[e]))), n: formatNumber(track.keys.length) })} />
-      ))}
     </Section>
   );
 }

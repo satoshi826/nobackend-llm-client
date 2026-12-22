@@ -2,7 +2,6 @@
 // from v11 with a chat's options; from v12 with what a message points at in a scene) holds one of each, made by that
 // version's export, and each is imported into an empty app here
 import 'fake-indexeddb/auto';
-import { readdirSync, readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it } from 'vitest';
 import * as repo from './repo';
 import { listFiles, listFolders, readBytes, readText, readVersion } from './files';
@@ -13,12 +12,10 @@ import { registerMessageCleaner } from './message-cleaners';
 import { db } from './schema';
 import { cleanMediaFields } from '../../features/media/backup';
 
-const dir = new URL('./backups/', import.meta.url);
-/** File name by version */
-const backups = new Map(readdirSync(dir).flatMap((f) => {
-  const v = /^v(\d+)\.(json|zip)$/.exec(f)?.[1];
-  return v ? [[Number(v), f] as const] : [];
-}));
+/** Each file as a data URL, by its version */
+const backups = new Map(
+  Object.entries(import.meta.glob<string>('./backups/v*.{json,zip}', { query: '?url&inline', import: 'default', eager: true })).map(([path, url]) => [Number(/v(\d+)\.\w+$/.exec(path)?.[1]), url])
+);
 const versions = [...backups.keys()];
 
 // The image and video fields of messages come back through the media feature's cleaner
@@ -35,7 +32,7 @@ describe('backups of every released version', () => {
   });
 
   it.each(versions)('reads a version %i backup whole', async (v) => {
-    const r = await importBackup(new Blob([readFileSync(new URL(backups.get(v)!, dir))]));
+    const r = await importBackup(new Blob([Buffer.from(backups.get(v)!.replace(/^.*;base64,/, ''), 'base64')]));
     expect(r).toMatchObject({ conversations: 1, messages: 7, skills: 1, skipped: 0, tables: { files: 6, skillFiles: 2, ...(v >= 10 ? { folders: 4 } : {}) } });
     const conv = await repo.getConversation('conv-1');
     expect(conv).toMatchObject({ title: 'Trip plan', pinned: 1, tags: ['travel'], currentLeafId: 'm-7' });

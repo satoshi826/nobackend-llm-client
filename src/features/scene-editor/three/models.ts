@@ -10,6 +10,7 @@ import {
   FrontSide,
   Light,
   Line,
+  LineBasicMaterial,
   Material,
   Matrix4,
   Mesh,
@@ -18,6 +19,7 @@ import {
   MeshStandardMaterial,
   PointLight,
   Points,
+  PointsMaterial,
   Quaternion,
   Scene,
   ShaderChunk,
@@ -29,8 +31,8 @@ import {
   type Object3D
 } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import type { LightValues, MaterialValues, SceneObject, SceneState, Vec3 } from '../../../lib/scene/model';
-import { reachable, sunDirection } from '../../../lib/scene/model';
+import type { LightValues, MaterialValues, SceneObject, SceneState, TextureFact, Vec3 } from '../../../lib/scene/model';
+import { assetOf, reachable, sunDirection } from '../../../lib/scene/model';
 import { fieldsOf, isRecord, listOf } from '../../../lib/parse';
 import { sameShape, shapeOf, type Shape } from './shape';
 
@@ -54,6 +56,7 @@ const gltfLoader = () =>
     };
   });
 
+const isTexture = (x: unknown): x is Texture => x instanceof Texture;
 const isGeometry = (x: unknown): x is BufferGeometry => x instanceof BufferGeometry;
 /** What has a shape: a mesh, or one of points or lines */
 const isShape = (o: Object3D): o is Mesh | Points | Line => o instanceof Mesh || o instanceof Points || o instanceof Line;
@@ -95,6 +98,8 @@ export class Models {
   private readonly objects = new Map<string, Object3D>();
   private readonly ids = new WeakMap<Object3D, string>();
   private readonly materials = new Map<string, MeshPhysicalMaterial[]>();
+  /** What points and lines wear instead of a material (GLTFLoader's), by the material it stands for */
+  private readonly plain = new Map<string, Set<PointsMaterial | LineBasicMaterial>>();
   private readonly shapes = new Map<string, Shape | null>();
   private readonly dressed: Dressed[] = [];
   private readonly skinned: Object3D[] = [];
@@ -112,6 +117,8 @@ export class Models {
   async add(asset: string, bytes: Uint8Array, fixed: { camera?: string; sun?: string } = {}): Promise<void> {
     const gltf = await gltfLoader().parseAsync(bytes.slice().buffer, '');
     const { associations } = gltf.parser;
+    const json: unknown = gltf.parser.json;
+    const { meshes } = fieldsOf(json);
     const physical = new Map<Material, MeshPhysicalMaterial>();
     gltf.scene.traverse((o) => {
       const node = associations.get(o)?.nodes;
@@ -120,6 +127,12 @@ export class Models {
         this.objects.set(id, o);
         this.ids.set(o, id);
         o.visible = false;
+      }
+      const worn: unknown = o instanceof Points || o instanceof Line ? o.material : null;
+      if (worn instanceof PointsMaterial || worn instanceof LineBasicMaterial) {
+        const at = associations.get(o);
+        const index = fieldsOf(listOf(fieldsOf(listOf(meshes)[at?.meshes ?? -1]).primitives)[at?.primitives ?? 0]).material;
+        if (typeof index === 'number') this.plain.set(`${asset}/m${index}`, (this.plain.get(`${asset}/m${index}`) ?? new Set()).add(worn));
       }
       if (!(o instanceof Mesh)) return;
       // Its sphere is of the pose it was made in: a skeleton moves it out of there
@@ -171,10 +184,12 @@ export class Models {
     if (!before || before.roots !== state.roots || before.objects !== state.objects || before.camera !== state.camera || before.sun !== state.sun) this.syncFixed(state);
     if (!before || before.materials !== state.materials) {
       const anisotropic = new Set<unknown>();
-      for (const [id, list] of this.materials) {
+      for (const id of new Set([...this.materials.keys(), ...this.plain.keys()])) {
+        const list = this.materials.get(id) ?? [];
         const values = state.materials[id];
         if (!values || values === before?.materials[id]) continue;
         list.forEach((m) => applyMaterial(m, values));
+        this.plain.get(id)?.forEach((m) => applyPlain(m, values));
         if (values.anisotropy > 0) list.forEach((m) => anisotropic.add(m));
       }
       for (const { materials, wear } of this.dressed) wear(materials.map((m) => unlit.get(m) ?? m));
@@ -203,11 +218,12 @@ export class Models {
     return [o, ...o.children.filter((c) => !this.ids.has(c)).flatMap((c) => this.partsOf(c))];
   }
 
-  /** The file's camera and sun where the scene has them, with what hangs under them; the sun's own light is the drawer's */
+  /** The file's camera and sun where the scene has them, which move what is fixed to them; the sun's own light is the drawer's */
   private syncFixed(state: SceneState): void {
     for (const [asset, { camera, sun }] of this.fixed) {
-      const there = asset === state.assets[0];
-      for (const top of [camera, sun]) top?.traverse((o) => (o.visible = there));
+      // An object may be of another version of the file than the scene is
+      const there = asset === state.assets[0] || state.roots.some((id) => state.objects[id]?.fixedTo && assetOf(id) === asset);
+      for (const top of [camera, sun]) if (top) this.partsOf(top).forEach((o) => (o.visible = there));
       if (!there) continue;
       if (sun) {
         for (const part of this.partsOf(sun)) if (part instanceof Light) part.intensity = 0;
@@ -272,7 +288,13 @@ export class Models {
       return o ? new Matrix4().compose(new Vector3(...o.translation), new Quaternion(...o.rotation), new Vector3(...o.scale)) : new Matrix4();
     };
     const above = new Matrix4();
-    for (let up = state.objects[id]?.parent; up; up = state.objects[up]?.parent) above.premultiply(local(up));
+    let top = id;
+    for (let up = state.objects[id]?.parent; up; up = state.objects[up]?.parent) {
+      above.premultiply(local(up));
+      top = up;
+    }
+    const fixedTo = state.objects[top]?.fixedTo;
+    if (fixedTo) above.premultiply(this.fixed.get(assetOf(top))?.[fixedTo]?.matrixWorld ?? new Matrix4());
     const box = new Box3();
     const visit = (at: string, parent: Matrix4) => {
       const world = new Matrix4().multiplyMatrices(parent, local(at));
@@ -310,6 +332,7 @@ export class Models {
       m.dispose();
       unlit.get(m)?.dispose();
     }
+    this.plain.forEach((worn) => worn.forEach((m) => m.dispose()));
   }
 
   /** The middle and the radius of what is in the scene (a 1 m ball at the origin when it is empty) */
@@ -363,7 +386,7 @@ function applyLight(light: Light, v: LightValues): void {
   if (light instanceof PointLight || light instanceof SpotLight) light.distance = v.range;
   if (light instanceof SpotLight) {
     light.angle = (v.outerCone * Math.PI) / 180;
-    light.penumbra = v.outerCone > 0 ? 1 - v.innerCone / v.outerCone : 0;
+    light.penumbra = v.outerCone > 0 ? Math.max(0, 1 - v.innerCone / v.outerCone) : 0;
   }
 }
 
@@ -408,9 +431,57 @@ function applyAlpha(m: Material, v: MaterialValues): void {
   m.side = side;
 }
 
+/** What a point or a line shows of a material: its colour as it is */
+function applyPlain(m: PointsMaterial | LineBasicMaterial, v: MaterialValues): void {
+  m.color.setRGB(...v.baseColor);
+  applyAlpha(m, v);
+  const base = v.textures.find((x) => x.slot === 'baseColorTexture');
+  const map: unknown = m.map;
+  if (isTexture(map) && base) m.map = laid(map, base);
+}
+
+/** The textures of our own, not GLTFLoader's (which may be on several materials) */
+const ownTextures = new WeakSet<Texture>();
+
+/** A texture where the material has it laid (KHR_texture_transform): itself where it lies so, else one of our own of its picture */
+function laid(map: Texture, { offset, rotation, scale }: TextureFact): Texture {
+  const angle = (rotation * Math.PI) / 180;
+  const now = [map.offset.x, map.offset.y, map.rotation, map.repeat.x, map.repeat.y];
+  if ([...offset, angle, ...scale].every((v, i) => Math.abs(v - (now[i] ?? 0)) < 1e-9)) return map;
+  const own = ownTextures.has(map) ? map : map.clone();
+  if (own !== map) {
+    ownTextures.add(own);
+    own.needsUpdate = true;
+  }
+  own.offset.set(...offset);
+  own.rotation = angle;
+  own.repeat.set(...scale);
+  // glTF turns after scaling, three.js before
+  const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
+  own.matrixAutoUpdate = false;
+  own.matrix.set(scale[0] * cos, scale[1] * sin, offset[0], -scale[0] * sin, scale[1] * cos, offset[1], 0, 0, 1);
+  return own;
+}
+
+/** Where the material's textures are laid, and how strong those with a strength are */
+function applyTextures(m: MeshPhysicalMaterial, textures: readonly TextureFact[]): void {
+  for (const x of textures) {
+    const key = MAPS[x.slot];
+    for (const k of key === 'metalnessMap' ? (['metalnessMap', 'roughnessMap'] as const) : key ? [key] : []) {
+      const map: unknown = m[k];
+      if (isTexture(map)) Reflect.set(m, k, laid(map, x));
+    }
+    const normal = x.slot === 'normalTexture' ? m.normalScale : x.slot === 'clearcoatNormalTexture' ? m.clearcoatNormalScale : null;
+    // Its sign says which way the picture's green goes, as GLTFLoader found
+    normal?.set(x.strength, normal.y < 0 ? -x.strength : x.strength);
+    if (x.slot === 'occlusionTexture') m.aoMapIntensity = x.strength;
+  }
+}
+
 function applyMaterial(m: MeshPhysicalMaterial, v: MaterialValues): void {
   m.color.setRGB(...v.baseColor);
   applyAlpha(m, v);
+  applyTextures(m, v.textures);
   if (v.unlit) {
     const plain = unlit.get(m) ?? new MeshBasicMaterial();
     unlit.set(m, plain);

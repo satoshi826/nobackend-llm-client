@@ -91,7 +91,8 @@ describe('a file that sets one of everything, read', () => {
     ]);
     expect(state.file.scenes).toEqual([{ name: 'Storage', nodes: ['Spare chair'] }]);
     expect(state.file.unused).toEqual([{ kind: 'material', name: 'Unused paint' }]);
-    expect(state.file.camera.map((f) => f.name)).toEqual(expect.arrayContaining(['camera.perspective.znear', 'camera.perspective.zfar', 'camera.extras.lens', 'Marker', 'Marker.mesh']));
+    expect(state.file.camera.map((f) => f.name)).toEqual(expect.arrayContaining(['camera.perspective.znear', 'camera.perspective.zfar', 'camera.extras.lens']));
+    expect(object('Marker')).toMatchObject({ parent: null, fixedTo: 'camera', mesh: true });
     expect(state.file.sun).toEqual([{ name: 'name', value: 'Sun' }, { name: 'light.name', value: 'Daylight' }]);
     expect(state.file.facts).toEqual(expect.arrayContaining([{ name: 'asset.copyright', value: 'Someone, 2026' }, { name: 'extras.note', value: 'note of the file' }, { name: 'KHR_materials_variants.variants', value: 'Day, Night' }, { name: 'ACME_studio.crew.lead', value: 'Aki' }, { name: 'scene.extras.note', value: 'note of the scene' }, { name: 'Greeting.extras.note', value: 'note of the clip' }]));
     // Each of the notes is told once, somewhere
@@ -99,19 +100,26 @@ describe('a file that sets one of everything, read', () => {
     for (const note of NOTES) expect(all, note).toContain(note);
   });
 
-  it('has everything its clip moves: morphs as keys, materials and lights as what they are', async () => {
-    const { state, id, object } = await opened();
+  it('has everything its clip moves as keys, and what it has no value for as what it is', async () => {
+    const { state, id, object, materialId } = await opened();
     const [clip = fail()] = state.animation.clips;
     expect(clip.tracks.map((t) => [t.target, easesOf(t)])).toEqual([
       [{ object: id('Arm'), path: 'rotation' }, ['step']],
       [{ object: id('Face'), path: 'weights' }, ['linear']],
-      [{ object: id('Veil'), path: 'translation' }, ['inOut']]
+      [{ object: id('Veil'), path: 'translation' }, ['inOut']],
+      [{ material: materialId('Oak'), path: 'roughness' }, ['linear']],
+      [{ object: id('Lamp'), path: 'light.intensity' }, ['linear']],
+      [{ object: id('Marker'), path: 'translation' }, ['linear']],
+      [{ material: materialId('Oak'), path: 'baseColorTexture.offset' }, ['linear']],
+      [{ sun: 'azimuth' }, ['linear']],
+      [{ sun: 'elevation' }, ['linear']]
     ]);
-    expect(clip.others).toEqual([
-      { of: 'Oak', path: 'pbrMetallicRoughness/roughnessFactor', interpolation: 'linear', times: [0, 1, 2] },
-      { of: 'Bulb', path: 'intensity', interpolation: 'linear', times: [0, 1, 2] }
-    ]);
-    expect(object('Face', pose(state, 0.5)).weights).toEqual([0.75, 0]);
+    expect(clip.others).toEqual([{ of: 'Close-up lens', path: 'perspective/yfov', interpolation: 'linear', times: [0, 1, 2] }]);
+    const now = pose(state, 0.5);
+    expect(object('Face', now).weights).toEqual([0.75, 0]);
+    expect(object('Lamp', now).light?.intensity).toBeCloseTo(40);
+    expect(now.materials[materialId('Oak')]?.roughness).toBeCloseTo(0.45);
+    expect(now.materials[materialId('Oak')]?.textures.find((x) => x.slot === 'baseColorTexture')?.offset[0]).toBeCloseTo(0.75);
   });
 });
 

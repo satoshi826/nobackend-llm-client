@@ -231,6 +231,16 @@ export function pointed(channel: ExtensibleProperty): { of: Property | null; pat
   return { of: kept.ref('/target/KHR_animation_pointer/pointer'), path: pointer.replace(POINTER, '').replace(/^\//, '') };
 }
 
+/** Makes a channel animate the value a pointer names from a thing on (as `pointed` tells it) */
+export function pointAt(doc: Document, channel: ExtensibleProperty, of: Property, path: string): void {
+  doc.createExtension(KeptParts);
+  const kept = new Kept(doc.getGraph());
+  // Its place is written with the file (restore)
+  kept.json = { target: { KHR_animation_pointer: { pointer: `/${of.propertyType === 'Material' ? 'materials' : `extensions/${LIGHTS}/lights`}/0/${path}` } } };
+  kept.point('/target/KHR_animation_pointer/pointer', of);
+  channel.setExtension(NAME, kept);
+}
+
 /** Drops the channels whose pointer names something no longer there */
 export function dropPointless(animation: Animation): void {
   for (const channel of animation.listChannels()) {
@@ -281,7 +291,10 @@ export function restore(doc: Document, out: JSONDocument): JSONDocument {
     };
     add(def, own.extensions);
     const target: unknown = Reflect.get(def, 'target');
-    if (own.target && isRecord(target)) add(target, own.target);
+    if (own.target && isRecord(target)) {
+      add(target, own.target);
+      if ('KHR_animation_pointer' in fieldsOf(own.target)) target.path = 'pointer';
+    }
     if (own.endless) Reflect.deleteProperty(fieldsOf(Reflect.get(def, 'perspective')), 'zfar');
     if (isRecord(own.asset)) Object.assign(json.asset, own.asset);
     const required = listOf(own.required).flatMap((n) => stringOf(n) ?? []);

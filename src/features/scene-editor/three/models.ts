@@ -1,11 +1,21 @@
 // The scene's objects as a three.js object graph: what every way of drawing reads (the preview draws it, the path
 // tracer's extractScene reads it), never a renderer itself. Each asset's GLB is parsed once; after that the graph
 // follows the SceneState (sync): where each object is, whether it is in the scene, and its materials' values.
-import { Box3, BufferGeometry, Color, Material, Matrix4, Mesh, MeshPhysicalMaterial, MeshStandardMaterial, Quaternion, Scene, ShaderChunk, Texture, Vector3, type Object3D } from 'three';
+import { Box3, BufferGeometry, Color, Material, Matrix4, Mesh, MeshPhysicalMaterial, MeshStandardMaterial, Quaternion, Scene, ShaderChunk, Texture, TextureLoader, Vector3, type Object3D } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import type { MaterialValues, SceneState, Vec3 } from '../../../lib/scene/model';
 import { reachable } from '../../../lib/scene/model';
 import { sameShape, shapeOf, type Shape } from './shape';
+
+/**
+ * GLTFLoader, loading the pictures a GLB holds as an image element does: it makes a blob: URL of each and would fetch
+ * it for an ImageBitmap, which the app's CSP refuses
+ */
+const gltfLoader = () =>
+  new GLTFLoader().register((parser) => {
+    parser.textureLoader = new TextureLoader(parser.options.manager);
+    return { name: 'pictures-without-fetch' };
+  });
 
 const isGeometry = (x: unknown): x is BufferGeometry => x instanceof BufferGeometry;
 
@@ -30,7 +40,7 @@ export class Models {
 
   /** Parses an asset's GLB and adds its objects (hidden until a sync says they are in the scene) */
   async add(asset: string, bytes: Uint8Array): Promise<void> {
-    const gltf = await new GLTFLoader().parseAsync(bytes.slice().buffer, '');
+    const gltf = await gltfLoader().parseAsync(bytes.slice().buffer, '');
     const { associations } = gltf.parser;
     const physical = new Map<Material, MeshPhysicalMaterial>();
     gltf.scene.traverse((o) => {

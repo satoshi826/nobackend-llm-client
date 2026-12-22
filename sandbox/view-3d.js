@@ -31,17 +31,22 @@ const SIDES = {
 };
 
 /**
- * A loader that takes a buffer given as a data: URI (base64, as glTF allows) from the URI itself: the sandbox's CSP
- * lets no fetch reach a data: URI
+ * A loader that reads what a model holds without fetching it, as the sandbox's CSP lets no fetch reach a data: or blob:
+ * URL: a buffer given as a data: URI (base64, as glTF allows) from the URI itself, and a picture it holds (GLTFLoader
+ * makes a blob: URL of one in a .glb) as an image element does, where GLTFLoader would fetch it for an ImageBitmap. A
+ * picture beside it is still fetched, from the page's files, which no image element reaches
  */
-export function withDataBuffers(loader) {
+export function withoutFetch(loader) {
   return loader.register((parser) => {
     const load = parser.loadBuffer.bind(parser);
     parser.loadBuffer = (i) => {
       const m = /^data:[^,]*;base64,(.*)$/s.exec(parser.json.buffers[i]?.uri ?? '');
       return m ? Promise.resolve(Uint8Array.from(atob(m[1]), (c) => c.charCodeAt(0)).buffer) : load(i);
     };
-    return { name: 'data-buffers' };
+    const images = new THREE.TextureLoader(parser.options.manager);
+    const loadImage = parser.loadImageSource.bind(parser);
+    parser.loadImageSource = (i, loader) => loadImage(i, /^(?!data:)./i.test(parser.json.images[i]?.uri ?? '') ? loader : images);
+    return { name: 'without-fetch' };
   });
 }
 
@@ -54,7 +59,7 @@ async function loadModel(path, missing) {
   if (!res.ok) throw new Error(path + ': no such file');
   const data = await res.arrayBuffer();
   const base = '/' + path.replace(/[^/]*$/, '');
-  return new Promise((resolve, reject) => withDataBuffers(new GLTFLoader(manager)).parse(data, base, resolve, (e) => reject(new Error(String((e && e.message) || e)))));
+  return new Promise((resolve, reject) => withoutFetch(new GLTFLoader(manager)).parse(data, base, resolve, (e) => reject(new Error(String((e && e.message) || e)))));
 }
 
 /** The model's box, with what to draw it on: a ground of 1 m cells around it, and the axes through the origin */

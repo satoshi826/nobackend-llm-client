@@ -195,6 +195,133 @@ export const model3d: Flow = {
   }
 };
 
+/**
+ * A wall 2 m wide and high, its texture red above and blue below, with a camera before it: wall.glb holds the picture,
+ * linked.gltf names it beside itself, inline.gltf has it as a data: URI
+ */
+const WALL = `import { Document, NodeIO } from '@gltf-transform/core';
+import { createCanvas } from 'canvas';
+import { writeFileSync } from 'node:fs';
+
+const c = createCanvas(64, 64), g = c.getContext('2d');
+g.fillStyle = '#e02010';
+g.fillRect(0, 0, 64, 32);
+g.fillStyle = '#1030e0';
+g.fillRect(0, 32, 64, 32);
+const doc = new Document();
+const buffer = doc.createBuffer();
+const accessor = (type, array) => doc.createAccessor().setType(type).setArray(array).setBuffer(buffer);
+const picture = doc.createTexture('paint').setImage(c.toBuffer('image/png')).setMimeType('image/png').setURI('paint.png');
+const wall = doc.createPrimitive()
+  .setAttribute('POSITION', accessor('VEC3', new Float32Array([-1, 0, 0, 1, 0, 0, 1, 2, 0, -1, 2, 0])))
+  .setAttribute('NORMAL', accessor('VEC3', new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1])))
+  .setAttribute('TEXCOORD_0', accessor('VEC2', new Float32Array([0, 1, 1, 1, 1, 0, 0, 0])))
+  .setIndices(accessor('SCALAR', new Uint16Array([0, 1, 2, 0, 2, 3])))
+  .setMaterial(doc.createMaterial('Paint').setBaseColorTexture(picture).setMetallicFactor(0).setRoughnessFactor(1));
+const camera = doc.createNode('Front').setTranslation([0, 1, 4]).setCamera(doc.createCamera('Front').setYFov(0.6));
+doc.createScene().addChild(doc.createNode('Wall').setMesh(doc.createMesh('Wall').addPrimitive(wall))).addChild(camera);
+const io = new NodeIO();
+await io.write('wall.glb', doc);
+await io.write('linked.gltf', doc);
+const { json, resources } = await io.writeJSON(doc);
+for (const x of [...json.buffers, ...json.images]) x.uri = 'data:' + (x.mimeType ?? 'application/octet-stream') + ';base64,' + Buffer.from(resources[x.uri]).toString('base64');
+writeFileSync('inline.gltf', JSON.stringify(json));
+console.log('wrote', json.images.length);
+`;
+
+/** The colours at points of a picture (0 to 1 across and down) */
+const colours = (page: Parameters<Flow['run']>[0]['page'], src: string, at: [number, number][]) =>
+  page.evaluate(
+    async ({ src: from, at: points }) => {
+      const img = new Image();
+      img.src = from;
+      await img.decode();
+      const c = document.createElement('canvas');
+      [c.width, c.height] = [img.naturalWidth, img.naturalHeight];
+      const g = c.getContext('2d');
+      g?.drawImage(img, 0, 0);
+      return points.map(([x, y]) => [...(g?.getImageData(Math.round(x * c.width), Math.round(y * c.height), 1, 1).data ?? [])].slice(0, 3));
+    },
+    { src, at }
+  );
+
+export const modelPictures: Flow = {
+  name: 'model-pictures',
+  label: "a wall painted with a picture, red above and blue below, that a .glb holds, a .gltf names beside itself and another has as a data: URI: the scene editor, preview_3d, render and the 3D view of the Files tab each draw it, right way up",
+  async run({ page, url, shot }) {
+    await page.goto(url);
+    await addVenice(page);
+    await send(page, `#call write_file ${JSON.stringify({ path: '/user/wall/make.mjs', content: WALL })}`);
+    await settled(page);
+    await send(page, bash('node make.mjs'));
+    await page.getByRole('group', { name: 'Confirm tool run' }).getByRole('button', { name: 'Run', exact: true }).click();
+    await latest(page).getByText(/結果: wrote 1/).waitFor({ timeout: 60_000 });
+    await settled(page);
+    const wrong: string[] = [];
+    const check = async (what: string, src: string, at: [number, number][]) => {
+      const [above = [], below = []] = await colours(page, src, at);
+      const [r = 0, , b = 0] = above;
+      const [r2 = 0, , b2 = 0] = below;
+      if (r < b + 60 || b2 < r2 + 60) wrong.push(`${what}: ${above.join(',')} above and ${below.join(',')} below`);
+    };
+    const FILES = ['wall.glb', 'linked.gltf', 'inline.gltf'];
+    // By the page's own screenshot, whose <style> the run knows (webkitNoise)
+    const seen = async (what: string, on: ReturnType<typeof page.locator>) => {
+      const clip = await on.boundingBox();
+      if (!clip) throw new Error(`No box for the ${what}`);
+      await check(what, `data:image/png;base64,${(await page.screenshot({ clip })).toString('base64')}`, [[0.5, 0.4], [0.5, 0.6]]);
+    };
+    const pane = page.getByRole('complementary', { name: 'File' });
+    await latest(page).getByRole('button', { name: /^Files changed: / }).click();
+    for (const file of FILES) {
+      await latest(page).getByRole('button', { name: `Open wall/${file}` }).click();
+      await pane.getByText(file, { exact: true }).waitFor();
+      await pane.getByRole('button', { name: 'Edit', exact: true }).click();
+      const view = pane.getByRole('region', { name: '3D scene editor' }).getByRole('application');
+      await view.waitFor({ timeout: 60_000 });
+      await page.waitForTimeout(1500);
+      await seen(`editor ${file}`, view);
+      if (file === 'wall.glb') await shot('a picture in a model, editor');
+      await pane.getByRole('button', { name: 'Done editing' }).click();
+      await pane.getByRole('button', { name: 'Close', exact: true }).click();
+      await pane.waitFor({ state: 'detached' });
+    }
+
+    await pickModel(page, 'Mock Anonymized Frontier');
+    for (const file of FILES) {
+      await send(page, `#call preview_3d ${JSON.stringify({ path: file, views: ['front'] })}`);
+      const views = latest(page).getByRole('img', { name: `wall/${file} seen from each side` }).first();
+      await views.waitFor({ timeout: 60_000 });
+      await settled(page);
+      await check(`preview_3d ${file}`, await views.evaluate((img: HTMLImageElement) => img.src), [[0.5, 0.4], [0.5, 0.6]]);
+      if (file === 'wall.glb') await shot('a picture in a model, preview_3d');
+      // The picture render wrote, read as a data: URL by a script that prints it
+      await send(page, bash(`render ${file} --shot Front --size 160x120 -o shot.png && base64 -w0 shot.png`));
+      const said = latest(page).locator('pre').filter({ hasText: 'iVBOR' }).first();
+      await said.waitFor({ timeout: 60_000 });
+      await check(`render ${file}`, `data:image/png;base64,${/iVBOR[\w+/=]+/.exec((await said.textContent()) ?? '')?.[0] ?? ''}`, [[0.5, 0.35], [0.5, 0.65]]);
+      await settled(page);
+    }
+
+    await openFilesTab(page);
+    const main = page.getByRole('main');
+    await main.getByText('wall', { exact: true }).click();
+    const layer = previewLayer(page);
+    for (const file of FILES) {
+      await main.getByText(file, { exact: true }).click();
+      const frame = layer.frameLocator('iframe[src*="/sandbox/"]');
+      await frame.getByRole('img', { name: /^3D model\./ }).waitFor({ timeout: 30_000 });
+      await frame.getByRole('button', { name: 'Front' }).click();
+      await page.waitForTimeout(500);
+      await seen(`3D view ${file}`, frame.locator('canvas'));
+      if (file === 'wall.glb') await shot('a picture in a model, 3D view');
+      await layer.getByRole('button', { name: 'Close', exact: true }).click();
+      await layer.waitFor({ state: 'detached' });
+    }
+    if (wrong.length) throw new Error(`Not painted: ${wrong.join('; ')}`);
+  }
+};
+
 /** A thing of a scene: a box where it stands, its size, and the material it is made of */
 type Thing = [name: string, at: number[], size: number[], material: number];
 

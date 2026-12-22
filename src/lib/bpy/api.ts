@@ -839,7 +839,7 @@ export class Session {
           select: b(BMVert, 'select'),
           hide: b(BMVert, 'hide'),
           is_valid: { get: (o) => o instanceof BMVert && o.alive },
-          normal: { get: (o, r) => (o instanceof BMVert ? this.math('Vector', this.bmVertNormal(r, o)) : null) }
+          normal: { get: (o) => (o instanceof BMVert ? this.math('Vector', bmVertNormal(o)) : null) }
         };
       case 'BMEdge':
         return {
@@ -850,9 +850,9 @@ export class Session {
           smooth: b(BMEdge, 'smooth'),
           seam: b(BMEdge, 'seam'),
           is_valid: { get: (o) => o instanceof BMEdge && o.alive },
-          is_boundary: { get: (o) => o instanceof BMEdge && this.edgeFaces(o) === 1 },
-          is_manifold: { get: (o) => o instanceof BMEdge && this.edgeFaces(o) === 2 },
-          is_wire: { get: (o) => o instanceof BMEdge && this.edgeFaces(o) === 0 }
+          is_boundary: { get: (o) => o instanceof BMEdge && o.bm.facesOfEdge(o).length === 1 },
+          is_manifold: { get: (o) => o instanceof BMEdge && o.bm.facesOfEdge(o).length === 2 },
+          is_wire: { get: (o) => o instanceof BMEdge && o.bm.facesOfEdge(o).length === 0 }
         };
       case 'BMFace':
         return {
@@ -870,7 +870,12 @@ export class Session {
         };
       case 'BMLoop':
         return {
-          vert: { get: (o, r) => (o instanceof BMFace ? this.ref(o.verts[r.i ?? 0] ?? o.verts[0] ?? new BMVert([0, 0, 0]), 'BMVert') : null) },
+          vert: {
+            get: (o, r) => {
+              const v = o instanceof BMFace ? (o.verts[r.i ?? 0] ?? o.verts[0]) : undefined;
+              return v ? this.ref(v, 'BMVert') : null;
+            }
+          },
           face: { get: (o) => (o instanceof BMFace ? this.ref(o, 'BMFace') : null) },
           index: { get: (_o, r) => r.i ?? 0 }
         };
@@ -958,23 +963,14 @@ export class Session {
     return e;
   }
 
-  private bmeshOf = new WeakMap<object, BMesh>();
   private bmUv(f: BMFace, layer: number): number[] {
-    const bm = this.bmeshOf.get(f);
-    const name = bm?.uvLayers[layer] ?? 'UVMap';
+    const name = f.bm.uvLayers[layer] ?? 'UVMap';
     let uv = f.uv.get(name);
     if (!uv) {
       uv = Array.from({ length: f.verts.length * 2 }, () => 0);
       f.uv.set(name, uv);
     }
     return uv;
-  }
-  private bmVertNormal(_r: Ref, v: BMVert): number[] {
-    const bm = this.bmeshOf.get(v);
-    if (!bm) return [0, 0, 0];
-    let n: Vec3 = [0, 0, 0];
-    for (const f of bm.facesOfVert(v)) n = add(n, f.normal);
-    return normalize(n).map(f32);
   }
 
   private vecProp(key: 'location' | 'scale' | 'deltaLocation', kind: 'Vector'): Prop {
@@ -1167,14 +1163,12 @@ export class Session {
             this.depsgraphArg(a[1]);
             if (!(o instanceof BMesh) || !(obj instanceof Obj) || !(obj.data instanceof Mesh)) throw new BpyError('TypeError', 'from_object(object, depsgraph): expected a mesh Object');
             o.fromMesh(this.originals.has(obj) ? obj.data.data : evaluatedMesh(obj, obj.data));
-            this.adopt(o);
             return null;
           },
           from_mesh: (o, a, kw) => {
             const me = a[0] ?? kw.mesh;
             if (!(o instanceof BMesh) || !(me instanceof Mesh)) throw new BpyError('TypeError', 'from_mesh(mesh): expected a Mesh');
             o.fromMesh(me.data);
-            this.adopt(o);
             return null;
           },
           normal_update: (o) => {
@@ -1189,29 +1183,28 @@ export class Session {
             if (!(o instanceof BMesh)) return null;
             const c = new BMesh();
             c.fromMesh(o.toMesh());
-            this.adopt(c);
             return this.ref(c, 'BMesh');
           },
           calc_volume: (o, a, kw) => (o instanceof BMesh ? bmVolume(o, bool(a[0] ?? kw.signed ?? false, 'signed')) : 0),
           seq_new: (o, a) => this.bmSeqNew(o, a),
-          seq_len: (o, a) => (o instanceof BMesh ? this.bmSeq(o, str(a[0], 'seq')).length : 0),
+          seq_len: (o, a) => (o instanceof BMesh ? this.bmSeq(o, str(a[0], 'seq')).size : 0),
           seq_item: (o, a) => {
             if (!(o instanceof BMesh)) return null;
             const seq = str(a[0], 'seq');
-            const all = this.bmSeq(o, seq);
+            const { all } = this.bmSeq(o, seq);
             if (!o.lookup.has(seq)) throw new BpyError('IndexError', `BMElemSeq[index]: outdated internal index table, run ensure_lookup_table() first`);
             const i = int(a[1], 'index');
             const e = all[i < 0 ? all.length + i : i];
             if (!e) throw new BpyError('IndexError', `BMElemSeq[index]: index ${i} out of range`);
             return this.bmRef(e);
           },
-          seq_all: (o, a) => (o instanceof BMesh ? this.bmSeq(o, str(a[0], 'seq')).map((e) => this.bmRef(e)) : []),
+          seq_all: (o, a) => (o instanceof BMesh ? this.bmSeq(o, str(a[0], 'seq')).all.map((e) => this.bmRef(e)) : []),
           seq_lookup: (o, a) => {
             if (o instanceof BMesh) o.lookup.add(str(a[0], 'seq'));
             return null;
           },
           seq_index_update: (o, a) => {
-            if (o instanceof BMesh) this.bmSeq(o, str(a[0], 'seq')).forEach((e, i) => (e.index = i));
+            if (o instanceof BMesh) this.bmSeq(o, str(a[0], 'seq')).all.forEach((e, i) => (e.index = i));
             return null;
           },
           seq_remove: (o, a) => {
@@ -1242,19 +1235,19 @@ export class Session {
         };
       case 'BMVert':
         return {
-          link_faces: (o) => (o instanceof BMVert ? (this.bmeshOf.get(o)?.facesOfVert(o) ?? []).map((f) => this.bmRef(f)) : []),
-          link_edges: (o) => (o instanceof BMVert ? (this.bmeshOf.get(o)?.edgesOfVert(o) ?? []).map((e) => this.bmRef(e)) : []),
+          link_faces: (o) => (o instanceof BMVert ? o.bm.facesOfVert(o).map((f) => this.bmRef(f)) : []),
+          link_edges: (o) => (o instanceof BMVert ? o.bm.edgesOfVert(o).map((e) => this.bmRef(e)) : []),
           copy_from: () => null
         };
       case 'BMEdge':
         return {
-          link_faces: (o) => (o instanceof BMEdge ? (this.bmeshOf.get(o)?.facesOfEdge(o) ?? []).map((f) => this.bmRef(f)) : []),
+          link_faces: (o) => (o instanceof BMEdge ? o.bm.facesOfEdge(o).map((f) => this.bmRef(f)) : []),
           other_vert: (o, a) => (o instanceof BMEdge && a[0] instanceof BMVert ? (a[0] === o.v1 ? this.bmRef(o.v2) : a[0] === o.v2 ? this.bmRef(o.v1) : null) : null),
           calc_length: (o) => (o instanceof BMEdge ? length(sub(o.v1.co, o.v2.co)) : 0)
         };
       case 'BMFace':
         return {
-          edges: (o) => (o instanceof BMFace ? (this.bmeshOf.get(o)?.faceEdges(o) ?? []).map((e) => this.bmRef(e)) : []),
+          edges: (o) => (o instanceof BMFace ? o.bm.faceEdges(o).map((e) => this.bmRef(e)) : []),
           calc_center_median: (o) => (o instanceof BMFace ? this.math('Vector', faceCenter(o).map(f32)) : null),
           calc_center_bounds: (o) => {
             if (!(o instanceof BMFace)) return null;
@@ -1264,13 +1257,11 @@ export class Session {
           },
           calc_area: (o) => (o instanceof BMFace ? faceArea(o) : 0),
           normal_update: (o) => {
-            const bm = o instanceof BMFace ? this.bmeshOf.get(o) : undefined;
-            if (o instanceof BMFace && bm) o.normal = bm.calcNormal(o);
+            if (o instanceof BMFace) o.normal = o.bm.calcNormal(o);
             return null;
           },
           normal_flip: (o) => {
-            const bm = o instanceof BMFace ? this.bmeshOf.get(o) : undefined;
-            if (o instanceof BMFace && bm) bm.reverseFace(o);
+            if (o instanceof BMFace) o.bm.reverseFace(o);
             return null;
           },
           copy_from: () => null
@@ -1305,19 +1296,12 @@ export class Session {
   }
 
   // BMesh helpers ---------------------------------------------------------------------------------------------
-  adopt(bm: BMesh): void {
-    for (const e of [...bm.verts.all, ...bm.edges.all, ...bm.faces.all]) this.bmeshOf.set(e, bm);
-  }
-  private edgeFaces(e: BMEdge): number {
-    return this.bmeshOf.get(e)?.facesOfEdge(e).length ?? 0;
-  }
-
   bmRef(e: BMElem): Wrapped {
     return this.ref(e, e instanceof BMVert ? 'BMVert' : e instanceof BMEdge ? 'BMEdge' : 'BMFace');
   }
-  bmSeq(bm: BMesh, seq: string): BMElem[] {
+  private bmSeq(bm: BMesh, seq: string): BMesh['verts' | 'edges' | 'faces'] {
     bm.check();
-    return seq === 'verts' ? bm.verts.all : seq === 'edges' ? bm.edges.all : bm.faces.all;
+    return seq === 'verts' ? bm.verts : seq === 'edges' ? bm.edges : bm.faces;
   }
   private bmSeqNew(o: unknown, a: unknown[]): Json {
     if (!(o instanceof BMesh)) return null;
@@ -1326,7 +1310,6 @@ export class Session {
     o.lookup.delete(seq);
     if (seq === 'verts') {
       const v = o.newVert(a[1] === undefined || a[1] === null ? [0, 0, 0] : vec3(a[1], 'verts.new(co)'));
-      this.bmeshOf.set(v, o);
       return this.bmRef(v);
     }
     const vs = Array.isArray(a[1]) ? a[1] : [];
@@ -1336,11 +1319,9 @@ export class Session {
       const [p, q] = vs;
       if (!p || !q) return null;
       const e = o.newEdge(p, q);
-      this.bmeshOf.set(e, o);
       return this.bmRef(e);
     }
     const f = o.newFace(vs);
-    this.adopt(o);
     return this.bmRef(f);
   }
 
@@ -1919,7 +1900,6 @@ export class Session {
     const args = new OpArgs(`bmesh.ops.${op}`, kw, this, ['bm']);
     const out = fn(this, bm, args);
     args.done();
-    this.adopt(bm);
     bm.lookup.clear();
     return out;
   }
@@ -2231,6 +2211,13 @@ function meshFaceArea(me: MeshData, f: number): number {
     n = add(n, [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]]);
   }
   return length(n) / 2;
+}
+
+/** The sum of the normals of the faces around a vertex, as they were last computed */
+function bmVertNormal(v: BMVert): number[] {
+  let n: Vec3 = [0, 0, 0];
+  for (const f of v.bm.facesOfVert(v)) n = add(n, f.normal);
+  return normalize(n).map(f32);
 }
 
 function bmVolume(bm: BMesh, signed: boolean): number {
@@ -2859,12 +2846,13 @@ const BMESH_OPS: Record<string, BmOpFn> = {
     const before = bm.toMesh();
     const edges = geom.filter((e): e is BMEdge => e instanceof BMEdge).map((e) => e.index);
     if (!edges.length || offset <= 0) return { faces: [], edges: [], verts: [] };
-    const untouched = new Set(bm.verts.all.filter((v) => !geom.some((e) => e instanceof BMEdge && (e.v1 === v || e.v2 === v))));
+    const ends = new Set(geom.flatMap((e) => (e instanceof BMEdge ? [e.v1, e.v2] : [])));
+    const untouched = bm.verts.size - ends.size;
     const r = bevel(before, edges, offset, segments, f32(profile) === f32(0.5) ? 0.5 : profile);
     bm.clear();
     bm.fromMesh(r.mesh);
     const faces = r.newFaces.map((i) => bm.faces.all[i]).filter((f): f is BMFace => f !== undefined);
-    const verts = bm.verts.all.slice(untouched.size);
+    const verts = bm.verts.all.slice(untouched);
     const edgesOut = [...new Set(faces.flatMap((f) => bm.faceEdges(f)))];
     return { faces: faces.map((f) => s.bmRef(f)), edges: edgesOut.map((e) => s.bmRef(e)), verts: verts.map((v) => s.bmRef(v)) };
   },

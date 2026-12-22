@@ -63,6 +63,28 @@ result = [min(vals) >= -1 and max(vals) <= 1 and max(vals) - min(vals) > 0.8, n.
     expect(r).toEqual([true, true, 0, true, 4, 1, true]);
   });
 
+  test('bmesh elements know what meets at them after edits, in mesh order', () => {
+    const r = run(`import bpy, bmesh
+bm = bmesh.new()
+bmesh.ops.create_grid(bm, x_segments=4, y_segments=4, size=1)
+bm.faces.ensure_lookup_table()
+top = bm.faces[5]
+out = bmesh.ops.extrude_face_region(bm, geom=[top] + list(top.edges) + list(top.verts))
+bmesh.ops.translate(bm, verts=[g for g in out['geom'] if isinstance(g, bmesh.types.BMVert)], vec=(0, 0, 0.1))
+bm.faces.ensure_lookup_table()
+bmesh.ops.delete(bm, geom=[bm.faces[0], bm.faces[10]], context='FACES')
+bm.verts.ensure_lookup_table()
+bm.verts[3].co = bm.verts[2].co
+bmesh.ops.remove_doubles(bm, verts=list(bm.verts), dist=0.001)
+faces, edges = list(bm.faces), list(bm.edges)
+ends = lambda e: set(e.verts)
+result = [len(bm.verts), len(edges), len(faces),
+    all(list(v.link_faces) == [f for f in faces if v in f.verts] for v in bm.verts),
+    all(list(v.link_edges) == [e for e in edges if v in e.verts] for v in bm.verts),
+    all(list(e.link_faces) == [f for f in faces if any({f.verts[i - 1], v} == ends(e) for i, v in enumerate(f.verts))] for e in edges)]`);
+    expect(r).toEqual([27, 45, 18, true, true, true]);
+  });
+
   test('uv.smart_project lays every island in the unit square without overlap', () => {
     const r = run(`import bpy
 bpy.ops.object.mode_set(mode='EDIT')

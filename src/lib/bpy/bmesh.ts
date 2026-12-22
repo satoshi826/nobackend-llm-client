@@ -1,33 +1,40 @@
 // BMesh: the editable mesh of Blender's bmesh module. Elements live in slots that are reused last-freed-first, as
-// Blender's memory pools reuse them, so the order to_mesh writes follows the same rule as Blender's
+// Blender's memory pools reuse them, so the order to_mesh writes follows the same rule as Blender's. Each vertex knows
+// the edges and faces that use it, so what meets at an element is found without going through the whole mesh, and is
+// given in the order of the slots
 import { add, at, cross, dot, f32, length, normalize, scale, sub, transformPoint, type Mat4, type Vec3 } from './math';
 import { MeshData } from './mesh';
 import { BpyError } from './scene';
 
-let lastId = 0;
-
 export class BMVert {
-  readonly id = ++lastId;
+  readonly bm: BMesh;
   co: Vec3;
   select = false;
   hide = false;
   index = -1;
   alive = true;
-  constructor(co: Vec3) {
+  slot = -1;
+  /** The edges and faces that use it, in no order */
+  readonly edges: BMEdge[] = [];
+  readonly faces: BMFace[] = [];
+  constructor(bm: BMesh, co: Vec3) {
+    this.bm = bm;
     this.co = [f32(co[0]), f32(co[1]), f32(co[2])];
   }
 }
 export class BMEdge {
-  readonly id = ++lastId;
+  readonly bm: BMesh;
   select = false;
   hide = false;
   smooth = true;
   seam = false;
   index = -1;
   alive = true;
+  slot = -1;
   v1: BMVert;
   v2: BMVert;
-  constructor(v1: BMVert, v2: BMVert) {
+  constructor(bm: BMesh, v1: BMVert, v2: BMVert) {
+    this.bm = bm;
     this.v1 = v1;
     this.v2 = v2;
   }
@@ -36,49 +43,63 @@ export class BMEdge {
   }
 }
 export class BMFace {
-  readonly id = ++lastId;
+  readonly bm: BMesh;
   select = false;
   hide = false;
   smooth = false;
   materialIndex = 0;
   index = -1;
   alive = true;
+  slot = -1;
   /** Per UV layer, two numbers per corner */
   uv = new Map<string, number[]>();
   normal: Vec3 = [0, 0, 0];
   verts: BMVert[];
-  constructor(verts: BMVert[]) {
+  constructor(bm: BMesh, verts: BMVert[]) {
+    this.bm = bm;
     this.verts = verts;
   }
 }
 export type BMElem = BMVert | BMEdge | BMFace;
 
 /** Slots reused last-freed-first; iteration goes by slot */
-class Pool<T extends { alive: boolean }> {
-  slots: (T | null)[] = [];
+class Pool<T extends { alive: boolean; slot: number }> {
+  private slots: (T | null)[] = [];
   private free: number[] = [];
+  private listed: readonly T[] | undefined;
   add(e: T): T {
-    const i = this.free.pop();
-    if (i === undefined) this.slots.push(e);
-    else this.slots[i] = e;
+    e.slot = this.free.pop() ?? this.slots.length;
+    this.slots[e.slot] = e;
+    this.listed = undefined;
     return e;
   }
   kill(e: T): void {
-    const i = this.slots.indexOf(e);
-    if (i < 0) return;
-    this.slots[i] = null;
+    if (!e.alive) return;
+    this.slots[e.slot] = null;
     e.alive = false;
-    this.free.push(i);
+    this.free.push(e.slot);
+    this.listed = undefined;
   }
-  get all(): T[] {
-    return this.slots.filter((e): e is T => e !== null);
+  /** The elements there are now: a list that elements made or killed later do not change */
+  get all(): readonly T[] {
+    return (this.listed ??= this.slots.filter((e): e is T => e !== null));
+  }
+  get size(): number {
+    return this.slots.length - this.free.length;
   }
   clear(): void {
     for (const e of this.all) e.alive = false;
     this.slots = [];
     this.free = [];
+    this.listed = undefined;
   }
 }
+
+const bySlot = (a: { slot: number }, b: { slot: number }) => a.slot - b.slot;
+const drop = <T>(list: T[], x: T) => {
+  const i = list.indexOf(x);
+  if (i >= 0) list.splice(i, 1);
+};
 
 export class BMesh {
   readonly verts = new Pool<BMVert>();
@@ -94,11 +115,13 @@ export class BMesh {
   }
 
   newVert(co: Vec3): BMVert {
-    return this.verts.add(new BMVert(co));
+    return this.verts.add(new BMVert(this, co));
   }
 
   edgeBetween(a: BMVert, b: BMVert): BMEdge | undefined {
-    return this.edges.all.find((e) => (e.v1 === a && e.v2 === b) || (e.v1 === b && e.v2 === a));
+    let hit: BMEdge | undefined;
+    for (const e of a.edges) if (e.other(a) === b && (!hit || e.slot < hit.slot)) hit = e;
+    return hit;
   }
 
   newEdge(a: BMVert, b: BMVert, mustBeNew = true): BMEdge {
@@ -108,7 +131,10 @@ export class BMesh {
       return have;
     }
     if (a === b) throw new BpyError('ValueError', 'edges.new(): found the same (BMVert) used multiple times');
-    return this.edges.add(new BMEdge(a, b));
+    const e = this.edges.add(new BMEdge(this, a, b));
+    a.edges.push(e);
+    b.edges.push(e);
+    return e;
   }
 
   /**
@@ -125,7 +151,8 @@ export class BMesh {
       const b = verts[k % verts.length];
       if (a && b) this.newEdge(a, b, false);
     }
-    const f = this.faces.add(new BMFace([...verts]));
+    const f = this.faces.add(new BMFace(this, [...verts]));
+    for (const v of verts) v.faces.push(f);
     for (const l of this.uvLayers) f.uv.set(l, Array.from({ length: verts.length * 2 }, () => 0));
     f.normal = this.calcNormal(f);
     return f;
@@ -133,7 +160,8 @@ export class BMesh {
 
   faceWithVerts(verts: BMVert[]): BMFace | undefined {
     const set = new Set(verts);
-    return this.faces.all.find((f) => f.verts.length === verts.length && f.verts.every((v) => set.has(v)));
+    const [first] = verts;
+    return first && this.facesOfVert(first).find((f) => f.verts.length === verts.length && f.verts.every((v) => set.has(v)));
   }
 
   calcNormal(f: BMFace): Vec3 {
@@ -154,17 +182,20 @@ export class BMesh {
     for (const f of this.faces.all) f.normal = this.calcNormal(f);
   }
 
+  /** The faces that run between the edge's vertices */
   facesOfEdge(e: BMEdge): BMFace[] {
-    return this.faces.all.filter((f) => f.verts.some((v, i) => {
-      const w = f.verts[(i + 1) % f.verts.length];
-      return (v === e.v1 && w === e.v2) || (v === e.v2 && w === e.v1);
-    }));
+    return e.v1.faces
+      .filter(({ verts }) => {
+        const i = verts.indexOf(e.v1);
+        return verts[(i + 1) % verts.length] === e.v2 || verts[(i + verts.length - 1) % verts.length] === e.v2;
+      })
+      .sort(bySlot);
   }
   facesOfVert(v: BMVert): BMFace[] {
-    return this.faces.all.filter((f) => f.verts.includes(v));
+    return [...v.faces].sort(bySlot);
   }
   edgesOfVert(v: BMVert): BMEdge[] {
-    return this.edges.all.filter((e) => e.v1 === v || e.v2 === v);
+    return [...v.edges].sort(bySlot);
   }
   /** The edges of a face, in corner order: corner i to corner i + 1 */
   faceEdges(f: BMFace): BMEdge[] {
@@ -175,11 +206,34 @@ export class BMesh {
   }
 
   killFace(f: BMFace): void {
+    for (const v of f.verts) drop(v.faces, f);
     this.faces.kill(f);
   }
+  /** Kills an edge and the faces on it */
   killEdge(e: BMEdge): void {
     for (const f of this.facesOfEdge(e)) this.killFace(f);
+    this.killLooseEdge(e);
+  }
+  /** Kills an edge no face is on */
+  killLooseEdge(e: BMEdge): void {
+    drop(e.v1.edges, e);
+    drop(e.v2.edges, e);
     this.edges.kill(e);
+  }
+  /** Gives a face other corners (its attributes stay) */
+  setFaceVerts(f: BMFace, verts: BMVert[]): void {
+    for (const v of f.verts) drop(v.faces, f);
+    f.verts = verts;
+    for (const v of verts) v.faces.push(f);
+  }
+  /** Gives an edge other ends */
+  setEdgeVerts(e: BMEdge, v1: BMVert, v2: BMVert): void {
+    drop(e.v1.edges, e);
+    drop(e.v2.edges, e);
+    e.v1 = v1;
+    e.v2 = v2;
+    v1.edges.push(e);
+    v2.edges.push(e);
   }
   killVert(v: BMVert): void {
     for (const e of this.edgesOfVert(v)) this.killEdge(e);
@@ -401,23 +455,16 @@ export function weld(bm: BMesh, target: Map<BMVert, BMVert>): void {
       bm.killFace(f);
       continue;
     }
-    f.verts = vs;
+    bm.setFaceVerts(f, vs);
     for (const [k, uv] of f.uv) f.uv.set(k, uvKeep.flatMap((i) => [at(uv, i * 2), at(uv, i * 2 + 1)]));
   }
   for (const e of bm.edges.all) {
     const a = map(e.v1);
     const b = map(e.v2);
-    if (a === b) {
-      bm.edges.kill(e);
-      continue;
-    }
-    const dup = bm.edges.all.find((x) => x !== e && x.alive && ((map(x.v1) === a && map(x.v2) === b) || (map(x.v1) === b && map(x.v2) === a)) && bm.edges.slots.indexOf(x) < bm.edges.slots.indexOf(e));
-    if (dup) {
-      bm.edges.kill(e);
-      continue;
-    }
-    e.v1 = a;
-    e.v2 = b;
+    // One that collapsed, or now repeats an edge before it, goes
+    const first = a === b ? undefined : bm.edgeBetween(a, b);
+    if (a === b || (first && first.slot < e.slot)) bm.killLooseEdge(e);
+    else if (a !== e.v1 || b !== e.v2) bm.setEdgeVerts(e, a, b);
   }
   for (const [v] of target) bm.verts.kill(v);
   // Edges the faces need but lost to a weld are made again
@@ -437,7 +484,7 @@ export function deleteGeom(bm: BMesh, geom: BMElem[], context: DeleteContext): v
   const edges = geom.filter((g): g is BMEdge => g instanceof BMEdge);
   const faces = geom.filter((g): g is BMFace => g instanceof BMFace);
   const looseAfter = (vs: BMVert[]) => {
-    for (const v of vs) if (v.alive && bm.edgesOfVert(v).length === 0) bm.verts.kill(v);
+    for (const v of vs) if (v.alive && !v.edges.length) bm.verts.kill(v);
   };
   switch (context) {
     case 'VERTS':
@@ -462,7 +509,7 @@ export function deleteGeom(bm: BMesh, geom: BMElem[], context: DeleteContext): v
       const fvs = faces.flatMap((f) => f.verts);
       for (const f of faces) if (f.alive) bm.killFace(f);
       if (context === 'FACES') {
-        for (const e of new Set(fes)) if (e.alive && bm.facesOfEdge(e).length === 0) bm.edges.kill(e);
+        for (const e of new Set(fes)) if (e.alive && bm.facesOfEdge(e).length === 0) bm.killLooseEdge(e);
         looseAfter([...new Set(fvs)]);
       }
       break;

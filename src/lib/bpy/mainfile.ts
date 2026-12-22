@@ -77,7 +77,7 @@ function encode(blend: Blend, v: unknown): unknown {
   if (v === null || typeof v !== 'object') return v;
   if (v instanceof ID) return ref(blend, v);
   if (v instanceof MeshData) return { $mesh: encodeMesh(v) };
-  if (v instanceof ShaderNode) return { $node: { name: v.name, idname: v.idname, location: v.location, inputs: [...v.inputs], props: [...v.props], ...(v.ramp ? { ramp: v.ramp } : {}) } };
+  if (v instanceof ShaderNode) return { $node: { name: v.name, idname: v.idname, location: v.location, label: v.label, inputs: [...v.inputs], props: [...v.props], ...(v.ramp ? { ramp: v.ramp } : {}) } };
   if (v instanceof Map) {
     const entries: [unknown, unknown][] = [...v.entries()];
     return { $map: entries.map(([k, x]) => [k, encode(blend, x)]) };
@@ -195,6 +195,7 @@ function restore(blend: Blend, data: Json): void {
       const node = new ShaderNode(String(n.name), String(n.idname));
       const loc = arr(n.location).map((x) => numOr(x, 0));
       node.location = [loc[0] ?? 0, loc[1] ?? 0];
+      node.label = typeof n.label === 'string' ? n.label : '';
       for (const e of arr(n.inputs)) {
         const [k, x] = arr(e);
         if (typeof k === 'string' && (typeof x === 'number' || typeof x === 'boolean' || typeof x === 'string' || Array.isArray(x))) node.inputs.set(k, Array.isArray(x) ? x.map((y) => numOr(y, 0)) : x);
@@ -321,7 +322,6 @@ function reconcile(blend: Blend, file: GltfFile, written: Json): string[] {
     if (mat && fresh && bsdf && from) {
       for (const [k, v] of from.inputs) bsdf.inputs.set(k, v);
       mat.useBackfaceCulling = fresh.useBackfaceCulling;
-      mat.blendMethod = fresh.blendMethod;
       mat.surfaceRenderMethod = fresh.surfaceRenderMethod;
     }
   }

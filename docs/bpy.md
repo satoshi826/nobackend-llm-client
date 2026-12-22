@@ -28,3 +28,4 @@ Rules for bpy, bmesh and mathutils in the sandbox's Python (`python3` and `blend
 
 - `npm run bpy-diff` runs the scripts in `scripts/bpy-diff/cases` in Blender 5.3 and in bpy, and compares the glTF files they write. A departure listed above may differ; every other difference is a bug.
 - `src/lib/bpy/op-args.json` holds the argument names of each supported operator, as Blender 5.3 has them (`scripts/bpy-diff/op-args.py` writes them).
+- `src/lib/bpy/rna.json` holds the names Blender 5.3 has, so that one missing here is told apart from a mistake (`scripts/bpy-diff/rna.py` writes it).

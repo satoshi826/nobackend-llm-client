@@ -354,6 +354,41 @@ result = [
     ]);
   });
 
+  test('a name of Blender\'s that is missing here says so and what to use, any other fails as in Blender', () => {
+    const r = run(`import bpy, bmesh
+def error(f):
+    try:
+        return f()
+    except Exception as e:
+        return f"{type(e).__name__}: {e.args[0]}"
+cube = bpy.data.objects["Cube"]
+result = [
+    error(lambda: cube.constraints),
+    error(lambda: cube.constraint),
+    error(lambda: bpy.data.lattices),
+    error(lambda: bpy.ops.object.origin_clear()),
+    error(lambda: bpy.ops.object.origin_wipe()),
+    error(lambda: bmesh.ops.wireframe(bmesh.new())),
+    error(lambda: bmesh.ops.wires(bmesh.new())),
+    error(lambda: cube.modifiers.new("a", "CLOTH")),
+    error(lambda: cube.modifiers.new("a", "CLOTHES")),
+    error(lambda: cube.data.vertices.foo),
+]`);
+    const lacks = /^NotImplementedError: .* is not supported by this bpy/;
+    expect(r).toEqual([
+      expect.stringMatching(/^NotImplementedError: Object\.constraints is not supported .*to_track_quat/),
+      `AttributeError: 'Object' object has no attribute 'constraint'`,
+      expect.stringMatching(lacks),
+      expect.stringMatching(lacks),
+      expect.stringMatching(/^AttributeError: /),
+      expect.stringMatching(lacks),
+      expect.stringMatching(/^AttributeError: /),
+      expect.stringMatching(lacks),
+      expect.stringMatching(/^TypeError: ObjectModifiers\.new\(\): error with argument 2, "type" -  enum "CLOTHES" not found/),
+      'AttributeError: bpy_prop_collection: attribute "foo" not found'
+    ]);
+  });
+
   test('a keyword the operator does not have is a TypeError, as in Blender', () => {
     expect(run(`import bpy\ntry:\n    bpy.ops.mesh.primitive_cube_add(nonsense=1)\n    result = ''\nexcept TypeError as e:\n    result = str(e)`)).toMatch(/keyword "nonsense" unrecognized/);
   });

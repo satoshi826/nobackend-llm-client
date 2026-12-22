@@ -32,15 +32,17 @@ export const num = (v: unknown, what: string): number => {
   if (typeof v === 'boolean') return v ? 1 : 0;
   throw new BpyError('TypeError', `${what} expected a float type, not ${pyType(v)}`);
 };
-export const int = (v: unknown, what: string): number => {
-  if (typeof v === 'number' && Number.isInteger(v)) return v;
+/** A whole number: a Python float is none, even a whole one, which JSON cannot tell (float: it came as one) */
+export const int = (v: unknown, what: string, float = false): number => {
+  if (typeof v === 'number' && Number.isInteger(v) && !float) return v;
   if (typeof v === 'boolean') return v ? 1 : 0;
-  throw new BpyError('TypeError', `${what} expected an int type, not ${pyType(v)}`);
+  throw new BpyError('TypeError', `${what} expected an int type, not ${float ? 'float' : pyType(v)}`);
 };
-export const bool = (v: unknown, what: string): boolean => {
+/** True or False, or the whole numbers 1 and 0 */
+export const bool = (v: unknown, what: string, float = false): boolean => {
   if (typeof v === 'boolean') return v;
-  if (typeof v === 'number') return v !== 0;
-  throw new BpyError('TypeError', `${what} expected True/False or 0/1, not ${pyType(v)}`);
+  if ((v === 0 || v === 1) && !float) return v === 1;
+  throw new BpyError('TypeError', `${what} expected True/False or 0/1, not ${float ? 'float' : pyType(v)}`);
 };
 export const str = (v: unknown, what: string): string => {
   if (typeof v === 'string') return v;

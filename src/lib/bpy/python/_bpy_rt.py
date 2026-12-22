@@ -183,7 +183,7 @@ class bpy_struct:
     def __setattr__(self, name, value):
         if name in type(self)._colls:
             raise AttributeError(f'bpy_struct: attribute "{name}" from "{self._r["t"]}" is read-only')
-        call("set", self._r, name, value)
+        call("set", self._r, name, value, type(value) is float)
 
     def _key(self):
         r = self._r
@@ -576,12 +576,23 @@ class BMElemSeq:
     def layers(self):
         return _Layers()
 
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        call("missing", f"BM{self._seq[:-1].capitalize()}Seq", name, ["ensure_lookup_table", "get", "index_update", "new", "remove"])
+
     def sort(self, *a, **kw):
         raise unsupported("BMElemSeq.sort()", "Build the elements in the order you need.")
 
 
+def _floats(kw):
+    """The arguments that are whole floats, which JSON would make ints"""
+    names = [k for k, v in kw.items() if type(v) is float and v.is_integer()]
+    return {**kw, "_floats": names} if names else kw
+
+
 def bmesh_op(name, **kw):
-    return call("bmesh_op", name, kw)
+    return call("bmesh_op", name, _floats(kw))
 
 
 # Collections ---------------------------------------------------------------------------------------------------------
@@ -604,6 +615,10 @@ _ARGS = {
     "unlink": ("object",),
     "append": ("value",),
 }
+
+
+# The operations found on the collections so far
+_OPS = set()
 
 
 class bpy_prop_collection:
@@ -667,6 +682,10 @@ class bpy_prop_collection:
             raise AttributeError(op)
         if op == "active":
             return self._op("active")
+        known = (self._r["t"], self._name, op)
+        if known not in _OPS:
+            call("coll_has", self._r, self._name, op)
+            _OPS.add(known)
         spec = _ARGS.get(op)
         if isinstance(spec, dict):
             spec = spec.get(self._name, ("name",))
@@ -684,8 +703,7 @@ class bpy_prop_collection:
                     args.pop()
                 if kw:
                     raise TypeError(f"{self._name}.{op}(): unexpected keyword argument '{next(iter(kw))}'")
-            out = self._op(op, *args)
-            return out
+            return self._op(op, *args)
 
         return f
 

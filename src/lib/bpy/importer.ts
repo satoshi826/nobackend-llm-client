@@ -164,7 +164,6 @@ function importMaterial(blend: Blend, m: Json, i: number): Material {
   }
   mat.useBackfaceCulling = m.doubleSided !== true;
   if (m.alphaMode === 'BLEND') {
-    mat.blendMethod = 'BLEND';
     mat.surfaceRenderMethod = 'BLENDED';
   }
   return mat;

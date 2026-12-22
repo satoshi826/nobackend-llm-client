@@ -6,6 +6,7 @@ import RNA from './modifier-rna.json';
 import { MeshData } from './mesh';
 import { det3, invert, mul } from './math';
 import { BpyError, Mesh as MeshID, unsupported, type Mesh, type Modifier, type Obj } from './scene';
+import { isBlenderModifier } from './rna';
 import { mirror } from './mod-mirror';
 import { array } from './mod-array';
 import { solidify } from './mod-solidify';
@@ -106,7 +107,7 @@ const INSTEAD: Record<string, string> = {
 export function newModifier(o: Obj, name: string, type: string): Modifier {
   const t = MODIFIERS.get(type);
   if (!t) {
-    if (!(type in MODIFIER_NAMES)) throw unsupported(`Modifier type '${type}'`, "Check the type name: Blender's are upper case, such as MIRROR or BEVEL.");
+    if (!isBlenderModifier(type)) throw new BpyError('TypeError', `ObjectModifiers.new(): error with argument 2, "type" -  enum "${type}" not found in (${[...MODIFIERS.keys()].map((k) => `'${k}'`).join(', ')}, and others not supported here)`);
     throw unsupported(`Modifier '${type}'`, INSTEAD[type] ?? `Supported: ${[...MODIFIERS.keys()].join(', ')}; otherwise build the shape with bmesh.`);
   }
   const taken = new Set(o.modifiers.map((m) => m.name));

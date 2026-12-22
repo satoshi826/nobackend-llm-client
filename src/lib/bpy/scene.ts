@@ -115,6 +115,7 @@ export class ShaderNode {
   /** A Color Ramp node's stops, with its interpolation */
   ramp: { stops: RampStop[]; interpolation: string; colorMode: string } | undefined;
   location: [number, number] = [0, 0];
+  label = '';
   name: string;
   readonly idname: string;
   readonly kind: ShaderNodeType;
@@ -147,7 +148,6 @@ export class Material extends ID {
   metallic = 0;
   roughness = f32(0.4);
   useBackfaceCulling = false;
-  blendMethod = 'HASHED';
   surfaceRenderMethod = 'DITHERED';
   nodes: ShaderNode[] = [];
   /** The links of the tree: so far only the default BSDF → Material Output */
@@ -185,6 +185,7 @@ export class Camera extends ID {
   orthoScale = f32(7.314285755157471);
   shiftX = 0;
   shiftY = 0;
+  lensUnit = 'MILLIMETERS';
   /** The field of view the lens gives across the sensor's fitted side (Camera.angle) */
   get angle(): number {
     const sensor = this.sensorFit === 'VERTICAL' ? this.sensorHeight : this.sensorWidth;

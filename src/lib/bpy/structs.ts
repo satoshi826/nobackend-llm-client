@@ -6,7 +6,7 @@ import { calcHandles } from './curve-mesh';
 import { add, at, cross, f32, f32v, invert, length, mul, normalize, sub, type Mat4, type Vec3 } from './math';
 import { MeshData } from './mesh';
 import { evaluatedMesh, MODIFIER_RNA, MODIFIERS, newModifier, type PropRna } from './modifiers';
-import { missing } from './rna';
+import { blenderHas, missing } from './rna';
 import {
   BpyError, Camera, Collection, copyInto, Curve, ID, ID_TYPES, isIdKind, Light, linkedInput, Material, Mesh, newBezierPoint, newSplinePoint, NODE_TYPES, Obj, Scene, ShaderNode, unsupported, World,
   type BezierPoint, type HandleType, type IdKind, type LightType, type Modifier, type NodeLink, type RampStop, type SocketType, type Spline, type SplinePoint, type ViewLayer
@@ -21,6 +21,8 @@ export interface Place {
   /** The property or collection asked for, and how an error of setting it names it (Object.location) */
   name: string;
   what: string;
+  /** What it is set to came as a Python float, which a whole number or a boolean does not take */
+  float?: boolean;
 }
 interface Prop<T> {
   get(o: T, p: Place): unknown;
@@ -52,7 +54,7 @@ export interface Struct<T> {
 }
 
 /** A property nothing here reads: a value of its type is taken and dropped */
-const fixed = (value: unknown, check: (v: unknown, what: string) => unknown): Prop<unknown> => ({ get: () => value, set: (_o, v, p) => void check(v, p.what) });
+const fixed = (value: unknown, check: (v: unknown, what: string, float?: boolean) => unknown): Prop<unknown> => ({ get: () => value, set: (_o, v, p) => void check(v, p.what, p.float) });
 /** A property that only ever reads the same */
 const always = (value: unknown): Prop<unknown> => ({ get: () => value });
 
@@ -63,11 +65,11 @@ const float = <K extends string>(key: K, min = -Infinity, max = Infinity): Prop<
 });
 const integer = <K extends string>(key: K, min = -Infinity, max = Infinity): Prop<Record<K, number>> => ({
   get: (o) => o[key],
-  set: (o, v, p) => (o[key] = Math.min(max, Math.max(min, int(v, p.what))))
+  set: (o, v, p) => (o[key] = Math.min(max, Math.max(min, int(v, p.what, p.float))))
 });
 const flag = <K extends string>(key: K): Prop<Record<K, boolean>> => ({
   get: (o) => o[key],
-  set: (o, v, p) => (o[key] = bool(v, p.what))
+  set: (o, v, p) => (o[key] = bool(v, p.what, p.float))
 });
 const choice = <K extends string, E extends string>(key: K, items: readonly E[]): Prop<Record<K, E>> => ({
   get: (o) => o[key],
@@ -83,12 +85,29 @@ const free = (name: string, taken: (n: string) => boolean, base = name): string 
   return n;
 };
 /** Any value but the one this supports fails */
-const onlyAs = (name: string, value: string | number | null, hint: string): Prop<unknown> => ({
+const onlyAs = (name: string, value: string | number | boolean | null, hint: string): Prop<unknown> => ({
   get: () => value,
   set: (_o, v) => {
-    if (v !== value) throw unsupported(`curve.${name} = ${JSON.stringify(v)}`, hint);
+    if (v !== value) throw unsupported(`${name} = ${JSON.stringify(v)}`, hint);
   }
 });
+const lightClass = (o: Light): string => `${o.type.charAt(0)}${o.type.slice(1).toLowerCase()}Light`;
+/** A property only some of the lights have */
+const ofLight = (prop: Prop<Light>): Prop<Light> => {
+  const check = (o: Light, name: string): void => {
+    if (!blenderHas(lightClass(o), name)) throw missing(lightClass(o), name);
+  };
+  return {
+    get: (o, p) => {
+      check(o, p.name);
+      return prop.get(o, p);
+    },
+    set: (o, v, p) => {
+      check(o, p.name);
+      prop.set?.(o, v, p);
+    }
+  };
+};
 /** Which item a reference as it came names, when it is of this type */
 const itemOf = (v: unknown, t: string): number => {
   const r = refOf(v);
@@ -125,12 +144,6 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
     },
     prop_keys: (o) => [...o.props.keys()]
   };
-  const noCopy = (t: string): Record<string, Method<ID>> => ({
-    ...customProps,
-    copy: () => {
-      throw unsupported(`${t}.copy()`, 'Make a new one with bpy.data.*.new instead.');
-    }
-  });
 
   // Values bound to their property: changing one in Python writes it back
   const color = <K extends string>(key: K, n: number): Prop<Record<K, number[]>> => ({
@@ -307,12 +320,13 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
     const type = `BlendData${kind.charAt(0).toUpperCase()}${kind.slice(1)}`;
     return ids(s.blend.list(kind), {
       new: (a) => s.id(newData(kind, a)),
-      new_from_object: (a) => {
-        if (kind !== 'meshes') throw missing(type, 'new_from_object');
-        const obj = argument(a[0], Obj, 'Object', `${type}.new_from_object()`, 'object');
+      ...(kind === 'meshes' && {
+        new_from_object: (a: unknown[]) => {
+          const obj = argument(a[0], Obj, 'Object', `${type}.new_from_object()`, 'object');
         if (!(obj.data instanceof Mesh)) throw unsupported(`new_from_object() on a ${obj.type} object`, 'Use mesh objects.');
         return s.id(copyMesh(obj.data, s.blend.newMesh(obj.data.name)));
-      },
+        }
+      }),
       remove: (a) => {
         const id = argument(a[0], ID, ID_TYPES[kind], `${type}.remove()`, ID_TYPES[kind].toLowerCase());
         s.blend.remove(id);
@@ -393,7 +407,7 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
         display_type: choice('displayType', ['BOUNDS', 'WIRE', 'SOLID', 'TEXTURED']),
         active_material_index: {
           get: (o) => o.activeMaterialIndex,
-          set: (o, v, p) => (o.activeMaterialIndex = Math.max(0, Math.min(int(v, p.what), Math.max(o.slotCount - 1, 0))))
+          set: (o, v, p) => (o.activeMaterialIndex = Math.max(0, Math.min(int(v, p.what, p.float), Math.max(o.slotCount - 1, 0))))
         },
         active_material: {
           get: (o) => s.id(o.slotMaterialAt(o.activeMaterialIndex)),
@@ -567,7 +581,7 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
         index,
         normal: { get: (o, p) => s.math('Vector', s.normalsOf(o.data, 'vertexNormals')[p.i] ?? [0, 0, 0]) },
         select: selected('vert'),
-        hide: always(false)
+        hide: onlyAs('hide', false, 'Delete the elements instead (bmesh.ops.delete).')
       }
     } satisfies Struct<Mesh>,
 
@@ -578,7 +592,7 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
         key: { get: (o, p) => edgeVerts(o, p).sort((a, b) => a - b) },
         use_edge_sharp: {
           get: (o, p) => !!o.data.sharpEdge[p.i],
-          set: (o, v, p) => (o.data.sharpEdge[p.i] = bool(v, p.what))
+          set: (o, v, p) => (o.data.sharpEdge[p.i] = bool(v, p.what, p.float))
         },
         select: selected('edge')
       }
@@ -599,17 +613,17 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
         loop_indices: { get: (o, p) => Array.from({ length: at(o.data.loopTotal, p.i) }, (_, k) => at(o.data.loopStart, p.i) + k) },
         use_smooth: {
           get: (o, p) => !o.data.sharpFace[p.i],
-          set: (o, v, p) => (o.data.sharpFace[p.i] = !bool(v, p.what))
+          set: (o, v, p) => (o.data.sharpFace[p.i] = !bool(v, p.what, p.float))
         },
         material_index: {
           get: (o, p) => at(o.data.materialIndex, p.i),
-          set: (o, v, p) => (o.data.materialIndex[p.i] = Math.max(0, Math.min(32766, int(v, p.what))))
+          set: (o, v, p) => (o.data.materialIndex[p.i] = Math.max(0, Math.min(32766, int(v, p.what, p.float))))
         },
         normal: { get: (o, p) => s.math('Vector', o.data.faceNormal(p.i).map(f32)) },
         center: { get: (o, p) => s.math('Vector', o.data.faceCenter(p.i).map(f32)) },
         area: { get: (o, p) => f32(polygonArea(o.data.faceVerts(p.i).map((v) => o.data.vert(v)))) },
         select: selected('face'),
-        hide: always(false)
+        hide: onlyAs('hide', false, 'Delete the elements instead (bmesh.ops.delete).')
       }
     } satisfies Struct<Mesh>,
 
@@ -618,7 +632,7 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
         index,
         vertex_index: {
           get: (o, p) => at(o.data.loopVert, p.i),
-          set: (o, v, p) => (o.data.loopVert[p.i] = int(v, p.what))
+          set: (o, v, p) => (o.data.loopVert[p.i] = int(v, p.what, p.float))
         },
         normal: { get: (o, p) => s.math('Vector', (s.normalsOf(o.data, 'cornerNormals')[p.i] ?? [0, 0, 0]).map(f32)) }
       }
@@ -636,7 +650,7 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
         active: {
           get: (o, p) => o.data.activeUv === p.i,
           set: (o, v, p) => {
-            if (bool(v, p.what)) o.data.activeUv = p.i;
+            if (bool(v, p.what, p.float)) o.data.activeUv = p.i;
           }
         },
         active_render: { get: (_o, p) => p.i === 0 }
@@ -655,7 +669,11 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
         metallic: float('metallic', 0, 1),
         roughness: float('roughness', 0, 1),
         use_backface_culling: flag('useBackfaceCulling'),
-        blend_method: choice('blendMethod', ['OPAQUE', 'CLIP', 'HASHED', 'BLEND']),
+        // Kept by Blender for old scripts: another way to say surface_render_method
+        blend_method: {
+          get: (o) => (o.surfaceRenderMethod === 'BLENDED' ? 'BLEND' : 'HASHED'),
+          set: (o, v) => (o.surfaceRenderMethod = enumOf(v, ['OPAQUE', 'CLIP', 'HASHED', 'BLEND'], ASSIGN) === 'BLEND' ? 'BLENDED' : 'DITHERED')
+        },
         surface_render_method: choice('surfaceRenderMethod', ['DITHERED', 'BLENDED'])
       },
       methods: {
@@ -722,7 +740,10 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
           get: (o) => o.name,
           set: (o, v, p) => (o.name = str(v, p.what))
         },
-        label: always(''),
+        label: {
+          get: (o) => o.label,
+          set: (o, v, p) => (o.label = str(v, p.what))
+        },
         bl_idname: { get: (o) => o.idname },
         type: { get: (o) => o.kind.type },
         location: {
@@ -766,7 +787,7 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
             if (!k || p.j === 1) return;
             const old = o.inputs.get(k.id);
             if (old === undefined) throw missing(socketType(k), p.name);
-            o.inputs.set(k.id, Array.isArray(old) ? floats(v, old.length, ASSIGN) : typeof old === 'boolean' ? bool(v, p.what) : typeof old === 'string' ? str(v, p.what) : k.t === 'INT' ? int(v, p.what) : f32(num(v, p.what)));
+            o.inputs.set(k.id, Array.isArray(old) ? floats(v, old.length, ASSIGN) : typeof old === 'boolean' ? bool(v, p.what, p.float) : typeof old === 'string' ? str(v, p.what) : k.t === 'INT' ? int(v, p.what, p.float) : f32(num(v, p.what)));
           }
         }
       }
@@ -948,7 +969,14 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
     Camera: {
       props: {
         ...idProps,
-        type: choice('type', ['PERSP', 'ORTHO']),
+        type: {
+          get: (o) => o.type,
+          set: (o, v) => {
+            const type = enumOf(v, ['PERSP', 'ORTHO', 'PANO', 'CUSTOM'], ASSIGN);
+            if (type === 'PANO' || type === 'CUSTOM') throw unsupported(`camera.type = '${type}'`, "glTF has no such camera: use 'PERSP' or 'ORTHO'.");
+            o.type = type;
+          }
+        },
         lens: float('lens', 1),
         sensor_width: float('sensorWidth', 1),
         sensor_height: float('sensorHeight', 1),
@@ -958,46 +986,46 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
         ortho_scale: float('orthoScale', 0),
         shift_x: float('shiftX'),
         shift_y: float('shiftY'),
-        lens_unit: always('MILLIMETERS'),
+        lens_unit: choice('lensUnit', ['MILLIMETERS', 'FOV']),
         angle: {
           get: (o) => f32(o.angle),
           set: (o, v, p) => (o.lens = f32(o.sensorWidth / 2 / Math.tan(num(v, p.what) / 2)))
         }
       },
-      methods: noCopy('Camera')
+      methods: { ...customProps, copy: (o) => s.id(copyInto(o, s.blend.newCamera(o.name))) }
     } satisfies Struct<Camera>,
 
     Light: {
-      type: (o) => `${o.type.charAt(0)}${o.type.slice(1).toLowerCase()}Light`,
+      type: lightClass,
       props: {
         ...idProps,
         type: choice('type', ['POINT', 'SUN', 'SPOT', 'AREA']),
         energy: float('energy'),
         color: color('color', 3),
-        shadow_soft_size: float('shadowSoftSize', 0),
-        spot_size: float('spotSize', Math.PI / 180, Math.PI),
-        spot_blend: float('spotBlend', 0, 1),
-        angle: float('angle', 0, Math.PI),
-        shape: choice('shape', ['SQUARE', 'RECTANGLE', 'DISK', 'ELLIPSE']),
-        size: float('size', 0),
-        size_y: float('sizeY', 0),
+        shadow_soft_size: ofLight(float('shadowSoftSize', 0)),
+        spot_size: ofLight(float('spotSize', Math.PI / 180, Math.PI)),
+        spot_blend: ofLight(float('spotBlend', 0, 1)),
+        angle: ofLight(float('angle', 0, Math.PI)),
+        shape: ofLight(choice('shape', ['SQUARE', 'RECTANGLE', 'DISK', 'ELLIPSE'])),
+        size: ofLight(float('size', 0)),
+        size_y: ofLight(float('sizeY', 0)),
         use_custom_distance: flag('useCustomDistance'),
         cutoff_distance: float('cutoffDistance', 0),
         exposure: float('exposure'),
         normalize: flag('normalize'),
         use_shadow: fixed(true, bool)
       },
-      methods: noCopy('Light')
+      methods: { ...customProps, copy: (o) => s.id(copyInto(o, s.blend.newLight(o.name, o.type))) }
     } satisfies Struct<Light>,
 
     World: {
       props: { ...idProps, color: color('color', 3), use_nodes: fixed(true, bool), node_tree: { get: (o) => s.ref(o, 'NodeTree') } },
-      methods: noCopy('World')
+      methods: { ...customProps, copy: (o) => s.id(copyInto(o, s.blend.newWorld(o.name))) }
     } satisfies Struct<World>,
 
     Collection: {
       props: { ...idProps, hide_viewport: flag('hideViewport'), hide_render: flag('hideRender'), all_objects: { get: (o) => [...allObjects(o)].map((x) => s.id(x)) } },
-      methods: noCopy('Collection'),
+      methods: { ...customProps, copy: (o) => s.id(copyInto(o, s.blend.newCollection(o.name))) },
       lists: {
         objects: (o) => ids(o.objects, { link: (a) => s.blend.link(o, argument(a[0], Obj, 'Object', 'CollectionObjects.link()', 'object')), unlink: (a) => s.blend.unlink(o, argument(a[0], Obj, 'Object', 'CollectionObjects.unlink()', 'object')) }),
         children: (o) =>
@@ -1033,7 +1061,12 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
         frame_start: integer('frameStart'),
         frame_end: integer('frameEnd')
       },
-      methods: noCopy('Scene'),
+      methods: {
+        ...customProps,
+        copy: () => {
+          throw unsupported('Scene.copy()', 'Work in the one scene, bpy.context.scene.');
+        }
+      },
       lists: { objects: () => ids(s.blend.sceneObjects()) }
     } satisfies Struct<Scene>,
 
@@ -1259,7 +1292,7 @@ function selected(kind: 'vert' | 'edge' | 'face'): Prop<Mesh> {
       const d = o.data;
       const all = (n: number) => Array.from({ length: n }, () => true);
       d.select ??= { vert: all(d.vertCount), edge: all(d.edges.length / 2), face: all(d.faceCount) };
-      d.select[kind][p.i] = bool(v, p.what);
+      d.select[kind][p.i] = bool(v, p.what, p.float);
     }
   };
 }
@@ -1460,8 +1493,8 @@ function modifierProps(s: Session, type: string): Props<Modifier> {
         if (!Array.isArray(v) || p.flag) return v;
         return s.math(p.t === 'float' && v.length === 3 ? 'Vector' : 'Array', p.t === 'bool' ? v.map((x) => x === true) : v.map(Number), [ref, k]);
       },
-      set: (o, raw, { what }) => {
-        const v = modifierValue(p, raw, what);
+      set: (o, raw, { what, float: isFloat }) => {
+        const v = modifierValue(p, raw, what, isFloat);
         if (v instanceof Obj && v.modifiers.includes(o)) throw new BpyError('TypeError', `${what} ID type does not support assignment to itself`);
         const hint = unchangeable[k];
         if (hint !== undefined && (v instanceof ID || JSON.stringify(v) !== JSON.stringify(p.d))) throw unsupported(`${t}.${k} other than ${JSON.stringify(p.d)}`, hint);
@@ -1475,7 +1508,7 @@ function modifierProps(s: Session, type: string): Props<Modifier> {
 }
 
 /** A value for a modifier setting, checked and stored as Blender stores it */
-function modifierValue(p: PropRna, v: unknown, what: string): unknown {
+function modifierValue(p: PropRna, v: unknown, what: string, isFloat = false): unknown {
   const clamp = (x: number) => Math.min(p.max ?? Infinity, Math.max(p.min ?? -Infinity, x));
   if (Array.isArray(p.d) && !p.flag) {
     const n = p.d.length;
@@ -1486,9 +1519,9 @@ function modifierValue(p: PropRna, v: unknown, what: string): unknown {
   }
   switch (p.t) {
     case 'bool':
-      return bool(v, what);
+      return bool(v, what, isFloat);
     case 'int':
-      return clamp(int(v, what));
+      return clamp(int(v, what, isFloat));
     case 'float':
       return f32(clamp(num(v, what)));
     case 'str':

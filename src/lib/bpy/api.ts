@@ -5,9 +5,9 @@
 import { BMEdge, BMesh, BMFace, BMVert, type BMElem } from './bmesh';
 import type { MeshData } from './mesh';
 import { runBmeshOp, runOperator } from './operators';
-import { missing } from './rna';
+import { isBlenderType, missing, missingOp } from './rna';
 import { sceneSummary } from './roundtrip';
-import { BpyError, ID, ID_TYPES, isIdKind, Obj, type Blend } from './scene';
+import { BpyError, ID, ID_TYPES, isIdKind, Obj, unsupported, type Blend } from './scene';
 import { factorySettings } from './startup';
 import { structs, type List, type Place, type Struct } from './structs';
 import { ASSIGN, isRecord, pointer, refOf, str, type Ref } from './values';
@@ -96,11 +96,14 @@ export class Session {
       case 'get':
         return this.get(refArg(a0), str(a1, 'name'));
       case 'set':
-        return this.set(refArg(a0), str(a1, 'name'), a2);
+        return this.set(refArg(a0), str(a1, 'name'), a2, a3 === true);
       case 'call':
         return this.method(refArg(a0), str(a1, 'name'), Array.isArray(a2) ? a2 : [], isRecord(a3) ? a3 : {});
       case 'coll':
         return this.collection(refArg(a0), str(a1, 'name'), str(a2, 'op'), Array.isArray(a3) ? a3 : []);
+      case 'coll_has':
+        this.listOp(refArg(a0), str(a1, 'name'), str(a2, 'op'));
+        return null;
       case 'op':
         return runOperator(this, str(a0, 'op'), isRecord(a1) ? a1 : {});
       case 'bmesh_new':
@@ -113,8 +116,14 @@ export class Session {
         return this.contextSet(str(a0, 'name'), a1);
       case 'data': {
         const kind = str(a0, 'kind');
-        if (!isIdKind(kind)) throw missing('BlendData', kind);
+        if (!isIdKind(kind)) throw missing('BlendData', kind, Object.keys(ID_TYPES));
         return { $r: { h: 0, t: 'BlendData' }, kind };
+      }
+      case 'missing':
+        throw missing(str(a0, 'type'), str(a1, 'name'), Array.isArray(a2) ? a2.map(String) : []);
+      case 'missing_type': {
+        const type = str(a0, 'name');
+        throw isBlenderType(type) ? unsupported(`bpy.types.${type}`, 'Nothing here is of this type.') : new BpyError('AttributeError', `module 'bpy.types' has no attribute '${type}'`);
       }
       case 'scene_summary':
         return sceneSummary(this, this.wrote);
@@ -131,24 +140,29 @@ export class Session {
   private get(ref: Ref, name: string): unknown {
     const target = this.resolve(ref);
     const prop = this.struct(ref).props?.[name];
-    if (!prop) throw missing(this.type(ref, target), name);
+    if (!prop) throw this.missing(ref, target, name);
     return prop.get(target, this.place(ref, target, name));
   }
-  private set(ref: Ref, name: string, v: unknown): void {
+  private set(ref: Ref, name: string, v: unknown, float: boolean): void {
     const target = this.resolve(ref);
     const prop = this.struct(ref).props?.[name];
-    if (!prop) throw missing(this.type(ref, target), name);
+    if (!prop) throw this.missing(ref, target, name);
     if (!prop.set) throw new BpyError('AttributeError', `bpy_struct: attribute "${name}" from "${this.type(ref, target)}" is read-only`);
-    prop.set(target, this.arg(v), this.place(ref, target, name));
+    prop.set(target, this.arg(v), { ...this.place(ref, target, name), float });
     this.touch();
   }
   private method(ref: Ref, name: string, args: unknown[], kw: Record<string, unknown>): unknown {
     const target = this.resolve(ref);
     const run = this.struct(ref).methods?.[name];
-    if (!run) throw missing(this.type(ref, target), name);
+    if (!run) throw this.missing(ref, target, name);
     const out = run(target, args.map((a) => this.arg(a)), Object.fromEntries(Object.entries(kw).map(([k, v]) => [k, this.arg(v)])));
     this.touch();
     return out;
+  }
+  /** The error for a name the type has not here, which may have others */
+  private missing(ref: Ref, target: unknown, name: string): BpyError {
+    const { props = {}, methods = {}, lists = {} } = this.struct(ref);
+    return missing(this.type(ref, target), name, [...Object.keys(props), ...Object.keys(methods).filter((k) => !k.startsWith('prop_') && !k.startsWith('seq_')), ...Object.keys(lists)]);
   }
   private struct(ref: Ref): Struct<unknown> {
     return this.structs[ref.t] ?? {};
@@ -198,12 +212,16 @@ export class Session {
         if (!list.key) throw new BpyError('TypeError', `bpy_prop_collection.__contains__: ${this.type(ref, this.owner(ref))}.${name} does not support string lookups`);
         return find(list, str(a[0], 'key')) >= 0;
       default: {
-        const run = list.ops?.[op];
-        if (!run) throw missing(`bpy_prop_collection (${name})`, op);
+        const run = this.listOp(ref, name, op, list);
         this.touch();
         return run(a, raw);
       }
     }
+  }
+  private listOp(ref: Ref, name: string, op: string, { ops = {} } = this.list(ref, name)): NonNullable<List['ops']>[string] {
+    const run = ops[op];
+    if (!run) throw missingOp(ref.t, name, op, Object.keys(ops));
+    return run;
   }
   /** What a collection is of: nothing for one of bpy.data */
   private owner(ref: Ref): object | null {
@@ -213,7 +231,7 @@ export class Session {
     const make = this.struct(ref).lists?.[name];
     const target = this.owner(ref);
     const list = make?.(target, this.place(ref, target, name));
-    if (!list) throw missing(this.type(ref, target), name);
+    if (!list) throw this.missing(ref, target, name);
     return list;
   }
 

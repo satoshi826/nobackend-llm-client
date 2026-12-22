@@ -808,8 +808,9 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
   const placeOf = (matrix: { elements: ArrayLike<number> }): Vec3 => [matrix.elements[12] ?? 0, matrix.elements[13] ?? 0, matrix.elements[14] ?? 0];
   const visit = (object: ObjectLike): void => {
     if (object.visible === false) return;
-    if (object.color && (object.isPointLight || object.isSpotLight || object.isDirectionalLight)) {
-      const power = object.intensity ?? 1;
+    const power = object.intensity ?? 1;
+    // (a light that sends nothing is none: one switched off by its intensity costs no ray)
+    if (object.color && power > 0 && (object.isPointLight || object.isSpotLight || object.isDirectionalLight)) {
       const color: Vec3 = [object.color.r * power, object.color.g * power, object.color.b * power];
       const position = placeOf(object.matrixWorld);
       const towards = object.target ? placeOf(object.target.matrixWorld) : position;
@@ -821,10 +822,9 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
         lights.push({ kind: 'spot', position, direction, intensity: color, cosOuter: Math.cos(angle), cosInner: Math.cos(angle * (1 - (object.penumbra ?? 0))), ...range });
       } else lights.push({ kind: 'directional', direction, irradiance: color, ...(sunAngle > 0 ? { angle: sunAngle } : {}) });
     }
-    if (object.isRectAreaLight && object.color) {
+    if (object.isRectAreaLight && object.color && power > 0) {
       // In its own space the rectangle lies along x and y and shines down -z
       const e = (i: number): number => object.matrixWorld.elements[i] ?? 0;
-      const power = object.intensity ?? 1;
       const [w, h] = [(object.width ?? 10) / 2, (object.height ?? 10) / 2];
       areaLights.push({
         centre: placeOf(object.matrixWorld),

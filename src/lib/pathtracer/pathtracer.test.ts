@@ -591,7 +591,7 @@ describe('taking a scene from three.js', () => {
     ]
   };
 
-  it('reads point, spot and directional lights, the sun with its size unless told otherwise', () => {
+  it('reads point, spot and directional lights that send light, the sun with its size unless told otherwise', () => {
     const white = { r: 1, g: 0.5, b: 0.25 };
     const lit: ObjectLike = {
       matrixWorld: identity,
@@ -599,7 +599,8 @@ describe('taking a scene from three.js', () => {
         { isPointLight: true, color: white, intensity: 4, distance: 9, matrixWorld: moved, children: [] },
         { isSpotLight: true, color: white, intensity: 2, distance: 0, angle: 0.5, penumbra: 0.4, target: { matrixWorld: identity }, matrixWorld: moved, children: [] },
         { isDirectionalLight: true, color: white, intensity: 3, target: { matrixWorld: identity }, matrixWorld: moved, children: [] },
-        { isPointLight: true, visible: false, color: white, matrixWorld: moved, children: [] }
+        { isPointLight: true, visible: false, color: white, matrixWorld: moved, children: [] },
+        { isDirectionalLight: true, color: white, intensity: 0, target: { matrixWorld: identity }, matrixWorld: moved, children: [] }
       ]
     };
     expect(extractScene(lit, [0, 0, 0]).lights).toEqual([

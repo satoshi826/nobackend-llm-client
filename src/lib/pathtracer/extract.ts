@@ -887,51 +887,62 @@ export function extractScene(root: ObjectLike, environment: Vec3, { pixels = rea
   const colors = parts.some((part) => part.colored && part.geometry.attributes.color) ? new Float32Array(total * 12).fill(1) : undefined;
   if (uvs2) whole.uvs2 = uvs2;
   if (colors) whole.colors = colors;
+  const { positions, normals, uvs, materials } = whole;
+  // A triangle's corners in world space, before they are rounded into the mesh
+  const world = new Float64Array(9);
   let triangle = 0;
   for (const { geometry, position, index, start, triangles, material: materialIndex, colored, matrix } of parts) {
     const e = (i: number): number => matrix[i] ?? 0;
+    const [e0, e1, e2, e4, e5, e6, e8, e9, e10, e12, e13, e14] = [e(0), e(1), e(2), e(4), e(5), e(6), e(8), e(9), e(10), e(12), e(13), e(14)];
     // Normals go to world space by the matrix of cofactors (the inverse transposed, but for a factor)
-    const cofactors = [
-      e(5) * e(10) - e(6) * e(9), e(6) * e(8) - e(4) * e(10), e(4) * e(9) - e(5) * e(8),
-      e(2) * e(9) - e(1) * e(10), e(0) * e(10) - e(2) * e(8), e(1) * e(8) - e(0) * e(9),
-      e(1) * e(6) - e(2) * e(5), e(2) * e(4) - e(0) * e(6), e(0) * e(5) - e(1) * e(4)
-    ];
-    const c = (i: number): number => cofactors[i] ?? 0;
+    const [c0, c1, c2] = [e5 * e10 - e6 * e9, e6 * e8 - e4 * e10, e4 * e9 - e5 * e8];
+    const [c3, c4, c5] = [e2 * e9 - e1 * e10, e0 * e10 - e2 * e8, e1 * e8 - e0 * e9];
+    const [c6, c7, c8] = [e1 * e6 - e2 * e5, e2 * e4 - e0 * e6, e0 * e5 - e1 * e4];
     // A matrix that mirrors turns a triangle's front to its back: two corners change places to keep it
-    const mirrors = e(0) * c(0) + e(1) * c(1) + e(2) * c(2) < 0;
+    const mirrors = e0 * c0 + e1 * c1 + e2 * c2 < 0;
+    const sign = mirrors ? -1 : 1;
     const { normal, uv, uv1 } = geometry.attributes;
     const color = colored ? geometry.attributes.color : undefined;
+    // (the arrays are written a number at a time: this loop is the page's own thread for every triangle of the scene)
     for (let t = 0; t < triangles; t++, triangle++) {
-      whole.materials[triangle] = materialIndex;
-      const corners: Vec3[] = [];
+      materials[triangle] = materialIndex;
       for (let k = 0; k < 3; k++) {
         const corner = mirrors && k > 0 ? 3 - k : k;
         const v = index ? index.getX(start + t * 3 + corner) : start + t * 3 + corner;
         const x = position.getX(v);
         const y = position.getY(v);
         const z = position.getZ(v);
-        const world: Vec3 = [e(0) * x + e(4) * y + e(8) * z + e(12), e(1) * x + e(5) * y + e(9) * z + e(13), e(2) * x + e(6) * y + e(10) * z + e(14)];
-        corners.push(world);
-        whole.positions.set(world, triangle * 9 + k * 3);
-        if (uv) whole.uvs.set([uv.getX(v), uv.getY(v)], triangle * 6 + k * 2);
-        if (uv1 && uvs2) uvs2.set([uv1.getX(v), uv1.getY(v)], triangle * 6 + k * 2);
+        const at = triangle * 9 + k * 3;
+        positions[at] = world[k * 3] = e0 * x + e4 * y + e8 * z + e12;
+        positions[at + 1] = world[k * 3 + 1] = e1 * x + e5 * y + e9 * z + e13;
+        positions[at + 2] = world[k * 3 + 2] = e2 * x + e6 * y + e10 * z + e14;
+        if (uv) {
+          uvs[triangle * 6 + k * 2] = uv.getX(v);
+          uvs[triangle * 6 + k * 2 + 1] = uv.getY(v);
+        }
+        if (uv1 && uvs2) {
+          uvs2[triangle * 6 + k * 2] = uv1.getX(v);
+          uvs2[triangle * 6 + k * 2 + 1] = uv1.getY(v);
+        }
         if (color && colors) colors.set(colorOf(color, v), triangle * 12 + k * 4);
         if (normal) {
           const nx = normal.getX(v);
           const ny = normal.getY(v);
           const nz = normal.getZ(v);
-          const sign = mirrors ? -1 : 1;
-          whole.normals.set([sign * (c(0) * nx + c(3) * ny + c(6) * nz), sign * (c(1) * nx + c(4) * ny + c(7) * nz), sign * (c(2) * nx + c(5) * ny + c(8) * nz)], triangle * 9 + k * 3);
+          normals[at] = sign * (c0 * nx + c3 * ny + c6 * nz);
+          normals[at + 1] = sign * (c1 * nx + c4 * ny + c7 * nz);
+          normals[at + 2] = sign * (c2 * nx + c5 * ny + c8 * nz);
         }
       }
       if (!normal) {
         // No normals: the triangle's own, so that it is shaded flat
-        const [p0, p1, p2] = corners;
-        if (p0 && p1 && p2) {
-          const a = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
-          const b = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
-          const flat = [(a[1] ?? 0) * (b[2] ?? 0) - (a[2] ?? 0) * (b[1] ?? 0), (a[2] ?? 0) * (b[0] ?? 0) - (a[0] ?? 0) * (b[2] ?? 0), (a[0] ?? 0) * (b[1] ?? 0) - (a[1] ?? 0) * (b[0] ?? 0)];
-          for (let k = 0; k < 3; k++) whole.normals.set(flat, triangle * 9 + k * 3);
+        const [ax, ay, az] = [(world[3] ?? 0) - (world[0] ?? 0), (world[4] ?? 0) - (world[1] ?? 0), (world[5] ?? 0) - (world[2] ?? 0)];
+        const [bx, by, bz] = [(world[6] ?? 0) - (world[0] ?? 0), (world[7] ?? 0) - (world[1] ?? 0), (world[8] ?? 0) - (world[2] ?? 0)];
+        const [fx, fy, fz] = [ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx];
+        for (let k = 0; k < 3; k++) {
+          normals[triangle * 9 + k * 3] = fx;
+          normals[triangle * 9 + k * 3 + 1] = fy;
+          normals[triangle * 9 + k * 3 + 2] = fz;
         }
       }
     }

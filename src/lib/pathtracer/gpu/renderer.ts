@@ -748,7 +748,7 @@ export class Renderer {
     putBack();
     current.dropped = result.dropped = dropped;
     current.cutoff = result.cutoff = cutoff;
-    const choice = chooseLight([halfMean(first), halfMean(image, first)], [halfMean(half), halfMean(whole, half)]);
+    const choice = chooseLight([halfMean(first), halfMean(image, first)], [halfMean(half), halfMean(whole, half)], options.width);
     current.caustics = choice;
     current.judged = null;
     if (!choice.kept) await this.leaveLight(current, light);

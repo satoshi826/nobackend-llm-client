@@ -38,10 +38,17 @@ export function gltfEngineFile(): Promise<Blob> {
   return engine;
 }
 
-let view: Promise<string> | undefined;
-/** The 3D view's module (sandbox/view-3d.js), as text */
-export function view3dSource(): Promise<string> {
-  view ??= fetchBlob(at(carried.view3d), 'text/javascript').then((b) => b.text());
-  view.catch(() => (view = undefined));
-  return view;
+/** One of the app's own modules as text, fetched once (a failed fetch is tried again next time) */
+function source(path: string): () => Promise<string> {
+  let text: Promise<string> | undefined;
+  return () => {
+    text ??= fetchBlob(at(path), 'text/javascript').then((b) => b.text());
+    text.catch(() => (text = undefined));
+    return text;
+  };
 }
+
+/** The 3D view's module (sandbox/view-3d.js), as text */
+export const view3dSource = source(carried.view3d);
+/** The path tracer's module (src/lib/pathtracer, bundled), as text: what the 3D view draws a scene's shot with */
+export const pathtracerSource = source(carried.pathtracer);

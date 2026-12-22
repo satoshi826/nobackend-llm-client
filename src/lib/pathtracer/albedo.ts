@@ -29,15 +29,38 @@ const GOLDEN = 0.6180339887498949;
 
 const lambda = (alpha: number, z: number): number => (Math.sqrt(1 + (alpha * alpha * (1 - z * z)) / (z * z)) - 1) / 2;
 
+/** The cosine and the sine of the angle each try turns around the normal: the same for every entry of a table */
+function turns(tries: number): { cos: Float64Array; sin: Float64Array } {
+  const cos = new Float64Array(tries);
+  const sin = new Float64Array(tries);
+  for (let n = 0; n < tries; n++) {
+    const phi = 2 * Math.PI * ((n * GOLDEN) % 1);
+    cos[n] = Math.cos(phi);
+    sin[n] = Math.sin(phi);
+  }
+  return { cos, sin };
+}
+
 let table: Float32Array | undefined;
 
-/** The table, made on first use: ALBEDO_SIZE rows of roughness, each ALBEDO_SIZE entries of cosine */
+/**
+ * The table, made on first use: ALBEDO_SIZE rows of roughness, each ALBEDO_SIZE entries of cosine. What a try's
+ * numbers have in common along a row or over the whole table is worked out once (a scene waits for the table before
+ * its first sample)
+ */
 export function albedoTable(): Float32Array {
   if (table) return table;
   const made = new Float32Array(ALBEDO_SIZE * ALBEDO_SIZE * ALBEDO_WORDS);
+  const turn = turns(TRIES);
+  // The sheen's directions, spread evenly over the hemisphere: each one's height and x
+  const sheenZ = Float64Array.from({ length: TRIES }, (_, n) => (n + 0.5) / TRIES);
+  const sheenX = sheenZ.map((wz, n) => Math.sqrt(1 - wz * wz) * at(turn.cos, n));
+  const sheenIn = new Float64Array(TRIES);
   for (let j = 0; j < ALBEDO_SIZE; j++) {
     const roughness = (j + 0.5) / ALBEDO_SIZE;
     const alpha = Math.max(roughness * roughness, 1e-3);
+    const fibres = sheenAlpha(roughness);
+    for (let n = 0; n < TRIES; n++) sheenIn[n] = sheenLambda(at(sheenZ, n), fibres);
     for (let i = 0; i < ALBEDO_SIZE; i++) {
       const z = (i + 0.5) / ALBEDO_SIZE;
       const x = Math.sqrt(1 - z * z);
@@ -49,11 +72,10 @@ export function albedoTable(): Float32Array {
       let once = 0;
       let edge = 0;
       for (let n = 0; n < TRIES; n++) {
-        const phi = 2 * Math.PI * ((n * GOLDEN) % 1);
         const cz = (1 - (n + 0.5) / TRIES) * (1 + sz) - sz;
         const r = Math.sqrt(Math.max(0, 1 - cz * cz));
-        const mx = (r * Math.cos(phi) + sx) * alpha;
-        const my = r * Math.sin(phi) * alpha;
+        const mx = (r * at(turn.cos, n) + sx) * alpha;
+        const my = r * at(turn.sin, n) * alpha;
         const mz = cz + sz;
         const ml = Math.hypot(mx, my, mz);
         const cos = (x * mx + z * mz) / ml;
@@ -64,13 +86,12 @@ export function albedoTable(): Float32Array {
         once += share;
         edge += share * Math.pow(Math.max(1 - cos, 0), 5);
       }
-      // The sheen's lobe over directions spread evenly over the hemisphere
+      // The sheen's lobe over its directions
+      const sheenOut = sheenLambda(z, fibres);
       let sheen = 0;
       for (let n = 0; n < TRIES; n++) {
-        const phi = 2 * Math.PI * ((n * GOLDEN) % 1);
-        const wz = (n + 0.5) / TRIES;
-        const wx = Math.sqrt(1 - wz * wz) * Math.cos(phi);
-        sheen += sheenLobe(roughness, z, wz, (z + wz) / Math.sqrt(2 + 2 * (x * wx + z * wz)));
+        const wz = at(sheenZ, n);
+        sheen += sheenFibres(fibres, (z + wz) / Math.sqrt(2 + 2 * (x * at(sheenX, n) + z * wz))) / ((1 + sheenOut + at(sheenIn, n)) * 4 * z);
       }
       put(made, (j * ALBEDO_SIZE + i) * ALBEDO_WORDS, ALBEDO, { once: once / TRIES, edge: edge / TRIES, sheen: (sheen / TRIES) * 2 * Math.PI });
     }
@@ -95,11 +116,15 @@ function sheenLambda(cos: number, alpha: number): number {
   return cos < 0.5 ? Math.exp(l(cos)) : Math.exp(2 * l(0.5) - l(Math.max(1 - cos, 0)));
 }
 
+const sheenAlpha = (roughness: number): number => Math.max(roughness, 0.07) ** 2;
+
+/** How many of the fibres face the direction halfway between wo and wi (its cosine) */
+const sheenFibres = (alpha: number, cosH: number): number => ((2 + 1 / alpha) * Math.pow(Math.max(1 - cosH * cosH, 0.001), 0.5 / alpha)) / (2 * Math.PI);
+
 /** The sheen's f·cos(wi) for a sheen colour of 1, from the cosines of wo, wi and the direction halfway between them */
 export function sheenLobe(roughness: number, cosO: number, cosI: number, cosH: number): number {
-  const alpha = Math.max(roughness, 0.07) ** 2;
-  const d = ((2 + 1 / alpha) * Math.pow(Math.max(1 - cosH * cosH, 0.001), 0.5 / alpha)) / (2 * Math.PI);
-  return d / ((1 + sheenLambda(cosO, alpha) + sheenLambda(cosI, alpha)) * 4 * cosO);
+  const alpha = sheenAlpha(roughness);
+  return sheenFibres(alpha, cosH) / ((1 + sheenLambda(cosO, alpha) + sheenLambda(cosI, alpha)) * 4 * cosO);
 }
 
 /** The table's sheen for a cosine and the sheen's roughness, weighed as albedoAt weighs */
@@ -152,39 +177,55 @@ export function dielectric(cos: number, eta: number): number {
 
 let glass: Float32Array | undefined;
 
-/** The glass's table, made on first use: for each index of refraction GLASS_SIZE rows of roughness, each GLASS_SIZE entries of cosine */
+/**
+ * The glass's table, made on first use: for each index of refraction GLASS_SIZE rows of roughness, each GLASS_SIZE
+ * entries of cosine. A try's facet and what it reflects upward do not depend on the index: they are worked out once
+ * for a cosine and a roughness, and each index and side takes them from there
+ */
 export function glassTable(): Float32Array {
   if (glass) return glass;
   const made = new Float32Array(GLASS_IORS * GLASS_SIZE * GLASS_SIZE * GLASS_WORDS);
-  for (let n = 0; n < GLASS_IORS; n++) {
-    for (let j = 0; j < GLASS_SIZE; j++) {
-      const roughness = (j + 0.5) / GLASS_SIZE;
-      const alpha = Math.max(roughness * roughness, 1e-3);
-      for (let i = 0; i < GLASS_SIZE; i++) {
-        const z = (i + 0.5) / GLASS_SIZE;
-        const x = Math.sqrt(1 - z * z);
-        const length = Math.hypot(x * alpha, z);
-        const sx = (x * alpha) / length;
-        const sz = z / length;
-        const lo = lambda(alpha, z);
+  const turn = turns(GLASS_TRIES);
+  // For each try: the cosine at its facet, the facet's height, and what the masking lets out upward of what it
+  // reflects there (0 where the reflection goes down)
+  const facetCos = new Float64Array(GLASS_TRIES);
+  const facetZ = new Float64Array(GLASS_TRIES);
+  const upward = new Float64Array(GLASS_TRIES);
+  for (let j = 0; j < GLASS_SIZE; j++) {
+    const roughness = (j + 0.5) / GLASS_SIZE;
+    const alpha = Math.max(roughness * roughness, 1e-3);
+    for (let i = 0; i < GLASS_SIZE; i++) {
+      const z = (i + 0.5) / GLASS_SIZE;
+      const x = Math.sqrt(1 - z * z);
+      const length = Math.hypot(x * alpha, z);
+      const sx = (x * alpha) / length;
+      const sz = z / length;
+      const lo = lambda(alpha, z);
+      for (let t = 0; t < GLASS_TRIES; t++) {
+        const cz = (1 - (t + 0.5) / GLASS_TRIES) * (1 + sz) - sz;
+        const r = Math.sqrt(Math.max(0, 1 - cz * cz));
+        const mx = (r * at(turn.cos, t) + sx) * alpha;
+        const my = r * at(turn.sin, t) * alpha;
+        const mz = cz + sz;
+        const ml = Math.hypot(mx, my, mz);
+        const cos = (x * mx + z * mz) / ml;
+        const up = (2 * cos * mz) / ml - z;
+        facetCos[t] = cos;
+        facetZ[t] = mz / ml;
+        upward[t] = up > 0 ? 1 + lo + lambda(alpha, up) : 0;
+      }
+      for (let n = 0; n < GLASS_IORS; n++) {
         for (const side of [GLASS.outside, GLASS.inside]) {
           const ior = 1 + n * GLASS_IOR_STEP;
           const eta = side === GLASS.outside ? ior : 1 / ior;
           let sum = 0;
           for (let t = 0; t < GLASS_TRIES; t++) {
-            const phi = 2 * Math.PI * ((t * GOLDEN) % 1);
-            const cz = (1 - (t + 0.5) / GLASS_TRIES) * (1 + sz) - sz;
-            const r = Math.sqrt(Math.max(0, 1 - cz * cz));
-            const mx = (r * Math.cos(phi) + sx) * alpha;
-            const my = r * Math.sin(phi) * alpha;
-            const mz = cz + sz;
-            const ml = Math.hypot(mx, my, mz);
-            const cos = (x * mx + z * mz) / ml;
+            const cos = at(facetCos, t);
             const reflected = dielectric(cos, eta);
-            const up = (2 * cos * mz) / ml - z;
-            if (up > 0) sum += (reflected * (1 + lo)) / (1 + lo + lambda(alpha, up));
+            const masked = at(upward, t);
+            if (masked > 0) sum += (reflected * (1 + lo)) / masked;
             if (reflected < 1) {
-              const down = -z / eta + (mz / ml) * (cos / eta - Math.sqrt(Math.max(0, 1 - (1 - cos * cos) / (eta * eta))));
+              const down = -z / eta + at(facetZ, t) * (cos / eta - Math.sqrt(Math.max(0, 1 - (1 - cos * cos) / (eta * eta))));
               if (down < 0) sum += ((1 - reflected) * (1 + lo)) / (1 + lo + lambda(alpha, down));
             }
           }

@@ -88,9 +88,13 @@ export const model3d: Flow = {
     await approval.getByRole('button', { name: 'Run', exact: true }).click();
     await latest(page).getByText(/scene\.gltf KHR_materials_scatter 0\.5 table table\.glb\s*\[saved: 2 files made\]/).first().waitFor({ timeout: 60_000 });
     await settled(page);
-    // Drawn through its camera into a picture
+    // Drawn through its camera into a picture: by the path tracer where the browser has WebGPU, else by three.js
+    // (the mock provider's echo of the rasterized line is cut within "[saved: 1 file made]")
     await send(page, bash('render scene.gltf --shot Front --size 320x240'));
-    await latest(page).getByText(/wrote \/user\/table\/scene-Front\.png \(320×240 px\), the scene going past its bottom edge(: read_file shows it to you)?\s*\[saved: 1 file made\]/).first().waitFor({ timeout: 60_000 });
+    await latest(page)
+      .getByText(/wrote \/user\/table\/scene-Front\.png \(320×240 px, (path traced with \d+ (of its \d+ samples: the line's timeout allowed no more|samples?)|rasterized, without shadows or refraction: [^)]+)\), the scene going past its bottom edge(: read_file shows it to you)?\s*\[saved: 1 file/)
+      .first()
+      .waitFor({ timeout: 60_000 });
     await settled(page);
 
     // A model that sees images gets the views
@@ -296,8 +300,9 @@ export const modelPictures: Flow = {
       await settled(page);
       await check(`preview_3d ${file}`, await views.evaluate((img: HTMLImageElement) => img.src), [[0.5, 0.4], [0.5, 0.6]]);
       if (file === 'wall.glb') await shot('a picture in a model, preview_3d');
-      // The picture render wrote, read as a data: URL by a script that prints it
-      await send(page, bash(`render ${file} --shot Front --size 160x120 -o shot.png && base64 -w0 shot.png`));
+      // The picture render wrote, read as a data: URL by a script that prints it: small, so that the path tracer's
+      // picture, whose noise a PNG hardly packs, fits in the output the shell keeps whole
+      await send(page, bash(`render ${file} --shot Front --size 32x24 -o shot.png && base64 -w0 shot.png`));
       const said = latest(page).locator('pre').filter({ hasText: 'iVBOR' }).first();
       await said.waitFor({ timeout: 60_000 });
       await check(`render ${file}`, `data:image/png;base64,${/iVBOR[\w+/=]+/.exec((await said.textContent()) ?? '')?.[0] ?? ''}`, [[0.5, 0.35], [0.5, 0.65]]);

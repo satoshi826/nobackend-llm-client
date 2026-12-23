@@ -13,9 +13,8 @@ import { formatStep, runSession, type Step } from './session';
 import { containing } from '../../../src/test-fakes';
 
 beforeAll(() => {
-  // What the browser gives the app: images an attachment shows are measured, and messages being written are drawn per frame
+  // What the browser gives the app: images an attachment shows are measured
   vi.stubGlobal('createImageBitmap', async () => ({ width: 1, height: 1, close() {} }));
-  vi.stubGlobal('requestAnimationFrame', (f: () => void) => setTimeout(f, 0));
 });
 
 /** A session of one turn: each call's result */

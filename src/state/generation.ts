@@ -48,8 +48,9 @@ const find = (convId: string): Conversation | undefined => conversations.peek().
 
 /**
  * Send a message in a conversation, open or not, or in a new chat, and start the reply; what waits there goes with it.
- * While something else runs there, it waits (state/waiting.ts) and goes at the next pause. false: it stays with the
- * caller (nothing to send, no key or model, or a new chat that could not be saved or is being saved)
+ * While something else runs there, it waits (state/waiting.ts) and goes at the next pause. true: it is saved,
+ * and its answer is still to come (whenIdle waits for it). false: it stays with the caller (nothing to send, no key or
+ * model, or a new chat that could not be saved or is being saved)
  */
 export async function sendMessage(chat: Conversation, d: Draft): Promise<boolean> {
   cancelSuggestions(chat.id);
@@ -160,9 +161,9 @@ const storageFull = (e: unknown): boolean => isRecord(e) && (e.name === 'QuotaEx
 /** Say that a message could not be saved */
 export const notSaved = (e: unknown) => showToast(storageFull(e) ? t('gen.storageFull') : t('gen.notSaved', { message: messageOf(e) }), 'error');
 
-/** Generate an assistant answer as a child of parentUserId (also used for regeneration), in the conversation's run (none: another answer is being made) */
-export async function generateReply(convId: string, parentUserId: string, run = beginRun(convId)) {
-  if (!run) return;
+/** Generate an assistant answer as a child of parentUserId (also used for regeneration), in the conversation's run (none: another answer is being made). The answer as it ended */
+export async function generateReply(convId: string, parentUserId: string, run = beginRun(convId)): Promise<MessageRecord | undefined> {
+  if (!run) return undefined;
   cancelSuggestions(convId);
   let final: MessageRecord | undefined;
   try {
@@ -170,6 +171,7 @@ export async function generateReply(convId: string, parentUserId: string, run = 
   } finally {
     endRun(convId, final);
   }
+  return final;
 }
 
 async function newReply(convId: string, parentUserId: string, run: AbortController): Promise<MessageRecord | undefined> {

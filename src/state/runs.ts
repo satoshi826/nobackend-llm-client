@@ -1,5 +1,5 @@
 // The run of each conversation (a chat reply, an image or video job, a compaction): what shows it busy, and what the stop button aborts
-import { batch, computed, signal } from '@preact/signals';
+import { batch, computed, effect, signal } from '@preact/signals';
 import { currentId } from './conversations';
 import type { MessageRecord } from '../lib/db/schema';
 import { attend, attentionOf } from './attention';
@@ -36,6 +36,17 @@ export function endRun(convId: string, answer?: Pick<MessageRecord, 'status' | '
   });
   const what = answer && attentionOf(answer);
   if (what && !runs.peek().has(convId)) attend(convId, what);
+}
+
+/** Resolves once nothing runs in a conversation: its answer has ended, and what waited for that was answered too, or waits for the user */
+export async function whenIdle(convId: string): Promise<void> {
+  let stop = () => {};
+  await new Promise<void>((resolve) => {
+    stop = effect(() => {
+      if (!runs.value.has(convId)) resolve();
+    });
+  });
+  stop();
 }
 
 /** Stop a conversation's run (the open one by default) */

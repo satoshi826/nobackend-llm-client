@@ -1,27 +1,26 @@
 // The scenes of the AX tests (scripts/ax/): a conversation, the stores and settings it has, and the messages before
 // the reply, made by the app's own code. view.test.ts writes what a model is sent in each (view/), and
-// `npm run ax:call` runs a tester's calls in one (call/). A reply is run as generation.ts runs one (the features' tools,
-// dynamic tools and system prompt for it, runAssistant, the OpenAI-compatible adapter), its model's answers given in
-// advance and caught at the transport. The callers load the features (src/features) first.
-import { runAssistant, type RunOptions } from '../../src/lib/chat/runner';
+// `npm run ax:call` runs a tester's calls in one (call/). A reply is the app's own (generation.ts), its model's answers
+// given in advance and its requests caught at the transport. The callers load the features (src/features) first.
+import { effect } from '@preact/signals';
 import { createBytes, createFile, makeFolder, newFile, putFile, setText, storeBytes } from '../../src/lib/db/files';
 import { Document, WebIO } from '@gltf-transform/core';
 import { placePart } from '../../src/lib/scene/parts';
 import { atPath, resetCatalog } from '../../src/lib/db/catalog';
+import * as repo from '../../src/lib/db/repo';
 import { db, type Attachment, type Conversation, type MessageRecord, type TaskEnd } from '../../src/lib/db/schema';
 import { EMPTY_KEY_STATUS, providerConfigOf } from '../../src/lib/keys/accounts';
-import { venicePreset } from '../../src/lib/providers/presets/venice';
 import type { ModelInfo, Transport } from '../../src/lib/providers/types';
-import type { Tool } from '../../src/lib/tools/types';
+import { joinUrl } from '../../src/lib/providers/send';
+import { vaultTransport } from '../../src/lib/vault/client';
 import { setLang } from '../../src/lib/i18n';
-import { conversations } from '../../src/state/conversations';
+import { pendingApprovals, resolveApproval } from '../../src/state/approvals';
+import { conversations, pathTo } from '../../src/state/conversations';
+import { generateReply } from '../../src/state/generation';
 import { models } from '../../src/state/models';
 import { keyInfos } from '../../src/state/keys';
 import { DEFAULT_SETTINGS, settings } from '../../src/state/settings';
 import { loadFeatureSettings } from '../../src/state/feature-settings';
-import { contributedDynamicTools, contributedTools, systemPromptFor, withNotes, type ToolProviderContext } from '../../src/state/tool-registry';
-import { dueNotices, withNotices } from '../../src/state/notices';
-import { instructionsFor } from '../../src/state/instructions';
 import { refreshFiles } from '../../src/features/files/state';
 import { loadBuiltinSkillBodies, loadSkills, saveSkill } from '../../src/features/skills/state';
 import { webSettings } from '../../src/features/web/state';
@@ -87,7 +86,7 @@ export function parseWireBody(raw: unknown): WireBody {
 
 const enc = new TextEncoder();
 /** A streamed answer of the OpenAI-compatible kind */
-const sse = (chunks: unknown[]) =>
+export const sse = (chunks: unknown[]) =>
   new Response(
     new ReadableStream<Uint8Array>({
       start(c) {
@@ -124,77 +123,49 @@ export const userMessage = (conv: Conversation, before: MessageRecord[], text: s
   ...extra
 });
 
-/**
- * What a reply may do beyond the scenes' defaults (every call allowed, tools reaching their services through the
- * model's transport, the answer shown nowhere)
- */
-export interface ReplyOptions extends Pick<RunOptions, 'permissionFor' | 'requestApproval'> {
-  onUpdate?: RunOptions['onUpdate'];
-  /** The transport the tools reach their services through */
-  toolTransport?: Transport;
-  /** Each tool the reply offers, as it is run (the same one, or one standing in for it) */
-  tool?(t: Tool): Tool;
+export interface ReplyOptions {
+  /** The model's context length (none: not known) */
+  contextLength?: number;
   /** Each request, as it is sent (n: from 0) */
   onRequest?(body: WireBody, n: number): void | Promise<void>;
-  /** The model's context length (none: no limit) */
-  contextLength?: number;
+  /** The user's answer to a call that asks for approval (none: every one is approved) */
+  approve?(toolCallId: string, plan: unknown): boolean;
+  /** What any other request gets, a tool's to its service (none: nothing else is reached) */
+  elsewhere?: Transport['fetch'];
 }
 
+const CHAT_URL = joinUrl(provider.baseUrl, 'chat/completions');
+
 /**
- * Run a reply to `history` (whose last message is the user's, given the notes of now as generation.ts gives them),
- * answering each request with the next of `answers` (the last one again after them); gives the answer, the requests
- * sent, and the conversation after it (the history as answered, then the answer)
+ * Run a reply to `asked` (one message after the other, the last one the user's), answering each request with the next
+ * of `answers` (the last one again after them); gives the answer, the requests sent, and the conversation after it
  */
 export async function reply(conv: Conversation, asked: MessageRecord[], answers: unknown[][], o: ReplyOptions = {}): Promise<{ message: MessageRecord; requests: WireBody[]; history: MessageRecord[] }> {
   const requests: WireBody[] = [];
-  const transport: Transport = {
-    async fetch(_url, init) {
-      const body = parseWireBody(JSON.parse(String(init.body)));
-      requests.push(body);
-      await o.onRequest?.(body, requests.length - 1);
-      const answer = answers[Math.min(requests.length - 1, answers.length - 1)];
-      if (!answer) throw new Error('No answer to give the request');
-      return sse(answer);
-    }
+  const { fetch } = vaultTransport;
+  vaultTransport.fetch = async (url, init, auth) => {
+    if (url !== CHAT_URL) return o.elsewhere ? o.elsewhere(url, init, auth) : fail(`Nothing answers ${url}`);
+    const body = parseWireBody(JSON.parse(String(init.body)));
+    requests.push(body);
+    await o.onRequest?.(body, requests.length - 1);
+    return sse(answers[Math.min(requests.length, answers.length) - 1] ?? fail('No answer to give the request'));
   };
-  // A context length known to the app is the model's own: its tools' results are cut to fit it (lib/tools/caps.ts)
-  const model = o.contextLength ? { ...MODEL, contextLength: o.contextLength } : MODEL;
-  const asking = await withNotices(withNotes({ conv, messageId: '', model, history: asked }), asked);
-  const history = [...asked.slice(0, -1), asking];
-  const draft: MessageRecord = {
-    id: id('a'),
-    conversationId: conv.id,
-    parentId: asking.id,
-    role: 'assistant',
-    parts: [],
-    createdAt: Date.now(),
-    status: 'streaming',
-    meta: { providerId: provider.id, model: MODEL.id }
-  };
-  const ctx: ToolProviderContext = { conv, messageId: draft.id, model, history };
-  const tool = o.tool ?? ((t: Tool) => t);
-  const message = await runAssistant({
-    provider,
-    preset: venicePreset,
-    auth: undefined,
-    transport,
-    model: MODEL.id,
-    history,
-    systemPrompt: systemPromptFor(await instructionsFor(conv)),
-    tools: contributedTools(ctx).map(tool),
-    dynamicTools: (turn) => contributedDynamicTools(ctx, turn).map(tool),
-    toolContext: { transport: o.toolTransport ?? transport, authFor: () => undefined },
-    permissionFor: o.permissionFor ?? (() => 'allow'),
-    requestApproval: o.requestApproval,
-    media: { vision: true, pdf: false },
-    contextLength: o.contextLength,
-    draft,
-    signal: new AbortController().signal,
-    onUpdate: o.onUpdate ?? (() => {}),
-    notices: (turn) => dueNotices([...history, turn]),
-    async persist() {}
+  const stopApproving = effect(() => {
+    for (const [callId, { plan }] of Object.entries(pendingApprovals.value)) void resolveApproval(callId, { approved: o.approve?.(callId, plan) ?? true });
   });
-  return { message, requests, history: [...history, { ...message, status: 'done' }] };
+  models.value = [{ ...MODEL, contextLength: o.contextLength }];
+  try {
+    let last: string | null = null;
+    for (const m of asked) {
+      await repo.putMessage({ ...m, parentId: last });
+      last = m.id;
+    }
+    const message = (await generateReply(conv.id, last ?? fail('Nothing to reply to'))) ?? fail('No reply was made');
+    return { message, requests, history: await pathTo(conv.id, message.id) };
+  } finally {
+    stopApproving();
+    vaultTransport.fetch = fetch;
+  }
 }
 
 // ---- The scenes ----

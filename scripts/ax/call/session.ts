@@ -4,23 +4,24 @@
 // model gets it. What the app would ask the user is answered here (yes, unless the step says no), and the web answers
 // from fixtures.ts. The callers load the features (src/features) first.
 import { effect } from '@preact/signals';
-import type { ApprovalRequest } from '../../../src/lib/chat/runner';
 import { estimateTokens } from '../../../src/lib/chat/context';
 import { allFiles, allFolders, ensureCatalog, folderPath } from '../../../src/lib/db/catalog';
 import { readBytes, readText } from '../../../src/lib/db/files';
 import type { MessageRecord } from '../../../src/lib/db/schema';
 import { fieldsOf, stringOf } from '../../../src/lib/parse';
 import { serializeSkillMd } from '../../../src/lib/skills/skill';
-import type { Tool } from '../../../src/lib/tools/types';
 import { SERVICES } from '../../../src/lib/tools/services';
 import { joinUrl } from '../../../src/lib/providers/send';
+import { providerConfigOf } from '../../../src/lib/keys/accounts';
 import type { Transport } from '../../../src/lib/providers/types';
-import { conversations, currentId, messages, showMessage, shownId } from '../../../src/state/conversations';
-import { fetchFromWeb, fetchRequest, type FetchAnswer } from '../../../src/state/fetch-page';
-import { permissionOf } from '../../../src/state/tool-registry';
+import { conversations } from '../../../src/state/conversations';
+import { fetchRequest, type FetchAnswer } from '../../../src/state/fetch-page';
+import { settings } from '../../../src/state/settings';
+import { contributedTools } from '../../../src/state/tool-registry';
 import { siteQuestions } from '../../../src/features/files/state/sites';
 import { allSkills, filesOf, readSkillFile } from '../../../src/features/skills/state';
-import { answer, call, reply, SCENES, setUpScene, userMessage, type WireBody, type WireMessage, type WireTool } from '../scenes';
+import { webSettings } from '../../../src/features/web/state';
+import { answer, call, MODEL, parseWireBody, reply, SCENES, setUpScene, sse, userMessage, type WireBody, type WireMessage, type WireTool } from '../scenes';
 import { fetchFixture, searchFixture } from './fixtures';
 
 /** A call the tester makes, and how the user answers what the app asks about it */
@@ -156,17 +157,21 @@ function parsed(args: unknown): unknown {
   }
 }
 
-/** The tools' services: Tavily's search answers from the fixtures; nothing else is reached */
-const services: Transport = {
-  async fetch(url, init) {
-    const tavily = SERVICES.tavily;
-    if (String(url) === joinUrl(tavily.baseUrl, 'search')) {
-      const query = stringOf(fieldsOf(JSON.parse(String(init.body))).query);
-      if (query === undefined) throw new Error('The search request has no query');
-      return new Response(JSON.stringify({ results: searchFixture(query) }), { status: 200, headers: { 'Content-Type': 'application/json' } });
-    }
-    throw new TypeError('Failed to fetch');
+/** The model that reads a page for fetch_url: one that needs no key, and is not run */
+const READER = { providerId: 'local', model: 'reader' };
+
+/** The tools' services: Tavily's search answers from the fixtures, the reader model with the beginning of its page; nothing else is reached */
+const elsewhere: Transport['fetch'] = async (url, init) => {
+  if (url === joinUrl(SERVICES.tavily.baseUrl, 'search')) {
+    const query = stringOf(fieldsOf(JSON.parse(String(init.body))).query);
+    if (query === undefined) throw new Error('The search request has no query');
+    return Response.json({ results: searchFixture(query) });
   }
+  if (url === joinUrl(providerConfigOf(READER.providerId)?.baseUrl ?? '', 'chat/completions')) {
+    const page = /<page>\n([^]*)\n<\/page>/.exec(textOf(parseWireBody(JSON.parse(String(init.body))).messages.at(-1) ?? { role: 'user' }))?.[1];
+    return sse(answer(`[Not run in ax:call: this answer is written by a separate reader model. The page it would read begins:]\n\n${page?.slice(0, 3000)}`));
+  }
+  throw new TypeError('Failed to fetch');
 };
 
 /**
@@ -220,41 +225,24 @@ export async function runSession(sceneName: string, turns: Turn[]): Promise<{ re
       queueMicrotask(() => q.answer(step?.decline ? 'deny' : 'once'));
     }
   });
-  // fetch_url's answer is written by a separate reader model, which is not run here: the page is fetched as the tool
-  // fetches it (the fetch page's question, a failure as the tool reports it), and its beginning is given in place of
-  // the reader's answer, marked as such
-  const standIn = (t: Tool): Tool =>
-    t.name !== 'fetch_url'
-      ? t
-      : {
-          ...t,
-          async execute(i: { url: string; prompt: string }, ctx) {
-            const got = await fetchFromWeb(i.url, 'read', { conversationId: cid, signal: ctx.signal });
-            const text = new TextDecoder().decode(got.data);
-            return { content: `[Not run in ax:call: fetch_url's answer is written by a separate reader model. The page it would read (${got.mime}) begins:]\n\n${text.slice(0, 3000)}` };
-          }
-        };
-  async function requestApproval(req: ApprovalRequest) {
-    const step = steps[Number(req.toolCallId.slice(3)) - 1];
-    ask(`An approval card was shown to the user (${req.tool.label}; plan: ${brief(req.plan)}); the user ${step?.decline ? 'declined' : 'approved'}.`);
-    return { approved: !step?.decline };
-  }
+  const approve = (toolCallId: string, plan: unknown): boolean => {
+    const step = steps[Number(toolCallId.slice(3)) - 1];
+    const tool = contributedTools({ conv: conv(), messageId: '', model: MODEL, history }).find((t) => t.name === step?.name);
+    ask(`An approval card was shown to the user (${tool?.label}; plan: ${brief(plan)}); the user ${step?.decline ? 'declined' : 'approved'}.`);
+    return !step?.decline;
+  };
+  settings.value = { ...settings.value, enabledProviders: [...settings.value.enabledProviders, READER.providerId] };
+  await webSettings.save({ readerModel: `${READER.providerId}|${READER.model}` });
 
   try {
-    // Open, as the user has it while the reply is written (what the tools read of the reply so far comes from there)
-    currentId.value = shownId.value = cid;
     let offset = 0;
     for (const [n, { turn, calls: turnCalls }] of made.entries()) {
       if (n > 0) history = [...history, userMessage(conv(), history, turn.request ?? '')];
-      messages.value = history;
       const first = offset;
       const answers = [...turn.steps.map((s, i) => call(callId(first + i), s.name, s.arguments)), answer(turn.answer ?? 'Done.')];
       const { message, requests, history: answered } = await reply(conv(), history, answers, {
-        permissionFor: permissionOf,
-        requestApproval,
-        onUpdate: showMessage,
-        toolTransport: services,
-        tool: standIn,
+        approve,
+        elsewhere,
         contextLength: scene.contextLength,
         onRequest: async (body, i) => {
           now = first + i;

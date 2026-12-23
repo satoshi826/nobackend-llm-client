@@ -16,7 +16,7 @@ import { loadFeatureSettings } from './feature-settings';
 import { sendMessage } from './generation';
 import { loadFeatureData, loadLaterData } from './lifecycle';
 import { loadModels } from './models';
-import { runs } from './runs';
+import { whenIdle } from './runs';
 import { DEFAULT_SETTINGS, loadSettings } from './settings';
 import { toast } from './ui';
 
@@ -59,7 +59,7 @@ async function answered(text: string, approve: (line: unknown) => boolean = () =
     for (const [id, { plan }] of Object.entries(pendingApprovals.value)) void resolveApproval(id, { approved: approve(fieldsOf(plan).command) });
   });
   expect(await sendMessage(chat, { text, attachments: [] })).toBe(true);
-  await vi.waitUntil(() => !runs.value.size, { interval: 5, timeout: 20_000 });
+  await whenIdle(chat.id);
   stop();
   return repo.getMessage(conversations.value.find((c) => c.id === chat.id)?.currentLeafId ?? '');
 }

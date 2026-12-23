@@ -6,7 +6,7 @@ import { sendMessage } from './generation';
 import { askedToGoOn, goOnLater, letGoOn, nextAfterTasks } from './go-on';
 import { keyInfos } from './keys';
 import { models } from './models';
-import { runs, stopGeneration } from './runs';
+import { stopGeneration, whenIdle } from './runs';
 import { DEFAULT_SETTINGS, settings } from './settings';
 import { activeTasks, dropTasks, registerTaskRunner, startTask, stopTask } from './tasks';
 import { registerUserRequestHandler } from './tool-registry';
@@ -105,7 +105,6 @@ describe('in a conversation', () => {
   });
   const path = async () => pathToLeaf(new Map((await repo.listMessages('c')).map((m) => [m.id, m])), conversations.value.find((c) => c.id === 'c')?.currentLeafId ?? null);
   const wakes = async () => (await path()).filter((m) => m.wake);
-  const idle = () => vi.waitFor(() => expect(runs.value.size).toBe(0));
   const end = async (n: number, how: 'done' | 'failed') => {
     await vi.waitFor(() => expect(ends.has(`t${n}`)).toBe(true));
     ends.get(`t${n}`)!(how);
@@ -155,7 +154,7 @@ describe('in a conversation', () => {
     await goOnLater();
     expect(askedToGoOn.value).toBeNull();
     await sendMessage(currentConv.value, { text: 'next', attachments: [] });
-    await idle();
+    await whenIdle('c');
     expect(Object.keys((await path()).at(-2)?.notes ?? {}).some((k) => k.startsWith('notice:t1@'))).toBe(true);
   });
 
@@ -166,7 +165,7 @@ describe('in a conversation', () => {
     for (const n of [1, 2, 3]) {
       await end(n, 'failed');
       await vi.waitFor(async () => expect(await wakes()).toHaveLength(n));
-      await idle();
+      await whenIdle('c');
     }
     await end(4, 'failed');
     await new Promise((r) => setTimeout(r, 50));
@@ -187,7 +186,7 @@ describe('in a conversation', () => {
     expect(await wakes()).toHaveLength(0);
     go();
     await vi.waitFor(async () => expect(await wakes()).toHaveLength(1));
-    await idle();
+    await whenIdle('c');
     expect(answer.asked).toHaveLength(2);
   });
 
@@ -197,7 +196,7 @@ describe('in a conversation', () => {
     answer.end = { status: 'error' };
     await end(1, 'failed');
     await vi.waitFor(async () => expect(await wakes()).toHaveLength(1));
-    await idle();
+    await whenIdle('c');
     await end(2, 'done');
     await new Promise((r) => setTimeout(r, 50));
     expect(answer.asked).toHaveLength(1);

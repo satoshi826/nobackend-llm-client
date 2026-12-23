@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it } from 'vitest';
-import { beginRun, endRun, isStreaming, onRunEnd, runs, stopAll, stopGeneration } from './runs';
+import { beginRun, endRun, isStreaming, onRunEnd, runs, stopAll, stopGeneration, whenIdle } from './runs';
 import { currentId } from './conversations';
 
 afterEach(() => {
@@ -62,6 +62,20 @@ describe('runs per conversation', () => {
     onRunEnd(undefined);
     expect(busy).toEqual([true, true, false, false, false]);
     expect(seen).toEqual([['a', false], ['a', true], ['b', true]]);
+  });
+
+  it('is waited for to the end of the last of them: what goes on as one ends is waited for too', async () => {
+    const order: string[] = [];
+    onRunEnd((id) => void (order.push('ended') === 1 && beginRun(id)));
+    beginRun('a');
+    const idle = whenIdle('a').then(() => order.push('idle'));
+    endRun('a');
+    await Promise.resolve();
+    endRun('a');
+    await idle;
+    onRunEnd(undefined);
+    expect(order).toEqual(['ended', 'ended', 'idle']);
+    await whenIdle('never ran');
   });
 
   it('does nothing when stopping in a draft', () => {

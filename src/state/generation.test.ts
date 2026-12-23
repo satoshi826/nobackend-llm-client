@@ -6,7 +6,7 @@ import { compactConversation, compacting } from './compaction';
 import { continueReply, regenerate, seeMessage, sendMessage, stopAndSend, switchSibling } from './generation';
 import { keyInfos } from './keys';
 import { models } from './models';
-import { runs, stopGeneration } from './runs';
+import { runs, stopGeneration, whenIdle } from './runs';
 import { DEFAULT_SETTINGS, settings } from './settings';
 import { setChatOptions } from './chat-options';
 import { registerToolProvider } from './tool-registry';
@@ -106,7 +106,7 @@ describe('two answers started at once', () => {
     const chat = { ...draft.value, providerId: 'venice', modelId: 'm' };
     draft.value = chat;
     expect(await Promise.all([sendMessage(chat, said('one')), sendMessage(chat, said('two'))])).toEqual([true, false]);
-    await vi.waitFor(() => expect(runs.value.has(chat.id)).toBe(false));
+    await whenIdle(chat.id);
     expect((await repo.listMessages(chat.id)).filter((m) => m.role === 'user').map(textOf)).toEqual(['one']);
   });
 });
@@ -126,7 +126,6 @@ describe('a message sent while an answer is being written', () => {
     return pathToLeaf(new Map((await repo.listMessages('c')).map((m) => [m.id, m])), leaf).map((m) => `${m.role}: ${textOf(m)}`);
   };
   const waiting = () => waitingIn('c').map((d) => d.text);
-  const idle = () => vi.waitFor(() => expect(runs.value.has('c')).toBe(false));
   /** One answer being written, and what is sent meanwhile */
   const during = async (...texts: string[]) => {
     hold();
@@ -151,7 +150,7 @@ describe('a message sent while an answer is being written', () => {
     const busy: boolean[] = [];
     const watch = runs.subscribe((r) => void busy.push(r.has('c')));
     go();
-    await idle();
+    await whenIdle('c');
     watch();
     // Busy with the first answer, then with the second, then not
     expect(busy).toEqual([true, true, false]);
@@ -169,14 +168,14 @@ describe('a message sent while an answer is being written', () => {
     await takeBack('c', waitingIn('c')[0]!);
     expect(followed?.()).toBe(false);
     go();
-    await idle();
+    await whenIdle('c');
   });
 
   it('goes with the others that wait, each a message of its own, answered once', async () => {
     await during('second', 'third');
     go();
     await vi.waitFor(() => expect(asked).toHaveLength(2));
-    await idle();
+    await whenIdle('c');
     expect((await path()).slice(3)).toEqual(['assistant: ok', 'user: second', 'user: third', 'assistant: ok']);
   });
 
@@ -184,19 +183,19 @@ describe('a message sent while an answer is being written', () => {
     await during('second');
     expect((await db().conversations.get('c'))?.waiting).toEqual([said('second')]);
     go();
-    await idle();
+    await whenIdle('c');
   });
 
   it('stays unsent when the answer is stopped, and goes with what is sent next', async () => {
     await during('second');
     stopGeneration('c');
     go();
-    await idle();
+    await whenIdle('c');
     expect([waiting(), turnOf('c'), asked.length]).toEqual([['second'], undefined, 1]);
     held = undefined;
     // Nothing typed: what waits is sent
     expect(await sendMessage(conv, said(''))).toBe(true);
-    await idle();
+    await whenIdle('c');
     expect((await path()).slice(-2)).toEqual(['user: second', 'assistant: ok']);
   });
 
@@ -204,7 +203,7 @@ describe('a message sent while an answer is being written', () => {
     failing = () => ({ status: 'error', error: { kind: 'server', message: 'no' } });
     await during('second');
     go();
-    await idle();
+    await whenIdle('c');
     expect([waiting(), turnOf('c'), asked.length]).toEqual([['second'], undefined, 1]);
   });
 
@@ -212,7 +211,7 @@ describe('a message sent while an answer is being written', () => {
     await during('second');
     keyInfos.value = {};
     go();
-    await idle();
+    await whenIdle('c');
     expect([waiting(), turnOf('c')]).toEqual([['second'], undefined]);
   });
 
@@ -221,7 +220,7 @@ describe('a message sent while an answer is being written', () => {
     stopAndSend('c');
     go();
     await vi.waitFor(() => expect(asked).toHaveLength(2));
-    await idle();
+    await whenIdle('c');
     expect((await path()).slice(-2)).toEqual(['user: second', 'assistant: ok']);
   });
 
@@ -232,7 +231,7 @@ describe('a message sent while an answer is being written', () => {
     expect([draftOf('c').text, waiting()]).toEqual(['second\n\ntyped', ['third']]);
     go();
     await vi.waitFor(() => expect(asked).toHaveLength(2));
-    await idle();
+    await whenIdle('c');
     expect((await path()).slice(-2)).toEqual(['user: third', 'assistant: ok']);
     setDraftText('c', '');
   });
@@ -243,7 +242,7 @@ describe('a message sent while an answer is being written', () => {
       if (m.role === 'user') throw new Error('full');
     });
     go();
-    await idle();
+    await whenIdle('c');
     put.mockRestore();
     expect([waiting(), turnOf('c'), asked.length]).toEqual([['second'], undefined, 1]);
   });
@@ -264,12 +263,12 @@ describe('a message sent while an answer is being written', () => {
     stopGeneration('c');
     go();
     await sent;
-    await idle();
+    await whenIdle('c');
     expect([waiting(), turnOf('c')]).toEqual([['one', 'two'], undefined]);
     held = undefined;
     settings.value = { ...settings.value, autoCompact: false };
     await sendMessage(conv, said(''));
-    await idle();
+    await whenIdle('c');
     expect((await path()).slice(-3)).toEqual(['user: one', 'user: two', 'assistant: ok']);
   });
 
@@ -287,7 +286,7 @@ describe('a message sent while an answer is being written', () => {
     go();
     await done;
     await vi.waitFor(() => expect(asked).toHaveLength(2));
-    await idle();
+    await whenIdle('c');
     expect((await path()).slice(-2)).toEqual(['user: after', 'assistant: ok']);
   });
 
@@ -303,7 +302,7 @@ describe('a message sent while an answer is being written', () => {
     expect(await db().conversations.get(chat.id)).toBeUndefined();
     go();
     await vi.waitFor(() => expect(asked).toHaveLength(2));
-    await vi.waitFor(() => expect(runs.value.has(chat.id)).toBe(false));
+    await whenIdle(chat.id);
     expect(asked[1]!.history).toHaveLength(3);
   });
 
@@ -311,7 +310,7 @@ describe('a message sent while an answer is being written', () => {
     await during('second');
     await removeConversation('c', { beforeRemove: stopGeneration });
     go();
-    await idle();
+    await whenIdle('c');
     expect([await repo.listMessages('c').then((l) => l.filter((m) => textOf(m) === 'second')), asked.length, turnOf('c')]).toEqual([[], 1, undefined]);
   });
 });
@@ -365,7 +364,6 @@ describe('while another conversation is open', () => {
     await repo.putConversation(conv);
     return conv;
   };
-  const ended = (id: string) => vi.waitFor(() => expect(runs.value.has(id)).toBe(false));
   const pathOf = async (id: string) => {
     const conv = conversations.value.find((c) => c.id === id);
     return pathToLeaf(new Map((await repo.listMessages(id)).map((m) => [m.id, m])), conv?.currentLeafId ?? null);
@@ -386,7 +384,7 @@ describe('while another conversation is open', () => {
     await openConversation('two');
     startNewChat();
     expect(await Promise.all(sent)).toEqual([true, true]);
-    await Promise.all([ended('one'), ended('two')]);
+    await Promise.all([whenIdle('one'), whenIdle('two')]);
     for (const [id, text] of [['one', 'more'], ['two', 'other']] as const) {
       const path = await pathOf(id);
       expect(path.filter((m) => m.compaction)).toHaveLength(1);
@@ -436,7 +434,7 @@ describe('while another conversation is open', () => {
     draft.value = chat;
     await openConversation('two');
     expect(await sendMessage(chat, said('hello'))).toBe(true);
-    await ended(chat.id);
+    await whenIdle(chat.id);
     expect(currentId.value).toBe('two');
     expect((await pathOf(chat.id)).map((m) => m.role)).toEqual(['user', 'assistant']);
   });

@@ -1,12 +1,13 @@
 // export_scene.gltf as Blender's exporter takes its arguments, and the main file: the session's data saved as glTF
 // (the evaluated meshes, as every reader of glTF sees them) with what bpy needs to go on in extras
 import type { Session } from './api';
-import type { OpArgs } from './operators';
+import type { OpArgs } from './operators/args';
 import { curvesOf, keepValues } from './animation';
 import { settled } from './bones';
 import type { AnimationOptions } from './gltf-animation';
-import { DEFAULT_EXPORT, exportGltf, glb as packGlb, LIGHTING_MODES, type ExportOptions } from './gltf';
+import { DEFAULT_EXPORT, exportGltf, LIGHTING_MODES, type ExportOptions } from './gltf';
 import { readGltf } from './gltfread';
+import { glb as packGlb } from './gltf-buffer';
 import { addSnapshot } from './mainfile';
 import { evalNotes } from './eval-notes';
 import { at, cross, dot, transformPoint } from './math';
@@ -234,7 +235,7 @@ function shapeOf(me: MeshData): { flipped: boolean; inward: boolean; fan: boolea
   }
   let volume = 0;
   if (closed && !flipped) for (let f = 0; f < me.faceCount; f++) {
-    const vs = me.faceVerts(f).map((v) => me.vert(v));
+    const vs = me.facePoints(f);
     for (let i = 1; i + 1 < vs.length; i++) volume += dot(vs[0] ?? [0, 0, 0], cross(vs[i] ?? [0, 0, 0], vs[i + 1] ?? [0, 0, 0])) / 6;
   }
   return { flipped, inward: volume < 0, fan };

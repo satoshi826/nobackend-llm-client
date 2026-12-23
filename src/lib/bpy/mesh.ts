@@ -1,7 +1,7 @@
 // A mesh as Blender keeps one: vertices, edges, and faces (polygons) as runs of corners (loops), with the face
 // attributes the survey's scripts touch (sharp_face, material_index) and UV maps on the corners
 import type { ColorAttribute } from './colors';
-import { add, angle, at, cross, f32, f32v, normalize, sub, transformPoint, normalMatrix, transformDir, type Mat4, type Vec3 } from './math';
+import { add, angle, at, f32, f32v, normalize, normalMatrix, polygonCenter, polygonNormal, sub, transformDir, transformPoint, type Mat4, type Vec3 } from './math';
 import type { Material } from './scene';
 
 const dot32 = (a: Vec3, b: Vec3): number => f32(f32(f32(a[0] * b[0]) + f32(a[1] * b[1])) + f32(a[2] * b[2]));
@@ -160,27 +160,15 @@ export class MeshData {
     while (this.sharpEdge.length < this.edges.length / 2) this.sharpEdge.push(false);
   }
 
-  /** The face's normal: the cross product of a triangle, of a quad's diagonals, or Newell's sum for more corners */
-  faceNormal(f: number): Vec3 {
-    const vs = this.faceVerts(f).map((v) => this.vert(v));
-    const [a, b, c, d] = vs;
-    if (vs.length === 3 && a && b && c) return normalize(cross(sub(a, b), sub(b, c)));
-    if (vs.length === 4 && a && b && c && d) return normalize(cross(sub(a, c), sub(b, d)));
-    let n: Vec3 = [0, 0, 0];
-    for (let i = 0; i < vs.length; i++) {
-      const p = vs[i];
-      const q = vs[(i + 1) % vs.length];
-      if (!p || !q) continue;
-      n = add(n, [(p[1] - q[1]) * (p[2] + q[2]), (p[2] - q[2]) * (p[0] + q[0]), (p[0] - q[0]) * (p[1] + q[1])]);
-    }
-    return normalize(n);
+  /** Where a face's corners are */
+  facePoints(f: number): Vec3[] {
+    return this.faceVerts(f).map((v) => this.vert(v));
   }
-
+  faceNormal(f: number): Vec3 {
+    return polygonNormal(this.facePoints(f));
+  }
   faceCenter(f: number): Vec3 {
-    const vs = this.faceVerts(f);
-    let c: Vec3 = [0, 0, 0];
-    for (const v of vs) c = add(c, this.vert(v));
-    return [c[0] / vs.length, c[1] / vs.length, c[2] / vs.length];
+    return polygonCenter(this.facePoints(f));
   }
 
   /** The angle of each corner between its two edges */

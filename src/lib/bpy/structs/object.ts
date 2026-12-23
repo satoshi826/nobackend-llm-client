@@ -1,0 +1,275 @@
+// Objects: where they are, what they show, and their slots and modifiers
+import type { Session } from '../api';
+import { boneLength, posedMatrix } from '../bones';
+import { curveToMesh } from '../curve-mesh';
+import { add, at, f32, f32v, invert, mul, normalize, scale, transformPoint, type Vec3 } from '../math';
+import type { MeshData, VertexGroup } from '../mesh';
+import { evaluatedMesh, newModifier, removeModifiers } from '../modifiers';
+import { Armature, BpyError, Camera, copyInto, Curve, cut, EMPTY_TYPES, ID_TYPES, Light, Material, Mesh, numbered, Obj, unsupported, type Modifier } from '../scene';
+import { ASSIGN, bool, enumOf, int, mathValue, num, pointer, pyType, refOf, str, vec3 } from '../values';
+import { deleteKeys, insertKeys } from './animation';
+import { groupAt } from './mesh';
+import { modifierClass } from './modifier';
+import { choice, datablock, fixed, flag, float, matrixProp, nothing, objects, placed, places, text, vector, type Struct } from './struct';
+
+// Evaluated objects (evaluated_get), each with the object it came from
+const originals = new WeakMap<Obj, Obj>();
+/** Fails for anything but the depsgraph */
+export const checkDepsgraph = (s: Session, v: unknown): void => {
+  if (v !== s.depsgraph) throw new BpyError('TypeError', `Object.evaluated_get(): expected a Depsgraph, not ${pyType(v)}`);
+};
+/** The object as the depsgraph evaluates it: a copy, outside bpy.data, whose mesh has the modifiers applied */
+const evaluated = (o: Obj): Obj => {
+  if (originals.has(o) || !(o.data instanceof Mesh)) return o;
+  const me = new Mesh();
+  me.name = o.data.name;
+  me.data = evaluatedMesh(o, o.data);
+  me.materials = me.data.slots ?? [...o.data.materials];
+  const e = Object.assign(copyInto(o, new Obj(null)), { name: o.name, data: me, modifiers: [] });
+  originals.set(e, o);
+  return e;
+};
+
+/** Gives a mesh another's geometry and materials: what a mesh made from an object has of it */
+export function fillMesh(from: Mesh | Curve, to: Mesh): Mesh {
+  to.data = from instanceof Mesh ? from.data.copy() : curveToMesh(from);
+  to.materials = [...from.materials];
+  return to;
+}
+
+/** What an object's mesh is made from */
+export function meshed(o: Obj): Mesh | Curve {
+  if (o.data instanceof Mesh || o.data instanceof Curve) return o.data;
+  throw new BpyError('RuntimeError', 'Error: Object does not have geometry data');
+}
+
+/** Gives a slot a material, in the object or its data as the slot links */
+function setSlot(o: Obj, data: Mesh, i: number, m: Material | null): void {
+  (o.slotLink[i] === 'OBJECT' ? o.slotMaterial : data.materials)[i] = m;
+}
+
+/** The mesh an object shows, when it shows one: with its modifiers, or of its curve */
+export const shownMesh = (o: Obj): MeshData | undefined => (o.data instanceof Mesh ? evaluatedMesh(o, o.data) : o.data instanceof Curve ? curveToMesh(o.data) : undefined);
+
+/** The object's bounding box size in its own axes, before scale */
+function boundsSize(o: Obj): number[] {
+  const { data, pose } = o;
+  const co = shownMesh(o)?.co ?? (data instanceof Armature ? data.bones.flatMap((b) => [0, boneLength(b)].flatMap((y) => transformPoint(posedMatrix(data, pose, b), [0, y, 0]))) : []);
+  if (!co.length) return [0, 0, 0];
+  const min = [Infinity, Infinity, Infinity];
+  const max = [-Infinity, -Infinity, -Infinity];
+  co.forEach((x, i) => {
+    min[i % 3] = Math.min(at(min, i % 3), x);
+    max[i % 3] = Math.max(at(max, i % 3), x);
+  });
+  return max.map((x, i) => x - at(min, i));
+}
+
+export const objectStructs = {
+  Object: datablock<Obj>((b, name, o) => b.newObject(name, o.data), {
+    props: {
+      type: { get: (o) => o.type },
+      is_evaluated: { get: (o) => originals.has(o) },
+      original: { get: (o, p) => p.s.id(originals.get(o) ?? o) },
+      data: {
+        get: (o, p) => p.s.id(o.data),
+        set: (o, v, p) => {
+          if (o.data instanceof Armature && v instanceof Armature) {
+            o.data = v;
+            o.pose = [];
+          } else if ((o.type === 'MESH' && v instanceof Mesh) || (o.type === 'CAMERA' && v instanceof Camera) || (o.type === 'LIGHT' && v instanceof Light)) o.data = v;
+          else throw o.data ? new BpyError('TypeError', `${p.what} expected a ${ID_TYPES[o.data.kind]} type, not ${pyType(v)}`) : unsupported('Giving data to an empty', 'Make the object with its data: bpy.data.objects.new(name, data).');
+        }
+      },
+      ...placed,
+      delta_location: vector('deltaLocation'),
+      dimensions: {
+        get: (o, p) => p.bound('Vector', boundsSize(o).map((x, i) => f32(x * Math.abs(at(o.scale, i))))),
+        set: (o, v) => {
+          const want = vec3(v, ASSIGN);
+          const size = boundsSize(o);
+          const k = (i: number) => (at(size, i) > 0 ? at(want, i) / at(size, i) : at(o.scale, i));
+          o.scale = f32v([k(0), k(1), k(2)]);
+        }
+      },
+      parent: {
+        get: (o, p) => p.s.id(o.parent),
+        set: (o, v, p) => {
+          const parent = pointer(v, Obj, 'Object', p.what);
+          for (let x = parent; x; x = x.parent) if (x === o) throw new BpyError('RuntimeError', `Loop in parents`);
+          o.setParent(parent);
+        }
+      },
+      parent_type: {
+        get: (o) => o.parentType,
+        set: (o, v) => {
+          const kind = enumOf(v, o.parent?.data instanceof Armature ? ['OBJECT', 'ARMATURE', 'BONE'] : ['OBJECT'], ASSIGN);
+          if (kind === 'ARMATURE') throw unsupported("parent_type = 'ARMATURE'", "Leave it 'OBJECT' and give the mesh an Armature modifier: m = obj.modifiers.new('Armature', 'ARMATURE'); m.object = rig.");
+          o.parentType = kind === 'BONE' ? 'BONE' : 'OBJECT';
+        }
+      },
+      parent_bone: text('parentBone'),
+      pose: { get: (o, p) => (o.data instanceof Armature ? p.s.ref(o, 'Pose') : null) },
+      matrix_world: matrixProp((o) => o.matrixWorld, (o, m) => (o.matrixWorld = m)),
+      matrix_basis: matrixProp((o) => o.matrixBasis, (o, m) => (o.matrixBasis = m)),
+      matrix_local: matrixProp(
+        (o) => (o.parent ? mul(o.matrixParentInverse, o.matrixBasis) : o.matrixBasis),
+        (o, m) => (o.matrixBasis = o.parent ? mul(invert(o.matrixParentInverse), m) : m)
+      ),
+      matrix_parent_inverse: matrixProp((o) => o.matrixParentInverse, (o, m) => (o.matrixParentInverse = m.map(f32))),
+      animation_data: { get: (o, p) => (o.animation ? p.s.ref(o, 'AnimData') : null) },
+      hide_viewport: flag('hideViewport'),
+      hide_render: flag('hideRender'),
+      display_type: choice('displayType', ['BOUNDS', 'WIRE', 'SOLID', 'TEXTURED']),
+      show_in_front: fixed(false, bool),
+      show_name: fixed(false, bool),
+      empty_display_type: choice('emptyDisplayType', EMPTY_TYPES),
+      empty_display_size: float('emptyDisplaySize', 1e-4, 1000),
+      active_material_index: {
+        get: (o) => o.activeMaterialIndex,
+        set: (o, v, p) => (o.activeMaterialIndex = Math.max(0, Math.min(int(v, p.what, p.float), Math.max(o.slotCount - 1, 0))))
+      },
+      active_material: {
+        get: (o, p) => p.s.id(o.slotMaterialAt(o.activeMaterialIndex)),
+        set: (o, v, p) => {
+          const m = pointer(v, Material, 'Material', p.what);
+          if (!(o.data instanceof Mesh)) throw unsupported(`active_material on a ${o.type} object`, 'Give materials to mesh objects.');
+          if (!o.slotCount) o.data.materials.push(m);
+          else setSlot(o, o.data, o.activeMaterialIndex, m);
+        }
+      },
+      children: { get: (o, p) => p.s.blend.objects.filter((c) => c.parent === o).map((c) => p.s.id(c)) },
+      users_collection: { get: (o, p) => p.s.blend.usersCollection(o).map((c) => p.s.id(c)) },
+      mode: { get: (o) => o.mode }
+    },
+    methods: {
+      animation_data_create: (o, _a, _kw, p) => {
+        o.animation ??= { action: null, slot: 0 };
+        return p.s.ref(o, 'AnimData');
+      },
+      animation_data_clear: (o) => {
+        o.animation = null;
+      },
+      keyframe_insert: (o, a, kw, p) => insertKeys(p, o, a, kw),
+      keyframe_delete: (o, a, kw, p) => deleteKeys(p, o, a, kw),
+      select_set: (o, a, kw, p) => p.s.blend.select(o, bool(a[0] ?? kw.state, 'state')),
+      select_get: (o, _a, _kw, p) => p.s.blend.inViewLayer(o) && p.s.blend.viewLayer.selected.has(o),
+      hide_set: (o, a, kw) => {
+        o.hidden = bool(a[0] ?? kw.state, 'state');
+      },
+      hide_get: (o) => o.hidden,
+      visible_get: (o, _a, _kw, p) => p.s.blend.inViewLayer(o) && !o.hidden && !o.hideViewport,
+      copy: (o, _a, _kw, p) => {
+        const c = copyInto(o, p.s.blend.newObject(o.name, o.data));
+        // A copy of a selected object is selected once it is linked, as in Blender
+        if (p.s.blend.viewLayer.selected.has(o)) p.s.blend.viewLayer.selected.add(c);
+        return p.s.id(c);
+      },
+      evaluated_get: (o, a, kw, p) => {
+        checkDepsgraph(p.s, a[0] ?? kw.depsgraph);
+        return p.s.id(evaluated(o));
+      },
+      ray_cast: (o, a, kw, p) => {
+        const what = 'Object.ray_cast()';
+        if (a.length > 2) throw new BpyError('TypeError', `${what}: required parameter "distance" to be a keyword argument!`);
+        const spare = Object.keys(kw).find((k) => !['origin', 'direction', 'distance', 'depsgraph'].includes(k));
+        if (spare) throw new BpyError('TypeError', `${what}: was called with invalid keyword argument(s) (${spare}), expected (origin, direction, distance, depsgraph)`);
+        const given = (i: number, k: string): Vec3 => {
+          const v = a[i] ?? kw[k];
+          if (v === undefined) throw new BpyError('TypeError', `${what}: required parameter "${k}" not specified`);
+          return vec3(v, `${what}: error with argument ${i + 1}, "${k}" - `);
+        };
+        const from = given(0, 'origin');
+        const way = f32v(normalize(given(1, 'direction')));
+        if (kw.depsgraph) checkDepsgraph(p.s, kw.depsgraph);
+        const shown = p.s.blend.inViewLayer(originals.get(o) ?? o) && !o.hideViewport ? p.s.raysAt(o, () => shownMesh(o)) : undefined;
+        if (!shown) throw new BpyError('RuntimeError', `Error: Object '${o.name}' has no evaluated mesh data`);
+        const { tri, far } = shown.ahead(from, way, num(kw.distance ?? Infinity, 'distance'));
+        const [at, normal]: [Vec3, Vec3] = tri < 0 ? [[0, 0, 0], [0, 0, 0]] : [f32v(add(from, scale(way, far))), f32v(shown.normal(tri))];
+        return [tri >= 0, mathValue('Vector', at), mathValue('Vector', normal), shown.faceOf[tri] ?? -1];
+      },
+      to_mesh: (o, a, kw, p) => {
+        const given = a[1] ?? kw.depsgraph;
+        if (given) checkDepsgraph(p.s, given);
+        const me = new Mesh();
+        me.name = meshed(o).name;
+        return p.s.id(fillMesh(meshed(o), me));
+      },
+      to_mesh_clear: nothing
+    },
+    lists: {
+      vertex_groups: (o, p) => {
+        const me = o.data instanceof Mesh ? o.data : undefined;
+        const groups = me?.data.groups ?? [];
+        const ref = (g: VertexGroup | undefined) => (me && g ? p.s.ref(me, 'VertexGroup', g.id) : null);
+        const active = () => groups.findIndex((g) => g.id === me?.data.activeGroup);
+        return objects(groups, ref, (g) => g.name, {
+          new: (a) => {
+            if (!me) throw new BpyError('RuntimeError', `Error: VertexGroups.new() is not supported for '${o.data ? ID_TYPES[o.data.kind] : 'Empty'}' objects`);
+            const name = typeof a[0] === 'string' ? cut(a[0], 63) : '';
+            const g = me.data.addGroup(numbered(name || 'Group', (n) => groups.some((x) => x.name === n)));
+            me.data.activeGroup = g.id;
+            return ref(g);
+          },
+          remove: (a, raw) => {
+            const r = refOf(raw[0]);
+            if (r?.t !== 'VertexGroup') throw new BpyError('TypeError', `VertexGroups.remove(): error with argument 1, "group" -  Function.group expected a VertexGroup type, not ${pyType(a[0])}`);
+            if (!me || a[0] !== me) throw new BpyError('RuntimeError', `Error: VertexGroup not in object '${o.name}'`);
+            const i = groups.indexOf(groupAt(me, r.i ?? 0));
+            groups.splice(i, 1);
+            if (active() < 0) me.data.activeGroup = groups[Math.max(0, i - 1)]?.id ?? 0;
+          },
+          clear: () => {
+            if (me) me.data.groups = [];
+          },
+          active: () => ref(groups[active()]),
+          active_index: active,
+          set: (a, raw) => {
+            const i = a[0] === 'active' ? groups.findIndex((g) => g.id === refOf(raw[1])?.i) : int(a[1], 'active_index');
+            if (me && groups[i]) me.data.activeGroup = groups[i].id;
+          }
+        });
+      },
+      material_slots: (o, p) => places(p, o.slotCount, o, 'MaterialSlot', { key: (i) => o.slotMaterialAt(i)?.name ?? '' }),
+      modifiers: (o, p) => {
+        const ref = (m: Modifier) => p.s.ref(m, modifierClass(m.type));
+        return objects(o.modifiers, ref, (m) => m.name, {
+          new: (a) => {
+            if (!(o.data instanceof Mesh)) throw unsupported(`Modifiers on a ${o.type} object`, o.data instanceof Curve ? "Convert it to a mesh first: bpy.ops.object.convert(target='MESH')." : 'Add modifiers to mesh objects.');
+            return ref(newModifier(o, str(a[0], 'name'), str(a[1], 'type')));
+          },
+          remove: (a) => {
+            removeModifiers(o, (m) => m === a[0]);
+          },
+          clear: () => {
+            removeModifiers(o, () => true);
+          },
+          move: (a) => {
+            const from = int(a[0], 'from_index');
+            const to = int(a[1], 'to_index');
+            const n = o.modifiers.length;
+            if (from < 0 || from >= n || to < 0 || to >= n) throw new BpyError('RuntimeError', 'Error: Cannot move modifier beyond the end of the stack');
+            o.modifiers.splice(to, 0, ...o.modifiers.splice(from, 1));
+          }
+        });
+      }
+    }
+  }),
+
+  MaterialSlot: {
+    props: {
+      material: {
+        get: (o, p) => p.s.id(o.slotMaterialAt(p.i)),
+        set: (o, v, p) => {
+          const m = pointer(v, Material, 'Material', p.what);
+          if (o.data instanceof Mesh) setSlot(o, o.data, p.i, m);
+        }
+      },
+      link: {
+        get: (o, p) => o.slotLink[p.i] ?? 'DATA',
+        set: (o, v, p) => (o.slotLink[p.i] = enumOf(v, ['DATA', 'OBJECT'], ASSIGN))
+      },
+      name: { get: (o, p) => o.slotMaterialAt(p.i)?.name ?? '' }
+    }
+  } satisfies Struct<Obj>
+};

@@ -1,0 +1,152 @@
+// bmesh.ops
+import type { Session } from '../api';
+import { bevel } from '../bevel';
+import { bisectPlane } from '../bisect';
+import { BMEdge, BMesh, BMFace, BMVert, deleteGeom, recalcFaceNormals, removeDoubles, type BMElem, type DeleteContext } from '../bmesh';
+import { fillLoops } from '../edit';
+import { duplicate, extrudeFaceRegion } from '../extrude';
+import { fillHoles } from '../holes';
+import { convexHull } from '../hull';
+import { f32, invert, mul, normalize, scaling, translation, type Mat4 } from '../math';
+import { createCircle, createCone, createCube, createGrid, createIcosphere, createUvSphere, type Fill } from '../primitives';
+import { BpyError } from '../scene';
+import { spin } from '../spin';
+import { subdivideEdges } from '../subdivide';
+import { triangulateFaces, type NgonMethod, type QuadMethod } from '../triangulate';
+import { OpArgs } from './args';
+
+type BmOpFn = (s: Session, bm: BMesh, a: OpArgs) => unknown;
+const out = (s: Session, es: BMElem[]) => es.map((e) => s.elem(e));
+const vertsOut = (s: Session, vs: BMVert[]) => ({ verts: out(s, vs) });
+/** How the ends of a circle or cone are filled */
+const caps = (a: OpArgs): Fill => {
+  const [ends, tris] = [a.bool('cap_ends', false), a.bool('cap_tris', false)];
+  return ends ? (tris ? 'TRIFAN' : 'NGON') : 'NOTHING';
+};
+/** Moves vertices by a transform done in a space: space⁻¹ · m · space */
+const moved =
+  (transform: (a: OpArgs) => Mat4): BmOpFn =>
+  (_s, bm, a) => {
+    const space = a.matrix('space');
+    a.bool('use_shapekey', false);
+    bm.transformVerts(mul(mul(invert(space), transform(a)), space), a.elems('verts', BMVert));
+    return {};
+  };
+
+export const BMESH_OPS: Record<string, BmOpFn> = {
+  create_cube: (s, bm, a) => vertsOut(s, createCube(bm, a.matrix('matrix'), a.num('size', 0), a.bool('calc_uvs', false))),
+  create_grid: (s, bm, a) => vertsOut(s, createGrid(bm, a.matrix('matrix'), a.int('x_segments', 0), a.int('y_segments', 0), a.num('size', 0), a.bool('calc_uvs', false))),
+  create_circle: (s, bm, a) => vertsOut(s, createCircle(bm, a.matrix('matrix'), a.int('segments', 0), a.num('radius', 0), caps(a), a.bool('calc_uvs', false))),
+  create_cone: (s, bm, a) => vertsOut(s, createCone(bm, a.matrix('matrix'), a.int('segments', 0), a.num('radius1', 0), a.num('radius2', 0), a.num('depth', 0), caps(a), a.bool('calc_uvs', false))),
+  create_uvsphere: (s, bm, a) => vertsOut(s, createUvSphere(bm, a.matrix('matrix'), a.int('u_segments', 0), a.int('v_segments', 0), a.num('radius', 0), a.bool('calc_uvs', false))),
+  create_icosphere: (s, bm, a) => vertsOut(s, createIcosphere(bm, a.matrix('matrix'), a.int('subdivisions', 0), a.num('radius', 0), a.bool('calc_uvs', false))),
+  recalc_face_normals: (_s, bm, a) => {
+    recalcFaceNormals(bm, a.elems('faces', BMFace));
+    return {};
+  },
+  reverse_faces: (_s, bm, a) => {
+    a.bool('flip_multires', false);
+    for (const f of a.elems('faces', BMFace)) bm.reverseFace(f);
+    return {};
+  },
+  remove_doubles: (_s, bm, a) => {
+    removeDoubles(bm, a.elems('verts', BMVert), a.num('dist', 0));
+    return {};
+  },
+  translate: moved((a) => translation(a.vec('vec', [0, 0, 0]))),
+  scale: moved((a) => scaling(a.vec('vec', [0, 0, 0]))),
+  rotate: moved((a) => {
+    const c = a.vec('cent', [0, 0, 0]);
+    return mul(mul(translation(c), a.matrix('matrix')), translation([-c[0], -c[1], -c[2]]));
+  }),
+  transform: moved((a) => a.matrix('matrix')),
+  bisect_plane: (s, bm, a) => {
+    const r = bisectPlane(bm, a.geom('geom'), a.vec('plane_co', [0, 0, 0]), normalize(a.vec('plane_no', [0, 0, 0])), a.num('dist', 0), a.bool('clear_inner', false), a.bool('clear_outer', false));
+    a.bool('use_snap_center', false);
+    return { geom_cut: out(s, r.cut), geom: out(s, r.geom) };
+  },
+  delete: (_s, bm, a) => {
+    const geom = a.geom('geom');
+    const ctx = a.enum<DeleteContext>('context', ['VERTS', 'EDGES', 'FACES_ONLY', 'EDGES_FACES', 'FACES', 'FACES_KEEP_BOUNDARY', 'TAGGED_ONLY'], 'VERTS');
+    deleteGeom(bm, geom, ctx);
+    return {};
+  },
+  spin,
+  extrude_face_region: (s, bm, a) => {
+    const x = extrudeFaceRegion(bm, a.geom('geom'), a.bool('use_keep_orig', false), a.bool('use_normal_flip', false), a.bool('use_normal_from_adjacent', false));
+    a.any('edges_exclude');
+    a.bool('use_select_history', false);
+    a.bool('skip_input_flip', false);
+    return { geom: out(s, x.geom) };
+  },
+  bevel: (s, bm, a) => {
+    const geom = a.geom('geom');
+    const offset = a.num('offset', 0);
+    a.enum('offset_type', ['OFFSET', 'WIDTH', 'DEPTH', 'PERCENT', 'ABSOLUTE'], 'OFFSET', ['OFFSET']);
+    a.enum('profile_type', ['SUPERELLIPSE', 'CUSTOM'], 'SUPERELLIPSE', ['SUPERELLIPSE']);
+    const segments = a.int('segments', 1, 1, 1000);
+    const profile = a.num('profile', 0, 0, 1);
+    a.enum('affect', ['VERTICES', 'EDGES'], 'VERTICES', ['EDGES']);
+    a.onlyDefault('material', -1, 'Leave material out.');
+    a.onlyDefault('mark_seam', false, 'Leave mark_seam out.');
+    a.onlyDefault('mark_sharp', false, 'Leave mark_sharp out.');
+    a.onlyDefault('harden_normals', false, 'Leave harden_normals out.');
+    a.enum('face_strength_mode', ['NONE', 'NEW', 'AFFECTED', 'ALL'], 'NONE', ['NONE']);
+    a.enum('miter_outer', ['SHARP', 'PATCH', 'ARC'], 'SHARP', ['SHARP']);
+    a.enum('miter_inner', ['SHARP', 'ARC'], 'SHARP', ['SHARP']);
+    a.num('spread', 0.1);
+    a.enum('vmesh_method', ['ADJ', 'CUTOFF'], 'ADJ', ['ADJ']);
+    a.any('custom_profile');
+    const before = bm.toMesh();
+    const edges = geom.filter((e): e is BMEdge => e instanceof BMEdge).map((e) => e.index);
+    if (!edges.length || offset <= 0) return { faces: [], edges: [], verts: [] };
+    const ends = new Set(geom.flatMap((e) => (e instanceof BMEdge ? [e.v1, e.v2] : [])));
+    const untouched = bm.verts.size - ends.size;
+    const r = bevel(before, edges, offset, segments, { profile: f32(profile) === f32(0.5) ? 0.5 : profile, slide: a.bool('loop_slide', false), clamp: a.bool('clamp_overlap', false) });
+    bm.clear();
+    bm.fromMesh(r.mesh);
+    const faces = r.newFaces.map((i) => bm.faces.all[i]).filter((f): f is BMFace => f !== undefined);
+    const verts = bm.verts.all.slice(untouched);
+    const edgesOut = [...new Set(faces.flatMap((f) => bm.faceEdges(f)))];
+    return { faces: out(s, faces), edges: out(s, edgesOut), verts: out(s, verts) };
+  },
+  edgeloop_fill: (s, bm, a) => {
+    const edges = a.elems('edges', BMEdge);
+    const faces = fillLoops(bm, edges, a.int('mat_nr', 0), a.bool('use_smooth', false));
+    if (!faces) throw new BpyError('RuntimeError', 'Select two or more edge loops');
+    return { faces: out(s, faces) };
+  },
+  holes_fill: (s, bm, a) => {
+    const faces = fillHoles(bm, a.elems('edges', BMEdge), a.int('sides', 0, 0));
+    return { faces: out(s, faces) };
+  },
+  triangulate: (s, bm, a) => {
+    const faces = a.elems('faces', BMFace);
+    const r = triangulateFaces(bm, faces, a.enum<QuadMethod>('quad_method', ['BEAUTY', 'FIXED', 'ALTERNATE', 'SHORT_EDGE', 'LONG_EDGE'], 'BEAUTY'), a.enum<NgonMethod>('ngon_method', ['BEAUTY', 'EAR_CLIP'], 'BEAUTY'));
+    return { edges: out(s, r.edges), faces: out(s, r.faces) };
+  },
+  convex_hull: (s, bm, a) => {
+    const input = a.geom('input');
+    a.onlyDefault('use_existing_faces', false, 'Leave it out; bmesh.ops.delete removes the old faces.');
+    const r = convexHull(bm, input);
+    return { geom: out(s, r.geom), geom_interior: out(s, r.interior), geom_unused: out(s, r.unused), geom_holes: [] };
+  },
+  subdivide_edges: (s, bm, a) => {
+    const edges = a.elems('edges', BMEdge);
+    const plain = 'Leave it out; it is not supported here.';
+    for (const k of ['smooth', 'fractal', 'along_normal']) a.onlyDefault(k, 0, plain);
+    for (const k of ['use_single_edge', 'use_only_quads', 'use_sphere', 'use_smooth_even']) a.onlyDefault(k, false, plain);
+    a.enum('quad_corner_type', ['STRAIGHT_CUT', 'INNER_VERT', 'PATH', 'FAN'], 'STRAIGHT_CUT', ['STRAIGHT_CUT']);
+    for (const k of ['smooth_falloff', 'seed']) a.any(k);
+    for (const k of ['custom_patterns', 'edge_percents']) a.onlyDefault(k, {}, plain);
+    const r = subdivideEdges(bm, edges, a.int('cuts', 0), a.bool('use_grid_fill', false));
+    return { geom_inner: out(s, r.inner), geom_split: out(s, r.split), geom: out(s, r.geom) };
+  },
+  duplicate: (s, bm, a) => {
+    const d = duplicate(bm, a.geom('geom'));
+    a.any('dest');
+    a.bool('use_select_history', false);
+    a.bool('use_edge_flip_from_face', true);
+    return { geom: [...d.verts.values(), ...d.edges.values(), ...d.faces.values()].map((e) => s.elem(e)) };
+  }
+};

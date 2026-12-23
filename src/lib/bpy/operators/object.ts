@@ -1,0 +1,347 @@
+// bpy.ops.object
+import type { Session } from '../api';
+import { hang, setMode, skinTo } from '../armature';
+import { moveBone, newBone } from '../bones';
+import { curveToMesh } from '../curve-mesh';
+import { flushSelect } from '../edit';
+import { at, det3, f32, f32v, identity, invert, mul, scaling, transformPoint, translation, type Mat4, type Vec3 } from '../math';
+import { MeshData } from '../mesh';
+import { addModifier, applyModifier, evalContext, evaluatedMesh, MODIFIER_NAMES, newModifier, removeModifiers, SMOOTH_BY_ANGLE } from '../modifiers';
+import { rotationOf } from '../placed';
+import { titled } from '../rna';
+import { Armature, BpyError, Curve, EMPTY_TYPES, ID_TYPES, Mesh, Obj, TextCurve, unsupported } from '../scene';
+import { voxelRemesh } from '../voxel-remesh';
+import { OpArgs } from './args';
+import { addObject, CANCELLED, FINISHED, pollFailed, type OpFn } from './operator';
+
+/** What an operator does to every selected mesh object */
+function selectedMeshes(s: Session, run: (o: Obj, me: Mesh) => void): string[] {
+  const all = s.blend.selectedObjects().flatMap((o) => (o.data instanceof Mesh ? [{ o, me: o.data }] : []));
+  for (const { o, me } of all) run(o, me);
+  return all.length ? FINISHED : CANCELLED;
+}
+
+/** Shades an object's mesh flat or smooth, which takes its Smooth by Angle modifier away */
+function shade(o: Obj, me: MeshData, flat: boolean): void {
+  me.sharpFace = me.sharpFace.map(() => flat);
+  o.modifiers = o.modifiers.filter((m) => m.type !== SMOOTH_BY_ANGLE);
+}
+
+/** The object's mesh as one no other object uses: a copy when others do */
+function ownMesh(s: Session, o: Obj, me: Mesh): Mesh {
+  if (s.blend.users(me) <= 1) return me;
+  const copy = s.blend.newMesh(me.name);
+  copy.data = me.data.copy();
+  copy.materials = [...me.materials];
+  o.data = copy;
+  return copy;
+}
+
+export const OBJECT_OPS: Record<string, OpFn> = {
+  'object.select_all': (s, a) => {
+    const action = a.enum('action', ['TOGGLE', 'SELECT', 'DESELECT', 'INVERT'], 'TOGGLE');
+    const b = s.blend;
+    const objs = b.sceneObjects().filter((o) => !o.hidden && !o.hideViewport);
+    const sel = b.viewLayer.selected;
+    const mode = action === 'TOGGLE' ? (objs.some((o) => sel.has(o)) ? 'DESELECT' : 'SELECT') : action;
+    for (const o of objs) {
+      if (mode === 'SELECT') sel.add(o);
+      else if (mode === 'DESELECT') sel.delete(o);
+      else if (sel.has(o)) sel.delete(o);
+      else sel.add(o);
+    }
+    return FINISHED;
+  },
+  'object.delete': (s, a) => {
+    a.bool('use_global', false);
+    a.bool('confirm', true);
+    const objs = s.blend.selectedObjects();
+    for (const o of objs) s.blend.remove(o);
+    return objs.length ? FINISHED : CANCELLED;
+  },
+  'object.shade_smooth': (s, a) => {
+    const keep = a.bool('keep_sharp_edges', true);
+    return selectedMeshes(s, (o, { data }) => {
+      shade(o, data, false);
+      if (!keep) data.sharpEdge = data.sharpEdge.map(() => false);
+    });
+  },
+  'object.shade_smooth_by_angle': (s, a) => {
+    const angle = f32(a.num('angle', Math.PI / 6, 0, Math.PI));
+    const keep = a.bool('keep_sharp_edges', true);
+    return selectedMeshes(s, (_o, { data }) => data.sharpenByAngle(angle, keep));
+  },
+  'object.shade_auto_smooth': (s, a) => {
+    const on = a.bool('use_auto_smooth', true);
+    const angle = f32(a.num('angle', Math.PI / 6, 0, Math.PI));
+    if (s.blend.selectedObjects().some((o) => o.data instanceof Curve)) throw unsupported('bpy.ops.object.shade_auto_smooth on a curve or text', "Make it a mesh first: bpy.ops.object.convert(target='MESH').");
+    selectedMeshes(s, (o, { data }) => {
+      const had = o.modifiers;
+      shade(o, data, false);
+      if (!on) return;
+      o.modifiers = had;
+      (had.find((m) => m.type === SMOOTH_BY_ANGLE) ?? addModifier(o, 'Smooth by Angle', SMOOTH_BY_ANGLE)).settings.set('angle', angle);
+    });
+    return FINISHED;
+  },
+  'object.shade_flat': (s, a) => {
+    a.bool('keep_sharp_edges', true);
+    return selectedMeshes(s, (o, { data }) => shade(o, data, true));
+  },
+  'object.transform_apply': (s, a) => {
+    const loc = a.bool('location', true);
+    const rot = a.bool('rotation', true);
+    const scl = a.bool('scale', true);
+    a.bool('properties', true);
+    a.onlyDefault('isolate_users', false, 'Leave isolate_users out.');
+    const objs = s.blend.selectedObjects();
+    // Shared data would be changed for every user: Blender refuses
+    for (const o of objs) {
+      const { name, data } = o;
+      if ((data instanceof Mesh || data instanceof Curve || data instanceof Armature) && s.blend.users(data) > 1) throw new BpyError('RuntimeError', `Error: Cannot apply to a multi user: Object "${name}", ${ID_TYPES[data.kind]} "${data.name}", aborting`);
+      if (data instanceof TextCurve && (loc || rot)) throw new BpyError('RuntimeError', `Error: Text objects can only have their scale applied: "${name}"`);
+      if (data instanceof Curve && data.dimensions === '2D' && (loc || rot)) throw new BpyError('RuntimeError', `Error: Rotation/Location cannot apply to a 2D curve: Object "${name}", Curve "${data.name}", aborting`);
+    }
+    for (const o of objs) {
+      const before = o.matrixBasis;
+      const onBones = s.blend.objects.filter((c) => c.parent === o && c.parentType === 'BONE').map((c) => ({ c, world: c.matrixWorld }));
+      const keepLoc: Vec3 = loc ? [0, 0, 0] : [...o.location];
+      const R = rot ? identity() : rotationOf(o);
+      const S = scl ? identity() : scaling(o.scale);
+      const after = mul(mul(translation(keepLoc), R), S);
+      const delta = mul(invert(after), before);
+      if (o.data instanceof Mesh) {
+        o.data.data.transform(delta);
+        if (det3(delta) < 0) o.data.data.flipFaces();
+      } else if (o.data instanceof Curve) scaleCurve(o.data, delta);
+      else if (o.data instanceof Armature) for (const bone of o.data.bones) moveBone(bone, delta, true, true);
+      // Of a camera, a light or an empty nothing is applied to the data, as in Blender
+      // Children keep their world placement
+      for (const c of s.blend.objects) if (c.parent === o && c.parentType === 'OBJECT') c.matrixParentInverse = mul(delta, c.matrixParentInverse).map(f32);
+      if (loc) o.location = [0, 0, 0];
+      if (rot) {
+        o.rotationEuler = [0, 0, 0];
+        o.rotationQuaternion = [1, 0, 0, 0];
+        o.rotationAxisAngle = [0, 0, 1, 0];
+      }
+      if (scl) o.scale = [1, 1, 1];
+      for (const { c, world } of onBones) c.matrixParentInverse = mul(mul(invert(c.parentPlace), world), invert(c.matrixBasis)).map(f32);
+    }
+    return FINISHED;
+  },
+  'object.join': (s) => {
+    const b = s.blend;
+    const active = b.viewLayer.active;
+    if (active?.data instanceof Armature) throw unsupported('Joining armatures', 'Make all the bones in one armature: rig.data.edit_bones.new(name) in its edit mode.');
+    if (!active || !(active.data instanceof Mesh) || !b.viewLayer.selected.has(active)) throw pollFailed('object.join');
+    const others = b.selectedObjects().filter((o) => o !== active && o.data instanceof Mesh);
+    if (!others.length) throw new BpyError('RuntimeError', 'Error: No mesh objects are selected');
+    const target = active.data;
+    const colors = [active, ...others].flatMap((o) => (o.data instanceof Mesh ? o.data.data.colors : []));
+    const split = colors.find((c) => colors.some((d) => d.name === c.name && d.domain !== c.domain));
+    if (split) throw unsupported(`Joining meshes whose color attribute "${split.name}" is on vertices in one and on corners in another`, 'Give them the same domain.');
+    // The active mesh is changed in place: other users of it see the join too
+    const inv = invert(active.matrixWorld);
+    const mats = target.materials;
+    for (const o of others) {
+      if (!(o.data instanceof Mesh)) continue;
+      const map = Array.from({ length: o.slotCount }, (_, i) => {
+        const m = o.slotMaterialAt(i);
+        if (!mats.includes(m)) mats.push(m);
+        return mats.indexOf(m);
+      });
+      const m = mul(inv, o.matrixWorld);
+      // A mirrored object's faces keep their order of vertices, as in Blender: they end up facing the other way
+      target.data.append(o.data.data, m, map.length ? map : [0]);
+      for (const c of b.objects) if (c.parent === o) {
+        const w = c.matrixWorld;
+        hang(c, active);
+        c.matrixWorld = w;
+      }
+      b.remove(o);
+    }
+    return FINISHED;
+  },
+  'object.modifier_add': (s, a) => {
+    const type = a.enum('type', Object.keys(MODIFIER_NAMES), 'SUBSURF');
+    a.bool('use_selected_objects', false);
+    const o = s.blend.viewLayer.active;
+    if (!o || !(o.data instanceof Mesh)) throw pollFailed('object.modifier_add');
+    newModifier(o, MODIFIER_NAMES[type] ?? type, type);
+    return FINISHED;
+  },
+  'object.modifier_remove': (s, a) => {
+    const name = a.str('modifier', '');
+    a.bool('report', false);
+    a.bool('use_selected_objects', false);
+    const o = s.blend.viewLayer.active;
+    const m = o?.modifiers.find((x) => x.name === name);
+    if (!o || !m) return CANCELLED;
+    removeModifiers(o, (x) => x === m);
+    return FINISHED;
+  },
+  'object.modifier_move_up': (s, a) => moveModifier(s, a, (i) => i - 1),
+  'object.modifier_move_down': (s, a) => moveModifier(s, a, (i) => i + 1),
+  'object.modifier_move_to_index': (s, a) => {
+    const to = a.int('index', 0, 0);
+    return moveModifier(s, a, () => to);
+  },
+  'object.modifier_apply': (s, a) => {
+    const name = a.str('modifier', '');
+    a.bool('report', false);
+    a.bool('merge_customdata', true);
+    const single = a.bool('single_user', false);
+    a.bool('all_keyframes', false);
+    a.bool('use_selected_objects', false);
+    const o = s.blend.viewLayer.active;
+    const m = o?.modifiers.find((x) => x.name === name);
+    if (!o || !m || !(o.data instanceof Mesh)) return CANCELLED;
+    if (!m.showViewport) return CANCELLED;
+    if (!single && s.blend.users(o.data) > 1) throw new BpyError('RuntimeError', 'Error: Modifiers cannot be applied to multi-user data');
+    const me = ownMesh(s, o, o.data);
+    if (o.modifiers[0] !== m) s.messages.push('Info: Applied modifier was not first, result may not be as expected');
+    bake(me, applyModifier(me.data.copy(), m, o, evalContext(o)));
+    o.modifiers = o.modifiers.filter((x) => x !== m);
+    return FINISHED;
+  },
+  'object.voxel_remesh': (s) => {
+    const me = s.blend.viewLayer.active?.data;
+    if (!(me instanceof Mesh)) throw pollFailed('object.voxel_remesh');
+    if (s.blend.mode === 'EDIT') throw new BpyError('RuntimeError', 'Operator bpy.ops.object.voxel_remesh.poll() The remesher cannot run from edit mode');
+    if (!(me.remesh.size > 0)) throw new BpyError('RuntimeError', 'Error: Voxel remesher cannot run with a voxel size of 0.0');
+    if (!me.data.faceCount) return CANCELLED;
+    me.data = voxelRemesh(me.data, me.remesh);
+    return FINISHED;
+  },
+  'object.convert': (s, a) => {
+    a.enum('target', ['CURVE', 'CURVES', 'MESH', 'GPENCIL', 'POINTCLOUD', 'GREASEPENCIL'], 'MESH', ['MESH']);
+    a.onlyDefault('keep_original', false, 'Copy the object first (obj.copy()) to keep it.');
+    for (const k of ['merge_customdata', 'thickness', 'faces', 'offset']) a.any(k);
+    const curves = s.blend.selectedObjects().filter((o) => o.data instanceof Curve);
+    for (const o of curves) {
+      if (!(o.data instanceof Curve)) continue;
+      // The curve's mesh becomes the object's data, under the curve's name; the curve stays in bpy.data
+      const me = s.blend.newMesh(o.data.name);
+      me.data = curveToMesh(o.data);
+      me.materials = [...o.data.materials];
+      o.data = me;
+    }
+    return selectedMeshes(s, (o, me) => {
+      if (!o.modifiers.length) return;
+      bake(ownMesh(s, o, me), evaluatedMesh(o, me));
+      o.modifiers = [];
+    });
+  },
+  'object.mode_set': (s, a) => {
+    const mode = a.enum('mode', ['OBJECT', 'EDIT', 'POSE', 'SCULPT', 'VERTEX_PAINT', 'WEIGHT_PAINT', 'TEXTURE_PAINT', 'PARTICLE_EDIT', 'EDIT_GPENCIL', 'SCULPT_GPENCIL', 'PAINT_GPENCIL', 'WEIGHT_GPENCIL', 'VERTEX_GPENCIL', 'SCULPT_CURVES', 'PAINT_GREASE_PENCIL', 'SCULPT_GREASE_PENCIL', 'WEIGHT_GREASE_PENCIL', 'VERTEX_GREASE_PENCIL'], 'OBJECT', ['OBJECT', 'EDIT', 'POSE']);
+    const toggle = a.bool('toggle', false);
+    const o = s.blend.viewLayer.active;
+    if (!o) throw pollFailed('object.mode_set');
+    const want = toggle && mode === o.mode ? 'OBJECT' : mode === 'EDIT' || mode === 'POSE' ? mode : 'OBJECT';
+    if (want === 'EDIT' && !(o.data instanceof Armature)) {
+      if (!(o.data instanceof Mesh)) throw unsupported(`Edit mode on a ${o.type.toLowerCase()} object`, 'Edit mode works on meshes and armatures here.');
+      if (o.mode !== 'EDIT') flushSelect(o.data.data);
+    }
+    if (want === 'POSE' && !(o.data instanceof Armature)) throw new BpyError('TypeError', `Converting py args to operator properties: enum "POSE" not found in ('OBJECT', 'EDIT'): the active object, ${o.name}, is no armature`);
+    setMode(s.blend, o, want);
+    return FINISHED;
+  },
+  'object.parent_set': (s, a) => {
+    const type = a.enum('type', ['OBJECT', 'ARMATURE', 'ARMATURE_NAME', 'ARMATURE_AUTO', 'ARMATURE_ENVELOPE', 'BONE', 'BONE_RELATIVE', 'CURVE', 'FOLLOW', 'PATH_CONST', 'LATTICE', 'VERTEX', 'VERTEX_TRI'], 'OBJECT', ['OBJECT', 'ARMATURE', 'ARMATURE_NAME', 'ARMATURE_AUTO', 'BONE']);
+    a.onlyDefault('xmirror', false, 'Leave xmirror out.');
+    const keep = a.bool('keep_transform', false);
+    const parent = s.blend.viewLayer.active;
+    if (!parent) throw pollFailed('object.parent_set');
+    const armature = parent.data instanceof Armature ? parent.data : undefined;
+    const bone = type === 'BONE' ? armature?.bones.find((b) => b.id === armature.active) : undefined;
+    if (type === 'BONE' && !bone) throw new BpyError('RuntimeError', 'Error: No active bone');
+    const children = s.blend.selectedObjects().filter((o) => o !== parent);
+    // Not Blender's: it hangs them on the active object as they are, and nothing moves
+    if (type.startsWith('ARMATURE') && !armature) s.messages.push(`Warning: parent_set(type='${type}') moves nothing: the active object, ${parent.name}, is no armature. Set view_layer.objects.active = rig first.`);
+    for (const o of children) {
+      const world = o.matrixWorld;
+      hang(o, parent, bone?.name);
+      if (keep) {
+        o.matrixBasis = world;
+        o.settleParent();
+      }
+      if (!armature || !type.startsWith('ARMATURE') || !(o.data instanceof Mesh)) continue;
+      const left = skinTo(o, o.data, parent, armature, type === 'ARMATURE_AUTO' ? 'AUTO' : type === 'ARMATURE_NAME' ? 'NAME' : 'NONE');
+      if (left) s.messages.push(`Warning: no bone moves ${left} of the ${o.data.data.vertCount} vertices of ${o.name}: their part of the mesh sees no bone. Give them to a bone's group: obj.vertex_groups[bone].add(vertices, 1.0, 'REPLACE').`);
+    }
+    return FINISHED;
+  },
+  'object.parent_clear': (s, a) => {
+    const type = a.enum('type', ['CLEAR', 'CLEAR_KEEP_TRANSFORM', 'CLEAR_INVERSE'], 'CLEAR');
+    for (const o of s.blend.selectedObjects()) {
+      const world = o.matrixWorld;
+      if (type === 'CLEAR_INVERSE') o.matrixParentInverse = identity();
+      else o.setParent(null);
+      if (type === 'CLEAR_KEEP_TRANSFORM') o.matrixBasis = world;
+    }
+    return FINISHED;
+  },
+  'object.armature_add': (s, a) => {
+    const armature = s.blend.newArmature('Armature');
+    const bone = newBone((armature.active = ++armature.last), 'Bone');
+    bone.tail = [0, 0, f32(a.num('radius', 1, 0))];
+    armature.bones = [bone];
+    return addObject(s, 'Armature', armature, a);
+  },
+  'object.camera_add': (s, a) => {
+    a.bool('enter_editmode', false);
+    return addObject(s, 'Camera', s.blend.newCamera('Camera'), a);
+  },
+  'object.light_add': (s, a) => {
+    const type = a.enum('type', ['POINT', 'SUN', 'SPOT', 'AREA'], 'POINT');
+    const size = f32(a.num('radius', 1));
+    const l = s.blend.newLight(titled(type), type);
+    if (type === 'AREA') Object.assign(l, { size, sizeY: size });
+    if (type === 'SUN') l.energy = 1;
+    return addObject(s, titled(type), l, a);
+  },
+  'object.text_add': (s, a) => {
+    const text = s.blend.newCurve('Text', 'FONT');
+    if (text instanceof TextCurve) text.size = f32(a.num('size', 1, 0));
+    return addObject(s, 'Text', text, a);
+  },
+  'object.empty_add': (s, a) => {
+    const emptyDisplayType = a.enum('type', EMPTY_TYPES, 'PLAIN_AXES');
+    const emptyDisplaySize = f32(a.num('radius', 1));
+    const done = addObject(s, 'Empty', null, a);
+    if (s.blend.viewLayer.active) Object.assign(s.blend.viewLayer.active, { emptyDisplayType, emptyDisplaySize });
+    return done;
+  }
+};
+
+/** Moves the active object's modifier to the index `to` gives for its own */
+function moveModifier(s: Session, a: OpArgs, to: (i: number) => number): unknown {
+  const name = a.str('modifier', '');
+  a.bool('report', false);
+  const o = s.blend.viewLayer.active;
+  const i = o ? o.modifiers.findIndex((x) => x.name === name) : -1;
+  if (!o || i < 0) return CANCELLED;
+  const j = Math.max(0, Math.min(o.modifiers.length - 1, to(i)));
+  const [m] = o.modifiers.splice(i, 1);
+  if (m) o.modifiers.splice(j, 0, m);
+  return FINISHED;
+}
+
+/** Moves a curve's points; what is one number for all directions (a point's radius, a text's size) takes the mean of the scale */
+function scaleCurve(c: Curve, m: Mat4): void {
+  const mean = f32(Math.sqrt([0, 1, 2].reduce((sum, i) => sum + at(m, i) ** 2 + at(m, 4 + i) ** 2 + at(m, 8 + i) ** 2, 0) / 3));
+  const move = (p: Vec3) => f32v(transformPoint(m, p));
+  if (c instanceof TextCurve) c.size = f32(c.size * mean);
+  for (const s of c.splines) {
+    s.bezierPoints = s.bezierPoints.map((p) => ({ ...p, co: move(p.co), handleLeft: move(p.handleLeft), handleRight: move(p.handleRight), radius: f32(p.radius * mean) }));
+    s.points = s.points.map((p) => ({ ...p, co: [...move([p.co[0], p.co[1], p.co[2]]), p.co[3]], radius: f32(p.radius * mean) }));
+  }
+}
+
+/** Gives a mesh its evaluated data, with the material slots the modifiers gave it */
+function bake(me: Mesh, data: MeshData): void {
+  if (data.slots) me.materials = data.slots;
+  data.slots = undefined;
+  me.data = data;
+}
+

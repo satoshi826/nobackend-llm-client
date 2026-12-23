@@ -52,6 +52,10 @@ export interface ModifierType {
   fixed: Record<string, string>;
   /** It moves the vertices and nothing else, so it takes the mesh with its groups and colors on it */
   moves?: true;
+  /** It gives new corners colors in Blender's own way, so it takes no color attribute, or one of a single color */
+  colors?: 'none' | 'single';
+  /** It takes no mesh with vertices in groups */
+  groups?: 'none';
   apply(me: MeshData, s: Settings, ctx: EvalContext, o: Obj): MeshData;
 }
 
@@ -93,8 +97,8 @@ export const MODIFIERS = new Map<string, ModifierType>([
   ['MIRROR', { fixed: { use_bisect_axis: 'Cut the mesh with bmesh.ops.bisect_plane first.', use_bisect_flip_axis: 'Cut the mesh with bmesh.ops.bisect_plane first.', mirror_object: 'Mirror about the object\'s own origin: place the object there.', use_mirror_u: 'Leave UVs as they are.', use_mirror_v: 'Leave UVs as they are.', use_mirror_udim: 'Leave UVs as they are.', mirror_offset_u: 'Leave UVs as they are.', mirror_offset_v: 'Leave UVs as they are.', offset_u: 'Leave UVs as they are.', offset_v: 'Leave UVs as they are.' }, apply: mirror }],
   ['ARRAY', { fixed: { fit_type: 'Set count instead.', use_object_offset: 'Use constant or relative offsets.', offset_object: 'Use constant or relative offsets.', start_cap: 'Join the cap objects with bpy.ops.object.join after applying.', end_cap: 'Join the cap objects with bpy.ops.object.join after applying.', use_merge_vertices_cap: 'Merge the ends with a Weld modifier.', offset_u: 'Leave UVs as they are.', offset_v: 'Leave UVs as they are.', curve: 'Set count instead.' }, apply: array }],
   ['SOLIDIFY', { fixed: { solidify_mode: 'Use the EXTRUDE mode.', thickness_clamp: 'Leave it 0.', use_thickness_angle_clamp: 'Leave it off.', use_quality_normals: 'Leave it off.', use_rim_only: 'Leave it off.', use_flat_faces: 'Leave it off.', vertex_group: VG, shell_vertex_group: VG, rim_vertex_group: VG, edge_crease_inner: 'Leave it 0.', edge_crease_outer: 'Leave it 0.', edge_crease_rim: 'Leave it 0.', bevel_convex: 'Leave it 0.' }, apply: solidify }],
-  ['BOOLEAN', { fixed: { use_self: 'Leave it off.', use_hole_tolerant: 'Leave it off.', debug_options: 'Leave it empty.' }, apply: boolean }],
-  ['BEVEL', { fixed: { affect: 'Bevel edges.', vertex_group: VG, offset_type: 'Use OFFSET.', profile_type: 'Use SUPERELLIPSE.', profile: 'Leave it 0.5.', material: 'Leave it -1.', mark_seam: 'Leave it off.', mark_sharp: 'Leave it off.', harden_normals: 'Leave it off.', face_strength_mode: 'Leave it FSTR_NONE.', miter_outer: 'Leave it MITER_SHARP.', miter_inner: 'Leave it MITER_SHARP.', vmesh_method: 'Leave it ADJ.' }, apply: bevelModifier }],
+  ['BOOLEAN', { fixed: { use_self: 'Leave it off.', use_hole_tolerant: 'Leave it off.', debug_options: 'Leave it empty.' }, colors: 'single', apply: boolean }],
+  ['BEVEL', { fixed: { affect: 'Bevel edges.', vertex_group: VG, offset_type: 'Use OFFSET.', profile_type: 'Use SUPERELLIPSE.', profile: 'Leave it 0.5.', material: 'Leave it -1.', mark_seam: 'Leave it off.', mark_sharp: 'Leave it off.', harden_normals: 'Leave it off.', face_strength_mode: 'Leave it FSTR_NONE.', miter_outer: 'Leave it MITER_SHARP.', miter_inner: 'Leave it MITER_SHARP.', vmesh_method: 'Leave it ADJ.' }, colors: 'single', apply: bevelModifier }],
   ['TRIANGULATE', { fixed: { keep_custom_normals: 'Leave it off.' }, apply: triangulateModifier }],
   ['WELD', { fixed: { vertex_group: VG, mode: 'Use ALL.', loose_edges: 'Leave it off.' }, apply: weldModifier }],
   ['DISPLACE', { fixed: { vertex_group: VG, texture_coords_object: 'Use LOCAL or GLOBAL texture_coords.' }, apply: displace }],
@@ -111,9 +115,9 @@ export const MODIFIERS = new Map<string, ModifierType>([
       return me;
     }
   }],
-  ['SKIN', { fixed: { branch_smoothing: 'Leave it 0; a Subdivision Surface modifier after the skin rounds the branches.' }, apply: skin }],
+  ['SKIN', { fixed: { branch_smoothing: 'Leave it 0; a Subdivision Surface modifier after the skin rounds the branches.' }, groups: 'none', apply: skin }],
   ['ARMATURE', { fixed: { use_bone_envelopes: 'Give the vertices to groups named after the bones.', use_deform_preserve_volume: 'Leave it off: glTF has no such skinning.', use_multi_modifier: 'Use one Armature modifier.', vertex_group: VG, invert_vertex_group: VG }, moves: true, apply: deform }],
-  ['SCREW', { fixed: { object: 'Turn about the object\'s own axis.', use_object_screw_offset: 'Leave it off.', use_stretch_u: 'Leave it off.', use_stretch_v: 'Leave it off.' }, apply: screw }]
+  ['SCREW', { fixed: { object: 'Turn about the object\'s own axis.', use_object_screw_offset: 'Leave it off.', use_stretch_u: 'Leave it off.', use_stretch_v: 'Leave it off.' }, colors: 'none', groups: 'none', apply: screw }]
 ]);
 
 /** Blender's names for a new modifier of a type */
@@ -160,12 +164,9 @@ export function materialSlots(o: Obj, me: MeshData): (Material | null)[] {
 export function applyModifier(data: MeshData, mod: Modifier, o: Obj, ctx: EvalContext): MeshData {
   const t = MODIFIERS.get(mod.type);
   if (!t) return data;
-  // A new corner on a bevel, a cut or a turned profile takes its color in Blender's own way, unless all are one color
-  if (mod.type === 'SCREW' || mod.type === 'BEVEL' || mod.type === 'BOOLEAN') {
-    if (data.colors.some((c) => mod.type === 'SCREW' || c.v.some((x, i) => x !== c.v[i % 4]))) throw unsupported(`The ${MODIFIER_NAMES[mod.type]} modifier on a mesh with several vertex colors`, 'Apply the modifier first (bpy.ops.object.modifier_apply), then add the colors.');
-  }
-  if (mod.type === 'SCREW' && data.groups.some((g) => g.w.some((w) => w >= 0))) throw unsupported('The Screw modifier on a mesh with vertex groups', 'Apply the modifier first (bpy.ops.object.modifier_apply), then make the groups.');
-  if (mod.type === 'SKIN' && data.groups.some((g) => g.w.some((w) => w >= 0))) throw unsupported('The Skin modifier on a mesh with vertex groups', 'Apply the modifier first (bpy.ops.object.modifier_apply), then make the groups.');
+  const refuse = (what: string, then: string) => unsupported(`The ${MODIFIER_NAMES[mod.type]} modifier on a mesh with ${what}`, `Apply the modifier first (bpy.ops.object.modifier_apply), then ${then}.`);
+  if (t.colors && data.colors.some((c) => t.colors === 'none' || c.v.some((x, i) => x !== c.v[i % 4]))) throw refuse('several vertex colors', 'add the colors');
+  if (t.groups && data.groups.some((g) => g.w.some((w) => w >= 0))) throw refuse('vertex groups', 'make the groups');
   if (t.moves) return t.apply(data, new Settings(mod.settings), ctx, o);
   const { me, restore } = carry(data);
   me.slots = data.slots;

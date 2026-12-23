@@ -2,9 +2,9 @@
 // Blender's memory pools reuse them, so the order to_mesh writes follows the same rule as Blender's. Each vertex knows
 // the edges and faces that use it, so what meets at an element is found without going through the whole mesh, and is
 // given in the order of the slots
-import { add, at, cross, dot, f32, length, normalize, scale, sub, transformPoint, type Mat4, type Vec3 } from './math';
-import { doubleTargets } from './doubles';
 import { carriedLayers, carriedNames, restoreCarried, type Carried } from './carry';
+import { doubleTargets } from './doubles';
+import { add, at, cross, dot, f32, length, normalize, polygonArea, polygonCenter, polygonNormal, scale, sub, transformPoint, type Mat4, type Vec3 } from './math';
 import { copySkin, MeshData, type SkinVertex } from './mesh';
 import { BpyError } from './scene';
 
@@ -176,17 +176,7 @@ export class BMesh {
   }
 
   calcNormal(f: BMFace): Vec3 {
-    const vs = f.verts.map((v) => v.co);
-    const [a, b, c, d] = vs;
-    if (vs.length === 3 && a && b && c) return normalize(cross(sub(a, b), sub(b, c)));
-    if (vs.length === 4 && a && b && c && d) return normalize(cross(sub(a, c), sub(b, d)));
-    let n: Vec3 = [0, 0, 0];
-    for (let i = 0; i < vs.length; i++) {
-      const p = vs[i];
-      const q = vs[(i + 1) % vs.length];
-      if (p && q) n = add(n, [(p[1] - q[1]) * (p[2] + q[2]), (p[2] - q[2]) * (p[0] + q[0]), (p[0] - q[0]) * (p[1] + q[1])]);
-    }
-    return normalize(n);
+    return polygonNormal(f.verts.map((v) => v.co));
   }
 
   /** Numbers the elements in order, as every bmesh.ops call leaves them */
@@ -473,21 +463,8 @@ function edgeWeightedCenter(f: BMFace): Vec3 {
   return total > 0 ? scale(c, 1 / total) : faceCenter(f);
 }
 
-export function faceCenter(f: BMFace): Vec3 {
-  let c: Vec3 = [0, 0, 0];
-  for (const v of f.verts) c = add(c, v.co);
-  return [c[0] / f.verts.length, c[1] / f.verts.length, c[2] / f.verts.length];
-}
-export function faceArea(f: BMFace): number {
-  let n: Vec3 = [0, 0, 0];
-  const vs = f.verts;
-  for (let i = 0; i < vs.length; i++) {
-    const p = vs[i]?.co;
-    const q = vs[(i + 1) % vs.length]?.co;
-    if (p && q) n = add(n, cross(p, q));
-  }
-  return length(n) / 2;
-}
+export const faceCenter = (f: BMFace): Vec3 => polygonCenter(f.verts.map((v) => v.co));
+export const faceArea = (f: BMFace): number => polygonArea(f.verts.map((v) => v.co));
 
 /** remove_doubles: faces left with fewer than three corners go, and edges that collapse */
 export function removeDoubles(bm: BMesh, verts: BMVert[], dist: number): void {

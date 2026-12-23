@@ -358,6 +358,10 @@ export class Collection extends ID {
   readonly kind = 'collections';
   objects: Obj[] = [];
   children: Collection[] = [];
+  /** Its objects and those of the collections in it, each once */
+  allObjects(): Obj[] {
+    return [...new Set([...this.objects, ...this.children.flatMap((c) => c.allObjects())])];
+  }
   hideViewport = false;
   hideRender = false;
 }
@@ -681,6 +685,10 @@ export class Blend {
     return this.add(new Obj(data), name);
   }
 
+  /** The scene's own collection and those of bpy.data, in the scene or not */
+  private everyCollection(): Collection[] {
+    return [this.scene.collection, ...this.collections];
+  }
   /** Every collection the scene reaches, its own first */
   sceneCollections(): Collection[] {
     const out: Collection[] = [];
@@ -704,7 +712,7 @@ export class Blend {
   }
 
   usersCollection(o: Obj): Collection[] {
-    return [this.scene.collection, ...this.collections].filter((c) => c.objects.includes(o));
+    return this.everyCollection().filter((c) => c.objects.includes(o));
   }
 
   link(c: Collection, o: Obj): void {
@@ -740,7 +748,7 @@ export class Blend {
     // Modifiers that pointed at it point at nothing
     for (const o of this.objects) for (const m of o.modifiers) for (const [k, v] of m.settings) if (v === id) m.settings.set(k, null);
     if (id instanceof Obj) {
-      for (const c of [this.scene.collection, ...this.collections]) {
+      for (const c of this.everyCollection()) {
         const k = c.objects.indexOf(id);
         if (k >= 0) c.objects.splice(k, 1);
       }
@@ -759,10 +767,8 @@ export class Blend {
       for (const o of this.objects) if (o.animation?.action === id) o.animation = { ...o.animation, action: null, slot: 0 };
     } else if (id instanceof World) {
       if (this.scene.world === id) this.scene.world = null;
-    } else if (id instanceof Texture) {
-      for (const m of this.objects.flatMap((o) => o.modifiers)) if (m.settings.get('texture') === id) m.settings.set('texture', null);
     } else if (id instanceof Collection) {
-      for (const c of [this.scene.collection, ...this.collections]) c.children = c.children.filter((x) => x !== id);
+      for (const c of this.everyCollection()) c.children = c.children.filter((x) => x !== id);
       if (this.activeCollection === id) this.activeCollection = this.scene.collection;
     }
   }
@@ -775,12 +781,12 @@ export class Blend {
   users(id: ID): number {
     if (isObjectData(id)) return this.objects.filter((o) => o.data === id).length + (id.useFakeUser ? 1 : 0);
     if (id instanceof Material) return [...this.meshes, ...this.curves].reduce((n, m) => n + m.materials.filter((x) => x === id).length, 0) + this.objects.reduce((n, o) => n + o.slotMaterial.filter((x) => x === id).length, 0) + (id.useFakeUser ? 1 : 0);
-    if (id instanceof Obj) return [this.scene.collection, ...this.collections].filter((c) => c.objects.includes(id)).length;
+    if (id instanceof Obj) return this.everyCollection().filter((c) => c.objects.includes(id)).length;
     if (id instanceof Image) return this.shaderNodes().filter((n) => n.props.get('image') === id).length + (id.useFakeUser ? 1 : 0);
     if (id instanceof Action) return this.objects.filter((o) => o.animation?.action === id).length + (id.useFakeUser ? 1 : 0);
     if (id instanceof World) return this.scene.world === id ? 1 : 0;
     if (id instanceof Texture) return this.objects.flatMap((o) => o.modifiers).filter((m) => m.settings.get('texture') === id).length + (id.useFakeUser ? 1 : 0);
-    if (id instanceof Collection) return [this.scene.collection, ...this.collections].filter((c) => c.children.includes(id)).length;
+    if (id instanceof Collection) return this.everyCollection().filter((c) => c.children.includes(id)).length;
     return 1;
   }
 }

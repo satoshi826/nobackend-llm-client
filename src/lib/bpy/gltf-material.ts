@@ -1,11 +1,12 @@
 // A material as Blender's glTF exporter writes it: the Principled BSDF's values and the images its links lead to, in
 // glTF's PBR and its extensions; and which color attribute shows on the mesh
+import type { Json } from './gltfread';
 import { pixelsOf } from './image-file';
 import { at, f32 } from './math';
 import { png } from './png';
 import { Image, linkedInput, type Material, type NodeLink, type ShaderNode, unsupported } from './scene';
 
-type Json = Record<string, unknown>;
+
 
 /** The file's textures, gathered from its materials */
 export class Textures {

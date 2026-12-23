@@ -1,9 +1,9 @@
 // bmesh.ops.spin: extrudes (or duplicates) geometry around an axis in steps, as Blender's bmo_spin_exec does
 import type { Session } from './api';
-import type { OpArgs } from './operators';
+import type { OpArgs } from './operators/args';
 import { BMVert, weld, type BMElem, type BMesh } from './bmesh';
 import { duplicate, extrudeFaceRegion } from './extrude';
-import { at, f32, invert, mul, normalize, translation, type Mat4, type Vec3 } from './math';
+import { f32, invert, mul, normalize, transformDir, translation, type Mat4, type Vec3 } from './math';
 
 export function spin(s: Session, bm: BMesh, a: OpArgs): Record<string, unknown> {
   let last: BMElem[] = a.geom('geom');
@@ -64,9 +64,3 @@ function axisAngle(n: Vec3, angle: number): Mat4 {
     0, 0, 0, 1
   ].map(f32);
 }
-
-const transformDir = (m: Mat4, v: Vec3): Vec3 => {
-  const row = (r: number) => at(m, r * 4) * v[0] + at(m, r * 4 + 1) * v[1] + at(m, r * 4 + 2) * v[2];
-  return [row(0), row(1), row(2)];
-};
-

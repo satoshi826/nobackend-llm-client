@@ -1,11 +1,12 @@
 // Animations as Blender's glTF exporter writes them: every frame of an action, or of the scene, read from the objects
+import type { Json } from './gltfread';
 import { animator, assignAction, curvesOf, frameRange, partsOf } from './animation';
 import { atRest, poseOf, type Bone } from './bones';
 import type { Quat, Vec3 } from './math';
 import type { Placed } from './placed';
 import { Armature, type Blend, type FCurve, type Obj } from './scene';
 
-type Json = Record<string, unknown>;
+
 
 export interface AnimationOptions {
   /** One animation for each action, all actions in one, or the scene's frames */

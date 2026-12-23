@@ -56,7 +56,7 @@ export function boolean(me: MeshData, s: Settings, ctx: EvalContext, o?: Obj): M
   const operands: MeshData[] = [];
   const target = s.get('operand_type') === 'COLLECTION' ? s.get('collection') : s.get('object');
   if (s.get('operand_type') === 'COLLECTION') {
-    if (target instanceof Collection) for (const o of allObjects(target)) {
+    if (target instanceof Collection) for (const o of target.allObjects()) {
       const m = ctx.meshOf(o);
       if (m) operands.push(m);
     }
@@ -143,10 +143,6 @@ function joinSlots([self, ...operands]: Source[], own: (Material | null)[], tran
     else if (!transfer && i >= own.length) materials.set(i, 0);
   }
   return slots;
-}
-
-function allObjects(c: Collection): Obj[] {
-  return [...c.objects, ...c.children.flatMap(allObjects)];
 }
 
 /** The result as faces. simple: whether vertices the sources had go too where nothing bends at them */

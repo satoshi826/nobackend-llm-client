@@ -1,20 +1,21 @@
 // glTF export as Blender 5.3's exporter (io_scene_gltf2) writes it with the options the survey's scripts use: the
 // same nodes, transforms (+Z up to +Y up), meshes split by material, corner normals, UV maps, materials from the
 // Principled BSDF, skins, cameras, KHR_lights_punctual lights and extras from custom properties
+import { animator, curvesOf, partsOf } from './animation';
 import type { Bone } from './bones';
-import { at, decompose, det3, f32, identity, invert, mul, quatToMat, type Mat4, type Quat, type Vec3 } from './math';
 import type { ColorAttribute } from './colors';
+import { curveToMesh } from './curve-mesh';
+import { animationsJson, DEFAULT_ANIMATION, type AnimationOptions, type Trs } from './gltf-animation';
+import { glb, range, Writer } from './gltf-buffer';
+import { materialJson, namesUvs, Textures, usedColors } from './gltf-material';
+import { DEFAULT_SKIN, influences, Rig, rigOf, TO_GLTF, type SkinOptions } from './gltf-skin';
+import { arr, type Json } from './gltfread';
+import { at, decompose, det3, f32, identity, invert, mul, normalizeQuat, quatToMat, type Mat4, type Quat, type Vec3 } from './math';
 import type { MeshData } from './mesh';
 import { evaluatedMesh, materialSlots } from './modifiers';
 import { triangulate } from './polyfill';
-import { curveToMesh } from './curve-mesh';
-import { animator, curvesOf, partsOf } from './animation';
-import { animationsJson, DEFAULT_ANIMATION, type AnimationOptions, type Trs } from './gltf-animation';
-import { arr } from './gltfread';
-import { DEFAULT_SKIN, influences, Rig, rigOf, TO_GLTF, type SkinOptions } from './gltf-skin';
-import { materialJson, namesUvs, Textures, usedColors } from './gltf-material';
+import { Armature, Camera, Curve, ID, Light, Mesh, type Blend, type Material, type Obj } from './scene';
 import { plain, toBase64 } from './values';
-import { Armature, Camera, Curve, Light, type Material, Mesh, type Blend, type Obj } from './scene';
 
 export interface ExportOptions {
   format: 'GLB' | 'GLTF_SEPARATE' | 'GLTF_EMBEDDED';
@@ -67,7 +68,7 @@ export const DEFAULT_EXPORT: ExportOptions = {
   colors: { mode: 'MATERIAL', name: 'Color', all: true, bare: true }
 };
 
-type Json = Record<string, unknown>;
+
 
 /** Blender's round_if_near: a value within 1e-6 of the target becomes it */
 const near = (v: number, t: number) => (Math.abs(v - t) < 1e-6 ? t : v);
@@ -76,95 +77,10 @@ const SQ = Math.SQRT1_2;
 const CORRECTION: Quat = [SQ, -SQ, 0, 0];
 const STILL: Trs = { translation: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] };
 
-/** Blender's own custom properties keep out of extras; values that are not JSON are left out */
-function extrasOf(props: Map<string, unknown>): Json | undefined {
-  const out: Json = {};
-  for (const [k, v] of props) {
-    if (k.startsWith('_') || k === 'cycles') continue;
-    out[k] = plain(v);
-  }
-  return Object.keys(out).length ? out : undefined;
-}
-
-class Writer {
-  bin: number[] = [];
-  chunks: Uint8Array[] = [];
-  length = 0;
-  accessors: Json[] = [];
-  bufferViews: Json[] = [];
-
-  private view(bytes: Uint8Array, target?: number): number {
-    const pad = (4 - (this.length % 4)) % 4;
-    if (pad) {
-      this.chunks.push(new Uint8Array(pad));
-      this.length += pad;
-    }
-    const v: Json = { buffer: 0, byteLength: bytes.byteLength, byteOffset: this.length };
-    if (target) v.target = target;
-    this.chunks.push(bytes);
-    this.length += bytes.byteLength;
-    this.bufferViews.push(v);
-    return this.bufferViews.length - 1;
-  }
-
-  bytes(data: Uint8Array): number {
-    return this.view(data);
-  }
-
-  /** Numbers an animation or a skin reads: times, whose first and last the accessor tells, or values */
-  samples(data: number[], type: 'SCALAR' | 'VEC3' | 'VEC4' | 'MAT4'): number {
-    const a = new Float32Array(data);
-    this.accessors.push({ bufferView: this.view(new Uint8Array(a.buffer)), componentType: 5126, count: data.length / { SCALAR: 1, VEC3: 3, VEC4: 4, MAT4: 16 }[type], ...(type === 'SCALAR' && { min: [at(a, 0)], max: [at(a, a.length - 1)] }), type });
-    return this.accessors.length - 1;
-  }
-
-  floats(data: number[], type: 'VEC2' | 'VEC3' | 'VEC4', minMax = false): number {
-    const n = { VEC2: 2, VEC3: 3, VEC4: 4 }[type];
-    const a = new Float32Array(data);
-    const acc: Json = { bufferView: this.view(new Uint8Array(a.buffer), 34962), componentType: 5126, count: data.length / n, type };
-    if (minMax) {
-      const min = Array.from({ length: n }, () => Infinity);
-      const max = Array.from({ length: n }, () => -Infinity);
-      for (let i = 0; i < a.length; i++) {
-        const k = i % n;
-        min[k] = Math.min(at(min, k), at(a, i));
-        max[k] = Math.max(at(max, k), at(a, i));
-      }
-      acc.min = min;
-      acc.max = max;
-    }
-    this.accessors.push(acc);
-    return this.accessors.length - 1;
-  }
-
-  /** Colors as normalized numbers of 16 bits, or of 8 */
-  colors(data: Uint16Array | Uint8Array): number {
-    this.accessors.push({ bufferView: this.view(new Uint8Array(data.buffer), 34962), componentType: data instanceof Uint16Array ? 5123 : 5121, count: data.length / 4, normalized: true, type: 'VEC4' });
-    return this.accessors.length - 1;
-  }
-
-  /** Which joints move each vertex, four at a time */
-  joints(data: number[]): number {
-    const a = data.some((x) => x > 255) ? new Uint16Array(data) : new Uint8Array(data);
-    this.accessors.push({ bufferView: this.view(new Uint8Array(a.buffer), 34962), componentType: a instanceof Uint16Array ? 5123 : 5121, count: data.length / 4, type: 'VEC4' });
-    return this.accessors.length - 1;
-  }
-
-  indices(data: number[], vertCount: number): number {
-    const a = vertCount < 65536 ? new Uint16Array(data) : new Uint32Array(data);
-    this.accessors.push({ bufferView: this.view(new Uint8Array(a.buffer), 34963), componentType: a instanceof Uint16Array ? 5123 : 5125, count: data.length, type: 'SCALAR' });
-    return this.accessors.length - 1;
-  }
-
-  buffer(): Uint8Array {
-    const out = new Uint8Array(this.length + ((4 - (this.length % 4)) % 4));
-    let o = 0;
-    for (const c of this.chunks) {
-      out.set(c, o);
-      o += c.byteLength;
-    }
-    return out;
-  }
+/** An ID's custom properties as extras: not Blender's own, nor values that are not JSON */
+function addExtras(json: Json, { props }: ID, opt: ExportOptions): void {
+  const own = [...props].filter(([k]) => !k.startsWith('_') && k !== 'cycles');
+  if (opt.extras && own.length) json.extras = Object.fromEntries(own.map(([k, v]) => [k, plain(v)]));
 }
 
 const swizzle = (v: Vec3, yUp: boolean): Vec3 => (yUp ? [v[0], v[2], -v[1]] : v);
@@ -221,8 +137,7 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
     const have = materialIndex.get(key);
     if (have !== undefined) return have;
     const json = materialJson(m, used, textures, uvs);
-    const ex = opt.extras ? extrasOf(m.props) : undefined;
-    if (ex) json.extras = ex;
+    addExtras(json, m, opt);
     materials.push(json);
     materialIndex.set(key, materials.length - 1);
     return materials.length - 1;
@@ -248,8 +163,7 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
     const prims = primitives(data, slots, opt, w, material, rig && influences(data, rig, opt.skin.most));
     if (!prims.length) return undefined;
     const json: Json = { name: me.name, primitives: prims };
-    const ex = opt.extras ? extrasOf(me.props) : undefined;
-    if (ex) json.extras = ex;
+    addExtras(json, me, opt);
     meshes.push(json);
     meshCache.set(key, meshes.length - 1);
     return meshes.length - 1;
@@ -257,7 +171,7 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
 
   const trsOf = (m: Mat4, turned: boolean): Trs => {
     const { t, r, s } = decompose(m);
-    const q = normalizeQ(r);
+    const q = normalizeQuat(r);
     return turned ? { translation: swizzle(t, true), rotation: [q[1], q[3], -q[2], q[0]], scale: [s[0], s[2], s[1]] } : { translation: t, rotation: [q[1], q[2], q[3], q[0]], scale: s };
   };
   /** Where the node of a mesh that bones move is: it does not move, so it stands where its parent's does */
@@ -337,8 +251,7 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
         used.add('KHR_lights_punctual');
       }
     }
-    const ex = opt.extras ? extrasOf(o.props) : undefined;
-    if (ex) node.extras = ex;
+    addExtras(node, o, opt);
     return addNode(node, skinned.has(o) ? STILL : trs(o), o, () => childrenOf(o));
   };
   const roots = objects.filter((o) => !exportedParent(o)).sort(byName).map(makeNode);
@@ -381,8 +294,7 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
   if (animated) animator(blend.objects)(now);
 
   const scene: Json = { name: blend.scene.name, nodes: roots };
-  const sx = opt.extras ? extrasOf(blend.scene.props) : undefined;
-  if (sx) scene.extras = sx;
+  addExtras(scene, blend.scene, opt);
   const gltf: Json = { asset: { generator: 'Khronos glTF Blender I/O v5.3.43', version: '2.0' } };
   if (used.size) gltf.extensionsUsed = [...used];
   if (used.has('EXT_texture_webp')) gltf.extensionsRequired = ['EXT_texture_webp'];
@@ -410,32 +322,6 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
 }
 
 const byName = (a: Obj, b: Obj) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
-const normalizeQ = (q: Quat): Quat => {
-  const l = Math.hypot(...q) || 1;
-  return [q[0] / l, q[1] / l, q[2] / l, q[3] / l];
-};
-
-export function glb(json: Uint8Array, bin?: Uint8Array): Uint8Array {
-  const jpad = (4 - (json.byteLength % 4)) % 4;
-  const jl = json.byteLength + jpad;
-  const bl = bin ? bin.byteLength : 0;
-  const total = 12 + 8 + jl + (bin ? 8 + bl : 0);
-  const out = new Uint8Array(total);
-  const dv = new DataView(out.buffer);
-  dv.setUint32(0, 0x46546c67, true);
-  dv.setUint32(4, 2, true);
-  dv.setUint32(8, total, true);
-  dv.setUint32(12, jl, true);
-  dv.setUint32(16, 0x4e4f534a, true);
-  out.set(json, 20);
-  out.fill(0x20, 20 + json.byteLength, 20 + jl);
-  if (bin) {
-    dv.setUint32(20 + jl, bl, true);
-    dv.setUint32(24 + jl, 0x004e4942, true);
-    out.set(bin, 28 + jl);
-  }
-  return out;
-}
 
 /** The mesh's primitives, one per material slot used, its corners shared where position, normal and UVs agree */
 function primitives(me: MeshData, slots: (Material | null)[], opt: ExportOptions, w: Writer, material: (m: Material, uvs: string[]) => number, skin: { joint: number; weight: number }[][] = []): Json[] {
@@ -514,18 +400,18 @@ function primitives(me: MeshData, slots: (Material | null)[], opt: ExportOptions
       }
       index.push(k);
     }
-    const attributes: Json = { POSITION: w.floats(pos, 'VEC3', true) };
-    if (opt.normals) attributes.NORMAL = w.floats(nrm, 'VEC3');
-    uvs.forEach((u, i) => (attributes[`TEXCOORD_${i}`] = w.floats(u, 'VEC2')));
+    const attributes: Json = { POSITION: w.vertices(new Float32Array(pos), 'VEC3', range(pos, 3)) };
+    if (opt.normals) attributes.NORMAL = w.vertices(new Float32Array(nrm), 'VEC3');
+    uvs.forEach((u, i) => (attributes[`TEXCOORD_${i}`] = w.vertices(new Float32Array(u), 'VEC2')));
     // The color the material uses goes first and in full, white when it uses none; the rest follow with 16 bits
-    if (shown.first === 'white') attributes.COLOR_0 = w.colors(new Uint8Array((pos.length / 3) * 4).fill(255));
+    if (shown.first === 'white') attributes.COLOR_0 = w.vertices(new Uint8Array((pos.length / 3) * 4).fill(255), 'VEC4', { normalized: true });
     cols.forEach((c, i) => {
       const name = `COLOR_${i + (shown.first === 'white' || shown.first === 'missing' ? 1 : 0)}`;
-      attributes[name] = shown.first === 'rgb' && i === 0 ? w.floats(c.filter((_, k) => k % 4 < 3), 'VEC3') : w.colors(Uint16Array.from(c, (x) => Math.round(Math.min(1, Math.max(0, x)) * 65535)));
+      attributes[name] = shown.first === 'rgb' && i === 0 ? w.vertices(Float32Array.from(c.filter((_, k) => k % 4 < 3)), 'VEC3') : w.vertices(Uint16Array.from(c, (x) => Math.round(Math.min(1, Math.max(0, x)) * 65535)), 'VEC4', { normalized: true });
     });
-    joints.forEach((x, i) => (attributes[`JOINTS_${i}`] = w.joints(x)));
-    weights.forEach((x, i) => (attributes[`WEIGHTS_${i}`] = w.floats(x, 'VEC4')));
-    const prim: Json = { attributes, indices: w.indices(index, pos.length / 3) };
+    joints.forEach((x, i) => (attributes[`JOINTS_${i}`] = w.vertices(x.some((k) => k > 255) ? new Uint16Array(x) : new Uint8Array(x), 'VEC4')));
+    weights.forEach((x, i) => (attributes[`WEIGHTS_${i}`] = w.vertices(new Float32Array(x), 'VEC4')));
+    const prim: Json = { attributes, indices: w.indices(pos.length / 3 < 65536 ? new Uint16Array(index) : new Uint32Array(index)) };
     if (m) prim.material = material(m, me.uvLayers.map((l) => l.name));
     out.push(prim);
   }
@@ -564,8 +450,7 @@ function cameraJson(c: Camera, blend: Blend, opt: ExportOptions): Json {
     json.perspective = { aspectRatio: width / height, yfov: yfov(c, width, height), zfar: c.clipEnd, znear: c.clipStart };
     json.type = 'perspective';
   }
-  const ex = opt.extras ? extrasOf(c.props) : undefined;
-  if (ex) json.extras = ex;
+  addExtras(json, c, opt);
   return json;
 }
 

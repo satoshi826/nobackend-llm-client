@@ -1,0 +1,76 @@
+// Modifiers: the switches all have, and the settings of each type (modifier-rna.json)
+import { f32 } from '../math';
+import { MODIFIER_RNA, MODIFIERS, SMOOTH_BY_ANGLE, type PropRna } from '../modifiers';
+import { titled } from '../rna';
+import { BpyError, Collection, ID, Obj, Texture, unsupported, type Modifier } from '../scene';
+import { ASSIGN, bool, decimal, enumOf, floats, int, num, pyType, sequence, str } from '../values';
+import { flag, onlyAs, text, type Prop, type Props } from './struct';
+
+/** Blender's class of a modifier type */
+export const modifierClass = (type: string): string => `${{ SUBSURF: 'Subsurf', SIMPLE_DEFORM: 'SimpleDeform', EDGE_SPLIT: 'EdgeSplit' }[type] ?? titled(type)}Modifier`;
+
+/** A modifier's properties: its name and switches, and the settings of its type (modifier-rna.json) */
+export function modifierProps(type: string): Props<Modifier> {
+  const t = modifierClass(type);
+  const kept = (value: boolean): Prop<unknown> => ({ get: () => value, set: () => undefined });
+  const props: Props<Modifier> = {
+    name: text('name'),
+    type: { get: (o) => o.type },
+    show_viewport: flag('showViewport'),
+    show_render: flag('showRender'),
+    show_in_editmode: kept(true),
+    show_on_cage: kept(false),
+    show_expanded: kept(true),
+    use_pin_to_last: onlyAs(`${t}.use_pin_to_last`, type === SMOOTH_BY_ANGLE, 'Leave it as it is; order the modifiers with obj.modifiers.move(from, to).')
+  };
+  const unchangeable = MODIFIERS.get(type)?.fixed ?? {};
+  for (const [k, rna] of Object.entries(MODIFIER_RNA[type] ?? {})) {
+    props[k] = {
+      get: (o, p) => {
+        const v = o.settings.get(k);
+        if (v instanceof ID) return p.s.id(v);
+        if (!Array.isArray(v) || rna.flag) return rna.t === 'float' ? decimal(v) : v;
+        return p.bound(rna.t !== 'float' ? 'Array' : v.length === 3 ? 'Vector' : 'Floats', rna.t === 'bool' ? v.map((x) => x === true) : v.map(Number));
+      },
+      set: (o, raw, { what, float: isFloat }) => {
+        const v = modifierValue(rna, raw, what, isFloat);
+        if (v instanceof Obj && v.modifiers.includes(o)) throw new BpyError('TypeError', `${what} ID type does not support assignment to itself`);
+        const hint = unchangeable[k];
+        if (hint !== undefined && (v instanceof ID || JSON.stringify(v) !== JSON.stringify(rna.d))) throw unsupported(`${t}.${k} other than ${JSON.stringify(rna.d)}`, hint);
+        o.settings.set(k, v);
+        // Simple Deform keeps one value for its angle (twist, bend) and its factor (taper, stretch)
+        if (type === 'SIMPLE_DEFORM' && (k === 'angle' || k === 'factor')) o.settings.set(k === 'angle' ? 'factor' : 'angle', v);
+      }
+    };
+  }
+  return props;
+}
+
+/** A value for a modifier setting, checked and stored as Blender stores it */
+function modifierValue(p: PropRna, v: unknown, what: string, isFloat = false): unknown {
+  const clamp = (x: number) => Math.min(p.max ?? Infinity, Math.max(p.min ?? -Infinity, x));
+  if (Array.isArray(p.d) && !p.flag) {
+    const n = p.d.length;
+    if (p.t === 'bool') {
+      return sequence(v, n, ASSIGN).map((x) => bool(x, what));
+    }
+    return floats(v, n, ASSIGN).map((x) => (p.t === 'int' ? Math.trunc(clamp(x)) : f32(clamp(x))));
+  }
+  switch (p.t) {
+    case 'bool':
+      return bool(v, what, isFloat);
+    case 'int':
+      return clamp(int(v, what, isFloat));
+    case 'float':
+      return f32(clamp(num(v, what)));
+    case 'str':
+      return str(v, what);
+    case 'enum': {
+      const items = p.items ?? [];
+      return p.flag ? [...new Set((Array.isArray(v) ? v : []).map((x) => enumOf(x, items, ASSIGN)))].sort() : enumOf(v, items, ASSIGN);
+    }
+    case 'ptr':
+      if (v === null || (p.fixed === 'Object' && v instanceof Obj) || (p.fixed === 'Collection' && v instanceof Collection) || (p.fixed === 'Texture' && v instanceof Texture)) return v;
+      throw new BpyError('TypeError', `${what} expected a ${p.fixed ?? 'ID'} type, not ${pyType(v)}`);
+  }
+}

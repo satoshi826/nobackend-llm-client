@@ -22,6 +22,8 @@ const FLOATS = new Set(list(names.floats));
 const INTS = new Set(list(names.ints));
 /** Whether a type's number is a float */
 export const isFloat = (type: string, name: string): boolean => FLOATS.has(name) && !INTS.has(`${type}.${name}`);
+/** A type of Blender's as its classes spell it: POINT, PointLight */
+export const titled = (type: string): string => type.charAt(0) + type.slice(1).toLowerCase();
 export const isBlenderType = (name: string): boolean => list(names.classes).includes(name) || TYPES[name] !== undefined || name.startsWith('ShaderNode');
 export const isBlenderModifier = (type: string): boolean => list(names.modifiers).includes(type);
 export const isBlenderBmeshOp = (name: string): boolean => list(names.bmesh).includes(name);

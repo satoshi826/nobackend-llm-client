@@ -27,6 +27,21 @@ export function refOf(v: unknown): Ref | undefined {
   return out;
 }
 
+/** A vector, matrix or array property: Python writes it back through its owner when it changes */
+export interface MathValue {
+  $m: 'Vector' | 'Euler' | 'Color' | 'Quaternion' | 'Matrix' | 'Floats' | 'Array';
+  /** An Array holds whole numbers or booleans */
+  v: number[] | number[][] | boolean[];
+  o?: [Ref, string];
+  order?: string;
+}
+export function mathValue(kind: MathValue['$m'], v: MathValue['v'], owner?: [Ref, string], order?: string): MathValue {
+  const m: MathValue = { $m: kind, v };
+  if (owner) m.o = owner;
+  if (order) m.order = order;
+  return m;
+}
+
 export const num = (v: unknown, what: string): number => {
   if (typeof v === 'number') return v;
   if (typeof v === 'boolean') return v ? 1 : 0;

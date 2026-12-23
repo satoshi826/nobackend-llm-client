@@ -1,5 +1,5 @@
 // Faces cut into triangles as Blender cuts them (the exporter, the Triangulate modifier, the Boolean's input)
-import { at, type Vec3 } from './math';
+import { at, cross, dot, f32v, normalize, sub, type Vec3 } from './math';
 import type { MeshData } from './mesh';
 
 /**
@@ -11,25 +11,23 @@ export function triangulate(me: MeshData, f: number): number[] {
   const s = at(me.loopStart, f);
   if (n === 3) return [s, s + 1, s + 2];
   if (n === 4) {
-    const [a, b, c, d] = me.faceVerts(f).map((v) => me.vert(v));
+    const [a, b, c, d] = me.facePoints(f);
     if (a && b && c && d) {
-      const d13 = sub3(c, a);
-      if (dot3(crossV(sub3(b, a), d13), crossV(sub3(d, a), d13)) > 0) return [s, s + 1, s + 3, s + 1, s + 2, s + 3];
+      const from = (x: Vec3) => cross(f32v(sub(x, a)), f32v(sub(c, a)));
+      if (dot(from(b), from(d)) > 0) return [s, s + 1, s + 3, s + 1, s + 2, s + 3];
     }
     return [s, s + 1, s + 2, s, s + 2, s + 3];
   }
-  return earClip(flatten(me.faceVerts(f).map((v) => me.vert(v)), me.faceNormal(f))).map((i) => s + i);
+  return earClip(flatten(me.facePoints(f), me.faceNormal(f))).map((i) => s + i);
 }
 
-const sub3 = (a: Vec3, b: Vec3): Vec3 => [Math.fround(a[0] - b[0]), Math.fround(a[1] - b[1]), Math.fround(a[2] - b[2])];
-const dot3 = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 
 type Flat = readonly [number, number];
 /** Corners in the plane of a normal, where the face runs counter-clockwise */
 export function flatten(vs: Vec3[], nrm: Vec3): Flat[] {
   const helper: Vec3 = Math.abs(nrm[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
-  const u = unit(crossV(helper, nrm));
-  const w = crossV(nrm, u);
+  const u = normalize(cross(helper, nrm));
+  const w = cross(nrm, u);
   return vs.map((v) => [v[0] * u[0] + v[1] * u[1] + v[2] * u[2], v[0] * w[0] + v[1] * w[1] + v[2] * w[2]]);
 }
 const area2 = (A: Flat, B: Flat, C: Flat) => (B[0] - A[0]) * (C[1] - A[1]) - (C[0] - A[0]) * (B[1] - A[1]);
@@ -144,10 +142,3 @@ export function earClip(p: Flat[]): number[] {
   out.push(a, b, c);
   return out;
 }
-
-const crossV = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-const unit = (a: Vec3): Vec3 => {
-  const l = Math.hypot(...a) || 1;
-  return [a[0] / l, a[1] / l, a[2] / l];
-};
-

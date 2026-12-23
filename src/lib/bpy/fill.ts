@@ -30,7 +30,7 @@ export function fill(loops: Vec2[][], turned: boolean[] = []): { points: Vec2[];
       const a = at(same, start + i);
       const b = at(same, start + ((i + 1) % l.length));
       if (a !== b) edges.push(turned[n] ? [b, a] : [a, b]);
-    });;
+    });
     start += l.length;
   });
   const pieces = split(points, edges, size * 1e-7);

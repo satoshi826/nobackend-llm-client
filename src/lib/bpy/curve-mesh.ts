@@ -1,14 +1,12 @@
 // A curve object's mesh, as Blender makes it. Text and 2D curves are outlines (outline.ts). A 3D curve has a round
 // bevel: a ring of the bevel's points around each sample of a spline, turned with the least twist along the curve,
 // rings joined by quads, the ends closed when use_fill_caps is on
-import { type Vec3 } from './math';
+import { add, cross, dot, scale, sub, type Quat, type Vec3 } from './math';
 import { MeshData } from './mesh';
 import { outlineMesh } from './outline';
 import { TextCurve, unsupported, type Curve } from './scene';
 import { distinct, samples } from './spline';
 import { letters } from './text';
-
-type Quat = [number, number, number, number];
 
 export function curveToMesh(c: Curve): MeshData {
   if (c instanceof TextCurve) return outlineMesh(c, letters(c));
@@ -140,11 +138,6 @@ const at2 = <T>(a: readonly T[], i: number): T => {
   if (x === undefined) throw new RangeError(`index ${i} of ${a.length}`);
   return x;
 };
-const add = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
-const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-const scale = (a: Vec3, s: number): Vec3 => [a[0] * s, a[1] * s, a[2] * s];
-const dot = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const len = (a: Vec3): number => Math.hypot(a[0], a[1], a[2]);
 const norm = (a: Vec3): Vec3 => {
   const l = len(a);

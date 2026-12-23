@@ -95,7 +95,7 @@ export function smartProject(me: MeshData, o: SmartProjectOptions): void {
 }
 
 function newell(me: MeshData, f: number): Vec3 {
-  const vs = me.faceVerts(f).map((v) => me.vert(v));
+  const vs = me.facePoints(f);
   const n: Vec3 = [0, 0, 0];
   vs.forEach((a, i) => {
     const b = item(vs, (i + 1) % vs.length);

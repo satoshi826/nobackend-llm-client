@@ -1,27 +1,19 @@
 // The boundary the Python facade calls: one call per operation, its arguments and result as JSON. Python holds
 // references to what lives here; reading or writing a property, calling a method or an operator is one call. What each
-// type has is in structs.ts, the operators in operators.ts. Everything not there fails with the error Blender would
+// type has is in structs/, the operators are in operators/. Everything not there fails with the error Blender would
 // give for a name it lacks, or with "not supported" for a name Blender has and this does not
 import { animator } from './animation';
 import { BMEdge, BMesh, BMFace, BMVert, type BMElem } from './bmesh';
 import type { MeshData } from './mesh';
-import { runBmeshOp, runOperator } from './operators';
+import { runBmeshOp, runOperator } from './operators/index';
 import { isBlenderType, isFloat, missing, missingOp } from './rna';
 import { sceneSummary } from './roundtrip';
 import { Armature, BpyError, ID, ID_TYPES, isIdKind, Obj, unsupported, type Blend } from './scene';
 import { factorySettings } from './startup';
-import { structs, type List, type Place, type Struct } from './structs';
+import { STRUCTS } from './structs/index';
+import { Place, type List, type Struct } from './structs/struct';
 import { TriTree } from './tri-tree';
 import { ASSIGN, decimal, isRecord, pointer, refOf, str, type Ref } from './values';
-
-/** A vector, matrix or array property: Python writes it back through its owner when it changes */
-interface MathValue {
-  $m: 'Vector' | 'Euler' | 'Color' | 'Quaternion' | 'Matrix' | 'Floats' | 'Array';
-  /** An Array holds whole numbers or booleans */
-  v: number[] | number[][] | boolean[];
-  o?: [Ref, string];
-  order?: string;
-}
 
 /** Methods scripts look at the result with, which change nothing a file holds */
 const READS = new Set(['evaluated_get', 'Object.to_mesh', 'to_mesh_clear', 'ray_cast', 'free', 'select_get', 'hide_get', 'visible_get', 'calc_loop_triangles', 'calc_volume', 'calc_area', 'calc_length', 'calc_center_median', 'calc_center_bounds', 'evaluate', 'range']);
@@ -46,7 +38,6 @@ export class Session {
   private handles = new Map<number, object>();
   private handleOf = new WeakMap<object, number>();
   private last = 0;
-  private readonly structs = structs(this);
 
   // References -------------------------------------------------------------------------------------------------
   ref(o: object, t: string, i?: number, j?: number): { $r: Ref } {
@@ -162,14 +153,14 @@ export class Session {
     const prop = this.struct(ref).props?.[name];
     if (!prop) throw this.missing(ref, target, name);
     if (!prop.set) throw new BpyError('AttributeError', `bpy_struct: attribute "${name}" from "${this.type(ref, target)}" is read-only`);
-    prop.set(target, this.arg(v), { ...this.place(ref, target, name), float, raw: v });
+    prop.set(target, this.arg(v), Object.assign(this.place(ref, target, name), { float, raw: v }));
     this.touch();
   }
   private method(ref: Ref, name: string, args: unknown[], kw: Record<string, unknown>): unknown {
     const target = this.resolve(ref);
     const run = this.struct(ref).methods?.[name];
     if (!run) throw this.missing(ref, target, name);
-    const out = run(target, args.map((a) => this.arg(a)), Object.fromEntries(Object.entries(kw).map(([k, v]) => [k, this.arg(v)])), { ...this.place(ref, target, name), raw: args[0] });
+    const out = run(target, args.map((a) => this.arg(a)), Object.fromEntries(Object.entries(kw).map(([k, v]) => [k, this.arg(v)])), Object.assign(this.place(ref, target, name), { raw: args[0] }));
     if (!READS.has(name) && !READS.has(`${ref.t}.${name}`)) this.touch();
     return out;
   }
@@ -179,14 +170,14 @@ export class Session {
     return missing(this.type(ref, target), name, [...Object.keys(props), ...Object.keys(methods).filter((k) => !k.startsWith('prop_') && !k.startsWith('seq_')), ...Object.keys(lists)]);
   }
   private struct(ref: Ref): Struct<unknown> {
-    return this.structs[ref.t] ?? {};
+    return STRUCTS[ref.t] ?? {};
   }
   /** Blender's name for the type a reference shows as */
   private type(ref: Ref, target: unknown): string {
-    return this.struct(ref).type?.(target, { i: ref.i ?? 0, j: ref.j ?? 0 }) ?? ref.t;
+    return this.struct(ref).type?.(target, ref) ?? ref.t;
   }
   private place(ref: Ref, target: unknown, name: string): Place {
-    return { i: ref.i ?? 0, j: ref.j ?? 0, ref, name, what: `${ASSIGN} ${this.type(ref, target)}.${name}` };
+    return new Place(this, ref, name, this.type(ref, target));
   }
 
   private collection(ref: Ref, name: string, op: string, raw: unknown[]): unknown {
@@ -336,13 +327,6 @@ export class Session {
     const o = pointer(this.arg(v), Obj, 'Object', `${ASSIGN} LayerObjects.active`);
     if (o && !this.blend.inViewLayer(o)) throw new BpyError('ValueError', `ViewLayer: object "${o.name}" not found in view layer`);
     this.blend.viewLayer.active = o;
-  }
-
-  math(kind: MathValue['$m'], v: MathValue['v'], owner?: [Ref, string], order?: string): MathValue {
-    const m: MathValue = { $m: kind, v };
-    if (owner) m.o = owner;
-    if (order) m.order = order;
-    return m;
   }
 }
 

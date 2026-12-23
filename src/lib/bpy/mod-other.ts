@@ -34,7 +34,7 @@ export function triangulateModifier(me: MeshData, s: Settings): MeshData {
       push(Array.from({ length: n }, (_, i) => s0 + i), f);
       continue;
     }
-    const vs = me.faceVerts(f).map((v) => me.vert(v));
+    const vs = me.facePoints(f);
     const corners = n > 4 ? splitNgon(vs, me.faceNormal(f), ngon) : splitsFromFirst(vs, me.faceNormal(f), quad) ? [0, 1, 2, 0, 2, 3] : [1, 2, 3, 3, 0, 1];
     for (let i = 0; i < corners.length; i += 3) push(corners.slice(i, i + 3).map((c) => s0 + c), f);
   }

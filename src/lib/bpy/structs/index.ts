@@ -1,0 +1,24 @@
+// What Python sees of each type, by the name a reference to one shows as
+import { MODIFIERS } from '../modifiers';
+import { animationStructs } from './animation';
+import { armatureStructs } from './armature';
+import { bmeshStructs } from './bmesh';
+import { curveStructs } from './curve';
+import { materialStructs } from './material';
+import { meshStructs } from './mesh';
+import { modifierClass, modifierProps } from './modifier';
+import { objectStructs } from './object';
+import { sceneStructs } from './scene';
+import type { Struct } from './struct';
+
+export const STRUCTS: Record<string, Struct<unknown> | undefined> = {
+  ...sceneStructs,
+  ...objectStructs,
+  ...meshStructs,
+  ...armatureStructs,
+  ...curveStructs,
+  ...materialStructs,
+  ...animationStructs,
+  ...bmeshStructs,
+  ...Object.fromEntries([...MODIFIERS.keys()].map((type) => [modifierClass(type), { props: modifierProps(type) }]))
+};

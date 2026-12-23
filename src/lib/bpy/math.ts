@@ -31,6 +31,30 @@ export const angle = (a: Vec3, b: Vec3): number => {
   return Math.acos(Math.max(-1, Math.min(1, d)));
 };
 
+/** A polygon's normal: the cross product of a triangle, of a quad's diagonals, or Newell's sum for more corners */
+export function polygonNormal(vs: Vec3[]): Vec3 {
+  const [a, b, c, d] = vs;
+  if (vs.length === 3 && a && b && c) return normalize(cross(sub(a, b), sub(b, c)));
+  if (vs.length === 4 && a && b && c && d) return normalize(cross(sub(a, c), sub(b, d)));
+  let n: Vec3 = [0, 0, 0];
+  vs.forEach((p, i) => {
+    const q = vs[(i + 1) % vs.length] ?? p;
+    n = add(n, [(p[1] - q[1]) * (p[2] + q[2]), (p[2] - q[2]) * (p[0] + q[0]), (p[0] - q[0]) * (p[1] + q[1])]);
+  });
+  return normalize(n);
+}
+export function polygonArea(vs: Vec3[]): number {
+  let n: Vec3 = [0, 0, 0];
+  vs.forEach((p, i) => (n = add(n, cross(p, vs[(i + 1) % vs.length] ?? p))));
+  return length(n) / 2;
+}
+/** The mean of a polygon's corners */
+export function polygonCenter(vs: Vec3[]): Vec3 {
+  let c: Vec3 = [0, 0, 0];
+  for (const v of vs) c = add(c, v);
+  return [c[0] / vs.length, c[1] / vs.length, c[2] / vs.length];
+}
+
 export const identity = (): Mat4 => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 
 export function mul(a: Mat4, b: Mat4): Mat4 {

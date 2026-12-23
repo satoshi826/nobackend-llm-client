@@ -1,0 +1,179 @@
+// Curves and text: splines and their points
+import { missing } from '../rna';
+import { ALIGN_X, ALIGN_Y, BpyError, newBezierPoint, newSplinePoint, TextCurve, unsupported, type BezierPoint, type Curve, type HandleType, type Spline, type SplinePoint } from '../scene';
+import { calcHandles } from '../spline';
+import { checkText } from '../text';
+import { ASSIGN, bool, enumOf, int, str, vec3, vec4 } from '../values';
+import { materials } from './material';
+import { choice, datablock, fixed, flag, float, integer, itemOf, ofItem, onlyAs, places, vector, type List, type Place, type Prop, type Struct } from './struct';
+
+/** What a reference to a part of a curve names */
+const spline = (o: Curve, p: Place): Spline | undefined => o.splines[p.i];
+const bezierPoint = (o: Curve, p: Place): BezierPoint | undefined => o.splines[p.i]?.bezierPoints[p.j];
+const splinePoint = (o: Curve, p: Place): SplinePoint | undefined => o.splines[p.i]?.points[p.j];
+
+/** A property only text has, not other curves */
+const ofText = (prop: Prop<TextCurve>): Prop<Curve> => {
+  const text = (o: Curve, name: string): TextCurve => {
+    if (o instanceof TextCurve) return o;
+    throw missing('Curve', name);
+  };
+  return { get: (o, p) => prop.get(text(o, p.name), p), set: (o, v, p) => prop.set?.(text(o, p.name), v, p) };
+};
+/** A handle: worked out from the points while it is automatic */
+const handle = (key: 'handleLeft' | 'handleRight'): Prop<Curve> => {
+  const prop = ofItem(bezierPoint, vector(key));
+  return {
+    get: (o, p) => {
+      const x = spline(o, p);
+      if (x) calcHandles(x);
+      return prop.get(o, p);
+    },
+    set: (o, v, p) => {
+      prop.set?.(o, v, p);
+      // A handle moved by hand is no longer automatic, as in Blender
+      const x = bezierPoint(o, p);
+      const type = `${key}Type` as const;
+      if (x && (x[type] === 'AUTO' || x[type] === 'VECTOR')) x[type] = 'FREE';
+    }
+  };
+};
+
+/** The points of a curve's spline */
+const points = (p: Place, o: Curve, i: number, name: 'bezier_points' | 'points'): List => {
+  const sp = o.splines[i];
+  if (!sp) throw new BpyError('ReferenceError', 'StructRNA of type Spline has been removed');
+  const bezier = name === 'bezier_points';
+  return {
+    size: (bezier ? sp.bezierPoints : sp.points).length,
+    item: (j) => p.s.ref(o, bezier ? 'BezierSplinePoint' : 'SplinePoint', i, j),
+    ops: {
+      add: (a) => {
+        const n = a[0] === undefined ? 1 : int(a[0], 'count');
+        if (bezier !== (sp.type === 'BEZIER')) throw new BpyError('TypeError', `${name}.add(): this spline has no ${name}`);
+        for (let k = 0; k < n; k++) {
+          if (bezier) sp.bezierPoints.push(newBezierPoint());
+          else sp.points.push(newSplinePoint());
+        }
+      }
+    }
+  };
+};
+
+const HANDLES: HandleType[] = ['FREE', 'AUTO', 'VECTOR', 'ALIGNED'];
+
+export const curveStructs = {
+  Curve: datablock<Curve>((b, name, o) => b.newCurve(name, o instanceof TextCurve ? 'FONT' : 'CURVE'), {
+    type: (o) => (o instanceof TextCurve ? 'TextCurve' : 'Curve'),
+    props: {
+      dimensions: choice('dimensions', ['2D', '3D']),
+      bevel_depth: float('bevelDepth'),
+      bevel_resolution: integer('bevelResolution', 0, 32),
+      resolution_u: integer('resolutionU', 1, 1024),
+      render_resolution_u: fixed(0, int),
+      use_fill_caps: flag('useFillCaps'),
+      extrude: float('extrude', 0),
+      fill_mode: {
+        get: (o) => o.fillMode,
+        set: (o, v) => {
+          const m = enumOf(v, o.dimensions === '3D' ? ['FULL', 'BACK', 'FRONT', 'HALF'] : ['NONE', 'FRONT', 'BACK', 'BOTH'], ASSIGN);
+          o.fillFront = m === 'FRONT' || m === 'BOTH' || m === 'HALF';
+          o.fillBack = m === 'BACK' || m === 'BOTH' || m === 'HALF';
+        }
+      },
+      twist_mode: onlyAs('twist_mode', 'MINIMUM', "Leave twist_mode at 'MINIMUM'."),
+      bevel_mode: onlyAs('bevel_mode', 'ROUND', "Leave bevel_mode at 'ROUND'."),
+      offset: float('offset'),
+      twist_smooth: onlyAs('twist_smooth', 0, 'Leave twist_smooth at 0.'),
+      use_radius: fixed(true, bool),
+      bevel_object: onlyAs('bevel_object', null, 'Use bevel_depth for a round tube.'),
+      taper_object: onlyAs('taper_object', null, "Use the points' radius to vary the thickness."),
+      body: ofText({
+        get: (o) => o.body,
+        set: (o, v, p) => {
+          const body = str(v, p.what);
+          checkText(body);
+          o.body = body;
+        }
+      }),
+      size: ofText(float('size', 1e-4, 10000)),
+      align_x: ofText(choice('alignX', ALIGN_X)),
+      align_y: ofText(choice('alignY', ALIGN_Y)),
+      space_character: ofText(float('spaceCharacter', 0, 10)),
+      space_word: ofText(float('spaceWord', 0, 10)),
+      space_line: ofText(float('spaceLine', 0, 10)),
+      offset_x: ofText(float('offsetX')),
+      offset_y: ofText(float('offsetY')),
+      shear: ofText(float('shear', -1, 1)),
+      follow_curve: ofText(onlyAs('follow_curve', null, 'Make an object for each letter and place them along the curve.')),
+      overflow: ofText(onlyAs('overflow', 'NONE', 'Break the lines with \\n and choose the size.'))
+    },
+    lists: {
+      materials: (o, p) => materials(p, o),
+      splines: (o, p) =>
+        places(p, o.splines.length, o, 'Spline', {
+          ops: {
+            new: (a) => {
+              const type = enumOf(a[0], ['POLY', 'BEZIER', 'NURBS'], 'type');
+              if (type === 'NURBS') throw unsupported("splines.new('NURBS')", "Use 'BEZIER' or 'POLY'.");
+              o.splines.push({ type, bezierPoints: type === 'BEZIER' ? [newBezierPoint()] : [], points: type === 'POLY' ? [newSplinePoint()] : [], resolutionU: o.resolutionU, useCyclicU: false, useSmooth: true, materialIndex: 0 });
+              return p.s.ref(o, 'Spline', o.splines.length - 1);
+            },
+            remove: (_a, raw) => {
+              const i = itemOf(raw[0], 'Spline');
+              if (i < 0 || i >= o.splines.length) throw new BpyError('ValueError', 'Curve.splines.remove: spline not found');
+              o.splines.splice(i, 1);
+            },
+            clear: () => {
+              o.splines = [];
+            }
+          }
+        })
+    }
+  }),
+
+  Spline: {
+    props: {
+      type: { get: (o, p) => o.splines[p.i]?.type ?? '' },
+      resolution_u: ofItem(spline, integer('resolutionU', 1, 1024)),
+      use_cyclic_u: ofItem(spline, flag('useCyclicU')),
+      use_smooth: ofItem(spline, flag('useSmooth')),
+      material_index: ofItem(spline, integer('materialIndex', 0)),
+      use_endpoint_u: fixed(false, bool),
+      order_u: fixed(4, int)
+    },
+    lists: { bezier_points: (o, p) => points(p, o, p.i, 'bezier_points'), points: (o, p) => points(p, o, p.i, 'points') }
+  } satisfies Struct<Curve>,
+
+  BezierSplinePoint: {
+    props: {
+      co: ofItem(bezierPoint, vector('co')),
+      handle_left: handle('handleLeft'),
+      handle_right: handle('handleRight'),
+      handle_left_type: ofItem(bezierPoint, choice('handleLeftType', HANDLES)),
+      handle_right_type: ofItem(bezierPoint, choice('handleRightType', HANDLES)),
+      radius: ofItem(bezierPoint, float('radius')),
+      tilt: ofItem(bezierPoint, float('tilt')),
+      select_control_point: fixed(false, bool)
+    }
+  } satisfies Struct<Curve>,
+
+  SplinePoint: {
+    props: {
+      co: {
+        get: (o, p) => {
+          const x = splinePoint(o, p);
+          return x && p.bound('Vector', x.co);
+        },
+        set: (o, v, p) => {
+          const x = splinePoint(o, p);
+          if (!x) return;
+          x.co = Array.isArray(v) && v.length === 3 ? [...vec3(v, ASSIGN), x.co[3]] : vec4(v, ASSIGN);
+        }
+      },
+      radius: ofItem(splinePoint, float('radius')),
+      tilt: ofItem(splinePoint, float('tilt')),
+      weight: ofItem(splinePoint, float('weight'))
+    }
+  } satisfies Struct<Curve>
+};

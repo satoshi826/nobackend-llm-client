@@ -14,7 +14,7 @@ export interface UvSource {
 /** Of two faces beside a beveled edge, or three at a corner, the one its middle takes its UVs from comes first */
 export function facesInOrder(me: MeshData, edgeFaces: Map<number, { f: number }[]>): (a: number, b: number) => number {
   const middles = Array.from({ length: me.faceCount }, (_, f) => {
-    const co = me.faceVerts(f).map((v) => me.vert(v));
+    const co = me.facePoints(f);
     return [2, 0, 1].map((axis) => {
       const values = co.map((p) => p[axis] ?? 0);
       return f32((Math.min(...values) + Math.max(...values)) / 2);
@@ -123,7 +123,7 @@ export function bevelUvs(me: MeshData, out: MeshData, sources: UvSource[][], rin
  */
 function interpolateUv(me: MeshData, f: number, uv: number[], point: Vec3, onto: [number, number] | undefined): [number, number] {
   if (!uv.length) return [0, 0];
-  const vs = me.faceVerts(f).map((v) => me.vert(v));
+  const vs = me.facePoints(f);
   const s = at(me.loopStart, f);
   const n = me.faceNormal(f);
   let p = point;

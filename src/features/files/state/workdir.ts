@@ -242,8 +242,10 @@ function checkReadByModel(f: FileEntry) {
 function writeInWorkDir(conv: Conversation, path: string, text: string, folder = '', origin: Origin = { kind: 'made' }): Promise<{ file: TextEntry; replaced: boolean; unchanged?: boolean }> {
   return inWorkDir(conv.id, folder, async (d, space) => {
     const full = fitPath(d + path, userPath);
+    const had = atPath(full);
+    if (had?.kind === 'text' && (await fdb.readText(had.id)) === text) return marked({ file: had, replaced: true, unchanged: true }, origin);
+    // As it is now: that read may have heard of another program's change
     const at = atPath(full);
-    if (at?.kind === 'text' && (await fdb.readText(at.id)) === text) return marked({ file: at, replaced: true, unchanged: true }, origin);
     if (at) {
       checkReadByModel(at);
       const file = at.kind === 'text' ? await fdb.setText(at.id, text, 'model') : await fdb.setContent(at.id, text, textMimeFromName(full), 'model');

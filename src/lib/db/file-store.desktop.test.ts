@@ -166,6 +166,20 @@ describe('the desktop file store', () => {
     expect(await db().nodes.get('n')).toBeUndefined();
   });
 
+  it('refuses to write over a change it heard of after the writer read the file', async () => {
+    await fileStore.list();
+    await fileStore.commit([{ op: 'put', node: file('a', 'a.md'), contents: { current: 'one' } }]);
+    const heard = nextChange();
+    outside('a.md', 'theirs');
+    const [theirs] = (await heard).put;
+    // Its writer replaces the version before it
+    await expect(fileStore.commit([{ op: 'put', node: file('a', 'a.md', null, { previous: { at: 1, by: 'model' } }), contents: { current: 'two' } }])).rejects.toMatchObject({ english: 'a.md changed outside the app. Read it again, then change it.' });
+    expect(new TextDecoder().decode(disk.get('a.md')!.data)).toBe('theirs');
+    if (theirs?.kind !== 'file') throw new Error('No file');
+    await fileStore.commit([{ op: 'put', node: file('a', 'a.md', null, { previous: theirs.current }), contents: { current: 'two' } }]);
+    expect(new TextDecoder().decode(disk.get('a.md')!.data)).toBe('two');
+  });
+
   it('moves files and folders on disk, keeps a folder with nothing in it in the database alone, and removes to the Trash', async () => {
     await fileStore.list();
     await fileStore.commit([

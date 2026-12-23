@@ -322,6 +322,8 @@ export function folderStore(disk: Disk): Store {
             continue;
           }
           let version = had?.kind === 'file' ? had.disk : undefined;
+          // Heard of meanwhile, and not what this replaces: its writer never saw it
+          if (current !== undefined && had?.kind === 'file' && had.current.by === 'outside' && node.previous && node.previous.at !== had.current.at) throw changedOutside(to);
           if (current !== undefined) version = await refused(to, () => disk.write(to, current, version));
           if (current !== undefined && !had) fresh.push(node.id);
           if (version === undefined) throw new Error(`${to} has no content to save`);

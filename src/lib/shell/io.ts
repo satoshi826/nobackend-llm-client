@@ -2,7 +2,8 @@
 import type { CommandContext, Gap, Sink, Source } from './types';
 
 const encoder = new TextEncoder();
-const decoder = new TextDecoder();
+/** A byte order mark stays, as in bash's commands: what a line writes back is what it read */
+const decoder = new TextDecoder('utf-8', { ignoreBOM: true });
 export const bytes = (s: string) => encoder.encode(s);
 export const text = (b: Uint8Array) => decoder.decode(b);
 const toBytes = (d: Uint8Array | string) => (typeof d === 'string' ? bytes(d) : d);

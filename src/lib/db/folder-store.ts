@@ -74,6 +74,9 @@ async function each<T>(items: T[], fn: (item: T) => Promise<void>) {
   await Promise.all(Array.from({ length: Math.min(READS_AT_ONCE, items.length) }, worker));
 }
 
+/** A text as it is on disk, with the byte order mark it may begin with */
+const textIn = async (data: Blob) => new TextDecoder('utf-8', { ignoreBOM: true }).decode(await data.arrayBuffer());
+
 /** A node as the filesystem sees it (without what only this store needs) */
 const nodeOf = (n: Kept): Node => {
   if (n.kind === 'dir') return n;
@@ -262,14 +265,14 @@ export function folderStore(disk: Disk): Store {
       const n = fileOf(id);
       const data = n && (await readDisk(n));
       if (!n || !data) return undefined;
-      return isTextMime(n.mime) ? data.text() : data.slice(0, data.size, mime || n.mime);
+      return isTextMime(n.mime) ? textIn(data) : data.slice(0, data.size, mime || n.mime);
     },
     async readTexts(ids) {
       const out = new Map<string, string>();
       await each(ids, async (id) => {
         const n = fileOf(id);
         const data = n && (await readDisk(n).catch(() => undefined));
-        out.set(id, data ? await data.text() : '');
+        out.set(id, data ? await textIn(data) : '');
       });
       return out;
     },
@@ -298,7 +301,7 @@ export function folderStore(disk: Disk): Store {
               const n = fileOf(f.node.id);
               const data = n && (await readDisk(n));
               if (!data) continue;
-              await writeContents(f.node.id, { current: isTextMime(n.mime) ? await data.text() : data });
+              await writeContents(f.node.id, { current: isTextMime(n.mime) ? await textIn(data) : data });
               kept.push(f);
             }
             const ids = op.files.map((f) => f.node.id);

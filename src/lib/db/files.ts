@@ -25,6 +25,10 @@ import { VfsError, type DirNode, type FileNode, type Node, type NodeId } from '.
 export const MAX_FILE_CHARS = 2_000_000;
 export { MAX_FILE_BYTES } from '../paths';
 
+/** The character a text file of some programs begins with (a byte order mark). It stays in what is kept; a text read here comes without it */
+const MARK = '\ufeff';
+const withoutMark = (text: string) => (text.startsWith(MARK) ? text.slice(1) : text);
+
 /** A new version's stamp at `now`, after the current one's (no two of a file's versions share a time) */
 const stampAfter = (by: SavedBy, current: Stamp, now = Date.now()): Stamp => ({ at: now <= current.at ? current.at + 1 : now, by });
 
@@ -51,7 +55,7 @@ function recordFor(o: NewRecord, data: string | Blob, now = Date.now()): FileRec
     ...(o.messageId ? { messageId: o.messageId } : {}),
     createdAt: now,
     updatedAt: now,
-    ...(typeof data === 'string' ? { bytes: textBytes(data), preview: data.slice(0, PREVIEW_CHARS) } : { bytes: data.size }),
+    ...(typeof data === 'string' ? { bytes: textBytes(data), preview: withoutMark(data).slice(0, PREVIEW_CHARS) } : { bytes: data.size }),
     current: { at: now, by: o.by }
   };
 }
@@ -232,7 +236,16 @@ export async function trimVersions(): Promise<void> {
 /** A text file's current text ('' when there is none) */
 export async function readText(id: string): Promise<string> {
   const c = await content(id, 'current');
-  return typeof c === 'string' ? c : '';
+  return typeof c === 'string' ? withoutMark(c) : '';
+}
+
+/**
+ * A text that takes the place of a file's, by a writer that read it without its mark (an editor, a model's file tools):
+ * with the mark the file begins with
+ */
+async function asMarked(id: string, text: string): Promise<string> {
+  const now = await userFs.read(id, 'current');
+  return typeof now === 'string' && now.startsWith(MARK) && !text.startsWith(MARK) ? MARK + text : text;
 }
 
 /**
@@ -241,7 +254,8 @@ export async function readText(id: string): Promise<string> {
  */
 export async function readVersion(id: string, at: number): Promise<string | Blob | undefined> {
   await ensureCatalog();
-  return used(userFs.readVersion(id, at));
+  const c = await used(userFs.readVersion(id, at));
+  return typeof c === 'string' ? withoutMark(c) : c;
 }
 
 /** A file's versions kept, the current one first */
@@ -257,7 +271,9 @@ export async function readPicture(id: string, at: number): Promise<Blob | undefi
 }
 
 /** The current texts of several text files, by id, read together ('' for one with none) */
-export const readTexts = (ids: string[]): Promise<Map<string, string>> => userFs.readTexts(ids);
+export async function readTexts(ids: string[]): Promise<Map<string, string>> {
+  return new Map([...(await userFs.readTexts(ids))].map(([id, text]) => [id, withoutMark(text)]));
+}
 
 /** A file's current content as it is kept: a text as its text, other bytes typed by its type; null when it is not stored in this browser */
 export async function readStored(id: string): Promise<string | Blob | null> {
@@ -305,9 +321,10 @@ export async function setText(id: string, text: string, by: SavedBy, amend = fal
   const got = catalogFile(id);
   if (!got) throw new Error(`No file ${id}`);
   const f = asText(got);
+  const kept = await asMarked(id, text);
   const stamp = stampAfter(by, f.current, now);
-  const next: TextEntry = { ...f, current: stamp, bytes: textBytes(text), preview: text.slice(0, PREVIEW_CHARS), updatedAt: stamp.at, ...(amend ? {} : { previous: f.current }) };
-  return asText(await write(next, { current: text }, isTemporary(id)));
+  const next: TextEntry = { ...f, current: stamp, bytes: textBytes(kept), preview: withoutMark(text).slice(0, PREVIEW_CHARS), updatedAt: stamp.at, ...(amend ? {} : { previous: f.current }) };
+  return asText(await write(next, { current: kept }, isTemporary(id)));
 }
 
 /** Save a new file of bytes at the path it names (the caller checked it is free) */
@@ -330,7 +347,7 @@ async function withContent(n: FileNode, data: string | Blob, mime: string, by: S
       ...rest,
       mime,
       bytes: typeof data === 'string' ? textBytes(data) : data.size,
-      ...(text !== undefined ? { preview: text.slice(0, PREVIEW_CHARS) } : {}),
+      ...(text !== undefined ? { preview: withoutMark(text).slice(0, PREVIEW_CHARS) } : {}),
       updatedAt: current.at,
       current,
       ...(amend ? {} : { previous: n.current })
@@ -347,7 +364,7 @@ export async function setContent(id: string, data: string | Blob, mime: string, 
   await ensureCatalog();
   const n = tree.get(id);
   if (n?.kind !== 'file') throw new Error(`No file ${id}`);
-  const { node, contents } = await withContent(n, data, mime, by, Date.now(), amend);
+  const { node, contents } = await withContent(n, typeof data === 'string' ? await asMarked(id, data) : data, mime, by, Date.now(), amend);
   await userFs.commit([{ op: 'put', node, contents }], { held: isTemporary(id) });
   return written(id);
 }

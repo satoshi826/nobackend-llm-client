@@ -7,6 +7,8 @@ import { assert, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fieldsOf, isStrings } from '../parse';
 import { db } from './schema';
 import { fileStore } from './file-store.desktop';
+import { resetCatalog, tree } from './catalog';
+import { changeFiles, readStored, readText, readTexts, readVersion, restoreFile, setContent, setText, type NodeChange } from './files';
 import type { OutsideChange } from '../vfs/store';
 import type { DirNode, FileNode } from '../vfs/types';
 
@@ -25,6 +27,8 @@ function outside(path: string, text: string | null) {
 }
 
 const reply = (status: number, body?: BodyInit | null, headers?: Record<string, string>) => new Response(body ?? null, { status, headers });
+
+vi.mock('#file-store', () => import('./file-store.desktop'));
 
 vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
   const u = new URL(url, 'app://app.nbl.localhost');
@@ -97,6 +101,7 @@ beforeEach(async () => {
   await Promise.all(db().tables.map((t) => t.clear()));
   disk.clear();
   trashed.length = 0;
+  resetCatalog();
 });
 
 /** Watch from a listing until one change comes */
@@ -215,5 +220,40 @@ describe('the desktop file store', () => {
     await fileStore.commit([{ op: 'put', node: file('a', 'b.md'), contents: { current: 'one' } }]);
     expect(new TextDecoder().decode(disk.get('b.md')!.data)).toBe('one');
     expect(await db().fileData.get('a:current')).toBeUndefined();
+  });
+});
+
+describe('the files on disk', () => {
+  /** The folder's files with their texts, marks kept */
+  const onDisk = (): Record<string, string> => Object.fromEntries([...disk].map(([path, f]) => [path, new TextDecoder('utf-8', { ignoreBOM: true }).decode(f.data)]));
+  const idOf = (path: string) => {
+    const n = tree.at(path);
+    if (!n) throw new Error(`No ${path}`);
+    return n.id;
+  };
+  const change = (...changes: NodeChange[]) => changeFiles(changes, { by: 'model', expect: new Map(), temporary: false });
+  const start = async (files: Record<string, string>) => {
+    for (const [path, text] of Object.entries(files)) outside(path, text);
+    await readTexts([]);
+    await readStored('');
+  };
+  const create = (id: string, name: string, data: string): NodeChange => ({ op: 'create', id, parent: null, name, data, mime: 'text/markdown', origin: { kind: 'made' } });
+
+  it("keeps a text's byte order mark where its writer never saw it, and writes what a command line gives as it is", async () => {
+    await start({ 'b.csv': '\ufeffname\nrose\n' });
+    const b = idOf('b.csv');
+    expect([await readText(b), (await readTexts([b])).get(b)]).toEqual(['name\nrose\n', 'name\nrose\n']);
+    expect(await readStored(b)).toBe('\ufeffname\nrose\n');
+    const f = await setText(b, 'name\nfern\n', 'model');
+    expect(f).toMatchObject({ bytes: 13, preview: 'name\nfern\n' });
+    await setContent(b, 'name\nmoss\n', 'text/csv', 'user');
+    expect(onDisk()).toEqual({ 'b.csv': '\ufeffname\nmoss\n' });
+    expect(await readVersion(b, f.current.at)).toBe('name\nfern\n');
+    await change({ op: 'write', id: b, data: 'name\n', mime: 'text/csv' }, create('n', 'n.md', '\ufeffnew'));
+    expect(onDisk()).toEqual({ 'b.csv': 'name\n', 'n.md': '\ufeffnew' });
+    // From the trash too
+    await change({ op: 'remove', id: 'n' });
+    await restoreFile('n');
+    expect(onDisk()['n.md']).toBe('\ufeffnew');
   });
 });

@@ -1352,7 +1352,8 @@ const jq: Command = {
         const from = f === '-' ? '<stdin>' : f;
         let src: string;
         try {
-          src = text(await readInput(ctx, f));
+          // As jq, not the byte order mark
+          src = text(await readInput(ctx, f)).replace(/^\ufeff/, '');
         } catch (e) {
           await ctx.stderr.write(`jq: error: Could not open ${f}: ${strerror(e)}\n`);
           return 2;

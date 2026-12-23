@@ -56,7 +56,12 @@ export async function modelViews(f: FileEntry, o: { views: Side[]; style: Style;
 export async function modelFilesOf(f: FileEntry, within?: string): Promise<ModelFiles> {
   await ensureCatalog();
   const dir = folderOf(f.path);
-  const own = await fdb.readStored(f.id);
+  // JSON takes no byte order mark
+  const read = async (id: string) => {
+    const c = await fdb.readStored(id);
+    return typeof c === 'string' ? c.replace(/^\ufeff/, '') : c;
+  };
+  const own = await read(f.id);
   const files: Record<string, string | Blob> = {};
   const name = f.path.slice(dir.length);
   if (own !== null) files[name] = own;
@@ -64,7 +69,7 @@ export async function modelFilesOf(f: FileEntry, within?: string): Promise<Model
     for (const uri of resourcesOf(typeof own === 'string' ? own : await own.text())) {
       const at = atPath(`${dir}${uri}`);
       if (!at || (within !== undefined && !isInside(at.path, within))) continue;
-      const data = await fdb.readStored(at.id).catch(() => null);
+      const data = await read(at.id).catch(() => null);
       if (data !== null) files[uri] = data;
     }
   }

@@ -106,12 +106,12 @@ export const MAX_FILE_BYTES = 30 * 1024 * 1024;
 
 /**
  * Bytes as text, when they are UTF-8 with no NUL; else undefined. cut: they are the start of more bytes, so a character
- * cut at their end is not an error
+ * cut at their end is not an error. The byte order mark they may begin with stays, as its character
  */
 export function asText(bytes: Uint8Array, cut = false): string | undefined {
   if (bytes.includes(0)) return undefined;
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes, { stream: cut });
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes, { stream: cut });
   } catch {
     return undefined;
   }

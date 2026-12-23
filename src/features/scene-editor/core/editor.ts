@@ -138,12 +138,30 @@ export interface Extension {
   modes?: Mode[];
 }
 
+/** A video of the clip shown: its size in px, and its frames `from` to `to` (frame n is n / fps seconds in) */
+export interface SceneVideo {
+  width: number;
+  height: number;
+  fps: number;
+  from: number;
+  to: number;
+}
+
 /** What the page that holds the editor gives it */
 export interface EditorHost {
   /** What draws the final picture; without one there is no Render */
   renderer?: FinalRenderer;
   /** Where a saved scene goes */
   onSave: (file: Blob, name: string) => void;
+  /** Makes videos of the scene, which go on without the editor and are shown by the host; none: it makes none */
+  video?: {
+    /** The most frames, frames a second and px a side */
+    most: { frames: number; fps: number; side: number };
+    /** Whether this browser can make one, whether its frames are path traced or only rasterized, and about how long it takes, in ms */
+    here(v: SceneVideo): Promise<{ encodes: boolean; traced: boolean; ms: number }>;
+    /** Starts one of the scene as it is in `glb` */
+    start(glb: Blob, v: SceneVideo): Promise<void>;
+  };
   /** The chat beside the editor, where what is selected can be pointed at; none without one */
   chat?: {
     /** Whether the chat's model reaches the scene's file */
@@ -175,6 +193,8 @@ export class Editor {
   readonly reveal = signal<string | null>(null);
   readonly searching = signal(false);
   readonly rendering = signal(false);
+  /** Whether a video is being asked for */
+  readonly filming = signal(false);
   /** A tool's drag under way in the view: Esc cancels it */
   readonly drag = signal<{ cancel(): void } | null>(null);
   /** Opens the file picker; the workspace, which holds the inputs, sets it */

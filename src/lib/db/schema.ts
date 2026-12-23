@@ -91,16 +91,20 @@ export interface TaskEnd {
  * A task: work that goes on for minutes apart from any answer (state/tasks.ts). Stored at each step it can go on from
  * after a reload. One whose card is a message is gone once it ends: how it ended is its card's (MessageRecord.task). One
  * a tool call started stays with how it ended (call), as long as its conversation: its answer may still be written then.
+ * One the user started from a file is no conversation's: it stays with how it ended (from) until the user puts it away.
  * A feature declares the fields it stores on its kind of task itself (`declare module`)
  */
 export interface TaskRecord {
   id: string;
   kind: string;
-  conversationId: string;
+  /** None for one started from a file, but where that file is a temporary chat's, which takes both with it */
+  conversationId?: string;
   /** The message that is its card, or the answer whose call started it */
-  messageId: string;
+  messageId?: string;
   /** The tool call that started it, with its number in the conversation, and how it ended and whether the user said not now, as a card's (MessageRecord.task) */
   call?: { id: string; n: number; ended?: TaskEnd; later?: true };
+  /** The file the user started it from, which shows it, and how it ended. No model is told of it */
+  from?: { fileId: string; ended?: TaskEnd };
   createdAt: number;
   /** None while it waits to run */
   startedAt?: number;

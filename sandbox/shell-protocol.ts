@@ -186,6 +186,13 @@ export const FRAMES_MAX = 3000;
 export const FPS_MAX = 60;
 export const SAMPLES_MAX = 1024;
 /**
+ * A video's samples a pixel, where nothing else is asked. Every frame has the same seed and its noise taken
+ * out, so what stands still keeps its pixels. What is left of the noise changes a pixel by 0.5 of 255 from one frame to
+ * the next in daylight with a camera that stands still, 1.5 with one that moves, and 3.7 in a room lit by a small lamp;
+ * 64 samples make that 0.3, 1.2 and 3.5, for two to three times the time
+ */
+export const VIDEO_SAMPLES = 16;
+/**
  * A video a line starts with render --frames … &: the scene as it was then, through one of its cameras (its first
  * without `shot`), its frames `from` to `to` (frame n is n / fps seconds into its animation), each `width` × `height` px
  * with `samples` samples a pixel, into a new file at `out` (absolute)

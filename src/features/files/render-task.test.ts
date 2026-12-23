@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // A video a line of the shell starts (render --frames … &) from its start to its end and what the model is told, and the
-// app started again on the same database while it was made
+// app started again on the same database while it was made; and one the user starts in the scene editor, which no model is told of
 import 'fake-indexeddb/auto';
 import { Blob as StoredBlob } from 'node:buffer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -16,6 +16,7 @@ const WAIT = { timeout: 10_000 };
 /** The videos being made: each ends as a test says, or as its signal does */
 const made = vi.hoisted((): { asked: { out: string; progress(n: number): void; end(v: MadeVideo | Error): void }[]; encodes: boolean } => ({ asked: [], encodes: true }));
 vi.mock('../../lib/sandbox/view-3d.on-use', () => ({
+  canTrace: async () => true,
   h264Of: async () => (made.encodes ? { codec: 'avc1.640028', bitrate: 1 } : undefined),
   sceneVideo: (job: VideoJob, progress: (n: number) => void, signal: AbortSignal) =>
     new Promise<MadeVideo>((resolve, reject) => {
@@ -161,6 +162,46 @@ describe('a video started by a line', () => {
     made.encodes = false;
     expect(await app.shell().start(job('fly.mp4'), 'call')).toContain('This browser cannot make an H.264 video');
     expect(app.shell().running()).toEqual([]);
+  });
+
+  it('makes the user a video beside the scene, which no model is told of, and shows it with the scene until it is put away', async () => {
+    const app = await open();
+    const files = await import('../../lib/db/files');
+    const { startVideo } = await import('./state/render');
+    const scene = await files.storeBytes({ id: 's', mime: 'model/gltf-binary', origin: { kind: 'upload' }, folder: 'room/', name: 'room.glb' }, new Blob(['glb']), false);
+    const start = () => startVideo(scene.id, new Blob(['glb']), { width: 1280, height: 720, fps: 24, from: 0, to: 119 });
+    const ended = (how: string) => vi.waitFor(() => expect(app.tasks.tasksFrom('s').map((t) => t.from?.ended?.how)).toEqual([how]), WAIT);
+    await start();
+    await app.asked(1);
+    // Told by no shell of a conversation
+    expect(app.shell().running()).toEqual([]);
+    made.asked[0]!.end(film());
+    await ended('done');
+    expect(app.catalog.atPath('room/room.mp4')).toMatchObject({ mime: 'video/mp4' });
+    expect(await app.told()).toEqual([]);
+
+    // Another gives way to none, and one that failed says why
+    await start();
+    await app.asked(2);
+    made.asked[1]!.end(new Error('no memory'));
+    await ended('failed');
+    expect(app.tasks.tasksFrom('s')[0]?.from?.ended?.error?.message).toBe('no memory');
+    // Stopped by the user, who knows
+    await start();
+    await app.asked(3);
+    await app.tasks.stopTask(app.tasks.tasksFrom('s')[0]!.id);
+    await vi.waitFor(() => expect(app.tasks.tasksFrom('s')).toEqual([]), WAIT);
+
+    // Cut off by a reload, and put away
+    await start();
+    await app.asked(4);
+    const again = await open();
+    const [lost] = again.tasks.tasksFrom('s');
+    expect(lost?.from?.ended?.how).toBe('lost');
+    await again.tasks.putAway(lost!.id);
+    expect(again.tasks.tasksFrom('s')).toEqual([]);
+    expect(await again.db.tasks.count()).toBe(0);
+    expect(await again.told()).toEqual([]);
   });
 
   it('goes with its conversation', async () => {

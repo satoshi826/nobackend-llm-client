@@ -470,6 +470,20 @@ export class EditorStore {
     }, 'save');
   }
 
+  /**
+   * The scene as save() gives it, for a video of the clip shown: that clip alone, as a clip without a name cannot be
+   * asked for, and always with the shot's camera, which a file that says none is not given while it is as the editor
+   * read it (no lens has the angle it is compared with here)
+   */
+  async saveClip(): Promise<Blob | undefined> {
+    const scene = this.base.value;
+    const { animation } = scene;
+    return this.loading(async () => {
+      const bytes = await writeScene({ ...scene, animation: { ...animation, clips: animation.clips.slice(animation.active, animation.active + 1), active: 0 } }, this.assets, { ...this.read, camera: { ...this.read.camera, fovY: 0 } });
+      return new Blob([bytes.slice().buffer], { type: 'model/gltf-binary' });
+    }, 'save');
+  }
+
   /** The scene as a .gltf named `name` and the files it names beside it (writeSceneFiles); nothing if it could not be written */
   async saveFiles(name: string): Promise<{ json: string; resources: Record<string, Uint8Array> } | undefined> {
     return this.loading(() => writeSceneFiles(this.base.value, this.assets, this.read, name), 'save');

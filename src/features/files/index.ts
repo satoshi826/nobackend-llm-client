@@ -8,6 +8,7 @@ import { lazyComponent } from '../../components/lazy';
 import { SettingsPanelPlaceholder } from '../../components/placeholders';
 import { AskPlaceholder, FilePreviewPlaceholder, FilerPlaceholder } from './components/placeholders';
 import { attachEntry, AttachButton, AttachmentChips } from './components/Composer';
+import { withSceneVideos } from './components/SceneVideos';
 import { showsWorkDir, WorkDirControl } from './components/WorkDir';
 import { FilesPanel } from './components/FilesPanel';
 import { AnswerChanges, ChangesButton, FileLink, FileToolDetail, UserAttachments } from './components/Message';
@@ -39,7 +40,7 @@ export { openFiler } from './state';
 registerSidebarTab({ id: 'files', label: () => t('files'), icon: 'files', Panel: FilesPanel, onSelect: selectFilesTab });
 // The file manager, and what a stored file shows in the preview, load their code when first opened
 registerMainView({ kind: 'files', Component: lazyComponent(() => import('./filer/Filer').then((m) => m.Filer), { placeholder: FilerPlaceholder }) });
-registerFilePreview(lazyComponent(() => import('./components/FilePreview').then((m) => m.FilePreview), { placeholder: FilePreviewPlaceholder }));
+registerFilePreview(withSceneVideos(lazyComponent(() => import('./components/FilePreview').then((m) => m.FilePreview), { placeholder: FilePreviewPlaceholder })));
 registerComposerAddon({
   id: 'files',
   placement: 'inside',

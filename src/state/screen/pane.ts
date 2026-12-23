@@ -1,12 +1,18 @@
 // The pane beside the chat: a file of the conversation's work, opened from a card in the chat, shown next to it (on a
 // phone, in a sheet over the input box) while the user goes on talking. What it shows follows the file, not the
 // conversation: another conversation chosen keeps it. It is not a layer: it takes no place in the history
+import { effect } from '@preact/signals';
+import { toast } from '../toast';
 import { nav, swap } from './motion';
-import { layoutWidth, pane, sheetStop, type SheetStop } from './ui';
+import { preview } from './preview';
+import { layoutWidth, mainView, pane, sheetStop, type SheetStop } from './ui';
 
 /** Show a file in the pane (on a phone, the sheet opens at half) */
 export function openPane(fileId: string) {
-  if (pane.peek()?.fileId === fileId) return;
+  if (pane.peek()?.fileId === fileId) {
+    if (sheetStop.peek() === 'bar') moveSheet('half');
+    return;
+  }
   const opening = !pane.peek();
   const show = () => {
     pane.value = { fileId };
@@ -52,3 +58,18 @@ export function moveSheet(stop: SheetStop) {
   foldedForKeyboard = false;
   sheetStop.value = stop;
 }
+
+/** Whether a file's view, with the tasks started from it, is on screen: in the preview, which covers all else, or in the pane */
+export function fileShown(fileId: string): boolean {
+  const p = preview.value;
+  const item = p?.items[p.index];
+  if (item) return 'fileId' in item && item.fileId === fileId;
+  const folded = layoutWidth.value === 'phone' && sheetStop.value === 'bar';
+  return pane.value?.fileId === fileId && mainView.value.kind === 'chat' && !folded;
+}
+
+// What a file's view says itself, a toast says only elsewhere
+effect(() => {
+  const id = toast.value?.shownIn;
+  if (id && fileShown(id)) toast.value = null;
+});

@@ -20,7 +20,7 @@ export const unseen = signal<ReadonlySet<string>>(new Set());
 // Counted, and told when notifications are on, only while the app is not in front
 onAttention((convId, what) => {
   if (inFront()) return;
-  unseen.value = new Set(unseen.value).add(convId);
+  if (convId) unseen.value = new Set(unseen.value).add(convId);
   if (settings.value.notifications && canNotify() && Notification.permission === 'granted') void notify(convId, what);
 });
 
@@ -33,10 +33,10 @@ export function noticeOf(what: Attention, conv: Pick<Conversation, 'title' | 'te
 }
 
 /** One notification per conversation: a newer one replaces it */
-const tagOf = (convId: string) => `conversation:${convId}`;
+const tagOf = (convId = '') => `conversation:${convId}`;
 
 /** Through the Service Worker where there is one (Android shows no other), else from the page */
-async function notify(convId: string, what: Attention) {
+async function notify(convId: string | undefined, what: Attention) {
   const { title, body } = noticeOf(what, conversations.value.find((c) => c.id === convId));
   const options = { body, tag: tagOf(convId), data: { conversationId: convId }, icon: `${import.meta.env.BASE_URL}icon-192.png` };
   try {
@@ -69,8 +69,8 @@ function look() {
   void unnotify(id).catch(() => {});
 }
 
-function open(convId: string) {
-  if (conversations.value.some((c) => c.id === convId)) void openConversation(convId);
+function open(convId: string | undefined) {
+  if (convId && conversations.value.some((c) => c.id === convId)) void openConversation(convId);
 }
 
 /** A message from the Service Worker asking to open a conversation (a notification was clicked): its id */

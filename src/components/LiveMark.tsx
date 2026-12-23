@@ -25,7 +25,7 @@ export function Mark({ kind, label, class: className }: { kind: Kind; label?: st
 /** convId: one conversation's; none: any's */
 export function LiveMark({ convId, class: className }: { convId?: string; class?: string }) {
   const kind = useComputed((): Kind | null => {
-    const here = (id: string) => convId === undefined || id === convId;
+    const here = (id: string | undefined) => convId === undefined || id === convId;
     if (Object.values(pendingApprovals.value).some((a) => here(a.conversationId))) return 'approval';
     if ([...runs.value.keys()].some(here)) return 'answer';
     return activeTasks.value.some((x) => here(x.conversationId)) ? 'task' : null;

@@ -10,6 +10,7 @@ import { currentConv } from '../../state/screen/open';
 import { seeMessage } from '../../state/screen/actions';
 import { goOnLater, letGoOn, MOST_BY_ITSELF } from '../../state/go-on';
 import { askedToGoOn } from '../../state/screen/context';
+import { fileShown, openPane } from '../../state/screen/pane';
 import { settings } from '../../state/settings';
 import { activeTasks, stopTask, taskProgress, tasksLoaded } from '../../state/tasks';
 import { taskViewFor, toolViewFor } from '../extensions';
@@ -38,8 +39,8 @@ function Running({ id, startedAt }: { id: string; startedAt: number | undefined 
   return <>{share === undefined ? t('task.elapsed', { time }) : t('task.progress', { p: formatNumber(Math.round(share * 100)), time })}</>;
 }
 
-/** A card's task: a message that is one, or the row of one a tool call started */
-const taskOf = (card: MessageRecord | TaskRecord) => ('role' in card ? card.task : { id: card.id, kind: card.kind, ended: card.call?.ended });
+/** A card's task: a message that is one, or the row of one a tool call or the user, from a file, started */
+const taskOf = (card: MessageRecord | TaskRecord) => ('role' in card ? card.task : { id: card.id, kind: card.kind, ended: (card.call ?? card.from)?.ended });
 
 /** How a card's task is now: running (its row), or how it ended. One whose row is gone (a conversation brought back from its copy) is lost */
 export function taskState(card: MessageRecord | TaskRecord) {
@@ -48,7 +49,10 @@ export function taskState(card: MessageRecord | TaskRecord) {
   return { running, how: x?.ended?.how ?? (running || !tasksLoaded.value ? undefined : ('lost' as const)) };
 }
 
-/** The card of a task; the row of one a tool call started is a part of that call's card. children: what its kind shows under its first line */
+/**
+ * The card of a task; a row is a part of what it was started from, its tool call's card or its file. children: what its
+ * kind shows under its first line
+ */
 export function TaskCard({ card, children }: { card: MessageRecord | TaskRecord; children?: ComponentChildren }) {
   const x = taskOf(card);
   const view = taskViewFor(x?.kind ?? '');
@@ -147,14 +151,14 @@ export function WentOn({ m }: { m: MessageRecord }) {
 }
 
 /**
- * While tasks of the open conversation run, one line above the input box: what waits for the user's approval first
- * (its card may be out of view), then the tasks. It opens the list of them
+ * While tasks of the open conversation run, or of none (started from a file whose view, which shows them, is not on
+ * screen), one line above the input box: what waits for the user's approval first (its card may be out of view), then the tasks. It opens the list of them
  */
 export function TaskLine() {
   const line = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const id = currentConv.value.id;
-  const tasks = activeTasks.value.filter((x) => x.conversationId === id);
+  const tasks = activeTasks.value.filter((x) => (x.conversationId ?? id) === id && !(x.from && fileShown(x.from.fileId)));
   const asks = Object.entries(pendingApprovals.value).flatMap(([callId, a]) => (a.conversationId === id ? [{ callId, messageId: a.messageId, view: toolViewFor(a.toolName), name: a.toolName }] : []));
   const none = !tasks.length;
   useEffect(() => {
@@ -164,13 +168,13 @@ export function TaskLine() {
   const ask = asks[0];
   if (none) return null;
   const nameOf = (a: (typeof asks)[number]) => a.view?.label?.(a.name) ?? a.name;
-  const see = (messageId: string) => {
+  const see = (show: () => unknown) => {
     setOpen(false);
-    void seeMessage(messageId);
+    show();
   };
   const row = 'flex items-center gap-2 border-t border-line py-2 first:border-t-0';
-  const seeButton = (messageId: string, name: string) => (
-    <Button variant="outline" class="text-xs pointer-coarse:h-10" aria-label={t('task.seeOf', { name })} onClick={() => see(messageId)}>
+  const seeButton = (show: () => unknown, name: string) => (
+    <Button variant="outline" class="text-xs pointer-coarse:h-10" aria-label={t('task.seeOf', { name })} onClick={() => see(show)}>
       {t('task.see')}
     </Button>
   );
@@ -193,7 +197,7 @@ export function TaskLine() {
                   <div class="truncate text-[13px] font-medium">{nameOf(a)}</div>
                   <div class="text-xs text-warn">{t('task.asking')}</div>
                 </div>
-                {seeButton(a.messageId, nameOf(a))}
+                {seeButton(() => seeMessage(a.messageId), nameOf(a))}
               </div>
             ))}
             {tasks.map((x) => {
@@ -210,7 +214,7 @@ export function TaskLine() {
                       {view?.stopNote?.(x) && t('task.between') + view.stopNote(x)}
                     </div>
                   </div>
-                  {seeButton(x.messageId, name)}
+                  {seeButton(() => (x.from ? openPane(x.from.fileId) : seeMessage(x.messageId ?? '')), name)}
                   <Button variant="outline" class="text-xs pointer-coarse:h-10" aria-label={t('task.stopOf', { name })} onClick={() => void stopTask(x.id)}>
                     <Icon name="stop" class="size-3.5" />
                     {t('task.stop')}

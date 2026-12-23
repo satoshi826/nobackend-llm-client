@@ -2,13 +2,15 @@
 // edited: the editor on the file's session (state/scene-session.on-use.ts), which reads and writes the file
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import type { FileEntry } from '../../../lib/db/catalog';
+import { FPS_MAX, FRAMES_MAX, PICTURE_MAX } from '../../../lib/sandbox/shell';
 import { PreviewBar } from '../../../components/preview/Preview';
 import { Button, Collapse, Icon, IconButton, Spinner } from '../../../components/ui';
 import { currentConv, messages } from '../../../state/screen/open';
 import { editInPane } from '../../../state/screen/pane';
-import { SceneEditor } from '../../scene-editor';
+import { SceneEditor, type SceneEditorProps } from '../../scene-editor';
 import { modelPathOf } from '../state/attachments';
 import { keepPointed } from '../state/pointed';
+import { startVideo, videoHere } from '../state/render';
 import { pointAt } from '../state/screen/attach';
 import { dropSession, sceneSession } from '../state/scene-session.on-use';
 import { viewedLight } from '../state/viewed-light';
@@ -23,6 +25,10 @@ export function SceneEdit({ f }: { f: FileEntry }) {
   // oxlint-disable-next-line react/exhaustive-deps -- one session for the file shown (the pane draws another file afresh)
   const session = useMemo(() => sceneSession(f.id), []);
   const { store } = session;
+  const video = useMemo(
+    (): SceneEditorProps['video'] => ({ most: { frames: FRAMES_MAX, fps: FPS_MAX, side: PICTURE_MAX }, here: videoHere, start: (glb, v) => startVideo(f.id, glb, v) }),
+    [f.id]
+  );
   const [ready, setReady] = useState(session.ready);
   const [failed, setFailed] = useState<string | null>(null);
 
@@ -96,6 +102,7 @@ export function SceneEdit({ f }: { f: FileEntry }) {
             <SceneEditor
               store={store}
               onSave={() => void session.write()}
+              video={video}
               chat={{ reaches: () => modelPathOf(currentConv.value.id, messages.value, f.id) !== undefined, point: (objects) => void pointAt(f, objects) }}
             />
           ) : (

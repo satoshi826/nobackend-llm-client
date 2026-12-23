@@ -121,8 +121,11 @@ export const listTasks = (): Promise<TaskRecord[]> => db().tasks.toArray();
 
 /** Save how far a task is */
 export async function saveTask(t: TaskRecord): Promise<void> {
-  if (!temporaryIds.has(t.conversationId)) await db().tasks.put(t);
+  if (!temporaryIds.has(t.conversationId ?? '')) await db().tasks.put(t);
 }
+
+/** The row of a task goes */
+export const removeTask = (id: string): Promise<void> => db().tasks.delete(id);
 
 /** The number of a conversation's next task: above those of its cards and of its tasks that calls started (kept: a temporary conversation's) */
 export async function nextTaskNumber(conversationId: string, kept: readonly TaskRecord[] = []): Promise<number> {
@@ -134,21 +137,21 @@ export async function nextTaskNumber(conversationId: string, kept: readonly Task
 /** Save a task and the message that is its card, both or neither. The card as saved, with the task's number (its own when it has one) */
 export async function addTask(t: TaskRecord, card: MessageRecord, kept: readonly TaskRecord[] = []): Promise<MessageRecord> {
   const save = async () => {
-    const n = card.task?.n ?? (await nextTaskNumber(t.conversationId, kept));
+    const n = card.task?.n ?? (await nextTaskNumber(card.conversationId, kept));
     const m = { ...card, task: { id: t.id, kind: t.kind, n } };
     await saveTask(t);
     await putMessage(m);
     return m;
   };
-  return temporaryIds.has(t.conversationId) ? save() : db().transaction('rw', db().tasks, db().messages, save);
+  return temporaryIds.has(card.conversationId) ? save() : db().transaction('rw', db().tasks, db().messages, save);
 }
 
 /** A task ended: its row goes and its card changes, both or neither. The card as saved (undefined: its conversation is gone) */
 export async function endTask(t: TaskRecord, change: (card: MessageRecord) => MessageRecord): Promise<MessageRecord | undefined> {
-  const temporary = temporaryIds.has(t.conversationId);
+  const temporary = temporaryIds.has(t.conversationId ?? '');
   const save = async () => {
-    if (!temporary) await db().tasks.delete(t.id);
-    const card = await getMessage(t.messageId);
+    if (!temporary) await removeTask(t.id);
+    const card = await getMessage(t.messageId ?? '');
     if (!card) return undefined;
     const m = change(card);
     await putMessage(m);

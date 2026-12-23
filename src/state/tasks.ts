@@ -1,8 +1,9 @@
 // Tasks: work that goes on for minutes apart from any answer (a video a provider makes). A task belongs to its
-// conversation, not to the answer it was started beside: stopping one leaves the other running. It is stored at each
+// conversation, not to the answer it was started beside: stopping one leaves the other running; one the user started
+// from a file (startFromFile) belongs to none, and no model is told of it. It is stored at each
 // step it can go on from (TaskRecord), so that after a reload it goes on or is told as lost; how far along it is is
 // kept in memory only. A feature runs its kind (registerTaskRunner); what a task shows in the chat is its card, which
-// says how it ended once it has: a message, or, of one a tool call started, its row, drawn under that call.
+// says how it ended once it has: a message, or its row, drawn under the tool call or with the file it was started from.
 import { batch, computed, effect, signal, untracked } from '@preact/signals';
 import type { MessageError, MessageRecord, TaskEnd, TaskRecord } from '../lib/db/schema';
 import type { Part } from '../lib/providers/types';
@@ -54,13 +55,15 @@ export const CALL_TASKS = 4;
 /** The longest a page still runs once its requests broke because it goes */
 const LEAVING_MS = 1000;
 
-/** The tasks that have not ended, and those that calls started */
+/** The tasks that have not ended, and those that calls or the user, from a file, started */
 const rows = signal<ReadonlyMap<string, TaskRecord>>(new Map());
 /** The tasks that have not ended, the first started first */
-export const activeTasks = computed(() => [...rows.value.values()].filter((t) => !t.call?.ended).sort((a, b) => a.createdAt - b.createdAt));
+export const activeTasks = computed(() => [...rows.value.values()].filter((t) => !t.call?.ended && !t.from?.ended).sort((a, b) => a.createdAt - b.createdAt));
 const isActive = (id: string) => activeTasks.peek().some((t) => t.id === id);
 /** The tasks a tool call started, the first started first */
 export const tasksOfCall = (callId: string) => [...rows.value.values()].filter((t) => t.call?.id === callId).sort((a, b) => a.createdAt - b.createdAt);
+/** The tasks the user started from a file, the first started first */
+export const tasksFrom = (fileId: string) => [...rows.value.values()].filter((t) => t.from?.fileId === fileId).sort((a, b) => a.createdAt - b.createdAt);
 
 /** A task as its card tells it, with that card: a message, or its row */
 export interface CardedTask extends NonNullable<MessageRecord['task']> {
@@ -93,7 +96,7 @@ export async function startTask(t: TaskRecord, card: MessageRecord): Promise<voi
 }
 
 /** Start a task for a tool call: its number in the conversation. Throws where as many run there as may */
-export async function startForCall(t: TaskRecord, callId: string): Promise<number> {
+export async function startForCall(t: TaskRecord & { conversationId: string }, callId: string): Promise<number> {
   const here = [...rows.peek().values()].filter((x) => x.conversationId === t.conversationId && x.call);
   if (here.filter((x) => !x.call?.ended).length >= CALL_TASKS) throw new Error(`${CALL_TASKS} tasks of this conversation have not ended, which is the most`);
   const n = await repo.nextTaskNumber(t.conversationId, here);
@@ -101,6 +104,19 @@ export async function startForCall(t: TaskRecord, callId: string): Promise<numbe
   await repo.saveTask(row);
   put(row);
   return n;
+}
+
+/** Start a task the user asked for from a file (its `from`): those that ended before it there give way */
+export async function startFromFile(t: TaskRecord & Required<Pick<TaskRecord, 'from'>>): Promise<void> {
+  for (const x of tasksFrom(t.from.fileId)) if (x.from?.ended) await putAway(x.id);
+  await repo.saveTask(t);
+  put(t);
+}
+
+/** The user has seen how a task started from a file ended */
+export async function putAway(id: string): Promise<void> {
+  await repo.removeTask(id);
+  drop(new Set([id]));
 }
 
 /** The user, asked whether the model goes on from an ended task, said not now */
@@ -164,6 +180,13 @@ async function settle(t: TaskRecord, how: How, file?: Part): Promise<TaskRecord 
     await repo.saveTask(row);
     return row;
   }
+  if (t.from) {
+    // The user who stopped it knows
+    if (how.how === 'stopped') return void (await repo.removeTask(t.id));
+    const row: TaskRecord = { ...t, from: { ...t.from, ended } };
+    await repo.saveTask(row);
+    return row;
+  }
   const card = await repo.endTask(t, (m) => ({ ...m, ...runners.get(t.kind)?.card?.(t), parts: file ? [file] : [], task: { id: t.id, kind: t.kind, n: m.task?.n ?? 1, ended } }));
   // Not when it was dropped meanwhile
   if (card && conversations.peek().some((c) => c.id === t.conversationId)) showMessage(card);
@@ -181,7 +204,7 @@ async function end(t: TaskRecord, how: How, file?: Part) {
   }
   if (!rows.peek().has(t.id)) return;
   drop(new Set([t.id]), row);
-  touchConversation(t.conversationId);
+  if (t.conversationId) touchConversation(t.conversationId);
   if (how.how !== 'stopped') attend(t.conversationId, 'task');
 }
 
@@ -217,10 +240,12 @@ async function loadTasks() {
   // Again after an import, which brings none
   if (tasksLoaded.peek()) return;
   const known = new Set(conversations.peek().map((c) => c.id));
-  const stored = (await repo.listTasks()).filter((t) => !rows.peek().has(t.id) && known.has(t.conversationId));
+  const stored = (await repo.listTasks()).filter((t) => !rows.peek().has(t.id) && (!t.conversationId || known.has(t.conversationId)));
   const kept: TaskRecord[] = [];
   for (const t of stored) {
-    if (t.call?.ended || runners.get(t.kind)?.resumable(t) || (await getFile(t.fileId))) kept.push(t);
+    // Its file, which showed it, was deleted
+    if (t.from && !(await getFile(t.from.fileId))) await repo.removeTask(t.id);
+    else if (t.call?.ended || t.from?.ended || runners.get(t.kind)?.resumable(t) || (await getFile(t.fileId))) kept.push(t);
     else {
       const row = await settle(t, { how: 'lost' });
       if (row) kept.push(row);

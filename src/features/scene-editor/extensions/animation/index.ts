@@ -1,6 +1,6 @@
-// Animation: keys over time, a timeline under the view, and the scene shown at a frame (which Render draws). What is
-// here is what the command search and the menus list; the timeline and the code that animates load when the mode
-// first opens (timeline.tsx).
+// Animation: keys over time, a timeline under the view, the scene shown at a frame (which Render draws), and a video of it.
+// What is here is what the command search and the menus list; the timeline and the code that animates load when the
+// mode first opens (timeline.tsx).
 import type { Command, Editor, Extension } from '../../core/editor';
 import { EASES } from '../../../../lib/scene/model';
 import { ICONS } from '../../icons';
@@ -12,6 +12,7 @@ const inMode: Command['when'] = (e) => e.mode.value === 'animation';
 const timeline = async (e: Editor) => (await import('./timeline')).timelineOf(e);
 
 const commands: Command[] = [
+  { id: 'anim.video', title: () => t('cmd.video'), icon: 'video', menu: 'file', when: (e) => !!e.host.video && e.store.scene.value.roots.length > 0, run: (e) => (e.filming.value = true) },
   { id: 'anim.play', title: () => t('cmd.play'), icon: 'play', keys: ['space'], when: inMode, run: async (e) => (await timeline(e)).toggle() },
   { id: 'anim.key', title: () => t('cmd.key'), icon: ICONS.key, keys: ['i'], when: inMode, run: async (e) => (await timeline(e)).keySelection() },
   { id: 'anim.autoKey', title: () => t('cmd.autoKey'), when: inMode, on: (e) => e.store.autoKey.value, run: (e) => (e.store.autoKey.value = !e.store.autoKey.value) },

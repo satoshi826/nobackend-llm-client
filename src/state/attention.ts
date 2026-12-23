@@ -11,8 +11,8 @@ export function attentionOf(answer: Pick<MessageRecord, 'status' | 'meta'>): Att
   return answer.meta?.finishReason === 'limit' ? 'limit' : 'done';
 }
 
-let told: ((convId: string, what: Attention) => void) | undefined;
+let told: ((convId: string | undefined, what: Attention) => void) | undefined;
 export const onAttention = (f: typeof told) => void (told = f);
 
-/** Something in a conversation needs the user */
-export const attend = (convId: string, what: Attention) => told?.(convId, what);
+/** Something in a conversation (none: a task started from a file) needs the user */
+export const attend = (convId: string | undefined, what: Attention) => told?.(convId, what);

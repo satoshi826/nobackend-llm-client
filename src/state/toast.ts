@@ -1,7 +1,7 @@
 // What the app says for a moment, over whatever the screen shows: a toast, and the work it brings data back with
 import { signal } from '@preact/signals';
 
-/** settings: the settings tab where the user puts it right; shownIn: the conversation whose own messages say the same */
+/** settings: the settings tab where the user puts it right; shownIn: the conversation, or the file, whose own view says the same */
 export interface Toast {
   text: string;
   kind: 'info' | 'error';

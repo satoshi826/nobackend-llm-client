@@ -8,15 +8,9 @@
 import type { Command, CommandContext } from '../src/lib/shell/types';
 import { errno, resolvePath } from '../src/lib/shell/args';
 import { finiteOf, isOneOf, isRecord } from '../src/lib/parse';
-import { FPS_MAX, FRAMES_MAX, PICTURE_MAX, SAMPLES_MAX, type Drawn, type DrawnBy, type Shots, type VideoJob } from './shell-protocol';
+import { FPS_MAX, FRAMES_MAX, PICTURE_MAX, SAMPLES_MAX, VIDEO_SAMPLES, type Drawn, type DrawnBy, type Shots, type VideoJob } from './shell-protocol';
 
-/**
- * A video's samples a pixel and size, where nothing else is asked. Every frame has the same seed and its noise taken
- * out, so what stands still keeps its pixels. What is left of the noise changes a pixel by 0.5 of 255 from one frame to
- * the next in daylight with a camera that stands still, 1.5 with one that moves, and 3.7 in a room lit by a small lamp;
- * 64 samples make that 0.3, 1.2 and 3.5, for two to three times the time
- */
-const VIDEO_SAMPLES = 16;
+/** A video's size and frames a second, where nothing else is asked */
 const VIDEO_SIZE = [1280, 720] as const;
 const VIDEO_FPS = 24;
 

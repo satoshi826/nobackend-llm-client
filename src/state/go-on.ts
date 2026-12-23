@@ -86,7 +86,7 @@ let before = new Map<string, string>();
 effect(() => {
   const now = new Map<string, string>();
   for (const id of runs.value.keys()) now.set(`run ${id}`, id);
-  for (const x of activeTasks.value) now.set(`task ${x.id}`, x.conversationId);
+  for (const x of activeTasks.value) if (x.conversationId) now.set(`task ${x.id}`, x.conversationId);
   const ended = new Set([...before].flatMap(([key, id]) => (now.has(key) ? [] : [id])));
   before = now;
   untracked(() => {

@@ -74,9 +74,9 @@ export function Workspace({ editor, makeDrawer }: { editor: Editor; makeDrawer: 
 
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
-      // A layer over the workspace (the search, the render) takes its own keys; beside other things (a chat), only a
-      // key pressed in the workspace, or with nothing focused once it was last pressed, is its own
-      if (e.defaultPrevented || editor.searching.value || editor.rendering.value || !ours.current) return;
+      // A layer over the workspace (the search, the render, a video's choices) takes its own keys; beside other things (a
+      // chat), only a key pressed in the workspace, or with nothing focused once it was last pressed, is its own
+      if (e.defaultPrevented || editor.searching.value || editor.rendering.value || editor.filming.value || !ours.current) return;
       const c = editor.commandFor(e);
       if (!c || (typing(e) && !IN_FIELDS.has(c.id))) return;
       e.preventDefault();
@@ -230,6 +230,7 @@ function TopBar({ editor, narrow, field }: { editor: Editor; narrow: boolean; fi
   const [menu, setMenu] = useState(false);
   const anchor = useRef<HTMLDivElement>(null);
   const search = editor.command('search');
+  const video = editor.command('anim.video');
   const render = editor.command('render');
   const menuItems = editor.commands.filter((c) => c.menu === 'file' && editor.can(c));
   const adds = editor.commands.filter((c) => c.menu === 'add' && editor.can(c));
@@ -273,6 +274,12 @@ function TopBar({ editor, narrow, field }: { editor: Editor; narrow: boolean; fi
         ))}
       <CommandIconButton editor={editor} id="edit.undo" />
       <CommandIconButton editor={editor} id="edit.redo" />
+      {video && editor.can(video) && (editor.mode.value === 'animation' || store.scene.value.animation.clips.length > 0) && (
+        <Button size="dense" variant="outline" class="ml-1" title={tipOf(video)} aria-label={narrow ? video.title() : undefined} onClick={() => editor.run(video)}>
+          <CommandIcon icon={video.icon} class="size-4" />
+          {!narrow && video.title()}
+        </Button>
+      )}
       {render && editor.host.renderer && (
         <Button size="dense" variant="primary" class="ml-1" disabled={!editor.can(render)} title={tipOf(render)} aria-label={narrow ? render.title() : undefined} onClick={() => editor.run(render)}>
           <CommandIcon icon={render.icon} class="size-4" />

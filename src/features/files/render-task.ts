@@ -1,5 +1,6 @@
-// The task that makes a video of a scene's animation (the shell's render --frames … &): how it is kept, run and told. What
-// starts it and makes the video loads when a line uses the shell (state/render.ts).
+// The task that makes a video of a scene's animation (the shell's render --frames … &, and the scene editor's): how it is
+// kept, run and told. What starts it and makes the video loads when a line uses the shell, or the editor opens
+// (state/render.ts).
 import { formatBytes } from '../../lib/i18n';
 import { catalogFile } from '../../lib/db/catalog';
 import { userPath } from '../../lib/model-path';
@@ -11,9 +12,9 @@ export const RENDER_TASK = 'render';
 
 /** A video asked for; its scene is kept in memory only */
 export interface RenderTask {
-  /** The command */
-  title: string;
-  /** Where the video goes, from the conversation's working folder */
+  /** The command (none: the user asked for it in the editor) */
+  title?: string;
+  /** Where the video goes, from the conversation's working folder; of one asked for in the editor, its name */
   out: string;
   frames: number;
   fps: number;
@@ -43,7 +44,7 @@ registerTaskRunner(RENDER_TASK, {
     const r = card.render;
     const f = catalogFile(card.fileId);
     if (!f) return undefined;
-    const dir = workDirOf(card.conversationId);
+    const dir = workDirOf(card.conversationId ?? '');
     const about = [`${r.frames} frames`, `${Number((r.frames / r.fps).toFixed(1))} s`, `${r.width}×${r.height}`, formatBytes(f.bytes), ...(r.rasterized === undefined ? [] : [`rasterized, without shadows or refraction${r.rasterized && `: ${r.rasterized}`}`])];
     return { path: dir && isInside(f.path, dir) ? userPath(f.path) : `"${f.path}" of the Files tab, outside the working folder`, about: about.join(', ') };
   },

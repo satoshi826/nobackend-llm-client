@@ -141,8 +141,10 @@ const afterDrawingMs = (shots: Shots): number => 4000 + (400 * (shots.shots?.len
  * The path tracer's module, and the denoiser's that finishes its pictures (as it is: nothing in it is the page's to
  * resolve), where the browser gives a GPU to WebGPU: they are fetched only there
  */
-const tracerFiles = async (): Promise<{ tracer: string; denoiser: Blob } | undefined> =>
-  'gpu' in navigator && (await navigator.gpu.requestAdapter().catch(() => null)) ? { tracer: await pathtracerSource(), denoiser: await denoiserFile() } : undefined;
+const tracerFiles = async (): Promise<{ tracer: string; denoiser: Blob } | undefined> => ((await canTrace()) ? { tracer: await pathtracerSource(), denoiser: await denoiserFile() } : undefined);
+
+/** Whether the path tracer draws here, not three.js */
+export const canTrace = async (): Promise<boolean> => 'gpu' in navigator && !!(await navigator.gpu.requestAdapter().catch(() => null));
 
 /**
  * A scene drawn through its cameras called in `shots` (none: its first), each `width` × `height` px, as PNGs (the
@@ -206,6 +208,9 @@ export async function h264Of({ width, height, fps, from, to }: Pick<VideoJob, 'w
   return undefined;
 }
 
+/** What of a video's job draws it */
+export type VideoScene = Omit<VideoJob, 'title' | 'out' | 'still'>;
+
 /** Longer than any video takes: it ends when it is made, or stopped */
 const VIDEO_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -213,7 +218,7 @@ const VIDEO_MS = 7 * 24 * 60 * 60 * 1000;
  * A video of a scene's animation (the shell's render --frames), drawn as its shots are, frame by frame; made(n): n of
  * its frames are. Fails saying why, and once `signal` stops it
  */
-export async function sceneVideo(job: VideoJob, made: (n: number) => void, signal: AbortSignal): Promise<MadeVideo> {
+export async function sceneVideo(job: VideoScene, made: (n: number) => void, signal: AbortSignal): Promise<MadeVideo> {
   const h264 = await h264Of(job);
   if (!h264) throw new Error('this browser cannot make an H.264 video of that size');
   const { from, to, fps, samples, shot, clip } = job;
@@ -243,7 +248,7 @@ export async function sceneVideo(job: VideoJob, made: (n: number) => void, signa
 }
 
 /** The encoded video as the view told of it, taken only in its shape: its frames are all there, and fill `data` */
-export function parseVideo(text: string, data: Blob, { width, height, fps, from, to }: VideoJob): { encoded: EncodedVideo; poster?: Blob; rasterized?: string } | undefined {
+export function parseVideo(text: string, data: Blob, { width, height, fps, from, to }: VideoScene): { encoded: EncodedVideo; poster?: Blob; rasterized?: string } | undefined {
   let v: unknown;
   try {
     v = JSON.parse(text);

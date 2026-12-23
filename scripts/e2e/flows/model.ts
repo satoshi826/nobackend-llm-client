@@ -480,13 +480,13 @@ const POST = boxScene([['Post', [0, 0.5, 0], [1, 1, 1], 0], ['Sign', [2, 0, 0], 
   .replace('"name":"Post",', `"name":"Post","rotation":[0,${Math.SQRT1_2},0,${Math.SQRT1_2}],"children":[1],`);
 
 /** The room seen from a camera that goes round it by a quarter in five seconds */
-function flight(): string {
+function flight(seconds = 5): string {
   const scene = fieldsOf(JSON.parse(ROOM));
   const nodes = listOf(scene.nodes);
   const views = listOf(scene.bufferViews);
   const accessors = listOf(scene.accessors);
   const [halfSin, halfCos] = [Math.sin(Math.PI / 8), Math.cos(Math.PI / 8)];
-  const bin = Buffer.from(new Float32Array([0, 5, 0, 0, 0, 1, 0, halfSin * 2 * halfCos, 0, halfCos ** 2 - halfSin ** 2]).buffer);
+  const bin = Buffer.from(new Float32Array([0, seconds, 0, 0, 0, 1, 0, halfSin * 2 * halfCos, 0, halfCos ** 2 - halfSin ** 2]).buffer);
   return JSON.stringify({
     ...scene,
     scenes: [{ nodes: [...nodes.keys(), nodes.length + 1] }],
@@ -494,10 +494,96 @@ function flight(): string {
     nodes: [...nodes, { name: 'Camera', camera: 0, translation: [0, 1.6, 5], rotation: [-0.12, 0, 0, 0.993] }, { name: 'Rig', children: [nodes.length] }],
     buffers: [...listOf(scene.buffers), { byteLength: bin.length, uri: `data:application/octet-stream;base64,${bin.toString('base64')}` }],
     bufferViews: [...views, { buffer: 1, byteOffset: 0, byteLength: 8 }, { buffer: 1, byteOffset: 8, byteLength: 32 }],
-    accessors: [...accessors, { bufferView: views.length, componentType: 5126, count: 2, type: 'SCALAR', min: [0], max: [5] }, { bufferView: views.length + 1, componentType: 5126, count: 2, type: 'VEC4' }],
+    accessors: [...accessors, { bufferView: views.length, componentType: 5126, count: 2, type: 'SCALAR', min: [0], max: [seconds] }, { bufferView: views.length + 1, componentType: 5126, count: 2, type: 'VEC4' }],
     animations: [{ name: 'Flight', samplers: [{ input: accessors.length, output: accessors.length + 1 }], channels: [{ sampler: 0, target: { node: nodes.length + 1, path: 'rotation' } }] }]
   });
 }
+
+export const sceneExport: Flow = {
+  name: 'scene-export',
+  draws3d: true,
+  label:
+    "a scene that moves, opened in the editor: Export video says what it will be (size, stretch, time) → started, the scene's file shows how it goes, also with the editor closed, and the line above the input box once the file is closed → stopped, nothing is left → a shorter one is made: it opens from the scene, is a new file beside it, and the next message lists the file but tells the model of no task → put away",
+  async run({ page, url, a11y, shot }) {
+    await page.goto(url);
+    await addVenice(page);
+    // Long enough not to end before it is stopped
+    await send(page, `#call write_file ${JSON.stringify({ path: '/user/room/scene.gltf', content: flight(60) })}`);
+    await settled(page);
+    await unfoldChanges(page);
+    await latest(page).getByRole('button', { name: 'Open room/scene.gltf' }).click();
+    const pane = page.getByRole('complementary', { name: 'File' });
+    const edit = async () => {
+      await pane.getByRole('button', { name: 'Edit', exact: true }).click();
+      await pane.getByRole('application').waitFor({ timeout: 60_000 });
+    };
+    await edit();
+    const dialog = page.getByRole('dialog', { name: 'Export video' });
+    const ask = () => pane.getByRole('button', { name: 'Export video…' }).click();
+    const start = dialog.getByRole('button', { name: 'Export', exact: true });
+    await ask();
+    await dialog.getByText('960×720, 24 fps, 60 s').waitFor();
+    await shot('a video asked for', { phone: false });
+    if (!(await page.evaluate(async () => typeof VideoEncoder !== 'undefined' && (await VideoEncoder.isConfigSupported({ codec: 'avc1.42e028', width: 640, height: 480 })).supported))) {
+      await dialog.getByRole('alert').getByText("This browser can't make a video").waitFor();
+      if (await start.isEnabled()) throw new Error('A video this browser cannot make can be started');
+      return;
+    }
+    await a11y('a video asked for');
+    // Where the check ran, it went through a phone's width, which draws the editor anew without the dialog
+    if (await dialog.isVisible()) await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached' });
+    await ask();
+    await dialog.getByRole('tab', { name: '1080p' }).click();
+    await dialog.getByText('1440×1080, 24 fps, 60 s').waitFor();
+    await start.click();
+    await dialog.waitFor({ state: 'detached' });
+
+    // Under way with the editor closed, and with the pane closed too: said once, by the file where it is open
+    const running = pane.getByText('Make a video of a 3D scene');
+    await running.waitFor();
+    await a11y('a video under way');
+    await shot('a video under way');
+    await pane.getByRole('button', { name: 'Done editing' }).click();
+    await running.waitFor();
+    const line = page.getByRole('button', { expanded: false }).filter({ hasText: 'Making a video of a 3D scene' });
+    if (await line.count()) throw new Error('The line above the input box says what the open file says');
+    await pane.getByRole('button', { name: 'Close', exact: true }).click();
+    await line.waitFor();
+    await shot('a video under way, its scene closed');
+    await line.click();
+    await page.getByRole('dialog', { name: 'Running tasks' }).getByRole('button', { name: /^Show: / }).click();
+    await running.waitFor();
+    await line.waitFor({ state: 'detached' });
+    await pane.getByRole('button', { name: 'Stop', exact: true }).click();
+    await running.waitFor({ state: 'detached' });
+
+    await edit();
+    await ask();
+    await dialog.getByRole('tab', { name: '480p' }).click();
+    const last = dialog.getByLabel('Last frame');
+    await last.press('Enter');
+    await last.fill('7');
+    await last.press('Enter');
+    await dialog.getByText('640×480, 24 fps, 0.3 s').waitFor();
+    await start.click();
+    await pane.getByRole('button', { name: 'Play scene.mp4' }).click({ timeout: 120_000 });
+    await page.getByRole('dialog').getByText('scene.mp4').first().waitFor();
+    const made = page.getByRole('dialog').locator('video');
+    // (to its end: WebKit logs an error for a video closed while it still reads its file)
+    await until('the video to have played as asked for', () => made.evaluate((v) => v instanceof HTMLVideoElement && v.ended && v.videoWidth === 640 && v.videoHeight === 480 && Math.abs(v.duration - 8 / 24) < 0.05));
+    await page.keyboard.press('Escape');
+    await shot('a video made');
+    await a11y('a video made');
+    const asked = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('Thank you'));
+    await send(page, 'Thank you');
+    const told = JSON.stringify(sentMessages(await asked).at(-1)?.content);
+    // Its file is listed as any other in the working folder
+    if (!told.includes('scene.mp4') || /\bTask \d|ended after/.test(told)) throw new Error(`The model is told of a video the user made: ${told.slice(0, 800)}`);
+    await pane.getByRole('button', { name: 'Dismiss' }).click();
+    await running.waitFor({ state: 'detached' });
+  }
+};
 
 export const sceneVideo: Flow = {
   name: 'scene-video',

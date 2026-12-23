@@ -1,5 +1,6 @@
 import { Document, NodeIO } from '@gltf-transform/core';
 import { describe, expect, it } from 'vitest';
+import { EMPTY_SCENE } from '../../lib/scene/model';
 import { EditorStore } from './store';
 
 /** A store with one box in it, selected */
@@ -62,6 +63,21 @@ describe('EditorStore', () => {
     store.dropToFloor([id]);
     // Ten metres down in the world is a hundred in the parent's terms
     expect(store.state.objects[id]?.translation[1]).toBeCloseTo(-100, 4);
+  });
+
+  it('writes the clip shown alone for a video, with the camera the file does not have', async () => {
+    const { store, id } = await withBox();
+    const clip = (name: string, x: number) => ({ name, length: 2, tracks: [{ target: { object: id, path: 'translation' as const }, keys: [{ time: 0, value: [0, 0, 0], ease: 'linear' as const }, { time: 2, value: [x, 0, 0], ease: 'linear' as const }] }], others: [] });
+    store.update((s) => ({ ...s, animation: { ...s.animation, clips: [clip('A', 1), clip('A', 2)], active: 1 }, camera: EMPTY_SCENE.camera }));
+    const glb = (await store.saveClip()) ?? fail();
+    const root = (await new NodeIO().readBinary(new Uint8Array(await glb.arrayBuffer()))).getRoot();
+    expect(root.listAnimations().map((a) => a.listSamplers().map((s) => s.getOutput()?.getElement(1, [])))).toEqual([[[2, 0, 0]]]);
+    expect(root.listCameras().length).toBe(1);
+    // The file read back is the same way cut down to the clip
+    await store.open([new File([(await store.save()) ?? fail()], 'm.glb')]);
+    expect(store.state.animation.clips.length).toBe(2);
+    const again = (await store.saveClip()) ?? fail();
+    expect((await new NodeIO().readBinary(new Uint8Array(await again.arrayBuffer()))).getRoot().listAnimations().length).toBe(1);
   });
 
   it('sets the shot to the view, focused on what the view looks at', async () => {

@@ -1,19 +1,23 @@
-// Starting, making and storing the video a line of the shell asks for (render --frames … &), as a task (render-task.ts)
-import { storeBytes } from '../../../lib/db/files';
-import { catalogFile } from '../../../lib/db/catalog';
+// Starting, making and storing the video a line of the shell (render --frames … &) or the user, in the scene editor, asks
+// for, as a task (render-task.ts)
+import { storeBytes, type NewBytes } from '../../../lib/db/files';
+import { catalogFile, isTemporary } from '../../../lib/db/catalog';
 import { newId } from '../../../lib/db/repo';
 import type { Conversation, TaskRecord } from '../../../lib/db/schema';
 import { userPath } from '../../../lib/model-path';
 import { baseName, folderOf, isInside, pathKey } from '../../../lib/paths';
 import { messageOf } from '../../../lib/parse';
-import type { RunningTask, VideoJob } from '../../../lib/sandbox/shell';
-import { activeTasks, startForCall, stopTask, taskProgress, type TaskContext, type TaskResult } from '../../../state/tasks';
+import { VIDEO_SAMPLES, type RunningTask, type VideoJob } from '../../../lib/sandbox/shell';
+import type { VideoScene } from '../../../lib/sandbox/view-3d.on-use';
+import { activeTasks, startForCall, startFromFile, stopTask, taskProgress, type TaskContext, type TaskResult } from '../../../state/tasks';
 import { conversations } from '../../../state/conversations';
-import { RENDER_TASK } from '../render-task';
+import { showToast } from '../../../state/toast';
+import { t as text } from '../messages';
+import { RENDER_TASK, type RenderTask } from '../render-task';
 import { workDirOf } from './workdir';
 
 /** What each task that has not ended draws, by its id */
-const jobs = new Map<string, VideoJob>();
+const jobs = new Map<string, VideoScene>();
 
 const minutes = (ms: number) => (ms < 60_000 ? `${Math.round(ms / 1000)} s` : `${Math.floor(ms / 60_000)} min`);
 
@@ -56,24 +60,57 @@ async function start(job: VideoJob, callId: string, conv: Conversation, messageI
   if (same?.call) throw new Error(`Task ${same.call.n} ("${same.render?.title}") has not ended and writes ${job.out} already. Leave it to that one, write to another name, or stop it first (\`kill ${same.call.n}\`)`);
   const { h264Of } = await import('../../../lib/sandbox/view-3d.on-use');
   if (!(await h264Of(job))) throw new Error('This browser cannot make an H.264 video of that size: draw the frames as pictures instead, or tell the user');
-  const live = new Set(activeTasks.peek().map((t) => t.id));
-  for (const id of jobs.keys()) if (!live.has(id)) jobs.delete(id);
-  const t: TaskRecord = {
-    id: newId(),
-    kind: RENDER_TASK,
-    conversationId: conv.id,
-    messageId,
-    createdAt: Date.now(),
-    fileId: newId(),
-    render: { title: job.title, out: path.slice(dir.length), frames: job.to - job.from + 1, fps: job.fps, width: job.width, height: job.height }
-  };
-  jobs.set(t.id, job);
-  const n = await startForCall(t, callId);
+  const n = await startForCall({ ...taskOf(job, { title: job.title, out: path.slice(dir.length) }), conversationId: conv.id, messageId }, callId);
   const still = job.still.length ? ` Not played in it, though animated: ${job.still.join(', ')}.` : '';
   return `[Task ${n} started: ${job.title} (${job.to - job.from + 1} frames of ${job.width}×${job.height}). It goes on after this line, and after your answer ends. It writes ${job.out} when it ends; the file is not there until then. You are told here when it ends: do not wait for it or check on it. Do what does not need the file now, or end your answer. \`kill ${n}\` stops it.${still}]`;
 }
 
-/** Make a task's video and store it in the working folder: by its name, numbered where a file has it by then */
+/** The row of a new task, whose job is kept until it ends */
+function taskOf(job: VideoScene, o: Pick<RenderTask, 'title' | 'out'>): TaskRecord {
+  const live = new Set(activeTasks.peek().map((t) => t.id));
+  for (const id of jobs.keys()) if (!live.has(id)) jobs.delete(id);
+  const { from, to, fps, width, height } = job;
+  const t: TaskRecord = { id: newId(), kind: RENDER_TASK, createdAt: Date.now(), fileId: newId(), render: { ...o, frames: to - from + 1, fps, width, height } };
+  jobs.set(t.id, job);
+  return t;
+}
+
+/** How long a pixel of a frame took in the last video made here, in ms */
+let pixelMs: number | undefined;
+/** The same before one was made: on a fast laptop, by the path tracer and by three.js */
+const TRACED_MS = 1.5e-3;
+const RASTERIZED_MS = 1e-4;
+
+/** A video of a scene the user asks for: its size, and its frames */
+type AskedVideo = Pick<VideoScene, 'width' | 'height' | 'fps' | 'from' | 'to'>;
+
+/** What a video asked for in the editor comes to in this browser */
+export async function videoHere(v: AskedVideo): Promise<{ encodes: boolean; traced: boolean; ms: number }> {
+  const { canTrace, h264Of } = await import('../../../lib/sandbox/view-3d.on-use');
+  const [h264, traced] = await Promise.all([h264Of(v), canTrace()]);
+  return { encodes: !!h264, traced, ms: (v.to - v.from + 1) * v.width * v.height * (pixelMs ?? (traced ? TRACED_MS : RASTERIZED_MS)) };
+}
+
+/** Start a video of a scene open in the editor, into a new file beside it. glb: the scene as it is */
+export async function startVideo(fileId: string, glb: Blob, v: AskedVideo): Promise<void> {
+  const f = catalogFile(fileId);
+  if (!f) throw new Error('The scene was deleted');
+  const job: VideoScene = { path: 'scene.glb', files: { 'scene.glb': new Uint8Array(await glb.arrayBuffer()) }, ...v, samples: VIDEO_SAMPLES };
+  const task = taskOf(job, { out: baseName(f.path).replace(/\.[^.]+$/, '.mp4') });
+  await startFromFile({ ...task, from: { fileId: f.id }, ...(isTemporary(f.id) ? { conversationId: f.conversationId } : {}) });
+}
+
+/** Where a task's video goes: the working folder of its conversation, or beside the scene it was started from, wherever that is now */
+function placeOf(t: TaskRecord, out: string): { meta: Pick<NewBytes, 'conversationId' | 'messageId' | 'folder'>; temporary: boolean } {
+  if (t.from) {
+    const scene = catalogFile(t.from.fileId);
+    return { meta: { conversationId: scene?.conversationId, folder: folderOf(scene?.path ?? '') }, temporary: isTemporary(t.from.fileId) };
+  }
+  const { conversationId = '', messageId } = t;
+  return { meta: { conversationId, messageId, folder: workDirOf(conversationId) + folderOf(out) }, temporary: !!conversations.peek().find((x) => x.id === conversationId)?.temporary };
+}
+
+/** Make a task's video and store it in its folder: by its name, numbered where a file has it by then */
 export async function runRender(t: TaskRecord, c: TaskContext): Promise<TaskResult> {
   const r = t.render;
   if (!r) throw new Error('A render task without what it renders');
@@ -81,13 +118,28 @@ export async function runRender(t: TaskRecord, c: TaskContext): Promise<TaskResu
   if (catalogFile(t.fileId)) return { task: t, file: file() };
   const job = jobs.get(t.id);
   if (!job) throw new Error('Its scene is no longer kept');
+  // The scene's view says how it ended; elsewhere a toast does
+  const tell = (key: 'render.made' | 'render.notMade', kind: 'info' | 'error', name: string) => t.from && showToast(text(key, { name }), kind, { shownIn: t.from.fileId });
   try {
     const { sceneVideo } = await import('../../../lib/sandbox/view-3d.on-use');
-    const made = await sceneVideo(job, (n) => c.progress(n / r.frames), c.signal);
+    const began = Date.now();
+    const made = await sceneVideo(
+      job,
+      (n) => {
+        pixelMs = (Date.now() - began) / (n * r.width * r.height);
+        c.progress(n / r.frames);
+      },
+      c.signal
+    );
     c.signal.throwIfAborted();
     const task: TaskRecord = made.rasterized === undefined ? t : { ...t, render: { ...r, rasterized: made.rasterized } };
-    await storeBytes({ id: t.fileId, conversationId: t.conversationId, messageId: t.messageId, mime: 'video/mp4', origin: { kind: 'made' }, folder: workDirOf(t.conversationId) + folderOf(r.out), name: baseName(r.out) }, made.video, !!conversations.peek().find((x) => x.id === t.conversationId)?.temporary, made.poster);
+    const { meta, temporary } = placeOf(t, r.out);
+    await storeBytes({ id: t.fileId, ...meta, mime: 'video/mp4', origin: { kind: 'made' }, name: baseName(r.out) }, made.video, temporary, made.poster);
+    tell('render.made', 'info', file().name);
     return { task, file: file() };
+  } catch (e) {
+    if (!c.signal.aborted) tell('render.notMade', 'error', baseName(r.out));
+    throw e;
   } finally {
     jobs.delete(t.id);
   }

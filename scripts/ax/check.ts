@@ -7,8 +7,8 @@
 // With --record, adds the run to scripts/ax/results/<date>-<commit>.md (one row per scenario and model, the tester's
 // notes under it), next to the last results file's rows for the same scenario and model.
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { loadSession, ROOT, runInApp, type Session } from './call/app.ts';
 import { runOf, SCENARIOS } from './scenarios.ts';
 
@@ -75,7 +75,16 @@ function record(model: string) {
   const day = new Date().toLocaleDateString('sv');
   const file = `${day}-${commit}.md`;
   mkdirSync(RESULTS, { recursive: true });
-  const last = readdirSync(RESULTS).filter((f) => /^\d{4}-\d{2}-\d{2}-\w+\.md$/.test(f) && f !== file).sort().at(-1);
+  // A name tells the day only: the last is the one that came into the history last, or was written since
+  const added = new Map(git('log', '--reverse', '--diff-filter=A', '--no-renames', '--format=%ct', '--name-only', '--', RESULTS).split(/\n(?=\d+\n)/).flatMap((c) => {
+    const [time, ...files] = c.split('\n').filter(Boolean);
+    return files.map((f) => [basename(f), Number(time) * 1000] as const);
+  }));
+  const timeOf = (f: string) => added.get(f) ?? statSync(join(RESULTS, f)).mtimeMs;
+  const last = readdirSync(RESULTS)
+    .filter((f) => /^\d{4}-\d{2}-\d{2}-\w+\.md$/.test(f) && f !== file)
+    .sort((x, y) => timeOf(x) - timeOf(y) || (x < y ? -1 : 1))
+    .at(-1);
   const path = join(RESULTS, file);
   const dirty = git('status', '--porcelain', '--', '.', ':(exclude)scripts/ax/results') !== '';
   const doc = existsSync(path)

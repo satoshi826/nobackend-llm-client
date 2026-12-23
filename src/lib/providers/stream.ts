@@ -55,6 +55,11 @@ export class Blocks {
   private count = 0;
   private open: { kind: 'text' | 'reasoning'; index: number } | undefined;
 
+  /** No block started yet */
+  get empty(): boolean {
+    return this.count === 0;
+  }
+
   /** A piece of text or reasoning: in the open block when it is of its kind, else in a new one */
   *add(kind: 'text' | 'reasoning', text: string): Generator<ProviderEvent> {
     if (!text) return;

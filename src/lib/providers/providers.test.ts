@@ -35,9 +35,12 @@ async function collect<T>(it: AsyncIterable<T>): Promise<T[]> {
 /** The events of one type, typed as that member of the union */
 const ofType = <K extends ProviderEvent['type']>(evs: ProviderEvent[], type: K) => evs.filter((e): e is ProviderEvent & { type: K } => e.type === type);
 
+/** Each event's data */
+const dataOf = async (chunks: string[]) => (await collect(parseSSE(streamOf(chunks)))).map((e) => e.data);
+
 describe('parseSSE', () => {
   it('handles events split across chunk boundaries, CRLF and comments', async () => {
-    const msgs = await collect(parseSSE(streamOf(['data: {"a"', ':1}\r\n\r\n: keep-alive\n\nda', 'ta: [DONE]\n\n'])));
+    const msgs = await dataOf(['data: {"a"', ':1}\r\n\r\n: keep-alive\n\nda', 'ta: [DONE]\n\n']);
     expect(msgs).toEqual(['{"a":1}', '[DONE]']);
   });
   it('does not break multibyte characters that are split', async () => {
@@ -50,18 +53,21 @@ describe('parseSSE', () => {
       }
     });
     const msgs = await collect(parseSSE(s));
-    expect(msgs[0]).toBe('こんにちは');
+    expect(msgs[0]?.data).toBe('こんにちは');
   });
   it('emits the last data even without a trailing blank line', async () => {
-    const msgs = await collect(parseSSE(streamOf(['data: x'])));
+    const msgs = await dataOf(['data: x']);
     expect(msgs[0]).toBe('x');
   });
-  it('reads only data fields, and joins multi-line data with newlines', async () => {
-    expect(await collect(parseSSE(streamOf(['event: delta\nid: 7\ndata: a\ndata:b\n\nevent: ping\n\ndata: c\n\n'])))).toEqual(['a\nb', 'c']);
+  it("reads only an event's name and its data, joining multi-line data with newlines", async () => {
+    expect(await collect(parseSSE(streamOf(['event: delta\nid: 7\ndata: a\ndata:b\n\nevent: ping\n\ndata: c\n\n'])))).toEqual([
+      { event: 'delta', data: 'a\nb' },
+      { event: '', data: 'c' }
+    ]);
   });
   it('accepts bare CR line endings, and a CR at the end of a chunk followed by LF counts as one break', async () => {
-    expect(await collect(parseSSE(streamOf(['data: a\r\rdata: b\r\r'])))).toEqual(['a', 'b']);
-    expect(await collect(parseSSE(streamOf(['data: a\r', '\ndata: b\r\n\r\n'])))).toEqual(['a\nb']);
+    expect(await dataOf(['data: a\r\rdata: b\r\r'])).toEqual(['a', 'b']);
+    expect(await dataOf(['data: a\r', '\ndata: b\r\n\r\n'])).toEqual(['a\nb']);
   });
 });
 
@@ -158,6 +164,25 @@ describe('openAICompatibleAdapter.chat', () => {
     const or = fakeTransport([sse({ error: { code: 429, message: 'Rate limited', metadata: { error_type: 'rate_limit_exceeded' } }, choices: [{ index: 0, delta: { content: '' }, finish_reason: 'error' }] })]);
     const orEvs = await collect(openAICompatibleAdapter.chat(cfg, venicePreset, cred, { model: 'm', messages: [], signal: new AbortController().signal }, or));
     expect(orEvs.at(-1)).toMatchObject({ type: 'error', error: { kind: 'rate-limit', status: 429 } });
+  });
+
+  it('takes an event named error as one, whatever its data', async () => {
+    const run = (body: string[]) => collect(openAICompatibleAdapter.chat(cfg, venicePreset, cred, { model: 'm', messages: [], signal: new AbortController().signal }, fakeTransport(body)));
+    // LM Studio, for input longer than the context it loaded the model with: HTTP 200, then a bare JSON string
+    const said =
+      'Trying to keep the first 6012 tokens when context the overflows. However, the model is loaded with context length of only 4096 tokens, which is not enough. Try to load the model with a larger context length, or provide a shorter input';
+    expect((await run([`event: error\ndata: ${JSON.stringify(said)}\n\n`])).at(-1)).toMatchObject({ type: 'error', error: { kind: 'context-length', detail: said } });
+    expect((await run(['event: error\ndata: The model crashed\n\n'])).at(-1)).toMatchObject({ type: 'error', error: { kind: 'server', detail: 'The model crashed' } });
+    expect((await run([`event: error\n${sse({ message: 'Too many requests', code: 'rate_limit' })}`])).at(-1)).toMatchObject({ type: 'error', error: { kind: 'rate-limit', detail: 'Too many requests' } });
+    // An error body of the API's own is read as it is
+    expect((await run([`event: error\n${sse({ error: { message: 'Busy', code: 'overloaded' } })}`])).at(-1)).toMatchObject({ type: 'error', error: { kind: 'overloaded', detail: 'Busy' } });
+  });
+
+  it('says so when the stream ends with neither an answer nor why it ended, and leaves an answer the model ended empty', async () => {
+    const run = (body: string[]) => collect(openAICompatibleAdapter.chat(cfg, venicePreset, cred, { model: 'm', messages: [], signal: new AbortController().signal }, fakeTransport(body)));
+    expect((await run(['data: [DONE]\n\n'])).at(-1)).toEqual({ type: 'error', error: { kind: 'server', message: tp('stream.emptyBody') } });
+    expect((await run([sse({ choices: [{ delta: {}, finish_reason: 'stop' }] })])).at(-1)).toEqual({ type: 'done', reason: 'stop' });
+    expect((await run([sse({ choices: [{ delta: { content: 'a' } }] })])).at(-1)).toEqual({ type: 'done', reason: 'stop' });
   });
 
   it('gives a key vault network failure the app text and the provider’s CORS hint', async () => {

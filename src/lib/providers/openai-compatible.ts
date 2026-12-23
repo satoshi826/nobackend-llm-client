@@ -17,6 +17,7 @@ import type {
 import { Blocks, parseArgs, streamAnswer } from './stream';
 import { ThinkSplitter } from './think-splitter';
 import { classifyError, ProviderFailure } from './errors';
+import { t as tp } from './messages';
 import { send } from './send';
 import { fieldsOf, isRecord, listOf, numberOf, stringOf } from '../parse';
 
@@ -262,7 +263,7 @@ type Chunk =
 
 function parseChunk(raw: unknown): Chunk {
   const c = fieldsOf(raw);
-  if (c.error) {
+  if (c.error || c.type === 'error') {
     // Sent after the answer started (OpenRouter, NanoGPT, LiteLLM): the status, when given, is in the error's code or status
     const e = fieldsOf(c.error);
     return { type: 'error', status: numberOf(e.code) ?? numberOf(e.status) };
@@ -304,7 +305,7 @@ function streamChat(cfg: ProviderConfig, preset: ProviderPreset, auth: AuthRef |
   async function* read(data: AsyncIterable<unknown>, res: Response): AsyncGenerator<ProviderEvent> {
     if (preset.readHeaders) yield* preset.readHeaders(res.headers);
     const seenSources = new Set<string>();
-    let finish: ProviderEvent = { type: 'done', reason: 'stop' };
+    let finish: ProviderEvent | undefined;
     // The tier that served the answer, as the response says (priced lower when it was flex)
     let tier: string | undefined;
     for await (const raw of data) {
@@ -328,7 +329,8 @@ function streamChat(cfg: ProviderConfig, preset: ProviderPreset, auth: AuthRef |
         };
     }
     yield* state.closeAll();
-    yield finish;
+    // A stream that ends with neither an answer nor why it ended: the server failed without saying so
+    yield finish ?? (state.empty ? { type: 'error', error: { kind: 'server', message: tp('stream.emptyBody') } } : { type: 'done', reason: 'stop' });
   }
 }
 
@@ -345,6 +347,11 @@ class StreamState {
   private splitter = new ThinkSplitter();
   /** The calls by their number in the stream */
   private tools = new Map<number, { index: number; args: string }>();
+
+  /** Nothing of an answer came: no text, no reasoning, no call */
+  get empty(): boolean {
+    return this.blocks.empty;
+  }
 
   *content(delta: string): Generator<ProviderEvent> {
     for (const seg of this.splitter.push(delta)) yield* this.blocks.add(seg.kind, seg.text);

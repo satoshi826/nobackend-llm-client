@@ -16,6 +16,7 @@ import { PYODIDE_VERSION } from '../../../../sandbox/shell-protocol';
 import { Code } from '../../../components/Markdown';
 import { t } from '../messages';
 import { isRecord } from '../../../lib/parse';
+import { scriptName } from '../logic';
 
 const Files = ({ children }: { children: ComponentChildren }) => <ul class="divide-y divide-line rounded-xl border border-line bg-glass">{children}</ul>;
 
@@ -71,17 +72,6 @@ export function FileChange({ c }: { c: PlannedChange }) {
 }
 
 const isNode = (s: CodeScript) => s.argv[0] === 'node';
-/**
- * What a python3, node or blender command runs, named: its file, the code given with -c or -e, the script on stdin, or
- * a module of Python's own; blender with no script, by its command
- */
-function scriptName(s: CodeScript): string {
-  const [command = ''] = s.argv;
-  if (s.kind === 'code') return s.text ? t('shell.codeGiven', { flag: isNode(s) ? 'node -e' : command === 'blender' ? 'blender --python-expr' : `${command} -c` }) : s.argv.join(' ');
-  if (s.kind === 'stdin') return t('shell.stdin', { command });
-  if (s.text !== undefined) return s.path ?? '';
-  return s.path ? t('shell.noText', { path: s.path }) : t('shell.module', { name: s.argv.join(' ') });
-}
 
 /**
  * On bash's approval card: every change its command line makes, each as the file tools show one, and the scripts its

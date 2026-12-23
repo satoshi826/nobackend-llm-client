@@ -13,13 +13,10 @@ import { showsWorkDir, WorkDirControl } from './components/WorkDir';
 import { FilesPanel } from './components/FilesPanel';
 import { AnswerChanges, ChangesButton, FileLink, FileToolDetail, UserAttachments } from './components/Message';
 import { selectFilesTab, siteQuestions, uploadFiles } from './state';
-import { settings } from '../../state/settings';
-import { pendingApprovals } from '../../state/approvals';
 import { pendingQuestions } from '../../state/questions';
-import { sentences } from '../../components/messages';
-import { ASK_USER, BASH, DELETE_FILES, EDIT_FILE, FILE_TOOL_NAMES, fileToolLabel, parseFileToolDetails, parseShellDetails, PREVIEW_PAGE, RUN_CODE, WRITE_FILE } from './tools';
+import { ASK_USER, BASH, DELETE_FILES, FILE_TOOL_NAMES, fileToolLabel, parseFileToolDetails, parseShellDetails, RUN_CODE } from './tools';
+import { approvalNote } from './logic';
 import { PlannedFiles } from './components/PlannedChange';
-import { skillOfPath } from '../../lib/model-path';
 import { ShellRun } from './components/ShellRun';
 import { CodeBlockOutput } from './components/RunOutput';
 import { RENDER_TASK } from './render-task';
@@ -27,8 +24,6 @@ import { formatNumber } from '../../lib/i18n';
 import { t } from './messages';
 import { fieldsOf, listOf, stringOf } from '../../lib/parse';
 
-/** The file tools that change files: their approval cards show the change planned */
-const CHANGES = new Set([WRITE_FILE, EDIT_FILE]);
 /** A line's status once it ended: its exit code, when not 0 */
 const exitStatus = (p: ToolPart) => {
   const code = parseShellDetails(p.uiDetails)?.code;
@@ -60,13 +55,7 @@ registerToolView({
   summary: (p) => parseFileToolDetails(p.uiDetails)?.name ?? stringOf(fieldsOf(p.input).path) ?? '',
   doneStatus: (p) => (p.name === 'read_file' ? t('tool.readDone') : undefined),
   waitingStatus: siteWaiting,
-  // A change to a skill reaches every conversation that uses it; a page tried reaches what the sandbox's network does
-  approvalNote: (p) => {
-    const network = settings.value.sandboxNetwork;
-    if (p.name === PREVIEW_PAGE) return network === 'none' ? '' : t(`tool.previewNetwork.${network}`);
-    const skill = CHANGES.has(p.name) ? skillOfPath(stringOf(fieldsOf(p.input).path) ?? '') : undefined;
-    return skill ? t('plan.skillNote', { skill }) : '';
-  },
+  approvalNote,
   Plan: PlannedFiles,
   Detail: FileToolDetail
 });
@@ -77,15 +66,7 @@ registerToolView({
   label: () => t('shell.label'),
   icon: 'code',
   summary: (p) => stringOf(fieldsOf(p.input).command),
-  // A line that runs code reaches what the sandbox's network does, and asks as RUN_CODE says (its plan says so), or only
-  // to install Python; one whose only asks are deletes asks as deleting files does
-  approvalNote: (p) => {
-    const pending = pendingApprovals.value[p.toolCallId];
-    const network = t(`shell.network.${settings.value.sandboxNetwork}`);
-    if (pending?.toolName === RUN_CODE) return sentences(network, t('shell.codeNote'));
-    if (pending?.toolName === DELETE_FILES) return t('shell.deleteNote');
-    return fieldsOf(pending?.plan).installsPython === true ? network : '';
-  },
+  approvalNote,
   Plan: PlannedFiles,
   doneStatus: exitStatus,
   waitingStatus: siteWaiting,

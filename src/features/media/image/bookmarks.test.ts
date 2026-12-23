@@ -10,8 +10,7 @@ import { keyInfos } from '../../../state/keys';
 import { EMPTY_KEY_STATUS } from '../../../lib/keys/accounts';
 import { contributedTools, permissionOf } from '../../../state/tool-registry';
 import type { ModelInfo } from '../../../lib/providers/types';
-import type { ToolPart } from '../../../components/extensions';
-import { imageToolNote } from '../components/ToolPlan';
+import { imageCallInWords, imageToolNote } from './planned';
 import { loadRuntime } from '../lazy';
 import { loadImageModels, namedImageModel, setDefaultImageModel } from './models';
 import { toolParams } from './tool-run';
@@ -99,10 +98,13 @@ describe('the model a generate_image call names', () => {
     await setImageDefaults({ providerId: '', model: '' });
   });
 
-  it('is what the approval card and the request are for', () => {
-    const note = (name?: string) => imageToolNote(fake<ToolPart>({ input: { prompt: 'a cat', ...(name ? { model: name } : {}) } }));
+  it('is what the approval card and the request are for', async () => {
+    const note = (name?: string) => imageToolNote(conv, { prompt: 'a cat', ...(name ? { model: name } : {}) });
     expect(note()).toMatch(/^The prompt is sent to Flux .*\$0\.010\.$/);
     expect(note('both [venice]')).toMatch(/^The prompt is sent to Both .*\$0\.50*\. Asked because it is neither/);
+    const said = await imageCallInWords(conv, { prompt: 'a cat', model: 'both [venice]' });
+    expect(said.note).toBe(note('both [venice]'));
+    expect(said.rows.map((r) => `${r.label}: ${r.value}`)).toEqual(['Model: Both（Venice）', 'Prompt: a cat', 'Aspect ratio / resolution: 1:1']);
     expect(toolParams(namedImageModel(conv, 'wai'), { prompt: '1girl' })).toMatchObject({ providerId: 'venice', model: 'wai', prompt: '1girl' });
   });
 });

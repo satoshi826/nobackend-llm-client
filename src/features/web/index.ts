@@ -1,7 +1,7 @@
 // The web feature: searching (the chat provider's own search, or the Tavily tool) and reading pages (fetch_url).
 // On by default; turned off in Settings → Web (no per-conversation switch).
 // Importing this module registers what shows them with the core through extension points, and their logic (logic.ts).
-import './logic';
+import { searchNote } from './logic';
 import { registerConnectionFeature, registerSettingsTab, registerToolView } from '../../components/extensions';
 import { getPreset } from '../../lib/providers/registry';
 import { providerById } from '../../state/models';
@@ -19,7 +19,7 @@ registerToolView({
     key: 'query',
     label: () => t('card.queryField')
   },
-  approvalNote: () => t('card.searchNote'),
+  approvalNote: searchNote,
   doneStatus: (p) => {
     const n = searchResultsOf(p.uiDetails).length;
     return t(n === 1 ? 'card.resultsOne' : 'card.resultsMany', { n });

@@ -1,14 +1,14 @@
 // The generate_image tool's card: the full request (before it runs and after) and the images. What a call will send is
 // worked out by the media views' chunk (ToolPlan.tsx); what was sent is stored on the card
 import type { ToolPart } from '../../../components/extensions';
-import { Bone, Disclosure, cx } from '../../../components/ui';
+import { Bone, Disclosure } from '../../../components/ui';
 import { MediaGrid } from '../../../components/media/Thumb';
 import { formatUsd } from '../../../lib/i18n';
 import { RequestReferences } from './Answer';
 import { lazyPart } from '../lazy-views';
 import type { ImageToolRequest } from '../image/tool';
-import { parseImageToolDetails } from '../image/tool-details';
-import { extrasText, t } from '../image/messages';
+import { parseImageToolDetails, requestRows } from '../image/tool-details';
+import { t } from '../image/messages';
 
 const PlannedRequest = lazyPart(
   (m) => m.PlannedRequest,
@@ -25,21 +25,16 @@ const PlannedRequest = lazyPart(
  */
 export function RequestDetails({ req, planned, open, maxReferences }: { req: ImageToolRequest & { model: string }; planned?: boolean; open?: boolean; maxReferences?: number }) {
   const cost = req.costUsd === undefined ? t('detail.costUnknown') : req.costEstimated ? t('detail.costEstimated', { cost: formatUsd(req.costUsd) }) : t('detail.costReported', { cost: formatUsd(req.costUsd) });
-  const row = (label: string, value: string | undefined, pre = false) =>
-    value ? (
-      <div class="grid gap-0.5 sm:grid-cols-[8rem_1fr] sm:gap-2">
-        <dt class="text-muted">{label}</dt>
-        <dd class={cx('min-w-0 text-ink', pre && 'whitespace-pre-wrap break-words')}>{value}</dd>
-      </div>
-    ) : null;
+  const row = (label: string, value: string) => (
+    <div key={label} class="grid gap-0.5 sm:grid-cols-[8rem_1fr] sm:gap-2">
+      <dt class="text-muted">{label}</dt>
+      <dd class="min-w-0 break-words whitespace-pre-wrap text-ink">{value}</dd>
+    </div>
+  );
   return (
     <Disclosure class="border-t border-line px-3 py-2" defaultOpen={open} summary={`${t('detail.title')} · ${req.model} · ${cost}`}>
       <dl class="mt-2 space-y-1.5">
-        {row(t('detail.model'), `${req.model}（${req.provider}）`)}
-        {row(t('detail.prompt'), req.prompt, true)}
-        {row(t('detail.negative'), req.negativePrompt, true)}
-        {row(t('detail.size'), [req.aspectRatio, req.resolution].filter(Boolean).join(' / ') || req.size)}
-        {row(t('extra.group'), extrasText(req.extra))}
+        {requestRows(req).map((r) => row(r.label, r.value))}
         {!!req.references?.length && (
           <div class="grid gap-0.5 sm:grid-cols-[8rem_1fr] sm:gap-2">
             <dt class="text-muted">{t('detail.references')}</dt>

@@ -1,6 +1,8 @@
-// What a generate_image call keeps on its card, read back from a stored message (or one a backup brought in).
+// What a generate_image call keeps on its card, read back from a stored message (or one a backup brought in), and its
+// request in words
 import { finiteOf, isRecord, stringOf, stringsOf } from '../../../lib/parse';
 import { parseImageExtras, parseImageReferences } from '../records';
+import { extrasText, t } from './messages';
 import type { ImageSizes, ImageToolDetails, ImageToolRequest } from './tool';
 
 
@@ -41,3 +43,13 @@ export function parseImageToolDetails(x: unknown): ImageToolDetails {
     request: parseRequest(x.request)
   };
 }
+
+/** What a request sends, row by row (without its images) */
+export const requestRows = (req: ImageToolRequest & { model: string }): { label: string; value: string }[] =>
+  [
+    { label: t('detail.model'), value: `${req.model}（${req.provider}）` },
+    { label: t('detail.prompt'), value: req.prompt },
+    { label: t('detail.negative'), value: req.negativePrompt },
+    { label: t('detail.size'), value: [req.aspectRatio, req.resolution].filter(Boolean).join(' / ') || req.size },
+    { label: t('extra.group'), value: extrasText(req.extra) }
+  ].flatMap(({ label, value }) => (value ? [{ label, value }] : []));

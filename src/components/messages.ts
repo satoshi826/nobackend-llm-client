@@ -1,5 +1,7 @@
 // UI text of the core components (src/components/*.tsx, src/App.tsx)
-import { defineMessages, getLang } from '../lib/i18n';
+import { defineMessages } from '../lib/i18n';
+
+export { sentences } from '../lib/i18n';
 
 export const t = defineMessages(
   {
@@ -952,9 +954,4 @@ export const t = defineMessages(
 export function around(template: string, name: string): [string, string] {
   const i = template.indexOf(`{${name}}`);
   return i < 0 ? [template, ''] : [template.slice(0, i), template.slice(i + name.length + 2)];
-}
-
-/** Join whole sentences the way the language does (a space in English, nothing in Japanese and Chinese) */
-export function sentences(...xs: (string | false | null | undefined)[]): string {
-  return xs.filter(Boolean).join(getLang() === 'en' ? ' ' : '');
 }

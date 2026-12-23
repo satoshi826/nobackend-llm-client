@@ -5,7 +5,8 @@ export { VideoModel, VideoNotice, VideoOptions, VideoStart } from './components/
 export { ReferenceButton } from './components/References';
 export { tagKeys } from './components/TagSuggestions';
 export { ImageSettings } from './components/Settings';
-export { imageToolNote, PlannedRequest } from './components/ToolPlan';
+export { PlannedRequest } from './components/ToolPlan';
+export { imageToolNote } from './image/planned';
 export { editModelFor } from './image/mode';
 export { editProviderFor } from './image/models';
 export { modeReady as imageModeReady, editImage, editParams, imageAction, regenerateImage, retryWithSuggestion, reuseImageSettings, sendImagePrompt } from './image/requests';

@@ -15,6 +15,7 @@ import {
   registerUserMessageExtra
 } from '../../components/extensions';
 import { SettingsPanelPlaceholder } from '../../components/placeholders';
+import { currentConv } from '../../state/screen/open';
 import { registerDownloadTransform, registerPromptSource } from '../../state/screen/media';
 import { imageEntry, MediaAbove, MediaChips, mediaKeys, mediaMode } from './components/Composer';
 import { ImageAnswer, ImageFooter, ReplyImages, UserMediaRequest, VideoAnswer, VideoFooter } from './components/Answer';
@@ -58,7 +59,7 @@ registerToolView({
   icon: 'image',
   editableField: { key: 'prompt', label: () => ti('tool.promptField') },
   // The views load as the request is made (lazy-views.ts), so they are here by the time the call asks
-  approvalNote: (p) => views.value?.imageToolNote(p) ?? '',
+  approvalNote: (p) => views.value?.imageToolNote(currentConv.value, p.input) ?? '',
   doneStatus: (p) => imageCount(parseImageToolDetails(p.uiDetails).fileIds?.length ?? 0),
   Detail: ImageToolDetail
 });

@@ -20,6 +20,9 @@ export const imageChoices = async (conv: Conversation) => (await loadRuntime()).
 export const loadImagePrice = async (m: ImageModelInfo) => (await loadRuntime()).loadPrice(m);
 export const loadedImageModels = async () => (await loadRuntime()).loadedImageModels();
 export const loadedVideoModels = async () => (await loadRuntime()).loadedVideoModels();
+export { GENERATE_IMAGE } from './image/tool';
+/** What a generate_image call that waits for the user will send */
+export const imageCallInWords = async (conv: Conversation, input: unknown) => (await loadRuntime()).imageCallInWords(conv, input);
 export type { ImageModelInfo };
 export type { VideoModelInfo } from './video/providers/types';
 

@@ -159,3 +159,8 @@ export function formatChanged(ts: number): string {
 export function formatList(items: string[]): string {
   return formatter(listFormats, undefined, (loc) => new Intl.ListFormat(loc, { style: 'short', type: 'conjunction' })).format(items);
 }
+
+/** Join whole sentences the way the language does (a space in English, nothing in Japanese and Chinese) */
+export function sentences(...xs: (string | false | null | undefined)[]): string {
+  return xs.filter(Boolean).join(getLang() === 'en' ? ' ' : '');
+}

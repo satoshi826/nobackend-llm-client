@@ -109,6 +109,26 @@ describe('a video started by a line', () => {
     expect(await app.told()).toEqual(['The user stopped task 3 ("render scene.glb --frames all -o 3.mp4"). It wrote no file. Do not start it again unless the user asks.']);
   });
 
+  it('starts no second one for a file that one going or waiting writes, until that one is stopped or has ended', async () => {
+    const app = await open();
+    await app.shell().start(job('fly.mp4'), 'call');
+    await app.shell().start(job('next.mp4'), 'call');
+    const refused = (n: number, out: string, by: string) =>
+      `[Not started: render scene.glb --frames all -o ${out}. Task ${n} ("render scene.glb --frames all -o ${by}") has not ended and writes /user/film/${out} already. Leave it to that one, write to another name, or stop it first (\`kill ${n}\`).]`;
+    expect(await app.shell().start(job('fly.mp4'), 'call')).toBe(refused(1, 'fly.mp4', 'fly.mp4'));
+    expect(await app.shell().start(job('Next.mp4'), 'call')).toBe(refused(2, 'Next.mp4', 'next.mp4'));
+    expect(await app.shell().start(job('sub/fly.mp4'), 'call')).toContain('Task 3 started');
+    // `kill 1; render … -o fly.mp4 &`
+    const line = app.shell();
+    await line.stop(1);
+    expect(await line.start(job('fly.mp4'), 'call')).toContain('Task 4 started');
+    await app.ended(1, 'stopped');
+    await app.asked(2);
+    made.asked[1]!.end(film());
+    await app.ended(2, 'done');
+    expect(await app.shell().start(job('next.mp4'), 'call')).toContain('Task 5 started');
+  });
+
   it('replaces no file made meanwhile, and says why one failed', async () => {
     const app = await open();
     await app.shell().start(job('fly.mp4'), 'call');

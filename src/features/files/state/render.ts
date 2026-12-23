@@ -4,7 +4,7 @@ import { catalogFile } from '../../../lib/db/catalog';
 import { newId } from '../../../lib/db/repo';
 import type { Conversation, TaskRecord } from '../../../lib/db/schema';
 import { userPath } from '../../../lib/model-path';
-import { baseName, folderOf, isInside } from '../../../lib/paths';
+import { baseName, folderOf, isInside, pathKey } from '../../../lib/paths';
 import { messageOf } from '../../../lib/parse';
 import type { RunningTask, VideoJob } from '../../../lib/sandbox/shell';
 import { activeTasks, startForCall, stopTask, taskProgress, type TaskContext, type TaskResult } from '../../../state/tasks';
@@ -26,11 +26,13 @@ const stateOf = (t: TaskRecord) => {
 /** A conversation's tasks as its model's line lists, starts and stops them. messageId: the answer the line is of */
 export function renderTasks(conv: Conversation, messageId: string) {
   const own = () => activeTasks.peek().filter((t) => t.conversationId === conv.id && t.call);
+  /** Those it stopped here, which may take a moment to end */
+  const stopped = new Set<string>();
   return {
     running: (): RunningTask[] => own().map((t) => ({ n: t.call?.n ?? 0, state: stateOf(t), title: t.render?.title ?? '' })),
     async start(job: VideoJob, callId: string): Promise<string> {
       try {
-        return await start(job, callId, conv, messageId);
+        return await start(job, callId, conv, messageId, own().filter((t) => !stopped.has(t.id)));
       } catch (e) {
         return `[Not started: ${job.title}. ${messageOf(e)}.]`;
       }
@@ -38,16 +40,20 @@ export function renderTasks(conv: Conversation, messageId: string) {
     async stop(n: number): Promise<string> {
       const t = own().find((x) => x.call?.n === n);
       if (!t) return `[Task ${n} had ended already.]`;
+      stopped.add(t.id);
       await stopTask(t.id, true);
       return `[Task ${n} stopped. It wrote no file.]`;
     }
   };
 }
 
-async function start(job: VideoJob, callId: string, conv: Conversation, messageId: string): Promise<string> {
+/** beside: the tasks its calls started that go on or wait */
+async function start(job: VideoJob, callId: string, conv: Conversation, messageId: string, beside: readonly TaskRecord[]): Promise<string> {
   const dir = workDirOf(conv.id);
   const path = job.out.replace(/^\/user\//, '');
   if (!dir || path === job.out || !isInside(path, dir)) throw new Error(`A task writes in the working folder only${dir && ` (${userPath(dir)})`}`);
+  const same = beside.find((t) => t.render && pathKey(t.render.out) === pathKey(path.slice(dir.length)));
+  if (same?.call) throw new Error(`Task ${same.call.n} ("${same.render?.title}") has not ended and writes ${job.out} already. Leave it to that one, write to another name, or stop it first (\`kill ${same.call.n}\`)`);
   const { h264Of } = await import('../../../lib/sandbox/view-3d.on-use');
   if (!(await h264Of(job))) throw new Error('This browser cannot make an H.264 video of that size: draw the frames as pictures instead, or tell the user');
   const live = new Set(activeTasks.peek().map((t) => t.id));

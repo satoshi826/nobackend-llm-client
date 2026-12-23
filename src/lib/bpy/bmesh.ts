@@ -440,14 +440,15 @@ function outermost(bm: BMesh, island: BMFace[], cent: Vec3): { face?: BMFace; fa
 
 /**
  * The normal of a face at one of its corners, on the side the face's own normal is; the face's own at a corner with no
- * angle. Its own is the one last computed, as in Blender: from before a script moved the vertices, or none on a new face
+ * angle. Its own is the one last computed, as in Blender: from before a script moved the vertices, or none on a new
+ * face, which then has the one its winding gives
  */
 function cornerNormal(f: BMFace, v: BMVert): Vec3 {
   const i = f.verts.indexOf(v);
   const n = f.verts.length;
   const co = (k: number): Vec3 => f.verts[k % n]?.co ?? v.co;
   const c = cross(sub(co(i + 1), v.co), sub(co(i + n - 1), v.co));
-  if (length(c) < 1e-12) return f.normal;
+  if (length(c) < 1e-12) return length(f.normal) ? f.normal : polygonNormal(f.verts.map((w) => w.co));
   return scale(c, (dot(c, f.normal) < 0 ? -1 : 1) / length(c));
 }
 

@@ -24,21 +24,24 @@ export class TriTree {
   constructor(me: MeshData) {
     for (let f = 0; f < me.faceCount; f++) {
       const ls = triangulate(me, f);
-      this.loops.push(...ls);
+      for (const l of ls) this.loops.push(l);
       for (let i = 0; i < ls.length; i += 3) this.faceOf.push(f);
     }
     const n = this.faceOf.length;
-    this.co = Float64Array.from(this.loops.flatMap((l) => me.vert(at(me.loopVert, l))));
-    this.order = Int32Array.from({ length: n }, (_, i) => i);
+    this.co = new Float64Array(n * 9);
+    this.loops.forEach((l, i) => this.co.set(me.vert(at(me.loopVert, l)), i * 3));
+    this.order = new Int32Array(n).map((_, i) => i);
     this.boxes = new Float64Array(6 * boxCount(n));
-    const middle = Float64Array.from({ length: n * 3 }, (_, i) => {
-      const [t, k] = [Math.floor(i / 3) * 9, i % 3];
-      return at(this.co, t + k) + at(this.co, t + 3 + k) + at(this.co, t + 6 + k);
-    });
-    if (n) this.build(0, 0, n, middle);
+    const middle = new Float64Array(n * 3);
+    for (let i = 0; i < n * 9; i++) {
+      const m = Math.floor(i / 9) * 3 + (i % 3);
+      middle[m] = (middle[m] ?? 0) + (this.co[i] ?? 0);
+    }
+    if (n) this.build(0, 0, n, middle, 0);
   }
 
-  private build(box: number, from: number, to: number, middle: Float64Array): void {
+  /** Fills a box and those in it; above is the axis the box around it was halved along, which orders the triangles of a last box */
+  private build(box: number, from: number, to: number, middle: Float64Array, above: number): void {
     const b = box * 6;
     this.boxes.fill(Infinity, b, b + 3).fill(-Infinity, b + 3, b + 6);
     for (let i = from; i < to; i++) for (let k = 0; k < 9; k++) {
@@ -47,13 +50,39 @@ export class TriTree {
       if (x < (this.boxes[lo] ?? 0)) this.boxes[lo] = x;
       if (x > (this.boxes[lo + 3] ?? 0)) this.boxes[lo + 3] = x;
     }
-    if (to - from <= LEAF) return;
+    if (to - from <= LEAF) {
+      this.order.subarray(from, to).sort((x, y) => (middle[x * 3 + above] ?? 0) - (middle[y * 3 + above] ?? 0) || x - y);
+      return;
+    }
     const wide = [0, 1, 2].map((k) => at(this.boxes, b + 3 + k) - at(this.boxes, b + k));
     const axis = wide.indexOf(Math.max(...wide));
-    this.order.subarray(from, to).sort((x, y) => (middle[x * 3 + axis] ?? 0) - (middle[y * 3 + axis] ?? 0) || x - y);
     const half = (from + to) >> 1;
-    this.build(box * 2 + 1, from, half, middle);
-    this.build(box * 2 + 2, half, to, middle);
+    this.halve(from, to - 1, half, middle, axis);
+    this.build(box * 2 + 1, from, half, middle, axis);
+    this.build(box * 2 + 2, half, to, middle, axis);
+  }
+
+  /** Moves the triangles of a part of the order so that those before half come before the others along the axis (Hoare's selection) */
+  private halve(from: number, to: number, half: number, middle: Float64Array, axis: number): void {
+    const { order } = this;
+    while (from < to) {
+      const pivot = order[(from + to) >> 1] ?? 0;
+      const mid = middle[pivot * 3 + axis] ?? 0;
+      /** Below 0 where the triangle comes before the pivot, above 0 where after */
+      const side = (tri: number) => (middle[tri * 3 + axis] ?? 0) - mid || tri - pivot;
+      let [i, j] = [from, to];
+      while (i <= j) {
+        while (side(order[i] ?? 0) < 0) i++;
+        while (side(order[j] ?? 0) > 0) j--;
+        if (i > j) break;
+        const x = order[i] ?? 0;
+        order[i++] = order[j] ?? 0;
+        order[j--] = x;
+      }
+      if (half <= j) to = j;
+      else if (half >= i) from = i;
+      else return;
+    }
   }
 
   /** Runs over the triangles in the boxes nearer than what is found: far says how far a box is, take a triangle's distance */
@@ -65,17 +94,12 @@ export class TriTree {
         return;
       }
       const half = (from + to) >> 1;
-      const [a, b] = [box * 2 + 1, box * 2 + 2];
-      const [da, db] = [far(a), far(b)];
-      const first = () => da <= best && visit(a, from, half);
-      const second = () => db <= best && visit(b, half, to);
-      if (da <= db) {
-        first();
-        second();
-      } else {
-        second();
-        first();
-      }
+      const a = far(box * 2 + 1);
+      const b = far(box * 2 + 2);
+      // The nearer one first
+      if (a <= b && a <= best) visit(box * 2 + 1, from, half);
+      if (b <= best) visit(box * 2 + 2, half, to);
+      if (!(a <= b) && a <= best) visit(box * 2 + 1, from, half);
     };
     if (this.order.length) visit(0, 0, this.order.length);
   }
@@ -116,23 +140,32 @@ export class TriTree {
     const [a, b, c] = t;
     const n = cross(sub(b, a), sub(c, a));
     const l = dot(n, n);
-    const parts: Vec3 = [dot(cross(sub(c, b), sub(p, b)), n) / l, dot(cross(sub(a, c), sub(p, c)), n) / l, dot(cross(sub(b, a), sub(p, a)), n) / l];
-    if (l > 0 && parts.every((x) => x >= 0)) return { parts, far: Math.abs(dot(sub(p, a), n)) / Math.sqrt(l) };
+    /** How much of the point across from a side is the third corner's: twice the triangle on that side, along the normal */
+    const part = (u: Vec3, v: Vec3): number => {
+      const [ex, ey, ez] = [v[0] - u[0], v[1] - u[1], v[2] - u[2]];
+      const [x, y, z] = [p[0] - u[0], p[1] - u[1], p[2] - u[2]];
+      return ((ey * z - ez * y) * n[0] + (ez * x - ex * z) * n[1] + (ex * y - ey * x) * n[2]) / l;
+    };
+    const parts: Vec3 = [part(b, c), part(c, a), part(a, b)];
+    if (l > 0 && parts[0] >= 0 && parts[1] >= 0 && parts[2] >= 0) return { parts, far: Math.abs(dot(sub(p, a), n)) / Math.sqrt(l) };
     // On one of its sides
-    let best = { parts, far: Infinity };
-    for (const i of [0, 1, 2]) {
+    let side = -1;
+    let along = 0;
+    let least = Infinity;
+    for (let i = 0; i < 3; i++) {
       const [u, v] = [t[i] ?? a, t[(i + 1) % 3] ?? a];
-      const e = sub(v, u);
-      const s = Math.max(0, Math.min(1, dot(sub(p, u), e) / (dot(e, e) || 1)));
-      const away = sub(p, [u[0] + e[0] * s, u[1] + e[1] * s, u[2] + e[2] * s]);
-      const far = Math.sqrt(dot(away, away));
-      if (far >= best.far) continue;
-      const on: Vec3 = [0, 0, 0];
-      on[i] = 1 - s;
-      on[(i + 1) % 3] = s;
-      best = { parts: on, far };
+      const [ex, ey, ez] = [v[0] - u[0], v[1] - u[1], v[2] - u[2]];
+      const s = Math.max(0, Math.min(1, ((p[0] - u[0]) * ex + (p[1] - u[1]) * ey + (p[2] - u[2]) * ez) / (ex * ex + ey * ey + ez * ez || 1)));
+      const [x, y, z] = [p[0] - (u[0] + ex * s), p[1] - (u[1] + ey * s), p[2] - (u[2] + ez * s)];
+      const far = Math.sqrt(x * x + y * y + z * z);
+      if (far >= least) continue;
+      [side, along, least] = [i, s, far];
     }
-    return best;
+    if (side < 0) return { parts, far: least };
+    const on: Vec3 = [0, 0, 0];
+    on[side] = 1 - along;
+    on[(side + 1) % 3] = along;
+    return { parts: on, far: least };
   }
 
   /** How far along the line through p a triangle is, ahead (positive) or behind: the nearest; Infinity when there is none */
@@ -149,7 +182,8 @@ export class TriTree {
     const found = { tri: -1, far: Infinity };
     this.search(
       (box) => {
-        let [from, to] = [least, most];
+        let from = least;
+        let to = most;
         for (let k = 0; k < 3; k++) {
           const lo = (this.boxes[box * 6 + k] ?? 0) - TIE;
           const hi = (this.boxes[box * 6 + 3 + k] ?? 0) + TIE;

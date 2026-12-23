@@ -28,8 +28,10 @@ export function voxelRemesh(me: MeshData, { size, volume, attributes }: { size: 
 function transfer(me: MeshData, tree: TriTree, out: MeshData): void {
   const spots = me.uvLayers.length || me.colors.length || me.groups.length ? Array.from({ length: out.vertCount }, (_, v) => tree.nearest(out.vert(v))) : [];
   /** Values mixed at a spot: n for each of the mesh's vertices or corners, as index says for a corner of its triangle */
-  const mixed = (values: number[], n: number, spot: Spot, index: (loop: number) => number): number[] =>
-    Array.from({ length: n }, (_, k) => [0, 1, 2].reduce((sum, i) => sum + at(values, index(at(tree.loops, spot.tri * 3 + i)) * n + k) * at(spot.parts, i), 0));
+  const mixed = (values: number[], n: number, spot: Spot, index: (loop: number) => number): number[] => {
+    const [a = 0, b = 0, c = 0] = [0, 1, 2].map((i) => index(at(tree.loops, spot.tri * 3 + i)) * n);
+    return Array.from({ length: n }, (_, k) => 0 + at(values, a + k) * spot.parts[0] + at(values, b + k) * spot.parts[1] + at(values, c + k) * spot.parts[2]);
+  };
   const vertex = (l: number): number => at(me.loopVert, l);
   const corner = (l: number): number => l;
   const ofCorners = (values: number[], n: number): number[] => {

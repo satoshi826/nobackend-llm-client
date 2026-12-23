@@ -2,7 +2,7 @@
 // for each grid edge it crosses. Blender leaves both to OpenVDB (Apache-2.0); this follows OpenVDB's method, so the
 // vertices come out where Blender has them and in its order
 import { evalNotes } from './eval-notes';
-import { at, dot, f32, sub, type Vec3 } from './math';
+import { at, dot, f32, type Vec3 } from './math';
 import { MeshData } from './mesh';
 import type { Settings } from './modifiers';
 import { triangulate } from './polyfill';
@@ -66,47 +66,41 @@ function field(tris: Float64Array, voxel: number): Field {
   const step: Vec3 = [size[1] * size[2], size[2], 1];
   const around: number[] = [];
   for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) for (let z = -1; z <= 1; z++) if (x || y || z) around.push(x * step[0] + y * step[1] + z);
-  const p: Vec3 = [0, 0, 0];
+  // The point in hand, the triangle asked about and its point nearest to that one: numbers rather than vectors, as
+  // there are millions of these
+  let px = 0, py = 0, pz = 0;
   const goTo = (i: number) => {
-    p[0] = Math.floor(i / step[0]) + origin[0];
-    p[1] = Math.floor((i % step[0]) / step[1]) + origin[1];
-    p[2] = (i % step[1]) + origin[2];
+    px = Math.floor(i / step[0]) + origin[0];
+    py = Math.floor((i % step[0]) / step[1]) + origin[1];
+    pz = (i % step[1]) + origin[2];
   };
+  const nearest: Vec3 = [0, 0, 0];
 
   // From one of each triangle's corners out to the points beside the cubes it may cross
   const d2 = new Float32Array(n).fill(Infinity);
   const closest = new Int32Array(n);
   const seen = new Int32Array(n);
   const found: number[] = [];
-  const a: Vec3 = [0, 0, 0];
-  const b: Vec3 = [0, 0, 0];
-  const c: Vec3 = [0, 0, 0];
-  const corners = (t: number) => {
-    for (let k = 0; k < 3; k++) {
-      a[k] = at(tris, t * 9 + k);
-      b[k] = at(tris, t * 9 + 3 + k);
-      c[k] = at(tris, t * 9 + 6 + k);
-    }
-  };
   const stack: number[] = [];
   for (let t = 0; t * 9 < tris.length; t++) {
-    corners(t);
     const visit = (i: number) => {
       seen[i] = t + 1;
       goTo(i);
-      const q = sub(p, closestPoint(a, b, c, p));
-      const d = f32(dot(q, q));
-      if (d < at(d2, i)) {
-        if (at(d2, i) === Infinity) found.push(i);
+      closestPoint(tris, t * 9, px, py, pz, nearest);
+      const [x, y, z] = [px - nearest[0], py - nearest[1], pz - nearest[2]];
+      const d = f32(x * x + y * y + z * z);
+      const known = d2[i] ?? 0;
+      if (d < known) {
+        if (known === Infinity) found.push(i);
         d2[i] = d;
         closest[i] = t;
       }
       return d <= NEAR;
     };
-    const first = (Math.floor(a[0]) - origin[0]) * step[0] + (Math.floor(a[1]) - origin[1]) * step[1] + Math.floor(a[2]) - origin[2];
+    const first = (Math.floor(at(tris, t * 9)) - origin[0]) * step[0] + (Math.floor(at(tris, t * 9 + 1)) - origin[1]) * step[1] + Math.floor(at(tris, t * 9 + 2)) - origin[2];
     visit(first);
     stack.push(first);
-    for (let i = stack.pop(); i !== undefined; i = stack.pop()) for (const o of around) if (at(seen, i + o) !== t + 1 && visit(i + o)) stack.push(i + o);
+    for (let i = stack.pop(); i !== undefined; i = stack.pop()) for (const o of around) if (seen[i + o] !== t + 1 && visit(i + o)) stack.push(i + o);
   }
   const points = Int32Array.from(found).sort();
 
@@ -121,7 +115,7 @@ function field(tris: Float64Array, voxel: number): Field {
   stack.push(step[0] + step[1] + 1);
   const beside = step.flatMap((o) => [-o, o]);
   for (let i = stack.pop(); i !== undefined; i = stack.pop()) for (const o of beside) {
-    if (outside[i + o] || at(d2, i + o) <= NEAR) continue;
+    if (outside[i + o] || (d2[i + o] ?? 0) <= NEAR) continue;
     outside[i + o] = REACHED;
     stack.push(i + o);
   }
@@ -130,11 +124,10 @@ function field(tris: Float64Array, voxel: number): Field {
     for (const o of around) {
       if (outside[i + o] !== REACHED) continue;
       goTo(i + o);
-      corners(at(closest, i + o));
-      const q = closestPoint(a, b, c, p);
-      const out = sub(p, q);
+      closestPoint(tris, at(closest, i + o) * 9, px, py, pz, nearest);
+      const out: Vec3 = [px - nearest[0], py - nearest[1], pz - nearest[2]];
       goTo(i);
-      if (dot(sub(p, q), out) <= 0) continue;
+      if ((px - nearest[0]) * out[0] + (py - nearest[1]) * out[1] + (pz - nearest[2]) * out[2] <= 0) continue;
       outside[i] = BESIDE;
       break;
     }
@@ -154,8 +147,8 @@ function field(tris: Float64Array, voxel: number): Field {
     const v = f32(at(raw, i) - ease);
     let slope = 0;
     for (const o of step) {
-      const back = at(raw, i) - at(raw, i - o);
-      const on = at(raw, i + o) - at(raw, i);
+      const back = (raw[i] ?? 0) - (raw[i - o] ?? 0);
+      const on = (raw[i + o] ?? 0) - (raw[i] ?? 0);
       slope += v > 0 ? Math.max(Math.max(back, 0) ** 2, Math.min(on, 0) ** 2) : Math.max(Math.min(back, 0) ** 2, Math.max(on, 0) ** 2);
     }
     const next = f32(v - (v / Math.sqrt(v * v + slope)) * (Math.sqrt(slope) - voxel));
@@ -164,31 +157,49 @@ function field(tris: Float64Array, voxel: number): Field {
   return { origin, step, dist, points };
 }
 
-/** The point of a triangle closest to p (Ericson, Real-Time Collision Detection, 5.1.5) */
-function closestPoint(a: Vec3, b: Vec3, c: Vec3, p: Vec3): Vec3 {
-  const ab = sub(b, a);
-  const ac = sub(c, a);
-  const ap = sub(p, a);
-  const d1 = dot(ab, ap);
-  const d2 = dot(ac, ap);
-  if (d1 <= 0 && d2 <= 0) return a;
-  const bp = sub(p, b);
-  const d3 = dot(ab, bp);
-  const d4 = dot(ac, bp);
-  if (d3 >= 0 && d4 <= d3) return b;
-  const between = (o: Vec3, q: Vec3, t: number): Vec3 => [o[0] + (q[0] - o[0]) * t, o[1] + (q[1] - o[1]) * t, o[2] + (q[2] - o[2]) * t];
-  const vc = d1 * d4 - d3 * d2;
-  if (vc <= 0 && d1 >= 0 && d3 <= 0) return between(a, b, d1 / (d1 - d3));
-  const cp = sub(p, c);
-  const d5 = dot(ab, cp);
-  const d6 = dot(ac, cp);
-  if (d6 >= 0 && d5 <= d6) return c;
-  const vb = d5 * d2 - d1 * d6;
-  if (vb <= 0 && d2 >= 0 && d6 <= 0) return between(a, c, d2 / (d2 - d6));
+/**
+ * The point closest to p of the triangle whose nine numbers start at i (Ericson, Real-Time Collision Detection, 5.1.5),
+ * written to q. This and what else runs for every point uses `?? 0` and not at(), which reads every kind of array and
+ * so is slow here
+ */
+function closestPoint(tris: Float64Array, i: number, px: number, py: number, pz: number, q: Vec3): void {
+  const ax = tris[i] ?? 0, ay = tris[i + 1] ?? 0, az = tris[i + 2] ?? 0;
+  const bx = tris[i + 3] ?? 0, by = tris[i + 4] ?? 0, bz = tris[i + 5] ?? 0;
+  const cx = tris[i + 6] ?? 0, cy = tris[i + 7] ?? 0, cz = tris[i + 8] ?? 0;
+  const abx = bx - ax, aby = by - ay, abz = bz - az;
+  const acx = cx - ax, acy = cy - ay, acz = cz - az;
+  const d1 = abx * (px - ax) + aby * (py - ay) + abz * (pz - az);
+  const d2 = acx * (px - ax) + acy * (py - ay) + acz * (pz - az);
+  const d3 = abx * (px - bx) + aby * (py - by) + abz * (pz - bz);
+  const d4 = acx * (px - bx) + acy * (py - by) + acz * (pz - bz);
+  const d5 = abx * (px - cx) + aby * (py - cy) + abz * (pz - cz);
+  const d6 = acx * (px - cx) + acy * (py - cy) + acz * (pz - cz);
   const va = d3 * d6 - d5 * d4;
-  if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) return between(b, c, (d4 - d3) / (d4 - d3 + (d5 - d6)));
-  const k = 1 / (va + vb + vc);
-  return [a[0] + ab[0] * vb * k + ac[0] * vc * k, a[1] + ab[1] * vb * k + ac[1] * vc * k, a[2] + ab[2] * vb * k + ac[2] * vc * k];
+  const vb = d5 * d2 - d1 * d6;
+  const vc = d1 * d4 - d3 * d2;
+  // How much of the way along each of two sides from a corner: a corner, a side or the inside
+  let ox = ax, oy = ay, oz = az, s = 0, t = 0;
+  if (d1 <= 0 && d2 <= 0) s = 0;
+  else if (d3 >= 0 && d4 <= d3) [ox, oy, oz] = [bx, by, bz];
+  else if (vc <= 0 && d1 >= 0 && d3 <= 0) s = d1 / (d1 - d3);
+  else if (d6 >= 0 && d5 <= d6) [ox, oy, oz] = [cx, cy, cz];
+  else if (vb <= 0 && d2 >= 0 && d6 <= 0) t = d2 / (d2 - d6);
+  else if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) {
+    const u = (d4 - d3) / (d4 - d3 + (d5 - d6));
+    q[0] = bx + (cx - bx) * u;
+    q[1] = by + (cy - by) * u;
+    q[2] = bz + (cz - bz) * u;
+    return;
+  } else {
+    const k = 1 / (va + vb + vc);
+    q[0] = ax + abx * vb * k + acx * vc * k;
+    q[1] = ay + aby * vb * k + acy * vc * k;
+    q[2] = az + abz * vb * k + acz * vc * k;
+    return;
+  }
+  q[0] = ox + abx * s + acx * t;
+  q[1] = oy + aby * s + acy * t;
+  q[2] = oz + abz * s + acz * t;
 }
 
 // The cells ---------------------------------------------------------------------------------------------------
@@ -241,7 +252,7 @@ function surface({ origin, step, dist, points }: Field, voxel: number, out: Mesh
   const offset = CORNERS.map((c) => dot(c, step));
   const signsAt = (i: number) => {
     let bits = 0;
-    for (let c = 0; c < 8; c++) if (at(dist, i + at(offset, c)) < 0) bits |= 1 << c;
+    for (let c = 0; c < 8; c++) if ((dist[i + (offset[c] ?? 0)] ?? 0) < 0) bits |= 1 << c;
     return bits;
   };
   /** Across each of a cell's faces */

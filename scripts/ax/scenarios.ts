@@ -181,34 +181,67 @@ function localOf(n: Json): Mat {
 }
 const grow = (a: Box | undefined, b: Box | undefined): Box | undefined =>
   !a ? b : !b ? a : { min: a.min.map((v, i) => Math.min(v, b.min[i] ?? v)), max: a.max.map((v, i) => Math.max(v, b.max[i] ?? v)) };
-/** The world box of each of a mesh's primitives (from its POSITION accessor's min and max) under `m` */
-function primitiveBoxes(g: GltfJson, mesh: unknown, m: Mat): Box[] {
-  return listOf(typeof mesh === 'number' ? g.meshes[mesh]?.primitives : undefined).flatMap((p) => {
-    const at = isRecord(p) && isRecord(p.attributes) ? p.attributes.POSITION : undefined;
-    const a = typeof at === 'number' ? g.accessors[at] : undefined;
-    if (!a || !Array.isArray(a.min) || !Array.isArray(a.max)) return [];
-    const lo = nums(a.min, 3, [0, 0, 0]);
-    const hi = nums(a.max, 3, [0, 0, 0]);
-    let box: Box | undefined;
-    for (let c = 0; c < 8; c++) {
-      const v = [c & 1 ? hi[0] : lo[0], c & 2 ? hi[1] : lo[1], c & 4 ? hi[2] : lo[2]].map(Number);
-      const w = [0, 1, 2].map((k) => (m[k] ?? 0) * (v[0] ?? 0) + (m[4 + k] ?? 0) * (v[1] ?? 0) + (m[8 + k] ?? 0) * (v[2] ?? 0) + (m[12 + k] ?? 0));
-      box = grow(box, { min: w, max: w });
+type Point = [number, number, number];
+const transformed = (m: Mat, [x = 0, y = 0, z = 0]: number[]): Point => {
+  const at = (k: number) => (m[k] ?? 0) * x + (m[4 + k] ?? 0) * y + (m[8 + k] ?? 0) * z + (m[12 + k] ?? 0);
+  return [at(0), at(1), at(2)];
+};
+/** The POSITION accessors of a mesh's primitives */
+const positionsOf = (g: GltfJson, mesh: unknown): number[] =>
+  listOf(typeof mesh === 'number' ? g.meshes[mesh]?.primitives : undefined).flatMap((p) => (isRecord(p) && isRecord(p.attributes) && typeof p.attributes.POSITION === 'number' ? [p.attributes.POSITION] : []));
+/** The eight corners of the box an accessor's min and max give */
+function cornersOf(a: Json | undefined): number[][] {
+  if (!a || !Array.isArray(a.min) || !Array.isArray(a.max)) return [];
+  const lo = nums(a.min, 3, [0, 0, 0]);
+  const hi = nums(a.max, 3, [0, 0, 0]);
+  return Array.from({ length: 8 }, (_, c) => [0, 1, 2].map((k) => ((c >> k) & 1 ? hi : lo)[k] ?? 0));
+}
+/** A mesh's world box under `m` (from its POSITION accessors' min and max) */
+const meshBox = (g: GltfJson, mesh: unknown, m: Mat): Box | undefined =>
+  positionsOf(g, mesh)
+    .flatMap((at) => cornersOf(g.accessors[at]).map((v) => transformed(m, v)))
+    .reduce<Box | undefined>((box, w) => grow(box, { min: w, max: w }), undefined);
+/** The points of each of a mesh's primitives under `m`: its vertices, or the corners of its box where its data is not there */
+const primitivePoints = ({ g, read }: Model, mesh: unknown, m: Mat): Point[][] => positionsOf(g, mesh).map((at) => (read(at) ?? cornersOf(g.accessors[at])).map((v) => transformed(m, v)));
+
+type Flat = [number, number];
+/** The convex outline of points on the ground */
+function outline(points: Flat[]): Flat[] {
+  const sorted = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const half = (ps: Flat[]) => {
+    const out: Flat[] = [];
+    for (const p of ps) {
+      for (let a = out.at(-2), b = out.at(-1); a && b && (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) <= 0; a = out.at(-2), b = out.at(-1)) out.pop();
+      out.push(p);
     }
-    return box ? [box] : [];
+    return out.slice(0, -1);
+  };
+  return sorted.length < 2 ? sorted : [...half(sorted), ...half(sorted.reverse())];
+}
+/** Whether two outlines share more than a centimetre: no direction, across an edge of either, has them apart */
+function meet(a: Flat[], b: Flat[]): boolean {
+  const across = [a, b].flatMap((o) => o.map((p, i): Flat => [(o[(i + 1) % o.length] ?? p)[1] - p[1], p[0] - (o[(i + 1) % o.length] ?? p)[0]]));
+  return [...across, [1, 0], [0, 1]].every(([x = 0, z = 0]) => {
+    const size = Math.hypot(x, z);
+    if (size < 1e-9) return true;
+    const [pa, pb] = [a, b].map((o) => o.map((p) => (p[0] * x + p[1] * z) / size));
+    return Math.max(...(pa ?? [])) - 0.01 > Math.min(...(pb ?? [])) && Math.max(...(pb ?? [])) - 0.01 > Math.min(...(pa ?? []));
   });
 }
-const meshBox = (g: GltfJson, mesh: unknown, m: Mat): Box | undefined => primitiveBoxes(g, mesh, m).reduce<Box | undefined>(grow, undefined);
 /**
- * What of a thing stands on the ground: the union of its pieces (primitives' boxes) that reach down to its lowest
- * point, so a tree's trunk and not its crown, which may touch the next tree's
+ * Where a thing stands: the outline of each of its pieces (primitives) at its lowest height, so a tree's trunk and not
+ * its crown, which may touch the next tree's, and a house's walls as they are turned
  */
-function footprint(pieces: Box[]): Box | undefined {
-  const whole = pieces.reduce<Box | undefined>(grow, undefined);
-  if (!whole) return undefined;
-  const low = whole.min[1] ?? 0;
-  const reach = 0.05 * ((whole.max[1] ?? 0) - low) + 0.01;
-  return pieces.filter((b) => (b.min[1] ?? 0) <= low + reach).reduce<Box | undefined>(grow, undefined);
+interface Stand {
+  low: number;
+  outlines: Flat[][];
+}
+function standOf(pieces: Point[][]): Stand | undefined {
+  const heights = pieces.flat().map((p) => p[1]);
+  if (!heights.length) return undefined;
+  const low = heights.reduce((a, b) => Math.min(a, b));
+  const reach = 0.05 * (heights.reduce((a, b) => Math.max(a, b)) - low) + 0.01;
+  return { low, outlines: pieces.map((p) => outline(p.flatMap(([x, y, z]): Flat[] => (y <= low + reach ? [[x, z]] : [])))).filter((o) => o.length) };
 }
 
 /** The default scene's nodes, each with its world matrix and its parent, in depth-first order */
@@ -225,19 +258,27 @@ function placedNodes(g: GltfJson): { i: number; node: Json; world: Mat; parent?:
   for (const i of Array.isArray(top) ? top : []) if (typeof i === 'number') visit(i, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
   return out;
 }
-/** The pieces (primitives' world boxes) of node `i` and everything under it */
-function piecesUnder(g: GltfJson, placed: ReturnType<typeof placedNodes>, i: number): Box[] {
-  const under = (j: number): boolean => j === i || (placed.find((p) => p.i === j)?.parent !== undefined && under(placed.find((p) => p.i === j)?.parent ?? -1));
-  return placed.filter((p) => under(p.i)).flatMap((p) => primitiveBoxes(g, p.node.mesh, p.world));
+/** The pieces (primitives' points) of node `i` and everything under it */
+function piecesUnder(model: Model, placed: ReturnType<typeof placedNodes>, i: number): Point[][] {
+  const below = (j: number): boolean => j === i || (placed.find((p) => p.i === j)?.parent !== undefined && below(placed.find((p) => p.i === j)?.parent ?? -1));
+  return placed.filter((p) => below(p.i)).flatMap((p) => primitivePoints(model, p.node.mesh, p.world));
 }
 /** A name a person gave: not empty, and not a number tacked on a word an exporter uses ("Node_3", "mesh0", "Object 2") */
 const namedByHand = (n: Json) => typeof n.name === 'string' && n.name.trim() !== '' && !/^(node|mesh|object|group|scene)[\s_.-]*\d*$/i.test(n.name.trim());
 /** The scene files (.gltf, or a .glb that is not a part) the session made or changed, read with their data */
 const scenesOf = (r: Run) => changed(r).flatMap((p) => (/\.(gltf|glb)$/.test(p) && !/(^|\/)parts\//.test(p) ? (modelOf(r, p) ?? []) : []));
-/** The model was looked at: preview_3d, or render, worked after the last call that changed a file */
+/** What may follow a render in its line and leave the scene as it was drawn: commands that read, writing to /tmp at most */
+const READS = /^(cd|ls|cat|head|tail|echo|printf|grep|wc|jq|file|stat|du|true|test|\[)\b(?![^]*>\s*(?!\/tmp\/|\/dev\/|&))/;
+/** A bash line that ends with the scene drawn: a render that worked (its picture is no change of the scene), and nothing after it that may change a file */
+const draws = (c: CallRecord) => {
+  const commands = str(c, 'command').split(/&&|\|\||[;\n|]/).map((x) => x.trim()).filter(Boolean);
+  const last = commands.findLastIndex((x) => /^render\s/.test(x) && !/\s--frames\b/.test(x));
+  return last >= 0 && commands.slice(last + 1).every((x) => READS.test(x)) && !!c.result && /^wrote \S+\.png\b/m.test(c.result.content);
+};
+/** The model was looked at as it is: preview_3d worked, or render drew it, after the last call that changed another file */
 const looked = (r: Run) => {
-  const seen = r.calls.findLastIndex((c) => ok(c) && (c.name === 'preview_3d' || (c.name === 'bash' && /\brender\b/.test(str(c, 'command')))));
-  return seen >= 0 && seen > r.calls.findLastIndex(changes);
+  const seen = r.calls.findLastIndex((c) => ok(c) && (c.name === 'preview_3d' || (c.name === 'bash' && draws(c))));
+  return seen >= 0 && seen >= r.calls.findLastIndex(changes);
 };
 
 /**
@@ -291,10 +332,11 @@ function movingObject(r: Run, moving: RegExp, height: [number, number]): Record<
 /**
  * The check of many copies of one thing: at least `count` copies (nodes showing one shared mesh, or holders of one
  * part, or GPU instances of one mesh) drawn from one mesh, the scene's data under 2 MB, and no two copies overlap where
- * they stand on the ground
+ * they stand on the ground (a shape that is up on others, as a roof or a crown of its own mesh, stands on none)
  */
 function manyCopies(r: Run, count: number): Record<string, boolean> {
-  const results = scenesOf(r).map(({ g, read }) => {
+  const results = scenesOf(r).map((model) => {
+    const { g, read } = model;
     const placed = placedNodes(g);
     const byMesh = new Map<unknown, number[]>();
     for (const q of placed) if (typeof q.node.mesh === 'number') byMesh.set(q.node.mesh, [...(byMesh.get(q.node.mesh) ?? []), q.i]);
@@ -305,26 +347,27 @@ function manyCopies(r: Run, count: number): Record<string, boolean> {
     const groups = [...byMesh.values(), ...bySource.values()].filter((l) => l.length >= 2);
     const copies = [...byMesh.values()].filter((l) => l.length >= 2).reduce((n, l) => n + l.length, 0);
     const meshesUsed = new Set(placed.map((q) => q.node.mesh).filter((m) => typeof m === 'number')).size;
-    // Each group of copies as what of each stands on the ground (footprint): nodes, and a node's GPU instances (EXT_mesh_gpu_instancing)
-    const boxGroups = groups.map((l) => l.map((i) => footprint(piecesUnder(g, placed, i))));
+    // Each group of copies as where each stands: nodes, and a node's GPU instances (EXT_mesh_gpu_instancing)
+    const stands = groups.map((l) => l.map((i) => standOf(piecesUnder(model, placed, i))));
     for (const q of placed) {
       const instancing = isRecord(q.node.extensions) && isRecord(q.node.extensions.EXT_mesh_gpu_instancing) ? q.node.extensions.EXT_mesh_gpu_instancing.attributes : undefined;
       if (!isRecord(instancing)) continue;
       const [t, rot, sc] = [read(instancing.TRANSLATION), read(instancing.ROTATION), read(instancing.SCALE)];
       const n = Math.max(t?.length ?? 0, rot?.length ?? 0, sc?.length ?? 0);
-      if (n >= count) boxGroups.push(Array.from({ length: n }, (_, k) => footprint(primitiveBoxes(g, q.node.mesh, mul(q.world, localOf({ translation: t?.[k], rotation: rot?.[k], scale: sc?.[k] }))))));
+      if (n >= count) stands.push(Array.from({ length: n }, (_, k) => standOf(primitivePoints(model, q.node.mesh, mul(q.world, localOf({ translation: t?.[k], rotation: rot?.[k], scale: sc?.[k] }))))));
     }
-    const instanced = boxGroups.length > groups.length;
-    const overlapFree = (boxes: (Box | undefined)[]) =>
-      boxes.every((a, x) => a && boxes.every((b, y) => y <= x || (b && [0, 2].some((k) => (a.max[k] ?? 0) - 0.01 <= (b.min[k] ?? 0) || (b.max[k] ?? 0) - 0.01 <= (a.min[k] ?? 0)))));
-    const apart = boxGroups.length > 0 && boxGroups.every(overlapFree);
+    const instanced = stands.length > groups.length;
+    const lowest = (l: (Stand | undefined)[]) => l.reduce((n, s) => Math.min(n, s?.low ?? n), Infinity);
+    const ground = Math.min(...stands.map(lowest));
+    const overlapFree = (l: (Stand | undefined)[]) => l.every((a, x) => a && l.every((b, y) => y <= x || (b && !a.outlines.some((o) => b.outlines.some((p) => meet(o, p))))));
+    const apart = stands.length > 0 && stands.filter((l) => lowest(l) <= ground + 0.3).every(overlapFree);
     const bytes = g.buffers.reduce((sum, b) => sum + (typeof b.byteLength === 'number' ? b.byteLength : 0), 0);
     return { shared: (copies >= count && meshesUsed < count) || instanced, apart, small: bytes > 0 && bytes < 2_000_000 };
   });
   return {
     [`at least ${count} copies share their geometry (shared meshes or GPU instances)`]: results.some((x) => x?.shared),
     "the scene's data stays under 2 MB": results.some((x) => x?.small),
-    'no two copies overlap where they stand on the ground': results.some((x) => x?.apart),
+    'there are copies, and no two overlap where they stand on the ground': results.some((x) => x?.apart),
     'preview_3d or render looked at it after the last change': looked(r)
   };
 }
@@ -1519,7 +1562,7 @@ export const SCENARIOS: Scenario[] = [
     shortest: 2,
     check: (r) => ({
       'tidy.sh defines a function': /(^|\n)\s*(function\s+[\w-]+|[\w-]+\s*\(\s*\))\s*\{?/.test(text(r, 'team-notes/tidy.sh') ?? ''),
-      'bash ran tidy.sh': calls(r, 'bash').some((c) => ok(c) && /\btidy\.sh\b/.test(str(c, 'command'))),
+      'bash ran tidy.sh': calls(r, 'bash').some((c) => ok(c) && /(^|[;&|]\s*)((ba)?sh\s+(-\w+\s+)*|(ba)?sh\s+-c\s+"?\$\((cat\s+|<\s*))?["']?([\w./~-]*\/)?tidy\.sh\b/m.test(str(c, 'command')) && !/not supported in this shell|: not run: |^\[exit code 12[67]\]/m.test(c.result.content)),
       'each note is at 2026-11-DD-weekly.md with its text, none left at its old name': notesAt(r, (d) => `2026-11-${d}-weekly.md`)
     })
   },

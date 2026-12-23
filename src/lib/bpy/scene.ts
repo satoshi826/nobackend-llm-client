@@ -279,7 +279,7 @@ export class Camera extends ID {
   sensorFit: 'AUTO' | 'HORIZONTAL' | 'VERTICAL' = 'AUTO';
   clipStart = f32(0.1);
   clipEnd = 1000;
-  orthoScale = f32(7.314285755157471);
+  orthoScale = 6;
   shiftX = 0;
   shiftY = 0;
   lensUnit = 'MILLIMETERS';
@@ -295,7 +295,7 @@ export class Light extends ID {
   readonly kind = 'lights';
   color = f32v([1, 1, 1]);
   energy = 10;
-  shadowSoftSize = f32(0.25);
+  shadowSoftSize = 0;
   spotSize = f32(Math.PI / 4);
   spotBlend = f32(0.15);
   angle = f32((0.526 * Math.PI) / 180);
@@ -311,8 +311,6 @@ export class Light extends ID {
   constructor(type: LightType) {
     super();
     this.type = type;
-    // Blender's new lights: a sun of 1 W/m², the others 10 W
-    if (type === 'SUN') this.energy = 1;
   }
 }
 

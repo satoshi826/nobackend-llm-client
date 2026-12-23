@@ -39,6 +39,7 @@ export function factorySettings(empty: boolean): Blend {
   light.rotationEuler = [0.6503279805183411, 0.055217113345861435, 1.8663908243179321];
   const camData = b.newCamera('Camera');
   camData.clipEnd = 100;
+  camData.orthoScale = Math.fround(7.314285755157471);
   const cam = b.newObject('Camera', camData);
   cam.location = [7.358891487121582, -6.925790786743164, 4.958309173583984];
   cam.rotationEuler = [1.1093189716339111, 0, 0.8149281740188599];

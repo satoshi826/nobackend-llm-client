@@ -593,8 +593,10 @@ const OPERATORS: Record<string, OpFn> = {
   },
   'object.light_add': (s, a) => {
     const type = a.enum('type', ['POINT', 'SUN', 'SPOT', 'AREA'], 'POINT');
-    a.num('radius', 1);
+    const size = f32(a.num('radius', 1));
     const l = s.blend.newLight(type.charAt(0) + type.slice(1).toLowerCase(), type);
+    if (type === 'AREA') Object.assign(l, { size, sizeY: size });
+    if (type === 'SUN') l.energy = 1;
     return addObject(s, type.charAt(0) + type.slice(1).toLowerCase(), l, a);
   },
   'object.text_add': (s, a) => {

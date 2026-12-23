@@ -212,7 +212,6 @@ function importLight(blend: Blend, l: Json, lighting: LightingMode): Light {
   const c = arr(l.color).map((x) => numOr(x, 1));
   if (c.length === 3) light.color = f32v([c[0] ?? 1, c[1] ?? 1, c[2] ?? 1]);
   light.energy = f32(numOr(l.intensity, 1) / lightUnit(type, lighting));
-  light.shadowSoftSize = 0;
   if (type === 'SPOT') {
     const s = obj(l.spot);
     const outer = numOr(s.outerConeAngle, Math.PI / 4);

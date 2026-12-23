@@ -87,6 +87,18 @@ export function standardTier<B extends { service_tier?: 'flex' }>(body: B, e: Pr
   return standard;
 }
 
+/**
+ * A request refused because of its tools, once more without them. Only for a connection whose model list says nothing of
+ * capabilities (defaultMapModel offers its models tools): the server may run a model that has none (Ollama), or not be
+ * set up for them (vLLM, llama.cpp's server). Its status alone does not tell (400, 404 or 500), so its words do
+ */
+export function withoutTools(body: ChatBody, e: ProviderError): ChatBody | undefined {
+  const refusal = e.kind === 'bad-request' || e.kind === 'server' || e.kind === 'model-unavailable';
+  if (!body.tools || !refusal || !/\btools?\b|tool_|function.?call/i.test(e.detail ?? '')) return undefined;
+  const { tools: _tools, tool_choice: _choice, ...rest } = body;
+  return rest;
+}
+
 /** Whether a request asks for the flex tier: the connection has one and its setting is on */
 export const asksFlex = (preset: ProviderPreset, req: ChatRequest) => !!preset.flex && req.providerOptions?.[preset.id]?.service_tier === 'flex';
 
@@ -241,11 +253,15 @@ export const openAICompatibleAdapter: ProviderAdapter = {
   chat: streamChat
 };
 
+/**
+ * A model of a list that says nothing of capabilities. It is offered tools, as most open-weight models can call them; a
+ * server that refuses them is asked again without (withoutTools)
+ */
 function defaultMapModel(raw: unknown, providerId: string): ModelInfo | null {
   const m = fieldsOf(raw);
   const id = stringOf(m.id);
   if (!id) return null;
-  return { providerId, id, name: stringOf(m.name) ?? id, capabilities: {}, privacy: 'unknown', source: 'fetched' };
+  return { providerId, id, name: stringOf(m.name) ?? id, capabilities: { tools: true }, privacy: 'unknown', source: 'fetched' };
 }
 
 /** A piece of a tool call, by the call's number in the stream */
@@ -299,7 +315,7 @@ function usageOf(u: Record<string, unknown>): Usage {
 
 function streamChat(cfg: ProviderConfig, preset: ProviderPreset, auth: AuthRef | undefined, req: ChatRequest, transport: Transport): AsyncIterable<ProviderEvent> {
   const state = new StreamState();
-  const request = () => postStream(cfg, preset, transport, auth, 'chat/completions', buildChatBody(preset, req), req.signal, [standardTier]);
+  const request = () => postStream(cfg, preset, transport, auth, 'chat/completions', buildChatBody(preset, req), req.signal, preset.mapModel ? [standardTier] : [standardTier, withoutTools]);
   return streamAnswer(req.signal, preset.corsHint, request, read, () => state.closeAll());
 
   async function* read(data: AsyncIterable<unknown>, res: Response): AsyncGenerator<ProviderEvent> {

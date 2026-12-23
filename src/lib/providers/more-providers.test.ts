@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ANTHROPIC_DEFAULT_MAX_TOKENS, anthropicAdapter, buildAnthropicBody, toAnthropic } from './anthropic';
 import { anthropicPreset, customPreset, deepseekPreset, geminiPreset, groqPreset } from './presets/more';
-import { buildChatBody, toOpenAIMessages } from './openai-compatible';
+import { buildChatBody, openAICompatibleAdapter, toOpenAIMessages } from './openai-compatible';
 import { toGemini } from './gemini';
 import { toResponsesInput } from './openai-responses';
 import { buildGeminiBody } from './gemini';
@@ -9,8 +9,9 @@ import { openrouterPreset } from './presets/openrouter';
 import { togetherPreset } from './presets/hosts';
 import { appDirectOrigins, keyedProviderOrigins, parseCustomProviders } from './endpoints';
 import { appCsp, vaultCsp } from '../../../csp.config';
-import type { ChatMessage, Part, ProviderConfig, ProviderEvent, Transport } from './types';
+import type { ChatMessage, Part, ProviderConfig, ProviderEvent, ProviderPreset, Transport } from './types';
 import { accountById, providerConfigOf } from '../keys/accounts';
+import { fieldsOf } from '../parse';
 
 const enc = new TextEncoder();
 function sse(events: { event?: string; data: unknown }[]): Response {
@@ -332,6 +333,38 @@ describe('build-time custom providers', () => {
     expect(customPreset(ollama!).modelsNeedKey).toBe(false);
     expect(customPreset(lab!).modelsNeedKey).toBe(true);
     expect(ollama!.keyCheck).toBeUndefined();
+  });
+  it('offers its models tools, which its list says nothing of, and sends a request refused because of them again without', async () => {
+    const preset = customPreset(parseCustomProviders(json)[0]!);
+    const at: ProviderConfig = { id: 'ollama', name: 'Ollama', kind: 'openai-compatible', baseUrl: 'http://localhost:11434/v1' };
+    const list = await openAICompatibleAdapter.listModels(at, preset, { fetch: async () => Response.json({ data: [{ id: 'a:8b' }] }) });
+    expect(list).toMatchObject([{ id: 'a:8b', capabilities: { tools: true } }]);
+
+    const tools = [{ name: 'bash', description: 'Run', parameters: {} }];
+    /** Whether each request carried tools, and how the answer ended, when the server refuses the first with this */
+    const run = async (preset: ProviderPreset, status: number, message: string) => {
+      const sent: boolean[] = [];
+      const transport: Transport = {
+        async fetch(_url, init) {
+          sent.push('tools' in fieldsOf(JSON.parse(String(init.body))));
+          return sent.length === 1 ? Response.json({ error: { message } }, { status }) : new Response('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n');
+        }
+      };
+      let end: ProviderEvent | undefined;
+      for await (const ev of openAICompatibleAdapter.chat(at, preset, undefined, { model: 'm', messages: [], tools, signal: new AbortController().signal }, transport)) end = ev;
+      return { sent, end: end?.type };
+    };
+    // Ollama, vLLM and llama.cpp's server, in their own words
+    for (const [status, said] of [
+      [400, 'registry.ollama.ai/library/gemma:2b does not support tools'],
+      [400, '"auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set'],
+      [500, 'tools param requires --jinja flag']
+    ] as const)
+      expect(await run(preset, status, said), said).toEqual({ sent: [true, false], end: 'done' });
+    // Another refusal stands, and so does one of a provider whose list says what its models can do
+    expect(await run(preset, 400, 'Unknown parameter: stream_options')).toEqual({ sent: [true], end: 'error' });
+    expect(await run(preset, 401, 'No key for tools')).toEqual({ sent: [true], end: 'error' });
+    expect(await run(groqPreset, 400, 'This model does not support tools')).toEqual({ sent: [true], end: 'error' });
   });
 });
 

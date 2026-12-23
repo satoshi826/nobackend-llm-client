@@ -4,5 +4,6 @@ export const mockEnv = (origin: string) => ({
   VITE_ANTHROPIC_BASE_URL: `${origin}/anthropic/v1`,
   VITE_OPENAI_BASE_URL: `${origin}/openai/v1`,
   VITE_TAVILY_BASE_URL: `${origin}/tavily`,
-  VITE_JINA_BASE_URL: `${origin}/jina`
+  VITE_JINA_BASE_URL: `${origin}/jina`,
+  VITE_MODELS_DEV_BASE_URL: `${origin}/models-dev`
 });

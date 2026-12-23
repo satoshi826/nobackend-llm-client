@@ -49,6 +49,7 @@
   "phone": {"seconds":{"chromium":22,"webkit":10},"loads":["src/lib/providers"]},
   "phone-back": {"seconds":{"chromium":5,"webkit":11},"loads":["src/lib/providers"]},
   "picked-folder": {"seconds":{"chromium":34,"webkit":3},"loads":["sandbox","src/features/files","src/lib/db","src/lib/providers","src/lib/vfs"]},
+  "prices": {"seconds":{"chromium":5},"loads":["src/lib/providers"]},
   "python": {"seconds":{"chromium":82,"webkit":35},"loads":["sandbox","src/features/files","src/features/sandbox","src/lib","src/lib/bpy","src/lib/db","src/lib/markdown","src/lib/providers","src/lib/sandbox","src/lib/shell","src/lib/vfs"]},
   "python-network": {"seconds":{"chromium":103,"webkit":44},"loads":["sandbox","src/features/files","src/lib","src/lib/bpy","src/lib/db","src/lib/markdown","src/lib/providers","src/lib/shell","src/lib/vfs"]},
   "python-packages": {"seconds":{"chromium":215,"webkit":92},"loads":["sandbox","src/features/files","src/features/sandbox","src/lib","src/lib/bpy","src/lib/db","src/lib/markdown","src/lib/providers","src/lib/sandbox","src/lib/shell","src/lib/vfs"]},

@@ -11,7 +11,7 @@ import { providerConfigOf } from '../lib/keys/accounts';
 import { ENDPOINTS } from '../lib/providers/endpoints';
 import { compareModels } from '../lib/model-list';
 import { saveSettings, settings } from './settings';
-import { withListPrices } from '../lib/providers/prices';
+import { needsListPrices, priceDay, readPricesOf, withListPrices, type ReadPrices } from '../lib/providers/prices';
 import { addressOf } from './addresses';
 
 type ModelsState = { loading: boolean; error: ProviderError | null; fetchedAt: number | null; needsKey?: boolean };
@@ -30,6 +30,12 @@ export const providers = computed<ProviderConfig[]>(() =>
 );
 export const models = signal<ModelInfo[]>([]);
 export const modelsStates = signal<Record<string, ModelsState>>({});
+
+/** Where the prices read from models.dev are kept: a cache, which the copy in localStorage leaves out (lib/db/mirror.ts) */
+const PRICES_KEY = 'cache:prices';
+let readPrices: ReadPrices | undefined;
+/** Whether they are being read (refreshPrices) */
+export const pricesLoading = signal(false);
 
 const needsNoKey = (p: ProviderConfig) => ENDPOINTS[p.id]?.keyOptional === true;
 
@@ -77,10 +83,11 @@ export async function loadModels() {
   const cached: ModelInfo[] = [];
   const states: Record<string, ModelsState> = {};
   // One read for every provider's cached list
-  const all = await repo.listAllModels();
+  const [all, prices] = await Promise.all([repo.listAllModels(), repo.getSetting(PRICES_KEY, readPricesOf)]);
+  readPrices = prices;
   for (const p of providers.value) {
     const list = all.filter((m) => m.providerId === p.id);
-    cached.push(...withListPrices(list, p.id));
+    cached.push(...withListPrices(list, readPrices));
     states[p.id] = { ...EMPTY_MODELS_STATE, fetchedAt: list[0]?.fetchedAt ?? null };
   }
   batch(() => {
@@ -135,8 +142,8 @@ export async function refreshModels(providerId: string, quiet = false) {
     const refusing = quiet ? models.value.filter((m) => m.providerId === providerId && m.refusesTools) : [];
     const list = said.map((m) => (refusing.some((x) => x.id === m.id && x.local?.server === m.local?.server && x.tags?.includes('tools') === m.tags?.includes('tools')) ? { ...m, refusesTools: true as const } : m));
     await repo.replaceModels(cfg.id, list);
-    // Prices from the app's own list are added on reading, so a scheduled price change applies without refetching
-    const priced = withListPrices(list, cfg.id).sort(compareModels('recommended'));
+    // List prices are added on reading, so a scheduled or newly read price applies without refetching
+    const priced = withListPrices(list, readPrices).sort(compareModels('recommended'));
     batch(() => {
       // The same list leaves what shows its models as it is
       if (asListed(priced) !== asListed(models.value.filter((m) => m.providerId === providerId)))
@@ -157,6 +164,29 @@ export async function noteToolsRefused(providerId: string, modelId: string) {
 
 export async function refreshAllModels() {
   await Promise.all(enabledProviders.value.map((p) => refreshModels(p.id)));
+}
+
+/**
+ * Read the prices of the connected providers whose lists have none (lib/providers/read-prices.on-use.ts), if there is
+ * one, and keep them. Only when the user asks for the lists again: it reaches a site that is no provider's. Whether
+ * they could be read; if not, the prices stay as they were
+ */
+export async function refreshPrices(): Promise<boolean> {
+  if (!enabledProviders.value.some((p) => needsListPrices(p.id))) return true;
+  pricesLoading.value = true;
+  try {
+    const { fetchPrices } = await import('../lib/providers/read-prices.on-use');
+    const read = readPricesOf({ date: priceDay(), prices: await fetchPrices() });
+    if (!read) return false;
+    await repo.setSetting(PRICES_KEY, read);
+    readPrices = read;
+    models.value = withListPrices(models.value, read);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    pricesLoading.value = false;
+  }
 }
 
 /** For a provider whose key just became usable, fetch the model list if there is none yet (providers that require a key) */

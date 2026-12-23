@@ -11,7 +11,7 @@ const OUT = join(ROOT, 'desktop/web');
 const mockArg = process.argv.find((a) => a.startsWith('--mock'));
 const mock = mockArg?.split('=')[1] ?? 'http://localhost:8787';
 const mockEnv = mockArg
-  ? { VITE_VENICE_BASE_URL: `${mock}/api/v1`, VITE_ANTHROPIC_BASE_URL: `${mock}/anthropic/v1`, VITE_TAVILY_BASE_URL: `${mock}/tavily`, VITE_JINA_BASE_URL: `${mock}/jina` }
+  ? { VITE_VENICE_BASE_URL: `${mock}/api/v1`, VITE_ANTHROPIC_BASE_URL: `${mock}/anthropic/v1`, VITE_TAVILY_BASE_URL: `${mock}/tavily`, VITE_JINA_BASE_URL: `${mock}/jina`, VITE_MODELS_DEV_BASE_URL: `${mock}/models-dev` }
   : {};
 
 function build(config, outDir) {

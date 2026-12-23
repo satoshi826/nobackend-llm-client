@@ -39,6 +39,7 @@ flowchart LR
   app -- "MessagePort: send this request for provider X" --> vault
   vault -- "key attached, only to the API paths the app uses" --> prov[("LLM providers, Tavily")]
   app -- "requests that need no key" --> prov
+  app -. "prices, when you press Refresh list" .-> md[("models.dev")]
   app -- "postMessage: address and mode" --> fetchp
   fetchp -- "after you confirm" --> web[("Any https site")]
   fetchp -. "when the site refuses browsers" .-> relay[("Your relay (optional)")]
@@ -56,6 +57,8 @@ The sandbox's arrow out is the user's choice: only the sites on the user's list,
 ### 3.1 No backend
 
 Static files only. Your browser talks to each provider with your key; there is no server of ours in between, no account, no analytics, no third-party scripts. The one optional server is a fetch relay you deploy yourself (§3.5). Errors are kept in memory only for the diagnostics text (`src/lib/error-log.ts`).
+
+**The public price list.** Anthropic, OpenAI, Gemini, DeepSeek and Groq give no prices in their model lists. When you press Refresh list in the model picker with one of them connected, and at no other time, the app also reads `https://models.dev/api.json`, a public list of models and their prices (`src/lib/providers/read-prices.on-use.ts`). The request is the same for everyone: no key, no cookies, no referrer, and nothing about you or which providers you use; like any site, models.dev sees your IP address, your browser's user agent and the site's address (the `Origin` header). The app keeps only those five providers' prices and the date, each checked to be a sound number. The key vault takes no part.
 
 *Prevents:* a server that collects prompts or keys; a breach of such a server.
 
@@ -86,7 +89,7 @@ Every document gets a strict Content Security Policy, built in one place (`csp.c
 
 | Page | Scripts | Network (`connect-src`) | Other |
 |---|---|---|---|
-| App | `'self'` only, no inline | `'self'`, the providers it calls without a key, and any port of `localhost` and `127.0.0.1` (the local connection) | `img-src 'self' data: blob:`, `media-src blob:`, `form-action 'none'`, `frame-ancestors 'none'`, `webrtc 'block'`, Trusted Types |
+| App | `'self'` only, no inline | `'self'`, the providers it calls without a key, `https://models.dev` (the public price list, §3.1), and any port of `localhost` and `127.0.0.1` (the local connection) | `img-src 'self' data: blob:`, `media-src blob:`, `form-action 'none'`, `frame-ancestors 'none'`, `webrtc 'block'`, Trusted Types |
 | Key vault | `'self'` only | providers that take a key, Tavily, and any port of `localhost` and `127.0.0.1` (the local connection) | `frame-ancestors`: the app; `webrtc 'block'`; Trusted Types with no policy |
 | Fetch page | `'self'` only | `https:` | `frame-ancestors`: the app; `webrtc 'block'`; Trusted Types with no policy |
 | Sandbox | inline and `eval` allowed; with the network on, also from the addresses it reaches | Ask: the sites on the user's list; Allow all: `https: wss:`; None: `'none'` | one page per setting (Ask: the Allow all header, narrowed by a `<meta>` CSP the page puts in before it runs anything); other fetch directives (`img-src`, `font-src`, `frame-src`…) reach the same addresses; `form-action 'none'`; `webrtc 'block'` except on Allow all |
@@ -212,7 +215,7 @@ When an answer ends (done, stopped by an error or at the tool limit) or a tool w
 - **XSS even in the strict setup.** A script running in the app can read your conversations and files, use your keys through the vault (§3.2), and ask the vault to delete all keys. The CSP does not stop it from sending data out by navigating the tab or opening a window, nor through peer connections (WebRTC) in browsers that do not enforce the `webrtc` directive (Chrome). The design relies on preventing XSS in the first place (§3.3).
 - **Your browser, extensions and operating system.** Anything that can read the page or your keyboard can read keys and conversations.
 - **Providers see what you send.** Every prompt, file and image you send goes to the provider in plain text over HTTPS. Their logging and training policies apply (the README notes some).
-- **Metadata seen by services.** Tavily sees your search queries; Jina Reader and your relay see the addresses they fetch; sites see your IP address when fetched directly; providers see your IP address and timing.
+- **Metadata seen by services.** Tavily sees your search queries; Jina Reader and your relay see the addresses they fetch; sites see your IP address when fetched directly; providers see your IP address and timing; models.dev sees your IP address and that someone refreshed the list on this site (§3.1).
 - **Images you share.** A downloaded image made in the app carries its prompt and settings in the file (README, "Privacy") unless that is turned off in Settings → Images; giving someone the file gives them the prompt.
 - **Prompt injection that convinces you.** Approval only helps if you read what you approve. A model can put your data into an address you then confirm, or into a link in its answer that you click.
 - **Sites you chose not to be asked about again** (§3.5). Any address on such a site is fetched without asking, so a prompt-injected model can send text of the conversation inside an address there (its path or its query) without a question; with every site chosen, to any site. Redirects to other sites are asked about (with every site chosen, followed), but Jina Reader fetches pages itself and follows their redirects: a page read through it can lead anywhere without asking. The fetch log (§3.5) shows afterwards what was fetched, and whether you were asked.

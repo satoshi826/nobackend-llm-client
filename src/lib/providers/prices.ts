@@ -1,6 +1,8 @@
 // List prices for providers whose model list has none (Anthropic, Gemini, OpenAI, DeepSeek, Groq).
-// Copied by hand from the providers' official pricing pages (sources below). Prices change: update the table and
-// PRICE_LIST_DATE together. Models not in the table stay without a price ("unknown"), never a guess.
+// Two lists have them: the table here, copied by hand from the providers' official pricing pages (sources below), and
+// what the app read from models.dev when the user asked for the lists again (read-prices.on-use.ts). Of a model in both,
+// the newer list's price is taken. Prices change: update the table and PRICE_LIST_DATE together. Models in neither stay
+// without a price ("unknown"), never a guess.
 //
 // Simplifications (the estimate is a guide, not a bill):
 // - Only the base tier: prompts above 200k / 272k tokens (Gemini Pro, OpenAI) and Claude Haiku 5.5 above 100k
@@ -10,7 +12,7 @@
 // - Cache writes: Anthropic's 5-minute writes and OpenAI's 30-minute writes (GPT-5.6 and later), 1.25x the input
 //   (writeFactor); the other providers here, and OpenAI's earlier models, charge none. OpenAI's cached input on GPT-6.1
 //   and later (0.05x) is in the table as listed.
-// - Scheduled changes (`next`) switch on their date.
+// - A price that starts on a date (`other`, with `from`) switches on its date.
 //
 // Sources, fetched 2026-12-23 (OpenAI's prompt-caching guide 2026-12-09):
 //   https://platform.claude.com/docs/en/about-claude/pricing
@@ -20,11 +22,16 @@
 //   https://api-docs.deepseek.com/quick_start/pricing
 //   https://console.groq.com/docs/models
 import type { ModelInfo } from './types';
+import { fieldsOf, finiteOf, recordOf, stringOf } from '../parse';
 
 export const PRICE_LIST_DATE = '2026-12-23';
 
-/** [model id, input, cached input (or null), output] in USD per 1M tokens; next: a price that starts on a date */
-type Row = [id: string, input: number, cached: number | null, output: number, next?: { from: string; input: number; cached: number | null; output: number }];
+/**
+ * [model id, input, cached input (or null), output] in USD per 1M tokens; other: the provider's other price for the
+ * model, which starts on a date (from) or holds at some hours only (without). models.dev lists a provider's regular
+ * price, so it may give that one while this one is what is charged
+ */
+type Row = [id: string, input: number, cached: number | null, output: number, other?: { from?: string; input: number; cached: number | null; output: number }];
 
 const TABLE: Record<string, Row[]> = {
   anthropic: [
@@ -106,9 +113,10 @@ const TABLE: Record<string, Row[]> = {
     ['chat-latest', 5, 0.5, 30]
   ],
   deepseek: [
-    ['deepseek-flash', 0.3, 0.006, 1.2],
-    ['deepseek-v4-flash', 0.3, 0.006, 1.2],
-    ['deepseek-v4-pro', 1.32, 0.044, 3.96]
+    // other: off-peak
+    ['deepseek-flash', 0.3, 0.006, 1.2, { input: 0.15, cached: 0.003, output: 0.6 }],
+    ['deepseek-v4-flash', 0.3, 0.006, 1.2, { input: 0.15, cached: 0.003, output: 0.6 }],
+    ['deepseek-v4-pro', 1.32, 0.044, 3.96, { input: 0.66, cached: 0.022, output: 1.98 }]
   ],
   groq: [
     ['openai/gpt-oss-120b', 0.33, null, 0.71],
@@ -122,15 +130,78 @@ const TABLE: Record<string, Row[]> = {
 const writeFactor = (presetId: string, modelId: string): number | undefined =>
   presetId === 'anthropic' || (presetId === 'openai' && /^gpt-(5\.([6-9]|\d{2})|([6-9]|\d{2})(\.\d+)?)-/.test(modelId)) ? 1.25 : undefined;
 
-/** A dated snapshot of a model: claude-haiku-4-5-20251001, gpt-4o-2024-08-06 */
-const SNAPSHOT = /^-(\d{8}|\d{4}-\d{2}-\d{2})$/;
+/** A price read from models.dev, in USD per 1M tokens; cached, write: input read from and written to the prompt cache, where priced apart */
+export interface ReadPrice {
+  input: number;
+  output: number;
+  cached?: number;
+  write?: number;
+}
 
-/** The list price of a model on a day (YYYY-MM-DD), or undefined when the table does not have it */
-export function listPrice(presetId: string, modelId: string, today = new Date().toISOString().slice(0, 10)): ModelInfo['pricing'] | undefined {
-  const row = TABLE[presetId]?.find(([id]) => modelId === id || (modelId.startsWith(id) && SNAPSHOT.test(modelId.slice(id.length))));
-  if (!row) return undefined;
-  const [, input, cached, output, next] = row;
-  const p = next && today >= next.from ? next : { input, cached, output };
+/** What was read from models.dev: the day (YYYY-MM-DD), and the prices by provider and model */
+export interface ReadPrices {
+  date: string;
+  prices: Record<string, Record<string, ReadPrice>>;
+}
+
+/** Dearer than any model by far: a price above it is a mistake in the list */
+const MOST_USD_PER_MTOK = 1000;
+const usdOf = (v: unknown): number | undefined => {
+  const n = finiteOf(v);
+  return n !== undefined && n >= 0 && n <= MOST_USD_PER_MTOK ? n : undefined;
+};
+
+/** A price from outside: none without a sound input and output price; a cache price that is not sound is left out */
+function readPriceOf(v: unknown): ReadPrice | undefined {
+  const f = fieldsOf(v);
+  const [input, output, cached, write] = [f.input, f.output, f.cached, f.write].map(usdOf);
+  if (input === undefined || output === undefined) return undefined;
+  return { input, output, ...(cached !== undefined ? { cached } : {}), ...(write !== undefined ? { write } : {}) };
+}
+
+/** The prices, as just read (read-prices.on-use.ts) or as kept; undefined when there is none */
+export function readPricesOf(v: unknown): ReadPrices | undefined {
+  const f = fieldsOf(v);
+  const date = stringOf(f.date);
+  const prices = recordOf(f.prices, (models) => recordOf(models, readPriceOf));
+  const some = Object.values(prices).some((models) => Object.keys(models).length);
+  return some && date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? { date, prices } : undefined;
+}
+
+/** Whether a provider's model list has no prices, so that they come from the lists here */
+export const needsListPrices = (presetId: string) => Object.hasOwn(TABLE, presetId);
+
+/** Today as the lists are dated (YYYY-MM-DD) */
+export const priceDay = () => new Date().toISOString().slice(0, 10);
+
+/** A dated snapshot of a model: claude-haiku-4-5-20251001, gpt-4o-2024-08-06 */
+const SNAPSHOT = /-(\d{8}|\d{4}-\d{2}-\d{2})$/;
+
+/** The list price of a model on a day, or undefined when neither list has it */
+export function listPrice(presetId: string, modelId: string, read?: ReadPrices, today = priceDay()): ModelInfo['pricing'] | undefined {
+  const undated = modelId.replace(SNAPSHOT, '');
+  const row = TABLE[presetId]?.find(([id]) => id === modelId || id === undated);
+  const models = read?.prices[presetId];
+  const theirs = models?.[modelId] ?? models?.[undated];
+  const theirPrice: ModelInfo['pricing'] =
+    read && theirs
+      ? {
+          inputPerMTok: theirs.input,
+          outputPerMTok: theirs.output,
+          ...(theirs.cached !== undefined ? { cachedInputPerMTok: theirs.cached } : {}),
+          ...(theirs.write !== undefined ? { cacheWritePerMTok: theirs.write } : {}),
+          currency: 'USD',
+          listedAt: read.date,
+          listedBy: 'models.dev'
+        }
+      : undefined;
+  if (!row) return theirPrice;
+  const [, input, cached, output, other] = row;
+  const started = !!other?.from && today >= other.from;
+  // The row's other price, while it is not the one charged, says nothing new
+  const known = !started && theirs?.input === other?.input && theirs?.output === other?.output;
+  if (read && read.date > PRICE_LIST_DATE && theirPrice && !known) return theirPrice;
+  const p = started ? other : { input, cached, output };
   const write = writeFactor(presetId, modelId);
   return {
     inputPerMTok: p.input,
@@ -143,11 +214,10 @@ export function listPrice(presetId: string, modelId: string, today = new Date().
 }
 
 /** Fill in list prices for models whose list entry has none */
-export function withListPrices(list: ModelInfo[], presetId: string, today?: string): ModelInfo[] {
-  if (!TABLE[presetId]) return list;
+export function withListPrices(list: ModelInfo[], read?: ReadPrices, today?: string): ModelInfo[] {
   return list.map((m) => {
     if (m.pricing && (m.pricing.inputPerMTok != null || m.pricing.outputPerMTok != null) && !m.pricing.listedAt) return m;
-    const p = listPrice(presetId, m.id, today);
+    const p = listPrice(m.providerId, m.id, read, today);
     return p ? { ...m, pricing: p } : m;
   });
 }

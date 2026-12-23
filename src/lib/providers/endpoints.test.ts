@@ -70,4 +70,9 @@ describe('origins', () => {
     expect(connect(vaultCsp({}, ["'self'"]))).toEqual(expect.arrayContaining(LOOPBACK_ORIGINS));
     for (const csp of [...SANDBOX_NETWORKS.map((n) => sandboxPageCsp(n)), sandboxCsp(['localhost', 'cdn.jsdelivr.net']), fetchCsp({}, ["'self'"])]) expect(csp).not.toMatch(/localhost|127\.0\.0\.1/);
   });
+
+  it('lets only the app reach the public price list, at that one host', () => {
+    expect(appCsp({}).split('; ').find((d) => d.startsWith('connect-src '))!.split(' ').filter((s) => s.includes('models.dev'))).toEqual(['https://models.dev']);
+    for (const csp of [vaultCsp({}, ["'self'"]), fetchCsp({}, ["'self'"]), ...SANDBOX_NETWORKS.map((n) => sandboxPageCsp(n))]) expect(csp).not.toContain('models.dev');
+  });
 });

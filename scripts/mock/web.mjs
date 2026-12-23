@@ -1,8 +1,22 @@
-// What the app reads the web with: Tavily search (key "tvly-mock"), Jina Reader, and the fetch page's relay
+// What the app reads the web with: Tavily search (key "tvly-mock"), Jina Reader, and the fetch page's relay; and the
+// public price list it reads, models.dev
 import { json, readBody } from './http.mjs';
 import { colourFor, makePng } from './images.mjs';
 
+/** Prices as models.dev gives them: one that is not the app's own, one of a model the app's own list lacks, and an odd one */
+const PRICES = {
+  openai: {
+    id: 'openai',
+    models: {
+      'gpt-6-sol': { id: 'gpt-6-sol', name: 'GPT-6 Sol', cost: { input: 1.5, output: 7.5, cache_read: 0.15 } },
+      'gpt-mock-4o': { id: 'gpt-mock-4o', name: 'GPT Mock 4o', cost: { input: 0.4, output: 1.6 } },
+      'gpt-6.2-sol': { id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol', cost: { input: -1, output: 10 } }
+    }
+  }
+};
+
 export async function web(req, res, url) {
+  if (url.pathname === '/models-dev/api.json') return json(res, 200, PRICES);
   if (url.pathname === '/tavily/search' && req.method === 'POST') {
     if (req.headers.authorization !== 'Bearer tvly-mock') return json(res, 401, { detail: { error: 'Unauthorized: missing or invalid API key.' } });
     const b = await readBody(req);

@@ -16,6 +16,7 @@ import { notifications } from './notify.ts';
 import { update } from './offline.ts';
 import { openai } from './openai.ts';
 import { filePreview } from './preview.ts';
+import { prices } from './prices.ts';
 import { bpyBoolean, codeRun, python, pythonNetwork, pythonPackages, pythonStop } from './python.ts';
 import { pageApi, sandboxEscape, sandboxNetwork, sandboxRefetch } from './sandbox.ts';
 import { keyboardChatFiles, keyboardSettingsFirst, keyboardSettingsSecond, phone } from './screens.ts';
@@ -28,4 +29,4 @@ import { aboutApp, backgroundCut, keepAnswering, stepLimit } from './tools.ts';
 
 export type { Flow } from './helpers.ts';
 
-export const FLOWS: Flow[] = [chat, backup, install, mirror, storageLost, cleared, files, triedPage, images, keyboardChatFiles, keyboardSettingsFirst, keyboardSettingsSecond, fetchAsk, fetchFail, sandboxNetwork, sandboxEscape, sandboxRefetch, pageApi, binaryFiles, vision, siteFiles, update, phone, temporary, skillScripts, approvalPlan, python, pythonPackages, pythonStop, pythonNetwork, codeRun, bpyBoolean, shell, shellCurl, shellPictures, usage, errors, video, tasks, goOn, imageReferences, imageBookmarks, sidebar, switching, leftRunning, drafts, branches, stepLimit, backgroundCut, keepAnswering, aboutApp, thinking, builtinSearch, openai, instructions, newChatEntries, workingFolder, trash, codeEditor, longTexts, filePreview, local, pickedFolder, folderBackup, notifications, backCloses, phoneBack, shareTarget, shortcuts, motionPhone, motionWide, drawerSwipe, modelWeb, fonts, model3d, modelPictures, modelViewer, sceneTogether, sceneEverything, sceneDrag, keptLibraries, takenOver];
+export const FLOWS: Flow[] = [chat, backup, install, mirror, storageLost, cleared, files, triedPage, images, keyboardChatFiles, keyboardSettingsFirst, keyboardSettingsSecond, fetchAsk, fetchFail, sandboxNetwork, sandboxEscape, sandboxRefetch, pageApi, binaryFiles, vision, siteFiles, update, phone, temporary, skillScripts, approvalPlan, python, pythonPackages, pythonStop, pythonNetwork, codeRun, bpyBoolean, shell, shellCurl, shellPictures, usage, errors, video, tasks, goOn, imageReferences, imageBookmarks, sidebar, switching, leftRunning, drafts, branches, stepLimit, backgroundCut, keepAnswering, aboutApp, thinking, builtinSearch, openai, prices, instructions, newChatEntries, workingFolder, trash, codeEditor, longTexts, filePreview, local, pickedFolder, folderBackup, notifications, backCloses, phoneBack, shareTarget, shortcuts, motionPhone, motionWide, drawerSwipe, modelWeb, fonts, model3d, modelPictures, modelViewer, sceneTogether, sceneEverything, sceneDrag, keptLibraries, takenOver];

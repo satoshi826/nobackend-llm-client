@@ -1,8 +1,9 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { accountInUse, connections, defaultModel, enabledProviders, isFavorite, modelOf, models, modelsStates, noteToolsRefused, refreshModels, rereadLocal, toggleFavorite, visibleModels } from './models';
+import { accountInUse, connections, defaultModel, enabledProviders, isFavorite, loadModels, modelOf, models, modelsStates, noteToolsRefused, pricesLoading, refreshAllModels, refreshModels, refreshPrices, rereadLocal, toggleFavorite, visibleModels } from './models';
 import { authFor, keyInfos, keyReady } from './keys';
 import { DEFAULT_SETTINGS, settings, type Settings } from './settings';
+import * as repo from '../lib/db/repo';
 import { EMPTY_KEY_STATUS } from '../lib/keys/accounts';
 import { getPreset, PRESET_ORDER } from '../lib/providers/registry';
 import type { ModelInfo } from '../lib/providers/types';
@@ -133,6 +134,44 @@ describe('model lists', () => {
     await refreshModels('venice');
     expect(modelsStates.value.venice).toMatchObject({ loading: false, error: { kind: 'server', status: 500 } });
     expect(models.value.map((m) => m.id)).toEqual(['cached']);
+  });
+});
+
+describe('prices from models.dev', () => {
+  const priceOf = (id: string) => modelOf('openai', id)?.pricing;
+
+  it('are not asked for while no connected provider needs them, nor when the lists are read again by themselves', async () => {
+    const fetch = vi.fn(async (_url: string) => Response.json({ data: [] }));
+    vi.stubGlobal('fetch', fetch);
+    withKeys('venice', 'openai');
+    use({ enabledProviders: ['venice'] });
+    expect(await refreshPrices()).toBe(true);
+    expect(fetch).not.toHaveBeenCalled();
+    use({ enabledProviders: ['venice', 'openai'] });
+    await loadModels();
+    await refreshAllModels();
+    expect(fetch.mock.calls.map(([url]) => url).filter((url) => url.includes('models.dev'))).toEqual([]);
+  });
+
+  it('are put on the models shown and kept for the next start; when they cannot be read, the earlier ones stay', async () => {
+    withKeys('openai');
+    use({ enabledProviders: ['openai'] });
+    await repo.replaceModels('openai', [model('openai', 'new-model')]);
+    vi.stubGlobal('fetch', async () => Response.json({ openai: { models: { 'new-model': { cost: { input: 3, output: 9 } } } } }));
+    models.value = [model('openai', 'new-model'), model('openai', 'other')];
+    const read = refreshPrices();
+    expect(pricesLoading.value).toBe(true);
+    expect(await read).toBe(true);
+    expect(pricesLoading.value).toBe(false);
+    expect(priceOf('new-model')).toMatchObject({ inputPerMTok: 3, listedBy: 'models.dev' });
+    expect(priceOf('other')).toBeUndefined();
+    vi.stubGlobal('fetch', async () => new Response('', { status: 500 }));
+    expect(await refreshPrices()).toBe(false);
+    expect(pricesLoading.value).toBe(false);
+    expect(priceOf('new-model')?.inputPerMTok).toBe(3);
+    models.value = [];
+    await loadModels();
+    expect(priceOf('new-model')).toMatchObject({ inputPerMTok: 3, listedBy: 'models.dev' });
   });
 });
 

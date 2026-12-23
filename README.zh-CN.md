@@ -53,11 +53,12 @@ npm run tags:update # 用存档中最新的列表重建内置的 Danbooru 标签
 ### 不用真实 API 试用（模拟服务器）
 
 ```bash
-npm run mock      # 兼容 Venice / Anthropic / Gemini / OpenRouter / OpenAI / Together / Tavily / Jina Reader 的模拟服务器（:8787）
+npm run mock      # 兼容 Venice / Anthropic / Gemini / OpenRouter / OpenAI / Together / Tavily / Jina Reader / models.dev 的模拟服务器（:8787）
 VITE_VENICE_BASE_URL=http://localhost:8787/api/v1 \
 VITE_ANTHROPIC_BASE_URL=http://localhost:8787/anthropic/v1 \
 VITE_TAVILY_BASE_URL=http://localhost:8787/tavily \
 VITE_JINA_BASE_URL=http://localhost:8787/jina \
+VITE_MODELS_DEV_BASE_URL=http://localhost:8787/models-dev \
 npm run dev
 ```
 
@@ -246,9 +247,10 @@ VITE_CUSTOM_PROVIDERS='[{"id":"ollama","label":"Ollama","baseUrl":"http://localh
 - **你打开应用的站点及其主机**（按上面的方式部署时为 Cloudflare）：与任何静态站点相同。其请求日志可能记录你的 IP 地址、浏览器的 User-Agent，以及请求了应用的哪些文件（页面、脚本，以及启动时和之后每小时一次的更新检查）。你发给提供商的内容不经过它。对话的地址在 `#` 之后，浏览器不会发送这一部分。
 - **中转服务器及其主机**（站点设有用于读取网页、导入文件的中转服务器时）：经由它获取的地址。
 - **提供商**、Tavily、Jina Reader 以及模型读取的网站：发给它们的内容、你的 IP 地址和站点的地址（`Origin` 请求头）。它们保存什么、如何使用，取决于各自的政策（见"API 密钥安全建议"）。
+- **models.dev**（模型价格的公开列表）：已连接 Anthropic、OpenAI、Gemini、DeepSeek 或 Groq（它们的模型列表不含价格），并在模型选择界面按下“刷新列表”时读取。它能看到你的 IP 地址、浏览器的 User-Agent 和站点的地址。每个人的请求都相同，不含你的任何信息。
 - **沙箱中的页面和代码连接的网站**（默认为库的 CDN 和你允许的网站；设置 → 运行代码）：页面或代码发送的内容和你的 IP 地址，不经询问。
 - **收到你下载的图像的人**：在应用中生成的图像下载时，会把提示词（含质量标签）、负面提示词、步数和 CFG（改动了模型默认值时）、种子、尺寸、模型和服务商写入文件，格式与 AUTOMATIC1111 web UI 相同（PNG 为文本块，JPEG 和 WebP 为 EXIF），拿到文件的人都能读取。可在"设置 → 图像"中关闭；应用中保存的图像保持不变。
-- **没有统计分析，也没有 Cookie。** 应用没有统计分析或跟踪，不加载第三方脚本或字体，不设置 Cookie，发送请求时也不带 Cookie。CSP 只允许应用连接站点本身和提供商；其他网站由获取页面在询问你之后访问，或由沙箱中的页面和代码在“设置 → 运行代码”允许的范围内访问。"设置 → 关于"中的诊断信息只会被复制，由你决定粘贴到哪里。
+- **没有统计分析，也没有 Cookie。** 应用没有统计分析或跟踪，不加载第三方脚本或字体，不设置 Cookie，发送请求时也不带 Cookie。CSP 只允许应用连接站点本身、提供商和 models.dev；其他网站由获取页面在询问你之后访问，或由沙箱中的页面和代码在“设置 → 运行代码”允许的范围内访问。"设置 → 关于"中的诊断信息只会被复制，由你决定粘贴到哪里。
 
 详见 [docs/security.md](docs/security.md)（英文）§3.1、§3.5 和 §4。
 

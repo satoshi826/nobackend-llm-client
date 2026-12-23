@@ -1,6 +1,6 @@
 // Builds the security headers (Cloudflare Pages _headers format) in one place.
 // The app and the key vault get separate allowed destinations (least privilege):
-//   app:   only requests that need no key (model lists, providers used without a key)
+//   app:   only requests that need no key (model lists, providers used without a key, the price list at models.dev)
 //   vault: requests that carry a key (LLMs, Tavily)
 // Web pages are fetched only by the fetch page (its own CSP), never by the app
 // Provider destinations come from src/lib/providers/endpoints.ts (including VITE_CUSTOM_PROVIDERS at build time, and
@@ -25,6 +25,8 @@ function origin(url: string | undefined, fallback: string): string {
 export function serviceOrigins(env: Env) {
   return {
     tavily: origin(env.VITE_TAVILY_BASE_URL, 'https://api.tavily.com'),
+    /** The public price list the app reads when the user asks (src/lib/providers/read-prices.on-use.ts) */
+    prices: origin(env.VITE_MODELS_DEV_BASE_URL, 'https://models.dev'),
     /** LLM providers the app calls directly */
     appProviders: appDirectOrigins(env),
     /** LLM providers the vault calls with a key attached */
@@ -45,7 +47,7 @@ export function appCsp(env: Env, vaultOrigin?: string, fetchOrigin?: string): st
     // Videos play from stored data only (object URLs), never from another site
     'media-src blob:',
     "font-src 'self'",
-    `connect-src 'self' ${o.appProviders.join(' ')}`,
+    `connect-src 'self' ${[...o.appProviders, o.prices].join(' ')}`,
     // 'self': the sandbox (/sandbox/), and the vault and the fetch page while they are hosted with the app. Once those
     // have their own origins their same-origin copies are not built, so no framed page on this origin can reach out
     `frame-src ${["'self'", vaultOrigin, fetchOrigin].filter(Boolean).join(' ')}`,

@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { listPrice, PRICE_LIST_DATE, withListPrices } from './prices';
+import { listPrice, needsListPrices, PRICE_LIST_DATE, readPricesOf, withListPrices, type ReadPrice } from './prices';
 import { estimateCost } from '../usage';
 import type { ModelInfo } from './types';
 
-const m = (id: string, pricing?: ModelInfo['pricing']): ModelInfo => ({ providerId: 'p', id, name: id, capabilities: {}, source: 'fetched', pricing });
+const m = (providerId: string, id: string, pricing?: ModelInfo['pricing']): ModelInfo => ({ providerId, id, name: id, capabilities: {}, source: 'fetched', pricing });
 
 describe('list prices', () => {
   // Says so instead of failing: no commit is at fault for the date
@@ -23,8 +23,8 @@ describe('list prices', () => {
   });
 
   it('switches to a scheduled price on its date', () => {
-    expect(listPrice('gemini', 'gemini-3.8-flash', '2026-12-31')?.inputPerMTok).toBe(0.75);
-    expect(listPrice('gemini', 'gemini-3.8-flash', '2027-01-01')?.inputPerMTok).toBe(1.5);
+    expect(listPrice('gemini', 'gemini-3.8-flash', undefined, '2026-12-31')?.inputPerMTok).toBe(0.75);
+    expect(listPrice('gemini', 'gemini-3.8-flash', undefined, '2027-01-01')?.inputPerMTok).toBe(1.5);
   });
 
   it('carries the cache price and the list date', () => {
@@ -33,10 +33,64 @@ describe('list prices', () => {
 
   it('keeps prices the API gave and fills in only missing ones', () => {
     const api = { inputPerMTok: 9, outputPerMTok: 9, currency: 'USD' as const };
-    const [a, b, c] = withListPrices([m('gpt-5', api), m('gpt-5-nano'), m('unknown-model')], 'openai');
+    const [a, b, c] = withListPrices([m('openai', 'gpt-5', api), m('openai', 'gpt-5-nano'), m('openai', 'unknown-model')]);
     expect(a!.pricing).toBe(api);
     expect(b!.pricing?.inputPerMTok).toBe(0.05);
     expect(c!.pricing).toBeUndefined();
+  });
+});
+
+describe('prices read from models.dev', () => {
+  const NEWER = '2099-01-01';
+  const read = (provider: string, id: string, price: ReadPrice, date = NEWER) => ({ date, prices: { [provider]: { [id]: price } } });
+
+  it('are taken over the table when read after its date, with where they come from, and not when read on it or before', () => {
+    const price = { input: 1, output: 4, cached: 0.1, write: 1.25 };
+    expect(listPrice('openai', 'gpt-6-sol', read('openai', 'gpt-6-sol', price))).toEqual({ inputPerMTok: 1, outputPerMTok: 4, cachedInputPerMTok: 0.1, cacheWritePerMTok: 1.25, currency: 'USD', listedAt: NEWER, listedBy: 'models.dev' });
+    for (const date of [PRICE_LIST_DATE, '2026-01-01']) expect(listPrice('openai', 'gpt-6-sol', read('openai', 'gpt-6-sol', price, date))).toMatchObject({ inputPerMTok: 2, listedAt: PRICE_LIST_DATE });
+  });
+
+  it('give a model the table lacks its price, whenever they were read, and a snapshot its own or its model’s', () => {
+    const older = read('openai', 'new-model', { input: 3, output: 9 }, '2026-01-01');
+    expect(listPrice('openai', 'new-model', older)).toEqual({ inputPerMTok: 3, outputPerMTok: 9, currency: 'USD', listedAt: '2026-01-01', listedBy: 'models.dev' });
+    expect(listPrice('openai', 'new-model-2027-02-03', older)?.inputPerMTok).toBe(3);
+    expect(listPrice('openai', 'new-model-mini', older)).toBeUndefined();
+    const both = { date: NEWER, prices: { openai: { 'gpt-4o': { input: 2, output: 8 }, 'gpt-4o-2024-05-13': { input: 5, output: 15 } } } };
+    expect(listPrice('openai', 'gpt-4o-2024-05-13', both)?.inputPerMTok).toBe(5);
+    expect(listPrice('openai', 'gpt-4o-2024-08-06', both)?.inputPerMTok).toBe(2);
+  });
+
+  it('leave a model only the table has as it is', () => {
+    expect(listPrice('openai', 'gpt-5-mini', read('openai', 'gpt-6-sol', { input: 1, output: 4 }))).toMatchObject({ inputPerMTok: 0.25, listedAt: PRICE_LIST_DATE });
+  });
+
+  it('say nothing new while they give the regular price of a model that is still cheaper, or the off-peak one', () => {
+    const regular = read('gemini', 'gemini-3.8-flash', { input: 1.5, output: 7.5 }, '2026-12-28');
+    expect(listPrice('gemini', 'gemini-3.8-flash', regular, '2026-12-31')).toMatchObject({ inputPerMTok: 0.75, listedAt: PRICE_LIST_DATE });
+    expect(listPrice('gemini', 'gemini-3.8-flash', regular, '2027-01-01')).toMatchObject({ inputPerMTok: 1.5, listedAt: '2026-12-28' });
+    expect(listPrice('gemini', 'gemini-3.8-flash', read('gemini', 'gemini-3.8-flash', { input: 1, output: 5 }, '2026-12-28'), '2026-12-31')?.inputPerMTok).toBe(1);
+    expect(listPrice('deepseek', 'deepseek-flash', read('deepseek', 'deepseek-flash', { input: 0.15, output: 0.6 }))).toMatchObject({ inputPerMTok: 0.3, listedAt: PRICE_LIST_DATE });
+    expect(listPrice('deepseek', 'deepseek-flash', read('deepseek', 'deepseek-flash', { input: 0.1, output: 0.4 }))?.inputPerMTok).toBe(0.1);
+  });
+
+  it('never replace a price the provider gave, and take the place of the ones filled in before', () => {
+    const now = read('openai', 'gpt-5', { input: 1, output: 4 });
+    const api = { inputPerMTok: 9, outputPerMTok: 9, currency: 'USD' as const };
+    expect(withListPrices([m('openai', 'gpt-5', api)], now)[0]!.pricing).toBe(api);
+    expect(withListPrices(withListPrices([m('openai', 'gpt-5')]), now)[0]!.pricing).toMatchObject({ inputPerMTok: 1, listedBy: 'models.dev' });
+  });
+
+  it('are for the providers whose lists have none', () => {
+    expect(['anthropic', 'openai', 'gemini', 'deepseek', 'groq'].every(needsListPrices)).toBe(true);
+    expect(['venice', 'local', 'constructor'].some(needsListPrices)).toBe(false);
+  });
+
+  it('are read back from the store field by field', () => {
+    const kept = { date: '2027-01-02', prices: { openai: { a: { input: 1, output: 2, cached: 0.1, write: 1.25 } } } };
+    expect(readPricesOf(JSON.parse(JSON.stringify(kept)))).toEqual(kept);
+    expect(readPricesOf(undefined)).toBeUndefined();
+    expect(readPricesOf({ date: 'yesterday', prices: kept.prices })).toBeUndefined();
+    expect(readPricesOf({ date: '2027-01-02', prices: { openai: { a: { input: '1', output: 2 }, b: { input: 1, output: 2, cached: 'x' } }, groq: 3 } })).toEqual({ date: '2027-01-02', prices: { openai: { b: { input: 1, output: 2 } }, groq: {} } });
   });
 });
 

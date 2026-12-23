@@ -61,8 +61,10 @@ export interface ModelInfo {
     /** Input written to the provider's prompt cache (when the provider prices it apart: Anthropic, 1.25x the input) */
     cacheWritePerMTok?: number;
     currency: 'USD';
-    /** Set when the price comes from the app's own price list (lib/providers/prices.ts), not the provider's API: that list's date */
+    /** Set when the price comes from a price list (lib/providers/prices.ts), not the provider's API: that list's date */
     listedAt?: string;
+    /** Set when that list is the one read from models.dev, not the app's own */
+    listedBy?: 'models.dev';
     /** Set when this price is time-limited: when it ends and the provider's higher regular price applies (ms) */
     saleEndsAt?: number;
   };

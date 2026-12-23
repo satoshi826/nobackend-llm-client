@@ -5,9 +5,9 @@ import { signal } from '@preact/signals';
 import { currentConv } from '../state/conversations';
 import { regenerateWith, chooseModel } from '../state/generation';
 import { keyInfos } from '../state/keys';
-import { accountInUse, enabledProviders, modelsStates, refreshAllModels, rereadLocal, visibleModels, toggleFavorite, providerById } from '../state/models';
+import { accountInUse, enabledProviders, modelsStates, pricesLoading, refreshAllModels, refreshPrices, rereadLocal, visibleModels, toggleFavorite, providerById } from '../state/models';
 import { saveSettings, settings } from '../state/settings';
-import { modal, modelPickerTarget } from '../state/ui';
+import { modal, modelPickerTarget, showToast } from '../state/ui';
 import type { ModelInfo, ProviderConfig } from '../lib/providers/types';
 import { arrangeModels, FILTER_ORDER, matchesFilter, type ModelFilter } from '../lib/model-list';
 import { PRESETS } from '../lib/providers/registry';
@@ -92,7 +92,7 @@ const ModelRow = memo(function ModelRow({ m, selected, fav, onPick, showProvider
               {priced && (
                 <span
                   data-tip={m.pricing?.listedAt ? `${t('picker.priceTitle')}
-${t('picker.priceListed', { date: m.pricing.listedAt })}` : t('picker.priceTitle')}
+${t(m.pricing.listedBy ? 'picker.priceRead' : 'picker.priceListed', { date: m.pricing.listedAt })}` : t('picker.priceTitle')}
                 >
                   {m.pricing?.listedAt && '≈ '}
                   {price(m.pricing?.inputPerMTok)} / {price(m.pricing?.outputPerMTok)}
@@ -297,7 +297,11 @@ export function ModelPicker() {
   const active = useMemo(() => filters.filter((f) => chips.some((c) => c.f === f)), [filters, chips]);
   const arranged = useMemo(() => arrangeModels(all, { query: q, filters: active, sort }), [all, q, active, sort]);
 
-  const anyLoading = Object.values(modelsStates.value).some((s) => s.loading);
+  const anyLoading = pricesLoading.value || Object.values(modelsStates.value).some((s) => s.loading);
+  const refresh = async () => {
+    void refreshAllModels();
+    if (!(await refreshPrices())) showToast(t('picker.pricesUnread'));
+  };
   const toggleFilter = (f: ModelFilter) => saveSettings({ modelFilters: filters.includes(f) ? filters.filter((x) => x !== f) : [...filters, f] });
 
   const pick = async (m: ModelInfo) => {
@@ -335,7 +339,7 @@ export function ModelPicker() {
         )}
         <div class="flex items-center justify-between gap-2 text-xs text-muted">
           <span>{arranged.length === all.length ? t('picker.count', { n: all.length }) : t('picker.countFiltered', { shown: arranged.length, total: all.length })}</span>
-          <Button class="text-xs" onClick={() => refreshAllModels()} disabled={anyLoading} aria-busy={anyLoading}>
+          <Button class="text-xs" onClick={() => void refresh()} disabled={anyLoading} aria-busy={anyLoading}>
             {anyLoading ? <Spinner /> : <Icon name="refresh" class="size-3.5" />}
             {t('picker.refresh')}
           </Button>

@@ -15,12 +15,12 @@ import { importGltf, leftOut } from './importer';
 import { openMain } from './mainfile';
 import { at, det3, f32, f32v, identity, invert, mul, normalize, scaling, transformPoint, translation, type Mat4, type Vec3 } from './math';
 import type { MeshData } from './mesh';
-import { applyModifier, evalContext, evaluatedMesh, MODIFIER_NAMES, newModifier } from './modifiers';
+import { addModifier, applyModifier, evalContext, evaluatedMesh, MODIFIER_NAMES, newModifier, SMOOTH_BY_ANGLE } from './modifiers';
 import OP_ARGS from './op-args.json';
 import { createCircle, createCone, createCube, createGrid, createIcosphere, createUvSphere, torusMesh, type Fill } from './primitives';
 import { rotationOf } from './placed';
 import { exportOp, saveMain } from './roundtrip';
-import { Armature, BpyError, Curve, EMPTY_TYPES, ID_TYPES, Mesh, TextCurve, unsupported, type ObjectData } from './scene';
+import { Armature, BpyError, Curve, EMPTY_TYPES, ID_TYPES, Mesh, TextCurve, unsupported, type Obj, type ObjectData } from './scene';
 import { isBlenderBmeshOp, isBlenderOp } from './rna';
 import { spin } from './spin';
 import { factorySettings } from './startup';
@@ -34,6 +34,7 @@ export function runOperator(s: Session, op: string, kw: Record<string, unknown>)
   const fn = OPERATORS[op];
   if (!fn) throw (isBlenderOp(op) ?? KNOWN_OP_MODULES.has(op.split('.')[0] ?? '')) ? unsupported(`bpy.ops.${op}`, opHint(op)) : new BpyError('AttributeError', `Calling operator "bpy.ops.${op}" error, could not be found`);
   checkArgs(op, kw, OP_ARGS.ops);
+  if (OBJECT_MODE_ONLY.has(op) && s.blend.mode !== 'OBJECT') throw new BpyError('RuntimeError', `Operator bpy.ops.${op}.poll() failed, context is incorrect`);
   const args = new OpArgs(op, kw, s);
   const said = s.messages.length;
   let result: unknown;
@@ -217,8 +218,15 @@ function opHint(op: string): string {
   if (op.startsWith('uv.')) return "Use bpy.ops.uv.smart_project in edit mode, keep the primitive's own UVs, or set them per corner through bmesh (bm.loops.layers.uv).";
   if (op.startsWith('transform.')) return 'Set obj.location, obj.rotation_euler and obj.scale instead, or move vertices with bmesh.ops.translate.';
   if (op === 'object.quadriflow_remesh') return 'Use bpy.ops.object.voxel_remesh() with obj.data.remesh_voxel_size.';
-  if (op === 'object.shade_auto_smooth') return 'Use bpy.ops.object.shade_smooth_by_angle(angle=…): it marks the edges once, instead of adding a modifier.';
   return 'Use bpy.data and bmesh to do the same.';
+}
+
+/** Operators Blender runs in object mode only */
+const OBJECT_MODE_ONLY = new Set(['object.select_all', 'object.shade_smooth', 'object.shade_flat', 'object.shade_smooth_by_angle', 'object.shade_auto_smooth', 'object.transform_apply']);
+
+/** Shading an object smooth or flat takes its Smooth by Angle modifier away */
+function dropAutoSmooth(o: Obj): void {
+  o.modifiers = o.modifiers.filter((m) => m.type !== SMOOTH_BY_ANGLE);
 }
 
 type OpFn = (s: Session, a: OpArgs) => unknown;
@@ -246,7 +254,6 @@ const OPERATORS: Record<string, OpFn> = {
   'object.select_all': (s, a) => {
     const action = a.enum('action', ['TOGGLE', 'SELECT', 'DESELECT', 'INVERT'], 'TOGGLE');
     const b = s.blend;
-    if (b.mode !== 'OBJECT') throw new BpyError('RuntimeError', 'Operator bpy.ops.object.select_all.poll() failed, context is incorrect');
     const objs = b.sceneObjects().filter((o) => !o.hidden && !o.hideViewport);
     const sel = b.viewLayer.selected;
     const mode = action === 'TOGGLE' ? (objs.some((o) => sel.has(o)) ? 'DESELECT' : 'SELECT') : action;
@@ -272,6 +279,7 @@ const OPERATORS: Record<string, OpFn> = {
       if (!(o.data instanceof Mesh)) continue;
       any = true;
       o.data.data.sharpFace = o.data.data.sharpFace.map(() => false);
+      dropAutoSmooth(o);
       if (!keep) o.data.data.sharpEdge = o.data.data.sharpEdge.map(() => false);
     }
     return any ? FINISHED : CANCELLED;
@@ -287,6 +295,18 @@ const OPERATORS: Record<string, OpFn> = {
     }
     return any ? FINISHED : CANCELLED;
   },
+  'object.shade_auto_smooth': (s, a) => {
+    const on = a.bool('use_auto_smooth', true);
+    const angle = f32(a.num('angle', Math.PI / 6, 0, Math.PI));
+    for (const o of s.blend.selectedObjects()) {
+      if (o.data instanceof Curve) throw unsupported('bpy.ops.object.shade_auto_smooth on a curve or text', "Make it a mesh first: bpy.ops.object.convert(target='MESH').");
+      if (!(o.data instanceof Mesh)) continue;
+      o.data.data.sharpFace = o.data.data.sharpFace.map(() => false);
+      if (!on) dropAutoSmooth(o);
+      else (o.modifiers.find((m) => m.type === SMOOTH_BY_ANGLE) ?? addModifier(o, 'Smooth by Angle', SMOOTH_BY_ANGLE)).settings.set('angle', angle);
+    }
+    return FINISHED;
+  },
   'object.shade_flat': (s, a) => {
     a.bool('keep_sharp_edges', true);
     let any = false;
@@ -294,6 +314,7 @@ const OPERATORS: Record<string, OpFn> = {
       if (!(o.data instanceof Mesh)) continue;
       any = true;
       o.data.data.sharpFace = o.data.data.sharpFace.map(() => true);
+      dropAutoSmooth(o);
     }
     return any ? FINISHED : CANCELLED;
   },

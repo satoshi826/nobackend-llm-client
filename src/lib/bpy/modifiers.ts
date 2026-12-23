@@ -83,6 +83,9 @@ export class Settings {
   }
 }
 
+/** Blender's type of the modifier bpy.ops.object.shade_auto_smooth adds: here it is the only one of geometry nodes */
+export const SMOOTH_BY_ANGLE = 'NODES';
+
 const VG = 'Vertex groups only move a mesh with its armature here: leave it empty.';
 export const MODIFIERS = new Map<string, ModifierType>([
   ['MIRROR', { fixed: { use_bisect_axis: 'Cut the mesh with bmesh.ops.bisect_plane first.', use_bisect_flip_axis: 'Cut the mesh with bmesh.ops.bisect_plane first.', mirror_object: 'Mirror about the object\'s own origin: place the object there.', use_mirror_u: 'Leave UVs as they are.', use_mirror_v: 'Leave UVs as they are.', use_mirror_udim: 'Leave UVs as they are.', mirror_offset_u: 'Leave UVs as they are.', mirror_offset_v: 'Leave UVs as they are.', offset_u: 'Leave UVs as they are.', offset_v: 'Leave UVs as they are.' }, apply: mirror }],
@@ -98,6 +101,13 @@ export const MODIFIERS = new Map<string, ModifierType>([
   ['SUBSURF', { fixed: { use_custom_normals: 'Leave it off.', use_adaptive_subdivision: 'Leave it off.' }, apply: subsurf }],
   ['REMESH', { fixed: { mode: 'Use VOXEL with voxel_size.', adaptivity: 'Leave it 0; a larger voxel_size gives fewer faces.' }, apply: remesh }],
   ['EDGE_SPLIT', { fixed: {}, apply: edgeSplit }],
+  [SMOOTH_BY_ANGLE, {
+    fixed: {},
+    apply(me, s) {
+      me.smoothByAngle(s.num('angle'));
+      return me;
+    }
+  }],
   ['ARMATURE', { fixed: { use_bone_envelopes: 'Give the vertices to groups named after the bones.', use_deform_preserve_volume: 'Leave it off: glTF has no such skinning.', use_multi_modifier: 'Use one Armature modifier.', vertex_group: VG, invert_vertex_group: VG }, moves: true, apply: deform }],
   ['SCREW', { fixed: { object: 'Turn about the object\'s own axis.', use_object_screw_offset: 'Leave it off.', use_stretch_u: 'Leave it off.', use_stretch_v: 'Leave it off.' }, apply: screw }]
 ]);
@@ -114,17 +124,22 @@ const INSTEAD: Record<string, string> = {
 };
 
 export function newModifier(o: Obj, name: string, type: string): Modifier {
-  const t = MODIFIERS.get(type);
-  if (!t) {
-    if (!isBlenderModifier(type)) throw new BpyError('TypeError', `ObjectModifiers.new(): error with argument 2, "type" -  enum "${type}" not found in (${[...MODIFIERS.keys()].map((k) => `'${k}'`).join(', ')}, and others not supported here)`);
-    throw unsupported(`Modifier '${type}'`, INSTEAD[type] ?? `Supported: ${[...MODIFIERS.keys()].join(', ')}; otherwise build the shape with bmesh.`);
+  const types = [...MODIFIERS.keys()].filter((k) => k !== SMOOTH_BY_ANGLE);
+  if (!types.includes(type)) {
+    if (!isBlenderModifier(type)) throw new BpyError('TypeError', `ObjectModifiers.new(): error with argument 2, "type" -  enum "${type}" not found in (${types.map((k) => `'${k}'`).join(', ')}, and others not supported here)`);
+    throw unsupported(`Modifier '${type}'`, INSTEAD[type] ?? `Supported: ${types.join(', ')}; otherwise build the shape with bmesh.`);
   }
+  return addModifier(o, name, type);
+}
+
+/** Smooth by Angle stays last: others go in before it */
+export function addModifier(o: Obj, name: string, type: string): Modifier {
   const taken = new Set(o.modifiers.map((m) => m.name));
   let n = name;
   for (let i = 1; taken.has(n); i++) n = `${name}.${String(i).padStart(3, '0')}`;
   const defaults = Object.entries(MODIFIER_RNA[type] ?? {}).map(([k, p]): [string, unknown] => [k, Array.isArray(p.d) ? p.d.slice() : p.d]);
   const mod: Modifier = { name: n, type, showViewport: true, showRender: true, settings: new Map(defaults) };
-  o.modifiers.push(mod);
+  o.modifiers.splice(o.modifiers.at(-1)?.type === SMOOTH_BY_ANGLE ? -1 : o.modifiers.length, 0, mod);
   return mod;
 }
 

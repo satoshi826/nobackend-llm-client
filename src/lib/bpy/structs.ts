@@ -9,7 +9,7 @@ import { curveToMesh } from './curve-mesh';
 import { pixelsOf, readImage } from './image-file';
 import { add, at, cross, f32, f32v, identity, invert, length, mul, normalize, scale, sub, transformPoint, translation, type Mat4, type Vec3 } from './math';
 import { MeshData, type VertexGroup } from './mesh';
-import { evaluatedMesh, MODIFIER_RNA, MODIFIERS, newModifier, type PropRna } from './modifiers';
+import { evaluatedMesh, MODIFIER_RNA, MODIFIERS, newModifier, SMOOTH_BY_ANGLE, type PropRna } from './modifiers';
 import { placeAt, type Placed } from './placed';
 import { blenderHas, missing } from './rna';
 import {
@@ -2395,7 +2395,8 @@ function modifierProps(s: Session, type: string): Props<Modifier> {
     show_render: flag('showRender'),
     show_in_editmode: kept(true),
     show_on_cage: kept(false),
-    show_expanded: kept(true)
+    show_expanded: kept(true),
+    use_pin_to_last: onlyAs(`${t}.use_pin_to_last`, type === SMOOTH_BY_ANGLE, 'Leave it as it is; order the modifiers with obj.modifiers.move(from, to).')
   };
   const unchangeable = MODIFIERS.get(type)?.fixed ?? {};
   for (const [k, p] of Object.entries(MODIFIER_RNA[type] ?? {})) {

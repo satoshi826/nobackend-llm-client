@@ -459,6 +459,41 @@ result = [cube(), cube(use_remesh_preserve_volume=False, use_remesh_preserve_att
     ]);
   });
 
+  test('shade_auto_smooth leaves a modifier that marks the edges, last on the stack, saved with the file and changed by the next call', () => {
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_cylinder_add(vertices=24)
+o = bpy.context.object
+def sharp():
+    ob = bpy.data.objects["Cylinder"]
+    e = ob.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+    return [[m.name for m in ob.modifiers], sum(x.use_edge_sharp for x in e.edges), all(p.use_smooth for p in e.polygons)]
+def error(f):
+    try:
+        f()
+    except (NotImplementedError, RuntimeError) as e:
+        return str(e)
+bpy.ops.object.shade_auto_smooth()
+o.modifiers.new("Array", "ARRAY")
+first = sharp()
+bpy.ops.object.shade_auto_smooth(angle=0.1)
+bpy.ops.wm.save_as_mainfile(filepath="/tmp/auto.blend")
+bpy.ops.wm.open_mainfile(filepath="/tmp/auto.blend")
+m = bpy.data.objects["Cylinder"].modifiers[1]
+result = [first, sharp(), error(lambda: m.properties), error(lambda: bpy.data.objects["Cylinder"].modifiers.new("G", "NODES")), bpy.ops.object.shade_flat() and sharp()]
+bpy.ops.object.mode_set(mode="EDIT")
+result.append(error(bpy.ops.object.shade_smooth))
+bpy.ops.wm.read_factory_settings()`);
+    expect(r).toEqual([
+      [['Array', 'Smooth by Angle'], 96, true],
+      [['Array', 'Smooth by Angle'], 144, true],
+      expect.stringMatching(/shade_auto_smooth\(angle/),
+      expect.stringMatching(/Modifier 'NODES'.*Supported: MIRROR/),
+      [['Array'], 0, false],
+      'Operator bpy.ops.object.shade_smooth.poll() failed, context is incorrect'
+    ]);
+  });
+
   test('text is a mesh of its letters, laid out by its settings; a character without an outline is refused, naming it', () => {
     const r = run(`import bpy
 bpy.ops.wm.read_factory_settings(use_empty=True)

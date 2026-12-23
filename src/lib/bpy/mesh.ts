@@ -1,9 +1,16 @@
 // A mesh as Blender keeps one: vertices, edges, and faces (polygons) as runs of corners (loops), with the face
 // attributes the survey's scripts touch (sharp_face, material_index) and UV maps on the corners
 import type { ColorAttribute } from './colors';
-import { add, angle, at, cross, dot, f32, f32v, normalize, sub, transformPoint, normalMatrix, transformDir, type Mat4, type Vec3 } from './math';
+import { add, angle, at, cross, f32, f32v, normalize, sub, transformPoint, normalMatrix, transformDir, type Mat4, type Vec3 } from './math';
 import type { Material } from './scene';
 
+const dot32 = (a: Vec3, b: Vec3): number => f32(f32(f32(a[0] * b[0]) + f32(a[1] * b[1])) + f32(a[2] * b[2]));
+const cross32 = (a: Vec3, b: Vec3): Vec3 => f32v([f32(a[1] * b[2]) - f32(a[2] * b[1]), f32(a[2] * b[0]) - f32(a[0] * b[2]), f32(a[0] * b[1]) - f32(a[1] * b[0])]);
+/** The angle between two unit vectors, by the length of what is between them */
+const angle32 = (a: Vec3, b: Vec3): number => {
+  const apart = (d: Vec3): number => f32(2 * f32(Math.asin(Math.min(1, f32(f32(Math.sqrt(dot32(d, d))) / 2)))));
+  return dot32(a, b) >= 0 ? apart(f32v(sub(a, b))) : f32(f32(Math.PI) - apart(f32v([a[0] + b[0], a[1] + b[1], a[2] + b[2]])));
+};
 /** One number for the edge between two vertices, whichever comes first */
 export const edgeKey = (a: number, b: number): number => (a < b ? a * 0x4000000 + b : b * 0x4000000 + a);
 /** The two vertices of an edge key, the lower first */
@@ -280,22 +287,46 @@ export class MeshData {
     this.sharpEdge = before.map((x) => keep && x);
     if (angle <= 0 || angle >= f32(Math.PI)) return;
     const limit = f32(Math.cos(angle));
-    const meets = new Map<number, Vec3[]>();
+    const normals = this.faceNormals32();
+    this.facesByEdge().forEach(([f, g], e) => {
+      if (f !== undefined && g !== undefined && dot32(normals[f] ?? [0, 0, 0], normals[g] ?? [0, 0, 0]) < limit) this.sharpEdge[e] = true;
+    });
+  }
+
+  /** What Blender's Smooth by Angle modifier makes of the shading: sharp are the edges past the angle, those marked sharp and those of flat faces */
+  smoothByAngle(angle: number): void {
+    const normals = this.faceNormals32();
+    this.facesByEdge().forEach((faces, e) => {
+      const [f, g] = faces;
+      if (faces.some((x) => this.sharpFace[x] === true) || (faces.length === 2 && angle32(normals[f ?? 0] ?? [0, 0, 0], normals[g ?? 0] ?? [0, 0, 0]) > angle)) this.sharpEdge[e] = true;
+    });
+    this.sharpFace.fill(false);
+  }
+
+  /** The faces at each edge */
+  private facesByEdge(): number[][] {
+    const found = new Map<number, number[]>();
+    for (let e = 0; e < this.edges.length; e += 2) found.set(edgeKey(at(this.edges, e), at(this.edges, e + 1)), []);
     for (let f = 0; f < this.faceCount; f++) {
-      const n = f32v(this.faceNormal(f));
       const vs = this.faceVerts(f);
-      vs.forEach((a, i) => {
-        const b = at(vs, (i + 1) % vs.length);
-        const key = edgeKey(a, b);
-        const list = meets.get(key);
-        if (list) list.push(n);
-        else meets.set(key, [n]);
-      });
+      vs.forEach((a, i) => found.get(edgeKey(a, at(vs, (i + 1) % vs.length)))?.push(f));
     }
-    for (let e = 0; e < this.sharpEdge.length; e++) {
-      const [p, q] = meets.get(edgeKey(at(this.edges, e * 2), at(this.edges, e * 2 + 1))) ?? [];
-      if (p && q && f32(dot(p, q)) < limit) this.sharpEdge[e] = true;
-    }
+    return Array.from({ length: this.edges.length / 2 }, (_, e) => found.get(edgeKey(at(this.edges, e * 2), at(this.edges, e * 2 + 1))) ?? []);
+  }
+
+  /**
+   * The faces' normals worked out in 32 bits throughout, as in Blender: whether the faces of a cylinder with 12 sides
+   * meet at more than 30 degrees comes down to the rounding
+   */
+  private faceNormals32(): Vec3[] {
+    return Array.from({ length: this.faceCount }, (_, f): Vec3 => {
+      const vs = this.faceVerts(f);
+      const [a, b, c, d] = vs.map((v) => this.vert(v));
+      if (vs.length > 4 || !a || !b || !c) return f32v(this.faceNormal(f));
+      const n = d ? cross32(f32v(sub(a, c)), f32v(sub(b, d))) : cross32(f32v(sub(a, b)), f32v(sub(b, c)));
+      const by = f32(1 / f32(Math.sqrt(dot32(n, n))));
+      return Number.isFinite(by) ? f32v([n[0] * by, n[1] * by, n[2] * by]) : [0, 0, 0];
+    });
   }
 
   /** Mesh.transform(matrix): every vertex moved by the matrix */

@@ -41,6 +41,8 @@ const INSTEAD: Record<string, string | undefined> = {
   'Mesh.normals_split_custom_set_from_vertices': 'Use shade_smooth, set_sharp_from_angle or edge.use_edge_sharp.',
   'Mesh.shape_keys': 'Write the final vertex positions into the mesh.',
   'Context.temp_override': 'Set what the operator reads instead: view_layer.objects.active and select_set.',
+  'NodesModifier.properties': 'Set the angle with bpy.ops.object.shade_auto_smooth(angle=…): called again, it changes the modifier that is there.',
+  'NodesModifier.node_group': 'Geometry nodes are not evaluated here: build the shape with bmesh.',
   'AnimData.nla_tracks': 'Give each object one action.',
   'AnimData.drivers': 'Work out the values in the script and key them.',
   'Object.driver_add': 'Work out the values in the script and key them.',

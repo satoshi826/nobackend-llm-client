@@ -240,8 +240,10 @@ export function buildChatBody(preset: ProviderPreset, req: ChatRequest): ChatBod
 
 export const openAICompatibleAdapter: ProviderAdapter = {
   async listModels(cfg, preset, transport, auth): Promise<ModelInfo[]> {
-    const res = await send(cfg, preset, transport, auth, preset.modelsPath ?? 'models', { method: 'GET', headers: { Accept: 'application/json' } });
-    const json: unknown = await res.json();
+    const get = async (path: string, auth?: AuthRef): Promise<unknown> => (await send(cfg, preset, transport, auth, path, { method: 'GET', headers: { Accept: 'application/json' } })).json();
+    const own = await preset.ownModels?.((path) => get(path), cfg);
+    if (own) return own;
+    const json = await get(preset.modelsPath ?? 'models', auth);
     const mapped: ModelInfo[] = [];
     for (const raw of listOf(isRecord(json) ? json.data : json)) {
       const m = preset.mapModel ? preset.mapModel(raw, cfg.id) : defaultMapModel(raw, cfg.id);

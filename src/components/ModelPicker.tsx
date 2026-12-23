@@ -1,11 +1,11 @@
 import type { ComponentChildren } from 'preact';
 import { memo } from 'preact/compat';
-import { useCallback, useContext, useMemo, useRef, useState } from 'preact/hooks';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { signal } from '@preact/signals';
 import { currentConv } from '../state/conversations';
 import { regenerateWith, chooseModel } from '../state/generation';
 import { keyInfos } from '../state/keys';
-import { accountInUse, enabledProviders, modelsStates, refreshAllModels, visibleModels, toggleFavorite, providerById } from '../state/models';
+import { accountInUse, enabledProviders, modelsStates, refreshAllModels, rereadLocal, visibleModels, toggleFavorite, providerById } from '../state/models';
 import { saveSettings, settings } from '../state/settings';
 import { modal, modelPickerTarget } from '../state/ui';
 import type { ModelInfo, ProviderConfig } from '../lib/providers/types';
@@ -258,6 +258,8 @@ function moveBetweenRows(e: KeyboardEvent) {
 
 export function ModelPicker() {
   const [q, setQ] = useState('');
+  // Which models a server on the user's machine has, and has loaded, may have changed since
+  useEffect(() => void rereadLocal(), []);
   const conv = currentConv.value;
   const { modelSort: sort, modelFilters: filters } = settings.value;
   const target = modelPickerTarget.value;

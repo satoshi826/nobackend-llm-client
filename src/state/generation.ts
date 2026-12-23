@@ -11,7 +11,7 @@ import { childrenOf, deepestLatestLeaf } from '../lib/chat/tree';
 import { vaultTransport as transport } from '../lib/vault/client';
 import { settings, saveSettings } from './settings';
 import { authFor } from './keys';
-import { accountInUse, modelOf, providerById } from './models';
+import { accountInUse, modelOf, providerById, rereadLocal } from './models';
 import { conversations, currentConv, currentId, endWriting, messages, pathTo, persistDraft, saveMessage, showMessage, shownPath, touchConversation, updateConversation, whenMessagesLoaded } from './conversations';
 import { heldEdit, messageToSee, openSettings, showToast } from './ui';
 import type { ProviderConfig, Usage } from '../lib/providers/types';
@@ -58,6 +58,8 @@ export async function sendMessage(chat: Conversation, text: string, extras: Send
   }
   // Auto-compaction: the older part is summarized first when the input about to be sent is due for it
   if (saved) {
+    // Due by the context length the model is loaded with now
+    await rereadLocal(saved.providerId);
     await compactIfDue(saved, text);
     // Deleted meanwhile
     if (!conversations.value.some((c) => c.id === cur.id)) return false;
@@ -170,8 +172,9 @@ function addedUsage(before: MessageRecord['meta'], after: MessageRecord['meta'])
 
 /** Run a reply's steps (an empty draft, or one that goes on) in the conversation's run; its usage goes to the log as usageId. The answer as it ended */
 async function runReply(conv: Conversation, cfg: ProviderConfig, modelId: string, draft: MessageRecord, usageId: string, run: AbortController): Promise<MessageRecord> {
-  // What the tools and the messages sent are made from (the files, say) may still be loading after the first screen
-  await laterDataLoaded();
+  // What the tools and the messages sent are made from (the files, say) may still be loading after the first screen, and
+  // a server on the user's machine may have loaded the model with another context length since
+  await Promise.all([laterDataLoaded(), rereadLocal(cfg.id)]);
   const before = draft.meta;
   const history = await pathTo(conv.id, draft.parentId);
   const started = Date.now();
@@ -210,6 +213,8 @@ async function runReply(conv: Conversation, cfg: ProviderConfig, modelId: string
   } finally {
     // Ended already unless the run failed
     endWriting(draft.id);
+    // Such a server loads the model it answers with: how long a context it has is known only now
+    void rereadLocal(cfg.id);
     touchConversation(conv.id);
   }
 }

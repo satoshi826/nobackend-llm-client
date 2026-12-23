@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { accountInUse, connections, defaultModel, enabledProviders, isFavorite, modelOf, models, modelsStates, refreshModels, toggleFavorite, visibleModels } from './models';
+import { accountInUse, connections, defaultModel, enabledProviders, isFavorite, modelOf, models, modelsStates, refreshModels, rereadLocal, toggleFavorite, visibleModels } from './models';
 import { authFor, keyInfos, keyReady } from './keys';
 import { DEFAULT_SETTINGS, settings, type Settings } from './settings';
 import { EMPTY_KEY_STATUS } from '../lib/keys/accounts';
@@ -133,6 +133,34 @@ describe('model lists', () => {
     await refreshModels('venice');
     expect(modelsStates.value.venice).toMatchObject({ loading: false, error: { kind: 'server', status: 500 } });
     expect(models.value.map((m) => m.id)).toEqual(['cached']);
+  });
+});
+
+describe('a server on this machine', () => {
+  it('is read again with nothing shown meanwhile, and the same list changes nothing', async () => {
+    use({ enabledProviders: ['local', 'venice'], addresses: { local: 'http://localhost:9999/v1' } });
+    withKeys('venice');
+    let context = 4096;
+    const fetch = vi.fn(async (_url: string) => Response.json({ models: [{ model: 'm', capabilities: ['completion'], context_length: context }] }));
+    vi.stubGlobal('fetch', fetch);
+    models.value = [model('venice', 'v')];
+    const seen: (boolean | undefined)[] = [];
+    const stop = modelsStates.subscribe((s) => seen.push(s.local?.loading));
+    await rereadLocal();
+    expect(modelOf('local', 'm')?.contextLength).toBe(4096);
+    expect(fetch.mock.calls.every(([url]) => url.startsWith('http://localhost:9999/'))).toBe(true);
+    expect(seen).not.toContain(true);
+    const before = models.value;
+    await rereadLocal('local');
+    expect(models.value).toBe(before);
+    context = 8192;
+    await rereadLocal('local');
+    expect(modelOf('local', 'm')?.contextLength).toBe(8192);
+    // Any other provider's list keeps its own time
+    fetch.mockClear();
+    await rereadLocal('venice');
+    expect(fetch).not.toHaveBeenCalled();
+    stop();
   });
 });
 

@@ -90,10 +90,28 @@ export async function loadModels() {
   for (const p of enabledProviders.value) {
     const at = modelsStates.value[p.id]?.fetchedAt;
     if (!at || Date.now() - at > 6 * 3600_000) void refreshModels(p.id);
+    else void rereadLocal(p.id);
   }
 }
 
-export async function refreshModels(providerId: string) {
+/** The longest an answer waits for a server on the user's machine to say what its models are now */
+const REREAD_MS = 1000;
+
+/**
+ * Read again what a server on the user's machine says of its models (every such connection's, without an id): what it
+ * loads, and with how long a context, changes while the app is open. Asked often (it answers in milliseconds), so
+ * nothing shows meanwhile. Ends when the list is here, or after REREAD_MS
+ */
+export async function rereadLocal(providerId?: string) {
+  const ids = enabledProviders.value.map((p) => p.id).filter((id) => ENDPOINTS[id]?.loopback && (!providerId || id === providerId));
+  if (ids.length) await Promise.race([Promise.all(ids.map((id) => refreshModels(id, true))), new Promise((r) => setTimeout(r, REREAD_MS))]);
+}
+
+/** A provider's list as compared: without when it was read, which only the stored one has */
+const asListed = (list: ModelInfo[]) => JSON.stringify(list, (k, v: unknown) => (k === 'fetchedAt' ? undefined : v));
+
+/** Fetch a provider's model list; quiet: without showing that it is on its way */
+export async function refreshModels(providerId: string, quiet = false) {
   const cfg = providerById(providerId);
   if (!cfg) return;
   const setState = (st: ModelsState) => (modelsStates.value = { ...modelsStates.value, [providerId]: st });
@@ -103,18 +121,22 @@ export async function refreshModels(providerId: string) {
     setState({ ...(modelsStates.value[providerId] ?? EMPTY_MODELS_STATE), loading: false, error: null, needsKey: true });
     return;
   }
-  setState({ ...(modelsStates.value[providerId] ?? EMPTY_MODELS_STATE), loading: true, error: null, needsKey: false });
+  if (!quiet) setState({ ...(modelsStates.value[providerId] ?? EMPTY_MODELS_STATE), loading: true, error: null, needsKey: false });
   try {
     // Public model lists are fetched without a key (unless one is set for a connection that may take one). For ones
     // that need a key, have the vault attach it
     const list = preset.modelsNeedKey || (needsNoKey(cfg) && keyReady(providerId))
       ? await getAdapter(cfg).listModels(cfg, preset, vaultTransport, authFor(providerId))
       : await getAdapter(cfg).listModels(cfg, preset, plainTransport);
+    // Of a server at another address, or a provider removed, since
+    if (providerById(providerId)?.baseUrl !== cfg.baseUrl) return;
     await repo.replaceModels(cfg.id, list);
     // Prices from the app's own list are added on reading, so a scheduled price change applies without refetching
-    const priced = withListPrices(list, cfg.id);
+    const priced = withListPrices(list, cfg.id).sort(compareModels('recommended'));
     batch(() => {
-      models.value = [...models.value.filter((m) => m.providerId !== providerId), ...priced].sort(compareModels('recommended'));
+      // The same list leaves what shows its models as it is
+      if (asListed(priced) !== asListed(models.value.filter((m) => m.providerId === providerId)))
+        models.value = [...models.value.filter((m) => m.providerId !== providerId), ...priced].sort(compareModels('recommended'));
       setState({ loading: false, error: null, fetchedAt: Date.now() });
     });
   } catch (e) {

@@ -52,6 +52,8 @@ export interface ModelInfo {
   };
   privacy?: 'private' | 'anonymized' | 'unknown';
   tags?: string[];
+  /** Where a model that a server on the user's machine passes on really runs (Ollama's cloud models) */
+  remoteHost?: string;
   offline?: boolean;
   deprecated?: { date?: string; replacementId?: string };
   source: 'fetched' | 'manual';
@@ -388,6 +390,11 @@ export interface ProviderPreset {
   };
   /** The model list's path, where it is not the adapter's own */
   modelsPath?: string;
+  /**
+   * The models from an API of the server's own, where it has one that says more than the model list does; undefined:
+   * none, and the list is read. `get` gives the JSON at a path (relative to the base URL), asked without the key
+   */
+  ownModels?(get: (path: string) => Promise<unknown>, cfg: ProviderConfig): Promise<ModelInfo[] | undefined>;
   /** A model of the provider's model list, as received; null for one the app does not list */
   mapModel?(raw: unknown, providerId: string): ModelInfo | null;
   transformRequest?(body: ChatBody, req: ChatRequest): ChatBody;

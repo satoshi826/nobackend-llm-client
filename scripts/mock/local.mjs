@@ -1,23 +1,82 @@
-// A server on the user's own machine (Ollama, LM Studio, ...), at /local/v1: an OpenAI-compatible model list and chat.
-// It takes no key, or the key "mock-local" (any other is refused, 401), and every answer tells whether a key came.
-// At /local-nocors/v1 it is the same server not allowing this site: no CORS headers (server.mjs)
+// Servers on the user's own machine, each OpenAI-compatible (<address>/v1), with an API of its own beside it as the real
+// one has:
+// - /ollama: /api/tags and /api/ps. mock-llama:8b calls tools, mock-gemma:2b refuses a request with tools (400)
+// - /lmstudio: /api/v1/models (LM Studio 0.4). mock-qwen3-4b is loaded with a context of 4,096 of its 32,768 tokens;
+//   mock-gemma-vl is loaded, with 8,192, by the first chat with it. Input longer than that ends the answer with an error
+//   event whose data is a bare string (HTTP 200), and a path it does not have is answered 200 too, as LM Studio does
+// - /local: neither (llama.cpp's server, vLLM), and it is not set up for tools: a request with them is refused (400)
+// - /local-nocors: the same, not allowing this site: no CORS headers (server.mjs)
+// They take no key, or the key "mock-local" (any other is refused, 401), and every answer tells whether a key came and
+// how many tools
 import { chunk, chunked, json, readBody, sleep } from './http.mjs';
 
-export async function local(req, res, url) {
-  const auth = req.headers.authorization;
-  if (auth !== undefined && auth !== 'Bearer mock-local') return json(res, 401, { error: { message: 'Invalid API key', type: 'invalid_request_error' } });
-  const p = url.pathname.replace(/^\/local(-nocors)?\/v1/, '');
-  if (p === '/models') return json(res, 200, { object: 'list', data: [{ id: 'mock-llama:8b', object: 'model', created: 1764547200, owned_by: 'library' }] });
-  if (p === '/chat/completions' && req.method === 'POST') {
-    const b = await readBody(req);
-    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
-    for (const c of chunked(`ローカルモックの応答です / model: ${b.model} / key: ${auth ? 'あり' : 'なし'}`)) {
-      chunk(res, { choices: [{ delta: { content: c } }] });
-      await sleep(15);
+const embedding = { model: 'mock-embed', capabilities: ['embedding'] };
+const OLLAMA = [{ model: 'mock-llama:8b', capabilities: ['completion', 'tools'] }, { model: 'mock-gemma:2b', capabilities: ['completion', 'vision'] }, embedding];
+
+/** The context length each LM Studio model is loaded with, by its key (none: not loaded) */
+const loaded = new Map([['mock-qwen3-4b', 4096]]);
+const LM_STUDIO = [
+  { type: 'llm', key: 'mock-qwen3-4b', display_name: 'Mock Qwen3 4B', max_context_length: 32768, capabilities: { vision: false, trained_for_tool_use: true } },
+  { type: 'llm', key: 'mock-gemma-vl', display_name: 'Mock Gemma VL', max_context_length: 131072, capabilities: { vision: true, trained_for_tool_use: false } },
+  { type: 'embedding', key: 'mock-embed', display_name: 'Mock Embed', max_context_length: 2048 }
+];
+
+const SERVERS = {
+  ollama: {
+    ids: OLLAMA.map((m) => m.model),
+    own: {
+      '/api/tags': () => ({ models: OLLAMA.map((m) => ({ name: m.model, ...m, details: { context_length: 131072 } })) }),
+      '/api/ps': () => ({ models: [{ name: 'mock-llama:8b', model: 'mock-llama:8b', context_length: 4096 }] })
     }
-    chunk(res, { choices: [{ delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 12, completion_tokens: 8 } });
-    res.write('data: [DONE]\n\n');
-    return res.end();
-  }
+  },
+  lmstudio: {
+    ids: LM_STUDIO.map((m) => m.key),
+    own: {
+      '/api/v1/models': () => ({ models: LM_STUDIO.map((m) => ({ ...m, loaded_instances: loaded.has(m.key) ? [{ id: m.key, config: { context_length: loaded.get(m.key) } }] : [] })) })
+    }
+  },
+  local: { ids: ['mock-llama:8b'], own: {} }
+};
+
+/** Why a server refuses a request that carries tools (undefined: it takes it) */
+const toolsRefused = (server, model) =>
+  server === 'local'
+    ? '"auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set'
+    : server === 'ollama' && !OLLAMA.find((m) => m.model === model)?.capabilities.includes('tools')
+      ? `registry.ollama.ai/library/${model} does not support tools`
+      : undefined;
+
+export async function local(req, res, url) {
+  const [, server = '', path = ''] = /^\/(ollama|lmstudio|local)(?:-nocors)?(\/.*)$/.exec(url.pathname) ?? [];
+  const { ids, own } = SERVERS[server];
+  const auth = req.headers.authorization;
+  if (own[path]) return json(res, 200, own[path]());
+  if (path.startsWith('/v1/') && auth !== undefined && auth !== 'Bearer mock-local') return json(res, 401, { error: { message: 'Invalid API key', type: 'invalid_request_error' } });
+  if (path === '/v1/models') return json(res, 200, { object: 'list', data: ids.map((id) => ({ id, object: 'model', created: 1764547200, owned_by: 'library' })) });
+  if (path === '/v1/chat/completions' && req.method === 'POST') return chat(res, server, await readBody(req), auth);
+  if (server === 'lmstudio') return json(res, 200, { error: `Unexpected endpoint or method. (${req.method} ${path})` });
   return json(res, 404, { error: { message: 'not found' } });
+}
+
+async function chat(res, server, b, auth) {
+  const tools = b.tools ?? [];
+  const refused = tools.length ? toolsRefused(server, b.model) : undefined;
+  if (refused) return json(res, 400, { error: { message: refused, type: 'invalid_request_error' } });
+  res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+  if (server === 'lmstudio') {
+    if (!loaded.has(b.model)) loaded.set(b.model, 8192);
+    const context = loaded.get(b.model);
+    const tokens = Math.ceil(JSON.stringify([b.messages, tools]).length / 4);
+    if (tokens > context) {
+      const said = `Trying to keep the first ${tokens} tokens when context the overflows. However, the model is loaded with context length of only ${context} tokens, which is not enough. Try to load the model with a larger context length, or provide a shorter input`;
+      return res.end(`event: error\ndata: ${JSON.stringify(said)}\n\n`);
+    }
+  }
+  for (const c of chunked(`ローカルモックの応答です / model: ${b.model} / key: ${auth ? 'あり' : 'なし'} / tools: ${tools.length}`)) {
+    chunk(res, { choices: [{ delta: { content: c } }] });
+    await sleep(15);
+  }
+  chunk(res, { choices: [{ delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 12, completion_tokens: 8 } });
+  res.write('data: [DONE]\n\n');
+  res.end();
 }

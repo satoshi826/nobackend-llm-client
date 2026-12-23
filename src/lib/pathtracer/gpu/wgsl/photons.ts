@@ -1,6 +1,7 @@
 // The photons of the light's kernel (FEATURE_CAUSTICS) as the paths of the eye gather them
 import { FEATURE_DISPERSION } from '../../prepare.ts';
 import { WAVELENGTHS } from '../../spectrum.ts';
+import { declared, EYE_GROUP } from './bindings.ts';
 import { has, plus } from './storage.ts';
 
 /**
@@ -45,7 +46,7 @@ export const PHOTONS = /* wgsl */ `
 
 // Their buffer, word by word. First the words of each slot of the grid (SLOT), then for each path of a stretch of
 // rounds its photon (PHOTON). The light's kernel writes them (light.ts leavePhoton).
-@group(1) @binding(2) var<storage, read> photons: array<u32>;
+${declared(EYE_GROUP, 'photons')}
 
 // The slot of the photons' grid for a cube of space, its side the radius: its block of 3 × 3 × 3 cubes
 // by chance, and its place in the block

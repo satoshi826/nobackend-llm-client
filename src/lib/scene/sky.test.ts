@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Vec3 } from './model';
+import { DEFAULT_SUN, type Vec3 } from './model';
 import { litStudioPicture, skyPicture, type SkyPicture } from './sky';
 
 /** The light a plain surface facing `n` takes from the picture */
@@ -18,7 +18,7 @@ function lightOn(n: Vec3, { width, height, data }: SkyPicture): number {
 
 describe("the viewer's studio", () => {
   const lamps = litStudioPicture(1, 128);
-  const plain = skyPicture({ type: 'studio', intensity: 1 }, null, 128);
+  const plain = skyPicture({ type: 'studio', intensity: 1 }, DEFAULT_SUN, 128);
 
   it('lights a plain material about as the plain studio does, from every side', () => {
     for (const n of [[0, 1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]] satisfies Vec3[]) {

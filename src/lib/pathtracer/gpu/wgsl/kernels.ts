@@ -1,6 +1,7 @@
-import { FEATURE_CACHE, FEATURE_CAUSTICS, FEATURE_SIDES } from '../../prepare.ts';
+import { FEATURE_CAUSTICS, FEATURE_SIDES } from '../../prepare.ts';
+import { declared, EYE_GROUP } from './bindings.ts';
 import { CACHE_KERNEL } from './cache.ts';
-import { BLOCK, GROUP, has } from './storage.ts';
+import { BLOCK, GROUP, RENDER, has, renders } from './storage.ts';
 
 /** Bytes of what the kernels leave for each other, for a path */
 export const WORK_BYTES = 96;
@@ -23,7 +24,7 @@ struct Work {
   between: vec2f,
   lamps: array<Shadow, 2>,
 }
-@group(1) @binding(0) var<storage, read_write> work: array<Work>;
+${declared(EYE_GROUP, 'work')}
 
 // The places are the pixels block by block, so that the threads of a group work on neighbours: rays that meet much
 // the same boxes and triangles keep the group's threads from waiting for each other. A block at the right or lower
@@ -111,7 +112,7 @@ fn settle(slot: u32, pixel: u32, path: Path) {
     } else {
       atomicAdd(&state.dropped, 1u);
     }
-    if (${has(FEATURE_CACHE)}) { cacheSample(slot, pixel, index, path.radiance, sum); }
+    if (${renders(RENDER.cache)}) { cacheSample(slot, pixel, index, path.radiance, sum); }
     sum.w += 1.0;
     accum[pixel] = sum;
   } else {
@@ -131,12 +132,12 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
   let key = pixelKey(params.seed, params.frame, pixel);
   var lamps = array<Shadow, 2>();
   var kept = Kept();
-  if (${has(FEATURE_CACHE)}) { kept = cacheCarried(slot, index, path.status); }
+  if (${renders(RENDER.cache)}) { kept = cacheCarried(slot, index, path.status); }
   let segments = scatterings(path.status) + 1u;
   if (${has(FEATURE_CAUSTICS)} && ${has(FEATURE_SIDES)}) { sideAt = work[slot].between.x; }
   let ended = !advance(&path, key, index, work[slot].hit, &lamps, &kept);
   if (ended) { path.status = 0u; }
-  if (${has(FEATURE_CACHE)}) { cacheCarry(slot, index, kept, ended, segments); }
+  if (${renders(RENDER.cache)}) { cacheCarry(slot, index, kept, ended, segments); }
   state.paths[slot] = path;
   // Only the paths with a way to a light to follow are left for the third kernel, in a line: its groups of threads
   // are full of work or have none

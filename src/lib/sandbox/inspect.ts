@@ -185,8 +185,10 @@ async function shotImage(raw: unknown): Promise<Blob> {
  * answered until the inspection ends), wait `waitMs` from its start (the sandbox says when its document is written: its
  * own scripts and files have all of that time), run `script` on it if given (for at most scriptMs: SCRIPT_MS without it), and read back its
  * log, the text it shows (with selector, that of the elements it matches), with layout where its key elements are, with
- * images which of its images loaded, and with screenshot a picture of its view. A page that does not answer for
- * STUCK_MS is closed then, whatever it was doing. The frame is removed afterwards (once its picture for its file is taken, when page.picture asks for one)
+ * images which of its images loaded, and with screenshot a picture of its view. With scriptAlone, what the script
+ * returned is all that is read where it returned something: nothing waits for the page to show what the script changed
+ * or to send its last logs. A page that does not answer for STUCK_MS is closed then, whatever it was doing. The frame
+ * is removed afterwards (once its picture for its file is taken, when page.picture asks for one)
  */
 export async function inspectPage(
   html: string,
@@ -195,6 +197,7 @@ export async function inspectPage(
     waitMs,
     script,
     scriptMs = SCRIPT_MS,
+    scriptAlone,
     layout,
     screenshot,
     view = 'desktop',
@@ -203,7 +206,7 @@ export async function inspectPage(
     reach = 'none',
     signal,
     conversationId
-  }: { waitMs: number; script?: string; scriptMs?: number; layout?: boolean; screenshot?: boolean; view?: InspectView; selector?: string; images?: boolean; reach?: SandboxReach; signal?: AbortSignal; conversationId?: string }
+  }: { waitMs: number; script?: string; scriptMs?: number; scriptAlone?: boolean; layout?: boolean; screenshot?: boolean; view?: InspectView; selector?: string; images?: boolean; reach?: SandboxReach; signal?: AbortSignal; conversationId?: string }
 ): Promise<PageInspection> {
   const size = INSPECT_VIEWS[view];
   const library = screenshot ? loadShotLibrary() : undefined;
@@ -305,12 +308,16 @@ export async function inspectPage(
     enter('script');
     const ran = script ? await evalIn(script, scriptMs) : undefined;
     if (ran === 'stuck') return closed();
+    const bytes = ran?.bytes ? { scriptBytes: ran.bytes } : {};
+    if (scriptAlone && ran?.result !== undefined && !ran.error) {
+      read = true;
+      return { logs, text: '', scriptResult: ran.result, ...bytes, ...blockedOf() };
+    }
     enter('reading');
     // Changes the script made, and logs it caused, have a moment to show
     if (script) await sleep(300);
     // Reading answers at once on a page that is not busy: one that does not answer is stuck
     const shown = await evalIn(textCode(selector), STUCK_MS);
-    const bytes = ran?.bytes ? { scriptBytes: ran.bytes } : {};
     if (!shown || shown === 'stuck') return { ...closed(), scriptResult: ran?.result, ...bytes, scriptError: ran?.error };
     const boxes = layout ? await evalIn(LAYOUT_CODE, 2000) : undefined;
     const imgs = images ? await evalIn(IMAGES_CODE, 2000) : undefined;

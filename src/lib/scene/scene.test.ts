@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { cancel, commit, record, redo, replace, startHistory, undo } from './history';
-import { DEFAULT_SUN, EMPTY_SCENE, PLAIN_OBJECT, lensRadius, reachable, sunDirection, withoutObject, type MaterialValues, type SceneObject } from './model';
+import { daylightArriving } from './atmosphere';
+import { DEFAULT_SUN, EMPTY_SCENE, PLAIN_OBJECT, lensRadius, reachable, withoutObject, type MaterialValues, type SceneObject, type Vec3 } from './model';
 import { applyPreset, MATERIAL_DEFAULTS, presetOf, PRESETS } from './presets';
 import { added, NOTHING, only, toggled, within } from './selection';
 import { skyPicture } from './sky';
@@ -26,39 +27,41 @@ describe('the scene model', () => {
 });
 
 describe('the sky', () => {
-  it('holds the sun\'s light whatever the size of its disc, where sunDirection points', () => {
-    for (const angularDiameter of [0.05, 0.53, 5]) {
-      const sun = { ...DEFAULT_SUN, azimuth: 60, elevation: 30, angularDiameter, intensity: 10, color: [1, 1, 1] as const };
-      const dark = skyPicture({ type: 'sky', intensity: 0 }, sun, 512);
-      const { width, height, data } = dark;
-      let power = 0;
-      const toward: [number, number, number] = [0, 0, 0];
-      for (let y = 0; y < height; y++) {
-        const lat0 = Math.PI * (y / height - 0.5);
-        const lat1 = Math.PI * ((y + 1) / height - 0.5);
-        const solid = ((2 * Math.PI) / width) * (Math.sin(lat1) - Math.sin(lat0));
-        for (let x = 0; x < width; x++) {
-          const l = data[(y * width + x) * 4] ?? 0;
-          if (l === 0) continue;
-          power += l * solid;
-          const phi = 2 * Math.PI * ((x + 0.5) / width - 0.5);
-          const lat = Math.PI * ((y + 0.5) / height - 0.5);
-          toward[0] += l * Math.cos(lat) * Math.cos(phi);
-          toward[1] += l * Math.sin(lat);
-          toward[2] += l * Math.cos(lat) * Math.sin(phi);
-        }
-      }
-      expect(power).toBeCloseTo(10, 5);
-      const n = Math.hypot(...toward);
-      const d = sunDirection(sun);
-      expect((toward[0] ?? 0) / n).toBeCloseTo(d[0], 1);
-      expect((toward[1] ?? 0) / n).toBeCloseTo(d[1], 1);
-      expect((toward[2] ?? 0) / n).toBeCloseTo(d[2], 1);
+  /** What arrives on level ground from the upper half of a picture, in r, g, b */
+  const onLevelGround = ({ width, height, data }: ReturnType<typeof skyPicture>): Vec3 => {
+    const sum: [number, number, number] = [0, 0, 0];
+    for (let y = height / 2; y < height; y++) {
+      const lat0 = Math.PI * (y / height - 0.5);
+      const lat1 = Math.PI * ((y + 1) / height - 0.5);
+      const weight = ((2 * Math.PI) / width) * (Math.sin(lat1) - Math.sin(lat0)) * Math.sin((lat0 + lat1) / 2);
+      for (let x = 0; x < width; x++) for (let c = 0; c < 3; c++) sum[c] = (sum[c] ?? 0) + (data[(y * width + x) * 4 + c] ?? 0) * weight;
     }
+    return sum;
+  };
+
+  it("is the day's that goes with the scene's sun, times the environment's intensity, without the sun's disc", () => {
+    const sun = { ...DEFAULT_SUN, azimuth: 60, elevation: 30, intensity: 10, color: [1, 1, 1] satisfies Vec3 };
+    const day = daylightArriving(sun);
+    const sky = skyPicture({ type: 'sky', intensity: 1 }, sun, 512);
+    const light = onLevelGround(sky);
+    for (const c of [0, 1, 2] as const) expect(light[c] / day.sky[c]).toBeCloseTo(1, 1);
+    // Blue above, and far less than the sun's own light: the disc is a light of its own
+    expect(light[2]).toBeGreaterThan(light[0]);
+    expect(sky.data.reduce((most, v) => Math.max(most, v), 0)).toBeLessThan(10);
+    const twice = onLevelGround(skyPicture({ type: 'sky', intensity: 2 }, sun, 512));
+    expect(twice[1] / light[1]).toBeCloseTo(2, 5);
   });
 
-  it('is brighter above than below, with the bottom row first', () => {
-    const { data, width, height } = skyPicture({ type: 'studio', intensity: 1 }, null, 64);
+  it('is the same sky whether its sun is on or off, and another for another sun', () => {
+    const on = skyPicture({ type: 'sky', intensity: 1 }, DEFAULT_SUN, 64);
+    const off = { ...DEFAULT_SUN, on: false };
+    expect(skyPicture({ type: 'sky', intensity: 1 }, off, 64).data).toEqual(on.data);
+    expect(skyPicture({ type: 'sky', intensity: 1 }, { ...DEFAULT_SUN, elevation: 5 }, 64).data).not.toEqual(on.data);
+    expect(Math.max(...skyPicture({ type: 'sky', intensity: 1 }, { ...DEFAULT_SUN, intensity: 0 }, 64).data.filter((_, i) => i % 4 < 3))).toBe(0);
+  });
+
+  it('is brighter above than below in the studio, with the bottom row first', () => {
+    const { data, width, height } = skyPicture({ type: 'studio', intensity: 1 }, DEFAULT_SUN, 64);
     expect(data[(height - 1) * width * 4] ?? 0).toBeGreaterThan(data[0] ?? 0);
   });
 });

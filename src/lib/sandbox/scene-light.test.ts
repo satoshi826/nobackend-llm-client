@@ -3,6 +3,7 @@ import { Document, NodeIO } from '@gltf-transform/core';
 import { describe, expect, it } from 'vitest';
 import { previewLook } from '../scene/preview-look';
 import { EMPTY_SCENE } from '../scene/model';
+import { FINAL_SKY_WIDTH } from '../scene/sky';
 import { sceneLight } from './view-3d.on-use';
 
 /** A scene of one triangle as a .glb, with `extras` on its scene */
@@ -20,9 +21,9 @@ describe("render's light and how far its path tracer goes", () => {
   it("is the scene editor's preview's: a new scene's when the scene sets nothing, with the default sun added", async () => {
     const plain = await shot({});
     expect(plain.options.look).toEqual(previewLook(EMPTY_SCENE));
-    expect(plain.options.sky).toEqual({ file: 'sky.f32', width: 512, height: 256 });
-    expect(plain.files['sky.f32']?.size).toBe(512 * 256 * 4 * 4);
-    expect(plain.options).toMatchObject({ samples: EMPTY_SCENE.render.samples, bounces: EMPTY_SCENE.render.bounces });
+    expect(plain.options.sky).toEqual({ file: 'sky.f32', width: FINAL_SKY_WIDTH, height: FINAL_SKY_WIDTH / 2 });
+    expect(plain.files['sky.f32']?.size).toBe(FINAL_SKY_WIDTH * (FINAL_SKY_WIDTH / 2) * 4 * 4);
+    expect(plain.options).toMatchObject({ samples: EMPTY_SCENE.render.samples, bounces: EMPTY_SCENE.render.bounces, sunAngle: (EMPTY_SCENE.sun.angularDiameter * Math.PI) / 180 });
   });
 
   it("follows the scene's settings: its environment, background, exposure, tone mapping, and a sun it turned off", async () => {

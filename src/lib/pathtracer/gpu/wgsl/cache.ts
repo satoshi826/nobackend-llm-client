@@ -3,6 +3,7 @@
 // cacheEnds, and the kernels (kernels.ts) cacheCarried, cacheCarry and cacheSample. The renderer's part is
 // ../cache.ts.
 import { members, offsets } from '../../layout.ts';
+import { declared, EYE_GROUP } from './bindings.ts';
 import { GROUP } from './storage.ts';
 
 /** A cell of the cache of light: its fields, each with its type in the shader (unused: a path's, keptOf), and the word each starts at */
@@ -44,7 +45,7 @@ export const CACHE_JUDGE_PIXELS = 1 << 19;
 
 /** The part every module of the shader has: the cells, and what advance calls */
 export const CACHE = /* wgsl */ `
-// ---- the cache of light (FEATURE_CACHE)
+// ---- the cache of light (RENDER.cache)
 
 // Its buffer: ${CACHE_CELLS} cells, then for each path of the pool what it keeps for its sample (a Kept, in a cell's
 // fields), then the cell the cache is judged by (the buffer's last).
@@ -55,7 +56,7 @@ export const CACHE = /* wgsl */ `
 struct Cell {
   ${members(CELL_FIELDS)},
 }
-@group(1) @binding(3) var<storage, read_write> cells: array<Cell>;
+${declared(EYE_GROUP, 'cells')}
 const MIXED = 0xffffffffu;
 
 // The cell of a point on a surface that faces n, for the paths that meet it after so many bounces (a cell's light is
@@ -144,7 +145,7 @@ fn cacheEnds(path: ptr<function, Path>, kept: ptr<function, Kept>, index: u32, b
 
 /** The part the kernels' module has: what the kernels call, and the kernel by which the cells take in */
 export const CACHE_KERNEL = /* wgsl */ `
-// ---- the cache of light in the kernels (FEATURE_CACHE)
+// ---- the cache of light in the kernels (RENDER.cache)
 
 // shade's part before advance: the Kept the path carries into this segment. Only the samples that leave light have
 // one.

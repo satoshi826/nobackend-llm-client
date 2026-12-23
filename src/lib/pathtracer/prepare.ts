@@ -16,7 +16,7 @@
 // back. The first three buffers are made in geometry.ts.
 import { ALBEDO_SIZE, ALBEDO_WORDS, albedoTable, glassTable } from './albedo.ts';
 import { environmentTable, pictureTable } from './environment.ts';
-import { buildGeometry, type Geometry, type Placed, prepareMesh, type PreparedMesh, worldTriangles } from './geometry.ts';
+import { buildGeometry, type Geometry, type Placed, prepareMeshes, type PreparedMesh, worldTriangles } from './geometry.ts';
 import { BACKDROP, BACKDROP_WORDS, BALLS, BALL_WORDS, EMITTER, EXTRA_WORDS, FOG, FOG_WORDS, HEADER, HEADER_WORDS, INSTANCE, INSTANCE_WORDS, LIGHT_WORDS, MATERIAL, MATERIAL_WORDS, PUNCTUAL, TEXTURE, TEXTURE_WORDS, TRIANGLE, TRIANGLE_WORDS, put } from './layout.ts';
 import type { AreaLight, Material, PunctualLight, Rotation, Scene, Texture, Wrap } from './scene.ts';
 import { add, at, cross, dot, length, normalize, scale, sub, type Vec3 } from './vec.ts';
@@ -44,7 +44,7 @@ export interface TexturePixels {
 }
 
 export function prepareScene(scene: Scene): PreparedScene {
-  const meshes = scene.meshes.map(prepareMesh);
+  const meshes = prepareMeshes(scene.meshes);
   checkScene(scene, meshes);
   const geometry = buildGeometry(meshes, scene.instances);
   const emitters = emittingTriangles(geometry.instances, scene.materials, scene.areaLights ?? []);
@@ -57,8 +57,8 @@ export function prepareScene(scene: Scene): PreparedScene {
 }
 
 // ---- The features: what a scene can use that costs shader code. The renderer leaves out what the scene does not
-// use. One bit each, here in the bits' order; all 32 are taken. sceneFeatures decides all but FEATURE_LENS and
-// FEATURE_CACHE, which are the renderer's.
+// use. One bit each, here in the bits' order; 262144 and 8388608 are free. What a render adds by its camera and its
+// options is not among them (gpu/wgsl/storage.ts RENDER).
 
 /** A material has a normal texture, a texture of roughness (with metallic or alone) or an emissive texture */
 export const FEATURE_MAPS = 1;
@@ -89,12 +89,6 @@ export const FEATURE_ANISOTROPY = 32768;
  */
 export const FEATURE_CAUSTICS = 65536;
 export const FEATURE_CAUSTIC_LAMPS = 131072;
-/**
- * The render keeps the light that leaves rough surfaces, cell by cell of space, and a path that has scattered
- * widely ends at such a surface with the cell's light (RenderOptions.cache). Not among ALL_FEATURES: it changes the
- * image.
- */
-export const FEATURE_CACHE = 262144;
 /** A material that emits is not there everywhere (an alpha cutoff, or partly there) */
 export const FEATURE_LIGHT_HOLES = 524288;
 /** A texture is read with the second set of uvs */
@@ -106,11 +100,6 @@ export const FEATURE_COLORS = 2097152;
  * or a texture of roughness or of metallic alone
  */
 export const FEATURE_LAYER_MAPS = 4194304;
-/**
- * The camera has a lens (Camera.lensRadius): the renderer sets it from the camera, not prepareScene from the scene.
- * Not among ALL_FEATURES.
- */
-export const FEATURE_LENS = 8388608;
 /** Camera rays see a background that is not the environment (Scene.background, Scene.backgroundMap) */
 export const FEATURE_BACKGROUND = 16777216;
 /** The environment map is turned (Scene.environmentRotation) */
@@ -379,15 +368,23 @@ interface Links {
  */
 function findLinks(scene: Scene, instances: Placed[], emitters: Emitter[], sky: SkyTable | undefined): Links {
   const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
-  const corners: number[] = [];
+  // The links' corners, nine numbers a triangle, in room that doubles
+  let corners = new Float64Array(9 * 1024);
+  let held = 0;
   const isLink = scene.materials.map(causticLink);
   for (const instance of instances) {
     for (const triangle of worldTriangles(instance, isLink)) {
+      if (held + 9 > corners.length) {
+        const more = new Float64Array(corners.length * 2);
+        more.set(corners);
+        corners = more;
+      }
       for (const point of triangle.corners) {
-        corners.push(...point);
         for (let k = 0; k < 3; k++) {
-          box[k] = Math.min(at(box, k), at(point, k));
-          box[3 + k] = Math.max(at(box, 3 + k), at(point, k));
+          const v = point[k] ?? 0;
+          corners[held++] = v;
+          box[k] = Math.min(box[k] ?? 0, v);
+          box[3 + k] = Math.max(box[3 + k] ?? 0, v);
         }
       }
     }
@@ -409,7 +406,7 @@ function findLinks(scene: Scene, instances: Placed[], emitters: Emitter[], sky: 
   const covered = at(box, 0) <= at(box, 3) && (lamps || (scene.lights?.length ?? 0) > 0 || skyLamp);
   const discs = (scene.lights ?? []).map((light) => (light.kind === 'directional' ? 2 * Math.PI * (1 - Math.cos((light.angle ?? 0) / 2)) : 0));
   const tried = !skyLamp && [...(lamps ? lampAngles : []), ...discs].every((angle) => angle >= CAUSTIC_TRIED_ANGLE);
-  return { balls: covered ? ballsAround(Float64Array.from(corners)) : [], lamps, skyLamp, tried };
+  return { balls: covered ? ballsAround(corners.subarray(0, held)) : [], lamps, skyLamp, tried };
 }
 
 /**
@@ -420,42 +417,61 @@ function findLinks(scene: Scene, instances: Placed[], emitters: Emitter[], sky: 
  */
 export function ballsAround(corners: Float64Array): [number, number, number, number][] {
   const count = corners.length / 9;
-  const middles = new Float64Array(count * 3);
-  for (let t = 0; t < count; t++) {
-    for (let k = 0; k < 3; k++) middles[t * 3 + k] = at(corners, t * 9 + k) + at(corners, t * 9 + 3 + k) + at(corners, t * 9 + 6 + k);
-  }
-  // The triangles in the order of their middles along each axis, and the group each is in
-  const orders = [0, 1, 2].map((k) => Array.from({ length: count }, (_, t) => t).sort((a, b) => at(middles, a * 3 + k) - at(middles, b * 3 + k) || a - b));
+  // The triangles in the order of their middles along each axis (by the corners' sum: three times the middle)
+  const sums = new Float64Array(count);
+  const orders = [0, 1, 2].map((k) => {
+    for (let t = 0; t < count; t++) sums[t] = (corners[t * 9 + k] ?? 0) + (corners[t * 9 + 3 + k] ?? 0) + (corners[t * 9 + 6 + k] ?? 0);
+    return inOrder(sums);
+  });
+  // The group each triangle is in; and for the group being cut, its triangles in an axis' order, and the square of
+  // the box of the first i + 1 of them, for each i
   const groupOf = new Uint8Array(count);
-  const empty = (): number[] => [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
-  const grow = (box: number[], t: number): void => {
-    for (let c = 0; c < 9; c++) {
-      const v = at(corners, t * 9 + c);
-      box[c % 3] = Math.min(at(box, c % 3), v);
-      box[3 + (c % 3)] = Math.max(at(box, 3 + (c % 3)), v);
+  const members = new Uint32Array(count);
+  const before = new Float64Array(count);
+  const box = new Float64Array(6);
+  const empty = (): void => {
+    box[0] = box[1] = box[2] = Infinity;
+    box[3] = box[4] = box[5] = -Infinity;
+  };
+  const grow = (t: number): void => {
+    for (let k = 0; k < 3; k++) {
+      for (let c = k; c < 9; c += 3) {
+        const v = corners[t * 9 + c] ?? 0;
+        box[k] = Math.min(box[k] ?? 0, v);
+        box[3 + k] = Math.max(box[3 + k] ?? 0, v);
+      }
     }
   };
-  const squared = (box: number[]): number => ((at(box, 3) - at(box, 0)) ** 2 + (at(box, 4) - at(box, 1)) ** 2 + (at(box, 5) - at(box, 2)) ** 2) / 4;
+  const squared = (): number => (((box[3] ?? 0) - (box[0] ?? 0)) ** 2 + ((box[4] ?? 0) - (box[1] ?? 0)) ** 2 + ((box[5] ?? 0) - (box[2] ?? 0)) ** 2) / 4;
   // A group's best cut: what it takes from the sum, and the triangles that go to a new group
-  const bestCut = (group: number): { gain: number; moved: number[] } => {
-    let best: { gain: number; moved: number[] } = { gain: 0, moved: [] };
+  const bestCut = (group: number): { gain: number; moved: Uint32Array } => {
+    let best = 0;
+    let moved = new Uint32Array(0);
     for (const order of orders) {
-      const members = order.filter((t) => groupOf[t] === group);
-      // The box of the first i + 1 members, for each i; then the box of the rest, from the end
-      const before: number[] = [];
-      const box = empty();
-      for (const t of members) {
-        grow(box, t);
-        before.push(squared(box));
+      let size = 0;
+      for (let i = 0; i < count; i++) {
+        const t = order[i] ?? 0;
+        if (groupOf[t] === group) members[size++] = t;
       }
-      const after = empty();
-      for (let i = members.length - 1; i > 0; i--) {
-        grow(after, at(members, i));
-        const gain = at(before, members.length - 1) - at(before, i - 1) - squared(after);
-        if (gain > best.gain) best = { gain, moved: members.slice(i) };
+      empty();
+      for (let i = 0; i < size; i++) {
+        grow(members[i] ?? 0);
+        before[i] = squared();
       }
+      // The box of the rest, from the end
+      empty();
+      let from = 0;
+      for (let i = size - 1; i > 0; i--) {
+        grow(members[i] ?? 0);
+        const gain = (before[size - 1] ?? 0) - (before[i - 1] ?? 0) - squared();
+        if (gain > best) {
+          best = gain;
+          from = i;
+        }
+      }
+      if (from > 0) moved = members.slice(from, size);
     }
-    return best;
+    return { gain: best, moved };
   };
   const cuts = [bestCut(0)];
   while (cuts.length < CAUSTIC_BALLS) {
@@ -469,17 +485,53 @@ export function ballsAround(corners: Float64Array): [number, number, number, num
     cuts[chosen] = bestCut(chosen);
     cuts.push(bestCut(cuts.length));
   }
-  return cuts.map((_, g) => {
-    const box = empty();
-    for (let t = 0; t < count; t++) if (groupOf[t] === g) grow(box, t);
-    const centre: Vec3 = [(at(box, 0) + at(box, 3)) / 2, (at(box, 1) + at(box, 4)) / 2, (at(box, 2) + at(box, 5)) / 2];
-    let radius = 0;
-    for (let t = 0; t < count; t++) {
-      if (groupOf[t] !== g) continue;
-      for (let c = 0; c < 9; c += 3) radius = Math.max(radius, length(sub([at(corners, t * 9 + c), at(corners, t * 9 + c + 1), at(corners, t * 9 + c + 2)], centre)));
+  // Each group's box, then the farthest corner from its centre
+  const boxes = new Float64Array(cuts.length * 6);
+  for (let g = 0; g < cuts.length; g++) {
+    boxes[g * 6] = boxes[g * 6 + 1] = boxes[g * 6 + 2] = Infinity;
+    boxes[g * 6 + 3] = boxes[g * 6 + 4] = boxes[g * 6 + 5] = -Infinity;
+  }
+  for (let t = 0; t < count; t++) {
+    const g = (groupOf[t] ?? 0) * 6;
+    for (let c = 0; c < 9; c++) {
+      const v = corners[t * 9 + c] ?? 0;
+      boxes[g + (c % 3)] = Math.min(boxes[g + (c % 3)] ?? 0, v);
+      boxes[g + 3 + (c % 3)] = Math.max(boxes[g + 3 + (c % 3)] ?? 0, v);
     }
-    return [...centre, radius * 1.0001];
-  });
+  }
+  const centres = Float64Array.from({ length: cuts.length * 3 }, (_, i) => ((boxes[Math.floor(i / 3) * 6 + (i % 3)] ?? 0) + (boxes[Math.floor(i / 3) * 6 + 3 + (i % 3)] ?? 0)) / 2);
+  const radii = new Float64Array(cuts.length);
+  for (let t = 0; t < count; t++) {
+    const g = groupOf[t] ?? 0;
+    for (let c = 0; c < 9; c += 3) {
+      const x = (corners[t * 9 + c] ?? 0) - (centres[g * 3] ?? 0);
+      const y = (corners[t * 9 + c + 1] ?? 0) - (centres[g * 3 + 1] ?? 0);
+      const z = (corners[t * 9 + c + 2] ?? 0) - (centres[g * 3 + 2] ?? 0);
+      radii[g] = Math.max(radii[g] ?? 0, Math.sqrt(x * x + y * y + z * z));
+    }
+  }
+  return cuts.map((_, g) => [centres[g * 3] ?? 0, centres[g * 3 + 1] ?? 0, centres[g * 3 + 2] ?? 0, (radii[g] ?? 0) * 1.0001]);
+}
+
+/** The places of `keys` from the least key to the greatest, those of equal keys in their own order */
+function inOrder(keys: Float64Array): Uint32Array {
+  // Sorted as numbers, which no function of ours is called for; a key then goes to the first place its value has
+  // there, or to the next one free after it
+  const sorted = keys.slice().sort();
+  const taken = new Uint32Array(keys.length);
+  const order = new Uint32Array(keys.length);
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i] ?? 0;
+    let low = 0;
+    for (let high = keys.length; low < high; ) {
+      const mid = (low + high) >>> 1;
+      if ((sorted[mid] ?? 0) < key) low = mid + 1;
+      else high = mid;
+    }
+    order[low + (taken[low] ?? 0)] = i;
+    taken[low] = (taken[low] ?? 0) + 1;
+  }
+  return order;
 }
 
 // ---- The tables: every record in them is written here

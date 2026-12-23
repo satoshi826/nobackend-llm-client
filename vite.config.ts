@@ -401,6 +401,9 @@ export default defineConfig(({ mode, command }) => {
     base,
     define: { __APP_BUILD__: JSON.stringify(info) },
     resolve: { alias: platformModules(env) },
+    // The denoiser's library is first imported when a picture is first denoised (the scene editor's dev page): were
+    // it found only then, the dev server would load the page again for it, and the scene in it would be gone
+    optimizeDeps: { include: ['oidn-webgpu'] },
     plugins: [languageChunksPlugin(), preact(), tailwindcss(), headersPlugin(env, base), cspMetaPlugin(appPagePolicies(env)), sandboxPagePlugin(base), sandboxWorkerPlugin(command === 'build'), pdfCmapsPlugin(base), sandboxModulesRawPlugin(), pythonPackagesPlugin(), carriedPlugin(base, command === 'build'), serviceWorkerPlugin(base), versionFilePlugin(info), fontLicensePlugin()],
     build: {
       target: 'es2022',

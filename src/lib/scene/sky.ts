@@ -1,9 +1,9 @@
 // The environment's light as a picture (equirectangular, as three.js reads it: the first row is straight down, a
 // row's middle looks along +X, the angle around +Y growing along the row towards +Z). The preview and the path
-// tracer both take it as a three.js texture; the path tracer's has the sun's disc in it, which is how it draws a sun
-// with a size (its own lights have none), and finds it as often as its light deserves.
-import type { EnvironmentState, SunState, Vec3 } from './model';
-import { sunDirection } from './model';
+// tracer both take it as a three.js texture. The sun is not in it: a drawer has it as a light of its own
+// (preview-look.ts), the path tracer one with the size of its disc.
+import { daylightArriving, type Sun } from './atmosphere';
+import type { EnvironmentState, Vec3 } from './model';
 
 export interface SkyPicture {
   width: number;
@@ -12,21 +12,10 @@ export interface SkyPicture {
   data: Float32Array;
 }
 
-const mix = (a: Vec3, b: Vec3, t: number): Vec3 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 const smooth = (a: number, b: number, x: number): number => {
   const t = Math.min(Math.max((x - a) / (b - a), 0), 1);
   return t * t * (3 - 2 * t);
 };
-
-const ZENITH: Vec3 = [0.16, 0.32, 0.72];
-const HORIZON: Vec3 = [0.72, 0.8, 0.9];
-const GROUND: Vec3 = [0.24, 0.22, 0.2];
-
-/** A clear day: deep blue above, pale at the horizon, a dull ground below */
-function sky(y: number): Vec3 {
-  if (y >= 0) return mix(HORIZON, ZENITH, Math.sqrt(y));
-  return mix(HORIZON, GROUND, smooth(0, 0.08, -y));
-}
 
 /** A grey room: a broad light overhead, walls a little darker, the floor darker still */
 function studio(y: number): Vec3 {
@@ -71,78 +60,26 @@ function direction(x: number, y: number, width: number, height: number): Vec3 {
   return [Math.cos(lat) * Math.cos(phi), Math.sin(lat), Math.cos(lat) * Math.sin(phi)];
 }
 
+/** The environment's width, in texels, for a final picture: the shell's render's and the editor's are one */
+export const FINAL_SKY_WIDTH = 1024;
+
 /**
- * The procedural environment ('sky' or 'studio') `width` texels wide, times its intensity, with the sun's disc
- * when `sun` is given and on
+ * The procedural environment `width` texels wide, times its intensity. 'sky': the clear day's sky that goes with the
+ * scene's sun (atmosphere.ts: the sky under which that sun's light is what arrives), as its place and its light say
+ * whether it is on or off: one that is off is behind a cloud, and its sky still lights the scene. 'studio': the grey
+ * room, whatever the sun
  */
-export function skyPicture(environment: Pick<EnvironmentState, 'type' | 'intensity'>, sun: SunState | null, width: number): SkyPicture {
+export function skyPicture(environment: Pick<EnvironmentState, 'type' | 'intensity'>, sun: Sun, width: number): SkyPicture {
   const height = width / 2;
-  const data = new Float32Array(width * height * 4);
-  const shade = environment.type === 'studio' ? studio : sky;
+  if (environment.type !== 'studio') {
+    const data = daylightArriving(sun).picture(width, 'down');
+    if (environment.intensity !== 1) for (let i = 0; i < data.length; i += 4) for (let c = 0; c < 3; c++) data[i + c] = (data[i + c] ?? 0) * environment.intensity;
+    return { width, height, data };
+  }
+  const data = new Float32Array(width * height * 4).fill(1);
   for (let y = 0; y < height; y++) {
-    const lat = Math.PI * ((y + 0.5) / height - 0.5);
-    const c = shade(Math.sin(lat));
-    for (let x = 0; x < width; x++) {
-      const i = (y * width + x) * 4;
-      data[i] = c[0] * environment.intensity;
-      data[i + 1] = c[1] * environment.intensity;
-      data[i + 2] = c[2] * environment.intensity;
-      data[i + 3] = 1;
-    }
+    const [v] = studio(Math.sin(Math.PI * ((y + 0.5) / height - 0.5)));
+    for (let x = 0; x < width; x++) data.fill(v * environment.intensity, (y * width + x) * 4, (y * width + x) * 4 + 3);
   }
-  if (sun?.on && sun.intensity > 0) paintSun({ width, height, data }, sun);
   return { width, height, data };
-}
-
-/** Subsamples along each side of a texel, to weigh how much of it the disc covers */
-const SUB = 4;
-
-/**
- * Adds the sun's disc: each texel it covers gets the share of the sun's light its covered part takes, so that the
- * disc, summed over its solid angle, gives `intensity` on a surface facing it, however few texels it covers
- */
-export function paintSun(picture: SkyPicture, sun: SunState): void {
-  const { width, height, data } = picture;
-  const d = sunDirection(sun);
-  const radius = Math.max((sun.angularDiameter * Math.PI) / 360, 1e-4);
-  const cosRadius = Math.cos(radius);
-  const sunLat = Math.asin(d[1]);
-  const rowOf = (lat: number) => (lat / Math.PI + 0.5) * height - 0.5;
-  const reach = radius + Math.PI / height;
-  const first = Math.max(0, Math.floor(rowOf(sunLat - reach)));
-  const last = Math.min(height - 1, Math.ceil(rowOf(sunLat + reach)));
-  const covered: { index: number; cover: number; solid: number }[] = [];
-  let nearest = { index: 0, dot: -2, solid: 0 };
-  let total = 0;
-  for (let y = first; y <= last; y++) {
-    const lat0 = Math.PI * (y / height - 0.5);
-    const lat1 = Math.PI * ((y + 1) / height - 0.5);
-    const solid = ((2 * Math.PI) / width) * (Math.sin(lat1) - Math.sin(lat0));
-    for (let x = 0; x < width; x++) {
-      const centre = direction(x, y, width, height);
-      const dot = centre[0] * d[0] + centre[1] * d[1] + centre[2] * d[2];
-      if (dot > nearest.dot) nearest = { index: y * width + x, dot, solid };
-      // Far from the disc (by more than a texel's diagonal): nothing to weigh
-      if (dot < Math.cos(Math.min(Math.PI, reach + (2 * Math.PI) / width))) continue;
-      let inside = 0;
-      for (let sy = 0; sy < SUB; sy++)
-        for (let sx = 0; sx < SUB; sx++) {
-          const s = direction(x - 0.5 + (sx + 0.5) / SUB, y - 0.5 + (sy + 0.5) / SUB, width, height);
-          if (s[0] * d[0] + s[1] * d[1] + s[2] * d[2] >= cosRadius) inside++;
-        }
-      if (inside === 0) continue;
-      const cover = inside / (SUB * SUB);
-      covered.push({ index: y * width + x, cover, solid });
-      total += cover * solid;
-    }
-  }
-  // A disc smaller than the subsamples: all of it in the texel nearest the sun
-  if (covered.length === 0) {
-    covered.push({ index: nearest.index, cover: 1, solid: nearest.solid });
-    total = nearest.solid;
-  }
-  for (const { index, cover } of covered) {
-    const radiance = (sun.intensity * cover) / total;
-    for (let c = 0; c < 3; c++) data[index * 4 + c] = (data[index * 4 + c] ?? 0) + radiance * (sun.color[c] ?? 0);
-  }
 }

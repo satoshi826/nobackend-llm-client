@@ -1,11 +1,14 @@
 // The light's kernel (RenderOptions.caustics) in the renderer: how many paths leave the lamps, the stretches its
-// rounds go in, the radius its photons are gathered in, the sizes of its buffers, how its sums join the image, and
-// how a render chooses whether it stays. The shader's part is wgsl/light.ts and wgsl/photons.ts.
+// rounds go in, the radius its photons are gathered in, its buffers in a render (LightWork), how its sums join the
+// image, and how a render chooses whether it stays. The shader's part is wgsl/light.ts and wgsl/photons.ts.
 import { luminance, type PreparedScene } from '../prepare.ts';
 import { cameraBasis, type Camera, type RenderOptions } from '../scene.ts';
 import { at } from '../vec.ts';
+import { COPY_DST, readBuffer, readRows, storageBuffer, UNIFORM } from './buffers.ts';
+import type { Built, Kernels } from './kernels.ts';
 import { SPLAT_UNIT, SUM, SUM_WORDS } from './wgsl/light.ts';
 import { GATHER_PHOTONS, GATHER_SLOTS, PHOTON_WORDS, SLOT_WORDS } from './wgsl/photons.ts';
+import { PARAMS } from './wgsl/storage.ts';
 
 /**
  * Paths that leave the lamps for each pixel and sample, where the light's kernel works (RenderOptions.caustics).
@@ -140,7 +143,7 @@ export function lightPaths(options: RenderOptions): number {
 }
 
 /** The rounds of the light's kernel in a stretch: as many as make the photons the grid holds (GATHER_PHOTONS) */
-export function stretchRounds(options: RenderOptions): number {
+function stretchRounds(options: RenderOptions): number {
   return Math.max(1, Math.round((GATHER_PHOTONS * options.width * options.height) / lightPaths(options)));
 }
 
@@ -163,26 +166,132 @@ function gatherRadius(start: number, stretch: number): number {
  * the wavelengths' table a photon's wavelength may be from the path's (GATHER_SPAN), and what a photon's light is
  * worth there, 1 / (π radius² × the stretch's paths)
  */
-export function gathering({ start, stretch, paths }: { start: number; stretch: number; paths: number }, first: number): { radius: number; span: number; scale: number } {
+function gathering({ start, stretch, paths }: { start: number; stretch: number; paths: number }, first: number): { radius: number; span: number; scale: number } {
   const radius = gatherRadius(start, first / stretch);
   return { radius, span: Math.round((GATHER_SPAN * radius) / start), scale: 1 / (Math.PI * radius * radius * stretch * paths) };
 }
 
 /** Bytes of the kernel's sums for an image of so many pixels */
-export const sumBytes = (pixels: number): number => pixels * SUM_WORDS * 4;
+const sumBytes = (pixels: number): number => pixels * SUM_WORDS * 4;
 
 /** Bytes of the photons' grid, which their buffer starts with and which is emptied for each stretch */
-export const GRID_BYTES = GATHER_SLOTS * SLOT_WORDS * 4;
+const GRID_BYTES = GATHER_SLOTS * SLOT_WORDS * 4;
 
 /** Bytes of the photons' buffer: the grid, then the photons of a stretch of so many rounds of so many paths */
-export const photonBytes = (stretch: number, paths: number): number => (GATHER_SLOTS * SLOT_WORDS + stretch * paths * PHOTON_WORDS) * 4;
-
-/** What a unit of the kernel's sums adds to a pixel of an image of so many, after so many rounds of so many paths */
-export const sumUnit = (pixels: number, { paths, rounds }: { paths: number; rounds: number }): number => pixels / (paths * rounds * SPLAT_UNIT);
+const photonBytes = (stretch: number, paths: number): number => (GATHER_SLOTS * SLOT_WORDS + stretch * paths * PHOTON_WORDS) * 4;
 
 /** Adds the kernel's sums to an image (r, g, b, 1 for each pixel): 64 bits for each colour, the low words first */
-export function addSums(image: Float32Array, sums: Uint32Array, perUnit: number): void {
+function addSums(image: Float32Array, sums: Uint32Array, perUnit: number): void {
   for (let pixel = 0; pixel < image.length / 4; pixel++) {
     for (let c = 0; c < 3; c++) image[pixel * 4 + c] = at(image, pixel * 4 + c) + (at(sums, pixel * SUM_WORDS + SUM.low + c) + at(sums, pixel * SUM_WORDS + SUM.high + c) * 4294967296) * perUnit;
+  }
+}
+
+/** What a checkpoint keeps of the light's kernel: its sums and the rounds they hold, and the last stretch's photons */
+export interface LightSaved {
+  sums: Uint32Array;
+  rounds: number;
+  photons: Uint8Array;
+}
+
+/**
+ * The light's kernel's part of a render: its sums (8 words a pixel), the paths of a round as the kernel reads them
+ * (aim), the buffer its photons are in and its own bindings (group 1); the paths of a round, the rounds of a stretch
+ * and the radius of the first stretch; the rounds done.
+ */
+export class LightWork {
+  readonly sums: GPUBuffer;
+  readonly photons: GPUBuffer;
+  /** The rounds done */
+  rounds: number;
+  private readonly kernels: Kernels;
+  private readonly pipeline: GPUComputePipeline;
+  private readonly aim: GPUBuffer;
+  private readonly bindings: GPUBindGroup;
+  /** The image's pixels; the paths of a round, the rounds of a stretch, and the radius photons are gathered in in the first stretch */
+  private readonly pixels: number;
+  private readonly paths: number;
+  private readonly stretch: number;
+  private readonly start: number;
+
+  private constructor(kernels: Kernels, pipeline: GPUComputePipeline, buffers: { sums: GPUBuffer; aim: GPUBuffer; photons: GPUBuffer }, numbers: { pixels: number; paths: number; stretch: number; start: number; rounds: number }) {
+    this.kernels = kernels;
+    this.pipeline = pipeline;
+    this.sums = buffers.sums;
+    this.aim = buffers.aim;
+    this.photons = buffers.photons;
+    this.bindings = kernels.lightBindings(buffers.sums, buffers.aim, buffers.photons);
+    this.pixels = numbers.pixels;
+    this.paths = numbers.paths;
+    this.stretch = numbers.stretch;
+    this.start = numbers.start;
+    this.rounds = numbers.rounds;
+  }
+
+  /** For a new render: its buffers, empty or as the checkpoint has them. `start`: the radius of its first stretch */
+  static async begin(kernels: Kernels, options: RenderOptions, built: Built, start: number, from?: LightSaved): Promise<LightWork> {
+    const { device } = kernels;
+    const pipeline = kernels.light(built);
+    const pixels = options.width * options.height;
+    const paths = lightPaths(options);
+    const stretch = stretchRounds(options);
+    const sums = storageBuffer(device, "the light's sums", sumBytes(pixels), from?.sums);
+    const photons = storageBuffer(device, 'the photons', photonBytes(stretch, paths), from?.photons);
+    const aim = device.createBuffer({ size: 16, usage: UNIFORM | COPY_DST });
+    device.queue.writeBuffer(aim, 0, new Uint32Array([paths, 0, 0, 0]));
+    return new LightWork(kernels, await pipeline, { sums, aim, photons }, { pixels, paths, stretch, start, rounds: from?.rounds ?? 0 });
+  }
+
+  /**
+   * Before a step's passes: a stretch of the kernel's rounds goes before the samples with their numbers, which
+   * gather its photons. Where every pixel has the samples of the rounds done (`fresh`), the next stretch is done: its
+   * paths join the surfaces they light to the eye, and leave their photons (a step that was stopped is of the last
+   * stretch). What the step's samples gather by goes into the uniform block. `scene`: what every kernel is bound to
+   * (group 0); `slice`: the paths of a dispatch. The dispatches it took.
+   */
+  async before(fresh: boolean, scene: GPUBindGroup, block: ArrayBuffer, slice: number): Promise<number> {
+    const { device } = this.kernels;
+    const first = fresh ? this.rounds : this.rounds - this.stretch;
+    const { radius, span, scale } = gathering({ start: this.start, stretch: this.stretch, paths: this.paths }, first);
+    const words = new Uint32Array(block);
+    const floats = new Float32Array(block);
+    floats[PARAMS.radius] = radius;
+    words[PARAMS.span] = span;
+    floats[PARAMS.gatherScale] = scale;
+    if (!fresh) return 0;
+    // The grid is emptied; the photons' own words are written over
+    const clear = device.createCommandEncoder();
+    clear.clearBuffer(this.photons, 0, GRID_BYTES);
+    device.queue.submit([clear.finish()]);
+    words[PARAMS.firstRound] = first;
+    const dispatches = await this.kernels.inSlices(this.pipeline, [scene, this.bindings], block, this.stretch * this.paths, slice);
+    this.rounds = first + this.stretch;
+    return dispatches;
+  }
+
+  /** What a unit of the sums adds to a pixel of the image (the mean of its samples), after the rounds done */
+  get unit(): number {
+    return this.pixels / (this.paths * this.rounds * SPLAT_UNIT);
+  }
+
+  /** Adds what the kernel summed to an image (r, g, b, 1 for each pixel), a unit of its sums counting perUnit */
+  async addTo(image: Float32Array, perUnit: number): Promise<void> {
+    addSums(image, new Uint32Array(await readBuffer(this.kernels.device, this.sums)), perUnit);
+  }
+
+  /** The sums of rows of an image `width` pixels wide */
+  async rows(width: number, rows: number[]): Promise<Uint32Array> {
+    return new Uint32Array(await readRows(this.kernels.device, this.sums, sumBytes(width), rows));
+  }
+
+  async save(): Promise<LightSaved> {
+    const { device } = this.kernels;
+    return { sums: new Uint32Array(await readBuffer(device, this.sums)), rounds: this.rounds, photons: new Uint8Array(await readBuffer(device, this.photons)) };
+  }
+
+  release(): void {
+    this.sums.destroy();
+    this.aim.destroy();
+    this.photons.destroy();
   }
 }

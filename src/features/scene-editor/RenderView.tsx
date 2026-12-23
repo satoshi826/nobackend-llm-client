@@ -7,7 +7,7 @@ import { formatNumber } from '../../lib/i18n';
 import { TONE_MAPPINGS } from '../../lib/scene/model';
 import { toneMap } from '../../lib/scene/tone';
 import { t } from './texts';
-import { NoRenderer, renderCamera, type FinalRenderer, type RenderProgress } from './render';
+import { NoRenderer, renderCamera, renderSun, type FinalRenderer, type RenderProgress } from './render';
 import type { EditorStore } from './store';
 import { finalEnvironment } from './three/environment';
 
@@ -64,7 +64,7 @@ export function RenderView({ store, renderer, onClose }: { store: EditorStore; r
     }
     const background = state.background.type === 'color' ? new Color().setRGB(...state.background.color) : null;
     renderer
-      .render({ models: store.models.root, look, background, camera: renderCamera(store.shot()), width: size.width, height: size.height, samples: size.samples, bounces: state.render.bounces }, progress, abort.signal)
+      .render({ models: store.models.root, look, sun: renderSun(state), background, camera: renderCamera(store.shot()), width: size.width, height: size.height, samples: size.samples, bounces: state.render.bounces }, progress, abort.signal)
       .catch((e: unknown) => setError(e instanceof NoRenderer ? { text: t('render.noWebgpu') } : { text: t('render.failed'), detail: e instanceof Error ? e.message : String(e) }))
       .finally(() => {
         setRunning(false);

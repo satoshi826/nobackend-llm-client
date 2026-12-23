@@ -156,6 +156,10 @@ function exportWarnings(s: Session, opt: ExportOptions, evaluate: (o: Obj, me: M
   const skinning = (m: Modifier): boolean => opt.skin.on && m.type === 'ARMATURE';
   const modified = meshes.filter((o) => o.modifiers.some((m) => !skinning(m)));
   if (!opt.applyModifiers && modified.length) out.push(`Warning: the modifiers of ${names(modified)} are not in the file. Pass export_apply=True to export them.`);
+  for (const [type, what] of [['CAMERA', 'camera'], ['LIGHT', 'light']] as const) {
+    const left = opt[`${what}s`] ? [] : objects.filter((o) => o.type === type);
+    if (left.length) out.push(`Warning: the ${what}${left.length > 1 ? 's' : ''} ${names(left)} ${left.length > 1 ? 'are' : 'is'} not in the file. Pass export_${what}s=True to export ${left.length > 1 ? 'them' : 'it'}.`);
+  }
   out.push(...rigWarnings(objects, opt));
   const empty = meshes.filter((o) => o.data instanceof Mesh && !o.data.data.faceCount);
   if (empty.length) out.push(`Warning: ${names(empty)} ${empty.length > 1 ? 'have' : 'has'} no faces.`);

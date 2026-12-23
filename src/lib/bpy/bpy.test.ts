@@ -348,8 +348,14 @@ bpy.context.active_object.data.materials.append(bpy.data.materials.new('M'))
 bpy.context.active_object.modifiers.new('B', 'BEVEL')
 bpy.ops.mesh.primitive_uv_sphere_add()
 result = [export(), export(export_apply=True, export_materials='NONE')]
-bpy.ops.wm.read_factory_settings()`);
-    expect(r).toEqual([['Warning: the modifiers of Cube are not in the file. Pass export_apply=True to export them.', 'Warning: Sphere has no material and will show plain white.'], []]);
+bpy.ops.wm.read_factory_settings()
+result += [export(), export(export_cameras=True, export_lights=True)]`);
+    expect(r).toEqual([
+      ['Warning: the modifiers of Cube are not in the file. Pass export_apply=True to export them.', 'Warning: Sphere has no material and will show plain white.'],
+      [],
+      ['Warning: the camera Camera is not in the file. Pass export_cameras=True to export it.', 'Warning: the light Light is not in the file. Pass export_lights=True to export it.'],
+      []
+    ]);
   });
 
   test('Vector.to_track_quat matches Blender', () => {

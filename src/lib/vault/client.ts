@@ -4,10 +4,13 @@
 import { ProviderFailure } from '../providers/errors';
 import type { Transport } from '../providers/types';
 import { plainTransport } from '../providers/transport';
-import { parseFromVault, VAULT_PROTOCOL, type FromVault, type KeysRestored, type ToVault } from './protocol';
+import { parseFromVault, VAULT_PROTOCOL, type FromVault, type KeysPlace, type KeysRestored, type ToVault } from './protocol';
 import type { KeyStatus } from '../keys/accounts';
 import { getLang } from '../i18n';
 import { t } from './messages';
+
+/** Told each provider's key status, and what the vault says of where it keeps the keys */
+type StatusListener = (s: Record<string, KeyStatus>, about: { restored?: KeysRestored; place?: KeysPlace }) => void;
 
 /**
  * URL of the key vault page. That page always stores keys and sends with them; the app never holds keys.
@@ -42,15 +45,18 @@ class VaultConnection {
   private port: MessagePort | null = null;
   private ready: Promise<void> | null = null;
   private pending = new Map<string, Pending>();
-  private statusListeners = new Set<(s: Record<string, KeyStatus>, restored?: KeysRestored) => void>();
+  private statusListeners = new Set<StatusListener>();
   private acks = new Map<string, () => void>();
   private seq = 0;
+  /** No frame of the vault was opened yet */
+  private first = true;
 
   connect(): Promise<void> {
     if (this.ready) return this.ready;
     this.ready = new Promise((resolve, reject) => {
       const iframe = document.createElement('iframe');
-      iframe.src = vaultViewUrl({ view: 'transport' });
+      iframe.src = vaultViewUrl({ view: 'transport', ...(this.first && { start: '1' }) });
+      this.first = false;
       iframe.title = 'key-vault';
       iframe.setAttribute('aria-hidden', 'true');
       iframe.tabIndex = -1;
@@ -90,7 +96,7 @@ class VaultConnection {
     return this.ready;
   }
 
-  onStatus(fn: (s: Record<string, KeyStatus>, restored?: KeysRestored) => void): () => void {
+  onStatus(fn: StatusListener): () => void {
     this.statusListeners.add(fn);
     return () => this.statusListeners.delete(fn);
   }
@@ -128,7 +134,7 @@ class VaultConnection {
 
   private onMessage(m: FromVault) {
     if (m.type === 'status') {
-      for (const l of this.statusListeners) l(m.providers, m.restored);
+      for (const l of this.statusListeners) l(m.providers, m);
       return;
     }
     if (m.type === 'ack') {

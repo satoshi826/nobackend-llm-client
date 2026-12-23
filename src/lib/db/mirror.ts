@@ -1,6 +1,6 @@
 // A second copy, in localStorage, of what is costly to make again and small to keep: skills (their SKILL.md and text
 // files) and settings; and a marker of how much was stored. Browsers clear a site's IndexedDB without
-// telling it (Chrome when space runs low, which leaves localStorage; a damaged database, recreated empty), and the
+// telling it (Chrome has, for reasons not known, and left localStorage; a damaged database is recreated empty), and the
 // marker then tells the app that the database it finds empty held data, and the copy brings those back.
 // The copy holds the rows as the database stores them. Never an API key (the key vault keeps those), never a
 // conversation (conversation-copy.ts) or a file.
@@ -323,7 +323,8 @@ export async function restoreMirror(): Promise<RestoreResult> {
 /**
  * Whether the database did not exist (a first start, or the browser deleted it), and what Chrome tells about data
  * it lost (non-standard: IDBVersionChangeEvent.dataLoss, "total" after it recreated a damaged database). Opens it
- * without creating it: creating it is left to Dexie, with its schema
+ * without creating it: creating it is left to Dexie, with its schema. Looks in the site's default storage, wherever the
+ * database is now (place.ts): what became of that storage is what it tells
  */
 export function openedAnew(name = databaseName()): Promise<{ anew: boolean; dataLoss?: string; message?: string }> {
   return new Promise((resolve) => {

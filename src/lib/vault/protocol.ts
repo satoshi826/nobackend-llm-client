@@ -26,9 +26,15 @@ export interface KeysRestored {
   keys: number;
 }
 
+/** Where the vault's IndexedDB is (src/lib/db/place.ts), and whether that storage says it is persisted */
+export interface KeysPlace {
+  bucket: boolean;
+  persisted: boolean;
+}
+
 /** Vault → app (via MessagePort) */
 export type FromVault =
-  | { type: 'status'; providers: Record<string, KeyStatus>; restored?: KeysRestored }
+  | { type: 'status'; providers: Record<string, KeyStatus>; restored?: KeysRestored; place?: KeysPlace }
   | { type: 'ack'; id: string }
   | { type: 'head'; id: string; status: number; statusText: string; headers: [string, string][] }
   | { type: 'chunk'; id: string; chunk: Uint8Array }
@@ -98,7 +104,9 @@ export function parseFromVault(raw: unknown): FromVault | undefined {
     }
     const r = raw.restored;
     const restored = isRecord(r) && typeof r.at === 'number' && typeof r.keys === 'number' ? { at: r.at, keys: r.keys } : undefined;
-    return { type, providers, ...(restored ? { restored } : {}) };
+    const p = raw.place;
+    const place = isRecord(p) && typeof p.bucket === 'boolean' && typeof p.persisted === 'boolean' ? { bucket: p.bucket, persisted: p.persisted } : undefined;
+    return { type, providers, ...(restored ? { restored } : {}), ...(place ? { place } : {}) };
   }
   if (typeof id !== 'string') return undefined;
   switch (type) {

@@ -1,14 +1,18 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '../lib/db/schema';
+import { placeDatabase } from '../lib/db/place';
+import { databaseName, db } from '../lib/db/schema';
 import { readStored, writeStored } from '../lib/db/mirror';
 import { leaveMarks } from '../lib/db/storage-marks';
 import * as repo from '../lib/db/repo';
-import { copiedConversations } from '../lib/db/conversation-copy';
+import { copiedConversations, writeConversationCopy } from '../lib/db/conversation-copy';
 import { tabState } from './tab';
 import { checkStoredData, closeLoss, flushStoredData, forgetStoredData, loss, storedDataInfo, surveyStart, watchStoredData } from './mirror';
 
-const start = async () => checkStoredData(await surveyStart());
+const start = async () => {
+  const survey = await surveyStart();
+  await checkStoredData(survey, await placeDatabase(databaseName()));
+};
 
 function fakeStorage(): Storage {
   const m = new Map<string, string>();
@@ -55,6 +59,39 @@ describe('the loss history', () => {
     expect(storedDataInfo().losses).toHaveLength(1);
   });
 
+  it('tells a loss when only part of the database could be moved to its bucket, and logs a move that failed', async () => {
+    await db().open();
+    await db().conversations.put({ id: 'c1', title: 'Trip', createdAt: 1, updatedAt: 1, currentLeafId: null, providerId: 'venice', modelId: 'm', pinned: 0, tags: [] });
+    writeStored('marker', { conversations: 2, messages: 3, skills: 0, files: 0, at: 1000 });
+    await checkStoredData(await surveyStart(), { place: 'default', found: 'kept', failed: 'No room' });
+    expect(storedDataInfo().losses).toEqual([]);
+    expect(storedDataInfo().events.at(-1)).toMatchObject({ kind: 'moveFailed', message: 'No room' });
+    await checkStoredData(await surveyStart(), { place: 'bucket', found: 'partial' });
+    expect(storedDataInfo().losses).toHaveLength(1);
+    await db().conversations.clear();
+    loss.value = null;
+  });
+
+  it('drops the loss an older build told of its emptied place, but not one whose conversations are still only in the copy', async () => {
+    const chat = (id: string) => ({ id, title: id, createdAt: 1, updatedAt: 1, currentLeafId: null, providerId: 'venice', modelId: 'm', pinned: 0 as const, tags: [] });
+    await db().open();
+    await db().conversations.bulkPut([chat('c1'), chat('c2')]);
+    await writeConversationCopy(new Set(['c1', 'c2']));
+    const lost = { at: 1, before: { conversations: 2, messages: 0, skills: 0, files: 0 }, copy: null, conversations: 2 };
+    writeStored('lost', lost);
+    await checkStoredData(await surveyStart(), { place: 'default', found: 'kept' });
+    expect(loss.value).not.toBeNull();
+    // As many as before, but others: written since
+    await db().conversations.delete('c2');
+    await db().conversations.put(chat('c3'));
+    await checkStoredData(await surveyStart(), { place: 'bucket', found: 'kept' });
+    expect(loss.value).not.toBeNull();
+    await db().conversations.put(chat('c2'));
+    await checkStoredData(await surveyStart(), { place: 'bucket', found: 'kept' });
+    expect([loss.value, readStored('lost')]).toEqual([null, null]);
+    await db().conversations.clear();
+  });
+
   it('keeps the newest starts only', async () => {
     for (let i = 0; i < 12; i++) await start();
     expect(storedDataInfo().starts).toHaveLength(10);
@@ -75,6 +112,7 @@ describe('the loss history', () => {
       serviceWorker: { controller: null, getRegistration: async () => worker },
       storage: {
         persisted: async () => true,
+        estimate: async () => ({ usage: 5, quota: 100 }),
         getDirectory: async () => ({
           getFileHandle: async (n: string, o?: { create: boolean }) => {
             if (o?.create) files.add(n);
@@ -87,7 +125,7 @@ describe('the loss history', () => {
     await start();
     await db().open();
     // The first start finds none, and says nothing of it
-    expect(storedDataInfo().starts.at(-1)).toMatchObject({ gone: [], browser: 'Google Chrome 158.0.1.1, Android 13.0.0', notKept: false });
+    expect(storedDataInfo().starts.at(-1)).toMatchObject({ gone: [], browser: 'Google Chrome 158.0.1.1, Android 13.0.0', notKept: false, usage: 5, quota: 100 });
     await leaveMarks();
     await start();
     expect(storedDataInfo().starts.at(-1)?.gone).toEqual([]);

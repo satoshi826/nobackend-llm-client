@@ -1,7 +1,7 @@
 import { messageOf } from './lib/parse';
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { dataStopped, ready, restoreHeldData, startFailed } from './state/app';
+import { dataStopped, ready, restoreHeldData, startFailed, startSlow } from './state/app';
 import { tabState, takeOver } from './state/tab';
 import { pickedFolder, restoreFolderCopy } from './state/folder-copy';
 import { backupFolder } from './state/folder-backup';
@@ -230,6 +230,9 @@ function StartFailed({ message }: { message: string }) {
   );
 }
 
+/** What the loading screen says of a step that takes long */
+const LOADING = { updating: 'app.loadingUpdating', moving: 'app.loadingMoving', held: 'app.loadingHeld' } as const;
+
 export function App() {
   // Reading the language here re-renders the whole tree when it changes (messages are read during render)
   void uiLang.value;
@@ -246,7 +249,13 @@ export function App() {
   if (startFailed.value !== null) return <StartFailed message={startFailed.value} />;
   // The Markdown renderer too, so answers never show before they can be rendered (components/Markdown.tsx)
   if (!ready.value || !markdownSettled.value) {
-    return <div class="grid h-full place-items-center text-sm text-muted">{t('app.loading')}</div>;
+    const why = startSlow.value;
+    return (
+      <div role="status" class="grid h-full place-content-center justify-items-center gap-2 p-6 text-center text-sm text-muted">
+        <p>{t('app.loading')}</p>
+        {why && <p class="max-w-sm">{t(LOADING[why])}</p>}
+      </div>
+    );
   }
   // contain-layout: a part moved past the window's edge (state/motion.ts moves them by translate alone) is only drawn
   // there, not laid out: the page has nothing to scroll to, so no scrollbar comes and goes with the motion

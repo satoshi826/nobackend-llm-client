@@ -1,7 +1,8 @@
 // Diagnostics text for bug reports (Settings → 情報 → 診断情報をコピー).
-// What it includes: build, browser and its features, storage (by kind, the names of this origin's databases, the copy in
+// What it includes: build, browser and its features, storage (by kind, where the database is and whether that place says
+// it is persisted, the names of this origin's databases, the copy in
 // localStorage and the marker as counts, which marks left in each kind of storage were gone at a start, the browser's
-// version at each start, when the database was made anew and what the browser said it lost, the
+// version and the site's use and quota at each start, when the database was made anew and what the browser said it lost, the
 // logs of losses found, starts by build and what happened to the database: times, versions and counts), vault
 // placement, lock state, how many keys it holds and when it last restored them from its copy, which providers are on and whether they have a key, model counts,
 // settings that are switches or numbers, row counts, recent errors.
@@ -16,7 +17,9 @@ import { enabledProviders, models, modelsStates } from './models';
 import { settings } from './settings';
 import { storedDataInfo } from './mirror';
 import { copiedConversations } from '../lib/db/conversation-copy';
-import { keysRestored } from './keys';
+import { keysPlace, keysRestored } from './keys';
+import { databaseName } from '../lib/db/schema';
+import { placeInfo, storageOf } from '../lib/db/place';
 import { APP_BUILD, newerBuild, shortCommit } from './version';
 
 const yes = (b: unknown) => (b ? 'yes' : 'no');
@@ -54,12 +57,18 @@ export async function diagnosticsText(): Promise<string> {
   } catch {
     lines.push('Estimate: unavailable');
   }
-  // Every database on this origin, so data left under another name shows
+  // Where the database is, and every database on this origin, so data left under another name shows
+  const named = (dbs: IDBDatabaseInfo[]) => dbs.map((d) => `${d.name ?? '?'} (v${d.version ?? '?'})`).join(', ') || '(none)';
   try {
+    const { bucket, old } = await placeInfo(databaseName());
+    const used = storageOf(databaseName()) === indexedDB ? 'default storage' : 'storage bucket';
+    lines.push(`Database in: ${used}${'storageBuckets' in navigator ? '' : ' (this browser has no storage buckets)'}`);
+    lines.push(`Its bucket: ${bucket ? `persisted ${yes(bucket.persisted)}, databases ${named(bucket.databases)}` : 'none'}`);
+    lines.push(`Its place in the default storage: ${old}`);
     const dbs = await indexedDB.databases?.();
-    if (dbs) lines.push(`Databases: ${dbs.map((d) => `${d.name ?? '?'} (v${d.version ?? '?'})`).join(', ') || '(none)'}`);
-  } catch {
-    lines.push('Databases: unavailable');
+    if (dbs) lines.push(`Databases in the default storage: ${named(dbs)}`);
+  } catch (e) {
+    lines.push(`Databases: unavailable (${messageOf(e).slice(0, 120)})`);
   }
   try {
     const counts = await tableCounts();
@@ -85,10 +94,10 @@ export async function diagnosticsText(): Promise<string> {
   lines.push(`Losses found (${kept.losses.length}):`);
   for (const l of kept.losses)
     lines.push(
-      `- ${when(l.at)}: before ${counts(l.before)}, marker at ${when(l.markerAt)}; last run ${l.lastRun ? `${l.lastRun.version} ${shortCommit(l.lastRun.commit)} at ${when(l.lastRun.at)} on ${l.lastRun.browser || '?'}` : 'unknown'}; now ${l.build.version} ${shortCommit(l.build.commit)} on ${l.browser || '?'}; storage gone: ${l.gone.join(', ') || 'none'}, kept: ${l.kept.join(', ') || 'none'}; made anew ${yes(l.anew)}${lost(l)}`
+      `- ${when(l.at)}: before ${counts(l.before)}, marker at ${when(l.markerAt)}; last run ${l.lastRun ? `${l.lastRun.version} ${shortCommit(l.lastRun.commit)} at ${when(l.lastRun.at)} on ${l.lastRun.browser || '?'}${l.lastRun.quota === undefined ? '' : `, used ${mb(l.lastRun.usage)} of ${mb(l.lastRun.quota)}`}` : 'unknown'}; now ${l.build.version} ${shortCommit(l.build.commit)} on ${l.browser || '?'}; storage gone: ${l.gone.join(', ') || 'none'}, kept: ${l.kept.join(', ') || 'none'}; made anew ${yes(l.anew)}${lost(l)}`
     );
   lines.push(`Starts (${kept.starts.length}):`);
-  for (const st of kept.starts) lines.push(`- ${when(st.at)}: ${st.version} ${shortCommit(st.commit)}${st.controlled ? '' : ', not controlled by the Service Worker'}${st.workerWait === undefined ? '' : `, waited ${st.workerWait} ms for a new Service Worker`}${st.opened && `, ${st.opened}`}${st.notKept ? ', data not kept by the browser' : ''}${st.gone.length ? `, storage gone: ${st.gone.join(', ')}` : ''}${st.browser && `, ${st.browser}`}`);
+  for (const st of kept.starts) lines.push(`- ${when(st.at)}: ${st.version} ${shortCommit(st.commit)}${st.controlled ? '' : ', not controlled by the Service Worker'}${st.workerWait === undefined ? '' : `, waited ${st.workerWait} ms for a new Service Worker`}${st.opened && `, ${st.opened}`}${st.notKept ? ', data not kept by the browser' : ''}${st.quota === undefined ? '' : `, used ${mb(st.usage)} of ${mb(st.quota)}`}${st.bucketPersisted === undefined ? '' : `, in a bucket ${st.bucketPersisted ? 'persisted' : 'NOT persisted'}`}${st.gone.length ? `, storage gone: ${st.gone.join(', ')}` : ''}${st.browser && `, ${st.browser}`}`);
   lines.push(`Database events (${kept.events.length}):`);
   for (const e of kept.events)
     lines.push(
@@ -100,6 +109,7 @@ export async function diagnosticsText(): Promise<string> {
     '',
     '## Vault',
     `Vault: ${vaultIsolated ? 'separate origin' : 'same origin'}`,
+    `Keys in: ${keysPlace.value ? `${keysPlace.value.bucket ? 'storage bucket' : 'default storage'}, persisted ${yes(keysPlace.value.persisted)}` : 'unknown'}`,
     `Keys stored: ${keys.filter((k) => k?.present).length}`,
     `Keys restored from the vault's localStorage copy: ${keysRestored.value ? `${keysRestored.value.keys} at ${when(keysRestored.value.at)}` : 'never'}`
   );

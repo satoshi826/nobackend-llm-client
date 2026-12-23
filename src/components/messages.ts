@@ -5,6 +5,9 @@ export const t = defineMessages(
   {
     // App
     'app.loading': '読み込み中…',
+    'app.loadingUpdating': 'アプリを更新しています。もうしばらくお待ちください。',
+    'app.loadingMoving': 'データの保存場所を移しています。一度だけの作業です。このままお待ちください。',
+    'app.loadingHeld': '時間がかかっています。このアプリを開いている別のタブがあれば、閉じてください。それでも開かないときは、ブラウザを終了して、もう一度開いてください。',
     'app.replacedTitle': '新しい版に更新されました',
     'app.replacedText': '別のタブでアプリが新しい版に更新されたため、このタブではデータを使えなくなりました。再読み込みしてください。',
     'app.clearedTitle': 'ブラウザがこのアプリのデータを消しました',
@@ -323,6 +326,9 @@ export const t = defineMessages(
   {
     en: {
       'app.loading': 'Loading…',
+      'app.loadingUpdating': 'Updating the app. This can take a few seconds.',
+      'app.loadingMoving': 'Moving your data to another place in this browser. This happens once: keep this tab open.',
+      'app.loadingHeld': 'This is taking a while. If the app is open in another tab, close that tab. If that does not help, quit the browser and open it again.',
       'app.replacedTitle': 'The app was updated',
       'app.replacedText': 'The app was updated to a newer version in another tab, so this tab can no longer use its data. Reload it to go on.',
       'app.clearedTitle': "The browser deleted this app's data",
@@ -629,6 +635,9 @@ export const t = defineMessages(
     },
     zh: {
       'app.loading': '加载中…',
+      'app.loadingUpdating': '正在更新应用，请稍候。',
+      'app.loadingMoving': '正在移动数据的保存位置。此操作只进行一次，请保持此标签页打开。',
+      'app.loadingHeld': '加载时间较长。如果在其他标签页中打开了本应用，请关闭该标签页。如果仍无法打开，请退出浏览器后重新打开。',
       'app.replacedTitle': '应用已更新',
       'app.replacedText': '应用已在另一个标签页中更新为新版本，此标签页无法再使用其数据。请重新加载。',
       'app.clearedTitle': '浏览器删除了此应用的数据',

@@ -11,7 +11,8 @@ import { folderChoice } from '../lib/db/files';
 import { groupOf, readCopy, readCopyInfo, removeCopy, restoreCopy, writeCopy } from '../lib/db/folder-copy';
 import { readStored, writeStored } from '../lib/db/mirror';
 import { askLeave, folderLeaveForgotten } from '../lib/db/picked-folder';
-import { db } from '../lib/db/schema';
+import { placeDatabase } from '../lib/db/place';
+import { databaseName, db } from '../lib/db/schema';
 import { noteError } from '../lib/error-log';
 import { TranslatedError } from '../lib/i18n';
 import { registerDataLoader } from './lifecycle';
@@ -158,7 +159,11 @@ export async function restoreFolderCopy(root: FileSystemDirectoryHandle, o: { he
   if (!(await askLeave(root))) throw new TranslatedError(() => t('copy.notAllowed', { folder: root.name }));
   const copy = await readCopy(root, o.onProgress);
   if (!copy) throw new TranslatedError(() => t('copy.none', { folder: root.name }));
-  if (o.held) await db().open();
+  if (o.held) {
+    // Its bucket went with the data
+    await placeDatabase(databaseName());
+    await db().open();
+  }
   stopFolderCopy();
   // Where the folder is a backup, the files come back with the copy (it holds their contents); one of a folder the files
   // were kept in leaves that folder set as their place, to be brought into the app (state/folder-backup.ts)

@@ -3,11 +3,16 @@
 // alone, the Service Worker alone). localStorage, which holds the losses' log, remembers which marks were left.
 // A mark says nothing but that it is there.
 import { isOneOf, stringsOf } from '../parse';
+import './place';
 import { databaseName } from './schema';
 import { openedAnew, readStored, writeStored } from './mirror';
 
-/** bucket: a storage bucket of its own (Chromium), kept apart from the site's other data; worker: the Service Worker's registration */
-export const STORAGE_KINDS = ['indexedDB', 'caches', 'opfs', 'bucket', 'worker'] as const;
+/**
+ * indexedDB: the default storage's (the database, or the empty one left where it was); bucket: a storage bucket of its own
+ * (Chromium), kept apart from the site's other data; database: the database in its bucket (place.ts); worker: the
+ * Service Worker's registration
+ */
+export const STORAGE_KINDS = ['indexedDB', 'caches', 'opfs', 'bucket', 'database', 'worker'] as const;
 export type StorageKind = (typeof STORAGE_KINDS)[number];
 
 /** Kinds as stored */
@@ -19,18 +24,6 @@ const MARK = 'storage-mark';
 const KEY = 'marks';
 /** How long a kind that does not answer holds the start up */
 const LIMIT_MS = 2000;
-
-interface Buckets {
-  keys(): Promise<string[]>;
-  open(name: string, o?: { persisted?: boolean }): Promise<Pick<StorageManager, 'getDirectory'>>;
-  delete(name: string): Promise<void>;
-}
-declare global {
-  interface Navigator {
-    /** Chromium only: not in lib.dom */
-    storageBuckets?: Buckets;
-  }
-}
 
 /** Takes only what a bucket's name may hold (lowercase letters, digits, - and _), as the databases' names do */
 const markName = () => `${databaseName()}-${MARK}`;
@@ -57,10 +50,15 @@ const LOOK: Record<StorageKind, (opened: Promise<Opened>) => Promise<boolean> | 
     const buckets = navigator.storageBuckets;
     return buckets && buckets.keys().then(async (names) => names.includes(markName()) && fileIn((await buckets.open(markName())).getDirectory()));
   },
+  database: () => {
+    const buckets = navigator.storageBuckets;
+    const name = databaseName();
+    return buckets && buckets.keys().then(async (names) => names.includes(name) && (await (await buckets.open(name)).indexedDB.databases()).some((d) => d.name === name));
+  },
   worker: () => navigator.serviceWorker?.getRegistration().then((r) => !!r)
 };
 
-/** Leaves each kind's mark; the database and the Service Worker's registration are marks themselves */
+/** Leaves each kind's mark; the databases and the Service Worker's registration are marks themselves */
 const LEAVE: Partial<Record<StorageKind, () => Promise<unknown>>> = {
   caches: async () => (await caches.open(CACHE)).put(cacheAddress(), new Response('')),
   opfs: async () => (await navigator.storage.getDirectory()).getFileHandle(markName(), { create: true }),
@@ -90,10 +88,12 @@ async function look(opened: Promise<Opened>): Promise<Map<StorageKind, boolean>>
 /** Looks for the marks. Called first of all at start: before the database is opened or the Service Worker registered */
 export async function surveyStorage(): Promise<StorageSurvey> {
   const opened = openedAnew();
+  // Never answered while another tab keeps the database from being opened: unknown then
+  const told = inTime(opened);
   const seen = await look(opened);
   const left = kindsOf(readStored(KEY));
   const marked = STORAGE_KINDS.filter((k) => left.includes(k));
-  return { opened: await opened, kept: marked.filter((k) => seen.get(k) === true), gone: marked.filter((k) => seen.get(k) === false) };
+  return { opened: (await told) ?? { anew: false }, kept: marked.filter((k) => seen.get(k) === true), gone: marked.filter((k) => seen.get(k) === false) };
 }
 
 /** Leaves the marks that are missing, and remembers which are there. Once the app has started */

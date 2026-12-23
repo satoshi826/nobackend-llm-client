@@ -3,6 +3,7 @@
 // context replaced it or the browser closed it while open; and which build ran at each start. Times, versions and
 // counts only. Kept apart from the copy (mirror.ts): restoring or declining it leaves them as they are.
 import { fieldsOf, finiteOf, isOneOf, listOf, stringOf } from '../parse';
+import { storageOf } from './place';
 
 /** Entries kept per log: the newest */
 const KEEP = { events: 20, starts: 10, losses: 5 } as const;
@@ -56,9 +57,9 @@ export function clearLogs(dbName: string) {
 /**
  * created/upgraded: an open made the database (from version 0) or upgraded it; deleted: a delete was asked for;
  * replaced: another context upgraded or deleted it while this one had it open (to: null for a delete); closed: the
- * browser closed it from outside
+ * browser closed it from outside; moved/moveFailed: a start moved it to its storage bucket, or could not (place.ts)
  */
-const KINDS = ['created', 'upgraded', 'deleted', 'replaced', 'closed'] as const;
+const KINDS = ['created', 'upgraded', 'deleted', 'replaced', 'closed', 'moved', 'moveFailed'] as const;
 /** Who: the app's database code (dexie), or the check at start that opens it without creating it (check) */
 const BY = ['dexie', 'check'] as const;
 /** Where: the top page, a frame, or a worker */
@@ -73,7 +74,7 @@ export interface DbEvent {
   build: string;
   from?: number;
   to?: number | null;
-  /** Chrome's IDBVersionChangeEvent.dataLoss when not "none", and its message */
+  /** Chrome's IDBVersionChangeEvent.dataLoss when not "none", and its message (moveFailed: the error's) */
   dataLoss?: string;
   message?: string;
 }
@@ -123,19 +124,19 @@ export function dbEventOf(v: unknown): DbEvent | null {
 }
 
 /**
- * indexedDB as the app's database code uses it, noting each open that makes or upgrades a database and each delete
+ * IndexedDB as the app's database code uses it, in the place each database is (place.ts), noting each open that makes or upgrades a database and each delete
  * (whichever code asks for them)
  */
 export function watchedIndexedDB(): Pick<IDBFactory, 'open' | 'deleteDatabase' | 'cmp' | 'databases'> {
   return {
     open(name, version) {
-      const req = indexedDB.open(name, version);
+      const req = storageOf(name).open(name, version);
       req.addEventListener('upgradeneeded', (e) => noteDbEvent(name, upgradeOf(e)));
       return req;
     },
     deleteDatabase(name) {
       noteDbEvent(name, { kind: 'deleted' });
-      return indexedDB.deleteDatabase(name);
+      return storageOf(name).deleteDatabase(name);
     },
     cmp: (a, b) => indexedDB.cmp(a, b),
     databases: () => indexedDB.databases()

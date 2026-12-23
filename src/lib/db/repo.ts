@@ -4,6 +4,7 @@ import type { UsageRecord } from '../usage';
 import { MAX_FETCH_LOG, type FetchLogEntry } from '../fetch-log';
 import { DATA_TABLES } from './data-tables';
 import { contentCount } from './contents';
+import { clearDatabase } from './place';
 
 const memConversations = new Map<string, Conversation>();
 const memMessages = new Map<string, MessageRecord>();
@@ -308,7 +309,7 @@ export async function wipeAll(): Promise<void> {
   memMessages.clear();
   const d = db();
   d.close();
-  await d.delete();
+  await clearDatabase(d.name);
 }
 
 /** Row counts per table (diagnostics; reads no content) */

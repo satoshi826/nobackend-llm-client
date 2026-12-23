@@ -1,5 +1,6 @@
 {
   "vault": [
+    "src/lib/db/place.ts",
     "src/lib/i18n/index.ts",
     "src/lib/keys/accounts.ts",
     "src/lib/parse.ts",

@@ -6,9 +6,11 @@ import { isLoopbackUrl, LOOPBACK_HOSTS } from '../src/lib/providers/loopback';
 import { isRecord } from '../src/lib/parse';
 import { formatList } from '../src/lib/i18n';
 import { t } from './messages';
-import type { FromVault, KeysRestored } from '../src/lib/vault/protocol';
+import { placeDatabase, storageOf, tidyDefault } from '../src/lib/db/place';
+import type { FromVault, KeysPlace, KeysRestored } from '../src/lib/vault/protocol';
 
 // ---- Storage (IndexedDB, and a copy in localStorage) ----
+// IndexedDB is in a persisted storage bucket where the browser has them (src/lib/db/place.ts).
 // Browsers clear a site's IndexedDB without telling it, and localStorage has been seen to survive it. The keys are
 // kept in both: whoever can read one can read the other, so the copy shows them to no one more. When one is found
 // empty and the other holds keys, it is filled from the other (a restore of IndexedDB is logged)
@@ -19,26 +21,51 @@ interface KeyRec {
   createdAt: number;
 }
 
+const DB = 'key-vault';
 let dbp: Promise<IDBDatabase> | null = null;
-function openDB(): Promise<IDBDatabase> {
+/**
+ * atStart: the app starts, and this page is its first of the vault. Only then may the keys be moved: a page opened
+ * later, beside one that has the database open, would move them away from under it
+ */
+function openDB(atStart = false): Promise<IDBDatabase> {
   if (!dbp) {
-    dbp = new Promise((resolve, reject) => {
-      const req = indexedDB.open('key-vault', 1);
-      req.onupgradeneeded = () => req.result.createObjectStore('secrets', { keyPath: 'id' });
-      req.onsuccess = async () => {
-        await matchCopy(req.result).catch(() => undefined);
-        // Another tab's newer vault upgrades the store: let it go at once (an open connection would hold the upgrade
-        // back), and open again on the next use (an older vault then fails to open instead of writing old records)
-        req.result.onversionchange = () => {
-          req.result.close();
-          dbp = null;
-        };
-        resolve(req.result);
-      };
-      req.onerror = () => reject(req.error);
+    const opened = placeDatabase(DB, atStart ? {} : { mayMove: false }).then(openPlaced);
+    dbp = opened;
+    // Not kept when it failed: the next use tries again
+    opened.catch(() => {
+      if (dbp === opened) dbp = null;
     });
+    void opened.then(tidy, () => undefined);
   }
   return dbp;
+}
+
+/** Opens the keys as the app starts, moving them into their bucket first where they can be. A failure shows at their first use */
+export const openAtStart = () => openDB(true).then(() => undefined, () => undefined);
+
+/**
+ * Takes the keys out of the default storage, once the bucket has them: again after one is deleted, where it could not be done before.
+ * Not sealed: an older vault finds its place empty, and fills it from the copy in localStorage
+ */
+const tidy = () => tidyDefault(DB).catch(() => undefined);
+
+function openPlaced(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    // At the version it has (a move adds to it), 1 when it is made
+    const req = storageOf(DB).open(DB);
+    req.onupgradeneeded = () => req.result.createObjectStore('secrets', { keyPath: 'id' });
+    req.onsuccess = async () => {
+      await matchCopy(req.result).catch(() => undefined);
+      // Another tab's newer vault upgrades the store: let it go at once (an open connection would hold the upgrade
+      // back), and open again on the next use (an older vault then fails to open instead of writing old records)
+      req.result.onversionchange = () => {
+        req.result.close();
+        dbp = null;
+      };
+      resolve(req.result);
+    };
+    req.onerror = () => reject(req.error);
+  });
 }
 
 const COPY = 'key-vault:keys';
@@ -142,6 +169,7 @@ const putRec = async (r: KeyRec) => {
 const delRec = async (id: string) => {
   await idb('readwrite', (s) => s.delete(id));
   await syncCopy();
+  void tidy();
 };
 
 // ---- Telling the other vault pages ----
@@ -197,11 +225,22 @@ export async function allStatus(): Promise<Record<string, KeyStatus>> {
   return keys;
 }
 
-/** The status the app is told: each key's, and when the keys were last restored from the copy */
+async function place(): Promise<KeysPlace | undefined> {
+  try {
+    const bucket = storageOf(DB) !== indexedDB;
+    const storage = bucket ? await navigator.storageBuckets?.open(DB) : navigator.storage;
+    return storage && { bucket, persisted: await storage.persisted() };
+  } catch {
+    return undefined;
+  }
+}
+
+/** The status the app is told: each key's, when the keys were last restored from the copy, and where they are */
 export async function statusMessage(): Promise<FromVault> {
   const providers = await allStatus();
   const restored = readRestores().at(-1);
-  return { type: 'status', providers, ...(restored ? { restored } : {}) };
+  const where = await place();
+  return { type: 'status', providers, ...(restored ? { restored } : {}), ...(where ? { place: where } : {}) };
 }
 
 // ---- Saving and deleting keys ----
@@ -241,6 +280,7 @@ export async function remove(id: string) {
 export async function clearAll() {
   await idb('readwrite', (s) => s.clear());
   writeCopy([]);
+  void tidy();
   try {
     storage()?.removeItem(RESTORES);
   } catch {

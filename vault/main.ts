@@ -1,5 +1,5 @@
 // Key vault entry point. Embedded by the app in an iframe.
-//   ?view=transport          … no UI. Relays send requests from the app
+//   ?view=transport          … no UI. Relays send requests from the app (&start=1: the app starts, and this is its first page of the vault)
 //   ?view=keys&provider=ID   … add, show, replace or delete the key of one provider
 //   ?view=clear              … deleting all keys
 // No dependencies. The DOM is built with createElement and textContent only (no innerHTML).
@@ -7,7 +7,7 @@ import { parseToVault, VAULT_PROTOCOL, type FromVaultView } from '../src/lib/vau
 import { isRecord } from '../src/lib/parse';
 import { detectLang, formatList, getLang, setLang } from '../src/lib/i18n';
 import { handle } from './core';
-import { allowedHosts, clearAll, statusMessage, label as providerLabel, lastFour, onChange, remove, revealKey, saveKey, status } from './store';
+import { allowedHosts, clearAll, openAtStart, statusMessage, label as providerLabel, lastFour, onChange, remove, revealKey, saveKey, status } from './store';
 import { ACCOUNT_IDS as PROVIDER_IDS, accountById } from '../src/lib/keys/accounts';
 import './style.css';
 import { h, pageRoot, trashIcon, type Child } from './dom';
@@ -48,6 +48,8 @@ document.documentElement.classList.toggle('compact', compact);
 }
 // Dark unless the app asks for light (the app is dark only for now)
 document.documentElement.classList.toggle('dark', params.get('theme') !== 'light');
+
+if (params.has('start')) void openAtStart();
 
 // ---- Connection to the app (MessagePort) ----
 const ports = new Set<MessagePort>();

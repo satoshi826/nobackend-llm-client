@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isRecord } from '../src/lib/parse';
 import { clearAll, lastFour, remove, revealKey, saveKey, status } from './store';
@@ -85,5 +86,93 @@ describe('key vault store', () => {
     const store = await freshStore();
     await store.clearAll();
     expect(await store.statusMessage()).not.toHaveProperty('restored');
+  });
+});
+
+describe('keys moved to a storage bucket while another tab holds the default storage’s', () => {
+  const site = () => indexedDB;
+  const opened = (idb: IDBFactory) =>
+    new Promise<IDBDatabase>((resolve, reject) => {
+      const req = idb.open('key-vault');
+      req.onupgradeneeded = () => req.result.createObjectStore('secrets', { keyPath: 'id' });
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  const holds = async (idb: IDBFactory) => {
+    const db = await opened(idb);
+    const rows: unknown[] = [];
+    for (const store of db.objectStoreNames)
+      rows.push(
+        ...(await new Promise<unknown[]>((resolve) => {
+          const req = db.transaction(store).objectStore(store).getAll();
+          req.onsuccess = () => resolve(req.result);
+        }))
+      );
+    db.close();
+    return JSON.stringify(rows);
+  };
+  const buckets = new Map<string, { indexedDB: IDBFactory; persisted: () => Promise<boolean> }>();
+  let persisted = true;
+  beforeEach(() => {
+    buckets.clear();
+    persisted = true;
+    vi.stubGlobal('indexedDB', new IDBFactory());
+    vi.stubGlobal('navigator', {
+      storage: { persisted: async () => persisted, persist: async () => true, estimate: async () => ({ usage: 1, quota: 100 }) },
+      storageBuckets: {
+        keys: async () => [...buckets.keys()],
+        open: async (name: string) => {
+          const b = buckets.get(name) ?? { indexedDB: new IDBFactory(), persisted: async () => true };
+          buckets.set(name, b);
+          return b;
+        },
+        delete: async (name: string) => void buckets.delete(name)
+      }
+    });
+  });
+  // What a store still does after it opened runs on this test's storage, not the next one's
+  afterEach(() => new Promise((r) => setTimeout(r, 50)));
+
+  it('moves them only as the app starts: a page opened beside one that has them open leaves them there', async () => {
+    persisted = false;
+    const sending = await freshStore();
+    await sending.openAtStart();
+    await sending.saveKey('tavily', 'SECRET');
+    // The leave to persist comes while the app is open
+    persisted = true;
+    const settings = await freshStore();
+    expect(await settings.status('tavily')).toEqual({ present: true });
+    await settings.saveKey('tavily', 'OTHER');
+    expect([...buckets.keys()]).toEqual([]);
+    expect(await sending.revealKey('tavily')).toEqual({ ok: true, key: 'OTHER' });
+    const next = await freshStore();
+    await next.openAtStart();
+    expect(await next.revealKey('tavily')).toEqual({ ok: true, key: 'OTHER' });
+    expect([...buckets.keys()]).toEqual(['key-vault']);
+  });
+
+  it.each(['one by one', 'all at once'])('leaves none of those deleted anywhere: %s', async (how) => {
+    const held = await opened(site());
+    held.transaction('secrets', 'readwrite').objectStore('secrets').put({ id: 'tavily', key: 'SECRET', createdAt: 1 });
+
+    let store = await freshStore();
+    await store.openAtStart();
+    expect(await store.status('tavily')).toEqual({ present: true });
+    if (how === 'all at once') await store.clearAll();
+    else await store.remove('tavily');
+    expect(await store.status('tavily')).toEqual({ present: false });
+    expect(await holds(site())).not.toContain('SECRET');
+    // Written there after the move, by the older vault in that tab: removed once a key is deleted here
+    held.transaction('secrets', 'readwrite').objectStore('secrets').put({ id: 'tavily', key: 'SECRET', createdAt: 1 });
+    await store.remove('tavily');
+    await vi.waitFor(async () => expect(await holds(site())).not.toContain('SECRET'));
+    for (let i = 0; i < 2; i++) {
+      store = await freshStore();
+      await store.openAtStart();
+      expect(await store.status('tavily')).toEqual({ present: false });
+      // The browser removes the bucket
+      buckets.clear();
+    }
+    held.close();
   });
 });

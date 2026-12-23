@@ -2,7 +2,7 @@
 // install the app
 import { join } from 'node:path';
 import type { Page } from 'playwright';
-import { addVenice, answer, ask, composer, conversation, deflatedZip, exportBackup, type Flow, found, importBackup, openSettings, pickFiles, settled, stored, until } from './helpers.ts';
+import { addVenice, answer, ask, composer, conversation, deflatedZip, exportBackup, type Flow, found, importBackup, openSettings, pickFiles, settled, stored, until, vault } from './helpers.ts';
 import { fieldsOf, listOf, stringsOf } from '../../../src/lib/parse.ts';
 
 declare global {
@@ -61,6 +61,14 @@ async function deleteEverything(page: Page) {
   await page.getByText('Add your first provider').waitFor();
 }
 
+/** A skill with files in folders, zipped */
+const plannerZip = () =>
+  deflatedZip({
+    'trip-planner/SKILL.md': '---\nname: trip-planner\ndescription: Plans trips day by day.\nlicense: MIT\n---\nRead reference/a.md, then run scripts/b.js.\n',
+    'trip-planner/reference/a.md': '# Places\nKyoto',
+    'trip-planner/scripts/b.js': 'export const days = 2;\n'
+  });
+
 export const backup: Flow = {
   name: 'backup',
   label: "import a skill from a zip with a SKILL.md and files in folders → every file is shown before saving, a script's text read → the skill lists its files → export a backup → import it into a browser that never opened the app, and here after deleting everything → the conversation reads before a key is set, and sends once it is, and the skill has its files",
@@ -68,12 +76,7 @@ export const backup: Flow = {
     const message = 'A conversation to back up';
     await conversation(page, url, message);
     await openSettings(page, 'Skills');
-    const zipFile = deflatedZip({
-      'trip-planner/SKILL.md': '---\nname: trip-planner\ndescription: Plans trips day by day.\nlicense: MIT\n---\nRead reference/a.md, then run scripts/b.js.\n',
-      'trip-planner/reference/a.md': '# Places\nKyoto',
-      'trip-planner/scripts/b.js': 'export const days = 2;\n'
-    });
-    await pickFiles(page, () => page.getByRole('button', { name: 'Import from files' }).click(), { name: 'trip-planner.zip', mimeType: 'application/zip', buffer: zipFile });
+    await pickFiles(page, () => page.getByRole('button', { name: 'Import from files' }).click(), { name: 'trip-planner.zip', mimeType: 'application/zip', buffer: plannerZip() });
     const review = page.getByRole('dialog', { name: 'Import the skill "trip-planner"' });
     await review.getByText('Files (3, ').waitFor();
     await review.getByRole('button', { name: /^scripts\/b\.js/ }).click();
@@ -240,10 +243,10 @@ export const install: Flow = {
   }
 };
 
-/** Empties IndexedDB as the browser does (every database of the origin), and localStorage and Cache Storage too when the whole site is cleared */
-const clearSiteData = (page: Page, withLocalStorage: boolean) =>
-  page.evaluate(async (all) => {
-    if (all) {
+/** Empties IndexedDB (every database of the origin, in the default storage and in buckets), and localStorage and Cache Storage too when the whole site is cleared */
+const clearSiteData = (page: Page, o: { localStorage?: boolean; buckets?: boolean } = {}) =>
+  page.evaluate(async (o) => {
+    if (o.localStorage) {
       localStorage.clear();
       for (const name of await caches.keys()) await caches.delete(name);
     }
@@ -255,7 +258,8 @@ const clearSiteData = (page: Page, withLocalStorage: boolean) =>
         req.onsuccess = req.onerror = req.onblocked = () => done();
       });
     }
-  }, withLocalStorage);
+    if (o.buckets !== false) for (const name of (await navigator.storageBuckets?.keys()) ?? []) await navigator.storageBuckets?.delete(name);
+  }, o);
 
 /** The copy in localStorage holds the text (written a moment after the data changes) */
 const copied = (page: Page, text: string) =>
@@ -276,16 +280,18 @@ const conversationCopies = (page: Page) =>
 /** The copy of conversations holds the text (written a moment after the data changes) */
 const conversationCopied = (page: Page, text: string) => until(`the conversation copy to hold ${text}`, async () => (await conversationCopies(page)).some((c) => c.includes(text)));
 
-/** Removes all the browser keeps for the site but localStorage, the Service Worker too, with no page of the app open */
-async function loseAllButLocalStorage(page: Page, url: string) {
+/**
+ * Removes all the browser keeps for the site but localStorage, the Service Worker too, with no page of the app open;
+ * with buckets false, all but the storage buckets too, as Chrome on Android has been seen to
+ */
+async function loseAllButLocalStorage(page: Page, url: string, buckets = true) {
   // A file of the app's origin, which runs none of its code
   await page.goto(`${url}favicon.svg`);
-  await clearSiteData(page, false);
+  await clearSiteData(page, { buckets });
   await page.evaluate(async () => {
     for (const name of await caches.keys()) await caches.delete(name);
     const files = await navigator.storage.getDirectory();
     for await (const name of files.keys()) await files.removeEntry(name, { recursive: true });
-    for (const name of (await navigator.storageBuckets?.keys()) ?? []) await navigator.storageBuckets?.delete(name);
     for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister();
   });
   // The registration goes once no page is under it
@@ -322,7 +328,7 @@ export const mirror: Flow = {
     await copied(page, '"replySuggestions":false');
     await conversationCopied(page, 'Something worth keeping');
 
-    await clearSiteData(page, false);
+    await clearSiteData(page);
     await page.reload();
     const note = page.getByRole('region', { name: "This browser's data is gone" });
     await note.getByText('conversations: 1, skills: 1, files: 0').waitFor();
@@ -346,7 +352,7 @@ export const mirror: Flow = {
     await page.keyboard.press('Escape');
 
     // The whole site cleared: nothing tells that there was data, and the first run points to backups
-    await clearSiteData(page, true);
+    await clearSiteData(page, { localStorage: true });
     await page.reload();
     await page.getByRole('button', { name: 'Settings → Privacy and data' }).waitFor();
     if (await note.count()) throw new Error('The notice shows with nothing to compare against');
@@ -436,6 +442,319 @@ export const storageLost: Flow = {
     // The new start writes its own settings and marks; nothing of before is left, compressed or not
     const left = await page.evaluate(() => Object.keys(localStorage).filter((k) => /:conversation|:lost$|key-vault/.test(k) || localStorage.getItem(k)?.includes('mock-key')));
     if (left.length) throw new Error(`Left in localStorage after deleting everything: ${left.join(', ')}`);
+  }
+};
+
+/** The browser gives the site leave to keep its data, as Chrome does an installed app (Chromium only) */
+async function letPersist(page: Page, url: string) {
+  const browser = found(page.context().browser(), 'browser');
+  const { targetInfo } = await (await page.context().newCDPSession(page)).send('Target.getTargetInfo');
+  const setting = { permission: { name: 'persistent-storage' }, setting: 'granted' as const, origin: new URL(url).origin };
+  await (await browser.newBrowserCDPSession()).send('Browser.setPermission', { ...setting, ...(targetInfo.browserContextId ? { browserContextId: targetInfo.browserContextId } : {}) });
+}
+
+/** The app's and the vault's databases: how many conversations and keys each place has */
+const places = (page: Page) =>
+  page.evaluate(async () => {
+    const open = (place: IDBFactory, name: string) =>
+      new Promise<IDBDatabase>((ok, fail) => {
+        const r = place.open(name);
+        r.onsuccess = () => ok(r.result);
+        r.onerror = () => fail(r.error);
+      });
+    const count = async (place: IDBFactory, name: string, store: string) => {
+      if (!(await place.databases()).some((d) => d.name === name)) return null;
+      const db = await open(place, name);
+      const has = db.objectStoreNames.contains(store);
+      const n = has ? await new Promise<number>((ok) => (db.transaction(store).objectStore(store).count().onsuccess = (e) => ok(e.target instanceof IDBRequest ? Number(e.target.result) : -1))) : 0;
+      const sealed = db.version === Number.MAX_SAFE_INTEGER;
+      db.close();
+      return `${n}${sealed ? ', sealed' : ''}`;
+    };
+    const out: Record<string, string | null> = {};
+    for (const [name, store] of [['nobackend-llm-client', 'conversations'], ['key-vault', 'secrets']] as const) {
+      out[`${name} default`] = await count(indexedDB, name, store);
+      const bucket = (await navigator.storageBuckets?.keys())?.includes(name) ? await navigator.storageBuckets?.open(name) : undefined;
+      out[`${name} bucket`] = bucket ? `${await count(bucket.indexedDB, name, store)}, persisted ${await bucket.persisted()}` : null;
+    }
+    return out;
+  });
+
+export const moved: Flow = {
+  name: 'moved',
+  label: "a skill, a file, a conversation and a key saved by a build that knows no storage bucket → a new build in another tab takes the data over and moves it into persisted buckets, cut off twice meanwhile → everything is there, the old place cleared, and sealed once the old tab is closed: the older build, opened again, stops instead of starting empty → the browser empties the site's default storage, the Service Worker too → everything is still there, the key too, and the log says what went → deleting everything leaves nothing in either place (in WebKit, which has no buckets, the data stays where it is)",
+  // The older build cannot open the database that was moved
+  expected: ["Failed to execute 'open' on 'IDBFactory'", 'Initialization failed'],
+  async run({ page, url, shot }) {
+    const old = await page.context().newPage();
+    // The build before this one: the same app, where the browser has no buckets
+    await old.addInitScript(() => void Reflect.deleteProperty(Navigator.prototype, 'storageBuckets'));
+    await old.goto(url);
+    const buckets = await old.evaluate(() => 'StorageBucketManager' in window);
+    if (buckets) await letPersist(old, url);
+    await addVenice(old);
+    await openSettings(old, 'Skills');
+    await pickFiles(old, () => old.getByRole('button', { name: 'Import from files' }).click(), { name: 'trip-planner.zip', mimeType: 'application/zip', buffer: plannerZip() });
+    await old.getByRole('dialog', { name: 'Import the skill "trip-planner"' }).getByRole('button', { name: 'Import', exact: true }).click();
+    await old.getByRole('button', { name: 'Edit trip-planner' }).waitFor();
+    await old.keyboard.press('Escape');
+    await ask(old, 'Something worth keeping');
+    await ask(old, 'And one more thing');
+
+    const all = async () => {
+      await page.getByRole('navigation').getByRole('button', { name: 'Something worth keeping', exact: true }).click();
+      await answer(page, 'And one more thing').waitFor();
+      await skillRestored(page);
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('Escape');
+    };
+    await page.goto(url);
+    await page.getByRole('button', { name: 'Use in this tab' }).click();
+    if (!buckets) {
+      await all();
+      const at = await places(page);
+      if (at['nobackend-llm-client default'] !== '1' || at['key-vault default'] !== '1') throw new Error(`The data is not where it was: ${JSON.stringify(at)}`);
+      return;
+    }
+    // The app may be on its way elsewhere by itself (the reload that takes the data over, the step back in the history as Settings closes), which can stop this or bring the app back
+    const leave = () =>
+      until('the new tab to be left', async () => {
+        await page.goto('about:blank').catch(() => {});
+        await new Promise((r) => setTimeout(r, 300));
+        return page.url() === 'about:blank';
+      });
+    // Cut off as the move goes on, unless it is over already (a third time, the app would wait a day before the next)
+    for (let i = 0; i < 2; i++) {
+      await page.waitForFunction(() => ['move-tries', 'place'].some((k) => localStorage.getItem(`nobackend-llm-client:${k}`)));
+      await leave();
+      await page.goto(url, { waitUntil: 'commit' });
+    }
+    await all();
+    await until('the old tab to stop', () => old.getByRole('button', { name: /Use in this tab|Reload/ }).count());
+    const cleared = (seal: string) => ({ 'nobackend-llm-client default': `0${seal}`, 'nobackend-llm-client bucket': '1, persisted true', 'key-vault default': '0', 'key-vault bucket': '1, persisted true' });
+    const clearedTo = (seal: string) => until(`the old place to be cleared${seal}`, async () => JSON.stringify(await places(page)) === JSON.stringify(cleared(seal)));
+    await clearedTo('');
+    await old.close();
+    await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+    await page.reload();
+    await all();
+    await clearedTo(', sealed');
+    // The older build again: it says it cannot start, and leaves the data as it is
+    const older = await page.context().newPage();
+    await older.addInitScript(() => void Reflect.deleteProperty(Navigator.prototype, 'storageBuckets'));
+    await leave();
+    await until('the older build to say it cannot start', async () => {
+      await older.goto(url);
+      const says = older.getByRole('heading', { name: 'The app could not start' });
+      // The lock of the tab just left may still be held: then it says that the app is in use
+      const inUse = older.getByRole('button', { name: 'Use in this tab' });
+      const first = older.getByText('Add your first provider');
+      await says.or(inUse).or(first).first().waitFor();
+      if (await first.count()) throw new Error('The older build started empty');
+      return says.count();
+    });
+    await older.close();
+
+    await page.goto(url);
+    await all();
+    await until('the marks to be left', async () => stringsOf(JSON.parse((await page.evaluate(() => localStorage.getItem('nobackend-llm-client:marks'))) ?? '[]')).length === 6);
+
+    await leave();
+    await loseAllButLocalStorage(page, url, false);
+    await page.goto(url);
+    await all();
+    if (await page.getByRole('region', { name: "This browser's data is gone" }).count()) throw new Error('The app says the data is gone');
+    await ask(page, 'After the default storage went');
+    const gone = stringsOf((await logged(page, 'starts')).at(-1)?.gone);
+    if (gone.join() !== 'indexedDB,caches,opfs,worker') throw new Error(`The log says gone ${gone.join()}`);
+    await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+    await page.reload();
+    await clearedTo(', sealed');
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await openSettings(page, 'About');
+    await page.getByRole('button', { name: 'Copy diagnostics' }).click();
+    const text = await until('the diagnostics', async () => {
+      const t = await page.evaluate(() => navigator.clipboard.readText());
+      return t.includes('## Storage') ? t : null;
+    });
+    for (const line of ['Database in: storage bucket', 'Its bucket: persisted yes', 'Its place in the default storage: sealed\n', 'Keys in: storage bucket, persisted yes']) if (!text.includes(line)) throw new Error(`The diagnostics do not say "${line}":\n${text.slice(0, 3000)}`);
+    await page.keyboard.press('Escape');
+    await shot('after the default storage went');
+
+    await openSettings(page, 'Privacy and data');
+    await deleteEverything(page);
+    const left = await stored(page, 'Something worth keeping');
+    if (left) throw new Error(`Left in ${left} after deleting everything`);
+    await page.reload();
+    await page.getByText('Add your first provider').waitFor();
+  }
+};
+
+/** Longer than the app may take to start, or to say why it cannot (state/app.ts) */
+const START_MS = 5000;
+
+export const heldOpen: Flow = {
+  name: 'held-open',
+  label: 'a tab holds the databases of an older build open and never lets go, as a frozen one does → the app is opened in a second tab, reloaded, and reloaded again at different moments of the move and after it: each time everything is there within seconds → everything is deleted, and the app starts anew → where another tab does keep the data from being opened, the app says within seconds what to do, and goes on once that tab is closed; while a new build is installed, it says that (Chromium)',
+  async run({ page, url, a11y, shot }) {
+    if (page.context().browser()?.browserType().name() !== 'chromium') return;
+    const context = page.context();
+    const old = await context.newPage();
+    await old.addInitScript(() => void Reflect.deleteProperty(Navigator.prototype, 'storageBuckets'));
+    await old.goto(url);
+    await letPersist(old, url);
+    await addVenice(old);
+    await ask(old, 'Something worth keeping');
+    /** Connections that are never closed, not even when another tab asks for it */
+    const hold = (p: Page) =>
+      p.evaluate(async () => {
+        const held: IDBDatabase[] = [];
+        for (const name of ['nobackend-llm-client', 'key-vault'])
+          held.push(
+            await new Promise<IDBDatabase>((ok, fail) => {
+              const r = indexedDB.open(name);
+              r.onsuccess = () => ok(r.result);
+              r.onerror = () => fail(r.error);
+            })
+          );
+        Reflect.set(window, 'heldOpen', held);
+      });
+    await hold(old);
+    const chat = page.getByRole('navigation').getByRole('button', { name: 'Something worth keeping', exact: true });
+    const started = async () => {
+      await chat.waitFor({ timeout: START_MS });
+      await chat.click();
+      await answer(page, 'Something worth keeping').waitFor();
+    };
+    await page.goto(url);
+    await page.getByRole('button', { name: 'Use in this tab' }).click();
+    // Reloaded as the move begins, then at a few moments of the next starts
+    await page.waitForFunction(() => ['move-tries', 'place'].some((k) => localStorage.getItem(`nobackend-llm-client:${k}`)));
+    for (const ms of [0, 100, 300]) {
+      await page.reload({ waitUntil: 'commit' });
+      await page.waitForTimeout(ms);
+    }
+    for (let i = 0; i < 2; i++) {
+      await page.reload();
+      await started();
+    }
+    await until('the data to be moved and the old place cleared, beside the tab that holds it', async () => {
+      const at = await places(page);
+      return at['nobackend-llm-client default'] === '0' && at['nobackend-llm-client bucket'] === '1, persisted true' && at['key-vault default'] === '0';
+    });
+    await ask(page, 'With the key that moved');
+
+    await openSettings(page, 'Privacy and data');
+    await deleteEverything(page);
+    for (let i = 0; i < 2; i++) {
+      await page.reload();
+      await page.getByText('Add your first provider').waitFor({ timeout: START_MS });
+    }
+    const left = await stored(page, 'Something worth keeping');
+    if (left) throw new Error(`Left in ${left} after deleting everything`);
+
+    // Another tab asked for an upgrade, which waits for the one that holds the database: nothing can open it
+    const asking = await context.newPage();
+    await asking.goto(url);
+    await asking.evaluate(() => void indexedDB.open('nobackend-llm-client', 5000));
+    await asking.close();
+    // The data in its bucket is not kept from being opened by it
+    await page.reload();
+    await page.getByText('Add your first provider').waitFor({ timeout: START_MS });
+    // Where the browser has no buckets, it is
+    await page.addInitScript(() => {
+      Reflect.deleteProperty(Navigator.prototype, 'storageBuckets');
+      for (const name of ['nobackend-llm-client', 'key-vault']) localStorage.removeItem(`${name}:place`);
+    });
+    await page.reload();
+    await page.getByText('If the app is open in another tab, close that tab').waitFor({ timeout: START_MS + 5000 });
+    await a11y('kept from the data');
+    await shot('kept from the data');
+    await old.close();
+    await page.getByText('Add your first provider').waitFor({ timeout: START_MS });
+
+    // Nothing is wrong while a new build is installed: the wait says that, and not to close tabs
+    await page.addInitScript(() => {
+      const installing = Object.assign(new EventTarget(), { state: 'installing' });
+      navigator.serviceWorker.getRegistration = () => Promise.resolve(Object.assign(Object.create(null), { installing }));
+    });
+    await page.reload();
+    await page.getByText('Updating the app.').waitFor({ timeout: START_MS + 2500 });
+    await a11y('updating');
+    await shot('updating');
+    await page.getByText('Add your first provider').waitFor({ timeout: START_MS });
+  }
+};
+
+export const keysMovedLater: Flow = {
+  name: 'keys-moved-later',
+  label: 'a key is saved before the browser keeps the data → it gives the leave while the app is open, and the key settings are opened → the next message is sent with the key all the same, and with one entered there → after a reload the keys are in their bucket, and sending works (Chromium)',
+  async run({ page, url }) {
+    await page.goto(url);
+    if (!(await page.evaluate(() => 'StorageBucketManager' in window))) return;
+    await addVenice(page);
+    await ask(page, 'Before the leave');
+    await letPersist(page, url);
+    const inBucket = async () => ((await places(page))['key-vault bucket'] ?? '').startsWith('1,');
+    await openSettings(page, 'Connections and keys');
+    const keys = vault(page, 'Key settings');
+    await keys.getByText(/^Saved key/).first().waitFor();
+    // Time for the move that must not be
+    await page.waitForTimeout(500);
+    if (await inBucket()) throw new Error('The keys were moved while the app had them open');
+    await page.keyboard.press('Escape');
+    await ask(page, 'After the key settings were open');
+    await openSettings(page, 'Connections and keys');
+    await keys.getByRole('textbox').first().fill('mock-key');
+    await keys.getByRole('button', { name: 'Check and save' }).first().click();
+    await keys.getByText('Key saved.').waitFor();
+    await page.keyboard.press('Escape');
+    await ask(page, 'With the key entered again');
+    await page.reload();
+    await until('the keys to be in their bucket', inBucket);
+    await page.getByRole('navigation').getByRole('button', { name: 'Before the leave', exact: true }).click();
+    await ask(page, 'After the reload');
+  }
+};
+
+export const olderAgain: Flow = {
+  name: 'older-again',
+  label: 'the data moved into its bucket while the older build is open in another tab → that build is opened once more, finds its place empty and says the data is gone → the new build shows everything, says nothing of a loss, and seals the old place once it is alone (Chromium)',
+  async run({ page, url }) {
+    const old = await page.context().newPage();
+    await old.addInitScript(() => void Reflect.deleteProperty(Navigator.prototype, 'storageBuckets'));
+    await old.goto(url);
+    if (!(await old.evaluate(() => 'StorageBucketManager' in window))) return;
+    await letPersist(old, url);
+    await addVenice(old);
+    await ask(old, 'Something worth keeping');
+    await until('the copy in localStorage', async () => (await conversationCopies(old)).some((c) => c.includes('Something worth keeping')));
+    await page.goto(url);
+    await page.getByRole('button', { name: 'Use in this tab' }).click();
+    const chat = page.getByRole('navigation').getByRole('button', { name: 'Something worth keeping', exact: true });
+    await chat.waitFor();
+    await until('the old place to be cleared', async () => (await places(page))['nobackend-llm-client default'] === '0');
+    // The build before this one knows nothing of the places
+    await old.addInitScript(() => {
+      for (const name of ['nobackend-llm-client', 'key-vault']) localStorage.removeItem(`${name}:place`);
+    });
+    await old.reload();
+    await old.getByRole('button', { name: 'Use in this tab' }).click();
+    const gone = (p: Page) => p.getByRole('region', { name: "This browser's data is gone" });
+    await gone(old).waitFor();
+    await old.close();
+    await page.reload();
+    await chat.click();
+    await answer(page, 'Something worth keeping').waitFor();
+    if (await gone(page).count()) throw new Error('The app says the data is gone');
+    await until('the old place to be sealed', async () => {
+      if ((await places(page))['nobackend-llm-client default'] === '0, sealed') return true;
+      await page.reload();
+      await chat.waitFor();
+      await page.waitForTimeout(500);
+      return false;
+    });
+    await ask(page, 'With the key');
   }
 };
 

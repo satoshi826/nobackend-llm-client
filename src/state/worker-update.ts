@@ -5,6 +5,19 @@
 /** How long the browser is given to tell whether a newer worker is out */
 const CHECK_MS = 1500;
 
+/** Whether no other tab or window of the app is open, a frozen one included, as the Service Worker counts them; false when it does not say */
+export async function onlyTab(): Promise<boolean> {
+  const worker = navigator.serviceWorker?.controller;
+  if (!worker) return false;
+  const { port1, port2 } = new MessageChannel();
+  const count = new Promise<unknown>((resolve) => {
+    port1.onmessage = (e) => resolve(e.data);
+    setTimeout(resolve, CHECK_MS, null);
+  });
+  worker.postMessage({ type: 'count-tabs' }, [port2]);
+  return (await count) === 1;
+}
+
 /**
  * Waits, at most `limit` ms, for a Service Worker installing or waiting to activate (or fail). Returns how long it
  * waited, or null when there was none. Never throws

@@ -155,6 +155,17 @@ self.addEventListener('fetch', (event) => {
   }
 });
 
+// How many tabs and windows of the app are open (src/state/worker-update.ts): a page cannot see those that are frozen
+self.addEventListener('message', (event) => {
+  if (event.data?.type !== 'count-tabs') return;
+  event.waitUntil(
+    (async () => {
+      const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      event.ports[0]?.postMessage(windows.filter((c) => c.frameType === 'top-level').length);
+    })()
+  );
+});
+
 // A notification of the app (src/state/attention.ts): its window comes to the front on the conversation it is about,
 // or the app opens there when no window is left
 self.addEventListener('notificationclick', (event) => {

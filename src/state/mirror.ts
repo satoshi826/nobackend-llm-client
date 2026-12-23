@@ -10,12 +10,14 @@ import { onTableWrite } from '../lib/db/changes';
 import { clearMirror, countsOf, countsTotal, markerOf, MIRRORED_TABLES, mirrorSummary, mirrorSummaryOf, readStored, restoreMirror, restoreResultOf, storedCounts, writeMarker, writeMirror, writeStored, type Counts, type Marker, type MirrorPart, type MirrorSummary, type RestoreResult } from '../lib/db/mirror';
 import { clearConversationCopy, conversationOf, copiedConversations, restoreConversationCopy, writeConversationCopy } from '../lib/db/conversation-copy';
 import { kindsOf, leaveMarks, removeMarks, surveyStorage, type StorageKind } from '../lib/db/storage-marks';
-import { appendLog, dbEventOf, readLog, setLogBuild, type DbEvent } from '../lib/db/db-log';
+import { partialTold, tidyDefault, type Placed } from '../lib/db/place';
+import { appendLog, dbEventOf, noteDbEvent, readLog, setLogBuild, type DbEvent } from '../lib/db/db-log';
 import { databaseName, db } from '../lib/db/schema';
 import { noteError } from '../lib/error-log';
 import { registerDataLoader } from './lifecycle';
 import { tabState } from './tab';
 import { APP_BUILD } from './version';
+import { onlyTab } from './worker-update';
 
 setLogBuild(APP_BUILD.commit);
 
@@ -92,6 +94,11 @@ export interface Start {
   opened: string;
   /** The browser was not keeping the data then (persistent storage) */
   notKept: boolean;
+  /** What the browser said the site used and may use (bytes; left out: it did not say) */
+  usage?: number;
+  quota?: number;
+  /** The database was in its bucket then, and whether that said it is persisted (left out: in the default storage) */
+  bucketPersisted?: boolean;
   /** Storage whose mark was gone (lib/db/storage-marks.ts) */
   gone: StorageKind[];
 }
@@ -101,6 +108,8 @@ function startOf(v: unknown): Start | null {
   const version = stringOf(f.version);
   const commit = stringOf(f.commit);
   const workerWait = finiteOf(f.workerWait);
+  const usage = finiteOf(f.usage);
+  const quota = finiteOf(f.quota);
   if (at === undefined || version === undefined || commit === undefined) return null;
   return {
     at,
@@ -111,6 +120,9 @@ function startOf(v: unknown): Start | null {
     browser: stringOf(f.browser) ?? '',
     opened: stringOf(f.opened) ?? '',
     notKept: f.notKept === true,
+    ...(usage === undefined ? {} : { usage }),
+    ...(quota === undefined ? {} : { quota }),
+    ...(typeof f.bucketPersisted === 'boolean' ? { bucketPersisted: f.bucketPersisted } : {}),
     gone: kindsOf(f.gone)
   };
 }
@@ -173,6 +185,8 @@ const answering = new Set<string>();
 let timer: ReturnType<typeof setTimeout> | undefined;
 let writing: Promise<void> = Promise.resolve();
 let stopped = false;
+/** Whether this start has said where the database is */
+let placed = false;
 
 /** A loss not yet restored or declined: the copy is kept as it is */
 const holding = () => !!loss.value && !loss.value.restored;
@@ -196,25 +210,42 @@ async function browserVersion(): Promise<string> {
 export async function surveyStart() {
   const nav = globalThis.performance?.getEntriesByType?.('navigation')[0];
   const controlled = !!globalThis.navigator?.serviceWorker?.controller;
-  const [storage, browser, persisted] = await Promise.all([surveyStorage(), browserVersion().catch(() => ''), globalThis.navigator?.storage?.persisted?.().catch(() => undefined)]);
-  return { ...storage, controlled, browser, how: stringOf(fieldsOf(nav).type) ?? '', notKept: persisted === false };
+  const [storage, browser, persisted, estimate] = await Promise.all([surveyStorage(), browserVersion().catch(() => ''), globalThis.navigator?.storage?.persisted?.().catch(() => undefined), globalThis.navigator?.storage?.estimate?.().catch(() => undefined)]);
+  return { ...storage, controlled, browser, how: stringOf(fieldsOf(nav).type) ?? '', notKept: persisted === false, room: { usage: estimate?.usage, quota: estimate?.quota } };
+}
+
+/** Whether the database holds as much as was there, and every conversation of the copy: what was written since a real loss makes up for no row of it */
+async function holdsAll(before: Counts): Promise<boolean> {
+  const now = await storedCounts();
+  if (now.conversations < before.conversations || now.messages < before.messages || now.skills < before.skills || now.files < before.files) return false;
+  return (await db().conversations.bulkGet(copiedConversations().ids)).every((c) => c !== undefined);
 }
 
 /**
  * At start, before anything is written: records whether the database was made anew (and what Chrome says it lost),
  * and finds a loss
  */
-export async function checkStoredData(survey: Awaited<ReturnType<typeof surveyStart>>, workerWait: number | null = null) {
+export async function checkStoredData(survey: Awaited<ReturnType<typeof surveyStart>>, place: Placed, workerWait: number | null = null) {
   const name = databaseName();
-  const { opened, browser, kept, gone, controlled, how, notKept } = survey;
+  placed = true;
+  // In its bucket, the database is not the one looked at in the default storage
+  const opened = place.place === 'default' ? survey.opened : { anew: place.found === 'new' };
+  const { browser, kept, gone, controlled, how, notKept, room } = survey;
   const build = { version: APP_BUILD.version, commit: APP_BUILD.commit };
   const lastRun = startOf(readLog(name, 'starts').at(-1));
-  appendLog(name, 'starts', { at: Date.now(), ...build, controlled, ...(workerWait === null ? {} : { workerWait }), browser, opened: how, notKept, gone } satisfies Start);
+  appendLog(name, 'starts', { at: Date.now(), ...build, controlled, ...(workerWait === null ? {} : { workerWait }), browser, opened: how, notKept, ...room, ...(place.place === 'bucket' ? { bucketPersisted: place.persisted === true } : {}), gone } satisfies Start);
+  if (place.found === 'moved') noteDbEvent(name, { kind: 'moved', by: 'check' });
+  if (place.failed !== undefined) noteDbEvent(name, { kind: 'moveFailed', by: 'check', message: place.failed.slice(0, 300) });
   try {
     if (opened.anew) writeStored('created', { at: Date.now(), ...(opened.dataLoss ? { dataLoss: opened.dataLoss, message: opened.message } : {}) } satisfies Created);
     let found = lossOf(readStored('lost'));
+    if (found && !found.restored && place.place === 'bucket' && (await holdsAll(found.before))) {
+      // An older build started on the default storage, found it empty and said so: nothing was lost
+      writeStored('lost', null);
+      found = null;
+    }
     const marker = markerOf(readStored('marker'));
-    if (!found && marker && countsTotal(marker) > 0 && countsTotal(await storedCounts()) === 0) {
+    if (!found && marker && countsTotal(marker) > 0 && (place.found === 'partial' || countsTotal(await storedCounts()) === 0)) {
       const { conversations, messages, skills, files } = marker;
       found = { at: Date.now(), before: { conversations, messages, skills, files }, copy: mirrorSummary(), conversations: copiedConversations().ids.length };
       writeStored('lost', found);
@@ -232,6 +263,7 @@ export async function checkStoredData(survey: Awaited<ReturnType<typeof surveySt
       } satisfies LossRecord);
     }
     loss.value = found;
+    partialTold(name);
   } catch (e) {
     noteError({ source: 'mirror', message: messageOf(e) });
   }
@@ -330,7 +362,15 @@ function writeAll() {
   return flush();
 }
 registerDataLoader(writeAll, { later: true });
-registerDataLoader(leaveMarks, { later: true });
+registerDataLoader(
+  async () => {
+    // First: the empty database it leaves in the default storage is the mark there. Not while a loss is told: what the
+    // default storage still holds stays
+    if (placed && !holding()) await tidyDefault(databaseName(), onlyTab).catch((e: unknown) => noteError({ source: 'storage', message: messageOf(e) }));
+    await leaveMarks();
+  },
+  { later: true }
+);
 
 /**
  * Puts the copy back into the database, then reloads, so every setting

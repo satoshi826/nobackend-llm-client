@@ -7,12 +7,13 @@ import { loadConversations } from './conversations';
 import { loadFeatureData, loadLaterData } from './lifecycle';
 import { stopAll } from './runs';
 import { dropTasks } from './tasks';
-import { clearAllKeys, LOCAL_KEY_COPY } from './keys';
+import { clearAllKeys, LOCAL_KEY_COPY, LOCAL_KEY_DB } from './keys';
 import { t } from './messages';
 import { keepData } from './keep-data';
 import { forgetStoredData } from './mirror';
 import { forgetFolderCopy } from './folder-copy';
 import { clearLogs } from '../lib/db/db-log';
+import { clearDatabase } from '../lib/db/place';
 import { databaseName } from '../lib/db/schema';
 
 export type { StorageBreakdown } from '../lib/db/storage-usage';
@@ -74,10 +75,7 @@ export async function wipeEverything() {
     /* Continue even if the vault cannot be reached */
   }
   await repo.wipeAll();
-  await new Promise<void>((resolve) => {
-    const req = indexedDB.deleteDatabase('key-vault');
-    req.onsuccess = req.onerror = req.onblocked = () => resolve();
-  });
+  await clearDatabase(LOCAL_KEY_DB);
   // A same-origin vault's copy of its keys (vault/store.ts), and one left from before the vault moved to its own origin
   localStorage.removeItem(LOCAL_KEY_COPY);
   // Last: the deletes above are noted in them

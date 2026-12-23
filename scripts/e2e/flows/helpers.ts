@@ -184,7 +184,7 @@ export async function pickModel(page: Page, name: string) {
   await page.getByRole('button', { name: `Choose a model: ${name}` }).waitFor();
 }
 
-/** Whether any record in the page's IndexedDB databases holds the text as it is */
+/** Whether any record in the page's IndexedDB databases, in the default storage or a bucket, holds the text as it is */
 export const stored = (page: Page, text: string) =>
   page.evaluate(async (text) => {
     const read = (db: IDBDatabase, name: string) =>
@@ -193,15 +193,22 @@ export const stored = (page: Page, text: string) =>
         r.onsuccess = () => ok(r.result);
         r.onerror = () => fail(r.error);
       });
-    for (const { name } of await indexedDB.databases()) {
-      if (!name) continue;
-      const db = await new Promise<IDBDatabase>((ok, fail) => {
-        const r = indexedDB.open(name);
-        r.onsuccess = () => ok(r.result);
-        r.onerror = () => fail(r.error);
-      });
-      for (const store of db.objectStoreNames) if (JSON.stringify(await read(db, store)).includes(text)) return `${name}/${store}`;
-      db.close();
+    const places = [indexedDB];
+    for (const name of (await navigator.storageBuckets?.keys()) ?? []) {
+      const bucket = await navigator.storageBuckets?.open(name);
+      if (bucket) places.push(bucket.indexedDB);
+    }
+    for (const place of places) {
+      for (const { name } of await place.databases()) {
+        if (!name) continue;
+        const db = await new Promise<IDBDatabase>((ok, fail) => {
+          const r = place.open(name);
+          r.onsuccess = () => ok(r.result);
+          r.onerror = () => fail(r.error);
+        });
+        for (const store of db.objectStoreNames) if (JSON.stringify(await read(db, store)).includes(text)) return `${name}/${store}`;
+        db.close();
+      }
     }
     return null;
   }, text);

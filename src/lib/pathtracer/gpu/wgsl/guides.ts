@@ -10,10 +10,51 @@ import { GROUP, f32, has, u32, vec3f } from './storage.ts';
  * is behind it for the rest. An entry point of its own, so a render that is not denoised runs none of it. It writes
  * where the kernel keeps the image's sums: the colours of every pixel, then the normals.
  */
-export const GUIDES = /* wgsl */ `
+/**
+ * How a guide's ray looks at a surface: on through a mirror or clear glass, at glass on the side most of the light
+ * takes. For the guides and for the surfaces a film's frames are matched by (surfaces.ts), which see the same.
+ */
+export const LOOKING = /* wgsl */ `
 // Smoother than this, a metal or a glass is looked through: what it shows is what the denoiser must keep
 const GUIDE_ROUGHNESS = 0.1;
 
+// The share of the rays a surface is there for (FEATURE_BLEND)
+fn shareThere(sp: SurfacePoint) -> f32 {
+  if (${has(FEATURE_BLEND)} && ${u32('sp.material', MATERIAL.blend)} != 0u) { return baseColorAt(sp.material, sp.triangle, sp.on.x, sp.on.y).a; }
+  return 1.0;
+}
+
+// Where a ray goes on from a surface it looks through, what tints it there, and whether it went through (not off) it
+struct Beyond { goes: bool, direction: vec3f, tint: vec3f, through: bool }
+
+fn beyond(sp: SurfacePoint, direction: vec3f) -> Beyond {
+  var transmission = 0.0;
+  var ior = 1.5;
+  var thin = true;
+  if (${has(FEATURE_TRANSMISSION)}) {
+    transmission = glassOf(sp).w;
+    ior = ${f32('sp.material', MATERIAL.ior)};
+    thin = ${u32('sp.material', MATERIAL.thin)} != 0u;
+  }
+  let mirror = sp.metallic > 0.5;
+  if (!(sp.roughness < GUIDE_ROUGHNESS && (mirror || transmission > 0.5))) { return Beyond(false, direction, vec3f(1.0), false); }
+  var ns = sp.ns;
+  if (!(dot(-direction, ns) > 0.0)) { ns = sp.ng; }
+  let off = reflect(direction, ns);
+  if (mirror) { return Beyond(true, off, sp.base, false); }
+  let eta = select(1.0 / ior, ior, sp.front || thin);
+  // Let through unless the boundary reflects the larger share (a thin wall: slab, without its colour)
+  var reflected = dielectric(dot(-direction, ns), eta);
+  if (thin) { reflected = 2.0 * reflected / (1.0 + reflected); }
+  if (reflected > 0.5) { return Beyond(true, off, vec3f(1.0), false); }
+  let bent = refract(direction, ns, 1.0 / eta);
+  if (thin) { return Beyond(true, direction, sp.base, true); }
+  return Beyond(true, select(off, bent, dot(bent, bent) > 0.0), sp.base, true);
+}
+`;
+
+export const GUIDES = /* wgsl */ `
+${LOOKING}
 @compute @workgroup_size(${GROUP})
 fn guides(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= params.sliceCount) { return; }
@@ -46,42 +87,18 @@ fn guides(@builtin(global_invocation_id) id: vec3u) {
         break;
       }
       let sp = surfaceAt(hit, direction);
-      var transmission = 0.0;
-      var ior = 1.5;
-      var thin = true;
-      if (${has(FEATURE_TRANSMISSION)}) {
-        transmission = glassOf(sp).w;
-        ior = ${f32('sp.material', MATERIAL.ior)};
-        thin = ${u32('sp.material', MATERIAL.thin)} != 0u;
-      }
-      let mirror = sp.metallic > 0.5;
-      var share = 1.0;
-      if (${has(FEATURE_BLEND)} && ${u32('sp.material', MATERIAL.blend)} != 0u) { share = baseColorAt(sp.material, sp.triangle, sp.on.x, sp.on.y).a; }
-      if (share >= 1.0 && sp.roughness < GUIDE_ROUGHNESS && (mirror || transmission > 0.5)) {
-        var ns = sp.ns;
-        if (!(dot(-direction, ns) > 0.0)) { ns = sp.ng; }
-        var next = reflect(direction, ns);
-        let through = seen;
-        seen = false;
-        if (mirror) {
-          tint *= sp.base;
-        } else {
-          let eta = select(1.0 / ior, ior, sp.front || thin);
-          // Let through unless the boundary reflects the larger share (a thin wall: slab, without its colour)
-          var reflected = dielectric(dot(-direction, ns), eta);
-          if (thin) { reflected = 2.0 * reflected / (1.0 + reflected); }
-          if (reflected <= 0.5) {
-            tint *= sp.base;
-            let bent = refract(direction, ns, 1.0 / eta);
-            if (thin) { next = direction; } else if (dot(bent, bent) > 0.0) { next = bent; }
-            seen = through;
-          }
+      let share = shareThere(sp);
+      if (share >= 1.0) {
+        let on = beyond(sp, direction);
+        if (on.goes) {
+          tint *= on.tint;
+          if (!on.through) { seen = false; }
+          origin += direction * hit.t;
+          direction = on.direction;
+          skipInstance = hit.instance;
+          skipTriangle = hit.triangle;
+          continue;
         }
-        origin += direction * hit.t;
-        direction = next;
-        skipInstance = hit.instance;
-        skipTriangle = hit.triangle;
-        continue;
       }
       albedo += tint * share * min(sp.base + sp.emission, vec3f(1.0));
       normal += rest * share * sp.ns;

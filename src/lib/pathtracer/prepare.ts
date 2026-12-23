@@ -24,6 +24,8 @@ import { add, at, cross, dot, length, normalize, scale, sub, type Vec3 } from '.
 export interface PreparedScene {
   nodes: ArrayBuffer;
   triangles: Float32Array;
+  /** The triangles where they are at rest, where the scene says it (Mesh.rest) */
+  rest?: Float32Array;
   attributes: Float32Array;
   tables: ArrayBuffer;
   textures: TexturePixels;
@@ -53,7 +55,7 @@ export function prepareScene(scene: Scene): PreparedScene {
   const features = sceneFeatures(scene, geometry.instances, links);
   const tables = writeTables(scene, geometry, emitters, sky, links, features);
   const textures = texturePixels(scene.textures ?? []);
-  return { nodes: geometry.nodes, triangles: geometry.triangles, attributes: geometry.attributes, tables, textures, features, links: links.balls, tried: links.tried };
+  return { nodes: geometry.nodes, triangles: geometry.triangles, rest: geometry.rest, attributes: geometry.attributes, tables, textures, features, links: links.balls, tried: links.tried };
 }
 
 // ---- The features: what a scene can use that costs shader code. The renderer leaves out what the scene does not

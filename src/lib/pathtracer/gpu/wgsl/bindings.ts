@@ -53,6 +53,12 @@ export const LIGHT_GROUP = {
   }
 } as const satisfies Group;
 
+/** The surfaces' kernel's own: the triangles at rest */
+export const REST_GROUP = {
+  group: 1,
+  bindings: { rest: { binding: 0, as: 'read', type: 'array<vec4f>' } }
+} as const satisfies Group;
+
 const VARIABLE: Record<Bound, string> = { uniform: 'var<uniform>', read: 'var<storage, read>', write: 'var<storage, read_write>', texture: 'var' };
 const BUFFER: Record<Exclude<Bound, 'texture'>, GPUBufferBindingType> = { uniform: 'uniform', read: 'read-only-storage', write: 'storage' };
 

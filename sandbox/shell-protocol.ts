@@ -186,10 +186,10 @@ export const FRAMES_MAX = 3000;
 export const FPS_MAX = 60;
 export const SAMPLES_MAX = 1024;
 /**
- * A video's samples a pixel, where nothing else is asked. Every frame has the same seed and its noise taken
- * out, so what stands still keeps its pixels. What is left of the noise changes a pixel by 0.5 of 255 from one frame to
- * the next in daylight with a camera that stands still, 1.5 with one that moves, and 3.7 in a room lit by a small lamp;
- * 64 samples make that 0.3, 1.2 and 3.5, for two to three times the time
+ * A video's samples a pixel, where nothing else is asked. Each frame has its noise taken out and is joined with the
+ * three before and after it where they show the same surface in the same light (the path tracer's film). In a room lit
+ * by a small lamp, through a camera that moves, what is left of the noise then changes a pixel by 1.8 of 255 from one
+ * frame to the next, where each frame alone gives 2.4, and 1.9 with 64 samples, for four times the time
  */
 export const VIDEO_SAMPLES = 16;
 /**

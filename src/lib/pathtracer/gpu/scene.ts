@@ -14,6 +14,8 @@ const TEXTURE_BINDING = 0x4;
 export interface GpuScene {
   nodes: GPUBuffer;
   triangles: GPUBuffer;
+  /** The triangles at rest (Mesh.rest): `triangles` where the scene does not say */
+  rest: GPUBuffer;
   tables: GPUBuffer;
   attributes: number;
   textures: GPUTextureView;
@@ -61,9 +63,10 @@ export async function uploadScene(device: GPUDevice, prepared: PreparedScene): P
     device.queue.writeBuffer(tables, attributes * 16, prepared.attributes);
     const nodes = buffer('the BVH', prepared.nodes.byteLength, prepared.nodes);
     const triangles = buffer('the triangles', prepared.triangles.byteLength, prepared.triangles);
+    const rest = prepared.rest ? buffer('the triangles at rest', prepared.rest.byteLength, prepared.rest) : triangles;
     const texture = uploadTextures(device, prepared.textures);
     made.push(texture);
-    scene = { nodes, triangles, tables, attributes, textures: texture.createView({ dimension: '2d-array' }), features: prepared.features, links: prepared.links, tried: prepared.tried, destroy };
+    scene = { nodes, triangles, rest, tables, attributes, textures: texture.createView({ dimension: '2d-array' }), features: prepared.features, links: prepared.links, tried: prepared.tried, destroy };
   } catch (error) {
     destroy();
     void device.popErrorScope();

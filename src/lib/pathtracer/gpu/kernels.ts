@@ -6,10 +6,11 @@ import { cameraBasis, type Camera, type RenderOptions } from '../scene.ts';
 import { COPY_DST, STORAGE, UNIFORM } from './buffers.ts';
 import { lightPaths } from './light.ts';
 import type { GpuScene } from './scene.ts';
-import { bound, EYE_GROUP, layoutEntries, LIGHT_GROUP, SCENE_GROUP } from './wgsl/bindings.ts';
+import { bound, EYE_GROUP, layoutEntries, LIGHT_GROUP, REST_GROUP, SCENE_GROUP } from './wgsl/bindings.ts';
 import { CELL_BYTES } from './wgsl/cache.ts';
 import { GUIDES } from './wgsl/guides.ts';
 import { FUNCTIONS } from './wgsl/index.ts';
+import { SURFACES } from './wgsl/surfaces.ts';
 import { KERNEL } from './wgsl/kernels.ts';
 import { LIGHT } from './wgsl/light.ts';
 import { MAX_BOUNCES } from './wgsl/path.ts';
@@ -82,10 +83,12 @@ export class Kernels {
   private readonly layout: GPUBindGroupLayout;
   private readonly workLayout: GPUBindGroupLayout;
   private readonly lightLayout: GPUBindGroupLayout;
+  private readonly restLayout: GPUBindGroupLayout;
   // The eye's kernels' shader; the guides' and the light's kernel's (caustics), made when first asked for
   private readonly module: GPUShaderModule;
   private guideModule: GPUShaderModule | null = null;
   private lightModule: GPUShaderModule | null = null;
+  private surfaceModule: GPUShaderModule | null = null;
   // The uniform block
   private readonly params: GPUBuffer;
   // Bound where a render has no photons, and where it has no cache of light
@@ -96,6 +99,7 @@ export class Kernels {
   // when first asked for. Their shader is without what a scene does not use.
   private readonly eyePipelines = new Map<string, Promise<EyePipelines>>();
   private readonly guidePipelines = new Map<string, Promise<GPUComputePipeline>>();
+  private readonly surfacePipelines = new Map<string, Promise<GPUComputePipeline>>();
   private readonly lightPipelines = new Map<string, Promise<GPUComputePipeline>>();
 
   constructor(device: GPUDevice) {
@@ -104,6 +108,7 @@ export class Kernels {
     this.layout = device.createBindGroupLayout({ entries: layoutEntries(SCENE_GROUP) });
     this.workLayout = device.createBindGroupLayout({ entries: layoutEntries(EYE_GROUP) });
     this.lightLayout = device.createBindGroupLayout({ entries: layoutEntries(LIGHT_GROUP) });
+    this.restLayout = device.createBindGroupLayout({ entries: layoutEntries(REST_GROUP) });
     this.noPhotons = device.createBuffer({ size: 16, usage: STORAGE });
     this.noCache = device.createBuffer({ size: CELL_BYTES, usage: STORAGE });
     this.params = device.createBuffer({ size: PARAMS_BYTES, usage: UNIFORM | COPY_DST });
@@ -130,6 +135,22 @@ export class Kernels {
         compute: { module, entryPoint: 'guides', constants: constants(built) }
       });
     });
+  }
+
+  /** The surfaces' kernel built with that (wgsl/surfaces.ts) */
+  surfaces(built: Built): Promise<GPUComputePipeline> {
+    return once(this.surfacePipelines, built, () => {
+      const module = (this.surfaceModule ??= this.device.createShaderModule({ code: FUNCTIONS + SURFACES }));
+      return this.device.createComputePipelineAsync({
+        layout: this.device.createPipelineLayout({ bindGroupLayouts: [this.layout, this.restLayout] }),
+        compute: { module, entryPoint: 'surfaces', constants: constants(built) }
+      });
+    });
+  }
+
+  /** The surfaces' kernel's own binding (group 1) */
+  restBindings(scene: GpuScene): GPUBindGroup {
+    return this.device.createBindGroup({ layout: this.restLayout, entries: bound(REST_GROUP, { rest: scene.rest }) });
   }
 
   /** The light's kernel built with that (wgsl/light.ts) */

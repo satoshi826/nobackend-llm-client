@@ -70,7 +70,7 @@ function serve(): void {
     try {
       const prepared = prepareScene(data.scene);
       reply = { id: data.id, prepared };
-      moved = [prepared.nodes, prepared.triangles.buffer, prepared.attributes.buffer, prepared.tables, prepared.textures.data.buffer].filter((buffer) => buffer instanceof ArrayBuffer);
+      moved = [prepared.nodes, prepared.triangles.buffer, prepared.rest?.buffer, prepared.attributes.buffer, prepared.tables, prepared.textures.data.buffer].filter((buffer) => buffer instanceof ArrayBuffer);
     } catch (error) {
       reply = { id: data.id, error: error instanceof Error ? error.message : String(error) };
     }

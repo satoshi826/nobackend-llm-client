@@ -376,6 +376,23 @@ export class Renderer {
     return { albedo: both.slice(0, pixels * 4), normal: both.slice(pixels * 4, pixels * 8) };
   }
 
+  /**
+   * Which point of which surface each pixel shows (wgsl/surfaces.ts), by which a film's frames are matched: a buffer
+   * of one vec4f a pixel, the caller's to destroy. The same bits every time for the same scene, camera and options.
+   */
+  async surfaces(scene: Scene, camera: Camera, options: RenderOptions): Promise<GPUBuffer> {
+    const { device, kernels } = this;
+    const pixels = options.width * options.height;
+    const uploaded = await this.upload(scene);
+    const built = builtFor(uploaded.features, camera, options);
+    const pipeline = await kernels.surfaces({ ...built, features: built.features & ~(FEATURE_CAUSTICS | FEATURE_CAUSTIC_LAMPS), render: built.render & ~(RENDER.cache | RENDER.lens) });
+    const out = storageBuffer(device, 'the surfaces', pixels * 16);
+    const paths = storageBuffer(device, 'the counters', PATH_HEADER_BYTES + PATH_BYTES);
+    await kernels.inSlices(pipeline, [kernels.sceneBindings(uploaded, paths, out), kernels.restBindings(uploaded)], paramsBlock(uploaded.attributes, camera, options), pixels, this.pace.slicePaths);
+    paths.destroy();
+    return out;
+  }
+
   /** The image so far: r, g, b, 1 for each pixel, rows from the top, the mean of the samples done (linear) */
   async read(): Promise<Float32Array> {
     const { device, current } = this;

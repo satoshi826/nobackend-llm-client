@@ -50,8 +50,8 @@ type Tracing = Pick<Renderer, 'render' | 'read' | 'guides'> & { device: Pick<GPU
 /** The picture is handed on at most this often, in ms: each time it is read back from the GPU */
 export const SHOW_EVERY = 250;
 /** The bounce from which a path may end at random, and the seed, of every shot */
-const RR_START = 3;
-const SEED = 1;
+export const RR_START = 3;
+export const SEED = 1;
 
 export async function renderShot(renderer: Tracing, scene: Scene, camera: Camera, picture: Picture, { time, shown, signal, denoise }: ShotHooks = {}): Promise<Shot> {
   // A device that is lost answers nothing more: what waits on it ends then

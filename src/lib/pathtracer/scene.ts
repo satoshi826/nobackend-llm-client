@@ -19,6 +19,11 @@ export interface Mesh {
   /** Three vertex numbers for each triangle; without them the vertices are taken three by three */
   indices?: Uint32Array;
   /**
+   * x, y, z of each vertex where the mesh is at rest: the same in every frame of a film, however the mesh moves or
+   * bends, so that a point of its surface is told again in another frame (Renderer.surfaces). Without them `positions`.
+   */
+  rest?: Float32Array;
+  /**
    * The material of each triangle (its number in the scene); without them the instance's. With them one mesh holds
    * surfaces of many materials, so a scene that does not move can be one mesh under one tree.
    */

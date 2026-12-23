@@ -16,6 +16,8 @@ export interface PreparedMesh {
   /** The tree's nodes, numbered from 0 as are the triangles they hold */
   nodes: Uint32Array;
   triangles: Float32Array;
+  /** The triangles' corners at rest, as `triangles` has them, where the mesh has them (Mesh.rest) */
+  rest?: Float32Array;
   attributes: Float32Array;
   /** Whether triangles name their own materials, and the largest they name */
   ownMaterials: boolean;
@@ -58,7 +60,7 @@ function contentKey(mesh: Mesh): string {
   const lengths: number[] = [];
   let a = 0x811c9dc5;
   let b = 0x9e3779b9;
-  for (const array of [mesh.positions, mesh.indices, mesh.normals, mesh.uvs, mesh.uvs2, mesh.colors, mesh.materials]) {
+  for (const array of [mesh.positions, mesh.rest, mesh.indices, mesh.normals, mesh.uvs, mesh.uvs2, mesh.colors, mesh.materials]) {
     lengths.push(array ? array.length : -1);
     if (!array) continue;
     const words = new Uint32Array(array.buffer, array.byteOffset, array.length);
@@ -72,7 +74,7 @@ function contentKey(mesh: Mesh): string {
 }
 
 function prepareMesh(mesh: Mesh): PreparedMesh {
-  const { positions, indices, normals, uvs, uvs2, colors, materials } = mesh;
+  const { positions, rest: resting, indices, normals, uvs, uvs2, colors, materials } = mesh;
   const count = (indices ? indices.length : positions.length / 3) / 3;
   // For the tree's builder: each triangle's corners (nine numbers) and its box. And the mesh's box.
   const corners = new Float64Array(count * 9);
@@ -98,6 +100,7 @@ function prepareMesh(mesh: Mesh): PreparedMesh {
   // The triangles and what goes with them, in the order the tree holds them
   const triangles = new Float32Array(count * TRIANGLE_WORDS);
   const triangleWords = new Uint32Array(triangles.buffer);
+  const rest = resting ? new Float32Array(count * TRIANGLE_WORDS) : undefined;
   const attributes = new Float32Array(count * ATTRIBUTE_WORDS);
   const extras = uvs2 || colors ? new Float32Array(count * EXTRA_WORDS).fill(1) : undefined;
   let lastMaterial = 0;
@@ -120,6 +123,7 @@ function prepareMesh(mesh: Mesh): PreparedMesh {
       const normal = i * ATTRIBUTE_WORDS + at(ATTRIBUTE.normals, k);
       for (let axis = 0; axis < 3; axis++) {
         triangles[corner + axis] = corners[c + k * 3 + axis] ?? 0;
+        if (rest) rest[corner + axis] = resting?.[v * 3 + axis] ?? 0;
         attributes[normal + axis] = normals ? (normals[v * 3 + axis] ?? 0) : (flat[axis] ?? 0);
       }
       if (normals && !smooth) {
@@ -137,7 +141,7 @@ function prepareMesh(mesh: Mesh): PreparedMesh {
       }
     }
   }
-  return { count, box, nodes: new Uint32Array(bvh?.nodes ?? new ArrayBuffer(0)), triangles, attributes, ownMaterials: !!materials, lastMaterial, smooth, extras, colored: !!colors };
+  return { count, box, nodes: new Uint32Array(bvh?.nodes ?? new ArrayBuffer(0)), triangles, rest, attributes, ownMaterials: !!materials, lastMaterial, smooth, extras, colored: !!colors };
 }
 
 /** For the tree's builder: the box of the part of a triangle (nine numbers each in `corners`) between two planes */
@@ -204,6 +208,8 @@ export interface Geometry {
   nodes: ArrayBuffer;
   /** Each mesh's triangles and their attributes, the meshes one after the other */
   triangles: Float32Array;
+  /** The triangles at rest, where a mesh has them */
+  rest?: Float32Array;
   attributes: Float32Array;
   /** The instances in the order their tree holds them, and the same in the order the scene lists them */
   instances: Placed[];
@@ -264,6 +270,7 @@ export function buildGeometry(meshes: PreparedMesh[], instances: Instance[]): Ge
   const nodeWords = new Uint32Array(nodes);
   nodeWords.set(new Uint32Array(tree.nodes), 0);
   const triangles = new Float32Array(triangleCount * TRIANGLE_WORDS);
+  const rest = meshes.some((mesh) => mesh.rest) ? new Float32Array(triangleCount * TRIANGLE_WORDS) : undefined;
   const attributes = new Float32Array(triangleCount * ATTRIBUTE_WORDS);
   for (const { mesh, firstNode, firstTriangle } of places) {
     const root = firstMeshNode + firstNode;
@@ -275,6 +282,7 @@ export function buildGeometry(meshes: PreparedMesh[], instances: Instance[]): Ge
       if (count > 1) nodeWords[node * NODE_WORDS + NODE.count] = count + firstTriangle;
     }
     triangles.set(mesh.triangles, firstTriangle * TRIANGLE_WORDS);
+    rest?.set(mesh.rest ?? mesh.triangles, firstTriangle * TRIANGLE_WORDS);
     attributes.set(mesh.attributes, firstTriangle * ATTRIBUTE_WORDS);
   }
 
@@ -282,6 +290,7 @@ export function buildGeometry(meshes: PreparedMesh[], instances: Instance[]): Ge
   return {
     nodes,
     triangles,
+    rest,
     attributes,
     instances: Array.from(tree.order).flatMap((listed) => asListed[listed] ?? []),
     asListed,

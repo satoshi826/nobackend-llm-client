@@ -5,13 +5,14 @@
 // Simplifications (the estimate is a guide, not a bill):
 // - Only the base tier: prompts above 200k / 272k tokens (Gemini Pro, OpenAI) and Claude Haiku 5.5 above 100k
 //   cost more than shown.
-// - DeepSeek: the peak price (off-peak is half), so the estimate errs high.
+// - DeepSeek: the peak price (off-peak is half), so the estimate errs high. Groq: its page gives no price for cached
+//   input, which is then counted in full.
 // - Cache writes: Anthropic's 5-minute writes and OpenAI's 30-minute writes (GPT-5.6 and later), 1.25x the input
 //   (writeFactor); the other providers here, and OpenAI's earlier models, charge none. OpenAI's cached input on GPT-6.1
-//   and 6.2 (0.05x) is in the table as listed.
+//   and later (0.05x) is in the table as listed.
 // - Scheduled changes (`next`) switch on their date.
 //
-// Sources, fetched 2026-11-26 (OpenAI's again, and its prompt-caching guide, 2026-12-09):
+// Sources, fetched 2026-12-23 (OpenAI's prompt-caching guide 2026-12-09):
 //   https://platform.claude.com/docs/en/about-claude/pricing
 //   https://aistudio.google.com/docs/pricing
 //   https://developers.openai.com/api/docs/pricing
@@ -20,7 +21,7 @@
 //   https://console.groq.com/docs/models
 import type { ModelInfo } from './types';
 
-export const PRICE_LIST_DATE = '2026-11-26';
+export const PRICE_LIST_DATE = '2026-12-23';
 
 /** [model id, input, cached input (or null), output] in USD per 1M tokens; next: a price that starts on a date */
 type Row = [id: string, input: number, cached: number | null, output: number, next?: { from: string; input: number; cached: number | null; output: number }];
@@ -33,6 +34,7 @@ const TABLE: Record<string, Row[]> = {
     ['claude-mythos-5-1', 10, 0.25, 50],
     ['claude-fable-5', 10, 1, 50],
     ['claude-mythos-5', 10, 1, 50],
+    ['claude-opus-5-6', 4, 0.2, 20],
     ['claude-opus-5-5', 4, 0.2, 20],
     ['claude-opus-5', 5, 0.5, 25],
     ['claude-opus-4-8', 5, 0.5, 25],
@@ -41,6 +43,7 @@ const TABLE: Record<string, Row[]> = {
     ['claude-opus-4-5', 5, 0.5, 25],
     ['claude-opus-4-1', 15, 1.5, 75],
     ['claude-opus-4', 15, 1.5, 75],
+    ['claude-sonnet-5-6', 2, 0.1, 10],
     ['claude-sonnet-5-5', 2, 0.1, 10],
     ['claude-sonnet-5', 2, 0.2, 10],
     ['claude-sonnet-4-6', 3, 0.3, 15],
@@ -50,9 +53,10 @@ const TABLE: Record<string, Row[]> = {
     ['claude-haiku-4-5', 1, 0.1, 5]
   ],
   gemini: [
-    ['gemini-4-carbon', 2, 0.1, 10, { from: '2026-12-01', input: 4, cached: 0.2, output: 20 }],
-    ['gemini-4-argon', 2, 0.1, 10, { from: '2026-12-01', input: 4, cached: 0.2, output: 20 }],
+    ['gemini-4-carbon', 4, 0.2, 20],
+    ['gemini-4-argon', 4, 0.2, 20],
     ['gemini-4-neon', 3, 0.15, 15],
+    ['gemini-helium', 1.5, 0.075, 7.5],
     ['gemini-4-hydrogen', 1.5, 0.075, 7.5],
     ['gemini-3.8-flash', 0.75, 0.075, 3.75, { from: '2027-01-01', input: 1.5, cached: 0.15, output: 7.5 }],
     ['gemini-3.6-flash', 0.75, 0.075, 3.75, { from: '2027-01-01', input: 1.5, cached: 0.15, output: 7.5 }],
@@ -68,6 +72,7 @@ const TABLE: Record<string, Row[]> = {
     ['gemma-4-26b-a4b-it', 0, null, 0]
   ],
   openai: [
+    ['gpt-6.3-astra', 8, 0.4, 40],
     ['gpt-6.2-astra', 8, 0.4, 40],
     ['gpt-6.2-sol', 2, 0.1, 10],
     ['gpt-6.1-sol', 2, 0.1, 10],
@@ -106,9 +111,9 @@ const TABLE: Record<string, Row[]> = {
     ['deepseek-v4-pro', 1.32, 0.044, 3.96]
   ],
   groq: [
-    ['openai/gpt-oss-120b', 0.15, 0.075, 0.6],
-    ['openai/gpt-oss-20b', 0.075, 0.037, 0.3],
-    ['openai/gpt-oss-safeguard-20b', 0.075, null, 0.3],
+    ['openai/gpt-oss-120b', 0.33, null, 0.71],
+    ['openai/gpt-oss-20b', 0.17, null, 0.36],
+    ['openai/gpt-oss-safeguard-20b', 0.17, null, 0.36],
     ['qwen/qwen3.8-27b', 0.8, null, 4]
   ]
 };

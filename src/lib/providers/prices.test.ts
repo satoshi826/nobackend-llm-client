@@ -6,6 +6,12 @@ import type { ModelInfo } from './types';
 const m = (id: string, pricing?: ModelInfo['pricing']): ModelInfo => ({ providerId: 'p', id, name: id, capabilities: {}, source: 'fetched', pricing });
 
 describe('list prices', () => {
+  // Says so instead of failing: no commit is at fault for the date
+  it('is not older than a month', () => {
+    const days = Math.floor((Date.now() - Date.parse(PRICE_LIST_DATE)) / 86_400_000);
+    if (days > 30) console.warn(`The price list (src/lib/providers/prices.ts) is ${days} days old: read the pages it names again`);
+  });
+
   it('matches exact ids and dated snapshots, never a longer model name', () => {
     expect(listPrice('anthropic', 'claude-haiku-4-5-20251001')?.inputPerMTok).toBe(1);
     expect(listPrice('openai', 'gpt-4o-2024-08-06')?.inputPerMTok).toBe(2.5);
@@ -17,8 +23,8 @@ describe('list prices', () => {
   });
 
   it('switches to a scheduled price on its date', () => {
-    expect(listPrice('gemini', 'gemini-4-carbon', '2026-11-30')?.inputPerMTok).toBe(2);
-    expect(listPrice('gemini', 'gemini-4-carbon', '2026-12-01')?.inputPerMTok).toBe(4);
+    expect(listPrice('gemini', 'gemini-3.8-flash', '2026-12-31')?.inputPerMTok).toBe(0.75);
+    expect(listPrice('gemini', 'gemini-3.8-flash', '2027-01-01')?.inputPerMTok).toBe(1.5);
   });
 
   it('carries the cache price and the list date', () => {

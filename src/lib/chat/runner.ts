@@ -256,14 +256,12 @@ export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
     if (msg.meta?.finishReason === 'pause' && pauses < 5) {
       pauses++;
       steps++;
-      msg.status = 'streaming';
       continue;
     }
 
     // ---- Running tools ----
     const calls = msg.parts.slice(segStart).filter((p): p is ToolPart => p.type === 'tool');
     if (calls.length === 0 || tools.length === 0) break;
-    msg.status = 'streaming';
     let stop = false;
     // Calls next to each other that may run at the same time and need no asking do (Tool.parallel); any other call
     // waits for them before it plans, asks or runs, and the calls after it wait for it
@@ -341,12 +339,13 @@ export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
       let planned = false;
       if (tool.asksAfterPlan) {
         try {
-          plan = await tool.plan?.(input);
+          plan = await tool.plan?.(input, o.signal);
           planned = true;
         } catch (e) {
           fail(call, e);
           continue;
         }
+        if (o.signal.aborted) break;
         if (tool.asksAfterPlan(plan)) perm = 'ask';
       }
       if (perm === 'ask') {
@@ -355,7 +354,7 @@ export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
           continue;
         }
         try {
-          if (!planned) plan = await tool.plan?.(input);
+          if (!planned) plan = await tool.plan?.(input, o.signal);
         } catch (e) {
           fail(call, e);
           continue;

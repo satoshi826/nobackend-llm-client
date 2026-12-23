@@ -80,7 +80,8 @@ describe('applyEvent', () => {
       { type: 'done', reason: 'length' }
     ]);
     expect(m.meta).toMatchObject({ providerId: 'venice', usage: { inputTokens: 1, outputTokens: 9 }, costUsd: 0.02, finishReason: 'length' });
-    expect(m.status).toBe('done');
+    // The answer's end is the runner's: a call made may still run
+    expect(m.status).toBe('streaming');
   });
 
   it('records a provider error on the message and in the error log', () => {

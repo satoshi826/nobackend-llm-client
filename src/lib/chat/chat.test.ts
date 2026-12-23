@@ -66,7 +66,6 @@ describe('applyEvent', () => {
       { type: 'reasoning', text: 'r', state: 'done' },
       { type: 'text', text: 'hi', state: 'streaming' }
     ]);
-    expect(m.status).toBe('done');
     expect(m.meta?.costUsd).toBe(0.1);
   });
 });
@@ -362,6 +361,23 @@ describe('tool execution loop', () => {
     expect(out.status).toBe('done');
     expect(out.parts.some((p) => p.type === 'source' && p.url === 'https://example.com/猫')).toBe(true);
     expect(out.parts.filter((p) => p.type === 'text').map((p) => p.text).join('')).toBe('猫は可愛い[1]');
+  });
+
+  it('is still being written while a call plans, and a stop reaches the plan', async () => {
+    const ctrl = new AbortController();
+    const shown: string[] = [];
+    const planner: Tool = {
+      ...echo,
+      asksAfterPlan: () => false,
+      plan: async (_i, signal) => {
+        ctrl.abort();
+        return signal?.aborted;
+      }
+    };
+    const { out } = await run([toolCall('a')], { tools: [planner], signal: ctrl.signal, onUpdate: (m) => shown.push(m.status) });
+    expect(new Set(shown.slice(0, -1))).toEqual(new Set(['streaming']));
+    expect(out.status).toBe('aborted');
+    expect(out.parts.find((p) => p.type === 'tool')).toMatchObject({ state: 'input-available' });
   });
 
   it('dynamicTools: adds tools from the next step based on the result of the previous step', async () => {

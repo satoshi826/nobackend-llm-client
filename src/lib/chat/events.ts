@@ -84,8 +84,8 @@ export function applyEvent(msg: MessageRecord, ev: ProviderEvent, blocks: BlockM
       msg.meta = { ...msg.meta, usage: ev.usage, costUsd: ev.costUsd ?? msg.meta?.costUsd };
       break;
     }
+    // The end of a request, not of the answer: calls it made may still run, and another request follow (runner.ts)
     case 'done': {
-      msg.status = 'done';
       msg.meta = { ...msg.meta, finishReason: ev.reason };
       break;
     }

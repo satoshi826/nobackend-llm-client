@@ -163,10 +163,10 @@ export const bashTool = (c: ToolContext, refetch: boolean, sees: boolean): Tool<
       if (!command.trim()) throw new Error('Give the command line as "command".');
       return timeout === undefined ? { command } : { command, limitMs: timeout * 1000 };
     },
-    async plan(i): Promise<BashPlan> {
+    async plan(i, signal): Promise<BashPlan> {
       const now = deps.codeLanguages();
       const curlNow = deps.webUse();
-      const r = await deps.shell(i.command, { missing: missingCommands(now, curlNow), code: 'dry', languages: now, curl: curlNow, sees, limitMs: i.limitMs });
+      const r = await deps.shell(i.command, { missing: missingCommands(now, curlNow), code: 'dry', languages: now, curl: curlNow, sees, signal, limitMs: i.limitMs });
       if (!r.scripts.length && !r.reachesWeb) {
         runs.set(i, r);
         // Asked only for its deletes: "Always allow" lets deletes go, not the tool

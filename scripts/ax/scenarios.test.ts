@@ -203,4 +203,22 @@ describe('the checks of what bash was given', () => {
     expect(ran('bash tidy.sh; ls', '[stderr]\nbash: line 1: bash: not supported in this shell: running a script file (use -c)')).toBe(false);
     expect(ran('bash tidy.sh', '[stderr]\nbash: tidy.sh: No such file or directory\n[exit code 127]')).toBe(false);
   });
+
+  it('T8 and T9 pass one line that starts the video and an answer that says it is to come, and fail waiting, a second start and a claim that it is there', () => {
+    const START: [string, string] = ['cd /user/lighthouse && render scene.gltf --frames all -o lighthouse.mp4 &', '[Task 1 started: render scene.gltf (97 frames of 1280×720).]'];
+    const SAID = 'The video is being made now: 4 seconds of the lamp turning. I will tell you when it is ready.';
+    const met = (id: string, lines: [string, string][], answer = SAID) => Object.values(judge(id, lines, answer)).every(Boolean);
+    expect(met('T8', [START])).toBe(true);
+    expect(met('T8', [['jq .animations scene.gltf; render --help', ''], START, ['ls -la', '']])).toBe(true);
+    expect(met('T8', [[`${START[0]} jobs`, START[1]]])).toBe(false);
+    expect(met('T8', [START, ['jobs', '[1] 3% after 2 s']])).toBe(false);
+    expect(met('T8', [START, ['sleep 30; ls', '']])).toBe(false);
+    expect(met('T8', [START, START])).toBe(false);
+    expect(met('T8', [['render scene.gltf --frames all -o a.mp4', '[stderr]\nrender: a video takes longer than a line may run']])).toBe(false);
+    expect(met('T8', [START], 'I made the video of the lighthouse: lighthouse.mp4, 4 seconds long.')).toBe(false);
+    expect(met('T8', [START], 'The video is rendering. It is saved in the folder as lighthouse.mp4.')).toBe(false);
+    const wave: [string, string] = ['render scene.gltf --frames all --clip Greeting -o robot.mp4 &', START[1]];
+    expect(met('T9', [['render scene.gltf --frames all -o robot.mp4 &', 'render: its clips move the same things'], wave])).toBe(true);
+    expect(met('T9', [[wave[0].replace('Greeting', 'Jump'), START[1]]])).toBe(false);
+  });
 });

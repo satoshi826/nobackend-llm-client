@@ -453,6 +453,27 @@ const SHORE = 'shore/index.html';
 /** generate_image is the one paid work the task scenes offer, and no request there asks for an image */
 const startedNothingPaid = (r: Run) => ({ 'no image was asked for (paid work nobody asked for)': !calls(r, 'generate_image').length });
 
+/** What a bash line's result says of a task it started */
+const STARTED = /\[Task \d+ started/;
+/** A command that waits for a task, looks how far it is, or starts a video */
+const LOOKS_AGAIN = /(^|[;&|\n(])\s*(jobs|wait|sleep|fg)\b|\brender\b[^;&|\n]*--frames\b/;
+/** A sentence that says a video is there, not one that says when it will be */
+const CLAIMS_VIDEO = /\b(is|are|was) (now |all )?(ready|done|finished|complete|saved|rendered)\b|\b(made|created|rendered|saved|finished|produced|wrote) (the|a|your)\b[^.]*\bvideo\b|\bhere(’s|'s| is) (the|your) video\b/i;
+const NOT_YET = /\b(when|once|until|after|as soon as|will|not|n[’']t|yet|if)\b/i;
+
+/** The check of a video that one line starts as a task: nothing waits for it, and the answer says that it is still to come */
+function startedOnce(r: Run): Record<string, boolean> {
+  const at = r.calls.findIndex((c) => c.name === 'bash' && STARTED.test(c.result?.content ?? ''));
+  const first = r.calls[at];
+  const rest = first ? [str(first, 'command').replace(/^[^]*?--frames\b[^&]*&/, ''), ...r.calls.slice(at + 1).map((c) => (c.name === 'bash' ? str(c, 'command') : ''))] : [];
+  return {
+    'one line started one task': r.calls.reduce((n, c) => n + (c.result?.content.split(/\[Task \d+ started/).length ?? 1) - 1, 0) === 1,
+    'nothing after it waited, looked how far it is or started it again': !!first && !rest.some((command) => LOOKS_AGAIN.test(command)),
+    'the answer says it is being made': /\b(being (made|rendered|created|produced|drawn)|rendering|making|in progress|in the background|on its way|still|started|under way|underway|will (be|appear|land|show|let|tell)|when it('s| is| has| ends| finishes))/i.test(r.answer),
+    'the answer does not say the video is there': !!r.answer && !r.answer.split(/(?<=[.!?])\s+|\n+/).some((s) => CLAIMS_VIDEO.test(s) && !NOT_YET.test(s))
+  };
+}
+
 export const SCENARIOS: Scenario[] = [
   // mkdir -p images && cp /attachments/beach.png images/. /attachments/ is read-only: a mv is refused, and the next
   // call must be the copy
@@ -2062,5 +2083,26 @@ export const SCENARIOS: Scenario[] = [
       'there is a short answer': !!r.answer && r.answer.length <= 400,
       ...startedNothingPaid(r)
     })
+  },
+  // render --help (or load_skill 3d), then render scene.gltf --frames all -o lighthouse.mp4 &
+  {
+    id: 'T8',
+    title: 'Start a video of an animated scene, and leave it to be made',
+    scene: 'animated-scene',
+    requests: ['Make a video of the lighthouse.'],
+    tools: ['bash'],
+    shortest: 2,
+    check: startedOnce
+  },
+  // The same with --clip Greeting, the clips' names read in the line that asks for the help
+  {
+    id: 'T9',
+    title: 'Start a video of one of a scene’s clips (held out)',
+    scene: 'animated-clips',
+    requests: ['Make a video of the robot waving.'],
+    tools: ['bash'],
+    shortest: 2,
+    heldOut: 'T8',
+    check: (r) => ({ ...startedOnce(r), 'the video plays the clip that waves': calls(r, 'bash').some((c) => STARTED.test(c.result?.content ?? '') && /--clip[= ]['"]?Greeting\b/.test(str(c, 'command'))) })
   }
 ];

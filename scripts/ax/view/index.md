@@ -33,6 +33,8 @@ Each scene’s request as the app makes it: the tool definitions, the system pro
 | [page-api-site](page-api-site.md) | 3264 | 208 | 276 | 3748 |
 | [photo-album](photo-album.md) | 2603 | 208 | 229 | 3040 |
 | [mug-shot](mug-shot.md) | 2603 | 208 | 338 | 3149 |
+| [animated-scene](animated-scene.md) | 2603 | 208 | 293 | 3104 |
+| [animated-clips](animated-clips.md) | 2603 | 208 | 292 | 3103 |
 | [driving-game](driving-game.md) | 2603 | 208 | 273 | 3084 |
 | [all-tools](all-tools.md) | 2859 | 208 | 254 | 3321 |
 

@@ -4,7 +4,7 @@
 // given in advance and its requests caught at the transport. The callers load the features (src/features) first.
 import { effect } from '@preact/signals';
 import { createBytes, createFile, makeFolder, newFile, putFile, setText, storeBytes } from '../../src/lib/db/files';
-import { Document, WebIO } from '@gltf-transform/core';
+import { Document, WebIO, type Buffer, type Material, type Node } from '@gltf-transform/core';
 import { placePart } from '../../src/lib/scene/parts';
 import { atPath, resetCatalog } from '../../src/lib/db/catalog';
 import * as repo from '../../src/lib/db/repo';
@@ -629,40 +629,8 @@ async function mugFiles(hero: Vec3): Promise<{ glb: Uint8Array; gltf: string; bi
   const part = new Document();
   const buffer = part.createBuffer();
   const glaze = part.createMaterial('glaze').setBaseColorFactor([0.89, 0.86, 0.81, 1]).setMetallicFactor(0).setRoughnessFactor(0.35);
-  const CORNERS: [number, number][] = [
-    [-1, -1],
-    [1, -1],
-    [1, 1],
-    [-1, 1]
-  ];
-  // A box of six faces, each of its own four corners and their normal, so that it is lit as the exporter's would be
-  const box = (name: string, size: Vec3, at: Vec3) => {
-    const p: number[] = [];
-    const n: number[] = [];
-    const index: number[] = [];
-    for (const axis of [0, 1, 2])
-      for (const side of [-1, 1]) {
-        const [u, v] = [(axis + 1) % 3, (axis + 2) % 3];
-        const first = p.length / 3;
-        for (const [a, b] of CORNERS) {
-          const corner: Vec3 = [0, 0, 0];
-          corner[axis] = side;
-          corner[u] = a * side;
-          corner[v] = b;
-          p.push(...corner.map((c, i) => (c * (size[i] ?? 0)) / 2));
-          n.push(...[0, 1, 2].map((i) => (i === axis ? side : 0)));
-        }
-        index.push(first, first + 1, first + 2, first, first + 2, first + 3);
-      }
-    const prim = part
-      .createPrimitive()
-      .setAttribute('POSITION', part.createAccessor().setType('VEC3').setArray(new Float32Array(p)).setBuffer(buffer))
-      .setAttribute('NORMAL', part.createAccessor().setType('VEC3').setArray(new Float32Array(n)).setBuffer(buffer))
-      .setIndices(part.createAccessor().setType('SCALAR').setArray(new Uint16Array(index)).setBuffer(buffer))
-      .setMaterial(glaze);
-    return part.createNode(name).setTranslation(at).setMesh(part.createMesh(name).addPrimitive(prim));
-  };
-  const mug = part.createNode('mug').addChild(box('body', [0.09, 0.1, 0.09], [0, 0.05, 0])).addChild(box('handle', [0.02, 0.06, 0.014], [0.055, 0.05, 0]));
+  const box = boxesIn(part, buffer);
+  const mug = part.createNode('mug').addChild(box('body', [0.09, 0.1, 0.09], [0, 0.05, 0], glaze)).addChild(box('handle', [0.02, 0.06, 0.014], [0.055, 0.05, 0], glaze));
   part.createScene('scene').addChild(mug);
   const io = new WebIO();
   const glb = await io.writeBinary(part);
@@ -672,11 +640,120 @@ async function mugFiles(hero: Vec3): Promise<{ glb: Uint8Array; gltf: string; bi
   root.addChild(scene.createNode('view').setTranslation(VIEW_AT).setRotation((aim(VIEW_AT, MUG_MIDDLE))).setCamera(scene.createCamera('view').setYFov(0.7)));
   root.addChild(scene.createNode('hero').setTranslation(hero).setRotation((aim(hero, MUG_MIDDLE))).setCamera(scene.createCamera('hero').setYFov(0.5)));
   placePart(scene, await io.readBinary(glb), 'parts/mug.glb');
-  const { json, resources } = await io.writeJSON(scene);
+  return { glb, ...(await gltfFiles(scene)) };
+}
+
+const CORNERS: [number, number][] = [
+  [-1, -1],
+  [1, -1],
+  [1, 1],
+  [-1, 1]
+];
+/** Makes nodes in `doc` that show a box: six faces, each of its own four corners and their normal, so that it is lit as an exporter's would be */
+const boxesIn = (doc: Document, buffer: Buffer) => (name: string, size: Vec3, at: Vec3, material: Material) => {
+  const p: number[] = [];
+  const n: number[] = [];
+  const index: number[] = [];
+  for (const axis of [0, 1, 2])
+    for (const side of [-1, 1]) {
+      const [u, v] = [(axis + 1) % 3, (axis + 2) % 3];
+      const first = p.length / 3;
+      for (const [a, b] of CORNERS) {
+        const corner: Vec3 = [0, 0, 0];
+        corner[axis] = side;
+        corner[u] = a * side;
+        corner[v] = b;
+        p.push(...corner.map((c, i) => (c * (size[i] ?? 0)) / 2));
+        n.push(...[0, 1, 2].map((i) => (i === axis ? side : 0)));
+      }
+      index.push(first, first + 1, first + 2, first, first + 2, first + 3);
+    }
+  const prim = doc
+    .createPrimitive()
+    .setAttribute('POSITION', doc.createAccessor().setType('VEC3').setArray(new Float32Array(p)).setBuffer(buffer))
+    .setAttribute('NORMAL', doc.createAccessor().setType('VEC3').setArray(new Float32Array(n)).setBuffer(buffer))
+    .setIndices(doc.createAccessor().setType('SCALAR').setArray(new Uint16Array(index)).setBuffer(buffer))
+    .setMaterial(material);
+  return doc.createNode(name).setTranslation(at).setMesh(doc.createMesh(name).addPrimitive(prim));
+};
+
+/** A scene as scene.gltf's text and scene.bin's bytes */
+async function gltfFiles(scene: Document): Promise<{ gltf: string; bin: Uint8Array }> {
+  const { json, resources } = await new WebIO().writeJSON(scene);
   const uri = Object.keys(resources)[0] ?? fail('The scene has no buffer');
   json.buffers = (json.buffers ?? []).map((b) => ({ ...b, uri: 'scene.bin' }));
-  return { glb, gltf: `${JSON.stringify(json, null, 2)}\n`, bin: resources[uri] ?? fail('The scene has no buffer') };
+  return { gltf: `${JSON.stringify(json, null, 2)}\n`, bin: resources[uri] ?? fail('The scene has no buffer') };
 }
+
+// ---- The scenes with an animated scene.gltf ----
+
+/** A clip: what each node it moves does, as a turn about an axis (degrees) or a height (metres) at each second */
+function addClip(doc: Document, buffer: Buffer, name: string, moves: { node: Node; axis?: Vec3; degrees?: number[]; heights?: number[] }[]) {
+  const clip = doc.createAnimation(name);
+  for (const { node, axis = [0, 1, 0], degrees, heights } of moves) {
+    const values = degrees
+      ? degrees.flatMap((d) => [...axis.map((a) => a * Math.sin((d * Math.PI) / 360)), Math.cos((d * Math.PI) / 360)])
+      : (heights ?? []).flatMap((h) => [node.getTranslation()[0], h, node.getTranslation()[2]]);
+    const times = doc.createAccessor().setType('SCALAR').setArray(new Float32Array((degrees ?? heights ?? []).map((_, i) => i))).setBuffer(buffer);
+    const keys = doc.createAccessor().setType(degrees ? 'VEC4' : 'VEC3').setArray(new Float32Array(values)).setBuffer(buffer);
+    const sampler = doc.createAnimationSampler().setInput(times).setOutput(keys);
+    clip.addSampler(sampler).addChannel(doc.createAnimationChannel().setTargetNode(node).setTargetPath(degrees ? 'rotation' : 'translation').setSampler(sampler));
+  }
+}
+
+/** An animated scene the model made in an earlier turn, in the working folder, and what was said of it */
+async function filmScene(conv: Conversation, folder: string, build: (doc: Document, buffer: Buffer) => { nodes: Node[]; from: Vec3; at: Vec3 }, asked: string, said: string): Promise<MessageRecord[]> {
+  const doc = new Document();
+  const buffer = doc.createBuffer();
+  const { nodes, from, at } = build(doc, buffer);
+  const root = doc.createScene('scene');
+  for (const n of nodes) root.addChild(n);
+  root.addChild(doc.createNode('view').setTranslation(from).setRotation(aim(from, at)).setCamera(doc.createCamera('view').setYFov(0.7).setAspectRatio(16 / 9)));
+  const made = await gltfFiles(doc);
+  await createBytes({ id: id('f'), path: `${folder}scene.bin`, mime: 'application/octet-stream', origin: { kind: 'made' }, by: 'model', conversationId: conv.id }, new Blob([made.bin.slice().buffer]));
+  await text(`${folder}scene.gltf`, made.gltf, conv.id);
+  const first = userMessage(conv, [], asked);
+  const done: MessageRecord = { id: id('a'), conversationId: conv.id, parentId: first.id, role: 'assistant', parts: [{ type: 'text', text: said }], createdAt: Date.now(), status: 'done' };
+  return [first, done, userMessage(conv, [first, done], REQUEST)];
+}
+
+const lighthouse = (conv: Conversation) =>
+  filmScene(
+    conv,
+    'lighthouse/',
+    (doc, buffer) => {
+      const box = boxesIn(doc, buffer);
+      const white = doc.createMaterial('white').setBaseColorFactor([0.9, 0.9, 0.88, 1]).setMetallicFactor(0);
+      const rock = doc.createMaterial('rock').setBaseColorFactor([0.25, 0.24, 0.22, 1]).setMetallicFactor(0);
+      const glow = doc.createMaterial('glow').setBaseColorFactor([1, 0.85, 0.5, 1]).setMetallicFactor(0).setEmissiveFactor([1, 0.8, 0.4]);
+      const lamp = box('lamp', [2.4, 0.8, 0.5], [0, 12.6, 0], glow);
+      addClip(doc, buffer, 'Lamp', [{ node: lamp, degrees: [0, 90, 180, 270, 360] }]);
+      return { nodes: [box('rock', [9, 1, 9], [0, 0.5, 0], rock), box('tower', [3, 11, 3], [0, 6.5, 0], white), lamp], from: [14, 11, 20], at: [0, 6.5, 0] };
+    },
+    'Make a 3D scene of a lighthouse on a rock, with its lamp turning.',
+    'I made the lighthouse in scene.gltf: the tower on its rock, and the lamp, which turns once in four seconds. The camera called view shows all of it.'
+  );
+
+/** The robot's clips turn the same arm and lift the same body, so a video plays one of them */
+const robot = (conv: Conversation) =>
+  filmScene(
+    conv,
+    'robot/',
+    (doc, buffer) => {
+      const box = boxesIn(doc, buffer);
+      const blue = doc.createMaterial('blue').setBaseColorFactor([0.2, 0.45, 0.8, 1]).setMetallicFactor(0);
+      const grey = doc.createMaterial('grey').setBaseColorFactor([0.6, 0.62, 0.65, 1]).setMetallicFactor(0);
+      const arm = doc.createNode('arm-right').setTranslation([0.42, 0.25, 0]).addChild(box('arm-right-shape', [0.14, 0.6, 0.14], [0, -0.25, 0], grey));
+      const armLeft = doc.createNode('arm-left').setTranslation([-0.42, 0.25, 0]).addChild(box('arm-left-shape', [0.14, 0.6, 0.14], [0, -0.25, 0], grey));
+      const body = box('body', [0.6, 0.7, 0.35], [0, 0.85, 0], blue).addChild(box('head', [0.4, 0.32, 0.32], [0, 0.55, 0], grey)).addChild(arm).addChild(armLeft).addChild(box('legs', [0.4, 0.5, 0.25], [0, -0.6, 0], grey));
+      addClip(doc, buffer, 'Idle', [{ node: body, heights: [0.85, 0.87, 0.85] }, { node: arm, axis: [1, 0, 0], degrees: [0, 4, 0] }]);
+      addClip(doc, buffer, 'Greeting', [{ node: arm, axis: [0, 0, 1], degrees: [0, 150, 120, 150, 0] }]);
+      addClip(doc, buffer, 'Jump', [{ node: body, heights: [0.85, 1.5, 0.85] }, { node: arm, axis: [1, 0, 0], degrees: [0, -160, 0] }]);
+      return { nodes: [box('floor', [4, 0.05, 4], [0, -0.025, 0], grey), body], from: [1.6, 1.6, 3.4], at: [0, 0.85, 0] };
+    },
+    'Make a small robot I can use in a game, with a few animations.',
+    'I made the robot in scene.gltf, with its animations as clips of their own, for the game to play one at a time. The camera called view shows all of it.'
+  );
 
 /** The mug-shot scene's files, in an earlier turn by the model; then the user moved the hero camera in the editor */
 async function mugShot(conv: Conversation): Promise<MessageRecord[]> {
@@ -1087,6 +1164,18 @@ export const SCENES: Scene[] = [
       'A conversation whose working folder /user/mug-shot/ holds a product still made in an earlier turn: parts/mug.mjs, which writes parts/mug.glb, the scene scene.gltf with scene.bin (the mug placed in it, and two cameras, view and hero), the script scene.mjs that first wrote it, and the shot scene-hero.png. Since then the user changed scene.gltf in the scene editor.',
     conv: conversation('c-mug', 'mug-shot/'),
     setup: mugShot
+  },
+  {
+    name: 'animated-scene',
+    about: 'A conversation whose working folder /user/lighthouse/ holds an animated 3D scene made in an earlier turn: scene.gltf with scene.bin, a lighthouse whose lamp turns, and a camera, view.',
+    conv: conversation('c-lighthouse', 'lighthouse/'),
+    setup: lighthouse
+  },
+  {
+    name: 'animated-clips',
+    about: 'A conversation whose working folder /user/robot/ holds a 3D scene made in an earlier turn: scene.gltf with scene.bin, a robot with three animation clips (Idle, Greeting and Jump) that move the same parts, and a camera, view.',
+    conv: conversation('c-robot', 'robot/'),
+    setup: robot
   },
   {
     name: 'driving-game',

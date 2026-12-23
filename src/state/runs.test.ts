@@ -1,22 +1,17 @@
 import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it } from 'vitest';
-import { beginRun, endRun, isStreaming, onRunEnd, runs, stopAll, stopGeneration, whenIdle } from './runs';
-import { currentId } from './conversations';
+import { beginRun, endRun, onRunEnd, runs, stopAll, stopGeneration, whenIdle } from './runs';
 
 afterEach(() => {
   for (const id of runs.value.keys()) endRun(id);
-  currentId.value = null;
 });
 
 describe('runs per conversation', () => {
-  it('marks a conversation as running while a run is going, and the stop button follows the open one', () => {
+  it('marks a conversation as running while a run is going', () => {
     beginRun('a');
     beginRun('b');
     expect([...runs.value.keys()].sort()).toEqual(['a', 'b']);
-    currentId.value = 'a';
-    expect(isStreaming.value).toBe(true);
     endRun('a');
-    expect(isStreaming.value).toBe(false);
     expect(runs.value.has('b')).toBe(true);
     expect(runs.value.has('a')).toBe(false);
   });
@@ -30,12 +25,11 @@ describe('runs per conversation', () => {
     expect(beginRun('a')).not.toBeNull();
   });
 
-  it('stops only the open conversation, a named one, or all of them', () => {
+  it("stops a conversation's run, or all of them", () => {
     const a = beginRun('a');
     const b = beginRun('b');
     const c = beginRun('c');
-    currentId.value = 'a';
-    stopGeneration();
+    stopGeneration('a');
     expect([a?.signal.aborted, b?.signal.aborted, c?.signal.aborted]).toEqual([true, false, false]);
     stopGeneration('b');
     expect(b?.signal.aborted).toBe(true);
@@ -76,12 +70,5 @@ describe('runs per conversation', () => {
     onRunEnd(undefined);
     expect(order).toEqual(['ended', 'ended', 'idle']);
     await whenIdle('never ran');
-  });
-
-  it('does nothing when stopping in a draft', () => {
-    const a = beginRun('a');
-    currentId.value = null;
-    stopGeneration();
-    expect(a?.signal.aborted).toBe(false);
   });
 });

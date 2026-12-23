@@ -34,6 +34,7 @@ async function open() {
   vi.resetModules();
   made.asked = [];
   const conv = await import('../../state/conversations');
+  const screen = await import('../../state/screen/open');
   const tasks = await import('../../state/tasks');
   await import('./render-task');
   const { renderTasks } = await import('./state/render');
@@ -46,7 +47,7 @@ async function open() {
   const c = () => conv.conversations.value.find((x) => x.id === 'c')!;
   const row = (n: number) => tasks.tasksOfCall('call').find((t) => t.call?.n === n);
   return {
-    tasks, catalog, conv, row,
+    tasks, catalog, conv, screen, row,
     db: schema.db(),
     shell: () => renderTasks(c(), 'a'),
     asked: (n: number) => vi.waitFor(() => expect(made.asked).toHaveLength(n), WAIT),
@@ -146,7 +147,7 @@ describe('a video started by a line', () => {
     const app = await open();
     await app.shell().start(job('fly.mp4'), 'call');
     await app.asked(1);
-    await app.conv.removeConversation('c', { beforeRemove: app.tasks.dropTasks });
+    await app.screen.deleteConversation('c');
     expect(app.tasks.activeTasks.value).toEqual([]);
     expect(await app.db.tasks.count()).toBe(0);
   });

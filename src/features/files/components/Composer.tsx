@@ -8,7 +8,7 @@ import { MenuItem, Popover } from '../../../components/menu';
 import { FilePicker } from '../../../components/FilePicker';
 import { ATTACH_INLINE_CHARS, attachExisting, detach, uploadFiles } from '../state';
 import { unpoint } from '../state/pointed';
-import { currentDraft } from '../../../state/conversations';
+import { currentDraft } from '../../../state/screen/open';
 import { MediaImage } from '../../../components/media/Thumb';
 import { modelOf } from '../../../state/models';
 import { formatBytes } from '../../../lib/i18n';

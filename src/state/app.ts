@@ -10,7 +10,8 @@ import { loadFeatureSettings } from './feature-settings';
 import { checkLeftoverLocalKeys, connectKeys } from './keys';
 import { loadModels, refreshModelsNeedingKey } from './models';
 import { keyInfos } from './keys';
-import { loadConversations, startNewChat } from './conversations';
+import { loadConversations } from './conversations';
+import { followInAddress, startNewChat } from './screen/open';
 import { closeLayers, restoreRoute, routerReady } from './router';
 import { loadFeatureData, loadLaterData } from './lifecycle';
 import { holdData, tabState } from './tab';
@@ -119,9 +120,11 @@ async function start(survey: Awaited<ReturnType<typeof surveyStart>>) {
   watchLaunches();
   await loadConversations();
   await loadFeatureData();
-  // Read the URL first: startNewChat() clears it, and a reload should reopen the conversation that was open
+  // Read the address first: it follows the new chat, shown until what was open before the reload is
   const openHash = location.hash;
+  // Made again with the settings and models read
   startNewChat();
+  followInAddress();
   await restoreRoute(openHash);
   void loadLaterData();
   await keys;

@@ -1,37 +1,16 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  conversations,
-  currentConv,
-  currentDraft,
-  currentId,
-  currentPath,
-  draft,
-  isDraft,
-  liveMessages,
-  loadConversations,
-  messages,
-  messagesLoaded,
-  openConversation,
-  pathTo,
-  persistDraft,
-  removeConversation,
-  saveMessage,
-  shownId,
-  startNewChat,
-  takeWriting,
-  updateConversation,
-  whenMessagesLoaded,
-  writingOf
-} from './conversations';
-import { restoreRoute } from './router';
-import { draftOf, setDraftText } from './drafts';
-import { chatOptionsOf, DEFAULT_CHAT_OPTIONS, setChatOptions } from './chat-options';
-import { DEFAULT_SETTINGS, settings } from './settings';
-import { mainView, toast } from './ui';
-import * as repo from '../lib/db/repo';
-import { db, type Conversation, type MessageRecord } from '../lib/db/schema';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { conversations, liveMessages, loadConversations, newChat, pathTo, saveConversation, saveMessage, updateConversation } from '../conversations';
+import { currentConv, currentDraft, currentId, currentPath, deleteConversation, followInAddress, isDraft, messages, messagesLoaded, openConversation, shownId, startNewChat, takeWriting, whenMessagesLoaded, writingOf } from './open';
+import { restoreRoute } from '../router';
+import { draftOf, setDraftText } from '../drafts';
+import { chatOptionsOf, DEFAULT_CHAT_OPTIONS, setChatOptions } from '../chat-options';
+import { DEFAULT_SETTINGS, settings } from '../settings';
+import { beginRun, endRun, runs } from '../runs';
+import { mainView, toast } from '../ui';
+import * as repo from '../../lib/db/repo';
+import { db, type Conversation, type MessageRecord } from '../../lib/db/schema';
 
 const conv = (id: string, extra: Partial<Conversation> = {}): Conversation => ({
   id,
@@ -62,6 +41,7 @@ async function store(c: Conversation, list: MessageRecord[] = []) {
   await loadConversations();
 }
 
+beforeAll(() => void followInAddress());
 beforeEach(() => {
   settings.value = { ...DEFAULT_SETTINGS };
   startNewChat();
@@ -81,23 +61,21 @@ describe('new chats (drafts)', () => {
     expect(currentConv.value.temporary).toBeUndefined();
     expect(currentPath.value).toEqual([]);
     expect(location.hash).toBe('');
-    const first = draft.value.id;
-    startNewChat(true);
-    expect(draft.value.temporary).toBe(true);
-    expect(draft.value.id).not.toBe(first);
+        startNewChat(true);
+    expect(newChat.value.temporary).toBe(true);
   });
 
   it('change only the draft until it is saved', async () => {
-    const id = draft.value.id;
-    await updateConversation({ title: 'Other', id: 'sneaky' });
-    expect(draft.value).toMatchObject({ id, title: 'Other' });
+    const id = newChat.value.id;
+    await updateConversation({ title: 'Other' }, id);
+    expect(newChat.value).toMatchObject({ id, title: 'Other' });
     expect(await repo.listConversations()).toEqual([]);
   });
 
   it('are saved on the first send with the id they had, titled from the first message, and get an address', async () => {
-    const id = draft.value.id;
-    await setChatOptions({ maxTokens: 2000 });
-    const c = await persistDraft(`  Hello\n\n world ${'x'.repeat(60)} `);
+    const id = newChat.value.id;
+    await setChatOptions({ maxTokens: 2000 }, currentId.value);
+    const c = await saveConversation(currentConv.value, `  Hello\n\n world ${'x'.repeat(60)} `);
     expect(c.title).toBe(`Hello world ${'x'.repeat(28)}…`);
     expect(c.id).toBe(id);
     expect(currentId.value).toBe(c.id);
@@ -108,28 +86,28 @@ describe('new chats (drafts)', () => {
     expect(chatOptionsOf(c).maxTokens).toBe(2000);
     expect((await repo.getConversation(c.id))?.options).toEqual({ maxTokens: 2000 });
     startNewChat();
-    expect(chatOptionsOf(draft.value).maxTokens).toBeNull();
+    expect(chatOptionsOf(newChat.value).maxTokens).toBeNull();
     await openConversation(c.id);
     // already saved: the same conversation comes back
-    expect((await persistDraft('again')).id).toBe(c.id);
+    expect((await saveConversation(currentConv.value, 'again')).id).toBe(c.id);
     // A change along the way is saved with it; back at the defaults, nothing is stored
-    await setChatOptions({ off: new Set(['web']), maxTokens: null });
+    await setChatOptions({ off: new Set(['web']), maxTokens: null }, currentId.value);
     expect((await repo.getConversation(c.id))?.options).toEqual({ off: ['web'] });
     expect(chatOptionsOf(conversations.value[0]!).off).toEqual(new Set(['web']));
-    await setChatOptions(DEFAULT_CHAT_OPTIONS);
+    await setChatOptions(DEFAULT_CHAT_OPTIONS, currentId.value);
     expect((await repo.getConversation(c.id))?.options).toBeUndefined();
   });
 
   it('as a temporary chat, are never written and get no address', async () => {
     startNewChat(true);
-    const c = await persistDraft('secret');
+    const c = await saveConversation(currentConv.value, 'secret');
     expect(c.temporary).toBe(true);
     expect(await db().conversations.get(c.id)).toBeUndefined();
     expect(location.hash).toBe('');
   });
 
   it('get a default title from an empty first message', async () => {
-    expect((await persistDraft('   ')).title).toBe('新しいチャット');
+    expect((await saveConversation(currentConv.value, '   ')).title).toBe('新しいチャット');
   });
 });
 
@@ -146,25 +124,25 @@ describe("each conversation's input box", () => {
     void openConversation('a');
     expect(currentDraft.value.text).toBe('for a');
     expect(draftOf('b').text).toBe('for b');
-    await removeConversation('a');
-    await removeConversation('b');
+    await deleteConversation('a');
+    await deleteConversation('b');
     expect(draftOf('a').text).toBe('');
     expect(draftOf('b').text).toBe('');
   });
 
   it("of a new chat stays with it once saved, and goes to a new chat that takes its place before (a temporary chat turned on and off)", async () => {
-    setDraftText(draft.value.id, 'hello');
+    setDraftText(newChat.value.id, 'hello');
     startNewChat(true);
     expect(currentDraft.value.text).toBe('hello');
     startNewChat(false);
     expect(currentDraft.value.text).toBe('hello');
-    const c = await persistDraft('hello');
+    const c = await saveConversation(currentConv.value, 'hello');
     expect(currentDraft.value.text).toBe('hello');
     // Saved, it keeps its own: the next new chat starts empty
     startNewChat();
     expect(currentDraft.value.text).toBe('');
     expect(draftOf(c.id).text).toBe('hello');
-    await removeConversation(c.id);
+    await deleteConversation(c.id);
     expect(draftOf(c.id).text).toBe('');
   });
 });
@@ -235,7 +213,7 @@ describe('opening a long conversation', () => {
     const opened = openConversation('c');
     // Chosen before anything is read; nothing of it is shown yet
     expect(currentId.value).toBe('c');
-    expect(shownId.value).toBeNull();
+    expect(shownId.value).toBe(newChat.value.id);
     expect(messagesLoaded.value).toBe(false);
     await opened;
     stop();
@@ -321,9 +299,10 @@ describe('conversation list', () => {
   it('goes back to a new chat when the open conversation is deleted', async () => {
     await store(conv('c'), [msg('u1', null, 1)]);
     await openConversation('c');
-    const seen: string[] = [];
-    await removeConversation('c', { beforeRemove: (id) => seen.push(id) });
-    expect(seen).toEqual(['c']);
+    beginRun('c');
+    await deleteConversation('c');
+    expect(runs.value.get('c')?.signal.aborted).toBe(true);
+    endRun('c');
     expect(isDraft.value).toBe(true);
     expect(conversations.value).toEqual([]);
     expect(await repo.listMessages('c')).toEqual([]);
@@ -335,7 +314,7 @@ describe('conversation list', () => {
     await store(conv('c', { updatedAt: 1 }));
     const order = conversations.value.map((c) => c.id);
     vi.spyOn(repo, 'deleteConversation').mockRejectedValueOnce(new Error('The disk is full'));
-    const removing = removeConversation('b');
+    const removing = deleteConversation('b');
     expect(conversations.value.map((c) => c.id)).toEqual(['a', 'c']);
     await removing;
     expect(conversations.value.map((c) => c.id)).toEqual(order);

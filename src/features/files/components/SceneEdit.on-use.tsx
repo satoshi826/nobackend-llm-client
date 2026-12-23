@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'preact/hooks';
 import type { FileEntry } from '../../../lib/db/catalog';
 import { PreviewBar } from '../../../components/preview/Preview';
 import { Button, Collapse, Icon, IconButton, Spinner } from '../../../components/ui';
-import { currentConv, messages } from '../../../state/conversations';
+import { currentConv, messages } from '../../../state/screen/open';
 import { editInPane } from '../../../state/pane';
 import { SceneEditor } from '../../scene-editor';
 import { modelPathOf } from '../state/attachments';

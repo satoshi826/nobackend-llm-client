@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { attend, attentionOf, noticeOf, openRequestOf, setNotifications, unseen } from './attention';
-import { conversations, currentId } from './conversations';
-import { DEFAULT_SETTINGS, settings } from './settings';
-import { endRun } from './runs';
-import type { Conversation } from '../lib/db/schema';
+import { attend, attentionOf } from '../attention';
+import { noticeOf, openRequestOf, setNotifications, unseen } from './attention';
+import { conversations } from '../conversations';
+import { currentId } from './open';
+import { DEFAULT_SETTINGS, settings } from '../settings';
+import { endRun } from '../runs';
+import type { Conversation } from '../../lib/db/schema';
 
 const conv = (id: string, extra: Partial<Conversation> = {}): Conversation => ({ id, title: `Title ${id}`, createdAt: 0, updatedAt: 0, currentLeafId: null, providerId: 'p', modelId: 'm', pinned: 0, tags: [], ...extra });
 

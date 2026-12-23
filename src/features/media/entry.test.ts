@@ -9,6 +9,7 @@ const ready = signal(false);
 const setImageMode = vi.fn(async () => {});
 vi.mock(import('./state'), async (original) => ({ ...(await original()), imageReady: ready, setImageMode }));
 
+const { currentConv } = await import('../../state/screen/open');
 const { imageEntry } = await import('./components/Composer');
 const conv = (o: Partial<Conversation> = {}) => fake<Conversation>({ id: 'c', ...o });
 
@@ -28,6 +29,6 @@ describe('the image entry', () => {
 
   it('turns image mode on', () => {
     imageEntry.run();
-    expect(setImageMode).toHaveBeenCalledWith(true);
+    expect(setImageMode).toHaveBeenCalledWith(currentConv.value.id, true);
   });
 });

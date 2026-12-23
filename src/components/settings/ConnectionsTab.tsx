@@ -1,6 +1,6 @@
 // Settings → 接続とキー: where keys are kept, the connections the user added (on or off), and deleting all keys (last)
 import { useState } from 'preact/hooks';
-import { currentConv } from '../../state/conversations';
+import { currentConv } from '../../state/screen/open';
 import { connections, enabledProviders, hostOfProvider, providers, setProviderEnabled } from '../../state/models';
 import { providerSettingsOf, setProviderSetting } from '../../state/settings';
 import { vaultIsolated, VAULT_ORIGIN } from '../../lib/vault/client';

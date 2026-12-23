@@ -4,7 +4,7 @@ import type { FileEntry } from '../../../lib/db/catalog';
 import type { MessageRecord } from '../../../lib/db/schema';
 import * as repo from '../../../lib/db/repo';
 import { parametersText, withParameters, type ImageParameters } from '../../../lib/media/metadata';
-import { messages } from '../../../state/conversations';
+import { messages } from '../../../state/screen/open';
 import { sentPrompt } from './presets';
 import { imageSettings } from './settings';
 import { providerName } from '../state';

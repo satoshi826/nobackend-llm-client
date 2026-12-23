@@ -9,7 +9,8 @@ import { modeParams, reuseImageSettings } from './requests';
 import { DEFAULT_SETTINGS, settings } from '../../../state/settings';
 import { keyInfos } from '../../../state/keys';
 import { EMPTY_KEY_STATUS } from '../../../lib/keys/accounts';
-import { currentConv, currentDraft, updateConversation } from '../../../state/conversations';
+import { updateConversation } from '../../../state/conversations';
+import { currentConv, currentDraft } from '../../../state/screen/open';
 import { toast } from '../../../state/ui';
 import { storeBytes } from '../../../lib/db/files';
 import type { ImageParams } from '../records';
@@ -27,7 +28,7 @@ beforeEach(async () => {
   await repo.setSetting('cache:imageModels:v7:venice', { at: Date.now(), list: [krea, gpt] });
   await loadImageModels();
   await setImageDefaults({ extras: {} });
-  await updateConversation({ imageModel: 'venice|gpt-image-2' });
+  await updateConversation({ imageModel: 'venice|gpt-image-2' }, currentConv.value.id);
 });
 
 afterEach(() => {
@@ -41,9 +42,9 @@ describe("a model's own settings in image mode", () => {
     await setExtra(gpt, 'steps', 30);
     await setExtra(gpt, 'quality', 'low');
     expect(modeParams('a cat').extra).toEqual({ steps: 30, quality: 'low' });
-    await updateConversation({ imageModel: 'venice|krea-v2-large' });
+    await updateConversation({ imageModel: 'venice|krea-v2-large' }, currentConv.value.id);
     expect(modeParams('a cat').extra).toBeUndefined();
-    await updateConversation({ imageModel: 'venice|gpt-image-2' });
+    await updateConversation({ imageModel: 'venice|gpt-image-2' }, currentConv.value.id);
     expect(modeParams('a cat').extra).toEqual({ steps: 30, quality: 'low' });
   });
   it('set back to the default are no longer sent', async () => {
@@ -59,7 +60,7 @@ describe("a model's own settings in image mode", () => {
 describe("an answer's settings put back into image mode", () => {
   const made = (o: Partial<ImageParams> = {}): ImageParams => ({ op: 'generate', providerId: 'venice', model: 'gpt-image-2', prompt: 'a lighthouse', variants: 2, safeMode: false, format: 'webp', ...o });
   it('load its model, options, own settings, the references still kept and its prompt, without sending', async () => {
-    await updateConversation({ imageModel: 'venice|krea-v2-large', imageMode: false });
+    await updateConversation({ imageModel: 'venice|krea-v2-large', imageMode: false }, currentConv.value.id);
     await storeBytes({ id: 'kept', mime: 'image/png', origin: { kind: 'upload' }, name: 'room.png' }, new Blob(['png'], { type: 'image/png' }), false);
     const refs = [{ fileId: 'kept', role: 'content' as const }, { fileId: 'gone', role: 'content' as const }];
     await reuseImageSettings({ params: made({ size: '16:9 2K', aspectRatio: '16:9', resolution: '2K', negativePrompt: 'blur', extra: { steps: 30, quality: 'low' }, references: refs, strength: 0.3 }), seed: 42 });

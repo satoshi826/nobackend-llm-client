@@ -6,9 +6,10 @@ import type { MessageRecord, TaskRecord } from '../../lib/db/schema';
 import { isNotice } from '../../lib/chat/request';
 import { formatNumber, formatUsd } from '../../lib/i18n';
 import { pendingApprovals } from '../../state/approvals';
-import { currentConv } from '../../state/conversations';
-import { seeMessage } from '../../state/generation';
-import { askedToGoOn, goOnLater, letGoOn, MOST_BY_ITSELF } from '../../state/go-on';
+import { currentConv } from '../../state/screen/open';
+import { seeMessage } from '../../state/screen/actions';
+import { goOnLater, letGoOn, MOST_BY_ITSELF } from '../../state/go-on';
+import { askedToGoOn } from '../../state/screen/context';
 import { settings } from '../../state/settings';
 import { activeTasks, stopTask, taskProgress, tasksLoaded } from '../../state/tasks';
 import { taskViewFor, toolViewFor } from '../extensions';
@@ -105,7 +106,7 @@ export function GoOnAsk() {
             {t('goOn.always')}
           </Button>
         )}
-        <Button variant="outline" onClick={() => void goOnLater()}>
+        <Button variant="outline" onClick={() => void goOnLater(currentConv.value)}>
           <Icon name="x" />
           {t('goOn.later')}
         </Button>

@@ -1,13 +1,13 @@
 // Going on after a task: once a task of a conversation has ended and nothing is written there, the model may be waiting
 // to use what it made. What to do follows from the conversation's path alone (nextAfterTasks): nothing, ask the user, or,
 // once they said always, start an answer to a message that holds only the notices (MessageRecord.wake).
-import { computed, effect, untracked } from '@preact/signals';
+import { effect, untracked } from '@preact/signals';
 import type { Conversation, MessageRecord } from '../lib/db/schema';
 import * as repo from '../lib/db/repo';
-import { compactIfDue, contextUsage } from './compaction';
-import { conversations, currentConv, currentId, currentPath, pathTo, saveMessage } from './conversations';
+import { compactIfDue } from './compaction';
+import { conversations, pathTo, saveMessage } from './conversations';
 import { ensureKey, generateReply, notSaved } from './generation';
-import { accountInUse, modelOf } from './models';
+import { accountInUse } from './models';
 import { endsNotTold } from './notices';
 import { beginRun, endRun, runs } from './runs';
 import { saveSettings, settings } from './settings';
@@ -33,15 +33,8 @@ export function nextAfterTasks(path: readonly MessageRecord[], { always, running
   return path.slice(byUser + 1).filter((m) => m.wake).length < MOST_BY_ITSELF ? 'start' : 'ask';
 }
 
-const next = (path: readonly MessageRecord[]) => nextAfterTasks(path, { always: settings.value.goOnAfterTasks, running: (id) => activeTasks.value.some((x) => x.id === id) });
-
-/** The open conversation waits for the user to say whether the model goes on. costUsd: at least what it costs (its input), when the model's price is known */
-export const askedToGoOn = computed((): { costUsd?: number } | null => {
-  const id = currentId.value;
-  if (!id || runs.value.has(id) || next(currentPath.value) !== 'ask') return null;
-  const price = modelOf(currentConv.value.providerId, currentConv.value.modelId)?.pricing?.inputPerMTok;
-  return { costUsd: price === undefined ? undefined : (contextUsage.value.total * price) / 1e6 };
-});
+/** The same with the user's word and the tasks of now */
+export const nextNow = (path: readonly MessageRecord[]) => nextAfterTasks(path, { always: settings.value.goOnAfterTasks, running: (id) => activeTasks.value.some((x) => x.id === id) });
 
 /** The leaf each conversation was last gone on from by itself: one that failed there is not tried again */
 const triedFrom = new Map<string, string | null>();
@@ -50,7 +43,7 @@ const triedFrom = new Map<string, string | null>();
 async function goOn(convId: string, by: NonNullable<MessageRecord['wake']>): Promise<void> {
   const find = (): Conversation | undefined => conversations.peek().find((c) => c.id === convId);
   const applies = async (conv: Conversation) => {
-    const what = next(await pathTo(conv.id, conv.currentLeafId));
+    const what = nextNow(await pathTo(conv.id, conv.currentLeafId));
     return by === 'itself' ? what === 'start' : what !== 'none';
   };
   const conv = find();
@@ -83,8 +76,8 @@ export async function letGoOn(convId: string, always = false) {
 }
 
 /** Not now: what the tasks came to is told with the user's next message */
-export async function goOnLater() {
-  for (const x of endsNotTold(currentPath.peek())) await goOnFromLater(x);
+export async function goOnLater(conv: Conversation) {
+  for (const x of endsNotTold(await pathTo(conv.id, conv.currentLeafId))) await goOnFromLater(x);
 }
 
 /** What goes on in the conversations: their runs and tasks, with the conversation each is of */

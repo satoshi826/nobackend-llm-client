@@ -45,16 +45,6 @@ export function changeDrafts(change: (d: Draft) => Draft) {
 
 export const setDraftText = (id: string, text: string) => changeDraft(id, (d) => (d.text === text ? d : { ...d, text }));
 
-/** A conversation's draft goes to another (a new chat that takes the place of one not yet saved) */
-export function moveDraft(from: string, to: string) {
-  const d = drafts.peek().get(from);
-  if (!d || from === to) return;
-  const map = new Map(drafts.peek());
-  map.delete(from);
-  map.set(to, d);
-  drafts.value = map;
-}
-
 /** A conversation's draft goes with it */
 export function dropDraft(id: string) {
   if (!drafts.peek().has(id)) return;

@@ -9,10 +9,10 @@ import { LiveMark } from './LiveMark';
 import { WidthHandle } from './WidthHandle';
 import { reflow, swap, towardIn } from '../state/motion';
 import type { Conversation } from '../lib/db/schema';
-import { conversations, countMadeIn, currentId, openConversation, removeConversation, showChat, startNewChat, updateConversation } from '../state/conversations';
+import { conversations, countMadeIn, updateConversation } from '../state/conversations';
+import { currentId, deleteConversation, isDraft, openConversation, showChat, startNewChat } from '../state/screen/open';
 import { matches, useConversationSearch } from './conversation-search';
-import { stopGeneration } from '../state/runs';
-import { activeTasks, dropTasks } from '../state/tasks';
+import { activeTasks } from '../state/tasks';
 import { clearLeftoverLocalKeys, leftoverLocalKeys } from '../state/keys';
 import { newerBuild } from '../state/version';
 import { composerFocus, DRAWER_WIDTHS, mainView, openSettings, showToast, sidebarFolded, sidebarOpen, sidebarTab } from '../state/ui';
@@ -79,9 +79,9 @@ function choose(e: MouseEvent, id: string | null, update: () => unknown) {
 /** A pin taken or given: the row moves to its place in the list (`reflow`) */
 const pin = (e: MouseEvent, c: Conversation) => reflow(e.currentTarget instanceof Element ? e.currentTarget : null, () => updateConversation({ pinned: c.pinned ? 0 : 1 }, c.id));
 
-/** A new chat; a draft already shown is kept (what was chosen for it, a temporary chat) and the keyboard goes to its input box */
+/** A new chat; one already shown is kept (what was chosen for it, a temporary chat) and the keyboard goes to its input box */
 function newChat() {
-  if (currentId.value !== null) return startNewChat(false);
+  if (!isDraft.value) return startNewChat(false);
   showChat();
   sidebarOpen.value = false;
   // On touch devices, as with a new chat, the keyboard would come up over the screen
@@ -166,7 +166,7 @@ const Row = memo(function Row({ c, active, snippet, noHover }: { c: Conversation
                 check: n ? { label: t('side.deleteItems', { n: formatNumber(n) }), desc: t('side.deleteItemsDesc') } : undefined
               });
               // Its row leaves the list as the rest move up (`reflow`)
-              if (a) reflow(button, () => void removeConversation(c.id, { beforeRemove: (id) => (stopGeneration(id), dropTasks(id)), withItems: a.checked }));
+              if (a) reflow(button, () => void deleteConversation(c.id, a.checked));
             }}
           >
             <Icon name="trash" class="size-3.5" />

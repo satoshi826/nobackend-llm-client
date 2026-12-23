@@ -6,7 +6,7 @@ import { userPath } from '../../../lib/model-path';
 import { isInside } from '../../../lib/paths';
 import { leaveComposerMode } from '../../../components/extensions';
 import { touchDevice } from '../../../components/device';
-import { currentConv } from '../../../state/conversations';
+import { currentConv } from '../../../state/screen/open';
 import { changeDraft, changeDrafts, type Draft, type SendExtras } from '../../../state/drafts';
 import { composerFocus } from '../../../state/ui';
 import { attachedPathOf } from './attachments';

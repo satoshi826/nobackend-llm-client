@@ -12,7 +12,7 @@ import type { PackageFile, SkillPackage } from '../../lib/skills/package';
 import { BUILTIN_NAMES, BUILTIN_SKILLS, loadBuiltinBodies, type BuiltinFile, type BuiltinSkill } from '../../lib/skills/builtin';
 import { defineFeatureSettings } from '../../state/feature-settings';
 import { fieldsOf, stringsOf } from '../../lib/parse';
-import { currentConv, currentDraft } from '../../state/conversations';
+import { currentConv, currentDraft } from '../../state/screen/open';
 import { changeDraft, changeDrafts, type Draft, type SendExtras } from '../../state/drafts';
 import { codeLanguages, settings } from '../../state/settings';
 import { registerDataLoader, registerHeldData } from '../../state/lifecycle';

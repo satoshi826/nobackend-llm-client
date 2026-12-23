@@ -5,7 +5,8 @@ import { computed, effect, signal } from '@preact/signals';
 import type { Conversation } from '../../../lib/db/schema';
 import type { ImageParams } from '../records';
 import { formatNumber, TranslatedError } from '../../../lib/i18n';
-import { currentConv, updateConversation } from '../../../state/conversations';
+import { updateConversation } from '../../../state/conversations';
+import { currentConv } from '../../../state/screen/open';
 import { imageModelInfoOf, promptLength, type ImageModelInfo } from './providers/common';
 import type { ImageProvider } from './providers/types';
 import { TAG_PRESETS, isPresetNegative, sentPrompt } from './presets';
@@ -136,7 +137,7 @@ export const imageModelChoice = (m: ImageModelInfo) => (defaultImageModel.value 
 
 /** Choose the model for the current conversation only (image mode); the default clears the choice */
 export async function setConversationImageModel(m: ImageModelInfo) {
-  await updateConversation({ imageModel: imageModelChoice(m) });
+  await updateConversation({ imageModel: imageModelChoice(m) }, currentConv.peek().id);
   await setImageDefaults({ size: '' });
 }
 

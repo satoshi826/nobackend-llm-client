@@ -53,6 +53,7 @@ async function open({ locked = false } = {}) {
   const schema = await import('../../../lib/db/schema');
   const files = await import('../../../lib/db/files');
   const conv = await import('../../../state/conversations');
+  const screen = await import('../../../state/screen/open');
   const tasks = await import('../../../state/tasks');
   await import('../state');
   const video = await import('./state');
@@ -60,11 +61,11 @@ async function open({ locked = false } = {}) {
   await (await import('../../../state/lifecycle')).loadLaterData();
   const cards = async () => (await repo.listMessages('c')).filter((m) => m.role === 'assistant').sort((a, b) => a.createdAt - b.createdAt);
   return {
-    repo, files, conv, tasks, video, cards,
+    repo, files, conv, screen, tasks, video, cards,
     db: schema.db(),
     unlock: () => (keyInfos.value = key),
     start: async () => {
-      await conv.openConversation('c');
+      await screen.openConversation('c');
       await video.startVideo('c', 'q');
     },
     card: async () => (await cards()).at(-1)!,
@@ -224,7 +225,7 @@ describe('a video task', () => {
     const app = await open();
     await app.start();
     await app.asked('check');
-    await app.conv.removeConversation('c', { beforeRemove: app.tasks.dropTasks });
+    await app.screen.deleteConversation('c');
     late[0]?.({ video: mp4() });
     await new Promise((r) => setTimeout(r, 50));
     expect(await Promise.all([app.db.tasks.count(), app.db.messages.count(), app.db.nodes.count(), app.db.usage.count()])).toEqual([0, 0, 0, 0]);
@@ -252,10 +253,10 @@ describe('a video task', () => {
     await app.repo.putConversation({ ...conversation, id: 't', temporary: true, currentLeafId: 'tq' });
     await app.repo.putMessage({ ...question, id: 'tq', conversationId: 't' });
     await app.conv.loadConversations();
-    await app.conv.openConversation('t');
+    await app.screen.openConversation('t');
     await app.video.startVideo('t', 'tq');
     expect(await app.db.tasks.count()).toBe(0);
-    await vi.waitFor(() => expect(app.conv.messages.value.at(-1)?.task?.ended?.how).toBe('done'), WAIT);
+    await vi.waitFor(() => expect(app.screen.messages.value.at(-1)?.task?.ended?.how).toBe('done'), WAIT);
     expect(await Promise.all([app.db.messages.where('conversationId').equals('t').count(), app.db.usage.count(), app.db.nodes.count()])).toEqual([0, 0, 0]);
   });
 

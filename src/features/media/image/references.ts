@@ -3,7 +3,7 @@ import { effect, signal } from '@preact/signals';
 import * as repo from '../../../lib/db/repo';
 import { storeBytes } from '../../../lib/db/files';
 import type { TranslatedError } from '../../../lib/i18n';
-import { currentConv, currentId } from '../../../state/conversations';
+import { currentConv, currentId } from '../../../state/screen/open';
 import type { ImageReference } from '../records';
 import { referenceRole, referenceTrouble, type ImageModelInfo } from './providers/common';
 import { setImageMode } from '../state';
@@ -51,7 +51,8 @@ export function removeReferences(ids: string[]) {
 /** Image mode with an image as its reference (the viewer, the Files tab) */
 export async function addAsReference(fileId: string, name?: string) {
   addReferences([{ fileId, name }]);
-  if (!currentConv.peek().imageMode) await setImageMode(true);
+  const conv = currentConv.peek();
+  if (!conv.imageMode) await setImageMode(conv.id, true);
 }
 
 /** The reference images image mode sends to a model, with the role the model takes them in; those it cannot take: why */

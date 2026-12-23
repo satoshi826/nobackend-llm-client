@@ -1,6 +1,7 @@
 // Screens shown instead of the conversation: empty new chat, first provider, key setup
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { currentConv, updateConversation } from '../../state/conversations';
+import { updateConversation } from '../../state/conversations';
+import { currentConv } from '../../state/screen/open';
 import { providerById } from '../../state/models';
 import { composerFocus, openSettings, type SettingsTab } from '../../state/ui';
 import { KeyPanel } from '../KeyPanel';
@@ -105,7 +106,7 @@ export function ProviderChooser() {
           onChoose={setChosen}
           onAdded={(id) => {
             // A conversation that already uses this provider keeps its model
-            if (id !== currentConv.value.providerId) void updateConversation({ providerId: id, modelId: '' });
+            if (id !== currentConv.value.providerId) void updateConversation({ providerId: id, modelId: '' }, currentConv.value.id);
           }}
         />
         <p class="mt-4 text-xs text-muted">{t('onb.addLater')}</p>

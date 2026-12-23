@@ -2,7 +2,7 @@
 // they go, and each with a way back into the text field
 import { pendingApprovals } from '../../state/approvals';
 import { compacting } from '../../state/compaction';
-import { currentConv } from '../../state/conversations';
+import { currentConv } from '../../state/screen/open';
 import { namesIn } from '../../state/drafts';
 import { stopAndSend } from '../../state/generation';
 import { reflow } from '../../state/motion';

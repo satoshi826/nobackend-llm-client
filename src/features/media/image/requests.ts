@@ -7,7 +7,8 @@ import { catalogFile, ensureCatalog } from '../../../lib/db/catalog';
 import { baseName } from '../../../lib/paths';
 import { composerFocus, showToast } from '../../../state/ui';
 import { draftOf, setDraftText } from '../../../state/drafts';
-import { currentConv, currentId, messages, persistDraft, saveMessage, updateConversation } from '../../../state/conversations';
+import { saveConversation, saveMessage, updateConversation } from '../../../state/conversations';
+import { currentConv, currentId, messages } from '../../../state/screen/open';
 import { cancelSuggestions } from '../../../state/suggestions';
 import { extrasFor, hasOption, sizeOf, type ImageModelInfo } from './providers/common';
 import { qualityTagsAdded, withQualityTags } from './presets';
@@ -102,7 +103,7 @@ export async function sendImagePrompt(chat: Conversation, prompt: string) {
     return;
   }
   cancelSuggestions(chat.id);
-  const conv = await persistDraft(prompt, chat);
+  const conv = await saveConversation(chat, prompt);
   // Like attachments, they go with the message they were sent with
   modeReferences.value = [];
   const answer = await addUserRequest(conv, p, prompt.trim());
@@ -134,7 +135,7 @@ export async function imageAction(op: EditOp, sourceFileId: string, opts: { scal
   if (!providerId) return;
   const text = op === 'upscale' ? t('request.upscaleText', { scale: opts.scale ?? 2 }) : t('request.removeBgText');
   // In a new chat (an image whose conversation was deleted) the request starts a saved conversation
-  const conv = await persistDraft(text);
+  const conv = await saveConversation(currentConv.peek(), text);
   const p: ImageParams = { op, providerId, model: '', prompt: '', variants: 1, safeMode: false, format: 'png', sourceFileId, ...(op === 'upscale' ? { scale: opts.scale ?? 2 } : {}) };
   await addUserRequest(conv, p, text);
 }
@@ -150,15 +151,15 @@ export async function editImage(fileId: string, prompt: string, from?: { provide
   const m = editModelFor(from);
   const text = prompt.trim();
   if (!m || !text) return;
-  const conv = await persistDraft(text);
+  const conv = await saveConversation(currentConv.peek(), text);
   await addUserRequest(conv, editParams(m, fileId, text), text);
 }
 
 /** Regenerate an image answer: 'same' reuses the seed (same picture), 'new' picks a new one */
 export async function regenerateImage(assistantId: string, seed: 'same' | 'new') {
   const a = messages.value.find((m) => m.id === assistantId);
-  if (!a?.parentId || !currentId.value) return;
-  await runImageJob(currentId.value, a.parentId, seed === 'same' && a.image?.seed !== undefined ? { seed: a.image.seed } : { seed: randomSeed() });
+  if (!a?.parentId) return;
+  await runImageJob(a.conversationId, a.parentId, seed === 'same' && a.image?.seed !== undefined ? { seed: a.image.seed } : { seed: randomSeed() });
 }
 
 /**
@@ -172,9 +173,9 @@ export async function reuseImageSettings(r: ImageResult) {
   if (p.op !== 'generate') return;
   if (!imageModels.value.length) await loadImageModels();
   const m = imageModelOf(p.providerId, p.model);
-  if (m) await updateConversation({ imageModel: imageModelChoice(m) });
+  if (m) await updateConversation({ imageModel: imageModelChoice(m) }, currentConv.peek().id);
   else showToast(t('reuse.noModel', { model: p.model }));
-  if (!currentConv.peek().imageMode) await setImageMode(true);
+  if (!currentConv.peek().imageMode) await setImageMode(currentConv.peek().id, true);
   // Read after the model changed (its family's negative prompt may have been put in)
   const d = imageDefaults.value;
   const family = m?.family;
@@ -204,6 +205,6 @@ export async function reuseImageSettings(r: ImageResult) {
 export async function retryWithSuggestion(assistantId: string, use: 'prompt' | 'model') {
   const a = messages.value.find((m) => m.id === assistantId);
   const s = a?.image?.suggestion;
-  if (!a?.parentId || !currentId.value || !s) return;
-  await runImageJob(currentId.value, a.parentId, use === 'prompt' && s.prompt ? { prompt: s.prompt } : s.model ? { model: s.model } : {});
+  if (!a?.parentId || !s) return;
+  await runImageJob(a.conversationId, a.parentId, use === 'prompt' && s.prompt ? { prompt: s.prompt } : s.model ? { model: s.model } : {});
 }

@@ -1,14 +1,14 @@
 // What the chat needs before a message can be sent: a provider, then its key. A new chat shows these first; a saved conversation opens to its messages and shows them only
 // once the user sends (a backup imported into a fresh browser is readable before any key is entered)
 import { computed, effect, signal } from '@preact/signals';
-import { currentConv, currentId, isDraft } from './conversations';
+import { currentConv, currentId, isDraft } from './screen/open';
 import { keyStatus } from './keys';
 import { enabledProviders } from './models';
 import { accountById } from '../lib/keys/accounts';
 
 export type ChatSetup = 'choose' | 'key';
 
-/** The provider the chat sends to (for a draft whose model list has not arrived yet, the first enabled provider) */
+/** The provider the chat sends to (for a new chat whose model list has not arrived yet, the first enabled provider) */
 export const chatProviderId = computed(() => {
   const provs = enabledProviders.value;
   const conv = currentConv.value;

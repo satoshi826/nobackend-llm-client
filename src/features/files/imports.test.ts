@@ -3,7 +3,8 @@ import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createFile, getFile, newFile } from '../../lib/db/files';
 import { isTemporary } from '../../lib/db/catalog';
-import { currentConv, currentId, openConversation, persistDraft, removeConversation, startNewChat } from '../../state/conversations';
+import { saveConversation } from '../../state/conversations';
+import { currentConv, currentId, deleteConversation, isDraft, openConversation, startNewChat } from '../../state/screen/open';
 import { changeDraft, draftOf, takeDraft } from '../../state/drafts';
 import { openPreview, preview } from '../../state/preview';
 import { mainView } from '../../state/ui';
@@ -22,7 +23,7 @@ async function upload(name: string): Promise<string> {
 /** Send what the input box holds, as the input box does: attachments taken for the open chat, then the chat saved */
 async function send() {
   const { attachments = [] } = await snapshotAttachments(takeDraft(currentConv.value.id), currentConv.value);
-  const conv = await persistDraft('a message');
+  const conv = await saveConversation(currentConv.value, 'a message');
   return { conv, attachments };
 }
 
@@ -40,13 +41,13 @@ describe('files uploaded from the input box', () => {
     // With the version it was sent as; by its name under /attachments/ (no path: not in a working folder)
     expect(attachments).toEqual([{ fileId: id, name: 'notes.md', mime: 'text/markdown', text: 'text of notes.md', totalChars: 16, version: (await getFile(id))?.current.at }]);
     expect((await getFile(id))?.conversationId).toBe(conv.id);
-    await removeConversation(conv.id);
+    await deleteConversation(conv.id);
     expect(await getFile(id)).toBeDefined();
 
     startNewChat();
     const again = await upload('again.md');
     const second = (await send()).conv;
-    await removeConversation(second.id, { withItems: true });
+    await deleteConversation(second.id, true);
     expect(await getFile(again)).toBeUndefined();
   });
 
@@ -55,7 +56,7 @@ describe('files uploaded from the input box', () => {
     await attachExisting([kept], currentConv.value);
     const { conv } = await send();
     expect((await getFile(kept.id))?.conversationId).toBeUndefined();
-    await removeConversation(conv.id, { withItems: true });
+    await deleteConversation(conv.id, true);
     expect(await getFile(kept.id)).toBeDefined();
   });
 
@@ -65,7 +66,7 @@ describe('files uploaded from the input box', () => {
     expect(isTemporary(id)).toBe(true);
     const { conv } = await send();
     expect((await getFile(id))?.conversationId).toBe(conv.id);
-    await removeConversation(conv.id);
+    await deleteConversation(conv.id);
     expect(await getFile(id)).toBeUndefined();
   });
 });
@@ -83,9 +84,9 @@ describe("each conversation's attachments", () => {
     expect(attachments.map((x) => x.fileId)).toEqual([own]);
     expect(attached(b.id)).toEqual([]);
     expect(attached(a.id)).toMatchObject([{ fileId: kept.id, name: 'for-a.md', reading: false }]);
-    await removeConversation(a.id);
+    await deleteConversation(a.id);
     expect(attached(a.id)).toEqual([]);
-    await removeConversation(b.id);
+    await deleteConversation(b.id);
   });
 
   it("of a new chat still being read stay with it once it is saved, and with the new chat that takes its place before", async () => {
@@ -98,10 +99,10 @@ describe("each conversation's attachments", () => {
     changeDraft(currentConv.value.id, () => ({ text: '', attachments: [] }));
     startNewChat();
     reading = uploadFiles([new File(['y'], 'later.md', { type: 'text/markdown' })], currentConv.value);
-    const conv = await persistDraft('a message');
+    const conv = await saveConversation(currentConv.value, 'a message');
     await reading;
     expect(attached(conv.id)).toMatchObject([{ name: 'later.md', reading: false }]);
-    await removeConversation(conv.id, { withItems: true });
+    await deleteConversation(conv.id, true);
   });
 
   it('leave every input box when the file is deleted', async () => {
@@ -114,7 +115,7 @@ describe("each conversation's attachments", () => {
     await deleteFiles([gone.id]);
     expect(attached()).toEqual([]);
     expect(attached(conv.id)).toEqual([]);
-    await removeConversation(conv.id);
+    await deleteConversation(conv.id);
   });
 });
 
@@ -139,7 +140,7 @@ describe('attaching from the Files tab to the conversation chosen', () => {
     mainView.value = { kind: 'files' };
     const other = await saved('other');
     await attachTo([other], null);
-    expect(currentId.value).toBeNull();
+    expect(isDraft.value).toBe(true);
     expect(mainView.value.kind).toBe('chat');
     expect(draftOf(currentConv.value.id)).toMatchObject({ text: 'half written', attachments: [{ fileId: other.id }] });
     // Shown already, it stays as it is
@@ -154,6 +155,6 @@ describe('attaching from the Files tab to the conversation chosen', () => {
     await attachTo([other], null);
     expect(currentConv.value.temporary).toBeUndefined();
     expect(attached().map((a) => a.fileId)).toEqual([other.id, file.id]);
-    await removeConversation(conv.id);
+    await deleteConversation(conv.id);
   });
 });

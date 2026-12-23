@@ -5,7 +5,7 @@ import type { ComponentChildren } from 'preact';
 import { useState } from 'preact/hooks';
 import { downloadStored, removeFiles, openChatOf, promptOf, type MediaItem } from '../../state/media';
 import { closePreview, preview, stepPreview, type HeldImage } from '../../state/preview';
-import { isStreaming } from '../../state/runs';
+import { isStreaming } from '../../state/screen/open';
 import { showToast } from '../../state/ui';
 import { askConfirm } from '../ConfirmDialog';
 import { copyText } from '../clipboard';

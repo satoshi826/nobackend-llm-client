@@ -6,7 +6,7 @@ import type { Conversation, SavedChatOptions } from '../lib/db/schema';
 import type { ModelCapabilities, ModelInfo } from '../lib/providers/types';
 import { getPreset, PRESETS } from '../lib/providers/registry';
 import { settings } from './settings';
-import { conversations, currentConv, updateConversation } from './conversations';
+import { conversations, newChat, updateConversation } from './conversations';
 
 export interface ChatOptions {
   /** What is turned off: whole groups by their tool provider's id, single tools by name */
@@ -95,8 +95,8 @@ export const toolsOff = (conv: Pick<Conversation, 'options'>, m: ModelInfo | und
 /** Whether a tool is offered in this chat (neither it nor its group is turned off) */
 export const toolOn = (o: ChatOptions, group: string, tool: string) => !o.off.has(group) && !o.off.has(tool);
 
-/** Change a chat's options, saved with it (a new chat's when it is first sent); the open one's, unless one is named */
-export function setChatOptions(patch: Partial<ChatOptions>, id?: string): Promise<void> {
-  const conv = id ? conversations.value.find((c) => c.id === id) : currentConv.value;
-  return updateConversation({ options: saved({ ...chatOptionsOf(conv ?? {}), ...patch }) }, id);
+/** Change a chat's options, saved with it (a new chat's when it is first sent) */
+export function setChatOptions(patch: Partial<ChatOptions>, id: string): Promise<void> {
+  const conv = conversations.value.find((c) => c.id === id) ?? newChat.value;
+  return updateConversation({ options: saved({ ...chatOptionsOf(conv), ...patch }) }, id);
 }

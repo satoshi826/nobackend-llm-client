@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { render } from 'preact';
 import { act } from 'preact/test-utils';
 import type { MessageError, MessageRecord } from '../../lib/db/schema';
-import { messages } from '../../state/conversations';
+import { messages } from '../../state/screen/open';
 import { models } from '../../state/models';
 import { heldEdit } from '../../state/ui';
 import { MessageItem } from './MessageItem';

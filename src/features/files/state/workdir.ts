@@ -8,7 +8,8 @@ import { attachmentsOf, fileUses, modelPathOf } from './attachments';
 import { cleanFileName, cleanFolderName, extOf, extOfMime, fileMime, fitPath, freeFolder, freePath, isInside, isTextMime, pathFree, pathKey, textMimeFromName, type PathSpace } from '../../../lib/paths';
 import { newId } from '../../../lib/db/repo';
 import type { Conversation, MessageRecord, Origin } from '../../../lib/db/schema';
-import { conversations, currentId, draft, pathTo, updateConversation } from '../../../state/conversations';
+import { conversations, newChat, pathTo, updateConversation } from '../../../state/conversations';
+import { currentId } from '../../../state/screen/open';
 import { filesVersion } from '../../../state/stored';
 import { computed, effect } from '@preact/signals';
 import { registerDataLoader } from '../../../state/lifecycle';
@@ -153,30 +154,29 @@ export const workDirChoices = computed((): WorkDirChoice[] => {
  * Give a conversation that has no working folder (none yet, or its folder was deleted) the folder at `folder`
  * ('notes/'), as the user chose it. False, changing nothing, when it has one (a chat keeps its folder), when it is a
  * temporary chat, or when there is no such folder. Until then the chat's model reached no file under /user/; the
- * folder's files reach it in the note sent with its next message. A new chat not saved yet stays a draft, with its text
+ * folder's files reach it in the note sent with its next message. A new chat not saved yet stays so, with its text
  */
 export function giveWorkDir(conv: Conversation, folder: string): Promise<boolean> {
   // In the path queue: a reply making the chat's folder meanwhile goes before this or after it, never across it
   return withTakenPaths(async () => {
-    const saved = conversations.value.find((c) => c.id === conv.id);
-    const now = saved ?? (draft.value.id === conv.id ? draft.value : undefined);
+    const now = [...conversations.value, newChat.value].find((c) => c.id === conv.id);
     const dir = folderAt(folder);
     if (!now || now.temporary || folderPath(now.workDirId) || !dir) return false;
-    await updateConversation({ workDirId: dir.id }, saved ? conv.id : null);
+    await updateConversation({ workDirId: dir.id }, conv.id);
     return true;
   });
 }
 
 /** Whether the conversation is the new chat not saved yet: none of its messages names a file, so its folder may still change */
-export const unsent = (conv: Conversation): boolean => draft.value.id === conv.id && !conversations.value.some((c) => c.id === conv.id);
+export const unsent = (conv: Conversation): boolean => newChat.value.id === conv.id;
 
 /**
  * Take the working folder off the new chat not saved yet, as the user chose, so it can be given another or none; false,
  * changing nothing, for a saved chat (it keeps its folder)
  */
 export function dropWorkDir(conv: Conversation): boolean {
-  if (!unsent(conv) || !draft.value.workDirId) return false;
-  void updateConversation({ workDirId: undefined }, null);
+  if (!unsent(conv) || !newChat.value.workDirId) return false;
+  void updateConversation({ workDirId: undefined }, conv.id);
   return true;
 }
 

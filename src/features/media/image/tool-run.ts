@@ -6,7 +6,7 @@ import { cleanFileName, extOfMime } from '../../../lib/paths';
 import { userPath } from '../../../lib/model-path';
 import { ProviderFailure, providerToolError } from '../../../lib/providers/errors';
 import { TranslatedError } from '../../../lib/i18n';
-import { conversations, writingOf } from '../../../state/conversations';
+import { conversations, liveMessages } from '../../../state/conversations';
 import { storeImages } from '../../../state/media';
 import { claimWorkDir, conversationFile, conversationPath, modelPathOf } from '../../files';
 import { folderPath } from '../../../lib/db/catalog';
@@ -65,7 +65,7 @@ export async function toolReferenceIds(conv: Conversation, seen: readonly Messag
 export async function runImageTool(conv: Conversation, history: MessageRecord[], messageId: string, input: ImageToolInput, signal: AbortSignal) {
   const now = convNow(conv);
   // With this answer so far: an image made earlier in it is one of the conversation's files
-  const turn = writingOf(messageId)?.value;
+  const turn = liveMessages.get(messageId);
   const seen = turn ? [...history, turn] : history;
   // Refused before anything is sent
   const save = input.path ? await imageSavePath(now, seen, input.path) : undefined;

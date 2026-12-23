@@ -1,5 +1,5 @@
 // Screen state (modals, toasts, sidebar)
-import { computed, signal } from '@preact/signals';
+import { computed, effect, signal } from '@preact/signals';
 
 export type ModalName = 'settings' | 'models';
 /** Core tabs, or the id of a tab a feature registered */
@@ -52,7 +52,14 @@ export const composerFocus = signal(0);
 export const messageToSee = signal<string | null>(null);
 /** The chat header's context panel (where the context goes, and compaction) is open */
 export const contextPanelOpen = signal(false);
-export const toast = signal<{ text: string; kind: 'info' | 'error' } | null>(null);
+/** settings: the settings tab where the user puts it right; shownIn: the conversation whose own messages say the same */
+export interface Toast {
+  text: string;
+  kind: 'info' | 'error';
+  settings?: string;
+  shownIn?: string;
+}
+export const toast = signal<Toast | null>(null);
 
 /** Purpose of the model picker: change the conversation's model, or regenerate with another model */
 export type ModelPickerTarget = { kind: 'conversation' } | { kind: 'regenerate'; assistantId: string };
@@ -69,9 +76,15 @@ export function openSettings(tab: SettingsTab | null = null) {
   modal.value = 'settings';
 }
 
+// What a toast says is put right in the settings: they open there
+effect(() => {
+  const tab = toast.value?.settings;
+  if (tab) openSettings(tab);
+});
+
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
-export function showToast(text: string, kind: 'info' | 'error' = 'info') {
-  toast.value = { text, kind };
+export function showToast(text: string, kind: Toast['kind'] = 'info', about: Pick<Toast, 'settings' | 'shownIn'> = {}) {
+  toast.value = { text, kind, ...about };
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => (toast.value = null), kind === 'error' ? 6000 : 3500);
 }

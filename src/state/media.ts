@@ -9,7 +9,8 @@ import { baseName, folderOf, isInside } from '../lib/paths';
 import { userPath } from '../lib/model-path';
 import * as repo from '../lib/db/repo';
 import { base64ToBlob } from '../lib/base64';
-import { conversations, currentId, messages, messagesLoaded, openConversation, saveMessage, startNewChat } from './conversations';
+import { conversations, saveMessage } from './conversations';
+import { currentId, messages, messagesLoaded, openConversation, startNewChat } from './screen/open';
 import { dropFromPreview } from './preview';
 import { isRecord, stringsOf } from '../lib/parse';
 

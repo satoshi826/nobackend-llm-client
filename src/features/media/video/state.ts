@@ -13,7 +13,8 @@ import { userPath } from '../../../lib/model-path';
 import { baseName, isInside } from '../../../lib/paths';
 import { isAbort, ProviderFailure } from '../../../lib/providers/errors';
 import { recordUsage } from '../../../state/request-helpers';
-import { conversations, currentConv, currentId, persistDraft, saveMessage, updateConversation } from '../../../state/conversations';
+import { conversations, saveConversation, saveMessage, updateConversation } from '../../../state/conversations';
+import { currentConv, currentId } from '../../../state/screen/open';
 import { beginRun, endRun } from '../../../state/runs';
 import { startTask, type TaskContext, type TaskResult } from '../../../state/tasks';
 import { cancelSuggestions } from '../../../state/suggestions';
@@ -92,7 +93,7 @@ export const currentVideoModel = computed(() => {
 
 /** Choose the model for this conversation, and remember it as the default for new ones */
 export async function chooseVideoModel(m: VideoModelInfo) {
-  await updateConversation({ videoModel: modelRef(m) });
+  await updateConversation({ videoModel: modelRef(m) }, currentConv.peek().id);
   await setVideoDefaults({ providerId: m.providerId, model: m.id });
 }
 
@@ -146,7 +147,7 @@ effect(() => {
 /** Start video mode from an image: video mode with it as the first frame */
 export async function makeVideoFrom(fileId: string, name?: string) {
   firstFrame.value = { fileId, name };
-  await setVideoMode(true);
+  await setVideoMode(currentConv.peek().id, true);
 }
 
 // ---- tasks ----
@@ -161,7 +162,7 @@ export async function sendVideoPrompt(chat: Conversation, prompt: string) {
   }
   if (!ensureVideoKey(p.providerId)) return;
   cancelSuggestions(chat.id);
-  const conv = await persistDraft(prompt, chat);
+  const conv = await saveConversation(chat, prompt);
   const user: MessageRecord = {
     id: repo.newId(),
     conversationId: conv.id,

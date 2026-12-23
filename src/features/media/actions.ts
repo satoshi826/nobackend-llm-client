@@ -5,7 +5,7 @@
 // chunk is here (lazy.ts); a press waits for it
 import { registerMediaAction } from '../../components/extensions';
 import { formatUsd } from '../../lib/i18n';
-import { messages } from '../../state/conversations';
+import { messages } from '../../state/screen/open';
 import { savedPathOf, type MediaItem } from '../../state/media';
 import type { EditOp } from './image/models';
 import { imageProviderReady, imageReady, videoReady } from './state';

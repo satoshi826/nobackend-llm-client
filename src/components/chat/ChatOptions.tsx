@@ -2,7 +2,7 @@
 // (all at once, by group, or one by one, each with about what it costs to send), how long an answer may be, how much
 // the model thinks, and whether its earlier reasoning goes back to it. Saved with the chat (state/chat-options.ts).
 import { useId, useRef, useState } from 'preact/hooks';
-import { currentConv, currentPath } from '../../state/conversations';
+import { currentConv, currentPath } from '../../state/screen/open';
 import { chatOptionsOf, DEFAULT_CHAT_OPTIONS, earlierReasoningOf, EFFORT_NAMES, sendsReasoningBack, setChatOptions, thinkingSteps, toolOn, toolsHeldBack, toolsOff, type ChatOptions } from '../../state/chat-options';
 import { modelOf, providerById } from '../../state/models';
 import { toolGroups, type ToolGroup } from '../../state/tool-registry';
@@ -63,7 +63,7 @@ function ChatOptionsPanel() {
   const o = held ? { ...chosen, off: new Set(groups.map((g) => g.id)) } : chosen;
   const [shown, setShown] = useState<ReadonlySet<string>>(new Set());
   const resendId = useId();
-  const set = (patch: Partial<ChatOptions>) => void setChatOptions(patch);
+  const set = (patch: Partial<ChatOptions>) => void setChatOptions(patch, conv.id);
   const setOff = (off: ReadonlySet<string>) => set({ off, ...(held ? { tools: true } : {}) });
   const allTools = groups.flatMap((g) => g.tools.map((x) => ({ group: g.id, ...x })));
   const onTools = allTools.filter((x) => toolOn(o, x.group, x.name));

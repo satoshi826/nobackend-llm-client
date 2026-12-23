@@ -38,7 +38,8 @@ URL.createObjectURL = () => 'blob:quiet';
 const { keepAliveOffered, keepAliveWhileRunning, quietWav } = await import('./keep-alive');
 const { beginRun, endRun, runs } = await import('./runs');
 const { settings } = await import('./settings');
-const { conversations, currentId } = await import('./conversations');
+const { conversations } = await import('./conversations');
+const { currentId, startNewChat } = await import('./screen/open');
 const { pendingApprovals } = await import('./approvals');
 const { setLang } = await import('../lib/i18n');
 
@@ -55,7 +56,7 @@ afterEach(() => {
   for (const id of runs.value.keys()) endRun(id);
   settings.value = { ...settings.value, keepAnswering: false };
   pendingApprovals.value = {};
-  currentId.value = null;
+  startNewChat();
 });
 
 describe('keeping the app alive while an answer runs', () => {

@@ -8,7 +8,7 @@
 // Settings → Privacy and data
 import { conversations } from '../../state/conversations';
 import { appleMobile, installApp, installPrompt, NOTE_AGAIN, requestKeepData, runsInstalled, skillsStored, warnDataAtRisk, WEEK } from '../../state/keep-data';
-import { isStreaming } from '../../state/runs';
+import { isStreaming } from '../../state/screen/open';
 import { saveSettings, settings } from '../../state/settings';
 import { openSettings, showToast } from '../../state/ui';
 import { canKeepInFolder, moveToFolder } from '../data-folder';

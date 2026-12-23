@@ -8,7 +8,8 @@ import { pendingApprovals } from './approvals';
 import { pendingQuestions } from './questions';
 import { activeTasks } from './tasks';
 import { settings } from './settings';
-import { conversations, currentId } from './conversations';
+import { conversations } from './conversations';
+import { currentId } from './screen/open';
 import { t } from './messages';
 
 /**

@@ -1,6 +1,6 @@
 // What a generate_image call will send, worked out before it runs: the approval card's note and the planned request
 import type { ToolPart } from '../../../components/extensions';
-import { currentConv, messages } from '../../../state/conversations';
+import { currentConv, messages } from '../../../state/screen/open';
 import { formatUsd } from '../../../lib/i18n';
 import { useEffect, useState } from 'preact/hooks';
 import type { ImageReference } from '../records';

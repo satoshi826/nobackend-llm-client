@@ -5,7 +5,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { render } from 'preact';
 import { act } from 'preact/test-utils';
 import type { MessageRecord } from '../../lib/db/schema';
-import { conversations, currentId, messages, shownId } from '../../state/conversations';
+import { conversations } from '../../state/conversations';
+import { currentId, messages, shownId } from '../../state/screen/open';
 import { MessageList } from './MessageList';
 
 class Unobserved {

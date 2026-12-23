@@ -5,7 +5,8 @@
 // thousands)
 import { useContext, useMemo } from 'preact/hooks';
 import type { Conversation } from '../lib/db/schema';
-import { conversations, currentId } from '../state/conversations';
+import { conversations } from '../state/conversations';
+import { currentId } from '../state/screen/open';
 import { formatChanged } from '../lib/i18n';
 import { matches, useConversationSearch } from './conversation-search';
 import { Chooser, ChooserList, ChooserRow } from './Chooser';

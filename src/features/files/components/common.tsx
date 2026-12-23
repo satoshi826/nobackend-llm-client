@@ -9,7 +9,8 @@ import { Badge, Button, Icon, IconButton, TextField, WebLink, cx, useInPlace, ty
 import { MenuItem, MenuSeparator, Popover } from '../../../components/menu';
 import { askConfirm } from '../../../components/ConfirmDialog';
 import { attachExisting, attachTo, deletedHow, deleteFiles, openChat, openFolder, renameFile } from '../state';
-import { conversationTitles, currentConv, openConversation } from '../../../state/conversations';
+import { conversationTitles } from '../../../state/conversations';
+import { currentConv, openConversation } from '../../../state/screen/open';
 import { mainView } from '../../../state/ui';
 import { ConversationPicker } from '../../../components/ConversationPicker';
 import { hasUnsaved, leavePreview } from '../../../components/preview/unsaved';

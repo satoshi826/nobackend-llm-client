@@ -6,6 +6,7 @@
 import type { ComposerApi, ComposerMode, NewChatEntry } from '../../../components/extensions';
 import type { Conversation } from '../../../lib/db/schema';
 import { Bone, Chip, Icon, cx, type IconName } from '../../../components/ui';
+import { currentConv } from '../../../state/screen/open';
 import { imageReady, setImageMode, setVideoMode, videoReady } from '../state';
 import { loadRuntime, lazyPart, runtime } from '../lazy';
 import { t as ti } from '../image/messages';
@@ -20,7 +21,7 @@ export const imageEntry: NewChatEntry = {
   icon: 'image',
   label: () => ti('mode.entry'),
   shown: (conv) => !conv.imageMode && imageOffered(conv),
-  run: () => void setImageMode(true)
+  run: () => void setImageMode(currentConv.peek().id, true)
 };
 
 /**
@@ -42,8 +43,8 @@ export function MediaChips({ conv }: { conv: Conversation }) {
   const video = !!conv.videoMode;
   return (
     <>
-      {(image || imageOffered(conv)) && <ModeChip mode="image" icon="image" label={ti('mode.button')} on={image} title={image ? ti('mode.titleOn') : ti('mode.titleOff')} onClick={() => void setImageMode(!image)} />}
-      {(video || (videoReady.value && !image)) && <ModeChip mode="video" icon="video" label={tv('mode.button')} on={video} title={video ? tv('mode.titleOn') : tv('mode.titleOff')} onClick={() => void setVideoMode(!video)} />}
+      {(image || imageOffered(conv)) && <ModeChip mode="image" icon="image" label={ti('mode.button')} on={image} title={image ? ti('mode.titleOn') : ti('mode.titleOff')} onClick={() => void setImageMode(conv.id, !image)} />}
+      {(video || (videoReady.value && !image)) && <ModeChip mode="video" icon="video" label={tv('mode.button')} on={video} title={video ? tv('mode.titleOn') : tv('mode.titleOff')} onClick={() => void setVideoMode(conv.id, !video)} />}
     </>
   );
 }
@@ -88,7 +89,7 @@ export function mediaMode(conv: Conversation): ComposerMode | null {
       touchPlaceholder: ti('mode.touchPlaceholder'),
       ready: imageReady.value && !!rt?.imageModeReady(conv),
       send: async (text, conv) => (await loadRuntime()).sendImagePrompt(conv, text),
-      leave: () => setImageMode(false),
+      leave: () => setImageMode(conv.id, false),
       // Images dropped or pasted into the box become reference images
       takeFiles: (files) => takeImages(files, (images) => void loadRuntime().then((m) => m.addReferenceFiles(images))),
       Start: ImageStart,
@@ -105,7 +106,7 @@ export function mediaMode(conv: Conversation): ComposerMode | null {
       touchPlaceholder: tv('mode.touchPlaceholder'),
       ready: videoReady.value && !!rt?.currentVideoModel.value,
       send: async (text, conv) => (await loadRuntime()).sendVideoPrompt(conv, text),
-      leave: () => setVideoMode(false),
+      leave: () => setVideoMode(conv.id, false),
       // An image dropped or pasted into the box becomes the first frame
       takeFiles: (files) => takeImages(files, ([first]) => {
           if (first) void loadRuntime().then((m) => m.pickFirstFrame(first));

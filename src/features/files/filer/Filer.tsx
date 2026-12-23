@@ -11,7 +11,7 @@ import { baseName, folderOf, isInside, pathKey } from '../../../lib/paths';
 import { confirmDeleteMedia } from '../../../components/media/Viewer';
 import { askConfirm } from '../../../components/ConfirmDialog';
 import { FilesHeader } from '../components/FilesHeader';
-import { openConversation } from '../../../state/conversations';
+import { openConversation } from '../../../state/screen/open';
 import { openPreview } from '../../../state/preview';
 import { reflow } from '../../../state/motion';
 import { Button, EmptyState, Icon, IconButton, Later, MoreMark, ScrollArea, Segmented, Spinner, cx, useBatches, useDebounced } from '../../../components/ui';

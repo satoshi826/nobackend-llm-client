@@ -3,7 +3,7 @@
 // so opening a long conversation costs the same as a short one. A long one's older messages are read after its
 // latest ones show: they join the path above what is rendered, and nothing on screen moves.
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { shownPath } from '../../state/conversations';
+import { shownPath } from '../../state/screen/open';
 import { messageToSee } from '../../state/ui';
 import { isSuggesting } from '../../state/suggestions';
 import { GoOnAsk } from './TaskCard';

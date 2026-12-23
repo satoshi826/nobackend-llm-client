@@ -5,7 +5,8 @@ import { isTemporary, withTakenPaths, type FileEntry } from '../../../lib/db/cat
 import { TRASH_DAYS } from '../../../lib/db/trash';
 import { baseName, checkNames, cleanFileName, cleanFolderName, extOf, fitPath, folderOf, freeFolder, freePath, isInside, textMimeFromName, pathFree, pathKey } from '../../../lib/paths';
 import { downloadStored, emptySlots, removeFiles } from '../../../state/media';
-import { showChat, startNewChat, updateConversation } from '../../../state/conversations';
+import { updateConversation } from '../../../state/conversations';
+import { currentConv, showChat, startNewChat } from '../../../state/screen/open';
 import { showToast } from '../../../state/ui';
 import { dropFromPreview } from '../../../state/preview';
 import { t } from '../messages';
@@ -148,7 +149,7 @@ export async function renameItem(it: { id: string; path: string }, raw: string):
 /** Start a new chat whose working folder is `folder`, so its model works on the files already there */
 export async function chatInFolder(folder: string) {
   startNewChat();
-  await updateConversation({ workDirId: await fdb.makeFolder(folder) }, null);
+  await updateConversation({ workDirId: await fdb.makeFolder(folder) }, currentConv.value.id);
   showChat();
 }
 

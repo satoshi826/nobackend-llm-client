@@ -19,6 +19,8 @@ import { refetchThrough } from './lib/sandbox/client';
 import { fetchForPage } from './state/fetch-page';
 // Features register themselves with the core (extension points) when imported
 import './features';
+// What needs the user while the app is not in front: the badge and notifications
+import './state/screen/attention';
 // What another app shares to the installed app opens a new chat with it (#/share)
 import './components/chat/shared';
 

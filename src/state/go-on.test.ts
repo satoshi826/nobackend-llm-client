@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { conversations, currentConv, loadConversations, openConversation, removeConversation } from './conversations';
+import { conversations, loadConversations } from './conversations';
+import { currentConv, deleteConversation, openConversation } from './screen/open';
 import { sendMessage } from './generation';
-import { askedToGoOn, goOnLater, letGoOn, nextAfterTasks } from './go-on';
+import { goOnLater, letGoOn, nextAfterTasks } from './go-on';
+import { askedToGoOn } from './screen/context';
 import { keyInfos } from './keys';
 import { models } from './models';
-import { stopGeneration, whenIdle } from './runs';
+import { whenIdle } from './runs';
 import { DEFAULT_SETTINGS, settings } from './settings';
 import { activeTasks, dropTasks, registerTaskRunner, startTask, stopTask } from './tasks';
 import { registerUserRequestHandler } from './tool-registry';
@@ -151,7 +153,7 @@ describe('in a conversation', () => {
   it('says nothing more once told later, and tells the model with the next message', async () => {
     await start(1);
     await end(1, 'done');
-    await goOnLater();
+    await goOnLater(currentConv.value);
     expect(askedToGoOn.value).toBeNull();
     await sendMessage(currentConv.value, { text: 'next', attachments: [] });
     await whenIdle('c');
@@ -182,6 +184,7 @@ describe('in a conversation', () => {
     let go = () => {};
     answer.held = new Promise((r) => (go = r));
     await sendMessage(currentConv.value, { text: 'next', attachments: [] });
+    await vi.waitFor(() => expect(answer.asked).toHaveLength(1));
     await end(1, 'done');
     expect(await wakes()).toHaveLength(0);
     go();
@@ -210,7 +213,7 @@ describe('in a conversation', () => {
     await end(2, 'done');
     await new Promise((r) => setTimeout(r, 50));
     keyInfos.value = { venice: { present: true } };
-    await removeConversation('c', { beforeRemove: (id) => (stopGeneration(id), dropTasks(id)) });
+    await deleteConversation('c');
     await new Promise((r) => setTimeout(r, 50));
     expect(answer.asked).toEqual([]);
   });

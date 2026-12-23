@@ -3,7 +3,8 @@
 // measured into --chat-top / --chat-bottom, which the content uses as padding. --chat-fade is the space
 // under the input box (the chip row): messages fade out there, since the chips have gaps between them.
 import { useLayoutEffect, useRef } from 'preact/hooks';
-import { currentId, shownId } from '../../state/conversations';
+import { newChat } from '../../state/conversations';
+import { currentId, shownId } from '../../state/screen/open';
 import { chatProviderId, shownSetup } from '../../state/setup';
 import { Header } from './Header';
 import { Composer } from './Composer';
@@ -72,7 +73,7 @@ export function ChatView() {
     ro.observe(el);
     return () => ro.disconnect();
   }, [hasComposer]);
-  const list = body === 'chat' && shown !== null;
+  const list = body === 'chat' && shown !== newChat.value.id;
   return (
     <main ref={main} class="motion-main relative flex h-full min-w-0 flex-1 flex-col overflow-hidden md:min-w-[360px]">
       {/* Before the list, so Tab reaches it before the messages, as it is seen; z-20 draws it over them. On every

@@ -1,7 +1,7 @@
 // What another app shared to the installed app opens a new chat with it in the input box: its text, and its files
 // attached as the user's own uploads (marked as from outside, as uploads are). Nothing is sent: the user sends it
 import { takeShared } from '../../lib/shared';
-import { currentConv, startNewChat } from '../../state/conversations';
+import { currentConv, startNewChat } from '../../state/screen/open';
 import { changeDraft } from '../../state/drafts';
 import { registerRoute } from '../../state/router';
 import { leaveComposerMode, visibleComposerAddons } from '../extensions';

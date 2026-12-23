@@ -37,10 +37,10 @@ export const videoReady = computed(() => readyVideoProviders.value.length > 0);
 export const imageProviderReady = (id: string) => isOneOf(readyImageProviders.value, id);
 export const videoProviderReady = (id: string) => isOneOf(readyVideoProviders.value, id);
 
-/** Turn image mode on or off for the current conversation (or the new chat); it takes the input box over from video mode */
-export const setImageMode = (on: boolean) => updateConversation(on ? { imageMode: true, videoMode: false } : { imageMode: false });
-/** Turn video mode on or off for the current conversation; it takes the input box over from image mode */
-export const setVideoMode = (on: boolean) => updateConversation(on ? { videoMode: true, imageMode: false } : { videoMode: false });
+/** Turn a conversation's image mode on or off; it takes the input box over from video mode */
+export const setImageMode = (convId: string, on: boolean) => updateConversation(on ? { imageMode: true, videoMode: false } : { imageMode: false }, convId);
+/** Turn its video mode on or off; it takes the input box over from image mode */
+export const setVideoMode = (convId: string, on: boolean) => updateConversation(on ? { videoMode: true, imageMode: false } : { videoMode: false }, convId);
 
 /** The kind of the tasks that make videos (state/tasks.ts) */
 export const VIDEO_TASK = 'video';

@@ -12,7 +12,7 @@ import { plainTransport } from '../../lib/providers/transport';
 import { vaultTransport } from '../../lib/vault/client';
 import { authFor } from '../../state/keys';
 import { connectionSettingsOf } from '../../state/request-helpers';
-import { openSettings, showToast } from '../../state/ui';
+import { showToast } from '../../state/ui';
 import type { CallContext, PrivacyLabel } from './api';
 import { providerName, type ImageProviderId, type VideoProviderId } from './state';
 import type { ImageProvider } from './image/providers/types';
@@ -157,8 +157,7 @@ export function mediaModels<M extends { providerId: string; id: string }, P exte
     /** Whether a request can be sent (with a provider, or this one, in use); else the connections open, with why */
     ensureKey(providerId?: string): boolean {
       if (providerId ? o.ready.value.includes(providerId) : o.ready.value.length) return true;
-      openSettings('connections');
-      showToast(o.text.needKey(), 'error');
+      showToast(o.text.needKey(), 'error', { settings: 'connections' });
       return false;
     }
   };

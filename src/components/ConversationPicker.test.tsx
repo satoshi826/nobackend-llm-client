@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'preact';
 import { act } from 'preact/test-utils';
 import type { Conversation } from '../lib/db/schema';
-import { conversations, currentId } from '../state/conversations';
+import { conversations } from '../state/conversations';
+import { currentId, startNewChat } from '../state/screen/open';
 import { ConversationPicker } from './ConversationPicker';
 
 const conv = (id: string, updatedAt: number, extra: Partial<Conversation> = {}): Conversation => ({
@@ -25,7 +26,7 @@ document.body.append(box);
 afterEach(async () => {
   await act(() => render(null, box));
   conversations.value = [];
-  currentId.value = null;
+  startNewChat();
 });
 
 /** The rows' names, in order */

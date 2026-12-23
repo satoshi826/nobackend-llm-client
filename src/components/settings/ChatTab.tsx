@@ -2,7 +2,7 @@
 // the background (notifications, and answering on a phone or a tablet)
 import { useState } from 'preact/hooks';
 import { saveSettings, settings, textSettings } from '../../state/settings';
-import { canNotify, setNotifications } from '../../state/attention';
+import { canNotify, setNotifications } from '../../state/screen/attention';
 import { MOST_BY_ITSELF } from '../../state/go-on';
 import { keepAliveOffered } from '../../state/keep-alive';
 import { formatNumber } from '../../lib/i18n';

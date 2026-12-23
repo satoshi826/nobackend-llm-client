@@ -4,13 +4,13 @@
 // below the box = a row of chips for the other add-ons, and the model on the right.
 // A mode (image, video) puts its own parts in the box before and after the text, and its model in place of the chat's.
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { currentConv, currentDraft } from '../../state/conversations';
+import { currentConv, currentDraft, isStreaming } from '../../state/screen/open';
 import { giveBack, sendable, setDraftText, takeDraft } from '../../state/drafts';
 import { modelOf, providerById } from '../../state/models';
 import { openModelPicker } from '../../state/ui';
 import { getPreset } from '../../lib/providers/registry';
 import { cancelSuggestions } from '../../state/suggestions';
-import { isStreaming, stopGeneration } from '../../state/runs';
+import { stopGeneration } from '../../state/runs';
 import { sendMessage } from '../../state/generation';
 import { needsSetup } from '../../state/setup';
 import { composerFocus } from '../../state/ui';
@@ -82,7 +82,7 @@ export function Composer() {
   }, [text]);
   useLayoutEffect(() => {
     if (!touchDevice) ref.current?.focus(); // on touch devices it would bring up the keyboard over the conversation
-  }, [conv.id]);
+  }, [conv.id, conv.temporary]);
 
   const active = activeComposerMode(conv);
   const addons = visibleComposerAddons(conv);
@@ -191,7 +191,7 @@ export function Composer() {
           {/* Each keeps its place, so that a press meant for one never lands on the other as an answer starts or ends;
               the main one is what the user is about to do */}
           {stopPlace.current && (
-            <IconButton variant={!canSend ? 'primary' : 'outline'} label={t('composer.stop')} onClick={() => stopGeneration()} class={cx(round(!canSend), 'mr-1', !streaming && 'invisible')}>
+            <IconButton variant={!canSend ? 'primary' : 'outline'} label={t('composer.stop')} onClick={() => stopGeneration(conv.id)} class={cx(round(!canSend), 'mr-1', !streaming && 'invisible')}>
               <Icon name="stop" class="size-4" />
             </IconButton>
           )}

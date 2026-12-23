@@ -4,7 +4,8 @@
 import { useEffect, useState } from 'preact/hooks';
 import { createPortal } from 'preact/compat';
 import { clearFetchLog, listFetchLog } from '../../state/fetch-page';
-import { conversationTitles, openConversation } from '../../state/conversations';
+import { conversationTitles } from '../../state/conversations';
+import { openConversation } from '../../state/screen/open';
 import { modal, showToast } from '../../state/ui';
 import type { FetchLogEntry } from '../../lib/fetch-log';
 import { readable } from '../../lib/fetcher/readable';

@@ -10,7 +10,8 @@ import { makeFolder, removeFolders } from '../../lib/db/files';
 import { folderPath, resetCatalog } from '../../lib/db/catalog';
 import { db, type Conversation } from '../../lib/db/schema';
 import { putConversation } from '../../lib/db/repo';
-import { conversations, currentId, draft } from '../../state/conversations';
+import { conversations, newChat } from '../../state/conversations';
+import { currentId, isDraft, startNewChat } from '../../state/screen/open';
 import { loadLaterData } from '../../state/lifecycle';
 import { toast } from '../../state/ui';
 import { chatsInFolder, dropWorkDir, giveWorkDir, shownWorkDir, workDirChoices } from './state';
@@ -45,7 +46,7 @@ beforeEach(async () => {
   await Promise.all(db().tables.map((t) => t.clear()));
   resetCatalog();
   conversations.value = [];
-  currentId.value = null;
+  startNewChat();
 });
 afterEach(async () => {
   await act(() => render(null, box));
@@ -75,24 +76,24 @@ describe('giving a chat its working folder', () => {
 
   it('gives one to a new chat not saved yet, which stays a draft', async () => {
     await makeFolder('notes/');
-    draft.value = { ...draft.value, temporary: undefined, workDirId: undefined };
-    expect(await giveWorkDir(draft.value, 'notes/')).toBe(true);
-    expect(folderPath(draft.value.workDirId)).toBe('notes/');
-    expect(currentId.value).toBeNull();
+    newChat.value = { ...newChat.value, temporary: undefined, workDirId: undefined };
+    expect(await giveWorkDir(newChat.value, 'notes/')).toBe(true);
+    expect(folderPath(newChat.value.workDirId)).toBe('notes/');
+    expect(isDraft.value).toBe(true);
     expect(conversations.value).toEqual([]);
   });
 
   it('takes the folder off a new chat not sent yet, at the mark beside it, so another can be given; never off a saved chat', async () => {
     await makeFolder('notes/');
     await makeFolder('site/');
-    draft.value = { ...draft.value, temporary: undefined, workDirId: undefined };
-    await giveWorkDir(draft.value, 'notes/');
-    await act(() => render(<WorkDirControl conv={draft.value} />, box));
+    newChat.value = { ...newChat.value, temporary: undefined, workDirId: undefined };
+    await giveWorkDir(newChat.value, 'notes/');
+    await act(() => render(<WorkDirControl conv={newChat.value} />, box));
     const remove = () => box.querySelector<HTMLButtonElement>('button[aria-label="作業フォルダを外す"]');
     await act(() => remove()!.click());
-    expect(draft.value.workDirId).toBeUndefined();
-    expect(await giveWorkDir(draft.value, 'site/')).toBe(true);
-    expect(folderPath(draft.value.workDirId)).toBe('site/');
+    expect(newChat.value.workDirId).toBeUndefined();
+    expect(await giveWorkDir(newChat.value, 'site/')).toBe(true);
+    expect(folderPath(newChat.value.workDirId)).toBe('site/');
 
     await keep(conv('c'));
     await giveWorkDir(live('c'), 'notes/');

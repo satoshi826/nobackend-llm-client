@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { conversations, loadConversations, openConversation, startNewChat } from './conversations';
+import { conversations, loadConversations } from './conversations';
+import { openConversation, startNewChat } from './screen/open';
 import { keyInfos } from './keys';
 import { DEFAULT_SETTINGS, settings } from './settings';
 import { chatSetup, needsSetup, shownSetup } from './setup';
-import { editUserMessage, regenerate } from './generation';
+import { editUserMessage, regenerate } from './screen/actions';
 import { heldEdit, modal } from './ui';
 import * as repo from '../lib/db/repo';
 import { db, type Conversation, type MessageRecord } from '../lib/db/schema';

@@ -6,7 +6,7 @@ import { userPath } from '../../../lib/model-path';
 import { cleanFileName, fileMime, fitPath, freePath, isInside, isTextMime } from '../../../lib/paths';
 import { newId } from '../../../lib/db/repo';
 import type { Attachment, Conversation, Origin } from '../../../lib/db/schema';
-import { currentConv, currentId, openConversation, showChat, startNewChat } from '../../../state/conversations';
+import { currentConv, isDraft, openConversation, showChat, startNewChat } from '../../../state/screen/open';
 import { changeDraft, changeDrafts, draftOf, type Draft, type PendingAttachment, type SendExtras } from '../../../state/drafts';
 import { closePreview } from '../../../state/preview';
 import { showToast } from '../../../state/ui';
@@ -144,7 +144,7 @@ export async function attachExisting(files: readonly FileEntry[], conv: Conversa
 export async function attachTo(files: readonly FileEntry[], to: string | null) {
   closePreview();
   if (to !== null) void openConversation(to);
-  else if (currentId.peek() !== null || currentConv.peek().temporary) startNewChat();
+  else if (!isDraft.peek() || currentConv.peek().temporary) startNewChat();
   else showChat();
   await attachExisting(files, currentConv.peek());
 }

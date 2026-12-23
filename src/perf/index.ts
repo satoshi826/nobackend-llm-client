@@ -6,7 +6,8 @@ import { openPane } from '../state/pane';
 import { withTakenPaths } from '../lib/db/catalog';
 import { moveFolder as moveStoredFolder } from '../lib/db/paths';
 import { db, type Conversation, type MessageRecord } from '../lib/db/schema';
-import { conversations, currentId, currentPath, loadConversations, showMessage, touchConversation } from '../state/conversations';
+import { conversations, loadConversations, showMessage, touchConversation } from '../state/conversations';
+import { currentId, currentPath } from '../state/screen/open';
 import { beginRun, endRun } from '../state/runs';
 import { askUser } from '../state/questions';
 import { saveSettings, settings } from '../state/settings';
@@ -451,7 +452,7 @@ const toolCall = (i: number): Part => {
 async function stream(o: { tokens: number; perFrame?: number; code?: boolean; table?: boolean; list?: boolean; tools?: number; call?: boolean; reasoning?: boolean }) {
   const conv = currentId.value;
   const last = currentPath.value.at(-1);
-  if (!conv || !last || last.role !== 'assistant') throw new Error('Open a conversation that ends with an answer');
+  if (!last || last.role !== 'assistant') throw new Error('Open a conversation that ends with an answer');
   const words = (o.code || o.call ? codeAnswer() : o.table ? tableAnswer() : o.list ? listAnswer() : o.reasoning ? thinking() : answer(7)).split(/(\s+)/);
   const per = o.perFrame ?? 3;
   const tools = Array.from({ length: o.tools ?? 0 }, (_, i) => toolCall(i));
@@ -486,7 +487,7 @@ async function stream(o: { tokens: number; perFrame?: number; code?: boolean; ta
 async function ask() {
   const conv = currentId.value;
   const last = currentPath.value.at(-1);
-  if (!conv || !last || last.role !== 'assistant') throw new Error('Open a conversation that ends with an answer');
+  if (!last || last.role !== 'assistant') throw new Error('Open a conversation that ends with an answer');
   const questions = Array.from({ length: 4 }, (_, q) => ({ question: `Question ${q}: which way should part ${q} go?`, files: [], options: Array.from({ length: 4 }, (_, o) => ({ label: `Option ${o} of part ${q}`, files: [] })) }));
   const input = { questions: questions.map((q) => ({ question: q.question, options: q.options.map((o) => ({ label: o.label })) })) };
   beginRun(conv);

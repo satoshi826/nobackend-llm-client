@@ -2,7 +2,7 @@
 // chooser; on a phone, a single chat itself, or one chip with their number that opens the chooser. Drawn from the
 // conversations in memory, so it shows with the folder, before its entries
 import { useState } from 'preact/hooks';
-import { openConversation } from '../../../state/conversations';
+import { openConversation } from '../../../state/screen/open';
 import { formatNumber } from '../../../lib/i18n';
 import { ConversationPicker } from '../../../components/ConversationPicker';
 import { Chip, cx, Icon } from '../../../components/ui';

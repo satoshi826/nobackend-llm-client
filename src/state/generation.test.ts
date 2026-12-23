@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { conversations, currentConv, currentId, draft, loadConversations, openConversation, removeConversation, startNewChat } from './conversations';
+import { conversations, loadConversations, newChat } from './conversations';
+import { currentConv, currentId, deleteConversation, isDraft, openConversation, startNewChat } from './screen/open';
 import { compactConversation, compacting } from './compaction';
-import { continueReply, regenerate, seeMessage, sendMessage, stopAndSend, switchSibling } from './generation';
+import { continueReply, sendMessage, stopAndSend } from './generation';
+import { regenerate, seeMessage, switchSibling } from './screen/actions';
 import { keyInfos } from './keys';
 import { models } from './models';
 import { runs, stopGeneration, whenIdle } from './runs';
@@ -103,8 +105,8 @@ describe('two answers started at once', () => {
 
   it('sends one of two first messages of a new chat, and gives the other back', async () => {
     startNewChat();
-    const chat = { ...draft.value, providerId: 'venice', modelId: 'm' };
-    draft.value = chat;
+    const chat = { ...newChat.value, providerId: 'venice', modelId: 'm' };
+    newChat.value = chat;
     expect(await Promise.all([sendMessage(chat, said('one')), sendMessage(chat, said('two'))])).toEqual([true, false]);
     await whenIdle(chat.id);
     expect((await repo.listMessages(chat.id)).filter((m) => m.role === 'user').map(textOf)).toEqual(['one']);
@@ -292,8 +294,8 @@ describe('a message sent while an answer is being written', () => {
 
   it('stays in memory only in a temporary chat, and goes there as well', async () => {
     startNewChat(true);
-    const chat = { ...draft.value, providerId: 'venice', modelId: 'm' };
-    draft.value = chat;
+    const chat = { ...newChat.value, providerId: 'venice', modelId: 'm' };
+    newChat.value = chat;
     hold();
     await sendMessage(chat, said('one'));
     await vi.waitFor(() => expect(asked).toHaveLength(1));
@@ -308,7 +310,7 @@ describe('a message sent while an answer is being written', () => {
 
   it('is gone with its conversation', async () => {
     await during('second');
-    await removeConversation('c', { beforeRemove: stopGeneration });
+    await deleteConversation('c');
     go();
     await whenIdle('c');
     expect([await repo.listMessages('c').then((l) => l.filter((m) => textOf(m) === 'second')), asked.length, turnOf('c')]).toEqual([[], 1, undefined]);
@@ -331,7 +333,7 @@ describe('a server on this machine', () => {
   });
 
   it('that refuses tools is sent none from then on, also in a chat that asked for them', async () => {
-    await setChatOptions({ tools: true });
+    await setChatOptions({ tools: true }, 'c');
     failing = (o) => {
       o.onEvent?.({ type: 'tools-refused' });
       return {};
@@ -391,7 +393,7 @@ describe('while another conversation is open', () => {
       expect(path.slice(-2).map((m) => [m.role, m.parts])).toEqual([['user', [{ type: 'text', text }]], ['assistant', [{ type: 'text', text: 'ok' }]]]);
       expect(path.every((m) => m.conversationId === id)).toBe(true);
     }
-    expect(currentId.value).toBeNull();
+    expect(isDraft.value).toBe(true);
   });
 
   it('compacts by hand the conversation it was asked for', async () => {
@@ -413,7 +415,7 @@ describe('while another conversation is open', () => {
     await openConversation('one');
     const sent = sendMessage(one, said('more'));
     await vi.waitFor(() => expect(compacting.value.has('one')).toBe(true));
-    await removeConversation('one', { beforeRemove: stopGeneration });
+    await deleteConversation('one');
     go();
     await sent;
     expect(await repo.listMessages('one')).toEqual([]);
@@ -430,8 +432,8 @@ describe('while another conversation is open', () => {
 
   it('saves a new chat it was sent in without opening it again', async () => {
     startNewChat();
-    const chat = { ...draft.value, providerId: 'venice', modelId: 'm' };
-    draft.value = chat;
+    const chat = { ...newChat.value, providerId: 'venice', modelId: 'm' };
+    newChat.value = chat;
     await openConversation('two');
     expect(await sendMessage(chat, said('hello'))).toBe(true);
     await whenIdle(chat.id);

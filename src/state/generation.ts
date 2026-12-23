@@ -1,22 +1,20 @@
-// Sending, generating / regenerating / editing / stopping answers, tool approval, compaction, balance monitoring.
+// Sending, and generating answers: tool approval, compaction, balance monitoring.
 // Feature-specific behavior (tools, system prompt notes, built-in search, image requests) comes from tool-registry.ts.
 
 import { isRecord, messageOf } from '../lib/parse';
-import { effect } from '@preact/signals';
 import type { Conversation, Draft, MessageRecord } from '../lib/db/schema';
 import * as repo from '../lib/db/repo';
 import { continuable, runAssistant } from '../lib/chat/runner';
 import { hiddenSince } from '../lib/hidden';
-import { childrenOf, deepestLatestLeaf } from '../lib/chat/tree';
 import { vaultTransport as transport } from '../lib/vault/client';
-import { settings, saveSettings } from './settings';
+import { settings } from './settings';
 import { authFor } from './keys';
 import { setChatOptions } from './chat-options';
 import { accountInUse, modelOf, noteToolsRefused, providerById, rereadLocal } from './models';
-import { conversations, currentConv, currentId, endWriting, messages, pathTo, persistDraft, saveMessage, showMessage, shownPath, touchConversation, updateConversation, whenMessagesLoaded } from './conversations';
-import { heldEdit, messageToSee, openSettings, showToast } from './ui';
+import { conversations, endWriting, pathTo, saveConversation, saveMessage, showMessage, touchConversation, updateConversation } from './conversations';
+import { showToast } from './ui';
 import type { ProviderConfig, Usage } from '../lib/providers/types';
-import { permissionOf, requestHandlerFor, withNotes } from './tool-registry';
+import { permissionOf, withNotes } from './tool-registry';
 import { replyRequest } from './reply-request';
 import { beginRun, endRun, onRunEnd, stopGeneration } from './runs';
 import { observeProviderBalance } from './balance';
@@ -25,7 +23,6 @@ import { recordUsage } from './request-helpers';
 import { waitForApproval } from './approvals';
 import { attend } from './attention';
 import { cancelSuggestions, suggestReplies } from './suggestions';
-import { needsSetup } from './setup';
 import { compactIfDue } from './compaction';
 import { extrasOf, namesIn, sendable } from './drafts';
 import { messageSent } from './pane';
@@ -36,11 +33,10 @@ import { saveReplyImage } from './media';
 import { laterDataLoaded } from './lifecycle';
 
 // ---- Sending and generation ----
-/** If the connection cannot be used now (removed, turned off, or locked), open settings and return false */
+/** Whether the connection can be used now; if not (removed, turned off, or locked), a toast says so, with the settings where it is put right */
 export function ensureKey(providerId: string): boolean {
   if (accountInUse(providerId)) return true;
-  openSettings('connections');
-  showToast(t('gen.notInUse', { name: providerById(providerId)?.name ?? providerId }), 'error');
+  showToast(t('gen.notInUse', { name: providerById(providerId)?.name ?? providerId }), 'error', { settings: 'connections' });
   return false;
 }
 
@@ -68,7 +64,7 @@ export async function sendMessage(chat: Conversation, d: Draft): Promise<boolean
   if (!saved) {
     if (!run) return false;
     try {
-      await persistDraft(d.text.trim() || namesIn(d), chat);
+      await saveConversation(chat, d.text.trim() || namesIn(d));
     } catch (e) {
       endRun(chat.id);
       notSaved(e);
@@ -181,7 +177,8 @@ async function newReply(convId: string, parentUserId: string, run: AbortControll
   // The question goes with the notes of now (the files, the skills): taken again when it is answered again
   await laterDataLoaded();
   const history = await pathTo(convId, parentUserId);
-  await saveMessage(await withNotices(withNotes({ conv, messageId: '', model: modelOf(cfg.id, conv.modelId), history }), history));
+  const asked = await withNotices(withNotes({ conv, messageId: '', model: modelOf(cfg.id, conv.modelId), history }), history);
+  await saveMessage(asked);
   const draft: MessageRecord = {
     id: repo.newId(),
     conversationId: conv.id,
@@ -196,7 +193,7 @@ async function newReply(convId: string, parentUserId: string, run: AbortControll
   // cannot leave the conversation pointing at a message that does not exist
   await saveMessage(draft);
   await updateConversation({ currentLeafId: draft.id, updatedAt: Date.now() }, conv.id);
-  return runReply(conv, cfg, conv.modelId, draft, draft.id, run);
+  return runReply(conv, cfg, conv.modelId, [...history.slice(0, -1), asked], draft, draft.id, run);
 }
 
 /**
@@ -216,7 +213,7 @@ export async function continueReply(m: MessageRecord) {
   const { suggestions: _old, ...draft } = goesOn;
   let final: MessageRecord | undefined;
   try {
-    final = await runReply(conv, cfg, modelId, draft, repo.newId(), run);
+    final = await runReply(conv, cfg, modelId, await pathTo(conv.id, draft.parentId), draft, repo.newId(), run);
   } finally {
     endRun(conv.id, final);
   }
@@ -233,13 +230,12 @@ function addedUsage(before: MessageRecord['meta'], after: MessageRecord['meta'])
   };
 }
 
-/** Run a reply's steps (an empty draft, or one that goes on) in the conversation's run; its usage goes to the log as usageId. The answer as it ended */
-async function runReply(conv: Conversation, cfg: ProviderConfig, modelId: string, draft: MessageRecord, usageId: string, run: AbortController): Promise<MessageRecord> {
+/** Run a reply's steps (an empty draft, or one that goes on) to history in the conversation's run; its usage goes to the log as usageId. The answer as it ended */
+async function runReply(conv: Conversation, cfg: ProviderConfig, modelId: string, history: MessageRecord[], draft: MessageRecord, usageId: string, run: AbortController): Promise<MessageRecord> {
   // What the tools and the messages sent are made from (the files, say) may still be loading after the first screen, and
   // a server on the user's machine may have loaded the model with another context length since
   await Promise.all([laterDataLoaded(), rereadLocal(cfg.id)]);
   const before = draft.meta;
-  const history = await pathTo(conv.id, draft.parentId);
   const started = Date.now();
   const request = await replyRequest(conv, cfg, modelId, history, draft.id);
   try {
@@ -272,11 +268,8 @@ async function runReply(conv: Conversation, cfg: ProviderConfig, modelId: string
       persist: (m) => repo.putMessage(m)
     });
     recordUsage({ id: usageId, conversationId: conv.id, providerId: cfg.id, model: modelId, kind: 'chat', ...addedUsage(before, final.meta), temporary: conv.temporary });
-    // The answer shows the error; a conversation not on screen tells it in a toast
-    if (final.status === 'error' && currentId.value !== conv.id) {
-      if (final.meta?.finishReason === 'background') showToast(t('gen.background'), 'error');
-      else if (final.error) showToast(final.error.message, 'error');
-    }
+    const failed = final.meta?.finishReason === 'background' ? t('gen.background') : final.error?.message;
+    if (final.status === 'error' && failed) showToast(failed, 'error', { shownIn: conv.id });
     // The user wrote theirs already
     if (!turnOf(conv.id)) void suggestReplies(conv, final, history);
     return final;
@@ -287,87 +280,4 @@ async function runReply(conv: Conversation, cfg: ProviderConfig, modelId: string
     void rereadLocal(cfg.id);
     touchConversation(conv.id);
   }
-}
-
-export async function regenerate(assistantId: string) {
-  const m = messages.value.find((x) => x.id === assistantId);
-  const conv = currentConv.value;
-  if (!m?.parentId || !currentId.value) return;
-  // Requests a feature answers itself (e.g. images) go back to that feature
-  const handler = requestHandlerFor(messages.value.find((x) => x.id === m.parentId));
-  if (handler) return handler.run(currentId.value, m.parentId);
-  if (needsSetup() || !ensureKey(conv.providerId)) return;
-  await generateReply(currentId.value, m.parentId);
-}
-
-/** Regenerate with another model: switch the conversation's model, then add an answer to the same question as a new version */
-export async function regenerateWith(assistantId: string, providerId: string, modelId: string) {
-  if (!ensureKey(providerId)) return;
-  await updateConversation({ providerId, modelId });
-  await saveSettings({ lastProviderId: providerId, lastModelId: modelId });
-  await regenerate(assistantId);
-}
-
-/** Edit a user message: create a new message as a sibling and generate an answer */
-export async function editUserMessage(userId: string, newText: string) {
-  const conv = currentConv.value;
-  const orig = messages.value.find((x) => x.id === userId);
-  const handler = requestHandlerFor(orig);
-  if (!currentId.value || !orig || !newText.trim()) return;
-  // Not sendable now (no key, say: the first-run screen takes the conversation's place): the edit is kept to open again
-  if (handler ? !handler.ready(orig) : needsSetup() || !ensureKey(conv.providerId)) {
-    heldEdit.value = { messageId: userId, text: newText };
-    return;
-  }
-  // Claimed before the edit is saved, so none is left without an answer; a feature's request claims its own
-  const run = handler ? undefined : beginRun(conv.id);
-  if (run === null) return;
-  // Its notes are taken when it is answered
-  const { notes: _notes, ...copied } = orig;
-  const user: MessageRecord = {
-    ...copied,
-    id: repo.newId(),
-    parts: [{ type: 'text', text: newText }],
-    createdAt: Date.now(),
-    ...handler?.edit?.(orig, newText)
-  };
-  try {
-    await saveMessage(user);
-    await updateConversation({ currentLeafId: user.id });
-  } catch (e) {
-    if (run) endRun(conv.id);
-    throw e;
-  }
-  if (handler) return handler.run(conv.id, user.id);
-  await generateReply(conv.id, user.id, run);
-}
-
-/** Under each message shown in this tab, the child shown under it last: switching back to a version goes where it was */
-const shownUnder = new Map<string, string>();
-effect(() => {
-  for (const m of shownPath.value) if (m.parentId) shownUnder.set(m.parentId, m.id);
-});
-
-/** Switch between sibling nodes (< 1/3 >): to the answers last seen under the target, else its latest */
-export async function switchSibling(msgId: string, dir: -1 | 1) {
-  await whenMessagesLoaded();
-  const all = messages.value;
-  const m = all.find((x) => x.id === msgId);
-  if (!m) return;
-  const sibs = childrenOf(all, m.parentId);
-  const target = sibs[sibs.findIndex((s) => s.id === msgId) + dir];
-  if (target) await updateConversation({ currentLeafId: deepestLatestLeaf(all, target.id, shownUnder) });
-}
-
-/** Bring a message of the open conversation into view, from another version when it is not in the one shown */
-export async function seeMessage(id: string) {
-  await whenMessagesLoaded();
-  if (!shownPath.value.some((m) => m.id === id)) await updateConversation({ currentLeafId: deepestLatestLeaf(messages.value, id, shownUnder) });
-  messageToSee.value = id;
-}
-
-/** Change the conversation's model (also becomes the default for new chats) */
-export async function chooseModel(providerId: string, modelId: string) {
-  await updateConversation({ providerId, modelId });
-  await saveSettings({ lastProviderId: providerId, lastModelId: modelId });
 }

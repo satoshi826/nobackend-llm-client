@@ -82,7 +82,6 @@ export function bisectPlane(bm: BMesh, geom: BMElem[], co: Vec3, no: Vec3, dist:
     bm.newEdge(v1, m, false);
     bm.newEdge(m, v2, false);
   }
-  bm.normalUpdate();
   const out: BMElem[] = [...geom.filter((e) => e.alive), ...made, ...mids.values()];
   if (clearInner || clearOuter) {
     const gone = [...new Set(out.filter((e): e is BMVert => e instanceof BMVert).concat(faces.flatMap((f) => f.verts), made.flatMap((f) => f.verts)))].filter((v) => {

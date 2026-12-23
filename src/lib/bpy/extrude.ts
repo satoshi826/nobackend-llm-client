@@ -99,7 +99,8 @@ export function extrudeFaceRegion(bm: BMesh, geom: BMElem[], keepOrig: boolean, 
       if (l) flip = l.v === e.v1;
     } else {
       const l = cornerOn(bm, n) ?? cornerOn(bm, e);
-      if (l) flip = l.v !== (l.e === n ? n.v1 : e.v1);
+      // Against the face that shares the edge: the copy's, or the one the edge was given without
+      if (l) flip = l.e === n ? l.v !== n.v1 : l.v === e.v1;
     }
     if (normalFlip) flip = !flip;
     const vs = flip ? [e.v2, e.v1, n.v1, n.v2] : [e.v1, e.v2, n.v2, n.v1];

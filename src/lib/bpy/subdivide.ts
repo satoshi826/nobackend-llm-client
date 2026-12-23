@@ -58,7 +58,6 @@ export function subdivideEdges(bm: BMesh, edges: BMEdge[], cuts: number, gridFil
       for (const x of [...bm.edges.all, ...bm.faces.all]) if (!before.has(x)) made.add(x);
     }
   }
-  bm.normalUpdate();
   const verts = bm.verts.all.filter((v) => !wasVert.has(v));
   const newVerts = new Set(verts);
   const splitSet = new Set(split);

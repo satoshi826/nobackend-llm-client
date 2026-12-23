@@ -65,5 +65,6 @@ export function runBmeshOp(s: Session, op: string, kw: Record<string, unknown>):
   args.done();
   bm.lookup.clear();
   bm.index();
+  bm.normalUpdate();
   return out;
 }

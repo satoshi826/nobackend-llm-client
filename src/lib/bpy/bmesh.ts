@@ -332,7 +332,6 @@ export class BMesh {
       const p = transformPoint(m, v.co);
       v.co = [f32(p[0]), f32(p[1]), f32(p[2])];
     }
-    this.normalUpdate();
   }
 }
 
@@ -363,7 +362,6 @@ function islands(bm: BMesh, faces: BMFace[]): BMFace[][] {
  * mean divided once more by their number, so it lies near the origin and an island beside it may be turned inward.
  */
 export function recalcFaceNormals(bm: BMesh, faces: BMFace[]): void {
-  bm.normalUpdate();
   for (const island of islands(bm, faces)) {
     let total = 0;
     let sum: Vec3 = [0, 0, 0];
@@ -440,7 +438,10 @@ function outermost(bm: BMesh, island: BMFace[], cent: Vec3): { face?: BMFace; fa
   return best;
 }
 
-/** The normal of a face at one of its corners, on the side the face's own normal is; the face's own at a corner with no angle */
+/**
+ * The normal of a face at one of its corners, on the side the face's own normal is; the face's own at a corner with no
+ * angle. Its own is the one last computed, as in Blender: from before a script moved the vertices, or none on a new face
+ */
 function cornerNormal(f: BMFace, v: BMVert): Vec3 {
   const i = f.verts.indexOf(v);
   const n = f.verts.length;
@@ -512,7 +513,6 @@ export function weld(bm: BMesh, target: Map<BMVert, BMVert>): void {
     for (const [k, uv] of f.uv) f.uv.set(k, uvKeep.flatMap((i) => [at(uv, i * 2), at(uv, i * 2 + 1)]));
   }
   for (const v of [...target.keys()].sort(bySlot)) bm.killVert(v);
-  bm.normalUpdate();
 }
 
 export type DeleteContext = 'VERTS' | 'EDGES' | 'FACES_ONLY' | 'EDGES_FACES' | 'FACES' | 'FACES_KEEP_BOUNDARY' | 'TAGGED_ONLY';

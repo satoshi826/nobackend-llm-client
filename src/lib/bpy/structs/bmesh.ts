@@ -87,7 +87,8 @@ export const bmeshStructs = {
         if (seq === 'verts') return p.s.elem(o.newVert(a[1] === undefined || a[1] === null ? [0, 0, 0] : vec3(a[1], 'verts.new(co)')));
         const vs = Array.isArray(a[1]) ? a[1] : [];
         if (!vs.every((v): v is BMVert => v instanceof BMVert)) throw new BpyError('TypeError', `${seq}.new(verts): expected a sequence of BMVert`);
-        if (seq === 'faces') return p.s.elem(o.newFace(vs));
+        // A script's new face has no normal until the normals are updated
+        if (seq === 'faces') return p.s.elem(Object.assign(o.newFace(vs), { normal: [0, 0, 0] }));
         const [v, w] = vs;
         if (vs.length !== 2 || !v || !w) throw new BpyError('ValueError', 'edges.new(): sequence must have 2 vertices');
         return p.s.elem(o.newEdge(v, w));

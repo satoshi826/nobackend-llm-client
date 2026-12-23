@@ -1,7 +1,7 @@
 // bpy.ops.mesh and bpy.ops.uv
 import type { Session } from '../api';
 import { BMesh, deleteGeom, removeDoubles } from '../bmesh';
-import { copyUvs, fillLoops, flushVerts, loaded, write } from '../edit';
+import { copyUvs, fillLoops, fillVerts, flushVerts, loaded, write } from '../edit';
 import { identity, type Mat4 } from '../math';
 import { createCircle, createCone, createCube, createGrid, createIcosphere, createUvSphere, torusMesh, type Fill } from '../primitives';
 import { subdivideEdges } from '../subdivide';
@@ -40,7 +40,6 @@ export const MESH_OPS: Record<string, OpFn> = {
     const type = a.enum('type', ['VERT', 'EDGE', 'FACE', 'EDGE_FACE', 'ONLY_FACE'], 'VERT');
     const [of, context] = DELETE[type];
     deleteGeom(bm, bm[of].all.filter((x) => x.select), context);
-    bm.normalUpdate();
   }),
   'mesh.edge_face_add': edit((bm) => {
     const verts = bm.verts.all.filter((v) => v.select);
@@ -49,16 +48,19 @@ export const MESH_OPS: Record<string, OpFn> = {
       bm.newEdge(verts[0], verts[1], false).select = true;
       return FINISHED;
     }
-    const made = open.length ? fillLoops(bm, open, 0, false) : verts.length >= 3 ? [bm.newFace(verts, false)] : undefined;
-    if (!made) return CANCELLED;
+    const made = (open.length && fillLoops(bm, open, 0, false)) || [fillVerts(bm, verts)].flatMap((f) => f ?? []);
+    if (!made.length) return CANCELLED;
     for (const f of made) {
       f.select = true;
-      // The new face smooth or flat as the faces next to it
+      // The new face smooth or flat as the faces next to it, and where there is none, against the way its edges run
       const next = bm.faceEdges(f).flatMap((e) => bm.facesOfEdge(e)).find((g) => g !== f);
       if (next) f.smooth = next.smooth;
+      else if (open.length) {
+        const [last, first, ...rest] = f.verts;
+        if (first && last) bm.setFaceVerts(f, [first, last, ...rest.reverse()]);
+      }
       copyUvs(bm, f);
     }
-    bm.normalUpdate();
     return FINISHED;
   }),
   'mesh.subdivide': edit((bm, a) => {

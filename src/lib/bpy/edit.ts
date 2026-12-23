@@ -1,5 +1,6 @@
 // Edit mode, with the vertex select mode: the mesh as a BMesh while an operator works on it, and what is selected
 import { BMesh, type BMEdge, type BMFace, type BMVert } from './bmesh';
+import { add, cross, dot, length, normalize, scale, sub, type Vec3 } from './math';
 import type { MeshData } from './mesh';
 
 /** Entering edit mode: a selected edge or face selects its vertices, then an edge is selected when both its vertices are, a face when all of its are */
@@ -33,8 +34,8 @@ export function loaded(me: MeshData): BMesh {
 }
 
 /**
- * The faces filling the closed loops these edges make, each run the way the faces already on its edges let it; none
- * when an edge is not on a closed loop
+ * The faces filling the closed loops these edges make that have none, each run the way the faces already on its edges
+ * let it; undefined when an edge is not on a closed loop
  */
 export function fillLoops(bm: BMesh, edges: BMEdge[], mat: number, smooth: boolean): BMFace[] | undefined {
   const marked = new Set(edges);
@@ -55,16 +56,8 @@ export function fillLoops(bm: BMesh, edges: BMEdge[], mat: number, smooth: boole
       if (v === start) break;
     }
     if (vs.length < 3 || v !== start) return undefined;
-    let votes = 0;
-    vs.forEach((x, i) => {
-      const y = vs[(i + 1) % vs.length];
-      for (const f of x.faces) {
-        const k = f.verts.indexOf(x);
-        if (f.verts[(k + 1) % f.verts.length] === y) votes++;
-        else if (f.verts[(k + f.verts.length - 1) % f.verts.length] === y) votes--;
-      }
-    });
-    const run = votes > 0 ? [...vs].reverse() : vs;
+    if (bm.faceWithVerts(vs)) continue;
+    const run = votes(vs) > 0 ? [...vs].reverse() : vs;
     const last = run[run.length - 1];
     if (!last) continue;
     const f = bm.newFace([last, ...run.slice(0, -1)], false, true);
@@ -73,6 +66,35 @@ export function fillLoops(bm: BMesh, edges: BMEdge[], mat: number, smooth: boole
     faces.push(f);
   }
   return faces;
+}
+
+/** How many more of the faces along a loop run its way than against it */
+function votes(loop: BMVert[]): number {
+  let n = 0;
+  loop.forEach((x, i) => {
+    const y = loop[(i + 1) % loop.length];
+    for (const f of x.faces) {
+      const k = f.verts.indexOf(x);
+      if (f.verts[(k + 1) % f.verts.length] === y) n++;
+      else if (f.verts[(k + f.verts.length - 1) % f.verts.length] === y) n--;
+    }
+  });
+  return n;
+}
+
+/** The face over some vertices, taken around their middle; undefined when they have one or lie on a line */
+export function fillVerts(bm: BMesh, verts: BMVert[]): BMFace | undefined {
+  const middle = scale(verts.reduce<Vec3>((s, v) => add(s, v.co), [0, 0, 0]), 1 / verts.length);
+  const from = verts.map((v) => sub(v.co, middle));
+  const [first = [0, 0, 0]] = from;
+  const normal = from.map((d) => cross(first, d)).reduce<Vec3>((a, b) => (length(b) > length(a) ? b : a), [0, 0, 0]);
+  if (length(normal) < 1e-12 || bm.faceWithVerts(verts)) return undefined;
+  const side = cross(normalize(normal), first);
+  const angle = (v: BMVert) => Math.atan2(dot(sub(v.co, middle), side), dot(sub(v.co, middle), first));
+  const loop = [...verts].sort((a, b) => angle(a) - angle(b));
+  // Against the order of the first two where no face says which way
+  const along = votes(loop) || (verts[1] && angle(verts[1]) > 0 ? 1 : -1);
+  return bm.newFace(along > 0 ? loop.reverse() : loop, false);
 }
 
 /** Each corner of a new face takes the UVs of the corner at its vertex in the face across the edge it ends */

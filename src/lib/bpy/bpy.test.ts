@@ -518,6 +518,20 @@ result = [min(before) > 0.88, max(before) < 1.12, max(before) - min(before) > 0.
     expect(r).toEqual([true, true, true, true, 1, expect.stringMatching(/WOOD.*CLOUDS.*mathutils\.noise/)]);
   });
 
+  test('holes_fill closes each hole of up to so many sides, as the faces beside it run and look', () => {
+    const r = run(`import bpy, bmesh
+bm = bmesh.new()
+bmesh.ops.create_cube(bm, size=2)
+for f in bm.faces:
+    f.material_index = 3
+    f.smooth = True
+bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.normal.z > 0.5], context="FACES")
+def fill(**kw):
+    return [[[v.index for v in f.verts], f.material_index, f.smooth, round(f.normal.z)] for f in bmesh.ops.holes_fill(bm, edges=bm.edges, **kw)["faces"]]
+result = [fill(sides=3), fill(), fill(), len(bm.faces)]`);
+    expect(r).toEqual([[], [[[1, 5, 7, 3], 3, true, 1]], [], 6]);
+  });
+
   test('Decimate leaves a closed surface with the share of triangles asked for', () => {
     const r = run(`import bpy, bmesh
 bpy.ops.wm.read_factory_settings(use_empty=True)

@@ -10,6 +10,7 @@ import { editOps, fillLoops, flushSelect } from './edit';
 import { duplicate, extrudeFaceRegion } from './extrude';
 import { DEFAULT_EXPORT, LIGHTING_MODES } from './gltf';
 import { readGltf } from './gltfread';
+import { fillHoles } from './holes';
 import { convexHull } from './hull';
 import { importGltf, leftOut } from './importer';
 import { openMain } from './mainfile';
@@ -890,6 +891,10 @@ const BMESH_OPS: Record<string, BmOpFn> = {
     const edges = a.elems('edges', BMEdge);
     const faces = fillLoops(bm, edges, a.int('mat_nr', 0), a.bool('use_smooth', false));
     if (!faces) throw new BpyError('RuntimeError', 'Select two or more edge loops');
+    return { faces: faces.map((f) => s.elem(f)) };
+  },
+  holes_fill: (s, bm, a) => {
+    const faces = fillHoles(bm, a.elems('edges', BMEdge), a.int('sides', 0, 0));
     return { faces: faces.map((f) => s.elem(f)) };
   },
   triangulate: (s, bm, a) => {

@@ -141,7 +141,7 @@ export const editOps: Record<string, (me: MeshData, a: Args) => EditResult> = {
 };
 
 /** Each corner of a new face takes the UVs of the corner at its vertex in the face across the edge it ends */
-function copyUvs(bm: BMesh, f: BMFace): void {
+export function copyUvs(bm: BMesh, f: BMFace): void {
   const n = f.verts.length;
   for (const name of bm.cornerLayers) {
     const uv: number[] = [];

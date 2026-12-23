@@ -409,10 +409,6 @@ def error(**settings):
     except (NotImplementedError, RuntimeError) as e:
         return str(e)
 result = [after(voxel_size=0.25), after(voxel_size=0.2, use_smooth_shade=True), after(voxel_size=0)[0], error(mode="SHARP"), error(adaptivity=0.1), error(voxel_size=0.0001)]
-try:
-    bpy.ops.object.voxel_remesh()
-except NotImplementedError as e:
-    result.append(str(e))
 bpy.ops.wm.read_factory_settings()`);
     expect(r).toEqual([
       [248, true, true, false, [-0.5, -0.5, -0.5, -0.5, -0.5, -0.375]],
@@ -420,8 +416,46 @@ bpy.ops.wm.read_factory_settings()`);
       0,
       expect.stringMatching(/mode.*VOXEL/),
       expect.stringMatching(/adaptivity.*larger voxel_size/),
-      expect.stringMatching(/million/),
-      expect.stringMatching(/modifiers\.new\('Remesh', 'REMESH'\)/)
+      expect.stringMatching(/million/)
+    ]);
+  });
+
+  test('voxel_remesh draws the new surface onto the old one and takes over what was on it, unless told not to', () => {
+    const r = run(`import bpy
+def cube(**settings):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.mesh.primitive_cube_add(size=1)
+    o = bpy.context.object
+    me = o.data
+    for name in "AB":
+        me.materials.append(bpy.data.materials.new(name))
+    for p in me.polygons:
+        p.material_index = int(p.normal.z > 0.5)
+    o.vertex_groups.new(name="Up").add([v.index for v in me.vertices if v.co.z > 0], 1, "REPLACE")
+    paint = me.color_attributes.new("Paint", "BYTE_COLOR", "POINT")
+    paint.data.foreach_set("color", [0.5, 0.25, 0, 1] * 8)
+    me.remesh_voxel_size = 0.13
+    for k, v in settings.items():
+        setattr(me, k, v)
+    done = bpy.ops.object.voxel_remesh()
+    lifted = max(abs(max(abs(c) for c in v.co) - 0.5) for v in me.vertices)
+    top = [p for p in me.polygons if p.material_index == 1]
+    weights = [g.weight - (v.co.z + 0.5) for v in me.vertices for g in v.groups]
+    return [list(done), round(lifted, 4), len(top) > 9 and all(p.normal.z > 0.5 for p in top), len(me.uv_layers), len({tuple(c.color) for c in paint_of(me)}), bool(weights) and max(map(abs, weights)) < 1e-4]
+def paint_of(me):
+    return me.color_attributes[0].data if me.color_attributes else []
+def error(**settings):
+    try:
+        return cube(**settings)
+    except (NotImplementedError, RuntimeError) as e:
+        return str(e)
+result = [cube(), cube(use_remesh_preserve_volume=False, use_remesh_preserve_attributes=False), error(remesh_voxel_size=0), error(remesh_voxel_adaptivity=0.1), error(use_remesh_fix_poles=True)]`);
+    expect(r).toEqual([
+      [['FINISHED'], 0, true, 1, 1, true],
+      [['FINISHED'], expect.any(Number), false, 0, 0, false],
+      'Error: Voxel remesher cannot run with a voxel size of 0.0',
+      expect.stringMatching(/adaptivity.*larger remesh_voxel_size/),
+      expect.stringMatching(/fix_poles/)
     ]);
   });
 

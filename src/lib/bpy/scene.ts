@@ -40,6 +40,8 @@ export class Mesh extends ID {
   readonly kind = 'meshes';
   data = new MeshData();
   materials: (Material | null)[] = [];
+  /** What bpy.ops.object.voxel_remesh makes of it: the voxel size, and whether it keeps the volume and the attributes */
+  remesh = { size: f32(0.1), volume: true, attributes: true };
 }
 
 export type HandleType = 'FREE' | 'AUTO' | 'VECTOR' | 'ALIGNED';

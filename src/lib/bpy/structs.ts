@@ -86,6 +86,9 @@ const choice = <K extends string, E extends string>(key: K, items: readonly E[])
   set: (o, v) => (o[key] = enumOf(v, items, ASSIGN))
 });
 
+/** A property of something the object holds */
+const within = <T, U>(part: (o: T) => U, prop: Prop<U>): Prop<T> => ({ get: (o, p) => prop.get(part(o), p), set: (o, v, p) => prop.set?.(part(o), v, p) });
+
 const index: Prop<unknown> = { get: (_o, p) => p.i };
 const nothing = (): undefined => undefined;
 /** The name, or its first free numbered one */
@@ -735,7 +738,16 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
     } satisfies Struct<Obj>,
 
     Mesh: {
-      props: { ...idProps, is_editmode: always(false) },
+      props: {
+        ...idProps,
+        is_editmode: always(false),
+        remesh_voxel_size: within((o) => o.remesh, float('size', 0)),
+        use_remesh_preserve_volume: within((o) => o.remesh, flag('volume')),
+        use_remesh_preserve_attributes: within((o) => o.remesh, flag('attributes')),
+        remesh_mode: onlyAs('mesh.remesh_mode', 'VOXEL', "Leave it 'VOXEL'."),
+        remesh_voxel_adaptivity: onlyAs('mesh.remesh_voxel_adaptivity', 0, 'Leave it 0; a larger remesh_voxel_size gives fewer faces.'),
+        use_remesh_fix_poles: onlyAs('mesh.use_remesh_fix_poles', false, 'Leave it off.')
+      },
       methods: {
         ...customProps,
         from_pydata: (o, a, kw) => {

@@ -21,12 +21,13 @@ import { createCircle, createCone, createCube, createGrid, createIcosphere, crea
 import { rotationOf } from './placed';
 import { exportOp, saveMain } from './roundtrip';
 import { Armature, BpyError, Curve, EMPTY_TYPES, ID_TYPES, Mesh, TextCurve, unsupported, type ObjectData } from './scene';
-import { isBlenderBmeshOp, isBlenderOp, REMESH_BY_MODIFIER } from './rna';
+import { isBlenderBmeshOp, isBlenderOp } from './rna';
 import { spin } from './spin';
 import { factorySettings } from './startup';
 import { subdivideEdges } from './subdivide';
 import { triangulateFaces, type NgonMethod, type QuadMethod } from './triangulate';
 import { smartProject } from './uv-smart';
+import { voxelRemesh } from './voxel-remesh';
 import { bool, enumOf, int, isRecord, matrix, num, str, vec3 } from './values';
 
 export function runOperator(s: Session, op: string, kw: Record<string, unknown>): unknown {
@@ -215,7 +216,7 @@ function opHint(op: string): string {
   if (op.startsWith('object.vertex_group_')) return "Fill the groups yourself: g = obj.vertex_groups.new(name='…'); g.add([v.index for v in obj.data.vertices if …], 1.0, 'REPLACE').";
   if (op.startsWith('uv.')) return "Use bpy.ops.uv.smart_project in edit mode, keep the primitive's own UVs, or set them per corner through bmesh (bm.loops.layers.uv).";
   if (op.startsWith('transform.')) return 'Set obj.location, obj.rotation_euler and obj.scale instead, or move vertices with bmesh.ops.translate.';
-  if (op === 'object.voxel_remesh') return REMESH_BY_MODIFIER;
+  if (op === 'object.quadriflow_remesh') return 'Use bpy.ops.object.voxel_remesh() with obj.data.remesh_voxel_size.';
   if (op === 'object.shade_auto_smooth') return 'Use bpy.ops.object.shade_smooth_by_angle(angle=…): it marks the edges once, instead of adding a modifier.';
   return 'Use bpy.data and bmesh to do the same.';
 }
@@ -423,6 +424,15 @@ const OPERATORS: Record<string, OpFn> = {
     if (o.modifiers[0] !== m) s.messages.push('Info: Applied modifier was not first, result may not be as expected');
     bake(o.data, applyModifier(o.data.data.copy(), m, o, evalContext(o)));
     o.modifiers = o.modifiers.filter((x) => x !== m);
+    return FINISHED;
+  },
+  'object.voxel_remesh': (s) => {
+    const me = s.blend.viewLayer.active?.data;
+    if (!(me instanceof Mesh)) throw new BpyError('RuntimeError', 'Operator bpy.ops.object.voxel_remesh.poll() failed, context is incorrect');
+    if (s.blend.mode === 'EDIT') throw new BpyError('RuntimeError', 'Operator bpy.ops.object.voxel_remesh.poll() The remesher cannot run from edit mode');
+    if (!(me.remesh.size > 0)) throw new BpyError('RuntimeError', 'Error: Voxel remesher cannot run with a voxel size of 0.0');
+    if (!me.data.faceCount) return CANCELLED;
+    me.data = voxelRemesh(me.data, me.remesh);
     return FINISHED;
   },
   'object.convert': (s, a) => {

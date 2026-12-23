@@ -10,14 +10,26 @@ import { BpyError } from './scene';
 
 export function remesh(me: MeshData, s: Settings): MeshData {
   const size = s.num('voxel_size');
+  if (!(size > 0)) {
+    evalNotes.add('Warning: a Remesh with voxel_size 0 leaves nothing.');
+    return new MeshData();
+  }
+  const out = voxelSurface(me, size, 0);
+  if (!s.bool('use_smooth_shade')) out.sharpFace.fill(true);
+  out.calcEdges();
+  return out;
+}
+
+/** The surface this many voxels outside a mesh, without edges */
+export function voxelSurface(me: MeshData, size: number, outward: number): MeshData {
   const out = new MeshData();
   const tris: number[] = [];
   for (let f = 0; f < me.faceCount; f++) for (const c of triangulate(me, f)) for (let k = 0; k < 3; k++) tris.push(f32(at(me.co, at(me.loopVert, c) * 3 + k) / size));
-  if (!(size > 0)) evalNotes.add('Warning: a Remesh with voxel_size 0 leaves nothing.');
-  if (!tris.length || !(size > 0)) return out;
-  surface(field(Float64Array.from(tris), size), size, out);
-  if (!s.bool('use_smooth_shade')) out.sharpFace.fill(true);
-  out.calcEdges();
+  if (!tris.length) return out;
+  const grid = field(Float64Array.from(tris), size);
+  // Beyond one voxel, OpenVDB gives every point the same distance
+  if (outward) for (const i of grid.points) grid.dist[i] = Math.min(at(grid.dist, i), size) - outward * size;
+  surface(grid, size, out);
   return out;
 }
 

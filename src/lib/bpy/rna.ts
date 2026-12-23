@@ -28,9 +28,6 @@ export function isBlenderOp(id: string): boolean | undefined {
   return of === undefined ? undefined : list(of).includes(name);
 }
 
-/** Blender's remesh operator projects its result back on the mesh; the modifier does not */
-export const REMESH_BY_MODIFIER = "Use the modifier: m = obj.modifiers.new('Remesh', 'REMESH'); m.mode = 'VOXEL'; m.voxel_size = 0.05; bpy.ops.object.modifier_apply(modifier=m.name).";
-
 /** What to use instead, for the names most scripts would reach for */
 const INSTEAD: Record<string, string | undefined> = {
   'Object.constraints': 'Set the location and rotation the constraint would give: direction.to_track_quat("-Z", "Y").to_euler() aims a camera or light.',
@@ -42,9 +39,6 @@ const INSTEAD: Record<string, string | undefined> = {
   'Mesh.vertex_colors': 'Use mesh.color_attributes.',
   'Mesh.normals_split_custom_set': 'Use shade_smooth, set_sharp_from_angle or edge.use_edge_sharp.',
   'Mesh.normals_split_custom_set_from_vertices': 'Use shade_smooth, set_sharp_from_angle or edge.use_edge_sharp.',
-  'Mesh.remesh_mode': REMESH_BY_MODIFIER,
-  'Mesh.remesh_voxel_size': REMESH_BY_MODIFIER,
-  'Mesh.remesh_voxel_adaptivity': REMESH_BY_MODIFIER,
   'Mesh.shape_keys': 'Write the final vertex positions into the mesh.',
   'Context.temp_override': 'Set what the operator reads instead: view_layer.objects.active and select_set.',
   'AnimData.nla_tracks': 'Give each object one action.',

@@ -248,8 +248,10 @@ export function App() {
   if (!ready.value || !markdownSettled.value) {
     return <div class="grid h-full place-items-center text-sm text-muted">{t('app.loading')}</div>;
   }
+  // contain-layout: a part moved past the window's edge (state/motion.ts moves them by translate alone) is only drawn
+  // there, not laid out: the page has nothing to scroll to, so no scrollbar comes and goes with the motion
   return (
-    <div class="relative isolate flex h-full pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] md:gap-3 md:py-3 md:pr-[max(0.75rem,env(safe-area-inset-right))] md:pl-[max(0.75rem,env(safe-area-inset-left))]">
+    <div class="relative isolate flex h-full contain-layout pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] md:gap-3 md:py-3 md:pr-[max(0.75rem,env(safe-area-inset-right))] md:pl-[max(0.75rem,env(safe-area-inset-left))]">
       <SkyGlow />
       <DataWork />
       <Sidebar />

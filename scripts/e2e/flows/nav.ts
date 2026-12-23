@@ -18,7 +18,8 @@ declare global {
  * goes in, back or swaps (its copy leaving, or the part coming in), "layer <in|out> <look>" for a layer (a dialog, a
  * sheet, a menu; the phone's drawer: drawer), "reflow" for the rows of a reflow. The same one again within
  * 150 ms, or within 3 frames where frames are slower than that, is the same motion (a part's copy leaves at the press,
- * the part comes in a frame later; each row of a reflow)
+ * the part comes in a frame later; each row of a reflow). And each frame drawn in which the page itself could scroll:
+ * what moves past its edge must not bring its scrollbars (expectMoves)
  */
 async function watchMotions(page: Page) {
   await page.addInitScript(() => {
@@ -28,8 +29,15 @@ async function watchMotions(page: Page) {
     const lines = (sessionStorage.getItem('e2e-motion') ?? '').split('\n').filter(Boolean);
     const last = new Map<string, { at: number; frame: number }>();
     let frame = 0;
+    // Told in a task of its own: once the frame is laid out as it is drawn
+    const drawn = new MessageChannel();
+    drawn.port1.onmessage = () => {
+      const { scrollWidth, clientWidth, scrollHeight, clientHeight } = document.documentElement;
+      if (scrollWidth > clientWidth || scrollHeight > clientHeight) sessionStorage.setItem('e2e-page-scrolls', `${scrollWidth - clientWidth} px sideways, ${scrollHeight - clientHeight} px down`);
+    };
     const count = () => {
       frame++;
+      drawn.port2.postMessage(null);
       requestAnimationFrame(count);
     };
     requestAnimationFrame(count);
@@ -193,6 +201,8 @@ async function expectMoves(page: Page, step: string, expected: string[]) {
   const menus = expected.some((l) => l.endsWith(' menu'));
   const got = (await motions(page)).filter((l) => menus || !l.endsWith(' menu'));
   if (got.join('\n') !== expected.join('\n')) throw new Error(`${step}: the motions were ${JSON.stringify(got)}, not ${JSON.stringify(expected)}`);
+  const scrolls = await page.evaluate(() => sessionStorage.getItem('e2e-page-scrolls'));
+  if (scrolls) throw new Error(`${step}: the page could scroll as it moved (${scrolls})`);
 }
 
 /** Waits until the Files tab shows the folder at `path` ('' for the top) */

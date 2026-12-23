@@ -12,7 +12,7 @@ const DESCENT = 0.2;
 /** Tabs go to the next multiple of this */
 const TAB = 2;
 
-/** How far a character moves the next, and its outlines: L or Q and the way from the point before, for a point on it or the control point of a quadratic curve */
+/** How far a character moves the next, and its outlines: L or C and the way from the point before, for a point on it or a control point of a cubic curve */
 interface Glyph {
   advance: number;
   outlines: string[];
@@ -67,18 +67,12 @@ export function letters(c: TextCurve): Spline[][] {
 
 function outline(text: string, place: (p: [number, number]) => Vec3, c: TextCurve): Spline {
   let [x, y] = [0, 0];
-  const read = Array.from(text.matchAll(/([LQ])(-?\d+),?(-?\d+)/g), ([, type, dx, dy]) => ({ on: type === 'L', x: (x += Number(dx)), y: (y += Number(dy)) }));
-  // Between two control points is a point halfway
-  const points = read.flatMap((p, i) => {
-    const next = read[(i + 1) % read.length] ?? p;
-    return p.on || next.on ? [p] : [p, { on: true, x: (p.x + next.x) / 2, y: (p.y + next.y) / 2 }];
-  });
+  const points = Array.from(text.matchAll(/([LC])(-?\d+),?(-?\d+)/g), ([, type, dx, dy]) => ({ on: type === 'L', co: place([(x += Number(dx)), (y += Number(dy))]) }));
   const bezierPoints = points.flatMap((p, i): BezierPoint[] => {
     if (!p.on) return [];
-    // A quadratic curve's control point, as a cubic's
-    const towards = (q: typeof p | undefined): Vec3 => (q && !q.on ? place([p.x + ((q.x - p.x) * 2) / 3, p.y + ((q.y - p.y) * 2) / 3]) : place([p.x, p.y]));
-    const [before, after] = [points.at(i - 1), points[(i + 1) % points.length]];
-    return [{ co: place([p.x, p.y]), handleLeft: towards(before), handleRight: towards(after), handleLeftType: before?.on ? 'VECTOR' : 'FREE', handleRightType: after?.on ? 'VECTOR' : 'FREE', radius: 1, tilt: 0 }];
+    const [before, after] = [points.at(i - 1) ?? p, points[(i + 1) % points.length] ?? p];
+    const handle = (q: typeof p): Vec3 => [...(q.on ? p : q).co];
+    return [{ co: p.co, handleLeft: handle(before), handleRight: handle(after), handleLeftType: before.on ? 'VECTOR' : 'FREE', handleRightType: after.on ? 'VECTOR' : 'FREE', radius: 1, tilt: 0 }];
   });
   return { type: 'BEZIER', bezierPoints, points: [], resolutionU: c.resolutionU, useCyclicU: true, useSmooth: true, materialIndex: 0 };
 }

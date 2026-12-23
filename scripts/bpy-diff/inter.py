@@ -1,19 +1,20 @@
 """Writes the outlines bpy's text objects are made of (src/lib/sandbox/bpy-letters.json), from the Inter the app ships
 (@fontsource-variable/inter, SIL OFL 1.1; its license goes out as licenses-fonts.txt), and the same outlines as a
-font for Blender (inter.ttf here), so that npm run bpy-diff compares text letter for letter.
+font for Blender (inter.otf here), so that npm run bpy-diff compares text letter for letter.
 
     python3 scripts/bpy-diff/inter.py     needs fonttools and brotli
 
-Each character: how far it moves the next, and its closed outlines, as "L" or "Q" and the way from the point before,
-in units of 1/2048 em, for a point of the outline or the control point of a quadratic curve. Inter draws a letter as
-strokes that overlap: here they are joined, so that a bevel runs around the letter only.
+Each character: how far it moves the next, and its closed outlines, as "L" or "C" and the way from the point before,
+in units of 1/2048 em, for a point of the outline or a control point of a cubic curve. Inter draws a letter as strokes
+that overlap: here they are joined, so that a bevel runs around the letter only. And it draws a curve in many short
+pieces: here in as few as follow it, since text is as many faces as it has pieces.
 """
 import json
 import math
 from pathlib import Path
 
 from fontTools.fontBuilder import FontBuilder
-from fontTools.pens.ttGlyphPen import TTGlyphPen
+from fontTools.pens.t2CharStringPen import T2CharStringPen
 from fontTools.ttLib import TTFont
 from fontTools.varLib.instancer import instantiateVariableFont
 
@@ -23,6 +24,9 @@ FILES = ROOT / "node_modules/@fontsource-variable/inter/files"
 CHARS = [*range(0x20, 0x7F), *range(0xA0, 0x180), *map(ord, "–—‘’‚“”„•…′″‹›€™↑↓−")]
 # Blender scales a font by its box; ours is scaled so that a capital is as tall as in Blender's own font (text.ts)
 ASCENT, DESCENT = 1748, -437
+# How far a joined curve may be from the font's, in units, and how much of a turn it may take
+OFF = 1
+TURN = math.radians(95)
 
 
 def pieces(glyph, glyphs):
@@ -165,27 +169,118 @@ def outlines(glyph, glyphs):
                 raise ValueError(f"open outline at {here}")
             loop.append((here, *left.pop(i)[1:]))
         loops.append(loop)
-    return [simplified(l) for l in loops]
+    return [fewer(l) for l in loops]
 
 
-def simplified(loop):
-    """As points, (x, y, on the outline); without those a straight line passes through, or a curve passes halfway between its controls"""
-    points = [p for a, c, _ in loop for p in ([(*a, 1)] if c is None else [(*a, 1), (*c, 0)])]
-    for i in reversed(range(len(points))):
-        a, p, b = points[i - 1], points[i], points[(i + 1) % len(points)]
-        between = abs((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])) < 1e-6 * math.dist(a[:2], b[:2]) and math.dist(a[:2], p[:2]) + math.dist(p[:2], b[:2]) < math.dist(a[:2], b[:2]) + 1e-6
-        if p[2] and ((a[2] and b[2] and between) or (not a[2] and not b[2] and (a[0] + b[0], a[1] + b[1]) == (2 * p[0], 2 * p[1]))):
-            points.pop(i)
-    # From a point of the outline, as a font's outlines start
-    start = next(i for i, p in enumerate(points) if p[2])
-    return points[start:] + points[:start]
+def unit(a, b):
+    l = math.dist(a, b)
+    return ((b[0] - a[0]) / l, (b[1] - a[1]) / l)
 
 
-def text(points):
+def turn(u, v):
+    return abs(math.atan2(u[0] * v[1] - u[1] * v[0], u[0] * v[0] + u[1] * v[1]))
+
+
+def into(s):
+    return unit(s[0], s[1] or s[2])
+
+
+def out_of(s):
+    return unit(s[1] or s[0], s[2])
+
+
+def fewer(loop):
+    """The outline as (start, controls, end), straight ones in one line joined, and its curves in the fewest cubics near enough"""
+    corner = [loop[i - 1][1] is None or s[1] is None or turn(out_of(loop[i - 1]), into(s)) > 0.02 for i, s in enumerate(loop)]
+    # A round outline starts where it is level or upright, as a designer's curve would
+    start = corner.index(True) if True in corner else min(range(len(loop)), key=lambda i: min(map(abs, into(loop[i]))))
+    loop, corner = loop[start:] + loop[:start], corner[start:] + corner[:start]
+    # Per piece: how many cubics reach its end at best, how far off they are, and the last of them
+    best = [(0, 0, None, None)]
+    for j in range(1, len(loop) + 1):
+        ways = []
+        for i in reversed(range(j)):
+            run = loop[i:j]
+            if any(corner[i + 1 : j]) or (len(run) > 1 and sum(turn(into(s), out_of(s)) for s in run) > TURN):
+                break
+            off, piece = cubic(run)
+            if len(run) == 1 or off <= OFF:
+                ways.append((best[i][0] + 1, best[i][1] + off, i, piece))
+        best.append(min(ways, key=lambda w: w[:2]))
+    found = []
+    j = len(loop)
+    while j:
+        _, _, j, piece = best[j]
+        found.insert(0, piece)
+    return straightened(found)
+
+
+def cubic(run):
+    """The cubic that leaves and arrives as a run of quadratics does and is nearest to it, and how far off it is"""
+    a, c, b = run[0]
+    if len(run) == 1:
+        return 0, (a, c and [tuple(p[k] + (c[k] - p[k]) * 2 / 3 for k in (0, 1)) for p in (a, b)], b)
+    b = run[-1][2]
+    points = [point(s, i / 8) for s in run for i in range(8)] + [b]
+    far = [0]
+    for p, q in zip(points, points[1:]):
+        far.append(far[-1] + math.dist(p, q))
+    ts = [f / far[-1] for f in far]
+    u, v = into(run[0]), tuple(-x for x in out_of(run[-1]))
+    off, controls = math.inf, None
+    for _ in range(12):
+        # The two lengths of the handles with the least squares, then the places on the curve nearest to the points
+        uu = uv = vv = pu = pv = 0
+        for p, t in zip(points, ts):
+            w = 1 - t
+            m, n = 3 * w * w * t, 3 * w * t * t
+            rest = [p[k] - a[k] * (w**3 + m) - b[k] * (n + t**3) for k in (0, 1)]
+            uu, uv, vv = uu + m * m, uv + m * n * (u[0] * v[0] + u[1] * v[1]), vv + n * n
+            pu, pv = pu + m * (u[0] * rest[0] + u[1] * rest[1]), pv + n * (v[0] * rest[0] + v[1] * rest[1])
+        d = uu * vv - uv * uv
+        if d < 1e-9:
+            break
+        l, m = (pu * vv - pv * uv) / d, (pv * uu - pu * uv) / d
+        if l <= 0 or m <= 0:
+            break
+        c = [tuple(a[k] + u[k] * l for k in (0, 1)), tuple(b[k] + v[k] * m for k in (0, 1))]
+        curve = (a, *c, b)
+        worst = max(math.dist(p, on_cubic(curve, t)[0]) for p, t in zip(points, ts))
+        if worst < off:
+            off, controls = worst, c
+        for i, p in enumerate(points[1:-1], 1):
+            q, along = on_cubic(curve, ts[i])
+            ts[i] = min(1, max(0, ts[i] - sum((q[k] - p[k]) * along[k] for k in (0, 1)) / sum(x * x for x in along)))
+    return off, (a, controls, b)
+
+
+def on_cubic(p, t):
+    """The point there and the way the curve goes"""
+    u = 1 - t
+    return (
+        tuple(u**3 * p[0][k] + 3 * u * u * t * p[1][k] + 3 * u * t * t * p[2][k] + t**3 * p[3][k] for k in (0, 1)),
+        tuple(3 * u * u * (p[1][k] - p[0][k]) + 6 * u * t * (p[2][k] - p[1][k]) + 3 * t * t * (p[3][k] - p[2][k]) for k in (0, 1)),
+    )
+
+
+def straightened(loop):
+    """In whole units, without the points a straight line passes through"""
+    whole = lambda p: (round(p[0]), round(p[1]))
+    loop = [(whole(a), c and [whole(p) for p in c], whole(b)) for a, c, b in loop]
+    for i in reversed(range(len(loop))):
+        (a, c, p), (_, d, b) = loop[i - 1], loop[i]
+        if len(loop) > 2 and not c and not d and abs((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])) < 1e-6 * math.dist(a, b) and math.dist(a, p) + math.dist(p, b) < math.dist(a, b) + 1e-6:
+            loop[i - 1] = (a, None, b)
+            loop.pop(i)
+    return loop
+
+
+def text(loop):
     out, x, y = "", 0, 0
-    for px, py, on in points:
-        out += f"{'L' if on else 'Q'}{px - x},{py - y}".replace(",-", "-")
-        x, y = px, py
+    for a, controls, _ in loop:
+        for kind, (px, py) in [("L", a), *(("C", c) for c in controls or [])]:
+            out += f"{kind}{px - x},{py - y}".replace(",-", "-")
+            x, y = px, py
     return out
 
 
@@ -200,26 +295,22 @@ def main():
         glyph = font["glyf"][name]
         loops = outlines(glyph, font["glyf"]) if glyph.numberOfContours else []
         own = f"u{code:04X}"
-        widths[own] = (font["hmtx"][name][0], min((p[0] for loop in loops for p in loop), default=0))
+        widths[own] = (font["hmtx"][name][0], min((s[0][0] for loop in loops for s in loop), default=0))
         table[chr(code)] = [widths[own][0], *map(text, loops)]
-        pen = TTGlyphPen(None)
+        pen = T2CharStringPen(widths[own][0], None)
         for loop in loops:
-            pen.moveTo(loop[0][:2])
-            held = []
-            for x, y, on in [*loop[1:], loop[0]]:
-                held.append((x, y))
-                if on:
-                    pen.qCurveTo(*held) if len(held) > 1 else pen.lineTo(held[0])
-                    held = []
+            pen.moveTo(loop[0][0])
+            for _, controls, end in loop:
+                pen.curveTo(*controls, end) if controls else pen.lineTo(end)
             pen.closePath()
-        drawn[own] = pen.glyph()
+        drawn[own] = pen.getCharString()
     (ROOT / "src/lib/sandbox/bpy-letters.json").write_text(json.dumps(table, ensure_ascii=False, separators=(",", ":")) + "\n")
 
-    empty = TTGlyphPen(None).glyph()
-    build = FontBuilder(2048, isTTF=True)
+    empty = T2CharStringPen(1024, None)
+    build = FontBuilder(2048, isTTF=False)
     build.setupGlyphOrder([".notdef", *drawn])
     build.setupCharacterMap({int(n[1:], 16): n for n in drawn})
-    build.setupGlyf({".notdef": empty, **drawn})
+    build.setupCFF("InterOutlines", {}, {".notdef": empty.getCharString(), **drawn}, {})
     build.setupHorizontalMetrics({".notdef": (1024, 0), **widths})
     build.setupHorizontalHeader(ascent=ASCENT, descent=DESCENT)
     build.setupNameTable({
@@ -235,7 +326,7 @@ def main():
     build.font["head"].created = build.font["head"].modified = 3500000000
     build.font["head"].xMin, build.font["head"].xMax = 0, 2048
     build.font["head"].yMin, build.font["head"].yMax = DESCENT, ASCENT
-    build.font.save(Path(__file__).with_name("inter.ttf"))
+    build.font.save(Path(__file__).with_name("inter.otf"))
     print(f"{len(table)} characters")
 
 

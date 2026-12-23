@@ -96,6 +96,7 @@ export function written(script: string): string[] {
 /** What a survey's script may do in Blender: no network, and files written only to the temporary folders */
 const SANDBOX = '(version 1)(allow default)(deny network*)(deny file-write*)(allow file-write* (subpath "/private/tmp") (subpath "/private/var/folders") (subpath "/dev"))';
 const CACHE = 'tmp/bpy-diff/blender';
+const INTER = resolve('scripts/bpy-diff/inter.otf');
 
 /**
  * Runs a script in real Blender, headless, with nothing rendered; looks for the files at paths. Blender's side does
@@ -103,7 +104,8 @@ const CACHE = 'tmp/bpy-diff/blender';
  * this bpy has, for the scripts with text to load
  */
 export function runBlender(paths: string[], file: string): Run {
-  const key = createHash('sha256').update(JSON.stringify([BLENDER, paths, readFileSync(file, 'utf8')])).digest('hex').slice(0, 24);
+  const script = readFileSync(file, 'utf8');
+  const key = createHash('sha256').update(JSON.stringify([BLENDER, paths, script, ...(script.includes('INTER') ? [readFileSync(INTER, 'base64')] : [])])).digest('hex').slice(0, 24);
   const kept = join(CACHE, `${key}.json`);
   if (!process.env.BPY_DIFF_FRESH && existsSync(kept)) {
     const run: unknown = JSON.parse(readFileSync(kept, 'utf8'));
@@ -113,7 +115,7 @@ export function runBlender(paths: string[], file: string): Run {
   for (const p of paths) rmSync(p, { force: true });
   const args = ['-b', '--factory-startup', '--python-exit-code', '1', '--python', file];
   const [cmd, all] = process.platform === 'darwin' ? ['/usr/bin/sandbox-exec', ['-p', SANDBOX, BLENDER, ...args]] : [BLENDER, args];
-  const r = spawnSync(cmd, all, { encoding: 'utf8', timeout: 600_000, env: { ...process.env, INTER: resolve('scripts/bpy-diff/inter.ttf') } });
+  const r = spawnSync(cmd, all, { encoding: 'utf8', timeout: 600_000, env: { ...process.env, INTER } });
   const files = new Map<string, Uint8Array>();
   for (const p of paths) if (existsSync(p)) files.set(p, readFileSync(p));
   const err = r.status === 0 ? undefined : (r.stderr + r.stdout).split('\n').filter((l) => /^\w+(Error|Exception): /.test(l)).slice(-1)[0] ?? `exit ${r.status}`;

@@ -58,6 +58,9 @@ def _object(v):
         return _struct(r["h"], t, r.get("i"), r.get("j"), r)
     if "$m" in v:
         return _math(v)
+    if "$f" in v:
+        f = v["$f"]
+        return list(map(float, f)) if type(f) is list else float(f)
     return v
 
 
@@ -90,7 +93,7 @@ def _math(v):
         return Color._new(v["v"], owner)
     if kind == "Matrix":
         return Matrix._new(v["v"], owner)
-    return bpy_prop_array(v["v"], owner)
+    return bpy_prop_array(map(float, v["v"]) if kind == "Floats" else v["v"], owner)
 
 
 _encode = json.JSONEncoder(default=_plain).encode
@@ -227,16 +230,16 @@ class _Method:
         return call("call", self._r, self._name, list(args), kw)
 
 
-def _check_keys(v):
-    """Custom properties have only strings for keys, in the dicts they hold too"""
+def _custom(v):
+    """A custom property for the core, its floats marked: only strings are keys, and a list with a float has only floats"""
     if isinstance(v, dict):
-        for k, x in v.items():
+        for k in v:
             if not isinstance(k, str):
                 raise KeyError(f"invalid id-property key, expected a string, not a {type(k).__name__}")
-            _check_keys(x)
-    elif isinstance(v, (list, tuple)):
-        for x in v:
-            _check_keys(x)
+        return {k: _custom(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return {"$f": v} if any(type(x) is float for x in v) else [_custom(x) for x in v]
+    return {"$f": v} if type(v) is float else v
 
 
 class ID(bpy_struct):
@@ -247,8 +250,7 @@ class ID(bpy_struct):
         return call("call", self._r, "prop_get", [key], {})
 
     def __setitem__(self, key, value):
-        _check_keys({key: value})
-        call("call", self._r, "prop_set", [key, value], {})
+        call("call", self._r, "prop_set", [key, _custom({key: value})[key]], {})
 
     def __delitem__(self, key):
         call("call", self._r, "prop_del", [key], {})

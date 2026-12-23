@@ -60,6 +60,10 @@ export const sequence = (v: unknown, n: number, what: string): unknown[] => {
   if (v.length !== n) throw new BpyError('ValueError', `${what} sequences of dimension 0 should contain ${n} items, not ${v.length}`);
   return v;
 };
+/** A float on its way to Python, which JSON would make an int when it is whole; or a list of them */
+export const decimal = (v: unknown): unknown => (Array.isArray(v) || (typeof v === 'number' && Number.isInteger(v)) ? { $f: v } : v);
+/** A value without those marks, in what it holds too */
+export const plain = (v: unknown): unknown => (Array.isArray(v) ? v.map(plain) : !isRecord(v) ? v : '$f' in v ? v.$f : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, plain(x)])));
 /** So many 32-bit floats */
 export const floats = (v: unknown, n: number, what: string): number[] =>
   sequence(v, n, what).map((x) => {

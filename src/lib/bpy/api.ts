@@ -6,18 +6,18 @@ import { animator } from './animation';
 import { BMEdge, BMesh, BMFace, BMVert, type BMElem } from './bmesh';
 import type { MeshData } from './mesh';
 import { runBmeshOp, runOperator } from './operators';
-import { isBlenderType, missing, missingOp } from './rna';
+import { isBlenderType, isFloat, missing, missingOp } from './rna';
 import { sceneSummary } from './roundtrip';
 import { Armature, BpyError, ID, ID_TYPES, isIdKind, Obj, unsupported, type Blend } from './scene';
 import { factorySettings } from './startup';
 import { structs, type List, type Place, type Struct } from './structs';
 import { TriTree } from './tri-tree';
-import { ASSIGN, isRecord, pointer, refOf, str, type Ref } from './values';
+import { ASSIGN, decimal, isRecord, pointer, refOf, str, type Ref } from './values';
 
 /** A vector, matrix or array property: Python writes it back through its owner when it changes */
 interface MathValue {
-  $m: 'Vector' | 'Euler' | 'Color' | 'Quaternion' | 'Matrix' | 'Array';
-  /** An Array may hold booleans, as a bool array setting does */
+  $m: 'Vector' | 'Euler' | 'Color' | 'Quaternion' | 'Matrix' | 'Floats' | 'Array';
+  /** An Array holds whole numbers or booleans */
   v: number[] | number[][] | boolean[];
   o?: [Ref, string];
   order?: string;
@@ -154,7 +154,8 @@ export class Session {
     const target = this.resolve(ref);
     const prop = this.struct(ref).props?.[name];
     if (!prop) throw this.missing(ref, target, name);
-    return prop.get(target, this.place(ref, target, name));
+    const v = prop.get(target, this.place(ref, target, name));
+    return typeof v === 'number' && isFloat(ref.t, name) ? decimal(v) : v;
   }
   private set(ref: Ref, name: string, v: unknown, float: boolean): void {
     const target = this.resolve(ref);
@@ -227,7 +228,8 @@ export class Session {
       default: {
         const run = this.listOp(ref, name, op, list);
         this.touch();
-        return run(a, raw);
+        const v = run(a, raw);
+        return op === 'foreach_get' && isFloat('', String(a[0])) ? decimal(v) : v;
       }
     }
   }

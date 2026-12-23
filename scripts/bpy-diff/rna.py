@@ -75,9 +75,15 @@ def base_of(name):
     return rna.base.identifier if rna and rna.base else ""
 
 
+# The properties that are floats, and those of the same name that are whole numbers
+numbers = [(name, p.identifier, p.type) for name in types if hasattr(bpy.types, name) for p in getattr(bpy.types, name).bl_rna.properties if p.type in ("FLOAT", "INT")]
+floats = {p for _, p, kind in numbers if kind == "FLOAT"}
+
 modifiers = bpy.types.Modifier.bl_rna.properties["type"].enum_items
 data = {
     "types": types,
+    "floats": words(floats),
+    "ints": words(f"{name}.{p}" for name, p, kind in numbers if kind == "INT" and p in floats),
     "classes": words(n for n in dir(bpy.types) if not INTERFACE.search(n) and base_of(n) in ("ID", "Modifier", "Constraint", "Light", "Texture", "NodeTree", "Curve")),
     "modifiers": words(m.identifier for m in modifiers if not m.identifier.startswith("GREASE_PENCIL") and m.identifier != "LINEART"),
     "ops": {m: words(n for n in dir(getattr(bpy.ops, m)) if not n.startswith("_")) for m in OPS},

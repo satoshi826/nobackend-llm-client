@@ -13,7 +13,7 @@ import { animationsJson, DEFAULT_ANIMATION, type AnimationOptions, type Trs } fr
 import { arr } from './gltfread';
 import { DEFAULT_SKIN, influences, Rig, rigOf, TO_GLTF, type SkinOptions } from './gltf-skin';
 import { materialJson, namesUvs, Textures, usedColors } from './gltf-material';
-import { toBase64 } from './values';
+import { plain, toBase64 } from './values';
 import { Armature, Camera, Curve, Light, type Material, Mesh, type Blend, type Obj } from './scene';
 
 export interface ExportOptions {
@@ -81,7 +81,7 @@ function extrasOf(props: Map<string, unknown>): Json | undefined {
   const out: Json = {};
   for (const [k, v] of props) {
     if (k.startsWith('_') || k === 'cycles') continue;
-    out[k] = v;
+    out[k] = plain(v);
   }
   return Object.keys(out).length ? out : undefined;
 }

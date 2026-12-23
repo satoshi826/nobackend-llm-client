@@ -20,7 +20,7 @@ import {
 import { assignAction, bagOf, checkPath, curvesOf, ensureCurves, frameRange, insertKey, INTERPOLATIONS, keyedPath, newSlot, sampler, settle, slotOf } from './animation';
 import { calcHandles } from './spline';
 import { checkText } from './text';
-import { argument, ASSIGN, bool, enumOf, floats, fromBase64, int, isRecord, matrix, num, pointer, pyType, refOf, sequence, str, toBase64, vec3, vec4, type Ref } from './values';
+import { argument, ASSIGN, bool, decimal, enumOf, floats, fromBase64, int, isRecord, matrix, num, pointer, pyType, refOf, sequence, str, toBase64, vec3, vec4, type Ref } from './values';
 
 /** Which item of its object a reference names (0 when it names the object itself), and the reference as it came */
 export interface Place {
@@ -172,7 +172,7 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
 
   // Values bound to their property: changing one in Python writes it back
   const color = <K extends string>(key: K, n: number): Prop<Record<K, number[]>> => ({
-    get: (o, p) => s.math(n === 3 ? 'Color' : 'Array', o[key], [p.ref, p.name]),
+    get: (o, p) => s.math(n === 3 ? 'Color' : 'Floats', o[key], [p.ref, p.name]),
     set: (o, v) => (o[key] = floats(v, n, ASSIGN))
   });
   const vector = <K extends string>(key: K): Prop<Record<K, Vec3>> => ({
@@ -198,7 +198,7 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
       set: (o, v) => (o.rotationQuaternion = vec4(v, ASSIGN))
     },
     rotation_axis_angle: {
-      get: (o, p) => s.math('Array', o.rotationAxisAngle, [p.ref, p.name]),
+      get: (o, p) => s.math('Floats', o.rotationAxisAngle, [p.ref, p.name]),
       set: (o, v) => (o.rotationAxisAngle = vec4(v, ASSIGN))
     },
     rotation_mode: choice('rotationMode', ['QUATERNION', 'XYZ', 'XZY', 'YXZ', 'YZX', 'ZXY', 'ZYX', 'AXIS_ANGLE'])
@@ -218,7 +218,7 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
   });
 
   const attributeColor = (srgb: boolean): Prop<Mesh> => ({
-    get: (o, p) => s.math('Array', (o.data.colors[p.j]?.v.slice(p.i * 4, p.i * 4 + 4) ?? []).map((x, i) => (srgb && i < 3 ? f32(toSrgb(x)) : x)), [p.ref, p.name]),
+    get: (o, p) => s.math('Floats', (o.data.colors[p.j]?.v.slice(p.i * 4, p.i * 4 + 4) ?? []).map((x, i) => (srgb && i < 3 ? f32(toSrgb(x)) : x)), [p.ref, p.name]),
     set: (o, v, p) => {
       const c = o.data.colors[p.j];
       if (c) keptColor(c.type, floats(v, 4, ASSIGN), srgb).forEach((x, i) => (c.v[p.i * 4 + i] = x));
@@ -933,7 +933,7 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
         weight: (o, a, kw, p) => {
           const w = groupAt(o, p.i).w[int(a[0] ?? kw.index, 'index')] ?? -1;
           if (w < 0) throw new BpyError('RuntimeError', 'Error: Vertex not in group');
-          return w;
+          return decimal(w);
         },
         add: (o, a, kw, p) => {
           const { w } = groupAt(o, p.i);
@@ -1210,7 +1210,7 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
     MeshSkinVertex: {
       props: {
         radius: {
-          get: (o, p) => s.math('Array', o.data.skin?.[p.i]?.radius ?? [0, 0], [p.ref, p.name]),
+          get: (o, p) => s.math('Floats', o.data.skin?.[p.i]?.radius ?? [0, 0], [p.ref, p.name]),
           set: (o, v, p) => {
             const x = o.data.skin?.[p.i];
             if (x) x.radius = skinRadius(floats(v, 2, ASSIGN));
@@ -1699,7 +1699,7 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
             if (k?.d === undefined) throw missing(socketType(k), p.name);
             const v = p.j === 1 ? o.outputValue(k.id) : o.inputs.get(k.id);
             if (v === undefined) throw missing(socketType(k), p.name);
-            return Array.isArray(v) ? s.math(v.length === 3 && k.t !== 'RGBA' ? 'Vector' : 'Array', v, [p.ref, p.name]) : v;
+            return Array.isArray(v) ? s.math(v.length === 3 && k.t !== 'RGBA' ? 'Vector' : 'Floats', v, [p.ref, p.name]) : k.t === 'INT' ? v : decimal(v);
           },
           set: (o, v, p) => {
             const k = socket(o, p);
@@ -1775,7 +1775,7 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
           }
         },
         color: {
-          get: (o, p) => s.math('Array', o.ramp?.stops[p.i]?.color ?? [0, 0, 0, 1], [p.ref, p.name]),
+          get: (o, p) => s.math('Floats', o.ramp?.stops[p.i]?.color ?? [0, 0, 0, 1], [p.ref, p.name]),
           set: (o, v, p) => {
             const stop = o.ramp?.stops[p.i];
             if (stop) stop.color = floats(v, 4, ASSIGN);
@@ -2127,7 +2127,7 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
           c.fromMesh(o.toMesh());
           return s.ref(c, 'BMesh');
         },
-        calc_volume: (o, a, kw) => bmVolume(o, bool(a[0] ?? kw.signed ?? false, 'signed')),
+        calc_volume: (o, a, kw) => decimal(bmVolume(o, bool(a[0] ?? kw.signed ?? false, 'signed'))),
         // The sequences bm.verts, bm.edges and bm.faces, named by the first argument
         seq_new: (o, a) => {
           const seq = str(a[0], 'seq');
@@ -2192,7 +2192,7 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
       methods: {
         link_faces: (o) => elems(o.bm.facesOfEdge(o)),
         other_vert: (o, a) => (a[0] === o.v1 ? s.elem(o.v2) : a[0] === o.v2 ? s.elem(o.v1) : null),
-        calc_length: (o) => length(sub(o.v1.co, o.v2.co))
+        calc_length: (o) => decimal(length(sub(o.v1.co, o.v2.co)))
       }
     } satisfies Struct<BMEdge>,
 
@@ -2218,7 +2218,7 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
               return f32((Math.min(...xs) + Math.max(...xs)) / 2);
             })
           ),
-        calc_area: (o) => faceArea(o),
+        calc_area: (o) => decimal(faceArea(o)),
         normal_update: (o) => {
           o.normal = o.bm.calcNormal(o);
         },
@@ -2459,7 +2459,7 @@ function nodeSettings(s: Session): Props<ShaderNode> {
         get: (o) => {
           if (!o.props.has(k)) throw missing(o.idname, k);
           const v = o.props.get(k);
-          return v instanceof ID ? s.id(v) : typeof v === 'number' || typeof v === 'string' || typeof v === 'boolean' ? v : null;
+          return v instanceof ID ? s.id(v) : typeof v === 'number' ? (o.kind.props[k]?.t === 'int' ? v : decimal(v)) : typeof v === 'string' || typeof v === 'boolean' ? v : null;
         },
         set: (o, v, { what }) => {
           const p = o.kind.props[k];
@@ -2513,8 +2513,8 @@ function modifierProps(s: Session, type: string): Props<Modifier> {
       get: (o, { ref }) => {
         const v = o.settings.get(k);
         if (v instanceof ID) return s.id(v);
-        if (!Array.isArray(v) || p.flag) return v;
-        return s.math(p.t === 'float' && v.length === 3 ? 'Vector' : 'Array', p.t === 'bool' ? v.map((x) => x === true) : v.map(Number), [ref, k]);
+        if (!Array.isArray(v) || p.flag) return p.t === 'float' ? decimal(v) : v;
+        return s.math(p.t !== 'float' ? 'Array' : v.length === 3 ? 'Vector' : 'Floats', p.t === 'bool' ? v.map((x) => x === true) : v.map(Number), [ref, k]);
       },
       set: (o, raw, { what, float: isFloat }) => {
         const v = modifierValue(p, raw, what, isFloat);

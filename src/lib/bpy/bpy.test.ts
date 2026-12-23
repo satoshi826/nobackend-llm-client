@@ -558,6 +558,26 @@ result += [cast(*down)[1][2] > 3, error(lambda: o.ray_cast((0, 0, 1))), error(la
     ]);
   });
 
+  test('a whole float comes back as a float, in custom properties of an opened file too', () => {
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings()
+bpy.ops.mesh.primitive_cube_add(size=2)
+o = bpy.context.object
+o.name = "Box"
+o["one"] = 1.0
+o["count"] = 1
+o["sizes"] = [1.0, 2.5]
+o["both"] = {"a": 2.0, "b": 2}
+o.keyframe_insert("location", frame=1)
+bpy.ops.wm.save_as_mainfile(filepath="/tmp/whole.blend")
+bpy.ops.wm.open_mainfile(filepath="/tmp/whole.blend")
+o = bpy.data.objects["Box"]
+co = [0] * 24
+o.data.vertices.foreach_get("co", co)
+result = str([o["one"], o["count"], o["sizes"], o["both"], bpy.data.lights["Light"].energy, o.data.polygons[0].area, co[0], o.data.polygons[0].index, bpy.context.scene.frame_start, bpy.context.scene.frame_float])`);
+    expect(r).toBe("[1.0, 1, [1.0, 2.5], {'a': 2.0, 'b': 2}, 1000.0, 4.0, -1.0, 0, 1, 1.0]");
+  });
+
   test('Decimate leaves a closed surface with the share of triangles asked for', () => {
     const r = run(`import bpy, bmesh
 bpy.ops.wm.read_factory_settings(use_empty=True)

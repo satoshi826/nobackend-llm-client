@@ -58,11 +58,11 @@ export function polygonCenter(vs: Vec3[]): Vec3 {
 export const identity = (): Mat4 => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 
 export function mul(a: Mat4, b: Mat4): Mat4 {
-  const m = Array.from({ length: 16 }, () => 0);
-  for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) {
-    let s = 0;
-    for (let k = 0; k < 4; k++) s += at(a, r * 4 + k) * at(b, k * 4 + c);
-    m[r * 4 + c] = s;
+  const m: Mat4 = [];
+  for (let r = 0; r < 16; r += 4) {
+    const [x, y, z, w] = [a[r] ?? 0, a[r + 1] ?? 0, a[r + 2] ?? 0, a[r + 3] ?? 0];
+    // From 0, so that no element is -0
+    for (let c = 0; c < 4; c++) m.push(0 + x * (b[c] ?? 0) + y * (b[4 + c] ?? 0) + z * (b[8 + c] ?? 0) + w * (b[12 + c] ?? 0));
   }
   return m;
 }
@@ -216,7 +216,7 @@ function normalizedColumns(m: Mat4): Mat4 {
 /** The inverse of a matrix; a matrix with no inverse gives the identity's zero-safe answer (inverted_safe) */
 export function invert(m: Mat4): Mat4 {
   const inv = Array.from({ length: 16 }, () => 0);
-  const a = (i: number) => at(m, i);
+  const a = (i: number) => m[i] ?? 0;
   inv[0] = a(5) * a(10) * a(15) - a(5) * a(11) * a(14) - a(9) * a(6) * a(15) + a(9) * a(7) * a(14) + a(13) * a(6) * a(11) - a(13) * a(7) * a(10);
   inv[4] = -a(4) * a(10) * a(15) + a(4) * a(11) * a(14) + a(8) * a(6) * a(15) - a(8) * a(7) * a(14) - a(12) * a(6) * a(11) + a(12) * a(7) * a(10);
   inv[8] = a(4) * a(9) * a(15) - a(4) * a(11) * a(13) - a(8) * a(5) * a(15) + a(8) * a(7) * a(13) + a(12) * a(5) * a(11) - a(12) * a(7) * a(9);

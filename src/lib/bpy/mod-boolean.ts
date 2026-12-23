@@ -188,7 +188,7 @@ function fromManifold(m: ManifoldMesh, sources: Source[], self: MeshData, simple
   const kept = new Map(order.map((v, i) => [v, i]));
   out.co = order.flatMap((v) => out.vert(v));
   for (const { src, f, faces } of parts) {
-    const cut = triangulate(src.me, f);
+    const uvAt = uvsOf(src.me, triangulate(src.me, f));
     const material = src.me.materialIndex[f] ?? 0;
     for (const face of faces) {
       const vs = face.map((v) => kept.get(v) ?? 0);
@@ -199,7 +199,7 @@ function fromManifold(m: ManifoldMesh, sources: Source[], self: MeshData, simple
       out.materialIndex.push(src.materials.get(material) ?? material);
       out.uvLayers.forEach((l) => {
         const sl = src.me.uvLayers.find((x) => x.name === l.name);
-        for (const v of vs) l.uv.push(...(sl ? uvAt(src.me, cut, sl.uv, out.vert(v)) : [0, 0]));
+        for (const v of vs) l.uv.push(...(sl ? uvAt(sl.uv, out.vert(v)) : [0, 0]));
       });
     }
   }
@@ -283,26 +283,33 @@ function joinTriangles(tris: number[], tv: (t: number, i: number) => number, len
   });
 }
 
-/** A point's UV in a source face, given as its triangles: interpolated in the triangle nearest to it */
-function uvAt(me: MeshData, t: number[], uv: number[], p: Vec3): [number, number] {
-  let best: [number, number] = [0, 0];
-  let bestD = Infinity;
-  for (let i = 0; i < t.length; i += 3) {
-    const ls = [at(t, i), at(t, i + 1), at(t, i + 2)];
-    const [A, B, C] = ls.map((l) => me.vert(at(me.loopVert, l)));
-    if (!A || !B || !C) continue;
+/** The UV at a point of a source face, given as its triangles: interpolated in the triangle nearest to it */
+function uvsOf(me: MeshData, tris: number[]): (uv: number[], p: Vec3) => [number, number] {
+  const cut = Array.from({ length: tris.length / 3 }, (_, i) => {
+    const ls = tris.slice(i * 3, i * 3 + 3);
+    const [A = [0, 0, 0], B = [0, 0, 0], C = [0, 0, 0]] = ls.map((l) => me.vert(at(me.loopVert, l)));
     const n = cross(sub(B, A), sub(C, A));
-    const nn = dot(n, n);
-    if (nn < 1e-20) continue;
-    const w0 = dot(cross(sub(B, p), sub(C, p)), n) / nn;
-    const w1 = dot(cross(sub(C, p), sub(A, p)), n) / nn;
-    const w2 = 1 - w0 - w1;
-    const d = Math.max(0, -w0, -w1, -w2) + Math.abs(dot(sub(p, A), normalize(n)));
-    if (d < bestD) {
-      bestD = d;
-      const u = (k: number, c: number) => at(uv, at(ls, k) * 2 + c);
-      best = [f32(w0 * u(0, 0) + w1 * u(1, 0) + w2 * u(2, 0)), f32(w0 * u(0, 1) + w1 * u(1, 1) + w2 * u(2, 1))];
+    return { ls, A, B, C, n, nn: dot(n, n), unit: normalize(n) };
+  }).filter((t) => t.nn >= 1e-20);
+  return (uv, p) => {
+    let best: [number, number] = [0, 0];
+    let bestD = Infinity;
+    for (const { ls, A, B, C, n, nn, unit } of cut) {
+      const [ax, ay, az] = [A[0] - p[0], A[1] - p[1], A[2] - p[2]];
+      const away = Math.abs(-ax * unit[0] + -ay * unit[1] + -az * unit[2]);
+      if (away >= bestD) continue;
+      const [bx, by, bz] = [B[0] - p[0], B[1] - p[1], B[2] - p[2]];
+      const [cx, cy, cz] = [C[0] - p[0], C[1] - p[1], C[2] - p[2]];
+      const w0 = ((by * cz - bz * cy) * n[0] + (bz * cx - bx * cz) * n[1] + (bx * cy - by * cx) * n[2]) / nn;
+      const w1 = ((cy * az - cz * ay) * n[0] + (cz * ax - cx * az) * n[1] + (cx * ay - cy * ax) * n[2]) / nn;
+      const w2 = 1 - w0 - w1;
+      const d = Math.max(0, -w0, -w1, -w2) + away;
+      if (d < bestD) {
+        bestD = d;
+        const u = (k: number, c: number) => at(uv, at(ls, k) * 2 + c);
+        best = [f32(w0 * u(0, 0) + w1 * u(1, 0) + w2 * u(2, 0)), f32(w0 * u(0, 1) + w1 * u(1, 1) + w2 * u(2, 1))];
+      }
     }
-  }
-  return best;
+    return best;
+  };
 }

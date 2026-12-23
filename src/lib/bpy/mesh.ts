@@ -330,8 +330,9 @@ export class MeshData {
   /** Mesh.transform(matrix): every vertex moved by the matrix */
   transform(m: Mat4): void {
     for (let v = 0; v < this.vertCount; v++) this.setVert(v, transformPoint(m, this.vert(v)));
+    const turn = normalMatrix(m);
     for (let l = 0; l * 3 < this.customNormals.length; l++) {
-      const n = transformNormal(m, [at(this.customNormals, l * 3), at(this.customNormals, l * 3 + 1), at(this.customNormals, l * 3 + 2)]);
+      const n = normalize(transformDir(turn, [at(this.customNormals, l * 3), at(this.customNormals, l * 3 + 1), at(this.customNormals, l * 3 + 2)]));
       for (let i = 0; i < 3; i++) this.customNormals[l * 3 + i] = f32(at(n, i));
     }
   }
@@ -391,7 +392,7 @@ export class MeshData {
       this.co.push(f32(p[0]), f32(p[1]), f32(p[2]));
     }
     for (let e = 0; e < other.edges.length; e++) this.edges.push(at(other.edges, e) + base);
-    this.sharpEdge = this.sharpEdge.concat(other.sharpEdge);
+    for (const x of other.sharpEdge) this.sharpEdge.push(x);
     for (let f = 0; f < other.faceCount; f++) {
       this.loopStart.push(at(other.loopStart, f) + loopBase);
       this.loopTotal.push(at(other.loopTotal, f));
@@ -407,7 +408,3 @@ export class MeshData {
     }
   }
 }
-
-/** Moves a direction by the normal matrix of a transform */
-export const transformNormal = (m: Mat4, n: Vec3): Vec3 => normalize(transformDir(normalMatrix(m), n));
-

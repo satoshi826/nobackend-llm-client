@@ -32,7 +32,7 @@ export function subdivideEdges(bm: BMesh, edges: BMEdge[], cuts: number, gridFil
     return from === start ? mid : [...mid].reverse();
   };
   // Of what the patterns make, Blender gives back the edges of two cut edges and what a grid fill makes
-  const made = new Set<BMEdge | BMFace>();
+  const made: Made = new Set();
   // From the last face to the first, as Blender takes them
   for (const { corners, cut } of plans.reverse()) {
     const n = corners.length;
@@ -52,10 +52,8 @@ export function subdivideEdges(bm: BMesh, edges: BMEdge[], cuts: number, gridFil
       for (let i = half - 1; i >= 0; i--) joinTo(bm, c[i], b[cuts - 1 - i]);
       for (let i = 0; i <= Math.floor(cuts / 2) && i < cuts; i++) joinTo(bm, a[i], c[cuts - 1 - i]);
     } else if (gridFill && count === n && n < 5) {
-      const before = new Set<BMEdge | BMFace>([...bm.edges.all, ...bm.faces.all]);
-      if (n === 4) fillQuad(bm, ring, cuts);
-      else fillTriangle(bm, corners, ring, cuts);
-      for (const x of [...bm.edges.all, ...bm.faces.all]) if (!before.has(x)) made.add(x);
+      if (n === 4) fillQuad(bm, ring, cuts, made);
+      else fillTriangle(bm, corners, ring, cuts, made);
     }
   }
   const verts = bm.verts.all.filter((v) => !wasVert.has(v));
@@ -68,28 +66,31 @@ export function subdivideEdges(bm: BMesh, edges: BMEdge[], cuts: number, gridFil
   };
 }
 
+/** Elements the cuts make, to which what a function makes is added */
+type Made = Set<BMEdge | BMFace>;
+
 /** The grid of a quad with all its edges cut: lines from the first edge to the third, then what joins them */
-function fillQuad(bm: BMesh, [bottom = [], right = [], top = [], left = []]: BMVert[][], cuts: number): void {
-  const lines = bottom.map((v, i) => cutBetween(bm, v, top[cuts - 1 - i], cuts));
+function fillQuad(bm: BMesh, [bottom = [], right = [], top = [], left = []]: BMVert[][], cuts: number, made: Made): void {
+  const lines = bottom.map((v, i) => cutBetween(bm, v, top[cuts - 1 - i], cuts, made));
   let before = [...left].reverse();
   for (const line of [...lines, right]) {
-    line.forEach((v, j) => joinTo(bm, v, before[j]));
+    line.forEach((v, j) => joinTo(bm, v, before[j], made));
     before = line;
   }
 }
 
 /** The grid of a triangle with all its edges cut: rows from the third corner down to the first edge, then what joins them */
-function fillTriangle(bm: BMesh, [a, b]: BMVert[], [base = [], right = [], left = []]: BMVert[][], cuts: number): void {
+function fillTriangle(bm: BMesh, [a, b]: BMVert[], [base = [], right = [], left = []]: BMVert[][], cuts: number, made: Made): void {
   const rows = left.map((v, i) => {
     const end = right[cuts - 1 - i];
-    return end ? [v, ...cutBetween(bm, v, end, i), end] : [];
+    return end ? [v, ...cutBetween(bm, v, end, i, made), end] : [];
   });
   if (a && b) rows.push([a, ...base, b]);
   rows.forEach((row, r) => {
     const next = rows[r + 1];
     for (let k = 0; next && k <= r; k++) {
-      joinTo(bm, row[k], next[k + 1]);
-      joinTo(bm, row[k + 1], next[k + 1]);
+      joinTo(bm, row[k], next[k + 1], made);
+      joinTo(bm, row[k + 1], next[k + 1], made);
     }
   });
 }
@@ -127,7 +128,7 @@ function cutEdge(bm: BMesh, e: BMEdge, cuts: number): { verts: BMVert[]; parts: 
 }
 
 /** Joins two vertices of a face with an edge: the face keeps what runs from the first to the second */
-function joinTo(bm: BMesh, a: BMVert | undefined, b: BMVert | undefined): BMEdge | undefined {
+function joinTo(bm: BMesh, a: BMVert | undefined, b: BMVert | undefined, made?: Made): BMEdge | undefined {
   const f = a && b && a.faces.find((x) => x.verts.includes(b));
   if (!f) return undefined;
   const { verts, uv } = f;
@@ -147,7 +148,8 @@ function joinTo(bm: BMesh, a: BMVert | undefined, b: BMVert | undefined): BMEdge
   const keep = run(a, b);
   const rest = run(b, a);
   if (keep.length < 3 || rest.length < 3) return undefined;
-  const e = bm.newEdge(a, b, false);
+  const known = bm.edgeBetween(a, b);
+  const e = known ?? bm.newEdge(a, b);
   const g = bm.newFace(rest.flatMap((k) => verts[k] ?? []), false, true);
   g.smooth = f.smooth;
   g.materialIndex = f.materialIndex;
@@ -155,11 +157,16 @@ function joinTo(bm: BMesh, a: BMVert | undefined, b: BMVert | undefined): BMEdge
   corners(g, rest);
   bm.setFaceVerts(f, keep.flatMap((k) => verts[k] ?? []));
   corners(f, keep);
+  if (!known) made?.add(e);
+  made?.add(g);
   return e;
 }
 
 /** Joins two vertices and cuts the edge between them: the vertices made, from the first to the second */
-function cutBetween(bm: BMesh, a: BMVert, b: BMVert | undefined, cuts: number): BMVert[] {
-  const e = joinTo(bm, a, b);
-  return e && cuts > 0 ? cutEdge(bm, e, cuts).verts : [];
+function cutBetween(bm: BMesh, a: BMVert, b: BMVert | undefined, cuts: number, made: Made): BMVert[] {
+  const e = joinTo(bm, a, b, made);
+  if (!e || cuts < 1) return [];
+  const { verts, parts } = cutEdge(bm, e, cuts);
+  for (const part of parts) if (part !== e) made.add(part);
+  return verts;
 }

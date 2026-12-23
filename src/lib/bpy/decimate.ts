@@ -96,7 +96,8 @@ function collapsed(co: Vec3[], triangles: Triangle[], want: number, me: MeshData
   const ages = co.map(() => 0);
   const heap = new Heap();
   const offer = (a: number, b: number): void => {
-    const q = Float64Array.from(quadrics[a] ?? [], (x, i) => x + (quadrics[b]?.[i] ?? 0));
+    const q = new Float64Array(10);
+    for (const v of [a, b]) for (let i = 0; i < 10; i++) q[i] = (q[i] ?? 0) + (quadrics[v]?.[i] ?? 0);
     const [from, to] = [p(a), p(b)];
     const best = lowest(q);
     // Where the planes say too little, a place far off the edge can be as good: it stays near

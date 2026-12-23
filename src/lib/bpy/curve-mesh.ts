@@ -5,7 +5,7 @@ import { type Vec3 } from './math';
 import { MeshData } from './mesh';
 import { outlineMesh } from './outline';
 import { TextCurve, unsupported, type Curve } from './scene';
-import { samples } from './spline';
+import { distinct, samples } from './spline';
 import { letters } from './text';
 
 type Quat = [number, number, number, number];
@@ -19,9 +19,10 @@ export function curveToMesh(c: Curve): MeshData {
   if (c.offset !== 0) throw unsupported('offset on a 3D curve', "Use dimensions = '2D', or move the points.");
   if (c.extrude !== 0) throw unsupported('curve.extrude', 'Use bevel_depth for a round tube, or build the shape as a mesh.');
   for (const s of c.splines) {
-    const { pts, first, last } = samples(s);
-    if (pts.length < 2) continue;
     const cyclic = s.useCyclicU;
+    const { pts: all, first, last } = samples(s);
+    const pts = c.bevelDepth > 0 ? distinct(all, cyclic) : all;
+    if (pts.length < 2) continue;
     const base = me.vertCount;
     if (c.bevelDepth <= 0) {
       for (const p of pts) me.co.push(...p.co);
@@ -81,15 +82,14 @@ export function curveToMesh(c: Curve): MeshData {
     };
     let v = base;
     if (c.useFillCaps && !cyclic) {
-      const capUv = (k: number) => [k / (nr - 1), 0];
+      const cap = (first: number, tri: number[]) => face(tri.map((k) => first + k), tri.flatMap((k) => [k / (nr - 1), 0]));
       const end = v;
       for (const p of at2(rings, n - 1)) me.co.push(...p);
       const start = end + nr;
       for (const p of at2(rings, 0)) me.co.push(...p);
-      const ks = Array.from({ length: nr }, (_, k) => k);
-      face(ks.map((k) => end + k), ks.flatMap(capUv));
-      const back = [...ks].reverse();
-      face(back.map((k) => start + k), back.flatMap(capUv));
+      const tris = capTriangles(nr);
+      for (const t of tris) cap(end, t);
+      for (const [a, b, c] of tris) cap(start, [b, a, c]);
       v = start + nr;
     }
     for (const r of rings) for (const p of r) me.co.push(...p);
@@ -110,6 +110,27 @@ export function curveToMesh(c: Curve): MeshData {
   me.calcEdges();
   if (me.faceCount) me.uvLayers = [{ name: 'UVMap', uv }];
   return me;
+}
+
+/**
+ * How Blender cuts a round cap: in a zigzag from its lowest point up. The points are on one circle, where only rounding
+ * decides between two cuts; these are the ones it makes in most directions
+ */
+function capTriangles(n: number): [number, number, number][] {
+  const lowest = Math.ceil((n * 3) / 4) - 1;
+  let [a, b] = [(lowest + 1) % n, lowest - 1];
+  const tris: [number, number, number][] = [[a, b, lowest]];
+  for (let next = n === 8 || n === 12; tris.length < n - 2; next = !next) {
+    if (next) {
+      const on = (a + 1) % n;
+      tris.push([on, b, a]);
+      a = on;
+    } else {
+      tris.push([a, b - 1, b]);
+      b--;
+    }
+  }
+  return tris;
 }
 
 // Vectors and rotations -----------------------------------------------------------------------------------------
@@ -151,7 +172,9 @@ function between(a: Vec3, b: Vec3): Quat {
 }
 /** The first sample's frame: Y along the tangent, then turned about it to bring X up, as Blender starts the twist */
 function vecToQuat(dir: Vec3): Quat {
-  const t = norm(dir);
+  const way = norm(dir);
+  // Straight up or down nothing but rounding turns it: down, Blender's comes out as if leaning to -Y
+  const t: Vec3 = Math.hypot(way[0], way[1]) < 1e-7 ? [0, way[2] < 0 ? -1e-9 : 0, way[2]] : way;
   const nor0: Vec3 = [t[2], 0, -t[0]];
   const nor: Vec3 = Math.abs(t[0]) + Math.abs(t[2]) < 1e-4 ? [nor0[0], nor0[1], 1] : nor0;
   let q = axisAngle(norm(nor), Math.acos(Math.max(-1, Math.min(1, t[1]))));

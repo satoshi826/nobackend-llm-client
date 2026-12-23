@@ -714,6 +714,28 @@ sides = [len(p.vertices) for p in got.polygons]
 result = [len(sides), sides.count(4), sum(n for n in sides if n > 4)]`)).toEqual([22, 18, 44]);
   });
 
+  test('a tube passes a point given twice once, keeps handles of uneven points short, and closes with triangles', () => {
+    expect(run(`import bpy
+c = bpy.data.curves.new("C", "CURVE")
+c.dimensions, c.bevel_depth, c.bevel_resolution, c.use_fill_caps = "3D", 0.1, 0, True
+s = c.splines.new("POLY")
+s.points.add(3)
+for p, x in zip(s.points, (0, 1, 1, 2)):
+    p.co = (x, 0, 0, 1)
+s = c.splines.new("BEZIER")
+s.bezier_points.add(2)
+for p, x in zip(s.bezier_points, (0, 10, 11)):
+    p.co = (x, 0, 0)
+    p.handle_left_type = p.handle_right_type = "AUTO"
+o = bpy.data.objects.new("C", c)
+bpy.context.collection.objects.link(o)
+bpy.context.view_layer.update()
+me = o.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh()
+result = [round(10 - s.bezier_points[1].handle_left.x, 3), [list(p.vertices) for p in me.polygons][:5], sum(v.co.x == 1 for v in me.vertices)]`)).toEqual([
+      1.952, [[3, 1, 2], [3, 0, 1], [5, 7, 6], [4, 7, 5], [8, 12, 15, 11]], 4
+    ]);
+  });
+
   test('faces selected by themselves are what edit mode works on, as when mesh.subdivide cuts one side of a cube', () => {
     const r = run(`import bpy
 bpy.ops.wm.read_factory_settings()

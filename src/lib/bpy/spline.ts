@@ -21,8 +21,10 @@ export function calcHandles(s: Spline): void {
       const t = add(la > 0 ? scale(da, 1 / la) : [0, 0, 0], lb > 0 ? scale(db, 1 / lb) : [0, 0, 0]);
       const l = length(t) * 2.5614;
       if (l > 0) {
-        if (b.handleLeftType === 'AUTO') b.handleLeft = sub(p, scale(t, la / l));
-        if (b.handleRightType === 'AUTO') b.handleRight = add(p, scale(t, lb / l));
+        // A handle is at most five times as long as the other; a neighbor in the same place counts as 1 away
+        const [a, d] = [la || 1, lb || 1];
+        if (b.handleLeftType === 'AUTO') b.handleLeft = sub(p, scale(t, Math.min(a, 5 * d) / l));
+        if (b.handleRightType === 'AUTO') b.handleRight = add(p, scale(t, Math.min(d, 5 * a) / l));
       }
     }
     if (b.handleLeftType === 'VECTOR') b.handleLeft = add(p, scale(da, -1 / 3));
@@ -59,6 +61,14 @@ export function samples(s: Spline, flat = false): { pts: Sample[]; first?: Vec3;
   if (!s.useCyclicU && end) pts.push({ co: [...end.co], radius: end.radius, tilt: end.tilt });
   const start = ps[0];
   return { pts, first: start && sub(start.handleRight, start.co), last: end && sub(end.co, end.handleLeft) };
+}
+
+/** Of samples in one place, one after the other, the last; a closed line's end does not repeat its start */
+export function distinct(pts: Sample[], cyclic: boolean): Sample[] {
+  const together = (a: Sample | undefined, b: Sample | undefined) => !!a && !!b && a.co.every((x, i) => Math.abs(x - at(b.co, i)) < 7 * 2 ** -23);
+  const kept = pts.filter((p, i) => !together(p, pts[i + 1]));
+  if (cyclic) while (kept.length > 1 && together(kept.at(-1), kept[0])) kept.pop();
+  return kept;
 }
 
 function bezier(a: BezierPoint, d: BezierPoint, t: number): Sample {

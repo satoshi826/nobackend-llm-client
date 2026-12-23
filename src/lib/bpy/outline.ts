@@ -2,15 +2,17 @@
 // on the front and the back, and between them a wall that follows each outline, straight (extrude) with rounded edges
 // (bevel_depth)
 import { fill, type Vec2 } from './fill';
-import { f32 } from './math';
+import { at, f32 } from './math';
 import { MeshData } from './mesh';
 import { TextCurve, unsupported, type Curve, type Spline } from './scene';
-import { samples } from './spline';
+import { distinct, samples } from './spline';
 
 /** A spline as drawn */
 interface Line {
   s: Spline;
   points: Vec2[];
+  /** How many times larger the wall is at each point */
+  radii: number[];
   /** The way it leaves its first point and arrives at its last, when its handles say so */
   ends: (Vec2 | undefined)[];
 }
@@ -35,8 +37,9 @@ export function outlineMesh(c: Curve, shapes: Spline[][]): MeshData {
   };
   for (const splines of shapes) {
     const lines = splines.map((s): Line => {
-      const { pts, first, last } = samples(s, true);
-      return { s, points: pts.map((p) => [p.co[0], p.co[1]]), ends: [first && [first[0], first[1]], last && [last[0], last[1]]] };
+      const { pts: all, first, last } = samples(s, true);
+      const pts = profile ? distinct(all, s.useCyclicU) : all;
+      return { s, points: pts.map((p) => [p.co[0], p.co[1]]), radii: pts.map((p) => (profile ? p.radius : 1)), ends: [first && [first[0], first[1]], last && [last[0], last[1]]] };
     }).filter((l) => l.points.length > 1);
     // Blender numbers a curve's outlines from the one that reaches furthest right, and so its fill's UVs
     if (!(c instanceof TextCurve)) lines.sort((a, b) => right(b.points) - right(a.points));
@@ -46,18 +49,22 @@ export function outlineMesh(c: Curve, shapes: Spline[][]): MeshData {
     // A fill alone keeps the points in the order they were given
     const plain = !profile && !c.offset;
     closed.forEach((l, i) => {
-      if (!plain && turned[i]) l.points.reverse();
+      if (!plain && turned[i]) {
+        l.points.reverse();
+        l.radii.reverse();
+      }
       const start = l.s.bezierPoints[0]?.co;
       if (plain && start) l.points.push(...l.points.splice(0, l.points.findIndex((p) => p[0] === start[0] && p[1] === start[1])));
     });
     if (c.dimensions === '2D' && (c.fillFront || c.fillBack)) {
       const { points, tris } = fill(closed.map((l) => (c.offset ? moved(l, c.offset) : l.points)), plain ? turned : []);
+      const radii = closed.flatMap((l) => l.radii);
       const material = closed[0]?.s.materialIndex ?? 0;
       const height = profile ? c.extrude + c.bevelDepth : 0;
       const sides = profile ? [...(c.fillFront ? [1] : []), ...(c.fillBack ? [-1] : [])] : [1];
       for (const side of tris.length ? sides : []) {
         const base = me.vertCount;
-        for (const [x, y] of points) me.co.push(f32(x), f32(y), f32(side * height));
+        points.forEach(([x, y], i) => me.co.push(f32(x), f32(y), f32(side * height * (radii[i] ?? 1))));
         for (const t of tris) {
           const vs = side > 0 ? t : [t[2], t[1], t[0]];
           face(vs.map((v) => base + v), vs.flatMap((v) => [v / (points.length - 1), 0]), !!profile || plain, material);
@@ -125,20 +132,21 @@ function outward({ s, points, ends }: Line, sharp = true): Vec2[] {
 function moved(l: Line, by: number): Vec2[] {
   if (!by) return l.points;
   const ways = outward(l);
-  return l.points.map((p, i) => [p[0] + at2(ways, i)[0] * by, p[1] + at2(ways, i)[1] * by]);
+  return l.points.map((p, i) => [p[0] + at2(ways, i)[0] * by * at(l.radii, i), p[1] + at2(ways, i)[1] * by * at(l.radii, i)]);
 }
 
 type AddFace = (vs: number[], uvs: number[], sharp: boolean, material: number) => void;
 
 /** The profile carried along an outline */
 function sweep(me: MeshData, face: AddFace, l: Line, c: Curve, { points: across, closed }: Profile): void {
-  const { s, points } = l;
+  const { s, points, radii } = l;
   const ways = outward(l, c.dimensions === '2D');
   const base = me.vertCount;
   const [n, m] = [points.length, across.length];
   points.forEach((p, i) => {
     const way = at2(ways, i);
-    for (const q of across) me.co.push(f32(p[0] + way[0] * (c.offset + q.out)), f32(p[1] + way[1] * (c.offset + q.out)), f32(q.z));
+    const radius = at(radii, i);
+    for (const q of across) me.co.push(f32(p[0] + way[0] * (c.offset + q.out) * radius), f32(p[1] + way[1] * (c.offset + q.out) * radius), f32(q.z * radius));
   });
   const steps = s.useCyclicU ? n : n - 1;
   for (let i = 0; i < steps; i++) {

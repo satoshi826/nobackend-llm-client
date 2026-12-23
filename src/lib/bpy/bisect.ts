@@ -1,10 +1,10 @@
 // bmesh.ops.bisect_plane: the given geometry cut along a plane, new vertices where edges cross it and each face split
-// in two between its cut points; clear_inner / clear_outer remove what lies behind / in front of the plane
+// wherever the plane runs through it; clear_inner / clear_outer remove what lies behind / in front of the plane
 import { BMEdge, BMFace, BMVert, deleteGeom, type BMElem, type BMesh } from './bmesh';
-import { dot, sub, type Vec3 } from './math';
+import { cross, dot, normalize, sub, type Vec3 } from './math';
 
 export interface Bisect {
-  /** The new vertices and edges on the plane */
+  /** The vertices and edges on the plane */
   cut: BMElem[];
   geom: BMElem[];
 }
@@ -19,18 +19,20 @@ export function bisectPlane(bm: BMesh, geom: BMElem[], co: Vec3, no: Vec3, dist:
   for (const f of faces) for (const e of bm.faceEdges(f)) edges.add(e);
   const mids = new Map<BMEdge, BMVert>();
   const onPlane = new Set<BMVert>();
+  // Those that lie on the plane, and those made on it
+  const cutEdges: BMEdge[] = [];
   for (const e of edges) {
     const a = side(e.v1);
     const b = side(e.v2);
     if (a === 0) onPlane.add(e.v1);
     if (b === 0) onPlane.add(e.v2);
+    if (a === 0 && b === 0) cutEdges.push(e);
     if (a * b >= 0) continue;
     const t = a / (a - b);
     const m = bm.newVert([e.v1.co[0] + (e.v2.co[0] - e.v1.co[0]) * t, e.v1.co[1] + (e.v2.co[1] - e.v1.co[1]) * t, e.v1.co[2] + (e.v2.co[2] - e.v1.co[2]) * t]);
     onPlane.add(m);
     mids.set(e, m);
   }
-  const cutEdges: BMEdge[] = [];
   const made: BMFace[] = [];
   for (const f of faces) {
     if (!f.alive) continue;
@@ -51,11 +53,13 @@ export function bisectPlane(bm: BMesh, geom: BMElem[], co: Vec3, no: Vec3, dist:
       const ub = uvAt((i + 1) % n);
       loop.push({ v: m, uv: new Map([...ua].map(([name, p]) => { const q = ub.get(name) ?? p; return [name, [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]]; })) });
     }
-    const cuts = loop.map((c, i) => (onPlane.has(c.v) ? i : -1)).filter((i) => i >= 0);
-    const [i, j] = cuts;
-    const split = cuts.length === 2 && i !== undefined && j !== undefined && j - i > 1 && j - i < loop.length - 1;
-    if (loop.length === n && !split) continue;
-    const parts = split ? [loop.slice(i, j + 1), [...loop.slice(j), ...loop.slice(0, i + 1)]] : [loop];
+    const splits = chords(loop.map((c) => c.v), normalize(cross(bm.calcNormal(f), no)), (v) => (onPlane.has(v) ? 0 : side(v)));
+    if (loop.length === n && !splits.length) continue;
+    let parts = [loop];
+    for (const ends of splits) parts = parts.flatMap((p) => {
+      const [i, j] = p.flatMap((c, k) => (ends.includes(c.v) ? [k] : []));
+      return i === undefined || j === undefined ? [p] : [p.slice(i, j + 1), [...p.slice(j), ...p.slice(0, i + 1)]];
+    });
     const { smooth, materialIndex, select } = f;
     bm.killFace(f);
     for (const p of parts) {
@@ -66,10 +70,8 @@ export function bisectPlane(bm: BMesh, geom: BMElem[], co: Vec3, no: Vec3, dist:
       for (const name of g.uv.keys()) g.uv.set(name, p.flatMap((c) => c.uv.get(name) ?? [0, 0]));
       made.push(g);
     }
-    if (split && i !== undefined && j !== undefined) {
-      const a = loop[i]?.v;
-      const b = loop[j]?.v;
-      const e = a && b ? bm.edgeBetween(a, b) : undefined;
+    for (const [a, b] of splits) {
+      const e = bm.edgeBetween(a, b);
       if (e) cutEdges.push(e);
     }
   }
@@ -91,4 +93,20 @@ export function bisectPlane(bm: BMesh, geom: BMElem[], co: Vec3, no: Vec3, dist:
   }
   const cut: BMElem[] = [...mids.values(), ...onPlane, ...cutEdges];
   return { cut: [...new Set(cut)].filter((e) => e.alive), geom: [...new Set(out)].filter((e) => e.alive) };
+}
+
+/** Where a plane runs through the inside of a face, from corner to corner on it: `along` is the plane's way in the face */
+function chords(face: BMVert[], along: Vec3, side: (v: BMVert) => number): [BMVert, BMVert][] {
+  const corners = face.map((v) => ({ v, x: dot(v.co, along), y: side(v) }));
+  const on = corners.filter((c) => c.y === 0).sort((a, b) => a.x - b.x);
+  return on.slice(1).flatMap((b, k): [BMVert, BMVert][] => {
+    const a = on[k] ?? b;
+    const x = (a.x + b.x) / 2;
+    // The face's sides over and under the middle between the two; the one that joins them lies on the plane
+    const across = corners.flatMap((p, i) => {
+      const q = corners[(i + 1) % corners.length] ?? p;
+      return p.x > x === q.x > x ? [] : [p.y + ((q.y - p.y) * (x - p.x)) / (q.x - p.x)];
+    });
+    return across.includes(0) || across.filter((y) => y > 0).length % 2 === 0 ? [] : [[a.v, b.v]];
+  });
 }

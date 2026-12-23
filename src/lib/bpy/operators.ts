@@ -549,7 +549,8 @@ const OPERATORS: Record<string, OpFn> = {
     a.bool('generate_uvs', true);
     const me = s.blend.newMesh('Torus');
     me.data = torusMesh(major, minor, majorSeg, minorSeg);
-    return addObject(s, 'Torus', me, a);
+    // Blender names the object after its mesh here, whose name may be a numbered one
+    return addObject(s, me.name, me, a);
   },
   'export_scene.gltf': (s, a) => exportOp(s, a),
   'wm.save_mainfile': (s, a) => {

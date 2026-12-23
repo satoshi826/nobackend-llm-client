@@ -24,6 +24,9 @@ note(bpy.context.object, "sphere")
 bpy.ops.mesh.primitive_torus_add(location=(5, 5, 0))
 bpy.context.object.data.set_sharp_from_angle(angle=0.4)
 note(bpy.context.object, "torus")
+# Named after its mesh: the first one's keeps "Torus" when the object is renamed
+bpy.context.object.name = "Ring"
+bpy.ops.mesh.primitive_torus_add(location=(9, 5, 0))
 # A fan of three faces, a pair wound against each other, one folded on another, and a loose edge
 for name, verts, edges, faces in (
     ("fan", [(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1), (0, -1, 0)], [(0, 3)], [(0, 1, 2), (0, 1, 3), (0, 1, 4)]),

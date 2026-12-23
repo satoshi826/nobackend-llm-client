@@ -18,7 +18,7 @@ import OP_ARGS from './op-args.json';
 import { createCircle, createCone, createCube, createGrid, createIcosphere, createUvSphere, torusMesh, type Fill } from './primitives';
 import { exportOp, saveMain } from './roundtrip';
 import { BpyError, Curve, EMPTY_TYPES, Mesh, unsupported, type ObjectData } from './scene';
-import { isBlenderBmeshOp, isBlenderOp } from './rna';
+import { isBlenderBmeshOp, isBlenderOp, REMESH_BY_MODIFIER } from './rna';
 import { spin } from './spin';
 import { factorySettings } from './startup';
 import { subdivideEdges } from './subdivide';
@@ -209,6 +209,7 @@ function opHint(op: string): string {
   if (op.startsWith('mesh.')) return 'Edit meshes with bmesh instead (bmesh.new(), bm.from_mesh(obj.data), bmesh.ops, bm.to_mesh(obj.data)).';
   if (op.startsWith('uv.')) return "Use bpy.ops.uv.smart_project in edit mode, keep the primitive's own UVs, or set them per corner through bmesh (bm.loops.layers.uv).";
   if (op.startsWith('transform.')) return 'Set obj.location, obj.rotation_euler and obj.scale instead, or move vertices with bmesh.ops.translate.';
+  if (op === 'object.voxel_remesh') return REMESH_BY_MODIFIER;
   return 'Use bpy.data and bmesh to do the same.';
 }
 

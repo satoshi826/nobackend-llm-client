@@ -369,11 +369,54 @@ bpy.ops.wm.read_factory_settings()`);
   test('what is not supported fails at once, naming what to use', () => {
     const r = run(`import bpy
 try:
-    bpy.context.active_object.modifiers.new("R", "REMESH")
+    bpy.context.active_object.modifiers.new("D", "DECIMATE")
     result = "no error"
 except NotImplementedError as e:
     result = str(e)`);
-    expect(r).toMatch(/REMESH.*not supported/);
+    expect(r).toMatch(/DECIMATE.*not supported/);
+  });
+
+  test('Remesh fuses overlapping parts into one closed mesh of quads, one voxel apart as OpenVDB makes it', () => {
+    const r = run(`import bpy, bmesh
+from mathutils import Matrix
+bm = bmesh.new()
+bmesh.ops.create_cube(bm, size=1)
+bmesh.ops.create_cube(bm, size=1, matrix=Matrix.Translation((0.5, 0.5, 0.5)))
+bpy.ops.wm.read_factory_settings()
+bm.to_mesh(bpy.context.object.data)
+def after(**settings):
+    ob = bpy.context.object
+    m = ob.modifiers.new("R", "REMESH")
+    for k, v in settings.items():
+        setattr(m, k, v)
+    e = ob.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh()
+    ob.modifiers.clear()
+    faces = {}
+    for p in e.polygons:
+        for i, v in enumerate(p.vertices):
+            k = tuple(sorted((v, p.vertices[i - 1])))
+            faces[k] = faces.get(k, 0) + 1
+    return [len(e.vertices), {len(p.vertices) for p in e.polygons} == {4}, set(faces.values()) == {2}, all(p.use_smooth for p in e.polygons), [round(c, 4) for v in list(e.vertices)[:2] for c in v.co]]
+def error(**settings):
+    try:
+        after(**settings)
+    except (NotImplementedError, RuntimeError) as e:
+        return str(e)
+result = [after(voxel_size=0.25), after(voxel_size=0.2, use_smooth_shade=True), after(voxel_size=0)[0], error(mode="SHARP"), error(adaptivity=0.1), error(voxel_size=0.0001)]
+try:
+    bpy.ops.object.voxel_remesh()
+except NotImplementedError as e:
+    result.append(str(e))
+bpy.ops.wm.read_factory_settings()`);
+    expect(r).toEqual([
+      [248, true, true, false, [-0.5, -0.5, -0.5, -0.5, -0.5, -0.375]],
+      [314, true, true, true, [-0.4333, -0.4333, -0.4333, -0.45, -0.45, -0.3]],
+      0,
+      expect.stringMatching(/mode.*VOXEL/),
+      expect.stringMatching(/adaptivity.*larger voxel_size/),
+      expect.stringMatching(/million/),
+      expect.stringMatching(/modifiers\.new\('Remesh', 'REMESH'\)/)
+    ]);
   });
 
   test('modifiers evaluate as in Blender: a Boolean cuts, modifier_apply bakes, evaluated_get reads the result', () => {

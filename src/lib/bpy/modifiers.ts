@@ -15,6 +15,7 @@ import { boolean } from './mod-boolean';
 import { bevelModifier } from './bevel';
 import { subsurf } from './mod-subsurf';
 import { displace, edgeSplit, simpleDeform, smooth, triangulateModifier, weldModifier } from './mod-other';
+import { remesh } from './remesh';
 import { screw } from './screw';
 
 export interface PropRna {
@@ -92,6 +93,7 @@ export const MODIFIERS = new Map<string, ModifierType>([
   ['SIMPLE_DEFORM', { fixed: { origin: 'Place the object at the deform origin.', vertex_group: VG, lock_x: 'Leave it off.', lock_y: 'Leave it off.', lock_z: 'Leave it off.' }, apply: simpleDeform }],
   ['SMOOTH', { fixed: { vertex_group: VG }, apply: smooth }],
   ['SUBSURF', { fixed: { use_custom_normals: 'Leave it off.', use_adaptive_subdivision: 'Leave it off.' }, apply: subsurf }],
+  ['REMESH', { fixed: { mode: 'Use VOXEL with voxel_size.', adaptivity: 'Leave it 0; a larger voxel_size gives fewer faces.' }, apply: remesh }],
   ['EDGE_SPLIT', { fixed: {}, apply: edgeSplit }],
   ['SCREW', { fixed: { object: 'Turn about the object\'s own axis.', use_object_screw_offset: 'Leave it off.', use_stretch_u: 'Leave it off.', use_stretch_v: 'Leave it off.' }, apply: screw }]
 ]);
@@ -104,7 +106,6 @@ export const MODIFIER_NAMES: Record<string, string> = {
 };
 
 const INSTEAD: Record<string, string> = {
-  REMESH: 'Model the mesh directly.',
   DECIMATE: 'Build the mesh with fewer vertices to begin with (segments, ring_count, vertices).'
 };
 

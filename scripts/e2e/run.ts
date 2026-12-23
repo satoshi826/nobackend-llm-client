@@ -94,6 +94,13 @@ const webkitNoise = (m: ConsoleMessage) => {
   const s = page && shooting.get(page);
   return !!s && m.text().startsWith('CSP violation: style-src-elem blocked inline ') && (s.taking > 0 || Date.now() - s.ended < 1000);
 };
+/**
+ * What WebKit logs, as an error, of a Blob's bytes being read (arrayBuffer, stream) when their page goes away: the app
+ * copies a changed conversation as its page is hidden, and a reload cuts that off (what is not copied yet is, at the
+ * next start). Bytes that cannot be read, a blob: URL that is gone and a fetch refused are each told in other words.
+ * Playwright takes "Cannot load blob:http://…" apart at its first colon
+ */
+const webkitCutRead = (e: Error) => e.name === 'Cannot load blob' && e.message.endsWith(' due to access control checks.');
 function markScreenshots(page: Page) {
   const s = { taking: 0, ended: 0 };
   shooting.set(page, s);
@@ -262,7 +269,7 @@ async function watch(context: BrowserContext, problems: Set<string>, allowed: Se
     if (m.type() === 'error' && !(o.browser === webkit && webkitNoise(m)) && ![...EXPECTED, ...expected].some((x) => m.text().includes(x))) problems.add(`console error${m.location().url ? ` in ${m.location().url}` : ''}: ${m.text()}`);
   });
   context.on('weberror', (e) => {
-    if (!expected.some((x) => e.error().message.includes(x))) problems.add(`uncaught: ${e.error().message}`);
+    if (!(o.browser === webkit && webkitCutRead(e.error())) && !expected.some((x) => e.error().message.includes(x))) problems.add(`uncaught: ${e.error().message}`);
   });
   await context.addInitScript(() =>
     document.addEventListener('securitypolicyviolation', (e) =>

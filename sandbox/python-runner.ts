@@ -11,7 +11,7 @@ import { PY_ENV, PYODIDE_FILES } from './shell-protocol';
 import { BPY_PATH, installBpy, isManifoldLib, type BpyParts, type ManifoldLib } from '../src/lib/bpy/index';
 import type { ManifoldFiles, PyodideFiles } from './shell-protocol';
 
-const BPY_MODULES = new Set(['bpy', 'bmesh', 'mathutils']);
+const BPY_MODULES = new Set(['bpy', 'bmesh', 'mathutils', 'bpy_extras']);
 
 /** What a python3 command runs, with what */
 export interface PyRun {

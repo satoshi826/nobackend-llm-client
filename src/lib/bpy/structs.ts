@@ -1333,7 +1333,7 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
       methods: {
         channelbag: (o, a, kw) => {
           const slot = slotArg(a[0] ?? kw.slot, o);
-          if (!slot) throw new BpyError('TypeError', 'ActionKeyframeStrip.channelbag(): expected a slot of its action');
+          if (!slot) throw new BpyError('RuntimeError', 'Error: Cannot return channelbag when slot is None');
           if (a[1] === true || kw.ensure === true) bagOf(o, slot);
           return slot.curves && s.ref(slot, 'ActionChannelbag');
         }

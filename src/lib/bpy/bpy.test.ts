@@ -16,7 +16,7 @@ beforeAll(async () => {
 function run(script: string): unknown {
   py.runPython(`
 import sys
-for m in [m for m in sys.modules if m.split('.')[0] in ('bpy', 'bmesh', 'mathutils', '_bpy_rt')]:
+for m in [m for m in sys.modules if m.split('.')[0] in ('bpy', 'bmesh', 'mathutils', 'bpy_extras', '_bpy_rt')]:
     del sys.modules[m]
 `);
   const out: unknown = py.runPython(`import json\n${script}\njson.dumps(result)`);
@@ -970,6 +970,23 @@ bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.gltf(filepath="/tmp/plain_lit.gltf")
 result.append([l.energy for l in bpy.data.lights])`);
     expect(r).toEqual([[0.2387, 0.2387, 3], [0.2387, 0.2387, 3], [3, 3, 3], [3, 3, 3]]);
+  });
+
+  test('bpy_extras.anim_utils finds the F-curves of a slot; the other helpers are refused by name', () => {
+    const r = run(`import bpy
+from bpy_extras import anim_utils
+bpy.ops.wm.read_factory_settings()
+cube = bpy.data.objects["Cube"]
+cube.keyframe_insert("location", frame=1)
+anim = cube.animation_data
+bag = anim_utils.action_get_channelbag_for_slot(anim.action, anim.action_slot)
+def error(code):
+    try:
+        exec(code)
+    except NotImplementedError as e:
+        return str(e)
+result = [len(bag.fcurves), error("from bpy_extras import object_utils"), error("anim_utils.bake_action")]`);
+    expect(r).toEqual([3, expect.stringMatching(/bpy_extras.object_utils is not supported/), expect.stringMatching(/keyframe_insert/)]);
   });
 
   test('color attributes and images show in the glTF, and come back with the main file', () => {

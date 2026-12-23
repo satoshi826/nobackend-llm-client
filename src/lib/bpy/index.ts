@@ -22,6 +22,8 @@ import bpyOps from './python/bpy/ops.py?raw';
 import bpyTypes from './python/bpy/types.py?raw';
 import bpyUtils from './python/bpy/utils.py?raw';
 import bpyProps from './python/bpy/props.py?raw';
+import bpyExtras from './python/bpy_extras/__init__.py?raw';
+import bpyExtrasAnim from './python/bpy_extras/anim_utils.py?raw';
 import bmeshInit from './python/bmesh/__init__.py?raw';
 import bmeshOps from './python/bmesh/ops.py?raw';
 import bmeshTypes from './python/bmesh/types.py?raw';
@@ -56,6 +58,8 @@ const FILES: [string, string][] = [
   ['bpy/types.py', bpyTypes],
   ['bpy/utils.py', bpyUtils],
   ['bpy/props.py', bpyProps],
+  ['bpy_extras/__init__.py', bpyExtras],
+  ['bpy_extras/anim_utils.py', bpyExtrasAnim],
   ['bmesh/__init__.py', bmeshInit],
   ['bmesh/ops.py', bmeshOps],
   ['bmesh/types.py', bmeshTypes]
@@ -79,7 +83,7 @@ export function installBpy(py: PyodideLike, { manifold, font }: BpyParts): Sessi
   setZlib(py);
   const session = new Session();
   py.registerJsModule('_bpy_core', { call: (name: string, payload: string) => session.call(name, payload), take_files: () => session.takeFiles() });
-  for (const dir of ['bpy', 'bmesh', 'mathutils']) py.FS.mkdirTree(`${BPY_PATH}/${dir}`);
+  for (const dir of ['bpy', 'bmesh', 'mathutils', 'bpy_extras']) py.FS.mkdirTree(`${BPY_PATH}/${dir}`);
   for (const [path, text] of FILES) py.FS.writeFile(`${BPY_PATH}/${path}`, text);
   return session;
 }

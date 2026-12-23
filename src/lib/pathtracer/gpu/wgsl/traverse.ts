@@ -123,7 +123,7 @@ fn traverseMesh(instance: u32, o: vec3f, d: vec3f, hit: ptr<function, Hit>, skip
         if (cutoff > 0.0 && baseColorAt(material, triangle, u, v).a < cutoff) { continue; }
         if (${has(FEATURE_BLEND)}) {
           // A surface that is there for the share alpha of the rays: a random number of this ray and this triangle
-          if (${u32('material', MATERIAL.blend)} != 0u) {
+          if (!allThere && ${u32('material', MATERIAL.blend)} != 0u) {
             let chance = f32(hash32(rayKey ^ hash32(triangle + instance * 0x9e3779b9u)) >> 8u) * ${1 / 16777216};
             if (chance >= baseColorAt(material, triangle, u, v).a) { continue; }
           }

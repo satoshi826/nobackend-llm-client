@@ -516,16 +516,40 @@ noise is the floor in the last column: an error near it cannot be told from none
 
 **In the product** the shell's `render` and the editor's final picture are denoised with this network
 (`sandbox/denoiser.ts`), after `renderShot` has taken the samples. As it runs there (1280×720, guides of 16 rays,
-2026-12-23; the samples' time, then the relMSE as gathered → denoised; denoising adds 0.19 to 0.25 s):
+2026-12-23; the samples' time, then the relMSE as gathered → denoised; the guides and the denoiser add 0.2 to 0.35 s).
+The error is against the mean of two renders of 2,048 samples of other seeds, with the light's kernel (the eye's
+paths alone leave the long render of the sky balls too noisy to measure against: the table above); the floor is one
+of the two against that mean:
 
-| Scene | 16 samples | 64 samples | 256 samples |
+| Scene | 64 samples | 256 samples | Floor |
 |---|---|---|---|
-| Sponza with its maps | 0.31 s: 0.0049 → 0.00039 | 1.2 s: 0.0011 → 0.00022 | 5.6 s: 0.00028 → 0.00014 |
-| Open room | 0.14 s: 0.0124 → 0.00028 | 0.53 s: 0.0031 → 0.00024 | 2.1 s: 0.00088 → 0.00021 |
-| Glass balls | 0.26 s: 0.0325 → 0.00098 | 0.98 s: 0.0081 → 0.00082 | 4.5 s: 0.0024 → 0.00067 |
-| Sky balls | 0.57 s: 0.0402 → 0.0050 | 2.3 s: 0.0162 → 0.0050 | 9.1 s: 0.0072 → 0.0049 |
+| Sponza with its maps | 1.7 s: 0.00077 → 0.00014 | 8.1 s: 0.00017 → 0.00008 | 0.00001 |
+| Open room | 0.49 s: 0.0016 → 0.00010 | 2.2 s: 0.00036 → 0.00007 | 0.00004 |
+| Glass balls | 1.1 s: 0.0065 → 0.00031 | 5.6 s: 0.0017 → 0.00021 | 0.00010 |
+| Sky balls | 2.3 s: 0.0078 → 0.00033 | 9.7 s: 0.0025 → 0.00023 | 0.00009 |
+| Lamp balls | 2.0 s: 0.092 → 0.0014 | 8.4 s: 0.076 → 0.0012 | 0.0009 |
+| Dark rooms (held out) | 0.85 s: 0.0152 → 0.00030 | 3.9 s: 0.0026 → 0.00029 | 0.00027 |
+| Board panels | 0.32 s: 0.00035 → 0.00011 | 1.2 s: 0.00007 → 0.00005 | 0.000004 |
+| Water over the floor (`caustic_water`) | 2.0 s: 0.0013 → 0.00008 | 9.0 s: 0.00035 → 0.00005 | 0.00002 |
+| Blend panes | 0.65 s: 0.0019 → 0.00008 | | 0.00003 |
 
-In all four, 64 samples denoised have less error than 256 as gathered, in a quarter of the time.
+- In all but the board panels, 64 samples denoised have less error than 256 as gathered, in a quarter of the time.
+  Four times the samples take 1.0 to 2.1 times off the denoised error: what is left after the denoiser falls slowly
+  with the samples' noise.
+- The network does not blur what is clean: given the long render it returns it within the floor in every scene.
+  What the denoised picture loses at 64 samples is set by the samples' noise (Sponza's finest weave and stone in
+  the dark: fine detail 0.78, 0.85 at 256 samples) and by noise in the guides.
+- **The guides decide nothing by chance.** Where a guide's ray chose by chance (reflected or let through at glass,
+  there or not at a surface that is partly there), 16 rays left noise in the guides, and the denoiser kept it as
+  grains: with such guides the 64-sample error is 0.00039 on the glass balls, 0.00044 on the sky balls, 0.00012 on
+  the water and 0.0011 on the blend panes (0.00019 with 256 such rays, 0.00010 with 1,024). Behind a lens 16 rays
+  are enough (glass balls, lens radius 0.06: 0.00027, with 256 rays 0.00026).
+- The lamp balls and the dark room are at their floor: the long renders there still have fireflies (rough glass
+  under lights without a size; light through a doorway), and the denoised picture has none.
+- Measured and not kept: cutting single bright pixels before the denoiser (no gain with clean guides, 11% more
+  error on the lamp balls); the image divided by the albedo, denoised with a white albedo and multiplied back
+  (Sponza −11%, board panels −35%, open room +8%, water +19%); a set input scale in place of the denoiser's own
+  exposure (between −11% and +13%).
 
 Pictures (noisy, denoised, the long render; and the guides): `out/show/denoise/`.
 

@@ -218,6 +218,8 @@ var<private> steps: u32;
 var<private> cutoffs: u32;
 // What tells a ray's random numbers from another's, for surfaces that are there for a share of the rays
 var<private> rayKey: u32;
+// Whether a ray meets those surfaces every time: the guides weigh them by their share themselves
+var<private> allThere: bool;
 // Panes (FEATURE_PANES): how far along the ray a hit must be at least (a path that crossed one goes on beyond it),
 // and, on a way to a light, whether a pane lets the way go on, and what the panes passed let through
 var<private> rayStart: f32;

@@ -526,6 +526,29 @@ describe('running code in the sandbox', () => {
     expect(await job(c, { dom: true, signal: ctrl.signal })).toEqual({ stopped: 'user' });
     expect(sandboxes.slice(1).every((s) => s.got.length === 0)).toBe(true);
   });
+
+  it('says when the sandbox page does not load, can be stopped while it waits for it, and tries a fresh one next', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const c = await load();
+    const load1 = document.body.append;
+    // Frames that never announce themselves, as with a page that an extension blocks
+    document.body.append = () => {};
+    const p = job(c);
+    const ctrl = new AbortController();
+    const stopped = job(c, { signal: ctrl.signal });
+    const parsed = c.parseOnPage([{ code: '', kind: 'script' }]);
+    ctrl.abort();
+    expect(await stopped).toEqual({ stopped: 'user' });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect((await p).error).toMatch(/sandbox page did not load within 10 s/);
+    expect(await parsed).toBeUndefined();
+    expect(frames.map((f) => f.removed)).toEqual([true, true]);
+
+    document.body.append = load1;
+    respond = (m, s) => s.send({ type: 'result', id: m.id, ok: true });
+    expect(await job(c)).toMatchObject({ ok: true });
+    expect(frames).toHaveLength(3);
+  });
 });
 
 describe('fetching again through the app what a site refused the sandbox', () => {

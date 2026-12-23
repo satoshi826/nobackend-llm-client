@@ -609,7 +609,8 @@ export const sleep = (ms: number, signal?: AbortSignal) =>
 // afterwards: what it leaves there (the names a page's scripts declare) would reach every later job
 interface Hidden {
   frame: HTMLIFrameElement;
-  port: Promise<MessagePort>;
+  /** null: its page did not load within CONNECT_MS */
+  port: Promise<MessagePort | null>;
 }
 const shared = new Map<string, Hidden>();
 const reachKey = (reach: SandboxReach) => (typeof reach === 'string' ? reach : `allowlist:${reach.join(' ')}`);
@@ -619,7 +620,7 @@ const reachKey = (reach: SandboxReach) => (typeof reach === 'string' ? reach : `
  */
 const pending = new Map<string, { answer(d: Record<string, unknown>): void; clock: Clock; signal: AbortSignal; conversationId?: string }>();
 
-/** Drop a shared frame (stuck past its time limit, or of sites no longer the list); the next run makes a fresh one */
+/** Drop a shared frame (stuck past its time limit, not loaded, or of sites no longer the list); the next run makes a fresh one */
 function resetShared(key: string) {
   shared.get(key)?.frame.remove();
   shared.delete(key);
@@ -635,7 +636,7 @@ export function dropSpares(but?: SandboxReach) {
   for (const [k, h] of shared)
     if (k !== key)
       void h.port.then((port) => {
-        port.postMessage({ type: 'dropSpare' });
+        port?.postMessage({ type: 'dropSpare' });
       });
 }
 
@@ -645,7 +646,8 @@ function hiddenFrame(reach: SandboxReach): Hidden {
   f.setAttribute('aria-hidden', 'true');
   f.tabIndex = -1;
   f.style.cssText = 'position:fixed;width:0;height:0;border:0;visibility:hidden';
-  const port = connect(f, reach).then((port) => {
+  const giveUp = new AbortController();
+  const connected = connect(f, reach, giveUp.signal).then((port) => {
     port.onmessage = (e) => {
       const d = parseFromSandbox(e.data);
       if (d?.type === 'refetch') {
@@ -671,7 +673,11 @@ function hiddenFrame(reach: SandboxReach): Hidden {
   });
   f.src = sandboxUrl(reach);
   document.body.append(f);
-  return { frame: f, port };
+  const late = sleep(CONNECT_MS).then(() => {
+    giveUp.abort();
+    return null;
+  });
+  return { frame: f, port: Promise.race([connected, late]) };
 }
 
 export const RUN_TIMEOUT_MS = 10_000;
@@ -680,6 +686,7 @@ export const RUN_TIMEOUT_MS = 10_000;
  * that is not is taken as stopped with nothing printed
  */
 const STOP_MS = 1000;
+const NOT_LOADED = `Nothing ran: the app's sandbox page did not load within ${CONNECT_MS / 1000} s. A browser extension that blocks content (an ad blocker) may be blocking it, or the app is offline.`;
 
 /** Why a run did not end by itself: its time limit, or the user */
 export type Stopped = 'time' | 'user';
@@ -693,7 +700,8 @@ export const stoppedOf = (d: Record<string, unknown>): Stopped | undefined => (d
  * buffers it takes over), and wait for its answer, taken by `answer` in its own shape. A worker's job stopped by its
  * time limit (timeoutMs) or the signal is answered by the sandbox with what it printed so far ({ stopped }); a job on
  * the page (dom) is stopped by dropping its frame. The time a request of it waits to be
- * fetched again through the app, and a shell's Python starting, do not count
+ * fetched again through the app, and a shell's Python starting, do not count; nor does the page's loading, which has
+ * a limit of its own (CONNECT_MS)
  */
 export async function sandboxJob<T>(
   message: Record<string, unknown>,
@@ -707,14 +715,24 @@ export async function sandboxJob<T>(
   }: { dom?: boolean; reach?: SandboxReach; signal?: AbortSignal; transfer?: Transferable[]; timeoutMs?: number; conversationId?: string },
   answer: (d: Record<string, unknown>) => T
 ): Promise<T> {
+  if (signal?.aborted) return answer({ stopped: 'user' });
   const key = reachKey(reach);
   const own = dom ? hiddenFrame(reach) : null;
   let h = own ?? shared.get(key);
   if (!h) {
     if (typeof reach !== 'string') for (const k of shared.keys()) if (k.startsWith('allowlist:')) resetShared(k);
-    shared.set(key, (h = hiddenFrame(reach)));
+    const made = (h = hiddenFrame(reach));
+    shared.set(key, made);
+    void made.port.then((port) => {
+      if (!port && shared.get(key) === made) resetShared(key);
+    });
   }
-  const port = await h.port;
+  const stopped = new Promise<null>((resolve) => signal?.addEventListener('abort', () => resolve(null), { once: true }));
+  const port = await Promise.race([h.port, stopped]);
+  if (!port || signal?.aborted) {
+    own?.frame.remove();
+    return answer(signal?.aborted ? { stopped: 'user' } : { error: NOT_LOADED });
+  }
   const id = crypto.randomUUID();
   const clock = holdableClock();
   const fetching = new AbortController();
@@ -740,7 +758,6 @@ export async function sandboxJob<T>(
       const stopping = setTimeout(() => end({ stopped: 'user' }), STOP_MS);
       cancelGuard = () => clearTimeout(stopping);
     };
-    if (signal?.aborted) return end({ stopped: 'user' });
     signal?.addEventListener('abort', onAbort, { once: true });
     pending.set(id, { answer: end, clock, signal: fetching.signal, conversationId });
     port.postMessage({ ...message, id, timeoutMs }, transfer);

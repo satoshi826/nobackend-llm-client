@@ -2,7 +2,7 @@
 // GPU renderer uploads them as they are, so what the tests check on the CPU is what the shader is given.
 //
 // Four buffers, all read-only while rendering (a device's default limit is 8 storage buffers for a shader stage; the
-// renderer adds two of its own):
+// GPU renderer has the attributes after the tables in one buffer, and adds five of its own: gpu/wgsl/bindings.ts):
 //   nodes       the tree over the instances (root: node 0), then one tree for each mesh over its triangles
 //   triangles   corners in the mesh's space, in the order the mesh's tree holds the triangles
 //   attributes  what shading reads at a hit, for each triangle in the same order (the corners' normals and uvs)
@@ -115,7 +115,7 @@ export const FEATURE_COAT_NORMAL = 67108864;
 export const FEATURE_DIFFUSE_TRANSMISSION = 134217728;
 /** Glass scatters: a thin wall as FEATURE_DIFFUSE_TRANSMISSION says, a solid inside (Material.scatterColor) */
 export const FEATURE_SCATTER = 268435456;
-/** Solid glass bends red, green and blue apart (Material.dispersion) */
+/** Solid glass bends colours apart (Material.dispersion) */
 export const FEATURE_DISPERSION = 536870912;
 /** Fog fills the scene (Scene.fog) */
 export const FEATURE_FOG = 1073741824;

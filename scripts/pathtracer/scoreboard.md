@@ -349,8 +349,8 @@ Time × relMSE (time, relMSE); ours and TGP measured 2026-12-21, MU 2026-12-13:
 - **Roulette from the second bounce is worse than no roulette on two**: by 9% on the metal balls and by 82% on the
   field (0.78 against 0.43), where most paths leave for the sky after a bounce or two and ending the others early
   saves little time for the noise it adds; on the dark rooms it is 6% better. It is better on the Cornell box and
-  Sponza. Where the roulette starts is an option (`rrStart`); its default is 8, and the rows called "ours"
-  start at 2 because TGP does.
+  Sponza. Where the roulette starts is an option (`rrStart`) that every caller gives: the app's shots start at 3
+  (`shot.ts`), the measuring page at 8 where a run names none, and the rows called "ours" at 2 because TGP does.
 - The Sobol' sequence is better on the metal balls and the field (by 15% and 50%) and 7% worse on the dark rooms,
   a scene whose error is a few very bright pixels.
 - One tree is better on all three (by 47%, 28% and 38%).
@@ -695,13 +695,14 @@ What draws them (`RenderOptions.caustics`; `false` leaves everything to the path
 - **Photons gathered**, for the paths no other part finds (from the camera through links to a rough surface, and
   from there through links to a lamp the light's kernel covers: caustics seen through glass or water, or in a
   mirror). The light's kernel leaves photons at rough surfaces after links; an eye path that came through links
-  gathers them at every rough surface after the first one it saw through links, and gives up its own way to those
-  lamps through links. One radius for the image, 3 pixels wide at the links at first, shrinking by Knaus and
-  Zwicker's sequence (α = 2/3) stretch by stretch (a sample at the default), so the limit is the exact image;
-  within the radius light is blurred (README, "What an image may change"). A grid of 1.77 million slots (589,824
-  cells) keeps one photon a slot, chosen evenly by a seeded key, with the count of those that fell there: no light
-  is lost. Where the eye's path and the photon each carry one wavelength, the path gathers the photons within a
-  span of its own: 8 rows of the table of 255 either way in the first stretch, shrinking with the radius.
+  gathers them at the first rough surface it saw through links and at every one after it, and gives up its own way
+  to those lamps through links from there. One radius for the image, 3 pixels wide at the links at first, shrinking
+  by Knaus and Zwicker's sequence (α = 2/3) stretch by stretch (a sample at the default), so the limit is the exact
+  image; within the radius light is blurred (README, "What an image may change"). A grid of 1.77 million slots
+  (65,536 blocks of 3 × 3 × 3 cubes, a slot for each cube) keeps one photon a slot, chosen evenly by a seeded key,
+  with the count of those that fell there: no light is lost. Where the eye's path and the photon each carry one
+  wavelength, the path gathers the photons within a span of its own: 8 rows of the table of 255 either way in the
+  first stretch, shrinking with the radius.
 - **The sun has a size.** A directional light's disc is 0.53° across (`extractScene`'s `sunAngle`; 0 for none). The
   eye's paths find the disc by direction, weighed against looking for it, and the light's kernel sends its paths
   from directions in the disc, so a caustic of the sun has soft edges and the eye's glints of it are finite.
@@ -802,7 +803,7 @@ the pane, and from `inside`.
   under the lamps the kernel covers (the table); in fog 13.7 against 38 to 45 ms a sample and 170 against 260 MiB.
   Under the 1.5 m lamp in fog that is more time to the same error over the whole image, whose noise is the fog's
   own, and the render goes on without the kernel there. Memory: the kernel's sums (32 bytes a pixel) and its
-  photons (24 bytes a pixel), and the grid ("Memory").
+  photons (18 bytes a pixel), and the grid ("Memory").
 - **The eye's paths alone in fog**, region relMSE at 16 / 64 / 256 samples (the table has the kernel's): the sun
   0.1 rad wide 0.140 / 0.034 / 0.0089; a 10 cm lamp 0.873 / 0.268 / 0.072; a 1.5 m lamp 0.028 / 0.0069 / 0.0017.
 - **In fog a small lamp counts as a beam** for a path that the fog has scattered and whose kernel has all of what it
@@ -1359,7 +1360,7 @@ one before it, 64 samples at 1280×720, six runs each way (rounds of one variant
 
 - The cache of light: 72 MiB more at the peak while the cache stays, 44 to 58 MiB where it went ("The cache of
   light").
-- Caustics: the light's kernel's sums (32 bytes a pixel), its photons (24 bytes a pixel) and the photons' grid of
+- Caustics: the light's kernel's sums (32 bytes a pixel), its photons (18 bytes a pixel) and the photons' grid of
   1.77 million slots. A render that chooses whether the kernel stays holds a copy of the image (16 bytes a pixel)
   and of the cache's cells while it chooses; where the kernel goes, its sums and photons are freed.
 - Textures: every texture takes a layer as large as the largest (Sponza with its maps: 69 textures). A picture of
@@ -1481,7 +1482,7 @@ of 2), and the peak of the GPU's buffers. One session, the form before measured 
   the sky balls 387 and 382 against 386 and 363).
 - **What still grows with the image**: the image's sums, 16 bytes a pixel (133 MB at 3,840×2,160; a buffer of the
   default limits holds 8.3 million pixels); where the light's kernel works, its sums (32 bytes a pixel) and its
-  photons (24 bytes a pixel). A render with caustics at 3,840×2,160 is refused where a buffer holds the default
+  photons (18 bytes a pixel). A render with caustics at 3,840×2,160 is refused where a buffer holds the default
   128 MiB: its sums are 265 MB.
 - **Unverified**: other GPUs. A smaller one may do as well with a smaller pool; no phone has run it.
 - The Cornell box, 1,280×720, ms a sample, median of 3 (`measure.ts schedule`): the default 17.3; a pool of 65,536

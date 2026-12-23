@@ -12,7 +12,8 @@ export const MAX_BOUNCES = 127;
 
 export const PATH = /* wgsl */ `
 // Takes the path over the surface its ray has hit. lamps: the ways to a light from there (lit() looks along them):
-// to a point on a light, in the sky or on an emitting triangle, and to a light without a size.
+// to a point on a light, in the sky or on an emitting triangle, and to a light without a size. False when the path
+// has ended; what lit() finds along the ways still joins its radiance.
 fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr<function, array<Shadow, 2>>, kept: ptr<function, Kept>) -> bool {
   let origin = (*path).origin;
   let direction = (*path).direction;

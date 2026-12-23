@@ -136,7 +136,6 @@ fn normalMapped(texture: u32, scale: f32, n: vec3f, e1: vec3f, e2: vec3f, hit: H
   return normalize(tangent * (sampled.x * scale) + bitangent * (sampled.y * scale) + n * sampled.z);
 }
 
-// Takes the path one segment further. False when the path has ended (its radiance is then final).
 // The nearest hit of the path's ray
 fn nearest(path: Path, key: u32, index: u32) -> Hit {
   rayKey = hash32(key ^ hash32(index + scatterings(path.status) * 0x9e3779b9u)) & 0xfffffffcu;

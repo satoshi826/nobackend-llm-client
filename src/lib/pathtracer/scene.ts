@@ -193,8 +193,8 @@ export interface Material {
   diffuseTransmissionColorTexture?: number;
   /**
    * How much the glass's index of refraction changes with the colour of light (glTF's dispersion: 20 over the Abbe
-   * number); 0 without it. Solid glass only: red, green and blue each bend by an index of their own, ior ∓ (ior − 1)
-   * × dispersion / 40 for red and blue.
+   * number); 0 without it. Solid glass only: each wavelength (spectrum.ts) bends by an index of its own, `ior` at
+   * 588 nm; the indices at 486 and 656 nm are (ior − 1) × dispersion / 20 apart, the shorter wavelength's the larger.
    */
   dispersion?: number;
   /**

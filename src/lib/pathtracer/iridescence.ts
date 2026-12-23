@@ -33,7 +33,8 @@ const schlick = (cos: number, f0: number): number => f0 + (1 - f0) * Math.pow(Ma
  * head-on; the film has the index of refraction `ior` and is `thickness` nm thick.
  */
 export function filmF0(cos: number, base: Vec3, ior: number, thickness: number): Vec3 {
-  // A film thinner than 30 nm fades into none
+  // As three.js has it: the film's index goes from 1 (no film) at no thickness to `ior` at 0.03 nm, and is `ior` for
+  // every thicker film
   const fade = Math.min(Math.max(thickness / 0.03, 0), 1);
   const film = 1 + (ior - 1) * fade * fade * (3 - 2 * fade);
   const edge = Math.pow(Math.max(1 - cos, 0), 5);

@@ -29,16 +29,22 @@ const COUNTER_FIELDS = {
   // Of the step (every block once, to params.samples): the blocks handed out, the passes done, and how many passes
   // at its end found no group with work
   next: 'atomic<u32>', passes: 'u32', idle: 'u32',
-  unused: 'u32'
+  // Where a step's paths are kept in a line (params.lined): the slots in the line the pass goes along, and in the
+  // one the next pass will
+  line: 'atomic<u32>', lineNext: 'atomic<u32>'
 } as const;
 /** The word each counter is at */
 export const COUNTERS = offsets(COUNTER_FIELDS);
-/** Bytes of the counters, and of all that is before the paths: the groups' blocks too */
-export const COUNTER_BYTES = 32;
-export const PATH_HEADER_BYTES = COUNTER_BYTES + MAX_GROUPS * 4;
+/**
+ * Bytes of the counters; of what lasts from one step to the next (the groups' blocks too); and of all that is before
+ * the paths (a step's two lines too)
+ */
+export const COUNTER_BYTES = 36;
+export const KEPT_HEADER_BYTES = COUNTER_BYTES + MAX_GROUPS * 4;
+export const PATH_HEADER_BYTES = Math.ceil((KEPT_HEADER_BYTES + 2 * MAX_GROUPS * GROUP * 4) / 16) * 16;
 /** A step's own among the counters, where they start (in bytes) and how many: the blocks handed out, its passes, and the idle ones at its end */
 export const STEP_OFFSET = COUNTERS.next * 4;
-export const STEP_WORDS = COUNTERS.unused - COUNTERS.next;
+export const STEP_WORDS = COUNTERS.lineNext + 1 - COUNTERS.next;
 
 /** The uniform block: its fields, each with its type in the shader */
 const PARAMS_FIELDS = {
@@ -64,7 +70,9 @@ const PARAMS_FIELDS = {
   radius: 'f32', gatherScale: 'f32',
   // Whether every path is the eye's alone from the camera on (FEATURE_CAUSTICS): the light's kernel has no share of
   // what such a path finds, and it gathers no photons
-  alone: 'u32'
+  alone: 'u32',
+  // Whether the step keeps its paths in a line (Pool.step): 1 or 0
+  lined: 'u32'
 } as const;
 /** The word each field of the uniform block starts at */
 export const PARAMS = offsets(PARAMS_FIELDS);
@@ -187,6 +195,8 @@ struct PathBuffer {
   ${members(COUNTER_FIELDS)},
   // The block each group holds, plus one (0: none)
   blocks: array<u32, ${MAX_GROUPS}>,
+  // The slots with work in a pass, in two lines of ${MAX_GROUPS * GROUP} that the passes use in turn (params.lined)
+  lines: array<u32, ${2 * MAX_GROUPS * GROUP}>,
   paths: array<Path>,
 }
 

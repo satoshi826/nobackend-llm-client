@@ -30,8 +30,8 @@ MuTracer 0.4.0 (MU), Mitsuba 3, the CPU reference (`cpu.ts`) and Blender 5.3.0's
   become faster since.
 - **Caustics** are drawn where TGP and Cycles have bright dots or nothing: under small lamps, lights without a
   size, the sun and a sky's sun, seen directly, through glass and water, in a mirror, in fog, and with the colours
-  of dispersive glass ("Caustics" has every such scene against a long reference). They cost time: 26.8 to 37.3 ms a
-  sample in the bench's five such scenes, 4.14 to 27.0 ms in the others. Under a lamp that the paths from the eye
+  of dispersive glass ("Caustics" has every such scene against a long reference). They cost time: 23.7 to 35.4 ms a
+  sample in the bench's five such scenes, 4.30 to 27.4 ms in the others. Under a lamp that the paths from the eye
   find often, the render keeps the light's kernel only where its first 8 samples say that it pays: the choice is
   the one two seeds' errors call for in twelve of the fourteen scenes measured, three of them held out; in the
   other two the kernel goes where it would leave 1.1 and 1.2 times less error ("Where the render chooses whether
@@ -185,31 +185,33 @@ Pictures (ours, Cycles, where they differ by block: red where Cycles is brighter
 
 `bench.ts`: one page kept open; 1,280×720; 13 surfaces, 17 for the glass balls and the dark rooms; roulette from the
 second bounce; `cache: false`; caustics as the default has them; median of 3 runs of 16 samples (the three Sponzas) or
-32. ms a sample (`out/bench.json`, 2026-12-22):
+32. ms a sample (`out/bench.json`, 2026-12-23):
 
 | Scene | ms a sample |
 |---|---|
-| 19.5 |
-| 27.0 |
-| 27.0 |
-| 15.4 |
-| 26.8 |
-| 31.9 |
-| 32.7 |
-| 37.3 |
-| 8.27 |
-| 9.60 |
-| 9.19 |
-| 8.20 |
-| 4.14 |
-| 36.1 |
-| 14.1 |
-| 8.00 |
+| Sponza with its maps (`sponza_maps`) | 20.0 |
+| Sponza, plain surfaces (`sponza`) | 27.2 |
+| Sponza under a white picture of the sky (`sponza_sky`) | 27.4 |
+| The glass balls (`glass_balls`) | 15.8 |
+| Caustics: a small lamp (`caustic_small`) | 23.7 |
+| Caustics: the sun (`caustic_sun`) | 29.3 |
+| The lamp balls (`lamp_balls`) | 31.2 |
+| The sky balls (`sky_balls`) | 35.4 |
+| The shiny balls (`shiny_balls`) | 8.57 |
+| The coat balls (`coat_balls`) | 9.93 |
+| The open room (`open_room`) | 9.43 |
+| Panes that are partly there (`blend_panes`) | 8.38 |
+| The textured panels (`board_panels`) | 4.30 |
+| Caustics: water over the floor (`caustic_water`) | 29.7 |
+| Dark rooms (held out) (`held_dark`) | 14.2 |
+| Field of instances (held out) (`held_field`) | 8.28 |
 
 - The two held-out scenes are shown and are not in the mean a change is chosen by: a change is judged by the
   bench's mean over the other fourteen.
 - The five scenes with lamps behind glass or mirrors (the three caustics scenes, the lamp balls, the sky balls)
-  include the light's paths and the photons ("Caustics" has what those cost).
+  include the light's paths and the photons ("Caustics" has what those cost). Each of their samples is a step of its
+  own, whose paths are kept in a line ("The pool of paths"): without the line, in the same session, the small lamp
+  26.9 ms, the sun 32.3, the lamp balls 33.1, the sky balls 38.1, the water 36.7.
 - `out/bench.json` also keeps each scene with `--cache` and with `--cache=auto`. "The cache of light" has what the
   cache gives at 16 to 256 samples.
 - From one session to another the bench's times spread by ±2%.
@@ -253,8 +255,9 @@ second bounce; `cache: false`; caustics as the default has them; median of 3 run
 - **The threads of a group wait for each other**: a group runs as long as its longest ray. Nodes visited over the
   group's longest × 64: 0.90 for camera rays in Sponza, 0.56 and 0.48 for the first and second bounce; 0.80, 0.41
   and 0.16 on the glass balls. Leaving out every second thread saves 18%, every second group 50%. Up to half the
-  time is waiting, on any GPU that runs threads in groups; in the three kernels of the eye's paths nothing tried
-  so far gets it back ("Tried and not kept").
+  time is waiting, on any GPU that runs threads in groups. In the three kernels of the eye's paths a step of one
+  sample gets a part back by passing along a line of the slots with work ("The pool of paths"); nothing tried gets
+  it back where nearly every slot has work ("Tried and not kept").
 - **By kernel** (a copy of the renderer with GPU timestamps around every pass, 32 samples, 2026-12-22): the GPU is
   busy 96% of the time a sample takes. Without the light's kernel, the walk to the nearest hit takes 30% to 76% of
   it (Sponza with its maps 76%, the textured panels 31%), the surface 21% to 47%, the walk for the ways to a light
@@ -1306,7 +1309,8 @@ one before it, 64 samples at 1280×720, six runs each way (rounds of one variant
 ## Memory
 
 - The pool of paths: 34 MB of paths (64 bytes a path) and 50 MB of what the kernels leave for each other (96 bytes
-  a path) for the pool's 524,288 paths, whatever the image's size. "The pool of paths" has what still grows with
+  a path) for the pool's 524,288 paths, whatever the image's size, and 8 MB for a step's two lines, whatever the
+  pool's size (the table below is of before the lines: 8 MiB more now). "The pool of paths" has what still grows with
   the image, and the largest image a buffer of the default limits holds.
 - The peak of the GPU's buffers at 1,280×720 (`measure.ts cache`, 2026-12-17, without the cache; the page reads the
   image back there):
@@ -1341,7 +1345,7 @@ one before it, 64 samples at 1280×720, six runs each way (rounds of one variant
 
 ## The same bits
 
-Cornell box, 256×256, 64 samples (`measure.ts determinism`, 2026-12-17). Each of these gives the image of the
+Cornell box, 256×256, 64 samples (`measure.ts determinism`, 2026-12-23). Each of these gives the image of the
 first run bit for bit, on the same machine and browser:
 
 - a second run
@@ -1351,6 +1355,8 @@ first run bit for bit, on the same machine and browser:
 - stopped after 5 passes, read back, and gone on in a new device
 - stopped on the way to 32 samples (after 5 passes, and after 40) and then taken to 64
 - reached 16 samples at a time; reached 5 samples at a time with a pool of 10,000 paths
+- reached 1 sample at a time (its paths in a line); 3 at a time in slices of 4,096 paths; 2 at a time with a pool of
+  7,777 paths in slices of 1,024
 - limits faked down to the defaults
 - the scenes with textures and with maps and the shiny layer (`materials`), cut up differently
 
@@ -1362,8 +1368,8 @@ Another seed gives another image.
   wavelengths (`caustic_prism_sky`): the same bits in every such comparison of the section. "The cache of light"
   and "Caustics" say which.
 - The seed is an argument (`RenderOptions.seed`). TGP and MU take none.
-- The order of the paths in the shadow kernel's line is not the same run to run; a path's result does not depend
-  on it.
+- The order of the paths in the shadow kernel's line, and of the slots in a step's line, is not the same run to
+  run; a path's result does not depend on it.
 - The denoiser's guides and the denoised image, made twice: the same bits ("Denoising").
 - Kernels with every feature built in give other last bits than a scene's own kernels ("What a feature costs a
   scene that does not use it").
@@ -1388,7 +1394,8 @@ Another seed gives another image.
 ## The pool of paths, and how the work is cut up (time and memory only; the image is the same)
 
 The kernels hold a fixed number of paths, 524,288 unless the schedule says otherwise (`Schedule.poolPaths`): 34 MB
-of paths and 50 MB of what the kernels leave for each other, whatever the image's size. A group of 64 threads has
+of paths and 50 MB of what the kernels leave for each other, whatever the image's size, and 8 MB for a step's two
+lines, whatever the pool's. A group of 64 threads has
 one 8×8 block of pixels at a time and takes the next when all the block's pixels have their samples (the kernel
 `plan`, once a pass). Before, a render held a path for every pixel, up to the 1.4 million a buffer of the default
 limits holds: 147 MB at 1,280×720, 224 MB at 3,840×2,160.
@@ -1413,10 +1420,34 @@ of 2), and the peak of the GPU's buffers. One session, the form before measured 
   through the trees), a quarter 14%, an eighth 32%.
 - **How the passes go to the GPU.** In lists of commands about the time budget long (30 ms), four lists before the
   counters are read back; as many passes as the last step took for as many samples, and one more, which finds no
-  work left. Measured: a list for each pass takes 1.5% to 5% longer; a read-back for each list 2% to 3% longer
+  work left; where those were too few, an eighth more at a time (as many again took the glass balls at
+  3,840×2,160, a sample a step, 124.8 ms a sample, not 121.5). Measured: a list for each pass takes 1.5% to 5% longer; a read-back for each list 2% to 3% longer
   than one for four (the GPU has no work for most of a millisecond); a pass that finds no work costs about 50 µs.
-- **Samples reached one at a time** (16 steps, 1,280×720): the textured panels 6.06 ms a sample (before 6.47), the
-  glass balls 22.0 (22.8), Sponza 34.2 (35.3). Each step ends with a read-back.
+- **A step of one sample keeps its paths in a line**: its slots soon have no work left (a path ends, and the
+  slot waits for its block's last), so the first two kernels go along a line of the slots with work, which the
+  second kernel writes for the next pass; a pass has no threads without work. The same bits. A scene with the
+  light's kernel takes every sample as a step of its own: the bench's five take 6% to 19% less ("Time for a
+  sample"). Samples reached one at a time, ms a sample without the line → with it (2026-12-23, each step ends with
+  a read-back):
+
+| | without | with |
+|---|---|---|
+| Sponza with its maps, 1,280×720 | 25.2 | 20.0 |
+| The glass balls | 23.5 | 16.8 |
+| The open room | 14.1 | 10.2 |
+| The shiny balls | 11.2 | 10.1 |
+| The textured panels | 5.54 | 5.30 |
+| The glass balls, a pool of 131,072 paths | 27.5 | 22.0 |
+| Sponza with its maps, a pool of 131,072 paths | 29.2 | 23.5 |
+| The water's caustic, a pool of 131,072 paths | 42.2 | 34.5 |
+| The textured panels, a pool of 65,536 paths | 6.91 | 6.98 |
+| The glass balls, 3,840×2,160 | 181.5 | 121.5 |
+| Sponza with its maps, 3,840×2,160 | 201.6 | 153.1 |
+| The textured panels, 3,840×2,160 | 40.5 | 38.8 |
+| The small lamp's caustic, 2,560×1,440 | 100.1 | 86.0 |
+
+- **A step of more samples goes over every slot**: nearly every slot has work until the step's end, and the line's
+  order costs more than its few threads without work ("Tried and not kept" has two to eight samples a step).
 - **Within a step** the blocks are finished one after another, so a render stopped part-way has pixels with
   different numbers of samples. A caller that shows the image as it gathers asks for a few samples at a time:
   between two calls every pixel has the same number.
@@ -1451,6 +1482,13 @@ otherwise; "+" is slower. The caustics' numbers are region or floor relMSE at 12
 | Speed | More than one segment a dispatch | +15% (two) to +40% (four) | not explained; one segment stays |
 | Speed | A ray's walk cut into passes of 8 to 64 nodes, its state kept in the path (so threads stop waiting) | +31% to +130% | the path grows from 64 to 160 bytes and is read and written more often; the path at 128 bytes alone costs 13% |
 | Speed | One loop for the scene's tree and the meshes' trees | +8% | more state in the loop |
+| Speed | One loop for both trees in which a thread whose ray is done takes its group's next ray (64 to 4,096 rays a group; the next ray taken at every node or at every 4th to 16th) | the same bits; Sponza with its maps and the glass balls: the loop alone +46% and +32%; 256 rays a group +45% and +27%; 1,024 rays +69% to +121% and +51% to +84% (the textured panels +23%, the open room +52%); 4,096 rays +149% and +152% | what the loop carries to take a ray costs more than the waiting it ends |
+| Speed | The eye's kernels along a line of the slots with work in every step, not only in steps of one sample ("The pool of paths") | the same bits; a sample, with the line against without, reached two at a time: Sponza with its maps −11%, the glass balls −19%, the open room −17%, the shiny balls −3%, the textured panels +2%; four at a time: −5%, −10%, −8%, +2%, +4%; eight at a time: −1%, −4%, −2%, +6%, +9% | in a step of many samples nearly every slot has work, and a slot's neighbours in the line are not those of its block. For two to four samples it would pay in three scenes of five; then a later step of many more samples is given too many passes, reckoned from the short step's, whose cheap passes also let more into a batch (the bench's 32 samples after 2: 481 passes for 280 with work, the open room +4%) |
+| Speed | That line in any step, while it is shorter than a half, three quarters or fifteen sixteenths of the pool | the same bits; reached four at a time as the line in every step (Sponza with its maps 19.6 to 20.7 ms a sample, the glass balls 16.6 to 18.6; without 21.0 and 19.0); in the bench's step of 32 samples after 2 the scenes without the light's kernel +2% to +16%, not told apart from the too many passes of the row above | not kept before the passes of a step are reckoned better |
+| Speed | The line's slots written group by group between barriers (`workgroupBarrier`), or kept in what the kernels leave for each other (112 bytes a path, not 96) | barriers: +5% to +17% in a step that does not read the line; in the 112 bytes: +6% to +33% in the scenes without the light's kernel | a barrier in the kernel costs the walk; a word written into wide records costs more than one into an array of words (within 1% to 2%) |
+| Speed | The third kernel's line of paths as an array of words too, not a field of the 96 bytes | the textured panels −1% to −2%, the glass balls +2% to +3%, the others within 2% | nothing gained |
+| Speed | The light's paths that go on after their first rough surface carried to a second kernel, packed into a line (64 bytes a path) | the light's kernel 14.9, 22.9, 17.0, 24.3 and 13.4 ms a sample against 11.5, 21.0, 18.3, 22.8 and 12.6 (a sample +11%, +6%, −4%, +4%, +2%); with one bounce a run from one list to another: 19.1 to 33.9 ms (a sample +18% to +43%). Cut at the first rough surface (timing only) the kernel takes 4.3 to 13.5 ms | the paths that go on are few and differ from thread to thread; carrying them costs more than their packed groups save |
+| Speed | No wait for the GPU between the light's kernel's dispatches | 26.47 against 26.52 ms a sample | nothing gained |
 | Speed | Leaves of four triangles | leaves of two: −7% over the scenes, −13% on Sponza | more triangle tests than the few nodes saved |
 | Speed | Leaves of up to four by a cost of a step in the tree builder | as leaves of two | nothing gained |
 | Speed | 32 bins in the tree builder | −1% | twice the time to build |
@@ -1528,11 +1566,17 @@ otherwise; "+" is slower. The caustics' numbers are region or floor relMSE at 12
 
 - **Paths sorted before the walk** (by where they are or how long their rays will be), so that a group's threads
   finish together: the waiting in the first kernel is still there ("Where the time goes"), and packing gets none of
-  it back, since every path has a ray. A sort costs a pass over the paths each segment.
+  it back where every path has a ray. A sort costs a pass over the paths each segment, and an order that is not
+  the blocks' costs by itself: along the line of slots with work, the shiny balls and the textured panels took 6%
+  and 9% longer in steps of eight samples, where nearly every slot has work ("Tried and not kept").
 - **Path guiding**: a stage of its own. It changes the error of a sample, not its time, so it needs a long
   reference and the error tables of this file, not the bench.
-- A tree of light sources, adaptive sampling: no scene here needs the first; the second changes what "a sample"
-  means in every table of this file.
+- A tree of light sources: no scene here needs it.
+- **Samples only where the picture is not yet still**: it changes what "a sample" means in every table of this
+  file, and after the denoiser little is left to win. The denoised error falls slowly with the samples
+  ("Denoising": from 16 to 256 samples by 1.3 times in the open room, 1.5 on the glass balls, 2.8 in Sponza, not at
+  all on the sky balls), so samples moved from still parts to the others, at the same time, can leave at most what
+  a render of about four times the samples leaves: 15% to 45% less error, near the long references' own noise.
 - Bending the shading normal (Cycles, TGP) and microfacet-based normal mapping (Schüssler 2017): not built, so
   their speed is not measured.
 - A table of what is lost between facets for two α (anisotropy): it would have four axes.

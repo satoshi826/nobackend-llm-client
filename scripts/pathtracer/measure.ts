@@ -345,6 +345,10 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
       'stopped after 5 passes, then asked for an image too large for the device, then begun anew': { ...base, mode: 'failed', stopAfter: 5, schedule: { poolPaths: 30000 } },
       'reached 16 samples at a time': { ...base, steps: 16 },
       'reached 5 samples at a time, with a pool of 10,000 paths': { ...base, steps: 5, schedule: { poolPaths: 10000 } },
+      // Steps short enough for the paths to be kept in a line
+      'reached 1 sample at a time': { ...base, steps: 1 },
+      'reached 3 samples at a time, slices of 4,096 paths': { ...base, steps: 3, schedule: { slicePaths: 4096 } },
+      'reached 2 samples at a time, with a pool of 7,777 paths, slices of 1,024': { ...base, steps: 2, schedule: { poolPaths: 7777, slicePaths: 1024 } },
       'faked default limits': { ...base, lowLimits: 'default' }
     };
     const out: Record<string, unknown> = {};
@@ -374,6 +378,7 @@ const sections: Record<string, (browser: Browser) => Promise<unknown>> = {
       'reached 5 samples at a time, with a pool of 10,000 paths': { ...cached, steps: 5, schedule: { poolPaths: 10000 } },
       'reached 7 samples at a time': { ...cached, steps: 7 },
       'reached 7 samples at a time, with a pool of 10,000 paths': { ...cached, steps: 7, schedule: { poolPaths: 10000 } },
+      'reached 3 samples at a time, slices of 4,096 paths': { ...cached, steps: 3, schedule: { slicePaths: 4096 } },
       'stopped after 40 passes on the way to 32 samples, then gone on to 64, with a pool of 10,000 paths': { ...cached, mode: 'raise', stopAfter: 40, schedule: { poolPaths: 10000 } },
       'stopped after 5 passes, read back, gone on in a new device': { ...cached, mode: 'resume', stopAfter: 5, schedule: { poolPaths: 30000 } },
       'stopped after 150 passes, read back, gone on in a new device': { ...cached, mode: 'resume', stopAfter: 150, schedule: { poolPaths: 30000 } }

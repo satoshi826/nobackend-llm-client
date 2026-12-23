@@ -1,7 +1,7 @@
 import { FEATURE_CAUSTICS, FEATURE_SIDES } from '../../prepare.ts';
 import { declared, EYE_GROUP } from './bindings.ts';
 import { CACHE_KERNEL } from './cache.ts';
-import { BLOCK, GROUP, RENDER, has, renders } from './storage.ts';
+import { BLOCK, GROUP, MAX_GROUPS, RENDER, has, renders } from './storage.ts';
 
 /** Bytes of what the kernels leave for each other, for a path */
 export const WORK_BYTES = 96;
@@ -13,6 +13,10 @@ export const WORK_BYTES = 96;
  * owns one pixel of its group's block. A path that ends is added to the pixel's sum and the pixel's next sample
  * starts in the same slot, so a pixel's samples are added in their order whichever group has its block and however
  * large the pool or the slice is: the image does not depend on how the work is cut up.
+ *
+ * In a step of one sample (params.lined) the first two kernels go along a line of the slots with work, not over
+ * every slot: the second kernel writes the next pass's line, and plan adds a new block's slots to the pass's. Which
+ * thread takes a slot changes nothing in what the slot's path does.
  */
 export const KERNEL = /* wgsl */ `
 // What one kernel leaves for the next, for a path
@@ -45,6 +49,17 @@ fn slotPixel(slot: u32) -> u32 {
   return placePixel((held - 1u) * ${GROUP}u + slot % ${GROUP}u);
 }
 
+// Where a line starts among the two, which the passes use in turn: this pass's (0) or the next pass's (1)
+fn lineStart(next: u32) -> u32 { return ((state.passes + next) & 1u) * ${MAX_GROUPS * GROUP}u; }
+
+// The slot of a thread of the first two kernels: the thread's own, or in a step whose paths are kept in a line the
+// one that far along the pass's line (NONE past its end)
+fn lineSlot(along: u32) -> u32 {
+  if (params.lined == 0u) { return along; }
+  if (along >= atomicLoad(&state.line)) { return NONE; }
+  return state.lines[lineStart(0u) + along];
+}
+
 // One thread for each group of the pool, once a pass: a group whose block has all its samples takes the next block
 // of the step, or none when all are handed out. Which group gets which block is not the same run to run; a pixel's
 // samples do not depend on it.
@@ -70,21 +85,25 @@ fn plan(@builtin(global_invocation_id) id: vec3u) {
     if (next < blocks) { taken = next + 1u; }
   }
   state.blocks[group] = taken;
-  if (taken != 0u) { atomicAdd(&state.busy, 1u); }
+  if (taken == 0u) { return; }
+  atomicAdd(&state.busy, 1u);
+  // The new block's slots join the pass's line
+  if (params.lined != 0u) {
+    let along = lineStart(0u) + atomicAdd(&state.line, ${GROUP}u);
+    for (var i = 0u; i < ${GROUP}u; i++) { state.lines[along + i] = group * ${GROUP}u + i; }
+  }
 }
 
 @compute @workgroup_size(${GROUP})
 fn trace(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= params.sliceCount) { return; }
-  let slot = params.sliceStart + id.x;
   // The line of paths for the third kernel starts each dispatch empty
   if (id.x == 0u) { atomicStore(&state.queued, 0u); }
-  // The pass, counted once, by the pool's first thread: plan has counted the groups with work, and counts them anew
-  // in the next pass
-  if (slot == 0u) {
-    state.passes += 1u;
-    state.idle = select(0u, state.idle + 1u, atomicExchange(&state.busy, 0u) == 0u);
-  }
+  // Once a pass, by the pool's first thread: plan has counted the groups with work, and counts them anew in the
+  // next pass
+  if (params.sliceStart + id.x == 0u) { state.idle = select(0u, state.idle + 1u, atomicExchange(&state.busy, 0u) == 0u); }
+  let slot = lineSlot(params.sliceStart + id.x);
+  if (slot == NONE) { return; }
   let pixel = slotPixel(slot);
   if (pixel == NONE) { return; }
   let index = u32(accum[pixel].w);
@@ -123,7 +142,8 @@ fn settle(slot: u32, pixel: u32, path: Path) {
 @compute @workgroup_size(${GROUP})
 fn shade(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= params.sliceCount) { return; }
-  let slot = params.sliceStart + id.x;
+  let slot = lineSlot(params.sliceStart + id.x);
+  if (slot == NONE) { return; }
   let pixel = slotPixel(slot);
   if (pixel == NONE) { return; }
   let index = u32(accum[pixel].w);
@@ -139,6 +159,8 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
   if (ended) { path.status = 0u; }
   if (${renders(RENDER.cache)}) { cacheCarry(slot, index, kept, ended, segments); }
   state.paths[slot] = path;
+  // A slot whose path goes on, or whose pixel has a sample of the step left, is in the next pass's line
+  if (params.lined != 0u && (!ended || index + 1u < params.samples)) { state.lines[lineStart(1u) + atomicAdd(&state.lineNext, 1u)] = slot; }
   // Only the paths with a way to a light to follow are left for the third kernel, in a line: its groups of threads
   // are full of work or have none
   if (lamps[0].key == 0u && lamps[1].key == 0u) {
@@ -152,6 +174,11 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
 
 @compute @workgroup_size(${GROUP})
 fn shadow(@builtin(global_invocation_id) id: vec3u) {
+  // The pass ends with the pool's last dispatch, counted by its first thread: the next pass's line is now the line
+  if (id.x == 0u && params.sliceStart + params.sliceCount >= arrayLength(&state.paths)) {
+    atomicStore(&state.line, atomicExchange(&state.lineNext, 0u));
+    state.passes += 1u;
+  }
   if (id.x >= atomicLoad(&state.queued)) { return; }
   let slot = work[id.x].queued;
   var path = state.paths[slot];

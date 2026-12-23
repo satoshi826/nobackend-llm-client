@@ -27,7 +27,7 @@ import { chooseLight, gatherStart, halfMean, judgedAt, judgedLight, judgedRows, 
 import { Pace, Pool, type Schedule } from './pool.ts';
 import { uploadScene, type GpuScene } from './scene.ts';
 import { PRESENT, SIZE } from './wgsl/present.ts';
-import { PARAMS, PATH_BYTES, PATH_HEADER_BYTES, RENDER } from './wgsl/storage.ts';
+import { KEPT_HEADER_BYTES, PARAMS, PATH_BYTES, PATH_HEADER_BYTES, RENDER } from './wgsl/storage.ts';
 
 export type { Schedule };
 
@@ -307,7 +307,7 @@ export class Renderer {
     const image = await this.judged(current, options, light);
     const putBack = keepBuffers(device, [
       { buffer: pool.accum, size: pool.accum.size },
-      { buffer: pool.paths, size: PATH_HEADER_BYTES },
+      { buffer: pool.paths, size: KEPT_HEADER_BYTES },
       ...(current.cache ? [{ buffer: current.cache.cells, size: current.cache.cells.size }] : [])
     ]);
     const empty = device.createCommandEncoder();

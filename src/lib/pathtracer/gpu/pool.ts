@@ -10,8 +10,9 @@ import { BLOCK, COUNTER_BYTES, COUNTERS, GROUP, MAX_GROUPS, PARAMS, PATH_BYTES, 
 
 /**
  * The paths a render holds at once, without Schedule.poolPaths: 84 MB of paths and of what the kernels leave for
- * each other, whatever the image's size. Measured (scripts/pathtracer/scoreboard.md, "The pool of paths"): within 2%
- * of a path for every pixel; half as many take 6% longer where the walks through the trees are long.
+ * each other, whatever the image's size (and 8 MB of a step's lines, whatever the pool's). Measured
+ * (scripts/pathtracer/scoreboard.md, "The pool of paths"): within 2% of a path for every pixel; half as many take
+ * 6% longer where the walks through the trees are long.
  */
 const DEFAULT_POOL = 1 << 19;
 /**
@@ -69,7 +70,7 @@ export class Pool {
   /** The image's pixels, and the paths held at once */
   readonly pixels: number;
   readonly size: number;
-  /** Each pixel's sum and count of samples; the paths, behind their counters and the groups' blocks */
+  /** Each pixel's sum and count of samples; the paths, behind their counters, the groups' blocks and the lines */
   readonly accum: GPUBuffer;
   readonly paths: GPUBuffer;
   /** What every kernel is bound to (group 0): the uniform block, the scene, the paths and the image */
@@ -133,10 +134,17 @@ export class Pool {
    * after each.
    */
   async step(samples: number, block: ArrayBuffer, schedule: Schedule, pace: Pace, counts: Counts): Promise<boolean> {
+    // A step of one sample keeps its paths in a line (wgsl/kernels.ts): a slot is done after its one path, and a pass
+    // over the line has no threads without work. In a longer step a slot has work nearly to the end, and its
+    // neighbours in the line are not those of its block (scripts/pathtracer/scoreboard.md, "The pool of paths").
+    put(new Uint32Array(block), 0, PARAMS, { lined: samples === 1 ? 1 : 0 });
     // As many passes as the last step took for as many samples, and one more, which finds no work left
-    let count = Math.ceil(pace.samplePasses * samples) + 1;
-    for (;;) {
-      count = Math.min(count, BATCH_LISTS * pace.listPasses);
+    const expected = Math.ceil(pace.samplePasses * samples) + 1;
+    for (let done = 0; ; ) {
+      // What is left of them, a batch at a time. Where they were too few: an eighth more (a step's passes differ
+      // by a few from the last step's), or with nothing measured yet as many again
+      const more = pace.samplePasses > 0 ? (done >> 3) + 1 : done + 1;
+      let count = Math.min(Math.max(expected - done, more), BATCH_LISTS * pace.listPasses);
       if (schedule.maxPasses !== undefined) count = Math.min(count, schedule.maxPasses - counts.passes);
       if (count <= 0) return false;
       const slice = Math.min(schedule.slicePaths ?? pace.slicePaths, this.size);
@@ -156,7 +164,7 @@ export class Pool {
         pace.samplePasses = (at(counters, COUNTERS.passes) - idle) / samples;
         return true;
       }
-      count *= 2;
+      done += count;
     }
   }
 

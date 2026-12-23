@@ -127,12 +127,25 @@ export class Armature extends ID {
 }
 
 /** A picture made by the script: 8 bits a channel, the bottom row first, red, green, blue and alpha */
+/** The file of a picture, whose first bytes say what it is */
+export interface ImageFile {
+  format: 'PNG' | 'JPEG' | 'WEBP';
+  bytes: Uint8Array;
+  /** Bits a pixel, as Blender counts them: a channel of a PNG with 16 has 32 */
+  depth: number;
+  /** Tells it from another file a script wrote to the same path */
+  crc: number;
+}
 export class Image extends ID {
   readonly kind = 'images';
   width = 0;
   height = 0;
+  /** The file it was read from, and the path a script gave for it */
+  file?: ImageFile;
+  path = '';
   /** Whether its alpha is written to the file */
   alpha = false;
+  /** The pixels a script gave it; of a file that is as it was, its own count */
   pixels = new Uint8Array();
   colorspace: 'sRGB' | 'Non-Color' = 'sRGB';
   /** The pixels as pack() keeps them */
@@ -140,10 +153,15 @@ export class Image extends ID {
   /** Whether they were written after that */
   dirty = false;
 
+  /** Its file, unless its pixels were changed since */
+  get unchanged(): ImageFile | undefined {
+    return this.dirty ? undefined : this.file;
+  }
+
   /** Reads its pixels again, as Blender does for a copy or another color space: what is not packed is lost */
   reload(): void {
     this.dirty = false;
-    this.pixels = this.packed?.slice() ?? new Uint8Array(this.width * this.height * 4).map((_, i) => (i % 4 === 3 ? 255 : 0));
+    this.pixels = this.file ? new Uint8Array() : this.packed?.slice() ?? new Uint8Array(this.width * this.height * 4).map((_, i) => (i % 4 === 3 ? 255 : 0));
   }
 
   /** The pixels as Blender's exporter writes them to a file: without alpha, those not packed are darkened by theirs */

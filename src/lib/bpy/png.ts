@@ -30,6 +30,7 @@ const taken = (b: PyBytes): Uint8Array => {
 };
 export const deflate = (bytes: Uint8Array): Uint8Array => run(bytes, (zlib, data) => taken(zlib.compress(data)));
 export const inflate = (bytes: Uint8Array): Uint8Array => run(bytes, (zlib, data) => taken(zlib.decompress(data)));
+export const crc32 = (bytes: Uint8Array): number => run(bytes, (zlib, data) => zlib.crc32(data));
 
 /** A PNG of rows top first, with 3 or 4 bytes a pixel */
 export function png(width: number, height: number, channels: 3 | 4, pixels: Uint8Array): Uint8Array {
@@ -76,6 +77,6 @@ function chunk(type: string, data: Uint8Array): Uint8Array {
   dv.setUint32(0, data.length);
   for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
   out.set(data, 8);
-  dv.setUint32(8 + data.length, run(out.subarray(4, 8 + data.length), (zlib, x) => zlib.crc32(x)));
+  dv.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length)));
   return out;
 }

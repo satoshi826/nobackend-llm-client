@@ -6,6 +6,7 @@ import { BMEdge, BMesh, BMFace, BMVert, faceArea, faceCenter, type BMElem } from
 import type { Session } from './api';
 import { keptColor, newColors, toSrgb } from './colors';
 import { curveToMesh } from './curve-mesh';
+import { pixelsOf, readImage } from './image-file';
 import { add, at, cross, f32, f32v, identity, invert, length, mul, normalize, scale, sub, transformPoint, translation, type Mat4, type Vec3 } from './math';
 import { MeshData, type VertexGroup } from './mesh';
 import { evaluatedMesh, MODIFIER_RNA, MODIFIERS, newModifier, type PropRna } from './modifiers';
@@ -496,6 +497,17 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
         new_from_object: (a: unknown[]) => {
           const obj = argument(a[0], Obj, 'Object', `${type}.new_from_object()`, 'object');
           return s.id(fillMesh(meshed(obj), s.blend.newMesh(meshed(obj).name)));
+        }
+      }),
+      ...(kind === 'images' && {
+        // Python reads the file: the core has no access to it
+        load: (a: unknown[]) => {
+          const [path, bytes] = [str(a[0], 'filepath'), str(a[1], 'bytes')];
+          const have = a[2] === true ? s.blend.images.find((i) => i.path === path) : undefined;
+          if (have) return s.id(have);
+          const read = readImage(fromBase64(bytes));
+          if (!read) throw unsupported(`Reading ${path}, which is no PNG, JPEG or WebP,`, "Convert it with Pillow first: from PIL import Image; Image.open(path).save('picture.png').");
+          return s.id(Object.assign(s.blend.newImage(path.replace(/^.*\//, '')), read, { path }));
         }
       }),
       remove: (a) => {
@@ -1170,17 +1182,23 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
         ...idProps,
         size: { get: (o) => s.math('Array', [o.width, o.height]) },
         channels: always(4),
-        depth: { get: (o) => (o.alpha ? 32 : 24) },
-        is_float: always(false),
+        depth: { get: (o) => o.file?.depth ?? (o.alpha ? 32 : 24) },
+        is_float: { get: (o) => (o.file?.depth ?? 0) > 32 },
+        ...Object.fromEntries(['filepath', 'filepath_raw'].map((k): [string, Prop<Image>] => [k, {
+          get: (o) => o.path,
+          set: (_o, v) => {
+            throw unsupported(`image.${k} = '${str(v, ASSIGN)}'`, 'Read a picture with bpy.data.images.load(path); export_scene.gltf writes the images its materials use into the file.');
+          }
+        }])),
         has_data: always(true),
         is_dirty: { get: (o) => o.dirty },
-        source: { get: (o) => (o.packed ? 'FILE' : 'GENERATED') },
-        type: { get: (o) => (o.packed ? 'IMAGE' : 'UV_TEST') },
+        source: { get: (o) => (o.packed || o.file ? 'FILE' : 'GENERATED') },
+        type: { get: (o) => (o.packed || o.file ? 'IMAGE' : 'UV_TEST') },
         file_format: {
-          get: () => 'PNG',
-          set: (_o, v) => {
+          get: (o) => o.file?.format ?? 'PNG',
+          set: (o, v) => {
             const f = str(v, ASSIGN);
-            if (f !== 'PNG') throw unsupported(`image.file_format = '${f}'`, "Leave it 'PNG': the glTF file holds its images as PNG.");
+            if (f !== (o.file?.format ?? 'PNG')) throw unsupported(`image.file_format = '${f}'`, 'Leave it: a picture from a file goes into the glTF as it is, another as PNG.');
           }
         },
         alpha_mode: onlyAs('image.alpha_mode', 'STRAIGHT', "Leave it 'STRAIGHT'."),
@@ -1195,12 +1213,17 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
           return s.id(copy);
         },
         pack: (o) => {
+          if (o.unchanged) {
+            o.packed = o.unchanged.bytes;
+            return;
+          }
+          delete o.file;
           o.packed = o.alpha ? o.pixels.slice() : o.pixels.map((x, i) => (i % 4 === 3 ? 255 : x));
           o.dirty = false;
         },
         update: nothing,
         // The pixels as bytes, whose floats Python has as an array
-        pixels_get: (o) => toBase64(new Uint8Array(Float32Array.from(o.pixels, (x) => x / 255).buffer)),
+        pixels_get: (o) => toBase64(new Uint8Array(Float32Array.from(pixelsOf(o), (x) => x / 255).buffer)),
         pixels_set: (o, a) => {
           const v = new Float32Array(fromBase64(str(a[0], 'pixels')).buffer);
           o.pixels = Uint8Array.from(v, (x) => Math.round(f32(Math.min(1, Math.max(0, x)) * 255)));

@@ -192,7 +192,7 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
   const lights: Json[] = [];
   const used = new Set<string>();
   const materialIndex = new Map<string, number>();
-  const textures = new Textures((png) => w.bytes(png));
+  const textures = new Textures((file) => w.bytes(file), used);
   const meshCache = new Map<string, number>();
   const axes = opt.yUp ? TO_GLTF : identity();
   const rigs = new Map(objects.flatMap((o): [Obj, Rig][] => (o.data instanceof Armature ? [[o, new Rig(o, o.data, opt.skin.deforming)]] : [])));
@@ -385,6 +385,7 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
   if (sx) scene.extras = sx;
   const gltf: Json = { asset: { generator: 'Khronos glTF Blender I/O v5.3.43', version: '2.0' } };
   if (used.size) gltf.extensionsUsed = [...used];
+  if (used.has('EXT_texture_webp')) gltf.extensionsRequired = ['EXT_texture_webp'];
   if (lights.length) gltf.extensions = { KHR_lights_punctual: { lights } };
   gltf.scene = 0;
   gltf.scenes = [scene];

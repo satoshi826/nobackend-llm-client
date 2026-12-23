@@ -54,7 +54,7 @@ def _object(v):
         r = v["$r"]
         t = r["t"]
         if t == "BlendData":
-            return bpy_prop_collection(r, v["kind"])
+            return COLLS.get((t, v["kind"]), bpy_prop_collection)(r, v["kind"])
         return _struct(r["h"], t, r.get("i"), r.get("j"), r)
     if "$m" in v:
         return _math(v)
@@ -709,6 +709,25 @@ class _ColorAttributes(_WithActive):
     _OWN = ("active_color", "active_color_index", "active_color_name", "render_color_index", "default_color_name")
 
 
+class _Images(bpy_prop_collection):
+    __slots__ = ()
+
+    def load(self, filepath=None, *, check_existing=False):
+        if filepath is None:
+            raise TypeError('BlendDataImages.load(): required parameter "filepath" not specified')
+        if not isinstance(filepath, str):
+            raise TypeError(f'BlendDataImages.load(): error with argument 1, "filepath" -  Function.filepath expected a string type, not {type(filepath).__name__}')
+        path = filepath
+        if path.startswith("//"):
+            path = os.path.join(os.path.dirname(call("context", "filepath")), path[2:])
+        try:
+            with open(path, "rb") as f:
+                data = f.read()
+        except OSError as e:
+            raise RuntimeError(f"Error: Cannot read '{filepath}': {e.strerror}") from None
+        return self._op("load", filepath, b64encode(data).decode(), bool(check_existing))
+
+
 class _FCurves(bpy_prop_collection):
     __slots__ = ()
 
@@ -754,7 +773,7 @@ TYPES = {
     "MeshUVLoopLayer": MeshUVLoopLayer,
     "MeshPolygon": MeshPolygon,
 }
-COLLS = {("ViewLayer", "objects"): _LayerObjects, ("Mesh", "color_attributes"): _ColorAttributes, ("ActionChannelbag", "fcurves"): _FCurves, ("Object", "vertex_groups"): _WithActive, ("Armature", "bones"): _WithActive, ("Armature", "edit_bones"): _WithActive}
+COLLS = {("ViewLayer", "objects"): _LayerObjects, ("Mesh", "color_attributes"): _ColorAttributes, ("BlendData", "images"): _Images, ("ActionChannelbag", "fcurves"): _FCurves, ("Object", "vertex_groups"): _WithActive, ("Armature", "bones"): _WithActive, ("Armature", "edit_bones"): _WithActive}
 KINDS = {"Object": "objects", "Mesh": "meshes", "Curve": "curves", "Armature": "armatures", "Action": "actions", "Image": "images", "Material": "materials", "Camera": "cameras", "Light": "lights", "World": "worlds", "Collection": "collections", "Scene": "scenes"}
 
 

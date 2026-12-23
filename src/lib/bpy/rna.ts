@@ -47,7 +47,6 @@ const INSTEAD: Record<string, string | undefined> = {
   'Mesh.remesh_voxel_adaptivity': REMESH_BY_MODIFIER,
   'Mesh.shape_keys': 'Write the final vertex positions into the mesh.',
   'Context.temp_override': 'Set what the operator reads instead: view_layer.objects.active and select_set.',
-  'BlendDataImages.load': 'Make the picture in the script: bpy.data.images.new(name, width, height) and image.pixels.foreach_set(values).',
   'AnimData.nla_tracks': 'Give each object one action.',
   'AnimData.drivers': 'Work out the values in the script and key them.',
   'Object.driver_add': 'Work out the values in the script and key them.',

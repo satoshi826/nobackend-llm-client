@@ -1,5 +1,6 @@
 // A material as Blender's glTF exporter writes it: the Principled BSDF's values and the images its links lead to, in
 // glTF's PBR and its extensions; and which color attribute shows on the mesh
+import { pixelsOf } from './image-file';
 import { at, f32 } from './math';
 import { png } from './png';
 import { Image, linkedInput, type Material, type NodeLink, type ShaderNode, unsupported } from './scene';
@@ -12,16 +13,22 @@ export class Textures {
   readonly samplers: Json[] = [];
   readonly images: Json[] = [];
   private readonly made = new Map<string, number>();
-  private readonly store: (png: Uint8Array) => number;
+  private readonly store: (file: Uint8Array) => number;
+  private readonly used: Set<string>;
   /** What puts a file's bytes in the glTF, giving its buffer view */
-  constructor(store: (png: Uint8Array) => number) {
+  constructor(store: (file: Uint8Array) => number, used: Set<string>) {
     this.store = store;
+    this.used = used;
   }
 
   /** A texture's index: an image with the way a node reads it */
   add(node: ShaderNode, sources: Source[]): number {
     const sampler = this.keep(this.samplers, samplerOf(node));
-    return this.keep(this.textures, { sampler, source: this.image(sources) });
+    const source = this.image(sources);
+    // glTF itself has PNG and JPEG only
+    if (this.images[source]?.mimeType !== 'image/webp') return this.keep(this.textures, { sampler, source });
+    this.used.add('EXT_texture_webp');
+    return this.keep(this.textures, { extensions: { EXT_texture_webp: { source } }, sampler });
   }
 
   private keep(list: Json[], item: Json): number {
@@ -36,10 +43,18 @@ export class Textures {
     const [first] = images;
     if (!first) return -1;
     const whole = images.length === 1 && (sources.length > 1 || sources[0]?.from === undefined) && sources.every((s) => s.from === s.to);
-    const name = images.map((i) => i.name).join('-');
-    const key = `${name}|${whole || sources.map((s) => `${s.image.name} ${s.from}>${s.to}`).join()}`;
+    // A picture read from a file goes by the file's name, and one read twice is one
+    const name = images.map((i) => (i.file ? i.path.replace(/^.*\//, '').replace(/\.[^.]*$/, '') : i.name)).join('-');
+    const id = (i: Image): string => (i.unchanged ? `${i.path} ${i.unchanged.crc}` : `${i.name}|`);
+    const key = whole ? id(first) : sources.map((s) => `${id(s.image)} ${s.from}>${s.to}`).join();
     const have = this.made.get(key);
     if (have !== undefined) return have;
+    const keep = (bytes: Uint8Array, mimeType: string): number => {
+      const index = this.images.push({ bufferView: this.store(bytes), mimeType, name }) - 1;
+      this.made.set(key, index);
+      return index;
+    };
+    if (whole && first.unchanged) return keep(first.unchanged.bytes, `image/${first.unchanged.format.toLowerCase()}`);
     const { width, height } = first;
     if (images.some((i) => i.width !== width || i.height !== height)) throw unsupported(`Exporting images of different sizes in one texture (${name})`, 'Make them the same size.');
     const alpha = whole ? first.alpha : sources.some((s) => s.to === 3);
@@ -48,13 +63,11 @@ export class Textures {
     for (let c = 0; c < channels; c++) {
       const s = whole ? { image: first, from: c } : (sources.find((x) => x.to === c) ?? sources.find((x) => x.to === undefined && c < 3));
       if (!s) continue;
-      const pixels = whole ? s.image.written() : s.image.pixels;
+      const pixels = whole ? s.image.written() : pixelsOf(s.image);
       // Blender's first row is the bottom one
       for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) out[((height - 1 - y) * width + x) * channels + c] = pixels[(y * width + x) * 4 + (s.from ?? c)] ?? 0;
     }
-    const index = this.images.push({ bufferView: this.store(png(width, height, channels, out)), mimeType: 'image/png', name }) - 1;
-    this.made.set(key, index);
-    return index;
+    return keep(png(width, height, channels, out), 'image/png');
   }
 }
 

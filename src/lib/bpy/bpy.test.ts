@@ -718,6 +718,94 @@ bpy.ops.wm.read_factory_settings()`);
   });
 });
 
+describe('pictures from files', () => {
+  // A PNG of two by two in RGB, a JPEG and a WebP cut after the headers that say their sizes
+  const setup = `import bpy, base64, json, struct, zlib, hashlib
+bpy.ops.wm.read_factory_settings(use_empty=True)
+part = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+png = b"\\x89PNG\\r\\n\\x1a\\n" + part(b"IHDR", struct.pack(">IIBBBBB", 2, 2, 8, 2, 0, 0, 0)) + part(b"IDAT", zlib.compress(bytes([0, 255, 0, 0, 0, 255, 0, 0, 0, 0, 255, 51, 102, 153]))) + part(b"IEND", b"")
+jpeg = bytes([255, 216, 255, 224, 0, 4, 0, 0, 255, 196, 0, 4, 0, 0, 255, 194, 0, 11, 8, 0, 48, 0, 64, 1, 1, 17, 0, 255, 217])
+webp = b"RIFF" + struct.pack("<I", 22) + b"WEBPVP8X" + struct.pack("<IB3x", 10, 16) + bytes([63, 0, 0, 47, 0, 0]) + b"\\0" * 4
+for name, data in (("a.png", png), ("b.jpg", jpeg), ("c.webp", webp), ("d.txt", b"no picture")):
+    open("/tmp/" + name, "wb").write(data)
+def use(image, target="Base Color"):
+    mat = bpy.data.materials.new(image.name)
+    tex = mat.node_tree.nodes.new("ShaderNodeTexImage")
+    tex.image = image
+    mat.node_tree.links.new(tex.outputs[0], mat.node_tree.nodes["Principled BSDF"].inputs[target])
+    bpy.ops.mesh.primitive_plane_add()
+    bpy.context.object.data.materials.append(mat)
+def pictures(path):
+    data = open(path, "rb").read()
+    n = struct.unpack("<I", data[12:16])[0]
+    g, rest = json.loads(data[20:20 + n]), data[28 + n:]
+    views = [g["bufferViews"][i["bufferView"]] for i in g["images"]]
+    return g, [rest[v.get("byteOffset", 0):][:v["byteLength"]] for v in views]
+def failure(f):
+    try:
+        return f()
+    except Exception as e:
+        return f"{type(e).__name__}: {str(e)}"
+`;
+
+  test('have the size and pixels of the file, and go into the glTF as they are', () => {
+    const r = run(`${setup}
+images = [bpy.data.images.load("/tmp/" + n) for n in ("a.png", "b.jpg", "c.webp")]
+twice = bpy.data.images.load("/tmp/a.png")
+other = png.replace(b"IEND", b"IEND\\0")
+open("/tmp/a.png", "wb").write(other)
+rewritten = bpy.data.images.load("/tmp/a.png")
+for image in (*images, twice, rewritten):
+    use(image)
+bpy.ops.export_scene.gltf(filepath="/tmp/pictures.glb")
+g, files = pictures("/tmp/pictures.glb")
+result = [[[i.name, *i.size, i.depth, i.file_format] for i in images], twice.name, bpy.data.images.load("/tmp/a.png", check_existing=True) == images[0], [round(x * 255) for x in images[0].pixels], files == [png, jpeg, webp, other], [[i["name"], i["mimeType"]] for i in g["images"]], g["extensionsRequired"]]`);
+    expect(r).toEqual([
+      [['a.png', 2, 2, 24, 'PNG'], ['b.jpg', 64, 48, 24, 'JPEG'], ['c.webp', 64, 48, 32, 'WEBP']],
+      'a.png.001',
+      true,
+      [0, 0, 255, 255, 51, 102, 153, 255, 255, 0, 0, 255, 0, 255, 0, 255],
+      true,
+      [['a', 'image/png'], ['b', 'image/jpeg'], ['c', 'image/webp'], ['a', 'image/png']],
+      ['EXT_texture_webp']
+    ]);
+  });
+
+  test('keep changed pixels, and come back with the main file', () => {
+    const r = run(`${setup}
+kept, changed = bpy.data.images.load("/tmp/a.png"), bpy.data.images.load("/tmp/a.png")
+changed.pixels[0:4] = (1, 1, 1, 1)
+for image in (kept, changed):
+    use(image)
+def state():
+    return [[i.name, i.filepath, i.is_dirty, *i.size, [round(x * 255) for x in i.pixels]] for i in bpy.data.images]
+bpy.ops.export_scene.gltf(filepath="/tmp/pictures.glb")
+g, files = pictures("/tmp/pictures.glb")
+before = state()
+bpy.ops.wm.save_as_mainfile(filepath="/tmp/pictured.glb")
+bpy.ops.wm.open_mainfile(filepath="/tmp/pictured.glb")
+again = state()
+bpy.ops.export_scene.gltf(filepath="/tmp/pictures2.glb")
+bpy.data.images[0].name = "x"
+beside = bpy.data.images.load("//a.png")
+result = [before[1][5][:8], [f == png for f in files], again == before, pictures("/tmp/pictures2.glb")[1] == files, [beside.filepath, beside.size[0]]]`);
+    expect(r).toEqual([[255, 255, 255, 255, 51, 102, 153, 255], [true, false], true, true, ['//a.png', 2]]);
+  });
+
+  test('that cannot be read say so', () => {
+    const r = run(`${setup}
+load = bpy.data.images.load
+result = [failure(f) for f in (load, lambda: load(3), lambda: load("/tmp/none.png"), lambda: load("/tmp/d.txt"), lambda: load("/tmp/b.jpg").pixels[0])]`);
+    expect(r).toEqual([
+      'TypeError: BlendDataImages.load(): required parameter "filepath" not specified',
+      'TypeError: BlendDataImages.load(): error with argument 1, "filepath" -  Function.filepath expected a string type, not int',
+      "RuntimeError: Error: Cannot read '/tmp/none.png': No such file or directory",
+      expect.stringMatching(/^NotImplementedError: Reading \/tmp\/d\.txt, which is no PNG, JPEG or WebP,.*Pillow/s),
+      expect.stringMatching(/^NotImplementedError: Reading the pixels of a JPEG image.*Pillow/s)
+    ]);
+  });
+});
+
 describe('the main file', () => {
   const setup = `import bpy, json, math
 bpy.ops.wm.read_factory_settings()
@@ -912,7 +1000,7 @@ result = [failure(f) for f in (short, resize, lambda: img.pixels.foreach_set([0]
       'ValueError: bpy_struct: item.attr = val: Image.pixels: array length cannot be changed t',
       "TypeError: bpy_prop_array[slice] = value: re-sizing bpy_struct arrays isn't supported",
       'TypeError: expected sequence size 8, got 1',
-      expect.stringContaining('NotImplementedError: BlendDataImages.load'),
+      "RuntimeError: Error: Cannot read '/x.png': No such file or directory",
       'TypeError: BlendDataImages.new(): required parameter "width" not specified',
       expect.stringContaining('NotImplementedError: The Bevel modifier on a mesh with several vertex colors')
     ]);

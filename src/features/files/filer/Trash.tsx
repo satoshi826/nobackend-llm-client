@@ -80,7 +80,7 @@ export function Trash() {
           </Button>
         }
       />
-      <div class="scroll-thin min-h-0 flex-1 overflow-y-auto px-3 pt-1 pb-3 sm:px-4 sm:pb-4 md:pr-7 md:pl-1">
+      <div class="scroll-thin min-h-0 flex-1 overflow-y-auto px-3 pt-1 pb-3 sm:px-4 sm:pb-4 md:pr-4 md:pl-1">
         {!list ? (
           <Later>
             <EntriesPlaceholder />

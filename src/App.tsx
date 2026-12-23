@@ -34,7 +34,7 @@ const SettingsModal = lazyComponent(() => import('./components/settings/Settings
  */
 /** The pane beside the chat while its code loads: a panel of its width (components/preview/Pane.tsx) */
 function PanePlaceholder() {
-  return <div class="glass mr-3 min-w-[320px] shrink rounded-[22px]" style={{ flexBasis: `${settings.value.paneWidth}px` }} />;
+  return <div class="glass min-w-[320px] shrink rounded-[22px]" style={{ flexBasis: `${settings.value.paneWidth}px` }} />;
 }
 
 /** The pane beside the chat on wide screens (on a phone it is a sheet in the chat: ChatView); its code loads as it first opens */
@@ -249,7 +249,7 @@ export function App() {
     return <div class="grid h-full place-items-center text-sm text-muted">{t('app.loading')}</div>;
   }
   return (
-    <div class="relative isolate flex h-full pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] md:gap-3 md:py-3 md:pl-[max(0.75rem,env(safe-area-inset-left))]">
+    <div class="relative isolate flex h-full pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] md:gap-3 md:py-3 md:pr-[max(0.75rem,env(safe-area-inset-right))] md:pl-[max(0.75rem,env(safe-area-inset-left))]">
       <SkyGlow />
       <DataWork />
       <Sidebar />

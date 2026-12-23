@@ -12,7 +12,7 @@ import { pendingQuestions } from '../../../state/questions';
 /** The row under the header: a few controls on the left, a few on the right (common.tsx SubBar) */
 function SubBarPlaceholder() {
   return (
-    <div class="mx-3 flex min-h-11 items-center justify-between gap-3 pt-3 pb-2 sm:mx-4 md:mr-7 md:ml-1">
+    <div class="mx-3 flex min-h-11 items-center justify-between gap-3 pt-3 pb-2 sm:mx-4 md:mr-4 md:ml-1">
       <div class="flex items-center gap-1.5">
         <Bone class="h-8 w-20 rounded-xl" />
         <Bone class="h-8 w-20 rounded-xl" />
@@ -68,7 +68,7 @@ export function FilerPlaceholder() {
         <Bone class="ml-auto hidden h-8 w-44 rounded-xl sm:block lg:w-56" />
       </PageHeader>
       <SubBarPlaceholder />
-      <div class="min-h-0 flex-1 overflow-hidden px-3 pt-1 pb-3 sm:px-4 sm:pb-4 md:pr-7 md:pl-1">
+      <div class="min-h-0 flex-1 overflow-hidden px-3 pt-1 pb-3 sm:px-4 sm:pb-4 md:pr-4 md:pl-1">
         <EntriesPlaceholder />
       </div>
     </main>

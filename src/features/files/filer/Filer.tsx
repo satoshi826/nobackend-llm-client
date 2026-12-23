@@ -341,7 +341,7 @@ function Files() {
 
       {/* Room at the top for a card that lifts on hover (the scroll area clips it otherwise) */}
       {/* .selecting shows every entry's check (entries are not drawn again for it) */}
-      <div ref={scrollArea} data-reflow-frame class={cx('scroll-thin min-h-0 flex-1 overflow-y-auto px-3 pt-1 pb-3 sm:px-4 sm:pb-4 md:pr-7 md:pl-1', selecting && 'selecting')}>
+      <div ref={scrollArea} data-reflow-frame class={cx('scroll-thin min-h-0 flex-1 overflow-y-auto px-3 pt-1 pb-3 sm:px-4 sm:pb-4 md:pr-4 md:pl-1', selecting && 'selecting')}>
         <ScrollArea.Provider value={scrollArea}>
         {!items ? (
           <Later>

@@ -40,7 +40,7 @@ export function KeepNote() {
   };
   const steps = way === 'ios' ? around(t('install.iosHow'), 'share') : way === 'android' ? around(t('install.androidHow'), 'menu') : null;
   return (
-    <div class="mx-auto w-full max-w-[calc(48rem+2rem)] px-2 pb-2 sm:px-0">
+    <div class="mx-auto w-full max-w-[calc(48rem+2rem)] px-2 pb-2 sm:px-3 md:px-0">
       <section aria-labelledby="keep-note-title" class="panel rise flex gap-3 rounded-2xl p-4">
         <div class="grid size-9 shrink-0 place-items-center rounded-xl bg-warn-soft">
           <Icon name="shield" class="size-5 text-warn" />

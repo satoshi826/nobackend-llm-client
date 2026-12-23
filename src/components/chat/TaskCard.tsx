@@ -169,7 +169,7 @@ export function TaskLine() {
     </Button>
   );
   return (
-    <div class="mx-auto w-full max-w-[calc(48rem+2rem)] px-2 pb-1.5 sm:px-0">
+    <div class="mx-auto w-full max-w-[calc(48rem+2rem)] px-2 pb-1.5 sm:px-3 md:px-0">
       <button ref={line} type="button" class="glass rise flex min-h-9 w-full items-center gap-2 rounded-xl px-3 text-left text-xs transition-colors duration-200 hover:bg-glass-strong pointer-coarse:min-h-10" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(!open)}>
         <Mark kind={ask ? 'approval' : 'task'} />
         <span class="min-w-0 flex-1 truncate">{ask ? t('task.asks', { name: nameOf(ask) }) : tasks.length > 1 ? t('task.many', { n: formatNumber(tasks.length) }) : task && taskViewFor(task.kind)?.doing()}</span>

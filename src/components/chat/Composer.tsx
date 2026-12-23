@@ -115,7 +115,7 @@ export function Composer() {
 
   // 16px wider than the message column on each side (max-w-3xl + 2rem), so text scrolling under it never shows past its rounded corners
   return (
-    <div class="mx-auto w-full max-w-[calc(48rem+2rem)] px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-0 md:pb-0">
+    <div class="mx-auto w-full max-w-[calc(48rem+2rem)] px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-3 md:px-0 md:pb-0">
       <div
         ref={boxRef}
         data-composer-box

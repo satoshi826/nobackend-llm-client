@@ -48,7 +48,7 @@ export function SidePane() {
   // At most what leaves the chat its least width (the pane shrinks to fit as the window does: its flex basis)
   const max = Math.max(PANE_MIN_WIDTH, innerWidth - CHAT_MIN_WIDTH - (sidebarFolded.value ? 0 : settings.value.sidebarWidth) - 48);
   return (
-    <aside aria-label={t('pane.label')} class="motion-pane glass relative mr-3 flex min-w-[320px] shrink flex-col rounded-[22px]" style={{ flexBasis: `${Math.min(width, max)}px` }}>
+    <aside aria-label={t('pane.label')} class="motion-pane glass relative flex min-w-[320px] shrink flex-col rounded-[22px]" style={{ flexBasis: `${Math.min(width, max)}px` }}>
       <WidthHandle
         width={Math.min(width, max)}
         bounds={{ min: PANE_MIN_WIDTH, max, default: DEFAULT_SETTINGS.paneWidth }}

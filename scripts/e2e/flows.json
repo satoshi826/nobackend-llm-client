@@ -28,7 +28,7 @@
   "install": {"seconds":{"chromium":65,"webkit":60},"loads":["src/lib/providers"]},
   "instructions": {"seconds":{"chromium":39,"webkit":20},"loads":["sandbox","src/features/files","src/lib","src/lib/bpy","src/lib/db","src/lib/providers","src/lib/shell","src/lib/vfs"]},
   "keep-answering": {"seconds":{"chromium":24,"webkit":17},"loads":["src/lib/providers"]},
-  "kept-libraries": {"seconds":{"chromium":31,"webkit":23},"loads":["sandbox","src/features/sandbox","src/lib/db","src/lib/pathtracer","src/lib/providers","src/lib/sandbox","src/lib/vfs"]},
+  "kept-libraries": {"seconds":{"chromium":31,"webkit":23},"loads":["sandbox","sandbox/denoiser","src/features/sandbox","src/lib/db","src/lib/pathtracer","src/lib/providers","src/lib/sandbox","src/lib/vfs"]},
   "keyboard-chat-files": {"seconds":{"chromium":147,"webkit":41},"loads":["src/lib/db","src/lib/providers","src/lib/vfs"]},
   "keyboard-settings-first": {"seconds":{"chromium":204,"webkit":28},"loads":["src/features/sandbox","src/lib/providers","src/lib/sandbox"]},
   "keyboard-settings-second": {"seconds":{"chromium":145,"webkit":41},"loads":["fetch","src/lib/providers"]},

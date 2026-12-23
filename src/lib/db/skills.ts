@@ -1,7 +1,7 @@
 // Skill storage with its files: a skill's record (skills) and its files (skillFiles: bytes at paths inside the skill's
 // folder). A file's bytes are read only when they are needed.
 import { db, type Skill, type SkillFileRecord } from './schema';
-import { storedBytes, typedBytes } from './bytes';
+import { inMemory, typedBytes } from './bytes';
 import type { DataTable } from './data-tables';
 import { cleanSkillPath, MAX_SKILL_FILE_BYTES, skillFilesProblem, type SkillFile } from '../skills/files';
 import { baseName, pathKey } from '../paths';
@@ -30,7 +30,7 @@ export async function listSkillFiles(skillId: string): Promise<SkillFileEntry[]>
 /** A stored file's bytes, typed by its type; undefined when there is no such file */
 export async function readSkillFileData(id: string): Promise<Blob | undefined> {
   const r = await db().skillFiles.get(id);
-  return r && typedBytes(r.data, r.mime);
+  return r && typedBytes(await inMemory(r.data), r.mime);
 }
 
 /**
@@ -52,8 +52,8 @@ export async function putSkill(s: Skill, files?: SkillFileWrite[]): Promise<void
       const old = had.get(f.id);
       if (!old) continue;
       if (old.path === path) next.push(old);
-      else changed.push({ ...old, path, data: await storedBytes(old.data) });
-    } else changed.push({ id: crypto.randomUUID(), skillId: s.id, path, mime: f.mime, bytes: f.data.size, data: await storedBytes(f.data) });
+      else changed.push({ ...old, path, data: await inMemory(old.data) });
+    } else changed.push({ id: crypto.randomUUID(), skillId: s.id, path, mime: f.mime, bytes: f.data.size, data: await inMemory(f.data) });
   }
   next.push(...changed);
   const problem = skillFilesProblem(next);
@@ -108,7 +108,7 @@ async function importSkillFiles(list: ExportedSkillFile[]): Promise<number> {
       const next = [...have, { path: f.path, bytes: f.data.size }];
       if (have.some((h) => pathKey(h.path) === pathKey(f.path)) || skillFilesProblem(next)) continue;
       have.push({ path: f.path, bytes: f.data.size });
-      rows.push({ id: f.id, skillId, path: f.path, mime: f.mime, bytes: f.data.size, data: await storedBytes(f.data) });
+      rows.push({ id: f.id, skillId, path: f.path, mime: f.mime, bytes: f.data.size, data: await inMemory(f.data) });
     }
     await db().skillFiles.bulkPut(rows);
     n += rows.length;

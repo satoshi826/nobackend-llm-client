@@ -7,7 +7,7 @@
 // keeps that order, so a stop between leaves contents no node names, never a node without its contents.
 //
 import { approxBytes, db, type FileData } from './schema';
-import { storedBytes, typedBytes } from './bytes';
+import { inMemory, typedBytes } from './bytes';
 import { SLOTS, type Content, type Contents, type Slot } from '../vfs/store';
 
 const rowId = (fileId: string, slot: Slot) => `${fileId}:${slot}`;
@@ -15,7 +15,7 @@ const rowId = (fileId: string, slot: Slot) => `${fileId}:${slot}`;
 /** A content's stored row */
 async function rowOf(fileId: string, slot: Slot, content: Content): Promise<FileData> {
   const id = rowId(fileId, slot);
-  return typeof content === 'string' ? { id, fileId, text: content } : { id, fileId, data: await storedBytes(content) };
+  return typeof content === 'string' ? { id, fileId, text: content } : { id, fileId, data: await inMemory(content) };
 }
 
 /** A file's contents as their stored rows (the slots given): made before a transaction, which ends as soon as it waits on anything but the database */

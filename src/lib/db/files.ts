@@ -11,6 +11,7 @@ import { PREVIEW_CHARS, textBytes, type FileRecord, type Origin, type SavedBy, t
 import type { DataTable } from './data-tables';
 import { allFiles, allFolders, catalogFile, ensureCatalog, folderAt, isTemporary, recordOf, THUMB_MIME, tree, userFs, withTakenPaths, type FileEntry, type FolderEntry, type TextEntry } from './catalog';
 import { nodeOf } from './nodes';
+import { inMemory } from './bytes';
 import { TranslatedError } from '../i18n';
 import { baseName, cleanFileName, cleanFolderName, extOfMime, fitPath, folderOf, freeDir, freePath, isTextMime, pathFits, textMimeFromName, timeName, type PathSpace } from '../paths';
 import { fileStore } from '#file-store';
@@ -58,8 +59,17 @@ function recordFor(o: NewRecord, data: string | Blob, now = Date.now()): FileRec
 /** A text file's record (not saved); its type the name's unless given */
 export const newFile = (o: Omit<NewRecord, 'mime'> & { text: string; mime?: string }): FileRecord => recordFor({ ...o, mime: o.mime ?? textMimeFromName(o.path) }, o.text);
 
+/**
+ * A content read to be used: its bytes in memory (bytes.ts), so they stay as they were whatever is written to the file
+ * after. A backup, which holds every file's bytes at once, takes them as they are stored
+ */
+async function used<C extends Content>(reading: Promise<C | undefined>): Promise<C | Blob | undefined> {
+  const c = await reading;
+  return c instanceof Blob ? inMemory(c) : c;
+}
+
 /** A content, from memory (a temporary file) or the store; a thumbnail typed as it is made */
-const content = (id: string, slot: Slot): Promise<Content | undefined> => userFs.read(id, slot, slot === 'thumb' ? THUMB_MIME : undefined);
+const content = (id: string, slot: Slot): Promise<Content | undefined> => used(userFs.read(id, slot, slot === 'thumb' ? THUMB_MIME : undefined));
 
 /**
  * The folder a folder's path ('a/b/'; '' the top) is, and the folders of it that are not there yet, to make first
@@ -231,7 +241,7 @@ export async function readText(id: string): Promise<string> {
  */
 export async function readVersion(id: string, at: number): Promise<string | Blob | undefined> {
   await ensureCatalog();
-  return userFs.readVersion(id, at);
+  return used(userFs.readVersion(id, at));
 }
 
 /** A file's versions kept, the current one first */
@@ -243,7 +253,7 @@ export async function listVersions(id: string): Promise<Version[]> {
 /** The picture of the view of a version of an HTML page or a 3D model, when one was taken while it was current */
 export async function readPicture(id: string, at: number): Promise<Blob | undefined> {
   await ensureCatalog();
-  return userFs.readPicture(id, at);
+  return used(userFs.readPicture(id, at));
 }
 
 /** The current texts of several text files, by id, read together ('' for one with none) */

@@ -2,7 +2,7 @@
 // version names once, by its key (its SHA-256: lib/vfs/version-rules.ts), from when it stops being a file's current
 // content (versionData), and so each picture of a version's view.
 import { approxBytes, db, type VersionData } from './schema';
-import { storedBytes, typedBytes } from './bytes';
+import { inMemory, typedBytes } from './bytes';
 import { contentKey } from '../vfs/version-rules';
 import type { Content } from '../vfs/store';
 import type { VersionStore } from '../vfs/versions';
@@ -10,7 +10,7 @@ import type { VersionStore } from '../vfs/versions';
 const rowId = (v: { fileId: string; at: number }) => `${v.fileId}:${v.at}`;
 
 async function dataRow(key: string, content: Content): Promise<VersionData> {
-  return typeof content === 'string' ? { id: key, text: content } : { id: key, data: await storedBytes(content) };
+  return typeof content === 'string' ? { id: key, text: content } : { id: key, data: await inMemory(content) };
 }
 
 export const dbVersions: VersionStore = {

@@ -116,7 +116,7 @@ export async function putMessage(m: MessageRecord): Promise<void> {
 }
 
 // ---- tasks ----
-/** The stored tasks: those that have not ended. A temporary conversation's are kept by who runs them only (state/tasks.ts) */
+/** The stored tasks. A temporary conversation's are kept by who runs them only (state/tasks.ts) */
 export const listTasks = (): Promise<TaskRecord[]> => db().tasks.toArray();
 
 /** Save how far a task is */
@@ -124,10 +124,17 @@ export async function saveTask(t: TaskRecord): Promise<void> {
   if (!temporaryIds.has(t.conversationId)) await db().tasks.put(t);
 }
 
+/** The number of a conversation's next task: above those of its cards and of its tasks that calls started (kept: a temporary conversation's) */
+export async function nextTaskNumber(conversationId: string, kept: readonly TaskRecord[] = []): Promise<number> {
+  const cards = (await listMessages(conversationId)).map((m) => m.task?.n ?? 0);
+  const calls = [...kept, ...(await db().tasks.where('conversationId').equals(conversationId).toArray())].map((x) => x.call?.n ?? 0);
+  return Math.max(0, ...cards, ...calls) + 1;
+}
+
 /** Save a task and the message that is its card, both or neither. The card as saved, with the task's number (its own when it has one) */
-export async function addTask(t: TaskRecord, card: MessageRecord): Promise<MessageRecord> {
+export async function addTask(t: TaskRecord, card: MessageRecord, kept: readonly TaskRecord[] = []): Promise<MessageRecord> {
   const save = async () => {
-    const n = card.task?.n ?? (await listMessages(t.conversationId)).reduce((max, m) => Math.max(max, m.task?.n ?? 0), 0) + 1;
+    const n = card.task?.n ?? (await nextTaskNumber(t.conversationId, kept));
     const m = { ...card, task: { id: t.id, kind: t.kind, n } };
     await saveTask(t);
     await putMessage(m);

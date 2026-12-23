@@ -56,19 +56,24 @@ export interface TaskEnd {
   at: number;
   /** Why it failed */
   error?: MessageError;
+  /** The model stopped it: it is not told again */
+  byModel?: true;
 }
 
 /**
- * A task that has not ended: work that goes on for minutes apart from any answer (state/tasks.ts). Stored at each step
- * it can go on from after a reload, and gone once it ends: how it ended is its card's (MessageRecord.task). A feature
- * declares the fields it stores on its kind of task itself (`declare module`)
+ * A task: work that goes on for minutes apart from any answer (state/tasks.ts). Stored at each step it can go on from
+ * after a reload. One whose card is a message is gone once it ends: how it ended is its card's (MessageRecord.task). One
+ * a tool call started stays with how it ended (call), as long as its conversation: its answer may still be written then.
+ * A feature declares the fields it stores on its kind of task itself (`declare module`)
  */
 export interface TaskRecord {
   id: string;
   kind: string;
   conversationId: string;
-  /** The message that is its card */
+  /** The message that is its card, or the answer whose call started it */
   messageId: string;
+  /** The tool call that started it, with its number in the conversation, and how it ended and whether the user said not now, as a card's (MessageRecord.task) */
+  call?: { id: string; n: number; ended?: TaskEnd; later?: true };
   createdAt: number;
   /** None while it waits to run */
   startedAt?: number;

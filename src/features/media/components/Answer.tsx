@@ -12,8 +12,9 @@ import { ErrorNotice } from '../../../components/ErrorNotice';
 import { sentences } from '../../../components/messages';
 import { IdleButton, IdleIconButton } from '../../../components/IdleButton';
 import { Disclosure, Icon, IconButton, Shimmer, Spinner, cx } from '../../../components/ui';
-import { MediaGrid, singleBox } from '../../../components/media/Thumb';
-import { useBlobUrl, useImageUrl } from '../../../components/media/urls';
+import { MediaGrid } from '../../../components/media/Thumb';
+import { useImageUrl } from '../../../components/media/urls';
+import { VideoFile } from '../../../components/media/Video';
 import { openPreview } from '../../../state/preview';
 import { extrasText, t as ti } from '../image/messages';
 import { imageProviderReady, videoProviderReady } from '../state';
@@ -143,13 +144,13 @@ export function ImageFooter({ m }: { m: MessageRecord }) {
 export function VideoAnswer({ m }: { m: MessageRecord }) {
   if (!m.video) return null;
   return m.task ? (
-    <TaskCard m={m}>
+    <TaskCard card={m}>
       <VideoTask m={m} v={m.video} />
     </TaskCard>
   ) : (
     <div class="space-y-2">
       {m.status === 'aborted' && m.video.job && <p class="text-sm text-muted">{tv('answer.stopped')}</p>}
-      {m.status === 'done' && <VideoFile m={m} />}
+      {m.status === 'done' && <VideoFile file={filesOf(m)[0]} />}
       <VideoActions m={m} v={m.video} />
     </div>
   );
@@ -162,7 +163,7 @@ function VideoTask({ m, v }: { m: MessageRecord; v: VideoResult }) {
   // One that answers in one request cannot be waited for again after a reload
   const once = !!runtime.value && !runtime.value.videoProviderOf(v.params.providerId)?.check;
   if (!how) return videoProviderReady(v.params.providerId) ? once && <p>{tv('answer.waitNoteOnce')}</p> : <p>{tv('answer.needsKey')}</p>;
-  if (how === 'done') return <VideoFile m={m} />;
+  if (how === 'done') return <VideoFile file={filesOf(m)[0]} />;
   return (
     <>
       {how === 'failed' && error && <ErrorNotice error={error} providerId={v.params.providerId} />}
@@ -201,29 +202,6 @@ function VideoActions({ m, v, again }: { m: MessageRecord; v: VideoResult; again
     )
   ].filter(Boolean);
   return buttons.length ? <div class="flex flex-wrap gap-1.5">{buttons}</div> : null;
-}
-
-/** The video made: its poster first; the video itself (megabytes) only once it is played */
-function VideoFile({ m }: { m: MessageRecord }) {
-  const file = filesOf(m)[0];
-  const [playing, setPlaying] = useState(false);
-  const poster = useBlobUrl(file?.fileId, 'thumb');
-  const src = useBlobUrl(playing ? file?.fileId : undefined);
-  // The box keeps the video's shape (stored with it), so nothing moves when it starts
-  const box = singleBox(file?.width ?? 16, file?.height ?? 9);
-  if (!file) return <p class="text-sm text-muted">{tv('answer.deleted')}</p>;
-  if (playing && src === null) return <p class="text-sm text-muted">{tv('answer.missing')}</p>;
-  if (playing && src) return <video src={src} poster={poster ?? undefined} controls autoPlay playsInline class="block rounded-lg bg-black" style={box} />;
-  return (
-    <button type="button" class="group relative block overflow-hidden rounded-lg bg-black" style={box} onClick={() => setPlaying(true)} aria-label={tv('answer.play')}>
-      {poster && <img src={poster} alt="" class="h-full w-full object-contain" />}
-      <span class="absolute inset-0 grid place-items-center">
-        <span class="grid size-12 place-items-center rounded-full bg-black/50 text-white backdrop-blur-sm transition group-hover:bg-black/70">
-          {playing ? <Spinner class="size-5" /> : <Icon name="play" class="size-5" />}
-        </span>
-      </span>
-    </button>
-  );
 }
 
 /** The line under a video answer: the model, its length and shape, the cost */

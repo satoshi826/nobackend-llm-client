@@ -66,9 +66,11 @@ registerTaskRunner(VIDEO_TASK, {
   resumable: ({ video }) => !!video && (!video.sent || !!video.job),
   run: async (x, c) => (await loadRuntime()).runVideo(x, c),
   card: (x) => ({ video: x.video }),
+  // No tool starts one: without this a model offers to
+  again: () => 'Only the user can start it again.',
   named: ({ video }) => ({ kind: 'video', title: video?.params.prompt ?? '' }),
   wrote(card, history) {
-    const file = card.parts.find((p) => p.type === 'file');
+    const file = 'parts' in card && card.parts.find((p) => p.type === 'file');
     if (!file) return undefined;
     const about = [`${card.video?.params.duration ?? 0} s`, `${file.width ?? 0}×${file.height ?? 0}`].filter((x) => !x.startsWith('0'));
     return { path: attachedPathOf(history, file) ?? file.name, about: about.join(', ') };

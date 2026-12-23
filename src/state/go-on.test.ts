@@ -99,6 +99,7 @@ describe('in a conversation', () => {
     resumable: () => false,
     run: (t) => new Promise((resolve) => ends.set(t.id, (how) => resolve(how === 'done' ? { task: t, file: { type: 'file', fileId: t.fileId, name: 'f.mp4', mimeType: 'video/mp4' } } : { task: t, error: { kind: 'server', message: 'no' } }))),
     card: () => ({}),
+    again: () => '',
     named: () => ({ kind: 'video', title: 'film' }),
     wrote: () => ({ path: '/attachments/f.mp4', about: '' })
   });

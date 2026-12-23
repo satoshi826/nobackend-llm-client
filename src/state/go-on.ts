@@ -11,7 +11,7 @@ import { accountInUse, modelOf } from './models';
 import { endsNotTold } from './notices';
 import { beginRun, endRun, runs } from './runs';
 import { saveSettings, settings } from './settings';
-import { activeTasks } from './tasks';
+import { activeTasks, goOnFromLater, tasksOn } from './tasks';
 import { requestHandlerFor } from './tool-registry';
 
 /** The most answers started by the app itself since the user last sent or pressed something */
@@ -22,12 +22,11 @@ export function nextAfterTasks(path: readonly MessageRecord[], { always, running
   // Only a chat model's finished answer may wait for a task: not a card, an image, or one stopped, failed or at its limit
   const last = path.at(-1);
   if (!last || last.role !== 'assistant' || last.task || last.status !== 'done' || last.meta?.finishReason === 'limit' || requestHandlerFor(path.at(-2))) return 'none';
-  const cards = path.flatMap((m) => m.task ?? []);
-  const ended = endsNotTold(path).flatMap((m) => m.task ?? []);
+  const ended = endsNotTold(path);
   // The user knows of one they stopped, and a lost one left nothing to go on with
-  if (!ended.some((x) => !x.later && (x.ended?.how === 'done' || x.ended?.how === 'failed'))) return 'none';
+  if (!ended.some((x) => !x.later && (x.ended.how === 'done' || x.ended.how === 'failed'))) return 'none';
   // Once for all that run, but at once when one failed
-  if (cards.some((x) => running(x.id)) && !ended.some((x) => x.ended?.how === 'failed')) return 'none';
+  if (tasksOn(path).some((x) => running(x.id)) && !ended.some((x) => x.ended.how === 'failed')) return 'none';
   if (!always) return 'ask';
   const byUser = path.findLastIndex((m) => m.role === 'user' && m.wake !== 'itself');
   return path.slice(byUser + 1).filter((m) => m.wake).length < MOST_BY_ITSELF ? 'start' : 'ask';
@@ -84,7 +83,7 @@ export async function letGoOn(convId: string, always = false) {
 
 /** Not now: what the tasks came to is told with the user's next message */
 export async function goOnLater() {
-  for (const m of endsNotTold(currentPath.peek())) if (m.task) await saveMessage({ ...m, task: { ...m.task, later: true } });
+  for (const x of endsNotTold(currentPath.peek())) await goOnFromLater(x);
 }
 
 /** What goes on in the conversations: their runs and tasks, with the conversation each is of */

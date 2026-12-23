@@ -2,7 +2,7 @@
 // opens. What a kind of task is called comes from its view (components/extensions.ts); the card's content is its feature's.
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import type { MessageRecord } from '../../lib/db/schema';
+import type { MessageRecord, TaskRecord } from '../../lib/db/schema';
 import { isNotice } from '../../lib/chat/request';
 import { formatNumber, formatUsd } from '../../lib/i18n';
 import { pendingApprovals } from '../../state/approvals';
@@ -37,28 +37,33 @@ function Running({ id, startedAt }: { id: string; startedAt: number | undefined 
   return <>{share === undefined ? t('task.elapsed', { time }) : t('task.progress', { p: formatNumber(Math.round(share * 100)), time })}</>;
 }
 
+/** A card's task: a message that is one, or the row of one a tool call started */
+const taskOf = (card: MessageRecord | TaskRecord) => ('role' in card ? card.task : { id: card.id, kind: card.kind, ended: card.call?.ended });
+
 /** How a card's task is now: running (its row), or how it ended. One whose row is gone (a conversation brought back from its copy) is lost */
-export function taskState(m: MessageRecord) {
-  const running = activeTasks.value.find((x) => x.id === m.task?.id);
-  return { running, how: m.task?.ended?.how ?? (running || !tasksLoaded.value ? undefined : ('lost' as const)) };
+export function taskState(card: MessageRecord | TaskRecord) {
+  const x = taskOf(card);
+  const running = activeTasks.value.find((t) => t.id === x?.id);
+  return { running, how: x?.ended?.how ?? (running || !tasksLoaded.value ? undefined : ('lost' as const)) };
 }
 
-/** The card of a message whose task it is. children: what its kind shows under its first line */
-export function TaskCard({ m, children }: { m: MessageRecord; children?: ComponentChildren }) {
-  const view = taskViewFor(m.task?.kind ?? '');
-  const { running, how } = taskState(m);
-  const ended = m.task?.ended;
+/** The card of a task; the row of one a tool call started is a part of that call's card. children: what its kind shows under its first line */
+export function TaskCard({ card, children }: { card: MessageRecord | TaskRecord; children?: ComponentChildren }) {
+  const x = taskOf(card);
+  const view = taskViewFor(x?.kind ?? '');
+  const { running, how } = taskState(card);
+  const ended = x?.ended;
   const time = ended?.startedAt === undefined ? '' : spanText(ended.at - ended.startedAt);
   const share = running && taskProgress.value.get(running.id);
   if (!view) return null;
   return (
-    <div class="my-2 rounded-lg border border-line text-xs">
+    <div class={cx('text-xs', 'role' in card ? 'my-2 rounded-lg border border-line' : 'border-t border-line')}>
       <div class="flex items-center gap-1.5 px-3 py-2">
         <Icon name={view.icon} class="size-4 shrink-0" />
         <span class="shrink-0 font-medium">{view.label()}</span>
-        <span class="min-w-0 flex-1 truncate text-muted">{view.summary(m)}</span>
+        <span class="min-w-0 flex-1 truncate text-muted">{view.summary(card)}</span>
         <span class={cx('shrink-0 whitespace-nowrap tabular-nums', how === 'failed' ? 'text-danger' : how === 'lost' ? 'text-warn' : 'text-muted')}>
-          {how ? [t(`task.${how}`), how !== 'lost' && time].filter(Boolean).join(t('task.between')) : <Running id={m.task?.id ?? ''} startedAt={running?.startedAt} />}
+          {how ? [t(`task.${how}`), how !== 'lost' && time].filter(Boolean).join(t('task.between')) : <Running id={x?.id ?? ''} startedAt={running?.startedAt} />}
         </span>
       </div>
       {share !== undefined && (

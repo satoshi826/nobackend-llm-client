@@ -1,8 +1,8 @@
 // The Boolean modifier on Manifold (manifold-3d, given to installBpy): the object's mesh and the operand's (or the
 // union of a collection's), moved into the object's space, cut into triangles that remember their face; the result's
-// triangles of one face join back into one face where they make a single loop. Each new face keeps its source face's
+// triangles of one face join back into as few faces as they can. Each new face keeps its source face's
 // material, shading and UVs (interpolated where the face was cut)
-import { at, cross, dot, f32, normalize, sub, type Vec3 } from './math';
+import { at, cross, dot, f32, length, normalize, sub, type Vec3 } from './math';
 import { edgeKey, MeshData } from './mesh';
 import type { EvalContext, Settings } from './modifiers';
 import { evalNotes } from './eval-notes';
@@ -103,7 +103,7 @@ export function boolean(me: MeshData, s: Settings, ctx: EvalContext, o?: Obj): M
   if (r.isEmpty()) evalNotes.add(`Warning: the Boolean${who} leaves nothing.`);
   else if (op === 'DIFFERENCE' && Math.abs(a.volume() - r.volume()) <= 1e-6 * Math.max(a.volume(), 1e-12)) evalNotes.add(`Warning: the Boolean${who} cuts nothing: the cutter does not reach the mesh.`);
   const slots = joinSlots(sources, ctx.slotsOf(me), s.str('material_mode') === 'TRANSFER');
-  const out = fromManifold(r.getMesh(), sources, me);
+  const out = fromManifold(r.getMesh(), sources, me, s.str('solver') === 'MANIFOLD');
   out.slots = slots;
   for (const x of new Set([a, b, r, ...others])) x.delete();
   return out;
@@ -149,7 +149,8 @@ function allObjects(c: Collection): Obj[] {
   return [...c.objects, ...c.children.flatMap(allObjects)];
 }
 
-function fromManifold(m: ManifoldMesh, sources: Source[], self: MeshData): MeshData {
+/** The result as faces. simple: whether vertices the sources had go too where nothing bends at them */
+function fromManifold(m: ManifoldMesh, sources: Source[], self: MeshData, simple: boolean): MeshData {
   const out = new MeshData();
   for (const x of m.vertProperties) out.co.push(f32(x));
   // The mesh's own UV maps, then those only the others have
@@ -164,18 +165,41 @@ function fromManifold(m: ManifoldMesh, sources: Source[], self: MeshData): MeshD
     else groups.set(id, [t]);
   }
   const tv = (t: number, i: number) => at(m.triVerts, t * 3 + i);
-  for (const [id, tris] of [...groups].sort((x, y) => x[0] - y[0])) {
-    const src = [...sources].reverse().find((x) => id >= x.base) ?? sources[0];
-    if (!src) continue;
-    const f = id - src.base;
+  const parts = [...groups].sort((x, y) => x[0] - y[0]).flatMap(([id, tris]) => {
+    const src = sources.findLast((x) => id >= x.base);
+    return src ? [{ src, f: id - src.base, faces: joinTriangles(tris, tv, (a, b) => length(sub(out.vert(a), out.vert(b)))) }] : [];
+  });
+  // The sources' own vertices, by their place: the first of each source, the second of each, ...
+  const place = (v: Vec3) => v.join();
+  const own = new Map<string, number>();
+  sources.forEach((x, k) => {
+    for (let v = 0; v < x.me.vertCount; v++) own.set(place(x.me.vert(v)), v * sources.length + k);
+  });
+  const ownOf = Array.from({ length: out.vertCount }, (_, v) => own.get(place(out.vert(v))));
+  dropStraight(out, parts.flatMap((x) => x.faces), (v) => !simple && ownOf[v] !== undefined);
+  // A face starts at the first corner of its source that it has: one that was not cut is as it was
+  for (const { src, f, faces } of parts) {
+    const corners = src.me.faceVerts(f).map((v) => place(src.me.vert(v)));
+    for (const face of faces) {
+      const places = face.map((v) => place(out.vert(v)));
+      const start = places.indexOf(corners.find((c) => places.includes(c)) ?? '');
+      if (start > 0) face.push(...face.splice(0, start));
+    }
+  }
+  // The sources' vertices come first, then the new ones as the faces meet them
+  const used = [...new Set(parts.flatMap((x) => x.faces.flat()))];
+  const order = [...used.filter((v) => ownOf[v] !== undefined).sort((a, b) => (ownOf[a] ?? 0) - (ownOf[b] ?? 0)), ...used.filter((v) => ownOf[v] === undefined)];
+  const kept = new Map(order.map((v, i) => [v, i]));
+  out.co = order.flatMap((v) => out.vert(v));
+  for (const { src, f, faces } of parts) {
     const cut = triangulate(src.me, f);
-    const faces = joinLoop(tris, tv) ?? tris.map((t) => [tv(t, 0), tv(t, 1), tv(t, 2)]);
-    for (const vs of faces) {
+    const material = src.me.materialIndex[f] ?? 0;
+    for (const face of faces) {
+      const vs = face.map((v) => kept.get(v) ?? 0);
       out.loopStart.push(out.loopVert.length);
       out.loopTotal.push(vs.length);
       out.loopVert.push(...vs);
       out.sharpFace.push(src.me.sharpFace[f] ?? false);
-      const material = src.me.materialIndex[f] ?? 0;
       out.materialIndex.push(src.materials.get(material) ?? material);
       out.uvLayers.forEach((l) => {
         const sl = src.me.uvLayers.find((x) => x.name === l.name);
@@ -187,32 +211,80 @@ function fromManifold(m: ManifoldMesh, sources: Source[], self: MeshData): MeshD
   return out;
 }
 
-/** The triangles' outline when they make one simple loop, from its lowest vertex; otherwise undefined */
-function joinLoop(tris: number[], tv: (t: number, i: number) => number): number[][] | undefined {
-  if (tris.length === 1) {
-    const t = at(tris, 0);
-    return [[tv(t, 0), tv(t, 1), tv(t, 2)]];
+/**
+ * Takes out the vertices between two faces only where their edge runs almost straight on, as it does where it crosses
+ * the cut of a source face into triangles
+ */
+function dropStraight(m: MeshData, faces: number[][], stays: (v: number) => boolean): void {
+  const around = new Map<number, number[][]>();
+  for (const f of faces) for (const v of f) {
+    const list = around.get(v);
+    if (list) list.push(f);
+    else around.set(v, [f]);
   }
-  // Half-edges by where they start and end, the two directions apart
-  const half = new Map<number, [number, number]>();
-  const way = (a: number, b: number) => edgeKey(a, b) * 2 + (a < b ? 0 : 1);
-  for (const t of tris) for (let i = 0; i < 3; i++) {
-    const a = tv(t, i), b = tv(t, (i + 1) % 3);
-    if (!half.delete(way(b, a))) half.set(way(a, b), [a, b]);
+  for (const [v, [f, g, more]] of around) {
+    if (!f || !g || more || f === g || f.length < 4 || g.length < 4 || stays(v)) continue;
+    const i = f.indexOf(v);
+    const [a, b] = [at(f, (i + f.length - 1) % f.length), at(f, (i + 1) % f.length)];
+    if (dot(normalize(sub(m.vert(v), m.vert(a))), normalize(sub(m.vert(b), m.vert(v)))) <= 0.9999) continue;
+    f.splice(i, 1);
+    g.splice(g.indexOf(v), 1);
   }
-  const next = new Map<number, number>();
-  for (const [a, b] of half.values()) {
-    if (next.has(a)) return undefined;
-    next.set(a, b);
+}
+
+/**
+ * Triangles joined into as few faces as go without a vertex twice in one, over the longest edges first: a face with a
+ * hole becomes two around it
+ */
+function joinTriangles(tris: number[], tv: (t: number, i: number) => number, length: (a: number, b: number) => number): number[][] {
+  // The face each triangle has become part of
+  const joined = tris.map((_, i) => i);
+  const faceOf = (i: number): number => {
+    let f = i;
+    while (at(joined, f) !== f) f = at(joined, f);
+    joined[i] = f;
+    return f;
+  };
+  const loops: (number[] | undefined)[] = tris.map((t) => [tv(t, 0), tv(t, 1), tv(t, 2)]);
+  const across = new Map<number, number>();
+  const inner: { a: number; b: number; f: number; g: number; length: number }[] = [];
+  tris.forEach((t, f) => {
+    for (let i = 0; i < 3; i++) {
+      const a = tv(t, i), b = tv(t, (i + 1) % 3);
+      const g = across.get(edgeKey(a, b));
+      if (g === undefined) across.set(edgeKey(a, b), f);
+      else inner.push({ a, b, f, g, length: length(a, b) });
+    }
+  });
+  for (const { a, b, f, g } of inner.sort((x, y) => y.length - x.length)) {
+    const from = faceOf(f), to = faceOf(g);
+    const A = loops[from], B = loops[to];
+    if (from === to || !A || !B) continue;
+    // The run of edges the two share, from its first corner in A to its last, which B has the other way round
+    const cornerAt = (l: number[], i: number) => at(l, (i + 2 * l.length) % l.length);
+    let [start, end, shared] = [A.indexOf(a), A.indexOf(b), 2];
+    let [otherStart, otherEnd] = [B.indexOf(a), B.indexOf(b)];
+    const least = Math.min(A.length, B.length);
+    for (; shared < least && cornerAt(A, end + 1) === cornerAt(B, otherEnd - 1); shared++) {
+      end = (end + 1) % A.length;
+      otherEnd = (otherEnd - 1 + B.length) % B.length;
+    }
+    for (; shared < least && cornerAt(A, start - 1) === cornerAt(B, otherStart + 1); shared++) {
+      start = (start - 1 + A.length) % A.length;
+      otherStart = (otherStart + 1) % B.length;
+    }
+    const inB = new Set(B);
+    if (A.reduce((n, v) => n + (inB.has(v) ? 1 : 0), 0) !== shared) continue;
+    const part = (l: number[], first: number, last: number) => (first <= last ? l.slice(first, last) : [...l.slice(first), ...l.slice(0, last)]);
+    loops[to] = [...part(A, end, start), ...part(B, otherStart, otherEnd)];
+    loops[from] = undefined;
+    joined[from] = to;
   }
-  let start = Infinity;
-  for (const v of next.keys()) start = Math.min(start, v);
-  const loop = [start];
-  for (let v = next.get(start); v !== undefined && v !== start; v = next.get(v)) {
-    loop.push(v);
-    if (loop.length > next.size) return undefined;
-  }
-  return loop.length === next.size ? [loop] : undefined;
+  return loops.flatMap((l) => {
+    if (!l) return [];
+    const first = l.indexOf(l.reduce((x, y) => Math.min(x, y)));
+    return [[...l.slice(first), ...l.slice(0, first)]];
+  });
 }
 
 /** A point's UV in a source face, given as its triangles: interpolated in the triangle nearest to it */

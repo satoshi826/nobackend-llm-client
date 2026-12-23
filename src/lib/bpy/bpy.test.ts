@@ -702,6 +702,18 @@ result = [before, len(cube.data.vertices), [x.name for x in cube.modifiers], m.s
     expect(r).toEqual([14, 14, ['M', 'Bv'], 'EXACT', [true, true, false], 'BevelModifier.profile other than 0.5 is']);
   });
 
+  test('a Boolean leaves a face with a hole in two parts around it', () => {
+    expect(run(`import bpy
+bpy.ops.mesh.primitive_cylinder_add(vertices=6, radius=1, depth=1)
+nut = bpy.context.object
+bpy.ops.mesh.primitive_cylinder_add(vertices=12, radius=0.5, depth=2)
+m = nut.modifiers.new("Cut", "BOOLEAN")
+m.object = bpy.context.object
+got = nut.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+sides = [len(p.vertices) for p in got.polygons]
+result = [len(sides), sides.count(4), sum(n for n in sides if n > 4)]`)).toEqual([22, 18, 44]);
+  });
+
   test('faces selected by themselves are what edit mode works on, as when mesh.subdivide cuts one side of a cube', () => {
     const r = run(`import bpy
 bpy.ops.wm.read_factory_settings()

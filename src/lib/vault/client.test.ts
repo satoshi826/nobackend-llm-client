@@ -9,7 +9,7 @@ type Vault = { send(m: FromVault): void; sent: ToVault[] };
 let answer: (m: ToVault, v: Vault) => void;
 /** What the vault says when the app connects: its first status, or that it speaks another version */
 let greeting: (v: Vault) => void;
-let frames: { removed: boolean }[];
+let frames: { removed: boolean; allow: string }[];
 let ports: MessagePort[];
 
 function fakeDocument() {
@@ -18,6 +18,7 @@ function fakeDocument() {
       const listeners: Record<string, () => void> = {};
       const frame = {
         removed: false,
+        allow: '',
         style: {},
         setAttribute() {},
         addEventListener: (type: string, fn: () => void) => (listeners[type] = fn),
@@ -98,6 +99,8 @@ describe('sending a request through the key vault', () => {
     expect(res.headers.get('content-type')).toBe('text/event-stream');
     expect(await res.text()).toBe('data: a\n\ndata: b\n\n');
     expect(fetchMsg).toMatchObject({ type: 'fetch', providerId: 'venice', url: URL_, method: 'POST', headers: [['content-type', 'application/json']], body: '{"x":1}' });
+    // Without it, a vault on an origin of its own may not reach a server on this machine (Chrome's local network permission)
+    expect(frames[0]!.allow).toBe('loopback-network');
   });
 
   it('gives an answer without a body (204) as one with no body', async () => {

@@ -55,6 +55,8 @@ class VaultConnection {
       iframe.setAttribute('aria-hidden', 'true');
       iframe.tabIndex = -1;
       iframe.referrerPolicy = 'no-referrer';
+      // On an origin of its own, it reaches a server on the user's machine only with the permission given to the app
+      iframe.allow = 'loopback-network';
       iframe.style.cssText = 'position:fixed;width:0;height:0;border:0;visibility:hidden';
       // Connected once the vault answers with its first status: the frame's load event fires for an error page
       // too. A failure (no answer, another protocol version) is forgotten, so the next use tries again

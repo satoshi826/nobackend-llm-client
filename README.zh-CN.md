@@ -77,6 +77,20 @@ npm run dev
 - 文件: `レポートにまとめて` 会调用 write_file；对话中有文件时，`追記して` / `結論を直して` / `全部読んで` 会调用 append_file / edit_file / read_file
 - 沙箱: `実行できる例` 会返回可运行的 JS、Python 和 HTML 代码块，`計算して` 会在 bash 中运行 node -e，`ページを作って` 会创建 HTML 页面及其加载的脚本，`ゲームを作って` 会写一个统计动画帧数的页面并用 preview_page 试运行；在 Mock Anonymized Frontier（能查看图像）中，`ページの見た目を確かめて` 会带截图试运行页面，并回答收到的图像大小
 
+### 在终端中使用 (nbl)
+
+```bash
+npm run build:cli          # 将 CLI 的页面生成到 cli/web/（首次及每次更新后）
+alias nbl="$PWD/cli/main.ts"
+nbl keys                   # 打开在密钥保险库中设置 API 密钥的窗口
+cd ~/my-project && nbl "这个项目是做什么的？"
+nbl -c                     # 继续该文件夹中的上一个对话（可连续输入）
+git diff | nbl "审查这次更改"   # 通过管道传入的内容会加在消息之后
+nbl allowed                # 列出并撤销在该文件夹中始终允许的内容
+```
+
+`nbl` 在使用独立配置文件的 Google Chrome 中运行没有界面的应用（macOS 和 Linux）。模型会读写运行 `nbl` 的文件夹中的文件：`nbl` 会逐一显示更改并在执行前询问，删除的文件会移到 `nbl` 自己的回收站。模型看不到链接、以 `.` 开头的文件夹、`node_modules`，以及通常包含密码或密钥的文件（如 `.env`）。对话、设置和始终允许的内容按文件夹保存。`npm run e2e:cli` 针对模拟服务器完整运行一遍。
+
 ### 用生产环境的响应头检查
 
 ```bash

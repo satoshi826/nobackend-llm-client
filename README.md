@@ -77,6 +77,20 @@ npm run dev
 - Files: `レポートにまとめて` calls `write_file`; with a file in the conversation, `追記して` / `結論を直して` / `全部読んで` call `bash` (`>>`) / `edit_file` / `read_file`.
 - Sandbox: `実行できる例` answers with runnable JS, Python and HTML code blocks, `計算して` runs `node -e` in `bash`, `ページを作って` creates an HTML page and the script it loads, `ゲームを作って` writes a page that counts its animation frames and tries it with `preview_page`; with Mock Anonymized Frontier (sees images), `ページの見た目を確かめて` tries a page with a screenshot and answers with the image's size.
 
+### In the terminal (nbl)
+
+```bash
+npm run build:cli          # the CLI's pages, into cli/web/ (once, and again after an update)
+alias nbl="$PWD/cli/main.ts"
+nbl keys                   # opens a window to set API keys in the key vault
+cd ~/my-project && nbl "What does this project do?"
+nbl -c                     # goes on with the folder's last conversation, message after message
+git diff | nbl "Review this change"   # piped input is added after the message
+nbl allowed                # lists what is always allowed in the folder, and takes it back
+```
+
+`nbl` runs the app without its screen, in Google Chrome with a profile of its own (macOS and Linux). Models read and write the files of the folder it runs in: `nbl` shows each change and asks before it is made, and moves deleted files to its own trash. Models see no links, no folders whose names start with `.`, no `node_modules` and no files that usually hold passwords or keys, such as `.env`. Conversations, settings and what you always allow are kept per folder. `npm run e2e:cli` runs it whole against the mock.
+
 ### Check with production headers
 
 ```bash

@@ -6,6 +6,7 @@ dist/
 .try-build/
 dist-vault/
 dist-fetch/
+cli/web/
 .wrangler
 
 # Performance measurements (scripts/perf): builds and results

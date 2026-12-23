@@ -19,6 +19,8 @@
     "fetch/**/*.test.ts",
     "sandbox/**/*.test.ts",
     "scripts/**/*.ts",
+    "cli/*.ts",
+    "cli/e2e/*.ts",
     "vite.config.ts",
     "vite.vault.config.ts",
     "vite.fetch.config.ts",

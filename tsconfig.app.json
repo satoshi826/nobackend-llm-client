@@ -51,7 +51,8 @@
     "src",
     "vault",
     "fetch",
-    "sandbox"
+    "sandbox",
+    "cli/page"
   ],
   "exclude": [
     "**/*.test.ts",

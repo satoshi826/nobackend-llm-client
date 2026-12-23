@@ -41,6 +41,8 @@ export interface BashPlan {
   scripts: CodeScript[];
   /** It runs python3 and Python is not installed: approving it installs Python first, denying leaves it so */
   installsPython?: true;
+  /** What it changes is known only once it runs, so `changes` does not say all: it runs code, a command reaches the web (curl), or it starts a task */
+  unseen: boolean;
 }
 
 /** The commands that run code in these languages, and curl when it is there, in words ('python3, node or curl') */
@@ -175,22 +177,23 @@ export const bashTool = (c: ToolContext, refetch: boolean, sees: boolean): Tool<
       const curlNow = deps.webUse();
       const r = await deps.shell(i.command, { missing: missingCommands(now, curlNow), code: 'dry', languages: now, curl: curlNow, sees, signal, limitMs: i.limitMs });
       const code = r.scripts.filter((s) => s.kind !== 'shell');
+      const line: BashPlan = { kind: 'bash', command: i.command, changes: [], asks: false, scripts: r.scripts, unseen: code.length > 0 || !!(r.reachesWeb || r.startsTasks) };
       if (!code.length && !r.reachesWeb) {
         runs.set(i, r);
         // Asked only for its deletes: "Always allow" lets deletes go, not the tool
         const deletes = asks(r.verdict) && r.verdict === 'askDelete';
-        return { kind: 'bash', command: i.command, changes: r.plans, asks: asks(r.verdict), ...(deletes ? { allowsAs: DELETE_FILES } : {}), scripts: r.scripts };
+        return { ...line, changes: r.plans, asks: asks(r.verdict), ...(deletes ? { allowsAs: DELETE_FILES } : {}) };
       }
       // curl and no code: it runs for real, asking nothing of its own, as fetch_file
       if (!code.length) {
         runs.set(i, { installs: false, shown: [] });
-        return { kind: 'bash', command: i.command, changes: [], asks: false, scripts: r.scripts };
+        return line;
       }
       const perm = deps.codePermission();
       const install = code.some((s) => s.argv[0] !== CODE_COMMANDS.javascript) && !(await deps.python.installed());
       runs.set(i, { installs: install, shown: code.flatMap((s) => codeKey(s) ?? []) });
       // Installing Python asks even where running code does not: "Always allow" then has nothing to allow
-      return { kind: 'bash', command: i.command, changes: [], asks: perm === 'ask' || install, ...(perm === 'ask' ? { allowsAs: RUN_CODE } : {}), scripts: r.scripts, ...(install ? { installsPython: true } : {}) };
+      return { ...line, asks: perm === 'ask' || install, ...(perm === 'ask' ? { allowsAs: RUN_CODE } : {}), ...(install ? { installsPython: true } : {}) };
     },
     asksAfterPlan: (plan) => plan.asks,
     allowsAs: (plan) => plan.allowsAs,

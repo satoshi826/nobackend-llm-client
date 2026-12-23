@@ -5,6 +5,7 @@
 //   only src/main.tsx loads features; the key vault and the fetch page do not depend on the app, and run only the
 //   code from outside their folder that is listed in PAGE_CODE; the shell (src/lib/shell), the path tracer
 //   (src/lib/pathtracer) and bpy (src/lib/bpy) import nothing outside themselves;
+//   the CLI's page (cli/page) knows no screen either, and the app nothing of the CLI;
 //   the sandbox's scripts (sandbox/) run nothing of the app's but the shell and the names rule of the filesystem.
 // Tests are exempt (they may wire features together). Exit code 1 when a rule is broken.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -56,13 +57,14 @@ const RULES = [
   { name: 'state-has-no-ui', from: /^src\/state\//, to: /^src\/(components|features)\//, why: 'state/ must not import UI or features' },
   { name: 'core-ui-knows-no-feature', from: /^src\/components\//, to: /^src\/features\//, why: 'core components use components/extensions.ts instead' },
   { name: 'only-the-entry-loads-features', from: /^src\/(?!features\/|main\.tsx$)/, to: /^src\/features\//, why: 'features are loaded from src/features/index.ts by main.tsx' },
+  { name: 'nothing-knows-the-cli', from: /^(?!cli\/)/, to: /^cli\//, why: 'the CLI stands on the app, never the app on it' },
   { name: 'vault-is-separate', from: /^vault\//, to: /^src\/(state|components|features)\//, why: 'the key vault page must not depend on the app' },
   { name: 'pathtracer-is-carried', from: /^(?!src\/lib\/pathtracer\/)/, to: /^src\/lib\/pathtracer\//, why: 'the path tracer joins the app as a file of its own (scripts/carried.ts) that only the 3D view loads: no module of the app imports it' },
   { name: 'bpy-joins-in-one-place', from: /^(?!src\/lib\/bpy\/|sandbox\/python-runner\.ts$)/, to: /^src\/lib\/bpy\//, why: 'bpy is joined to the app in one place: the sandbox’s Python runner' },
   { name: 'fetch-is-separate', from: /^fetch\//, to: /^src\/(state|components|features)\//, why: 'the fetch page must not depend on the app' }
 ];
 
-const files = [...walk(join(ROOT, 'src')), ...walk(join(ROOT, 'vault')), ...walk(join(ROOT, 'fetch')), ...walk(join(ROOT, 'sandbox'))].filter((f) => !isTest(f));
+const files = [...walk(join(ROOT, 'src')), ...walk(join(ROOT, 'vault')), ...walk(join(ROOT, 'fetch')), ...walk(join(ROOT, 'sandbox')), ...walk(join(ROOT, 'cli/page'))].filter((f) => !isTest(f));
 /** What the sandbox's scripts may run from outside their folder: they run on untrusted input next to code a model wrote */
 const SANDBOX_CODE = /^(src\/lib\/shell\/|src\/lib\/vfs\/names\.ts$|src\/lib\/parse\.ts$|src\/lib\/scene\/(scatter|parts)\.ts$|src\/lib\/bpy\/)/;
 /** A library the app carries, bundled into one file of its own (scripts/carried.ts): its entry may import its packages */
@@ -97,13 +99,13 @@ for (const file of files) {
     // A feature may use another feature only through that feature's logic.ts (its logic) or index.ts (its views)
     const a = /^src\/features\/([^/]+)\//.exec(from);
     const b = /^src\/features\/([^/]+)\/(.+)$/.exec(to);
-    if (a && b && a[1] !== b[1] && !/^(logic|index)\.tsx?$/.test(b[2])) problems.push(`features-use-public-api: ${from} → ${to} (use src/features/${b[1]}/logic.ts or index.ts)`);
+    if ((a || from.startsWith('cli/')) && b && a?.[1] !== b[1] && !/^(logic|index)\.tsx?$/.test(b[2])) problems.push(`features-use-public-api: ${from} → ${to} (use src/features/${b[1]}/logic.ts or index.ts)`);
   }
 }
 
-// The logic runs without a screen, which follows its signals: src/state outside screen/, and each feature's logic.ts,
-// with all they reach
-const LOGIC = /^src\/(state\/(?!screen\/)|features\/[^/]+\/logic\.ts$)/;
+// The logic runs without a screen, which follows its signals: src/state outside screen/, each feature's logic.ts, and the
+// CLI's page, with all they reach
+const LOGIC = /^(src\/(state\/(?!screen\/)|features\/[^/]+\/logic\.ts$)|cli\/page\/)/;
 const SCREEN = /^src\/(state\/screen|components)\/|\.tsx$/;
 /** Each file reached, and the one that imports it (none: where the logic starts) */
 const reachedBy = new Map(files.filter((f) => LOGIC.test(rel(f))).map((f) => [f, undefined]));

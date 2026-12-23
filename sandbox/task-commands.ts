@@ -6,7 +6,10 @@ import type { RunningTask } from './shell-protocol';
 /** The line ends with its task running: what to do meanwhile, in place of waiting or looking again */
 const TOLD = 'Do not wait or look again: end your answer, and you are told when one ends.';
 
-/** running: the conversation's tasks that have not ended; starting: those this line starts, as it goes; stop: takes the number of one to stop */
+/** Said of the calls' tasks only: one the user started is not listed, and the model is not told that it runs */
+const OWN = 'started by a call of this conversation';
+
+/** running: the tasks that calls of the conversation started and that have not ended; starting: those this line starts, as it goes; stop: takes the number of one to stop */
 export function taskCommands(running: readonly RunningTask[], starting: readonly { title: string }[], stop: (n: number) => void): Command[] {
   const stopped = new Set<number>();
   return [
@@ -16,7 +19,7 @@ export function taskCommands(running: readonly RunningTask[], starting: readonly
       usage: 'jobs',
       async run(ctx) {
         const left = [...running.filter((t) => !stopped.has(t.n)).map((t) => `[${t.n}] ${t.state}  ${t.title}`), ...starting.map((t) => `[new] starts when this line ends  ${t.title}`)];
-        await ctx.stdout.write(left.length ? `${left.join('\n')}\n${TOLD}\n` : 'no task is running\n');
+        await ctx.stdout.write(left.length ? `${left.join('\n')}\n${TOLD}\n` : `no task ${OWN} is running\n`);
         return 0;
       }
     },
@@ -38,7 +41,7 @@ export function taskCommands(running: readonly RunningTask[], starting: readonly
             stopped.add(n);
             stop(n);
           } else {
-            await ctx.stderr.write(`kill: ${a}: no such task is running\n`);
+            await ctx.stderr.write(`kill: ${a}: no task of this number ${OWN} is running\n`);
             code = 1;
           }
         }

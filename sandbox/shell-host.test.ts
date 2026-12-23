@@ -81,12 +81,12 @@ describe("a conversation's tasks", () => {
     expect((await run('jobs', two)).out).toBe('[1] 40% after 3 min  render a.glb --frames all -o a.mp4\n[3] waiting  render b.glb --frames all -o b.mp4\nDo not wait or look again: end your answer, and you are told when one ends.\n');
     expect(await run('kill -9 %3 && jobs; kill 3 2', two)).toEqual({
       out: '[1] 40% after 3 min  render a.glb --frames all -o a.mp4\nDo not wait or look again: end your answer, and you are told when one ends.\n',
-      err: 'kill: 3: no such task is running\nkill: 2: no such task is running\n',
+      err: 'kill: 3: no task of this number started by a call of this conversation is running\nkill: 2: no task of this number started by a call of this conversation is running\n',
       code: 1,
       stops: [3],
       starts: []
     });
-    expect((await run('jobs', [])).out).toBe('no task is running\n');
+    expect((await run('jobs', [])).out).toBe('no task started by a call of this conversation is running\n');
     expect((await run('wait', two)).err).toMatch(/^wait: a line cannot stay open for a task\. Do not wait or look again/);
   });
 

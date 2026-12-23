@@ -271,7 +271,7 @@ describe('bash', () => {
       '[new] starts when this line ends  render scene.gltf --frames all --size 320x180 -o out/fly.mp4\nDo not wait or look again: end your answer, and you are told when one ends.\n[saved: 1 folder made]\n[Task 1 started: render scene.gltf --frames all --size 320x180 -o out/fly.mp4 (49 frames of 320×180). It goes on after this line, and after your answer ends. It writes /user/trip/out/fly.mp4 when it ends; the file is not there until then. You are told here when it ends: do not wait for it or check on it. Do what does not need the file now, or end your answer. `kill 1` stops it.]'
     );
     expect(tasksOfCall('t').map((t) => [t.kind, t.render?.out])).toEqual([['render', 'out/fly.mp4']]);
-    expect(await out(c, 'kill 1; jobs')).toBe('no task is running\n[Task 1 stopped. It wrote no file.]');
+    expect(await out(c, 'kill 1; jobs')).toBe('no task started by a call of this conversation is running\n[Task 1 stopped. It wrote no file.]');
     // The user's own run of a line starts none
     expect(await runAsUser('render scene.gltf --frames all -o a.mp4 &', { conv: 'c' }, 'none')).toMatchObject({ code: 1, stderr: 'render: a task can only be started by the model of a chat\n' });
   });

@@ -25,6 +25,21 @@ export interface ModelCapabilities {
   imageOutput?: boolean;
 }
 
+/** A server on the user's own machine that the app knows by what it answers */
+export type LocalServer = 'ollama' | 'lmstudio' | 'llamacpp' | 'vllm';
+
+/** What a server on the user's own machine says of a model; what it does not say is left out */
+export interface LocalModel {
+  /** None: a server the app does not know */
+  server?: LocalServer;
+  /** Whether it is in memory: one that is not is loaded by the first request, with a context length known only then */
+  loaded?: boolean;
+  /** As the server writes them ('8B', 'Q4_K_M') */
+  parameters?: string;
+  quantization?: string;
+  sizeBytes?: number;
+}
+
 export interface ModelInfo {
   providerId: string;
   id: string;
@@ -34,6 +49,7 @@ export interface ModelInfo {
   releasedAt?: number;
   /** The last day of the model's training data (ms, midnight UTC) */
   knowledgeCutoff?: number;
+  /** The longest input and output together; of a model on the user's machine, the length it is loaded with */
   contextLength?: number;
   maxOutputTokens?: number;
   capabilities: ModelCapabilities;
@@ -50,10 +66,15 @@ export interface ModelInfo {
     /** Set when this price is time-limited: when it ends and the provider's higher regular price applies (ms) */
     saleEndsAt?: number;
   };
-  privacy?: 'private' | 'anonymized' | 'unknown';
+  /**
+   * private: its provider keeps no prompts / anonymized: relayed to its vendor / device: it runs on the user's own
+   * machine / cloud: a server on the user's machine passes it on to its maker's (Ollama's cloud models)
+   */
+  privacy?: 'private' | 'anonymized' | 'device' | 'cloud' | 'unknown';
+  /** 'default', 'free', ...; 'tools': the server says that it was made to call tools (else a tools capability may be assumed) */
   tags?: string[];
-  /** Where a model that a server on the user's machine passes on really runs (Ollama's cloud models) */
-  remoteHost?: string;
+  /** Set for a model of a server on the user's own machine */
+  local?: LocalModel;
   offline?: boolean;
   deprecated?: { date?: string; replacementId?: string };
   source: 'fetched' | 'manual';
@@ -379,7 +400,10 @@ export interface ProviderPreset {
     private?: string;
     /** Description of privacy: 'anonymized' models (relayed to third-party vendors) */
     relayed?: string;
-    /** Notice shown when the list contains relayed models */
+    /** Description of privacy: 'device' and 'cloud' models */
+    device?: string;
+    cloud?: string;
+    /** Notice shown when the list contains models relayed, or passed on to a cloud */
     relayedNote?: string;
     /** Notice on the model picker */
     pickerNote?: string;

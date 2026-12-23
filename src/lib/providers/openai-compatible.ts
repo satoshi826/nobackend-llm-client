@@ -246,7 +246,7 @@ export const openAICompatibleAdapter: ProviderAdapter = {
     const json = await get(preset.modelsPath ?? 'models', auth);
     const mapped: ModelInfo[] = [];
     for (const raw of listOf(isRecord(json) ? json.data : json)) {
-      const m = preset.mapModel ? preset.mapModel(raw, cfg.id) : defaultMapModel(raw, cfg.id);
+      const m = preset.mapModel ? preset.mapModel(raw, cfg.id) : defaultMapModel(raw, cfg.id, !!preset.ownModels);
       if (m) mapped.push(m);
     }
     return mapped;
@@ -257,13 +257,25 @@ export const openAICompatibleAdapter: ProviderAdapter = {
 
 /**
  * A model of a list that says nothing of capabilities. It is offered tools, as most open-weight models can call them; a
- * server that refuses them is asked again without (withoutTools)
+ * server that refuses them is asked again without (withoutTools). local: of a server on the user's machine; vLLM's
+ * list is known by its owner, and another may be one that passes requests on, so nothing is said of where it runs
  */
-function defaultMapModel(raw: unknown, providerId: string): ModelInfo | null {
+function defaultMapModel(raw: unknown, providerId: string, local: boolean): ModelInfo | null {
   const m = fieldsOf(raw);
   const id = stringOf(m.id);
   if (!id) return null;
-  return { providerId, id, name: stringOf(m.name) ?? id, capabilities: { tools: true }, privacy: 'unknown', source: 'fetched' };
+  const vllm = m.owned_by === 'vllm';
+  const contextLength = numberOf(m.max_model_len);
+  return {
+    providerId,
+    id,
+    name: stringOf(m.name) ?? id,
+    ...(contextLength ? { contextLength } : {}),
+    capabilities: { tools: true },
+    privacy: local && vllm ? 'device' : 'unknown',
+    ...(local ? { local: vllm ? { server: 'vllm' as const, loaded: true } : {} } : {}),
+    source: 'fetched'
+  };
 }
 
 /** A piece of a tool call, by the call's number in the stream */

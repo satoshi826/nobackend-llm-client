@@ -57,7 +57,7 @@ const range = (xs: number[]) => {
   return lo === hi ? usd(lo) : `${usd(lo)}-${usd(hi)}`;
 };
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
-const PRIVACY = { private: 'no data retention', anonymized: 'relayed to its vendor, anonymized', unknown: 'unknown' } as const;
+const PRIVACY = { private: 'no data retention', anonymized: 'relayed to its vendor, anonymized', device: "runs on the user's machine", cloud: "passed on by the user's server to its maker's cloud", unknown: 'unknown' } as const;
 const privacy = (p: keyof typeof PRIVACY | undefined) => `privacy: ${PRIVACY[p ?? 'unknown']}`;
 const line = (parts: (string | false | 0 | undefined)[]) => parts.filter(Boolean).join('; ');
 

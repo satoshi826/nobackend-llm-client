@@ -151,7 +151,8 @@ function bodies(preset: ProviderPreset, m: ModelInfo): unknown[] {
 
 const modelOf = (preset: ProviderPreset, id: string): ModelInfo => {
   const entry = ENTRY[preset.id];
-  const m = entry ? preset.mapModel?.(entry(id), preset.id) : { providerId: preset.id, id, name: id, capabilities: {}, source: 'fetched' as const };
+  // A server on the user's machine tells which models think in an API of its own (local.test.ts)
+  const m = entry ? preset.mapModel?.(entry(id), preset.id) : { providerId: preset.id, id, name: id, capabilities: preset.ownModels ? { reasoningEffort: ['none'] } : {}, source: 'fetched' as const };
   if (!m) throw new Error(`${preset.id}: ${id} is not read from its entry`);
   return m;
 };

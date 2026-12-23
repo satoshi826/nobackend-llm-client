@@ -14,7 +14,7 @@ import { PRESETS } from '../lib/providers/registry';
 import { accountById } from '../lib/keys/accounts';
 import { Badge, Button, Chevron, Collapse, EmptyState, Icon, Modal, MoreMark, ScrollArea, SearchField, Spinner, cx, useBatches } from './ui';
 import { t } from './messages';
-import { formatContextLength, formatDate, formatDateTime, formatUsd } from '../lib/i18n';
+import { formatBytes, formatContextLength, formatDate, formatDateTime, formatUsd } from '../lib/i18n';
 import { ErrorNotice } from './ErrorNotice';
 import { ModelSortSelect } from './ModelSortSelect';
 
@@ -39,6 +39,18 @@ function PrivacyBadge({ m }: { m: ModelInfo }) {
         {t('picker.relayed')}
       </Badge>
     );
+  if (m.privacy === 'device')
+    return (
+      <Badge tone="green" title={copyOf(m.providerId).device}>
+        {t('picker.device')}
+      </Badge>
+    );
+  if (m.privacy === 'cloud')
+    return (
+      <Badge tone="amber" title={copyOf(m.providerId).cloud}>
+        {t('picker.cloud')}
+      </Badge>
+    );
   return <Badge title={t('picker.byProviderTitle')}>{t('picker.byProvider')}</Badge>;
 }
 
@@ -58,6 +70,8 @@ const ModelRow = memo(function ModelRow({ m, selected, fav, onPick, showProvider
   };
   // "— / —" alone says nothing, so the price shows only when one is known
   const priced = m.pricing?.inputPerMTok !== undefined || m.pricing?.outputPerMTok !== undefined;
+  // Its size, as the server that runs it on this machine says
+  const size = [m.local?.parameters, m.local?.quantization, m.local?.sizeBytes && formatBytes(m.local.sizeBytes)].filter(Boolean).join(' · ');
   const details = !!(m.description || m.knowledgeCutoff);
   return (
     // A control focused here scrolls clear of the section's sticky heading above it: 36 px tall, stuck under the
@@ -73,7 +87,7 @@ const ModelRow = memo(function ModelRow({ m, selected, fav, onPick, showProvider
             {showProvider && <span class="shrink-0 text-xs leading-5 text-muted">{providerById(m.providerId)?.name}</span>}
             {selected && <Icon name="check" class="mt-0.5 size-4 shrink-0 text-ink-strong" />}
           </div>
-          {(priced || m.releasedAt) && (
+          {(priced || m.releasedAt || size) && (
             <div class="mt-0.5 flex flex-wrap gap-x-3 text-xs text-muted tabular-nums">
               {priced && (
                 <span
@@ -90,11 +104,12 @@ ${t('picker.priceListed', { date: m.pricing.listedAt })}` : t('picker.priceTitle
                 </span>
               )}
               {m.releasedAt && <span data-tip={t('picker.releasedTitle')}>{t('picker.released', { date: formatDate(m.releasedAt) })}</span>}
+              {size && <span data-tip={t('picker.sizeTitle')}>{size}</span>}
             </div>
           )}
           <div class="mt-1 flex flex-wrap items-center gap-1">
             <PrivacyBadge m={m} />
-            {m.contextLength ? <Badge>{formatContextLength(m.contextLength)}</Badge> : null}
+            {m.contextLength ? <Badge title={m.local && t('picker.contextLoaded')}>{formatContextLength(m.contextLength)}</Badge> : null}
             {m.capabilities.reasoning && (
               <Badge tone="sky">
                 <Icon name="brain" class="size-3" />
@@ -105,6 +120,12 @@ ${t('picker.priceListed', { date: m.pricing.listedAt })}` : t('picker.priceTitle
               <Badge>
                 <Icon name="eye" class="size-3" />
                 {t('picker.vision')}
+              </Badge>
+            )}
+            {m.tags?.includes('tools') && (
+              <Badge>
+                <Icon name="wrench" class="size-3" />
+                {t('picker.tools')}
               </Badge>
             )}
             {m.capabilities.imageOutput && (
@@ -433,7 +454,7 @@ function ModelSections({
             }
           >
             <div class="space-y-2">
-              {list.some((m) => m.privacy === 'anonymized') && copy.relayedNote && (
+              {list.some((m) => m.privacy === 'anonymized' || m.privacy === 'cloud') && copy.relayedNote && (
                 <p class="rounded-lg bg-warn-soft p-2.5 text-xs text-warn">{copy.relayedNote}</p>
               )}
               {copy.pickerNote && <p class="rounded-lg bg-glass p-2.5 text-xs text-muted">{copy.pickerNote}</p>}

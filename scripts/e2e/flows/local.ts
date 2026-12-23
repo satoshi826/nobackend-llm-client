@@ -4,7 +4,7 @@ import { type Flow, openSettings, pickModel, send, settled, vault } from './help
 export const local: Flow = {
   name: 'local',
   label:
-    'Local: an address off this machine is refused → one whose server does not allow this site is added, and the model picker says how to allow it → the address changed in Settings lists the chat models of LM Studio, with the context each is loaded with → chat without a key, then with one kept in the key vault, with tools where the model has them → input longer than the context is an error → a server that refuses tools answers without → the models of Ollama',
+    'Local: an address off this machine is refused → one whose server does not allow this site is added, and the model picker says how to allow it → the address changed in Settings lists the chat models of LM Studio, with the context each is loaded with → chat without a key, then with one kept in the key vault, with tools where the model has them → input longer than the context is an error → a server that refuses tools answers without → the models of Ollama, with their sizes and the one that runs in the cloud marked → thinking turned off',
   // The server that does not allow this site: the browser's own lines for the refused model list
   // And its lines for the paths a server that is neither LM Studio nor Ollama does not have, and for the tools it refuses
   expected: ['blocked by CORS policy', 'net::ERR_FAILED', 'not allowed by Access-Control-Allow-Origin', 'due to access control checks', 'status of 404', 'status of 400'],
@@ -91,11 +91,23 @@ export const local: Flow = {
     await send(page, '道具なしで');
     await refused;
     await answered('mock-llama:8b', 'あり', /0/);
-    // Ollama: the embedding model left out
+    // Ollama: the embedding model left out, and the cloud model marked as one whose conversation leaves this machine
     await openSettings(page, 'Connections and keys');
-    await connect(`${mock}/ollama/v1`, 2);
+    await connect(`${mock}/ollama/v1`, 3);
     await page.keyboard.press('Escape');
     await context('mock-llama:8b', '4K');
+    await picker.getByRole('listitem').filter({ hasText: 'mock-llama:8b' }).first().getByText('8.0B · Q4_K_M · 4.6 GB').waitFor();
+    await picker.getByRole('listitem').filter({ hasText: 'mock-gpt:120b-cloud' }).getByText('Cloud', { exact: true }).waitFor();
+    await picker.getByText("Models marked Cloud run on Ollama's servers").waitFor();
+    await a11y('models of Ollama');
+    await shot('models of Ollama');
     await page.keyboard.press('Escape');
+    // Thinking turned off, where the server says that the model thinks
+    await pickModel(page, 'mock-llama:8b');
+    await page.getByRole('button', { name: 'Tools & output', exact: true }).click();
+    await page.getByRole('combobox', { name: 'Reasoning effort' }).selectOption('none');
+    await page.keyboard.press('Escape');
+    await send(page, '考えずに');
+    await answered('mock-llama:8b', 'あり', /\d+ \/ effort: none/);
   }
 };

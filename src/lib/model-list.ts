@@ -11,7 +11,7 @@ export const FILTER_ORDER: ModelFilter[] = ['private', 'reasoning', 'vision', 'w
 export function matchesFilter(m: ModelInfo, f: ModelFilter): boolean {
   switch (f) {
     case 'private':
-      return m.privacy === 'private';
+      return m.privacy === 'private' || m.privacy === 'device';
     case 'reasoning':
       return !!m.capabilities.reasoning;
     case 'vision':
@@ -35,7 +35,8 @@ function priceOf(m: ModelInfo): number | null {
   return i == null && o == null ? null : (i ?? 0) + (o ?? 0);
 }
 
-const privacyRank = (m: ModelInfo) => (m.privacy === 'private' ? 0 : m.privacy === 'anonymized' ? 2 : 1);
+const PRIVACY_RANK = { private: 0, device: 0, unknown: 1, anonymized: 2, cloud: 2 };
+const privacyRank = (m: ModelInfo) => PRIVACY_RANK[m.privacy ?? 'unknown'];
 const byName = (a: ModelInfo, b: ModelInfo) => a.name.localeCompare(b.name);
 /** Missing values always go last */
 const nullsLast = (a: number | null | undefined, b: number | null | undefined, dir: 1 | -1) =>

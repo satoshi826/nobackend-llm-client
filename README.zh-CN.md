@@ -63,7 +63,7 @@ npm run dev
 
 **模拟密钥**: Venice 用 `mock-key`，Anthropic 用 `mock-ant`，Tavily 用 `tvly-mock`。Gemini（`mock-gem`）、OpenRouter（`mock-or`，模型列表、余额、图像、视频，以及只做简短回答的聊天；聊天的用量会报告提示缓存读取和写入的部分，Mock Claude 与 Claude 一样只缓存请求标记的部分）和 OpenAI（`mock-oai`）通过 `VITE_GEMINI_BASE_URL=http://localhost:8787/gemini/v1beta`、`VITE_OPENROUTER_BASE_URL=http://localhost:8787/openrouter/api/v1`、`VITE_OPENAI_BASE_URL=http://localhost:8787/openai/v1` 使用，Together（`mock-tg`）通过 `VITE_TOGETHER_BASE_URL=http://localhost:8787/together/v1` 使用。Anthropic 的 Claude Mock 5 默认思考，Claude Mock 4.6 只在被要求时思考；二者都像真实列表一样列出思考量和思考类型，拒绝（400）模型不支持的值，回答中会注明请求的思考类型和思考量。OpenAI 提供 GPT-6 模型（gpt-6-sol 接受 `none`，gpt-6.2-sol 拒绝）和 GPT Image 2、2.6；Together 提供一个可关闭思考的聊天模型和两个 FLUX 图像模型。OpenAI 的聊天通过 Responses API 回答，会拒绝（400）会被存储的请求、送回的推理中不是它给出的加密内容，以及工具调用后继续的回合中缺少引出这些调用的推理。只有在请求时才返回推理摘要，`未认证` 会像未验证的组织一样拒绝摘要，`道具` 会在一次响应中发出两个调用，每个回答都会说明所请求的推理强度和摘要，以及送回的推理项数量。各模拟服务都会拒绝模型不支持的画质、尺寸、图像选项，以及 OpenRouter 视频的尾帧、种子和 Veo 的反向提示词（开启零数据保留的视频也会被拒绝）。模拟服务器也提供 Venice、OpenAI、Gemini 和 OpenRouter 的图像模型并生成 PNG，并受理三个视频 API 的生成（查询几次后返回一段短视频）：图像或视频提示词包含 `違反` 时返回内容政策拒绝（Venice 附带改写建议），图像提示词包含 `ぼかし` 时返回模糊处理的结果；对聊天模型说“絵を描いて”（图像工具开启时）会以 `path: assets/cat.png` 调用 `generate_image`，在没有工作文件夹的对话中接着说“絵をページに入れて”会用 `move_file` 按 ID 把该图像移入工作文件夹，并写出显示它的页面；附加图像后说“この写真をイラストにして”，会把该图像放进 `reference_images` 调用 `generate_image`（需先在图像模式中附加图像，选好可使用参考图像的图像模型，例如 Mock Image Edit）；说“スクリプトを書いて”会写出带语法错误的脚本，说“スクリプトを直して”会用 `edit_file` 修正它（文件工具开启时）。
 
-**本地服务器**: 模拟服务器还可充当 Ollama（`http://localhost:8787/ollama/v1`）、LM Studio（`/lmstudio/v1`，模型以较短的上下文加载，输入超出时返回与它相同的错误）和拒绝工具的普通服务器（`/local/v1`），供 **本地** 连接的地址使用。密钥（如果设置）为 `mock-local`。
+**本地服务器**: 模拟服务器还可充当 Ollama（`http://localhost:8787/ollama/v1`）、LM Studio（`/lmstudio/v1`，模型以较短的上下文加载，输入超出时返回与它相同的错误）和拒绝工具的 vLLM（`/local/v1`），供 **本地** 连接的地址使用。密钥（如果设置）为 `mock-local`。
 
 消息中的**关键词**会改变模拟服务器的行为:
 
@@ -199,7 +199,7 @@ VITE_FETCH_RELAY_URL=https://nobackend-fetch-relay.<账户>.workers.dev npm run 
 
 ### 你自己电脑上的服务器
 
-添加 **本地** 并设置其地址（初始为 `http://localhost:11434/v1`；只能是 `localhost` 或 `127.0.0.1`，端口不限）。服务器必须允许来自你站点的 CORS：Ollama 需要带上 `OLLAMA_ORIGINS=https://<你的站点>` 启动；LM Studio 需在服务器设置中打开 Enable CORS。密钥可选；保管库只会把它发送到这台电脑上该地址的聊天和模型列表路径。Ollama（`/api/tags`、`/api/ps`）和 LM Studio（`/api/v1/models`，0.4 之前为 `/api/v0/models`）通过自己的 API 提供的模型信息（是否用于聊天、能否使用工具或图像、加载时的上下文长度）在不带密钥的情况下读取；读取不到时，应用使用 OpenAI 兼容的列表，并向所有模型提供工具。
+添加 **本地** 并设置其地址（初始为 `http://localhost:11434/v1`；只能是 `localhost` 或 `127.0.0.1`，端口不限）。服务器必须允许来自你站点的 CORS：Ollama 需要带上 `OLLAMA_ORIGINS=https://<你的站点>` 启动；LM Studio 需在服务器设置中打开 Enable CORS。密钥可选；保管库只会把它发送到这台电脑上该地址的聊天和模型列表路径。Ollama（`/api/tags`、`/api/ps`）、LM Studio（`/api/v1/models`，0.4 之前为 `/api/v0/models`）和 llama.cpp 的服务器（`/props`）通过自己的 API 提供的模型信息（是否用于聊天、能否使用工具、图像或思考、大小、加载时的上下文长度）在不带密钥的情况下读取；读取不到时，应用使用 OpenAI 兼容的列表，并向所有模型提供工具。
 
 ### 在构建时添加提供商
 

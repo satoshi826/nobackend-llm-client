@@ -31,7 +31,11 @@ function ModelButton() {
       ? (copy.private ?? t('header.privateTitle'))
       : model?.privacy === 'anonymized'
         ? (copy.relayed ?? t('header.relayedTitle'))
-        : model?.privacy === 'unknown'
+        : model?.privacy === 'device'
+          ? copy.device
+          : model?.privacy === 'cloud'
+            ? copy.cloud
+            : model?.privacy === 'unknown'
           ? t('header.byProviderTitle')
           : '';
   return (

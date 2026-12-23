@@ -9,7 +9,7 @@ import { curveToMesh } from './curve-mesh';
 import { pixelsOf, readImage } from './image-file';
 import { add, at, cross, f32, f32v, identity, invert, length, mul, normalize, scale, sub, transformPoint, translation, type Mat4, type Vec3 } from './math';
 import { MeshData, type VertexGroup } from './mesh';
-import { evaluatedMesh, MODIFIER_RNA, MODIFIERS, newModifier, SMOOTH_BY_ANGLE, type PropRna } from './modifiers';
+import { evaluatedMesh, MODIFIER_RNA, MODIFIERS, newModifier, removeModifiers, SMOOTH_BY_ANGLE, type PropRna } from './modifiers';
 import { placeAt, type Placed } from './placed';
 import { blenderHas, missing } from './rna';
 import {
@@ -104,6 +104,7 @@ const onlyAs = (name: string, value: string | number | boolean | null, hint: str
     if (v !== value) throw unsupported(`${name} = ${JSON.stringify(v)}`, hint);
   }
 });
+const skinRadius = (v: number[]): [number, number] => [f32(Math.max(0, at(v, 0))), f32(Math.max(0, at(v, 1)))];
 const lightClass = (o: Light): string => `${o.type.charAt(0)}${o.type.slice(1).toLowerCase()}Light`;
 /** A property only some of the lights have */
 const ofLight = (prop: Prop<Light>): Prop<Light> => {
@@ -703,10 +704,10 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
               return ref(newModifier(o, str(a[0], 'name'), str(a[1], 'type')));
             },
             remove: (a) => {
-              o.modifiers = o.modifiers.filter((m) => m !== a[0]);
+              removeModifiers(o, (m) => m === a[0]);
             },
             clear: () => {
-              o.modifiers = [];
+              removeModifiers(o, () => true);
             },
             move: (a) => {
               const from = int(a[0], 'from_index');
@@ -816,6 +817,7 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
             }
           });
         },
+        skin_vertices: (o) => places(o.data.skin ? 1 : 0, o, 'MeshSkinVertexLayer', { key: () => 'skin_modifier_radius' }),
         color_attributes: (o) => {
           const { data } = o;
           const ref = (i: number) => (i < data.colors.length ? s.ref(o, 'ColorAttribute', i) : null);
@@ -1145,6 +1147,57 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
     } satisfies Struct<Mesh>,
 
     MeshUVLoop: { props: { uv: uv((o, j) => o.data.uvLayers[j]?.uv) } } satisfies Struct<Mesh>,
+
+    MeshSkinVertexLayer: {
+      props: { name: { get: () => 'skin_modifier_radius' } },
+      lists: {
+        data: (o) => {
+          o.data.fitAttributes();
+          const skin = o.data.skin ?? [];
+          return places(skin.length, o, 'MeshSkinVertex', {
+            ops: {
+              foreach_get: (a) => {
+                const attr = str(a[0], 'attr');
+                if (attr === 'radius') return skin.flatMap((v) => v.radius);
+                if (attr === 'use_root') return skin.map((v) => v.root);
+                throw unsupported(`skin_vertices[0].data.foreach_get("${attr}")`, 'Supported: radius, use_root.');
+              },
+              foreach_set: (a) => {
+                const attr = str(a[0], 'attr');
+                if (attr !== 'radius' && attr !== 'use_root') throw unsupported(`skin_vertices[0].data.foreach_set("${attr}")`, 'Supported: radius, use_root.');
+                const n = attr === 'radius' ? 2 : 1;
+                const values = Array.isArray(a[1]) ? a[1].map((x) => (typeof x === 'boolean' ? Number(x) : num(x, attr))) : [];
+                if (values.length !== skin.length * n) throw new BpyError('RuntimeError', 'internal error setting the array');
+                skin.forEach((v, i) => {
+                  if (n === 2) v.radius = skinRadius(values.slice(i * 2));
+                  else v.root = values[i] !== 0;
+                });
+              }
+            }
+          });
+        }
+      }
+    } satisfies Struct<Mesh>,
+
+    MeshSkinVertex: {
+      props: {
+        radius: {
+          get: (o, p) => s.math('Array', o.data.skin?.[p.i]?.radius ?? [0, 0], [p.ref, p.name]),
+          set: (o, v, p) => {
+            const x = o.data.skin?.[p.i];
+            if (x) x.radius = skinRadius(floats(v, 2, ASSIGN));
+          }
+        },
+        use_root: {
+          get: (o, p) => o.data.skin?.[p.i]?.root ?? false,
+          set: (o, v, p) => {
+            const x = o.data.skin?.[p.i];
+            if (x) x.root = bool(v, p.what, p.float);
+          }
+        },
+        use_loose: onlyAs('use_loose of a skin vertex', false, 'Leave it off.')
+      }
+    } satisfies Struct<Mesh>,
 
     ColorAttribute: {
       type: (o, p) => (o.data.colors[p.i]?.type === 'BYTE_COLOR' ? 'ByteColorAttribute' : 'FloatColorAttribute'),

@@ -15,7 +15,7 @@ import { importGltf, leftOut } from './importer';
 import { openMain } from './mainfile';
 import { at, det3, f32, f32v, identity, invert, mul, normalize, scaling, transformPoint, translation, type Mat4, type Vec3 } from './math';
 import type { MeshData } from './mesh';
-import { addModifier, applyModifier, evalContext, evaluatedMesh, MODIFIER_NAMES, newModifier, SMOOTH_BY_ANGLE } from './modifiers';
+import { addModifier, applyModifier, evalContext, evaluatedMesh, MODIFIER_NAMES, newModifier, removeModifiers, SMOOTH_BY_ANGLE } from './modifiers';
 import OP_ARGS from './op-args.json';
 import { createCircle, createCone, createCube, createGrid, createIcosphere, createUvSphere, torusMesh, type Fill } from './primitives';
 import { rotationOf } from './placed';
@@ -211,6 +211,7 @@ function editDistance(a: string, b: string): number {
 const KNOWN_OP_MODULES = new Set(['object', 'mesh', 'wm', 'export_scene', 'import_scene', 'transform', 'uv', 'curve', 'material', 'scene', 'view3d', 'node', 'render', 'collection', 'outliner', 'world', 'screen', 'ed', 'file', 'sculpt', 'paint', 'anim', 'armature', 'pose', 'image', 'texture', 'geometry', 'cycles']);
 
 function opHint(op: string): string {
+  if (op.startsWith('object.skin_') || op === 'transform.skin_resize') return 'Set mesh.skin_vertices[0].data[i].radius and .use_root on the vertices.';
   if (op.startsWith('mesh.')) return 'Edit meshes with bmesh instead (bmesh.new(), bm.from_mesh(obj.data), bmesh.ops, bm.to_mesh(obj.data)).';
   if (op.startsWith('pose.')) return 'Set the pose on the bones: rig.pose.bones[name].rotation_euler, location and scale.';
   if (op.startsWith('armature.')) return 'Make and change the bones in edit mode: bones = rig.data.edit_bones; b = bones.new(name); b.head, b.tail, b.parent.';
@@ -412,7 +413,7 @@ const OPERATORS: Record<string, OpFn> = {
     const o = s.blend.viewLayer.active;
     const m = o?.modifiers.find((x) => x.name === name);
     if (!o || !m) return CANCELLED;
-    o.modifiers = o.modifiers.filter((x) => x !== m);
+    removeModifiers(o, (x) => x === m);
     return FINISHED;
   },
   'object.modifier_move_up': (s, a) => moveModifier(s, a, (i) => i - 1),

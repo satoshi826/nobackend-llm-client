@@ -302,7 +302,7 @@ class Object(ID):
 
 class Mesh(ID):
     __slots__ = ()
-    _colls = ("vertices", "edges", "polygons", "loops", "materials", "uv_layers", "color_attributes")
+    _colls = ("vertices", "edges", "polygons", "loops", "materials", "uv_layers", "color_attributes", "skin_vertices")
     _methods = ("update", "validate", "transform", "shade_smooth", "shade_flat", "set_sharp_from_angle", "clear_geometry", "copy", "calc_loop_triangles")
 
     def from_pydata(self, vertices, edges, faces, shade_flat=True):
@@ -527,6 +527,10 @@ class MeshUVLoopLayer(bpy_struct):
         if name == "data":
             return bpy_prop_collection(self._r, "data")
         return bpy_struct.__getattr__(self, name)
+
+
+class MeshSkinVertexLayer(MeshUVLoopLayer):
+    __slots__ = ()
 
 
 class MeshPolygon(bpy_struct):
@@ -771,6 +775,7 @@ TYPES = {
     "ShaderNode": ShaderNode,
     "ColorRamp": ColorRamp,
     "MeshUVLoopLayer": MeshUVLoopLayer,
+    "MeshSkinVertexLayer": MeshSkinVertexLayer,
     "MeshPolygon": MeshPolygon,
 }
 COLLS = {("ViewLayer", "objects"): _LayerObjects, ("Mesh", "color_attributes"): _ColorAttributes, ("BlendData", "images"): _Images, ("ActionChannelbag", "fcurves"): _FCurves, ("Object", "vertex_groups"): _WithActive, ("Armature", "bones"): _WithActive, ("Armature", "edit_bones"): _WithActive}

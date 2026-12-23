@@ -5,7 +5,7 @@
 import { add, at, cross, dot, f32, length, normalize, scale, sub, transformPoint, type Mat4, type Vec3 } from './math';
 import { doubleTargets } from './doubles';
 import { carriedLayers, carriedNames, restoreCarried, type Carried } from './carry';
-import { MeshData } from './mesh';
+import { copySkin, MeshData, type SkinVertex } from './mesh';
 import { BpyError } from './scene';
 
 export class BMVert {
@@ -16,6 +16,8 @@ export class BMVert {
   index = -1;
   alive = true;
   slot = -1;
+  /** What a Skin modifier on the mesh it came from says of it */
+  skin: SkinVertex | undefined;
   /** The edges and faces that use it, in no order */
   readonly edges: BMEdge[] = [];
   readonly faces: BMFace[] = [];
@@ -276,6 +278,7 @@ export class BMesh {
     this.index();
     const vs = this.verts.all;
     for (const v of vs) m.co.push(v.co[0], v.co[1], v.co[2]);
+    if (vs.some((v) => v.skin)) m.skin = vs.map((v) => (v.skin ? copySkin(v.skin) : { radius: [0, 0], root: false }));
     m.select = { vert: vs.map((v) => v.select), edge: this.edges.all.map((e) => e.select), face: this.faces.all.map((f) => f.select) };
     for (const e of this.edges.all) {
       m.edges.push(e.v1.index, e.v2.index);
@@ -301,6 +304,7 @@ export class BMesh {
     vs.forEach((v, i) => {
       v.index = i;
       v.select = m.select?.vert[i] ?? true;
+      v.skin = m.skin?.[i] && copySkin(m.skin[i]);
     });
     for (const l of m.uvLayers) if (!this.uvLayers.includes(l.name)) this.uvLayers.push(l.name);
     const { colors, groups } = this.carried;

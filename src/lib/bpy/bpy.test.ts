@@ -459,6 +459,41 @@ result = [cube(), cube(use_remesh_preserve_volume=False, use_remesh_preserve_att
     ]);
   });
 
+  test('the Skin modifier makes one closed surface around the edges, alike on both sides, and keeps its radii with the mesh', () => {
+    const r = run(`import bpy, bmesh
+bpy.ops.wm.read_factory_settings(use_empty=True)
+co = [(0, 0, 1), (0, 0, 1.3), (0, 0, 1.6), (0.5, 0, 1.3), (-0.5, 0, 1.3), (0.2, 0, 0.3), (-0.2, 0, 0.3)]
+me = bpy.data.meshes.new("Figure")
+me.from_pydata(co, [(0, 1), (1, 2), (1, 3), (1, 4), (0, 5), (0, 6)], [])
+o = bpy.data.objects.new("Figure", me)
+bpy.context.collection.objects.link(o)
+o.modifiers.new("Skin", "SKIN")
+for v in me.skin_vertices[0].data:
+    v.radius = (0.1, 0.1)
+bpy.ops.wm.save_as_mainfile(filepath="/tmp/skin.blend")
+bpy.ops.wm.open_mainfile(filepath="/tmp/skin.blend")
+o = bpy.data.objects["Figure"]
+me = o.data
+def shape():
+    bm = bmesh.new()
+    bm.from_mesh(o.evaluated_get(bpy.context.evaluated_depsgraph_get()).data)
+    faces = {tuple(sorted(tuple(round(c, 3) + 0.0 for c in v.co) for v in f.verts)) for f in bm.faces}
+    turned = {tuple(sorted((-x + 0.0, y, z) for x, y, z in f)) for f in faces}
+    return [all(e.is_manifold for e in bm.edges), bm.calc_volume(signed=True) > 0.05, faces == turned]
+def error(f):
+    try:
+        return f()
+    except NotImplementedError as e:
+        return str(e)
+radii = [round(x, 3) for v in me.skin_vertices[0].data for x in v.radius]
+whole = shape()
+me.skin_vertices[0].data[0].use_root = False
+no_root = error(shape)
+o.modifiers.clear()
+result = [set(radii) == {0.1}, whole, no_root, len(me.skin_vertices), error(bpy.ops.object.skin_root_mark)]`);
+    expect(r).toEqual([true, [true, true, true], expect.stringMatching(/without a root.*use_root = True/), 0, expect.stringMatching(/skin_vertices/)]);
+  });
+
   test('shade_auto_smooth leaves a modifier that marks the edges, last on the stack, saved with the file and changed by the next call', () => {
     const r = run(`import bpy
 bpy.ops.wm.read_factory_settings(use_empty=True)

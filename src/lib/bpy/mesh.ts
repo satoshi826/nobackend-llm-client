@@ -31,6 +31,12 @@ export interface VertexGroup {
   w: number[];
 }
 
+export interface SkinVertex {
+  radius: [number, number];
+  root: boolean;
+}
+export const copySkin = (v: SkinVertex): SkinVertex => ({ radius: [...v.radius], root: v.root });
+
 export class MeshData {
   /** x, y, z per vertex, each a 32-bit float */
   co: number[] = [];
@@ -53,6 +59,8 @@ export class MeshData {
   groups: VertexGroup[] = [];
   /** The id of the active group */
   activeGroup = 0;
+  /** How thick the Skin modifier makes the mesh at each vertex, and whether it starts there; none: no such modifier */
+  skin: SkinVertex[] | undefined;
   /** Custom normals, three numbers per corner (an imported mesh has them); empty when there are none */
   customNormals: number[] = [];
   /** The material slots a modifier gave the evaluated mesh, in place of the object's */
@@ -99,6 +107,7 @@ export class MeshData {
     m.renderColor = this.renderColor;
     m.groups = this.groups.map((g) => ({ ...g, w: [...g.w] }));
     m.activeGroup = this.activeGroup;
+    m.skin = this.skin?.map(copySkin);
     m.customNormals = [...this.customNormals];
     if (this.select) m.select = { vert: [...this.select.vert], edge: [...this.select.edge], face: [...this.select.face] };
     return m;
@@ -120,6 +129,7 @@ export class MeshData {
   /** Gives the vertices and corners added to the mesh a color of zeros in every attribute, and puts them in no group, as Blender does */
   fitAttributes(): void {
     for (const g of this.groups) while (g.w.length < this.vertCount) g.w.push(-1);
+    while (this.skin && this.skin.length < this.vertCount) this.skin.push({ radius: [0, 0], root: false });
     for (const c of this.colors) while (c.v.length < (c.domain === 'POINT' ? this.vertCount : this.loopCount) * 4) c.v.push(0);
   }
 

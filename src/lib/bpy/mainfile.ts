@@ -141,6 +141,7 @@ function encodeMesh(m: MeshData): Json {
     activeUv: m.activeUv,
     ...(m.colors.length && { colors: m.colors.map((c) => ({ ...c, v: f32b(c.v) })), activeColor: m.activeColor, renderColor: m.renderColor }),
     ...(m.groups.length && { groups: m.groups.map((g) => ({ ...g, w: packed(g.w) })), activeGroup: m.activeGroup }),
+    ...(m.skin && { skin: m.skin }),
     customNormals: f32b(m.customNormals)
   };
 }
@@ -162,6 +163,7 @@ function decodeMesh(j: Json): MeshData {
   m.renderColor = numOr(j.renderColor, 0);
   m.groups = arr(j.groups).map(obj).map((g) => ({ id: numOr(g.id, 0), name: String(g.name), w: unpacked(g.w) }));
   m.activeGroup = numOr(j.activeGroup, 0);
+  if (j.skin !== undefined) m.skin = arr(j.skin).map(obj).map((v) => ({ radius: [numOr(arr(v.radius)[0], 0), numOr(arr(v.radius)[1], 0)], root: v.root === true }));
   m.customNormals = f32a(j.customNormals);
   return m;
 }

@@ -13,6 +13,7 @@ import { array } from './mod-array';
 import { solidify } from './mod-solidify';
 import { boolean } from './mod-boolean';
 import { bevelModifier } from './bevel';
+import { skin } from './mod-skin';
 import { subsurf } from './mod-subsurf';
 import { displace, edgeSplit, simpleDeform, smooth, triangulateModifier, weldModifier } from './mod-other';
 import { remesh } from './remesh';
@@ -108,6 +109,7 @@ export const MODIFIERS = new Map<string, ModifierType>([
       return me;
     }
   }],
+  ['SKIN', { fixed: { branch_smoothing: 'Leave it 0; a Subdivision Surface modifier after the skin rounds the branches.' }, apply: skin }],
   ['ARMATURE', { fixed: { use_bone_envelopes: 'Give the vertices to groups named after the bones.', use_deform_preserve_volume: 'Leave it off: glTF has no such skinning.', use_multi_modifier: 'Use one Armature modifier.', vertex_group: VG, invert_vertex_group: VG }, moves: true, apply: deform }],
   ['SCREW', { fixed: { object: 'Turn about the object\'s own axis.', use_object_screw_offset: 'Leave it off.', use_stretch_u: 'Leave it off.', use_stretch_v: 'Leave it off.' }, apply: screw }]
 ]);
@@ -139,8 +141,15 @@ export function addModifier(o: Obj, name: string, type: string): Modifier {
   for (let i = 1; taken.has(n); i++) n = `${name}.${String(i).padStart(3, '0')}`;
   const defaults = Object.entries(MODIFIER_RNA[type] ?? {}).map(([k, p]): [string, unknown] => [k, Array.isArray(p.d) ? p.d.slice() : p.d]);
   const mod: Modifier = { name: n, type, showViewport: true, showRender: true, settings: new Map(defaults) };
+  if (type === 'SKIN' && o.data instanceof MeshID) o.data.data.skin ??= Array.from({ length: o.data.data.vertCount }, (_, v) => ({ radius: [0.25, 0.25], root: v === 0 }));
   o.modifiers.splice(o.modifiers.at(-1)?.type === SMOOTH_BY_ANGLE ? -1 : o.modifiers.length, 0, mod);
   return mod;
+}
+
+/** Takes modifiers away; what a skin says of the vertices goes with the last Skin modifier */
+export function removeModifiers(o: Obj, gone: (m: Modifier) => boolean): void {
+  o.modifiers = o.modifiers.filter((m) => !gone(m));
+  if (o.data instanceof MeshID && !o.modifiers.some((m) => m.type === 'SKIN')) o.data.data.skin = undefined;
 }
 
 /** The materials an object's evaluated mesh shows, slot by slot */
@@ -158,6 +167,7 @@ export function applyModifier(data: MeshData, mod: Modifier, o: Obj, ctx: EvalCo
     if (data.colors.some((c) => mod.type === 'SCREW' || c.v.some((x, i) => x !== c.v[i % 4]))) throw unsupported(`The ${MODIFIER_NAMES[mod.type]} modifier on a mesh with several vertex colors`, 'Apply the modifier first (bpy.ops.object.modifier_apply), then add the colors.');
   }
   if (mod.type === 'SCREW' && data.groups.some((g) => g.w.some((w) => w >= 0))) throw unsupported('The Screw modifier on a mesh with vertex groups', 'Apply the modifier first (bpy.ops.object.modifier_apply), then make the groups.');
+  if (mod.type === 'SKIN' && data.groups.some((g) => g.w.some((w) => w >= 0))) throw unsupported('The Skin modifier on a mesh with vertex groups', 'Apply the modifier first (bpy.ops.object.modifier_apply), then make the groups.');
   if (t.moves) return t.apply(data, new Settings(mod.settings), ctx, o);
   const { me, restore } = carry(data);
   me.slots = data.slots;

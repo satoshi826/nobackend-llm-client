@@ -205,6 +205,12 @@ async function expectMoves(page: Page, step: string, expected: string[]) {
   if (scrolls) throw new Error(`${step}: the page could scroll as it moved (${scrolls})`);
 }
 
+/** Presses what is selected already: nothing moves */
+async function pressAgain(page: Page, step: string, selected: Locator[]) {
+  for (const control of selected) await control.click();
+  await expectMoves(page, step, []);
+}
+
 /** Waits until the Files tab shows the folder at `path` ('' for the top) */
 const inFolder = (page: Page, path: string) => until(`the folder /${path}`, async () => (await page.evaluate(() => location.hash)) === (path ? `#/files/${path}` : '#/files'));
 
@@ -358,7 +364,7 @@ export const motionPhone: Flow = {
 export const motionWide: Flow = {
   name: 'motion-wide',
   label:
-    'at a wide width: another conversation chosen in the list swaps in from where its row is, and a pin moves its row → the Files tab swaps in from the side of its tab; a folder made in a dialog that grows in and out; a folder opened moves in a little, and a sibling folder chosen in the sidebar swaps in; a click in the page of a preview as it moves in lands and leaves it open → Settings grow in; their tabs swap in from where each is; a switch that shows rows and a background that shows others move the rows; a confirmation grows in and out → under reduced motion nothing moves, and each still changes → a conversation deleted leaves the list as the rest move up',
+    'at a wide width: another conversation chosen in the list swaps in from where its row is, and a pin moves its row → the Files tab swaps in from the side of its tab; a folder made in a dialog that grows in and out; a folder opened moves in a little, and a sibling folder chosen in the sidebar swaps in; what is selected already (a conversation, a tab, a folder, a type of file) pressed again moves nothing; a click in the page of a preview as it moves in lands and leaves it open → Settings grow in; their tabs swap in from where each is; a switch that shows rows and a background that shows others move the rows; a confirmation grows in and out → under reduced motion nothing moves, and each still changes → a conversation deleted leaves the list as the rest move up',
   async run({ page, url, shot }) {
     await watchMotions(page);
     await page.setViewportSize({ width: 1280, height: 800 });
@@ -382,6 +388,7 @@ export const motionWide: Flow = {
     await slowed(page, shot, `swap-chat-highlight-${page.context().browser()?.browserType().name()}`, () => row('The second conversation').click());
     await main.getByRole('heading', { name: /The second conversation/ }).waitFor();
     await expectMoves(page, 'Conversations chosen in the list', ['swap down chat', 'swap up chat']);
+    await pressAgain(page, 'The conversation open and its tab pressed again', [row('The second conversation'), side.getByRole('tab', { name: 'Chats' })]);
 
     // reflow: a pin moves its row to the top of the list, and back
     await row('The first conversation').hover();
@@ -412,6 +419,13 @@ export const motionWide: Flow = {
     await midway(page, shot, 'swap-folder-midway', () => side.getByRole('button', { name: /^notes/ }).click());
     await inFolder(page, 'notes/');
     await expectMoves(page, 'The Files tab, folders made, one opened, and a sibling chosen', ['swap right main', 'layer in sheet', 'layer out sheet', 'layer in sheet', 'layer out sheet', 'nav forward main', 'swap down main']);
+    await pressAgain(page, 'The Files tab and the folder open pressed again', [side.getByRole('tab', { name: 'Files' }), side.getByRole('button', { name: /^notes/ })]);
+    await side.getByRole('button', { name: /^Text/ }).click();
+    await expectMoves(page, 'A type of file chosen', ['swap down main']);
+    await pressAgain(page, 'The type of file shown pressed again', [side.getByRole('button', { name: /^Text/ })]);
+    await side.getByRole('button', { name: /^notes/ }).click();
+    await inFolder(page, 'notes/');
+    await expectMoves(page, 'Back from a type of file to a folder', ['swap up main']);
 
     // A press on a part as it moves lands: the preview of a page, held halfway as it comes in, takes a click in its page,
     // and stays open
@@ -442,6 +456,10 @@ export const motionWide: Flow = {
     await tabs.waitFor();
     await calm(page);
     await midway(page, shot, 'swap-settings-midway', () => tabs.getByRole('tab', { name: /Appearance/ }).click());
+    await calm(page);
+    // Selected already: neither the tab nor the background's kind moves (the motions of this step, below)
+    await tabs.getByRole('tab', { name: /Appearance/ }).click();
+    await settings(page).getByRole('tab', { name: 'Light' }).click();
     await calm(page);
     await tabs.getByRole('tab', { name: /Chat/ }).click();
     await calm(page);

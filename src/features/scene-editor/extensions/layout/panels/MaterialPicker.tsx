@@ -69,7 +69,7 @@ export function MaterialPicker({ values, onPick }: { values: MaterialValues; onP
                     aria-current={p === active ? 'true' : undefined}
                     class="group flex min-w-0 flex-col items-center gap-0.5 rounded-lg pt-1 pb-1.5 text-[11px] leading-tight text-muted transition-colors duration-200 hover:text-ink aria-current:text-ink-strong"
                     onClick={() => {
-                      onPick(p);
+                      if (p !== active) onPick(p);
                       setOpen(false);
                     }}
                   >

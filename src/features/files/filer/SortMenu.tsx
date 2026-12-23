@@ -15,10 +15,10 @@ function sortBy(k: FilerSort) {
   void setFilerPrefs(p.sort === k ? { order: p.order === 'asc' ? 'desc' : 'asc' } : { sort: k, order: NATURAL_ORDER[k] });
 }
 
-/** A menu item that is one of several choices: a check marks the chosen one */
+/** A menu item that is one of several choices: a check marks the chosen one, which chosen again changes nothing */
 function Choice({ on, icon, onSelect, children }: { on: boolean; icon?: IconName; onSelect(): void; children: string }) {
   return (
-    <MenuItem checked={on} onSelect={onSelect} icon={<Icon name="check" class={cx('mt-0.5 size-4 shrink-0', on ? 'text-ink-strong' : 'invisible')} />}>
+    <MenuItem checked={on} onSelect={() => !on && onSelect()} icon={<Icon name="check" class={cx('mt-0.5 size-4 shrink-0', on ? 'text-ink-strong' : 'invisible')} />}>
       <span class="flex items-center gap-2">
         {icon && <Icon name={icon} class="size-4 shrink-0 text-muted" />}
         <span class="truncate">{children}</span>
@@ -43,7 +43,7 @@ export function SortMenu({ prefs }: { prefs: FilerPrefs }) {
         <Popover anchor={anchor.current} onClose={() => setOpen(false)} placement="bottom-end" label={t('filer.sort')} class="w-52">
           <MenuLabel>{t('filer.sort')}</MenuLabel>
           {SORTS.map((k) => (
-            <Choice key={k} on={prefs.sort === k} onSelect={() => prefs.sort !== k && sortBy(k)}>
+            <Choice key={k} on={prefs.sort === k} onSelect={() => sortBy(k)}>
               {t(SORT_KEYS[k])}
             </Choice>
           ))}

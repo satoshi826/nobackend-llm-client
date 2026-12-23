@@ -446,7 +446,7 @@ function Easing({ timeline, bare }: { timeline: Timeline; bare?: boolean }) {
               icon={<Icon name="check" class={cx('mt-0.5 size-4 shrink-0', !mixed && e === ease ? 'text-ink-strong' : 'invisible')} />}
               onSelect={() => {
                 setOpen(false);
-                timeline.ease(e);
+                if (mixed || e !== ease) timeline.ease(e);
               }}
             >
               <span class="flex items-center gap-2">

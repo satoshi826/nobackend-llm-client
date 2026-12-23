@@ -30,7 +30,7 @@ export function OutputPanel({ editor }: { editor: Editor }) {
             {SHAPES.map(([name, ratio]) => {
               const on = Math.abs(render.width / render.height - ratio) < 0.01;
               return (
-                <Chip key={name} on={on} aria-pressed={on} class="h-6 px-2.5 pointer-coarse:h-8" onClick={() => set(shape(ratio), 'shape')}>
+                <Chip key={name} on={on} aria-pressed={on} class="h-6 px-2.5 pointer-coarse:h-8" onClick={() => !on && set(shape(ratio), 'shape')}>
                   {name}
                 </Chip>
               );

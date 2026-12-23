@@ -62,31 +62,30 @@ const FILER_VIEWS: FilerView[] = ['all', 'text', 'image', 'other', 'document', '
  * browser's history, so Back returns to where this was. It moves as its relation to what was shown says
  * (docs/design-system.md "Motion"): into a folder in it or up to one above it goes in or back (nav); any other place,
  * and the Files tab from the chat, takes the shown one's place (swap), from `toward` (where it is in the list it was
- * chosen in)
+ * chosen in). The place already shown stays as it is (the phone's drawer it was chosen in closes)
  */
-export function openFiler(view?: FilerView, conversationId?: string | null, folder?: string | null, toward: Toward = null) {
+export function openFiler(view: FilerView, conversationId: string | null, folder: string | null, toward: Toward = null) {
   const update = () => {
     showFiler(view, conversationId, folder);
     pushHash(filerHash());
   };
   if (mainView.peek().kind !== 'files') return swap('right', 'main', update);
-  const from = filerFolder.peek();
-  const to = folder === undefined ? from : folder;
-  const byFolder = (v: FilerView | undefined, c: string | null | undefined) => (v ?? filerView.peek()) === 'all' && !(c === undefined ? filerConversation.peek() : c);
-  if (!byFolder(undefined, undefined) || !byFolder(view, conversationId)) return swap(toward, 'main', update);
-  if (to === from) return update();
-  if (inside(to, from)) return nav('forward', 'main', update);
-  if (inside(from, to)) return nav('back', 'main', update);
+  const from = { view: filerView.peek(), conversationId: filerConversation.peek(), folder: filerFolder.peek() };
+  if (view === from.view && conversationId === from.conversationId && folder === from.folder) return void (sidebarOpen.value = false);
+  const byFolder = (v: FilerView, c: string | null) => v === 'all' && !c;
+  if (!byFolder(from.view, from.conversationId) || !byFolder(view, conversationId)) return swap(toward, 'main', update);
+  if (inside(folder, from.folder)) return nav('forward', 'main', update);
+  if (inside(from.folder, folder)) return nav('back', 'main', update);
   swap(toward, 'main', update);
 }
 
 /** Whether folder a is inside folder b (null: the top) */
 const inside = (a: string | null, b: string | null) => a !== null && (b === null || (a !== b && a.startsWith(b)));
 
-function showFiler(view?: FilerView, conversationId?: string | null, folder?: string | null) {
-  if (view) filerView.value = view;
-  if (conversationId !== undefined) filerConversation.value = conversationId;
-  if (folder !== undefined) filerFolder.value = folder;
+function showFiler(view: FilerView, conversationId: string | null, folder: string | null) {
+  filerView.value = view;
+  filerConversation.value = conversationId;
+  filerFolder.value = folder;
   mainView.value = { kind: 'files' };
   sidebarTab.value = 'files';
   sidebarOpen.value = false;

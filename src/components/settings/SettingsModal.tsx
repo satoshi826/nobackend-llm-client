@@ -76,9 +76,9 @@ export function SettingsModal() {
               tabs={tabs.map((x) => ({ id: x.id, label: textOf(x.label), icon: x.icon, mark: x.mark?.() ?? null }))}
               value={tab.id}
               onChange={(id) => {
-                // A tab below comes up from below, one above down from above; the tab shown stays as it is
+                // A tab below comes up from below, one above down from above
                 const by = tabs.findIndex((x) => x.id === id) - tabs.indexOf(tab);
-                if (by) swap(by > 0 ? 'down' : 'up', 'settings', () => (settingsTab.value = id));
+                swap(by > 0 ? 'down' : 'up', 'settings', () => (settingsTab.value = id));
               }}
             />
           </nav>

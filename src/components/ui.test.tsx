@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
-// What opens in place of its button takes the focus, and gives it back to the button as it closes; links to the web are
-// links only for http(s)
-import { describe, expect, it } from 'vitest';
+// What opens in place of its button takes the focus, and gives it back to the button as it closes; the tab already
+// selected chooses nothing; links to the web are links only for http(s)
+import { describe, expect, it, vi } from 'vitest';
 import { render } from 'preact';
 import { act } from 'preact/test-utils';
-import { useInPlace, WebLink } from './ui';
+import { Segmented, SideTabs, useInPlace, WebLink } from './ui';
 
 function Editable() {
   const edit = useInPlace<HTMLButtonElement>();
@@ -35,6 +35,23 @@ describe('a form in place of its button', () => {
     expect(document.activeElement?.textContent).toBe('Edit');
     render(null, box);
     box.remove();
+  });
+});
+
+describe('tabs', () => {
+  it.each([Segmented, SideTabs])('choose another tab only: the selected one pressed does nothing (%o)', (Tabs) => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    const box = document.createElement('div');
+    const chosen: string[] = [];
+    const items = [{ id: 'chats', label: 'Chats' }, { id: 'files', label: 'Files' }];
+    render(<Tabs label="List" items={items} tabs={items} value="files" onChange={(id: string) => chosen.push(id)} />, box);
+    const [chats, files] = box.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+    files?.click();
+    expect(chosen).toEqual([]);
+    chats?.click();
+    expect(chosen).toEqual(['chats']);
+    render(null, box);
+    vi.unstubAllGlobals();
   });
 });
 

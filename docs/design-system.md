@@ -8,6 +8,7 @@ Concise rules for how every screen looks, answers and moves. MUST is always, SHO
 - MUST: Disabled controls show `not-allowed`
 - MUST: Visible focus ring on `:focus-visible`
 - MUST: A press draws the state of what it controls (tab, selection, switch, title, frame of what opens) before anything that needs stored data or takes long to draw (perf `selected` < 100 ms with `--phone --cpu 6`)
+- MUST: Choosing what is already selected changes nothing: no motion, no loading, nothing saved. It may close the menu or drawer it was chosen in, or put the focus where the choice leads
 - MUST: Work the answer does not need (counts, estimates, preparing another screen) runs after it is drawn, in its own task (perf `tbt`)
 - MUST: Every press that opens or switches something has a `npm run perf` scenario
 - MUST: Content that takes > 200 ms shows a placeholder shaped and placed like it; what replaces it moves nothing

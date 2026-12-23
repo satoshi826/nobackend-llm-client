@@ -134,7 +134,7 @@ export function SearchChoice({
   const words = q.trim().toLowerCase();
   const shown = words ? choices.filter((c) => `${c.label} ${c.sub ?? ''} ${c.badge?.label ?? ''}`.toLowerCase().includes(words)) : choices;
   const pick = (v: string) => {
-    onChange(v);
+    if (v !== value) onChange(v);
     setOpen(false);
     setQ('');
   };

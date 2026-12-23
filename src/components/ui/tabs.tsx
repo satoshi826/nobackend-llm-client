@@ -5,18 +5,21 @@ import { cx } from './cx';
 import { Icon, type IconName } from './icons';
 
 /**
- * A tab of a tab list: the list is one stop for Tab (on the selected tab), and the arrow keys along it choose the
- * previous or next tab and keep focus on it
+ * A tab of a tab list: a press chooses it (the one already selected does nothing); the list is one stop for Tab (on the
+ * selected tab), and the arrow keys along it choose the previous or next tab and keep focus on it
  */
-function tabKeys<T extends string>(list: RefObject<HTMLElement | null>, tabs: { id: T }[], id: T, value: T, onChange: (id: T) => void, prev: string, next: string) {
+function tabProps<T extends string>(list: RefObject<HTMLElement | null>, tabs: { id: T }[], id: T, value: T, onChange: (id: T) => void, prev: string, next: string) {
+  const choose = (to: T) => to !== value && onChange(to);
   return {
+    'aria-selected': id === value,
     tabIndex: id === value ? 0 : -1,
+    onClick: () => choose(id),
     onKeyDown: (e: KeyboardEvent) => {
       if (e.key !== prev && e.key !== next) return;
       e.preventDefault();
       const i = tabs.findIndex((x) => x.id === value);
       const to = tabs[(i + (e.key === next ? 1 : tabs.length - 1)) % tabs.length];
-      if (to) onChange(to.id);
+      if (to) choose(to.id);
       requestAnimationFrame(() => list.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus());
     }
   };
@@ -24,7 +27,8 @@ function tabKeys<T extends string>(list: RefObject<HTMLElement | null>, tabs: { 
 
 /**
  * Segmented control (a few mutually exclusive choices: sidebar tabs, layouts, ranges): a sunken track whose
- * selected segment slides to the chosen item. Arrow keys move the choice. `stretch` makes the items share the width.
+ * selected segment slides to the chosen item. onChange runs for another item only. Arrow keys move the choice.
+ * `stretch` makes the items share the width.
  * An item with `iconOnly` shows just its icon; its label is the accessible name and the tooltip.
  */
 export function Segmented<T extends string>({
@@ -60,10 +64,8 @@ export function Segmented<T extends string>({
           key={x.id}
           type="button"
           role="tab"
-          aria-selected={value === x.id}
           aria-label={x.iconOnly ? x.label : undefined}
-          onClick={() => onChange(x.id)}
-          {...tabKeys(ref, items, x.id, value, onChange, 'ArrowLeft', 'ArrowRight')}
+          {...tabProps(ref, items, x.id, value, onChange, 'ArrowLeft', 'ArrowRight')}
           class={cx(
             'relative z-10 flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[9px]',
             size === 'sm' ? 'min-w-6 px-2 py-1 text-xs' : 'px-2.5 py-1.5 text-sm',
@@ -135,10 +137,8 @@ export function SideTabs<T extends string>({ tabs, value, onChange, label, class
           key={x.id}
           type="button"
           role="tab"
-          aria-selected={value === x.id}
           aria-describedby={x.mark ? `tab-mark-${x.id}` : undefined}
-          onClick={() => onChange(x.id)}
-          {...tabKeys(ref, tabs, x.id, value, onChange, 'ArrowUp', 'ArrowDown')}
+          {...tabProps(ref, tabs, x.id, value, onChange, 'ArrowUp', 'ArrowDown')}
           class={cx('flex items-center gap-2 rounded-[10px] px-3 py-2 text-left text-sm', value === x.id ? 'text-ink-strong' : 'text-muted hover:text-ink')}
         >
           {x.icon && <Icon name={x.icon} class="size-4 shrink-0" />}

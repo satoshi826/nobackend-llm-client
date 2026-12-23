@@ -65,7 +65,7 @@ export function Trash() {
   }, []);
   const list = trashList.value;
   return (
-    <main class="relative flex min-w-0 flex-1 flex-col">
+    <main class="motion-main relative flex min-w-0 flex-1 flex-col">
       <PageHeader>
         <div class="flex min-w-0 flex-1 items-center gap-1.5 px-2.5 text-sm">
           <Icon name={VIEW_ICONS.trash} class="size-4 shrink-0 text-muted" />

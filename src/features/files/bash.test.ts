@@ -646,6 +646,8 @@ describe('missingCommands', () => {
     expect(node.node).toBeUndefined();
     expect(node.blender).toMatch(/The user turned off Python, .* so Blender and bpy are not available\. .* in node: .*GLTFExporter/);
     expect(on.blender).toBeUndefined();
+    expect(on.convert).toMatch(/PNG of an SVG; to edit or convert pictures .* Pillow in python3; to draw or edit PNG and JPEG pictures, .* in node\.$/);
+    expect(node.convert).not.toMatch(/python3/);
     const python = missingCommands(['python'], true);
     expect(python.ruby).toMatch(/^not in this shell \(`help` lists what is\)\. For code, use python3\.$/);
     expect(python.node).toMatch(/The user turned off JavaScript \(Settings → Running code\)\. For code, use python3\.$/);
@@ -655,6 +657,7 @@ describe('missingCommands', () => {
     for (const name of ['python3', 'node']) expect(off[name]).toMatch(/The user turned off running code \(Settings → Running code\)\. Do it with the commands there are/);
     expect(off.blender).toMatch(/Blender and bpy are not available\.$/);
     expect(off.pip).not.toMatch(/python3/);
+    expect(off.convert).toMatch(/PNG of an SVG\.$/);
   });
 });
 

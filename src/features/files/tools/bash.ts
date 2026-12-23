@@ -60,6 +60,11 @@ export function missingCommands(languages: CodeLanguage[], curl: boolean): Recor
     ...(node ? ["node has Node's built-in modules"] : [])
   ];
   const packages = `Nothing can be installed here.${builtIn.length ? ` ${builtIn.join('; ')}.` : ''} Or do it with the commands there are (sed, cut, sort, uniq …).`;
+  // canvas writes PNG and JPEG only
+  const pictures = [
+    ...(python ? ['to edit or convert pictures (WebP, animated GIF, ICO and TIFF too), use Pillow in python3'] : []),
+    ...(node ? ["to draw or edit PNG and JPEG pictures, use require('canvas') (node-canvas) in node"] : [])
+  ];
   const groups: [string[], string][] = [
     [['ruby', 'perl', 'php', 'deno', 'bun', 'java', 'go', 'gcc', 'make'], run],
     [['gawk', 'mawk'], 'awk is here: use it instead.'],
@@ -70,7 +75,7 @@ export function missingCommands(languages: CodeLanguage[], curl: boolean): Recor
           [['ssh', 'scp', 'ping'], `Nothing here reaches the network but https requests: curl${languages.length ? ', or the code commands' : ''}.`]
         ] satisfies [string[], string][])
       : ([[['curl', 'wget', 'ssh', 'scp', 'ping'], 'The user turned off your use of the web (Settings → Web): nothing here reaches the network.']] satisfies [string[], string][])),
-    [['convert', 'magick', 'inkscape', 'cairosvg', 'resvg'], `rsvg-convert -o out.png in.svg makes a PNG of an SVG${node ? "; to draw or edit pictures, use require('canvas') (node-canvas) in node" : ''}.`],
+    [['convert', 'magick', 'inkscape', 'cairosvg', 'resvg'], ['rsvg-convert -o out.png in.svg makes a PNG of an SVG', ...pictures].join('; ') + '.'],
     [['git', 'gh'], 'There is no git repository or version control here.'],
     [['zip', 'unzip', 'tar', 'gzip', 'gunzip'], 'There are no archive commands here.'],
     [['open', 'xdg-open'], `${PREVIEW_PAGE} opens a page of the working folder.`]

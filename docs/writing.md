@@ -60,6 +60,7 @@ Natural mainland UI wording, full-width punctuation, and a half-width space betw
 | 取得用ページ | fetch page | 获取页面 |
 | 中継サーバー | relay server | 中转服务器 |
 | 版 | version | 版本 |
+| デバイス（このアプリを開いている機器。「パソコン」とは書かない） | device (the machine the app is open on; not "computer") | 设备 |
 | 作業フォルダ | working folder | 工作文件夹 |
 | 指示（システムプロンプト） | instructions (system prompt) | 指令（系统提示词） |
 | 思考 | reasoning | 思考 |

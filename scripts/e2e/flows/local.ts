@@ -17,7 +17,7 @@ export const local: Flow = {
     if ((await address.inputValue()) !== 'http://localhost:11434/v1') throw new Error(`The address offered: ${await address.inputValue()}`);
     await address.fill('http://192.168.1.5:11434/v1');
     await page.getByRole('button', { name: 'Connect', exact: true }).click();
-    await page.getByRole('alert').filter({ hasText: 'Only an address on this computer (localhost or 127.0.0.1) can be used.' }).waitFor();
+    await page.getByRole('alert').filter({ hasText: 'Only an address on this device (localhost or 127.0.0.1) can be used.' }).waitFor();
     await a11y('address step');
     await shot('address step');
     // The usual ports, played in the page: whatever this machine runs at them is not asked

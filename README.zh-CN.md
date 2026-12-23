@@ -16,7 +16,7 @@
 
 ## 功能
 
-- **提供商**: Venice、OpenRouter、Anthropic、Google Gemini、OpenAI、DeepSeek、Groq、NanoGPT、DeepInfra、Cerebras、Novita、Chutes、Together，以及在设置中指定的你自己电脑上的服务器（如 Ollama、LM Studio）和在构建时添加的 OpenAI 兼容端点。没有哪个提供商被特殊对待，首次启动时由你选择使用哪个。
+- **提供商**: Venice、OpenRouter、Anthropic、Google Gemini、OpenAI、DeepSeek、Groq、NanoGPT、DeepInfra、Cerebras、Novita、Chutes、Together，以及在设置中指定的你自己设备上的服务器（如 Ollama、LM Studio）和在构建时添加的 OpenAI 兼容端点。没有哪个提供商被特殊对待，首次启动时由你选择使用哪个。
 - **模型列表**: 书签（跨提供方标星的模型）、排序（推荐 / 最新 / 名称 / 价格 / 上下文长度）和筛选（private / 思考 / 图像 / 搜索 / 免费），并显示价格、能力、发布日期和特价的结束时间，以及每个模型的详情（知识截止时间、提供方的说明）。
 - **聊天**: 流式输出、显示推理过程、Markdown 和代码高亮、对话树（重新生成、编辑、换模型重新生成），以及从不保存的临时对话（在发送第一条消息前，于聊天顶部切换）。回答失败时会说明发生了什么、该怎么做，应用能做的操作以按钮给出（打开连接与密钥、充值、压缩对话、重新生成、用其他模型重新生成）。应用在后台时，回答结束或工具等待批准会计入已安装应用的角标，开启后还会显示通知（设置 → 对话）；由于没有推送服务器，仅在应用开着时有效。
 - **沙箱**: HTML 和 SVG 文件以页面形式显示，html / svg / js / python 代码块和文件夹中的 .js / .py 文件带有“运行”按钮（代码在下述 shell 中、在对话的工作文件夹或文件所在的文件夹中运行，更改会被保存），聊天模型可以在 shell 中运行代码，用于精确计算、处理对话的文件和运行技能的脚本（运行前确认）：用 `node` 像 Node 一样运行 JavaScript（内置模块、`node --test` 和 `node --check`），用 `python3` 运行 Python（Pyodide；首次运行时会询问你，并安装到此浏览器中，约 13 MB，可在 设置 → 运行代码 中移除；numpy、pandas、matplotlib 等软件包在首次 import 时从其 CDN 加载，openpyxl、xlsxwriter、python-docx、python-pptx、pypdf、seaborn、tabulate 随应用一同提供，之后都与 Python 一起保存）。写入的文件保存在工作文件夹中。`curl` 也通过同一网络发送请求，并像 `fetch_file` 一样确认（只询问不在列表中的网站）。可以在 设置 → 运行代码 中分别关闭模型可用的 JavaScript 和 Python，“运行”按钮仍可运行两者。这些都在无法访问应用的隔离框架中运行，页面和代码可以连接网络（默认可连接库的 CDN，以及在询问时你允许的网站，询问时也可以选择“允许所有网站”；可在 设置 → 运行代码 中改为不经询问连接任何 https 地址，或完全不连接）。
@@ -197,9 +197,9 @@ VITE_FETCH_RELAY_URL=https://nobackend-fetch-relay.<账户>.workers.dev npm run 
 
 开启期间，内置技能 `page-api` 会告诉模型如何编写这样的页面。这样的页面可以修改其站点的文件，调用模型会产生费用：只为自己编写或信任的页面开启。
 
-### 你自己电脑上的服务器
+### 你自己设备上的服务器
 
-添加 **本地** 并设置其地址（初始为 `http://localhost:11434/v1`；只能是 `localhost` 或 `127.0.0.1`，端口不限）。**查找服务器** 会在不带密钥的情况下，向 Ollama、LM Studio、llama.cpp 和 vLLM 的默认端口请求模型列表。服务器必须允许来自你站点的 CORS：Ollama 需要带上 `OLLAMA_ORIGINS=https://<你的站点>` 启动；LM Studio 需在服务器设置中打开 Enable CORS；vLLM 需带上 `--allowed-origins '["https://<你的站点>"]'` 启动。Safari 不允许 https 页面连接你电脑上的服务器，请使用会询问权限的 Chrome、Edge 或 Firefox。密钥可选；保管库只会把它发送到这台电脑上该地址的聊天和模型列表路径。Ollama（`/api/tags`、`/api/ps`）、LM Studio（`/api/v1/models`，0.4 之前为 `/api/v0/models`）和 llama.cpp 的服务器（`/props`）通过自己的 API 提供的模型信息（是否用于聊天、能否使用工具、图像或思考、大小、加载时的上下文长度）在不带密钥的情况下读取；读取不到时，应用使用 OpenAI 兼容的列表，并向所有模型提供工具。上下文不足 8,000 个 token 时，或服务器拒绝过工具后，工具默认关闭（可在对话的“工具与输出”中打开）；回复建议也默认关闭（可在该连接的设置中打开）。
+添加 **本地** 并设置其地址（初始为 `http://localhost:11434/v1`；只能是 `localhost` 或 `127.0.0.1`，端口不限）。**查找服务器** 会在不带密钥的情况下，向 Ollama、LM Studio、llama.cpp 和 vLLM 的默认端口请求模型列表。服务器必须允许来自你站点的 CORS：Ollama 需要带上 `OLLAMA_ORIGINS=https://<你的站点>` 启动；LM Studio 需在服务器设置中打开 Enable CORS；vLLM 需带上 `--allowed-origins '["https://<你的站点>"]'` 启动。Safari 不允许 https 页面连接你设备上的服务器，请使用会询问权限的 Chrome、Edge 或 Firefox。密钥可选；保管库只会把它发送到此设备上该地址的聊天和模型列表路径。Ollama（`/api/tags`、`/api/ps`）、LM Studio（`/api/v1/models`，0.4 之前为 `/api/v0/models`）和 llama.cpp 的服务器（`/props`）通过自己的 API 提供的模型信息（是否用于聊天、能否使用工具、图像或思考、大小、加载时的上下文长度）在不带密钥的情况下读取；读取不到时，应用使用 OpenAI 兼容的列表，并向所有模型提供工具。上下文不足 8,000 个 token 时，或服务器拒绝过工具后，工具默认关闭（可在对话的“工具与输出”中打开）；回复建议也默认关闭（可在该连接的设置中打开）。
 
 ### 在构建时添加提供商
 

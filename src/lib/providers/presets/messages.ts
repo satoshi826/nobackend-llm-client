@@ -72,12 +72,12 @@ const en = {
   'custom.keyGuideOptional': 'Works without a key. Set one only if it is required.',
   'custom.keyGuide': 'Create a key in the {name} dashboard and set a spending limit if you can.',
   'custom.corsHint': "Check that {host} allows connections from this site (CORS). For Ollama, start it with this site's origin in the OLLAMA_ORIGINS environment variable.",
-  'local.tagline': 'An OpenAI-compatible server on this computer, such as Ollama, LM Studio, llama.cpp or vLLM.',
+  'local.tagline': 'An OpenAI-compatible server on this device, such as Ollama, LM Studio, llama.cpp or vLLM.',
   'local.suggestions': 'Suggest replies after each answer',
   'local.suggestionsDesc': 'Runs the same model once more after each answer. With a model for reply suggestions chosen in Settings → Chat, that one is used, even with this off.',
-  'local.device': 'Runs on this computer: what is sent to the model does not leave it.',
-  'local.cloud': "Runs on Ollama's servers, not on this computer: your conversation is sent there.",
-  'local.cloudNote': "Models marked Cloud run on Ollama's servers, not on this computer. Your conversation is sent there.",
+  'local.device': 'Runs on this device: what is sent to the model does not leave it.',
+  'local.cloud': "Runs on Ollama's servers, not on this device: your conversation is sent there.",
+  'local.cloudNote': "Models marked Cloud run on Ollama's servers, not on this device. Your conversation is sent there.",
 };
 
 export const t = defineMessages(
@@ -151,12 +151,12 @@ export const t = defineMessages(
     'custom.keyGuideOptional': 'キーなしでも使えます。キーが必要な場合だけ設定してください。',
     'custom.keyGuide': '{name} の管理画面でキーを作り、可能なら利用上限を設定してください。',
     'custom.corsHint': '{host} がこのサイトからの接続を許可しているか（CORS）確認してください。Ollama なら環境変数 OLLAMA_ORIGINS にこのサイトのオリジンを入れて起動します。',
-    'local.tagline': 'このパソコンで動く OpenAI 互換サーバー（Ollama、LM Studio、llama.cpp、vLLM など）。',
+    'local.tagline': 'このデバイスで動く OpenAI 互換サーバー（Ollama、LM Studio、llama.cpp、vLLM など）。',
     'local.suggestions': '回答のあとに返信候補を出す',
     'local.suggestionsDesc': '回答のたびに同じモデルをもう一度動かします。設定の「会話」で返信候補のモデルを選んでいれば、オフでもそのモデルが作ります。',
-    'local.device': 'このパソコンで動くモデルです。モデルに送る内容は、このパソコンの外に出ません。',
-    'local.cloud': 'このパソコンではなく、Ollama のサーバーで動くモデルです。会話はそこへ送られます。',
-    'local.cloudNote': '「クラウド」のモデルは、このパソコンではなく Ollama のサーバーで動きます。会話はそこへ送られます。',
+    'local.device': 'このデバイスで動くモデルです。モデルに送る内容は、このデバイスの外に出ません。',
+    'local.cloud': 'このデバイスではなく、Ollama のサーバーで動くモデルです。会話はそこへ送られます。',
+    'local.cloudNote': '「クラウド」のモデルは、このデバイスではなく Ollama のサーバーで動きます。会話はそこへ送られます。',
   },
   {
     en,
@@ -230,12 +230,12 @@ export const t = defineMessages(
       'custom.keyGuideOptional': '无需密钥即可使用。仅在需要时设置密钥。',
       'custom.keyGuide': '请在 {name} 的管理后台创建密钥，并尽量设置用量上限。',
       'custom.corsHint': '请确认 {host} 是否允许来自本站的连接（CORS）。如果是 Ollama，请在环境变量 OLLAMA_ORIGINS 中加入本站的源后再启动。',
-      'local.tagline': '在这台电脑上运行的 OpenAI 兼容服务器（Ollama、LM Studio、llama.cpp、vLLM 等）。',
+      'local.tagline': '在此设备上运行的 OpenAI 兼容服务器（Ollama、LM Studio、llama.cpp、vLLM 等）。',
       'local.suggestions': '在回答后显示回复建议',
       'local.suggestionsDesc': '每次回答后都会再运行一次同一模型。若在设置的“对话”中选择了用于回复建议的模型，关闭时也会由该模型生成。',
-      'local.device': '在这台电脑上运行的模型，发送给模型的内容不会离开这台电脑。',
-      'local.cloud': '不在这台电脑上，而是在 Ollama 的服务器上运行的模型，对话会发送到那里。',
-      'local.cloudNote': '标有“云端”的模型不在这台电脑上，而是在 Ollama 的服务器上运行，对话会发送到那里。',
+      'local.device': '在此设备上运行的模型，发送给模型的内容不会离开此设备。',
+      'local.cloud': '不在此设备上，而是在 Ollama 的服务器上运行的模型，对话会发送到那里。',
+      'local.cloudNote': '标有“云端”的模型不在此设备上，而是在 Ollama 的服务器上运行，对话会发送到那里。',
     }
   }
 );

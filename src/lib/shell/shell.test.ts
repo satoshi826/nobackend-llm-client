@@ -88,6 +88,18 @@ describe('the shell', () => {
     expect(deep.err).toMatch(/^bash: line 1: f: maximum function nesting level exceeded \(1000\)\n/);
   });
 
+  // What it does as bash does is compared with bash (scripts/shell-diff)
+  it('runs a script file by its path too, with the program its #! line names; ends one that runs itself', async () => {
+    const files = { 'a.sh': '#!/bin/bash -e\necho "$0 $1"\nfalse\necho no\n', 'plain.sh': 'echo plain\n', 'b.py': '#! /usr/bin/env python3\nprint(1)\n', 'loop.sh': 'bash loop.sh\n', 'odd.sh': 'echo a\nx=(1 2)\n' };
+    const r = await sh('./a.sh x; echo $?; plain=1 ./plain.sh; ./b.py', files);
+    expect(r.out).toBe('./a.sh x\n1\nplain\n');
+    expect(r.err).toBe('bash: line 1: python3: not in this shell; use node\n');
+    expect(await sh('bash loop.sh', files)).toMatchObject({ code: 1, err: 'bash: more than 100 shells, each run by the one before\n' });
+    expect((await sh('bash odd.sh', files)).err).toMatch(/^odd\.sh: line 2: not supported in this shell: .* \(nothing of this script ran/);
+    expect((await sh('echo ls | bash')).err).toMatch(/not supported in this shell: reading the script from standard input/);
+    expect((await sh('bash -x a.sh', files)).err).toBe('bash: not supported in this shell: bash -x\n');
+  });
+
   it('writes redirections, pipes and here-documents', async () => {
     const r = await sh("cat > notes.md <<'EOF'\n# $HOME\nline\nEOF\nwc -l < notes.md; echo more >> notes.md; cat notes.md 2>&1 | tail -1; mkdir -p a/b && echo x > a/b/c.txt && cat a/b/c.txt");
     expect(r.out).toBe('2\nmore\nx\n');

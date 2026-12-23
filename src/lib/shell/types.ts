@@ -133,6 +133,8 @@ export interface RunOptions {
   /** stdout goes to a terminal (ls lays names out in columns and adds its footnote) */
   tty?: boolean;
   signal: AbortSignal;
+  /** Told of each script file (bash FILE) before it runs, with the command, its path and its text: why it is not run, or undefined */
+  onScript?(argv: string[], path: string, text: string): string | undefined;
 }
 
 export interface Shell {

@@ -1,6 +1,6 @@
 // On a file tool's approval card, what the call will change (the tool's plan): a text file's lines added and removed
 // (a SKILL.md's fields above its instructions'), a file deleted (and what else that takes away), or a file moved or
-// copied; and bash's changes, or the code its python3 and node run (with Python to install first), with its command line
+// copied; and bash's changes and the scripts its bash, python3 and node run (with Python to install first), with its command line
 import type { ComponentChildren } from 'preact';
 import { Diff, FieldChange } from '../../../components/Diff';
 import { FileRow } from '../../../components/FileRow';
@@ -87,8 +87,8 @@ const scriptName = (s: CodeScript) =>
         : (s.path ?? '');
 
 /**
- * On bash's approval card: every change its command line makes, each as the file tools show one, or the scripts its
- * python3 and node run, each in full, after what is installed first; then the line itself. They come first: they are
+ * On bash's approval card: every change its command line makes, each as the file tools show one, and the scripts its
+ * bash, python3 and node run, each in full, after what is installed first; then the line itself. They come first: they are
  * what is approved (docs/principles.md §2), and a long line must not push them down
  */
 function ShellChanges({ plan: { command, changes, scripts, installsPython } }: { plan: BashPlan }) {
@@ -107,7 +107,7 @@ function ShellChanges({ plan: { command, changes, scripts, installsPython } }: {
               {/* A long script scrolls within its own height, reached by the keyboard too */}
               {s.text !== undefined && (
                 <div class="mt-1 max-h-80 overflow-auto rounded-lg bg-sunken" tabIndex={0} role="region" aria-label={scriptName(s)}>
-                  <Code class="m-0 p-2 font-mono leading-5 whitespace-pre-wrap text-ink" text={s.text} lang={isNode(s) ? 'js' : 'py'} />
+                  <Code class="m-0 p-2 font-mono leading-5 whitespace-pre-wrap text-ink" text={s.text} lang={s.kind === 'shell' ? 'sh' : isNode(s) ? 'js' : 'py'} />
                 </div>
               )}
             </div>

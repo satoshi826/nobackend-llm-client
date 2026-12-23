@@ -109,8 +109,9 @@ describe('what the sandbox sends back', () => {
   it('takes the scripts a line ran in their shape only, and the sites its code was refused as host names', () => {
     const script = { argv: ['python3', 'a.py'], kind: 'file', path: '/user/w/a.py', text: 'print(1)' };
     const node = { argv: ['node', '-e', 'x'], kind: 'code', text: 'x' };
-    expect(result([], { scripts: [script, node] }).scripts).toEqual([script, node]);
-    const bad = [undefined, [{ argv: 'python3', kind: 'code' }], [{ argv: [], kind: 'shell' }], [{ argv: [], kind: 'file', path: 'a.py' }], [{ argv: [], kind: 'code', text: 1 }], Array.from({ length: 101 }, () => ({ argv: [], kind: 'code' }))];
+    const shell = { argv: ['bash', 'a.sh'], kind: 'shell', path: '/user/w/a.sh', text: 'ls' };
+    expect(result([], { scripts: [script, node, shell] }).scripts).toEqual([script, node, shell]);
+    const bad = [undefined, [{ argv: 'python3', kind: 'code' }], [{ argv: [], kind: 'program' }], [{ argv: [], kind: 'file', path: 'a.py' }], [{ argv: [], kind: 'code', text: 1 }], Array.from({ length: 101 }, () => ({ argv: [], kind: 'code' }))];
     for (const scripts of bad) expect(result([], { scripts }), JSON.stringify(scripts)?.slice(0, 80)).toMatchObject({ error: unexpected });
     expect(result([], { blocked: ['cdn.example.com', 'not a host', 7] }).blocked).toEqual(['cdn.example.com']);
     expect(result([], { blocked: [] })).not.toHaveProperty('blocked');

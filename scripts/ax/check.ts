@@ -50,7 +50,7 @@ const drift = session.printed.flatMap((p, i) => (p === printed[i] ? [] : [i + 1]
 const missing = run.calls.flatMap((c) =>
   c.name !== 'bash' || !c.result
     ? []
-    : [...c.result.content.matchAll(/^(?:bash: line \d+: )?(?:([^:\s]+): (?:not in this shell|command not found)|(?:([^:\s]+): )?not supported in this shell: ([^\n]+))/gm)].map((m) => m[1] ?? (m[2] ? `${m[2]} (${m[3]})` : m[3]))
+    : [...c.result.content.matchAll(/^(?:\S+: line \d+: )?(?:([^:\s]+): (?:not in this shell|command not found)|(?:([^:\s]+): )?not supported in this shell: ([^\n]+))/gm)].map((m) => m[1] ?? (m[2] ? `${m[2]} (${m[3]})` : m[3]))
 );
 
 const report = [

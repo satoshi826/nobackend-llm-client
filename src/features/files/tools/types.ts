@@ -156,6 +156,8 @@ export type PlannedChange =
 export interface ShellOptions {
   missing: Record<string, string>;
   code: ShellJob['code'];
+  /** The texts of the script files its plan ran (ShellJob.planned) */
+  planned?: string[];
   languages: CodeLanguage[];
   curl: boolean;
   sees: boolean;
@@ -181,7 +183,7 @@ export interface ShellCall {
   stopped?: string;
   /** Why none of its changes can be made (the table refuses one): nothing changed */
   refused?: string;
-  /** What its python3 and node commands were given to run */
+  /** What its python3 and node commands, and bash's script files, were given to run */
   scripts: CodeScript[];
   /** A command of it reaches the web (curl): the line runs again for real */
   reachesWeb?: true;

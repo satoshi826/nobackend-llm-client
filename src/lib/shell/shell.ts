@@ -53,9 +53,18 @@ interface State {
    * given back when it returns
    */
   frames: Map<string, Var | undefined>[];
+  /** How many shells this one runs in: a bash command of a line is one deeper than the line */
+  depth: number;
 }
 
 const copy = (s: State): State => ({ ...s, vars: new Map([...s.vars].map(([k, v]) => [k, { ...v }])), args: [...s.args], funcs: new Map(s.funcs), frames: s.frames.map((f) => new Map(f)) });
+
+/** A new shell's state, as a program that starts has it: of the shell it runs in, only the exported variables and the folder */
+const newState = (vars: Iterable<[string, Var]>, name: string, args: string[], cwd: string, depth = 0): State =>
+  ({ vars: new Map([...vars].flatMap(([k, v]) => (v.exported ? [[k, { ...v }] as const] : []))), name, args, cwd, errexit: false, nounset: false, pipefail: false, status: 0, subst: 0, cond: 0, loops: 0, line: 1, funcs: new Map(), frames: [], depth });
+
+/** How deep shells may run in shells (a script that runs itself, which would only end with the line's time) */
+const SHELL_DEPTH = 100;
 
 /** How deep functions may call functions, as bash's FUNCNEST would set it; FUNCNEST set lower holds instead */
 const FUNC_DEPTH = 1000;
@@ -123,8 +132,8 @@ const BUILTIN_HELP: Record<string, string> = {
   command: 'command [-v] NAME [ARG]... - run a command, or say whether there is one',
   help: 'help [NAME] - list the commands, or say what one does',
   env: 'env [NAME=VALUE]... [COMMAND [ARG]...] - print the environment, or run a command with more of it',
-  sh: 'sh -c SCRIPT [NAME [ARG]...] - run a line in a new shell',
-  bash: 'bash -c SCRIPT [NAME [ARG]...] - run a line in a new shell'
+  sh: 'sh [-eu] [-o pipefail] {FILE | -c SCRIPT [NAME]} [ARG]... - run a script file, or a line, in a new shell',
+  bash: 'bash [-eu] [-o pipefail] {FILE | -c SCRIPT [NAME]} [ARG]... - run a script file, or a line, in a new shell'
 };
 /** Commands that take --help as text */
 const NO_HELP = new Set(['echo', 'printf', 'test', '[', 'true', 'false']);
@@ -161,7 +170,7 @@ class Run {
     const vars = new Map<string, Var>();
     for (const [k, v] of Object.entries(this.o.env ?? {})) vars.set(k, { value: v, exported: true });
     vars.set('PWD', { value: this.o.cwd, exported: true });
-    const st: State = { vars, name: 'bash', args: [], cwd: this.o.cwd, errexit: false, nounset: false, pipefail: false, status: 0, subst: 0, cond: 0, loops: 0, line: 1, funcs: new Map(), frames: [] };
+    const st = newState(vars, 'bash', [], this.o.cwd);
     let code: number;
     try {
       code = await this.script(line, st, { stdin: empty(), stdout: this.out, stderr: this.err, tty: !!this.o.tty });
@@ -175,19 +184,21 @@ class Run {
     return { code, stdout: out.bytes, stderr: err.bytes, cut: { ...(out.gap ? { stdout: out.gap } : {}), ...(err.gap ? { stderr: err.gap } : {}) } };
   }
 
-  /** Runs a line in `st` (a new shell's; `nested`: one bash -c starts in a line): its status */
-  private async script(line: string, st: State, io: Io, name = 'bash', nested = false): Promise<number> {
+  /** Runs a line, or a script file's lines (`file`), in `st`, a new shell's: its status */
+  private async script(line: string, st: State, io: Io, file = false): Promise<number> {
+    const { name } = st;
     let node: Node;
     try {
       node = parse(line, this.background);
     } catch (e) {
       if (!(e instanceof ParseError)) throw e;
       // Unlike bash, which runs each command as it reads it, this shell reads all of it first
-      if (e.unsupported) await io.stderr.write(`${name}: line ${e.line}: ${e.message} (nothing of ${nested ? 'this script' : 'the command line'} ran: it is read whole before any of it runs)\n`);
+      if (e.unsupported) await io.stderr.write(`${name}: line ${e.line}: ${e.message} (nothing of ${st.depth ? 'this script' : 'the command line'} ran: it is read whole before any of it runs)\n`);
       else {
         // bash quotes the line of a misplaced token
-        const quoted = e.message.startsWith('syntax error near') ? `${name}: -c: line ${e.line}: \`${line.split('\n')[e.line - 1] ?? ''}'\n` : '';
-        await io.stderr.write(`${name}: -c: line ${e.line}: ${e.message}\n${quoted}`);
+        const at = `${name}: ${file ? '' : '-c: '}line ${e.line}: `;
+        const quoted = e.message.startsWith('syntax error near') ? `${at}\`${line.split('\n')[e.line - 1] ?? ''}'\n` : '';
+        await io.stderr.write(`${at}${e.message}\n${quoted}`);
       }
       return 2;
     }
@@ -208,7 +219,7 @@ class Run {
   }
 
   private async say(io: Io, st: State, message: string) {
-    await io.stderr.write(`bash: line ${st.line}: ${message}\n`);
+    await io.stderr.write(`${st.name}: line ${st.line}: ${message}\n`);
   }
 
   // ---- Commands ----
@@ -448,16 +459,66 @@ class Run {
       return 2;
     }
     if (name.includes('/')) {
-      const there = await this.o.fs.stat(resolvePath(st.cwd, name)).catch(() => null);
-      if (there) {
-        await this.say(io, st, `${name}: not supported in this shell: running a file as a command`);
-        return 126;
-      }
-      await this.say(io, st, `${name}: No such file or directory`);
-      return 127;
+      const s = await this.o.fs.stat(resolvePath(st.cwd, name)).catch(() => null);
+      if (s?.kind === 'file') return this.command([...(await this.interpreter(name, st)), ...argv], st, io, assigns, true);
+      await this.say(io, st, `${name}: ${s ? 'Is a directory' : 'No such file or directory'}`);
+      return s ? 126 : 127;
     }
     await this.say(io, st, `${name}: ${this.config.missing(name) ?? 'command not found'}`);
     return 127;
+  }
+
+  /**
+   * The command a file run by its path (./x.sh) is given to: the program its #! line names, else bash. Whether it may be
+   * run is not asked: files here have no permission to run that could be given
+   */
+  private async interpreter(name: string, st: State): Promise<string[]> {
+    const head = text((await this.o.fs.read(resolvePath(st.cwd, name)).catch(() => new Uint8Array())).subarray(0, 256));
+    const [, line = ''] = /^#!(.*)/.exec(head) ?? [];
+    const [program = 'bash', ...args] = line.replace(/^\s*\S*\/env\s+(-S\s+)?/, '').split(/\s+/).filter(Boolean);
+    return [program.slice(program.lastIndexOf('/') + 1), ...args];
+  }
+
+  /** bash and sh: a script file, or the line -c gives, in a new shell that has this one's exported variables */
+  private async shell(name: 'sh' | 'bash', args: string[], st: State, io: Io): Promise<number> {
+    const sub = newState(st.vars, name, [], st.cwd, st.depth + 1);
+    const refuse = async (message: string, code: number, by: string = name) => {
+      await io.stderr.write(`${by}: ${message}\n`);
+      return code;
+    };
+    const rest = [...args];
+    let inline = false;
+    while (rest[0]?.startsWith('-')) {
+      const flag = rest.shift() ?? '';
+      if (!/^-[ceuo]+$/.test(flag)) return refuse(`not supported in this shell: ${name} ${flag}`, 2);
+      inline ||= flag.includes('c');
+      const options = flag.replace('c', '');
+      const failed = options !== '-' && (await this.set([options, ...(options.includes('o') ? rest.splice(0, 1) : [])], sub, io));
+      if (failed) return failed;
+    }
+    const given = rest.shift();
+    if (given === undefined) return inline ? refuse('-c: option requires an argument', 2) : refuse('not supported in this shell: reading the script from standard input (give its file, or the script with -c)', 2);
+    if (sub.depth > SHELL_DEPTH) return refuse(`more than ${SHELL_DEPTH} shells, each run by the one before`, 1);
+    if (inline) {
+      sub.name = rest.shift() ?? name;
+      sub.args = rest;
+      return this.script(given, sub, io);
+    }
+    sub.name = given;
+    sub.args = rest;
+    const path = resolvePath(st.cwd, given);
+    let script: string;
+    try {
+      if ((await this.o.fs.stat(path))?.kind === 'dir') return await refuse(`${given}: Is a directory`, 126, given);
+      const bytes = await this.o.fs.read(path);
+      if (bytes.subarray(0, 80).includes(0)) return await refuse(`${given}: cannot execute binary file`, 126, given);
+      script = text(bytes);
+    } catch (e) {
+      if (!errno(e)) throw e;
+      return refuse(`${given}: ${strerror(e)}`, errno(e) === 'ENOENT' ? 127 : 126);
+    }
+    const refused = this.o.onScript?.([name, ...args], path, script);
+    return refused ? refuse(`${given}: ${refused}`, 126) : this.script(script, sub, io, true);
   }
 
   /**
@@ -773,19 +834,8 @@ class Run {
         return 0;
       }
       case 'sh':
-      case 'bash': {
-        const [flag, script, arg0 = name] = args;
-        if (flag !== '-c' || script === undefined) {
-          await this.say(io, st, `${name}: not supported in this shell: ${flag?.startsWith('-') ? `${name} ${flag}` : 'running a script file (use -c)'}`);
-          return 2;
-        }
-        const sub = copy(st);
-        sub.name = arg0;
-        sub.args = args.slice(3);
-        sub.cond = 0;
-        sub.loops = 0;
-        return this.script(script, sub, io, arg0, true);
-      }
+      case 'bash':
+        return this.shell(name, args, st, io);
     }
   }
 

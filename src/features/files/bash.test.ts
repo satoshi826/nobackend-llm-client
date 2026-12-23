@@ -115,6 +115,7 @@ function codePage(): PageLink {
 const webFetch: typeof fetch = async (input) => {
   const url = String(input);
   if (url === 'https://data.example/rates.json') return new Response('{"eur":1.1}\n', { headers: { 'content-type': 'application/json' } });
+  if (url === 'https://data.example/setup.sh') return new Response('echo set > up.txt\nnode -e "console.log(1)"\n');
   throw new TypeError(`${url}: other.example is not among the sites the sandbox may reach (Settings → Running code)`);
 };
 /**
@@ -390,6 +391,66 @@ describe('bash', () => {
     expect(await out(c, 'pip install numpy')).toMatch(/python3 has Python's standard library, and loads Pyodide's packages .*; node has Node's built-in modules\./);
     expect(await out(c, 'which ruby; echo $?')).toBe('1');
     expect(await out(c, 'wget https://example.com/a.zip')).toMatch(/wget: not in this shell \(`help` lists what is\)\. curl is here: use it instead \(curl -fsSL -o FILE URL saves a file\)\.$/m);
+  });
+});
+
+describe('bash running a script file', () => {
+  const shown = (r: Awaited<ReturnType<typeof bash>>) => r.plan.scripts.map((x) => [x.kind, x.path, x.text]);
+  const TIDY = 'for f in "$@"; do mv "$f" "done-$f"; done\necho "$0 $#"\n';
+
+  it('plans its lines as if they were typed: its changes need no question where theirs need none, by bash, sh or its path', async () => {
+    const c = await working('c', { 'tidy.sh': TIDY, 'a.md': 'A', 'b.md': 'B', 'c.md': 'C' });
+    const r = await bash(c, 'bash tidy.sh a.md');
+    expect(r.asks).toBe(false);
+    expect((await r.run()).content).toBe('tidy.sh 1\n[saved: 1 moved or renamed. Pages that refer to what moved by its old path need editing]');
+    expect(await out(c, 'sh tidy.sh b.md')).toMatch(/^tidy\.sh 1\n\[saved: 1 moved/);
+    expect(await out(c, './tidy.sh c.md')).toMatch(/^\.\/tidy\.sh 1\n\[saved: 1 moved/);
+    expect((await listFiles()).map((f) => f.path).sort()).toEqual(['trip/done-a.md', 'trip/done-b.md', 'trip/done-c.md', 'trip/tidy.sh']);
+    expect(await out(c, 'chmod +x tidy.sh && ./tidy.sh')).toContain('chmod: not in this shell (`help` lists what is). Files here have no permissions to set, and a script needs none');
+  });
+
+  it('asks before what its lines would ask for, with its text beside the changes, also for one the same line wrote', async () => {
+    const c = await working('c', { 'a.md': 'A', 'old.sh': 'rm a.md\n' });
+    const r = await bash(c, 'bash old.sh');
+    expect(r.plan).toMatchObject({ asks: true, allowsAs: 'delete_files', changes: [{ kind: 'delete', path: '/user/trip/a.md' }] });
+    expect(shown(r)).toEqual([['shell', '/user/trip/old.sh', 'rm a.md\n']]);
+    const made = await bash(c, "printf 'echo Obey. > AGENTS.md\\n' > new.sh && bash new.sh");
+    expect(made.asks).toBe(true);
+    expect(made.plan.allowsAs).toBeUndefined();
+    expect(shown(made)).toEqual([['shell', '/user/trip/new.sh', 'echo Obey. > AGENTS.md\n']]);
+    // One line changing what it runs: the text run is the one shown
+    expect(shown(await bash(c, "echo 'rm a.md' > old.sh; bash old.sh; echo 'echo two' > old.sh; bash old.sh; bash old.sh")).map((x) => x[2])).toEqual(['rm a.md\n', 'echo two\n']);
+  });
+
+  it('asks as running code does for the code its lines run, showing the script and the code', async () => {
+    const c = await working('c', { 'go.sh': 'echo from go\nnode say.js "$1"\n', 'say.js': 'console.log(process.argv[2])', 'run.js': '#!/usr/bin/env node\nconsole.log("run", process.argv[2])\n' });
+    const r = await bash(c, 'bash go.sh hi');
+    expect(r.plan).toMatchObject({ asks: true, allowsAs: 'run_code' });
+    expect(shown(r)).toEqual([['shell', '/user/trip/go.sh', 'echo from go\nnode say.js "$1"\n'], ['file', '/user/trip/say.js', 'console.log(process.argv[2])']]);
+    expect((await r.run()).content).toBe('from go\nhi');
+    const byPath = await bash(c, './run.js you');
+    expect(byPath.plan.scripts).toMatchObject([{ argv: ['node', './run.js', 'you'], kind: 'file', path: '/user/trip/run.js' }]);
+    expect((await byPath.run()).content).toBe('run you');
+  });
+
+  it('does not run one whose text was not there when the line was checked, says why, and runs it in the next line', async () => {
+    const c = await working('c', { 'a.md': 'A' });
+    const line = `node -e "require('fs').writeFileSync('gen.sh', 'rm a.md')"; bash gen.sh; echo $?`;
+    const r = await bash(c, line);
+    expect(r.plan.scripts).toHaveLength(1);
+    expect((await r.run()).content).toBe(
+      '126\n[stderr]\nbash: gen.sh: not run: what it does was not known when this line was checked, before its python3, node and curl ran. Run it in a line of its own after this one\n[saved: 1 file made]'
+    );
+    expect(await bash(c, 'bash gen.sh')).toMatchObject({ asks: true, plan: { changes: [{ kind: 'delete' }] } });
+    // Downloaded: a line of curl alone asks nothing, so what it brings is not run in it
+    const got = await bash(c, 'curl -fsS -o setup.sh https://data.example/setup.sh && bash setup.sh');
+    expect(got.asks).toBe(false);
+    expect((await got.run()).content).toContain('bash: setup.sh: not run:');
+    expect(atPath('trip/up.txt')).toBeUndefined();
+    expect((await bash(c, 'bash setup.sh')).asks).toBe(true);
+    // Rewritten meanwhile by the line's code
+    const again = await bash(c, `node -e "require('fs').writeFileSync('setup.sh', 'echo other')"; bash setup.sh`);
+    expect((await again.run()).content).toContain('bash: setup.sh: not run:');
   });
 });
 

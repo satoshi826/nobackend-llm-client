@@ -383,6 +383,17 @@ export const CASES: Case[] = [
   { line: 'echo "x,y" | cut -d, -f3; echo "x" | cut -d, -f1; echo "a:b:c" | cut -d: -f1,3 --output-delimiter=" "' },
   { line: `export X=1; bash -c 'echo $X $0 $1' name arg; sh -c 'echo "$#: $@"' n a b; bash -c "exit 7"; echo $?` },
 
+  // ---- Script files, and -c, each in a new shell ----
+  { line: 'bash tidy.sh "a b" c; echo "$? $1 $x"', files: { 'tidy.sh': '#!/bin/bash\nx=in\necho "$0|$#|$1|$2|$(dirname "$0")"\nshift\necho "$@"\nexit 3\n' } },
+  { line: 'mkdir -p s && printf \'cd "$(dirname "$0")"\\npwd\\necho made > here.txt\\n\' > s/run.sh && bash s/run.sh && pwd && cat s/here.txt' },
+  { line: 'x=1; export y=2; f() { echo f; }; set -u; z=3 bash v.sh; bash -c \'echo "[$x][$y]"; f\'; echo $?', files: { 'v.sh': 'echo "[$x][$y][$z]"\nf\n' } },
+  { line: 'bash none.sh; echo $?; bash dir; echo $?; ./none.sh; echo $?; ./dir; echo $?; bash bin; echo $?', files: { 'dir/a': '', bin: 'a\0b\n' } },
+  { line: 'bash -e e.sh; echo $?; bash -eo pipefail p.sh; echo $?; bash e.sh; bash -ec "false; echo no"; echo $?', files: { 'e.sh': 'false\necho on\n', 'p.sh': 'false | true\necho no\n' } },
+  { line: 'bash bad.sh; echo $?; bash -c "nope" me; bash -c "if"; echo $?', files: { 'bad.sh': '\nfi\necho a\n' } },
+  { line: 'bash a.sh; bash -c "nope; exit 4" me; echo $?', files: { 'a.sh': 'echo a\n\nnope\nbash b.sh one\n', 'b.sh': 'echo "b $0 $1"\nnope\n' } },
+  { line: 'printf "3\\n1\\n" | bash s.sh; ls *.txt | xargs -n1 bash n.sh; find . -name "*.txt" -exec bash n.sh {} \\; | sort', files: { ...MIXED, 's.sh': 'sort\n', 'n.sh': 'echo "<$1>"\n' } },
+  { line: 'f() { return 2; }; bash r.sh; echo $?; for i in 1 2; do bash b.sh; echo $i; done', files: { 'r.sh': 'return 5\necho on\n', 'b.sh': 'break\necho b\n' } },
+
   { line: `sort -u -k2,2 words.txt; sort -r words.txt; sort -rf words.txt; sort -k2 -u words.txt`, files: MIXED },
   { line: `sort words.txt | uniq -cd; sort -n -k1 nums.txt | head -2; sort -o words.txt words.txt; cat words.txt`, files: MIXED },
   { line: `find . -name "*.md" -exec sh -c 'echo "<$1>"' _ {} \\; | sort; find . -name "*.txt" -print0 | xargs -0 -n1 basename | sort`, files: MIXED },

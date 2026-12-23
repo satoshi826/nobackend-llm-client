@@ -36,6 +36,11 @@ export interface ShellJob {
    * 0), 'run' runs it in a worker the sandbox page starts (Python with Pyodide's files asked of the app: PyodideRequest)
    */
   code: 'dry' | 'run';
+  /**
+   * In a 'run' job, the texts of the script files its 'dry' job ran, which the user was shown: no other is run (none:
+   * any is, as in the user's own run)
+   */
+  planned?: string[];
   /** The languages whose commands there are (none: no command runs code) */
   languages: CodeLanguage[];
   /** Whether curl is there (models may use the web) */
@@ -72,8 +77,8 @@ function parseEntry(v: unknown): ShellEntry | undefined {
 /** A job as the shell's worker takes it, or undefined when it is not exactly one */
 export function parseShellJob(v: unknown): ShellJob | undefined {
   if (!isRecord(v)) return undefined;
-  const { line, cwd, env, tty, scratch, missing, limits, code, languages, curl, sees, tasks } = v;
-  if (typeof line !== 'string' || typeof cwd !== 'string' || !isStringMap(env) || typeof tty !== 'boolean' || !isStrings(scratch) || !isStringMap(missing) || !isOneOf(CODE_MODES, code) || typeof curl !== 'boolean' || typeof sees !== 'boolean') return undefined;
+  const { line, cwd, env, tty, scratch, missing, limits, code, planned, languages, curl, sees, tasks } = v;
+  if (typeof line !== 'string' || typeof cwd !== 'string' || !isStringMap(env) || typeof tty !== 'boolean' || !isStrings(scratch) || !isStringMap(missing) || !isOneOf(CODE_MODES, code) || (planned !== undefined && !isStrings(planned)) || typeof curl !== 'boolean' || typeof sees !== 'boolean') return undefined;
   const langs = listOf(languages).filter((l) => isOneOf(CODE_LANGUAGES, l));
   if (!Array.isArray(languages) || langs.length !== languages.length) return undefined;
   if (!isRecord(limits) || !isNumber(limits.stdout) || !isNumber(limits.stderr) || !isNumber(limits.buffer) || !Array.isArray(v.tree)) return undefined;
@@ -84,7 +89,7 @@ export function parseShellJob(v: unknown): ShellJob | undefined {
     if (!entry) return undefined;
     tree.push(entry);
   }
-  return { line, cwd, env, tty, tree, scratch, missing, limits: { stdout: limits.stdout, stderr: limits.stderr, buffer: limits.buffer }, code, languages: langs, curl, sees, ...(running ? { tasks: running } : {}) };
+  return { line, cwd, env, tty, tree, scratch, missing, limits: { stdout: limits.stdout, stderr: limits.stderr, buffer: limits.buffer }, code, ...(planned ? { planned } : {}), languages: langs, curl, sees, ...(running ? { tasks: running } : {}) };
 }
 
 /** The Pyodide the app ships (package.json), where its packages come from, and its Python (pyodide-lock.json's info.python) */
@@ -299,14 +304,14 @@ export function parseHostAnswer(v: unknown): ReadAnswer | PyodideAnswer | Sqlite
 }
 
 /**
- * What a python3 or node command was given to run (recorded in a 'dry' job for the approval card): its arguments
- * (argv[0] names the command), what runs (code given with -c or -e, a script read from stdin, a file, or a Python
- * module with -m), and the script's text, with its path (absolute) when it is a file (a module's, when it is one of the
+ * What a python3 or node command, or bash with a script file ('shell'), was given to run (recorded in a 'dry' job for
+ * the approval card): its arguments (argv[0] names the command), what runs (code given with -c or -e, a script read from
+ * stdin, a file, or a Python module with -m), and the script's text, with its path (absolute) when it is a file (a module's, when it is one of the
  * folder it starts in). No text: a file that is not there (yet) or not text, or a module of Python's own
  */
 export interface CodeScript {
   argv: string[];
-  kind: 'code' | 'stdin' | 'file' | 'module';
+  kind: 'code' | 'stdin' | 'file' | 'module' | 'shell';
   path?: string;
   text?: string;
 }

@@ -12,7 +12,6 @@ import { booleanOf, fieldsOf, finiteOf, isOneOf, listOf, recordOf, stringOf, str
 export type { ModelSort, ModelFilter } from '../lib/model-list';
 import { FILTER_ORDER, MODEL_SORTS, type ModelSort, type ModelFilter } from '../lib/model-list';
 import { backgroundFrom, type BackgroundSetting } from './background-setting';
-import { cssFamily } from '../lib/fonts';
 
 export interface Settings {
   /** Last used model (new chats start with it) */
@@ -24,7 +23,7 @@ export interface Settings {
   theme: 'system' | 'light' | 'dark';
   /**
    * The device's font families the conversation's text (messages, the composer) and code are drawn in, before the
-   * app's own ('' is the app's: applyFonts)
+   * app's own ('' is the app's: screen/look.ts)
    */
   bodyFont: string;
   codeFont: string;
@@ -254,8 +253,6 @@ export const textSettings = defineFeatureSettings('chat', (v) => ({ instructions
 
 export async function loadSettings() {
   settings.value = await repo.getSetting('settings', settingsFrom);
-  applyTheme();
-  applyFonts();
   await applyLanguage();
 }
 
@@ -264,8 +261,6 @@ registerHeldData(() => repo.setSetting('settings', settings.value));
 export async function saveSettings(patch: Partial<Settings>) {
   settings.value = { ...settings.value, ...patch };
   await repo.setSetting('settings', settings.value);
-  if ('theme' in patch) applyTheme();
-  if ('bodyFont' in patch || 'codeFont' in patch) applyFonts();
   if ('language' in patch) await applyLanguage();
 }
 
@@ -294,23 +289,4 @@ export async function applyLanguage() {
   if (l !== wanted()) return applyLanguage();
   setLang(l);
   uiLang.value = l;
-  document.documentElement.lang = l;
-}
-
-/** Dark only for now: the light theme is not offered (the stored setting is kept for when it comes back) */
-export const DARK_ONLY = true;
-
-export function applyTheme() {
-  const t = settings.value.theme;
-  const dark = DARK_ONLY || t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
-  document.documentElement.classList.toggle('dark', dark);
-}
-
-/** The chosen families go first in the stacks of the conversation's text and of code (styles.css --font-body, --font-mono) */
-export function applyFonts() {
-  const root = document.documentElement.style;
-  for (const [name, family] of [['--body-font', settings.value.bodyFont], ['--code-font', settings.value.codeFont]] as const) {
-    if (family) root.setProperty(name, cssFamily(family));
-    else root.removeProperty(name);
-  }
 }

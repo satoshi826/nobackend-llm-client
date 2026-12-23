@@ -1,4 +1,4 @@
-// Settings → 表示: background, fonts, scrolling and language (the theme choice is hidden while the app is dark only; see DARK_ONLY in state/settings.ts)
+// Settings → 表示: background, fonts, scrolling and language (the theme choice is hidden while the app is dark only; see DARK_ONLY in state/screen/look.ts)
 import { useRef } from 'preact/hooks';
 import { saveSettings, settings } from '../../state/settings';
 import { showToast } from '../../state/ui';

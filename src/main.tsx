@@ -6,6 +6,7 @@ import { installSmoothScroll } from './components/smooth-scroll';
 import { installTooltips } from './components/tooltip';
 import { init } from './state/app';
 import { applyLanguage } from './state/settings';
+import { showLook } from './state/screen/look';
 import { watchForUpdates } from './state/version';
 import { watchInstall } from './state/keep-data';
 import { keepAliveWhileRunning } from './state/keep-alive';
@@ -38,6 +39,7 @@ watchPageErrors(window);
 void applyLanguage().finally(() => {
   const root = document.getElementById('app');
   if (!root) throw new Error('index.html has no #app to draw the app in');
+  showLook();
   render(<App />, root);
 });
 // Nothing moves as the page opens: what fades in when the user switches something (styles.css .swap-in) waits for

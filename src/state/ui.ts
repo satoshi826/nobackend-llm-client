@@ -69,9 +69,9 @@ export function openSettings(tab: SettingsTab | null = null) {
   modal.value = 'settings';
 }
 
-let toastTimer = 0;
+let toastTimer: ReturnType<typeof setTimeout> | undefined;
 export function showToast(text: string, kind: 'info' | 'error' = 'info') {
   toast.value = { text, kind };
   clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => (toast.value = null), kind === 'error' ? 6000 : 3500);
+  toastTimer = setTimeout(() => (toast.value = null), kind === 'error' ? 6000 : 3500);
 }

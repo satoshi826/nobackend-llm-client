@@ -58,11 +58,11 @@ async function start(job: VideoJob, callId: string, conv: Conversation, messageI
   if (!dir || path === job.out || !isInside(path, dir)) throw new Error(`A task writes in the working folder only${dir && ` (${userPath(dir)})`}`);
   const same = beside.find((t) => t.render && pathKey(t.render.out) === pathKey(path.slice(dir.length)));
   if (same?.call) throw new Error(`Task ${same.call.n} ("${same.render?.title}") has not ended and writes ${job.out} already. Leave it to that one, write to another name, or stop it first (\`kill ${same.call.n}\`)`);
-  const { h264Of } = await import('../../../lib/sandbox/view-3d.on-use');
+  const { h264Of, notPlayed } = await import('../../../lib/sandbox/view-3d.on-use');
   if (!(await h264Of(job))) throw new Error('This browser cannot make an H.264 video of that size: draw the frames as pictures instead, or tell the user');
+  const still = await notPlayed(job);
   const n = await startForCall({ ...taskOf(job, { title: job.title, out: path.slice(dir.length) }), conversationId: conv.id, messageId }, callId);
-  const still = job.still.length ? ` Not played in it, though animated: ${job.still.join(', ')}.` : '';
-  return `[Task ${n} started: ${job.title} (${job.to - job.from + 1} frames of ${job.width}×${job.height}). It goes on after this line, and after your answer ends. It writes ${job.out} when it ends; the file is not there until then. You are told here when it ends: do not wait for it or check on it. Do what does not need the file now, or end your answer. \`kill ${n}\` stops it.${still}]`;
+  return `[Task ${n} started: ${job.title} (${job.to - job.from + 1} frames of ${job.width}×${job.height}). It goes on after this line, and after your answer ends. It writes ${job.out} when it ends; the file is not there until then. You are told here when it ends: do not wait for it or check on it. Do what does not need the file now, or end your answer. \`kill ${n}\` stops it.${still.length ? ` Not played in it, though animated: ${still.join(', ')}.` : ''}]`;
 }
 
 /** The row of a new task, whose job is kept until it ends */

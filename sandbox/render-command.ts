@@ -23,7 +23,7 @@ const VIDEO_HELP = `With --frames and an & after it, it makes an H.264 video of 
   --clip     the one clip to play (default: the scene's active one, else all of them together)
   --samples  samples a pixel (default ${VIDEO_SAMPLES}; more where dim or glossy places shimmer, at as many times the time)
   --size     default: the scene's own, else ${VIDEO_SIZE.join('x')}; a frame of ${VIDEO_SIZE.join('x')} takes a second or two on a fast laptop, one of half its sides half of that
-Moving, turning and scaling objects and cameras, morphs and skins are played; animated materials, lights and lenses stay as they are without it.`;
+What the scene editor animates is played: objects and cameras, morphs and skins, materials (KHR_animation_pointer), lights and the camera's lens.`;
 
 /**
  * sees: the one the output is for sees images, so it is told read_file shows the picture. start: takes a video to make
@@ -298,8 +298,8 @@ const animationOf = (json: Record<string, unknown>) => {
   return isRecord(animation) ? { fps: finiteOf(animation.fps), active: finiteOf(animation.active) } : {};
 };
 
-/** The frames and the clip of a video of the scene, and what its clips animate that three.js does not play; or why there is none */
-function playedOf(json: Record<string, unknown>, a: VideoArgs): Pick<VideoJob, 'from' | 'to' | 'fps' | 'clip' | 'still'> | string {
+/** The frames and the clip of a video of the scene, or why there is none */
+function playedOf(json: Record<string, unknown>, a: VideoArgs): Pick<VideoJob, 'from' | 'to' | 'fps' | 'clip'> | string {
   const all = listOf(json.animations).filter(isRecord);
   if (!all.length) return 'it has no animation';
   const names = all.map((x) => (typeof x.name === 'string' ? x.name : ''));
@@ -308,13 +308,13 @@ function playedOf(json: Record<string, unknown>, a: VideoArgs): Pick<VideoJob, '
   if (clip !== undefined && !names.includes(clip)) return `no clip called ${clip}: its clips are ${names.join(', ')}`;
   const clips = clip === undefined ? all : all.filter((x) => x.name === clip).slice(0, 1);
   const channels = clips.map((x) => listOf(x.channels).flatMap((c) => (isRecord(c) && isRecord(c.target) ? [{ sampler: listOf(x.samplers)[Number(c.sampler)], target: c.target }] : [])));
-  const moved = channels.map((list) => new Set(list.flatMap((c) => (typeof c.target.node === 'number' ? [`${c.target.node} ${String(c.target.path)}`] : []))));
+  const moved = channels.map((list) => new Set(list.map(({ target: { node, path, extensions } }) => (typeof node === 'number' ? `${node} ${String(path)}` : JSON.stringify(extensions)))));
   if (moved.some((set, i) => moved.slice(i + 1).some((other) => [...set].some((x) => other.has(x))))) return `its clips move the same things, so only one can be played: choose it with --clip (${names.join(', ')})`;
   const fps = a.fps ?? Math.min(FPS_MAX, Math.max(1, own.fps ?? VIDEO_FPS));
   const range = a.range ?? rangeOf(json, clips, channels.flat(), fps);
   if (!range) return 'how long its animation is could not be read: give the frames, as --frames 0-239';
   if (range[1] - range[0] >= FRAMES_MAX) return `its animation has ${range[1] - range[0] + 1} frames at ${fps} fps, and a video ${FRAMES_MAX} at most: give a part, as --frames 0-${FRAMES_MAX - 1}`;
-  return { from: range[0], to: range[1], fps, still: stillOf(clips, channels.flat()), ...(clip === undefined ? {} : { clip }) };
+  return { from: range[0], to: range[1], fps, ...(clip === undefined ? {} : { clip }) };
 }
 
 /** The frames from the clips' first key to their last (a clip of the editor's is as long as it says, from 0) */
@@ -328,21 +328,6 @@ function rangeOf(json: Record<string, unknown>, clips: Record<string, unknown>[]
     return typeof first === 'number' && typeof last === 'number' ? [{ first, last }] : [];
   });
   return times.length ? [Math.max(0, Math.round(Math.min(...times.map((x) => x.first)) * fps)), Math.round(Math.max(...times.map((x) => x.last)) * fps)] : undefined;
-}
-
-/** What clips animate that stays as it is in a video: a pointer's values, and what only the editor reads */
-function stillOf(clips: Record<string, unknown>[], channels: { target: Record<string, unknown> }[]): string[] {
-  const pointers = channels.flatMap(({ target: { extensions } }) => {
-    const p = isRecord(extensions) && isRecord(extensions.KHR_animation_pointer) ? extensions.KHR_animation_pointer.pointer : undefined;
-    return typeof p === 'string' ? [p] : [];
-  });
-  const extras = clips.flatMap((c) => (isRecord(c.extras) ? [c.extras] : []));
-  const lens = extras.some(({ camera }) => isRecord(camera) && ['fovY', 'fStop', 'focusDistance'].some((k) => k in camera));
-  return [
-    ...(pointers.some((p) => p.startsWith('/materials/')) ? ['materials'] : []),
-    ...(pointers.some((p) => p.includes('KHR_lights_punctual')) ? ['lights'] : []),
-    ...(lens || pointers.some((p) => p.startsWith('/cameras/')) ? ["the camera's lens"] : [])
-  ];
 }
 
 /** The relative files a .gltf names (its buffers' and images' uri), decoded */

@@ -3,14 +3,15 @@
 // and its resources as its site's files; it reaches no address. Loaded only when a model is shown.
 import { fromBase64 } from '../base64';
 import { mp4Of, type EncodedVideo } from '../mp4';
-import { isRecord, listOf } from '../parse';
-import type { LightSettings } from '../scene/gltf';
+import { isOneOf, isRecord, listOf } from '../parse';
+import type { LightSettings, ReadModel } from '../scene/gltf';
 import { daylight } from '../scene/atmosphere';
-import { EMPTY_SCENE, type Vec3 } from '../scene/model';
+import { EMPTY_SCENE, NODE_PATHS, type Vec3 } from '../scene/model';
+import type { Played } from '../scene/play';
 import { previewLook } from '../scene/preview-look';
 import { FINAL_SKY_WIDTH, litStudioPicture, skyPicture } from '../scene/sky';
 import { firstLight, litBy, underSky, type Viewing } from '../scene/view-light';
-import { denoiserFile, gltfEngineFile, pathtracerSource, view3dSource } from './carried';
+import { denoiserFile, gltfEngineFile, pathtracerSource, playSource, view3dSource } from './carried';
 import { inspectPage } from './inspect';
 import type { SandboxPage } from './client';
 import type { Side, Style } from './view-3d-options';
@@ -32,6 +33,7 @@ const VIEW_FILE = 'view-3d.js';
 const ENGINE_FILE = 'gltf-transform.js';
 const TRACER_FILE = 'pathtracer.js';
 const DENOISER_FILE = 'denoiser.js';
+const PLAY_FILE = 'play.js';
 
 /** The page that starts the view with `o`; '<' escaped, so no text in o ends its script */
 const pageHtml = (o: Record<string, unknown>) =>
@@ -155,7 +157,7 @@ export async function shotPictures(shots: Shots, ends: number): Promise<Drawn[]>
   const signal = AbortSignal.timeout(Math.max(0, ends - Date.now()));
   const free = holdGpu();
   try {
-    const { html, files } = await scenePage(shots, (traces) => ({ mode: 'shot', ...(shots.shots ? { shots: shots.shots } : {}), ...(traces ? { until: ends - afterDrawingMs(shots) } : {}) }));
+    const { html, files } = await scenePage(shots, false, (traces) => ({ mode: 'shot', ...(shots.shots ? { shots: shots.shots } : {}), ...(traces ? { until: ends - afterDrawingMs(shots) } : {}) }));
     const r = await inspectPage(html, { path: 'index.html', files }, { waitMs: 0, script: VIEWS_SCRIPT, scriptMs: Math.max(0, ends - Date.now()), scriptAlone: true, reach: 'none', signal });
     if (r.scriptError || r.scriptResult === undefined) throw new Error(r.scriptError ?? (r.scriptTimedOut ? 'drawing the scene took too long' : 'the 3D view did not answer'));
     const drawn = parseShots(r.scriptResult);
@@ -166,12 +168,12 @@ export async function shotPictures(shots: Shots, ends: number): Promise<Drawn[]>
   }
 }
 
-/** The page that draws a scene, and its files. more: what else it is told, given whether the path tracer draws it */
-async function scenePage(scene: Pick<Shots, 'path' | 'files' | 'width' | 'height'>, more: (traces: boolean) => Record<string, unknown>): Promise<{ html: string; files: Record<string, string | Blob> }> {
-  const [view, traced, light] = await Promise.all([view3dSource(), tracerFiles(), sceneLight(scene)]);
+/** The page that draws a scene, and its files. plays: with its animation; more: what else it is told, given whether the path tracer draws it */
+async function scenePage(scene: Pick<Shots, 'path' | 'files' | 'width' | 'height'>, plays: boolean, more: (traces: boolean) => Record<string, unknown>): Promise<{ html: string; files: Record<string, string | Blob> }> {
+  const [view, traced, light] = await Promise.all([view3dSource(), tracerFiles(), sceneLight(scene, plays)]);
   const html = pageHtml({ model: scene.path, width: scene.width, height: scene.height, ...(traced ? { tracer: true } : {}), ...light.options, ...more(!!traced) });
   const files: Record<string, string | Blob> = Object.fromEntries(Object.entries(scene.files).map(([k, v]) => [k, new Blob([v.slice().buffer])]));
-  const own = { [VIEW_FILE]: view, ...(traced ? { [TRACER_FILE]: traced.tracer } : {}) };
+  const own = { [VIEW_FILE]: view, ...(traced ? { [TRACER_FILE]: traced.tracer } : {}), ...(light.files[STATE_FILE] ? { [PLAY_FILE]: await playSource() } : {}) };
   return { html, files: { ...siteFiles({ path: scene.path, files }, own), ...(traced ? { [DENOISER_FILE]: traced.denoiser } : {}), ...light.files } };
 }
 
@@ -209,7 +211,7 @@ export async function h264Of({ width, height, fps, from, to }: Pick<VideoJob, 'w
 }
 
 /** What of a video's job draws it */
-export type VideoScene = Omit<VideoJob, 'title' | 'out' | 'still'>;
+export type VideoScene = Omit<VideoJob, 'title' | 'out'>;
 
 /** Longer than any video takes: it ends when it is made, or stopped */
 const VIDEO_MS = 7 * 24 * 60 * 60 * 1000;
@@ -222,7 +224,7 @@ export async function sceneVideo(job: VideoScene, made: (n: number) => void, sig
   const h264 = await h264Of(job);
   if (!h264) throw new Error('this browser cannot make an H.264 video of that size');
   const { from, to, fps, samples, shot, clip } = job;
-  const { html, files } = await scenePage(job, () => ({ mode: 'video', from, to, fps, samples, shot, clip, ...h264 }));
+  const { html, files } = await scenePage(job, true, () => ({ mode: 'video', from, to, fps, samples, shot, clip, ...h264 }));
   let told = '';
   const api = {
     files: {
@@ -289,8 +291,9 @@ export function parseShots(text: string): Drawn[] | string {
   return drawn.length && drawn.length === listOf(isRecord(v) ? v.shots : undefined).length ? drawn : 'the 3D view sent back no picture';
 }
 
-/** The file of the environment's picture, beside the view's own */
+/** The files of the environment's picture and of the scene as it was read, beside the view's own */
 const SKY_FILE = 'sky.f32';
+const STATE_FILE = 'scene-state.json';
 /** The procedural environment's width in texels: the scene editor's preview's */
 const SKY_WIDTH = 512;
 /** The studio's behind the model: only shades from top to bottom */
@@ -299,32 +302,47 @@ const BACKDROP_WIDTH = 128;
 const DAY_WIDTH = 1024;
 const DRAFT_WIDTH = 256;
 
+/** A scene as the editor reads it, its file first among those it names */
+async function readScene({ path, files }: Pick<Shots, 'path' | 'files'>): Promise<ReadModel> {
+  const { readModel } = await import('../scene/gltf');
+  const picked = Object.entries(files).map(([name, bytes]) => ({ name, bytes }));
+  const main = picked.find((f) => f.name === path);
+  return readModel(main ? [main, ...picked.filter((f) => f !== main)] : picked, 'a');
+}
+
+/** What a video's clips animate that stays as it is in it: the values a pointer names that the editor has none for */
+export async function notPlayed(video: VideoScene): Promise<string[]> {
+  const { animation } = await readScene(video);
+  const played = animation?.clips.filter((c) => video.clip === undefined || c.name === video.clip) ?? [];
+  return [...new Set(played.flatMap((c) => c.others.flatMap((x) => (isOneOf([...NODE_PATHS, 'weights'], x.path) ? [] : [x.of ? `${x.path} of ${x.of}` : x.path]))))];
+}
+
 /**
  * How the scene editor lights and finishes the scene (preview-look.ts), from the scene's own settings, as options and
  * files for the view: the look, the procedural environment's picture as the editor's final picture has it (raw 32-bit
  * floats), the sun to add where the scene has no sun of its own (one it has is a light the view reads with the
  * scene), the angle the sun's disc spans for the path tracer (radians), and how far its render settings have the
- * path tracer go (samples, bounces)
+ * path tracer go (samples, bounces); and the scene itself where the view is to play it (scene/play.ts), or to see it
+ * through a lens that blurs
  */
-export async function sceneLight(shot: Pick<Shots, 'path' | 'files'>): Promise<{ options: Record<string, unknown>; files: Record<string, Blob> }> {
-  const { readModel } = await import('../scene/gltf');
-  const picked = Object.entries(shot.files).map(([name, bytes]) => ({ name, bytes }));
-  const main = picked.find((f) => f.name === shot.path);
-  const { settings } = await readModel(main ? [main, ...picked.filter((f) => f !== main)] : picked, 'a');
+export async function sceneLight(shot: Pick<Shots, 'path' | 'files'>, plays = false): Promise<{ options: Record<string, unknown>; files: Record<string, Blob> }> {
+  const { settings, objects, roots, materials, animation = EMPTY_SCENE.animation, fixed } = await readScene(shot);
   // What the scene does not set is as a new scene in the editor has it
-  const state = { ...EMPTY_SCENE, ...settings };
+  const state: Played = { ...EMPTY_SCENE, ...settings, objects, roots, materials, animation, fixed };
   const look = previewLook(state);
   // An HDR picture the scene names is not read here: the scene is lit by its sun and lights alone
   const sky = state.environment.type === 'image' ? null : skyPicture(state.environment, state.sun, FINAL_SKY_WIDTH);
+  const played = plays || state.camera.fStop > 0;
   return {
     options: {
       look: { ...look, sun: settings.sun ? null : look.sun },
       ...(sky ? { sky: { file: SKY_FILE, width: sky.width, height: sky.height } } : {}),
       sunAngle: (state.sun.angularDiameter * Math.PI) / 180,
       samples: state.render.samples,
-      bounces: state.render.bounces
+      bounces: state.render.bounces,
+      ...(played ? { state: STATE_FILE } : {})
     },
-    files: sky ? { [SKY_FILE]: new Blob([sky.data.slice().buffer]) } : {}
+    files: { ...(sky ? { [SKY_FILE]: new Blob([sky.data.slice().buffer]) } : {}), ...(played ? { [STATE_FILE]: new Blob([JSON.stringify(state)]) } : {}) }
   };
 }
 

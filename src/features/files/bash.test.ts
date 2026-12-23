@@ -74,7 +74,7 @@ vi.mock('../../lib/sandbox/shell', async (original) => {
 });
 
 /** A video started by a line is never made here (render-task.test.ts makes them) */
-vi.mock('../../lib/sandbox/view-3d.on-use', () => ({ h264Of: async () => ({ codec: 'avc1.640028', bitrate: 1 }), sceneVideo: () => new Promise(() => {}) }));
+vi.mock('../../lib/sandbox/view-3d.on-use', () => ({ notPlayed: async () => [], h264Of: async () => ({ codec: 'avc1.640028', bitrate: 1 }), sceneVideo: () => new Promise(() => {}) }));
 
 /**
  * The sandbox page's part in python3 and node: a Python worker, here Node's Pyodide in this thread, with no packages;

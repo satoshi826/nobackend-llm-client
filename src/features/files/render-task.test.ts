@@ -14,9 +14,10 @@ vi.setConfig({ testTimeout: 30_000 });
 const WAIT = { timeout: 10_000 };
 
 /** The videos being made: each ends as a test says, or as its signal does */
-const made = vi.hoisted((): { asked: { out: string; progress(n: number): void; end(v: MadeVideo | Error): void }[]; encodes: boolean } => ({ asked: [], encodes: true }));
+const made = vi.hoisted((): { asked: { out: string; progress(n: number): void; end(v: MadeVideo | Error): void }[]; encodes: boolean; still: string[] } => ({ asked: [], encodes: true, still: [] }));
 vi.mock('../../lib/sandbox/view-3d.on-use', () => ({
   canTrace: async () => true,
+  notPlayed: async () => made.still,
   h264Of: async () => (made.encodes ? { codec: 'avc1.640028', bitrate: 1 } : undefined),
   sceneVideo: (job: VideoJob, progress: (n: number) => void, signal: AbortSignal) =>
     new Promise<MadeVideo>((resolve, reject) => {
@@ -27,7 +28,7 @@ vi.mock('../../lib/sandbox/view-3d.on-use', () => ({
 
 const conversation: Conversation = { id: 'c', title: 'c', createdAt: 1, updatedAt: 1, currentLeafId: 'a', providerId: 'venice', modelId: 'm', pinned: 0, tags: [] };
 const answer: MessageRecord = { id: 'a', conversationId: 'c', parentId: null, role: 'assistant', parts: [{ type: 'text', text: 'On its way.' }], createdAt: 1, status: 'done' };
-const job = (out: string, o: Partial<VideoJob> = {}): VideoJob => ({ title: `render scene.glb --frames all -o ${out}`, path: 'scene.glb', files: {}, out: `/user/film/${out}`, width: 1280, height: 720, samples: 16, from: 0, to: 239, fps: 24, still: [], ...o });
+const job = (out: string, o: Partial<VideoJob> = {}): VideoJob => ({ title: `render scene.glb --frames all -o ${out}`, path: 'scene.glb', files: {}, out: `/user/film/${out}`, width: 1280, height: 720, samples: 16, from: 0, to: 239, fps: 24, ...o });
 const film = (): MadeVideo => ({ video: new Blob(['film'], { type: 'video/mp4' }) });
 
 /** The app started on the database as it is */
@@ -59,6 +60,7 @@ async function open() {
 
 beforeEach(async () => {
   made.encodes = true;
+  made.still = [];
   const { db } = await import('../../lib/db/schema');
   await Promise.all(db().tables.map((t) => t.clear()));
   const files = await import('../../lib/db/files');
@@ -71,9 +73,10 @@ beforeEach(async () => {
 describe('a video started by a line', () => {
   it('goes on under its number, is listed as it goes, and ends with its file in the folder and the model told once', async () => {
     const app = await open();
-    const said = await app.shell().start(job('fly.mp4', { still: ['materials'] }), 'call');
+    made.still = ['extensions/KHR_materials_volume/foo of Glass'];
+    const said = await app.shell().start(job('fly.mp4'), 'call');
     expect(said).toBe(
-      '[Task 1 started: render scene.glb --frames all -o fly.mp4 (240 frames of 1280×720). It goes on after this line, and after your answer ends. It writes /user/film/fly.mp4 when it ends; the file is not there until then. You are told here when it ends: do not wait for it or check on it. Do what does not need the file now, or end your answer. `kill 1` stops it. Not played in it, though animated: materials.]'
+      '[Task 1 started: render scene.glb --frames all -o fly.mp4 (240 frames of 1280×720). It goes on after this line, and after your answer ends. It writes /user/film/fly.mp4 when it ends; the file is not there until then. You are told here when it ends: do not wait for it or check on it. Do what does not need the file now, or end your answer. `kill 1` stops it. Not played in it, though animated: extensions/KHR_materials_volume/foo of Glass.]'
     );
     await app.asked(1);
     made.asked[0]!.progress(60);

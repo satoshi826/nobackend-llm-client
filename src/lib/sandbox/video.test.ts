@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { VideoJob } from './shell';
 import { parseVideo } from './view-3d.on-use';
 
-const job: VideoJob = { title: '', path: 'a.glb', files: {}, out: '/user/a.mp4', width: 64, height: 32, samples: 16, from: 5, to: 7, fps: 24, still: [] };
+const job: VideoJob = { title: '', path: 'a.glb', files: {}, out: '/user/a.mp4', width: 64, height: 32, samples: 16, from: 5, to: 7, fps: 24 };
 const data = new Blob(['abcdef']);
 const told = { frames: [[3, 0, true], [2, 2, false], [1, 1, false]], description: btoa('avcC'), color: { primaries: 'bt709', transfer: 3, fullRange: true }, poster: `data:image/webp;base64,${btoa('p')}` };
 const parsed = (o: object = {}) => parseVideo(JSON.stringify({ ...told, ...o }), data, job);

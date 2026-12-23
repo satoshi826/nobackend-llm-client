@@ -208,20 +208,18 @@ export interface VideoJob extends Pick<Shots, 'path' | 'files' | 'width' | 'heig
   fps: number;
   /** The clip played (all of them together without it) */
   clip?: string;
-  /** What the clips animate that is not in the video ('materials') */
-  still: string[];
 }
 
 export function parseVideoJob(v: unknown): VideoJob | undefined {
   if (!isRecord(v)) return undefined;
   const scene = parseShots(v);
-  const { title, out, shot, samples, from, to, fps, clip, still } = v;
+  const { title, out, shot, samples, from, to, fps, clip } = v;
   const whole = (n: unknown, least: number, most: number): n is number => typeof n === 'number' && Number.isInteger(n) && n >= least && n <= most;
-  if (!scene || typeof title !== 'string' || typeof out !== 'string' || !whole(samples, 1, SAMPLES_MAX) || !isNumber(fps) || !(fps >= 1 && fps <= FPS_MAX) || !isStrings(still)) return undefined;
+  if (!scene || typeof title !== 'string' || typeof out !== 'string' || !whole(samples, 1, SAMPLES_MAX) || !isNumber(fps) || !(fps >= 1 && fps <= FPS_MAX)) return undefined;
   if (!whole(from, 0, 1e6) || !whole(to, from, from + FRAMES_MAX - 1) || !whole(scene.width, 16, PICTURE_MAX) || !whole(scene.height, 16, PICTURE_MAX)) return undefined;
   if ((shot !== undefined && typeof shot !== 'string') || (clip !== undefined && typeof clip !== 'string')) return undefined;
   const { path, files, width, height } = scene;
-  return { path, files, width, height, title, out, samples, from, to, fps, still, ...(shot === undefined ? {} : { shot }), ...(clip === undefined ? {} : { clip }) };
+  return { path, files, width, height, title, out, samples, from, to, fps, ...(shot === undefined ? {} : { shot }), ...(clip === undefined ? {} : { clip }) };
 }
 
 /** The edges of a picture */

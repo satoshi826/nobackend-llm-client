@@ -24,17 +24,10 @@ export function sizeAt({ width, height }: { width: number; height: number }, sho
   return { width: even(width), height: even(height) };
 }
 
-/** What of the scene as the editor shows it a video goes without */
-export function leftOut({ animation, camera, environment }: SceneState): ('materials' | 'lights' | 'lens' | 'blur' | 'hdr')[] {
-  const clip = activeClip(animation);
-  const targets = clip?.tracks.map((x) => x.target) ?? [];
-  return [
-    ...(targets.some((x) => 'material' in x) || clip?.others.some((x) => x.path.startsWith('/materials/')) ? (['materials'] as const) : []),
-    ...(targets.some((x) => ('object' in x && x.path.startsWith('light.')) || ('sun' in x && x.sun !== 'azimuth' && x.sun !== 'elevation')) ? (['lights'] as const) : []),
-    ...(targets.some((x) => 'camera' in x && x.camera !== 'position' && x.camera !== 'target') ? (['lens'] as const) : []),
-    ...(camera.fStop > 0 ? (['blur'] as const) : []),
-    ...(environment.type === 'image' ? (['hdr'] as const) : [])
-  ];
+/** What of the scene as the editor plays it a video goes without: the blur too where the path tracer does not draw it */
+export function leftOut({ animation, camera, environment }: SceneState, traced: boolean): ('blur' | 'hdr')[] {
+  const blurs = camera.fStop > 0 || activeClip(animation)?.tracks.some((x) => 'camera' in x.target && x.target.camera === 'fStop');
+  return [...(blurs && !traced ? (['blur'] as const) : []), ...(environment.type === 'image' ? (['hdr'] as const) : [])];
 }
 
 export function VideoDialog({ editor, video, onClose }: { editor: Editor; video: Video; onClose: () => void }) {
@@ -103,7 +96,7 @@ function Choices({ editor: { store }, video, length, onClose }: { editor: Editor
   };
 
   const seconds = (frames: number) => formatNumber(frames / fps, { maximumFractionDigits: 1 });
-  const lost = leftOut(scene);
+  const lost = here ? leftOut(scene, here.traced) : [];
   const row = 'flex min-h-9 flex-wrap items-center justify-between gap-x-4 gap-y-1';
   return (
     <div class="space-y-4 text-sm">

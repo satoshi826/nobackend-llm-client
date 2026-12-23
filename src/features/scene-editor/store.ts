@@ -9,8 +9,9 @@
 import { computed, signal } from '@preact/signals';
 import { Box3, Vector3 } from 'three';
 import { readModel, writeScene, writeSceneFiles, makeShape, type PickedFile, type ReadModel } from '../../lib/scene/gltf';
+import { focusedOn } from '../../lib/scene/three-values';
 import { cancel, commit, record, redo, replace, startHistory, undo, type History } from '../../lib/scene/history';
-import { alongView, EMPTY_SCENE, materialsUnder, reachable, withoutObject, type CameraState, type SceneState, type Vec3 } from '../../lib/scene/model';
+import { EMPTY_SCENE, materialsUnder, reachable, withoutObject, type CameraState, type SceneState, type Vec3 } from '../../lib/scene/model';
 import { mergeScenes, sameObjects, withDeclined, type Declined } from '../../lib/scene/merge';
 import { NOTHING, only, within, type Selection } from '../../lib/scene/selection';
 import { changedThings, changesLeft, marksOf, nextTurn, takeBack, type Turn } from '../../lib/scene/turn';
@@ -155,11 +156,7 @@ export class EditorStore {
   /** The shot's camera at the time, its focus worked out where it follows an object (through the middle of its box) */
   shot(): CameraState {
     const camera = this.state.camera;
-    const o = camera.focusOn === null ? undefined : this.models.object(camera.focusOn);
-    const box = o?.visible ? this.models.bounds(o) : null;
-    if (!box) return camera;
-    const c = box.getCenter(new Vector3());
-    return { ...camera, focusDistance: Math.max(alongView(camera, [c.x, c.y, c.z]), 1e-3) };
+    return focusedOn(camera, camera.focusOn === null ? undefined : this.models.object(camera.focusOn));
   }
 
   /** The edit under way ends, one step of undo */

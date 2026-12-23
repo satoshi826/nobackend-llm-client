@@ -98,7 +98,7 @@ describe('render --frames', () => {
   it('takes the whole animation at 24 fps, 1280×720 and 16 samples, through the first camera, as it was asked for, and draws nothing in the line', async () => {
     const r = await start('--frames all -o fly.mp4', film([{ to: 2 }]));
     expect(r).toMatchObject({ out: '', err: '', code: 0, asked: [] });
-    expect(r.started.map(({ files, ...v }) => ({ ...v, files: Object.keys(files) }))).toEqual([{ title: RUN, path: 'film.gltf', files: ['film.gltf'], out: '/w/fly.mp4', width: 1280, height: 720, samples: 16, from: 0, to: 48, fps: 24, still: [] }]);
+    expect(r.started.map(({ files, ...v }) => ({ ...v, files: Object.keys(files) }))).toEqual([{ title: RUN, path: 'film.gltf', files: ['film.gltf'], out: '/w/fly.mp4', width: 1280, height: 720, samples: 16, from: 0, to: 48, fps: 24 }]);
   });
 
   it("follows the scene's own size, rate and active clip, with even sides, and what the line asks before them", async () => {
@@ -107,10 +107,11 @@ describe('render --frames', () => {
     expect((await start('--frames 10-19 --fps 12.5 --clip run --samples 64 --size 101x51 --shot Close -o a.mp4', files)).started[0]).toMatchObject({ width: 100, height: 50, fps: 12.5, clip: 'run', samples: 64, from: 10, to: 19, shot: 'Close' });
   });
 
-  it('plays clips together that move different things, asks which one where they move the same, and says what it does not play', async () => {
+  it('plays clips together that move different things, and asks which one where they move the same', async () => {
     expect((await start('--frames all -o a.mp4', film([{ to: 1 }, { path: 'rotation', from: 0.5, to: 4 }]))).started[0]).toMatchObject({ from: 0, to: 96 });
     expect((await start('--frames all -o a.mp4', film([{ name: 'a' }, { name: 'b' }]))).err).toBe('render: film.gltf: its clips move the same things, so only one can be played: choose it with --clip (a, b)\n');
-    expect((await start('--frames all -o a.mp4', film([{}, { pointer: '/materials/0/emissiveFactor' }]))).started[0]?.still).toEqual(['materials']);
+    const glows = [{ name: 'a', pointer: '/materials/0/emissiveFactor' }, { name: 'b', pointer: '/materials/0/emissiveFactor' }];
+    expect((await start('--frames all -o a.mp4', film(glows))).err).toMatch(/its clips move the same things/);
   });
 
   it('refuses before anything starts: no &, a file there already, no folder, no .mp4, no such camera or clip, no animation, too many frames', async () => {

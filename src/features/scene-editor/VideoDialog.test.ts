@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EMPTY_SCENE, type SceneState, type Track, type TrackTarget } from '../../lib/scene/model';
+import { EMPTY_SCENE, type SceneState } from '../../lib/scene/model';
 import { leftOut, sizeAt } from './VideoDialog';
 
 describe('sizeAt', () => {
@@ -11,18 +11,15 @@ describe('sizeAt', () => {
 });
 
 describe('leftOut', () => {
-  const moving = (targets: TrackTarget[], o: Partial<SceneState> = {}): SceneState => ({
-    ...EMPTY_SCENE,
-    ...o,
-    animation: { ...EMPTY_SCENE.animation, clips: [{ name: 'A', length: 1, tracks: targets.map((target): Track => ({ target, keys: [] })), others: [] }] }
-  });
+  const lens = (camera: Partial<SceneState['camera']>, clips: SceneState['animation']['clips'] = []): SceneState => ({ ...EMPTY_SCENE, camera: { ...EMPTY_SCENE.camera, ...camera }, animation: { ...EMPTY_SCENE.animation, clips } });
 
-  it('names nothing for what a video plays', () => {
-    expect(leftOut(moving([{ object: 'a', path: 'rotation' }, { camera: 'position' }, { sun: 'elevation' }]))).toEqual([]);
-  });
-
-  it('names what stays still in it, and what of the look it goes without', () => {
-    expect(leftOut(moving([{ material: 'm', path: 'opacity' }, { sun: 'color' }, { camera: 'fovY' }]))).toEqual(['materials', 'lights', 'lens']);
-    expect(leftOut(moving([], { camera: { ...EMPTY_SCENE.camera, fStop: 2.8 }, environment: { ...EMPTY_SCENE.environment, type: 'image' } }))).toEqual(['blur', 'hdr']);
+  it('names the blur of a lens, still or animated, where the path tracer does not draw it, and an HDR picture', () => {
+    const opening = lens({}, [{ name: 'A', length: 1, tracks: [{ target: { camera: 'fStop' }, keys: [] }], others: [] }]);
+    for (const scene of [lens({ fStop: 2.8 }), opening]) {
+      expect(leftOut(scene, false)).toEqual(['blur']);
+      expect(leftOut(scene, true)).toEqual([]);
+    }
+    expect(leftOut(lens({}), false)).toEqual([]);
+    expect(leftOut({ ...EMPTY_SCENE, environment: { ...EMPTY_SCENE.environment, type: 'image' } }, true)).toEqual(['hdr']);
   });
 });

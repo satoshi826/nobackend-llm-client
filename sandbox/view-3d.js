@@ -14,15 +14,17 @@
 //     width × height px, as a PNG, lit and finished as the scene editor's preview has it (look and sky: see finish()),
 //     drawn by the app's path tracer where it can (tracer: its module, src/lib/pathtracer, is the site's
 //     pathtracer.js, and what takes the noise out of its pictures, sandbox/denoiser.ts, the site's denoiser.js;
-//     sunAngle: the angle its sun's disc spans, in radians; samples and bounces: the scene's render settings; until:
-//     when the last shot's samples end, as Date.now() tells it), else by three.js. window.view3dResult resolves to
-//     JSON: { shots: [{ image (a data: URL), past?, and samples and of (those each pixel got from the path tracer, of
-//     those asked) or rasterized (why three.js drew it) }] }, or { error }.
+//     state: the scene as the app read it, a file of the site's, where its lens blurs; sunAngle: the angle its sun's
+//     disc spans, in radians; samples and bounces: the scene's render settings; until: when the last shot's samples
+//     end, as Date.now() tells it), else by three.js. window.view3dResult resolves to JSON: { shots: [{ image (a data:
+//     URL), past?, and samples and of (those each pixel got from the path tracer, of those asked) or rasterized (why
+//     three.js drew it) }] }, or { error }.
 //   - 'video' (the shell's render --frames): the scene's animation (clip: the clip played, else all) through one camera
-//     (shot, else its first), frames from to to (n / fps seconds in), as H.264 (codec, bitrate): lit as a shot is, by
-//     the path tracer as a film (each frame joined with those around it, so that what is left of the noise does not
-//     move from frame to frame) or all by three.js. It tells the app of each frame drawn by nbl.files.write('frame',
-//     its number from 1), and goes on once that is answered. window.view3dResult resolves to a Blob of the encoded frames end to end, after nbl.files.write(
+//     (shot, else its first), played as the scene editor plays it (state, as above), frames from to to (n / fps
+//     seconds in), as H.264 (codec, bitrate): lit as a shot is, by the path tracer as a film (each frame joined with
+//     those around it, so that what is left of the noise does not move from frame to frame) or all by three.js. It
+//     tells the app of each frame drawn by nbl.files.write('frame', its number from 1), and goes on once that is
+//     answered. window.view3dResult resolves to a Blob of the encoded frames end to end, after nbl.files.write(
 //     'video.json', what plays them: { frames: [[bytes, picture, key]], description (base64), color?, poster (a data:
 //     URL), rasterized? }), or to JSON: { error }. It waits for nothing a hidden tab's page does not get (no timer, no
 //     animation frame).
@@ -578,19 +580,19 @@ function finish(renderer, scene, look, sky) {
 
 /**
  * What the path tracer (its module) draws a scene's shots with: its renderer on a device of its own, the scene as it
- * takes it (sunAngle: the angle its sun's disc spans, in radians; sceneNow(): as it is posed now), and what takes the
- * noise out of its pictures (the site's denoiser.js, sandbox/denoiser.ts, loaded at the first picture), for a shot and
- * for a film's frames; or { why } it draws none
+ * takes it (sunAngle: the angle its sun's disc spans, in radians; sceneNow(sunAngle): as it is posed now), and what
+ * takes the noise out of its pictures (the site's denoiser.js, sandbox/denoiser.ts, loaded at the first picture), for
+ * a shot and for a film's frames; or { why } it draws none
  */
 async function tracerOf(tracer, scene, sunAngle) {
-  const sceneNow = () => tracer.extractScene(scene, [0, 0, 0], { sunAngle });
+  const sceneNow = (sunAngle) => tracer.extractScene(scene, [0, 0, 0], { sunAngle });
   let renderer;
   try {
     renderer = await tracer.Renderer.create();
     const { device } = renderer;
     let denoiser;
     const denoise = (noisy) => (denoiser ??= import('./denoiser.js').then((m) => m.denoiserOn(device))).then((run) => run(noisy));
-    return { renderer, shot: tracer.renderShot, film: tracer.film, denoise, scene: sceneNow(), sceneNow, cameraOf: tracer.extractCamera };
+    return { renderer, shot: tracer.renderShot, film: tracer.film, denoise, scene: sceneNow(sunAngle), sceneNow, cameraOf: tracer.extractCamera };
   } catch (e) {
     renderer?.destroy();
     return { why: message(e) };
@@ -641,7 +643,10 @@ function show(renderer, pixels, width, height) {
 async function sceneOf(o, shots) {
   // What the path tracer needs of a model that three.js's loader leaves out goes with it into the loader
   const tracer = o.tracer && navigator.gpu ? await import('./pathtracer.js') : null;
-  const gltf = await loadModel(o.model, [], tracer ? [tracer.diffuseTransmission, tracer.scatter] : []);
+  // What plays the scene as the editor does, with the scene as the app read it (src/lib/scene/play.ts): given for a
+  // video, and for a lens that blurs
+  const play = o.state ? { ...(await import('./play.js')), state: await (await fetch('/' + o.state)).json() } : null;
+  const gltf = await loadModel(o.model, [], [...(tracer ? [tracer.diffuseTransmission, tracer.scatter] : []), ...(play ? [play.mainSceneAlone] : [])]);
   const all = gltf.cameras || [];
   const cameras = shots.map((name) => (name === undefined ? all[0] : all.find((c) => c.name === name)));
   const missing = cameras.indexOf(undefined);
@@ -656,7 +661,7 @@ async function sceneOf(o, shots) {
   renderer.setSize(width, height);
   const scene = new THREE.Scene();
   // The procedural environment's picture is one of the site's files
-  const room = o.sky ? skyTexture(new Float32Array(await (await fetch('/' + o.sky.file)).arrayBuffer()), o.sky.width, o.sky.height) : null;
+  let room = o.sky ? skyTexture(new Float32Array(await (await fetch('/' + o.sky.file)).arrayBuffer()), o.sky.width, o.sky.height) : null;
   finish(renderer, scene, o.look, room);
   if (o.look?.sun) {
     const { color, intensity, direction } = o.look.sun;
@@ -674,13 +679,28 @@ async function sceneOf(o, shots) {
       camera.aspect = width / height;
       camera.updateProjectionMatrix();
     }
+  play?.lens(gltf, play.state);
   const t = tracer ? await tracerOf(tracer, scene, o.sunAngle) : { why: 'this browser has no WebGPU, which the path tracer needs' };
   const close = () => {
     if (!t.why) t.renderer.destroy();
     room?.dispose();
     release(renderer);
   };
-  return { gltf, cameras, width, height, renderer, scene, t, close };
+  /** What puts the scene at a time of the animation (clip: the clip played, else all) */
+  const playing = (clip) => {
+    const at = play.player(gltf, scene, play.state, clip);
+    return (time) => {
+      const { moved, look, sky, sunAngle } = at(time);
+      if (sky) {
+        room?.dispose();
+        room = skyTexture(sky.data, sky.width, sky.height);
+      }
+      finish(renderer, scene, look, room);
+      // A scene is made ready anew for each that is another: while only the camera moves, it stays the one it was
+      if (moved && !t.why) t.scene = t.sceneNow(sunAngle);
+    };
+  };
+  return { gltf, cameras, width, height, renderer, scene, t, playing, close };
 }
 
 async function shot(o) {
@@ -699,24 +719,14 @@ async function shot(o) {
   return { shots };
 }
 
-/** Where what is seen is, and how it is bent: the same numbers, the same scene to the path tracer */
-function poseOf(scene) {
-  const pose = [];
-  scene.traverse((x) => {
-    if (x.isMesh || x.isLight || x.isBone) pose.push(...x.matrixWorld.elements, ...(x.morphTargetInfluences ?? []));
-  });
-  return pose;
-}
-
 const base64 = (bytes) => btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join(''));
 
 async function video(o) {
   const s = await sceneOf(o, [o.shot]);
   if (s.error) return s;
-  const { gltf, width, height, renderer, scene, t } = s;
+  const { width, height, renderer, scene, t } = s;
   const [camera] = s.cameras;
-  const mixer = new THREE.AnimationMixer(gltf.scene);
-  const clips = (o.clip === undefined ? gltf.animations : gltf.animations.filter((c) => c.name === o.clip).slice(0, 1)).map((c) => mixer.clipAction(c).play());
+  const play = s.playing(o.clip);
   const frames = [];
   const data = [];
   let config;
@@ -737,6 +747,8 @@ async function video(o) {
   const keys = Math.max(1, Math.round(o.fps * 2));
   let poster;
   let shown = 0;
+  /** Each frame's exposure: the path tracer gives a frame when those after it are posed already */
+  const exposures = [];
   /** The picture on the canvas is the film's next */
   const taken = async () => {
     if (!shown) poster = renderer.domElement.toDataURL('image/webp', 0.8);
@@ -749,6 +761,7 @@ async function video(o) {
   };
   const traced = async (pictures) => {
     for (const pixels of pictures) {
+      renderer.toneMappingExposure = exposures[shown];
       show(renderer, pixels, width, height);
       await taken();
     }
@@ -756,17 +769,10 @@ async function video(o) {
   if (!t.why && !camera.isPerspectiveCamera) t.why = 'the path tracer has no orthographic camera';
   // The path tracer's frames come as a film (a frame is finished with those after it), or none of them does
   let film;
-  let pose = poseOf(scene);
   for (let i = 0; i < count; i++) {
-    // Before its first key a clip is as at it, and past its last as at that
-    for (const clip of clips) clip.time = Math.min((o.from + i) / o.fps, clip.getClip().duration);
-    mixer.update(0);
-    scene.updateMatrixWorld(true);
+    play((o.from + i) / o.fps);
+    exposures.push(renderer.toneMappingExposure);
     if (!t.why) {
-      // A scene is made ready anew for each that is another: while only the camera moves, it stays the one it was
-      const now = poseOf(scene);
-      if (now.some((x, k) => x !== pose[k])) t.scene = t.sceneNow();
-      pose = now;
       try {
         film ??= await t.film(t.renderer, { width, height, samples: o.samples || 64, bounces: Math.max(1, Math.round(o.bounces || 12)) }, t.denoise);
         await traced(await film.add(t.scene, t.cameraOf(camera)));

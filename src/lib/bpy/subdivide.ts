@@ -17,7 +17,7 @@ export function subdivideEdges(bm: BMesh, edges: BMEdge[], cuts: number, gridFil
   const wasVert = new Set(bm.verts.all);
   const wasFace = new Set(bm.faces.all);
   // Each face's cut edges, by the corner they start at, before the corners between them exist
-  const plans = bm.faces.all.map((f) => ({ f, corners: [...f.verts], cut: f.verts.map((v, i) => bm.edgeBetween(v, f.verts[(i + 1) % f.verts.length] ?? v)).map((e) => e && given.has(e)) }));
+  const plans = bm.faces.all.map((f) => ({ f, corners: [...f.verts], cut: f.verts.map((v, i) => bm.edgeBetween(v, f.verts[(i + 1) % f.verts.length] ?? v)).map((e) => (e && given.has(e) ? e : undefined)) }));
   const onEdge = new Map<BMEdge, { from: BMVert; mid: BMVert[] }>();
   const split: Subdivided['split'] = [];
   for (const e of bm.edges.all) {
@@ -27,23 +27,17 @@ export function subdivideEdges(bm: BMesh, edges: BMEdge[], cuts: number, gridFil
     onEdge.set(e, { from, mid: verts });
     split.push(...verts, ...parts);
   }
-  const midOf = (a: BMVert, b: BMVert): BMVert[] => {
-    // The cut edge kept its end, so it is found by the first vertex made on it
-    for (const [, { from, mid }] of onEdge) if (from === a || from === b) {
-      const ends = endsOf.get(mid);
-      if (ends && ends.has(a) && ends.has(b)) return from === a ? mid : [...mid].reverse();
-    }
-    return [];
+  const midOf = (e: BMEdge | undefined, start: BMVert): BMVert[] => {
+    const { from, mid } = (e && onEdge.get(e)) ?? { from: start, mid: [] };
+    return from === start ? mid : [...mid].reverse();
   };
-  const endsOf = new Map<BMVert[], Set<BMVert>>();
-  for (const [e, { from, mid }] of onEdge) endsOf.set(mid, new Set([from, e.v2]));
   // Of what the patterns make, Blender gives back the edges of two cut edges and what a grid fill makes
   const made = new Set<BMEdge | BMFace>();
   // From the last face to the first, as Blender takes them
   for (const { corners, cut } of plans.reverse()) {
     const n = corners.length;
     const count = cut.filter(Boolean).length;
-    const ring = corners.map((v, i) => (cut[i] ? midOf(v, corners[(i + 1) % n] ?? v) : []));
+    const ring = corners.map((v, i) => midOf(cut[i], v));
     if (count === 2) {
       const [a = [], b = []] = ring.filter((m) => m.length);
       a.forEach((v, i) => {
@@ -51,7 +45,7 @@ export function subdivideEdges(bm: BMesh, edges: BMEdge[], cuts: number, gridFil
         if (e) made.add(e);
       });
     } else if (count === 3 && n === 4) {
-      const open = cut.indexOf(false);
+      const open = cut.indexOf(undefined);
       const [a = [], b = [], c = []] = [1, 2, 3].map((k) => ring[(open + k) % 4]);
       const half = Math.ceil(cuts / 2);
       for (let i = 0; i < half; i++) joinTo(bm, a[cuts - 1 - i], b[i]);

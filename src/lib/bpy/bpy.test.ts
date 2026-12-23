@@ -564,6 +564,28 @@ result = [before, len(cube.data.vertices), [x.name for x in cube.modifiers], m.s
     expect(r).toEqual([14, 14, ['M', 'Bv'], 'EXACT', [true, true, false], 'BevelModifier.profile other than 0.5 is']);
   });
 
+  test('faces selected by themselves are what edit mode works on, as when mesh.subdivide cuts one side of a cube', () => {
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings()
+me = bpy.context.object.data
+bpy.ops.object.mode_set(mode="EDIT")
+bpy.ops.mesh.select_all(action="DESELECT")
+bpy.ops.object.mode_set(mode="OBJECT")
+me.polygons[0].select = True
+bpy.ops.object.mode_set(mode="EDIT")
+bpy.ops.mesh.subdivide(number_cuts=2)
+bpy.ops.object.mode_set(mode="OBJECT")
+def error(**kw):
+    try:
+        bpy.ops.object.mode_set(mode="EDIT")
+        bpy.ops.mesh.subdivide(**kw)
+    except NotImplementedError as e:
+        return str(e)
+result = [len(me.vertices), len(me.polygons), [p.index for p in me.polygons if p.select], sum(v.select for v in me.vertices), error(smoothness=1), error(quadcorner="FAN")]
+bpy.ops.wm.read_factory_settings()`);
+    expect(r).toEqual([20, 14, [0, 6, 7, 8, 9, 10, 11, 12, 13], 16, expect.stringMatching(/smoothness=1/), expect.stringMatching(/STRAIGHT_CUT/)]);
+  });
+
   test('triangulate, subdivide_edges and convex_hull make Blender\'s faces in its order, and give back what it gives', () => {
     const r = run(`import bpy, bmesh
 def part(points, faces):

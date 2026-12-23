@@ -557,6 +557,13 @@ const OPERATORS: Record<string, OpFn> = {
           a.bool('use_unselected', false);
           a.bool('use_sharp_edge_from_normals', false);
         }
+        if (name === 'subdivide') {
+          args.number_cuts = a.int('number_cuts', 1, 1, 100);
+          for (const k of ['smoothness', 'fractal']) a.onlyDefault(k, 0, 'Leave it out, and move the vertices afterwards.');
+          a.onlyDefault('ngon', true, 'Leave it out.');
+          a.enum('quadcorner', ['INNERVERT', 'PATH', 'STRAIGHT_CUT', 'FAN'], 'STRAIGHT_CUT', ['STRAIGHT_CUT']);
+          for (const k of ['fractal_along_normal', 'seed']) a.any(k);
+        }
         const r = run(o.data.data, args);
         if (r.info) s.messages.push(r.info);
         return [r.result];

@@ -2,6 +2,7 @@
 // mode. Each operator works on a BMesh made from the mesh and writes it back, so the mesh is current in edit mode too
 import { BMEdge, BMesh, deleteGeom, removeDoubles, type BMFace, type BMVert, type DeleteContext } from './bmesh';
 import type { MeshData } from './mesh';
+import { subdivideEdges } from './subdivide';
 
 /**
  * The faces filling the closed loops these edges make, each run the way the faces already on its edges let it; none
@@ -46,10 +47,11 @@ export function fillLoops(bm: BMesh, edges: BMEdge[], mat: number, smooth: boole
   return faces;
 }
 
-/** Entering edit mode: an edge is selected when both its vertices are, a face when all of its are */
+/** Entering edit mode: a selected edge or face selects its vertices, then an edge is selected when both its vertices are, a face when all of its are */
 export function flushSelect(me: MeshData): void {
-  const bm = new BMesh();
-  bm.fromMesh(me);
+  const bm = load(me);
+  for (const e of bm.edges.all) if (e.select) e.v1.select = e.v2.select = true;
+  for (const f of bm.faces.all) if (f.select) for (const v of f.verts) v.select = true;
   flush(bm);
   write(me, bm);
 }
@@ -117,6 +119,14 @@ export const editOps: Record<string, (me: MeshData, a: Args) => EditResult> = {
       copyUvs(bm, f);
     }
     bm.normalUpdate();
+    write(me, bm);
+    return { result: 'FINISHED' };
+  },
+  subdivide(me, a) {
+    const bm = load(me);
+    const { inner } = subdivideEdges(bm, bm.edges.all.filter((e) => e.select), Number(a.number_cuts), true);
+    for (const x of inner) x.select = true;
+    flush(bm);
     write(me, bm);
     return { result: 'FINISHED' };
   },

@@ -1,10 +1,10 @@
-// The smaller modifiers: Triangulate, Weld, Displace (by strength, without a texture), Simple Deform, Smooth, Edge Split and Screw, as
+// The smaller modifiers: Triangulate, Weld, Displace, Simple Deform, Smooth, Edge Split and Screw, as
 // Blender 5.3 computes them
-import { clouds } from './clouds';
 import { at, dot, f32, length, sub, transformPoint, type Vec3 } from './math';
 import { edgeKey, MeshData } from './mesh';
 import type { Settings } from './modifiers';
 import { Texture, unsupported, type Obj } from './scene';
+import { textureAt } from './texture';
 import { splitNgon, splitsFromFirst, type QuadMethod } from './triangulate';
 import { nearX, weld } from './weld';
 
@@ -69,7 +69,7 @@ export function displace(me: MeshData, s: Settings, _: unknown, o: Obj): MeshDat
   const axis = 'XYZ'.indexOf(dir);
   for (let v = 0; v < me.vertCount; v++) {
     const p = me.vert(v);
-    const d = ((texture instanceof Texture ? clouds(texture, world ? transformPoint(world, p) : p) : 1) - s.num('mid_level')) * s.num('strength');
+    const d = ((texture instanceof Texture ? textureAt(texture, world ? transformPoint(world, p) : p) : 1) - s.num('mid_level')) * s.num('strength');
     if (axis >= 0) p[axis] = at(p, axis) + d;
     else {
       const n = normals[v] ?? [0, 0, 0];

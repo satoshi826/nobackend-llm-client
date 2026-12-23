@@ -9,7 +9,7 @@ import bpy
 
 # The types a script reaches in bpy, and those they inherit from. A type here that bpy has no table for costs a few
 # bytes and nothing else; one bpy has and this lacks fails src/lib/bpy/rna.test.ts
-TYPES = """ID Object Mesh Material Curve TextCurve Camera Light PointLight SunLight SpotLight AreaLight World Texture CloudsTexture Collection Scene
+TYPES = """ID Object Mesh Material Curve TextCurve Camera Light PointLight SunLight SpotLight AreaLight World Texture CloudsTexture VoronoiTexture Collection Scene
 Image PackedFile ColorManagedInputColorspaceSettings
 Action AnimData ActionSlot ActionLayer ActionStrip ActionKeyframeStrip ActionChannelbag ActionSlots ActionLayers
 ActionStrips ActionChannelbags ActionChannelbagFCurves FCurve FCurveKeyframePoints FCurveModifiers FModifier FModifierCycles Keyframe Preferences PreferencesEdit

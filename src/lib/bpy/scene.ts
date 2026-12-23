@@ -314,12 +314,17 @@ export class Light extends ID {
   }
 }
 
-/** A clouds texture, which the Displace modifier moves vertices by */
+/** A texture, which the Displace modifier moves vertices by */
 export class Texture extends ID {
   readonly kind = 'textures';
+  type: 'CLOUDS' | 'VORONOI' = 'CLOUDS';
   noiseScale = 0.25;
+  /** Clouds */
   noiseDepth = 2;
   noiseType: 'SOFT_NOISE' | 'HARD_NOISE' = 'SOFT_NOISE';
+  /** Voronoi */
+  weights: [number, number, number, number] = [1, 0, 0, 0];
+  noiseIntensity = 1;
   intensity = 1;
   contrast = 1;
 }

@@ -1,4 +1,4 @@
-# A clouds texture on the Displace modifier. The values of the noise are our own, so it is compared without contrast,
+# A clouds and a Voronoi texture on the Displace modifier. The values of the noise are our own, so it is compared without contrast,
 # where the texture is the same everywhere, and by its settings and its range
 import os
 
@@ -39,6 +39,17 @@ t.noise_scale = 0.5
 t.noise_depth = 2
 at = [t.evaluate((x * 0.37, x * 0.11, x * 0.23)) for x in range(400)]
 o["range"] = str([len(at[0]), all(v[0] == 0 for v in at), all(0 < v[3] < 1 for v in at), 0.45 < sum(v[3] for v in at) / 400 < 0.55, max(v[3] for v in at) - min(v[3] for v in at) > 0.4])
+v = bpy.data.textures.new("Cells", "VORONOI")
+o["cells"] = str([v.type, v.distance_metric, v.color_mode, [v.weight_1, v.weight_2, v.weight_3, v.weight_4], v.noise_intensity, hasattr(v, "noise_depth"), hasattr(t, "weight_1")])
+v.weight_1, v.weight_2 = -1, 9
+at = [v.evaluate((x * 0.037, x * 0.011, x * 0.023))[3] for x in range(400)]
+o["edges"] = str([v.weight_2, 0 <= min(at) < 0.02, 0.05 < sum(at) / 400 < 0.15, 0.2 < max(at) < 0.6])
+v.weight_1 = v.weight_2 = 0
+v.contrast, v.intensity = 0.5, 1.2
+o["flat"] = str([round(x, 4) for x in v.evaluate((0.1, 0.2, 0.3))])
+bpy.ops.mesh.primitive_cube_add(location=(-3, 0, 0))
+m = bpy.context.object.modifiers.new("Displace", "DISPLACE")
+m.texture = v
 o["failures"] = str([failure(lambda: bpy.data.textures.new("A")), failure(lambda: bpy.data.textures.new("A", "NOPE")), failure(lambda: setattr(m, "texture", o))])
 bpy.data.textures.remove(m.texture)
 o["removed"] = str([m.texture is None, len(bpy.data.textures)])

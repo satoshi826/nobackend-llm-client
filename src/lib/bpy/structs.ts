@@ -4,7 +4,6 @@ import { renameBone } from './armature';
 import { alignRoll, boneLength, childrenOf, layAlong, moveBone, newBone, parentOf, posedMatrix, poseAt, poseMatrix, poseOf, removeBone, restMatrix, setConnect, setHead, setParent, setTail, type Bone, type PoseBone } from './bones';
 import { BMEdge, BMesh, BMFace, BMVert, faceArea, faceCenter, type BMElem } from './bmesh';
 import type { Session } from './api';
-import { clouds } from './clouds';
 import { keptColor, newColors, toSrgb } from './colors';
 import { curveToMesh } from './curve-mesh';
 import { pixelsOf, readImage } from './image-file';
@@ -20,6 +19,7 @@ import {
 import { assignAction, bagOf, checkPath, curvesOf, ensureCurves, frameRange, insertKey, INTERPOLATIONS, keyedPath, newSlot, sampler, settle, slotOf } from './animation';
 import { calcHandles } from './spline';
 import { checkText } from './text';
+import { textureAt } from './texture';
 import { argument, ASSIGN, bool, decimal, enumOf, floats, fromBase64, int, isRecord, matrix, num, pointer, pyType, refOf, sequence, str, toBase64, vec3, vec4, type Ref } from './values';
 
 /** Which item of its object a reference names (0 when it names the object itself), and the reference as it came */
@@ -108,11 +108,19 @@ const onlyAs = (name: string, value: string | number | boolean | null, hint: str
   }
 });
 const skinRadius = (v: number[]): [number, number] => [f32(Math.max(0, at(v, 0))), f32(Math.max(0, at(v, 1)))];
-const lightClass = (o: Light): string => `${o.type.charAt(0)}${o.type.slice(1).toLowerCase()}Light`;
-/** A property only some of the lights have */
-const ofLight = (prop: Prop<Light>): Prop<Light> => {
-  const check = (o: Light, name: string): void => {
-    if (!blenderHas(lightClass(o), name)) throw missing(lightClass(o), name);
+const titled = (o: { type: string }): string => `${o.type.charAt(0)}${o.type.slice(1).toLowerCase()}`;
+const lightClass = (o: Light): string => `${titled(o)}Light`;
+const textureType = (v: unknown, what: string): Texture['type'] => {
+  const type = enumOf(v, TEXTURES, what);
+  if (type === 'CLOUDS' || type === 'VORONOI') return type;
+  throw unsupported(`A ${type} texture`, "Use 'CLOUDS' or 'VORONOI', or move the vertices yourself with mathutils.noise.");
+};
+const weight = (i: number): Prop<Texture> => ({ get: (o) => o.weights[i], set: (o, v, p) => (o.weights[i] = f32(Math.min(2, Math.max(-2, num(v, p.what))))) });
+const textureClass = (o: Texture): string => `${titled(o)}Texture`;
+/** Makes properties that only some of a type's kinds have */
+const ofKind = <T>(classOf: (o: T) => string) => (prop: Prop<T>): Prop<T> => {
+  const check = (o: T, name: string): void => {
+    if (!blenderHas(classOf(o), name)) throw missing(classOf(o), name);
   };
   return {
     get: (o, p) => {
@@ -125,6 +133,8 @@ const ofLight = (prop: Prop<Light>): Prop<Light> => {
     }
   };
 };
+const ofLight = ofKind(lightClass);
+const ofTexture = ofKind(textureClass);
 /** A property only text has, not other curves */
 const ofText = (prop: Prop<TextCurve>): Prop<Curve> => {
   const text = (o: Curve, name: string): TextCurve => {
@@ -492,9 +502,8 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
         return b.newWorld(name);
       case 'textures': {
         if (a[1] === undefined) throw new BpyError('TypeError', 'BlendDataTextures.new(): required parameter "type" not specified');
-        const type = enumOf(a[1], TEXTURES, 'type');
-        if (type !== 'CLOUDS') throw unsupported(`bpy.data.textures.new(type='${type}')`, "Use type='CLOUDS', or move the vertices yourself with mathutils.noise.");
-        return b.newTexture(name);
+        const type = textureType(a[1], 'type');
+        return Object.assign(b.newTexture(name), { type });
       }
       case 'collections':
         return b.newCollection(name);
@@ -1964,24 +1973,31 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
     } satisfies Struct<World>,
 
     Texture: {
-      type: () => 'CloudsTexture',
+      type: textureClass,
       props: {
         ...idProps,
-        type: always('CLOUDS'),
+        type: { get: (o) => o.type, set: (o, v) => (o.type = textureType(v, ASSIGN)) },
         noise_scale: float('noiseScale', 0.0001),
-        noise_depth: integer('noiseDepth', 0, 30),
-        noise_type: choice('noiseType', ['SOFT_NOISE', 'HARD_NOISE']),
         intensity: float('intensity', 0, 2),
         contrast: float('contrast', 0, 5),
-        noise_basis: onlyAs('CloudsTexture.noise_basis', 'BLENDER_ORIGINAL', 'Leave it as it is.'),
-        cloud_type: onlyAs('CloudsTexture.cloud_type', 'GRAYSCALE', 'Leave it as it is.'),
-        use_clamp: onlyAs('CloudsTexture.use_clamp', false, 'Leave it off.'),
-        use_color_ramp: onlyAs('CloudsTexture.use_color_ramp', false, 'Leave it off, and change strength and mid_level of the modifier.')
+        use_clamp: onlyAs('Texture.use_clamp', false, 'Leave it off.'),
+        use_color_ramp: onlyAs('Texture.use_color_ramp', false, 'Leave it off, and change strength and mid_level of the modifier.'),
+        noise_depth: ofTexture(integer('noiseDepth', 0, 30)),
+        noise_type: ofTexture(choice('noiseType', ['SOFT_NOISE', 'HARD_NOISE'])),
+        noise_basis: ofTexture(onlyAs('CloudsTexture.noise_basis', 'BLENDER_ORIGINAL', 'Leave it as it is.')),
+        cloud_type: ofTexture(onlyAs('CloudsTexture.cloud_type', 'GRAYSCALE', 'Leave it as it is.')),
+        weight_1: ofTexture(weight(0)),
+        weight_2: ofTexture(weight(1)),
+        weight_3: ofTexture(weight(2)),
+        weight_4: ofTexture(weight(3)),
+        noise_intensity: ofTexture(float('noiseIntensity', 0.01, 10)),
+        distance_metric: ofTexture(onlyAs('VoronoiTexture.distance_metric', 'DISTANCE', 'Leave it as it is.')),
+        color_mode: ofTexture(onlyAs('VoronoiTexture.color_mode', 'INTENSITY', 'Leave it as it is.'))
       },
       methods: {
         ...customProps,
         evaluate: (o, a, kw) => {
-          const v = f32(clouds(o, vec3(a[0] ?? kw.value, 'Texture.evaluate()')));
+          const v = f32(textureAt(o, vec3(a[0] ?? kw.value, 'Texture.evaluate()')));
           return s.math('Vector', [0, 0, 0, v]);
         },
         copy: (o) => s.id(copyInto(o, s.blend.newTexture(o.name)))

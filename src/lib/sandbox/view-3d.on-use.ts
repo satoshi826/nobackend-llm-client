@@ -9,7 +9,7 @@ import { daylight } from '../scene/atmosphere';
 import { EMPTY_SCENE, NODE_PATHS, type Vec3 } from '../scene/model';
 import type { Played } from '../scene/play';
 import { previewLook } from '../scene/preview-look';
-import { FINAL_SKY_WIDTH, litStudioPicture, skyPicture } from '../scene/sky';
+import { FINAL_SKY_WIDTH, litStudioPicture, skyPicture, type HdrPicture } from '../scene/sky';
 import { firstLight, litBy, underSky, type Viewing } from '../scene/view-light';
 import { denoiserFile, gltfEngineFile, pathtracerSource, playSource, view3dSource } from './carried';
 import { inspectPage } from './inspect';
@@ -169,7 +169,7 @@ export async function shotPictures(shots: Shots, ends: number): Promise<Drawn[]>
 }
 
 /** The page that draws a scene, and its files. plays: with its animation; more: what else it is told, given whether the path tracer draws it */
-async function scenePage(scene: Pick<Shots, 'path' | 'files' | 'width' | 'height'>, plays: boolean, more: (traces: boolean) => Record<string, unknown>): Promise<{ html: string; files: Record<string, string | Blob> }> {
+async function scenePage(scene: Pick<VideoScene, 'path' | 'files' | 'width' | 'height' | 'environment'>, plays: boolean, more: (traces: boolean) => Record<string, unknown>): Promise<{ html: string; files: Record<string, string | Blob> }> {
   const [view, traced, light] = await Promise.all([view3dSource(), tracerFiles(), sceneLight(scene, plays)]);
   const html = pageHtml({ model: scene.path, width: scene.width, height: scene.height, ...(traced ? { tracer: true } : {}), ...light.options, ...more(!!traced) });
   const files: Record<string, string | Blob> = Object.fromEntries(Object.entries(scene.files).map(([k, v]) => [k, new Blob([v.slice().buffer])]));
@@ -211,7 +211,10 @@ export async function h264Of({ width, height, fps, from, to }: Pick<VideoJob, 'w
 }
 
 /** What of a video's job draws it */
-export type VideoScene = Omit<VideoJob, 'title' | 'out'>;
+export type VideoScene = Omit<VideoJob, 'title' | 'out'> & {
+  /** The HDR picture that is its environment: the scene's file does not hold it */
+  environment?: HdrPicture;
+};
 
 /** Longer than any video takes: it ends when it is made, or stopped */
 const VIDEO_MS = 7 * 24 * 60 * 60 * 1000;
@@ -292,7 +295,7 @@ export function parseShots(text: string): Drawn[] | string {
 }
 
 /** The files of the environment's picture and of the scene as it was read, beside the view's own */
-const SKY_FILE = 'sky.f32';
+const SKY_FILE = 'sky';
 const STATE_FILE = 'scene-state.json';
 /** The procedural environment's width in texels: the scene editor's preview's */
 const SKY_WIDTH = 512;
@@ -320,29 +323,30 @@ export async function notPlayed(video: VideoScene): Promise<string[]> {
 /**
  * How the scene editor lights and finishes the scene (preview-look.ts), from the scene's own settings, as options and
  * files for the view: the look, the procedural environment's picture as the editor's final picture has it (raw 32-bit
- * floats), the sun to add where the scene has no sun of its own (one it has is a light the view reads with the
+ * floats; the HDR picture given for it, in half floats), the sun to add where the scene has no sun of its own (one it has is a light the view reads with the
  * scene), the angle the sun's disc spans for the path tracer (radians), and how far its render settings have the
  * path tracer go (samples, bounces); and the scene itself where the view is to play it (scene/play.ts), or to see it
  * through a lens that blurs
  */
-export async function sceneLight(shot: Pick<Shots, 'path' | 'files'>, plays = false): Promise<{ options: Record<string, unknown>; files: Record<string, Blob> }> {
+export async function sceneLight(shot: Pick<VideoScene, 'path' | 'files' | 'environment'>, plays = false): Promise<{ options: Record<string, unknown>; files: Record<string, Blob> }> {
   const { settings, objects, roots, materials, animation = EMPTY_SCENE.animation, fixed } = await readScene(shot);
   // What the scene does not set is as a new scene in the editor has it
-  const state: Played = { ...EMPTY_SCENE, ...settings, objects, roots, materials, animation, fixed };
+  const state = { ...EMPTY_SCENE, ...settings, objects, roots, materials, animation };
   const look = previewLook(state);
-  // An HDR picture the scene names is not read here: the scene is lit by its sun and lights alone
-  const sky = state.environment.type === 'image' ? null : skyPicture(state.environment, state.sun, FINAL_SKY_WIDTH);
+  // Without the HDR picture the scene names, it is lit by its sun and lights alone
+  const picture = state.environment.type === 'image' ? shot.environment : undefined;
+  const sky = picture ?? (state.environment.type === 'image' ? null : skyPicture(state.environment, state.sun, FINAL_SKY_WIDTH));
   const played = plays || state.camera.fStop > 0;
   return {
     options: {
       look: { ...look, sun: settings.sun ? null : look.sun },
-      ...(sky ? { sky: { file: SKY_FILE, width: sky.width, height: sky.height } } : {}),
+      ...(sky ? { sky: { file: SKY_FILE, width: sky.width, height: sky.height, half: !!picture } } : {}),
       sunAngle: (state.sun.angularDiameter * Math.PI) / 180,
       samples: state.render.samples,
       bounces: state.render.bounces,
       ...(played ? { state: STATE_FILE } : {})
     },
-    files: { ...(sky ? { [SKY_FILE]: new Blob([sky.data.slice().buffer]) } : {}), ...(played ? { [STATE_FILE]: new Blob([JSON.stringify(state)]) } : {}) }
+    files: { ...(sky ? { [SKY_FILE]: new Blob([sky.data.slice().buffer]) } : {}), ...(played ? { [STATE_FILE]: new Blob([JSON.stringify({ ...state, fixed, picture: !!picture } satisfies Played)]) } : {}) }
   };
 }
 

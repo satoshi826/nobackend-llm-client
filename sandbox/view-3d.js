@@ -549,9 +549,9 @@ async function orbit(o) {
 
 const TONE = { neutral: THREE.NeutralToneMapping, agx: THREE.AgXToneMapping, aces: THREE.ACESFilmicToneMapping };
 
-/** The environment's picture (raw linear floats, the bottom row first) as a texture; half: in half floats, which every GPU filters */
-function skyTexture(data, width, height, half = false) {
-  const sky = new THREE.DataTexture(half ? Uint16Array.from(data, THREE.DataUtils.toHalfFloat) : data, width, height, THREE.RGBAFormat, half ? THREE.HalfFloatType : THREE.FloatType);
+/** The environment's picture (raw linear floats, or half floats, the bottom row first) as a texture; half: made half floats, which every GPU filters */
+function skyTexture(data, width, height, half = data instanceof Uint16Array) {
+  const sky = new THREE.DataTexture(half && !(data instanceof Uint16Array) ? Uint16Array.from(data, THREE.DataUtils.toHalfFloat) : data, width, height, THREE.RGBAFormat, half ? THREE.HalfFloatType : THREE.FloatType);
   sky.mapping = THREE.EquirectangularReflectionMapping;
   sky.colorSpace = THREE.LinearSRGBColorSpace;
   sky.magFilter = sky.minFilter = THREE.LinearFilter;
@@ -660,8 +660,8 @@ async function sceneOf(o, shots) {
   renderer.setPixelRatio(1);
   renderer.setSize(width, height);
   const scene = new THREE.Scene();
-  // The procedural environment's picture is one of the site's files
-  let room = o.sky ? skyTexture(new Float32Array(await (await fetch('/' + o.sky.file)).arrayBuffer()), o.sky.width, o.sky.height) : null;
+  // The environment's picture is one of the site's files
+  let room = o.sky ? skyTexture(new (o.sky.half ? Uint16Array : Float32Array)(await (await fetch('/' + o.sky.file)).arrayBuffer()), o.sky.width, o.sky.height) : null;
   finish(renderer, scene, o.look, room);
   if (o.look?.sun) {
     const { color, intensity, direction } = o.look.sun;

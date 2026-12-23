@@ -81,8 +81,8 @@ let pixelMs: number | undefined;
 const TRACED_MS = 1.5e-3;
 const RASTERIZED_MS = 1e-4;
 
-/** A video of a scene the user asks for: its size, and its frames */
-type AskedVideo = Pick<VideoScene, 'width' | 'height' | 'fps' | 'from' | 'to'>;
+/** A video of a scene the user asks for: its size, its frames, and what the scene's file does not hold */
+type AskedVideo = Pick<VideoScene, 'width' | 'height' | 'fps' | 'from' | 'to' | 'environment'>;
 
 /** What a video asked for in the editor comes to in this browser */
 export async function videoHere(v: AskedVideo): Promise<{ encodes: boolean; traced: boolean; ms: number }> {

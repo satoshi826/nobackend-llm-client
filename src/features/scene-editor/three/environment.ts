@@ -5,12 +5,20 @@ import { DataTexture, EquirectangularReflectionMapping, FloatType, HalfFloatType
 import { DataUtils } from 'three';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import type { SceneState } from '../../../lib/scene/model';
-import { FINAL_SKY_WIDTH, skyPicture, type SkyPicture } from '../../../lib/scene/sky';
+import { FINAL_SKY_WIDTH, skyPicture, type HdrPicture, type SkyPicture } from '../../../lib/scene/sky';
 
 /** An HDR picture loaded for the environment, by its file name */
 export interface EnvironmentImage {
   name: string;
   texture: DataTexture;
+}
+
+/** The picture itself, for who draws the scene elsewhere (its rows are from the top here) */
+export function pictureOf({ texture: { image } }: EnvironmentImage): HdrPicture {
+  const { width, height, data: rows } = image;
+  const data = new Uint16Array(width * height * 4);
+  for (let y = 0; y < height; y++) data.set(rows?.subarray(y * width * 4, (y + 1) * width * 4) ?? [], (height - 1 - y) * width * 4);
+  return { width, height, data };
 }
 
 /** What a way of drawing needs of the environment */

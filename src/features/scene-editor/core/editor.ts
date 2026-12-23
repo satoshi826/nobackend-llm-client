@@ -6,6 +6,7 @@ import type { ComponentType } from 'preact';
 import type { Object3D, PerspectiveCamera } from 'three';
 import type { IconName } from '../../../components/ui';
 import type { TrackTarget } from '../../../lib/scene/model';
+import type { HdrPicture } from '../../../lib/scene/sky';
 import type { FinalRenderer } from '../render';
 import type { EditorStore } from '../store';
 import { keyOf, type KeyPress } from './keys';
@@ -145,6 +146,8 @@ export interface SceneVideo {
   fps: number;
   from: number;
   to: number;
+  /** The HDR picture that is its environment, which a GLB does not hold */
+  environment?: HdrPicture;
 }
 
 /** What the page that holds the editor gives it */

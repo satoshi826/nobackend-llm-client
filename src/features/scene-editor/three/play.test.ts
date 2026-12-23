@@ -74,7 +74,7 @@ it('has every value at every moment as the editor shows it: materials, lights, t
   const state: SceneState = { ...EMPTY_SCENE, ...read.settings, objects: read.objects, roots: read.roots, materials: read.materials, animation: read.animation ?? EMPTY_SCENE.animation };
   const gltf = await new GLTFLoader().register(mainSceneAlone).parseAsync(bytes.slice().buffer, '');
   const scene = new Scene().add(gltf.scene);
-  const at = player(gltf, scene, { ...state, fixed: read.fixed }, undefined);
+  const at = player(gltf, scene, { ...state, fixed: read.fixed, picture: false }, undefined);
   const nodeOf = (id: string) => {
     let found: Object3D | undefined;
     gltf.scene.traverse((o) => (found ??= `n${gltf.parser.associations.get(o)?.nodes}` === id.slice(id.lastIndexOf('/') + 1) ? o : undefined));

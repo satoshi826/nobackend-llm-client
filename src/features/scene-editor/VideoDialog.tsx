@@ -7,6 +7,7 @@ import { NumberField } from '../../components/ui/dense';
 import { formatList, formatNumber } from '../../lib/i18n';
 import type { AnimationState, SceneState } from '../../lib/scene/model';
 import type { Editor, EditorHost, SceneVideo } from './core/editor';
+import { pictureOf } from './three/environment';
 import { t } from './texts';
 
 type Video = NonNullable<EditorHost['video']>;
@@ -24,10 +25,10 @@ export function sizeAt({ width, height }: { width: number; height: number }, sho
   return { width: even(width), height: even(height) };
 }
 
-/** What of the scene as the editor plays it a video goes without: the blur too where the path tracer does not draw it */
-export function leftOut({ animation, camera, environment }: SceneState, traced: boolean): ('blur' | 'hdr')[] {
+/** What of the scene as the editor plays it a video goes without. traced: whether the path tracer draws it; picture: whether the HDR picture its environment names is loaded */
+export function leftOut({ animation, camera, environment }: SceneState, { traced, picture }: { traced: boolean; picture: boolean }): ('blur' | 'hdr')[] {
   const blurs = camera.fStop > 0 || activeClip(animation)?.tracks.some((x) => 'camera' in x.target && x.target.camera === 'fStop');
-  return [...(blurs && !traced ? (['blur'] as const) : []), ...(environment.type === 'image' ? (['hdr'] as const) : [])];
+  return [...(blurs && !traced ? (['blur'] as const) : []), ...(environment.type === 'image' && !picture ? (['hdr'] as const) : [])];
 }
 
 export function VideoDialog({ editor, video, onClose }: { editor: Editor; video: Video; onClose: () => void }) {
@@ -79,13 +80,14 @@ function Choices({ editor: { store }, video, length, onClose }: { editor: Editor
     };
   }, [video, width, height, fps, from, to]);
 
+  const image = scene.environment.type === 'image' ? store.environmentImage.value : null;
   const start = async () => {
     setStarting(true);
     setFailed(null);
     try {
       const glb = await store.saveClip();
       if (glb) {
-        await video.start(glb, { width, height, fps, from, to } satisfies SceneVideo);
+        await video.start(glb, { width, height, fps, from, to, ...(image ? { environment: pictureOf(image) } : {}) } satisfies SceneVideo);
         return onClose();
       }
       setFailed(store.error.value?.message ?? '');
@@ -96,7 +98,7 @@ function Choices({ editor: { store }, video, length, onClose }: { editor: Editor
   };
 
   const seconds = (frames: number) => formatNumber(frames / fps, { maximumFractionDigits: 1 });
-  const lost = here ? leftOut(scene, here.traced) : [];
+  const lost = here ? leftOut(scene, { traced: here.traced, picture: !!image }) : [];
   const row = 'flex min-h-9 flex-wrap items-center justify-between gap-x-4 gap-y-1';
   return (
     <div class="space-y-4 text-sm">

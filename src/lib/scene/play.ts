@@ -12,7 +12,10 @@ import { FINAL_SKY_WIDTH, skyPicture, type SkyPicture } from './sky';
 import { applyMaterial, applyObject, focusedOn, mainSceneAlone, placeCamera, toPhysical, turnTo, unlit } from './three-values';
 
 /** The scene as gltf.ts read it from the file, and the nodes that are its camera and its sun */
-export type Played = SceneState & Pick<ReadModel, 'fixed'>;
+export interface Played extends SceneState, Pick<ReadModel, 'fixed'> {
+  /** Whether the HDR picture its environment names is there: it brings its own sun, and the scene's is dark */
+  picture: boolean;
+}
 
 export { mainSceneAlone };
 
@@ -98,7 +101,7 @@ export function player(gltf: GLTF, scene: Object3D, state: Played, clip: string 
   const materials = dressed(gltf, new Set(targets.flatMap((t) => ('material' in t ? [t.material] : []))));
   const flies = targets.some((t) => 'camera' in t && (t.camera === 'position' || t.camera === 'target'));
   const sun = objects.get(state.fixed.sun);
-  const sunlit = targets.some((t) => 'sun' in t);
+  const sunlit = targets.some((t) => 'sun' in t) || state.picture;
 
   /** All that a moment's light and surfaces come from: the same, the same scene to the path tracer */
   const seen = (s: SceneState): string => {
@@ -129,7 +132,7 @@ export function player(gltf: GLTF, scene: Object3D, state: Played, clip: string 
       for (const part of objects.partsOf(sun))
         if (part instanceof Light) {
           part.color.setRGB(...now.sun.color);
-          part.intensity = now.sun.intensity;
+          part.intensity = state.picture ? 0 : now.sun.intensity;
         }
     }
     const camera = objects.get(state.fixed.camera);

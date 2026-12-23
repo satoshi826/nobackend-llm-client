@@ -26,8 +26,8 @@ describe("render's light and how far its path tracer goes", () => {
     const low = { azimuth: 0, elevation: 5, angularDiameter: 0.53, intensity: 3, color: [1, 1, 1] };
     expect((await shot({ sun: low })).options.look).toMatchObject({ exposure: 2 });
     expect((await shot({ sun: low, render: { exposure: 0 } })).options.look).toMatchObject({ exposure: 1 });
-    expect(plain.options.sky).toEqual({ file: 'sky.f32', width: FINAL_SKY_WIDTH, height: FINAL_SKY_WIDTH / 2 });
-    expect(plain.files['sky.f32']?.size).toBe(FINAL_SKY_WIDTH * (FINAL_SKY_WIDTH / 2) * 4 * 4);
+    expect(plain.options.sky).toEqual({ file: 'sky', width: FINAL_SKY_WIDTH, height: FINAL_SKY_WIDTH / 2, half: false });
+    expect(plain.files['sky']?.size).toBe(FINAL_SKY_WIDTH * (FINAL_SKY_WIDTH / 2) * 4 * 4);
     expect(plain.options).toMatchObject({ samples: EMPTY_SCENE.render.samples, bounces: EMPTY_SCENE.render.bounces, sunAngle: (EMPTY_SCENE.sun.angularDiameter * Math.PI) / 180 });
   });
 
@@ -41,5 +41,15 @@ describe("render's light and how far its path tracer goes", () => {
     expect(set.options.look).toMatchObject({ toneMapping: 'agx', exposure: 0.5, background: { color: [0.1, 0.2, 0.3] }, sun: null });
     expect(set.options).toMatchObject({ samples: 64, bounces: 6 });
     expect(set.options).not.toEqual((await shot({})).options);
+  });
+
+  it('has the HDR picture given with the scene as its environment, and no sun beside it', async () => {
+    const files = { 'scene.glb': await scene({ environment: { type: 'image', image: 'room.hdr', intensity: 2, rotation: 90 } }) };
+    const environment = { width: 2, height: 1, data: new Uint16Array(8).fill(0x3c00) };
+    const lit = await sceneLight({ path: 'scene.glb', files, environment }, true);
+    expect(lit.options).toMatchObject({ sky: { file: 'sky', width: 2, height: 1, half: true }, look: { environmentIntensity: 2, environmentRotation: Math.PI / 2, sun: null } });
+    expect(lit.files.sky?.size).toBe(16);
+    expect(JSON.parse((await lit.files['scene-state.json']?.text()) ?? '')).toMatchObject({ picture: true });
+    expect((await sceneLight({ path: 'scene.glb', files })).options).not.toHaveProperty('sky');
   });
 });

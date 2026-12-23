@@ -12,6 +12,11 @@ export interface SkyPicture {
   data: Float32Array;
 }
 
+/** An HDR picture that is the environment, as SkyPicture but in half floats: it is large, and read as such */
+export interface HdrPicture extends Omit<SkyPicture, 'data'> {
+  data: Uint16Array;
+}
+
 const smooth = (a: number, b: number, x: number): number => {
   const t = Math.min(Math.max((x - a) / (b - a), 0), 1);
   return t * t * (3 - 2 * t);

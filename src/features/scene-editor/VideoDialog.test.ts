@@ -13,13 +13,15 @@ describe('sizeAt', () => {
 describe('leftOut', () => {
   const lens = (camera: Partial<SceneState['camera']>, clips: SceneState['animation']['clips'] = []): SceneState => ({ ...EMPTY_SCENE, camera: { ...EMPTY_SCENE.camera, ...camera }, animation: { ...EMPTY_SCENE.animation, clips } });
 
-  it('names the blur of a lens, still or animated, where the path tracer does not draw it, and an HDR picture', () => {
+  it('names the blur of a lens, still or animated, where the path tracer does not draw it, and an HDR picture that is not there', () => {
     const opening = lens({}, [{ name: 'A', length: 1, tracks: [{ target: { camera: 'fStop' }, keys: [] }], others: [] }]);
     for (const scene of [lens({ fStop: 2.8 }), opening]) {
-      expect(leftOut(scene, false)).toEqual(['blur']);
-      expect(leftOut(scene, true)).toEqual([]);
+      expect(leftOut(scene, { traced: false, picture: false })).toEqual(['blur']);
+      expect(leftOut(scene, { traced: true, picture: false })).toEqual([]);
     }
-    expect(leftOut(lens({}), false)).toEqual([]);
-    expect(leftOut({ ...EMPTY_SCENE, environment: { ...EMPTY_SCENE.environment, type: 'image' } }, true)).toEqual(['hdr']);
+    expect(leftOut(lens({}), { traced: false, picture: false })).toEqual([]);
+    const room: SceneState = { ...EMPTY_SCENE, environment: { ...EMPTY_SCENE.environment, type: 'image' } };
+    expect(leftOut(room, { traced: true, picture: false })).toEqual(['hdr']);
+    expect(leftOut(room, { traced: true, picture: true })).toEqual([]);
   });
 });

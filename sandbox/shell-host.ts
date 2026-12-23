@@ -19,6 +19,7 @@ import { pythonCommands, type PythonHost } from './python-command';
 import { blenderCommand } from './blender-command';
 import { loadSqlite } from './sqlite-engine';
 import {
+  codeKey,
   parseHostAnswer,
   type CodeLanguage,
   type CodeScript,
@@ -87,18 +88,16 @@ export async function runJob(job: ShellJob, port: MessagePort, page?: PageLink, 
     const sqlite = sqliteCommand(() => (sql ??= sqliteFiles().then(loadSqlite)));
     let gltfEngine: Promise<GltfEngine> | undefined;
     const gltf = gltfCommand(() => (gltfEngine ??= gltfFile().then(loadGltfEngine)));
-    const code = job.languages.length ? codeCommands(job.languages, { mode: job.code, record: (s) => scripts.push(s), first: ['/user', ...job.scratch] }, page, pyodide) : [];
+    const code = job.languages.length ? codeCommands(job.languages, { mode: job.code, record: (s) => scripts.push(s), mayRun: (s) => !job.shown || job.shown.some((k) => k === codeKey(s)), first: ['/user', ...job.scratch] }, page, pyodide) : [];
     let reachesWeb = false;
     const curl = job.curl ? [curlCommand({ mode: job.code, reached: () => (reachesWeb = true), ...(page?.fetch ? { fetch: page.fetch } : {}) })] : [];
     const starts: VideoJob[] = [];
     const stops: number[] = [];
     const tasks = job.tasks ? taskCommands(job.tasks, starts, (n) => stops.push(n)) : [];
     const shell = makeShell({ commands: [...COMMANDS, sqlite, gltf, renderCommand(draw, job.sees, job.tasks && ((v) => starts.push(v))), ...tasks, rsvgCommand(page && ((p) => page.post({ svg: true }, [p])), job.sees), ...code, ...curl], missing: (name) => missing.get(name), limits: job.limits });
-    /** A script file runs as its lines typed here would: planned, then shown with what asks. One the plan did not run is not */
+    /** A script file runs as its lines typed here would, and is shown with what they ask for */
     const onScript = (argv: string[], path: string, text: string) => {
-      if (job.planned && !job.planned.includes(text)) return 'not run: what it does was not known when this line was checked, before its python3, node and curl ran. Run it in a line of its own after this one';
       if (!scripts.some((s) => s.kind === 'shell' && s.path === path && s.text === text)) scripts.push({ argv, kind: 'shell', path, text });
-      return undefined;
     };
     const r = await shell.run(job.line, { fs, cwd: job.cwd, env: job.env, tty: job.tty, signal, onScript });
     return { ...r, changes: fs.changes(), scripts, starts, stops, ...(reachesWeb ? { reachesWeb: true as const } : {}) };

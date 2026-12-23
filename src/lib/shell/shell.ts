@@ -517,8 +517,8 @@ class Run {
       if (!errno(e)) throw e;
       return refuse(`${given}: ${strerror(e)}`, errno(e) === 'ENOENT' ? 127 : 126);
     }
-    const refused = this.o.onScript?.([name, ...args], path, script);
-    return refused ? refuse(`${given}: ${refused}`, 126) : this.script(script, sub, io, true);
+    this.o.onScript?.([name, ...args], path, script);
+    return this.script(script, sub, io, true);
   }
 
   /**

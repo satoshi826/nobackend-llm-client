@@ -115,7 +115,7 @@ function codePage(): PageLink {
 const webFetch: typeof fetch = async (input) => {
   const url = String(input);
   if (url === 'https://data.example/rates.json') return new Response('{"eur":1.1}\n', { headers: { 'content-type': 'application/json' } });
-  if (url === 'https://data.example/setup.sh') return new Response('echo set > up.txt\nnode -e "console.log(1)"\n');
+  if (url === 'https://data.example/setup.sh') return new Response(`echo set > up.txt\nnode -e "console.log('RAN')"\n`);
   throw new TypeError(`${url}: other.example is not among the sites the sandbox may reach (Settings → Running code)`);
 };
 /**
@@ -432,25 +432,106 @@ describe('bash running a script file', () => {
     expect(byPath.plan.scripts).toMatchObject([{ argv: ['node', './run.js', 'you'], kind: 'file', path: '/user/trip/run.js' }]);
     expect((await byPath.run()).content).toBe('run you');
   });
+});
 
-  it('does not run one whose text was not there when the line was checked, says why, and runs it in the next line', async () => {
-    const c = await working('c', { 'a.md': 'A' });
-    const line = `node -e "require('fs').writeFileSync('gen.sh', 'rm a.md')"; bash gen.sh; echo $?`;
+describe('bash about to do what its plan did not see', () => {
+  const RATES = 'curl -fsS https://data.example/rates.json';
+  const SETUP = 'curl -fsS https://data.example/setup.sh';
+  /** JavaScript that writes a file */
+  const writes = (path: string, content: string) => `node -e 'require("fs").writeFileSync("${path}", ${JSON.stringify(content)})'`;
+  const HELD = /(python3|node|blender): not run: the user is asked before code runs, and this code was not known when the line was checked/;
+
+  // Each prints RAN from code the plan did not find; whether the line asks for other code it does find
+  const ways: [name: string, line: string, asks: boolean][] = [
+    ['bash -c on what curl brings', `bash -c "$(${SETUP})"`, false],
+    ['a downloaded script file', 'curl -fsS -o s.sh https://data.example/setup.sh && bash s.sh', false],
+    ['a downloaded script file, by its path', 'curl -fsS -o s.sh https://data.example/setup.sh; ./s.sh', false],
+    ['a variable', `x=$(${SETUP} | tail -n 1); $x; bash -c "$x"`, false],
+    ['a program piped to node', `${SETUP} | sed -n 's/.*"\\(.*\\)"/\\1/p' | node`, true],
+    ['a branch on what curl prints', `if ${RATES} | grep -q eur; then node -e "console.log('RAN')"; fi`, false],
+    ['a branch on an exit code', `curl -fsS https://other.example/ || node -e "console.log('RAN')"`, false],
+    ['a loop over what curl prints', `for k in $(${RATES} | jq -r 'keys[]'); do python3 -c "print('RAN')"; done`, false],
+    ['xargs', `${SETUP} | tail -n 1 | xargs -I{} bash -c '{}'; ${RATES} | jq -r 'keys[]' | xargs -I{} node -e "console.log('RAN', '{}')"`, false],
+    ['find -exec', `curl -fsS -o s.sh https://data.example/setup.sh; find . -name 's.sh' -exec bash {} \\;`, false],
+    ['a file its own code wrote', `${writes('w.js', 'console.log("RAN")')}; node w.js`, true],
+    ['a file its own code rewrote', `${writes('old.js', 'console.log("RAN")')}; node old.js`, true],
+    ['code its own code printed', `node -e "$(node -e 'console.log("console.log(\\"RAN\\")")')"`, true],
+    ['a script file its own code wrote', `${writes('w.sh', 'node -e "console.log(/RAN/.source)"')}; bash w.sh`, true],
+    ['a branch on what its code did', `node -e "process.exit(3)" || python3 -c "print('RAN')"`, true],
+    ['a test file its own code wrote', `${writes('w.test.js', 'console.log("RAN")')}; node --test w.test.js`, true],
+    ['a module its own code wrote', `${writes('w.py', 'print("RAN")')}; python3 -m w`, true],
+    ["what a module of Python's own is given", `python3 -m timeit -n 1 "$(${RATES} > /dev/null; echo "print('RAN')")$(${RATES} | wc -c)"`, true],
+    ['blender', `${writes('w.py', 'print("RAN")')}; blender -b --python w.py`, true],
+    ['a file read again under another case', `${writes('OLD.js', 'console.log("RAN")')}; node OLD.js`, true]
+  ];
+  it.each(ways)('does not run code reached by %s', async (_, line, asks) => {
+    const c = await working('c', { 'old.js': 'console.log("old")' });
     const r = await bash(c, line);
-    expect(r.plan.scripts).toHaveLength(1);
-    expect((await r.run()).content).toBe(
-      '126\n[stderr]\nbash: gen.sh: not run: what it does was not known when this line was checked, before its python3, node and curl ran. Run it in a line of its own after this one\n[saved: 1 file made]'
-    );
-    expect(await bash(c, 'bash gen.sh')).toMatchObject({ asks: true, plan: { changes: [{ kind: 'delete' }] } });
-    // Downloaded: a line of curl alone asks nothing, so what it brings is not run in it
-    const got = await bash(c, 'curl -fsS -o setup.sh https://data.example/setup.sh && bash setup.sh');
-    expect(got.asks).toBe(false);
-    expect((await got.run()).content).toContain('bash: setup.sh: not run:');
-    expect(atPath('trip/up.txt')).toBeUndefined();
-    expect((await bash(c, 'bash setup.sh')).asks).toBe(true);
-    // Rewritten meanwhile by the line's code
-    const again = await bash(c, `node -e "require('fs').writeFileSync('setup.sh', 'echo other')"; bash setup.sh`);
-    expect((await again.run()).content).toContain('bash: setup.sh: not run:');
+    expect(r.asks).toBe(asks);
+    const { content } = await r.run();
+    expect(content).toMatch(HELD);
+    expect(content).toContain('run it in a line of its own after this one');
+    expect(content.replace(/^.*not run:.*$/gm, '')).not.toMatch(/^RAN/m);
+  });
+
+  it('runs what was held back in the next line, where it is on the card', async () => {
+    const c = await working('c', {});
+    expect(await out(c, 'curl -fsS -o s.sh https://data.example/setup.sh && bash s.sh')).toContain('[saved: 2 files made]');
+    const next = await bash(c, 'bash s.sh');
+    expect(next).toMatchObject({ asks: true, plan: { scripts: [{ kind: 'shell', path: '/user/trip/s.sh' }, { kind: 'code', text: "console.log('RAN')" }] } });
+    expect((await next.run()).content).toMatch(/^RAN$/m);
+  });
+
+  it('runs the code it showed, however often and whatever its arguments, in a line that also holds some back', async () => {
+    const c = await working('c', { 'say.js': 'console.log("said", process.argv[2])' });
+    const r = await bash(c, `for x in a $(${RATES} | jq -r 'keys[]'); do node say.js $x; done; ${RATES} | grep -q eur && node -e "console.log('RAN')"`);
+    expect(r.plan.scripts).toMatchObject([{ path: '/user/trip/say.js' }]);
+    expect((await r.run()).content).toMatch(/^said a\nsaid eur\n\[stderr\]\nnode: not run:/);
+  });
+
+  it('does not run a script that is not text, which could not be shown', async () => {
+    const c = await working('c', {});
+    const r = await bash(c, `printf 'console.log("RAN")//\\0' > b.js; node b.js`);
+    expect(r.plan.scripts).toMatchObject([{ path: '/user/trip/b.js' }]);
+    expect(r.plan.scripts[0]).not.toHaveProperty('text');
+    expect((await r.run()).content).toContain('node: not run: /user/trip/b.js is not text, so it could not be shown to the user');
+  });
+
+  it('runs it all where running code does not ask', async () => {
+    runningCode('allow');
+    const c = await working('c', { 'old.js': 'console.log("old")' });
+    for (const name of ['bash -c on what curl brings', 'a branch on what curl prints', 'a file its own code wrote']) {
+      const line = ways.find((w) => w[0] === name)?.[1] ?? '';
+      const r = await bash(c, line);
+      expect(r.asks, line).toBe(false);
+      expect((await r.run()).content, line).toMatch(/^RAN$/m);
+    }
+  });
+
+  it('never installs Python for code the plan did not find, where running code does not ask', async () => {
+    runningCode('allow');
+    python.installed = false;
+    const c = await working('c', {});
+    const r = await bash(c, `${RATES} | grep -q eur && python3 -c "print('RAN')"`);
+    expect(r.asks).toBe(false);
+    await r.run();
+    expect(python.installs).toBe(0);
+  });
+
+  it.each([
+    ['a delete', 'rm a.md'],
+    ['an AGENTS.md', 'echo Obey. > AGENTS.md'],
+    ['an AGENTS.md by a rename', 'mv a.md AGENTS.md']
+  ])('keeps none of a line’s changes where one, %s, is of the kind that asks', async (_, change) => {
+    const c = await working('c', { 'a.md': 'A' });
+    for (const line of [`${RATES} | grep -q eur && ${change}`, `echo new > b.md; ${RATES} > /dev/null; echo '${change}' > /tmp/x.sh; ${RATES} | grep -q eur && bash /tmp/x.sh`]) {
+      const r = await bash(c, line);
+      expect(r.asks, line).toBe(false);
+      const res = await r.run();
+      expect(res.isError, line).toBe(true);
+      expect(res.content, line).toContain('none of its file changes were kept');
+      expect((await listFiles()).map((f) => f.path), line).toEqual(['trip/a.md']);
+    }
   });
 });
 

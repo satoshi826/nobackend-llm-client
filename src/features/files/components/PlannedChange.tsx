@@ -72,19 +72,16 @@ export function FileChange({ c }: { c: PlannedChange }) {
 
 const isNode = (s: CodeScript) => s.argv[0] === 'node';
 /**
- * What a python3 or node command runs, named: its file, the code given with -c or -e, the script on stdin, or a module
- * of Python's own
+ * What a python3, node or blender command runs, named: its file, the code given with -c or -e, the script on stdin, or
+ * a module of Python's own; blender with no script, by its command
  */
-const scriptName = (s: CodeScript) =>
-  s.kind === 'code'
-    ? t('shell.codeGiven', { flag: isNode(s) ? 'node -e' : `${s.argv[0]} -c` })
-    : s.kind === 'stdin'
-      ? t('shell.stdin', { command: s.argv[0] ?? '' })
-      : s.text === undefined
-        ? s.path
-          ? t('shell.noText', { path: s.path })
-          : t('shell.module', { name: s.argv.join(' ') })
-        : (s.path ?? '');
+function scriptName(s: CodeScript): string {
+  const [command = ''] = s.argv;
+  if (s.kind === 'code') return s.text ? t('shell.codeGiven', { flag: isNode(s) ? 'node -e' : command === 'blender' ? 'blender --python-expr' : `${command} -c` }) : s.argv.join(' ');
+  if (s.kind === 'stdin') return t('shell.stdin', { command });
+  if (s.text !== undefined) return s.path ?? '';
+  return s.path ? t('shell.noText', { path: s.path }) : t('shell.module', { name: s.argv.join(' ') });
+}
 
 /**
  * On bash's approval card: every change its command line makes, each as the file tools show one, and the scripts its
@@ -105,7 +102,7 @@ function ShellChanges({ plan: { command, changes, scripts, installsPython } }: {
             <div key={i}>
               <div class={s.path && s.text !== undefined ? 'font-mono break-all text-muted' : 'break-all text-muted'}>{scriptName(s)}</div>
               {/* A long script scrolls within its own height, reached by the keyboard too */}
-              {s.text !== undefined && (
+              {!!s.text && (
                 <div class="mt-1 max-h-80 overflow-auto rounded-lg bg-sunken" tabIndex={0} role="region" aria-label={scriptName(s)}>
                   <Code class="m-0 p-2 font-mono leading-5 whitespace-pre-wrap text-ink" text={s.text} lang={s.kind === 'shell' ? 'sh' : isNode(s) ? 'js' : 'py'} />
                 </div>

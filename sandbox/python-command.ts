@@ -4,7 +4,7 @@
 // limits of their own and do not count against the line's.
 import type { Command, CommandContext } from '../src/lib/shell/types';
 import { resolvePath } from '../src/lib/shell/args';
-import { applyEdits, gather, printedSoFar, stdinOf, textOf, type CodeHost } from './code-command';
+import { applyEdits, printedSoFar, shownText, stdinOf, toRun, type CodeHost, type Given } from './code-command';
 import { parsePythonArgs, PYTHON_USAGE, type PythonArgs } from './python-args';
 import { parsePyResult, type PyResult, type PyRun } from './python-runner';
 import { isRecord, isStrings } from '../src/lib/parse';
@@ -47,9 +47,8 @@ async function python(ctx: CommandContext, host: PythonHost): Promise<number> {
   const stdin = await stdinOf(ctx);
   if (!stdin) return 1;
   const script = a.kind === 'file' ? resolvePath(ctx.cwd, a.path) : a.kind === 'module' ? await moduleFile(ctx, a.module) : undefined;
-  const text = a.kind === 'code' ? a.code : a.kind === 'stdin' ? textOf(stdin) : script ? await ctx.fs.read(script).then(textOf, () => undefined) : undefined;
-  host.record({ argv: ctx.argv, kind: a.kind, ...(script ? { path: script } : {}), ...(text !== undefined ? { text } : {}) });
-  if (host.mode === 'dry') return 0;
+  const given = await toRun(ctx, host, [{ argv: ctx.argv, kind: a.kind, ...(script ? { path: script } : a.kind === 'code' ? { text: a.code } : a.kind === 'stdin' ? shownText(stdin) : {}) }]);
+  if (typeof given === 'number') return given;
   if (a.kind === 'file') {
     const st = script === undefined ? null : await ctx.fs.stat(script).catch(() => null);
     if (st?.kind !== 'file') {
@@ -57,7 +56,7 @@ async function python(ctx: CommandContext, host: PythonHost): Promise<number> {
       return 2;
     }
   }
-  return runIt(ctx, host, a, script, stdin);
+  return runIt(ctx, host, a, given, stdin);
 }
 
 /** A module's file in the folder python3 starts in (-m NAME runs it), when it has one */
@@ -67,9 +66,7 @@ async function moduleFile(ctx: CommandContext, module: string): Promise<string |
   return undefined;
 }
 
-async function runIt(ctx: CommandContext, host: PythonHost, a: Extract<PythonArgs, { args: string[] }>, script: string | undefined, stdin: Uint8Array): Promise<number> {
-  const given = await gather(ctx, host.first, script);
-  if (!given) return 1;
+async function runIt(ctx: CommandContext, host: PythonHost, a: Extract<PythonArgs, { args: string[] }>, given: Given, stdin: Uint8Array): Promise<number> {
   const env = Object.fromEntries(ctx.env);
   const run: PyRun = {
     main: a.kind === 'code' ? { kind: 'code', code: a.code, filename: '<string>' } : a.kind === 'stdin' ? { kind: 'code', code: new TextDecoder().decode(stdin), filename: '<stdin>' } : a.kind === 'file' ? { kind: 'file', path: resolvePath(ctx.cwd, a.path) } : { kind: 'module', module: a.module },

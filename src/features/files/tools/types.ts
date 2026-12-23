@@ -156,8 +156,8 @@ export type PlannedChange =
 export interface ShellOptions {
   missing: Record<string, string>;
   code: ShellJob['code'];
-  /** The texts of the script files its plan ran (ShellJob.planned) */
-  planned?: string[];
+  /** The code its plan showed, where the user is asked about code: no other runs (ShellJob.shown) */
+  shown?: string[];
   languages: CodeLanguage[];
   curl: boolean;
   sees: boolean;

@@ -16,6 +16,8 @@ export interface CodeHost {
   mode: 'dry' | 'run';
   /** What a command was given to run (every mode) */
   record(s: CodeScript): void;
+  /** Whether it may run: the user was shown it, or is not asked about code */
+  mayRun(s: CodeScript): boolean;
   /** Folders whose files the run gets in full first (the working folder's, /tmp); the rest as they fit */
   first: string[];
 }
@@ -29,6 +31,11 @@ export const textOf = (b: Uint8Array) => {
     return undefined;
   }
 };
+/** Code's bytes as the user is shown them: Latin-1 where they are not UTF-8; none where they hold a NUL, as a compiled file */
+export function shownText(b: Uint8Array | undefined): Pick<CodeScript, 'text'> {
+  if (!b || b.includes(0)) return {};
+  return { text: textOf(b) ?? Array.from(b, (c) => String.fromCharCode(c)).join('') };
+}
 const isUnder = (path: string, dir: string) => path === dir || path.startsWith(dir === '/' ? '/' : `${dir}/`);
 
 /** The command's standard input, whole; undefined (said on stderr) when it is larger than a command may read */
@@ -50,11 +57,11 @@ export interface Given {
 }
 
 /**
- * The files a run gets: those under `first` (and the script) first, then the rest, each part smallest first, as many as
+ * The files a run gets: its scripts first, then those under `first`, then the rest, each part smallest first, as many as
  * one line may read (the first read refused stops it: what is left is larger), what was left out named on stderr; or
  * undefined when a file could not be read (said on stderr)
  */
-export async function gather(ctx: CommandContext, first: string[], script: string | undefined): Promise<Given | undefined> {
+async function gather(ctx: CommandContext, first: string[], scripts: string[]): Promise<Given | undefined> {
   const found: { path: string; stat: ShellStat }[] = [];
   const dirs: string[] = [];
   const walk = async (dir: string) => {
@@ -66,7 +73,7 @@ export async function gather(ctx: CommandContext, first: string[], script: strin
     }
   };
   await walk('/');
-  const rank = (path: string) => (path === script ? 0 : first.some((d) => isUnder(path, d)) ? 1 : 2);
+  const rank = (path: string) => (scripts.includes(path) ? 0 : first.some((d) => isUnder(path, d)) ? 1 : 2);
   found.sort((x, y) => rank(x.path) - rank(y.path) || x.stat.size - y.stat.size || (x.path < y.path ? -1 : 1));
   const files: Record<string, Uint8Array> = {};
   const left: string[] = [];
@@ -87,6 +94,38 @@ export async function gather(ctx: CommandContext, first: string[], script: strin
   }
   if (left.length) await ctx.stderr.write(`${ctx.argv[0]}: not given to it, past what one command line may read: ${left.slice(0, NAMED).join(', ')}${left.length > NAMED ? ` and ${left.length - NAMED} more` : ''}\n`);
   return { files, dirs: dirs.filter((d) => d !== '/'), roots: dirs.filter((d) => d !== '/' && d.lastIndexOf('/') === 0) };
+}
+
+/**
+ * What a command that runs code gets to run its scripts on, or its exit code when it does not run: in a 'dry' job, and
+ * in a 'run' job where the user, who is asked before code runs, was not shown one of them (what the line's own code and
+ * curl made, or a branch taken only for what they did). Every command that runs code comes through here, and what is
+ * checked is what runs: a file's bytes are those the run is given. A script that is not there is the command's to tell
+ */
+export async function toRun(ctx: CommandContext, host: CodeHost, scripts: CodeScript[]): Promise<Given | number> {
+  const bytes = (path: string) => ctx.fs.read(path).catch(() => undefined);
+  if (host.mode === 'dry') {
+    for (const s of scripts) host.record(s.path === undefined ? s : { ...s, ...shownText(await bytes(s.path)) });
+    return 0;
+  }
+  const given = await gather(ctx, host.first, scripts.flatMap((s) => s.path ?? []));
+  if (!given) return 1;
+  for (const script of scripts) {
+    const { path } = script;
+    const data = path === undefined ? undefined : (given.files[path] ?? (await bytes(path)));
+    // Under the name it was called by, which may differ from the file's own in case
+    if (path !== undefined && data) given.files[path] = data;
+    const s = { ...script, ...shownText(data) };
+    host.record(s);
+    if ((path !== undefined && !data) || host.mayRun(s)) continue;
+    const why =
+      s.text === undefined && (path !== undefined || s.kind === 'stdin')
+        ? `${path ?? 'its input'} is not text, so it could not be shown to the user, who is asked before code runs`
+        : 'the user is asked before code runs, and this code was not known when the line was checked, before its python3, node and curl ran. Save it in a file unless it is in one, and run it in a line of its own after this one';
+    await ctx.stderr.write(`${ctx.argv[0]}: not run: ${why}\n`);
+    return 126;
+  }
+  return given;
 }
 
 /** Make a run's edits on the shell's files, what could not be made said on stderr; its exit code with them */

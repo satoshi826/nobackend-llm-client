@@ -5,7 +5,7 @@
 // with one more when its changes are in no file it was to leave them in.
 import type { Command, CommandContext } from '../src/lib/shell/types';
 import { resolvePath } from '../src/lib/shell/args';
-import { gather, stdinOf } from './code-command';
+import { stdinOf, toRun } from './code-command';
 import { runInPython, type PythonHost } from './python-command';
 import { PY_ENV } from './shell-protocol';
 
@@ -72,11 +72,10 @@ async function blender(ctx: CommandContext, host: PythonHost): Promise<number> {
   }
   const stdin = await stdinOf(ctx);
   if (!stdin) return 1;
-  const script = actions.find((x) => x.kind === 'file')?.value;
-  host.record({ argv: ctx.argv, kind: 'code', ...(script ? { path: script } : {}), text: actions.map((x) => x.value).join('\n') });
-  if (host.mode === 'dry') return 0;
-  const given = await gather(ctx, host.first, script);
-  if (!given) return 1;
+  const scripts = actions.flatMap(({ kind, value }) => (kind === 'open' ? [] : [{ argv: ctx.argv, ...(kind === 'file' ? { kind, path: value } : { kind: 'code' as const, text: value }) }]));
+  // With no script it only opens a file, which takes Python as well
+  const given = await toRun(ctx, host, scripts.length ? scripts : [{ argv: ctx.argv, kind: 'code', text: '' }]);
+  if (typeof given === 'number') return given;
   return runInPython(ctx, host, {
     main: { kind: 'code', code: driver(actions, exitCode, ['blender', ...ctx.argv.slice(1)]), filename: '<string>' },
     argv: ['blender', ...rest],

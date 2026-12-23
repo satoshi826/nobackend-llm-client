@@ -37,10 +37,10 @@ export interface ShellJob {
    */
   code: 'dry' | 'run';
   /**
-   * In a 'run' job, the texts of the script files its 'dry' job ran, which the user was shown: no other is run (none:
-   * any is, as in the user's own run)
+   * In a 'run' job whose code is asked about, the code its 'dry' job found and the user was shown (codeKey): no other
+   * runs (none: any does)
    */
-  planned?: string[];
+  shown?: string[];
   /** The languages whose commands there are (none: no command runs code) */
   languages: CodeLanguage[];
   /** Whether curl is there (models may use the web) */
@@ -77,8 +77,8 @@ function parseEntry(v: unknown): ShellEntry | undefined {
 /** A job as the shell's worker takes it, or undefined when it is not exactly one */
 export function parseShellJob(v: unknown): ShellJob | undefined {
   if (!isRecord(v)) return undefined;
-  const { line, cwd, env, tty, scratch, missing, limits, code, planned, languages, curl, sees, tasks } = v;
-  if (typeof line !== 'string' || typeof cwd !== 'string' || !isStringMap(env) || typeof tty !== 'boolean' || !isStrings(scratch) || !isStringMap(missing) || !isOneOf(CODE_MODES, code) || (planned !== undefined && !isStrings(planned)) || typeof curl !== 'boolean' || typeof sees !== 'boolean') return undefined;
+  const { line, cwd, env, tty, scratch, missing, limits, code, shown, languages, curl, sees, tasks } = v;
+  if (typeof line !== 'string' || typeof cwd !== 'string' || !isStringMap(env) || typeof tty !== 'boolean' || !isStrings(scratch) || !isStringMap(missing) || !isOneOf(CODE_MODES, code) || (shown !== undefined && !isStrings(shown)) || typeof curl !== 'boolean' || typeof sees !== 'boolean') return undefined;
   const langs = listOf(languages).filter((l) => isOneOf(CODE_LANGUAGES, l));
   if (!Array.isArray(languages) || langs.length !== languages.length) return undefined;
   if (!isRecord(limits) || !isNumber(limits.stdout) || !isNumber(limits.stderr) || !isNumber(limits.buffer) || !Array.isArray(v.tree)) return undefined;
@@ -89,7 +89,7 @@ export function parseShellJob(v: unknown): ShellJob | undefined {
     if (!entry) return undefined;
     tree.push(entry);
   }
-  return { line, cwd, env, tty, tree, scratch, missing, limits: { stdout: limits.stdout, stderr: limits.stderr, buffer: limits.buffer }, code, ...(planned ? { planned } : {}), languages: langs, curl, sees, ...(running ? { tasks: running } : {}) };
+  return { line, cwd, env, tty, tree, scratch, missing, limits: { stdout: limits.stdout, stderr: limits.stderr, buffer: limits.buffer }, code, ...(shown ? { shown } : {}), languages: langs, curl, sees, ...(running ? { tasks: running } : {}) };
 }
 
 /** The Pyodide the app ships (package.json), where its packages come from, and its Python (pyodide-lock.json's info.python) */
@@ -315,6 +315,11 @@ export interface CodeScript {
   path?: string;
   text?: string;
 }
+/** What tells code that was shown from other code: its program and text, or, of a module of Python's own, how it was called; undefined where there was no text to show */
+export const codeKey = (s: CodeScript): string | undefined => {
+  const what = s.text ?? (s.kind === 'module' && s.path === undefined ? s.argv : undefined);
+  return what === undefined ? undefined : JSON.stringify([s.argv[0], what]);
+};
 
 /**
  * What a node job runs: a script by its path, code given inline (module: as an ES module or not, --input-type; by its

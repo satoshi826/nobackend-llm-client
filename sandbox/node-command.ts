@@ -5,7 +5,7 @@
 // every mode and records nothing.
 import type { Command, CommandContext } from '../src/lib/shell/types';
 import { resolvePath } from '../src/lib/shell/args';
-import { applyEdits, gather, printedSoFar, stdinOf, textOf, unlessStopped, type CodeHost } from './code-command';
+import { applyEdits, printedSoFar, shownText, stdinOf, toRun, unlessStopped, type CodeHost, type Given } from './code-command';
 import { runDiff } from './run-diff';
 import type { NodeJob, NodeMain, NodeResult, Parsed, ParseScript } from './shell-protocol';
 
@@ -107,21 +107,18 @@ async function node(ctx: CommandContext, host: NodeHost): Promise<number> {
   const stdin = await stdinOf(ctx);
   if (!stdin) return 1;
   const script = a.kind === 'file' ? resolvePath(ctx.cwd, a.path) : undefined;
-  const text = a.kind === 'code' ? a.code : a.kind === 'stdin' ? textOf(stdin) : script ? await ctx.fs.read(script).then(textOf, () => undefined) : undefined;
-  host.record({ argv: ctx.argv, kind: a.kind, ...(script ? { path: script } : {}), ...(text !== undefined ? { text } : {}) });
-  if (host.mode === 'dry') return 0;
-  if (script && (await ctx.fs.stat(script).catch(() => null))?.kind !== 'file') {
+  const given = await toRun(ctx, host, [{ argv: ctx.argv, kind: a.kind, ...(script ? { path: script } : a.kind === 'code' ? { text: a.code } : shownText(stdin)) }]);
+  if (typeof given === 'number') return given;
+  if (script && !given.files[script]) {
     await ctx.stderr.write(`Error: Cannot find module '${script}'\n`);
     return 1;
   }
   const what = script ? { main: script } : { code: a.kind === 'code' ? a.code : new TextDecoder().decode(stdin), ...(a.kind !== 'file' && a.module !== undefined ? { module: a.module } : {}) };
-  return run(ctx, host, { ...what, args: a.args, stdin: a.kind === 'stdin' ? new Uint8Array() : stdin }, script);
+  return run(ctx, host, { ...what, args: a.args, stdin: a.kind === 'stdin' ? new Uint8Array() : stdin }, given);
 }
 
-/** Run a job in node's worker on the files the line reaches, and make what it changed; first: the file given first */
-async function run(ctx: CommandContext, host: NodeHost, job: NodeMain & Pick<NodeJob, 'args' | 'stdin'>, first: string | undefined): Promise<number> {
-  const given = await gather(ctx, host.first, first);
-  if (!given) return 1;
+/** Run a job in node's worker on the files the line reaches, and make what it changed */
+async function run(ctx: CommandContext, host: NodeHost, job: NodeMain & Pick<NodeJob, 'args' | 'stdin'>, given: Given): Promise<number> {
   const printed = printedSoFar();
   const r = await unlessStopped(ctx.signal, host.run({ ...job, cwd: ctx.cwd, env: Object.fromEntries(ctx.env), files: given.files, dirs: given.dirs }, printed.add));
   // Stopped (the line's time is up, or the user stopped it): what it printed until then
@@ -292,10 +289,7 @@ async function test(ctx: CommandContext, host: NodeHost, patterns: string[]): Pr
   }
   // None: the summary of no tests, as Node prints it, with nothing to run
   if (!files.length) return ctx.stdout.write(['tests', 'suites', 'pass', 'fail', 'cancelled', 'skipped', 'todo', 'duration_ms'].map((k) => `ℹ ${k} 0\n`).join('')).then(() => 0);
-  for (const path of files) {
-    const text = await ctx.fs.read(path).then(textOf, () => undefined);
-    host.record({ argv: ctx.argv, kind: 'file', path, ...(text !== undefined ? { text } : {}) });
-  }
-  if (host.mode === 'dry') return 0;
-  return run(ctx, host, { tests: files, args: [], stdin: new Uint8Array() }, files[0]);
+  const given = await toRun(ctx, host, files.map((path) => ({ argv: ctx.argv, kind: 'file', path })));
+  if (typeof given === 'number') return given;
+  return run(ctx, host, { tests: files, args: [], stdin: new Uint8Array() }, given);
 }

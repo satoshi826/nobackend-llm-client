@@ -4,6 +4,7 @@ import { renameBone } from './armature';
 import { alignRoll, boneLength, childrenOf, layAlong, moveBone, newBone, parentOf, posedMatrix, poseAt, poseMatrix, poseOf, removeBone, restMatrix, setConnect, setHead, setParent, setTail, type Bone, type PoseBone } from './bones';
 import { BMEdge, BMesh, BMFace, BMVert, faceArea, faceCenter, type BMElem } from './bmesh';
 import type { Session } from './api';
+import { clouds } from './clouds';
 import { keptColor, newColors, toSrgb } from './colors';
 import { curveToMesh } from './curve-mesh';
 import { pixelsOf, readImage } from './image-file';
@@ -13,7 +14,7 @@ import { evaluatedMesh, MODIFIER_RNA, MODIFIERS, newModifier, removeModifiers, S
 import { placeAt, type Placed } from './placed';
 import { blenderHas, missing } from './rna';
 import {
-  Action, ALIGN_X, ALIGN_Y, Armature, BpyError, Camera, Collection, copyInto, cut, Curve, CYCLE_MODES, EMPTY_TYPES, ID, ID_TYPES, Image, isIdKind, isObjectData, Light, linkedInput, Material, Mesh, newBezierPoint, newSplinePoint, NODE_TYPES, numbered, Obj, Scene, ShaderNode, TextCurve, unsupported, World,
+  Action, ALIGN_X, ALIGN_Y, Armature, BpyError, Camera, Collection, copyInto, cut, Curve, CYCLE_MODES, EMPTY_TYPES, ID, ID_TYPES, Image, isIdKind, isObjectData, Light, linkedInput, Material, Mesh, newBezierPoint, newSplinePoint, NODE_TYPES, numbered, Obj, Scene, ShaderNode, TextCurve, Texture, unsupported, World,
   type ActionSlot, type BezierPoint, type Cycles, type FCurve, type HandleType, type IdKind, type Key, type LightType, type Modifier, type NodeLink, type RampStop, type SocketType, type Spline, type SplinePoint, type ViewLayer
 } from './scene';
 import { assignAction, bagOf, checkPath, curvesOf, ensureCurves, frameRange, insertKey, INTERPOLATIONS, keyedPath, newSlot, sampler, settle, slotOf } from './animation';
@@ -62,6 +63,8 @@ export interface Struct<T> {
   methods?: Record<string, Method<T>>;
   lists?: Record<string, MakeList<T>>;
 }
+
+const TEXTURES = ['NONE', 'BLEND', 'CLOUDS', 'DISTORTED_NOISE', 'IMAGE', 'MAGIC', 'MARBLE', 'MUSGRAVE', 'NOISE', 'STUCCI', 'VORONOI', 'WOOD'];
 
 /** A property nothing here reads: a value of its type is taken and dropped */
 const fixed = (value: unknown, check: (v: unknown, what: string, float?: boolean) => unknown): Prop<unknown> => ({ get: () => value, set: (_o, v, p) => void check(v, p.what, p.float) });
@@ -487,6 +490,12 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
         return b.newLight(name, enumOf<LightType>(a[1], ['POINT', 'SUN', 'SPOT', 'AREA'], 'type'));
       case 'worlds':
         return b.newWorld(name);
+      case 'textures': {
+        if (a[1] === undefined) throw new BpyError('TypeError', 'BlendDataTextures.new(): required parameter "type" not specified');
+        const type = enumOf(a[1], TEXTURES, 'type');
+        if (type !== 'CLOUDS') throw unsupported(`bpy.data.textures.new(type='${type}')`, "Use type='CLOUDS', or move the vertices yourself with mathutils.noise.");
+        return b.newTexture(name);
+      }
       case 'collections':
         return b.newCollection(name);
       case 'scenes':
@@ -1935,6 +1944,31 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
       methods: { ...customProps, copy: (o) => s.id(copyInto(o, s.blend.newWorld(o.name))) }
     } satisfies Struct<World>,
 
+    Texture: {
+      type: () => 'CloudsTexture',
+      props: {
+        ...idProps,
+        type: always('CLOUDS'),
+        noise_scale: float('noiseScale', 0.0001),
+        noise_depth: integer('noiseDepth', 0, 30),
+        noise_type: choice('noiseType', ['SOFT_NOISE', 'HARD_NOISE']),
+        intensity: float('intensity', 0, 2),
+        contrast: float('contrast', 0, 5),
+        noise_basis: onlyAs('CloudsTexture.noise_basis', 'BLENDER_ORIGINAL', 'Leave it as it is.'),
+        cloud_type: onlyAs('CloudsTexture.cloud_type', 'GRAYSCALE', 'Leave it as it is.'),
+        use_clamp: onlyAs('CloudsTexture.use_clamp', false, 'Leave it off.'),
+        use_color_ramp: onlyAs('CloudsTexture.use_color_ramp', false, 'Leave it off, and change strength and mid_level of the modifier.')
+      },
+      methods: {
+        ...customProps,
+        evaluate: (o, a, kw) => {
+          const v = f32(clouds(o, vec3(a[0] ?? kw.value, 'Texture.evaluate()')));
+          return s.math('Vector', [0, 0, 0, v]);
+        },
+        copy: (o) => s.id(copyInto(o, s.blend.newTexture(o.name)))
+      }
+    } satisfies Struct<Texture>,
+
     Collection: {
       props: { ...idProps, hide_viewport: flag('hideViewport'), hide_render: flag('hideRender'), all_objects: { get: (o) => [...allObjects(o)].map((x) => s.id(x)) } },
       methods: { ...customProps, copy: (o) => s.id(copyInto(o, s.blend.newCollection(o.name))) },
@@ -2498,7 +2532,7 @@ function modifierValue(p: PropRna, v: unknown, what: string, isFloat = false): u
       return p.flag ? [...new Set((Array.isArray(v) ? v : []).map((x) => enumOf(x, items, ASSIGN)))].sort() : enumOf(v, items, ASSIGN);
     }
     case 'ptr':
-      if (v === null || (p.fixed === 'Object' && v instanceof Obj) || (p.fixed === 'Collection' && v instanceof Collection)) return v;
+      if (v === null || (p.fixed === 'Object' && v instanceof Obj) || (p.fixed === 'Collection' && v instanceof Collection) || (p.fixed === 'Texture' && v instanceof Texture)) return v;
       throw new BpyError('TypeError', `${what} expected a ${p.fixed ?? 'ID'} type, not ${pyType(v)}`);
   }
 }

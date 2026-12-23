@@ -53,7 +53,6 @@ const INSTEAD: Record<string, string | undefined> = {
   'EditBone.color': "Leave it out: it only shows in Blender's window.",
   'Armature.collections': "Leave them out: they only sort the bones in Blender's window.",
   'BlendData.node_groups': 'Build the shape with bmesh or modifiers, and put the nodes in the material itself.',
-  'BlendData.textures': 'Move the vertices with mathutils.noise instead of a texture.',
   'BlendData.fonts': 'Leave out loading a font: text is drawn in the one font here, Inter.',
   'TextCurve.font': 'Leave it out: text is drawn in the one font here, Inter.',
   'TextCurve.text_boxes': 'Break the lines with \\n in curve.body.',

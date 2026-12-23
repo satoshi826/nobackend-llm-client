@@ -1,9 +1,10 @@
 // The smaller modifiers: Triangulate, Weld, Displace (by strength, without a texture), Simple Deform, Smooth, Edge Split and Screw, as
 // Blender 5.3 computes them
-import { at, dot, f32, length, sub, type Vec3 } from './math';
+import { clouds } from './clouds';
+import { at, dot, f32, length, sub, transformPoint, type Vec3 } from './math';
 import { edgeKey, MeshData } from './mesh';
 import type { Settings } from './modifiers';
-import { unsupported } from './scene';
+import { Texture, unsupported, type Obj } from './scene';
 import { splitNgon, splitsFromFirst, type QuadMethod } from './triangulate';
 import { nearX, weld } from './weld';
 
@@ -54,17 +55,21 @@ export function weldModifier(me: MeshData, s: Settings): MeshData {
   return weld(me, map);
 }
 
-/** Displace without a texture: every vertex moves by (1 − mid level) · strength, along its normal or an axis */
-export function displace(me: MeshData, s: Settings): MeshData {
+/** Displace: every vertex moves by (texture − mid level) · strength, along its normal or an axis; without a texture, as by one of 1 everywhere */
+export function displace(me: MeshData, s: Settings, _: unknown, o: Obj): MeshData {
   if (s.str('space') === 'GLOBAL' && s.str('direction') !== 'NORMAL') throw unsupported("DisplaceModifier.space 'GLOBAL'", 'Use LOCAL.');
   const dir = s.str('direction');
   if (dir === 'CUSTOM_NORMAL' || dir === 'RGB_TO_XYZ') throw unsupported(`DisplaceModifier.direction '${dir}'`, 'Use NORMAL, X, Y or Z.');
-  const d = (1 - s.num('mid_level')) * s.num('strength');
+  const texture = s.get('texture');
+  const coords = s.str('texture_coords');
+  if (texture instanceof Texture && coords !== 'LOCAL' && coords !== 'GLOBAL') throw unsupported(`DisplaceModifier.texture_coords '${coords}'`, 'Use LOCAL or GLOBAL.');
+  const world = coords === 'GLOBAL' ? o.matrixWorld : undefined;
   const out = me.copy();
   const normals = dir === 'NORMAL' ? me.vertexNormals() : [];
   const axis = 'XYZ'.indexOf(dir);
   for (let v = 0; v < me.vertCount; v++) {
     const p = me.vert(v);
+    const d = ((texture instanceof Texture ? clouds(texture, world ? transformPoint(world, p) : p) : 1) - s.num('mid_level')) * s.num('strength');
     if (axis >= 0) p[axis] = at(p, axis) + d;
     else {
       const n = normals[v] ?? [0, 0, 0];

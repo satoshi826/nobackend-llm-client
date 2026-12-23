@@ -5,7 +5,7 @@ import { blenderHas, isBlenderType } from './rna';
 import { structs } from './structs';
 
 // References with no type of their own in bpy.types: how Blender calls them
-const NAMED: Record<string, string> = { NodeTree: 'ShaderNodeTree', Curve: 'TextCurve', Light: 'AreaLight', BMLoopUV: '', ColorAttribute: 'FloatColorAttribute', ColorAttributeValue: 'FloatColorAttributeValue', BlendData: '' };
+const NAMED: Record<string, string> = { NodeTree: 'ShaderNodeTree', Curve: 'TextCurve', Light: 'AreaLight', Texture: 'CloudsTexture', BMLoopUV: '', ColorAttribute: 'FloatColorAttribute', ColorAttributeValue: 'FloatColorAttributeValue', BlendData: '' };
 
 test('every name a type has here is one Blender has, but for its methods of Python', () => {
   const extra = Object.entries(structs(new Session())).flatMap(([t, s]) => {

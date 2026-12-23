@@ -483,6 +483,11 @@ class World(ID):
     __slots__ = ()
 
 
+class Texture(ID):
+    __slots__ = ()
+    _methods = ("evaluate", "copy")
+
+
 class Collection(ID):
     __slots__ = ()
     _colls = ("objects", "children")
@@ -550,6 +555,7 @@ _ARGS = {
     "new": {
         "objects": ("name", "object_data"),
         "lights": ("name", "type"),
+        "textures": ("name", "type"),
         "modifiers": ("name", "type"),
         "uv_layers": ("name", "do_init"),
         "curves": ("name", "type"),
@@ -768,6 +774,7 @@ TYPES = {
     "Camera": Camera,
     "Light": Light,
     "World": World,
+    "Texture": Texture,
     "Collection": Collection,
     "Scene": Scene,
     "ViewLayer": ViewLayer,
@@ -779,7 +786,7 @@ TYPES = {
     "MeshPolygon": MeshPolygon,
 }
 COLLS = {("ViewLayer", "objects"): _LayerObjects, ("Mesh", "color_attributes"): _ColorAttributes, ("BlendData", "images"): _Images, ("ActionChannelbag", "fcurves"): _FCurves, ("Object", "vertex_groups"): _WithActive, ("Armature", "bones"): _WithActive, ("Armature", "edit_bones"): _WithActive}
-KINDS = {"Object": "objects", "Mesh": "meshes", "Curve": "curves", "Armature": "armatures", "Action": "actions", "Image": "images", "Material": "materials", "Camera": "cameras", "Light": "lights", "World": "worlds", "Collection": "collections", "Scene": "scenes"}
+KINDS = {"Object": "objects", "Mesh": "meshes", "Curve": "curves", "Armature": "armatures", "Action": "actions", "Image": "images", "Material": "materials", "Camera": "cameras", "Light": "lights", "World": "worlds", "Texture": "textures", "Collection": "collections", "Scene": "scenes"}
 
 
 def ensure_dir_of(path):

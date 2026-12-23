@@ -96,7 +96,7 @@ export const MODIFIERS = new Map<string, ModifierType>([
   ['BEVEL', { fixed: { affect: 'Bevel edges.', vertex_group: VG, offset_type: 'Use OFFSET.', profile_type: 'Use SUPERELLIPSE.', profile: 'Leave it 0.5.', material: 'Leave it -1.', mark_seam: 'Leave it off.', mark_sharp: 'Leave it off.', harden_normals: 'Leave it off.', face_strength_mode: 'Leave it FSTR_NONE.', miter_outer: 'Leave it MITER_SHARP.', miter_inner: 'Leave it MITER_SHARP.', vmesh_method: 'Leave it ADJ.' }, apply: bevelModifier }],
   ['TRIANGULATE', { fixed: { keep_custom_normals: 'Leave it off.' }, apply: triangulateModifier }],
   ['WELD', { fixed: { vertex_group: VG, mode: 'Use ALL.', loose_edges: 'Leave it off.' }, apply: weldModifier }],
-  ['DISPLACE', { fixed: { texture: 'Displace by strength alone, or move the vertices with bmesh.', vertex_group: VG, }, apply: displace }],
+  ['DISPLACE', { fixed: { vertex_group: VG, texture_coords_object: 'Use LOCAL or GLOBAL texture_coords.' }, apply: displace }],
   ['SIMPLE_DEFORM', { fixed: { origin: 'Place the object at the deform origin.', vertex_group: VG, lock_x: 'Leave it off.', lock_y: 'Leave it off.', lock_z: 'Leave it off.' }, apply: simpleDeform }],
   ['SMOOTH', { fixed: { vertex_group: VG }, apply: smooth }],
   ['SUBSURF', { fixed: { use_custom_normals: 'Leave it off.', use_adaptive_subdivision: 'Leave it off.' }, apply: subsurf }],

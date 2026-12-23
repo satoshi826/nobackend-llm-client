@@ -21,10 +21,10 @@ export class BpyError extends Error {
 /** What is not supported: it fails at once, naming what and what to use instead */
 export const unsupported = (what: string, instead: string): BpyError => new BpyError('NotImplementedError', `${what} is not supported by this bpy (Blender 5.3 compatible). ${instead}`);
 
-export type IdKind = 'objects' | 'actions' | 'images' | 'meshes' | 'curves' | 'armatures' | 'materials' | 'cameras' | 'lights' | 'worlds' | 'collections' | 'scenes';
+export type IdKind = 'objects' | 'actions' | 'images' | 'meshes' | 'curves' | 'armatures' | 'materials' | 'cameras' | 'lights' | 'worlds' | 'textures' | 'collections' | 'scenes';
 
 /** Blender's name for each kind */
-export const ID_TYPES: Record<IdKind, string> = { objects: 'Object', actions: 'Action', images: 'Image', meshes: 'Mesh', curves: 'Curve', armatures: 'Armature', materials: 'Material', cameras: 'Camera', lights: 'Light', worlds: 'World', collections: 'Collection', scenes: 'Scene' };
+export const ID_TYPES: Record<IdKind, string> = { objects: 'Object', actions: 'Action', images: 'Image', meshes: 'Mesh', curves: 'Curve', armatures: 'Armature', materials: 'Material', cameras: 'Camera', lights: 'Light', worlds: 'World', textures: 'Texture', collections: 'Collection', scenes: 'Scene' };
 export const isIdKind = (k: string): k is IdKind => Object.hasOwn(ID_TYPES, k);
 
 export abstract class ID {
@@ -316,6 +316,16 @@ export class Light extends ID {
   }
 }
 
+/** A clouds texture, which the Displace modifier moves vertices by */
+export class Texture extends ID {
+  readonly kind = 'textures';
+  noiseScale = 0.25;
+  noiseDepth = 2;
+  noiseType: 'SOFT_NOISE' | 'HARD_NOISE' = 'SOFT_NOISE';
+  intensity = 1;
+  contrast = 1;
+}
+
 export class World extends ID {
   readonly kind = 'worlds';
   color = f32v([0.05, 0.05, 0.05]);
@@ -582,6 +592,7 @@ export class Blend {
   cameras: Camera[] = [];
   lights: Light[] = [];
   worlds: World[] = [];
+  textures: Texture[] = [];
   collections: Collection[] = [];
   scenes: Scene[] = [];
   scene: Scene;
@@ -656,6 +667,9 @@ export class Blend {
   }
   newWorld(name: string): World {
     return this.add(new World(), name);
+  }
+  newTexture(name: string): Texture {
+    return this.add(new Texture(), name);
   }
   newCollection(name: string): Collection {
     return this.add(new Collection(), name);
@@ -742,6 +756,8 @@ export class Blend {
       for (const o of this.objects) if (o.animation?.action === id) o.animation = { ...o.animation, action: null, slot: 0 };
     } else if (id instanceof World) {
       if (this.scene.world === id) this.scene.world = null;
+    } else if (id instanceof Texture) {
+      for (const m of this.objects.flatMap((o) => o.modifiers)) if (m.settings.get('texture') === id) m.settings.set('texture', null);
     } else if (id instanceof Collection) {
       for (const c of [this.scene.collection, ...this.collections]) c.children = c.children.filter((x) => x !== id);
       if (this.activeCollection === id) this.activeCollection = this.scene.collection;
@@ -760,6 +776,7 @@ export class Blend {
     if (id instanceof Image) return this.shaderNodes().filter((n) => n.props.get('image') === id).length + (id.useFakeUser ? 1 : 0);
     if (id instanceof Action) return this.objects.filter((o) => o.animation?.action === id).length + (id.useFakeUser ? 1 : 0);
     if (id instanceof World) return this.scene.world === id ? 1 : 0;
+    if (id instanceof Texture) return this.objects.flatMap((o) => o.modifiers).filter((m) => m.settings.get('texture') === id).length + (id.useFakeUser ? 1 : 0);
     if (id instanceof Collection) return [this.scene.collection, ...this.collections].filter((c) => c.children.includes(id)).length;
     return 1;
   }

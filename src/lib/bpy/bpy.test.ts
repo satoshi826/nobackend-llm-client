@@ -494,6 +494,30 @@ result = [set(radii) == {0.1}, whole, no_root, len(me.skin_vertices), error(bpy.
     expect(r).toEqual([true, [true, true, true], expect.stringMatching(/without a root.*use_root = True/), 0, expect.stringMatching(/skin_vertices/)]);
   });
 
+  test('Displace moves vertices by a clouds texture, the same ones again from a saved file; other textures are refused', () => {
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=4)
+o = bpy.context.object
+m = o.modifiers.new("Lumps", "DISPLACE")
+m.texture = bpy.data.textures.new("Clay", "CLOUDS")
+m.texture.noise_scale = 0.6
+m.strength = 0.2
+def radii():
+    ob = bpy.data.objects["Icosphere"]
+    return [round(v.co.length, 4) for v in ob.evaluated_get(bpy.context.evaluated_depsgraph_get()).data.vertices]
+before = radii()
+bpy.ops.wm.save_as_mainfile(filepath="/tmp/clouds.blend")
+bpy.ops.wm.open_mainfile(filepath="/tmp/clouds.blend")
+def error(kind):
+    try:
+        bpy.data.textures.new("T", kind)
+    except NotImplementedError as e:
+        return str(e)
+result = [min(before) > 0.88, max(before) < 1.12, max(before) - min(before) > 0.08, radii() == before, bpy.data.textures["Clay"].users, error("WOOD")]`);
+    expect(r).toEqual([true, true, true, true, 1, expect.stringMatching(/WOOD.*CLOUDS.*mathutils\.noise/)]);
+  });
+
   test('shade_auto_smooth leaves a modifier that marks the edges, last on the stack, saved with the file and changed by the next call', () => {
     const r = run(`import bpy
 bpy.ops.wm.read_factory_settings(use_empty=True)

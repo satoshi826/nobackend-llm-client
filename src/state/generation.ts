@@ -11,7 +11,8 @@ import { childrenOf, deepestLatestLeaf } from '../lib/chat/tree';
 import { vaultTransport as transport } from '../lib/vault/client';
 import { settings, saveSettings } from './settings';
 import { authFor } from './keys';
-import { accountInUse, modelOf, providerById, rereadLocal } from './models';
+import { setChatOptions } from './chat-options';
+import { accountInUse, modelOf, noteToolsRefused, providerById, rereadLocal } from './models';
 import { conversations, currentConv, currentId, endWriting, messages, pathTo, persistDraft, saveMessage, showMessage, shownPath, touchConversation, updateConversation, whenMessagesLoaded } from './conversations';
 import { heldEdit, messageToSee, openSettings, showToast } from './ui';
 import type { ProviderConfig, Usage } from '../lib/providers/types';
@@ -195,6 +196,11 @@ async function runReply(conv: Conversation, cfg: ProviderConfig, modelId: string
       signal: run.signal,
       wasHidden: () => hiddenSince(started),
       onEvent: (ev) => {
+        if (ev.type === 'tools-refused') {
+          void noteToolsRefused(cfg.id, modelId);
+          // Asked for in this chat: they are off again, and the chat's options say why
+          void setChatOptions({ tools: false }, conv.id);
+        }
         if (ev.type === 'account' && ev.balanceUsd !== undefined) observeProviderBalance(cfg.id, ev.balanceUsd);
       },
       notices: (turn) => dueNotices([...history, turn]),

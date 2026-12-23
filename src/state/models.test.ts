@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { accountInUse, connections, defaultModel, enabledProviders, isFavorite, modelOf, models, modelsStates, refreshModels, rereadLocal, toggleFavorite, visibleModels } from './models';
+import { accountInUse, connections, defaultModel, enabledProviders, isFavorite, modelOf, models, modelsStates, noteToolsRefused, refreshModels, rereadLocal, toggleFavorite, visibleModels } from './models';
 import { authFor, keyInfos, keyReady } from './keys';
 import { DEFAULT_SETTINGS, settings, type Settings } from './settings';
 import { EMPTY_KEY_STATUS } from '../lib/keys/accounts';
@@ -161,6 +161,26 @@ describe('a server on this machine', () => {
     await rereadLocal('venice');
     expect(fetch).not.toHaveBeenCalled();
     stop();
+  });
+});
+
+describe('a server that refused tools', () => {
+  it('is taken at its word while its list is only read again, and tried again once the user asks for the list or it says otherwise', async () => {
+    use({ enabledProviders: ['local'], addresses: { local: 'http://localhost:9998/v1' } });
+    let can = ['completion'];
+    vi.stubGlobal('fetch', async () => Response.json({ models: [{ model: 'm', capabilities: can }, { model: 'n' }] }));
+    can = ['completion', 'tools'];
+    await rereadLocal('local');
+    const refuses = () => models.value.filter((m) => m.refusesTools).map((m) => m.id);
+    await noteToolsRefused('local', 'n');
+    await rereadLocal('local');
+    expect(refuses()).toEqual(['n']);
+    await refreshModels('local');
+    expect(refuses()).toEqual([]);
+    await noteToolsRefused('local', 'm');
+    can = ['completion', 'vision'];
+    await rereadLocal('local');
+    expect(refuses()).toEqual([]);
   });
 });
 

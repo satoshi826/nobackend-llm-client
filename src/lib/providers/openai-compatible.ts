@@ -329,10 +329,17 @@ function usageOf(u: Record<string, unknown>): Usage {
 
 function streamChat(cfg: ProviderConfig, preset: ProviderPreset, auth: AuthRef | undefined, req: ChatRequest, transport: Transport): AsyncIterable<ProviderEvent> {
   const state = new StreamState();
-  const request = () => postStream(cfg, preset, transport, auth, 'chat/completions', buildChatBody(preset, req), req.signal, preset.mapModel ? [standardTier] : [standardTier, withoutTools]);
+  let toolsRefused = false;
+  const untooled: Fallback<ChatBody> = (body, e) => {
+    const without = withoutTools(body, e);
+    if (without) toolsRefused = true;
+    return without;
+  };
+  const request = () => postStream(cfg, preset, transport, auth, 'chat/completions', buildChatBody(preset, req), req.signal, preset.mapModel ? [standardTier] : [standardTier, untooled]);
   return streamAnswer(req.signal, preset.corsHint, request, read, () => state.closeAll());
 
   async function* read(data: AsyncIterable<unknown>, res: Response): AsyncGenerator<ProviderEvent> {
+    if (toolsRefused) yield { type: 'tools-refused' };
     if (preset.readHeaders) yield* preset.readHeaders(res.headers);
     const seenSources = new Set<string>();
     let finish: ProviderEvent | undefined;

@@ -4,7 +4,7 @@ import { type Flow, openSettings, pickModel, send, settled, vault } from './help
 export const local: Flow = {
   name: 'local',
   label:
-    'Local: an address off this machine is refused → one whose server does not allow this site is added, and the model picker says how to allow it → the address changed in Settings lists the chat models of LM Studio, with the context each is loaded with → chat without a key, then with one kept in the key vault, with tools where the model has them → input longer than the context is an error → a server that refuses tools answers without → the models of Ollama, with their sizes and the one that runs in the cloud marked → thinking turned off',
+    'Local: an address off this machine is refused → one whose server does not allow this site is added, and the model picker says how to allow it → the address changed in Settings lists the chat models of LM Studio, with the context each is loaded with → chat without a key, then with one kept in the key vault; tools are off where the context is too short for them, until the chat turns some on → input longer than the context is an error → a server that refuses tools answers without, and is sent none after that → the models of Ollama, with their sizes and the one that runs in the cloud marked → thinking turned off',
   // The server that does not allow this site: the browser's own lines for the refused model list
   // And its lines for the paths a server that is neither LM Studio nor Ollama does not have, and for the tools it refuses
   expected: ['blocked by CORS policy', 'net::ERR_FAILED', 'not allowed by Access-Control-Allow-Origin', 'due to access control checks', 'status of 404', 'status of 400'],
@@ -38,7 +38,7 @@ export const local: Flow = {
       await settings.getByRole('button', { name: 'Save', exact: true }).click();
       await settings.getByText(`Models found: ${found}`).waitFor();
     };
-    await connect(`${mock}/lmstudio/v1`, 2);
+    await connect(`${mock}/lmstudio/v1`, 3);
     await a11y('local connection');
     await shot('local connection');
     await page.keyboard.press('Escape');
@@ -52,13 +52,34 @@ export const local: Flow = {
       await page.getByRole('button', { name: /^Choose a model/ }).click();
       await picker.getByRole('listitem').filter({ hasText: name }).first().getByText(length, { exact: true }).waitFor();
     };
-    // Chat without a key, sent from the app itself. LM Studio says that the model has tools, and its loaded context
+    const options = page.getByRole('dialog', { name: 'Tools and output for this chat' });
+    const openOptions = () => page.getByRole('button', { name: 'Tools & output', exact: true }).click();
+    // Chat without a key, sent from the app itself. LM Studio says that the model has tools, and its loaded context, too
+    // short for them: off until the chat turns them on
     await context('Mock Qwen3 4B', '4K');
     await shot('local models');
     await page.keyboard.press('Escape');
     await pickModel(page, 'Mock Qwen3 4B');
     await send(page, 'こんにちは');
-    await answered('mock-qwen3-4b', 'なし', /[1-9]/);
+    await answered('mock-qwen3-4b', 'なし', /0/);
+    await openOptions();
+    await options.getByText('the context is only 4,096 tokens long').waitFor();
+    await a11y('tools off for a short context');
+    await shot('tools off for a short context');
+    await options.getByRole('switch', { name: 'Skills' }).click();
+    await page.keyboard.press('Escape');
+    await send(page, '道具を使って');
+    await answered('mock-qwen3-4b', 'なし', /[1-9]\d*/);
+    // Loaded by the first request, which carries tools: how long its context is, and that it is too short for them, is known after
+    await pickModel(page, 'Mock Devstral');
+    await page.getByRole('button', { name: 'New chat' }).first().click();
+    await send(page, 'はじめまして');
+    await answered('mock-devstral', 'なし', /[1-9]\d*/);
+    await context('Mock Devstral', '4K');
+    await page.keyboard.press('Escape');
+    await send(page, 'もう一度');
+    await answered('mock-devstral', 'なし', /0/);
+    await pickModel(page, 'Mock Qwen3 4B');
     // Longer than that context: LM Studio's error event, after HTTP 200, whose data is a bare string
     await send(page, 'とても長い文章です。'.repeat(2000));
     const failed = page.getByRole('alert').filter({ hasText: "longer than this model's context length" });
@@ -91,6 +112,18 @@ export const local: Flow = {
     await send(page, '道具なしで');
     await refused;
     await answered('mock-llama:8b', 'あり', /0/);
+    // Remembered, and said in the chat's options
+    await openOptions();
+    await options.getByText('the server refused them').waitFor();
+    await shot('tools refused');
+    await page.keyboard.press('Escape');
+    let again = 0;
+    page.on('response', (r) => {
+      if (r.url().endsWith('/local/v1/chat/completions') && r.status() === 400) again++;
+    });
+    await send(page, 'もう一度道具なしで');
+    await answered('mock-llama:8b', 'あり', /0/);
+    if (again) throw new Error('Tools were sent again to a server that had refused them');
     // Ollama: the embedding model left out, and the cloud model marked as one whose conversation leaves this machine
     await openSettings(page, 'Connections and keys');
     await connect(`${mock}/ollama/v1`, 3);
@@ -104,7 +137,7 @@ export const local: Flow = {
     await page.keyboard.press('Escape');
     // Thinking turned off, where the server says that the model thinks
     await pickModel(page, 'mock-llama:8b');
-    await page.getByRole('button', { name: 'Tools & output', exact: true }).click();
+    await openOptions();
     await page.getByRole('combobox', { name: 'Reasoning effort' }).selectOption('none');
     await page.keyboard.press('Escape');
     await send(page, '考えずに');

@@ -2,10 +2,9 @@
 // generation.ts, so the generation loop does not need to know about images, files, web search or skills.
 import type { Conversation, MessageRecord } from '../lib/db/schema';
 import type { ModelInfo } from '../lib/providers/types';
-import { toDefinition, type Permission, type Tool } from '../lib/tools/types';
-import { deferredLine, type Withheld } from '../lib/tools/deferred';
-import { estimateTokens } from '../lib/chat/context';
-import { chatOptionsOf, toolOn } from './chat-options';
+import { type Permission, type Tool } from '../lib/tools/types';
+import { toolTokens, type Withheld } from '../lib/tools/deferred';
+import { chatOptionsOf, toolOn, toolsOff } from './chat-options';
 import { settings } from './settings';
 
 export interface ToolProviderContext {
@@ -50,6 +49,10 @@ export function registerToolProvider(p: ToolProvider) {
 
 const canCallTools = (ctx: ToolProviderContext) => !!ctx.model?.capabilities.tools;
 
+/** A reply's context with the model as the chat uses it: with its tools off (toolsOff), one that cannot call any */
+const asUsed = (ctx: ToolProviderContext): ToolProviderContext =>
+  ctx.model && toolsOff(ctx.conv, ctx.model) ? { ...ctx, model: { ...ctx.model, capabilities: { ...ctx.model.capabilities, tools: false } } } : ctx;
+
 /**
  * Whether a call runs without asking, asks, or is not used: the user's setting, else the tool's default. "Don't use"
  * (deny) holds for every tool; otherwise a call that always asks asks, and a tool that asks the user itself (in the
@@ -77,23 +80,27 @@ function allOff(p: ToolProvider, ctx: ToolProviderContext): boolean {
   return list.length > 0 && offeredBy(p, ctx, list).length === 0;
 }
 
-export function contributedTools(ctx: ToolProviderContext): Tool[] {
+export function contributedTools(given: ToolProviderContext): Tool[] {
+  const ctx = asUsed(given);
   if (!canCallTools(ctx)) return [];
   return [...providers.values()].flatMap((p) => offeredBy(p, ctx, p.tools?.(ctx) ?? []));
 }
 
-export function contributedDynamicTools(ctx: ToolProviderContext, turn: MessageRecord): Tool[] {
+export function contributedDynamicTools(given: ToolProviderContext, turn: MessageRecord): Tool[] {
+  const ctx = asUsed(given);
   if (!canCallTools(ctx)) return [];
   return [...providers.values()].flatMap((p) => offeredBy(p, ctx, p.dynamicTools?.(ctx, turn) ?? []));
 }
 
-export function contributedWithheld(ctx: ToolProviderContext, turn: MessageRecord): Withheld {
+export function contributedWithheld(given: ToolProviderContext, turn: MessageRecord): Withheld {
+  const ctx = asUsed(given);
   if (!canCallTools(ctx)) return {};
   return Object.fromEntries([...providers.values()].flatMap((p) => Object.entries(p.withheld?.(ctx, turn) ?? {})));
 }
 
 /** The notes for a reply, by provider (and the date, under 'date'), in the order they are told */
-export function contributedNotes(ctx: ToolProviderContext): Record<string, string> {
+export function contributedNotes(given: ToolProviderContext): Record<string, string> {
+  const ctx = asUsed(given);
   const out: Record<string, string> = {};
   for (const p of providers.values()) {
     const note = allOff(p, ctx) ? undefined : p.note?.(ctx);
@@ -115,7 +122,8 @@ export function withNotes(ctx: ToolProviderContext): MessageRecord {
   return Object.keys(notes).length ? { ...user, notes } : user;
 }
 
-export function contributedBuiltinWebSearch(ctx: ToolProviderContext): 'off' | 'auto' | 'on' {
+export function contributedBuiltinWebSearch(given: ToolProviderContext): 'off' | 'auto' | 'on' {
+  const ctx = asUsed(given);
   for (const p of providers.values()) {
     if (allOff(p, ctx)) continue;
     const v = p.builtinWebSearch?.(ctx);
@@ -145,8 +153,7 @@ export function toolGroups(ctx: ToolProviderContext): ToolGroup[] {
       tools: [
         ...(tools ? (p.tools?.(ctx) ?? []) : [])
           .filter((t) => permissionOf(t) !== 'deny')
-          // A deferred tool costs its line in load_tools until it is loaded
-          .map((t) => ({ name: t.name, label: t.label, tokens: estimateTokens(t.deferred ? deferredLine(t) : JSON.stringify(toDefinition(t))) })),
+          .map((t) => ({ name: t.name, label: t.label, tokens: toolTokens([t]) })),
         ...(p.switches?.(ctx) ?? []).map((x) => ({ ...x, tokens: 0 }))
       ]
     }))

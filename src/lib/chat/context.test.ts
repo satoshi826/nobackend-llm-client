@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import type { MessageRecord } from '../db/schema';
+import { fake } from '../../test-fakes';
+import { buildRequestMessages } from './request';
 import { droppedToFit, estimateTokens, inputBudget, messageTokens } from './context';
 import type { ChatMessage, Part } from '../providers/types';
 
@@ -47,5 +50,14 @@ describe('droppedToFit', () => {
     // Then each question fits, dropping no more, until one does not
     expect([10, 11, 12].map(dropped)).toEqual([8, 8, 8]);
     expect(dropped(13)).toBe(16);
+  });
+});
+
+describe('the tools sent with the messages', () => {
+  it('count against the budget: more of the oldest messages are dropped', () => {
+    const text = (id: string, role: 'user' | 'assistant') => fake<MessageRecord>({ id, role, status: 'done', parts: [{ type: 'text', text: 'x'.repeat(400) }] });
+    const history = [text('q1', 'user'), text('a1', 'assistant'), text('q2', 'user')];
+    expect(buildRequestMessages(history, '', { budget: 400 }).dropped).toBe(0);
+    expect(buildRequestMessages(history, '', { budget: 400, tools: 200 }).dropped).toBe(2);
   });
 });

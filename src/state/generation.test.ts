@@ -8,6 +8,10 @@ import { keyInfos } from './keys';
 import { models } from './models';
 import { runs, stopGeneration } from './runs';
 import { DEFAULT_SETTINGS, settings } from './settings';
+import { setChatOptions } from './chat-options';
+import { registerToolProvider } from './tool-registry';
+import type { Tool } from '../lib/tools/types';
+import { fake } from '../test-fakes';
 import { messageToSee } from './ui';
 import { pathToLeaf } from '../lib/chat/tree';
 import * as repo from '../lib/db/repo';
@@ -16,16 +20,19 @@ import { db, type Conversation, type MessageRecord } from '../lib/db/schema';
 
 /** Holds the next answer (or summary) until it is let go */
 let held: Promise<void> | undefined;
-/** What each request was given: its conversation and its history */
-const asked: { conv: string; history: string[] }[] = [];
+/** What each request was given: its conversation, its history and how many tools */
+const asked: { conv: string; history: string[]; tools: number }[] = [];
+/** How the next request ends in place of an answer */
+let failing: ((o: RunOptions) => Partial<MessageRecord>) | undefined;
 
 // The model's answer, with no provider asked
 vi.mock('../lib/chat/runner', async (original) => ({
   ...(await original<typeof import('../lib/chat/runner')>()),
   runAssistant: async (o: RunOptions) => {
-    asked.push({ conv: o.draft.conversationId, history: o.history.map((m) => m.id) });
+    asked.push({ conv: o.draft.conversationId, history: o.history.map((m) => m.id), tools: o.tools?.length ?? 0 });
     await held;
-    const m: MessageRecord = { ...o.draft, status: 'done', parts: [{ type: 'text', text: 'ok' }] };
+    const m: MessageRecord = { ...o.draft, status: 'done', parts: [{ type: 'text', text: 'ok' }], ...failing?.(o) };
+    failing = undefined;
     o.onUpdate(m);
     await o.persist(m);
     return m;
@@ -38,7 +45,9 @@ afterEach(async () => {
   await Promise.all(['conversations', 'messages'].map((t) => db().table(t).clear()));
   conversations.value = [];
   held = undefined;
+  failing = undefined;
   asked.length = 0;
+  vi.unstubAllGlobals();
 });
 
 describe('switching versions', () => {
@@ -95,6 +104,46 @@ describe('two answers started at once', () => {
     const all = await repo.listMessages('c');
     expect(all.flatMap((m) => (m.role === 'user' && m.id !== 'q' ? m.parts : []))).toEqual([{ type: 'text', text: 'one' }]);
     expect(all.filter((m) => m.role === 'assistant')).toHaveLength(2);
+  });
+});
+
+describe('a server on this machine', () => {
+  const conv: Conversation = { id: 'c', title: 'c', createdAt: 1, updatedAt: 1, currentLeafId: 'a1', providerId: 'local', modelId: 'm', pinned: 0, tags: [] };
+  let chats = 0;
+  beforeEach(async () => {
+    registerToolProvider({ id: 'test', label: () => 'T', tools: () => [fake<Tool>({ name: 't', description: 't', parameters: {}, risk: 'read' })] });
+    chats = 0;
+    vi.stubGlobal('fetch', async (url: string) => (url.endsWith('/chat/completions') && chats++, Response.json({ models: [{ model: 'm', capabilities: ['completion', 'tools'] }] })));
+    settings.value = { ...DEFAULT_SETTINGS, enabledProviders: ['local'], autoCompact: false };
+    await repo.putMessage(msg('q', null, 'user', 1));
+    await repo.putMessage(msg('a1', 'q', 'assistant', 2));
+    await repo.putConversation(conv);
+    await loadConversations();
+    await openConversation('c');
+  });
+
+  it('that refuses tools is sent none from then on, also in a chat that asked for them', async () => {
+    await setChatOptions({ tools: true });
+    failing = (o) => {
+      o.onEvent?.({ type: 'tools-refused' });
+      return {};
+    };
+    await regenerate('a1');
+    await regenerate('a1');
+    expect(asked.map((x) => x.tools > 0)).toEqual([true, false]);
+    expect(currentConv.value.options).toBeUndefined();
+  });
+
+  it('writes reply suggestions only once its connection says so, or a model was chosen for them', async () => {
+    /** The requests for suggestions (the answers' are not sent) after one more answer with these settings */
+    const after = async (patch: Partial<typeof settings.value>, count: number) => {
+      settings.value = { ...settings.value, ...patch };
+      await regenerate('a1');
+      await vi.waitFor(() => expect(chats).toBe(count));
+    };
+    await after({}, 0);
+    await after({ suggestionModel: 'local|m' }, 1);
+    await after({ suggestionModel: '', providerSettings: { local: { suggestions: true } } }, 2);
   });
 });
 
@@ -168,7 +217,7 @@ describe('while another conversation is open', () => {
     await repo.putMessage(m);
     await openConversation('two');
     await continueReply(m);
-    expect(asked.at(-1)).toEqual({ conv: 'one', history: ['oneq0', 'onea0', 'oneq1', 'onea1', 'oneq2'] });
+    expect(asked.at(-1)).toMatchObject({ conv: 'one', history: ['oneq0', 'onea0', 'oneq1', 'onea1', 'oneq2'] });
     expect((await repo.getMessage('onea2'))?.parts).toEqual([{ type: 'text', text: 'ok' }]);
   });
 

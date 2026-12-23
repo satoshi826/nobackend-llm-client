@@ -125,11 +125,15 @@ export async function refreshModels(providerId: string, quiet = false) {
   try {
     // Public model lists are fetched without a key (unless one is set for a connection that may take one). For ones
     // that need a key, have the vault attach it
-    const list = preset.modelsNeedKey || (needsNoKey(cfg) && keyReady(providerId))
+    const said = preset.modelsNeedKey || (needsNoKey(cfg) && keyReady(providerId))
       ? await getAdapter(cfg).listModels(cfg, preset, vaultTransport, authFor(providerId))
       : await getAdapter(cfg).listModels(cfg, preset, plainTransport);
     // Of a server at another address, or a provider removed, since
     if (providerById(providerId)?.baseUrl !== cfg.baseUrl) return;
+    // The list seldom says that a server refuses tools (noteToolsRefused): what it did stands while the list is only read
+    // again (quiet). Asked for by the user, or saying something else of the model, the server is tried again
+    const refusing = quiet ? models.value.filter((m) => m.providerId === providerId && m.refusesTools) : [];
+    const list = said.map((m) => (refusing.some((x) => x.id === m.id && x.local?.server === m.local?.server && x.tags?.includes('tools') === m.tags?.includes('tools')) ? { ...m, refusesTools: true as const } : m));
     await repo.replaceModels(cfg.id, list);
     // Prices from the app's own list are added on reading, so a scheduled price change applies without refetching
     const priced = withListPrices(list, cfg.id).sort(compareModels('recommended'));
@@ -143,6 +147,12 @@ export async function refreshModels(providerId: string, quiet = false) {
     const err: ProviderError = e instanceof ProviderFailure ? e.error : { kind: 'server', message: String(e) };
     setState({ ...(modelsStates.value[providerId] ?? EMPTY_MODELS_STATE), loading: false, error: err });
   }
+}
+
+/** A model's server refused a request for the tools it carried: it is offered none from now on (chat-options.ts toolsHeldBack) */
+export async function noteToolsRefused(providerId: string, modelId: string) {
+  models.value = models.value.map((m) => (m.providerId === providerId && m.id === modelId ? { ...m, refusesTools: true } : m));
+  await repo.replaceModels(providerId, models.value.filter((m) => m.providerId === providerId));
 }
 
 export async function refreshAllModels() {

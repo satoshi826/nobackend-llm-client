@@ -101,6 +101,8 @@ export interface BuildOptions {
    * the oldest messages are dropped to fit it. None: no limit known (results are still left out past prune.ts's most)
    */
   budget?: number | null;
+  /** About what the tool definitions sent with the messages take of the budget (tools/deferred.ts toolTokens) */
+  tools?: number;
 }
 
 /**
@@ -127,8 +129,8 @@ export function buildRequestMessages(history: MessageRecord[], systemPrompt: str
   const measured = built.map(({ c }) => ({ role: c.role, ...measure(c) }));
   const until = pruneUntil(measured, pruneThreshold(opts.budget ?? null));
   const sent = built.map((x, i) => (i < until ? { ...x, c: pruned(x.c) } : x));
-  // The system prompt and the summary are always sent
-  const head = system.reduce((n, m) => n + messageTokens(m), 0) + (summaryNote ? estimateTokens(summaryNote) : 0);
+  // The system prompt, the summary and the tools are always sent
+  const head = system.reduce((n, m) => n + messageTokens(m), 0) + (summaryNote ? estimateTokens(summaryNote) : 0) + (opts.tools ?? 0);
   const dropped = droppedToFit([{ role: 'system', tokens: head }, ...measured.map((x, i) => ({ role: x.role, tokens: x.tokens - (i < until ? x.saving : 0) }))], opts.budget ?? null);
   const kept = sent.slice(dropped);
   const notes = notesToSend(kept.map((x) => x.m));

@@ -230,6 +230,7 @@ function cleanOptions(o: unknown): { options?: SavedChatOptions } {
   const maxTokens = num(o.maxTokens);
   const s: SavedChatOptions = {
     ...(off.length ? { off } : {}),
+    ...(o.tools === true ? { tools: true as const } : {}),
     ...(maxTokens ? { maxTokens: Math.round(maxTokens) } : {}),
     ...(typeof o.reasoningEffort === 'string' && o.reasoningEffort ? { reasoningEffort: o.reasoningEffort.slice(0, 40) } : {}),
     ...(typeof o.resendReasoning === 'boolean' ? { resendReasoning: o.resendReasoning } : {})

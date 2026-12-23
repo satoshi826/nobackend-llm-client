@@ -4,7 +4,8 @@
 // reload, a later answer and Continue keep them
 import type { MessageRecord } from '../db/schema';
 import { TranslatedError } from '../i18n';
-import type { Tool } from './types';
+import { estimateTokens } from '../chat/context';
+import { toDefinition, type Tool } from './types';
 import { t } from './messages';
 import { args, array, oneOf } from './args';
 import { isRecord } from '../parse';
@@ -13,6 +14,9 @@ export const LOAD_TOOLS = 'load_tools';
 
 /** How a deferred tool is listed until it is loaded */
 export const deferredLine = (tool: Tool) => `- ${tool.name}: ${tool.deferred}`;
+
+/** About what tools cost to send with each request: their definitions, or a deferred one's line until it is loaded */
+export const toolTokens = (tools: Tool[]): number => tools.reduce((n, x) => n + estimateTokens(x.deferred ? deferredLine(x) : JSON.stringify(toDefinition(x))), 0);
 
 /**
  * The tools these messages loaded: those named in a load_tools call that ran, and every tool called (a deferred tool

@@ -75,6 +75,15 @@ describe('a chat’s tool options', () => {
     expect(names('c0')).toEqual(['a1', 'a2', 'b1']);
   });
 
+  it('offers none by default to a local model loaded with a short context, lists them all the same, and offers them once the chat asks', () => {
+    const local = { ...ctx('c4'), model: { ...model({ tools: true }), providerId: 'local', contextLength: 4096 } };
+    expect(contributedTools(local)).toEqual([]);
+    expect(contributedNotes(local).date).toBeUndefined();
+    expect(toolGroups(local).map((g) => g.id)).toEqual(['test-a', 'test-b']);
+    const asked = { ...local, conv: { ...local.conv, options: { tools: true as const } } };
+    expect(contributedTools(asked).map((x) => x.name)).toEqual(['a1', 'a2', 'b1']);
+  });
+
   it('leaves out the tools set to “Don’t use”, with the note of a group that has none left', () => {
     settings.value = { ...settings.value, toolPermissions: { ...settings.value.toolPermissions, a1: 'deny', b1: 'deny' } };
     try {

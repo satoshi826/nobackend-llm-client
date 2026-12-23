@@ -50,6 +50,9 @@ export function definePreset(e: Endpoint, own: Partial<Omit<ProviderPreset, 'id'
  */
 export const openWeightReasoning = (modelId: string): 'helps' | undefined => (/deepseek|kimi-k2|minimax-m2|glm-(4\.[5-9]|[5-9])/i.test(modelId) ? 'helps' : undefined);
 
+/** The setting of a connection that says whether its models also write reply suggestions; one without it says yes */
+export const SUGGESTIONS = 'suggestions';
+
 /** The parameter a connection with a flex tier (flexTier) sends */
 export const FLEX_PARAMS: ProviderPreset['params'] = { service_tier: { offered: "the connection's flex setting" } };
 

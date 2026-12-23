@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { earlierReasoningOf, sendsReasoningBack, thinkingSteps } from './chat-options';
+import { earlierReasoningOf, sendsReasoningBack, thinkingSteps, toolsOff } from './chat-options';
+import type { ModelInfo } from '../lib/providers/types';
 import { DEFAULT_SETTINGS, settings } from './settings';
 
 const c = {};
@@ -30,6 +31,22 @@ describe('sending earlier reasoning back', () => {
     expect(sendsReasoningBack(on, 'openrouter', 'qwen/qwen3.6-plus')).toBe(true);
     expect(sendsReasoningBack(on, 'gemini', 'gemini-4-hydrogen')).toBe(false);
     expect(sendsReasoningBack({ options: { resendReasoning: false } }, 'deepseek', 'deepseek-flash')).toBe(true);
+  });
+});
+
+describe('tools off by default', () => {
+  const model = (extra: Partial<ModelInfo>, providerId = 'local'): ModelInfo => ({ providerId, id: 'm', name: 'm', capabilities: { tools: true }, source: 'fetched', ...extra });
+
+  it('are for a model on this machine with a short context, or whose server refused them, unless the chat asks for them', () => {
+    expect(toolsOff({}, model({ contextLength: 4096 }))).toBe('short');
+    expect(toolsOff({}, model({ contextLength: 8192 }))).toBeNull();
+    // Not loaded yet: how long is not known
+    expect(toolsOff({}, model({}))).toBeNull();
+    expect(toolsOff({}, model({ contextLength: 32768, refusesTools: true }))).toBe('refused');
+    expect(toolsOff({ options: { tools: true } }, model({ contextLength: 4096, refusesTools: true }))).toBeNull();
+    // It has none to turn off
+    expect(toolsOff({}, model({ contextLength: 4096, capabilities: {} }))).toBeNull();
+    expect(toolsOff({}, model({ contextLength: 4096 }, 'venice'))).toBeNull();
   });
 });
 

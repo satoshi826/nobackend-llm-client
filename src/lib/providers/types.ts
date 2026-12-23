@@ -75,6 +75,8 @@ export interface ModelInfo {
   tags?: string[];
   /** Set for a model of a server on the user's own machine */
   local?: LocalModel;
+  /** Its server refused a request for the tools it carried (kept while the list is read again: state/models.ts) */
+  refusesTools?: true;
   offline?: boolean;
   deprecated?: { date?: string; replacementId?: string };
   source: 'fetched' | 'manual';
@@ -262,6 +264,8 @@ export type ProviderEvent =
   /** A generated image in the reply (base64) */
   | { type: 'image'; data: string; mimeType: string }
   | { type: 'usage'; usage: Usage; costUsd?: number }
+  /** The request was refused for the tools it carried, and answered without them */
+  | { type: 'tools-refused' }
   | { type: 'account'; balanceUsd?: number; balanceDiem?: number }
   /** pause: the provider paused a long server-side turn; the runner sends the turn back to continue it */
   | { type: 'done'; reason: 'stop' | 'length' | 'tool-calls' | 'content-filter' | 'pause' }
@@ -383,6 +387,8 @@ export interface ProviderPreset {
     note?: string;
   };
   settings?: ProviderSetting[];
+  /** A model with a shorter context than this is offered tools only when the chat asks: their definitions and results would crowd the conversation out */
+  toolsFromContext?: number;
   /**
    * The provider's cheaper, lower-priority tier (service_tier: 'flex'), offered as the setting `flex` (flexTier in
    * presets/define.ts). priceFactor: the part of the list price it costs

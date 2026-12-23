@@ -3,13 +3,14 @@ import { signal } from '@preact/signals';
 import type { Conversation, MessageRecord } from '../lib/db/schema';
 import * as repo from '../lib/db/repo';
 import { getPreset } from '../lib/providers/registry';
+import { SUGGESTIONS } from '../lib/providers/presets/define';
 import { generateSuggestions } from '../lib/chat/suggest';
 import { vaultTransport as transport } from '../lib/vault/client';
 import { settings } from './settings';
 import { authFor } from './keys';
 import { accountInUse, modelOf, providerById } from './models';
 import { saveMessage } from './conversations';
-import { parseModelRef, providerOptionsFor, recordUsage } from './request-helpers';
+import { connectionSettingsOf, parseModelRef, providerOptionsFor, recordUsage } from './request-helpers';
 
 /** The answers whose reply suggestions are being generated, one per conversation, by conversation id */
 const suggesting = signal<ReadonlyMap<string, { answer: string; ctrl: AbortController }>>(new Map());
@@ -28,7 +29,9 @@ export async function suggestReplies(conv: Conversation, final: MessageRecord, h
   const s = settings.value;
   if (!s.replySuggestions || final.status !== 'done') return;
   if (!final.parts.some((p) => p.type === 'text' && p.text.trim())) return;
-  const ref = parseModelRef(s.suggestionModel) ?? { providerId: conv.providerId, modelId: conv.modelId };
+  const chosen = parseModelRef(s.suggestionModel);
+  if (!chosen && connectionSettingsOf(conv.providerId)[SUGGESTIONS] === false) return;
+  const ref = chosen ?? { providerId: conv.providerId, modelId: conv.modelId };
   const cfg = providerById(ref.providerId);
   if (!cfg || !ref.modelId || !accountInUse(cfg.id)) return;
   cancelSuggestions(conv.id);

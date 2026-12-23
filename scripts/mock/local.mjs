@@ -3,7 +3,7 @@
 // - /ollama: /api/tags and /api/ps. mock-llama:8b calls tools and thinks, mock-gemma:2b refuses a request with tools
 //   (400), and mock-gpt:120b-cloud is one of Ollama's cloud models
 // - /lmstudio: /api/v1/models (LM Studio 0.4). mock-qwen3-4b is loaded with a context of 4,096 of its 32,768 tokens;
-//   mock-gemma-vl is loaded, with 8,192, by the first chat with it. Input longer than that ends the answer with an error
+//   mock-gemma-vl is loaded, with 8,192, by the first chat with it, and mock-devstral, which calls tools, with 4,096. Input longer than that ends the answer with an error
 //   event whose data is a bare string (HTTP 200), and a path it does not have is answered 200 too, as LM Studio does
 // - /local: neither. A vLLM, with its context length in /v1/models, not set up for tools: a request with them is refused (400)
 // - /local-nocors: the same, not allowing this site: no CORS headers (server.mjs)
@@ -24,6 +24,7 @@ const loaded = new Map([['mock-qwen3-4b', 4096]]);
 const LM_STUDIO = [
   { type: 'llm', key: 'mock-qwen3-4b', display_name: 'Mock Qwen3 4B', quantization: { name: '4bit', bits_per_weight: 4 }, size_bytes: 2263129088, params_string: '4B', max_context_length: 32768, capabilities: { vision: false, trained_for_tool_use: true, reasoning: { allowed_options: ['off', 'on'], default: 'on' } } },
   { type: 'llm', key: 'mock-gemma-vl', display_name: 'Mock Gemma VL', quantization: { name: 'Q4_K_M', bits_per_weight: 4 }, size_bytes: 8149190253, params_string: '12B', max_context_length: 131072, capabilities: { vision: true, trained_for_tool_use: false } },
+  { type: 'llm', key: 'mock-devstral', display_name: 'Mock Devstral', quantization: { name: '4bit', bits_per_weight: 4 }, size_bytes: 13278042521, params_string: '24B', max_context_length: 131072, capabilities: { vision: false, trained_for_tool_use: true } },
   { type: 'embedding', key: 'mock-embed', display_name: 'Mock Embed', max_context_length: 2048 }
 ];
 
@@ -70,7 +71,7 @@ async function chat(res, server, b, auth) {
   if (refused) return json(res, 400, { error: { message: refused, type: 'invalid_request_error' } });
   res.writeHead(200, { 'Content-Type': 'text/event-stream' });
   if (server === 'lmstudio') {
-    if (!loaded.has(b.model)) loaded.set(b.model, 8192);
+    if (!loaded.has(b.model)) loaded.set(b.model, b.model === 'mock-devstral' ? 4096 : 8192);
     const context = loaded.get(b.model);
     const tokens = Math.ceil(JSON.stringify([b.messages, tools]).length / 4);
     if (tokens > context) {

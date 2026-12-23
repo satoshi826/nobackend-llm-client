@@ -3,7 +3,7 @@
 // API of their own is read first (own-models.on-use.ts); another server is read as a build-time one
 import { CHAT_COMPLETIONS_PARAMS } from '../apis';
 import type { ParamList } from '../types';
-import { builtin, definePreset } from './define';
+import { builtin, definePreset, SUGGESTIONS } from './define';
 import { t as tp } from './messages';
 
 const params: ParamList = {
@@ -15,6 +15,20 @@ export const localPreset = definePreset(builtin('local'), {
   reasoningResend: 'never',
   params,
   ownModels: (get, cfg) => import('../own-models.on-use').then((m) => m.ownModels(get, cfg)),
+  // A model here is the user's own machine at work, often with a short context: what costs it much is off until asked for
+  toolsFromContext: 8000,
+  settings: [
+    {
+      key: SUGGESTIONS,
+      get label() {
+        return tp('local.suggestions');
+      },
+      get desc() {
+        return tp('local.suggestionsDesc');
+      },
+      default: false
+    }
+  ],
   copy: {
     get device() {
       return tp('local.device');

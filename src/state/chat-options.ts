@@ -3,14 +3,16 @@
 // A tool left out costs no tokens: neither it nor the notes that go with it are sent. Saved with the chat (and its
 // backups); a new chat starts from the defaults.
 import type { Conversation, SavedChatOptions } from '../lib/db/schema';
-import type { ModelCapabilities } from '../lib/providers/types';
-import { getPreset } from '../lib/providers/registry';
+import type { ModelCapabilities, ModelInfo } from '../lib/providers/types';
+import { getPreset, PRESETS } from '../lib/providers/registry';
 import { settings } from './settings';
-import { currentConv, updateConversation } from './conversations';
+import { conversations, currentConv, updateConversation } from './conversations';
 
 export interface ChatOptions {
   /** What is turned off: whole groups by their tool provider's id, single tools by name */
   off: ReadonlySet<string>;
+  /** Tools are offered even where they are off by default (toolsHeldBack) */
+  tools: boolean;
   /** The most an answer may be, in tokens (null: the model's own limit) */
   maxTokens: number | null;
   /** How much the model thinks, one of its levels ('none': not at all; null: its default) */
@@ -19,7 +21,7 @@ export interface ChatOptions {
   resendReasoning: boolean | null;
 }
 
-export const DEFAULT_CHAT_OPTIONS: ChatOptions = { off: new Set(), maxTokens: null, reasoningEffort: null, resendReasoning: null };
+export const DEFAULT_CHAT_OPTIONS: ChatOptions = { off: new Set(), tools: false, maxTokens: null, reasoningEffort: null, resendReasoning: null };
 
 /** Options read from what a chat stored, kept while it stays the same */
 const read = new WeakMap<SavedChatOptions, ChatOptions>();
@@ -28,7 +30,7 @@ export function chatOptionsOf(conv: Pick<Conversation, 'options'>): ChatOptions 
   const s = conv.options;
   if (!s) return DEFAULT_CHAT_OPTIONS;
   let o = read.get(s);
-  if (!o) read.set(s, (o = { off: new Set(s.off), maxTokens: s.maxTokens ?? null, reasoningEffort: s.reasoningEffort ?? null, resendReasoning: s.resendReasoning ?? null }));
+  if (!o) read.set(s, (o = { off: new Set(s.off), tools: !!s.tools, maxTokens: s.maxTokens ?? null, reasoningEffort: s.reasoningEffort ?? null, resendReasoning: s.resendReasoning ?? null }));
   return o;
 }
 
@@ -36,6 +38,7 @@ export function chatOptionsOf(conv: Pick<Conversation, 'options'>): ChatOptions 
 function saved(o: ChatOptions): SavedChatOptions | undefined {
   const s: SavedChatOptions = {
     ...(o.off.size ? { off: [...o.off] } : {}),
+    ...(o.tools ? { tools: true as const } : {}),
     ...(o.maxTokens !== null ? { maxTokens: o.maxTokens } : {}),
     ...(o.reasoningEffort !== null ? { reasoningEffort: o.reasoningEffort } : {}),
     ...(o.resendReasoning !== null ? { resendReasoning: o.resendReasoning } : {})
@@ -75,10 +78,25 @@ export function thinkingSteps(c: ModelCapabilities | undefined): { levels: strin
   return { levels, ...(c?.defaultEffort && levels.includes(c.defaultEffort) ? { default: c.defaultEffort } : {}) };
 }
 
+/**
+ * Why a model that can be sent tools is not, until its chat asks for them (null: it is sent them): its server refused
+ * them, or its context is too short to share with them
+ */
+export function toolsHeldBack(m: ModelInfo | undefined): 'refused' | 'short' | null {
+  if (!m?.capabilities.tools) return null;
+  if (m.refusesTools) return 'refused';
+  const from = PRESETS[m.providerId]?.toolsFromContext;
+  return from && m.contextLength && m.contextLength < from ? 'short' : null;
+}
+
+/** Why this chat sends a model that can call tools none (null: it sends them): off by default, and not asked for */
+export const toolsOff = (conv: Pick<Conversation, 'options'>, m: ModelInfo | undefined) => (chatOptionsOf(conv).tools ? null : toolsHeldBack(m));
+
 /** Whether a tool is offered in this chat (neither it nor its group is turned off) */
 export const toolOn = (o: ChatOptions, group: string, tool: string) => !o.off.has(group) && !o.off.has(tool);
 
-/** Change the open chat's options, saved with it (a new chat's when it is first sent) */
-export function setChatOptions(patch: Partial<ChatOptions>): Promise<void> {
-  return updateConversation({ options: saved({ ...chatOptionsOf(currentConv.value), ...patch }) });
+/** Change a chat's options, saved with it (a new chat's when it is first sent); the open one's, unless one is named */
+export function setChatOptions(patch: Partial<ChatOptions>, id?: string): Promise<void> {
+  const conv = id ? conversations.value.find((c) => c.id === id) : currentConv.value;
+  return updateConversation({ options: saved({ ...chatOptionsOf(conv ?? {}), ...patch }) }, id);
 }

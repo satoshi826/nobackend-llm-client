@@ -7,7 +7,7 @@ import { getAdapter } from '../providers/registry';
 import type { MessageRecord } from '../db/schema';
 import { inputBudget } from './context';
 import { toDefinition, type Permission, type Tool, type ToolContext } from '../tools/types';
-import { loadedTools, stepTools, type Withheld } from '../tools/deferred';
+import { loadedTools, stepTools, toolTokens, type Withheld } from '../tools/deferred';
 import { plainError } from '../tools/caps';
 import { applyEvent, type BlockMap } from './events';
 import { buildRequestMessages, resolveMedia, turnMessages, withToolNotes, type MediaCaps } from './request';
@@ -163,7 +163,8 @@ export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
     resendReasoning: o.resendReasoning,
     providerId: o.provider.id,
     model: o.model,
-    budget: inputBudget(o.contextLength, o.maxOutputTokens)
+    budget: inputBudget(o.contextLength, o.maxOutputTokens),
+    tools: toolTokens(baseTools)
   });
   if (base.dropped > 0) msg.meta = { ...msg.meta, truncated: base.dropped };
 

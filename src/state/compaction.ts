@@ -11,6 +11,7 @@ import { runAssistant } from '../lib/chat/runner';
 import { TranslatedError } from '../lib/i18n';
 import { t as tc } from '../lib/chat/messages';
 import { estimateTokens, inputBudget } from '../lib/chat/context';
+import { toolTokens } from '../lib/tools/deferred';
 import { moveChildren, pathToLeaf } from '../lib/chat/tree';
 import { vaultTransport as transport } from '../lib/vault/client';
 import { settings } from './settings';
@@ -21,7 +22,7 @@ import { showToast } from './ui';
 import { beginRun, endRun } from './runs';
 import { parseModelRef, providerOptionsFor, recordUsage } from './request-helpers';
 import { t } from './messages';
-import { systemPromptFor, type Instructions } from './tool-registry';
+import { contributedTools, systemPromptFor, type Instructions } from './tool-registry';
 import { currentInstructions, instructionsFor } from './instructions';
 import { replyRequest } from './reply-request';
 import { stillRunning } from './notices';
@@ -118,8 +119,11 @@ export const compactedSinceFailed = computed(() => {
 /** Compact a conversation before `text` is sent in it, once what would be sent is due for it */
 export async function compactIfDue(conv: Conversation, text: string): Promise<void> {
   if (!settings.value.autoCompact || !conv.currentLeafId) return;
-  const u = usageOf(await pathTo(conv.id, conv.currentLeafId), await instructionsFor(conv), modelOf(conv.providerId, conv.modelId));
-  if (compactionDue(u.total + estimateTokens(text), u.limit, u.budget, settings.value.compactThreshold)) await compactConversation(conv, true);
+  const path = await pathTo(conv.id, conv.currentLeafId);
+  const model = modelOf(conv.providerId, conv.modelId);
+  const u = usageOf(path, await instructionsFor(conv), model);
+  const tools = toolTokens(contributedTools({ conv, messageId: '', model, history: path }));
+  if (compactionDue(u.total + tools + estimateTokens(text), u.limit, u.budget, settings.value.compactThreshold)) await compactConversation(conv, true);
 }
 
 /**

@@ -100,6 +100,7 @@ export function applyEvent(msg: MessageRecord, ev: ProviderEvent, blocks: BlockM
     }
     case 'start':
     case 'account':
+    case 'tools-refused':
     case 'image': // stored by the runner (needs storage), see runner.ts
       break;
   }

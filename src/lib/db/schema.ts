@@ -37,6 +37,8 @@ export interface Conversation {
 export interface SavedChatOptions {
   /** Tool groups (by their provider's id) and tools (by name) turned off */
   off?: string[];
+  /** Tools were asked for where they are off by default (state/chat-options.ts toolsHeldBack) */
+  tools?: true;
   maxTokens?: number;
   reasoningEffort?: string;
   resendReasoning?: boolean;

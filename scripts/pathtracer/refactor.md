@@ -92,9 +92,16 @@ Weighed as background; nothing here builds it.
 ## Decisions still the owner's
 
 - **The editor's Render in the app.** It is on the dev page only (`scripts/scene-editor`).
-- **How many samples a scene asks for by default** (256), now that its picture is denoised: the scoreboard's
-  "Denoising" has what fewer samples cost in error, and "A new page's first picture" what a `render` line takes at
-  64, 256 and 1,024. The samples are nine tenths of the wait for a default picture: nothing else left shortens it
-  by as much.
 - **The real-time version** as above, and whether `src/lib/realtime` may use the shared shaders.
 - **Which rows of the two tables are worth doing**, and in what order.
+
+## Decided by the owner
+
+- **64 samples by default** (2026-12-23; 256 before), now that the picture is denoised: the scoreboard's "Denoising"
+  has what fewer samples cost in error, and "A new page's first picture" what a `render` line takes at 64, 256 and
+  1,024. A file that says its samples keeps them.
+- **The day's exposure** (2026-12-23): a scene under the day's sky that sets no exposure is shown half a stop up
+  with the sun at 40° or higher, a stop up at 7° or lower, and smoothly between (`exposureOf` in
+  `src/lib/scene/model.ts`: `render`, the editor's preview and final picture, and the file's 3D view have it from
+  there). The sky itself stays as it is (its haze and its far ground were the other choices); any other light is
+  shown as it is, and an exposure a scene sets is the one used.

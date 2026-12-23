@@ -599,7 +599,7 @@ async function trace(t, camera, o, width, height, until, shots) {
   if (t.why) return t;
   if (!camera.isPerspectiveCamera) return { why: 'the path tracer has no orthographic camera' };
   try {
-    return await t.shot(t.renderer, t.scene, t.cameraOf(camera), { width, height, samples: o.samples || 256, bounces: Math.max(1, Math.round(o.bounces || 12)) }, { time: { until, shots }, denoise: t.denoise });
+    return await t.shot(t.renderer, t.scene, t.cameraOf(camera), { width, height, samples: o.samples || 64, bounces: Math.max(1, Math.round(o.bounces || 12)) }, { time: { until, shots }, denoise: t.denoise });
   } catch (e) {
     t.renderer.destroy();
     t.why = message(e);

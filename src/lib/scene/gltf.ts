@@ -36,7 +36,8 @@
 //   render:      { width, height, samples, bounces, exposure, toneMapping: 'neutral' | 'agx' | 'aces' }
 //   sun:         { azimuth, elevation, angularDiameter, intensity, color } (a sun that is off)
 // Each is read field by field: a missing or malformed field is as if the file did not say it, and a render setting
-// out of its range (RENDER_RANGES) is brought into it.
+// out of its range (RENDER_RANGES) is brought into it. An exposure the file does not say is the scene's light's
+// (exposureOf in model.ts), and is not written.
 //
 // Materials: pbrMetallicRoughness and emissiveFactor, and KHR_materials_transmission, _ior, _volume (thickness,
 // attenuation; glTF's infinite distance is 0 here), _dispersion, _clearcoat, _sheen, _specular, _anisotropy,
@@ -282,7 +283,7 @@ function readRender(v: unknown): RenderSettings | undefined {
     height: within(v.height, r.side, d.height),
     samples: within(v.samples, r.samples, d.samples),
     bounces: within(v.bounces, r.bounces, d.bounces),
-    exposure: within(v.exposure, r.exposure, d.exposure, true),
+    exposure: finiteOf(v.exposure) === undefined ? d.exposure : within(v.exposure, r.exposure, 0, true),
     toneMapping: isOneOf(TONE_MAPPINGS, v.toneMapping) ? v.toneMapping : d.toneMapping
   };
 }
@@ -1095,7 +1096,12 @@ async function sceneDocument(state: SceneState, assets: ReadonlyMap<string, Uint
   }
   if (!same(state.environment, read.environment)) extras.environment = { ...state.environment };
   if (!same(state.background, read.background)) extras.background = { ...state.background };
-  if (!same(state.render, read.render)) extras.render = patched(extras.render, read.render, state.render);
+  if (!same(state.render, read.render)) {
+    const said = patched(extras.render, read.render, state.render);
+    // Left to the scene's light, the exposure is not said
+    if (state.render.exposure === null) delete said.exposure;
+    extras.render = said;
+  }
   scene.setExtras(extras);
   root.listAnimations().forEach(dropPointless);
   dropUnused(doc, spare);

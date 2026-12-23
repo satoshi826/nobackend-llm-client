@@ -257,8 +257,8 @@ export interface RenderSettings {
   samples: number;
   /** The most surfaces a path scatters at */
   bounces: number;
-  /** Exposure in stops: light is multiplied by 2^exposure before tone mapping */
-  exposure: number;
+  /** Exposure in stops: light is multiplied by 2^exposure before tone mapping. null: what the scene's light asks for (exposureOf) */
+  exposure: number | null;
   toneMapping: ToneMapping;
 }
 
@@ -379,10 +379,30 @@ export interface SceneState {
 
 export const DEFAULT_SUN: SunState = { on: true, azimuth: 35, elevation: 40, angularDiameter: 0.53, intensity: 3, color: [1, 0.96, 0.9] };
 export const DEFAULT_ENVIRONMENT: EnvironmentState = { type: 'sky', intensity: 1, rotation: 0 };
-export const DEFAULT_RENDER: RenderSettings = { width: 1280, height: 960, samples: 256, bounces: 12, exposure: 0, toneMapping: 'neutral' };
+export const DEFAULT_RENDER: RenderSettings = { width: 1280, height: 960, samples: 64, bounces: 12, exposure: null, toneMapping: 'neutral' };
 /** The range of each render setting, [least, most]; whole numbers but for the exposure */
 export const RENDER_RANGES = { side: [16, 4096], samples: [1, 65536], bounces: [1, 64], exposure: [-5, 5] } as const;
 export const DEFAULT_CAMERA: CameraState = { position: [1.6, 1.2, 2.4], target: [0, 0.4, 0], fovY: 35, fStop: 0, focusDistance: 3, focusOn: null };
+
+/** The sun's heights, in degrees, at and above which the day's exposure is DAY_EXPOSURE, and at and below which it is EVENING_EXPOSURE */
+const DAY_HEIGHT = 40;
+const EVENING_HEIGHT = 7;
+const DAY_EXPOSURE = 0.5;
+const EVENING_EXPOSURE = 1;
+
+/**
+ * The exposure in stops of a scene that sets none, by its light. Under the day's sky (atmosphere.ts) a camera opens up
+ * as the sun goes down: half a stop with the sun high, a whole one with it low, and smoothly with its height between.
+ * Any other light (the studio, a picture, lamps alone where the sky gives no light) is shown as it is: 0
+ */
+function lightExposure({ environment, sun }: Pick<SceneState, 'environment' | 'sun'>): number {
+  if (environment.type !== 'sky' || !(sun.intensity > 0) || !(sun.on || environment.intensity > 0)) return 0;
+  const low = Math.min(1, Math.max(0, (DAY_HEIGHT - sun.elevation) / (DAY_HEIGHT - EVENING_HEIGHT)));
+  return DAY_EXPOSURE + (EVENING_EXPOSURE - DAY_EXPOSURE) * low * low * (3 - 2 * low);
+}
+
+/** The exposure a scene's pictures have, in stops: the one it sets, or its light's */
+export const exposureOf = (state: Pick<SceneState, 'render' | 'environment' | 'sun'>): number => state.render.exposure ?? lightExposure(state);
 
 export const EMPTY_SCENE: SceneState = {
   assets: [],

@@ -201,6 +201,7 @@ describe('a scene edited with a model', () => {
     await session.write();
     expect(await written('f7')).toMatchObject({ nodes: ['Box', 'view', 'Sun'] });
     expect((await written('f7')).extras).toEqual({ render: { exposure: 1 } });
-    expect(told('f7')).toContain('- sun: azimuth 35 → 90\n- render: exposure 0 → 1');
+    // (the exposure before: the one a new scene's light asks for)
+    expect(told('f7')).toContain('- sun: azimuth 35 → 90\n- render: exposure 0.5 → 1');
   });
 });

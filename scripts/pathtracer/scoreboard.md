@@ -237,11 +237,11 @@ second bounce; `cache: false`; caustics as the default has them; median of 3 run
   session: the scene's reader and the sky), the page's start 0.05 to 0.15 s, the renderer made and the scene taken
   0.09 s, the scene made ready 0.38 s, the kernels and the first sample 0.15 s, the other 95 samples 1.6 to 2.1 s,
   the picture read and the guides 0.08 s, the denoiser 0.15 s, the picture shown and its PNG 0.03 s.
-- At the default size and samples (1,280×960, 256) such a line takes 11.0 to 14.1 s, the samples nine tenths of it;
-  at 64 samples 3.8 to 5.2 s, at 1,024 samples 40 to 53 s (a glass and a chrome ball under the day's sky, by day and
-  at evening, denoised). From the picture at 1,024 samples, the one at 64 has 2.3% to 2.8% of its pixels over 2 of
-  255 and 0.06% to 0.08% over 10; the one at 256 has 1.2% and 0.03% to 0.04%. What is seen of it is grain inside
-  the clear glass.
+- At the default size (1,280×960) such a line takes 3.8 to 5.2 s with the default's 64 samples, 11.0 to 14.1 s with
+  256 (the samples nine tenths of it) and 40 to 53 s with 1,024 (a glass and a chrome ball under the day's sky, by
+  day and at evening, denoised). From the picture at 1,024 samples, the one at 64 has 2.3% to 2.8% of its pixels
+  over 2 of 255 and 0.06% to 0.08% over 10; the one at 256 has 1.2% and 0.03% to 0.04%. What is seen of it is grain
+  inside the clear glass.
 
 ### Where the time goes
 

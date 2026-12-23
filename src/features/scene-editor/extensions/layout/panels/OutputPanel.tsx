@@ -2,7 +2,7 @@
 import { Chip, Segmented } from '../../../../../components/ui';
 import { NumberField, PropRow, Section } from '../../../../../components/ui/dense';
 import { formatNumber } from '../../../../../lib/i18n';
-import { RENDER_RANGES, TONE_MAPPINGS, type RenderSettings } from '../../../../../lib/scene/model';
+import { exposureOf, RENDER_RANGES, TONE_MAPPINGS, type RenderSettings } from '../../../../../lib/scene/model';
 import type { Editor } from '../../../core/editor';
 import { t } from '../../../texts';
 
@@ -54,7 +54,7 @@ export function OutputPanel({ editor }: { editor: Editor }) {
       </Section>
       <Section title={t('output.look')}>
         <PropRow label={t('output.exposure')} field="output.exposure">
-          <NumberField label={t('output.exposure')} value={render.exposure} min={EXPOSURE[0]} max={EXPOSURE[1]} unit="EV" format={(v) => `${v > 0 ? '+' : ''}${formatNumber(v, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}`} onChange={(v) => set({ exposure: v }, 'exposure')} />
+          <NumberField label={t('output.exposure')} value={exposureOf(store.scene.value)} min={EXPOSURE[0]} max={EXPOSURE[1]} unit="EV" format={(v) => `${v > 0 ? '+' : ''}${formatNumber(v, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}`} onChange={(v) => set({ exposure: v }, 'exposure')} />
         </PropRow>
         <PropRow label={t('output.toneMapping')} field="output.toneMapping" help={t('output.toneMappingHelp')} below>
           <Segmented stretch size="sm" label={t('output.toneMapping')} items={TONE_MAPPINGS.map((id) => ({ id, label: t(`tone.${id}`) }))} value={render.toneMapping} onChange={(toneMapping) => set({ toneMapping }, 'tone')} />

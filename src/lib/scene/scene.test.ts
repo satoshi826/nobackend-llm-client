@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { cancel, commit, record, redo, replace, startHistory, undo } from './history';
 import { daylightArriving } from './atmosphere';
-import { DEFAULT_SUN, EMPTY_SCENE, PLAIN_OBJECT, lensRadius, reachable, withoutObject, type MaterialValues, type SceneObject, type Vec3 } from './model';
+import { DEFAULT_SUN, EMPTY_SCENE, PLAIN_OBJECT, exposureOf, lensRadius, reachable, withoutObject, type MaterialValues, type SceneObject, type Vec3 } from './model';
 import { applyPreset, MATERIAL_DEFAULTS, presetOf, PRESETS } from './presets';
 import { added, NOTHING, only, toggled, within } from './selection';
 import { skyPicture } from './sky';
@@ -76,6 +76,32 @@ describe('tone mapping', () => {
       const brighter = toneMap(new Float32Array([0.18, 0.18, 0.18, 1]), 1, mapping);
       expect(brighter[0]).toBeGreaterThan(out[8] ?? 0);
     }
+  });
+});
+
+describe('the exposure', () => {
+  const lit = (sun: Partial<typeof DEFAULT_SUN>, environment: Partial<typeof EMPTY_SCENE.environment> = {}, exposure: number | null = null) =>
+    exposureOf({ sun: { ...DEFAULT_SUN, ...sun }, environment: { ...EMPTY_SCENE.environment, ...environment }, render: { ...EMPTY_SCENE.render, exposure } });
+
+  it("is the day's where the scene sets none: half a stop with the sun high, one with it low, smoothly between", () => {
+    expect([90, 60, 40].map((elevation) => lit({ elevation }))).toEqual([0.5, 0.5, 0.5]);
+    expect([7, 2, -10].map((elevation) => lit({ elevation }))).toEqual([1, 1, 1]);
+    const between = [39, 35, 30, 25, 20, 15, 10, 8].map((elevation) => lit({ elevation }));
+    for (const [i, e] of between.entries()) expect(e).toBeGreaterThan(between[i - 1] ?? 0.5);
+    expect(between.at(-1)).toBeLessThan(1);
+    // No jump from one degree to the next, and none where it meets its two ends
+    for (let elevation = 0; elevation < 50; elevation += 0.5) expect(Math.abs(lit({ elevation }) - lit({ elevation: elevation + 0.5 }))).toBeLessThan(0.02);
+    // A sun behind a cloud leaves its sky to light the scene
+    expect(lit({ on: false, elevation: 7 })).toBe(1);
+  });
+
+  it('is 0 in any other light, and what the scene sets where it sets one', () => {
+    expect(lit({}, { type: 'studio' })).toBe(0);
+    expect(lit({}, { type: 'image', image: 'sky.hdr' })).toBe(0);
+    // A sky without light: lamps alone
+    expect(lit({ intensity: 0 })).toBe(0);
+    expect(lit({ on: false }, { intensity: 0 })).toBe(0);
+    expect([lit({}, {}, 0), lit({ elevation: 7 }, {}, -1.5), lit({}, { type: 'studio' }, 2)]).toEqual([0, -1.5, 2]);
   });
 });
 

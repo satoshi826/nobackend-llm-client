@@ -138,6 +138,13 @@ describe('readModel', () => {
     doc.getRoot().setDefaultScene(scene);
     const { render, camera } = (await readModel([await glb(doc)], 'a')).settings;
     expect(render).toMatchObject({ width: RENDER_RANGES.side[0], height: RENDER_RANGES.side[1], samples: 1, bounces: 3, exposure: RENDER_RANGES.exposure[0] });
+    // An exposure the file does not say is left to the scene's light; one it says is kept, 0 too
+    const read = async (said: Record<string, unknown>) => {
+      scene.setExtras({ render: said });
+      return (await readModel([await glb(doc)], 'a')).settings.render;
+    };
+    expect(await read({ samples: 8 })).toMatchObject({ samples: 8, exposure: null });
+    expect(await read({ exposure: 0 })).toMatchObject({ samples: EMPTY_SCENE.render.samples, exposure: 0 });
     close(camera?.target ?? [], [0, 1, 2]);
     expect(camera?.fovY).toBe(EMPTY_SCENE.camera.fovY);
   });

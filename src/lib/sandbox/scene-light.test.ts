@@ -21,6 +21,11 @@ describe("render's light and how far its path tracer goes", () => {
   it("is the scene editor's preview's: a new scene's when the scene sets nothing, with the default sun added", async () => {
     const plain = await shot({});
     expect(plain.options.look).toEqual(previewLook(EMPTY_SCENE));
+    // The day's sky is shown half a stop up with its sun high, a stop up with it low; an exposure the scene sets stays
+    expect(plain.options.look).toMatchObject({ exposure: 2 ** 0.5 });
+    const low = { azimuth: 0, elevation: 5, angularDiameter: 0.53, intensity: 3, color: [1, 1, 1] };
+    expect((await shot({ sun: low })).options.look).toMatchObject({ exposure: 2 });
+    expect((await shot({ sun: low, render: { exposure: 0 } })).options.look).toMatchObject({ exposure: 1 });
     expect(plain.options.sky).toEqual({ file: 'sky.f32', width: FINAL_SKY_WIDTH, height: FINAL_SKY_WIDTH / 2 });
     expect(plain.files['sky.f32']?.size).toBe(FINAL_SKY_WIDTH * (FINAL_SKY_WIDTH / 2) * 4 * 4);
     expect(plain.options).toMatchObject({ samples: EMPTY_SCENE.render.samples, bounces: EMPTY_SCENE.render.bounces, sunAngle: (EMPTY_SCENE.sun.angularDiameter * Math.PI) / 180 });

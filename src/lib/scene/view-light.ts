@@ -39,9 +39,10 @@ const lit = (sun: Partial<SunState>, type: 'sky' | 'studio', intensity: number):
 /** A wide lamp gives a soft shadow (angularDiameter); a sun, a sharp one */
 const LIGHTS: Record<Exclude<ViewLight, 'own'>, Lit> = {
   studio: lit({ azimuth: 50, elevation: 55, angularDiameter: 16, intensity: 2.2, color: [1, 1, 1] }, 'studio', 1.2),
-  // One sky (atmosphere.ts) with its sun high and low: the evening's colours come of the height alone
-  sky: lit({ intensity: 4.5, color: [1, 1, 1] }, 'sky', 1),
-  evening: lit({ azimuth: -92, elevation: 5, intensity: 4.5, color: [1, 1, 1] }, 'sky', 1),
+  // One sky (atmosphere.ts) with its sun high and low: the evening's colours come of the height alone. Its sun above
+  // the air is a new scene's (DEFAULT_SUN) once through it with the sun high, and its exposure the day's (exposureOf)
+  sky: lit({ intensity: 3.2, color: [1, 1, 1] }, 'sky', 1),
+  evening: lit({ azimuth: -92, elevation: 5, intensity: 3.2, color: [1, 1, 1] }, 'sky', 1),
   room: lit({ azimuth: -50, elevation: 40, angularDiameter: 10, intensity: 3.5, color: [1, 0.86, 0.7] }, 'studio', 0.14)
 };
 

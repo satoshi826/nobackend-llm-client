@@ -5,7 +5,7 @@
 // the top (the second of two siblings of one name gets "#2"), materials by their names. Each value has a key (an
 // object's translation, a material's roughness, the camera's field of view…), a form to compare and show, with ids
 // turned into those names, and a way to put it into another scene.
-import { focalLength, materialsUnder, withoutObject, type Quat, type SceneObject, type SceneState, type Track, type TrackTarget, type Vec3 } from './model';
+import { exposureOf, focalLength, materialsUnder, withoutObject, type Quat, type SceneObject, type SceneState, type Track, type TrackTarget, type Vec3 } from './model';
 
 /** Where an object or a material of a scene is, by its key, and the other way */
 export interface Names {
@@ -158,7 +158,8 @@ export function valuesOf(scene: SceneState, names = namesOf(scene)): Map<string,
     } else add({ kind: 'camera' }, field, camera[field], (s) => ({ ...s, camera: withField(s.camera, field, camera[field]) }));
   }
   for (const field of fieldsOf(sun)) add({ kind: 'sun' }, field, sun[field], (s) => ({ ...s, sun: withField(s.sun, field, sun[field]) }));
-  for (const field of fieldsOf(render)) add({ kind: 'render' }, field, render[field], (s) => ({ ...s, render: withField(s.render, field, render[field]) }));
+  // The exposure is shown as the pictures have it: one the scene leaves to its light changes with that light
+  for (const field of fieldsOf(render)) add({ kind: 'render' }, field, field === 'exposure' ? exposureOf(scene) : render[field], (s) => ({ ...s, render: withField(s.render, field, render[field]) }));
   add({ kind: 'environment' }, 'all', scene.environment, (s) => ({ ...s, environment: scene.environment }));
   add({ kind: 'background' }, 'all', scene.background, (s) => ({ ...s, background: scene.background }));
   // Which tool wrote the file last changes with every version, and is no change of the scene

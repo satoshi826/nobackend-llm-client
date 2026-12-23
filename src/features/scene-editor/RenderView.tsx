@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { Color } from 'three';
 import { Button, Icon, Modal, Segmented, Slider } from '../../components/ui';
 import { formatNumber } from '../../lib/i18n';
-import { TONE_MAPPINGS } from '../../lib/scene/model';
+import { exposureOf, TONE_MAPPINGS } from '../../lib/scene/model';
 import { toneMap } from '../../lib/scene/tone';
 import { t } from './texts';
 import { NoRenderer, renderCamera, renderSun, type FinalRenderer, type RenderProgress } from './render';
@@ -33,14 +33,14 @@ export function RenderView({ store, renderer, onClose }: { store: EditorStore; r
   const [running, setRunning] = useState(true);
   const [seconds, setSeconds] = useState(0);
   const [error, setError] = useState<{ text: string; detail?: string } | null>(null);
-  const { exposure, toneMapping } = store.scene.value.render;
+  const exposure = exposureOf(store.scene.value);
+  const { toneMapping } = store.scene.value.render;
 
   const show = () => {
     const c = canvas.current?.getContext('2d');
     const p = last.current;
     if (!c || !p) return;
-    const { exposure: e, toneMapping: m } = store.state.render;
-    c.putImageData(new ImageData(toneMap(p.pixels, e, m), size.width, size.height), 0, 0);
+    c.putImageData(new ImageData(toneMap(p.pixels, exposureOf(store.state), store.state.render.toneMapping), size.width, size.height), 0, 0);
   };
 
   useEffect(() => {

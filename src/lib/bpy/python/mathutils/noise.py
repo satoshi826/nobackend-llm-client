@@ -24,6 +24,7 @@ def _tables():
 _PERMS = _tables()
 _GRADS = [(1, 1, 0), (-1, 1, 0), (1, -1, 0), (-1, -1, 0), (1, 0, 1), (-1, 0, 1), (1, 0, -1), (-1, 0, -1),
           (0, 1, 1), (0, -1, 1), (0, 1, -1), (0, -1, -1), (1, 1, 0), (-1, 1, 0), (0, -1, 1), (0, -1, -1)]
+_TABLES = {"BLENDER": 0, "PERLIN_ORIGINAL": 1, "PERLIN_NEW": 2}
 _state = {"rng": _random.Random(0)}
 
 
@@ -40,10 +41,6 @@ def _basis_of(name, what):
     return name
 
 
-def _fade(t):
-    return t * t * t * (t * (t * 6 - 15) + 10)
-
-
 def _hash3(p, i, j, k):
     return p[p[p[i & 255] + (j & 255)] + (k & 255)]
 
@@ -51,21 +48,42 @@ def _hash3(p, i, j, k):
 def _gradient(x, y, z, table):
     p = _PERMS[table]
     xi, yi, zi = math.floor(x), math.floor(y), math.floor(z)
-    xf, yf, zf = x - xi, y - yi, z - zi
-    u, v, w = _fade(xf), _fade(yf), _fade(zf)
-
-    def g(i, j, k, dx, dy, dz):
-        a, b, c = _GRADS[_hash3(p, xi + i, yi + j, zi + k) & 15]
-        return a * dx + b * dy + c * dz
-
-    def lerp(t, a, b):
-        return a + t * (b - a)
-
-    x0 = lerp(u, g(0, 0, 0, xf, yf, zf), g(1, 0, 0, xf - 1, yf, zf))
-    x1 = lerp(u, g(0, 1, 0, xf, yf - 1, zf), g(1, 1, 0, xf - 1, yf - 1, zf))
-    x2 = lerp(u, g(0, 0, 1, xf, yf, zf - 1), g(1, 0, 1, xf - 1, yf, zf - 1))
-    x3 = lerp(u, g(0, 1, 1, xf, yf - 1, zf - 1), g(1, 1, 1, xf - 1, yf - 1, zf - 1))
-    return max(-1.0, min(1.0, lerp(w, lerp(v, x0, x1), lerp(v, x2, x3))))
+    # From each of the cell's corners to the point, and the corner's slope along it: written out, as terrains and
+    # displaced meshes take tens of thousands of these
+    x0, y0, z0 = x - xi, y - yi, z - zi
+    x1, y1, z1 = x0 - 1, y0 - 1, z0 - 1
+    j, k = yi & 255, zi & 255
+    a, b = p[xi & 255], p[(xi + 1) & 255]
+    aa, ba, ab, bb = p[a + j], p[b + j], p[a + ((yi + 1) & 255)], p[b + ((yi + 1) & 255)]
+    m = (zi + 1) & 255
+    f, g, h = _GRADS[p[aa + k] & 15]
+    v0 = f * x0 + g * y0 + h * z0
+    f, g, h = _GRADS[p[ba + k] & 15]
+    v1 = f * x1 + g * y0 + h * z0
+    f, g, h = _GRADS[p[ab + k] & 15]
+    v2 = f * x0 + g * y1 + h * z0
+    f, g, h = _GRADS[p[bb + k] & 15]
+    v3 = f * x1 + g * y1 + h * z0
+    f, g, h = _GRADS[p[aa + m] & 15]
+    v4 = f * x0 + g * y0 + h * z1
+    f, g, h = _GRADS[p[ba + m] & 15]
+    v5 = f * x1 + g * y0 + h * z1
+    f, g, h = _GRADS[p[ab + m] & 15]
+    v6 = f * x0 + g * y1 + h * z1
+    f, g, h = _GRADS[p[bb + m] & 15]
+    v7 = f * x1 + g * y1 + h * z1
+    # Between them, along x, then y, then z
+    u = x0 * x0 * x0 * (x0 * (x0 * 6 - 15) + 10)
+    v = y0 * y0 * y0 * (y0 * (y0 * 6 - 15) + 10)
+    w = z0 * z0 * z0 * (z0 * (z0 * 6 - 15) + 10)
+    v0 += u * (v1 - v0)
+    v2 += u * (v3 - v2)
+    v4 += u * (v5 - v4)
+    v6 += u * (v7 - v6)
+    v0 += v * (v2 - v0)
+    v4 += v * (v6 - v4)
+    v0 += w * (v4 - v0)
+    return -1.0 if v0 < -1.0 else 1.0 if v0 > 1.0 else v0
 
 
 def _cell_hash(i, j, k, n=0):
@@ -107,8 +125,8 @@ def _worley(x, y, z, metric="DISTANCE", e=2.5):
 
 def _signed(name, x, y, z):
     """The basis at a point, about -1 to 1"""
-    if name in ("BLENDER", "PERLIN_ORIGINAL", "PERLIN_NEW"):
-        return _gradient(x, y, z, ("BLENDER", "PERLIN_ORIGINAL", "PERLIN_NEW").index(name))
+    if name in _TABLES:
+        return _gradient(x, y, z, _TABLES[name])
     if name == "CELLNOISE":
         return 2.0 * _cell_hash(math.floor(x), math.floor(y), math.floor(z)) - 1.0
     d = [t[0] for t in _worley(x, y, z)]

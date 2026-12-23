@@ -24,40 +24,46 @@ class KDTree:
         self._ready = False
 
     def balance(self):
-        def build(items, axis):
+        def build(items):
+            """A node: its point's place and index, the axis its points are parted along, and the parts below and above it"""
             if not items:
                 return None
+            spread = [max(c) - min(c) for c in zip(*(p for p, _ in items))]
+            axis = spread.index(max(spread))
             items.sort(key=lambda p: p[0][axis])
             m = len(items) // 2
-            return (items[m], axis, build(items[:m], (axis + 1) % 3), build(items[m + 1:], (axis + 1) % 3))
-        self._root = build(list(self._points), 0)
+            (x, y, z), index = items[m]
+            return (x, y, z, index, axis, build(items[:m]), build(items[m + 1:]))
+        self._root = build(list(self._points))
         self._ready = True
 
     def _near(self, co, n, limit, keep):
-        """The n nearest within a distance, nearest first"""
+        """The n nearest at most this far (squared), nearest first"""
         if not self._ready:
             raise RuntimeError("KDTree must be balanced before calling find()")
-        co = tuple(Vector(co).to_3d())
+        co = x, y, z = tuple(Vector(co).to_3d())
         best = []  # a heap of the furthest first
+        # What is as far as this is too far
+        reach = math.nextafter(limit, math.inf)
         stack = [(self._root, 0.0)]
         while stack:
             node, gap = stack.pop()
-            if node is None:
+            if gap >= reach:
                 continue
-            reach = -best[0][0] if n is not None and len(best) == n else limit
-            if gap > reach:
-                continue
-            (p, index), axis, low, high = node
-            d = (p[0] - co[0]) ** 2 + (p[1] - co[1]) ** 2 + (p[2] - co[2]) ** 2
-            if d <= limit and (keep is None or keep(index)):
-                if n is None or len(best) < n:
-                    heapq.heappush(best, (-d, -index, p))
-                elif d < reach:
-                    heapq.heapreplace(best, (-d, -index, p))
-            side = co[axis] - p[axis]
-            near, far = (low, high) if side < 0 else (high, low)
-            stack.append((far, side * side))
-            stack.append((near, 0.0))
+            while node is not None:
+                px, py, pz, index, axis, low, high = node
+                d = (px - x) ** 2 + (py - y) ** 2 + (pz - z) ** 2
+                if d < reach and (keep is None or keep(index)):
+                    if len(best) == n:
+                        heapq.heapreplace(best, (-d, -index, (px, py, pz)))
+                    else:
+                        heapq.heappush(best, (-d, -index, (px, py, pz)))
+                    if len(best) == n:
+                        reach = -best[0][0]
+                side = co[axis] - node[axis]
+                node, far = (low, high) if side < 0 else (high, low)
+                if far is not None and side * side < reach:
+                    stack.append((far, side * side))
         return [(Vector(p), -i, math.sqrt(-d)) for d, i, p in sorted(best, reverse=True)]
 
     def find(self, co, *, filter=None):

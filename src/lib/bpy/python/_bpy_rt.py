@@ -96,12 +96,13 @@ def _math(v):
     return bpy_prop_array(map(float, v["v"]) if kind == "Floats" else v["v"], owner)
 
 
-_encode = json.JSONEncoder(default=_plain).encode
-_decode = json.JSONDecoder(object_hook=_object).decode
+# What json.dumps and json.loads run on, without what they do around it: a script makes tens of thousands of calls
+_encode = json.encoder.c_make_encoder(None, _plain, json.encoder.encode_basestring_ascii, None, ":", ",", False, False, True)
+_decode = json.scanner.c_make_scanner(json.JSONDecoder(object_hook=_object))
 
 
 def call(name, *args):
-    r = _decode(_bpy_core.call(name, _encode(args)))
+    r, _ = _decode(_bpy_core.call(name, "".join(_encode(args, 0))), 0)
     if "err" in r:
         t, msg = r["err"]
         raise _EXC.get(t, RuntimeError)(msg)

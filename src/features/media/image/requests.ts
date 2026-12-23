@@ -2,21 +2,21 @@
 // retrying one, or putting its settings back into image mode.
 import * as repo from '../../../lib/db/repo';
 import type { Conversation, MessageRecord } from '../../../lib/db/schema';
-import type { ImageParams, ImageReference, ImageResult } from '../records';
+import type { ImageParams, ImageResult } from '../records';
 import { catalogFile, ensureCatalog } from '../../../lib/db/catalog';
 import { baseName } from '../../../lib/paths';
-import { composerFocus, showToast } from '../../../state/ui';
+import { composerFocus } from '../../../state/screen/ui';
+import { showToast } from '../../../state/toast';
 import { draftOf, setDraftText } from '../../../state/drafts';
 import { saveConversation, saveMessage, updateConversation } from '../../../state/conversations';
 import { currentConv, currentId, messages } from '../../../state/screen/open';
 import { cancelSuggestions } from '../../../state/suggestions';
-import { extrasFor, hasOption, sizeOf, type ImageModelInfo } from './providers/common';
-import { qualityTagsAdded, withQualityTags } from './presets';
-import { imageDefaults, imageSettings, setImageDefaults, withModelExtras } from './settings';
+import { hasOption, sizeOf, type ImageModelInfo } from './providers/common';
+import { withQualityTags } from './presets';
+import { imageDefaults, setImageDefaults, withModelExtras } from './settings';
 import { modelRef, setImageMode } from '../state';
+import { currentImageModel, editModelFor } from './mode';
 import {
-  currentImageModel,
-  editModelFor,
   editProviderFor,
   ensureImageKey,
   imageModelChoice,
@@ -29,47 +29,8 @@ import {
 } from './models';
 import { addReferences, modeReferences, modeReferencesFor } from './references';
 import { randomSeed, runImageJob } from './jobs';
+import { paramsWith } from './params';
 import { t } from './messages';
-
-/** The quality tags for a model's family, when the user keeps them on */
-function qualityTagsFor(m: ImageModelInfo | undefined): ImageParams['qualityTags'] {
-  return m?.family && imageDefaults.value.qualityTags ? qualityTagsAdded(m.family, imageDefaults.value.qualityTagsByFamily) : undefined;
-}
-
-/** Parameters for a new request with a conversation's model and image mode's options (options the model lacks are left out) */
-export function paramsFor(conv: Conversation | undefined, prompt: string): ImageParams {
-  return paramsWith(imageModelFor(conv), prompt);
-}
-
-/**
- * Parameters for a new request with a model, image mode's options (options the model lacks are left out) and the
- * reference images given
- */
-export function paramsWith(m: ImageModelInfo | undefined, prompt: string, references: ImageReference[] = []): ImageParams {
-  const d = imageDefaults.value;
-  const seed = d.seed.trim() ? Number(d.seed) : undefined;
-  const size = sizeOf(m, d);
-  const p: ImageParams = {
-    op: 'generate',
-    providerId: m?.providerId ?? '',
-    model: m?.id ?? '',
-    prompt,
-    qualityTags: qualityTagsFor(m),
-    negativePrompt: hasOption(m, 'negativePrompt') ? d.negativePrompt || undefined : undefined,
-    size: size?.id,
-    aspectRatio: size ? size.aspect : d.aspectRatio || undefined,
-    resolution: size?.tier,
-    variants: Math.min(4, Math.max(1, d.variants)),
-    style: hasOption(m, 'styles') ? d.style || undefined : undefined,
-    seed: hasOption(m, 'seed') && Number.isFinite(seed) ? seed : undefined,
-    enhancePrompt: hasOption(m, 'enhance') ? d.enhancePrompt || undefined : undefined,
-    safeMode: false,
-    format: imageSettings.value.value.imageFormat,
-    ...(references.length ? { references } : {})
-  };
-  const extra = m && extrasFor(m, d.extras[modelRef(m)], p);
-  return extra ? { ...p, extra } : p;
-}
 
 /** Parameters for a new request from image mode (the current conversation), with its reference images and their strengths */
 export function modeParams(prompt: string): ImageParams {

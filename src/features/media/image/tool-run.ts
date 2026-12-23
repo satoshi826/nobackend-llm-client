@@ -8,12 +8,12 @@ import { ProviderFailure, providerToolError } from '../../../lib/providers/error
 import { TranslatedError } from '../../../lib/i18n';
 import { conversations, liveMessages } from '../../../state/conversations';
 import { storeImages } from '../../../state/media';
-import { claimWorkDir, conversationFile, conversationPath, modelPathOf } from '../../files';
+import { claimWorkDir, conversationFile, conversationPath, modelPathOf } from '../../files/logic';
 import { folderPath } from '../../../lib/db/catalog';
 import { hasOption, referenceMax, referenceRole, sizeOf, type ImageModelInfo } from './providers/common';
 import { TAG_PRESETS, sentPrompt } from './presets';
 import { imageModels, isUsersImageModel, loadImageModels, namedImageModel, promptRoom, promptTooLong } from './models';
-import { paramsWith } from './requests';
+import { paramsWith } from './params';
 import { generate, randomSeed } from './jobs';
 import { recordImageUsage } from './cost';
 import { modelRef, providerName } from '../state';

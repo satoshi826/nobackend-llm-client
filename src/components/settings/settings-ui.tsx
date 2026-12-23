@@ -6,7 +6,7 @@ import { keyStatus } from '../../state/keys';
 import { modelKey, providerById, visibleModels } from '../../state/models';
 import { saveSettings, settings } from '../../state/settings';
 import { useId, useRef } from 'preact/hooks';
-import { reflow } from '../../state/motion';
+import { reflow } from '../../state/screen/motion';
 import { HelpTip, SearchChoice, Select, cx, type Choice } from '../ui';
 import { t } from '../messages';
 import { formatUsd } from '../../lib/i18n';

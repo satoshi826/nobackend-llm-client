@@ -1,11 +1,11 @@
 // The generate_image tool's card: the full request (before it runs and after) and the images. What a call will send is
-// worked out by the media chunk (ToolPlan.tsx); what was sent is stored on the card
+// worked out by the media views' chunk (ToolPlan.tsx); what was sent is stored on the card
 import type { ToolPart } from '../../../components/extensions';
 import { Bone, Disclosure, cx } from '../../../components/ui';
 import { MediaGrid } from '../../../components/media/Thumb';
 import { formatUsd } from '../../../lib/i18n';
 import { RequestReferences } from './Answer';
-import { lazyPart } from '../lazy';
+import { lazyPart } from '../lazy-views';
 import type { ImageToolRequest } from '../image/tool';
 import { parseImageToolDetails } from '../image/tool-details';
 import { extrasText, t } from '../image/messages';

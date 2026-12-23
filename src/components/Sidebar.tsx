@@ -7,7 +7,7 @@ import { holdInert, useDialog } from './dialog';
 import { useDrawerDrag } from './drawer-drag';
 import { LiveMark } from './LiveMark';
 import { WidthHandle } from './WidthHandle';
-import { reflow, swap, towardIn } from '../state/motion';
+import { reflow, swap, towardIn } from '../state/screen/motion';
 import type { Conversation } from '../lib/db/schema';
 import { conversations, countMadeIn, updateConversation } from '../state/conversations';
 import { currentId, deleteConversation, isDraft, openConversation, showChat, startNewChat } from '../state/screen/open';
@@ -15,8 +15,9 @@ import { matches, useConversationSearch } from './conversation-search';
 import { activeTasks } from '../state/tasks';
 import { clearLeftoverLocalKeys, leftoverLocalKeys } from '../state/keys';
 import { newerBuild } from '../state/version';
-import { composerFocus, DRAWER_WIDTHS, mainView, openSettings, showToast, sidebarFolded, sidebarOpen, sidebarTab } from '../state/ui';
-import { atList } from '../state/router';
+import { composerFocus, DRAWER_WIDTHS, mainView, openSettings, sidebarFolded, sidebarOpen, sidebarTab } from '../state/screen/ui';
+import { showToast } from '../state/toast';
+import { atList } from '../state/screen/router';
 import { DEFAULT_SETTINGS, SIDEBAR_WIDTH, saveSettings, settings } from '../state/settings';
 import { touchDevice } from './device';
 import { warnDataAtRisk } from '../state/keep-data';
@@ -282,7 +283,7 @@ export function Sidebar() {
   const saved = settings.value.sidebarWidth;
   const width = dragged ?? saved;
   useEffect(() => setWidth(null), [saved]);
-  // A drawer on a phone, and beside the pane below 1280 px (state/pane.ts)
+  // A drawer on a phone, and beside the pane below 1280 px (state/screen/pane.ts)
   const mobile = useMediaQuery(DRAWER_WIDTHS) || sidebarFolded.value;
   // On phones the sidebar is a drawer: a dialog while open, and out of the tab order while closed (both as it is drawn,
   // as useDialog does, so that it is no longer inert when the dialog moves the focus into it). Shown as the chat list

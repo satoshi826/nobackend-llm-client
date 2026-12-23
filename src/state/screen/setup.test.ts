@@ -1,15 +1,15 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { conversations, loadConversations } from './conversations';
-import { openConversation, startNewChat } from './screen/open';
-import { keyInfos } from './keys';
-import { DEFAULT_SETTINGS, settings } from './settings';
+import { conversations, loadConversations } from '../conversations';
+import { openConversation, startNewChat } from './open';
+import { keyInfos } from '../keys';
+import { DEFAULT_SETTINGS, settings } from '../settings';
 import { chatSetup, needsSetup, shownSetup } from './setup';
-import { editUserMessage, regenerate } from './screen/actions';
+import { editUserMessage, regenerate } from './actions';
 import { heldEdit, modal } from './ui';
-import * as repo from '../lib/db/repo';
-import { db, type Conversation, type MessageRecord } from '../lib/db/schema';
+import * as repo from '../../lib/db/repo';
+import { db, type Conversation, type MessageRecord } from '../../lib/db/schema';
 
 const conv = (id: string): Conversation => ({ id, title: id, createdAt: 1, updatedAt: 1, currentLeafId: null, providerId: 'venice', modelId: 'm', pinned: 0, tags: [] });
 

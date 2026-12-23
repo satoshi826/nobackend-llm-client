@@ -1,10 +1,10 @@
-// The pane beside the chat (state/pane.ts): on wide screens a panel on the chat's right, whose left edge sets its width;
+// The pane beside the chat (state/screen/pane.ts): on wide screens a panel on the chat's right, whose left edge sets its width;
 // on a phone a sheet over the input box, standing at its bar, half the screen or the whole of it, moved by a drag on its
 // handle and bar or by their buttons. It shows the file as the preview does (extensions.ts filePreview), the file's
 // parts of the bar in its own
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { closePane, moveSheet } from '../../state/pane';
-import { pane, sheetStop, sidebarFolded, type SheetStop } from '../../state/ui';
+import { closePane, moveSheet } from '../../state/screen/pane';
+import { pane, sheetStop, sidebarFolded, type SheetStop } from '../../state/screen/ui';
 import { CHAT_MIN_WIDTH, DEFAULT_SETTINGS, PANE_MIN_WIDTH, saveSettings, settings } from '../../state/settings';
 import { filePreview } from '../extensions';
 import { Chevron, Icon, IconButton, cx } from '../ui';

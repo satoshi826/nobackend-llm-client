@@ -13,7 +13,7 @@ import { putConversation } from '../../lib/db/repo';
 import { conversations, newChat } from '../../state/conversations';
 import { currentId, isDraft, startNewChat } from '../../state/screen/open';
 import { loadLaterData } from '../../state/lifecycle';
-import { toast } from '../../state/ui';
+import { toast } from '../../state/toast';
 import { chatsInFolder, dropWorkDir, giveWorkDir, shownWorkDir, workDirChoices } from './state';
 import { FolderChooser, WorkDirControl } from './components/WorkDir';
 import { FolderChats } from './filer/FolderChats';
@@ -174,10 +174,10 @@ describe("a folder's chats", () => {
   it('are the chats working in it, the most recent first, a temporary one only while it is open', async () => {
     const notes = await makeFolder('notes/');
     await keep(conv('old', { workDirId: notes, updatedAt: 1 }), conv('new', { workDirId: notes, updatedAt: 3 }), conv('ghost', { workDirId: notes, updatedAt: 2, temporary: true }), conv('other'));
-    expect(chatsInFolder('notes/').map((c) => c.id)).toEqual(['new', 'old']);
+    expect(chatsInFolder('notes/', currentId.value).map((c) => c.id)).toEqual(['new', 'old']);
     currentId.value = 'ghost';
-    expect(chatsInFolder('notes/').map((c) => c.id)).toEqual(['new', 'ghost', 'old']);
-    expect(chatsInFolder('other/')).toEqual([]);
+    expect(chatsInFolder('notes/', currentId.value).map((c) => c.id)).toEqual(['new', 'ghost', 'old']);
+    expect(chatsInFolder('other/', currentId.value)).toEqual([]);
   });
 
   it('show the latest three, and all of them in the conversation chooser', async () => {

@@ -10,10 +10,11 @@ import { conversations, liveMessages, newChat, onMessage, removeConversation, re
 import { draftOf, dropDraft } from '../drafts';
 import { registerHeldData } from '../lifecycle';
 import { t } from '../messages';
-import { registerRoute, setHash } from '../router';
+import { registerRoute, setHash } from './router';
 import { runs, stopGeneration } from '../runs';
 import { dropTasks } from '../tasks';
-import { mainView, showToast, sidebarOpen, sidebarTab, toast } from '../ui';
+import { mainView, sidebarOpen, sidebarTab } from './ui';
+import { showToast, toast } from '../toast';
 
 /**
  * ID of the open conversation, or of the new chat (`isDraft`). It changes as soon as one is chosen: what needs no
@@ -264,7 +265,7 @@ const address = computed(() => {
   return c && !c.temporary ? `#/c/${c.id}` : '';
 });
 
-/** From here on the address follows what the chat shows (the start reads it first: state/app.ts) */
+/** From here on the address follows what the chat shows (the start reads it first: state/screen/app.ts) */
 export const followInAddress = () =>
   effect(() => {
     if (address.value !== null) setHash(address.value);

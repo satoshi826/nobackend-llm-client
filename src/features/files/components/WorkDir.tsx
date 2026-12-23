@@ -12,7 +12,7 @@ import { AGENTS_MD } from '../../../lib/model-path';
 import { pathKey } from '../../../lib/paths';
 import { formatChanged } from '../../../lib/i18n';
 import { currentInstructions } from '../../../state/screen/context';
-import { openPane } from '../../../state/pane';
+import { openPane } from '../../../state/screen/pane';
 import { createFolder, dropWorkDir, giveWorkDir, openFolder, shownWorkDir, unsent, workDirChoices } from '../state';
 import { t } from '../messages';
 import { t as tc } from '../../../components/messages';

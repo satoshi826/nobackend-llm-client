@@ -5,7 +5,7 @@ import { catalogFile } from '../../lib/db/catalog';
 import { userPath } from '../../lib/model-path';
 import { isInside } from '../../lib/paths';
 import { registerTaskRunner } from '../../state/tasks';
-import { workDirOf } from './state';
+import { workDirOf } from './state/workdir';
 
 export const RENDER_TASK = 'render';
 

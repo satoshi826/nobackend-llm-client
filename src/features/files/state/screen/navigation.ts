@@ -1,13 +1,13 @@
 // The file manager in the main area (#/files…), and a file's address (#/f/<id>: the file in the preview over its folder)
 import { signal } from '@preact/signals';
-import { catalogFile, ensureCatalog } from '../../../lib/db/catalog';
-import { cleanFolderName, folderOf } from '../../../lib/paths';
-import { getSetting, setSetting } from '../../../lib/db/repo';
-import { mainView, sidebarOpen, sidebarTab } from '../../../state/ui';
-import { openPreview } from '../../../state/preview';
-import { pushHash, registerRoute, setHash } from '../../../state/router';
-import { nav, swap, type Toward } from '../../../state/motion';
-import { fieldsOf, isOneOf } from '../../../lib/parse';
+import { catalogFile, ensureCatalog } from '../../../../lib/db/catalog';
+import { cleanFolderName, folderOf } from '../../../../lib/paths';
+import { getSetting, setSetting } from '../../../../lib/db/repo';
+import { mainView, sidebarOpen, sidebarTab } from '../../../../state/screen/ui';
+import { openPreview } from '../../../../state/screen/preview';
+import { pushHash, registerRoute, setHash } from '../../../../state/screen/router';
+import { nav, swap, type Toward } from '../../../../state/screen/motion';
+import { fieldsOf, isOneOf } from '../../../../lib/parse';
 
 /** What the Files tab lists: everything (by folder), a type, or the trash (trash: Recently deleted) */
 export type FilerView = 'all' | 'text' | 'image' | 'other' | 'document' | 'upload' | 'trash';

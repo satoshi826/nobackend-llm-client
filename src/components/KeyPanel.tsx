@@ -7,7 +7,7 @@ import { parseFromVaultView } from '../lib/vault/protocol';
 import { PRESETS } from '../lib/providers/registry';
 import { serviceById } from '../lib/tools/services';
 import { connectKeys } from '../state/keys';
-import { modal } from '../state/ui';
+import { modal } from '../state/screen/ui';
 import { Icon } from './ui';
 import { t } from './messages';
 

@@ -3,14 +3,14 @@
 // notification shade, the lock screen) says what the app is doing
 import { computed, effect } from '@preact/signals';
 import { platform } from '#platform';
-import { runs } from './runs';
-import { pendingApprovals } from './approvals';
-import { pendingQuestions } from './questions';
-import { activeTasks } from './tasks';
-import { settings } from './settings';
-import { conversations } from './conversations';
-import { currentId } from './screen/open';
-import { t } from './messages';
+import { runs } from '../runs';
+import { pendingApprovals } from '../approvals';
+import { pendingQuestions } from '../questions';
+import { activeTasks } from '../tasks';
+import { settings } from '../settings';
+import { conversations } from '../conversations';
+import { currentId } from './open';
+import { t } from '../messages';
 
 /**
  * Where it can help: a browser on a touch-first device (a phone, a tablet). A desktop browser keeps a tab in the

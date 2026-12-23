@@ -4,7 +4,7 @@ import type { MessageError } from '../lib/db/schema';
 import type { ProviderErrorKind } from '../lib/providers/types';
 import { getPreset } from '../lib/providers/registry';
 import { providerById } from '../state/models';
-import { contextPanelOpen, openSettings } from '../state/ui';
+import { contextPanelOpen, openSettings } from '../state/screen/ui';
 import { IdleButton } from './IdleButton';
 import { Button, Disclosure, Icon } from './ui';
 import { t } from './messages';

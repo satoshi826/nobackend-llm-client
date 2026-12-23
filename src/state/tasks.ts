@@ -12,7 +12,7 @@ import { messageOf } from '../lib/parse';
 import { attend } from './attention';
 import { conversations, saveMessage, showMessage, touchConversation } from './conversations';
 import { registerDataLoader, registerHeldData } from './lifecycle';
-import { showToast } from './ui';
+import { showToast } from './toast';
 
 export interface TaskContext {
   /** Aborted when the task is stopped, and when it goes with its conversation or with this tab's hold of the data */

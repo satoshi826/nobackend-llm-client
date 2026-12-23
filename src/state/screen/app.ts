@@ -1,27 +1,27 @@
 // App startup: settings, models, keys, then the stored data (conversations and features' data).
 // UI code imports from the specific state module (or a feature's index.ts), not from here.
-import { messageOf } from '../lib/parse';
+import { messageOf } from '../../lib/parse';
 import { effect, signal } from '@preact/signals';
-import { placeDatabase } from '../lib/db/place';
-import { databaseName, db, onDatabaseStopped, type DatabaseStop } from '../lib/db/schema';
-import { writeHeldData } from './lifecycle';
-import { loadSettings } from './settings';
-import { loadFeatureSettings } from './feature-settings';
-import { checkLeftoverLocalKeys, connectKeys } from './keys';
-import { loadModels, refreshModelsNeedingKey } from './models';
-import { keyInfos } from './keys';
-import { loadConversations } from './conversations';
-import { followInAddress, startNewChat } from './screen/open';
+import { placeDatabase } from '../../lib/db/place';
+import { databaseName, db, onDatabaseStopped, type DatabaseStop } from '../../lib/db/schema';
+import { writeHeldData } from '../lifecycle';
+import { loadSettings } from '../settings';
+import { loadFeatureSettings } from '../feature-settings';
+import { checkLeftoverLocalKeys, connectKeys } from '../keys';
+import { loadModels, refreshModelsNeedingKey } from '../models';
+import { keyInfos } from '../keys';
+import { loadConversations } from '../conversations';
+import { followInAddress, startNewChat } from './open';
 import { closeLayers, restoreRoute, routerReady } from './router';
-import { loadFeatureData, loadLaterData } from './lifecycle';
-import { holdData, tabState } from './tab';
-import { stopAll } from './runs';
-import { dropTasks } from './tasks';
-import { checkDataKept } from './keep-data';
-import { newWorkerSettled } from './worker-update';
-import { checkStoredData, noteCleared, surveyStart, watchStoredData } from './mirror';
-import { stopFolderCopy, watchFolderCopy } from './folder-copy';
-import { watchFolderBackup } from './folder-backup';
+import { loadFeatureData, loadLaterData } from '../lifecycle';
+import { holdData, tabState } from '../tab';
+import { stopAll } from '../runs';
+import { dropTasks } from '../tasks';
+import { checkDataKept } from '../keep-data';
+import { newWorkerSettled } from '../worker-update';
+import { checkStoredData, noteCleared, surveyStart, watchStoredData } from '../mirror';
+import { stopFolderCopy, watchFolderCopy } from '../folder-copy';
+import { watchFolderBackup } from '../folder-backup';
 
 
 export const ready = signal(false);

@@ -7,7 +7,7 @@ import { MediaThumb } from '../../../components/media/Thumb';
 import { Button, Icon, cx } from '../../../components/ui';
 import { formatNumber } from '../../../lib/i18n';
 import { referenceMax, referenceRole } from '../image/providers/common';
-import { currentImageModel } from '../image/models';
+import { currentImageModel } from '../image/mode';
 import { addReferenceFiles, addReferences, modeReferences, modeReferencesFor, removeReferences } from '../image/references';
 import { t as ti } from '../image/messages';
 import { ModeNotice } from './Mode';

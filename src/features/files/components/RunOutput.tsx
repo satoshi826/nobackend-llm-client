@@ -3,7 +3,7 @@
 // for (allowed, it runs again). Python's run before Python is installed asks to install it first, and only that.
 // Closing it stops a run that has not ended
 import { useEffect, useState } from 'preact/hooks';
-import type { RunPlace } from '../../../components/extensions';
+import type { RunPlace } from '../../../lib/sandbox/shell';
 import { SiteAsk } from '../../../components/SiteAsk';
 import { Button, Disclosure, Spinner, cx } from '../../../components/ui';
 import { sentences, t as tc } from '../../../components/messages';

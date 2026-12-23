@@ -2,7 +2,7 @@
 // chooser; on a phone, a single chat itself, or one chip with their number that opens the chooser. Drawn from the
 // conversations in memory, so it shows with the folder, before its entries
 import { useState } from 'preact/hooks';
-import { openConversation } from '../../../state/screen/open';
+import { currentId, openConversation } from '../../../state/screen/open';
 import { formatNumber } from '../../../lib/i18n';
 import { ConversationPicker } from '../../../components/ConversationPicker';
 import { Chip, cx, Icon } from '../../../components/ui';
@@ -14,7 +14,7 @@ const LATEST = 3;
 
 /** The chats of the folder at `path` ('a/b/') */
 export function FolderChats({ path }: { path: string }) {
-  const chats = chatsInFolder(path);
+  const chats = chatsInFolder(path, currentId.value);
   const [all, setAll] = useState(false);
   if (!chats.length) return null;
   // The folder opens on a press of its card: the second press of a double click is not a press on these

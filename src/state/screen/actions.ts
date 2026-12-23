@@ -7,9 +7,9 @@ import { saveMessage, updateConversation } from '../conversations';
 import { ensureKey, generateReply } from '../generation';
 import { beginRun, endRun } from '../runs';
 import { saveSettings } from '../settings';
-import { needsSetup } from '../setup';
+import { needsSetup } from './setup';
 import { requestHandlerFor } from '../tool-registry';
-import { heldEdit, messageToSee } from '../ui';
+import { heldEdit, messageToSee } from './ui';
 import { currentConv, currentId, messages, messagesById, shownPath, whenMessagesLoaded } from './open';
 
 export async function regenerate(assistantId: string) {

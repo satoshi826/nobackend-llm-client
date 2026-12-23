@@ -7,7 +7,7 @@ import type { Conversation } from '../../lib/db/schema';
 import type { Tool } from '../../lib/tools/types';
 import { args, boolean, oneOf, optional, string } from '../../lib/tools/args';
 import { enabledProviders, modelsStates, visibleModels } from '../../state/models';
-import { AS_TAGS, imageChoices, loadedImageModels, loadedVideoModels, loadImagePrice, type ImageModelInfo, type VideoModelInfo } from '../media';
+import { AS_TAGS, imageChoices, loadedImageModels, loadedVideoModels, loadImagePrice, type ImageModelInfo, type VideoModelInfo } from '../media/logic';
 import { t } from './messages';
 
 export const LIST_MODELS = 'list_models';

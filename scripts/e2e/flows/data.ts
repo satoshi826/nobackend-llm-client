@@ -590,7 +590,7 @@ export const moved: Flow = {
   }
 };
 
-/** Longer than the app may take to start, or to say why it cannot (state/app.ts) */
+/** Longer than the app may take to start, or to say why it cannot (state/screen/app.ts) */
 const START_MS = 5000;
 
 export const heldOpen: Flow = {

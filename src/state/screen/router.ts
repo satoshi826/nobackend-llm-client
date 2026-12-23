@@ -1,7 +1,7 @@
 // URL hash routes (#/c/<id> for conversations, #/files/… for the Files tab, #/f/<id> for a file in the preview, ...).
 // Features register theirs, so restoring the page after a reload does not need to know every kind of screen.
 import { batch, effect, signal } from '@preact/signals';
-import { fieldsOf } from '../lib/parse';
+import { fieldsOf } from '../../lib/parse';
 import { DRAWER_WIDTHS, sidebarFolded, sidebarOpen } from './ui';
 import { nav } from './motion';
 

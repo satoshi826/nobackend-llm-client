@@ -1,7 +1,7 @@
 // Image and video answers in the chat, one pattern for both: an image shows a working line while it is made, a video its task’s card; then the result in its
 // own shape; recovery (a suggested prompt or model, waiting again) as buttons in the answer. What every answer has
 // (regenerate, the model, the cost) is in the line under it, as for a chat answer (AssistantExtra.Footer). On the first
-// screen: model names show as stored until the media chunk is here, and a press waits for it
+// screen: model names show as stored until the media chunks are here, and a press waits for them
 import { useEffect, useState } from 'preact/hooks';
 import type { MessageRecord } from '../../../lib/db/schema';
 import type { ImageReference, VideoParams, VideoResult } from '../records';
@@ -15,11 +15,12 @@ import { Disclosure, Icon, IconButton, Shimmer, Spinner, cx } from '../../../com
 import { MediaGrid } from '../../../components/media/Thumb';
 import { useImageUrl } from '../../../components/media/urls';
 import { VideoFile } from '../../../components/media/Video';
-import { openPreview } from '../../../state/preview';
+import { openPreview } from '../../../state/screen/preview';
 import { extrasText, t as ti } from '../image/messages';
 import { imageProviderReady, videoProviderReady } from '../state';
 import { t as tv } from '../video/messages';
 import { loadRuntime, runtime } from '../lazy';
+import { loadViews } from '../lazy-views';
 import { referenceMax } from '../image/providers/common';
 import { t } from '../messages';
 
@@ -87,13 +88,13 @@ export function ImageAnswer({ m }: { m: MessageRecord }) {
       {m.status === 'error' && img.suggestion && rerun && (
         <div class="flex flex-wrap gap-1.5">
           {img.suggestion.prompt && (
-            <IdleButton class="text-xs" variant="outline" title={img.suggestion.prompt} onClick={async () => (await loadRuntime()).retryWithSuggestion(m.id, 'prompt')}>
+            <IdleButton class="text-xs" variant="outline" title={img.suggestion.prompt} onClick={async () => (await loadViews()).retryWithSuggestion(m.id, 'prompt')}>
               <Icon name="wand" class="size-3.5" />
               {ti('retry.prompt')}
             </IdleButton>
           )}
           {img.suggestion.model && (
-            <IdleButton class="text-xs" variant="outline" onClick={async () => (await loadRuntime()).retryWithSuggestion(m.id, 'model')}>
+            <IdleButton class="text-xs" variant="outline" onClick={async () => (await loadViews()).retryWithSuggestion(m.id, 'model')}>
               <Icon name="swap" class="size-3.5" />
               {ti('retry.model', { model: img.suggestion.model })}
             </IdleButton>
@@ -114,12 +115,12 @@ export function ImageFooter({ m }: { m: MessageRecord }) {
   return (
     <>
       {m.status === 'done' && p.op === 'generate' && img.seed !== undefined && imageProviderReady(p.providerId) && (
-        <IdleIconButton label={ti('regen.same')} title={ti('regen.sameTitle')} onClick={async () => (await loadRuntime()).regenerateImage(m.id, 'same')}>
+        <IdleIconButton label={ti('regen.same')} title={ti('regen.sameTitle')} onClick={async () => (await loadViews()).regenerateImage(m.id, 'same')}>
           <Icon name="history" class="size-3.5" />
         </IdleIconButton>
       )}
       {p.op === 'generate' && imageProviderReady(p.providerId) && (
-        <IconButton label={ti('reuse.label')} title={ti('reuse.title')} onClick={async () => (await loadRuntime()).reuseImageSettings(img)}>
+        <IconButton label={ti('reuse.label')} title={ti('reuse.title')} onClick={async () => (await loadViews()).reuseImageSettings(img)}>
           <Icon name="sliders" class="size-3.5" />
         </IconButton>
       )}

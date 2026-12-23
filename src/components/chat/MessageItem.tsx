@@ -16,7 +16,7 @@ import { sentRequestsOf } from '../../state/sent-requests';
 import { RequestView } from '../RequestView';
 import { ErrorNotice, errorOffers } from '../ErrorNotice';
 import { copyText } from '../clipboard';
-import { composerFocus, heldEdit, openModelPicker } from '../../state/ui';
+import { composerFocus, heldEdit, openModelPicker } from '../../state/screen/ui';
 import { setDraftText } from '../../state/drafts';
 import { Markdown } from '../Markdown';
 import { WentOn } from './TaskCard';

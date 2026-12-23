@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { fake } from '../test-fakes';
-import type { Conversation } from '../lib/db/schema';
+import { fake } from '../../test-fakes';
+import type { Conversation } from '../../lib/db/schema';
 
 /** What the browser gives the module, stood in for: a touch-first screen, an audio element, the media session */
 const browser = vi.hoisted(() => {
@@ -36,12 +36,12 @@ vi.stubGlobal('navigator', { mediaSession: browser.session });
 URL.createObjectURL = () => 'blob:quiet';
 
 const { keepAliveOffered, keepAliveWhileRunning, quietWav } = await import('./keep-alive');
-const { beginRun, endRun, runs } = await import('./runs');
-const { settings } = await import('./settings');
-const { conversations } = await import('./conversations');
-const { currentId, startNewChat } = await import('./screen/open');
-const { pendingApprovals } = await import('./approvals');
-const { setLang } = await import('../lib/i18n');
+const { beginRun, endRun, runs } = await import('../runs');
+const { settings } = await import('../settings');
+const { conversations } = await import('../conversations');
+const { currentId, startNewChat } = await import('./open');
+const { pendingApprovals } = await import('../approvals');
+const { setLang } = await import('../../lib/i18n');
 
 const audio = () => browser.played[0];
 const playing = () => !!audio() && !audio()!.paused;

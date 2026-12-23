@@ -2,7 +2,8 @@
 // through the items it was opened with (an answer's images, the entries of a folder as listed). A stored file of a
 // saved chat has an address (#/f/<id>); a temporary chat's file and an image a message holds itself have none
 import { computed, signal } from '@preact/signals';
-import { isTemporary } from '../lib/db/catalog';
+import { isTemporary } from '../../lib/db/catalog';
+import { onFilesDeleted } from '../media';
 import { nav } from './motion';
 
 /** An image a message holds itself, not a file (a page's screenshot a tool showed the model): it can only be looked at */
@@ -44,7 +45,7 @@ export function closePreview() {
 }
 
 /** Files deleted: they leave the preview; the one shown gives way to the next (the last to the one before), or it closes */
-export function dropFromPreview(ids: readonly string[]) {
+function dropFromPreview(ids: readonly string[]) {
   const p = preview.peek();
   if (!p) return;
   const gone = new Set(ids);
@@ -55,3 +56,4 @@ export function dropFromPreview(ids: readonly string[]) {
   const before = p.items.slice(0, p.index).filter(kept).length;
   show(items, Math.min(before, items.length - 1));
 }
+onFilesDeleted(dropFromPreview);

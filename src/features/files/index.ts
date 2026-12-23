@@ -1,7 +1,8 @@
 // Files feature: documents the model writes, files the user attaches, the shell over them (bash, whose python3 and
 // node run code, as do the Run buttons of code blocks and of .js and .py files), and the Files tab.
-// Importing this module registers everything with the core through extension points;
+// Importing this module registers what shows it with the core through extension points, and its logic (logic.ts);
 // the core never imports anything from here.
+import './logic';
 import { registerAssistantExtra, registerChatHeaderPart, registerCodeOutput, registerComposerAddon, registerFileLink, registerFilePreview, registerMainView, registerSettingsTab, registerSidebarTab, registerTaskView, registerToolView, registerUserMessageExtra, type ToolPart } from '../../components/extensions';
 import { lazyComponent } from '../../components/lazy';
 import { SettingsPanelPlaceholder } from '../../components/placeholders';
@@ -10,14 +11,12 @@ import { attachEntry, AttachButton, AttachmentChips } from './components/Compose
 import { showsWorkDir, WorkDirControl } from './components/WorkDir';
 import { FilesPanel } from './components/FilesPanel';
 import { AnswerChanges, ChangesButton, FileLink, FileToolDetail, UserAttachments } from './components/Message';
-import { snapshotAttachments, selectFilesTab, siteQuestions, uploadFiles } from './state';
-import { pointedOf } from './state/pointed';
-import { registerDraftPart } from '../../state/drafts';
+import { selectFilesTab, siteQuestions, uploadFiles } from './state';
 import { settings } from '../../state/settings';
 import { pendingApprovals } from '../../state/approvals';
 import { pendingQuestions } from '../../state/questions';
 import { sentences } from '../../components/messages';
-import { ASK_USER, BASH, DELETE_FILES, EDIT_FILE, FILE_TOOL_NAMES, fileToolLabel, parseFileToolDetails, parseShellDetails, PREVIEW_3D, PREVIEW_PAGE, READ_FILE, RUN_CODE, WRITE_FILE } from './tools';
+import { ASK_USER, BASH, DELETE_FILES, EDIT_FILE, FILE_TOOL_NAMES, fileToolLabel, parseFileToolDetails, parseShellDetails, PREVIEW_PAGE, RUN_CODE, WRITE_FILE } from './tools';
 import { PlannedFiles } from './components/PlannedChange';
 import { skillOfPath } from '../../lib/model-path';
 import { ShellRun } from './components/ShellRun';
@@ -25,10 +24,6 @@ import { CodeBlockOutput } from './components/RunOutput';
 import { RENDER_TASK } from './render-task';
 import { formatNumber } from '../../lib/i18n';
 import { t } from './messages';
-import { registerMessageMedia, registerMessageTransform } from '../../lib/chat/request';
-import { registerRepeatable } from '../../lib/chat/prune';
-import { attachmentsMedia, attachmentsTransform } from './transform';
-import './media';
 import { fieldsOf, listOf, stringOf } from '../../lib/parse';
 
 /** The file tools that change files: their approval cards show the change planned */
@@ -39,11 +34,7 @@ const exitStatus = (p: ToolPart) => {
   return code ? t('shell.exit', { code }) : undefined;
 };
 
-export { attachedPathOf, claimWorkDir, conversationFile, conversationPath, modelPathOf, openFiler, provideSkillFolders } from './state';
-export type { SkillFolders } from './tools';
-export { RUN_CODE } from './tools/names';
-/** Text of a PDF (or other attachable file), for reading pages fetched from the web */
-export { extractText } from './extract';
+export { openFiler } from './state';
 
 registerSidebarTab({ id: 'files', label: () => t('files'), icon: 'files', Panel: FilesPanel, onSelect: selectFilesTab });
 // The file manager, and what a stored file shows in the preview, load their code when first opened
@@ -57,8 +48,6 @@ registerComposerAddon({
   onFiles: (files, conv) => void uploadFiles(files, conv),
   entry: attachEntry
 });
-registerDraftPart(snapshotAttachments);
-registerDraftPart(pointedOf);
 // The chat's working folder, seen and given in the header
 registerChatHeaderPart({ id: 'workdir', shown: showsWorkDir, Component: WorkDirControl });
 /** A call waiting for the user's answer about sites its code or page asked for */
@@ -128,8 +117,3 @@ registerAssistantExtra({ id: 'file-changes', Tray: { Button: ChangesButton, Cont
 registerFileLink(FileLink);
 registerCodeOutput(CodeBlockOutput);
 registerSettingsTab({ id: 'files', label: () => t('files'), icon: 'files', Component: lazyComponent(() => import('./components/Settings').then((m) => m.FilesSettings), { placeholder: SettingsPanelPlaceholder }) });
-registerMessageTransform(attachmentsTransform);
-registerMessageMedia(attachmentsMedia);
-// What these give, the same call gets again: their old results may be left out of what is sent (not those of the tools
-// that change files, nor fetch_file's, which tells where it saved a file and would save another copy if called again)
-registerRepeatable(READ_FILE, PREVIEW_PAGE, PREVIEW_3D);

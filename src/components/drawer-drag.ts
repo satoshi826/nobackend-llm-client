@@ -9,8 +9,8 @@
 import type { RefObject } from 'preact';
 import { useEffect } from 'preact/hooks';
 import { flushSync } from 'preact/compat';
-import { sidebarOpen } from '../state/ui';
-import { layerOverDrawer } from '../state/router';
+import { sidebarOpen } from '../state/screen/ui';
+import { layerOverDrawer } from '../state/screen/router';
 
 /** Px from the screen's left edge where a swipe is the system's (Android's Back gesture) */
 export const EDGE = 24;

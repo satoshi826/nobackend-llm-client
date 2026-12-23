@@ -1,7 +1,7 @@
 // Images in answers and grids: thumbnails loaded as they come near the screen, and the grid of a message's images
 import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 import { ScrollArea, cx } from '../ui';
-import { openPreview } from '../../state/preview';
+import { openPreview } from '../../state/screen/preview';
 import { useImageUrl } from './urls';
 import { t } from './messages';
 

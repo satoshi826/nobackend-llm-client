@@ -9,7 +9,6 @@ import { cleanFileName, cleanFolderName, extOf, extOfMime, fileMime, fitPath, fr
 import { newId } from '../../../lib/db/repo';
 import type { Conversation, MessageRecord, Origin } from '../../../lib/db/schema';
 import { conversations, newChat, pathTo, updateConversation } from '../../../state/conversations';
-import { currentId } from '../../../state/screen/open';
 import { filesVersion } from '../../../state/stored';
 import { computed, effect } from '@preact/signals';
 import { registerDataLoader } from '../../../state/lifecycle';
@@ -17,10 +16,10 @@ import { defineFeatureSettings } from '../../../state/feature-settings';
 import { booleanOf, fieldsOf, messageOf } from '../../../lib/parse';
 import { registerToolProvider } from '../../../state/tool-registry';
 import { filesNote, makeFileTools, NO_FOLDER_NOTE, withoutFolder, pathContext, RUN_CODE, DELETE_FILES, type OutsideFiles, type PlannedChange, type SkillFolders } from '../tools';
-import type { RunPlace } from '../../../components/extensions';
+import type { RunPlace } from '../../../lib/sandbox/shell';
 import { askSites } from './sites';
 import { askUser } from '../../../state/questions';
-import { sceneNotesFor } from '../../../state/pane';
+import { sceneNotesFor } from '../../../state/scene-notes';
 import { sandboxReach, takeOnce } from '../../../state/sandbox-sites';
 import { attachmentPath, resolveModelPath, skillPath, userPath, workRelation } from '../../../lib/model-path';
 import { checkAccess, type FileOp } from '../../../lib/file-access';
@@ -36,11 +35,11 @@ import { CODE_LANGUAGES } from '../../../../sandbox/shell-protocol';
 import type { SandboxReach } from '../../../lib/sandbox/client';
 import { installedPython, installPython } from '../../../lib/sandbox/python';
 import { catalogLoads, fileList, refreshFiles, textOf } from './lists';
-import { deletedFiles } from './manage';
+import { deletedFiles } from './deleted';
 import { pageOf } from './pages';
 import { standInApi } from './page-api';
 import { formatNumber, TranslatedError } from '../../../lib/i18n';
-import { showToast } from '../../../state/ui';
+import { showToast } from '../../../state/toast';
 import { noFile, noSkillFile, notText } from '../tools/context';
 import { resultScale } from '../../../lib/tools/caps';
 
@@ -118,14 +117,13 @@ const chatsByFolder = computed(() => {
 const NO_CHATS: Conversation[] = [];
 
 /**
- * The conversations that work in the folder at `path` ('notes/'), the most recently changed first; a temporary chat only
- * while it is the open one (the others are left behind), as the conversation chooser lists them
+ * The conversations that work in the folder at `path` ('notes/'), the most recently changed first; of the temporary
+ * chats only `open`, the open conversation (the others are left behind), as the conversation chooser lists them
  */
-export function chatsInFolder(path: string): Conversation[] {
+export function chatsInFolder(path: string, open: string): Conversation[] {
   void filesVersion.value;
   void catalogLoads.value;
   const all = chatsByFolder.value.get(folderAt(path)?.id ?? '') ?? NO_CHATS;
-  const open = currentId.value;
   return all.some((c) => c.temporary && c.id !== open) ? all.filter((c) => !c.temporary || c.id === open) : all;
 }
 
@@ -540,7 +538,7 @@ registerToolProvider({
 });
 
 // What the user changed in a scene of the working folder in the editor since the model last knew it, and what is
-// selected there: told with the message sent (state/pane.ts takes it at the send)
+// selected there: told with the message sent (state/scene-notes.ts takes it at the send)
 registerToolProvider({
   id: 'scene-edits',
   label: () => t('files'),

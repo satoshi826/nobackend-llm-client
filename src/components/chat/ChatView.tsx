@@ -5,7 +5,7 @@
 import { useLayoutEffect, useRef } from 'preact/hooks';
 import { newChat } from '../../state/conversations';
 import { currentId, shownId } from '../../state/screen/open';
-import { chatProviderId, shownSetup } from '../../state/setup';
+import { chatProviderId, shownSetup } from '../../state/screen/setup';
 import { Header } from './Header';
 import { Composer } from './Composer';
 import { TaskLine } from './TaskCard';
@@ -13,15 +13,15 @@ import { KeepNote } from './KeepNote';
 import { LossNote } from './LossNote';
 import { MessageList, MessageSkeleton } from './MessageList';
 import { EmptyState, KeySetup, ProviderChooser } from './Onboarding';
-import { moving } from '../../state/motion';
+import { moving } from '../../state/screen/motion';
 import { PLACEHOLDER_MS, useHeld } from '../ui';
-import { layoutWidth, pane } from '../../state/ui';
+import { layoutWidth, pane } from '../../state/screen/ui';
 import { lazyComponent } from '../lazy';
 
 /** The pane's sheet while its code loads: half the screen over the input box */
 const SheetPlaceholder = () => <div class="glass mx-2 mb-1.5 h-[45dvh] rounded-[22px]" />;
 
-/** On a phone, the pane beside the chat is a sheet over the input box (state/pane.ts); its code loads as it first opens */
+/** On a phone, the pane beside the chat is a sheet over the input box (state/screen/pane.ts); its code loads as it first opens */
 const PaneSheet = lazyComponent(() => import('../preview/Pane').then((m) => m.PaneSheet), { placeholder: SheetPlaceholder });
 
 /**
@@ -59,7 +59,7 @@ export function ChatView() {
       const bottomH = bottom.current?.offsetHeight ?? 0;
       const box = bottom.current?.querySelector('[data-composer-box]');
       const fade = box ? Math.max(0, el.getBoundingClientRect().bottom - box.getBoundingClientRect().bottom) : 0;
-      // On the root: the copy of the chat's body that leaves as another conversation comes in (src/state/motion.ts)
+      // On the root: the copy of the chat's body that leaves as another conversation comes in (src/state/screen/motion.ts)
       // is drawn outside this element, and takes them from the root
       const root = document.documentElement.style;
       root.setProperty('--chat-top', `${topH}px`);

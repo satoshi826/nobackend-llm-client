@@ -13,6 +13,8 @@ export { CODE_COMMANDS, CODE_LANGUAGES, MAX_READ_BYTES, MAX_READ_FILES, PYODIDE_
 
 /** The time limit of a line that runs code (code: 'run'), Python's starting and its packages not counted */
 export const CODE_RUN_MS = 60_000;
+/** Where code the user runs runs: in a conversation (its working folder), or in a folder of the Files tab (null: none) */
+export type RunPlace = { conv: string } | { folder: string | null };
 /** Scripts of python3 and node one line may record, and their text together (a dry run's, for the approval card) */
 const MAX_SCRIPTS = 100;
 const MAX_SCRIPT_CHARS = 10 * 1024 * 1024;

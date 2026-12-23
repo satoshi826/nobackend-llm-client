@@ -70,7 +70,7 @@ export interface Settings {
   replySuggestions: boolean;
   /** Notify when something needs the user while the app is not in front (state/attention.ts); the browser's permission too */
   notifications: boolean;
-  /** Near-silent audio plays while an answer runs, so a phone's browser does not pause the app (state/keep-alive.ts) */
+  /** Near-silent audio plays while an answer runs, so a phone's browser does not pause the app (state/screen/keep-alive.ts) */
   keepAnswering: boolean;
   /** A task that ended starts an answer by itself; off, the conversation asks (state/go-on.ts) */
   goOnAfterTasks: boolean;

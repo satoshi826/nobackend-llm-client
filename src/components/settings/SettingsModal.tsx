@@ -1,7 +1,7 @@
 // Settings: core tabs, tabs registered by features, then privacy & data and about. Tabs in a column beside the page
 // from sm up; on phones, a list of the tabs that opens each one as a page of its own, with a back button
-import { modal, settingsTab, type SettingsTab } from '../../state/ui';
-import { nav, swap } from '../../state/motion';
+import { modal, settingsTab, type SettingsTab } from '../../state/screen/ui';
+import { nav, swap } from '../../state/screen/motion';
 import { connections } from '../../state/models';
 import { warnDataAtRisk } from '../../state/keep-data';
 import { APP_BUILD, isDevBuild } from '../../state/version';
@@ -91,7 +91,7 @@ export function SettingsModal() {
   );
 }
 
-/** Where a tab's page or the list scrolls; it moves as it changes (src/state/motion.ts) */
+/** Where a tab's page or the list scrolls; it moves as it changes (src/state/screen/motion.ts) */
 function Panel({ tabpanel, children }: { tabpanel?: boolean; children: ComponentChildren }) {
   const panel = useRef<HTMLDivElement>(null);
   return (

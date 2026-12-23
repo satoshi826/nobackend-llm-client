@@ -2,7 +2,7 @@
 // lost: the preview closing (its button, Esc, a click beside it, Back, a way out to another screen) or stepping
 // to another item; leaving the page (closing the tab, reloading) gets the browser's own question
 import { useLayoutEffect, useRef } from 'preact/hooks';
-import { closePreview, stepPreview } from '../../state/preview';
+import { closePreview, stepPreview } from '../../state/screen/preview';
 import { askConfirm } from '../ConfirmDialog';
 import { t } from './messages';
 

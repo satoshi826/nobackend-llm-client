@@ -2,11 +2,12 @@
 import { useEffect, useRef } from 'preact/hooks';
 import { signal } from '@preact/signals';
 import type { MessageRecord, Skill } from '../../../lib/db/schema';
-import { openSettings } from '../../../state/ui';
+import { openSettings } from '../../../state/screen/ui';
 import type { ComposerApi, NewChatEntry } from '../../../components/extensions';
 import { Chip, EmptyState, Icon, cx } from '../../../components/ui';
 import { MenuItem, MenuSeparator, Popover } from '../../../components/menu';
-import { allSkills, attachedSkills, toggleAttachedSkill } from '../state';
+import { allSkills } from '../state';
+import { attachedSkills, toggleAttachedSkill } from '../screen';
 import { t } from '../messages';
 
 /** Skills offered while typing "/name" at the start of the input */

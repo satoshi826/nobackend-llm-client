@@ -12,7 +12,7 @@ import { LOAD_TOOLS, stepTools } from '../../lib/tools/deferred';
 import * as repo from '../../lib/db/repo';
 import type { Conversation } from '../../lib/db/schema';
 import type { ModelInfo } from '../../lib/providers/types';
-import type { ImageModelInfo } from '../media';
+import type { ImageModelInfo } from '../media/logic';
 import { imageSettings } from '../media/image/settings';
 import { fake } from '../../test-fakes';
 

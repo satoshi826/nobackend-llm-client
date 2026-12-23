@@ -6,13 +6,10 @@ import { userPath } from '../../../lib/model-path';
 import { cleanFileName, fileMime, fitPath, freePath, isInside, isTextMime } from '../../../lib/paths';
 import { newId } from '../../../lib/db/repo';
 import type { Attachment, Conversation, Origin } from '../../../lib/db/schema';
-import { currentConv, isDraft, openConversation, showChat, startNewChat } from '../../../state/screen/open';
 import { changeDraft, changeDrafts, draftOf, type Draft, type PendingAttachment, type SendExtras } from '../../../state/drafts';
-import { closePreview } from '../../../state/preview';
-import { showToast } from '../../../state/ui';
+import { showToast } from '../../../state/toast';
 import { formatNumber } from '../../../lib/i18n';
 import { t } from '../messages';
-import { leaveComposerMode } from '../../../components/extensions';
 import { textOf } from './lists';
 import { messageOf } from '../../../lib/parse';
 
@@ -119,12 +116,10 @@ export async function uploadFiles(files: File[], conv: Conversation) {
 }
 
 /**
- * Attach files already in the Files tab to the next message of `conv`, the open conversation: they show in its input
- * box at once, and their sizes once read
+ * Attach files already in the Files tab to a conversation's next message: they show in its input box at once, and their
+ * sizes once read
  */
-export async function attachExisting(files: readonly FileEntry[], conv: Conversation) {
-  // Image and video prompts take no files: back to chat, where the attachment shows and is sent
-  await leaveComposerMode(conv);
+export async function attach(files: readonly FileEntry[], conv: Conversation) {
   const have = new Set(draftOf(conv.id).attachments.map((a) => a.fileId));
   const added = files.filter((f) => !have.has(f.id));
   if (!added.length) return;
@@ -135,18 +130,6 @@ export async function attachExisting(files: readonly FileEntry[], conv: Conversa
       setPending(f.id, size ? { reading: false, ...size } : null);
     })
   );
-}
-
-/**
- * Attach files from the Files tab to the next message of the conversation chosen (`to`, its id), or of a new chat
- * (null): the one not yet saved, unless that is a temporary chat. It shows, and the preview, if open, closes first
- */
-export async function attachTo(files: readonly FileEntry[], to: string | null) {
-  closePreview();
-  if (to !== null) void openConversation(to);
-  else if (!isDraft.peek() || currentConv.peek().temporary) startNewChat();
-  else showChat();
-  await attachExisting(files, currentConv.peek());
 }
 
 /** Take a file off a conversation's input box */

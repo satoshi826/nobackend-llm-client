@@ -11,7 +11,7 @@ import { keyInfos } from '../../../state/keys';
 import { EMPTY_KEY_STATUS } from '../../../lib/keys/accounts';
 import { updateConversation } from '../../../state/conversations';
 import { currentConv, currentDraft } from '../../../state/screen/open';
-import { toast } from '../../../state/ui';
+import { toast } from '../../../state/toast';
 import { storeBytes } from '../../../lib/db/files';
 import type { ImageParams } from '../records';
 import * as repo from '../../../lib/db/repo';

@@ -5,7 +5,8 @@ import { cx } from './ui';
 import { settings } from '../state/settings';
 import { isOneOf } from '../lib/parse';
 import { CodeRun, RUN_KINDS } from './CodeRun';
-import { fileLink, type RunPlace } from './extensions';
+import { fileLink } from './extensions';
+import { type RunPlace } from '../lib/sandbox/shell';
 import { t } from './messages';
 import { drawStreaming, type Drawn } from './markdown-stream';
 

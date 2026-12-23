@@ -3,23 +3,8 @@ import { useEffect, useRef } from 'preact/hooks';
 import { MediaThumb } from '../../../components/media/Thumb';
 import { Button, Icon, IconButton, TextArea, TextField } from '../../../components/ui';
 import { formatNumber, formatUsd } from '../../../lib/i18n';
-import {
-  modeQuote,
-  chooseVideoModel,
-  currentVideoModel,
-  firstFrame,
-  lastFrame,
-  loadVideoModels,
-  offeredModels,
-  modeParams,
-  pickFirstFrame,
-  pickLastFrame,
-  privacyLabelOf,
-  videoExtras,
-  videoModels,
-  videoModelsError,
-  videoProviderOf
-} from '../video/state';
+import { loadVideoModels, privacyLabelOf, videoModels, videoModelsError, videoProviderOf } from '../video/state';
+import { modeQuote, chooseVideoModel, currentVideoModel, firstFrame, lastFrame, offeredModels, modeParams, pickFirstFrame, pickLastFrame, videoExtras } from '../video/mode';
 import { setVideoDefaults } from '../video/settings';
 import { modelRef, providerName, readyVideoProviders, videoReady } from '../state';
 import { t as tv } from '../video/messages';

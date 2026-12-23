@@ -204,7 +204,7 @@ Only one tab uses the data at a time (Web Locks, `src/state/tab.ts`). Another ta
 
 When an answer ends (done, stopped by an error or at the tool limit) or a tool waits for approval while the app is not in front (its tab hidden, its window minimized or not focused), the app counts that conversation on the installed app's icon (a number only) and, if you turned notifications on (Settings → Chat, off by default, with the browser's permission), shows one notification per conversation (`src/state/screen/attention.ts`). It says what happened and the conversation's title, never what was written; a temporary chat's title is left out. Notifications come only from the app while it is open: there is no server and no push service, so nothing about your conversations leaves the browser for them. The desktop app shows none.
 
-**The device's lock screen**: with "Keep answering in the background" on (Settings → Chat, off by default), the media notification shown while an answer runs says that an answer is being written, and names its conversation (`src/state/keep-alive.ts`).
+**The device's lock screen**: with "Keep answering in the background" on (Settings → Chat, off by default), the media notification shown while an answer runs says that an answer is being written, and names its conversation (`src/state/screen/keep-alive.ts`).
 
 *Prevents:* what was written being shown by the system outside the app (on a lock screen, in its list of notifications).
 

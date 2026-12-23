@@ -3,12 +3,13 @@ import 'fake-indexeddb/auto';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { conversations, liveMessages, loadConversations, newChat, pathTo, saveConversation, saveMessage, updateConversation } from '../conversations';
 import { currentConv, currentDraft, currentId, currentPath, deleteConversation, followInAddress, isDraft, messages, messagesLoaded, openConversation, shownId, startNewChat, takeWriting, whenMessagesLoaded, writingOf } from './open';
-import { restoreRoute } from '../router';
+import { restoreRoute } from './router';
 import { draftOf, setDraftText } from '../drafts';
 import { chatOptionsOf, DEFAULT_CHAT_OPTIONS, setChatOptions } from '../chat-options';
 import { DEFAULT_SETTINGS, settings } from '../settings';
 import { beginRun, endRun, runs } from '../runs';
-import { mainView, toast } from '../ui';
+import { mainView } from './ui';
+import { toast } from '../toast';
 import * as repo from '../../lib/db/repo';
 import { db, type Conversation, type MessageRecord } from '../../lib/db/schema';
 

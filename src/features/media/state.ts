@@ -8,7 +8,7 @@ import { accountInUse } from '../../state/models';
 import { updateConversation } from '../../state/conversations';
 import { registerDataLoader } from '../../state/lifecycle';
 import { registerTaskRunner } from '../../state/tasks';
-import { attachedPathOf } from '../files';
+import { attachedPathOf } from '../files/logic';
 import { loadRuntime } from './lazy';
 import { fieldsOf, isOneOf, listOf, stringOf } from '../../lib/parse';
 

@@ -7,14 +7,14 @@ import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { currentConv, currentDraft, isStreaming } from '../../state/screen/open';
 import { giveBack, sendable, setDraftText, takeDraft } from '../../state/drafts';
 import { modelOf, providerById } from '../../state/models';
-import { openModelPicker } from '../../state/ui';
+import { openModelPicker, composerFocus } from '../../state/screen/ui';
 import { getPreset } from '../../lib/providers/registry';
 import { cancelSuggestions } from '../../state/suggestions';
 import { stopGeneration } from '../../state/runs';
 import { sendMessage } from '../../state/generation';
-import { needsSetup } from '../../state/setup';
-import { composerFocus } from '../../state/ui';
-import { keyboardUp, messageSent, sendPressed } from '../../state/pane';
+import { needsSetup } from '../../state/screen/setup';
+import { keyboardUp, sendPressed } from '../../state/screen/pane';
+import { messageSent } from '../../state/scene-notes';
 import { turnOf } from '../../state/waiting';
 import { activeComposerMode, visibleComposerAddons, type ComposerApi } from '../extensions';
 import { Icon, IconButton, cx } from '../ui';
@@ -166,7 +166,7 @@ export function Composer() {
           value={text}
           placeholder={placeholder}
           aria-label={t('composer.label')}
-          // On a phone the keyboard takes the screen's lower half: a sheet at half folds to its bar (state/pane.ts)
+          // On a phone the keyboard takes the screen's lower half: a sheet at half folds to its bar (state/screen/pane.ts)
           onFocus={keyboardUp}
           class={cx('block max-h-60 min-w-0 flex-1 resize-none bg-transparent py-1 font-body text-[15px] leading-6 text-ink-strong outline-none placeholder:text-faint', inside.length || Mode?.Start ? 'pr-1 pl-0' : 'px-2.5')}
           onPaste={(e) => {

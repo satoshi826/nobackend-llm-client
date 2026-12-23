@@ -12,7 +12,7 @@ import { plainTransport } from '../../lib/providers/transport';
 import { vaultTransport } from '../../lib/vault/client';
 import { authFor } from '../../state/keys';
 import { connectionSettingsOf } from '../../state/request-helpers';
-import { showToast } from '../../state/ui';
+import { showToast } from '../../state/toast';
 import type { CallContext, PrivacyLabel } from './api';
 import { providerName, type ImageProviderId, type VideoProviderId } from './state';
 import type { ImageProvider } from './image/providers/types';

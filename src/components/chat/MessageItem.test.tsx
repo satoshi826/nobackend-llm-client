@@ -7,7 +7,7 @@ import { act } from 'preact/test-utils';
 import type { MessageError, MessageRecord } from '../../lib/db/schema';
 import { messages } from '../../state/screen/open';
 import { models } from '../../state/models';
-import { heldEdit } from '../../state/ui';
+import { heldEdit } from '../../state/screen/ui';
 import { MessageItem } from './MessageItem';
 import { t } from '../messages';
 

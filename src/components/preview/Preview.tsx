@@ -9,7 +9,7 @@ import { createContext, type ComponentChildren } from 'preact';
 import { createPortal } from 'preact/compat';
 import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 import { formatNumber } from '../../lib/i18n';
-import { preview, previewAddress, type HeldImage } from '../../state/preview';
+import { preview, previewAddress, type HeldImage } from '../../state/screen/preview';
 import { useDialog } from '../dialog';
 import { filePreview } from '../extensions';
 import { lazyComponent } from '../lazy';

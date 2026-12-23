@@ -2,13 +2,14 @@
 import type { RefObject, TargetedEvent } from 'preact';
 import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 import { memo } from 'preact/compat';
-import { showToast } from '../../../state/ui';
+import { showToast } from '../../../state/toast';
 import { textBytes, type Skill } from '../../../lib/db/schema';
 import { DESCRIPTION_MAX, type SkillDraft } from '../../../lib/skills/skill';
 import { NAME_MAX } from '../../../lib/skills/files';
 import { askConfirm } from '../../../components/ConfirmDialog';
 import { Button, Chevron, Collapse, EmptyState, HelpTip, Icon, IconButton, MoreMark, ScrollArea, TextArea, TextField, Checkbox, cx, useBatches, useInPlace } from '../../../components/ui';
-import { skillSettings, builtinFilesOf, builtinSkills, downloadSkill, removeSkill, saveImported, saveSkill, setBuiltinEnabled, setModelInvocable, skills } from '../state';
+import { skillSettings, builtinFilesOf, builtinSkills, removeSkill, saveImported, saveSkill, setBuiltinEnabled, setModelInvocable, skills } from '../state';
+import { downloadSkill } from '../screen';
 import { listSkillFiles } from '../../../lib/db/skills';
 import { readSkillSources, type ImportSource, type SkillPackage } from '../../../lib/skills/package';
 import { droppedSources, pickedSources } from '../sources';

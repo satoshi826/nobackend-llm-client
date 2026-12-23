@@ -7,7 +7,7 @@ import * as repo from '../lib/db/repo';
 import { pathToLeaf } from '../lib/chat/tree';
 import { titleFrom } from '../lib/chat/title';
 import { accountInUse, defaultModel, visibleModels } from './models';
-import { showToast } from './ui';
+import { showToast } from './toast';
 import { keyInfos, vaultStatusKnown } from './keys';
 import { t } from './messages';
 import { keepData } from './keep-data';

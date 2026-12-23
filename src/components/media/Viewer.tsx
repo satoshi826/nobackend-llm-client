@@ -3,10 +3,11 @@
 // itself (no file) is only shown, with its name and download.
 import type { ComponentChildren } from 'preact';
 import { useState } from 'preact/hooks';
-import { downloadStored, removeFiles, openChatOf, promptOf, type MediaItem } from '../../state/media';
-import { closePreview, preview, stepPreview, type HeldImage } from '../../state/preview';
+import { removeFiles, type MediaItem } from '../../state/media';
+import { downloadStored, openChatOf, promptOf } from '../../state/screen/media';
+import { closePreview, preview, stepPreview, type HeldImage } from '../../state/screen/preview';
 import { isStreaming } from '../../state/screen/open';
-import { showToast } from '../../state/ui';
+import { showToast } from '../../state/toast';
 import { askConfirm } from '../ConfirmDialog';
 import { copyText } from '../clipboard';
 import { mediaActions, textOf, type MediaAction } from '../extensions';

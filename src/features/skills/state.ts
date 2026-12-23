@@ -1,6 +1,6 @@
-// Skill list, editing (with the skill's files), import/export, the skills attached to the next send, each skill's
-// folder as file tools reach it (/skills/<name>/, given to the files feature), and what skills contribute to a reply
-// (load_skill, and the catalog in the note sent with the user's message)
+// Skill list, editing (with the skill's files), import, each skill's folder as file tools reach it (/skills/<name>/,
+// given to the files feature), and what skills contribute to a reply (those picked for its message, load_skill, and the
+// catalog in the note sent with the user's message)
 import { computed, signal } from '@preact/signals';
 import * as repo from '../../lib/db/repo';
 import { deleteSkill, listSkillFiles, listSkills, putSkill, readSkillFileData, type SkillFileEntry, type SkillFileWrite } from '../../lib/db/skills';
@@ -12,14 +12,13 @@ import type { PackageFile, SkillPackage } from '../../lib/skills/package';
 import { BUILTIN_NAMES, BUILTIN_SKILLS, loadBuiltinBodies, type BuiltinFile, type BuiltinSkill } from '../../lib/skills/builtin';
 import { defineFeatureSettings } from '../../state/feature-settings';
 import { fieldsOf, stringsOf } from '../../lib/parse';
-import { currentConv, currentDraft } from '../../state/screen/open';
-import { changeDraft, changeDrafts, type Draft, type SendExtras } from '../../state/drafts';
+import { changeDrafts, type Draft, type SendExtras } from '../../state/drafts';
 import { codeLanguages, settings } from '../../state/settings';
 import { registerDataLoader, registerHeldData } from '../../state/lifecycle';
 import { keepData } from '../../state/keep-data';
 import { registerToolProvider } from '../../state/tool-registry';
 import { makeSkillTool } from './tools';
-import { provideSkillFolders } from '../files';
+import { provideSkillFolders } from '../files/logic';
 import { t } from './messages';
 import { t as tm } from '../../lib/messages';
 import { TranslatedError } from '../../lib/i18n';
@@ -72,11 +71,7 @@ export const allSkills = computed(() => [...builtinSkills.value.filter((s) => !s
 /** Skills the model can choose from the list */
 export const modelSkills = computed(() => allSkills.value.filter((s) => s.modelInvocable));
 /** The skills picked for a message, as they are now; one that is gone since is left out */
-const picked = (list: Draft['skills'] = []): Skill[] => list.flatMap(({ id }) => allSkills.value.find((s) => s.id === id) ?? []);
-/** The same while the draft's text changes */
-const attachedNow = computed(() => currentDraft.value.skills);
-/** Skills attached to the open conversation's next message */
-export const attachedSkills = computed(() => picked(attachedNow.value));
+export const picked = (list: Draft['skills'] = []): Skill[] => list.flatMap(({ id }) => allSkills.value.find((s) => s.id === id) ?? []);
 /** A skill that can no longer be used leaves the input boxes */
 const unattach = (id: string) => changeDrafts((d) => (d.skills?.some((s) => s.id === id) ? { ...d, skills: d.skills.filter((s) => s.id !== id) } : d));
 
@@ -192,32 +187,6 @@ async function sameBytes(a: Blob | undefined, b: Blob): Promise<boolean> {
 export async function saveImported(pkg: SkillPackage): Promise<Skill> {
   const existing = skills.value.find((s) => s.name === pkg.draft.name);
   return saveSkill({ ...pkg.draft, frontmatter: pkg.draft.frontmatter ?? '' }, existing?.id, undefined, pkg.files.map(({ path, mime, data }) => ({ path, mime, data })));
-}
-
-async function skillFileData(f: { id: string; path: string }): Promise<Blob> {
-  const data = await readSkillFileData(f.id);
-  if (!data) throw new Error(`The data of ${f.path} is missing`);
-  return data;
-}
-
-/** Download a skill: its SKILL.md alone, or with files a zip of its folder (named after it, as Claude's skills are) */
-export async function downloadSkill(s: Skill) {
-  const files = await listSkillFiles(s.id);
-  const md = new Blob([serializeSkillMd(s)], { type: 'application/octet-stream' });
-  const blob = files.length
-    ? await (await import('../../lib/zip')).zip([{ name: `${s.name}/${SKILL_MD}`, data: md }, ...(await Promise.all(files.map(async (f) => ({ name: `${s.name}/${f.path}`, data: await skillFileData(f) }))))])
-    : md;
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = files.length ? `${s.name}.zip` : `${s.name}.SKILL.md`;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 5000);
-}
-
-/** Attach a skill to the open conversation's next message, or take it off */
-export function toggleAttachedSkill({ id, name }: Skill) {
-  changeDraft(currentConv.peek().id, ({ skills = [], ...d }) => ({ ...d, skills: skills.some((s) => s.id === id) ? skills.filter((s) => s.id !== id) : [...skills, { id, name }] }));
 }
 
 registerDataLoader(loadSkills);

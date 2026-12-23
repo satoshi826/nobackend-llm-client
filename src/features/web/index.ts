@@ -1,6 +1,7 @@
 // The web feature: searching (the chat provider's own search, or the Tavily tool) and reading pages (fetch_url).
 // On by default; turned off in Settings → Web (no per-conversation switch).
-// Importing this module registers it with the core through extension points.
+// Importing this module registers what shows them with the core through extension points, and their logic (logic.ts).
+import './logic';
 import { registerConnectionFeature, registerSettingsTab, registerToolView } from '../../components/extensions';
 import { getPreset } from '../../lib/providers/registry';
 import { providerById } from '../../state/models';
@@ -9,10 +10,6 @@ import { fieldsOf } from '../../lib/parse';
 import { lazyComponent } from '../../components/lazy';
 import { SettingsPanelPlaceholder } from '../../components/placeholders';
 import { t } from './messages';
-import { registerRepeatable } from '../../lib/chat/prune';
-import './state';
-
-export { searchRouteFor } from './state';
 
 registerToolView({
   names: ['web_search'],
@@ -46,8 +43,6 @@ registerToolView({
     return t(d.via === 'jina' ? 'card.readJina' : 'card.read', { title: title ? t('card.title', { title }) : new URL(d.url).host });
   }
 });
-// A search or a page read again gives what they gave: their old results may be left out of what is sent
-registerRepeatable('web_search', 'fetch_url');
 registerSettingsTab({
   id: 'search',
   label: () => t('tabLabel'),

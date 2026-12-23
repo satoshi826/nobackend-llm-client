@@ -4,7 +4,7 @@
 // latest ones show: they join the path above what is rendered, and nothing on screen moves.
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { shownPath } from '../../state/screen/open';
-import { messageToSee } from '../../state/ui';
+import { messageToSee } from '../../state/screen/ui';
 import { isSuggesting } from '../../state/suggestions';
 import { GoOnAsk } from './TaskCard';
 import { MessageItem } from './MessageItem';

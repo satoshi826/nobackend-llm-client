@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { updateConversation } from '../../state/conversations';
 import { currentConv } from '../../state/screen/open';
 import { providerById } from '../../state/models';
-import { composerFocus, openSettings, type SettingsTab } from '../../state/ui';
+import { composerFocus, openSettings, type SettingsTab } from '../../state/screen/ui';
 import { KeyPanel } from '../KeyPanel';
 import { AddConnection } from '../AddConnection';
 import { accountById } from '../../lib/keys/accounts';

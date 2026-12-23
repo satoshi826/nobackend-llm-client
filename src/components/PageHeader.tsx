@@ -1,6 +1,6 @@
 // The bar at the top of each main view (chat, file manager, file viewer): one height and one menu button for all
 import type { ComponentChildren } from 'preact';
-import { sidebarFolded, sidebarOpen } from '../state/ui';
+import { sidebarFolded, sidebarOpen } from '../state/screen/ui';
 import { LiveMark } from './LiveMark';
 import { Icon, IconButton, cx } from './ui';
 import { t } from './messages';

@@ -5,7 +5,7 @@ import { atPath, catalogFile, ensureCatalog, filesIn, isTemporary, withTakenPath
 import { folderOf, isInside, pathFree, pathKey } from '../../../lib/paths';
 import { userPath } from '../../../lib/model-path';
 import { newId } from '../../../lib/db/repo';
-import { showToast } from '../../../state/ui';
+import { showToast } from '../../../state/toast';
 import { t } from '../messages';
 import { cleanStorage, type SandboxPage } from '../../../lib/sandbox/client';
 import { settings } from '../../../state/settings';

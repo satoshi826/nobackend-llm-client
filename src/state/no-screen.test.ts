@@ -1,10 +1,9 @@
-// A conversation from the message sent to the answer, in Node, with no page: the app's logic, all its features' tools
+// A conversation from the message sent to the answer, in Node, with no page: the app's logic, each feature's (logic.ts)
 // included, runs without a screen. Whatever of it reaches for the document, the window or the address fails here. Only
 // two things stand in for others: the provider, and the sandbox page (its shell's own code runs in this thread).
 import 'fake-indexeddb/auto';
 import { effect } from '@preact/signals';
 import { beforeAll, beforeEach, expect, it, vi } from 'vitest';
-import '../features';
 import { atPath } from '../lib/db/catalog';
 import { readText } from '../lib/db/files';
 import * as repo from '../lib/db/repo';
@@ -18,7 +17,7 @@ import { loadFeatureData, loadLaterData } from './lifecycle';
 import { loadModels } from './models';
 import { whenIdle } from './runs';
 import { DEFAULT_SETTINGS, loadSettings } from './settings';
-import { toast } from './ui';
+import { toast } from './toast';
 
 vi.mock('../lib/sandbox/client', async (original) => {
   const { runJob } = await import('../../sandbox/shell-host');
@@ -42,8 +41,9 @@ beforeAll(async () => {
     const body = typeof turn === 'string' ? sse({ content: turn }, 'stop') : sse({ tool_calls: [{ index: 0, id: `call-${turns.length}`, function: { name: turn.name, arguments: JSON.stringify(turn.args) } }] }, 'tool_calls');
     return new Response(body, { headers: { 'content-type': 'text/event-stream' } });
   });
+  await Promise.all(Object.values(import.meta.glob('../features/*/logic.ts')).map((load) => load()));
   await repo.setSetting('settings', { ...DEFAULT_SETTINGS, enabledProviders: ['local'] });
-  // The stored data, read as state/app.ts reads it at the start
+  // The stored data, read as state/screen/app.ts reads it at the start
   await loadSettings();
   await Promise.all([loadFeatureSettings(), loadModels()]);
   await loadConversations();

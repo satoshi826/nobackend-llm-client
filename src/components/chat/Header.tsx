@@ -1,11 +1,11 @@
 // Chat header: conversation title, what features show beside it (the working folder), temporary chat, context meter
 // (with the conversation's cost), tools and output (the model is chosen in the input box: see Composer)
 import { currentConv, isDraft, messagesLoaded, startNewChat, isStreaming } from '../../state/screen/open';
-import { swap } from '../../state/motion';
+import { swap } from '../../state/screen/motion';
 import { compactConversation, compacting } from '../../state/compaction';
 import { compactionPreview, contextUsage, lastCompaction } from '../../state/screen/context';
 import { settings } from '../../state/settings';
-import { contextPanelOpen, openSettings } from '../../state/ui';
+import { contextPanelOpen, openSettings } from '../../state/screen/ui';
 import { conversationCosts, loadConversationCost } from '../../state/request-helpers';
 import { Fragment } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';

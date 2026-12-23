@@ -2,7 +2,7 @@
 // how much of it is kept, Download all and Remove. Loaded only when that screen shows, as its list of files is long
 import type { RefObject } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { reflow } from '../../../state/motion';
+import { reflow } from '../../../state/screen/motion';
 import { deviceParts, type DevicePart, type Kept } from '../../../lib/sandbox/installs.on-use';
 import { formatBytes, formatNumber } from '../../../lib/i18n';
 import { messageOf } from '../../../lib/parse';

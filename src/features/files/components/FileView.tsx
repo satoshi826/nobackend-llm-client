@@ -9,7 +9,7 @@ import { createPortal } from 'preact/compat';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { baseName, extOf, folderOf } from '../../../lib/paths';
 import { folderAt, type TextEntry } from '../../../lib/db/catalog';
-import { showToast } from '../../../state/ui';
+import { showToast } from '../../../state/toast';
 import { copyText } from '../../../components/clipboard';
 import { Markdown } from '../../../components/Markdown';
 import { CodeEditor, type CodeEditorControl } from '../../../components/code-editor';

@@ -7,7 +7,7 @@ import { allowSites, removeSite, sandboxSites, siteOf } from '../../state/sandbo
 import { SANDBOX_NETWORKS } from '../../lib/sandbox/client';
 import { Bone, Button, Icon, IconButton, Later, Placeholder, Segmented, TextField } from '../../components/ui';
 import { Group, PermissionRow, Row, ToggleRow } from '../../components/settings/settings-ui';
-import { RUN_CODE } from '../files';
+import { RUN_CODE } from '../files/logic';
 import type { KeptGroup, KeptPart } from './kept/kept.on-use';
 import { t } from './messages';
 import { sentences } from '../../components/messages';

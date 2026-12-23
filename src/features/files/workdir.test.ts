@@ -1,12 +1,12 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { createFile, getFile, listFiles, makeFolder, newFile, readText, storeBytes, type NewBytes } from '../../lib/db/files';
+import { createFile, getFile, listFiles, makeFolder, newFile, readText, storeBytes, type NewBytes, setText } from '../../lib/db/files';
 import { atPath, resetCatalog } from '../../lib/db/catalog';
 import { db, type Conversation, type MessageRecord } from '../../lib/db/schema';
 import { putConversation } from '../../lib/db/repo';
 import { conversations } from '../../state/conversations';
 import { contributedNotes, contributedTools } from '../../state/tool-registry';
-import { messageSent, setSceneNote } from '../../state/pane';
+import { messageSent, setSceneNote } from '../../state/scene-notes';
 import { buildRequestMessages, registerMessageTransform } from '../../lib/chat/request';
 import { attachmentsTransform } from './transform';
 import type { ModelInfo, Transport } from '../../lib/providers/types';
@@ -14,9 +14,8 @@ import { containing, fake } from '../../test-fakes';
 import { moveItems, pageOf, planRemoval, renameFolder, refreshFiles, siteOf, siteSignature, workDirOf, writeAsPage } from './state';
 import { saveSettings } from '../../state/settings';
 import { pageApi } from './state/page-api';
-import { setText } from '../../lib/db/files';
 import { fetchRequest, type FetchAnswer } from '../../state/fetch-page';
-import { toast } from '../../state/ui';
+import { toast } from '../../state/toast';
 
 
 /** Waits until check() gives something (a request the fetch page would show) */

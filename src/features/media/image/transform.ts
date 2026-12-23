@@ -2,7 +2,7 @@
 // the tool descriptions)
 import type { MessageRecord } from '../../../lib/db/schema';
 import type { Part } from '../../../lib/providers/types';
-import { attachedPathOf } from '../../files';
+import { attachedPathOf } from '../../files/logic';
 
 /** history: the conversation, whose files the images are, each named by the path it was first sent by */
 export function imageNote(m: MessageRecord, parts: Part[], history: readonly MessageRecord[]): Part[] {

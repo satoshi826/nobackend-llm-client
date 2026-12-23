@@ -7,7 +7,7 @@ import { expiredTrash, listTrash, TRASH_DAYS } from '../../lib/db/trash';
 import * as repo from '../../lib/db/repo';
 import type { MessageRecord } from '../../lib/db/schema';
 import { fieldsOf, listOf } from '../../lib/parse';
-import { deleteFiles } from './state/manage';
+import { deleteFiles } from './state/screen/manage';
 import { deleteForGood, emptyTrash, refreshTrash, restoreTrashed, trashList } from './state/trash';
 
 const DAY = 86_400_000;

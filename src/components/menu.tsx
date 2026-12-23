@@ -5,14 +5,14 @@
 //   as a layer does, in CSS (docs/design-system.md "Motion" `layer`: the page keeps taking the pointer); a suggestion list
 //   comes and goes with what is typed, at once.
 // - Opening a menu focuses its first item, a dialog its first control; a suggestion list leaves focus in the input.
-// - Closes on Escape, on Back (a menu or a dialog: state/router.ts layers), on Tab out of a menu and on a press outside
+// - Closes on Escape, on Back (a menu or a dialog: state/screen/router.ts layers), on Tab out of a menu and on a press outside
 //   the menu and its anchor; focus that was inside goes back to the anchor. Tab stays inside a dialog.
 // - Arrow keys move between items (role menuitem / menuitemcheckbox / option).
 import { createPortal } from 'preact/compat';
 import type { ComponentChildren } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { focusables, useBackLayer } from './dialog';
-import { canMove, leave } from '../state/motion';
+import { canMove, leave } from '../state/screen/motion';
 import { cx } from './ui';
 
 export type Placement = 'top-start' | 'top-end' | 'bottom-start' | 'bottom-end';

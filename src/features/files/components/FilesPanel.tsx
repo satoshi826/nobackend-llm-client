@@ -2,8 +2,8 @@
 // (with the trash after the types) and by chat
 import { useMemo, useRef } from 'preact/hooks';
 import { conversationTitles } from '../../../state/conversations';
-import { mainView } from '../../../state/ui';
-import { towardIn, type Toward } from '../../../state/motion';
+import { mainView } from '../../../state/screen/ui';
+import { towardIn, type Toward } from '../../../state/screen/motion';
 import { Icon, MoreMark, RowHighlight, cx, useBatches, useSelectedBox, type IconName } from '../../../components/ui';
 import { conversationsWithItems, foldersIn, inView } from '../filer/items';
 import { filerConversation, filerFolder, filerView, folderList, openFiler, openFolder, trashList, type FilerView } from '../state';

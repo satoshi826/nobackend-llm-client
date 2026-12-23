@@ -4,7 +4,7 @@
 import { useState } from 'preact/hooks';
 import type { ToolPart } from '../../../components/extensions';
 import { Badge, Button, cx, Icon, TextField } from '../../../components/ui';
-import { openPane } from '../../../state/pane';
+import { openPane } from '../../../state/screen/pane';
 import { pendingQuestions, type Answer, type AskedFile, type AskedQuestion } from '../../../state/questions';
 import { parseAskDetails } from '../tools';
 import { FileShown, FileThumb } from './Changes';

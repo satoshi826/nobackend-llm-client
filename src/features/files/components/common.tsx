@@ -11,7 +11,7 @@ import { askConfirm } from '../../../components/ConfirmDialog';
 import { attachExisting, attachTo, deletedHow, deleteFiles, openChat, openFolder, renameFile } from '../state';
 import { conversationTitles } from '../../../state/conversations';
 import { currentConv, openConversation } from '../../../state/screen/open';
-import { mainView } from '../../../state/ui';
+import { mainView } from '../../../state/screen/ui';
 import { ConversationPicker } from '../../../components/ConversationPicker';
 import { hasUnsaved, leavePreview } from '../../../components/preview/unsaved';
 import { t } from '../messages';

@@ -49,7 +49,7 @@ export interface Flow {
 }
 
 /**
- * Waits until what a press moved has moved (src/state/motion.ts: the page's animations that end, not the background's):
+ * Waits until what a press moved has moved (src/state/screen/motion.ts: the page's animations that end, not the background's):
  * a person, slower than a flow, presses what has come to rest
  */
 export const moved = (page: Page) =>
@@ -121,7 +121,7 @@ export const previewLayer = (page: Page) => page.getByRole('dialog', { name: 'Pr
 export const composer = (page: Page) => page.getByRole('textbox', { name: 'Message' });
 
 /**
- * Waits until the screen part a press changes has moved (src/state/motion.ts marks what comes in data-motion-in, and
+ * Waits until the screen part a press changes has moved (src/state/screen/motion.ts marks what comes in data-motion-in, and
  * the copy of what goes data-motion-out): a swap from a list changes a frame after the press (it waits for the frame
  * that draws the choice first), which a person, slower than a flow, never sees
  */

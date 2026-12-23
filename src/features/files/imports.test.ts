@@ -6,10 +6,11 @@ import { isTemporary } from '../../lib/db/catalog';
 import { saveConversation } from '../../state/conversations';
 import { currentConv, currentId, deleteConversation, isDraft, openConversation, startNewChat } from '../../state/screen/open';
 import { changeDraft, draftOf, takeDraft } from '../../state/drafts';
-import { openPreview, preview } from '../../state/preview';
-import { mainView } from '../../state/ui';
-import { attachExisting, snapshotAttachments, attachTo, uploadFiles } from './state/imports';
-import { deleteFiles } from './state/manage';
+import { openPreview, preview } from '../../state/screen/preview';
+import { mainView } from '../../state/screen/ui';
+import { snapshotAttachments, uploadFiles } from './state/imports';
+import { attachExisting, attachTo } from './state/screen/attach';
+import { deleteFiles } from './state/screen/manage';
 
 /** What waits in a conversation's input box (the open one's by default) */
 const attached = (id = currentConv.value.id) => draftOf(id).attachments;

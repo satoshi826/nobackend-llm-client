@@ -1,14 +1,14 @@
 // Image and video mode in the input box, one pattern for both: a chip per mode below the box (one mode at a time:
 // while one is on only its chip shows, and pressing it goes back to chat), the active mode's options and model at the
 // right below the box, and what it needs inside the box (the first frame of a video, the tag help of a tag model).
-// The chips are on the first screen; what a mode shows and does is in the media chunk (lazy.ts), loaded when the
+// The chips are on the first screen; what a mode shows and does is in the media views' chunk (lazy-views.ts), loaded when the
 // browser is idle or the mode is turned on
 import type { ComposerApi, ComposerMode, NewChatEntry } from '../../../components/extensions';
 import type { Conversation } from '../../../lib/db/schema';
 import { Bone, Chip, Icon, cx, type IconName } from '../../../components/ui';
 import { currentConv } from '../../../state/screen/open';
 import { imageReady, setImageMode, setVideoMode, videoReady } from '../state';
-import { loadRuntime, lazyPart, runtime } from '../lazy';
+import { lazyPart, loadViews, views } from '../lazy-views';
 import { t as ti } from '../image/messages';
 import { t as tv } from '../video/messages';
 import { t } from '../messages';
@@ -49,7 +49,7 @@ export function MediaChips({ conv }: { conv: Conversation }) {
   );
 }
 
-// What a mode shows, from the media chunk; while it loads, the buttons stand as bones of their shape
+// What a mode shows, from the media views' chunk; while it loads, the buttons stand as bones of their shape
 const buttonBone = () => <Bone class="size-8 shrink-0 rounded-full" />;
 const barBone = () => <Bone class="h-7 w-20 rounded-full" />;
 const ImageAbove = lazyPart((m) => m.ImageAbove);
@@ -68,7 +68,7 @@ export function MediaAbove({ conv, api }: { conv: Conversation; api: ComposerApi
 }
 
 /** Tag suggestions take the keys they handle while image mode is on */
-export const mediaKeys = (e: KeyboardEvent, api: ComposerApi) => !!runtime.value?.tagKeys(e, api);
+export const mediaKeys = (e: KeyboardEvent, api: ComposerApi) => !!views.value?.tagKeys(e, api);
 
 /** Hand the images among files dropped or pasted to a mode; false when there are none (the box then leaves them) */
 function takeImages(files: File[], take: (images: File[]) => void): boolean {
@@ -79,7 +79,7 @@ function takeImages(files: File[], take: (images: File[]) => void): boolean {
 
 export function mediaMode(conv: Conversation): ComposerMode | null {
   // Sending waits for the chunk: it says whether the model and the prompt can go
-  const rt = runtime.value;
+  const v = views.value;
   if (conv.imageMode)
     return {
       id: 'image',
@@ -87,11 +87,11 @@ export function mediaMode(conv: Conversation): ComposerMode | null {
       sendIcon: 'sparkle',
       placeholder: ti('mode.placeholder'),
       touchPlaceholder: ti('mode.touchPlaceholder'),
-      ready: imageReady.value && !!rt?.imageModeReady(conv),
-      send: async (text, conv) => (await loadRuntime()).sendImagePrompt(conv, text),
+      ready: imageReady.value && !!v?.imageModeReady(conv),
+      send: async (text, conv) => (await loadViews()).sendImagePrompt(conv, text),
       leave: () => setImageMode(conv.id, false),
       // Images dropped or pasted into the box become reference images
-      takeFiles: (files) => takeImages(files, (images) => void loadRuntime().then((m) => m.addReferenceFiles(images))),
+      takeFiles: (files) => takeImages(files, (images) => void loadViews().then((m) => m.addReferenceFiles(images))),
       Start: ImageStart,
       End: ImageEnd,
       Options: ImageOptions,
@@ -104,12 +104,12 @@ export function mediaMode(conv: Conversation): ComposerMode | null {
       sendIcon: 'sparkle',
       placeholder: tv('mode.placeholder'),
       touchPlaceholder: tv('mode.touchPlaceholder'),
-      ready: videoReady.value && !!rt?.currentVideoModel.value,
-      send: async (text, conv) => (await loadRuntime()).sendVideoPrompt(conv, text),
+      ready: videoReady.value && !!v?.currentVideoModel.value,
+      send: async (text, conv) => (await loadViews()).sendVideoPrompt(conv, text),
       leave: () => setVideoMode(conv.id, false),
       // An image dropped or pasted into the box becomes the first frame
       takeFiles: (files) => takeImages(files, ([first]) => {
-          if (first) void loadRuntime().then((m) => m.pickFirstFrame(first));
+          if (first) void loadViews().then((m) => m.pickFirstFrame(first));
         }),
       Start: VideoStart,
       Options: VideoOptions,

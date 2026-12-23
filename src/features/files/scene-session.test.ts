@@ -11,9 +11,10 @@ import { readModel, makeShape } from '../../lib/scene/gltf';
 import { conversations } from '../../state/conversations';
 import { currentConv, currentId } from '../../state/screen/open';
 import { draftOf, takeDraft } from '../../state/drafts';
-import { messageSent, sceneNotesFor } from '../../state/pane';
+import { messageSent, sceneNotesFor } from '../../state/scene-notes';
 import { EditorStore } from '../scene-editor';
-import { pointAt, pointedOf } from './state/pointed';
+import { pointedOf } from './state/pointed';
+import { pointAt } from './state/screen/attach';
 import { sceneSession } from './state/scene-session.on-use';
 import { attachmentsTransform } from './transform';
 

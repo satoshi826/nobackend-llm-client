@@ -5,7 +5,7 @@
 // the app tells the user while the data is at risk (the note, the mark on Settings)
 import { appleMobile, dataAtRisk, dataKept, dataMayBeDeleted, filesInFolder, installApp, installPrompt, requestKeepData, runsInstalled } from '../../state/keep-data';
 import { saveSettings, settings } from '../../state/settings';
-import { showToast } from '../../state/ui';
+import { showToast } from '../../state/toast';
 import { canKeepInFolder, moveToFolder, moving } from '../data-folder';
 import { Button, Icon } from '../ui';
 import { Group, Row, ToggleRow } from './settings-ui';

@@ -2,7 +2,7 @@
 // Loaded only in perf mode (src/main.tsx), where the app uses a database of its own: nothing here touches real data.
 import * as repo from '../lib/db/repo';
 import { createBytes, createFile, makeFolder, newFile, setText, storeBytes } from '../lib/db/files';
-import { openPane } from '../state/pane';
+import { openPane } from '../state/screen/pane';
 import { withTakenPaths } from '../lib/db/catalog';
 import { moveFolder as moveStoredFolder } from '../lib/db/paths';
 import { db, type Conversation, type MessageRecord } from '../lib/db/schema';
@@ -11,7 +11,7 @@ import { currentId, currentPath } from '../state/screen/open';
 import { beginRun, endRun } from '../state/runs';
 import { askUser } from '../state/questions';
 import { saveSettings, settings } from '../state/settings';
-import { openModelPicker, openSettings } from '../state/ui';
+import { openModelPicker, openSettings } from '../state/screen/ui';
 import type { ModelInfo, Part } from '../lib/providers/types';
 import type { PerfCounts } from './counter';
 import { runShell, type ShellEntry } from '../lib/sandbox/shell';

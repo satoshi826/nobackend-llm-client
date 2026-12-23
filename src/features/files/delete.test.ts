@@ -4,7 +4,7 @@ import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createFile, getFile, newFile } from '../../lib/db/files';
 import * as media from '../../state/media';
-import { toast } from '../../state/ui';
+import { toast } from '../../state/toast';
 import { deleteFiles, fileList, folderList, refreshFiles, removeEntries } from './state';
 
 const ids = () => (fileList.value ?? []).map((f) => f.id).sort();

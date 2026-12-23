@@ -5,7 +5,7 @@ import { useRef, useState } from 'preact/hooks';
 import { MenuItem, MenuSeparator, Popover } from '../../../components/menu';
 import { Badge, Button, Icon, Segmented, Select, Spinner, cx, type IconName } from '../../../components/ui';
 import { Switch } from '../../../components/settings/settings-ui';
-import { openSettings } from '../../../state/ui';
+import { openSettings } from '../../../state/screen/ui';
 import { t as tc } from '../../../components/messages';
 import { t } from '../messages';
 

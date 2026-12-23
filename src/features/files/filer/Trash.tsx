@@ -9,7 +9,7 @@ import { Button, EmptyState, Icon, Later } from '../../../components/ui';
 import { formatBytes, formatNumber } from '../../../lib/i18n';
 import { baseName, folderOf } from '../../../lib/paths';
 import { TRASH_DAYS, type TrashEntry } from '../../../lib/db/trash';
-import { showToast } from '../../../state/ui';
+import { showToast } from '../../../state/toast';
 import { deleteForGood, emptyTrash, refreshTrash, restoreTrashed, trashList } from '../state';
 import { ActionMenu, formatDate, SubBar } from '../components/common';
 import { EntriesPlaceholder } from '../components/placeholders';

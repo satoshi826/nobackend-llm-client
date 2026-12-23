@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { closePreview, openPreview, preview } from '../../state/preview';
+import { closePreview, openPreview, preview } from '../../state/screen/preview';
 import { hasUnsaved, holdUnsaved, leavePreview, stepFromPreview } from './unsaved';
 
 const answer = vi.hoisted(() => ({ ok: false, asked: 0 }));

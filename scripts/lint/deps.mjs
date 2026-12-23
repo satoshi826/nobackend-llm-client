@@ -1,5 +1,6 @@
 // Checks the dependency rules of docs/principles.md §5 (no tooling needed):
-//   lib → state → components → features, one way only; features use each other only through index.ts; the
+//   lib → state → components → features, one way only; features use each other only through logic.ts or index.ts;
+//   the logic (src/state outside screen/, and each feature's logic.ts with what it reaches) knows no screen; the
 //   filesystem (src/lib/vfs) knows nothing of models, the app's state or its words;
 //   only src/main.tsx loads features; the key vault and the fetch page do not depend on the app, and run only the
 //   code from outside their folder that is listed in PAGE_CODE; the shell (src/lib/shell), the path tracer
@@ -93,12 +94,31 @@ for (const file of files) {
     edges++;
     const to = rel(target);
     for (const r of RULES) if (r.from.test(from) && r.to.test(to)) problems.push(`${r.name}: ${from} → ${to} (${r.why})`);
-    // A feature may use another feature only through that feature's index.ts
+    // A feature may use another feature only through that feature's logic.ts (its logic) or index.ts (its views)
     const a = /^src\/features\/([^/]+)\//.exec(from);
     const b = /^src\/features\/([^/]+)\/(.+)$/.exec(to);
-    if (a && b && a[1] !== b[1] && !/^index\.tsx?$/.test(b[2])) problems.push(`features-use-public-api: ${from} → ${to} (use src/features/${b[1]}/index.ts)`);
+    if (a && b && a[1] !== b[1] && !/^(logic|index)\.tsx?$/.test(b[2])) problems.push(`features-use-public-api: ${from} → ${to} (use src/features/${b[1]}/logic.ts or index.ts)`);
   }
 }
+
+// The logic runs without a screen, which follows its signals: src/state outside screen/, and each feature's logic.ts,
+// with all they reach
+const LOGIC = /^src\/(state\/(?!screen\/)|features\/[^/]+\/logic\.ts$)/;
+const SCREEN = /^src\/(state\/screen|components)\/|\.tsx$/;
+/** Each file reached, and the one that imports it (none: where the logic starts) */
+const reachedBy = new Map(files.filter((f) => LOGIC.test(rel(f))).map((f) => [f, undefined]));
+for (const file of reachedBy.keys())
+  for (const { spec } of importsOf(file)) {
+    const target = resolveImport(file, spec);
+    if (!target || !/\.tsx?$/.test(target)) continue;
+    if (!SCREEN.test(rel(target))) {
+      if (!reachedBy.has(target)) reachedBy.set(target, file);
+      continue;
+    }
+    const way = [rel(target)];
+    for (let f = file; f; f = reachedBy.get(f)) way.unshift(rel(f));
+    problems.push(`logic-knows-no-screen: ${way.join(' → ')} (the logic runs without a screen, which follows its signals)`);
+  }
 
 /**
  * The code each separate page runs from outside its own folder: the scripts its entry reaches through imports that

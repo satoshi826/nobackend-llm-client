@@ -11,7 +11,7 @@ import type { LightSettings } from '../../../lib/scene/gltf';
 import type { Viewing } from '../../../lib/scene/view-light';
 import { Button, Icon, IconButton, Spinner } from '../../../components/ui';
 import { InPane, PreviewBar } from '../../../components/preview/Preview';
-import { editInPane } from '../../../state/pane';
+import { editInPane } from '../../../state/screen/pane';
 import { SandboxFrame } from '../../../components/SandboxFrame';
 import { downloadFile } from '../state';
 import { viewedLight } from '../state/viewed-light';

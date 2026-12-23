@@ -1,7 +1,8 @@
 // The result of a code block's "run" button: HTML / SVG shown in the sandbox; JavaScript and Python run as the user's
 // own run, as a feature shows it (components/extensions.ts: codeOutput)
 import { settings } from '../state/settings';
-import { codeOutput, type RunPlace } from './extensions';
+import { codeOutput } from './extensions';
+import { type RunPlace } from '../lib/sandbox/shell';
 import { SandboxFrame, svgPage } from './SandboxFrame';
 import { t } from './messages';
 

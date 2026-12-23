@@ -17,7 +17,7 @@ import { settings } from './settings';
 import { authFor } from './keys';
 import { accountInUse, modelOf, providerById } from './models';
 import { messagesOf, pathTo, saveMessage, updateConversation } from './conversations';
-import { showToast } from './ui';
+import { showToast } from './toast';
 import { beginRun, endRun } from './runs';
 import { parseModelRef, providerOptionsFor, recordUsage } from './request-helpers';
 import { t } from './messages';

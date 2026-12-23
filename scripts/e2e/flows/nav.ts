@@ -1,5 +1,5 @@
 // Flows of the changes the user makes on screen moving, one way per kind (CSS animations of the elements themselves,
-// src/state/motion.ts; docs/design-system.md "Motion"): what moves which way for each kind (nav, layer, swap, reflow), at a
+// src/state/screen/motion.ts; docs/design-system.md "Motion"): what moves which way for each kind (nav, layer, swap, reflow), at a
 // phone's width and a wide one, with screenshots held halfway through; presses while something moves; nothing moving
 // under reduced motion
 import type { Locator, Page } from 'playwright';
@@ -14,7 +14,7 @@ declare global {
 }
 
 /**
- * Every motion the page makes (src/state/motion.ts, styles.css), as it starts: "<kind> <way> <part>" for a part that
+ * Every motion the page makes (src/state/screen/motion.ts, styles.css), as it starts: "<kind> <way> <part>" for a part that
  * goes in, back or swaps (its copy leaving, or the part coming in), "layer <in|out> <look>" for a layer (a dialog, a
  * sheet, a menu; the phone's drawer: drawer), "reflow" for the rows of a reflow. The same one again within
  * 150 ms, or within 3 frames where frames are slower than that, is the same motion (a part's copy leaves at the press,

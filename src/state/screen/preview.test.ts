@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { closePreview, dropFromPreview, openPreview, preview, previewAddress, stepPreview } from './preview';
+import { filesDeleted } from '../media';
+import { closePreview, openPreview, preview, previewAddress, stepPreview } from './preview';
 
 const files = (...ids: string[]) => ids.map((fileId) => ({ fileId }));
 const shown = () => {
@@ -30,14 +31,14 @@ describe('the preview', () => {
 
   it('shows the next item when the one shown is deleted, the one before at the end, and closes when none is left', () => {
     openPreview(files('a', 'b', 'c'), 1);
-    dropFromPreview(['b']);
+    filesDeleted(['b']);
     expect(shown()).toBe('c');
     expect(previewAddress.value).toBe('#/f/c');
-    dropFromPreview(['c']);
+    filesDeleted(['c']);
     expect(shown()).toBe('a');
-    dropFromPreview(['x']);
+    filesDeleted(['x']);
     expect(shown()).toBe('a');
-    dropFromPreview(['a']);
+    filesDeleted(['a']);
     expect(preview.value).toBeNull();
   });
 });

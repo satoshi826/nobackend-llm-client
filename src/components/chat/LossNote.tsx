@@ -5,7 +5,7 @@
 import { useState } from 'preact/hooks';
 import { formatNumber } from '../../lib/i18n';
 import { closeLoss, loss, restoreCopy } from '../../state/mirror';
-import { showToast } from '../../state/ui';
+import { showToast } from '../../state/toast';
 import { askConfirm } from '../ConfirmDialog';
 import { canPickFolder, restoreFromFolder } from '../data-folder';
 import { Button, Icon, Spinner } from '../ui';

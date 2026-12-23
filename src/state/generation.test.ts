@@ -14,7 +14,7 @@ import { setChatOptions } from './chat-options';
 import { registerToolProvider } from './tool-registry';
 import type { Tool } from '../lib/tools/types';
 import { fake } from '../test-fakes';
-import { messageToSee } from './ui';
+import { messageToSee } from './screen/ui';
 import { pathToLeaf } from '../lib/chat/tree';
 import * as repo from '../lib/db/repo';
 import type { RunOptions } from '../lib/chat/runner';

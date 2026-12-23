@@ -6,7 +6,7 @@ import { render } from 'preact';
 import { useRef } from 'preact/hooks';
 import { act } from 'preact/test-utils';
 import { axisOf, EDGE, FLICK, LONG_PRESS, ownedByContent, settlesOpen, SLOP, speedOf, useDrawerDrag, zoneOf } from './drawer-drag';
-import { sidebarOpen } from '../state/ui';
+import { sidebarOpen } from '../state/screen/ui';
 
 describe('the decisions', () => {
   it('decides the axis once the finger has gone SLOP px, by the larger of the two moves', () => {

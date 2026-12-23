@@ -17,7 +17,7 @@ import { registerToolProvider } from '../../state/tool-registry';
 import { settings } from '../../state/settings';
 import { chatOptionsOf, toolOn } from '../../state/chat-options';
 import { t } from './messages';
-import { extractText } from '../files';
+import { extractText } from '../files/logic';
 import { makeFetchUrlTool, webSearchTool } from './tools';
 import { resultScale } from '../../lib/tools/caps';
 

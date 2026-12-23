@@ -9,7 +9,7 @@ import * as fdb from '../../../lib/db/files';
 import { baseName } from '../../../lib/paths';
 import { changesNote } from '../../../lib/scene/merge';
 import type { SceneState } from '../../../lib/scene/model';
-import { sends, setSceneNote } from '../../../state/pane';
+import { sends, setSceneNote } from '../../../state/scene-notes';
 import { EditorStore } from '../../scene-editor';
 import { keepPicture, modelFilesOf, saveGltf } from './models.on-use';
 

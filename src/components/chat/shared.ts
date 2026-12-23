@@ -3,7 +3,7 @@
 import { takeShared } from '../../lib/shared';
 import { currentConv, startNewChat } from '../../state/screen/open';
 import { changeDraft } from '../../state/drafts';
-import { registerRoute } from '../../state/router';
+import { registerRoute } from '../../state/screen/router';
 import { leaveComposerMode, visibleComposerAddons } from '../extensions';
 
 registerRoute({

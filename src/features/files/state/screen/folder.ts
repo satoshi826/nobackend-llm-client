@@ -3,14 +3,14 @@
 // reload. A picked folder needs the user's leave once per visit (an installed app keeps it): until given, the Files
 // tab asks for it.
 import { signal } from '@preact/signals';
-import { folderChoice } from '../../../lib/db/files';
-import type { FolderAccess } from '../../../lib/db/file-store';
-import { showToast } from '../../../state/ui';
-import { t } from '../messages';
+import { folderChoice } from '../../../../lib/db/files';
+import type { FolderAccess } from '../../../../lib/db/file-store';
+import { showToast } from '../../../../state/toast';
+import { t } from '../../messages';
 
 export { folderChoice };
-export { canKeepInFolder, moveToBrowser, moveToFolder, moving } from '../../../components/data-folder';
-export { backsUpToFolder } from '../../../state/folder-backup';
+export { canKeepInFolder, moveToBrowser, moveToFolder, moving } from '../../../../components/data-folder';
+export { backsUpToFolder } from '../../../../state/folder-backup';
 
 /** Whether the app may use the picked folder now */
 export const folderAccess = signal<FolderAccess>(folderChoice?.access() ?? 'none');

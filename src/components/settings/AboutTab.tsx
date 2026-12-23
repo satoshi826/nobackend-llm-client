@@ -3,7 +3,7 @@ import { reloadApp } from '../../state/reload';
 import { useState } from 'preact/hooks';
 import { diagnosticsText } from '../../state/diagnostics';
 import { APP_BUILD, checkForUpdate, checksForUpdates, isDevBuild, newerBuild, shortCommit, updateCheck } from '../../state/version';
-import { showToast } from '../../state/ui';
+import { showToast } from '../../state/toast';
 import { formatDateTime } from '../../lib/i18n';
 import { Button, Chevron, Collapse, Icon, Spinner } from '../ui';
 import { Group, Row, ToggleRow } from './settings-ui';

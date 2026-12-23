@@ -6,7 +6,7 @@ import { imageSavePath, toolReferenceIds } from './tool-run';
 import { imageModelNote, makeImageTool } from './tool';
 import { makeFolder, storeBytes } from '../../../lib/db/files';
 import { conversations } from '../../../state/conversations';
-import { provideSkillFolders } from '../../files';
+import { provideSkillFolders } from '../../files/logic';
 import type { Conversation, MessageRecord } from '../../../lib/db/schema';
 import { mapImageModel } from './providers/venice';
 import lists from './fixtures/model-lists.json';

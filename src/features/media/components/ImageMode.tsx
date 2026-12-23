@@ -8,7 +8,8 @@ import { extraApplies, extraValue, hasOption, referenceMax, referencesUnpriced, 
 import { TAG_PRESETS, qualityTagsText, tagModelLabel, withQualityTags } from '../image/presets';
 import { bookmarkImage, imageBookmarks, imageDefaults, imageSettings, isImageBookmark, setExtra, setImageDefaults, unbookmarkImage } from '../image/settings';
 import { imageReady, modelRef, providerName } from '../state';
-import { currentImageModel, defaultImageModel, generationModels, imageModels, imageModelsError, imageStyles, loadImageModels, loadImageStyles, privacyLabelOf, promptUse, setConversationImageModel } from '../image/models';
+import { defaultImageModel, generationModels, imageModels, imageModelsError, loadImageModels, privacyLabelOf, promptUse } from '../image/models';
+import { currentImageModel, imageStyles, loadImageStyles, setConversationImageModel } from '../image/mode';
 import { modeReferences } from '../image/references';
 import { modeParams } from '../image/requests';
 import { estimateCost } from '../image/cost';

@@ -1,8 +1,8 @@
 // Settings → 表示: background, fonts, scrolling and language (the theme choice is hidden while the app is dark only; see DARK_ONLY in state/screen/look.ts)
 import { useRef } from 'preact/hooks';
 import { saveSettings, settings } from '../../state/settings';
-import { showToast } from '../../state/ui';
-import { reflow } from '../../state/motion';
+import { showToast } from '../../state/toast';
+import { reflow } from '../../state/screen/motion';
 import { backgroundImage, backgroundOf, clearBackgroundImage, GLOW_PRESETS, loadBackgroundImage, MAX_SPEED, saveBackground, setBackgroundImage } from '../../state/background';
 import { GLOW_ORDER, type BackgroundSetting } from '../../state/background-setting';
 import { LANGS, LANG_NAMES } from '../../lib/i18n';

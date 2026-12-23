@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { downloadExport, binaryUsage, importFromFile, storageBreakdown, wipeEverything, type StorageBreakdown } from '../../state/data';
 import { enabledProviders, hostOfProvider } from '../../state/models';
 import { saveSettings, settings } from '../../state/settings';
-import { showToast } from '../../state/ui';
+import { showToast } from '../../state/toast';
 import { dataKept, dataMayBeDeleted } from '../../state/keep-data';
 import { conversationCoverage } from '../../state/mirror';
 import { getPreset } from '../../lib/providers/registry';

@@ -1,21 +1,20 @@
 // What the user does to folders and files: new folders, moving, renaming, deleting, editing, downloading
-import * as fdb from '../../../lib/db/files';
-import { moveFolder } from '../../../lib/db/paths';
-import { isTemporary, withTakenPaths, type FileEntry } from '../../../lib/db/catalog';
-import { TRASH_DAYS } from '../../../lib/db/trash';
-import { baseName, checkNames, cleanFileName, cleanFolderName, extOf, fitPath, folderOf, freeFolder, freePath, isInside, textMimeFromName, pathFree, pathKey } from '../../../lib/paths';
-import { downloadStored, emptySlots, removeFiles } from '../../../state/media';
-import { updateConversation } from '../../../state/conversations';
-import { currentConv, showChat, startNewChat } from '../../../state/screen/open';
-import { showToast } from '../../../state/ui';
-import { dropFromPreview } from '../../../state/preview';
-import { t } from '../messages';
-import { changeDrafts } from '../../../state/drafts';
-import { keepPointed } from './pointed';
-import { fileList, folderList, refreshFiles } from './lists';
+import * as fdb from '../../../../lib/db/files';
+import { moveFolder } from '../../../../lib/db/paths';
+import { isTemporary, withTakenPaths, type FileEntry } from '../../../../lib/db/catalog';
+import { TRASH_DAYS } from '../../../../lib/db/trash';
+import { baseName, checkNames, cleanFileName, cleanFolderName, extOf, fitPath, folderOf, freeFolder, freePath, isInside, textMimeFromName, pathFree, pathKey } from '../../../../lib/paths';
+import { removeFiles } from '../../../../state/media';
+import { downloadStored } from '../../../../state/screen/media';
+import { updateConversation } from '../../../../state/conversations';
+import { currentConv, showChat, startNewChat } from '../../../../state/screen/open';
+import { showToast } from '../../../../state/toast';
+import { t } from '../../messages';
+import { letGo } from '../deleted';
+import { fileList, folderList, refreshFiles } from '../lists';
 import { filerFolder, openFolder } from './navigation';
-import { formatNumber, TranslatedError } from '../../../lib/i18n';
-import { messageOf } from '../../../lib/parse';
+import { formatNumber, TranslatedError } from '../../../../lib/i18n';
+import { messageOf } from '../../../../lib/parse';
 
 /**
  * The path `make` gives, when its names are ones every disk takes and it fits (pathFits); else undefined, after a
@@ -202,23 +201,6 @@ async function leaveLists(ids: readonly string[], folders: readonly string[], wr
 /** Delete files (into the trash), as leaveLists says: attachments waiting to be sent let go of them */
 export async function deleteFiles(ids: string[]) {
   if (await leaveLists(ids, [], () => removeFiles(ids))) letGo(ids);
-}
-
-/**
- * After files were deleted with other changes (a command line of the shell): as deleteFiles does once they are gone.
- * forGood: they keep no trash (a temporary chat's), so the answers that showed one keep an empty slot now
- */
-export async function deletedFiles(files: readonly FileEntry[], forGood: boolean) {
-  if (forGood) await emptySlots(files);
-  const ids = files.map((f) => f.id);
-  dropFromPreview(ids);
-  letGo(ids);
-}
-
-/** Deleted files leave every input box they were attached or pointed at in */
-function letGo(ids: readonly string[]) {
-  changeDrafts((d) => (d.attachments.some((a) => ids.includes(a.fileId)) ? { ...d, attachments: d.attachments.filter((a) => !ids.includes(a.fileId)) } : d));
-  for (const id of ids) keepPointed(id, () => false);
 }
 
 function download(blob: Blob, name: string) {

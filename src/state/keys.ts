@@ -6,7 +6,7 @@ import { vault, vaultIsolated } from '../lib/vault/client';
 import { EMPTY_KEY_STATUS, type KeyStatus } from '../lib/keys/accounts';
 import type { AuthRef } from '../lib/providers/types';
 import type { KeysPlace, KeysRestored } from '../lib/vault/protocol';
-import { showToast } from './ui';
+import { showToast } from './toast';
 
 export const keyInfos = signal<Record<string, KeyStatus>>({});
 /** Whether the vault's status has been received at least once (until then keyInfos is a placeholder) */

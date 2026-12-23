@@ -1,13 +1,14 @@
 import { messageOf } from './lib/parse';
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { dataStopped, ready, restoreHeldData, startFailed, startSlow } from './state/app';
+import { dataStopped, ready, restoreHeldData, startFailed, startSlow } from './state/screen/app';
 import { tabState, takeOver } from './state/tab';
 import { pickedFolder, restoreFolderCopy } from './state/folder-copy';
 import { backupFolder } from './state/folder-backup';
 import { backgroundImage, backgroundOf, GLOW_PRESETS, loadBackgroundImage } from './state/background';
 import { settings, uiLang } from './state/settings';
-import { dataWork, modal, toast } from './state/ui';
+import { modal, layoutWidth, mainView, pane } from './state/screen/ui';
+import { dataWork, toast } from './state/toast';
 import { Sidebar } from './components/Sidebar';
 import { ChatView } from './components/chat/ChatView';
 import { lazyComponent } from './components/lazy';
@@ -17,7 +18,6 @@ import { SANDBOX_REFETCH } from './lib/fetcher/config';
 import { Button, cx, Icon, Spinner } from './components/ui';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { mainViews } from './components/extensions';
-import { layoutWidth, mainView, pane } from './state/ui';
 import { Preview } from './components/preview/Preview';
 import { markdownSettled } from './components/Markdown';
 import { t } from './components/messages';
@@ -257,7 +257,7 @@ export function App() {
       </div>
     );
   }
-  // contain-layout: a part moved past the window's edge (state/motion.ts moves them by translate alone) is only drawn
+  // contain-layout: a part moved past the window's edge (state/screen/motion.ts moves them by translate alone) is only drawn
   // there, not laid out: the page has nothing to scroll to, so no scrollbar comes and goes with the motion
   return (
     <div class="relative isolate flex h-full contain-layout pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] md:gap-3 md:py-3 md:pr-[max(0.75rem,env(safe-area-inset-right))] md:pl-[max(0.75rem,env(safe-area-inset-left))]">

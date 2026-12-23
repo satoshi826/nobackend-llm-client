@@ -4,7 +4,7 @@ import { useState } from 'preact/hooks';
 import { saveSettings, settings, textSettings } from '../../state/settings';
 import { canNotify, setNotifications } from '../../state/screen/attention';
 import { MOST_BY_ITSELF } from '../../state/go-on';
-import { keepAliveOffered } from '../../state/keep-alive';
+import { keepAliveOffered } from '../../state/screen/keep-alive';
 import { formatNumber } from '../../lib/i18n';
 import { Select, TextArea, TextField } from '../ui';
 import { Group, ModelChoice, Row, ToggleRow } from './settings-ui';

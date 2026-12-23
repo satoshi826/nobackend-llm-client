@@ -1,5 +1,5 @@
 // Shared dialog behaviour for modals, confirm dialogs, the preview and the mobile sidebar:
-// - only the top-most open dialog handles Esc, and Back closes the top-most layer (state/router.ts)
+// - only the top-most open dialog handles Esc, and Back closes the top-most layer (state/screen/router.ts)
 // - Tab / Shift+Tab stay inside the dialog
 // - everything outside the dialog is made inert while it is open (except live regions such as toasts)
 // - focus moves into the dialog ([data-autofocus] first, then the first field, then the first control)
@@ -9,8 +9,8 @@
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { RefObject } from 'preact';
 import { touchDevice } from './device';
-import { closeLayer, moveLayer, openLayer, type Layer } from '../state/router';
-import { canMove, leave, pressed, type Look } from '../state/motion';
+import { closeLayer, moveLayer, openLayer, type Layer } from '../state/screen/router';
+import { canMove, leave, pressed, type Look } from '../state/screen/motion';
 
 const stack: HTMLElement[] = [];
 

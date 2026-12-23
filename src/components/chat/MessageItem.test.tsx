@@ -6,6 +6,7 @@ import { render } from 'preact';
 import { act } from 'preact/test-utils';
 import type { MessageError, MessageRecord } from '../../lib/db/schema';
 import { messages } from '../../state/conversations';
+import { models } from '../../state/models';
 import { heldEdit } from '../../state/ui';
 import { MessageItem } from './MessageItem';
 import { t } from '../messages';
@@ -65,5 +66,34 @@ describe('a reasoning being written, opened', () => {
     await act(() => render(<MessageItem m={answer(text, 'done')} />, box));
     expect(shown().querySelector('span.block')).toBeNull();
     expect(shown().textContent).toBe(text);
+  });
+});
+
+describe('an answer of a model on this machine', () => {
+  const local = (loaded: boolean) => {
+    models.value = [{ id: 'm', providerId: 'local', name: 'M', capabilities: {}, privacy: 'device', source: 'fetched', local: { loaded } }];
+  };
+  const shown = async (m: Partial<MessageRecord>, providerId = 'local') => {
+    const box = document.createElement('div');
+    await act(() => render(<MessageItem m={{ id: 'a', conversationId: 'c', parentId: null, role: 'assistant', parts: [], createdAt: 1, status: 'done', ...m, meta: { providerId, model: 'm', ...m.meta } }} />, box));
+    const text = box.textContent;
+    render(null, box);
+    return text;
+  };
+
+  it('says that the server is loading the model until it has', async () => {
+    local(false);
+    expect(await shown({ status: 'streaming' })).toContain(t('msg.loadingModel'));
+    local(true);
+    expect(await shown({ status: 'streaming' })).toContain(t('msg.waiting'));
+  });
+
+  it('tells how fast it was written, unless it was too short to tell; not of a provider’s model', async () => {
+    local(true);
+    const timed = (outputMs: number) => ({ meta: { usage: { inputTokens: 5, outputTokens: 90, outputMs } } });
+    expect(await shown(timed(2000))).toContain(t('msg.speed', { n: '45' }));
+    const unit = t('msg.speed', { n: '' }).trim();
+    expect(await shown(timed(100))).not.toContain(unit);
+    expect(await shown(timed(2000), 'venice')).not.toContain(unit);
   });
 });

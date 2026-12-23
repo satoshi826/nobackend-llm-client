@@ -9,7 +9,7 @@ import { requestHandlerFor } from '../../state/tool-registry';
 import { IdleButton, IdleIconButton } from '../IdleButton';
 import { isSuggesting } from '../../state/suggestions';
 import { compactedSinceFailed } from '../../state/compaction';
-import { modelOf } from '../../state/models';
+import { modelOf, rereadLocal } from '../../state/models';
 import { settings } from '../../state/settings';
 import { sentRequestsOf } from '../../state/sent-requests';
 import { RequestView } from '../RequestView';
@@ -25,7 +25,7 @@ import { pendingApprovals } from '../../state/approvals';
 import { Button, Chevron, Collapse, Dots, Icon, IconButton, Shimmer, Spinner, TextArea, WebLink, cx, useInPlace } from '../ui';
 import { t } from '../messages';
 import { formatNumber, formatUsd } from '../../lib/i18n';
-import { estimateCost } from '../../lib/usage';
+import { estimateCost, outputSpeed } from '../../lib/usage';
 import { LOAD_TOOLS } from '../../lib/tools/deferred';
 
 function textOf(m: MessageRecord): string {
@@ -281,6 +281,24 @@ function UserText({ text }: { text: string }) {
   );
 }
 
+/** How often a server loading a model is asked whether it has */
+const LOADING_MS = 2000;
+
+/** Until the first piece of an answer arrives. loading: the connection whose server still has to load the model, which may take a minute */
+function Waiting({ loading }: { loading?: string }) {
+  useEffect(() => {
+    if (!loading) return;
+    const timer = setInterval(() => void rereadLocal(loading), LOADING_MS);
+    return () => clearInterval(timer);
+  }, [loading]);
+  return (
+    <div class="flex items-center gap-2 text-sm text-faint" role="status">
+      <Dots />
+      <Shimmer>{loading ? t('msg.loadingModel') : t('msg.waiting')}</Shimmer>
+    </div>
+  );
+}
+
 /** last: the latest message of the conversation (only it can go on) */
 function AssistantMessage({ m, last }: { m: MessageRecord; last?: boolean }) {
   const streaming = m.status === 'streaming';
@@ -296,6 +314,8 @@ function AssistantMessage({ m, last }: { m: MessageRecord; last?: boolean }) {
   );
   const usage = m.meta?.usage;
   const estimated = m.meta?.costUsd == null && usage ? estimateCost(usage, model?.pricing) : undefined;
+  // Told of a model on this machine only, where it is the machine's; a provider may not send all it counts
+  const speed = model?.local && usage && outputSpeed(usage);
   // A feature answers this message itself (e.g. images): no waiting text, no "another model"
   const owner = assistantExtras.find((x) => x.owns?.(m));
   const owned = !!owner;
@@ -334,10 +354,7 @@ function AssistantMessage({ m, last }: { m: MessageRecord; last?: boolean }) {
       })}
       {assistantExtras.map((X) => X.Component && <X.Component key={X.id} m={m} />)}
       {streaming && !owned && !hasText && !usersTurn && !m.parts.some((p) => p.type === 'reasoning') && (
-        <div class="flex items-center gap-2 text-sm text-faint" role="status">
-          <Dots />
-          <Shimmer>{t('msg.waiting')}</Shimmer>
-        </div>
+        <Waiting loading={model?.local?.loaded === false ? model.providerId : undefined} />
       )}
       {failed && (
         <ErrorNotice
@@ -409,6 +426,11 @@ function AssistantMessage({ m, last }: { m: MessageRecord; last?: boolean }) {
               {usage && (
                 <span class="ml-2 tabular-nums" data-tip={t('msg.tokensTitle')}>
                   {t('msg.tokens', { input: usage.inputTokens != null ? formatNumber(usage.inputTokens) : '?', output: usage.outputTokens != null ? formatNumber(usage.outputTokens) : '?' })}
+                </span>
+              )}
+              {speed && (
+                <span class="ml-2 tabular-nums" data-tip={t('msg.speedTitle')}>
+                  {t('msg.speed', { n: formatNumber(speed, { maximumSignificantDigits: speed < 100 ? 2 : 3 }) })}
                 </span>
               )}
               {!!usage?.cachedInputTokens && (

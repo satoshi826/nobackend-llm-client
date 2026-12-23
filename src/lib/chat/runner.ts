@@ -109,6 +109,9 @@ function deny(call: ToolPart, auto: boolean, reason: () => string) {
   call.modelError = inEnglish(reason);
 }
 
+/** The events that carry a piece of what the model writes */
+const OUTPUT = new Set<ProviderEvent['type']>(['text-delta', 'reasoning-delta', 'tool-call-start', 'tool-call-delta']);
+
 /** The request broke without an answer of the provider's: the connection dropped, or was aborted by someone but the user */
 const brokeOff = (m: MessageRecord): boolean =>
   m.status === 'aborted' || m.error?.kind === 'network-or-cors' || (m.error?.kind === 'server' && m.error.status === undefined);
@@ -145,6 +148,7 @@ export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
     cachedInputTokens: had?.cachedInputTokens ?? 0,
     cacheWriteTokens: had?.cacheWriteTokens ?? 0,
     webSearches: had?.webSearches ?? 0,
+    outputMs: had?.outputMs ?? 0,
     cost: msg.meta.costUsd ?? 0,
     hasCost: msg.meta.costUsd !== undefined
   };
@@ -189,9 +193,12 @@ export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
       signal: o.signal
     };
     let sawTerminal = false;
+    // When the first and the last piece of the output arrived
+    let output: { from: number; to: number } | undefined;
     let failed = false;
     try {
       for await (let ev of adapter.chat(o.provider, o.preset, o.auth, req, o.transport)) {
+        if (OUTPUT.has(ev.type)) output = { from: output?.from ?? performance.now(), to: performance.now() };
         if (ev.type === 'usage') {
           total.inputTokens += ev.usage.inputTokens ?? 0;
           total.outputTokens += ev.usage.outputTokens ?? 0;
@@ -199,6 +206,7 @@ export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
           total.cachedInputTokens += ev.usage.cachedInputTokens ?? 0;
           total.cacheWriteTokens += ev.usage.cacheWriteTokens ?? 0;
           total.webSearches += ev.usage.webSearches ?? 0;
+          if (output) total.outputMs += Math.round(output.to - output.from);
           if (ev.costUsd !== undefined) {
             total.cost += ev.costUsd;
             total.hasCost = true;
@@ -211,7 +219,8 @@ export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
               reasoningTokens: total.reasoningTokens || undefined,
               cachedInputTokens: total.cachedInputTokens || undefined,
               cacheWriteTokens: total.cacheWriteTokens || undefined,
-              webSearches: total.webSearches || undefined
+              webSearches: total.webSearches || undefined,
+              outputMs: total.outputMs || undefined
             },
             costUsd: total.hasCost ? total.cost : undefined
           };

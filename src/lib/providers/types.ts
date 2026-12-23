@@ -194,6 +194,8 @@ export interface Usage {
   reasoningTokens?: number;
   /** Searches the provider ran (native web search) */
   webSearches?: number;
+  /** How long the output took to arrive, from its first piece to its last, in each request (measured by the app: lib/chat/runner.ts) */
+  outputMs?: number;
   /** The part of the list price charged, when the provider served a cheaper tier (flex: 0.5); the full price when absent */
   priceFactor?: number;
 }

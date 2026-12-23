@@ -36,6 +36,12 @@ export function estimateCost(u: Usage, pricing: ModelInfo['pricing'] | undefined
   return (full * (u.priceFactor ?? 1)) / 1_000_000;
 }
 
+/** The shortest output whose speed is told: a shorter one arrives in a few pieces, whose times say little */
+const TIMED_MS = 200;
+
+/** The output's tokens per second, from its first piece to its last (undefined: not known, or too short to tell) */
+export const outputSpeed = (u: Usage): number | undefined => (u.outputTokens && u.outputMs && u.outputMs >= TIMED_MS ? (u.outputTokens * 1000) / u.outputMs : undefined);
+
 export function makeUsageRecord(
   o: { id: string; at: number; providerId: string; model: string; kind: UsageRecord['kind']; usage?: Usage; costUsd?: number; costEstimated?: boolean; conversationId?: string },
   pricing?: ModelInfo['pricing']

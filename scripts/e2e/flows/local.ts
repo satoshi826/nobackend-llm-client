@@ -4,11 +4,13 @@ import { type Flow, openSettings, pickModel, send, settled, vault } from './help
 export const local: Flow = {
   name: 'local',
   label:
-    'Local: an address off this machine is refused → a search of the usual ports finds no server and says what to do for each, then finds LM Studio → one whose server does not allow this site is added, and the model picker says how to allow it → the address changed in Settings lists the chat models of LM Studio, with the context each is loaded with → chat without a key, then with one kept in the key vault; tools are off where the context is too short for them, until the chat turns some on → input longer than the context is an error → a server that refuses tools answers without, and is sent none after that → the models of Ollama, with their sizes and the one that runs in the cloud marked → thinking turned off',
+    'Local: an address off this machine is refused → a search of the usual ports finds no server and says what to do for each, then finds LM Studio → one whose server does not allow this site is added, and the model picker says how to allow it → the address changed in Settings lists the chat models of LM Studio, with the context each is loaded with → chat without a key, then with one kept in the key vault; tools are off where the context is too short for them, until the chat turns some on → a model the server still has to load says so, and its answer how fast it was written → input longer than the context is an error → a server that refuses tools answers without, and is sent none after that → the models of Ollama, with their sizes and the one that runs in the cloud marked → thinking turned off',
   // The server that does not allow this site: the browser's own lines for the refused model list
   // And its lines for the paths a server that is neither LM Studio nor Ollama does not have, and for the tools it refuses
   expected: ['blocked by CORS policy', 'net::ERR_FAILED', 'not allowed by Access-Control-Allow-Origin', 'due to access control checks', 'status of 404', 'status of 400'],
   async run({ page, url, mock, a11y, shot }) {
+    // Loaded by an earlier run
+    for (const id of ['mock-gemma-vl', 'mock-devstral']) await fetch(`${mock}/lmstudio/api/v1/models/unload`, { method: 'POST', body: JSON.stringify({ instance_id: id }) });
     await page.goto(url);
     await page.getByRole('button', { name: /^Local/ }).click();
     const address = page.getByRole('textbox', { name: 'Server address' });
@@ -96,10 +98,12 @@ export const local: Flow = {
     // Loaded by the first request, which carries tools: how long its context is, and that it is too short for them, is known after
     await pickModel(page, 'Mock Devstral');
     await page.getByRole('button', { name: 'New chat' }).first().click();
-    await send(page, 'はじめまして');
+    await send(page, 'はじめまして #slow');
+    await page.getByRole('status').getByText('The server is loading the model').waitFor();
     await answered('mock-devstral', 'なし', /[1-9]\d*/);
     await context('Mock Devstral', '4K');
     await page.keyboard.press('Escape');
+    await page.getByText(/^[\d.]+ tokens\/s$/).waitFor();
     await send(page, 'もう一度');
     await answered('mock-devstral', 'なし', /0/);
     await pickModel(page, 'Mock Qwen3 4B');

@@ -284,6 +284,7 @@ function cleanMeta(x: unknown): MessageRecord['meta'] {
       outputTokens: num(u.outputTokens),
       reasoningTokens: num(u.reasoningTokens),
       webSearches: num(u.webSearches),
+      outputMs: num(u.outputMs),
       priceFactor: num(u.priceFactor)
     },
     costUsd: num(x.costUsd),

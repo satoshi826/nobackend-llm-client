@@ -685,6 +685,30 @@ describe('tool execution loop', () => {
     expect(tools.every((p) => p.state === 'output-available')).toBe(true);
   });
 
+  it('measures how long the output took to arrive, from its first piece to its last, without the wait before it', async () => {
+    const pieces = [{ delta: { role: 'assistant' } }, { delta: { reasoning_content: 'a' } }, { delta: { content: 'b' } }, { delta: {}, finish_reason: 'stop' }];
+    const t: Transport = {
+      fetch: async () =>
+        new Response(
+          new ReadableStream({
+            async start(c) {
+              const say = (x: unknown) => c.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(x)}\n\n`));
+              for (const p of pieces) {
+                say({ choices: [p] });
+                await new Promise((r) => setTimeout(r, 40));
+              }
+              say({ choices: [], usage: { prompt_tokens: 1, completion_tokens: 2 } });
+              c.close();
+            }
+          })
+        )
+    };
+    const { out } = await run([], { transport: t, tools: [] });
+    // One wait of the four: some timers fire a little early, and a busy machine is late
+    expect(out.meta?.usage?.outputMs).toBeGreaterThanOrEqual(35);
+    expect(out.meta?.usage?.outputMs).toBeLessThan(110);
+  });
+
   it('stops at the step limit, and goes on from there on the same message with the usage adding up', async () => {
     const used = (chunks: unknown[]) => [...chunks, { choices: [], usage: { prompt_tokens: 10, completion_tokens: 2 }, cost: { usd: 0.01 } }];
     const first = await run([used(toolCall('a')), used(toolCall('b'))], { maxSteps: 2 });

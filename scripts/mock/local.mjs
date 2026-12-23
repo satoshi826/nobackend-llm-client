@@ -3,13 +3,14 @@
 // - /ollama: /api/tags and /api/ps. mock-llama:8b calls tools and thinks, mock-gemma:2b refuses a request with tools
 //   (400), and mock-gpt:120b-cloud is one of Ollama's cloud models
 // - /lmstudio: /api/v1/models (LM Studio 0.4). mock-qwen3-4b is loaded with a context of 4,096 of its 32,768 tokens;
-//   mock-gemma-vl is loaded, with 8,192, by the first chat with it, and mock-devstral, which calls tools, with 4,096. Input longer than that ends the answer with an error
-//   event whose data is a bare string (HTTP 200), and a path it does not have is answered 200 too, as LM Studio does
+//   mock-gemma-vl, with 8,192, and mock-devstral, which calls tools, with 4,096, are loaded by the first chat with them,
+//   which takes LOAD_MS. Input longer than that ends the answer with an error event whose data is a bare string
+//   (HTTP 200), and a path it does not have is answered 200 too, as LM Studio does
 // - /local: neither. A vLLM, with its context length in /v1/models, not set up for tools: a request with them is refused (400)
 // - /local-nocors: the same, not allowing this site: no CORS headers (server.mjs)
 // They take no key, or the key "mock-local" (any other is refused, 401), and every answer tells whether a key came, how
-// many tools, and the reasoning effort asked for
-import { chunk, chunked, json, readBody, sleep } from './http.mjs';
+// many tools, and the reasoning effort asked for. "#slow" in the message, as in venice-chat.mjs: at its usual pace
+import { chunk, chunked, json, readBody, sleep, wait } from './http.mjs';
 
 const embedding = { model: 'mock-embed', capabilities: ['embedding'] };
 const OLLAMA = [
@@ -19,6 +20,7 @@ const OLLAMA = [
   embedding
 ];
 
+const LOAD_MS = 1500;
 /** The context length each LM Studio model is loaded with, by its key (none: not loaded) */
 const loaded = new Map([['mock-qwen3-4b', 4096]]);
 const LM_STUDIO = [
@@ -58,6 +60,11 @@ export async function local(req, res, url) {
   const { ids, own } = SERVERS[server];
   const auth = req.headers.authorization;
   if (own[path]) return json(res, 200, own[path]());
+  if (server === 'lmstudio' && path === '/api/v1/models/unload') {
+    const { instance_id: id } = await readBody(req);
+    loaded.delete(id);
+    return json(res, 200, { instance_id: id });
+  }
   if (path.startsWith('/v1/') && auth !== undefined && auth !== 'Bearer mock-local') return json(res, 401, { error: { message: 'Invalid API key', type: 'invalid_request_error' } });
   if (path === '/v1/models') return json(res, 200, { object: 'list', data: ids.map((id) => ({ id, object: 'model', created: 1764547200, ...(server === 'local' ? { owned_by: 'vllm', max_model_len: 16384 } : { owned_by: 'library' }) })) });
   if (path === '/v1/chat/completions' && req.method === 'POST') return chat(res, server, await readBody(req), auth);
@@ -67,10 +74,12 @@ export async function local(req, res, url) {
 
 async function chat(res, server, b, auth) {
   const tools = b.tools ?? [];
+  const pause = JSON.stringify(b.messages?.at(-1) ?? '').includes('#slow') ? wait : sleep;
   const refused = tools.length ? toolsRefused(server, b.model) : undefined;
   if (refused) return json(res, 400, { error: { message: refused, type: 'invalid_request_error' } });
   res.writeHead(200, { 'Content-Type': 'text/event-stream' });
   if (server === 'lmstudio') {
+    if (!loaded.has(b.model)) await pause(LOAD_MS);
     if (!loaded.has(b.model)) loaded.set(b.model, b.model === 'mock-devstral' ? 4096 : 8192);
     const context = loaded.get(b.model);
     const tokens = Math.ceil(JSON.stringify([b.messages, tools]).length / 4);
@@ -81,7 +90,7 @@ async function chat(res, server, b, auth) {
   }
   for (const c of chunked(`ローカルモックの応答です / model: ${b.model} / key: ${auth ? 'あり' : 'なし'} / tools: ${tools.length}${b.reasoning_effort ? ` / effort: ${b.reasoning_effort}` : ''}`)) {
     chunk(res, { choices: [{ delta: { content: c } }] });
-    await sleep(15);
+    await pause(60);
   }
   chunk(res, { choices: [{ delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 12, completion_tokens: 8 } });
   res.write('data: [DONE]\n\n');

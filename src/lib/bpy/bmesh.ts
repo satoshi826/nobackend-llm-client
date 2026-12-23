@@ -4,7 +4,7 @@
 // given in the order of the slots
 import { add, at, cross, dot, f32, length, normalize, scale, sub, transformPoint, type Mat4, type Vec3 } from './math';
 import { doubleTargets } from './doubles';
-import { colorLayers, layersOf, restoreColors, type ColorAttribute } from './colors';
+import { carriedLayers, carriedNames, restoreCarried, type Carried } from './carry';
 import { MeshData } from './mesh';
 import { BpyError } from './scene';
 
@@ -108,15 +108,15 @@ export class BMesh {
   readonly edges = new Pool<BMEdge>();
   readonly faces = new Pool<BMFace>();
   uvLayers: string[] = [];
-  /** The color attributes; their values go with the corners, beside the UVs */
-  colors: Omit<ColorAttribute, 'v'>[] = [];
+  /** The color attributes and vertex groups; their values go with the corners, beside the UVs */
+  carried: Carried = { colors: [], groups: [] };
   freed = false;
   /** The sequences whose index table is current (ensure_lookup_table) */
   lookup = new Set<string>();
 
-  /** What each corner holds two numbers of: the UV maps, and the halves of the colors */
+  /** What each corner holds two numbers of: the UV maps, and what is carried beside them */
   get cornerLayers(): string[] {
-    return [...this.uvLayers, ...this.colors.flatMap(layersOf)];
+    return [...this.uvLayers, ...carriedNames(this.carried)];
   }
 
   check(): void {
@@ -290,7 +290,7 @@ export class BMesh {
       m.materialIndex.push(f.materialIndex);
       for (const l of m.uvLayers) l.uv.push(...(f.uv.get(l.name) ?? Array.from({ length: f.verts.length * 2 }, () => 0)));
     }
-    if (this.colors.length) restoreColors(m, this.colors);
+    if (this.carried.colors.length || this.carried.groups.length) restoreCarried(m, this.carried);
     return m;
   }
 
@@ -303,8 +303,10 @@ export class BMesh {
       v.select = m.select?.vert[i] ?? true;
     });
     for (const l of m.uvLayers) if (!this.uvLayers.includes(l.name)) this.uvLayers.push(l.name);
-    for (const { name, type, domain } of m.colors) if (!this.colors.some((c) => c.name === name)) this.colors.push({ name, type, domain });
-    const layers = [...m.uvLayers, ...colorLayers(m)];
+    const { colors, groups } = this.carried;
+    for (const { name, type, domain } of m.colors) if (!colors.some((c) => c.name === name)) colors.push({ name, type, domain });
+    for (const { id, name } of m.groups) if (!groups.some((g) => g.name === name)) groups.push({ id: groups.some((g) => g.id === id) ? Math.max(...groups.map((g) => g.id)) + 1 : id, name });
+    const layers = [...m.uvLayers, ...carriedLayers(m)];
     for (let e = 0; e < m.edges.length / 2; e++) {
       const a = vs[at(m.edges, e * 2)];
       const b = vs[at(m.edges, e * 2 + 1)];

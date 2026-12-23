@@ -2,7 +2,7 @@
 // with modifiers (export with export_apply, modifier_apply, evaluated_get, the main file's glTF). Each supported type
 // is a function from a mesh to a mesh; its settings are Blender's (modifier-rna.json, read from Blender 5.3), and a
 // setting it does not support fails when it is set to anything but Blender's default
-import { carryColors } from './colors';
+import { carry } from './carry';
 import RNA from './modifier-rna.json';
 import { MeshData } from './mesh';
 import { det3, invert, mul } from './math';
@@ -17,6 +17,7 @@ import { subsurf } from './mod-subsurf';
 import { displace, edgeSplit, simpleDeform, smooth, triangulateModifier, weldModifier } from './mod-other';
 import { remesh } from './remesh';
 import { screw } from './screw';
+import { deform } from './skin';
 
 export interface PropRna {
   t: 'bool' | 'int' | 'float' | 'str' | 'enum' | 'ptr';
@@ -47,6 +48,8 @@ export interface EvalContext {
 export interface ModifierType {
   /** Settings that must keep Blender's default, each with what to do instead */
   fixed: Record<string, string>;
+  /** It moves the vertices and nothing else, so it takes the mesh with its groups and colors on it */
+  moves?: true;
   apply(me: MeshData, s: Settings, ctx: EvalContext, o: Obj): MeshData;
 }
 
@@ -80,7 +83,7 @@ export class Settings {
   }
 }
 
-const VG = 'Vertex groups are not supported: leave it empty.';
+const VG = 'Vertex groups only move a mesh with its armature here: leave it empty.';
 export const MODIFIERS = new Map<string, ModifierType>([
   ['MIRROR', { fixed: { use_bisect_axis: 'Cut the mesh with bmesh.ops.bisect_plane first.', use_bisect_flip_axis: 'Cut the mesh with bmesh.ops.bisect_plane first.', mirror_object: 'Mirror about the object\'s own origin: place the object there.', use_mirror_u: 'Leave UVs as they are.', use_mirror_v: 'Leave UVs as they are.', use_mirror_udim: 'Leave UVs as they are.', mirror_offset_u: 'Leave UVs as they are.', mirror_offset_v: 'Leave UVs as they are.', offset_u: 'Leave UVs as they are.', offset_v: 'Leave UVs as they are.' }, apply: mirror }],
   ['ARRAY', { fixed: { fit_type: 'Set count instead.', use_object_offset: 'Use constant or relative offsets.', offset_object: 'Use constant or relative offsets.', start_cap: 'Join the cap objects with bpy.ops.object.join after applying.', end_cap: 'Join the cap objects with bpy.ops.object.join after applying.', use_merge_vertices_cap: 'Merge the ends with a Weld modifier.', offset_u: 'Leave UVs as they are.', offset_v: 'Leave UVs as they are.', curve: 'Set count instead.' }, apply: array }],
@@ -95,6 +98,7 @@ export const MODIFIERS = new Map<string, ModifierType>([
   ['SUBSURF', { fixed: { use_custom_normals: 'Leave it off.', use_adaptive_subdivision: 'Leave it off.' }, apply: subsurf }],
   ['REMESH', { fixed: { mode: 'Use VOXEL with voxel_size.', adaptivity: 'Leave it 0; a larger voxel_size gives fewer faces.' }, apply: remesh }],
   ['EDGE_SPLIT', { fixed: {}, apply: edgeSplit }],
+  ['ARMATURE', { fixed: { use_bone_envelopes: 'Give the vertices to groups named after the bones.', use_deform_preserve_volume: 'Leave it off: glTF has no such skinning.', use_multi_modifier: 'Use one Armature modifier.', vertex_group: VG, invert_vertex_group: VG }, moves: true, apply: deform }],
   ['SCREW', { fixed: { object: 'Turn about the object\'s own axis.', use_object_screw_offset: 'Leave it off.', use_stretch_u: 'Leave it off.', use_stretch_v: 'Leave it off.' }, apply: screw }]
 ]);
 
@@ -138,7 +142,9 @@ export function applyModifier(data: MeshData, mod: Modifier, o: Obj, ctx: EvalCo
   if (mod.type === 'SCREW' || mod.type === 'BEVEL' || mod.type === 'BOOLEAN') {
     if (data.colors.some((c) => mod.type === 'SCREW' || c.v.some((x, i) => x !== c.v[i % 4]))) throw unsupported(`The ${MODIFIER_NAMES[mod.type]} modifier on a mesh with several vertex colors`, 'Apply the modifier first (bpy.ops.object.modifier_apply), then add the colors.');
   }
-  const { me, restore } = carryColors(data);
+  if (mod.type === 'SCREW' && data.groups.some((g) => g.w.some((w) => w >= 0))) throw unsupported('The Screw modifier on a mesh with vertex groups', 'Apply the modifier first (bpy.ops.object.modifier_apply), then make the groups.');
+  if (t.moves) return t.apply(data, new Settings(mod.settings), ctx, o);
+  const { me, restore } = carry(data);
   me.slots = data.slots;
   const out = restore(t.apply(me, new Settings(mod.settings), ctx, o));
   out.slots ??= data.slots;
@@ -152,7 +158,7 @@ export function evalContext(self: Obj, busy = new Set<Obj>()): EvalContext {
     meshOf(other) {
       if (!(other.data instanceof MeshID)) return null;
       if (busy.has(other) || other === self) throw new BpyError('RuntimeError', `Modifier dependency cycle through "${other.name}"`);
-      const m = evaluatedMesh(other, other.data, new Set([...busy, self]));
+      const m = evaluatedMesh(other, other.data, true, new Set([...busy, self]));
       const t = mul(invert(self.matrixWorld), other.matrixWorld);
       m.transform(t);
       if (det3(t) < 0) m.flipFaces();
@@ -162,10 +168,10 @@ export function evalContext(self: Obj, busy = new Set<Obj>()): EvalContext {
   };
 }
 
-/** The object's mesh with its stack applied (the viewport's modifiers, as the exporter evaluates them) */
-export function evaluatedMesh(o: Obj, me: Mesh, busy = new Set<Obj>()): MeshData {
+/** The object's mesh with its stack applied (the viewport's modifiers, as the exporter evaluates them), posed by its armature or not */
+export function evaluatedMesh(o: Obj, me: Mesh, posed = true, busy = new Set<Obj>()): MeshData {
   const ctx = evalContext(o, busy);
   let data = me.data.copy();
-  for (const mod of o.modifiers) if (mod.showViewport) data = applyModifier(data, mod, o, ctx);
+  for (const mod of o.modifiers) if (mod.showViewport && (posed || mod.type !== 'ARMATURE')) data = applyModifier(data, mod, o, ctx);
   return data;
 }

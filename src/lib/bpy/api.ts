@@ -8,7 +8,7 @@ import type { MeshData } from './mesh';
 import { runBmeshOp, runOperator } from './operators';
 import { isBlenderType, missing, missingOp } from './rna';
 import { sceneSummary } from './roundtrip';
-import { BpyError, ID, ID_TYPES, isIdKind, Obj, unsupported, type Blend } from './scene';
+import { Armature, BpyError, ID, ID_TYPES, isIdKind, Obj, unsupported, type Blend } from './scene';
 import { factorySettings } from './startup';
 import { structs, type List, type Place, type Struct } from './structs';
 import { ASSIGN, isRecord, pointer, refOf, str, type Ref } from './values';
@@ -160,14 +160,14 @@ export class Session {
     const prop = this.struct(ref).props?.[name];
     if (!prop) throw this.missing(ref, target, name);
     if (!prop.set) throw new BpyError('AttributeError', `bpy_struct: attribute "${name}" from "${this.type(ref, target)}" is read-only`);
-    prop.set(target, this.arg(v), { ...this.place(ref, target, name), float });
+    prop.set(target, this.arg(v), { ...this.place(ref, target, name), float, raw: v });
     this.touch();
   }
   private method(ref: Ref, name: string, args: unknown[], kw: Record<string, unknown>): unknown {
     const target = this.resolve(ref);
     const run = this.struct(ref).methods?.[name];
     if (!run) throw this.missing(ref, target, name);
-    const out = run(target, args.map((a) => this.arg(a)), Object.fromEntries(Object.entries(kw).map(([k, v]) => [k, this.arg(v)])));
+    const out = run(target, args.map((a) => this.arg(a)), Object.fromEntries(Object.entries(kw).map(([k, v]) => [k, this.arg(v)])), { ...this.place(ref, target, name), raw: args[0] });
     const { exported } = this;
     this.touch();
     if (READS.has(name)) this.exported = exported;
@@ -300,7 +300,19 @@ export class Session {
       case 'preferences':
         return this.ref(this.preferences, 'Preferences');
       case 'mode':
-        return b.mode === 'EDIT' ? 'EDIT_MESH' : 'OBJECT';
+        return b.mode === 'EDIT' ? (b.viewLayer.active?.data instanceof Armature ? 'EDIT_ARMATURE' : 'EDIT_MESH') : b.mode;
+      case 'edit_object':
+        return b.mode === 'EDIT' ? this.id(b.viewLayer.active) : null;
+      case 'pose_object':
+        return b.mode === 'POSE' ? this.id(b.viewLayer.active) : null;
+      case 'active_bone':
+      case 'active_pose_bone': {
+        const o = b.viewLayer.active;
+        const a = o?.data instanceof Armature && b.mode !== 'OBJECT' ? o.data : undefined;
+        if (!o || !(a?.editBones ?? a?.bones)?.some((x) => x.id === a?.active)) return null;
+        if (name === 'active_bone') return this.ref(a ?? o, b.mode === 'EDIT' ? 'EditBone' : 'Bone', a?.active);
+        return b.mode === 'POSE' ? this.ref(o, 'PoseBone', a?.active) : null;
+      }
       case 'depsgraph':
         this.update();
         return this.ref(this.depsgraph, 'Depsgraph');

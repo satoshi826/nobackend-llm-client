@@ -3,7 +3,7 @@
 import { at } from './math';
 import { edgeKey, MeshData } from './mesh';
 import type { Settings } from './modifiers';
-import { isColorLayer } from './colors';
+import { isCarried } from './carry';
 import { unsupported } from './scene';
 
 /** A mesh as faces over points with values of one dimension (positions, or UVs) */
@@ -169,11 +169,11 @@ export function subsurf(me: MeshData, s: Settings): MeshData {
   if (levels <= 0 || !me.faceCount) return me;
   const simple = s.str('subdivision_type') === 'SIMPLE';
   const uvSmooth = s.str('uv_smooth');
-  if (!simple && uvSmooth !== 'PRESERVE_BOUNDARIES' && uvSmooth !== 'NONE' && me.uvLayers.some((l) => !isColorLayer(l.name))) throw unsupported(`SubsurfModifier.uv_smooth '${uvSmooth}'`, 'Use PRESERVE_BOUNDARIES or NONE.');
+  if (!simple && uvSmooth !== 'PRESERVE_BOUNDARIES' && uvSmooth !== 'NONE' && me.uvLayers.some((l) => !isCarried(l.name))) throw unsupported(`SubsurfModifier.uv_smooth '${uvSmooth}'`, 'Use PRESERVE_BOUNDARIES or NONE.');
   const useLimit = s.bool('use_limit_surface') && !simple;
   const pos: Rules = { linear: simple, linearBorder: false, keepCorners: s.str('boundary_smooth') === 'PRESERVE_CORNERS' };
-  // Colors are carried as UV maps are, and never smoothed
-  const uvRules = me.uvLayers.map((l): Rules => ({ linear: simple || uvSmooth === 'NONE' || isColorLayer(l.name), linearBorder: true, keepCorners: true }));
+  // Colors and vertex groups are carried as UV maps are, and never smoothed
+  const uvRules = me.uvLayers.map((l): Rules => ({ linear: simple || uvSmooth === 'NONE' || isCarried(l.name), linearBorder: true, keepCorners: true }));
   // A corner of an open mesh (a vertex of one face) smoothed and moved to the limit: OpenSubdiv evaluates it from its
   // patches, which this does not reproduce
   if (useLimit && !pos.keepCorners) {

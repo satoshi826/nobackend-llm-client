@@ -1,7 +1,9 @@
 // Animations as Blender's glTF exporter writes them: every frame of an action, or of the scene, read from the objects
-import { animator, curvesOf, frameRange } from './animation';
+import { animator, assignAction, curvesOf, frameRange, partsOf } from './animation';
+import { atRest, poseOf, type Bone } from './bones';
 import type { Quat, Vec3 } from './math';
-import type { Blend, Obj } from './scene';
+import type { Placed } from './placed';
+import { Armature, type Blend, type FCurve, type Obj } from './scene';
 
 type Json = Record<string, unknown>;
 
@@ -33,52 +35,92 @@ export interface Trs {
 const PATHS = ['translation', 'rotation', 'scale'] as const;
 type Path = (typeof PATHS)[number];
 
+/** What of the file moves: an object's node, or that of a bone it poses */
+interface Track {
+  node: number | undefined;
+  trs: () => Trs;
+  /** What its curves move */
+  of: Placed;
+  curves: FCurve[];
+  /** Written though nothing keys it: a bone, whose pose is the animation's */
+  whole: boolean;
+}
+/** Where a node stands at a frame */
+interface Sample {
+  frame: number;
+  trs: Trs;
+}
 interface Out {
-  node: (o: Obj) => number | undefined;
-  trs: (o: Obj) => Trs;
-  /** The exported object whose place o's is told from */
-  parent: (o: Obj) => Obj | null;
+  node: (o: Obj, bone?: Bone) => number | undefined;
+  /** Where the node stands now, from its parent's in the file */
+  trs: (o: Obj, bone?: Bone) => Trs;
+  /** The bones of an object that are in the file */
+  joints: (o: Obj) => Bone[];
+  /** Whether a frame moves the object's node, which its own curves and those above it may do */
+  moves: (o: Obj) => boolean;
   /** Stores numbers for an accessor, and gives its index */
   store: (values: number[], type: 'SCALAR' | 'VEC3' | 'VEC4') => number;
 }
-/** An object's frames in one animation */
+/** The frames of an object, and of its bones, in one animation */
 interface Run {
-  o: Obj;
   start: number;
   end: number;
+  name: string;
+  tracks: Track[];
 }
 
 /** The scene's animations. The objects are left at the last frame read */
 export function animationsJson(blend: Blend, opt: AnimationOptions, objects: Obj[], out: Out): Json[] {
-  const go = animator(blend.objects);
   const { frameStart, frameEnd, fps, fpsBase } = blend.scene;
   const inScene = opt.mode === 'SCENE';
-  /** An object and those above it that the file leaves out: what moves its node */
-  const moves = (o: Obj): boolean => {
-    for (let x: Obj | null = o; x && x !== out.parent(o); x = x.parent) if (curvesOf(x).length) return true;
-    return false;
+  const tracksOf = (o: Obj): Track[] => {
+    const parts = curvesOf(o).filter((c) => c.keys.length).map((curve) => ({ curve, ...partsOf(curve.path) }));
+    const track = (curves: FCurve[], bone?: Bone): Track => ({ node: out.node(o, bone), trs: () => out.trs(o, bone), of: bone ? poseOf(o.pose, bone.id) : o, curves, whole: bone !== undefined });
+    const own = parts.flatMap((p) => (p.bone === undefined ? [p.curve] : []));
+    return [...((inScene || own.length) && out.moves(o) ? [track(own)] : []), ...out.joints(o).map((b) => track(parts.flatMap((p) => (p.bone === b.name ? [p.curve] : [])), b))];
   };
-  const cut = (o: Obj, first: number, last: number): Run[] => {
+  const cut = (o: Obj, first: number, last: number, name: string): Run[] => {
     const start = Math.max(first, opt.sceneRange || inScene ? frameStart : -Infinity, inScene || opt.negative === 'CROP' ? 0 : -Infinity);
     const end = Math.min(last, opt.sceneRange || inScene ? frameEnd : Infinity);
-    return start <= end ? [{ o, start, end }] : [];
+    const tracks = start <= end ? tracksOf(o) : [];
+    return tracks.length ? [{ start, end, name, tracks }] : [];
   };
-  const runs = objects.flatMap((o): Run[] => {
-    if (inScene) return moves(o) ? cut(o, -Infinity, Infinity) : [];
+  const runOf = (o: Obj): Run[] => {
+    const { action } = o.animation ?? {};
+    if (inScene) return cut(o, -Infinity, Infinity, opt.split ? o.name : blend.scene.name);
+    if (!action || !curvesOf(o).length) return [];
     // An action runs from its first key to its last, whichever object's they are
-    const [start, end] = frameRange(o.animation?.action?.slots.flatMap((s) => s.curves ?? []) ?? []);
-    return curvesOf(o).length ? cut(o, Math.trunc(start), Math.trunc(end)) : [];
-  });
-  if (!runs.length) return [];
+    const [start, end] = frameRange(action.slots.flatMap((s) => s.curves ?? []));
+    return cut(o, Math.trunc(start), Math.trunc(end), opt.mode === 'ACTIVE_ACTIONS' ? opt.merged : action.name);
+  };
 
-  // The steps count from the first frame of all
-  const first = Math.min(...runs.map((r) => r.start));
-  const last = Math.max(...runs.map((r) => r.end));
-  const samples = new Map<Obj, { frame: number; trs: Trs }[]>(runs.map((r) => [r.o, []]));
-  for (let frame = first; frame <= last; frame += opt.step) {
-    go(frame);
-    for (const r of runs) if (frame >= r.start && frame <= r.end) samples.get(r.o)?.push({ frame, trs: out.trs(r.o) });
-  }
+  // A scene with one armature has an animation for each action made for it, not only for the one it runs
+  const [rig, second] = objects.filter((o) => o.data instanceof Armature);
+  const others = opt.mode === 'ACTIONS' && rig && !second ? blend.actions.filter((a) => a !== rig.animation?.action && a.slots.some((s) => s.name === rig.name && s.curves?.some((c) => partsOf(c.path).bone !== undefined))) : [];
+  const now = rig && { pose: rig.pose, animation: rig.animation };
+  // Each then starts from the bones at rest, as in Blender, so that none has the pose another left
+  if (rig && others.length) rig.pose = rig.pose.map(atRest);
+  const passes: (() => Run[])[] = [() => objects.flatMap(runOf), ...others.map((action) => () => {
+    if (!rig) return [];
+    rig.pose = rig.pose.map(atRest);
+    assignAction(Object.assign(rig, { animation: null }), action);
+    return runOf(rig);
+  })];
+  const read = passes.flatMap((pass) => {
+    const runs = pass();
+    if (!runs.length) return [];
+    const go = animator(blend.objects);
+    // The steps count from the first frame of all
+    const first = Math.min(...runs.map((r) => r.start));
+    const last = Math.max(...runs.map((r) => r.end));
+    const samples = new Map<Track, Sample[]>(runs.flatMap((r) => r.tracks.map((t) => [t, []])));
+    for (let frame = first; frame <= last; frame += opt.step) {
+      go(frame);
+      for (const r of runs) if (frame >= r.start && frame <= r.end) for (const t of r.tracks) samples.get(t)?.push({ frame, trs: t.trs() });
+    }
+    return runs.flatMap((r) => r.tracks.map((t) => ({ start: r.start, name: r.name, ...t, samples: samples.get(t) ?? [] })));
+  });
+  if (rig && others.length) Object.assign(rig, now);
 
   const times = new Map<string, number>();
   const input = (seconds: number[]): number => {
@@ -88,24 +130,21 @@ export function animationsJson(blend: Blend, opt: AnimationOptions, objects: Obj
     return have;
   };
   const made = new Map<string, { channels: Json[]; samplers: Json[] }>();
-  const nameOf = (o: Obj): string => (inScene ? (opt.split ? o.name : blend.scene.name) : opt.mode === 'ACTIVE_ACTIONS' ? opt.merged : (o.animation?.action?.name ?? ''));
-  for (const { o, start } of runs) {
-    const list = samples.get(o) ?? [];
+  for (const { start, name, node, of, curves: all, whole, samples } of read) {
     const shift = opt.fromZero ? start : inScene ? 0 : Math.min(start, 0);
     for (const path of PATHS) {
-      const curves = curvesOf(o).filter((c) => c.keys.length && drives(o, c.path) === path);
-      if (!list.length || (!inScene && !curves.length)) continue;
-      const values = list.map((s) => s.trs[path]);
+      const curves = all.filter((c) => drives(of, partsOf(c.path).prop) === path);
+      if (!samples.length || (!inScene && !whole && !curves.length)) continue;
+      const values = samples.map((s) => s.trs[path]);
       const still = values.length > 1 && [0, 1, 2, 3].every((i) => spread(values.map((v) => v[i] ?? 0)) <= 1e-4);
-      if (still && inScene) continue;
+      if (still && inScene && !whole) continue;
       const two = still && opt.optimize;
-      const kept = two ? [list[0], list.at(-1)].flatMap((s) => (s ? [s] : [])) : list;
+      const kept = two ? [samples[0], samples.at(-1)].flatMap((s) => (s ? [s] : [])) : samples;
       const flat = kept.map((s) => [...s.trs[path]]);
-      const steps = two ? String(flat[0]) === String(flat[1]) : !inScene && opt.step === 1 && curves.every((c) => c.keys.every((k) => k.interpolation === 'CONSTANT'));
-      const name = nameOf(o);
+      const steps = two ? String(flat[0]) === String(flat[1]) : !inScene && opt.step === 1 && curves.length > 0 && curves.every((c) => c.keys.every((k) => k.interpolation === 'CONSTANT'));
       const a = made.get(name) ?? { channels: [], samplers: [] };
       made.set(name, a);
-      a.channels.push({ sampler: a.samplers.length, target: { node: out.node(o), path } });
+      a.channels.push({ sampler: a.samplers.length, target: { node, path } });
       a.samplers.push({ input: input(kept.map((s) => (s.frame - shift) / (fps * fpsBase))), interpolation: steps ? 'STEP' : 'LINEAR', output: out.store(flat.flat(), path === 'rotation' ? 'VEC4' : 'VEC3') });
     }
   }
@@ -114,8 +153,8 @@ export function animationsJson(blend: Blend, opt: AnimationOptions, objects: Obj
   return names.map((name) => ({ ...made.get(name), name }));
 }
 
-/** What of a node a curve moves, which for a rotation is the kind the object uses */
-function drives(o: Obj, path: string): Path | undefined {
+/** What of a node a curve moves, which for a rotation is the kind in use */
+function drives(o: Placed, path: string): Path | undefined {
   if (path === 'location' || path === 'delta_location') return 'translation';
   if (path === 'scale') return 'scale';
   const turn = o.rotationMode === 'QUATERNION' ? 'rotation_quaternion' : o.rotationMode === 'AXIS_ANGLE' ? 'rotation_axis_angle' : 'rotation_euler';

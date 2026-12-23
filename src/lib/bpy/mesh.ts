@@ -15,6 +15,15 @@ export interface UvLayer {
   uv: number[];
 }
 
+/** How much each vertex belongs to a group, which moves it with the bone of its name */
+export interface VertexGroup {
+  /** Its own in the mesh for good: what refers to it goes on doing so when it is renamed or another is removed */
+  id: number;
+  name: string;
+  /** From 0 to 1 per vertex, or -1 for one that is not in it */
+  w: number[];
+}
+
 export class MeshData {
   /** x, y, z per vertex, each a 32-bit float */
   co: number[] = [];
@@ -34,6 +43,9 @@ export class MeshData {
   colors: ColorAttribute[] = [];
   activeColor = 0;
   renderColor = 0;
+  groups: VertexGroup[] = [];
+  /** The id of the active group */
+  activeGroup = 0;
   /** Custom normals, three numbers per corner (an imported mesh has them); empty when there are none */
   customNormals: number[] = [];
   /** The material slots a modifier gave the evaluated mesh, in place of the object's */
@@ -78,6 +90,8 @@ export class MeshData {
     m.colors = this.colors.map((c) => ({ ...c, v: [...c.v] }));
     m.activeColor = this.activeColor;
     m.renderColor = this.renderColor;
+    m.groups = this.groups.map((g) => ({ ...g, w: [...g.w] }));
+    m.activeGroup = this.activeGroup;
     m.customNormals = [...this.customNormals];
     if (this.select) m.select = { vert: [...this.select.vert], edge: [...this.select.edge], face: [...this.select.face] };
     return m;
@@ -93,12 +107,20 @@ export class MeshData {
       this.materialIndex.push(0);
     }
     for (const l of this.uvLayers) while (l.uv.length < this.loopVert.length * 2) l.uv.push(0);
-    this.fitColors();
+    this.fitAttributes();
   }
 
-  /** Gives the vertices and corners added to the mesh a color of zeros in every attribute, as Blender does */
-  fitColors(): void {
+  /** Gives the vertices and corners added to the mesh a color of zeros in every attribute, and puts them in no group, as Blender does */
+  fitAttributes(): void {
+    for (const g of this.groups) while (g.w.length < this.vertCount) g.w.push(-1);
     for (const c of this.colors) while (c.v.length < (c.domain === 'POINT' ? this.vertCount : this.loopCount) * 4) c.v.push(0);
+  }
+
+  /** A new vertex group, with no vertex in it */
+  addGroup(name: string): VertexGroup {
+    const g = { id: Math.max(0, ...this.groups.map((x) => x.id)) + 1, name, w: Array.from({ length: this.vertCount }, () => -1) };
+    this.groups.push(g);
+    return g;
   }
 
   /** The edges the faces need that are not there yet, added after the existing ones (Mesh.update(calc_edges=True)) */
@@ -181,6 +203,8 @@ export class MeshData {
   cornerNormals(): Vec3[] {
     if (this.customNormals.length === this.loopCount * 3 && this.loopCount) return Array.from({ length: this.loopCount }, (_, l): Vec3 => [at(this.customNormals, l * 3), at(this.customNormals, l * 3 + 1), at(this.customNormals, l * 3 + 2)]);
     const faceN = Array.from({ length: this.faceCount }, (_, f) => this.faceNormal(f));
+    // A face without area faces up
+    const flat = (f: number): Vec3 => (faceN[f]?.some(Boolean) ? faceN[f] : [0, 0, 1]);
     const out: Vec3[] = Array.from({ length: this.loopCount }, (): Vec3 => [0, 0, 1]);
     const anySharp = this.sharpFace.some(Boolean) || this.sharpEdge.some(Boolean);
     if (!anySharp) {
@@ -241,7 +265,7 @@ export class MeshData {
     }
     for (let f = 0; f < this.faceCount; f++) {
       const s = at(this.loopStart, f);
-      for (let l = s; l < s + at(this.loopTotal, f); l++) out[l] = this.sharpFace[f] ? (faceN[f] ?? [0, 0, 1]) : normalize(sums.get(find(l)) ?? [0, 0, 1]);
+      for (let l = s; l < s + at(this.loopTotal, f); l++) out[l] = this.sharpFace[f] ? flat(f) : normalize(sums.get(find(l)) ?? [0, 0, 1]);
     }
     return out;
   }
@@ -317,6 +341,12 @@ export class MeshData {
     for (const c of this.colors) {
       const src = other.colors.find((x) => x.name === c.name && x.domain === c.domain);
       for (const x of src?.v ?? Array.from({ length: (c.domain === 'POINT' ? other.vertCount : other.loopCount) * 4 }, () => 0)) c.v.push(x);
+    }
+    // Vertex groups too: a vertex is in none that its mesh lacks
+    for (const { name } of other.groups) if (!this.groups.some((g) => g.name === name)) this.addGroup(name);
+    for (const g of this.groups) {
+      const src = other.groups.find((x) => x.name === g.name);
+      for (let v = 0; v < other.vertCount; v++) g.w.push(src?.w[v] ?? -1);
     }
     const base = this.vertCount;
     const loopBase = this.loopCount;

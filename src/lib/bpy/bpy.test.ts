@@ -912,6 +912,181 @@ result = [failure(f) for f in (short, resize, lambda: img.pixels.foreach_set([0]
     ]);
   });
 
+  // A rig of two bones that move a tube, the upper one keyed
+  const RIG = `import bpy, json, math
+bpy.ops.wm.read_factory_settings(use_empty=True)
+rig = bpy.data.objects.new("Rig", bpy.data.armatures.new("Bones"))
+bpy.context.collection.objects.link(rig)
+bpy.context.view_layer.objects.active = rig
+bpy.ops.object.mode_set(mode="EDIT")
+low, up = (rig.data.edit_bones.new(n) for n in ("Low", "Up"))
+low.tail, up.tail = (0, 0, 1), (0, 0, 2)
+up.parent, up.use_connect = low, True
+bpy.ops.object.mode_set(mode="OBJECT")
+bpy.ops.mesh.primitive_cylinder_add(vertices=8, radius=0.2, depth=2, location=(0, 0, 1))
+tube = bpy.context.object
+tube.name = "Tube"
+rig.select_set(True)
+bpy.context.view_layer.objects.active = rig
+bpy.ops.object.parent_set(type="ARMATURE_AUTO")
+rig.data.bones.active = rig.data.bones["Up"]
+bend = rig.pose.bones["Up"]
+bend.rotation_mode = "XYZ"
+def key():
+    for frame, angle in ((1, 0), (11, 1)):
+        bend.rotation_euler.x = angle
+        bend.keyframe_insert("rotation_euler", frame=frame)
+`;
+  const FAILURE = `def failure(f):
+    try:
+        f()
+    except Exception as e:
+        return f"{type(e).__name__}: {str(e)[:150]}"
+`;
+
+  test('a posed armature and what it moves come back with the main file, and go on being changed', () => {
+    const r = run(`${RIG}
+key()
+ring = bpy.data.objects.new("Ring", None)
+bpy.context.collection.objects.link(ring)
+ring.parent, ring.parent_type, ring.parent_bone = rig, "BONE", "Up"
+bpy.context.scene.frame_set(6)
+def state():
+    rig, tube = bpy.data.objects["Rig"], bpy.data.objects["Tube"]
+    bend = rig.pose.bones["Up"]
+    ends = [round(x, 4) for x in (*bend.tail, *bpy.data.objects["Ring"].matrix_world.translation, *tube.evaluated_get(bpy.context.evaluated_depsgraph_get()).data.vertices[1].co)]
+    return [rig.data.name, [(b.name, b.head_local[:], b.use_connect) for b in rig.data.bones], bend.rotation_mode, ends, tube.modifiers[0].object.name, [g.name for g in tube.vertex_groups], [(g.group, g.weight) for v in tube.data.vertices for g in v.groups], tube.vertex_groups.active.name, rig.data.bones.active.name, rig.mode]
+before = state()
+bpy.context.view_layer.objects.active = rig
+bpy.ops.object.mode_set(mode="EDIT")
+bpy.ops.wm.save_as_mainfile(filepath="/tmp/rig.glb")
+mode = rig.mode
+bpy.ops.wm.open_mainfile(filepath="/tmp/rig.glb")
+same = before == state()
+rig, tube = bpy.data.objects["Rig"], bpy.data.objects["Tube"]
+bpy.ops.object.mode_set(mode="EDIT")
+tip = rig.data.edit_bones.new("Tip")
+tip.head, tip.tail, tip.parent = (0, 0, 2), (0, 0, 2.5), rig.data.edit_bones["Up"]
+bpy.ops.object.mode_set(mode="OBJECT")
+tube.vertex_groups.new(name="Tip").add([1], 0.5, "REPLACE")
+lean = (0, -math.sin(0.5), 1 + math.cos(0.5))
+result = [all(abs(x - y) < 1e-4 for x, y in zip(before[3], lean)), mode, same, [b.name for b in rig.pose.bones], tube.data.vertices[1].groups[-1].weight]`);
+    expect(r).toEqual([true, 'EDIT', true, ['Low', 'Up', 'Tip'], 0.5]);
+  });
+
+  test('a bone another tool moved in the plain glTF is posed there', () => {
+    const r = run(`${RIG}
+bpy.ops.wm.save_as_mainfile(filepath="/tmp/bones.gltf")
+g = json.load(open("/tmp/bones.gltf"))
+node = next(n for n in g["nodes"] if n["name"] == "Low")
+node["rotation"] = [0, 0, math.sin(math.pi / 4), math.cos(math.pi / 4)]
+json.dump(g, open("/tmp/bones.gltf", "w"))
+bpy.ops.wm.open_mainfile(filepath="/tmp/bones.gltf")
+rig = bpy.data.objects["Rig"]
+result = [[round(x, 4) + 0.0 for x in v] for v in (rig.pose.bones["Up"].tail, rig.data.bones["Up"].tail_local, bpy.data.objects["Tube"].location)]`);
+    expect(r).toEqual([[-2, 0, 0], [0, 0, 2], [0, 0, 1]]);
+  });
+
+  test('a mirrored mesh that bones move faces out, and what hangs on it stands where it does in the scene', () => {
+    const r = run(`${RIG}
+tube.scale.x = -1
+bpy.ops.object.select_all(action="DESELECT")
+mark = bpy.data.objects.new("Mark", None)
+bpy.context.collection.objects.link(mark)
+mark.parent = tube
+mark.location = (1, 0, 0)
+bpy.ops.export_scene.gltf(filepath="/tmp/flipped.gltf", export_format="GLTF_SEPARATE")
+import struct
+g = json.load(open("/tmp/flipped.gltf"))
+data = open("/tmp/" + g["buffers"][0]["uri"], "rb").read()
+def read(i, kind, width):
+    a = g["accessors"][i]
+    v = g["bufferViews"][a["bufferView"]]
+    flat = struct.unpack_from("<%d%s" % (a["count"] * width, kind), data, v.get("byteOffset", 0))
+    return [flat[k:k + width] for k in range(0, len(flat), width)]
+p = g["meshes"][0]["primitives"][0]
+co, no, ix = read(p["attributes"]["POSITION"], "f", 3), read(p["attributes"]["NORMAL"], "f", 3), [i for i, in read(p["indices"], "H", 1)]
+def out(t):
+    a, b, c = (co[i] for i in t)
+    e, f = [x - y for x, y in zip(b, a)], [x - y for x, y in zip(c, a)]
+    n = [e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0]]
+    middle = [sum(co[i][k] for i in t) / 3 - (0, 1, 0)[k] for k in range(3)]
+    return sum(x * y for x, y in zip(n, no[t[0]])) > 0 and sum(x * y for x, y in zip(n, middle)) > 0
+result = [all(out(ix[k:k + 3]) for k in range(0, len(ix), 3)), next(n for n in g["nodes"] if n["name"] == "Mark").get("translation")]`);
+    expect(r).toEqual([true, [-1, 1, expect.closeTo(0)]]);
+  });
+
+  test('export warns of what bones do that the file will lack', () => {
+    const r = run(`import contextlib, io
+${RIG}
+def printed(**kw):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        bpy.ops.export_scene.gltf(filepath="/tmp/warned.glb", **kw)
+    return [l for l in out.getvalue().splitlines() if "Warning" in l]
+result = [printed()]
+bend.rotation_euler.x = 1
+result += [printed(), printed(export_rest_position_armature=False)]
+key()
+tube.keyframe_insert("location", frame=1)
+result.append(printed())
+tube.animation_data_clear()
+tube.vertex_groups.clear()
+result.append(printed())
+tube.select_set(True)
+rig.select_set(False)
+result.append(printed(use_selection=True))`);
+    expect(r).toEqual([
+      [],
+      [expect.stringContaining('the pose of Rig is not in the file')],
+      [],
+      [expect.stringContaining('the animation of Tube is not in the file')],
+      [expect.stringContaining('Rig does not move Tube: it has no vertex group with the name of a bone')],
+      [expect.stringContaining('Tube is in the file without Rig')]
+    ]);
+  });
+
+  test('bones and vertex groups fail as in Blender, and what is left out names what to use', () => {
+    const r = run(`${RIG}
+${FAILURE}
+group = tube.vertex_groups["Up"]
+gone = tube.vertex_groups.new(name="Gone")
+tube.vertex_groups.remove(gone)
+bones = rig.data.edit_bones
+bpy.ops.object.mode_set(mode="EDIT")
+old = bones["Low"]
+bpy.ops.object.mode_set(mode="OBJECT")
+result = [failure(f) for f in (
+    lambda: bones.new("B"), lambda: old.head, lambda: bones["Low"], lambda: tube.vertex_groups.new("x"), lambda: rig.vertex_groups.new(name="x"),
+    lambda: group.add([0], 1), lambda: group.add([0], 1, "SET"), lambda: gone.name, lambda: setattr(rig, "parent_type", "BONE"), lambda: setattr(tube, "parent_type", "ARMATURE"),
+    lambda: setattr(rig.data.bones["Low"], "head", (0, 0, 0)), lambda: bend.constraints.new("IK"), lambda: setattr(rig.data.bones["Low"], "bbone_segments", 4), lambda: bpy.ops.object.parent_set(type="ARMATURE_ENVELOPE"),
+    lambda: bend.keyframe_insert("rotation"), lambda: bpy.ops.pose.armature_apply())]
+bpy.context.view_layer.objects.active = tube
+result.append(failure(lambda: bpy.ops.object.mode_set(mode="POSE")))
+result.append(tube.pose)
+bpy.ops.wm.read_factory_settings()`);
+    expect(r).toEqual([
+      "RuntimeError: Error: Armature 'Bones' not in edit mode, cannot add an editbone",
+      'ReferenceError: StructRNA of type EditBone has been removed',
+      expect.stringMatching(/^KeyError: .*Low/),
+      'TypeError: VertexGroups.new(): required parameter "name" to be a keyword argument!',
+      "RuntimeError: Error: VertexGroups.new() is not supported for 'Armature' objects",
+      'TypeError: VertexGroup.add(): required parameter "type" not specified',
+      'TypeError: VertexGroup.add(): error with argument 3, "type" -  enum "SET" not found in (\'REPLACE\', \'ADD\', \'SUBTRACT\')',
+      'ReferenceError: StructRNA of type VertexGroup has been removed',
+      expect.stringContaining('enum "BONE" not found in (\'OBJECT\')'),
+      expect.stringContaining('Armature modifier'),
+      expect.stringMatching(/^AttributeError: .*"head".* read-only/),
+      expect.stringContaining('PoseBone.constraints is not supported'),
+      expect.stringContaining('Make a chain of bones'),
+      expect.stringContaining("NotImplementedError"),
+      'TypeError: bpy_struct.keyframe_insert() property "rotation" not found',
+      expect.stringContaining('Set the pose on the bones'),
+      expect.stringContaining('enum "POSE" not found'),
+      null
+    ]);
+  });
+
   test('importing a glTF says what it leaves out, and refuses a compressed one', () => {
     const r = run(`
 import bpy, contextlib, io, json

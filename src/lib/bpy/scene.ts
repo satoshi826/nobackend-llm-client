@@ -1,8 +1,10 @@
 // Blender's data: the ID blocks (objects, meshes, materials, cameras, lights, worlds, collections), the scene with its
 // view layer (which holds what is selected and the active object) and the mode. Values are stored as Blender stores
 // them (32-bit floats), so what a script reads back is what Blender would give it
-import { at, decompose, eulerToMat, f32, f32v, identity, invert, matToEuler, mul, quatToMat, scaling, translation, type Mat4, type Quat, type Vec3 } from './math';
+import { hangsFrom, type Bone, type PoseBone } from './bones';
+import { f32, f32v, identity, invert, mul, translation, type Mat4, type Quat, type Vec3 } from './math';
 import { MeshData } from './mesh';
+import { placeAt, placeOf, type Placed } from './placed';
 import NODES from './shader-nodes.json';
 
 export type PyError = 'TypeError' | 'ValueError' | 'RuntimeError' | 'AttributeError' | 'KeyError' | 'ReferenceError' | 'IndexError' | 'NotImplementedError';
@@ -19,10 +21,10 @@ export class BpyError extends Error {
 /** What is not supported: it fails at once, naming what and what to use instead */
 export const unsupported = (what: string, instead: string): BpyError => new BpyError('NotImplementedError', `${what} is not supported by this bpy (Blender 5.3 compatible). ${instead}`);
 
-export type IdKind = 'objects' | 'actions' | 'images' | 'meshes' | 'curves' | 'materials' | 'cameras' | 'lights' | 'worlds' | 'collections' | 'scenes';
+export type IdKind = 'objects' | 'actions' | 'images' | 'meshes' | 'curves' | 'armatures' | 'materials' | 'cameras' | 'lights' | 'worlds' | 'collections' | 'scenes';
 
 /** Blender's name for each kind */
-export const ID_TYPES: Record<IdKind, string> = { objects: 'Object', actions: 'Action', images: 'Image', meshes: 'Mesh', curves: 'Curve', materials: 'Material', cameras: 'Camera', lights: 'Light', worlds: 'World', collections: 'Collection', scenes: 'Scene' };
+export const ID_TYPES: Record<IdKind, string> = { objects: 'Object', actions: 'Action', images: 'Image', meshes: 'Mesh', curves: 'Curve', armatures: 'Armature', materials: 'Material', cameras: 'Camera', lights: 'Light', worlds: 'World', collections: 'Collection', scenes: 'Scene' };
 export const isIdKind = (k: string): k is IdKind => Object.hasOwn(ID_TYPES, k);
 
 export abstract class ID {
@@ -108,6 +110,20 @@ export class TextCurve extends Curve {
   offsetX = 0;
   offsetY = 0;
   shear = 0;
+}
+
+/** The bones of a skeleton (bpy.data.armatures); how they are posed is on the object */
+export class Armature extends ID {
+  readonly kind = 'armatures';
+  /** A bone before those that hang on it */
+  bones: Bone[] = [];
+  /** The bones being edited, while it is in edit mode: in the order they were made */
+  editBones: Bone[] | null = null;
+  /** The ids of the active bone and of the bone made last */
+  active = 0;
+  last = 0;
+  posePosition: 'POSE' | 'REST' = 'POSE';
+  displayType = 'OCTAHEDRAL';
 }
 
 /** A picture made by the script: 8 bits a channel, the bottom row first, red, green, blue and alpha */
@@ -313,8 +329,10 @@ export class Collection extends ID {
   hideRender = false;
 }
 
-export type ObjectType = 'MESH' | 'CURVE' | 'FONT' | 'CAMERA' | 'LIGHT' | 'EMPTY';
-export type ObjectData = Mesh | Curve | Camera | Light | null;
+export type ObjectType = 'MESH' | 'CURVE' | 'FONT' | 'ARMATURE' | 'CAMERA' | 'LIGHT' | 'EMPTY';
+export type ObjectData = Mesh | Curve | Armature | Camera | Light | null;
+/** Whether an ID is data that an object can have */
+export const isObjectData = (d: unknown): d is NonNullable<ObjectData> => d instanceof Mesh || d instanceof Curve || d instanceof Armature || d instanceof Camera || d instanceof Light;
 
 /** A modifier on an object's stack: evaluated in order when the object's mesh is asked for with modifiers */
 export interface Modifier {
@@ -368,7 +386,7 @@ export class Action extends ID {
   strip = false;
 }
 
-export class Obj extends ID {
+export class Obj extends ID implements Placed {
   readonly kind = 'objects';
   location: Vec3 = [0, 0, 0];
   rotationMode = 'XYZ';
@@ -378,6 +396,12 @@ export class Obj extends ID {
   scale: Vec3 = [1, 1, 1];
   deltaLocation: Vec3 = [0, 0, 0];
   parent: Obj | null = null;
+  /** Whether it hangs on a bone of its parent, and the bone's name */
+  parentType: 'OBJECT' | 'BONE' = 'OBJECT';
+  parentBone = '';
+  mode: 'OBJECT' | 'EDIT' | 'POSE' = 'OBJECT';
+  /** How its armature's bones are posed; a bone not here is at rest */
+  pose: PoseBone[] = [];
   matrixParentInverse: Mat4 = identity();
   modifiers: Modifier[] = [];
   hideViewport = false;
@@ -401,42 +425,43 @@ export class Obj extends ID {
   /** What the object is, by its data; a curve object converted to a mesh becomes a mesh object */
   get type(): ObjectType {
     const d = this.data;
-    return d instanceof Mesh ? 'MESH' : d instanceof TextCurve ? 'FONT' : d instanceof Curve ? 'CURVE' : d instanceof Camera ? 'CAMERA' : d instanceof Light ? 'LIGHT' : 'EMPTY';
+    return d instanceof Mesh ? 'MESH' : d instanceof TextCurve ? 'FONT' : d instanceof Curve ? 'CURVE' : d instanceof Armature ? 'ARMATURE' : d instanceof Camera ? 'CAMERA' : d instanceof Light ? 'LIGHT' : 'EMPTY';
   }
 
   /** location, rotation and scale as a matrix (matrix_basis) */
   get matrixBasis(): Mat4 {
-    const t = translation([this.location[0] + this.deltaLocation[0], this.location[1] + this.deltaLocation[1], this.location[2] + this.deltaLocation[2]]);
-    return mul(mul(t, this.rotationMatrix()), scaling(this.scale));
+    return mul(translation(this.deltaLocation), placeOf(this));
   }
   set matrixBasis(m: Mat4) {
-    const { t, r, s } = decompose(m);
-    this.location = f32v([t[0] - this.deltaLocation[0], t[1] - this.deltaLocation[1], t[2] - this.deltaLocation[2]]);
-    this.scale = f32v(s);
-    const rm = quatToMat(r);
-    if (this.rotationMode === 'QUATERNION') this.rotationQuaternion = f32v(r);
-    else if (this.rotationMode === 'AXIS_ANGLE') {
-      const a = 2 * Math.acos(Math.max(-1, Math.min(1, r[0])));
-      const sn = Math.sqrt(1 - r[0] * r[0]);
-      this.rotationAxisAngle = f32v(sn < 1e-6 ? [a, 0, 1, 0] : [a, r[1] / sn, r[2] / sn, r[3] / sn]);
-    } else this.rotationEuler = f32v(compatibleEuler(matToEuler(rm, this.rotationMode), this.rotationEuler));
+    const [x, y, z] = this.deltaLocation;
+    placeAt(this, mul(translation([-x, -y, -z]), m));
   }
-  rotationMatrix(): Mat4 {
-    if (this.rotationMode === 'QUATERNION') return quatToMat(this.rotationQuaternion);
-    if (this.rotationMode === 'AXIS_ANGLE') {
-      const [a, x, y, z] = this.rotationAxisAngle;
-      const l = Math.hypot(x, y, z) || 1;
-      const s = Math.sin(a / 2);
-      return quatToMat([Math.cos(a / 2), (x / l) * s, (y / l) * s, (z / l) * s]);
-    }
-    return eulerToMat(this.rotationEuler, this.rotationMode);
+  /** Where what it hangs on stands: its parent, or the end of the parent's posed bone */
+  get parentPlace(): Mat4 {
+    const { parent } = this;
+    if (!parent) return identity();
+    const { data } = parent;
+    return this.parentType === 'BONE' && data instanceof Armature ? mul(parent.matrixWorld, hangsFrom(data, parent.pose, this.parentBone)) : parent.matrixWorld;
   }
-  /** parent's world @ parent inverse @ basis */
+  /** What its place is told from: what it hangs on, and the parent's inverse at the time */
+  private get parentMatrix(): Mat4 {
+    return mul(this.parentPlace, this.matrixParentInverse);
+  }
+  setParent(parent: Obj | null): void {
+    this.parent = parent;
+    if (parent?.data instanceof Armature) return;
+    this.parentType = 'OBJECT';
+    this.parentBone = '';
+  }
+  /** Its parent's inverse becomes the one of now, so that its place counts from where the parent stands */
+  settleParent(): void {
+    this.matrixParentInverse = invert(this.parentPlace).map(f32);
+  }
   get matrixWorld(): Mat4 {
-    return this.parent ? mul(mul(this.parent.matrixWorld, this.matrixParentInverse), this.matrixBasis) : this.matrixBasis;
+    return this.parent ? mul(this.parentMatrix, this.matrixBasis) : this.matrixBasis;
   }
   set matrixWorld(m: Mat4) {
-    this.matrixBasis = this.parent ? mul(invert(mul(this.parent.matrixWorld, this.matrixParentInverse)), m) : m;
+    this.matrixBasis = this.parent ? mul(invert(this.parentMatrix), m) : m;
   }
   /** The material of a slot, from the data or the object as the slot links */
   slotMaterialAt(i: number): Material | null {
@@ -446,17 +471,6 @@ export class Obj extends ID {
   get slotCount(): number {
     return this.data instanceof Mesh || this.data instanceof Curve ? this.data.materials.length : 0;
   }
-}
-
-/** An Euler of a matrix, turned by whole turns to lie next to the old one, as Blender keeps rotations continuous */
-function compatibleEuler(e: Vec3, old: Vec3): Vec3 {
-  // Blender's mat3_normalized_to_compatible_eul picks, of the two solutions, the one closer to the old angles
-  const out: Vec3 = [...e];
-  for (let i = 0; i < 3; i++) {
-    const d = at(out, i) - at(old, i);
-    if (Math.abs(d) > Math.PI) out[i] = at(out, i) - Math.round(d / (2 * Math.PI)) * 2 * Math.PI;
-  }
-  return out;
 }
 
 export class Scene extends ID {
@@ -490,8 +504,24 @@ export class Scene extends ID {
   }
 }
 
-/** What a copy of an ID does not take from it: its name, its fake user, and whether it is hidden in the view layer */
-const OWN = new Set(['name', 'useFakeUser', 'hidden']);
+/** What a copy of an ID does not take from it: its name, its fake user, whether it is hidden in the view layer, and that it is being edited */
+const OWN = new Set(['name', 'useFakeUser', 'hidden', 'mode', 'editBones']);
+
+/** A name that is not taken: the name itself, or its base with the lowest free .001 suffix */
+export function numbered(name: string, taken: (n: string) => boolean): string {
+  if (!taken(name)) return name;
+  const base = /^(.*)\.\d{3,}$/.exec(name)?.[1] ?? name;
+  for (let i = 1; ; i++) {
+    const n = `${base}.${String(i).padStart(3, '0')}`;
+    if (!taken(n)) return n;
+  }
+}
+/** A name cut to the bytes Blender keeps of it */
+export function cut(name: string, bytes: number): string {
+  let n = name;
+  while (new TextEncoder().encode(n).length > bytes) n = n.slice(0, -1);
+  return n;
+}
 
 /** Gives an ID all another has, but what is its own. IDs it refers to are shared, everything else is copied */
 export function copyInto<T extends ID>(from: T, to: T): T {
@@ -525,6 +555,7 @@ export class Blend {
   objects: Obj[] = [];
   meshes: Mesh[] = [];
   curves: Curve[] = [];
+  armatures: Armature[] = [];
   images: Image[] = [];
   actions: Action[] = [];
   materials: Material[] = [];
@@ -535,7 +566,6 @@ export class Blend {
   scenes: Scene[] = [];
   scene: Scene;
   viewLayer = new ViewLayer();
-  mode: 'OBJECT' | 'EDIT' = 'OBJECT';
   /** The frame was set, or a curve changed, since the objects were last put where their curves have them */
   stale = false;
   /** The 3D cursor, where new objects go */
@@ -548,23 +578,19 @@ export class Blend {
     this.activeCollection = this.scene.collection;
   }
 
+  /** The mode of the active object */
+  get mode(): Obj['mode'] {
+    return this.viewLayer.active?.mode ?? 'OBJECT';
+  }
+
   list(kind: IdKind): ID[] {
     return this[kind];
   }
 
-  /** A name free among the IDs of a kind: the name itself, or its base with the lowest free .001 suffix */
+  /** A name free among the IDs of a kind */
   uniqueName(kind: IdKind, name: string, self?: ID): string {
     const taken = new Set(this.list(kind).filter((i) => i !== self).map((i) => i.name));
-    let n = name;
-    // Blender cuts names to 255 bytes
-    while (new TextEncoder().encode(n).length > 255) n = n.slice(0, -1);
-    if (!taken.has(n)) return n;
-    const m = /^(.*)\.(\d{3,})$/.exec(n);
-    const base = m?.[1] ?? n;
-    for (let i = 1; ; i++) {
-      const cand = `${base}.${String(i).padStart(3, '0')}`;
-      if (!taken.has(cand)) return cand;
-    }
+    return numbered(cut(name, 255), (n) => taken.has(n));
   }
 
   add<T extends ID>(id: T, name: string): T {
@@ -589,6 +615,9 @@ export class Blend {
   }
   newCurve(name: string, type: 'CURVE' | 'FONT' = 'CURVE'): Curve {
     return this.add(type === 'FONT' ? new TextCurve() : new Curve(), name);
+  }
+  newArmature(name: string): Armature {
+    return this.add(new Armature(), name);
   }
   newImage(name: string): Image {
     return this.add(new Image(), name);
@@ -681,8 +710,8 @@ export class Blend {
       this.viewLayer.selected.delete(id);
       if (this.viewLayer.active === id) this.viewLayer.active = null;
       if (this.scene.camera === id) this.scene.camera = null;
-      for (const o of this.objects) if (o.parent === id) o.parent = null;
-    } else if (id instanceof Mesh || id instanceof Curve || id instanceof Camera || id instanceof Light) {
+      for (const o of this.objects) if (o.parent === id) o.setParent(null);
+    } else if (isObjectData(id)) {
       for (const o of this.objects.filter((x) => x.data === id)) this.remove(o);
     } else if (id instanceof Material) {
       for (const m of [...this.meshes, ...this.curves]) m.materials = m.materials.map((x) => (x === id ? null : x));
@@ -705,7 +734,7 @@ export class Blend {
 
   /** How many users an ID has, as Blender counts them for the cases scripts read */
   users(id: ID): number {
-    if (id instanceof Mesh || id instanceof Curve || id instanceof Camera || id instanceof Light) return this.objects.filter((o) => o.data === id).length + (id.useFakeUser ? 1 : 0);
+    if (isObjectData(id)) return this.objects.filter((o) => o.data === id).length + (id.useFakeUser ? 1 : 0);
     if (id instanceof Material) return [...this.meshes, ...this.curves].reduce((n, m) => n + m.materials.filter((x) => x === id).length, 0) + this.objects.reduce((n, o) => n + o.slotMaterial.filter((x) => x === id).length, 0) + (id.useFakeUser ? 1 : 0);
     if (id instanceof Obj) return [this.scene.collection, ...this.collections].filter((c) => c.objects.includes(id)).length;
     if (id instanceof Image) return this.shaderNodes().filter((n) => n.props.get('image') === id).length + (id.useFakeUser ? 1 : 0);

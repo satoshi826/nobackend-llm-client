@@ -34,12 +34,11 @@ export const REMESH_BY_MODIFIER = "Use the modifier: m = obj.modifiers.new('Reme
 /** What to use instead, for the names most scripts would reach for */
 const INSTEAD: Record<string, string | undefined> = {
   'Object.constraints': 'Set the location and rotation the constraint would give: direction.to_track_quat("-Z", "Y").to_euler() aims a camera or light.',
-  'Object.vertex_groups': 'Choose vertices by position in the script and change them with bmesh.',
   'Object.shape_key_add': 'Write the final vertex positions into the mesh.',
   'Object.particle_systems': 'Place linked copies in a loop: bpy.data.objects.new(name, mesh).',
   'Object.instance_type': 'Place linked copies in a loop: bpy.data.objects.new(name, mesh).',
   'Object.instance_collection': 'Link copies of the objects instead: obj.copy().',
-  keyframe_insert: "glTF holds an object's movement only: key location, rotation and scale on objects.",
+  keyframe_insert: 'glTF holds only the movement of objects and bones: key their location, rotation and scale.',
   'Mesh.vertex_colors': 'Use mesh.color_attributes.',
   'Mesh.normals_split_custom_set': 'Use shade_smooth, set_sharp_from_angle or edge.use_edge_sharp.',
   'Mesh.normals_split_custom_set_from_vertices': 'Use shade_smooth, set_sharp_from_angle or edge.use_edge_sharp.',
@@ -52,7 +51,12 @@ const INSTEAD: Record<string, string | undefined> = {
   'AnimData.nla_tracks': 'Give each object one action.',
   'AnimData.drivers': 'Work out the values in the script and key them.',
   'Object.driver_add': 'Work out the values in the script and key them.',
-  'BlendData.armatures': 'Animate objects instead: parent the parts to empties and give those keyframes.',
+  'PoseBone.constraints': "Work the pose out in the script and key it: bone.rotation_euler, then bone.keyframe_insert('rotation_euler', frame=…).",
+  'PoseBone.custom_shape': "Leave it out: it only shows in Blender's window.",
+  'PoseBone.color': "Leave it out: it only shows in Blender's window.",
+  'Bone.color': "Leave it out: it only shows in Blender's window.",
+  'EditBone.color': "Leave it out: it only shows in Blender's window.",
+  'Armature.collections': "Leave them out: they only sort the bones in Blender's window.",
   'BlendData.node_groups': 'Build the shape with bmesh or modifiers, and put the nodes in the material itself.',
   'BlendData.textures': 'Move the vertices with mathutils.noise instead of a texture.',
   'BlendData.fonts': 'Leave out loading a font: text is drawn in the one font here, Inter.',
@@ -78,7 +82,8 @@ const COLLECTIONS: Record<string, string | undefined> = {
   'Mesh.vertices': 'MeshVertices', 'Mesh.edges': 'MeshEdges', 'Mesh.polygons': 'MeshPolygons', 'Mesh.loops': 'MeshLoops', 'Mesh.uv_layers': 'UVLoopLayers', 'Mesh.materials': 'IDMaterials',
   'Curve.materials': 'IDMaterials', 'Curve.splines': 'CurveSplines', 'Spline.bezier_points': 'SplineBezierPoints', 'Spline.points': 'SplinePoints',
   'Object.modifiers': 'ObjectModifiers', 'Collection.objects': 'CollectionObjects', 'Collection.children': 'CollectionChildren', 'Scene.objects': 'SceneObjects', 'ViewLayer.objects': 'LayerObjects',
-  'NodeTree.nodes': 'Nodes', 'NodeTree.links': 'NodeLinks', 'ColorRamp.elements': 'ColorRampElements', 'Mesh.color_attributes': 'AttributeGroupMesh'
+  'NodeTree.nodes': 'Nodes', 'NodeTree.links': 'NodeLinks', 'ColorRamp.elements': 'ColorRampElements', 'Mesh.color_attributes': 'AttributeGroupMesh',
+  'Object.vertex_groups': 'VertexGroups', 'Armature.bones': 'ArmatureBones', 'Armature.edit_bones': 'ArmatureEditBones'
 };
 /** The same for a collection, whose own errors Blender words differently */
 export function missingOp(owner: string, name: string, op: string, supported: string[]): BpyError {

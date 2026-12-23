@@ -2,13 +2,13 @@
 // (one vertex per glTF vertex, triangles, the file's normals as custom normals, rotations as quaternions)
 import { arr, isJson, numOr, obj, type GltfFile, type Json } from './gltfread';
 import { DEFAULT_EXPORT, lightUnit, type LightingMode } from './gltf';
-import { f32, f32v, invert, mul, quatToMat, scaling, translation, type Mat4, type Quat } from './math';
+import { TO_GLTF } from './gltf-skin';
+import { f32, f32v, mul, quatToMat, scaling, translation, type Mat4, type Quat } from './math';
 import { MeshData } from './mesh';
 import { BpyError, Camera, Light, Material, Mesh, Obj, type Blend } from './scene';
 
 /** Blender's +Z up from glTF's +Y up: (x, y, z) in glTF is (x, -z, y) in Blender */
 const TO_BLENDER: Mat4 = [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1];
-const TO_GLTF: Mat4 = invert(TO_BLENDER);
 const SQ = Math.SQRT1_2;
 /** The exporter's camera and light correction, undone */
 export const UNCORRECT: Mat4 = quatToMat([SQ, SQ, 0, 0]);

@@ -1,8 +1,10 @@
 // The operators: bpy.ops and bmesh.ops, each with the arguments Blender gives it
+import { hang, setMode, skinTo } from './armature';
 import { bevel } from './bevel';
 import { bisectPlane } from './bisect';
 import { BMEdge, BMesh, BMFace, BMVert, deleteGeom, recalcFaceNormals, removeDoubles, type BMElem, type DeleteContext } from './bmesh';
 import type { Session } from './api';
+import { moveBone, newBone } from './bones';
 import { curveToMesh } from './curve-mesh';
 import { editOps, fillLoops, flushSelect } from './edit';
 import { duplicate, extrudeFaceRegion } from './extrude';
@@ -16,8 +18,9 @@ import type { MeshData } from './mesh';
 import { applyModifier, evalContext, evaluatedMesh, MODIFIER_NAMES, newModifier } from './modifiers';
 import OP_ARGS from './op-args.json';
 import { createCircle, createCone, createCube, createGrid, createIcosphere, createUvSphere, torusMesh, type Fill } from './primitives';
+import { rotationOf } from './placed';
 import { exportOp, saveMain } from './roundtrip';
-import { BpyError, Curve, EMPTY_TYPES, Mesh, TextCurve, unsupported, type ObjectData } from './scene';
+import { Armature, BpyError, Curve, EMPTY_TYPES, ID_TYPES, Mesh, TextCurve, unsupported, type ObjectData } from './scene';
 import { isBlenderBmeshOp, isBlenderOp, REMESH_BY_MODIFIER } from './rna';
 import { spin } from './spin';
 import { factorySettings } from './startup';
@@ -207,6 +210,9 @@ const KNOWN_OP_MODULES = new Set(['object', 'mesh', 'wm', 'export_scene', 'impor
 
 function opHint(op: string): string {
   if (op.startsWith('mesh.')) return 'Edit meshes with bmesh instead (bmesh.new(), bm.from_mesh(obj.data), bmesh.ops, bm.to_mesh(obj.data)).';
+  if (op.startsWith('pose.')) return 'Set the pose on the bones: rig.pose.bones[name].rotation_euler, location and scale.';
+  if (op.startsWith('armature.')) return 'Make and change the bones in edit mode: bones = rig.data.edit_bones; b = bones.new(name); b.head, b.tail, b.parent.';
+  if (op.startsWith('object.vertex_group_')) return "Fill the groups yourself: g = obj.vertex_groups.new(name='…'); g.add([v.index for v in obj.data.vertices if …], 1.0, 'REPLACE').";
   if (op.startsWith('uv.')) return "Use bpy.ops.uv.smart_project in edit mode, keep the primitive's own UVs, or set them per corner through bmesh (bm.loops.layers.uv).";
   if (op.startsWith('transform.')) return 'Set obj.location, obj.rotation_euler and obj.scale instead, or move vertices with bmesh.ops.translate.';
   if (op === 'object.voxel_remesh') return REMESH_BY_MODIFIER;
@@ -239,6 +245,7 @@ const OPERATORS: Record<string, OpFn> = {
   'object.select_all': (s, a) => {
     const action = a.enum('action', ['TOGGLE', 'SELECT', 'DESELECT', 'INVERT'], 'TOGGLE');
     const b = s.blend;
+    if (b.mode !== 'OBJECT') throw new BpyError('RuntimeError', 'Operator bpy.ops.object.select_all.poll() failed, context is incorrect');
     const objs = b.sceneObjects().filter((o) => !o.hidden && !o.hideViewport);
     const sel = b.viewLayer.selected;
     const mode = action === 'TOGGLE' ? (objs.some((o) => sel.has(o)) ? 'DESELECT' : 'SELECT') : action;
@@ -299,14 +306,15 @@ const OPERATORS: Record<string, OpFn> = {
     // Shared data would be changed for every user: Blender refuses
     for (const o of objs) {
       const { name, data } = o;
-      if ((data instanceof Mesh || data instanceof Curve) && s.blend.users(data) > 1) throw new BpyError('RuntimeError', `Error: Cannot apply to a multi user: Object "${name}", ${data instanceof Mesh ? 'Mesh' : 'Curve'} "${data.name}", aborting`);
+      if ((data instanceof Mesh || data instanceof Curve || data instanceof Armature) && s.blend.users(data) > 1) throw new BpyError('RuntimeError', `Error: Cannot apply to a multi user: Object "${name}", ${ID_TYPES[data.kind]} "${data.name}", aborting`);
       if (data instanceof TextCurve && (loc || rot)) throw new BpyError('RuntimeError', `Error: Text objects can only have their scale applied: "${name}"`);
       if (data instanceof Curve && data.dimensions === '2D' && (loc || rot)) throw new BpyError('RuntimeError', `Error: Rotation/Location cannot apply to a 2D curve: Object "${name}", Curve "${data.name}", aborting`);
     }
     for (const o of objs) {
       const before = o.matrixBasis;
+      const onBones = s.blend.objects.filter((c) => c.parent === o && c.parentType === 'BONE').map((c) => ({ c, world: c.matrixWorld }));
       const keepLoc: Vec3 = loc ? [0, 0, 0] : [...o.location];
-      const R = rot ? identity() : o.rotationMatrix();
+      const R = rot ? identity() : rotationOf(o);
       const S = scl ? identity() : scaling(o.scale);
       const after = mul(mul(translation(keepLoc), R), S);
       const delta = mul(invert(after), before);
@@ -314,9 +322,10 @@ const OPERATORS: Record<string, OpFn> = {
         o.data.data.transform(delta);
         if (det3(delta) < 0) o.data.data.flipFaces();
       } else if (o.data instanceof Curve) scaleCurve(o.data, delta);
+      else if (o.data instanceof Armature) for (const bone of o.data.bones) moveBone(bone, delta, true, true);
       // Of a camera, a light or an empty nothing is applied to the data, as in Blender
       // Children keep their world placement
-      for (const c of s.blend.objects) if (c.parent === o) c.matrixParentInverse = mul(delta, c.matrixParentInverse).map(f32);
+      for (const c of s.blend.objects) if (c.parent === o && c.parentType === 'OBJECT') c.matrixParentInverse = mul(delta, c.matrixParentInverse).map(f32);
       if (loc) o.location = [0, 0, 0];
       if (rot) {
         o.rotationEuler = [0, 0, 0];
@@ -324,12 +333,14 @@ const OPERATORS: Record<string, OpFn> = {
         o.rotationAxisAngle = [0, 0, 1, 0];
       }
       if (scl) o.scale = [1, 1, 1];
+      for (const { c, world } of onBones) c.matrixParentInverse = mul(mul(invert(c.parentPlace), world), invert(c.matrixBasis)).map(f32);
     }
     return FINISHED;
   },
   'object.join': (s) => {
     const b = s.blend;
     const active = b.viewLayer.active;
+    if (active?.data instanceof Armature) throw unsupported('Joining armatures', 'Make all the bones in one armature: rig.data.edit_bones.new(name) in its edit mode.');
     if (!active || !(active.data instanceof Mesh) || !b.viewLayer.selected.has(active)) throw new BpyError('RuntimeError', 'Operator bpy.ops.object.join.poll() failed, context is incorrect');
     const others = b.selectedObjects().filter((o) => o !== active && o.data instanceof Mesh);
     if (!others.length) throw new BpyError('RuntimeError', 'Error: No mesh objects are selected');
@@ -357,8 +368,7 @@ const OPERATORS: Record<string, OpFn> = {
       target.data.append(o.data.data, m, map);
       for (const c of b.objects) if (c.parent === o) {
         const w = c.matrixWorld;
-        c.parent = active;
-        c.matrixParentInverse = identity();
+        hang(c, active);
         c.matrixWorld = w;
       }
       b.remove(o);
@@ -447,17 +457,60 @@ const OPERATORS: Record<string, OpFn> = {
     return any ? FINISHED : CANCELLED;
   },
   'object.mode_set': (s, a) => {
-    const mode = a.enum('mode', ['OBJECT', 'EDIT', 'POSE', 'SCULPT', 'VERTEX_PAINT', 'WEIGHT_PAINT', 'TEXTURE_PAINT', 'PARTICLE_EDIT', 'EDIT_GPENCIL', 'SCULPT_GPENCIL', 'PAINT_GPENCIL', 'WEIGHT_GPENCIL', 'VERTEX_GPENCIL', 'SCULPT_CURVES', 'PAINT_GREASE_PENCIL', 'SCULPT_GREASE_PENCIL', 'WEIGHT_GREASE_PENCIL', 'VERTEX_GREASE_PENCIL'], 'OBJECT', ['OBJECT', 'EDIT']);
+    const mode = a.enum('mode', ['OBJECT', 'EDIT', 'POSE', 'SCULPT', 'VERTEX_PAINT', 'WEIGHT_PAINT', 'TEXTURE_PAINT', 'PARTICLE_EDIT', 'EDIT_GPENCIL', 'SCULPT_GPENCIL', 'PAINT_GPENCIL', 'WEIGHT_GPENCIL', 'VERTEX_GPENCIL', 'SCULPT_CURVES', 'PAINT_GREASE_PENCIL', 'SCULPT_GREASE_PENCIL', 'WEIGHT_GREASE_PENCIL', 'VERTEX_GREASE_PENCIL'], 'OBJECT', ['OBJECT', 'EDIT', 'POSE']);
     const toggle = a.bool('toggle', false);
     const o = s.blend.viewLayer.active;
     if (!o) throw new BpyError('RuntimeError', 'Operator bpy.ops.object.mode_set.poll() failed, context is incorrect');
-    const want = toggle && mode === s.blend.mode ? 'OBJECT' : mode === 'EDIT' ? 'EDIT' : 'OBJECT';
-    if (want === 'EDIT') {
-      if (!(o.data instanceof Mesh)) throw unsupported(`Edit mode on a ${o.type.toLowerCase()} object`, 'Edit mode works on mesh objects only here.');
-      if (s.blend.mode !== 'EDIT') flushSelect(o.data.data);
+    const want = toggle && mode === o.mode ? 'OBJECT' : mode === 'EDIT' || mode === 'POSE' ? mode : 'OBJECT';
+    if (want === 'EDIT' && !(o.data instanceof Armature)) {
+      if (!(o.data instanceof Mesh)) throw unsupported(`Edit mode on a ${o.type.toLowerCase()} object`, 'Edit mode works on meshes and armatures here.');
+      if (o.mode !== 'EDIT') flushSelect(o.data.data);
     }
-    s.blend.mode = want;
+    if (want === 'POSE' && !(o.data instanceof Armature)) throw new BpyError('TypeError', `Converting py args to operator properties: enum "POSE" not found in ('OBJECT', 'EDIT'): the active object, ${o.name}, is no armature`);
+    setMode(s.blend, o, want);
     return FINISHED;
+  },
+  'object.parent_set': (s, a) => {
+    const type = a.enum('type', ['OBJECT', 'ARMATURE', 'ARMATURE_NAME', 'ARMATURE_AUTO', 'ARMATURE_ENVELOPE', 'BONE', 'BONE_RELATIVE', 'CURVE', 'FOLLOW', 'PATH_CONST', 'LATTICE', 'VERTEX', 'VERTEX_TRI'], 'OBJECT', ['OBJECT', 'ARMATURE', 'ARMATURE_NAME', 'ARMATURE_AUTO', 'BONE']);
+    a.onlyDefault('xmirror', false, 'Leave xmirror out.');
+    const keep = a.bool('keep_transform', false);
+    const parent = s.blend.viewLayer.active;
+    if (!parent) throw new BpyError('RuntimeError', 'Operator bpy.ops.object.parent_set.poll() failed, context is incorrect');
+    const armature = parent.data instanceof Armature ? parent.data : undefined;
+    const bone = type === 'BONE' ? armature?.bones.find((b) => b.id === armature.active) : undefined;
+    if (type === 'BONE' && !bone) throw new BpyError('RuntimeError', 'Error: No active bone');
+    const children = s.blend.selectedObjects().filter((o) => o !== parent);
+    // Not Blender's: it hangs them on the active object as they are, and nothing moves
+    if (type.startsWith('ARMATURE') && !armature) s.messages.push(`Warning: parent_set(type='${type}') moves nothing: the active object, ${parent.name}, is no armature. Set view_layer.objects.active = rig first.`);
+    for (const o of children) {
+      const world = o.matrixWorld;
+      hang(o, parent, bone?.name);
+      if (keep) {
+        o.matrixBasis = world;
+        o.settleParent();
+      }
+      if (!armature || !type.startsWith('ARMATURE') || !(o.data instanceof Mesh)) continue;
+      const left = skinTo(o, o.data, parent, armature, type === 'ARMATURE_AUTO' ? 'AUTO' : type === 'ARMATURE_NAME' ? 'NAME' : 'NONE');
+      if (left) s.messages.push(`Warning: no bone moves ${left} of the ${o.data.data.vertCount} vertices of ${o.name}: their part of the mesh sees no bone. Give them to a bone's group: obj.vertex_groups[bone].add(vertices, 1.0, 'REPLACE').`);
+    }
+    return FINISHED;
+  },
+  'object.parent_clear': (s, a) => {
+    const type = a.enum('type', ['CLEAR', 'CLEAR_KEEP_TRANSFORM', 'CLEAR_INVERSE'], 'CLEAR');
+    for (const o of s.blend.selectedObjects()) {
+      const world = o.matrixWorld;
+      if (type === 'CLEAR_INVERSE') o.matrixParentInverse = identity();
+      else o.setParent(null);
+      if (type === 'CLEAR_KEEP_TRANSFORM') o.matrixBasis = world;
+    }
+    return FINISHED;
+  },
+  'object.armature_add': (s, a) => {
+    const armature = s.blend.newArmature('Armature');
+    const bone = newBone((armature.active = ++armature.last), 'Bone');
+    bone.tail = [0, 0, f32(a.num('radius', 1, 0))];
+    armature.bones = [bone];
+    return addObject(s, 'Armature', armature, a);
   },
   ...Object.fromEntries(
     Object.entries(editOps).map(([name, run]): [string, OpFn] => [
@@ -608,7 +661,9 @@ const OPERATORS: Record<string, OpFn> = {
 /** Adds an object as the primitive operators do: deselects all, links it to the active collection, makes it active and selected */
 function addObject(s: Session, name: string, data: ObjectData, args: OpArgs): unknown {
   const b = s.blend;
-  if (b.mode === 'EDIT') throw unsupported('Adding primitives in edit mode', 'Switch to object mode first: bpy.ops.object.mode_set(mode="OBJECT").');
+  const editing = b.mode === 'EDIT' ? b.viewLayer.active : null;
+  if (editing?.data instanceof Armature) setMode(b, editing, 'OBJECT');
+  else if (editing) throw unsupported('Adding primitives in edit mode', 'Switch to object mode first: bpy.ops.object.mode_set(mode="OBJECT").');
   const o = b.newObject(name, data);
   b.link(b.activeCollection, o);
   for (const x of b.sceneObjects()) b.viewLayer.selected.delete(x);
@@ -620,7 +675,9 @@ function addObject(s: Session, name: string, data: ObjectData, args: OpArgs): un
   // Blender takes no notice of it for other objects
   if (data instanceof Mesh && (sc[0] || sc[1] || sc[2])) o.scale = f32v(sc);
   args.enum('align', ['WORLD', 'VIEW', 'CURSOR'], 'WORLD', ['WORLD']);
-  if (args.bool('enter_editmode', false)) throw unsupported('enter_editmode=True', 'Edit the mesh with bmesh instead (bmesh.new(), bm.from_mesh(obj.data)).');
+  const edit = args.bool('enter_editmode', false);
+  if (edit && data instanceof Armature) setMode(b, o, 'EDIT');
+  else if (edit) throw unsupported('enter_editmode=True', 'Edit the mesh with bmesh instead (bmesh.new(), bm.from_mesh(obj.data)).');
   return FINISHED;
 }
 

@@ -1,17 +1,20 @@
 // glTF export as Blender 5.3's exporter (io_scene_gltf2) writes it with the options the survey's scripts use: the
 // same nodes, transforms (+Z up to +Y up), meshes split by material, corner normals, UV maps, materials from the
-// Principled BSDF, cameras, KHR_lights_punctual lights and extras from custom properties
-import { at, decompose, f32, invert as decomposeInvert, mul, quatToMat, type Mat4, type Quat, type Vec3 } from './math';
+// Principled BSDF, skins, cameras, KHR_lights_punctual lights and extras from custom properties
+import type { Bone } from './bones';
+import { at, decompose, det3, f32, identity, invert, mul, quatToMat, type Mat4, type Quat, type Vec3 } from './math';
 import type { ColorAttribute } from './colors';
 import type { MeshData } from './mesh';
 import { evaluatedMesh, materialSlots } from './modifiers';
 import { triangulate } from './polyfill';
 import { curveToMesh } from './curve-mesh';
-import { animator, curvesOf } from './animation';
+import { animator, curvesOf, partsOf } from './animation';
 import { animationsJson, DEFAULT_ANIMATION, type AnimationOptions, type Trs } from './gltf-animation';
+import { arr } from './gltfread';
+import { DEFAULT_SKIN, influences, Rig, rigOf, TO_GLTF, type SkinOptions } from './gltf-skin';
 import { materialJson, namesUvs, Textures, usedColors } from './gltf-material';
 import { toBase64 } from './values';
-import { Camera, Curve, Light, type Material, Mesh, type Blend, type Obj } from './scene';
+import { Armature, Camera, Curve, Light, type Material, Mesh, type Blend, type Obj } from './scene';
 
 export interface ExportOptions {
   format: 'GLB' | 'GLTF_SEPARATE' | 'GLTF_EMBEDDED';
@@ -30,6 +33,7 @@ export interface ExportOptions {
   animation: AnimationOptions | null;
   /** The nodes stand as at the current frame, not at frame 0 */
   currentFrame: boolean;
+  skin: SkinOptions;
   /** Which color attributes go out: first the material's, the active or a named one; then all; bare: also without a material */
   colors: { mode: 'MATERIAL' | 'ACTIVE' | 'NAME' | 'NONE'; name: string; all: boolean; bare: boolean };
 }
@@ -59,6 +63,7 @@ export const DEFAULT_EXPORT: ExportOptions = {
   lighting: 'COMPAT',
   animation: DEFAULT_ANIMATION,
   currentFrame: false,
+  skin: DEFAULT_SKIN,
   colors: { mode: 'MATERIAL', name: 'Color', all: true, bare: true }
 };
 
@@ -69,6 +74,7 @@ const near = (v: number, t: number) => (Math.abs(v - t) < 1e-6 ? t : v);
 const SQ = Math.SQRT1_2;
 /** The rotation the exporter adds to cameras and lights for +Y up: -90° about X */
 const CORRECTION: Quat = [SQ, -SQ, 0, 0];
+const STILL: Trs = { translation: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] };
 
 /** Blender's own custom properties keep out of extras; values that are not JSON are left out */
 function extrasOf(props: Map<string, unknown>): Json | undefined {
@@ -105,15 +111,15 @@ class Writer {
     return this.view(data);
   }
 
-  /** Numbers an animation reads: times, whose first and last the accessor tells, or values */
-  samples(data: number[], type: 'SCALAR' | 'VEC3' | 'VEC4'): number {
+  /** Numbers an animation or a skin reads: times, whose first and last the accessor tells, or values */
+  samples(data: number[], type: 'SCALAR' | 'VEC3' | 'VEC4' | 'MAT4'): number {
     const a = new Float32Array(data);
-    this.accessors.push({ bufferView: this.view(new Uint8Array(a.buffer)), componentType: 5126, count: data.length / { SCALAR: 1, VEC3: 3, VEC4: 4 }[type], ...(type === 'SCALAR' && { min: [at(a, 0)], max: [at(a, a.length - 1)] }), type });
+    this.accessors.push({ bufferView: this.view(new Uint8Array(a.buffer)), componentType: 5126, count: data.length / { SCALAR: 1, VEC3: 3, VEC4: 4, MAT4: 16 }[type], ...(type === 'SCALAR' && { min: [at(a, 0)], max: [at(a, a.length - 1)] }), type });
     return this.accessors.length - 1;
   }
 
-  floats(data: number[], type: 'VEC2' | 'VEC3', minMax = false): number {
-    const n = type === 'VEC2' ? 2 : 3;
+  floats(data: number[], type: 'VEC2' | 'VEC3' | 'VEC4', minMax = false): number {
+    const n = { VEC2: 2, VEC3: 3, VEC4: 4 }[type];
     const a = new Float32Array(data);
     const acc: Json = { bufferView: this.view(new Uint8Array(a.buffer), 34962), componentType: 5126, count: data.length / n, type };
     if (minMax) {
@@ -134,6 +140,13 @@ class Writer {
   /** Colors as normalized numbers of 16 bits, or of 8 */
   colors(data: Uint16Array | Uint8Array): number {
     this.accessors.push({ bufferView: this.view(new Uint8Array(data.buffer), 34962), componentType: data instanceof Uint16Array ? 5123 : 5121, count: data.length / 4, normalized: true, type: 'VEC4' });
+    return this.accessors.length - 1;
+  }
+
+  /** Which joints move each vertex, four at a time */
+  joints(data: number[]): number {
+    const a = data.some((x) => x > 255) ? new Uint16Array(data) : new Uint8Array(data);
+    this.accessors.push({ bufferView: this.view(new Uint8Array(a.buffer), 34962), componentType: a instanceof Uint16Array ? 5123 : 5121, count: data.length / 4, type: 'VEC4' });
     return this.accessors.length - 1;
   }
 
@@ -181,6 +194,10 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
   const materialIndex = new Map<string, number>();
   const textures = new Textures((png) => w.bytes(png));
   const meshCache = new Map<string, number>();
+  const axes = opt.yUp ? TO_GLTF : identity();
+  const rigs = new Map(objects.flatMap((o): [Obj, Rig][] => (o.data instanceof Armature ? [[o, new Rig(o, o.data, opt.skin.deforming)]] : [])));
+  const skinned = new Map(opt.skin.on ? objects.flatMap((o): [Obj, Rig][] => [rigOf(o, rigs)].flatMap((rig) => (rig ? [[o, rig]] : []))) : []);
+  /** Where an object stands, a camera or a light with the turn glTF gives it */
   const worldMatrix = (o: Obj): Mat4 => {
     let m = o.matrixWorld;
     if ((o.type === 'CAMERA' && opt.cameras) || (o.type === 'LIGHT' && opt.lights)) m = mul(m, opt.yUp ? quatToMat(CORRECTION) : quatToMat([1, 0, 0, 0]));
@@ -191,6 +208,12 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
     let p = o.parent;
     while (p && !exported.has(p)) p = p.parent;
     return p;
+  };
+
+  /** The bone of its parent in the file that an object hangs on there */
+  const heldBy = (o: Obj): Bone | undefined => {
+    const rig = o.parent && rigs.get(o.parent);
+    return rig && o.parentType === 'BONE' ? rig.nearest(rig.armature.bones.find((b) => b.name === o.parentBone)) : undefined;
   };
 
   const material = (m: Material, uvs: string[]): number => {
@@ -207,12 +230,22 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
 
   const mesh = (o: Obj, me: Mesh): number | undefined => {
     const own = materialSlots(o, me.data);
-    const mods = opt.applyModifiers && o.modifiers.some((m) => m.showViewport);
-    const key = `${blend.meshes.indexOf(me)}|${own.map((s) => (s ? blend.materials.indexOf(s) : -1)).join(',')}|${mods ? blend.objects.indexOf(o) : ''}`;
+    const rig = skinned.get(o);
+    const mods = opt.applyModifiers && o.modifiers.some((m) => m.showViewport && !(opt.skin.on && m.type === 'ARMATURE'));
+    const key = `${blend.meshes.indexOf(me)}|${own.map((s) => (s ? blend.materials.indexOf(s) : -1)).join(',')}|${mods || rig ? blend.objects.indexOf(o) : ''}`;
     const have = meshCache.get(key);
     if (have !== undefined) return have;
-    const data = mods ? evaluate(o, me) : me.data;
-    const prims = primitives(data, materialSlots(o, data), opt, w, material);
+    let data = mods ? evaluate(o, me, !opt.skin.on) : me.data;
+    const slots = materialSlots(o, data);
+    if (rig) {
+      // A skin moves its vertices from where they stand in the world
+      const world = o.matrixWorld;
+      data = data.copy();
+      if (opt.normals) data.customNormals = data.cornerNormals().flat();
+      data.transform(world);
+      if (det3(world) < 0) data.flipFaces();
+    }
+    const prims = primitives(data, slots, opt, w, material, rig && influences(data, rig, opt.skin.most));
     if (!prims.length) return undefined;
     const json: Json = { name: me.name, primitives: prims };
     const ex = opt.extras ? extrasOf(me.props) : undefined;
@@ -222,12 +255,31 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
     return meshes.length - 1;
   };
 
-  /** Where an object's node is, from its parent's in the file */
-  const trs = (o: Obj, parentMatrix = worldMatrix): Trs => {
-    const parent = exportedParent(o);
-    const { t, r, s } = decompose(parent ? mul(invertSafe(parentMatrix(parent)), worldMatrix(o)) : worldMatrix(o));
+  const trsOf = (m: Mat4, turned: boolean): Trs => {
+    const { t, r, s } = decompose(m);
     const q = normalizeQ(r);
-    return { translation: swizzle(t, opt.yUp), rotation: opt.yUp ? [q[1], q[3], -q[2], q[0]] : [q[1], q[2], q[3], q[0]], scale: opt.yUp ? [s[0], s[2], s[1]] : s };
+    return turned ? { translation: swizzle(t, true), rotation: [q[1], q[3], -q[2], q[0]], scale: [s[0], s[2], s[1]] } : { translation: t, rotation: [q[1], q[2], q[3], q[0]], scale: s };
+  };
+  /** Where the node of a mesh that bones move is: it does not move, so it stands where its parent's does */
+  const nodeMatrix = (o: Obj, own = worldMatrix): Mat4 => {
+    if (!skinned.has(o)) return own(o);
+    const parent = exportedParent(o);
+    const bone = heldBy(o);
+    return parent ? ((bone && rigs.get(parent)?.place(bone, true)) ?? nodeMatrix(parent, own)) : identity();
+  };
+  /** Where an object's node is, or that of a bone it poses, from its parent's in the file. A bone keeps Blender's axes */
+  const trs = (o: Obj, bone?: Bone, own = worldMatrix, posed = true): Trs => {
+    const rig = rigs.get(o);
+    if (rig && bone) {
+      const above = rig.above(bone);
+      const from = above ? invert(rig.place(above, posed)) : mul(axes, invert(o.matrixWorld));
+      return trsOf(mul(from, rig.place(bone, posed)), false);
+    }
+    const parent = exportedParent(o);
+    const by = heldBy(o);
+    const held = by && parent && rigs.get(parent)?.place(by, true);
+    if (held) return trsOf(mul(mul(invert(held), worldMatrix(o)), invert(axes)), false);
+    return trsOf(parent ? mul(invert(nodeMatrix(parent, own)), worldMatrix(o)) : worldMatrix(o), opt.yUp);
   };
 
   // Blender reads the nodes' places at frame 0, and leaves the objects as they are at the current frame
@@ -235,13 +287,31 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
   const now = blend.scene.frameCurrent + blend.scene.subframe;
   if (animated) animator(blend.objects)(opt.currentFrame ? now : 0);
 
-  const nodeOf = new Map<Obj, number>();
-  const makeNode = (o: Obj): number => {
-    const node: Json = { name: o.name };
-    const { translation, rotation, scale } = trs(o);
+  const nodeOf = new Map<Obj | Bone, number>();
+  /** A node with its place, whose children come before it */
+  const addNode = (node: Json, { translation, rotation, scale }: Trs, of: Obj | Bone, children: () => number[]): number => {
     const T = translation.map((x) => near(x, 0));
     const R = rotation.map((x, i) => near(x, i === 3 ? 1 : 0));
     const S = scale.map((x) => near(x, 1));
+    if (R.some((x, i) => x !== (i === 3 ? 1 : 0))) node.rotation = R;
+    if (S.some((x) => x !== 1)) node.scale = S;
+    if (T.some((x) => x !== 0)) node.translation = T;
+    nodes.push(node);
+    const index = nodes.length - 1;
+    nodeOf.set(of, index);
+    const kids = children();
+    if (kids.length) node.children = kids;
+    return index;
+  };
+  const childrenOf = (o: Obj, bone?: Bone): number[] => {
+    const rig = rigs.get(o);
+    return [
+      ...objects.filter((c) => exportedParent(c) === o && heldBy(c) === bone).sort(byName).map(makeNode),
+      ...(rig?.bones.filter((b) => rig.above(b) === bone) ?? []).map((b) => addNode({ name: b.name }, trs(o, b, worldMatrix, !opt.skin.rest), b, () => childrenOf(o, b)))
+    ];
+  };
+  const makeNode = (o: Obj): number => {
+    const node: Json = { name: o.name };
     if (o.data instanceof Mesh) {
       const mi = mesh(o, o.data);
       if (mi !== undefined) node.mesh = mi;
@@ -267,25 +337,45 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
         used.add('KHR_lights_punctual');
       }
     }
-    if (R.some((x, i) => x !== (i === 3 ? 1 : 0))) node.rotation = R;
-    if (S.some((x) => x !== 1)) node.scale = S;
-    if (T.some((x) => x !== 0)) node.translation = T;
     const ex = opt.extras ? extrasOf(o.props) : undefined;
     if (ex) node.extras = ex;
-    nodes.push(node);
-    const index = nodes.length - 1;
-    nodeOf.set(o, index);
-    const kids = objects.filter((c) => exportedParent(c) === o).sort(byName);
-    if (kids.length) node.children = kids.map(makeNode);
-    return index;
+    return addNode(node, skinned.has(o) ? STILL : trs(o), o, () => childrenOf(o));
   };
   const roots = objects.filter((o) => !exportedParent(o)).sort(byName).map(makeNode);
 
+  const skins: Json[] = [];
+  for (const [o, rig] of opt.skin.on ? rigs : []) {
+    const joints = rig.bones.map((b) => nodeOf.get(b));
+    if (rig.still) {
+      const [, x, y, z] = CORRECTION;
+      nodes.push({ name: 'neutral_bone', ...(opt.yUp && { rotation: [x, y, z, CORRECTION[0]] }) });
+      joints.push(nodes.length - 1);
+      const node = nodes[nodeOf.get(o) ?? -1];
+      if (node) node.children = [...arr(node.children), nodes.length - 1];
+    }
+    if (!joints.length) continue;
+    skins.push({ inverseBindMatrices: w.samples(rig.bindings(axes), 'MAT4'), joints, name: o.name });
+    for (const [mesh, by] of skinned) {
+      const node = nodes[nodeOf.get(mesh) ?? -1];
+      if (by === rig && node?.mesh !== undefined) node.skin = skins.length - 1;
+    }
+  }
+
+  /** Whether curves move an object's node: its own, or those of what the file has not above it. A skin's node stays */
+  const moves = (o: Obj): boolean => {
+    if (skinned.has(o)) return false;
+    for (let x: Obj | null = o; x; x = x.parent) {
+      if (x !== o && exported.has(x) && !skinned.has(x)) return false;
+      if (curvesOf(x).some((c) => partsOf(c.path).bone === undefined)) return true;
+    }
+    return false;
+  };
   const animations = animated && opt.animation ? animationsJson(blend, opt.animation, [...objects].sort(byName), {
-    node: (o) => nodeOf.get(o),
+    node: (o, bone) => nodeOf.get(bone ?? o),
     // Blender's exporter leaves out the turn of a camera or light above an animated node
-    trs: (o) => trs(o, (parent) => parent.matrixWorld),
-    parent: exportedParent,
+    trs: (o, bone) => trs(o, bone, (parent) => parent.matrixWorld),
+    joints: (o) => rigs.get(o)?.bones ?? [],
+    moves,
     store: (v, type) => w.samples(v, type)
   }) : [];
   if (animated) animator(blend.objects)(now);
@@ -303,6 +393,7 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
   if (cameras.length) gltf.cameras = cameras;
   if (materials.length) gltf.materials = materials;
   if (meshes.length) gltf.meshes = meshes;
+  if (skins.length) gltf.skins = skins;
   for (const k of ['textures', 'samplers', 'images'] as const) if (textures[k].length) gltf[k] = textures[k];
   const bin = w.buffer();
   if (w.accessors.length) {
@@ -322,10 +413,6 @@ const normalizeQ = (q: Quat): Quat => {
   const l = Math.hypot(...q) || 1;
   return [q[0] / l, q[1] / l, q[2] / l, q[3] / l];
 };
-
-function invertSafe(m: Mat4): Mat4 {
-  return decomposeInvert(m);
-}
 
 export function glb(json: Uint8Array, bin?: Uint8Array): Uint8Array {
   const jpad = (4 - (json.byteLength % 4)) % 4;
@@ -350,7 +437,7 @@ export function glb(json: Uint8Array, bin?: Uint8Array): Uint8Array {
 }
 
 /** The mesh's primitives, one per material slot used, its corners shared where position, normal and UVs agree */
-function primitives(me: MeshData, slots: (Material | null)[], opt: ExportOptions, w: Writer, material: (m: Material, uvs: string[]) => number): Json[] {
+function primitives(me: MeshData, slots: (Material | null)[], opt: ExportOptions, w: Writer, material: (m: Material, uvs: string[]) => number, skin: { joint: number; weight: number }[][] = []): Json[] {
   if (!me.faceCount) return [];
   const normals = opt.normals ? me.cornerNormals() : [];
   const uvLayers = opt.texcoords ? me.uvLayers : [];
@@ -386,7 +473,11 @@ function primitives(me: MeshData, slots: (Material | null)[], opt: ExportOptions
     // The corners kept: what each has beside its position, and for each place the ones there
     const kept: Float32Array[] = [];
     const keptAt = new Map<number, number[]>();
-    const row = new Float32Array((opt.normals ? 3 : 0) + uvLayers.length * 2 + shown.list.length * 4);
+    // The joints that move a vertex, then how much each does
+    const width = skin[0]?.length ?? 0;
+    const joints: number[][] = Array.from({ length: width / 4 }, () => []);
+    const weights: number[][] = joints.map(() => []);
+    const row = new Float32Array((opt.normals ? 3 : 0) + uvLayers.length * 2 + shown.list.length * 4 + width * 2);
     for (const f of faces) for (const l of triangulate(me, f)) {
       const v = at(me.loopVert, l);
       const place = at(same, v);
@@ -399,6 +490,10 @@ function primitives(me: MeshData, slots: (Material | null)[], opt: ExportOptions
         row[i++] = 1 - at(u.uv, l * 2 + 1);
       }
       for (const a of shown.list) for (let c = 0; c < 4; c++) row[i++] = at(a.v, (a.domain === 'POINT' ? v : l) * 4 + c) + 0;
+      for (const x of skin[v] ?? []) {
+        row[i++] = x.joint;
+        row[i++] = x.weight;
+      }
       let here = keptAt.get(place);
       if (!here) keptAt.set(place, (here = []));
       let k = here.find((x) => kept[x]?.every((value, c) => value === row[c]));
@@ -411,6 +506,10 @@ function primitives(me: MeshData, slots: (Material | null)[], opt: ExportOptions
         let c = n ? 3 : 0;
         for (const u of uvs) u.push(at(row, c++), at(row, c++));
         for (const x of cols) x.push(at(row, c++), at(row, c++), at(row, c++), at(row, c++));
+        for (let j = 0; j < width; j++) {
+          joints[j >> 2]?.push(at(row, c++));
+          weights[j >> 2]?.push(at(row, c++));
+        }
       }
       index.push(k);
     }
@@ -423,6 +522,8 @@ function primitives(me: MeshData, slots: (Material | null)[], opt: ExportOptions
       const name = `COLOR_${i + (shown.first === 'white' || shown.first === 'missing' ? 1 : 0)}`;
       attributes[name] = shown.first === 'rgb' && i === 0 ? w.floats(c.filter((_, k) => k % 4 < 3), 'VEC3') : w.colors(Uint16Array.from(c, (x) => Math.round(Math.min(1, Math.max(0, x)) * 65535)));
     });
+    joints.forEach((x, i) => (attributes[`JOINTS_${i}`] = w.joints(x)));
+    weights.forEach((x, i) => (attributes[`WEIGHTS_${i}`] = w.floats(x, 'VEC4')));
     const prim: Json = { attributes, indices: w.indices(index, pos.length / 3) };
     if (m) prim.material = material(m, me.uvLayers.map((l) => l.name));
     out.push(prim);

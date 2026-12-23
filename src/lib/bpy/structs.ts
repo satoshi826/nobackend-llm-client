@@ -1,18 +1,21 @@
 // What Python sees of each type: its properties, its methods and its collections. A reference names an object here and,
 // for the types that are an item of one (a mesh's vertex, a curve's point), which item
+import { renameBone } from './armature';
+import { alignRoll, boneLength, childrenOf, layAlong, moveBone, newBone, parentOf, posedMatrix, poseAt, poseMatrix, poseOf, removeBone, restMatrix, setConnect, setHead, setParent, setTail, type Bone, type PoseBone } from './bones';
 import { BMEdge, BMesh, BMFace, BMVert, faceArea, faceCenter, type BMElem } from './bmesh';
 import type { Session } from './api';
 import { keptColor, newColors, toSrgb } from './colors';
 import { curveToMesh } from './curve-mesh';
-import { add, at, cross, f32, f32v, invert, length, mul, normalize, sub, type Mat4, type Vec3 } from './math';
-import { MeshData } from './mesh';
+import { add, at, cross, f32, f32v, identity, invert, length, mul, normalize, scale, sub, transformPoint, translation, type Mat4, type Vec3 } from './math';
+import { MeshData, type VertexGroup } from './mesh';
 import { evaluatedMesh, MODIFIER_RNA, MODIFIERS, newModifier, type PropRna } from './modifiers';
+import { placeAt, type Placed } from './placed';
 import { blenderHas, missing } from './rna';
 import {
-  Action, ALIGN_X, ALIGN_Y, BpyError, Camera, Collection, copyInto, Curve, CYCLE_MODES, EMPTY_TYPES, ID, ID_TYPES, Image, isIdKind, Light, linkedInput, Material, Mesh, newBezierPoint, newSplinePoint, NODE_TYPES, Obj, Scene, ShaderNode, TextCurve, unsupported, World,
+  Action, ALIGN_X, ALIGN_Y, Armature, BpyError, Camera, Collection, copyInto, cut, Curve, CYCLE_MODES, EMPTY_TYPES, ID, ID_TYPES, Image, isIdKind, isObjectData, Light, linkedInput, Material, Mesh, newBezierPoint, newSplinePoint, NODE_TYPES, numbered, Obj, Scene, ShaderNode, TextCurve, unsupported, World,
   type ActionSlot, type BezierPoint, type Cycles, type FCurve, type HandleType, type IdKind, type Key, type LightType, type Modifier, type NodeLink, type RampStop, type SocketType, type Spline, type SplinePoint, type ViewLayer
 } from './scene';
-import { assignAction, bagOf, curvesOf, ensureCurves, frameRange, insertKey, INTERPOLATIONS, keyedPath, newSlot, sampler, settle, slotOf } from './animation';
+import { assignAction, bagOf, checkPath, curvesOf, ensureCurves, frameRange, insertKey, INTERPOLATIONS, keyedPath, newSlot, sampler, settle, slotOf } from './animation';
 import { calcHandles } from './spline';
 import { checkText } from './text';
 import { argument, ASSIGN, bool, enumOf, floats, fromBase64, int, isRecord, matrix, num, pointer, pyType, refOf, sequence, str, toBase64, vec3, vec4, type Ref } from './values';
@@ -27,6 +30,8 @@ export interface Place {
   what: string;
   /** What it is set to came as a Python float, which a whole number or a boolean does not take */
   float?: boolean;
+  /** What it is set to, or a function's first argument, as it came: a reference that is an item of an object keeps which */
+  raw?: unknown;
 }
 interface Prop<T> {
   get(o: T, p: Place): unknown;
@@ -34,7 +39,7 @@ interface Prop<T> {
 }
 type Props<T> = Record<string, Prop<T>>;
 /** The functions of a type T are given what its references name, so a table of all types can hold them */
-type Method<T> = { run(o: T, a: unknown[], kw: Record<string, unknown>): unknown }['run'];
+type Method<T> = { run(o: T, a: unknown[], kw: Record<string, unknown>, p: Place): unknown }['run'];
 type MakeList<T> = { run(o: T, p: Place): List | undefined }['run'];
 
 /** A collection as it is now */
@@ -166,13 +171,30 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
     get: (o, p) => s.math('Vector', o[key], [p.ref, p.name]),
     set: (o, v) => (o[key] = vec3(v, ASSIGN))
   });
-  const matrixProp = (get: (o: Obj) => Mat4, set: (o: Obj, m: Mat4) => void): Prop<Obj> => ({
-    get: (o, p) => {
-      const m = get(o).map(f32);
-      return s.math('Matrix', [0, 4, 8, 12].map((k) => m.slice(k, k + 4)), [p.ref, p.name]);
-    },
+  const rows = (m: Mat4, n = 4): number[][] => Array.from({ length: n }, (_, k) => m.slice(k * 4, k * 4 + n).map(f32));
+  const matrixProp = <T>(get: (o: T) => Mat4, set: (o: T, m: Mat4) => void): Prop<T> => ({
+    get: (o, p) => s.math('Matrix', rows(get(o)), [p.ref, p.name]),
     set: (o, v, p) => set(o, matrix(v, p.what))
   });
+  /** A vector worked out from the object, which nothing sets */
+  const shown = <T>(get: (o: T) => Vec3): Prop<T> => ({ get: (o) => s.math('Vector', get(o).map(f32)) });
+  const placed: Props<Placed> = {
+    location: vector('location'),
+    scale: vector('scale'),
+    rotation_euler: {
+      get: (o, p) => s.math('Euler', o.rotationEuler, [p.ref, p.name], o.rotationMode.length === 3 ? o.rotationMode : 'XYZ'),
+      set: (o, v) => (o.rotationEuler = vec3(v, ASSIGN))
+    },
+    rotation_quaternion: {
+      get: (o, p) => s.math('Quaternion', o.rotationQuaternion, [p.ref, p.name]),
+      set: (o, v) => (o.rotationQuaternion = vec4(v, ASSIGN))
+    },
+    rotation_axis_angle: {
+      get: (o, p) => s.math('Array', o.rotationAxisAngle, [p.ref, p.name]),
+      set: (o, v) => (o.rotationAxisAngle = vec4(v, ASSIGN))
+    },
+    rotation_mode: choice('rotationMode', ['QUATERNION', 'XYZ', 'XZY', 'YXZ', 'YZX', 'ZXY', 'ZYX', 'AXIS_ANGLE'])
+  };
   /** The two UVs from a place in a flat list */
   const uv = <T>(of: (o: T, j: number) => number[] | undefined): Prop<T> => ({
     get: (o, p) => {
@@ -307,17 +329,108 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
       s.blend.stale = true;
     }
   });
-  /** The keys at each number of the property a data path names: the curves are there, or made */
-  const keyArgs = (o: Obj, a: unknown[], kw: Record<string, unknown>, fn: string) => {
+  /** What to key: the numbers of the property a data path names on an object, or on a bone it poses */
+  const keyArgs = (o: Obj, a: unknown[], kw: Record<string, unknown>, fn: string, bone?: string) => {
     if (a.length > 1) throw new BpyError('TypeError', `${fn}() takes at most 1 positional argument (${a.length} given)`);
     const path = a[0] ?? kw.data_path;
     if (path === undefined) throw new BpyError('TypeError', `${fn}() missing required argument 'data_path' (pos 1)`);
     if (Array.isArray(kw.options) && kw.options.length) throw unsupported(`${fn} options`, 'Leave options out.');
-    const { get, items } = keyedPath(str(path, 'data_path'), kw.index === undefined ? -1 : int(kw.index, 'index'), fn);
+    const keyed = keyedPath(o, str(path, 'data_path'), kw.index === undefined ? -1 : int(kw.index, 'index'), fn, bone);
     const { frameCurrent, subframe } = s.blend.scene;
     const { frame = null } = kw;
     if (frame !== null && typeof frame !== 'number') throw new BpyError('TypeError', `must be real number, not ${pyType(frame)}`);
-    return { path: str(path, 'data_path'), values: get(o), items: items(o), frame: frame ?? frameCurrent + subframe };
+    return { ...keyed, frame: frame ?? frameCurrent + subframe };
+  };
+  const insertKeys = (o: Obj, a: unknown[], kw: Record<string, unknown>, bone?: string): boolean => {
+    const { path, values, items, frame } = keyArgs(o, a, kw, 'bpy_struct.keyframe_insert()', bone);
+    const curves = ensureCurves(s.blend, o);
+    for (const index of items) {
+      let curve = curves.find((c) => c.path === path && c.index === index);
+      if (!curve) curves.push((curve = { path, index, keys: [] }));
+      insertKey(curve, frame, at(values, index));
+    }
+    return true;
+  };
+  const deleteKeys = (o: Obj, a: unknown[], kw: Record<string, unknown>, bone?: string): boolean => {
+    const { path, items, frame } = keyArgs(o, a, kw, 'bpy_struct.keyframe_delete()', bone);
+    const slot = slotOf(o);
+    let found = false;
+    for (const c of curvesOf(o)) if (c.path === path && items.includes(c.index)) {
+      const left = c.keys.filter((k) => Math.abs(k.frame - frame) >= 0.01);
+      found ||= left.length < c.keys.length;
+      c.keys = left;
+    }
+    if (slot?.curves) slot.curves = slot.curves.filter((c) => c.keys.length || c.path !== path);
+    return found;
+  };
+
+  // A bone as its reference names it: by its id, in the armature or its edit mode, or posed by an object
+  const boneAt = (o: Armature, p: Pick<Place, 'i' | 'ref'>): Bone => {
+    const bone = (p.ref.t === 'EditBone' ? (o.editBones ?? []) : o.bones).find((b) => b.id === p.i);
+    if (!bone) throw new BpyError('ReferenceError', `StructRNA of type ${p.ref.t} has been removed`);
+    return bone;
+  };
+  const armatureOf = (o: Obj): Armature => {
+    if (o.data instanceof Armature) return o.data;
+    throw new BpyError('ReferenceError', 'StructRNA of type Pose has been removed');
+  };
+  const posedAt = (o: Obj, p: Place): Mat4 => posedMatrix(armatureOf(o), o.pose, boneAt(armatureOf(o), p));
+  const poseAtRef = (o: Obj, p: Place): PoseBone => poseOf(o.pose, boneAt(armatureOf(o), p).id);
+  /** The bone a value from Python is, of this type and armature or object */
+  const boneArg = (v: unknown, raw: unknown, bones: Bone[], t: string, what: string): Bone => {
+    const bone = refOf(raw)?.t === t ? bones.find((b) => b.id === refOf(raw)?.i) : undefined;
+    if (!bone) throw new BpyError('TypeError', `${what} expected a ${t} type, not ${refOf(raw)?.t ?? pyType(v)}`);
+    return bone;
+  };
+  const above = (bones: Bone[], b: Bone): Bone[] => {
+    const parent = parentOf(bones, b);
+    return parent ? [parent, ...above(bones, parent)] : [];
+  };
+  const below = (bones: Bone[], b: Bone): Bone[] => childrenOf(bones, b).flatMap((c) => [c, ...below(bones, c)]);
+  /** What a bone at rest and one in edit mode both have */
+  const boneProps = (t: 'Bone' | 'EditBone'): Props<Armature> => {
+    const all = (o: Armature): Bone[] => (t === 'EditBone' ? (o.editBones ?? []) : o.bones);
+    const refs = (o: Armature, bones: Bone[]) => bones.map((b) => s.ref(o, t, b.id));
+    const axis = (k: number): Prop<Armature> => ({ get: (o, p) => s.math('Vector', column(restMatrix(boneAt(o, p)), k).map(f32)) });
+    const field = (prop: Prop<Bone>): Prop<Armature> => ({ get: (o, p) => prop.get(boneAt(o, p), p), set: (o, v, p) => prop.set?.(boneAt(o, p), v, p) });
+    return {
+      name: { get: (o, p) => boneAt(o, p).name, set: (o, v, p) => renameBone(s.blend, o, boneAt(o, p), str(v, p.what)) },
+      basename: { get: (o, p) => boneAt(o, p).name.split('.')[0] },
+      children: { get: (o, p) => refs(o, childrenOf(all(o), boneAt(o, p))) },
+      children_recursive: { get: (o, p) => refs(o, below(all(o), boneAt(o, p))) },
+      parent_recursive: { get: (o, p) => refs(o, above(all(o), boneAt(o, p))) },
+      vector: field(shown((b) => sub(b.tail, b.head))),
+      x_axis: axis(0),
+      y_axis: axis(1),
+      z_axis: axis(2),
+      use_deform: field(flag('deform')),
+      head_radius: field(float('headRadius', 0)),
+      tail_radius: field(float('tailRadius', 0)),
+      envelope_distance: field(float('envelopeDistance', 0, 1000)),
+      envelope_weight: field(float('envelopeWeight', 0, 1000)),
+      use_inherit_rotation: onlyAs('use_inherit_rotation', true, 'Leave it on: a bone turns with its parent in glTF.'),
+      inherit_scale: onlyAs('inherit_scale', 'FULL', "Leave it 'FULL': a bone is scaled with its parent in glTF."),
+      use_local_location: onlyAs('use_local_location', true, 'Leave it on.'),
+      bbone_segments: onlyAs('bbone_segments', 1, 'Leave it 1: glTF bones do not bend. Make a chain of bones.'),
+      hide: fixed(false, bool)
+    };
+  };
+  const boneList = (o: Armature, t: 'Bone' | 'EditBone', ops: List['ops'] = {}): List => {
+    const bones = t === 'EditBone' ? (o.editBones ?? []) : o.bones;
+    const active = bones.find((b) => b.id === o.active);
+    return objects(bones, (b) => s.ref(o, t, b.id), (b) => b.name, {
+      active: () => (active ? s.ref(o, t, active.id) : null),
+      set: (a, raw) => {
+        o.active = a[1] === null ? 0 : boneArg(a[1], raw[1], bones, t, `${ASSIGN} ${t === 'EditBone' ? 'ArmatureEditBones' : 'ArmatureBones'}.active`).id;
+      },
+      ...ops
+    });
+  };
+  /** A vertex group as its reference names it: by its id in the mesh */
+  const groupAt = (o: Mesh, id: number): VertexGroup => {
+    const group = o.data.groups.find((g) => g.id === id);
+    if (!group) throw new BpyError('ReferenceError', 'StructRNA of type VertexGroup has been removed');
+    return group;
   };
   const slots = (list: ActionSlot[], ops?: List['ops']): List => objects(list, (x) => s.ref(x, 'ActionSlot'), (x) => `OB${x.name}`, ops);
   const slotArg = (v: unknown, action: Action | null | undefined): ActionSlot | undefined => action?.slots.find((x) => x === v);
@@ -335,11 +448,13 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
     switch (kind) {
       case 'objects': {
         const d = a[1] ?? null;
-        if (d === null || d instanceof Mesh || d instanceof Curve || d instanceof Camera || d instanceof Light) return b.newObject(name, d);
-        throw d instanceof ID ? unsupported(`An object with data of type ${ID_TYPES[d.kind]}`, 'Use a mesh, curve, camera or light, or None for an empty.') : new BpyError('TypeError', `BlendDataObjects.new(): error with argument 2, "object_data" -  Function.object_data expected a ID type, not ${pyType(d)}`);
+        if (d === null || isObjectData(d)) return b.newObject(name, d);
+        throw d instanceof ID ? unsupported(`An object with data of type ${ID_TYPES[d.kind]}`, 'Use a mesh, curve, armature, camera or light, or None for an empty.') : new BpyError('TypeError', `BlendDataObjects.new(): error with argument 2, "object_data" -  Function.object_data expected a ID type, not ${pyType(d)}`);
       }
       case 'meshes':
         return b.newMesh(name);
+      case 'armatures':
+        return b.newArmature(name);
       case 'curves': {
         const type = enumOf(a[1], ['CURVE', 'SURFACE', 'FONT'], 'type');
         if (type === 'SURFACE') throw unsupported("bpy.data.curves.new(type='SURFACE')", "Use type='CURVE', or build the surface as a mesh.");
@@ -396,7 +511,7 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
     const index = i === undefined || i === null ? 0 : int(i, 'index');
     let c = curves.find((x) => x.path === path && x.index === index);
     if (!c && make) {
-      keyedPath(path, index, 'fcurves.new()');
+      checkPath(path, 'fcurves.new()');
       curves.push((c = { path, index, keys: [] }));
     }
     return c ? s.ref(c, 'FCurve') : null;
@@ -426,26 +541,15 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
         data: {
           get: (o) => s.id(o.data),
           set: (o, v, p) => {
-            if ((o.type === 'MESH' && v instanceof Mesh) || (o.type === 'CAMERA' && v instanceof Camera) || (o.type === 'LIGHT' && v instanceof Light)) o.data = v;
+            if (o.data instanceof Armature && v instanceof Armature) {
+              o.data = v;
+              o.pose = [];
+            } else if ((o.type === 'MESH' && v instanceof Mesh) || (o.type === 'CAMERA' && v instanceof Camera) || (o.type === 'LIGHT' && v instanceof Light)) o.data = v;
             else throw o.data ? new BpyError('TypeError', `${p.what} expected a ${ID_TYPES[o.data.kind]} type, not ${pyType(v)}`) : unsupported('Giving data to an empty', 'Make the object with its data: bpy.data.objects.new(name, data).');
           }
         },
-        location: vector('location'),
-        scale: vector('scale'),
+        ...placed,
         delta_location: vector('deltaLocation'),
-        rotation_euler: {
-          get: (o, p) => s.math('Euler', o.rotationEuler, [p.ref, p.name], o.rotationMode.length === 3 ? o.rotationMode : 'XYZ'),
-          set: (o, v) => (o.rotationEuler = vec3(v, ASSIGN))
-        },
-        rotation_quaternion: {
-          get: (o, p) => s.math('Quaternion', o.rotationQuaternion, [p.ref, p.name]),
-          set: (o, v) => (o.rotationQuaternion = vec4(v, ASSIGN))
-        },
-        rotation_axis_angle: {
-          get: (o, p) => s.math('Array', o.rotationAxisAngle, [p.ref, p.name]),
-          set: (o, v) => (o.rotationAxisAngle = vec4(v, ASSIGN))
-        },
-        rotation_mode: choice('rotationMode', ['QUATERNION', 'XYZ', 'XZY', 'YXZ', 'YZX', 'ZXY', 'ZYX', 'AXIS_ANGLE']),
         dimensions: {
           get: (o, p) => s.math('Vector', boundsSize(o).map((x, i) => f32(x * Math.abs(at(o.scale, i)))), [p.ref, p.name]),
           set: (o, v) => {
@@ -460,9 +564,19 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
           set: (o, v, p) => {
             const parent = pointer(v, Obj, 'Object', p.what);
             for (let x = parent; x; x = x.parent) if (x === o) throw new BpyError('RuntimeError', `Loop in parents`);
-            o.parent = parent;
+            o.setParent(parent);
           }
         },
+        parent_type: {
+          get: (o) => o.parentType,
+          set: (o, v) => {
+            const kind = enumOf(v, o.parent?.data instanceof Armature ? ['OBJECT', 'ARMATURE', 'BONE'] : ['OBJECT'], ASSIGN);
+            if (kind === 'ARMATURE') throw unsupported("parent_type = 'ARMATURE'", "Leave it 'OBJECT' and give the mesh an Armature modifier: m = obj.modifiers.new('Armature', 'ARMATURE'); m.object = rig.");
+            o.parentType = kind === 'BONE' ? 'BONE' : 'OBJECT';
+          }
+        },
+        parent_bone: { get: (o) => o.parentBone, set: (o, v, p) => (o.parentBone = str(v, p.what)) },
+        pose: { get: (o) => (o.data instanceof Armature ? s.ref(o, 'Pose') : null) },
         matrix_world: matrixProp((o) => o.matrixWorld, (o, m) => (o.matrixWorld = m)),
         matrix_basis: matrixProp((o) => o.matrixBasis, (o, m) => (o.matrixBasis = m)),
         matrix_local: matrixProp(
@@ -474,6 +588,8 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
         hide_viewport: flag('hideViewport'),
         hide_render: flag('hideRender'),
         display_type: choice('displayType', ['BOUNDS', 'WIRE', 'SOLID', 'TEXTURED']),
+        show_in_front: fixed(false, bool),
+        show_name: fixed(false, bool),
         empty_display_type: choice('emptyDisplayType', EMPTY_TYPES),
         empty_display_size: float('emptyDisplaySize', 1e-4, 1000),
         active_material_index: {
@@ -491,7 +607,7 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
         },
         children: { get: (o) => s.blend.objects.filter((c) => c.parent === o).map((c) => s.id(c)) },
         users_collection: { get: (o) => s.blend.usersCollection(o).map((c) => s.id(c)) },
-        mode: { get: (o) => (o === s.blend.viewLayer.active ? s.blend.mode : 'OBJECT') }
+        mode: { get: (o) => o.mode }
       },
       methods: {
         ...customProps,
@@ -502,28 +618,8 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
         animation_data_clear: (o) => {
           o.animation = null;
         },
-        keyframe_insert: (o, a, kw) => {
-          const { path, values, items, frame } = keyArgs(o, a, kw, 'bpy_struct.keyframe_insert()');
-          const curves = ensureCurves(s.blend, o);
-          for (const index of items) {
-            let curve = curves.find((c) => c.path === path && c.index === index);
-            if (!curve) curves.push((curve = { path, index, keys: [] }));
-            insertKey(curve, frame, at(values, index));
-          }
-          return true;
-        },
-        keyframe_delete: (o, a, kw) => {
-          const { path, items, frame } = keyArgs(o, a, kw, 'bpy_struct.keyframe_delete()');
-          const slot = slotOf(o);
-          let found = false;
-          for (const c of curvesOf(o)) if (c.path === path && items.includes(c.index)) {
-            const left = c.keys.filter((k) => Math.abs(k.frame - frame) >= 0.01);
-            found ||= left.length < c.keys.length;
-            c.keys = left;
-          }
-          if (slot?.curves) slot.curves = slot.curves.filter((c) => c.keys.length || c.path !== path);
-          return found;
-        },
+        keyframe_insert: (o, a, kw) => insertKeys(o, a, kw),
+        keyframe_delete: (o, a, kw) => deleteKeys(o, a, kw),
         select_set: (o, a, kw) => s.blend.select(o, bool(a[0] ?? kw.state, 'state')),
         select_get: (o) => s.blend.inViewLayer(o) && s.blend.viewLayer.selected.has(o),
         hide_set: (o, a, kw) => {
@@ -551,6 +647,38 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
         to_mesh_clear: nothing
       },
       lists: {
+        vertex_groups: (o) => {
+          const me = o.data instanceof Mesh ? o.data : undefined;
+          const groups = me?.data.groups ?? [];
+          const ref = (g: VertexGroup | undefined) => (me && g ? s.ref(me, 'VertexGroup', g.id) : null);
+          const active = () => groups.findIndex((g) => g.id === me?.data.activeGroup);
+          return objects(groups, ref, (g) => g.name, {
+            new: (a) => {
+              if (!me) throw new BpyError('RuntimeError', `Error: VertexGroups.new() is not supported for '${o.data ? ID_TYPES[o.data.kind] : 'Empty'}' objects`);
+              const name = typeof a[0] === 'string' ? cut(a[0], 63) : '';
+              const g = me.data.addGroup(numbered(name || 'Group', (n) => groups.some((x) => x.name === n)));
+              me.data.activeGroup = g.id;
+              return ref(g);
+            },
+            remove: (a, raw) => {
+              const r = refOf(raw[0]);
+              if (r?.t !== 'VertexGroup') throw new BpyError('TypeError', `VertexGroups.remove(): error with argument 1, "group" -  Function.group expected a VertexGroup type, not ${pyType(a[0])}`);
+              if (!me || a[0] !== me) throw new BpyError('RuntimeError', `Error: VertexGroup not in object '${o.name}'`);
+              const i = groups.indexOf(groupAt(me, r.i ?? 0));
+              groups.splice(i, 1);
+              if (active() < 0) me.data.activeGroup = groups[Math.max(0, i - 1)]?.id ?? 0;
+            },
+            clear: () => {
+              if (me) me.data.groups = [];
+            },
+            active: () => ref(groups[active()]),
+            active_index: active,
+            set: (a, raw) => {
+              const i = a[0] === 'active' ? groups.findIndex((g) => g.id === refOf(raw[1])?.i) : int(a[1], 'active_index');
+              if (me && groups[i]) me.data.activeGroup = groups[i].id;
+            }
+          });
+        },
         material_slots: (o) => places(o.slotCount, o, 'MaterialSlot', { key: (i) => o.slotMaterialAt(i)?.name ?? '' }),
         modifiers: (o) => {
           const ref = (m: Modifier) => s.ref(m, modifierClass(m.type));
@@ -628,7 +756,7 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
           elements(o, 'vertices', o.data.vertCount, 'MeshVertex', {
             add: (a) => {
               for (let i = int(a[0], 'count'); i > 0; i--) o.data.co.push(0, 0, 0);
-              o.data.fitColors();
+              o.data.fitAttributes();
             }
           }),
         edges: (o) =>
@@ -721,8 +849,203 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
         normal: { get: (o, p) => s.math('Vector', s.normalsOf(o.data, 'vertexNormals')[p.i] ?? [0, 0, 0]) },
         select: selected('vert'),
         hide: onlyAs('hide', false, 'Delete the elements instead (bmesh.ops.delete).')
+      },
+      lists: { groups: (o, p) => objects(o.data.groups.filter((g) => at(g.w, p.i) >= 0), (g) => s.ref(o, 'VertexGroupElement', p.i, g.id), undefined, {}) }
+    } satisfies Struct<Mesh>,
+
+    VertexGroupElement: {
+      props: {
+        group: { get: (o, p) => o.data.groups.indexOf(groupAt(o, p.j)) },
+        weight: {
+          get: (o, p) => at(groupAt(o, p.j).w, p.i),
+          set: (o, v, p) => (groupAt(o, p.j).w[p.i] = weightOf(num(v, p.what)))
+        }
       }
     } satisfies Struct<Mesh>,
+
+    VertexGroup: {
+      props: {
+        name: {
+          get: (o, p) => groupAt(o, p.i).name,
+          set: (o, v, p) => {
+            const g = groupAt(o, p.i);
+            g.name = numbered(cut(str(v, p.what), 63), (n) => o.data.groups.some((x) => x !== g && x.name === n));
+          }
+        },
+        index: { get: (o, p) => o.data.groups.indexOf(groupAt(o, p.i)) },
+        lock_weight: fixed(false, bool)
+      },
+      methods: {
+        weight: (o, a, kw, p) => {
+          const w = groupAt(o, p.i).w[int(a[0] ?? kw.index, 'index')] ?? -1;
+          if (w < 0) throw new BpyError('RuntimeError', 'Error: Vertex not in group');
+          return w;
+        },
+        add: (o, a, kw, p) => {
+          const { w } = groupAt(o, p.i);
+          const [index = kw.index, weight = kw.weight, type = kw.type] = a;
+          const fn = 'VertexGroup.add()';
+          const vertices = indices(index, fn);
+          for (const [name, v] of [['weight', weight], ['type', type]] as const) if (v === undefined) throw new BpyError('TypeError', `${fn}: required parameter "${name}" not specified`);
+          const how = enumOf(type, ['REPLACE', 'ADD', 'SUBTRACT'], `${fn}: error with argument 3, "type" - `);
+          const n = weightOf(num(weight, `${fn}: error with argument 2, "weight" -  Function.weight`));
+          for (const v of vertices) {
+            const was = w[v];
+            // A vertex that is not there is passed over, and one not in the group has nothing taken from it
+            if (was === undefined || (was < 0 && how === 'SUBTRACT')) continue;
+            w[v] = how === 'REPLACE' || was < 0 ? n : weightOf(how === 'ADD' ? was + n : was - n);
+          }
+        },
+        remove: (o, a, kw, p) => {
+          const { w } = groupAt(o, p.i);
+          for (const v of indices(a[0] ?? kw.index, 'VertexGroup.remove()')) if (w[v] !== undefined) w[v] = -1;
+        }
+      }
+    } satisfies Struct<Mesh>,
+
+    Armature: {
+      props: {
+        ...idProps,
+        display_type: choice('displayType', ['OCTAHEDRAL', 'STICK', 'BBONE', 'ENVELOPE', 'WIRE']),
+        pose_position: choice('posePosition', ['POSE', 'REST']),
+        is_editmode: { get: (o) => o.editBones !== null },
+        show_names: fixed(false, bool),
+        show_axes: fixed(false, bool)
+      },
+      methods: {
+        ...customProps,
+        copy: (o) => s.id(copyInto(o, s.blend.newArmature(o.name))),
+        transform: (o, a, kw) => {
+          const m = matrix(a[0] ?? kw.matrix, 'matrix');
+          for (const b of o.editBones ?? o.bones) moveBone(b, m, true, true);
+        }
+      },
+      lists: {
+        bones: (o) => boneList(o, 'Bone'),
+        edit_bones: (o) =>
+          boneList(o, 'EditBone', {
+            new: (a) => {
+              const name = str(a[0], 'name');
+              const bones = o.editBones;
+              if (!bones) throw new BpyError('RuntimeError', `Error: Armature '${o.name}' not in edit mode, cannot add an editbone`);
+              const bone = newBone(++o.last, numbered(cut(name, 63) || 'Bone', (n) => bones.some((b) => b.name === n)));
+              bones.push(bone);
+              return s.ref(o, 'EditBone', bone.id);
+            },
+            remove: (a, raw) => {
+              const bone = boneArg(a[0], raw[0], o.editBones ?? [], 'EditBone', 'ArmatureEditBones.remove(): error with argument 1, "bone" -  Function.bone');
+              if (o.editBones) o.editBones = removeBone(o.editBones, bone);
+              if (o.active === bone.id) o.active = 0;
+            }
+          })
+      }
+    } satisfies Struct<Armature>,
+
+    EditBone: {
+      props: {
+        ...boneProps('EditBone'),
+        head: { get: (o, p) => s.math('Vector', boneAt(o, p).head, [p.ref, p.name]), set: (o, v, p) => setHead(o.editBones ?? [], boneAt(o, p), vec3(v, ASSIGN)) },
+        tail: { get: (o, p) => s.math('Vector', boneAt(o, p).tail, [p.ref, p.name]), set: (o, v, p) => setTail(o.editBones ?? [], boneAt(o, p), vec3(v, ASSIGN)) },
+        roll: { get: (o, p) => boneAt(o, p).roll, set: (o, v, p) => (boneAt(o, p).roll = f32(num(v, p.what))) },
+        length: {
+          get: (o, p) => f32(boneLength(boneAt(o, p))),
+          set: (o, v, p) => {
+            const b = boneAt(o, p);
+            setTail(o.editBones ?? [], b, add(b.head, scale(normalize(sub(b.tail, b.head)), num(v, p.what))));
+          }
+        },
+        center: { get: (o, p) => s.math('Vector', scale(add(boneAt(o, p).head, boneAt(o, p).tail), 0.5).map(f32)) },
+        parent: {
+          get: (o, p) => {
+            const parent = parentOf(o.editBones ?? [], boneAt(o, p));
+            return parent ? s.ref(o, 'EditBone', parent.id) : null;
+          },
+          set: (o, v, p) => {
+            if (v !== null && v !== o) throw new BpyError('TypeError', `${p.what} expected a EditBone type, not ${pyType(v)}`);
+            const bone = boneAt(o, p);
+            setParent(o.editBones ?? [], bone, v === null ? null : boneArg(v, p.raw, o.editBones ?? [], 'EditBone', p.what));
+          }
+        },
+        use_connect: { get: (o, p) => boneAt(o, p).connect, set: (o, v, p) => setConnect(o.editBones ?? [], boneAt(o, p), bool(v, p.what, p.float)) },
+        matrix: { get: (o, p) => s.math('Matrix', rows(restMatrix(boneAt(o, p))), [p.ref, p.name]), set: (o, v, p) => layAlong(boneAt(o, p), matrix(v, p.what)) },
+        select: fixed(false, bool),
+        select_head: fixed(false, bool),
+        select_tail: fixed(false, bool)
+      },
+      methods: {
+        align_roll: (o, a, kw, p) => alignRoll(boneAt(o, p), vec3(a[0] ?? kw.vector, 'EditBone.align_roll(): error with argument 1, "vector" - ')),
+        align_orientation: (o, a, _kw, p) => {
+          if (a[0] !== o) throw new BpyError('TypeError', 'EditBone.align_orientation(): expected another bone of the armature');
+          const like = boneArg(a[0], p.raw, o.editBones ?? [], 'EditBone', 'EditBone.align_orientation():');
+          const b = boneAt(o, p);
+          b.tail = f32v(add(b.head, scale(normalize(sub(like.tail, like.head)), boneLength(b))));
+          b.roll = like.roll;
+        },
+        transform: (o, a, kw, p) => moveBone(boneAt(o, p), matrix(a[0] ?? kw.matrix, 'matrix'), bool(kw.scale ?? a[1] ?? true, 'scale'), bool(kw.roll ?? a[2] ?? true, 'roll')),
+        translate: (o, a, kw, p) => moveBone(boneAt(o, p), translation(vec3(a[0] ?? kw.vec, 'vec')), false, false)
+      }
+    } satisfies Struct<Armature>,
+
+    Bone: {
+      props: {
+        ...boneProps('Bone'),
+        parent: {
+          get: (o, p) => {
+            const parent = parentOf(o.bones, boneAt(o, p));
+            return parent ? s.ref(o, 'Bone', parent.id) : null;
+          }
+        },
+        use_connect: { get: (o, p) => boneAt(o, p).connect },
+        length: { get: (o, p) => f32(boneLength(boneAt(o, p))) },
+        head_local: { get: (o, p) => s.math('Vector', boneAt(o, p).head) },
+        tail_local: { get: (o, p) => s.math('Vector', boneAt(o, p).tail) },
+        matrix_local: { get: (o, p) => s.math('Matrix', rows(restMatrix(boneAt(o, p)))) },
+        // From the end of its parent, along the parent's axes
+        matrix: { get: (o, p) => s.math('Matrix', rows(fromParent(o, boneAt(o, p)), 3)) },
+        head: { get: (o, p) => s.math('Vector', fromEnd(o, boneAt(o, p), 'head').map(f32)) },
+        tail: { get: (o, p) => s.math('Vector', fromEnd(o, boneAt(o, p), 'tail').map(f32)) },
+        center: { get: (o, p) => s.math('Vector', scale(add(fromEnd(o, boneAt(o, p), 'head'), fromEnd(o, boneAt(o, p), 'tail')), 0.5).map(f32)) }
+      }
+    } satisfies Struct<Armature>,
+
+    Pose: {
+      lists: { bones: (o) => objects(armatureOf(o).bones, (b) => s.ref(o, 'PoseBone', b.id), (b) => b.name, {}) }
+    } satisfies Struct<Obj>,
+
+    PoseBone: {
+      props: {
+        ...Object.fromEntries(Object.entries(placed).map(([k, prop]): [string, Prop<Obj>] => [k, ofItem(poseAtRef, prop)])),
+        name: { get: (o, p) => boneAt(armatureOf(o), p).name, set: (o, v, p) => renameBone(s.blend, armatureOf(o), boneAt(armatureOf(o), p), str(v, p.what)) },
+        bone: { get: (o, p) => s.ref(armatureOf(o), 'Bone', p.i) },
+        parent: {
+          get: (o, p) => {
+            const parent = parentOf(armatureOf(o).bones, boneAt(armatureOf(o), p));
+            return parent ? s.ref(o, 'PoseBone', parent.id) : null;
+          }
+        },
+        children: { get: (o, p) => childrenOf(armatureOf(o).bones, boneAt(armatureOf(o), p)).map((b) => s.ref(o, 'PoseBone', b.id)) },
+        matrix: {
+          get: (o, p) => s.math('Matrix', rows(posedAt(o, p)), [p.ref, p.name]),
+          set: (o, v, p) => poseAt(armatureOf(o), o.pose, boneAt(armatureOf(o), p), matrix(v, p.what))
+        },
+        matrix_basis: { get: (o, p) => s.math('Matrix', rows(poseMatrix(poseAtRef(o, p), boneAt(armatureOf(o), p))), [p.ref, p.name]), set: (o, v, p) => placeAt(poseAtRef(o, p), matrix(v, p.what)) },
+        matrix_channel: { get: (o, p) => s.math('Matrix', rows(mul(posedAt(o, p), invert(restMatrix(boneAt(armatureOf(o), p)))))) },
+        head: { get: (o, p) => s.math('Vector', transformPoint(posedAt(o, p), [0, 0, 0]).map(f32)) },
+        tail: { get: (o, p) => s.math('Vector', transformPoint(posedAt(o, p), [0, boneLength(boneAt(armatureOf(o), p)), 0]).map(f32)) },
+        length: { get: (o, p) => f32(boneLength(boneAt(armatureOf(o), p))) },
+        x_axis: { get: (o, p) => s.math('Vector', column(posedAt(o, p), 0).map(f32)) },
+        y_axis: { get: (o, p) => s.math('Vector', column(posedAt(o, p), 1).map(f32)) },
+        z_axis: { get: (o, p) => s.math('Vector', column(posedAt(o, p), 2).map(f32)) },
+        lock_location: fixed([false, false, false], (v) => sequence(v, 3, ASSIGN)),
+        lock_rotation: fixed([false, false, false], (v) => sequence(v, 3, ASSIGN)),
+        lock_scale: fixed([false, false, false], (v) => sequence(v, 3, ASSIGN)),
+        select: fixed(false, bool)
+      },
+      methods: {
+        keyframe_insert: (o, a, kw, p) => insertKeys(o, a, kw, boneAt(armatureOf(o), p).name),
+        keyframe_delete: (o, a, kw, p) => deleteKeys(o, a, kw, boneAt(armatureOf(o), p).name)
+      }
+    } satisfies Struct<Obj>,
 
     MeshEdge: {
       props: {
@@ -1783,6 +2106,30 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
 
 // Blender's data, read and changed ------------------------------------------------------------------------------------
 
+/** One of a matrix's columns */
+const column = (m: Mat4, k: number): Vec3 => [at(m, k), at(m, 4 + k), at(m, 8 + k)];
+/** A bone at rest from its parent's axes */
+function fromParent(o: Armature, b: Bone): Mat4 {
+  const parent = parentOf(o.bones, b);
+  return mul(invert(parent ? restMatrix(parent) : identity()), restMatrix(b));
+}
+/** An end of a bone from the tail of its parent, along the parent's axes */
+function fromEnd(o: Armature, b: Bone, end: 'head' | 'tail'): Vec3 {
+  const parent = parentOf(o.bones, b);
+  return parent ? sub(transformPoint(invert(restMatrix(parent)), b[end]), [0, boneLength(parent), 0]) : b[end];
+}
+/** How much a vertex belongs to a group, as Blender keeps it */
+const weightOf = (x: number): number => f32(Math.min(1, Math.max(0, x)));
+/** The vertices a vertex group's function is given */
+function indices(v: unknown, fn: string): number[] {
+  if (v === undefined) throw new BpyError('TypeError', `${fn}: required parameter "index" not specified`);
+  if (!Array.isArray(v)) throw new BpyError('TypeError', `${fn}: error with argument 1, "index" -  expected a sequence of vertex indices, not ${pyType(v)}`);
+  return v.map((x) => {
+    if (typeof x === 'number' && Number.isInteger(x)) return x;
+    throw new BpyError('TypeError', `${fn}: error with argument 1, "index" -  expected sequence items of type int, not ${pyType(x)}`);
+  });
+}
+
 /** The property of an item an object holds, such as a spline of a curve */
 function ofItem<T, X>(of: (o: T, p: Place) => X | undefined, prop: Prop<X>): Prop<T> {
   return {
@@ -1878,7 +2225,7 @@ function fromPydata(me: MeshData, verts: unknown, edges: unknown, faces: unknown
     })
   );
   if (shadeFlat) me.sharpFace = me.sharpFace.map(() => true);
-  me.fitColors();
+  me.fitAttributes();
   if (fs.length) me.calcEdges();
 }
 
@@ -1908,7 +2255,8 @@ function setSlot(o: Obj, data: Mesh, i: number, m: Material | null): void {
 
 /** The object's bounding box size in its own axes, before scale */
 function boundsSize(o: Obj): number[] {
-  const { co } = o.data instanceof Mesh ? evaluatedMesh(o, o.data) : o.data instanceof Curve ? curveToMesh(o.data) : new MeshData();
+  const { data, pose } = o;
+  const co = data instanceof Mesh ? evaluatedMesh(o, data).co : data instanceof Curve ? curveToMesh(data).co : data instanceof Armature ? data.bones.flatMap((b) => [0, boneLength(b)].flatMap((y) => transformPoint(posedMatrix(data, pose, b), [0, y, 0]))) : [];
   if (!co.length) return [0, 0, 0];
   const min = [Infinity, Infinity, Infinity];
   const max = [-Infinity, -Infinity, -Infinity];

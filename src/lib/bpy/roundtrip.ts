@@ -2,7 +2,8 @@
 // (the evaluated meshes, as every reader of glTF sees them) with what bpy needs to go on in extras
 import type { Session } from './api';
 import type { OpArgs } from './operators';
-import { keepValues } from './animation';
+import { curvesOf, keepValues } from './animation';
+import { settled } from './bones';
 import type { AnimationOptions } from './gltf-animation';
 import { DEFAULT_EXPORT, exportGltf, glb as packGlb, LIGHTING_MODES, type ExportOptions } from './gltf';
 import { readGltf } from './gltfread';
@@ -11,10 +12,12 @@ import { evalNotes } from './eval-notes';
 import { at, cross, dot, transformPoint } from './math';
 import { edgeKey, type MeshData } from './mesh';
 import { evaluatedMesh } from './modifiers';
-import { Mesh, type Obj, unsupported } from './scene';
+import { placeOf } from './placed';
+import { Armature, Mesh, type Modifier, Obj, unsupported } from './scene';
+import { skinBones } from './skin';
 
-/** Blender's exporter arguments that change nothing this bpy writes (animation, skins, UI state...): taken in silence */
-const SILENT = ['check_existing', 'filter_glob', 'ui_tab', 'will_save_settings', 'gltf_export_id', 'export_loglevel', 'use_active_scene', 'export_keep_originals', 'export_copyright', 'export_texture_dir', 'export_image_format', 'export_image_quality', 'export_jpeg_quality', 'export_image_add_compressed_images', 'export_compressed_images_type', 'export_compressed_images_fallback', 'export_unused_images', 'export_unused_textures', 'export_original_specular', 'export_attributes', 'export_shared_accessors', 'export_gpu_instances', 'export_gn_mesh', 'export_pointclouds', 'export_hierarchy_flatten_objs', 'export_hierarchy_full_collections', 'export_optimize_disable_viewport', 'collection_center_mode', 'collection_center_object', 'export_skins', 'export_influence_nb', 'export_all_influences', 'export_morph', 'export_morph_normal', 'export_morph_tangent', 'export_morph_animation', 'export_morph_reset_sk_data', 'export_try_sparse_sk', 'export_try_omit_sparse_sk', 'export_def_bones', 'export_leaf_bone', 'export_hierarchy_flatten_bones', 'export_armature_object_remove', 'export_rest_position_armature', 'export_reset_pose_bones', 'export_anim_single_armature', 'export_optimize_animation_keep_anim_armature', 'export_nla_strips'];
+/** Blender's exporter arguments that change nothing this bpy writes (shape keys, UI state...): taken in silence */
+const SILENT = ['check_existing', 'filter_glob', 'ui_tab', 'will_save_settings', 'gltf_export_id', 'export_loglevel', 'use_active_scene', 'export_keep_originals', 'export_copyright', 'export_texture_dir', 'export_image_format', 'export_image_quality', 'export_jpeg_quality', 'export_image_add_compressed_images', 'export_compressed_images_type', 'export_compressed_images_fallback', 'export_unused_images', 'export_unused_textures', 'export_original_specular', 'export_attributes', 'export_shared_accessors', 'export_gpu_instances', 'export_gn_mesh', 'export_pointclouds', 'export_hierarchy_flatten_objs', 'export_hierarchy_full_collections', 'export_optimize_disable_viewport', 'collection_center_mode', 'collection_center_object', 'export_morph', 'export_morph_normal', 'export_morph_tangent', 'export_morph_animation', 'export_morph_reset_sk_data', 'export_try_sparse_sk', 'export_try_omit_sparse_sk', 'export_nla_strips'];
 
 /** Blender's exporter arguments that would change the file but this bpy does not do: taken, with a line saying so when set */
 const NOTED: [name: string, plain: unknown][] = [
@@ -33,6 +36,12 @@ const NOTED: [name: string, plain: unknown][] = [
   ['export_pointer_animation', false],
   ['use_mesh_edges', false],
   ['use_mesh_vertices', false],
+  ['export_leaf_bone', false],
+  ['export_hierarchy_flatten_bones', false],
+  ['export_armature_object_remove', false],
+  ['export_reset_pose_bones', true],
+  ['export_anim_single_armature', true],
+  ['export_optimize_animation_keep_anim_armature', true],
   ['export_tangents', false],
   ['export_draco_mesh_compression_enable', false],
   ['export_draco_mesh_compression_level', 6],
@@ -64,6 +73,12 @@ function animationOptions(a: OpArgs): AnimationOptions | null {
   return a.bool('export_animations', true) ? options : null;
 }
 
+/** How many bones may move a vertex in the file */
+function influences(a: OpArgs): number {
+  const n = a.int('export_influence_nb', 4, 1);
+  return a.bool('export_all_influences', false) ? Infinity : n;
+}
+
 export function exportOp(s: Session, a: OpArgs): string[] {
   const format = a.enum('export_format', ['GLB', 'GLTF_SEPARATE', 'GLTF_EMBEDDED'], 'GLB');
   let path = a.str('filepath', '');
@@ -89,6 +104,12 @@ export function exportOp(s: Session, a: OpArgs): string[] {
     lighting: a.enum('export_import_convert_lighting_mode', LIGHTING_MODES, DEFAULT_EXPORT.lighting),
     currentFrame: a.bool('export_current_frame', false),
     animation: animationOptions(a),
+    skin: {
+      on: a.bool('export_skins', true),
+      deforming: a.bool('export_def_bones', false),
+      rest: a.bool('export_rest_position_armature', true),
+      most: influences(a)
+    },
     colors: {
       mode: a.enum('export_vertex_color', ['MATERIAL', 'ACTIVE', 'NAME', 'NONE'], 'MATERIAL'),
       name: a.str('export_vertex_color_name', 'Color'),
@@ -107,8 +128,8 @@ export function exportOp(s: Session, a: OpArgs): string[] {
   if (ignored.length) s.messages.push(`Warning: export_scene.gltf ignored ${ignored.join(', ')}; the file is written without them.`);
   // Each object's modifiers are evaluated once, for the file and for the warnings
   const evaluated = new Map<Obj, MeshData>();
-  const evaluate = (o: Obj, me: Mesh): MeshData => {
-    const data = evaluated.get(o) ?? evaluatedMesh(o, me);
+  const evaluate = (o: Obj, me: Mesh, posed = !opt.skin.on): MeshData => {
+    const data = evaluated.get(o) ?? evaluatedMesh(o, me, posed);
     evaluated.set(o, data);
     return data;
   };
@@ -132,8 +153,10 @@ function exportWarnings(s: Session, opt: ExportOptions, evaluate: (o: Obj, me: M
   const names = (os: Obj[]): string => os.slice(0, 5).map((o) => o.name).join(', ') + (os.length > 5 ? ` and ${os.length - 5} more` : '');
   const out: string[] = [];
   if (!objects.length) out.push(`Warning: nothing was exported${opt.useSelection ? ': no object is selected (use_selection=True)' : ''}.`);
-  const modified = meshes.filter((o) => o.modifiers.length);
+  const skinning = (m: Modifier): boolean => opt.skin.on && m.type === 'ARMATURE';
+  const modified = meshes.filter((o) => o.modifiers.some((m) => !skinning(m)));
   if (!opt.applyModifiers && modified.length) out.push(`Warning: the modifiers of ${names(modified)} are not in the file. Pass export_apply=True to export them.`);
+  out.push(...rigWarnings(objects, opt));
   const empty = meshes.filter((o) => o.data instanceof Mesh && !o.data.data.faceCount);
   if (empty.length) out.push(`Warning: ${names(empty)} ${empty.length > 1 ? 'have' : 'has'} no faces.`);
   const bare = opt.materials === 'NONE' ? [] : meshes.filter((o) => o.data instanceof Mesh && o.data.data.faceCount && !o.data.materials.some((m, i) => (o.slotMaterialAt(i) ?? m) !== null));
@@ -163,6 +186,24 @@ function exportWarnings(s: Session, opt: ExportOptions, evaluate: (o: Obj, me: M
   if (shape.inward.length) out.push(`Warning: ${names(shape.inward)}: the faces point inward. bmesh.ops.recalc_face_normals or reverse_faces fixes them.`);
   if (shape.fan.length) out.push(`Warning: ${names(shape.fan)}: edges shared by more than two faces (overlapping or doubled faces).`);
   return out;
+}
+
+/** What of armatures and the meshes they move is not in the file, though it was made */
+function rigWarnings(objects: Obj[], opt: ExportOptions): string[] {
+  if (!opt.skin.on) return [];
+  return objects.flatMap((o) => {
+    const { data } = o;
+    if (data instanceof Armature && opt.skin.rest && !(opt.animation && curvesOf(o).length)) {
+      const posed = data.bones.filter((b) => o.pose.some((p) => p.bone === b.id && placeOf(p).some((x, i) => Math.abs(x - (i % 5 ? 0 : 1)) > 1e-4)));
+      if (posed.length) return [`Warning: the pose of ${o.name} is not in the file, which has the bones at rest: key it (bone.keyframe_insert), or pass export_rest_position_armature=False.`];
+    }
+    if (!(data instanceof Mesh)) return [];
+    const by = o.modifiers.flatMap((m) => (m.type === 'ARMATURE' ? [m.settings.get('object')] : [])).find((x) => x instanceof Obj);
+    if (!by) return [];
+    if (!objects.includes(by)) return [`Warning: ${o.name} is in the file without ${by.name}, which moves it: select both.`];
+    if (by.data instanceof Armature && !skinBones(data.data, by.data).length) return [`Warning: ${by.name} does not move ${o.name}: it has no vertex group with the name of a bone. bpy.ops.object.parent_set(type='ARMATURE_AUTO') makes them.`];
+    return curvesOf(o).length ? [`Warning: the animation of ${o.name} is not in the file: its bones move it. Key ${by.name} instead.`] : [];
+  });
 }
 
 /** How a mesh's faces meet: neighbours facing opposite ways, a closed mesh facing inward, edges of three faces or more */
@@ -228,9 +269,11 @@ export function sceneSummary(s: Session, written: string[]): string {
 export function saveMain(s: Session, path: string): void {
   const glb = path.toLowerCase().endsWith('.glb');
   const base = path.replace(/^.*\//, '').replace(/\.[^.]*$/, '');
+  // Bones being edited are saved as they are now, and go on being edited
+  for (const a of s.blend.armatures) if (a.editBones) a.bones = settled(a.editBones);
   // Saving leaves the objects as the script has them
   const restore = keepValues(s.blend.objects);
-  const out = exportGltf(s.blend, { ...DEFAULT_EXPORT, format: glb ? 'GLB' : 'GLTF_SEPARATE', applyModifiers: true, cameras: true, lights: true, extras: true, currentFrame: true }, `${base}.bin`);
+  const out = exportGltf(s.blend, { ...DEFAULT_EXPORT, format: glb ? 'GLB' : 'GLTF_SEPARATE', applyModifiers: true, cameras: true, lights: true, extras: true, currentFrame: true, skin: { ...DEFAULT_EXPORT.skin, rest: false } }, `${base}.bin`);
   restore();
   const files = new Map(out.map((f) => [f.suffix ? `/${base}${f.suffix}` : '/main', f.bytes]));
   const file = readGltf('/main', files);

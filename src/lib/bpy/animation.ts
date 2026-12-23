@@ -1,40 +1,76 @@
-// Object animation: keys on F-curves, held by an Action's slot, and the values they give at a frame. Blender's keys
+// Animation of objects and of the bones they pose: keys on F-curves, held by an Action's slot, and the values they give at a frame. Blender's keys
 // have automatic handles, which make each piece between two keys a cubic with a slope at each end
+import { poseOf } from './bones';
 import { at, f32 } from './math';
-import { BpyError, unsupported, type Action, type ActionSlot, type Blend, type FCurve, type Interpolation, type Key, type Obj } from './scene';
+import type { Placed } from './placed';
+import { Armature, BpyError, unsupported, type Action, type ActionSlot, type Blend, type FCurve, type Interpolation, type Key, type Obj } from './scene';
 import { blenderHas } from './rna';
 
-/** The properties of an object that take keys, as numbers */
-const KEYED: Record<string, { get: (o: Obj) => number[]; set: (o: Obj, i: number, v: number) => void } | undefined> = {
+/** A property that takes keys, as numbers */
+interface Keyed<T> {
+  get(o: T): number[];
+  set(o: T, i: number, v: number): void;
+}
+/** What of a place takes keys: an object's own, or that of a bone it poses */
+const PLACE: Record<string, Keyed<Placed> | undefined> = {
   location: { get: (o) => o.location, set: (o, i, v) => (o.location[i] = v) },
   rotation_euler: { get: (o) => o.rotationEuler, set: (o, i, v) => (o.rotationEuler[i] = v) },
   rotation_quaternion: { get: (o) => o.rotationQuaternion, set: (o, i, v) => (o.rotationQuaternion[i] = v) },
   rotation_axis_angle: { get: (o) => o.rotationAxisAngle, set: (o, i, v) => (o.rotationAxisAngle[i] = v) },
-  scale: { get: (o) => o.scale, set: (o, i, v) => (o.scale[i] = v) },
+  scale: { get: (o) => o.scale, set: (o, i, v) => (o.scale[i] = v) }
+};
+const KEYED: Record<string, Keyed<Obj> | undefined> = {
+  ...PLACE,
   delta_location: { get: (o) => o.deltaLocation, set: (o, i, v) => (o.deltaLocation[i] = v) },
   hide_viewport: { get: (o) => [Number(o.hideViewport)], set: (o, _i, v) => (o.hideViewport = v >= 0.5) },
   hide_render: { get: (o) => [Number(o.hideRender)], set: (o, _i, v) => (o.hideRender = v >= 0.5) }
 };
 const NOT_ANIMATABLE = new Set(['name', 'name_full', 'type', 'data', 'parent', 'children', 'dimensions', 'matrix_world', 'matrix_basis', 'matrix_local', 'matrix_parent_inverse', 'active_material', 'animation_data', 'users', 'mode']);
 
-/** The property a data path names, and which of its numbers index asks for: all when it is -1 */
-export function keyedPath(path: string, index: number, fn: string): { get: (o: Obj) => number[]; items: (o: Obj) => number[] } {
-  const prop = KEYED[path];
-  if (!prop) {
-    const [, base = ''] = /^(\w+)(?:\.\w+|\[\d+\])$/.exec(path) ?? [];
-    if (KEYED[base]) throw new BpyError('ValueError', `${fn} path includes index, must be a separate argument`);
-    if (NOT_ANIMATABLE.has(path)) throw new BpyError('TypeError', `${fn} property "${path}" not animatable`);
-    if (blenderHas('Object', /^\w*/.exec(path)?.[0] ?? '')) throw unsupported(`Keying ${path}`, `Key ${Object.keys(KEYED).join(', ')}.`);
+/** The path of a bone's property from the object that poses it */
+export const bonePath = (bone: string, prop: string): string => `pose.bones["${bone.replace(/["\\]/g, '\\$&')}"].${prop}`;
+/** The property a path ends in, and the bone whose it is, when it is one's */
+export function partsOf(path: string): { bone?: string; prop: string } {
+  const [, bone, prop = path] = /^pose\.bones\["((?:[^"\\]|\\.)*)"\]\.(.+)$/.exec(path) ?? [];
+  return { bone: bone?.replace(/\\(.)/g, '$1'), prop };
+}
+
+/** A keyed property of one object */
+interface Held {
+  get(): number[];
+  set(i: number, v: number): void;
+}
+/** What a path names on an object: nothing where it has not such a bone */
+function held(o: Obj, path: string): Held | undefined {
+  const of = <T>(x: T, prop: Keyed<T> | undefined): Held | undefined => prop && { get: () => prop.get(x), set: (i, v) => prop.set(x, i, v) };
+  const { bone, prop } = partsOf(path);
+  if (bone === undefined) return of(o, KEYED[prop]);
+  const b = o.data instanceof Armature ? o.data.bones.find((x) => x.name === bone) : undefined;
+  return b && of(poseOf(o.pose, b.id), PLACE[prop]);
+}
+
+/** Fails for a path that names nothing that takes keys. A property of a bone may be named beside it (within) */
+export function checkPath(path: string, fn: string, within?: string): void {
+  const { bone = within, prop } = partsOf(path);
+  const known = bone === undefined ? KEYED : PLACE;
+  if (!known[prop]) {
+    const [, base = ''] = /^(\w+)(?:\.\w+|\[\d+\])$/.exec(prop) ?? [];
+    if (known[base]) throw new BpyError('ValueError', `${fn} path includes index, must be a separate argument`);
+    if (NOT_ANIMATABLE.has(prop)) throw new BpyError('TypeError', `${fn} property "${path}" not animatable`);
+    if (blenderHas(bone === undefined ? 'Object' : 'PoseBone', /^\w*/.exec(prop)?.[0] ?? '')) throw unsupported(`Keying ${path}`, `Key ${Object.keys(known).join(', ')}.`);
     throw new BpyError('TypeError', `${fn} property "${path}" not found`);
   }
-  return {
-    get: prop.get,
-    items: (o) => {
-      const n = prop.get(o).length;
-      if (n > 1 && index >= n) throw new BpyError('TypeError', `${fn} index out of range "${path}", given ${index}, array length is ${n}`);
-      return index < 0 || n === 1 ? Array.from({ length: n }, (_, i) => i) : [index];
-    }
-  };
+}
+
+/** What a path names on an object, or on a bone it poses (within): its whole path, its numbers, and which of them index asks for, all when it is -1 */
+export function keyedPath(o: Obj, path: string, index: number, fn: string, within?: string): { path: string; values: number[]; items: number[] } {
+  checkPath(path, fn, within);
+  const whole = within === undefined ? path : bonePath(within, path);
+  const values = held(o, whole)?.get();
+  if (!values) throw new BpyError('TypeError', `${fn} property "${path}" not found`);
+  const n = values.length;
+  if (n > 1 && index >= n) throw new BpyError('TypeError', `${fn} index out of range "${path}", given ${index}, array length is ${n}`);
+  return { path: whole, values, items: index < 0 || n === 1 ? values.map((_, i) => i) : [index] };
 }
 
 /** The slot an object's animation runs from */
@@ -170,17 +206,20 @@ function keysSampler(curve: FCurve): (frame: number) => number {
 
 /** What sets every animated object to a frame */
 export function animator(objects: Obj[]): (frame: number) => void {
-  const runs = objects.flatMap((o) => curvesOf(o).filter((c) => c.keys.length).map((c) => ({ o, i: c.index, set: KEYED[c.path]?.set, value: sampler(c) })));
+  const runs = objects.flatMap((o) => curvesOf(o).filter((c) => c.keys.length).map((c) => ({ i: c.index, of: held(o, c.path), value: sampler(c) })));
   return (frame) => {
-    for (const { o, i, set, value } of runs) set?.(o, i, f32(value(frame)));
+    for (const { i, of, value } of runs) of?.set(i, f32(value(frame)));
   };
 }
 
 /** Keeps what the animated objects hold now, and gives what puts it back */
 export function keepValues(objects: Obj[]): () => void {
-  const kept = objects.filter((o) => curvesOf(o).length).flatMap((o) => Object.values(KEYED).map((p) => ({ o, p, v: [...(p?.get(o) ?? [])] })));
+  const animated = objects.filter((o) => curvesOf(o).length);
+  const kept = animated.flatMap((o) => Object.values(KEYED).map((p) => ({ o, p, v: [...(p?.get(o) ?? [])] })));
+  const poses = animated.map((o) => ({ o, pose: structuredClone(o.pose) }));
   return () => {
     for (const { o, p, v } of kept) v.forEach((x, i) => p?.set(o, i, x));
+    for (const { o, pose } of poses) o.pose = pose;
   };
 }
 

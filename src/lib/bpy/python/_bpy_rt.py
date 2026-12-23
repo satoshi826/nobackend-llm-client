@@ -285,7 +285,7 @@ class ID(bpy_struct):
 
 class Object(ID):
     __slots__ = ()
-    _colls = ("modifiers", "material_slots")
+    _colls = ("modifiers", "material_slots", "vertex_groups")
     _methods = ("select_set", "select_get", "hide_set", "hide_get", "visible_get", "copy", "evaluated_get", "to_mesh", "to_mesh_clear", "animation_data_create", "animation_data_clear", "keyframe_insert", "keyframe_delete")
 
     @property
@@ -432,6 +432,41 @@ class Spline(bpy_struct):
     _colls = ("bezier_points", "points")
 
 
+class Armature(ID):
+    __slots__ = ()
+    _colls = ("bones", "edit_bones")
+    _methods = ("copy", "transform")
+
+
+class Bone(bpy_struct):
+    __slots__ = ()
+
+
+class EditBone(bpy_struct):
+    __slots__ = ()
+    _methods = ("align_roll", "align_orientation", "transform", "translate")
+
+
+class Pose(bpy_struct):
+    __slots__ = ()
+    _colls = ("bones",)
+
+
+class PoseBone(bpy_struct):
+    __slots__ = ()
+    _methods = ("keyframe_insert", "keyframe_delete")
+
+
+class VertexGroup(bpy_struct):
+    __slots__ = ()
+    _methods = ("add", "remove", "weight")
+
+
+class MeshVertex(bpy_struct):
+    __slots__ = ()
+    _colls = ("groups",)
+
+
 class Material(ID):
     __slots__ = ()
 
@@ -524,7 +559,7 @@ _ARGS = {
     "insert": ("frame", "value", "options", "keyframe_type"),
     "ensure": ("data_path", "index", "group_name"),
     "add": ("count",),
-    "remove": ("object", "do_unlink", "do_id_user", "do_ui_user"),
+    "remove": {"": ("object", "do_unlink", "do_id_user", "do_ui_user"), "edit_bones": ("bone",), "vertex_groups": ("group",)},
     "new_from_object": ("object", "preserve_all_data_layers", "depsgraph"),
     "move": ("from_index", "to_index"),
     "link": ("object",),
@@ -604,9 +639,11 @@ class bpy_prop_collection:
             _OPS.add(known)
         spec = _ARGS.get(op)
         if isinstance(spec, dict):
-            spec = spec.get(self._name, ("name",))
+            spec = spec.get(self._name) or spec.get("", ("name",))
 
         def f(*args, **kw):
+            if args and (self._name, op) == ("vertex_groups", "new"):
+                raise TypeError('VertexGroups.new(): required parameter "name" to be a keyword argument!')
             args = list(args)
             if kw:
                 names = list(spec or ())
@@ -649,11 +686,11 @@ class _LayerObjects(bpy_prop_collection):
             object.__setattr__(self, name, value)
 
 
-class _ColorAttributes(bpy_prop_collection):
-    """The color attributes, with the active one and the one renders show"""
+class _WithActive(bpy_prop_collection):
+    """Bones or vertex groups, with the active one"""
 
     __slots__ = ()
-    _OWN = ("active_color", "active_color_index", "active_color_name", "render_color_index", "default_color_name")
+    _OWN = ("active", "active_index")
 
     def __getattr__(self, name):
         return self._op(name) if name in self._OWN else bpy_prop_collection.__getattr__(self, name)
@@ -663,6 +700,13 @@ class _ColorAttributes(bpy_prop_collection):
             self._op("set", name, value)
         else:
             object.__setattr__(self, name, value)
+
+
+class _ColorAttributes(_WithActive):
+    """The color attributes, with the active one and the one renders show"""
+
+    __slots__ = ()
+    _OWN = ("active_color", "active_color_index", "active_color_name", "render_color_index", "default_color_name")
 
 
 class _FCurves(bpy_prop_collection):
@@ -682,6 +726,13 @@ TYPES = {
     "Object": Object,
     "Mesh": Mesh,
     "Curve": Curve,
+    "Armature": Armature,
+    "Bone": Bone,
+    "EditBone": EditBone,
+    "Pose": Pose,
+    "PoseBone": PoseBone,
+    "VertexGroup": VertexGroup,
+    "MeshVertex": MeshVertex,
     "Action": Action,
     "ActionLayer": ActionLayer,
     "ActionKeyframeStrip": ActionKeyframeStrip,
@@ -703,8 +754,8 @@ TYPES = {
     "MeshUVLoopLayer": MeshUVLoopLayer,
     "MeshPolygon": MeshPolygon,
 }
-COLLS = {("ViewLayer", "objects"): _LayerObjects, ("Mesh", "color_attributes"): _ColorAttributes, ("ActionChannelbag", "fcurves"): _FCurves}
-KINDS = {"Object": "objects", "Mesh": "meshes", "Curve": "curves", "Action": "actions", "Image": "images", "Material": "materials", "Camera": "cameras", "Light": "lights", "World": "worlds", "Collection": "collections", "Scene": "scenes"}
+COLLS = {("ViewLayer", "objects"): _LayerObjects, ("Mesh", "color_attributes"): _ColorAttributes, ("ActionChannelbag", "fcurves"): _FCurves, ("Object", "vertex_groups"): _WithActive, ("Armature", "bones"): _WithActive, ("Armature", "edit_bones"): _WithActive}
+KINDS = {"Object": "objects", "Mesh": "meshes", "Curve": "curves", "Armature": "armatures", "Action": "actions", "Image": "images", "Material": "materials", "Camera": "cameras", "Light": "lights", "World": "worlds", "Collection": "collections", "Scene": "scenes"}
 
 
 def ensure_dir_of(path):

@@ -13,19 +13,19 @@ TYPES = """ID Object Mesh Material Curve TextCurve Camera Light PointLight SunLi
 Image PackedFile ColorManagedInputColorspaceSettings
 Action AnimData ActionSlot ActionLayer ActionStrip ActionKeyframeStrip ActionChannelbag ActionSlots ActionLayers
 ActionStrips ActionChannelbags ActionChannelbagFCurves FCurve FCurveKeyframePoints FCurveModifiers FModifier FModifierCycles Keyframe Preferences PreferencesEdit
-ActionGroup Armature Lattice MetaBall VectorFont NodeTree
+ActionGroup Armature Bone EditBone Pose PoseBone ArmatureBones ArmatureEditBones Lattice MetaBall VectorFont NodeTree
 MaterialSlot MeshVertex MeshEdge MeshPolygon MeshLoop MeshUVLoopLayer MeshUVLoop MeshLoopTriangle Attribute
-ByteColorAttribute FloatColorAttribute FloatColorAttributeValue ByteColorAttributeValue VertexGroup
+ByteColorAttribute FloatColorAttribute FloatColorAttributeValue ByteColorAttributeValue VertexGroup VertexGroupElement
 ShaderNodeTree Node NodeInternal ShaderNode NodeSocket NodeLink ColorRamp ColorRampElement
 Spline BezierSplinePoint SplinePoint RenderSettings UnitSettings View3DCursor ViewLayer Depsgraph Modifier
 BlendData Context
 BlendDataObjects BlendDataMeshes BlendDataCurves BlendDataMaterials BlendDataCameras BlendDataLights BlendDataWorlds
-BlendDataCollections BlendDataScenes BlendDataImages BlendDataActions
+BlendDataCollections BlendDataScenes BlendDataImages BlendDataActions BlendDataArmatures
 MeshVertices MeshEdges MeshPolygons MeshLoops UVLoopLayers IDMaterials ObjectModifiers AttributeGroupMesh VertexGroups
 CollectionObjects CollectionChildren SceneObjects LayerObjects Nodes NodeLinks ColorRampElements CurveSplines
 SplineBezierPoints SplinePoints""".split()
 # The modules of operators a script that makes things calls: a wrong name in the others is said to be unsupported
-OPS = "armature curve export_scene font import_scene material mball mesh object transform uv wm".split()
+OPS = "armature curve export_scene font import_scene material mball mesh object pose transform uv wm".split()
 
 
 def own(cls):

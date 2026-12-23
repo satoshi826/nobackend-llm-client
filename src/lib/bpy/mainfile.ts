@@ -8,7 +8,7 @@ import { f32v, mul, type Mat4 } from './math';
 import { MeshData } from './mesh';
 import { deflate, inflate } from './png';
 import { fromBase64, toBase64 } from './values';
-import { Action, Blend, BpyError, Camera, Collection, Curve, ID, Image, Light, Material, Mesh, Obj, Scene, ShaderNode, World, type IdKind } from './scene';
+import { Action, Blend, BpyError, Camera, Collection, Curve, ID, Image, Light, Material, Mesh, Obj, Scene, ShaderNode, TextCurve, World, type IdKind } from './scene';
 
 export const MAINFILE_VERSION = 1;
 const KINDS: IdKind[] = ['images', 'meshes', 'curves', 'materials', 'cameras', 'lights', 'worlds', 'actions', 'collections', 'objects', 'scenes'];
@@ -171,7 +171,7 @@ function restore(blend: Blend, data: Json): void {
       let id: ID;
       if (kind === 'images') id = new Image();
       else if (kind === 'meshes') id = new Mesh();
-      else if (kind === 'curves') id = new Curve();
+      else if (kind === 'curves') id = j.body === undefined ? new Curve() : new TextCurve();
       else if (kind === 'materials') id = new Material();
       else if (kind === 'cameras') id = new Camera();
       else if (kind === 'lights') id = new Light(j.type === 'SUN' ? 'SUN' : j.type === 'SPOT' ? 'SPOT' : j.type === 'AREA' ? 'AREA' : 'POINT');

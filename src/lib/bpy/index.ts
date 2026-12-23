@@ -3,6 +3,7 @@
 import { Session } from './api';
 import { isManifoldLib, setManifold, type ManifoldLib } from './mod-boolean';
 import { setZlib, type ZlibHost } from './png';
+import { setFont } from './text';
 import rt from './python/_bpy_rt.py?raw';
 import mathutils from './python/mathutils/__init__.py?raw';
 import mathutilsVector from './python/mathutils/_vector.py?raw';
@@ -63,12 +64,18 @@ const FILES: [string, string][] = [
 export { isManifoldLib };
 export type { ManifoldLib };
 
-/**
- * Installs the modules and a fresh session (Blender's startup scene); returns the session. Manifold (manifold-3d's
- * module, set up) is what the Boolean modifier runs on: without it a Boolean fails, saying so
- */
-export function installBpy(py: PyodideLike, manifold?: ManifoldLib): Session {
+/** What the host loads for bpy. Without one, what needs it fails, saying so */
+export interface BpyParts {
+  /** manifold-3d's module, set up: the Boolean modifier runs on it */
+  manifold?: ManifoldLib;
+  /** The letters of text objects (src/lib/sandbox/bpy-letters.json) */
+  font?: string;
+}
+
+/** Installs the modules and a fresh session (Blender's startup scene); returns the session */
+export function installBpy(py: PyodideLike, { manifold, font }: BpyParts): Session {
   if (manifold) setManifold(manifold);
+  setFont(font);
   setZlib(py);
   const session = new Session();
   py.registerJsModule('_bpy_core', { call: (name: string, payload: string) => session.call(name, payload), take_files: () => session.takeFiles() });

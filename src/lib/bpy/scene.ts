@@ -68,7 +68,7 @@ export interface Spline {
 export const newBezierPoint = (): BezierPoint => ({ co: [0, 0, 0], handleLeft: [0, 0, 0], handleRight: [0, 0, 0], handleLeftType: 'FREE', handleRightType: 'FREE', radius: 1, tilt: 0 });
 export const newSplinePoint = (): SplinePoint => ({ co: [0, 0, 0, 0], radius: 1, tilt: 0, weight: 0 });
 
-/** Curve data (bpy.data.curves of type 'CURVE'): splines, made into a mesh by a round bevel (curve-mesh.ts) */
+/** Curve data (bpy.data.curves of type 'CURVE'): splines, made into a mesh by a round bevel (curve-mesh.ts) or, in 2D, by filling them (outline.ts) */
 export class Curve extends ID {
   readonly kind = 'curves';
   dimensions: '2D' | '3D' = '2D';
@@ -77,8 +77,37 @@ export class Curve extends ID {
   useFillCaps = false;
   resolutionU = 12;
   extrude = 0;
+  offset = 0;
+  /** Which sides are filled (2D), or bevelled without the half behind them (3D) */
+  fillFront = false;
+  fillBack = false;
   splines: Spline[] = [];
   materials: (Material | null)[] = [];
+
+  get fillMode(): FillMode {
+    if (this.fillFront && this.fillBack) return this.dimensions === '2D' ? 'BOTH' : 'HALF';
+    return this.fillFront ? 'FRONT' : this.fillBack ? 'BACK' : this.dimensions === '2D' ? 'NONE' : 'FULL';
+  }
+}
+export type FillMode = 'FULL' | 'BACK' | 'FRONT' | 'HALF' | 'NONE' | 'BOTH';
+
+export const ALIGN_X = ['LEFT', 'CENTER', 'RIGHT', 'JUSTIFY', 'FLUSH'] as const;
+export const ALIGN_Y = ['TOP', 'TOP_BASELINE', 'CENTER', 'BOTTOM_BASELINE', 'BOTTOM'] as const;
+
+/** Text (bpy.data.curves of type 'FONT'): its letters are outlines from the font (text.ts) */
+export class TextCurve extends Curve {
+  override fillFront = true;
+  override fillBack = true;
+  body = 'Text';
+  size = 1;
+  alignX: (typeof ALIGN_X)[number] = 'LEFT';
+  alignY: (typeof ALIGN_Y)[number] = 'TOP_BASELINE';
+  spaceCharacter = 1;
+  spaceWord = 1;
+  spaceLine = 1;
+  offsetX = 0;
+  offsetY = 0;
+  shear = 0;
 }
 
 /** A picture made by the script: 8 bits a channel, the bottom row first, red, green, blue and alpha */
@@ -284,7 +313,7 @@ export class Collection extends ID {
   hideRender = false;
 }
 
-export type ObjectType = 'MESH' | 'CURVE' | 'CAMERA' | 'LIGHT' | 'EMPTY';
+export type ObjectType = 'MESH' | 'CURVE' | 'FONT' | 'CAMERA' | 'LIGHT' | 'EMPTY';
 export type ObjectData = Mesh | Curve | Camera | Light | null;
 
 /** A modifier on an object's stack: evaluated in order when the object's mesh is asked for with modifiers */
@@ -372,7 +401,7 @@ export class Obj extends ID {
   /** What the object is, by its data; a curve object converted to a mesh becomes a mesh object */
   get type(): ObjectType {
     const d = this.data;
-    return d instanceof Mesh ? 'MESH' : d instanceof Curve ? 'CURVE' : d instanceof Camera ? 'CAMERA' : d instanceof Light ? 'LIGHT' : 'EMPTY';
+    return d instanceof Mesh ? 'MESH' : d instanceof TextCurve ? 'FONT' : d instanceof Curve ? 'CURVE' : d instanceof Camera ? 'CAMERA' : d instanceof Light ? 'LIGHT' : 'EMPTY';
   }
 
   /** location, rotation and scale as a matrix (matrix_basis) */
@@ -558,8 +587,8 @@ export class Blend {
   newMesh(name: string): Mesh {
     return this.add(new Mesh(), name);
   }
-  newCurve(name: string): Curve {
-    return this.add(new Curve(), name);
+  newCurve(name: string, type: 'CURVE' | 'FONT' = 'CURVE'): Curve {
+    return this.add(type === 'FONT' ? new TextCurve() : new Curve(), name);
   }
   newImage(name: string): Image {
     return this.add(new Image(), name);

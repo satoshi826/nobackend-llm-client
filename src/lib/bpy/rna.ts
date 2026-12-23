@@ -55,7 +55,10 @@ const INSTEAD: Record<string, string | undefined> = {
   'BlendData.armatures': 'Animate objects instead: parent the parts to empties and give those keyframes.',
   'BlendData.node_groups': 'Build the shape with bmesh or modifiers, and put the nodes in the material itself.',
   'BlendData.textures': 'Move the vertices with mathutils.noise instead of a texture.',
-  'BlendData.fonts': 'Build the letters as meshes or curves.',
+  'BlendData.fonts': 'Leave out loading a font: text is drawn in the one font here, Inter.',
+  'TextCurve.font': 'Leave it out: text is drawn in the one font here, Inter.',
+  'TextCurve.text_boxes': 'Break the lines with \\n in curve.body.',
+  'TextCurve.body_format': 'Make a text object for each part that looks different.',
   'BlendData.metaballs': 'Join spheres with a Boolean union, or shape one mesh with a Subdivision Surface modifier.',
   'BlendData.lattices': 'Move the vertices with bmesh.',
   'BlendData.libraries': 'Open glTF files with bpy.ops.import_scene.gltf.'

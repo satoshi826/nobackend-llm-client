@@ -3,16 +3,18 @@
 import { BMEdge, BMesh, BMFace, BMVert, faceArea, faceCenter, type BMElem } from './bmesh';
 import type { Session } from './api';
 import { keptColor, newColors, toSrgb } from './colors';
-import { calcHandles, curveToMesh } from './curve-mesh';
+import { curveToMesh } from './curve-mesh';
 import { add, at, cross, f32, f32v, invert, length, mul, normalize, sub, type Mat4, type Vec3 } from './math';
 import { MeshData } from './mesh';
 import { evaluatedMesh, MODIFIER_RNA, MODIFIERS, newModifier, type PropRna } from './modifiers';
 import { blenderHas, missing } from './rna';
 import {
-  Action, BpyError, Camera, Collection, copyInto, Curve, CYCLE_MODES, EMPTY_TYPES, ID, ID_TYPES, Image, isIdKind, Light, linkedInput, Material, Mesh, newBezierPoint, newSplinePoint, NODE_TYPES, Obj, Scene, ShaderNode, unsupported, World,
+  Action, ALIGN_X, ALIGN_Y, BpyError, Camera, Collection, copyInto, Curve, CYCLE_MODES, EMPTY_TYPES, ID, ID_TYPES, Image, isIdKind, Light, linkedInput, Material, Mesh, newBezierPoint, newSplinePoint, NODE_TYPES, Obj, Scene, ShaderNode, TextCurve, unsupported, World,
   type ActionSlot, type BezierPoint, type Cycles, type FCurve, type HandleType, type IdKind, type Key, type LightType, type Modifier, type NodeLink, type RampStop, type SocketType, type Spline, type SplinePoint, type ViewLayer
 } from './scene';
 import { assignAction, bagOf, curvesOf, ensureCurves, frameRange, insertKey, INTERPOLATIONS, keyedPath, newSlot, sampler, settle, slotOf } from './animation';
+import { calcHandles } from './spline';
+import { checkText } from './text';
 import { argument, ASSIGN, bool, enumOf, floats, fromBase64, int, isRecord, matrix, num, pointer, pyType, refOf, sequence, str, toBase64, vec3, vec4, type Ref } from './values';
 
 /** Which item of its object a reference names (0 when it names the object itself), and the reference as it came */
@@ -109,6 +111,14 @@ const ofLight = (prop: Prop<Light>): Prop<Light> => {
       prop.set?.(o, v, p);
     }
   };
+};
+/** A property only text has, not other curves */
+const ofText = (prop: Prop<TextCurve>): Prop<Curve> => {
+  const text = (o: Curve, name: string): TextCurve => {
+    if (o instanceof TextCurve) return o;
+    throw missing('Curve', name);
+  };
+  return { get: (o, p) => prop.get(text(o, p.name), p), set: (o, v, p) => prop.set?.(text(o, p.name), v, p) };
 };
 /** Which item a reference as it came names, when it is of this type */
 const itemOf = (v: unknown, t: string): number => {
@@ -332,8 +342,8 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
         return b.newMesh(name);
       case 'curves': {
         const type = enumOf(a[1], ['CURVE', 'SURFACE', 'FONT'], 'type');
-        if (type !== 'CURVE') throw unsupported(`bpy.data.curves.new(type='${type}')`, "Use type='CURVE'.");
-        return b.newCurve(name);
+        if (type === 'SURFACE') throw unsupported("bpy.data.curves.new(type='SURFACE')", "Use type='CURVE', or build the surface as a mesh.");
+        return b.newCurve(name, type);
       }
       case 'images': {
         for (const [i, k] of ['width', 'height'].entries()) if (a[i + 1] === undefined || a[i + 1] === null) throw new BpyError('TypeError', `BlendDataImages.new(): required parameter "${k}" not specified`);
@@ -546,7 +556,7 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
           const ref = (m: Modifier) => s.ref(m, modifierClass(m.type));
           return objects(o.modifiers, ref, (m) => m.name, {
             new: (a) => {
-              if (!(o.data instanceof Mesh)) throw unsupported(`Modifiers on a ${o.type} object`, 'Add modifiers to mesh objects.');
+              if (!(o.data instanceof Mesh)) throw unsupported(`Modifiers on a ${o.type} object`, o.data instanceof Curve ? "Convert it to a mesh first: bpy.ops.object.convert(target='MESH')." : 'Add modifiers to mesh objects.');
               return ref(newModifier(o, str(a[0], 'name'), str(a[1], 'type')));
             },
             remove: (a) => {
@@ -1343,6 +1353,7 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
     } satisfies Struct<ShaderNode>,
 
     Curve: {
+      type: (o) => (o instanceof TextCurve ? 'TextCurve' : 'Curve'),
       props: {
         ...idProps,
         dimensions: choice('dimensions', ['2D', '3D']),
@@ -1353,19 +1364,39 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
         use_fill_caps: flag('useFillCaps'),
         extrude: float('extrude', 0),
         fill_mode: {
-          get: (o) => (o.dimensions === '3D' ? 'FULL' : 'NONE'),
+          get: (o) => o.fillMode,
           set: (o, v) => {
-            const m = enumOf(v, ['FULL', 'BACK', 'FRONT', 'HALF', 'NONE', 'BOTH'], ASSIGN);
-            if (m !== (o.dimensions === '3D' ? 'FULL' : 'NONE')) throw unsupported(`curve.fill_mode = '${m}'`, "Leave fill_mode as it is ('FULL' for a 3D curve).");
+            const m = enumOf(v, o.dimensions === '3D' ? ['FULL', 'BACK', 'FRONT', 'HALF'] : ['NONE', 'FRONT', 'BACK', 'BOTH'], ASSIGN);
+            o.fillFront = m === 'FRONT' || m === 'BOTH' || m === 'HALF';
+            o.fillBack = m === 'BACK' || m === 'BOTH' || m === 'HALF';
           }
         },
         twist_mode: onlyAs('twist_mode', 'MINIMUM', "Leave twist_mode at 'MINIMUM'."),
         bevel_mode: onlyAs('bevel_mode', 'ROUND', "Leave bevel_mode at 'ROUND'."),
-        offset: onlyAs('offset', 0, 'Leave offset at 0.'),
+        offset: float('offset'),
         twist_smooth: onlyAs('twist_smooth', 0, 'Leave twist_smooth at 0.'),
         use_radius: fixed(true, bool),
         bevel_object: onlyAs('bevel_object', null, 'Use bevel_depth for a round tube.'),
-        taper_object: onlyAs('taper_object', null, "Use the points' radius to vary the thickness.")
+        taper_object: onlyAs('taper_object', null, "Use the points' radius to vary the thickness."),
+        body: ofText({
+          get: (o) => o.body,
+          set: (o, v, p) => {
+            const body = str(v, p.what);
+            checkText(body);
+            o.body = body;
+          }
+        }),
+        size: ofText(float('size', 1e-4, 10000)),
+        align_x: ofText(choice('alignX', ALIGN_X)),
+        align_y: ofText(choice('alignY', ALIGN_Y)),
+        space_character: ofText(float('spaceCharacter', 0, 10)),
+        space_word: ofText(float('spaceWord', 0, 10)),
+        space_line: ofText(float('spaceLine', 0, 10)),
+        offset_x: ofText(float('offsetX')),
+        offset_y: ofText(float('offsetY')),
+        shear: ofText(float('shear', -1, 1)),
+        follow_curve: ofText(onlyAs('follow_curve', null, 'Make an object for each letter and place them along the curve.')),
+        overflow: ofText(onlyAs('overflow', 'NONE', 'Break the lines with \\n and choose the size.'))
       },
       lists: {
         materials: (o) => materials(o),
@@ -1877,8 +1908,8 @@ function setSlot(o: Obj, data: Mesh, i: number, m: Material | null): void {
 
 /** The object's bounding box size in its own axes, before scale */
 function boundsSize(o: Obj): number[] {
-  if (!(o.data instanceof Mesh) || !o.data.data.vertCount) return [0, 0, 0];
-  const { co } = evaluatedMesh(o, o.data);
+  const { co } = o.data instanceof Mesh ? evaluatedMesh(o, o.data) : o.data instanceof Curve ? curveToMesh(o.data) : new MeshData();
+  if (!co.length) return [0, 0, 0];
   const min = [Infinity, Infinity, Infinity];
   const max = [-Infinity, -Infinity, -Infinity];
   co.forEach((x, i) => {

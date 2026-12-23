@@ -1,5 +1,6 @@
 // The Python the user installs: Pyodide's files, checked against the sha256 the app pins and kept in the database, and
 // the packages a Python loads, kept as they come
+import inter from './bpy-letters.json?raw';
 import 'fake-indexeddb/auto';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -22,7 +23,8 @@ beforeEach(async () => {
     const url = String(input);
     const f = PYODIDE_CORE.find((x) => x.url === url);
     if (f) return new Response(new Uint8Array(served(f.name, disk(f.name))));
-    // Manifold's files, which the app ships for bpy
+    // What the app ships for bpy: Manifold's files and the letters of text
+    if (url.includes('/bpy-letters.json')) return new Response(inter);
     return url.includes('/manifold-3d/') ? new Response(new Uint8Array(readFileSync(`node_modules/manifold-3d/${url.slice(url.lastIndexOf('/') + 1)}`))) : new Response(null, { status: 404 });
   });
   await db().python.clear();
@@ -52,6 +54,7 @@ describe('Python', () => {
     expect(files.worker).toBe('the worker');
     expect(files.wasm.size).toBe(disk('pyodide.asm.wasm').length);
     expect(files.manifold.wasm.size).toBe(readFileSync('node_modules/manifold-3d/manifold.wasm').length);
+    expect(await files.font.text()).toBe(inter);
     // With the wheels the app ships among its packages
     expect(files.lock).toContain('"file_name":"pyodide-files:/openpyxl-');
     await removePython();

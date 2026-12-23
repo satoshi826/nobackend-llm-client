@@ -133,6 +133,8 @@ export interface PyodideFiles {
   lock: string;
   /** Manifold's module and its WebAssembly (the package manifold-3d), for bpy's Boolean modifier */
   manifold: ManifoldFiles;
+  /** The letters of bpy's text objects (src/lib/sandbox/bpy-letters.json) */
+  font: Blob;
 }
 export interface ManifoldFiles {
   mjs: Blob;
@@ -271,9 +273,9 @@ function parseShots(v: Record<string, unknown>): Shots | undefined {
 /** Pyodide's own files, as a Python worker is given them */
 export function parsePyodideFiles(v: unknown): Omit<PyodideFiles, 'worker'> | undefined {
   if (!isRecord(v)) return undefined;
-  const { mjs, asm, wasm, stdlib, lock, manifold } = v;
+  const { mjs, asm, wasm, stdlib, lock, manifold, font } = v;
   const m = isRecord(manifold) && manifold.mjs instanceof Blob && manifold.wasm instanceof Blob ? { mjs: manifold.mjs, wasm: manifold.wasm } : undefined;
-  return mjs instanceof Blob && asm instanceof Blob && wasm instanceof Blob && stdlib instanceof Blob && typeof lock === 'string' && m ? { mjs, asm, wasm, stdlib, lock, manifold: m } : undefined;
+  return mjs instanceof Blob && asm instanceof Blob && wasm instanceof Blob && stdlib instanceof Blob && typeof lock === 'string' && m && font instanceof Blob ? { mjs, asm, wasm, stdlib, lock, manifold: m, font } : undefined;
 }
 
 /** The app's answer to what the worker asked, as the worker takes it: undefined when it is not one */

@@ -11,7 +11,7 @@ import { BpyError, Collection, Obj, unsupported, type Material } from './scene';
 
 /** What this uses of Manifold's module */
 export interface ManifoldLib {
-  Mesh: new (o: { numProp: number; vertProperties: Float32Array; triVerts: Uint32Array; faceID?: Uint32Array }) => ManifoldMesh;
+  Mesh: new (o: { numProp: number; vertProperties: Float32Array; triVerts: Uint32Array; faceID?: Uint32Array; mergeFromVert?: Uint32Array; mergeToVert?: Uint32Array }) => ManifoldMesh;
   Manifold: { new (m: ManifoldMesh): Solid; union(a: Solid, b: Solid): Solid };
 }
 interface ManifoldMesh {
@@ -77,7 +77,9 @@ export function boolean(me: MeshData, s: Settings, ctx: EvalContext, o?: Obj): M
       for (let i = 0; i < t.length / 3; i++) ids.push(base + f);
     }
     base += m.faceCount;
-    const mesh = new L.Mesh({ numProp: 3, vertProperties: Float32Array.from(m.co), triVerts: Uint32Array.from(tris), faceID: Uint32Array.from(ids) });
+    // Vertices at one place count as one: a text's front, back and sides meet without sharing any
+    const [mergeFromVert, mergeToVert] = coincident(m);
+    const mesh = new L.Mesh({ numProp: 3, vertProperties: Float32Array.from(m.co), triVerts: Uint32Array.from(tris), faceID: Uint32Array.from(ids), mergeFromVert, mergeToVert });
     mesh.merge();
     const open = (why: string) => new BpyError('RuntimeError', `Boolean: a mesh is not closed (${why}); this bpy's Boolean works on closed meshes only. Close the mesh (fill its holes) or build the shape without a Boolean.`);
     let r: Solid;
@@ -105,6 +107,23 @@ export function boolean(me: MeshData, s: Settings, ctx: EvalContext, o?: Obj): M
   out.slots = slots;
   for (const x of new Set([a, b, r, ...others])) x.delete();
   return out;
+}
+
+/** The vertices at the place of an earlier one, and which that is */
+function coincident(m: MeshData): [Uint32Array, Uint32Array] {
+  const first = new Map<string, number>();
+  const from: number[] = [];
+  const to: number[] = [];
+  for (let v = 0; v < m.vertCount; v++) {
+    const place = m.vert(v).join();
+    const same = first.get(place);
+    if (same === undefined) first.set(place, v);
+    else {
+      from.push(v);
+      to.push(same);
+    }
+  }
+  return [Uint32Array.from(from), Uint32Array.from(to)];
 }
 
 /**

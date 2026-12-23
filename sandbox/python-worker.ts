@@ -13,7 +13,7 @@
 // modules the run imported from packages, for the Python after it. The page stops it afterwards.
 import type { PyodideAPI } from 'pyodide';
 import { importPyodide } from './pyodide';
-import { fromCdn, importAhead, importedFromPackages, manifoldOnce, parseLock, parsePyRun, runPython, type PyResult } from './python-runner';
+import { fromCdn, importAhead, importedFromPackages, bpyPartsOnce, parseLock, parsePyRun, runPython, type PyResult } from './python-runner';
 import { isOneOf, isRecord, isStrings } from '../src/lib/parse';
 import { parsePyodideFiles, PYODIDE_CDN, PYODIDE_FILES as INDEX, type PyodideFiles } from './shell-protocol';
 
@@ -145,7 +145,7 @@ onmessage = (e: MessageEvent) => {
   } else if (begun) serve(m.port, begun);
 };
 
-let manifold: ReturnType<typeof manifoldOnce> | undefined;
+let bpyParts: ReturnType<typeof bpyPartsOnce> | undefined;
 
 function serve(port: MessagePort, { files, started }: NonNullable<typeof begun>) {
   const say = (m: object, transfer: Transferable[] = []) => {
@@ -187,7 +187,7 @@ function serve(port: MessagePort, { files, started }: NonNullable<typeof begun>)
         }
         say({ running: true });
         return undefined;
-      }, (stream, bytes) => say({ out: { stream, bytes } }, [bytes.buffer]), network !== 'none', (manifold ??= manifoldOnce(files.manifold)));
+      }, (stream, bytes) => say({ out: { stream, bytes } }, [bytes.buffer]), network !== 'none', (bpyParts ??= bpyPartsOnce(files)));
     } catch (err) {
       return say({ failed: `python3: ${err instanceof Error ? err.message : String(err)}` });
     }

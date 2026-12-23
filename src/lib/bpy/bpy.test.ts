@@ -2,13 +2,13 @@
 import { loadPyodide, type PyodideAPI } from 'pyodide';
 import { beforeAll, describe, expect, test } from 'vitest';
 import { BPY_PATH, installBpy } from './index';
-import { loadManifold } from '../../../scripts/bpy-diff/run';
+import { loadParts } from '../../../scripts/bpy-diff/run';
 
 let py: PyodideAPI;
 
 beforeAll(async () => {
   py = await loadPyodide();
-  installBpy(py, await loadManifold());
+  installBpy(py, await loadParts());
   py.runPython(`import sys\nsys.path.insert(0, '${BPY_PATH}')`);
 }, 60_000);
 
@@ -416,6 +416,53 @@ bpy.ops.wm.read_factory_settings()`);
       expect.stringMatching(/adaptivity.*larger voxel_size/),
       expect.stringMatching(/million/),
       expect.stringMatching(/modifiers\.new\('Remesh', 'REMESH'\)/)
+    ]);
+  });
+
+  test('text is a mesh of its letters, laid out by its settings; a character without an outline is refused, naming it', () => {
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+def text(body, **settings):
+    cu = bpy.data.curves.new("Text", "FONT")
+    cu.body = body
+    for k, v in settings.items():
+        setattr(cu, k, v)
+    ob = bpy.data.objects.new("Text", cu)
+    bpy.context.collection.objects.link(ob)
+    return ob
+def size(ob):
+    return [round(c, 3) for c in ob.dimensions]
+def error(f):
+    try:
+        f()
+    except (AttributeError, NotImplementedError, TypeError) as e:
+        return str(e)
+plain = text("HI")
+deep = text("HI", size=2, extrude=0.1, bevel_depth=0.01, bevel_resolution=2)
+right = text("A\\nBC", align_x="RIGHT", align_y="CENTER")
+result = [plain.type, isinstance(plain.data, bpy.types.Curve), size(plain), size(deep), size(right)]
+bpy.context.view_layer.objects.active = deep
+deep.select_set(True)
+bpy.ops.object.convert(target="MESH")
+result += [deep.type, len(deep.data.polygons)]
+bpy.ops.mesh.primitive_cube_add(size=4)
+cut = bpy.context.object.modifiers.new("Cut", "BOOLEAN")
+cut.object = deep
+deep.location.z = 2
+result.append(len(bpy.context.object.evaluated_get(bpy.context.evaluated_depsgraph_get()).data.vertices) > 30)
+line = bpy.data.curves.new("Line", "CURVE")
+result += [error(lambda: setattr(plain.data, "body", "\u65e5\u672c")), plain.data.body, error(lambda: line.body), error(lambda: bpy.data.fonts.load("/x.ttf")), error(lambda: setattr(line, "body", "x"))]
+bpy.ops.wm.save_as_mainfile(filepath="/tmp/text.glb")
+bpy.ops.wm.open_mainfile(filepath="/tmp/text.glb")
+right = bpy.data.objects["Text.002"]
+right.data.body += "D"
+result.append([right.type, right.data.align_x, size(right)])
+bpy.ops.wm.read_factory_settings()`);
+    expect(r).toEqual([
+      'FONT', true, [0.784, 0.682, 0], [1.587, 1.384, 0.22], [1.192, 1.691, 0],
+      'MESH', 136, true,
+      expect.stringMatching(/'日', '本'.*Latin/), 'HI', expect.stringMatching(/'Curve' object has no attribute 'body'/), expect.stringMatching(/Inter/), expect.stringMatching(/'Curve' object has no attribute 'body'/),
+      ['FONT', 'RIGHT', [1.868, 1.691, 0]]
     ]);
   });
 

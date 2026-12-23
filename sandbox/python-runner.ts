@@ -8,8 +8,8 @@ import { parseRunEdit, runDiff, type RunEdit } from './run-diff';
 import { findImports, fsOf, globalFunction, runForStrings, toPyDict, type PyFs } from './pyodide';
 import { isRecord, isStringMap, isStrings } from '../src/lib/parse';
 import { PY_ENV, PYODIDE_FILES } from './shell-protocol';
-import { BPY_PATH, installBpy, isManifoldLib, type ManifoldLib } from '../src/lib/bpy/index';
-import type { ManifoldFiles } from './shell-protocol';
+import { BPY_PATH, installBpy, isManifoldLib, type BpyParts, type ManifoldLib } from '../src/lib/bpy/index';
+import type { ManifoldFiles, PyodideFiles } from './shell-protocol';
 
 const BPY_MODULES = new Set(['bpy', 'bmesh', 'mathutils']);
 
@@ -331,14 +331,14 @@ export async function loadManifold({ mjs, wasm }: ManifoldFiles): Promise<Manifo
   }
 }
 
-/** Manifold from these files, loaded on the first call and kept for the next */
-export function manifoldOnce(files: ManifoldFiles): () => Promise<ManifoldLib | undefined> {
-  let m: Promise<ManifoldLib | undefined> | undefined;
-  return () => (m ??= loadManifold(files));
+/** What bpy uses, from these files, loaded on the first call and kept for the next */
+export function bpyPartsOnce({ manifold, font }: Pick<PyodideFiles, 'manifold' | 'font'>): () => Promise<BpyParts> {
+  let parts: Promise<BpyParts> | undefined;
+  return () => (parts ??= Promise.all([loadManifold(manifold), font.text()]).then(([m, f]) => ({ manifold: m, font: f })));
 }
 
-/** manifold: Manifold for bpy, asked for only when the code imports bpy */
-export async function runPython(py: PyodideAPI, run: PyRun, lock: Lock, packages: LoadPackages, out?: (stream: 'stdout' | 'stderr', b: Uint8Array) => void, web = false, manifold?: () => Promise<ManifoldLib | undefined>): Promise<PyResult> {
+/** bpyParts: what bpy uses, asked for only when the code imports bpy */
+export async function runPython(py: PyodideAPI, run: PyRun, lock: Lock, packages: LoadPackages, out?: (stream: 'stdout' | 'stderr', b: Uint8Array) => void, web = false, bpyParts?: () => Promise<BpyParts>): Promise<PyResult> {
   const FS = fsOf(py);
   for (const d of [...run.dirs].sort()) FS.mkdirTree(d);
   for (const [path, data] of Object.entries(run.files)) {
@@ -368,7 +368,7 @@ export async function runPython(py: PyodideAPI, run: PyRun, lock: Lock, packages
   if (patch) py.runPython('import pyodide_http\npyodide_http.patch_urllib()');
   // bpy, bmesh and mathutils (src/lib/bpy) when the code imports them: a fresh session, Blender's startup scene
   if (imports.some((i) => BPY_MODULES.has(i))) {
-    installBpy(py, await manifold?.());
+    installBpy(py, (await bpyParts?.()) ?? {});
     py.runPython(`import sys\nsys.path.insert(0, ${JSON.stringify(BPY_PATH)})`);
   }
   py.runPython(RUNNER);

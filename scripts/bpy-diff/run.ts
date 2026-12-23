@@ -10,20 +10,26 @@ import type { PyProxy } from 'pyodide/ffi';
 const isPyProxy = (v: unknown): v is PyProxy & { set(k: string, v: unknown): void } => typeof v === 'object' && v !== null && 'destroy' in v;
 import Manifold from 'manifold-3d';
 import { fieldsOf } from '../../src/lib/parse';
-import { BPY_PATH, installBpy, isManifoldLib, type ManifoldLib } from '../../src/lib/bpy/index';
+import inter from '../../src/lib/sandbox/bpy-letters.json?raw';
+import { BPY_PATH, installBpy, isManifoldLib, type BpyParts, type ManifoldLib } from '../../src/lib/bpy/index';
 
 /** manifold-3d's module, set up */
-export async function loadManifold(): Promise<ManifoldLib> {
+async function loadManifold(): Promise<ManifoldLib> {
   const m = await Manifold();
   m.setup();
   if (!isManifoldLib(m)) throw new Error('manifold-3d did not set up');
   return m;
 }
 
+/** What the app gives bpy (src/lib/sandbox/python.ts) */
+export async function loadParts(): Promise<BpyParts> {
+  return { manifold: await loadManifold(), font: inter };
+}
+
 export const BLENDER = process.env.BLENDER ?? join(homedir(), 'Applications/Blender-5.3.0.app/Contents/MacOS/Blender');
 
 let py: PyodideAPI | undefined;
-let manifold: ManifoldLib | undefined;
+let parts: BpyParts | undefined;
 
 export interface Run {
   /** The files the script wrote, by path */
@@ -36,12 +42,12 @@ export interface Run {
 export async function runOurs(script: string): Promise<Run> {
   // numpy, for the scripts that import it: kept here once downloaded
   py ??= await loadPyodide({ packageCacheDir: resolve('tmp/pyodide-packages') });
-  manifold ??= await loadManifold();
+  parts ??= await loadParts();
   const p = py;
   let out = '';
   p.setStdout({ batched: (s) => (out += `${s}\n`) });
   p.setStderr({ batched: (s) => (out += `${s}\n`) });
-  installBpy(p, manifold);
+  installBpy(p, parts);
   p.runPython(`
 import sys, shutil, os
 for m in [m for m in sys.modules if m.split('.')[0] in ('bpy', 'bmesh', 'mathutils', '_bpy_rt', '_bpy_core')]:
@@ -93,7 +99,8 @@ const CACHE = 'tmp/bpy-diff/blender';
 
 /**
  * Runs a script in real Blender, headless, with nothing rendered; looks for the files at paths. Blender's side does
- * not change between runs, so what it gave is kept (BPY_DIFF_FRESH=1 runs it again)
+ * not change between runs, so what it gave is kept (BPY_DIFF_FRESH=1 runs it again). INTER names the font whose letters
+ * this bpy has, for the scripts with text to load
  */
 export function runBlender(paths: string[], file: string): Run {
   const key = createHash('sha256').update(JSON.stringify([BLENDER, paths, readFileSync(file, 'utf8')])).digest('hex').slice(0, 24);
@@ -106,7 +113,7 @@ export function runBlender(paths: string[], file: string): Run {
   for (const p of paths) rmSync(p, { force: true });
   const args = ['-b', '--factory-startup', '--python-exit-code', '1', '--python', file];
   const [cmd, all] = process.platform === 'darwin' ? ['/usr/bin/sandbox-exec', ['-p', SANDBOX, BLENDER, ...args]] : [BLENDER, args];
-  const r = spawnSync(cmd, all, { encoding: 'utf8', timeout: 600_000 });
+  const r = spawnSync(cmd, all, { encoding: 'utf8', timeout: 600_000, env: { ...process.env, INTER: resolve('scripts/bpy-diff/inter.ttf') } });
   const files = new Map<string, Uint8Array>();
   for (const p of paths) if (existsSync(p)) files.set(p, readFileSync(p));
   const err = r.status === 0 ? undefined : (r.stderr + r.stdout).split('\n').filter((l) => /^\w+(Error|Exception): /.test(l)).slice(-1)[0] ?? `exit ${r.status}`;

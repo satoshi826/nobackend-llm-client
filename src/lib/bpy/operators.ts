@@ -11,13 +11,13 @@ import { readGltf } from './gltfread';
 import { convexHull } from './hull';
 import { importGltf, leftOut } from './importer';
 import { openMain } from './mainfile';
-import { at, det3, f32, f32v, identity, invert, mul, normalize, scaling, translation, type Mat4, type Vec3 } from './math';
+import { at, det3, f32, f32v, identity, invert, mul, normalize, scaling, transformPoint, translation, type Mat4, type Vec3 } from './math';
 import type { MeshData } from './mesh';
 import { applyModifier, evalContext, evaluatedMesh, MODIFIER_NAMES, newModifier } from './modifiers';
 import OP_ARGS from './op-args.json';
 import { createCircle, createCone, createCube, createGrid, createIcosphere, createUvSphere, torusMesh, type Fill } from './primitives';
 import { exportOp, saveMain } from './roundtrip';
-import { BpyError, Curve, EMPTY_TYPES, Mesh, unsupported, type ObjectData } from './scene';
+import { BpyError, Curve, EMPTY_TYPES, Mesh, TextCurve, unsupported, type ObjectData } from './scene';
 import { isBlenderBmeshOp, isBlenderOp, REMESH_BY_MODIFIER } from './rna';
 import { spin } from './spin';
 import { factorySettings } from './startup';
@@ -210,6 +210,7 @@ function opHint(op: string): string {
   if (op.startsWith('uv.')) return "Use bpy.ops.uv.smart_project in edit mode, keep the primitive's own UVs, or set them per corner through bmesh (bm.loops.layers.uv).";
   if (op.startsWith('transform.')) return 'Set obj.location, obj.rotation_euler and obj.scale instead, or move vertices with bmesh.ops.translate.';
   if (op === 'object.voxel_remesh') return REMESH_BY_MODIFIER;
+  if (op === 'object.shade_auto_smooth') return 'Use bpy.ops.object.shade_smooth_by_angle(angle=…): it marks the edges once, instead of adding a modifier.';
   return 'Use bpy.data and bmesh to do the same.';
 }
 
@@ -297,7 +298,10 @@ const OPERATORS: Record<string, OpFn> = {
     const objs = s.blend.selectedObjects();
     // Shared data would be changed for every user: Blender refuses
     for (const o of objs) {
-      if (o.data instanceof Mesh && s.blend.users(o.data) > 1) throw new BpyError('RuntimeError', 'Error: Cannot apply to a multi user: Object "' + o.name + '", Mesh "' + o.data.name + '", aborting');
+      const { name, data } = o;
+      if ((data instanceof Mesh || data instanceof Curve) && s.blend.users(data) > 1) throw new BpyError('RuntimeError', `Error: Cannot apply to a multi user: Object "${name}", ${data instanceof Mesh ? 'Mesh' : 'Curve'} "${data.name}", aborting`);
+      if (data instanceof TextCurve && (loc || rot)) throw new BpyError('RuntimeError', `Error: Text objects can only have their scale applied: "${name}"`);
+      if (data instanceof Curve && data.dimensions === '2D' && (loc || rot)) throw new BpyError('RuntimeError', `Error: Rotation/Location cannot apply to a 2D curve: Object "${name}", Curve "${data.name}", aborting`);
     }
     for (const o of objs) {
       const before = o.matrixBasis;
@@ -309,9 +313,8 @@ const OPERATORS: Record<string, OpFn> = {
       if (o.data instanceof Mesh) {
         o.data.data.transform(delta);
         if (det3(delta) < 0) o.data.data.flipFaces();
-      } else if (o.type === 'CAMERA' || o.type === 'LIGHT' || o.type === 'EMPTY') {
-        // Blender applies only what these keep: nothing to the data
-      }
+      } else if (o.data instanceof Curve) scaleCurve(o.data, delta);
+      // Of a camera, a light or an empty nothing is applied to the data, as in Blender
       // Children keep their world placement
       for (const c of s.blend.objects) if (c.parent === o) c.matrixParentInverse = mul(delta, c.matrixParentInverse).map(f32);
       if (loc) o.location = [0, 0, 0];
@@ -501,6 +504,11 @@ const OPERATORS: Record<string, OpFn> = {
     const l = s.blend.newLight(type.charAt(0) + type.slice(1).toLowerCase(), type);
     return addObject(s, type.charAt(0) + type.slice(1).toLowerCase(), l, a);
   },
+  'object.text_add': (s, a) => {
+    const text = s.blend.newCurve('Text', 'FONT');
+    if (text instanceof TextCurve) text.size = f32(a.num('size', 1, 0));
+    return addObject(s, 'Text', text, a);
+  },
   'object.empty_add': (s, a) => {
     const emptyDisplayType = a.enum('type', EMPTY_TYPES, 'PLAIN_AXES');
     const emptyDisplaySize = f32(a.num('radius', 1));
@@ -608,7 +616,8 @@ function addObject(s: Session, name: string, data: ObjectData, args: OpArgs): un
   o.location = f32v(args.vec('location', b.cursor));
   o.rotationEuler = f32v(args.vec('rotation', [0, 0, 0]));
   const sc = args.vec('scale', [0, 0, 0]);
-  if (sc[0] || sc[1] || sc[2]) o.scale = f32v(sc);
+  // Blender takes no notice of it for other objects
+  if (data instanceof Mesh && (sc[0] || sc[1] || sc[2])) o.scale = f32v(sc);
   args.enum('align', ['WORLD', 'VIEW', 'CURSOR'], 'WORLD', ['WORLD']);
   if (args.bool('enter_editmode', false)) throw unsupported('enter_editmode=True', 'Edit the mesh with bmesh instead (bmesh.new(), bm.from_mesh(obj.data)).');
   return FINISHED;
@@ -638,6 +647,17 @@ function primitive(s: Session, a: OpArgs, name: string, build: (bm: BMesh, m: Ma
   // A new primitive is all selected, as in Blender
   me.data.select = undefined;
   return addObject(s, name, me, a);
+}
+
+/** Moves a curve's points; what is one number for all directions (a point's radius, a text's size) takes the mean of the scale */
+function scaleCurve(c: Curve, m: Mat4): void {
+  const mean = f32(Math.sqrt([0, 1, 2].reduce((sum, i) => sum + at(m, i) ** 2 + at(m, 4 + i) ** 2 + at(m, 8 + i) ** 2, 0) / 3));
+  const move = (p: Vec3) => f32v(transformPoint(m, p));
+  if (c instanceof TextCurve) c.size = f32(c.size * mean);
+  for (const s of c.splines) {
+    s.bezierPoints = s.bezierPoints.map((p) => ({ ...p, co: move(p.co), handleLeft: move(p.handleLeft), handleRight: move(p.handleRight), radius: f32(p.radius * mean) }));
+    s.points = s.points.map((p) => ({ ...p, co: [...move([p.co[0], p.co[1], p.co[2]]), p.co[3]], radius: f32(p.radius * mean) }));
+  }
 }
 
 /** Gives a mesh its evaluated data, with the material slots the modifiers gave it */

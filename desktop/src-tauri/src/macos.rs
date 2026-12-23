@@ -4,7 +4,10 @@
 use objc2::{msg_send, rc::Retained, runtime::NSObjectProtocol, sel, ClassType, MainThreadMarker};
 use objc2_app_kit::{NSAlert, NSAlertStyle};
 use objc2_foundation::{NSBundle, NSFileManager, NSLocale, NSString, NSURL};
+use std::ffi::{c_char, c_int, c_uint, CString};
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use std::{fs, io};
 use objc2_web_kit::{WKWebView, WKWebViewConfiguration};
 
 /// Safari 26.0's WebKit (build 20622.1.22), the first with Trusted Types: below it the pages' CSP loses that layer
@@ -75,6 +78,29 @@ pub fn trash(path: &Path) -> Result<PathBuf, String> {
   let mut went: Option<Retained<NSURL>> = None;
   NSFileManager::defaultManager().trashItemAtURL_resultingItemURL_error(&url, Some(&mut went)).map_err(|e| e.localizedDescription().to_string())?;
   Ok(went.and_then(|u| u.path()).map(|p| PathBuf::from(p.to_string())).unwrap_or_default())
+}
+
+/// Renames to a path nothing is at, as the disk compares names: AlreadyExists else, with nothing replaced. A disk that
+/// cannot check and rename in one step (exFAT) checks just before
+pub fn rename_to_free(from: &Path, to: &Path) -> io::Result<()> {
+  extern "C" {
+    fn renamex_np(from: *const c_char, to: *const c_char, flags: c_uint) -> c_int;
+  }
+  const RENAME_EXCL: c_uint = 4;
+  const ENOTSUP: i32 = 45;
+  let c = |p: &Path| CString::new(p.as_os_str().as_bytes());
+  let (from_c, to_c) = (c(from)?, c(to)?);
+  if unsafe { renamex_np(from_c.as_ptr(), to_c.as_ptr(), RENAME_EXCL) } == 0 {
+    return Ok(());
+  }
+  let e = io::Error::last_os_error();
+  if e.raw_os_error() != Some(ENOTSUP) {
+    return Err(e);
+  }
+  if fs::symlink_metadata(to).is_ok() {
+    return Err(io::ErrorKind::AlreadyExists.into());
+  }
+  fs::rename(from, to)
 }
 
 /// A text in Unicode's composed form (NFC), as the app compares names

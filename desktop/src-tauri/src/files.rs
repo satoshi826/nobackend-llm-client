@@ -280,6 +280,11 @@ enum Replaces {
   Nothing,
 }
 
+/// Moves it to a path nothing is at
+fn name_new(from: &Path, to: &Path) -> Answer<()> {
+  crate::macos::rename_to_free(from, to).map_err(|e| if e.kind() == io::ErrorKind::AlreadyExists { StatusCode::PRECONDITION_FAILED } else { io_status(e) })
+}
+
 static TEMPS: AtomicU64 = AtomicU64::new(0);
 
 fn write(root: &Path, path: &str, body: &[u8], replaces: Replaces) -> Answer<String> {
@@ -303,8 +308,7 @@ fn write(root: &Path, path: &str, body: &[u8], replaces: Replaces) -> Answer<Str
   let temp = target.dir.join(format!("{TEMP}{}-{}.tmp", std::process::id(), TEMPS.fetch_add(1, Ordering::Relaxed)));
   fs::write(&temp, body).map_err(io_status)?;
   let done = match replaces {
-    // A link fails when the name was taken meanwhile
-    Replaces::Nothing => fs::hard_link(&temp, &to).map_err(|e| if e.kind() == io::ErrorKind::AlreadyExists { StatusCode::PRECONDITION_FAILED } else { io_status(e) }),
+    Replaces::Nothing => name_new(&temp, &to),
     Replaces::Version(v) => fs::symlink_metadata(&to).map_err(io_status).and_then(|m| {
       if version(&m) != v {
         return Err(StatusCode::PRECONDITION_FAILED);
@@ -337,7 +341,13 @@ fn move_to(root: &Path, from: &str, to: &str) -> Answer<()> {
     return Err(StatusCode::CONFLICT);
   }
   let dst = place(root, &to_names, true)?;
-  fs::rename(src.path(), dst.dir.join(nfc(to_names.last().unwrap()))).map_err(io_status)?;
+  let to = dst.dir.join(nfc(to_names.last().unwrap()));
+  // The disk may take for one name what the app takes for two (ſ and s), and another program may have made one since
+  if fs::symlink_metadata(&to).is_ok_and(|d| same(&d)) {
+    fs::rename(src.path(), to).map_err(io_status)?;
+  } else {
+    name_new(&src.path(), &to)?;
+  }
   drop_empty_folders(root, &src.dir);
   Ok(())
 }
@@ -680,6 +690,19 @@ mod tests {
     assert_eq!(move_to(&f.0, "e/", "e/g/").err(), Some(StatusCode::CONFLICT), "not into itself");
     assert_eq!(move_to(&f.0, "e/", "B.md").err(), Some(StatusCode::BAD_REQUEST), "a folder stays a folder");
     assert_eq!(move_to(&f.0, "nothing.md", "z.md").err(), Some(StatusCode::NOT_FOUND));
+  }
+
+  #[test]
+  fn a_move_replaces_nothing_the_disk_has_under_another_spelling() {
+    let f = Folder::new("spelling");
+    f.put("secret.txt", "theirs");
+    f.put("m.txt", "m");
+    // APFS takes the long s for an s; the app does not
+    assert_eq!(move_to(&f.0, "m.txt", "\u{17f}ecret.txt").err(), Some(StatusCode::PRECONDITION_FAILED));
+    assert_eq!((f.text("secret.txt"), f.text("m.txt")), ("theirs".into(), "m".into()));
+    fs::create_dir(f.0.join("strasse")).unwrap();
+    f.put("d/x.md", "x");
+    assert_eq!(move_to(&f.0, "d/", "stra\u{df}e/").err(), Some(StatusCode::PRECONDITION_FAILED), "an empty folder too");
   }
 
   #[test]

@@ -468,7 +468,7 @@ export interface UserRun {
   /** Sites not allowed that its code asked for */
   blocked?: string[];
   /** Why it changed nothing: it did not run to its end (and what the shell said), or it would change what it may not */
-  unsaved?: { why: 'stopped'; detail: string } | { why: 'refused' } | { why: 'failed'; detail: string };
+  unsaved?: { why: 'stopped'; detail: string } | { why: 'refused' } | { why: 'failed' | 'partway'; detail: string };
   /** The changes it made */
   changes: PlannedChange[];
 }
@@ -507,7 +507,8 @@ export async function runAsUser(line: string, place: RunPlace, reach: SandboxRea
   if (r.stopped) return { ...base, unsaved: { why: 'stopped', detail: r.stopped } };
   if (r.refused || r.verdict === 'ask' || (r.verdict === 'askDelete' && settings.value.toolPermissions[DELETE_FILES] !== 'allow')) return { ...base, unsaved: { why: 'refused' } };
   try {
-    await r.apply();
+    const { partway } = await r.apply();
+    if (partway) return { ...base, unsaved: { why: 'partway', detail: partway.message } };
   } catch (e) {
     return { ...base, unsaved: { why: 'failed', detail: messageOf(e) } };
   }

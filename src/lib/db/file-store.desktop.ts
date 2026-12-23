@@ -14,6 +14,7 @@ async function call(endpoint: string, params: Record<string, string>, init: Requ
 function refusal(r: Response, path: string): Error {
   if (r.status === 412) return new StaleWrite(path);
   if (r.status === 400) return new TranslatedError(() => t('files.badName', { path }));
+  if (r.status === 423) return new TranslatedError(() => t('files.readOnly', { path }));
   return new Error(`${path} could not be saved in the Files folder (${r.status})`);
 }
 
@@ -54,8 +55,9 @@ const shellDisk: Disk = {
   async read(path, limit) {
     const r = await call('read', limit === undefined ? { path } : { path, limit: String(limit) });
     if (r.status === 413) throw new TranslatedError(() => t('files.tooLarge', { path }));
+    if (r.status === 400) throw refusal(r, path);
     if (!r.ok) return undefined;
-    return { data: await r.blob(), version: versionOf(r, path) };
+    return { data: await r.blob(), version: versionOf(r, path), readOnly: r.headers.has('X-NBL-Read-Only') };
   },
   async write(path, data, over) {
     const r = await call('write', { path }, { method: 'PUT', body: data, headers: over ? { 'If-Match': over } : { 'If-None-Match': '*' } });

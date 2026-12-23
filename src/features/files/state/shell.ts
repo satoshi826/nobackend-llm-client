@@ -12,13 +12,14 @@ import { skillMdOf, type PathContext } from '../../../lib/model-path';
 import { asText, baseName, contentMime, extOf, folderOf, freeFolder, isTextMime, textMimeFromName } from '../../../lib/paths';
 import { runShell, type RunningTask, type ShellChange, type ShellEntry, type VideoJob } from '../../../lib/sandbox/shell';
 import { stoppedText, type SandboxReach } from '../../../lib/sandbox/client';
-import { checkChanges, sessionTree, type Checked, type SessionTree } from '../../../lib/session';
-import type { StoreOp } from '../../../lib/vfs/store';
+import { checkChanges, sessionTree, type Checked, type SessionTree, type SkillChange } from '../../../lib/session';
+import { StoppedPartway, takenOut, type StoreOp } from '../../../lib/vfs/store';
 import { Tree } from '../../../lib/vfs/tree';
 import { VfsError, type FileNode, type NodeId } from '../../../lib/vfs/types';
+import { messageOf } from '../../../lib/parse';
 import { conversations, updateConversation } from '../../../state/conversations';
 import type { FileEntry } from '../../../lib/db/catalog';
-import type { FileChange, FileUses, OutsideFiles, PlannedChange, ShellCall, ShellOptions, SkillFolders } from '../tools';
+import type { FileUses, OutsideFiles, PlannedChange, ShellCall, ShellOptions, SkillFolders } from '../tools';
 import { attachmentsView } from './attachments';
 import { skillNodeId, skillStore } from './skill-store';
 import { changeOf, textPlan } from '../tools/context';
@@ -124,6 +125,7 @@ export function shellOf(d: ShellDeps) {
       ...(r.starts.length ? { startsTasks: true as const } : {}),
       async apply(callId) {
         const made = await apply(checked, st, { served, before, content, store }, d, conv());
+        if (made.partway) return made;
         const said = [made.said];
         for (const n of r.stops) said.push((await d.tasks?.stop(n)) ?? '');
         if (callId) for (const job of r.starts) said.push((await d.tasks?.start(job, callId)) ?? '');
@@ -207,9 +209,10 @@ type Counts = Record<'made' | 'written' | 'moved' | 'removed' | 'folders', numbe
 
 /**
  * Make a line's changes: refused, with nothing made, when a file it read or changes changed since (the line runs
- * again), or when a file another program changed is written over unread
+ * again), or when a file another program changed is written over unread. The disk of a folder of the user's may still
+ * stop them partway: those made then stay, and are named
  */
-async function apply(checked: Checked, st: SessionTree, got: Got, d: ShellDeps, conv: Conversation | undefined): Promise<{ said: string; files: FileChange[] }> {
+async function apply(checked: Checked, st: SessionTree, got: Got, d: ShellDeps, conv: Conversation | undefined): ReturnType<ShellCall['apply']> {
   const entry = new Map(st.entries.map((e) => [e.id, e]));
   /** The version of each node of the Files tab the line read or changes, by its time when the line ran */
   const expect = new Map<NodeId, number>();
@@ -234,8 +237,8 @@ async function apply(checked: Checked, st: SessionTree, got: Got, d: ShellDeps, 
     if (c === undefined) throw new VfsError('EAGAIN', entry.get(id)?.path ?? id);
     return { data: c, origin: catalogFile(id)?.origin ?? { kind: 'made' } };
   };
-  const changes: fdb.NodeChange[] = [];
-  const deleted: FileEntry[] = [];
+  let changes: fdb.NodeChange[] = [];
+  let deleted: FileEntry[] = [];
   let workDir: NodeId | undefined;
   const counts: Counts = { made: 0, written: 0, moved: 0, removed: 0, folders: 0 };
   for (const c of checked.user) {
@@ -287,22 +290,51 @@ async function apply(checked: Checked, st: SessionTree, got: Got, d: ShellDeps, 
   const skillOps = await skillOpsOf(checked, source, counts);
   // Checked here first too: the skills' store makes its changes one by one, before the Files tab's all at once
   for (const [id, at] of expect) if (userTree.get(id)?.updatedAt !== at) throw changed(entry.get(id)?.path ?? id);
+  let partway: Error | undefined;
+  let skillsMade = false;
   try {
     if (skillOps.length) await got.store.commit(skillOps);
+    skillsMade = skillOps.length > 0;
     if (changes.length) await fdb.changeFiles(changes, { by: d.by, expect, temporary: !!conv?.temporary });
   } catch (e) {
-    if (e instanceof VfsError && e.code === 'EAGAIN') throw changed(`/user/${e.subject}`);
-    if (e instanceof VfsError) throw new TranslatedError(() => tm('shell.notHere', { path: `/user/${e.subject}` }));
-    throw e;
+    const why = refusalOf(e instanceof StoppedPartway ? e.cause : e);
+    if (!(e instanceof StoppedPartway) && !skillsMade) throw why;
+    partway = why;
+    const made = new Set(e instanceof StoppedPartway ? e.made.flatMap((op) => (op.op === 'put' ? [op.node.id] : takenOut(op))) : []);
+    changes = changes.filter((c) => made.has(c.id));
+    deleted = deleted.filter((f) => made.has(f.id));
   }
-  if (workDir && conv && !conv.workDirId) await updateConversation({ workDirId: workDir }, conv.id);
+  if (workDir && conv && !conv.workDirId && userTree.get(workDir)) await updateConversation({ workDirId: workDir }, conv.id);
   if (deleted.length) await d.deleted(deleted);
   for (const id of got.served.keys()) {
     const f = catalogFile(id);
     if (f) d.read(f);
   }
   const written = new Set(changes.flatMap((c) => (c.op === 'create' || c.op === 'write' ? [c.id] : [])));
-  return { said: said(counts), files: [...written].flatMap((id) => catalogFile(id) ?? []).map(changeOf) };
+  const files = [...written].flatMap((id) => catalogFile(id) ?? []).map(changeOf);
+  return partway ? { said: named(changes, deleted, skillsMade ? checked.skills : [], entry), files, partway } : { said: said(counts), files };
+}
+
+/** Why the filesystem or a store refused, in words */
+function refusalOf(e: unknown): Error {
+  if (!(e instanceof VfsError)) return e instanceof Error ? e : new Error(messageOf(e));
+  return e.code === 'EAGAIN' ? changed(`/user/${e.subject}`) : new TranslatedError(() => tm('shell.notHere', { path: `/user/${e.subject}` }));
+}
+
+/** The changes of a line stopped partway that were made, each named with where it is now, in a line for the model */
+function named(changes: readonly fdb.NodeChange[], deleted: readonly FileEntry[], skills: readonly SkillChange[], entry: ReadonlyMap<string, ShellEntry>): string {
+  const now = [...new Set(changes.flatMap((c) => (c.op === 'mkdir' || c.op === 'remove' ? [] : [c.id])))].map((id) => {
+    const was = entry.get(id);
+    const path = `/user/${userTree.pathOf(id)}`;
+    // A new content is newer than the file the line read
+    const what = !was ? ['made'] : [...(path === was.path ? [] : [`moved from ${was.path}`]), ...(userTree.get(id)?.updatedAt === was.mtime ? [] : ['changed'])];
+    return `${path} (${what.join(', ')})`;
+  });
+  return [
+    ...now,
+    ...deleted.map((f) => `/user/${f.path} (deleted: the user can take it back from the trash)`),
+    ...skills.map((c) => (c.op === 'move' ? `/skills/${c.skill}/${c.to} (moved from /skills/${c.skill}/${c.from})` : `/skills/${c.skill}/${c.inner} (${c.op === 'remove' ? 'deleted' : 'made or changed'})`))
+  ].join('; ');
 }
 
 const changed = (path: string) => new TranslatedError(() => tm('shell.changedMeanwhile', { path }));

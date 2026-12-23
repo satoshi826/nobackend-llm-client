@@ -1,5 +1,6 @@
 // Where a tree's nodes and their contents are kept: one store per mount (mounts.ts). The browser's database, a folder
 // on disk (the desktop app's Files folder, or one the user picked in the browser) and memory are stores; the filesystem above them is the same for each.
+import { messageOf } from '../parse';
 import type { FileNode, Node, NodeId } from './types';
 
 /** A file's contents: the current one, an image's or a video's thumbnail (the versions before are kept apart: versions.ts) */
@@ -26,6 +27,18 @@ export type StoreOp = { op: 'put'; node: Node; contents?: Contents } | { op: 're
 /** The nodes an op takes out of the tree (none for a put) */
 export const takenOut = (op: StoreOp): NodeId[] => (op.op === 'remove' ? op.ids : op.op === 'trash' ? op.files.map((f) => f.node.id) : []);
 
+/**
+ * A commit stopped partway, in a store that makes its ops one after another (caps.atomic false): why (cause), and what
+ * was made until then, which stays
+ */
+export class StoppedPartway extends Error {
+  readonly made: StoreOp[];
+  constructor(cause: unknown, made: StoreOp[]) {
+    super(messageOf(cause), { cause });
+    this.made = made;
+  }
+}
+
 /** Nodes changed outside the app: added or changed (whole, as list gives them), and removed */
 export interface OutsideChange {
   put: Node[];
@@ -49,7 +62,8 @@ export interface FilesFolder {
  * - A commit never replaces what changed outside the app: over a content changed since the store gave it, or at a
  *   path a file from outside holds, it throws instead.
  * - A commit never leaves a file without its current content. Where caps.atomic, a commit is made whole or not at all;
- *   else its ops are made in order, and the first that fails stops it (and is thrown).
+ *   else its ops are made one after another, in an order in which none is in another's way, and the first that fails
+ *   stops it: what was made until then stays, and is thrown with why (StoppedPartway), unless nothing was.
  * - The thumbnail belongs to the content it was made of: when the content changes outside the app, it is dropped (and
  *   the node's previous stamp: the version it replaced was not kept).
  */

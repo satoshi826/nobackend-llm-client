@@ -7,7 +7,7 @@
 // (versions.ts): its latest few, as its limit says.
 import { memoryStore } from './memory';
 import { nameProblem, pathKey } from './names';
-import { takenOut, type Content, type OutsideChange, type Slot, type Store, type StoreOp } from './store';
+import { StoppedPartway, takenOut, type Content, type OutsideChange, type Slot, type Store, type StoreOp } from './store';
 import { Tree } from './tree';
 import { VfsError, type FileNode, type Node, type NodeId, type VfsEvent } from './types';
 import type { Version, VersionStore } from './versions';
@@ -190,7 +190,7 @@ export class Vfs {
     const stored: StoreOp[] = [];
     const inMemory: StoreOp[] = [];
     const holds: NodeId[] = [];
-    const promoted: Node[] = [];
+    let promoted: Node[] = [];
     const parentOf = (n: Node) => (n.parent === null ? undefined : this.nodes.get(n.parent));
     for (const op of ops) {
       if (op.op === 'remove') {
@@ -220,11 +220,22 @@ export class Vfs {
       stored.push(op);
     }
     const added = await this.keepVersions(stored, false);
+    let stopped: StoppedPartway | undefined;
     try {
       if (stored.length) await this.store.commit(stored);
     } catch (e) {
-      if (added.length) await (await this.versionsOf(false))?.commit({ put: [], remove: added, contents: [] });
-      throw e;
+      if (e instanceof StoppedPartway) stopped = e;
+      // The tree follows what was made
+      const made = new Map((stopped?.made ?? []).flatMap((op) => (op.op === 'put' ? [[op.node.id, op.node] as const] : [])));
+      const undone = added.filter((v) => {
+        const n = made.get(v.fileId);
+        return n?.kind !== 'file' || n.current.at !== v.at;
+      });
+      if (undone.length) await (await this.versionsOf(false))?.commit({ put: [], remove: undone, contents: [] });
+      if (!stopped) throw e;
+      ops = stopped.made;
+      promoted = promoted.filter((d) => made.has(d.id));
+      inMemory.length = holds.length = 0;
     }
     await this.keepVersions(inMemory, true);
     if (inMemory.length) await this.memory.commit(inMemory);
@@ -244,6 +255,7 @@ export class Vfs {
     this.put(put);
     if (removed.length) this.emit({ kind: 'removed', ids: removed });
     if (put.length) this.emit({ kind: 'put', nodes: put, held: put.flatMap((n) => (this.held.has(n.id) ? [n.id] : [])) });
+    if (stopped) throw stopped;
   }
 
   /** Keep the versions these ops make and replace (of held nodes, or of the store's); the rows added */

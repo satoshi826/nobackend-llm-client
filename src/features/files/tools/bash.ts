@@ -17,7 +17,7 @@ import { args, integer, optional, string } from '../../../lib/tools/args';
 import { plainError } from '../../../lib/tools/caps';
 import { PREVIEW_PAGE, BASH, RUN_CODE, DELETE_FILES } from './names';
 import type { Verdict } from '../../../lib/file-access';
-import type { FileChange, ShellCall, ShellDetails } from './types';
+import type { ShellCall, ShellDetails } from './types';
 import { messageOf } from '../../../lib/parse';
 
 /** limitMs: the time limit asked for a line that runs no code */
@@ -114,6 +114,9 @@ const notInstalled = (node: boolean) =>
  */
 const codeAsks = (languages: CodeLanguage[], curl: boolean) =>
   `a line that runs ${commandsOf(languages, curl)} cannot change anything under /skills, make or change an AGENTS.md, or delete files unless the user lets models delete files without asking: the user approves those change by change. Run it again without those changes, then make them (a deletion too) in a bash line of their own, without ${commandsOf(languages, curl)}; the user is asked about them there.`;
+
+/** Why changes were refused, as the model reads it */
+const inEnglish = (e: unknown) => (e instanceof Error && 'english' in e && typeof e.english === 'string' ? e.english : messageOf(e));
 
 /** What the model reads of a line whose changes were not made: it ran (its output is above), and why nothing of it stays */
 const notKept = (why: string, r: ShellCall) => `[The line ran, but none of its file changes were kept${r.startsTasks ? ' and no task was started' : ''}, whatever it printed: ${why}]`;
@@ -220,11 +223,15 @@ export const bashTool = (c: ToolContext, refetch: boolean, sees: boolean): Tool<
       const exit = r.stopped ? [`[${r.stopped}]`] : r.code ? [`[exit code ${r.code}]`] : [];
       const refused = r.refused ?? (!ran && asks(r.verdict) ? codeAsks(now, curlNow) : undefined);
       if (refused) return { content: [...out, ...exit, notKept(refused, r)].join('\n'), isError: true, details };
-      let done: { said: string; files: FileChange[] };
+      let done: Awaited<ReturnType<ShellCall['apply']>>;
       try {
         done = await r.apply(ctx.toolCallId);
       } catch (e) {
-        return { content: [...out, ...exit, notKept(e instanceof Error && 'english' in e && typeof e.english === 'string' ? e.english : messageOf(e), r)].join('\n'), isError: true, details };
+        return { content: [...out, ...exit, notKept(inEnglish(e), r)].join('\n'), isError: true, details };
+      }
+      if (done.partway) {
+        const rest = `The other changes were not made${r.startsTasks ? ', and no task was started' : ''}: look at the files before you make them again.`;
+        return { content: [...out, ...exit, `[The line ran, but only some of its file changes could be made: ${inEnglish(done.partway)} Made, and kept: ${done.said}. ${rest}]`].join('\n'), isError: true, details: { ...details, files: done.files } };
       }
       const said = r.stopped ? [done.said ? `[What it changed until then is kept.]\n${done.said}` : '[Nothing was changed.]'] : done.said ? [done.said] : [];
       return { content: [...out, ...exit, ...said].join('\n') || '(no output)', details: done.files.length ? { ...details, files: done.files } : details, ...(r.stopped ? { isError: true } : {}) };

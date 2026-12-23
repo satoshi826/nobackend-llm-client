@@ -26,7 +26,7 @@ export const CodeBlockOutput = ({ lang, code, place }: { lang: 'js' | 'py'; code
   <RunOutput line={`${lang === 'js' ? 'node -e' : 'python3 -c'} ${quoted(code)}`} place={place} class="mt-2" />
 );
 
-const unsavedText = (u: NonNullable<UserRun['unsaved']>) => (u.why === 'refused' ? t('run.refused') : t(u.why === 'stopped' ? 'run.stopped' : 'run.failed', { detail: u.detail }));
+const unsavedText = (u: NonNullable<UserRun['unsaved']>) => (u.why === 'refused' ? t('run.refused') : t(`run.${u.why}`, { detail: u.detail }));
 
 export function RunOutput({ line, place, class: className }: { line: string; place: RunPlace; class?: string }) {
   // 'install': Python is to be installed first; installing: it is being installed

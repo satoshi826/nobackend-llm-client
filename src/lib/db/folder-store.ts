@@ -10,9 +10,11 @@ import { PREVIEW_CHARS } from './schema';
 import { dropContents, removeContents, writeContents } from './contents';
 import { dbStore as records } from './file-store.db';
 import { changedOutside } from './file-store';
+import { TranslatedError } from '../i18n';
+import { t } from './messages';
 import { baseName, fileMime, folderOf, isTextMime, pathFits, pathKey, SNIFF_BYTES } from '../paths';
 import { Tree } from '../vfs/tree';
-import { takenOut, type FilesFolder, type OutsideChange, type Store, type StoreOp, type Trashed } from '../vfs/store';
+import { StoppedPartway, takenOut, type FilesFolder, type OutsideChange, type Store, type StoreOp, type Trashed } from '../vfs/store';
 import type { DirNode, FileNode, Node, NodeId } from '../vfs/types';
 
 /** A file of the folder, as the disk lists it */
@@ -42,8 +44,8 @@ export interface Disk {
   list(): Promise<{ at: number; files: Listed[] } | null>;
   /** Where the folder is, as the user knows it */
   location(): Promise<string>;
-  /** A file's first `limit` bytes, or all of it (throws files.tooLarge over 30 MB), and its version; undefined when it is not there */
-  read(path: string, limit?: number): Promise<{ data: Blob; version: string } | undefined>;
+  /** A file's first `limit` bytes, or all of it (throws files.tooLarge over 30 MB), its version, and whether its owner lets it be read only, where the disk tells; undefined when it is not there */
+  read(path: string, limit?: number): Promise<{ data: Blob; version: string; readOnly?: boolean } | undefined>;
   /** Writes a content over the version given, or as a new file (none given); returns its new version. StaleWrite otherwise */
   write(path: string, data: string | Blob, over: string | undefined): Promise<string>;
   /** Moves a file, or a folder ('a/' to 'b/c/'), to a path that is free (StaleWrite otherwise) */
@@ -226,13 +228,15 @@ export function folderStore(disk: Disk): Store {
   const hearNow = () => wake?.();
 
   /** A refusal of a write or a move, as the app tells it: what it would replace changed outside the app */
+  function refusal(path: string): Error {
+    hearNow();
+    return changedOutside(path);
+  }
   async function refused<T>(path: string, fn: () => Promise<T>): Promise<T> {
     try {
       return await fn();
     } catch (e) {
-      if (!(e instanceof StaleWrite)) throw e;
-      hearNow();
-      throw changedOutside(path);
+      throw e instanceof StaleWrite ? refusal(path) : e;
     }
   }
 
@@ -241,6 +245,71 @@ export function folderStore(disk: Disk): Store {
     if (r && r.version !== n.disk) hearNow();
     return r?.data;
   }
+
+  /** A put as the disk takes it: where it goes, for a new file or a new place, and where it leaves (none for what is not on the disk: a new file, a folder with no file in it) */
+  interface Placed {
+    op: Extract<StoreOp, { op: 'put' }>;
+    from?: string;
+    to?: string;
+  }
+
+  /** The puts of a commit, placed: a folder with no file in it is not on the disk */
+  function placed(puts: Extract<StoreOp, { op: 'put' }>[]): Placed[] {
+    const after = new Tree();
+    after.put([...known.values(), ...puts.map((op) => op.node)]);
+    return puts.map((op) => {
+      const { id, kind, parent, name } = op.node;
+      const had = known.get(id);
+      const onDisk = !!had && (kind === 'file' || tree.descendants(id).some((n) => n.kind === 'file'));
+      // One that only its folder takes along stays where it is in it
+      if (had ? !onDisk || (had.parent === parent && had.name === name) : kind === 'dir') return { op };
+      return { op, ...(onDisk ? { from: pathOf(id) } : {}), to: after.pathOf(id) };
+    });
+  }
+
+  /**
+   * A commit's ops in an order in which none is in another's way on the disk: what goes to the trash first, then each
+   * file and folder once its folder is there and what holds its new place has left it (of some that wait for each other,
+   * one steps aside under a name of its own), and folders are removed last
+   */
+  function inOrder(ops: StoreOp[], puts: Placed[]): StoreOp[] {
+    const key = (path: string) => pathKey(path).replace(/\/?$/, '/');
+    const left = puts.map((p) => ({ ...p, leaves: p.from === undefined ? undefined : key(p.from), lands: p.to === undefined ? undefined : key(p.to) }));
+    const out: StoreOp[] = [];
+    while (left.length) {
+      const next = left.findIndex(
+        (p) => !left.some((q) => q !== p && (q.op.node.id === p.op.node.parent || (p.lands !== undefined && q.leaves !== undefined && (p.lands.startsWith(q.leaves) || q.leaves.startsWith(p.lands)))))
+      );
+      const [p] = left.splice(next, next < 0 ? 0 : 1);
+      if (p) {
+        out.push(p.op);
+        continue;
+      }
+      const aside = left.find((q) => q.leaves !== undefined);
+      const had = aside && known.get(aside.op.node.id);
+      // Nothing leaves: a folder in itself, which the filesystem refuses before
+      if (!aside || !had) return [...out, ...left.map((q) => q.op)];
+      out.push({ op: 'put', node: { ...had, name: `${had.name}.${crypto.randomUUID().slice(0, 8)}` } });
+      aside.leaves = undefined;
+    }
+    const of = (kind: StoreOp['op']) => ops.filter((op) => op.op === kind);
+    return [...of('trash'), ...out, ...of('remove')];
+  }
+
+  /** Refuses a commit before any of it is made, where the disk shows that it would refuse one of these */
+  const look = (puts: Placed[]) =>
+    each(puts, async ({ op: { node, contents }, to }) => {
+      const had = fileOf(node.id);
+      if (had && node.kind === 'file' && contents?.current !== undefined) {
+        const path = pathOf(had.id);
+        // Heard of meanwhile, and not what this replaces: its writer never saw it
+        if (had.current.by === 'outside' && node.previous && node.previous.at !== had.current.at) throw changedOutside(path);
+        const there = await disk.read(path, 0);
+        if (there?.version !== had.disk) throw refusal(path);
+        if (there?.readOnly) throw new TranslatedError(() => t('files.readOnly', { path }));
+      }
+      if (to !== undefined && !tree.at(to) && (await disk.read(to, 0))) throw refusal(to);
+    });
 
   const folder: FilesFolder = {
     location: () => disk.location(),
@@ -276,23 +345,32 @@ export function folderStore(disk: Disk): Store {
       });
       return out;
     },
-    // The changes on disk first, in order, then every node in one transaction: a stop or a refusal halfway leaves
-    // files the next listing takes in as from outside, never a node the disk does not have. A folder is on disk only
-    // while files are in it: one with none is the app's alone
+    // The changes on disk first, then the nodes of those made in one transaction: a stop halfway leaves files the next
+    // listing takes in as from outside, never a node the disk does not have. A folder is on disk only while files are in
+    // it: one with none is the app's alone
     commit: (ops) =>
       serial(async () => {
+        const puts = placed(ops.flatMap((op) => (op.op === 'put' ? [op] : [])));
+        await look(puts);
         const staged = new Tree();
         staged.put([...known.values()]);
         const saved: StoreOp[] = [];
         /** Files written to the folder that had no node: one the trash gave back leaves its content kept in the database */
         const fresh: NodeId[] = [];
-        for (const op of ops) {
+        /** Whether anything on the disk changed: until then a refusal leaves everything as it was */
+        let touched = false;
+        const remove = async (ids: NodeId[]) => {
+          const paths = ids.flatMap((id) => (fileOf(id) ? [pathOf(id)] : []));
+          if (!paths.length) return;
+          await disk.remove(paths);
+          touched = true;
+        };
+        const make = async (op: StoreOp) => {
           if (op.op === 'remove') {
-            const paths = op.ids.flatMap((id) => (fileOf(id) ? [pathOf(id)] : []));
-            if (paths.length) await disk.remove(paths);
+            await remove(op.ids);
             staged.remove(op.ids);
             saved.push(op);
-            continue;
+            return;
           }
           if (op.op === 'trash') {
             // Each file's content into the database first; one gone from the folder meanwhile is gone
@@ -305,39 +383,52 @@ export function folderStore(disk: Disk): Store {
               kept.push(f);
             }
             const ids = op.files.map((f) => f.node.id);
-            const paths = ids.flatMap((id) => (fileOf(id) ? [pathOf(id)] : []));
-            if (paths.length) await disk.remove(paths);
+            await remove(ids);
             staged.remove(ids);
             const gone = ids.filter((id) => !kept.some((f) => f.node.id === id));
             if (kept.length) saved.push({ op: 'trash', files: kept });
             if (gone.length) saved.push({ op: 'remove', ids: gone });
-            continue;
+            return;
           }
           const { node, contents: { current, ...rest } = {} } = op;
           const had = known.get(node.id);
           const from = staged.pathOf(node.id);
           const to = (node.parent === null ? '' : staged.pathOf(node.parent)) + node.name + (node.kind === 'dir' ? '/' : '');
-          const onDisk = had?.kind === 'file' || (had?.kind === 'dir' && tree.descendants(had.id).some((n) => n.kind === 'file'));
-          if (had && onDisk && from !== to) await refused(to, () => disk.move(from, to));
+          const onDisk = had?.kind === 'file' || (had?.kind === 'dir' && staged.descendants(had.id).some((n) => n.kind === 'file'));
+          if (had && onDisk && from !== to) {
+            await refused(to, () => disk.move(from, to));
+            touched = true;
+            // Where it is now, should its new content be refused
+            saved.push({ op: 'put', node: { ...had, parent: node.parent, name: node.name } });
+          }
           if (node.kind === 'dir') {
             staged.put([node]);
             saved.push({ op: 'put', node });
-            continue;
+            return;
           }
           let version = had?.kind === 'file' ? had.disk : undefined;
-          // Heard of meanwhile, and not what this replaces: its writer never saw it
-          if (current !== undefined && had?.kind === 'file' && had.current.by === 'outside' && node.previous && node.previous.at !== had.current.at) throw changedOutside(to);
-          if (current !== undefined) version = await refused(to, () => disk.write(to, current, version));
+          if (current !== undefined) {
+            version = await refused(to, () => disk.write(to, current, version));
+            touched = true;
+          }
           if (current !== undefined && !had) fresh.push(node.id);
           if (version === undefined) throw new Error(`${to} has no content to save`);
           const kept: Kept = { ...node, disk: version };
           staged.put([kept]);
           saved.push({ op: 'put', node: kept, contents: rest });
+        };
+        let stopped: { by: unknown } | undefined;
+        try {
+          for (const op of inOrder(ops, puts)) await make(op);
+        } catch (e) {
+          if (!touched) throw e;
+          stopped = { by: e };
         }
         await records.commit(saved);
         if (fresh.length) await dropContents(fresh, 'current');
-        forget(ops.flatMap(takenOut));
+        forget(saved.flatMap(takenOut));
         keep(saved.flatMap((op) => (op.op === 'put' ? [op.node] : [])));
+        if (stopped) throw new StoppedPartway(stopped.by, saved.map((op) => (op.op === 'put' ? { op: 'put', node: nodeOf(op.node) } : op)));
       }),
     caps: { atomic: false, emptyDirs: true },
     watch(changed) {

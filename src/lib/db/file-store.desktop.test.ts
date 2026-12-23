@@ -9,6 +9,7 @@ import { db } from './schema';
 import { fileStore } from './file-store.desktop';
 import { resetCatalog, tree } from './catalog';
 import { changeFiles, readStored, readText, readTexts, readVersion, restoreFile, setContent, setText, type NodeChange } from './files';
+import { StoppedPartway } from '../vfs/store';
 import type { OutsideChange } from '../vfs/store';
 import type { DirNode, FileNode } from '../vfs/types';
 
@@ -17,6 +18,9 @@ const disk = new Map<string, { data: Uint8Array; version: number }>();
 let versions = 0;
 let at = 0;
 const trashed: string[][] = [];
+/** Files their owner made read-only, and paths the disk has no room for */
+const readOnly = new Set<string>();
+const full = new Set<string>();
 let tellChange: (() => void) | null = null;
 
 function outside(path: string, text: string | null) {
@@ -50,9 +54,10 @@ vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
       const f = disk.get(path);
       if (!f) return reply(404);
       const limit = Number(p.get('limit') ?? f.data.length);
-      return reply(200, f.data.slice(0, limit), { ETag: String(f.version) });
+      return reply(200, f.data.slice(0, limit), { ETag: String(f.version), ...(readOnly.has(path) ? { 'X-NBL-Read-Only': '1' } : {}) });
     }
     case '/__files/write': {
+      if (full.has(path)) return reply(500);
       const f = disk.get(path);
       if (header('If-None-Match') === '*' ? f : f?.version !== Number(header('If-Match'))) return reply(412);
       const data = new Uint8Array(await new Response(init.body).arrayBuffer());
@@ -61,6 +66,7 @@ vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
     }
     case '/__files/move': {
       const [from, to] = [p.get('from')!, p.get('to')!];
+      if (full.has(to)) return reply(500);
       if (disk.has(to)) return reply(412);
       const moving = [...disk].filter(([k]) => k === from || (from.endsWith('/') && k.startsWith(from)));
       for (const [k, f] of moving) {
@@ -101,6 +107,8 @@ beforeEach(async () => {
   await Promise.all(db().tables.map((t) => t.clear()));
   disk.clear();
   trashed.length = 0;
+  readOnly.clear();
+  full.clear();
   resetCatalog();
 });
 
@@ -223,7 +231,7 @@ describe('the desktop file store', () => {
   });
 });
 
-describe('the files on disk', () => {
+describe('changes to files on disk', () => {
   /** The folder's files with their texts, marks kept */
   const onDisk = (): Record<string, string> => Object.fromEntries([...disk].map(([path, f]) => [path, new TextDecoder('utf-8', { ignoreBOM: true }).decode(f.data)]));
   const idOf = (path: string) => {
@@ -238,6 +246,75 @@ describe('the files on disk', () => {
     await readStored('');
   };
   const create = (id: string, name: string, data: string): NodeChange => ({ op: 'create', id, parent: null, name, data, mime: 'text/markdown', origin: { kind: 'made' } });
+
+  it('puts a file where another was, moved or deleted by the same line, in whatever order they come', async () => {
+    await start({ 'a.md': 'a', 'b.md': 'b', 'c.md': 'c', 'd/x.md': 'x', 'd/y.md': 'y' });
+    // mv a.md b.md; rm c.md; echo new > c.md
+    await change({ op: 'move', id: idOf('a.md'), parent: null, name: 'b.md' }, { op: 'remove', id: idOf('b.md') }, create('n', 'c.md', 'new'), { op: 'remove', id: idOf('c.md') });
+    expect(onDisk()).toEqual({ 'b.md': 'a', 'c.md': 'new', 'd/x.md': 'x', 'd/y.md': 'y' });
+    // mv c.md old.md; mv b.md c.md
+    await change({ op: 'move', id: idOf('b.md'), parent: null, name: 'c.md' }, { op: 'move', id: idOf('c.md'), parent: null, name: 'old.md' });
+    expect(onDisk()).toEqual({ 'c.md': 'a', 'old.md': 'new', 'd/x.md': 'x', 'd/y.md': 'y' });
+    // Two change places
+    const [c, old] = [idOf('c.md'), idOf('old.md')];
+    await change({ op: 'move', id: c, parent: null, name: 'old.md' }, { op: 'move', id: old, parent: null, name: 'c.md' });
+    expect(onDisk()).toEqual({ 'c.md': 'new', 'old.md': 'a', 'd/x.md': 'x', 'd/y.md': 'y' });
+    expect([idOf('c.md'), idOf('old.md')]).toEqual([old, c]);
+    // mv d e; mkdir d; echo z > d/x.md; mv e/y.md y.md
+    await change({ op: 'mkdir', id: 'd2', parent: null, name: 'd' }, { op: 'create', id: 'z', parent: 'd2', name: 'x.md', data: 'z', mime: 'text/markdown', origin: { kind: 'made' } }, { op: 'move', id: idOf('d/y.md'), parent: null, name: 'y.md' }, { op: 'move', id: idOf('d/'), parent: null, name: 'e' });
+    expect(onDisk()).toEqual({ 'c.md': 'new', 'old.md': 'a', 'e/x.md': 'x', 'd/x.md': 'z', 'y.md': 'y' });
+    // rm d/x.md; mv d f, with nothing left in it on the disk
+    await change({ op: 'remove', id: 'z' }, { op: 'move', id: 'd2', parent: null, name: 'f' });
+    // What the app has is what a new start finds
+    const paths = () => [...tree.all()].map((n) => tree.pathOf(n.id)).sort();
+    const had = paths();
+    expect(had).toEqual(['c.md', 'e/', 'e/x.md', 'f/', 'old.md', 'y.md']);
+    resetCatalog();
+    await readStored('');
+    expect(paths()).toEqual(had);
+  });
+
+  it('refuses the whole line before anything is made, for a read-only file and for one another program made', async () => {
+    await start({ 'a.md': 'a', 'ro.md': 'ro' });
+    readOnly.add('ro.md');
+    const write = (path: string): NodeChange => ({ op: 'write', id: idOf(path), data: 'mine', mime: 'text/markdown' });
+    await expect(change(write('a.md'), write('ro.md'))).rejects.toMatchObject({ english: "ro.md is read-only, so it can't be changed." });
+    disk.set('b.md', { data: new Uint8Array(), version: ++versions });
+    await expect(change({ op: 'remove', id: idOf('ro.md') }, write('a.md'), create('b', 'b.md', 'mine'))).rejects.toMatchObject({ english: 'b.md changed outside the app. Read it again, then change it.' });
+    expect(onDisk()).toEqual({ 'a.md': 'a', 'b.md': '', 'ro.md': 'ro' });
+    // Read-only, it may still be moved and deleted, as on a disk
+    await change({ op: 'move', id: idOf('ro.md'), parent: null, name: 'moved.md' });
+    expect(Object.keys(onDisk())).toContain('moved.md');
+  });
+
+  it('keeps and tells what was made when the disk stops it partway, a deleted file still in the trash', async () => {
+    await start({ 'x.md': 'x', 't.md': 't', 'w.md': 'w' });
+    const [x, t, w] = [idOf('x.md'), idOf('t.md'), idOf('w.md')];
+    full.add('x.md');
+    full.add('v.md');
+    const made = async (...changes: NodeChange[]) => {
+      const e: unknown = await change(...changes).catch((e: unknown) => e);
+      if (!(e instanceof StoppedPartway)) throw new Error('Not stopped partway');
+      return e.made.map((op) => (op.op === 'put' ? op.node.id : [op.op]));
+    };
+    // mv t.md x.md
+    expect(await made({ op: 'move', id: t, parent: null, name: 'x.md' }, { op: 'remove', id: x })).toEqual([['trash']]);
+    expect(onDisk()).toEqual({ 't.md': 't', 'w.md': 'w' });
+    expect([tree.at('x.md'), tree.pathOf(t)]).toEqual([undefined, 't.md']);
+    full.delete('x.md');
+    expect(await restoreFile(x)).toMatchObject({ path: 'x.md' });
+    expect(await readText(x)).toBe('x');
+    // One is moved, the next refused
+    const before = tree.get(w);
+    full.add('u.md');
+    expect(await made({ op: 'move', id: w, parent: null, name: 'z.md' }, create('u', 'u.md', 'u'), create('v', 'v.md', 'v'))).toEqual([w, w]);
+    expect(tree.pathOf(w)).toBe('z.md');
+    expect(tree.get(w)).toMatchObject({ current: before?.kind === 'file' ? before.current : undefined });
+    expect([tree.get('u'), await db().versions.where('fileId').equals('u').count()]).toEqual([undefined, 0]);
+    // And it can be changed from there
+    await setText(w, 'later', 'model');
+    expect(onDisk()).toMatchObject({ 'z.md': 'later' });
+  });
 
   it("keeps a text's byte order mark where its writer never saw it, and writes what a command line gives as it is", async () => {
     await start({ 'b.csv': '\ufeffname\nrose\n' });

@@ -422,7 +422,8 @@ export type NodeChange =
  * Make changes all at once, or none: none when a node in `expect` changed since its time there (its updatedAt when it
  * was read: VfsError EAGAIN), or when the tree would not take them (a name taken …). A file's new content keeps the
  * version it replaces as the one before (for undo: withContent); a text file put under another name takes the type the
- * name gives; new nodes of a temporary chat are held in memory only
+ * name gives; new nodes of a temporary chat are held in memory only. Where the files are a folder of the user's, the disk
+ * may stop them partway: what was made until then stays (StoppedPartway)
  */
 export async function changeFiles(changes: readonly NodeChange[], o: { by: SavedBy; expect: ReadonlyMap<NodeId, number>; temporary: boolean }): Promise<void> {
   await ensureCatalog();

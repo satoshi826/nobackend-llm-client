@@ -11,6 +11,7 @@ import { sceneSummary } from './roundtrip';
 import { Armature, BpyError, ID, ID_TYPES, isIdKind, Obj, unsupported, type Blend } from './scene';
 import { factorySettings } from './startup';
 import { structs, type List, type Place, type Struct } from './structs';
+import { TriTree } from './tri-tree';
 import { ASSIGN, isRecord, pointer, refOf, str, type Ref } from './values';
 
 /** A vector, matrix or array property: Python writes it back through its owner when it changes */
@@ -23,7 +24,7 @@ interface MathValue {
 }
 
 /** Methods scripts look at the result with, which change nothing a file holds */
-const READS = new Set(['evaluated_get', 'to_mesh', 'to_mesh_clear', 'free', 'select_get', 'hide_get', 'visible_get', 'calc_loop_triangles', 'calc_volume', 'calc_area', 'calc_length', 'calc_center_median', 'calc_center_bounds', 'evaluate', 'range']);
+const READS = new Set(['evaluated_get', 'Object.to_mesh', 'to_mesh_clear', 'ray_cast', 'free', 'select_get', 'hide_get', 'visible_get', 'calc_loop_triangles', 'calc_volume', 'calc_area', 'calc_length', 'calc_center_median', 'calc_center_bounds', 'evaluate', 'range']);
 
 export class Session {
   blend: Blend = factorySettings(false);
@@ -168,9 +169,7 @@ export class Session {
     const run = this.struct(ref).methods?.[name];
     if (!run) throw this.missing(ref, target, name);
     const out = run(target, args.map((a) => this.arg(a)), Object.fromEntries(Object.entries(kw).map(([k, v]) => [k, this.arg(v)])), { ...this.place(ref, target, name), raw: args[0] });
-    const { exported } = this;
-    this.touch();
-    if (READS.has(name)) this.exported = exported;
+    if (!READS.has(name) && !READS.has(`${ref.t}.${name}`)) this.touch();
     return out;
   }
   /** The error for a name the type has not here, which may have others */
@@ -266,11 +265,21 @@ export class Session {
     }
     return kept.list;
   }
+  /** The mesh an object shows, as triangles to cast rays at: kept in the same way */
+  private rays: { of: Obj; tree: TriTree | undefined } | undefined;
+  raysAt(o: Obj, mesh: () => MeshData | undefined): TriTree | undefined {
+    if (this.rays?.of !== o) {
+      const me = mesh();
+      this.rays = { of: o, tree: me && new TriTree(me) };
+    }
+    return this.rays.tree;
+  }
   /** The data may have changed: the file is not saved, and what was worked out from it no longer holds */
   touch(): void {
     this.dirty = true;
     this.exported = [];
     this.normals.clear();
+    this.rays = undefined;
   }
 
   // Context ---------------------------------------------------------------------------------------------------

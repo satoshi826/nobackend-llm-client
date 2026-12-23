@@ -532,6 +532,32 @@ result = [fill(sides=3), fill(), fill(), len(bm.faces)]`);
     expect(r).toEqual([[], [[[1, 5, 7, 3], 3, true, 1]], [], 6]);
   });
 
+  test('Object.ray_cast meets the mesh as it is shown and as it is now, in the object\'s own space', () => {
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_cube_add(size=2, location=(9, 9, 9))
+o = bpy.context.object
+def cast(*a, **kw):
+    hit, where, normal, face = o.ray_cast(*a, **kw)
+    return [hit, list(where), list(normal), face]
+def error(f):
+    try:
+        f()
+    except (TypeError, RuntimeError) as e:
+        return str(e)
+down = ((0.5, 0.25, 5), (0, 0, -2))
+result = [cast(*down), cast(*down, distance=3.5), cast((0.5, 0.25, 0), (0, 0, 1))]
+o.data.vertices[0].co.z -= 1
+for v in o.data.vertices: v.co.z += 1
+result.append(cast(*down)[1])
+o.modifiers.new("Array", "ARRAY").relative_offset_displace = (0, 0, 1)
+result += [cast(*down)[1][2] > 3, error(lambda: o.ray_cast((0, 0, 1))), error(lambda: bpy.data.objects.new("New", o.data).ray_cast(*down))]`);
+    expect(r).toEqual([
+      [true, [0.5, 0.25, 1], [0, 0, 1], 5], [false, [0, 0, 0], [0, 0, 0], -1], [true, [0.5, 0.25, 1], [0, 0, 1], 5], [0.5, 0.25, 2], true,
+      'Object.ray_cast(): required parameter "direction" not specified', "Error: Object 'New' has no evaluated mesh data"
+    ]);
+  });
+
   test('Decimate leaves a closed surface with the share of triangles asked for', () => {
     const r = run(`import bpy, bmesh
 bpy.ops.wm.read_factory_settings(use_empty=True)

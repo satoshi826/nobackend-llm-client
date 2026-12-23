@@ -1,6 +1,6 @@
 // The triangles of a mesh in a tree of boxes, to find the one nearest a point or first hit by a ray. What runs for
 // every triangle looked at uses `?? 0` and not at(), which reads every kind of array and so is slow here
-import { at, cross, dot, sub, type Vec3 } from './math';
+import { at, cross, dot, normalize, sub, type Vec3 } from './math';
 import type { MeshData } from './mesh';
 import { triangulate } from './polyfill';
 
@@ -137,10 +137,19 @@ export class TriTree {
 
   /** How far along the line through p a triangle is, ahead (positive) or behind: the nearest; Infinity when there is none */
   along(p: Vec3, way: Vec3): number {
-    let found = Infinity;
+    return this.cast(p, way, -Infinity, Infinity).far;
+  }
+  /** The first triangle ahead of p, up to so far: -1 when there is none */
+  ahead(p: Vec3, way: Vec3, reach: number): { tri: number; far: number } {
+    return this.cast(p, way, 0, reach);
+  }
+
+  /** The triangle nearest p on the line through it, from so far behind it to so far ahead */
+  private cast(p: Vec3, way: Vec3, least: number, most: number): { tri: number; far: number } {
+    const found = { tri: -1, far: Infinity };
     this.search(
       (box) => {
-        let [from, to] = [-Infinity, Infinity];
+        let [from, to] = [least, most];
         for (let k = 0; k < 3; k++) {
           const lo = (this.boxes[box * 6 + k] ?? 0) - TIE;
           const hi = (this.boxes[box * 6 + 3 + k] ?? 0) + TIE;
@@ -169,11 +178,18 @@ export class TriTree {
         const v = dot(way, q) / det;
         if (u < -EDGE || v < -EDGE || u + v > 1 + EDGE) return Infinity;
         const t = dot(e2, q) / det;
-        if (Math.abs(t) < Math.abs(found)) found = t;
+        if (t < least || t > most) return Infinity;
+        if (Math.abs(t) < Math.abs(found.far)) Object.assign(found, { tri, far: t });
         return Math.abs(t);
       }
     );
     return found;
+  }
+
+  /** The way a triangle faces */
+  normal(tri: number): Vec3 {
+    const [a, b, c] = this.corners(tri);
+    return normalize(cross(sub(b, a), sub(c, a)));
   }
 }
 

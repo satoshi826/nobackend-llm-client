@@ -662,6 +662,25 @@ export function structs(s: Session): Record<string, Struct<unknown> | undefined>
           depsgraph(a[0] ?? kw.depsgraph);
           return s.id(evaluated(o));
         },
+        ray_cast: (o, a, kw) => {
+          const what = 'Object.ray_cast()';
+          if (a.length > 2) throw new BpyError('TypeError', `${what}: required parameter "distance" to be a keyword argument!`);
+          const spare = Object.keys(kw).find((k) => !['origin', 'direction', 'distance', 'depsgraph'].includes(k));
+          if (spare) throw new BpyError('TypeError', `${what}: was called with invalid keyword argument(s) (${spare}), expected (origin, direction, distance, depsgraph)`);
+          const given = (i: number, k: string): Vec3 => {
+            const v = a[i] ?? kw[k];
+            if (v === undefined) throw new BpyError('TypeError', `${what}: required parameter "${k}" not specified`);
+            return vec3(v, `${what}: error with argument ${i + 1}, "${k}" - `);
+          };
+          const from = given(0, 'origin');
+          const way = f32v(normalize(given(1, 'direction')));
+          if (kw.depsgraph) depsgraph(kw.depsgraph);
+          const shown = s.blend.inViewLayer(originals.get(o) ?? o) && !o.hideViewport ? s.raysAt(o, () => shownMesh(o)) : undefined;
+          if (!shown) throw new BpyError('RuntimeError', `Error: Object '${o.name}' has no evaluated mesh data`);
+          const { tri, far } = shown.ahead(from, way, num(kw.distance ?? Infinity, 'distance'));
+          const [at, normal]: [Vec3, Vec3] = tri < 0 ? [[0, 0, 0], [0, 0, 0]] : [f32v(add(from, scale(way, far))), f32v(shown.normal(tri))];
+          return [tri >= 0, s.math('Vector', at), s.math('Vector', normal), shown.faceOf[tri] ?? -1];
+        },
         to_mesh: (o, a, kw) => {
           const given = a[1] ?? kw.depsgraph;
           if (given) depsgraph(given);
@@ -2375,10 +2394,13 @@ function setSlot(o: Obj, data: Mesh, i: number, m: Material | null): void {
   (o.slotLink[i] === 'OBJECT' ? o.slotMaterial : data.materials)[i] = m;
 }
 
+/** The mesh an object shows, when it shows one: with its modifiers, or of its curve */
+const shownMesh = (o: Obj): MeshData | undefined => (o.data instanceof Mesh ? evaluatedMesh(o, o.data) : o.data instanceof Curve ? curveToMesh(o.data) : undefined);
+
 /** The object's bounding box size in its own axes, before scale */
 function boundsSize(o: Obj): number[] {
   const { data, pose } = o;
-  const co = data instanceof Mesh ? evaluatedMesh(o, data).co : data instanceof Curve ? curveToMesh(data).co : data instanceof Armature ? data.bones.flatMap((b) => [0, boneLength(b)].flatMap((y) => transformPoint(posedMatrix(data, pose, b), [0, y, 0]))) : [];
+  const co = shownMesh(o)?.co ?? (data instanceof Armature ? data.bones.flatMap((b) => [0, boneLength(b)].flatMap((y) => transformPoint(posedMatrix(data, pose, b), [0, y, 0]))) : []);
   if (!co.length) return [0, 0, 0];
   const min = [Infinity, Infinity, Infinity];
   const max = [-Infinity, -Infinity, -Infinity];

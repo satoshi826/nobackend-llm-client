@@ -32,6 +32,8 @@ export function isBlenderOp(id: string): boolean | undefined {
 const INSTEAD: Record<string, string | undefined> = {
   'Object.constraints': 'Set the location and rotation the constraint would give: direction.to_track_quat("-Z", "Y").to_euler() aims a camera or light.',
   'Object.shape_key_add': 'Write the final vertex positions into the mesh.',
+  'Scene.ray_cast': 'Use Object.ray_cast on each object, with the ray in its own space (obj.matrix_world.inverted() @ point).',
+  'Object.closest_point_on_mesh': 'Use mathutils.bvhtree: BVHTree.FromObject(obj, depsgraph).find_nearest(point).',
   'Object.particle_systems': 'Place linked copies in a loop: bpy.data.objects.new(name, mesh).',
   'Object.instance_type': 'Place linked copies in a loop: bpy.data.objects.new(name, mesh).',
   'Object.instance_collection': 'Link copies of the objects instead: obj.copy().',

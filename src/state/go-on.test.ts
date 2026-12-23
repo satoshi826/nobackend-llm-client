@@ -154,7 +154,7 @@ describe('in a conversation', () => {
     await end(1, 'done');
     await goOnLater();
     expect(askedToGoOn.value).toBeNull();
-    await sendMessage(currentConv.value, 'next');
+    await sendMessage(currentConv.value, { text: 'next', attachments: [] });
     await idle();
     expect(Object.keys((await path()).at(-2)?.notes ?? {}).some((k) => k.startsWith('notice:t1@'))).toBe(true);
   });
@@ -182,7 +182,7 @@ describe('in a conversation', () => {
     settings.value = { ...settings.value, goOnAfterTasks: true };
     let go = () => {};
     answer.held = new Promise((r) => (go = r));
-    await sendMessage(currentConv.value, 'next');
+    await sendMessage(currentConv.value, { text: 'next', attachments: [] });
     await end(1, 'done');
     expect(await wakes()).toHaveLength(0);
     go();

@@ -3,7 +3,7 @@
 
 import { isRecord, messageOf } from '../lib/parse';
 import { effect } from '@preact/signals';
-import type { Attachment, Conversation, MessageRecord } from '../lib/db/schema';
+import type { Conversation, Draft, MessageRecord } from '../lib/db/schema';
 import * as repo from '../lib/db/repo';
 import { continuable, runAssistant } from '../lib/chat/runner';
 import { hiddenSince } from '../lib/hidden';
@@ -18,7 +18,7 @@ import { heldEdit, messageToSee, openSettings, showToast } from './ui';
 import type { ProviderConfig, Usage } from '../lib/providers/types';
 import { permissionOf, requestHandlerFor, withNotes } from './tool-registry';
 import { replyRequest } from './reply-request';
-import { beginRun, endRun } from './runs';
+import { beginRun, endRun, onRunEnd, stopGeneration } from './runs';
 import { observeProviderBalance } from './balance';
 import { recordingTransport } from './sent-requests';
 import { recordUsage } from './request-helpers';
@@ -27,6 +27,9 @@ import { attend } from './attention';
 import { cancelSuggestions, suggestReplies } from './suggestions';
 import { needsSetup } from './setup';
 import { compactIfDue } from './compaction';
+import { extrasOf, namesIn, sendable } from './drafts';
+import { messageSent } from './pane';
+import { setTurn, turnOf, waitingIn, waitingPatch } from './waiting';
 import { dueNotices, withNotices } from './notices';
 import { t } from './messages';
 import { saveReplyImage } from './media';
@@ -41,57 +44,114 @@ export function ensureKey(providerId: string): boolean {
   return false;
 }
 
-/** Extra content features add to the user message (attached files, picked skills, ...) */
-export type SendExtras = Partial<Pick<MessageRecord, 'attachments' | 'skills' | 'pointed'>>;
+const find = (convId: string): Conversation | undefined => conversations.peek().find((c) => c.id === convId);
 
-/** Send a message in a conversation, open or not, or in a new chat, and start the reply. false: it was not sent (nothing to send, no key or model, or it could not be saved) */
-export async function sendMessage(chat: Conversation, text: string, extras: SendExtras = {}): Promise<boolean> {
+/**
+ * Send a message in a conversation, open or not, or in a new chat, and start the reply; what waits there goes with it.
+ * While something else runs there, it waits (state/waiting.ts) and goes at the next pause. false: it stays with the
+ * caller (nothing to send, no key or model, or a new chat that could not be saved or is being saved)
+ */
+export async function sendMessage(chat: Conversation, d: Draft): Promise<boolean> {
   cancelSuggestions(chat.id);
-  const skills = extras.skills ?? [];
-  const files: Attachment[] = extras.attachments ?? [];
-  if (!text.trim() && !skills.length && !files.length) return false;
-  const saved = conversations.peek().find((c) => c.id === chat.id);
-  const cur = saved ?? chat;
-  if (!ensureKey(cur.providerId)) return false;
-  if (!cur.modelId) {
+  const saved = find(chat.id);
+  const { providerId, modelId } = saved ?? chat;
+  const message = sendable(d);
+  if (!message && !saved?.waiting?.length) return false;
+  if (!ensureKey(providerId)) return false;
+  if (!modelId) {
     showToast(t('gen.chooseModel'), 'error');
     return false;
   }
-  // Auto-compaction: the older part is summarized first when the input about to be sent is due for it
-  if (saved) {
-    // Due by the context length the model is loaded with now
-    await rereadLocal(saved.providerId);
-    await compactIfDue(saved, text);
-    // Deleted meanwhile
-    if (!conversations.value.some((c) => c.id === cur.id)) return false;
+  // Claimed before anything is saved: of two sends of a new chat only one makes it
+  const run = beginRun(chat.id);
+  if (!saved) {
+    if (!run) return false;
+    try {
+      await persistDraft(d.text.trim() || namesIn(d), chat);
+    } catch (e) {
+      endRun(chat.id);
+      notSaved(e);
+      return false;
+    }
   }
-  // Claimed before anything is saved: another send of this chat started meanwhile gives this one back
-  const run = beginRun(cur.id);
-  if (!run) return false;
-  let conv: Conversation;
-  let user: MessageRecord;
+  // Kept with the conversation until it is one of its messages. Not waited for: its turn is settled first
+  const kept = message ? updateConversation(waitingPatch([...waitingIn(chat.id), d]), chat.id).catch(notSaved) : undefined;
+  if (run) await sendWaiting(chat.id, run);
+  else if (!turnOf(chat.id)) setTurn(chat.id, 'next');
+  await kept;
+  return true;
+}
+
+/** Stop what runs in a conversation, and send what waits there at once */
+export function stopAndSend(convId: string) {
+  setTurn(convId, 'now');
+  stopGeneration(convId);
+}
+
+// What waits goes on by itself once the run it waited for has ended, unless that was stopped or failed: the user then
+// sees it, and sends it or not
+onRunEnd((convId, cut) => {
+  const turn = turnOf(convId);
+  if (!turn) return;
+  const run = (turn === 'now' || !cut) && accountInUse(find(convId)?.providerId ?? '') ? beginRun(convId) : null;
+  if (run) void sendWaiting(convId, run);
+  else setTurn(convId, undefined);
+});
+
+/** Send what waits in a conversation, in its run: each as a message of its own, answered together */
+async function sendWaiting(convId: string, run: AbortController): Promise<void> {
+  setTurn(convId, 'sending');
+  cancelSuggestions(convId);
+  let last: string | undefined;
   try {
-    conv = await persistDraft(text.trim() ? text : [...skills.map((s) => s.name), ...files.map((f) => f.name)].join(', '), cur);
-    user = {
+    const conv = find(convId);
+    if (conv) {
+      // Auto-compaction: the older part is summarized first when the input about to be sent is due for it, by the
+      // context length the model is loaded with now
+      await rereadLocal(conv.providerId);
+      await compactIfDue(conv, waitingIn(convId).map((d) => d.text).join('\n'), run);
+    }
+    // Stopped meanwhile: they wait for the user again
+    if (!run.signal.aborted) {
+      messageSent(convId);
+      last = await saveWaiting(convId);
+    }
+  } catch (e) {
+    notSaved(e);
+  }
+  // Another may have been sent as these were saved
+  setTurn(convId, last && waitingIn(convId).length ? 'next' : undefined);
+  if (last) void generateReply(convId, last, run);
+  else endRun(convId);
+}
+
+/** Save what waits in a conversation as its user's messages, one after the other; the last one's id (none when nothing is left to send) */
+async function saveWaiting(convId: string): Promise<string | undefined> {
+  // As it is now: deleted meanwhile, or a message taken back or added
+  const conv = find(convId);
+  const taken = waitingIn(convId);
+  if (!conv || !taken.length) return undefined;
+  let last: string | undefined;
+  for (const d of taken) {
+    const extras = await extrasOf(d, conv);
+    // Only a file that was deleted since
+    if (!d.text.trim() && !extras.skills && !extras.attachments) continue;
+    const user: MessageRecord = {
       id: repo.newId(),
-      conversationId: conv.id,
-      parentId: conv.currentLeafId,
+      conversationId: convId,
+      parentId: last ?? conv.currentLeafId,
       role: 'user',
-      parts: [{ type: 'text', text }],
+      parts: [{ type: 'text', text: d.text }],
       createdAt: Date.now(),
       status: 'done',
-      ...(skills.length ? { skills } : {}),
-      ...(files.length ? { attachments: files } : {}),
-      ...(extras.pointed ? { pointed: extras.pointed } : {})
+      ...extras
     };
     await saveMessage(user);
-  } catch (e) {
-    endRun(cur.id);
-    notSaved(e);
-    return false;
+    last = user.id;
   }
-  void generateReply(conv.id, user.id, run);
-  return true;
+  // In one write, so that a message is either waiting or in the conversation
+  await updateConversation({ ...waitingPatch(waitingIn(convId).filter((d) => !taken.includes(d))), ...(last ? { currentLeafId: last } : {}) }, convId);
+  return last;
 }
 
 /** The browser refused to store more (Dexie passes the browser's error on, or wraps it) */
@@ -204,6 +264,7 @@ async function runReply(conv: Conversation, cfg: ProviderConfig, modelId: string
         if (ev.type === 'account' && ev.balanceUsd !== undefined) observeProviderBalance(cfg.id, ev.balanceUsd);
       },
       notices: (turn) => dueNotices([...history, turn]),
+      followed: () => turnOf(conv.id) === 'next',
       onUpdate: showMessage,
       // Shown already by onUpdate
       persist: (m) => repo.putMessage(m)
@@ -214,7 +275,8 @@ async function runReply(conv: Conversation, cfg: ProviderConfig, modelId: string
       if (final.meta?.finishReason === 'background') showToast(t('gen.background'), 'error');
       else if (final.error) showToast(final.error.message, 'error');
     }
-    void suggestReplies(conv, final, history);
+    // The user wrote theirs already
+    if (!turnOf(conv.id)) void suggestReplies(conv, final, history);
     return final;
   } finally {
     // Ended already unless the run failed

@@ -39,6 +39,11 @@ export interface RunOptions {
   wasHidden?(): boolean;
   /** What happened since the model was last told, told with a step's results (turn: the answer so far) */
   notices?(turn: MessageRecord): Promise<Record<string, string>>;
+  /**
+   * Whether the user's next message waits: once a step's calls have their results, the answer then ends with
+   * finishReason 'followed' in place of its next request, and the message follows it
+   */
+  followed?(): boolean;
   onUpdate(m: MessageRecord): void;
   onEvent?(ev: ProviderEvent): void;
   persist(m: MessageRecord): Promise<void>;
@@ -117,13 +122,13 @@ const brokeOff = (m: MessageRecord): boolean =>
   m.status === 'aborted' || m.error?.kind === 'network-or-cors' || (m.error?.kind === 'server' && m.error.status === undefined);
 
 /**
- * An answer that stopped early, as the draft that goes on with it (null for one that cannot): at the limit of steps, as
- * it is; cut off in the background, without the step it was writing, whose text and calls (none of which ran) are asked
+ * An answer that stopped early, as the draft that goes on with it (null for one that cannot): at the limit of steps, or
+ * closed for the user's message (which they then took back), as it is; cut off in the background, without the step it was writing, whose text and calls (none of which ran) are asked
  * for again
  */
 export function continuable(m: MessageRecord): MessageRecord | null {
   const { finishReason } = m.meta ?? {};
-  if (finishReason === 'limit') return structuredClone(m);
+  if (finishReason === 'limit' || finishReason === 'followed') return structuredClone(m);
   if (finishReason !== 'background') return null;
   const { error: _cut, ...draft } = structuredClone(m);
   return { ...draft, parts: draft.parts.slice(0, Math.max(0, draft.parts.findLastIndex((p) => p.type === 'step-start'))) };
@@ -406,6 +411,10 @@ export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
       break;
     }
     if (stop) break;
+    if (o.followed?.()) {
+      msg.meta = { ...msg.meta, finishReason: 'followed' };
+      break;
+    }
     // What happened meanwhile goes with the last result, stored before it is sent: later requests send the same again
     const notes = await o.notices?.(msg);
     const last = calls.at(-1);

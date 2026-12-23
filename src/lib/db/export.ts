@@ -30,8 +30,11 @@ export const BACKUP_ENTRY = 'backup.json';
  */
 export const BACKUP_ZIP_LIMITS = { entries: 500_000, bytes: 512 * 1024 ** 2 };
 
-/** A conversation as a backup holds it: its working folder by its path ('todo-app/'), which outlives the folder's id */
-export type ExportedConversation = Omit<Conversation, 'workDirId'> & { workDir?: string };
+/**
+ * A conversation as a backup holds it: its working folder by its path ('todo-app/'), which outlives the folder's id, and
+ * without the messages not sent yet, as without what the input box holds
+ */
+export type ExportedConversation = Omit<Conversation, 'workDirId' | 'waiting'> & { workDir?: string };
 
 export interface ExportFile {
   format: typeof EXPORT_FORMAT;
@@ -90,7 +93,7 @@ export async function exportBackup(includeBinary = false): Promise<Blob> {
     json.write(']');
   };
   await ensureCatalog();
-  const exported = ({ workDirId, ...c }: Conversation): ExportedConversation => ({ ...c, ...(folderPath(workDirId) ? { workDir: folderPath(workDirId) } : {}) });
+  const exported = ({ workDirId, waiting: _w, ...c }: Conversation): ExportedConversation => ({ ...c, ...(folderPath(workDirId) ? { workDir: folderPath(workDirId) } : {}) });
   list('conversations', (await d.conversations.toArray()).map(exported));
   list('messages', await d.messages.toArray());
   list('skills', await d.skills.toArray());

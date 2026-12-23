@@ -13,15 +13,16 @@ import { beginRun, endRun, runs } from './runs';
 import { saveSettings, settings } from './settings';
 import { activeTasks, goOnFromLater, tasksOn } from './tasks';
 import { requestHandlerFor } from './tool-registry';
+import { turnOf } from './waiting';
 
 /** The most answers started by the app itself since the user last sent or pressed something */
 export const MOST_BY_ITSELF = 3;
 
 /** What to do now that nothing is written in a conversation. always: the user lets the app go on by itself */
 export function nextAfterTasks(path: readonly MessageRecord[], { always, running }: { always: boolean; running(taskId: string): boolean }): 'none' | 'ask' | 'start' {
-  // Only a chat model's finished answer may wait for a task: not a card, an image, or one stopped, failed or at its limit
+  // Only a chat model's finished answer may wait for a task: not a card, an image, or one stopped, failed, at its limit or closed for the user's message
   const last = path.at(-1);
-  if (!last || last.role !== 'assistant' || last.task || last.status !== 'done' || last.meta?.finishReason === 'limit' || requestHandlerFor(path.at(-2))) return 'none';
+  if (!last || last.role !== 'assistant' || last.task || last.status !== 'done' || last.meta?.finishReason === 'limit' || last.meta?.finishReason === 'followed' || requestHandlerFor(path.at(-2))) return 'none';
   const ended = endsNotTold(path);
   // The user knows of one they stopped, and a lost one left nothing to go on with
   if (!ended.some((x) => !x.later && (x.ended.how === 'done' || x.ended.how === 'failed'))) return 'none';
@@ -58,14 +59,14 @@ async function goOn(convId: string, by: NonNullable<MessageRecord['wake']>): Pro
     if (!accountInUse(conv.providerId) || triedFrom.get(convId) === conv.currentLeafId) return;
     triedFrom.set(convId, conv.currentLeafId);
   } else if (!ensureKey(conv.providerId)) return;
-  await compactIfDue(conv, '');
   const run = beginRun(convId);
   if (!run) return;
   const user: MessageRecord = { id: repo.newId(), conversationId: convId, parentId: null, role: 'user', parts: [], createdAt: Date.now(), status: 'done', wake: by };
   try {
-    // As it is now: the user may have sent something, chosen another version or deleted it meanwhile
+    await compactIfDue(conv, '', run);
+    // As it is now: the user may have stopped it, sent something, chosen another version or deleted it meanwhile
     const now = find();
-    if (!now || !(await applies(now))) return endRun(convId);
+    if (run.signal.aborted || turnOf(convId) || !now || !(await applies(now))) return endRun(convId);
     await saveMessage({ ...user, parentId: now.currentLeafId });
   } catch (e) {
     endRun(convId);

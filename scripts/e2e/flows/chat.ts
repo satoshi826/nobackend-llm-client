@@ -1,6 +1,6 @@
 // Flows of the conversation: answers, models, temporary chats, usage, errors, the sidebar, versions, thinking, built-in search
 import type { Page } from 'playwright';
-import { addFirstProvider, addVenice, answer, ask, changed, composer, type Flow, modelButton, openSettings, pickFiles, pickModel, previewLayer, send, settled, stored, until } from './helpers.ts';
+import { addFirstProvider, addVenice, answer, ask, changed, composer, type Flow, modelButton, openSettings, pickFiles, pickModel, previewLayer, send, sentMessages, settled, stored, until } from './helpers.ts';
 
 declare global {
   interface Window {
@@ -297,6 +297,102 @@ export const leftRunning: Flow = {
     await page.getByRole('button', { name: /^Summarized the older messages/ }).waitFor();
     await answer(page, 'Message five #slow').waitFor();
     await shot('compacted while away');
+  }
+};
+
+/** The messages waiting in the input box, by what each shows */
+const waiting = (page: Page) => page.locator('[data-composer-box] li');
+
+/** Types a message and sends it while an answer is being written */
+async function sendMeanwhile(page: Page, text: string) {
+  await composer(page).fill(text);
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await waiting(page).filter({ hasText: text }).waitFor();
+}
+
+export const sentMeanwhile: Flow = {
+  name: 'sent-meanwhile',
+  label:
+    'a message sent while a tool call waits for approval waits in the input box → the call run, the answer is closed there and the message goes to the model as the user\'s own, after the result → two sent while an answer is written, one with a file: one taken back, changed and sent again, both go when the answer ends → "Stop and send" sends one at once → Stop leaves one unsent, also after a reload, until Send is pressed',
+  async run({ page, url, a11y, focus, shot }) {
+    await page.goto(url);
+    await addVenice(page);
+    const box = page.locator('[data-composer-box]');
+    const bubbles = page.locator('[data-message-id]');
+    const nextRequest = () => page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/chat/completions') && !JSON.stringify(sentMessages(r)).includes('likely to send next'));
+
+    // At an approval: the message does not answer it
+    await send(page, `#call bash ${JSON.stringify({ command: "node -e \"console.log('from ' + 'the shell')\"" })}`);
+    await page.getByRole('button', { name: 'Run', exact: true }).waitFor();
+    await sendMeanwhile(page, 'Only the top folder, please');
+    await box.getByText('Sends after you answer the request above').waitFor();
+    if ((await bubbles.count()) !== 2) throw new Error('The message shows in the conversation before its turn');
+    await a11y('a message waiting for an approval');
+    await focus('a message waiting for an approval');
+    await shot('waiting for an approval');
+    const asked = nextRequest();
+    await page.getByRole('button', { name: 'Run', exact: true }).click();
+    const sent = sentMessages(await asked);
+    const roles = sent.map((m) => String(m.role)).slice(-4).join(' ');
+    if (roles !== 'assistant tool assistant user') throw new Error(`The request ends with ${roles}`);
+    const [, result, note, mine] = sent.slice(-4).map((m) => JSON.stringify(m.content));
+    if (!result?.includes('from the shell') || result.includes('top folder')) throw new Error(`The call's result: ${result}`);
+    if (!note?.includes('This answer stopped here, unfinished')) throw new Error(`The closed answer ends with ${note}`);
+    if (!mine?.includes('Only the top folder, please')) throw new Error(`The user's message: ${mine}`);
+    await answer(page, 'Only the top folder, please').waitFor();
+    await settled(page);
+    if (await waiting(page).count()) throw new Error('The message still waits after it was sent');
+    await shot('sent at the pause');
+
+    // An answer with no calls: they go when it ends
+    await send(page, 'Tell me about the shore 長文 #slow');
+    await sendMeanwhile(page, 'Second thought');
+    await box.locator('input[type="file"]').setInputFiles({ name: 'shore.md', mimeType: 'text/markdown', buffer: Buffer.from('# Shore\n\nTwo hours of walking.\n') });
+    await page.getByRole('button', { name: 'Remove shore.md' }).waitFor();
+    await sendMeanwhile(page, 'And read this');
+    await box.getByText('shore.md').waitFor();
+    await box.getByText('Sends when the answer pauses').waitFor();
+    await composer(page).fill('Something else');
+    await a11y('two messages waiting');
+    await shot('two messages waiting');
+    await composer(page).fill('');
+    await page.getByRole('button', { name: 'Back to the input box: Second thought' }).click();
+    await until('the message to be back in the input box', async () => (await composer(page).inputValue()) === 'Second thought');
+    await composer(page).fill('Third thought');
+    await composer(page).press('Enter');
+    await waiting(page).filter({ hasText: 'Third thought' }).waitFor();
+    if ((await waiting(page).count()) !== 2) throw new Error('Not two messages wait');
+    const both = await nextRequest();
+    const last = sentMessages(both).slice(-3);
+    if (last.map((m) => String(m.role)).join(' ') !== 'assistant user user' || !JSON.stringify(last[1]).includes('And read this') || !JSON.stringify(last[1]).includes('Two hours of walking') || !JSON.stringify(last[2]).includes('Third thought'))
+      throw new Error(`The request ends with ${JSON.stringify(last)}`);
+    await answer(page, 'Third thought').waitFor();
+    await settled(page);
+
+    // Now, not when it ends
+    await send(page, 'One more list 長文 #slow');
+    await sendMeanwhile(page, 'No, a short one');
+    await box.getByRole('button', { name: 'Stop and send' }).click();
+    await answer(page, 'No, a short one').waitFor();
+    await settled(page);
+    await page.getByText('(Stopped)').waitFor();
+
+    // Stopped: it stays, and outlives the page
+    await send(page, 'The last list 長文 #slow');
+    await sendMeanwhile(page, 'Keep this for me');
+    await page.getByRole('button', { name: 'Stop', exact: true }).click();
+    await box.getByText('Not sent yet').waitFor();
+    await settled(page);
+    await a11y('a message not sent');
+    await shot('not sent after Stop');
+    await page.reload();
+    await box.getByText('Not sent yet').waitFor();
+    await waiting(page).filter({ hasText: 'Keep this for me' }).waitFor();
+    if (await answer(page, 'Keep this for me').count()) throw new Error('The message was sent by itself');
+    await page.getByRole('button', { name: 'Send' }).click();
+    await answer(page, 'Keep this for me').waitFor();
+    await settled(page);
+    if (await waiting(page).count()) throw new Error('The message still waits after it was sent');
   }
 };
 

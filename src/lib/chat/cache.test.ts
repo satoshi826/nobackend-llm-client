@@ -213,9 +213,9 @@ class Chat {
 
   /**
    * A user's message and the model's answer, its steps given; o.ask: calls of these tools wait for the user's approval;
-   * o.message: the message sent as it is (no notes), in place of the user's
+   * o.message: the message sent as it is (no notes), in place of the user's; o.followed: the user's next message waits
    */
-  async turn(text: string, steps: Step[], o: { extra?: Partial<MessageRecord>; ask?: string[]; message?: MessageRecord } = {}): Promise<MessageRecord> {
+  async turn(text: string, steps: Step[], o: { extra?: Partial<MessageRecord>; ask?: string[]; message?: MessageRecord; followed?: boolean } = {}): Promise<MessageRecord> {
     const turn = new Set(this.sent.map((s) => s.turn)).size + 1;
     const user: MessageRecord = { id: id('u'), conversationId: this.conv.id, parentId: this.history.at(-1)?.id ?? null, role: 'user', parts: [{ type: 'text', text }], createdAt: Date.now(), status: 'done', ...o.extra };
     const asking = o.message ?? (await withNotices(withNotes({ conv: this.conv, messageId: '', model: this.model, history: [...this.history, user] }), [...this.history, user]));
@@ -254,6 +254,7 @@ class Chat {
       draft,
       signal: new AbortController().signal,
       notices: (t) => dueNotices([...history, t]),
+      followed: () => !!o.followed,
       onUpdate: () => {},
       async persist() {}
     });
@@ -375,7 +376,7 @@ function chatOf(kind: Kind, model: Partial<ModelInfo> = {}) {
 const PNG = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0));
 /** An image uploaded in the conversation, outside its working folder */
 const png = (name: string) => storeBytes({ id: id('f'), mime: 'image/png', origin: { kind: 'upload' }, folder: '', name, conversationId: conv.id }, new Blob([PNG], { type: 'image/png' }), false);
-/** An attached image, as takeAttachments makes it */
+/** An attached image, as snapshotAttachments makes it */
 const attached = (f: { id: string; path: string; bytes: number; current: { at: number } }) => ({ fileId: f.id, name: f.path, mime: 'image/png', bytes: f.bytes, version: f.current.at });
 
 beforeAll(() => {
@@ -441,6 +442,25 @@ describe.each(KINDS)('every request %s is sent starts with the whole request bef
     const last = JSON.stringify(chat.sent.at(-1)?.body);
     for (const n of [1, 2]) expect(last.split(`The user stopped video task ${n}`)).toHaveLength(2);
     await db().messages.delete(second.id);
+  });
+
+  it('an answer closed for the messages the user sent meanwhile', async () => {
+    const chat = chatOf(kind);
+    const closed = await chat.turn('Look around.', [{ think: 'I should look.', text: 'Looking.', calls: [['bash', { command: 'ls' }], ['bash', { command: 'pwd' }]] }, { text: 'Never asked for.' }], { followed: true });
+    expect(chat.sent).toHaveLength(1);
+    // Two messages waited: the first has no answer of its own
+    chat.history.push({ id: id('u'), conversationId: conv.id, parentId: closed.id, role: 'user', parts: [{ type: 'text', text: 'Only the top folder.' }], createdAt: Date.now(), status: 'done' });
+    await chat.turn('And be brief.', [{ calls: [['bash', { command: 'ls /user' }]] }, { text: 'Notes.' }]);
+    startsWithTheOneBefore(chat);
+    if (kind === 'anthropic') expect(unread(chat.sent)).toEqual([]);
+    // After the results, that the answer is not finished, then the user's words as theirs, never in a result
+    const after = pieces(kind, chat.sent[1]!.body);
+    const isResult = (p: string) => /"(tool_result|function_call_output|functionResponse)"|"role":"tool"/.test(p);
+    const at = (text: string) => after.findIndex((p) => p.includes(text));
+    const order = [after.findLastIndex((p, i) => isResult(p) && i < at('And be brief.')), at('unfinished'), at('Only the top folder.'), at('And be brief.')];
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(order[0]).toBeGreaterThan(0);
+    expect(after.filter((p) => isResult(p) && /unfinished|top folder|be brief/.test(p))).toEqual([]);
   });
 
   it('waiting on an approval', async () => {

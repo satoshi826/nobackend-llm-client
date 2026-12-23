@@ -31,7 +31,7 @@ export function withAttachments(text: string, atts: Attachment[]): string {
   const blocks = atts.map((a) => {
     if (!('text' in a)) return attachedFileLine(a);
     const partial = a.text.length < a.totalChars;
-    // Cut after a whole line (takeAttachments): read_file goes on from the next line
+    // Cut after a whole line (snapshotAttachments): read_file goes on from the next line
     const next = a.text.split('\n').length;
     const note = partial ? `\n[Only the first ${a.text.length} of ${a.totalChars} characters (${next - 1} lines) are included. Use read_file with path="${a.name}" and offset=${next} to read on.]` : '';
     return fileBlock({ name: a.name, text: a.text, outside: true }) + note;

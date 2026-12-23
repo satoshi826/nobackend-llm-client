@@ -41,7 +41,7 @@ export function keyboardUp() {
   sheetStop.value = 'bar';
 }
 
-/** Messages sent from the input box, counted: an editor in the pane cuts a version of what the user changed at each */
+/** Messages sent, counted: an editor in the pane cuts a version of what the user changed at each */
 export const sends = signal(0);
 
 /**
@@ -66,14 +66,15 @@ export function setSceneNote(fileId: string, note: SceneNote | null) {
 /** The scenes' notes for a reply in a conversation: those the last message sent in it took */
 export const sceneNotesFor = (convId: string): readonly SceneNote[] => (toldScenes.convId === convId ? toldScenes.notes : []);
 
-/**
- * A message was sent in a conversation: it takes what the user changed in scenes so far, which the model is then told
- * of, and a sheet folded for the keyboard stands at half again
- */
+/** A message is sent in a conversation: it takes what the user changed in scenes so far, which the model is then told of */
 export function messageSent(convId: string) {
   toldScenes = { convId, notes: [...sceneNotes.values()] };
   sceneNotes.clear();
   sends.value++;
+}
+
+/** The user pressed Send: a sheet folded for the keyboard stands at half again */
+export function sendPressed() {
   if (!foldedForKeyboard) return;
   foldedForKeyboard = false;
   if (pane.peek() && sheetStop.peek() === 'bar') sheetStop.value = 'half';

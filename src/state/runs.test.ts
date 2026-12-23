@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it } from 'vitest';
-import { beginRun, endRun, isStreaming, runs, stopAll, stopGeneration } from './runs';
+import { beginRun, endRun, isStreaming, onRunEnd, runs, stopAll, stopGeneration } from './runs';
 import { currentId } from './conversations';
 
 afterEach(() => {
@@ -42,6 +42,26 @@ describe('runs per conversation', () => {
     expect(c?.signal.aborted).toBe(false);
     stopAll();
     expect(c?.signal.aborted).toBe(true);
+  });
+
+  it('goes from one run to the next with no moment between, and says whether the first was cut short', () => {
+    const seen: [string, boolean][] = [];
+    onRunEnd((id, cut) => {
+      seen.push([id, cut]);
+      if (seen.length === 1) beginRun(id);
+    });
+    const busy: boolean[] = [];
+    beginRun('a');
+    const watch = runs.subscribe((r) => void busy.push(r.has('a')));
+    endRun('a');
+    stopGeneration('a');
+    endRun('a');
+    beginRun('b');
+    endRun('b', { status: 'error' });
+    watch();
+    onRunEnd(undefined);
+    expect(busy).toEqual([true, true, false, false, false]);
+    expect(seen).toEqual([['a', false], ['a', true], ['b', true]]);
   });
 
   it('does nothing when stopping in a draft', () => {

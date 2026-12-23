@@ -116,21 +116,23 @@ export const compactedSinceFailed = computed(() => {
   return out;
 });
 
-/** Compact a conversation before `text` is sent in it, once what would be sent is due for it */
-export async function compactIfDue(conv: Conversation, text: string): Promise<void> {
+/** Compact a conversation before `text` is sent in it, once what would be sent is due for it, in the run that sends it */
+export async function compactIfDue(conv: Conversation, text: string, run: AbortController): Promise<void> {
   if (!settings.value.autoCompact || !conv.currentLeafId) return;
   const path = await pathTo(conv.id, conv.currentLeafId);
   const model = modelOf(conv.providerId, conv.modelId);
   const u = usageOf(path, await instructionsFor(conv), model);
   const tools = toolTokens(contributedTools({ conv, messageId: '', model, history: path }));
-  if (compactionDue(u.total + tools + estimateTokens(text), u.limit, u.budget, settings.value.compactThreshold)) await compactConversation(conv, true);
+  if (compactionDue(u.total + tools + estimateTokens(text), u.limit, u.budget, settings.value.compactThreshold)) await compactConversation(conv, run);
 }
 
 /**
  * Summarize the older part and put a compaction node above the last question (the original history is kept), so
- * regenerating its answer or editing it keeps the summary. Returns true if compacted
+ * regenerating its answer or editing it keeps the summary. sending: the run of what is about to be sent, which needs it
+ * (none: the user asked for it, and it is a run of its own). Returns true if compacted
  */
-export async function compactConversation(conv: Conversation, auto = false): Promise<boolean> {
+export async function compactConversation(conv: Conversation, sending?: AbortController): Promise<boolean> {
+  const auto = !!sending;
   const all = await messagesOf(conv.id);
   const path = pathToLeaf(all, conv.currentLeafId);
   const plan = planCompaction(path);
@@ -144,7 +146,7 @@ export async function compactConversation(conv: Conversation, auto = false): Pro
   const nodeId = repo.newId();
   // The run keeps the conversation's tree as it is
   const below = moveChildren([...all.values()], plan.parentId, nodeId);
-  const ctrl = beginRun(conv.id);
+  const ctrl = sending ?? beginRun(conv.id);
   if (!ctrl) return false;
   setCompacting(conv.id, true);
   try {
@@ -188,7 +190,7 @@ export async function compactConversation(conv: Conversation, auto = false): Pro
     if (!ctrl.signal.aborted) showToast(t('compact.failed', { message: messageOf(e) }), 'error');
     return false;
   } finally {
-    endRun(conv.id);
     setCompacting(conv.id, false);
+    if (!sending) endRun(conv.id);
   }
 }

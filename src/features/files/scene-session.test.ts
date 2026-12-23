@@ -9,10 +9,10 @@ import { createBytes, readBytes, setContent } from '../../lib/db/files';
 import { db, type Conversation, type MessageRecord } from '../../lib/db/schema';
 import { readModel, makeShape } from '../../lib/scene/gltf';
 import { currentConv, conversations, currentId } from '../../state/conversations';
-import { draftOf } from '../../state/drafts';
+import { draftOf, takeDraft } from '../../state/drafts';
 import { messageSent, sceneNotesFor } from '../../state/pane';
 import { EditorStore } from '../scene-editor';
-import { pointAt, takePointed } from './state/pointed';
+import { pointAt, pointedOf } from './state/pointed';
 import { sceneSession } from './state/scene-session.on-use';
 import { attachmentsTransform } from './transform';
 
@@ -141,7 +141,7 @@ describe('a scene edited with a model', () => {
     currentId.value = 'c1';
     expect(currentConv.value.id).toBe('c1');
     await pointAt(file(id), ['Table/Vase']);
-    const pointed = takePointed(conv) ?? fail();
+    const pointed = pointedOf(takeDraft(conv.id), conv).pointed ?? fail();
     expect(draftOf('c1').pointed).toBeUndefined();
     const m: MessageRecord = { id: 'm1', conversationId: 'c1', parentId: null, role: 'user', parts: [{ type: 'text', text: 'Make this bigger' }], createdAt: 1, status: 'done', pointed };
     expect(attachmentsTransform(m, m.parts, [m])).toEqual([{ type: 'text', text: '[Selected in the 3D editor, meant by "this": object "Table/Vase" in /user/Room/five.glb]\n\nMake this bigger' }]);

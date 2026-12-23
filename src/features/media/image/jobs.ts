@@ -113,10 +113,13 @@ export async function runImageJob(convId: string, userMsgId: string, override: P
     else {
       final = { ...draft, status: 'error', error: messageErrorOf(e), image: { params: p, ...(e instanceof MediaApiError && e.suggestion ? { suggestion: e.suggestion } : {}) } };
     }
+  }
+  try {
+    await saveMessage(final);
+    await updateConversation({ updatedAt: Date.now() }, conv.id);
   } finally {
+    // Saved first: a message that waited for the run is answered with the image
     endRun(conv.id, final);
   }
-  await saveMessage(final);
-  await updateConversation({ updatedAt: Date.now() }, conv.id);
   return final;
 }

@@ -6,17 +6,17 @@ import { openSettings } from '../../../state/ui';
 import type { ComposerApi, NewChatEntry } from '../../../components/extensions';
 import { Chip, EmptyState, Icon, cx } from '../../../components/ui';
 import { MenuItem, MenuSeparator, Popover } from '../../../components/menu';
-import { allSkills, attachedSkillIds, attachedSkills, toggleAttachedSkill } from '../state';
+import { allSkills, attachedSkills, toggleAttachedSkill } from '../state';
 import { t } from '../messages';
 
 /** Skills offered while typing "/name" at the start of the input */
 export function slashSuggestions(text: string): Skill[] {
   const [, typed] = /^\/([a-z0-9-]*)$/.exec(text) ?? [];
-  return typed === undefined ? [] : allSkills.value.filter((s) => s.name.startsWith(typed) && !attachedSkillIds.value.includes(s.id)).slice(0, 6);
+  return typed === undefined ? [] : allSkills.value.filter((s) => s.name.startsWith(typed) && !attachedSkills.value.includes(s)).slice(0, 6);
 }
 
-export function pickSkill(id: string, api: ComposerApi) {
-  toggleAttachedSkill(id);
+export function pickSkill(s: Skill, api: ComposerApi) {
+  toggleAttachedSkill(s);
   api.setText('');
   api.focus();
 }
@@ -26,12 +26,12 @@ export function skillKeys(e: KeyboardEvent, api: ComposerApi): boolean {
   const [first] = slashSuggestions(api.text);
   if (first && (e.key === 'Tab' || (e.key === 'Enter' && !e.isComposing))) {
     e.preventDefault();
-    pickSkill(first.id, api);
+    pickSkill(first, api);
     return true;
   }
   const last = attachedSkills.value.at(-1);
   if (e.key === 'Backspace' && !api.text && last) {
-    toggleAttachedSkill(last.id);
+    toggleAttachedSkill(last);
     return true;
   }
   return false;
@@ -39,7 +39,7 @@ export function skillKeys(e: KeyboardEvent, api: ComposerApi): boolean {
 
 function SkillMenu({ anchor, onClose }: { anchor: HTMLElement | null; onClose(): void }) {
   const list = allSkills.value;
-  const ids = attachedSkillIds.value;
+  const attached = attachedSkills.value;
   return (
     <Popover anchor={anchor} onClose={onClose} label={t('composer.menu')} class="w-80">
       {list.length === 0 ? (
@@ -48,9 +48,9 @@ function SkillMenu({ anchor, onClose }: { anchor: HTMLElement | null; onClose():
         list.map((s) => (
           <MenuItem
             key={s.id}
-            checked={ids.includes(s.id)}
-            icon={<Icon name="check" class={cx('mt-0.5 size-4 shrink-0', ids.includes(s.id) ? 'text-ink-strong' : 'invisible')} />}
-            onSelect={() => toggleAttachedSkill(s.id)}
+            checked={attached.includes(s)}
+            icon={<Icon name="check" class={cx('mt-0.5 size-4 shrink-0', attached.includes(s) ? 'text-ink-strong' : 'invisible')} />}
+            onSelect={() => toggleAttachedSkill(s)}
           >
             <span class="block font-mono text-sm">{s.name}</span>
             <span class="line-clamp-2 block text-xs text-muted">{s.description}</span>
@@ -112,7 +112,7 @@ export function SkillsAbove({ api }: { api: ComposerApi }) {
         // A suggestion list: typing goes on in the input box (no focus move); a press outside clears the text's "/"
         <Popover anchor={api.box} role="listbox" label={t('composer.suggestions')} onClose={() => {}} class="w-80">
           {suggestions.map((s, i) => (
-            <MenuItem key={s.id} role="option" selected={i === 0} onMouseDown={(e) => e.preventDefault()} onSelect={() => pickSkill(s.id, api)}>
+            <MenuItem key={s.id} role="option" selected={i === 0} onMouseDown={(e) => e.preventDefault()} onSelect={() => pickSkill(s, api)}>
               <span class="block font-mono text-sm">/{s.name}</span>
               <span class="block truncate text-xs text-muted">{s.description}</span>
             </MenuItem>
@@ -125,7 +125,7 @@ export function SkillsAbove({ api }: { api: ComposerApi }) {
             <span key={s.id} class="inline-flex items-center gap-1 rounded-full bg-accent-soft py-0.5 pr-1 pl-2 font-mono text-xs text-accent-text">
               <Icon name="book" class="size-3" />
               {s.name}
-              <button type="button" aria-label={t('remove', { name: s.name })} data-tip={t('remove', { name: s.name })} class="rounded-full p-0.5 hover:bg-accent-soft" onClick={() => toggleAttachedSkill(s.id)}>
+              <button type="button" aria-label={t('remove', { name: s.name })} data-tip={t('remove', { name: s.name })} class="rounded-full p-0.5 hover:bg-accent-soft" onClick={() => toggleAttachedSkill(s)}>
                 <Icon name="x" class="size-3" />
               </button>
             </span>

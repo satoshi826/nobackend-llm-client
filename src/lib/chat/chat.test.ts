@@ -730,6 +730,20 @@ describe('tool execution loop', () => {
     expect(next.out.meta?.costUsd).toBeCloseTo(0.04);
   });
 
+  it('ends after a step’s results when the user’s next message waits, and can go on from there', async () => {
+    const waits = [false, true];
+    const first = await run([toolCall('a'), toolCall('b'), answer('no')], { followed: () => !!waits.shift(), maxSteps: 2, notices: async () => ({}) });
+    // At the last step too: the message goes on, not the limit
+    expect(first.bodies).toHaveLength(2);
+    expect(first.out).toMatchObject({ status: 'done', meta: { finishReason: 'followed' } });
+    expect(first.out.parts.flatMap((p) => (p.type === 'tool' ? [p.state] : []))).toEqual(['output-available', 'output-available']);
+    // The message taken back: the answer goes on as one stopped at the limit does
+    const next = await run([answer('できた')], { draft: continuable(first.out) ?? undefined });
+    expect(toolResults(next.bodies[0]!)).toEqual(['結果:a', '結果:b']);
+    // An answer that ends with no call has nothing to close
+    expect((await run([answer('end')], { followed: () => true })).out.meta?.finishReason).toBe('stop');
+  });
+
   describe('an answer cut off while the app was in the background', () => {
     /** A stream that sends chunks, then breaks as a dropped connection does */
     const breaks = (sent: unknown[]) => {

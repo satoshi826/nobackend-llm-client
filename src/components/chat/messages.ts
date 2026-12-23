@@ -10,6 +10,14 @@ export const t = defineMessages(
     'composer.stop': '停止',
     'composer.send': '送信',
 
+    // Messages sent while an answer is being written, in the input box
+    'waiting.next': '回答の区切りで送ります',
+    'waiting.afterReply': '上の確認に答えたあとに送ります',
+    'waiting.afterCompact': '圧縮が終わったら送ります',
+    'waiting.held': 'まだ送っていません',
+    'waiting.stopAndSend': '止めて送る',
+    'waiting.takeBack': '入力欄に戻す',
+
     // Message list
     // Tasks: the card, the line above the input box, its list
     'task.waiting': '待機中',
@@ -184,6 +192,13 @@ export const t = defineMessages(
       'composer.label': 'Message',
       'composer.stop': 'Stop',
       'composer.send': 'Send',
+
+      'waiting.next': 'Sends when the answer pauses',
+      'waiting.afterReply': 'Sends after you answer the request above',
+      'waiting.afterCompact': 'Sends once compacting ends',
+      'waiting.held': 'Not sent yet',
+      'waiting.stopAndSend': 'Stop and send',
+      'waiting.takeBack': 'Back to the input box',
       // Tasks: the card, the line above the input box, its list
       'task.waiting': 'Waiting',
       'task.seconds': '{n} s',
@@ -344,6 +359,13 @@ export const t = defineMessages(
       'composer.label': '消息',
       'composer.stop': '停止',
       'composer.send': '发送',
+
+      'waiting.next': '将在回答停顿时发送',
+      'waiting.afterReply': '将在你回应上方的请求后发送',
+      'waiting.afterCompact': '压缩结束后发送',
+      'waiting.held': '尚未发送',
+      'waiting.stopAndSend': '停止并发送',
+      'waiting.takeBack': '放回输入框',
       // Tasks: the card, the line above the input box, its list
       'task.waiting': '等待中',
       'task.seconds': '{n} 秒',

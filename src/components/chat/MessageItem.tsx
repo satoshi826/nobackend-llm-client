@@ -373,9 +373,10 @@ function AssistantMessage({ m, last }: { m: MessageRecord; last?: boolean }) {
       )}
       {ended === 'length' && <div class="mt-1 text-xs text-warn">{t('msg.lengthLimit')}</div>}
       {ended === 'content-filter' && <div class="mt-1 text-xs text-warn">{t('msg.contentFilter')}</div>}
-      {(ended === 'limit' || ended === 'background') && (
+      {/* One closed for the user's next message says so only while none follows it (they took it back) */}
+      {(ended === 'limit' || ended === 'background' || (ended === 'followed' && last)) && (
         <div class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span class="text-xs text-warn">{ended === 'limit' ? t('msg.stepLimit', { n: formatNumber(m.parts.filter((p) => p.type === 'step-start').length + 1) }) : t('msg.background')}</span>
+          <span class="text-xs text-warn">{ended === 'limit' ? t('msg.stepLimit', { n: formatNumber(m.parts.filter((p) => p.type === 'step-start').length + 1) }) : t(ended === 'followed' ? 'msg.followed' : 'msg.background')}</span>
           {last && (
             <IdleButton class="text-xs" variant="outline" onClick={() => void continueReply(m)}>
               <Icon name="play" class="size-3.5" />

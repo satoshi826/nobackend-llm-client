@@ -7,7 +7,7 @@ import { cleanFileName, fileMime, fitPath, freePath, isInside, isTextMime } from
 import { newId } from '../../../lib/db/repo';
 import type { Attachment, Conversation, Origin } from '../../../lib/db/schema';
 import { currentConv, currentId, openConversation, showChat, startNewChat } from '../../../state/conversations';
-import { changeDraft, changeDrafts, draftOf, type PendingAttachment } from '../../../state/drafts';
+import { changeDraft, changeDrafts, draftOf, type Draft, type PendingAttachment, type SendExtras } from '../../../state/drafts';
 import { closePreview } from '../../../state/preview';
 import { showToast } from '../../../state/ui';
 import { formatNumber } from '../../../lib/i18n';
@@ -155,16 +155,13 @@ export function detach(conv: Conversation, id: string) {
 }
 
 /**
- * Snapshot the files attached to `conv`'s next message as it is sent, and take them off its input box (not those still
- * read): each with the path and version it is sent by from now on
+ * Snapshot the files attached to a message of `conv` as it is sent: each with the path and version it is sent by from
+ * now on
  */
-export async function takeAttachments(conv: Conversation): Promise<Attachment[]> {
-  const ready = draftOf(conv.id).attachments.filter((a) => !a.reading);
-  if (!ready.length) return [];
-  changeDraft(conv.id, (d) => ({ ...d, attachments: d.attachments.filter((a) => a.reading) }));
+export async function snapshotAttachments(d: Draft, conv: Conversation): Promise<SendExtras> {
   const dir = folderPath(conv.workDirId);
   const out: Attachment[] = [];
-  for (const a of ready) {
+  for (const a of d.attachments) {
     const f = await fdb.getFile(a.fileId);
     if (!f) continue;
     const sent = { fileId: f.id, name: f.path, mime: f.mime, version: f.current.at, ...(dir && isInside(f.path, dir) ? { path: userPath(f.path) } : {}) };
@@ -177,5 +174,5 @@ export async function takeAttachments(conv: Conversation): Promise<Attachment[]>
     const cut = text.length > ATTACH_INLINE_CHARS ? text.slice(0, text.lastIndexOf('\n', ATTACH_INLINE_CHARS) + 1 || ATTACH_INLINE_CHARS) : text;
     out.push({ ...sent, text: cut, totalChars: text.length });
   }
-  return out;
+  return out.length ? { attachments: out } : {};
 }

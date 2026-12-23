@@ -231,7 +231,11 @@ export function requestMessage(m: MessageRecord, opts: BuildOptions = {}, histor
   // Reasoning alone, or steps with nothing in them, are no message
   if (!m.wake && !parts.some((p) => p.type !== 'step-start' && p.type !== 'reasoning')) return null;
   const ended = m.role === 'assistant' && endedEarly(m);
-  if (ended) parts = [...parts, { type: 'text', text: `\n\n[${ended}]` }];
+  if (ended) {
+    // After the results of its last calls, not beside the calls: a step of its own (one kept as received takes no text)
+    const last = parts.slice(parts.findLastIndex((p) => p.type === 'step-start') + 1);
+    parts = [...parts, ...(last.some((p) => p.type === 'tool') ? [{ type: 'step-start' as const }] : []), { type: 'text', text: `\n\n[${ended}]` }];
+  }
   return { id: m.id, role: m.role, parts };
 }
 
@@ -260,6 +264,7 @@ function endedEarly(m: MessageRecord): string | undefined {
   if (m.status === 'aborted') return 'The user stopped this answer here.';
   if (m.meta?.finishReason === 'length') return 'This answer was cut off here: it reached the output length limit.';
   if (m.meta?.finishReason === 'limit') return 'This answer stopped here: it reached the limit of tool steps for one answer.';
+  if (m.meta?.finishReason === 'followed') return 'This answer stopped here, unfinished: the user sent their next message while it was being written.';
   if (m.meta?.finishReason === 'background') return 'This answer was cut off here: the app was paused in the background.';
   return undefined;
 }

@@ -7,7 +7,7 @@ import { isInside } from '../../../lib/paths';
 import { leaveComposerMode } from '../../../components/extensions';
 import { touchDevice } from '../../../components/device';
 import { currentConv } from '../../../state/conversations';
-import { changeDraft, changeDrafts, draftOf } from '../../../state/drafts';
+import { changeDraft, changeDrafts, type Draft, type SendExtras } from '../../../state/drafts';
 import { composerFocus } from '../../../state/ui';
 import { attachedPathOf } from './attachments';
 
@@ -33,15 +33,12 @@ export function keepPointed(fileId: string, there: (path: string) => boolean) {
   });
 }
 
-/** What was pointed at, taken out of the input box to go with the message */
-export function takePointed(conv: Conversation): Pointed | undefined {
-  const { pointed } = draftOf(conv.id);
-  if (!pointed) return undefined;
-  unpoint(conv);
-  const f = catalogFile(pointed.fileId);
-  if (!f) return undefined;
+/** What a message points at, as it is sent */
+export function pointedOf({ pointed }: Draft, conv: Conversation): SendExtras {
+  const f = pointed && catalogFile(pointed.fileId);
+  if (!f) return {};
   const dir = folderPath(conv.workDirId);
-  return { fileId: f.id, name: f.path, ...(dir && isInside(f.path, dir) ? { path: userPath(f.path) } : {}), objects: pointed.objects };
+  return { pointed: { fileId: f.id, name: f.path, ...(dir && isInside(f.path, dir) ? { path: userPath(f.path) } : {}), objects: pointed.objects } };
 }
 
 /** Objects named to the model at most: the rest are counted */

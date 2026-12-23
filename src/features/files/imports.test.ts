@@ -4,10 +4,10 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { createFile, getFile, newFile } from '../../lib/db/files';
 import { isTemporary } from '../../lib/db/catalog';
 import { currentConv, currentId, openConversation, persistDraft, removeConversation, startNewChat } from '../../state/conversations';
-import { changeDraft, draftOf } from '../../state/drafts';
+import { changeDraft, draftOf, takeDraft } from '../../state/drafts';
 import { openPreview, preview } from '../../state/preview';
 import { mainView } from '../../state/ui';
-import { attachExisting, attachTo, takeAttachments, uploadFiles } from './state/imports';
+import { attachExisting, snapshotAttachments, attachTo, uploadFiles } from './state/imports';
 import { deleteFiles } from './state/manage';
 
 /** What waits in a conversation's input box (the open one's by default) */
@@ -21,7 +21,7 @@ async function upload(name: string): Promise<string> {
 
 /** Send what the input box holds, as the input box does: attachments taken for the open chat, then the chat saved */
 async function send() {
-  const attachments = await takeAttachments(currentConv.value);
+  const { attachments = [] } = await snapshotAttachments(takeDraft(currentConv.value.id), currentConv.value);
   const conv = await persistDraft('a message');
   return { conv, attachments };
 }

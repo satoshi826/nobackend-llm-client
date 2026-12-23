@@ -31,6 +31,33 @@ export interface Conversation {
   temporary?: boolean;
   /** What was chosen in the chat's options (state/chat-options.ts); a field left out is the default */
   options?: SavedChatOptions;
+  /**
+   * Messages the user sent that are not in the conversation yet, in order: sent while an answer was being written, they
+   * wait for it (state/waiting.ts). Kept with the conversation, so what was typed outlives a reload
+   */
+  waiting?: Draft[];
+}
+
+/** A file waiting in the input box to go with the next message */
+export interface PendingAttachment {
+  fileId: string;
+  name: string;
+  /** Known once it is read */
+  mime?: string;
+  bytes?: number;
+  /** Longer than is sent whole (the rest is read with read_file) */
+  long?: boolean;
+  reading?: boolean;
+}
+
+/** A message not sent yet: what the input box holds */
+export interface Draft {
+  readonly text: string;
+  readonly attachments: readonly PendingAttachment[];
+  /** Objects of a scene's file the message is about, by their paths of names */
+  readonly pointed?: { readonly fileId: string; readonly objects: string[] };
+  /** The skills picked for it */
+  readonly skills?: readonly Pick<Skill, 'id' | 'name'>[];
 }
 
 /** A chat's options as they are stored and backed up */

@@ -7,7 +7,8 @@ import { skillsTransform } from './transform';
 import { SkillButton, SkillsAbove, UserSkills, skillEntry, skillKeys } from './components/Composer';
 import { lazyComponent } from '../../components/lazy';
 import { SettingsPanelPlaceholder } from '../../components/placeholders';
-import { attachedSkills, takeAttachedSkills } from './state';
+import { registerDraftPart } from '../../state/drafts';
+import { skillsOf } from './state';
 import { LOAD_SKILL } from './tools';
 import { t } from './messages';
 
@@ -18,10 +19,9 @@ registerComposerAddon({
   Button: SkillButton,
   Above: SkillsAbove,
   onKeyDown: skillKeys,
-  hasContent: () => attachedSkills.value.length > 0,
-  collect: async () => ({ skills: takeAttachedSkills() }),
   entry: skillEntry
 });
+registerDraftPart(skillsOf);
 registerUserMessageExtra(UserSkills);
 registerToolView({
   names: [LOAD_SKILL],

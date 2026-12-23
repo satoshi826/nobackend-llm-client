@@ -58,7 +58,7 @@ async function answered(text: string, approve: (line: unknown) => boolean = () =
   const stop = effect(() => {
     for (const [id, { plan }] of Object.entries(pendingApprovals.value)) void resolveApproval(id, { approved: approve(fieldsOf(plan).command) });
   });
-  expect(await sendMessage(chat, text)).toBe(true);
+  expect(await sendMessage(chat, { text, attachments: [] })).toBe(true);
   await vi.waitUntil(() => !runs.value.size, { interval: 5, timeout: 20_000 });
   stop();
   return repo.getMessage(conversations.value.find((c) => c.id === chat.id)?.currentLeafId ?? '');

@@ -1,5 +1,5 @@
 // The run of each conversation (a chat reply, an image or video job, a compaction): what shows it busy, and what the stop button aborts
-import { computed, signal } from '@preact/signals';
+import { batch, computed, signal } from '@preact/signals';
 import { currentId } from './conversations';
 import type { MessageRecord } from '../lib/db/schema';
 import { attend, attentionOf } from './attention';
@@ -20,13 +20,22 @@ export function beginRun(convId: string): AbortController | null {
   return ctrl;
 }
 
+/** Called as a run ends; cut: the user stopped it, or its answer failed */
+let ended: ((convId: string, cut: boolean) => void) | undefined;
+/** What may start the conversation's next run as one ends: with no moment between them in which it is not busy */
+export const onRunEnd = (f: typeof ended) => void (ended = f);
+
 /** End a conversation's run; answer: the answer it made, which may need the user (state/attention.ts) */
 export function endRun(convId: string, answer?: Pick<MessageRecord, 'status' | 'meta'>) {
-  const next = new Map(runs.value);
-  next.delete(convId);
-  runs.value = next;
+  const run = runs.peek().get(convId);
+  batch(() => {
+    const next = new Map(runs.peek());
+    next.delete(convId);
+    runs.value = next;
+    ended?.(convId, !!run?.signal.aborted || answer?.status === 'error');
+  });
   const what = answer && attentionOf(answer);
-  if (what) attend(convId, what);
+  if (what && !runs.peek().has(convId)) attend(convId, what);
 }
 
 /** Stop a conversation's run (the open one by default) */

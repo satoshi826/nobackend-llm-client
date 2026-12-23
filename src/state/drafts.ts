@@ -1,27 +1,11 @@
-// What waits in each conversation's input box to be sent: its text, the files attached to it and what it points at in
-// a scene, always together.
+// What waits in each conversation's input box to be sent: its text, the files attached to it, the skills picked for it
+// and what it points at in a scene, always together.
 // Each conversation has its own (a new chat's under the id it keeps once saved); kept in memory only, as the input box
 // is: a reload or a lock clears them
 import { signal } from '@preact/signals';
+import type { Conversation, Draft, MessageRecord } from '../lib/db/schema';
 
-/** A file waiting in the input box to go with the next message */
-export interface PendingAttachment {
-  fileId: string;
-  name: string;
-  /** Known once it is read */
-  mime?: string;
-  bytes?: number;
-  /** Longer than is sent whole (the rest is read with read_file) */
-  long?: boolean;
-  reading?: boolean;
-}
-
-export interface Draft {
-  readonly text: string;
-  readonly attachments: readonly PendingAttachment[];
-  /** Objects of a scene's file the message is about, by their paths of names */
-  readonly pointed?: { readonly fileId: string; readonly objects: string[] };
-}
+export type { Draft, PendingAttachment } from '../lib/db/schema';
 
 const EMPTY: Draft = { text: '', attachments: [] };
 
@@ -32,7 +16,7 @@ const drafts = signal<ReadonlyMap<string, Draft>>(new Map());
 export const draftOf = (id: string): Draft => drafts.value.get(id) ?? EMPTY;
 
 function put(map: Map<string, Draft>, id: string, d: Draft) {
-  if (d.text || d.attachments.length || d.pointed) map.set(id, d);
+  if (d.text || d.attachments.length || d.pointed || d.skills?.length) map.set(id, d);
   else map.delete(id);
 }
 
@@ -77,4 +61,46 @@ export function dropDraft(id: string) {
   const map = new Map(drafts.peek());
   map.delete(id);
   drafts.value = map;
+}
+
+/** Whether there is a message in it: a text, a file, or a skill. What is pointed at alone says nothing */
+export const sendable = (d: Draft): boolean => !!d.text.trim() || !!d.skills?.length || d.attachments.some((a) => !a.reading);
+
+/** What goes with its text, by name: its skills and files */
+export const namesIn = (d: Draft): string => [...(d.skills ?? []), ...d.attachments].map((x) => x.name).join(', ');
+
+/** Take the message out of a conversation's input box; a file still being read stays there */
+export function takeDraft(id: string): Draft {
+  const d = draftOf(id);
+  changeDraft(id, () => ({ ...EMPTY, attachments: d.attachments.filter((a) => a.reading) }));
+  return { ...d, attachments: d.attachments.filter((a) => !a.reading) };
+}
+
+/** Two lists as one, each item once */
+const both = <T>(a: readonly T[], b: readonly T[], id: (x: T) => string): T[] => [...a, ...b.filter((y) => !a.some((x) => id(x) === id(y)))];
+
+/** Put a message back in a conversation's input box, before what was written there since */
+export const giveBack = (id: string, d: Draft) =>
+  changeDraft(id, (now) => {
+    const pointed = now.pointed ?? d.pointed;
+    const skills = both(d.skills ?? [], now.skills ?? [], (s) => s.id);
+    return {
+      text: [d.text, now.text].filter(Boolean).join('\n\n'),
+      attachments: both(d.attachments, now.attachments, (a) => a.fileId),
+      ...(pointed ? { pointed } : {}),
+      ...(skills.length ? { skills } : {})
+    };
+  });
+
+/** What a message is sent with beside its text */
+export type SendExtras = Partial<Pick<MessageRecord, 'attachments' | 'skills' | 'pointed'>>;
+/** Makes what a message is sent with from its draft, as the message is sent: a feature's own part of it */
+type DraftPart = (d: Draft, conv: Conversation) => SendExtras | Promise<SendExtras>;
+const parts: DraftPart[] = [];
+export const registerDraftPart = (p: DraftPart) => void parts.push(p);
+
+export async function extrasOf(d: Draft, conv: Conversation): Promise<SendExtras> {
+  const out: SendExtras = {};
+  for (const p of parts) Object.assign(out, await p(d, conv));
+  return out;
 }

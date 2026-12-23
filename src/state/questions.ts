@@ -25,8 +25,8 @@ export interface AskedQuestion {
 /** The answer to one question: an option chosen (its index), or the user's own words */
 export type Answer = { choice: number } | { text: string };
 
-/** By tool call: what it asks, and the answer's way back (null: stopped) */
-export const pendingQuestions = signal<Record<string, { questions: AskedQuestion[]; answer(a: Answer[] | null): void }>>({});
+/** By tool call: the conversation of the answer that waits, what it asks, and the answer's way back (null: stopped) */
+export const pendingQuestions = signal<Record<string, { conversationId: string; questions: AskedQuestion[]; answer(a: Answer[] | null): void }>>({});
 
 /** Ask on the card of `toolCallId` in the conversation `convId`: the answers, one per question, or null when stopped */
 export function askUser(convId: string, toolCallId: string, questions: AskedQuestion[], signal: AbortSignal): Promise<Answer[] | null> {
@@ -40,7 +40,7 @@ export function askUser(convId: string, toolCallId: string, questions: AskedQues
     };
     const stop = () => answer(null);
     signal.addEventListener('abort', stop, { once: true });
-    pendingQuestions.value = { ...pendingQuestions.value, [toolCallId]: { questions, answer } };
+    pendingQuestions.value = { ...pendingQuestions.value, [toolCallId]: { conversationId: convId, questions, answer } };
     attend(convId, 'question');
   });
 }

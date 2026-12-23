@@ -3,7 +3,6 @@
 import type { ComponentType } from 'preact';
 import type { Conversation, MessageRecord, TaskRecord } from '../lib/db/schema';
 import type { Part } from '../lib/providers/types';
-import type { SendExtras } from '../state/generation';
 import type { MediaItem } from '../state/media';
 import type { IconName } from './ui';
 
@@ -64,10 +63,6 @@ export interface ComposerAddon {
   mode?(conv: Conversation): ComposerMode | null;
   /** Keys in the text area; return true when handled (the input box then does nothing else) */
   onKeyDown?(e: KeyboardEvent, api: ComposerApi): boolean;
-  /** Whether the add-on holds something to send (lets the message be sent without text) */
-  hasContent?(conv: Conversation): boolean;
-  /** Extras for the user message; called once when sending */
-  collect?(conv: Conversation): Promise<SendExtras>;
   /** Files dropped or pasted into the input box */
   onFiles?(files: File[], conv: Conversation): void;
   /** A way in on a new chat's empty screen, for what people would not find by themselves */
@@ -235,19 +230,6 @@ export function visibleComposerAddons(conv: Conversation): ComposerAddon[] {
 /** The ways in a new chat's empty screen offers now: those of the add-ons shown in the input box that can be used */
 export function newChatEntries(conv: Conversation): (NewChatEntry & { id: string })[] {
   return visibleComposerAddons(conv).flatMap((a) => (a.entry && (a.entry.shown?.(conv) ?? true) ? [{ id: a.id, ...a.entry }] : []));
-}
-
-/** Merge the extras of the visible add-ons (arrays are concatenated; what is pointed at is one add-on's) */
-export async function collectComposerExtras(conv: Conversation): Promise<SendExtras> {
-  const out: SendExtras = {};
-  for (const a of visibleComposerAddons(conv)) {
-    if (!a.collect) continue;
-    const e = await a.collect(conv);
-    if (e.attachments?.length) out.attachments = [...(out.attachments ?? []), ...e.attachments];
-    if (e.pointed) out.pointed = e.pointed;
-    if (e.skills?.length) out.skills = [...(out.skills ?? []), ...e.skills];
-  }
-  return out;
 }
 
 // ---- connections ----

@@ -12,6 +12,8 @@ import type { PackageFile, SkillPackage } from '../../lib/skills/package';
 import { BUILTIN_NAMES, BUILTIN_SKILLS, loadBuiltinBodies, type BuiltinFile, type BuiltinSkill } from '../../lib/skills/builtin';
 import { defineFeatureSettings } from '../../state/feature-settings';
 import { fieldsOf, stringsOf } from '../../lib/parse';
+import { currentConv, currentDraft } from '../../state/conversations';
+import { changeDraft, changeDrafts, type Draft, type SendExtras } from '../../state/drafts';
 import { codeLanguages, settings } from '../../state/settings';
 import { registerDataLoader, registerHeldData } from '../../state/lifecycle';
 import { keepData } from '../../state/keep-data';
@@ -69,13 +71,20 @@ export const skillSettings = defineFeatureSettings('skills', (v) => ({ disabledB
 export const allSkills = computed(() => [...builtinSkills.value.filter((s) => !skillSettings.value.value.disabledBuiltinSkills.includes(s.name)), ...skills.value]);
 /** Skills the model can choose from the list */
 export const modelSkills = computed(() => allSkills.value.filter((s) => s.modelInvocable));
-/** Skills attached to the next send (IDs) */
-export const attachedSkillIds = signal<string[]>([]);
-export const attachedSkills = computed(() => attachedSkillIds.value.map((id) => allSkills.value.find((s) => s.id === id)).filter((s): s is Skill => !!s));
+/** The skills picked for a message, as they are now; one that is gone since is left out */
+const picked = (list: Draft['skills'] = []): Skill[] => list.flatMap(({ id }) => allSkills.value.find((s) => s.id === id) ?? []);
+/** The same while the draft's text changes */
+const attachedNow = computed(() => currentDraft.value.skills);
+/** Skills attached to the open conversation's next message */
+export const attachedSkills = computed(() => picked(attachedNow.value));
+/** A skill that can no longer be used leaves the input boxes */
+const unattach = (id: string) => changeDrafts((d) => (d.skills?.some((s) => s.id === id) ? { ...d, skills: d.skills.filter((s) => s.id !== id) } : d));
 
 export async function setBuiltinEnabled(name: string, on: boolean) {
   const cur = skillSettings.value.value.disabledBuiltinSkills.filter((n) => n !== name);
   await skillSettings.save({ disabledBuiltinSkills: on ? cur : [...cur, name] });
+  const b = BUILTIN_SKILLS.find((x) => x.name === name);
+  if (b && !on) unattach(builtinId(b));
 }
 
 export async function loadSkills() {
@@ -119,7 +128,7 @@ export async function removeSkill(id: string) {
   const { [id]: _, ...rest } = filesBySkill.value;
   filesBySkill.value = rest;
   skills.value = skills.value.filter((s) => s.id !== id);
-  attachedSkillIds.value = attachedSkillIds.value.filter((x) => x !== id);
+  unattach(id);
 }
 
 // ---- A skill's files ----
@@ -206,9 +215,9 @@ export async function downloadSkill(s: Skill) {
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
-export function toggleAttachedSkill(id: string) {
-  const cur = attachedSkillIds.value;
-  attachedSkillIds.value = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
+/** Attach a skill to the open conversation's next message, or take it off */
+export function toggleAttachedSkill({ id, name }: Skill) {
+  changeDraft(currentConv.peek().id, ({ skills = [], ...d }) => ({ ...d, skills: skills.some((s) => s.id === id) ? skills.filter((s) => s.id !== id) : [...skills, { id, name }] }));
 }
 
 registerDataLoader(loadSkills);
@@ -217,11 +226,10 @@ registerHeldData(async () => {
   for (const s of skills.value) await putSkill(s);
 });
 
-/** Skills attached in the input box, as sent with the message (body saved as of sending) */
-export function takeAttachedSkills(): { name: string; body: string }[] {
-  const list = attachedSkills.value.map((s) => ({ name: s.name, body: s.body }));
-  attachedSkillIds.value = [];
-  return list;
+/** The skills picked for a message, as it is sent (body saved as of sending) */
+export function skillsOf(d: Draft): SendExtras {
+  const list = picked(d.skills).map((s) => ({ name: s.name, body: s.body }));
+  return list.length ? { skills: list } : {};
 }
 
 const fileList = async (id: string) => filesOf(id);

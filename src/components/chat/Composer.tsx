@@ -5,7 +5,7 @@
 // A mode (image, video) puts its own parts in the box before and after the text, and its model in place of the chat's.
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { currentConv, currentDraft } from '../../state/conversations';
-import { changeDraft, setDraftText } from '../../state/drafts';
+import { giveBack, sendable, setDraftText, takeDraft } from '../../state/drafts';
 import { modelOf, providerById } from '../../state/models';
 import { openModelPicker } from '../../state/ui';
 import { getPreset } from '../../lib/providers/registry';
@@ -14,11 +14,13 @@ import { isStreaming, stopGeneration } from '../../state/runs';
 import { sendMessage } from '../../state/generation';
 import { needsSetup } from '../../state/setup';
 import { composerFocus } from '../../state/ui';
-import { keyboardUp, messageSent } from '../../state/pane';
-import { activeComposerMode, collectComposerExtras, visibleComposerAddons, type ComposerApi } from '../extensions';
+import { keyboardUp, messageSent, sendPressed } from '../../state/pane';
+import { turnOf } from '../../state/waiting';
+import { activeComposerMode, visibleComposerAddons, type ComposerApi } from '../extensions';
 import { Icon, IconButton, cx } from '../ui';
 import { touchDevice } from '../device';
 import { t } from './messages';
+import { WaitingMessages } from './WaitingMessages';
 
 /** The chat model, bottom right of the input box. Only "private" is marked (lock); the rest is in the tooltip */
 function ModelButton() {
@@ -53,6 +55,9 @@ ${note}` : t('header.chooseModel')}
   );
 }
 
+/** Stop and Send, as large as each other: the one that is not the main one has an outline, which takes a pixel of its padding */
+const round = (main: boolean) => cx('shrink-0 rounded-full!', main ? 'p-2!' : 'p-[7px]!');
+
 export function Composer() {
   const conv = currentConv.value;
   // The open conversation's own draft: another chosen, its text takes this one's place as the box is drawn
@@ -82,20 +87,26 @@ export function Composer() {
   const active = activeComposerMode(conv);
   const addons = visibleComposerAddons(conv);
   const api: ComposerApi = { text, setText, focus: () => ref.current?.focus(), box: boxRef.current };
-  // A mode sends only when it can (e.g. its model is ready); a chat message needs a chosen model
-  const canSend = active ? !!text.trim() && active.mode.ready : !!conv.modelId && (!!text.trim() || addons.some((a) => a.hasContent?.(conv)));
+  // A mode sends only when it can (e.g. its model is ready) and nothing runs. A chat message needs a chosen model, and
+  // waits for its turn while an answer is being written; one whose turn did not come is sent with what is typed
+  const canSend = active ? !!text.trim() && active.mode.ready && !streaming : !!conv.modelId && (sendable(currentDraft.value) || (!!conv.waiting?.length && !turnOf(conv.id)));
+  // Stop's place, kept while what is typed as an answer ends is still there, so that its lines do not break anew
+  const stopPlace = useRef(false);
+  stopPlace.current = streaming || (stopPlace.current && !!text);
 
   const submit = async () => {
-    if (!canSend || streaming) return;
+    if (!canSend) return;
     // No provider or key yet (e.g. a conversation from a backup): what is missing shows, and the text stays for then
     if (!active && needsSetup()) return;
-    const sent = text;
-    setText('');
-    messageSent(conv.id);
-    if (active) return void active.mode.send(sent, conv);
-    // Not sent (e.g. it could not be saved): what was typed comes back to its conversation's box, unless something new
-    // was typed there meanwhile
-    if (!(await sendMessage(conv, sent, await collectComposerExtras(conv)))) changeDraft(conv.id, (d) => (d.text ? d : { ...d, text: sent }));
+    sendPressed();
+    if (active) {
+      setText('');
+      messageSent(conv.id);
+      return void active.mode.send(text, conv);
+    }
+    const sent = takeDraft(conv.id);
+    // Not sent (e.g. it could not be saved): it comes back to its conversation's box
+    if (!(await sendMessage(conv, sent))) giveBack(conv.id, sent);
   };
   // Files dropped or pasted: to the active mode when it takes them, else to the add-on that takes files (attaching)
   const takeFiles = (files: File[]) => {
@@ -143,6 +154,7 @@ export function Composer() {
           takeFiles([...e.dataTransfer.files]);
         }}
       >
+        <WaitingMessages />
         {addons.map((a) => a.Above && <a.Above key={a.id} conv={conv} api={api} />)}
         {/* One line by default: attach | text | send; the text grows upward and the buttons stay at the bottom */}
         <div class="flex items-end gap-0.5 p-1.5">
@@ -176,15 +188,16 @@ export function Composer() {
           }}
         />
           {Mode?.End && <Mode.End api={api} />}
-          {streaming ? (
-            <IconButton variant="primary" label={t('composer.stop')} onClick={() => stopGeneration()} class="shrink-0 rounded-full! p-2!">
+          {/* Each keeps its place, so that a press meant for one never lands on the other as an answer starts or ends;
+              the main one is what the user is about to do */}
+          {stopPlace.current && (
+            <IconButton variant={!canSend ? 'primary' : 'outline'} label={t('composer.stop')} onClick={() => stopGeneration()} class={cx(round(!canSend), 'mr-1', !streaming && 'invisible')}>
               <Icon name="stop" class="size-4" />
             </IconButton>
-          ) : (
-            <IconButton variant="primary" label={Mode ? Mode.sendLabel : t('composer.send')} disabled={!canSend} onClick={() => void submit()} class="shrink-0 rounded-full! p-2!">
-              <Icon key={Mode ? Mode.sendIcon : 'send'} name={Mode ? Mode.sendIcon : 'send'} class="swap-in size-4" />
-            </IconButton>
           )}
+          <IconButton variant={!streaming || canSend ? 'primary' : 'outline'} label={Mode ? Mode.sendLabel : t('composer.send')} disabled={!canSend} onClick={() => void submit()} class={round(!streaming || canSend)}>
+            <Icon key={Mode ? Mode.sendIcon : 'send'} name={Mode ? Mode.sendIcon : 'send'} class="swap-in size-4" />
+          </IconButton>
         </div>
       </div>
       {/* Below the box: the features' chips, and the model (with a mode's options before it) on the right, on one line.

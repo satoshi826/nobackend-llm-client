@@ -10,9 +10,9 @@ import { attachEntry, AttachButton, AttachmentChips } from './components/Compose
 import { showsWorkDir, WorkDirControl } from './components/WorkDir';
 import { FilesPanel } from './components/FilesPanel';
 import { AnswerChanges, ChangesButton, FileLink, FileToolDetail, UserAttachments } from './components/Message';
-import { selectFilesTab, siteQuestions, takeAttachments, uploadFiles } from './state';
-import { takePointed } from './state/pointed';
-import { draftOf } from '../../state/drafts';
+import { snapshotAttachments, selectFilesTab, siteQuestions, uploadFiles } from './state';
+import { pointedOf } from './state/pointed';
+import { registerDraftPart } from '../../state/drafts';
 import { settings } from '../../state/settings';
 import { pendingApprovals } from '../../state/approvals';
 import { pendingQuestions } from '../../state/questions';
@@ -54,11 +54,11 @@ registerComposerAddon({
   placement: 'inside',
   Button: AttachButton,
   Above: AttachmentChips,
-  hasContent: (conv) => draftOf(conv.id).attachments.some((a) => !a.reading),
-  collect: async (conv) => ({ pointed: takePointed(conv), attachments: await takeAttachments(conv) }),
   onFiles: (files, conv) => void uploadFiles(files, conv),
   entry: attachEntry
 });
+registerDraftPart(snapshotAttachments);
+registerDraftPart(pointedOf);
 // The chat's working folder, seen and given in the header
 registerChatHeaderPart({ id: 'workdir', shown: showsWorkDir, Component: WorkDirControl });
 /** A call waiting for the user's answer about sites its code or page asked for */

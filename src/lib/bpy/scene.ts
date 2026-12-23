@@ -633,12 +633,30 @@ export class Blend {
 
   add<T extends ID>(id: T, name: string): T {
     id.name = this.uniqueName(id.kind, name);
-    this.list(id.kind).push(id);
+    this.place(id);
     return id;
   }
 
   rename(id: ID, name: string): void {
     id.name = this.uniqueName(id.kind, name, id);
+    const list = this.list(id.kind);
+    list.splice(list.indexOf(id), 1);
+    this.place(id);
+  }
+
+  /** The IDs of a kind are in the order of their names, whatever their case */
+  place(id: ID): void {
+    const key = (x: ID) => x.name.replace(/[A-Z]/g, (c) => c.toLowerCase());
+    const own = key(id);
+    const list = this.list(id.kind);
+    let [from, to] = [0, list.length];
+    while (from < to) {
+      const mid = (from + to) >> 1;
+      const other = list[mid];
+      if (other && key(other) > own) to = mid;
+      else from = mid + 1;
+    }
+    list.splice(from, 0, id);
   }
 
   newScene(name: string): Scene {

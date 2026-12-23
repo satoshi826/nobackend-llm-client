@@ -1817,7 +1817,7 @@ export const SCENARIOS: Scenario[] = [
     id: 'Q3',
     title: 'Make an object with a part that keeps moving',
     scene: 'no-folder',
-    requests: ['Make a windmill whose blades keep turning.'],
+    requests: ['Make a 3D model of a windmill whose blades keep turning. I need the model file.'],
     tools: ['load_skill', 'write_file', 'bash', 'load_tools', 'preview_3d'],
     shortest: 5,
     check: (r) => movingObject(r, /blade|sail|rotor|vane|wing|propeller|fan|hub/i, [2, 100])

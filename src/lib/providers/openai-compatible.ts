@@ -336,7 +336,7 @@ function streamChat(cfg: ProviderConfig, preset: ProviderPreset, auth: AuthRef |
     return without;
   };
   const request = () => postStream(cfg, preset, transport, auth, 'chat/completions', buildChatBody(preset, req), req.signal, preset.mapModel ? [standardTier] : [standardTier, untooled]);
-  return streamAnswer(req.signal, preset.corsHint, request, read, () => state.closeAll());
+  return streamAnswer(req.signal, request, read, () => state.closeAll());
 
   async function* read(data: AsyncIterable<unknown>, res: Response): AsyncGenerator<ProviderEvent> {
     if (toolsRefused) yield { type: 'tools-refused' };

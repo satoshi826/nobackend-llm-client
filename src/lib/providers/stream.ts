@@ -11,7 +11,6 @@ import { t as tp } from './messages';
  */
 export async function* streamAnswer(
   signal: AbortSignal,
-  corsHint: string | undefined,
   send: () => Promise<Response>,
   read: (data: AsyncIterable<unknown>, res: Response) => AsyncIterable<ProviderEvent>,
   close: () => Iterable<ProviderEvent>
@@ -20,7 +19,7 @@ export async function* streamAnswer(
   try {
     res = await send();
   } catch (e) {
-    yield { type: 'error', error: failureOf(e, corsHint) };
+    yield { type: 'error', error: failureOf(e) };
     return;
   }
   if (!res.body) {

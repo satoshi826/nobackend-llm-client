@@ -78,7 +78,6 @@ const en = {
   'local.device': 'Runs on this computer: what is sent to the model does not leave it.',
   'local.cloud': "Runs on Ollama's servers, not on this computer: your conversation is sent there.",
   'local.cloudNote': "Models marked Cloud run on Ollama's servers, not on this computer. Your conversation is sent there.",
-  'local.corsHint': 'Check that the server is running and allows connections from this site (CORS). Start Ollama with {origin} in the OLLAMA_ORIGINS environment variable; in LM Studio, turn on Enable CORS in the server settings.'
 };
 
 export const t = defineMessages(
@@ -158,7 +157,6 @@ export const t = defineMessages(
     'local.device': 'このパソコンで動くモデルです。モデルに送る内容は、このパソコンの外に出ません。',
     'local.cloud': 'このパソコンではなく、Ollama のサーバーで動くモデルです。会話はそこへ送られます。',
     'local.cloudNote': '「クラウド」のモデルは、このパソコンではなく Ollama のサーバーで動きます。会話はそこへ送られます。',
-    'local.corsHint': 'サーバーが起動していて、このサイトからの接続（CORS）を許可しているか確認してください。Ollama は環境変数 OLLAMA_ORIGINS に {origin} を入れて起動し、LM Studio はサーバー設定の Enable CORS をオンにします。'
   },
   {
     en,
@@ -238,7 +236,6 @@ export const t = defineMessages(
       'local.device': '在这台电脑上运行的模型，发送给模型的内容不会离开这台电脑。',
       'local.cloud': '不在这台电脑上，而是在 Ollama 的服务器上运行的模型，对话会发送到那里。',
       'local.cloudNote': '标有“云端”的模型不在这台电脑上，而是在 Ollama 的服务器上运行，对话会发送到那里。',
-      'local.corsHint': '请确认服务器已启动，并允许来自本站的连接（CORS）。Ollama 需在环境变量 OLLAMA_ORIGINS 中加入 {origin} 后启动；LM Studio 需在服务器设置中打开 Enable CORS。'
     }
   }
 );

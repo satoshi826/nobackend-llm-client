@@ -69,7 +69,7 @@ export function ErrorNotice({ error, providerId, compacted, retry, otherModel }:
     <div class="mt-2 space-y-2">
       <div role="alert" class="rounded-lg border border-danger/40 bg-danger-soft px-3 py-2 text-sm text-danger">
         <div>{error.message}</div>
-        {error.hint && <div class="mt-1 text-xs opacity-80">{error.hint}</div>}
+        {error.hint && <div class="mt-1 text-xs whitespace-pre-line opacity-80">{error.hint}</div>}
         {said && (
           <Disclosure class="mt-1 text-xs" summary={t('error.details')}>
             <pre class="mt-1 whitespace-pre-wrap break-words font-sans text-muted">{said}</pre>

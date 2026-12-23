@@ -199,7 +199,7 @@ VITE_FETCH_RELAY_URL=https://nobackend-fetch-relay.<账户>.workers.dev npm run 
 
 ### 你自己电脑上的服务器
 
-添加 **本地** 并设置其地址（初始为 `http://localhost:11434/v1`；只能是 `localhost` 或 `127.0.0.1`，端口不限）。服务器必须允许来自你站点的 CORS：Ollama 需要带上 `OLLAMA_ORIGINS=https://<你的站点>` 启动；LM Studio 需在服务器设置中打开 Enable CORS。密钥可选；保管库只会把它发送到这台电脑上该地址的聊天和模型列表路径。Ollama（`/api/tags`、`/api/ps`）、LM Studio（`/api/v1/models`，0.4 之前为 `/api/v0/models`）和 llama.cpp 的服务器（`/props`）通过自己的 API 提供的模型信息（是否用于聊天、能否使用工具、图像或思考、大小、加载时的上下文长度）在不带密钥的情况下读取；读取不到时，应用使用 OpenAI 兼容的列表，并向所有模型提供工具。
+添加 **本地** 并设置其地址（初始为 `http://localhost:11434/v1`；只能是 `localhost` 或 `127.0.0.1`，端口不限）。**查找服务器** 会在不带密钥的情况下，向 Ollama、LM Studio、llama.cpp 和 vLLM 的默认端口请求模型列表。服务器必须允许来自你站点的 CORS：Ollama 需要带上 `OLLAMA_ORIGINS=https://<你的站点>` 启动；LM Studio 需在服务器设置中打开 Enable CORS；vLLM 需带上 `--allowed-origins '["https://<你的站点>"]'` 启动。Safari 不允许 https 页面连接你电脑上的服务器，请使用会询问权限的 Chrome、Edge 或 Firefox。密钥可选；保管库只会把它发送到这台电脑上该地址的聊天和模型列表路径。Ollama（`/api/tags`、`/api/ps`）、LM Studio（`/api/v1/models`，0.4 之前为 `/api/v0/models`）和 llama.cpp 的服务器（`/props`）通过自己的 API 提供的模型信息（是否用于聊天、能否使用工具、图像或思考、大小、加载时的上下文长度）在不带密钥的情况下读取；读取不到时，应用使用 OpenAI 兼容的列表，并向所有模型提供工具。上下文不足 8,000 个 token 时，或服务器拒绝过工具后，工具默认关闭（可在对话的“工具与输出”中打开）；回复建议也默认关闭（可在该连接的设置中打开）。
 
 ### 在构建时添加提供商
 

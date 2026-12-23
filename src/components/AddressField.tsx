@@ -3,10 +3,13 @@
 import { useId, useState } from 'preact/hooks';
 import { formatNumber } from '../lib/i18n';
 import type { AddressProblem } from '../lib/providers/loopback';
+import type { FoundServer } from '../lib/providers/local-servers.on-use';
+import type { MessageError } from '../lib/db/schema';
+import { messageOf } from '../lib/parse';
 import { addressOf, setAddress } from '../state/addresses';
 import { models, modelsStates, refreshModels } from '../state/models';
 import { ErrorNotice } from './ErrorNotice';
-import { Button, HelpTip, Spinner, TextField } from './ui';
+import { Button, HelpTip, Icon, Spinner, TextField } from './ui';
 import { t } from './messages';
 
 const PROBLEMS: Record<AddressProblem, () => string> = {
@@ -20,8 +23,8 @@ export function AddressField({ id, connect, onSaved }: { id: string; connect?: b
   const field = useId();
   const [text, setText] = useState(() => addressOf(id));
   const [problem, setProblem] = useState<AddressProblem | null>(null);
-  const save = async () => {
-    const p = await setAddress(id, text);
+  const save = async (address = text) => {
+    const p = await setAddress(id, address);
     setProblem(p);
     if (p) return;
     setText(addressOf(id));
@@ -66,7 +69,48 @@ export function AddressField({ id, connect, onSaved }: { id: string; connect?: b
           </p>
         )}
       </form>
+      <FindServer onUse={(address) => (setText(address), void save(address))} />
       {!connect && <ServerState id={id} />}
+    </div>
+  );
+}
+
+/** Looks for a server at the usual ports of this machine, when pressed, and offers the addresses that answer */
+function FindServer({ onUse }: { onUse(address: string): void }) {
+  const [state, setState] = useState<'looking' | FoundServer[] | MessageError | null>(null);
+  const look = async () => {
+    setState('looking');
+    try {
+      const m = await import('../lib/providers/local-servers.on-use');
+      const found = await m.findServers();
+      if (found.length) return setState(found);
+      setState({ kind: 'network-or-cors', ...(await m.whyUnreached()) });
+    } catch (e) {
+      setState({ kind: 'server', message: messageOf(e) });
+    }
+  };
+  const looking = state === 'looking';
+  return (
+    <div class="space-y-2">
+      <Button variant="outline" class="text-xs" title={t('address.findTitle')} disabled={looking} aria-busy={looking} onClick={() => void look()}>
+        {looking ? <Spinner class="size-3.5" /> : <Icon name="search" class="size-3.5" />}
+        {t('address.find')}
+      </Button>
+      {Array.isArray(state) ? (
+        <ul class="space-y-1" aria-label={t('address.foundServers')}>
+          {state.map((s) => (
+            <li key={s.address}>
+              <Button variant="outline" class="w-full justify-start text-xs" onClick={() => (setState(null), onUse(s.address))}>
+                <span class="font-medium">{s.name}</span>
+                <span class="min-w-0 truncate font-mono text-muted">{s.address}</span>
+                <span class="ml-auto shrink-0">{t('address.use')}</span>
+              </Button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        state && !looking && <ErrorNotice error={state} />
+      )}
     </div>
   );
 }

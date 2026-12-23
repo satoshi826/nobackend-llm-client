@@ -215,7 +215,7 @@ export const geminiAdapter: ProviderAdapter = {
   chat(cfg, preset, auth, req, transport) {
     const blocks = new Blocks();
     const request = () => postStream(cfg, preset, transport, auth, `models/${encodeURIComponent(req.model)}:streamGenerateContent?alt=sse`, buildGeminiBody(req), req.signal);
-    return streamAnswer(req.signal, preset.corsHint, request, read, () => blocks.close());
+    return streamAnswer(req.signal, request, read, () => blocks.close());
 
     async function* read(data: AsyncIterable<unknown>): AsyncGenerator<ProviderEvent> {
       let calls = 0;

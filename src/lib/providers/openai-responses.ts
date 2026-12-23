@@ -333,7 +333,7 @@ export const openaiResponsesAdapter: ProviderAdapter = {
       const body = buildResponsesBody(preset, req);
       return postStream(cfg, preset, transport, auth, 'responses', noSummaries.has(cfg.id) ? dropSummary(body) : body, req.signal, [standardTier, withoutSummary(cfg.id)]);
     };
-    return streamAnswer(req.signal, preset.corsHint, request, read, closeAll);
+    return streamAnswer(req.signal, request, read, closeAll);
 
     async function* read(data: AsyncIterable<unknown>): AsyncGenerator<ProviderEvent> {
       let calls = 0;

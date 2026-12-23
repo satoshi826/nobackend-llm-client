@@ -4,7 +4,7 @@ import { type Flow, openSettings, pickModel, send, settled, vault } from './help
 export const local: Flow = {
   name: 'local',
   label:
-    'Local: an address off this machine is refused → one whose server does not allow this site is added, and the model picker says how to allow it → the address changed in Settings lists the chat models of LM Studio, with the context each is loaded with → chat without a key, then with one kept in the key vault; tools are off where the context is too short for them, until the chat turns some on → input longer than the context is an error → a server that refuses tools answers without, and is sent none after that → the models of Ollama, with their sizes and the one that runs in the cloud marked → thinking turned off',
+    'Local: an address off this machine is refused → a search of the usual ports finds no server and says what to do for each, then finds LM Studio → one whose server does not allow this site is added, and the model picker says how to allow it → the address changed in Settings lists the chat models of LM Studio, with the context each is loaded with → chat without a key, then with one kept in the key vault; tools are off where the context is too short for them, until the chat turns some on → input longer than the context is an error → a server that refuses tools answers without, and is sent none after that → the models of Ollama, with their sizes and the one that runs in the cloud marked → thinking turned off',
   // The server that does not allow this site: the browser's own lines for the refused model list
   // And its lines for the paths a server that is neither LM Studio nor Ollama does not have, and for the tools it refuses
   expected: ['blocked by CORS policy', 'net::ERR_FAILED', 'not allowed by Access-Control-Allow-Origin', 'due to access control checks', 'status of 404', 'status of 400'],
@@ -14,16 +14,39 @@ export const local: Flow = {
     const address = page.getByRole('textbox', { name: 'Server address' });
     if ((await address.inputValue()) !== 'http://localhost:11434/v1') throw new Error(`The address offered: ${await address.inputValue()}`);
     await address.fill('http://192.168.1.5:11434/v1');
-    await page.getByRole('button', { name: 'Connect' }).click();
+    await page.getByRole('button', { name: 'Connect', exact: true }).click();
     await page.getByRole('alert').filter({ hasText: 'Only an address on this computer (localhost or 127.0.0.1) can be used.' }).waitFor();
     await a11y('address step');
     await shot('address step');
+    // The usual ports, played in the page: whatever this machine runs at them is not asked
+    const running = (port: string) =>
+      page.evaluate((port) => {
+        const real = window.fetch;
+        window.fetch = async (input, init) => {
+          const u = new URL(input instanceof Request ? input.url : input, location.href);
+          if (!['11434', '1234', '8080', '8000'].includes(u.port)) return real(input, init);
+          if (u.port !== port || u.pathname !== '/v1/models') throw new TypeError('Failed to fetch');
+          return Response.json({ object: 'list', data: [] });
+        };
+      }, port);
+    await running('');
+    const find = page.getByRole('button', { name: 'Look for a server' });
+    await find.click();
+    await page.getByRole('alert').filter({ hasText: 'No server was found at the default ports.' }).getByText(/^Ollama: .*OLLAMA_ORIGINS[^]*LM Studio: [^]*llama\.cpp: [^]*vLLM: /).waitFor();
+    await a11y('no server found');
+    await shot('no server found');
+    await running('1234');
+    await find.click();
+    await page.getByRole('list', { name: 'Servers found' }).getByRole('button', { name: /^LM Studio http:\/\/localhost:1234\/v1/ }).waitFor();
+    await a11y('server found');
+    await shot('server found');
     // Not allowing this site: added all the same, and the model picker tells how to allow it
     await address.fill(`${mock}/local-nocors/v1/`);
-    await page.getByRole('button', { name: 'Connect' }).click();
+    await page.getByRole('button', { name: 'Connect', exact: true }).click();
     await page.getByRole('button', { name: /^Choose a model/ }).click();
     const picker = page.getByRole('dialog', { name: 'Choose a model' });
-    await picker.getByText(/allows connections from this site \(CORS\).*OLLAMA_ORIGINS.*Enable CORS/).waitFor();
+    await picker.getByText(/doesn't allow connections from this site \(CORS\)/).waitFor();
+    await picker.getByText(/OLLAMA_ORIGINS[^]*Enable CORS/).waitFor();
     await page.keyboard.press('Escape');
     // The right address, set in Settings: its models are listed there
     await openSettings(page, 'Connections and keys');
@@ -31,7 +54,7 @@ export const local: Flow = {
     // The only connection: open already
     const set = settings.getByRole('textbox', { name: 'Server address' });
     if ((await set.inputValue()) !== `${mock}/local-nocors/v1`) throw new Error(`The address kept: ${await set.inputValue()}`);
-    await settings.getByText(/allows connections from this site \(CORS\)/).waitFor();
+    await settings.getByText(/doesn't allow connections from this site \(CORS\)/).waitFor();
     /** Changes the address in Settings, open: the server there says how many chat models it has */
     const connect = async (address: string, found: number) => {
       await set.fill(address);

@@ -224,7 +224,8 @@ export async function sendOrFail(send: () => Promise<Response>, corsHint?: strin
   try {
     res = await send();
   } catch (e) {
-    throw new ProviderFailure(failureOf(e, corsHint));
+    // The key vault reports not reaching the provider in its own words: it gets the same text and hint as a request without a key
+    throw e instanceof ProviderFailure && e.error.kind !== 'network-or-cors' ? e : new ProviderFailure(errorFromFetchFailure(e, corsHint));
   }
   if (!res.ok) {
     const body = await bodyOf(res);
@@ -233,12 +234,8 @@ export async function sendOrFail(send: () => Promise<Response>, corsHint?: strin
   return res;
 }
 
-/**
- * The common error of what sending threw. The key vault reports not reaching the provider in its own words: it gets
- * the same text and hint as a request without a key
- */
-export const failureOf = (e: unknown, corsHint?: string): ProviderError =>
-  e instanceof ProviderFailure && e.error.kind !== 'network-or-cors' ? e.error : errorFromFetchFailure(e, corsHint);
+/** The common error of what a request threw: the one it carries, or that of a fetch that failed */
+export const failureOf = (e: unknown): ProviderError => (e instanceof ProviderFailure ? e.error : errorFromFetchFailure(e));
 
 export function isAbort(err: unknown): boolean {
   return typeof err === 'object' && err !== null && 'name' in err && err.name === 'AbortError';

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ProviderErrorKind } from './types';
-import { classifyError, detailOf, errorFromFetchFailure, errorFromResponse, failureOf, isAbort, ProviderFailure, providerToolError } from './errors';
+import { classifyError, detailOf, errorFromFetchFailure, errorFromResponse, isAbort, ProviderFailure, providerToolError, sendOrFail } from './errors';
 import { inEnglish } from '../i18n';
 import { t as tp } from './messages';
 
@@ -247,7 +247,7 @@ describe('errorFromResponse', () => {
   });
 });
 
-describe('errorFromFetchFailure and failureOf', () => {
+describe('errorFromFetchFailure and sendOrFail', () => {
   it('reports an abort as aborted, and anything else as a network or CORS failure with the hint', () => {
     const abort = new DOMException('aborted', 'AbortError');
     expect(isAbort(abort)).toBe(true);
@@ -257,10 +257,15 @@ describe('errorFromFetchFailure and failureOf', () => {
     expect(isAbort(undefined)).toBe(false);
   });
 
-  it('gives the key vault’s network failure the app’s text and hint, and keeps its other failures', () => {
-    expect(failureOf(new ProviderFailure({ kind: 'network-or-cors', message: 'vault words' }), 'hint')).toMatchObject({ kind: 'network-or-cors', message: tp('error.network'), hint: 'hint' });
+  it('gives the key vault’s network failure the app’s text and hint, and keeps its other failures', async () => {
+    const thrown = (e: ProviderFailure) =>
+      sendOrFail(() => Promise.reject(e), 'hint').then(
+        () => undefined,
+        (x: unknown) => x instanceof ProviderFailure && x.error
+      );
+    expect(await thrown(new ProviderFailure({ kind: 'network-or-cors', message: 'vault words' }))).toMatchObject({ kind: 'network-or-cors', message: tp('error.network'), hint: 'hint' });
     const mismatch = { kind: 'host-mismatch' as const, message: 'not this host' };
-    expect(failureOf(new ProviderFailure(mismatch), 'hint')).toEqual(mismatch);
+    expect(await thrown(new ProviderFailure(mismatch))).toEqual(mismatch);
   });
 });
 

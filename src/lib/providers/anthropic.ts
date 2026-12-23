@@ -441,7 +441,7 @@ export const anthropicAdapter: ProviderAdapter = {
         signal: req.signal
       });
     };
-    return streamAnswer(req.signal, preset.corsHint, request, read, closeAll);
+    return streamAnswer(req.signal, request, read, closeAll);
 
     async function* read(data: AsyncIterable<unknown>): AsyncGenerator<ProviderEvent> {
       // Every block as received (for provider-content)

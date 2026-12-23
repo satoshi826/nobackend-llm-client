@@ -364,6 +364,8 @@ export interface ProviderPreset {
    */
   defaultModels?: string[];
   corsHint?: string;
+  /** Why no answer came from this address, where the preset can tell more than corsHint */
+  unreached?(address: string): Promise<Pick<ProviderError, 'message' | 'hint'>>;
   /** Fetching the model list needs a key (fetched through the vault); decided by the connection (publicModels) */
   modelsNeedKey: boolean;
   /**

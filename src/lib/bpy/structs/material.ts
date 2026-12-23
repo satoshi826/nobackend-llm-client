@@ -2,10 +2,10 @@
 import { pixelsOf } from '../image-file';
 import { at, f32 } from '../math';
 import { missing, titled } from '../rna';
-import { BpyError, copyInto, ID, Image, linkedInput, Material, NODE_TYPES, ShaderNode, unsupported, type Curve, type Mesh, type NodeLink, type RampStop, type SocketType, type Texture, type World } from '../scene';
+import { BpyError, copyInto, ID, Image, linkedInput, Material, NODE_TYPES, numbered, ShaderNode, unsupported, type Curve, type Mesh, type NodeLink, type RampStop, type SocketType, type Texture, type World } from '../scene';
 import { textureAt } from '../texture';
 import { argument, ASSIGN, bool, decimal, enumOf, floats, fromBase64, int, mathValue, num, pointer, refOf, str, toBase64, vec3, type Ref } from '../values';
-import { always, choice, color, datablock, fixed, flag, float, free, ids, integer, itemOf, nothing, objects, ofKind, onlyAs, places, text, type List, type Place, type Prop, type Props, type Struct } from './struct';
+import { always, choice, color, datablock, fixed, flag, float, ids, integer, itemOf, nothing, objects, ofKind, onlyAs, places, text, type List, type Place, type Prop, type Props, type Struct } from './struct';
 
 const TEXTURES = ['NONE', 'BLEND', 'CLOUDS', 'DISTORTED_NOISE', 'IMAGE', 'MAGIC', 'MARBLE', 'MUSGRAVE', 'NOISE', 'STUCCI', 'VORONOI', 'WOOD'];
 export const textureType = (v: unknown, what: string): Texture['type'] => {
@@ -33,8 +33,10 @@ const socketRef = (p: Place, v: unknown): { node: ShaderNode; i: number; output:
 };
 const socket = (o: ShaderNode, { i = 0, j }: Pick<Ref, 'i' | 'j'>): SocketType | undefined => (j === 1 ? o.kind.outputs : o.kind.inputs)[i];
 const sockets = (p: Place, o: ShaderNode, list: SocketType[], j: number): List => ({ size: list.length, item: (i) => p.s.ref(o, 'NodeSocket', i, j), key: (i) => list[i]?.n ?? '', alias: (i) => list[i]?.id });
+/** The material or world whose tree a node is in */
+const treeOf = (p: Place, n: ShaderNode): Material | World | undefined => [...p.s.blend.materials, ...p.s.blend.worlds].find((m) => m.nodes.includes(n));
 const isLinked = (p: Place, n: ShaderNode, id: string, output: boolean): boolean => {
-  const t = [...p.s.blend.materials, ...p.s.blend.worlds].find((m) => m.nodes.includes(n));
+  const t = treeOf(p, n);
   return !!t && (output ? t.links.some((l) => l.from === n && l.fromSocket === id) : linkedInput(t, n, id));
 };
 
@@ -104,7 +106,7 @@ export const materialStructs = {
             const type = str(a[0], 'type');
             const kind = NODE_TYPES[type];
             if (!kind) throw new BpyError('RuntimeError', `Error: Node type ${type} undefined`);
-            const n = new ShaderNode(free(kind.name, (x) => o.nodes.some((y) => y.name === x)), type);
+            const n = new ShaderNode(numbered(kind.name, (x) => o.nodes.some((y) => y.name === x)), type);
             o.nodes.push(n);
             return ref(n);
           },
@@ -147,7 +149,7 @@ export const materialStructs = {
   ShaderNode: {
     type: (o) => o.idname,
     props: {
-      name: text('name'),
+      name: { get: (o) => o.name, set: (o, v, p) => (o.name = numbered(str(v, p.what), (n) => treeOf(p, o)?.nodes.some((x) => x !== o && x.name === n) ?? false)) },
       label: text('label'),
       bl_idname: { get: (o) => o.idname },
       type: { get: (o) => o.kind.type },

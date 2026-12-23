@@ -194,12 +194,6 @@ export const itemOf = (v: unknown, t: string): number => {
   const r = refOf(v);
   return r?.t === t ? (r.i ?? -1) : -1;
 };
-/** The name, or its first free numbered one */
-export const free = (name: string, taken: (n: string) => boolean, base = name): string => {
-  let n = name;
-  for (let i = 1; taken(n); i++) n = `${base}.${String(i).padStart(3, '0')}`;
-  return n;
-};
 
 // Datablocks -------------------------------------------------------------------------------------------------------
 

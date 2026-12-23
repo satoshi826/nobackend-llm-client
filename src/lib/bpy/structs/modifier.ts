@@ -2,9 +2,9 @@
 import { f32 } from '../math';
 import { MODIFIER_RNA, MODIFIERS, SMOOTH_BY_ANGLE, type PropRna } from '../modifiers';
 import { titled } from '../rna';
-import { BpyError, Collection, ID, Obj, Texture, unsupported, type Modifier } from '../scene';
+import { BpyError, Collection, ID, numbered, Obj, Texture, unsupported, type Modifier } from '../scene';
 import { ASSIGN, bool, decimal, enumOf, floats, int, num, pyType, sequence, str } from '../values';
-import { flag, onlyAs, text, type Prop, type Props } from './struct';
+import { flag, onlyAs, type Prop, type Props } from './struct';
 
 /** Blender's class of a modifier type */
 export const modifierClass = (type: string): string => `${{ SUBSURF: 'Subsurf', SIMPLE_DEFORM: 'SimpleDeform', EDGE_SPLIT: 'EdgeSplit' }[type] ?? titled(type)}Modifier`;
@@ -14,7 +14,7 @@ export function modifierProps(type: string): Props<Modifier> {
   const t = modifierClass(type);
   const kept = (value: boolean): Prop<unknown> => ({ get: () => value, set: () => undefined });
   const props: Props<Modifier> = {
-    name: text('name'),
+    name: { get: (o) => o.name, set: (o, v, p) => (o.name = numbered(str(v, p.what), (n) => p.s.blend.objects.some(({ modifiers }) => modifiers.includes(o) && modifiers.some((m) => m !== o && m.name === n)))) },
     type: { get: (o) => o.type },
     show_viewport: flag('showViewport'),
     show_render: flag('showRender'),

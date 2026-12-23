@@ -6,7 +6,10 @@ import { missing } from '../rna';
 import { BpyError, cut, Material, numbered, unsupported, type Mesh } from '../scene';
 import { ASSIGN, bool, decimal, enumOf, floats, int, mathValue, matrix, num, pyType, str, vec3 } from '../values';
 import { materials } from './material';
-import { always, datablock, fixed, flag, float, free, index, itemOf, nothing, objects, ofItem, onlyAs, places, uv, type List, type Place, type Prop, type Struct } from './struct';
+import { always, datablock, fixed, flag, float, index, itemOf, nothing, objects, ofItem, onlyAs, places, uv, type List, type Place, type Prop, type Struct } from './struct';
+
+/** A name for a new UV map or color attribute: one is an attribute of the mesh as the other is */
+const attributeName = (data: MeshData, name: string): string => numbered(name || 'Attribute', (n) => [...data.colors, ...data.uvLayers].some((c) => c.name === n));
 
 const skinRadius = (v: number[]): [number, number] => [f32(Math.max(0, at(v, 0))), f32(Math.max(0, at(v, 1)))];
 const attributeColor = (srgb: boolean): Prop<Mesh> => ({
@@ -202,7 +205,7 @@ export const meshStructs = {
           key: (i) => data.uvLayers[i]?.name ?? '',
           ops: {
             new: (a) => {
-              const name = free(typeof a[0] === 'string' ? a[0] : 'UVMap', (n) => data.uvLayers.some((l) => l.name === n), 'UVMap');
+              const name = attributeName(data, typeof a[0] === 'string' ? a[0] : 'UVMap');
               const src = data.uvLayers[data.activeUv];
               data.uvLayers.push({ name, uv: src ? [...src.uv] : Array.from({ length: data.loopCount * 2 }, () => 0) });
               if (data.uvLayers.length === 1) data.activeUv = 0;
@@ -231,7 +234,7 @@ export const meshStructs = {
               const domain = str(a[2], 'domain');
               if (type !== 'FLOAT_COLOR' && type !== 'BYTE_COLOR') throw unsupported(`color_attributes.new(type='${type}')`, "Use type='FLOAT_COLOR' or 'BYTE_COLOR'.");
               if (domain !== 'POINT' && domain !== 'CORNER') throw unsupported(`color_attributes.new(domain='${domain}')`, "Use domain='POINT' or 'CORNER'.");
-              data.colors.push(newColors(data, free(str(a[0], 'name') || 'Attribute', (n) => [...data.colors, ...data.uvLayers].some((c) => c.name === n)), type, domain));
+              data.colors.push(newColors(data, attributeName(data, str(a[0], 'name')), type, domain));
               return ref(data.colors.length - 1);
             },
             remove: (_a, raw) => {

@@ -2,10 +2,10 @@
 import { BMEdge, BMesh, BMFace, BMVert, faceArea, faceCenter, type BMElem } from '../bmesh';
 import { add, at, f32, length, normalize, sub, type Vec3 } from '../math';
 import { evaluatedMesh } from '../modifiers';
-import { BpyError, Mesh, Obj } from '../scene';
+import { BpyError, Mesh, numbered, Obj } from '../scene';
 import { ASSIGN, bool, decimal, int, mathValue, str, vec3 } from '../values';
 import { checkDepsgraph } from './object';
-import { always, flag, free, index, integer, nothing, uv, vector, type Place, type Props, type Struct } from './struct';
+import { always, flag, index, integer, nothing, uv, vector, type Place, type Props, type Struct } from './struct';
 
 const bmSeq = (bm: BMesh, a: unknown[]) => {
   const seq = str(a[0], 'seq');
@@ -120,7 +120,7 @@ export const bmeshStructs = {
       },
       uv_layers: (o) => o.uvLayers,
       uv_layer_new: (o, a) => {
-        const name = free(typeof a[0] === 'string' ? a[0] : 'UVMap', (n) => o.uvLayers.includes(n), 'UVMap');
+        const name = numbered(str(a[0], 'name') || 'Float2', (n) => o.uvLayers.includes(n));
         for (const f of o.faces.all) bmUv(f, name);
         return o.uvLayers.push(name) - 1;
       }

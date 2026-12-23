@@ -94,7 +94,7 @@ class _UVLayers:
     def _names(self):
         return call("call", self._bm._r, "uv_layers", [], {})
 
-    def new(self, name="UVMap"):
+    def new(self, name=""):
         i = call("call", self._bm._r, "uv_layer_new", [name], {})
         return BMLayerItem(self._bm, i, self._names()[i])
 
@@ -122,8 +122,17 @@ class _UVLayers:
     def __len__(self):
         return len(self._names())
 
+    def keys(self):
+        return self._names()
+
+    def values(self):
+        return [BMLayerItem(self._bm, i, n) for i, n in enumerate(self._names())]
+
+    def items(self):
+        return list(zip(self.keys(), self.values()))
+
     def __iter__(self):
-        return iter([BMLayerItem(self._bm, i, n) for i, n in enumerate(self._names())])
+        return iter(self.values())
 
 
 class _LoopLayers:

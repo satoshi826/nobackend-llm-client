@@ -6,7 +6,7 @@ import { carry } from './carry';
 import RNA from './modifier-rna.json';
 import { MeshData } from './mesh';
 import { det3, invert, mul } from './math';
-import { BpyError, Mesh as MeshID, unsupported, type Material, type Mesh, type Modifier, type Obj } from './scene';
+import { BpyError, Mesh as MeshID, numbered, unsupported, type Material, type Mesh, type Modifier, type Obj } from './scene';
 import { isBlenderModifier } from './rna';
 import { mirror } from './mod-mirror';
 import { array } from './mod-array';
@@ -138,9 +138,7 @@ export function newModifier(o: Obj, name: string, type: string): Modifier {
 
 /** Smooth by Angle stays last: others go in before it */
 export function addModifier(o: Obj, name: string, type: string): Modifier {
-  const taken = new Set(o.modifiers.map((m) => m.name));
-  let n = name;
-  for (let i = 1; taken.has(n); i++) n = `${name}.${String(i).padStart(3, '0')}`;
+  const n = numbered(name, (x) => o.modifiers.some((m) => m.name === x));
   const defaults = Object.entries(MODIFIER_RNA[type] ?? {}).map(([k, p]): [string, unknown] => [k, Array.isArray(p.d) ? p.d.slice() : p.d]);
   const mod: Modifier = { name: n, type, showViewport: true, showRender: true, settings: new Map(defaults) };
   if (type === 'SKIN' && o.data instanceof MeshID) o.data.data.skin ??= Array.from({ length: o.data.data.vertCount }, (_, v) => ({ radius: [0.25, 0.25], root: v === 0 }));

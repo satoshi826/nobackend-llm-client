@@ -479,6 +479,87 @@ const POST = boxScene([['Post', [0, 0.5, 0], [1, 1, 1], 0], ['Sign', [2, 0, 0], 
   .replace('"nodes":[0,1,2]', '"nodes":[0,2]')
   .replace('"name":"Post",', `"name":"Post","rotation":[0,${Math.SQRT1_2},0,${Math.SQRT1_2}],"children":[1],`);
 
+/** The room seen from a camera that goes round it by a quarter in five seconds */
+function flight(): string {
+  const scene = fieldsOf(JSON.parse(ROOM));
+  const nodes = listOf(scene.nodes);
+  const views = listOf(scene.bufferViews);
+  const accessors = listOf(scene.accessors);
+  const [halfSin, halfCos] = [Math.sin(Math.PI / 8), Math.cos(Math.PI / 8)];
+  const bin = Buffer.from(new Float32Array([0, 5, 0, 0, 0, 1, 0, halfSin * 2 * halfCos, 0, halfCos ** 2 - halfSin ** 2]).buffer);
+  return JSON.stringify({
+    ...scene,
+    scenes: [{ nodes: [...nodes.keys(), nodes.length + 1] }],
+    cameras: [{ type: 'perspective', perspective: { yfov: 0.7, znear: 0.1 } }],
+    nodes: [...nodes, { name: 'Camera', camera: 0, translation: [0, 1.6, 5], rotation: [-0.12, 0, 0, 0.993] }, { name: 'Rig', children: [nodes.length] }],
+    buffers: [...listOf(scene.buffers), { byteLength: bin.length, uri: `data:application/octet-stream;base64,${bin.toString('base64')}` }],
+    bufferViews: [...views, { buffer: 1, byteOffset: 0, byteLength: 8 }, { buffer: 1, byteOffset: 8, byteLength: 32 }],
+    accessors: [...accessors, { bufferView: views.length, componentType: 5126, count: 2, type: 'SCALAR', min: [0], max: [5] }, { bufferView: views.length + 1, componentType: 5126, count: 2, type: 'VEC4' }],
+    animations: [{ name: 'Flight', samplers: [{ input: accessors.length, output: accessors.length + 1 }], channels: [{ sampler: 0, target: { node: nodes.length + 1, path: 'rotation' } }] }]
+  });
+}
+
+export const sceneVideo: Flow = {
+  name: 'scene-video',
+  draws3d: true,
+  label:
+    "a model's line starts a video of a scene's animation: it goes on as a task under the line's card after the answer, then plays there with the frames asked for, and the next message tells the model → two longer ones: one runs and one waits, the line above the input box lists both, jobs gives them to the model and kill stops one → a reload shows the one that ran as interrupted, and nothing is started again",
+  async run({ page, url, a11y, focus, shot }) {
+    const bash = (command: string) => send(page, `#call bash ${JSON.stringify({ command })}`);
+    // A running task's card has a Stop button too: the input box's is Send again
+    const idle = () => page.getByRole('button', { name: 'Send', exact: true }).waitFor();
+    const line = page.getByRole('button', { expanded: false }).filter({ hasText: /Making a video of a 3D scene|\d running/ });
+    const card = (out: string) => page.locator('[data-message-id]').filter({ hasText: 'Make a video of a 3D scene' }).filter({ hasText: out });
+    await page.goto(url);
+    await addVenice(page);
+    await send(page, `#call write_file ${JSON.stringify({ path: '/user/room/scene.gltf', content: flight() })}`);
+    await idle();
+    if (!(await page.evaluate(async () => typeof VideoEncoder !== 'undefined' && (await VideoEncoder.isConfigSupported({ codec: 'avc1.42e028', width: 160, height: 120 })).supported))) {
+      // Said, and nothing is started
+      await bash('render scene.gltf --frames 0-7 --size 160x120 -o fly.mp4 &');
+      await latest(page).getByText(/Not started: render scene\.gltf .* This browser cannot make an H\.264 video/).first().waitFor({ timeout: 30_000 });
+      return;
+    }
+    await bash('render scene.gltf --frames 0-11 --samples 2 --size 160x120 -o fly.mp4 &');
+    await latest(page).getByText(/\[Task 1 started: render scene\.gltf/).first().waitFor({ timeout: 30_000 });
+    await idle();
+    await card('fly.mp4').getByRole('button', { name: 'Play the video' }).click({ timeout: 120_000 });
+    const video = card('fly.mp4').locator('video');
+    await until('the video to play as asked for', () => video.evaluate((v) => v instanceof HTMLVideoElement && v.videoWidth === 160 && v.videoHeight === 120 && Math.abs(v.duration - 0.5) < 0.05 && v.currentTime > 0));
+    await shot('made');
+    await a11y('a video of a scene');
+    const told = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('And another'));
+    await send(page, 'And another');
+    const text = JSON.stringify(sentMessages(await told).at(-1)?.content);
+    if (!/Task 1 \(.{0,8}render scene\.gltf .*ended after .* It wrote \/user\/room\/fly\.mp4 \(12 frames, 0\.5 s, 160×120/.test(text)) throw new Error(`The model is not told that the video ended: ${text.slice(0, 800)}`);
+    await idle();
+
+    // Long and large enough not to end before the reload, also where three.js draws them
+    const long = (out: string) => `render scene.gltf --frames 0-2999 --fps 60 --samples 2 --size 1280x720 -o ${out} &`;
+    await bash(`${long('long.mp4')} ${long('later.mp4')}`);
+    await line.filter({ hasText: '2 running' }).waitFor({ timeout: 30_000 });
+    await idle();
+    await until('the first to be under way', async () => /[1-9]% · /.test(await card('long.mp4').innerText()), 60_000);
+    await shot('one runs and one waits');
+    await a11y('videos of a scene running');
+    await line.click();
+    const list = page.getByRole('dialog', { name: 'Running tasks' });
+    if ((await list.getByRole('button', { name: /^Stop: / }).count()) !== 2) throw new Error('The list does not show both videos');
+    await focus('running videos');
+    await page.keyboard.press('Escape');
+    const listed = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('Task 3 stopped'), { timeout: 30_000 });
+    await bash('jobs; kill 3');
+    const result = String(sentMessages(await listed).filter((m) => m.role === 'tool').at(-1)?.content ?? '');
+    if (!/^\[2\] \d+% after .*long\.mp4 *\n\[3\] waiting .*later\.mp4\n/.test(result)) throw new Error(`jobs does not list the two: ${result}`);
+    await line.filter({ hasText: 'Making a video of a 3D scene' }).waitFor();
+    await idle();
+    await page.reload();
+    await card('long.mp4').getByText('Interrupted').first().waitFor();
+    await shot('interrupted');
+    if (await line.count()) throw new Error('A video goes on after the reload');
+  }
+};
+
 export const sceneDrag: Flow = {
   name: 'scene-drag',
   draws3d: true,

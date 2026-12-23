@@ -91,6 +91,8 @@ export interface Command {
   ownHelp?: true;
   /** Its exit status */
   run(ctx: CommandContext): Promise<number>;
+  /** What an & after it does: starts work that goes on after the line, for a command that has any (& follows no other) */
+  background?(ctx: CommandContext): Promise<number>;
 }
 
 export interface ShellLimits {

@@ -48,6 +48,8 @@ export type Node =
   | { t: 'pipeline'; cmds: Node[]; bang: boolean }
   | { t: 'andor'; first: Node; rest: { op: '&&' | '||'; node: Node }[] }
   | { t: 'list'; items: Node[] }
+  /** command &, of those that may run in the background (types.ts Command.background) */
+  | { t: 'background'; command: Node & { t: 'simple' } }
   | { t: 'group'; body: Node; subshell: boolean; redirs: Redir[] }
   | { t: 'if'; clauses: { cond: Node; body: Node }[]; else?: Node; redirs: Redir[] }
   | { t: 'loop'; until: boolean; cond: Node; body: Node; redirs: Redir[] }
@@ -144,8 +146,11 @@ class Parser {
   line = 1;
   private heredocs: Heredoc[] = [];
   private s: string;
-  constructor(s: string) {
+  /** The commands & may follow */
+  private background: ReadonlySet<string>;
+  constructor(s: string, background: ReadonlySet<string>) {
     this.s = s;
+    this.background = background;
   }
 
   fail(message: string): never {
@@ -211,7 +216,7 @@ class Parser {
         lines.push(l);
       }
       const body = lines.map((l) => `${l}\n`).join('');
-      h.redir.target = h.quoted ? [{ k: 'q', v: body }] : new Parser(body).inner('heredoc');
+      h.redir.target = h.quoted ? [{ k: 'q', v: body }] : new Parser(body, this.background).inner('heredoc');
     }
   }
 
@@ -252,12 +257,25 @@ class Parser {
       items.push(this.andOr());
       const sep = this.op();
       if (sep === ';' || sep === '\n') this.take(sep);
-      else if (sep === '&') this.unsupported('& (running in the background)');
+      else if (sep === '&') {
+        items.push(this.inBackground(items.pop()));
+        this.take(sep);
+      }
       else break;
     }
     const [first] = items;
     if (!first) this.near();
     return items.length === 1 ? first : { t: 'list', items };
+  }
+
+  /** What goes before an &: a command by its name, of those that may run in the background, also as the last of a list of && and ||, whose others run first */
+  inBackground(n: Node | undefined): Node {
+    const last = n?.t === 'andor' ? n.rest.at(-1) : undefined;
+    if (n?.t === 'andor' && last) return { ...n, rest: [...n.rest.slice(0, -1), { op: last.op, node: this.inBackground(last.node) }] };
+    const [word] = n?.t === 'simple' ? n.words : [];
+    if (n?.t === 'simple' && word && this.background.has(literal(word) ?? '')) return { t: 'background', command: n };
+    if (!this.background.size) this.unsupported('& (running in the background)');
+    throw new ParseError(`& may follow only ${[...this.background].join(', ')} here, and not in a pipe or a group: run this without &`, this.line, true);
   }
 
   andOr(): Node {
@@ -830,7 +848,7 @@ class Parser {
     }
     if (j >= this.s.length) this.fail('unexpected EOF while looking for matching ``\'');
     this.i = j + 1;
-    return { k: 'cmd', body: parse(body) };
+    return { k: 'cmd', body: parse(body, this.background) };
   }
 
   /** The text of $((…)) or ((…)) up to its `))`, as a word */
@@ -848,7 +866,7 @@ class Parser {
     if (this.s[j] !== ')' || this.s[j + 1] !== ')') this.fail('syntax error: unexpected end of file');
     const text = this.s.slice(this.i, j);
     this.i = j + 2;
-    return new Parser(text).inner('arith');
+    return new Parser(text, this.background).inner('arith');
   }
 }
 
@@ -877,9 +895,9 @@ function splitArith(w: Word): Word[] {
   return out;
 }
 
-/** Parses a command line (several lines are several commands) */
-export function parse(line: string): Node {
-  const p = new Parser(line);
+/** Parses a command line (several lines are several commands). background: the commands & may follow */
+export function parse(line: string, background: ReadonlySet<string> = new Set()): Node {
+  const p = new Parser(line, background);
   p.skipNewlines();
   if (p.i >= line.length) return { t: 'list', items: [] };
   const n = p.list([]);

@@ -94,7 +94,10 @@ response_format: { type: 'json_object' } か { type: 'json_schema', json_schema:
 ## 確かめる
 - preview_3d（必要なら load_tools）: モデルを横から見た図と、大きさ、警告。
 - bash の \`render scene.gltf --shot <カメラ>[,…]\`: それぞれのカメラから見た仕上がりの絵（PNG）。
-- bash の \`gltf-transform inspect <ファイル>\`: 数値。`,
+- bash の \`gltf-transform inspect <ファイル>\`: 数値。
+
+## 動画にする
+- bash の \`render scene.gltf --frames all -o film.mp4 &\`: シーンのアニメーションの動画（MP4）。数分かかるので裏で進み、終わると知らされる。長い動画の前に、数フレーム（\`--frames 0-23\`）か絵で見え方を確かめる。`,
   },
   {
     en: {
@@ -186,7 +189,10 @@ The user can change these files in the scene editor beside the chat. Keep to thi
 ## Checking
 - preview_3d (load_tools if needed): a model from its sides, with size and warnings.
 - \`render scene.gltf --shot <camera>[,…]\` in bash: the finished picture through each camera, as a PNG.
-- \`gltf-transform inspect <file>\` in bash: the numbers.`,
+- \`gltf-transform inspect <file>\` in bash: the numbers.
+
+## Making a video
+- \`render scene.gltf --frames all -o film.mp4 &\` in bash: a video (MP4) of the scene's animation. It takes minutes, so it goes on in the background and you are told when it ends. Before a long one, check the look with a picture or a few frames (\`--frames 0-23\`).`,
     },
     zh: {
       'creator.body': `# 如何创建技能
@@ -277,7 +283,10 @@ response_format：{ type: 'json_object' } 或 { type: 'json_schema', json_schema
 ## 检查
 - preview_3d（需要时用 load_tools）：从各个侧面看模型的图，以及尺寸和警告。
 - bash 中的 \`render scene.gltf --shot <相机>[,…]\`：通过每个相机看到的最终画面（PNG）。
-- bash 中的 \`gltf-transform inspect <文件>\`：数值。`,
+- bash 中的 \`gltf-transform inspect <文件>\`：数值。
+
+## 制作视频
+- bash 中的 \`render scene.gltf --frames all -o film.mp4 &\`：场景动画的视频（MP4）。需要几分钟，因此在后台进行，结束时会通知你。制作长视频之前，先用图片或几帧（\`--frames 0-23\`）确认效果。`,
     }
   }
 );

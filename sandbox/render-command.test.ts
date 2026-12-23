@@ -1,23 +1,24 @@
 import { describe, expect, it } from 'vitest';
 import { COMMANDS, makeShell, MemoryFs } from '../src/lib/shell';
 import { renderCommand } from './render-command';
-import type { Drawn, DrawnBy, Shots } from './shell-protocol';
+import type { Drawn, DrawnBy, Shots, VideoJob } from './shell-protocol';
 
 const GLTF = JSON.stringify({ asset: { version: '2.0' }, scene: 0, scenes: [{ extras: { render: { width: 4000, height: 3000 } } }], buffers: [{ uri: 'scene%20data.bin', byteLength: 4 }] });
 
 const TRACED = { samples: 256, of: 256 };
 
 /** Runs `line` on `files`; every shot comes back drawn as o.by says (all its samples by the path tracer without it) */
-async function render(line: string, files: Record<string, string>, o: { past?: Drawn['past']; sees?: boolean; by?: DrawnBy } = {}) {
+async function render(line: string, files: Record<string, string>, o: { past?: Drawn['past']; sees?: boolean; by?: DrawnBy; noTasks?: true } = {}) {
+  const started: VideoJob[] = [];
   const asked: Shots[] = [];
   const png = new Blob(['PNG'], { type: 'image/png' });
   const one: Drawn = { png, ...(o.by ?? TRACED), ...(o.past ? { past: o.past } : {}) };
   const draw = (s: Shots) => (asked.push(s), Promise.resolve((s.shots ?? ['']).map(() => one)));
-  const shell = makeShell({ commands: [...COMMANDS, renderCommand(draw, o.sees ?? false)], missing: () => undefined, limits: { stdout: 8000, stderr: 2000, buffer: 1 << 20 } });
+  const shell = makeShell({ commands: [...COMMANDS, renderCommand(draw, o.sees ?? false, o.noTasks ? undefined : (v) => started.push(v))], missing: () => undefined, limits: { stdout: 8000, stderr: 2000, buffer: 1 << 20 } });
   const fs = new MemoryFs(Object.fromEntries(Object.entries(files).map(([k, v]) => [`/w/${k}`, v])));
   const r = await shell.run(line, { fs, cwd: '/w', env: {}, signal: new AbortController().signal });
   const dec = new TextDecoder();
-  return { out: dec.decode(r.stdout), err: dec.decode(r.stderr), code: r.code, asked, fs };
+  return { out: dec.decode(r.stdout), err: dec.decode(r.stderr), code: r.code, asked, started, fs };
 }
 
 describe('render', () => {
@@ -71,5 +72,67 @@ describe('render', () => {
     expect((await render('render scene.gltf', { 'scene.gltf': GLTF })).err).toBe('render: scene.gltf names scene data.bin: ENOENT\n');
     expect((await render('render scene.gltf --size 9000x10', { 'scene.gltf': GLTF })).err).toMatch(/^render: --size is <width>x<height>, each 16 to 2048 px\n/);
     expect((await render('render', {})).code).toBe(1);
+  });
+});
+
+describe('render --frames', () => {
+  /** A scene of two cameras and clips that key these node properties at these times */
+  const film = (clips: { name?: string; path?: string; node?: number; from?: number; to?: number; pointer?: string; extras?: unknown }[], extras: unknown = {}) => ({
+    'film.gltf': JSON.stringify({
+      asset: { version: '2.0' },
+      scenes: [{ extras }],
+      cameras: [{ type: 'perspective', perspective: { yfov: 0.6, znear: 0.1 } }],
+      nodes: [{ name: 'Wide', camera: 0 }, { name: 'Close', camera: 0 }, { name: 'Ball' }],
+      accessors: clips.map((c) => ({ min: [c.from ?? 0], max: [c.to ?? 2] })),
+      animations: clips.map((c, i) => ({
+        ...(c.name ? { name: c.name } : {}),
+        samplers: [{ input: i, output: 0 }],
+        channels: [{ sampler: 0, target: c.pointer ? { path: 'pointer', extensions: { KHR_animation_pointer: { pointer: c.pointer } } } : { node: c.node ?? 2, path: c.path ?? 'translation' } }],
+        ...(c.extras ? { extras: c.extras } : {})
+      }))
+    })
+  });
+  const RUN = 'render film.gltf --frames all -o fly.mp4';
+  const start = async (args: string, files: Record<string, string>) => (await render(`render film.gltf ${args} &`, files));
+
+  it('takes the whole animation at 24 fps, 1280×720 and 16 samples, through the first camera, as it was asked for, and draws nothing in the line', async () => {
+    const r = await start('--frames all -o fly.mp4', film([{ to: 2 }]));
+    expect(r).toMatchObject({ out: '', err: '', code: 0, asked: [] });
+    expect(r.started.map(({ files, ...v }) => ({ ...v, files: Object.keys(files) }))).toEqual([{ title: RUN, path: 'film.gltf', files: ['film.gltf'], out: '/w/fly.mp4', width: 1280, height: 720, samples: 16, from: 0, to: 48, fps: 24, still: [] }]);
+  });
+
+  it("follows the scene's own size, rate and active clip, with even sides, and what the line asks before them", async () => {
+    const files = film([{ name: 'walk', extras: { length: 1.5 } }, { name: 'run', to: 3 }], { render: { width: 641, height: 361 }, animation: { fps: 30, active: 0 } });
+    expect((await start('--frames all -o a.mp4', files)).started[0]).toMatchObject({ width: 640, height: 360, fps: 30, clip: 'walk', from: 0, to: 45 });
+    expect((await start('--frames 10-19 --fps 12.5 --clip run --samples 64 --size 101x51 --shot Close -o a.mp4', files)).started[0]).toMatchObject({ width: 100, height: 50, fps: 12.5, clip: 'run', samples: 64, from: 10, to: 19, shot: 'Close' });
+  });
+
+  it('plays clips together that move different things, asks which one where they move the same, and says what it does not play', async () => {
+    expect((await start('--frames all -o a.mp4', film([{ to: 1 }, { path: 'rotation', from: 0.5, to: 4 }]))).started[0]).toMatchObject({ from: 0, to: 96 });
+    expect((await start('--frames all -o a.mp4', film([{ name: 'a' }, { name: 'b' }]))).err).toBe('render: film.gltf: its clips move the same things, so only one can be played: choose it with --clip (a, b)\n');
+    expect((await start('--frames all -o a.mp4', film([{}, { pointer: '/materials/0/emissiveFactor' }]))).started[0]?.still).toEqual(['materials']);
+  });
+
+  it('refuses before anything starts: no &, a file there already, no folder, no .mp4, no such camera or clip, no animation, too many frames', async () => {
+    const files = { ...film([{ name: 'a' }]), 'old.mp4': 'x' };
+    expect((await render(RUN, files)).err).toBe('render: a video takes longer than a line may run: put & after this command, and it goes on as a task\n');
+    expect((await render(`${RUN} &`, files, { noTasks: true })).err).toBe('render: a task can only be started by the model of a chat\n');
+    for (const [args, why] of [
+      ['-o a.png', /only a video goes on in the background/],
+      ['--frames all -o old.mp4', /\/w\/old\.mp4 is there already, and a task replaces no file/],
+      ['--frames all -o out/a.mp4', /\/w\/out: no such folder/],
+      ['--frames all', /-o names the video to make/],
+      ['--frames all --shot Top -o a.mp4', /has no camera called Top: its cameras are Wide, Close/],
+      ['--frames all --clip b -o a.mp4', /no clip called b: its clips are a/],
+      ['--frames 0-5000 -o a.mp4', /3000 frames at most/],
+      ['--frames 5-2 -o a.mp4', /--frames is all, or/],
+      ['--fps 30 -o a.mp4', /--fps is a video's: give --frames too/]
+    ] as const) {
+      const r = await start(args, files);
+      expect(r.err, args).toMatch(why);
+      expect(r.started, args).toEqual([]);
+    }
+    expect((await start('--frames all -o a.mp4', film([]))).err).toMatch(/it has no animation/);
+    expect((await start('--frames all -o a.mp4', film([{ to: 500 }]))).err).toMatch(/12001 frames at 24 fps, and a video 3000 at most/);
   });
 });

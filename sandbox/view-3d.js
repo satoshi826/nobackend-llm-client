@@ -18,6 +18,13 @@
 //     when the last shot's samples end, as Date.now() tells it), else by three.js. window.view3dResult resolves to
 //     JSON: { shots: [{ image (a data: URL), past?, and samples and of (those each pixel got from the path tracer, of
 //     those asked) or rasterized (why three.js drew it) }] }, or { error }.
+//   - 'video' (the shell's render --frames): the scene's animation (clip: the clip played, else all) through one camera
+//     (shot, else its first), drawn as a shot is, frames from to to (n / fps seconds in), as H.264 (codec, bitrate). It
+//     tells the app of each frame made by nbl.files.write('frame', its number from 1), and goes on once that is
+//     answered. window.view3dResult resolves to a Blob of the encoded frames end to end, after nbl.files.write(
+//     'video.json', what plays them: { frames: [[bytes, picture, key]], description (base64), color?, poster (a data:
+//     URL), rasterized? }), or to JSON: { error }. It waits for nothing a hidden tab's page does not get (no timer, no
+//     animation frame).
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -570,17 +577,19 @@ function finish(renderer, scene, look, sky) {
 
 /**
  * What the path tracer (its module) draws a scene's shots with: its renderer on a device of its own, the scene as it
- * takes it (sunAngle: the angle its sun's disc spans, in radians), and what takes the noise out of its pictures (the
- * site's denoiser.js, sandbox/denoiser.ts, loaded at the first picture); or { why } it draws none
+ * takes it (sunAngle: the angle its sun's disc spans, in radians; sceneNow(): as it is posed now), and what takes the
+ * noise out of its pictures (the site's denoiser.js, sandbox/denoiser.ts, loaded at the first picture); or { why } it
+ * draws none
  */
 async function tracerOf(tracer, scene, sunAngle) {
+  const sceneNow = () => tracer.extractScene(scene, [0, 0, 0], { sunAngle });
   let renderer;
   try {
     renderer = await tracer.Renderer.create();
     const { device } = renderer;
     let denoiser;
     const denoise = (noisy) => (denoiser ??= import('./denoiser.js').then((m) => m.denoiserOn(device))).then((run) => run(noisy));
-    return { renderer, shot: tracer.renderShot, denoise, scene: tracer.extractScene(scene, [0, 0, 0], { sunAngle }), cameraOf: tracer.extractCamera };
+    return { renderer, shot: tracer.renderShot, denoise, scene: sceneNow(), sceneNow, cameraOf: tracer.extractCamera };
   } catch (e) {
     renderer?.destroy();
     return { why: message(e) };
@@ -593,13 +602,13 @@ async function tracerOf(tracer, scene, sunAngle) {
  * { why } it drew nothing (the scene is larger than the device's memory, its time allowed no sample, the GPU was
  * lost: the tracer draws no more then). Its samples end when its share of the time is over: of what is left until
  * `until` (Date.now()) once its first sample is there (the first shot's makes the scene ready and builds the
- * shaders), one part in `shots`, the shots still to draw
+ * shaders), one part in `shots`, the shots still to draw (without `until` it has them all)
  */
 async function trace(t, camera, o, width, height, until, shots) {
   if (t.why) return t;
   if (!camera.isPerspectiveCamera) return { why: 'the path tracer has no orthographic camera' };
   try {
-    return await t.shot(t.renderer, t.scene, t.cameraOf(camera), { width, height, samples: o.samples || 64, bounces: Math.max(1, Math.round(o.bounces || 12)) }, { time: { until, shots }, denoise: t.denoise });
+    return await t.shot(t.renderer, t.scene, t.cameraOf(camera), { width, height, samples: o.samples || 64, bounces: Math.max(1, Math.round(o.bounces || 12)) }, { ...(until ? { time: { until, shots } } : {}), denoise: t.denoise });
   } catch (e) {
     t.renderer.destroy();
     t.why = message(e);
@@ -623,16 +632,21 @@ function show(renderer, pixels, width, height) {
   picture.dispose();
 }
 
-async function shot(o) {
+/**
+ * The scene as its shots are drawn, lit and finished as the editor's preview has it, with three.js's renderer and the
+ * path tracer (t: tracerOf's), and its cameras called in `shots` (undefined: its first), which take the picture's shape;
+ * or { error }
+ */
+async function sceneOf(o, shots) {
   // What the path tracer needs of a model that three.js's loader leaves out goes with it into the loader
   const tracer = o.tracer && navigator.gpu ? await import('./pathtracer.js') : null;
   const gltf = await loadModel(o.model, [], tracer ? [tracer.diffuseTransmission, tracer.scatter] : []);
   const all = gltf.cameras || [];
-  const cameras = (o.shots ?? [undefined]).map((name) => (name === undefined ? all[0] : all.find((c) => c.name === name)));
+  const cameras = shots.map((name) => (name === undefined ? all[0] : all.find((c) => c.name === name)));
   const missing = cameras.indexOf(undefined);
   if (missing >= 0) {
     const names = all.map((c) => c.name).filter(Boolean);
-    return { error: (o.shots ? 'the scene has no camera called ' + o.shots[missing] : 'the scene has no camera') + (names.length ? ': its cameras are ' + names.join(', ') : '') };
+    return { error: (shots[missing] === undefined ? 'the scene has no camera' : 'the scene has no camera called ' + shots[missing]) + (names.length ? ': its cameras are ' + names.join(', ') : '') };
   }
   const width = Math.max(16, Math.min(2048, Math.round(o.width || 1280)));
   const height = Math.max(16, Math.min(2048, Math.round(o.height || 960)));
@@ -654,23 +668,106 @@ async function shot(o) {
   }
   scene.add(gltf.scene);
   scene.updateMatrixWorld(true);
-  const t = tracer ? await tracerOf(tracer, scene, o.sunAngle) : { why: 'this browser has no WebGPU, which the path tracer needs' };
-  const shots = [];
-  for (const [i, camera] of cameras.entries()) {
+  for (const camera of cameras)
     if (camera.isPerspectiveCamera) {
       camera.aspect = width / height;
       camera.updateProjectionMatrix();
     }
+  const t = tracer ? await tracerOf(tracer, scene, o.sunAngle) : { why: 'this browser has no WebGPU, which the path tracer needs' };
+  const close = () => {
+    if (!t.why) t.renderer.destroy();
+    room?.dispose();
+    release(renderer);
+  };
+  return { gltf, cameras, width, height, renderer, scene, t, close };
+}
+
+async function shot(o) {
+  const s = await sceneOf(o, o.shots ?? [undefined]);
+  if (s.error) return s;
+  const { gltf, cameras, width, height, renderer, scene, t } = s;
+  const shots = [];
+  for (const [i, camera] of cameras.entries()) {
     const traced = await trace(t, camera, o, width, height, o.until, cameras.length - i);
     if (traced.pixels) show(renderer, traced.pixels, width, height);
     else renderer.render(scene, camera);
     const past = framing(gltf.scene, camera);
     shots.push({ image: renderer.domElement.toDataURL('image/png'), ...(past ? { past } : {}), ...(traced.pixels ? { samples: traced.samples, of: traced.of } : { rasterized: traced.why }) });
   }
-  if (!t.why) t.renderer.destroy();
-  room?.dispose();
-  release(renderer);
+  s.close();
   return { shots };
+}
+
+/** Where what is seen is, and how it is bent: the same numbers, the same scene to the path tracer */
+function poseOf(scene) {
+  const pose = [];
+  scene.traverse((x) => {
+    if (x.isMesh || x.isLight || x.isBone) pose.push(...x.matrixWorld.elements, ...(x.morphTargetInfluences ?? []));
+  });
+  return pose;
+}
+
+const base64 = (bytes) => btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join(''));
+
+async function video(o) {
+  const s = await sceneOf(o, [o.shot]);
+  if (s.error) return s;
+  const { gltf, width, height, renderer, scene, t } = s;
+  const [camera] = s.cameras;
+  const mixer = new THREE.AnimationMixer(gltf.scene);
+  const clips = (o.clip === undefined ? gltf.animations : gltf.animations.filter((c) => c.name === o.clip).slice(0, 1)).map((c) => mixer.clipAction(c).play());
+  const frames = [];
+  const data = [];
+  let config;
+  let failed;
+  const encoder = new VideoEncoder({
+    output: (chunk, meta) => {
+      const bytes = new Uint8Array(chunk.byteLength);
+      chunk.copyTo(bytes);
+      data.push(bytes);
+      frames.push([bytes.length, Math.round((chunk.timestamp * o.fps) / 1e6), chunk.type === 'key']);
+      if (meta?.decoderConfig) config = meta.decoderConfig;
+    },
+    error: (e) => (failed = e)
+  });
+  encoder.configure({ codec: o.codec, width, height, framerate: o.fps, bitrate: o.bitrate, avc: { format: 'avc' } });
+  let poster;
+  let byTracer;
+  let pose = poseOf(scene);
+  const count = o.to - o.from + 1;
+  // A picture to start decoding at every two seconds, for a player to go to
+  const keys = Math.max(1, Math.round(o.fps * 2));
+  for (let i = 0; i < count; i++) {
+    // Before its first key a clip is as at it, and past its last as at that
+    for (const clip of clips) clip.time = Math.min((o.from + i) / o.fps, clip.getClip().duration);
+    mixer.update(0);
+    scene.updateMatrixWorld(true);
+    // A scene is made ready anew for each that is another: while only the camera moves, it stays the one it was
+    const now = poseOf(scene);
+    if (!t.why && now.some((x, k) => x !== pose[k])) t.scene = t.sceneNow();
+    pose = now;
+    const traced = await trace(t, camera, o, width, height);
+    if (traced.pixels) show(renderer, traced.pixels, width, height);
+    // Drawn one way from the first frame to the last
+    else if (byTracer) throw new Error(traced.why);
+    else renderer.render(scene, camera);
+    if (!i) {
+      byTracer = !!traced.pixels;
+      poster = renderer.domElement.toDataURL('image/webp', 0.8);
+    }
+    const picture = new VideoFrame(renderer.domElement, { timestamp: Math.round((i * 1e6) / o.fps), duration: Math.round(1e6 / o.fps) });
+    encoder.encode(picture, { keyFrame: i % keys === 0 });
+    picture.close();
+    while (encoder.encodeQueueSize > 4 && !failed) await new Promise((r) => encoder.addEventListener('dequeue', r, { once: true }));
+    if (failed) throw failed;
+    await nbl.files.write('frame', String(i + 1));
+  }
+  await encoder.flush();
+  encoder.close();
+  const { colorSpace } = config;
+  await nbl.files.write('video.json', JSON.stringify({ frames, description: base64(new Uint8Array(config.description)), ...(colorSpace ? { color: colorSpace } : {}), poster, ...(byTracer ? {} : { rasterized: t.why ?? '' }) }));
+  s.close();
+  return new Blob(data);
 }
 
 /**
@@ -717,9 +814,10 @@ function framing(root, camera) {
 }
 
 export function start(o) {
-  if (o.mode === 'views' || o.mode === 'shot')
-    window.view3dResult = (o.mode === 'shot' ? shot(o) : views(o)).then(
-      (r) => JSON.stringify(r),
+  const make = { views, shot, video }[o.mode];
+  if (make)
+    window.view3dResult = make(o).then(
+      (r) => (r instanceof Blob ? r : JSON.stringify(r)),
       (e) => JSON.stringify({ error: message(e) })
     );
   else void orbit(o);

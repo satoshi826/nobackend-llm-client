@@ -42,6 +42,15 @@ export interface ShellJob {
   curl: boolean;
   /** Whether the one the output is for sees images (render then says read_file shows its picture) */
   sees: boolean;
+  /** The conversation's tasks a line started that have not ended (none: this line can start and stop none) */
+  tasks?: RunningTask[];
+}
+
+/** A task as jobs lists it: its number in the conversation, how it is ('waiting', '40% after 3 min'), and the command that started it */
+export interface RunningTask {
+  n: number;
+  state: string;
+  title: string;
 }
 
 /** The languages the shell runs code in, and the command that runs each (Python also as python) */
@@ -63,18 +72,19 @@ function parseEntry(v: unknown): ShellEntry | undefined {
 /** A job as the shell's worker takes it, or undefined when it is not exactly one */
 export function parseShellJob(v: unknown): ShellJob | undefined {
   if (!isRecord(v)) return undefined;
-  const { line, cwd, env, tty, scratch, missing, limits, code, languages, curl, sees } = v;
+  const { line, cwd, env, tty, scratch, missing, limits, code, languages, curl, sees, tasks } = v;
   if (typeof line !== 'string' || typeof cwd !== 'string' || !isStringMap(env) || typeof tty !== 'boolean' || !isStrings(scratch) || !isStringMap(missing) || !isOneOf(CODE_MODES, code) || typeof curl !== 'boolean' || typeof sees !== 'boolean') return undefined;
   const langs = listOf(languages).filter((l) => isOneOf(CODE_LANGUAGES, l));
   if (!Array.isArray(languages) || langs.length !== languages.length) return undefined;
   if (!isRecord(limits) || !isNumber(limits.stdout) || !isNumber(limits.stderr) || !isNumber(limits.buffer) || !Array.isArray(v.tree)) return undefined;
+  const running = tasks === undefined ? undefined : listOf(tasks).flatMap((t) => (isRecord(t) && isNumber(t.n) && typeof t.state === 'string' && typeof t.title === 'string' ? [{ n: t.n, state: t.state, title: t.title }] : []));
   const tree: ShellEntry[] = [];
   for (const e of v.tree) {
     const entry = parseEntry(e);
     if (!entry) return undefined;
     tree.push(entry);
   }
-  return { line, cwd, env, tty, tree, scratch, missing, limits: { stdout: limits.stdout, stderr: limits.stderr, buffer: limits.buffer }, code, languages: langs, curl, sees };
+  return { line, cwd, env, tty, tree, scratch, missing, limits: { stdout: limits.stdout, stderr: limits.stderr, buffer: limits.buffer }, code, languages: langs, curl, sees, ...(running ? { tasks: running } : {}) };
 }
 
 /** The Pyodide the app ships (package.json), where its packages come from, and its Python (pyodide-lock.json's info.python) */
@@ -163,6 +173,43 @@ export interface Shots {
   width: number;
   height: number;
 }
+/** The longest side render draws, in px, and the most frames of a video, and of them a second, and samples a pixel */
+export const PICTURE_MAX = 2048;
+export const FRAMES_MAX = 3000;
+export const FPS_MAX = 60;
+export const SAMPLES_MAX = 1024;
+/**
+ * A video a line starts with render --frames … &: the scene as it was then, through one of its cameras (its first
+ * without `shot`), its frames `from` to `to` (frame n is n / fps seconds into its animation), each `width` × `height` px
+ * with `samples` samples a pixel, into a new file at `out` (absolute)
+ */
+export interface VideoJob extends Pick<Shots, 'path' | 'files' | 'width' | 'height'> {
+  /** The command, as typed but for its quoting */
+  title: string;
+  out: string;
+  shot?: string;
+  samples: number;
+  from: number;
+  to: number;
+  fps: number;
+  /** The clip played (all of them together without it) */
+  clip?: string;
+  /** What the clips animate that is not in the video ('materials') */
+  still: string[];
+}
+
+export function parseVideoJob(v: unknown): VideoJob | undefined {
+  if (!isRecord(v)) return undefined;
+  const scene = parseShots(v);
+  const { title, out, shot, samples, from, to, fps, clip, still } = v;
+  const whole = (n: unknown, least: number, most: number): n is number => typeof n === 'number' && Number.isInteger(n) && n >= least && n <= most;
+  if (!scene || typeof title !== 'string' || typeof out !== 'string' || !whole(samples, 1, SAMPLES_MAX) || !isNumber(fps) || !(fps >= 1 && fps <= FPS_MAX) || !isStrings(still)) return undefined;
+  if (!whole(from, 0, 1e6) || !whole(to, from, from + FRAMES_MAX - 1) || !whole(scene.width, 16, PICTURE_MAX) || !whole(scene.height, 16, PICTURE_MAX)) return undefined;
+  if ((shot !== undefined && typeof shot !== 'string') || (clip !== undefined && typeof clip !== 'string')) return undefined;
+  const { path, files, width, height } = scene;
+  return { path, files, width, height, title, out, samples, from, to, fps, still, ...(shot === undefined ? {} : { shot }), ...(clip === undefined ? {} : { clip }) };
+}
+
 /** The edges of a picture */
 export const SIDES = ['left', 'right', 'top', 'bottom'] as const;
 export type Side = (typeof SIDES)[number];
@@ -348,9 +395,10 @@ export function parseWireChange(v: unknown): WireChange | undefined {
 
 /**
  * Worker → sandbox page → app at the end of a run (blocked: added by the page, the sites its code asked for that it may
- * not reach). reachesWeb: a command of the line reaches the web (curl), so the line runs again for real
+ * not reach). reachesWeb: a command of the line reaches the web (curl), so the line runs again for real. starts and stops:
+ * the videos the line starts, and the numbers of the tasks it stops, once its changes are made
  */
-export type WireResult = { code: number; stdout: Uint8Array; stderr: Uint8Array; cut: { stdout?: Gap; stderr?: Gap }; changes: WireChange[]; scripts: CodeScript[]; reachesWeb?: true } | { error: string };
+export type WireResult = { code: number; stdout: Uint8Array; stderr: Uint8Array; cut: { stdout?: Gap; stderr?: Gap }; changes: WireChange[]; scripts: CodeScript[]; reachesWeb?: true; starts: VideoJob[]; stops: number[] } | { error: string };
 
 /** A script to parse without running it (node --check; the app's check of a file a model writes): its text, and how it is loaded */
 export interface ParseScript {

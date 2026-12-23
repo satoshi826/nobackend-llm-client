@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { COMMANDS, FsError, makeShell, MemoryFs, type ShellFs } from '.';
+import type { Command } from './types';
 
 const shell = makeShell({ commands: COMMANDS, missing: (name) => (name === 'python3' ? 'not in this shell; use node' : undefined), limits: { stdout: 8000, stderr: 2000, buffer: 1 << 20 } });
 
@@ -31,6 +32,28 @@ describe('the shell', () => {
     expect(r.out).toBe('/bin/grep\n1\ncd\nls is /bin/ls\n');
     expect((await sh('curl x')).err).toBe('bash: line 1: curl: command not found\n');
     expect((await sh('curl x')).code).toBe(127);
+  });
+
+  it('starts a command that can go on in the background, with the line going on after it, and refuses & after any other before running anything', async () => {
+    const started: string[][] = [];
+    const film: Command = { name: 'film', summary: '', usage: 'film', run: async () => 1, background: async (ctx) => (started.push(ctx.argv), ctx.argv[1] === 'no' ? 1 : 0) };
+    const tasks = makeShell({ commands: [...COMMANDS, film], missing: () => undefined, limits: { stdout: 8000, stderr: 2000, buffer: 1 << 20 } });
+    const run = async (line: string) => {
+      started.length = 0;
+      const r = await tasks.run(line, { fs: new MemoryFs({ '/w/a': '' }), cwd: '/w', env: {}, signal: new AbortController().signal });
+      return { out: new TextDecoder().decode(r.stdout), err: new TextDecoder().decode(r.stderr), code: r.code };
+    };
+    expect(await run('for n in 1 2; do film "a $n" & done; film no & echo "$?"')).toEqual({ out: '1\n', err: '', code: 0 });
+    expect(started).toEqual([['film', 'a 1'], ['film', 'a 2'], ['film', 'no']]);
+    expect(await run('true && film b & false && film c & echo on')).toMatchObject({ out: 'on\n', code: 0 });
+    expect(started).toEqual([['film', 'b']]);
+    expect((await run('film x')).code).toBe(1);
+    for (const line of ['echo made; sleep 1 &', 'echo made; film x | cat &', 'echo made; { film x; } &']) {
+      const r = await run(line);
+      expect(r, line).toMatchObject({ out: '', code: 2 });
+      expect(r.err, line).toMatch(/& may follow only film here, and not in a pipe or a group: run this without &/);
+      expect(started, line).toEqual([]);
+    }
   });
 
   it('stops at what it does not take, before running anything', async () => {

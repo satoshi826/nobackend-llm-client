@@ -12,6 +12,7 @@ import type { CodeHost } from './code-command';
 import { curlCommand } from './curl-command';
 import { gltfCommand, loadGltfEngine, type GltfEngine } from './gltf-command';
 import { renderCommand } from './render-command';
+import { taskCommands } from './task-commands';
 import { rsvgCommand } from './rsvg-command';
 import { nodeCommand } from './node-command';
 import { pythonCommands, type PythonHost } from './python-command';
@@ -34,6 +35,7 @@ import {
   type Shots,
   type ShellJob,
   type SqliteFiles,
+  type VideoJob,
   type WireResult
 } from './shell-protocol';
 
@@ -88,9 +90,12 @@ export async function runJob(job: ShellJob, port: MessagePort, page?: PageLink, 
     const code = job.languages.length ? codeCommands(job.languages, { mode: job.code, record: (s) => scripts.push(s), first: ['/user', ...job.scratch] }, page, pyodide) : [];
     let reachesWeb = false;
     const curl = job.curl ? [curlCommand({ mode: job.code, reached: () => (reachesWeb = true), ...(page?.fetch ? { fetch: page.fetch } : {}) })] : [];
-    const shell = makeShell({ commands: [...COMMANDS, sqlite, gltf, renderCommand(draw, job.sees), rsvgCommand(page && ((p) => page.post({ svg: true }, [p])), job.sees), ...code, ...curl], missing: (name) => missing.get(name), limits: job.limits });
+    const starts: VideoJob[] = [];
+    const stops: number[] = [];
+    const tasks = job.tasks ? taskCommands(job.tasks, starts, (n) => stops.push(n)) : [];
+    const shell = makeShell({ commands: [...COMMANDS, sqlite, gltf, renderCommand(draw, job.sees, job.tasks && ((v) => starts.push(v))), ...tasks, rsvgCommand(page && ((p) => page.post({ svg: true }, [p])), job.sees), ...code, ...curl], missing: (name) => missing.get(name), limits: job.limits });
     const r = await shell.run(job.line, { fs, cwd: job.cwd, env: job.env, tty: job.tty, signal });
-    return { ...r, changes: fs.changes(), scripts, ...(reachesWeb ? { reachesWeb: true as const } : {}) };
+    return { ...r, changes: fs.changes(), scripts, starts, stops, ...(reachesWeb ? { reachesWeb: true as const } : {}) };
   } catch (e) {
     return { error: String(e instanceof Error ? (e.stack ?? e) : e) };
   } finally {

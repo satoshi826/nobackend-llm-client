@@ -2,6 +2,7 @@
 // preview, or to a model as views from its sides with its numbers (preview_3d). The page is made here, with the model
 // and its resources as its site's files; it reaches no address. Loaded only when a model is shown.
 import { fromBase64 } from '../base64';
+import { mp4Of, type EncodedVideo } from '../mp4';
 import { isRecord, listOf } from '../parse';
 import type { LightSettings } from '../scene/gltf';
 import { daylight } from '../scene/atmosphere';
@@ -13,7 +14,7 @@ import { denoiserFile, gltfEngineFile, pathtracerSource, view3dSource } from './
 import { inspectPage } from './inspect';
 import type { SandboxPage } from './client';
 import type { Side, Style } from './view-3d-options';
-import { parseDrawn, type Drawn, type Shots } from '../../../sandbox/shell-protocol';
+import { parseDrawn, type Drawn, type Shots, type VideoJob } from '../../../sandbox/shell-protocol';
 
 /** A model and what it needs: its path in its files ('table.glb'), and its files (it, and a .gltf's .bin and images) */
 export interface ModelFiles {
@@ -150,15 +151,121 @@ const tracerFiles = async (): Promise<{ tracer: string; denoiser: Blob } | undef
  */
 export async function shotPictures(shots: Shots, ends: number): Promise<Drawn[]> {
   const signal = AbortSignal.timeout(Math.max(0, ends - Date.now()));
-  const [view, traced, light] = await Promise.all([view3dSource(), tracerFiles(), sceneLight(shots)]);
-  const html = pageHtml({ mode: 'shot', model: shots.path, ...(shots.shots ? { shots: shots.shots } : {}), width: shots.width, height: shots.height, ...(traced === undefined ? {} : { tracer: true, until: ends - afterDrawingMs(shots) }), ...light.options });
-  const files: Record<string, string | Blob> = Object.fromEntries(Object.entries(shots.files).map(([k, v]) => [k, new Blob([v.slice().buffer])]));
-  const own = { [VIEW_FILE]: view, ...(traced === undefined ? {} : { [TRACER_FILE]: traced.tracer }) };
-  const r = await inspectPage(html, { path: 'index.html', files: { ...siteFiles({ path: shots.path, files }, own), ...(traced === undefined ? {} : { [DENOISER_FILE]: traced.denoiser }), ...light.files } }, { waitMs: 0, script: VIEWS_SCRIPT, scriptMs: Math.max(0, ends - Date.now()), scriptAlone: true, reach: 'none', signal });
-  if (r.scriptError || r.scriptResult === undefined) throw new Error(r.scriptError ?? (r.scriptTimedOut ? 'drawing the scene took too long' : 'the 3D view did not answer'));
-  const drawn = parseShots(r.scriptResult);
-  if (typeof drawn === 'string') throw new Error(drawn);
-  return drawn;
+  const free = holdGpu();
+  try {
+    const { html, files } = await scenePage(shots, (traces) => ({ mode: 'shot', ...(shots.shots ? { shots: shots.shots } : {}), ...(traces ? { until: ends - afterDrawingMs(shots) } : {}) }));
+    const r = await inspectPage(html, { path: 'index.html', files }, { waitMs: 0, script: VIEWS_SCRIPT, scriptMs: Math.max(0, ends - Date.now()), scriptAlone: true, reach: 'none', signal });
+    if (r.scriptError || r.scriptResult === undefined) throw new Error(r.scriptError ?? (r.scriptTimedOut ? 'drawing the scene took too long' : 'the 3D view did not answer'));
+    const drawn = parseShots(r.scriptResult);
+    if (typeof drawn === 'string') throw new Error(drawn);
+    return drawn;
+  } finally {
+    free();
+  }
+}
+
+/** The page that draws a scene, and its files. more: what else it is told, given whether the path tracer draws it */
+async function scenePage(scene: Pick<Shots, 'path' | 'files' | 'width' | 'height'>, more: (traces: boolean) => Record<string, unknown>): Promise<{ html: string; files: Record<string, string | Blob> }> {
+  const [view, traced, light] = await Promise.all([view3dSource(), tracerFiles(), sceneLight(scene)]);
+  const html = pageHtml({ model: scene.path, width: scene.width, height: scene.height, ...(traced ? { tracer: true } : {}), ...light.options, ...more(!!traced) });
+  const files: Record<string, string | Blob> = Object.fromEntries(Object.entries(scene.files).map(([k, v]) => [k, new Blob([v.slice().buffer])]));
+  const own = { [VIEW_FILE]: view, ...(traced ? { [TRACER_FILE]: traced.tracer } : {}) };
+  return { html, files: { ...siteFiles({ path: scene.path, files }, own), ...(traced ? { [DENOISER_FILE]: traced.denoiser } : {}), ...light.files } };
+}
+
+/** The lines drawing pictures now, for which a video being made waits between two frames */
+let holds = 0;
+const waits: (() => void)[] = [];
+function holdGpu(): () => void {
+  holds++;
+  return () => {
+    if (--holds === 0) for (const go of waits.splice(0)) go();
+  };
+}
+const gpuFree = () => (holds ? new Promise<void>((go) => waits.push(go)) : Promise.resolve());
+
+/** A video of a scene made: its file, a picture of its first frame, and why three.js drew it where the path tracer did not */
+export interface MadeVideo {
+  video: Blob;
+  poster?: Blob;
+  rasterized?: string;
+}
+
+/** The most a video's file is to hold: under what one file of the app may (lib/paths.ts MAX_FILE_BYTES) */
+const VIDEO_BYTES = 25 * 1024 * 1024;
+/** What H.264 takes for a pixel of a frame, in bits, with nothing to see of the coding */
+const PIXEL_BITS = 0.15;
+
+/** How this browser encodes H.264 at a size and a rate, or undefined where it does not */
+export async function h264Of({ width, height, fps, from, to }: Pick<VideoJob, 'width' | 'height' | 'fps' | 'from' | 'to'>): Promise<{ codec: string; bitrate: number } | undefined> {
+  if (typeof VideoEncoder === 'undefined') return undefined;
+  const bitrate = Math.round(Math.min(width * height * fps * PIXEL_BITS, (VIDEO_BYTES * 8 * fps) / (to - from + 1)));
+  // The high profile, else the baseline: at the level that takes any size and rate of ours, else the usual one
+  for (const codec of ['avc1.640034', 'avc1.640028', 'avc1.42e034', 'avc1.42e028'])
+    if (await VideoEncoder.isConfigSupported({ codec, width, height, framerate: fps, bitrate, avc: { format: 'avc' } }).then((r) => r.supported, () => false)) return { codec, bitrate };
+  return undefined;
+}
+
+/** Longer than any video takes: it ends when it is made, or stopped */
+const VIDEO_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * A video of a scene's animation (the shell's render --frames), drawn as its shots are, frame by frame; made(n): n of
+ * its frames are. Fails saying why, and once `signal` stops it
+ */
+export async function sceneVideo(job: VideoJob, made: (n: number) => void, signal: AbortSignal): Promise<MadeVideo> {
+  const h264 = await h264Of(job);
+  if (!h264) throw new Error('this browser cannot make an H.264 video of that size');
+  const { from, to, fps, samples, shot, clip } = job;
+  const { html, files } = await scenePage(job, () => ({ mode: 'video', from, to, fps, samples, shot, clip, ...h264 }));
+  let told = '';
+  const api = {
+    files: {
+      list: async () => [],
+      read: async () => null,
+      async write(path: string, text: string) {
+        if (path === 'video.json') told = text;
+        else made(Number(text) || 0);
+        await gpuFree();
+      }
+    }
+  };
+  const r = await inspectPage(html, { path: 'index.html', files, api }, { waitMs: 0, script: VIEWS_SCRIPT, scriptMs: VIDEO_MS, scriptAlone: true, reach: 'none', signal });
+  signal.throwIfAborted();
+  if (r.scriptError || r.scriptResult === undefined) throw new Error(r.scriptError ?? 'the 3D view stopped answering');
+  if (!r.scriptBytes) {
+    const error = parseShots(r.scriptResult);
+    throw new Error(typeof error === 'string' ? error : 'the 3D view sent back no video');
+  }
+  const v = parseVideo(told, r.scriptBytes, job);
+  if (!v) throw new Error('the 3D view sent back no video');
+  return { video: mp4Of(v.encoded), ...(v.poster ? { poster: v.poster } : {}), ...(v.rasterized === undefined ? {} : { rasterized: v.rasterized }) };
+}
+
+/** The encoded video as the view told of it, taken only in its shape: its frames are all there, and fill `data` */
+export function parseVideo(text: string, data: Blob, { width, height, fps, from, to }: VideoJob): { encoded: EncodedVideo; poster?: Blob; rasterized?: string } | undefined {
+  let v: unknown;
+  try {
+    v = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  if (!isRecord(v) || typeof v.description !== 'string' || !/^[A-Za-z0-9+/=]+$/.test(v.description)) return undefined;
+  const count = to - from + 1;
+  const whole = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0;
+  const frames = listOf(v.frames).flatMap((f) => {
+    const [bytes, shown, key] = listOf(f);
+    return whole(bytes) && whole(shown) && shown < count ? [{ bytes, shown, key: key === true }] : [];
+  });
+  if (frames.length !== count || new Set(frames.map((f) => f.shown)).size !== count || frames.reduce((n, f) => n + f.bytes, 0) !== data.size) return undefined;
+  const color = isRecord(v.color) ? v.color : {};
+  const name = (x: unknown) => (typeof x === 'string' ? x : '');
+  const m = typeof v.poster === 'string' ? /^data:(image\/(?:webp|png));base64,([A-Za-z0-9+/=]+)$/.exec(v.poster) : null;
+  return {
+    encoded: { width, height, fps, description: fromBase64(v.description), color: { primaries: name(color.primaries), transfer: name(color.transfer), matrix: name(color.matrix), fullRange: color.fullRange === true }, frames, data },
+    ...(m?.[1] && m[2] ? { poster: new Blob([fromBase64(m[2])], { type: m[1] }) } : {}),
+    ...(typeof v.rasterized === 'string' ? { rasterized: v.rasterized.slice(0, 200) } : {})
+  };
 }
 
 /** The shots the view drew, taken only in their shape; or why it drew none */

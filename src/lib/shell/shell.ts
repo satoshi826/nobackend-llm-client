@@ -18,6 +18,8 @@ interface Io {
   stdout: Sink;
   stderr: Sink;
   tty: boolean;
+  /** An & follows the command */
+  background?: true;
 }
 
 interface Var {
@@ -140,10 +142,13 @@ class Run {
   private steps = 0;
   private config: ShellConfig;
   private table: Map<string, Command>;
+  /** The commands & may follow */
+  private background: ReadonlySet<string>;
   private o: RunOptions;
   constructor(config: ShellConfig, table: Map<string, Command>, o: RunOptions) {
     this.config = config;
     this.table = table;
+    this.background = new Set(config.commands.flatMap((c) => (c.background ? [c.name] : [])));
     this.o = o;
     // stdout's start shows what it is (a header, the first records) and its end how it ended (a total, a last error);
     // stderr's first error is often the cause, and its last what stopped the line
@@ -174,7 +179,7 @@ class Run {
   private async script(line: string, st: State, io: Io, name = 'bash', nested = false): Promise<number> {
     let node: Node;
     try {
-      node = parse(line);
+      node = parse(line, this.background);
     } catch (e) {
       if (!(e instanceof ParseError)) throw e;
       // Unlike bash, which runs each command as it reads it, this shell reads all of it first
@@ -216,6 +221,8 @@ class Run {
         for (const item of n.items) s = await this.stmt(item, st, io);
         return s;
       }
+      case 'background':
+        return this.simple(n.command, st, { ...io, background: true });
       case 'simple':
         return (st.status = await this.simple(n, st, io));
       case 'andor': {
@@ -508,10 +515,10 @@ class Run {
       tty: io.tty,
       signal: this.o.signal,
       maxBuffer: this.config.limits.buffer,
-      exec: (a, o) => this.command(a, copy(st), { ...io, tty: false, ...o }, [], true)
+      exec: (a, o) => this.command(a, copy(st), { ...io, tty: false, background: undefined, ...o }, [], true)
     };
     try {
-      return await cmd.run(ctx);
+      return await (io.background && cmd.background ? cmd.background(ctx) : cmd.run(ctx));
     } catch (e) {
       if (e instanceof BrokenPipe || e instanceof Jump || e instanceof Fatal) throw e;
       if (e instanceof TooBig) {

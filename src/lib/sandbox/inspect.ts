@@ -286,10 +286,13 @@ export async function inspectPage(
     const opened = await Promise.race([start, late]);
     if (opened === null) return notStarted();
     heard = { stage, at: opened };
+    let pinged = 0;
     const stuck = new Promise<'stuck'>((resolve) => {
       watch = setInterval(() => {
-        if (Date.now() - heard.at > STUCK_MS) resolve('stuck');
-        else port.postMessage({ type: 'ping', n: 0 });
+        // With a ping it did not answer: in a hidden tab this comes as little as once a minute
+        if (pinged > heard.at && Date.now() - heard.at > STUCK_MS) return resolve('stuck');
+        pinged = Date.now();
+        port.postMessage({ type: 'ping', n: 0 });
       }, 1000);
     });
     // A check sent as each stage begins tells whether the page was still answering then
@@ -300,7 +303,7 @@ export async function inspectPage(
     const closed = (): PageInspection => ({ logs, text: '', closed: { stuck: heard.stage, at: heard.at - opened }, ...blockedOf() });
     /** Send the page a job and wait for its answer: null when there is none within `ms`, 'stuck' when the page stops answering first */
     const ask = (job: { type: string; code: string }, ms: number) =>
-      Promise.race([answerTo(job), sleepOn(clock, ms).then(() => null), stuck]);
+      Promise.race([answerTo(job), sleepOn(clock, ms, signal).then(() => null), stuck]);
     /** Run code on the page: what it returned or threw, as text */
     const evalIn = (code: string, ms: number) =>
       ask({ type: 'eval', code }, ms).then((d) => (d && d !== 'stuck' ? { result: d.type === 'evalResult' ? d.result : undefined, bytes: d.type === 'evalResult' ? d.bytes : undefined, error: d.error } : d));

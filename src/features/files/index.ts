@@ -2,7 +2,7 @@
 // node run code, as do the Run buttons of code blocks and of .js and .py files), and the Files tab.
 // Importing this module registers everything with the core through extension points;
 // the core never imports anything from here.
-import { registerAssistantExtra, registerChatHeaderPart, registerCodeOutput, registerComposerAddon, registerFileLink, registerFilePreview, registerMainView, registerSettingsTab, registerSidebarTab, registerToolView, registerUserMessageExtra, type ToolPart } from '../../components/extensions';
+import { registerAssistantExtra, registerChatHeaderPart, registerCodeOutput, registerComposerAddon, registerFileLink, registerFilePreview, registerMainView, registerSettingsTab, registerSidebarTab, registerTaskView, registerToolView, registerUserMessageExtra, type ToolPart } from '../../components/extensions';
 import { lazyComponent } from '../../components/lazy';
 import { SettingsPanelPlaceholder } from '../../components/placeholders';
 import { AskPlaceholder, FilePreviewPlaceholder, FilerPlaceholder } from './components/placeholders';
@@ -22,6 +22,8 @@ import { PlannedFiles } from './components/PlannedChange';
 import { skillOfPath } from '../../lib/model-path';
 import { ShellRun } from './components/ShellRun';
 import { CodeBlockOutput } from './components/RunOutput';
+import { RENDER_TASK } from './render-task';
+import { formatNumber } from '../../lib/i18n';
 import { t } from './messages';
 import { registerMessageMedia, registerMessageTransform } from '../../lib/chat/request';
 import { registerRepeatable } from '../../lib/chat/prune';
@@ -98,6 +100,14 @@ registerToolView({
   doneStatus: exitStatus,
   waitingStatus: siteWaiting,
   Detail: ShellRun
+});
+// render --frames … &: a video of a scene, made as a task
+registerTaskView({
+  kind: RENDER_TASK,
+  icon: 'video',
+  label: () => t('render.label'),
+  doing: () => t('render.doing'),
+  summary: (x) => ('render' in x && x.render ? t('render.summary', { name: x.render.out, n: formatNumber(x.render.frames) }) : '')
 });
 // ask_user: its card asks the model's questions while the answer waits, then shows what was answered
 registerToolView({

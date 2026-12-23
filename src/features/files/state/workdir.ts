@@ -425,7 +425,7 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
       },
       skills,
       async shell(line, o) {
-        const { shellOf } = await import('./shell');
+        const [{ shellOf }, { renderTasks }] = await Promise.all([import('./shell'), import('./render')]);
         return shellOf({
           convId: conv.id,
           workDir: () => conversations.value.find((c) => c.id === conv.id)?.workDirId ?? null,
@@ -439,6 +439,7 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
           // A temporary chat's files are gone for good, as they keep no trash
           deleted: (files) => deletedFiles(files, !!conv.temporary),
           scale,
+          tasks: renderTasks(conv, ctx.messageId),
           reach: () => runReach(conv.id)
         })(line, o);
       },

@@ -63,3 +63,34 @@ describe('a line stopped while its code runs', () => {
     }
   });
 });
+
+describe("a conversation's tasks", () => {
+  const run = async (line: string, tasks?: ShellJob['tasks']) => {
+    const ch = new MessageChannel();
+    const r = await runJob({ ...job(line), ...(tasks ? { tasks } : {}) }, ch.port2);
+    ch.port1.close();
+    if ('error' in r) throw new Error(r.error);
+    return { out: dec.decode(r.stdout), err: dec.decode(r.stderr), code: r.code, stops: r.stops, starts: r.starts };
+  };
+  const two = [
+    { n: 1, state: '40% after 3 min', title: 'render a.glb --frames all -o a.mp4' },
+    { n: 3, state: 'waiting', title: 'render b.glb --frames all -o b.mp4' }
+  ];
+
+  it('are listed by jobs and stopped by kill, by their numbers, once each', async () => {
+    expect((await run('jobs', two)).out).toBe('[1] 40% after 3 min  render a.glb --frames all -o a.mp4\n[3] waiting  render b.glb --frames all -o b.mp4\nDo not wait or look again: end your answer, and you are told when one ends.\n');
+    expect(await run('kill -9 %3 && jobs; kill 3 2', two)).toEqual({
+      out: '[1] 40% after 3 min  render a.glb --frames all -o a.mp4\nDo not wait or look again: end your answer, and you are told when one ends.\n',
+      err: 'kill: 3: no such task is running\nkill: 2: no such task is running\n',
+      code: 1,
+      stops: [3],
+      starts: []
+    });
+    expect((await run('jobs', [])).out).toBe('no task is running\n');
+    expect((await run('wait', two)).err).toMatch(/^wait: a line cannot stay open for a task\. Do not wait or look again/);
+  });
+
+  it('are not there for a line that can start none', async () => {
+    expect((await run('jobs')).err).toBe('bash: line 1: not supported in this shell: jobs\n');
+  });
+});

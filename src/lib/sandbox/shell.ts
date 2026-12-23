@@ -2,13 +2,13 @@
 // (sandbox/shell-host.ts), gives it a file's content when a command reads it, and gives back what the line printed and
 // what it changed, checked: every change names a node of the tree or one made before it, and its paths are worked out
 // here from the tree, not taken from the sandbox. Nothing is changed here: the caller checks and makes the changes.
-import { isErrno, MAX_READ_BYTES, MAX_READ_FILES, parseWireChange, parseWorkerAsk, WRITE_MAX, type Gap, type PyodideAnswer, type CodeScript, type GltfAnswer, type ReadAnswer, type RenderAnswer, type Shots, type Drawn, type SqliteAnswer, type ShellEntry, type ShellJob, type WireChange } from '../../../sandbox/shell-protocol';
+import { isErrno, MAX_READ_BYTES, MAX_READ_FILES, parseVideoJob, parseWireChange, parseWorkerAsk, WRITE_MAX, type Gap, type PyodideAnswer, type CodeScript, type GltfAnswer, type ReadAnswer, type RenderAnswer, type Shots, type Drawn, type SqliteAnswer, type ShellEntry, type ShellJob, type VideoJob, type WireChange } from '../../../sandbox/shell-protocol';
 import { cleanHosts, dropSpares, RUN_TIMEOUT_MS, sandboxJob, stoppedOf, type SandboxReach, type Stopped } from './client';
 import { pyodideFiles } from './python';
 import { sqliteFiles } from './sqlite';
-import { assertNever, isOneOf, isRecord, isStrings, messageOf } from '../parse';
+import { assertNever, isOneOf, isRecord, isStrings, listOf, messageOf } from '../parse';
 
-export type { CodeLanguage, CodeScript, Gap, ShellEntry, ShellJob } from '../../../sandbox/shell-protocol';
+export type { CodeLanguage, CodeScript, Gap, RunningTask, ShellEntry, ShellJob, VideoJob } from '../../../sandbox/shell-protocol';
 export { CODE_COMMANDS, CODE_LANGUAGES, MAX_READ_BYTES, MAX_READ_FILES, PYODIDE_CDN, PYTHON_VERSION } from '../../../sandbox/shell-protocol';
 
 /** The time limit of a line that runs code (code: 'run'), Python's starting and its packages not counted */
@@ -42,6 +42,9 @@ export interface ShellRun {
   scripts: CodeScript[];
   /** A command of it reaches the web (curl): in a 'dry' job it reached nothing, and the line runs again for real */
   reachesWeb?: true;
+  /** The videos to make once its changes are made (none when it was stopped or failed), and the numbers of the tasks to stop */
+  starts: VideoJob[];
+  stops: number[];
   /** The ids of the tree's files whose content it was given */
   read: string[];
   /** It was stopped before it ended: stdout and stderr hold what it printed until then (none when the sandbox could not tell) */
@@ -174,7 +177,7 @@ export class Tree {
 }
 
 type Cleaned = Omit<ShellRun, 'read' | 'limitMs'>;
-const nothing = { code: 1, stdout: '', stderr: '', cut: {}, changes: [], scripts: [] };
+const nothing = { code: 1, stdout: '', stderr: '', cut: {}, changes: [], scripts: [], starts: [], stops: [] };
 const unexpected = (what: string): Cleaned => ({ ...nothing, error: `The sandbox sent an unexpected result (${what}).` });
 
 /**
@@ -196,7 +199,10 @@ export function cleanResult(d: Record<string, unknown>, tree: Tree): Cleaned {
   if (typeof changes === 'string') return unexpected(changes);
   const scripts = cleanScripts(d.scripts);
   if (!scripts) return unexpected('the code it ran');
-  return { ...out, changes, scripts, ...(d.reachesWeb === true ? { reachesWeb: true as const } : {}), ...sites };
+  const starts = listOf(d.starts).flatMap((v) => parseVideoJob(v) ?? []);
+  const stops = listOf(d.stops).filter((n) => isCount(n, 1));
+  if (starts.length !== listOf(d.starts).length) return unexpected('what it starts');
+  return { ...out, changes, scripts, starts, stops, ...(d.reachesWeb === true ? { reachesWeb: true as const } : {}), ...sites };
 }
 
 /** A run's exit code and what it printed, where they were cut; undefined when they are not there in their shape */

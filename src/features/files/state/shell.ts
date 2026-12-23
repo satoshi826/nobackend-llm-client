@@ -10,7 +10,7 @@ import { TranslatedError } from '../../../lib/i18n';
 import { t as tm } from '../../../lib/messages';
 import { skillMdOf, type PathContext } from '../../../lib/model-path';
 import { asText, baseName, contentMime, extOf, folderOf, freeFolder, isTextMime, textMimeFromName } from '../../../lib/paths';
-import { runShell, type ShellChange, type ShellEntry } from '../../../lib/sandbox/shell';
+import { runShell, type RunningTask, type ShellChange, type ShellEntry, type VideoJob } from '../../../lib/sandbox/shell';
 import { stoppedText, type SandboxReach } from '../../../lib/sandbox/client';
 import { checkChanges, sessionTree, type Checked, type SessionTree } from '../../../lib/session';
 import type { StoreOp } from '../../../lib/vfs/store';
@@ -49,6 +49,8 @@ export interface ShellDeps {
   deleted(files: FileEntry[]): Promise<void>;
   /** The share of the full output caps the model's results get (lib/tools/caps.ts) */
   scale: number;
+  /** The conversation's tasks its model started, as a line of it lists, starts and stops them (start and stop: what to say of it); none for the user's own run */
+  tasks?: { running(): RunningTask[]; start(job: VideoJob, callId: string): Promise<string>; stop(n: number): Promise<string> };
   /** What a line whose code runs reaches (Settings → Running code), as it is when it runs */
   reach(): SandboxReach;
 }
@@ -87,7 +89,7 @@ export function shellOf(d: ShellDeps) {
     const bytes = async (id: string): Promise<Uint8Array> => bytesOf(inSkills(id) ? await store.read(id, 'current', '') : await fdb.readStored(id));
     const served = new Map<string, Uint8Array>();
     const r = await runShell(
-      { line, cwd: st.cwd, env: { HOME: st.cwd, USER: 'user', PATH: '/bin' }, tty: true, tree: st.entries, scratch: st.scratch, missing, limits, code, languages, curl, sees },
+      { line, cwd: st.cwd, env: { HOME: st.cwd, USER: 'user', PATH: '/bin' }, tty: true, tree: st.entries, scratch: st.scratch, missing, limits, code, languages, curl, sees, ...(d.tasks ? { tasks: d.tasks.running() } : {}) },
       {
         async read(e: ShellEntry) {
           const data = await bytes(e.id);
@@ -119,7 +121,14 @@ export function shellOf(d: ShellDeps) {
       ...stopped,
       verdict: checked.verdict,
       plans: await plansOf(r.changes, entryIn(entry), before, d.usesOf),
-      apply: () => apply(checked, st, { served, before, content, store }, d, conv())
+      ...(r.starts.length ? { startsTasks: true as const } : {}),
+      async apply(callId) {
+        const made = await apply(checked, st, { served, before, content, store }, d, conv());
+        const said = [made.said];
+        for (const n of r.stops) said.push((await d.tasks?.stop(n)) ?? '');
+        if (callId) for (const job of r.starts) said.push((await d.tasks?.start(job, callId)) ?? '');
+        return { ...made, said: said.filter(Boolean).join('\n') };
+      }
     };
   };
 }

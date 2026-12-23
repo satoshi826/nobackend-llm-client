@@ -191,8 +191,10 @@ export interface ShellCall {
   verdict: Verdict;
   /** Its changes, as the approval card shows them */
   plans: PlannedChange[];
-  /** Make its changes, all of them or none; what was made, in words (empty: none), and the files made or changed, else throws why none was */
-  apply(): Promise<{ said: string; files: FileChange[] }>;
+  /** It starts tasks once its changes are made (render … &) */
+  startsTasks?: true;
+  /** Make its changes, all of them or none, then start and stop the tasks it says, for the tool call `callId`; what was made and started, in words (empty: none), and the files made or changed, else throws why none was */
+  apply(callId?: string): Promise<{ said: string; files: FileChange[] }>;
 }
 
 /** What the tool card shows: the file of the Files tab it opens (none for a skill's), and its name */

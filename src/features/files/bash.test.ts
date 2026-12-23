@@ -8,10 +8,12 @@ import { atPath, folderAt, folderPath, resetCatalog, tree, userFs } from '../../
 import { db, type Conversation, type MessageRecord } from '../../lib/db/schema';
 import { putConversation } from '../../lib/db/repo';
 import { conversations } from '../../state/conversations';
+import { dropTasks, tasksOfCall } from '../../state/tasks';
 import { contributedTools } from '../../state/tool-registry';
 import type { ShellJob, ShellRun } from '../../lib/sandbox/shell';
 import { parseShellDetails, type SkillFolders } from './tools';
 import { provideSkillFolders, runAsUser } from './state';
+import './render-task';
 import { quoted } from './components/RunOutput';
 import { missingCommands, type BashPlan } from './tools/bash';
 import { settings } from '../../state/settings';
@@ -70,6 +72,9 @@ vi.mock('../../lib/sandbox/shell', async (original) => {
     }
   };
 });
+
+/** A video started by a line is never made here (render-task.test.ts makes them) */
+vi.mock('../../lib/sandbox/view-3d.on-use', () => ({ h264Of: async () => ({ codec: 'avc1.640028', bitrate: 1 }), sceneVideo: () => new Promise(() => {}) }));
 
 /**
  * The sandbox page's part in python3 and node: a Python worker, here Node's Pyodide in this thread, with no packages;
@@ -200,6 +205,7 @@ beforeEach(async () => {
   python.installed = true;
   python.installs = 0;
   await Promise.all(db().tables.map((t) => t.clear()));
+  dropTasks();
   resetCatalog();
   conversations.value = [];
 });
@@ -253,6 +259,20 @@ describe('bash', () => {
     expect((await r.run()).content).toBe('north|17\nsouth|5\n[saved: 1 file made]');
     expect(atPath('trip/sales.db')).toBeTruthy();
     expect(await out(c, 'sqlite3 -json sales.db "select count(*) as n from sales"; help | grep -c sqlite3')).toBe('[{"n":3}]\n1');
+  });
+
+  it('starts a video of a scene without asking, once its other changes are made, under the call that asked; the next line lists and stops it', async () => {
+    const scene = { asset: { version: '2.0' }, cameras: [{ type: 'perspective', perspective: { yfov: 1, znear: 1 } }], nodes: [{ camera: 0 }], accessors: [{ min: [0], max: [2] }], animations: [{ samplers: [{ input: 0 }], channels: [{ sampler: 0, target: { node: 0, path: 'translation' } }] }] };
+    const c = await working('c', { 'scene.gltf': JSON.stringify(scene) });
+    const r = await bash(c, 'mkdir out && render scene.gltf --frames all --size 320x180 -o out/fly.mp4 & jobs');
+    expect(r.asks).toBe(false);
+    expect((await r.run()).content).toBe(
+      '[new] starts when this line ends  render scene.gltf --frames all --size 320x180 -o out/fly.mp4\nDo not wait or look again: end your answer, and you are told when one ends.\n[saved: 1 folder made]\n[Task 1 started: render scene.gltf --frames all --size 320x180 -o out/fly.mp4 (49 frames of 320×180). It goes on after this line, and after your answer ends. It writes /user/trip/out/fly.mp4 when it ends; the file is not there until then. You are told here when it ends: do not wait for it or check on it. Do what does not need the file now, or end your answer. `kill 1` stops it.]'
+    );
+    expect(tasksOfCall('t').map((t) => [t.kind, t.render?.out])).toEqual([['render', 'out/fly.mp4']]);
+    expect(await out(c, 'kill 1; jobs')).toBe('no task is running\n[Task 1 stopped. It wrote no file.]');
+    // The user's own run of a line starts none
+    expect(await runAsUser('render scene.gltf --frames all -o a.mp4 &', { conv: 'c' }, 'none')).toMatchObject({ code: 1, stderr: 'render: a task can only be started by the model of a chat\n' });
   });
 
   it('asks before a delete, showing every change on the card, and then makes them all', async () => {

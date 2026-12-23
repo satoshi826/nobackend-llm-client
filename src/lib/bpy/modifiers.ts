@@ -13,6 +13,7 @@ import { array } from './mod-array';
 import { solidify } from './mod-solidify';
 import { boolean } from './mod-boolean';
 import { bevelModifier } from './bevel';
+import { decimate } from './decimate';
 import { skin } from './mod-skin';
 import { subsurf } from './mod-subsurf';
 import { displace, edgeSplit, simpleDeform, smooth, triangulateModifier, weldModifier } from './mod-other';
@@ -101,6 +102,7 @@ export const MODIFIERS = new Map<string, ModifierType>([
   ['SMOOTH', { fixed: { vertex_group: VG }, apply: smooth }],
   ['SUBSURF', { fixed: { use_custom_normals: 'Leave it off.', use_adaptive_subdivision: 'Leave it off.' }, apply: subsurf }],
   ['REMESH', { fixed: { mode: 'Use VOXEL with voxel_size.', adaptivity: 'Leave it 0; a larger voxel_size gives fewer faces.' }, apply: remesh }],
+  ['DECIMATE', { fixed: { decimate_type: 'Use COLLAPSE with ratio.', vertex_group: VG, use_symmetry: 'Leave it off, and put a Mirror modifier after it on half of the mesh.' }, apply: decimate }],
   ['EDGE_SPLIT', { fixed: {}, apply: edgeSplit }],
   [SMOOTH_BY_ANGLE, {
     fixed: {},
@@ -121,15 +123,11 @@ export const MODIFIER_NAMES: Record<string, string> = {
   CAST: 'Cast', CURVE: 'Curve', LATTICE: 'Lattice', SMOOTH: 'Smooth', EDGE_SPLIT: 'EdgeSplit', ARMATURE: 'Armature', NODES: 'GeometryNodes', WEIGHTED_NORMAL: 'WeightedNormal'
 };
 
-const INSTEAD: Record<string, string> = {
-  DECIMATE: 'Build the mesh with fewer vertices to begin with (segments, ring_count, vertices).'
-};
-
 export function newModifier(o: Obj, name: string, type: string): Modifier {
   const types = [...MODIFIERS.keys()].filter((k) => k !== SMOOTH_BY_ANGLE);
   if (!types.includes(type)) {
     if (!isBlenderModifier(type)) throw new BpyError('TypeError', `ObjectModifiers.new(): error with argument 2, "type" -  enum "${type}" not found in (${types.map((k) => `'${k}'`).join(', ')}, and others not supported here)`);
-    throw unsupported(`Modifier '${type}'`, INSTEAD[type] ?? `Supported: ${types.join(', ')}; otherwise build the shape with bmesh.`);
+    throw unsupported(`Modifier '${type}'`, `Supported: ${types.join(', ')}; otherwise build the shape with bmesh.`);
   }
   return addModifier(o, name, type);
 }

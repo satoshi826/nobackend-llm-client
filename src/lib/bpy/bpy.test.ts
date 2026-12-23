@@ -375,11 +375,11 @@ result += [export(), export(export_cameras=True, export_lights=True)]`);
   test('what is not supported fails at once, naming what to use', () => {
     const r = run(`import bpy
 try:
-    bpy.context.active_object.modifiers.new("D", "DECIMATE")
+    bpy.context.active_object.modifiers.new("D", "CLOTH")
     result = "no error"
 except NotImplementedError as e:
     result = str(e)`);
-    expect(r).toMatch(/DECIMATE.*not supported/);
+    expect(r).toMatch(/CLOTH.*not supported/);
   });
 
   test('Remesh fuses overlapping parts into one closed mesh of quads, one voxel apart as OpenVDB makes it', () => {
@@ -516,6 +516,25 @@ def error(kind):
         return str(e)
 result = [min(before) > 0.88, max(before) < 1.12, max(before) - min(before) > 0.08, radii() == before, bpy.data.textures["Clay"].users, error("WOOD")]`);
     expect(r).toEqual([true, true, true, true, 1, expect.stringMatching(/WOOD.*CLOUDS.*mathutils\.noise/)]);
+  });
+
+  test('Decimate leaves a closed surface with the share of triangles asked for', () => {
+    const r = run(`import bpy, bmesh
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_uv_sphere_add()
+o = bpy.context.object
+m = o.modifiers.new("Decimate", "DECIMATE")
+def shape(ratio):
+    m.ratio = ratio
+    bm = bmesh.new()
+    bm.from_mesh(o.evaluated_get(bpy.context.evaluated_depsgraph_get()).data)
+    return [sum(len(f.verts) - 2 for f in bm.faces), all(e.is_manifold for e in bm.edges), round(bm.calc_volume(), 1)]
+result = [shape(1), shape(0.5), shape(0.1)]
+try:
+    m.decimate_type = "DISSOLVE"
+except NotImplementedError as e:
+    result.append(str(e))`);
+    expect(r).toEqual([[960, true, 4.1], [480, true, 4.1], [96, true, 3.9], expect.stringMatching(/decimate_type.*COLLAPSE with ratio/)]);
   });
 
   test('shade_auto_smooth leaves a modifier that marks the edges, last on the stack, saved with the file and changed by the next call', () => {

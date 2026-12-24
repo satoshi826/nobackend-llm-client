@@ -17,6 +17,7 @@ import { isBlenderType, isFloat, missing, missingOp } from './rna';
 import { sceneSummary } from './roundtrip';
 import { Armature, BpyError, ID, ID_TYPES, isIdKind, Mesh, Obj, unsupported, type Blend } from './scene';
 import { factorySettings } from './startup';
+import { makeBvh } from './structs/bvhtree';
 import { STRUCTS } from './structs/index';
 import { meshColumn } from './structs/mesh';
 import { Place, type List, type Struct } from './structs/struct';
@@ -24,7 +25,7 @@ import { TriTree } from './tri-tree';
 import { ASSIGN, decimal, isRecord, pointer, refOf, str, type Ref } from './values';
 
 /** Methods scripts look at the result with, which change nothing a file holds */
-const READS = new Set(['evaluated_get', 'Object.to_mesh', 'to_mesh_clear', 'ray_cast', 'select_get', 'hide_get', 'visible_get', 'calc_loop_triangles', 'evaluate', 'range']);
+const READS = new Set(['evaluated_get', 'Object.to_mesh', 'to_mesh_clear', 'ray_cast', 'find_nearest', 'select_get', 'hide_get', 'visible_get', 'calc_loop_triangles', 'evaluate', 'range']);
 
 const WORKED_OUT = {
   faceNormals: (me: MeshData): number[][] => me.faceNormals(),
@@ -172,6 +173,11 @@ export class Session {
         return doing(`bmesh.ops.${str(a0, 'op')}()`, () => runBmeshOp(this, str(a0, 'op'), isRecord(a1) ? a1 : {}));
       case 'bmesh_util':
         return runUtil(str(a0, 'name'), Array.isArray(a1) ? a1.map((x) => this.arg(x)) : []).map((x) => ('corner' in x ? this.ref(x.face, 'BMLoop', x.corner) : this.elem(x)));
+      case 'bvh_new':
+        return this.ref(makeBvh(this.arg(a0), a1), 'BVHTree').$r.h;
+      case 'bvh_drop':
+        this.handles.delete(Number(a0));
+        return null;
       case 'context':
         return this.context(str(a0, 'name'));
       case 'context_set':

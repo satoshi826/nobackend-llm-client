@@ -310,7 +310,7 @@ export const workingFolder: Flow = {
 export const trash: Flow = {
   name: 'trash',
   label:
-    "a model writes two files in its working folder → one deleted in the Files tab: the confirmation says it stays in Recently deleted, and it leaves the folder → Recently deleted lists it with where it was → restored, it is back in its folder → the model deletes the other with rm: its card offers Always allow for deleting files, chosen → the model's next rm runs without asking, and Settings → Files shows deleting without asking on → Recently deleted lists both → one deleted now there, asked first and said to be for good, is gone",
+    "a model writes two files in its working folder → one deleted in the Files tab: the confirmation says it stays in Recently deleted, and it leaves the folder → Recently deleted lists it with where it was → restored, it is back in its folder → the model deletes the other with rm: its card offers Always allow for deleting files, chosen → the model's next rm runs without asking, and Settings → Files shows deleting without asking on → Recently deleted lists both → one deleted now there, asked first and said to be for good, is gone → a picture made in a chat is deleted, and the chat cannot show it → restored, it opens whole from the Files tab, and the chat shows it",
   async run({ page, url, a11y, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -367,6 +367,34 @@ export const trash: Flow = {
     await confirm.getByRole('button', { name: 'Delete now' }).click();
     await other.waitFor({ state: 'detached' });
     await main.getByRole('row', { name: /a\.md/ }).waitFor();
+    // A picture the chat could not show while it was in the trash shows again once it is back
+    await page.getByRole('tab', { name: 'Chats' }).click();
+    await page.getByRole('button', { name: 'Image', exact: true }).click();
+    await page.getByPlaceholder('Describe the image').fill('A lighthouse at dawn');
+    await page.getByRole('button', { name: 'Generate', exact: true }).click();
+    const inChat = page.locator('[data-message-id] img');
+    await inChat.waitFor();
+    await settled(page);
+    const pictures = views.getByRole('button', { name: /^Images & videos/ });
+    await page.getByRole('tab', { name: 'Files' }).click();
+    await pictures.click();
+    await main.locator('img').first().click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Delete' }).click();
+    await confirm.getByRole('button', { name: 'Delete' }).click();
+    await main.locator('img').waitFor({ state: 'detached' });
+    await page.getByRole('tab', { name: 'Chats' }).click();
+    await page.locator('[data-message-id]').getByText("Can't load image").waitFor();
+    await page.getByRole('tab', { name: 'Files' }).click();
+    await views.getByRole('button', { name: /^Recently deleted/ }).click();
+    await main.getByRole('button', { name: /^Restore ".*\.(webp|png)"$/ }).click();
+    await pictures.click();
+    await main.locator('img').first().click();
+    const whole = previewLayer(page).getByRole('img');
+    await whole.waitFor();
+    await until('the restored picture to load', () => whole.evaluate((e: HTMLImageElement) => e.complete && e.naturalWidth > 0));
+    await page.keyboard.press('Escape');
+    await page.getByRole('tab', { name: 'Chats' }).click();
+    await inChat.waitFor();
   }
 };
 

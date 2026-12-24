@@ -19,6 +19,10 @@ export const DEFAULT_SKIN: SkinOptions = { on: true, deforming: false, rest: tru
 
 /** The turn from Blender's axes to glTF's, which the bones keep to themselves */
 export const TO_GLTF: Mat4 = [1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1];
+/** And back */
+export const TO_BLENDER: Mat4 = [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1];
+/** A glTF matrix in Blender's axes */
+export const toBlender = (m: Mat4): Mat4 => mul(mul(TO_BLENDER, m), TO_GLTF);
 
 const byName = (a: Bone, b: Bone): number => (a.name < b.name ? -1 : 1);
 

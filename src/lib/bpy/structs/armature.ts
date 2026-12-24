@@ -3,7 +3,7 @@ import { renameBone } from '../armature';
 import { alignRoll, boneLength, childrenOf, layAlong, moveBone, newBone, parentOf, poseAt, posedMatrix, poseMatrix, poseOf, removeBone, restMatrix, setConnect, setHead, setParent, setTail, type Bone, type PoseBone } from '../bones';
 import { add, at, f32, f32v, identity, invert, mul, normalize, scale, sub, transformPoint, translation, type Mat4, type Vec3 } from '../math';
 import { placeAt } from '../placed';
-import { Armature, BpyError, cut, numbered, type Obj } from '../scene';
+import { Armature, BpyError, cut, numbered, type Obj, unsupported } from '../scene';
 import { ASSIGN, bool, mathValue, matrix, num, pyType, refOf, sequence, str, vec3 } from '../values';
 import { bonePath } from '../animation';
 import { deleteKeys, insertKeys } from './animation';
@@ -210,6 +210,12 @@ export const armatureStructs = {
       head: shown((o, p) => transformPoint(posedAt(o, p), [0, 0, 0])),
       tail: shown((o, p) => transformPoint(posedAt(o, p), [0, boneLength(posed(o, p)), 0])),
       length: { get: (o, p) => f32(boneLength(posed(o, p))) },
+      custom_shape: {
+        get: () => null,
+        set: (_o, v) => {
+          if (v !== null) throw unsupported('A shape for PoseBone.custom_shape', "Leave it out: it only shows in Blender's window.");
+        }
+      },
       x_axis: shown((o, p) => column(posedAt(o, p), 0)),
       y_axis: shown((o, p) => column(posedAt(o, p), 1)),
       z_axis: shown((o, p) => column(posedAt(o, p), 2)),

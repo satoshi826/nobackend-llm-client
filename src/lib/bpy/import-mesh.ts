@@ -5,8 +5,9 @@ import { keptColor } from './colors';
 import { UvLayer } from './columns';
 import { arr, numOr, obj, type GltfFile, type Json, type Values } from './gltfread';
 import { colorName, uvMapName, type Materials } from './import-material';
-import { at, cross, f32, length, normalize, sub, UP, type Vec3 } from './math';
-import { MeshData } from './mesh';
+import type { SkinBinding } from './import-skin';
+import { at, cross, f32, identity, length, normalize, sub, transformDir, transformPoint, UP, type Mat4, type Vec3 } from './math';
+import { MeshData, type VertexGroup } from './mesh';
 import type { Blend, Mesh } from './scene';
 import { addShape } from './shapes';
 
@@ -58,11 +59,51 @@ function elements(mode: number, idx: ArrayLike<number>): { size: 0 | 2 | 3; orde
   }
 }
 
+/** What moves each vertex, and what takes it to where it is with the armature at rest */
+class Bound {
+  readonly groups: VertexGroup[];
+  /** Whether the armature rests where the mesh was made for it: nothing moves */
+  readonly still: boolean;
+  private readonly binds: Mat4[];
+  /** For each vertex, its joints and how much each does, in turn */
+  private readonly by: number[][];
+  constructor(file: GltfFile, parts: Part[], vertices: number, { names, binds }: SkinBinding) {
+    this.binds = binds;
+    this.still = binds.every((m) => m.every((x, i) => Math.abs(x - (i % 5 ? 0 : 1)) < 1e-6));
+    this.by = Array.from({ length: vertices }, () => []);
+    this.groups = names.map((name, i) => ({ id: i + 1, name, w: Array.from({ length: vertices }, () => -1) }));
+    for (const { attributes, base, count } of parts) {
+      for (let set = 0; attributes[`JOINTS_${set}`] !== undefined; set++) {
+        const { v: joints } = file.accessor(attributes[`JOINTS_${set}`]);
+        const { v: weights } = file.accessor(attributes[`WEIGHTS_${set}`]);
+        for (let i = 0; i < joints.length; i++) if (at(weights, i) > 0) this.by[base + (i >> 2)]?.push(at(joints, i), at(weights, i));
+      }
+      // One that nothing moves goes with its first joint
+      const first = attributes.JOINTS_0 === undefined ? undefined : file.accessor(attributes.JOINTS_0).v;
+      for (let k = 0; first && k < count; k++) if (!this.by[base + k]?.length) this.by[base + k]?.push(at(first, k * 4), 1);
+    }
+    this.by.forEach((row, v) => {
+      for (let i = 0; i < row.length; i += 2) {
+        const w = this.groups[at(row, i)]?.w;
+        if (w) w[v] = f32(Math.min(1, Math.max(0, at(w, v)) + at(row, i + 1)));
+      }
+    });
+  }
+  matrix(v: number): Mat4 {
+    const row = this.by[v] ?? [];
+    let total = 0;
+    for (let i = 1; i < row.length; i += 2) total += at(row, i);
+    const out = Array.from({ length: 16 }, () => 0);
+    for (let i = 0; i < row.length; i += 2) this.binds[at(row, i)]?.forEach((x, k) => (out[k] = at(out, k) + (x * at(row, i + 1)) / total));
+    return total ? out : identity();
+  }
+}
+
 /** The types a named attribute (_NAME) of so many numbers has */
 const TYPES: Partial<Record<number, AttributeType>> = { 1: 'FLOAT', 2: 'FLOAT2', 3: 'FLOAT_VECTOR' };
 
-/** weights: how much of each shape key shows, when the node that has the mesh says so; left: told what is left out */
-export function importMesh(blend: Blend, file: GltfFile, index: number, weights: unknown[], materials: Materials, opt: MeshOptions, left: Set<string>): Mesh {
+/** weights: how much of each shape key shows, when the node that has the mesh says so; left: told what is left out; skin: the bones that move it */
+export function importMesh(blend: Blend, file: GltfFile, index: number, weights: unknown[], materials: Materials, opt: MeshOptions, left: Set<string>, skin?: SkinBinding): Mesh {
   const json = obj(arr(file.json.meshes)[index]);
   const me = blend.newMesh(typeof json.name === 'string' ? json.name : `Mesh_${index}`);
   const d = new MeshData();
@@ -104,7 +145,12 @@ export function importMesh(blend: Blend, file: GltfFile, index: number, weights:
   }
 
   const count = parts.reduce((n, p) => n + p.corners.length, 0) / 3;
-  d.co = co;
+  const bound = skin && new Bound(file, parts, co.length / 3, skin);
+  if (bound) d.groups = bound.groups;
+  // The vertices as they are with the armature at rest
+  const moves = bound && !bound.still ? Array.from({ length: co.length / 3 }, (_, v) => bound.matrix(v)) : undefined;
+  const rested = (p: Vec3, v: number): Vec3 => (moves ? transformPoint(moves[v] ?? identity(), p) : p);
+  d.co = moves ? moves.flatMap((m, v) => transformPoint(m, [at(co, v * 3), at(co, v * 3 + 1), at(co, v * 3 + 2)])) : co;
   d.edges = edges;
   d.loopStart = Int32Array.from({ length: count }, (_, f) => f * 3);
   d.loopTotal = new Int32Array(count).fill(3);
@@ -143,6 +189,7 @@ export function importMesh(blend: Blend, file: GltfFile, index: number, weights:
   // glTF has a mesh without normals flat
   if (opt.shading === 'FLAT' || (opt.shading === 'NORMALS' && !normals)) d.sharpFace.fill(1);
   else if (normals) {
+    if (moves) d.loopVert.forEach((v, l) => normals.set(normalize(transformDir(moves[v] ?? identity(), [at(normals, l * 3), at(normals, l * 3 + 1), at(normals, l * 3 + 2)])), l * 3));
     d.customNormals = Array.from(normals);
     d.customCo = Array.from(d.co);
     // A face whose corners look its own way is a flat one
@@ -175,7 +222,10 @@ export function importMesh(blend: Blend, file: GltfFile, index: number, weights:
   const { targetNames, ...extras } = obj(json.extras);
   for (const [k, v] of Object.entries(extras)) me.props.set(k, v);
   const targets = Math.max(0, ...parts.map((p) => p.targets.length));
-  if (targets) addShape(blend, me, 'Basis', false);
+  if (targets) {
+    addShape(blend, me, 'Basis', false);
+    blend.nameKeys(me, me.name);
+  }
   for (let t = 0; t < targets; t++) {
     const name = arr(targetNames)[t];
     const key = addShape(blend, me, typeof name === 'string' ? name : `target_${t}`, false);
@@ -186,9 +236,7 @@ export function importMesh(blend: Blend, file: GltfFile, index: number, weights:
       const { v } = file.accessor(to);
       for (let i = 0; i < v.length; i += 3) {
         const o = base * 3 + i;
-        key.co[o] = at(key.co, o) + at(v, i);
-        key.co[o + 1] = at(key.co, o + 1) - at(v, i + 2);
-        key.co[o + 2] = at(key.co, o + 2) + at(v, i + 1);
+        key.co.set(rested([at(co, o) + at(v, i), at(co, o + 1) - at(v, i + 2), at(co, o + 2) + at(v, i + 1)], o / 3), o);
       }
     }
   }

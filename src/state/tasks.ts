@@ -13,6 +13,7 @@ import { messageOf } from '../lib/parse';
 import { attend } from './attention';
 import { conversations, saveMessage, showMessage, touchConversation } from './conversations';
 import { registerDataLoader, registerHeldData } from './lifecycle';
+import { readCurrent } from './read-current';
 import { showToast } from './toast';
 
 export interface TaskContext {
@@ -239,6 +240,15 @@ export function dropTasks(convId?: string) {
 async function loadTasks() {
   // Again after an import, which brings none
   if (tasksLoaded.peek()) return;
+  const kept = await readCurrent(() => conversations.peek(), readTasks);
+  batch(() => {
+    rows.value = new Map([...rows.value, ...kept.map((t) => [t.id, t] as const)]);
+    tasksLoaded.value = true;
+  });
+}
+
+/** The stored tasks of the conversations there are that go on or show how they ended; the others are settled as lost */
+async function readTasks(): Promise<TaskRecord[]> {
   const known = new Set(conversations.peek().map((c) => c.id));
   const stored = (await repo.listTasks()).filter((t) => !rows.peek().has(t.id) && (!t.conversationId || known.has(t.conversationId)));
   const kept: TaskRecord[] = [];
@@ -251,10 +261,7 @@ async function loadTasks() {
       if (row) kept.push(row);
     }
   }
-  batch(() => {
-    rows.value = new Map([...rows.value, ...kept.map((t) => [t.id, t] as const)]);
-    tasksLoaded.value = true;
-  });
+  return kept;
 }
 registerDataLoader(loadTasks, { later: true });
 registerHeldData(async () => {

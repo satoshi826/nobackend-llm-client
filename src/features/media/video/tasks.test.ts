@@ -42,7 +42,7 @@ const conversation: Conversation = { id: 'c', title: 'c', createdAt: 1, updatedA
 const question: MessageRecord = { id: 'q', conversationId: 'c', parentId: null, role: 'user', parts: [{ type: 'text', text: 'the sea' }], createdAt: 1, status: 'done', videoRequest: { providerId: 'venice', model: 'm', prompt: 'the sea', duration: 5 } };
 
 /** The app started on the database as it is (locked: with no key that can be used) */
-async function open({ locked = false } = {}) {
+async function open({ locked = false, whileLoading }: { locked?: boolean; whileLoading?(app: { repo: typeof import('../../../lib/db/repo'); conv: typeof import('../../../state/conversations') }): Promise<unknown> } = {}) {
   vi.resetModules();
   const { keyInfos } = await import('../../../state/keys');
   const { settings, DEFAULT_SETTINGS } = await import('../../../state/settings');
@@ -58,6 +58,14 @@ async function open({ locked = false } = {}) {
   await import('../state');
   const video = await import('./state');
   await conv.loadConversations();
+  if (whileLoading) {
+    const { listTasks } = repo;
+    vi.spyOn(repo, 'listTasks').mockImplementationOnce(async () => {
+      const read = await listTasks();
+      await whileLoading({ repo, conv });
+      return read;
+    });
+  }
   await (await import('../../../state/lifecycle')).loadLaterData();
   const cards = async () => (await repo.listMessages('c')).filter((m) => m.role === 'assistant').sort((a, b) => a.createdAt - b.createdAt);
   return {
@@ -135,6 +143,17 @@ describe('a video task', () => {
     const again = await open();
     await again.ended('done');
     expect(provider.asked.filter((x) => x === 'start')).toHaveLength(1);
+  });
+
+  it('does not go on when its conversation is deleted while the tasks are read', async () => {
+    provider.check = never;
+    const app = await open();
+    await app.start();
+    await app.asked('check');
+    provider.asked = [];
+    const again = await open({ whileLoading: ({ conv }) => conv.removeConversation('c') });
+    expect(again.tasks.activeTasks.value).toEqual([]);
+    expect(provider.asked).toEqual([]);
   });
 
   it('closed once its file is stored: done, with nothing asked and its cost counted once', async () => {

@@ -1,15 +1,17 @@
 import 'fake-indexeddb/auto';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createFile, getFile, listFiles, newFile, readText, readVersion, setText, storeBytes } from '../../lib/db/files';
 import { exportBackup } from '../../lib/db/export';
 import { storedFileIds } from '../../lib/db/contents';
-import { expiredTrash, listTrash, TRASH_DAYS } from '../../lib/db/trash';
+import * as stored from '../../lib/db/trash';
+import { filesVersion } from '../../state/stored';
 import * as repo from '../../lib/db/repo';
 import type { MessageRecord } from '../../lib/db/schema';
 import { fieldsOf, listOf } from '../../lib/parse';
 import { deleteFiles } from './state/screen/manage';
 import { deleteForGood, emptyTrash, refreshTrash, restoreTrashed, trashList } from './state/trash';
 
+const { expiredTrash, listTrash, TRASH_DAYS } = stored;
 const DAY = 86_400_000;
 
 /** An answer of conversation `conv` that shows the image `fileId` */
@@ -23,6 +25,8 @@ const answer = (id: string, conv: string, fileId: string): MessageRecord => ({
   status: 'done'
 });
 
+/** The files the Files tab lists as recently deleted */
+const listed = () => trashList.value?.map((e) => e.id);
 const shows = async (conv: string, fileId: string) => (await repo.listMessages(conv)).some((m) => m.parts.some((p) => p.type === 'file' && p.fileId === fileId));
 
 describe('the trash', () => {
@@ -64,6 +68,53 @@ describe('the trash', () => {
     await emptyTrash();
   });
 
+  it('lists a file deleted while the trash is read for the first time', async () => {
+    await createFile(newFile({ id: 'meanwhile', path: 'meanwhile.md', origin: { kind: 'made' }, text: 'x', by: 'user' }), 'x');
+    trashList.value = null;
+    vi.spyOn(stored, 'listTrash').mockImplementationOnce(async () => {
+      const read = await listTrash();
+      const told = filesVersion.value;
+      await deleteFiles(['meanwhile']);
+      await vi.waitFor(() => expect(filesVersion.value).toBeGreaterThan(told));
+      return read;
+    });
+    await refreshTrash();
+    await vi.waitFor(() => expect(listed()).toEqual(['meanwhile']));
+    await emptyTrash();
+  });
+
+  it('follows a long write whose every frame changes the files, with one read at a time, however slow', async () => {
+    await refreshTrash();
+    let [reading, most, reads] = [0, 0, 0];
+    const slow = vi.spyOn(stored, 'listTrash').mockImplementation(async () => {
+      most = Math.max(most, ++reading);
+      const at = ++reads;
+      await new Promise((r) => setTimeout(r, 25));
+      reading--;
+      return [{ id: `read ${at}`, path: 'x.md', at, kind: 'text', bytes: 1 }];
+    });
+    let shown = 0;
+    const stop = trashList.subscribe(() => void shown++);
+    shown = 0;
+    let answered = false;
+    for (let frame = 0; frame < 60; frame++) {
+      filesVersion.value++;
+      if (frame === 20) void refreshTrash().then(() => (answered = true));
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    const during = { most, shown: shown > 3, answered };
+    const begun = reads;
+    await vi.waitFor(() => expect(reading).toBe(0));
+    await new Promise((r) => setTimeout(r, 60));
+    stop();
+    slow.mockRestore();
+    expect(during).toEqual({ most: 1, shown: true, answered: true });
+    // One more after the last change, and what it read is shown
+    expect(reads - begun).toBeLessThanOrEqual(1);
+    expect(listed()).toEqual([`read ${reads}`]);
+    await refreshTrash();
+  });
+
   it(`purges a file after ${TRASH_DAYS} days, or at once when asked: its contents go, and the answer that showed it keeps an empty slot`, async () => {
     await storeBytes({ id: 'late', mime: 'image/png', origin: { kind: 'made' }, conversationId: 'c2', messageId: 'm2', name: 'late.png' }, new Blob([new Uint8Array([137, 80])], { type: 'image/png' }), false);
     await repo.putMessage(answer('m2', 'c2', 'late'));
@@ -74,7 +125,7 @@ describe('the trash', () => {
 
     await deleteForGood(['now']);
     expect(await storedFileIds()).not.toContain('now');
-    expect(trashList.value?.map((e) => e.id)).toEqual(['late']);
+    expect(listed()).toEqual(['late']);
 
     const realNow = Date.now;
     Date.now = () => realNow() + (TRASH_DAYS + 1) * DAY;

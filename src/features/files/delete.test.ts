@@ -2,8 +2,9 @@
 // Deleting from the Files tab: what goes leaves the lists at once, and comes back when it cannot be deleted
 import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createFile, getFile, newFile } from '../../lib/db/files';
+import { createFile, deleteFiles as deleteStored, getFile, newFile } from '../../lib/db/files';
 import * as media from '../../state/media';
+import { filesVersion } from '../../state/stored';
 import { toast } from '../../state/toast';
 import { deleteFiles, fileList, folderList, refreshFiles, removeEntries } from './state';
 
@@ -37,5 +38,24 @@ describe('deleting files', () => {
     expect(folders()).toEqual(['trip/']);
     expect(toast.value).toEqual({ text: 'The disk is full', kind: 'error' });
     expect(await getFile('one')).toMatchObject({ id: 'one' });
+  });
+
+  it('takes one out of a list that is being read for the first time', async () => {
+    await createFile(newFile({ id: 'gone', path: 'gone.md', origin: { kind: 'made' }, text: 'd', by: 'user' }), 'd');
+    fileList.value = null;
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    try {
+      const read = refreshFiles();
+      // The list is worked out, and waits to be shown
+      while (!vi.getTimerCount()) await new Promise((r) => setImmediate(r));
+      const told = filesVersion.value;
+      await deleteStored(['gone']);
+      while (filesVersion.value === told) await new Promise((r) => setImmediate(r));
+      await vi.runAllTimersAsync();
+      await read;
+    } finally {
+      vi.useRealTimers();
+    }
+    await vi.waitFor(() => expect(ids()).not.toContain('gone'));
   });
 });

@@ -12,7 +12,7 @@ import { contributedTools, permissionOf } from '../../../state/tool-registry';
 import type { ModelInfo } from '../../../lib/providers/types';
 import { imageCallInWords, imageToolNote } from './planned';
 import { loadRuntime } from '../lazy';
-import { loadImageModels, namedImageModel, setDefaultImageModel } from './models';
+import { imageModels, loadImageModels, namedImageModel, setDefaultImageModel } from './models';
 import { toolParams } from './tool-run';
 import type { ImageModelInfo } from './providers/common';
 import { bookmarkImage, imageBookmarks, imageSettings, NOTE_MAX, setImageDefaults, unbookmarkImage } from './settings';
@@ -63,6 +63,14 @@ describe('image bookmarks', () => {
     await unbookmarkImage('venice|wai');
     expect(imageBookmarks.value).toEqual({});
   });
+});
+
+it('lists the models of a provider set up while the others are read', async () => {
+  keyInfos.value = { venice: { ...EMPTY_KEY_STATUS, present: true } };
+  const loading = loadImageModels();
+  keyInfos.value = { ...keyInfos.value, nanogpt: { ...EMPTY_KEY_STATUS, present: true } };
+  await loading;
+  expect(new Set(imageModels.value.map((m) => m.providerId))).toEqual(new Set(['venice', 'nanogpt']));
 });
 
 describe('the model a generate_image call names', () => {

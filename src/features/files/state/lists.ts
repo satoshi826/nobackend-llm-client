@@ -1,16 +1,19 @@
 // What lists show: files without their contents, from the catalog (lib/db/catalog.ts), and searching them
-import { effect, signal } from '@preact/signals';
+import { signal } from '@preact/signals';
 import * as fdb from '../../../lib/db/files';
 import { catalogFile, catalogLoaded, ensureCatalog, type FileEntry, type FolderEntry } from '../../../lib/db/catalog';
-import { filesVersion } from '../../../state/stored';
+import { filesVersion, followFiles } from '../../../state/stored';
 import { pdfText } from '../extract';
 
 export const fileList = signal<FileEntry[] | null>(null);
 /** Every folder, those with nothing in them too, as fileList is loaded */
 export const folderList = signal<FolderEntry[]>([]);
 
-/** Bring the lists up to date (the catalog is in memory once loaded, so this is cheap) */
-export async function refreshFiles(): Promise<void> {
+/**
+ * Bring the lists up to date (the catalog is in memory once loaded, so this is cheap); they follow every change to the
+ * stored files from then on, whoever made it
+ */
+export const refreshFiles = followFiles(async () => {
   const first = !fileList.peek();
   const [files, folders] = await Promise.all([fdb.listFiles(), fdb.listFolders()]);
   // The first time, the page answers input between working out the lists and drawing what shows them (each takes a
@@ -19,12 +22,6 @@ export async function refreshFiles(): Promise<void> {
   fileList.value = files;
   // The same list while no folder came, went or changed: what derives from it is not worked out again
   if (folders.length !== folderList.peek().length || folders.some((f, i) => f !== folderList.peek()[i])) folderList.value = folders;
-}
-
-// A list already shown follows every change to the stored files (whoever made it)
-effect(() => {
-  void filesVersion.value;
-  if (fileList.peek()) void refreshFiles();
 });
 
 /** Bumped each time the catalog is loaded (also after an import), for what reads it before files change */

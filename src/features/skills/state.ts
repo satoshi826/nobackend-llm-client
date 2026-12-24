@@ -15,6 +15,7 @@ import { fieldsOf, stringsOf } from '../../lib/parse';
 import { changeDrafts, type Draft, type SendExtras } from '../../state/drafts';
 import { codeLanguages, settings } from '../../state/settings';
 import { registerDataLoader, registerHeldData } from '../../state/lifecycle';
+import { readCurrent } from '../../state/read-current';
 import { keepData } from '../../state/keep-data';
 import { registerToolProvider } from '../../state/tool-registry';
 import { makeSkillTool } from './tools';
@@ -83,8 +84,11 @@ export async function setBuiltinEnabled(name: string, on: boolean) {
 }
 
 export async function loadSkills() {
-  const list = await listSkills();
-  filesBySkill.value = Object.fromEntries(await Promise.all(list.map(async (s) => [s.id, await skillFileList(s.id)] as const)));
+  const [list, files] = await readCurrent(() => skills.peek(), async () => {
+    const list = await listSkills();
+    return [list, await Promise.all(list.map(async (s) => [s.id, await skillFileList(s.id)] as const))] as const;
+  });
+  filesBySkill.value = Object.fromEntries(files);
   skills.value = list;
 }
 

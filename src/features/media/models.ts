@@ -11,6 +11,7 @@ import { providerConfigOf } from '../../lib/keys/accounts';
 import { plainTransport } from '../../lib/providers/transport';
 import { vaultTransport } from '../../lib/vault/client';
 import { authFor } from '../../state/keys';
+import { readCurrent } from '../../state/read-current';
 import { connectionSettingsOf } from '../../state/request-helpers';
 import { showToast } from '../../state/toast';
 import type { CallContext, PrivacyLabel } from './api';
@@ -100,21 +101,24 @@ export function mediaModels<M extends { providerId: string; id: string }, P exte
   const load = (force = false): Promise<void> => {
     if (loading) return loading;
     loading = (async () => {
-      const errors: string[] = [];
-      const lists = await Promise.all(
-        o.ready.value.map(async (id) => {
-          const cached = await repo.getSetting(o.cacheKey(id), cacheOf);
-          if (cached && !force && Date.now() - cached.at < 6 * 3600_000) return cached.list;
-          try {
-            const list = await providerFor(id).listModels(listContext(id));
-            await repo.setSetting(o.cacheKey(id), { at: Date.now(), list });
-            return list;
-          } catch (e) {
-            errors.push(`${providerName(id)}: ${messageOf(e)}`);
-            return cached?.list ?? [];
-          }
-        })
-      );
+      const { lists, errors } = await readCurrent(() => ids.peek(), async () => {
+        const errors: string[] = [];
+        const lists = await Promise.all(
+          o.ready.value.map(async (id) => {
+            const cached = await repo.getSetting(o.cacheKey(id), cacheOf);
+            if (cached && !force && Date.now() - cached.at < 6 * 3600_000) return cached.list;
+            try {
+              const list = await providerFor(id).listModels(listContext(id));
+              await repo.setSetting(o.cacheKey(id), { at: Date.now(), list });
+              return list;
+            } catch (e) {
+              errors.push(`${providerName(id)}: ${messageOf(e)}`);
+              return cached?.list ?? [];
+            }
+          })
+        );
+        return { lists, errors };
+      });
       models.value = lists.flat();
       error.value = errors.join(' / ');
     })().finally(() => (loading = null));

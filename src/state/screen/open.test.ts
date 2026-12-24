@@ -55,6 +55,18 @@ afterEach(async () => {
   conversations.value = [];
 });
 
+it('keeps a change made to a conversation while the list is read (after an import)', async () => {
+  await store(conv('c'));
+  const { listConversations } = repo;
+  vi.spyOn(repo, 'listConversations').mockImplementationOnce(async () => {
+    const read = await listConversations();
+    await updateConversation({ title: 'Renamed' }, 'c');
+    return read;
+  });
+  await loadConversations();
+  expect(conversations.value.map((c) => c.title)).toEqual(['Renamed']);
+});
+
 describe('new chats (drafts)', () => {
   it('start as a draft with no address', () => {
     expect(isDraft.value).toBe(true);

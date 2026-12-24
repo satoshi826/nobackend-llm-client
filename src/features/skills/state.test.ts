@@ -1,6 +1,7 @@
 import 'fake-indexeddb/auto';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db, textBytes } from '../../lib/db/schema';
+import * as stored from '../../lib/db/skills';
 import { BUILTIN_CONTENTS } from '../../lib/skills/builtin-bodies';
 import { cleanSkillPath, skillFilesProblem } from '../../lib/skills/files';
 import { readSkillSources } from '../../lib/skills/package';
@@ -34,6 +35,18 @@ const call = (name: string, input: unknown) => msg({ role: 'assistant', parts: [
 beforeEach(async () => {
   await Promise.all(db().tables.map((t) => t.clear()));
   await loadSkills();
+});
+
+it('keeps a skill changed while the skills are read (after an import)', async () => {
+  const s = await saveSkill({ name: 'forms', description: 'Fills forms.', body: 'one', modelInvocable: true });
+  const { listSkills } = stored;
+  vi.spyOn(stored, 'listSkills').mockImplementationOnce(async () => {
+    const read = await listSkills();
+    await saveSkill({ ...s, body: 'two' }, s.id);
+    return read;
+  });
+  await loadSkills();
+  expect(skills.value.map((x) => x.body)).toEqual(['two']);
 });
 
 describe('skills brought in, and their files for the tools', () => {

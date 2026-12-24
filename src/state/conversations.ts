@@ -12,6 +12,7 @@ import { keyInfos, vaultStatusKnown } from './keys';
 import { t } from './messages';
 import { keepData } from './keep-data';
 import { registerHeldData } from './lifecycle';
+import { readCurrent } from './read-current';
 import { messageOf } from '../lib/parse';
 
 export const conversations = signal<Conversation[]>([]);
@@ -78,7 +79,7 @@ export const searchMessages = (query: string, signal?: AbortSignal): Promise<rep
 export const countMadeIn = (id: string): Promise<number> => repo.countMadeIn(id);
 
 export async function loadConversations() {
-  conversations.value = sortConversations(await repo.listConversations());
+  conversations.value = sortConversations(await readCurrent(() => conversations.peek(), repo.listConversations));
 }
 
 /** Messages being written (status 'streaming'), newer than their saved copy. Each is the writer's own object, which it keeps changing: what keeps one copies it */

@@ -155,14 +155,17 @@ cutter = bpy.context.active_object
 bpy.ops.mesh.primitive_cube_add(location=(0, 5, 1))
 m = bpy.context.active_object.modifiers.new('B', 'BOOLEAN')
 m.object = cutter
+bpy.ops.mesh.primitive_cube_add(size=3, location=(0, 0, 1.5))
+m = bpy.context.active_object.modifiers.new('B', 'BOOLEAN')
+m.object = cube
 buf = io.StringIO()
 with contextlib.redirect_stdout(buf):
     bpy.ops.export_scene.gltf(filepath='/tmp/w.glb', export_apply=True)
 result = [buf.getvalue().splitlines(), _bpy_rt.call('scene_summary')]
 bpy.ops.wm.read_factory_settings()`);
     expect(r).toEqual([
-      ['Warning: Cube sinks 0.02 below the ground (z = 0).', 'Warning: Cube: the faces point inward. bmesh.ops.recalc_face_normals or reverse_faces fixes them.', 'Warning: the Boolean on Cube.001 cuts nothing: the cutter does not reach the mesh.'],
-      'Scene: 3 objects (Cube, Sphere, Cube.001); 524 faces, bounds x -1.00..11.00 y -1.00..6.00 z -0.02..3.00; wrote /tmp/w.glb.'
+      ['Warning: Cube sinks 0.02 below the ground (z = 0).', 'Warning: Cube: the faces point inward. bmesh.ops.recalc_face_normals or reverse_faces fixes them.', 'Warning: the Boolean on Cube.001 cuts nothing: the cutter does not reach the mesh.', "Warning: the Boolean on Cube.002 does not cut where the cutter's faces point inward. bmesh.ops.recalc_face_normals or reverse_faces turns them."],
+      'Scene: 4 objects (Cube, Sphere, Cube.001, Cube.002); 530 faces, bounds x -1.50..11.00 y -1.50..6.00 z -0.02..3.00; wrote /tmp/w.glb.'
     ]);
   });
 

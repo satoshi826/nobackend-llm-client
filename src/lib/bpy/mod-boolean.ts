@@ -6,6 +6,7 @@ import { at, cross, dot, f32, length, normalize, sub, type Vec3 } from './math';
 import { edgeKey, MeshData } from './mesh';
 import type { EvalContext, Settings } from './modifiers';
 import { evalNotes } from './eval-notes';
+import { facingOut } from './solid-parts';
 import { triangulate } from './polyfill';
 import { BpyError, Collection, Obj, unsupported, type Material } from './scene';
 
@@ -67,7 +68,9 @@ export function boolean(me: MeshData, s: Settings, ctx: EvalContext, o?: Obj): M
   if (!operands.length) return me;
   const sources: Source[] = [];
   let base = 0;
-  const solid = (m: MeshData): Solid => {
+  let inward = false;
+  const op = s.str('operation');
+  const solid = (m: MeshData, cutter: boolean): Solid[] => {
     sources.push({ me: m, base, materials: new Map() });
     const tris: number[] = [];
     const ids: number[] = [];
@@ -79,7 +82,11 @@ export function boolean(me: MeshData, s: Settings, ctx: EvalContext, o?: Obj): M
     base += m.faceCount;
     // Vertices at one place count as one: a text's front, back and sides meet without sharing any
     const [mergeFromVert, mergeToVert] = coincident(m);
-    const mesh = new L.Mesh({ numProp: 3, vertProperties: Float32Array.from(m.co), triVerts: Uint32Array.from(tris), faceID: Uint32Array.from(ids), mergeFromVert, mergeToVert });
+    const same = new Map([...mergeFromVert].map((v, i) => [v, at(mergeToVert, i)]));
+    const out = facingOut(m, tris, ids, (v) => same.get(v) ?? v, cutter);
+    inward ||= out.dropped;
+    if (out.dropped && !out.tris.length) return [];
+    const mesh = new L.Mesh({ numProp: 3, vertProperties: Float32Array.from(m.co), triVerts: Uint32Array.from(out.tris), faceID: Uint32Array.from(out.ids), mergeFromVert, mergeToVert });
     mesh.merge();
     const open = (why: string) => new BpyError('RuntimeError', `Boolean: a mesh is not closed (${why}); this bpy's Boolean works on closed meshes only. Close the mesh (fill its holes) or build the shape without a Boolean.`);
     let r: Solid;
@@ -89,23 +96,23 @@ export function boolean(me: MeshData, s: Settings, ctx: EvalContext, o?: Obj): M
       throw open(e instanceof Error ? e.message : String(e));
     }
     if (r.status() !== 'NoError') throw open(r.status());
-    return r;
+    return [r];
   };
-  const a = solid(me);
-  const others = operands.map(solid);
-  const [first, ...rest] = others;
-  if (!first) return me;
-  const b = rest.reduce((x, y) => L.Manifold.union(x, y), first);
-  const op = s.str('operation');
-  const r = op === 'UNION' ? a.add(b) : op === 'INTERSECT' ? a.intersect(b) : a.subtract(b);
+  const [a] = solid(me, false);
+  const others = operands.flatMap((m) => solid(m, op === 'DIFFERENCE'));
   // Not Blender's: a Boolean that leaves nothing or cuts nothing is most likely a cutter in the wrong place
   const who = o ? ` on ${o.name}` : '';
+  if (inward) evalNotes.add(`Warning: the Boolean${who} does not cut where the cutter's faces point inward. bmesh.ops.recalc_face_normals or reverse_faces turns them.`);
+  const [first, ...rest] = others;
+  if (!a) return me;
+  const b = first && rest.reduce((x, y) => L.Manifold.union(x, y), first);
+  const r = !b ? a : op === 'UNION' ? a.add(b) : op === 'INTERSECT' ? a.intersect(b) : a.subtract(b);
   if (r.isEmpty()) evalNotes.add(`Warning: the Boolean${who} leaves nothing.`);
-  else if (op === 'DIFFERENCE' && Math.abs(a.volume() - r.volume()) <= 1e-6 * Math.max(a.volume(), 1e-12)) evalNotes.add(`Warning: the Boolean${who} cuts nothing: the cutter does not reach the mesh.`);
+  else if (!inward && op === 'DIFFERENCE' && Math.abs(a.volume() - r.volume()) <= 1e-6 * Math.max(a.volume(), 1e-12)) evalNotes.add(`Warning: the Boolean${who} cuts nothing: the cutter does not reach the mesh.`);
   const slots = joinSlots(sources, ctx.slotsOf(me), s.str('material_mode') === 'TRANSFER');
   const out = fromManifold(r.getMesh(), sources, me, s.str('solver') === 'MANIFOLD');
   out.slots = slots;
-  for (const x of new Set([a, b, r, ...others])) x.delete();
+  for (const x of new Set([a, b, r, ...others])) x?.delete();
   return out;
 }
 

@@ -177,6 +177,7 @@ export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
   });
   if (base.dropped > 0) msg.meta = { ...msg.meta, truncated: base.dropped };
 
+  const media = o.media ?? { vision: false, pdf: false };
   for (let step = 0; step < steps; step++) {
     const blocks: BlockMap = {};
     const extra = o.dynamicTools?.(msg) ?? [];
@@ -187,7 +188,7 @@ export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
     const segStart = msg.parts.length;
     const req = {
       model: o.model,
-      messages: await resolveMedia(withToolNotes([...base.messages, ...turnMessages(msg)]), o.media ?? { vision: false, pdf: false }),
+      messages: await resolveMedia(withToolNotes([...base.messages, ...turnMessages(msg)]), media),
       params: o.params,
       tools: sent.length ? sent.map(toDefinition) : undefined,
       providerOptions: o.providerOptions,
@@ -290,7 +291,11 @@ export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
         if (!o.toolContext) throw new Error('Tools were given with no toolContext');
         const r = await tool.execute(input, { ...o.toolContext, signal: o.signal, toolCallId: call.toolCallId });
         call.modelOutput = r.content;
-        if (r.media?.length) call.modelMedia = r.media;
+        if (r.media?.length) {
+          call.modelMedia = r.media;
+          // Made (and kept) now, not with the next request: the next call may write over the file, or delete it
+          await resolveMedia([{ id: msg.id, role: 'assistant', parts: [call] }], media);
+        }
         call.uiDetails = r.details;
         call.state = r.isError ? 'output-error' : 'output-available';
         if (r.isError) call.error = call.modelOutput = plainError(r.content);

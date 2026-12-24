@@ -569,6 +569,20 @@ describe.each(KINDS)('every request %s is sent starts with the whole request bef
     startsWithTheOneBefore(chat);
   });
 
+  it('pictures shown by read_file in calls made together, each written over or deleted by the next call', async () => {
+    const written = (n: number) => btoa(String.fromCharCode(...PNG, n));
+    const look = (n: number): [string, object][] => [['bash', { command: `rm -f cat.png; echo ${written(n)} | base64 -d > cat.png` }], ['read_file', { path: 'cat.png' }]];
+    const over = (n: number): [string, object][] => [['bash', { command: `echo ${written(n)} | base64 -d > dog.png` }], ['read_file', { path: 'dog.png' }]];
+    const chat = chatOf(kind);
+    await chat.turn('Draw.', [{ calls: [...[1, 2].flatMap(look), ['bash', { command: 'rm cat.png' }], ...[3, 4, 5, 6, 7].flatMap(over)] }, { text: 'Drawn.' }]);
+    const last = JSON.stringify(chat.sent.at(-1)?.body);
+    // Once in the line that wrote it, once shown
+    expect([1, 2, 3, 4, 5, 6, 7].map((n) => last.split(written(n)).length - 1)).toEqual([2, 2, 2, 2, 2, 2, 2]);
+    expect(last).not.toContain('no longer');
+    await chat.turn('Thanks.', [{ text: 'Sure.' }]);
+    startsWithTheOneBefore(chat);
+  });
+
   it('past the budget with auto-compact off: the start moves at most once in three turns', async () => {
     settings.value = { ...settings.value, autoCompact: false };
     const chat = chatOf(kind, { contextLength: 8000, maxOutputTokens: 1000 });

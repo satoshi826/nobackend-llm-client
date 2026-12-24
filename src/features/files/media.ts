@@ -1,7 +1,7 @@
 // Files a model is shown as themselves (lib/chat/request.ts MediaPart): an image to a model that sees, a PDF as a
 // document to a provider that reads PDFs, else as images of its pages to a model that sees, else as its text. What is
-// sent is made once per file version (the one a message attached) and kept while the app is open, up to KEPT_CHARS (the least recently sent goes
-// first).
+// sent is made once per file version (the one attached or read) and kept while the app is open, up to KEPT_CHARS (the
+// least recently sent goes first).
 import type { MediaPart } from '../../lib/providers/types';
 import { registerMediaResolver, type MediaCaps } from '../../lib/chat/request';
 import { blobToBase64 } from '../../lib/base64';
@@ -89,10 +89,11 @@ async function versionOf(f: FileEntry, version: number | undefined): Promise<Blo
 }
 
 async function resolve(m: MediaPart & { fileId: string }, caps: MediaCaps): Promise<Resolved> {
+  // Asked again at every later request, so what became of the file since is told as later than the message it stands in
   const f = await getFile(m.fileId);
-  const data = f && (await versionOf(f, m.version));
-  if (f && !data && m.version && m.version !== f.current.at) return { media: [], text: `[${m.name} has changed since, and the version attached here is no longer stored, so it was not sent.]` };
-  if (!f || !data) return { media: [], text: `[${m.name} is no longer stored, so it was not sent.]` };
+  if (!f) return { media: [], text: `[${m.name} was deleted after this, so it is no longer sent here.]` };
+  const data = await versionOf(f, m.version);
+  if (!data) return { media: [], text: `[${m.name} was changed after this, and the version from then is no longer kept, so it is no longer sent here.]` };
   const size = `${f.mime}, ${formatBytes(f.bytes)}`;
   if (f.kind === 'image') {
     if (!caps.vision) return unseen(m, `[${m.name} (${size}) is an image, and this model cannot see images, so it was not sent.]`);

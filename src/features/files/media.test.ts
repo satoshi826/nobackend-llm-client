@@ -1,5 +1,7 @@
 import 'fake-indexeddb/auto';
 import { describe, expect, it, vi } from 'vitest';
+import { resolveMedia } from '../../lib/chat/request';
+import { createFile, newFile } from '../../lib/db/files';
 import { keptUpTo } from './media';
 
 /** What is sent for a file: one image of `chars` characters of base64 */
@@ -35,5 +37,18 @@ describe('what is sent for files, kept while the app is open', () => {
     await expect(sent('x', failing)).rejects.toThrow('no');
     await expect(sent('x', failing)).rejects.toThrow('no');
     expect(failing).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('a file shown earlier that can no longer be sent', () => {
+  const said = async (fileId: string) => {
+    const [m] = await resolveMedia([{ id: 'm', role: 'user', parts: [{ type: 'media', fileId, name: 'back.png', mimeType: 'image/png', version: 1 }] }], { vision: true, pdf: true });
+    return m?.parts;
+  };
+
+  it('is said to have been deleted, or changed, after the message it stands in: not that it was never stored', async () => {
+    expect(await said('gone')).toEqual([{ type: 'text', text: '[back.png was deleted after this, so it is no longer sent here.]' }]);
+    const f = await createFile(newFile({ id: 'changed', path: 'back.txt', origin: { kind: 'upload' }, text: 'x', by: 'user', conversationId: 'c' }), 'x');
+    expect(await said(f.id)).toEqual([{ type: 'text', text: '[back.png was changed after this, and the version from then is no longer kept, so it is no longer sent here.]' }]);
   });
 });

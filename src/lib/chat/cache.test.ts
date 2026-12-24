@@ -10,7 +10,7 @@ import '../../features';
 import { runAssistant } from './runner';
 import { planCompaction, summaryAsk } from './compact';
 import { containing, matching } from '../../test-fakes';
-import { createFile, makeFolder, newFile, setContent, storeBytes } from '../db/files';
+import { createFile, getFile, makeFolder, newFile, setContent, storeBytes } from '../db/files';
 import { resetCatalog } from '../db/catalog';
 import { db, type Conversation, type MessageRecord } from '../db/schema';
 import { providerConfigOf } from '../keys/accounts';
@@ -552,6 +552,20 @@ describe.each(KINDS)('every request %s is sent starts with the whole request bef
     await new Promise((r) => setTimeout(r, 5));
     await setContent(photo.id, new Blob([PNG, new Uint8Array([0])], { type: 'image/png' }), 'image/png', 'user');
     await chat.turn('I cropped it.', [{ text: 'Nice.' }]);
+    startsWithTheOneBefore(chat);
+  });
+
+  it('an image shown by read_file, then drawn over, then deleted', async () => {
+    const shown = await storeBytes({ id: id('f'), mime: 'image/png', origin: { kind: 'made' }, folder: 'notes/', name: 'cat.png', conversationId: conv.id }, new Blob([PNG], { type: 'image/png' }), false);
+    await refreshFiles();
+    const chat = chatOf(kind);
+    await chat.turn('Look at the cat.', [{ calls: [['read_file', { path: 'cat.png' }]] }, { text: 'A lovely cat.' }]);
+    expect(JSON.stringify(chat.sent.at(-1)?.body)).toContain(btoa(String.fromCharCode(...PNG)));
+    await new Promise((r) => setTimeout(r, 5));
+    await setContent(shown.id, new Blob([PNG, new Uint8Array([0])], { type: 'image/png' }), 'image/png', 'user');
+    await chat.turn('I drew over it.', [{ text: 'Nice.' }]);
+    await chat.turn('Delete it.', [{ calls: [['bash', { command: 'rm cat.png' }]] }, { text: 'Deleted.' }]);
+    expect(await getFile(shown.id)).toBeUndefined();
     startsWithTheOneBefore(chat);
   });
 

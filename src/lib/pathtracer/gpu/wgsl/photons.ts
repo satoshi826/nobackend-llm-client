@@ -1,5 +1,5 @@
 // The photons of the light's kernel (FEATURE_CAUSTICS) as the paths of the eye gather them
-import { FEATURE_DISPERSION } from '../../prepare.ts';
+import { FEATURE_AIMS, FEATURE_DISPERSION } from '../../prepare.ts';
 import { WAVELENGTHS } from '../../spectrum.ts';
 import { declared, EYE_GROUP } from './bindings.ts';
 import { has, plus } from './storage.ts';
@@ -20,7 +20,8 @@ export const PHOTON_WORDS = 9;
 export const PHOTON = {
   // Where it is (x, y, z)
   position: 0,
-  // The row of WAVELENGTHS + 1 it carries (0: all colours), with its links from bit 8 on
+  // The row of WAVELENGTHS + 1 it carries (0: all colours), with its links from bit 8 on and from bit 16 on the
+  // ball its path was aimed at
   carried: 3,
   // Its light (r, g, b)
   flux: 4,
@@ -80,7 +81,7 @@ fn fromOct(packed: u32) -> vec3f {
 // slot's photon for all of its slot's. A path carrying a wavelength (wave) takes only photons of the same one, or of
 // none; a path that has scattered 'bounce' times only photons whose links leave the whole path within maxBounces, as
 // the path's kernel would find it.
-fn gathered(pos: vec3f, shading: ptr<function, Shading>, wave: u32, bounce: u32) -> vec3f {
+fn gathered(pos: vec3f, shading: ptr<function, Shading>, wave: u32, bounce: u32, through: vec3f) -> vec3f {
   let r = params.radius;
   let here = vec3i(floor(pos / r));
   var sum = vec3f(0.0);
@@ -97,7 +98,7 @@ fn gathered(pos: vec3f, shading: ptr<function, Shading>, wave: u32, bounce: u32)
     let off = bitcast<vec3f>(vec3u(photons[${plus('at', PHOTON.position)}], photons[${plus('at', PHOTON.position + 1)}], photons[${plus('at', PHOTON.position + 2)}])) - pos;
     if (!(dot(off, off) < r * r) || abs(dot(fromOct(photons[${plus('at', PHOTON.normal)}]), (*shading).ng)) < ${GATHER_FACING}) { continue; }
     let carried = photons[${plus('at', PHOTON.carried)}] & 0xffu;
-    if (bounce + 1u + (photons[${plus('at', PHOTON.carried)}] >> 8u) > params.maxBounces) { continue; }
+    if (bounce + 1u + ((photons[${plus('at', PHOTON.carried)}] >> 8u) & 0xffu) > params.maxBounces) { continue; }
     var flux = bitcast<vec3f>(vec3u(photons[${plus('at', PHOTON.flux)}], photons[${plus('at', PHOTON.flux + 1)}], photons[${plus('at', PHOTON.flux + 2)}]));
     if (${has(FEATURE_DISPERSION)} && wave != 0u && carried != 0u) {
       // Both carry one, and the path has its weight already: a photon whose wavelength is within the span of the
@@ -111,7 +112,9 @@ fn gathered(pos: vec3f, shading: ptr<function, Shading>, wave: u32, bounce: u32)
     }
     let wi = fromOct(photons[${plus('at', PHOTON.toLight)}]);
     let bsdf = scatter(shading, wi);
-    sum += flux * bsdf.value * (f32(count) / max(abs(dot(wi, (*shading).ng)), 1e-4));
+    let found = flux * bsdf.value * (f32(count) / max(abs(dot(wi, (*shading).ng)), 1e-4));
+    sum += found;
+    if (${has(FEATURE_AIMS)}) { aimUsed(photons[${plus('at', PHOTON.carried)}] >> 16u, luminance(through * found) * params.gatherScale, rayKey ^ hash32(slot + 0x61696du)); }
   }
   return sum * params.gatherScale;
 }

@@ -2,6 +2,7 @@
 // what the functions pass each other behind their arguments
 import { NODE_FIELDS } from '../../bvh.ts';
 import { members, offsets } from '../../layout.ts';
+import { CAUSTIC_BALLS } from '../../prepare.ts';
 import { declared, SCENE_GROUP } from './bindings.ts';
 
 /**
@@ -35,11 +36,13 @@ const COUNTER_FIELDS = {
 } as const;
 /** The word each counter is at */
 export const COUNTERS = offsets(COUNTER_FIELDS);
+/** The word the balls' counts start at, behind the counters (PathBuffer.aims) */
+export const AIMS_WORD = COUNTERS.lineNext + 1;
 /**
  * Bytes of the counters; of what lasts from one step to the next (the groups' blocks too); and of all that is before
  * the paths (a step's two lines too)
  */
-export const COUNTER_BYTES = 36;
+export const COUNTER_BYTES = 36 + 2 * CAUSTIC_BALLS * 4;
 export const KEPT_HEADER_BYTES = COUNTER_BYTES + MAX_GROUPS * 4;
 export const PATH_HEADER_BYTES = Math.ceil((KEPT_HEADER_BYTES + 2 * MAX_GROUPS * GROUP * 4) / 16) * 16;
 /** A step's own among the counters, where they start (in bytes) and how many: the blocks handed out, its passes, and the idle ones at its end */
@@ -74,12 +77,16 @@ const PARAMS_FIELDS = {
   // Whether the step keeps its paths in a line (Pool.step): 1 or 0
   lined: 'u32',
   // Whether the camera may be within a solid (FEATURE_WITHIN): then each path looks for the one it starts in
-  submerged: 'u32'
+  submerged: 'u32',
+  // How many times its share of the directions each of the links' balls is aimed at, the first four and the rest,
+  // and whether what the picture gets through each is still counted (FEATURE_AIMS)
+  shares: 'vec4f', sharesRest: 'vec4f',
+  learns: 'u32'
 } as const;
 /** The word each field of the uniform block starts at */
 export const PARAMS = offsets(PARAMS_FIELDS);
 /** Bytes of the uniform block */
-export const PARAMS_BYTES = 128;
+export const PARAMS_BYTES = 176;
 
 // A feature a scene may not use stands behind this test. FEATURES is set when the pipeline is made, so what the test
 // guards is not in the compiled shader of a scene without the feature: unused code was measured to cost up to 3%.
@@ -197,6 +204,9 @@ fn carrying(status: u32, wave: u32) -> u32 { return status | (wave << 7u); }
 // memory does not grow with the image.
 struct PathBuffer {
   ${members(COUNTER_FIELDS)},
+  // For each of the links' balls (FEATURE_AIMS; AIMS): what the paths aimed at it brought the picture, then how many
+  // of the first round were
+  aims: array<atomic<u32>, ${2 * CAUSTIC_BALLS}>,
   // The block each group holds, plus one (0: none)
   blocks: array<u32, ${MAX_GROUPS}>,
   // The slots with work in a pass, in two lines of ${MAX_GROUPS * GROUP} that the passes use in turn (params.lined)

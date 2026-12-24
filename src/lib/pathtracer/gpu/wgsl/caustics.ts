@@ -1,6 +1,7 @@
 // Caustics: the links, and how the path's kernel and the light's share a path between them
 import { BALL, BALLS, HEADER, LIGHT_WORDS, MATERIAL, PUNCTUAL } from '../../layout.ts';
-import { CAUSTIC_ROUGHNESS, FEATURE_CAUSTICS, FEATURE_CAUSTIC_LAMPS, FEATURE_FOG, FEATURE_SCATTER, FEATURE_TRANSMISSION } from '../../prepare.ts';
+import { AIM_THIN, AIM_UNIT } from '../aims.ts';
+import { CAUSTIC_ROUGHNESS, FEATURE_AIMS, FEATURE_CAUSTICS, FEATURE_CAUSTIC_LAMPS, FEATURE_FOG, FEATURE_SCATTER, FEATURE_TRANSMISSION } from '../../prepare.ts';
 import { GATHERED } from './photons.ts';
 import { FOGGED, f32, has, plus, u32, vec3f, vec4f } from './storage.ts';
 
@@ -55,18 +56,37 @@ fn inCone(direction: vec3f, cone: vec4f) -> bool {
   return cone.w >= 2.0 || (dot(direction, cone.xyz) > 0.0 && dot(across, across) <= cone.w * (2.0 - cone.w));
 }
 
+// How many times its share of the directions a ball is aimed at (FEATURE_AIMS, gpu/aims.ts): 1 for each without it
+fn aimShare(ball: u32) -> f32 {
+  if (${has(FEATURE_AIMS)}) { return select(params.sharesRest[ball & 3u], params.shares[ball & 3u], ball < 4u); }
+  return 1.0;
+}
+
+// Counts what a path brought the picture through a ball (FEATURE_AIMS): 'light' is the luminance it adds to a
+// sample of a pixel. In units of AIM_UNIT over the picture's pixels, a part of a unit counting as one with the
+// chance it is of one ('noise': a number of the path's own); and one in ${AIM_THIN} of them is counted, as ${AIM_THIN}:
+// every thread adding to the same few words cost a quarter of a sample's time.
+fn aimUsed(ball: u32, light: f32, noise: u32) {
+  if (params.learns == 0u) { return; }
+  let drawn = hash32(noise);
+  if ((drawn & ${AIM_THIN - 1}u) != 0u) { return; }
+  let units = u32(min(light * ${AIM_UNIT * AIM_THIN}.0 / f32(params.width * params.height), 65536.0) + f32(drawn >> 8u) / 16777216.0);
+  if (units > 0u) { atomicAdd(&state.aims[ball], units); }
+}
+
 // The density over solid angle with which the light's kernel aims from a point in a direction (LIGHT, aimFrom): the
-// number of the balls' cones it is in over the sum of their solid angles
+// shares of the balls whose cones it is in over the sum of the cones' solid angles, each times its ball's share
 fn aimDensity(start: vec3f, direction: vec3f) -> f32 {
   let balls = linkBalls();
   var sum = 0.0;
-  var count = 0u;
+  var covered = 0.0;
   for (var i = 0u; i < balls.x; i++) {
     let cone = coneTo(start, ${vec4f('balls.y + i', BALL.centre)});
-    sum += cone.w;
-    count += u32(inCone(direction, cone));
+    let share = aimShare(i);
+    sum += cone.w * share;
+    if (inCone(direction, cone)) { covered += share; }
   }
-  return f32(count) / (2.0 * PI * sum);
+  return covered / (2.0 * PI * sum);
 }
 
 // The density with which the light's kernel leaves an emitting triangle at a point, towards a direction at 'cosine'
@@ -86,19 +106,21 @@ fn punctualDensity(at: vec3f, wi: vec3f, dist: f32) -> f32 {
 }
 
 // The density over the plane across the sun ('along': its direction) with which the light's kernel starts a path on
-// the line through a point (LIGHT): the number of the balls' discs the line passes through over their areas
+// the line through a point (LIGHT): the shares (aimShare) of the balls whose discs the line passes through over the
+// sum of the discs' areas, each times its ball's share
 fn sunDensity(at: vec3f, along: vec3f) -> f32 {
   let balls = linkBalls();
   var area = 0.0;
-  var count = 0u;
+  var covered = 0.0;
   for (var i = 0u; i < balls.x; i++) {
     let ball = ${vec4f('balls.y + i', BALL.centre)};
     let off = at - ball.xyz;
     let across = off - along * dot(off, along);
-    area += ball.w * ball.w;
-    count += u32(dot(across, across) <= ball.w * ball.w);
+    let share = aimShare(i);
+    area += ball.w * ball.w * share;
+    if (dot(across, across) <= ball.w * ball.w) { covered += share; }
   }
-  return f32(count) / (PI * area);
+  return covered / (PI * area);
 }
 
 // The density with which the light's kernel starts a path from the environment map's picture (SKY_LAMP_PEAK) on

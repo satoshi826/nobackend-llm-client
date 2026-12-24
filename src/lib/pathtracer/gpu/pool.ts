@@ -1,12 +1,13 @@
 // The eye's paths in a render: the image they add to, the pool of paths, what the kernels leave for each other, and
 // the passes over the pool as the schedule cuts them up. None of how the work is cut changes the image.
 import { put } from '../layout.ts';
+import { CAUSTIC_BALLS } from '../prepare.ts';
 import { at } from '../vec.ts';
 import { COPY_DST, MAP_MODE_READ, MAP_READ, readBuffer, storageBuffer, storageLimit } from './buffers.ts';
 import type { EyePipelines, Kernels } from './kernels.ts';
 import type { GpuScene } from './scene.ts';
 import { WORK_BYTES } from './wgsl/kernels.ts';
-import { BLOCK, COUNTER_BYTES, COUNTERS, GROUP, MAX_GROUPS, PARAMS, PATH_BYTES, PATH_HEADER_BYTES, STEP_OFFSET, STEP_WORDS } from './wgsl/storage.ts';
+import { AIMS_WORD, BLOCK, COUNTER_BYTES, COUNTERS, GROUP, MAX_GROUPS, PARAMS, PATH_BYTES, PATH_HEADER_BYTES, STEP_OFFSET, STEP_WORDS } from './wgsl/storage.ts';
 
 /**
  * The paths a render holds at once, without Schedule.poolPaths: 84 MB of paths and of what the kernels leave for
@@ -209,6 +210,11 @@ export class Pool {
       }
     }
     return dispatches;
+  }
+
+  /** What is counted for the links' balls (PathBuffer.aims), once the work given so far is done */
+  async aims(): Promise<Uint32Array> {
+    return (await this.readCounters()).subarray(AIMS_WORD, AIMS_WORD + 2 * CAUSTIC_BALLS);
   }
 
   /** The counters at the start of the paths' buffer, once the work given so far is done */

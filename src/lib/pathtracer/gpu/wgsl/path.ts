@@ -300,7 +300,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
   // a lamp through links is the photons' (gathered), and so is what the path finds from here through links only to a
   // lamp they cover.
   if (${has(FEATURE_CAUSTICS)} && !link && (share == ${GATHERING}u || share == ${GATHERED}u)) {
-    (*path).radiance += (*path).throughput * gathered(pos, &shading, waveOf((*path).status), bounce);
+    (*path).radiance += (*path).throughput * gathered(pos, &shading, waveOf((*path).status), bounce, (*path).throughput);
     share = ${GATHERED}u;
   }
 

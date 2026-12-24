@@ -1,7 +1,7 @@
 // The kernels on a device: what is made once for the device (the layouts, the shaders, the uniform block) and once
 // for each set of features (the pipelines), whatever the scene and the render.
 import { put } from '../layout.ts';
-import { ALL_FEATURES, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS } from '../prepare.ts';
+import { ALL_FEATURES, CAUSTIC_BALLS, FEATURE_AIMS, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS } from '../prepare.ts';
 import { cameraBasis, type Camera, type RenderOptions } from '../scene.ts';
 import { at } from '../vec.ts';
 import { COPY_DST, STORAGE, UNIFORM } from './buffers.ts';
@@ -38,7 +38,7 @@ export type EyePipelines = Record<'plan' | 'trace' | 'shade' | 'shadow', GPUComp
  * camera and the options add; and what the options compare with
  */
 export function builtFor(own: number, camera: Camera, options: RenderOptions): Built {
-  const caustics = FEATURE_CAUSTICS | FEATURE_CAUSTIC_LAMPS;
+  const caustics = FEATURE_CAUSTICS | FEATURE_CAUSTIC_LAMPS | FEATURE_AIMS;
   const features = options.features === 'all' ? ALL_FEATURES | (own & caustics) : own;
   return {
     features: options.caustics === false ? features & ~caustics : features,
@@ -61,6 +61,8 @@ export function paramsBlock({ attributes, solids }: Pick<GpuScene, 'attributes' 
     // Only a camera in the box around the solids (its lens too) can be within one
     submerged: solids?.every((edge, k) => (k < 3 ? at(camera.position, k) + (camera.lensRadius ?? 0) >= edge : at(camera.position, k - 3) - (camera.lensRadius ?? 0) <= edge)) ? 1 : 0
   });
+  // Each of the links' balls aimed at by its own share, until the light's kernel has counted (gpu/aims.ts)
+  new Float32Array(block).fill(1, PARAMS.shares, PARAMS.shares + CAUSTIC_BALLS);
   return block;
 }
 

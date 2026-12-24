@@ -35,6 +35,8 @@ export interface PreparedScene {
   links: [number, number, number, number][];
   /** Whether a render may choose to go on without the light's kernel (RenderOptions.caustics): CAUSTIC_TRIED_ANGLE */
   tried: boolean;
+  /** The box around the solids a path may be within (FEATURE_WITHIN): its least corner, then its greatest; none without */
+  solids?: number[];
 }
 
 /** The textures' pixels: `layers` images of width × height, r, g, b, a bytes, one after the other (at least one) */
@@ -55,11 +57,12 @@ export function prepareScene(scene: Scene): PreparedScene {
   const features = sceneFeatures(scene, geometry.instances, links);
   const tables = writeTables(scene, geometry, emitters, sky, links, features);
   const textures = texturePixels(scene.textures ?? []);
-  return { nodes: geometry.nodes, triangles: geometry.triangles, rest: geometry.rest, attributes: geometry.attributes, tables, textures, features, links: links.balls, tried: links.tried };
+  const solids = (features & FEATURE_WITHIN) !== 0 ? solidsBox(scene, geometry.asListed) : undefined;
+  return { nodes: geometry.nodes, triangles: geometry.triangles, rest: geometry.rest, attributes: geometry.attributes, tables, textures, features, links: links.balls, tried: links.tried, ...(solids ? { solids } : {}) };
 }
 
 // ---- The features: what a scene can use that costs shader code. The renderer leaves out what the scene does not
-// use. One bit each, here in the bits' order; 262144 and 8388608 are free. What a render adds by its camera and its
+// use. One bit each, here in the bits' order; 8388608 is free. What a render adds by its camera and its
 // options is not among them (gpu/wgsl/storage.ts RENDER).
 
 /** A material has a normal texture, a texture of roughness (with metallic or alone) or an emissive texture */
@@ -91,6 +94,11 @@ export const FEATURE_ANISOTROPY = 32768;
  */
 export const FEATURE_CAUSTICS = 65536;
 export const FEATURE_CAUSTIC_LAMPS = 131072;
+/**
+ * A solid takes from the light that crosses it (Material.attenuationColor) without scattering it: a path keeps which
+ * such solid it is within, so what lies in a liquid is seen through the liquid (gpu/wgsl/media.ts within)
+ */
+export const FEATURE_WITHIN = 262144;
 /** A material that emits is not there everywhere (an alpha cutoff, or partly there) */
 export const FEATURE_LIGHT_HOLES = 524288;
 /** A texture is read with the second set of uvs */
@@ -126,7 +134,28 @@ export const FEATURE_FOG = 1073741824;
 export const FEATURE_PANES = 2 ** 31;
 /** As a u32: FEATURE_PANES is the top bit, which JavaScript's bitwise operators give a minus sign */
 export const ALL_FEATURES =
-  (FEATURE_MAPS | FEATURE_SPECULAR | FEATURE_METAL | FEATURE_NORMALS | FEATURE_TRANSMISSION | FEATURE_ENVIRONMENT | FEATURE_PUNCTUAL | FEATURE_SIDES | FEATURE_TINT | FEATURE_COAT | FEATURE_AREA | FEATURE_SHEEN | FEATURE_BLEND | FEATURE_IRIDESCENCE | FEATURE_UV_TRANSFORM | FEATURE_ANISOTROPY | FEATURE_LIGHT_HOLES | FEATURE_UV2 | FEATURE_COLORS | FEATURE_LAYER_MAPS | FEATURE_BACKGROUND | FEATURE_SKY_TURN | FEATURE_COAT_NORMAL | FEATURE_DIFFUSE_TRANSMISSION | FEATURE_SCATTER | FEATURE_DISPERSION | FEATURE_FOG | FEATURE_PANES) >>> 0;
+  (FEATURE_MAPS | FEATURE_SPECULAR | FEATURE_METAL | FEATURE_NORMALS | FEATURE_TRANSMISSION | FEATURE_WITHIN | FEATURE_ENVIRONMENT | FEATURE_PUNCTUAL | FEATURE_SIDES | FEATURE_TINT | FEATURE_COAT | FEATURE_AREA | FEATURE_SHEEN | FEATURE_BLEND | FEATURE_IRIDESCENCE | FEATURE_UV_TRANSFORM | FEATURE_ANISOTROPY | FEATURE_LIGHT_HOLES | FEATURE_UV2 | FEATURE_COLORS | FEATURE_LAYER_MAPS | FEATURE_BACKGROUND | FEATURE_SKY_TURN | FEATURE_COAT_NORMAL | FEATURE_DIFFUSE_TRANSMISSION | FEATURE_SCATTER | FEATURE_DISPERSION | FEATURE_FOG | FEATURE_PANES) >>> 0;
+
+/** Whether a path keeps that it is within this material (FEATURE_WITHIN): clear glass with a body that takes from the light */
+const isSolid = (material: Material): boolean =>
+  (material.transmission ?? 0) > 0 && !thinOf(material) && scatterStrength(material) === 0 && Number.isFinite(material.attenuationDistance ?? Infinity) && (material.attenuationColor ?? [1, 1, 1]).some((c) => c < 1);
+
+/** The box around the triangles of such materials: only a camera in it can be within one (gpu/kernels.ts paramsBlock) */
+function solidsBox(scene: Scene, instances: Placed[]): number[] {
+  const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+  const solid = scene.materials.map(isSolid);
+  for (const instance of instances) {
+    for (const { corners } of worldTriangles(instance, solid)) {
+      for (const point of corners) {
+        point.forEach((v, k) => {
+          box[k] = Math.min(box[k] ?? 0, v);
+          box[3 + k] = Math.max(box[3 + k] ?? 0, v);
+        });
+      }
+    }
+  }
+  return box;
+}
 
 /** The FEATURE_ bits of what a scene uses */
 function sceneFeatures(scene: Scene, instances: Placed[], links: Links): number {
@@ -159,6 +188,7 @@ function materialFeatures(material: Material, textures: Texture[]): number {
   if (material.normalTexture !== undefined) features |= FEATURE_NORMALS;
   if (material.metallic > 0) features |= FEATURE_METAL;
   if ((material.transmission ?? 0) > 0) features |= FEATURE_TRANSMISSION;
+  if (isSolid(material)) features |= FEATURE_WITHIN;
   if (material.side || material.emitsBothWays) features |= FEATURE_SIDES;
   if (material.specularColor || material.specularColorTexture !== undefined || (material.ior ?? 1.5) !== 1.5) features |= FEATURE_TINT;
   if ((material.clearcoat ?? 0) > 0) features |= FEATURE_COAT;

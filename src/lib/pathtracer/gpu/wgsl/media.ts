@@ -1,6 +1,6 @@
 // Fog, and solids that scatter inside
-import { FOG, HEADER, INSTANCE, MATERIAL, TRIANGLE, TRIANGLE_WORDS } from '../../layout.ts';
-import { FEATURE_TRANSMISSION } from '../../prepare.ts';
+import { FOG, HEADER, INSTANCE, MATERIAL, MATERIAL_WORDS, TRIANGLE, TRIANGLE_WORDS } from '../../layout.ts';
+import { FEATURE_TRANSMISSION, FEATURE_WITHIN } from '../../prepare.ts';
 import { f32, has, u32, vec3f, vec4f } from './storage.ts';
 
 /**
@@ -48,6 +48,58 @@ fn insideGlass(hit: Hit, direction: vec3f) -> bool {
   let face = cross(toWorld * (${vec3f('tb', TRIANGLE.corners[1], 'triangles')} - a), toWorld * (${vec3f('tb', TRIANGLE.corners[2], 'triangles')} - a));
   let material = materialAt(ib, hit.triangle);
   return ${f32('material', MATERIAL.transmission)} > 0.0 && ${u32('material', MATERIAL.thin)} == 0u && dot(face, direction) > 0.0;
+}
+
+// ---- within a solid that takes from light (FEATURE_WITHIN)
+//
+// A path keeps which solid it is within, as a number (the solid's material's + 1; 0: none known), from where it goes
+// into the solid until it comes out: whatever it meets on the way, the solid has taken from its light by the way's
+// length. A camera in a solid starts within it. Where a path knows none (it came out of a solid that lay in another,
+// or its solid's material is past the 254 a number holds), the glass whose back it meets has taken from it, as
+// without the feature. The number rides in the path's instance, above the 24 bits that leaves the instance.
+
+fn leaving(instance: u32) -> u32 {
+  if (!(${has(FEATURE_WITHIN)})) { return instance; }
+  let low = instance & 0xffffffu;
+  return select(low, low | 0xff000000u, low >= 0xfffffeu);
+}
+fn within(instance: u32) -> u32 { return select(0u, instance >> 24u, ${has(FEATURE_WITHIN)}); }
+fn leavingWithin(instance: u32, solid: u32) -> u32 { return select(instance, (instance & 0xffffffu) | (solid << 24u), ${has(FEATURE_WITHIN)}); }
+
+// The number of the solid a material is of (its record at 'material'): 0 where it lets no light in, is a thin wall,
+// takes nothing or scatters inside (FEATURE_SCATTER has its own way)
+fn solidOf(material: u32) -> u32 {
+  let sigma = ${vec3f('material', MATERIAL.attenuation)};
+  let number = ((material << 2u) - tableWord(${HEADER.materials}u)) / ${MATERIAL_WORDS}u;
+  if (!(${f32('material', MATERIAL.transmission)} > 0.0) || ${u32('material', MATERIAL.thin)} != 0u || !(max(sigma.x, max(sigma.y, sigma.z)) > 0.0) || ${f32('material', MATERIAL.scatterStrength)} > 0.0 || number >= 254u) { return 0u; }
+  return number + 1u;
+}
+
+// The solid a path is within after it went through a surface that is not a thin wall, of that material: into the
+// surface's solid from its front; from its back, out of that solid, or still within another that reaches into it
+fn across(solid: u32, material: u32, front: bool) -> u32 {
+  let entered = solidOf(material);
+  return select(select(solid, 0u, entered == solid), entered, front);
+}
+
+// What a solid leaves of light over a way of that length within it (Beer's law)
+fn leftWithin(solid: u32, far: f32) -> vec3f {
+  let material = (tableWord(${HEADER.materials}u) + (solid - 1u) * ${MATERIAL_WORDS}u) >> 2u;
+  return exp(-${vec3f('material', MATERIAL.attenuation)} * far);
+}
+
+// The solid a point is in: the one whose surface is above it, seen from inside
+fn solidAround(at: vec3f) -> u32 {
+  let up = vec3f(0.0, 1.0, 0.0);
+  let hit = closest(at, up, INF, NONE, NONE);
+  if (hit.instance == NONE) { return 0u; }
+  let ib = instanceAt(hit.instance);
+  let tb = hit.triangle * ${TRIANGLE_WORDS / 4}u;
+  let toWorld = transpose(mat3x3f(${vec4f('ib', INSTANCE.toWorld[0])}.xyz, ${vec4f('ib', INSTANCE.toWorld[1])}.xyz, ${vec4f('ib', INSTANCE.toWorld[2])}.xyz));
+  let a = ${vec3f('tb', TRIANGLE.corners[0], 'triangles')};
+  let face = cross(toWorld * (${vec3f('tb', TRIANGLE.corners[1], 'triangles')} - a), toWorld * (${vec3f('tb', TRIANGLE.corners[2], 'triangles')} - a));
+  if (!(dot(face, up) > 0.0)) { return 0u; }
+  return solidOf(materialAt(ib, hit.triangle));
 }
 
 // ---- inside solids that scatter (FEATURE_SCATTER)

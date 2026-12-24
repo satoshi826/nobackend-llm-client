@@ -1,6 +1,6 @@
 // A path, one segment further
 import { BALLS, EMITTER, FOG, HEADER, LIGHT_WORDS, MATERIAL } from '../../layout.ts';
-import { FEATURE_AREA, FEATURE_BACKGROUND, FEATURE_CAUSTICS, FEATURE_CAUSTIC_LAMPS, FEATURE_COAT, FEATURE_DIFFUSE_TRANSMISSION, FEATURE_DISPERSION, FEATURE_ENVIRONMENT, FEATURE_FOG, FEATURE_PANES, FEATURE_PUNCTUAL, FEATURE_SCATTER, FEATURE_SIDES, FEATURE_TRANSMISSION } from '../../prepare.ts';
+import { FEATURE_WITHIN, FEATURE_AREA, FEATURE_BACKGROUND, FEATURE_CAUSTICS, FEATURE_CAUSTIC_LAMPS, FEATURE_COAT, FEATURE_DIFFUSE_TRANSMISSION, FEATURE_DISPERSION, FEATURE_ENVIRONMENT, FEATURE_FOG, FEATURE_PANES, FEATURE_PUNCTUAL, FEATURE_SCATTER, FEATURE_SIDES, FEATURE_TRANSMISSION } from '../../prepare.ts';
 import { WAVELENGTHS } from '../../spectrum.ts';
 import * as rng from '../../rng.ts';
 import { MEDIUM_EVENTS } from './media.ts';
@@ -18,6 +18,8 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
   let origin = (*path).origin;
   let direction = (*path).direction;
   let bounce = scatterings((*path).status);
+  // The solid the path is within (FEATURE_WITHIN)
+  let solid = within((*path).instance);
   var share = shareOf((*path).status);
   if (${has(FEATURE_CAUSTICS)} && bounce == 0u && params.alone != 0u) { share = ALONE; }
   var link = false;
@@ -34,7 +36,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
   if (${has(FEATURE_FOG)}) {
     let f = tableWord(${HEADER.fog}u) >> 2u;
     let span = fogSpan(f, origin, direction);
-    if (span.x < min(span.y, hit.t) && !insideGlass(hit, direction)) {
+    if (span.x < min(span.y, hit.t) && solid == 0u && !insideGlass(hit, direction)) {
       let meet = span.x - log(1.0 - independent(hash32(key ^ 0x666f6721u), index, bounce)) / ${f32('f', FOG.density)};
       if (meet < min(span.y, hit.t)) {
         reach = meet;
@@ -48,7 +50,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
   if (${has(FEATURE_AREA)} && (*path).lastPdf >= 0.0) {
     // Beyond a pane the path crossed: those before it were found then
     var start = 0.0;
-    if (${has(FEATURE_PANES)} && (*path).instance == PANE) { start = bitcast<f32>((*path).triangle); }
+    if (${has(FEATURE_PANES)} && leaving((*path).instance) == PANE) { start = bitcast<f32>((*path).triangle); }
     let first = (tableWord(${HEADER.lights}u) >> 2u) + (tableWord(${HEADER.lightCount}u) - 2u * tableWord(${HEADER.areaCount}u)) * ${LIGHT_WORDS / 4}u;
     for (var i = 0u; i < 2u * tableWord(${HEADER.areaCount}u); i++) {
       let lb = first + i * ${LIGHT_WORDS / 4}u;
@@ -75,7 +77,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
   // A segment that passed a surface with one side: what the path finds from here on is its own alone (FOGGED where
   // the fog has scattered the path: it was so already, or this segment leaves the fog)
   if (${has(FEATURE_CAUSTICS)} && ${has(FEATURE_SIDES)} && sideAt < reach) {
-    share = select(ALONE, FOGGED, ${has(FEATURE_FOG)} && (share == FOGGED || ((*path).instance == NONE && (*path).lastPdf >= 0.0)));
+    share = select(ALONE, FOGGED, ${has(FEATURE_FOG)} && (share == FOGGED || (leaving((*path).instance) == NONE && (*path).lastPdf >= 0.0)));
     (*path).status = sharing((*path).status, share);
   }
   lampOwns = vec2f(1.0);
@@ -96,7 +98,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
     let phase = 0.25 / PI;
     let dim = ${rng.DIM_BOUNCE}u + bounce * ${rng.DIMS_PER_BOUNCE}u;
     (*path).origin = pos;
-    (*path).instance = NONE;
+    (*path).instance = leavingWithin(NONE, solid);
     (*path).triangle = NONE;
     var u = random(key, index, dim + ${rng.DIM_LIGHT}u);
     if (${has(FEATURE_ENVIRONMENT)} && u < skyShare) {
@@ -161,6 +163,12 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
   }
   let sp = surfaceAt(hit, direction);
   let ng = sp.ng;
+  if (solid != 0u) {
+    // Beyond a pane the path crossed: up to it was taken then
+    var already = 0.0;
+    if (${has(FEATURE_PANES)} && leaving((*path).instance) == PANE) { already = bitcast<f32>((*path).triangle); }
+    (*path).throughput *= leftWithin(solid, hit.t - already);
+  }
   // A segment that ends on the back of a solid that scatters inside ran inside it (FEATURE_SCATTER): the path may
   // scatter on the way instead of meeting the surface. Light is not looked for where it scatters (the solid's own
   // surface would hide it); the surface finds it where the path meets it from inside.
@@ -201,7 +209,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
         (*path).throughput = weight / survive;
         (*path).origin = origin + direction * far;
         (*path).direction = phaseSample(direction, g, independent(mkey, index, first + 2u), independent(mkey, index, first + 3u));
-        (*path).instance = NONE;
+        (*path).instance = leavingWithin(NONE, solid);
         (*path).triangle = NONE;
         (*path).lastPdf = -3.0 - f32(events);
         // Not a surface: the count of those stays (at least 1, since 0 is a path not started); not a link, and no
@@ -236,7 +244,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
     glass = glassOf(sp);
     ior = ${f32('sp.material', MATERIAL.ior)};
     thin = ${u32('sp.material', MATERIAL.thin)} != 0u;
-    if (glass.w > 0.0 && !thin && !sp.front && !scattering) { (*path).throughput *= exp(-glass.xyz * hit.t); }
+    if (glass.w > 0.0 && !thin && !sp.front && !scattering && solid == 0u) { (*path).throughput *= exp(-glass.xyz * hit.t); }
   }
   // A pane (FEATURE_PANES): the path crosses it as though it were not there, with the chance it lets light through,
   // and goes on from where it came, beyond it (nearest); else it meets only what the pane reflects. A status of 0 would
@@ -247,7 +255,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
     let chance = paneThrough(sp.material, vec3f(1.0), cosine).x;
     if (independent(hash32(key ^ hash32(hit.triangle + hit.instance * 0x9e3779b9u)), index, bounce) < chance) {
       (*path).throughput *= paneThrough(sp.material, sp.base, cosine) / chance;
-      (*path).instance = PANE;
+      (*path).instance = leavingWithin(PANE, solid);
       (*path).triangle = bitcast<u32>(hit.t);
       if (bounce == 0u) { (*path).status = seeingBackground((*path).status); }
       return true;
@@ -281,7 +289,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
   let dim = ${rng.DIM_BOUNCE}u + bounce * ${rng.DIMS_PER_BOUNCE}u;
   // Where the path is now, whether it goes on or not: the ways to a light start here too
   (*path).origin = pos;
-  (*path).instance = hit.instance;
+  (*path).instance = leavingWithin(hit.instance, solid);
   (*path).triangle = hit.triangle;
   // Whether light from the far side of the surface counts: glass lets it through, and so may the diffuse part
   var farSide = ${has(FEATURE_TRANSMISSION)} && glass.w > 0.0;
@@ -390,6 +398,13 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
     }
   }
 
+  // A lamp on this side, within the same solid: the solid takes from its light on the way here
+  if (solid != 0u) {
+    for (var way = 0u; way < 2u; way++) {
+      if ((*lamps)[way].dist < INF && dot((*lamps)[way].wi, ng) > 0.0) { (*lamps)[way].brings *= leftWithin(solid, (*lamps)[way].dist); }
+    }
+  }
+
   // The path goes on its way
   if (!(on.bsdf.pdf > 0.0)) { return false; }
   (*path).throughput *= on.bsdf.value / on.bsdf.pdf;
@@ -409,6 +424,7 @@ fn advance(path: ptr<function, Path>, key: u32, index: u32, hit: Hit, lamps: ptr
     if (!(random(key, index, dim + ${rng.DIM_ROULETTE}u) < survive)) { return false; }
     (*path).throughput = t / survive;
   }
+  if (${has(FEATURE_WITHIN)} && on.local.z < 0.0 && ${u32('sp.material', MATERIAL.thin)} == 0u) { (*path).instance = leavingWithin(hit.instance, across(solid, sp.material, sp.front)); }
   (*path).direction = on.wi;
   (*path).lastPdf = on.bsdf.pdf;
   return true;
@@ -426,8 +442,8 @@ fn lit(path: ptr<function, Path>, lamps: array<Shadow, 2>) {
     if (${has(FEATURE_FOG)}) { brings *= fogThrough((*path).origin, lamp.wi, lamp.dist); }
     var open = vec3f(1.0);
     if (${has(FEATURE_PANES)}) {
-      open = through((*path).origin, lamp.wi, lamp.dist, (*path).instance, (*path).triangle);
-    } else if (occluded((*path).origin, lamp.wi, lamp.dist, (*path).instance, (*path).triangle)) {
+      open = through((*path).origin, lamp.wi, lamp.dist, leaving((*path).instance), (*path).triangle);
+    } else if (occluded((*path).origin, lamp.wi, lamp.dist, leaving((*path).instance), (*path).triangle)) {
       open = vec3f(0.0);
     }
     if (${has(FEATURE_CAUSTICS)} && ${has(FEATURE_SIDES)} && !(sideAt < lamp.dist)) { brings *= lampOwns[way]; }

@@ -193,7 +193,7 @@ export class Renderer {
     }
     const current = this.current;
     const { pool } = current;
-    const block = paramsBlock(current.scene.attributes, camera, options);
+    const block = paramsBlock(current.scene, camera, options);
     const words = new Uint32Array(block);
 
     const result: RenderResult = { done: false, passes: 0, dispatches: 0, dropped: pool.dropped, cutoff: pool.cutoff, ...(current.choice ? { cache: current.choice } : {}), ...(current.caustics ? { caustics: current.caustics } : {}) };
@@ -369,7 +369,7 @@ export class Renderer {
     // The layout's path buffer: the guides keep no paths, only its counters
     const paths = storageBuffer(device, 'the counters', PATH_HEADER_BYTES + PATH_BYTES);
     const bindings = kernels.sceneBindings(uploaded, paths, out);
-    await kernels.inSlices(pipeline, [bindings], paramsBlock(uploaded.attributes, camera, { ...options, samples }), pixels, this.pace.slicePaths);
+    await kernels.inSlices(pipeline, [bindings], paramsBlock(uploaded, camera, { ...options, samples }), pixels, this.pace.slicePaths);
     const both = new Float32Array(await readBuffer(device, out));
     out.destroy();
     paths.destroy();
@@ -388,7 +388,7 @@ export class Renderer {
     const pipeline = await kernels.surfaces({ ...built, features: built.features & ~(FEATURE_CAUSTICS | FEATURE_CAUSTIC_LAMPS), render: built.render & ~(RENDER.cache | RENDER.lens) });
     const out = storageBuffer(device, 'the surfaces', pixels * 16);
     const paths = storageBuffer(device, 'the counters', PATH_HEADER_BYTES + PATH_BYTES);
-    await kernels.inSlices(pipeline, [kernels.sceneBindings(uploaded, paths, out), kernels.restBindings(uploaded)], paramsBlock(uploaded.attributes, camera, options), pixels, this.pace.slicePaths);
+    await kernels.inSlices(pipeline, [kernels.sceneBindings(uploaded, paths, out), kernels.restBindings(uploaded)], paramsBlock(uploaded, camera, options), pixels, this.pace.slicePaths);
     paths.destroy();
     return out;
   }

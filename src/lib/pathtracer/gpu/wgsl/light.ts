@@ -1,5 +1,5 @@
 import { BALL, BALLS, EMITTER, FOG, HEADER, LIGHT_WORDS, MATERIAL, PUNCTUAL } from '../../layout.ts';
-import { CAUSTIC_BALLS, FEATURE_CAUSTIC_LAMPS, FEATURE_DISPERSION, FEATURE_ENVIRONMENT, FEATURE_FOG, FEATURE_PANES, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_TRANSMISSION } from '../../prepare.ts';
+import { CAUSTIC_BALLS, FEATURE_CAUSTIC_LAMPS, FEATURE_DISPERSION, FEATURE_ENVIRONMENT, FEATURE_FOG, FEATURE_PANES, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_TRANSMISSION, FEATURE_WITHIN } from '../../prepare.ts';
 import { WAVELENGTHS } from '../../spectrum.ts';
 import { declared, LIGHT_GROUP } from './bindings.ts';
 import { GATHER_SLOTS, PHOTON, PHOTON_WORDS, SLOT, SLOT_WORDS } from './photons.ts';
@@ -351,6 +351,8 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
 
   var skipInstance = NONE;
   var skipTriangle = NONE;
+  // The solid the path is within (FEATURE_WITHIN): none at a lamp
+  var solid = 0u;
   let film = 4.0 * length(params.camRight) * length(params.camUp);
   let start = origin;
   // Whether a ray of the path passed a surface with one side (sideAt): then the path is not in the picture
@@ -401,7 +403,7 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
         if (${has(FEATURE_SIDES)}) { sided = sided || sideAt < hit.t; }
       }
     }
-    if (${has(FEATURE_FOG)} && meet < gone + hit.t && !insideGlass(hit, direction)) {
+    if (${has(FEATURE_FOG)} && meet < gone + hit.t && solid == 0u && !insideGlass(hit, direction)) {
       // A scattering in the fog: a rough surface that sends light every way alike (1 / 4π for each unit of solid
       // angle) and passes on the fog's colour. Not where a surface with one side was passed before it, and a lamp's
       // light that scatters before any link is the path's kernel's alone.
@@ -446,7 +448,11 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
     let toLight = -direction;
     let met = surfaceMet(hit, direction);
     var a = met.shading;
-    if (met.glass.w > 0.0 && !met.thin && !met.front) { beta *= exp(-met.glass.xyz * hit.t); }
+    if (solid != 0u) {
+      beta *= leftWithin(solid, hit.t);
+    } else if (met.glass.w > 0.0 && !met.thin && !met.front) {
+      beta *= exp(-met.glass.xyz * hit.t);
+    }
     let cosIn = max(abs(dot(toLight, a.ng)), 1e-4);
     if (links == 0u && point) {
       // As punctualAt has a point's light: none past its range, and no brighter than at 10 cm
@@ -471,6 +477,8 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
             let weight = causticWeight(eyeBits(pos, bsdf.pdf), density);
             var value = beta * bsdf.value * (abs(dot(way.we, c.ng)) * weight / (cosIn * way.dist * way.dist * way.cosine * way.cosine * way.cosine * film));
             value *= open;
+            // An eye on the side the light came to, within the same solid
+            if (solid != 0u && dot(way.we, a.ng) * dot(toLight, a.ng) > 0.0) { value *= leftWithin(solid, way.dist); }
             if (${has(FEATURE_FOG)}) { value *= fogThrough(pos, way.we, way.dist); }
             if (finite(value)) { splat(way.pixel, value, rayKey ^ 0x51ed27u); }
           }
@@ -509,6 +517,10 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
       let keep = clamp(max(beta.x, max(beta.y, beta.z)) / before, 0.05, 1.0);
       if (!(random(sequence, sample, dim + 3u) < keep)) { break; }
       beta /= keep;
+    }
+    if (${has(FEATURE_WITHIN)} && dot(wi, a.ng) * dot(toLight, a.ng) < 0.0) {
+      let material = materialAt(instanceAt(hit.instance), hit.triangle);
+      if (${u32('material', MATERIAL.thin)} == 0u) { solid = across(solid, material, met.front); }
     }
     origin = pos;
     direction = wi;

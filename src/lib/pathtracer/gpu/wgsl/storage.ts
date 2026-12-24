@@ -72,7 +72,9 @@ const PARAMS_FIELDS = {
   // what such a path finds, and it gathers no photons
   alone: 'u32',
   // Whether the step keeps its paths in a line (Pool.step): 1 or 0
-  lined: 'u32'
+  lined: 'u32',
+  // Whether the camera may be within a solid (FEATURE_WITHIN): then each path looks for the one it starts in
+  submerged: 'u32'
 } as const;
 /** The word each field of the uniform block starts at */
 export const PARAMS = offsets(PARAMS_FIELDS);
@@ -164,6 +166,8 @@ struct Shadow {
 //                  GATHERED (photons.ts); or ALONE, what the path finds from here on is the path's kernel's alone;
 //                  or FOGGED, the same of a path the fog has scattered
 //   bit 31         whether the surface the path is leaving is a link (leftLink)
+// instance, triangle: the triangle the path is leaving (NONE: none; PANE). With FEATURE_WITHIN the instance has 24
+// bits (leaving), and above them is the solid the path is within (media.ts within).
 // lastPdf: the density with which the direction was picked, which a lamp's light found along it is weighed against.
 // Below 0 nothing is weighed against it: -1 a camera's ray, -2 - n after n scatterings in a row inside a solid.
 struct Path {

@@ -61,7 +61,6 @@ export function runBmeshOp(s: Session, op: string, kw: Record<string, unknown>):
   const args = new OpArgs(`bmesh.ops.${op}`, kw, s);
   const out = fn(s, bm, args);
   args.done();
-  bm.lookup.clear();
   bm.index();
   bm.normalUpdate();
   return out;

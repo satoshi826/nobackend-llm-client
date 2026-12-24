@@ -1,4 +1,5 @@
 """bmesh.types: the layers of a bmesh, bm.verts.layers and so on, and what an element has in them"""
+from array import array
 from operator import index
 
 from _bpy_elements import _Element, _Quick
@@ -29,7 +30,13 @@ def read(elem, layer):
     got = call("call", elem._r, "layer_get", [kind, layer.name], {})
     if kind in ("float", "int", "bool"):
         return {"float": float, "int": int, "bool": bool}[kind](got[0])
-    return Vector._new(got, lambda v: write(elem, layer, v))
+
+    def place(v=None):
+        if v is None:
+            return array("f", call("call", elem._r, "layer_get", [kind, layer.name], {}))
+        write(elem, layer, v)
+
+    return Vector._new(got, place)
 
 
 def write(elem, layer, value):
@@ -138,7 +145,12 @@ class BMVertSkin:
 
     @property
     def radius(self):
-        return Vector._new(self._get()[0], lambda v: self._set([*v], self._get()[1]))
+        def place(v=None):
+            if v is None:
+                return array("f", self._get()[0])
+            self._set([*v], self._get()[1])
+
+        return Vector._new(place(), place)
 
     @radius.setter
     def radius(self, value):

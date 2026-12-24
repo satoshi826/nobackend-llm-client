@@ -9,7 +9,7 @@ import { giveNormals } from '../normals';
 import { missing } from '../rna';
 import { BpyError, copyInto, cut, Material, numbered, unsupported, type Mesh } from '../scene';
 import type { ShapeKey } from '../shapes';
-import { ASSIGN, bool, decimal, enumOf, floats, int, mathValue, matrix, num, pyType, refOf, sequence, str, vec3 } from '../values';
+import { ASSIGN, bool, decimal, enumOf, floats, int, matrix, num, pyType, refOf, sequence, str, vec3 } from '../values';
 import { deleteKeys, insertKeys } from './animation';
 import { attributeList, attributeName, colorAttributes, removeUv } from './attribute';
 import { materials } from './material';
@@ -125,14 +125,14 @@ function indices(v: unknown, fn: string): number[] {
 
 const edgeVerts = (o: Mesh, p: Place): number[] => [at(o.data.edges, p.i * 2), at(o.data.edges, p.i * 2 + 1)];
 
-const vertexNormal: Prop<Mesh> = { get: (o, p) => mathValue('Vector', (p.s.vertexNormal(o.data, p.i) ?? [0, 0, 0]).map(f32)) };
-const cornerNormal: Prop<Mesh> = { get: (o, p) => mathValue('Vector', (p.s.workedOut(o.data, 'cornerNormals')[p.i] ?? [0, 0, 0]).map(f32)) };
+const vertexNormal: Prop<Mesh> = { get: (o, p) => p.bound('Vector', (p.s.vertexNormal(o.data, p.i) ?? [0, 0, 0]).map(f32)) };
+const cornerNormal: Prop<Mesh> = { get: (o, p) => p.bound('Vector', (p.s.workedOut(o.data, 'cornerNormals')[p.i] ?? [0, 0, 0]).map(f32)) };
 /** A face's normal, up for one without area */
 const normalOf = (me: MeshData, f: number): Vec3 => {
   const n = me.faceNormal(f).map(f32);
   return n.some(Boolean) ? [at(n, 0), at(n, 1), at(n, 2)] : [0, 0, 1];
 };
-const faceNormal: Prop<Mesh> = { get: (o, p) => mathValue('Vector', normalOf(o.data, p.i)) };
+const faceNormal: Prop<Mesh> = { get: (o, p) => p.bound('Vector', normalOf(o.data, p.i)) };
 
 const triangleFace = (o: Mesh, p: Place): number => at(p.s.workedOut(o.data, 'triangles')[p.i] ?? [], 0);
 const triangleLoops = (o: Mesh, p: Place): number[] => (p.s.workedOut(o.data, 'triangles')[p.i] ?? []).slice(1);
@@ -151,39 +151,55 @@ function selected(kind: 'vert' | 'edge' | 'face'): Prop<Mesh> {
   };
 }
 
-type Column = (me: MeshData, s: Session) => number[] | boolean[] | Row;
+type Column = (me: MeshData, s: Session) => Row;
 const faces = (me: MeshData): number[] => Array.from({ length: me.faceCount }, (_, f) => f);
-const worked =
-  (kind: Parameters<Session['workedOut']>[1], from = 0): Column =>
+const counting = (n: number): Int32Array => Int32Array.from({ length: n }, (_, i) => i);
+/** What is worked out for each element, one after the other */
+const row = (list: number[][], width: number): Float32Array => {
+  const out = new Float32Array(list.length * width);
+  list.forEach((v, i) => out.set(v, i * width));
+  return out;
+};
+const normals =
+  (kind: 'vertexNormals' | 'cornerNormals' | 'faceNormals'): Column =>
   (me, s) =>
-    s.workedOut(me, kind).flatMap((v) => v.slice(from)).map(f32);
-const faceNormals: Column = (me) => faces(me).flatMap((f) => normalOf(me, f));
+    row(s.workedOut(me, kind), 3);
+/** One number, or three, of each triangle: the face, then three corners */
+const ofTriangles =
+  (take: (t: number[], me: MeshData) => number | number[]): Column =>
+  (me, s) =>
+    Int32Array.from(s.workedOut(me, 'triangles').flatMap((t) => take(t, me)));
 /** What foreach_get reaches of a mesh, and foreach_set */
 const COLUMNS = {
-  vertices: { index: (me) => Array.from({ length: me.vertCount }, (_, i) => i), normal: worked('vertexNormals'), co: (me) => me.co },
-  edges: { index: (me) => Array.from(me.sharpEdge, (_, i) => i), vertices: (me) => me.edges, use_edge_sharp: (me) => Array.from(me.sharpEdge, Boolean) },
+  vertices: { index: (me) => counting(me.vertCount), normal: normals('vertexNormals'), co: (me) => me.co },
+  edges: { index: (me) => counting(me.sharpEdge.length), vertices: (me) => me.edges, use_edge_sharp: (me) => me.sharpEdge },
   polygons: {
-    index: faces,
-    normal: faceNormals,
-    center: (me) => faces(me).flatMap((f) => me.faceCenter(f)).map(f32),
-    area: (me) => faces(me).map((f) => f32(polygonArea(me.facePoints(f)))),
-    use_smooth: (me) => Array.from(me.sharpFace, (x) => !x),
+    index: (me) => counting(me.faceCount),
+    normal: (me) => row(faces(me).map((f) => normalOf(me, f)), 3),
+    center: (me) => row(faces(me).map((f) => me.faceCenter(f)), 3),
+    area: (me) => Float32Array.from(faces(me), (f) => polygonArea(me.facePoints(f))),
+    use_smooth: (me) => me.sharpFace.map((x) => 1 - x),
     material_index: (me) => me.materialIndex,
     loop_start: (me) => me.loopStart,
     loop_total: (me) => me.loopTotal,
     vertices: (me) => me.loopVert
   },
-  loops: { vertex_index: (me) => me.loopVert, edge_index: worked('cornerEdges'), normal: worked('cornerNormals') },
+  loops: { vertex_index: (me) => me.loopVert, edge_index: (me, s) => Int32Array.from(s.workedOut(me, 'cornerEdges').flat()), normal: normals('cornerNormals') },
   loop_triangles: {
-    loops: worked('triangles', 1),
-    vertices: (me, s) => s.workedOut(me, 'triangles').flatMap((t) => t.slice(1).map((l) => at(me.loopVert, l))),
-    polygon_index: (me, s) => s.workedOut(me, 'triangles').map((t) => at(t, 0)),
-    material_index: (me, s) => s.workedOut(me, 'triangles').map((t) => at(me.materialIndex, at(t, 0)))
+    loops: ofTriangles((t) => t.slice(1)),
+    vertices: ofTriangles((t, me) => t.slice(1).map((l) => at(me.loopVert, l))),
+    polygon_index: ofTriangles((t) => at(t, 0)),
+    material_index: ofTriangles((t, me) => at(me.materialIndex, at(t, 0)))
   },
-  vertex_normals: { vector: worked('vertexNormals') },
-  corner_normals: { vector: worked('cornerNormals') },
-  polygon_normals: { vector: worked('faceNormals') }
+  vertex_normals: { vector: normals('vertexNormals') },
+  corner_normals: { vector: normals('cornerNormals') },
+  polygon_normals: { vector: normals('faceNormals') }
 } satisfies Record<string, Record<string, Column>>;
+/** An attribute of all elements of a kind, for foreach_get */
+export const meshColumn = (me: MeshData, kind: string, attr: string, s: Session): Row | undefined => {
+  const kinds: Record<string, Record<string, Column | undefined> | undefined> = COLUMNS;
+  return kinds[kind]?.[attr]?.(me, s);
+};
 const SETTABLE: Partial<Record<keyof typeof COLUMNS, string[]>> = { vertices: ['co'], edges: ['vertices', 'use_edge_sharp'], polygons: ['use_smooth', 'material_index'], loops: ['vertex_index'] };
 
 /** Mesh.from_pydata, as Blender's Python does it: vertices, edges, faces, then the edges the faces need */
@@ -516,7 +532,7 @@ export const meshStructs = {
       },
       normal: faceNormal,
       edge_keys: { get: (o, p) => o.data.faceVerts(p.i).map((v, i, vs) => [v, at(vs, (i + 1) % vs.length)].sort((a, b) => a - b)) },
-      center: { get: (o, p) => mathValue('Vector', o.data.faceCenter(p.i).map(f32)) },
+      center: { get: (o, p) => p.bound('Vector', o.data.faceCenter(p.i).map(f32)) },
       area: { get: (o, p) => f32(polygonArea(o.data.facePoints(p.i))) },
       select: selected('face'),
       hide: onlyAs('hide', false, 'Delete the elements instead (bmesh.ops.delete).')
@@ -537,18 +553,18 @@ export const meshStructs = {
 
   MeshVertexNormal: { type: () => 'MeshNormalValue', props: { vector: vertexNormal } } satisfies Struct<Mesh>,
   MeshCornerNormal: { type: () => 'MeshNormalValue', props: { vector: cornerNormal } } satisfies Struct<Mesh>,
-  MeshPolygonNormal: { type: () => 'MeshNormalValue', props: { vector: { get: (o, p) => mathValue('Vector', p.s.workedOut(o.data, 'faceNormals')[p.i] ?? [0, 0, 1]) } } } satisfies Struct<Mesh>,
+  MeshPolygonNormal: { type: () => 'MeshNormalValue', props: { vector: { get: (o, p) => p.bound('Vector', p.s.workedOut(o.data, 'faceNormals')[p.i] ?? [0, 0, 1]) } } } satisfies Struct<Mesh>,
 
   MeshLoopTriangle: {
     props: {
       index,
-      vertices: { get: (o, p) => mathValue('Array', triangleLoops(o, p).map((l) => at(o.data.loopVert, l))) },
-      loops: { get: (o, p) => mathValue('Array', triangleLoops(o, p)) },
+      vertices: { get: (o, p) => p.bound('Array', triangleLoops(o, p).map((l) => at(o.data.loopVert, l))) },
+      loops: { get: (o, p) => p.bound('Array', triangleLoops(o, p)) },
       polygon_index: { get: triangleFace },
       material_index: { get: (o, p) => at(o.data.materialIndex, triangleFace(o, p)) },
       use_smooth: { get: (o, p) => !o.data.sharpFace[triangleFace(o, p)] },
-      normal: { get: (o, p) => mathValue('Vector', polygonNormal(trianglePoints(o, p)).map(f32)) },
-      center: { get: (o, p) => mathValue('Vector', polygonCenter(trianglePoints(o, p)).map(f32)) },
+      normal: { get: (o, p) => p.bound('Vector', polygonNormal(trianglePoints(o, p)).map(f32)) },
+      center: { get: (o, p) => p.bound('Vector', polygonCenter(trianglePoints(o, p)).map(f32)) },
       area: { get: (o, p) => f32(polygonArea(trianglePoints(o, p))) },
       split_normals: { get: (o, p) => triangleLoops(o, p).map((l) => (p.s.workedOut(o.data, 'cornerNormals')[l] ?? [0, 0, 0]).map(f32)) }
     }

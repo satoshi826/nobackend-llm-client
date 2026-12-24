@@ -44,7 +44,8 @@ const moved =
   };
 
 export const BMESH_OPS: Record<string, BmOpFn> = {
-  create_cube: (s, bm, a) => vertsOut(s, createCube(bm, a.matrix('matrix'), a.num('size', 0), a.bool('calc_uvs', false))),
+  // A size of 0 stands for 1
+  create_cube: (s, bm, a) => vertsOut(s, createCube(bm, a.matrix('matrix'), a.num('size', 0) || 1, a.bool('calc_uvs', false))),
   create_grid: (s, bm, a) => vertsOut(s, createGrid(bm, a.matrix('matrix'), a.int('x_segments', 0), a.int('y_segments', 0), a.num('size', 0), a.bool('calc_uvs', false))),
   create_circle: (s, bm, a) => vertsOut(s, createCircle(bm, a.matrix('matrix'), a.int('segments', 0), a.num('radius', 0), caps(a), a.bool('calc_uvs', false))),
   create_cone: (s, bm, a) => vertsOut(s, createCone(bm, a.matrix('matrix'), a.int('segments', 0), a.num('radius1', 0), a.num('radius2', 0), a.num('depth', 0), caps(a), a.bool('calc_uvs', false))),

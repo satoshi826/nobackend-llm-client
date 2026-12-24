@@ -117,14 +117,14 @@ export const vector = <K extends string>(key: K): Prop<Record<K, Vec3>> => ({
 // Properties worked out from the object ----------------------------------------------------------------------------
 
 /** A vector nothing sets */
-export const shown = <T>(get: (o: T, p: Place) => Vec3): Prop<T> => ({ get: (o, p) => mathValue('Vector', get(o, p).map(f32)) });
+export const shown = <T>(get: (o: T, p: Place) => Vec3): Prop<T> => ({ get: (o, p) => p.bound('Vector', get(o, p).map(f32)) });
 /** A matrix; without a way to set it, one that only reads */
 export const matrixProp = <T>(get: (o: T, p: Place) => Mat4, set?: (o: T, m: Mat4, p: Place) => void, n = 4): Prop<T> => {
   const rows = (o: T, p: Place): number[][] => {
     const m = get(o, p);
     return Array.from({ length: n }, (_, k) => m.slice(k * 4, k * 4 + n).map(f32));
   };
-  return set ? { get: (o, p) => p.bound('Matrix', rows(o, p)), set: (o, v, p) => set(o, matrix(v, p.what), p) } : { get: (o, p) => mathValue('Matrix', rows(o, p)) };
+  return { get: (o, p) => p.bound('Matrix', rows(o, p)), ...(set && { set: (o, v, p) => set(o, matrix(v, p.what), p) }) };
 };
 /** The two UVs from a place in a flat list */
 export const uv = <T>(of: (o: T, j: number) => number[] | Row | undefined): Prop<T> => ({

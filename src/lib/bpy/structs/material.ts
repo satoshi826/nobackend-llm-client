@@ -375,7 +375,7 @@ export const materialStructs = {
 
   Image: datablock<Image>((b, name) => b.newImage(name), {
     props: {
-      size: { get: (o) => mathValue('Array', [o.width, o.height]) },
+      size: { get: (o, p) => p.bound('Array', [o.width, o.height]) },
       channels: always(4),
       depth: { get: (o) => o.file?.depth ?? (o.alpha ? 32 : 24) },
       is_float: { get: (o) => (o.file?.depth ?? 0) > 32 },

@@ -1,11 +1,13 @@
 """mathutils as Blender 5.3 has it: values are 32-bit floats, as Blender stores them.
 
-A value read from a bpy property (obj.location, vert.co) is bound to it: changing the value changes the property.
+A value read from a bpy property (obj.location, vert.co) is the property itself, as in Blender: changing the value changes
+the property, and a value read before the property changed has what is there now.
 """
 import math
 from array import array
 from itertools import permutations
 from operator import add, sub
+from sys import getrefcount
 
 __all__ = ["Vector", "Matrix", "Euler", "Quaternion", "Color"]
 
@@ -99,8 +101,50 @@ class _Later:
         return getattr(self.cls if value is None else value, self.name)
 
 
-class _Bound:
-    """What all the types share: a value read from a property writes it back when it changes"""
+# The values read from properties that have their numbers here
+_held = []
+_room = 8192
+# The references to a value that is in _held and nowhere else, as a loop over _held counts them
+_ALONE = [getrefcount(v) for v in [object()]][0]
+
+
+def _hold(value):
+    global _room
+    _held.append(value)
+    if len(_held) > _room:
+        _held[:] = [v for v in _held if getrefcount(v) > _ALONE]
+        _room = 2 * len(_held) + 8192
+
+
+def _let_go():
+    """Something changed: the values read from properties ask for their numbers again when they are next used"""
+    for v in _held:
+        if getrefcount(v) > _ALONE:
+            slot = v._slot
+            object.__setattr__(v, "_was", getattr(v, slot))
+            object.__delattr__(v, slot)
+    _held.clear()
+
+
+class _Live:
+    """A value that may be a property's. Its _owner, called with the value, sets the property to it, and called without
+    one gives the numbers the property has now"""
+    __slots__ = ()
+    _slot = "_v"
+
+    def _again(self):
+        """The numbers, after _let_go took them; those it had where the property is gone with what it was of"""
+        try:
+            numbers = self._owner()
+        except ReferenceError:
+            numbers = self._was
+        object.__setattr__(self, self._slot, numbers)
+        _hold(self)
+        return numbers
+
+
+class _Bound(_Live):
+    """What all the types share"""
     __slots__ = ()
     is_valid = True
 
@@ -130,6 +174,10 @@ class _Bound:
         owner = self._owner
         if owner is not None:
             owner(self)
+
+
+def _named(names, numbers):
+    return ", ".join(f"{k}={x:.4f}" for k, x in zip(names, numbers))
 
 
 def _vec(vals):
@@ -181,7 +229,7 @@ def _components(ks):
 
 
 class Vector(_Bound):
-    __slots__ = ("_v", "_owner")
+    __slots__ = ("_v", "_owner", "_was")
 
     def __init__(self, seq=(0.0, 0.0, 0.0)):
         vals = _seq(seq)
@@ -196,6 +244,8 @@ class Vector(_Bound):
         v = cls.__new__(cls)
         v._v = array("f", vals)
         v._owner = owner
+        if owner is not None:
+            _hold(v)
         return v
 
     def __len__(self):
@@ -231,6 +281,8 @@ class Vector(_Bound):
 
     def __getattr__(self, name):
         """What is no name of the class: several components (xy, zyx)"""
+        if name == "_v":
+            return self._again()
         ks = ["xyzw".find(c) for c in name]
         if not name or min(ks) < 0:
             raise AttributeError(f"'Vector' object has no attribute '{name}'")
@@ -239,9 +291,10 @@ class Vector(_Bound):
         return Vector._new([self._v[k] for k in ks])
 
     def __repr__(self):
-        return "Vector((" + ", ".join(f"{x:.4f}" for x in self._v) + "))"
+        return f"Vector({tuple(self._v)})"
 
-    __str__ = __repr__
+    def __str__(self):
+        return "<Vector (" + ", ".join(f"{x:.4f}" for x in self._v) + ")>"
 
     def copy(self):
         return Vector._new(self._v)
@@ -443,7 +496,7 @@ for _n in (2, 3, 4):
 
 
 class Euler(_Bound):
-    __slots__ = ("_v", "_owner", "_order")
+    __slots__ = ("_v", "_owner", "_order", "_was")
 
     def __init__(self, angles=(0.0, 0.0, 0.0), order="XYZ"):
         vals = _seq(angles, "Euler")
@@ -461,6 +514,8 @@ class Euler(_Bound):
         object.__setattr__(e, "_v", array("f", vals))
         object.__setattr__(e, "_owner", owner)
         object.__setattr__(e, "_order", order)
+        if owner is not None:
+            _hold(e)
         return e
 
     def __len__(self):
@@ -484,6 +539,8 @@ class Euler(_Bound):
         self._write()
 
     def __getattr__(self, name):
+        if name == "_v":
+            return self._again()
         if name in ("x", "y", "z"):
             return self._v["xyz".index(name)]
         if name == "order":
@@ -501,9 +558,10 @@ class Euler(_Bound):
         raise AttributeError(f"'Euler' object attribute '{name}' is read-only")
 
     def __repr__(self):
-        return "Euler((" + ", ".join(f"{x:.4f}" for x in self._v) + f"), '{self._order}')"
+        return f"Euler({tuple(self._v)}, '{self._order}')"
 
-    __str__ = __repr__
+    def __str__(self):
+        return f"<Euler ({_named('xyz', self._v)}), order='{self._order}'>"
 
     def __eq__(self, o):
         return isinstance(o, Euler) and self._v == o._v and self._order == o._order
@@ -538,7 +596,7 @@ class Euler(_Bound):
 
 
 class Quaternion(_Bound):
-    __slots__ = ("_v", "_owner")
+    __slots__ = ("_v", "_owner", "_was")
 
     def __init__(self, seq=(1.0, 0.0, 0.0, 0.0), angle=None):
         if angle is not None:
@@ -563,6 +621,8 @@ class Quaternion(_Bound):
         q = cls.__new__(cls)
         object.__setattr__(q, "_v", array("f", vals))
         object.__setattr__(q, "_owner", owner)
+        if owner is not None:
+            _hold(q)
         return q
 
     def __len__(self):
@@ -581,6 +641,8 @@ class Quaternion(_Bound):
         self._write()
 
     def __getattr__(self, name):
+        if name == "_v":
+            return self._again()
         if name in ("w", "x", "y", "z"):
             return self._v["wxyz".index(name)]
         if name == "angle":
@@ -603,9 +665,10 @@ class Quaternion(_Bound):
         raise AttributeError(f"'Quaternion' object attribute '{name}' is read-only")
 
     def __repr__(self):
-        return "Quaternion((" + ", ".join(f"{x:.4f}" for x in self._v) + "))"
+        return f"Quaternion({tuple(self._v)})"
 
-    __str__ = __repr__
+    def __str__(self):
+        return f"<Quaternion ({_named('wxyz', self._v)})>"
 
     def __eq__(self, o):
         return isinstance(o, Quaternion) and self._v == o._v
@@ -696,7 +759,7 @@ class Quaternion(_Bound):
 
 
 class Color(_Bound):
-    __slots__ = ("_v", "_owner")
+    __slots__ = ("_v", "_owner", "_was")
 
     def __init__(self, rgb=(0.0, 0.0, 0.0)):
         vals = _seq(rgb, "Color")
@@ -710,6 +773,8 @@ class Color(_Bound):
         c = cls.__new__(cls)
         object.__setattr__(c, "_v", array("f", vals))
         object.__setattr__(c, "_owner", owner)
+        if owner is not None:
+            _hold(c)
         return c
 
     def __len__(self):
@@ -733,6 +798,8 @@ class Color(_Bound):
         self._write()
 
     def __getattr__(self, name):
+        if name == "_v":
+            return self._again()
         if name in ("r", "g", "b"):
             return self._v["rgb".index(name)]
         if name in ("h", "s", "v"):
@@ -756,7 +823,10 @@ class Color(_Bound):
         raise AttributeError(f"'Color' object attribute '{name}' is read-only")
 
     def __repr__(self):
-        return "Color((" + ", ".join(f"{x:.4f}" for x in self._v) + "))"
+        return f"Color({tuple(self._v)})"
+
+    def __str__(self):
+        return f"<Color ({_named('rgb', self._v)})>"
 
     def __eq__(self, o):
         return isinstance(o, Color) and self._v == o._v
@@ -790,57 +860,38 @@ class Color(_Bound):
         return self.copy()
 
 
-class _Row:
-    """A row of a matrix: writes go back to the matrix"""
+def _row(m, r):
+    """A row of a matrix: the vector has the matrix's own numbers"""
 
-    __slots__ = ("_m", "_r")
+    def place(v=None):
+        if v is None:
+            return m._m[r]
+        m._write()
 
-    def __init__(self, m, r):
-        self._m = m
-        self._r = r
+    v = Vector.__new__(Vector)
+    v._v = m._m[r]
+    v._owner = place
+    if m._owner is not None:
+        _hold(v)
+    return v
 
-    def __len__(self):
-        return len(self._m._m[self._r])
 
-    def __iter__(self):
-        return iter(list(self._m._m[self._r]))
+def _column(m, c, n=None):
+    """A column of a matrix, or its first numbers, as a vector that is the place itself"""
 
-    def __getitem__(self, c):
-        row = self._m._m[self._r]
-        if isinstance(c, slice):
-            return tuple(row.tolist()[c])
-        return row[c]
+    def place(v=None):
+        if v is None:
+            return array("f", [row[c] for row in m._m[:n]])
+        for row, x in zip(m._m, v._v):
+            row[c] = x
+        m._write()
 
-    def __setitem__(self, c, v):
-        self._m._m[self._r][c] = float(v)
-        self._m._write()
-
-    def __getattr__(self, name):
-        return getattr(Vector._new(self._m._m[self._r]), name)
-
-    def __repr__(self):
-        return repr(Vector._new(self._m._m[self._r]))
-
-    def _vec(self):
-        return Vector._new(self._m._m[self._r])
-
-    def __add__(self, o):
-        return self._vec() + o
-
-    def __sub__(self, o):
-        return self._vec() - o
-
-    def __mul__(self, o):
-        return self._vec() * o
-
-    def __eq__(self, o):
-        return self._vec() == (o._vec() if isinstance(o, _Row) else o)
-
-    __hash__ = None
+    return Vector._new(place(), place)
 
 
 class Matrix(_Bound):
-    __slots__ = ("_m", "_owner")
+    __slots__ = ("_m", "_owner", "_was")
+    _slot = "_m"
 
     def __init__(self, rows=None):
         if rows is None:
@@ -856,7 +907,27 @@ class Matrix(_Bound):
         m = cls.__new__(cls)
         object.__setattr__(m, "_m", [array("f", r) for r in rows])
         object.__setattr__(m, "_owner", owner)
+        if owner is not None:
+            _hold(m)
         return m
+
+    def __getattr__(self, name):
+        if name == "_m":
+            return self._again()
+        raise AttributeError(f"'Matrix' object has no attribute '{name}'")
+
+    def _write(self):
+        if self._owner is not None:
+            self._owner(self)
+        elif _held:
+            # Its columns
+            _let_go()
+
+    def _become(self, m):
+        """The numbers of another in place of its own, which its rows have too"""
+        for row, new in zip(self._m, m._m):
+            row[:] = new
+        self._write()
 
     @property
     def row_size_(self):
@@ -929,14 +1000,14 @@ class Matrix(_Bound):
         return len(self._m)
 
     def __iter__(self):
-        return iter([_Row(self, r) for r in range(len(self._m))])
+        return iter([_row(self, r) for r in range(len(self._m))])
 
     def __getitem__(self, i):
         if isinstance(i, slice):
-            return tuple(_Row(self, r) for r in range(len(self._m))[i])
+            return tuple(_row(self, r) for r in range(len(self._m))[i])
         if i < -len(self._m) or i >= len(self._m):
             raise IndexError("matrix[attribute]: array index out of range")
-        return _Row(self, i % len(self._m))
+        return _row(self, i % len(self._m))
 
     def __setitem__(self, i, v):
         vals = _seq(v)
@@ -946,9 +1017,12 @@ class Matrix(_Bound):
         self._write()
 
     def __repr__(self):
-        return "Matrix((" + ",\n        ".join("(" + ", ".join(f"{x:.4f}" for x in r) + ")" for r in self._m) + "))"
+        return "Matrix((" + ",\n        ".join(str(tuple(r)) for r in self._m) + "))"
 
-    __str__ = __repr__
+    def __str__(self):
+        columns = [[f"{x:.4f}" for x in c] for c in zip(*self._m)]
+        rows = zip(*([x.rjust(max(map(len, c))) for x in c] for c in columns))
+        return f"<Matrix {len(self._m)}x{len(columns)} " + "\n            ".join(f"({', '.join(r)})" for r in rows) + ">"
 
     def __eq__(self, o):
         return isinstance(o, Matrix) and self._rows() == o._rows()
@@ -967,14 +1041,7 @@ class Matrix(_Bound):
     def translation(self):
         if len(self._m) < 3 or self.col_size_ != 4:
             raise AttributeError("Matrix.translation: matrix must be 4x4")
-        owner = self
-
-        def write(v):
-            for i in range(3):
-                owner._m[i][3] = v[i]
-            owner._write()
-
-        return Vector._new([self._m[0][3], self._m[1][3], self._m[2][3]], write)
+        return _column(self, 3, 3)
 
     @translation.setter
     def translation(self, v):
@@ -1012,8 +1079,7 @@ class Matrix(_Bound):
         r = self.__matmul__(o)
         if r is NotImplemented:
             return r
-        object.__setattr__(self, "_m", r._m)
-        self._write()
+        self._become(r)
         return self
 
     def __mul__(self, o):
@@ -1110,7 +1176,7 @@ for _cls, _names in (
     (Euler, "to_tuple zero rotate_axis rotate make_compatible"),
     (Quaternion, "to_axis_angle rotation_difference conjugate negate identity cross rotate make_compatible to_exponential_map to_swing_twist slerp invert"),
     (Color, "hsv from_scene_linear_to_srgb from_srgb_to_scene_linear from_scene_linear_to_rec709_linear from_rec709_linear_to_scene_linear"),
-    (Matrix, "OrthoProjection Shear LocRotScale is_negative is_orthogonal median_scale transpose to_2x2 determinant inverted inverted_safe invert invert_safe identity normalize rotate resize_4x4 _become to_translation adjugated adjugate is_identity is_orthogonal_axis_vectors to_scale to_quaternion decompose lerp zero col row"),
+    (Matrix, "OrthoProjection Shear LocRotScale is_negative is_orthogonal median_scale transpose to_2x2 determinant inverted inverted_safe invert invert_safe identity normalize rotate resize_4x4 to_translation adjugated adjugate is_identity is_orthogonal_axis_vectors to_scale to_quaternion decompose lerp zero col row"),
 ):
     for _name in _names.split():
         setattr(_cls, _name, _Later(_cls, _name))

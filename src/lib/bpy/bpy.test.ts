@@ -16,7 +16,7 @@ beforeAll(async () => {
 function run(script: string): unknown {
   py.runPython(`
 import sys
-for m in [m for m in sys.modules if m.split('.')[0] in ('bpy', 'bmesh', 'mathutils', 'bpy_extras', '_bpy_rt', '_bpy_elements')]:
+for m in [m for m in sys.modules if m.split('.')[0] in ('bpy', 'bmesh', 'mathutils', 'bpy_extras', '_bpy_rt', '_bpy_elements', '_bpy_idprop')]:
     del sys.modules[m]
 `);
   const out: unknown = py.runPython(`import json\n${script}\njson.dumps(result)`);
@@ -610,7 +610,7 @@ bpy.ops.wm.open_mainfile(filepath="/tmp/whole.blend")
 o = bpy.data.objects["Box"]
 co = [0] * 24
 o.data.vertices.foreach_get("co", co)
-result = str([o["one"], o["count"], o["sizes"], o["both"], bpy.data.lights["Light"].energy, o.data.polygons[0].area, co[0], o.data.polygons[0].index, bpy.context.scene.frame_start, bpy.context.scene.frame_float])`);
+result = str([o["one"], o["count"], o["sizes"].to_list(), o["both"].to_dict(), bpy.data.lights["Light"].energy, o.data.polygons[0].area, co[0], o.data.polygons[0].index, bpy.context.scene.frame_start, bpy.context.scene.frame_float])`);
     expect(r).toBe("[1.0, 1, [1.0, 2.5], {'a': 2.0, 'b': 2}, 1000.0, 4.0, -1.0, 0, 1, 1.0]");
   });
 
@@ -1732,7 +1732,10 @@ except ReferenceError as e:
 bm.verts.ensure_lookup_table()
 a, b = bm.verts[0].co, bm.verts[60].co
 rare = max(abs(x) for x in a.lerp(b, 0.5) * 2 - a - b) < 1e-6
-result = [rare, many, grown, max(abs(a - b) for a, b in zip(alone, whole)) < 1e-6, lost]`);
-    expect(r).toEqual([true, [2601, 2500, 2600], [[1, 2, 3], [0, 1, 52, 51]], true, 'StructRNA of type MeshVertex has been removed']);
+every = [v.co for k in range(4) for v in bm.verts]
+a.x = 77
+held = [every[0].x, every[2601 * 3].x, every[60] == b]
+result = [held, rare, many, grown, max(abs(a - b) for a, b in zip(alone, whole)) < 1e-6, lost]`);
+    expect(r).toEqual([[77, 77, true], true, [2601, 2500, 2600], [[1, 2, 3], [0, 1, 52, 51]], true, 'StructRNA of type MeshVertex has been removed']);
   });
 });

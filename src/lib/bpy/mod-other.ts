@@ -220,7 +220,7 @@ export function edgeSplit(me: MeshData, s: Settings): MeshData {
           if (split(k)) continue;
           for (const g of edgeFaces.get(k) ?? []) {
             if (g === f) continue;
-            const gl = at(me.loopStart, g) + me.faceVerts(g).indexOf(v);
+            const gl = me.cornerAt(g, v);
             if (!fan.has(gl)) {
               fan.set(gl, id);
               stack.push(gl);

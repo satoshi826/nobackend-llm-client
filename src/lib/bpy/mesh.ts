@@ -149,7 +149,16 @@ export class MeshData {
   }
   faceVerts(f: number): number[] {
     const s = at(this.loopStart, f);
-    return Array.from(this.loopVert.subarray(s, s + at(this.loopTotal, f)));
+    const n = at(this.loopTotal, f);
+    const from = this.loopVert;
+    // Written out: Array.from is several times slower on a typed array
+    const out: number[] = [];
+    for (let i = 0; i < n; i++) out.push(from[s + i] ?? 0);
+    return out;
+  }
+  /** The corner a face has at one of its vertices */
+  cornerAt(f: number, v: number): number {
+    return this.loopVert.indexOf(v, at(this.loopStart, f));
   }
   addVert(x: number, y: number, z: number): void {
     this.columns.co.add([x, y, z]);

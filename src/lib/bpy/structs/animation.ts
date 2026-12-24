@@ -87,8 +87,8 @@ export const animationStructs = {
 
   Action: datablock<Action>((b, name) => b.newAction(name), {
     props: {
-      frame_range: { get: (o) => mathValue('Vector', frameRange(o.slots.flatMap((x) => x.curves ?? []))) },
-      curve_frame_range: { get: (o) => mathValue('Vector', frameRange(o.slots.flatMap((x) => x.curves ?? []))) },
+      frame_range: { get: (o, p) => p.bound('Vector', frameRange(o.slots.flatMap((x) => x.curves ?? []))) },
+      curve_frame_range: { get: (o, p) => p.bound('Vector', frameRange(o.slots.flatMap((x) => x.curves ?? []))) },
       is_action_layered: always(true),
       is_action_legacy: always(false),
       is_empty: { get: (o) => !o.slots.length && o.layer === null }

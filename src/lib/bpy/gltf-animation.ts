@@ -6,6 +6,7 @@ import type { Quat, Vec3 } from './math';
 import { slotOfStrip, stripEnd, tracksOf as nlaTracks } from './nla';
 import type { Placed } from './placed';
 import { Armature, Mesh, Obj, type Action, type Animated, type Animation, type Blend, type FCurve } from './scene';
+import { atOnce } from './stands';
 
 export interface AnimationOptions {
   /** One animation for each action, all actions in one, one for each name of NLA tracks, or the scene's frames */
@@ -50,6 +51,8 @@ interface Track {
   curves: FCurve[];
   /** Written though nothing keys it: a bone, whose pose is the animation's, and morph targets */
   whole: boolean;
+  /** Moved by constraints too: written where that changes it, though nothing keys it */
+  led: boolean;
 }
 /** How a node is at a frame */
 interface Sample {
@@ -86,14 +89,14 @@ export function animationsJson(blend: Blend, opt: AnimationOptions, objects: Obj
     const parts = clipCurves(o).filter((c) => c.keys.length).map((curve) => ({ curve, ...partsOf(curve.path) }));
     const track = (curves: FCurve[], bone?: Bone): Track => {
       const of = bone ? poseOf(o.pose, bone.id) : o;
-      return { node: out.node(o, bone), read: () => ({ ...out.trs(o, bone) }), drives: (c) => drives(of, partsOf(c.path).prop), curves, whole: bone !== undefined };
+      return { node: out.node(o, bone), read: () => ({ ...out.trs(o, bone) }), drives: (c) => drives(of, partsOf(c.path).prop), curves, whole: bone !== undefined, led: bone === undefined && o.constraints.some((c) => c.bone === undefined) };
     };
     const own = parts.flatMap((p) => (p.bone === undefined ? [p.curve] : []));
     return [...((inScene || own.length) && out.moves(o) ? [track(own)] : []), ...out.joints(o).map((b) => track(parts.flatMap((p) => (p.bone === b.name ? [p.curve] : [])), b))];
   };
   const weightsOf = (o: Obj): Track[] => {
     const read = opt.morph ? out.weights(o) : undefined;
-    return read ? [{ node: out.node(o), read: () => ({ weights: read() }), drives: () => 'weights', curves: o.data instanceof Mesh ? clipCurves(o.data) : [], whole: true }] : [];
+    return read ? [{ node: out.node(o), read: () => ({ weights: read() }), drives: () => 'weights', curves: o.data instanceof Mesh ? clipCurves(o.data) : [], whole: true, led: false }] : [];
   };
   const cut = (all: Track[], first: number, last: number, name: string): Run[] => {
     const start = Math.max(first, opt.sceneRange || inScene ? frameStart : -Infinity, inScene || opt.negative === 'CROP' ? 0 : -Infinity);
@@ -109,7 +112,9 @@ export function animationsJson(blend: Blend, opt: AnimationOptions, objects: Obj
     const samples = new Map<Track, Sample[]>(runs.flatMap((r) => r.tracks.map((t) => [t, []])));
     for (let frame = first; frame <= last; frame += opt.step) {
       go(frame);
-      for (const r of runs) if (frame >= r.start && frame <= r.end) for (const t of r.tracks) samples.get(t)?.push({ frame, state: t.read() });
+      atOnce(() => {
+        for (const r of runs) if (frame >= r.start && frame <= r.end) for (const t of r.tracks) samples.get(t)?.push({ frame, state: t.read() });
+      });
     }
     return runs.flatMap((r) => r.tracks.map((t) => ({ ...r, ...t, samples: samples.get(t) ?? [] })));
   };
@@ -176,14 +181,14 @@ export function animationsJson(blend: Blend, opt: AnimationOptions, objects: Obj
     return have;
   };
   const made = new Map<string, { channels: Json[]; samplers: Json[] }>();
-  for (const { start, name, node, drives, curves: all, whole, samples } of read) {
+  for (const { start, name, node, drives, curves: all, whole, led, samples } of read) {
     const shift = opt.fromZero ? start : inScene ? 0 : Math.min(start, 0);
     for (const path of PATHS) {
       const curves = all.filter((c) => drives(c) === path);
       const values = samples.flatMap((s) => (s.state[path] ? [s.state[path]] : []));
-      if (!values.length || (!inScene && !whole && !curves.length)) continue;
+      if (!values.length || (!inScene && !whole && !led && !curves.length)) continue;
       const still = values.length > 1 && (values[0] ?? []).every((_, i) => spread(values.map((v) => v[i] ?? 0)) <= 1e-4);
-      if (still && inScene && !whole) continue;
+      if (still && !whole && (inScene || !curves.length)) continue;
       const two = still && opt.optimize;
       const ends = <T>(v: T[]): T[] => (two ? [...v.slice(0, 1), ...v.slice(-1)] : v);
       const flat = ends(values);

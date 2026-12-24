@@ -1,6 +1,7 @@
 // Animation of objects, of the bones they pose and of the shape keys of meshes: keys on F-curves, held by an Action's slot, and the values they give at a frame. Blender's keys
 // have automatic handles, which make each piece between two keys a cubic with a slope at each end
 import { poseOf } from './bones';
+import { CONSTRAINT_RNA, type Constraint } from './constraints';
 import { at, f32 } from './math';
 import { playing, slotOfStrip, stripAt, tracksOf } from './nla';
 import type { Placed } from './placed';
@@ -34,6 +35,12 @@ const quoted = (name: string): string => `"${name.replace(/["\\]/g, '\\$&')}"`;
 /** The path of a bone from the object that poses it, and of a shape key from the keys of its mesh */
 export const bonePath = (name: string): string => `pose.bones[${quoted(name)}]`;
 export const shapePath = (name: string): string => `key_blocks[${quoted(name)}]`;
+/** The path of a constraint from its object or its bone */
+export const constraintPath = (name: string): string => `constraints[${quoted(name)}]`;
+/** The curves of something go on under a part's new name */
+export const renamePaths = (o: Animated, was: string, now: string): void => {
+  for (const c of everyCurve(o)) if (c.path.startsWith(`${was}.`)) c.path = now + c.path.slice(was.length);
+};
 /** The property a path ends in, and the bone or the shape key whose it is, when it is one's */
 export function partsOf(path: string): { bone?: string; shape?: string; prop: string } {
   const [, of, name, prop = path] = /^(pose\.bones|key_blocks)\["((?:[^"\\]|\\.)*)"\]\.(.+)$/.exec(path) ?? [];
@@ -45,6 +52,19 @@ interface Held {
   get(): number[];
   set(i: number, v: number): void;
 }
+/** The constraint a property is of, and which of its settings */
+function onConstraint(path: string): { name: string; prop: string } | undefined {
+  const [, name, prop] = /^constraints\["((?:[^"\\]|\\.)*)"\]\.(\w+)$/.exec(path) ?? [];
+  return name !== undefined && prop !== undefined ? { name: name.replace(/\\(.)/g, '$1'), prop } : undefined;
+}
+/** A number or a switch of a constraint */
+function heldBy(c: Constraint | undefined, prop: string): Held | undefined {
+  if (!c) return undefined;
+  if (prop === 'influence') return { get: () => [c.influence], set: (_i, v) => (c.influence = Math.min(1, Math.max(0, v))) };
+  if (prop === 'mute' || prop === 'enabled') return { get: () => [Number(c.mute === (prop === 'mute'))], set: (_i, v) => (c.mute = v >= 0.5 === (prop === 'mute')) };
+  const kind = CONSTRAINT_RNA[c.type]?.[prop]?.t ?? '';
+  return ['bool', 'int', 'float'].includes(kind) ? { get: () => [Number(c.settings.get(prop))], set: (_i, v) => void c.settings.set(prop, kind === 'bool' ? v >= 0.5 : kind === 'int' ? Math.round(v) : v) } : undefined;
+}
 /** What a path names: nothing where there is not such a bone or shape key */
 function held(o: Animated, path: string): Held | undefined {
   const of = <T>(x: T, prop: Keyed<T> | undefined): Held | undefined => prop && { get: () => prop.get(x), set: (i, v) => prop.set(x, i, v) };
@@ -54,15 +74,23 @@ function held(o: Animated, path: string): Held | undefined {
     return key && of(key, SHAPE[prop]);
   }
   if (shape !== undefined) return undefined;
-  if (bone === undefined) return of(o, KEYED[prop]);
-  const b = o.data instanceof Armature ? o.data.bones.find((x) => x.name === bone) : undefined;
-  return b && of(poseOf(o.pose, b.id), PLACE[prop]);
+  const b = bone !== undefined && o.data instanceof Armature ? o.data.bones.find((x) => x.name === bone) : undefined;
+  if (bone !== undefined && !b) return undefined;
+  const on = onConstraint(prop);
+  if (on) return heldBy(o.constraints.find((c) => c.name === on.name && c.bone === b?.id), on.prop);
+  return !b ? of(o, KEYED[prop]) : of(poseOf(o.pose, b.id), PLACE[prop]);
 }
 
 /** Fails for a path that names nothing that takes keys, on an object or, with shapes, on the shape keys of a mesh. A property may be named beside the bone or key whose it is (within) */
 export function checkPath(path: string, fn: string, shapes: boolean, within?: string): void {
   const { bone, shape, prop } = partsOf(within === undefined ? path : `${within}.${path}`);
   if (/^(data|shape_keys)\./.test(prop)) throw new BpyError('ValueError', `${fn} path spans ID blocks`);
+  const on = shapes ? undefined : onConstraint(prop);
+  // From a posed bone Blender does not find what its constraints have
+  if (on && (within === undefined || !path.startsWith('constraints['))) {
+    if (/target$|_space$|^(name|type)$/.test(on.prop)) throw new BpyError('TypeError', `${fn} property "${path}" not animatable`);
+    return;
+  }
   const known = shapes ? (shape === undefined ? {} : SHAPE) : bone === undefined ? KEYED : PLACE;
   const type = shapes ? (shape === undefined ? 'Key' : 'ShapeKey') : bone === undefined ? 'Object' : 'PoseBone';
   if (!known[prop]) {
@@ -283,9 +311,11 @@ export function keepValues(moved: Animated[]): () => void {
   const values = moved.flatMap((o) => (o instanceof Mesh ? o.data.shapes : [])).map((key) => ({ key, value: key.value }));
   const kept = animated.flatMap((o) => Object.values(KEYED).map((p) => ({ o, p, v: [...(p?.get(o) ?? [])] })));
   const poses = animated.map((o) => ({ o, pose: structuredClone(o.pose) }));
+  const constraints = animated.flatMap((o) => o.constraints).map((c) => ({ c, was: { mute: c.mute, influence: c.influence, settings: new Map(c.settings) } }));
   return () => {
     for (const { o, p, v } of kept) v.forEach((x, i) => p?.set(o, i, x));
     for (const { o, pose } of poses) o.pose = pose;
+    for (const { c, was } of constraints) Object.assign(c, was);
     for (const { key, value } of values) key.value = value;
   };
 }

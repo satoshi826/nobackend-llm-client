@@ -26,6 +26,7 @@ export const isFloat = (type: string, name: string): boolean => !type.startsWith
 export const titled = (type: string): string => type.charAt(0) + type.slice(1).toLowerCase();
 export const isBlenderType = (name: string): boolean => list(names.classes).includes(name) || TYPES[name] !== undefined || name.startsWith('ShaderNode');
 export const isBlenderModifier = (type: string): boolean => list(names.modifiers).includes(type);
+export const isBlenderConstraint = (type: string): boolean => list(names.constraints).includes(type);
 export const isBlenderBmeshOp = (name: string): boolean => list(names.bmesh).includes(name);
 /** Whether bpy.ops has the operator; undefined for a module whose operators are not listed */
 export function isBlenderOp(id: string): boolean | undefined {
@@ -36,7 +37,6 @@ export function isBlenderOp(id: string): boolean | undefined {
 
 /** What to use instead, for the names most scripts would reach for */
 const INSTEAD: Record<string, string | undefined> = {
-  'Object.constraints': 'Set the location and rotation the constraint would give: direction.to_track_quat("-Z", "Y").to_euler() aims a camera or light.',
   'Scene.ray_cast': 'Use Object.ray_cast on each object, with the ray in its own space (obj.matrix_world.inverted() @ point).',
   'Object.closest_point_on_mesh': 'Use mathutils.bvhtree: BVHTree.FromObject(obj, depsgraph).find_nearest(point).',
   'Object.particle_systems': 'Place linked copies in a loop: bpy.data.objects.new(name, mesh).',
@@ -49,7 +49,6 @@ const INSTEAD: Record<string, string | undefined> = {
   'NodesModifier.node_group': 'Geometry nodes are not evaluated here: build the shape with bmesh.',
   'AnimData.drivers': 'Work out the values in the script and key them.',
   driver_add: 'Work out the values in the script and key them.',
-  'PoseBone.constraints': "Work the pose out in the script and key it: bone.rotation_euler, then bone.keyframe_insert('rotation_euler', frame=…).",
   'PoseBone.color': "Leave it out: it only shows in Blender's window.",
   'Bone.color': "Leave it out: it only shows in Blender's window.",
   'EditBone.color': "Leave it out: it only shows in Blender's window.",
@@ -76,7 +75,7 @@ export function missing(type: string, name: string, supported: string[] = []): B
 const COLLECTIONS: Record<string, string | undefined> = {
   'Mesh.vertices': 'MeshVertices', 'Mesh.edges': 'MeshEdges', 'Mesh.polygons': 'MeshPolygons', 'Mesh.loops': 'MeshLoops', 'Mesh.uv_layers': 'UVLoopLayers', 'Mesh.materials': 'IDMaterials',
   'Curve.materials': 'IDMaterials', 'Curve.splines': 'CurveSplines', 'Spline.bezier_points': 'SplineBezierPoints', 'Spline.points': 'SplinePoints',
-  'Object.modifiers': 'ObjectModifiers', 'Collection.objects': 'CollectionObjects', 'Collection.children': 'CollectionChildren', 'Scene.objects': 'SceneObjects', 'ViewLayer.objects': 'LayerObjects',
+  'Object.modifiers': 'ObjectModifiers', 'Object.constraints': 'ObjectConstraints', 'PoseBone.constraints': 'PoseBoneConstraints', 'Collection.objects': 'CollectionObjects', 'Collection.children': 'CollectionChildren', 'Scene.objects': 'SceneObjects', 'ViewLayer.objects': 'LayerObjects',
   'NodeTree.nodes': 'Nodes', 'NodeTree.links': 'NodeLinks', 'ColorRamp.elements': 'ColorRampElements', 'Mesh.color_attributes': 'AttributeGroupMesh', 'Mesh.attributes': 'AttributeGroupMesh',
   'BlendData.node_groups': 'BlendDataNodeTrees', 'Object.vertex_groups': 'VertexGroups', 'Armature.bones': 'ArmatureBones', 'Armature.edit_bones': 'ArmatureEditBones'
 };

@@ -176,6 +176,15 @@ export const axisAngleToQuat = (axis: Vec3, a: number): Quat => {
   return [Math.cos(a / 2), n[0] * s, n[1] * s, n[2] * s];
 };
 
+/** The rotation a share of the way from one to another; it is the first for 0 and the second for 1 */
+export function slerp(a: Quat, b: Quat, t: number): Quat {
+  const cos = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+  const angle = Math.acos(Math.min(1, Math.abs(cos)));
+  const [wa, wb] = angle < 1e-6 || t === 0 || t === 1 ? [1 - t, t] : [Math.sin((1 - t) * angle) / Math.sin(angle), Math.sin(t * angle) / Math.sin(angle)];
+  const mix = (x: number, y: number) => wa * x + (cos < 0 ? -wb : wb) * y;
+  return [mix(a[0], b[0]), mix(a[1], b[1]), mix(a[2], b[2]), mix(a[3], b[3])];
+}
+
 /** The quaternion of a rotation matrix with unit axes (Blender's mat3_normalized_to_quat) */
 export function matToQuat(m: Mat4): Quat {
   const m00 = at(m, 0), m01 = at(m, 4), m02 = at(m, 8);

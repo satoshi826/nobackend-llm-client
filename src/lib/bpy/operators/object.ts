@@ -11,6 +11,7 @@ import { rotationOf } from '../placed';
 import { titled } from '../rna';
 import { Armature, BpyError, Camera, Curve, EMPTY_TYPES, ID_TYPES, Light, Mesh, Obj, TextCurve, unsupported } from '../scene';
 import { addShape, removeShape } from '../shapes';
+import { parentPlace } from '../stands';
 import { voxelRemesh } from '../voxel-remesh';
 import { OpArgs } from './args';
 import { addObject, CANCELLED, FINISHED, pollFailed, type OpFn } from './operator';
@@ -143,7 +144,7 @@ export const OBJECT_OPS: Record<string, OpFn> = {
         o.rotationAxisAngle = [0, 0, 1, 0];
       }
       if (scl) o.scale = [1, 1, 1];
-      for (const { c, world } of onBones) c.matrixParentInverse = mul(mul(invert(c.parentPlace), world), invert(c.matrixBasis)).map(f32);
+      for (const { c, world } of onBones) c.matrixParentInverse = mul(mul(invert(parentPlace(c)), world), invert(c.matrixBasis)).map(f32);
     }
     return objs.length ? FINISHED : CANCELLED;
   },

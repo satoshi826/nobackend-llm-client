@@ -16,13 +16,16 @@ export function setMode(blend: Blend, o: Obj, mode: Obj['mode']): void {
     else if (data.editBones) {
       const bones = (data.bones = settled(data.editBones));
       data.editBones = null;
-      for (const user of usersOf(blend, data)) user.pose = user.pose.filter((p) => bones.some((b) => b.id === p.bone));
+      for (const user of usersOf(blend, data)) {
+        user.pose = user.pose.filter((p) => bones.some((b) => b.id === p.bone));
+        user.constraints = user.constraints.filter((c) => c.bone === undefined || bones.some((b) => b.id === c.bone));
+      }
     }
   }
   o.mode = mode;
 }
 
-/** Gives a bone a name free in its armature. Vertex groups, keys and children that go by the old one follow, as in Blender */
+/** Gives a bone a name free in its armature. Vertex groups, keys, constraints and children that go by the old one follow, as in Blender */
 export function renameBone(blend: Blend, a: Armature, bone: Bone, name: string): void {
   const old = bone.name;
   const all = a.editBones ?? a.bones;
@@ -35,6 +38,7 @@ export function renameBone(blend: Blend, a: Armature, bone: Bone, name: string):
     }
     for (const o of blend.objects) {
       if (o.parent === rig && o.parentBone === old) o.parentBone = free;
+      for (const { settings } of o.constraints) for (const by of ['', 'pole_']) if (settings.get(`${by}target`) === rig && settings.get(`${by}subtarget`) === old) settings.set(`${by}subtarget`, free);
       if (o.data instanceof Mesh && o.modifiers.some((m) => m.type === 'ARMATURE' && m.settings.get('object') === rig)) for (const g of o.data.data.groups) if (g.name === old) g.name = free;
     }
   }

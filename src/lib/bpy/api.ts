@@ -21,6 +21,7 @@ import { makeBvh } from './structs/bvhtree';
 import { STRUCTS } from './structs/index';
 import { meshColumn } from './structs/mesh';
 import { Place, type List, type Struct } from './structs/struct';
+import { settleConstraints } from './stands';
 import { TriTree } from './tri-tree';
 import { ASSIGN, decimal, isRecord, pointer, refOf, str, type Ref } from './values';
 
@@ -313,6 +314,7 @@ export class Session {
     const { scene } = blend;
     if (blend.stale) animator(blend.animated)(scene.frameCurrent + scene.subframe);
     blend.stale = false;
+    settleConstraints(blend.objects);
   }
 
   /** What a script reads of a mesh one by one and is worked out for the whole: kept until something may have changed */

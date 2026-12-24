@@ -22,25 +22,10 @@ import { weightedNormal } from './mod-weighted';
 import { remesh } from './remesh';
 import { shaped, type ShapeKey } from './shapes';
 import { screw } from './screw';
+import { defaultSettings, settingsRna } from './settings';
 import { deform } from './skin';
 
-export interface PropRna {
-  t: 'bool' | 'int' | 'float' | 'str' | 'enum' | 'ptr';
-  d: unknown;
-  items?: string[];
-  flag?: boolean;
-  min?: number;
-  max?: number;
-  fixed?: string;
-}
-
-const KINDS = new Set(['bool', 'int', 'float', 'str', 'enum', 'ptr']);
-const isProp = (p: { t: string }): p is PropRna => KINDS.has(p.t);
-const rna: Record<string, Record<string, { t: string }>> = RNA;
-/** Each type's settings as Blender 5.3 has them, with its defaults */
-export const MODIFIER_RNA: Record<string, Record<string, PropRna> | undefined> = Object.fromEntries(
-  Object.entries(rna).map(([type, props]) => [type, Object.fromEntries(Object.entries(props).filter((e): e is [string, PropRna] => isProp(e[1])))])
-);
+export const MODIFIER_RNA = settingsRna(RNA);
 
 /** What evaluating a modifier needs besides the mesh: the evaluated mesh of another object in this one's space */
 export interface EvalContext {
@@ -143,8 +128,7 @@ export function newModifier(o: Obj, name: string, type: string): Modifier {
 /** Smooth by Angle stays last: others go in before it */
 export function addModifier(o: Obj, name: string, type: string): Modifier {
   const n = numbered(name, (x) => o.modifiers.some((m) => m.name === x));
-  const defaults = Object.entries(MODIFIER_RNA[type] ?? {}).map(([k, p]): [string, unknown] => [k, Array.isArray(p.d) ? p.d.slice() : p.d]);
-  const mod: Modifier = { name: n, type, showViewport: true, showRender: true, settings: new Map(defaults) };
+  const mod: Modifier = { name: n, type, showViewport: true, showRender: true, settings: defaultSettings(MODIFIER_RNA[type]) };
   if (type === 'SKIN' && o.data instanceof MeshID) o.data.data.skin ??= Array.from({ length: o.data.data.vertCount }, (_, v) => ({ radius: [0.25, 0.25], root: v === 0 }));
   o.modifiers.splice(o.modifiers.at(-1)?.type === SMOOTH_BY_ANGLE ? -1 : o.modifiers.length, 0, mod);
   return mod;

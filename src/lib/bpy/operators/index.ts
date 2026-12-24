@@ -5,22 +5,25 @@ import { isBlenderBmeshOp, isBlenderOp } from '../rna';
 import { BpyError, unsupported } from '../scene';
 import { ARGS, checkArgs, OpArgs } from './args';
 import { BMESH_OPS } from './bmesh';
+import { CONSTRAINT_OPS } from './constraint';
 import { CURVE_OPS } from './curve';
 import { FILE_OPS } from './file';
 import { MESH_OPS } from './mesh';
 import { OBJECT_OPS } from './object';
 import { pollFailed, type OpFn } from './operator';
 
-const OPERATORS: Record<string, OpFn | undefined> = { ...OBJECT_OPS, ...MESH_OPS, ...FILE_OPS, ...CURVE_OPS };
+const OPERATORS: Record<string, OpFn | undefined> = { ...OBJECT_OPS, ...MESH_OPS, ...FILE_OPS, ...CURVE_OPS, ...CONSTRAINT_OPS };
 /** Operators Blender runs in object mode only */
 const OBJECT_MODE_ONLY = new Set(['object.select_all', 'object.shade_smooth', 'object.shade_flat', 'object.shade_smooth_by_angle', 'object.shade_auto_smooth', 'object.transform_apply']);
 /** Operators that change nothing of bpy.data, or set whether it is saved themselves */
 const LEAVES_CLEAN = new Set(['export_scene.gltf', 'wm.save_mainfile', 'wm.save_as_mainfile', 'wm.open_mainfile']);
-const KNOWN_OP_MODULES = new Set(['object', 'mesh', 'wm', 'export_scene', 'import_scene', 'transform', 'uv', 'curve', 'material', 'scene', 'view3d', 'node', 'render', 'collection', 'outliner', 'world', 'screen', 'ed', 'file', 'sculpt', 'paint', 'anim', 'armature', 'pose', 'image', 'texture', 'geometry', 'cycles']);
+const KNOWN_OP_MODULES = new Set(['object', 'mesh', 'wm', 'export_scene', 'import_scene', 'transform', 'uv', 'curve', 'material', 'scene', 'view3d', 'node', 'render', 'collection', 'outliner', 'world', 'screen', 'ed', 'file', 'sculpt', 'paint', 'anim', 'armature', 'pose', 'image', 'texture', 'geometry', 'cycles', 'constraint', 'nla']);
 
 function opHint(op: string): string {
   if (op.startsWith('object.skin_') || op === 'transform.skin_resize') return 'Set mesh.skin_vertices[0].data[i].radius and .use_root on the vertices.';
   if (op.startsWith('mesh.')) return 'Edit meshes with bmesh instead (bmesh.new(), bm.from_mesh(obj.data), bmesh.ops, bm.to_mesh(obj.data)).';
+  if (op.startsWith('constraint.') || op === 'pose.constraints_clear' || op === 'pose.ik_add') return 'Use the constraints of the object or of the posed bone: owner.constraints.new(type), .remove(c), .move(from, to), .copy(c), .clear().';
+  if (op === 'nla.bake') return 'Leave the constraints as they are: bpy.ops.export_scene.gltf writes the movement they make into the animation.';
   if (op.startsWith('pose.')) return 'Set the pose on the bones: rig.pose.bones[name].rotation_euler, location and scale.';
   if (op.startsWith('armature.')) return 'Make and change the bones in edit mode: bones = rig.data.edit_bones; b = bones.new(name); b.head, b.tail, b.parent.';
   if (op.startsWith('object.vertex_group_')) return "Fill the groups yourself: g = obj.vertex_groups.new(name='…'); g.add([v.index for v in obj.data.vertices if …], 1.0, 'REPLACE').";

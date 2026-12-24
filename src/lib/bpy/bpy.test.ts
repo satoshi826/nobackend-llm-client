@@ -1011,7 +1011,7 @@ def error(f):
         return f"{type(e).__name__}: {e.args[0]}"
 cube = bpy.data.objects["Cube"]
 result = [
-    error(lambda: cube.constraints),
+    error(lambda: cube.particle_systems),
     error(lambda: cube.constraint),
     error(lambda: bpy.data.lattices),
     error(lambda: bpy.ops.object.origin_clear()),
@@ -1024,7 +1024,7 @@ result = [
 ]`);
     const lacks = /^NotImplementedError: .* is not supported by this bpy/;
     expect(r).toEqual([
-      expect.stringMatching(/^NotImplementedError: Object\.constraints is not supported .*to_track_quat/),
+      expect.stringMatching(/^NotImplementedError: Object\.particle_systems is not supported .*linked copies/),
       `AttributeError: 'Object' object has no attribute 'constraint'`,
       expect.stringMatching(lacks),
       expect.stringMatching(lacks),
@@ -1773,7 +1773,7 @@ bpy.ops.object.mode_set(mode="OBJECT")
 result = [failure(f) for f in (
     lambda: bones.new("B"), lambda: old.head, lambda: bones["Low"], lambda: tube.vertex_groups.new("x"), lambda: rig.vertex_groups.new(name="x"),
     lambda: group.add([0], 1), lambda: group.add([0], 1, "SET"), lambda: gone.name, lambda: setattr(rig, "parent_type", "BONE"), lambda: setattr(tube, "parent_type", "ARMATURE"),
-    lambda: setattr(rig.data.bones["Low"], "head", (0, 0, 0)), lambda: bend.constraints.new("IK"), lambda: setattr(rig.data.bones["Low"], "bbone_segments", 4), lambda: bpy.ops.object.parent_set(type="ARMATURE_ENVELOPE"),
+    lambda: setattr(rig.data.bones["Low"], "head", (0, 0, 0)), lambda: setattr(bend, "ik_stretch", 0.1), lambda: setattr(rig.data.bones["Low"], "bbone_segments", 4), lambda: bpy.ops.object.parent_set(type="ARMATURE_ENVELOPE"),
     lambda: bend.keyframe_insert("rotation"), lambda: bpy.ops.pose.armature_apply())]
 bpy.context.view_layer.objects.active = tube
 result.append(failure(lambda: bpy.ops.object.mode_set(mode="POSE")))
@@ -1791,7 +1791,7 @@ bpy.ops.wm.read_factory_settings()`);
       expect.stringContaining('enum "BONE" not found in (\'OBJECT\')'),
       expect.stringContaining('Armature modifier'),
       expect.stringMatching(/^AttributeError: .*"head".* read-only/),
-      expect.stringContaining('PoseBone.constraints is not supported'),
+      expect.stringContaining('PoseBone.ik_stretch = 0.1 is not supported'),
       expect.stringContaining('Make a chain of bones'),
       expect.stringContaining("NotImplementedError"),
       'TypeError: bpy_struct.keyframe_insert() property "rotation" not found',
@@ -1878,5 +1878,93 @@ a.x = 77
 held = [every[0].x, every[2601 * 3].x, every[60] == b]
 result = [held, rare, many, grown, max(abs(a - b) for a, b in zip(alone, whole)) < 1e-6, lost]`);
     expect(r).toEqual([[77, 77, true], true, [2601, 2500, 2600], [[1, 2, 3], [0, 1, 52, 51]], true, 'StructRNA of type MeshVertex has been removed']);
+  });
+});
+
+describe('constraints', () => {
+  const SCENE = `import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+def add(name, data=None, at=(0, 0, 0)):
+    o = bpy.data.objects.new(name, data); bpy.context.collection.objects.link(o); o.location = at
+    return o
+rig = add('Rig', bpy.data.armatures.new('Rig'))
+bpy.context.view_layer.objects.active = rig
+bpy.ops.object.mode_set(mode='EDIT')
+parent = None
+for name, head, tail in (('Thigh', (0, 0, 1), (0, -0.05, 0.5)), ('Shin', (0, -0.05, 0.5), (0, 0, 0))):
+    b = rig.data.edit_bones.new(name); b.head, b.tail, b.parent = head, tail, parent; parent = b
+bpy.ops.object.mode_set(mode='OBJECT')
+goal, knee, box, eye = add('Goal', at=(0, 0.2, 0.3)), add('Knee', at=(0, -2, 0.5)), add('Box', at=(1, 1, 1)), add('Eye')
+shin = rig.pose.bones['Shin']
+ik = shin.constraints.new('IK')
+ik.target, ik.chain_count, ik.pole_target, ik.pole_angle = goal, 2, knee, -1.5708
+hold = box.constraints.new('CHILD_OF')
+hold.target, hold.subtarget = rig, 'Shin'
+look = eye.constraints.new('TRACK_TO')
+look.target = box
+r = lambda v: [round(x, 3) + 0.0 for x in v]
+def state():
+    bpy.context.view_layer.update()
+    rig, box, eye = (bpy.data.objects[n] for n in ('Rig', 'Box', 'Eye'))
+    return [r(rig.pose.bones['Shin'].head), r(rig.pose.bones['Shin'].tail), r(box.matrix_world.translation), r(eye.matrix_world.to_quaternion()),
+            [[c.name, c.type, c.influence] for c in [*rig.pose.bones['Shin'].constraints, *box.constraints, *eye.constraints]]]`;
+
+  test('inverse kinematics, Child Of and Track To stand as in Blender, and so in a saved scene', () => {
+    const r = run(`${SCENE}
+result = [state()]
+ik.influence = 0.5
+result.append(state())
+bpy.ops.wm.save_as_mainfile(filepath='/tmp/constraints.gltf')
+bpy.ops.wm.open_mainfile(filepath='/tmp/constraints.gltf')
+result.append(state())`);
+    const names = (much: number) => [['IK', 'IK', much], ['Child Of', 'CHILD_OF', 1], ['Track To', 'TRACK_TO', 1]];
+    const half = [[0, -0.144, 0.519], [0, 0.127, 0.095], [1, 1.157, 0.358], [0.582, 0.734, -0.273, -0.217], names(0.5)];
+    expect(r).toEqual([[[0, -0.233, 0.555], [0, 0.2, 0.3], [1, 1, 1], [0.425, 0.82, -0.34, -0.176], names(1)], half, half]);
+  });
+
+  test('what is left out names what to use, and what has gone says so', () => {
+    const r = run(`${SCENE}
+def error(f):
+    try:
+        return f()
+    except Exception as e:
+        return f"{type(e).__name__}: {e.args[0]}"
+ball = add('Ball', bpy.data.meshes.new('Ball'))
+ball.vertex_groups.new(name='Top')
+hold.target = ball
+result = [
+    error(lambda: box.constraints.new('FLOOR')),
+    error(lambda: box.constraints.new('IK')),
+    error(lambda: setattr(hold, 'subtarget', 'Top')),
+    error(lambda: setattr(ik, 'ik_type', 'DISTANCE')),
+    error(lambda: bpy.ops.nla.bake()),
+]
+shin.constraints.remove(ik)
+result += [error(lambda: ik.influence), len(shin.constraints)]`);
+    expect(r).toEqual([
+      expect.stringMatching(/^NotImplementedError: Constraint 'FLOOR' is not supported .*COPY_LOCATION/),
+      expect.stringMatching(/^NotImplementedError: An 'IK' constraint on an object .*pose\.bones/),
+      expect.stringMatching(/^NotImplementedError: .*vertex group.*Add an empty/),
+      expect.stringMatching(/^NotImplementedError: .*ik_type/),
+      expect.stringMatching(/^NotImplementedError: .*nla\.bake .*export_scene\.gltf/),
+      'ReferenceError: StructRNA of type KinematicConstraint has been removed',
+      0
+    ]);
+  });
+
+  test('an export says what follows by constraints and so stays still in it', () => {
+    const r = run(`${SCENE}
+import contextlib, io
+goal.keyframe_insert('location', frame=1)
+goal.location.y = 0.5
+goal.keyframe_insert('location', frame=5)
+result = []
+for mode in 'ACTIONS', 'SCENE':
+    said = io.StringIO()
+    with contextlib.redirect_stdout(said):
+        bpy.ops.export_scene.gltf(filepath='/tmp/follow.gltf', export_format='GLTF_SEPARATE', export_animation_mode=mode)
+    moved = json.load(open('/tmp/follow.gltf'))
+    result.append(["follow what moves by constraints" in said.getvalue(), sorted({moved['nodes'][c['target']['node']]['name'] for a in moved['animations'] for c in a['channels']})])`);
+    expect(r).toEqual([[true, ['Goal']], [false, ['Box', 'Eye', 'Goal', 'Shin', 'Thigh']]]);
   });
 });

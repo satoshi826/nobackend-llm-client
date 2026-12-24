@@ -1,14 +1,16 @@
 // Objects: where they are, what they show, and their slots and modifiers
 import type { Session } from '../api';
-import { boneLength, posedMatrix } from '../bones';
+import { boneLength } from '../bones';
 import { curveToMesh } from '../curve-mesh';
 import { add, at, f32, f32v, invert, mul, normalize, scale, transformPoint, type Vec3 } from '../math';
 import type { MeshData, VertexGroup } from '../mesh';
 import { evaluatedMesh, newModifier, removeModifiers } from '../modifiers';
 import { Armature, BpyError, Camera, copyInto, Curve, cut, EMPTY_TYPES, ID_TYPES, Light, Material, Mesh, numbered, Obj, unsupported, type Modifier } from '../scene';
 import { addShape, removeShape } from '../shapes';
+import { parentPlace, posedAt } from '../stands';
 import { ASSIGN, bool, enumOf, int, mathValue, num, pointer, pyType, refOf, str, vec3 } from '../values';
 import { deleteKeys, insertKeys } from './animation';
+import { constraintList } from './constraint';
 import { groupAt, shapeAt } from './mesh';
 import { modifierClass } from './modifier';
 import { choice, color, datablock, fixed, flag, float, matrixProp, nothing, objects, onlyAs, placed, places, text, vector, type Struct } from './struct';
@@ -54,8 +56,8 @@ export const shownMesh = (o: Obj): MeshData | undefined => (o.data instanceof Me
 
 /** The object's least and greatest corner in its own axes, before scale */
 function bounds(o: Obj): [Vec3, Vec3] {
-  const { data, pose } = o;
-  const co = shownMesh(o)?.co ?? (data instanceof Armature ? data.bones.flatMap((b) => [0, boneLength(b)].flatMap((y) => transformPoint(posedMatrix(data, pose, b), [0, y, 0]))) : []);
+  const { data } = o;
+  const co = shownMesh(o)?.co ?? (data instanceof Armature ? data.bones.flatMap((b) => [0, boneLength(b)].flatMap((y) => transformPoint(posedAt(o, data, b), [0, y, 0]))) : []);
   if (!co.length) return [[0, 0, 0], [0, 0, 0]];
   const min: Vec3 = [Infinity, Infinity, Infinity];
   const max: Vec3 = [-Infinity, -Infinity, -Infinity];
@@ -126,7 +128,7 @@ export const objectStructs = {
       matrix_world: matrixProp((o) => o.matrixWorld, (o, m) => (o.matrixWorld = m)),
       matrix_basis: matrixProp((o) => o.matrixBasis, (o, m) => (o.matrixBasis = m)),
       matrix_local: matrixProp(
-        (o) => (o.parent ? mul(o.matrixParentInverse, o.matrixBasis) : o.matrixBasis),
+        (o) => (o.constraints.some((c) => c.bone === undefined) ? mul(invert(parentPlace(o)), o.matrixWorld) : o.parent ? mul(o.matrixParentInverse, o.matrixBasis) : o.matrixBasis),
         (o, m) => (o.matrixBasis = o.parent ? mul(invert(o.matrixParentInverse), m) : m)
       ),
       matrix_parent_inverse: matrixProp((o) => o.matrixParentInverse, (o, m) => (o.matrixParentInverse = m.map(f32))),
@@ -276,6 +278,7 @@ export const objectStructs = {
         });
       },
       material_slots: (o, p) => places(p, o.slotCount, o, 'MaterialSlot', { key: (i) => o.slotMaterialAt(i)?.name ?? '' }),
+      constraints: (o, p) => constraintList(o, p),
       modifiers: (o, p) => {
         const ref = (m: Modifier) => p.s.ref(m, modifierClass(m.type));
         return objects(o.modifiers, ref, (m) => m.name, {

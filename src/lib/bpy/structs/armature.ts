@@ -1,12 +1,14 @@
 // Armatures: bones at rest, in edit mode, and posed by an object
 import { renameBone } from '../armature';
-import { alignRoll, boneLength, childrenOf, layAlong, moveBone, newBone, parentOf, poseAt, posedMatrix, poseMatrix, poseOf, removeBone, restMatrix, setConnect, setHead, setParent, setTail, type Bone, type PoseBone } from '../bones';
+import { alignRoll, boneLength, childrenOf, layAlong, moveBone, newBone, parentOf, poseMatrix, poseOf, removeBone, restMatrix, setConnect, setHead, setParent, setTail, type Bone, type PoseBone } from '../bones';
 import { add, at, f32, f32v, identity, invert, mul, normalize, scale, sub, transformPoint, translation, type Mat4, type Vec3 } from '../math';
 import { placeAt } from '../placed';
 import { Armature, BpyError, cut, numbered, type Obj, unsupported } from '../scene';
+import { inChain, posedAt, posedFrom } from '../stands';
 import { ASSIGN, bool, mathValue, matrix, num, pyType, refOf, sequence, str, vec3 } from '../values';
 import { bonePath } from '../animation';
 import { deleteKeys, insertKeys } from './animation';
+import { constraintList } from './constraint';
 import { choice, datablock, fixed, flag, float, matrixProp, objects, ofItem, onlyAs, placed, shown, type List, type Place, type Prop, type Props, type Struct } from './struct';
 
 // A bone as its reference names it: by its id, in the armature or its edit mode, or posed by an object
@@ -21,7 +23,7 @@ const armatureOf = (o: Obj): Armature => {
 };
 /** The bone a pose's reference names */
 const posed = (o: Obj, p: Place): Bone => boneAt(armatureOf(o), p);
-const posedAt = (o: Obj, p: Place): Mat4 => posedMatrix(armatureOf(o), o.pose, posed(o, p));
+const stands = (o: Obj, p: Place): Mat4 => posedAt(o, armatureOf(o), posed(o, p));
 const poseAtRef = (o: Obj, p: Place): PoseBone => poseOf(o.pose, posed(o, p).id);
 /** The bone a value from Python is, of this type and armature or object */
 const boneArg = (v: unknown, raw: unknown, bones: Bone[], t: string, what: string): Bone => {
@@ -84,6 +86,20 @@ const boneList = (p: Place, o: Armature, t: 'Bone' | 'EditBone', ops: List['ops'
     ...ops
   });
 };
+
+/** What IK may do with a bone about each of its axes */
+function ikProps(): Props<Obj> {
+  const free = (): NonNullable<PoseBone['ik']> => ({ lock: [false, false, false], limit: [false, false, false], min: [-Math.PI, -Math.PI, -Math.PI].map(f32), max: [Math.PI, Math.PI, Math.PI].map(f32), stiffness: [0, 0, 0] });
+  const flagAt = (key: 'lock' | 'limit', k: number): Prop<Obj> => ({ get: (o, p) => poseAtRef(o, p).ik?.[key][k] ?? false, set: (o, v, p) => ((poseAtRef(o, p).ik ??= free())[key][k] = bool(v, p.what, p.float)) });
+  const numberAt = (key: 'min' | 'max' | 'stiffness', k: number, low: number, high: number): Prop<Obj> => ({ get: (o, p) => at((poseAtRef(o, p).ik ?? free())[key], k), set: (o, v, p) => ((poseAtRef(o, p).ik ??= free())[key][k] = f32(Math.min(high, Math.max(low, num(v, p.what))))) });
+  return Object.fromEntries(['x', 'y', 'z'].flatMap((x, k): [string, Prop<Obj>][] => [
+    [`lock_ik_${x}`, flagAt('lock', k)],
+    [`use_ik_limit_${x}`, flagAt('limit', k)],
+    [`ik_min_${x}`, numberAt('min', k, -Math.PI, 0)],
+    [`ik_max_${x}`, numberAt('max', k, 0, Math.PI)],
+    [`ik_stiffness_${x}`, numberAt('stiffness', k, 0, 0.99)]
+  ]));
+}
 
 export const armatureStructs = {
   Armature: datablock<Armature>((b, name) => b.newArmature(name), {
@@ -204,11 +220,11 @@ export const armatureStructs = {
         }
       },
       children: { get: (o, p) => childrenOf(armatureOf(o).bones, posed(o, p)).map((b) => p.s.ref(o, 'PoseBone', b.id)) },
-      matrix: matrixProp(posedAt, (o, m, p) => poseAt(armatureOf(o), o.pose, posed(o, p), m)),
+      matrix: matrixProp(stands, (o, m, p) => placeAt(poseAtRef(o, p), mul(invert(posedFrom(o, armatureOf(o), posed(o, p))), m))),
       matrix_basis: matrixProp((o, p) => poseMatrix(poseAtRef(o, p), posed(o, p)), (o, m, p) => placeAt(poseAtRef(o, p), m)),
-      matrix_channel: matrixProp((o, p) => mul(posedAt(o, p), invert(restMatrix(posed(o, p))))),
-      head: shown((o, p) => transformPoint(posedAt(o, p), [0, 0, 0])),
-      tail: shown((o, p) => transformPoint(posedAt(o, p), [0, boneLength(posed(o, p)), 0])),
+      matrix_channel: matrixProp((o, p) => mul(stands(o, p), invert(restMatrix(posed(o, p))))),
+      head: shown((o, p) => transformPoint(stands(o, p), [0, 0, 0])),
+      tail: shown((o, p) => transformPoint(stands(o, p), [0, boneLength(posed(o, p)), 0])),
       length: { get: (o, p) => f32(boneLength(posed(o, p))) },
       custom_shape: {
         get: () => null,
@@ -216,14 +232,18 @@ export const armatureStructs = {
           if (v !== null) throw unsupported('A shape for PoseBone.custom_shape', "Leave it out: it only shows in Blender's window.");
         }
       },
-      x_axis: shown((o, p) => column(posedAt(o, p), 0)),
-      y_axis: shown((o, p) => column(posedAt(o, p), 1)),
-      z_axis: shown((o, p) => column(posedAt(o, p), 2)),
+      x_axis: shown((o, p) => column(stands(o, p), 0)),
+      y_axis: shown((o, p) => column(stands(o, p), 1)),
+      z_axis: shown((o, p) => column(stands(o, p), 2)),
       lock_location: fixed([false, false, false], (v) => sequence(v, 3, ASSIGN)),
       lock_rotation: fixed([false, false, false], (v) => sequence(v, 3, ASSIGN)),
       lock_scale: fixed([false, false, false], (v) => sequence(v, 3, ASSIGN)),
-      select: fixed(false, bool)
+      select: fixed(false, bool),
+      is_in_ik_chain: { get: (o, p) => inChain(o, armatureOf(o), posed(o, p)) },
+      ...ikProps(),
+      ik_stretch: onlyAs('PoseBone.ik_stretch', 0, 'Leave it 0: a chain that is too short does not reach.')
     },
+    lists: { constraints: (o, p) => constraintList(o, p, posed(o, p).id) },
     methods: {
       keyframe_insert: (o, a, kw, p) => insertKeys(p, o, a, kw, bonePath(posed(o, p).name)),
       keyframe_delete: (o, a, kw, p) => deleteKeys(p, o, a, kw, bonePath(posed(o, p).name))

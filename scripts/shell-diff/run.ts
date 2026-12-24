@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import init from '@sqlite.org/sqlite-wasm';
-import { COMMANDS, makeShell, MemoryFs, sqliteCommand } from '../../src/lib/shell';
+import { COMMANDS, makeShell, MemoryFs, sleepCommand, sqliteCommand } from '../../src/lib/shell';
 import { sqlEngine } from '../../sandbox/sqlite-engine';
 
 /** Files by path from the working folder ('a/b.txt') with their text; a path ending in '/' is an empty folder */
@@ -81,7 +81,7 @@ export function runReference(line: string, files: Files): Outcome {
 
 // sqlite3 on SQLite's WebAssembly build, as the sandbox runs it
 const sqlite = sqlEngine(await init());
-const shell = makeShell({ commands: [...COMMANDS, sqliteCommand(async () => sqlite)], missing: () => undefined, limits: { stdout: 1 << 20, stderr: 1 << 20, buffer: 1 << 24 } });
+const shell = makeShell({ commands: [...COMMANDS, sleepCommand(), sqliteCommand(async () => sqlite)], missing: () => undefined, limits: { stdout: 1 << 20, stderr: 1 << 20, buffer: 1 << 24 } });
 
 /** Bytes as one character each, as the reference's output is read */
 const latin1 = (b: Uint8Array) => Array.from(b, (c) => String.fromCharCode(c)).join('');

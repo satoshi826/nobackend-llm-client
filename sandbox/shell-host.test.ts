@@ -64,6 +64,22 @@ describe('a line stopped while its code runs', () => {
   });
 });
 
+describe("a line's waits", () => {
+  it('are within its time, and waited for once where the line is first run to see the code it would run', async () => {
+    const run = async (line: string) => {
+      const ch = new MessageChannel();
+      const from = performance.now();
+      const r = await runJob({ ...job(line), code: 'dry', limitMs: 2000 }, ch.port2);
+      ch.port1.close();
+      if ('error' in r) throw new Error(r.error);
+      return { err: dec.decode(r.stderr), scripts: r.scripts.length, waited: performance.now() - from > 250 };
+    };
+    expect(await run('sleep 0.3; echo node')).toEqual({ err: '', scripts: 0, waited: true });
+    expect(await run('sleep 30 && node -e "1"')).toEqual({ err: '', scripts: 1, waited: false });
+    expect((await run('sleep 30')).err).toMatch(/^sleep: 30 s is longer than the line may still run \((2\.0|1\.9) s\)\n$/);
+  });
+});
+
 describe("a conversation's tasks", () => {
   const run = async (line: string, tasks?: ShellJob['tasks']) => {
     const ch = new MessageChannel();

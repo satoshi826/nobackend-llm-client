@@ -31,6 +31,8 @@ export interface ShellJob {
   /** What "command not found" says of these names instead (the next step) */
   missing: Record<string, string>;
   limits: ShellLimits;
+  /** The line is stopped after this, in ms (none: only by its signal) */
+  limitMs?: number;
   /**
    * What the commands that run code (python3, node) do: 'dry' runs nothing (each records what it would run, and exits
    * 0), 'run' runs it in a worker the sandbox page starts (Python with Pyodide's files asked of the app: PyodideRequest)
@@ -77,11 +79,12 @@ function parseEntry(v: unknown): ShellEntry | undefined {
 /** A job as the shell's worker takes it, or undefined when it is not exactly one */
 export function parseShellJob(v: unknown): ShellJob | undefined {
   if (!isRecord(v)) return undefined;
-  const { line, cwd, env, tty, scratch, missing, limits, code, shown, languages, curl, sees, tasks } = v;
+  const { line, cwd, env, tty, scratch, missing, limits, limitMs, code, shown, languages, curl, sees, tasks } = v;
   if (typeof line !== 'string' || typeof cwd !== 'string' || !isStringMap(env) || typeof tty !== 'boolean' || !isStrings(scratch) || !isStringMap(missing) || !isOneOf(CODE_MODES, code) || (shown !== undefined && !isStrings(shown)) || typeof curl !== 'boolean' || typeof sees !== 'boolean') return undefined;
   const langs = listOf(languages).filter((l) => isOneOf(CODE_LANGUAGES, l));
   if (!Array.isArray(languages) || langs.length !== languages.length) return undefined;
   if (!isRecord(limits) || !isNumber(limits.stdout) || !isNumber(limits.stderr) || !isNumber(limits.buffer) || !Array.isArray(v.tree)) return undefined;
+  if (limitMs !== undefined && !isNumber(limitMs)) return undefined;
   const running = tasks === undefined ? undefined : listOf(tasks).flatMap((t) => (isRecord(t) && isNumber(t.n) && typeof t.state === 'string' && typeof t.title === 'string' ? [{ n: t.n, state: t.state, title: t.title }] : []));
   const tree: ShellEntry[] = [];
   for (const e of v.tree) {
@@ -89,7 +92,7 @@ export function parseShellJob(v: unknown): ShellJob | undefined {
     if (!entry) return undefined;
     tree.push(entry);
   }
-  return { line, cwd, env, tty, tree, scratch, missing, limits: { stdout: limits.stdout, stderr: limits.stderr, buffer: limits.buffer }, code, ...(shown ? { shown } : {}), languages: langs, curl, sees, ...(running ? { tasks: running } : {}) };
+  return { line, cwd, env, tty, tree, scratch, missing, limits: { stdout: limits.stdout, stderr: limits.stderr, buffer: limits.buffer }, ...(limitMs === undefined ? {} : { limitMs }), code, ...(shown ? { shown } : {}), languages: langs, curl, sees, ...(running ? { tasks: running } : {}) };
 }
 
 /** The Pyodide the app ships (package.json), where its packages come from, and its Python (pyodide-lock.json's info.python) */

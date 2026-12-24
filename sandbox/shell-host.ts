@@ -6,7 +6,7 @@
 // (curl-command.ts), over the network the page gives this worker. So do sqlite3, for SQLite's files,
 // gltf-transform (gltf-command.ts), for its module, render (render-command.ts), which the app draws, and rsvg-convert
 // (rsvg-command.ts), which the page draws.
-import { COMMANDS, FsError, makeShell, sqliteCommand, type SqlEngine } from '../src/lib/shell';
+import { COMMANDS, FsError, makeShell, sleepCommand, sqliteCommand, type SqlEngine } from '../src/lib/shell';
 import { OverlayFs } from './overlay';
 import type { CodeHost } from './code-command';
 import { curlCommand } from './curl-command';
@@ -58,6 +58,7 @@ export async function runJob(job: ShellJob, port: MessagePort, page?: PageLink, 
   type Waiting = { data?(d: Uint8Array): void; pyodide?(f: PyodideFiles): void; sqlite?(f: SqliteFiles): void; gltf?(f: Blob): void; drawn?(d: Drawn[]): void; reject(e: Error): void };
   const waiting = new Map<number, Waiting>();
   let last = 0;
+  const started = Date.now();
   port.onmessage = (e: MessageEvent) => {
     const d = parseHostAnswer(e.data);
     const w = d && waiting.get(d.n);
@@ -91,10 +92,13 @@ export async function runJob(job: ShellJob, port: MessagePort, page?: PageLink, 
     const code = job.languages.length ? codeCommands(job.languages, { mode: job.code, record: (s) => scripts.push(s), mayRun: (s) => !job.shown || job.shown.some((k) => k === codeKey(s)), first: ['/user', ...job.scratch] }, page, pyodide) : [];
     let reachesWeb = false;
     const curl = job.curl ? [curlCommand({ mode: job.code, reached: () => (reachesWeb = true), ...(page?.fetch ? { fetch: page.fetch } : {}) })] : [];
+    // A line that only looks for the code it would run is run again with it: its waits are for then
+    const again = job.code === 'dry' && [...code, ...curl].some((c) => new RegExp(`(?:^|[\\n;&|(]|\\b(?:do|then|else)\\s)\\s*${c.name}\\b`).test(job.line));
+    const sleep = sleepCommand({ ...(job.limitMs === undefined ? {} : { ends: started + job.limitMs }), waits: !again });
     const starts: VideoJob[] = [];
     const stops: number[] = [];
     const tasks = job.tasks ? taskCommands(job.tasks, starts, (n) => stops.push(n)) : [];
-    const shell = makeShell({ commands: [...COMMANDS, sqlite, gltf, renderCommand(draw, job.sees, job.tasks && ((v) => starts.push(v))), ...tasks, rsvgCommand(page && ((p) => page.post({ svg: true }, [p])), job.sees), ...code, ...curl], missing: (name) => missing.get(name), limits: job.limits });
+    const shell = makeShell({ commands: [...COMMANDS, sleep, sqlite, gltf, renderCommand(draw, job.sees, job.tasks && ((v) => starts.push(v))), ...tasks, rsvgCommand(page && ((p) => page.post({ svg: true }, [p])), job.sees), ...code, ...curl], missing: (name) => missing.get(name), limits: job.limits });
     /** A script file runs as its lines typed here would, and is shown with what they ask for */
     const onScript = (argv: string[], path: string, text: string) => {
       if (!scripts.some((s) => s.kind === 'shell' && s.path === path && s.text === text)) scripts.push({ argv, kind: 'shell', path, text });

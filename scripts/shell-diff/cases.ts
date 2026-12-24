@@ -270,6 +270,7 @@ export const CASES: Case[] = [
   { line: 'printf "%d\\n" abc 12x; echo $?; printf "no newline"; printf "%%|%b\\n" "a\\tb"' },
   { line: 'seq 3; seq 2 4; seq 1 2 7; seq 5 -1 3; seq -s, 4; seq -w 8 11; seq 0.5 0.5 2' },
   { line: "seq -w 12000 | sed -n '1p;9999p;10001p;12000p'; seq -w 12000 | wc -l; seq -s, 10000 | tail -c 7; seq -w 1 5 10; seq -w 1 99.5 | tail -1; seq -w 5. 1 12 | head -1; seq -w -.5 1 2; seq -w 1 -1 -10 | head -3; seq -w 1.5 1 100.0 | head -1" },
+  { line: "sleep 0.1 && echo on; sleep .05s 0.0005m 1e-2; echo $?; sleep 0 x 3w; echo $?; sleep; echo $?; sleep -- 0; echo $?; sleep -1; echo $?; sleep -x; echo $?" },
   { line: 'echo hello | base64; echo aGVsbG8K | base64 -d; base64 b.txt; sha256sum a.txt b.txt; echo hi | sha256sum', files: MIXED },
   { line: 'echo hi | tee t1.txt t2.txt; echo more | tee -a t1.txt > /dev/null; cat t1.txt t2.txt' },
   { line: 'diff a.txt a.txt; echo $?; diff a.txt b.txt; echo $?; diff b.txt nums.txt; diff nope a.txt; echo $?', files: MIXED },

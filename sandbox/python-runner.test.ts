@@ -10,7 +10,8 @@ import { PYTHON_PACKAGES_DIR, pythonWheels } from '../scripts/python-packages';
 import { withPythonPackages } from '../src/lib/sandbox/python-packages';
 import { fieldsOf } from '../src/lib/parse';
 import { toPyDict } from './pyodide';
-import { importAhead, importedFromPackages, packagesFor, parseLock, runPython, type PyRun } from './python-runner';
+import { importAhead, importedFromPackages, packagesFor, parseLock, runPython } from './python-runner';
+import type { PyRun } from './python-run';
 import { PYODIDE_CDN, PYODIDE_VERSION, PYTHON_VERSION } from './shell-protocol';
 import { driver } from './blender-command';
 

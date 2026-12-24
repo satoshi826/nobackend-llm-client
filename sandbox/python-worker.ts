@@ -2,18 +2,19 @@
 // hands its text, with Pyodide's files, to the shell's python3 command; the sandbox page starts it, ahead of the command
 // that takes it or for it, and gives it to one command. The page gives it Pyodide's files and what the page's network
 // reaches, and it starts Pyodide from those files (never from the network); then the port to the command, which gives
-// it what to run (python-runner.ts). Before that it imports the modules of Pyodide's packages the Python before it
+// it what to run (python-run.ts, run by python-runner.ts). Before that it imports the modules of Pyodide's packages the Python before it
 // imported, when the page names them (a run of data work imports the same ones again). It loads the packages the code
 // imports, each wheel asked of the page first ({ file: { n, name } }), which asks the app and answers
 // { file: { n, blob } } (one the user's Python keeps, or one the app ships), { file: { n, none } } or
-// { file: { n, error } }; one of Pyodide's the app does not keep yet comes from its CDN where the network reaches it,
+// { file: { n, error } }, and so the files of bpy when the code imports it; one of Pyodide's the app does not keep yet comes from its CDN where the network reaches it,
 // and goes to the page for the app to keep ({ keep: { name, blob } }). It runs the code, and answers on the port: { started },
 // { packages } as it loads them, { running }, { out: { stream, bytes } } for each write as Python makes it, then
 // { result } or { failed }; and tells the page { imported }, the
 // modules the run imported from packages, for the Python after it. The page stops it afterwards.
 import type { PyodideAPI } from 'pyodide';
 import { importPyodide } from './pyodide';
-import { fromCdn, importAhead, importedFromPackages, bpyPartsOnce, parseLock, parsePyRun, runPython, type PyResult } from './python-runner';
+import { parsePyRun, type PyResult } from './python-run';
+import { bpyPartsFrom, fromCdn, importAhead, importedFromPackages, parseLock, runPython } from './python-runner';
 import { isOneOf, isRecord, isStrings } from '../src/lib/parse';
 import { parsePyodideFiles, PYODIDE_CDN, PYODIDE_FILES as INDEX, type PyodideFiles } from './shell-protocol';
 
@@ -145,8 +146,6 @@ onmessage = (e: MessageEvent) => {
   } else if (begun) serve(m.port, begun);
 };
 
-let bpyParts: ReturnType<typeof bpyPartsOnce> | undefined;
-
 function serve(port: MessagePort, { files, started }: NonNullable<typeof begun>) {
   const say = (m: object, transfer: Transferable[] = []) => {
     port.postMessage(m, transfer);
@@ -187,7 +186,7 @@ function serve(port: MessagePort, { files, started }: NonNullable<typeof begun>)
         }
         say({ running: true });
         return undefined;
-      }, (stream, bytes) => say({ out: { stream, bytes } }, [bytes.buffer]), network !== 'none', (bpyParts ??= bpyPartsOnce(files)));
+      }, (stream, bytes) => say({ out: { stream, bytes } }, [bytes.buffer]), network !== 'none', () => bpyPartsFrom(askPage));
     } catch (err) {
       return say({ failed: `python3: ${err instanceof Error ? err.message : String(err)}` });
     }

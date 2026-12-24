@@ -53,7 +53,7 @@ describe('a line stopped while its code runs', () => {
       const ch = new MessageChannel();
       // Pyodide's files, asked of the app first
       ch.port1.onmessage = (e: MessageEvent<{ n: number }>) => {
-        ch.port1.postMessage({ n: e.data.n, pyodide: { worker: '', mjs: new Blob(), asm: new Blob(), wasm: new Blob(), stdlib: new Blob(), lock: '{}', manifold: { mjs: new Blob(), wasm: new Blob() }, font: new Blob() } });
+        ch.port1.postMessage({ n: e.data.n, pyodide: { worker: '', mjs: new Blob(), asm: new Blob(), wasm: new Blob(), stdlib: new Blob(), lock: '{}' } });
       };
       setTimeout(() => stop.abort(), 200);
       const r = await runJob(job(line), ch.port2, busyPage(), stop.signal);

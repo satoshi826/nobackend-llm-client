@@ -7,8 +7,8 @@ import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../db/schema';
 import { fieldsOf } from '../parse';
-import { PYODIDE_VERSION } from '../../../sandbox/shell-protocol';
-import { installedPython, installPython, keepPythonPackage, PYODIDE_CORE, pyodideFiles, PYTHON_SIZE, pythonPackageFile, removePython } from './python';
+import { BPY_FILES, PYODIDE_VERSION } from '../../../sandbox/shell-protocol';
+import { installedPython, installPython, keepPythonPackage, PYODIDE_CORE, pyodideFiles, PYTHON_SIZE, pythonFile, removePython } from './python';
 
 vi.mock('../../../sandbox/python-worker.ts?sandbox-worker', () => ({ default: 'the worker' }));
 
@@ -53,8 +53,6 @@ describe('Python', () => {
     const files = await pyodideFiles();
     expect(files.worker).toBe('the worker');
     expect(files.wasm.size).toBe(disk('pyodide.asm.wasm').length);
-    expect(files.manifold.wasm.size).toBe(readFileSync('node_modules/manifold-3d/manifold.wasm').length);
-    expect(await files.font.text()).toBe(inter);
     // With the wheels the app ships among its packages
     expect(files.lock).toContain('"file_name":"pyodide-files:/openpyxl-');
     await removePython();
@@ -69,20 +67,26 @@ describe('Python', () => {
     expect(await db().python.count()).toBe(0);
   });
 
+  it('gives a Python the files of bpy as it asks for them: Manifold and the letters of text', async () => {
+    expect((await pythonFile(BPY_FILES.wasm))?.size).toBe(readFileSync('node_modules/manifold-3d/manifold.wasm').length);
+    expect((await pythonFile(BPY_FILES.mjs))?.type).toBe('text/javascript');
+    expect(await (await pythonFile(BPY_FILES.letters))?.text()).toBe(inter);
+  });
+
   it("keeps a package's wheel the sandbox fetched when the lock file names it so, lists it, and gives it to the next Python", async () => {
     await installPython();
     const wheel = new TextEncoder().encode('a wheel');
     await lockNaming('tiny-1.0-py3-none-any.whl', wheel);
     // Not kept yet: the sandbox fetches it from Pyodide's CDN
-    expect(await pythonPackageFile('tiny-1.0-py3-none-any.whl')).toBeNull();
+    expect(await pythonFile('tiny-1.0-py3-none-any.whl')).toBeNull();
     await expect(keepPythonPackage('tiny-1.0-py3-none-any.whl', new Blob(['another wheel']))).rejects.toThrow('tiny-1.0-py3-none-any.whl is not the file the app expects');
     await expect(keepPythonPackage('other-1.0-py3-none-any.whl', new Blob([wheel]))).rejects.toThrow("other-1.0-py3-none-any.whl is not among Pyodide's packages");
     expect((await installedPython())?.packages).toEqual([]);
     await keepPythonPackage('tiny-1.0-py3-none-any.whl', new Blob([wheel]));
     expect((await installedPython())?.packages).toEqual([{ name: 'tiny', version: '1.0', bytes: wheel.length }]);
-    expect(await (await pythonPackageFile('tiny-1.0-py3-none-any.whl'))?.text()).toBe('a wheel');
+    expect(await (await pythonFile('tiny-1.0-py3-none-any.whl'))?.text()).toBe('a wheel');
     // Removed with Python
     await removePython();
-    expect(await pythonPackageFile('tiny-1.0-py3-none-any.whl')).toBeNull();
+    expect(await pythonFile('tiny-1.0-py3-none-any.whl')).toBeNull();
   });
 });

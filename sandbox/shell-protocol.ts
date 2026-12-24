@@ -102,6 +102,11 @@ export const PYTHON_VERSION = '3.14.2';
  */
 export const PYODIDE_FILES = 'pyodide-files:/';
 /**
+ * What the app ships for bpy, as a Python asks for it when its code imports bpy: Manifold's module and its WebAssembly
+ * (the package manifold-3d), for the Boolean modifier, and the letters of text objects (src/lib/sandbox/bpy-letters.json)
+ */
+export const BPY_FILES = { mjs: 'bpy/manifold.js', wasm: 'bpy/manifold.wasm', letters: 'bpy/letters.json' } as const;
+/**
  * The environment every python3 run starts with, under the shell's own variables. Matplotlib draws without a screen and
  * keeps its font cache out of the folders whose changes come back: the cache is not the user's file
  */
@@ -136,14 +141,6 @@ export interface PyodideFiles {
   wasm: Blob;
   stdlib: Blob;
   lock: string;
-  /** Manifold's module and its WebAssembly (the package manifold-3d), for bpy's Boolean modifier */
-  manifold: ManifoldFiles;
-  /** The letters of bpy's text objects (src/lib/sandbox/bpy-letters.json) */
-  font: Blob;
-}
-export interface ManifoldFiles {
-  mjs: Blob;
-  wasm: Blob;
 }
 
 /** Worker → app over the job's port, when sqlite3 first opens a database: SQLite's files */
@@ -283,9 +280,8 @@ function parseShots(v: Record<string, unknown>): Shots | undefined {
 /** Pyodide's own files, as a Python worker is given them */
 export function parsePyodideFiles(v: unknown): Omit<PyodideFiles, 'worker'> | undefined {
   if (!isRecord(v)) return undefined;
-  const { mjs, asm, wasm, stdlib, lock, manifold, font } = v;
-  const m = isRecord(manifold) && manifold.mjs instanceof Blob && manifold.wasm instanceof Blob ? { mjs: manifold.mjs, wasm: manifold.wasm } : undefined;
-  return mjs instanceof Blob && asm instanceof Blob && wasm instanceof Blob && stdlib instanceof Blob && typeof lock === 'string' && m && font instanceof Blob ? { mjs, asm, wasm, stdlib, lock, manifold: m, font } : undefined;
+  const { mjs, asm, wasm, stdlib, lock } = v;
+  return mjs instanceof Blob && asm instanceof Blob && wasm instanceof Blob && stdlib instanceof Blob && typeof lock === 'string' ? { mjs, asm, wasm, stdlib, lock } : undefined;
 }
 
 /** The app's answer to what the worker asked, as the worker takes it: undefined when it is not one */

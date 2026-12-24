@@ -24,7 +24,8 @@ import { parseNodeResult, type NodeJob, type NodeResult, type PageNews, type Par
 import nodeSource from '../../../sandbox/node.js?raw';
 import netSource from '../../../sandbox/net.js?raw';
 import testKitSource from '../../../sandbox/node-test.js?raw';
-import { parseLock, runPython, type PyRun } from '../../../sandbox/python-runner';
+import type { PyRun } from '../../../sandbox/python-run';
+import { parseLock, runPython } from '../../../sandbox/python-runner';
 import type { ModelInfo, Transport } from '../../lib/providers/types';
 import { isRecord } from '../../lib/parse';
 import { fake } from '../../test-fakes';
@@ -62,7 +63,7 @@ vi.mock('../../lib/sandbox/shell', async (original) => {
       const ch = new MessageChannel();
       // Pyodide's files are the page's concern: Python runs here on Node's Pyodide (pythonPage); SQLite is Node's (below)
       const served = m.serveReads(ch.port1, tree, o.read, {
-        pyodide: async () => ({ worker: '', mjs: new Blob(), asm: new Blob(), wasm: new Blob(), stdlib: new Blob(), lock: '', manifold: { mjs: new Blob(), wasm: new Blob() }, font: new Blob() }),
+        pyodide: async () => ({ worker: '', mjs: new Blob(), asm: new Blob(), wasm: new Blob(), stdlib: new Blob(), lock: '' }),
         sqlite: async () => ({ mjs: new Blob(), wasm: new Blob() })
       });
       const d = await runJob(job, ch.port2, codePage());

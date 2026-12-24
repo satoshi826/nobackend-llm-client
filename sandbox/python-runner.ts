@@ -4,81 +4,14 @@
 // files given back as edits (run-diff.ts). Shared by the sandbox's Python worker and the tests, which run it on
 // Node's Pyodide.
 import type { PyodideAPI } from 'pyodide';
-import { parseRunEdit, runDiff, type RunEdit } from './run-diff';
+import type { PyResult, PyRun } from './python-run';
+import { runDiff } from './run-diff';
 import { findImports, fsOf, globalFunction, runForStrings, toPyDict, type PyFs } from './pyodide';
-import { isRecord, isStringMap, isStrings } from '../src/lib/parse';
-import { PY_ENV, PYODIDE_FILES } from './shell-protocol';
+import { isRecord, isStrings } from '../src/lib/parse';
+import { BPY_FILES, PY_ENV, PYODIDE_FILES } from './shell-protocol';
 import { BPY_PATH, installBpy, isManifoldLib, type BpyParts, type ManifoldLib } from '../src/lib/bpy/index';
-import type { ManifoldFiles, PyodideFiles } from './shell-protocol';
 
 const BPY_MODULES = new Set(['bpy', 'bmesh', 'mathutils', 'bpy_extras']);
-
-/** What a python3 command runs, with what */
-export interface PyRun {
-  /** Code (given with -c, or the script stdin held), a file by its absolute path, or a module (-m) */
-  main: { kind: 'code'; code: string; filename: '<string>' | '<stdin>' } | { kind: 'file'; path: string } | { kind: 'module'; module: string };
-  /** sys.argv */
-  argv: string[];
-  /** Where it starts (absolute) */
-  cwd: string;
-  env: Record<string, string>;
-  /** -I: the script's folder (or the working folder) is not put on sys.path */
-  isolated: boolean;
-  /** Its standard input, whole */
-  stdin: Uint8Array;
-  /** The files it is given, by absolute path, and every folder they are in (and others the shell has) */
-  files: Record<string, Uint8Array>;
-  dirs: string[];
-  /** The top folders whose changes are given back ('/user', '/tmp' …) */
-  roots: string[];
-  /** Bytes of stdout and of stderr kept, each (the rest is dropped) */
-  max: number;
-}
-
-export interface PyResult {
-  code: number;
-  stdout: Uint8Array;
-  stderr: Uint8Array;
-  /** What it changed in the files it was given (and made beside them) */
-  edits: RunEdit[];
-}
-
-function parseMain(v: unknown): PyRun['main'] | undefined {
-  if (!isRecord(v)) return undefined;
-  const { kind, code, filename, path, module } = v;
-  if (kind === 'code') return typeof code === 'string' && (filename === '<string>' || filename === '<stdin>') ? { kind, code, filename } : undefined;
-  if (kind === 'file') return typeof path === 'string' ? { kind, path } : undefined;
-  return kind === 'module' && typeof module === 'string' ? { kind, module } : undefined;
-}
-
-/** A run as the Python worker takes it from the shell's python3, or undefined when it is not exactly one */
-export function parsePyRun(v: unknown): PyRun | undefined {
-  if (!isRecord(v)) return undefined;
-  const main = parseMain(v.main);
-  const { argv, cwd, env, isolated, stdin, files, dirs, roots, max } = v;
-  if (!main || !isStrings(argv) || typeof cwd !== 'string' || !isStringMap(env) || typeof isolated !== 'boolean' || !(stdin instanceof Uint8Array)) return undefined;
-  if (!isRecord(files) || !isStrings(dirs) || !isStrings(roots) || typeof max !== 'number') return undefined;
-  const given: Record<string, Uint8Array> = {};
-  for (const [path, d] of Object.entries(files)) {
-    if (!(d instanceof Uint8Array)) return undefined;
-    given[path] = d;
-  }
-  return { main, argv, cwd, env, isolated, stdin, files: given, dirs, roots, max };
-}
-
-/** A result as the shell's python3 takes it from the Python worker, or undefined when it is not exactly one */
-export function parsePyResult(v: unknown): PyResult | undefined {
-  if (!isRecord(v)) return undefined;
-  const { code, stdout, stderr } = v;
-  if (typeof code !== 'number' || !(stdout instanceof Uint8Array) || !(stderr instanceof Uint8Array) || !Array.isArray(v.edits)) return undefined;
-  const edits: RunEdit[] = [];
-  for (const e of v.edits) {
-    const edit = parseRunEdit(e);
-    if (!edit) return undefined;
-    edits.push(edit);
-  }
-  return { code, stdout, stderr, edits };
-}
 
 /**
  * Loads the packages a run's code imports, or says why it cannot (as the line for stderr): Pyodide's package names,
@@ -313,7 +246,7 @@ const URLLIB_USERS = new Set(['urllib', 'pandas']);
  * Manifold from the files the app hands over: its module imported from its Blob, its WebAssembly given as bytes. One
  * that does not load leaves bpy without it: its Boolean modifier then says so
  */
-export async function loadManifold({ mjs, wasm }: ManifoldFiles): Promise<ManifoldLib | undefined> {
+export async function loadManifold({ mjs, wasm }: { mjs: Blob; wasm: Blob }): Promise<ManifoldLib | undefined> {
   const url = URL.createObjectURL(mjs);
   try {
     // oxlint-disable-next-line typescript/no-unsafe-assignment, typescript/no-unsafe-member-access -- a module imported by address is any
@@ -331,10 +264,10 @@ export async function loadManifold({ mjs, wasm }: ManifoldFiles): Promise<Manifo
   }
 }
 
-/** What bpy uses, from these files, loaded on the first call and kept for the next */
-export function bpyPartsOnce({ manifold, font }: Pick<PyodideFiles, 'manifold' | 'font'>): () => Promise<BpyParts> {
-  let parts: Promise<BpyParts> | undefined;
-  return () => (parts ??= Promise.all([loadManifold(manifold), font.text()]).then(([m, f]) => ({ manifold: m, font: f })));
+/** What bpy uses, from the files the app ships for it */
+export async function bpyPartsFrom(file: (name: string) => Promise<Blob | undefined>): Promise<BpyParts> {
+  const [mjs, wasm, letters] = await Promise.all([file(BPY_FILES.mjs), file(BPY_FILES.wasm), file(BPY_FILES.letters)]);
+  return { manifold: mjs && wasm && (await loadManifold({ mjs, wasm })), font: await letters?.text() };
 }
 
 /** bpyParts: what bpy uses, asked for only when the code imports bpy */

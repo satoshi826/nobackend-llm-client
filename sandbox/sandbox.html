@@ -83,8 +83,8 @@
                                            printed until then (logs; a shell's, its shellResult's fields when its worker
                                            answers in time) and stopped: 'time' or 'user'
     { type: 'dropSpare' }                  stop the Python started ahead, if any (python3 runs in another page now)
-    { type: 'pythonFile', id, name }       (sent) a Python worker's Pyodide loads a package: its wheel by its file
-                                           name, answered with { type: 'callResult', id, value } (a Blob, or null for
+    { type: 'pythonFile', id, name }       (sent) a Python worker's Pyodide loads a package, its wheel by its file
+                                           name, or bpy one of its files; answered with { type: 'callResult', id, value } (a Blob, or null for
                                            one of Pyodide's the app does not keep yet, which the worker fetches from
                                            Pyodide's CDN) or { type: 'callResult', id, error }
     { type: 'pythonKeep', name, data }     (sent) a wheel the worker fetched from Pyodide's CDN, for the app to keep
@@ -439,7 +439,7 @@ onmessage = async (e) => {
           const net = `(() => {\n${netForWorker()}\nconst blocked = (url) => postMessage({ blocked: url });\nself.fetch = explainFetch(self.fetch.bind(self), NETWORK, 'Failed to fetch ', null, blocked, ${elsewhere});\nself.XMLHttpRequest = explainXhr(self.XMLHttpRequest, NETWORK, blocked, ${elsewhere});\n})();\n`;
           const url = URL.createObjectURL(new Blob([net, source], { type: 'text/javascript' }));
           const py = new Worker(url);
-          // A package's wheel its Pyodide loads: asked of the app by its file name (none: it fetches it from the CDN);
+          // A package's wheel its Pyodide loads, or a file of bpy: asked of the app by its name (none: it fetches it from the CDN);
           // one it fetched from the CDN, handed to the app to keep
           py.addEventListener('message', (m) => {
             const k = m.data && typeof m.data === 'object' ? m.data.keep : null;

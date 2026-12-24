@@ -6,7 +6,7 @@ import type { Command, CommandContext } from '../src/lib/shell/types';
 import { resolvePath } from '../src/lib/shell/args';
 import { applyEdits, printedSoFar, shownText, stdinOf, toRun, type CodeHost, type Given } from './code-command';
 import { parsePythonArgs, PYTHON_USAGE, type PythonArgs } from './python-args';
-import { parsePyResult, type PyResult, type PyRun } from './python-runner';
+import { parsePyResult, type PyResult, type PyRun } from './python-run';
 import { isRecord, isStrings } from '../src/lib/parse';
 import { PY_ENV, PYTHON_VERSION, type PyodideFiles } from './shell-protocol';
 

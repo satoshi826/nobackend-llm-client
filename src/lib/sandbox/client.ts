@@ -322,11 +322,11 @@ export async function answerRefetch(port: MessagePort, reach: SandboxReach, d: {
 }
 
 /**
- * Answer the sandbox's asking for a package's wheel a Python loads ({ type: 'pythonFile', id, name }): a Blob, or null
- * for one it fetches from Pyodide's CDN
+ * Answer the sandbox's asking for a file a Python loads as it runs, a package's wheel or one of bpy's
+ * ({ type: 'pythonFile', id, name }): a Blob, or null for a wheel it fetches from Pyodide's CDN
  */
 function answerPythonFile(port: MessagePort, id: number, name: string) {
-  import('./python').then(({ pythonPackageFile }) => pythonPackageFile(name)).then(
+  import('./python').then(({ pythonFile }) => pythonFile(name)).then(
     (value) => {
       port.postMessage({ type: 'callResult', id, value });
     },

@@ -19,7 +19,7 @@ import manifoldMjsUrl from 'manifold-3d?url';
 import manifoldWasmUrl from 'manifold-3d/manifold.wasm?url';
 import fontUrl from './bpy-letters.json?url';
 /* oxlint-enable import/default */
-import { PYODIDE_FILES, PYODIDE_VERSION, type PyodideFiles } from '../../../sandbox/shell-protocol';
+import { BPY_FILES, PYODIDE_FILES, PYODIDE_VERSION, type PyodideFiles } from '../../../sandbox/shell-protocol';
 import { db, type PythonFileRecord } from '../db/schema';
 import { isRecord } from '../parse';
 import { dropSpares } from './client';
@@ -135,18 +135,8 @@ export async function pyodideFiles(): Promise<PyodideFiles> {
     asm: file('pyodide.asm.mjs'),
     wasm: file('pyodide.asm.wasm'),
     stdlib: file('python_stdlib.zip'),
-    lock: withPythonPackages(await file('pyodide-lock.json').text(), PYODIDE_FILES),
-    ...(await bpyFiles())
+    lock: withPythonPackages(await file('pyodide-lock.json').text(), PYODIDE_FILES)
   };
-}
-
-let bpy: Promise<Pick<PyodideFiles, 'manifold' | 'font'>> | undefined;
-/** What the app ships for bpy in the sandbox's Python (Manifold for its Boolean modifier, the letters of its text), fetched once */
-function bpyFiles(): Promise<Pick<PyodideFiles, 'manifold' | 'font'>> {
-  bpy ??= Promise.all([fetchBlob(manifoldMjsUrl, 'text/javascript'), fetchBlob(manifoldWasmUrl, 'application/wasm'), fetchBlob(fontUrl, 'application/json')]).then(([mjs, wasm, font]) => ({ manifold: { mjs, wasm }, font }));
-  // A failed load is tried again next time
-  bpy.catch(() => (bpy = undefined));
-  return bpy;
 }
 
 /** A package of Pyodide's lock file by its wheel's file name: its name, version and sha256 */
@@ -161,11 +151,21 @@ async function lockEntry(fileName: string): Promise<{ name: string; version: str
   return undefined;
 }
 
+/** bpy's files: where the app has them, and their types */
+const BPY = new Map<string, [url: string, type: string]>([
+  [BPY_FILES.mjs, [manifoldMjsUrl, 'text/javascript']],
+  [BPY_FILES.wasm, [manifoldWasmUrl, 'application/wasm']],
+  [BPY_FILES.letters, [fontUrl, 'application/json']]
+]);
+
 /**
- * A package's wheel a Python loads, by its file name: the one kept, else one the app ships (fetched, checked and kept);
- * null for one of Pyodide's not kept yet, which the sandbox fetches from its CDN (and hands back: keepPythonPackage)
+ * A file a Python loads as it runs, by its name: one of bpy's, or a package's wheel: the one kept, else one the app
+ * ships (fetched, checked and kept); null for one of Pyodide's not kept yet, which the sandbox fetches from its CDN
+ * (and hands back: keepPythonPackage)
  */
-export async function pythonPackageFile(name: string): Promise<Blob | null> {
+export async function pythonFile(name: string): Promise<Blob | null> {
+  const bpy = BPY.get(name);
+  if (bpy) return fetchBlob(...bpy);
   const kept = await db().python.get(name);
   if (kept?.package) return kept.data;
   const shipped = PYTHON_PACKAGES.find((p) => p.file === name);

@@ -134,20 +134,25 @@ function coincident(m: MeshData): [Uint32Array, Uint32Array] {
 }
 
 /**
- * The result's material slots: the object's, then those only the operands have. TRANSFER gives a face its own material;
- * INDEX looks for it among the object's own and else leaves the slot number, or the first slot when there is no such
+ * The result's material slots: the object's, then those only the operands have. A mesh without a slot counts as one
+ * with an empty slot, so that a material appended after the Boolean goes to the slot after it. TRANSFER gives a face its
+ * own material; INDEX looks for it among the object's own and else leaves the slot number, or the first slot when there
+ * is no such
  */
 function joinSlots([self, ...operands]: Source[], own: (Material | null)[], transfer: boolean): (Material | null)[] {
-  const given = operands.flatMap((x) => x.me.slots ?? []);
-  const slots = transfer ? [...new Set(own)] : [...own];
-  if (!slots.length && given.length) slots.push(null);
-  for (const m of given) if (m && !slots.includes(m)) slots.push(m);
+  const slotsOf = (x: Source) => (x.me.slots?.length ? x.me.slots : [null]);
+  const given = operands.flatMap(slotsOf);
+  const slots = [...(transfer ? new Set(own) : own)];
+  if (!slots.length) slots.push(null);
+  for (const m of given) if (!slots.includes(m) && !(transfer && m === null)) slots.push(m);
+  const empty = slots.every((m) => m === null);
   if (transfer) own.forEach((m, i) => self?.materials.set(i, slots.indexOf(m)));
   for (const { me, materials } of operands) for (const i of new Set(me.materialIndex)) {
     const m = me.slots?.[i];
-    if (transfer && m === null) throw unsupported("BooleanModifier.material_mode 'TRANSFER' with an empty material slot on the cutter", 'Give the slot a material.');
-    if (m && (transfer || own.includes(m))) materials.set(i, slots.indexOf(m));
-    else if (!transfer && i >= own.length) materials.set(i, 0);
+    if (empty) materials.set(i, 0);
+    else if (transfer && m === null) throw unsupported("BooleanModifier.material_mode 'TRANSFER' with an empty material slot on the cutter", 'Give the slot a material.');
+    else if (m && (transfer || own.includes(m))) materials.set(i, slots.indexOf(m));
+    else if (m !== undefined && !transfer && i >= own.length) materials.set(i, 0);
   }
   return slots;
 }

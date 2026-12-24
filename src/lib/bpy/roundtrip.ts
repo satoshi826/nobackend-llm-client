@@ -12,7 +12,7 @@ import { addSnapshot } from './mainfile';
 import { evalNotes } from './eval-notes';
 import { at, cross, dot, transformPoint } from './math';
 import { edgeKey, type MeshData } from './mesh';
-import { evaluatedMesh } from './modifiers';
+import { evaluatedMesh, materialSlots } from './modifiers';
 import { placeOf } from './placed';
 import { Armature, Mesh, type Modifier, Obj, unsupported } from './scene';
 import { skinBones } from './skin';
@@ -166,10 +166,12 @@ function exportWarnings(s: Session, opt: ExportOptions, evaluate: (o: Obj, me: M
   if (empty.length) out.push(`Warning: ${names(empty)} ${empty.length > 1 ? 'have' : 'has'} no faces.`);
   const bare = opt.materials === 'NONE' ? [] : meshes.filter((o) => o.data instanceof Mesh && o.data.data.faceCount && !o.data.materials.some((m, i) => (o.slotMaterialAt(i) ?? m) !== null));
   if (bare.length && bare.length < meshes.length) out.push(`Warning: ${names(bare)} ${bare.length > 1 ? 'have' : 'has'} no material and will show plain white.`);
-  const shape: Record<'flipped' | 'inward' | 'fan', Obj[]> = { flipped: [], inward: [], fan: [] };
+  const shape: Record<'unused' | 'flipped' | 'inward' | 'fan', Obj[]> = { unused: [], flipped: [], inward: [], fan: [] };
   for (const o of meshes) {
     if (!(o.data instanceof Mesh)) continue;
     const me = opt.applyModifiers ? evaluate(o, o.data) : o.data.data;
+    const slots = materialSlots(o, me);
+    if (opt.materials !== 'NONE' && me.faceCount && slots.some(Boolean) && me.materialIndex.every((i) => slots[i] === null)) shape.unused.push(o);
     const g = shapeOf(me);
     if (g.flipped) shape.flipped.push(o);
     else if (g.inward) shape.inward.push(o);
@@ -187,6 +189,7 @@ function exportWarnings(s: Session, opt: ExportOptions, evaluate: (o: Obj, me: M
     }
     if (lo < -1e-4 && hi > 0 && -lo < 0.1 * (hi - lo)) out.push(`Warning: ${o.name} sinks ${+(-lo).toFixed(4)} below the ground (z = 0).`);
   }
+  if (shape.unused.length) out.push(`Warning: ${names(shape.unused)}: the faces use an empty material slot, not the slot that has a material. A Boolean gives a mesh without material an empty slot 0: append the material before it, or set data.materials[0].`);
   if (shape.flipped.length) out.push(`Warning: ${names(shape.flipped)}: some faces point the other way from their neighbours. bmesh.ops.recalc_face_normals fixes them.`);
   if (shape.inward.length) out.push(`Warning: ${names(shape.inward)}: the faces point inward. bmesh.ops.recalc_face_normals or reverse_faces fixes them.`);
   if (shape.fan.length) out.push(`Warning: ${names(shape.fan)}: edges shared by more than two faces (overlapping or doubled faces).`);

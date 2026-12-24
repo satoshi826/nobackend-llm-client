@@ -352,12 +352,21 @@ bpy.context.active_object.modifiers.new('B', 'BEVEL')
 bpy.ops.mesh.primitive_uv_sphere_add()
 result = [export(), export(export_apply=True, export_materials='NONE')]
 bpy.ops.wm.read_factory_settings()
-result += [export(), export(export_cameras=True, export_lights=True)]`);
+result += [export(), export(export_cameras=True, export_lights=True)]
+bpy.ops.wm.read_factory_settings(use_empty=True)
+me = bpy.data.meshes.new('Plate')
+me.from_pydata([(0, 0, 0), (1, 0, 0), (1, 1, 0)], [], [(0, 1, 2)])
+me.materials.append(None)
+me.materials.append(bpy.data.materials.new('M'))
+bpy.context.collection.objects.link(bpy.data.objects.new('Plate', me))
+result.append(export())
+bpy.ops.wm.read_factory_settings()`);
     expect(r).toEqual([
       ['Warning: the modifiers of Cube are not in the file. Pass export_apply=True to export them.', 'Warning: Sphere has no material and will show plain white.'],
       [],
       ['Warning: the camera Camera is not in the file. Pass export_cameras=True to export it.', 'Warning: the light Light is not in the file. Pass export_lights=True to export it.'],
-      []
+      [],
+      ['Warning: Plate: the faces use an empty material slot, not the slot that has a material. A Boolean gives a mesh without material an empty slot 0: append the material before it, or set data.materials[0].']
     ]);
   });
 

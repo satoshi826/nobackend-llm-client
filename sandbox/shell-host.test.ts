@@ -84,6 +84,22 @@ describe("a line's waits", () => {
     expect((await run('sleep 0.3; time -p node -e "1"')).waited).toBe(false);
     expect((await run('sleep 30')).err).toBe('sleep: 30 s is longer than the line may run (2 s)\n');
   });
+
+  it('leave out what the app takes to draw a picture, done or failed', async () => {
+    const scene = { id: 's', path: '/user/a.glb', kind: 'file' as const, size: 4, mtime: 0, mode: 0o644, owner: 'user' };
+    for (const answer of [{ drawn: [{ png: new Blob(['p']), samples: 4, of: 4 }] }, { error: 'no room' }]) {
+      const ch = new MessageChannel();
+      const events: string[] = [];
+      ch.port1.onmessage = (e: MessageEvent<{ n: number; render?: object }>) => {
+        if (e.data.render) events.push('drawn');
+        ch.port1.postMessage({ n: e.data.n, ...(e.data.render ? answer : { data: new TextEncoder().encode('glTF') }) });
+      };
+      const base = job('render a.glb');
+      await runJob({ ...base, tree: [...base.tree, scene] }, ch.port2, { post: (m) => void ('hold' in m && events.push(m.hold ? 'held' : 'released')), onNews() {} });
+      ch.port1.close();
+      expect(events).toEqual(['held', 'drawn', 'released']);
+    }
+  });
 });
 
 describe("a conversation's tasks", () => {

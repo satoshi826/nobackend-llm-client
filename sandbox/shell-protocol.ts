@@ -449,8 +449,8 @@ export function parseParsed(v: unknown): Parsed[] | undefined {
  * Shell worker → sandbox page, while python3 runs: { pythonStart: { n, source, files }, port } gives the command a
  * Python worker (python-worker.ts, the script `source`) started with Pyodide's files and what the page's network
  * reaches (ahead, when one ran before), on the port the command talks to it over; { pythonStop: n } stops it;
- * { hold: boolean } stops the line's time while Python starts and loads packages, which { left } answers with how
- * long until it is nearly up (UntilNear), and starts it again. While node runs:
+ * { hold: boolean } stops the line's time while Python starts and loads packages, or render draws, which { left }
+ * answers with how long until it is nearly up (UntilNear), and starts it again. While node runs:
  * { nodeStart: { n, job } } runs the job in a worker of its own (node.js's nodeScript, with the page's network).
  * Page → shell worker: { pythonEnded: n, why } when a Python worker failed by itself; { nodeOut: n, out: [stream,
  * text] } for each write a node run makes as it makes it; { nodeEnded: n, result } when a node run ended (NodeResult).

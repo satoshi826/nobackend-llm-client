@@ -187,7 +187,8 @@ async function shotImage(raw: unknown): Promise<Blob> {
  * log, the text it shows (with selector, that of the elements it matches), with layout where its key elements are, with
  * images which of its images loaded, and with screenshot a picture of its view. With scriptAlone, what the script
  * returned is all that is read where it returned something: nothing waits for the page to show what the script changed
- * or to send its last logs. A page that does not answer for STUCK_MS is closed then, whatever it was doing. The frame
+ * or to send its last logs, and scriptMs alone limits it (one picture may keep a slow device's page busy for longer than
+ * STUCK_MS). Any other page that does not answer for STUCK_MS is closed then, whatever it was doing. The frame
  * is removed afterwards (once its picture for its file is taken, when page.picture asks for one)
  */
 export async function inspectPage(
@@ -228,8 +229,9 @@ export async function inspectPage(
   // when this page is hidden and the tried one is stuck
   const ticks = new MessageChannel();
   const clock = awakeClock((tick) => {
-    ticks.port1.onmessage = (e) => typeof e.data === 'number' && tick(e.data);
     const stop = ownTicks(tick);
+    // From its first on alone: where a busy page keeps this one waiting too, a tick of ours would come before those that wait
+    ticks.port1.onmessage = (e) => typeof e.data === 'number' && (stop(), tick(e.data));
     return () => (stop(), ticks.port1.close());
   });
   const done = new AbortController();
@@ -296,6 +298,7 @@ export async function inspectPage(
     heard = { stage, at: opened };
     let pinged = 0;
     const stuck = new Promise<'stuck'>((resolve) => {
+      if (scriptAlone) return;
       watch = setInterval(() => {
         // With a ping it did not answer: in a hidden tab this comes as little as once a minute
         if (pinged > heard.at && clock.now() - heard.at > STUCK_MS) return resolve('stuck');

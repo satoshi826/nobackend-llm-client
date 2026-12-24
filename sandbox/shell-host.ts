@@ -82,7 +82,15 @@ export async function runJob(job: ShellJob, port: MessagePort, page?: PageLink, 
   const pyodide = () => new Promise<PyodideFiles>((pyodide, reject) => ask({ pyodide: true }, { pyodide, reject }));
   const sqliteFiles = () => new Promise<SqliteFiles>((sqlite, reject) => ask({ sqlite: true }, { sqlite, reject }));
   const gltfFile = () => new Promise<Blob>((gltf, reject) => ask({ gltf: true }, { gltf, reject }));
-  const draw = (shots: Shots) => new Promise<Drawn[]>((drawn, reject) => ask({ render: shots }, { drawn, reject }));
+  // The line's time stops while the app draws: a slow device takes longer for a picture than a line has
+  const draw = async (shots: Shots) => {
+    page?.post({ hold: true });
+    try {
+      return await new Promise<Drawn[]>((drawn, reject) => ask({ render: shots }, { drawn, reject }));
+    } finally {
+      page?.post({ hold: false });
+    }
+  };
   const shown = progress((printed) => {
     port.postMessage({ printed } satisfies Printed);
   });

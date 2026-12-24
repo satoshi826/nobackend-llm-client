@@ -407,6 +407,16 @@ describe('trying a page in the sandbox', () => {
       await passed(answering ? SCRIPT_MS + 1500 : STUCK_MS + 2500);
       expect(await hung).toMatchObject(answering ? { scriptTimedOut: true } : { closed: { stuck: 'script' } });
     }
+    // With scriptAlone a busy page has all of the script's time
+    const busy = inspectPage('<p>hi</p>', undefined, { waitMs: 0, script: 'await drawn()', scriptMs: 4 * STUCK_MS, scriptAlone: true });
+    while (!sandboxes[3]?.got.some((m) => m.type === 'eval')) await passed(500);
+    const answers = sandboxes[3].onMessage;
+    sandboxes[3].onMessage = undefined;
+    await passed(3 * STUCK_MS);
+    sandboxes[3].onMessage = answers;
+    finish();
+    await passed(500);
+    expect(await busy).toMatchObject({ scriptResult: 'drawn' });
   });
 
   it('says the page did not start when its sandbox never announces itself, or never starts it, within the time limit', async () => {

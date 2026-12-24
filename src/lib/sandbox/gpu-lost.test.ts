@@ -57,3 +57,15 @@ describe('a GPU lost while the path tracer drew', () => {
     expect(pages.every((p) => p.includes('"tracer":true'))).toBe(true);
   });
 });
+
+it('draws with three.js where the browser never says whether it has WebGPU', async () => {
+  const { shotPictures, scene } = await opened();
+  vi.stubGlobal('navigator', { gpu: { requestAdapter: () => new Promise(() => {}) } });
+  answers = [{ shots: [{ image, rasterized: 'no WebGPU' }] }];
+  vi.useFakeTimers({ toFake: ['setTimeout'] });
+  const drawn = shotPictures(scene, () => 10_000, new AbortController().signal);
+  await vi.advanceTimersByTimeAsync(5000);
+  vi.useRealTimers();
+  expect(await drawn).toMatchObject([{ rasterized: 'no WebGPU' }]);
+  expect(pages[0]).not.toContain('"tracer":true');
+});

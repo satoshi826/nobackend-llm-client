@@ -182,16 +182,14 @@ export async function viewModel(model: ModelFiles, { over, ...asked }: ViewsAske
   return parseViews(r.scriptResult);
 }
 
-/** Longer than any picture or video takes: it ends when it is made, or stopped with the line or the task that makes it */
+/** Longer than any video takes: it ends when it is made, or stopped with the task that makes it */
 const UNLIMITED_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
- * The part of the line's time, in ms, kept for what follows the last sample: the pictures are read, made PNGs, handed
- * to the app and to the shell, and written (about twice what a fast laptop takes in the slower engine: 1.5 s for one
- * picture of 1280 × 960 px, 2.2 s for three of 2048 × 2048 px), and before that the path tracer's have their noise
- * taken out (a second for the denoiser to load, and a quarter of a second for each million pixels)
+ * How long pictures may take besides the path tracer's samples, in ms: a phone that draws without a GPU takes ten
+ * seconds and more for one
  */
-const afterDrawingMs = (shots: Shots): number => 4000 + (400 * (shots.shots?.length ?? 1) * shots.width * shots.height) / 1e6;
+const PICTURES_MS = 120_000;
 
 /**
  * The path tracer's module, and the denoiser's that finishes its pictures (as it is: nothing in it is the page's to
@@ -219,8 +217,12 @@ function told(text: string): Record<string, unknown> {
   return v;
 }
 
+/** How long the browser may take to say whether it has WebGPU, in ms: one whose GPU process is busy may never say */
+const ADAPTER_MS = 5000;
+
 /** Whether the path tracer draws here, not three.js */
-export const canTrace = async (): Promise<boolean> => lost === undefined && 'gpu' in navigator && !!(await navigator.gpu.requestAdapter().catch(() => null));
+export const canTrace = async (): Promise<boolean> =>
+  lost === undefined && 'gpu' in navigator && !!(await Promise.race([navigator.gpu.requestAdapter().catch(() => null), new Promise<null>((r) => setTimeout(r, ADAPTER_MS, null))]));
 
 /**
  * A scene drawn through its cameras called in `shots` (none: its first), each `width` × `height` px, as PNGs (the
@@ -233,9 +235,9 @@ export async function shotPictures(shots: Shots, left: () => number, signal: Abo
   try {
     const { html, files } = await scenePage(shots, false, () => ({ mode: 'shot', ...(shots.shots ? { shots: shots.shots } : {}) }));
     const clock = (await import('../../../sandbox/clock.js?raw')).default;
-    const api = { files: { list: async () => [], read: async () => String(left() - afterDrawingMs(shots)), write: async () => {} } };
-    const r = await inspectPage(html, { path: 'index.html', files: { ...files, 'clock.js': clock }, api }, { waitMs: 0, script: VIEWS_SCRIPT, scriptMs: UNLIMITED_MS, scriptAlone: true, reach: 'none', signal });
-    if (r.scriptError || r.scriptResult === undefined) throw new Error(r.scriptError ?? 'the 3D view did not answer');
+    const api = { files: { list: async () => [], read: async () => String(left()), write: async () => {} } };
+    const r = await inspectPage(html, { path: 'index.html', files: { ...files, 'clock.js': clock }, api }, { waitMs: 0, script: VIEWS_SCRIPT, scriptMs: left() + PICTURES_MS, scriptAlone: true, reach: 'none', signal });
+    if (r.scriptError || r.scriptResult === undefined) throw new Error(r.scriptError ?? (r.scriptTimedOut || (r.closed && 'stuck' in r.closed) ? 'drawing took too long: ask for fewer or smaller pictures, or make the scene of fewer triangles' : 'the 3D view did not answer'));
     const drawn = parseShots(r.scriptResult);
     if (typeof drawn === 'string') throw new Error(drawn);
     return drawn;

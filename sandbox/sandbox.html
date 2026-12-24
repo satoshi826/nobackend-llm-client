@@ -511,7 +511,6 @@ onmessage = async (e) => {
           /** Python workers the job's python3 started, and the workers its node runs in, by their number */
           const pythons = new Map();
           const nodes = new Map();
-          let held = false;
           const finish = (m) => {
             if (done) return;
             done = true;
@@ -535,8 +534,8 @@ onmessage = async (e) => {
             setTimeout(() => finish({ stopped: why }), STOP_GRACE_MS);
           };
           running.set(d.id, () => stop('user'));
-          // Its limit: neither the time it is held counts (a request of the run is fetched again, Python starts), nor the
-          // time the browser has the app suspended
+          // Its limit: neither the time it is held counts (a request of the run is fetched again, Python starts, render
+          // draws), nor the time the browser has the app suspended
           let ends = Date.now() + d.timeoutMs;
           const time = awakeClock(workerTicks, (ms) => {
             ends += ms;
@@ -661,13 +660,9 @@ onmessage = async (e) => {
             if (data && 'svg' in data) return void serveSvg(m.ports[0]);
             if (data && 'hold' in data) {
               if (done) return;
-              if (!!data.hold !== held) {
-                held = !!data.hold;
-                if (held) time.hold();
-                else time.release();
-              }
-              if (held) worker.postMessage({ left: untilNear() });
-              return;
+              if (!data.hold) return time.release();
+              time.hold();
+              return worker.postMessage({ left: untilNear() });
             }
             finish(stopping ? { ...m.data, stopped: stopping } : m.data);
           };

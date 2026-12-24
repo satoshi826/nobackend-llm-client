@@ -1,4 +1,5 @@
 // The Screw modifier: a profile turned about an axis of the object, in steps
+import { UvLayer } from './columns';
 import { at, f32, length, sub, type Vec3 } from './math';
 import { edgeKey, MeshData } from './mesh';
 import type { Settings } from './modifiers';
@@ -44,7 +45,7 @@ export function screw(me: MeshData, s: Settings): MeshData {
       q[b] = at(p, a) * sn + at(p, b) * c;
       q[axis] = at(p, axis) + (offset * k) / steps;
       ring.push(out.vertCount);
-      out.co.push(f32(q[0]), f32(q[1]), f32(q[2]));
+      out.addVert(...q);
     });
   });
   const beside = lastFaces(me);
@@ -54,16 +55,14 @@ export function screw(me: MeshData, s: Settings): MeshData {
   });
   const edges = s.bool('use_normal_calculate') && !me.faceCount ? facingOut(lines, profile, axis, angle) : lines;
   const edge = (x: number | undefined, y: number | undefined) => {
-    if (x === undefined || y === undefined) return;
-    out.edges.push(x, y);
-    out.sharpEdge.push(false);
+    if (x !== undefined && y !== undefined) out.addEdge(x, y);
   };
   for (const [v1, v2] of edges) edge(v1, v2);
   for (let k = 1; k <= rings - (closed ? 0 : 1); k++) for (let v = 0; v < n; v++) if (!onAxis[v]) edge(copy[k % rings]?.[v], copy[k - 1]?.[v]);
   const flip = s.bool('use_normal_flip');
   // The last corner at each vertex
-  const loops = new Map(me.loopVert.map((v, i) => [v, i]));
-  out.uvLayers = me.faceCount ? me.uvLayers.map(({ name }) => ({ name, uv: [] })) : [];
+  const loops = new Map(Array.from(me.loopVert, (v, i) => [v, i]));
+  out.uvLayers = me.faceCount ? me.uvLayers.map(({ name }) => new UvLayer(name)) : [];
   for (const [v1, v2] of edges) {
     if (onAxis[v1] && onAxis[v2]) continue;
     // Its faces look as the face it came from does; the texture goes on around the axis, a whole one in a full turn
@@ -74,17 +73,13 @@ export function screw(me: MeshData, s: Settings): MeshData {
       if (!next || (!closed && k === rings - 1)) return;
       const [p1, p2, q2, q1] = [at(ring, v1), at(ring, v2), at(next, v2), at(next, v1)];
       const face = onAxis[v1] ? (flip ? [p1, q2, p2] : [p1, p2, q2]) : flip ? [q1, ...(onAxis[v2] ? [] : [q2]), p2, p1] : [p1, p2, ...(onAxis[v2] ? [] : [q2]), q1];
-      out.loopStart.push(out.loopVert.length);
-      out.loopTotal.push(face.length);
-      out.loopVert.push(...face);
-      out.sharpFace.push(from ? (me.sharpFace[from.face] ?? false) : !s.bool('use_smooth_shade'));
-      out.materialIndex.push(from ? at(me.materialIndex, from.face) : 0);
+      out.addFace(face, from ? me.sharpFace[from.face] : !s.bool('use_smooth_shade'), from ? at(me.materialIndex, from.face) : 0);
       me.uvLayers.forEach(({ uv }, layer) => {
         const corner = (v: number, turn: number) => {
           const loop = loops.get(v);
           return loop === undefined ? [0, 0] : [f32(at(uv, loop * 2) + ((onAxis[v] ? k + 0.5 : turn) * angle) / steps / (2 * Math.PI)), at(uv, loop * 2 + 1)];
         };
-        out.uvLayers[layer]?.uv.push(...face.flatMap((x) => corner(x === p1 || x === q1 ? v1 : v2, x === p1 || x === p2 ? k : k + 1)));
+        out.uvLayers[layer]?.add(...face.flatMap((x) => corner(x === p1 || x === q1 ? v1 : v2, x === p1 || x === p2 ? k : k + 1)));
       });
     });
   }

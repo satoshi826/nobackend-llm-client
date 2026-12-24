@@ -1,6 +1,7 @@
 // What a type is to Python: its properties, its methods and its collections, and what the types' tables are written
 // with. The tables are in the files beside this one, by subject
 import type { Session } from '../api';
+import type { Row } from '../columns';
 import { at, f32, type Mat4, type Vec3 } from '../math';
 import { turnMode, type Placed } from '../placed';
 import { blenderHas, missing } from '../rna';
@@ -126,7 +127,7 @@ export const matrixProp = <T>(get: (o: T, p: Place) => Mat4, set?: (o: T, m: Mat
   return set ? { get: (o, p) => p.bound('Matrix', rows(o, p)), set: (o, v, p) => set(o, matrix(v, p.what), p) } : { get: (o, p) => mathValue('Matrix', rows(o, p)) };
 };
 /** The two UVs from a place in a flat list */
-export const uv = <T>(of: (o: T, j: number) => number[] | undefined): Prop<T> => ({
+export const uv = <T>(of: (o: T, j: number) => number[] | Row | undefined): Prop<T> => ({
   get: (o, p) => {
     const l = of(o, p.j);
     return l && p.bound('Vector', [at(l, p.i * 2), at(l, p.i * 2 + 1)]);

@@ -3,6 +3,7 @@
 // the glTF parts were when saved. Opening restores bpy.data, then takes from the glTF parts whatever another tool
 // changed since (a node's transform, a mesh, a material), and imports nodes it added
 import { isDomain, isType } from './attributes';
+import { UvLayer } from './columns';
 import { arr, fingerprint, numOr, obj, readGltf, type GltfFile, type Json } from './gltfread';
 import { TO_GLTF } from './gltf-skin';
 import { importGltf, leftOut, nodeMatrix, toBlender, UNCORRECT } from './importer';
@@ -118,15 +119,14 @@ function encode(blend: Blend, v: unknown): unknown {
   return out;
 }
 
-const f32b = (a: number[]) => toBase64(new Uint8Array(new Float32Array(a).buffer));
-const i32b = (a: number[]) => toBase64(new Uint8Array(new Int32Array(a).buffer));
-const u8b = (a: boolean[]) => toBase64(Uint8Array.from(a, (x) => (x ? 1 : 0)));
+const f32b = (a: ArrayLike<number>) => toBase64(new Uint8Array(new Float32Array(a).buffer));
+const i32b = (a: ArrayLike<number>) => toBase64(new Uint8Array(new Int32Array(a).buffer));
 const f32a = (s: unknown) => (typeof s === 'string' ? Array.from(new Float32Array(fromBase64(s).buffer)) : []);
 const i32a = (s: unknown) => (typeof s === 'string' ? Array.from(new Int32Array(fromBase64(s).buffer)) : []);
 // A vertex is in few of the groups: most of their weights say so, and pack away
 const packed = (a: number[]) => toBase64(deflate(new Uint8Array(new Float32Array(a).buffer)));
 const unpacked = (s: unknown) => (typeof s === 'string' ? Array.from(new Float32Array(inflate(fromBase64(s)).slice().buffer)) : []);
-const u8a = (s: unknown) => (typeof s === 'string' ? Array.from(fromBase64(s), (x) => x === 1) : []);
+const u8a = (s: unknown) => (typeof s === 'string' ? fromBase64(s) : []);
 
 function encodeMesh(m: MeshData): Json {
   return {
@@ -135,9 +135,9 @@ function encodeMesh(m: MeshData): Json {
     loopStart: i32b(m.loopStart),
     loopTotal: i32b(m.loopTotal),
     loopVert: i32b(m.loopVert),
-    sharpFace: u8b(m.sharpFace),
+    sharpFace: toBase64(m.sharpFace),
     materialIndex: i32b(m.materialIndex),
-    sharpEdge: u8b(m.sharpEdge),
+    sharpEdge: toBase64(m.sharpEdge),
     uvLayers: m.uvLayers.map((l) => ({ name: l.name, uv: f32b(l.uv) })),
     activeUv: m.activeUv,
     ...(m.colors.length && { colors: m.colors.map((c) => ({ ...c, v: f32b(c.v) })), activeColor: m.activeColor, renderColor: m.renderColor }),
@@ -159,7 +159,7 @@ function decodeMesh(j: Json): MeshData {
   m.sharpFace = u8a(j.sharpFace);
   m.materialIndex = i32a(j.materialIndex);
   m.sharpEdge = u8a(j.sharpEdge);
-  m.uvLayers = arr(j.uvLayers).map((l) => ({ name: String(obj(l).name), uv: f32a(obj(l).uv) }));
+  m.uvLayers = arr(j.uvLayers).map((l) => new UvLayer(String(obj(l).name), f32a(obj(l).uv)));
   m.activeUv = numOr(j.activeUv, 0);
   m.colors = arr(j.colors).map(obj).map((c) => ({ name: String(c.name), type: c.type === 'BYTE_COLOR' ? 'BYTE_COLOR' : 'FLOAT_COLOR', domain: c.domain === 'CORNER' ? 'CORNER' : 'POINT', v: f32a(c.v) }));
   m.activeColor = numOr(j.activeColor, 0);
@@ -168,7 +168,7 @@ function decodeMesh(j: Json): MeshData {
   m.groups = arr(j.groups).map(obj).map((g) => ({ id: numOr(g.id, 0), name: String(g.name), w: unpacked(g.w) }));
   m.activeGroup = numOr(j.activeGroup, 0);
   m.shapes = arr(j.shapes).map(obj).map((k) => ({
-    id: numOr(k.id, 0), name: String(k.name), co: f32a(k.co), value: numOr(k.value, 0), sliderMin: numOr(k.sliderMin, 0), sliderMax: numOr(k.sliderMax, 1),
+    id: numOr(k.id, 0), name: String(k.name), co: Float32Array.from(f32a(k.co)), value: numOr(k.value, 0), sliderMin: numOr(k.sliderMin, 0), sliderMax: numOr(k.sliderMax, 1),
     mute: k.mute === true, lockShape: k.lockShape === true, vertexGroup: typeof k.vertexGroup === 'string' ? k.vertexGroup : '', relative: numOr(k.relative, 0)
   }));
   if (j.skin !== undefined) m.skin = arr(j.skin).map(obj).map((v) => ({ radius: [numOr(arr(v.radius)[0], 0), numOr(arr(v.radius)[1], 0)], root: v.root === true }));

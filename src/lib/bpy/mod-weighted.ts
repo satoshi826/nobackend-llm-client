@@ -35,7 +35,7 @@ function weighted(parts: Part[], weight: number, threshold: number): Vec3 {
 export function weightedNormal(me: MeshData, s: Settings): MeshData {
   const mode = s.str('mode');
   const sides = around(me);
-  const faces = me.loopTotal.flatMap((n, f) => Array.from({ length: n }, () => f));
+  const faces = me.loopFaces();
   const normals = me.faceNormals();
   const areas = normals.map((_, f) => f32(polygonArea(me.facePoints(f))));
   const influences = s.bool('use_face_influence') ? me.attributes.find((a) => a.name === '__mod_weightednormals_faceweight' && a.type === 'INT' && a.domain === 'FACE')?.v : undefined;

@@ -34,7 +34,7 @@ export function factorySettings(empty: boolean): Blend {
   for (const [vs, u, v] of CUBE_FACES) bm.newFace(pick(vs)).uv.set('UVMap', [u, v, u + 0.25, v, u + 0.25, v + 0.25, u, v + 0.25]);
   const me: Mesh = b.newMesh('Cube');
   me.data = bm.toMesh();
-  me.data.sharpFace = me.data.sharpFace.map(() => true);
+  me.data.sharpFace.fill(1);
   me.materials = [mat];
   const cube = b.newObject('Cube', me);
   const light = b.newObject('Light', b.newLight('Light', 'POINT'));

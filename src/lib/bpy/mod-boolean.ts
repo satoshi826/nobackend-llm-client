@@ -2,6 +2,7 @@
 // union of a collection's), moved into the object's space, cut into triangles that remember their face; the result's
 // triangles of one face join back into as few faces as they can. Each new face keeps its source face's
 // material, shading and UVs (interpolated where the face was cut)
+import { UvLayer } from './columns';
 import { angle, at, cross, dot, f32, length, normalize, sub, type Vec3 } from './math';
 import { edgeKey, MeshData } from './mesh';
 import type { EvalContext, Settings } from './modifiers';
@@ -160,9 +161,9 @@ function joinSlots([self, ...operands]: Source[], own: (Material | null)[], tran
 /** The result as faces. simple: whether vertices the sources had go too where nothing bends at them */
 function fromManifold(m: ManifoldMesh, sources: Source[], self: MeshData, simple: boolean): MeshData {
   const out = new MeshData();
-  for (const x of m.vertProperties) out.co.push(f32(x));
+  out.co = m.vertProperties;
   // The mesh's own UV maps, then those only the others have
-  out.uvLayers = [...new Set([self, ...sources.map((x) => x.me)].flatMap((x) => x.uvLayers.map((l) => l.name)))].map((name) => ({ name, uv: [] }));
+  out.uvLayers = [...new Set([self, ...sources.map((x) => x.me)].flatMap((x) => x.uvLayers.map((l) => l.name)))].map((name) => new UvLayer(name));
   out.activeUv = self.activeUv;
   // The triangles of each source face, in the order they come
   const groups = new Map<number, number[]>();
@@ -204,14 +205,10 @@ function fromManifold(m: ManifoldMesh, sources: Source[], self: MeshData, simple
     const material = src.me.materialIndex[f] ?? 0;
     for (const face of faces) {
       const vs = face.map((v) => kept.get(v) ?? 0);
-      out.loopStart.push(out.loopVert.length);
-      out.loopTotal.push(vs.length);
-      out.loopVert.push(...vs);
-      out.sharpFace.push(src.me.sharpFace[f] ?? false);
-      out.materialIndex.push(src.materials.get(material) ?? material);
+      out.addFace(vs, src.me.sharpFace[f], src.materials.get(material) ?? material);
       out.uvLayers.forEach((l) => {
         const sl = src.me.uvLayers.find((x) => x.name === l.name);
-        for (const v of vs) l.uv.push(...(sl ? uvAt(sl.uv, out.vert(v)) : [0, 0]));
+        for (const v of vs) l.add(...(sl ? uvAt(sl.uv, out.vert(v)) : [0, 0]));
       });
     }
   }
@@ -326,7 +323,7 @@ function joinTriangles(tris: number[][], length: (a: number, b: number) => numbe
 }
 
 /** The UV at a point of a source face, given as its triangles: interpolated in the triangle nearest to it */
-function uvsOf(me: MeshData, tris: number[]): (uv: number[], p: Vec3) => [number, number] {
+function uvsOf(me: MeshData, tris: number[]): (uv: ArrayLike<number>, p: Vec3) => [number, number] {
   const cut = Array.from({ length: tris.length / 3 }, (_, i) => {
     const ls = tris.slice(i * 3, i * 3 + 3);
     const [A = [0, 0, 0], B = [0, 0, 0], C = [0, 0, 0]] = ls.map((l) => me.vert(at(me.loopVert, l)));

@@ -2,6 +2,7 @@
 import type { Session } from '../api';
 import { curvesOf, partsOf, shapePath } from '../animation';
 import { keptColor, toSrgb } from '../colors';
+import { UvLayer, type Row } from '../columns';
 import { at, f32, polygonArea, polygonCenter, polygonNormal, type Vec3, scale } from '../math';
 import { MeshData, type VertexGroup } from '../mesh';
 import { giveNormals } from '../normals';
@@ -22,24 +23,27 @@ const attributeColor = (srgb: boolean): Prop<Mesh> => ({
     if (c) keptColor(c.type, floats(v, 4, ASSIGN), srgb).forEach((x, i) => (c.v[p.i * 4 + i] = x));
   }
 });
+/** Nothing is left for the core to set: Python has every column with numbers in it (loans.ts) */
+const setNone = (seq: unknown): void => {
+  if (!Array.isArray(seq)) throw new BpyError('TypeError', "couldn't access the py sequence");
+  if (seq.length) throw new BpyError('RuntimeError', `internal error setting the array, size mismatch: ${seq.length} != 0`);
+};
 /** Vertices, edges, polygons or loops of a mesh, with foreach_get and foreach_set on their columns */
 const elements = (p: Place, o: Mesh, name: keyof typeof COLUMNS, size: number, t: string, ops: List['ops'] = {}): List => {
   const columns: Record<string, Column | undefined> = COLUMNS[name];
+  const settable: string[] = SETTABLE[name] ?? [];
   return places(p, size, o, t, {
     ops: {
       foreach_get: (a) => {
         const attr = str(a[0], 'attr');
         const c = columns[attr];
         if (!c) throw unsupported(`${name}.foreach_get("${attr}")`, `Supported: ${Object.keys(columns).join(', ')}.`);
-        return c.get(o.data, p.s);
+        return [...c(o.data, p.s)];
       },
       foreach_set: (a) => {
         const attr = str(a[0], 'attr');
-        if (!Array.isArray(a[1])) throw new BpyError('TypeError', 'foreach_set(attr, seq): expected a sequence');
-        const values = a[1].map((x) => num(x, attr));
-        const c = columns[attr];
-        if (!c?.set) throw unsupported(`${name}.foreach_set("${attr}")`, `Supported: ${Object.entries(columns).flatMap(([k, x]) => (x && 'set' in x ? [k] : [])).join(', ') || 'none'}. Use from_pydata to make faces.`);
-        c.set(o.data, values);
+        if (!settable.includes(attr)) throw unsupported(`${name}.foreach_set("${attr}")`, `Supported: ${settable.join(', ') || 'none'}. Use from_pydata to make faces.`);
+        setNone(a[1]);
       },
       ...ops
     }
@@ -50,7 +54,7 @@ const corners = (o: Mesh, p: Place, type: string, name: string): List => {
   const layer = o.data.uvLayers[p.i];
   const uvs = (a: unknown): number[] => {
     if (a !== name) throw missing(type, String(a));
-    return layer?.uv ?? [];
+    return [...(layer?.uv ?? [])];
   };
   return {
     size: o.data.loopCount,
@@ -58,9 +62,8 @@ const corners = (o: Mesh, p: Place, type: string, name: string): List => {
     ops: {
       foreach_get: (a) => uvs(a[0]),
       foreach_set: (a) => {
-        const v = Array.isArray(a[1]) ? a[1].map((x) => f32(num(x, name))) : [];
-        if (v.length !== uvs(a[0]).length) throw new BpyError('RuntimeError', 'internal error setting the array');
-        if (layer) layer.uv = v;
+        uvs(a[0]);
+        setNone(a[1]);
       }
     }
   };
@@ -96,14 +99,14 @@ const shapePoints = (o: Mesh, p: Place): List => {
   const key = shapeAt(o, p.i);
   const places = (a: unknown): number[] => {
     if (a !== 'co') throw missing('ShapeKeyPoint', String(a));
-    return key.co;
+    return [...key.co];
   };
   return {
     size: key.co.length / 3,
     item: (i) => p.s.ref(o, 'ShapeKeyPoint', i, key.id),
     ops: {
       foreach_get: (a) => places(a[0]),
-      foreach_set: (a) => (key.co = floats(a[1], places(a[0]).length, 'foreach_set(attr, seq)'))
+      foreach_set: (a) => key.co.set(floats(a[1], places(a[0]).length, 'foreach_set(attr, seq)'))
     }
   };
 };
@@ -148,62 +151,40 @@ function selected(kind: 'vert' | 'edge' | 'face'): Prop<Mesh> {
   };
 }
 
-interface Column {
-  get(me: MeshData, s: Session): number[] | boolean[];
-  set?(me: MeshData, v: number[]): void;
-}
-/** What foreach_get and foreach_set reach of a mesh */
-const faces = (me: MeshData): number[] => me.materialIndex.map((_, f) => f);
-
-const worked = (kind: Parameters<Session['workedOut']>[1], from = 0): Column => ({ get: (me, s) => s.workedOut(me, kind).flatMap((v) => v.slice(from)).map(f32) });
-const faceNormals: Column = { get: (me) => faces(me).flatMap((f) => normalOf(me, f)) };
+type Column = (me: MeshData, s: Session) => number[] | boolean[] | Row;
+const faces = (me: MeshData): number[] => Array.from({ length: me.faceCount }, (_, f) => f);
+const worked =
+  (kind: Parameters<Session['workedOut']>[1], from = 0): Column =>
+  (me, s) =>
+    s.workedOut(me, kind).flatMap((v) => v.slice(from)).map(f32);
+const faceNormals: Column = (me) => faces(me).flatMap((f) => normalOf(me, f));
+/** What foreach_get reaches of a mesh, and foreach_set */
 const COLUMNS = {
-  vertices: {
-    index: { get: (me) => Array.from({ length: me.vertCount }, (_, i) => i) },
-    normal: worked('vertexNormals'),
-    co: {
-      get: (me) => me.co,
-      set: (me, v) => (me.co = v.map(f32))
-    }
-  },
-  edges: {
-    index: { get: (me) => me.sharpEdge.map((_, i) => i) },
-    vertices: {
-      get: (me) => me.edges,
-      set: (me, v) => {
-        me.edges = v.map(Math.trunc);
-        while (me.sharpEdge.length < me.edges.length / 2) me.sharpEdge.push(false);
-      }
-    }
-  },
+  vertices: { index: (me) => Array.from({ length: me.vertCount }, (_, i) => i), normal: worked('vertexNormals'), co: (me) => me.co },
+  edges: { index: (me) => Array.from(me.sharpEdge, (_, i) => i), vertices: (me) => me.edges, use_edge_sharp: (me) => Array.from(me.sharpEdge, Boolean) },
   polygons: {
-    index: { get: faces },
+    index: faces,
     normal: faceNormals,
-    center: { get: (me) => faces(me).flatMap((f) => me.faceCenter(f)).map(f32) },
-    area: { get: (me) => faces(me).map((f) => f32(polygonArea(me.facePoints(f)))) },
-    use_smooth: {
-      get: (me) => me.sharpFace.map((x) => !x),
-      set: (me, v) => (me.sharpFace = v.map((x) => !x))
-    },
-    material_index: {
-      get: (me) => me.materialIndex,
-      set: (me, v) => (me.materialIndex = v.map(Math.trunc))
-    },
-    loop_start: { get: (me) => me.loopStart },
-    loop_total: { get: (me) => me.loopTotal },
-    vertices: { get: (me) => me.loopVert }
+    center: (me) => faces(me).flatMap((f) => me.faceCenter(f)).map(f32),
+    area: (me) => faces(me).map((f) => f32(polygonArea(me.facePoints(f)))),
+    use_smooth: (me) => Array.from(me.sharpFace, (x) => !x),
+    material_index: (me) => me.materialIndex,
+    loop_start: (me) => me.loopStart,
+    loop_total: (me) => me.loopTotal,
+    vertices: (me) => me.loopVert
   },
-  loops: { vertex_index: { get: (me) => me.loopVert }, edge_index: worked('cornerEdges'), normal: worked('cornerNormals') },
+  loops: { vertex_index: (me) => me.loopVert, edge_index: worked('cornerEdges'), normal: worked('cornerNormals') },
   loop_triangles: {
     loops: worked('triangles', 1),
-    vertices: { get: (me, s) => worked('triangles', 1).get(me, s).map((l) => at(me.loopVert, Number(l))) },
-    polygon_index: { get: (me, s) => s.workedOut(me, 'triangles').map((t) => at(t, 0)) },
-    material_index: { get: (me, s) => s.workedOut(me, 'triangles').map((t) => at(me.materialIndex, at(t, 0))) }
+    vertices: (me, s) => s.workedOut(me, 'triangles').flatMap((t) => t.slice(1).map((l) => at(me.loopVert, l))),
+    polygon_index: (me, s) => s.workedOut(me, 'triangles').map((t) => at(t, 0)),
+    material_index: (me, s) => s.workedOut(me, 'triangles').map((t) => at(me.materialIndex, at(t, 0)))
   },
   vertex_normals: { vector: worked('vertexNormals') },
   corner_normals: { vector: worked('cornerNormals') },
   polygon_normals: { vector: worked('faceNormals') }
 } satisfies Record<string, Record<string, Column>>;
+const SETTABLE: Partial<Record<keyof typeof COLUMNS, string[]>> = { vertices: ['co'], edges: ['vertices', 'use_edge_sharp'], polygons: ['use_smooth', 'material_index'], loops: ['vertex_index'] };
 
 /** Mesh.from_pydata, as Blender's Python does it: vertices, edges, faces, then the edges the faces need */
 function fromPydata(me: MeshData, verts: unknown, edges: unknown, faces: unknown, shadeFlat: boolean): void {
@@ -213,11 +194,10 @@ function fromPydata(me: MeshData, verts: unknown, edges: unknown, faces: unknown
     return v;
   };
   const [vs, es, fs] = [list(verts, 'vertices'), list(edges, 'edges'), list(faces, 'faces')];
-  for (const v of vs) me.co.push(...vec3(v, ASSIGN));
+  for (const v of vs) me.addVert(...vec3(v, ASSIGN));
   for (const e of es) {
     if (!Array.isArray(e) || e.length !== 2) throw new BpyError('ValueError', 'from_pydata(): each edge must be two indices');
-    me.edges.push(int(e[0], 'edges'), int(e[1], 'edges'));
-    me.sharpEdge.push(false);
+    me.addEdge(int(e[0], 'edges'), int(e[1], 'edges'));
   }
   me.addFaces(
     fs.map((f) => {
@@ -225,7 +205,7 @@ function fromPydata(me: MeshData, verts: unknown, edges: unknown, faces: unknown
       return f.map((x) => int(x, 'faces'));
     })
   );
-  if (shadeFlat) me.sharpFace = me.sharpFace.map(() => true);
+  if (shadeFlat) me.sharpFace.fill(1);
   me.fitAttributes();
   if (fs.length) me.calcEdges();
 }
@@ -241,7 +221,7 @@ function setNormals(me: MeshData, given: unknown, fn: string, of: 'loops' | 'ver
   });
   const count = of === 'loops' ? me.loopCount : me.vertCount;
   if (normals.length !== count) throw new BpyError('RuntimeError', `Error: Number of custom normals is not number of ${of} (${normals.length.toFixed(6)} / ${count})`);
-  giveNormals(me, of === 'loops' ? normals : me.loopVert.map((v) => normals[v] ?? [0, 0, 0]));
+  giveNormals(me, of === 'loops' ? normals : Array.from(me.loopVert, (v) => normals[v] ?? [0, 0, 0]));
 }
 
 function validate(me: MeshData): boolean {
@@ -282,14 +262,14 @@ export const meshStructs = {
       normals_split_custom_set_from_vertices: (o, a, kw) => setNormals(o.data, a[0] ?? kw.normals, 'normals_split_custom_set_from_vertices', 'vertices'),
       transform: (o, a, kw) => o.data.transform(matrix(a[0] ?? kw.matrix, 'matrix'), bool(a[1] ?? kw.shape_keys ?? false, 'shape_keys')),
       shade_smooth: (o) => {
-        o.data.sharpFace = o.data.sharpFace.map(() => false);
+        o.data.sharpFace.fill(0);
       },
       set_sharp_from_angle: (o, a, kw) => {
         if (a.length) throw new BpyError('TypeError', 'Mesh.set_sharp_from_angle(): required parameter "angle" to be a keyword argument!');
         o.data.sharpenByAngle(f32(num(kw.angle ?? Math.PI, 'angle')));
       },
       shade_flat: (o) => {
-        o.data.sharpFace = o.data.sharpFace.map(() => true);
+        o.data.sharpFace.fill(1);
       },
       clear_geometry: (o) => {
         o.data = new MeshData();
@@ -305,17 +285,14 @@ export const meshStructs = {
       vertices: (o, p) =>
         elements(p, o, 'vertices', o.data.vertCount, 'MeshVertex', {
           add: (a) => {
-            for (let i = int(a[0], 'count'); i > 0; i--) o.data.co.push(0, 0, 0);
+            o.data.columns.co.fit((o.data.vertCount + int(a[0], 'count')) * 3);
             o.data.fitAttributes();
           }
         }),
       edges: (o, p) =>
         elements(p, o, 'edges', o.data.edges.length / 2, 'MeshEdge', {
           add: (a) => {
-            for (let i = int(a[0], 'count'); i > 0; i--) {
-              o.data.edges.push(0, 0);
-              o.data.sharpEdge.push(false);
-            }
+            for (let i = int(a[0], 'count'); i > 0; i--) o.data.addEdge(0, 0);
           }
         }),
       polygons: (o, p) => elements(p, o, 'polygons', o.data.faceCount, 'MeshPolygon'),
@@ -333,7 +310,7 @@ export const meshStructs = {
               const name = attributeName(data, typeof a[0] === 'string' ? a[0] : 'UVMap');
               const src = data.uvLayers[data.activeUv];
               const filled = bool(a[1] ?? true, 'do_init');
-              data.uvLayers.push({ name, uv: !filled ? Array.from({ length: data.loopCount * 2 }, () => 0) : src ? [...src.uv] : data.loopTotal.flatMap(wholeImage) });
+              data.uvLayers.push(new UvLayer(name, !filled ? new Float32Array(data.loopCount * 2) : (src?.uv ?? [...data.loopTotal].flatMap(wholeImage))));
               if (data.uvLayers.length === 1) data.activeUv = 0;
               return p.s.ref(o, 'MeshUVLoopLayer', data.uvLayers.length - 1);
             },
@@ -428,7 +405,7 @@ export const meshStructs = {
   ShapeKeyPoint: {
     props: {
       co: {
-        get: (o, p) => p.bound('Vector', shapeAt(o, p.j).co.slice(p.i * 3, p.i * 3 + 3)),
+        get: (o, p) => p.bound('Vector', [...shapeAt(o, p.j).co.subarray(p.i * 3, p.i * 3 + 3)]),
         set: (o, v, p) => {
           const { co } = shapeAt(o, p.j);
           vec3(v, ASSIGN).forEach((x, k) => (co[p.i * 3 + k] = x));
@@ -508,7 +485,7 @@ export const meshStructs = {
       key: { get: (o, p) => edgeVerts(o, p).sort((a, b) => a - b) },
       use_edge_sharp: {
         get: (o, p) => !!o.data.sharpEdge[p.i],
-        set: (o, v, p) => (o.data.sharpEdge[p.i] = bool(v, p.what, p.float))
+        set: (o, v, p) => (o.data.sharpEdge[p.i] = Number(bool(v, p.what, p.float)))
       },
       select: selected('edge')
     }
@@ -521,7 +498,9 @@ export const meshStructs = {
         get: (o, p) => p.bound('Array', o.data.faceVerts(p.i)),
         set: (o, v, p) => {
           const start = at(o.data.loopStart, p.i);
-          if (Array.isArray(v)) v.forEach((x, k) => (o.data.loopVert[start + k] = int(x, 'vertices')));
+          const n = at(o.data.loopTotal, p.i);
+          if (Array.isArray(v) && v.length !== n) throw new BpyError('ValueError', `${p.what}: array length cannot be changed to ${v.length} (expected ${n})`);
+          sequence(v, n, p.what).forEach((x, k) => (o.data.loopVert[start + k] = int(x, p.what)));
         }
       },
       loop_start: { get: (o, p) => at(o.data.loopStart, p.i) },
@@ -529,11 +508,11 @@ export const meshStructs = {
       loop_indices: { get: (o, p) => Array.from({ length: at(o.data.loopTotal, p.i) }, (_, k) => at(o.data.loopStart, p.i) + k) },
       use_smooth: {
         get: (o, p) => !o.data.sharpFace[p.i],
-        set: (o, v, p) => (o.data.sharpFace[p.i] = !bool(v, p.what, p.float))
+        set: (o, v, p) => (o.data.sharpFace[p.i] = Number(!bool(v, p.what, p.float)))
       },
       material_index: {
         get: (o, p) => at(o.data.materialIndex, p.i),
-        set: (o, v, p) => (o.data.materialIndex[p.i] = Math.max(0, Math.min(32766, int(v, p.what, p.float))))
+        set: (o, v, p) => (o.data.materialIndex[p.i] = Math.max(0, int(v, p.what, p.float)))
       },
       normal: faceNormal,
       edge_keys: { get: (o, p) => o.data.faceVerts(p.i).map((v, i, vs) => [v, at(vs, (i + 1) % vs.length)].sort((a, b) => a - b)) },

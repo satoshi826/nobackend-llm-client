@@ -1,5 +1,6 @@
 // The named attributes of a mesh, as Blender's Mesh.attributes gives them: those a script makes, and those that are the
 // mesh itself (position, sharp_edge, …), its UV maps and its color attributes
+import { UvLayer, type Row } from './columns';
 import type { MeshData } from './mesh';
 
 export const DOMAINS = ['POINT', 'EDGE', 'FACE', 'CORNER'] as const;
@@ -17,15 +18,16 @@ export interface Attribute {
   domain: Domain;
   v: number[];
 }
+type Values = number[] | boolean[] | Row;
 /** An attribute and where its values are */
 export interface Held extends Omit<Attribute, 'v'> {
-  v: number[] | boolean[];
+  v: Values;
 }
 
 export const domainSize = (me: MeshData, domain: Domain): number => ({ POINT: me.vertCount, EDGE: me.edges.length / 2, FACE: me.faceCount, CORNER: me.loopCount })[domain];
 
 /** Those that are the mesh itself; one of flags or slots that are all off is not listed until it is made or set */
-const BUILT_IN: (Omit<Held, 'v'> & { required?: true; of: (me: MeshData) => number[] | boolean[] })[] = [
+const BUILT_IN: (Omit<Held, 'v'> & { required?: true; of: (me: MeshData) => Values })[] = [
   { name: 'position', type: 'FLOAT_VECTOR', domain: 'POINT', required: true, of: (me) => me.co },
   { name: '.edge_verts', type: 'INT32_2D', domain: 'EDGE', required: true, of: (me) => me.edges },
   { name: '.corner_vert', type: 'INT', domain: 'CORNER', required: true, of: (me) => me.loopVert },
@@ -54,7 +56,7 @@ export const attributeNames = (me: MeshData): string[] => [...attributesOf(me), 
 export function addAttribute(me: MeshData, name: string, type: AttributeType, domain: Domain): boolean {
   const own = builtIn(name);
   if (own && (own.type !== type || own.domain !== domain)) return false;
-  if (type === 'FLOAT2' && domain === 'CORNER') me.uvLayers.push({ name, uv: Array.from({ length: me.loopCount * 2 }, () => 0) });
+  if (type === 'FLOAT2' && domain === 'CORNER') me.uvLayers.push(new UvLayer(name, new Float32Array(me.loopCount * 2)));
   else me.attributes.push({ name, type, domain, v: [] });
   fitted(me);
   return true;
@@ -63,8 +65,8 @@ export function addAttribute(me: MeshData, name: string, type: AttributeType, do
 /** Takes one away, and with one that is the mesh itself what it says of it */
 export function removeAttribute(me: MeshData, name: string): void {
   me.attributes = me.attributes.filter((a) => a.name !== name);
-  if (name === 'sharp_face') me.sharpFace.fill(false);
-  else if (name === 'sharp_edge') me.sharpEdge.fill(false);
+  if (name === 'sharp_face') me.sharpFace.fill(0);
+  else if (name === 'sharp_edge') me.sharpEdge.fill(0);
   else if (name === 'material_index') me.materialIndex.fill(0);
 }
 

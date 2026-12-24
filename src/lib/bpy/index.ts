@@ -1,9 +1,10 @@
 // bpy, bmesh and mathutils for Pyodide: the Python facade (python/) over the core in this folder. The host gives a
 // Pyodide; installBpy puts the Python modules in its filesystem and the core where they reach it (_bpy_core)
 import { Session } from './api';
+import type { MakeArray, SharedArray } from './columns';
+import type { Forget } from './loans';
 import { isManifoldLib, setManifold, type ManifoldLib } from './mod-boolean';
 import { setZlib, type ZlibHost } from './png';
-import type { SharedArray } from './quick';
 import { setFont } from './text';
 import rt from './python/_bpy_rt.py?raw';
 import elements from './python/_bpy_elements.py?raw';
@@ -92,6 +93,7 @@ export function installBpy(py: PyodideLike, { manifold, font }: BpyParts): Sessi
   py.registerJsModule('_bpy_core', {
     call: (name: string, payload: string) => session.call(name, payload),
     quick: (floats: SharedArray<Float32Array>, ints: SharedArray<Int32Array>) => session.quick(floats, ints),
+    lending: (wrote: SharedArray<Int32Array>, make: MakeArray & { copy(): MakeArray }, forget: Forget & { copy(): Forget }) => session.lending(wrote, make, forget),
     take_files: () => session.takeFiles()
   });
   for (const dir of ['bpy', 'bmesh', 'mathutils', 'bpy_extras']) py.FS.mkdirTree(`${BPY_PATH}/${dir}`);

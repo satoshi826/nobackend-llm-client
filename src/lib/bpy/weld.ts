@@ -2,6 +2,7 @@
 // mapped to one it merges into (a lower index, mapped to itself) is removed, the rest keep their order; edges that
 // collapse or repeat an earlier one go, faces lose corners that repeat the one before, and a face with fewer than
 // three corners left, or with the same vertices as an earlier face, goes
+import { UvLayer } from './columns';
 import { at, UP, type Vec3 } from './math';
 import { edgeKey, MeshData } from './mesh';
 
@@ -38,7 +39,7 @@ export function weld(me: MeshData, map: number[]): MeshData {
   for (let v = 0; v < me.vertCount; v++) {
     if (root(v) === v) {
       newIndex[v] = out.vertCount;
-      out.co.push(at(me.co, v * 3), at(me.co, v * 3 + 1), at(me.co, v * 3 + 2));
+      out.addVert(...me.vert(v));
     }
   }
   const idx = (v: number) => at(newIndex, root(v));
@@ -48,10 +49,9 @@ export function weld(me: MeshData, map: number[]): MeshData {
     const b = idx(at(me.edges, e * 2 + 1));
     if (a === b || seen.has(edgeKey(a, b))) continue;
     seen.add(edgeKey(a, b));
-    out.edges.push(a, b);
-    out.sharpEdge.push(me.sharpEdge[e] ?? false);
+    out.addEdge(a, b, me.sharpEdge[e]);
   }
-  out.uvLayers = me.uvLayers.map((l) => ({ name: l.name, uv: [] }));
+  out.uvLayers = me.uvLayers.map((l) => new UvLayer(l.name));
   out.activeUv = me.activeUv;
   const faces = new Set<string>();
   const own = me.hasCustomNormals ? me.cornerNormals() : undefined;
@@ -72,12 +72,8 @@ export function weld(me: MeshData, map: number[]): MeshData {
     const k = [...vs].sort((x, y) => x - y).join(',');
     if (faces.has(k)) continue;
     faces.add(k);
-    out.loopStart.push(out.loopVert.length);
-    out.loopTotal.push(vs.length);
-    out.loopVert.push(...vs);
-    out.sharpFace.push(me.sharpFace[f] ?? false);
-    out.materialIndex.push(me.materialIndex[f] ?? 0);
-    me.uvLayers.forEach((l, i) => out.uvLayers[i]?.uv.push(...corners.flatMap((c) => [at(l.uv, c * 2), at(l.uv, c * 2 + 1)])));
+    out.addFace(vs, me.sharpFace[f], me.materialIndex[f]);
+    me.uvLayers.forEach((l, i) => out.uvLayers[i]?.add(...corners.flatMap((c) => [at(l.uv, c * 2), at(l.uv, c * 2 + 1)])));
     if (own) normals.push(...corners.map((c) => own[c] ?? UP));
   }
   if (own) out.setNormals(normals);

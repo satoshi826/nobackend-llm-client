@@ -1,5 +1,6 @@
 // A bevel's UVs, as Blender gives them: each corner of a new face reads one face of the original, and where
 // the faces around a vertex are joined in the UV map, the corners of a new vertex are evened out
+import { UvLayer } from './columns';
 import { add, at, dot, f32, scale, sub, type Vec3 } from './math';
 import { edgeEnds, type MeshData } from './mesh';
 
@@ -111,7 +112,7 @@ export function bevelUvs(me: MeshData, out: MeshData, sources: UvSource[][], rin
         }
       }
     }
-    return { name: from.name, uv };
+    return new UvLayer(from.name, uv);
   });
 }
 
@@ -131,7 +132,7 @@ const planeOf = (me: MeshData, f: number): Plane => ({ places: Float64Array.from
  * A point's UV in a face of the original mesh, by mean value coordinates in the face's plane. The point is first moved
  * onto the edge given, whose line may leave the face; without one, a point outside the face goes to its border
  */
-function interpolateUv(me: MeshData, { places, normal: n, first }: Plane, uv: number[], point: Vec3, onto: [number, number] | undefined): [number, number] {
+function interpolateUv(me: MeshData, { places, normal: n, first }: Plane, uv: ArrayLike<number>, point: Vec3, onto: [number, number] | undefined): [number, number] {
   if (!uv.length) return [0, 0];
   let p = point;
   if (onto) {

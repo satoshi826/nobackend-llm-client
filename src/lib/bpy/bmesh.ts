@@ -4,6 +4,7 @@
 // given in the order of the slots
 import { carriedAttributes, carriedLayers, carriedValues, groupLayer, layersOf, restoreCarried, type Carried, type CarriedLayer } from './carry';
 import { meanValue } from './bevel-uv';
+import { UvLayer } from './columns';
 import { doubleTargets } from './doubles';
 import { add, angle, at, cornerWeight, cross, dot, f32, length, length32, newell, normalize, polygonNormal, scale, sub, transformPoint, type Mat4, type Vec3 } from './math';
 import { copySkin, MeshData, type SkinVertex } from './mesh';
@@ -380,22 +381,15 @@ export class BMesh {
     const m = new MeshData();
     this.index();
     const vs = this.verts.all;
-    for (const v of vs) m.co.push(v.co[0], v.co[1], v.co[2]);
+    for (const v of vs) m.addVert(...v.co);
     if (this.skinned) m.skin = vs.map((v) => (v.skin ? copySkin(v.skin) : { radius: [0, 0], root: false }));
     m.select = { vert: vs.map((v) => v.select), edge: this.edges.all.map((e) => e.select), face: this.faces.all.map((f) => f.select) };
-    for (const e of this.edges.all) {
-      m.edges.push(e.v1.index, e.v2.index);
-      m.sharpEdge.push(!e.smooth);
-    }
-    m.uvLayers = this.cornerLayers.map((name) => ({ name, uv: [] }));
+    for (const e of this.edges.all) m.addEdge(e.v1.index, e.v2.index, !e.smooth);
+    m.uvLayers = this.cornerLayers.map((name) => new UvLayer(name));
     for (const f of this.faces.all) {
-      f.loopStart = m.loopVert.length;
-      m.loopStart.push(f.loopStart);
-      m.loopTotal.push(f.verts.length);
-      for (const v of f.verts) m.loopVert.push(v.index);
-      m.sharpFace.push(!f.smooth);
-      m.materialIndex.push(f.materialIndex);
-      for (const l of m.uvLayers) l.uv.push(...(f.uv.get(l.name) ?? Array.from({ length: f.verts.length * 2 }, () => 0)));
+      f.loopStart = m.loopCount;
+      m.addFace(f.verts.map((v) => v.index), !f.smooth, f.materialIndex);
+      for (const l of m.uvLayers) l.add(...(f.uv.get(l.name) ?? Array.from({ length: f.verts.length * 2 }, () => 0)));
     }
     if (this.faces.all.some((f) => f.custom)) {
       m.customCo = vs.flatMap((v) => v.from ?? v.co);
@@ -452,7 +446,7 @@ export class BMesh {
       const s = at(m.loopStart, f);
       face.loopStart = s;
       face.custom = custom?.slice(s, s + face.verts.length);
-      for (const l of layers) face.uv.set(l.name, l.uv.slice(s * 2, (s + at(m.loopTotal, f)) * 2));
+      for (const l of layers) face.uv.set(l.name, [...l.uv.subarray(s * 2, (s + at(m.loopTotal, f)) * 2)]);
     }
     const loose = vs.filter((v) => !v.faces.length);
     if (loose.length) for (const { name, domain, v: values } of carriedValues(m)) if (domain === 'POINT') for (const v of loose) this.setOfVert(v, own.get(name) ?? name, values.slice(v.index * 2, v.index * 2 + 2));

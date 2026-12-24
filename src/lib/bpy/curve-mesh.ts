@@ -1,6 +1,7 @@
 // A curve object's mesh, as Blender makes it. Text and 2D curves are outlines (outline.ts). A 3D curve has a bevel, a
 // circle or another curve's splines: its points around each sample of a spline, turned with the least twist along the
 // curve, joined by quads from sample to sample, the ends closed when use_fill_caps is on
+import { UvLayer } from './columns';
 import { fill, type Vec2 } from './fill';
 import { add, cross, dot, scale, sub, type Quat, type Vec3 } from './math';
 import { MeshData } from './mesh';
@@ -38,15 +39,9 @@ export function curveToMesh(c: Curve): MeshData {
     if (pts.length < 2) continue;
     const base = me.vertCount;
     if (!profiles.length) {
-      for (const p of pts) me.co.push(...p.co);
-      for (let i = 0; i + 1 < pts.length; i++) {
-        me.edges.push(base + i, base + i + 1);
-        me.sharpEdge.push(false);
-      }
-      if (cyclic) {
-        me.edges.push(base + pts.length - 1, base);
-        me.sharpEdge.push(false);
-      }
+      for (const p of pts) me.addVert(...p.co);
+      for (let i = 0; i + 1 < pts.length; i++) me.addEdge(base + i, base + i + 1);
+      if (cyclic) me.addEdge(base + pts.length - 1, base);
       continue;
     }
     const n = pts.length;
@@ -96,9 +91,7 @@ export function curveToMesh(c: Curve): MeshData {
     const mat = s.materialIndex;
     const smooth = s.useSmooth;
     const face = (vs: number[], uvs: number[]) => {
-      me.addFaces([vs]);
-      me.sharpFace[me.faceCount - 1] = !smooth;
-      me.materialIndex[me.faceCount - 1] = mat;
+      me.addFace(vs, !smooth, mat);
       uv.push(...uvs);
     };
     for (const { points, closed, caps } of spots.length ? profiles : []) {
@@ -108,15 +101,15 @@ export function curveToMesh(c: Curve): MeshData {
       if (c.useFillCaps && !cyclic) {
         const cap = (first: number, tri: number[]) => face(tri.map((k) => first + k), tri.flatMap((k) => [k / (nr - 1), 0]));
         const end = v;
-        for (const p of rings.at(-1) ?? []) me.co.push(...p);
+        for (const p of rings.at(-1) ?? []) me.addVert(...p);
         const start = end + nr;
-        for (const p of at2(rings, 0)) me.co.push(...p);
+        for (const p of at2(rings, 0)) me.addVert(...p);
         const tris = caps();
         for (const t of tris) cap(end, t);
         for (const [a, b, c] of tris) cap(start, [b, a, c]);
         v = start + nr;
       }
-      for (const r of rings) for (const p of r) me.co.push(...p);
+      for (const r of rings) for (const p of r) me.addVert(...p);
       const steps = cyclic ? rings.length : rings.length - 1;
       const across = closed ? nr : nr - 1;
       for (let i = 0; i < steps; i++) {
@@ -134,7 +127,7 @@ export function curveToMesh(c: Curve): MeshData {
     }
   }
   me.calcEdges();
-  if (me.faceCount) me.uvLayers = [{ name: 'UVMap', uv }];
+  if (me.faceCount) me.uvLayers = [new UvLayer('UVMap', uv)];
   return me;
 }
 

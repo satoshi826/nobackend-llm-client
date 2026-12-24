@@ -14,7 +14,7 @@ export function hardenNormals({ mesh, newFaces, strips }: BevelResult): MeshData
   mesh.facesByEdge().forEach((fs, e) => {
     const olds = fs.filter((f) => !isNew.has(f));
     if (!olds.length || olds.length === fs.length) return;
-    if (!fs.some((f) => mesh.sharpFace[f])) mesh.sharpEdge[e] = true;
+    if (!fs.some((f) => mesh.sharpFace[f])) mesh.sharpEdge[e] = 1;
     for (const f of fs) if (isNew.has(f)) across.set(f, [...(across.get(f) ?? []), ...olds]);
   });
   const corners = mesh.cornerNormals();

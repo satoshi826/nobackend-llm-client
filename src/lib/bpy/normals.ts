@@ -33,7 +33,7 @@ export function around(me: MeshData): { next: number[]; prev: number[] } {
 export function cornerFans(me: MeshData, next: number[]): Fan[] {
   const sharp = new Set<number>();
   me.sharpEdge.forEach((x, e) => x && sharp.add(edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1))));
-  const flat: boolean[] = me.loopTotal.flatMap((n, f) => Array.from({ length: n }, () => me.sharpFace[f] ?? false));
+  const flat = me.loopFaces().map((f) => at(me.sharpFace, f));
   // The corners each edge leaves; -1 for a third
   const sides = new Map<number, [number, number?]>();
   for (let l = 0; l < me.loopCount; l++) {
@@ -73,7 +73,7 @@ export function cornerFans(me: MeshData, next: number[]): Fan[] {
 /** The normal of each fan: its faces' normals, weighted by their angles there */
 function fanNormals(me: MeshData, fans: Fan[], { next, prev }: ReturnType<typeof around>): Vec3[] {
   const normals = me.faceNormals();
-  const ofFace = me.loopTotal.flatMap((n, f) => Array.from({ length: n }, (): Vec3 => normals[f] ?? [0, 0, 1]));
+  const ofFace = Array.from(me.loopFaces(), (f): Vec3 => normals[f] ?? [0, 0, 1]);
   const place = (l: number): Vec3 => me.vert(at(me.loopVert, l));
   return fans.map(({ loops: [first = 0, ...rest] }) => {
     if (!rest.length) return ofFace[first] ?? [0, 0, 1];
@@ -166,7 +166,7 @@ export function giveNormals(me: MeshData, given: Vec3[]): void {
     // The last is beside the first around a vertex; of an open fan Blender marks the edge after its first then
     if (as !== first && dot(of(as), of(first)) <= SAME) mark(closed ? at(loops, loops.length - 1) : first);
   }
-  for (let e = 0; e < me.sharpEdge.length; e++) if (marked.has(edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1)))) me.sharpEdge[e] = true;
+  for (let e = 0; e < me.sharpEdge.length; e++) if (marked.has(edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1)))) me.sharpEdge[e] = 1;
   for (const { loops } of cornerFans(me, next)) {
     const n = normalize(loops.map(of).reduce(add));
     for (const l of loops) normals[l] = n;

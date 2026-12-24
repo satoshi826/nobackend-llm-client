@@ -1,5 +1,6 @@
 // The Decimate modifier: fewer triangles for the same shape. Edges are collapsed one after another, the one that moves
 // the surface least first (the squared distance to the planes of the faces that were there: Garland and Heckbert, 1997)
+import { UvLayer } from './columns';
 import { add, at, cross, dot, length, scale, sub, type Vec3 } from './math';
 import { MeshData } from './mesh';
 import type { Settings } from './modifiers';
@@ -44,9 +45,9 @@ export function decimate(me: MeshData, s: Settings): MeshData {
   const index = new Map(used.map((v, i) => [v, i]));
   out.co = used.flatMap((v) => co[v] ?? [0, 0, 0]);
   out.addFaces(faces.map((f) => f.verts.map((v) => index.get(v) ?? 0)));
-  out.uvLayers = me.uvLayers.map((l, k) => ({ name: l.name, uv: faces.flatMap((f) => f.uv[k] ?? []) }));
+  out.uvLayers = me.uvLayers.map((l, k) => new UvLayer(l.name, faces.flatMap((f) => f.uv[k] ?? [])));
   out.activeUv = me.activeUv;
-  out.sharpFace = faces.map((f) => me.sharpFace[f.face] ?? false);
+  out.sharpFace = faces.map((f) => at(me.sharpFace, f.face));
   out.materialIndex = faces.map((f) => at(me.materialIndex, f.face));
   out.calcEdges();
   return out;

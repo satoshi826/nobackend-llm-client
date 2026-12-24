@@ -49,7 +49,10 @@ export const num = (v: unknown, what: string): number => {
 };
 /** A whole number: a Python float is none, even a whole one, which JSON cannot tell (float: it came as one) */
 export const int = (v: unknown, what: string, float = false): number => {
-  if (typeof v === 'number' && Number.isInteger(v) && !float) return v;
+  if (typeof v === 'number' && Number.isInteger(v) && !float) {
+    if (v > 0x7fffffff || v < -0x80000000) throw new BpyError('ValueError', `${what} value not in 'int' range ((-2147483647 -1), 2147483647)`);
+    return v;
+  }
   if (typeof v === 'boolean') return v ? 1 : 0;
   throw new BpyError('TypeError', `${what} expected an int type, not ${float ? 'float' : pyType(v)}`);
 };

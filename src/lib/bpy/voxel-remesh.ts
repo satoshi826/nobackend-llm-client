@@ -1,5 +1,6 @@
 // The voxel_remesh operator: Remesh's surface, drawn onto the mesh it is made of, with what that mesh has on it
 import { heldColors, shownColors } from './colors';
+import { UvLayer } from './columns';
 import { at, f32, length, scale, sub, type Vec3 } from './math';
 import { edgeKey, type MeshData } from './mesh';
 import { voxelSurface } from './remesh';
@@ -20,7 +21,7 @@ export function voxelRemesh(me: MeshData, { size, volume, attributes }: { size: 
     });
   }
   if (attributes) transfer(me, tree, out);
-  else out.sharpFace.fill(at(me.sharpFace.map(Number), 0) === 1);
+  else out.sharpFace.fill(at(me.sharpFace, 0));
   return out;
 }
 
@@ -28,17 +29,17 @@ export function voxelRemesh(me: MeshData, { size, volume, attributes }: { size: 
 function transfer(me: MeshData, tree: TriTree, out: MeshData): void {
   const spots = me.uvLayers.length || me.colors.length || me.groups.length ? Array.from({ length: out.vertCount }, (_, v) => tree.nearest(out.vert(v))) : [];
   /** Values mixed at a spot: n for each of the mesh's vertices or corners, as index says for a corner of its triangle */
-  const mixed = (values: number[], n: number, spot: Spot, index: (loop: number) => number): number[] => {
+  const mixed = (values: ArrayLike<number>, n: number, spot: Spot, index: (loop: number) => number): number[] => {
     const [a = 0, b = 0, c = 0] = [0, 1, 2].map((i) => index(at(tree.loops, spot.tri * 3 + i)) * n);
     return Array.from({ length: n }, (_, k) => 0 + at(values, a + k) * spot.parts[0] + at(values, b + k) * spot.parts[1] + at(values, c + k) * spot.parts[2]);
   };
   const vertex = (l: number): number => at(me.loopVert, l);
   const corner = (l: number): number => l;
-  const ofCorners = (values: number[], n: number): number[] => {
+  const ofCorners = (values: ArrayLike<number>, n: number): number[] => {
     const each = spots.map((spot) => mixed(values, n, spot, corner));
-    return out.loopVert.flatMap((v) => each[v] ?? []);
+    return Array.from(out.loopVert, (v) => each[v] ?? []).flat();
   };
-  out.uvLayers = me.uvLayers.map((l) => ({ name: l.name, uv: ofCorners(l.uv, 2).map(f32) }));
+  out.uvLayers = me.uvLayers.map((l) => new UvLayer(l.name, ofCorners(l.uv, 2)));
   out.activeUv = me.activeUv;
   out.colors = me.colors.map((c) => {
     const held = heldColors(c);
@@ -58,9 +59,9 @@ function transfer(me: MeshData, tree: TriTree, out: MeshData): void {
   for (let f = 0; f < out.faceCount; f++) {
     const from = mixedFaces ? face(out.faceCenter(f)) : 0;
     out.materialIndex[f] = at(me.materialIndex, from);
-    out.sharpFace[f] = me.sharpFace[from] === true;
+    out.sharpFace[f] = at(me.sharpFace, from);
   }
-  if (!me.sharpEdge.includes(true)) return;
+  if (!me.sharpEdge.includes(1)) return;
   // An edge takes after the one of the nearest face whose middle is nearest
   const edges = new Map<number, number>();
   me.sharpEdge.forEach((_, e) => edges.set(edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1)), e));
@@ -70,6 +71,6 @@ function transfer(me: MeshData, tree: TriTree, out: MeshData): void {
     const vs = me.faceVerts(face(p));
     const away = vs.map((v, i) => length(sub(middle(me.vert(v), me.vert(at(vs, (i + 1) % vs.length))), p)));
     const i = away.indexOf(Math.min(...away));
-    out.sharpEdge[e] = me.sharpEdge[edges.get(edgeKey(at(vs, i), at(vs, (i + 1) % vs.length))) ?? -1] === true;
+    out.sharpEdge[e] = at(me.sharpEdge, edges.get(edgeKey(at(vs, i), at(vs, (i + 1) % vs.length))) ?? -1);
   }
 }

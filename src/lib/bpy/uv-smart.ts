@@ -1,6 +1,7 @@
 // UV Smart Project, our own: the selected faces split into islands that each face one way, each island laid flat
 // along its own direction at the mesh's true scale, turned to its smallest bounding box and packed tight in the unit
 // square. The layout is not Blender's: it aims at low stretch, few islands and little empty space.
+import { UvLayer } from './columns';
 import { at, cross, dot, normalize, type Vec3 } from './math';
 import type { MeshData } from './mesh';
 
@@ -30,7 +31,7 @@ interface Island {
 export function smartProject(me: MeshData, o: SmartProjectOptions): void {
   const faces = Array.from({ length: me.faceCount }, (_, f) => f).filter((f) => !me.select || me.select.face[f]);
   if (!faces.length) return;
-  if (!me.uvLayers.length) me.uvLayers.push({ name: 'UVMap', uv: Array.from({ length: me.loopCount * 2 }, () => 0) });
+  if (!me.uvLayers.length) me.uvLayers.push(new UvLayer('UVMap', new Float32Array(me.loopCount * 2)));
   const layer = me.uvLayers[me.activeUv] ?? me.uvLayers[0];
   if (!layer) return;
 

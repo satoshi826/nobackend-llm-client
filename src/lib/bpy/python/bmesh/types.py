@@ -4,7 +4,7 @@ from _bpy_rt import TYPES, _struct, bpy_struct, call, unsupported
 
 class BMesh(bpy_struct):
     __slots__ = ()
-    _methods = ("free", "to_mesh", "from_mesh", "normal_update", "clear", "copy", "transform", "calc_volume")
+    _methods = ("free", "to_mesh", "from_mesh", "normal_update", "clear", "copy", "transform", "calc_volume", "select_flush", "select_flush_mode")
 
     @property
     def verts(self):
@@ -22,9 +22,15 @@ class BMesh(bpy_struct):
     def loops(self):
         return BMLoopSeq(self)
 
+    @property
+    def select_mode(self):
+        return set(call("get", self._r, "select_mode"))
+
     def __setattr__(self, name, value):
         if name == "select_mode":
-            return
+            if not isinstance(value, (set, frozenset)):
+                raise TypeError(f"bm.select_mode expected a set, not {type(value).__name__}")
+            value = list(value)
         bpy_struct.__setattr__(self, name, value)
 
     def from_object(self, object, depsgraph, cage=False, face_normals=True, vertex_normals=True):
@@ -33,17 +39,11 @@ class BMesh(bpy_struct):
     def calc_loop_triangles(self):
         return [tuple(t) for t in call("call", self._r, "calc_loop_triangles", [], {})]
 
-    def select_flush(self, *a):
-        return None
-
-    def select_flush_mode(self):
-        return None
-
 
 class BMVert(bpy_struct):
     __slots__ = ()
     _method_props = ("link_faces", "link_edges", "link_loops")
-    _methods = ("calc_edge_angle", "calc_shell_factor", "normal_update", "copy_from")
+    _methods = ("select_set", "calc_edge_angle", "calc_shell_factor", "normal_update", "copy_from")
 
     def __repr__(self):
         return f"<BMVert(index={call('get', self._r, 'index')})>"
@@ -52,13 +52,13 @@ class BMVert(bpy_struct):
 class BMEdge(bpy_struct):
     __slots__ = ()
     _method_props = ("link_faces", "link_loops")
-    _methods = ("other_vert", "calc_length", "calc_face_angle", "calc_face_angle_signed")
+    _methods = ("select_set", "other_vert", "calc_length", "calc_face_angle", "calc_face_angle_signed")
 
 
 class BMFace(bpy_struct):
     __slots__ = ()
     _method_props = ("edges",)
-    _methods = ("calc_center_median", "calc_center_median_weighted", "calc_center_bounds", "calc_area", "calc_perimeter", "calc_tangent_edge", "normal_update", "normal_flip", "copy_from")
+    _methods = ("select_set", "calc_center_median", "calc_center_median_weighted", "calc_center_bounds", "calc_area", "calc_perimeter", "calc_tangent_edge", "normal_update", "normal_flip", "copy_from")
 
     @property
     def loops(self):

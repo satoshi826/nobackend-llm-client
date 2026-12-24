@@ -3,13 +3,13 @@ import type { Session } from '../api';
 import { bevel } from '../bevel';
 import { bisectPlane } from '../bisect';
 import { BMEdge, BMesh, BMFace, BMVert, deleteGeom, recalcFaceNormals, removeDoubles, type BMElem, type DeleteContext } from '../bmesh';
-import { fillLoops } from '../edit';
-import { duplicate, extrudeFaceRegion } from '../extrude';
+import { closedLoops, fillLoops } from '../edit';
+import { duplicate, extrudeEdges, extrudeFaceRegion } from '../extrude';
 import { fillHoles } from '../holes';
 import { convexHull } from '../hull';
 import { f32, invert, mul, normalize, scaling, translation, type Mat4 } from '../math';
 import { createCircle, createCone, createCube, createGrid, createIcosphere, createUvSphere, type Fill } from '../primitives';
-import { BpyError } from '../scene';
+import { BpyError, unsupported } from '../scene';
 import { spin } from '../spin';
 import { subdivideEdges } from '../subdivide';
 import { triangulateFaces, type NgonMethod, type QuadMethod } from '../triangulate';
@@ -79,6 +79,12 @@ export const BMESH_OPS: Record<string, BmOpFn> = {
     a.bool('skip_input_flip', false);
     return { geom: out(s, x.geom) };
   },
+  extrude_edge_only: (s, bm, a) => {
+    const flip = a.bool('use_normal_flip', false);
+    a.bool('use_select_history', false);
+    if (flip) throw unsupported('extrude_edge_only(use_normal_flip=True)', 'Turn the new faces with bmesh.ops.reverse_faces, or bmesh.ops.recalc_face_normals.');
+    return { geom: out(s, extrudeEdges(bm, a.elems('edges', BMEdge))) };
+  },
   bevel: (s, bm, a) => {
     const geom = a.geom('geom');
     const offset = a.num('offset', 0);
@@ -111,10 +117,9 @@ export const BMESH_OPS: Record<string, BmOpFn> = {
     return { faces: out(s, faces), edges: out(s, edgesOut), verts: out(s, verts) };
   },
   edgeloop_fill: (s, bm, a) => {
-    const edges = a.elems('edges', BMEdge);
-    const faces = fillLoops(bm, edges, a.int('mat_nr', 0), a.bool('use_smooth', false));
-    if (!faces) throw new BpyError('RuntimeError', 'Select two or more edge loops');
-    return { faces: out(s, faces) };
+    const loops = closedLoops(bm, a.elems('edges', BMEdge));
+    if (!loops) throw new BpyError('RuntimeError', 'Select two or more edge loops');
+    return { faces: out(s, fillLoops(bm, loops, a.int('mat_nr', 0), a.bool('use_smooth', false))) };
   },
   holes_fill: (s, bm, a) => {
     const faces = fillHoles(bm, a.elems('edges', BMEdge), a.int('sides', 0, 0));

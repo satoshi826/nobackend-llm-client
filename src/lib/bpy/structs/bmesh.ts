@@ -1,12 +1,13 @@
 // The bmesh module's mesh, for editing
-import { BMEdge, BMesh, BMFace, BMVert, cornerSides, edgeWeightedCenter, faceArea, faceCenter, type BMElem, type BMLoop } from '../bmesh';
+import { BMEdge, BMesh, BMFace, BMVert, cornerSides, edgeWeightedCenter, faceArea, faceCenter, SELECT_MODES, type BMElem, type BMLoop, type SelectMode } from '../bmesh';
 import { add, angle, at, cross, dot, f32, length, normalize, sub, type Vec3 } from '../math';
 import { evaluatedMesh } from '../modifiers';
 import { cutFace } from '../polyfill';
 import { BpyError, Mesh, numbered, Obj, unsupported } from '../scene';
+import { flushMode, flushSelect, setSelect } from '../select';
 import { ASSIGN, bool, decimal, int, mathValue, matrix, str, vec3 } from '../values';
 import { checkDepsgraph } from './object';
-import { always, flag, integer, nothing, uv, vector, type Place, type Prop, type Props, type Struct } from './struct';
+import { always, flag, integer, nothing, uv, vector, type Place, type Method, type Prop, type Props, type Struct } from './struct';
 
 const bmSeq = (bm: BMesh, a: unknown[]) => {
   const seq = str(a[0], 'seq');
@@ -16,10 +17,13 @@ const elems = (p: Place, list: readonly BMElem[]) => list.map((e) => p.s.elem(e)
 const loops = (p: Place, list: BMLoop[]) => list.map(({ face, i }) => p.s.ref(face, 'BMLoop', i));
 const elemProps = {
   index: integer('index'),
-  select: flag('select'),
+  select: { get: (o) => o.select, set: (o, v, p) => setSelect(o, bool(v, p.what, p.float)) },
   hide: flag('hide'),
   is_valid: { get: (o) => o.alive }
 } satisfies Props<BMElem>;
+const elemMethods = {
+  select_set: (o, a, kw) => setSelect(o, bool(a[0] ?? kw.select, 'select'))
+} satisfies Record<string, Method<BMElem>>;
 
 function bmUv(f: BMFace, layer: string): number[] {
   let uv = f.uv.get(layer);
@@ -97,9 +101,17 @@ function bmVolume(bm: BMesh, signed: boolean): number {
   return signed ? v : Math.abs(v);
 }
 
+function selectMode(v: unknown): SelectMode[] {
+  const given = Array.isArray(v) ? v : [];
+  const wrong: unknown = given.find((m) => !SELECT_MODES.some((x) => x === m));
+  if (wrong !== undefined) throw new BpyError('ValueError', `bm.select_mode: '${str(wrong, 'bm.select_mode')}' not found in (['VERT', 'EDGE', 'FACE'])`);
+  if (!given.length) throw new BpyError('TypeError', 'bm.select_mode: cannot assign an empty value');
+  return SELECT_MODES.filter((m) => given.includes(m));
+}
+
 export const bmeshStructs = {
   BMesh: {
-    props: { is_wrapped: always(false), select_mode: always(['VERT']) },
+    props: { is_wrapped: always(false), select_mode: { get: (o) => o.selectMode, set: (o, v) => (o.selectMode = selectMode(v)) } },
     methods: {
       free: (o) => {
         o.clear();
@@ -123,6 +135,8 @@ export const bmeshStructs = {
         o.fromMesh(evaluatedMesh(obj, obj.data));
       },
       normal_update: (o) => o.normalUpdate(),
+      select_flush_mode: (o) => flushMode(o),
+      select_flush: (o, a, kw) => flushSelect(o, bool(a[0] ?? kw.select, 'select')),
       clear: (o) => o.clear(),
       transform: (o, a, kw) => {
         if (a[1] ?? kw.filter) throw unsupported('BMesh.transform(filter=...)', 'Move some of the vertices with bmesh.ops.transform(bm, matrix=m, verts=verts).');
@@ -196,6 +210,7 @@ export const bmeshStructs = {
       is_manifold: { get: (o) => isManifold(o) }
     },
     methods: {
+      ...elemMethods,
       link_faces: (o, _a, _kw, p) => elems(p, o.bm.loopsOfVert(o).map((l) => l.face)),
       link_edges: (o, _a, _kw, p) => elems(p, o.bm.edgesOfVert(o)),
       link_loops: (o, _a, _kw, p) => loops(p, o.bm.loopsOfVert(o)),
@@ -232,6 +247,7 @@ export const bmeshStructs = {
       }
     },
     methods: {
+      ...elemMethods,
       link_faces: (o, _a, _kw, p) => elems(p, o.bm.loopsOfEdge(o).map((l) => l.face)),
       link_loops: (o, _a, _kw, p) => loops(p, o.bm.loopsOfEdge(o)),
       calc_face_angle: (o, a) => orFallback(faceAngle(o, false), a, "BMEdge.calc_face_angle(): edge doesn't use 2 faces"),
@@ -253,6 +269,7 @@ export const bmeshStructs = {
       material_index: integer('materialIndex')
     },
     methods: {
+      ...elemMethods,
       edges: (o, _a, _kw, p) => elems(p, o.bm.faceEdges(o)),
       calc_center_median: (o) => mathValue('Vector', faceCenter(o).map(f32)),
       calc_center_median_weighted: (o) => mathValue('Vector', edgeWeightedCenter(o).map(f32)),

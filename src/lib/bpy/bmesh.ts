@@ -69,6 +69,8 @@ export class BMFace {
   }
 }
 export type BMElem = BMVert | BMEdge | BMFace;
+export const SELECT_MODES = ['VERT', 'EDGE', 'FACE'] as const;
+export type SelectMode = (typeof SELECT_MODES)[number];
 /** A corner of a face, and the edge from it to the next */
 export interface BMLoop {
   face: BMFace;
@@ -132,6 +134,8 @@ export class BMesh {
   freed = false;
   /** The sequences whose index table is current (ensure_lookup_table) */
   lookup = new Set<string>();
+  /** What is selected on its own: vertices, edges or faces */
+  selectMode: SelectMode[] = ['VERT'];
 
   /** What each corner holds two numbers of: the UV maps, and what is carried beside them */
   get cornerLayers(): string[] {

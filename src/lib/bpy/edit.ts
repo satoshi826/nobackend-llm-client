@@ -2,20 +2,15 @@
 import { BMesh, type BMEdge, type BMFace, type BMVert } from './bmesh';
 import { add, cross, dot, length, normalize, scale, sub, type Vec3 } from './math';
 import type { MeshData } from './mesh';
+import { flushMode } from './select';
 
 /** Entering edit mode: a selected edge or face selects its vertices, then an edge is selected when both its vertices are, a face when all of its are */
 export function flushSelect(me: MeshData): void {
   const bm = loaded(me);
   for (const e of bm.edges.all) if (e.select) e.v1.select = e.v2.select = true;
   for (const f of bm.faces.all) if (f.select) for (const v of f.verts) v.select = true;
-  flushVerts(bm);
+  flushMode(bm);
   write(me, bm);
-}
-
-/** Selects the edges and faces whose vertices all are, and no others */
-export function flushVerts(bm: BMesh): void {
-  for (const e of bm.edges.all) e.select = e.v1.select && e.v2.select;
-  for (const f of bm.faces.all) f.select = f.verts.every((v) => v.select);
 }
 
 /** Gives the mesh what the BMesh holds */
@@ -33,14 +28,11 @@ export function loaded(me: MeshData): BMesh {
   return bm;
 }
 
-/**
- * The faces filling the closed loops these edges make that have none, each run the way the faces already on its edges
- * let it; undefined when an edge is not on a closed loop
- */
-export function fillLoops(bm: BMesh, edges: BMEdge[], mat: number, smooth: boolean): BMFace[] | undefined {
+/** The closed loops these edges make; undefined when an edge is not on one */
+export function closedLoops(bm: BMesh, edges: BMEdge[]): BMVert[][] | undefined {
   const marked = new Set(edges);
   const used = new Set<BMVert>();
-  const faces: BMFace[] = [];
+  const loops: BMVert[][] = [];
   for (const start of edges.flatMap((e) => [e.v1, e.v2])) {
     if (used.has(start)) continue;
     const vs: BMVert[] = [];
@@ -56,6 +48,15 @@ export function fillLoops(bm: BMesh, edges: BMEdge[], mat: number, smooth: boole
       if (v === start) break;
     }
     if (vs.length < 3 || v !== start) return undefined;
+    loops.push(vs);
+  }
+  return loops;
+}
+
+/** The faces filling the loops that have none, each run the way the faces already on its edges let it */
+export function fillLoops(bm: BMesh, loops: BMVert[][], mat: number, smooth: boolean): BMFace[] {
+  const faces: BMFace[] = [];
+  for (const vs of loops) {
     if (bm.faceWithVerts(vs)) continue;
     const run = votes(vs) > 0 ? [...vs].reverse() : vs;
     const last = run[run.length - 1];
@@ -80,6 +81,38 @@ function votes(loop: BMVert[]): number {
     }
   });
   return n;
+}
+
+/** One face in place of several that together have one outline; undefined when they have not. What lies inside goes */
+export function joinFaces(bm: BMesh, faces: BMFace[]): BMFace | undefined {
+  const [first] = faces;
+  if (!first || faces.length < 2) return undefined;
+  const own = new Set(faces);
+  const inner = new Set(faces.flatMap((f) => bm.faceEdges(f)).filter((e) => bm.facesOfEdge(e).filter((f) => own.has(f)).length > 1));
+  const outline = new Set(faces.flatMap((f) => bm.faceEdges(f)).filter((e) => !inner.has(e)));
+  const at = (f: BMFace, i: number) => ({ f, i, v: f.verts[i % f.verts.length], e: bm.faceEdges(f)[i % f.verts.length] });
+  let corner = first.verts.map((_, i) => at(first, i)).find(({ e }) => e && outline.has(e));
+  const loop: { f: BMFace; i: number; v: BMVert }[] = [];
+  while (corner?.v && corner.e && outline.delete(corner.e)) {
+    const { f, i, v, e } = corner;
+    loop.push({ f, i, v });
+    // The other end of the edge, where the outline goes on
+    const end = e.other(v);
+    const next = bm.edgesOfVert(end).find((x) => outline.has(x));
+    const beside = next && bm.facesOfEdge(next).find((g) => own.has(g));
+    corner = beside && next && { f: beside, i: beside.verts.indexOf(end), v: end, e: next };
+  }
+  const vs = loop.map((l) => l.v);
+  if (outline.size || vs.length < 3 || new Set(vs).size < vs.length) return undefined;
+  const uvs = bm.cornerLayers.map((name): [string, number[]] => [name, loop.flatMap(({ f, i }) => (f.uv.get(name) ?? []).slice(i * 2, i * 2 + 2))]);
+  const joined = bm.newFace(vs, false);
+  joined.materialIndex = first.materialIndex;
+  joined.smooth = first.smooth;
+  for (const [name, uv] of uvs) joined.uv.set(name, uv);
+  for (const f of faces) bm.killFace(f);
+  for (const e of inner) bm.killLooseEdge(e);
+  for (const v of new Set(faces.flatMap((f) => f.verts))) if (!v.edges.length) bm.killVert(v);
+  return joined;
 }
 
 /** The face over some vertices, taken around their middle; undefined when they have one or lie on a line */

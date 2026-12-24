@@ -1,4 +1,4 @@
-// bmesh.ops.duplicate, extrude_face_region and spin, in Blender's order of making elements. Where Blender's own order
+// bmesh.ops.duplicate, extrude_face_region, extrude_edge_only and spin, in Blender's order of making elements. Where Blender's own order
 // hangs on memory addresses (the side faces of an extrusion come out in a different order from run to run), the
 // order of the input is kept
 import { BMEdge, BMFace, BMVert, deleteGeom, type BMElem, type BMesh } from './bmesh';
@@ -103,27 +103,36 @@ export function extrudeFaceRegion(bm: BMesh, geom: BMElem[], keepOrig: boolean, 
       if (l) flip = l.e === n ? l.v !== n.v1 : l.v === e.v1;
     }
     if (normalFlip) flip = !flip;
-    const vs = flip ? [e.v2, e.v1, n.v1, n.v2] : [e.v1, e.v2, n.v2, n.v1];
-    const f = bm.newFace(vs, false, true);
-    const adj = cornerOn(bm, n)?.f ?? cornerOn(bm, e)?.f;
-    if (adj) {
-      f.smooth = adj.smooth;
-      f.materialIndex = adj.materialIndex;
-    }
+    wall(bm, e, n, flip);
   }
   for (const [v, n] of d.isolated) bm.newEdge(v, n, false);
   return { dupe: d, geom: [...d.verts.values(), ...d.edges.values(), ...d.faces.values()] };
 }
 
-/** The first face corner running along an edge: its face, the edge, and the vert the corner starts at */
-function cornerOn(bm: BMesh, e: BMEdge): { f: BMFace; e: BMEdge; v: BMVert } | undefined {
-  for (const f of bm.facesOfEdge(e)) {
-    const i = f.verts.findIndex((v, k) => {
-      const w = f.verts[(k + 1) % f.verts.length];
-      return (v === e.v1 && w === e.v2) || (v === e.v2 && w === e.v1);
-    });
-    const v = f.verts[i];
-    if (v) return { f, e, v };
+/** The face between an edge and its copy, which looks as the face beside it does */
+function wall(bm: BMesh, e: BMEdge, n: BMEdge, flip: boolean): BMFace {
+  const [beside] = [...bm.facesOfEdge(n), ...bm.facesOfEdge(e)];
+  const f = bm.newFace(flip ? [e.v2, e.v1, n.v1, n.v2] : [e.v1, e.v2, n.v2, n.v1], false, true);
+  if (beside) {
+    f.smooth = beside.smooth;
+    f.materialIndex = beside.materialIndex;
   }
-  return undefined;
+  return f;
+}
+
+/** bmesh.ops.extrude_edge_only: gives the copies, verts then edges, and the faces between */
+export function extrudeEdges(bm: BMesh, edges: BMEdge[]): BMElem[] {
+  const d = duplicate(bm, [...edges.flatMap((e) => [e.v1, e.v2]), ...edges]);
+  // Against the face beside the edge; along a wire, against the edge
+  const walls = [...d.edges].map(([e, n]) => {
+    const beside = cornerOn(bm, e);
+    return wall(bm, e, n, !beside || beside.v === e.v1);
+  });
+  return [...d.verts.values(), ...d.edges.values(), ...walls];
+}
+
+/** The first face corner running along an edge: its face, the edge, and the vert the corner starts at */
+function cornerOn(bm: BMesh, e: BMEdge): { f: BMFace; e: BMEdge; v: BMVert | undefined } | undefined {
+  const [l] = bm.loopsOfEdge(e);
+  return l && { f: l.face, e, v: l.face.verts[l.i] };
 }

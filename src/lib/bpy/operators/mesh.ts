@@ -1,7 +1,8 @@
 // bpy.ops.mesh and bpy.ops.uv
 import type { Session } from '../api';
 import { BMesh, deleteGeom, removeDoubles } from '../bmesh';
-import { copyUvs, fillLoops, fillVerts, flushVerts, loaded, write } from '../edit';
+import { closedLoops, copyUvs, fillLoops, fillVerts, joinFaces, loaded, write } from '../edit';
+import { flushMode } from '../select';
 import { identity, type Mat4 } from '../math';
 import { createCircle, createCone, createCube, createGrid, createIcosphere, createUvSphere, torusMesh, type Fill } from '../primitives';
 import { subdivideEdges } from '../subdivide';
@@ -34,7 +35,7 @@ export const MESH_OPS: Record<string, OpFn> = {
     const action = a.enum('action', ['TOGGLE', 'SELECT', 'DESELECT', 'INVERT'], 'TOGGLE');
     const on = action === 'TOGGLE' ? !bm.verts.all.some((v) => v.select) : action === 'SELECT';
     for (const x of [...bm.verts.all, ...bm.edges.all, ...bm.faces.all]) x.select = action === 'INVERT' ? !x.select : on;
-    if (action === 'INVERT') flushVerts(bm);
+    if (action === 'INVERT') flushMode(bm);
   }),
   'mesh.delete': edit((bm, a) => {
     const type = a.enum('type', ['VERT', 'EDGE', 'FACE', 'EDGE_FACE', 'ONLY_FACE'], 'VERT');
@@ -48,14 +49,26 @@ export const MESH_OPS: Record<string, OpFn> = {
       bm.newEdge(verts[0], verts[1], false).select = true;
       return FINISHED;
     }
-    const made = (open.length && fillLoops(bm, open, 0, false)) || [fillVerts(bm, verts)].flatMap((f) => f ?? []);
+    const loops = open.length ? closedLoops(bm, open) : undefined;
+    // A loop around faces that have no other vertices is not filled: they become one
+    const around = loops?.some((l) => l.some((v) => v.faces.some((f) => f.verts.every((x) => l.includes(x)))));
+    const joined = !loops || around ? joinFaces(bm, bm.faces.all.filter((f) => f.select)) : undefined;
+    if (joined) {
+      joined.select = true;
+      return FINISHED;
+    }
+    const filled = loops && !around;
+    const made = filled ? fillLoops(bm, loops, 0, false) : [fillVerts(bm, verts)].flatMap((f) => f ?? []);
     if (!made.length) return CANCELLED;
     for (const f of made) {
       f.select = true;
-      // The new face smooth or flat as the faces next to it, and where there is none, against the way its edges run
-      const next = bm.faceEdges(f).flatMap((e) => bm.facesOfEdge(e)).find((g) => g !== f);
-      if (next) f.smooth = next.smooth;
-      else if (open.length) {
+      const beside = new Set(bm.faceEdges(f).flatMap((e) => bm.facesOfEdge(e)).filter((g) => g !== f));
+      // A filled loop looks as the first of the faces beside it; where there are none, it turns against its edges
+      const [next] = filled ? bm.faces.all.filter((g) => beside.has(g)) : beside;
+      if (next) {
+        f.smooth = next.smooth;
+        if (filled) f.materialIndex = next.materialIndex;
+      } else if (open.length) {
         const [last, first, ...rest] = f.verts;
         if (first && last) bm.setFaceVerts(f, [first, last, ...rest.reverse()]);
       }
@@ -69,7 +82,7 @@ export const MESH_OPS: Record<string, OpFn> = {
     a.enum('quadcorner', ['INNERVERT', 'PATH', 'STRAIGHT_CUT', 'FAN'], 'STRAIGHT_CUT', ['STRAIGHT_CUT']);
     for (const k of ['fractal_along_normal', 'seed']) a.any(k);
     for (const x of subdivideEdges(bm, bm.edges.all.filter((e) => e.select), a.int('number_cuts', 1, 1, 100), true).inner) x.select = true;
-    flushVerts(bm);
+    flushMode(bm);
   }),
   'mesh.remove_doubles': edit((bm, a, s) => {
     a.bool('use_unselected', false);

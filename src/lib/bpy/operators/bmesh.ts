@@ -2,7 +2,7 @@
 import type { Session } from '../api';
 import { bevel } from '../bevel';
 import { bisectPlane } from '../bisect';
-import { BMEdge, BMesh, BMFace, BMVert, deleteGeom, recalcFaceNormals, removeDoubles, type BMElem, type DeleteContext } from '../bmesh';
+import { BMEdge, BMesh, BMFace, BMVert, deleteGeom, recalcFaceNormals, removeDoubles, weldVerts, type BMElem, type DeleteContext } from '../bmesh';
 import { carry } from '../carry';
 import { closedLoops, fillLoops } from '../edit';
 import { duplicate, extrudeEdges, extrudeFaceRegion } from '../extrude';
@@ -54,6 +54,10 @@ export const BMESH_OPS: Record<string, BmOpFn> = {
     removeDoubles(bm, a.elems('verts', BMVert), a.num('dist', 0));
     return {};
   },
+  weld_verts: (_s, bm, a) => {
+    weldVerts(bm, new Map(a.verts('targetmap')), a.bool('use_centroid', false));
+    return {};
+  },
   translate: moved((a) => translation(a.vec('vec', [0, 0, 0]))),
   scale: moved((a) => scaling(a.vec('vec', [0, 0, 0]))),
   rotate: moved((a) => {
@@ -74,10 +78,9 @@ export const BMESH_OPS: Record<string, BmOpFn> = {
   },
   spin,
   extrude_face_region: (s, bm, a) => {
-    const x = extrudeFaceRegion(bm, a.geom('geom'), a.bool('use_keep_orig', false), a.bool('use_normal_flip', false), a.bool('use_normal_from_adjacent', false));
+    const x = extrudeFaceRegion(bm, a.geom('geom'), { keepOrig: a.bool('use_keep_orig', false), normalFlip: a.bool('use_normal_flip', false), normalFromAdjacent: a.bool('use_normal_from_adjacent', false), keepSide: a.bool('skip_input_flip', false) });
     a.any('edges_exclude');
     a.bool('use_select_history', false);
-    a.bool('skip_input_flip', false);
     return { geom: out(s, x.geom) };
   },
   extrude_edge_only: (s, bm, a) => {
@@ -94,7 +97,7 @@ export const BMESH_OPS: Record<string, BmOpFn> = {
     const segments = a.int('segments', 1, 1, 1000);
     const profile = a.num('profile', 0, 0, 1);
     a.enum('affect', ['VERTICES', 'EDGES'], 'VERTICES', ['EDGES']);
-    a.onlyDefault('material', -1, 'Leave material out.');
+    const material = a.int('material', 0, -1, 32767);
     a.onlyDefault('mark_seam', false, 'Leave mark_seam out.');
     a.onlyDefault('mark_sharp', false, 'Leave mark_sharp out.');
     a.onlyDefault('harden_normals', false, 'Leave harden_normals out.');
@@ -109,7 +112,7 @@ export const BMESH_OPS: Record<string, BmOpFn> = {
     if (!edges.length || offset <= 0) return { faces: [], edges: [], verts: [] };
     const ends = new Set(geom.flatMap((e) => (e instanceof BMEdge ? [e.v1, e.v2] : [])));
     const untouched = bm.verts.size - ends.size;
-    const r = bevel(before, edges, offset, segments, { profile: f32(profile) === f32(0.5) ? 0.5 : profile, slide: a.bool('loop_slide', false), clamp: a.bool('clamp_overlap', false) });
+    const r = bevel(before, edges, offset, segments, { profile: f32(profile) === f32(0.5) ? 0.5 : profile, slide: a.bool('loop_slide', false), clamp: a.bool('clamp_overlap', false), material });
     bm.clear();
     bm.fromMesh(restore(r.mesh));
     const faces = r.newFaces.map((i) => bm.faces.all[i]).filter((f): f is BMFace => f !== undefined);

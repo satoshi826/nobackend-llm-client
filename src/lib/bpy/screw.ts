@@ -1,6 +1,6 @@
 // The Screw modifier: a profile turned about an axis of the object, in steps
 import { at, f32, length, sub, type Vec3 } from './math';
-import { MeshData } from './mesh';
+import { edgeKey, MeshData } from './mesh';
 import type { Settings } from './modifiers';
 import { unsupported } from './scene';
 
@@ -47,8 +47,12 @@ export function screw(me: MeshData, s: Settings): MeshData {
       out.co.push(f32(q[0]), f32(q[1]), f32(q[2]));
     });
   });
-  const lines = Array.from({ length: me.edges.length / 2 }, (_, e): Edge => [at(me.edges, e * 2), at(me.edges, e * 2 + 1)]);
-  const edges = s.bool('use_normal_calculate') ? facingOut(lines, profile, axis, angle) : lines;
+  const beside = lastFaces(me);
+  const lines = Array.from({ length: me.edges.length / 2 }, (_, e): Edge => {
+    const own: Edge = [at(me.edges, e * 2), at(me.edges, e * 2 + 1)];
+    return beside.get(edgeKey(...own))?.edge ?? own;
+  });
+  const edges = s.bool('use_normal_calculate') && !me.faceCount ? facingOut(lines, profile, axis, angle) : lines;
   const edge = (x: number | undefined, y: number | undefined) => {
     if (x === undefined || y === undefined) return;
     out.edges.push(x, y);
@@ -57,8 +61,13 @@ export function screw(me: MeshData, s: Settings): MeshData {
   for (const [v1, v2] of edges) edge(v1, v2);
   for (let k = 1; k <= rings - (closed ? 0 : 1); k++) for (let v = 0; v < n; v++) if (!onAxis[v]) edge(copy[k % rings]?.[v], copy[k - 1]?.[v]);
   const flip = s.bool('use_normal_flip');
+  // The last corner at each vertex
+  const loops = new Map(me.loopVert.map((v, i) => [v, i]));
+  out.uvLayers = me.faceCount ? me.uvLayers.map(({ name }) => ({ name, uv: [] })) : [];
   for (const [v1, v2] of edges) {
     if (onAxis[v1] && onAxis[v2]) continue;
+    // Its faces look as the face it came from does; the texture goes on around the axis, a whole one in a full turn
+    const from = beside.get(edgeKey(v1, v2));
     copy.forEach((ring, k) => {
       const next = copy[(k + 1) % rings];
       if (k > 0) edge(ring[v1], ring[v2]);
@@ -68,8 +77,28 @@ export function screw(me: MeshData, s: Settings): MeshData {
       out.loopStart.push(out.loopVert.length);
       out.loopTotal.push(face.length);
       out.loopVert.push(...face);
-      out.sharpFace.push(!s.bool('use_smooth_shade'));
-      out.materialIndex.push(0);
+      out.sharpFace.push(from ? (me.sharpFace[from.face] ?? false) : !s.bool('use_smooth_shade'));
+      out.materialIndex.push(from ? at(me.materialIndex, from.face) : 0);
+      me.uvLayers.forEach(({ uv }, layer) => {
+        const corner = (v: number, turn: number) => {
+          const loop = loops.get(v);
+          return loop === undefined ? [0, 0] : [f32(at(uv, loop * 2) + ((onAxis[v] ? k + 0.5 : turn) * angle) / steps / (2 * Math.PI)), at(uv, loop * 2 + 1)];
+        };
+        out.uvLayers[layer]?.uv.push(...face.flatMap((x) => corner(x === p1 || x === q1 ? v1 : v2, x === p1 || x === p2 ? k : k + 1)));
+      });
+    });
+  }
+  return out;
+}
+
+/** The last face along each edge, and the edge as it runs there */
+function lastFaces(me: MeshData): Map<number, { face: number; edge: Edge }> {
+  const out = new Map<number, { face: number; edge: Edge }>();
+  for (let face = 0; face < me.faceCount; face++) {
+    const vs = me.faceVerts(face);
+    vs.forEach((v, i) => {
+      const w = at(vs, (i + 1) % vs.length);
+      out.set(edgeKey(v, w), { face, edge: [v, w] });
     });
   }
   return out;

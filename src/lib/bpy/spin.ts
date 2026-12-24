@@ -1,7 +1,7 @@
 // bmesh.ops.spin: extrudes (or duplicates) geometry around an axis in steps, as Blender's bmo_spin_exec does
 import type { Session } from './api';
 import type { OpArgs } from './operators/args';
-import { BMVert, weld, type BMElem, type BMesh } from './bmesh';
+import { BMEdge, BMVert, weld, type BMElem, type BMesh } from './bmesh';
 import { duplicate, extrudeFaceRegion } from './extrude';
 import { f32, invert, mul, normalize, transformDir, translation, type Mat4, type Vec3 } from './math';
 
@@ -21,14 +21,14 @@ export function spin(s: Session, bm: BMesh, a: OpArgs): Record<string, unknown> 
   const usesDvec = dvec.some((x) => x !== 0);
   const vertsOf = (g: BMElem[]) => g.filter((x): x is BMVert => x instanceof BMVert);
   // Each vert of the latest ring, and the vert of the first ring it came from: the last ring merges onto the first
-  let origin = new Map<BMVert, BMVert>(vertsOf(last).map((v) => [v, v]));
+  let origin = new Map<BMVert, BMVert>(last.flatMap((x) => (x instanceof BMVert ? [x] : x instanceof BMEdge ? [x.v1, x.v2] : x.verts)).map((v) => [v, v]));
   for (let i = 0; i < steps; i++) {
     if (useDuplicate) {
       const d = duplicate(bm, last);
       last = [...d.verts.values(), ...d.edges.values(), ...d.faces.values()];
       bm.transformVerts(rotate, vertsOf(last));
     } else {
-      const x = extrudeFaceRegion(bm, last, useMerge, useNormalFlip && i === 0, i !== 0);
+      const x = extrudeFaceRegion(bm, last, { keepOrig: useMerge, normalFlip: useNormalFlip && i === 0, normalFromAdjacent: i !== 0, keepSide: true });
       const next = new Map<BMVert, BMVert>();
       for (const [prev, copy] of x.dupe.verts) {
         const o = origin.get(prev);

@@ -10,7 +10,7 @@ import { hardenNormals } from './bevel-harden';
 import { bevelUvs, facesInOrder, uvJoined, type UvSource } from './bevel-uv';
 import { add, angle, at, cross, dot, f32, length, normalize, scale, sub, type Vec3 } from './math';
 import { edgeEnds, edgeKey, MeshData } from './mesh';
-import type { Settings } from './modifiers';
+import type { EvalContext, Settings } from './modifiers';
 import { unsupported } from './scene';
 
 export interface BevelResult {
@@ -27,7 +27,7 @@ interface Corner {
 }
 
 /** The Bevel modifier: edges whose faces meet at more than the angle limit (or all of them) */
-export function bevelModifier(me: MeshData, s: Settings): MeshData {
+export function bevelModifier(me: MeshData, s: Settings, ctx: EvalContext): MeshData {
   const limit = s.str('limit_method');
   if (limit === 'WEIGHT' || limit === 'VGROUP') throw unsupported(`BevelModifier.limit_method '${limit}'`, 'Use NONE or ANGLE.');
   // In 32 bits, as edges at the limit itself are common: Blender leaves those out
@@ -44,7 +44,7 @@ export function bevelModifier(me: MeshData, s: Settings): MeshData {
     edges.push(e);
   }
   if (!edges.length || s.num('width') <= 0) return me;
-  const made = bevel(me, edges, s.num('width'), Math.max(1, Math.round(s.num('segments'))), { slide: s.bool('loop_slide'), clamp: s.bool('use_clamp_overlap') });
+  const made = bevel(me, edges, s.num('width'), Math.max(1, Math.round(s.num('segments'))), { slide: s.bool('loop_slide'), clamp: s.bool('use_clamp_overlap'), material: Math.min(Math.round(s.num('material')), ctx.slotsOf(me).length - 1) });
   return s.bool('harden_normals') ? hardenNormals(made) : made.mesh;
 }
 
@@ -116,8 +116,9 @@ interface BevVert {
  * at most): there the three strips of a corner like a box's meet at one point and the corner needs no patch. slide: where an edge
  * that is not beveled lies between two that are, the strips' borders meet on it, and their widths give way for that.
  * clamp: a width that does not fit is taken down to the widest that does
+ * material: the slot of the new faces; -1 gives each that of a face beside it
  */
-export function bevel(me: MeshData, edgeList: number[], asked: number, segments: number, { profile = 0.5, slide = false, clamp = false } = {}): BevelResult {
+export function bevel(me: MeshData, edgeList: number[], asked: number, segments: number, { profile = 0.5, slide = false, clamp = false, material = -1 } = {}): BevelResult {
   const n = segments;
   if (profile !== 0.5 && profile !== 0) throw unsupported(`Bevel with profile ${profile}`, 'Use profile 0.5 (round) or 0 (straight in to the corner).');
   const squareIn = profile === 0;
@@ -459,6 +460,7 @@ export function bevel(me: MeshData, edgeList: number[], asked: number, segments:
   bevelUvs(me, out, sources, madeAt);
   out.calcEdges();
   out.sharpEdge = out.sharpEdge.map((_, e) => sharp.has(edgeKey(at(out.edges, e * 2), at(out.edges, e * 2 + 1))));
+  if (material >= 0) for (const f of newFaces) out.materialIndex[f] = material;
   return { mesh: out, newFaces, strips: newFaces.slice(patches) };
 }
 

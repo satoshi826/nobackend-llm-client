@@ -7,7 +7,7 @@ import { doubleTargets } from './doubles';
 import { add, at, cornerWeight, cross, dot, f32, length, length32, newell, normalize, polygonNormal, scale, sub, transformPoint, type Mat4, type Vec3 } from './math';
 import { copySkin, MeshData, type SkinVertex } from './mesh';
 import { shadedNormals } from './normals';
-import { BpyError } from './scene';
+import { BpyError, unsupported } from './scene';
 
 export class BMVert {
   readonly bm: BMesh;
@@ -556,6 +556,19 @@ export function removeDoubles(bm: BMesh, verts: BMVert[], dist: number): void {
   if (target.size) weld(bm, target);
 }
 
+/** bmesh.ops.weld_verts: each vertex into its target; centered, what stays moves to the middle of what it took in */
+export function weldVerts(bm: BMesh, target: Map<BMVert, BMVert>, centered: boolean): void {
+  if ([...target.values()].some((v) => target.has(v))) throw unsupported('bmesh.ops.weld_verts into a vertex that is welded itself', 'Give each vertex that goes the one that stays.');
+  if (centered) {
+    for (const into of new Set(target.values())) {
+      const all = [into, ...[...target].flatMap(([v, t]) => (t === into ? [v] : []))];
+      const middle = scale(all.map((v) => v.co).reduce(add), 1 / all.length);
+      into.co = [f32(middle[0]), f32(middle[1]), f32(middle[2])];
+    }
+  }
+  weld(bm, target);
+}
+
 /** Welds each vertex of the map into its target. Edges at a welded vertex are made anew, after all others */
 export function weld(bm: BMesh, target: Map<BMVert, BMVert>): void {
   const map = (v: BMVert) => target.get(v) ?? v;
@@ -570,20 +583,10 @@ export function weld(bm: BMesh, target: Map<BMVert, BMVert>): void {
   }
   for (const f of bm.faces.all) {
     if (!f.verts.some((v) => target.has(v))) continue;
-    const vs: BMVert[] = [];
-    const uvKeep: number[] = [];
-    f.verts.forEach((v, i) => {
-      const m = map(v);
-      if (vs[vs.length - 1] !== m) {
-        vs.push(m);
-        uvKeep.push(i);
-      }
-    });
-    while (vs.length > 1 && vs[0] === vs[vs.length - 1]) {
-      vs.pop();
-      uvKeep.pop();
-    }
-    if (vs.length < 3 || new Set(vs).size !== vs.length) {
+    // Of corners that become one, the last around the face gives its UVs
+    const uvKeep = f.verts.flatMap((v, i) => (map(v) === map(f.verts[(i + 1) % f.verts.length] ?? v) ? [] : [i]));
+    const vs = uvKeep.flatMap((i) => f.verts[i] ?? []).map(map);
+    if (vs.length < 3 || new Set(vs).size !== vs.length || bm.faceWithVerts(vs)) {
       bm.killFace(f);
       continue;
     }

@@ -135,6 +135,18 @@ export function eulerToMat(e: Vec3, order = 'XYZ'): Mat4 {
   return m;
 }
 
+export function eulerToQuat(e: Vec3, order = 'XYZ'): Quat {
+  const [i, j, k, parity] = ORDERS[order] ?? [0, 1, 2, false];
+  const [a, b, c] = [at(e, i) / 2, (parity ? -at(e, j) : at(e, j)) / 2, at(e, k) / 2];
+  const ci = Math.cos(a), cj = Math.cos(b), ck = Math.cos(c);
+  const si = Math.sin(a), sj = Math.sin(b), sk = Math.sin(c);
+  const q: Quat = [cj * ci * ck + sj * si * sk, 0, 0, 0];
+  q[i + 1] = cj * si * ck - sj * ci * sk;
+  q[j + 1] = (parity ? -1 : 1) * (sj * ci * ck + cj * si * sk);
+  q[k + 1] = cj * ci * sk - sj * si * ck;
+  return q;
+}
+
 export function quatToMat(q: Quat): Mat4 {
   const n = normalizeQuat(q);
   const [w, x, y, z] = [n[0] * Math.SQRT2, n[1] * Math.SQRT2, n[2] * Math.SQRT2, n[3] * Math.SQRT2];

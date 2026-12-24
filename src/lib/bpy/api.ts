@@ -218,7 +218,7 @@ export class Session {
           return list.item(i);
         }
         const i = find(list, str(k, 'key'));
-        if (i < 0) throw new BpyError('KeyError', `'bpy_prop_collection[key]: key "${String(k)}" not found'`);
+        if (i < 0) throw new BpyError('KeyError', `bpy_prop_collection[key]: key "${String(k)}" not found`);
         return list.item(i);
       }
       case 'get': {

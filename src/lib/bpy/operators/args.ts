@@ -85,6 +85,14 @@ export class OpArgs {
     if (!Array.isArray(v)) throw new BpyError('TypeError', `${this.op}: keyword "${name}" expected a list of elements`);
     return v.filter((x): x is T => x instanceof cls);
   }
+  /** A dictionary of vertices by vertex, which comes as its pairs */
+  verts(name: string): [BMVert, BMVert][] {
+    const v = this.take(name);
+    if (v === undefined) return [];
+    const pairs = Array.isArray(v) ? v.filter((x): x is [BMVert, BMVert] => Array.isArray(x) && x.length === 2 && x.every((y) => y instanceof BMVert)) : [];
+    if (!Array.isArray(v) || pairs.length < v.length) throw new BpyError('TypeError', `${this.op}: keyword "${name}" expected a dictionary of BMVert by BMVert`);
+    return pairs;
+  }
   geom(name: string): BMElem[] {
     const v = this.take(name);
     if (!Array.isArray(v)) return [];

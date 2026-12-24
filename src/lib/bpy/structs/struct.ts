@@ -2,7 +2,7 @@
 // with. The tables are in the files beside this one, by subject
 import type { Session } from '../api';
 import { at, f32, type Mat4, type Vec3 } from '../math';
-import type { Placed } from '../placed';
+import { turnMode, type Placed } from '../placed';
 import { blenderHas, missing } from '../rna';
 import { BpyError, copyInto, unsupported, type Blend, type ID } from '../scene';
 import { ASSIGN, bool, enumOf, floats, int, isRecord, mathValue, matrix, num, refOf, str, vec3, vec4, type MathValue, type Ref } from '../values';
@@ -152,7 +152,10 @@ export const placed: Props<Placed> = {
     get: (o, p) => p.bound('Floats', o.rotationAxisAngle),
     set: (o, v) => (o.rotationAxisAngle = vec4(v, ASSIGN))
   },
-  rotation_mode: choice('rotationMode', ['QUATERNION', 'XYZ', 'XZY', 'YXZ', 'YZX', 'ZXY', 'ZYX', 'AXIS_ANGLE'])
+  rotation_mode: {
+    get: (o) => o.rotationMode,
+    set: (o, v) => turnMode(o, enumOf(v, ['QUATERNION', 'XYZ', 'XZY', 'YXZ', 'YZX', 'ZXY', 'ZYX', 'AXIS_ANGLE'], ASSIGN))
+  }
 };
 
 // Properties of a part, or of some objects only --------------------------------------------------------------------
@@ -206,7 +209,7 @@ const idProps: Props<ID> = {
 const customProps: Record<string, Method<ID>> = {
   prop_get: (o, a) => {
     const k = str(a[0], 'key');
-    if (!o.props.has(k)) throw new BpyError('KeyError', `'bpy_struct[key]: key "${k}" not found'`);
+    if (!o.props.has(k)) throw new BpyError('KeyError', `bpy_struct[key]: key "${k}" not found`);
     return o.props.get(k);
   },
   prop_set: (o, a) => {
@@ -215,7 +218,7 @@ const customProps: Record<string, Method<ID>> = {
     o.props.set(str(a[0], 'key'), a[1]);
   },
   prop_del: (o, a) => {
-    if (!o.props.delete(str(a[0], 'key'))) throw new BpyError('KeyError', `'del bpy_struct[key]: key "${String(a[0])}" not found'`);
+    if (!o.props.delete(str(a[0], 'key'))) throw new BpyError('KeyError', 'property not found in group');
   },
   prop_keys: (o) => [...o.props.keys()]
 };

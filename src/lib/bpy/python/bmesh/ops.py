@@ -7,6 +7,8 @@ def __getattr__(name):
         raise AttributeError(name)
 
     def op(bm, **kw):
+        # JSON has no dictionary of elements
+        kw = {k: [list(x) for x in v.items()] if type(v) is dict else v for k, v in kw.items()}
         return call("bmesh_op", name, _floats({"bm": bm, **kw}))
 
     op.__name__ = name

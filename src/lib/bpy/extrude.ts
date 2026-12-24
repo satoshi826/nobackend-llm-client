@@ -2,6 +2,7 @@
 // hangs on memory addresses (the side faces of an extrusion come out in a different order from run to run), the
 // order of the input is kept
 import { BMEdge, BMFace, BMVert, deleteGeom, type BMElem, type BMesh } from './bmesh';
+import { at } from './math';
 
 export interface Dupe {
   verts: Map<BMVert, BMVert>;
@@ -64,8 +65,8 @@ export interface Extruded {
   geom: BMElem[];
 }
 
-/** bmesh.ops.extrude_face_region */
-export function extrudeFaceRegion(bm: BMesh, geom: BMElem[], keepOrig: boolean, normalFlip: boolean, normalFromAdjacent: boolean): Extruded {
+/** bmesh.ops.extrude_face_region. keepSide: faces that stay keep the side they face, where they otherwise turn to be the far side of the solid */
+export function extrudeFaceRegion(bm: BMesh, geom: BMElem[], { keepOrig = false, normalFlip = false, normalFromAdjacent = false, keepSide = false }): Extruded {
   const inE = new Set(geom.filter((g): g is BMEdge => g instanceof BMEdge));
   const inF = new Set(geom.filter((g): g is BMFace => g instanceof BMFace));
   // A given face that borders a face not given means the originals go, unless asked to keep them
@@ -90,13 +91,13 @@ export function extrudeFaceRegion(bm: BMesh, geom: BMElem[], keepOrig: boolean, 
   }
   const d = duplicate(bm, geom);
   if (delOrig) deleteGeom(bm, del, 'TAGGED_ONLY');
-  else for (const f of bm.faces.all) if (inF.has(f)) bm.reverseFace(f);
+  else if (!keepSide) for (const f of bm.faces.all) if (inF.has(f)) bm.reverseFace(f);
   for (const [e, n] of d.boundary) {
     if (!e.alive) continue;
     let flip = false;
     if (normalFromAdjacent) {
       const l = cornerOn(bm, e);
-      if (l) flip = l.v === e.v1;
+      flip = !l || l.v === e.v1;
     } else {
       const l = cornerOn(bm, n) ?? cornerOn(bm, e);
       // Against the face that shares the edge: the copy's, or the one the edge was given without
@@ -109,14 +110,18 @@ export function extrudeFaceRegion(bm: BMesh, geom: BMElem[], keepOrig: boolean, 
   return { dupe: d, geom: [...d.verts.values(), ...d.edges.values(), ...d.faces.values()] };
 }
 
-/** The face between an edge and its copy, which looks as the face beside it does */
+/** The face between an edge and its copy. It looks as the face beside the edge does, or beside the copy, and its texture is drawn out from there */
 function wall(bm: BMesh, e: BMEdge, n: BMEdge, flip: boolean): BMFace {
-  const [beside] = [...bm.facesOfEdge(n), ...bm.facesOfEdge(e)];
   const f = bm.newFace(flip ? [e.v2, e.v1, n.v1, n.v2] : [e.v1, e.v2, n.v2, n.v1], false, true);
-  if (beside) {
-    f.smooth = beside.smooth;
-    f.materialIndex = beside.materialIndex;
-  }
+  const from = [...bm.loopsOfEdge(e), ...bm.loopsOfEdge(n)].find((l) => l.face !== f);
+  if (!from) return f;
+  f.smooth = from.face.smooth;
+  f.materialIndex = from.face.materialIndex;
+  // Its corner at the first end of the edge or of the copy, then the one at the other end
+  const next = (from.i + 1) % from.face.verts.length;
+  const first = from.face.verts[from.i];
+  const ends = first === e.v1 || first === n.v1 ? [from.i, next] : [next, from.i];
+  for (const [layer, uv] of from.face.uv) f.uv.set(layer, f.verts.flatMap((v) => [0, 1].map((k) => at(uv, at(ends, v === e.v1 || v === n.v1 ? 0 : 1) * 2 + k))));
   return f;
 }
 

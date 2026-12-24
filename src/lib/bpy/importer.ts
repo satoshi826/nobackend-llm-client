@@ -61,7 +61,7 @@ export interface ImportOptions {
   /** Whether the new objects are the selected ones, and one of them the active */
   select: boolean;
 }
-const WHOLE: ImportOptions = { lighting: DEFAULT_EXPORT.lighting, shading: 'NORMALS', unusedMaterials: true, mergeSlots: true, sceneExtras: false, select: true };
+export const WHOLE: ImportOptions = { lighting: DEFAULT_EXPORT.lighting, shading: 'NORMALS', unusedMaterials: true, mergeSlots: true, sceneExtras: false, select: true };
 
 /** Imports a glTF into the blend: the objects it made, roots first */
 export function importGltf(blend: Blend, file: GltfFile, opt: ImportOptions = WHOLE): Obj[] {

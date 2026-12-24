@@ -1,7 +1,7 @@
 """The methods of Quaternion that scripts seldom use"""
 import math
 
-from . import Quaternion, _rotation
+from . import Quaternion, _acos, _f32, _rotation, _sum32
 
 
 class Methods:
@@ -50,16 +50,16 @@ class Methods:
         return self.normalized() @ Quaternion._new(about).conjugated(), t
 
     def slerp(self, o, factor):
-        a = self.normalized()
-        b = Quaternion(o).normalized()
-        d = a.dot(b)
+        # From the side of the other quaternion that lies nearer
+        a, b = self._v, Quaternion(o)._v
+        d = _sum32([x * y for x, y in zip(a, b)])
         if d < 0:
-            b = Quaternion._new([-x for x in b._v])
+            a = [-x for x in a]
             d = -d
-        if d > 0.9995:
-            return Quaternion._new([x + (y - x) * factor for x, y in zip(a._v, b._v)]).normalized()
-        th = math.acos(d)
-        s = math.sin(th)
-        wa = math.sin((1 - factor) * th) / s
-        wb = math.sin(factor * th) / s
-        return Quaternion._new([wa * x + wb * y for x, y in zip(a._v, b._v)])
+        factor = _f32(factor)
+        wa, wb = _f32(1 - factor), factor
+        if d < 0.9999:
+            th = _acos(d)
+            s = _f32(math.sin(th))
+            wa, wb = (_f32(_f32(math.sin(_f32(w * th))) / s) for w in (wa, wb))
+        return Quaternion._new([_f32(wa * x) + _f32(wb * y) for x, y in zip(a, b)])

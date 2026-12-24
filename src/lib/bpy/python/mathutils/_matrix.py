@@ -1,7 +1,7 @@
 """The methods of Matrix that scripts seldom use"""
 import math
 
-from . import Matrix, Quaternion, Vector, _rotation, _Row
+from . import Matrix, Quaternion, Vector, _f32, _rotation, _Row, _unit
 
 
 class Methods:
@@ -161,51 +161,66 @@ class Methods:
         return Vector._new(s)
 
     def to_quaternion(self):
-        m = self.to_3x3().normalized()
-        # mat[i][j] in Blender is column i, row j
+        m = self.to_3x3()
+        columns = [_unit(c) for c in zip(*(-m if m.determinant() < 0 else m)._m)]
+
         def M(i, j):
-            return m._m[j][i]
-        if M(2, 2) < 0:
-            if M(0, 0) > M(1, 1):
-                t = 1 + M(0, 0) - M(1, 1) - M(2, 2)
-                s = 2 * math.sqrt(t)
-                if M(1, 2) < M(2, 1):
-                    s = -s
-                q = [(M(1, 2) - M(2, 1)) / s, 0.25 * s, (M(0, 1) + M(1, 0)) / s, (M(2, 0) + M(0, 2)) / s]
-            else:
-                t = 1 - M(0, 0) + M(1, 1) - M(2, 2)
-                s = 2 * math.sqrt(t)
-                if M(2, 0) < M(0, 2):
-                    s = -s
-                q = [(M(2, 0) - M(0, 2)) / s, (M(0, 1) + M(1, 0)) / s, 0.25 * s, (M(1, 2) + M(2, 1)) / s]
+            return columns[i][j]
+        # The largest of the four parts first: the others are divided by it. `odd` names its axis, or w
+        d = [M(0, 0), M(1, 1), M(2, 2)]
+        if d[2] < 0:
+            odd = 0 if d[0] > d[1] else 1
         else:
-            if M(0, 0) < -M(1, 1):
-                t = 1 - M(0, 0) - M(1, 1) + M(2, 2)
-                s = 2 * math.sqrt(t)
-                if M(0, 1) < M(1, 0):
-                    s = -s
-                q = [(M(0, 1) - M(1, 0)) / s, (M(2, 0) + M(0, 2)) / s, (M(1, 2) + M(2, 1)) / s, 0.25 * s]
-            else:
-                t = 1 + M(0, 0) + M(1, 1) + M(2, 2)
-                s = 2 * math.sqrt(t)
-                q = [0.25 * s, (M(1, 2) - M(2, 1)) / s, (M(2, 0) - M(0, 2)) / s, (M(0, 1) - M(1, 0)) / s]
-        return Quaternion._new(q).normalized()
+            odd = 2 if d[0] < -d[1] else None
+        t = 1.0
+        for i in range(3):
+            t = _f32(t + (d[i] if odd in (None, i) else -d[i]))
+        s = _f32(2 * _f32(math.sqrt(t)))
+        turn = [M(1, 2) - M(2, 1), M(2, 0) - M(0, 2), M(0, 1) - M(1, 0)]
+        if odd is not None and turn[odd] < 0:
+            s = -s
+        k = _f32(1 / s)
+        if odd is None:
+            q = [0.25 * s, *(_f32(a) * k for a in turn)]
+        else:
+            q = [_f32(turn[odd]) * k, *(_f32(M(odd, i) + M(i, odd)) * k for i in range(3))]
+            q[1 + odd] = 0.25 * s
+        # Columns not at right angles do not give a length of 1
+        return Quaternion._new(q if abs(sum(a * a for a in q) - 1) < 1e-5 else _unit(q))
 
     def decompose(self):
         t = Vector._new([self._m[0][3], self._m[1][3], self._m[2][3]])
         s = self.to_scale()
-        m3 = self.to_3x3()
-        for c in range(3):
-            if s[c] != 0:
-                for r in range(3):
-                    m3._m[r][c] /= s[c]
-        return t, m3.to_quaternion(), s
+        return t, self.to_quaternion(), s
 
     def lerp(self, o, factor):
-        return Matrix._new([[a + (b - a) * factor for a, b in zip(r1, r2)] for r1, r2 in zip(self._m, o._m)])
+        """The rotations turn into each other, the rest changes evenly"""
+        def mixed(a, b):
+            return a * (1 - factor) + b * factor
+        (r1, p1), (r2, p2) = _polar(self.to_3x3()), _polar(o.to_3x3())
+        m = r1.to_quaternion().slerp(r2.to_quaternion(), factor).to_matrix() @ mixed(p1, p2)
+        if len(self._m) == 3:
+            return m
+        m = m.to_4x4()
+        m.translation = [mixed(a[3], b[3]) for a, b in zip(self._m[:3], o._m)]
+        return m
 
     def zero(self):
         for r in self._m:
             for c in range(len(r)):
                 r[c] = 0.0
         self._write()
+
+
+def _polar(m):
+    """A 3x3 matrix as a rotation and the stretch before it"""
+    r = m
+    for _ in range(100):
+        after = (r + r.inverted_safe().transposed()) * 0.5
+        far = max(abs(a - b) for x, y in zip(after._m, r._m) for a, b in zip(x, y))
+        r = after
+        if far < 1e-6:
+            break
+    if r.determinant() < 0:
+        r = -r
+    return r, r.transposed() @ m

@@ -2,7 +2,7 @@
 import math
 from array import array
 
-from . import Matrix, Quaternion, Vector, _seq
+from . import Matrix, Quaternion, Vector, _about, _dot, _f32, _seq, _sum32, _unit
 
 
 class Methods:
@@ -83,7 +83,7 @@ class Methods:
 
     @property
     def length_squared(self):
-        return sum(a * a for a in self._v)
+        return _dot(self._v, self._v)
 
     @property
     def magnitude(self):
@@ -116,28 +116,30 @@ class Methods:
 
     def lerp(self, o, factor):
         vals = _seq(o)
-        return Vector._new([a + (b - a) * factor for a, b in zip(self._v, vals)])
+        rest = _f32(1 - _f32(factor))
+        factor = _f32(1 - rest)
+        return Vector._new([_f32(rest * a) + _f32(factor * b) for a, b in zip(self._v, vals)])
 
     def angle(self, o, fallback=None):
-        b = Vector(o)
-        la, lb = self.length, b.length
-        if la == 0 or lb == 0:
+        b = Vector(o)._v
+        if self.length == 0 or not any(b):
             if fallback is not None:
                 return fallback
             raise ValueError("Vector.angle(other): zero length vectors have no valid angle")
-        d = self.dot(b) / (la * lb)
-        return math.acos(max(-1.0, min(1.0, d)))
+        d = math.sumprod(self._v, b) / math.sqrt(math.sumprod(self._v, self._v) * math.sumprod(b, b))
+        return _f32(math.acos(max(-1.0, min(1.0, _f32(d)))))
 
     def project(self, o):
         b = Vector(o)
         d = b.dot(b)
         if d == 0:
-            return Vector._new([0.0] * len(self._v))
+            return Vector._new([math.nan] * len(self._v))
         return b * (self.dot(b) / d)
 
     def reflect(self, mirror):
-        n = Vector(mirror).normalized()
-        return self - n * (2 * self.dot(n))
+        n = _unit(Vector(mirror)._v)
+        k = _f32(2 * _sum32([a * b for a, b in zip(self._v, n)]))
+        return Vector._new([a - _f32(k * b) for a, b in zip(self._v, n)])
 
     def rotate(self, other):
         m = other.to_matrix() if not isinstance(other, Matrix) else other.to_3x3()
@@ -147,16 +149,14 @@ class Methods:
 
     def rotation_difference(self, o):
         """The shortest rotation from this vector to another (Blender's rotation_between_vecs_to_quat)"""
-        a = self.normalized()
-        b = Vector(o).normalized()
+        a, b = (Vector(_unit(v)) for v in (self._v, Vector(o)._v))
         axis = a.cross(b)
+        opposite = _sum32([x * y for x, y in zip(a, b)]) < 0
         if axis.length > 1e-12:
-            axis.normalize()
-            ang = math.acos(max(-1.0, min(1.0, a.dot(b))))
-            return Quaternion(axis, ang)
-        if a.dot(b) > 0:
-            return Quaternion((1.0, 0.0, 0.0, 0.0))
-        # Opposite: half a turn about an axis perpendicular to a
-        ortho = Vector((1.0, 0.0, 0.0)) if abs(a.x) < 0.9 else Vector((0.0, 1.0, 0.0))
-        axis = a.cross(ortho).normalized()
-        return Quaternion(axis, math.pi)
+            # By the sine of half the angle, which stays exact where the cosine does not
+            c = a + b if opposite else a - b
+            half = _f32(math.asin(min(1.0, _f32(_f32(math.sqrt(_sum32([x * x for x in c]))) / 2))))
+            return Quaternion(axis, math.pi - 2 * half if opposite else 2 * half)
+        if opposite:
+            return Quaternion._new(_about(self.orthogonal()._v, _f32(math.pi)))
+        return Quaternion()

@@ -24,6 +24,64 @@ def _seq(v, what="Vector"):
     return out
 
 
+def _f32(x):
+    """A number as Blender keeps it between two steps"""
+    return array("f", (x,))[0]
+
+
+def _dot(a, b):
+    """Products in 32 bits, added in 64, as Blender's vectors and matrices do"""
+    t = 0.0
+    for x in array("f", [x * y for x, y in zip(a, b)]):
+        t += x
+    return t
+
+
+def _sum32(terms):
+    t = 0.0
+    for x in array("f", terms):
+        t = _f32(t + x)
+    return t
+
+
+def _unit(v):
+    """An axis or a matrix's column at length 1; a Vector's own normalized() rounds its length once"""
+    d = _f32(math.sqrt(_sum32([x * x for x in v])))
+    if d <= 1e-35:
+        return [0.0] * len(v)
+    k = _f32(1 / d)
+    return array("f", [x * k for x in v]).tolist()
+
+
+def _turn(angle):
+    """An angle within half a turn of zero"""
+    pi, turn = _f32(math.pi), _f32(2 * math.pi)
+    x = _f32(_f32(angle) + pi)
+    return _f32(x - turn * math.floor(x / turn) - pi)
+
+
+_PI = _f32(3.1415925)
+
+
+def _angle(a):
+    """An angle in 32 bits, no further from zero than pi, which itself rounds up"""
+    return max(-_PI, min(_PI, _f32(a)))
+
+
+def _acos(x):
+    return _angle(math.acos(max(-1.0, min(1.0, x))))
+
+
+def _about(axis, angle):
+    """The parts of a quaternion that turns by a 32-bit angle about an axis"""
+    n = _unit(axis)
+    if not any(n):
+        return [1.0, 0.0, 0.0, 0.0]
+    half = 0.5 * angle
+    s = _f32(math.sin(half))
+    return [math.cos(half), *(x * s for x in n)]
+
+
 class _Later:
     """A method that lies in a module of its own (_vector.py for Vector's): the first one used brings in them all"""
 
@@ -188,6 +246,7 @@ class Vector(_Bound):
 
     def __mul__(self, o):
         if isinstance(o, (int, float)):
+            o = _f32(o)
             return Vector._new([a * o for a in self._v])
         vals = self._other(o, "*")
         if vals is None:
@@ -195,15 +254,14 @@ class Vector(_Bound):
         return Vector._new([a * b for a, b in zip(self._v, vals)])
 
     def __rmul__(self, o):
-        if isinstance(o, (int, float)):
-            return Vector._new([a * o for a in self._v])
-        return NotImplemented
+        return self.__mul__(o) if isinstance(o, (int, float)) else NotImplemented
 
     def __truediv__(self, o):
         if isinstance(o, (int, float)):
             if o == 0:
                 raise ZeroDivisionError("Vector division: divide by zero error")
-            return Vector._new([a / o for a in self._v])
+            o = _f32(1 / _f32(o))
+            return Vector._new([a * o for a in self._v])
         return NotImplemented
 
     def __matmul__(self, o):
@@ -214,7 +272,7 @@ class Vector(_Bound):
             n = len(self._v)
             if o.row_size_ != n:
                 raise ValueError("vector @ matrix: size mismatch")
-            return Vector._new([sum(self._v[r] * o._m[r][c] for r in range(n)) for c in range(o.col_size_)])
+            return Vector._new([_dot(self._v, column) for column in zip(*o._m)])
         return NotImplemented
 
     def __rmatmul__(self, o):
@@ -277,22 +335,23 @@ class Vector(_Bound):
 
     @property
     def length(self):
-        return math.sqrt(sum(a * a for a in self._v))
+        return math.sqrt(_dot(self._v, self._v))
 
     def dot(self, o):
-        vals = _seq(o)
+        vals = o._v if isinstance(o, Vector) else array("f", _seq(o))
         if len(vals) != len(self._v):
             raise ValueError("Vector.dot(other), invalid size")
-        return sum(a * b for a, b in zip(self._v, vals))
+        return _dot(self._v, vals)
 
     def cross(self, o):
         a = self._v
-        b = _seq(o)
+        b = o._v if isinstance(o, Vector) else array("f", _seq(o))
         if len(a) == 2 and len(b) == 2:
             return a[0] * b[1] - a[1] * b[0]
         if len(a) != 3 or len(b) != 3:
             raise ValueError("Vector must be 3D or 2D")
-        return Vector._new([a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]])
+        p = array("f", (a[1] * b[2], a[2] * b[1], a[2] * b[0], a[0] * b[2], a[0] * b[1], a[1] * b[0]))
+        return Vector._new([p[0] - p[1], p[2] - p[3], p[4] - p[5]])
 
     def normalized(self):
         v = self.copy()
@@ -300,13 +359,12 @@ class Vector(_Bound):
         return v
 
     def normalize(self):
-        l = self.length
-        if l > 1e-35:
-            self._v[:] = array("f", [a / l for a in self._v])
+        l = _f32(math.sqrt(math.fsum(a * a for a in self._v)))
+        k = _f32(1 / l) if l * l > 1e-35 else 0.0
+        self._v[:] = array("f", [a * k for a in self._v])
         self._write()
 
     def to_track_quat(self, track="Z", up="Y"):
-        # Blender's vec_to_quat
         axes = {"X": 0, "Y": 1, "Z": 2, "-X": 3, "-Y": 4, "-Z": 5}
         if track not in axes:
             raise ValueError("only X, -X, Y, -Y, Z or -Z for track axis")
@@ -318,42 +376,29 @@ class Vector(_Bound):
             raise ValueError("Can't have the same axis for track and up")
         if len(self) != 3:
             raise ValueError("only for 3D vectors")
-        l = math.sqrt(sum(c * c for c in self))
+        l = _f32(math.sqrt(_sum32([c * c for c in self._v])))
         if l == 0.0:
             return Quaternion()
-        t = [c / l for c in self]
+        t = self._v.tolist()
         if axis > 2:
             axis -= 3
             t = [-c for c in t]
-        eps = 1e-4
-        if axis == 0:
-            nor = [0.0, -t[2], t[1]]
-            if abs(t[1]) + abs(t[2]) < eps:
-                nor[1] = 1.0
-            co = t[0]
-        elif axis == 1:
-            nor = [t[2], 0.0, -t[0]]
-            if abs(t[0]) + abs(t[2]) < eps:
-                nor[2] = 1.0
-            co = t[1]
-        else:
-            nor = [-t[1], t[0], 0.0]
-            if abs(t[0]) + abs(t[1]) < eps:
-                nor[0] = 1.0
-            co = t[2]
-        angle = math.acos(max(-1.0, min(1.0, co)))
-        q = Quaternion(Vector(nor).normalized(), angle)
+        i, j = (axis + 1) % 3, (axis + 2) % 3
+        nor = [0.0, 0.0, 0.0]
+        nor[i], nor[j] = -t[j], t[i]
+        if abs(t[i]) + abs(t[j]) < _f32(1e-4):
+            nor[i] = 1.0
+        q = Quaternion._new(_about(nor, _acos(_f32(t[axis] / l))))
         if axis != upflag:
-            m = q.to_matrix()
-            fp = [m[0][2], m[1][2], m[2][2]]
+            x, y, z = (row[2] for row in q.to_matrix()._m)
             if axis == 0:
-                a = 0.5 * math.atan2(fp[2], fp[1]) if upflag == 1 else -0.5 * math.atan2(fp[1], fp[2])
+                a = 0.5 * _angle(math.atan2(z, y)) if upflag == 1 else -0.5 * _angle(math.atan2(y, z))
             elif axis == 1:
-                a = -0.5 * math.atan2(fp[2], fp[0]) if upflag == 0 else 0.5 * math.atan2(fp[0], fp[2])
+                a = -0.5 * _angle(math.atan2(z, x)) if upflag == 0 else 0.5 * _angle(math.atan2(x, z))
             else:
-                a = 0.5 * math.atan2(-fp[1], -fp[0]) if upflag == 0 else -0.5 * math.atan2(-fp[0], -fp[1])
-            si = math.sin(a)
-            q = Quaternion((math.cos(a), t[0] * si, t[1] * si, t[2] * si)) @ q
+                a = 0.5 * _angle(math.atan2(-y, -x)) if upflag == 0 else -0.5 * _angle(math.atan2(-x, -y))
+            k = _f32(_f32(math.sin(a)) / l)
+            q = Quaternion((math.cos(a), t[0] * k, t[1] * k, t[2] * k)) @ q
         return q
 
     def freeze(self):
@@ -432,20 +477,24 @@ class Euler(_Bound):
         return Euler._new(self._v, self._order)
 
     def to_matrix(self):
-        x, y, z = self._v
-        rot = {
-            "X": Matrix.Rotation(x, 3, "X"),
-            "Y": Matrix.Rotation(y, 3, "Y"),
-            "Z": Matrix.Rotation(z, 3, "Z"),
-        }
-        m = Matrix.Identity(3)
-        for ax in self._order:
-            m = rot[ax] @ m
-        return m
+        (i, j, k), sign = _axes(self._order)
+        a, b, c = (sign * self._v[n] for n in (i, j, k))
+        ci, cj, ch, si, sj, sh = math.cos(a), math.cos(b), math.cos(c), math.sin(a), math.sin(b), math.sin(c)
+        cc, cs, sc, ss = ci * ch, ci * sh, si * ch, si * sh
+        rows = [[0.0] * 3 for _ in range(3)]
+        rows[i][i], rows[i][j], rows[i][k] = cj * ch, sj * sc - cs, sj * cc + ss
+        rows[j][i], rows[j][j], rows[j][k] = cj * sh, sj * ss + cc, sj * cs - sc
+        rows[k][i], rows[k][j], rows[k][k] = -sj, cj * si, cj * ci
+        return Matrix._new(rows)
 
     def to_quaternion(self):
-        return self.to_matrix().to_quaternion()
-
+        (i, j, k), sign = _axes(self._order)
+        a, b, c = self._v[i] * 0.5, sign * self._v[j] * 0.5, self._v[k] * 0.5
+        ci, cj, ch, si, sj, sh = math.cos(a), math.cos(b), math.cos(c), math.sin(a), math.sin(b), math.sin(c)
+        cc, cs, sc, ss = ci * ch, ci * sh, si * ch, si * sh
+        q = [cj * cc + sj * ss, 0.0, 0.0, 0.0]
+        q[1 + i], q[1 + j], q[1 + k] = cj * sc - sj * cs, sign * (cj * ss + sj * cc), cj * cs - sj * sc
+        return Quaternion._new(q)
 
     def freeze(self):
         return self
@@ -456,9 +505,7 @@ class Quaternion(_Bound):
 
     def __init__(self, seq=(1.0, 0.0, 0.0, 0.0), angle=None):
         if angle is not None:
-            axis = Vector(seq).normalized()
-            s = math.sin(angle / 2)
-            vals = [math.cos(angle / 2), axis[0] * s, axis[1] * s, axis[2] * s]
+            vals = _about(array("f", _seq(seq)), _turn(angle))
         else:
             vals = _seq(seq, "Quaternion")
             if len(vals) == 3:
@@ -500,14 +547,15 @@ class Quaternion(_Bound):
         if name in ("w", "x", "y", "z"):
             return self._v["wxyz".index(name)]
         if name == "angle":
-            return 2 * math.acos(max(-1.0, min(1.0, self._v[0])))
+            return 2 * _acos(self.normalized()._v[0])
         if name == "axis":
-            s = math.sqrt(max(0.0, 1 - self._v[0] ** 2))
-            if s < 1e-6:
-                return Vector((1.0, 0.0, 0.0))
-            return Vector((self._v[1] / s, self._v[2] / s, self._v[3] / s))
+            w, x, y, z = self.normalized()._v
+            s = _f32(math.sin(_acos(w)))
+            # As it is where the angle is too small to divide by
+            axis = (x / s, y / s, z / s) if s >= 0.0005 else (x, y, z)
+            return Vector(axis if any(axis) else (0.0, 1.0, 0.0))
         if name == "magnitude":
-            return math.sqrt(sum(a * a for a in self._v))
+            return _f32(math.sqrt(_sum32([a * a for a in self._v])))
         raise AttributeError(f"'Quaternion' object has no attribute '{name}'")
 
     def __setattr__(self, name, value):
@@ -531,10 +579,8 @@ class Quaternion(_Bound):
         return Quaternion._new(self._v)
 
     def normalized(self):
-        l = math.sqrt(sum(a * a for a in self._v))
-        if l < 1e-35:
-            return Quaternion._new([1.0, 0.0, 0.0, 0.0])
-        return Quaternion._new([a / l for a in self._v])
+        q = _unit(self._v)
+        return Quaternion._new(q if any(q) else [0.0, 1.0, 0.0, 0.0])
 
     def normalize(self):
         self._v[:] = self.normalized()._v
@@ -545,20 +591,20 @@ class Quaternion(_Bound):
         return Quaternion._new([w, -x, -y, -z])
 
     def inverted(self):
-        n = sum(a * a for a in self._v)
+        k = _f32(1 / _sum32([a * a for a in self._v]))
         w, x, y, z = self._v
-        return Quaternion._new([w / n, -x / n, -y / n, -z / n])
+        return Quaternion._new([w * k, -x * k, -y * k, -z * k])
 
     def to_matrix(self):
-        w, x, y, z = self.normalized()._v
+        w, x, y, z = (math.sqrt(2) * a for a in self._v)
         return Matrix((
-            (1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)),
-            (2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)),
-            (2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)),
+            (1 - y * y - z * z, x * y - w * z, x * z + w * y),
+            (x * y + w * z, 1 - x * x - z * z, y * z - w * x),
+            (x * z - w * y, y * z + w * x, 1 - x * x - y * y),
         ))
 
     def to_euler(self, order="XYZ", euler_compat=None):
-        return self.to_matrix().to_euler(order, euler_compat)
+        return self.normalized().to_matrix().to_euler(order, euler_compat)
 
     def dot(self, o):
         return sum(a * b for a, b in zip(self._v, o))
@@ -577,13 +623,23 @@ class Quaternion(_Bound):
             w1, x1, y1, z1 = self._v
             w2, x2, y2, z2 = o._v
             return Quaternion._new([
-                w1 * w2 - x1 * x2 - y1 * y2 - z1 * z2,
-                w1 * x2 + x1 * w2 + y1 * z2 - z1 * y2,
-                w1 * y2 - x1 * z2 + y1 * w2 + z1 * x2,
-                w1 * z2 + x1 * y2 - y1 * x2 + z1 * w2,
+                _sum32((w1 * w2, -x1 * x2, -y1 * y2, -z1 * z2)),
+                _sum32((w1 * x2, x1 * w2, y1 * z2, -z1 * y2)),
+                _sum32((w1 * y2, y1 * w2, z1 * x2, -x1 * z2)),
+                _sum32((w1 * z2, z1 * w2, x1 * y2, -y1 * x2)),
             ])
         if isinstance(o, Vector):
-            return self.to_matrix() @ o
+            w, x, y, z = self._v
+            a, b, c = o._v
+            t0 = _sum32((-x * a, -y * b, -z * c))
+            t1 = _sum32((w * a, y * c, -z * b))
+            t2 = _sum32((w * b, z * a, -x * c))
+            t3 = _sum32((w * c, x * b, -y * a))
+            return Vector._new([
+                _sum32((-t0 * x, t1 * w, -t2 * z, t3 * y)),
+                _sum32((-t0 * y, t2 * w, -t3 * x, t1 * z)),
+                _sum32((-t0 * z, t3 * w, -t1 * y, t2 * x)),
+            ])
         return NotImplemented
 
     def __mul__(self, o):
@@ -807,8 +863,13 @@ class Matrix(_Bound):
         return cls._new([[v[r] if r == c else 0.0 for c in range(len(v))] for r in range(len(v))])
 
     @classmethod
-    def Rotation(cls, angle, size, axis):
-        c, s = math.cos(angle), math.sin(angle)
+    def Rotation(cls, angle, size, axis=None):
+        angle = _turn(angle)
+        c, s = _f32(math.cos(angle)), _f32(math.sin(angle))
+        if size == 2:
+            return cls._new([[c, -s], [s, c]])
+        if axis is None:
+            raise ValueError("Matrix.Rotation(): axis of rotation for 3d and 4d matrices is required")
         if isinstance(axis, str):
             if axis == "X":
                 m3 = [[1, 0, 0], [0, c, -s], [0, s, c]]
@@ -819,15 +880,11 @@ class Matrix(_Bound):
             else:
                 raise ValueError("Matrix.Rotation(): axis must be 'X', 'Y', 'Z' or a vector")
         else:
-            x, y, z = Vector(axis).normalized()
-            t = 1 - c
-            m3 = [
-                [c + x * x * t, x * y * t - z * s, x * z * t + y * s],
-                [y * x * t + z * s, c + y * y * t, y * z * t - x * s],
-                [z * x * t - y * s, z * y * t + x * s, c + z * z * t],
-            ]
-        if size == 2:
-            return cls._new([[c, -s], [s, c]])
+            n = _unit(array("f", _seq(axis)))
+            t = _f32(1 - c)
+            x, y, z = array("f", [a * s for a in n])
+            (xx, xy, xz), (_, yy, yz), (_, _, zz) = (array("f", [a * t for a in array("f", [a * b for b in n])]) for a in n)
+            m3 = [[xx + c, xy - z, xz + y], [xy + z, yy + c, yz - x], [xz - y, yz + x, zz + c]]
         m = cls._new(m3)
         return m.to_4x4() if size == 4 else m
 
@@ -899,17 +956,16 @@ class Matrix(_Bound):
         if isinstance(o, Matrix):
             if self.col_size_ != o.row_size_:
                 raise ValueError("matrix1 * matrix2: matrix1 number of columns and the matrix2 number of rows must be the same")
-            return Matrix._new([[sum(self._m[r][k] * o._m[k][c] for k in range(self.col_size_)) for c in range(o.col_size_)] for r in range(self.row_size_)])
+            columns = list(zip(*o._m))
+            return Matrix._new([[_dot(row, column) for column in columns] for row in self._m])
         if isinstance(o, (Vector, tuple, list)):
-            v = list(o)
+            v = o._v if isinstance(o, Vector) else array("f", _seq(o))
             n = self.col_size_
             if len(v) == n:
-                return Vector._new([sum(self._m[r][c] * v[c] for c in range(n)) for r in range(self.row_size_)])
-            if len(v) == 3 and n == 4:
-                out = [sum(self._m[r][c] * v[c] for c in range(3)) + self._m[r][3] for r in range(3)]
-                return Vector._new(out)
-            if len(v) == 2 and n == 3:
-                return Vector._new([sum(self._m[r][c] * v[c] for c in range(2)) + self._m[r][2] for r in range(2)])
+                return Vector._new([_dot(row, v) for row in self._m])
+            if (len(v), n) in ((3, 4), (2, 3)):
+                v = (*v, 1.0)
+                return Vector._new([_dot(row, v) for row in self._m[:n - 1]])
             raise ValueError("matrix @ vector: len(matrix.col) and len(vector) must be the same, except for 4x4 matrix @ 3D vector")
         if isinstance(o, Quaternion):
             return self @ o.to_matrix().to_4x4() if self.col_size_ == 4 else self @ o.to_matrix()
@@ -925,6 +981,7 @@ class Matrix(_Bound):
 
     def __mul__(self, o):
         if isinstance(o, (int, float)):
+            o = _f32(o)
             return Matrix._new([[x * o for x in r] for r in self._m])
         if isinstance(o, Matrix):
             return Matrix._new([[a * b for a, b in zip(r1, r2)] for r1, r2 in zip(self._m, o._m)])
@@ -951,21 +1008,21 @@ class Matrix(_Bound):
         return Matrix._new([[self._m[r][c] if r < self.row_size_ and c < self.col_size_ else (1.0 if r == c else 0.0) for c in range(4)] for r in range(4)])
 
     def normalized(self):
-        m = self.copy()
-        for c in range(min(3, m.col_size_)):
-            l = math.sqrt(sum(m._m[r][c] ** 2 for r in range(min(3, m.row_size_))))
-            if l > 0:
-                for r in range(min(3, m.row_size_)):
-                    m._m[r][c] /= l
-        return m
+        # A 4x4 matrix's last column stays, and its last row takes the scale of the other rows
+        n = min(3, self.col_size_)
+        rows = self._rows()
+        for c in range(n):
+            d = _f32(math.sqrt(_sum32([row[c] * row[c] for row in rows[:3]])))
+            k = _f32(1 / d) if d > 1e-35 else 0.0
+            for row in rows:
+                row[c] *= k
+        return Matrix._new(rows)
 
     def __invert__(self):
         return self.inverted()
 
     def to_euler(self, order="XYZ", euler_compat=None):
-        i, j, k = ("XYZ".index(c) for c in order)
-        # An odd order is an even one seen in a mirror
-        sign = 1 if (i, j, k) in ((0, 1, 2), (1, 2, 0), (2, 0, 1)) else -1
+        (i, j, k), sign = _axes(order)
         m = self.to_3x3().normalized()
 
         def M(a, b):
@@ -989,6 +1046,12 @@ class Matrix(_Bound):
 
     def freeze(self):
         return self
+
+
+def _axes(order):
+    """The axes an order names, and -1 for an odd one, which is an even one seen in a mirror"""
+    i, j, k = ("XYZ".index(c) for c in order)
+    return (i, j, k), 1 if (j - i) % 3 == 1 else -1
 
 
 def _rotation(o):

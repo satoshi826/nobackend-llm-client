@@ -125,6 +125,11 @@ describe('jq', () => {
     expect(r.out).toBe('[2,"bad",1]\n[null]\n"nan"\n1\n');
   });
 
+  it('hides with ? only the error of the step it stands behind', async () => {
+    const r = await sh(`echo '[1,{"a":2}]' | jq -c '[.[].a?], (.[0].a.b)?, (try .[0].a.b? catch .), (try .[0].a[]? catch .), (try (((.[0] | tostring) | .b?) = 1) catch .), (try path(1 | .[]?) catch .)'`);
+    expect(r).toMatchObject({ out: '[2]\n"Cannot index number with string \\"a\\""\n"Cannot index number with string \\"a\\""\n"Invalid path expression near attempt to access element \\"b\\" of \\"1\\""\n"Invalid path expression near attempt to iterate through 1"\n', code: 0 });
+  });
+
   it('reduces, binds and limits', async () => {
     const r = await sh(`jq -c -n '[range(5)] | (reduce .[] as $x (0; . + $x)), (. as $all | map(. * ($all | length))), [limit(2; .[])], first(.[] | select(. > 2)), ([..] | length)'`);
     expect(r.out).toBe('10\n[0,5,10,15,20]\n[0,1]\n3\n6\n');

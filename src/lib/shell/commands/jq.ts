@@ -681,8 +681,9 @@ function lex(src: string, i = 0, nested = false): { toks: Tok[]; end: number } {
 
 type F =
   | { k: 'id' }
-  | { k: 'index'; of: F; key: F }
-  | { k: 'iter'; of: F }
+  // opt: with a ? after it, which leaves out what this step cannot take, and only that
+  | { k: 'index'; of: F; key: F; opt?: boolean }
+  | { k: 'iter'; of: F; opt?: boolean }
   | { k: 'try'; body: F; catch?: F }
   | { k: 'lit'; v: J }
   | { k: 'str'; parts: (string | F)[]; fmt?: string }
@@ -836,8 +837,10 @@ class Parser {
 
   /** A term with its suffixes (.a, [i], [], ?) and `as $x | …` */
   private postfix(noAs = false): F {
+    /** Whether `t` ends in a step a ? may stand behind; behind ( ) it takes the whole */
+    let step = !this.is('(');
     let t = this.term();
-    for (;;) {
+    for (;; step = true) {
       const p = this.p;
       if (p.t === 'field') {
         this.i++;
@@ -848,7 +851,7 @@ class Parser {
       } else if (this.is('[') || (this.is('.') && this.is('[', 'op', 1))) {
         if (this.is('.')) this.i++;
         t = this.bracket(t);
-      } else if (this.eat('?')) t = { k: 'try', body: t };
+      } else if (this.eat('?')) t = step && (t.k === 'index' || t.k === 'iter') && !t.opt ? { ...t, opt: true } : { k: 'try', body: t };
       else if (!noAs && this.is('as', 'ident')) {
         this.i++;
         const { to, names } = this.pattern();
@@ -1157,12 +1160,17 @@ interface Placed {
   path?: Path;
 }
 const NOT_PLACED = 'Invalid path expression';
+/** A step from what is no part of the input, where its place is asked for: a mistake in the filter, which a ? does not hide */
+class NoPlace extends JqError {}
+const noPlace = (attempt: string): never => {
+  throw new NoPlace(`${NOT_PLACED} near attempt to ${attempt}`);
+};
 const PLACES: Mode<Placed> = {
   value: (t) => t.v,
   made: (v) => ({ v }),
-  index: ({ v, path }, k) => ({ path: [...(path ?? fail(`${NOT_PLACED} near attempt to access element ${clip(k)} of ${clip(v, 29)}`)), k], v: index(v, k) }),
+  index: ({ v, path }, k) => ({ path: [...(path ?? noPlace(`access element ${clip(k)} of ${clip(v, 29)}`)), k], v: index(v, k) }),
   each: ({ v, path }) => {
-    if (!path) return fail(`${NOT_PLACED} near attempt to iterate through ${clip(v, 29)}`);
+    if (!path) return noPlace(`iterate through ${clip(v, 29)}`);
     return isObj(v) ? Array.from(v, ([k, y]) => ({ v: y, path: [...path, k] })) : each(v).map((y, i) => ({ v: y, path: [...path, i] }));
   }
 };
@@ -1677,6 +1685,16 @@ const shared = (it: Iterable<J>, own: Own | undefined) => own?.shared(it) ?? it;
 /** The filters that use their input once for each result, or call own.once; for any other, a fold's state is no longer its own */
 const ONCE = new Set<F['k']>(['pipe', 'try', 'label', 'def', 'if', 'as', 'call', 'bin', 'assign', 'reduce']);
 
+/** What a step with a ? after it gives; nothing when it fails */
+function tried<T>(step: () => T): T | undefined {
+  try {
+    return step();
+  } catch (e) {
+    if (e instanceof JqError && !(e instanceof NoPlace)) return undefined;
+    throw e;
+  }
+}
+
 function* steps<T>(f: Exclude<F, { k: 'id' | 'lit' }>, x: T, m: Mode<T>, env: Env | undefined): Generator<T | Rest<T>> {
   /** The input's value, for the filters whose results are not parts of it */
   const dot = m.value(x);
@@ -1684,10 +1702,13 @@ function* steps<T>(f: Exclude<F, { k: 'id' | 'lit' }>, x: T, m: Mode<T>, env: En
   if (own && !ONCE.has(f.k)) own.lose();
   switch (f.k) {
     case 'index':
-      for (const k of ev(f.key, dot, VALUES, env)) for (const t of ev(f.of, x, m, env)) yield m.index(t, k);
+      for (const k of ev(f.key, dot, VALUES, env)) for (const t of ev(f.of, x, m, env)) {
+        const y = f.opt ? tried(() => m.index(t, k)) : m.index(t, k);
+        if (y !== undefined) yield y;
+      }
       return;
     case 'iter':
-      for (const t of ev(f.of, x, m, env)) yield* m.each(t);
+      for (const t of ev(f.of, x, m, env)) yield* (f.opt ? tried(() => m.each(t)) : m.each(t)) ?? [];
       return;
     case 'try': {
       const it = ev(f.body, x, m, env)[Symbol.iterator]();

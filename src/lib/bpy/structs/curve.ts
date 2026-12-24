@@ -25,17 +25,11 @@ const ofText = (prop: Prop<TextCurve>): Prop<Curve> => {
 const handle = (key: 'handleLeft' | 'handleRight'): Prop<Curve> => {
   const prop = ofItem(bezierPoint, vector(key));
   return {
+    ...prop,
     get: (o, p) => {
       const x = spline(o, p);
       if (x) calcHandles(x);
       return prop.get(o, p);
-    },
-    set: (o, v, p) => {
-      prop.set?.(o, v, p);
-      // A handle moved by hand is no longer automatic, as in Blender
-      const x = bezierPoint(o, p);
-      const type = `${key}Type` as const;
-      if (x && (x[type] === 'AUTO' || x[type] === 'VECTOR')) x[type] = 'FREE';
     }
   };
 };

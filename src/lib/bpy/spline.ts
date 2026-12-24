@@ -29,8 +29,8 @@ export function calcHandles(s: Spline): void {
     }
     if (b.handleLeftType === 'VECTOR') b.handleLeft = add(p, scale(da, -1 / 3));
     if (b.handleRightType === 'VECTOR') b.handleRight = add(p, scale(db, 1 / 3));
-    if (b.handleLeftType === 'ALIGNED' && b.handleRightType !== 'ALIGNED') b.handleLeft = sub(p, scale(normalize(sub(b.handleRight, p)), length(sub(b.handleLeft, p))));
-    if (b.handleRightType === 'ALIGNED' && b.handleLeftType !== 'ALIGNED') b.handleRight = sub(p, scale(normalize(sub(b.handleLeft, p)), length(sub(b.handleRight, p))));
+    if (b.handleLeftType === 'ALIGNED' && b.handleRightType !== 'FREE') b.handleLeft = sub(p, scale(normalize(sub(b.handleRight, p)), length(sub(b.handleLeft, p))));
+    if (b.handleRightType === 'ALIGNED' && (b.handleLeftType === 'AUTO' || b.handleLeftType === 'VECTOR')) b.handleRight = sub(p, scale(normalize(sub(b.handleLeft, p)), length(sub(b.handleRight, p))));
   });
 }
 
@@ -41,8 +41,8 @@ export interface Sample {
   tilt: number;
 }
 
-/** A spline's samples along its length, with the tangents at its two ends; a straight part of a flat curve is one step */
-export function samples(s: Spline, flat = false): { pts: Sample[]; first?: Vec3; last?: Vec3 } {
+/** A spline's samples along its length, with the tangents at its two ends; a straight part between two vector handles is one step */
+export function samples(s: Spline): { pts: Sample[]; first?: Vec3; last?: Vec3 } {
   if (s.type === 'POLY') return { pts: s.points.map((p) => ({ co: [p.co[0], p.co[1], p.co[2]], radius: p.radius, tilt: p.tilt })) };
   if (s.type === 'NURBS') {
     const way = (a?: SplinePoint, b?: SplinePoint): Vec3 | undefined => a && b && [b.co[0] - a.co[0], b.co[1] - a.co[1], b.co[2] - a.co[2]];
@@ -57,7 +57,7 @@ export function samples(s: Spline, flat = false): { pts: Sample[]; first?: Vec3;
     const a = ps.at(i);
     const d = ps[i + 1];
     if (!a || !d) continue;
-    const steps = flat && a.handleRightType === 'VECTOR' && d.handleLeftType === 'VECTOR' ? 1 : res;
+    const steps = a.handleRightType === 'VECTOR' && d.handleLeftType === 'VECTOR' ? 1 : res;
     for (let k = 0; k < steps; k++) pts.push(bezier(a, d, k / steps));
   }
   const end = ps[ps.length - 1];

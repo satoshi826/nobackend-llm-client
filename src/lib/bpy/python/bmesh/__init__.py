@@ -1,8 +1,7 @@
 """bmesh as Blender 5.3 has it, for the part this sandbox supports"""
-import _bpy_rt as _rt
 from _bpy_rt import call as _call, unsupported as _unsupported
 
-from . import ops, types, utils  # noqa: F401
+from . import ops, types  # noqa: F401
 
 
 def new(use_operators=True):
@@ -24,6 +23,13 @@ class _Geometry:
 
 
 geometry = _Geometry()
+
+
+def __getattr__(name):
+    if name == "utils":
+        from importlib import import_module
+        return import_module("bmesh.utils")
+    raise AttributeError(f"module 'bmesh' has no attribute '{name}'")
 
 
 _SIDES = {"top": (2, 1), "bottom": (2, -1), "right": (0, 1), "left": (0, -1), "back": (1, 1), "front": (1, -1)}

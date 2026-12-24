@@ -767,6 +767,14 @@ got = plate.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
 result = round(0.5 - max(v.co.x for v in got.vertices if v.co.y < -0.04999), 4)`)).toBe(0.01);
   });
 
+  test('the modules read only when a script uses them are found every way Python finds them', () => {
+    expect(run(`import bpy, bmesh
+from bmesh import utils
+import bpy.props
+from bpy.types import Object
+result = [bmesh.utils is utils, bpy.app.version[0], isinstance(bpy.context.object, bpy.types.Object), bpy.types.Object is Object, hasattr(bpy, "nothing"), hasattr(bmesh, "nothing")]`)).toEqual([true, 5, true, true, false, false]);
+  });
+
   test('a tube passes a point given twice once, keeps handles of uneven points short, and closes with triangles', () => {
     expect(run(`import bpy
 c = bpy.data.curves.new("C", "CURVE")

@@ -3,10 +3,11 @@
 What is supported behaves as in Blender 5.3; anything else fails at once with NotImplementedError, naming what is
 not supported and what to use instead.
 """
-import _bpy_rt as _rt
+from importlib import import_module as _import
+
 from _bpy_rt import call as _call
 
-from . import app, ops, types, utils, props  # noqa: F401
+from . import ops  # noqa: F401
 
 _BLEND_DATA = ("objects", "meshes", "curves", "armatures", "images", "actions", "materials", "cameras", "lights", "worlds", "textures", "node_groups", "collections", "scenes", "shape_keys")
 
@@ -48,3 +49,10 @@ class _Context:
 
 data = _BlendData()
 context = _Context()
+
+
+def __getattr__(name):
+    # Most scripts use none of these: each is read when one does
+    if name in ("app", "props", "types", "utils"):
+        return _import(f"bpy.{name}")
+    raise AttributeError(f"module 'bpy' has no attribute '{name}'")

@@ -240,7 +240,8 @@ export const meshStructs = {
             new: (a) => {
               const name = attributeName(data, typeof a[0] === 'string' ? a[0] : 'UVMap');
               const src = data.uvLayers[data.activeUv];
-              data.uvLayers.push({ name, uv: src ? [...src.uv] : Array.from({ length: data.loopCount * 2 }, () => 0) });
+              const filled = bool(a[1] ?? true, 'do_init');
+              data.uvLayers.push({ name, uv: !filled ? Array.from({ length: data.loopCount * 2 }, () => 0) : src ? [...src.uv] : data.loopTotal.flatMap(wholeImage) });
               if (data.uvLayers.length === 1) data.activeUv = 0;
               return p.s.ref(o, 'MeshUVLoopLayer', data.uvLayers.length - 1);
             },
@@ -457,10 +458,14 @@ export const meshStructs = {
       },
       active_render: { get: (_o, p) => p.i === 0 }
     },
-    lists: { data: (o, p) => ({ size: o.data.loopCount, item: (i) => p.s.ref(o, 'MeshUVLoop', i, p.i) }) }
+    lists: {
+      data: (o, p) => corners(o, p, 'MeshUVLoop', 'uv'),
+      uv: (o, p) => corners(o, p, 'Float2AttributeValue', 'vector')
+    }
   } satisfies Struct<Mesh>,
 
   MeshUVLoop: { props: { uv: uv((o, j) => o.data.uvLayers[j]?.uv) } } satisfies Struct<Mesh>,
+  Float2AttributeValue: { props: { vector: uv((o, j) => o.data.uvLayers[j]?.uv) } } satisfies Struct<Mesh>,
 
   MeshSkinVertexLayer: {
     props: { name: { get: () => 'skin_modifier_radius' } },

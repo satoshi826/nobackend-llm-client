@@ -529,16 +529,12 @@ class ColorRamp(bpy_struct):
 
 class MeshUVLoopLayer(bpy_struct):
     __slots__ = ()
-    _colls = ("data",)
-
-    def __getattr__(self, name):
-        if name == "data":
-            return bpy_prop_collection(self._r, "data")
-        return bpy_struct.__getattr__(self, name)
+    _colls = ("data", "uv")
 
 
-class MeshSkinVertexLayer(MeshUVLoopLayer):
+class MeshSkinVertexLayer(bpy_struct):
     __slots__ = ()
+    _colls = ("data",)
 
 
 class MeshPolygon(bpy_struct):

@@ -1,8 +1,9 @@
 // The mesh of a flat curve (text, or a curve with dimensions = '2D'), as Blender makes it: its closed outlines filled
 // on the front and the back, and between them a wall that follows each outline, straight (extrude) with rounded edges
 // (bevel_depth)
+import { UvLayer } from './columns';
 import { fill, type Vec2 } from './fill';
-import { at, f32 } from './math';
+import { at } from './math';
 import { MeshData } from './mesh';
 import { TextCurve, unsupported, type Curve, type Spline } from './scene';
 import { distinct, samples } from './spline';
@@ -30,9 +31,7 @@ export function outlineMesh(c: Curve, shapes: Spline[][]): MeshData {
   const uv: number[] = [];
   const profile = wall(c);
   const face = (vs: number[], uvs: number[], sharp: boolean, material: number) => {
-    me.addFaces([vs]);
-    me.sharpFace[me.faceCount - 1] = sharp;
-    me.materialIndex[me.faceCount - 1] = material;
+    me.addFace(vs, sharp, material);
     uv.push(...uvs);
   };
   for (const splines of shapes) {
@@ -64,7 +63,7 @@ export function outlineMesh(c: Curve, shapes: Spline[][]): MeshData {
       const sides = profile ? [...(c.fillFront ? [1] : []), ...(c.fillBack ? [-1] : [])] : [1];
       for (const side of tris.length ? sides : []) {
         const base = me.vertCount;
-        points.forEach(([x, y], i) => me.co.push(f32(x), f32(y), f32(side * height * (radii[i] ?? 1))));
+        points.forEach(([x, y], i) => me.addVert(x, y, side * height * (radii[i] ?? 1)));
         for (const t of tris) {
           const vs = side > 0 ? t : [t[2], t[1], t[0]];
           face(vs.map((v) => base + v), vs.flatMap((v) => [v / (points.length - 1), 0]), !!profile || plain, material);
@@ -80,15 +79,12 @@ export function outlineMesh(c: Curve, shapes: Spline[][]): MeshData {
       // Without a wall, what is not filled is a line
       if (c.dimensions === '2D' && (c.fillFront || c.fillBack) && s.useCyclicU) continue;
       const base = me.vertCount;
-      for (const p of moved(l, c.offset)) me.co.push(f32(p[0]), f32(p[1]), 0);
-      for (let i = 0; i < points.length - (s.useCyclicU ? 0 : 1); i++) {
-        me.edges.push(base + i, base + ((i + 1) % points.length));
-        me.sharpEdge.push(false);
-      }
+      for (const p of moved(l, c.offset)) me.addVert(p[0], p[1], 0);
+      for (let i = 0; i < points.length - (s.useCyclicU ? 0 : 1); i++) me.addEdge(base + i, base + ((i + 1) % points.length));
     }
   }
   me.calcEdges();
-  if (me.faceCount) me.uvLayers = [{ name: 'UVMap', uv }];
+  if (me.faceCount) me.uvLayers = [new UvLayer('UVMap', uv)];
   return me;
 }
 
@@ -146,7 +142,7 @@ function sweep(me: MeshData, face: AddFace, l: Line, c: Curve, { points: across,
   points.forEach((p, i) => {
     const way = at2(ways, i);
     const radius = at(radii, i);
-    for (const q of across) me.co.push(f32(p[0] + way[0] * (c.offset + q.out) * radius), f32(p[1] + way[1] * (c.offset + q.out) * radius), f32(q.z * radius));
+    for (const q of across) me.addVert(p[0] + way[0] * (c.offset + q.out) * radius, p[1] + way[1] * (c.offset + q.out) * radius, q.z * radius);
   });
   const steps = s.useCyclicU ? n : n - 1;
   for (let i = 0; i < steps; i++) {

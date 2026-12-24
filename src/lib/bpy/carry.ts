@@ -2,8 +2,9 @@
 // whatever makes one mesh from another: as numbers of the corners, two at a time, in layers beside the UV maps
 import { heldColors, shownColors, type ColorAttribute } from './colors';
 import { isOwn, SIZES, type Attribute, type Domain } from './attributes';
+import { isCarried, UvLayer } from './columns';
 import { at, f32, type Vec3 } from './math';
-import type { MeshData, UvLayer, VertexGroup } from './mesh';
+import type { MeshData, VertexGroup } from './mesh';
 import type { ShapeKey } from './shapes';
 
 /** What there is to carry, without its numbers */
@@ -31,7 +32,6 @@ const shapeLayers = (name: string): string[] => [0, 1].map((i) => `\0s${i}${name
 export const groupLayer = ({ id, name = `\0${id}` }: Omit<VertexGroup, 'w'>): string => `\0g${name}`;
 /** The vertex group a layer carries */
 export const groupOf = (layer: string): string | undefined => (layer.startsWith('\0g') ? layer.slice(2) : undefined);
-export const isCarried = (layer: string): boolean => layer.startsWith('\0');
 
 export const layersOf = ({ colors, groups, shapes, attributes }: Carried): CarriedLayer[] => [
   ...colors.flatMap(({ name, domain }) => colorLayers(name).map((l): CarriedLayer => ({ name: l, domain, start: () => [1, 1] }))),
@@ -47,7 +47,7 @@ const carriedOf = (me: MeshData): Carried => ({ colors: me.colors, groups: me.gr
 /** What a mesh carries: two numbers per element of each layer's domain */
 export function carriedValues(me: MeshData): (CarriedLayer & { v: number[] })[] {
   // The i-th two of the n numbers of each element
-  const two = (v: number[], n: number, i: number): number[] => Array.from({ length: Math.floor(v.length / n) }, (_, x) => [at(v, x * n + i * 2), i * 2 + 1 < n ? at(v, x * n + i * 2 + 1) : 0]).flat();
+  const two = (v: ArrayLike<number>, n: number, i: number): number[] => Array.from({ length: Math.floor(v.length / n) }, (_, x) => [at(v, x * n + i * 2), i * 2 + 1 < n ? at(v, x * n + i * 2 + 1) : 0]).flat();
   const all = [
     ...me.colors.flatMap((c) => {
       const held = heldColors(c);
@@ -63,8 +63,8 @@ export function carriedValues(me: MeshData): (CarriedLayer & { v: number[] })[] 
 /** The same on the corners */
 export function carriedLayers(me: MeshData): UvLayer[] {
   const layers = carriedValues(me);
-  const faces = layers.some((l) => l.domain === 'FACE') ? me.loopTotal.flatMap((total, f) => Array.from({ length: total }, () => f)) : [];
-  return layers.map(({ name, domain, v }) => ({ name, uv: domain === 'CORNER' ? v : (domain === 'FACE' ? faces : me.loopVert).flatMap((x) => [at(v, x * 2), at(v, x * 2 + 1)]) }));
+  const faces = layers.some((l) => l.domain === 'FACE') ? me.loopFaces() : [];
+  return layers.map(({ name, domain, v }) => new UvLayer(name, domain === 'CORNER' ? v : Array.from(domain === 'FACE' ? faces : me.loopVert, (x) => [at(v, x * 2), at(v, x * 2 + 1)]).flat()));
 }
 
 /** A mixed number as an attribute of a type keeps it */
@@ -72,7 +72,7 @@ const kept = (type: Attribute['type'], x: number): number => (type === 'BOOLEAN'
 
 /** Makes what was carried again from its layers, which go; a vertex takes the mean of its corners, or what loose says where it has none */
 export function restoreCarried(out: MeshData, { colors, groups, shapes, attributes }: Carried, loose: (v: number, layer: string) => number[] = none): void {
-  const layer = (name: string): number[] => out.uvLayers.find((l) => l.name === name)?.uv ?? [];
+  const layer = (name: string): ArrayLike<number> => out.uvLayers.find((l) => l.name === name)?.uv ?? [];
   const count = Array.from({ length: out.vertCount }, () => 0);
   for (const v of out.loopVert) count[v] = at(count, v) + 1;
   const ofVertices = (name: string): number[] => {
@@ -86,7 +86,7 @@ export function restoreCarried(out: MeshData, { colors, groups, shapes, attribut
   // The numbers of an element, n of them, from its layers' twos
   const joined = (names: string[], n: number, domain: Domain): number[] => {
     const layers = names.map((name) => (domain === 'POINT' ? ofVertices(name) : layer(name)));
-    const elements = domain === 'FACE' ? out.loopStart : Array.from({ length: domain === 'POINT' ? out.vertCount : out.loopCount }, (_, i) => i);
+    const elements = domain === 'FACE' ? [...out.loopStart] : Array.from({ length: domain === 'POINT' ? out.vertCount : out.loopCount }, (_, i) => i);
     // A face has what its first corner has
     return elements.flatMap((x) => Array.from({ length: n }, (_, k) => at(layers[Math.floor(k / 2)] ?? [], x * 2 + (k % 2))));
   };
@@ -95,7 +95,7 @@ export function restoreCarried(out: MeshData, { colors, groups, shapes, attribut
     const v = ofVertices(groupLayer(g));
     return { ...g, w: Array.from({ length: out.vertCount }, (_, i) => (at(v, i * 2 + 1) > 0 ? f32(at(v, i * 2)) : -1)) };
   });
-  out.shapes = shapes.map((k) => ({ ...k, co: joined(shapeLayers(k.name), 3, 'POINT').map(f32) }));
+  out.shapes = shapes.map((k) => ({ ...k, co: Float32Array.from(joined(shapeLayers(k.name), 3, 'POINT')) }));
   out.attributes = attributes.map((a) => ({ ...a, v: joined(attributeLayers(a), SIZES[a.type], a.domain).map((x) => kept(a.type, x)) }));
   out.uvLayers = out.uvLayers.filter((l) => !isCarried(l.name));
 }

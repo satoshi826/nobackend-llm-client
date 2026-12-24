@@ -1,5 +1,6 @@
 // import_scene.gltf: a glTF's nodes become objects in the active collection, as Blender's importer makes them
 // (one vertex per glTF vertex, triangles, the file's normals as custom normals, rotations as quaternions)
+import { UvLayer } from './columns';
 import { arr, isJson, numOr, obj, type GltfFile, type Json } from './gltfread';
 import { DEFAULT_EXPORT, lightUnit, type LightingMode } from './gltf';
 import { TO_GLTF } from './gltf-skin';
@@ -130,7 +131,7 @@ function importMesh(blend: Blend, file: GltfFile, m: Json, materials: (Material 
     if (tex.length) hasUv = true;
     const idx = prim.indices === undefined ? pos.map((_, i) => i) : file.accessor(prim.indices).map((x) => x[0] ?? 0);
     const base = d.vertCount;
-    for (const v of pos) d.co.push(f32(v[0] ?? 0), f32(-(v[2] ?? 0)), f32(v[1] ?? 0));
+    for (const v of pos) d.addVert(v[0] ?? 0, -(v[2] ?? 0), v[1] ?? 0);
     let slot = -1;
     if (typeof prim.material === 'number') {
       const mat = materials[prim.material];
@@ -156,12 +157,12 @@ function importMesh(blend: Blend, file: GltfFile, m: Json, materials: (Material 
       const [p, q, r] = tri.map((i) => d.vert(i + base));
       const face = p && q && r ? normalize(cross(sub(q, p), sub(r, p))) : UP;
       // A face whose corners look its own way is a flat one
-      d.sharpFace[d.faceCount - 1] = opt.shading === 'FLAT' || (opt.shading === 'NORMALS' && own.every((n) => !length(n) || length(sub(normalize(n), face)) < 3e-4));
+      d.sharpFace[d.faceCount - 1] = Number(opt.shading === 'FLAT' || (opt.shading === 'NORMALS' && own.every((n) => !length(n) || length(sub(normalize(n), face)) < 3e-4)));
       normals.push(...own);
     }
   }
   if (opt.shading === 'NORMALS' && normals.some((n) => n.some(Boolean))) d.setNormals(normals);
-  if (hasUv) d.uvLayers = [{ name: 'UVMap', uv }];
+  if (hasUv) d.uvLayers = [new UvLayer('UVMap', uv)];
   d.calcEdges();
   me.data = d;
   return me;

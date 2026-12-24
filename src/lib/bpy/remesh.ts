@@ -15,7 +15,7 @@ export function remesh(me: MeshData, s: Settings): MeshData {
     return new MeshData();
   }
   const out = voxelSurface(me, size, 0);
-  if (!s.bool('use_smooth_shade')) out.sharpFace.fill(true);
+  if (!s.bool('use_smooth_shade')) out.sharpFace.fill(1);
   out.calcEdges();
   return out;
 }
@@ -305,7 +305,8 @@ function surface({ origin, step, dist, points }: Field, voxel: number, out: Mesh
           sum[k] = at(sum, k) + from + ((CORNERS[b]?.[k] ?? 0) - from) * t;
         }
       }
-      for (let k = 0; k < 3; k++) out.co.push(f32((at(p, k) + at(sum, k) / n) * voxel));
+      const place = (k: number): number => (at(p, k) + at(sum, k) / n) * voxel;
+      out.addVert(place(0), place(1), place(2));
     }
   }
   // Around the edge from a point along each axis: the four cells beside it, and which of their edges it is

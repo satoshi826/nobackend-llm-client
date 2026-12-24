@@ -1,9 +1,9 @@
 // The Subdivision Surface modifier: Catmull-Clark as Blender 5.3 evaluates it with OpenSubdiv, each level split into
 // quads, the last moved to the limit surface; UVs refined on their own islands, linear along island borders
+import { isCarried, UvLayer } from './columns';
 import { at } from './math';
 import { edgeKey, MeshData } from './mesh';
 import type { Settings } from './modifiers';
-import { isCarried } from './carry';
 import { unsupported } from './scene';
 
 /** A mesh as faces over points with values of one dimension (positions, or UVs) */
@@ -141,7 +141,7 @@ function limit(g: Grid, r: Rules): number[][] {
 }
 
 /** The UV points of a mesh: one per vertex and UV, shared by the corners that have both */
-function uvGrid(me: MeshData, uv: number[]): { grid: Grid } {
+function uvGrid(me: MeshData, uv: ArrayLike<number>): { grid: Grid } {
   const ids = new Map<string, number>();
   const values: number[][] = [];
   const faces: number[][] = [];
@@ -203,16 +203,12 @@ export function subsurf(me: MeshData, s: Settings): MeshData {
   const values = useLimit ? limit(g, pos) : g.values;
   const uvValues = uvs.map((u, k) => (useLimit && uvRules[k] && !uvRules[k].linear ? limit(u, uvRules[k]) : u.values));
   const out = new MeshData();
-  for (const v of values) out.co.push(...v.map(Math.fround));
+  out.co = values.flat();
   g.faces.forEach((f, fi) => {
-    out.loopStart.push(out.loopVert.length);
-    out.loopTotal.push(4);
-    out.loopVert.push(...f);
     const o = at(origin, fi);
-    out.sharpFace.push(me.sharpFace[o] ?? false);
-    out.materialIndex.push(me.materialIndex[o] ?? 0);
+    out.addFace(f, me.sharpFace[o], me.materialIndex[o]);
   });
-  out.uvLayers = me.uvLayers.map((l, i) => ({ name: l.name, uv: (uvs[i]?.faces ?? []).flatMap((f) => f.flatMap((p) => (uvValues[i]?.[p] ?? [0, 0]).map(Math.fround))) }));
+  out.uvLayers = me.uvLayers.map((l, i) => new UvLayer(l.name, (uvs[i]?.faces ?? []).flatMap((f) => f.flatMap((p) => (uvValues[i]?.[p] ?? [0, 0]).map(Math.fround)))));
   out.activeUv = me.activeUv;
   out.calcEdges();
   out.sharpen(sharp);

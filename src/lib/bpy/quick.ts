@@ -3,30 +3,10 @@
 // both sides hold. It gives undefined for what does not go this way (an error, None, a value of another kind), having
 // changed nothing: Python then goes the long way (Session.call), which answers in full or says what is wrong
 import type { Session } from './api';
+import { Shared, type SharedArray } from './columns';
 import { isRecord, refOf, type Ref } from './values';
 
 type Numbers = Float32Array | Int32Array;
-/** An array.array of Python's, as Pyodide hands it over */
-export interface SharedArray<T extends Numbers> {
-  copy(): SharedArray<T>;
-  getBuffer(): { data: T; release(): void };
-}
-/** Pyodide's memory moves when it grows, which leaves the old view of it empty */
-class Shared<T extends Numbers> {
-  private readonly array: SharedArray<T>;
-  private view: { data: T; release(): void };
-  constructor(given: SharedArray<T>) {
-    this.array = given.copy();
-    this.view = this.array.getBuffer();
-  }
-  get data(): T {
-    if (!this.view.data.length) {
-      this.view.release();
-      this.view = this.array.getBuffer();
-    }
-    return this.view.data;
-  }
-}
 
 /** What a function takes beside its element: nothing, a whole number, so many floats, one element, or so many elements */
 type Takes = '' | 'int' | 'floats' | 'elem' | 'elems';
@@ -39,13 +19,14 @@ export class Quick {
   private ints: Shared<Int32Array>;
   constructor(s: Session, floats: SharedArray<Float32Array>, ints: SharedArray<Int32Array>) {
     this.s = s;
-    this.floats = new Shared(floats);
-    this.ints = new Shared(ints);
+    this.floats = new Shared(floats.copy());
+    this.ints = new Shared(ints.copy());
   }
 
   /** A longer array for whole numbers in place of the one before */
   use(ints: SharedArray<Int32Array>): void {
-    this.ints = new Shared(ints);
+    this.ints.release();
+    this.ints = new Shared(ints.copy());
   }
 
   getter(t: string, name: string): (...at: At) => Given {
@@ -86,6 +67,7 @@ export class Quick {
   }
   private attempt(run: () => unknown): Given {
     try {
+      this.s.notice();
       return this.give(run());
     } catch {
       return undefined;

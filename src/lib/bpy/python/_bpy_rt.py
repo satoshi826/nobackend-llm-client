@@ -138,7 +138,8 @@ class bpy_prop_array:
         if isinstance(i, slice):
             vals = list(self._v)
             vals[i] = list(val)
-            self._v = vals
+            # A view of a mesh's own numbers takes them where they are
+            self._v[:] = array(self._v.format, vals) if isinstance(self._v, memoryview) else vals
         else:
             self._v[i] = val
         if self._owner:
@@ -153,7 +154,7 @@ class bpy_prop_array:
     __hash__ = None
 
     def __repr__(self):
-        return f"bpy_prop_array({self._v})"
+        return f"bpy_prop_array({list(self._v)})"
 
     def to_list(self):
         return list(self._v)

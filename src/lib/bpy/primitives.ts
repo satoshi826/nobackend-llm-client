@@ -1,5 +1,6 @@
 // Blender's primitives (bmesh.ops.create_* and the mesh.primitive_*_add operators): the same vertices, faces, corner
 // order, edges and UVs as Blender 5.3 makes them, built into a BMesh through a matrix
+import { UvLayer } from './columns';
 import { add, at, f32, f32v, scale, sub, transformPoint, type Mat4, type Vec3 } from './math';
 import { doubleTargets } from './doubles';
 import { BMesh, BMVert, type BMFace } from './bmesh';
@@ -352,7 +353,7 @@ export function torusMesh(majorR: number, minorR: number, majorSeg: number, mino
     for (let ni = 0; ni < minorSeg; ni++) {
       const b = (2 * Math.PI * ni) / minorSeg;
       const x = f32(f32(majorR) + Math.cos(b) * f32(minorR));
-      me.co.push(f32(c * x), f32(s * x), f32(Math.sin(b) * f32(minorR)));
+      me.addVert(c * x, s * x, Math.sin(b) * f32(minorR));
       let i2: number, i3: number, i4: number;
       if (ni + 1 === minorSeg) {
         i2 = mi * minorSeg;
@@ -369,7 +370,7 @@ export function torusMesh(majorR: number, minorR: number, majorSeg: number, mino
   }
   me.addFaces(faces);
   me.calcEdges();
-  const uv: number[] = Array.from({ length: me.loopCount * 2 }, () => 0);
+  const uv = new Float32Array(me.loopCount * 2);
   const uStep = 1 / majorSeg, vStep = 1 / minorSeg;
   const uInit = 0.5 + (0.5 % uStep), vInit = 0.5 + (0.5 % vStep);
   const uWrap = 1 - uStep / 2, vWrap = 1 - vStep / 2;
@@ -380,8 +381,8 @@ export function torusMesh(majorR: number, minorR: number, majorSeg: number, mino
     for (let ni = 0; ni < minorSeg; ni++) {
       const l = f * 4;
       const set = (k: number, u: number, v: number) => {
-        uv[(l + k) * 2] = Math.fround(u);
-        uv[(l + k) * 2 + 1] = Math.fround(v);
+        uv[(l + k) * 2] = u;
+        uv[(l + k) * 2 + 1] = v;
       };
       set(0, uPrev, vPrev);
       set(1, uNext, vPrev);
@@ -394,9 +395,9 @@ export function torusMesh(majorR: number, minorR: number, majorSeg: number, mino
     uPrev = uNext > uWrap ? uNext - 1 : uNext;
     uNext = uPrev + uStep;
   }
-  me.uvLayers = [{ name: 'UVMap', uv }];
+  me.uvLayers = [new UvLayer('UVMap', uv)];
   // The operator makes its faces flat
-  me.sharpFace = me.sharpFace.map(() => true);
+  me.sharpFace.fill(1);
   return me;
 }
 

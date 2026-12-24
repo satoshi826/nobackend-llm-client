@@ -1,5 +1,6 @@
 // The smaller modifiers: Triangulate, Weld, Displace, Simple Deform, Smooth, Edge Split and Screw, as
 // Blender 5.3 computes them
+import { UvLayer } from './columns';
 import { at, dot, f32, length, sub, transformPoint, UP, type Vec3 } from './math';
 import { edgeKey, MeshData } from './mesh';
 import type { Settings } from './modifiers';
@@ -16,19 +17,15 @@ export function triangulateModifier(me: MeshData, s: Settings): MeshData {
   const ngon = s.str('ngon_method') === 'BEAUTY' ? 'BEAUTY' : 'EAR_CLIP';
   const min = Math.max(4, s.num('min_vertices'));
   const out = new MeshData();
-  out.co = [...me.co];
-  out.uvLayers = me.uvLayers.map((l) => ({ name: l.name, uv: [] }));
+  out.co = me.co;
+  out.uvLayers = me.uvLayers.map((l) => new UvLayer(l.name));
   out.activeUv = me.activeUv;
   const custom = me.hasCustomNormals ? me.cornerNormals() : undefined;
   const normals: Vec3[] = [];
   const push = (corners: number[], f: number) => {
     if (custom) normals.push(...corners.map((l) => custom[l] ?? UP));
-    out.loopStart.push(out.loopVert.length);
-    out.loopTotal.push(corners.length);
-    out.loopVert.push(...corners.map((l) => at(me.loopVert, l)));
-    out.sharpFace.push(me.sharpFace[f] ?? false);
-    out.materialIndex.push(me.materialIndex[f] ?? 0);
-    me.uvLayers.forEach((l, i) => out.uvLayers[i]?.uv.push(...corners.flatMap((c) => [at(l.uv, c * 2), at(l.uv, c * 2 + 1)])));
+    out.addFace(corners.map((l) => at(me.loopVert, l)), me.sharpFace[f], me.materialIndex[f]);
+    me.uvLayers.forEach((l, i) => out.uvLayers[i]?.add(...corners.flatMap((c) => [at(l.uv, c * 2), at(l.uv, c * 2 + 1)])));
   };
   for (let f = 0; f < me.faceCount; f++) {
     const s0 = at(me.loopStart, f);
@@ -204,7 +201,7 @@ export function edgeSplit(me: MeshData, s: Settings): MeshData {
     if (list) list.push(l);
     else cornersOf.set(v, [l]);
   });
-  const faceOf = me.loopTotal.flatMap((n, f) => Array.from({ length: n }, () => f));
+  const faceOf = me.loopFaces();
   for (const [v, corners] of cornersOf) {
     const fan = new Map<number, number>();
     let fans = 0;
@@ -235,19 +232,19 @@ export function edgeSplit(me: MeshData, s: Settings): MeshData {
     const copies = [v];
     for (let i = 1; i < fans; i++) {
       copies.push(out.vertCount);
-      out.co.push(...me.vert(v));
+      out.addVert(...me.vert(v));
     }
     for (const [l, id] of fan) out.loopVert[l] = at(copies, id);
   }
   out.select = undefined;
   // The edges are those of the faces, sharp on every copy, and those that had no face
   const used = new Set(edgeFaces.keys());
-  const loose = me.edges.flatMap((_, i) => (i % 2 === 0 && !used.has(edgeKey(at(me.edges, i), at(me.edges, i + 1))) ? [i / 2] : []));
+  const loose = Array.from({ length: me.edges.length / 2 }, (_, e) => e).filter((e) => !used.has(edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1))));
   out.edges = loose.flatMap((e) => [at(me.edges, e * 2), at(me.edges, e * 2 + 1)]);
-  out.sharpEdge = loose.map((e) => me.sharpEdge[e] ?? false);
+  out.sharpEdge = loose.map((e) => at(me.sharpEdge, e));
   out.calcEdges();
   out.sharpen(
-    me.loopTotal.flatMap((n, f) => {
+    [...me.loopTotal].flatMap((n, f) => {
       const s0 = at(me.loopStart, f);
       return Array.from({ length: n }, (_, i): [number, number] => [s0 + i, s0 + ((i + 1) % n)]).filter(([a, b]) => sharpKeys.has(edgeKey(at(me.loopVert, a), at(me.loopVert, b)))).map(([a, b]): [number, number] => [at(out.loopVert, a), at(out.loopVert, b)]);
     })

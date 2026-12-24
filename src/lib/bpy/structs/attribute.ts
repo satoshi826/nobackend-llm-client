@@ -228,7 +228,7 @@ export const attributeStructs = {
           ops: {
             foreach_get: (a) => {
               const { type, v } = own(a[0], 'get');
-              return type.startsWith('FLOAT') ? decimal(v) : type === 'BOOLEAN' ? v.map(Boolean) : v;
+              return type.startsWith('FLOAT') ? decimal([...v]) : type === 'BOOLEAN' ? Array.from<unknown, boolean>(v, Boolean) : [...v];
             },
             foreach_set: (a) => {
               const held = own(a[0], 'set');

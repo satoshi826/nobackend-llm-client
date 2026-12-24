@@ -2,6 +2,7 @@
 // view layer (which holds what is selected and the active object) and the mode. Values are stored as Blender stores
 // them (32-bit floats), so what a script reads back is what Blender would give it
 import type { SelectMode } from './bmesh';
+import { Column } from './columns';
 import { hangsFrom, type Bone, type PoseBone } from './bones';
 import { f32, f32v, identity, invert, mul, translation, type Mat4, type Quat, type Vec3 } from './math';
 import { MeshData } from './mesh';
@@ -640,7 +641,8 @@ export function copyInto<T extends ID>(from: T, to: T): T {
   const copy = (v: unknown): unknown => {
     if (typeof v !== 'object' || v === null || v instanceof ID || shared.has(v)) return v;
     if (copies.has(v)) return copies.get(v);
-    if (v instanceof Uint8Array) return v.slice();
+    if (v instanceof Uint8Array || v instanceof Float32Array) return v.slice();
+    if (v instanceof Column) return v.copy();
     if (Array.isArray(v)) return v.map(copy);
     if (v instanceof Map) return new Map([...v].map(([k, x]) => [k, copy(x)]));
     const c = {};

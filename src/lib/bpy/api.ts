@@ -5,14 +5,16 @@
 import { animator } from './animation';
 import { BMEdge, BMesh, BMFace, BMVert, type BMElem } from './bmesh';
 import { runUtil } from './bmesh-utils';
+import type { MakeArray, Row, SharedArray } from './columns';
 import { at } from './math';
 import { edgeKey, type MeshData } from './mesh';
 import { runBmeshOp, runOperator } from './operators/index';
 import { triangulate } from './polyfill';
-import { Quick, type SharedArray } from './quick';
+import { Loans, type ColumnName, type Forget } from './loans';
+import { Quick } from './quick';
 import { isBlenderType, isFloat, missing, missingOp } from './rna';
 import { sceneSummary } from './roundtrip';
-import { Armature, BpyError, ID, ID_TYPES, isIdKind, Obj, unsupported, type Blend } from './scene';
+import { Armature, BpyError, ID, ID_TYPES, isIdKind, Mesh, Obj, unsupported, type Blend } from './scene';
 import { factorySettings } from './startup';
 import { STRUCTS } from './structs/index';
 import { Place, type List, type Struct } from './structs/struct';
@@ -36,7 +38,7 @@ const WORKED_OUT = {
     }).flat(),
   /** The edge from each corner to the next */
   cornerEdges: (me: MeshData): number[][] => {
-    const edges = new Map(me.sharpEdge.map((_, e) => [edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1)), e]));
+    const edges = new Map(Array.from({ length: me.edges.length / 2 }, (_, e) => [edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1)), e]));
     return Array.from({ length: me.faceCount }, (_, f) => me.faceVerts(f).map((v, i, vs) => [edges.get(edgeKey(v, at(vs, (i + 1) % vs.length))) ?? -1])).flat();
   }
 };
@@ -61,6 +63,8 @@ export class Session {
   private handles = new Map<number, object>();
   private handleOf = new WeakMap<object, number>();
   private last = 0;
+
+  private loans: Loans | undefined;
 
   // References -------------------------------------------------------------------------------------------------
   ref(o: object, t: string, i?: number, j?: number): { $r: Ref } {
@@ -98,11 +102,14 @@ export class Session {
   // The entry -------------------------------------------------------------------------------------------------
   call(name: string, payload: string): string {
     try {
+      this.notice();
       const p: unknown = JSON.parse(payload);
       return JSON.stringify({ ok: this.dispatch(name, Array.isArray(p) ? p : []) ?? null });
     } catch (e) {
       if (e instanceof BpyError) return JSON.stringify({ err: [e.pyType, e.message] });
       return JSON.stringify({ err: ['RuntimeError', `bpy internal error in ${name}: ${e instanceof Error ? e.message : String(e)}`] });
+    } finally {
+      this.loans?.settle();
     }
   }
 
@@ -117,6 +124,15 @@ export class Session {
   /** The short way in, for what is done element by element: the arrays it shares with Python are given anew with its runtime */
   quick(floats: SharedArray<Float32Array>, ints: SharedArray<Int32Array>): Quick {
     return new Quick(this, floats, ints);
+  }
+  /** What the columns of meshes are lent to Python by, given anew in the same way */
+  lending(wrote: SharedArray<Int32Array>, make: MakeArray & { copy(): MakeArray }, forget: Forget & { copy(): Forget }): (h: number, name: ColumnName, layer?: number) => SharedArray<Row> | undefined {
+    const loans = new Loans(wrote.copy(), make.copy(), forget.copy());
+    this.loans = loans;
+    return (h, name, layer) => {
+      const mesh = this.handles.get(h);
+      return mesh instanceof Mesh && !mesh.removed ? loans.lend(mesh, name, h, layer) : undefined;
+    };
   }
 
   private dispatch(name: string, [a0, a1, a2, a3]: unknown[]): unknown {
@@ -312,6 +328,11 @@ export class Session {
     this.worked.clear();
     if (moves && read) this.worked.set('vertexCorners', corners ?? { of: read.of, list: read.of.vertexCorners() });
     this.rays = undefined;
+  }
+  /** Python has written to columns it has: what a call after it finds has changed since the one before */
+  notice(): void {
+    const written = this.loans?.written() ?? 'nothing';
+    if (written !== 'nothing') this.touch(written === 'places');
   }
 
   // Context ---------------------------------------------------------------------------------------------------

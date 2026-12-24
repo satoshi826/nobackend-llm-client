@@ -43,7 +43,7 @@ export function skin(me: MeshData, s: Settings): MeshData {
   for (const v of faces.flat()) if (!used.has(v)) used.set(v, 0);
   [...used.keys()].sort((a, b) => a - b).forEach((v, i) => {
     used.set(v, i);
-    out.co.push(...(points[v] ?? [0, 0, 0]));
+    out.addVert(...(points[v] ?? [0, 0, 0]));
   });
   out.addFaces(faces.map((f) => f.map((v) => used.get(v) ?? 0)));
   out.sharpFace = faces.map(() => !s.bool('use_smooth_shade'));

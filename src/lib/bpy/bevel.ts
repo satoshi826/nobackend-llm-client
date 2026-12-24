@@ -131,13 +131,13 @@ export function bevel(me: MeshData, edgeList: number[], asked: number, segments:
   const touched = new Set([...bev].flatMap(edgeEnds));
   for (let v = 0; v < me.vertCount; v++) if (!touched.has(v)) {
     vertOf[v] = out.vertCount;
-    out.co.push(at(me.co, v * 3), at(me.co, v * 3 + 1), at(me.co, v * 3 + 2));
+    out.addVert(...me.vert(v));
   }
   // The beveled vertex each new vertex was made at
   const madeAt = new Map<number, BevVert>();
   const add3 = (b: BevVert, p: Vec3) => {
     madeAt.set(out.vertCount, b);
-    out.co.push(f32(p[0]), f32(p[1]), f32(p[2]));
+    out.addVert(...p);
     return out.vertCount - 1;
   };
   const P = (v: number) => me.vert(v);
@@ -296,11 +296,7 @@ export function bevel(me: MeshData, edgeList: number[], asked: number, segments:
   // The other vertex's profile of the same edge shares its middle points (the profile is one arc per end)
   const newFaces: number[] = [];
   const face = (vs: number[], src: number) => {
-    out.loopStart.push(out.loopVert.length);
-    out.loopTotal.push(vs.length);
-    out.loopVert.push(...vs);
-    out.sharpFace.push(me.sharpFace[src] ?? false);
-    out.materialIndex.push(me.materialIndex[src] ?? 0);
+    out.addFace(vs, me.sharpFace[src], me.materialIndex[src]);
     return out.faceCount - 1;
   };
   // The points of the profile of the single beveled edge that ends at a vertex, from the last bound vertex to the first
@@ -411,7 +407,7 @@ export function bevel(me: MeshData, edgeList: number[], asked: number, segments:
   // sides are joined across it
   const patches = newFaces.length;
   const sharp = new Set<number>();
-  const sharpBefore = new Set(me.sharpEdge.flatMap((s, e) => (s ? [edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1))] : [])));
+  const sharpBefore = new Set(me.sharpPairs().map(([a, b]) => edgeKey(a, b)));
   for (const b of bvs.values()) {
     if (b.beveled.length !== 2 || !b.bounds.every((x) => x.edges.some((w) => sharpBefore.has(edgeKey(b.v, w))))) continue;
     const { pts = [] } = b.profiles.get(at(b.beveled, 0)) ?? {};
@@ -459,7 +455,7 @@ export function bevel(me: MeshData, edgeList: number[], asked: number, segments:
   }
   bevelUvs(me, out, sources, madeAt);
   out.calcEdges();
-  out.sharpEdge = out.sharpEdge.map((_, e) => sharp.has(edgeKey(at(out.edges, e * 2), at(out.edges, e * 2 + 1))));
+  out.sharpen([...sharp].map(edgeEnds));
   if (material >= 0) for (const f of newFaces) out.materialIndex[f] = material;
   return { mesh: out, newFaces, strips: newFaces.slice(patches) };
 }

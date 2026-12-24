@@ -24,7 +24,7 @@ function selectedMeshes(s: Session, run: (o: Obj, me: Mesh) => void): string[] {
 
 /** Shades an object's mesh flat or smooth, which takes its Smooth by Angle modifier away */
 function shade(o: Obj, me: MeshData, flat: boolean): void {
-  me.sharpFace = me.sharpFace.map(() => flat);
+  me.sharpFace.fill(Number(flat));
   o.modifiers = o.modifiers.filter((m) => m.type !== SMOOTH_BY_ANGLE);
 }
 
@@ -75,7 +75,7 @@ export const OBJECT_OPS: Record<string, OpFn> = {
     const keep = a.bool('keep_sharp_edges', true);
     return selectedMeshes(s, (o, { data }) => {
       shade(o, data, false);
-      if (!keep) data.sharpEdge = data.sharpEdge.map(() => false);
+      if (!keep) data.sharpEdge.fill(0);
     });
   },
   'object.shade_smooth_by_angle': (s, a) => {
@@ -100,7 +100,7 @@ export const OBJECT_OPS: Record<string, OpFn> = {
     const keep = a.bool('keep_sharp_edges', true);
     return selectedMeshes(s, (o, { data }) => {
       shade(o, data, true);
-      if (!keep) data.sharpEdge = data.sharpEdge.map(() => false);
+      if (!keep) data.sharpEdge.fill(0);
     });
   },
   'object.transform_apply': (s, a) => {

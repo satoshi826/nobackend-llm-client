@@ -220,7 +220,7 @@ function primitive(s: Session, a: OpArgs, name: string, build: (bm: BMesh, m: Ma
   build(bm, identity());
   const me = s.blend.newMesh(name);
   me.data = bm.toMesh();
-  me.data.sharpFace = me.data.sharpFace.map(() => true);
+  me.data.sharpFace.fill(1);
   // A new primitive is all selected, as in Blender
   me.data.select = undefined;
   return addObject(s, name, me, a);

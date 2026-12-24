@@ -2,6 +2,7 @@
 // attributes the survey's scripts touch (sharp_face, material_index) and UV maps on the corners
 import { domainSize, fitted, isOwn, SIZES, type Attribute } from './attributes';
 import type { ColorAttribute } from './colors';
+import { Column, FLAGS, FLOATS, INTS, UvLayer } from './columns';
 import { add, at, cornerWeight, det3, f32, f32v, normalize, normalMatrix, newell, polygonCenter, polygonNormal, scale, sub, transformDir, transformPoint, unit32, type Mat4, type Vec3 } from './math';
 import { customNormals, shadedNormals } from './normals';
 import type { Material } from './scene';
@@ -13,16 +14,16 @@ const angle32 = (a: Vec3, b: Vec3): number => {
   const apart = (d: Vec3): number => f32(2 * f32(Math.asin(Math.min(1, f32(f32(Math.sqrt(dot32(d, d))) / 2)))));
   return dot32(a, b) >= 0 ? apart(f32v(sub(a, b))) : f32(f32(Math.PI) - apart(f32v([a[0] + b[0], a[1] + b[1], a[2] + b[2]])));
 };
+const together = (a: Float32Array, b: Float32Array): Float32Array => {
+  const out = new Float32Array(a.length + b.length);
+  out.set(a);
+  out.set(b, a.length);
+  return out;
+};
 /** One number for the edge between two vertices, whichever comes first */
 export const edgeKey = (a: number, b: number): number => (a < b ? a * 0x4000000 + b : b * 0x4000000 + a);
 /** The two vertices of an edge key, the lower first */
 export const edgeEnds = (k: number): [number, number] => [Math.floor(k / 0x4000000), k % 0x4000000];
-
-export interface UvLayer {
-  name: string;
-  /** Two numbers per corner */
-  uv: number[];
-}
 
 /** How much each vertex belongs to a group, which moves it with the bone of its name */
 export interface VertexGroup {
@@ -41,19 +42,16 @@ export interface SkinVertex {
 export const copySkin = (v: SkinVertex): SkinVertex => ({ radius: [...v.radius], root: v.root });
 
 export class MeshData {
-  /** x, y, z per vertex, each a 32-bit float */
-  co: number[] = [];
-  /** Two vertex indices per edge */
-  edges: number[] = [];
-  loopStart: number[] = [];
-  loopTotal: number[] = [];
-  /** The vertex of each corner */
-  loopVert: number[] = [];
-  /** Per face: flat shading (Blender's sharp_face); a face without it is smooth */
-  sharpFace: boolean[] = [];
-  materialIndex: number[] = [];
-  /** Per edge: marked sharp */
-  sharpEdge: boolean[] = [];
+  readonly columns = {
+    co: new Column(FLOATS),
+    edges: new Column(INTS),
+    loopStart: new Column(INTS),
+    loopTotal: new Column(INTS),
+    loopVert: new Column(INTS),
+    materialIndex: new Column(INTS),
+    sharpFace: new Column(FLAGS),
+    sharpEdge: new Column(FLAGS)
+  };
   uvLayers: UvLayer[] = [];
   activeUv = 0;
   colors: ColorAttribute[] = [];
@@ -78,6 +76,62 @@ export class MeshData {
   /** What is selected, per vertex, edge and face; none: all of it, as a new primitive has it */
   select: { vert: boolean[]; edge: boolean[]; face: boolean[] } | undefined;
 
+  /** x, y, z per vertex */
+  get co(): Float32Array {
+    return this.columns.co.data;
+  }
+  set co(v: ArrayLike<number>) {
+    this.columns.co.set(v);
+  }
+  /** Two vertex indices per edge */
+  get edges(): Int32Array {
+    return this.columns.edges.data;
+  }
+  set edges(v: ArrayLike<number>) {
+    this.columns.edges.set(v);
+  }
+  /** The first corner of each face, and how many it has */
+  get loopStart(): Int32Array {
+    return this.columns.loopStart.data;
+  }
+  set loopStart(v: ArrayLike<number>) {
+    this.columns.loopStart.set(v);
+  }
+  get loopTotal(): Int32Array {
+    return this.columns.loopTotal.data;
+  }
+  set loopTotal(v: ArrayLike<number>) {
+    this.columns.loopTotal.set(v);
+  }
+  /** The vertex of each corner */
+  get loopVert(): Int32Array {
+    return this.columns.loopVert.data;
+  }
+  set loopVert(v: ArrayLike<number>) {
+    this.columns.loopVert.set(v);
+  }
+  /** Per face */
+  get materialIndex(): Int32Array {
+    return this.columns.materialIndex.data;
+  }
+  set materialIndex(v: ArrayLike<number>) {
+    this.columns.materialIndex.set(v);
+  }
+  /** Per face, 1 for flat shading (Blender's sharp_face): a face without it is smooth */
+  get sharpFace(): Uint8Array {
+    return this.columns.sharpFace.data;
+  }
+  set sharpFace(v: ArrayLike<number | boolean>) {
+    this.columns.sharpFace.set(Uint8Array.from(v, Number));
+  }
+  /** Per edge, 1 for one marked sharp */
+  get sharpEdge(): Uint8Array {
+    return this.columns.sharpEdge.data;
+  }
+  set sharpEdge(v: ArrayLike<number | boolean>) {
+    this.columns.sharpEdge.set(Uint8Array.from(v, Number));
+  }
+
   get vertCount(): number {
     return this.co.length / 3;
   }
@@ -91,26 +145,39 @@ export class MeshData {
     return [at(this.co, i * 3), at(this.co, i * 3 + 1), at(this.co, i * 3 + 2)];
   }
   setVert(i: number, v: Vec3): void {
-    this.co[i * 3] = f32(v[0]);
-    this.co[i * 3 + 1] = f32(v[1]);
-    this.co[i * 3 + 2] = f32(v[2]);
+    this.co.set(v, i * 3);
   }
   faceVerts(f: number): number[] {
     const s = at(this.loopStart, f);
-    return this.loopVert.slice(s, s + at(this.loopTotal, f));
+    return Array.from(this.loopVert.subarray(s, s + at(this.loopTotal, f)));
+  }
+  addVert(x: number, y: number, z: number): void {
+    this.columns.co.add([x, y, z]);
+  }
+  addEdge(a: number, b: number, sharp: number | boolean = false): void {
+    this.columns.edges.add([a, b]);
+    this.columns.sharpEdge.add([Number(sharp)]);
+  }
+  /** A face on vertices that are there; the caller gives its corners their UVs */
+  addFace(verts: ArrayLike<number>, sharp: number | boolean = false, material = 0): void {
+    this.columns.loopStart.add([this.loopCount]);
+    this.columns.loopTotal.add([verts.length]);
+    this.columns.loopVert.add(verts);
+    this.columns.materialIndex.add([material]);
+    this.columns.sharpFace.add([Number(sharp)]);
   }
 
   copy(): MeshData {
     const m = new MeshData();
-    m.co = [...this.co];
-    m.edges = [...this.edges];
-    m.loopStart = [...this.loopStart];
-    m.loopTotal = [...this.loopTotal];
-    m.loopVert = [...this.loopVert];
-    m.sharpFace = [...this.sharpFace];
-    m.materialIndex = [...this.materialIndex];
-    m.sharpEdge = [...this.sharpEdge];
-    m.uvLayers = this.uvLayers.map((l) => ({ name: l.name, uv: [...l.uv] }));
+    m.co = this.co;
+    m.edges = this.edges;
+    m.loopStart = this.loopStart;
+    m.loopTotal = this.loopTotal;
+    m.loopVert = this.loopVert;
+    m.sharpFace = this.sharpFace;
+    m.materialIndex = this.materialIndex;
+    m.sharpEdge = this.sharpEdge;
+    m.uvLayers = this.uvLayers.map((l) => new UvLayer(l.name, l.uv));
     m.activeUv = this.activeUv;
     m.colors = this.colors.map((c) => ({ ...c, v: [...c.v] }));
     m.attributes = this.attributes.map((a) => ({ ...a, v: [...a.v] }));
@@ -119,7 +186,7 @@ export class MeshData {
     m.renderColor = this.renderColor;
     m.groups = this.groups.map((g) => ({ ...g, w: [...g.w] }));
     m.activeGroup = this.activeGroup;
-    m.shapes = this.shapes.map((k) => ({ ...k, co: [...k.co] }));
+    m.shapes = this.shapes.map((k) => ({ ...k, co: k.co.slice() }));
     m.skin = this.skin?.map(copySkin);
     m.customNormals = [...this.customNormals];
     m.customCo = [...this.customCo];
@@ -129,21 +196,15 @@ export class MeshData {
 
   /** Adds faces, each a list of vertex indices; their attributes start as Blender's (smooth, material 0) */
   addFaces(faces: number[][]): void {
-    for (const f of faces) {
-      this.loopStart.push(this.loopVert.length);
-      this.loopTotal.push(f.length);
-      this.loopVert.push(...f);
-      this.sharpFace.push(false);
-      this.materialIndex.push(0);
-    }
-    for (const l of this.uvLayers) while (l.uv.length < this.loopVert.length * 2) l.uv.push(0);
+    for (const f of faces) this.addFace(f);
+    for (const l of this.uvLayers) l.column.fit(this.loopCount * 2);
     this.fitAttributes();
   }
 
   /** Gives the vertices and corners added to the mesh zeros in every attribute and one place in every shape key, and puts them in no group, as Blender does */
   fitAttributes(): void {
     for (const g of this.groups) while (g.w.length < this.vertCount) g.w.push(-1);
-    for (const { co } of this.shapes) co.push(...this.co.slice(co.length));
+    for (const k of this.shapes) if (k.co.length < this.co.length) k.co = together(k.co, this.co.subarray(k.co.length));
     while (this.skin && this.skin.length < this.vertCount) this.skin.push({ radius: [0, 0], root: false });
     for (const c of this.colors) while (c.v.length < (c.domain === 'POINT' ? this.vertCount : this.loopCount) * 4) c.v.push(0);
     fitted(this);
@@ -171,23 +232,28 @@ export class MeshData {
         if (have.has(k)) continue;
         have.add(k);
         // Blender's mesh edges run from the lower vertex index to the higher
-        this.edges.push(Math.min(a, b), Math.max(a, b));
-        this.sharpEdge.push(false);
+        this.addEdge(Math.min(a, b), Math.max(a, b));
       }
     }
-    while (this.sharpEdge.length < this.edges.length / 2) this.sharpEdge.push(false);
+    this.columns.sharpEdge.fit(this.edges.length / 2);
   }
 
   /** The vertex pairs of the edges marked sharp */
   sharpPairs(): [number, number][] {
-    return this.sharpEdge.flatMap((sharp, e): [number, number][] => (sharp ? [[at(this.edges, e * 2), at(this.edges, e * 2 + 1)]] : []));
+    return Array.from(this.sharpEdge).flatMap((sharp, e): [number, number][] => (sharp ? [[at(this.edges, e * 2), at(this.edges, e * 2 + 1)]] : []));
   }
   /** Marks the edges between these pairs of vertices sharp */
   sharpen(pairs: [number, number][]): void {
     const keys = new Set(pairs.map(([a, b]) => edgeKey(a, b)));
-    if (keys.size) this.sharpEdge = this.sharpEdge.map((s, e) => s || keys.has(edgeKey(at(this.edges, e * 2), at(this.edges, e * 2 + 1))));
+    for (let e = 0; keys.size && e < this.sharpEdge.length; e++) if (keys.has(edgeKey(at(this.edges, e * 2), at(this.edges, e * 2 + 1)))) this.sharpEdge[e] = 1;
   }
 
+  /** The face of each corner */
+  loopFaces(): Int32Array {
+    const faces = new Int32Array(this.loopCount);
+    this.loopStart.forEach((s, f) => faces.fill(f, s, s + at(this.loopTotal, f)));
+    return faces;
+  }
   /** Where a face's corners are */
   facePoints(f: number): Vec3[] {
     return this.faceVerts(f).map((v) => this.vert(v));
@@ -251,7 +317,7 @@ export class MeshData {
     if (this.hasCustomNormals) return customNormals(this);
     if (this.sharpFace.some(Boolean) || this.sharpEdge.some(Boolean)) return shadedNormals(this);
     const vn = this.vertexNormals();
-    return this.loopVert.map((v) => vn[v] ?? [0, 0, 1]);
+    return Array.from(this.loopVert, (v) => vn[v] ?? [0, 0, 1]);
   }
   get hasCustomNormals(): boolean {
     return this.loopCount > 0 && this.customNormals.length === this.loopCount * 3;
@@ -267,14 +333,13 @@ export class MeshData {
    * keep their mark when asked. No angle at all is flat shading
    */
   sharpenByAngle(angle: number, keep = false): void {
-    this.sharpFace = this.sharpFace.map(() => angle <= 0);
-    const before = this.sharpEdge;
-    this.sharpEdge = before.map((x) => keep && x);
+    this.sharpFace.fill(Number(angle <= 0));
+    if (!keep) this.sharpEdge.fill(0);
     if (angle <= 0 || angle >= f32(Math.PI)) return;
     const limit = f32(Math.cos(angle));
     const normals = this.faceNormals();
     this.facesByEdge().forEach(([f, g], e) => {
-      if (f !== undefined && g !== undefined && dot32(normals[f] ?? [0, 0, 0], normals[g] ?? [0, 0, 0]) < limit) this.sharpEdge[e] = true;
+      if (f !== undefined && g !== undefined && dot32(normals[f] ?? [0, 0, 0], normals[g] ?? [0, 0, 0]) < limit) this.sharpEdge[e] = 1;
     });
   }
 
@@ -283,9 +348,9 @@ export class MeshData {
     const normals = this.faceNormals();
     this.facesByEdge().forEach((faces, e) => {
       const [f, g] = faces;
-      if (faces.some((x) => this.sharpFace[x] === true) || (faces.length === 2 && angle32(normals[f ?? 0] ?? [0, 0, 0], normals[g ?? 0] ?? [0, 0, 0]) > angle)) this.sharpEdge[e] = true;
+      if (faces.some((x) => this.sharpFace[x]) || (faces.length === 2 && angle32(normals[f ?? 0] ?? [0, 0, 0], normals[g ?? 0] ?? [0, 0, 0]) > angle)) this.sharpEdge[e] = 1;
     });
-    this.sharpFace.fill(false);
+    this.sharpFace.fill(0);
   }
 
   /** The faces at each edge */
@@ -314,12 +379,10 @@ export class MeshData {
       const s = at(this.loopStart, f);
       const n = at(this.loopTotal, f);
       // Blender keeps the first corner and reverses the rest
-      const vs = this.loopVert.slice(s + 1, s + n).reverse();
-      for (let i = 0; i < vs.length; i++) this.loopVert[s + 1 + i] = at(vs, i);
+      this.loopVert.subarray(s + 1, s + n).reverse();
       for (const l of this.uvLayers) {
-        const uv: number[] = [];
-        for (let i = n - 1; i >= 1; i--) uv.push(at(l.uv, (s + i) * 2), at(l.uv, (s + i) * 2 + 1));
-        for (let i = 0; i < uv.length; i++) l.uv[(s + 1) * 2 + i] = at(uv, i);
+        const old = l.uv.slice(s * 2, (s + n) * 2);
+        for (let i = 2; i < old.length; i++) l.uv[s * 2 + i] = at(old, (n - Math.floor(i / 2)) * 2 + (i % 2));
       }
       for (const c of this.colors) {
         if (c.domain === 'POINT') continue;
@@ -372,7 +435,7 @@ export class MeshData {
         const src = moved.shapes.find((x) => x.name === k.name);
         const from = other.shapes.find((x) => x.id === src?.relative)?.name;
         k.relative ||= this.shapes.find((x) => x.name === from)?.id ?? k.id;
-        k.co = k.co.concat(src?.co ?? moved.shapes[0]?.co ?? moved.co);
+        k.co = together(k.co, src?.co ?? moved.shapes[0]?.co ?? moved.co);
       }
     }
     const base = this.vertCount;
@@ -386,22 +449,20 @@ export class MeshData {
     }
     for (let v = 0; v < other.vertCount; v++) {
       const p = transformPoint(m, other.vert(v));
-      this.co.push(f32(p[0]), f32(p[1]), f32(p[2]));
+      this.addVert(...p);
     }
-    for (let e = 0; e < other.edges.length; e++) this.edges.push(at(other.edges, e) + base);
-    for (const x of other.sharpEdge) this.sharpEdge.push(x);
-    for (let f = 0; f < other.faceCount; f++) {
-      this.loopStart.push(at(other.loopStart, f) + loopBase);
-      this.loopTotal.push(at(other.loopTotal, f));
-      this.sharpFace.push(other.sharpFace[f] ?? false);
-      this.materialIndex.push(materialMap[at(other.materialIndex, f)] ?? 0);
-    }
-    for (const lv of other.loopVert) this.loopVert.push(lv + base);
+    this.columns.edges.add(other.edges.map((v) => v + base));
+    this.columns.sharpEdge.add(other.sharpEdge);
+    this.columns.sharpFace.add(other.sharpFace);
+    this.columns.loopStart.add(other.loopStart.map((l) => l + loopBase));
+    this.columns.loopTotal.add(other.loopTotal);
+    this.columns.materialIndex.add(other.materialIndex.map((m) => materialMap[m] ?? 0));
+    this.columns.loopVert.add(other.loopVert.map((v) => v + base));
     // UV maps join by name; a map the other mesh lacks gets zeros, as Blender fills it
-    for (const l of other.uvLayers) if (!this.uvLayers.some((x) => x.name === l.name)) this.uvLayers.push({ name: l.name, uv: Array.from({ length: loopBase * 2 }, () => 0) });
+    for (const l of other.uvLayers) if (!this.uvLayers.some((x) => x.name === l.name)) this.uvLayers.push(new UvLayer(l.name, new Float32Array(loopBase * 2)));
     for (const l of this.uvLayers) {
       const src = other.uvLayers.find((x) => x.name === l.name);
-      for (let i = 0; i < other.loopCount * 2; i++) l.uv.push(src ? at(src.uv, i) : 0);
+      l.column.add(src?.uv ?? new Float32Array(other.loopCount * 2));
     }
     if (joined) this.setNormals(joined);
   }

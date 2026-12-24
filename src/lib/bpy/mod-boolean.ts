@@ -2,7 +2,7 @@
 // union of a collection's), moved into the object's space, cut into triangles that remember their face; the result's
 // triangles of one face join back into as few faces as they can. Each new face keeps its source face's
 // material, shading and UVs (interpolated where the face was cut)
-import { at, cross, dot, f32, length, normalize, sub, type Vec3 } from './math';
+import { angle, at, cross, dot, f32, length, normalize, sub, type Vec3 } from './math';
 import { edgeKey, MeshData } from './mesh';
 import type { EvalContext, Settings } from './modifiers';
 import { evalNotes } from './eval-notes';
@@ -175,7 +175,7 @@ function fromManifold(m: ManifoldMesh, sources: Source[], self: MeshData, simple
   const tv = (t: number, i: number) => at(m.triVerts, t * 3 + i);
   const parts = [...groups].sort((x, y) => x[0] - y[0]).flatMap(([id, tris]) => {
     const src = sources.findLast((x) => id >= x.base);
-    return src ? [{ src, f: id - src.base, faces: joinTriangles(tris, tv, (a, b) => length(sub(out.vert(a), out.vert(b)))) }] : [];
+    return src ? [{ src, f: id - src.base, faces: joinTriangles(delaunay(tris.map((t) => [tv(t, 0), tv(t, 1), tv(t, 2)]), (v) => out.vert(v)), (a, b) => length(sub(out.vert(a), out.vert(b)))) }] : [];
   });
   // The sources' own vertices, by their place: the first of each source, the second of each, ...
   const place = (v: Vec3) => v.join();
@@ -241,10 +241,40 @@ function dropStraight(m: MeshData, faces: number[][], stays: (v: number) => bool
 }
 
 /**
+ * The triangles of a flat face with several holes, their edges turned until the two angles across from each are together
+ * no more than a half turn. The edges that stay between holes hold back a Bevel's width, the more the shorter and more
+ * slanting they are. A face with one hole gets the edges Blender gives it as it is
+ */
+function delaunay(tris: number[][], co: (v: number) => Vec3): number[][] {
+  const across = (p: number, a: number, b: number) => angle(sub(co(a), co(p)), sub(co(b), co(p)));
+  // Which triangle has an edge in this direction
+  const by = new Map<string, number>();
+  const put = (f: number) => tris[f]?.forEach((a, i, t) => by.set(`${a} ${at(t, (i + 1) % 3)}`, f));
+  tris.forEach((_, f) => put(f));
+  const todo = [...by.keys()];
+  // A turn never comes back but for rounding, which the limit ends
+  for (let left = todo.length * 20; todo.length && left > 0; left--) {
+    const [a = 0, b = 0] = (todo.pop() ?? '').split(' ').map(Number);
+    const f = by.get(`${a} ${b}`), g = by.get(`${b} ${a}`);
+    if (f === undefined || g === undefined) continue;
+    const p = tris[f]?.find((v) => v !== a && v !== b) ?? 0, q = tris[g]?.find((v) => v !== a && v !== b) ?? 0;
+    if (across(p, a, b) + across(q, a, b) <= Math.PI + 1e-4) continue;
+    by.delete(`${a} ${b}`);
+    by.delete(`${b} ${a}`);
+    tris[f] = [p, a, q];
+    tris[g] = [q, b, p];
+    put(f);
+    put(g);
+    todo.push(`${p} ${a}`, `${a} ${q}`, `${q} ${b}`, `${b} ${p}`);
+  }
+  return tris;
+}
+
+/**
  * Triangles joined into as few faces as go without a vertex twice in one, over the longest edges first: a face with a
  * hole becomes two around it
  */
-function joinTriangles(tris: number[], tv: (t: number, i: number) => number, length: (a: number, b: number) => number): number[][] {
+function joinTriangles(tris: number[][], length: (a: number, b: number) => number): number[][] {
   // The face each triangle has become part of
   const joined = tris.map((_, i) => i);
   const faceOf = (i: number): number => {
@@ -253,12 +283,12 @@ function joinTriangles(tris: number[], tv: (t: number, i: number) => number, len
     joined[i] = f;
     return f;
   };
-  const loops: (number[] | undefined)[] = tris.map((t) => [tv(t, 0), tv(t, 1), tv(t, 2)]);
+  const loops: (number[] | undefined)[] = tris.map((t) => [...t]);
   const across = new Map<number, number>();
   const inner: { a: number; b: number; f: number; g: number; length: number }[] = [];
   tris.forEach((t, f) => {
     for (let i = 0; i < 3; i++) {
-      const a = tv(t, i), b = tv(t, (i + 1) % 3);
+      const a = at(t, i), b = at(t, (i + 1) % 3);
       const g = across.get(edgeKey(a, b));
       if (g === undefined) across.set(edgeKey(a, b), f);
       else inner.push({ a, b, f, g, length: length(a, b) });

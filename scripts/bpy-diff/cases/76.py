@@ -36,6 +36,8 @@ cup = bpy.context.object
 cup.name = "Cup"
 bpy.ops.mesh.primitive_cylinder_add(vertices=48, radius=.8, depth=.4, location=(0, 3, .1))
 cut(cup, bpy.context.object)
+# All spokes across the rim are as good, so rounding says which two stay: the parts are counted, not their sizes
+out["Cup"] = [len(cup.data.vertices), len(cup.data.polygons), sum(len(p.vertices) for p in cup.data.polygons)]
 
 for solver in ("EXACT", "MANIFOLD"):
     # The sides bend a little: where the cut crosses the diagonal of one, the edge runs straight on or not

@@ -750,6 +750,23 @@ sides = [len(p.vertices) for p in got.polygons]
 result = [len(sides), sides.count(4), sum(n for n in sides if n > 4)]`)).toEqual([22, 18, 44]);
   });
 
+  test('a plate with four holes is beveled as wide as asked: no edge between the holes holds it back', () => {
+    expect(run(`import bpy, math
+bpy.ops.mesh.primitive_cube_add(size=1)
+plate = bpy.context.object
+plate.scale.y = 0.1
+bpy.ops.object.transform_apply(scale=True)
+for x in (-0.3, 0.3):
+    for z in (-0.3, 0.3):
+        bpy.ops.mesh.primitive_cylinder_add(vertices=32, radius=0.05, depth=1, location=(x, 0, z), rotation=(math.pi / 2, 0, 0))
+        m = plate.modifiers.new("Hole", "BOOLEAN")
+        m.object = bpy.context.object
+m = plate.modifiers.new("Bevel", "BEVEL")
+m.width, m.limit_method = 0.01, "ANGLE"
+got = plate.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+result = round(0.5 - max(v.co.x for v in got.vertices if v.co.y < -0.04999), 4)`)).toBe(0.01);
+  });
+
   test('a tube passes a point given twice once, keeps handles of uneven points short, and closes with triangles', () => {
     expect(run(`import bpy
 c = bpy.data.curves.new("C", "CURVE")

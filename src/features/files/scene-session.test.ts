@@ -172,7 +172,7 @@ describe('a scene edited with a model', () => {
     const pointed = pointedOf(takeDraft(conv.id), conv).pointed ?? fail();
     expect(draftOf('c1').pointed).toBeUndefined();
     const m: MessageRecord = { id: 'm1', conversationId: 'c1', parentId: null, role: 'user', parts: [{ type: 'text', text: 'Make this bigger' }], createdAt: 1, status: 'done', pointed };
-    expect(attachmentsTransform(m, m.parts, [m])).toEqual([{ type: 'text', text: '[Selected in the 3D editor, meant by "this": object "Table/Vase" in /user/Room/five.glb]\n\nMake this bigger' }]);
+    expect(attachmentsTransform(m, m.parts, [m])).toEqual([{ type: 'text', text: '[Selected in the 3D view, meant by "this": object "Table/Vase" in /user/Room/five.glb]\n\nMake this bigger' }]);
   });
 
   /** A scene as a model's script writes it: a box, a camera called view after it, and nothing of the editor's settings */

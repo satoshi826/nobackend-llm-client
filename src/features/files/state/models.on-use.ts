@@ -7,7 +7,7 @@ import { atPath, catalogFile, ensureCatalog, isTemporary, type FileEntry } from 
 import { newId } from '../../../lib/db/repo';
 import { baseName, folderOf, isInside } from '../../../lib/paths';
 import { isRecord } from '../../../lib/parse';
-import { lightAndClips, orbitPage, parseViewSaid, teller, viewModel, type ModelFiles, type ModelViews, type OrbitLook, type ViewSaid } from '../../../lib/sandbox/view-3d.on-use';
+import { lookAt, orbitPage, parseViewSaid, teller, viewModel, type ModelFiles, type ModelViews, type OrbitLook, type ViewSaid } from '../../../lib/sandbox/view-3d.on-use';
 import type { Viewing } from '../../../lib/scene/view-light';
 import { isModel, type Over, type ViewsAsked } from '../../../lib/sandbox/view-3d-options';
 
@@ -15,12 +15,13 @@ import { isModel, type Over, type ViewsAsked } from '../../../lib/sandbox/view-3
 const RESTS_MS = 150;
 
 /**
- * A model's 3D view in the preview, which shows it as `viewing` says and tells `heard` what it says; with the light the
- * file says, its clips' names and whether they can play together
+ * A model's 3D view in the preview, which shows it as `viewing` says and tells `heard` what it says; with what lookAt
+ * reads of its file
  */
 export async function modelView(f: FileEntry, look: OrbitLook, viewing: ReadonlySignal<Viewing>, heard: (said: ViewSaid) => void) {
   const files = await modelFilesOf(f);
-  const { own, ...clips } = await lightAndClips(files);
+  const seen = await lookAt(files);
+  const { own } = seen;
   const shown = await orbitPage(files, look, !!own.sun?.on, {
     tell: (send) => {
       const told = teller(own);
@@ -47,7 +48,7 @@ export async function modelView(f: FileEntry, look: OrbitLook, viewing: Readonly
       if (said) heard(said);
     }
   });
-  return { ...shown, own, ...clips };
+  return { ...shown, ...seen };
 }
 
 /** A picture the user made of a model's view, saved beside it under its name */

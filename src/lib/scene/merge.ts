@@ -6,6 +6,7 @@
 // object's translation, a material's roughness, the camera's field of view…), a form to compare and show, with ids
 // turned into those names, and a way to put it into another scene.
 import { exposureOf, focalLength, materialsUnder, withoutObject, type Quat, type SceneObject, type SceneState, type Track, type TrackTarget, type Vec3 } from './model';
+import { numbered } from './named-parts';
 
 /** Where an object or a material of a scene is, by its key, and the other way */
 export interface Names {
@@ -49,8 +50,6 @@ export interface Declined {
   value?: SceneValue;
 }
 
-const key = (name: string, n: number) => (n === 1 ? name : `${name}#${n}`);
-
 /** Each object's and material's key, and back */
 export function namesOf(scene: SceneState): Names {
   const objects = new Map<string, string>();
@@ -61,7 +60,7 @@ export function namesOf(scene: SceneState): Names {
       if (!o) continue;
       const n = (seen.get(o.name) ?? 0) + 1;
       seen.set(o.name, n);
-      const path = `${above}${key(o.name, n)}`;
+      const path = `${above}${numbered(o.name, n)}`;
       objects.set(id, path);
       visit(o.children, `${path}/`);
     }
@@ -72,7 +71,7 @@ export function namesOf(scene: SceneState): Names {
   for (const [id, m] of Object.entries(scene.materials)) {
     const n = (seen.get(m.name) ?? 0) + 1;
     seen.set(m.name, n);
-    materials.set(id, key(m.name, n));
+    materials.set(id, numbered(m.name, n));
   }
   const back = (m: Map<string, string>) => new Map([...m].map(([id, k]) => [k, id]));
   return { objects, materials, objectIds: back(objects), materialIds: back(materials) };

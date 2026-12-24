@@ -551,7 +551,7 @@ export const sceneTogether: Flow = {
     const asked = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('Make this bigger'));
     await send(page, 'Make this bigger');
     const text = JSON.stringify(sentMessages(await asked).at(-1)?.content);
-    if (!text.includes('[Selected in the 3D editor, meant by \\"this\\": object \\"Vase\\" in /user/room/scene.gltf]')) throw new Error(`The message did not say what "this" is: ${text.slice(0, 600)}`);
+    if (!text.includes('[Selected in the 3D view, meant by \\"this\\": object \\"Vase\\" in /user/room/scene.gltf]')) throw new Error(`The message did not say what "this" is: ${text.slice(0, 600)}`);
     await settled(page);
     // Gone from the input box, shown with the message sent
     if ((await chip.count()) !== 1) throw new Error('What was pointed at does not show once, with the message');
@@ -1297,7 +1297,7 @@ export const modelViewer: Flow = {
   // What is not a model, as Chromium and WebKit say it
   expected: ['is not valid JSON', 'JSON Parse error'],
   label:
-    "a model without a light is seen in the studio's, drawn only when something changes; another light, the light turned by the keys and by a drag, and its scenery each change the picture; the cube turns to a side, then to the one behind it; a picture of it is saved beside it; its numbers are told; Esc closes the tools and gives the focus back → one with a light and a background of its own is seen in those → one with two clips that move different things plays both at once, pauses, is put at a time and shows one alone → none of it is written to a file → beside the chat, a light chosen is offered in the editor, which writes it only once the user takes it → a file that is no model says so → on a phone, the half sheet's tools raise it over the chat's header and closing them lowers it, the handle does the same by the keyboard, and its name's menu folds it",
+    "a model without a light is seen in the studio's, drawn only when something changes; another light, the light turned by the keys and by a drag, and its scenery each change the picture; the cube turns to a side, then to the one behind it; a picture of it is saved beside it; its numbers are told; Esc closes the tools and gives the focus back → one with a light and a background of its own is seen in those → one with two clips that move different things plays both at once, pauses, is put at a time and shows one alone → none of it is written to a file → beside the chat, a light chosen is offered in the editor, which writes it only once the user takes it → a part pressed in the view, or chosen from its list, is named to the model with the next message → a file that is no model says so → on a phone, the half sheet's tools raise it over the chat's header and closing them lowers it, the handle does the same by the keyboard, and its name's menu folds it",
   async run({ page, url, a11y, focus, shot, newContext }) {
     await page.goto(url);
     await addVenice(page);
@@ -1499,6 +1499,28 @@ export const modelViewer: Flow = {
     const [red = 0, , blue = 0] = listOf(sun?.color).map(Number);
     if (sun?.type !== 'directional' || !(blue < red / 2)) throw new Error(`The evening's light was not written: ${JSON.stringify(sun)}`);
     await shot('viewer with the light written');
+    // A part pressed goes with the next message; the list of the parts does the same by the keyboard
+    await pane.getByRole('button', { name: 'Point', exact: true }).click();
+    const parts = pane.getByRole('group', { name: 'Part to ask about' });
+    const paneCanvas = pane.frameLocator('iframe[src*="/sandbox/"]').locator('canvas');
+    await parts.getByRole('button', { name: 'Tap a part to ask about' }).waitFor();
+    // The block stands left of the middle and below it
+    const seen = found(await paneCanvas.boundingBox(), "the view's box");
+    await until('a press on the block to point at it', async () => {
+      await page.mouse.click(seen.x + seen.width * 0.4, seen.y + seen.height * 0.5);
+      return (await page.getByText('This: Block').count()) > 0;
+    });
+    await shot('viewer pointing', { phone: false });
+    await parts.getByRole('button', { name: 'Block' }).press('Enter');
+    await page.getByRole('menuitemcheckbox', { name: 'Post' }).press('Enter');
+    await page.getByText('This: Post').waitFor();
+    const asked = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('Make this taller'), { timeout: 30_000 });
+    await send(page, 'Make this taller');
+    const question = JSON.stringify(sentMessages(await asked).filter((m) => m.role === 'user').at(-1)?.content ?? '');
+    if (!question.includes('object \\"Post\\" in /user/room/blocks.gltf')) throw new Error(`The message did not say which part was pointed at: ${question.slice(0, 400)}`);
+    await settled(page);
+    await parts.getByRole('button', { name: 'Tap a part to ask about' }).waitFor();
+    await a11y('viewer pointing');
     await pane.getByRole('button', { name: 'Close', exact: true }).click();
 
     await openFilesTab(page);

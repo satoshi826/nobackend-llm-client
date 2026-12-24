@@ -478,6 +478,110 @@ function surfaceOf(model) {
   };
 }
 
+/** Whether an object is drawn: it and all that holds it visible */
+const isDrawn = (x) => !x || (x.visible && isDrawn(x.parent));
+
+/** The bone that moves a skinned mesh's vertex most */
+function boneOf(mesh, vertex) {
+  const { skinIndex, skinWeight } = mesh.geometry.attributes;
+  let most = 0;
+  for (let k = 1; k < 4; k++) if (skinWeight.getComponent(vertex, k) > skinWeight.getComponent(vertex, most)) most = k;
+  return mesh.skeleton.bones[skinIndex.getComponent(vertex, most)];
+}
+
+/** Which node of the file each object of the loaded model is */
+function nodesOf(gltf) {
+  const node = (x) => gltf.parser.associations.get(x)?.nodes;
+  return {
+    /** The part under a hit of a ray: the node of the mesh, of a skinned one the bone's that moves it there; or null */
+    under(hit) {
+      const bone = hit.object.isSkinnedMesh ? node(boneOf(hit.object, hit.face.a)) : undefined;
+      if (bone !== undefined) return bone;
+      for (let x = hit.object; x; x = x.parent) if (node(x) !== undefined) return node(x);
+      return null;
+    },
+    /** What there is to see of a node: the meshes in it, and of a skinned mesh the faces its bones move, each to be drawn in `material` where it stands */
+    shapes(index, material) {
+      const inside = (x) => !!x && (node(x) === index || inside(x.parent));
+      const shapes = [];
+      gltf.scene.traverse((mesh) => {
+        if (!mesh.isMesh) return;
+        let { geometry } = mesh;
+        if (!inside(mesh)) {
+          if (!mesh.isSkinnedMesh || !mesh.skeleton.bones.some(inside)) return;
+          const { index: order, attributes, morphAttributes, morphTargetsRelative } = geometry;
+          const vertex = (i) => (order ? order.getX(i) : i);
+          const moved = new Map(mesh.skeleton.bones.map((b) => [b, inside(b)]));
+          const faces = [];
+          for (let i = 0; i < (order ?? attributes.position).count; i += 3) if (moved.get(boneOf(mesh, vertex(i)))) faces.push(vertex(i), vertex(i + 1), vertex(i + 2));
+          geometry = Object.assign(new THREE.BufferGeometry(), { attributes, morphAttributes, morphTargetsRelative });
+          geometry.setIndex(faces);
+        }
+        const shape = new mesh.constructor(geometry, material);
+        if (mesh.isSkinnedMesh) shape.bind(mesh.skeleton, mesh.bindMatrix);
+        shape.morphTargetInfluences = mesh.morphTargetInfluences;
+        // Where the mesh is, whatever moves it
+        Object.assign(shape, { matrixWorld: mesh.matrixWorld, matrixAutoUpdate: false, matrixWorldAutoUpdate: false, frustumCulled: false });
+        shapes.push(shape);
+      });
+      return shapes;
+    }
+  };
+}
+
+/** How wide the line around a part is, and its shade, in CSS pixels */
+const LINE = 2;
+const LINE_SHADE = 4;
+
+/** A line around parts of the model, seen through what is before them, laid over the finished picture */
+function outline(renderer) {
+  const mask = new THREE.Scene();
+  mask.background = new THREE.Color(0);
+  const white = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, toneMapped: false });
+  const target = new THREE.WebGLRenderTarget(1, 1, { samples: 4 });
+  const material = new THREE.ShaderMaterial({
+    uniforms: { mask: { value: target.texture }, pixel: { value: new THREE.Vector2() } },
+    vertexShader: 'varying vec2 at; void main() { at = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+    fragmentShader: `uniform sampler2D mask; uniform vec2 pixel; varying vec2 at;
+      float around(float r) {
+        float most = 0.0;
+        for (int i = 0; i < 16; i++) most = max(most, texture2D(mask, at + vec2(cos(float(i) * 0.3927), sin(float(i) * 0.3927)) * r * pixel).r);
+        return most;
+      }
+      void main() {
+        float outside = 1.0 - texture2D(mask, at).r;
+        float line = around(${LINE}.0) * outside;
+        gl_FragColor = vec4(vec3(line), max(line, around(${LINE_SHADE}.0) * outside * 0.4));
+      }`,
+    transparent: true,
+    depthTest: false,
+    depthWrite: false
+  });
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material);
+  quad.frustumCulled = false;
+  const size = new THREE.Vector2();
+  return {
+    /** shapes: nodesOf's */
+    around(shapes) {
+      mask.clear();
+      if (shapes.length) mask.add(...shapes);
+    },
+    white,
+    draw(camera) {
+      if (!mask.children.length) return;
+      renderer.getDrawingBufferSize(size);
+      target.setSize(size.x, size.y);
+      renderer.setRenderTarget(target);
+      renderer.render(mask, camera);
+      renderer.setRenderTarget(null);
+      material.uniforms.pixel.value.set(renderer.getPixelRatio() / size.x, renderer.getPixelRatio() / size.y);
+      renderer.autoClear = false;
+      renderer.render(quad, camera);
+      renderer.autoClear = true;
+    }
+  };
+}
+
 /** The model's numbers, for the app to show */
 function factsOf(model, box, clips) {
   const materials = new Set();
@@ -526,28 +630,30 @@ function withoutGpu(renderer) {
  *   side: { name } of 'front', 'right', 'back', 'left', 'top', 'bottom', 'reset': turned to it once
  *   covered: { top, right, bottom, left } what lies over the view's edges, in CSS pixels: the model is framed in the rest
  *   picture: { width, height }: a picture of it that large, made once
+ *   point: { nodes, picks } the parts with a line around them, and whether a press of the model tells which part is there
  * It draws only when something changes, and tells the app (window.tellApp) { type }:
  *   'shown': its first frame is drawn; size (m), triangles, vertices, materials, lengths (each clip's, in s)
  *   'failed': the model cannot be shown
  *   'turned': the user turned it away from the side it was told
  *   'picture': picture (a PNG, or null when there is none)
+ *   'pointed': node, the part pressed (its node in the file), or null beside the model
  */
 async function orbit(o) {
   const say = (said) => window.tellApp?.(said);
   document.documentElement.style.cssText = 'height:100%;margin:0';
   document.body.style.cssText = 'height:100%;margin:0;overflow:hidden;font:13px system-ui,sans-serif';
   let renderer;
-  let model;
-  let clips;
+  let gltf;
   try {
     renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
     // The browser gives a page only so many contexts, a closed view's among them until it is collected
     addEventListener('pagehide', () => release(renderer));
-    ({ scene: model, animations: clips } = await loadModel(o.model, []));
+    gltf = await loadModel(o.model, []);
   } catch (e) {
     console.error(message(e));
     return say({ type: 'failed' });
   }
+  const { scene: model, animations: clips } = gltf;
   const canvas = renderer.domElement;
   canvas.tabIndex = 0;
   canvas.setAttribute('role', 'img');
@@ -603,6 +709,8 @@ async function orbit(o) {
   const mixer = clips.length ? new THREE.AnimationMixer(model) : null;
   let told = {};
   const surface = surfaceOf(model);
+  const nodes = nodesOf(gltf);
+  const line = outline(renderer);
   /** Points of the model as it is framed, from its middle: of the pose it stands in, and those its clips take it to */
   let points = [];
   /**
@@ -806,6 +914,10 @@ async function orbit(o) {
       face(side);
     }
     if (told.picture && told.picture !== was.picture) wanted = told.picture;
+    if (told.point !== was.point) {
+      line.around((told.point?.nodes ?? []).flatMap((n) => nodes.shapes(n, line.white)));
+      canvas.style.cursor = told.point?.picks ? 'crosshair' : '';
+    }
     // The first shaders are built while the page goes on answering: on a slow GPU they take seconds
     built ??= renderer.compileAsync(scene, camera).finally(() => {
       ready = true;
@@ -856,6 +968,7 @@ async function orbit(o) {
     if (wanted) picture(wanted);
     wanted = null;
     render();
+    line.draw(camera);
     last = pending ? now : 0;
     if (shown) return;
     shown = true;
@@ -863,6 +976,19 @@ async function orbit(o) {
     say({ type: 'shown', ...factsOf(model, box, clips) });
   }
   controls.addEventListener('change', request);
+
+  // A press that turns nothing tells which part is under it
+  let pressed = null;
+  canvas.addEventListener('pointerdown', (e) => (pressed = e.isPrimary ? { x: e.clientX, y: e.clientY } : null));
+  canvas.addEventListener('pointerup', (e) => {
+    if (!pressed || !told.point?.picks || Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) > 6) return;
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2((e.clientX / innerWidth) * 2 - 1, 1 - (e.clientY / innerHeight) * 2), camera);
+    // A skinned mesh is looked for where it stood when it was last measured
+    model.traverse((x) => x.isSkinnedMesh && x.computeBoundingSphere());
+    const hit = ray.intersectObject(model, true).find((h) => h.object.isMesh && isDrawn(h.object));
+    say({ type: 'pointed', node: hit ? nodes.under(hit) : null });
+  });
   canvas.addEventListener('webglcontextrestored', () => {
     renderer.shadowMap.needsUpdate = true;
     request();

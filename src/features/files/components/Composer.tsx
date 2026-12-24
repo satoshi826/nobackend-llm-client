@@ -7,7 +7,7 @@ import { Button, Icon, Spinner, cx } from '../../../components/ui';
 import { MenuItem, Popover } from '../../../components/menu';
 import { FilePicker } from '../../../components/FilePicker';
 import { ATTACH_INLINE_CHARS, attachExisting, detach, uploadFiles } from '../state';
-import { unpoint } from '../state/pointed';
+import { pointedName, unpoint } from '../state/pointed';
 import { currentDraft } from '../../../state/screen/open';
 import { MediaImage } from '../../../components/media/Thumb';
 import { modelOf } from '../../../state/models';
@@ -18,12 +18,6 @@ import { t } from '../messages';
 /** The files attached in the open conversation's input box: the same list while only its text changes */
 const attached = computed(() => currentDraft.value.attachments);
 const pointed = computed(() => currentDraft.value.pointed);
-
-/** Objects of a scene in a few words: the first one's own name, and how many more */
-export function pointedName(objects: readonly string[]): string {
-  const name = (objects[0] ?? '').split('/').at(-1) ?? '';
-  return objects.length > 1 ? t('pointed.more', { name, n: formatNumber(objects.length - 1) }) : name;
-}
 
 /** The attach menu is open (its button, or the way in on a new chat's empty screen, opens it) */
 const attachMenu = signal(false);

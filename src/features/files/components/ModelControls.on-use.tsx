@@ -4,22 +4,28 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { InPane } from '../../../components/preview/Preview';
 import { Collapse, cx, Icon, IconButton, IconPath, LineTabs } from '../../../components/ui';
+import type { ModelPart } from '../../../lib/scene/named-parts';
 import { toolsOpen } from '../../../state/screen/pane';
 import { layoutWidth, sheetStop } from '../../../state/screen/ui';
 import { t } from './model-view-messages';
 import { TABS, type ModelTools, type TabId } from './ModelTabs';
 import { ModelTimeline } from './ModelTimeline';
+import { PIN, PointBar, usePointing } from './PointBar';
 import { SideCube } from './SideCube';
+
+export { pressed } from './PointBar';
 
 const PANEL = 'model-tools';
 /** What stands at the view's top corners in the pane (its bar), in CSS pixels */
 const BAR = 60;
 const MARGIN = 10;
+const ROW_BUTTON = 'flex h-11 items-center gap-2 rounded-full px-3 @min-[24rem]:px-4 text-sm font-medium whitespace-nowrap transition duration-200 hover:bg-glass-strong active:scale-[.97]';
 
-/** clips: their names; together: whether they can play as one */
-export function ModelControls({ clips, together, ...tools }: ModelTools & { clips: readonly string[]; together: boolean }) {
-  const { viewing, onChange, facts } = tools;
+/** clips: their names; together: whether they can play as one; parts: what a press can point at */
+export function ModelControls({ clips, together, parts, ...tools }: ModelTools & { clips: readonly string[]; together: boolean; parts: readonly ModelPart[] }) {
+  const { f, viewing, onChange, facts } = tools;
   const inPane = useContext(InPane);
+  const pointing = usePointing(f, parts, onChange);
   const [tab, setTab] = useState<TabId>(TABS[0].id);
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -79,16 +85,29 @@ export function ModelControls({ clips, together, ...tools }: ModelTools & { clip
     show(true, e.currentTarget instanceof Element ? e.currentTarget : null, id);
   };
   const Body = TABS.find((x) => x.id === tab)?.Body ?? TABS[0].Body;
-  /** All the tools, where there is no room for a row of them */
+  const point = pointing && { 'aria-pressed': pointing.on, onClick: () => pointing.onToggle(!pointing.on) };
+  /** What the row below holds, where there is no room for it */
   const all = (
-    <IconButton label={t('tools.open')} data-opens="all" class={cx('size-11 shrink-0 rounded-full! [@container_(min-height:30rem)]:hidden', open && 'hidden!')} onClick={openFrom(tab, 'all')}>
-      <Icon name="sliders" class="size-5" />
-    </IconButton>
+    <div class={cx('flex shrink-0 [@container_(min-height:30rem)]:hidden', open && 'hidden!')}>
+      {point && (
+        <IconButton {...point} label={t('point.start')} class={cx('size-11 rounded-full!', pointing.on && 'bg-accent! text-accent-ink!')}>
+          <IconPath d={PIN} class="size-5" />
+        </IconButton>
+      )}
+      <IconButton label={t('tools.open')} data-opens="all" class="size-11 rounded-full!" onClick={openFrom(tab, 'all')}>
+        <Icon name="sliders" class="size-5" />
+      </IconButton>
+    </div>
   );
   return (
     <div ref={root} class="pointer-events-none absolute inset-0 text-ink [container-type:size]">
       <SideCube side={viewing.side?.name} onTurn={(name) => onChange({ side: { name } })} class={cx('right-3 [@container_(max-height:20rem)]:hidden', inPane ? 'top-17' : 'top-3', open && 'invisible')} />
       <div ref={foot} class="absolute inset-x-2 bottom-2 md:inset-x-3 md:bottom-3">
+        {pointing && (
+          <Collapse open={pointing.on}>
+            <PointBar pointing={pointing} />
+          </Collapse>
+        )}
         {clips.length > 0 ? (
           <ModelTimeline play={viewing.play} onPlay={(play) => onChange({ play })} clips={clips} lengths={facts?.lengths} together={together}>
             {all}
@@ -100,14 +119,14 @@ export function ModelControls({ clips, together, ...tools }: ModelTools & { clip
         )}
         <div class="hidden [@container_(min-height:30rem)]:block">
           <Collapse open={!open}>
-            <div class="flex pt-2">
+            <div class="flex justify-between gap-2 pt-2">
               <div class="view-tool pointer-events-auto flex items-center rounded-full p-px">
                 {TABS.map(
                   (x) =>
                     'icon' in x && (
-                      <button key={x.id} type="button" data-opens={x.id} class="flex h-11 items-center gap-2 rounded-full px-4 text-sm font-medium transition duration-200 hover:bg-glass-strong active:scale-[.97]" onClick={openFrom(x.id, x.id)}>
+                      <button key={x.id} type="button" data-opens={x.id} class={ROW_BUTTON} onClick={openFrom(x.id, x.id)}>
                         <IconPath d={x.icon} class="size-4.5" />
-                        {t(`tab.${x.id}`)}
+                        <span class="@max-[20rem]:sr-only">{t(`tab.${x.id}`)}</span>
                       </button>
                     )
                 )}
@@ -115,6 +134,14 @@ export function ModelControls({ clips, together, ...tools }: ModelTools & { clip
                   <Icon name="sliders" class="size-4.5" />
                 </IconButton>
               </div>
+              {point && (
+                <div class="view-tool pointer-events-auto rounded-full p-px">
+                  <button type="button" {...point} class={cx(ROW_BUTTON, pointing.on && 'bg-accent! text-accent-ink')}>
+                    <IconPath d={PIN} class="size-4.5" />
+                    {t('point.start')}
+                  </button>
+                </div>
+              )}
             </div>
           </Collapse>
         </div>

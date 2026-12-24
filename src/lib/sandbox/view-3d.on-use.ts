@@ -7,6 +7,7 @@ import { isOneOf, isRecord, listOf } from '../parse';
 import type { LightSettings, ReadModel } from '../scene/gltf';
 import { daylight } from '../scene/atmosphere';
 import { EMPTY_SCENE, NODE_PATHS, type Vec3 } from '../scene/model';
+import type { ModelPart } from '../scene/named-parts';
 import type { Played } from '../scene/play';
 import { previewLook } from '../scene/preview-look';
 import { FINAL_SKY_WIDTH, litStudioPicture, skyPicture, type HdrPicture } from '../scene/sky';
@@ -39,15 +40,16 @@ export interface ModelFacts {
 }
 
 /** What the user's view tells (sandbox/view-3d.js orbit()) */
-export type ViewSaid = { type: 'shown'; facts: ModelFacts } | { type: 'failed' | 'turned' } | { type: 'picture'; picture: Blob | null };
+export type ViewSaid = { type: 'shown'; facts: ModelFacts } | { type: 'failed' | 'turned' } | { type: 'picture'; picture: Blob | null } | { type: 'pointed'; node: number | null };
 
 const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
 
 export function parseViewSaid(raw: unknown): ViewSaid | undefined {
   if (!isRecord(raw)) return undefined;
-  const { type, triangles, vertices, materials, picture } = raw;
+  const { type, triangles, vertices, materials, picture, node } = raw;
   if (type === 'failed' || type === 'turned') return { type };
   if (type === 'picture') return { type, picture: picture instanceof Blob ? picture : null };
+  if (type === 'pointed') return { type, node: isCount(node) ? node : null };
   if (type !== 'shown' || !isCount(triangles) || !isCount(vertices) || !isCount(materials)) return undefined;
   const [x, y, z] = listOf(raw.size).filter(isCount);
   if (x === undefined || y === undefined || z === undefined) return undefined;
@@ -111,7 +113,7 @@ export function teller(own: LightSettings): (viewing: Viewing, draft?: boolean) 
     return told;
   };
   return (viewing, draft = false) => {
-    const { play, side, covered, picture } = viewing;
+    const { play, side, covered, picture, point } = viewing;
     // The light takes work to tell, and most of what changes is not it
     const chosen = JSON.stringify([viewing.light, viewing.direction, viewing.plain, draft]);
     const told = {
@@ -119,7 +121,8 @@ export function teller(own: LightSettings): (viewing: Viewing, draft?: boolean) 
       ...(play !== last.play ? { play } : {}),
       ...(side && side !== last.side ? { side } : {}),
       ...(covered && covered !== last.covered ? { covered } : {}),
-      ...(picture && picture !== last.picture ? { picture } : {})
+      ...(picture && picture !== last.picture ? { picture } : {}),
+      ...(point && point !== last.point ? { point } : {})
     };
     last = viewing;
     return told;
@@ -132,15 +135,15 @@ const shareOf = (sun: number, around: number) => Math.max(0, sun) / Math.max(1e-
 /** How dark that is laid over the finished picture, whose numbers go up by about the 2.2nd root of the light */
 const shadeOf = (sun: number, around: number) => 1 - (1 - shareOf(sun, around)) ** (1 / 2.2);
 
-/** A model's own light, its clips' names and whether they can play together; nothing of a file that cannot be read (the view then says so) */
-export async function lightAndClips(model: ModelFiles): Promise<{ own: LightSettings; clips: string[]; together: boolean }> {
-  const { readFileLight } = await import('../scene/gltf');
+/** A model's own light, its clips' names and whether they can play together, and its parts; nothing of a file that cannot be read (the view then says so) */
+export async function lookAt(model: ModelFiles): Promise<{ own: LightSettings; clips: string[]; together: boolean; parts: ModelPart[] }> {
+  const { readForLook } = await import('../scene/gltf');
   const file = model.files[model.path];
   try {
-    const { settings, ...clips } = await readFileLight(typeof file === 'string' ? new TextEncoder().encode(file) : new Uint8Array((await file?.arrayBuffer()) ?? []));
-    return { own: settings, ...clips };
+    const { settings, ...rest } = await readForLook(typeof file === 'string' ? new TextEncoder().encode(file) : new Uint8Array((await file?.arrayBuffer()) ?? []));
+    return { own: settings, ...rest };
   } catch {
-    return { own: {}, clips: [], together: false };
+    return { own: {}, clips: [], together: false, parts: [] };
   }
 }
 

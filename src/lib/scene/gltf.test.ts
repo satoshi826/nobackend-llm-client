@@ -2,7 +2,7 @@
 import { Document, PlatformIO, Logger } from '@gltf-transform/core';
 import { ALL_EXTENSIONS, KHRLightsPunctual, KHRMaterialsClearcoat, KHRMaterialsTransmission, KHRMaterialsVolume } from '@gltf-transform/extensions';
 import { describe, expect, it } from 'vitest';
-import { makeShape, readFileLight, readModel, writeScene, writeSceneFiles, type PickedFile } from './gltf';
+import { makeShape, readForLook, readModel, writeScene, writeSceneFiles, type PickedFile } from './gltf';
 import { EMPTY_SCENE, RENDER_RANGES, sunDirection, type SceneState, type Track } from './model';
 import { applyPreset, MATERIAL_DEFAULTS, PRESETS } from './presets';
 import { KHRMaterialsScatter } from './scatter';
@@ -68,27 +68,27 @@ function lookZ(d: readonly [number, number, number]): [number, number, number, n
 const glb = async (doc: Document): Promise<PickedFile> => ({ name: 'model.glb', bytes: await io.writeBinary(doc) });
 const close = (a: readonly number[], b: readonly number[]) => a.forEach((v, i) => expect(v).toBeCloseTo(b[i] ?? NaN, 4));
 
-describe('readFileLight', () => {
+describe('readForLook', () => {
   it('reads the same light as the editor does, and the clips by their names', async () => {
     const doc = build();
     doc.createAnimation('Walk');
     doc.createAnimation('');
     const file = await glb(doc);
     const { sun, environment, background, render } = (await readModel([file], 'a')).settings;
-    const light = await readFileLight(file.bytes);
+    const light = await readForLook(file.bytes);
     expect(light.settings).toEqual({ sun, environment, background, render });
     expect(light.clips).toEqual(['Walk', '']);
   });
 
   it('reads a .gltf whose resources are not there, and says nothing of a light it does not set', async () => {
     const json = { asset: { version: '2.0' }, buffers: [{ uri: 'gone.bin', byteLength: 12 }], meshes: [], nodes: [{ name: 'A' }], scenes: [{ nodes: [0] }], scene: 0 };
-    const { settings, clips } = await readFileLight(new TextEncoder().encode(JSON.stringify(json)));
+    const { settings, clips } = await readForLook(new TextEncoder().encode(JSON.stringify(json)));
     expect(Object.values(settings).filter((v) => v !== undefined)).toEqual([]);
     expect(clips).toEqual([]);
   });
 
   it('refuses what is not a glTF model', async () => {
-    await expect(readFileLight(new TextEncoder().encode('{}'))).rejects.toThrow('not a glTF model');
+    await expect(readForLook(new TextEncoder().encode('{}'))).rejects.toThrow('not a glTF model');
   });
 });
 

@@ -9,6 +9,7 @@ import type { FileEntry } from '../../../lib/db/catalog';
 import type { SandboxPage } from '../../../lib/sandbox/client';
 import type { ModelFacts, ViewSaid } from '../../../lib/sandbox/view-3d.on-use';
 import type { LightSettings } from '../../../lib/scene/gltf';
+import type { ModelPart } from '../../../lib/scene/named-parts';
 import type { Play, Viewing } from '../../../lib/scene/view-light';
 import { Bone, Button, cx, Icon, IconButton, Later, Placeholder } from '../../../components/ui';
 import { InPane, PreviewBar } from '../../../components/preview/Preview';
@@ -24,12 +25,12 @@ import { t } from '../messages';
 export const editable = (f: FileEntry) => /\.gl(b|tf)$/i.test(f.path);
 
 /** What a model's view needs, loaded when one is first shown */
-const loadParts = async () => {
-  const [{ modelView, pictureShown }, { ModelControls }, { choseLight, sceneLit }] = await Promise.all([import('../state/models.on-use'), import('./ModelControls.on-use'), import('../../../lib/scene/view-light')]);
-  return { modelView, pictureShown, ModelControls, choseLight, sceneLit };
+const loadCode = async () => {
+  const [{ modelView, pictureShown }, { ModelControls, pressed }, { choseLight, sceneLit }] = await Promise.all([import('../state/models.on-use'), import('./ModelControls.on-use'), import('../../../lib/scene/view-light')]);
+  return { modelView, pictureShown, ModelControls, pressed, choseLight, sceneLit };
 };
-type Parts = Awaited<ReturnType<typeof loadParts>>;
-type Loaded = { html: string; page: SandboxPage; own: LightSettings; clips: string[]; together: boolean; parts: Parts };
+type Code = Awaited<ReturnType<typeof loadCode>>;
+type Loaded = { html: string; page: SandboxPage; own: LightSettings; clips: string[]; together: boolean; parts: ModelPart[]; code: Code };
 
 /** The colours of the plain ground, as the view-ground class paints it */
 const groundColors = () => {
@@ -64,20 +65,23 @@ export function ModelFile({ f }: { f: FileEntry }) {
   const version = f.current.at;
   useEffect(() => {
     let alive = true;
-    const heard = ({ pictureShown }: Parts) => (said: ViewSaid) => {
+    let parts: ModelPart[] = [];
+    const heard = ({ pictureShown, pressed }: Code) => (said: ViewSaid) => {
       if (!alive) return;
       if (said.type === 'shown') {
         setFacts(said.facts);
         void pictureShown(f, picture).catch(() => {});
       } else if (said.type === 'picture') taken(said.picture);
       else if (said.type === 'failed') setFacts('failed');
+      else if (said.type === 'pointed') pressed(f, parts, said.node);
       else change({ side: undefined });
     };
-    void loadParts()
-      .then(async (parts) => ({ ...(await parts.modelView(f, { label: t('model.view'), ground: groundColors() }, viewing, heard(parts))), parts }))
+    void loadCode()
+      .then(async (code) => ({ ...(await code.modelView(f, { label: t('model.view'), ground: groundColors() }, viewing, heard(code))), code }))
       .then(
         (x) => {
           if (!alive) return;
+          parts = x.parts;
           change({ play: still(x.together ? 'all' : 0), side: undefined, picture: undefined });
           setFacts(null);
           setLoaded(x);
@@ -91,11 +95,11 @@ export function ModelFile({ f }: { f: FileEntry }) {
     // oxlint-disable-next-line react/exhaustive-deps -- the model by its id, path and version
   }, [f.id, f.path, version]);
   const edit = () => {
-    const { own, parts } = loaded ?? {};
-    viewedLight.value = own && parts?.choseLight(viewing.peek(), own) ? { fileId: f.id, lit: parts.sceneLit(viewing.peek(), own) } : null;
+    const { own, code } = loaded ?? {};
+    viewedLight.value = own && code?.choseLight(viewing.peek(), own) ? { fileId: f.id, lit: code.sceneLit(viewing.peek(), own) } : null;
     editInPane(true);
   };
-  const Controls = loaded?.parts.ModelControls;
+  const Controls = loaded?.code.ModelControls;
   const failed = facts === 'failed';
   return (
     <>
@@ -144,7 +148,7 @@ export function ModelFile({ f }: { f: FileEntry }) {
             )}
             {/* The frame's own ground is clear only in the scheme its page has */}
             {loaded && <SandboxFrame html={loaded.html} page={loaded.page} reach="none" title={t('model.view')} class="absolute! inset-0 rounded-none! border-0! bg-transparent! [&_iframe]:[color-scheme:light]" />}
-            {loaded && Controls && <Controls f={f} viewing={viewing.value} onChange={change} own={loaded.own} clips={loaded.clips} together={loaded.together} facts={facts} picture={picture} />}
+            {loaded && Controls && <Controls f={f} viewing={viewing.value} onChange={change} own={loaded.own} clips={loaded.clips} together={loaded.together} facts={facts} picture={picture} parts={loaded.parts} />}
           </>
         )}
       </div>

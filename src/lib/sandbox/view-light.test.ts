@@ -43,6 +43,8 @@ describe('what the 3D view says', () => {
     expect(parseViewSaid({ type: 'shown', size: [1, null, 3], ...numbers })).toBeUndefined();
     expect(parseViewSaid({ type: 'turned', more: 1 })).toEqual({ type: 'turned' });
     expect(parseViewSaid({ type: 'picture', picture: 'x' })).toEqual({ type: 'picture', picture: null });
+    expect(parseViewSaid({ type: 'pointed', node: 3 })).toEqual({ type: 'pointed', node: 3 });
+    expect(parseViewSaid({ type: 'pointed', node: 'x' })).toEqual({ type: 'pointed', node: null });
     expect(parseViewSaid({ type: 'other' })).toBeUndefined();
     expect(parseViewSaid('failed')).toBeUndefined();
   });

@@ -15,7 +15,7 @@ import { openPane } from '../../../state/screen/pane';
 import { filesVersion } from '../../../state/stored';
 import { parseFileToolDetails, PREVIEW_3D, PREVIEW_PAGE, type FileChange } from '../tools';
 import { INSPECT_VIEWS } from '../../../lib/sandbox/client';
-import { pointedName } from './Composer';
+import { pointedName } from '../state/pointed';
 import { SitesQuestion } from './Sites';
 import { formatBytes } from '../../../lib/i18n';
 import { formatNumber } from '../../../lib/i18n';

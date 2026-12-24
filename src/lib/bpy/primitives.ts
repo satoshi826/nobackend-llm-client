@@ -9,7 +9,7 @@ import { MeshData } from './mesh';
 /** A face's UVs, in the mesh's UV map: a mesh without one gets none, as in Blender (the operators make it first) */
 const setUv = (bm: BMesh, f: BMFace, uv: number[]) => {
   const [layer] = bm.uvLayers;
-  if (layer !== undefined) f.uv.set(layer, uv);
+  if (layer !== undefined) f.uv.set(layer, [...uv]);
 };
 
 function vert(bm: BMesh, m: Mat4, p: Vec3): BMVert {

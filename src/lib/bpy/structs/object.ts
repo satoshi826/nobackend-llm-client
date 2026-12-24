@@ -52,19 +52,25 @@ function setSlot(o: Obj, data: Mesh | Curve, i: number, m: Material | null): voi
 /** The mesh an object shows, when it shows one: with its modifiers, or of its curve */
 export const shownMesh = (o: Obj): MeshData | undefined => (o.data instanceof Mesh ? evaluatedMesh(o, o.data) : o.data instanceof Curve ? curveToMesh(o.data) : undefined);
 
-/** The object's bounding box size in its own axes, before scale */
-function boundsSize(o: Obj): number[] {
+/** The object's least and greatest corner in its own axes, before scale */
+function bounds(o: Obj): [Vec3, Vec3] {
   const { data, pose } = o;
   const co = shownMesh(o)?.co ?? (data instanceof Armature ? data.bones.flatMap((b) => [0, boneLength(b)].flatMap((y) => transformPoint(posedMatrix(data, pose, b), [0, y, 0]))) : []);
-  if (!co.length) return [0, 0, 0];
-  const min = [Infinity, Infinity, Infinity];
-  const max = [-Infinity, -Infinity, -Infinity];
+  if (!co.length) return [[0, 0, 0], [0, 0, 0]];
+  const min: Vec3 = [Infinity, Infinity, Infinity];
+  const max: Vec3 = [-Infinity, -Infinity, -Infinity];
   co.forEach((x, i) => {
     min[i % 3] = Math.min(at(min, i % 3), x);
     max[i % 3] = Math.max(at(max, i % 3), x);
   });
+  return [min, max];
+}
+function boundsSize(o: Obj): number[] {
+  const [min, max] = bounds(o);
   return max.map((x, i) => x - at(min, i));
 }
+// Which end a corner of bound_box has on each axis
+const BOX = [[0, 0, 0], [0, 0, 1], [0, 1, 1], [0, 1, 0], [1, 0, 0], [1, 0, 1], [1, 1, 1], [1, 1, 0]];
 
 export const objectStructs = {
   Object: datablock<Obj>((b, name, o) => b.newObject(name, o.data), {
@@ -84,6 +90,12 @@ export const objectStructs = {
       },
       ...placed,
       delta_location: vector('deltaLocation'),
+      bound_box: {
+        get: (o, p) => {
+          const ends = bounds(o);
+          return p.bound('Rows', BOX.map((c) => c.map((end, i) => f32(at(ends[end] ?? [], i)))));
+        }
+      },
       dimensions: {
         get: (o, p) => p.bound('Vector', boundsSize(o).map((x, i) => f32(x * Math.abs(at(o.scale, i))))),
         set: (o, v) => {

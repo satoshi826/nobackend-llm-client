@@ -268,7 +268,7 @@ const colours = (page: Parameters<Flow['run']>[0]['page'], src: string, at: [num
 export const modelPictures: Flow = {
   name: 'model-pictures',
   draws3d: true,
-  label: "a wall painted with a picture, red above and blue below, that a .glb holds, a .gltf names beside itself and another has as a data: URI: the scene editor, preview_3d, render and the 3D view of the Files tab each draw it, right way up",
+  label: "a wall painted with a picture, red above and blue below, that a .glb holds, a .gltf names beside itself and another has as a data: URI: the scene editor, preview_3d, render and the 3D view of the Files tab each draw it, right way up; an editor whose WebGL the browser takes away says so, and draws again",
   async run({ page, url, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -302,7 +302,34 @@ export const modelPictures: Flow = {
       await view.waitFor({ timeout: 60_000 });
       await page.waitForTimeout(1500);
       await seen(`editor ${file}`, view);
-      if (file === 'wall.glb') await shot('a picture in a model, editor');
+      if (file === 'wall.glb') {
+        await shot('a picture in a model, editor');
+        // The browser takes the view's contexts away and gives them back; then away for good, and the button makes others
+        // (what takes a context away does it once: it goes with the context)
+        const lose = () =>
+          view.evaluateHandle((overlay) => {
+            const contexts = [...(overlay.parentElement?.querySelectorAll('canvas') ?? [])].flatMap((c) => c.getContext('webgl2')?.getExtension('WEBGL_lose_context') ?? []);
+            for (const c of contexts) c.loseContext();
+            return contexts;
+          });
+        const said = pane.getByRole('alert').filter({ hasText: 'the browser stopped drawing 3D' });
+        const taken = await lose();
+        await said.waitFor();
+        await taken.evaluate((contexts) => contexts.forEach((c) => c.restoreContext()));
+        await said.waitFor({ state: 'detached' });
+        await page.waitForTimeout(500);
+        await seen('editor after its context came back', view);
+        await lose();
+        await said.getByRole('button', { name: 'Show again' }).click();
+        await said.waitFor({ state: 'detached' });
+        await page.waitForTimeout(500);
+        await seen('editor made again', view);
+        // (last: the shot's change of size makes the view anew)
+        await lose();
+        await said.waitFor();
+        await shot('the editor while the browser draws no 3D');
+        await said.waitFor({ state: 'detached' });
+      }
       await pane.getByRole('button', { name: 'Done editing' }).click();
       await pane.getByRole('button', { name: 'Close', exact: true }).click();
       await pane.waitFor({ state: 'detached' });

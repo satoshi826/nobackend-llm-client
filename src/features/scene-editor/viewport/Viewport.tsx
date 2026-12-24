@@ -1,5 +1,7 @@
 // The view: the drawer's canvas, the overlay's canvas over it, and, looking through the shot's camera, the frame of
 // the picture it takes (else the shot's camera is drawn in the scene). Drawn only when something it shows changed.
+// While the browser draws nothing (it took a canvas's WebGL context away, as when the GPU fails, or gives none), the
+// view says so; it comes back by itself once the browser gives the context back, or anew by its button.
 import type { ComponentChildren } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { Box3, Vector3, type Object3D, type PerspectiveCamera } from 'three';
@@ -9,10 +11,11 @@ import { bonesUnder, skeletonOf } from '../../../lib/scene/skeleton';
 import { t } from '../texts';
 import type { Editor, ToolHost } from '../core/editor';
 import type { EditorStore } from '../store';
+import { Button } from '../../../components/ui';
 import { PreviewEnvironment } from '../three/environment';
 import type { PreviewDrawer } from './drawer';
 import { MarkLabels, placeMarks } from './marks';
-import { Overlay } from './overlay';
+import { Overlay, type OverlayEvents } from './overlay';
 
 /** Room left above and below the frame of the picture, in CSS pixels */
 const MARGIN = 20;
@@ -49,16 +52,31 @@ function objectsIn(store: EditorStore, camera: PerspectiveCamera, size: { width:
   });
 }
 
+/** A view's drawer and overlay; null where the browser gives them no WebGL context */
+function canvasesOf(makeDrawer: () => PreviewDrawer, events: OverlayEvents): { drawer: PreviewDrawer; overlay: Overlay } | null {
+  let drawer: PreviewDrawer | undefined;
+  try {
+    drawer = makeDrawer();
+    return { drawer, overlay: new Overlay(events) };
+  } catch {
+    drawer?.dispose();
+    return null;
+  }
+}
+
 export function Viewport({ editor, makeDrawer, children }: { editor: Editor; makeDrawer: () => PreviewDrawer; children?: ComponentChildren }) {
   const { store } = editor;
   const host = useRef<HTMLDivElement>(null);
   const [frame, setFrame] = useState<Frame>(null);
   const parts = useRef<{ drawer: PreviewDrawer; overlay: Overlay; request(): void; tools: ToolHost } | null>(null);
+  /** The browser draws nothing here */
+  const [blank, setBlank] = useState(false);
+  /** Counts the views made: another number makes the canvases anew */
+  const [made, setMade] = useState(0);
 
   useLayoutEffect(() => {
     const el = host.current;
     if (!el) return;
-    const drawer = makeDrawer();
     const environment = new PreviewEnvironment();
     let pending = 0;
     let size = { width: 1, height: 1 };
@@ -98,7 +116,7 @@ export function Viewport({ editor, makeDrawer, children }: { editor: Editor; mak
     const request = () => {
       if (!pending) pending = requestAnimationFrame(draw);
     };
-    const overlay = new Overlay({
+    const canvases = canvasesOf(makeDrawer, {
       cameraMoved: (position: Vec3, target: Vec3) => {
         store.orbit(position, target);
         // Drawn again also when the shot's camera may not move: the overlay's own goes back to it
@@ -123,6 +141,19 @@ export function Viewport({ editor, makeDrawer, children }: { editor: Editor; mak
       settled: () => store.commit(),
       changed: request
     });
+    setBlank(!canvases);
+    if (!canvases) return;
+    const { drawer, overlay } = canvases;
+    // Heard before the canvas's own renderer, which makes its context's things again: drawn after it
+    const lost = new Set<EventTarget | null>();
+    const heard = (e: Event) => {
+      if (e.type === 'webglcontextlost') lost.add(e.target);
+      else lost.delete(e.target);
+      setBlank(lost.size > 0);
+      request();
+    };
+    el.addEventListener('webglcontextlost', heard, true);
+    el.addEventListener('webglcontextrestored', heard, true);
     drawer.canvas.className = overlay.canvas.className = 'absolute inset-0 size-full';
     overlay.canvas.tabIndex = 0;
     overlay.canvas.setAttribute('role', 'application');
@@ -148,6 +179,8 @@ export function Viewport({ editor, makeDrawer, children }: { editor: Editor; mak
     parts.current = { drawer, overlay, request, tools };
     return () => {
       cancelAnimationFrame(pending);
+      el.removeEventListener('webglcontextlost', heard, true);
+      el.removeEventListener('webglcontextrestored', heard, true);
       resize.disconnect();
       overlay.dispose();
       drawer.dispose();
@@ -157,15 +190,15 @@ export function Viewport({ editor, makeDrawer, children }: { editor: Editor; mak
       overlay.canvas.remove();
       parts.current = null;
     };
-    // oxlint-disable-next-line react/exhaustive-deps -- the drawer is made once; another one is another view
-  }, []);
+    // oxlint-disable-next-line react/exhaustive-deps -- the drawer is made once in a view; another one is another view
+  }, [made]);
 
   // The tool in use, in this view
   const tool = store.tool.value;
   useEffect(() => {
     const p = parts.current;
     if (p) p.overlay.setTool(editor.tool(tool)?.view?.(p.tools) ?? null);
-  }, [tool, editor]);
+  }, [tool, editor, made]);
 
   // What is shown follows the scene, the selection, the tool and the view's camera
   const state = store.scene.value;
@@ -189,7 +222,7 @@ export function Viewport({ editor, makeDrawer, children }: { editor: Editor; mak
       [...next].flatMap(([id, to]) => objects([id]).map((object) => ({ object, to: objects(to), from: objects([before.get(id) ?? ''])[0] ?? null, selected: selection.ids.includes(id) })))
     );
     p.request();
-  }, [state, selection, image, view, through, marks, store]);
+  }, [state, selection, image, view, through, marks, store, made]);
 
   return (
     <div ref={host} class="relative size-full overflow-hidden" data-picking={store.pickingFocus.value || undefined}>
@@ -201,6 +234,14 @@ export function Viewport({ editor, makeDrawer, children }: { editor: Editor; mak
         <p role="status" class="frosted pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full px-3 py-1.5 text-xs text-ink">
           {t('view.pickFocus')}
         </p>
+      )}
+      {blank && (
+        <div role="alert" class="fade-in absolute inset-0 flex flex-col items-center justify-center gap-3 bg-canvas p-4 text-center text-sm text-ink">
+          <p>{t('view.blank')}</p>
+          <Button variant="outline" onClick={() => setMade(made + 1)}>
+            {t('view.again')}
+          </Button>
+        </div>
       )}
     </div>
   );

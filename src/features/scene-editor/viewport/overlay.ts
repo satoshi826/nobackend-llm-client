@@ -62,7 +62,6 @@ export class Overlay {
   constructor(events: OverlayEvents) {
     this.events = events;
     this.renderer = takeRenderer('overlay');
-    this.renderer.setClearColor(0x000000, 0);
     this.renderer.autoClear = false;
     this.canvas = this.renderer.domElement;
     this.canvas.style.touchAction = 'none';
@@ -258,6 +257,8 @@ export class Overlay {
     });
     this.bones.update();
     this.tool?.update?.();
+    // (set each time: a context the browser gave back clears to black)
+    this.renderer.setClearColor(0x000000, 0);
     this.renderer.clear();
     if (this.models) {
       this.models.overrideMaterial = this.occluder;

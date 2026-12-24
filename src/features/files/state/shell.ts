@@ -21,6 +21,7 @@ import { conversations, updateConversation } from '../../../state/conversations'
 import type { FileEntry } from '../../../lib/db/catalog';
 import type { FileUses, OutsideFiles, PlannedChange, ShellCall, ShellOptions, SkillFolders } from '../tools';
 import { attachmentsView } from './attachments';
+import { followLine } from './running-lines';
 import { skillNodeId, skillStore } from './skill-store';
 import { changeOf, textPlan } from '../tools/context';
 import { scaled } from '../../../lib/tools/caps';
@@ -65,7 +66,7 @@ const bytesOf = async (c: Uint8Array | string | Blob | null | undefined): Promis
 export function shellOf(d: ShellDeps) {
   const limits = { stdout: scaled(STDOUT, d.scale, 800), stderr: scaled(STDERR, d.scale, 400), buffer: BUFFER };
   const conv = (): Conversation | undefined => conversations.value.find((c) => c.id === d.convId);
-  return async function shell(line: string, { missing, code, shown, languages, curl, sees, signal, limitMs }: ShellOptions): Promise<ShellCall> {
+  return async function shell(line: string, { missing, code, shown, languages, curl, sees, signal, toolCallId, limitMs }: ShellOptions): Promise<ShellCall> {
     await ensureCatalog();
     const store = skillStore(d.skills);
     const skills = new Tree();
@@ -89,6 +90,7 @@ export function shellOf(d: ShellDeps) {
     /** Its bytes: a text's encoded from the text as kept (made into bytes once, not through a Blob) */
     const bytes = async (id: string): Promise<Uint8Array> => bytesOf(inSkills(id) ? await store.read(id, 'current', '') : await fdb.readStored(id));
     const served = new Map<string, Uint8Array>();
+    const running = toolCallId === undefined ? undefined : followLine(toolCallId);
     const r = await runShell(
       { line, cwd: st.cwd, env: { HOME: st.cwd, USER: 'user', PATH: '/bin' }, tty: true, tree: st.entries, scratch: st.scratch, missing, limits, code, ...(shown ? { shown } : {}), languages, curl, sees, ...(d.tasks ? { tasks: d.tasks.running() } : {}) },
       {
@@ -99,10 +101,11 @@ export function shellOf(d: ShellDeps) {
         },
         signal,
         reach: code === 'run' ? d.reach() : undefined,
+        printed: running?.printed,
         conversationId: d.convId,
         limitMs
       }
-    );
+    ).finally(() => running?.end());
     // What it read of files from outside the conversation makes its output data
     const outsideRead = r.read.flatMap((id) => {
       const e = entry.get(id);

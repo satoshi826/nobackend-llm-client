@@ -12,6 +12,7 @@ import type { CodeHost } from './code-command';
 import { curlCommand } from './curl-command';
 import { gltfCommand, loadGltfEngine, type GltfEngine } from './gltf-command';
 import { renderCommand } from './render-command';
+import { progress } from './progress';
 import { taskCommands } from './task-commands';
 import { rsvgCommand } from './rsvg-command';
 import { nodeCommand } from './node-command';
@@ -30,6 +31,7 @@ import {
   type PageRequest,
   type Parsed,
   type ParseScript,
+  type Printed,
   type PyodideFiles,
   type ReadRequest,
   type RenderRequest,
@@ -81,6 +83,9 @@ export async function runJob(job: ShellJob, port: MessagePort, page?: PageLink, 
   const sqliteFiles = () => new Promise<SqliteFiles>((sqlite, reject) => ask({ sqlite: true }, { sqlite, reject }));
   const gltfFile = () => new Promise<Blob>((gltf, reject) => ask({ gltf: true }, { gltf, reject }));
   const draw = (shots: Shots) => new Promise<Drawn[]>((drawn, reject) => ask({ render: shots }, { drawn, reject }));
+  const shown = progress((printed) => {
+    port.postMessage({ printed } satisfies Printed);
+  });
   try {
     const fs = new OverlayFs(job.tree, job.scratch, read);
     const missing = new Map(Object.entries(job.missing));
@@ -89,7 +94,7 @@ export async function runJob(job: ShellJob, port: MessagePort, page?: PageLink, 
     const sqlite = sqliteCommand(() => (sql ??= sqliteFiles().then(loadSqlite)));
     let gltfEngine: Promise<GltfEngine> | undefined;
     const gltf = gltfCommand(() => (gltfEngine ??= gltfFile().then(loadGltfEngine)));
-    const code = job.languages.length ? codeCommands(job.languages, { mode: job.code, record: (s) => scripts.push(s), mayRun: (s) => !job.shown || job.shown.some((k) => k === codeKey(s)), first: ['/user', ...job.scratch] }, page, pyodide) : [];
+    const code = job.languages.length ? codeCommands(job.languages, { mode: job.code, record: (s) => scripts.push(s), mayRun: (s) => !job.shown || job.shown.some((k) => k === codeKey(s)), printed: shown.code, first: ['/user', ...job.scratch] }, page, pyodide) : [];
     let reachesWeb = false;
     const curl = job.curl ? [curlCommand({ mode: job.code, reached: () => (reachesWeb = true), ...(page?.fetch ? { fetch: page.fetch } : {}) })] : [];
     // A line that only looks for the code it would run is run again with it: its waits are for then
@@ -103,11 +108,12 @@ export async function runJob(job: ShellJob, port: MessagePort, page?: PageLink, 
     const onScript = (argv: string[], path: string, text: string) => {
       if (!scripts.some((s) => s.kind === 'shell' && s.path === path && s.text === text)) scripts.push({ argv, kind: 'shell', path, text });
     };
-    const r = await shell.run(job.line, { fs, cwd: job.cwd, env: job.env, tty: job.tty, signal, onScript });
+    const r = await shell.run(job.line, { fs, cwd: job.cwd, env: job.env, tty: job.tty, signal, onScript, onPrint: shown.line });
     return { ...r, changes: fs.changes(), scripts, starts, stops, ...(reachesWeb ? { reachesWeb: true as const } : {}) };
   } catch (e) {
     return { error: String(e instanceof Error ? (e.stack ?? e) : e) };
   } finally {
+    shown.stop();
     port.close();
   }
 }

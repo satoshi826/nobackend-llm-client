@@ -194,9 +194,10 @@ class Run {
     for (const [k, v] of Object.entries(this.o.env ?? {})) vars.set(k, { value: v, exported: true });
     vars.set('PWD', { value: this.o.cwd, exported: true });
     const st = newState(vars, 'bash', [], this.o.cwd);
+    const told = (to: Sink): Sink => ({ write: (d) => (this.o.onPrint?.(d), to.write(d)) });
     let code: number;
     try {
-      code = await this.script(line, st, { stdin: empty(), stdout: this.out, stderr: this.err, tty: !!this.o.tty });
+      code = await this.script(line, st, { stdin: empty(), stdout: told(this.out), stderr: told(this.err), tty: !!this.o.tty });
     } catch (e) {
       // Aborted, it ends as a process killed by SIGTERM does (128 + 15), with what it printed until then
       if (!this.o.signal.aborted) throw e;

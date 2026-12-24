@@ -3,7 +3,7 @@ import { addVenice, deflatedZip, type Flow, openFilesTab, openSettings, pickFile
 
 export const skillScripts: Flow = {
   name: 'skill-scripts',
-  label: "import a skill zip with a script that reads its skill's data and writes a text and a png → a chat loads the skill, makes its working folder with a first file and runs the script with node in bash, its card showing the script's text (approved) → what it printed is shown, and the text and the png it wrote are saved in the working folder (the png listed with the images) → a script that writes and never ends is always allowed → stopped by the user, it changes nothing, and Settings → Running code shows Always allow → a script written as an ES module runs as Node runs it, reading the files saved in the working folder",
+  label: "import a skill zip with a script that reads its skill's data and writes a text and a png → a chat loads the skill, makes its working folder with a first file and runs the script with node in bash, its card showing the script's text (approved) → what it printed is shown, and the text and the png it wrote are saved in the working folder (the png listed with the images) → a script that writes and never ends is always allowed → after some seconds its card shows for how long it has run and what it printed → stopped by the user, it changes nothing, and Settings → Running code shows Always allow → a script written as an ES module runs as Node runs it, reading the files saved in the working folder",
   async run({ page, url, a11y, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -57,7 +57,12 @@ export const skillScripts: Flow = {
     await asked.getByText('/skills/greeter/scripts/loop.js', { exact: true }).waitFor();
     await approval.getByRole('button', { name: 'Always allow' }).click();
     await approval.waitFor({ state: 'detached' });
-    await page.waitForTimeout(2000);
+    // While it runs, its card shows for how long and what it printed last
+    const running = page.locator('[data-message-id]').last();
+    await running.getByText('Counting up', { exact: true }).waitFor();
+    await running.getByText(/^\d+ s$/).waitFor();
+    await a11y('line that takes long');
+    await shot('line that takes long');
     await page.getByRole('button', { name: 'Stop', exact: true }).click();
     await settled(page);
     await send(page, `#call bash ${JSON.stringify({ command: 'ls half.txt' })}`);

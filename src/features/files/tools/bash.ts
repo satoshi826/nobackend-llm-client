@@ -175,10 +175,10 @@ export const bashTool = (c: ToolContext, refetch: boolean, sees: boolean): Tool<
       if (!command.trim()) throw new Error('Give the command line as "command".');
       return timeout === undefined ? { command } : { command, limitMs: timeout * 1000 };
     },
-    async plan(i, signal): Promise<BashPlan> {
+    async plan(i, ctx): Promise<BashPlan> {
       const now = deps.codeLanguages();
       const curlNow = deps.webUse();
-      const r = await deps.shell(i.command, { missing: missingCommands(now, curlNow), code: 'dry', languages: now, curl: curlNow, sees, signal, limitMs: i.limitMs });
+      const r = await deps.shell(i.command, { missing: missingCommands(now, curlNow), code: 'dry', languages: now, curl: curlNow, sees, ...ctx, limitMs: i.limitMs });
       const code = r.scripts.filter((s) => s.kind !== 'shell');
       const line: BashPlan = { kind: 'bash', command: i.command, changes: [], asks: false, scripts: r.scripts, unseen: code.length > 0 || !!(r.reachesWeb || r.startsTasks) };
       if (!code.length && !r.reachesWeb) {
@@ -214,7 +214,7 @@ export const bashTool = (c: ToolContext, refetch: boolean, sees: boolean): Tool<
         }
       const now = deps.codeLanguages();
       const curlNow = deps.webUse();
-      const r = ran ?? (await deps.shell(i.command, { missing: missingCommands(now, curlNow), code: 'run', ...(deps.codePermission() === 'ask' ? { shown: forReal.shown } : {}), languages: now, curl: curlNow, sees, signal: ctx.signal, limitMs: i.limitMs }));
+      const r = ran ?? (await deps.shell(i.command, { missing: missingCommands(now, curlNow), code: 'run', ...(deps.codePermission() === 'ask' ? { shown: forReal.shown } : {}), languages: now, curl: curlNow, sees, signal: ctx.signal, toolCallId: ctx.toolCallId, limitMs: i.limitMs }));
       const sites = r.blocked && { hosts: r.blocked, answer: await deps.askSites(ctx.toolCallId, r.blocked, ctx.signal) };
       // Code is given every file it reaches, and what it prints, or names a file, may come from any of them
       const named = r.outside.length > OUTSIDE_NAMED ? [...r.outside.slice(0, OUTSIDE_NAMED - 1).map((p) => JSON.stringify(p)), `${r.outside.length - OUTSIDE_NAMED + 1} more files`] : r.outside.map((p) => JSON.stringify(p));

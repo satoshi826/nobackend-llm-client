@@ -12,7 +12,7 @@ import { withSceneVideos } from './components/SceneVideos';
 import { showsWorkDir, WorkDirControl } from './components/WorkDir';
 import { FilesPanel } from './components/FilesPanel';
 import { AnswerChanges, ChangesButton, FileLink, FileToolDetail, UserAttachments } from './components/Message';
-import { selectFilesTab, siteQuestions, uploadFiles } from './state';
+import { runningLines, selectFilesTab, siteQuestions, uploadFiles } from './state';
 import { pendingQuestions } from '../../state/questions';
 import { ASK_USER, BASH, DELETE_FILES, FILE_TOOL_NAMES, fileToolLabel, parseFileToolDetails, parseShellDetails, RUN_CODE } from './tools';
 import { approvalNote } from './logic';
@@ -70,6 +70,7 @@ registerToolView({
   Plan: PlannedFiles,
   doneStatus: exitStatus,
   waitingStatus: siteWaiting,
+  since: (p) => runningLines.value[p.toolCallId]?.since,
   Detail: ShellRun
 });
 // render --frames … &: a video of a scene, made as a task

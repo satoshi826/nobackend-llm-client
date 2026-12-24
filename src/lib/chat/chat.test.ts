@@ -369,9 +369,9 @@ describe('tool execution loop', () => {
     const planner: Tool = {
       ...echo,
       asksAfterPlan: () => false,
-      plan: async (_i, signal) => {
+      plan: async (_i, ctx) => {
         ctrl.abort();
-        return signal?.aborted;
+        return ctx?.signal.aborted;
       }
     };
     const { out } = await run([toolCall('a')], { tools: [planner], signal: ctrl.signal, onUpdate: (m) => shown.push(m.status) });

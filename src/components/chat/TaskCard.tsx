@@ -18,6 +18,7 @@ import { Popover } from '../menu';
 import { Button, Chevron, Collapse, Icon, Mark, cx } from '../ui';
 import { sentences } from '../messages';
 import { t } from './messages';
+import { useNow } from './now';
 
 /** How long, in the unit that says enough: a task runs for minutes */
 const spanText = (ms: number) => {
@@ -27,11 +28,7 @@ const spanText = (ms: number) => {
 
 /** How far a running task is: what is known of its share and its time (drawn again each second) */
 function Running({ id, startedAt }: { id: string; startedAt: number | undefined }) {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
+  const now = useNow();
   const share = taskProgress.value.get(id);
   if (startedAt === undefined) return <>{t('task.waiting')}</>;
   const time = spanText(now - startedAt);

@@ -256,9 +256,18 @@ export function parsePast(v: unknown): Drawn['past'] {
   return sides.length ? sides : undefined;
 }
 
-/** What the worker asks the app over the job's port, as the app takes it: undefined when it is not one */
-export function parseWorkerAsk(v: unknown): ReadRequest | PyodideRequest | SqliteRequest | GltfRequest | RenderRequest | undefined {
-  if (!isRecord(v) || typeof v.n !== 'number') return undefined;
+/** The most characters of them that are sent */
+export const PRINTED_MAX = 2000;
+/** Worker → app: the last lines the line printed so far (progress.ts); it is not answered */
+export interface Printed {
+  printed: string;
+}
+
+/** What the worker sends the app over the job's port, as the app takes it: undefined when it is not one */
+export function parseFromWorker(v: unknown): ReadRequest | PyodideRequest | SqliteRequest | GltfRequest | RenderRequest | Printed | undefined {
+  if (!isRecord(v)) return undefined;
+  if (typeof v.printed === 'string') return { printed: v.printed.slice(-PRINTED_MAX) };
+  if (typeof v.n !== 'number') return undefined;
   const { n, id, pyodide, sqlite, gltf, render } = v;
   if (pyodide === true) return { n, pyodide };
   if (sqlite === true) return { n, sqlite };

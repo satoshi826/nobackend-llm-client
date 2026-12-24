@@ -135,6 +135,8 @@ export interface RunOptions {
   signal: AbortSignal;
   /** Told of each script file (bash FILE) before it runs: the command, its path and its text */
   onScript?(argv: string[], path: string, text: string): void;
+  /** Told what the line prints, on stdout or stderr, as it is written */
+  onPrint?(data: Uint8Array | string): void;
 }
 
 export interface Shell {

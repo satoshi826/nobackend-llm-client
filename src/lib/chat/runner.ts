@@ -359,7 +359,7 @@ export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
       let planned = false;
       if (tool.asksAfterPlan) {
         try {
-          plan = await tool.plan?.(input, o.signal);
+          plan = await tool.plan?.(input, { signal: o.signal, toolCallId: call.toolCallId });
           planned = true;
         } catch (e) {
           fail(call, e);
@@ -374,7 +374,7 @@ export async function runAssistant(o: RunOptions): Promise<MessageRecord> {
           continue;
         }
         try {
-          if (!planned) plan = await tool.plan?.(input, o.signal);
+          if (!planned) plan = await tool.plan?.(input, { signal: o.signal, toolCallId: call.toolCallId });
         } catch (e) {
           fail(call, e);
           continue;

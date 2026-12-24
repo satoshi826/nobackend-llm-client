@@ -119,7 +119,7 @@ async function node(ctx: CommandContext, host: NodeHost): Promise<number> {
 
 /** Run a job in node's worker on the files the line reaches, and make what it changed */
 async function run(ctx: CommandContext, host: NodeHost, job: NodeMain & Pick<NodeJob, 'args' | 'stdin'>, given: Given): Promise<number> {
-  const printed = printedSoFar();
+  const printed = printedSoFar(host);
   const r = await unlessStopped(ctx.signal, host.run({ ...job, cwd: ctx.cwd, env: Object.fromEntries(ctx.env), files: given.files, dirs: given.dirs }, printed.add));
   // Stopped (the line's time is up, or the user stopped it): what it printed until then
   if (!r) {

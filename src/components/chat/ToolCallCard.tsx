@@ -7,6 +7,9 @@ import { pendingApprovals, resolveApproval } from '../../state/approvals';
 import { Button, Chevron, Collapse, Disclosure, Icon, Shimmer, Spinner, TextArea, TextField, cx } from '../ui';
 import { textOf, toolViewFor, type ToolPart } from '../extensions';
 import { sentences, t } from '../messages';
+import { formatNumber } from '../../lib/i18n';
+import { t as tc } from './messages';
+import { useNow } from './now';
 
 const labelOf = (name: string) => toolViewFor(name)?.label?.(name) ?? name;
 
@@ -17,6 +20,12 @@ function summary(p: ToolPart): string {
   const key = view?.editableField?.key;
   const v = key && isRecord(p.input) ? p.input[key] : undefined;
   return typeof v === 'string' ? v : p.argsText;
+}
+
+/** How long a call has run, to the second: a line's time limit is told in them */
+function Elapsed({ since }: { since: number }) {
+  const s = Math.max(0, Math.floor((useNow() - since) / 1000));
+  return <>{s < 60 ? tc('task.seconds', { n: formatNumber(s) }) : tc('task.minutesSeconds', { m: formatNumber(Math.floor(s / 60)), s: formatNumber(s % 60) })}</>;
 }
 
 function ApprovalCard({ p }: { p: ToolPart }) {
@@ -135,6 +144,7 @@ export const ToolCallCard = memo(function ToolCallCard({ p, live, owner }: { p: 
   const hasDetails = !!p.error || !!p.approval?.reason;
   // Not while it waits for the user: then it is their turn, not the tool's
   const running = live && (p.state === 'input-streaming' || (p.state === 'input-available' && !view?.waitingStatus?.(p)));
+  const since = running ? view?.since?.(p) : undefined;
   const Detail = view?.Detail;
   const head = (
     <span class="flex items-center gap-1.5">
@@ -144,6 +154,11 @@ export const ToolCallCard = memo(function ToolCallCard({ p, live, owner }: { p: 
       <span class="max-w-1/2 shrink-0 truncate font-medium">{labelOf(p.name)}</span>
       <span class="min-w-0 flex-1 basis-0 truncate text-muted">{summary(p).slice(0, SUMMARY_MAX)}</span>
       <span class={cx('min-w-0 truncate', tone)}>{running ? <Shimmer>{status}</Shimmer> : status}</span>
+      {since !== undefined && (
+        <span class="fade-in shrink-0 text-muted tabular-nums">
+          <Elapsed since={since} />
+        </span>
+      )}
       {hasDetails && <Chevron open={open} />}
     </span>
   );

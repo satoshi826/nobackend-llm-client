@@ -8,14 +8,23 @@ import { catalogFile } from '../../../lib/db/catalog';
 import type { TaskRecord } from '../../../lib/db/schema';
 import { filesVersion } from '../../../state/stored';
 import { tasksOfCall } from '../../../state/tasks';
+import { runningLines } from '../state';
 import { parseShellDetails } from '../tools';
 import { SitesQuestion } from './Sites';
 import { t } from '../messages';
 
 export function ShellRun({ p, live }: { p: ToolPart; live: boolean }) {
   const d = parseShellDetails(p.uiDetails);
+  // Shown as its output will be, whose place it holds: each line on one, so that it grows only as lines come
+  const printed = live && p.state === 'input-available' && runningLines.value[p.toolCallId]?.printed;
   return (
     <>
+      {printed && (
+        <div class="fade-in border-t border-line px-3 py-2 text-xs">
+          <p class="text-muted">{t('shell.output')}</p>
+          <pre class="mt-1 max-h-60 overflow-hidden rounded-lg bg-sunken p-2 font-mono text-ellipsis text-ink">{printed}</pre>
+        </div>
+      )}
       {(d?.stdout || d?.stderr) && (
         <Disclosure class="border-t border-line px-3 py-2 text-xs" summary={t('shell.output')} defaultOpen>
           {/* Each scrolls within its own height, reached by the keyboard too */}

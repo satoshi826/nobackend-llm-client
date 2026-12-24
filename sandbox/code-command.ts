@@ -18,6 +18,8 @@ export interface CodeHost {
   record(s: CodeScript): void;
   /** Whether it may run: the user was shown it, or is not asked about code */
   mayRun(s: CodeScript): boolean;
+  /** Told each write a run makes, as it makes it */
+  printed(data: Uint8Array | string): void;
   /** Folders whose files the run gets in full first (the working folder's, /tmp); the rest as they fit */
   first: string[];
 }
@@ -180,12 +182,15 @@ class Kept {
 
 /**
  * What a run printed as it went (its worker sends each write as it makes it), for when the line is stopped before the
- * run's result comes: the worker may be busy in a loop then, so nothing can be asked of it
+ * run's result comes: the worker may be busy in a loop then, so nothing can be asked of it. host: told it as it comes
  */
-export function printedSoFar() {
+export function printedSoFar(host: CodeHost) {
   const kept = { stdout: new Kept(), stderr: new Kept() };
   return {
-    add: (stream: 'stdout' | 'stderr', data: Uint8Array | string) => kept[stream].add(typeof data === 'string' ? encoder.encode(data) : data),
+    add: (stream: 'stdout' | 'stderr', data: Uint8Array | string) => {
+      host.printed(data);
+      kept[stream].add(typeof data === 'string' ? encoder.encode(data) : data);
+    },
     /** Write it to the command's own streams, with a line where bytes were left out */
     async writeTo(ctx: CommandContext) {
       for (const [k, sink] of [[kept.stdout, ctx.stdout] as const, [kept.stderr, ctx.stderr] as const]) {

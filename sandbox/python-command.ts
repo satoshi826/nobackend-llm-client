@@ -83,7 +83,7 @@ async function runIt(ctx: CommandContext, host: PythonHost, a: Extract<PythonArg
 
 /** Runs a PyRun in a Python worker and gives the shell what it printed and changed; its exit code */
 export async function runInPython(ctx: CommandContext, host: PythonHost, run: PyRun): Promise<number> {
-  const printed = printedSoFar();
+  const printed = printedSoFar(host);
   const r = await inWorker(host, run, ctx.signal, printed.add);
   // Stopped (the line's time is up, or the user stopped it): what it printed until then
   if (r === undefined) {

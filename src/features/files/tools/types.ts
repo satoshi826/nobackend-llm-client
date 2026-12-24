@@ -162,6 +162,8 @@ export interface ShellOptions {
   curl: boolean;
   sees: boolean;
   signal?: AbortSignal;
+  /** The call it runs for, whose card shows how long it runs and what it printed last */
+  toolCallId?: string;
   /** The time limit the model asked for it (none: lib/sandbox/shell.ts limitOf) */
   limitMs?: number;
 }

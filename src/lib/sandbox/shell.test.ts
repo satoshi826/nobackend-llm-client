@@ -26,7 +26,7 @@ function tree(files: Record<string, string>): { entries: ShellEntry[]; contents:
 }
 
 /** Run a line as the sandbox does, in a worker of its own started from the bundled script (Node's, here) */
-async function run(line: string, files: Record<string, string>): Promise<ShellRun> {
+async function run(line: string, files: Record<string, string>, printed?: (last: string) => void): Promise<ShellRun> {
   const t = tree(files);
   const job: ShellJob = { line, cwd: '/user/w', env: { HOME: '/user/w' }, tty: false, tree: t.entries, scratch: ['/tmp'], missing: {}, limits: { stdout: 8000, stderr: 2000, buffer: 1 << 20 }, code: 'dry', languages: ['javascript', 'python'], curl: true, sees: false };
   // What a browser worker has: onmessage and postMessage on its global
@@ -34,7 +34,7 @@ async function run(line: string, files: Record<string, string>): Promise<ShellRu
   try {
     const shellTree = new Tree(t.entries);
     const ch = new MessageChannel();
-    const served = serveReads(ch.port1, shellTree, async (e) => t.contents.get(e.id)!);
+    const served = serveReads(ch.port1, shellTree, async (e) => t.contents.get(e.id)!, { printed });
     // Node's MessageChannel is the browser's, typed apart from its own: its port is Node's
     const port = ch.port2;
     assert(port instanceof NodeMessagePort);
@@ -61,6 +61,12 @@ describe('the shell in the sandbox', () => {
       { op: 'copy', id: '+2', parent: '+1', name: 'c.md', path: '/user/w/done/c.md', of: 'id:/user/w/b.md' },
       { op: 'remove', id: 'id:/user/w/d/old.md', path: '/user/w/d/old.md' }
     ]);
+  });
+
+  it('tells what the line printed last while it runs', async () => {
+    const told: string[] = [];
+    await run('seq 1 9; sleep 1', {}, (last) => told.push(last));
+    expect(told).toEqual(['5\n6\n7\n8\n9']);
   });
 
   it(`refuses to give more than ${MAX_READ_FILES} files to one line`, async () => {

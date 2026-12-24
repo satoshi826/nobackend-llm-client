@@ -19,7 +19,7 @@ function pipeline(...texts: string[]) {
   return { ctx, said };
 }
 const script: CodeScript = { argv: ['node', 'x.js'], kind: 'file', path: '/x.js' };
-const host = (shown: string): CodeHost => ({ mode: 'run', record: () => {}, mayRun: (s) => codeKey(s) === codeKey({ ...script, text: shown }), first: [] });
+const host = (shown: string): CodeHost => ({ mode: 'run', record: () => {}, mayRun: (s) => codeKey(s) === codeKey({ ...script, text: shown }), printed: () => {}, first: [] });
 
 describe('toRun', () => {
   it('gives the run the bytes it checked, though the file changes meanwhile', async () => {

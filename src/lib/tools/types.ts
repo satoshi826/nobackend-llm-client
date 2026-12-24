@@ -73,7 +73,7 @@ export interface Tool<I = unknown, P = unknown> {
    * Before the user is asked: what the call will do, for its approval card (a file's new text beside its current one),
    * from what prepare cannot read; throws why it can only fail, and then the user is not asked
    */
-  plan?(input: I, signal?: AbortSignal): Promise<P>;
+  plan?(input: I, ctx?: Pick<ToolContext, 'signal' | 'toolCallId'>): Promise<P>;
   /**
    * For a tool whose changes are known only once it has run where it changes nothing (bash): its plan is made for every
    * call, also one it may make without asking, and the user is asked when this says so of the plan: every time, but as

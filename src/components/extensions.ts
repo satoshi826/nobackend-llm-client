@@ -121,6 +121,8 @@ export interface ToolView {
   doneStatus?(p: ToolPart): string | undefined;
   /** Status text while the running call waits for the user (a question it asked on its card); undefined: it does not */
   waitingStatus?(p: ToolPart): string | undefined;
+  /** When a running call that takes long began (Date.now()): its card then shows how long ago; undefined: it does not */
+  since?(p: ToolPart): number | undefined;
   /** Extra content under the card header (shown in every state; it decides itself) */
   Detail?: ComponentType<{ p: ToolPart; live: boolean; owner?: { conversationId: string; messageId: string } }>;
   /** Approval card: the input field the user may edit before running (e.g. the search query) */

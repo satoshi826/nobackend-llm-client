@@ -2,7 +2,7 @@
 // (sandbox/shell-host.ts), gives it a file's content when a command reads it, and gives back what the line printed and
 // what it changed, checked: every change names a node of the tree or one made before it, and its paths are worked out
 // here from the tree, not taken from the sandbox. Nothing is changed here: the caller checks and makes the changes.
-import { isErrno, MAX_READ_BYTES, MAX_READ_FILES, parseVideoJob, parseWireChange, parseWorkerAsk, WRITE_MAX, type Gap, type PyodideAnswer, type CodeScript, type GltfAnswer, type ReadAnswer, type RenderAnswer, type Shots, type Drawn, type SqliteAnswer, type ShellEntry, type ShellJob, type VideoJob, type WireChange } from '../../../sandbox/shell-protocol';
+import { isErrno, MAX_READ_BYTES, MAX_READ_FILES, parseFromWorker, parseVideoJob, parseWireChange, WRITE_MAX, type Gap, type PyodideAnswer, type CodeScript, type GltfAnswer, type ReadAnswer, type RenderAnswer, type Shots, type Drawn, type SqliteAnswer, type ShellEntry, type ShellJob, type VideoJob, type WireChange } from '../../../sandbox/shell-protocol';
 import { cleanHosts, dropSpares, RUN_TIMEOUT_MS, sandboxJob, stoppedOf, type SandboxReach, type Stopped } from './client';
 import { pyodideFiles } from './python';
 import { sqliteFiles } from './sqlite';
@@ -78,12 +78,13 @@ function workerSource(): Promise<string> {
 /**
  * Run a command line in the sandbox, on job.tree. read gives the content of one of its files (throwing an error with
  * an Errno `code` when it cannot: ENOENT, EACCES …), asked as a command first reads the file. A line whose code runs
- * (job.code 'run') runs on the sandbox page of `reach`; limitMs: the time limit asked for it (limitOf); conversationId:
- * the conversation it runs for, with which the requests its code makes that are fetched again are logged
+ * (job.code 'run') runs on the sandbox page of `reach`; limitMs: the time limit asked for it (limitOf); printed: told
+ * the last lines it printed, as it runs; conversationId: the conversation it runs for, with which the requests its code
+ * makes that are fetched again are logged
  */
 export async function runShell(
   job: ShellJob,
-  { read, signal, reach, conversationId, limitMs: asked }: { read(entry: ShellEntry): Promise<Uint8Array>; signal?: AbortSignal; reach?: SandboxReach; conversationId?: string; limitMs?: number }
+  { read, printed, signal, reach, conversationId, limitMs: asked }: { read(entry: ShellEntry): Promise<Uint8Array>; printed?(last: string): void; signal?: AbortSignal; reach?: SandboxReach; conversationId?: string; limitMs?: number }
 ): Promise<ShellRun> {
   const tree = new Tree(job.tree);
   const ch = new MessageChannel();
@@ -91,7 +92,7 @@ export async function runShell(
   // What render draws has the line's time, and stops with the line
   const ends = Date.now() + limitMs;
   const over = new AbortController();
-  const served = serveReads(ch.port1, tree, read, { pyodide: job.code === 'run' ? pyodideFiles : undefined, sqlite: sqliteFiles, gltf: gltfEngine, render: (shots) => drawShots(shots, ends, over.signal) });
+  const served = serveReads(ch.port1, tree, read, { pyodide: job.code === 'run' ? pyodideFiles : undefined, sqlite: sqliteFiles, gltf: gltfEngine, render: (shots) => drawShots(shots, ends, over.signal), printed });
   if (job.code === 'run') dropSpares(reach ?? 'none');
   try {
     const r = await sandboxJob({ type: 'shell', source: await workerSource(), job: { ...job, limitMs } }, { signal, transfer: [ch.port2], timeoutMs: limitMs, reach: job.code === 'run' ? reach : 'none', conversationId }, (d) => cleanResult(d, tree));
@@ -109,21 +110,22 @@ const drawShots = (shots: Shots, ends: number, over: AbortSignal) => import('./v
 
 /**
  * Answer the worker's reads of the tree's files, within MAX_READ_FILES and MAX_READ_BYTES, and its asking for
- * Pyodide's files, SQLite's and gltf-transform's module with `files`' (none: they are not for this line); returns the
- * ids served
+ * Pyodide's files, SQLite's and gltf-transform's module with `files`' (none: they are not for this line), and pass on
+ * what it says the line printed so far; returns the ids served
  */
 export function serveReads(
   port: MessagePort,
   tree: Tree,
   read: (entry: ShellEntry) => Promise<Uint8Array>,
-  files: { pyodide?: typeof pyodideFiles; sqlite?: typeof sqliteFiles; gltf?: typeof gltfEngine; render?: (shots: Shots) => Promise<Drawn[]> } = {}
+  files: { pyodide?: typeof pyodideFiles; sqlite?: typeof sqliteFiles; gltf?: typeof gltfEngine; render?: (shots: Shots) => Promise<Drawn[]>; printed?: (last: string) => void } = {}
 ): Set<string> {
   const served = new Set<string>();
   let bytes = 0;
   const tooMuch = `more than ${MAX_READ_FILES} files or ${MAX_READ_BYTES / 1024 / 1024} MB read by one command line`;
   port.onmessage = async (e) => {
-    const d = parseWorkerAsk(e.data);
+    const d = parseFromWorker(e.data);
     if (!d) return;
+    if ('printed' in d) return files.printed?.(d.printed);
     const n = d.n;
     const failed = (err: unknown) => ({ n, error: messageOf(err) });
     if ('pyodide' in d) {

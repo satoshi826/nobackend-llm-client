@@ -42,7 +42,12 @@ const server = http.createServer(async (req, res) => {
   if (!url.pathname.startsWith('/local-nocors/')) cors(req, res);
   if (req.method === 'OPTIONS') return res.writeHead(204).end();
   const path = url.pathname.replace(/^\/api\/v1/, '');
-  return route(url, path)(req, res, url, path);
+  try {
+    await route(url, path)(req, res, url, path);
+  } catch (e) {
+    // The page went while its request was still being sent: no one waits for the answer
+    if (e?.code !== 'ECONNRESET') throw e;
+  }
 });
 
 server.listen(port, () => console.log(`mock providers listening on http://localhost:${port} (Venice: /api/v1)`));

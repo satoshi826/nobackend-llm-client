@@ -320,7 +320,9 @@ export const pythonPackages: Flow = {
 
 export const pythonStop: Flow = {
   name: 'python-stop',
-  label: 'a run stopped by the user gives what it printed until then and changes nothing, in python3 and in node; one that hangs is stopped at its time limit',
+  label: 'a run stopped by the user gives what it printed until then and changes nothing, in python3 and in node; one that hangs is stopped at its time limit, a script where it is',
+  // A script's URL that stops loading tells python3 that the time is nearly up, and WebKit logs that
+  expected: ['Not allowed to load local resource: blob:null/', 'Cannot load blob:null/'],
   sandboxReach: [new URL(PYODIDE_CDN).origin],
   async run({ page, url }) {
     let running = 0;
@@ -348,6 +350,9 @@ export const pythonStop: Flow = {
     // One that would never end is stopped at the limit it was given
     await send(page, `#call bash ${JSON.stringify({ command: `node -e "console.log('hung'); for (;;);"`, timeout: 2 })}`);
     await latest(page).getByText(/hung\s*\[Stopped after 2 s, its time limit/).first().waitFor({ timeout: 30_000 });
+    // Python says where it was, shortly before that
+    await send(page, `#call bash ${JSON.stringify({ command: "python3 -c '\nprint(6 * 7)\nwhile True: pass\n'", timeout: 4 })}`);
+    await latest(page).getByText(/42\s*Traceback[\s\S]*line 3, in <module>\s*KeyboardInterrupt/).first().waitFor({ timeout: 30_000 });
   }
 };
 

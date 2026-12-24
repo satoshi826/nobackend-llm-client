@@ -26,6 +26,7 @@ function busyPage(): PageLink {
   return {
     post(m, transfer) {
       if ('nodeStart' in m) return news({ nodeOut: m.nodeStart.n, stream: 'stdout', text: 'node began\n' });
+      if ('hold' in m && m.hold) return news({ left: { ms: 60_000, url: 'blob:near' } });
       if (!('pythonStart' in m)) return;
       const port = transfer?.[0];
       if (!(port instanceof MessagePort)) throw new Error('no port');
@@ -34,6 +35,7 @@ function busyPage(): PageLink {
         port.postMessage({ running: true });
         port.postMessage({ out: { stream: 'stdout', bytes: new TextEncoder().encode('python began\n') } });
         port.postMessage({ out: { stream: 'stderr', bytes: new TextEncoder().encode('a warning\n') } });
+        port.postMessage({ doing: 'bpy.ops.object.convert()' });
       };
     },
     onNews(f) {
@@ -46,7 +48,7 @@ describe('a line stopped while its code runs', () => {
   it('ends with what the line and its code printed until then, and exit status 143', async () => {
     const cases: [string, string, string][] = [
       ['echo first; node -e "for (;;) {}"; echo never', 'first\nnode began\n', ''],
-      ['echo first; python3 -c "while True: pass"; echo never', 'first\npython began\n', 'a warning\n']
+      ['echo first; python3 -c "while True: pass"; echo never', 'first\npython began\n', 'a warning\npython3: stopped in bpy.ops.object.convert()\n']
     ];
     for (const [line, stdout, stderr] of cases) {
       const stop = new AbortController();

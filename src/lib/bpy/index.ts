@@ -2,6 +2,7 @@
 // Pyodide; installBpy puts the Python modules in its filesystem and the core where they reach it (_bpy_core)
 import { Session } from './api';
 import type { MakeArray, SharedArray } from './columns';
+import { setTell } from './doing';
 import type { Forget } from './loans';
 import { isManifoldLib, setManifold, type ManifoldLib } from './mod-boolean';
 import { setZlib, type ZlibHost } from './png';
@@ -84,12 +85,15 @@ export interface BpyParts {
   manifold?: ManifoldLib;
   /** The letters of text objects (src/lib/sandbox/bpy-letters.json) */
   font?: string;
+  /** Told what the core begins that may take long, and what it is back at after it: nothing can stop it within */
+  doing?: (what: string | undefined) => void;
 }
 
 /** Installs the modules and a fresh session (Blender's startup scene); returns the session */
-export function installBpy(py: PyodideLike, { manifold, font }: BpyParts): Session {
+export function installBpy(py: PyodideLike, { manifold, font, doing }: BpyParts): Session {
   if (manifold) setManifold(manifold);
   setFont(font);
+  setTell(doing);
   setZlib(py);
   const session = new Session();
   py.registerJsModule('_bpy_core', {

@@ -37,6 +37,12 @@ export const runForStrings = (py: PyodideAPI, code: string, globals: PyProxy): P
 /** A Python function of one string that gives a number, by its name among the globals */
 export const globalFunction = (py: PyodideAPI, name: string): ((arg: string) => number) & { destroy(): void } => py.globals.get(name);
 
+/**
+ * Has Python ask `signal` every few dozen steps of a script which signal it is sent, 0 for none (SIGINT raises
+ * KeyboardInterrupt where the script is). Pyodide reads it from an array, meant to be shared with another thread
+ */
+export const askForSignal = (py: PyodideAPI, signal: () => number): void => py.setInterruptBuffer(new Proxy(new Uint8Array(1), { get: (_, i) => (i === '0' ? signal() : undefined), set: () => true }));
+
 /** Pyodide's loader and its WebAssembly module's factory, imported from their files' addresses */
 export async function importPyodide(mjs: string, asm: string): Promise<{ loadPyodide: typeof LoadPyodide; createPyodideModule: NonNullable<NonNullable<Parameters<typeof LoadPyodide>[0]>['createPyodideModule']> }> {
   const { loadPyodide } = await import(/* @vite-ignore */ mjs);

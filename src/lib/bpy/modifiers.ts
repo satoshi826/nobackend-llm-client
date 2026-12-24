@@ -5,6 +5,7 @@
 import { carry } from './carry';
 import RNA from './modifier-rna.json';
 import { MeshData } from './mesh';
+import { doing } from './doing';
 import { det3, invert, mul } from './math';
 import { BpyError, Mesh as MeshID, numbered, unsupported, type Material, type Mesh, type Modifier, type Obj } from './scene';
 import { isBlenderModifier } from './rna';
@@ -162,7 +163,9 @@ export function materialSlots(o: Obj, me: MeshData): (Material | null)[] {
 }
 
 /** One modifier applied to a mesh */
-export function applyModifier(data: MeshData, mod: Modifier, o: Obj, ctx: EvalContext): MeshData {
+export const applyModifier = (data: MeshData, mod: Modifier, o: Obj, ctx: EvalContext): MeshData => doing(`the modifier "${mod.name}" of "${o.name}"`, () => modified(data, mod, o, ctx));
+
+function modified(data: MeshData, mod: Modifier, o: Obj, ctx: EvalContext): MeshData {
   const t = MODIFIERS.get(mod.type);
   if (!t) return data;
   const refuse = (what: string, then: string) => unsupported(`The ${MODIFIER_NAMES[mod.type]} modifier on a mesh with ${what}`, `Apply the modifier first (bpy.ops.object.modifier_apply), then ${then}.`);

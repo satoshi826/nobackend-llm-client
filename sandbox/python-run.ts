@@ -25,6 +25,21 @@ export interface PyRun {
   roots: string[];
   /** Bytes of stdout and of stderr kept, each (the rest is dropped) */
   max: number;
+  /** When it is interrupted, the line's time being nearly up (none: never) */
+  left?: UntilNear;
+}
+
+/**
+ * How long until a line's time is nearly up: this many ms at the earliest, as what does not count is known only to the
+ * sandbox page, and from then on when `url`, an empty script, no longer loads
+ */
+export interface UntilNear {
+  ms: number;
+  url: string;
+}
+
+export function parseUntilNear(v: unknown): UntilNear | undefined {
+  return isRecord(v) && typeof v.ms === 'number' && typeof v.url === 'string' ? { ms: v.ms, url: v.url } : undefined;
 }
 
 export interface PyResult {
@@ -51,17 +66,19 @@ function parseRuns(v: unknown): Pick<PyRun, 'runs'> | undefined {
 export function parsePyRun(v: unknown): PyRun | undefined {
   if (!isRecord(v)) return undefined;
   const main = parseMain(v.main);
-  const { runs, argv, cwd, env, isolated, stdin, files, dirs, roots, max } = v;
+  const { runs, argv, cwd, env, isolated, stdin, files, dirs, roots, max, left } = v;
   if (!main || !isStrings(argv) || typeof cwd !== 'string' || !isStringMap(env) || typeof isolated !== 'boolean' || !(stdin instanceof Uint8Array)) return undefined;
   const own = runs === undefined ? {} : parseRuns(runs);
   if (!own) return undefined;
   if (!isRecord(files) || !isStrings(dirs) || !isStrings(roots) || typeof max !== 'number') return undefined;
+  const near = parseUntilNear(left);
+  if (left !== undefined && !near) return undefined;
   const given: Record<string, Uint8Array> = {};
   for (const [path, d] of Object.entries(files)) {
     if (!(d instanceof Uint8Array)) return undefined;
     given[path] = d;
   }
-  return { main, ...own, argv, cwd, env, isolated, stdin, files: given, dirs, roots, max };
+  return { main, ...own, argv, cwd, env, isolated, stdin, files: given, dirs, roots, max, ...(near && { left: near }) };
 }
 
 /** A result as the shell's python3 takes it from the Python worker, or undefined when it is not exactly one */

@@ -15,7 +15,7 @@ import { parsePyRun, type PyRun } from './python-run';
 import { PYODIDE_CDN, PYODIDE_VERSION, PYTHON_VERSION } from './shell-protocol';
 import { driver } from './blender-command';
 import { runJob, type PageLink } from './shell-host';
-import type { ShellEntry } from './shell-protocol';
+import type { PageNews, ShellEntry } from './shell-protocol';
 
 const LOCK_TEXT = readFileSync('node_modules/pyodide/pyodide-lock.json', 'utf8');
 const LOCK = parseLock(LOCK_TEXT);
@@ -26,14 +26,14 @@ const dec = (b: Uint8Array) => new TextDecoder().decode(b);
  * A run in /user/w with these files there, in a Pyodide started for it: with `shipped`, the Python packages the app
  * ships load (from their wheels on disk) and nothing else does
  */
-async function run(main: PyRun['main'], o: { files?: Record<string, string>; argv?: string[]; stdin?: string; asked?: string[][]; shipped?: boolean; web?: boolean } = {}) {
+async function run(main: PyRun['main'], o: { files?: Record<string, string>; argv?: string[]; stdin?: string; asked?: string[][]; shipped?: boolean; web?: boolean; left?: { ms: number; loads(): boolean } } = {}) {
   const lockText = o.shipped ? (await pythonWheels(), withPythonPackages(LOCK_TEXT, `${resolve(PYTHON_PACKAGES_DIR)}/`)) : LOCK_TEXT;
   const lock = parseLock(lockText);
   const py = await freshPython(o.shipped ? lockText : undefined);
   const files = Object.fromEntries(Object.entries(o.files ?? {}).map(([n, s]) => [`/user/w/${n}`, enc(s)]));
   const r = await runPython(
     py,
-    { main, argv: o.argv ?? ['-c'], cwd: '/user/w', env: { HOME: '/home/pyodide' }, isolated: false, stdin: enc(o.stdin ?? ''), files, dirs: ['/user', '/user/w'], roots: ['/user'], max: 1 << 20 },
+    { main, argv: o.argv ?? ['-c'], cwd: '/user/w', env: { HOME: '/home/pyodide' }, isolated: false, stdin: enc(o.stdin ?? ''), files, dirs: ['/user', '/user/w'], roots: ['/user'], max: 1 << 20, ...(o.left && { left: { ms: o.left.ms, url: 'blob:near' } }) },
     lock,
     async (names) => {
       o.asked?.push(names);
@@ -41,7 +41,9 @@ async function run(main: PyRun['main'], o: { files?: Record<string, string>; arg
       return names.length ? `python3: ${names.join(', ')} cannot be loaded in this test` : undefined;
     },
     undefined,
-    o.web
+    o.web,
+    undefined,
+    o.left?.loads
   );
   return { ...r, out: dec(r.stdout), err: dec(r.stderr) };
 }
@@ -61,6 +63,21 @@ describe('runPython', () => {
     const r = await run(code('def f():\n    return 1 / 0\nf()'));
     expect(r.code).toBe(1);
     expect(r.err).toBe('Traceback (most recent call last):\n  File "<string>", line 3, in <module>\n  File "<string>", line 2, in f\nZeroDivisionError: division by zero\n');
+  });
+
+  it("interrupts a script shortly before the line's time is up, where it is, and keeps what it did", async () => {
+    const r = await run(code('open("a.txt", "w").write("a")\ndef f():\n    while True:\n        try:\n            sum(range(100))\n        except Exception:\n            pass\nprint("on")\nf()'), { left: { ms: 200, loads: () => false } });
+    expect(r).toMatchObject({ code: 124, out: 'on\n', edits: [{ op: 'write', path: '/user/w/a.txt' }] });
+    expect(r.err).toMatch(/^Traceback \(most recent call last\):\n {2}File "<string>", line 9, in <module>\n {2}File "<string>", line [4-7], in f\nKeyboardInterrupt\npython3: the line's time is nearly up, so the script was interrupted there; what it printed and changed until then is kept\n$/);
+    expect(await run(code('print("in time")'), { left: { ms: 60_000, loads: () => false } })).toMatchObject({ code: 0, out: 'in time\n', err: '' });
+  });
+
+  it("goes by the page's count of the time, not the worker's clock: a script goes on after its app was suspended", async () => {
+    let asked = 0;
+    const loop = 'import time\nend = time.monotonic() + 0.7\nwhile time.monotonic() < end: pass\nprint("done")';
+    expect(await run(code(loop), { left: { ms: 0, loads: () => !!++asked } })).toMatchObject({ code: 0, out: 'done\n', err: '' });
+    expect(asked).toBeGreaterThan(1);
+    expect(asked).toBeLessThan(5);
   });
 
   it('runs a file as __main__, its folder on sys.path, and gives back what it changed', async () => {
@@ -234,8 +251,10 @@ describe('bpy in python3 and blender', () => {
       ch.port1.postMessage({ n: e.data.n, ...(e.data.id ? { data: enc(files[e.data.id] ?? '') } : { pyodide: { worker: '', mjs: new Blob(), asm: new Blob(), wasm: new Blob(), stdlib: new Blob(), lock: '{}' } }) });
     };
     const asked: string[][] = [];
+    let news: (m: PageNews) => void = () => {};
     const page: PageLink = {
       post(m, transfer) {
+        if ('hold' in m && m.hold) news({ left: { ms: 60_000, url: 'blob:near' } });
         const port = transfer?.[0];
         if (!('pythonStart' in m) || !(port instanceof MessagePort)) return;
         port.onmessage = async (e: MessageEvent<{ run: unknown }>) => {
@@ -245,7 +264,9 @@ describe('bpy in python3 and blender', () => {
           port.postMessage({ result });
         };
       },
-      onNews() {}
+      onNews(f) {
+        news = f;
+      }
     };
     const job = { cwd: '/user/w', env: {}, tty: true, tree: [at('/'), at('/user'), at('/user/w'), at('/user/w/make'), ...Object.entries(files).map(([path, text]) => at(path, text))], scratch: [], missing: {}, limits: { stdout: 8000, stderr: 2000, buffer: 1 << 20 }, code: 'run' as const, languages: ['python' as const], curl: false, sees: false };
     await runJob({ ...job, line: 'blender -b --python make/x.py --python-expr "import pandas"' }, ch.port2, page);

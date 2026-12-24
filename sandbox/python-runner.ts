@@ -6,7 +6,7 @@
 import type { PyodideAPI } from 'pyodide';
 import type { PyResult, PyRun } from './python-run';
 import { runDiff } from './run-diff';
-import { findImports, fsOf, globalFunction, runForStrings, toPyDict, type PyFs } from './pyodide';
+import { askForSignal, findImports, fsOf, globalFunction, runForStrings, toPyDict, type PyFs } from './pyodide';
 import { isRecord, isStrings } from '../src/lib/parse';
 import { BPY_FILES, PY_ENV, PYODIDE_FILES } from './shell-protocol';
 import { BPY_PATH, installBpy, isManifoldLib, type BpyParts, type ManifoldLib } from '../src/lib/bpy/index';
@@ -95,6 +95,12 @@ function capture(max: number, out?: (b: Uint8Array) => void) {
   };
 }
 
+/** How often it is asked whether the line's time is nearly up, once it may be, in ms */
+const ASK_MS = 250;
+const SIGINT = 2;
+/** The exit code of a script interrupted so, as timeout's */
+const TIMED_OUT = 124;
+
 const parentOf = (path: string) => path.slice(0, path.lastIndexOf('/')) || '/';
 /** A module's top-level package: the name up to its first dot */
 function topOf(module: string): string {
@@ -102,6 +108,7 @@ function topOf(module: string): string {
   return dot < 0 ? module : module.slice(0, dot);
 }
 const dec = new TextDecoder();
+const enc = new TextEncoder();
 
 /**
  * The Python source a run starts with, what that runs in its turn, and the modules of their folders they import (and
@@ -273,8 +280,8 @@ export async function bpyPartsFrom(file: (name: string) => Promise<Blob | undefi
   return { manifold: mjs && wasm && (await loadManifold({ mjs, wasm })), font: await letters?.text() };
 }
 
-/** bpyParts: what bpy uses, asked for only when the code imports bpy */
-export async function runPython(py: PyodideAPI, run: PyRun, lock: Lock, packages: LoadPackages, out?: (stream: 'stdout' | 'stderr', b: Uint8Array) => void, web = false, bpyParts?: () => Promise<BpyParts>): Promise<PyResult> {
+/** bpyParts: what bpy uses, asked for only when the code imports bpy; loads: whether a script's URL still does (UntilNear) */
+export async function runPython(py: PyodideAPI, run: PyRun, lock: Lock, packages: LoadPackages, out?: (stream: 'stdout' | 'stderr', b: Uint8Array) => void, web = false, bpyParts?: () => Promise<BpyParts>, loads: (url: string) => boolean = () => false): Promise<PyResult> {
   const FS = fsOf(py);
   for (const d of [...run.dirs].sort()) FS.mkdirTree(d);
   for (const [path, data] of Object.entries(run.files)) {
@@ -300,7 +307,19 @@ export async function runPython(py: PyodideAPI, run: PyRun, lock: Lock, packages
   const imports = importsOf(py, run);
   const patch = web && imports.some((i) => URLLIB_USERS.has(i));
   const fail = await packages([...packagesFor(lock, imports), ...(patch ? ['pyodide-http'] : [])].filter((n) => !(n in py.loadedPackages)));
-  if (fail !== undefined) return { code: 1, stdout: new Uint8Array(), stderr: new TextEncoder().encode(`${fail}\n`), edits: [] };
+  if (fail !== undefined) return { code: 1, stdout: new Uint8Array(), stderr: enc.encode(`${fail}\n`), edits: [] };
+  let interrupted = false;
+  const { left } = run;
+  if (left) {
+    let next = performance.now() + left.ms;
+    askForSignal(py, () => {
+      // Once: what the script does then to end (finally, except) goes on
+      if (interrupted || performance.now() < next) return 0;
+      next = performance.now() + ASK_MS;
+      interrupted = !loads(left.url);
+      return interrupted ? SIGINT : 0;
+    });
+  }
   if (patch) py.runPython('import pyodide_http\npyodide_http.patch_urllib()');
   // bpy, bmesh and mathutils (src/lib/bpy) when the code imports them: a fresh session, Blender's startup scene
   if (imports.some((i) => BPY_MODULES.has(i))) {
@@ -313,7 +332,8 @@ export async function runPython(py: PyodideAPI, run: PyRun, lock: Lock, packages
   const path0 = run.main.kind === 'file' ? parentOf(run.main.path) : run.main.kind === 'module' ? run.cwd : '';
   const code = runner(JSON.stringify({ ...run.main, filename, argv: run.argv, env: run.env, isolated: run.isolated, path0 }));
   runner.destroy();
-  return { code, stdout: stdout.bytes(), stderr: stderr.bytes(), edits: runDiff({ files: new Map(Object.entries(run.files)), dirs: new Set(run.dirs) }, walk(FS, run.roots)) };
+  if (interrupted) stderr.write(enc.encode("python3: the line's time is nearly up, so the script was interrupted there; what it printed and changed until then is kept\n"));
+  return { code: interrupted ? TIMED_OUT : code, stdout: stdout.bytes(), stderr: stderr.bytes(), edits: runDiff({ files: new Map(Object.entries(run.files)), dirs: new Set(run.dirs) }, walk(FS, run.roots)) };
 }
 
 /** The files and folders under these folders of Pyodide's filesystem (links not followed) */

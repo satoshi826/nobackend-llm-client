@@ -1,11 +1,10 @@
 // A mesh as Blender keeps one: vertices, edges, and faces (polygons) as runs of corners (loops), with the face
 // attributes the survey's scripts touch (sharp_face, material_index) and UV maps on the corners
 import type { ColorAttribute } from './colors';
-import { add, at, cornerWeight, f32, f32v, normalize, normalMatrix, polygonCenter, polygonNormal, sub, transformDir, transformPoint, type Mat4, type Vec3 } from './math';
+import { add, at, cornerWeight, f32, f32v, normalize, normalMatrix, newell, polygonCenter, polygonNormal, sub, transformDir, transformPoint, unit32, type Mat4, type Vec3 } from './math';
 import type { Material } from './scene';
 
 const dot32 = (a: Vec3, b: Vec3): number => f32(f32(f32(a[0] * b[0]) + f32(a[1] * b[1])) + f32(a[2] * b[2]));
-const cross32 = (a: Vec3, b: Vec3): Vec3 => f32v([f32(a[1] * b[2]) - f32(a[2] * b[1]), f32(a[2] * b[0]) - f32(a[0] * b[2]), f32(a[0] * b[1]) - f32(a[1] * b[0])]);
 /** The angle between two unit vectors, by the length of what is between them */
 const angle32 = (a: Vec3, b: Vec3): number => {
   const apart = (d: Vec3): number => f32(2 * f32(Math.asin(Math.min(1, f32(f32(Math.sqrt(dot32(d, d))) / 2)))));
@@ -167,6 +166,13 @@ export class MeshData {
   faceNormal(f: number): Vec3 {
     return polygonNormal(this.facePoints(f));
   }
+  /** The faces' normals that shading goes by: Newell's sum for every face, up for one without area */
+  faceNormals(): Vec3[] {
+    return Array.from({ length: this.faceCount }, (_, f): Vec3 => {
+      const n = unit32(newell(this.facePoints(f)));
+      return n.some(Boolean) ? n : [0, 0, 1];
+    });
+  }
   faceCenter(f: number): Vec3 {
     return polygonCenter(this.facePoints(f));
   }
@@ -183,21 +189,16 @@ export class MeshData {
 
   /** Each vertex's normal: its faces' normals weighted by their corners' angles */
   vertexNormals(): Vec3[] {
-    const sum: Vec3[] = Array.from({ length: this.vertCount }, () => [0, 0, 0]);
-    for (let f = 0; f < this.faceCount; f++) {
-      const n = this.faceNormal(f);
+    const sum: (Vec3 | undefined)[] = Array.from({ length: this.vertCount }, () => undefined);
+    for (const [f, n] of this.faceNormals().entries()) {
       const vs = this.faceVerts(f);
       vs.forEach((v, i) => {
         const w = this.cornerWeight(f, i);
-        const s = sum[v];
-        if (s) sum[v] = add(s, [n[0] * w, n[1] * w, n[2] * w]);
+        sum[v] = add(sum[v] ?? [0, 0, 0], [n[0] * w, n[1] * w, n[2] * w]);
       });
     }
-    return sum.map((s, v) => {
-      const n = normalize(s);
-      // A vertex with no face takes its position's direction, as Blender does
-      return n[0] === 0 && n[1] === 0 && n[2] === 0 ? normalize(this.vert(v)) : n;
-    });
+    // A vertex with no face takes its position's direction, as Blender does
+    return sum.map((s, v) => normalize(s ?? this.vert(v)));
   }
 
   /**
@@ -207,9 +208,7 @@ export class MeshData {
    */
   cornerNormals(): Vec3[] {
     if (this.customNormals.length === this.loopCount * 3 && this.loopCount) return Array.from({ length: this.loopCount }, (_, l): Vec3 => [at(this.customNormals, l * 3), at(this.customNormals, l * 3 + 1), at(this.customNormals, l * 3 + 2)]);
-    const faceN = Array.from({ length: this.faceCount }, (_, f) => this.faceNormal(f));
-    // A face without area faces up
-    const flat = (f: number): Vec3 => (faceN[f]?.some(Boolean) ? faceN[f] : [0, 0, 1]);
+    const faceN = this.faceNormals();
     const out: Vec3[] = Array.from({ length: this.loopCount }, (): Vec3 => [0, 0, 1]);
     const anySharp = this.sharpFace.some(Boolean) || this.sharpEdge.some(Boolean);
     if (!anySharp) {
@@ -270,7 +269,7 @@ export class MeshData {
     }
     for (let f = 0; f < this.faceCount; f++) {
       const s = at(this.loopStart, f);
-      for (let l = s; l < s + at(this.loopTotal, f); l++) out[l] = this.sharpFace[f] ? flat(f) : normalize(sums.get(find(l)) ?? [0, 0, 1]);
+      for (let l = s; l < s + at(this.loopTotal, f); l++) out[l] = this.sharpFace[f] ? (faceN[f] ?? [0, 0, 1]) : normalize(sums.get(find(l)) ?? [0, 0, 1]);
     }
     return out;
   }
@@ -285,7 +284,7 @@ export class MeshData {
     this.sharpEdge = before.map((x) => keep && x);
     if (angle <= 0 || angle >= f32(Math.PI)) return;
     const limit = f32(Math.cos(angle));
-    const normals = this.faceNormals32();
+    const normals = this.faceNormals();
     this.facesByEdge().forEach(([f, g], e) => {
       if (f !== undefined && g !== undefined && dot32(normals[f] ?? [0, 0, 0], normals[g] ?? [0, 0, 0]) < limit) this.sharpEdge[e] = true;
     });
@@ -293,7 +292,7 @@ export class MeshData {
 
   /** What Blender's Smooth by Angle modifier makes of the shading: sharp are the edges past the angle, those marked sharp and those of flat faces */
   smoothByAngle(angle: number): void {
-    const normals = this.faceNormals32();
+    const normals = this.faceNormals();
     this.facesByEdge().forEach((faces, e) => {
       const [f, g] = faces;
       if (faces.some((x) => this.sharpFace[x] === true) || (faces.length === 2 && angle32(normals[f ?? 0] ?? [0, 0, 0], normals[g ?? 0] ?? [0, 0, 0]) > angle)) this.sharpEdge[e] = true;
@@ -310,21 +309,6 @@ export class MeshData {
       vs.forEach((a, i) => found.get(edgeKey(a, at(vs, (i + 1) % vs.length)))?.push(f));
     }
     return Array.from({ length: this.edges.length / 2 }, (_, e) => found.get(edgeKey(at(this.edges, e * 2), at(this.edges, e * 2 + 1))) ?? []);
-  }
-
-  /**
-   * The faces' normals worked out in 32 bits throughout, as in Blender: whether the faces of a cylinder with 12 sides
-   * meet at more than 30 degrees comes down to the rounding
-   */
-  private faceNormals32(): Vec3[] {
-    return Array.from({ length: this.faceCount }, (_, f): Vec3 => {
-      const vs = this.faceVerts(f);
-      const [a, b, c, d] = vs.map((v) => this.vert(v));
-      if (vs.length > 4 || !a || !b || !c) return f32v(this.faceNormal(f));
-      const n = d ? cross32(f32v(sub(a, c)), f32v(sub(b, d))) : cross32(f32v(sub(a, b)), f32v(sub(b, c)));
-      const by = f32(1 / f32(Math.sqrt(dot32(n, n))));
-      return Number.isFinite(by) ? f32v([n[0] * by, n[1] * by, n[2] * by]) : [0, 0, 0];
-    });
   }
 
   /** Mesh.transform(matrix): every vertex moved by the matrix */

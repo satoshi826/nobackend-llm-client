@@ -21,6 +21,7 @@ import { ASSIGN, decimal, isRecord, pointer, refOf, str, type Ref } from './valu
 const READS = new Set(['evaluated_get', 'Object.to_mesh', 'to_mesh_clear', 'ray_cast', 'free', 'select_get', 'hide_get', 'visible_get', 'calc_loop_triangles', 'calc_volume', 'calc_area', 'calc_length', 'calc_center_median', 'calc_center_median_weighted', 'calc_center_bounds', 'calc_face_angle', 'calc_face_angle_signed', 'calc_edge_angle', 'calc_shell_factor', 'calc_perimeter', 'calc_angle', 'link_faces', 'link_edges', 'link_loops', 'edges', 'other_vert', 'evaluate', 'range']);
 
 const WORKED_OUT = {
+  faceNormals: (me: MeshData): number[][] => me.faceNormals(),
   vertexNormals: (me: MeshData): number[][] => me.vertexNormals(),
   cornerNormals: (me: MeshData): number[][] => me.cornerNormals(),
   /** The triangles the faces are drawn as: the face, then three corners of the mesh */

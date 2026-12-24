@@ -41,47 +41,70 @@ export const cornerWeight = (a: Vec3, b: Vec3): number => {
   return d < 0 ? Math.PI - w : w;
 };
 
-/** A polygon's normal: the cross product of a triangle, of a quad's diagonals, or Newell's sum for more corners */
+/** The length of a 32-bit vector, squared */
+const square = ([x, y, z]: Vec3): number => f32(f32(f32(x * x) + f32(y * y)) + f32(z * z));
+/** 32-bit vectors' difference and cross product */
+export const sub32 = (a: Vec3, b: Vec3): Vec3 => [f32(a[0] - b[0]), f32(a[1] - b[1]), f32(a[2] - b[2])];
+const cross32 = (a: Vec3, b: Vec3): Vec3 => [f32(f32(a[1] * b[2]) - f32(a[2] * b[1])), f32(f32(a[2] * b[0]) - f32(a[0] * b[2])), f32(f32(a[0] * b[1]) - f32(a[1] * b[0]))];
+
+/** Newell's sum over a polygon's corners: along its normal, twice its area long */
+export function newell(vs: Vec3[]): Vec3 {
+  let [x, y, z] = [0, 0, 0];
+  let a = vs.at(-1) ?? [0, 0, 0];
+  for (const b of vs) {
+    x = f32(x + f32(f32(a[1] - b[1]) * f32(a[2] + b[2])));
+    y = f32(y + f32(f32(a[2] - b[2]) * f32(a[0] + b[0])));
+    z = f32(z + f32(f32(a[0] - b[0]) * f32(a[1] + b[1])));
+    a = b;
+  }
+  return [x, y, z];
+}
+/** A 32-bit vector at length 1; zero stays zero */
+export function unit32(n: Vec3): Vec3 {
+  const l = square(n);
+  const by = f32(1 / f32(Math.sqrt(l)));
+  return l > 1e-35 ? [f32(n[0] * by), f32(n[1] * by), f32(n[2] * by)] : [0, 0, 0];
+}
+
+/**
+ * A polygon's normal: the cross product of a triangle, of a quad's diagonals, or Newell's sum for more corners. In 32
+ * bits as Blender has it, for whether two faces meet at more than an angle can come down to the rounding
+ */
 export function polygonNormal(vs: Vec3[]): Vec3 {
   const [a, b, c, d] = vs;
-  if (vs.length === 3 && a && b && c) return normalize(cross(sub(a, b), sub(b, c)));
-  if (vs.length === 4 && a && b && c && d) return normalize(cross(sub(a, c), sub(b, d)));
-  let n: Vec3 = [0, 0, 0];
-  vs.forEach((p, i) => {
-    const q = vs[(i + 1) % vs.length] ?? p;
-    n = add(n, [(p[1] - q[1]) * (p[2] + q[2]), (p[2] - q[2]) * (p[0] + q[0]), (p[0] - q[0]) * (p[1] + q[1])]);
-  });
-  return normalize(n);
+  if (vs.length === 3 && a && b && c) return unit32(cross32(sub32(a, b), sub32(b, c)));
+  return unit32(vs.length === 4 && a && b && c && d ? cross32(sub32(a, c), sub32(b, d)) : newell(vs));
 }
+/** The length of a 32-bit vector */
+export const length32 = (v: Vec3): number => f32(Math.sqrt(square(v)));
 export function polygonArea(vs: Vec3[]): number {
-  let n: Vec3 = [0, 0, 0];
-  vs.forEach((p, i) => (n = add(n, cross(p, vs[(i + 1) % vs.length] ?? p))));
-  return length(n) / 2;
+  const [a, b, c] = vs;
+  return length32(vs.length === 3 && a && b && c ? cross32(sub32(a, b), sub32(b, c)) : newell(vs)) / 2;
 }
 /** The mean of a polygon's corners */
 export function polygonCenter(vs: Vec3[]): Vec3 {
-  let c: Vec3 = [0, 0, 0];
-  for (const v of vs) c = add(c, v);
-  return [c[0] / vs.length, c[1] / vs.length, c[2] / vs.length];
+  const n = vs.length;
+  const sum = (part: number) => vs.reduce<Vec3>((c, v) => [f32(c[0] + f32(v[0] * part)), f32(c[1] + f32(v[1] * part)), f32(c[2] + f32(v[2] * part))], [0, 0, 0]);
+  return n === 3 ? f32v(scale(sum(1), 1 / 3)) : sum(f32(1 / n));
 }
 
 export const identity = (): Mat4 => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 
+/** In 32 bits at each step, and the terms added two by two, as Blender does it; so are the points and matrices below */
 export function mul(a: Mat4, b: Mat4): Mat4 {
   const m: Mat4 = [];
   for (let r = 0; r < 16; r += 4) {
     const [x, y, z, w] = [a[r] ?? 0, a[r + 1] ?? 0, a[r + 2] ?? 0, a[r + 3] ?? 0];
     // From 0, so that no element is -0
-    for (let c = 0; c < 4; c++) m.push(0 + x * (b[c] ?? 0) + y * (b[4 + c] ?? 0) + z * (b[8 + c] ?? 0) + w * (b[12 + c] ?? 0));
+    for (let c = 0; c < 4; c++) m.push(0 + f32(f32(f32(x * (b[c] ?? 0)) + f32(y * (b[4 + c] ?? 0))) + f32(f32(z * (b[8 + c] ?? 0)) + f32(w * (b[12 + c] ?? 0)))));
   }
   return m;
 }
 
-export const transformPoint = (m: Mat4, v: Vec3): Vec3 => [
-  at(m, 0) * v[0] + at(m, 1) * v[1] + at(m, 2) * v[2] + at(m, 3),
-  at(m, 4) * v[0] + at(m, 5) * v[1] + at(m, 6) * v[2] + at(m, 7),
-  at(m, 8) * v[0] + at(m, 9) * v[1] + at(m, 10) * v[2] + at(m, 11)
-];
+export const transformPoint = (m: Mat4, [x, y, z]: Vec3): Vec3 => {
+  const row = (r: number) => f32(f32(f32(f32(at(m, r) * x) + f32(at(m, r + 1) * y)) + f32(at(m, r + 2) * z)) + at(m, r + 3));
+  return [row(0), row(4), row(8)];
+};
 export const transformDir = (m: Mat4, v: Vec3): Vec3 => [
   at(m, 0) * v[0] + at(m, 1) * v[1] + at(m, 2) * v[2],
   at(m, 4) * v[0] + at(m, 5) * v[1] + at(m, 6) * v[2],
@@ -93,29 +116,32 @@ export const scaling = (v: Vec3): Mat4 => [v[0], 0, 0, 0, 0, v[1], 0, 0, 0, 0, v
 
 /** The rotation of an Euler angle in one of Blender's orders: 'XYZ' rotates about X first */
 export function eulerToMat(e: Vec3, order = 'XYZ'): Mat4 {
-  const axis = (i: number, a: number): Mat4 => {
-    const c = Math.cos(a);
-    const s = Math.sin(a);
-    if (i === 0) return [1, 0, 0, 0, 0, c, -s, 0, 0, s, c, 0, 0, 0, 0, 1];
-    if (i === 1) return [c, 0, s, 0, 0, 1, 0, 0, -s, 0, c, 0, 0, 0, 0, 1];
-    return [c, -s, 0, 0, s, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  const [i, j, k, parity] = ORDERS[order] ?? [0, 1, 2, false];
+  const sign = parity ? -1 : 1;
+  const [a, b, c] = [sign * at(e, i), sign * at(e, j), sign * at(e, k)];
+  const ci = Math.cos(a), cj = Math.cos(b), ck = Math.cos(c);
+  const si = Math.sin(a), sj = Math.sin(b), sk = Math.sin(c);
+  const m = identity();
+  const set = (r: number, x: number, y: number, z: number) => {
+    m[r * 4 + i] = 0 + f32(x);
+    m[r * 4 + j] = 0 + f32(y);
+    m[r * 4 + k] = 0 + f32(z);
   };
-  let m = identity();
-  for (const ch of order) {
-    const i = ch.charCodeAt(0) - 88;
-    m = mul(axis(i, at(e, i)), m);
-  }
+  set(i, cj * ck, sj * (si * ck) - ci * sk, sj * (ci * ck) + si * sk);
+  set(j, cj * sk, sj * (si * sk) + ci * ck, sj * (ci * sk) - si * ck);
+  set(k, -sj, cj * si, cj * ci);
   return m;
 }
 
 export function quatToMat(q: Quat): Mat4 {
-  const [w, x, y, z] = normalizeQuat(q);
-  return [
-    1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y), 0,
-    2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x), 0,
-    2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y), 0,
+  const n = normalizeQuat(q);
+  const [w, x, y, z] = [n[0] * Math.SQRT2, n[1] * Math.SQRT2, n[2] * Math.SQRT2, n[3] * Math.SQRT2];
+  return f32v([
+    1 - y * y - z * z, x * y - w * z, x * z + w * y, 0,
+    x * y + w * z, 1 - x * x - z * z, y * z - w * x, 0,
+    x * z - w * y, y * z + w * x, 1 - x * x - y * y, 0,
     0, 0, 0, 1
-  ];
+  ]);
 }
 
 export const normalizeQuat = (q: Quat): Quat => {
@@ -161,7 +187,7 @@ export function matToQuat(m: Mat4): Quat {
 
 /** A matrix's columns' lengths, negated all three when it mirrors (Blender's mat4_to_size + is_negative) */
 function columnScale(m: Mat4): Vec3 {
-  const s: Vec3 = [length([at(m, 0), at(m, 4), at(m, 8)]), length([at(m, 1), at(m, 5), at(m, 9)]), length([at(m, 2), at(m, 6), at(m, 10)])];
+  const s: Vec3 = [columnLength(m, 0), columnLength(m, 1), columnLength(m, 2)];
   return det3(m) < 0 ? [-s[0], -s[1], -s[2]] : s;
 }
 
@@ -192,7 +218,7 @@ export function matToEuler(m: Mat4, order = 'XYZ'): Vec3 {
   const n = normalizedColumns(m);
   // Blender's mat[a][b] is column a, row b
   const M = (a: number, b: number) => at(n, b * 4 + a);
-  const cy = Math.hypot(M(i, i), M(i, j));
+  const cy = f32(Math.hypot(M(i, i), M(i, j)));
   const e1: Vec3 = [0, 0, 0];
   const e2: Vec3 = [0, 0, 0];
   if (cy > 16 * 1.1920929e-7) {
@@ -214,11 +240,17 @@ export function matToEuler(m: Mat4, order = 'XYZ'): Vec3 {
   return Math.abs(a1[0]) + Math.abs(a1[1]) + Math.abs(a1[2]) > Math.abs(a2[0]) + Math.abs(a2[1]) + Math.abs(a2[2]) ? a2 : a1;
 }
 
+/** The length of a column in 32 bits */
+const columnLength = (m: Mat4, c: number): number => {
+  const [x, y, z] = [at(m, c), at(m, 4 + c), at(m, 8 + c)];
+  return f32(Math.sqrt(f32(f32(f32(x * x) + f32(y * y)) + f32(z * z))));
+};
+
 function normalizedColumns(m: Mat4): Mat4 {
   const n = identity();
   for (let c = 0; c < 3; c++) {
-    const l = length([at(m, c), at(m, 4 + c), at(m, 8 + c)]) || 1;
-    for (let r = 0; r < 3; r++) n[r * 4 + c] = at(m, r * 4 + c) / l;
+    const k = f32(1 / (columnLength(m, c) || 1));
+    for (let r = 0; r < 3; r++) n[r * 4 + c] = f32(at(m, r * 4 + c) * k);
   }
   return n;
 }

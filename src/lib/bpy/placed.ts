@@ -32,7 +32,7 @@ export function placeAt(p: Placed, m: Mat4): void {
     const a = 2 * Math.acos(Math.max(-1, Math.min(1, r[0])));
     const sn = Math.sqrt(1 - r[0] * r[0]);
     p.rotationAxisAngle = f32v(sn < 1e-6 ? [a, 0, 1, 0] : [a, r[1] / sn, r[2] / sn, r[3] / sn]);
-  } else p.rotationEuler = f32v(compatibleEuler(matToEuler(quatToMat(r), p.rotationMode), p.rotationEuler));
+  } else p.rotationEuler = f32v(compatibleEuler(matToEuler(s[0] < 0 ? m.map((x) => -x) : m, p.rotationMode), p.rotationEuler));
 }
 
 /** An Euler of a matrix, turned by whole turns to lie next to the old one, as Blender keeps rotations continuous */

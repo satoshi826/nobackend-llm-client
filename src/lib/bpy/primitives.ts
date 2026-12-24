@@ -1,6 +1,6 @@
 // Blender's primitives (bmesh.ops.create_* and the mesh.primitive_*_add operators): the same vertices, faces, corner
 // order, edges and UVs as Blender 5.3 makes them, built into a BMesh through a matrix
-import { add, at, f32, normalize, scale, transformPoint, type Mat4, type Vec3 } from './math';
+import { add, at, f32, f32v, scale, sub, transformPoint, type Mat4, type Vec3 } from './math';
 import { doubleTargets } from './doubles';
 import { BMesh, BMVert, type BMFace } from './bmesh';
 import { MeshData } from './mesh';
@@ -26,7 +26,7 @@ const CUBE_UVS = [
 ];
 
 export function createCube(bm: BMesh, m: Mat4, size: number, calcUvs: boolean): BMVert[] {
-  const h = size / 2;
+  const h = f32(size) / 2;
   const vs: BMVert[] = [];
   for (const x of [-h, h]) for (const y of [-h, h]) for (const z of [-h, h]) vs.push(vert(bm, m, [x, y, z]));
   CUBE_FACES.forEach((f, i) => {
@@ -41,7 +41,8 @@ export function createGrid(bm: BMesh, m: Mat4, xSeg: number, ySeg: number, size:
   const nx = Math.max(xSeg, 1) + 1;
   const ny = Math.max(ySeg, 1) + 1;
   const vs: BMVert[] = [];
-  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) vs.push(vert(bm, m, [size * (-1 + (2 * i) / (nx - 1)), size * (-1 + (2 * j) / (ny - 1)), 0]));
+  const along = (i: number, n: number) => f32(f32(f32(i * f32(2 / (n - 1))) - 1) * f32(size));
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) vs.push(vert(bm, m, [along(i, nx), along(j, ny), 0]));
   for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
     const k = j * nx + i;
     const face = bm.newFace([k, k + 1, k + 1 + nx, k + nx].map((x) => vs[x]).filter((v): v is BMVert => !!v), false);
@@ -56,9 +57,10 @@ export type Fill = 'NOTHING' | 'NGON' | 'TRIFAN';
 export function createCircle(bm: BMesh, m: Mat4, segments: number, radius: number, fill: Fill, calcUvs: boolean): BMVert[] {
   const center = fill === 'TRIFAN' ? vert(bm, m, [0, 0, 0]) : undefined;
   const ring: BMVert[] = [];
+  const r = f32(radius);
   const pos = (i: number): Vec3 => {
-    const a = (2 * Math.PI * i) / segments;
-    return [-radius * Math.sin(a), radius * Math.cos(a), 0];
+    const [x, y] = unitCircle(i, segments);
+    return [f32(-r * x), f32(r * y), 0];
   };
   const uvOf = (i: number) => {
     const a = (2 * Math.PI * i) / segments;
@@ -99,9 +101,12 @@ export function createCircle(bm: BMesh, m: Mat4, segments: number, radius: numbe
  */
 export function createCone(bm: BMesh, m: Mat4, segments: number, r1: number, r2: number, depth: number, fill: Fill, calcUvs: boolean): BMVert[] {
   const n = segments;
-  const h = depth / 2;
+  const h = f32(depth) / 2;
   const ang = (i: number) => (2 * Math.PI * i) / n;
-  const ringPos = (r: number, z: number, i: number): Vec3 => [r * Math.sin(ang(i)), r * Math.cos(ang(i)), z];
+  const ringPos = (r: number, z: number, i: number): Vec3 => {
+    const [x, y] = unitCircle(i, n);
+    return [f32(f32(r) * x), f32(f32(r) * y), z];
+  };
   const caps = fill !== 'NOTHING';
   // The UVs: sides across the top half (all of it without caps), from u = 1 down; caps as circles at the lower left (top) and right (bottom)
   const vLow = caps ? 0.5 : 0;
@@ -242,14 +247,16 @@ export function createUvSphere(bm: BMesh, m: Mat4, u: number, v: number, radius:
   return made.filter((x) => x.alive);
 }
 
-/** The y and z of a point down from the top of the unit circle, exact where a whole one is and alike in each eighth */
+/** The place of a point round the unit circle, from the top towards the right, exact where a whole one is and alike in each eighth */
 function unitCircle(r: number, n: number): [number, number] {
   const quarter = Math.round((4 * r) / n);
   const rest = 4 * r - quarter * n;
   const angle = f32(f32(Math.PI / 2) * f32(Math.abs(rest) / n));
   const s = f32(Math.sin(angle)) * Math.sign(rest);
   const c = f32(Math.cos(angle));
-  return quarter === 0 ? [s, c] : quarter === 1 ? [c, -s] : [-s, -c];
+  if (quarter === 1) return [c, -s];
+  if (quarter === 2) return [-s, -c];
+  return quarter === 3 ? [-c, s] : [s, c];
 }
 
 const ICO_VERTS: Vec3[] = [
@@ -264,17 +271,34 @@ const ICO_FACES = [[0, 1, 2], [1, 0, 5], [0, 2, 3], [0, 3, 4], [0, 4, 5], [1, 5,
 const ICO_UVS = [[[2, 0], [3, 1], [1, 1]], [[3, 1], [4, 0], [5, 1]], [[10, 0], [11, 1], [9, 1]], [[8, 0], [9, 1], [7, 1]], [[6, 0], [7, 1], [5, 1]], [[3, 1], [5, 1], [4, 2]], [[1, 1], [3, 1], [2, 2]], [[9, 1], [11, 1], [10, 2]], [[7, 1], [9, 1], [8, 2]], [[5, 1], [7, 1], [6, 2]], [[3, 1], [4, 2], [2, 2]], [[1, 1], [2, 2], [0, 2]], [[9, 1], [10, 2], [8, 2]], [[7, 1], [8, 2], [6, 2]], [[5, 1], [6, 2], [4, 2]], [[2, 2], [4, 2], [3, 3]], [[0, 2], [2, 2], [1, 3]], [[8, 2], [10, 2], [9, 3]], [[6, 2], [8, 2], [7, 3]], [[4, 2], [6, 2], [5, 3]]];
 const ICO_ROW = 0.157461;
 
+const point = (ps: Vec3[], i: number): Vec3 => ps[i] ?? [0, 0, 0];
+
 /** create_icosphere: an icosahedron, each edge cut in 2^(subdivisions - 1), the new points moved onto the sphere */
 export function createIcosphere(bm: BMesh, m: Mat4, subdivisions: number, radius: number, calcUvs: boolean): BMVert[] {
   const n = 2 ** (Math.max(1, subdivisions) - 1);
-  const mix = (a: Vec3, b: Vec3, t: number): Vec3 => add(scale(a, 1 - t), scale(b, t));
-  const corner = (i: number): Vec3 => ICO_VERTS[i] ?? [0, 0, 0];
-  const vs = ICO_VERTS.map((p) => vert(bm, m, scale(p, radius)));
-  const put = (p: Vec3): number => vs.push(vert(bm, m, scale(normalize(p), radius))) - 1;
+  const size = f32(radius);
+  const unit = f32(size / 200);
+  // Once an edge is cut, every point is moved onto the sphere; the corners alone lie a little off it
+  const onSphere = (p: Vec3): Vec3 => {
+    const [x, y, z] = p;
+    return n > 1 ? f32v(scale(p, f32(size / f32(Math.sqrt(f32(f32(f32(x * x) + f32(y * y)) + f32(z * z))))))) : p;
+  };
+  /** The points that cut a line in so many parts, each a step from the one before */
+  const cut = (a: Vec3, b: Vec3, parts: number): Vec3[] => {
+    let p = a;
+    return Array.from({ length: parts - 1 }, (_, k) => (p = f32v(add(p, f32v(scale(f32v(sub(b, p)), f32(1 / (parts - k))))))));
+  };
+  const corners = ICO_VERTS.map((p): Vec3 => f32v(scale(f32v(scale(p, 200)), unit)));
+  const on = corners.map(onSphere);
+  const vs = on.map((p) => vert(bm, m, p));
+  const put = (p: Vec3): number => {
+    on.push(onSphere(p));
+    return vs.push(vert(bm, m, point(on, on.length - 1))) - 1;
+  };
   // The points inside each edge, from either end
   const onEdge = new Map<string, number[]>();
   for (const [a = 0, b = 0] of ICO_EDGES) {
-    const ids = Array.from({ length: n - 1 }, (_, k) => put(mix(corner(a), corner(b), (k + 1) / n)));
+    const ids = cut(point(corners, a), point(corners, b), n).map(put);
     onEdge.set(`${a},${b}`, ids);
     onEdge.set(`${b},${a}`, [...ids].reverse());
   }
@@ -292,8 +316,8 @@ export function createIcosphere(bm: BMesh, m: Mat4, subdivisions: number, radius
     const side = (from: number, to: number) => onEdge.get(`${from},${to}`) ?? [];
     const rows: number[][] = [[c]];
     for (let r = 1; r < n; r++) {
-      const inside = Array.from({ length: r - 1 }, (_, j) => put(mix(mix(corner(c), corner(a), r / n), mix(corner(c), corner(b), r / n), (j + 1) / r)));
-      rows.push([at(side(c, a), r - 1), ...inside, at(side(c, b), r - 1)]);
+      const [left, right] = [at(side(c, a), r - 1), at(side(c, b), r - 1)];
+      rows.push([left, ...cut(point(on, left), point(on, right), r).map(put), right]);
     }
     rows.push([a, ...side(a, b), b]);
     const piece = (...at3: [number, number][]): Piece => ({ face, at: at3, vs: at3.map(([r, j]) => at(rows[r] ?? [], j)) });
@@ -309,6 +333,13 @@ export function createIcosphere(bm: BMesh, m: Mat4, subdivisions: number, radius
   return vs;
 }
 
+/** A 32-bit angle within half a turn of zero, as mathutils takes one */
+function turned(a: number): number {
+  const [half, turn] = [f32(Math.PI), f32(2 * Math.PI)];
+  const x = f32(f32(a) + half);
+  return f32(x - turn * Math.floor(x / turn) - half);
+}
+
 /** The torus operator's mesh (Blender's add_mesh_torus.py), with its UVs */
 export function torusMesh(majorR: number, minorR: number, majorSeg: number, minorSeg: number): MeshData {
   const me = new MeshData();
@@ -316,13 +347,12 @@ export function torusMesh(majorR: number, minorR: number, majorSeg: number, mino
   const tot = majorSeg * minorSeg;
   let i1 = 0;
   for (let mi = 0; mi < majorSeg; mi++) {
-    const a = (mi / majorSeg) * 2 * Math.PI;
-    const c = Math.cos(a), s = Math.sin(a);
+    const a = turned((mi / majorSeg) * 2 * Math.PI);
+    const c = f32(Math.cos(a)), s = f32(Math.sin(a));
     for (let ni = 0; ni < minorSeg; ni++) {
       const b = (2 * Math.PI * ni) / minorSeg;
-      const x = majorR + Math.cos(b) * minorR;
-      const z = Math.sin(b) * minorR;
-      me.co.push(Math.fround(c * x), Math.fround(s * x), Math.fround(z));
+      const x = f32(f32(majorR) + Math.cos(b) * f32(minorR));
+      me.co.push(f32(c * x), f32(s * x), f32(Math.sin(b) * f32(minorR)));
       let i2: number, i3: number, i4: number;
       if (ni + 1 === minorSeg) {
         i2 = mi * minorSeg;

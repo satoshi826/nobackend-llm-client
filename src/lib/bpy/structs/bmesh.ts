@@ -1,6 +1,6 @@
 // The bmesh module's mesh, for editing
 import { BMEdge, BMesh, BMFace, BMVert, cornerSides, edgeWeightedCenter, faceArea, faceCenter, SELECT_MODES, type BMElem, type BMLoop, type SelectMode } from '../bmesh';
-import { add, angle, at, cross, dot, f32, length, normalize, sub, type Vec3 } from '../math';
+import { add, angle, at, cross, dot, f32, length, length32, normalize, sub, sub32, type Vec3 } from '../math';
 import { evaluatedMesh } from '../modifiers';
 import { cutFace } from '../polyfill';
 import { BpyError, Mesh, numbered, Obj, unsupported } from '../scene';
@@ -253,7 +253,7 @@ export const bmeshStructs = {
       calc_face_angle: (o, a) => orFallback(faceAngle(o, false), a, "BMEdge.calc_face_angle(): edge doesn't use 2 faces"),
       calc_face_angle_signed: (o, a) => orFallback(faceAngle(o, true), a, "BMEdge.calc_face_angle_signed(): edge doesn't use 2 faces"),
       other_vert: (o, a, _kw, p) => (a[0] === o.v1 ? p.s.elem(o.v2) : a[0] === o.v2 ? p.s.elem(o.v1) : null),
-      calc_length: (o) => decimal(length(sub(o.v1.co, o.v2.co)))
+      calc_length: (o) => decimal(length32(sub32(o.v1.co, o.v2.co)))
     }
   } satisfies Struct<BMEdge>,
 

@@ -4,7 +4,7 @@
 // given in the order of the slots
 import { carriedLayers, carriedNames, restoreCarried, type Carried } from './carry';
 import { doubleTargets } from './doubles';
-import { add, at, cornerWeight, cross, dot, f32, length, normalize, polygonArea, polygonCenter, polygonNormal, scale, sub, transformPoint, type Mat4, type Vec3 } from './math';
+import { add, at, cornerWeight, cross, dot, f32, length, length32, newell, normalize, polygonNormal, scale, sub, transformPoint, type Mat4, type Vec3 } from './math';
 import { copySkin, MeshData, type SkinVertex } from './mesh';
 import { BpyError } from './scene';
 
@@ -517,8 +517,13 @@ export function edgeWeightedCenter(f: BMFace): Vec3 {
   return total > 0 ? scale(c, 1 / total) : faceCenter(f);
 }
 
-export const faceCenter = (f: BMFace): Vec3 => polygonCenter(f.verts.map((v) => v.co));
-export const faceArea = (f: BMFace): number => polygonArea(f.verts.map((v) => v.co));
+export function faceCenter({ verts }: BMFace): Vec3 {
+  const [x, y, z] = verts.reduce<Vec3>((c, { co }) => [f32(c[0] + co[0]), f32(c[1] + co[1]), f32(c[2] + co[2])], [0, 0, 0]);
+  const part = f32(1 / verts.length);
+  return [f32(x * part), f32(y * part), f32(z * part)];
+}
+/** Newell's sum from the second corner on, as Blender takes a BMesh's */
+export const faceArea = ({ verts: [first, ...rest] }: BMFace): number => (first ? length32(newell([...rest, first].map((v) => v.co))) / 2 : 0);
 
 /** remove_doubles: faces left with fewer than three corners go, and edges that collapse */
 export function removeDoubles(bm: BMesh, verts: BMVert[], dist: number): void {

@@ -43,6 +43,29 @@ const elements = (p: Place, o: Mesh, name: keyof typeof COLUMNS, size: number, t
     }
   });
 };
+/** The corners of a UV map, whose UVs the elements of a type have under a name */
+const corners = (o: Mesh, p: Place, type: string, name: string): List => {
+  const layer = o.data.uvLayers[p.i];
+  const uvs = (a: unknown): number[] => {
+    if (a !== name) throw missing(type, String(a));
+    return layer?.uv ?? [];
+  };
+  return {
+    size: o.data.loopCount,
+    item: (i) => p.s.ref(o, type, i, p.i),
+    ops: {
+      foreach_get: (a) => uvs(a[0]),
+      foreach_set: (a) => {
+        const v = Array.isArray(a[1]) ? a[1].map((x) => f32(num(x, name))) : [];
+        if (v.length !== uvs(a[0]).length) throw new BpyError('RuntimeError', 'internal error setting the array');
+        if (layer) layer.uv = v;
+      }
+    }
+  };
+};
+/** The UVs a face of so many corners has in a mesh's first map: a quad on the whole image, a triangle on half, others in its circle */
+const wholeImage = (n: number): number[] =>
+  n < 5 ? [0, 0, 1, 0, 1, 1, 0, 1].slice(0, n * 2) : Array.from({ length: n }, (_, i) => (2 * Math.PI * i) / n).flatMap((t) => [f32(0.5 + Math.sin(t) / 2), f32(0.5 + Math.cos(t) / 2)]);
 /** A vertex group as its reference names it: by its id in the mesh */
 export const groupAt = (o: Mesh, id: number): VertexGroup => {
   const group = o.data.groups.find((g) => g.id === id);
@@ -66,7 +89,12 @@ const edgeVerts = (o: Mesh, p: Place): number[] => [at(o.data.edges, p.i * 2), a
 
 const vertexNormal: Prop<Mesh> = { get: (o, p) => mathValue('Vector', (p.s.workedOut(o.data, 'vertexNormals')[p.i] ?? [0, 0, 0]).map(f32)) };
 const cornerNormal: Prop<Mesh> = { get: (o, p) => mathValue('Vector', (p.s.workedOut(o.data, 'cornerNormals')[p.i] ?? [0, 0, 0]).map(f32)) };
-const faceNormal: Prop<Mesh> = { get: (o, p) => mathValue('Vector', o.data.faceNormal(p.i).map(f32)) };
+/** A face's normal, up for one without area */
+const normalOf = (me: MeshData, f: number): Vec3 => {
+  const n = me.faceNormal(f).map(f32);
+  return n.some(Boolean) ? [at(n, 0), at(n, 1), at(n, 2)] : [0, 0, 1];
+};
+const faceNormal: Prop<Mesh> = { get: (o, p) => mathValue('Vector', normalOf(o.data, p.i)) };
 
 const triangleFace = (o: Mesh, p: Place): number => at(p.s.workedOut(o.data, 'triangles')[p.i] ?? [], 0);
 const triangleLoops = (o: Mesh, p: Place): number[] => (p.s.workedOut(o.data, 'triangles')[p.i] ?? []).slice(1);
@@ -93,7 +121,7 @@ interface Column {
 const faces = (me: MeshData): number[] => me.materialIndex.map((_, f) => f);
 
 const worked = (kind: Parameters<Session['workedOut']>[1], from = 0): Column => ({ get: (me, s) => s.workedOut(me, kind).flatMap((v) => v.slice(from)).map(f32) });
-const faceNormals: Column = { get: (me) => faces(me).flatMap((f) => me.faceNormal(f)).map(f32) };
+const faceNormals: Column = { get: (me) => faces(me).flatMap((f) => normalOf(me, f)) };
 const COLUMNS = {
   vertices: {
     index: { get: (me) => Array.from({ length: me.vertCount }, (_, i) => i) },
@@ -139,7 +167,7 @@ const COLUMNS = {
   },
   vertex_normals: { vector: worked('vertexNormals') },
   corner_normals: { vector: worked('cornerNormals') },
-  polygon_normals: { vector: faceNormals }
+  polygon_normals: { vector: worked('faceNormals') }
 } satisfies Record<string, Record<string, Column>>;
 
 /** Mesh.from_pydata, as Blender's Python does it: vertices, edges, faces, then the edges the faces need */
@@ -424,7 +452,7 @@ export const meshStructs = {
 
   MeshVertexNormal: { type: () => 'MeshNormalValue', props: { vector: vertexNormal } } satisfies Struct<Mesh>,
   MeshCornerNormal: { type: () => 'MeshNormalValue', props: { vector: cornerNormal } } satisfies Struct<Mesh>,
-  MeshPolygonNormal: { type: () => 'MeshNormalValue', props: { vector: faceNormal } } satisfies Struct<Mesh>,
+  MeshPolygonNormal: { type: () => 'MeshNormalValue', props: { vector: { get: (o, p) => mathValue('Vector', p.s.workedOut(o.data, 'faceNormals')[p.i] ?? [0, 0, 1]) } } } satisfies Struct<Mesh>,
 
   MeshLoopTriangle: {
     props: {

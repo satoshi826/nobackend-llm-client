@@ -368,7 +368,20 @@ export function compareGltf(blender: Gltf, ours: Gltf): string[] {
       const r4 = (t: number[]) => JSON.stringify(t.map((x) => +x.toFixed(4)));
       const per = (bt[0]?.length ?? 9) / 3;
       const rot = (t: number[], r: number) => [...t.slice(r * per), ...t.slice(0, r * per)];
-      const same = (a: number[], b: number[], n: number) => [0, 1, 2].every((c) => Array.from({ length: n }, (_, j) => j).every((j) => Math.abs((a[c * per + j] ?? 0) - (b[c * per + j] ?? 0)) < TOL * 10));
+      /**
+       * How far a triangle's normals may be apart: Blender sums a face's normal in 32 bits from its places, not from its
+       * edges, so that a place's last bit turns the normal of a small face far from the origin
+       */
+      const normalTol = (t: number[]) => {
+        const [a = [], b = [], c = []] = [0, 1, 2].map((k) => t.slice(k * per, k * per + 3));
+        const [u, v] = [b, c].map((p) => p.map((x, i) => x - (a[i] ?? 0)));
+        const cross = [0, 1, 2].map((i) => (u?.[(i + 1) % 3] ?? 0) * (v?.[(i + 2) % 3] ?? 0) - (u?.[(i + 2) % 3] ?? 0) * (v?.[(i + 1) % 3] ?? 0));
+        return TOL * 10 + (2 ** -23 * a.reduce((sum, x) => sum + x * x, 0)) / Math.max(1e-12, Math.hypot(...cross));
+      };
+      const same = (a: number[], b: number[], n: number) => {
+        const tol = n > 3 ? normalTol(a) : 0;
+        return [0, 1, 2].every((c) => Array.from({ length: n }, (_, j) => j).every((j) => Math.abs((a[c * per + j] ?? 0) - (b[c * per + j] ?? 0)) < (j > 2 && j < 6 ? tol : TOL * 10)));
+      };
       const AROUND = [0, -1, 1].flatMap((x) => [0, -1, 1].flatMap((y) => [0, -1, 1].map((z) => [x, y, z])));
       /** The triangle of ours that matches t: all it carries if one does, else its positions only */
       const take = (t: number[]): { u: number[]; full: boolean } | undefined => {

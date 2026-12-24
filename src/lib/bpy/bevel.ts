@@ -6,6 +6,7 @@
 // normals, but for the UVs in the middle of a corner whose faces lie apart in the UV map in part, and of its middle
 // triangle at a width under 0.0141, which Blender reads from another face by a rule not found
 import { arc, boxLike, closestOnLine, legAt, roundCorner, type CornerShape, type RoundCorner } from './bevel-corner';
+import { hardenNormals } from './bevel-harden';
 import { bevelUvs, facesInOrder, uvJoined, type UvSource } from './bevel-uv';
 import { add, angle, at, cross, dot, f32, length, normalize, scale, sub, type Vec3 } from './math';
 import { edgeEnds, edgeKey, MeshData } from './mesh';
@@ -14,8 +15,9 @@ import { unsupported } from './scene';
 
 export interface BevelResult {
   mesh: MeshData;
-  /** The faces made: the strips and the corner patches */
+  /** The faces made: the corner patches and the strips */
   newFaces: number[];
+  strips: number[];
 }
 
 interface Corner {
@@ -42,7 +44,8 @@ export function bevelModifier(me: MeshData, s: Settings): MeshData {
     edges.push(e);
   }
   if (!edges.length || s.num('width') <= 0) return me;
-  return bevel(me, edges, s.num('width'), Math.max(1, Math.round(s.num('segments'))), { slide: s.bool('loop_slide'), clamp: s.bool('use_clamp_overlap') }).mesh;
+  const made = bevel(me, edges, s.num('width'), Math.max(1, Math.round(s.num('segments'))), { slide: s.bool('loop_slide'), clamp: s.bool('use_clamp_overlap') });
+  return s.bool('harden_normals') ? hardenNormals(made) : made.mesh;
 }
 
 const vec32 = (v: Vec3): Vec3 => [f32(v[0]), f32(v[1]), f32(v[2])];
@@ -405,6 +408,7 @@ export function bevel(me: MeshData, edgeList: number[], asked: number, segments:
   }
   // Strips, in edge order. A sharp edge leaves both borders of its strip sharp, and sharp edges that arrive from both
   // sides are joined across it
+  const patches = newFaces.length;
   const sharp = new Set<number>();
   const sharpBefore = new Set(me.sharpEdge.flatMap((s, e) => (s ? [edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1))] : [])));
   for (const b of bvs.values()) {
@@ -455,7 +459,7 @@ export function bevel(me: MeshData, edgeList: number[], asked: number, segments:
   bevelUvs(me, out, sources, madeAt);
   out.calcEdges();
   out.sharpEdge = out.sharpEdge.map((_, e) => sharp.has(edgeKey(at(out.edges, e * 2), at(out.edges, e * 2 + 1))));
-  return { mesh: out, newFaces };
+  return { mesh: out, newFaces, strips: newFaces.slice(patches) };
 }
 
 /** The width at which, all else growing alike, the borders on some face first close up an edge of it */

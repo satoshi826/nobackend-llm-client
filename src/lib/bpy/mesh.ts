@@ -301,7 +301,7 @@ export class MeshData {
   }
 
   /** The faces at each edge */
-  private facesByEdge(): number[][] {
+  facesByEdge(): number[][] {
     const found = new Map<number, number[]>();
     for (let e = 0; e < this.edges.length; e += 2) found.set(edgeKey(at(this.edges, e), at(this.edges, e + 1)), []);
     for (let f = 0; f < this.faceCount; f++) {

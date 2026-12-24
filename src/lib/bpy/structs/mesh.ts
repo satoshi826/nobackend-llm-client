@@ -205,6 +205,7 @@ export const meshStructs = {
   Mesh: datablock<Mesh>((b, name) => b.newMesh(name), {
     props: {
       is_editmode: always(false),
+      has_custom_normals: { get: (o) => o.data.customNormals.length > 0 },
       remesh_voxel_size: ofItem((o: Mesh) => o.remesh, float('size', 0)),
       use_remesh_preserve_volume: ofItem((o: Mesh) => o.remesh, flag('volume')),
       use_remesh_preserve_attributes: ofItem((o: Mesh) => o.remesh, flag('attributes')),

@@ -53,8 +53,18 @@ const AT_ONCE = 4;
 /** The tasks of a conversation that calls started and that have not ended, at most */
 export const CALL_TASKS = 4;
 
-/** The longest a page still runs once its requests broke because it goes */
-const LEAVING_MS = 1000;
+/**
+ * Resolves once the page is seen to stay. Safari breaks what a page loads as it goes (its requests, code it imports, a
+ * Blob's own bytes) and lets it run on until the server answers, however long that takes: what failed there says
+ * nothing of the work, and is not to be written. A request that broke waits a second in any case, for a browser that
+ * breaks a page's requests as it goes but not its Blobs
+ */
+async function pageStays(error: MessageError) {
+  const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+  const reads = () => new Blob(['x']).arrayBuffer().then(() => true, () => false);
+  if (error.kind === 'network-or-cors') await wait(1000);
+  while (!(await reads())) await wait(200);
+}
 
 /** The tasks that have not ended, and those that calls or the user, from a file, started */
 const rows = signal<ReadonlyMap<string, TaskRecord>>(new Map());
@@ -161,12 +171,11 @@ async function run(first: TaskRecord) {
     result = await runner.run(t, { signal: ctrl.signal, progress: (share) => (taskProgress.value = new Map(taskProgress.value).set(t.id, share)), save });
     t = result.task;
     if ('error' in result) error = result.error;
-    // Safari breaks a page's requests as the page goes, and lets it run on for a moment: the task was not failed by
-    // the network then, and is gone on with or told as lost at the next start
-    if (error?.kind === 'network-or-cors') await new Promise((done) => setTimeout(done, LEAVING_MS));
   } catch (e) {
     error = { kind: 'server', message: messageOf(e) };
   }
+  // Not failed by the page going: it is gone on with, or told as lost, at the next start
+  if (error && !ctrl.signal.aborted) await pageStays(error);
   if (result && 'file' in result) await end(t, { how: 'done' }, result.file);
   else await end(t, ctrl.signal.aborted ? { how: 'stopped', ...(ctrl.signal.reason === BY_MODEL ? { byModel: true } : {}) } : { how: 'failed', error });
 }

@@ -36,7 +36,11 @@ vi.mock('./providers/venice', () => ({
     privacyLabel: () => ({ tone: 'green', label: '', title: '' })
   }
 }));
-vi.mock('./poster', () => ({ posterOf: async () => ({ poster: null, width: 160, height: 90 }) }));
+/** A frame of the video, taken as it is stored */
+const poster = vi.hoisted(() => ({ of: async () => ({ poster: null, width: 160, height: 90 }) }));
+vi.mock('./poster', () => ({ posterOf: () => poster.of() }));
+/** As the page goes in Safari: what it loads breaks, a Blob's own bytes too, and it runs on until the server answers */
+const leaving = () => vi.spyOn(Blob.prototype, 'arrayBuffer').mockRejectedValue(new DOMException('The I/O read operation failed.', 'NotReadableError'));
 
 const conversation: Conversation = { id: 'c', title: 'c', createdAt: 1, updatedAt: 1, currentLeafId: 'q', providerId: 'venice', modelId: 'm', pinned: 0, tags: [] };
 const question: MessageRecord = { id: 'q', conversationId: 'c', parentId: null, role: 'user', parts: [{ type: 'text', text: 'the sea' }], createdAt: 1, status: 'done', videoRequest: { providerId: 'venice', model: 'm', prompt: 'the sea', duration: 5 } };
@@ -83,6 +87,7 @@ async function open({ locked = false, whileLoading }: { locked?: boolean; whileL
 }
 
 beforeEach(async () => {
+  vi.restoreAllMocks();
   Object.assign(provider, { asked: [], quote: async () => 0.2, start: async () => ({ id: 'job-1' }), check: async () => ({ video: mp4() }) });
   const { db } = await import('../../../lib/db/schema');
   await Promise.all(db().tables.map((t) => t.clear()));
@@ -212,19 +217,35 @@ describe('a video task', () => {
     expect((await app.card()).video?.job).toBeUndefined();
   });
 
-  it('cut off by the network as it was asked for: failed a moment later, so that a page that goes writes nothing', async () => {
+  it('cut off as it was asked for, by the page going: not failed while the page still runs, and failed if it stays', async () => {
     const app = await open();
     const { ProviderFailure } = await import('../../../lib/providers/errors');
+    const reads = leaving();
     provider.start = async () => {
       throw new ProviderFailure({ kind: 'network-or-cors', message: 'gone' });
     };
     await app.start();
     await app.asked('start');
-    await new Promise((r) => setTimeout(r, 200));
+    await new Promise((r) => setTimeout(r, 2500));
     expect((await app.card()).task?.ended).toBeUndefined();
     expect(await app.db.tasks.count()).toBe(1);
+    reads.mockRestore();
     await app.ended('failed');
     expect((await app.card()).video).toMatchObject({ sent: true });
+  });
+
+  it('cut off as its video was being stored, by the page going: not failed while the page still runs, its job kept to go on from', async () => {
+    const app = await open();
+    const reads = leaving();
+    const stored = vi.spyOn(poster, 'of').mockRejectedValue(new TypeError('Importing a module script failed.'));
+    await app.start();
+    await vi.waitFor(() => expect(stored).toHaveBeenCalled(), WAIT);
+    await new Promise((r) => setTimeout(r, 2500));
+    expect((await app.card()).task?.ended).toBeUndefined();
+    expect((await app.db.tasks.toArray())[0]?.video?.job).toEqual({ id: 'job-1' });
+    stored.mockRestore();
+    reads.mockRestore();
+    await app.ended('failed');
   });
 
   it('made again while the first is made: a second one beside it, with its own number', async () => {

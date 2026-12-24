@@ -247,6 +247,9 @@ async function makeVideo(page: Page, prompt: string) {
 /** The answer that is the card of the video asked for with prompt (its question says it too, so by the card's name) */
 const videoCard = (page: Page, prompt: string) => page.locator('[data-message-id]').filter({ hasText: 'Make a video' }).filter({ hasText: prompt });
 
+/** Says how the video of a prompt with #until, which is being made till then, ends */
+const videoEnds = (mock: string, prompt: string, how: 'made' | 'refused') => fetch(`${mock}/api/v1/video/ends?${new URLSearchParams({ prompt, how })}`);
+
 export const tasks: Flow = {
   name: 'tasks',
   label:
@@ -260,12 +263,11 @@ export const tasks: Flow = {
     const asked = async (prompt: string) => (await allAsked()).slice(before).filter((p) => p === prompt).length;
     const line = page.getByRole('button', { expanded: false }).filter({ hasText: /Making the video|\d running|Waiting for your approval/ });
     const list = page.getByRole('dialog', { name: 'Running tasks' });
-    // The videos are being made until the flow says so, however long its steps take on a busy machine
-    let ready = false;
-    await page.route('**/video/retrieve', (r) => (ready || r.request().method() !== 'POST' ? r.continue() : r.fulfill({ json: { status: 'PROCESSING', average_execution_time: 15_000, execution_duration: 5000 }, headers: { 'access-control-allow-origin': '*' } })));
+    const both = ['Waves under a pier #until', 'A boat at dawn #until'];
     await page.goto(url);
     await addVenice(page);
-    await makeVideo(page, 'Waves under a pier');
+    // Each video is being made until the flow says so (#until), however long its steps take on a busy machine
+    await makeVideo(page, 'Waves under a pier #until');
     await line.filter({ hasText: 'Making the video' }).waitFor();
     await shot('one running');
     await a11y('one task running');
@@ -274,7 +276,7 @@ export const tasks: Flow = {
     await send(page, 'Meanwhile');
     await answer(page, 'Meanwhile').waitFor();
     await line.filter({ hasText: 'Making the video' }).waitFor();
-    await makeVideo(page, 'A boat at dawn');
+    await makeVideo(page, 'A boat at dawn #until');
     await line.filter({ hasText: '2 running' }).waitFor();
     await page.getByRole('button', { name: 'Video', exact: true }).click();
     await send(page, '#call generate_image {"prompt":"Tides"}');
@@ -298,12 +300,13 @@ export const tasks: Flow = {
     await shot('stopped');
     await boat.getByRole('button', { name: 'Wait again' }).click();
     await line.filter({ hasText: '2 running' }).waitFor();
-    ready = true;
     await page.reload();
+    await line.filter({ hasText: '2 running' }).waitFor();
+    for (const prompt of both) await videoEnds(mock, prompt, 'made');
     const plays = page.getByRole('button', { name: 'Play the video' });
     await until('both videos to be made', async () => (await plays.count()) === 2, 40_000);
     await line.waitFor({ state: 'detached' });
-    for (const prompt of ['Waves under a pier', 'A boat at dawn']) if ((await asked(prompt)) !== 1) throw new Error(`Not asked for once: ${prompt}`);
+    for (const prompt of both) if ((await asked(prompt)) !== 1) throw new Error(`Not asked for once: ${prompt}`);
     await shot('done');
     await a11y('finished tasks');
     // Closed while the provider's answer to the request is on its way
@@ -318,8 +321,7 @@ export const tasks: Flow = {
     await shot('failed');
     await a11y('a failed task');
     if ((await asked('Fog over hills #hold')) !== 1) throw new Error('An interrupted video was asked for again by itself');
-    ready = false;
-    await makeVideo(page, 'Rain on a lake');
+    await makeVideo(page, 'Rain on a lake #until');
     await line.waitFor();
     const chats = page.getByRole('navigation');
     await chats.getByRole('button', { name: 'Waves under a pier' }).first().hover();
@@ -357,7 +359,7 @@ export const goOn: Flow = {
   expected: ['status of 422'],
   async run({ page, url, mock, a11y, focus, shot }) {
     // Each video is being made until the flow says how it ends
-    const ends = (prompt: string, how: 'made' | 'refused') => fetch(`${mock}/api/v1/video/ends?${new URLSearchParams({ prompt, how })}`);
+    const ends = (prompt: string, how: 'made' | 'refused') => videoEnds(mock, prompt, how);
     const ask = page.getByRole('group', { name: 'Whether the model goes on after the task' });
     const went = page.getByRole('button', { name: 'A task ended, and the model went on' });
     // A running task has a Stop button too: the input box's is Send again

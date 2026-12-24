@@ -1,10 +1,10 @@
 // Curves and text: splines and their points
 import { f32 } from '../math';
 import { missing } from '../rna';
-import { ALIGN_X, ALIGN_Y, BpyError, newBezierPoint, newSpline, newSplinePoint, TextCurve, unsupported, type BezierPoint, type Curve, type HandleType, type Spline, type SplinePoint } from '../scene';
+import { ALIGN_X, ALIGN_Y, BpyError, Curve, FACTOR_MAPPINGS, newBezierPoint, newSpline, newSplinePoint, Obj, TextCurve, unsupported, type BezierPoint, type HandleType, type Spline, type SplinePoint } from '../scene';
 import { calcHandles } from '../spline';
 import { checkText } from '../text';
-import { ASSIGN, bool, enumOf, int, num, str, vec4 } from '../values';
+import { ASSIGN, bool, enumOf, int, num, pointer, str, vec4 } from '../values';
 import { materials } from './material';
 import { choice, datablock, fixed, flag, float, integer, itemOf, ofItem, onlyAs, places, vector, type List, type Place, type Prop, type Struct } from './struct';
 
@@ -57,6 +57,16 @@ const points = (p: Place, o: Curve, i: number, name: 'bezier_points' | 'points')
 
 const HANDLES: HandleType[] = ['FREE', 'AUTO', 'VECTOR', 'ALIGNED'];
 
+/** Another curve's object, which gives this one its shape */
+const curveObject = (key: 'bevelObject' | 'taperObject'): Prop<Curve> => ({
+  get: (o, p) => p.s.id(o[key]),
+  set: (o, v, p) => {
+    const other = pointer(v, Obj, 'Object', p.what);
+    // Blender leaves out what is not another curve
+    if (!other || (other.data instanceof Curve && !(other.data instanceof TextCurve) && other.data !== o)) o[key] = other;
+  }
+});
+
 export const curveStructs = {
   Curve: datablock<Curve>((b, name, o) => b.newCurve(name, o instanceof TextCurve ? 'FONT' : 'CURVE'), {
     type: (o) => (o instanceof TextCurve ? 'TextCurve' : 'Curve'),
@@ -64,7 +74,13 @@ export const curveStructs = {
       dimensions: choice('dimensions', ['2D', '3D']),
       bevel_depth: float('bevelDepth'),
       bevel_resolution: integer('bevelResolution', 0, 32),
-      resolution_u: integer('resolutionU', 1, 1024),
+      resolution_u: {
+        ...integer('resolutionU', 1, 1024),
+        set: (o, v, p) => {
+          integer('resolutionU', 1, 1024).set?.(o, v, p);
+          for (const s of o.splines) s.resolutionU = o.resolutionU;
+        }
+      },
       render_resolution_u: fixed(0, int),
       use_fill_caps: flag('useFillCaps'),
       extrude: float('extrude', 0),
@@ -77,12 +93,25 @@ export const curveStructs = {
         }
       },
       twist_mode: onlyAs('twist_mode', 'MINIMUM', "Leave twist_mode at 'MINIMUM'."),
-      bevel_mode: onlyAs('bevel_mode', 'ROUND', "Leave bevel_mode at 'ROUND'."),
+      bevel_mode: {
+        get: (o) => o.bevelMode,
+        set: (o, v) => {
+          const m = enumOf(v, ['ROUND', 'OBJECT', 'PROFILE'], ASSIGN);
+          if (m === 'PROFILE') throw unsupported("bevel_mode = 'PROFILE'", "Use 'OBJECT' with bevel_object = a curve object of the profile's shape.");
+          o.bevelMode = m;
+        }
+      },
       offset: float('offset'),
       twist_smooth: onlyAs('twist_smooth', 0, 'Leave twist_smooth at 0.'),
       use_radius: fixed(true, bool),
-      bevel_object: onlyAs('bevel_object', null, 'Use bevel_depth for a round tube.'),
-      taper_object: onlyAs('taper_object', null, "Use the points' radius to vary the thickness."),
+      bevel_object: curveObject('bevelObject'),
+      taper_object: curveObject('taperObject'),
+      taper_radius_mode: choice('taperRadiusMode', ['OVERRIDE', 'MULTIPLY', 'ADD']),
+      use_map_taper: flag('useMapTaper'),
+      bevel_factor_start: float('bevelFactorStart', 0, 1),
+      bevel_factor_end: float('bevelFactorEnd', 0, 1),
+      bevel_factor_mapping_start: choice('bevelFactorMappingStart', FACTOR_MAPPINGS),
+      bevel_factor_mapping_end: choice('bevelFactorMappingEnd', FACTOR_MAPPINGS),
       body: ofText({
         get: (o) => o.body,
         set: (o, v, p) => {

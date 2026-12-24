@@ -39,11 +39,13 @@ export interface Sample {
   co: Vec3;
   radius: number;
   tilt: number;
+  /** Which step from one of the spline's points to the next it starts or lies in */
+  segment: number;
 }
 
 /** A spline's samples along its length, with the tangents at its two ends; a straight part between two vector handles is one step */
 export function samples(s: Spline): { pts: Sample[]; first?: Vec3; last?: Vec3 } {
-  if (s.type === 'POLY') return { pts: s.points.map((p) => ({ co: [p.co[0], p.co[1], p.co[2]], radius: p.radius, tilt: p.tilt })) };
+  if (s.type === 'POLY') return { pts: s.points.map((p, i) => ({ co: [p.co[0], p.co[1], p.co[2]], radius: p.radius, tilt: p.tilt, segment: i })) };
   if (s.type === 'NURBS') {
     const way = (a?: SplinePoint, b?: SplinePoint): Vec3 | undefined => a && b && [b.co[0] - a.co[0], b.co[1] - a.co[1], b.co[2] - a.co[2]];
     return { pts: nurbs(s), first: way(s.points[0], s.points[1]), last: way(s.points.at(-2), s.points.at(-1)) };
@@ -58,10 +60,10 @@ export function samples(s: Spline): { pts: Sample[]; first?: Vec3; last?: Vec3 }
     const d = ps[i + 1];
     if (!a || !d) continue;
     const steps = a.handleRightType === 'VECTOR' && d.handleLeftType === 'VECTOR' ? 1 : res;
-    for (let k = 0; k < steps; k++) pts.push(bezier(a, d, k / steps));
+    for (let k = 0; k < steps; k++) pts.push(bezier(a, d, k / steps, i));
   }
   const end = ps[ps.length - 1];
-  if (!s.useCyclicU && end) pts.push({ co: [...end.co], radius: end.radius, tilt: end.tilt });
+  if (!s.useCyclicU && end) pts.push({ co: [...end.co], radius: end.radius, tilt: end.tilt, segment: ps.length - 1 });
   const start = ps[0];
   return { pts, first: start && sub(start.handleRight, start.co), last: end && sub(end.co, end.handleLeft) };
 }
@@ -89,7 +91,7 @@ function nurbs(s: Spline): Sample[] {
     // The last knot before the place that has the next one after it
     let i = points.length - 1;
     while (i > order - 1 && (at(knots, i) > t || at(knots, i) === at(knots, i + 1))) i--;
-    const sample: Sample = { co: [0, 0, 0], radius: 0, tilt: 0 };
+    const sample: Sample = { co: [0, 0, 0], radius: 0, tilt: 0, segment: Math.floor(step / s.resolutionU) };
     let total = 0;
     shares(knots, order, i, t).forEach((share, j) => {
       const p = points[i - order + 1 + j];
@@ -102,7 +104,7 @@ function nurbs(s: Spline): Sample[] {
     });
     // Points without weight leave the sample at the origin
     const by = total ? 1 / total : 0;
-    return { co: scale(sample.co, by), radius: sample.radius * by, tilt: sample.tilt * by };
+    return { ...sample, co: scale(sample.co, by), radius: sample.radius * by, tilt: sample.tilt * by };
   });
 }
 /** How much each of the points that shape a place between knots i and i + 1 counts there (Cox and de Boor) */
@@ -129,7 +131,7 @@ export function distinct(pts: Sample[], cyclic: boolean): Sample[] {
   return kept;
 }
 
-function bezier(a: BezierPoint, d: BezierPoint, t: number): Sample {
+function bezier(a: BezierPoint, d: BezierPoint, t: number, segment: number): Sample {
   const u = 1 - t;
   const w0 = u * u * u;
   const w1 = 3 * u * u * t;
@@ -139,5 +141,5 @@ function bezier(a: BezierPoint, d: BezierPoint, t: number): Sample {
   const c = d.handleLeft;
   const co: Vec3 = [0, 0, 0];
   for (let j = 0; j < 3; j++) co[j] = w0 * at(a.co, j) + w1 * at(b, j) + w2 * at(c, j) + w3 * at(d.co, j);
-  return { co, radius: a.radius + (d.radius - a.radius) * t, tilt: a.tilt + (d.tilt - a.tilt) * t };
+  return { co, radius: a.radius + (d.radius - a.radius) * t, tilt: a.tilt + (d.tilt - a.tilt) * t, segment };
 }

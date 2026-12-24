@@ -98,6 +98,19 @@ export class Curve extends ID {
   dimensions: '2D' | '3D' = '2D';
   bevelDepth = 0;
   bevelResolution = 4;
+  /** What is drawn along the splines: a circle, or the splines of a curve object */
+  bevelMode: 'ROUND' | 'OBJECT' = 'ROUND';
+  bevelObject: Obj | null = null;
+  /** A curve object whose height over its width says how thick each place is, and what that does to the points' radius */
+  taperObject: Obj | null = null;
+  taperRadiusMode: 'OVERRIDE' | 'MULTIPLY' | 'ADD' = 'OVERRIDE';
+  /** Whether the taper runs over the part between the factors, not the whole spline */
+  useMapTaper = false;
+  /** The part of each spline that has a bevel, and what the factors count: samples, or lengths */
+  bevelFactorStart = 0;
+  bevelFactorEnd = 1;
+  bevelFactorMappingStart: FactorMapping = 'RESOLUTION';
+  bevelFactorMappingEnd: FactorMapping = 'RESOLUTION';
   useFillCaps = false;
   resolutionU = 12;
   extrude = 0;
@@ -113,6 +126,8 @@ export class Curve extends ID {
     return this.fillFront ? 'FRONT' : this.fillBack ? 'BACK' : this.dimensions === '2D' ? 'NONE' : 'FULL';
   }
 }
+export const FACTOR_MAPPINGS = ['RESOLUTION', 'SEGMENTS', 'SPLINE'] as const;
+export type FactorMapping = (typeof FACTOR_MAPPINGS)[number];
 export type FillMode = 'FULL' | 'BACK' | 'FRONT' | 'HALF' | 'NONE' | 'BOTH';
 
 export const ALIGN_X = ['LEFT', 'CENTER', 'RIGHT', 'JUSTIFY', 'FLUSH'] as const;
@@ -834,7 +849,7 @@ export class Blend {
   }
 
   select(o: Obj, state: boolean): void {
-    if (!this.inViewLayer(o)) throw new BpyError('RuntimeError', `Object '${o.name}' can't be selected because it is not in View Layer '${this.viewLayer.name}'!`);
+    if (state && !this.inViewLayer(o)) throw new BpyError('RuntimeError', `Object '${o.name}' can't be selected because it is not in View Layer '${this.viewLayer.name}'!`);
     if (state) this.viewLayer.selected.add(o);
     else this.viewLayer.selected.delete(o);
   }
@@ -861,6 +876,10 @@ export class Blend {
       if (this.viewLayer.active === id) this.viewLayer.active = null;
       if (this.scene.camera === id) this.scene.camera = null;
       for (const o of this.objects) if (o.parent === id) o.setParent(null);
+      for (const c of this.curves) {
+        if (c.bevelObject === id) c.bevelObject = null;
+        if (c.taperObject === id) c.taperObject = null;
+      }
     } else if (isObjectData(id)) {
       for (const o of this.objects.filter((x) => x.data === id)) this.remove(o);
     } else if (id instanceof Material) {

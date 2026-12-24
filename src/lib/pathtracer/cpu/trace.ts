@@ -2,7 +2,7 @@
 // gpu/wgsl/traverse.ts holds the same steps in WGSL.
 import { leafItems, MAX_DEPTH, NODE, NODE_WORDS } from '../bvh.ts';
 import { INSTANCE, INSTANCE_WORDS, MATERIAL, TRIANGLE, TRIANGLE_WORDS } from '../layout.ts';
-import { asWords, materialAt, ON_PLANE, ON_PLANE_NEAR, readTables, type PreparedScene, type Tables } from '../prepare.ts';
+import { asWords, FEATURE_TRANSMISSION, materialAt, ON_PLANE, ON_PLANE_NEAR, readTables, SAME_PLACE, type PreparedScene, type Tables } from '../prepare.ts';
 import { baseColorAt } from '../texture.ts';
 import { at, type Vec3 } from '../vec.ts';
 
@@ -39,8 +39,13 @@ export class Tracer {
   private readonly tables: Tables;
   private readonly triangleWords: Uint32Array;
 
+  /** How near two hits are at one place (SAME_PLACE; 0 without glass), and whether the ray meets the hit kept from the front */
+  private readonly samePlace: number;
+  private hitFront = false;
+
   constructor(scene: PreparedScene) {
     this.scene = scene;
+    this.samePlace = (scene.features & FEATURE_TRANSMISSION) === 0 ? 0 : SAME_PLACE;
     this.triangleWords = asWords(scene.triangles);
     this.nodeFloats = new Float32Array(scene.nodes);
     this.nodeWords = new Uint32Array(scene.nodes);
@@ -66,7 +71,7 @@ export class Tracer {
     return hit.instance !== NONE;
   }
 
-  /** Where the ray enters the node's box, or Infinity when it misses it or enters past tBest */
+  /** Where the ray enters the node's box, or Infinity when it misses it or enters past tBest (and not at the same place) */
   private enter(node: number, ox: number, oy: number, oz: number, ix: number, iy: number, iz: number, tBest: number): number {
     const f = this.nodeFloats;
     const lo = node * NODE_WORDS + NODE.lo;
@@ -79,7 +84,7 @@ export class Tracer {
     const z2 = (at(f, hi + 2) - oz) * iz;
     const near = Math.max(Math.min(x1, x2), Math.min(y1, y2), Math.min(z1, z2));
     const far = Math.min(Math.max(x1, x2), Math.max(y1, y2), Math.max(z1, z2)) * 1.0000003;
-    return far >= Math.max(near, 0) && near < tBest ? near : Infinity;
+    return far >= Math.max(near, 0) && near < tBest * (1 + this.samePlace) ? near : Infinity;
   }
 
   private traverse(o: Vec3, d: Vec3, hit: Hit, skipInstance: number, skipTriangle: number, any: boolean): void {
@@ -193,7 +198,10 @@ export class Tracer {
           if (det === 0) continue;
           const inv = 1 / det;
           const t = (wa * (lx * ax + ly * ay + lz * az) + wb * (lx * bx + ly * by + lz * bz) + wc * (lx * cx + ly * cy + lz * cz)) * inv;
-          if (!(t > 0 && t < hit.t)) continue;
+          // Nearer than the hit kept; at the same place as it, the one of the two that is met from the front (SAME_PLACE)
+          let nearer = t < hit.t;
+          if (det > 0 !== this.hitFront && hit.instance !== NONE && Math.abs(t - hit.t) <= this.samePlace * hit.t) nearer = det > 0;
+          if (!(t > 0 && nearer)) continue;
           // A ray that starts on the triangle's plane leaves its surface (ON_PLANE)
           if (t < ON_PLANE_NEAR * onPlane) {
             const [fx, fy, fz] = [(by - ay) * (cz - az) - (bz - az) * (cy - ay), (bz - az) * (cx - ax) - (bx - ax) * (cz - az), (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)];
@@ -211,6 +219,7 @@ export class Tracer {
           hit.v = v;
           hit.instance = instance;
           hit.triangle = triangle;
+          this.hitFront = det > 0;
           if (any) return;
         }
       } else {

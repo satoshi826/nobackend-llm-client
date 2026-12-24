@@ -238,5 +238,7 @@ var<private> lightWave: u32;
 // walk through the trees the nearest such surface lies (INF: none). lampOwns: the path's kernel's shares of the light
 // its two ways to a light bring (lit), where a way that passes such a surface brings all of it.
 var<private> sideAt: f32;
+// Whether the ray meets the hit the walk through the trees has kept from the front (SAME_PLACE)
+var<private> hitFront: bool;
 var<private> lampOwns: vec2f;
 `;

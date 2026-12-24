@@ -19,14 +19,12 @@ import { toast } from '../../state/toast';
 
 
 /** Waits until check() gives something (a request the fetch page would show) */
-async function until<T>(check: () => T): Promise<NonNullable<T>> {
-  for (let i = 0; i < 200; i++) {
+const until = <T,>(check: () => T) =>
+  vi.waitFor(() => {
     const v = check();
-    if (v) return v;
-    await new Promise((r) => setTimeout(r, 5));
-  }
-  throw new Error('timed out');
-}
+    if (!v) throw new Error('Nothing yet');
+    return v;
+  });
 
 const ctx = { signal: new AbortController().signal, toolCallId: 't', transport: fake<Transport>({}), authFor: () => undefined };
 const model = fake<ModelInfo>({ capabilities: { tools: true } });

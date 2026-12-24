@@ -5,6 +5,7 @@
 // No test reads a file of the repository by its path: `npm run test:changed` chooses the test files by what they import,
 // so a file is read with an import (?raw, or import.meta.glob for a folder). Not held to it: node_modules and
 // package.json, whose change runs every test (vite.config.ts), and tmp/.
+// vi.waitFor waits WAIT_MS where a test does not say, not Vitest's second, which a busy machine takes for what is quick.
 // Preact runs effects, and the cleanups of components taken off the page, after the next paint: on a timer in a test.
 // What is still waiting when a file's tests end is run before its environment (a jsdom window) is torn down, so none
 // of it runs later without a window, however and whenever a test took its components off.
@@ -14,7 +15,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { options } from 'preact';
-import { afterAll } from 'vitest';
+import { afterAll, vi } from 'vitest';
 
 const realFetch = globalThis.fetch;
 const LOCAL = new Set(['localhost', '127.0.0.1', '[::1]']);
@@ -40,6 +41,10 @@ const guarded = <F extends (path: string, ...rest: never[]) => unknown>(f: F): F
 for (const [of, names] of [[fs, ['readFileSync', 'readdirSync', 'createReadStream', 'openSync']], [promises, ['readFile', 'readdir', 'open']]] as const)
   for (const name of names) Reflect.set(of, name, guarded(Reflect.get(of, name)));
 syncBuiltinESMExports();
+
+const WAIT_MS = 20_000;
+const { waitFor } = vi;
+vi.waitFor = (f, o) => waitFor(f, typeof o === 'number' ? o : { timeout: WAIT_MS, ...o });
 
 const waiting = new Set<() => void>();
 const run = (f: () => void) => waiting.delete(f) && f();

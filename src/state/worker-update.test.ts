@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { newWorkerSettled } from './worker-update';
 
 class FakeWorker extends EventTarget {
@@ -15,7 +15,11 @@ class FakeWorker extends EventTarget {
 
 const withRegistration = (reg: object | undefined) => vi.stubGlobal('navigator', { onLine: true, serviceWorker: { getRegistration: () => Promise.resolve(reg) } });
 
-afterEach(() => vi.unstubAllGlobals());
+beforeEach(() => void vi.useFakeTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 describe('waiting for a new Service Worker', () => {
   it('does not wait without a worker, or with none installing', async () => {
@@ -32,19 +36,19 @@ describe('waiting for a new Service Worker', () => {
     withRegistration({ installing: sw, waiting: null });
     const done = newWorkerSettled(5000);
     setTimeout(() => sw.become('activated'), 30);
-    const waited = await done;
-    expect(waited).toBeGreaterThanOrEqual(20);
-    expect(waited).toBeLessThan(2000);
+    await vi.advanceTimersByTimeAsync(30);
+    expect(await done).toBe(30);
   });
 
   it('gives up after its limit when the install hangs', async () => {
     withRegistration({ installing: new FakeWorker('installing'), waiting: null });
-    const waited = await newWorkerSettled(50);
-    expect(waited).toBeGreaterThanOrEqual(40);
+    const waited = newWorkerSettled(50);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(await waited).toBe(50);
   });
 
   it('starts at once after a failed install', async () => {
     withRegistration({ installing: new FakeWorker('redundant'), waiting: null });
-    expect(await newWorkerSettled(5000)).toBeLessThan(100);
+    expect(await newWorkerSettled(5000)).toBe(0);
   });
 });

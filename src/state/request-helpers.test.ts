@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { conversationCosts, loadConversationCost, parseModelRef, providerOptionsFor, recordUsage } from './request-helpers';
 import { models } from './models';
 import { DEFAULT_SETTINGS, settings } from './settings';
@@ -38,7 +38,7 @@ describe('recordUsage', () => {
   it('writes the usage log and adds to the conversation’s total, estimating from the model’s price', async () => {
     models.value = [{ providerId: 'venice', id: 'm', name: 'm', capabilities: {}, source: 'fetched', pricing: { inputPerMTok: 1, outputPerMTok: 2, currency: 'USD' } }];
     recordUsage({ id: 'u1', conversationId: 'c', providerId: 'venice', model: 'm', kind: 'chat', usage: { inputTokens: 1_000_000, outputTokens: 500_000 } });
-    await flush();
+    await vi.waitFor(async () => expect(await repo.listUsage(null)).toHaveLength(1));
     const [row] = await repo.listUsage(null);
     expect(row).toMatchObject({ id: 'u1', conversationId: 'c', costUsd: 2, costEstimated: true });
     expect(conversationCosts.value.c).toMatchObject({ usd: 2 });

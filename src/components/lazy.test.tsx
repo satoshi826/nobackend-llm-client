@@ -8,7 +8,6 @@ import { act } from 'preact/test-utils';
 import { lazyComponent, preloadLazyComponents } from './lazy';
 import { PLACEHOLDER_MS } from './ui';
 
-const later = () => new Promise((r) => setTimeout(r, 100));
 /** Lets the promises of a load that was just resolved run (the code, then the screen drawn again) */
 const settle = async () => {
   for (let i = 0; i < 5; i++) await Promise.resolve();
@@ -66,7 +65,6 @@ describe('lazyComponent', () => {
     expect(box.textContent).toBe('');
     window.requestIdleCallback = (cb: IdleRequestCallback) => (cb({ didTimeout: false, timeRemaining: () => 50 }), 0);
     preloadLazyComponents();
-    await later();
-    expect(box.textContent).toBe('loaded');
+    await vi.waitFor(() => expect(box.textContent).toBe('loaded'));
   });
 });

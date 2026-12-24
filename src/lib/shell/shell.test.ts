@@ -182,8 +182,8 @@ describe('the shell', () => {
 
   it('can be aborted in an endless loop, ending with what it printed until then', async () => {
     const ctl = new AbortController();
-    setTimeout(() => ctl.abort(new Error('time')), 50);
-    const r = await shell.run('echo started; while true; do :; done; echo never', { fs: new MemoryFs(), cwd: '/', signal: ctl.signal });
+    const onPrint = () => void setTimeout(() => ctl.abort(new Error('time')), 50);
+    const r = await shell.run('echo started; while true; do :; done; echo never', { fs: new MemoryFs(), cwd: '/', signal: ctl.signal, onPrint });
     expect([r.code, new TextDecoder().decode(r.stdout)]).toEqual([143, 'started\n']);
   });
 

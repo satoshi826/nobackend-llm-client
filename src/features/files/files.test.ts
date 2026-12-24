@@ -974,7 +974,7 @@ describe('csv preview', () => {
 });
 
 describe('file storage and backups', () => {
-  it('keeps texts apart from records, one previous text, and round-trips through export / import', { timeout: 30_000 }, async () => {
+  it('keeps texts apart from records, one previous text, and round-trips through export / import', async () => {
     const f = newFile({ id: 'file-1', path: 'notes.md', origin: { kind: 'made' }, text: 'one', by: 'model', conversationId: 'c1' });
     await createFile(f, 'one');
     await setText('file-1', 'two', 'user');

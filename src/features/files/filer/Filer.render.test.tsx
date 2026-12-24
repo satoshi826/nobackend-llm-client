@@ -17,7 +17,12 @@ class NoObserver {
   unobserve() {}
 }
 const drawn = (name: string) => window.__perfCounts!.byName[name] ?? 0;
-const settle = () => act(async () => new Promise((r) => setTimeout(r, 30)));
+/** Until what is expected is drawn, however busy the machine: act draws as it ends, so there is one for each look */
+const until = (expected: () => void) =>
+  vi.waitFor(async () => {
+    await act(async () => new Promise((r) => setTimeout(r, 30)));
+    expected();
+  });
 
 beforeAll(() => {
   vi.stubGlobal('IntersectionObserver', NoObserver);
@@ -33,23 +38,20 @@ describe('the file manager draws only what changed', () => {
     const box = document.createElement('div');
     document.body.append(box);
     await act(() => render(<Filer />, box));
-    await settle();
-    expect(box.querySelectorAll('[data-entry]')).toHaveLength(40);
+    await until(() => expect(box.querySelectorAll('[data-entry]')).toHaveLength(40));
 
     const checks = () => box.querySelectorAll<HTMLInputElement>('[data-entry] input[type="checkbox"]');
     for (const i of [0, 1, 2]) {
       const before = drawn('Card');
       await act(() => checks()[i]!.click());
-      await settle();
-      expect(drawn('Card') - before).toBe(1);
+      await until(() => expect(drawn('Card') - before).toBe(1));
     }
     expect([...checks()].filter((c) => c.checked)).toHaveLength(3);
 
     // A file saved while the list is open (each save makes the list anew)
     const before = drawn('Card');
     await createFile(newFile({ id: 'new', path: 'notes-new.md', origin: { kind: 'made' }, text: 'new', by: 'model' }), 'new');
-    await settle();
-    expect(box.querySelectorAll('[data-entry]')).toHaveLength(41);
+    await until(() => expect(box.querySelectorAll('[data-entry]')).toHaveLength(41));
     expect(drawn('Card') - before).toBe(1);
     render(null, box);
   });

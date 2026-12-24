@@ -53,7 +53,6 @@ async function inFile(id: string) {
   for (const r of model.roots) at[model.objects[r]?.name ?? ''] = Math.round((model.objects[r]?.translation[0] ?? 0) * 100) / 100;
   return at;
 }
-const settled = () => new Promise((r) => setTimeout(r, 30));
 
 describe('a scene edited with a model', () => {
   beforeEach(async () => {
@@ -67,7 +66,8 @@ describe('a scene edited with a model', () => {
     await session.read();
     const { store } = session;
     messageSent('c1');
-    await settled();
+    // After what sending wrote: a session reads and writes one at a time
+    await session.read();
     await modelWrites(id, (s) => s.addShape('sphere'));
     await session.read();
     await modelWrites(id, (s) => move(s, 'Box', 3));
@@ -96,7 +96,7 @@ describe('a scene edited with a model', () => {
     await sceneSession(id).read();
     sceneSession(id).close();
     messageSent('c1');
-    await settled();
+    await sceneSession(id).read();
     await modelWrites(id, (s) => move(s, 'Box', 2));
     const again = sceneSession(id);
     await again.read();
@@ -156,7 +156,6 @@ describe('a scene edited with a model', () => {
     session.tell();
     messageSent('c1');
     move(session.store, 'Box', 2);
-    await settled();
     await session.write();
     session.tell();
     messageSent('c1');

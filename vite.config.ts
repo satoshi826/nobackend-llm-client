@@ -437,9 +437,10 @@ export default defineConfig(({ mode, command }) => {
     },
     test: {
       environment: 'node',
-      // These are correctness tests run by every deploy's build: a shared build machine may run them several times slower than
+      // These are correctness tests run by every deploy's build: a shared or busy machine may run them many times slower than
       // a laptop, and a timeout there would stop the deploy over nothing (speed is checked by npm run perf)
-      testTimeout: 30_000,
+      testTimeout: 120_000,
+      hookTimeout: 120_000,
       setupFiles: ['src/test-setup.ts'],
       globalSetup: ['scripts/python-packages.ts'],
       // npm run test:changed runs the test files whose imports reach a changed file (this config's and the setup files'

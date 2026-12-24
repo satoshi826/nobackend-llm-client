@@ -134,14 +134,15 @@ describe('sending a request through the key vault', () => {
   });
 
   it('tells the vault to stop when the user stops, and ends as a stop rather than an error', async () => {
+    const seen: ToVault[] = [];
     answer = (m, v) => {
+      seen.push(m);
       if (m.type === 'abort') v.send({ type: 'error', id: m.id, kind: 'aborted', message: '' });
     };
     const { vault } = await load();
     const ctrl = new AbortController();
     const p = vault.fetch('venice', URL_, { method: 'POST', body: '{}', signal: ctrl.signal });
-    await vi.waitFor(() => expect(frames).toHaveLength(1));
-    await new Promise((r) => setTimeout(r, 10));
+    await vi.waitFor(() => expect(seen.map((m) => m.type)).toEqual(['fetch']));
     ctrl.abort();
     const err = await failure(p);
     expect(err).toBeInstanceOf(DOMException);
@@ -170,9 +171,9 @@ describe('sending a request through the key vault', () => {
       expect(new TextDecoder().decode((await reader.read()).value)).toBe('a');
       await reader.cancel();
       more();
+      await vi.waitFor(() => expect(seen.map((m) => m.type)).toEqual(['fetch', 'abort']));
       await new Promise((r) => setTimeout(r, 10));
       expect(errors).toEqual([]);
-      expect(seen.map((m) => m.type)).toEqual(['fetch', 'abort']);
     } finally {
       process.off('uncaughtException', onError);
     }

@@ -530,6 +530,7 @@ describe('the network', () => {
     vi.stubGlobal('fetch', fetch);
     const result = withNetwork("fetch('https://cdn.jsdelivr.net/npm/x/data.json').then((r) => r.json()).then((d) => console.log(d.items.length));", ALLOWLIST);
     // Nothing else keeps it going: it ends only once the answer came and its body was read
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
     await new Promise((r) => setTimeout(r, 30));
     answer(new Response('{"items":[1,2]}'));
     expect(await result).toMatchObject({ code: 0, stdout: '2\n' });
@@ -566,7 +567,7 @@ describe("what a browser's worker has and Node does not", () => {
 
   it("reads blobs with the worker's own FileReader, and the run waits for each read, as a page stays open for it", async () => {
     // A FileReader as a browser's: it reads in the background, and fires load, then loadend
-    let finish = () => {};
+    let finish: (() => void) | undefined;
     class Reader extends EventTarget {
       result: unknown = null;
       onloadend: (() => void) | null = null;
@@ -585,8 +586,9 @@ describe("what a browser's worker has and Node does not", () => {
     // As three's GLTFExporter reads the .glb it made: the callback runs after the script's last line
     const code = "const reader = new FileReader();\nreader.readAsArrayBuffer(new Blob(['glTF']));\nreader.onloadend = () => console.log(reader.result.byteLength, reader instanceof FileReader);";
     const result = nodeScript({ code, args: [], cwd: '/work', files: {} }, host);
+    await vi.waitFor(() => expect(finish).toBeDefined());
     await new Promise((r) => setTimeout(r, 30));
-    finish();
+    finish?.();
     expect(await result).toMatchObject({ code: 0, stdout: '4 true\n' });
   });
 

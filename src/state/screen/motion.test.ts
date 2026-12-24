@@ -5,18 +5,20 @@ import { leave, moving, nav, reflow, swap, towardIn } from './motion';
 const media = (reduce: boolean) => vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('reduce') ? reduce : false }));
 
 beforeEach(() => {
+  vi.useFakeTimers();
   // A frame comes after the task that asked for it
   vi.stubGlobal('requestAnimationFrame', (f: FrameRequestCallback) => setTimeout(() => f(performance.now())));
   vi.stubGlobal('cancelAnimationFrame', (id: number) => clearTimeout(id));
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   document.body.replaceChildren();
 });
 
 /** Until the next frame has been drawn */
-const frame = () => new Promise((r) => setTimeout(r, 5));
+const frame = () => vi.advanceTimersByTimeAsync(5);
 
 /** An element at `rect` on the page (jsdom lays nothing out) */
 function box(tag: string, rect = { top: 0, height: 40 }, attrs: Record<string, string> = {}) {

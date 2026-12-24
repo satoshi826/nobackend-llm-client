@@ -20,7 +20,6 @@ class NoObserver {
   unobserve() {}
 }
 const model = (id: string, description?: string): ModelInfo => ({ providerId: 'venice', id, name: `Model ${id}`, description, capabilities: {}, source: 'fetched' });
-const frames = () => act(async () => new Promise((r) => setTimeout(r, 60)));
 
 let box: HTMLDivElement;
 beforeAll(async () => {
@@ -79,8 +78,10 @@ describe('the model list', () => {
     await act(() => toggle.click());
     // Drawn closed first, so that opening it animates
     expect(row('Model a').querySelector('.collapse-grid')!.classList.contains('is-open')).toBe(false);
-    await frames();
-    expect(row('Model a').querySelector('.collapse-grid')!.classList.contains('is-open')).toBe(true);
+    await vi.waitFor(async () => {
+      await act(async () => new Promise((r) => setTimeout(r, 20)));
+      expect(row('Model a').querySelector('.collapse-grid')!.classList.contains('is-open')).toBe(true);
+    });
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
     expect(row('Model a').textContent).toContain('Says what a does.');
     await act(() => toggle.click());

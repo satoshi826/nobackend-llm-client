@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { applyEvent, buildRequestMessages, continuable, runAssistant } from './runner';
 import { deepestLatestLeaf, moveChildren, pathToLeaf, resolveLeaf } from './tree';
 import type { MessageRecord } from '../db/schema';
@@ -686,6 +686,8 @@ describe('tool execution loop', () => {
   });
 
   it('measures how long the output took to arrive, from its first piece to its last, without the wait before it', async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
     const pieces = [{ delta: { role: 'assistant' } }, { delta: { reasoning_content: 'a' } }, { delta: { content: 'b' } }, { delta: {}, finish_reason: 'stop' }];
     const t: Transport = {
       fetch: async () =>
@@ -703,10 +705,10 @@ describe('tool execution loop', () => {
           })
         )
     };
-    const { out } = await run([], { transport: t, tools: [] });
-    // One wait of the four: some timers fire a little early, and a busy machine is late
-    expect(out.meta?.usage?.outputMs).toBeGreaterThanOrEqual(35);
-    expect(out.meta?.usage?.outputMs).toBeLessThan(110);
+    const done = run([], { transport: t, tools: [] });
+    await vi.advanceTimersByTimeAsync(4 * 40);
+    // One wait of the four
+    expect((await done).out.meta?.usage?.outputMs).toBe(40);
   });
 
   it('stops at the step limit, and goes on from there on the same message with the usage adding up', async () => {

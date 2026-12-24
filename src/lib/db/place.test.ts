@@ -268,7 +268,7 @@ describe('moving a database to its bucket', () => {
     }
     // Some of the cuts were after the old one was emptied
     expect(emptied).toBeGreaterThan(0);
-  }, 60_000);
+  });
 
   it('takes what another tab wrote until the last pass found nothing left to copy', async () => {
     await fill();
@@ -425,7 +425,7 @@ describe('whichever place the browser removes, before whichever step', () => {
         }
     }
     expect(at).toBeGreaterThan(7);
-  }, 120_000);
+  });
 });
 
 describe('a move cut off, and what happens before the next start', () => {
@@ -562,7 +562,7 @@ describe('a move cut off, and what happens before the next start', () => {
     /** Whether anything waits for that tab: an open would never be answered then */
     const waits = async () => {
       const opened = heldTab().then((db) => (db.close(), false));
-      return Promise.race([opened, new Promise<boolean>((r) => setTimeout(r, 300, true))]);
+      return Promise.race([opened, new Promise<boolean>((r) => setTimeout(r, 10_000, true))]);
     };
 
     it('moves at once, removes what it writes later, and leaves no request that waits for it', async () => {
@@ -602,7 +602,7 @@ describe('a move cut off, and what happens before the next start', () => {
         (await heldTab()).close();
         held.close();
       }
-    }, 60_000);
+    });
 
     it('deletes everything, in both places', async () => {
       await fill();

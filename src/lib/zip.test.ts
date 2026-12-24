@@ -30,7 +30,7 @@ describe('zip (stored)', () => {
     expect(files.get('empty')!.size).toBe(0);
   });
 
-  it('writes and reads ZIP64 end records past 65,535 entries', { timeout: 20_000 }, async () => {
+  it('writes and reads ZIP64 end records past 65,535 entries', async () => {
     const n = 0x10000 + 2;
     const data = new Blob(['x']);
     const z = await zip(Array.from({ length: n }, (_, i) => ({ name: `f${i}`, data })));

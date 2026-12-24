@@ -11,7 +11,6 @@ import type { VideoJob } from '../../lib/sandbox/shell';
 // jsdom's Blob cannot be stored
 vi.stubGlobal('Blob', StoredBlob);
 vi.setConfig({ testTimeout: 30_000 });
-const WAIT = { timeout: 10_000 };
 
 /** The videos being made: each ends as a test says, or as its signal does */
 const made = vi.hoisted((): { asked: { out: string; progress(n: number): void; end(v: MadeVideo | Error): void }[]; encodes: boolean; still: string[] } => ({ asked: [], encodes: true, still: [] }));
@@ -52,8 +51,8 @@ async function open() {
     tasks, catalog, conv, screen, row,
     db: schema.db(),
     shell: () => renderTasks(c(), 'a'),
-    asked: (n: number) => vi.waitFor(() => expect(made.asked).toHaveLength(n), WAIT),
-    ended: (n: number, how: string) => vi.waitFor(() => expect(row(n)?.call?.ended?.how).toBe(how), WAIT),
+    asked: (n: number) => vi.waitFor(() => expect(made.asked).toHaveLength(n)),
+    ended: (n: number, how: string) => vi.waitFor(() => expect(row(n)?.call?.ended?.how).toBe(how)),
     told: async () => Object.values(await dueNotices([answer]))
   };
 }
@@ -173,7 +172,7 @@ describe('a video started by a line', () => {
     const { startVideo } = await import('./state/render');
     const scene = await files.storeBytes({ id: 's', mime: 'model/gltf-binary', origin: { kind: 'upload' }, folder: 'room/', name: 'room.glb' }, new Blob(['glb']), false);
     const start = () => startVideo(scene.id, new Blob(['glb']), { width: 1280, height: 720, fps: 24, from: 0, to: 119 });
-    const ended = (how: string) => vi.waitFor(() => expect(app.tasks.tasksFrom('s').map((t) => t.from?.ended?.how)).toEqual([how]), WAIT);
+    const ended = (how: string) => vi.waitFor(() => expect(app.tasks.tasksFrom('s').map((t) => t.from?.ended?.how)).toEqual([how]));
     await start();
     await app.asked(1);
     // Told by no shell of a conversation
@@ -193,7 +192,7 @@ describe('a video started by a line', () => {
     await start();
     await app.asked(3);
     await app.tasks.stopTask(app.tasks.tasksFrom('s')[0]!.id);
-    await vi.waitFor(() => expect(app.tasks.tasksFrom('s')).toEqual([]), WAIT);
+    await vi.waitFor(() => expect(app.tasks.tasksFrom('s')).toEqual([]));
 
     // Cut off by a reload, and put away
     await start();

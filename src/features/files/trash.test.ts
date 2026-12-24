@@ -104,7 +104,7 @@ describe('the trash', () => {
     }
     const during = { most, shown: shown > 3, answered };
     const begun = reads;
-    await vi.waitFor(() => expect(reading).toBe(0));
+    await vi.waitFor(() => expect([reading, listed()]).toEqual([0, [`read ${reads}`]]));
     await new Promise((r) => setTimeout(r, 60));
     stop();
     slow.mockRestore();

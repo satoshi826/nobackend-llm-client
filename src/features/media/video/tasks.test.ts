@@ -10,8 +10,6 @@ import type { VideoJob, VideoResult } from '../records';
 
 // jsdom's Blob cannot be stored
 vi.stubGlobal('Blob', StoredBlob);
-/** The app's code is loaded anew each time it is opened */
-const WAIT = { timeout: 15_000 };
 vi.setConfig({ testTimeout: 30_000 });
 
 const never = () => new Promise<never>(() => {});
@@ -81,8 +79,8 @@ async function open({ locked = false, whileLoading }: { locked?: boolean; whileL
       await video.startVideo('c', 'q');
     },
     card: async () => (await cards()).at(-1)!,
-    ended: (how: string) => vi.waitFor(async () => expect((await cards()).at(-1)?.task?.ended?.how).toBe(how), WAIT),
-    asked: (what: string) => vi.waitFor(() => expect(provider.asked).toContain(what), WAIT)
+    ended: (how: string) => vi.waitFor(async () => expect((await cards()).at(-1)?.task?.ended?.how).toBe(how)),
+    asked: (what: string) => vi.waitFor(() => expect(provider.asked).toContain(what))
   };
 }
 
@@ -112,7 +110,7 @@ describe('a video task', () => {
     provider.check = async () => ({ progress: 0.5 });
     const app = await open();
     await app.start();
-    await vi.waitFor(() => expect([...app.tasks.taskProgress.value.values()]).toEqual([0.5]), WAIT);
+    await vi.waitFor(() => expect([...app.tasks.taskProgress.value.values()]).toEqual([0.5]));
     expect((await import('../../../state/runs')).runs.value.size).toBe(0);
   });
 
@@ -239,7 +237,7 @@ describe('a video task', () => {
     const reads = leaving();
     const stored = vi.spyOn(poster, 'of').mockRejectedValue(new TypeError('Importing a module script failed.'));
     await app.start();
-    await vi.waitFor(() => expect(stored).toHaveBeenCalled(), WAIT);
+    await vi.waitFor(() => expect(stored).toHaveBeenCalled());
     await new Promise((r) => setTimeout(r, 2500));
     expect((await app.card()).task?.ended).toBeUndefined();
     expect((await app.db.tasks.toArray())[0]?.video?.job).toEqual({ id: 'job-1' });
@@ -296,7 +294,7 @@ describe('a video task', () => {
     await app.screen.openConversation('t');
     await app.video.startVideo('t', 'tq');
     expect(await app.db.tasks.count()).toBe(0);
-    await vi.waitFor(() => expect(app.screen.messages.value.at(-1)?.task?.ended?.how).toBe('done'), WAIT);
+    await vi.waitFor(() => expect(app.screen.messages.value.at(-1)?.task?.ended?.how).toBe('done'));
     expect(await Promise.all([app.db.messages.where('conversationId').equals('t').count(), app.db.usage.count(), app.db.nodes.count()])).toEqual([0, 0, 0]);
   });
 

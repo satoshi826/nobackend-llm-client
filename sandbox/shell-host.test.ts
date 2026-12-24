@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { runJob, type PageLink } from './shell-host';
 import type { PageNews, ShellJob } from './shell-protocol';
 
@@ -52,10 +52,11 @@ describe('a line stopped while its code runs', () => {
       const stop = new AbortController();
       const ch = new MessageChannel();
       // Pyodide's files, asked of the app first
-      ch.port1.onmessage = (e: MessageEvent<{ n: number }>) => {
+      ch.port1.onmessage = (e: MessageEvent<{ n: number } | { printed: string }>) => {
+        // Stopped once the code has said all it does
+        if ('printed' in e.data) return /node began|a warning/.test(e.data.printed) && stop.abort();
         ch.port1.postMessage({ n: e.data.n, pyodide: { worker: '', mjs: new Blob(), asm: new Blob(), wasm: new Blob(), stdlib: new Blob(), lock: '{}' } });
       };
-      setTimeout(() => stop.abort(), 200);
       const r = await runJob(job(line), ch.port2, busyPage(), stop.signal);
       ch.port1.close();
       if ('error' in r) throw new Error(r.error);
@@ -65,14 +66,16 @@ describe('a line stopped while its code runs', () => {
 });
 
 describe("a line's waits", () => {
+  afterEach(() => void vi.restoreAllMocks());
+
   it('are within its time, and waited for once where the line is first run to see the code it would run', async () => {
     const run = async (line: string) => {
       const ch = new MessageChannel();
-      const from = performance.now();
+      const timers = vi.spyOn(globalThis, 'setTimeout').mockClear();
       const r = await runJob({ ...job(line), code: 'dry', limitMs: 2000 }, ch.port2);
       ch.port1.close();
       if ('error' in r) throw new Error(r.error);
-      return { err: dec.decode(r.stderr), scripts: r.scripts.length, waited: performance.now() - from > 250 };
+      return { err: dec.decode(r.stderr), scripts: r.scripts.length, waited: timers.mock.calls.some(([, ms]) => ms === 300 || ms === 30_000) };
     };
     expect(await run('sleep 0.3; echo node')).toEqual({ err: '', scripts: 0, waited: true });
     expect(await run('sleep 30 && node -e "1"')).toEqual({ err: '', scripts: 1, waited: false });

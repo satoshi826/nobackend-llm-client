@@ -223,4 +223,15 @@ describe('bpy in python3 and blender', () => {
     expect(failing.code).toBe(7);
     expect(failing.err).toContain('ValueError: no');
   });
+
+  it('blender says what to do with changes not saved: nothing that puts a half-made scene, or another one, over scene.gltf', async () => {
+    const change = 'import bpy\nbpy.data.objects["Cube"].location.y = 1\n';
+    const last = async (value: string, files = {}) => (await run(code(driver([{ kind: 'expr', value }], undefined, ['blender'])), { files })).err.trimEnd().split('\n').at(-1);
+    const save = 'save_as_mainfile(filepath="scene.gltf")';
+    expect(await last(change)).toBe(`blender: the changes are not saved; bpy.ops.wm.${save} saves them`);
+    expect(await last(`${change}raise ValueError("no")`)).toBe('blender: the changes are not saved, as the script stopped partway: correct it and run it again');
+    const beside = await last(change, { 'scene.gltf': '{}' });
+    expect(beside).toMatch(/no file was open: to change scene\.gltf, name it \(blender -b scene\.gltf --python \.\.\.\)/);
+    expect(beside).not.toContain(save);
+  });
 });

@@ -95,6 +95,7 @@ import bpy
 sys.argv = ${JSON.stringify(argv)}
 print("Blender 5.3.0")
 _exit = ${exitCode === undefined ? 'None' : String(exitCode)}
+_failed = False
 for _kind, _value in ${JSON.stringify(actions.map((a) => [a.kind, a.value]))}:
     try:
         if _kind == "open":
@@ -108,6 +109,7 @@ for _kind, _value in ${JSON.stringify(actions.map((a) => [a.kind, a.value]))}:
         raise
     except BaseException:
         traceback.print_exc()
+        _failed = True
         if _exit is not None:
             sys.exit(_exit)
 import _bpy_rt
@@ -115,10 +117,15 @@ print(_bpy_rt.call("scene_summary"))
 # An export made after the last change has it all; with a main file open, only one over that file updates it
 _exported = [os.path.abspath(p) for p in _bpy_rt.call("exported")]
 if bpy.data.is_dirty and not (os.path.abspath(bpy.data.filepath) in _exported if bpy.data.filepath else _exported):
-    if bpy.data.filepath:
-        print("blender: the changes are not saved; bpy.ops.wm.save_mainfile() saves them to " + bpy.data.filepath, file=sys.stderr)
+    if _failed:
+        _next = "not saved, as the script stopped partway: correct it and run it again"
+    elif bpy.data.filepath:
+        _next = "not saved; bpy.ops.wm.save_mainfile() saves them to " + bpy.data.filepath
+    elif os.path.exists("scene.gltf"):
+        _next = "not saved, and no file was open: to change scene.gltf, name it (blender -b scene.gltf --python ...); to keep this as another scene, bpy.ops.wm.save_as_mainfile() with another name"
     else:
-        print('blender: the changes are not saved; bpy.ops.wm.save_as_mainfile(filepath="scene.gltf") saves them', file=sys.stderr)
+        _next = 'not saved; bpy.ops.wm.save_as_mainfile(filepath="scene.gltf") saves them'
+    print("blender: the changes are " + _next, file=sys.stderr)
 print()
 print("Blender quit")
 `;

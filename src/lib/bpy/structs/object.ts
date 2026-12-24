@@ -10,7 +10,7 @@ import { ASSIGN, bool, enumOf, int, mathValue, num, pointer, pyType, refOf, str,
 import { deleteKeys, insertKeys } from './animation';
 import { groupAt } from './mesh';
 import { modifierClass } from './modifier';
-import { choice, datablock, fixed, flag, float, matrixProp, nothing, objects, placed, places, text, vector, type Struct } from './struct';
+import { choice, color, datablock, fixed, flag, float, matrixProp, nothing, objects, placed, places, text, vector, type Struct } from './struct';
 
 // Evaluated objects (evaluated_get), each with the object it came from
 const originals = new WeakMap<Obj, Obj>();
@@ -44,7 +44,7 @@ export function meshed(o: Obj): Mesh | Curve {
 }
 
 /** Gives a slot a material, in the object or its data as the slot links */
-function setSlot(o: Obj, data: Mesh, i: number, m: Material | null): void {
+function setSlot(o: Obj, data: Mesh | Curve, i: number, m: Material | null): void {
   (o.slotLink[i] === 'OBJECT' ? o.slotMaterial : data.materials)[i] = m;
 }
 
@@ -122,7 +122,9 @@ export const objectStructs = {
       hide_render: flag('hideRender'),
       display_type: choice('displayType', ['BOUNDS', 'WIRE', 'SOLID', 'TEXTURED']),
       show_in_front: fixed(false, bool),
+      color: color('color', 4),
       show_name: fixed(false, bool),
+      show_wire: fixed(false, bool),
       empty_display_type: choice('emptyDisplayType', EMPTY_TYPES),
       empty_display_size: float('emptyDisplaySize', 1e-4, 1000),
       active_material_index: {
@@ -133,7 +135,7 @@ export const objectStructs = {
         get: (o, p) => p.s.id(o.slotMaterialAt(o.activeMaterialIndex)),
         set: (o, v, p) => {
           const m = pointer(v, Material, 'Material', p.what);
-          if (!(o.data instanceof Mesh)) throw unsupported(`active_material on a ${o.type} object`, 'Give materials to mesh objects.');
+          if (!(o.data instanceof Mesh || o.data instanceof Curve)) return;
           if (!o.slotCount) o.data.materials.push(m);
           else setSlot(o, o.data, o.activeMaterialIndex, m);
         }

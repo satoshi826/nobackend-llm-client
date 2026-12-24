@@ -4,8 +4,10 @@
 // give for a name it lacks, or with "not supported" for a name Blender has and this does not
 import { animator } from './animation';
 import { BMEdge, BMesh, BMFace, BMVert, type BMElem } from './bmesh';
-import type { MeshData } from './mesh';
+import { at } from './math';
+import { edgeKey, type MeshData } from './mesh';
 import { runBmeshOp, runOperator } from './operators/index';
+import { triangulate } from './polyfill';
 import { isBlenderType, isFloat, missing, missingOp } from './rna';
 import { sceneSummary } from './roundtrip';
 import { Armature, BpyError, ID, ID_TYPES, isIdKind, Obj, unsupported, type Blend } from './scene';
@@ -16,7 +18,23 @@ import { TriTree } from './tri-tree';
 import { ASSIGN, decimal, isRecord, pointer, refOf, str, type Ref } from './values';
 
 /** Methods scripts look at the result with, which change nothing a file holds */
-const READS = new Set(['evaluated_get', 'Object.to_mesh', 'to_mesh_clear', 'ray_cast', 'free', 'select_get', 'hide_get', 'visible_get', 'calc_loop_triangles', 'calc_volume', 'calc_area', 'calc_length', 'calc_center_median', 'calc_center_bounds', 'evaluate', 'range']);
+const READS = new Set(['evaluated_get', 'Object.to_mesh', 'to_mesh_clear', 'ray_cast', 'free', 'select_get', 'hide_get', 'visible_get', 'calc_loop_triangles', 'calc_volume', 'calc_area', 'calc_length', 'calc_center_median', 'calc_center_median_weighted', 'calc_center_bounds', 'calc_face_angle', 'calc_face_angle_signed', 'calc_edge_angle', 'calc_shell_factor', 'calc_perimeter', 'calc_angle', 'link_faces', 'link_edges', 'link_loops', 'edges', 'other_vert', 'evaluate', 'range']);
+
+const WORKED_OUT = {
+  vertexNormals: (me: MeshData): number[][] => me.vertexNormals(),
+  cornerNormals: (me: MeshData): number[][] => me.cornerNormals(),
+  /** The triangles the faces are drawn as: the face, then three corners of the mesh */
+  triangles: (me: MeshData): number[][] =>
+    Array.from({ length: me.faceCount }, (_, f) => {
+      const corners = triangulate(me, f);
+      return Array.from({ length: corners.length / 3 }, (_x, t) => [f, ...corners.slice(t * 3, t * 3 + 3)]);
+    }).flat(),
+  /** The edge from each corner to the next */
+  cornerEdges: (me: MeshData): number[][] => {
+    const edges = new Map(me.sharpEdge.map((_, e) => [edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1)), e]));
+    return Array.from({ length: me.faceCount }, (_, f) => me.faceVerts(f).map((v, i, vs) => [edges.get(edgeKey(v, at(vs, (i + 1) % vs.length))) ?? -1])).flat();
+  }
+};
 
 export class Session {
   blend: Blend = factorySettings(false);
@@ -248,13 +266,13 @@ export class Session {
     this.blend.stale = false;
   }
 
-  /** Normals of a mesh a script reads one by one: kept until something may have changed */
-  private normals = new Map<'vertexNormals' | 'cornerNormals', { of: MeshData; list: number[][] }>();
-  normalsOf(me: MeshData, kind: 'vertexNormals' | 'cornerNormals'): number[][] {
-    let kept = this.normals.get(kind);
+  /** What a script reads of a mesh one by one and is worked out for the whole: kept until something may have changed */
+  private worked = new Map<keyof typeof WORKED_OUT, { of: MeshData; list: number[][] }>();
+  workedOut(me: MeshData, kind: keyof typeof WORKED_OUT): number[][] {
+    let kept = this.worked.get(kind);
     if (kept?.of !== me) {
-      kept = { of: me, list: me[kind]() };
-      this.normals.set(kind, kept);
+      kept = { of: me, list: WORKED_OUT[kind](me) };
+      this.worked.set(kind, kept);
     }
     return kept.list;
   }
@@ -271,7 +289,7 @@ export class Session {
   touch(): void {
     this.dirty = true;
     this.exported = [];
-    this.normals.clear();
+    this.worked.clear();
     this.rays = undefined;
   }
 

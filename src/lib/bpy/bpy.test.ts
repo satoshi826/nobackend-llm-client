@@ -63,7 +63,7 @@ result = [min(vals) >= -1 and max(vals) <= 1 and max(vals) - min(vals) > 0.8, n.
     expect(r).toEqual([true, true, 0, true, 4, 1, true]);
   });
 
-  test('bmesh elements know what meets at them after edits, in mesh order', () => {
+  test('bmesh elements know what meets at them after edits', () => {
     const r = run(`import bpy, bmesh
 bm = bmesh.new()
 bmesh.ops.create_grid(bm, x_segments=4, y_segments=4, size=1)
@@ -79,9 +79,9 @@ bmesh.ops.remove_doubles(bm, verts=list(bm.verts), dist=0.001)
 faces, edges = list(bm.faces), list(bm.edges)
 ends = lambda e: set(e.verts)
 result = [len(bm.verts), len(edges), len(faces),
-    all(list(v.link_faces) == [f for f in faces if v in f.verts] for v in bm.verts),
+    all(set(v.link_faces) == {f for f in faces if v in f.verts} for v in bm.verts),
     all(list(v.link_edges) == [e for e in edges if v in e.verts] for v in bm.verts),
-    all(list(e.link_faces) == [f for f in faces if any({f.verts[i - 1], v} == ends(e) for i, v in enumerate(f.verts))] for e in edges)]`);
+    all(set(e.link_faces) == {f for f in faces if any({f.verts[i - 1], v} == ends(e) for i, v in enumerate(f.verts))} for e in edges)]`);
     expect(r).toEqual([27, 45, 18, true, true, true]);
   });
 

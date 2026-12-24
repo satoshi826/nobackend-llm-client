@@ -30,6 +30,16 @@ export const angle = (a: Vec3, b: Vec3): number => {
   const d = dot(normalize(a), normalize(b));
   return Math.acos(Math.max(-1, Math.min(1, d)));
 };
+/**
+ * How much a face's corner between two directions weighs in a vertex's normal: the angle, as closely as Blender takes
+ * it, with the cubic of OpenImageIO's fast_acos (up to 0.00005 off)
+ */
+export const cornerWeight = (a: Vec3, b: Vec3): number => {
+  const d = dot(normalize(a), normalize(b));
+  const m = Math.min(1, Math.abs(d));
+  const w = Math.sqrt(1 - m) * (1.5707963267 + m * (-0.213300989 + m * (0.077980478 + m * -0.02164095)));
+  return d < 0 ? Math.PI - w : w;
+};
 
 /** A polygon's normal: the cross product of a triangle, of a quad's diagonals, or Newell's sum for more corners */
 export function polygonNormal(vs: Vec3[]): Vec3 {

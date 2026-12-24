@@ -449,6 +449,8 @@ export class Obj extends ID implements Placed {
   slotLink: ('DATA' | 'OBJECT')[] = [];
   slotMaterial: (Material | null)[] = [];
   activeMaterialIndex = 0;
+  /** What the viewport shows it in when asked to; an export has no place for it */
+  color = [1, 1, 1, 1];
   displayType = 'TEXTURED';
   emptyDisplayType: (typeof EMPTY_TYPES)[number] = 'PLAIN_AXES';
   emptyDisplaySize = 1;

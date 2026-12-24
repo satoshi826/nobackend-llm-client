@@ -1,7 +1,7 @@
 // A mesh as Blender keeps one: vertices, edges, and faces (polygons) as runs of corners (loops), with the face
 // attributes the survey's scripts touch (sharp_face, material_index) and UV maps on the corners
 import type { ColorAttribute } from './colors';
-import { add, angle, at, f32, f32v, normalize, normalMatrix, polygonCenter, polygonNormal, sub, transformDir, transformPoint, type Mat4, type Vec3 } from './math';
+import { add, at, cornerWeight, f32, f32v, normalize, normalMatrix, polygonCenter, polygonNormal, sub, transformDir, transformPoint, type Mat4, type Vec3 } from './math';
 import type { Material } from './scene';
 
 const dot32 = (a: Vec3, b: Vec3): number => f32(f32(f32(a[0] * b[0]) + f32(a[1] * b[1])) + f32(a[2] * b[2]));
@@ -172,13 +172,13 @@ export class MeshData {
   }
 
   /** The angle of each corner between its two edges */
-  private cornerAngle(f: number, i: number): number {
+  private cornerWeight(f: number, i: number): number {
     const vs = this.faceVerts(f);
     const n = vs.length;
     const p = this.vert(at(vs, (i + n - 1) % n));
     const v = this.vert(at(vs, i));
     const q = this.vert(at(vs, (i + 1) % n));
-    return angle(sub(p, v), sub(q, v));
+    return cornerWeight(sub(p, v), sub(q, v));
   }
 
   /** Each vertex's normal: its faces' normals weighted by their corners' angles */
@@ -188,7 +188,7 @@ export class MeshData {
       const n = this.faceNormal(f);
       const vs = this.faceVerts(f);
       vs.forEach((v, i) => {
-        const w = this.cornerAngle(f, i);
+        const w = this.cornerWeight(f, i);
         const s = sum[v];
         if (s) sum[v] = add(s, [n[0] * w, n[1] * w, n[2] * w]);
       });
@@ -263,7 +263,7 @@ export class MeshData {
       const s = at(this.loopStart, f);
       for (let i = 0; i < at(this.loopTotal, f); i++) {
         const root = find(s + i);
-        const w = this.cornerAngle(f, i);
+        const w = this.cornerWeight(f, i);
         const n = faceN[f] ?? [0, 0, 1];
         sums.set(root, add(sums.get(root) ?? [0, 0, 0], [n[0] * w, n[1] * w, n[2] * w]));
       }

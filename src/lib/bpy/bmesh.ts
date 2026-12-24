@@ -4,13 +4,15 @@
 // given in the order of the slots
 import { carriedLayers, carriedNames, restoreCarried, type Carried } from './carry';
 import { doubleTargets } from './doubles';
-import { add, at, cross, dot, f32, length, normalize, polygonArea, polygonCenter, polygonNormal, scale, sub, transformPoint, type Mat4, type Vec3 } from './math';
+import { add, at, cornerWeight, cross, dot, f32, length, normalize, polygonArea, polygonCenter, polygonNormal, scale, sub, transformPoint, type Mat4, type Vec3 } from './math';
 import { copySkin, MeshData, type SkinVertex } from './mesh';
 import { BpyError } from './scene';
 
 export class BMVert {
   readonly bm: BMesh;
   co: Vec3;
+  /** As it was last worked out: the faces' normals weighted by their angles here, and nothing for a new vertex */
+  normal: Vec3 = [0, 0, 0];
   select = false;
   hide = false;
   index = -1;
@@ -55,6 +57,8 @@ export class BMFace {
   index = -1;
   alive = true;
   slot = -1;
+  /** The number of its first corner in the mesh it was last read from or written to; -1 for none */
+  loopStart = -1;
   /** Per UV layer, two numbers per corner */
   uv = new Map<string, number[]>();
   normal: Vec3 = [0, 0, 0];
@@ -65,6 +69,19 @@ export class BMFace {
   }
 }
 export type BMElem = BMVert | BMEdge | BMFace;
+/** A corner of a face, and the edge from it to the next */
+export interface BMLoop {
+  face: BMFace;
+  i: number;
+}
+
+/** The ways from one of a face's corners to the corners before and after it */
+export function cornerSides({ verts }: BMFace, i: number): [Vec3, Vec3] {
+  const v = verts[i];
+  const before = verts[(i + verts.length - 1) % verts.length];
+  const after = verts[(i + 1) % verts.length];
+  return v && before && after ? [sub(before.co, v.co), sub(after.co, v.co)] : [[0, 0, 0], [0, 0, 0]];
+}
 
 /** Slots reused last-freed-first; iteration goes by slot */
 class Pool<T extends { alive: boolean; slot: number }> {
@@ -189,6 +206,14 @@ export class BMesh {
       f.normal = this.calcNormal(f);
       f.index = i;
     });
+    for (const v of this.verts.all) this.vertNormalUpdate(v);
+  }
+  /** Works out a vertex's normal from its faces' normals as they are; without a face it is the direction of its place */
+  vertNormalUpdate(v: BMVert): void {
+    let sum: Vec3 = [0, 0, 0];
+    for (const f of v.faces) sum = add(sum, scale(f.normal, cornerWeight(...cornerSides(f, f.verts.indexOf(v)))));
+    const n = normalize(sum);
+    v.normal = n.some(Boolean) ? [f32(n[0]), f32(n[1]), f32(n[2])] : normalize(v.co);
   }
 
   /** The faces that run between the edge's vertices */
@@ -214,6 +239,25 @@ export class BMesh {
     });
   }
 
+  /** The loops along an edge: the newest face's first, then the others' from the oldest on, as in Blender */
+  loopsOfEdge(e: BMEdge): BMLoop[] {
+    const faces = this.facesOfEdge(e);
+    return [...faces.slice(-1), ...faces.slice(0, -1)].map((face) => {
+      const i = face.verts.indexOf(e.v1);
+      return { face, i: face.verts[(i + 1) % face.verts.length] === e.v2 ? i : (i + face.verts.length - 1) % face.verts.length };
+    });
+  }
+  /**
+   * The loops at a vertex: of each of its edges, those that start there. The first is of the first face along its
+   * first edge, as in Blender, and the edges follow from there on, round to the ones before
+   */
+  loopsOfVert(v: BMVert): BMLoop[] {
+    const along = this.edgesOfVert(v).map((e) => this.loopsOfEdge(e));
+    const all = along.flatMap((loops) => loops.filter(({ face, i }) => face.verts[i] === v));
+    const first = all.findIndex((l) => l.face === along.find((loops) => loops.length)?.[0]?.face);
+    return [...all.slice(first), ...all.slice(0, first)];
+  }
+
   killFace(f: BMFace): void {
     for (const v of f.verts) drop(v.faces, f);
     this.faces.kill(f);
@@ -233,6 +277,7 @@ export class BMesh {
   setFaceVerts(f: BMFace, verts: BMVert[]): void {
     for (const v of f.verts) drop(v.faces, f);
     f.verts = verts;
+    f.loopStart = -1;
     for (const v of verts) v.faces.push(f);
   }
   /** Gives an edge other ends */
@@ -276,7 +321,8 @@ export class BMesh {
     }
     m.uvLayers = this.cornerLayers.map((name) => ({ name, uv: [] }));
     for (const f of this.faces.all) {
-      m.loopStart.push(m.loopVert.length);
+      f.loopStart = m.loopVert.length;
+      m.loopStart.push(f.loopStart);
       m.loopTotal.push(f.verts.length);
       for (const v of f.verts) m.loopVert.push(v.index);
       m.sharpFace.push(!f.smooth);
@@ -317,8 +363,10 @@ export class BMesh {
       face.select = m.select?.face[f] ?? true;
       face.materialIndex = at(m.materialIndex, f);
       const s = at(m.loopStart, f);
+      face.loopStart = s;
       for (const l of layers) face.uv.set(l.name, l.uv.slice(s * 2, (s + at(m.loopTotal, f)) * 2));
     }
+    for (const v of vs) this.vertNormalUpdate(v);
   }
 
   clear(): void {
@@ -453,7 +501,7 @@ function cornerNormal(f: BMFace, v: BMVert): Vec3 {
 }
 
 /** The mean of a face's corners, each weighted by the length of its two edges */
-function edgeWeightedCenter(f: BMFace): Vec3 {
+export function edgeWeightedCenter(f: BMFace): Vec3 {
   let c: Vec3 = [0, 0, 0];
   let total = 0;
   const n = f.verts.length;

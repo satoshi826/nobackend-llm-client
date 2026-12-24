@@ -1,17 +1,19 @@
 // The bmesh module's mesh, for editing
-import { BMEdge, BMesh, BMFace, BMVert, faceArea, faceCenter, type BMElem } from '../bmesh';
-import { add, at, f32, length, normalize, sub, type Vec3 } from '../math';
+import { BMEdge, BMesh, BMFace, BMVert, cornerSides, edgeWeightedCenter, faceArea, faceCenter, type BMElem, type BMLoop } from '../bmesh';
+import { add, angle, at, cross, dot, f32, length, normalize, sub, type Vec3 } from '../math';
 import { evaluatedMesh } from '../modifiers';
-import { BpyError, Mesh, numbered, Obj } from '../scene';
-import { ASSIGN, bool, decimal, int, mathValue, str, vec3 } from '../values';
+import { cutFace } from '../polyfill';
+import { BpyError, Mesh, numbered, Obj, unsupported } from '../scene';
+import { ASSIGN, bool, decimal, int, mathValue, matrix, str, vec3 } from '../values';
 import { checkDepsgraph } from './object';
-import { always, flag, index, integer, nothing, uv, vector, type Place, type Props, type Struct } from './struct';
+import { always, flag, integer, nothing, uv, vector, type Place, type Prop, type Props, type Struct } from './struct';
 
 const bmSeq = (bm: BMesh, a: unknown[]) => {
   const seq = str(a[0], 'seq');
   return seq === 'verts' ? bm.verts : seq === 'edges' ? bm.edges : bm.faces;
 };
 const elems = (p: Place, list: readonly BMElem[]) => list.map((e) => p.s.elem(e));
+const loops = (p: Place, list: BMLoop[]) => list.map(({ face, i }) => p.s.ref(face, 'BMLoop', i));
 const elemProps = {
   index: integer('index'),
   select: flag('select'),
@@ -28,10 +30,58 @@ function bmUv(f: BMFace, layer: string): number[] {
   return uv;
 }
 
-/** The sum of the normals of the faces around a vertex, as they were last computed */
-function bmVertNormal(v: BMVert): number[] {
-  return normalize(v.bm.facesOfVert(v).reduce<Vec3>((n, f) => add(n, f.normal), [0, 0, 0])).map(f32);
+/** Whether the faces around a vertex make one fan, closed or open, and no edge there is without one */
+function isManifold(v: BMVert): boolean {
+  const { bm } = v;
+  if (!v.edges.length || v.edges.some((e) => ![1, 2].includes(bm.facesOfEdge(e).length))) return false;
+  const reached = new Set(v.faces.slice(0, 1));
+  for (const f of reached) for (const e of v.edges) {
+    const beside = bm.facesOfEdge(e);
+    if (beside.includes(f)) for (const g of beside) reached.add(g);
+  }
+  return reached.size === v.faces.length;
 }
+
+/** The angle between two normals as Blender works it out, whatever their lengths */
+function between(a: Vec3, b: Vec3): number {
+  const half = (v: Vec3) => 2 * Math.asin(Math.min(1, length(v) / 2));
+  return dot(a, b) >= 0 ? half(sub(a, b)) : Math.PI - half(add(a, b));
+}
+/** Which way the two faces of an edge meet: more than 0 outward, less than 0 inward; none of an edge without two faces */
+function bend(e: BMEdge): number | undefined {
+  const [a, b, ...more] = e.bm.loopsOfEdge(e);
+  const [from, to] = [a?.face.verts[a.i], a?.face.verts[(a.i + 1) % a.face.verts.length]];
+  if (!a || !b || more.length || !from || !to) return undefined;
+  return dot(cross(a.face.normal, b.face.normal), sub(to.co, from.co));
+}
+/** What a function gives that a fallback may stand in for: without one, it fails */
+function orFallback(value: number | undefined, a: unknown[], error: string): unknown {
+  if (value !== undefined) return decimal(f32(value));
+  if (!a.length) throw new BpyError('ValueError', error);
+  return a[0];
+}
+const faceAngle = (e: BMEdge, signed: boolean): number | undefined => {
+  const way = bend(e);
+  const [a, b] = e.bm.loopsOfEdge(e);
+  if (way === undefined || !a || !b) return undefined;
+  const angle = between(a.face.normal, b.face.normal);
+  return signed && way < 0 ? -angle : angle;
+};
+/** The corner of a loop: its point and those before and after it */
+function cornerOf(f: BMFace, i: number): [Vec3, Vec3, Vec3] {
+  const co = (k: number): Vec3 => f.verts[(k + f.verts.length) % f.verts.length]?.co ?? [0, 0, 0];
+  return [co(i - 1), co(i), co(i + 1)];
+}
+/** The loop k places on around its face */
+const aside = (k: number): Prop<BMFace> => ({ get: (o, p) => p.s.ref(o, 'BMLoop', (p.i + k + o.verts.length) % o.verts.length) });
+/** The loop k places on around its edge */
+const around = (k: number): Prop<BMFace> => ({
+  get: (o, p) => {
+    const e = o.bm.faceEdges(o)[p.i];
+    const all = e ? o.bm.loopsOfEdge(e) : [];
+    return loops(p, all)[(all.findIndex((l) => l.face === o) + k + all.length) % all.length];
+  }
+});
 
 function bmVolume(bm: BMesh, signed: boolean): number {
   let v = 0;
@@ -74,11 +124,20 @@ export const bmeshStructs = {
       },
       normal_update: (o) => o.normalUpdate(),
       clear: (o) => o.clear(),
+      transform: (o, a, kw) => {
+        if (a[1] ?? kw.filter) throw unsupported('BMesh.transform(filter=...)', 'Move some of the vertices with bmesh.ops.transform(bm, matrix=m, verts=verts).');
+        o.transformVerts(matrix(a[0] ?? kw.matrix, 'matrix'), [...o.verts.all]);
+      },
       copy: (o, _a, _kw, p) => {
         const c = new BMesh();
         c.fromMesh(o.toMesh());
         return p.s.ref(c, 'BMesh');
       },
+      calc_loop_triangles: (o, _a, _kw, p) =>
+        o.faces.all.flatMap((f) => {
+          const corners = cutFace(f.verts.map((v) => v.co), () => o.calcNormal(f));
+          return Array.from({ length: corners.length / 3 }, (_x, t) => corners.slice(t * 3, t * 3 + 3).map((i) => p.s.ref(f, 'BMLoop', i)));
+        }),
       calc_volume: (o, a, kw) => decimal(bmVolume(o, bool(a[0] ?? kw.signed ?? false, 'signed'))),
       // The sequences bm.verts, bm.edges and bm.faces, named by the first argument
       seq_new: (o, a, _kw, p) => {
@@ -128,8 +187,31 @@ export const bmeshStructs = {
   } satisfies Struct<BMesh>,
 
   BMVert: {
-    props: { ...elemProps, co: vector('co'), normal: { get: (o) => mathValue('Vector', bmVertNormal(o)) } },
-    methods: { link_faces: (o, _a, _kw, p) => elems(p, o.bm.facesOfVert(o)), link_edges: (o, _a, _kw, p) => elems(p, o.bm.edgesOfVert(o)), copy_from: nothing }
+    props: {
+      ...elemProps,
+      co: vector('co'),
+      normal: vector('normal'),
+      is_boundary: { get: (o) => o.edges.some((e) => o.bm.facesOfEdge(e).length === 1) },
+      is_wire: { get: (o) => o.edges.length > 0 && !o.faces.length },
+      is_manifold: { get: (o) => isManifold(o) }
+    },
+    methods: {
+      link_faces: (o, _a, _kw, p) => elems(p, o.bm.loopsOfVert(o).map((l) => l.face)),
+      link_edges: (o, _a, _kw, p) => elems(p, o.bm.edgesOfVert(o)),
+      link_loops: (o, _a, _kw, p) => loops(p, o.bm.loopsOfVert(o)),
+      calc_edge_angle: (o, a) => {
+        const [x, y, ...more] = o.edges.map((e) => sub(e.other(o).co, o.co));
+        return orFallback(x && y && !more.length ? Math.PI - angle(x, y) : undefined, a, 'BMVert.calc_edge_angle(): vert must connect to exactly 2 edges');
+      },
+      // How far a vertex moves along its normal for its faces to move by 1: their mean by the angles there
+      calc_shell_factor: (o) => {
+        const parts = o.bm.loopsOfVert(o).map(({ face, i }) => [angle(...cornerSides(face, i)), 1 / Math.max(1e-8, Math.abs(dot(o.normal, face.normal)))]);
+        const total = parts.reduce((sum, [a = 0]) => sum + a, 0);
+        return decimal(total ? f32(parts.reduce((sum, [a = 0, d = 1]) => sum + a * d, 0) / total) : 1);
+      },
+      normal_update: (o) => o.bm.vertNormalUpdate(o),
+      copy_from: nothing
+    }
   } satisfies Struct<BMVert>,
 
   BMEdge: {
@@ -140,10 +222,20 @@ export const bmeshStructs = {
       seam: flag('seam'),
       is_boundary: { get: (o) => o.bm.facesOfEdge(o).length === 1 },
       is_manifold: { get: (o) => o.bm.facesOfEdge(o).length === 2 },
-      is_wire: { get: (o) => o.bm.facesOfEdge(o).length === 0 }
+      is_wire: { get: (o) => o.bm.facesOfEdge(o).length === 0 },
+      is_convex: { get: (o) => (bend(o) ?? 1) > 0 },
+      is_contiguous: {
+        get: (o) => {
+          const [a, b, ...more] = o.bm.loopsOfEdge(o);
+          return !!a && !!b && !more.length && a.face.verts[a.i] !== b.face.verts[b.i];
+        }
+      }
     },
     methods: {
-      link_faces: (o, _a, _kw, p) => elems(p, o.bm.facesOfEdge(o)),
+      link_faces: (o, _a, _kw, p) => elems(p, o.bm.loopsOfEdge(o).map((l) => l.face)),
+      link_loops: (o, _a, _kw, p) => loops(p, o.bm.loopsOfEdge(o)),
+      calc_face_angle: (o, a) => orFallback(faceAngle(o, false), a, "BMEdge.calc_face_angle(): edge doesn't use 2 faces"),
+      calc_face_angle_signed: (o, a) => orFallback(faceAngle(o, true), a, "BMEdge.calc_face_angle_signed(): edge doesn't use 2 faces"),
       other_vert: (o, a, _kw, p) => (a[0] === o.v1 ? p.s.elem(o.v2) : a[0] === o.v2 ? p.s.elem(o.v1) : null),
       calc_length: (o) => decimal(length(sub(o.v1.co, o.v2.co)))
     }
@@ -163,6 +255,7 @@ export const bmeshStructs = {
     methods: {
       edges: (o, _a, _kw, p) => elems(p, o.bm.faceEdges(o)),
       calc_center_median: (o) => mathValue('Vector', faceCenter(o).map(f32)),
+      calc_center_median_weighted: (o) => mathValue('Vector', edgeWeightedCenter(o).map(f32)),
       calc_center_bounds: (o) =>
         mathValue(
           'Vector',
@@ -172,6 +265,12 @@ export const bmeshStructs = {
           })
         ),
       calc_area: (o) => decimal(faceArea(o)),
+      calc_perimeter: (o) => decimal(f32(o.verts.reduce((sum, _v, i) => sum + length(sub(cornerOf(o, i)[1], cornerOf(o, i)[2])), 0))),
+      // Along the longest edge
+      calc_tangent_edge: (o) => {
+        const along = o.verts.map((_v, i) => sub(cornerOf(o, i)[1], cornerOf(o, i)[2]));
+        return mathValue('Vector', normalize(along.reduce((a, b) => (length(b) > length(a) ? b : a))).map(f32));
+      },
       normal_update: (o) => {
         o.normal = o.bm.calcNormal(o);
       },
@@ -189,7 +288,32 @@ export const bmeshStructs = {
         }
       },
       face: { get: (o, p) => p.s.elem(o) },
-      index
+      edge: {
+        get: (o, p) => {
+          const e = o.bm.faceEdges(o)[p.i];
+          return e && p.s.elem(e);
+        }
+      },
+      link_loop_next: aside(1),
+      link_loop_prev: aside(-1),
+      link_loop_radial_next: around(1),
+      link_loop_radial_prev: around(-1),
+      is_convex: {
+        get: (o, p) => {
+          const [before, own, after] = cornerOf(o, p.i);
+          return dot(cross(sub(own, before), sub(after, own)), o.normal) > 0;
+        }
+      },
+      index: { get: (o, p) => (o.loopStart < 0 ? -1 : o.loopStart + p.i) }
+    },
+    methods: {
+      link_loops: (o, _a, _kw, p) => {
+        const e = o.bm.faceEdges(o)[p.i];
+        const all = e ? o.bm.loopsOfEdge(e) : [];
+        const own = all.findIndex((l) => l.face === o);
+        return loops(p, [...all.slice(own + 1), ...all.slice(0, own)]);
+      },
+      calc_angle: (o, _a, _kw, p) => decimal(f32(angle(...cornerSides(o, p.i))))
     }
   } satisfies Struct<BMFace>,
 

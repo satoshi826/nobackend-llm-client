@@ -305,7 +305,7 @@ class Object(ID):
 
 class Mesh(ID):
     __slots__ = ()
-    _colls = ("vertices", "edges", "polygons", "loops", "materials", "uv_layers", "color_attributes", "skin_vertices")
+    _colls = ("vertices", "edges", "polygons", "loops", "materials", "uv_layers", "color_attributes", "skin_vertices", "loop_triangles", "vertex_normals", "polygon_normals", "corner_normals")
     _methods = ("update", "validate", "transform", "shade_smooth", "shade_flat", "set_sharp_from_angle", "clear_geometry", "copy", "calc_loop_triangles")
 
     def from_pydata(self, vertices, edges, faces, shade_flat=True):
@@ -313,7 +313,7 @@ class Mesh(ID):
 
     @property
     def edge_keys(self):
-        return [tuple(e.key) for e in self.edges]
+        return [e.key for e in self.edges]
 
 
 class _Pixels:
@@ -543,6 +543,18 @@ class MeshSkinVertexLayer(MeshUVLoopLayer):
 
 class MeshPolygon(bpy_struct):
     __slots__ = ()
+
+    @property
+    def edge_keys(self):
+        return [tuple(k) for k in call("get", self._r, "edge_keys")]
+
+
+class MeshEdge(bpy_struct):
+    __slots__ = ()
+
+    @property
+    def key(self):
+        return tuple(call("get", self._r, "key"))
 
 
 def _floats(kw):
@@ -787,6 +799,7 @@ TYPES = {
     "MeshUVLoopLayer": MeshUVLoopLayer,
     "MeshSkinVertexLayer": MeshSkinVertexLayer,
     "MeshPolygon": MeshPolygon,
+    "MeshEdge": MeshEdge,
 }
 COLLS = {("ViewLayer", "objects"): _LayerObjects, ("Mesh", "color_attributes"): _ColorAttributes, ("BlendData", "images"): _Images, ("ActionChannelbag", "fcurves"): _FCurves, ("Object", "vertex_groups"): _WithActive, ("Armature", "bones"): _WithActive, ("Armature", "edit_bones"): _WithActive}
 KINDS = {"Object": "objects", "Mesh": "meshes", "Curve": "curves", "Armature": "armatures", "Action": "actions", "Image": "images", "Material": "materials", "Camera": "cameras", "Light": "lights", "World": "worlds", "Texture": "textures", "Collection": "collections", "Scene": "scenes"}

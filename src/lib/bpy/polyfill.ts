@@ -3,23 +3,18 @@ import { at, cross, dot, f32v, normalize, sub, type Vec3 } from './math';
 import type { MeshData } from './mesh';
 
 /**
- * The triangles of a face: a quad split from its first corner, or from its second when that split would fold it (its
+ * The triangles of a face, as three corners each: a quad split from its first corner, or from its second when that split would fold it (its
  * two triangles facing apart, as Blender's is_quad_flip_v3_first_third_fast finds); other n-gons by ear clipping
  */
-export function triangulate(me: MeshData, f: number): number[] {
-  const n = at(me.loopTotal, f);
-  const s = at(me.loopStart, f);
-  if (n === 3) return [s, s + 1, s + 2];
-  if (n === 4) {
-    const [a, b, c, d] = me.facePoints(f);
-    if (a && b && c && d) {
-      const from = (x: Vec3) => cross(f32v(sub(x, a)), f32v(sub(c, a)));
-      if (dot(from(b), from(d)) > 0) return [s, s + 1, s + 3, s + 1, s + 2, s + 3];
-    }
-    return [s, s + 1, s + 2, s, s + 2, s + 3];
-  }
-  return earClip(flatten(me.facePoints(f), me.faceNormal(f))).map((i) => s + i);
+export function cutFace(vs: Vec3[], normal: () => Vec3): number[] {
+  const [a, b, c, d] = vs;
+  if (vs.length === 3) return [0, 1, 2];
+  if (vs.length > 4 || !a || !b || !c || !d) return earClip(flatten(vs, normal()));
+  const from = (x: Vec3) => cross(f32v(sub(x, a)), f32v(sub(c, a)));
+  return dot(from(b), from(d)) > 0 ? [0, 1, 3, 1, 2, 3] : [0, 1, 2, 0, 2, 3];
 }
+/** The same of a face of a mesh, as corners of the mesh */
+export const triangulate = (me: MeshData, f: number): number[] => cutFace(me.facePoints(f), () => me.faceNormal(f)).map((i) => at(me.loopStart, f) + i);
 
 type Flat = readonly [number, number];
 /** Corners in the plane of a normal, where the face runs counter-clockwise */

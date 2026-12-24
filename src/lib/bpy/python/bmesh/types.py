@@ -4,7 +4,7 @@ from _bpy_rt import TYPES, _struct, bpy_struct, call, unsupported
 
 class BMesh(bpy_struct):
     __slots__ = ()
-    _methods = ("free", "to_mesh", "from_mesh", "normal_update", "clear", "copy", "calc_volume")
+    _methods = ("free", "to_mesh", "from_mesh", "normal_update", "clear", "copy", "transform", "calc_volume")
 
     @property
     def verts(self):
@@ -30,20 +30,20 @@ class BMesh(bpy_struct):
     def from_object(self, object, depsgraph, cage=False, face_normals=True, vertex_normals=True):
         call("call", self._r, "from_object", [object, depsgraph], {})
 
+    def calc_loop_triangles(self):
+        return [tuple(t) for t in call("call", self._r, "calc_loop_triangles", [], {})]
+
     def select_flush(self, *a):
         return None
 
     def select_flush_mode(self):
         return None
 
-    def transform(self, matrix, filter=None):
-        call("bmesh_op", "transform", {"bm": self, "matrix": matrix, "verts": list(self.verts)})
-
 
 class BMVert(bpy_struct):
     __slots__ = ()
-    _method_props = ("link_faces", "link_edges")
-    _methods = ("copy_from",)
+    _method_props = ("link_faces", "link_edges", "link_loops")
+    _methods = ("calc_edge_angle", "calc_shell_factor", "normal_update", "copy_from")
 
     def __repr__(self):
         return f"<BMVert(index={call('get', self._r, 'index')})>"
@@ -51,26 +51,25 @@ class BMVert(bpy_struct):
 
 class BMEdge(bpy_struct):
     __slots__ = ()
-    _method_props = ("link_faces",)
-    _methods = ("other_vert", "calc_length")
+    _method_props = ("link_faces", "link_loops")
+    _methods = ("other_vert", "calc_length", "calc_face_angle", "calc_face_angle_signed")
 
 
 class BMFace(bpy_struct):
     __slots__ = ()
     _method_props = ("edges",)
-    _methods = ("calc_center_median", "calc_center_bounds", "calc_area", "normal_update", "normal_flip", "copy_from")
+    _methods = ("calc_center_median", "calc_center_median_weighted", "calc_center_bounds", "calc_area", "calc_perimeter", "calc_tangent_edge", "normal_update", "normal_flip", "copy_from")
 
     @property
     def loops(self):
         n = len(call("get", self._r, "verts"))
         return [_struct(self._r["h"], "BMLoop", i, None, {"h": self._r["h"], "t": "BMLoop", "i": i}) for i in range(n)]
 
-    def calc_center_median_weighted(self):
-        return self.calc_center_median()
-
 
 class BMLoop(bpy_struct):
     __slots__ = ()
+    _method_props = ("link_loops",)
+    _methods = ("calc_angle",)
 
     def __getitem__(self, layer):
         if not isinstance(layer, BMLayerItem):

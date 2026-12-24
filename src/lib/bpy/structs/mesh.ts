@@ -1,6 +1,7 @@
 // Meshes: their elements, UV maps, color attributes and vertex groups
+import type { Session } from '../api';
 import { keptColor, newColors, toSrgb } from '../colors';
-import { at, f32, polygonArea } from '../math';
+import { at, f32, polygonArea, polygonCenter, polygonNormal, type Vec3 } from '../math';
 import { MeshData, type VertexGroup } from '../mesh';
 import { missing } from '../rna';
 import { BpyError, cut, Material, numbered, unsupported, type Mesh } from '../scene';
@@ -27,15 +28,15 @@ const elements = (p: Place, o: Mesh, name: keyof typeof COLUMNS, size: number, t
       foreach_get: (a) => {
         const attr = str(a[0], 'attr');
         const c = columns[attr];
-        if (!c) throw unsupported(`${name}.foreach_get("${attr}")`, 'Supported: vertices co; polygons use_smooth, material_index, loop_start, loop_total, vertices; edges vertices; loops vertex_index.');
-        return c.get(o.data);
+        if (!c) throw unsupported(`${name}.foreach_get("${attr}")`, `Supported: ${Object.keys(columns).join(', ')}.`);
+        return c.get(o.data, p.s);
       },
       foreach_set: (a) => {
         const attr = str(a[0], 'attr');
         if (!Array.isArray(a[1])) throw new BpyError('TypeError', 'foreach_set(attr, seq): expected a sequence');
         const values = a[1].map((x) => num(x, attr));
         const c = columns[attr];
-        if (!c?.set) throw unsupported(`${name}.foreach_set("${attr}")`, 'Supported: vertices co; polygons use_smooth, material_index; edges vertices. Use from_pydata to make faces.');
+        if (!c?.set) throw unsupported(`${name}.foreach_set("${attr}")`, `Supported: ${Object.entries(columns).flatMap(([k, x]) => (x && 'set' in x ? [k] : [])).join(', ') || 'none'}. Use from_pydata to make faces.`);
         c.set(o.data, values);
       },
       ...ops
@@ -63,6 +64,14 @@ function indices(v: unknown, fn: string): number[] {
 
 const edgeVerts = (o: Mesh, p: Place): number[] => [at(o.data.edges, p.i * 2), at(o.data.edges, p.i * 2 + 1)];
 
+const vertexNormal: Prop<Mesh> = { get: (o, p) => mathValue('Vector', (p.s.workedOut(o.data, 'vertexNormals')[p.i] ?? [0, 0, 0]).map(f32)) };
+const cornerNormal: Prop<Mesh> = { get: (o, p) => mathValue('Vector', (p.s.workedOut(o.data, 'cornerNormals')[p.i] ?? [0, 0, 0]).map(f32)) };
+const faceNormal: Prop<Mesh> = { get: (o, p) => mathValue('Vector', o.data.faceNormal(p.i).map(f32)) };
+
+const triangleFace = (o: Mesh, p: Place): number => at(p.s.workedOut(o.data, 'triangles')[p.i] ?? [], 0);
+const triangleLoops = (o: Mesh, p: Place): number[] => (p.s.workedOut(o.data, 'triangles')[p.i] ?? []).slice(1);
+const trianglePoints = (o: Mesh, p: Place): Vec3[] => triangleLoops(o, p).map((l) => o.data.vert(at(o.data.loopVert, l)));
+
 /** select of a mesh's vertex, edge or face */
 function selected(kind: 'vert' | 'edge' | 'face'): Prop<Mesh> {
   return {
@@ -77,18 +86,25 @@ function selected(kind: 'vert' | 'edge' | 'face'): Prop<Mesh> {
 }
 
 interface Column {
-  get(me: MeshData): number[] | boolean[];
+  get(me: MeshData, s: Session): number[] | boolean[];
   set?(me: MeshData, v: number[]): void;
 }
 /** What foreach_get and foreach_set reach of a mesh */
+const faces = (me: MeshData): number[] => me.materialIndex.map((_, f) => f);
+
+const worked = (kind: Parameters<Session['workedOut']>[1], from = 0): Column => ({ get: (me, s) => s.workedOut(me, kind).flatMap((v) => v.slice(from)).map(f32) });
+const faceNormals: Column = { get: (me) => faces(me).flatMap((f) => me.faceNormal(f)).map(f32) };
 const COLUMNS = {
   vertices: {
+    index: { get: (me) => Array.from({ length: me.vertCount }, (_, i) => i) },
+    normal: worked('vertexNormals'),
     co: {
       get: (me) => me.co,
       set: (me, v) => (me.co = v.map(f32))
     }
   },
   edges: {
+    index: { get: (me) => me.sharpEdge.map((_, i) => i) },
     vertices: {
       get: (me) => me.edges,
       set: (me, v) => {
@@ -98,6 +114,10 @@ const COLUMNS = {
     }
   },
   polygons: {
+    index: { get: faces },
+    normal: faceNormals,
+    center: { get: (me) => faces(me).flatMap((f) => me.faceCenter(f)).map(f32) },
+    area: { get: (me) => faces(me).map((f) => f32(polygonArea(me.facePoints(f)))) },
     use_smooth: {
       get: (me) => me.sharpFace.map((x) => !x),
       set: (me, v) => (me.sharpFace = v.map((x) => !x))
@@ -110,7 +130,16 @@ const COLUMNS = {
     loop_total: { get: (me) => me.loopTotal },
     vertices: { get: (me) => me.loopVert }
   },
-  loops: { vertex_index: { get: (me) => me.loopVert } }
+  loops: { vertex_index: { get: (me) => me.loopVert }, edge_index: worked('cornerEdges'), normal: worked('cornerNormals') },
+  loop_triangles: {
+    loops: worked('triangles', 1),
+    vertices: { get: (me, s) => worked('triangles', 1).get(me, s).map((l) => at(me.loopVert, Number(l))) },
+    polygon_index: { get: (me, s) => s.workedOut(me, 'triangles').map((t) => at(t, 0)) },
+    material_index: { get: (me, s) => s.workedOut(me, 'triangles').map((t) => at(me.materialIndex, at(t, 0))) }
+  },
+  vertex_normals: { vector: worked('vertexNormals') },
+  corner_normals: { vector: worked('cornerNormals') },
+  polygon_normals: { vector: faceNormals }
 } satisfies Record<string, Record<string, Column>>;
 
 /** Mesh.from_pydata, as Blender's Python does it: vertices, edges, faces, then the edges the faces need */
@@ -199,6 +228,10 @@ export const meshStructs = {
         }),
       polygons: (o, p) => elements(p, o, 'polygons', o.data.faceCount, 'MeshPolygon'),
       loops: (o, p) => elements(p, o, 'loops', o.data.loopCount, 'MeshLoop'),
+      loop_triangles: (o, p) => elements(p, o, 'loop_triangles', p.s.workedOut(o.data, 'triangles').length, 'MeshLoopTriangle'),
+      vertex_normals: (o, p) => elements(p, o, 'vertex_normals', o.data.vertCount, 'MeshVertexNormal'),
+      corner_normals: (o, p) => elements(p, o, 'corner_normals', o.data.loopCount, 'MeshCornerNormal'),
+      polygon_normals: (o, p) => elements(p, o, 'polygon_normals', o.data.faceCount, 'MeshPolygonNormal'),
       uv_layers: (o, p) => {
         const { data } = o;
         return places(p, data.uvLayers.length, o, 'MeshUVLoopLayer', {
@@ -276,7 +309,7 @@ export const meshStructs = {
     props: {
       co: { get: (o, p) => p.bound('Vector', o.data.vert(p.i)), set: (o, v, p) => o.data.setVert(p.i, vec3(v, ASSIGN)) },
       index,
-      normal: { get: (o, p) => mathValue('Vector', p.s.normalsOf(o.data, 'vertexNormals')[p.i] ?? [0, 0, 0]) },
+      normal: vertexNormal,
       select: selected('vert'),
       hide: onlyAs('hide', false, 'Delete the elements instead (bmesh.ops.delete).')
     },
@@ -367,7 +400,8 @@ export const meshStructs = {
         get: (o, p) => at(o.data.materialIndex, p.i),
         set: (o, v, p) => (o.data.materialIndex[p.i] = Math.max(0, Math.min(32766, int(v, p.what, p.float))))
       },
-      normal: { get: (o, p) => mathValue('Vector', o.data.faceNormal(p.i).map(f32)) },
+      normal: faceNormal,
+      edge_keys: { get: (o, p) => o.data.faceVerts(p.i).map((v, i, vs) => [v, at(vs, (i + 1) % vs.length)].sort((a, b) => a - b)) },
       center: { get: (o, p) => mathValue('Vector', o.data.faceCenter(p.i).map(f32)) },
       area: { get: (o, p) => f32(polygonArea(o.data.facePoints(p.i))) },
       select: selected('face'),
@@ -382,7 +416,27 @@ export const meshStructs = {
         get: (o, p) => at(o.data.loopVert, p.i),
         set: (o, v, p) => (o.data.loopVert[p.i] = int(v, p.what, p.float))
       },
-      normal: { get: (o, p) => mathValue('Vector', (p.s.normalsOf(o.data, 'cornerNormals')[p.i] ?? [0, 0, 0]).map(f32)) }
+      edge_index: { get: (o, p) => at(p.s.workedOut(o.data, 'cornerEdges')[p.i] ?? [], 0) },
+      normal: cornerNormal
+    }
+  } satisfies Struct<Mesh>,
+
+  MeshVertexNormal: { type: () => 'MeshNormalValue', props: { vector: vertexNormal } } satisfies Struct<Mesh>,
+  MeshCornerNormal: { type: () => 'MeshNormalValue', props: { vector: cornerNormal } } satisfies Struct<Mesh>,
+  MeshPolygonNormal: { type: () => 'MeshNormalValue', props: { vector: faceNormal } } satisfies Struct<Mesh>,
+
+  MeshLoopTriangle: {
+    props: {
+      index,
+      vertices: { get: (o, p) => mathValue('Array', triangleLoops(o, p).map((l) => at(o.data.loopVert, l))) },
+      loops: { get: (o, p) => mathValue('Array', triangleLoops(o, p)) },
+      polygon_index: { get: triangleFace },
+      material_index: { get: (o, p) => at(o.data.materialIndex, triangleFace(o, p)) },
+      use_smooth: { get: (o, p) => !o.data.sharpFace[triangleFace(o, p)] },
+      normal: { get: (o, p) => mathValue('Vector', polygonNormal(trianglePoints(o, p)).map(f32)) },
+      center: { get: (o, p) => mathValue('Vector', polygonCenter(trianglePoints(o, p)).map(f32)) },
+      area: { get: (o, p) => f32(polygonArea(trianglePoints(o, p))) },
+      split_normals: { get: (o, p) => triangleLoops(o, p).map((l) => (p.s.workedOut(o.data, 'cornerNormals')[l] ?? [0, 0, 0]).map(f32)) }
     }
   } satisfies Struct<Mesh>,
 

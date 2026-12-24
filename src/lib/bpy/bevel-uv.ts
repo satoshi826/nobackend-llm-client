@@ -79,7 +79,7 @@ export const uvJoined = (me: MeshData, layer: number, f: number, g: number, vert
  * Fills the new mesh's UV maps. rings: for each new vertex at a beveled one, that vertex and the faces around it, each
  * beside the next
  */
-export function bevelUvs(me: MeshData, out: MeshData, sources: UvSource[][], rings: Map<number, { v: number; faces: number[]; ring: number[] }>): void {
+export function bevelUvs(me: MeshData, out: MeshData, sources: UvSource[][], rings: Map<number, { v: number; faces: number[] }>): void {
   out.activeUv = me.activeUv;
   out.uvLayers = me.uvLayers.map((from, layer) => {
     const uv: number[] = [];
@@ -93,17 +93,9 @@ export function bevelUvs(me: MeshData, out: MeshData, sources: UvSource[][], rin
       });
     }
     for (const [vertex, list] of corners) {
-      const { v, faces, ring } = rings.get(vertex) ?? { v: 0, faces: [], ring: [] };
-      // The faces around the vertex in groups that the UV map joins
-      const group = faces.map((_, i) => i);
-      faces.forEach((f, i) => {
-        const j = (i + 1) % faces.length;
-        if (!uvJoined(me, layer, f, at(faces, j), [v, at(ring, j)])) return;
-        const [a, b] = [at(group, i), at(group, j)];
-        group.forEach((x, k) => {
-          if (x === b) group[k] = a;
-        });
-      });
+      const { v, faces } = rings.get(vertex) ?? { v: 0, faces: [] };
+      // The faces around the vertex in groups that have it at one place of the UV map
+      const group = faces.map((f) => faces.findIndex((g) => uvJoined(me, layer, f, g, [v])));
       const groupOf = (face: number) => at(group, faces.indexOf(face));
       for (const g of new Set(list.map((x) => groupOf(x.face)))) {
         const same = list.filter((x) => groupOf(x.face) === g);

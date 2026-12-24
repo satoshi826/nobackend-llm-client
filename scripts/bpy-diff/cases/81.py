@@ -46,7 +46,7 @@ for i, (segments, profile) in enumerate(((2, 0), (3, 0), (4, 0), (2, 0.5), (3, 0
     bmesh.ops.bevel(bm, geom=bm.edges[:], offset=0.2, segments=segments, profile=profile, affect="EDGES")
     put("Straight %d %g" % (segments, profile), bm, 20 + i * 3)
 
-for i, segments in enumerate((2, 3, 4, 5, 8)):
+for i, segments in enumerate((2, 3, 4, 6, 8)):
     bm = bmesh.new()
     top = bm.verts.new((0.2, 0.1, 2))
     base = [bm.verts.new(p) for p in ((-1.5, -1, 0), (1.5, -1.2, 0), (0.4, 1.7, 0))]

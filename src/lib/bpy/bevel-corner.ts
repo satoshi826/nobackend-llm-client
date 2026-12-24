@@ -1,34 +1,28 @@
-// The rounded corner of a bevel where three beveled edges meet, as Blender shapes it: one shape for corners like a
-// box's, stretched to fit, and one for all others. Both are read from Blender (scripts/bpy-diff/bevel-corners.py, which
-// says what the numbers are)
+// The rounded corner of a bevel where three or more beveled edges meet, as Blender shapes it: one shape for corners like a
+// box's, stretched to fit, and for all others a surface subdivided from the corner's borders (Catmull-Clark, corrected at
+// the borders). The numbers of both are read from Blender (scripts/bpy-diff/bevel-corners.py says what they are)
 import corners from './bevel-corners.json';
 import { add, angle, at, dot, length, scale, sub, type Vec3 } from './math';
 import { unsupported } from './scene';
 
-interface Shape {
-  points: Partial<Record<string, number[]>>;
-  pull: Partial<Record<string, number>>;
-}
-const { box, round, square }: { box: Partial<Record<string, number[]>>; round: Shape; square: Shape } = corners;
-
-type Three<T> = [T, T, T];
+const { box, middle, round, square }: { box: Partial<Record<string, number[]>>; middle: number[]; round: Partial<Record<string, number>>; square: Partial<Record<string, number>> } = corners;
 
 export interface RoundCorner {
   /** The points of the border from bound vertex k to the next, both ends included */
   border(k: number): Vec3[];
-  /** The point p steps from bound vertex k towards the next and q towards the one before, both at least 1 */
+  /** The point p steps from bound vertex k towards the next and q towards the one before, both at least 1 and at most half */
   inside(k: number, p: number, q: number): Vec3;
 }
 
 /**
- * A corner of three beveled edges at v: edges[k] is the direction of the edge between bound vertices k and k + 1, and
- * angles holds the angles between the faces at the edges, in degrees; even: the bound vertices are as far from every edge
+ * A corner of three or more beveled edges at v: edges[k] is the direction of the edge between bound vertices k and k + 1,
+ * and angles holds the angles between the faces at the edges, in degrees; even: the bound vertices are as far from every edge
  */
 export interface CornerShape {
   v: Vec3;
-  edges: Three<Vec3>;
+  edges: Vec3[];
   angles: number[];
-  bounds: Three<Vec3>;
+  bounds: Vec3[];
   even: boolean;
 }
 
@@ -36,7 +30,7 @@ export function boxLike({ v, edges, angles, bounds, even }: CornerShape): boolea
   const sum = angles.reduce((a, b) => a + b, 0);
   // Where edges in and edges out meet, one face turns by more than a half around v
   const reflex = bounds.some((b, k) => dot(sub(b, v), add(turn(edges, k), turn(edges, k + 2))) < 0);
-  return even && !reflex && sum > 225 && sum < 315 && angles.every((a) => a > 45 && a < 135);
+  return edges.length === 3 && even && !reflex && sum > 225 && sum < 315 && angles.every((a) => a > 45 && a < 135);
 }
 
 /** The points of a corner with n segments; straightIn: its borders run straight in to a corner, at one unlike a box's */
@@ -45,7 +39,7 @@ export function roundCorner(shape: CornerShape, n: number, straightIn: boolean):
   const half = Math.floor(n / 2);
   if (!straightIn && boxLike(shape)) {
     const table = box[n];
-    if (!table) throw tooMany(box);
+    if (!table) throw unsupported('Bevel with that many segments at a corner where three beveled edges meet', `Use at most ${Object.keys(box).at(-1)} segments.`);
     const center = scale(sub(bounds.reduce((a, b) => add(a, b)), v), 0.5);
     const axes = bounds.map((b) => sub(b, center));
     return {
@@ -53,53 +47,140 @@ export function roundCorner(shape: CornerShape, n: number, straightIn: boolean):
       inside: (k, p, q) => [0, 1, 2].reduce<Vec3>((a, i) => add(a, scale(turn(axes, k + i), at(table, ((p - 1) * half + q - 1) * 3 + i))), center)
     };
   }
-  // The other shape is known for 4 and 8 segments; other numbers are read off the next of those
-  const fine = n <= 4 ? 4 : 8;
-  const { points: { [fine]: table }, pull } = straightIn ? square : round;
-  if (!table || n > fine) throw tooMany(round.points);
-  const mids = bounds.map((b, k) => closestOnLine(v, turn(edges, k), b, turn(bounds, k + 1)));
-  const border = (k: number, count: number) => (straightIn ? legs : arc)(turn(bounds, k), turn(mids, k), turn(bounds, k + 1), count);
-  const weights = (p: number, q: number) => table.slice(((p - 1) * (fine / 2) + q - 1) * 6, ((p - 1) * (fine / 2) + q) * 6);
-  const point = (k: number, p: number, q: number): Vec3 => {
-    if (p > fine / 2) return point(k + 1, q, fine - p);
-    if (q > fine / 2) return point(k + 2, fine - q, p);
-    if (!q) return turn(border(k, fine), p);
-    if (!p) return turn(border(k + 2, fine), fine - q);
-    return weights(p, q).reduce<Vec3>((a, w, i) => add(a, scale(sub(turn(i < 3 ? bounds : mids, k + i), v), w)), v);
-  };
+  const full = (straightIn ? square : round)[n];
+  if (full === undefined) throw unsupported('Bevel with that many segments at a corner where beveled edges meet', `Use at most ${Object.keys(round).at(-1)} segments.`);
+  const borders = bounds.map((s, k): Border => {
+    const e = turn(bounds, k + 1);
+    const m = closestOnLine(v, turn(edges, k), s, e);
+    return { points: (count) => (straightIn ? legs : arc)(s, m, e, count), center: straightIn || isFlat(s, m, e) ? undefined : sub(add(s, e), m) };
+  });
+  // The surface has a power of two segments, at least four; the points of other numbers are read off the next of those
+  const fine = Math.max(4, 2 ** Math.ceil(Math.log2(n)));
+  const surface = subdivided(borders, add(scale(v, 1 - full), scale(bounds.reduce((a, b) => add(a, b)), full / bounds.length)), fine);
   // Two edges that run on straight are one edge: the points inside lie on it, and of a round border those of its last half
-  const straight = [0, 1, 2].find((k) => dot(turn(edges, k), turn(edges, k + 1)) < -Math.cos(1e-4));
+  const straight = edges.length === 3 ? [0, 1, 2].find((k) => dot(turn(edges, k), turn(edges, k + 1)) < -Math.cos(1e-4)) : undefined;
   const onto = straight === undefined ? undefined : (straightIn ? notch : roundEdge)(v, turn(edges, straight), turn(bounds, straight + 1), turn(bounds, straight + 2));
   // With an even count, the points on the line that runs along such an edge halfway across it
   const midway = (k: number, p: number, q: number) => straight !== undefined && 2 * half === n && ((p === half && (k + 1) % 3 !== straight) || (q === half && k % 3 !== straight));
-  if (n === fine) return { border: (k) => border(k, n), inside: (k, p, q) => (onto ? onto(point(k, p, q), midway(k, p, q)) : point(k, p, q)) };
-  const places = [0, 1, 2].map((k) => placesOn(border(k, n), border(k, fine)));
-  const lift = scale(sub(v, scale(bounds.reduce((a, b) => add(a, b)), 1 / 3)), pull[n] ?? 0);
+  if (n === fine) return { border: (k) => turn(borders, k).points(n), inside: (k, p, q) => (onto ? onto(surface(k, p, q), midway(k, p, q)) : surface(k, p, q)) };
+  const places = borders.map((b) => placesOn(b.points(n), b.points(fine)));
   return {
     border: (k) => {
-      const points = border(k, fine);
+      const points = turn(borders, k).points(fine);
       return turn(places, k).map((x, j) => {
         const p = add(scale(turn(points, Math.floor(x)), 1 - (x % 1)), scale(turn(points, Math.ceil(x)), x % 1));
         return onto && !straightIn && j >= n - half && j < n ? onto(p) : p;
       });
     },
     inside(k, p, q) {
-      // A point on the line between two thirds is taken in the one it leaves along its own border
-      if (n % 2 === 0 && q === half && p < half) return this.inside(k + 2, q, p);
+      // A point on the line between two sectors is taken in the one it leaves along its own border
+      if (n % 2 === 0 && q === half && p < half) return this.inside(k + bounds.length - 1, q, p);
       const middle = 2 * p === n && 2 * q === n;
       const x = middle ? fine / 2 : at(turn(places, k), p);
-      const y = middle ? fine / 2 : fine - at(turn(places, k + 2), n - q);
+      const y = middle ? fine / 2 : fine - at(turn(places, k + bounds.length - 1), n - q);
       const i = Math.floor(x);
       const j = Math.floor(y);
       let sum: Vec3 = [0, 0, 0];
       for (const [a, b] of [[i, j], [i + 1, j], [i, j + 1], [i + 1, j + 1]] as const) {
         const share = (1 - Math.abs(x - a)) * (1 - Math.abs(y - b));
-        const own = a && b ? 1 - weights(a, b).reduce((s, w) => s + w, 0) : 0;
-        sum = add(sum, scale(add(point(k, a, b), scale(lift, own)), share));
+        if (share > 0) sum = add(sum, scale(surface(k, a, b), share));
       }
       return onto ? onto(sum, midway(k, p, q)) : sum;
     }
   };
+}
+
+interface Border {
+  /** Its points for a number of segments, both ends included */
+  points(n: number): Vec3[];
+  /** The center of the arc it is, if it is one */
+  center: Vec3 | undefined;
+}
+
+/** A point of the surface: p steps from bound vertex k towards the next and q towards the one before */
+type Surface = (k: number, p: number, q: number) => Vec3;
+
+/**
+ * The surface inside the borders with n (a power of two from 4) segments. Around its middle it has as many sectors as there are
+ * bound vertices, each with the bound vertex and half of the two borders beside it. It starts from the bound vertices, the
+ * points halfway along the borders and a middle point, and doubles the segments: each new point is Catmull-Clark's, less
+ * the second differences of the borders one and two steps away (their weights are a cubic B-spline's, times 1/12 and 1/48)
+ */
+function subdivided(borders: Border[], center: Vec3, n: number): Surface {
+  const count = borders.length;
+  const all = <T>(f: (k: number) => T) => borders.map((_, k) => f(k));
+  const mean = (points: Vec3[]) => scale(points.reduce((a, b) => add(a, b)), 1 / points.length);
+  // The middle point's own share grows with the number of sectors: 1/8 less this (fitted) is a ninth of it
+  const lack = 1 / middle.reduce((sum, c, i) => sum + c * count ** (2 - 2 * i), 0);
+  const own = 1 / 8 - lack;
+  let size = 2;
+  let lines = all((k) => turn(borders, k).points(2));
+  // The second difference at step i of each border, none at its ends
+  let bends = lines.map((line) => bendsOf(line));
+  let points = surfaceOf(lines, 2, () => center);
+  while (size < n) {
+    const coarse = points;
+    const [from, to, half] = [size, size * 2, size];
+    const correction = (k: number, p: number, q: number): Vec3 => {
+      let sum: Vec3 = [0, 0, 0];
+      // The borders near it: those of its own sector and, with four segments, of the next ones
+      for (const [border, x, row] of [[k, p, q], [k + count - 1, to - q, p], [k + 1, q, to - p]] as const) {
+        if (row > 2) continue;
+        for (let i = Math.ceil(x / 2) - 1; i <= Math.floor(x / 2) + 1; i++) {
+          const bend = turn(bends, border)[i];
+          if (bend) sum = add(sum, scale(bend, -at(NEAR, Math.abs(x - 2 * i)) / (row === 1 ? 1 : 4)));
+        }
+      }
+      return sum;
+    };
+    const made = new Map<number, Vec3>();
+    for (let k = 0; k < count; k++) for (let p = 1; p <= half; p++) for (let q = 1; q < half; q++) made.set((k * to + p) * to + q, add(catmullClark(coarse, k, p, q), correction(k, p, q)));
+    const steps = from / 2;
+    let c = add(add(scale(coarse(0, steps, steps), 9 * own), scale(mean(all((k) => coarse(k, steps, steps - 1))), 3 / 4 - 6 * own)), scale(mean(all((k) => coarse(k, steps - 1, steps - 1))), 1 / 4 - 3 * own));
+    if (from === 2) c = sub(c, scale(mean(all((k) => pointOf(bends, k, 1))), lack));
+    size = to;
+    lines = borders.map((b) => b.points(to));
+    const edge = lines;
+    if (to < n) {
+      // Blender has the points of an arc's last half a little inside it here
+      const inner = borders.map(({ center: o }, k) => turn(edge, k).map((p, i) => (o && 2 * i > to && i < to ? add(p, scale(sub(o, p), Math.sin(Math.PI / 4 / to) ** 2 / 2)) : p)));
+      bends = inner.map((line, k) => bendsOf(turn(edge, k), line));
+      lines = inner;
+    }
+    points = surfaceOf(lines, to, (k, p, q) => made.get((k * to + p) * to + q) ?? c);
+  }
+  return points;
+}
+/** The weights of a second difference at none, one and two new steps along the border */
+const NEAR = [6 / 96, 4 / 96, 1 / 96];
+
+const pointOf = (lines: (Vec3 | undefined)[][], k: number, i: number): Vec3 => turn(lines, k)[i] ?? [0, 0, 0];
+/** The surface with n segments whose points inside a sector, those at its end towards the next one included, `inside` gives */
+function surfaceOf(lines: Vec3[][], n: number, inside: Surface): Surface {
+  const count = lines.length;
+  const point: Surface = (k, p, q) => {
+    if (!q) return pointOf(lines, k, p);
+    if (!p) return pointOf(lines, k + count - 1, n - q);
+    if (2 * p > n) return point(k + 1, q, n - p);
+    if (2 * q > n || (2 * q === n && 2 * p < n)) return point(k + count - 1, n - q, p);
+    return inside(k % count, p, q);
+  };
+  return point;
+}
+/** The second difference of a line's points at each but the ends, whose own place may be another */
+const bendsOf = (line: Vec3[], own = line): (Vec3 | undefined)[] => line.map((p, i) => {
+  const [before, after] = [line[i - 1], line[i + 1]];
+  return before && after ? sub(add(before, after), scale(own[i] ?? p, 2)) : undefined;
+});
+
+/** Catmull-Clark's point (p, q) of a surface with twice the segments, where four faces meet around each point */
+function catmullClark(of: Surface, k: number, p: number, q: number): Vec3 {
+  const [i, j] = [p >> 1, q >> 1];
+  const sum = (...at: [number, number, number][]) => at.reduce<Vec3>((a, [x, y, w]) => add(a, scale(of(k, x, y), w)), [0, 0, 0]);
+  if (p % 2 && q % 2) return sum([i, j, 1 / 4], [i + 1, j, 1 / 4], [i, j + 1, 1 / 4], [i + 1, j + 1, 1 / 4]);
+  if (p % 2) return sum([i, j, 3 / 8], [i + 1, j, 3 / 8], [i, j - 1, 1 / 16], [i + 1, j - 1, 1 / 16], [i, j + 1, 1 / 16], [i + 1, j + 1, 1 / 16]);
+  if (q % 2) return sum([i, j, 3 / 8], [i, j + 1, 3 / 8], [i - 1, j, 1 / 16], [i - 1, j + 1, 1 / 16], [i + 1, j, 1 / 16], [i + 1, j + 1, 1 / 16]);
+  return sum([i, j, 9 / 16], [i - 1, j, 3 / 32], [i + 1, j, 3 / 32], [i, j - 1, 3 / 32], [i, j + 1, 3 / 32], [i - 1, j - 1, 1 / 64], [i + 1, j - 1, 1 / 64], [i - 1, j + 1, 1 / 64], [i + 1, j + 1, 1 / 64]);
 }
 
 const turn = <T>(list: T[], k: number): T => {
@@ -107,8 +188,6 @@ const turn = <T>(list: T[], k: number): T => {
   if (x === undefined) throw new RangeError(`bevel corner: no element ${k}`);
   return x;
 };
-
-const tooMany = (table: Partial<Record<string, number[]>>) => unsupported(`Bevel with that many segments at a corner where three beveled edges meet${table === round.points ? ' at angles far from a box\'s' : ''}`, `Use at most ${Object.keys(table).at(-1)} segments.`);
 
 /** Moves a point onto the beveled edge that runs along a line through v, from its border at s to that at e */
 type Onto = (v: Vec3, along: Vec3, s: Vec3, e: Vec3) => (p: Vec3, midway?: boolean) => Vec3;

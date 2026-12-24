@@ -344,6 +344,80 @@ export const modelPictures: Flow = {
   }
 };
 
+/** Run in every frame: a WebGPU device goes at its submission `loseAt`, and the frame's WebGL contexts with it, as where the browser's GPU process ends */
+function losingGpu() {
+  const contexts: WebGL2RenderingContext[] = [];
+  const context = HTMLCanvasElement.prototype.getContext;
+  Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
+    value(this: HTMLCanvasElement, ...given: Parameters<typeof context>) {
+      const got = context.apply(this, given);
+      if (got instanceof WebGL2RenderingContext) contexts.push(got);
+      return got;
+    }
+  });
+  if (!('GPUAdapter' in self)) return;
+  // (on the prototypes: WebKit makes the object of a device's queue anew, without what was put on it)
+  const requestDevice = GPUAdapter.prototype.requestDevice;
+  const submit = GPUQueue.prototype.submit;
+  let device: GPUDevice | undefined;
+  let left = 0;
+  GPUAdapter.prototype.requestDevice = async function (d) {
+    device = await requestDevice.call(this, d);
+    left = Number(Reflect.get(self, 'loseAt') ?? 1);
+    return device;
+  };
+  GPUQueue.prototype.submit = function (buffers) {
+    submit.call(this, buffers);
+    if ((left -= 1) !== 0) return;
+    device?.destroy();
+    for (const gl of contexts) gl.getExtension('WEBGL_lose_context')?.loseContext();
+  };
+}
+
+export const gpuLost: Flow = {
+  name: 'gpu-lost',
+  draws3d: true,
+  label:
+    "the GPU is lost while the path tracer draws, the WebGL context with it: render's picture is drawn by three.js in another, not blank, and the line says why → the next picture is not path traced, and says why → after a reload, lost partway through a video: the video is made by three.js",
+  async run({ newContext, url }) {
+    // (a phone's browser: where this happened, and in Chromium the one of the two that has WebGPU)
+    const page = await (await newContext({ phone: true })).newPage();
+    await page.addInitScript(losingGpu);
+    await page.goto(url);
+    await addVenice(page);
+    await send(page, `#call write_file ${JSON.stringify({ path: '/user/wall/make.mjs', content: WALL })}`);
+    await settled(page);
+    await send(page, bash('node make.mjs'));
+    await page.getByRole('group', { name: 'Confirm tool run' }).getByRole('button', { name: 'Run', exact: true }).click();
+    await latest(page).getByText(/結果: wrote 1/).waitFor({ timeout: 60_000 });
+    await settled(page);
+    const gpu = await page.evaluate(async () => 'gpu' in navigator && !!(await navigator.gpu.requestAdapter()));
+    for (const [i, why] of [/The GPU was lost[^(]*\)/, /The GPU was lost.* \(path tracing an earlier picture; it is not tried again until the app is reloaded\)/].entries()) {
+      await send(page, bash(`render wall.glb --shot Front --size 32x24 -o shot${i}.png && base64 -w0 shot${i}.png`));
+      const said = latest(page).locator('pre').filter({ hasText: 'iVBOR' }).first();
+      await said.waitFor({ timeout: 60_000 });
+      const text = (await said.textContent()) ?? '';
+      const [above = [], below = []] = await colours(page, `data:image/png;base64,${/iVBOR[\w+/=]+/.exec(text)?.[0] ?? ''}`, [[0.5, 0.35], [0.5, 0.65]]);
+      if (!(gpu ? why : /this browser has no WebGPU/).test(text)) throw new Error(`The line does not say why it was rasterized: ${text.slice(0, 200)} (${above.join(',')} above and ${below.join(',')} below)`);
+      if ((above[0] ?? 0) < (above[2] ?? 0) + 60 || (below[2] ?? 0) < (below[0] ?? 0) + 60) throw new Error(`Not painted: ${above.join(',')} above and ${below.join(',')} below`);
+      await settled(page);
+    }
+
+    if (!gpu || !(await page.evaluate(async () => typeof VideoEncoder !== 'undefined' && (await VideoEncoder.isConfigSupported({ codec: 'avc1.42e028', width: 160, height: 120 })).supported))) return;
+    await page.addInitScript(() => Reflect.set(self, 'loseAt', 30));
+    await page.reload();
+    await send(page, `#call write_file ${JSON.stringify({ path: '/user/wall/scene.gltf', content: flight() })}`);
+    await settled(page);
+    await send(page, bash('render scene.gltf --frames 0-11 --samples 2 --size 160x120 -o fly.mp4 &'));
+    await page.getByRole('button', { name: 'Play the video' }).waitFor({ timeout: 120_000 });
+    await settled(page);
+    const told = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('And another'));
+    await send(page, 'And another');
+    const text = JSON.stringify(sentMessages(await told).at(-1)?.content);
+    if (!/12 frames, .*rasterized.*The GPU was lost/.test(text)) throw new Error(`The model is not told that the video was rasterized, and why: ${/12 frames.{0,300}/.exec(text)?.[0] ?? text}`);
+  }
+};
+
 /** A thing of a scene: a box where it stands, its size, and the material it is made of */
 type Thing = [name: string, at: number[], size: number[], material: number];
 

@@ -22,6 +22,7 @@
   "folder-backup": {"seconds":{"chromium":35,"webkit":24},"loads":["sandbox","src/features/files","src/lib","src/lib/bpy","src/lib/db","src/lib/providers","src/lib/shell","src/lib/vfs"]},
   "fonts": {"seconds":{"chromium":56,"webkit":32},"loads":["src/lib/markdown","src/lib/providers"]},
   "go-on": {"seconds":{"chromium":50},"loads":["src/lib/db","src/lib/providers","src/lib/vfs"]},
+  "gpu-lost": {"seconds":{"chromium":9},"loads":["sandbox","sandbox/denoiser","src/features/files","src/lib","src/lib/db","src/lib/markdown","src/lib/pathtracer","src/lib/providers","src/lib/sandbox","src/lib/scene","src/lib/shell","src/lib/vfs"]},
   "held-open": {"seconds":{"chromium":12},"loads":["src/lib/providers"]},
   "image-bookmarks": {"seconds":{"chromium":10},"loads":["src/lib/db","src/lib/providers","src/lib/vfs"]},
   "image-references": {"seconds":{"chromium":47,"webkit":24},"loads":["src/lib/db","src/lib/providers","src/lib/vfs"]},

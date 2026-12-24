@@ -1,6 +1,7 @@
 // The shot: what a user of the renderer does around it for a picture. The samples are taken in steps until the
 // picture has them all or its time is over; the picture is handed on as it gathers where the caller shows it; the
 // noise is taken out at the end where the caller has a denoiser; a device that is lost ends the shot with an error.
+import { aliveOn, GpuLost } from './gpu-lost.ts';
 import type { Renderer } from './gpu/renderer.ts';
 import type { Camera, RenderOptions, Scene } from './scene.ts';
 
@@ -54,16 +55,14 @@ export const RR_START = 3;
 export const SEED = 1;
 
 export async function renderShot(renderer: Tracing, scene: Scene, camera: Camera, picture: Picture, { time, shown, signal, denoise }: ShotHooks = {}): Promise<Shot> {
-  // A device that is lost answers nothing more: what waits on it ends then
-  const lost = renderer.device.lost.then((info) => Promise.reject(new Error(`The GPU was lost${info.message ? `: ${info.message}` : ''}`)));
-  lost.catch(() => {});
+  const alive = aliveOn(renderer.device);
   const late = new Promise<never>((_, reject) => {
     if (time) setTimeout(() => reject(new Error("The shot's time allowed it no sample")), Math.max(0, time.until - Date.now()));
   });
   late.catch(() => {});
   const options: RenderOptions = { width: picture.width, height: picture.height, samples: 0, maxBounces: picture.bounces, rrStart: RR_START, seed: SEED, frame: 0 };
   const of = Math.max(1, Math.round(picture.samples));
-  const read = async (samples: number): Promise<Shot> => ({ pixels: await Promise.race([renderer.read(), lost]), samples, of });
+  const read = async (samples: number): Promise<Shot> => ({ pixels: await alive(renderer.read()), samples, of });
 
   let samples = 0;
   let end = time ? time.until : Infinity;
@@ -72,10 +71,10 @@ export async function renderShot(renderer: Tracing, scene: Scene, camera: Camera
   // is next handed on, at most as many again. The first step's time is not a pace: one more sample follows it.
   for (let next = 1; next > samples; ) {
     const from = Date.now();
-    const step = renderer.render(scene, camera, { ...options, samples: next });
+    const step = alive(renderer.render(scene, camera, { ...options, samples: next }));
     // One given up on ends on its own, when the device goes
     step.catch(() => {});
-    await Promise.race([step, lost, ...(samples ? [] : [late])]);
+    await Promise.race([step, ...(samples ? [] : [late])]);
     const now = Date.now();
     if (time && !samples) end = now + (time.until - now) / time.shots;
     const pace = Math.max(now - from, 1) / (next - samples);
@@ -94,10 +93,11 @@ export async function renderShot(renderer: Tracing, scene: Scene, camera: Camera
   }
   const shot = await read(samples);
   if (!denoise) return shot;
-  // (a copy goes in: a denoiser may write into what it is given)
-  const clean = renderer
-    .guides(scene, camera, options)
-    .then((guides) => denoise({ width: picture.width, height: picture.height, pixels: shot.pixels.slice(), ...guides }))
-    .catch(() => shot.pixels);
-  return { ...shot, pixels: await Promise.race([clean, lost]) };
+  try {
+    // (a copy goes in: a denoiser may write into what it is given)
+    return { ...shot, pixels: await alive(renderer.guides(scene, camera, options).then((guides) => denoise({ width: picture.width, height: picture.height, pixels: shot.pixels.slice(), ...guides }))) };
+  } catch (e) {
+    if (e instanceof GpuLost) throw e;
+    return shot;
+  }
 }

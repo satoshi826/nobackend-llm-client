@@ -16,9 +16,10 @@
 //     pathtracer.js, and what takes the noise out of its pictures, sandbox/denoiser.ts, the site's denoiser.js;
 //     state: the scene as the app read it, a file of the site's, where its lens blurs; sunAngle: the angle its sun's
 //     disc spans, in radians; samples and bounces: the scene's render settings; until: when the last shot's samples
-//     end, as Date.now() tells it), else by three.js. window.view3dResult resolves to JSON: { shots: [{ image (a data:
-//     URL), past?, and samples and of (those each pixel got from the path tracer, of those asked) or rasterized (why
-//     three.js drew it) }] }, or { error }.
+//     end, as Date.now() tells it; lost: why it is not tried again, once the GPU was lost while it drew), else by
+//     three.js. window.view3dResult resolves to JSON: { shots: [{ image (a data: URL), past?, and samples and of (those
+//     each pixel got from the path tracer, of those asked) or rasterized (why three.js drew it) }] }, or { error }; with
+//     lost where the GPU was lost.
 //   - 'video' (the shell's render --frames): the scene's animation (clip: the clip played, else all) through one camera
 //     (shot, else its first), played as the scene editor plays it (state, as above), frames from to to (n / fps
 //     seconds in), as H.264 (codec, bitrate): lit as a shot is, by the path tracer as a film (each frame joined with
@@ -26,8 +27,8 @@
 //     tells the app of each frame drawn by nbl.files.write('frame', its number from 1), and goes on once that is
 //     answered. window.view3dResult resolves to a Blob of the encoded frames end to end, after nbl.files.write(
 //     'video.json', what plays them: { frames: [[bytes, picture, key]], description (base64), color?, poster (a data:
-//     URL), rasterized? }), or to JSON: { error }. It waits for nothing a hidden tab's page does not get (no timer, no
-//     animation frame).
+//     URL), rasterized?, lost? }), or to JSON: { error, lost? }. It waits for nothing a hidden tab's page does not get
+//     (no timer, no animation frame).
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -208,6 +209,14 @@ async function fetchOk(p) {
 
 const round = (v) => Math.round(v * 1000) / 1000;
 const message = (e) => String((e && e.message) || e);
+
+/** Why the path tracer draws nothing more: the GPU was lost while it drew (src/lib/pathtracer/gpu-lost.ts) */
+let lost;
+/** What an error says, a lost GPU remembered */
+function said(e) {
+  if (e?.name === 'GpuLost') lost = message(e);
+  return message(e);
+}
 
 /** A frame that takes longer than this (ms) is slow; after a run of them the view draws less */
 const SLOW_MS = 45;
@@ -624,9 +633,54 @@ async function trace(t, camera, o, width, height, until, shots) {
     return await t.shot(t.renderer, t.scene, t.cameraOf(camera), { width, height, samples: o.samples || 64, bounces: Math.max(1, Math.round(o.bounces || 12)) }, { ...(until ? { time: { until, shots } } : {}), denoise: t.denoise });
   } catch (e) {
     t.renderer.destroy();
-    t.why = message(e);
+    t.why = said(e);
     return t;
   }
+}
+
+/**
+ * three.js's renderer for pictures of that size, which gives none that is blank: a WebGL context goes with the GPU, and
+ * what is read of it then is empty
+ */
+function canvasOf(width, height) {
+  const make = () => {
+    let renderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+    } catch (e) {
+      throw new Error('the browser gave nothing to draw with: ' + message(e) + (lost ? ' ' + lost : ''));
+    }
+    renderer.setPixelRatio(1);
+    renderer.setSize(width, height);
+    return renderer;
+  };
+  /** Whether a picture is there: every one is opaque */
+  const drawn = (renderer) => {
+    const gl = renderer.getContext();
+    const pixel = new Uint8Array(4);
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    return pixel[3] === 255;
+  };
+  let renderer = make();
+  return {
+    get renderer() {
+      return renderer;
+    },
+    /** What `take` makes of the canvas once `draw` drew on it, in another context where this one was lost */
+    of(draw, take) {
+      for (let last = false; ; last = true) {
+        draw(renderer);
+        const taken = take(renderer.domElement);
+        if (drawn(renderer)) return taken;
+        taken.close?.();
+        const { toneMapping, toneMappingExposure } = renderer;
+        release(renderer);
+        if (last) throw new Error('the browser lost the picture as it was drawn' + (lost ? ': ' + lost : ''));
+        renderer = Object.assign(make(), { toneMapping, toneMappingExposure });
+      }
+    },
+    close: () => release(renderer)
+  };
 }
 
 /** The path tracer's picture through three.js's tone mapping and sRGB, as a picture three.js draws is finished */
@@ -647,7 +701,7 @@ function show(renderer, pixels, width, height) {
 
 /**
  * The scene as its shots are drawn, lit and finished as the editor's preview has it, with three.js's renderer and the
- * path tracer (t: tracerOf's), and its cameras called in `shots` (undefined: its first), which take the picture's shape;
+ * path tracer (t: tracerOf's; canvas: canvasOf's), and its cameras called in `shots` (undefined: its first), which take the picture's shape;
  * or { error }
  */
 async function sceneOf(o, shots) {
@@ -666,13 +720,12 @@ async function sceneOf(o, shots) {
   }
   const width = Math.max(16, Math.min(2048, Math.round(o.width || 1280)));
   const height = Math.max(16, Math.min(2048, Math.round(o.height || 960)));
-  const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
-  renderer.setPixelRatio(1);
-  renderer.setSize(width, height);
+  lost = o.lost;
+  const canvas = canvasOf(width, height);
   const scene = new THREE.Scene();
   // The environment's picture is one of the site's files
   let room = o.sky ? skyTexture(new (o.sky.half ? Uint16Array : Float32Array)(await (await fetch('/' + o.sky.file)).arrayBuffer()), o.sky.width, o.sky.height) : null;
-  finish(renderer, scene, o.look, room);
+  finish(canvas.renderer, scene, o.look, room);
   if (o.look?.sun) {
     const { color, intensity, direction } = o.look.sun;
     const sun = new THREE.DirectionalLight(new THREE.Color().setRGB(color[0], color[1], color[2], THREE.LinearSRGBColorSpace), intensity);
@@ -690,11 +743,11 @@ async function sceneOf(o, shots) {
       camera.updateProjectionMatrix();
     }
   play?.lens(gltf, play.state);
-  const t = tracer ? await tracerOf(tracer, scene, o.sunAngle) : { why: 'this browser has no WebGPU, which the path tracer needs' };
+  const t = tracer ? await tracerOf(tracer, scene, o.sunAngle) : { why: lost ?? 'this browser has no WebGPU, which the path tracer needs' };
   const close = () => {
     if (!t.why) t.renderer.destroy();
     room?.dispose();
-    release(renderer);
+    canvas.close();
   };
   /** What puts the scene at a time of the animation (clip: the clip played, else all) */
   const playing = (clip) => {
@@ -705,28 +758,30 @@ async function sceneOf(o, shots) {
         room?.dispose();
         room = skyTexture(sky.data, sky.width, sky.height);
       }
-      finish(renderer, scene, look, room);
+      finish(canvas.renderer, scene, look, room);
       // A scene is made ready anew for each that is another: while only the camera moves, it stays the one it was
       if (moved && !t.why) t.scene = t.sceneNow(sunAngle);
     };
   };
-  return { gltf, cameras, width, height, renderer, scene, t, playing, close };
+  return { gltf, cameras, width, height, canvas, scene, t, playing, close };
 }
 
 async function shot(o) {
   const s = await sceneOf(o, o.shots ?? [undefined]);
   if (s.error) return s;
-  const { gltf, cameras, width, height, renderer, scene, t } = s;
+  const { gltf, cameras, width, height, canvas, scene, t } = s;
   const shots = [];
   for (const [i, camera] of cameras.entries()) {
     const traced = await trace(t, camera, o, width, height, o.until, cameras.length - i);
-    if (traced.pixels) show(renderer, traced.pixels, width, height);
-    else renderer.render(scene, camera);
+    const image = canvas.of(
+      (renderer) => (traced.pixels ? show(renderer, traced.pixels, width, height) : renderer.render(scene, camera)),
+      (element) => element.toDataURL('image/png')
+    );
     const past = framing(gltf.scene, camera);
-    shots.push({ image: renderer.domElement.toDataURL('image/png'), ...(past ? { past } : {}), ...(traced.pixels ? { samples: traced.samples, of: traced.of } : { rasterized: traced.why }) });
+    shots.push({ image, ...(past ? { past } : {}), ...(traced.pixels ? { samples: traced.samples, of: traced.of } : { rasterized: traced.why }) });
   }
   s.close();
-  return { shots };
+  return { shots, lost };
 }
 
 const base64 = (bytes) => btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join(''));
@@ -734,7 +789,7 @@ const base64 = (bytes) => btoa(Array.from(bytes, (b) => String.fromCharCode(b)).
 async function video(o) {
   const s = await sceneOf(o, [o.shot]);
   if (s.error) return s;
-  const { width, height, renderer, scene, t } = s;
+  const { width, height, canvas, scene, t } = s;
   const [camera] = s.cameras;
   const play = s.playing(o.clip);
   const frames = [];
@@ -759,10 +814,12 @@ async function video(o) {
   let shown = 0;
   /** Each frame's exposure: the path tracer gives a frame when those after it are posed already */
   const exposures = [];
-  /** The picture on the canvas is the film's next */
-  const taken = async () => {
-    if (!shown) poster = renderer.domElement.toDataURL('image/webp', 0.8);
-    const picture = new VideoFrame(renderer.domElement, { timestamp: Math.round((shown * 1e6) / o.fps), duration: Math.round(1e6 / o.fps) });
+  /** What `draw` draws is the film's next picture */
+  const take = async (draw) => {
+    const picture = canvas.of(draw, (element) => {
+      if (!shown) poster = element.toDataURL('image/webp', 0.8);
+      return new VideoFrame(element, { timestamp: Math.round((shown * 1e6) / o.fps), duration: Math.round(1e6 / o.fps) });
+    });
     encoder.encode(picture, { keyFrame: shown % keys === 0 });
     picture.close();
     shown++;
@@ -770,18 +827,18 @@ async function video(o) {
     if (failed) throw failed;
   };
   const traced = async (pictures) => {
-    for (const pixels of pictures) {
-      renderer.toneMappingExposure = exposures[shown];
-      show(renderer, pixels, width, height);
-      await taken();
-    }
+    for (const pixels of pictures)
+      await take((renderer) => {
+        renderer.toneMappingExposure = exposures[shown];
+        show(renderer, pixels, width, height);
+      });
   };
   if (!t.why && !camera.isPerspectiveCamera) t.why = 'the path tracer has no orthographic camera';
   // The path tracer's frames come as a film (a frame is finished with those after it), or none of them does
   let film;
   for (let i = 0; i < count; i++) {
     play((o.from + i) / o.fps);
-    exposures.push(renderer.toneMappingExposure);
+    exposures.push(canvas.renderer.toneMappingExposure);
     if (!t.why) {
       try {
         film ??= await t.film(t.renderer, { width, height, samples: o.samples || 64, bounces: Math.max(1, Math.round(o.bounces || 12)) }, t.denoise);
@@ -790,13 +847,10 @@ async function video(o) {
         t.renderer.destroy();
         // Drawn one way from the first frame to the last
         if (i) throw e;
-        t.why = message(e);
+        t.why = said(e);
       }
     }
-    if (t.why) {
-      renderer.render(scene, camera);
-      await taken();
-    }
+    if (t.why) await take((renderer) => renderer.render(scene, camera));
     await nbl.files.write('frame', String(i + 1));
   }
   if (!t.why) {
@@ -806,7 +860,7 @@ async function video(o) {
   await encoder.flush();
   encoder.close();
   const { colorSpace } = config;
-  await nbl.files.write('video.json', JSON.stringify({ frames, description: base64(new Uint8Array(config.description)), ...(colorSpace ? { color: colorSpace } : {}), poster, ...(t.why ? { rasterized: t.why } : {}) }));
+  await nbl.files.write('video.json', JSON.stringify({ frames, description: base64(new Uint8Array(config.description)), ...(colorSpace ? { color: colorSpace } : {}), poster, ...(t.why ? { rasterized: t.why } : {}), lost }));
   s.close();
   return new Blob(data);
 }
@@ -859,7 +913,7 @@ export function start(o) {
   if (make)
     window.view3dResult = make(o).then(
       (r) => (r instanceof Blob ? r : JSON.stringify(r)),
-      (e) => JSON.stringify({ error: message(e) })
+      (e) => JSON.stringify({ error: said(e), lost })
     );
   else void orbit(o);
 }

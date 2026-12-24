@@ -5,6 +5,7 @@
 // are drawn.
 import { filmBytes, Frames } from './gpu/frames.ts';
 import { REACH_MAX } from './gpu/wgsl/frames.ts';
+import { aliveOn } from './gpu-lost.ts';
 import type { Renderer } from './gpu/renderer.ts';
 import type { Camera, RenderOptions, Scene } from './scene.ts';
 import { RR_START, SEED, type Denoise, type Picture } from './shot.ts';
@@ -61,7 +62,7 @@ interface Held<K> {
  * samples.
  */
 export async function film(renderer: Renderer, picture: Picture, denoise: Denoise): Promise<Film> {
-  const frames = await Frames.create(renderer.device, picture.width, picture.height, reachFor(picture.width * picture.height));
+  const frames = await aliveOn(renderer.device)(Frames.create(renderer.device, picture.width, picture.height, reachFor(picture.width * picture.height)));
   const made = filmWith(renderer, picture, denoise, frames);
   return {
     ...made,
@@ -76,10 +77,7 @@ export async function film(renderer: Renderer, picture: Picture, denoise: Denois
 export function filmWith<S, K>(renderer: Tracing<S>, picture: Picture, denoise: Denoise, frames: Joining<S, K>): Film {
   const { width, height } = picture;
   const { reach } = frames;
-  // A device that is lost answers nothing more: what waits on it ends then
-  const lost = renderer.device.lost.then((info) => Promise.reject(new Error(`The GPU was lost${info.message ? `: ${info.message}` : ''}`)));
-  lost.catch(() => {});
-  const alive = <T>(work: Promise<T>): Promise<T> => Promise.race([work, lost]);
+  const alive = aliveOn(renderer.device);
 
   // The frames held: held[0] is frame `first`. Frames before `next` are finished.
   const held: Held<K>[] = [];

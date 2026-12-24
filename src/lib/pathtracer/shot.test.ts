@@ -89,6 +89,20 @@ describe('a shot', () => {
     await expect(ended(shot)).rejects.toThrow('The GPU was lost: gone');
   });
 
+  it('says that the device was lost where a call failed before that was said, in the denoising too, and not where it only failed', async () => {
+    const failing = (says: string | undefined, denoised: boolean) => {
+      const tracer = renderer(100, 10);
+      const fail = async () => {
+        if (says) setTimeout(() => tracer.lose(says), 20);
+        throw new Error('A valid external Instance reference no longer exists.');
+      };
+      return ended(renderShot({ ...tracer, ...(denoised ? {} : { render: fail }) }, scene, camera, picture, { denoise: fail }));
+    };
+    const why = 'vkQueueSubmit failed with VK_ERROR_DEVICE_LOST';
+    for (const denoised of [false, true]) await expect(failing(`${why}\n at CheckVkSuccessImpl`, denoised)).rejects.toMatchObject({ name: 'GpuLost', message: `The GPU was lost: ${why}` });
+    await expect(failing(undefined, false)).rejects.toMatchObject({ name: 'Error', message: 'A valid external Instance reference no longer exists.' });
+  });
+
   it('hands the picture on as it gathers, in steps no longer than the time between, and ends with what it has once aborted', async () => {
     const tracer = renderer(100, 20);
     const stop = new AbortController();

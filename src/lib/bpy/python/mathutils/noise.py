@@ -124,7 +124,10 @@ def _worley(x, y, z, metric="DISTANCE", e=2.5):
 
 
 def _signed(name, x, y, z):
-    """The basis at a point, about -1 to 1"""
+    """The basis at a point, about -1 to 1: those of Voronoi pass 1 where the points lie far"""
+    if name == "BLENDER":
+        # Its hills are higher than the two others', up to the limits
+        return max(-1.0, min(1.0, 1.35 * _gradient(x, y, z, 0)))
     if name in _TABLES:
         return _gradient(x, y, z, _TABLES[name])
     if name == "CELLNOISE":
@@ -132,7 +135,7 @@ def _signed(name, x, y, z):
     d = [t[0] for t in _worley(x, y, z)]
     v = {"VORONOI_F1": d[0], "VORONOI_F2": d[1], "VORONOI_F3": d[2], "VORONOI_F4": d[3],
           "VORONOI_F2F1": d[1] - d[0], "VORONOI_CRACKLE": min(1.0, 10.0 * (d[1] - d[0]))}[name]
-    return max(-1.0, min(1.0, 2.0 * v - 1.0))
+    return 2.0 * v - 1.0
 
 
 def noise(position, *, noise_basis="PERLIN_ORIGINAL"):
@@ -145,7 +148,7 @@ def noise_vector(position, *, noise_basis="PERLIN_ORIGINAL"):
     """Three noise values at offset positions, each -1 to 1."""
     x, y, z = _pos(position, "noise_vector()")
     b = _basis_of(noise_basis, "noise_vector()")
-    return Vector((_signed(b, x, y, z), _signed(b, x + 31.416, y - 47.853, z + 12.793),
+    return Vector((_signed(b, x + 9.321, y - 1.531, z - 7.951), _signed(b, x + 31.416, y - 47.853, z + 12.793),
                    _signed(b, x - 233.145, y - 113.408, z - 185.31)))
 
 
@@ -159,7 +162,7 @@ def _turb(position, octaves, hard, b, amplitude_scale, frequency_scale, what, on
     x, y, z = _pos(position, what)
     b = _basis_of(b, what)
     total, amp, freq = [0.0] * size, 1.0, 1.0
-    for _ in range(_octaves_of(octaves, what) + 1):
+    for _ in range(max(1, _octaves_of(octaves, what))):
         v = one(b, x * freq, y * freq, z * freq)
         total = [t + amp * (abs(c) if hard else c) for t, c in zip(total, v)]
         amp *= amplitude_scale
@@ -291,10 +294,10 @@ def cell(position):
 
 
 def cell_vector(position):
-    """Three values per unit cell, each -1 to 1."""
+    """Three values per unit cell, each 0 to 1."""
     x, y, z = _pos(position, "cell_vector()")
     i, j, k = math.floor(x), math.floor(y), math.floor(z)
-    return Vector([2.0 * _cell_hash(i, j, k, n) - 1.0 for n in range(3)])
+    return Vector([_cell_hash(i, j, k, n) for n in range(3)])
 
 
 def seed_set(seed):

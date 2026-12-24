@@ -6,9 +6,11 @@ import { render } from 'preact';
 import { act } from 'preact/test-utils';
 import type { MessageError, MessageRecord } from '../../lib/db/schema';
 import { messages } from '../../state/screen/open';
+import { LOAD_TOOLS } from '../../lib/tools/deferred';
 import { models } from '../../state/models';
 import { heldEdit } from '../../state/screen/ui';
 import { MessageItem } from './MessageItem';
+import type { ToolPart } from '../extensions';
 import { t } from '../messages';
 
 /** Where a failed answer offers to regenerate (↻) and to with another model (▾): the error notice or the footer */
@@ -86,6 +88,17 @@ describe('an answer of a model on this machine', () => {
     expect(await shown({ status: 'streaming' })).toContain(t('msg.loadingModel'));
     local(true);
     expect(await shown({ status: 'streaming' })).toContain(t('msg.waiting'));
+  });
+
+  it('says that it waits for the model only while it does: a tool that runs, or asks the user, says so on its card, and an empty line keeps the place', async () => {
+    local(true);
+    const under = async (state: ToolPart['state'], name = 'bash') => {
+      const text = await shown({ status: 'streaming', parts: [{ type: 'tool', toolCallId: 't', name, argsText: '{}', input: {}, state }] });
+      return text.endsWith(t('msg.waiting')) ? 'waiting' : text.endsWith('\u00a0') ? 'its place' : 'nothing';
+    };
+    for (const state of ['input-available', 'approval-requested'] as const) expect(await under(state), state).toBe('its place');
+    for (const state of ['input-streaming', 'output-available', 'output-error', 'approval-responded'] as const) expect(await under(state), state).toBe('waiting');
+    expect(await under('input-available', LOAD_TOOLS)).toBe('waiting');
   });
 
   it('tells how fast it was written, unless it was too short to tell; not of a provider’s model', async () => {

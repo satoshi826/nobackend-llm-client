@@ -23,7 +23,6 @@ import { WentOn } from './TaskCard';
 import { ToolCallCard } from './ToolCallCard';
 import { SendNow, TakeBack, WhenItGoes, whenItGoes } from './WaitingMessages';
 import { assistantExtras, toolViewFor, userMessageExtras } from '../extensions';
-import { pendingApprovals } from '../../state/approvals';
 import { Button, Chevron, Collapse, Dots, Icon, IconButton, Shimmer, Spinner, TextArea, WebLink, cx, useInPlace } from '../ui';
 import { t } from '../messages';
 import { formatNumber, formatUsd } from '../../lib/i18n';
@@ -299,7 +298,7 @@ function UserText({ text, held }: { text: string; held?: boolean }) {
 /** How often a server loading a model is asked whether it has */
 const LOADING_MS = 2000;
 
-/** Until the first piece of an answer arrives. loading: the connection whose server still has to load the model, which may take a minute */
+/** While the model is waited for and nothing of its answer is there yet. loading: the connection whose server still has to load the model, which may take a minute */
 function Waiting({ loading }: { loading?: string }) {
   useEffect(() => {
     if (!loading) return;
@@ -323,10 +322,9 @@ function AssistantMessage({ m, last }: { m: MessageRecord; last?: boolean }) {
   const citeKey = sources.map((s) => s.url).join('\n');
   const citations = useMemo(() => (citeKey ? citeKey.split('\n') : undefined), [citeKey]);
   const hasText = m.parts.some((p) => p.type === 'text' && p.text);
-  // A tool that waits for the user (an approval, a question): it is their turn, which its card says, not the model's
-  const usersTurn = m.parts.some(
-    (p) => p.type === 'tool' && ((p.state === 'approval-requested' && !!pendingApprovals.value[p.toolCallId]) || (p.state === 'input-available' && !!toolViewFor(p.name)?.waitingStatus?.(p)))
-  );
+  // A tool that runs, or waits for the user (an approval, a question): what is waited for is not the model, and its card
+  // says what. Loading deferred tools has no card, and is over at once
+  const inTool = m.parts.some((p) => p.type === 'tool' && p.name !== LOAD_TOOLS && (p.state === 'approval-requested' || p.state === 'input-available'));
   const usage = m.meta?.usage;
   const estimated = m.meta?.costUsd == null && usage ? estimateCost(usage, model?.pricing) : undefined;
   // Told of a model on this machine only, where it is the machine's; a provider may not send all it counts
@@ -368,9 +366,13 @@ function AssistantMessage({ m, last }: { m: MessageRecord; last?: boolean }) {
         return null;
       })}
       {assistantExtras.map((X) => X.Component && <X.Component key={X.id} m={m} />)}
-      {streaming && !owned && !hasText && !usersTurn && !m.parts.some((p) => p.type === 'reasoning') && (
-        <Waiting loading={model?.local?.loaded === false ? model.providerId : undefined} />
-      )}
+      {streaming && !owned && !hasText && !m.parts.some((p) => p.type === 'reasoning') &&
+        (inTool ? (
+          // Its line stays, empty: a quick tool would have all that is shown move up and down again
+          <div class="text-sm" aria-hidden="true">&nbsp;</div>
+        ) : (
+          <Waiting loading={model?.local?.loaded === false ? model.providerId : undefined} />
+        ))}
       {failed && (
         <ErrorNotice
           error={failed}

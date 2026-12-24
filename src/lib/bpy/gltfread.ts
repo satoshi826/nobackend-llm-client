@@ -43,43 +43,50 @@ export function readGltf(path: string, files: Map<string, Uint8Array>): GltfFile
     if (!data) throw new BpyError('RuntimeError', `Error: glTF buffer ${uri} not found beside ${path}`);
     buffers[i] = data;
   });
-  const view = (i: unknown) => {
-    const a = obj(arr(json.accessors)[typeof i === 'number' ? i : -1]);
-    const bv = obj(arr(json.bufferViews)[numOr(a.bufferView, -1)]);
-    const buf = buffers[numOr(bv.buffer, 0)] ?? new Uint8Array();
+  const shape = (a: Json) => {
     const n = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 }[String(a.type)] ?? 1;
     const ct = numOr(a.componentType, 5126);
-    const size = ct === 5126 || ct === 5125 ? 4 : ct === 5123 || ct === 5122 ? 2 : 1;
-    const start = numOr(bv.byteOffset, 0) + numOr(a.byteOffset, 0);
-    const stride = numOr(bv.byteStride, n * size);
-    return { a, n, ct, size, start, stride, buf, count: numOr(a.count, 0) };
+    return { n, ct, size: ct === 5126 || ct === 5125 ? 4 : ct === 5123 || ct === 5122 ? 2 : 1, count: numOr(a.count, 0) };
   };
-  return {
-    json,
-    accessor(i) {
-      const { n, ct, size, start, stride, buf, count, a } = view(i);
-      const d = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-      const norm = a.normalized === true;
-      const out: number[][] = [];
-      for (let k = 0; k < count; k++) {
-        const e: number[] = [];
-        for (let c = 0; c < n; c++) {
-          const o = start + k * stride + c * size;
-          let v = ct === 5126 ? d.getFloat32(o, true) : ct === 5125 ? d.getUint32(o, true) : ct === 5123 ? d.getUint16(o, true) : ct === 5122 ? d.getInt16(o, true) : ct === 5121 ? d.getUint8(o) : d.getInt8(o);
-          if (norm) v = ct === 5123 ? v / 65535 : ct === 5121 ? v / 255 : ct === 5122 ? Math.max(v / 32767, -1) : Math.max(v / 127, -1);
-          e.push(v);
-        }
-        out.push(e);
-      }
-      return out;
-    },
-    accessorBytes(i) {
-      const { n, size, start, stride, buf, count } = view(i);
-      const out = new Uint8Array(count * n * size);
-      for (let k = 0; k < count; k++) out.set(buf.subarray(start + k * stride, start + k * stride + n * size), k * n * size);
-      return out;
+  /** An accessor's bytes, one element after the other: zeros where it has none, and its sparse values in place */
+  const packed = (a: Json): Uint8Array => {
+    const { n, size, count } = shape(a);
+    const width = n * size;
+    const out = new Uint8Array(count * width);
+    if (a.bufferView !== undefined) {
+      const bv = obj(arr(json.bufferViews)[numOr(a.bufferView, -1)]);
+      const buf = buffers[numOr(bv.buffer, 0)] ?? new Uint8Array();
+      const start = numOr(bv.byteOffset, 0) + numOr(a.byteOffset, 0);
+      const stride = numOr(bv.byteStride, width);
+      if (stride === width) out.set(buf.subarray(start, start + count * width));
+      else for (let k = 0; k < count; k++) out.set(buf.subarray(start + k * stride, start + k * stride + width), k * width);
     }
+    const { count: some, indices, values: changed } = obj(a.sparse);
+    if (some === undefined) return out;
+    const bytes = packed({ ...obj(changed), componentType: a.componentType, type: a.type, count: some });
+    values({ ...obj(indices), type: 'SCALAR', count: some }).forEach(([i = 0], k) => out.set(bytes.subarray(k * width, (k + 1) * width), i * width));
+    return out;
   };
+  const values = (a: Json): number[][] => {
+    const { n, ct, size, count } = shape(a);
+    const { buffer, byteLength } = packed(a);
+    const d = new DataView(buffer, 0, byteLength);
+    const norm = a.normalized === true;
+    const out: number[][] = [];
+    for (let k = 0; k < count; k++) {
+      const e: number[] = [];
+      for (let c = 0; c < n; c++) {
+        const o = (k * n + c) * size;
+        let v = ct === 5126 ? d.getFloat32(o, true) : ct === 5125 ? d.getUint32(o, true) : ct === 5123 ? d.getUint16(o, true) : ct === 5122 ? d.getInt16(o, true) : ct === 5121 ? d.getUint8(o) : d.getInt8(o);
+        if (norm) v = ct === 5123 ? v / 65535 : ct === 5121 ? v / 255 : ct === 5122 ? Math.max(v / 32767, -1) : Math.max(v / 127, -1);
+        e.push(v);
+      }
+      out.push(e);
+    }
+    return out;
+  };
+  const named = (i: unknown): Json => obj(arr(json.accessors)[typeof i === 'number' ? i : -1]);
+  return { json, accessor: (i) => values(named(i)), accessorBytes: (i) => packed(named(i)) };
 }
 
 function parse(b: Uint8Array, path: string): unknown {

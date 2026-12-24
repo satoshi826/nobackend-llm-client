@@ -5,6 +5,7 @@ import { evaluatedMesh } from '../modifiers';
 import { cutFace } from '../polyfill';
 import { BpyError, Mesh, numbered, Obj, unsupported } from '../scene';
 import { flushMode, flushSelect, setSelect } from '../select';
+import { openedAt, settleShapes } from '../shapes';
 import { ASSIGN, bool, decimal, int, mathValue, matrix, str, vec3 } from '../values';
 import { checkDepsgraph } from './object';
 import { always, flag, integer, nothing, uv, vector, type Place, type Method, type Prop, type Props, type Struct } from './struct';
@@ -121,12 +122,16 @@ export const bmeshStructs = {
         const me = a[0] ?? kw.mesh;
         if (!(me instanceof Mesh)) throw new BpyError('TypeError', 'to_mesh(mesh): expected a Mesh');
         const { activeColor, renderColor } = me.data;
-        me.data = Object.assign(o.toMesh(), { activeColor, renderColor });
+        const data = Object.assign(o.toMesh(), { activeColor, renderColor });
+        settleShapes(data, me.data.shapes, o.openedAt);
+        me.data = data;
       },
       from_mesh: (o, a, kw) => {
         const me = a[0] ?? kw.mesh;
         if (!(me instanceof Mesh)) throw new BpyError('TypeError', 'from_mesh(mesh): expected a Mesh');
-        o.fromMesh(me.data);
+        const key = bool(kw.use_shape_key ?? false, 'use_shape_key') ? me.data.shapes[int(kw.shape_key_index ?? 0, 'shape_key_index')] : undefined;
+        o.openedAt = key?.name;
+        o.fromMesh(openedAt(me.data, key));
       },
       from_object: (o, a, _kw, p) => {
         const obj = a[0];

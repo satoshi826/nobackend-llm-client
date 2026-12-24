@@ -31,7 +31,7 @@ export function renameBone(blend: Blend, a: Armature, bone: Bone, name: string):
   for (const rig of usersOf(blend, a)) {
     for (const c of curvesOf(rig)) {
       const { bone: of, prop } = partsOf(c.path);
-      if (of === old) c.path = bonePath(free, prop);
+      if (of === old) c.path = `${bonePath(free)}.${prop}`;
     }
     for (const o of blend.objects) {
       if (o.parent === rig && o.parentBone === old) o.parentBone = free;

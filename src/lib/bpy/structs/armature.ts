@@ -5,6 +5,7 @@ import { add, at, f32, f32v, identity, invert, mul, normalize, scale, sub, trans
 import { placeAt } from '../placed';
 import { Armature, BpyError, cut, numbered, type Obj } from '../scene';
 import { ASSIGN, bool, matrix, num, pyType, refOf, sequence, str, vec3 } from '../values';
+import { bonePath } from '../animation';
 import { deleteKeys, insertKeys } from './animation';
 import { choice, datablock, fixed, flag, float, matrixProp, objects, ofItem, onlyAs, placed, shown, type List, type Place, type Prop, type Props, type Struct } from './struct';
 
@@ -218,8 +219,8 @@ export const armatureStructs = {
       select: fixed(false, bool)
     },
     methods: {
-      keyframe_insert: (o, a, kw, p) => insertKeys(p, o, a, kw, posed(o, p).name),
-      keyframe_delete: (o, a, kw, p) => deleteKeys(p, o, a, kw, posed(o, p).name)
+      keyframe_insert: (o, a, kw, p) => insertKeys(p, o, a, kw, bonePath(posed(o, p).name)),
+      keyframe_delete: (o, a, kw, p) => deleteKeys(p, o, a, kw, bonePath(posed(o, p).name))
     }
   } satisfies Struct<Obj>
 };

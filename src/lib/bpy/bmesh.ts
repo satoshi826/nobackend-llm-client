@@ -129,8 +129,10 @@ export class BMesh {
   readonly edges = new Pool<BMEdge>();
   readonly faces = new Pool<BMFace>();
   uvLayers: string[] = [];
-  /** The color attributes and vertex groups; their values go with the corners, beside the UVs */
-  carried: Carried = { colors: [], groups: [] };
+  /** The color attributes, vertex groups and shape keys; their values go with the corners, beside the UVs */
+  carried: Carried = { colors: [], groups: [], shapes: [] };
+  /** The shape key its vertices are at, when that is not the first */
+  openedAt: string | undefined;
   freed = false;
   /** The sequences whose index table is current (ensure_lookup_table) */
   lookup = new Set<string>();
@@ -333,7 +335,7 @@ export class BMesh {
       m.materialIndex.push(f.materialIndex);
       for (const l of m.uvLayers) l.uv.push(...(f.uv.get(l.name) ?? Array.from({ length: f.verts.length * 2 }, () => 0)));
     }
-    if (this.carried.colors.length || this.carried.groups.length) restoreCarried(m, this.carried);
+    if (this.carried.colors.length || this.carried.groups.length || this.carried.shapes.length) restoreCarried(m, this.carried);
     return m;
   }
 
@@ -347,9 +349,10 @@ export class BMesh {
       v.skin = m.skin?.[i] && copySkin(m.skin[i]);
     });
     for (const l of m.uvLayers) if (!this.uvLayers.includes(l.name)) this.uvLayers.push(l.name);
-    const { colors, groups } = this.carried;
+    const { colors, groups, shapes } = this.carried;
     for (const { name, type, domain } of m.colors) if (!colors.some((c) => c.name === name)) colors.push({ name, type, domain });
     for (const { id, name } of m.groups) if (!groups.some((g) => g.name === name)) groups.push({ id: groups.some((g) => g.id === id) ? Math.max(...groups.map((g) => g.id)) + 1 : id, name });
+    for (const { co: _co, ...k } of m.shapes) if (!shapes.some((x) => x.name === k.name)) shapes.push(k);
     const layers = [...m.uvLayers, ...carriedLayers(m)];
     for (let e = 0; e < m.edges.length / 2; e++) {
       const a = vs[at(m.edges, e * 2)];

@@ -17,6 +17,8 @@ export function range(data: number[], n: number): { min: number[]; max: number[]
   return { min, max };
 }
 
+const componentType = (data: Numbers): number => (data instanceof Float32Array ? 5126 : data instanceof Uint32Array ? 5125 : data instanceof Uint16Array ? 5123 : 5121);
+
 export class Writer {
   private chunks: Uint8Array[] = [];
   private length = 0;
@@ -34,8 +36,7 @@ export class Writer {
   }
 
   private accessor(data: Numbers, type: Type, target?: number, more?: Json): number {
-    const componentType = data instanceof Float32Array ? 5126 : data instanceof Uint32Array ? 5125 : data instanceof Uint16Array ? 5123 : 5121;
-    this.accessors.push({ bufferView: this.bytes(data, target), componentType, count: data.length / SIZE[type], type, ...more });
+    this.accessors.push({ bufferView: this.bytes(data, target), componentType: componentType(data), count: data.length / SIZE[type], type, ...more });
     return this.accessors.length - 1;
   }
 
@@ -48,6 +49,23 @@ export class Writer {
   /** An attribute of the vertices */
   vertices(data: Numbers, type: Type, more?: Json): number {
     return this.accessor(data, type, 34962, more);
+  }
+
+  /**
+   * What a morph target adds to each vertex: with sparse only for the vertices it changes, where that is smaller. An
+   * accessor with no values is of zeros
+   */
+  changes(data: number[], sparse: boolean, more?: Json): number {
+    const values = new Float32Array(data);
+    const count = values.length / 3;
+    const moved = Array.from({ length: count }, (_, v) => v).filter((v) => values[v * 3] || values[v * 3 + 1] || values[v * 3 + 2]);
+    const index = count <= 256 ? new Uint8Array(moved) : count <= 65536 ? new Uint16Array(moved) : new Uint32Array(moved);
+    if (!sparse || moved.length * 12 + index.byteLength >= values.byteLength) return this.vertices(values, 'VEC3', more);
+    this.accessors.push({
+      componentType: 5126, count, type: 'VEC3', ...more,
+      ...(moved.length && { sparse: { count: moved.length, indices: { bufferView: this.bytes(index), componentType: componentType(index) }, values: { bufferView: this.bytes(new Float32Array(moved.flatMap((v) => data.slice(v * 3, v * 3 + 3)))) } } })
+    });
+    return this.accessors.length - 1;
   }
 
   indices(data: (Uint16Array | Uint32Array)): number {

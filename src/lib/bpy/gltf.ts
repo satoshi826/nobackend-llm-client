@@ -9,12 +9,13 @@ import { animationsJson, DEFAULT_ANIMATION, type AnimationOptions, type Trs } fr
 import { glb, range, Writer } from './gltf-buffer';
 import { materialJson, namesUvs, Textures, usedColors } from './gltf-material';
 import { DEFAULT_SKIN, influences, Rig, rigOf, TO_GLTF, type SkinOptions } from './gltf-skin';
-import { arr, type Json } from './gltfread';
-import { at, decompose, det3, f32, identity, invert, mul, normalizeQuat, quatToMat, type Mat4, type Quat, type Vec3 } from './math';
+import { arr, numOr, obj, type Json } from './gltfread';
+import { at, decompose, det3, f32, identity, invert, mul, normalizeQuat, quatToMat, sub, type Mat4, type Quat, type Vec3 } from './math';
 import type { MeshData } from './mesh';
 import { evaluatedMesh, materialSlots } from './modifiers';
 import { triangulate } from './polyfill';
 import { Armature, Camera, Curve, ID, Light, Mesh, type Blend, type Material, type Obj } from './scene';
+import { openedAt, type ShapeKey } from './shapes';
 import { plain, toBase64 } from './values';
 
 export interface ExportOptions {
@@ -35,6 +36,11 @@ export interface ExportOptions {
   /** The nodes stand as at the current frame, not at frame 0 */
   currentFrame: boolean;
   skin: SkinOptions;
+  /**
+   * Shape keys as morph targets, with their normals, and their data only for the vertices that move. Whole: what a key
+   * does with its vertex group and the key it is told from, which Blender's exporter leaves out
+   */
+  morph: { on: boolean; normals: boolean; sparse: boolean; whole: boolean };
   /** Which color attributes go out: first the material's, the active or a named one; then all; bare: also without a material */
   colors: { mode: 'MATERIAL' | 'ACTIVE' | 'NAME' | 'NONE'; name: string; all: boolean; bare: boolean };
 }
@@ -65,6 +71,7 @@ export const DEFAULT_EXPORT: ExportOptions = {
   animation: DEFAULT_ANIMATION,
   currentFrame: false,
   skin: DEFAULT_SKIN,
+  morph: { on: true, normals: true, sparse: true, whole: false },
   colors: { mode: 'MATERIAL', name: 'Color', all: true, bare: true }
 };
 
@@ -110,6 +117,8 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
   const materialIndex = new Map<string, number>();
   const textures = new Textures((file) => w.bytes(file), used);
   const meshCache = new Map<string, number>();
+  /** The ids of the shape keys a mesh of the file has as morph targets, by its index */
+  const morphs = new Map<number, number[]>();
   const axes = opt.yUp ? TO_GLTF : identity();
   const rigs = new Map(objects.flatMap((o): [Obj, Rig][] => (o.data instanceof Armature ? [[o, new Rig(o, o.data, opt.skin.deforming)]] : [])));
   const skinned = new Map(opt.skin.on ? objects.flatMap((o): [Obj, Rig][] => [rigOf(o, rigs)].flatMap((rig) => (rig ? [[o, rig]] : []))) : []);
@@ -150,20 +159,30 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
     const key = `${blend.meshes.indexOf(me)}|${own.map((s) => (s ? blend.materials.indexOf(s) : -1)).join(',')}|${mods || rig ? blend.objects.indexOf(o) : ''}`;
     const have = meshCache.get(key);
     if (have !== undefined) return have;
-    let data = mods ? evaluate(o, me, !opt.skin.on) : me.data;
+    const data = mods || (opt.morph.whole && me.data.shapes.length) ? evaluate(o, me, !opt.skin.on) : me.data;
     const slots = materialSlots(o, data);
-    if (rig) {
-      // A skin moves its vertices from where they stand in the world
+    /** The mesh at one of its shape keys. A skin moves its vertices from where they stand in the world */
+    const placed = (key?: ShapeKey): MeshData => {
+      const at = openedAt(data, key);
+      if (!rig) return at;
+      const out = at.copy();
       const world = o.matrixWorld;
-      data = data.copy();
-      if (opt.normals) data.customNormals = data.cornerNormals().flat();
-      data.transform(world);
-      if (det3(world) < 0) data.flipFaces();
-    }
-    const prims = primitives(data, slots, opt, w, material, rig && influences(data, rig, opt.skin.most));
+      if (opt.normals) out.customNormals = out.cornerNormals().flat();
+      out.transform(world);
+      if (det3(world) < 0) out.flipFaces();
+      return out;
+    };
+    const [first, ...others] = opt.morph.on ? data.shapes : [];
+    const keys = others.filter((k) => !k.mute);
+    const prims = primitives(placed(first), slots, opt, w, material, rig && influences(data, rig, opt.skin.most), keys.map(placed));
     if (!prims.length) return undefined;
     const json: Json = { name: me.name, primitives: prims };
     addExtras(json, me, opt);
+    if (keys.length) {
+      json.weights = keys.map((k) => k.value);
+      json.extras = { ...obj(json.extras), targetNames: keys.map((k) => k.name) };
+      morphs.set(meshes.length, keys.map((k) => k.id));
+    }
     meshes.push(json);
     meshCache.set(key, meshes.length - 1);
     return meshes.length - 1;
@@ -197,9 +216,9 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
   };
 
   // Blender reads the nodes' places at frame 0, and leaves the objects as they are at the current frame
-  const animated = blend.objects.some((o) => curvesOf(o).length);
+  const animated = blend.animated.some((o) => curvesOf(o).length);
   const now = blend.scene.frameCurrent + blend.scene.subframe;
-  if (animated) animator(blend.objects)(opt.currentFrame ? now : 0);
+  if (animated) animator(blend.animated)(opt.currentFrame ? now : 0);
 
   const nodeOf = new Map<Obj | Bone, number>();
   /** A node with its place, whose children come before it */
@@ -289,9 +308,14 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
     trs: (o, bone) => trs(o, bone, (parent) => parent.matrixWorld),
     joints: (o) => rigs.get(o)?.bones ?? [],
     moves,
+    weights: (o) => {
+      const { data } = o;
+      const ids = morphs.get(numOr(nodes[nodeOf.get(o) ?? -1]?.mesh, -1));
+      return data instanceof Mesh && ids ? () => ids.map((id) => data.data.shapes.find((k) => k.id === id)?.value ?? 0) : undefined;
+    },
     store: (v, type) => w.samples(v, type)
   }) : [];
-  if (animated) animator(blend.objects)(now);
+  if (animated) animator(blend.animated)(now);
 
   const scene: Json = { name: blend.scene.name, nodes: roots };
   addExtras(scene, blend.scene, opt);
@@ -323,11 +347,14 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
 
 const byName = (a: Obj, b: Obj) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 
-/** The mesh's primitives, one per material slot used, its corners shared where position, normal and UVs agree */
-function primitives(me: MeshData, slots: (Material | null)[], opt: ExportOptions, w: Writer, material: (m: Material, uvs: string[]) => number, skin: { joint: number; weight: number }[][] = []): Json[] {
+/** The mesh's primitives, one per material slot used, its corners shared where position, normal and UVs agree. Targets: the same mesh with its vertices where its shape keys have them */
+function primitives(me: MeshData, slots: (Material | null)[], opt: ExportOptions, w: Writer, material: (m: Material, uvs: string[]) => number, skin: { joint: number; weight: number }[][] = [], targets: MeshData[] = []): Json[] {
   if (!me.faceCount) return [];
   const normals = opt.normals ? me.cornerNormals() : [];
   const uvLayers = opt.texcoords ? me.uvLayers : [];
+  // What each target adds to a vertex and to the normal of a corner
+  const moves = targets.map(({ co }) => co.map((x, i) => x - at(me.co, i)));
+  const turns = opt.normals && opt.morph.normals ? targets.map((t) => t.cornerNormals().map((n, l): Vec3 => sub(n, normals[l] ?? n))) : [];
   const groups = new Map<number, number[]>();
   for (let f = 0; f < me.faceCount; f++) {
     // A face's material index past the last slot takes the last one, as Blender draws it
@@ -336,13 +363,14 @@ function primitives(me: MeshData, slots: (Material | null)[], opt: ExportOptions
     if (g) g.push(f);
     else groups.set(mi, [f]);
   }
-  // Each vertex's position as written, and the first vertex that has the same one
+  // Each vertex's position as written, and the first vertex that has the same one: with targets each is its own, as they may part
   const places: Vec3[] = [];
   const firstAt = new Map<string, number>();
   const same = Array.from({ length: me.vertCount }, (_, v) => {
     const [x, y, z] = swizzle(me.vert(v), opt.yUp);
     // Adding 0 makes −0 the 0 it equals
     places.push([f32(x) + 0, f32(y) + 0, f32(z) + 0]);
+    if (targets.length) return v;
     const key = places[v]?.join() ?? '';
     const first = firstAt.get(key) ?? v;
     firstAt.set(key, first);
@@ -351,6 +379,8 @@ function primitives(me: MeshData, slots: (Material | null)[], opt: ExportOptions
   const out: Json[] = [];
   for (const [mi, faces] of [...groups].sort((a, b) => a[0] - b[0])) {
     const pos: number[] = [];
+    const from: number[] = [];
+    const turned: number[][] = turns.map(() => []);
     const nrm: number[] = [];
     const uvs: number[][] = uvLayers.map(() => []);
     const index: number[] = [];
@@ -364,7 +394,7 @@ function primitives(me: MeshData, slots: (Material | null)[], opt: ExportOptions
     const width = skin[0]?.length ?? 0;
     const joints: number[][] = Array.from({ length: width / 4 }, () => []);
     const weights: number[][] = joints.map(() => []);
-    const row = new Float32Array((opt.normals ? 3 : 0) + uvLayers.length * 2 + shown.list.length * 4 + width * 2);
+    const row = new Float32Array((opt.normals ? 3 : 0) + uvLayers.length * 2 + shown.list.length * 4 + width * 2 + turns.length * 3);
     for (const f of faces) for (const l of triangulate(me, f)) {
       const v = at(me.loopVert, l);
       const place = at(same, v);
@@ -381,6 +411,7 @@ function primitives(me: MeshData, slots: (Material | null)[], opt: ExportOptions
         row[i++] = x.joint;
         row[i++] = x.weight;
       }
+      for (const t of turns) for (const x of swizzle(t[l] ?? [0, 0, 0], opt.yUp)) row[i++] = x + 0;
       let here = keptAt.get(place);
       if (!here) keptAt.set(place, (here = []));
       let k = here.find((x) => kept[x]?.every((value, c) => value === row[c]));
@@ -389,6 +420,7 @@ function primitives(me: MeshData, slots: (Material | null)[], opt: ExportOptions
         here.push(k);
         kept.push(row.slice());
         pos.push(p[0], p[1], p[2]);
+        from.push(v);
         if (n) nrm.push(at(row, 0), at(row, 1), at(row, 2));
         let c = n ? 3 : 0;
         for (const u of uvs) u.push(at(row, c++), at(row, c++));
@@ -397,6 +429,7 @@ function primitives(me: MeshData, slots: (Material | null)[], opt: ExportOptions
           joints[j >> 2]?.push(at(row, c++));
           weights[j >> 2]?.push(at(row, c++));
         }
+        for (const x of turned) x.push(at(row, c++), at(row, c++), at(row, c++));
       }
       index.push(k);
     }
@@ -412,6 +445,11 @@ function primitives(me: MeshData, slots: (Material | null)[], opt: ExportOptions
     joints.forEach((x, i) => (attributes[`JOINTS_${i}`] = w.vertices(x.some((k) => k > 255) ? new Uint16Array(x) : new Uint8Array(x), 'VEC4')));
     weights.forEach((x, i) => (attributes[`WEIGHTS_${i}`] = w.vertices(new Float32Array(x), 'VEC4')));
     const prim: Json = { attributes, indices: w.indices(pos.length / 3 < 65536 ? new Uint16Array(index) : new Uint32Array(index)) };
+    if (targets.length) prim.targets = moves.map((move, t) => {
+      const moved = from.flatMap((v) => swizzle([at(move, v * 3), at(move, v * 3 + 1), at(move, v * 3 + 2)], opt.yUp).map((x) => f32(x) + 0));
+      const turn = turned[t];
+      return { POSITION: w.changes(moved, opt.morph.sparse, range(moved, 3)), ...(turn && { NORMAL: w.changes(turn, opt.morph.sparse) }) };
+    });
     if (m) prim.material = material(m, me.uvLayers.map((l) => l.name));
     out.push(prim);
   }

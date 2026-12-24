@@ -1,10 +1,11 @@
-// Animation of objects and of the bones they pose: keys on F-curves, held by an Action's slot, and the values they give at a frame. Blender's keys
+// Animation of objects, of the bones they pose and of the shape keys of meshes: keys on F-curves, held by an Action's slot, and the values they give at a frame. Blender's keys
 // have automatic handles, which make each piece between two keys a cubic with a slope at each end
 import { poseOf } from './bones';
 import { at, f32 } from './math';
 import type { Placed } from './placed';
-import { Armature, BpyError, unsupported, type Action, type ActionSlot, type Blend, type FCurve, type Interpolation, type Key, type Obj } from './scene';
+import { Armature, BpyError, Mesh, Obj, unsupported, type Action, type ActionSlot, type Animated, type Blend, type FCurve, type Interpolation, type Key } from './scene';
 import { blenderHas } from './rna';
+import type { ShapeKey } from './shapes';
 
 /** A property that takes keys, as numbers */
 interface Keyed<T> {
@@ -25,14 +26,17 @@ const KEYED: Record<string, Keyed<Obj> | undefined> = {
   hide_viewport: { get: (o) => [Number(o.hideViewport)], set: (o, _i, v) => (o.hideViewport = v >= 0.5) },
   hide_render: { get: (o) => [Number(o.hideRender)], set: (o, _i, v) => (o.hideRender = v >= 0.5) }
 };
+const SHAPE: Record<string, Keyed<ShapeKey> | undefined> = { value: { get: (o) => [o.value], set: (o, _i, v) => (o.value = Math.min(o.sliderMax, Math.max(o.sliderMin, v))) } };
 const NOT_ANIMATABLE = new Set(['name', 'name_full', 'type', 'data', 'parent', 'children', 'dimensions', 'matrix_world', 'matrix_basis', 'matrix_local', 'matrix_parent_inverse', 'active_material', 'animation_data', 'users', 'mode']);
 
-/** The path of a bone's property from the object that poses it */
-export const bonePath = (bone: string, prop: string): string => `pose.bones["${bone.replace(/["\\]/g, '\\$&')}"].${prop}`;
-/** The property a path ends in, and the bone whose it is, when it is one's */
-export function partsOf(path: string): { bone?: string; prop: string } {
-  const [, bone, prop = path] = /^pose\.bones\["((?:[^"\\]|\\.)*)"\]\.(.+)$/.exec(path) ?? [];
-  return { bone: bone?.replace(/\\(.)/g, '$1'), prop };
+const quoted = (name: string): string => `"${name.replace(/["\\]/g, '\\$&')}"`;
+/** The path of a bone from the object that poses it, and of a shape key from the keys of its mesh */
+export const bonePath = (name: string): string => `pose.bones[${quoted(name)}]`;
+export const shapePath = (name: string): string => `key_blocks[${quoted(name)}]`;
+/** The property a path ends in, and the bone or the shape key whose it is, when it is one's */
+export function partsOf(path: string): { bone?: string; shape?: string; prop: string } {
+  const [, of, name, prop = path] = /^(pose\.bones|key_blocks)\["((?:[^"\\]|\\.)*)"\]\.(.+)$/.exec(path) ?? [];
+  return { [of === 'key_blocks' ? 'shape' : 'bone']: name?.replace(/\\(.)/g, '$1'), prop };
 }
 
 /** A keyed property of one object */
@@ -40,32 +44,39 @@ interface Held {
   get(): number[];
   set(i: number, v: number): void;
 }
-/** What a path names on an object: nothing where it has not such a bone */
-function held(o: Obj, path: string): Held | undefined {
+/** What a path names: nothing where there is not such a bone or shape key */
+function held(o: Animated, path: string): Held | undefined {
   const of = <T>(x: T, prop: Keyed<T> | undefined): Held | undefined => prop && { get: () => prop.get(x), set: (i, v) => prop.set(x, i, v) };
-  const { bone, prop } = partsOf(path);
+  const { bone, shape, prop } = partsOf(path);
+  if (o instanceof Mesh) {
+    const key = o.data.shapes.find((k) => k.name === shape);
+    return key && of(key, SHAPE[prop]);
+  }
+  if (shape !== undefined) return undefined;
   if (bone === undefined) return of(o, KEYED[prop]);
   const b = o.data instanceof Armature ? o.data.bones.find((x) => x.name === bone) : undefined;
   return b && of(poseOf(o.pose, b.id), PLACE[prop]);
 }
 
-/** Fails for a path that names nothing that takes keys. A property of a bone may be named beside it (within) */
-export function checkPath(path: string, fn: string, within?: string): void {
-  const { bone = within, prop } = partsOf(path);
-  const known = bone === undefined ? KEYED : PLACE;
+/** Fails for a path that names nothing that takes keys, on an object or, with shapes, on the shape keys of a mesh. A property may be named beside the bone or key whose it is (within) */
+export function checkPath(path: string, fn: string, shapes: boolean, within?: string): void {
+  const { bone, shape, prop } = partsOf(within === undefined ? path : `${within}.${path}`);
+  if (/^(data|shape_keys)\./.test(prop)) throw new BpyError('ValueError', `${fn} path spans ID blocks`);
+  const known = shapes ? (shape === undefined ? {} : SHAPE) : bone === undefined ? KEYED : PLACE;
+  const type = shapes ? (shape === undefined ? 'Key' : 'ShapeKey') : bone === undefined ? 'Object' : 'PoseBone';
   if (!known[prop]) {
     const [, base = ''] = /^(\w+)(?:\.\w+|\[\d+\])$/.exec(prop) ?? [];
     if (known[base]) throw new BpyError('ValueError', `${fn} path includes index, must be a separate argument`);
     if (NOT_ANIMATABLE.has(prop)) throw new BpyError('TypeError', `${fn} property "${path}" not animatable`);
-    if (blenderHas(bone === undefined ? 'Object' : 'PoseBone', /^\w*/.exec(prop)?.[0] ?? '')) throw unsupported(`Keying ${path}`, `Key ${Object.keys(known).join(', ')}.`);
+    if (blenderHas(type, /^\w*/.exec(prop)?.[0] ?? '')) throw unsupported(`Keying ${path}`, shapes ? "Key the value of a shape key: shape_keys.key_blocks[name].keyframe_insert('value', frame=…)." : `Key ${Object.keys(known).join(', ')}.`);
     throw new BpyError('TypeError', `${fn} property "${path}" not found`);
   }
 }
 
-/** What a path names on an object, or on a bone it poses (within): its whole path, its numbers, and which of them index asks for, all when it is -1 */
-export function keyedPath(o: Obj, path: string, index: number, fn: string, within?: string): { path: string; values: number[]; items: number[] } {
-  checkPath(path, fn, within);
-  const whole = within === undefined ? path : bonePath(within, path);
+/** What a path names, on the thing itself or on a bone or shape key of it (within): its whole path, its numbers, and which of them index asks for, all when it is -1 */
+export function keyedPath(o: Animated, path: string, index: number, fn: string, within?: string): { path: string; values: number[]; items: number[] } {
+  checkPath(path, fn, o instanceof Mesh, within);
+  const whole = within === undefined ? path : `${within}.${path}`;
   const values = held(o, whole)?.get();
   if (!values) throw new BpyError('TypeError', `${fn} property "${path}" not found`);
   const n = values.length;
@@ -73,20 +84,24 @@ export function keyedPath(o: Obj, path: string, index: number, fn: string, withi
   return { path: whole, values, items: index < 0 || n === 1 ? values.map((_, i) => i) : [index] };
 }
 
-/** The slot an object's animation runs from */
-export const slotOf = (o: Obj): ActionSlot | undefined => o.animation?.action?.slots.find((s) => s.handle === o.animation?.slot);
-export const curvesOf = (o: Obj): FCurve[] => slotOf(o)?.curves ?? [];
+/** The slot the animation runs from */
+export const slotOf = (o: Animated): ActionSlot | undefined => o.animation?.action?.slots.find((s) => s.handle === o.animation?.slot);
+export const curvesOf = (o: Animated): FCurve[] => slotOf(o)?.curves ?? [];
 
-/** Gives an object an action: it runs the slot it ran before, or the one of its name, as in Blender */
-export function assignAction(o: Obj, action: Action | null): void {
-  const { last = o.name } = o.animation ?? {};
-  o.animation = { action, slot: action?.slots.find((s) => s.name === last)?.handle ?? 0, last };
+/** Whether a slot is for things of this kind */
+export const suits = (slot: ActionSlot, o: Animated): boolean => !!slot.shapes === o instanceof Mesh;
+const slotName = (o: Animated): string => (o instanceof Mesh ? o.keyName : o.name);
+
+/** Gives something an action: it runs the slot it ran before, or the one of its name, as in Blender */
+export function assignAction(o: Animated, action: Action | null): void {
+  const { last = slotName(o) } = o.animation ?? {};
+  o.animation = { action, slot: action?.slots.find((s) => s.name === last && suits(s, o))?.handle ?? 0, last };
 }
 
-export function newSlot(action: Action, name: string): ActionSlot {
+export function newSlot(action: Action, name: string, shapes = false): ActionSlot {
   let n = name;
-  for (let i = 1; action.slots.some((s) => s.name === n); i++) n = `${name}.${String(i).padStart(3, '0')}`;
-  const slot: ActionSlot = { handle: Math.max(0, ...action.slots.map((s) => s.handle)) + 1, name: n, curves: null };
+  for (let i = 1; action.slots.some((s) => s.name === n && !!s.shapes === shapes); i++) n = `${name}.${String(i).padStart(3, '0')}`;
+  const slot: ActionSlot = { handle: Math.max(0, ...action.slots.map((s) => s.handle)) + 1, name: n, ...(shapes && { shapes }), curves: null };
   action.slots.push(slot);
   return slot;
 }
@@ -98,11 +113,14 @@ export function bagOf(action: Action, slot: ActionSlot): FCurve[] {
   return (slot.curves ??= []);
 }
 
-/** The curves an object's keys go to: its action and its slot are made with the first key */
-export function ensureCurves(blend: Blend, o: Obj): FCurve[] {
-  const action = o.animation?.action ?? blend.newAction(`${o.name}Action`);
+/** The curves the keys go to: the action and its slot are made with the first key. An object and the shape keys of its mesh share one, when no other object has the mesh */
+export function ensureCurves(blend: Blend, o: Animated): FCurve[] {
+  const mesh = o instanceof Mesh ? o : o.data;
+  const users = blend.objects.filter((x) => x.data === mesh);
+  const other = users.length === 1 && mesh instanceof Mesh ? (o === mesh ? users[0] : mesh) : undefined;
+  const action = o.animation?.action ?? other?.animation?.action ?? blend.newAction(`${o.name}Action`);
   if (o.animation?.action !== action) assignAction(o, action);
-  const slot = slotOf(o) ?? newSlot(action, o.name);
+  const slot = slotOf(o) ?? newSlot(action, slotName(o), o instanceof Mesh);
   o.animation = { action, slot: slot.handle, last: slot.name };
   return bagOf(action, slot);
 }
@@ -204,22 +222,25 @@ function keysSampler(curve: FCurve): (frame: number) => number {
   };
 }
 
-/** What sets every animated object to a frame */
-export function animator(objects: Obj[]): (frame: number) => void {
+/** What sets everything animated to a frame */
+export function animator(objects: Animated[]): (frame: number) => void {
   const runs = objects.flatMap((o) => curvesOf(o).filter((c) => c.keys.length).map((c) => ({ i: c.index, of: held(o, c.path), value: sampler(c) })));
   return (frame) => {
     for (const { i, of, value } of runs) of?.set(i, f32(value(frame)));
   };
 }
 
-/** Keeps what the animated objects hold now, and gives what puts it back */
-export function keepValues(objects: Obj[]): () => void {
-  const animated = objects.filter((o) => curvesOf(o).length);
+/** Keeps what everything animated holds now, and gives what puts it back */
+export function keepValues(all: Animated[]): () => void {
+  const moved = all.filter((o) => curvesOf(o).length);
+  const animated = moved.filter((o) => o instanceof Obj);
+  const values = moved.flatMap((o) => (o instanceof Mesh ? o.data.shapes : [])).map((key) => ({ key, value: key.value }));
   const kept = animated.flatMap((o) => Object.values(KEYED).map((p) => ({ o, p, v: [...(p?.get(o) ?? [])] })));
   const poses = animated.map((o) => ({ o, pose: structuredClone(o.pose) }));
   return () => {
     for (const { o, p, v } of kept) v.forEach((x, i) => p?.set(o, i, x));
     for (const { o, pose } of poses) o.pose = pose;
+    for (const { key, value } of values) key.value = value;
   };
 }
 

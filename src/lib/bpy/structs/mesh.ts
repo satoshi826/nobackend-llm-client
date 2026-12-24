@@ -1,13 +1,16 @@
 // Meshes: their elements, UV maps, color attributes and vertex groups
 import type { Session } from '../api';
+import { curvesOf, partsOf, shapePath } from '../animation';
 import { keptColor, newColors, toSrgb } from '../colors';
 import { at, f32, polygonArea, polygonCenter, polygonNormal, type Vec3 } from '../math';
 import { MeshData, type VertexGroup } from '../mesh';
 import { missing } from '../rna';
-import { BpyError, cut, Material, numbered, unsupported, type Mesh } from '../scene';
-import { ASSIGN, bool, decimal, enumOf, floats, int, mathValue, matrix, num, pyType, str, vec3 } from '../values';
+import { BpyError, copyInto, cut, Material, numbered, unsupported, type Mesh } from '../scene';
+import type { ShapeKey } from '../shapes';
+import { ASSIGN, bool, decimal, enumOf, floats, int, mathValue, matrix, num, pyType, refOf, str, vec3 } from '../values';
+import { deleteKeys, insertKeys } from './animation';
 import { materials } from './material';
-import { always, datablock, fixed, flag, float, index, itemOf, nothing, objects, ofItem, onlyAs, places, uv, type List, type Place, type Prop, type Struct } from './struct';
+import { always, datablock, fixed, flag, float, index, itemOf, nothing, objects, ofItem, onlyAs, places, text, uv, type List, type Place, type Prop, type Struct } from './struct';
 
 /** A name for a new UV map or color attribute: one is an attribute of the mesh as the other is */
 const attributeName = (data: MeshData, name: string): string => numbered(name || 'Attribute', (n) => [...data.colors, ...data.uvLayers].some((c) => c.name === n));
@@ -71,6 +74,39 @@ export const groupAt = (o: Mesh, id: number): VertexGroup => {
   const group = o.data.groups.find((g) => g.id === id);
   if (!group) throw new BpyError('ReferenceError', 'StructRNA of type VertexGroup has been removed');
   return group;
+};
+
+/** A shape key as its reference names it: by its id in the mesh */
+export const shapeAt = (o: Mesh, id: number): ShapeKey => {
+  const key = o.data.shapes.find((k) => k.id === id);
+  if (!key) throw new BpyError('ReferenceError', 'StructRNA of type ShapeKey has been removed');
+  return key;
+};
+const shapeProp = (prop: Prop<ShapeKey>): Prop<Mesh> => ofItem((o, p) => shapeAt(o, p.i), prop);
+/** A number of a shape key that its value stays between */
+const slider = (key: 'sliderMin' | 'sliderMax'): Prop<Mesh> =>
+  shapeProp({
+    get: (k) => k[key],
+    set: (k, v, p) => {
+      const x = Math.min(10, Math.max(-10, num(v, p.what)));
+      k[key] = f32(key === 'sliderMin' ? Math.min(x, k.sliderMax - 0.001) : Math.max(x, k.sliderMin + 0.001));
+      k.value = Math.min(k.sliderMax, Math.max(k.sliderMin, k.value));
+    }
+  });
+const shapePoints = (o: Mesh, p: Place): List => {
+  const key = shapeAt(o, p.i);
+  const places = (a: unknown): number[] => {
+    if (a !== 'co') throw missing('ShapeKeyPoint', String(a));
+    return key.co;
+  };
+  return {
+    size: key.co.length / 3,
+    item: (i) => p.s.ref(o, 'ShapeKeyPoint', i, key.id),
+    ops: {
+      foreach_get: (a) => places(a[0]),
+      foreach_set: (a) => (key.co = floats(a[1], places(a[0]).length, 'foreach_set(attr, seq)'))
+    }
+  };
 };
 
 /** How much a vertex belongs to a group, as Blender keeps it */
@@ -205,6 +241,7 @@ export const meshStructs = {
   Mesh: datablock<Mesh>((b, name) => b.newMesh(name), {
     props: {
       is_editmode: always(false),
+      shape_keys: { get: (o, p) => (o.data.shapes.length ? p.s.ref(o, 'Key') : null) },
       has_custom_normals: { get: (o) => o.data.customNormals.length > 0 },
       remesh_voxel_size: ofItem((o: Mesh) => o.remesh, float('size', 0)),
       use_remesh_preserve_volume: ofItem((o: Mesh) => o.remesh, flag('volume')),
@@ -222,7 +259,12 @@ export const meshStructs = {
         if (bool(a[0] ?? kw.calc_edges ?? false, 'calc_edges')) o.data.calcEdges();
       },
       validate: (o) => validate(o.data),
-      transform: (o, a, kw) => o.data.transform(matrix(a[0] ?? kw.matrix, 'matrix')),
+      copy: (o, _a, _kw, p) => {
+        const me = copyInto(o, p.s.blend.newMesh(o.name));
+        p.s.blend.nameKeys(me);
+        return p.s.id(me);
+      },
+      transform: (o, a, kw) => o.data.transform(matrix(a[0] ?? kw.matrix, 'matrix'), bool(a[1] ?? kw.shape_keys ?? false, 'shape_keys')),
       shade_smooth: (o) => {
         o.data.sharpFace = o.data.sharpFace.map(() => false);
       },
@@ -334,6 +376,80 @@ export const meshStructs = {
         })
     }
   }),
+
+  Key: {
+    props: {
+      name: { get: (o) => o.keyName, set: (o, v, p) => p.s.blend.nameKeys(o, cut(str(v, p.what), 255)) },
+      user: { get: (o, p) => p.s.id(o) },
+      users: always(1),
+      id_type: always('KEY'),
+      reference_key: { get: (o, p) => p.s.ref(o, 'ShapeKey', o.data.shapes[0]?.id) },
+      use_relative: onlyAs('shape_keys.use_relative', true, 'Leave it on, and key the value of each shape key.'),
+      animation_data: { get: (o, p) => (o.animation ? p.s.ref(o, 'AnimData') : null) }
+    },
+    methods: {
+      animation_data_create: (o, _a, _kw, p) => {
+        o.animation ??= { action: null, slot: 0 };
+        return p.s.ref(o, 'AnimData');
+      },
+      animation_data_clear: (o) => {
+        o.animation = null;
+      },
+      keyframe_insert: (o, a, kw, p) => insertKeys(p, o, a, kw),
+      keyframe_delete: (o, a, kw, p) => deleteKeys(p, o, a, kw)
+    },
+    lists: { key_blocks: (o, p) => objects(o.data.shapes, (k) => p.s.ref(o, 'ShapeKey', k.id), (k) => k.name, {}) }
+  } satisfies Struct<Mesh>,
+
+  ShapeKey: {
+    props: {
+      name: {
+        get: (o, p) => shapeAt(o, p.i).name,
+        set: (o, v, p) => {
+          const key = shapeAt(o, p.i);
+          const was = key.name;
+          key.name = numbered(cut(str(v, p.what), 63), (n) => o.data.shapes.some((k) => k !== key && k.name === n));
+          for (const c of curvesOf(o)) {
+            const { shape, prop } = partsOf(c.path);
+            if (shape === was) c.path = `${shapePath(key.name)}.${prop}`;
+          }
+        }
+      },
+      value: shapeProp({ get: (k) => k.value, set: (k, v, p) => (k.value = f32(Math.min(k.sliderMax, Math.max(k.sliderMin, num(v, p.what))))) }),
+      slider_min: slider('sliderMin'),
+      slider_max: slider('sliderMax'),
+      mute: shapeProp(flag('mute')),
+      lock_shape: shapeProp(flag('lockShape')),
+      vertex_group: shapeProp(text('vertexGroup')),
+      relative_key: {
+        get: (o, p) => p.s.ref(o, 'ShapeKey', shapeAt(o, p.i).relative),
+        set: (o, v, p) => {
+          const r = refOf(p.raw);
+          if (r?.t !== 'ShapeKey') throw new BpyError('TypeError', `${p.what} expected a ShapeKey type, not ${pyType(p.raw)}`);
+          if (v !== o) throw new BpyError('RuntimeError', `${p.what}: the key is of another mesh`);
+          shapeAt(o, p.i).relative = shapeAt(o, r.i ?? 0).id;
+        }
+      },
+      interpolation: onlyAs('shape_key.interpolation', 'KEY_LINEAR', 'Leave it out.')
+    },
+    methods: {
+      keyframe_insert: (o, a, kw, p) => insertKeys(p, o, a, kw, shapePath(shapeAt(o, p.i).name)),
+      keyframe_delete: (o, a, kw, p) => deleteKeys(p, o, a, kw, shapePath(shapeAt(o, p.i).name))
+    },
+    lists: { data: shapePoints, points: shapePoints }
+  } satisfies Struct<Mesh>,
+
+  ShapeKeyPoint: {
+    props: {
+      co: {
+        get: (o, p) => p.bound('Vector', shapeAt(o, p.j).co.slice(p.i * 3, p.i * 3 + 3)),
+        set: (o, v, p) => {
+          const { co } = shapeAt(o, p.j);
+          vec3(v, ASSIGN).forEach((x, k) => (co[p.i * 3 + k] = x));
+        }
+      }
+    }
+  } satisfies Struct<Mesh>,
 
   MeshVertex: {
     props: {

@@ -137,7 +137,7 @@ export class Session {
         return this.contextSet(str(a0, 'name'), a1);
       case 'data': {
         const kind = str(a0, 'kind');
-        if (!isIdKind(kind)) throw missing('BlendData', kind, Object.keys(ID_TYPES));
+        if (!isIdKind(kind) && kind !== 'shape_keys') throw missing('BlendData', kind, Object.keys(ID_TYPES));
         return { $r: { h: 0, t: 'BlendData' }, kind };
       }
       case 'missing':
@@ -179,7 +179,7 @@ export class Session {
     const target = this.resolve(ref);
     const run = this.struct(ref).methods?.[name];
     if (!run) throw this.missing(ref, target, name);
-    const out = run(target, args.map((a) => this.arg(a)), Object.fromEntries(Object.entries(kw).map(([k, v]) => [k, this.arg(v)])), Object.assign(this.place(ref, target, name), { raw: args[0] }));
+    const out = run(target, args.map((a) => this.arg(a)), Object.fromEntries(Object.entries(kw).map(([k, v]) => [k, this.arg(v)])), Object.assign(this.place(ref, target, name), { raw: args[0] ?? Object.values(kw)[0] }));
     if (!READS.has(name) && !READS.has(`${ref.t}.${name}`)) this.touch();
     return out;
   }
@@ -262,9 +262,10 @@ export class Session {
 
   /** Puts the animated objects where they are at the current frame, when that may have changed (Blender's view_layer.update) */
   update(): void {
-    const { scene, objects, stale } = this.blend;
-    if (stale) animator(objects)(scene.frameCurrent + scene.subframe);
-    this.blend.stale = false;
+    const { blend } = this;
+    const { scene } = blend;
+    if (blend.stale) animator(blend.animated)(scene.frameCurrent + scene.subframe);
+    blend.stale = false;
   }
 
   /** What a script reads of a mesh one by one and is worked out for the whole: kept until something may have changed */

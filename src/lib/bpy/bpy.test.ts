@@ -1293,6 +1293,71 @@ result = [failure(f) for f in (lambda: o.keyframe_insert("location.x"), lambda: 
     ]);
   });
 
+  test('shape keys come back with the main file, whose morph targets are what the modifiers, vertex groups and relative keys make of them', () => {
+    const r = run(`import bpy, json, os
+bpy.ops.wm.read_factory_settings()
+o = bpy.context.object
+o.data.materials.clear()
+def key(name, x, **kw):
+    k = o.shape_key_add(name=name, from_mix=False)
+    for p in k.data:
+        p.co.x += x
+    for n, v in kw.items():
+        setattr(k, n, v)
+    return k
+o.shape_key_add(name="Basis")
+half = o.vertex_groups.new(name="Half")
+half.add(range(8), 0.5, "REPLACE")
+wide = key("Wide", 1, value=0.25)
+key("More", 3, vertex_group="Half", value=0, slider_min=-2)
+key("On", 2, relative_key=wide, value=0)
+o.modifiers.new("Solidify", "SOLIDIFY").thickness = 0.1
+for f, v in ((1, 0), (5, 1)):
+    wide.value = v
+    wide.keyframe_insert("value", frame=f)
+bpy.context.scene.frame_set(2)
+def state():
+    sk = o.data.shape_keys
+    slot = sk.animation_data.action_slot.identifier
+    return [sk.name, slot, [[k.name, k.value, k.slider_min, k.vertex_group, k.relative_key.name, k.data[0].co[:]] for k in sk.key_blocks]]
+before = state()
+bpy.ops.wm.save_as_mainfile(filepath="/tmp/shapes.gltf")
+g = json.load(open("/tmp/shapes.gltf"))
+mesh = next(m for m in g["meshes"] if m["name"] == "Cube")
+most = [g["accessors"][t["POSITION"]]["max"][0] for t in mesh["primitives"][0]["targets"]]
+bpy.ops.wm.open_mainfile(filepath="/tmp/shapes.gltf")
+o = bpy.context.object
+opened = state() == before
+o.modifiers.clear()
+o.modifiers.new("Weld", "WELD").merge_threshold = 1
+for k in o.data.shape_keys.key_blocks[1:]:
+    for p in k.data:
+        p.co.x *= 0.2
+bpy.ops.wm.save_as_mainfile(filepath="/tmp/shapes.gltf")
+g = json.load(open("/tmp/shapes.gltf"))
+result = [opened, mesh["extras"]["targetNames"], mesh["weights"], most, [c["target"]["path"] for c in g["animations"][0]["channels"]] if "animations" in g else None, "targets" in next(m for m in g["meshes"] if m["name"] == "Cube")["primitives"][0]]`);
+    expect(r).toEqual([true, ['Wide', 'More', 'On'], [expect.closeTo(0.15625, 4), 0, 0], [1, 1.5, 1], null, false]);
+  });
+
+  test('export warns of shape keys the file has not as they are', () => {
+    const said: string[] = [];
+    py.setStdout({ batched: (line) => said.push(line) });
+    run(`import bpy
+bpy.ops.wm.read_factory_settings()
+o = bpy.context.object
+for name in ("Basis", "Up"):
+    o.shape_key_add(name=name).vertex_group = "Top"
+bpy.ops.export_scene.gltf(filepath="/tmp/a.glb")
+o.modifiers.new("Bevel", "BEVEL")
+bpy.ops.export_scene.gltf(filepath="/tmp/a.glb", export_apply=True)
+result = 0`);
+    py.setStdout({});
+    expect(said.filter((l) => l.includes('shape keys'))).toEqual([
+      expect.stringContaining('the shape keys of Cube are in the file without their vertex_group and relative_key'),
+      expect.stringContaining('the shape keys of Cube do not move in the file, as in Blender: export_apply=True')
+    ]);
+  });
+
   test('a color or image that would come out other than in Blender says so', () => {
     const r = run(`import bpy
 bpy.ops.wm.read_factory_settings(use_empty=True)

@@ -6,11 +6,12 @@ import { add, at, f32, f32v, invert, mul, normalize, scale, transformPoint, type
 import type { MeshData, VertexGroup } from '../mesh';
 import { evaluatedMesh, newModifier, removeModifiers } from '../modifiers';
 import { Armature, BpyError, Camera, copyInto, Curve, cut, EMPTY_TYPES, ID_TYPES, Light, Material, Mesh, numbered, Obj, unsupported, type Modifier } from '../scene';
+import { addShape, removeShape } from '../shapes';
 import { ASSIGN, bool, enumOf, int, mathValue, num, pointer, pyType, refOf, str, vec3 } from '../values';
 import { deleteKeys, insertKeys } from './animation';
-import { groupAt } from './mesh';
+import { groupAt, shapeAt } from './mesh';
 import { modifierClass } from './modifier';
-import { choice, color, datablock, fixed, flag, float, matrixProp, nothing, objects, placed, places, text, vector, type Struct } from './struct';
+import { choice, color, datablock, fixed, flag, float, matrixProp, nothing, objects, onlyAs, placed, places, text, vector, type Struct } from './struct';
 
 // Evaluated objects (evaluated_get), each with the object it came from
 const originals = new WeakMap<Obj, Obj>();
@@ -142,6 +143,14 @@ export const objectStructs = {
       },
       children: { get: (o, p) => p.s.blend.objects.filter((c) => c.parent === o).map((c) => p.s.id(c)) },
       users_collection: { get: (o, p) => p.s.blend.usersCollection(o).map((c) => p.s.id(c)) },
+      active_shape_key: {
+        get: (o, p) => {
+          const key = o.data instanceof Mesh ? o.data.data.shapes[o.activeShape] : undefined;
+          return o.data && key ? p.s.ref(o.data, 'ShapeKey', key.id) : null;
+        }
+      },
+      active_shape_key_index: { get: (o) => o.activeShape, set: (o, v, p) => (o.activeShape = Math.min(32767, Math.max(-32768, int(v, p.what, p.float)))) },
+      show_only_shape_key: onlyAs('object.show_only_shape_key', false, 'Set the value of the key to 1 and the others to 0.'),
       mode: { get: (o) => o.mode }
     },
     methods: {
@@ -154,6 +163,27 @@ export const objectStructs = {
       },
       keyframe_insert: (o, a, kw, p) => insertKeys(p, o, a, kw),
       keyframe_delete: (o, a, kw, p) => deleteKeys(p, o, a, kw),
+      shape_key_add: (o, a, kw, p) => {
+        const fn = 'Object.shape_key_add()';
+        if (a.length) throw new BpyError('TypeError', `${fn}: required parameter "name" to be a keyword argument!`);
+        const spare = Object.keys(kw).find((k) => k !== 'name' && k !== 'from_mix');
+        if (spare) throw new BpyError('TypeError', `${fn}: was called with invalid keyword argument(s) (${spare}), expected (name, from_mix)`);
+        if (o.data instanceof Curve) throw unsupported('Shape keys on a curve or text', "Make it a mesh first: bpy.ops.object.convert(target='MESH').");
+        if (!(o.data instanceof Mesh)) throw new BpyError('RuntimeError', `Error: Object '${o.name}' does not support shapes`);
+        return p.s.ref(o.data, 'ShapeKey', addShape(p.s.blend, o.data, str(kw.name ?? '', 'name') || 'Key', bool(kw.from_mix ?? true, 'from_mix')).id);
+      },
+      shape_key_remove: (o, a, kw, p) => {
+        const fn = 'Object.shape_key_remove()';
+        const me = a[0] ?? kw.key;
+        if (me === undefined) throw new BpyError('TypeError', `${fn}: required parameter "key" not specified`);
+        const r = refOf(p.raw);
+        if (r?.t !== 'ShapeKey') throw new BpyError('TypeError', `${fn}: error with argument 1, "key" -  Function.key expected a ShapeKey type, not ${pyType(me)}`);
+        if (!(me instanceof Mesh) || me !== o.data) throw new BpyError('RuntimeError', 'Error: ShapeKey not found');
+        removeShape(me.data, shapeAt(me, r.i ?? 0));
+      },
+      shape_key_clear: (o) => {
+        if (o.data instanceof Mesh) o.data.data.shapes = [];
+      },
       select_set: (o, a, kw, p) => p.s.blend.select(o, bool(a[0] ?? kw.state, 'state')),
       select_get: (o, _a, _kw, p) => p.s.blend.inViewLayer(o) && p.s.blend.viewLayer.selected.has(o),
       hide_set: (o, a, kw) => {

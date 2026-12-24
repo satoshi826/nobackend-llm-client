@@ -1,7 +1,7 @@
 """bpy.types: the classes of the data this bpy supports, for isinstance checks"""
 from _bpy_rt import (  # noqa: F401
-    Action, Armature, Bone, Camera, Collection, Curve, EditBone, ID, Image, Light, Material, Mesh, MeshPolygon,
-    MeshUVLoopLayer, NodeTree, Object, Pose, PoseBone, Scene, ShaderNode, Spline, VertexGroup, ViewLayer, World, bpy_prop_collection, bpy_struct, call as _call, unsupported as _unsupported,
+    Action, Armature, Bone, Camera, Collection, Curve, EditBone, ID, Image, Key, Light, Material, Mesh, MeshPolygon,
+    MeshUVLoopLayer, NodeTree, Object, Pose, PoseBone, Scene, ShaderNode, ShapeKey, Spline, VertexGroup, ViewLayer, World, bpy_prop_collection, bpy_struct, call as _call, unsupported as _unsupported,
 )
 
 ShaderNodeTree = NodeTree

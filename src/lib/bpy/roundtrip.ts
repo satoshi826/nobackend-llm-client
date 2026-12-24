@@ -12,13 +12,13 @@ import { addSnapshot } from './mainfile';
 import { evalNotes } from './eval-notes';
 import { at, cross, dot, transformPoint } from './math';
 import { edgeKey, type MeshData } from './mesh';
-import { evaluatedMesh, materialSlots } from './modifiers';
+import { evaluatedMesh, evaluatedShapes, materialSlots } from './modifiers';
 import { placeOf } from './placed';
 import { Armature, Mesh, type Modifier, Obj, unsupported } from './scene';
 import { skinBones } from './skin';
 
-/** Blender's exporter arguments that change nothing this bpy writes (shape keys, UI state...): taken in silence */
-const SILENT = ['check_existing', 'filter_glob', 'ui_tab', 'will_save_settings', 'gltf_export_id', 'export_loglevel', 'use_active_scene', 'export_keep_originals', 'export_copyright', 'export_texture_dir', 'export_image_format', 'export_image_quality', 'export_jpeg_quality', 'export_image_add_compressed_images', 'export_compressed_images_type', 'export_compressed_images_fallback', 'export_unused_images', 'export_unused_textures', 'export_original_specular', 'export_attributes', 'export_shared_accessors', 'export_gpu_instances', 'export_gn_mesh', 'export_pointclouds', 'export_hierarchy_flatten_objs', 'export_hierarchy_full_collections', 'export_optimize_disable_viewport', 'collection_center_mode', 'collection_center_object', 'export_morph', 'export_morph_normal', 'export_morph_tangent', 'export_morph_animation', 'export_morph_reset_sk_data', 'export_try_sparse_sk', 'export_try_omit_sparse_sk', 'export_nla_strips'];
+/** Blender's exporter arguments that change nothing this bpy writes (UI state...): taken in silence */
+const SILENT = ['check_existing', 'filter_glob', 'ui_tab', 'will_save_settings', 'gltf_export_id', 'export_loglevel', 'use_active_scene', 'export_keep_originals', 'export_copyright', 'export_texture_dir', 'export_image_format', 'export_image_quality', 'export_jpeg_quality', 'export_image_add_compressed_images', 'export_compressed_images_type', 'export_compressed_images_fallback', 'export_unused_images', 'export_unused_textures', 'export_original_specular', 'export_attributes', 'export_shared_accessors', 'export_gpu_instances', 'export_gn_mesh', 'export_pointclouds', 'export_hierarchy_flatten_objs', 'export_hierarchy_full_collections', 'export_optimize_disable_viewport', 'collection_center_mode', 'collection_center_object', 'export_morph_tangent', 'export_morph_reset_sk_data', 'export_try_omit_sparse_sk', 'export_nla_strips'];
 
 /** Blender's exporter arguments that would change the file but this bpy does not do: taken, with a line saying so when set */
 const NOTED: [name: string, plain: unknown][] = [
@@ -69,7 +69,8 @@ function animationOptions(a: OpArgs): AnimationOptions | null {
     negative: a.enum('export_negative_frame', ['SLIDE', 'CROP'], 'SLIDE'),
     fromZero: a.bool('export_anim_slide_to_zero', false),
     optimize: a.bool('export_optimize_animation_size', true),
-    merged: a.str('export_nla_strips_merged_animation_name', 'Animation')
+    merged: a.str('export_nla_strips_merged_animation_name', 'Animation'),
+    morph: a.bool('export_morph_animation', true)
   };
   return a.bool('export_animations', true) ? options : null;
 }
@@ -111,6 +112,7 @@ export function exportOp(s: Session, a: OpArgs): string[] {
       rest: a.bool('export_rest_position_armature', true),
       most: influences(a)
     },
+    morph: { on: a.bool('export_morph', true), normals: a.bool('export_morph_normal', true), sparse: a.bool('export_try_sparse_sk', true), whole: false },
     colors: {
       mode: a.enum('export_vertex_color', ['MATERIAL', 'ACTIVE', 'NAME', 'NONE'], 'MATERIAL'),
       name: a.str('export_vertex_color_name', 'Color'),
@@ -162,6 +164,11 @@ function exportWarnings(s: Session, opt: ExportOptions, evaluate: (o: Obj, me: M
     if (left.length) out.push(`Warning: the ${what}${left.length > 1 ? 's' : ''} ${names(left)} ${left.length > 1 ? 'are' : 'is'} not in the file. Pass export_${what}s=True to export ${left.length > 1 ? 'them' : 'it'}.`);
   }
   out.push(...rigWarnings(objects, opt));
+  const moving = opt.morph.on ? meshes.filter((o) => o.data instanceof Mesh && o.data.data.shapes.length > 1) : [];
+  const flat = opt.applyModifiers ? moving.filter((o) => modified.includes(o)) : [];
+  if (flat.length) out.push(`Warning: the shape keys of ${names(flat)} do not move in the file, as in Blender: export_apply=True writes the mesh its modifiers make once. Apply the modifiers before adding shape keys (bpy.ops.object.modifier_apply).`);
+  const partial = moving.filter((o) => !flat.includes(o) && o.data instanceof Mesh && o.data.data.shapes.some((k, i, [first]) => i > 0 && (k.vertexGroup || k.relative !== first?.id)));
+  if (partial.length) out.push(`Warning: the shape keys of ${names(partial)} are in the file without their vertex_group and relative_key, as in Blender: write the places they give into the keys' data.`);
   const empty = meshes.filter((o) => o.data instanceof Mesh && !o.data.data.faceCount);
   if (empty.length) out.push(`Warning: ${names(empty)} ${empty.length > 1 ? 'have' : 'has'} no faces.`);
   const bare = opt.materials === 'NONE' ? [] : meshes.filter((o) => o.data instanceof Mesh && o.data.data.faceCount && !o.data.materials.some((m, i) => (o.slotMaterialAt(i) ?? m) !== null));
@@ -280,8 +287,12 @@ export function saveMain(s: Session, path: string): void {
   // Bones being edited are saved as they are now, and go on being edited
   for (const a of s.blend.armatures) if (a.editBones) a.bones = settled(a.editBones);
   // Saving leaves the objects as the script has them
-  const restore = keepValues(s.blend.objects);
-  const out = exportGltf(s.blend, { ...DEFAULT_EXPORT, format: glb ? 'GLB' : 'GLTF_SEPARATE', applyModifiers: true, cameras: true, lights: true, extras: true, currentFrame: true, skin: { ...DEFAULT_EXPORT.skin, rest: false } }, `${base}.bin`);
+  const restore = keepValues(s.blend.animated);
+  const out = exportGltf(s.blend, { ...DEFAULT_EXPORT, format: glb ? 'GLB' : 'GLTF_SEPARATE', applyModifiers: true, cameras: true, lights: true, extras: true, currentFrame: true, skin: { ...DEFAULT_EXPORT.skin, rest: false }, morph: { ...DEFAULT_EXPORT.morph, whole: true } }, `${base}.bin`, (o, me, posed) => {
+    const data = evaluatedShapes(o, me, posed);
+    if (!data) s.messages.push(`Warning: the shape keys of ${o.name} do not move in the saved file: its modifiers make another number of faces from some of them. Apply the modifiers before adding shape keys.`);
+    return data ?? evaluatedMesh(o, me, posed);
+  });
   restore();
   const files = new Map(out.map((f) => [f.suffix ? `/${base}${f.suffix}` : '/main', f.bytes]));
   const file = readGltf('/main', files);

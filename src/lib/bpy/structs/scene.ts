@@ -8,7 +8,7 @@ import { argument, ASSIGN, bool, enumOf, fromBase64, int, num, pointer, pyType, 
 import { animated } from './animation';
 import { textureType } from './material';
 import { fillMesh, meshed } from './object';
-import { choice, color, datablock, fixed, flag, float, ids, integer, ofKind, type List, type Place, type Struct } from './struct';
+import { choice, color, datablock, fixed, flag, float, ids, integer, objects, ofKind, type List, type Place, type Struct } from './struct';
 
 /** What bpy.data.<kind>.new gives */
 const newData = (b: Blend, kind: IdKind, a: unknown[]): ID => {
@@ -74,7 +74,9 @@ const blendData = (p: Place, kind: IdKind): List => {
     ...(kind === 'meshes' && {
       new_from_object: (a: unknown[]) => {
         const obj = argument(a[0], Obj, 'Object', `${type}.new_from_object()`, 'object');
-        return p.s.id(fillMesh(meshed(obj), p.s.blend.newMesh(meshed(obj).name)));
+        const me = fillMesh(meshed(obj), p.s.blend.newMesh(meshed(obj).name));
+        me.data.shapes = [];
+        return p.s.id(me);
       }
     }),
     ...(kind === 'images' && {
@@ -99,7 +101,7 @@ const lightClass = (o: Light): string => `${titled(o.type)}Light`;
 const ofLight = ofKind(lightClass);
 
 export const sceneStructs = {
-  BlendData: { lists: Object.fromEntries(Object.keys(ID_TYPES).filter(isIdKind).map((kind) => [kind, (_o: unknown, p: Place) => blendData(p, kind)])) },
+  BlendData: { lists: { shape_keys: (_o: unknown, p: Place) => objects(p.s.blend.meshes.filter((m) => m.data.shapes.length).sort((a, b) => (a.keyName < b.keyName ? -1 : 1)), (m) => p.s.ref(m, 'Key'), (m) => m.keyName, {}), ...Object.fromEntries(Object.keys(ID_TYPES).filter(isIdKind).map((kind) => [kind, (_o: unknown, p: Place) => blendData(p, kind)])) } },
 
   Camera: datablock<Camera>((b, name) => b.newCamera(name), {
     props: {

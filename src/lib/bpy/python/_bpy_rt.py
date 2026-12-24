@@ -289,7 +289,7 @@ class ID(bpy_struct):
 class Object(ID):
     __slots__ = ()
     _colls = ("modifiers", "material_slots", "vertex_groups")
-    _methods = ("select_set", "select_get", "hide_set", "hide_get", "visible_get", "copy", "evaluated_get", "to_mesh", "to_mesh_clear", "ray_cast", "animation_data_create", "animation_data_clear", "keyframe_insert", "keyframe_delete")
+    _methods = ("select_set", "select_get", "hide_set", "hide_get", "visible_get", "copy", "evaluated_get", "to_mesh", "to_mesh_clear", "ray_cast", "animation_data_create", "animation_data_clear", "keyframe_insert", "keyframe_delete", "shape_key_add", "shape_key_remove", "shape_key_clear")
 
     @property
     def is_evaluated(self):
@@ -463,6 +463,20 @@ class PoseBone(bpy_struct):
 class VertexGroup(bpy_struct):
     __slots__ = ()
     _methods = ("add", "remove", "weight")
+
+
+class Key(bpy_struct):
+    """The shape keys of a mesh"""
+
+    __slots__ = ()
+    _colls = ("key_blocks",)
+    _methods = ("animation_data_create", "animation_data_clear", "keyframe_insert", "keyframe_delete")
+
+
+class ShapeKey(bpy_struct):
+    __slots__ = ()
+    _colls = ("data", "points")
+    _methods = ("keyframe_insert", "keyframe_delete")
 
 
 class MeshVertex(bpy_struct):
@@ -783,6 +797,8 @@ TYPES = {
     "Pose": Pose,
     "PoseBone": PoseBone,
     "VertexGroup": VertexGroup,
+    "Key": Key,
+    "ShapeKey": ShapeKey,
     "MeshVertex": MeshVertex,
     "Action": Action,
     "ActionLayer": ActionLayer,

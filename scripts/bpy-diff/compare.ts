@@ -1,5 +1,5 @@
 // Compares two glTF files as Blender's exporter writes them: nodes by name (transforms, hierarchy, extras), meshes by
-// their triangles (positions, normals, UVs, colors, what moves them, whatever the order of vertices), materials with
+// their triangles (positions, normals, UVs, colors, what moves them, morph targets, whatever the order of vertices), materials with
 // their pictures, cameras, lights, skins and animations. Returns the differences, first ones first; none means they match
 import { inflateSync } from 'node:zlib';
 import { fieldsOf, isRecord } from '../../src/lib/parse';
@@ -36,8 +36,10 @@ function read(bytes: Uint8Array, sidecar?: Uint8Array): Gltf {
 const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const rec = (v: unknown): Json => (isRecord(v) ? v : {});
 
-function accessor(g: Gltf, i: unknown): number[][] {
-  const a = rec(arr(g.json.accessors)[typeof i === 'number' ? i : -1]);
+const accessor = (g: Gltf, i: unknown): number[][] => elements(g, rec(arr(g.json.accessors)[typeof i === 'number' ? i : -1]));
+
+/** An accessor's elements: zeros without a buffer view, and its sparse values in place */
+function elements(g: Gltf, a: Json): number[][] {
   const bv = rec(arr(g.json.bufferViews)[typeof a.bufferView === 'number' ? a.bufferView : -1]);
   const n = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 }[String(a.type)] ?? 1;
   const count = typeof a.count === 'number' ? a.count : 0;
@@ -48,12 +50,20 @@ function accessor(g: Gltf, i: unknown): number[][] {
   const size = ct === 5126 || ct === 5125 ? 4 : ct === 5123 ? 2 : 1;
   const out: number[][] = [];
   for (let k = 0; k < count; k++) {
+    if (a.bufferView === undefined) {
+      out.push(Array.from({ length: n }, () => 0));
+      continue;
+    }
     const e: number[] = [];
     for (let c = 0; c < n; c++) {
       const o = (k * n + c) * size;
       e.push((ct === 5126 ? dv.getFloat32(o, true) : ct === 5125 ? dv.getUint32(o, true) : ct === 5123 ? dv.getUint16(o, true) : dv.getUint8(o)) / scale);
     }
     out.push(e);
+  }
+  if (isRecord(a.sparse)) {
+    const values = elements(g, { ...a, sparse: undefined, byteOffset: 0, ...rec(a.sparse.values), count: a.sparse.count });
+    elements(g, { type: 'SCALAR', ...rec(a.sparse.indices), count: a.sparse.count }).forEach(([i = 0], k) => (out[i] = values[k] ?? []));
   }
   return out;
 }
@@ -73,7 +83,8 @@ function triangles(g: Gltf, prim: Json, joints: number): number[][] {
     for (const { by, w } of moved) by[i]?.forEach((j, k) => (all[j] = (all[j] ?? 0) + (w[i]?.[k] ?? 0)));
     return all;
   };
-  const corner = (i: number) => [...(pos[i] ?? []), ...(nrm[i] ?? []), ...[...uvs, ...colors].flatMap((u) => u[i] ?? []), ...weights(i)];
+  const targets = arr(prim.targets).map(rec).flatMap((t) => Object.keys(t).sort().map((k) => accessor(g, t[k])));
+  const corner = (i: number) => [...(pos[i] ?? []), ...(nrm[i] ?? []), ...[...uvs, ...colors].flatMap((u) => u[i] ?? []), ...weights(i), ...targets.flatMap((t) => t[i] ?? [])];
   const out: number[][] = [];
   for (let t = 0; t + 2 < idx.length; t += 3) {
     const cs = [corner(idx[t] ?? 0), corner(idx[t + 1] ?? 0), corner(idx[t + 2] ?? 0)];
@@ -342,6 +353,7 @@ export function compareGltf(blender: Gltf, ours: Gltf): string[] {
       continue;
     }
     close(b.extras, o.extras, `mesh ${name} extras`, out);
+    close(b.weights, o.weights, `mesh ${name} weights`, out);
     const bp = new Map(arr(b.primitives).map((p) => [matName(blender, rec(p).material), rec(p)]));
     const op = new Map(arr(o.primitives).map((p) => [matName(ours, rec(p).material), rec(p)]));
     close([...bp.keys()].sort(), [...op.keys()].sort(), `mesh ${name} materials`, out);
@@ -354,6 +366,7 @@ export function compareGltf(blender: Gltf, ours: Gltf): string[] {
             const a = rec(arr(g.json.accessors)[typeof i === 'number' ? i : -1]);
             return k.startsWith('COLOR_') ? `${k}:${String(a.componentType)}/${String(a.type)}` : k;
           })
+          .concat(arr(prim.targets).map((t, i) => `TARGET_${i}:${Object.keys(rec(t)).sort().join('+')}`))
           .sort();
       const ba = attributes(blender, p);
       const oa = attributes(ours, q);
@@ -412,9 +425,10 @@ export function compareGltf(blender: Gltf, ours: Gltf): string[] {
         return undefined;
       };
       // Every triangle is looked at: the counts say whether only UVs (or only normals) differ
-      const differ: Record<'normal' | 'uv' | 'color' | 'weight', string[]> = { normal: [], uv: [], color: [], weight: [] };
+      const differ: Record<'normal' | 'uv' | 'color' | 'weight' | 'target', string[]> = { normal: [], uv: [], color: [], weight: [], target: [] };
       const colorsFrom = 6 + 2 * ba.filter((k) => k.startsWith('TEXCOORD_')).length;
-      const weightsFrom = per - (ba.includes('JOINTS_0') ? jointsOf(blender, b) : 0);
+      const targetsFrom = per - 3 * arr(p.targets).reduce<number>((n, t) => n + Object.keys(rec(t)).length, 0);
+      const weightsFrom = targetsFrom - (ba.includes('JOINTS_0') ? jointsOf(blender, b) : 0);
       let missing = '';
       const left: number[][] = [];
       for (const t of bt) {
@@ -425,7 +439,7 @@ export function compareGltf(blender: Gltf, ours: Gltf): string[] {
         }
         if (!hit.full) {
           const k = t.findIndex((x, j) => Math.abs(x - (hit.u[j] ?? NaN)) > TOL * 10);
-          differ[k % per < 6 ? 'normal' : k % per < colorsFrom ? 'uv' : k % per < weightsFrom ? 'color' : 'weight'].push(`blender ${r4(t)}, ours ${r4(hit.u)}`);
+          differ[k % per < 6 ? 'normal' : k % per < colorsFrom ? 'uv' : k % per < weightsFrom ? 'color' : k % per < targetsFrom ? 'weight' : 'target'].push(`blender ${r4(t)}, ours ${r4(hit.u)}`);
         }
       }
       // Blender cuts a flat n-gon whose cuts tie (a regular polygon) differently from run to run: triangles that cut the
@@ -433,7 +447,7 @@ export function compareGltf(blender: Gltf, ours: Gltf): string[] {
       const first = left[0];
       if (first && !samePolygons(left, [...pool.values()].flat())) missing = (process.env.BPY_DIFF_STRICT ? undefined : surface()) ?? `mesh ${name} [${m}]: a triangle only in blender (triangulation or topology): ${r4(first)}`;
       if (missing) out.push(missing);
-      else for (const what of ['normal', 'uv', 'color', 'weight'] as const) if (differ[what].length) out.push(`mesh ${name} [${m}]: ${differ[what].length} of ${bt.length} triangles differ in ${what}; first: ${differ[what][0]}`);
+      else for (const what of ['normal', 'uv', 'color', 'weight', 'target'] as const) if (differ[what].length) out.push(`mesh ${name} [${m}]: ${differ[what].length} of ${bt.length} triangles differ in ${what}; first: ${differ[what][0]}`);
     }
   }
   for (const name of om.keys()) if (!bm.has(name)) out.push(`mesh ${name}: only in ours`);

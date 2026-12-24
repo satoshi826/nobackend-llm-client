@@ -10,6 +10,7 @@ import { addModifier, applyModifier, evalContext, evaluatedMesh, MODIFIER_NAMES,
 import { rotationOf } from '../placed';
 import { titled } from '../rna';
 import { Armature, BpyError, Curve, EMPTY_TYPES, ID_TYPES, Mesh, Obj, TextCurve, unsupported } from '../scene';
+import { addShape, removeShape } from '../shapes';
 import { voxelRemesh } from '../voxel-remesh';
 import { OpArgs } from './args';
 import { addObject, CANCELLED, FINISHED, pollFailed, type OpFn } from './operator';
@@ -25,6 +26,14 @@ function selectedMeshes(s: Session, run: (o: Obj, me: Mesh) => void): string[] {
 function shade(o: Obj, me: MeshData, flat: boolean): void {
   me.sharpFace = me.sharpFace.map(() => flat);
   o.modifiers = o.modifiers.filter((m) => m.type !== SMOOTH_BY_ANGLE);
+}
+
+/** The active object that has shape keys, or may */
+function shapedObject(s: Session, op: string): { o: Obj; me: Mesh } {
+  const o = s.blend.viewLayer.active;
+  if (o?.data instanceof Curve) throw unsupported('Shape keys on a curve or text', "Make it a mesh first: bpy.ops.object.convert(target='MESH').");
+  if (!(o?.data instanceof Mesh) || o.mode === 'EDIT') throw pollFailed(op);
+  return { o, me: o.data };
 }
 
 /** The object's mesh as one no other object uses: a copy when others do */
@@ -142,6 +151,7 @@ export const OBJECT_OPS: Record<string, OpFn> = {
     if (split) throw unsupported(`Joining meshes whose color attribute "${split.name}" is on vertices in one and on corners in another`, 'Give them the same domain.');
     // The active mesh is changed in place: other users of it see the join too
     const inv = invert(active.matrixWorld);
+    const keyed = target.data.shapes.length > 0;
     const mats = target.materials;
     for (const o of others) {
       if (!(o.data instanceof Mesh)) continue;
@@ -160,6 +170,7 @@ export const OBJECT_OPS: Record<string, OpFn> = {
       }
       b.remove(o);
     }
+    if (!keyed) b.nameKeys(target);
     return FINISHED;
   },
   'object.modifier_add': (s, a) => {
@@ -197,11 +208,36 @@ export const OBJECT_OPS: Record<string, OpFn> = {
     const m = o?.modifiers.find((x) => x.name === name);
     if (!o || !m || !(o.data instanceof Mesh)) return CANCELLED;
     if (!m.showViewport) return CANCELLED;
+    if (o.data.data.shapes.length) throw new BpyError('RuntimeError', 'Error: Modifier cannot be applied to a mesh with shape keys');
     if (!single && s.blend.users(o.data) > 1) throw new BpyError('RuntimeError', 'Error: Modifiers cannot be applied to multi-user data');
     const me = ownMesh(s, o, o.data);
     if (o.modifiers[0] !== m) s.messages.push('Info: Applied modifier was not first, result may not be as expected');
     bake(me, applyModifier(me.data.copy(), m, o, evalContext(o)));
     o.modifiers = o.modifiers.filter((x) => x !== m);
+    return FINISHED;
+  },
+  'object.shape_key_add': (s, a) => {
+    const { o, me } = shapedObject(s, a.op);
+    const fromMix = a.bool('from_mix', true);
+    const count = me.data.shapes.length;
+    addShape(s.blend, me, count ? `Key ${count}` : 'Basis', fromMix);
+    o.activeShape = count;
+    return FINISHED;
+  },
+  'object.shape_key_remove': (s, a) => {
+    const { o, me } = shapedObject(s, a.op);
+    const all = a.bool('all', false);
+    if (a.bool('apply_mix', false)) throw unsupported('shape_key_remove(apply_mix=True)', "Apply the keys with bpy.ops.object.convert(target='MESH').");
+    const key = me.data.shapes[o.activeShape];
+    if (!key) return CANCELLED;
+    if (all) me.data.shapes = [];
+    else removeShape(me.data, key);
+    o.activeShape = Math.max(0, all ? 0 : o.activeShape - 1);
+    return FINISHED;
+  },
+  'object.shape_key_clear': (s, a) => {
+    const { me } = shapedObject(s, a.op);
+    for (const k of me.data.shapes) k.value = Math.min(k.sliderMax, Math.max(k.sliderMin, 0));
     return FINISHED;
   },
   'object.voxel_remesh': (s) => {
@@ -227,7 +263,7 @@ export const OBJECT_OPS: Record<string, OpFn> = {
       o.data = me;
     }
     return selectedMeshes(s, (o, me) => {
-      if (!o.modifiers.length) return;
+      if (!o.modifiers.length && !me.data.shapes.length) return;
       bake(ownMesh(s, o, me), evaluatedMesh(o, me));
       o.modifiers = [];
     });

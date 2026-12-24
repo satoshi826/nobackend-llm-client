@@ -18,6 +18,7 @@ import { skin } from './mod-skin';
 import { subsurf } from './mod-subsurf';
 import { displace, edgeSplit, simpleDeform, smooth, triangulateModifier, weldModifier } from './mod-other';
 import { remesh } from './remesh';
+import { shaped, type ShapeKey } from './shapes';
 import { screw } from './screw';
 import { deform } from './skin';
 
@@ -192,8 +193,25 @@ export function evalContext(self: Obj, busy = new Set<Obj>()): EvalContext {
 
 /** The object's mesh with its stack applied (the viewport's modifiers, as the exporter evaluates them), posed by its armature or not */
 export function evaluatedMesh(o: Obj, me: Mesh, posed = true, busy = new Set<Obj>()): MeshData {
+  return evaluated(o, shaped(me.data), posed, busy);
+}
+/** The same with its shape keys as the modifiers leave each: nothing where one ends up with other faces than the rest, which no morph target can do */
+export function evaluatedShapes(o: Obj, me: Mesh, posed = true): MeshData | undefined {
+  const [first, ...rest] = me.data.shapes;
+  const at = (key?: ShapeKey): MeshData => evaluated(o, shaped(me.data, (k) => (k === key ? 1 : 0)), posed);
+  const out = at();
+  if (!first) return out;
+  out.shapes = [{ ...first, co: out.co.slice() }];
+  for (const k of rest) {
+    const { co, loopVert, loopTotal } = at(k);
+    if (co.length !== out.co.length || String(loopVert) !== String(out.loopVert) || String(loopTotal) !== String(out.loopTotal)) return undefined;
+    out.shapes.push({ ...k, co });
+  }
+  return out;
+}
+/** The same of a mesh as given */
+export function evaluated(o: Obj, data: MeshData, posed: boolean, busy = new Set<Obj>()): MeshData {
   const ctx = evalContext(o, busy);
-  let data = me.data.copy();
   for (const mod of o.modifiers) if (mod.showViewport && (posed || mod.type !== 'ARMATURE')) data = applyModifier(data, mod, o, ctx);
   return data;
 }

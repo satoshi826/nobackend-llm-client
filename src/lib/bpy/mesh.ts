@@ -3,6 +3,7 @@
 import type { ColorAttribute } from './colors';
 import { add, at, cornerWeight, f32, f32v, normalize, normalMatrix, newell, polygonCenter, polygonNormal, sub, transformDir, transformPoint, unit32, type Mat4, type Vec3 } from './math';
 import type { Material } from './scene';
+import type { ShapeKey } from './shapes';
 
 const dot32 = (a: Vec3, b: Vec3): number => f32(f32(f32(a[0] * b[0]) + f32(a[1] * b[1])) + f32(a[2] * b[2]));
 /** The angle between two unit vectors, by the length of what is between them */
@@ -58,6 +59,8 @@ export class MeshData {
   groups: VertexGroup[] = [];
   /** The id of the active group */
   activeGroup = 0;
+  /** Its shape keys; the vertices stand at the first */
+  shapes: ShapeKey[] = [];
   /** How thick the Skin modifier makes the mesh at each vertex, and whether it starts there; none: no such modifier */
   skin: SkinVertex[] | undefined;
   /** Custom normals, three numbers per corner (an imported mesh has them); empty when there are none */
@@ -106,6 +109,7 @@ export class MeshData {
     m.renderColor = this.renderColor;
     m.groups = this.groups.map((g) => ({ ...g, w: [...g.w] }));
     m.activeGroup = this.activeGroup;
+    m.shapes = this.shapes.map((k) => ({ ...k, co: [...k.co] }));
     m.skin = this.skin?.map(copySkin);
     m.customNormals = [...this.customNormals];
     if (this.select) m.select = { vert: [...this.select.vert], edge: [...this.select.edge], face: [...this.select.face] };
@@ -125,9 +129,10 @@ export class MeshData {
     this.fitAttributes();
   }
 
-  /** Gives the vertices and corners added to the mesh a color of zeros in every attribute, and puts them in no group, as Blender does */
+  /** Gives the vertices and corners added to the mesh a color of zeros in every attribute and one place in every shape key, and puts them in no group, as Blender does */
   fitAttributes(): void {
     for (const g of this.groups) while (g.w.length < this.vertCount) g.w.push(-1);
+    for (const { co } of this.shapes) co.push(...this.co.slice(co.length));
     while (this.skin && this.skin.length < this.vertCount) this.skin.push({ radius: [0, 0], root: false });
     for (const c of this.colors) while (c.v.length < (c.domain === 'POINT' ? this.vertCount : this.loopCount) * 4) c.v.push(0);
   }
@@ -311,9 +316,9 @@ export class MeshData {
     return Array.from({ length: this.edges.length / 2 }, (_, e) => found.get(edgeKey(at(this.edges, e * 2), at(this.edges, e * 2 + 1))) ?? []);
   }
 
-  /** Mesh.transform(matrix): every vertex moved by the matrix */
-  transform(m: Mat4): void {
-    for (let v = 0; v < this.vertCount; v++) this.setVert(v, transformPoint(m, this.vert(v)));
+  /** Every vertex moved by the matrix, and its places in the shape keys unless they are to stay */
+  transform(m: Mat4, shapes = true): void {
+    for (const co of [this.co, ...(shapes ? this.shapes.map((k) => k.co) : [])]) for (let i = 0; i < co.length; i += 3) transformPoint(m, [at(co, i), at(co, i + 1), at(co, i + 2)]).forEach((x, k) => (co[i + k] = f32(x)));
     const turn = normalMatrix(m);
     for (let l = 0; l * 3 < this.customNormals.length; l++) {
       const n = normalize(transformDir(turn, [at(this.customNormals, l * 3), at(this.customNormals, l * 3 + 1), at(this.customNormals, l * 3 + 2)]));
@@ -361,6 +366,18 @@ export class MeshData {
     for (const g of this.groups) {
       const src = other.groups.find((x) => x.name === g.name);
       for (let v = 0; v < other.vertCount; v++) g.w.push(src?.w[v] ?? -1);
+    }
+    // Shape keys too: a mesh without one of them does not move with it
+    if (this.shapes.length || other.shapes.length) {
+      const moved = other.copy();
+      moved.transform(m);
+      for (const k of other.shapes) if (!this.shapes.some((x) => x.name === k.name)) this.shapes.push({ ...k, id: Math.max(0, ...this.shapes.map((x) => x.id)) + 1, co: (this.shapes[0]?.co ?? this.co).slice(), relative: 0 });
+      for (const k of this.shapes) {
+        const src = moved.shapes.find((x) => x.name === k.name);
+        const from = other.shapes.find((x) => x.id === src?.relative)?.name;
+        k.relative ||= this.shapes.find((x) => x.name === from)?.id ?? k.id;
+        k.co = k.co.concat(src?.co ?? moved.shapes[0]?.co ?? moved.co);
+      }
     }
     const base = this.vertCount;
     const loopBase = this.loopCount;

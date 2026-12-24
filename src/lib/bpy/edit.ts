@@ -3,6 +3,7 @@ import { BMesh, type BMEdge, type BMFace, type BMVert } from './bmesh';
 import { add, cross, dot, length, normalize, scale, sub, type Vec3 } from './math';
 import type { MeshData } from './mesh';
 import { flushMode } from './select';
+import { openedAt, settleShapes } from './shapes';
 
 /** Entering edit mode: a selected edge or face selects its vertices, then an edge is selected when both its vertices are, a face when all of its are */
 export function flushSelect(me: MeshData): void {
@@ -16,15 +17,19 @@ export function flushSelect(me: MeshData): void {
 /** Gives the mesh what the BMesh holds */
 export function write(me: MeshData, bm: BMesh): void {
   const m = bm.toMesh();
+  settleShapes(m, me.shapes, bm.openedAt);
   m.activeUv = me.activeUv;
   m.activeColor = me.activeColor;
   m.renderColor = me.renderColor;
   Object.assign(me, m);
 }
 
-export function loaded(me: MeshData): BMesh {
+/** The mesh to edit, at the shape key that is the active one */
+export function loaded(me: MeshData, active = 0): BMesh {
   const bm = new BMesh();
-  bm.fromMesh(me);
+  const key = me.shapes[active];
+  bm.openedAt = key?.name;
+  bm.fromMesh(openedAt(me, key));
   return bm;
 }
 

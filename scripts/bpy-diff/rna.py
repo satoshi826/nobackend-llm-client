@@ -16,7 +16,7 @@ ActionStrips ActionChannelbags ActionChannelbagFCurves FCurve FCurveKeyframePoin
 BlendDataNodeTrees NodeTreeInterface NodeTreeInterfaceItem NodeTreeInterfaceSocket NodeTreeInterfaceSocketFloat NodeTreeInterfaceSocketColor NodeTreeInterfaceSocketVector
 ActionGroup Armature Bone EditBone Pose PoseBone ArmatureBones ArmatureEditBones Lattice MetaBall VectorFont NodeTree
 MaterialSlot MeshVertex MeshEdge MeshPolygon MeshLoop MeshUVLoopLayer MeshUVLoop MeshSkinVertexLayer MeshSkinVertex MeshLoopTriangle MeshNormalValue Float2AttributeValue Attribute
-ByteColorAttribute FloatColorAttribute FloatColorAttributeValue ByteColorAttributeValue VertexGroup VertexGroupElement
+ByteColorAttribute FloatColorAttribute FloatColorAttributeValue ByteColorAttributeValue VertexGroup VertexGroupElement Key ShapeKey ShapeKeyPoint
 ShaderNodeTree Node NodeInternal ShaderNode NodeSocket NodeLink ColorRamp ColorRampElement
 Spline BezierSplinePoint SplinePoint RenderSettings UnitSettings View3DCursor ViewLayer Depsgraph Modifier NodesModifier
 BlendData Context
@@ -48,8 +48,9 @@ for name in TYPES:
     base = next((b.__name__ for b in cls.__mro__[1:] if b.__name__ in TYPES), None)
     if base:
         names -= own(getattr(bpy.types, base))
-    else:
-        names -= set(dir(bpy.types.bpy_struct)) if name != "ID" else set()
+    elif name != "ID":
+        names -= set(dir(bpy.types.bpy_struct))
+        base = "bpy_struct"
     types[name] = [base or "", words(names)]
 
 bm = bmesh.new()
@@ -90,6 +91,7 @@ data = {
     "ops": {m: words(n for n in dir(getattr(bpy.ops, m)) if not n.startswith("_")) for m in OPS},
     "bmesh": words(n for n in dir(bmesh.ops) if not n.startswith("_")),
 }
+types["bpy_struct"] = ["", words(n for n in dir(bpy.types.bpy_struct) if not n.startswith("_"))]
 path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "src", "lib", "bpy", "rna.json")
 with open(path, "w") as f:
     json.dump(data, f, separators=(",", ":"), sort_keys=True)

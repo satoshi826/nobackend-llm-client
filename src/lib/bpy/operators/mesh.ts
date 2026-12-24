@@ -24,7 +24,7 @@ const edit =
   (run: (bm: BMesh, a: OpArgs, s: Session) => string[] | void): OpFn =>
   (s, a) => {
     const me = editedMesh(s, a.op).data;
-    const bm = loaded(me);
+    const bm = loaded(me, s.blend.viewLayer.active?.activeShape);
     const result = run(bm, a, s) ?? FINISHED;
     if (result === FINISHED) write(me, bm);
     return result;

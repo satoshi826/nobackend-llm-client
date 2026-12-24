@@ -150,6 +150,8 @@ class BMLoopSeq:
 
 class _Layers:
     def __getattr__(self, name):
+        if name == "shape":
+            raise unsupported("bm.verts.layers.shape", "Shape keys go through bmesh as they are: write a key's places into mesh.shape_keys.key_blocks[name].data[i].co after bm.to_mesh(mesh).")
         raise unsupported(f"layers.{name} on verts, edges or faces", "Only UV layers on loops are supported (bm.loops.layers.uv).")
 
 

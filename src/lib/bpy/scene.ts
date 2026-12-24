@@ -40,6 +40,9 @@ export class Mesh extends ID {
   readonly kind = 'meshes';
   data = new MeshData();
   materials: (Material | null)[] = [];
+  /** The name of its shape keys as a whole (Blender's Key), and what animates them */
+  keyName = 'Key';
+  animation: Animation | null = null;
   /** What bpy.ops.object.voxel_remesh makes of it: the voxel size, and whether it keeps the volume and the attributes */
   remesh = { size: f32(0.1), volume: true, attributes: true };
 }
@@ -445,10 +448,12 @@ export interface FCurve {
   /** Its Cycles modifier: how it goes on outside its keys, and how many times (0: for ever) */
   cycles?: Cycles;
 }
-/** What one object runs of an action */
+/** What one object, or the shape keys of one mesh, run of an action */
 export interface ActionSlot {
   handle: number;
   name: string;
+  /** Whether it is for the shape keys of a mesh; else it is for an object */
+  shapes?: boolean;
   /** Its curves in the action's strip (a channelbag); null until there is one */
   curves: FCurve[] | null;
 }
@@ -459,6 +464,15 @@ export class Action extends ID {
   layer: string | null = null;
   strip = false;
 }
+
+/** The action something runs, the handle of its slot (0: none), and the name of the slot it had last */
+export interface Animation {
+  action: Action | null;
+  slot: number;
+  last?: string;
+}
+/** What an action moves: an object with the bones it poses, or the shape keys of a mesh */
+export type Animated = Obj | Mesh;
 
 export class Obj extends ID implements Placed {
   readonly kind = 'objects';
@@ -491,8 +505,9 @@ export class Obj extends ID implements Placed {
   displayType = 'TEXTURED';
   emptyDisplayType: (typeof EMPTY_TYPES)[number] = 'PLAIN_AXES';
   emptyDisplaySize = 1;
-  /** The action it runs, the handle of its slot (0: none), and the name of the slot it had last */
-  animation: { action: Action | null; slot: number; last?: string } | null = null;
+  /** The place of the shape key an edit works on */
+  activeShape = 0;
+  animation: Animation | null = null;
   data: ObjectData;
   constructor(data: ObjectData) {
     super();
@@ -853,13 +868,22 @@ export class Blend {
     } else if (id instanceof NodeGroup) {
       for (const n of this.shaderNodes()) if (n.props.get('node_tree') === id) n.props.set('node_tree', null);
     } else if (id instanceof Action) {
-      for (const o of this.objects) if (o.animation?.action === id) o.animation = { ...o.animation, action: null, slot: 0 };
+      for (const o of this.animated) if (o.animation?.action === id) o.animation = { ...o.animation, action: null, slot: 0 };
     } else if (id instanceof World) {
       if (this.scene.world === id) this.scene.world = null;
     } else if (id instanceof Collection) {
       for (const c of this.everyCollection()) c.children = c.children.filter((x) => x !== id);
       if (this.activeCollection === id) this.activeCollection = this.scene.collection;
     }
+  }
+
+  /** What actions may move */
+  get animated(): Animated[] {
+    return [...this.objects, ...this.meshes.filter((m) => m.animation && m.data.shapes.length)];
+  }
+  /** Gives the shape keys of a mesh a name that no other mesh's have */
+  nameKeys(me: Mesh, name = 'Key'): void {
+    me.keyName = numbered(name, (n) => this.meshes.some((m) => m !== me && m.data.shapes.length > 0 && m.keyName === n));
   }
 
   private shaderNodes(): ShaderNode[] {
@@ -873,7 +897,7 @@ export class Blend {
     if (id instanceof Obj) return this.everyCollection().filter((c) => c.objects.includes(id)).length;
     if (id instanceof Image) return this.shaderNodes().filter((n) => n.props.get('image') === id).length + (id.useFakeUser ? 1 : 0);
     if (id instanceof NodeGroup) return this.shaderNodes().filter((n) => n.props.get('node_tree') === id).length + (id.useFakeUser ? 1 : 0);
-    if (id instanceof Action) return this.objects.filter((o) => o.animation?.action === id).length + (id.useFakeUser ? 1 : 0);
+    if (id instanceof Action) return this.animated.filter((o) => o.animation?.action === id).length + (id.useFakeUser ? 1 : 0);
     if (id instanceof World) return this.scene.world === id ? 1 : 0;
     if (id instanceof Texture) return this.objects.flatMap((o) => o.modifiers).filter((m) => m.settings.get('texture') === id).length + (id.useFakeUser ? 1 : 0);
     if (id instanceof Collection) return this.everyCollection().filter((c) => c.children.includes(id)).length;

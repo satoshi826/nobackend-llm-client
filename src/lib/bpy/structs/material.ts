@@ -31,6 +31,21 @@ const socketRef = (p: Place, v: unknown): { node: ShaderNode; i: number; output:
   if (!r || !(node instanceof ShaderNode)) throw new BpyError('TypeError', 'NodeLinks.new(): error with argument 1, "input" - Function.input expected a NodeSocket type');
   return { node, i: r.i ?? 0, output: r.j === 1 };
 };
+/** Math operations of one number, and those of three */
+const UNARY = new Set('SQRT INVERSE_SQRT ABSOLUTE EXPONENT SIGN ROUND FLOOR CEIL TRUNC FRACT SINE COSINE TANGENT ARCSINE ARCCOSINE ARCTANGENT SINH COSH TANH RADIANS DEGREES'.split(' '));
+const TERNARY = new Set('MULTIPLY_ADD COMPARE SMOOTH_MIN SMOOTH_MAX WRAP'.split(' '));
+/** What a Mix node's sockets of each kind of data end in */
+const MIXED: Record<string, string> = { FLOAT: '_Float', VECTOR: '_Vector', RGBA: '_Color' };
+/** Whether a socket is there in what its node is set to do */
+function inUse({ idname, props }: ShaderNode, { id, off }: SocketType): boolean {
+  const operation = String(props.get('operation'));
+  if (idname === 'ShaderNodeMath') return id === 'Value' || (id === 'Value_001' ? !UNARY.has(operation) : TERNARY.has(operation));
+  if (idname !== 'ShaderNodeMix') return !off;
+  const kind = String(props.get('data_type'));
+  if (id.startsWith('Factor')) return id === (kind === 'VECTOR' && props.get('factor_mode') === 'NON_UNIFORM' ? 'Factor_Vector' : 'Factor_Float');
+  return id.endsWith(MIXED[kind] ?? '_Rotation');
+}
+
 const socket = (o: ShaderNode, { i = 0, j }: Pick<Ref, 'i' | 'j'>): SocketType | undefined => (j === 1 ? o.kind.outputs : o.kind.inputs)[i];
 const sockets = (p: Place, o: ShaderNode, list: SocketType[], j: number): List => ({ size: list.length, item: (i) => p.s.ref(o, 'NodeSocket', i, j), key: (i) => list[i]?.n ?? '', alias: (i) => list[i]?.id });
 /** The material or world whose tree a node is in */
@@ -270,7 +285,12 @@ export const materialStructs = {
     props: {
       name: { get: (o, p) => socket(o, p)?.n ?? '' },
       identifier: { get: (o, p) => socket(o, p)?.id ?? '' },
-      enabled: { get: (o, p) => !socket(o, p)?.off },
+      enabled: {
+        get: (o, p) => {
+          const k = socket(o, p);
+          return k !== undefined && inUse(o, k);
+        }
+      },
       is_output: { get: (_o, p) => p.j === 1 },
       is_linked: { get: (o, p) => isLinked(p, o, socket(o, p)?.id ?? '', p.j === 1) },
       type: { get: (o, p) => socket(o, p)?.t ?? '' },
@@ -396,9 +416,16 @@ export const materialStructs = {
           if (f !== (o.file?.format ?? 'PNG')) throw unsupported(`image.file_format = '${f}'`, 'Leave it: a picture from a file goes into the glTF as it is, another as PNG.');
         }
       },
-      alpha_mode: onlyAs('image.alpha_mode', 'STRAIGHT', "Leave it 'STRAIGHT'."),
+      alpha_mode: {
+        get: (o) => o.alphaMode,
+        set: (o, v) => {
+          if (v !== 'STRAIGHT' && v !== 'CHANNEL_PACKED') throw unsupported(`image.alpha_mode = ${JSON.stringify(v)}`, "Leave it 'STRAIGHT'.");
+          o.alphaMode = v;
+          if (o.packed || o.file) o.reload();
+        }
+      },
       colorspace_settings: { get: (o, p) => p.s.ref(o, 'ColorManagedInputColorspaceSettings') },
-      packed_file: { get: (o, p) => (o.packed ? p.s.ref(o, 'PackedFile') : null) }
+      packed_file: { get: (o, p) => (o.packed || o.held ? p.s.ref(o, 'PackedFile') : null) }
     },
     methods: {
       copy: (o, _a, _kw, p) => {
@@ -408,10 +435,11 @@ export const materialStructs = {
       },
       pack: (o) => {
         if (o.unchanged) {
-          o.packed = o.unchanged.bytes;
+          o.held = true;
           return;
         }
         delete o.file;
+        o.held = false;
         o.packed = o.alpha ? o.pixels.slice() : o.pixels.map((x, i) => (i % 4 === 3 ? 255 : x));
         o.dirty = false;
       },
@@ -442,7 +470,7 @@ export const materialStructs = {
     }
   } satisfies Struct<Image>,
 
-  PackedFile: { props: { size: { get: (o) => o.packed?.length ?? 0 } } } satisfies Struct<Image>,
+  PackedFile: { props: { size: { get: (o) => (o.held ? o.file?.bytes : o.packed)?.length ?? 0 } } } satisfies Struct<Image>,
 
   Texture: datablock<Texture>((b, name) => b.newTexture(name), {
     type: textureClass,

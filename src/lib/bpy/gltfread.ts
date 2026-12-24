@@ -1,12 +1,21 @@
 // Reading a glTF file (.glb, or .gltf with its .bin beside it) into its JSON and its accessors' values
 import { BpyError } from './scene';
+import { fromBase64 } from './values';
 
 export type Json = Record<string, unknown>;
 
+/** An accessor's values, one element after the other, n to each */
+export interface Values {
+  n: number;
+  v: Float32Array | Uint32Array | Uint16Array | Int16Array | Uint8Array | Int8Array;
+}
+
 export interface GltfFile {
   json: Json;
-  /** The values of an accessor, by its index: one array per element */
-  accessor(i: unknown): number[][];
+  /** The values of an accessor, by its index */
+  accessor(i: unknown): Values;
+  /** An image's file, in the glTF or beside it, and there its path */
+  picture(image: Json): { bytes: Uint8Array; path: string } | undefined;
   /** An accessor's raw bytes, for telling whether it changed */
   accessorBytes(i: unknown): Uint8Array;
 }
@@ -16,7 +25,7 @@ export const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 export const obj = (v: unknown): Json => (isJson(v) ? v : {});
 export const numOr = (v: unknown, d: number): number => (typeof v === 'number' ? v : d);
 
-/** Reads a glTF from the files a host gave: the main file at path, and any file its buffers name beside it */
+/** Reads a glTF from the files a host gave: the main file at path, and those its buffers and images name beside it */
 export function readGltf(path: string, files: Map<string, Uint8Array>): GltfFile {
   const bytes = files.get(path);
   if (!bytes) throw new BpyError('RuntimeError', `Error: Cannot open file ${path}: No such file or directory`);
@@ -31,18 +40,26 @@ export function readGltf(path: string, files: Map<string, Uint8Array>): GltfFile
     json = obj(parse(bytes, path));
   }
   const dir = path.includes('/') ? path.slice(0, path.lastIndexOf('/') + 1) : '';
+  /** What a URI names: bytes of its own, or a file beside this one */
+  const linked = (uri: string): { bytes: Uint8Array; path: string } | undefined => {
+    if (uri.startsWith('data:')) return { bytes: fromBase64(uri.slice(uri.indexOf(',') + 1)), path: '' };
+    const place = dir + decodeURIComponent(uri);
+    const data = files.get(place);
+    return data && { bytes: data, path: place };
+  };
   arr(json.buffers).forEach((b, i) => {
     const uri = obj(b).uri;
     if (typeof uri !== 'string') return;
-    if (uri.startsWith('data:')) {
-      const comma = uri.indexOf(',');
-      buffers[i] = Uint8Array.from(atob(uri.slice(comma + 1)), (c) => c.charCodeAt(0));
-      return;
-    }
-    const data = files.get(dir + decodeURIComponent(uri));
+    const data = linked(uri);
     if (!data) throw new BpyError('RuntimeError', `Error: glTF buffer ${uri} not found beside ${path}`);
-    buffers[i] = data;
+    buffers[i] = data.bytes;
   });
+  /** A buffer view: its bytes, up to its end */
+  const viewed = (i: unknown): { bytes: Uint8Array; view: Json } => {
+    const view = obj(arr(json.bufferViews)[numOr(i, -1)]);
+    const start = numOr(view.byteOffset, 0);
+    return { bytes: (buffers[numOr(view.buffer, 0)] ?? new Uint8Array()).subarray(start, start + numOr(view.byteLength, 0)), view };
+  };
   const shape = (a: Json) => {
     const n = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 }[String(a.type)] ?? 1;
     const ct = numOr(a.componentType, 5126);
@@ -54,39 +71,32 @@ export function readGltf(path: string, files: Map<string, Uint8Array>): GltfFile
     const width = n * size;
     const out = new Uint8Array(count * width);
     if (a.bufferView !== undefined) {
-      const bv = obj(arr(json.bufferViews)[numOr(a.bufferView, -1)]);
-      const buf = buffers[numOr(bv.buffer, 0)] ?? new Uint8Array();
-      const start = numOr(bv.byteOffset, 0) + numOr(a.byteOffset, 0);
-      const stride = numOr(bv.byteStride, width);
-      if (stride === width) out.set(buf.subarray(start, start + count * width));
-      else for (let k = 0; k < count; k++) out.set(buf.subarray(start + k * stride, start + k * stride + width), k * width);
+      const { bytes, view } = viewed(a.bufferView);
+      const start = numOr(a.byteOffset, 0);
+      const stride = numOr(view.byteStride, width);
+      if (stride === width) out.set(bytes.subarray(start, start + count * width));
+      else for (let k = 0; k < count; k++) out.set(bytes.subarray(start + k * stride, start + k * stride + width), k * width);
     }
     const { count: some, indices, values: changed } = obj(a.sparse);
     if (some === undefined) return out;
     const bytes = packed({ ...obj(changed), componentType: a.componentType, type: a.type, count: some });
-    values({ ...obj(indices), type: 'SCALAR', count: some }).forEach(([i = 0], k) => out.set(bytes.subarray(k * width, (k + 1) * width), i * width));
+    values({ ...obj(indices), type: 'SCALAR', count: some }).v.forEach((i: number, k: number) => out.set(bytes.subarray(k * width, (k + 1) * width), i * width));
     return out;
   };
-  const values = (a: Json): number[][] => {
-    const { n, ct, size, count } = shape(a);
-    const { buffer, byteLength } = packed(a);
-    const d = new DataView(buffer, 0, byteLength);
-    const norm = a.normalized === true;
-    const out: number[][] = [];
-    for (let k = 0; k < count; k++) {
-      const e: number[] = [];
-      for (let c = 0; c < n; c++) {
-        const o = (k * n + c) * size;
-        let v = ct === 5126 ? d.getFloat32(o, true) : ct === 5125 ? d.getUint32(o, true) : ct === 5123 ? d.getUint16(o, true) : ct === 5122 ? d.getInt16(o, true) : ct === 5121 ? d.getUint8(o) : d.getInt8(o);
-        if (norm) v = ct === 5123 ? v / 65535 : ct === 5121 ? v / 255 : ct === 5122 ? Math.max(v / 32767, -1) : Math.max(v / 127, -1);
-        e.push(v);
-      }
-      out.push(e);
-    }
-    return out;
+  const values = (a: Json): Values => {
+    const { n, ct } = shape(a);
+    const { buffer } = packed(a);
+    const raw = ct === 5126 ? new Float32Array(buffer) : ct === 5125 ? new Uint32Array(buffer) : ct === 5123 ? new Uint16Array(buffer) : ct === 5122 ? new Int16Array(buffer) : ct === 5121 ? new Uint8Array(buffer) : new Int8Array(buffer);
+    const most = a.normalized === true ? { 5123: 65535, 5122: 32767, 5121: 255, 5120: 127 }[ct] : undefined;
+    return { n, v: most ? Float32Array.from(raw, (x) => Math.max(x / most, -1)) : raw };
   };
   const named = (i: unknown): Json => obj(arr(json.accessors)[typeof i === 'number' ? i : -1]);
-  return { json, accessor: (i) => values(named(i)), accessorBytes: (i) => packed(named(i)) };
+  return {
+    json,
+    accessor: (i) => values(named(i)),
+    picture: ({ uri, bufferView }) => (typeof uri === 'string' ? linked(uri) : bufferView === undefined ? undefined : { bytes: viewed(bufferView).bytes.slice(), path: '' }),
+    accessorBytes: (i) => packed(named(i))
+  };
 }
 
 function parse(b: Uint8Array, path: string): unknown {

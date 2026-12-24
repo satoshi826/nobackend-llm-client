@@ -1543,6 +1543,48 @@ result = [all(abs(x - y) < 1e-4 for x, y in zip(before[3], lean)), mode, same, [
     expect(r).toEqual([true, 'EDIT', true, ['Low', 'Up', 'Tip'], 0.5]);
   });
 
+  test('the pictures of an imported glTF are in the saved file once, and what another tool does to its materials is taken', () => {
+    const r = run(`
+import base64, bpy, json, struct, zlib
+def png(seed):
+    rows = b"".join(b"\\0" + bytes([seed, x * 60, y * 60]) * 1 + bytes([y, x, seed]) for x, y in ((0, 1), (1, 0)))
+    part = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+    return b"\\x89PNG\\r\\n\\x1a\\n" + part(b"IHDR", struct.pack(">IIBBBBB", 2, 2, 8, 2, 0, 0, 0)) + part(b"IDAT", zlib.compress(rows)) + part(b"IEND", b"")
+uri = lambda b, kind: "data:%s;base64,%s" % (kind, base64.b64encode(b).decode())
+corners = struct.pack("<9f6f", 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1)
+json.dump({
+    "asset": {"version": "2.0"}, "scenes": [{"nodes": [0]}], "nodes": [{"name": "N", "mesh": 0}],
+    "meshes": [{"name": "Me", "primitives": [{"attributes": {"POSITION": 0, "TEXCOORD_0": 1}, "material": 0}]}],
+    "materials": [{"name": "Wood", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "baseColorFactor": [1, 0.5, 0.25, 1]}}],
+    "textures": [{"source": 0}, {"source": 1}], "images": [{"name": "grain", "uri": uri(png(9), "image/png")}, {"uri": "gone.png"}],
+    "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"}, {"bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC2"}],
+    "bufferViews": [{"buffer": 0, "byteLength": 36}, {"buffer": 0, "byteOffset": 36, "byteLength": 24}], "buffers": [{"byteLength": 60, "uri": uri(corners, "application/octet-stream")}]
+}, open("/tmp/wood.gltf", "w"))
+bpy.ops.wm.open_mainfile(filepath="/tmp/wood.gltf")
+bpy.ops.wm.save_as_mainfile(filepath="/tmp/wood_scene.gltf")
+g = json.load(open("/tmp/wood_scene.gltf"))
+result = ['"bytes"' in json.dumps(g["extras"]["bpy"]["data"]["images"])]
+def state():
+    m = bpy.data.materials["Wood"]
+    mix = m.node_tree.nodes["Mix"]
+    return [[i.name for i in bpy.data.images], bpy.data.images["grain"].packed_file.size == len(png(9)), [x.name for x in bpy.data.materials], len(m.node_tree.nodes), [round(x, 4) for x in mix.inputs[7].default_value]]
+def again(change):
+    change(g)
+    json.dump(g, open("/tmp/wood_scene.gltf", "w"))
+    bpy.ops.wm.open_mainfile(filepath="/tmp/wood_scene.gltf")
+    result.append(state())
+again(lambda g: None)
+again(lambda g: g["materials"][0]["pbrMetallicRoughness"].update(baseColorFactor=[0, 1, 0, 1]))
+def second(g):
+    g["nodes"].append({"name": "Copy", "mesh": 0})
+    g["scenes"][0]["nodes"].append(len(g["nodes"]) - 1)
+again(second)
+result.append([o.data.materials[0].name for o in bpy.data.objects])
+`);
+    const wood = (factor: number[]) => [['grain'], true, ['Wood'], 4, factor];
+    expect(r).toEqual([false, wood([1, 0.5, 0.25, 1]), wood([0, 1, 0, 1]), wood([0, 1, 0, 1]), ['Wood', 'Wood']]);
+  });
+
   test('a bone another tool moved in the plain glTF is posed there', () => {
     const r = run(`${RIG}
 bpy.ops.wm.save_as_mainfile(filepath="/tmp/bones.gltf")
@@ -1687,7 +1729,7 @@ for packed in (False, True):
     result.append(out.getvalue())
 `);
     expect(r).toEqual([
-      expect.stringContaining('without its vertex colors, animations;'),
+      expect.stringContaining('without its animations.'),
       expect.stringContaining('does not read KHR_draco_mesh_compression')
     ]);
   });

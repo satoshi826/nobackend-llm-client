@@ -8,10 +8,11 @@ _READS = ("wm.open_mainfile", "import_scene.gltf")
 
 
 def _read_files(path):
-    """The file an operator opens and the buffers a .gltf names beside it, for the core (which has no file access)"""
+    """The file an operator opens, and the buffers and images it names beside it, for the core (which has no file access)"""
     import base64
     import json
     import os
+    from urllib.parse import unquote
 
     out = {}
     if not isinstance(path, str) or not os.path.isfile(path):
@@ -19,17 +20,17 @@ def _read_files(path):
     with open(path, "rb") as f:
         data = f.read()
     out[path] = base64.b64encode(data).decode()
-    if not data[:4] == b"glTF":
-        try:
-            uris = [b.get("uri") for b in json.loads(data).get("buffers", [])]
-        except (ValueError, AttributeError):
-            uris = []
-        for uri in uris:
-            if isinstance(uri, str) and not uri.startswith("data:"):
-                p = os.path.join(os.path.dirname(path), uri)
-                if os.path.isfile(p):
-                    with open(p, "rb") as f:
-                        out[p] = base64.b64encode(f.read()).decode()
+    try:
+        text = json.loads(data[20:20 + int.from_bytes(data[12:16], "little")] if data[:4] == b"glTF" else data)
+        uris = [x.get("uri") for k in ("buffers", "images") for x in text.get(k, [])]
+    except (ValueError, AttributeError, TypeError):
+        uris = []
+    for uri in uris:
+        if isinstance(uri, str) and not uri.startswith("data:"):
+            p = os.path.join(os.path.dirname(path), unquote(uri))
+            if os.path.isfile(p):
+                with open(p, "rb") as f:
+                    out[p] = base64.b64encode(f.read()).decode()
     return out
 
 

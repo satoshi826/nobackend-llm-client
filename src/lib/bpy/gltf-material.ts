@@ -22,9 +22,9 @@ export class Textures {
     this.used = used;
   }
 
-  /** A texture's index: an image with the way a node reads it */
-  add(node: ShaderNode, sources: Source[]): number {
-    const sampler = this.keep(this.samplers, samplerOf(node));
+  /** A texture's index: an image with the way it is read */
+  add(sampling: Json, sources: Source[]): number {
+    const sampler = this.keep(this.samplers, sampling);
     const source = this.image(sources);
     // glTF itself has PNG and JPEG only
     if (this.images[source]?.mimeType !== 'image/webp') return this.keep(this.textures, { sampler, source });
@@ -45,8 +45,8 @@ export class Textures {
     if (!first) return -1;
     const whole = images.length === 1 && (sources.length > 1 || sources[0]?.from === undefined) && sources.every((s) => s.from === s.to);
     // A picture read from a file goes by the file's name, and one read twice is one
-    const name = images.map((i) => (i.file ? i.path.replace(/^.*\//, '').replace(/\.[^.]*$/, '') : i.name)).join('-');
-    const id = (i: Image): string => (i.unchanged ? `${i.path} ${i.unchanged.crc}` : `${i.name}|`);
+    const name = images.map((i) => (i.path ? i.path.replace(/^.*\//, '').replace(/\.[^.]*$/, '') : i.name)).join('-');
+    const id = (i: Image): string => (i.unchanged ? `${i.path || i.name} ${i.unchanged.crc}` : `${i.name}|`);
     const key = whole ? id(first) : sources.map((s) => `${id(s.image)} ${s.from}>${s.to}`).join();
     const have = this.made.get(key);
     if (have !== undefined) return have;
@@ -77,12 +77,6 @@ interface Source {
   image: Image;
   from?: number;
   to?: number;
-}
-
-function samplerOf(node: ShaderNode): Json {
-  const near = node.props.get('interpolation') === 'Closest';
-  const wrap = { REPEAT: undefined, EXTEND: 33071, CLIP: 33071, MIRROR: 33648 }[String(node.props.get('extension'))];
-  return { magFilter: near ? 9728 : 9729, minFilter: near ? 9984 : 9987, ...(wrap && { wrapS: wrap, wrapT: wrap }) };
 }
 
 const linkTo = (m: Material, node: ShaderNode, socket: string): NodeLink | undefined => m.links.find((l) => l.to === node && l.toSocket === socket);
@@ -131,6 +125,51 @@ function factor(m: Material, node: ShaderNode, socket: string): number[] | undef
   return from && multiplied(from)?.flatMap((s) => [constant(m, from, s)]).find(Boolean);
 }
 
+/** What feeds an alpha, and where it is cut off when the nodes there make it 0 or 1 */
+interface Alpha {
+  node: ShaderNode;
+  socket: string;
+  cutoff?: number;
+}
+function alphaOf(m: Material, node: ShaderNode, socket: string): Alpha {
+  const from = linkTo(m, node, socket)?.from;
+  if (from?.idname !== 'ShaderNodeMath') return { node, socket };
+  const [operation, a, b] = [from.props.get('operation'), constant(m, from, 'Value')?.[0], constant(m, from, 'Value_001')?.[0]];
+  if (operation === 'ROUND') return { node: from, socket: 'Value', cutoff: 0.5 };
+  if (operation === 'GREATER_THAN' && b !== undefined) return { node: from, socket: 'Value', cutoff: b };
+  // 1 - (alpha < cutoff), or 1 - (cutoff > alpha)
+  const less = operation === 'SUBTRACT' && a === 1 ? linkTo(m, from, 'Value_001')?.from : undefined;
+  if (less?.idname !== 'ShaderNodeMath') return { node, socket };
+  const [compares, first, second] = [less.props.get('operation'), constant(m, less, 'Value')?.[0], constant(m, less, 'Value_001')?.[0]];
+  if (compares === 'LESS_THAN' && second !== undefined) return { node: less, socket: 'Value', cutoff: second };
+  if (compares === 'GREATER_THAN' && first !== undefined) return { node: less, socket: 'Value_001', cutoff: first };
+  return { node, socket };
+}
+
+/** An unlit surface as its importer makes one: a camera ray meets the emission, others go through; and how much of all that shows */
+function unlitOf(m: Material): { color: ShaderNode; alpha?: Alpha } | undefined {
+  const out = m.nodes.find((n) => n.idname === 'ShaderNodeOutputMaterial');
+  const surface = out && linkTo(m, out, 'Surface')?.from;
+  /** The second shader of a mix whose first is transparent */
+  const over = (n: ShaderNode | undefined): ShaderNode | undefined => (n?.idname === 'ShaderNodeMixShader' && linkTo(m, n, 'Shader')?.from.idname === 'ShaderNodeBsdfTransparent' ? linkTo(m, n, 'Shader_001')?.from : undefined);
+  const seen = (n: ShaderNode | undefined): ShaderNode | undefined => {
+    const [ray, shader] = [n && linkTo(m, n, 'Fac'), over(n)];
+    return ray?.from.idname === 'ShaderNodeLightPath' && ray.fromSocket === 'Is Camera Ray' && shader?.idname === 'ShaderNodeEmission' ? shader : undefined;
+  };
+  const whole = surface?.idname === 'ShaderNodeBackground' ? surface : seen(surface);
+  if (whole) return { color: whole };
+  const color = surface && seen(over(surface));
+  return color && { color, alpha: alphaOf(m, surface, 'Fac') };
+}
+
+/** Where a material's color and alpha come in */
+function inputsOf(m: Material): { color: ShaderNode; id: string; alpha?: Alpha } | undefined {
+  const bsdf = m.surfaceBsdf();
+  if (bsdf) return { color: bsdf, id: 'Base Color', alpha: alphaOf(m, bsdf, 'Alpha') };
+  const unlit = unlitOf(m);
+  return unlit && { ...unlit, id: 'Color' };
+}
+
 /** The color attribute that feeds a socket straight or multiplied: its name, '' for the one renders show */
 function colorAttribute(m: Material, node: ShaderNode, socket: string): string | undefined {
   const link = linkTo(m, node, socket);
@@ -138,24 +177,42 @@ function colorAttribute(m: Material, node: ShaderNode, socket: string): string |
   const { from } = link;
   if (from.idname === 'ShaderNodeVertexColor') return String(from.props.get('layer_name'));
   if (from.idname === 'ShaderNodeAttribute') return from.props.get('attribute_type') === 'GEOMETRY' ? String(from.props.get('attribute_name')) : undefined;
-  const pair = from.idname === 'ShaderNodeMix' && multiplied(from);
+  const pair = multiplied(from);
   return pair ? (colorAttribute(m, from, pair[0]) ?? colorAttribute(m, from, pair[1])) : undefined;
 }
 
 /** The color attributes a material uses: for its color, and for its alpha */
 export function usedColors(m: Material): { color?: string; alpha: boolean } {
-  const bsdf = m.surfaceBsdf();
-  return bsdf ? { color: colorAttribute(m, bsdf, 'Base Color'), alpha: colorAttribute(m, bsdf, 'Alpha') !== undefined } : { alpha: false };
+  const inputs = inputsOf(m);
+  return inputs ? { color: colorAttribute(m, inputs.color, inputs.id), alpha: !!inputs.alpha && colorAttribute(m, inputs.alpha.node, inputs.alpha.socket) !== undefined } : { alpha: false };
 }
 
 const uvName = (n: ShaderNode): string | undefined => (n.idname === 'ShaderNodeUVMap' ? String(n.props.get('uv_map')) : n.idname === 'ShaderNodeAttribute' ? String(n.props.get('attribute_name')) : undefined);
 /** Whether a material names UV maps, whose place depends on the mesh */
 export const namesUvs = (m: Material): boolean => m.nodes.some((n) => uvName(n) !== undefined);
 
-/** Where on the image a node reads: which UV map, moved as a Mapping node says */
-function placement(m: Material, node: ShaderNode, uvs: string[]): Json {
+const WRAPS: Record<string, number | undefined> = { EXTEND: 33071, CLIP: 33071, MIRROR: 33648 };
+/** How a node reads its image: its filter and how the image goes on past its edges, and where: which UV map, moved as a Mapping node says */
+function sampling(m: Material, node: ShaderNode, uvs: string[]): { sampler: Json; place: Json } {
+  const near = node.props.get('interpolation') === 'Closest';
+  let wraps = [0, 1].map(() => WRAPS[String(node.props.get('extension'))] ?? 10497);
   let from = linkTo(m, node, 'Vector')?.from;
-  const out: Json = {};
+  if (from?.idname === 'ShaderNodeCombineXYZ') {
+    // Each axis in a way of its own: a Math node that wraps it
+    const join = from;
+    const axes = ['X', 'Y'].map((id) => {
+      const axis = linkTo(m, join, id)?.from;
+      const wrap = axis?.idname === 'ShaderNodeMath' ? { WRAP: 10497, PINGPONG: 33648 }[String(axis.props.get('operation'))] : undefined;
+      return { wrap, split: wrap && axis ? linkTo(m, axis, 'Value')?.from : axis };
+    });
+    if (axes.every((x) => x.split?.idname === 'ShaderNodeSeparateXYZ' && x.split === axes[0]?.split)) {
+      wraps = wraps.map((w, i) => axes[i]?.wrap ?? w);
+      from = axes[0]?.split && linkTo(m, axes[0].split, 'Vector')?.from;
+    }
+  }
+  const [wrapS, wrapT] = wraps;
+  const sampler = { magFilter: near ? 9728 : 9729, minFilter: near ? 9984 : 9987, ...((wrapS !== 10497 || wrapT !== 10497) && { wrapS, wrapT }) };
+  const place: Json = {};
   if (from?.idname === 'ShaderNodeMapping') {
     const vectors = ['Location', 'Rotation', 'Scale'].map((k) => {
       if (from && linkedInput(m, from, k)) throw unsupported(`Exporting a Mapping node whose ${k} is linked`, 'Give it as a value.');
@@ -163,12 +220,12 @@ function placement(m: Material, node: ShaderNode, uvs: string[]): Json {
       return Array.isArray(v) ? v : [0, 0, 0];
     });
     const transform = mapped(vectors, String(from.props.get('vector_type')));
-    if (Object.keys(transform).length) out.extensions = { KHR_texture_transform: transform };
+    if (Object.keys(transform).length) place.extensions = { KHR_texture_transform: transform };
     from = linkTo(m, from, 'Vector')?.from;
   }
   const layer = from ? uvs.indexOf(uvName(from) ?? '') : 0;
-  if (layer > 0) out.texCoord = layer;
-  return out;
+  if (layer > 0) place.texCoord = layer;
+  return { sampler, place };
 }
 
 /** A Mapping node's place, turn and size as KHR_texture_transform has them, whose V runs down */
@@ -189,15 +246,15 @@ const nameOf = (x: unknown): string => (x instanceof NodeGroup ? x.name : '');
 
 /**
  * An input of the group glTF Material Output, which holds what glTF has and the Principled BSDF has not: how thick a
- * solid is, and where light does not come in. Nothing when it is 0
+ * solid is, where light does not come in, and more. Nothing when it is 0
  */
-function fromGroup(m: Material, name: string): { image?: Found; linked: boolean; value: unknown } | undefined {
+function fromGroup(m: Material, name: string): { group: ShaderNode; id: string; image?: Found; linked: boolean; value: unknown } | undefined {
   const group = m.nodes.find((n) => /^gltf (material output|settings)/i.test(nameOf(n.props.get('node_tree'))));
   const id = group?.kind.inputs.find((s) => s.n === name)?.id;
   if (!group || id === undefined) return undefined;
   const linked = linkedInput(m, group, id);
   const value = group.inputs.get(id);
-  return linked || value !== 0 ? { image: imageAt(m, group, id), linked, value } : undefined;
+  return linked || value !== 0 ? { group, id, image: imageAt(m, group, id), linked, value } : undefined;
 }
 
 /** How light fades in a solid, by the Volume Absorption at the output: the color left after a distance. Its own values count, not what is linked to them */
@@ -210,7 +267,7 @@ function absorption(m: Material): Json {
 }
 
 /** Inputs of the Principled BSDF whose images Blender's exporter writes, and this does not */
-const NO_IMAGE = ['Coat Roughness', 'Coat Normal', 'Sheen Weight', 'Sheen Tint', 'Sheen Roughness', 'Specular Tint', 'IOR'];
+const NO_IMAGE = ['Sheen Weight', 'IOR', 'Anisotropic', 'Anisotropic Rotation'];
 
 /** Emission as glTF has it: a factor up to 1, and what is above it as a strength */
 function emission(json: Json, ext: Json, color: number[], strength: number): void {
@@ -226,19 +283,52 @@ export function materialJson(m: Material, used: Set<string>, textures: Textures,
   const json: Json = {};
   const ext: Json = {};
   const texture = (found: Found, sources: Source[]): Json => {
-    const info: Json = { index: textures.add(found.node, sources), ...placement(m, found.node, uvs) };
-    if (info.extensions) used.add('KHR_texture_transform');
-    return info;
+    const { sampler, place } = sampling(m, found.node, uvs);
+    if (place.extensions) used.add('KHR_texture_transform');
+    return { index: textures.add(sampler, sources), ...place };
   };
   const whole = (found: Found): Json => texture(found, [{ image: found.image }]);
+  /** The image whose channel `to` glTF reads: as it is, or with the channel linked put there */
+  const channel = (found: Found, to: number): Json => (found.channel === undefined || found.channel === to ? whole(found) : texture(found, [{ image: found.image, from: found.channel, to }]));
+  const normalMap = (node: ShaderNode, socket: string): Json | undefined => {
+    const image = imageAt(m, node, socket);
+    if (!image) return undefined;
+    const map = linkTo(m, node, socket)?.from;
+    const strength = map?.idname === 'ShaderNodeNormalMap' ? (constant(m, map, 'Strength')?.[0] ?? 1) : 1;
+    return { ...whole(image), ...(strength !== 1 && { scale: strength }) };
+  };
   const finish = (pbr: Json): Json => {
     if (Object.keys(ext).length) {
       json.extensions = ext;
       for (const k of Object.keys(ext)) used.add(k);
     }
     json.name = m.name;
-    json.pbrMetallicRoughness = pbr;
+    if (Object.keys(pbr).length) json.pbrMetallicRoughness = pbr;
     return json;
+  };
+
+  const inputs = inputsOf(m);
+  /** The color and alpha, which glTF has in one texture */
+  const surfaceColor = (): Json => {
+    if (!inputs) return {};
+    const { color: node, id, alpha } = inputs;
+    const base = constant(m, node, id) ?? factor(m, node, id) ?? [1, 1, 1];
+    const fixed = alpha ? constant(m, alpha.node, alpha.socket)?.[0] : 1;
+    const { cutoff } = alpha ?? {};
+    const clear = fixed ?? (alpha && factor(m, alpha.node, alpha.socket)?.[0]) ?? 1;
+    if (cutoff !== undefined) {
+      json.alphaMode = 'MASK';
+      if (cutoff !== 0.5) json.alphaCutoff = cutoff;
+    } else if (clear < 1 || fixed === undefined) json.alphaMode = 'BLEND';
+    const color = [at(base, 0), at(base, 1), at(base, 2), cutoff !== undefined && fixed !== undefined ? Number(fixed >= cutoff) : clear];
+    const colorImage = imageAt(m, node, id);
+    const alphaImage = alpha && imageAt(m, alpha.node, alpha.socket);
+    if (alphaImage && alphaImage.channel !== 3) throw unsupported("Exporting an image's color linked to Alpha", "Link the Image Texture's Alpha output.");
+    const shown = colorImage ?? alphaImage;
+    return {
+      ...(color.some((x) => x !== 1) && { baseColorFactor: color }),
+      ...(shown && { baseColorTexture: texture(shown, [...(colorImage ? [{ image: colorImage.image }] : []), ...(alphaImage ? [{ image: alphaImage.image, from: 3, to: 3 }] : [])]) })
+    };
   };
 
   const bsdf = m.surfaceBsdf();
@@ -254,6 +344,12 @@ export function materialJson(m: Material, used: Set<string>, textures: Textures,
     if (image) json.emissiveTexture = whole(image);
     return finish({ baseColorFactor: [0, 0, 0, 1] });
   }
+  if (!bsdf && inputs) {
+    if (sides !== undefined) json.doubleSided = sides;
+    ext.KHR_materials_unlit = {};
+    // For readers that do not know the extension
+    return finish({ ...surfaceColor(), metallicFactor: 0, roughnessFactor: 0.9 });
+  }
   if (!bsdf) {
     json.name = m.name;
     return json;
@@ -263,9 +359,7 @@ export function materialJson(m: Material, used: Set<string>, textures: Textures,
   /** An input's value: its constant, or what multiplies its texture; none leaves glTF's default */
   const value = (name: string): number[] | undefined => constant(m, bsdf, name) ?? factor(m, bsdf, name);
   const number = (name: string, d: number): number => value(name)?.[0] ?? d;
-  const base = value('Base Color') ?? [1, 1, 1];
-  const alpha = number('Alpha', 1);
-  if (alpha < 1 || !constant(m, bsdf, 'Alpha')) json.alphaMode = 'BLEND';
+  const pbr = surfaceColor();
   if (sides !== undefined) json.doubleSided = sides;
 
   const glow = number('Emission Strength', 1);
@@ -280,42 +374,68 @@ export function materialJson(m: Material, used: Set<string>, textures: Textures,
     return w > 0 ? { factor: w, image } : undefined;
   };
   const coat = weight('Coat Weight');
-  if (coat) {
+  const coatRough = imageAt(m, bsdf, 'Coat Roughness');
+  const coatNormal = normalMap(bsdf, 'Coat Normal');
+  if (coat || coatRough || coatNormal) {
     // The exporter leaves out the coat roughness at its Blender default, 0.03
-    const rough = constant(m, bsdf, 'Coat Roughness')?.[0] ?? f32(0.03);
-    ext.KHR_materials_clearcoat = { clearcoatFactor: coat.factor, ...(rough !== f32(0.03) && { clearcoatRoughnessFactor: rough }), ...(coat.image && { clearcoatTexture: whole(coat.image) }) };
+    const rough = number('Coat Roughness', coatRough ? 1 : f32(0.03));
+    ext.KHR_materials_clearcoat = {
+      ...(coat && { clearcoatFactor: coat.factor }),
+      ...(rough !== f32(0.03) && { clearcoatRoughnessFactor: rough }),
+      ...(coat?.image && { clearcoatTexture: channel(coat.image, 0) }),
+      ...(coatRough && { clearcoatRoughnessTexture: channel(coatRough, 1) }),
+      ...(coatNormal && { clearcoatNormalTexture: coatNormal })
+    };
   }
   const trans = weight('Transmission Weight');
-  if (trans) ext.KHR_materials_transmission = { transmissionFactor: trans.factor, ...(trans.image && { transmissionTexture: whole(trans.image) }) };
-  if (trans && thickness) ext.KHR_materials_volume = { ...(thickness.image ? { thicknessFactor: 1, thicknessTexture: whole(thickness.image) } : !thickness.linked && { thicknessFactor: thickness.value }), ...absorption(m) };
-  const occlusion = fromGroup(m, 'Occlusion')?.image;
-  if (occlusion) json.occlusionTexture = whole(occlusion);
+  if (trans) ext.KHR_materials_transmission = { transmissionFactor: trans.factor, ...(trans.image && { transmissionTexture: channel(trans.image, 0) }) };
+  if (trans && thickness) ext.KHR_materials_volume = { ...(thickness.image ? { thicknessFactor: factor(m, thickness.group, thickness.id)?.[0] ?? 1, thicknessTexture: channel(thickness.image, 1) } : !thickness.linked && { thicknessFactor: thickness.value }), ...absorption(m) };
+  const dispersion = fromGroup(m, 'Dispersion');
+  if (ext.KHR_materials_volume && typeof dispersion?.value === 'number' && !dispersion.linked) ext.KHR_materials_dispersion = { dispersion: dispersion.value };
+  const film = fromGroup(m, 'Iridescence Factor');
+  if (film && !film.linked) {
+    const [filmIor, thick] = [number('Thin Film IOR', f32(1.33)), number('Thin Film Thickness', 400)];
+    ext.KHR_materials_iridescence = { iridescenceFactor: film.value, ...(filmIor !== f32(1.3) && { iridescenceIor: filmIor }), ...(thick !== 400 && { iridescenceThicknessMaximum: thick }) };
+  }
+  const occlusion = fromGroup(m, 'Occlusion');
+  if (occlusion?.image) {
+    // Mixed with white, as much of it as the other part is its strength
+    const mix = linkTo(m, occlusion.group, occlusion.id)?.from;
+    const mixed = mix?.idname === 'ShaderNodeMix' && mix.props.get('blend_type') === 'MIX' && constant(m, mix, 'A_Color')?.slice(0, 3).every((x) => x === 1);
+    const strength = mixed ? (constant(m, mix, 'Factor_Float')?.[0] ?? 1) : 1;
+    json.occlusionTexture = { ...channel(occlusion.image, 0), ...(strength !== 1 && { strength }) };
+  }
+  const [turn, along] = [number('Anisotropic Rotation', 0), number('Anisotropic', 0)];
+  if (turn || along) ext.KHR_materials_anisotropy = { ...(along && { anisotropyStrength: along }), ...(turn && { anisotropyRotation: turn * 2 * Math.PI }) };
   const specImage = imageAt(m, bsdf, 'Specular IOR Level');
-  const spec = (constant(m, bsdf, 'Specular IOR Level')?.[0] ?? 0.5) * 2;
-  const tint = (constant(m, bsdf, 'Specular Tint') ?? [1, 1, 1]).slice(0, 3).map((x) => x * spec);
-  if (specImage || tint.some((x) => x !== 1)) ext.KHR_materials_specular = { ...(tint.some((x) => x !== 1) && { specularColorFactor: tint }), ...(specImage && { specularTexture: whole(specImage) }) };
+  const tintImage = imageAt(m, bsdf, 'Specular Tint');
+  const spec = number('Specular IOR Level', 0.5) * 2;
+  // glTF's factor goes up to 1: what is above it is in the color
+  const over = specImage ? 1 : Math.max(1, spec);
+  const tint = (value('Specular Tint') ?? [1, 1, 1]).slice(0, 3).map((x) => x * over);
+  const specular = {
+    ...(spec / over !== 1 && { specularFactor: spec / over }),
+    ...(specImage && { specularTexture: channel(specImage, 3) }),
+    ...(tint.some((x) => x !== 1) && { specularColorFactor: tint }),
+    ...(tintImage && { specularColorTexture: whole(tintImage) })
+  };
+  if (Object.keys(specular).length) ext.KHR_materials_specular = specular;
   if ((constant(m, bsdf, 'Sheen Weight')?.[0] ?? 0) > 0) {
-    ext.KHR_materials_sheen = { sheenColorFactor: (constant(m, bsdf, 'Sheen Tint') ?? [1, 1, 1]).slice(0, 3), sheenRoughnessFactor: constant(m, bsdf, 'Sheen Roughness')?.[0] ?? 0.5 };
+    const [colorImage, roughImage] = [imageAt(m, bsdf, 'Sheen Tint'), imageAt(m, bsdf, 'Sheen Roughness')];
+    ext.KHR_materials_sheen = {
+      sheenColorFactor: (value('Sheen Tint') ?? [1, 1, 1]).slice(0, 3),
+      ...(colorImage && { sheenColorTexture: whole(colorImage) }),
+      sheenRoughnessFactor: number('Sheen Roughness', roughImage ? 1 : 0.5),
+      ...(roughImage && { sheenRoughnessTexture: channel(roughImage, 3) })
+    };
   }
   const ior = constant(m, bsdf, 'IOR')?.[0] ?? 1.5;
   // The exporter writes the IOR only beside an extension that uses it, and for a solid
   if ((thickness || ext.KHR_materials_transmission !== undefined || ext.KHR_materials_specular !== undefined) && f32(ior) !== 1.5) ext.KHR_materials_ior = { ior };
 
-  const normal = imageAt(m, bsdf, 'Normal');
-  if (normal) {
-    const map = linkTo(m, bsdf, 'Normal')?.from;
-    const strength = map?.idname === 'ShaderNodeNormalMap' ? (constant(m, map, 'Strength')?.[0] ?? 1) : 1;
-    json.normalTexture = { ...whole(normal), ...(strength !== 1 && { scale: strength }) };
-  }
+  const normal = normalMap(bsdf, 'Normal');
+  if (normal) json.normalTexture = normal;
 
-  const pbr: Json = {};
-  const color = [at(base, 0), at(base, 1), at(base, 2), alpha];
-  if (color.some((x) => x !== 1)) pbr.baseColorFactor = color;
-  const colorImage = imageAt(m, bsdf, 'Base Color');
-  const alphaImage = imageAt(m, bsdf, 'Alpha');
-  if (alphaImage && alphaImage.channel !== 3) throw unsupported("Exporting an image's color linked to Alpha", "Link the Image Texture's Alpha output.");
-  const shown = colorImage ?? alphaImage;
-  if (shown) pbr.baseColorTexture = texture(shown, [...(colorImage ? [{ image: colorImage.image }] : []), ...(alphaImage ? [{ image: alphaImage.image, from: 3, to: 3 }] : [])]);
   const metallic = number('Metallic', 1);
   const roughness = number('Roughness', 1);
   if (metallic !== 1) pbr.metallicFactor = metallic;

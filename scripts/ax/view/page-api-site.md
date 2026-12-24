@@ -555,10 +555,10 @@ Ask the user and wait for the answer. Use it only for a choice that is theirs to
 }
 ```
 
-### preview_3d (263 tokens)
+### preview_3d (390 tokens)
 
 ```
-See a 3D model (.glb, .gltf) from its sides, in one image, with its meshes, triangles, materials, textures, animations and bounds, and warnings for what is off. Models here are in meters, +Y up, with the origin at the bottom centre (standing on the ground at 0, centred on x and z). Use it on a model you made or changed before telling the user it is done; fix what it warns of with bash (the script that made it, or gltf-transform).
+See a 3D model (.glb, .gltf) from any side, in one image, with its meshes, triangles, materials, textures, animations and bounds, and warnings for what is off. Models here are in meters, +Y up, with the origin at the bottom centre (standing on the ground at 0, centred on x and z). Use it on a model you made or changed before telling the user it is done; fix what it warns of with bash (the script that made it, or gltf-transform).
 ```
 
 ```json
@@ -572,17 +572,27 @@ See a 3D model (.glb, .gltf) from its sides, in one image, with its meshes, tria
     "views": {
       "type": "array",
       "items": {
-        "type": "string",
-        "enum": [
-          "front",
-          "right",
-          "back",
-          "left",
-          "top",
-          "bottom"
-        ]
+        "type": "string"
       },
-      "description": "The sides to see it from; default [\"front\",\"right\",\"back\",\"top\"]."
+      "description": "Where to see it from: \"front\", \"right\", \"back\", \"left\", \"top\", \"bottom\", degrees round to the right and up (\"45,30\"), or a camera of the file, by name; default [\"front\",\"right\",\"back\",\"top\"]."
+    },
+    "object": {
+      "type": "string",
+      "description": "An object to see close up, by name."
+    },
+    "over": {
+      "type": "string",
+      "description": "A picture's path (a drawing, a photo): the model's lines are laid over it, to compare them."
+    },
+    "boxes": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "number"
+        }
+      },
+      "description": "With over: the part of the picture for each view, [x, y, width, height] in its px; default all of it."
     },
     "mode": {
       "type": "string",
@@ -595,7 +605,7 @@ See a 3D model (.glb, .gltf) from its sides, in one image, with its meshes, tria
     },
     "size": {
       "type": "number",
-      "description": "Each view's width and height in px, 128 to 768; default 384."
+      "description": "Each view's width and height in px, 128 to 768; default 384, with over 640."
     }
   },
   "required": [

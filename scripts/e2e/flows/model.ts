@@ -71,7 +71,7 @@ export const model3d: Flow = {
   name: 'model-3d',
   draws3d: true,
   label:
-    "with the sandbox's network on None: a node script imports three and its GLTFExporter by name and writes table.glb → gltf-transform inspect gives its numbers in meters and no warning → another imports glTF-Transform by name and what the app adds to it, places the table as a part in a scene, gives its wood KHR_materials_scatter and writes it as scene.gltf, which it reads back with the extension and the part's source → render draws it through its camera into a PNG, saying the table's legs go past the picture's bottom edge → preview_3d shows it from four sides, its card showing the views → a page imports three and an addon by the same names → ask_user shows the model (with a picture of its view) and the page side by side; the model opens in the pane beside the chat and is edited there (a sphere added), and the answer, which says the user changed it, chosen and typed goes back as its result → the next message tells the model what the user changed in the editor → opened from the Files tab it shows in a 3D view, turned by a drag and by its buttons, and its card then shows a picture of it",
+    "with the sandbox's network on None: a node script imports three and its GLTFExporter by name and writes table.glb → gltf-transform inspect gives its numbers in meters and no warning → another imports glTF-Transform by name and what the app adds to it, places the table as a part in a scene, gives its wood KHR_materials_scatter and writes it as scene.gltf, which it reads back with the extension and the part's source → render draws it through its camera into a PNG, saying the table's legs go past the picture's bottom edge → preview_3d shows it from four sides, its card showing the views, and lays the scene's lines over the picture render drew, through its camera and from 45° round and 30° up → a page imports three and an addon by the same names → ask_user shows the model (with a picture of its view) and the page side by side; the model opens in the pane beside the chat and is edited there (a sphere added), and the answer, which says the user changed it, chosen and typed goes back as its result → the next message tells the model what the user changed in the editor → opened from the Files tab it shows in a 3D view, turned by a drag and by its buttons, and its card then shows a picture of it",
   async run({ page, url, a11y, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -120,6 +120,30 @@ export const model3d: Flow = {
     const size = await views.evaluate((img: HTMLImageElement) => [img.naturalWidth, img.naturalHeight]);
     if (size[0] !== 768 || size[1] !== 768) throw new Error(`The views are ${size.join('×')} px, not four of 384 px in a square`);
     await shot('model views');
+
+    // Laid over a picture: what render drew through the scene's camera, by that camera and by degrees with one object
+    await send(page, `#call preview_3d ${JSON.stringify({ path: 'scene.gltf', views: ['Front', '45,30'], object: 'table', over: 'scene-Front.png', boxes: [[0, 0, 320, 240], [0, 0, 320, 240]] })}`);
+    const over = latest(page).getByRole('img', { name: 'table/scene.gltf seen from each side' }).first();
+    await over.waitFor({ timeout: 60_000 });
+    await settled(page);
+    const lines = await over.evaluate((img: HTMLImageElement) => {
+      const c = document.createElement('canvas');
+      [c.width, c.height] = [img.naturalWidth, img.naturalHeight];
+      const g = c.getContext('2d');
+      g?.drawImage(img, 0, 0);
+      let [left, right] = [0, 0];
+      const { data } = g?.getImageData(0, 0, c.width, c.height) ?? { data: [] };
+      for (let i = 0; i < data.length; i += 4) {
+        // Red, thinned by the picture's compression; not the table's wood, which is more green than blue
+        const [r = 0, green = 0, blue = 0] = data.slice(i, i + 3);
+        if (r < green + 60 || Math.abs(green - blue) > 40) continue;
+        if ((i / 4) % c.width < c.width / 2) left++;
+        else right++;
+      }
+      return { size: [c.width, c.height], red: [left, right] };
+    });
+    if (lines.size.join() !== '1280,640' || lines.red.some((n) => n < 300)) throw new Error(`The table's lines are not over the picture in both views: ${JSON.stringify(lines)}`);
+    await shot('model lines over a picture');
 
     // A page imports three by the same name, and gets the same library
     const PAGE = `<!doctype html><meta charset="utf-8"><title>Table</title><h1 id="r">…</h1><script type="module">import * as THREE from 'three';\nimport { OrbitControls } from 'three/addons/controls/OrbitControls.js';\ndocument.getElementById('r').textContent = 'three ' + THREE.REVISION + ' ' + typeof OrbitControls;</script>`;

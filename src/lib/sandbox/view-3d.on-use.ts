@@ -14,7 +14,7 @@ import { firstLight, litBy, underSky, type Viewing } from '../scene/view-light';
 import { denoiserFile, gltfEngineFile, pathtracerSource, playSource, view3dSource } from './carried';
 import { inspectPage } from './inspect';
 import type { SandboxPage } from './client';
-import type { Side, Style } from './view-3d-options';
+import type { Over, ViewsAsked } from './view-3d-options';
 import { parseDrawn, type Drawn, type Shots, type VideoJob } from '../../../sandbox/shell-protocol';
 
 /** A model and what it needs: its path in its files ('table.glb'), and its files (it, and a .gltf's .bin and images) */
@@ -30,6 +30,7 @@ export interface OrbitLabels {
 }
 
 const VIEW_FILE = 'view-3d.js';
+const OVER_FILE = 'view-3d-over';
 const ENGINE_FILE = 'gltf-transform.js';
 const TRACER_FILE = 'pathtracer.js';
 const DENOISER_FILE = 'denoiser.js';
@@ -115,19 +116,25 @@ export interface ModelViews {
   missing: string[];
   /** Why the model could not be drawn */
   error?: string;
+  /** Over a picture: how wide the model is by what is drawn there, both as high, for each view (none for a camera's) */
+  widths?: (number | undefined)[];
 }
 
 /** Time to draw the views at most, in the sandbox's script time */
 const VIEWS_SCRIPT = 'for (let i = 0; i < 360 && !window.view3dResult; i++) await new Promise((r) => setTimeout(r, 25));\nreturn window.view3dResult ? await window.view3dResult : JSON.stringify({ error: "the 3D view did not start" });';
 
-/** A model seen from `views`, drawn in `style`, each view `size` px square, with its numbers */
-export async function viewModel(model: ModelFiles, o: { views: Side[]; style: Style; size: number }, signal: AbortSignal): Promise<ModelViews> {
+/** How long a model's views may take, in ms: 200,000 triangles take a second or more a view where the browser draws without a GPU */
+const VIEWS_MS = 45_000;
+
+/** A model as its views see it, or its lines over a picture, with its numbers */
+export async function viewModel(model: ModelFiles, { over, ...asked }: ViewsAsked & { over?: Over<Blob> }, signal: AbortSignal): Promise<ModelViews> {
   const [view, engine] = await Promise.all([view3dSource(), gltfEngineFile().then((b) => b.text())]);
-  const html = pageHtml({ mode: 'views', model: model.path, views: o.views, style: o.style, size: o.size, engine: true });
-  const r = await inspectPage(html, { path: 'index.html', files: siteFiles(model, { [VIEW_FILE]: view, [ENGINE_FILE]: engine }) }, { waitMs: 0, script: VIEWS_SCRIPT, scriptAlone: true, reach: 'none', signal });
+  const html = pageHtml({ mode: 'views', model: model.path, ...asked, ...(over ? { over: OVER_FILE, boxes: over.boxes } : {}), engine: true });
+  const files = { ...siteFiles(model, { [VIEW_FILE]: view, [ENGINE_FILE]: engine }), ...(over ? { [OVER_FILE]: over.picture } : {}) };
+  const r = await inspectPage(html, { path: 'index.html', files }, { waitMs: 0, script: VIEWS_SCRIPT, scriptMs: VIEWS_MS, scriptAlone: true, reach: 'none', signal });
   const problems = r.logs.filter((l) => l.level === 'error' || l.level === 'exception').map((l) => l.text);
   if (r.scriptError || r.scriptResult === undefined)
-    return { report: '', missing: [], error: r.scriptError ?? (r.scriptTimedOut ? 'drawing the views took too long' : r.closed ? 'the 3D view stopped answering' : (problems[0] ?? 'the 3D view did not answer')) };
+    return { report: '', missing: [], error: r.scriptError ?? (r.scriptTimedOut || (r.closed && !('notStarted' in r.closed)) ? 'drawing the views took too long: ask for fewer or smaller ones, or make the model of fewer triangles' : r.closed ? 'the 3D view did not start' : (problems[0] ?? 'the 3D view did not answer')) };
   return parseViews(r.scriptResult);
 }
 
@@ -376,5 +383,6 @@ export function parseViews(text: string): ModelViews {
   const error = typeof v.error === 'string' ? v.error : undefined;
   const m = typeof v.image === 'string' ? /^data:(image\/(?:webp|png));base64,([A-Za-z0-9+/=]+)$/.exec(v.image) : null;
   const image = m?.[1] && m[2] ? new Blob([fromBase64(m[2])], { type: m[1] }) : undefined;
-  return { report, missing, ...(image ? { image } : {}), ...(error ? { error } : {}) };
+  const widths = Array.isArray(v.widths) ? v.widths.map((w) => (typeof w === 'number' ? w : undefined)) : undefined;
+  return { report, missing, ...(image ? { image } : {}), ...(error ? { error } : {}), ...(widths ? { widths } : {}) };
 }

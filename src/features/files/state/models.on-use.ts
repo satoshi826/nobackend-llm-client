@@ -9,7 +9,7 @@ import { folderOf, isInside } from '../../../lib/paths';
 import { isRecord } from '../../../lib/parse';
 import { lightAndClips, orbitPage, teller, viewModel, type ModelFiles, type ModelViews, type OrbitLabels } from '../../../lib/sandbox/view-3d.on-use';
 import type { Viewing } from '../../../lib/scene/view-light';
-import { isModel, type Side, type Style } from '../../../lib/sandbox/view-3d-options';
+import { isModel, type Over, type ViewsAsked } from '../../../lib/sandbox/view-3d-options';
 
 /** How long the light stays where it is before it is taken to rest, in ms */
 const RESTS_MS = 150;
@@ -43,9 +43,11 @@ export async function modelView(f: FileEntry, labels: OrbitLabels, viewing: Read
   return { ...shown, own, ...clips };
 }
 
-/** A model seen from `views` (none: only its numbers), for preview_3d */
-export async function modelViews(f: FileEntry, o: { views: Side[]; style: Style; size: number }, signal: AbortSignal): Promise<ModelViews> {
-  return viewModel(await modelFilesOf(f), o, signal);
+/** A model as its views see it, or its lines over a picture (none of either: only its numbers), for preview_3d */
+export async function modelViews(f: FileEntry, { over, ...asked }: ViewsAsked & { over?: Over<FileEntry> }, signal: AbortSignal): Promise<ModelViews> {
+  const picture = over && (await fdb.readBytes(over.picture.id));
+  if (picture === null) return { report: '', missing: [], error: 'the picture is not stored in this browser' };
+  return viewModel(await modelFilesOf(f), { ...asked, ...(over && picture ? { over: { ...over, picture } } : {}) }, signal);
 }
 
 /**

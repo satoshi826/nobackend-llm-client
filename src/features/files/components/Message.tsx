@@ -105,7 +105,7 @@ function PageShot({ p, name }: { p: ToolPart; name: string }) {
 
 /** The grid preview_3d draws a model's views in, as the view does (sandbox/view-3d.js): its columns and rows */
 function viewsGrid(views: unknown): { width: number; height: number } {
-  const n = Array.isArray(views) && views.length ? new Set(views).size : 4;
+  const n = Array.isArray(views) && views.length ? views.length : 4;
   const width = n <= 1 ? 1 : n <= 4 ? 2 : 3;
   return { width, height: Math.ceil(n / width) };
 }

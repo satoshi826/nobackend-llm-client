@@ -174,7 +174,7 @@ function inFace(places: Float64Array, n: Vec3, q: Vec3): Vec3 {
 }
 
 /** How much of each corner is in a point of the face's plane: written out, as a large face is gone round once for each of its corners */
-function meanValue(places: Float64Array, [px, py, pz]: Vec3, [nx, ny, nz]: Vec3): Float64Array {
+export function meanValue(places: Float64Array, [px, py, pz]: Vec3, [nx, ny, nz]: Vec3): Float64Array {
   const k = places.length / 3;
   const out = new Float64Array(k);
   const r = new Float64Array(k);

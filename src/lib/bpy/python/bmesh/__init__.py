@@ -2,7 +2,7 @@
 import _bpy_rt as _rt
 from _bpy_rt import call as _call, unsupported as _unsupported
 
-from . import ops, types  # noqa: F401
+from . import ops, types, utils  # noqa: F401
 
 
 def new(use_operators=True):
@@ -18,13 +18,12 @@ def update_edit_mesh(*a, **kw):
     raise _unsupported("bmesh.update_edit_mesh()", "Stay in object mode and write back with bm.to_mesh(obj.data).")
 
 
-class _Utils:
+class _Geometry:
     def __getattr__(self, name):
-        raise _unsupported(f"bmesh.utils.{name}", "Use bmesh.ops or the element sequences (verts.new, faces.new).")
+        raise _unsupported(f"bmesh.geometry.{name}", "Use mathutils.geometry or the faces' own methods.")
 
 
-utils = _Utils()
-geometry = _Utils()
+geometry = _Geometry()
 
 
 _SIDES = {"top": (2, 1), "bottom": (2, -1), "right": (0, 1), "left": (0, -1), "back": (1, 1), "front": (1, -1)}

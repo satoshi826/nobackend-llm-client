@@ -27,6 +27,7 @@ import bpyExtrasAnim from './python/bpy_extras/anim_utils.py?raw';
 import bmeshInit from './python/bmesh/__init__.py?raw';
 import bmeshOps from './python/bmesh/ops.py?raw';
 import bmeshTypes from './python/bmesh/types.py?raw';
+import bmeshUtils from './python/bmesh/utils.py?raw';
 
 export { Session };
 
@@ -62,7 +63,8 @@ const FILES: [string, string][] = [
   ['bpy_extras/anim_utils.py', bpyExtrasAnim],
   ['bmesh/__init__.py', bmeshInit],
   ['bmesh/ops.py', bmeshOps],
-  ['bmesh/types.py', bmeshTypes]
+  ['bmesh/types.py', bmeshTypes],
+  ['bmesh/utils.py', bmeshUtils]
 ];
 
 export { isManifoldLib };

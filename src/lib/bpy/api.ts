@@ -4,6 +4,7 @@
 // give for a name it lacks, or with "not supported" for a name Blender has and this does not
 import { animator } from './animation';
 import { BMEdge, BMesh, BMFace, BMVert, type BMElem } from './bmesh';
+import { runUtil } from './bmesh-utils';
 import { at } from './math';
 import { edgeKey, type MeshData } from './mesh';
 import { runBmeshOp, runOperator } from './operators/index';
@@ -131,6 +132,8 @@ export class Session {
         return this.ref(new BMesh(), 'BMesh');
       case 'bmesh_op':
         return runBmeshOp(this, str(a0, 'op'), isRecord(a1) ? a1 : {});
+      case 'bmesh_util':
+        return runUtil(str(a0, 'name'), Array.isArray(a1) ? a1.map((x) => this.arg(x)) : []).map((x) => ('corner' in x ? this.ref(x.face, 'BMLoop', x.corner) : this.elem(x)));
       case 'context':
         return this.context(str(a0, 'name'));
       case 'context_set':

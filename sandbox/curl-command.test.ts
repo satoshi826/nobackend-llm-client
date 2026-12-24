@@ -13,7 +13,7 @@ function web(asked: Asked[]): typeof fetch {
     const req = new Request(url, init);
     asked.push({ method: req.method, url, headers: Object.fromEntries(req.headers), body: req.method === 'GET' || req.method === 'HEAD' ? '' : await req.text() });
     const u = new URL(url);
-    if (u.pathname === '/slow') return new Promise((_, reject) => init?.signal?.addEventListener('abort', () => reject(new DOMException('timed out', 'TimeoutError'))));
+    if (u.pathname === '/slow') return new Promise((_, reject) => init?.signal?.addEventListener('abort', () => reject(init.signal?.reason)));
     if (u.pathname === '/missing') return new Response('no such page\n', { status: 404, statusText: 'Not Found' });
     if (u.host === 'cors.example') throw new TypeError(`${url}: cors.example answered, but does not let pages and code with no origin read its answer (CORS)`);
     return new Response(req.method === 'HEAD' ? null : `hello from ${u.pathname}\n`, { status: 200, headers: { 'content-type': 'text/plain' } });

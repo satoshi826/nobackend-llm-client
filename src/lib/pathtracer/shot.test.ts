@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Camera, RenderOptions, Scene } from './scene.ts';
 import { renderShot, SHOW_EVERY, type Shot } from './shot.ts';
 import { cornell } from './test-scenes.ts';
+import { awakeClock, type Clock } from '../../../sandbox/clock.js';
 
 const { scene, camera } = cornell();
 const picture = { width: 8, height: 6, samples: 64, bounces: 4 };
@@ -37,10 +38,13 @@ async function ended<T>(shot: Promise<T>): Promise<T> {
 }
 
 describe('a shot', () => {
+  let clock: Clock;
   beforeEach(() => {
     vi.useFakeTimers();
+    clock = awakeClock();
   });
   afterEach(() => {
+    clock.stop();
     vi.useRealTimers();
   });
 
@@ -55,11 +59,27 @@ describe('a shot', () => {
     const tracer = renderer(500, 10);
     const start = Date.now();
     // Its first sample is there after 500 ms; half of the 500 ms left is this shot's
-    const shot = await ended(renderShot(tracer, scene, camera, { ...picture, samples: 1000 }, { time: { until: start + 1000, shots: 2 } }));
+    const shot = await ended(renderShot(tracer, scene, camera, { ...picture, samples: 1000 }, { time: { clock, until: 1000, shots: 2 } }));
     expect(tracer.asked).toEqual([1, 2, 4, 8, 16, 26]);
     expect(shot.samples).toBe(26);
     expect(shot.of).toBe(1000);
     expect(Date.now() - start).toBeLessThanOrEqual(760);
+  });
+
+  it('takes as many samples in its time when the browser suspends the page for a minute in it', async () => {
+    const taken = async (suspended: boolean) => {
+      const clock = awakeClock();
+      const tracer = renderer(500, 10);
+      const shot = ended(renderShot(tracer, scene, camera, { ...picture, samples: 100000 }, { time: { clock, until: 10_000, shots: 1 } }));
+      if (suspended) setTimeout(() => vi.setSystemTime(Date.now() + 60_000), 4000);
+      const { samples } = await shot;
+      clock.stop();
+      return samples;
+    };
+    const all = await taken(false);
+    expect(all).toBeGreaterThan(900);
+    // (a second of it is taken for time the page ran)
+    expect(await taken(true)).toBeGreaterThan(all - 110);
   });
 
   it('takes the noise out of the picture it ends with, given the first surfaces under the pixels', async () => {
@@ -81,7 +101,7 @@ describe('a shot', () => {
 
   it('fails where its time allows no first sample, and where the device is lost', async () => {
     const slow = renderer(5000, 10);
-    await expect(ended(renderShot(slow, scene, camera, picture, { time: { until: Date.now() + 1000, shots: 1 } }))).rejects.toThrow(/no sample/);
+    await expect(ended(renderShot(slow, scene, camera, picture, { time: { clock, until: 1000, shots: 1 } }))).rejects.toThrow(/no sample/);
     const tracer = renderer(100, 10);
     const shot = renderShot(tracer, scene, camera, picture);
     await vi.advanceTimersByTimeAsync(150);

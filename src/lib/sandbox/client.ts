@@ -8,6 +8,7 @@ import { isSiteHost, sandboxCsp, sandboxPage, type SandboxNetwork } from '../../
 import { fetchableUrl } from '../fetcher/protocol';
 import { PageError, type Completion, type CompletionChunk, type CompletionRequest } from '../chat/completions';
 import { isOneOf, isRecord, messageOf } from '../parse';
+import { awakeClock, ownTicks, type Clock } from '../../../sandbox/clock';
 import { parseParsed, type Parsed, type ParseScript } from '../../../sandbox/shell-protocol';
 
 export { isSiteHost, LIBRARY_HOSTS, SANDBOX_NETWORKS, type SandboxNetwork } from '../../../csp.config';
@@ -254,44 +255,6 @@ export function callAnswerer(port: MessagePort, api: PageApi, signal: AbortSigna
   };
 }
 
-/**
- * Time that stops while held: a tried page's time does not count while a request of it waits to be fetched again
- * through the app (the user may be asked)
- */
-export interface Clock {
-  /** Runs fn after ms of time not held; returns what cancels it */
-  after(ms: number, fn: () => void): () => void;
-  hold(): void;
-  release(): void;
-}
-export function holdableClock(): Clock {
-  type Wait = { left: number; since: number; timer?: ReturnType<typeof setTimeout>; fn(): void };
-  let held = 0;
-  const waits = new Set<Wait>();
-  const start = (w: Wait) => {
-    w.since = Date.now();
-    w.timer = setTimeout(() => (waits.delete(w), w.fn()), w.left);
-  };
-  return {
-    after(ms, fn) {
-      const w: Wait = { left: ms, since: 0, fn };
-      waits.add(w);
-      if (!held) start(w);
-      return () => (clearTimeout(w.timer), waits.delete(w));
-    },
-    hold() {
-      if (held++) return;
-      for (const w of waits) {
-        clearTimeout(w.timer);
-        w.left -= Date.now() - w.since;
-      }
-    },
-    release() {
-      if (!held || --held) return;
-      for (const w of waits) start(w);
-    }
-  };
-}
 /** Wait ms of the clock's time (a stop given ends the wait at once) */
 export const sleepOn = (clock: Clock, ms: number, signal?: AbortSignal) =>
   new Promise<void>((r) => {
@@ -418,22 +381,24 @@ export function renderInFrame(
 ): () => void {
   const ctrl = new AbortController();
   let timer: ReturnType<typeof setInterval> | undefined;
+  const clock = awakeClock(ownTicks);
+  ctrl.signal.addEventListener('abort', () => clock.stop(), { once: true });
   // A sandbox page that never announces itself (it failed to load) counts as stuck, rather than a blank frame
-  const waiting = setTimeout(() => {
+  const loaded = clock.after(CONNECT_MS, () => {
     ctrl.abort();
     onStuck();
-  }, CONNECT_MS);
+  });
   void connect(frame, reach, ctrl.signal).then((port) => {
-    clearTimeout(waiting);
+    loaded();
     if (ctrl.signal.aborted) return port.close();
-    let last = Date.now();
+    let last = clock.now();
     let n = 0;
     const calls = page?.api && callAnswerer(port, page.api, ctrl.signal);
     const picture = page?.picture?.();
     port.onmessage = (e) => {
       const d = parseFromSandbox(e.data);
       if (!d) return;
-      if (d.type === 'pong') last = Date.now();
+      if (d.type === 'pong') last = clock.now();
       else if (d.type === 'started' && picture) void pictureForFile(port, picture, ctrl.signal);
       else if (d.type === 'blocked') cleanHosts([d.host]).forEach((h) => onBlocked?.(h));
       else if (d.type === 'refetch') void answerRefetch(port, reach, d, ctrl.signal);
@@ -455,21 +420,19 @@ export function renderInFrame(
       port.postMessage({ type: 'tell', told });
     });
     timer = setInterval(() => {
-      if (Date.now() - last <= STUCK_MS) {
+      if (clock.now() - last <= STUCK_MS) {
         port.postMessage({ type: 'ping', n: ++n });
         return;
       }
       clearInterval(timer);
+      clock.stop();
       port.close();
       onStuck();
     }, 1000);
     // On the way out the page sends what it had not saved yet: the port stays open for that a moment
     ctrl.signal.addEventListener('abort', () => (clearInterval(timer), untold?.(), setTimeout(() => port.close(), 300)), { once: true });
   });
-  return () => {
-    clearTimeout(waiting);
-    ctrl.abort();
-  };
+  return () => ctrl.abort();
 }
 
 // ---- trying a page (inspect.ts, loaded on first use): what it reads back ----
@@ -679,11 +642,12 @@ function hiddenFrame(reach: SandboxReach): Hidden {
   });
   f.src = sandboxUrl(reach);
   document.body.append(f);
-  const late = sleep(CONNECT_MS).then(() => {
+  const clock = awakeClock(ownTicks);
+  const late = sleepOn(clock, CONNECT_MS).then(() => {
     giveUp.abort();
     return null;
   });
-  return { frame: f, port: Promise.race([connected, late]) };
+  return { frame: f, port: Promise.race([connected, late]).finally(() => clock.stop()) };
 }
 
 export const RUN_TIMEOUT_MS = 10_000;

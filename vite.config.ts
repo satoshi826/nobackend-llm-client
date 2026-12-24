@@ -45,9 +45,9 @@ function cspMetaPlugin(policies: Record<string, string>): Plugin {
 
 /**
  * The sandbox pages (sandbox/sandbox.html → /sandbox/, /sandbox/allowlist/, /sandbox/web/: csp.config.ts sandboxPage),
- * one for each network, with its CSP and what it reaches put in, and sandbox/rewrite.js, storage.js, node.js, node-test.js,
- * net.js and libraries.js with the list of the libraries the app carries (into its inline script: the page has no
- * origin to load scripts from); served by the dev server too
+ * one for each network, with its CSP and what it reaches put in, and sandbox/clock.js, rewrite.js, storage.js, node.js,
+ * node-test.js, net.js and libraries.js with the list of the libraries the app carries (into its inline script: the
+ * page has no origin to load scripts from); served by the dev server too
  */
 function sandboxPagePlugin(base: string): Plugin {
   const part = (name: string) => {
@@ -59,6 +59,7 @@ function sandboxPagePlugin(base: string): Plugin {
     readFileSync(resolve(__dirname, 'sandbox/sandbox.html'), 'utf8')
       .replace('<!--CSP-->', cspMetaTag(sandboxPageCsp(network, false)))
       .replace('/*NETWORK*/', () => `const NETWORK = ${JSON.stringify({ network, hosts: [] })};`)
+      .replace('/*CLOCK*/', () => part('clock.js').replace(/^export /gm, ''))
       .replace('/*REWRITE*/', () => part('rewrite.js'))
       .replace('/*STORAGE*/', () => part('storage.js'))
       .replace('/*NODE*/', () => part('node.js'))

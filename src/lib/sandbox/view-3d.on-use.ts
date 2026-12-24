@@ -138,6 +138,9 @@ export async function viewModel(model: ModelFiles, { over, ...asked }: ViewsAske
   return parseViews(r.scriptResult);
 }
 
+/** Longer than any picture or video takes: it ends when it is made, or stopped with the line or the task that makes it */
+const UNLIMITED_MS = 7 * 24 * 60 * 60 * 1000;
+
 /**
  * The part of the line's time, in ms, kept for what follows the last sample: the pictures are read, made PNGs, handed
  * to the app and to the shell, and written (about twice what a fast laptop takes in the slower engine: 1.5 s for one
@@ -178,14 +181,17 @@ export const canTrace = async (): Promise<boolean> => lost === undefined && 'gpu
 /**
  * A scene drawn through its cameras called in `shots` (none: its first), each `width` × `height` px, as PNGs (the
  * shell's render), in the order asked: by the app's path tracer where the browser has WebGPU, as far as the time goes
- * until `ends` (Date.now(): when the line's time is over), else by three.js; fails saying why. signal: the line ended
+ * that is left (left(): the ms until the line's time is over, asked once the scene is ready), else by three.js; fails
+ * saying why. signal: the line ended
  */
-export async function shotPictures(shots: Shots, ends: number, signal: AbortSignal): Promise<Drawn[]> {
+export async function shotPictures(shots: Shots, left: () => number, signal: AbortSignal): Promise<Drawn[]> {
   const free = holdGpu();
   try {
-    const { html, files } = await scenePage(shots, false, (traces) => ({ mode: 'shot', ...(shots.shots ? { shots: shots.shots } : {}), ...(traces ? { until: ends - afterDrawingMs(shots) } : {}) }));
-    const r = await inspectPage(html, { path: 'index.html', files }, { waitMs: 0, script: VIEWS_SCRIPT, scriptMs: Math.max(0, ends - Date.now()), scriptAlone: true, reach: 'none', signal });
-    if (r.scriptError || r.scriptResult === undefined) throw new Error(r.scriptError ?? (r.scriptTimedOut ? 'drawing the scene took too long' : 'the 3D view did not answer'));
+    const { html, files } = await scenePage(shots, false, () => ({ mode: 'shot', ...(shots.shots ? { shots: shots.shots } : {}) }));
+    const clock = (await import('../../../sandbox/clock.js?raw')).default;
+    const api = { files: { list: async () => [], read: async () => String(left() - afterDrawingMs(shots)), write: async () => {} } };
+    const r = await inspectPage(html, { path: 'index.html', files: { ...files, 'clock.js': clock }, api }, { waitMs: 0, script: VIEWS_SCRIPT, scriptMs: UNLIMITED_MS, scriptAlone: true, reach: 'none', signal });
+    if (r.scriptError || r.scriptResult === undefined) throw new Error(r.scriptError ?? 'the 3D view did not answer');
     const drawn = parseShots(r.scriptResult);
     if (typeof drawn === 'string') throw new Error(drawn);
     return drawn;
@@ -242,9 +248,6 @@ export type VideoScene = Omit<VideoJob, 'title' | 'out'> & {
   environment?: HdrPicture;
 };
 
-/** Longer than any video takes: it ends when it is made, or stopped */
-const VIDEO_MS = 7 * 24 * 60 * 60 * 1000;
-
 /**
  * A video of a scene's animation (the shell's render --frames), drawn as its shots are, frame by frame; made(n): n of
  * its frames are (from 1 again where the GPU was lost on the way, which three.js then draws from the start). Fails
@@ -268,7 +271,7 @@ export async function sceneVideo(job: VideoScene, made: (n: number) => void, sig
       }
     }
   };
-  const r = await inspectPage(html, { path: 'index.html', files, api }, { waitMs: 0, script: VIEWS_SCRIPT, scriptMs: VIDEO_MS, scriptAlone: true, reach: 'none', signal });
+  const r = await inspectPage(html, { path: 'index.html', files, api }, { waitMs: 0, script: VIEWS_SCRIPT, scriptMs: UNLIMITED_MS, scriptAlone: true, reach: 'none', signal });
   signal.throwIfAborted();
   if (r.scriptError || r.scriptResult === undefined) throw new Error(r.scriptError ?? 'the 3D view stopped answering');
   if (!r.scriptBytes) {

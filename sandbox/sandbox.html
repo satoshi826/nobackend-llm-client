@@ -93,15 +93,18 @@
                                            or a node run imports, by its path ('three@0.187.0/build/three.module.js'),
                                            answered with { type: 'callResult', id, value } (a Blob, or null when there
                                            is no such file) or { type: 'callResult', id, error }
+    { type: 'ticks' } and a port           the time of day goes to the port every half second, from a worker, as long as
+                                           this page is there, busy or not (sandbox/clock.js)
     { type: 'ping', n }                    answered with { type: 'pong', n } while this page is not stuck
   A page without an origin has no localStorage or sessionStorage of its own: sandbox/storage.js stands in for both
   (in memory; a shown page's localStorage is kept by the app when the render gives storage).
   The script is inline: a page without an origin cannot load module scripts from the server. The build puts
-  sandbox/rewrite.js, sandbox/storage.js, sandbox/node.js, sandbox/node-test.js, sandbox/net.js and sandbox/libraries.js
-  (after the list of sandbox/libraries.json, as LIBRARIES) into it at REWRITE, STORAGE, NODE, NODETEST, NET and
-  LIBRARIES (vite.config.ts), inside its function, so the shown page finds no names of ours, and at NETWORK what its CSP lets it reach:
-  NETWORK = { network: 'web' | 'allowlist' | 'none', hosts: [] }, hosts filled with the allowed ones at connect, and on the
-  page of no network webOff set at connect when that is because the user turned off models' use of the web.
+  sandbox/clock.js, sandbox/rewrite.js, sandbox/storage.js, sandbox/node.js, sandbox/node-test.js, sandbox/net.js and
+  sandbox/libraries.js (after the list of sandbox/libraries.json, as LIBRARIES) into it at CLOCK, REWRITE, STORAGE,
+  NODE, NODETEST, NET and LIBRARIES (vite.config.ts), inside its function, so the shown page finds no names of ours, and
+  at NETWORK what its CSP lets it reach: NETWORK = { network: 'web' | 'allowlist' | 'none', hosts: [] }, hosts filled
+  with the allowed ones at connect, and on the page of no network webOff set at connect when that is because the user
+  turned off models' use of the web.
 -->
 <html>
   <head>
@@ -122,6 +125,7 @@
           return;
         }
         /*NETWORK*/
+        /*CLOCK*/
         /*REWRITE*/
         /*STORAGE*/
         /*NODE*/
@@ -509,26 +513,48 @@ onmessage = async (e) => {
           const finish = (m) => {
             if (done) return;
             done = true;
-            time.clear();
+            time.stop();
             running.delete(d.id);
             worker.terminate();
             for (const n of [...pythons.keys()]) stopPython(n);
             for (const n of [...nodes.keys()]) stopNode(n);
             // Not before: in WebKit a worker whose own URL is revoked cannot load the blob: URLs it makes
             URL.revokeObjectURL(url);
+            for (const u of nearUrls) URL.revokeObjectURL(u);
             port.postMessage({ ...m, type: 'shellResult', id: d.id, ...(blocked.size ? { blocked: [...blocked] } : {}) });
           };
           const stop = (why) => {
             if (done || stopping) return;
             stopping = why;
-            time.clear();
+            time.stop();
             for (const n of [...pythons.keys()]) stopPython(n);
             for (const n of [...nodes.keys()]) stopNode(n);
             worker.postMessage({ stop: true });
             setTimeout(() => finish({ stopped: why }), STOP_GRACE_MS);
           };
           running.set(d.id, () => stop('user'));
-          const time = deadline(d.timeoutMs, () => stop('time'), (ms) => port.postMessage({ type: 'later', job: d.id, ms }));
+          // Its limit: neither the time it is held counts (a request of the run is fetched again, Python starts), nor the
+          // time the browser has the app suspended
+          let ends = Date.now() + d.timeoutMs;
+          const time = awakeClock(workerTicks, (ms) => {
+            ends += ms;
+            port.postMessage({ type: 'later', job: d.id, ms });
+          });
+          time.after(d.timeoutMs, () => stop('time'));
+          // Shortly before the end python3 interrupts its script, to say where it was and give back its files. A worker
+          // busy in a script gets no message, and its own clock does not know what counts here: untilNear gives it how
+          // long that is from now at the earliest, and an empty script's URL, which loads (importScripts) until then and
+          // no longer
+          const NEAR_MS = 2000;
+          const nearUrls = [];
+          const untilNear = () => {
+            const left = ends - Date.now();
+            const ms = left - Math.min(NEAR_MS, left / 2);
+            const nearUrl = URL.createObjectURL(new Blob([], { type: 'text/javascript' }));
+            nearUrls.push(nearUrl);
+            time.after(ms, () => URL.revokeObjectURL(nearUrl));
+            return { ms, url: nearUrl };
+          };
           const noteBlocked = (uri) => {
             const host = blockedHost(uri);
             if (host) blocked.add(host);
@@ -638,7 +664,7 @@ onmessage = async (e) => {
                 if (held) time.hold();
                 else time.release();
               }
-              if (held) worker.postMessage({ left: time.untilNear() });
+              if (held) worker.postMessage({ left: untilNear() });
               return;
             }
             finish(stopping ? { ...m.data, stopped: stopping } : m.data);
@@ -648,45 +674,6 @@ onmessage = async (e) => {
             finish({ error: String(ev.message || 'Error') });
           };
           worker.postMessage(message, transfer);
-        }
-        // A time limit, counted in ticks: neither the time it is held counts (a request of the run is fetched again,
-        // Python starts), nor the time the browser has the app suspended (a phone's screen is off), when no tick comes
-        // (onLater is told how long). The ticks come from a worker: a hidden tab's own timers come as little as once a minute
-        const TICK_MS = 500;
-        // Shortly before the end python3 interrupts its script, to say where it was and give back its files. A worker busy
-        // in a script gets no message, and its own clock does not know what counts here: untilNear gives it how long
-        // that is from now at the earliest, and an empty script's URL, which loads (importScripts) until then and no longer
-        const NEAR_MS = 2000;
-        function deadline(ms, onEnd, onLater) {
-          const url = URL.createObjectURL(new Blob([`setInterval(() => postMessage(0), ${TICK_MS})`], { type: 'text/javascript' }));
-          const ticker = new Worker(url);
-          let left = ms;
-          let held = 0;
-          const near = [];
-          let last = performance.now();
-          ticker.onmessage = () => {
-            const now = performance.now();
-            const counts = held ? 0 : Math.min(now - last, 2 * TICK_MS);
-            if (now - last > counts) onLater(now - last - counts);
-            last = now;
-            left -= counts;
-            for (const n of near) if (left <= n.left) URL.revokeObjectURL(n.url);
-            if (left <= 0) onEnd();
-          };
-          return {
-            hold: () => void held++,
-            release: () => void held--,
-            clear() {
-              for (const n of near.splice(0)) URL.revokeObjectURL(n.url);
-              ticker.terminate();
-              URL.revokeObjectURL(url);
-            },
-            untilNear() {
-              const n = { left: Math.min(NEAR_MS, left / 2), url: URL.createObjectURL(new Blob([], { type: 'text/javascript' })) };
-              near.push(n);
-              return { ms: left - n.left, url: n.url };
-            }
-          };
         }
 
         // ---- the allowed sites: a request to another site is blocked by the CSP and told to the app, which asks the user
@@ -970,6 +957,7 @@ onmessage = async (e) => {
           else if (d.type === 'shell' && typeof d.source === 'string' && given) inWorker(`${WATCH_WORKER}\n${netForWorker()}\n${d.source}`, d, { job: d.job, port: given }, [given]);
           else if (d.type === 'stop') running.get(d.id)?.();
           else if (d.type === 'dropSpare') dropSpare();
+          else if (d.type === 'ticks' && given) workerTicks(() => {}, given);
           else if (d.type === 'eval' && typeof d.code === 'string') void evalHere(d);
           else if (d.type === 'shot' && typeof d.code === 'string') void shotHere(d);
           else if (d.type === 'render' && typeof d.html === 'string') void render(d);

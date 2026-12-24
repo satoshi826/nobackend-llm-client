@@ -11,6 +11,7 @@
 import type { Command, CommandContext } from '../src/lib/shell/types';
 import { errno, resolvePath, strerror } from '../src/lib/shell/args';
 import { readAll, TooBig } from '../src/lib/shell/io';
+import { awakeClock, type Clock } from './clock.js';
 
 export const CURL_USAGE = 'curl [OPTION]... URL...';
 
@@ -235,12 +236,15 @@ async function curl(ctx: CommandContext, host: CurlHost): Promise<number> {
   for (const raw of o.urls) {
     // -o and -O name the outputs of the URLs in turn
     const output = outputs.length ? outputs.shift() : remote > 0 ? (remote--, REMOTE) : undefined;
+    const clock = awakeClock();
     try {
-      await transfer(ctx, host, o, raw, output);
+      await transfer(ctx, host, o, raw, output, clock);
     } catch (e) {
       if (!(e instanceof CurlError)) throw e;
       if (e.message) await ctx.stderr.write(`curl: (${e.code}) ${e.message}\n`);
       code = e.code;
+    } finally {
+      clock.stop();
     }
   }
   return code;
@@ -249,9 +253,8 @@ async function curl(ctx: CommandContext, host: CurlHost): Promise<number> {
 /** What -O names: the file the URL's last part names */
 const REMOTE = Symbol('remote name');
 
-/** One URL's request, its answer written where it goes; a CurlError when it fails */
-async function transfer(ctx: CommandContext, host: CurlHost, o: Options, raw: string, output: string | typeof REMOTE | undefined): Promise<void> {
-  const started = performance.now();
+/** One URL's request, its answer written where it goes; a CurlError when it fails. clock: its time, from its start */
+async function transfer(ctx: CommandContext, host: CurlHost, o: Options, raw: string, output: string | typeof REMOTE | undefined, clock: Clock): Promise<void> {
   // No scheme: https, the one the sandbox reaches (curl's own default, http, it never does)
   let url: URL;
   try {
@@ -290,9 +293,10 @@ async function transfer(ctx: CommandContext, host: CurlHost, o: Options, raw: st
     }
   }
   const head = o.flags.has('head');
+  const late = new AbortController();
+  if (o.maxTime !== undefined) clock.after(o.maxTime * 1000, () => late.abort());
+  const signal = AbortSignal.any([ctx.signal, late.signal]);
   const method = o.method ?? (head ? 'HEAD' : o.data.length && !o.flags.has('get') ? 'POST' : o.form.length ? 'POST' : upload ? 'PUT' : 'GET');
-  const signals = [ctx.signal, ...(o.maxTime !== undefined ? [AbortSignal.timeout(o.maxTime * 1000)] : [])];
-  const signal = signals.length > 1 ? AbortSignal.any(signals) : ctx.signal;
   const verbose = o.flags.has('verbose');
   if (verbose) {
     await ctx.stderr.write(`> ${method} ${url.href}\n`);
@@ -300,13 +304,13 @@ async function transfer(ctx: CommandContext, host: CurlHost, o: Options, raw: st
     await ctx.stderr.write('>\n');
   }
   let received = 0;
-  const timedOut = () => new CurlError(28, `Operation timed out after ${Math.round(performance.now() - started)} milliseconds with ${received} bytes received`);
+  const timedOut = () => new CurlError(28, `Operation timed out after ${Math.round(clock.now())} milliseconds with ${received} bytes received`);
   let res: Response;
   try {
     res = await host.fetch(url.href, { method, headers, ...(body !== undefined ? { body } : {}), credentials: 'omit', signal });
   } catch (e) {
     if (ctx.signal.aborted) throw e;
-    if (e instanceof DOMException && (e.name === 'TimeoutError' || e.name === 'AbortError')) throw timedOut();
+    if (e instanceof DOMException && e.name === 'AbortError') throw timedOut();
     throw new CurlError(7, `Failed to fetch ${messageOf(e)}`);
   }
   const status = `HTTP ${res.status}${res.statusText ? ` ${res.statusText}` : ''}`;
@@ -340,7 +344,7 @@ async function transfer(ctx: CommandContext, host: CurlHost, o: Options, raw: st
       }
     } catch (e) {
       if (e instanceof CurlError || ctx.signal.aborted) throw e;
-      if (e instanceof DOMException && (e.name === 'TimeoutError' || e.name === 'AbortError')) throw timedOut();
+      if (e instanceof DOMException && e.name === 'AbortError') throw timedOut();
       throw new CurlError(56, `Failure when receiving data from the peer: ${messageOf(e)}`);
     } finally {
       reader.releaseLock();
@@ -355,7 +359,7 @@ async function transfer(ctx: CommandContext, host: CurlHost, o: Options, raw: st
     }
     await save(ctx, target, o.flags.has('include') || head ? concat(new TextEncoder().encode(headerBlock), whole) : whole, o);
   }
-  if (o.writeOut !== undefined) await ctx.stdout.write(await writeOut(ctx, o.writeOut, { res, url, method, received, ms: performance.now() - started }));
+  if (o.writeOut !== undefined) await ctx.stdout.write(await writeOut(ctx, o.writeOut, { res, url, method, received, ms: clock.now() }));
   if (failed) throw new CurlError(22, `The requested URL returned error: ${res.status}`);
 }
 

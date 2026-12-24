@@ -8,7 +8,6 @@ import {
   callAnswerer,
   cleanHosts,
   connect,
-  holdableClock,
   INSPECT_VIEWS,
   loadShotLibrary,
   parseFromSandbox,
@@ -31,6 +30,7 @@ import {
   type SandboxPage,
   type SandboxReach
 } from './client';
+import { awakeClock, ownTicks, type Clock } from '../../../sandbox/clock';
 import { isOneOf, isRecord, listOf, messageOf } from '../parse';
 
 /** A page's answer to code run on it or to its picturing */
@@ -223,8 +223,15 @@ export async function inspectPage(
   const ports = connect(f, reach, giveUp.signal);
   f.src = sandboxUrl(reach);
   document.body.append(f);
-  // Its waits do not count while it waits for a request to be fetched again, which ends with the inspection
-  const clock = holdableClock();
+  // Its waits do not count while it waits for a request to be fetched again, which ends with the inspection. It
+  // ticks by this page's own timers, and once the sandbox is there by a worker of its, which goes on at the same pace
+  // when this page is hidden and the tried one is stuck
+  const ticks = new MessageChannel();
+  const clock = awakeClock((tick) => {
+    ticks.port1.onmessage = (e) => typeof e.data === 'number' && tick(e.data);
+    const stop = ownTicks(tick);
+    return () => (stop(), ticks.port1.close());
+  });
   const done = new AbortController();
   const logs: PageLog[] = [];
   const blocked = new Set<string>();
@@ -238,22 +245,23 @@ export async function inspectPage(
   try {
     // The sandbox has RUN_TIMEOUT_MS to load and to set the page up; the page's own time (waitMs, STUCK_MS) counts from
     // its start, so a slow device does not take the setup out of it
-    const late = sleep(RUN_TIMEOUT_MS, signal).then(() => null);
+    const late = sleepOn(clock, RUN_TIMEOUT_MS, signal).then(() => null);
     const notStarted = (): PageInspection => ({ logs, text: '', closed: { notStarted: true }, ...blockedOf() });
     const port = await Promise.race([ports, late]);
     if (!port) {
       giveUp.abort();
       return notStarted();
     }
+    port.postMessage({ type: 'ticks' }, [ticks.port2]);
     // What it was doing when it last answered, and when: a page silent for STUCK_MS since then is stuck
     type Stage = 'wait' | 'script' | 'reading';
     let stage: Stage = 'wait';
-    let heard: { stage: Stage; at: number } = { stage, at: Date.now() };
+    let heard: { stage: Stage; at: number } = { stage, at: clock.now() };
     let started: (at: number) => void = () => {};
     const start = new Promise<number>((resolve) => (started = resolve));
     const calls = page?.api && callAnswerer(port, page.api, done.signal);
     port.onmessage = (e) => {
-      heard = { stage, at: Date.now() };
+      heard = { stage, at: clock.now() };
       const d = parseFromSandbox(e.data);
       if (!d || (calls && calls(d))) return;
       if (d.type === 'started') {
@@ -273,9 +281,9 @@ export async function inspectPage(
         port.postMessage({ ...job, id });
       });
     await fitView(f, size, async () => {
-      const d = await Promise.race([answerTo({ type: 'eval', code: VIEW_CODE }), sleep(1000, signal).then(() => null)]);
+      const d = await Promise.race([answerTo({ type: 'eval', code: VIEW_CODE }), sleepOn(clock, 1000, signal).then(() => null)]);
       return d?.type === 'evalResult' ? viewOf(d.result) : undefined;
-    }, signal);
+    }, clock, signal);
     port.postMessage({
       type: 'render',
       html,
@@ -290,8 +298,8 @@ export async function inspectPage(
     const stuck = new Promise<'stuck'>((resolve) => {
       watch = setInterval(() => {
         // With a ping it did not answer: in a hidden tab this comes as little as once a minute
-        if (pinged > heard.at && Date.now() - heard.at > STUCK_MS) return resolve('stuck');
-        pinged = Date.now();
+        if (pinged > heard.at && clock.now() - heard.at > STUCK_MS) return resolve('stuck');
+        pinged = clock.now();
         port.postMessage({ type: 'ping', n: 0 });
       }, 1000);
     });
@@ -342,6 +350,7 @@ export async function inspectPage(
     };
   } finally {
     clearInterval(watch);
+    clock.stop();
     const end = () => (done.abort(), f.remove());
     if (read && picturing) void picturing.then(end);
     else end();
@@ -366,7 +375,7 @@ function viewOf(raw: string | undefined): { width: number; height: number } | un
  * a phone gives it that size over the pixel ratio), and a frame may have none yet. Gives up after FIT_TRIES, leaving
  * the frame as it is then
  */
-async function fitView(f: HTMLIFrameElement, want: { width: number; height: number }, seen: () => Promise<{ width: number; height: number } | undefined>, signal?: AbortSignal) {
+async function fitView(f: HTMLIFrameElement, want: { width: number; height: number }, seen: () => Promise<{ width: number; height: number } | undefined>, clock: Clock, signal?: AbortSignal) {
   const tried: Record<'width' | 'height', { size: number; seen: number }[]> = { width: [], height: [] };
   let at = { ...want };
   for (let i = 0; i < FIT_TRIES && !signal?.aborted; i++) {
@@ -380,7 +389,7 @@ async function fitView(f: HTMLIFrameElement, want: { width: number; height: numb
       f.style.width = `${at.width}px`;
       f.style.height = `${at.height}px`;
     }
-    await sleep(FIT_WAIT_MS, signal);
+    await sleepOn(clock, FIT_WAIT_MS, signal);
   }
 }
 

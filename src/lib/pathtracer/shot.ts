@@ -15,12 +15,12 @@ export interface Picture {
 
 export interface ShotHooks {
   /**
-   * The time the shot has: its samples end when its share is over, short of the picture's. `until`: Date.now() at
-   * the end of the time; `shots`: the shots still to draw, among which what is left once the first sample is there
-   * is shared evenly (a scene's first sample makes it ready and builds the shaders). Without a first sample by
-   * `until` the shot fails.
+   * The time the shot has: its samples end when its share is over, short of the picture's. `until`: the end of the
+   * time by `clock`, whose now() gives ms and whose after() runs a function some ms later; `shots`: the shots still to
+   * draw, among which what is left once the first sample is there is shared evenly (a scene's first sample makes it
+   * ready and builds the shaders). Without a first sample by `until` the shot fails.
    */
-  time?: { until: number; shots: number };
+  time?: { clock: { now(): number; after(ms: number, fn: () => void): unknown }; until: number; shots: number };
   /** Called with the picture as it gathers, at most every SHOW_EVERY ms (a step is then about that long) */
   shown?: (gathered: Shot) => void;
   /** Once aborted, the shot ends with the samples it has */
@@ -56,8 +56,9 @@ export const SEED = 1;
 
 export async function renderShot(renderer: Tracing, scene: Scene, camera: Camera, picture: Picture, { time, shown, signal, denoise }: ShotHooks = {}): Promise<Shot> {
   const alive = aliveOn(renderer.device);
+  const clock = time?.clock ?? Date;
   const late = new Promise<never>((_, reject) => {
-    if (time) setTimeout(() => reject(new Error("The shot's time allowed it no sample")), Math.max(0, time.until - Date.now()));
+    time?.clock.after(Math.max(0, time.until - clock.now()), () => reject(new Error("The shot's time allowed it no sample")));
   });
   late.catch(() => {});
   const options: RenderOptions = { width: picture.width, height: picture.height, samples: 0, maxBounces: picture.bounces, rrStart: RR_START, seed: SEED, frame: 0 };
@@ -66,16 +67,16 @@ export async function renderShot(renderer: Tracing, scene: Scene, camera: Camera
 
   let samples = 0;
   let end = time ? time.until : Infinity;
-  let lastShown = Date.now();
+  let lastShown = clock.now();
   // Step by step, each as many samples as the last step's pace says fit the time left and the time until the picture
   // is next handed on, at most as many again. The first step's time is not a pace: one more sample follows it.
   for (let next = 1; next > samples; ) {
-    const from = Date.now();
+    const from = clock.now();
     const step = alive(renderer.render(scene, camera, { ...options, samples: next }));
     // One given up on ends on its own, when the device goes
     step.catch(() => {});
     await Promise.race([step, ...(samples ? [] : [late])]);
-    const now = Date.now();
+    const now = clock.now();
     if (time && !samples) end = now + (time.until - now) / time.shots;
     const pace = Math.max(now - from, 1) / (next - samples);
     const fit = samples ? Math.floor(Math.max(0, end - now) / pace) : end > now ? 1 : 0;
@@ -85,7 +86,7 @@ export async function renderShot(renderer: Tracing, scene: Scene, camera: Camera
     if (shown && next > samples) {
       if (now - lastShown >= SHOW_EVERY) {
         shown(await read(samples));
-        lastShown = Date.now();
+        lastShown = clock.now();
       }
       // The page draws and takes a press between steps
       await new Promise((resolve) => (typeof requestAnimationFrame === 'undefined' ? setTimeout(resolve) : requestAnimationFrame(resolve)));

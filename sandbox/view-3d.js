@@ -19,11 +19,11 @@
 //     drawn by the app's path tracer where it can (tracer: its module, src/lib/pathtracer, is the site's
 //     pathtracer.js, and what takes the noise out of its pictures, sandbox/denoiser.ts, the site's denoiser.js;
 //     state: the scene as the app read it, a file of the site's, where its lens blurs; sunAngle: the angle its sun's
-//     disc spans, in radians; samples and bounces: the scene's render settings; until: when the last shot's samples
-//     end, as Date.now() tells it; lost: why it is not tried again, once the GPU was lost while it drew), else by
-//     three.js. window.view3dResult resolves to JSON: { shots: [{ image (a data: URL), past?, and samples and of (those
-//     each pixel got from the path tracer, of those asked) or rasterized (why three.js drew it) }] }, or { error }; with
-//     lost where the GPU was lost.
+//     disc spans, in radians; samples and bounces: the scene's render settings; lost: why it is not tried again, once
+//     the GPU was lost while it drew) in the time the app says is left, in ms, by nbl.files.read('left') (the
+//     clock is sandbox/clock.js, the site's clock.js), else by three.js. window.view3dResult resolves to JSON: { shots:
+//     [{ image (a data: URL), past?, and samples and of (those each pixel got from the path tracer, of those asked) or
+//     rasterized (why three.js drew it) }] }, or { error }; with lost where the GPU was lost.
 //   - 'video' (the shell's render --frames): the scene's animation (clip: the clip played, else all) through one camera
 //     (shot, else its first), played as the scene editor plays it (state, as above), frames from to to (n / fps
 //     seconds in), as H.264 (codec, bitrate): lit as a shot is, by the path tracer as a film (each frame joined with
@@ -783,14 +783,14 @@ async function tracerOf(tracer, scene, sunAngle) {
  * pixel at most and o.bounces bounces: { pixels (linear light, r, g, b, 1, rows from the top), samples, of }, or
  * { why } it drew nothing (the scene is larger than the device's memory, its time allowed no sample, the GPU was
  * lost: the tracer draws no more then). Its samples end when its share of the time is over: of what is left until
- * `until` (Date.now()) once its first sample is there (the first shot's makes the scene ready and builds the
- * shaders), one part in `shots`, the shots still to draw (without `until` it has them all)
+ * time.until by time.clock once its first sample is there (the first shot's makes the scene ready and builds the
+ * shaders), one part in time.shots, the shots still to draw
  */
-async function trace(t, camera, o, width, height, until, shots) {
+async function trace(t, camera, o, width, height, time) {
   if (t.why) return t;
   if (!camera.isPerspectiveCamera) return { why: 'the path tracer has no orthographic camera' };
   try {
-    return await t.shot(t.renderer, t.scene, t.cameraOf(camera), { width, height, samples: o.samples || 64, bounces: Math.max(1, Math.round(o.bounces || 12)) }, { ...(until ? { time: { until, shots } } : {}), denoise: t.denoise });
+    return await t.shot(t.renderer, t.scene, t.cameraOf(camera), { width, height, samples: o.samples || 64, bounces: Math.max(1, Math.round(o.bounces || 12)) }, { time, denoise: t.denoise });
   } catch (e) {
     t.renderer.destroy();
     t.why = said(e);
@@ -930,9 +930,11 @@ async function shot(o) {
   const s = await sceneOf(o, o.shots ?? [undefined]);
   if (s.error) return s;
   const { gltf, cameras, width, height, canvas, scene, t } = s;
+  const clock = (await import('./clock.js')).awakeClock();
+  const until = Number(await nbl.files.read('left')) + clock.now();
   const shots = [];
   for (const [i, camera] of cameras.entries()) {
-    const traced = await trace(t, camera, o, width, height, o.until, cameras.length - i);
+    const traced = await trace(t, camera, o, width, height, { clock, until, shots: cameras.length - i });
     const image = canvas.of(
       (renderer) => (traced.pixels ? show(renderer, traced.pixels, width, height) : renderer.render(scene, camera)),
       (element) => element.toDataURL('image/png')
@@ -940,6 +942,7 @@ async function shot(o) {
     const past = framing(gltf.scene, camera);
     shots.push({ image, ...(past ? { past } : {}), ...(traced.pixels ? { samples: traced.samples, of: traced.of } : { rasterized: traced.why }) });
   }
+  clock.stop();
   s.close();
   return { shots, lost };
 }

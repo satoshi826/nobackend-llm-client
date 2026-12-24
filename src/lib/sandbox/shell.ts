@@ -92,7 +92,7 @@ export async function runShell(
   // What render draws has the line's time, and stops with the line
   let ends = Date.now() + limitMs;
   const over = new AbortController();
-  const served = serveReads(ch.port1, tree, read, { pyodide: job.code === 'run' ? pyodideFiles : undefined, sqlite: sqliteFiles, gltf: gltfEngine, render: (shots) => drawShots(shots, ends, over.signal), printed });
+  const served = serveReads(ch.port1, tree, read, { pyodide: job.code === 'run' ? pyodideFiles : undefined, sqlite: sqliteFiles, gltf: gltfEngine, render: (shots) => drawShots(shots, () => ends - Date.now(), over.signal), printed });
   if (job.code === 'run') dropSpares(reach ?? 'none');
   try {
     const r = await sandboxJob({ type: 'shell', source: await workerSource(), job: { ...job, limitMs } }, { signal, transfer: [ch.port2], timeoutMs: limitMs, later: (ms) => (ends += ms), reach: job.code === 'run' ? reach : 'none', conversationId }, (d) => cleanResult(d, tree));
@@ -105,8 +105,8 @@ export async function runShell(
 
 /** gltf-transform's module, loaded with what fetches it (carried.ts) when a line first runs it */
 const gltfEngine = () => import('./carried').then((c) => c.gltfEngineFile());
-/** A scene's shots drawn for the shell's render, by the 3D view, loaded only then; ends: when its line's time is over (Date.now()); over: the line has ended */
-const drawShots = (shots: Shots, ends: number, over: AbortSignal) => import('./view-3d.on-use').then((v) => v.shotPictures(shots, ends, over));
+/** A scene's shots drawn for the shell's render, by the 3D view, loaded only then; left(): the ms its line still has; over: the line has ended */
+const drawShots = (shots: Shots, left: () => number, over: AbortSignal) => import('./view-3d.on-use').then((v) => v.shotPictures(shots, left, over));
 
 /**
  * Answer the worker's reads of the tree's files, within MAX_READ_FILES and MAX_READ_BYTES, and its asking for

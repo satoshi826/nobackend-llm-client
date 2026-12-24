@@ -6,12 +6,13 @@ import { isBlenderBmeshOp, isBlenderOp } from '../rna';
 import { BpyError, unsupported } from '../scene';
 import { checkArgs, OpArgs } from './args';
 import { BMESH_OPS } from './bmesh';
+import { CURVE_OPS } from './curve';
 import { FILE_OPS } from './file';
 import { MESH_OPS } from './mesh';
 import { OBJECT_OPS } from './object';
 import { pollFailed, type OpFn } from './operator';
 
-const OPERATORS: Record<string, OpFn | undefined> = { ...OBJECT_OPS, ...MESH_OPS, ...FILE_OPS };
+const OPERATORS: Record<string, OpFn | undefined> = { ...OBJECT_OPS, ...MESH_OPS, ...FILE_OPS, ...CURVE_OPS };
 /** Blender's argument names (written by scripts/bpy-diff/op-args.py) */
 const ARGS: { ops: Record<string, string[] | undefined>; bmesh: Record<string, string[] | undefined> } = OP_ARGS;
 /** Operators Blender runs in object mode only */

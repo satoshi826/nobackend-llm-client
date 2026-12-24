@@ -35,12 +35,14 @@ export function curveToMesh(c: Curve): MeshData {
       continue;
     }
     const n = pts.length;
-    // The tangent at each sample: the ends along their handles, the rest halfway between the two segments
+    // The tangent at each sample: the ends along their handles, unless the curve is one step, the rest halfway between
+    // the two segments
+    const [start, end] = n > 2 ? [first, last] : [];
     const dirs = pts.map((p, i) => {
       const prev = pts[i - 1] ?? (cyclic ? pts[n - 1] : undefined);
       const next = pts[i + 1] ?? (cyclic ? pts[0] : undefined);
-      if (!prev) return norm(first && len(first) > 0 ? first : sub(at2(pts, 1).co, p.co));
-      if (!next) return norm(last && len(last) > 0 ? last : sub(p.co, prev.co));
+      if (!prev) return norm(start && len(start) > 0 ? start : sub(at2(pts, 1).co, p.co));
+      if (!next) return norm(end && len(end) > 0 ? end : sub(p.co, prev.co));
       return norm(add(norm(sub(p.co, prev.co)), norm(sub(next.co, p.co))));
     });
     // A closed tube's frame starts at its last sample

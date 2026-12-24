@@ -1,7 +1,7 @@
 // A curve's splines: Blender's automatic handles, and the points a spline is drawn through (a Bézier segment at
-// resolution_u steps, a poly spline at its points)
+// resolution_u steps, a poly spline at its points, a NURBS spline at places spaced evenly over its knots)
 import { add, at, length, normalize, scale, sub, type Vec3 } from './math';
-import { unsupported, type BezierPoint, type Spline } from './scene';
+import type { BezierPoint, Spline, SplinePoint } from './scene';
 
 /** Blender's automatic handles for the points of a Bézier spline whose handles are AUTO or VECTOR */
 export function calcHandles(s: Spline): void {
@@ -44,7 +44,10 @@ export interface Sample {
 /** A spline's samples along its length, with the tangents at its two ends; a straight part of a flat curve is one step */
 export function samples(s: Spline, flat = false): { pts: Sample[]; first?: Vec3; last?: Vec3 } {
   if (s.type === 'POLY') return { pts: s.points.map((p) => ({ co: [p.co[0], p.co[1], p.co[2]], radius: p.radius, tilt: p.tilt })) };
-  if (s.type !== 'BEZIER') throw unsupported(`A ${s.type} spline`, "Use 'BEZIER' or 'POLY' splines.");
+  if (s.type === 'NURBS') {
+    const way = (a?: SplinePoint, b?: SplinePoint): Vec3 | undefined => a && b && [b.co[0] - a.co[0], b.co[1] - a.co[1], b.co[2] - a.co[2]];
+    return { pts: nurbs(s), first: way(s.points[0], s.points[1]), last: way(s.points.at(-2), s.points.at(-1)) };
+  }
   calcHandles(s);
   const ps = s.bezierPoints;
   const res = Math.max(1, s.resolutionU);
@@ -61,6 +64,61 @@ export function samples(s: Spline, flat = false): { pts: Sample[]; first?: Vec3;
   if (!s.useCyclicU && end) pts.push({ co: [...end.co], radius: end.radius, tilt: end.tilt });
   const start = ps[0];
   return { pts, first: start && sub(start.handleRight, start.co), last: end && sub(end.co, end.handleLeft) };
+}
+
+/**
+ * A NURBS spline's samples: resolution_u for each step from point to point, spaced evenly over its knots. A spline that
+ * reaches its ends has its first and last knot as often as its order, one with a Bézier curve's knots each knot once
+ * less. Where the points do not fit such knots, there is no curve
+ */
+function nurbs(s: Spline): Sample[] {
+  const n = s.points.length;
+  const order = Math.min(s.orderU, n);
+  if (n < 2 || (s.useBezierU && (s.useCyclicU ? n % (order - 1) > 0 : !s.useEndpointU && n <= order))) return [];
+  const points = s.useCyclicU ? [...s.points, ...s.points.slice(0, s.useEndpointU ? 1 : order - 1)] : s.points;
+  const inner = points.length - order + 1;
+  const knots = Array.from({ length: points.length + order }, (_, i) => {
+    if (s.useBezierU) return Math.max(0, 1 + Math.floor((i - (s.useEndpointU ? 1 : 2)) / (order - 1)));
+    return s.useEndpointU ? Math.max(0, Math.min(inner, i - order + 1)) : i;
+  });
+  const start = at(knots, order - 1);
+  const size = at(knots, points.length) - start;
+  const count = s.resolutionU * (s.useCyclicU ? n : n - 1);
+  return Array.from({ length: count }, (_, step) => {
+    const t = start + (size * step) / (s.useCyclicU ? count : Math.max(1, count - 1));
+    // The last knot before the place that has the next one after it
+    let i = points.length - 1;
+    while (i > order - 1 && (at(knots, i) > t || at(knots, i) === at(knots, i + 1))) i--;
+    const sample: Sample = { co: [0, 0, 0], radius: 0, tilt: 0 };
+    let total = 0;
+    shares(knots, order, i, t).forEach((share, j) => {
+      const p = points[i - order + 1 + j];
+      if (!p) return;
+      const w = share * p.co[3];
+      total += w;
+      for (let k = 0; k < 3; k++) sample.co[k] = at(sample.co, k) + w * at(p.co, k);
+      sample.radius += w * p.radius;
+      sample.tilt += w * p.tilt;
+    });
+    // Points without weight leave the sample at the origin
+    const by = total ? 1 / total : 0;
+    return { co: scale(sample.co, by), radius: sample.radius * by, tilt: sample.tilt * by };
+  });
+}
+/** How much each of the points that shape a place between knots i and i + 1 counts there (Cox and de Boor) */
+function shares(knots: number[], order: number, i: number, t: number): number[] {
+  let out = [1];
+  for (let d = 1; d < order; d++) {
+    const next = Array.from({ length: d + 1 }, () => 0);
+    out.forEach((x, r) => {
+      const [from, to] = [at(knots, i + 1 - d + r), at(knots, i + 1 + r)];
+      const share = to > from ? x / (to - from) : 0;
+      next[r] = at(next, r) + (to - t) * share;
+      next[r + 1] = at(next, r + 1) + (t - from) * share;
+    });
+    out = next;
+  }
+  return out;
 }
 
 /** Of samples in one place, one after the other, the last; a closed line's end does not repeat its start */

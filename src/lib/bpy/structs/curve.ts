@@ -1,9 +1,10 @@
 // Curves and text: splines and their points
+import { f32 } from '../math';
 import { missing } from '../rna';
-import { ALIGN_X, ALIGN_Y, BpyError, newBezierPoint, newSplinePoint, TextCurve, unsupported, type BezierPoint, type Curve, type HandleType, type Spline, type SplinePoint } from '../scene';
+import { ALIGN_X, ALIGN_Y, BpyError, newBezierPoint, newSpline, newSplinePoint, TextCurve, unsupported, type BezierPoint, type Curve, type HandleType, type Spline, type SplinePoint } from '../scene';
 import { calcHandles } from '../spline';
 import { checkText } from '../text';
-import { ASSIGN, bool, enumOf, int, str, vec3, vec4 } from '../values';
+import { ASSIGN, bool, enumOf, int, num, str, vec4 } from '../values';
 import { materials } from './material';
 import { choice, datablock, fixed, flag, float, integer, itemOf, ofItem, onlyAs, places, vector, type List, type Place, type Prop, type Struct } from './struct';
 
@@ -115,8 +116,7 @@ export const curveStructs = {
           ops: {
             new: (a) => {
               const type = enumOf(a[0], ['POLY', 'BEZIER', 'NURBS'], 'type');
-              if (type === 'NURBS') throw unsupported("splines.new('NURBS')", "Use 'BEZIER' or 'POLY'.");
-              o.splines.push({ type, bezierPoints: type === 'BEZIER' ? [newBezierPoint()] : [], points: type === 'POLY' ? [newSplinePoint()] : [], resolutionU: o.resolutionU, useCyclicU: false, useSmooth: true, materialIndex: 0 });
+              o.splines.push(newSpline(type, o.resolutionU));
               return p.s.ref(o, 'Spline', o.splines.length - 1);
             },
             remove: (_a, raw) => {
@@ -134,13 +134,27 @@ export const curveStructs = {
 
   Spline: {
     props: {
-      type: { get: (o, p) => o.splines[p.i]?.type ?? '' },
+      type: ofItem(spline, {
+        get: (s) => s.type,
+        set: (s, v) => {
+          const type = enumOf(v, ['POLY', 'BEZIER', 'NURBS'], ASSIGN);
+          if (type !== s.type && (type === 'BEZIER' || s.type === 'BEZIER')) throw unsupported(`Turning a ${s.type} spline into a ${type} one`, `Make it as one: curve.splines.new('${type}').`);
+          // One turned into a NURBS spline starts as a new one
+          if (type === 'NURBS' && s.type !== type) Object.assign(s, { orderU: 4, useEndpointU: false, useBezierU: false });
+          s.type = type;
+        }
+      }),
       resolution_u: ofItem(spline, integer('resolutionU', 1, 1024)),
       use_cyclic_u: ofItem(spline, flag('useCyclicU')),
       use_smooth: ofItem(spline, flag('useSmooth')),
       material_index: ofItem(spline, integer('materialIndex', 0)),
-      use_endpoint_u: fixed(false, bool),
-      order_u: fixed(4, int)
+      use_endpoint_u: ofItem(spline, flag('useEndpointU')),
+      use_bezier_u: ofItem(spline, flag('useBezierU')),
+      // No more than there are points, as in Blender: one set before the points are added stays cut
+      order_u: ofItem(spline, {
+        get: (s) => s.orderU,
+        set: (s, v, p) => (s.orderU = Math.max(2, Math.min(6, s.points.length, int(v, p.what, p.float))))
+      })
     },
     lists: { bezier_points: (o, p) => points(p, o, p.i, 'bezier_points'), points: (o, p) => points(p, o, p.i, 'points') }
   } satisfies Struct<Curve>,
@@ -167,13 +181,15 @@ export const curveStructs = {
         },
         set: (o, v, p) => {
           const x = splinePoint(o, p);
-          if (!x) return;
-          x.co = Array.isArray(v) && v.length === 3 ? [...vec3(v, ASSIGN), x.co[3]] : vec4(v, ASSIGN);
+          if (x) x.co = vec4(v, ASSIGN);
         }
       },
       radius: ofItem(splinePoint, float('radius')),
       tilt: ofItem(splinePoint, float('tilt')),
-      weight: ofItem(splinePoint, float('weight'))
+      weight: ofItem(splinePoint, {
+        get: (x) => x.co[3],
+        set: (x, v, p) => (x.co[3] = f32(num(v, p.what)))
+      })
     }
   } satisfies Struct<Curve>
 };

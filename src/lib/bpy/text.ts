@@ -2,7 +2,7 @@
 // Inter's (src/lib/sandbox/bpy-letters.json, written by scripts/bpy-diff/inter.py): Blender's own font states no license to copy it by
 import { arr, obj } from './gltfread';
 import { f32, type Vec3 } from './math';
-import { unsupported, type BezierPoint, type Spline, type TextCurve } from './scene';
+import { newSpline, unsupported, type BezierPoint, type Spline, type TextCurve } from './scene';
 
 /** A unit of the outlines at size 1, so that a capital is as tall as in Blender's font */
 const UNIT = 1 / 2185;
@@ -74,5 +74,5 @@ function outline(text: string, place: (p: [number, number]) => Vec3, c: TextCurv
     const handle = (q: typeof p): Vec3 => [...(q.on ? p : q).co];
     return [{ co: p.co, handleLeft: handle(before), handleRight: handle(after), handleLeftType: before.on ? 'VECTOR' : 'FREE', handleRightType: after.on ? 'VECTOR' : 'FREE', radius: 1, tilt: 0 }];
   });
-  return { type: 'BEZIER', bezierPoints, points: [], resolutionU: c.resolutionU, useCyclicU: true, useSmooth: true, materialIndex: 0 };
+  return { ...newSpline('BEZIER', c.resolutionU), bezierPoints, useCyclicU: true };
 }

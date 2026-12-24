@@ -55,10 +55,10 @@ export interface BezierPoint {
   tilt: number;
 }
 export interface SplinePoint {
+  /** The place, and how much the point weighs in a NURBS spline */
   co: [number, number, number, number];
   radius: number;
   tilt: number;
-  weight: number;
 }
 export interface Spline {
   type: 'BEZIER' | 'POLY' | 'NURBS';
@@ -66,11 +66,27 @@ export interface Spline {
   points: SplinePoint[];
   resolutionU: number;
   useCyclicU: boolean;
+  /** How many points shape each place of a NURBS spline, whether it reaches its ends, and whether its knots are a Bézier curve's */
+  orderU: number;
+  useEndpointU: boolean;
+  useBezierU: boolean;
   useSmooth: boolean;
   materialIndex: number;
 }
 export const newBezierPoint = (): BezierPoint => ({ co: [0, 0, 0], handleLeft: [0, 0, 0], handleRight: [0, 0, 0], handleLeftType: 'FREE', handleRightType: 'FREE', radius: 1, tilt: 0 });
-export const newSplinePoint = (): SplinePoint => ({ co: [0, 0, 0, 0], radius: 1, tilt: 0, weight: 0 });
+export const newSplinePoint = (): SplinePoint => ({ co: [0, 0, 0, 0], radius: 1, tilt: 0 });
+export const newSpline = (type: Spline['type'], resolutionU: number): Spline => ({
+  type,
+  bezierPoints: type === 'BEZIER' ? [newBezierPoint()] : [],
+  points: type === 'BEZIER' ? [] : [newSplinePoint()],
+  resolutionU,
+  useCyclicU: false,
+  orderU: 4,
+  useEndpointU: false,
+  useBezierU: false,
+  useSmooth: true,
+  materialIndex: 0
+});
 
 /** Curve data (bpy.data.curves of type 'CURVE'): splines, made into a mesh by a round bevel (curve-mesh.ts) or, in 2D, by filling them (outline.ts) */
 export class Curve extends ID {

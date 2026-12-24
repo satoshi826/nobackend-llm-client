@@ -112,7 +112,7 @@ export function shellOf(d: ShellDeps) {
     const base = { code: r.code, stdout: r.stdout, stderr: r.stderr, cut: r.cut, outside: outsideRead, scripts: r.scripts, ...(r.reachesWeb ? { reachesWeb: true as const } : {}), ...(r.blocked ? { blocked: r.blocked } : {}), verdict: 'allow' as const, plans: [], apply: async () => ({ said: '', files: [] }) };
     if (r.error) return { ...base, stopped: r.error };
     // Cut off: what it changed until then is made as a whole line's changes are
-    const stopped = r.stopped ? { stopped: stoppedText(r.stopped, r.limitMs, !!(r.stdout || r.stderr)) } : {};
+    const stopped = r.stopped ? { stopped: stoppedText(r.stopped, r.limitMs, !!(r.stdout || r.stderr)), ...(r.stopped === 'time' ? { overMs: r.limitMs } : {}) } : {};
     if (r.stopped && !r.changes.length) return { ...base, ...stopped };
     const checked = checkChanges(r.changes, st, d.paths());
     if ('refused' in checked) return { ...base, ...stopped, refused: checked.refused };

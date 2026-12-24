@@ -69,7 +69,7 @@ vi.mock('../../lib/sandbox/shell', async (original) => {
       const d = await runJob(job, ch.port2, codePage());
       ch.port1.close();
       const cut = timing.cutNext ? ((timing.cutNext = false), { stopped: 'time' }) : {};
-      return { ...m.cleanResult({ ...d, ...cut }, tree), read: [...served], limitMs: o.limitMs ?? 10_000 };
+      return { ...m.cleanResult({ ...d, ...cut }, tree), read: [...served], limitMs: m.limitOf(job.code, o.limitMs) };
     }
   };
 });
@@ -384,9 +384,20 @@ describe('bash', () => {
     const r = await bash(c, 'echo one > a.md; echo two', [], model, 30);
     expect(timing.limitMs).toBe(30_000);
     const done = await r.run();
-    expect(done.content).toBe('two\n[Stopped after 30 s, its time limit: the output above is what it printed until then, cut off there.]\n[What it changed until then is kept.]\n[saved: 1 file made]');
+    expect(done.content).toBe('two\n[Stopped after 30 s, its time limit: the output above is what it printed until then, cut off there. If it needs longer, run it with a longer "timeout", up to 600.]\n[What it changed until then is kept.]\n[saved: 1 file made]');
     expect(done.isError).toBe(true);
     expect(await text('trip/a.md')).toBe('one\n');
+  });
+
+  it('gives a line that runs code 120 s, or the time it asks for, and at the longest says nothing of more', async () => {
+    const c = await working('c', {});
+    const stopped = async (timeout?: number) => {
+      const r = await bash(c, "node -e '1'", [], model, timeout);
+      timing.cutNext = true;
+      return (await r.run()).content;
+    };
+    expect(await stopped()).toContain('[Stopped after 120 s, its time limit. If it needs longer, run it with a longer "timeout", up to 600.]');
+    expect(await stopped(900)).toContain('[Stopped after 600 s, its time limit.]');
   });
 
   it('says that /tmp lasts one call when a file under it is not there', async () => {
@@ -611,7 +622,7 @@ describe('bash running Python', () => {
     const b = await bash(c, "node -e 'console.log(6 * 7)'");
     // The same whatever is turned off, so a prompt cache keeps serving it: a line refuses what is
     expect(b.description).toMatch(/- python3: Python \d+\.\d+ \(Pyodide\) .*\n- node: .*\n- curl, .*\n- for 3D: blender .*\nNothing else is installed/);
-    expect(b.description).toMatch(/A line is stopped after 10 s, or 60 s with python3, node, blender or curl in it; what it printed and changed until then is kept\./);
+    expect(b.description).toMatch(/A line is stopped after 10 s, or 120 s with python3, node, blender or curl in it; "timeout" lengthens it, up to 600\. What it printed and changed until then is kept\./);
     expect(b.plan.scripts).toMatchObject([{ argv: ['node', '-e', 'console.log(6 * 7)'] }]);
     expect((await b.run()).content).toBe('42');
     for (const line of ["python3 -c 'print(1)'", "python -c 'print(1)'"]) {

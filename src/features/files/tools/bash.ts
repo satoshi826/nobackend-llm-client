@@ -9,7 +9,7 @@
 // code says, and a line that runs it asks as fetch_file does: nothing of its own (bash's permission is the file tools',
 // fetch_file's), the sandbox's network asking about a site not allowed. It runs again for real, as code does.
 import type { Tool } from '../../../lib/tools/types';
-import { CODE_RUN_MS, type CodeScript, type Gap } from '../../../lib/sandbox/shell';
+import { CODE_RUN_MS, LINE_MAX_MS, type CodeScript, type Gap } from '../../../lib/sandbox/shell';
 import { CODE_COMMANDS, codeKey, PYTHON_VERSION, type CodeLanguage } from '../../../../sandbox/shell-protocol';
 import { blockedText, inWords, refetchNote, SANDBOX_WEB, type ToolContext } from './context';
 import { RUN_TIMEOUT_MS } from '../../../lib/sandbox/client';
@@ -20,7 +20,7 @@ import type { Verdict } from '../../../lib/file-access';
 import type { ShellCall, ShellDetails } from './types';
 import { messageOf } from '../../../lib/parse';
 
-/** limitMs: the time limit asked for a line that runs no code */
+/** limitMs: the time limit asked for the line */
 type BashInput = { command: string; limitMs?: number };
 
 /** What the approval card shows: the line, and every change it makes, or the scripts it runs */
@@ -146,7 +146,7 @@ export const bashTool = (c: ToolContext, refetch: boolean, sees: boolean): Tool<
   const runs = new WeakMap<BashInput, ShellCall | { installs: boolean; shown: string[] }>();
   const a = args(BASH, {
     command: string({ description: 'The command line.' }),
-    timeout: optional(integer({ minimum: 1, maximum: CODE_RUN_MS / 1000, description: `Seconds until the line is stopped, for one that needs more than ${RUN_TIMEOUT_MS / 1000} without python3, node, blender or curl.` }))
+    timeout: optional(integer({ minimum: 1, maximum: LINE_MAX_MS / 1000, description: `Seconds until the line is stopped, in place of ${RUN_TIMEOUT_MS / 1000}, or ${CODE_RUN_MS / 1000} with python3, node, blender or curl.` }))
   });
   return {
     name: BASH,
@@ -163,7 +163,7 @@ export const bashTool = (c: ToolContext, refetch: boolean, sees: boolean): Tool<
       ].join('\n'),
       'Do arithmetic, statistics and data processing with python3 or node, and dates with date, instead of in your head.',
       `python3, node and curl reach ${SANDBOX_WEB}.${refetchNote(refetch)}`,
-      `A line is stopped after ${RUN_TIMEOUT_MS / 1000} s, or ${CODE_RUN_MS / 1000} s with python3, node, blender or curl in it; what it printed and changed until then is kept.`,
+      `A line is stopped after ${RUN_TIMEOUT_MS / 1000} s, or ${CODE_RUN_MS / 1000} s with python3, node, blender or curl in it; "timeout" lengthens it, up to ${LINE_MAX_MS / 1000}. What it printed and changed until then is kept.`,
       'Deleting files and changing an AGENTS.md or anything under /skills asks the user first. Do these in a line without python3, node, blender and curl: a line with them cannot ask, and then none of its changes are kept.'
     ].join('\n\n'),
     parameters: a.schema,
@@ -228,7 +228,8 @@ export const bashTool = (c: ToolContext, refetch: boolean, sees: boolean): Tool<
       ].filter(Boolean);
       const details: ShellDetails = { code: r.code, stdout: r.stdout, stderr: r.stderr, ...(sites ? { sites } : {}) };
       // Cut off, it says so in place of its exit code
-      const exit = r.stopped ? [`[${r.stopped}]`] : r.code ? [`[exit code ${r.code}]`] : [];
+      const longer = r.overMs !== undefined && r.overMs < LINE_MAX_MS ? ` If it needs longer, run it with a longer "timeout", up to ${LINE_MAX_MS / 1000}.` : '';
+      const exit = r.stopped ? [`[${r.stopped}${longer}]`] : r.code ? [`[exit code ${r.code}]`] : [];
       const refused = r.refused ?? (!ran && asks(r.verdict) ? codeAsks(now, curlNow) : undefined);
       if (refused) return { content: [...out, ...exit, notKept(refused, r)].join('\n'), isError: true, details };
       let done: Awaited<ReturnType<ShellCall['apply']>>;

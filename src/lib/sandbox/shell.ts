@@ -12,7 +12,11 @@ export type { CodeLanguage, CodeScript, Gap, RunningTask, ShellEntry, ShellJob, 
 export { CODE_COMMANDS, CODE_LANGUAGES, FPS_MAX, FRAMES_MAX, MAX_READ_BYTES, MAX_READ_FILES, PICTURE_MAX, PYODIDE_CDN, PYTHON_VERSION, VIDEO_SAMPLES } from '../../../sandbox/shell-protocol';
 
 /** The time limit of a line that runs code (code: 'run'), Python's starting and its packages not counted */
-export const CODE_RUN_MS = 60_000;
+export const CODE_RUN_MS = 120_000;
+/** The longest a line may be asked to run */
+export const LINE_MAX_MS = 600_000;
+/** A line's time limit: the one asked for, else what a line that runs code gets, or one that does not */
+export const limitOf = (code: ShellJob['code'], asked?: number) => asked ?? (code === 'run' ? CODE_RUN_MS : RUN_TIMEOUT_MS);
 /** Where code the user runs runs: in a conversation (its working folder), or in a folder of the Files tab (null: none) */
 export type RunPlace = { conv: string } | { folder: string | null };
 /** Scripts of python3, node and bash one line may record, and their text together (a dry run's, for the approval card) */
@@ -74,9 +78,8 @@ function workerSource(): Promise<string> {
 /**
  * Run a command line in the sandbox, on job.tree. read gives the content of one of its files (throwing an error with
  * an Errno `code` when it cannot: ENOENT, EACCES …), asked as a command first reads the file. A line whose code runs
- * (job.code 'run') runs on the sandbox page of `reach`, with CODE_RUN_MS; another has limitMs (RUN_TIMEOUT_MS when not
- * given); conversationId: the conversation it runs for, with which the requests its code makes that are fetched again
- * are logged
+ * (job.code 'run') runs on the sandbox page of `reach`; limitMs: the time limit asked for it (limitOf); conversationId:
+ * the conversation it runs for, with which the requests its code makes that are fetched again are logged
  */
 export async function runShell(
   job: ShellJob,
@@ -84,23 +87,25 @@ export async function runShell(
 ): Promise<ShellRun> {
   const tree = new Tree(job.tree);
   const ch = new MessageChannel();
-  const limitMs = job.code === 'run' ? CODE_RUN_MS : (asked ?? RUN_TIMEOUT_MS);
-  // What render draws has the line's time
+  const limitMs = limitOf(job.code, asked);
+  // What render draws has the line's time, and stops with the line
   const ends = Date.now() + limitMs;
-  const served = serveReads(ch.port1, tree, read, { pyodide: job.code === 'run' ? pyodideFiles : undefined, sqlite: sqliteFiles, gltf: gltfEngine, render: (shots) => drawShots(shots, ends) });
+  const over = new AbortController();
+  const served = serveReads(ch.port1, tree, read, { pyodide: job.code === 'run' ? pyodideFiles : undefined, sqlite: sqliteFiles, gltf: gltfEngine, render: (shots) => drawShots(shots, ends, over.signal) });
   if (job.code === 'run') dropSpares(reach ?? 'none');
   try {
     const r = await sandboxJob({ type: 'shell', source: await workerSource(), job: { ...job, limitMs } }, { signal, transfer: [ch.port2], timeoutMs: limitMs, reach: job.code === 'run' ? reach : 'none', conversationId }, (d) => cleanResult(d, tree));
     return { ...r, read: [...served], limitMs };
   } finally {
+    over.abort();
     ch.port1.close();
   }
 }
 
 /** gltf-transform's module, loaded with what fetches it (carried.ts) when a line first runs it */
 const gltfEngine = () => import('./carried').then((c) => c.gltfEngineFile());
-/** A scene's shots drawn for the shell's render, by the 3D view, loaded only then; ends: when its line's time is over (Date.now()) */
-const drawShots = (shots: Shots, ends: number) => import('./view-3d.on-use').then((v) => v.shotPictures(shots, ends));
+/** A scene's shots drawn for the shell's render, by the 3D view, loaded only then; ends: when its line's time is over (Date.now()); over: the line has ended */
+const drawShots = (shots: Shots, ends: number, over: AbortSignal) => import('./view-3d.on-use').then((v) => v.shotPictures(shots, ends, over));
 
 /**
  * Answer the worker's reads of the tree's files, within MAX_READ_FILES and MAX_READ_BYTES, and its asking for

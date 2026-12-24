@@ -171,10 +171,9 @@ export const canTrace = async (): Promise<boolean> => lost === undefined && 'gpu
 /**
  * A scene drawn through its cameras called in `shots` (none: its first), each `width` × `height` px, as PNGs (the
  * shell's render), in the order asked: by the app's path tracer where the browser has WebGPU, as far as the time goes
- * until `ends` (Date.now(): when the line's time is over), else by three.js; fails saying why
+ * until `ends` (Date.now(): when the line's time is over), else by three.js; fails saying why. signal: the line ended
  */
-export async function shotPictures(shots: Shots, ends: number): Promise<Drawn[]> {
-  const signal = AbortSignal.timeout(Math.max(0, ends - Date.now()));
+export async function shotPictures(shots: Shots, ends: number, signal: AbortSignal): Promise<Drawn[]> {
   const free = holdGpu();
   try {
     const { html, files } = await scenePage(shots, false, (traces) => ({ mode: 'shot', ...(shots.shots ? { shots: shots.shots } : {}), ...(traces ? { until: ends - afterDrawingMs(shots) } : {}) }));

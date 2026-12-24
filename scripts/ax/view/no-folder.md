@@ -6,10 +6,10 @@ Written by `scripts/ax/view.test.ts` from the code; `npm run ax:view` writes it 
 
 | Sent with every request | Tokens |
 | --- | --- |
-| Tool definitions (6) | 1454 |
+| Tool definitions (6) | 1461 |
 | System prompt | 208 |
 | Messages (text) | 305 |
-| Total | 1967 |
+| Total | 1974 |
 
 ## System prompt
 
@@ -90,7 +90,7 @@ Load the full instructions of a skill listed under "Skills".
 }
 ```
 
-### bash (537 tokens)
+### bash (544 tokens)
 
 ```
 Run a bash command line on your files: the working folder (where it starts; /user until there is one), /skills/<name>/, /attachments/, and /tmp, which is emptied after each call. Each call is a new shell: cd and variables do not carry over.
@@ -106,7 +106,7 @@ Do arithmetic, statistics and data processing with python3 or node, and dates wi
 
 python3, node and curl reach the https sites the user allows (Settings → Running code): at first the library CDNs, such as cdn.jsdelivr.net, unpkg.com and esm.sh. A request to another site fails, and the user is asked whether to allow it.
 
-A line is stopped after 10 s, or 60 s with python3, node, blender or curl in it; what it printed and changed until then is kept.
+A line is stopped after 10 s, or 120 s with python3, node, blender or curl in it; "timeout" lengthens it, up to 600. What it printed and changed until then is kept.
 
 Deleting files and changing an AGENTS.md or anything under /skills asks the user first. Do these in a line without python3, node, blender and curl: a line with them cannot ask, and then none of its changes are kept.
 ```
@@ -122,8 +122,8 @@ Deleting files and changing an AGENTS.md or anything under /skills asks the user
     "timeout": {
       "type": "integer",
       "minimum": 1,
-      "maximum": 60,
-      "description": "Seconds until the line is stopped, for one that needs more than 10 without python3, node, blender or curl."
+      "maximum": 600,
+      "description": "Seconds until the line is stopped, in place of 10, or 120 with python3, node, blender or curl."
     }
   },
   "required": [

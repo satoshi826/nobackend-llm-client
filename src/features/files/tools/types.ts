@@ -162,7 +162,7 @@ export interface ShellOptions {
   curl: boolean;
   sees: boolean;
   signal?: AbortSignal;
-  /** Its time limit when it runs no code, the model's ask (RUN_TIMEOUT_MS when none) */
+  /** The time limit the model asked for it (none: lib/sandbox/shell.ts limitOf) */
   limitMs?: number;
 }
 
@@ -181,6 +181,8 @@ export interface ShellCall {
    * the shell failed (nothing changed)
    */
   stopped?: string;
+  /** The time limit that ended it, in ms */
+  overMs?: number;
   /** Why none of its changes can be made (the table refuses one): nothing changed */
   refused?: string;
   /** What its python3 and node commands, and bash's script files, were given to run */

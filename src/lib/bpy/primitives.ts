@@ -113,6 +113,9 @@ export function createCone(bm: BMesh, m: Mat4, segments: number, r1: number, r2:
   const vLow = caps ? 0.5 : 0;
   const sideUv = (i: number, top: boolean) => [1 - i / n, top ? 1 : vLow];
   const capUv = (cx: number, i: number) => [cx + 0.24 * Math.sin(ang(i)), 0.25 + 0.24 * Math.cos(ang(i))];
+  // A cone's sides are a circle as well: the whole map of one without a base
+  const tipUv = (cx: number) => (caps ? [cx, 0.25] : [0.5, 0.5]);
+  const rimUv = (cx: number, i: number) => (caps ? capUv(cx, i) : [0.5 + 0.5 * Math.sin(ang(i)), 0.5 + 0.5 * Math.cos(ang(i))]);
   const out: BMVert[] = [];
   const face = (vs: (BMVert | undefined)[], uv: number[]) => {
     const f = bm.newFace(vs.filter((v): v is BMVert => !!v), false);
@@ -147,9 +150,9 @@ export function createCone(bm: BMesh, m: Mat4, segments: number, r1: number, r2:
       }
       e(b[n - 1], b[0]);
       e(t[0], t[n - 1]);
-      const top = [1, 0, ...Array.from({ length: n - 2 }, (_, k) => n - 1 - k)];
+      const top = topCap(n);
       for (let i = 0; i < n; i++) {
-        if (i === n - 2) face(top.map((k) => t[k]), top.flatMap((k) => capUv(0.25, k)));
+        if (i === Math.max(2, n - 2)) face(top.map((k) => t[k]), top.flatMap((k) => capUv(0.25, k)));
         side(i);
       }
       face(b, b.flatMap((_, k) => capUv(0.75, k)));
@@ -165,36 +168,46 @@ export function createCone(bm: BMesh, m: Mat4, segments: number, r1: number, r2:
     }
     return out;
   }
-  // A cone: one ring and an apex (Blender welds the collapsed ring into its last vertex)
-  const z = apexTop ? -h : h;
-  const r = apexTop ? r1 : r2;
+  // A cone: one ring and an apex, which comes before the ring where it is at the bottom
+  const [z, r] = apexTop ? [-h, r1] : [h, r2];
   const c = fill === 'TRIFAN' ? vert(bm, m, [0, 0, z]) : undefined;
-  const ring: BMVert[] = [];
-  for (let i = 0; i < n; i++) ring.push(vert(bm, m, ringPos(r, z, i)));
-  const apex = vert(bm, m, [0, 0, -z]);
-  out.push(...(c ? [c] : []), ...ring, apex);
-  const sideF = (i: number) => {
-    const j = (i + 1) % n;
-    return apexTop ? face([ring[i], apex, ring[j]], [...capUv(0.25, i), 0.25, 0.25, ...capUv(0.25, j)]) : face([ring[j], apex, ring[i]], [...capUv(0.75, j), 0.75, 0.25, ...capUv(0.75, i)]);
-  };
-  if (fill === 'NGON') {
-    for (let i = 0; i < n; i++) {
-      if (i === 0) {
-        bm.newEdge(ring[0] ?? apex, ring[1] ?? apex, false);
-        bm.newEdge(ring[0] ?? apex, apex, false);
-      }
-      if (i === n - 2) face(ring, ring.flatMap((_, k) => capUv(apexTop ? 0.75 : 0.25, k)));
-      sideF(i);
+  const bottom = apexBottom ? vert(bm, m, [0, 0, -h]) : undefined;
+  const ring = Array.from({ length: n }, (_, i) => vert(bm, m, ringPos(r, z, i)));
+  const apex = bottom ?? vert(bm, m, [0, 0, h]);
+  out.push(...(c ? [c] : []), ...(bottom ? [apex, ...ring] : [...ring, apex]));
+  // Its base looks away from the apex, and the sides' corners start at the ring, or at an apex at the bottom
+  const base = apexTop ? ring.map((_, i) => i) : topCap(n);
+  const [sideAt, baseAt] = apexTop ? [0.25, 0.75] : [0.75, 0.25];
+  const edge = (a: BMVert, b: BMVert) => (apexTop ? bm.newEdge(a, b, false) : bm.newEdge(b, a, false));
+  if (fill === 'NGON')
+    ring.forEach((v, i) => {
+      const next = ring[(i + 1) % n] ?? v;
+      edge(v, next);
+      edge(v, apex);
+      edge(apex, next);
+    });
+  for (let i = 0; i < n; i++) {
+    const k = (i + 1) % n;
+    if (c) {
+      const [a, b] = apexTop ? [i, k] : [k, i];
+      face([c, ring[a], ring[b]], [baseAt, 0.25, ...capUv(baseAt, a), ...capUv(baseAt, b)]);
     }
-  } else {
-    for (let i = 0; i < n; i++) {
-      const j = (i + 1) % n;
-      if (c) face([c, ring[i], ring[j]], [0.75, 0.25, ...capUv(0.75, i), ...capUv(0.75, j)]);
-      sideF(i);
+    if (fill === 'NGON' && i === (apexTop ? n - 2 : Math.max(2, n - 2))) face(base.map((x) => ring[x]), base.flatMap((x) => capUv(baseAt, x)));
+    const [v, next] = [ring[i] ?? apex, ring[k] ?? apex];
+    if (apexTop) {
+      face([v, apex, next], [...rimUv(sideAt, i), ...tipUv(sideAt), ...rimUv(sideAt, k)]);
+      continue;
     }
+    edge(v, apex);
+    edge(next, v);
+    edge(apex, next);
+    face([apex, v, next], [...tipUv(sideAt), ...rimUv(sideAt, i), ...rimUv(sideAt, k)]);
   }
   return out;
 }
+
+/** The corners of a cap that looks up, by their places in its ring */
+const topCap = (n: number): number[] => [1, 0, ...Array.from({ length: n - 2 }, (_, k) => n - 1 - k)];
 
 /** How near the copies of a point have to be, against the sphere's radius */
 const MERGE = 1e-5;
@@ -270,7 +283,9 @@ const ICO_FACES = [[0, 1, 2], [1, 0, 5], [0, 2, 3], [0, 3, 4], [0, 4, 5], [1, 5,
 
 /** The faces laid out flat, corner by corner: elevenths across, and rows of triangles up */
 const ICO_UVS = [[[2, 0], [3, 1], [1, 1]], [[3, 1], [4, 0], [5, 1]], [[10, 0], [11, 1], [9, 1]], [[8, 0], [9, 1], [7, 1]], [[6, 0], [7, 1], [5, 1]], [[3, 1], [5, 1], [4, 2]], [[1, 1], [3, 1], [2, 2]], [[9, 1], [11, 1], [10, 2]], [[7, 1], [9, 1], [8, 2]], [[5, 1], [7, 1], [6, 2]], [[3, 1], [4, 2], [2, 2]], [[1, 1], [2, 2], [0, 2]], [[9, 1], [10, 2], [8, 2]], [[7, 1], [8, 2], [6, 2]], [[5, 1], [6, 2], [4, 2]], [[2, 2], [4, 2], [3, 3]], [[0, 2], [2, 2], [1, 3]], [[8, 2], [10, 2], [9, 3]], [[6, 2], [8, 2], [7, 3]], [[4, 2], [6, 2], [5, 3]]];
-const ICO_ROW = 0.157461;
+/** An eleventh, rounded up as Blender's table has it, and the rows */
+const icoAcross = (x: number) => Math.ceil((x / 11) * 1e6) / 1e6;
+const ICO_ROWS = [0, 0.157461, 0.314921, 0.472382];
 
 const point = (ps: Vec3[], i: number): Vec3 => ps[i] ?? [0, 0, 0];
 
@@ -298,11 +313,20 @@ export function createIcosphere(bm: BMesh, m: Mat4, subdivisions: number, radius
   };
   // The points inside each edge, from either end
   const onEdge = new Map<string, number[]>();
-  for (const [a = 0, b = 0] of ICO_EDGES) {
+  const lines = ICO_EDGES.map(([a = 0, b = 0]) => {
     const ids = cut(point(corners, a), point(corners, b), n).map(put);
     onEdge.set(`${a},${b}`, ids);
     onEdge.set(`${b},${a}`, [...ids].reverse());
-  }
+    return [a, ...ids, b];
+  });
+  const edge = (i: number, j: number) => {
+    const [a, b] = [vs[i], vs[j]];
+    if (a && b) bm.newEdge(a, b, false);
+  };
+  /** The edges along a line that was one edge: that one is its last piece, and the others are new */
+  const pieces = (line: number[]) => line.slice(1, -1).forEach((x, k) => edge(at(line, k), x));
+  for (const l of lines) edge(at(l, l.length - 2), at(l, l.length - 1));
+  lines.forEach(pieces);
   // Blender's order: the piece at the first corner of every face, then the other pieces from the last face to the first
   interface Piece {
     face: number;
@@ -318,9 +342,19 @@ export function createIcosphere(bm: BMesh, m: Mat4, subdivisions: number, radius
     const rows: number[][] = [[c]];
     for (let r = 1; r < n; r++) {
       const [left, right] = [at(side(c, a), r - 1), at(side(c, b), r - 1)];
-      rows.push([left, ...cut(point(on, left), point(on, right), r).map(put), right]);
+      const row = [left, ...cut(point(on, left), point(on, right), r).map(put), right];
+      edge(at(row, r - 1), right);
+      pieces(row);
+      rows.push(row);
     }
     rows.push([a, ...side(a, b), b]);
+    for (let r = 2; r <= n; r++) {
+      const [up = [], row = []] = [rows[r - 1], rows[r]];
+      row.slice(1, -1).forEach((x, k) => {
+        edge(at(up, k), x);
+        edge(at(up, k + 1), x);
+      });
+    }
     const piece = (...at3: [number, number][]): Piece => ({ face, at: at3, vs: at3.map(([r, j]) => at(rows[r] ?? [], j)) });
     for (let r = 1; r <= n; r++) (r < n ? others : firsts).push(piece([r, 0], [r, 1], [r - 1, 0]));
     for (let r = 2; r <= n; r++) for (let j = 1; j < r; j++) others.push(piece([r - 1, j - 1], [r, j], [r - 1, j]), piece([r, j], [r, j + 1], [r - 1, j]));
@@ -328,8 +362,8 @@ export function createIcosphere(bm: BMesh, m: Mat4, subdivisions: number, radius
   for (const p of [...firsts.reverse(), ...others]) {
     const made = bm.newFace(p.vs.map((i) => vs[i]).filter((v): v is BMVert => !!v), false);
     if (!calcUvs) continue;
-    const [ua = [], ub = [], uc = []] = ICO_UVS[p.face] ?? [];
-    setUv(bm, made, p.at.flatMap(([r, j]) => [0, 1].map((k) => ((at(uc, k) * (n - r) + at(ua, k) * (r - j) + at(ub, k) * j) / n) * (k ? ICO_ROW : 1 / 11))));
+    const [ua = [], ub = [], uc = []] = (ICO_UVS[p.face] ?? []).map(([x = 0, y = 0]) => [icoAcross(x), at(ICO_ROWS, y)]);
+    setUv(bm, made, p.at.flatMap(([r, j]) => [0, 1].map((k) => (at(uc, k) * (n - r) + at(ua, k) * (r - j) + at(ub, k) * j) / n)));
   }
   return vs;
 }

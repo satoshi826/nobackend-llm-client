@@ -297,7 +297,7 @@ export function sceneSummary(s: Session, written: string[]): string {
   }
   const shown = objects.slice(0, 6).map((o) => o.name).join(', ') + (objects.length > 6 ? `, and ${objects.length - 6} more` : '');
   const parts = [`Scene: ${objects.length} object${objects.length === 1 ? '' : 's'}${objects.length ? ` (${shown})` : ''}`];
-  if (faces) parts.push(`${faces} faces, bounds ${['x', 'y', 'z'].map((a, k) => `${a} ${at(lo, k).toFixed(2)}..${at(hi, k).toFixed(2)}`).join(' ')}`);
+  if (faces) parts.push(`${faces} faces, bounds (Z up) ${['x', 'y', 'z'].map((a, k) => `${a} ${at(lo, k).toFixed(2)}..${at(hi, k).toFixed(2)}`).join(' ')}`);
   parts.push(written.length ? `wrote ${[...new Set(written)].join(', ')}` : 'wrote no file');
   return `${parts.join('; ')}.`;
 }

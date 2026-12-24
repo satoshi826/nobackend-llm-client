@@ -13,6 +13,9 @@ const VIEWS = ['front', 'right', 'back', 'top'];
 const VIEWS_MAX = 9;
 const SIZE = { default: 384, over: 640, min: 128, max: 768 };
 
+/** Said with the views: a model turned the wrong way looks right in a view that only has a name */
+const FRONT = `"front" is seen from +Z: the model's own front should show there.`;
+
 /** A call: over, the picture's path as the model gave it */
 type Call = ViewsAsked & { path: string; over?: string; boxes?: Part[] };
 
@@ -85,8 +88,8 @@ export function preview3dTool(c: ToolContext, sees: boolean): Tool<Call> {
         out.push(
           r.image
             ? picture
-              ? `The model's lines follow in red over ${JSON.stringify(picture.path)}, in one image, each view named in its corner (${i.size} px each): without perspective, as high as what is drawn there and with the same middle${i.object === undefined ? '' : `, by the object ${JSON.stringify(i.object)}`}; a camera of the file as it sees the scene.${widthsOf(i.views, r.widths)}`
-              : `The views follow in one image, each named in its corner (${i.style}, ${i.size} px each, without perspective, framed on ${i.object === undefined ? 'the model' : JSON.stringify(i.object)}; a camera of the file as it sees the scene), over a grid of 1 m cells on the ground at y = 0.`
+              ? `The model's lines follow in red over ${JSON.stringify(picture.path)}, in one image, each view named in its corner (${i.size} px each): without perspective, as high as what is drawn there and with the same middle${i.object === undefined ? '' : `, by the object ${JSON.stringify(i.object)}`}; a camera of the file as it sees the scene. ${FRONT}${widthsOf(i.views, r.widths)}`
+              : `The views follow in one image, each named in its corner (${i.style}, ${i.size} px each, without perspective, framed on ${i.object === undefined ? 'the model' : JSON.stringify(i.object)}; a camera of the file as it sees the scene), over a grid of 1 m cells on the ground at y = 0. ${FRONT}`
             : `The views could not be drawn: ${r.error ?? 'no picture came back'}.`
         );
       else if (r.error) out.push(`It could not be loaded to be drawn: ${r.error}.`);

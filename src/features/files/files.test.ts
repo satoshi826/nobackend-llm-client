@@ -1130,7 +1130,7 @@ describe('preview_3d', () => {
     const r = await seeing.call({ path: 'table.glb', mode: 'points', size: 9999 });
     expect(seeing.asked).toEqual([{ views: ['front', 'right', 'back', 'top'], style: 'points', size: 768 }]);
     // The views and the warnings come before the numbers, so a result cut short still shows them
-    const order = ['The views follow in one image, each named in its corner (points, 768 px each', 'WARNINGS\n- too big', '# OVERVIEW\nwork/table.glb'].map((x) => r.content.indexOf(x));
+    const order = ['The views follow in one image, each named in its corner (points, 768 px each', '"front" is seen from +Z', 'WARNINGS\n- too big', '# OVERVIEW\nwork/table.glb'].map((x) => r.content.indexOf(x));
     expect(order.every((at, k) => at >= 0 && (k === 0 || at > (order[k - 1] ?? 0)))).toBe(true);
     expect(r.media).toHaveLength(1);
     const blind = model(false);

@@ -331,15 +331,15 @@ export function warningsOf(r: Report): string[] {
   const largest = Math.max(...size);
   const height = size[1] ?? 0;
   const foot = (largest || 1) * 0.01;
-  if (largest > BUDGET.tallest) out.push(`It is ${round(largest)} m across: larger than ${BUDGET.tallest} m, so its units are likely not meters (centimeters or millimeters?). Scale it to meters (${CONVENTION}).`);
-  else if (largest < BUDGET.shortest) out.push(`It is ${round(largest * 100)} cm across: smaller than ${BUDGET.shortest * 100} cm, so its units are likely not meters. Scale it to meters (${CONVENTION}).`);
+  if (largest > BUDGET.tallest) out.push(`It is ${round(largest)} m across. A place or a large structure can be; if the real thing is smaller, its units are likely not meters (centimeters or millimeters?): scale it to meters (${CONVENTION}).`);
+  else if (largest < BUDGET.shortest) out.push(`It is ${round(largest * 100)} cm across. If the real thing is larger, its units are likely not meters: scale it to meters (${CONVENTION}).`);
   const bottom: Vec3 = [((min[0] ?? 0) + (max[0] ?? 0)) / 2, min[1] ?? 0, ((min[2] ?? 0) + (max[2] ?? 0)) / 2];
   const off = Math.hypot(bottom[0], bottom[2]);
   if ((min[1] ?? 0) < -Math.max(foot, 0.001)) out.push(`It goes ${round(-(min[1] ?? 0))} m below the ground (y = 0): the origin should be at its bottom centre (${CONVENTION}); gltf-transform center <in> <out> --pivot below puts it there.`);
   else if ((min[1] ?? 0) > Math.max(foot, 0.001)) out.push(`It floats ${round(min[1] ?? 0)} m above the ground (y = 0): the origin should be at its bottom centre (${CONVENTION}); gltf-transform center <in> <out> --pivot below puts it there.`);
   if (off > Math.max(foot * 10, 0.01)) out.push(`Its bottom centre is at ${m3(bottom)}, ${round(off)} m from the origin: the origin should be at its bottom centre (${CONVENTION}); gltf-transform center <in> <out> --pivot below puts it there.`);
   if (height > 0 && (size[2] ?? 0) > 0 && (size[1] ?? 0) < largest / 20 && largest === (size[2] ?? 0) && largest > 0.05)
-    out.push(`It is ${round(height)} m tall but ${round(largest)} m deep: if it should stand up, it may be lying on its back (Z up). glTF is +Y up.`);
+    out.push(`It is ${round(height)} m tall and ${round(largest)} m deep. A flat thing can be; if it should stand up, it is lying on its back (Z up): glTF is +Y up.`);
   const missing = r.textures.filter((t) => !t.bytes).map((t) => t.uri || t.name || 'a texture');
   if (missing.length) out.push(`Textures with no image: ${missing.join(', ')}.`);
   return out;

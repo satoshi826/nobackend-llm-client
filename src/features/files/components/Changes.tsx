@@ -46,7 +46,7 @@ export function ChangeList({ changes }: { changes: FileChange[] }) {
 }
 
 /** The file as it is now (null: deleted) and its versions kept, read again after any change of the Files tab */
-function useFileNow(id: string): { file: FileEntry | null; versions: Version[] } | undefined {
+export function useFileNow(id: string): { file: FileEntry | null; versions: Version[] } | undefined {
   const [now, setNow] = useState<{ file: FileEntry | null; versions: Version[] } | undefined>(undefined);
   const v = filesVersion.value;
   useEffect(() => {
@@ -311,7 +311,7 @@ function Shot({ label, blob }: { label: string; blob: Blob }) {
 }
 
 /** Make that version the file's current one again: a new version, so this too can be gone back from */
-function Restore({ fileId, at, name, mime }: { fileId: string; at: number; name: string; mime: string }) {
+export function Restore({ fileId, at, name, mime }: { fileId: string; at: number; name: string; mime: string }) {
   const [busy, setBusy] = useState(false);
   const run = async () => {
     setBusy(true);

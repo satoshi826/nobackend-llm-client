@@ -1,10 +1,10 @@
 // What the drawer of a 3D model's view holds (ModelControls.on-use.tsx), a tab each. A function to come is an entry of TABS
 import type { ComponentChildren, FunctionComponent } from 'preact';
-import { useContext, useState } from 'preact/hooks';
+import { useContext, useEffect, useState } from 'preact/hooks';
 import { InPane } from '../../../components/preview/Preview';
 import { Button, cx, Icon, IconPath, Segmented, Spinner } from '../../../components/ui';
 import type { FileEntry } from '../../../lib/db/catalog';
-import { formatBytes, formatNumber } from '../../../lib/i18n';
+import { formatBytes, formatChanged, formatNumber } from '../../../lib/i18n';
 import type { ModelFacts } from '../../../lib/sandbox/view-3d.on-use';
 import type { LightSettings } from '../../../lib/scene/gltf';
 import { firstLight, hasOwnLight, litBy, TURNS, VIEW_LIGHTS, type Viewing, type ViewLight } from '../../../lib/scene/view-light';
@@ -12,7 +12,7 @@ import { baseName } from '../../../lib/paths';
 import { openPreview } from '../../../state/screen/preview';
 import { fileEntry } from '../state';
 import { savePicture } from '../state/models.on-use';
-import { FileThumb } from './Changes';
+import { FileThumb, Restore, useFileNow } from './Changes';
 import { directionText, LightDial } from './LightDial';
 import { typeLabel, WebSource } from './common';
 import { t } from './model-view-messages';
@@ -28,6 +28,8 @@ export interface ModelTools {
   onChange(next: Partial<Viewing>): void;
   /** A picture of it as it is seen; null when there is none */
   picture(size: { width: number; height: number }): Promise<Blob | null>;
+  /** The version it is compared with cannot be shown */
+  comparedFailed: boolean;
 }
 
 const SUN = 'M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4';
@@ -178,6 +180,42 @@ function PictureTab({ f, facts, picture }: ModelTools) {
   );
 }
 
+/** While this tab shows, the version chosen stands beside the current one in the view (CompareLine.tsx) */
+function CompareTab({ f, viewing, onChange, comparedFailed }: ModelTools) {
+  const now = useFileNow(f.id);
+  const before = now?.versions.filter((v) => v.at < f.current.at);
+  const first = before?.[0]?.at;
+  const chosen = before?.find((v) => v.at === viewing.compare?.at);
+  const choose = (at: number) => onChange({ compare: { at, split: viewing.compare?.split ?? 0.5 } });
+  useEffect(() => {
+    if (first !== undefined) choose(first);
+    return () => onChange({ compare: undefined });
+    // oxlint-disable-next-line react/exhaustive-deps -- the version before, as the tab opens
+  }, [first]);
+  return (
+    <div class="@xl:flex @xl:gap-6">
+      <div role="group" aria-label={t('compare.label')} class="scroll-thin -mx-1 flex min-w-0 flex-1 gap-2 overflow-x-auto px-1">
+        {before?.map((v, i) => (
+          <div key={v.at} class="grid w-24 shrink-0">
+            <Choice chosen={v === chosen} onClick={() => choose(v.at)} picture={<FileThumb fileId={f.id} at={v.at} />}>
+              {t('compare.back', { n: i + 1 })}
+              <span class="block truncate text-[11px] text-muted">
+                {formatChanged(v.at)} · {t(v.by === 'user' ? 'compare.byUser' : 'compare.byModel')}
+              </span>
+            </Choice>
+          </div>
+        ))}
+      </div>
+      <div class="mt-3 flex min-h-11 items-center gap-3 @xl:mt-0 [&>button]:pointer-coarse:min-h-11">
+        <p role="status" class="min-w-0 flex-1 text-xs text-danger">
+          {comparedFailed && t('compare.failed')}
+        </p>
+        {chosen && <Restore fileId={f.id} at={chosen.at} name={baseName(f.path)} mime={chosen.mime} />}
+      </div>
+    </div>
+  );
+}
+
 const METERS = { minimumFractionDigits: 2, maximumFractionDigits: 2 };
 
 function FactsTab({ f, facts }: ModelTools) {
@@ -210,11 +248,12 @@ function FactsTab({ f, facts }: ModelTools) {
   );
 }
 
-/** icon: also a button of its own while the drawer is closed */
+/** icon: also a button of its own while the drawer is closed; when: only for such a file */
 export const TABS = [
   { id: 'light', icon: SUN, Body: LightTab },
   { id: 'sides', Body: SidesTab },
   { id: 'picture', icon: CAMERA, Body: PictureTab },
+  { id: 'compare', when: (f: FileEntry) => !!f.previous, Body: CompareTab },
   { id: 'facts', Body: FactsTab }
-] as const satisfies { id: string; icon?: string; Body: FunctionComponent<ModelTools> }[];
+] as const satisfies { id: string; icon?: string; when?(f: FileEntry): boolean; Body: FunctionComponent<ModelTools> }[];
 export type TabId = (typeof TABS)[number]['id'];

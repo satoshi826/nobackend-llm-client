@@ -41,6 +41,8 @@ export interface Viewing extends ViewChoice {
   covered?: { top: number; right: number; bottom: number; left: number };
   /** The picture of it asked for last, in pixels */
   picture?: { width: number; height: number };
+  /** The version it is compared with (its time), left of `split`: the share of the view's width that one takes */
+  compare?: { at: number; split: number };
   /** The parts outlined (by their nodes in the file), and whether a press of a part tells which it is */
   point?: { nodes: number[]; picks: boolean };
 }

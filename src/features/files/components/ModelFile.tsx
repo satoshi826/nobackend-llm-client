@@ -61,6 +61,7 @@ export function ModelFile({ f }: { f: FileEntry }) {
       taker.current = resolve;
       change({ picture: size });
     });
+  const [comparedFailed, setComparedFailed] = useState(false);
   // Loaded again when the model changes, seen as the user chose, its tools as they were; its clips may be others
   const version = f.current.at;
   useEffect(() => {
@@ -73,6 +74,7 @@ export function ModelFile({ f }: { f: FileEntry }) {
         void pictureShown(f, picture).catch(() => {});
       } else if (said.type === 'picture') taken(said.picture);
       else if (said.type === 'failed') setFacts('failed');
+      else if (said.type === 'compared') setComparedFailed(!said.ok);
       else if (said.type === 'pointed') pressed(f, parts, said.node);
       else change({ side: undefined });
     };
@@ -148,7 +150,7 @@ export function ModelFile({ f }: { f: FileEntry }) {
             )}
             {/* The frame's own ground is clear only in the scheme its page has */}
             {loaded && <SandboxFrame html={loaded.html} page={loaded.page} reach="none" title={t('model.view')} class="absolute! inset-0 rounded-none! border-0! bg-transparent! [&_iframe]:[color-scheme:light]" />}
-            {loaded && Controls && <Controls f={f} viewing={viewing.value} onChange={change} own={loaded.own} clips={loaded.clips} together={loaded.together} facts={facts} picture={picture} parts={loaded.parts} />}
+            {loaded && Controls && <Controls f={f} viewing={viewing.value} onChange={change} own={loaded.own} clips={loaded.clips} together={loaded.together} facts={facts} picture={picture} comparedFailed={comparedFailed} parts={loaded.parts} />}
           </>
         )}
       </div>

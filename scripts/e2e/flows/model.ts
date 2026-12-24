@@ -1297,7 +1297,7 @@ export const modelViewer: Flow = {
   // What is not a model, as Chromium and WebKit say it
   expected: ['is not valid JSON', 'JSON Parse error'],
   label:
-    "a model without a light is seen in the studio's, drawn only when something changes; another light, the light turned by the keys and by a drag, and its scenery each change the picture; the cube turns to a side, then to the one behind it; a picture of it is saved beside it; its numbers are told; Esc closes the tools and gives the focus back → one with a light and a background of its own is seen in those → one with two clips that move different things plays both at once, pauses, is put at a time and shows one alone → none of it is written to a file → beside the chat, a light chosen is offered in the editor, which writes it only once the user takes it → a part pressed in the view, or chosen from its list, is named to the model with the next message → a file that is no model says so → on a phone, the half sheet's tools raise it over the chat's header and closing them lowers it, the handle does the same by the keyboard, and its name's menu folds it",
+    "a model without a light is seen in the studio's, drawn only when something changes; another light, the light turned by the keys and by a drag, and its scenery each change the picture; the cube turns to a side, then to the one behind it; a picture of it is saved beside it; its numbers are told; Esc closes the tools and gives the focus back → one with a light and a background of its own is seen in those → one with two clips that move different things plays both at once, pauses, is put at a time and shows one alone → none of it is written to a file → beside the chat, a light chosen is offered in the editor, which writes it only once the user takes it → a part pressed in the view, or chosen from its list, is named to the model with the next message → the version before stands beside the current one, and is gone back to → a file that is no model says so → on a phone, the half sheet's tools raise it over the chat's header and closing them lowers it, the handle does the same by the keyboard, and its name's menu folds it",
   async run({ page, url, a11y, focus, shot, newContext }) {
     await page.goto(url);
     await addVenice(page);
@@ -1521,6 +1521,22 @@ export const modelViewer: Flow = {
     await settled(page);
     await parts.getByRole('button', { name: 'Tap a part to ask about' }).waitFor();
     await a11y('viewer pointing');
+    // The version before the light was written, beside the one after, and gone back to
+    const compare = async () => {
+      // The tools close with the pane that a11y() makes anew at a phone's width; in WebKit it does nothing
+      await seenIn.or(pane.getByRole('button', { name: 'Close tools' })).waitFor();
+      if (await seenIn.isVisible()) await seenIn.click();
+      await tools(pane, 'Compare');
+    };
+    await compare();
+    const border = pane.getByRole('slider', { name: 'Border between the earlier version and this one' });
+    await border.press('ArrowRight');
+    if ((await border.getAttribute('aria-valuetext')) !== 'earlier version 55%') throw new Error('The arrow key did not move the border between the versions');
+    await shot('viewer comparing', { phone: false });
+    await a11y('viewer comparing');
+    await compare();
+    await pane.getByRole('button', { name: 'Go back to this point' }).click();
+    await until('the version before the light to be the current one', async () => (await saved(pane)) === BLOCKS);
     await pane.getByRole('button', { name: 'Close', exact: true }).click();
 
     await openFilesTab(page);

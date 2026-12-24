@@ -185,6 +185,20 @@ describe('the checks of a scene made of parts', () => {
     expect(Object.values(q5.check(await runWith(two, 'preview_3d'))).every(Boolean)).toBe(true);
     expect(Object.values(q5.check(await runWith(instancedStreet(20, 10), 'preview_3d'))).every(Boolean)).toBe(true);
     expect(q5.check(await runWith(instancedStreet(20, 5), 'preview_3d'))['there are copies, and no two overlap where they stand on the ground']).toBe(false);
+    // Four kinds of house, five of each, of six parts: more meshes than houses, all of them shared
+    const kinds = street(20, 10);
+    const walls = [0, 1, 2, 3].map((k) => box(kinds, `walls-${k}`, 8, 6, 8));
+    const parts = walls.map((_, k) => [0, 1, 2, 3, 4].map((p) => box(kinds, `part-${k}-${p}`, 1, 1, 1)));
+    kinds.getRoot().listNodes().forEach((n, i) => {
+      n.setMesh(walls[i % 4] ?? null);
+      for (const [p, part] of (parts[i % 4] ?? []).entries()) n.addChild(kinds.createNode(`part-${i}-${p}`).setMesh(part).setTranslation([p, 7, 0]));
+    });
+    expect(Object.values(q5.check(await runWith(kinds, 'preview_3d'))).every(Boolean)).toBe(true);
+    // Only the roofs shared
+    const roofs = street(20, 10, false);
+    const roof = box(roofs, 'roof', 8, 2, 8);
+    roofs.getRoot().listNodes().forEach((n, i) => n.addChild(roofs.createNode(`roof-${i}`).setMesh(roof).setTranslation([0, 6, 0])));
+    expect(q5.check(await runWith(roofs, 'preview_3d'))['at least 20 copies share their geometry (shared meshes or GPU instances)']).toBe(false);
     expect(q5.check(await runWith(street(12, 10), 'preview_3d'))['at least 20 copies share their geometry (shared meshes or GPU instances)']).toBe(false);
   });
 });

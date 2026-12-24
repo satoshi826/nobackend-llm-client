@@ -93,6 +93,8 @@ function sandboxWorkerPlugin(minify: boolean): Plugin {
   const QUERY = '?sandbox-worker';
   return {
     name: 'sandbox-worker',
+    // Vitest keeps what it transformed by the file's own text: a change of what the script imports would not show
+    configureVitest: ({ defineCacheKeyGenerator }) => defineCacheKeyGenerator(({ id }) => (id.endsWith(QUERY) ? false : undefined)),
     async load(id) {
       if (!id.endsWith(QUERY)) return;
       const entry = id.slice(0, -QUERY.length);

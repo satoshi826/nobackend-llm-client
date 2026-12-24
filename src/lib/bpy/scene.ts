@@ -451,6 +451,8 @@ export interface Key {
   frame: number;
   value: number;
   interpolation: Interpolation;
+  /** Its handles are Blender's AUTO, which may run past the values beside it; else AUTO_CLAMPED */
+  free?: boolean;
 }
 export const CYCLE_MODES = ['NONE', 'REPEAT', 'REPEAT_OFFSET', 'MIRROR'] as const;
 export interface Cycles {
@@ -491,7 +493,34 @@ export interface Animation {
   action: Action | null;
   slot: number;
   last?: string;
+  /** Its NLA tracks, from the lowest up: they play under the action */
+  tracks?: NlaTrack[];
 }
+export interface NlaTrack {
+  name: string;
+  mute: boolean;
+  /** Only this one plays */
+  solo: boolean;
+  lock: boolean;
+  /** In the order of their frames */
+  strips: NlaStrip[];
+}
+/** An action run from a frame of the scene on */
+export interface NlaStrip {
+  name: string;
+  action: Action | null;
+  slot: number;
+  start: number;
+  /** Which of the action's frames it runs, how many times, and how many frames of the scene each takes */
+  from: number;
+  to: number;
+  repeat: number;
+  scale: number;
+  /** What it gives outside its frames: nothing, its first and last values, or its last ones after it */
+  extrapolation: 'NOTHING' | 'HOLD' | 'HOLD_FORWARD';
+  mute: boolean;
+}
+const stripsOf = ({ tracks = [] }: Animation): NlaStrip[] => tracks.flatMap((t) => t.strips);
 /** What an action moves: an object with the bones it poses, or the shape keys of a mesh */
 export type Animated = Obj | Mesh;
 
@@ -896,7 +925,9 @@ export class Blend {
     } else if (id instanceof NodeGroup) {
       for (const n of this.shaderNodes()) if (n.props.get('node_tree') === id) n.props.set('node_tree', null);
     } else if (id instanceof Action) {
-      for (const o of this.animated) if (o.animation?.action === id) o.animation = { ...o.animation, action: null, slot: 0 };
+      for (const { animation } of this.animated) {
+        for (const x of animation ? [animation, ...stripsOf(animation)] : []) if (x.action === id) Object.assign(x, { action: null, slot: 0 });
+      }
     } else if (id instanceof World) {
       if (this.scene.world === id) this.scene.world = null;
     } else if (id instanceof Collection) {
@@ -925,7 +956,7 @@ export class Blend {
     if (id instanceof Obj) return this.everyCollection().filter((c) => c.objects.includes(id)).length;
     if (id instanceof Image) return this.shaderNodes().filter((n) => n.props.get('image') === id).length + (id.useFakeUser ? 1 : 0);
     if (id instanceof NodeGroup) return this.shaderNodes().filter((n) => n.props.get('node_tree') === id).length + (id.useFakeUser ? 1 : 0);
-    if (id instanceof Action) return this.animated.filter((o) => o.animation?.action === id).length + (id.useFakeUser ? 1 : 0);
+    if (id instanceof Action) return this.animated.flatMap(({ animation }) => (animation ? [animation, ...stripsOf(animation)] : [])).filter((x) => x.action === id).length + (id.useFakeUser ? 1 : 0);
     if (id instanceof World) return this.scene.world === id ? 1 : 0;
     if (id instanceof Texture) return this.objects.flatMap((o) => o.modifiers).filter((m) => m.settings.get('texture') === id).length + (id.useFakeUser ? 1 : 0);
     if (id instanceof Collection) return this.everyCollection().filter((c) => c.children.includes(id)).length;

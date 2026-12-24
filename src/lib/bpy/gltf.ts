@@ -1,7 +1,7 @@
 // glTF export as Blender 5.3's exporter (io_scene_gltf2) writes it with the options the survey's scripts use: the
 // same nodes, transforms (+Z up to +Y up), meshes split by material, corner normals, UV maps, materials from the
 // Principled BSDF, skins, cameras, KHR_lights_punctual lights and extras from custom properties
-import { animator, curvesOf, partsOf } from './animation';
+import { animator, everyCurve, partsOf } from './animation';
 import type { Bone } from './bones';
 import type { ColorAttribute } from './colors';
 import { curveToMesh } from './curve-mesh';
@@ -220,7 +220,7 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
   };
 
   // Blender reads the nodes' places at frame 0, and leaves the objects as they are at the current frame
-  const animated = blend.animated.some((o) => curvesOf(o).length);
+  const animated = blend.actions.some((a) => a.slots.some((x) => x.curves?.length));
   const now = blend.scene.frameCurrent + blend.scene.subframe;
   if (animated) animator(blend.animated)(opt.currentFrame ? now : 0);
 
@@ -302,7 +302,7 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
     if (skinned.has(o)) return false;
     for (let x: Obj | null = o; x; x = x.parent) {
       if (x !== o && exported.has(x) && !skinned.has(x)) return false;
-      if (curvesOf(x).some((c) => partsOf(c.path).bone === undefined)) return true;
+      if (everyCurve(x).some((c) => partsOf(c.path).bone === undefined)) return true;
     }
     return false;
   };

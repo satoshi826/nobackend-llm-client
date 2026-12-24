@@ -2,9 +2,10 @@
 import { assignAction, bagOf, checkPath, curvesOf, ensureCurves, frameRange, insertKey, INTERPOLATIONS, keyedPath, newSlot, sampler, settle, slotOf, suits } from '../animation';
 import type { Session } from '../api';
 import { at, f32 } from '../math';
-import { Action, BpyError, CYCLE_MODES, Mesh, Obj, unsupported, type ActionSlot, type Animated, type Cycles, type FCurve, type Key } from '../scene';
-import { argument, ASSIGN, enumOf, floats, int, mathValue, num, pointer, pyType, refOf, str } from '../values';
-import { always, choice, datablock, integer, objects, onlyAs, type List, type Place, type Prop, type Struct } from './struct';
+import { EXTRAPOLATIONS, newStrip, newTrack, slotOfStrip, stripEnd, tracksOf } from '../nla';
+import { Action, BpyError, CYCLE_MODES, Mesh, Obj, unsupported, type ActionSlot, type Animated, type Cycles, type FCurve, type Key, type NlaStrip, type NlaTrack } from '../scene';
+import { argument, ASSIGN, bool, enumOf, floats, int, mathValue, num, pointer, pyType, refOf, str } from '../values';
+import { always, choice, datablock, fixed, flag, float, integer, objects, onlyAs, text, type List, type Place, type Prop, type Struct } from './struct';
 
 /** A setting of an F-curve or a key, whose change shows at the next update */
 export const animated = <T>(prop: Prop<T>): Prop<T> => ({
@@ -64,6 +65,26 @@ const curveIn = (p: Place, curves: FCurve[], shapes: boolean, v: unknown, i: unk
   return c ? p.s.ref(c, 'FCurve') : null;
 };
 
+/** The handles of a key, which are automatic: both sides are of the kind it has */
+const handles = (name: string): Prop<Key> => ({
+  get: (o) => (o.free ? 'AUTO' : 'AUTO_CLAMPED'),
+  set: (o, v) => {
+    if (v !== (o.free ? 'AUTO' : 'AUTO_CLAMPED')) throw unsupported(`keyframe.${name} = ${JSON.stringify(v)}`, 'Leave the handles automatic, and add keys to shape the curve.');
+  }
+});
+const ownerOf = (p: Place, track: NlaTrack): Animated => {
+  const owner = p.s.blend.animated.find((o) => tracksOf(o).includes(track));
+  if (!owner) throw new BpyError('ReferenceError', 'StructRNA of type NlaTrack has been removed');
+  return owner;
+};
+/** Where a strip begins or ends, which only says: in Blender setting one cuts or stretches it by what the other is */
+const placedAt = (name: string, frame: (o: NlaStrip) => number): Prop<NlaStrip> => ({
+  get: frame,
+  set: (o, v, p) => {
+    if (num(v, p.what) !== frame(o)) throw unsupported(`Setting strip.${name}`, 'Move the strip with strip.frame_start_ui, or make it where it should be: track.strips.new(name, start, action). It is as long as action_frame_start, action_frame_end, scale and repeat make it.');
+  }
+});
+
 export const animationStructs = {
   AnimData: {
     props: {
@@ -78,12 +99,106 @@ export const animationStructs = {
           const slot = slotArg(v, action);
           if (v !== null && !slot) throw new BpyError('TypeError', `${ASSIGN} AnimData.action_slot expected a slot of its action`);
           if (slot && !suits(slot, o)) throw new BpyError('RuntimeError', `Error: This slot (${identifier(slot)}) is not suitable for this data-block type (${o instanceof Mesh ? 'KE' : 'OB'})`);
-          o.animation = { action, slot: slot?.handle ?? 0, last: slot?.name ?? o.animation?.last };
+          o.animation = { ...o.animation, action, slot: slot?.handle ?? 0, last: slot?.name ?? o.animation?.last };
         }
       },
-      action_suitable_slots: { get: (o, p) => (o.animation?.action?.slots ?? []).filter((x) => suits(x, o)).map((x) => p.s.ref(x, 'ActionSlot')) }
+      action_suitable_slots: { get: (o, p) => (o.animation?.action?.slots ?? []).filter((x) => suits(x, o)).map((x) => p.s.ref(x, 'ActionSlot')) },
+      use_nla: onlyAs('animation_data.use_nla', true, 'Mute the tracks instead: track.mute = True.'),
+      action_influence: onlyAs('animation_data.action_influence', 1, 'Leave it out.'),
+      action_blend_type: onlyAs('animation_data.action_blend_type', 'REPLACE', 'Leave it out.'),
+      action_extrapolation: onlyAs('animation_data.action_extrapolation', 'HOLD', 'Leave it out.')
+    },
+    lists: {
+      nla_tracks: (o, p) =>
+        objects(tracksOf(o), (t) => p.s.ref(t, 'NlaTrack'), (t) => t.name, {
+          new: (a) => {
+            const above = tracksOf(o).find((t) => t === a[0]);
+            p.s.blend.stale = true;
+            return p.s.ref(newTrack(o, above), 'NlaTrack');
+          },
+          remove: (a) => {
+            const all = tracksOf(o);
+            const i = all.findIndex((t) => t === a[0]);
+            if (i < 0) throw new BpyError('RuntimeError', `Error: NlaTrack is not one of ${o.name}`);
+            all.splice(i, 1);
+            p.s.blend.stale = true;
+          }
+        })
     }
   } satisfies Struct<Animated>,
+
+  NlaTrack: {
+    props: {
+      name: text('name'),
+      mute: animated(flag('mute')),
+      lock: flag('lock'),
+      is_solo: animated({
+        get: (o) => o.solo,
+        set: (o, v, p) => {
+          const solo = bool(v, p.what);
+          for (const t of tracksOf(ownerOf(p, o))) t.solo = solo && t === o;
+        }
+      }),
+      select: fixed(true, bool),
+      active: always(false)
+    },
+    lists: {
+      strips: (o, p) =>
+        objects(o.strips, (x) => p.s.ref(x, 'NlaStrip'), (x) => x.name, {
+          new: (a) => {
+            const name = str(a[0], 'name');
+            if (typeof a[1] !== 'number' || !Number.isInteger(a[1])) throw new BpyError('TypeError', `NlaStrips.new(): error with argument 2, "start" -  Function.start expected an int type, not ${pyType(a[1])}`);
+            if (a[2] === undefined) throw new BpyError('TypeError', 'NlaStrips.new(): required parameter "action" not specified');
+            const action = argument(a[2], Action, 'Action', 'NlaStrips.new()', 'action');
+            const owner = ownerOf(p, o);
+            const slots = action.slots.filter((x) => suits(x, owner));
+            const own = slots.find((x) => x.name === (owner instanceof Mesh ? owner.keyName : owner.name)) ?? slots.find((_x, _i, [, second]) => !second);
+            p.s.blend.stale = true;
+            return p.s.ref(newStrip(owner, o, name, a[1], action, own), 'NlaStrip');
+          },
+          remove: (a) => {
+            o.strips = o.strips.filter((x) => x !== a[0]);
+            p.s.blend.stale = true;
+          }
+        })
+    }
+  } satisfies Struct<NlaTrack>,
+
+  NlaStrip: {
+    props: {
+      name: text('name'),
+      type: always('CLIP'),
+      action: { get: (o, p) => p.s.id(o.action) },
+      action_slot: {
+        get: (o, p) => {
+          const slot = slotOfStrip(o);
+          return slot ? p.s.ref(slot, 'ActionSlot') : null;
+        },
+        set: (o, v) => {
+          const slot = slotArg(v, o.action);
+          if (!slot) throw new BpyError('TypeError', `${ASSIGN} NlaStrip.action_slot expected a slot of its action`);
+          o.slot = slot.handle;
+        }
+      },
+      frame_start: placedAt('frame_start', (o) => o.start),
+      frame_end: placedAt('frame_end', stripEnd),
+      frame_start_ui: animated(float('start')),
+      action_frame_start: animated(float('from')),
+      action_frame_end: animated(float('to')),
+      scale: animated(float('scale', 0.0001, 1000)),
+      repeat: animated(float('repeat', 0.1, 1000)),
+      extrapolation: animated(choice('extrapolation', EXTRAPOLATIONS)),
+      mute: animated(flag('mute')),
+      select: fixed(true, bool),
+      blend_type: onlyAs('strip.blend_type', 'REPLACE', 'Leave it out: a strip replaces what is under it.'),
+      influence: onlyAs('strip.influence', 1, 'Leave it out.'),
+      blend_in: onlyAs('strip.blend_in', 0, 'Leave it out.'),
+      blend_out: onlyAs('strip.blend_out', 0, 'Leave it out.'),
+      use_auto_blend: onlyAs('strip.use_auto_blend', false, 'Leave it out.'),
+      use_reverse: onlyAs('strip.use_reverse', false, 'Key the action the other way round.'),
+      use_animated_influence: onlyAs('strip.use_animated_influence', false, 'Leave it out.')
+    }
+  } satisfies Struct<NlaStrip>,
 
   Action: datablock<Action>((b, name) => b.newAction(name), {
     props: {
@@ -275,8 +390,8 @@ export const animationStructs = {
           o.interpolation = kept;
         }
       }),
-      handle_left_type: onlyAs('keyframe.handle_left_type', 'AUTO_CLAMPED', 'Leave the handles automatic, and add keys to shape the curve.'),
-      handle_right_type: onlyAs('keyframe.handle_right_type', 'AUTO_CLAMPED', 'Leave the handles automatic, and add keys to shape the curve.'),
+      handle_left_type: handles('handle_left_type'),
+      handle_right_type: handles('handle_right_type'),
       easing: onlyAs('keyframe.easing', 'AUTO', 'Leave it out.'),
       type: always('KEYFRAME')
     }

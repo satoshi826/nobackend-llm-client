@@ -1,14 +1,15 @@
 // import_scene.gltf: a glTF's nodes become objects in the active collection, as Blender's importer makes them
 // (its rotations as quaternions)
-import type { Bone } from './bones';
+import { boneLength, type Bone } from './bones';
 import { arr, isJson, numOr, obj, type GltfFile, type Json } from './gltfread';
 import { DEFAULT_EXPORT, lightUnit, type LightingMode } from './gltf';
 import { nodeMatrix } from './gltf-node';
-import { TO_GLTF, toBlender } from './gltf-skin';
+import { TO_BLENDER, TO_GLTF } from './gltf-skin';
 import { Materials } from './import-material';
 import { importMesh, type MeshOptions } from './import-mesh';
-import { onBone, Skeletons, type Rig } from './import-skin';
-import { f32, f32v, mul, quatToMat, type Mat4 } from './math';
+import { importAnimations, type Placing } from './import-animation';
+import { Skeletons, type Rig } from './import-skin';
+import { f32, f32v, mul, quatToMat, translation, type Mat4 } from './math';
 import { newModifier } from './modifiers';
 import { BpyError, Camera, Light, type Blend, type Collection, type Mesh, type Obj, type ObjectData } from './scene';
 
@@ -38,6 +39,9 @@ export function importGltf(blend: Blend, file: GltfFile, opt: ImportOptions = WH
   const made: Obj[] = [];
   const skeletons = new Skeletons(blend, file, left);
   const meshes = new Map<string, Mesh>();
+  const shown = new Map<number, Mesh>();
+  /** Nodes whose weights move, or are their own: their mesh is too */
+  const weighted = new Set(arr(j.animations).flatMap((a) => arr(obj(a).channels).flatMap((c) => (obj(obj(c).target).path === 'weights' ? [obj(obj(c).target).node] : []))));
   const lights = arr(obj(obj(j.extensions).KHR_lights_punctual).lights);
   const nodes = arr(j.nodes).map(obj);
   const objects = new Map<number, Obj>();
@@ -47,31 +51,36 @@ export function importGltf(blend: Blend, file: GltfFile, opt: ImportOptions = WH
     bone?: Bone;
     collection: Collection;
   }
+  const placed = new Map<number, Placing>();
   /** Makes an object there, m beside what it hangs on in glTF's axes */
-  const make = (name: string, data: ObjectData, m: Mat4, { parent, bone, collection }: Place): Obj => {
+  const make = (name: string, data: ObjectData, m: Mat4, { parent, bone, collection }: Place, node?: number): Obj => {
     const o = blend.newObject(name, data);
     blend.link(collection, o);
     o.rotationMode = 'QUATERNION';
     o.parent = parent;
-    const local = bone ? onBone(bone, m, TO_GLTF) : toBlender(m);
     if (bone) Object.assign(o, { parentType: 'BONE', parentBone: bone.name });
-    o.matrixBasis = data instanceof Camera || data instanceof Light ? mul(local, UNCORRECT) : local;
+    // A bone's children are told from its end
+    const before = bone ? translation([0, -boneLength(bone), 0]) : TO_BLENDER;
+    const after = data instanceof Camera || data instanceof Light ? mul(TO_GLTF, UNCORRECT) : TO_GLTF;
+    o.matrixBasis = mul(mul(before, m), after);
     made.push(o);
+    if (node !== undefined) placed.set(node, { o, before, after });
     return o;
   };
   const rigOf = (n: Json): Rig | undefined => (typeof n.skin === 'number' && typeof n.mesh === 'number' ? skeletons.rigOf(n.skin) : undefined);
-  const meshOf = (n: Json): Mesh => {
+  const meshOf = (index: number): Mesh => {
+    const n = nodes[index] ?? {};
     const rig = rigOf(n);
-    const key = `${numOr(n.mesh, 0)} ${rig ? numOr(n.skin, 0) : ''}`;
-    const have = meshes.get(key);
-    if (have) return have;
-    const me = importMesh(blend, file, numOr(n.mesh, 0), arr(n.weights), materials, opt, left, rig && skeletons.binding(numOr(n.skin, 0), rig));
+    const key = `${numOr(n.mesh, 0)} ${rig ? numOr(n.skin, 0) : ''} ${weighted.has(index) || n.weights ? index : ''}`;
+    const me = meshes.get(key) ?? importMesh(blend, file, numOr(n.mesh, 0), arr(n.weights), materials, opt, left, rig && skeletons.binding(numOr(n.skin, 0), rig));
     meshes.set(key, me);
+    shown.set(index, me);
     return me;
   };
   /** What a node shows */
-  const dataOf = (n: Json): Mesh | Camera | Light | null => {
-    if (typeof n.mesh === 'number') return meshOf(n);
+  const dataOf = (index: number): Mesh | Camera | Light | null => {
+    const n = nodes[index] ?? {};
+    if (typeof n.mesh === 'number') return meshOf(index);
     if (typeof n.camera === 'number') return importCamera(blend, obj(arr(j.cameras)[n.camera]));
     const li = obj(obj(n.extensions).KHR_lights_punctual).light;
     return typeof li === 'number' ? importLight(blend, obj(lights[li]), opt.lighting) : null;
@@ -93,7 +102,7 @@ export function importGltf(blend: Blend, file: GltfFile, opt: ImportOptions = WH
     }
     const m = nodeMatrix(n);
     const still = nodeMatrix({});
-    const data = dataOf(n);
+    const data = dataOf(index);
     const by = rigOf(n);
     const beside = (at: Omit<Place, 'collection'>) => {
       if (!data) return;
@@ -111,7 +120,7 @@ export function importGltf(blend: Blend, file: GltfFile, opt: ImportOptions = WH
     const itself = skeletons.at(index);
     // An armature stands by itself, and so does what a mesh moved by bones has under it
     const alone = itself !== undefined || (by !== undefined && arr(n.children).length > 0);
-    const o = make(typeof n.name === 'string' ? n.name : (data?.name ?? `Node_${index}`), itself ? skeletons.armature(itself) : alone ? null : data, m, place);
+    const o = make(typeof n.name === 'string' ? n.name : (data?.name ?? `Node_${index}`), itself ? skeletons.armature(itself) : alone ? null : data, m, place, by && !alone ? undefined : index);
     objects.set(index, o);
     if (itself) skeletons.pose(itself, o);
     if (alone) beside({ parent: itself ? o : null });
@@ -158,12 +167,14 @@ export function importGltf(blend: Blend, file: GltfFile, opt: ImportOptions = WH
   if (opt.unusedMaterials) materials.rest();
   if (opt.sceneExtras) for (const [k, v] of Object.entries(obj(scene.extras))) blend.scene.props.set(k, v);
   if (opt.select) {
-    const shown = first ? made.filter((o) => first.objects.includes(o)) : made;
+    const chosen = first ? made.filter((o) => first.objects.includes(o)) : made;
     blend.viewLayer.selected.clear();
-    for (const o of shown) blend.viewLayer.selected.add(o);
-    blend.viewLayer.active = shown[0] ?? blend.viewLayer.active;
+    for (const o of chosen) blend.viewLayer.selected.add(o);
+    blend.viewLayer.active = chosen[0] ?? blend.viewLayer.active;
   }
-  if (arr(j.animations).length) left.add('animations');
+  const moving = new Map([...placed, ...skeletons.placed()]);
+  if (!opt.nodes) importAnimations(blend, file, moving, shown, left);
+  else if (arr(j.animations).some((a) => arr(obj(a).channels).some((c) => moving.has(numOr(obj(obj(c).target).node, -1))))) left.add('animations');
   return { made, notes: left.size ? [`Warning: the glTF file was imported without its ${[...left].join(', ')}.`] : [] };
 }
 
@@ -181,7 +192,7 @@ function importCamera(blend: Blend, c: Json): Camera {
   cam.sensorFit = 'VERTICAL';
   cam.lens = f32(cam.sensorHeight / (2 * Math.tan(numOr(p.yfov, 0.8) / 2)));
   cam.clipStart = f32(numOr(p.znear, 0.1));
-  cam.clipEnd = f32(numOr(p.zfar, 1000));
+  cam.clipEnd = f32(numOr(p.zfar, 1e12));
   return cam;
 }
 

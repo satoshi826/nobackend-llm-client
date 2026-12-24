@@ -1,16 +1,15 @@
 // Animations as Blender's glTF exporter writes them: every frame of an action, or of the scene, read from the objects
 import type { Json } from './gltfread';
-import { animator, assignAction, curvesOf, frameRange, partsOf } from './animation';
+import { animator, curvesOf, everyCurve, frameRange, keepValues, partsOf } from './animation';
 import { atRest, poseOf, type Bone } from './bones';
 import type { Quat, Vec3 } from './math';
+import { slotOfStrip, stripEnd, tracksOf as nlaTracks } from './nla';
 import type { Placed } from './placed';
-import { Armature, type Animated, type Blend, type FCurve, Mesh, type Obj } from './scene';
-
-
+import { Armature, Mesh, Obj, type Action, type Animated, type Animation, type Blend, type FCurve } from './scene';
 
 export interface AnimationOptions {
-  /** One animation for each action, all actions in one, or the scene's frames */
-  mode: 'ACTIONS' | 'ACTIVE_ACTIONS' | 'SCENE';
+  /** One animation for each action, all actions in one, one for each name of NLA tracks, or the scene's frames */
+  mode: 'ACTIONS' | 'ACTIVE_ACTIONS' | 'NLA_TRACKS' | 'SCENE';
   /** In the scene's frames, one animation for each object, or one for all */
   split: boolean;
   /** Only the frames of the scene */
@@ -22,12 +21,14 @@ export interface AnimationOptions {
   fromZero: boolean;
   /** A value that stays the same has two keys */
   optimize: boolean;
+  /** Whether what NLA tracks of one name do is one animation, of that name; else what one action does */
+  byTrack: boolean;
   /** What ACTIVE_ACTIONS calls its one animation */
   merged: string;
   /** The shape keys' values too */
   morph: boolean;
 }
-export const DEFAULT_ANIMATION: AnimationOptions = { mode: 'ACTIONS', split: true, sceneRange: false, step: 1, negative: 'SLIDE', fromZero: false, optimize: true, merged: 'Animation', morph: true };
+export const DEFAULT_ANIMATION: AnimationOptions = { mode: 'ACTIONS', split: true, sceneRange: false, step: 1, negative: 'SLIDE', fromZero: false, optimize: true, byTrack: false, merged: 'Animation', morph: true };
 
 /** An object's place in the file: x y z, the turn as x y z w, the size */
 export interface Trs {
@@ -80,8 +81,9 @@ interface Run {
 export function animationsJson(blend: Blend, opt: AnimationOptions, objects: Obj[], out: Out): Json[] {
   const { frameStart, frameEnd, fps, fpsBase } = blend.scene;
   const inScene = opt.mode === 'SCENE';
+  const clipCurves = opt.mode === 'ACTIONS' || opt.mode === 'ACTIVE_ACTIONS' ? curvesOf : everyCurve;
   const tracksOf = (o: Obj): Track[] => {
-    const parts = curvesOf(o).filter((c) => c.keys.length).map((curve) => ({ curve, ...partsOf(curve.path) }));
+    const parts = clipCurves(o).filter((c) => c.keys.length).map((curve) => ({ curve, ...partsOf(curve.path) }));
     const track = (curves: FCurve[], bone?: Bone): Track => {
       const of = bone ? poseOf(o.pose, bone.id) : o;
       return { node: out.node(o, bone), read: () => ({ ...out.trs(o, bone) }), drives: (c) => drives(of, partsOf(c.path).prop), curves, whole: bone !== undefined };
@@ -91,40 +93,15 @@ export function animationsJson(blend: Blend, opt: AnimationOptions, objects: Obj
   };
   const weightsOf = (o: Obj): Track[] => {
     const read = opt.morph ? out.weights(o) : undefined;
-    return read ? [{ node: out.node(o), read: () => ({ weights: read() }), drives: () => 'weights', curves: o.data instanceof Mesh ? curvesOf(o.data) : [], whole: true }] : [];
+    return read ? [{ node: out.node(o), read: () => ({ weights: read() }), drives: () => 'weights', curves: o.data instanceof Mesh ? clipCurves(o.data) : [], whole: true }] : [];
   };
   const cut = (all: Track[], first: number, last: number, name: string): Run[] => {
     const start = Math.max(first, opt.sceneRange || inScene ? frameStart : -Infinity, inScene || opt.negative === 'CROP' ? 0 : -Infinity);
     const end = Math.min(last, opt.sceneRange || inScene ? frameEnd : Infinity);
     return start <= end && all.length ? [{ start, end, name, tracks: all }] : [];
   };
-  const runOf = (o: Obj): Run[] => {
-    if (inScene) return cut([...tracksOf(o), ...weightsOf(o)], -Infinity, Infinity, opt.split ? o.name : blend.scene.name);
-    return [...actionOf(o, () => tracksOf(o)), ...(o.data instanceof Mesh ? actionOf(o.data, () => weightsOf(o)) : [])];
-  };
-  const actionOf = (o: Animated, tracks: () => Track[]): Run[] => {
-    const { action } = o.animation ?? {};
-    if (!action || !curvesOf(o).length) return [];
-    // An action runs from its first key to its last, whichever object's they are
-    const [start, end] = frameRange(action.slots.flatMap((s) => s.curves ?? []));
-    return cut(tracks(), Math.trunc(start), Math.trunc(end), opt.mode === 'ACTIVE_ACTIONS' ? opt.merged : action.name);
-  };
-
-  // A scene with one armature has an animation for each action made for it, not only for the one it runs
-  const [rig, second] = objects.filter((o) => o.data instanceof Armature);
-  const others = opt.mode === 'ACTIONS' && rig && !second ? blend.actions.filter((a) => a !== rig.animation?.action && a.slots.some((s) => s.name === rig.name && s.curves?.some((c) => partsOf(c.path).bone !== undefined))) : [];
-  const now = rig && { pose: rig.pose, animation: rig.animation };
-  // Each then starts from the bones at rest, as in Blender, so that none has the pose another left
-  if (rig && others.length) rig.pose = rig.pose.map(atRest);
-  const passes: (() => Run[])[] = [() => objects.flatMap(runOf), ...others.map((action) => () => {
-    if (!rig) return [];
-    rig.pose = rig.pose.map(atRest);
-    assignAction(Object.assign(rig, { animation: null }), action);
-    return runOf(rig);
-  })];
-  const read = passes.flatMap((pass) => {
-    const runs = pass();
-    if (!runs.length) return [];
+  /** Reads the frames of these, which run at once */
+  const frames = <T extends Run>(runs: T[]) => {
     const go = animator(blend.animated);
     // The steps count from the first frame of all
     const first = Math.min(...runs.map((r) => r.start));
@@ -134,9 +111,62 @@ export function animationsJson(blend: Blend, opt: AnimationOptions, objects: Obj
       go(frame);
       for (const r of runs) if (frame >= r.start && frame <= r.end) for (const t of r.tracks) samples.get(t)?.push({ frame, state: t.read() });
     }
-    return runs.flatMap((r) => r.tracks.map((t) => ({ start: r.start, name: r.name, ...t, samples: samples.get(t) ?? [] })));
+    return runs.flatMap((r) => r.tracks.map((t) => ({ ...r, ...t, samples: samples.get(t) ?? [] })));
+  };
+  const runOf = (o: Obj): Run[] => {
+    if (inScene) return cut([...tracksOf(o), ...weightsOf(o)], -Infinity, Infinity, opt.split ? o.name : blend.scene.name);
+    return [...clipOf(o, () => tracksOf(o)), ...(o.data instanceof Mesh ? clipOf(o.data, () => weightsOf(o)) : [])];
+  };
+  const clipOf = (o: Animated, tracks: () => Track[]): Run[] => {
+    if (opt.mode === 'NLA_TRACKS') {
+      const strips = nlaTracks(o).flatMap((t) => t.strips);
+      return strips.length ? cut(tracks(), Math.trunc(Math.min(...strips.map((s) => s.start))), Math.trunc(Math.max(...strips.map(stripEnd))), nlaTracks(o)[0]?.name ?? '') : [];
+    }
+    const { action } = o.animation ?? {};
+    if (!action || !curvesOf(o).length) return [];
+    // An action runs from its first key to its last, whichever object's they are
+    const [start, end] = frameRange(action.slots.flatMap((s) => s.curves ?? []));
+    return cut(tracks(), Math.trunc(start), Math.trunc(end), opt.mode === 'ACTIVE_ACTIONS' ? opt.merged : action.name);
+  };
+
+  // What the actions they run now do is one pass; each other action, or each name of NLA tracks, is one of its own
+  const more = new Map<Action | string, { o: Animated; animation: Animation; name?: string }[]>();
+  const later = (by: Action | string, o: Animated, animation: Animation, name?: string) => {
+    const all = more.get(by) ?? [];
+    more.set(by, all);
+    if (!all.some((x) => x.o === o)) all.push({ o, animation, ...(name !== undefined && { name }) });
+  };
+  for (const o of objects.flatMap((x): Animated[] => (x.data instanceof Mesh ? [x, x.data] : [x]))) {
+    for (const t of nlaTracks(o)) {
+      const [strip, second] = t.strips;
+      if (opt.mode === 'NLA_TRACKS') later(t.name, o, { action: null, slot: 0, tracks: [{ ...t, mute: false, solo: false }] });
+      // A track of several strips is no one action
+      else if (opt.mode === 'ACTIONS' && strip?.action && !second && strip.action !== o.animation?.action && slotOfStrip(strip)?.curves?.length) later(strip.action, o, { action: strip.action, slot: strip.slot }, opt.byTrack ? t.name : undefined);
+    }
+  }
+  // A scene with one armature has an animation for each action made for it, whether a track has it or not
+  const [rig, second] = objects.filter((o) => o.data instanceof Armature);
+  if (opt.mode === 'ACTIONS' && rig && !second) {
+    for (const action of blend.actions) {
+      const slot = action === rig.animation?.action ? undefined : action.slots.find((s) => s.name === rig.name && s.curves?.some((c) => partsOf(c.path).bone !== undefined));
+      if (slot) later(action, rig, { action, slot: slot.handle });
+    }
+  }
+  const passes = [...(opt.mode === 'NLA_TRACKS' ? [] : [[]]), ...more.values()];
+  const again = [...new Set([...more.values()].flat().map((x) => x.o))];
+  const restore = keepValues(again);
+  // Each pass of an armature starts from the bones at rest, as in Blender, so that none has the pose another left
+  const rigs = again.filter((o) => o instanceof Obj);
+  const read = passes.flatMap((pass) => {
+    for (const o of rigs) o.pose = o.pose.map(atRest);
+    const now = pass.map(({ o }) => ({ o, animation: o.animation }));
+    for (const { o, animation } of pass) o.animation = animation;
+    const runs = objects.flatMap((o) => (pass.length && !pass.some((x) => x.o === o || x.o === o.data) ? [] : runOf(o).map((run) => ({ ...run, name: pass.find((x) => x.o === o || x.o === o.data)?.name ?? run.name, o }))));
+    const out = runs.length ? frames(runs) : [];
+    for (const { o, animation } of now) o.animation = animation;
+    return out;
   });
-  if (rig && others.length) Object.assign(rig, now);
+  restore();
 
   const times = new Map<string, number>();
   const input = (seconds: number[]): number => {
@@ -157,16 +187,16 @@ export function animationsJson(blend: Blend, opt: AnimationOptions, objects: Obj
       const two = still && opt.optimize;
       const ends = <T>(v: T[]): T[] => (two ? [...v.slice(0, 1), ...v.slice(-1)] : v);
       const flat = ends(values);
-      const steps = path === 'weights' ? false : two ? String(flat[0]) === String(flat[1]) : !inScene && opt.step === 1 && curves.length > 0 && curves.every((c) => c.keys.every((k) => k.interpolation === 'CONSTANT'));
+      const steps = path === 'weights' ? false : two ? (flat[0] ?? []).every((x, i) => Math.abs(x - (flat[1]?.[i] ?? 0)) < 1e-6) : !inScene && opt.step === 1 && curves.length > 0 && curves.every((c) => c.keys.every((k) => k.interpolation === 'CONSTANT'));
       const a = made.get(name) ?? { channels: [], samplers: [] };
       made.set(name, a);
       a.channels.push({ sampler: a.samplers.length, target: { node, path } });
       a.samplers.push({ input: input(ends(samples).map((s) => (s.frame - shift) / (fps * fpsBase))), interpolation: steps ? 'STEP' : 'LINEAR', output: out.store(flat.flat(), path === 'rotation' ? 'VEC4' : path === 'weights' ? 'SCALAR' : 'VEC3') });
     }
   }
-  const names = [...made.keys()];
-  if (opt.mode === 'ACTIONS') names.sort(byText);
-  return names.map((name) => ({ ...made.get(name), name }));
+  // The actions of each object in the order of their names
+  const names = opt.mode === 'ACTIONS' ? new Set(objects.flatMap((o) => [...new Set(read.flatMap((r) => (r.o === o ? [r.name] : [])))].sort(byText))) : made.keys();
+  return [...names].filter((name) => made.has(name)).map((name) => ({ ...made.get(name), name }));
 }
 
 /** What of a node a curve moves, which for a rotation is the kind in use */

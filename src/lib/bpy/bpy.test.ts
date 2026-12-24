@@ -1634,6 +1634,39 @@ result += [[x for x in after if not x[0].startswith("New")] == before, json.load
     expect(r).toEqual([true, true, true, true]);
   });
 
+  test('the clips of a glTF are opened, saved and written again, each with what it moves', () => {
+    const r = run(`${RIG}
+key()
+wave = rig.animation_data.action
+wave.name = "Wave"
+nod = bpy.data.actions.new("Nod")
+rig.animation_data.action = nod
+bend.keyframe_insert("rotation_euler", frame=3)
+box = bpy.data.objects.new("Box", None)
+bpy.context.collection.objects.link(box)
+box.keyframe_insert("location", frame=1)
+box.location.x = 2
+box.keyframe_insert("location", frame=5)
+bpy.ops.export_scene.gltf(filepath="/tmp/clips.gltf", export_format="GLTF_EMBEDDED")
+clips = lambda path: [[a["name"], len(a["channels"]), len({s["input"] for s in a["samplers"]})] for a in json.load(open(path))["animations"]]
+result = [clips("/tmp/clips.gltf")]
+bpy.ops.wm.open_mainfile(filepath="/tmp/clips.gltf")
+for path in ("/tmp/clips_scene.gltf", "/tmp/clips_again.gltf"):
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    bpy.ops.wm.open_mainfile(filepath=path)
+    result.append([[o.name, o.animation_data.action and o.animation_data.action.name, [[t.name, t.mute, t.strips[0].action.name] for t in o.animation_data.nla_tracks]] for o in bpy.data.objects if o.animation_data])
+    bpy.ops.export_scene.gltf(filepath="/tmp/clips.gltf", export_format="GLTF_EMBEDDED")
+    result.append(clips("/tmp/clips.gltf"))
+walk = bpy.data.objects["Rig"].animation_data
+walk.nla_tracks.remove(walk.nla_tracks["Wave"])
+bpy.data.actions.remove(bpy.data.actions["Wave"])
+bpy.ops.export_scene.gltf(filepath="/tmp/clips.gltf", export_format="GLTF_EMBEDDED")
+result.append(clips("/tmp/clips.gltf"))`);
+    const first = [['BoxAction', 1, 1], ['Nod', 6, 1], ['Wave', 6, 2]];
+    const moves = [['Box', 'BoxAction', [['BoxAction', true, 'BoxAction']]], ['Rig', null, [['Wave', true, 'Wave'], ['Nod', true, 'Nod']]]];
+    expect(r).toEqual([first, moves, first, moves, first, [['BoxAction', 1, 1], ['Nod', 6, 1]]]);
+  });
+
   test('a bone another tool moved in the plain glTF is posed there', () => {
     const r = run(`${RIG}
 bpy.ops.wm.save_as_mainfile(filepath="/tmp/bones.gltf")
@@ -1765,10 +1798,11 @@ cube.keyframe_insert("location", frame=9)
 bpy.ops.export_scene.gltf(filepath="/tmp/rich.gltf", export_format="GLTF_SEPARATE", export_vertex_color="ACTIVE")
 result = []
 for packed in (False, True):
+    d = json.load(open("/tmp/rich.gltf"))
+    d["animations"][0]["channels"].append({"sampler": 0, "target": {"path": "pointer"}})
     if packed:
-        d = json.load(open("/tmp/rich.gltf"))
         d["extensionsRequired"] = ["KHR_draco_mesh_compression"]
-        json.dump(d, open("/tmp/rich.gltf", "w"))
+    json.dump(d, open("/tmp/rich.gltf", "w"))
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         try:
@@ -1778,7 +1812,7 @@ for packed in (False, True):
     result.append(out.getvalue())
 `);
     expect(r).toEqual([
-      expect.stringContaining('without its animations.'),
+      expect.stringContaining('without its animations of what is no place and no shape key.'),
       expect.stringContaining('does not read KHR_draco_mesh_compression')
     ]);
   });

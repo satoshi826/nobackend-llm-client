@@ -11,7 +11,7 @@ import bpy
 # bytes and nothing else; one bpy has and this lacks fails src/lib/bpy/rna.test.ts
 TYPES = """ID Object Mesh Material Curve TextCurve Camera Light PointLight SunLight SpotLight AreaLight World Texture CloudsTexture VoronoiTexture Collection Scene
 Image PackedFile ColorManagedInputColorspaceSettings
-Action AnimData ActionSlot ActionLayer ActionStrip ActionKeyframeStrip ActionChannelbag ActionSlots ActionLayers
+Action AnimData AnimDataDrivers NlaTracks NlaTrack NlaStrips NlaStrip ActionSlot ActionLayer ActionStrip ActionKeyframeStrip ActionChannelbag ActionSlots ActionLayers
 ActionStrips ActionChannelbags ActionChannelbagFCurves FCurve FCurveKeyframePoints FCurveModifiers FModifier FModifierCycles Keyframe Preferences PreferencesEdit
 BlendDataNodeTrees NodeTreeInterface NodeTreeInterfaceItem NodeTreeInterfaceSocket NodeTreeInterfaceSocketFloat NodeTreeInterfaceSocketColor NodeTreeInterfaceSocketVector
 ActionGroup Armature Bone EditBone Pose PoseBone ArmatureBones ArmatureEditBones Lattice MetaBall VectorFont NodeTree

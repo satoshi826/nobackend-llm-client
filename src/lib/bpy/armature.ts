@@ -1,5 +1,5 @@
 // What is done to armatures and to what they move: edit mode, a bone's new name wherever it is used, and parenting
-import { bonePath, curvesOf, partsOf } from './animation';
+import { bonePath, everyCurve, partsOf } from './animation';
 import { settled, type Bone } from './bones';
 import { transformPoint } from './math';
 import { newModifier } from './modifiers';
@@ -29,7 +29,7 @@ export function renameBone(blend: Blend, a: Armature, bone: Bone, name: string):
   const free = numbered(cut(name, 63) || 'Bone', (n) => all.some((b) => b.id !== bone.id && b.name === n));
   for (const b of [...a.bones, ...(a.editBones ?? [])]) if (b.id === bone.id) b.name = free;
   for (const rig of usersOf(blend, a)) {
-    for (const c of curvesOf(rig)) {
+    for (const c of everyCurve(rig)) {
       const { bone: of, prop } = partsOf(c.path);
       if (of === old) c.path = `${bonePath(free)}.${prop}`;
     }

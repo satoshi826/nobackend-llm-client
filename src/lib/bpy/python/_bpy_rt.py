@@ -452,6 +452,16 @@ class ColorAttribute(Attribute):
     __slots__ = ()
 
 
+class AnimData(bpy_struct):
+    __slots__ = ()
+    _colls = ("nla_tracks",)
+
+
+class NlaTrack(bpy_struct):
+    __slots__ = ()
+    _colls = ("strips",)
+
+
 class Action(ID):
     __slots__ = ()
     _colls = ("slots", "layers")
@@ -639,11 +649,13 @@ _ARGS = {
         "fcurves": ("data_path", "index", "group_name"),
         "slots": ("id_type", "name"),
         "strips": ("type",),
+        "NlaTrack.strips": ("name", "start", "action"),
+        "nla_tracks": ("prev",),
     },
     "insert": ("frame", "value", "options", "keyframe_type"),
     "ensure": ("data_path", "index", "group_name"),
     "add": ("count",),
-    "remove": {"": ("object", "do_unlink", "do_id_user", "do_ui_user"), "edit_bones": ("bone",), "vertex_groups": ("group",)},
+    "remove": {"": ("object", "do_unlink", "do_id_user", "do_ui_user"), "edit_bones": ("bone",), "vertex_groups": ("group",), "nla_tracks": ("track",), "strips": ("strip",)},
     "new_from_object": ("object", "preserve_all_data_layers", "depsgraph"),
     "move": ("from_index", "to_index"),
     "link": ("object",),
@@ -723,7 +735,7 @@ class bpy_prop_collection:
             _OPS.add(known)
         spec = _ARGS.get(op)
         if isinstance(spec, dict):
-            spec = spec.get(self._name) or spec.get("", ("name",))
+            spec = spec.get(f"{self._r['t']}.{self._name}") or spec.get(self._name) or spec.get("", ("name",))
 
         def f(*args, **kw):
             if args and (self._name, op) == ("vertex_groups", "new"):
@@ -846,6 +858,8 @@ TYPES = {
     "ActionLayer": ActionLayer,
     "ActionKeyframeStrip": ActionKeyframeStrip,
     "ActionChannelbag": ActionChannelbag,
+    "AnimData": AnimData,
+    "NlaTrack": NlaTrack,
     "FCurve": FCurve,
     "Image": Image,
     "Attribute": Attribute,

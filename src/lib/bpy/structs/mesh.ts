@@ -1,6 +1,6 @@
 // Meshes: their elements, UV maps, color attributes and vertex groups
 import type { Session } from '../api';
-import { curvesOf, partsOf, shapePath } from '../animation';
+import { everyCurve, partsOf, shapePath } from '../animation';
 import { keptColor, toSrgb } from '../colors';
 import { UvLayer, type Row } from '../columns';
 import { at, f32, polygonArea, polygonCenter, polygonNormal, type Vec3, scale } from '../math';
@@ -388,7 +388,7 @@ export const meshStructs = {
           const key = shapeAt(o, p.i);
           const was = key.name;
           key.name = numbered(cut(str(v, p.what), 63), (n) => o.data.shapes.some((k) => k !== key && k.name === n));
-          for (const c of curvesOf(o)) {
+          for (const c of everyCurve(o)) {
             const { shape, prop } = partsOf(c.path);
             if (shape === was) c.path = `${shapePath(key.name)}.${prop}`;
           }

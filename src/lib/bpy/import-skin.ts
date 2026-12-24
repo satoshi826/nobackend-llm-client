@@ -4,6 +4,7 @@ import { atRest, boneLength, layAlong, newBone, type Bone } from './bones';
 import { arr, isJson, numOr, obj, type GltfFile, type Json } from './gltfread';
 import { TO_BLENDER, toBlender } from './gltf-skin';
 import { nodeMatrix } from './gltf-node';
+import type { Placing } from './import-animation';
 import { at, decompose, identity, invert, length, mul, quatToMat, translation, type Mat4, type Vec3 } from './math';
 import { placeAt } from './placed';
 import { numbered, type Armature, type Blend, type Obj } from './scene';
@@ -163,12 +164,17 @@ export class Skeletons {
     rig.object = o;
     for (const [i, bone] of rig.bones) {
       const p = atRest({ bone: bone.id, rotationMode: 'QUATERNION' });
-      placeAt(p, this.posed(rig, i, nodeMatrix(this.nodes[i] ?? {})));
+      placeAt(p, mul(invert(this.rest(rig, i).m), nodeMatrix(this.nodes[i] ?? {})));
       o.pose.push(p);
     }
   }
-  /** What a bone's pose is when its node has a matrix */
-  posed = (rig: Rig, node: number, m: Mat4): Mat4 => mul(invert(this.rest(rig, node).m), m);
+  /** Where the bones' nodes are, as poses */
+  placed(): [number, Placing][] {
+    return this.rigs.flatMap((rig) => {
+      const o = rig.object;
+      return o ? [...rig.bones].map(([i, { name }]): [number, Placing] => [i, { o, bone: name, before: invert(this.rest(rig, i).m), after: identity() }]) : [];
+    });
+  }
 
   /** How a skin binds a mesh to its armature */
   binding(skin: number, rig: Rig): SkinBinding {
@@ -181,6 +187,3 @@ export class Skeletons {
   }
   rigOf = (skin: number): Rig | undefined => this.boneOf(this.skins[skin]?.joints[0] ?? -1);
 }
-
-/** Where an object that hangs on a bone is, from the end of the bone, when its node's matrix is this beside the joint's */
-export const onBone = (bone: Bone, m: Mat4, back: Mat4): Mat4 => mul(mul(translation([0, -boneLength(bone), 0]), m), back);

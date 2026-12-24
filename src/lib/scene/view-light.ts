@@ -32,8 +32,13 @@ export interface Play {
 /** Where a clip of a length stands now */
 export const timeOf = ({ playing, time, since }: Play, length: number, now: number): number => (playing && length > 0 ? (time + (now - since) / 1000) % length : time);
 
+/** How a model is drawn: as it is, the edges of its faces, or seen through */
+export const VIEW_STYLES = ['shaded', 'wireframe', 'through'] as const;
+export type ViewStyle = (typeof VIEW_STYLES)[number];
+
 /** How the user looks at a model */
 export interface Viewing extends ViewChoice {
+  style?: ViewStyle;
   play: Play;
   /** The side they turned to last, until they turn the model away from it */
   side?: { name: Turn };

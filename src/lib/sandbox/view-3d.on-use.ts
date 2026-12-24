@@ -115,11 +115,12 @@ export function teller(own: LightSettings): (viewing: Viewing, draft?: boolean) 
     return told;
   };
   return (viewing, draft = false) => {
-    const { play, side, covered, picture, compare, point } = viewing;
+    const { style, play, side, covered, picture, compare, point } = viewing;
     // The light takes work to tell, and most of what changes is not it
     const chosen = JSON.stringify([viewing.light, viewing.direction, viewing.plain, draft]);
     const told = {
       ...(choice !== (choice = chosen) ? light(viewing, draft) : {}),
+      ...(style && style !== last.style ? { style } : {}),
       ...(play !== last.play ? { play } : {}),
       ...(side && side !== last.side ? { side } : {}),
       ...(covered && covered !== last.covered ? { covered } : {}),

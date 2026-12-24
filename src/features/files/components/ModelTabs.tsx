@@ -7,7 +7,7 @@ import type { FileEntry } from '../../../lib/db/catalog';
 import { formatBytes, formatChanged, formatNumber } from '../../../lib/i18n';
 import type { ModelFacts } from '../../../lib/sandbox/view-3d.on-use';
 import type { LightSettings } from '../../../lib/scene/gltf';
-import { firstLight, hasOwnLight, litBy, TURNS, VIEW_LIGHTS, type Viewing, type ViewLight } from '../../../lib/scene/view-light';
+import { firstLight, hasOwnLight, litBy, TURNS, VIEW_LIGHTS, VIEW_STYLES, type Viewing, type ViewLight, type ViewStyle } from '../../../lib/scene/view-light';
 import { baseName } from '../../../lib/paths';
 import { openPreview } from '../../../state/screen/preview';
 import { fileEntry } from '../state';
@@ -62,6 +62,25 @@ const Head = ({ children, value, class: className }: { children: ComponentChildr
 
 /** The halves of a tab: one under the other, side by side in a wide drawer */
 const HALVES = 'grid items-start gap-x-6 gap-y-4 @xl:grid-cols-2';
+
+/** A ball in each way of drawing it */
+const DRAWN: Record<ViewStyle, ComponentChildren> = {
+  shaded: <span class="size-9 rounded-full" style={{ background: SAMPLES.studio.ball }} />,
+  wireframe: <IconPath d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 3c-5 5-5 13 0 18M12 3c5 5 5 13 0 18M3 12h18M4.5 7.5h15M4.5 16.5h15" class="size-10 [stroke-width:.9]" />,
+  through: <span class="size-9 rounded-full border border-ink/60 opacity-80" style={{ background: 'radial-gradient(circle at 50% 55%, #9aa1b0 0 28%, transparent 30%), radial-gradient(circle at 64% 28%, #ffffff66, #ffffff1a 60%)' }} />
+};
+
+function StyleTab({ viewing, onChange }: ModelTools) {
+  return (
+    <div role="group" aria-label={t('tab.style')} class="grid grid-cols-3 gap-2 @xl:grid-cols-6">
+      {VIEW_STYLES.map((style) => (
+        <Choice key={style} chosen={style === (viewing.style ?? 'shaded')} onClick={() => onChange({ style })} picture={DRAWN[style]}>
+          {t(`style.${style}`)}
+        </Choice>
+      ))}
+    </div>
+  );
+}
 
 function LightTab({ viewing, own, onChange }: ModelTools) {
   const light = viewing.light ?? firstLight(own);
@@ -250,6 +269,7 @@ function FactsTab({ f, facts }: ModelTools) {
 
 /** icon: also a button of its own while the drawer is closed; when: only for such a file */
 export const TABS = [
+  { id: 'style', Body: StyleTab },
   { id: 'light', icon: SUN, Body: LightTab },
   { id: 'sides', Body: SidesTab },
   { id: 'picture', icon: CAMERA, Body: PictureTab },

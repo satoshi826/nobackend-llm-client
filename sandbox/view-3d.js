@@ -507,9 +507,10 @@ function player(model, clips) {
   return it;
 }
 
-/** A model let go, with what it holds on the GPU */
-function letGo(model) {
-  model.removeFromParent();
+/** Another version let go, with what it holds on the GPU */
+function letGo({ model, drawn }) {
+  drawn.as('shaded');
+  drawn.whole.removeFromParent();
   model.traverse((x) => {
     if (!x.isMesh) return;
     x.geometry.dispose();
@@ -529,6 +530,45 @@ function boneOf(mesh, vertex) {
   let most = 0;
   for (let k = 1; k < 4; k++) if (skinWeight.getComponent(vertex, k) > skinWeight.getComponent(vertex, most)) most = k;
   return mesh.skeleton.bones[skinIndex.getComponent(vertex, most)];
+}
+
+/** A mesh of `geometry` in `material` where another stands, whatever moves that one */
+function twinOf(mesh, geometry, material) {
+  const twin = new mesh.constructor(geometry, material);
+  if (mesh.isSkinnedMesh) twin.bind(mesh.skeleton, mesh.bindMatrix);
+  twin.morphTargetInfluences = mesh.morphTargetInfluences;
+  return Object.assign(twin, { matrixWorld: mesh.matrixWorld, matrixAutoUpdate: false, matrixWorldAutoUpdate: false, frustumCulled: false });
+}
+
+/**
+ * How a model is drawn: 'shaded', as it is; 'wireframe', the edges of its faces on a plain shape; 'through', so that
+ * what is inside and behind shows. whole: the model with what is drawn beside it for that
+ */
+function drawing(model) {
+  const edges = new THREE.Group();
+  const whole = new THREE.Group().add(model, edges);
+  const meshes = [];
+  model.traverse((x) => x.isMesh && meshes.push({ mesh: x, material: x.material }));
+  const seeThrough = (m) => Object.assign(m.clone(), { transparent: true, opacity: m.opacity * 0.3, depthWrite: false, transmission: 0 });
+  let made = [];
+  return {
+    whole,
+    as(style = 'shaded') {
+      edges.clear();
+      for (const m of made) m.dispose();
+      made = [];
+      const plain = new THREE.MeshStandardMaterial({ color: 0x9aa3b5, roughness: 0.9, flatShading: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+      const line = new THREE.MeshBasicMaterial({ color: 0x0b0e16, wireframe: true, transparent: true, opacity: 0.45 });
+      for (const { mesh, material } of meshes) {
+        mesh.material = material;
+        if (style === 'wireframe') {
+          mesh.material = plain;
+          if (isDrawn(mesh)) edges.add(twinOf(mesh, mesh.geometry, line));
+        } else if (style === 'through') made.push((mesh.material = seeThrough(material)));
+      }
+      made.push(plain, line);
+    }
+  };
 }
 
 /** Which node of the file each object of the loaded model is */
@@ -559,12 +599,7 @@ function nodesOf(gltf) {
           geometry = Object.assign(new THREE.BufferGeometry(), { attributes, morphAttributes, morphTargetsRelative });
           geometry.setIndex(faces);
         }
-        const shape = new mesh.constructor(geometry, material);
-        if (mesh.isSkinnedMesh) shape.bind(mesh.skeleton, mesh.bindMatrix);
-        shape.morphTargetInfluences = mesh.morphTargetInfluences;
-        // Where the mesh is, whatever moves it
-        Object.assign(shape, { matrixWorld: mesh.matrixWorld, matrixAutoUpdate: false, matrixWorldAutoUpdate: false, frustumCulled: false });
-        shapes.push(shape);
+        shapes.push(twinOf(mesh, geometry, material));
       });
       return shapes;
     }
@@ -672,6 +707,7 @@ function withoutGpu(renderer) {
  *   side: { name } of 'front', 'right', 'back', 'left', 'top', 'bottom', 'reset': turned to it once
  *   covered: { top, right, bottom, left } what lies over the view's edges, in CSS pixels: the model is framed in the rest
  *   picture: { width, height }: a picture of it that large, made once
+ *   style: how it is drawn ('shaded', unless told; 'wireframe', 'through': see drawing())
  *   other: { path, files } another version of the model (its files by their paths from it), or null: beside it, left of
  *     split, the share of the view's width it takes
  *   point: { nodes, picks } the parts with a line around them, and whether a press of the model tells which part is there
@@ -707,7 +743,6 @@ async function orbit(o) {
   canvas.style.cssText = 'display:block;width:100%;height:100%;touch-action:none;outline:none;opacity:0;transition:opacity 200ms';
   document.body.append(canvas);
   const scene = new THREE.Scene();
-  scene.add(model);
 
   const thin = thinShadow();
   const readied = (loaded) => {
@@ -758,7 +793,9 @@ async function orbit(o) {
   const moves = player(model, clips);
   let told = {};
   const surface = surfaceOf(model);
-  /** The other version it is compared with: { model, moves, surface } */
+  const drawn = drawing(model);
+  scene.add(drawn.whole);
+  /** The other version it is compared with: { model, drawn, moves, surface } */
   let other = null;
   const nodes = nodesOf(gltf);
   const line = outline(renderer);
@@ -855,8 +892,15 @@ async function orbit(o) {
   let sky = null;
   let backdrop = null;
   const pictureOf = (told) => (told ? skyTexture(told.data, told.width, told.height, true) : null);
-  let built;
+  /** Its shaders are built while the page goes on answering: on a slow GPU they take seconds */
   let ready = false;
+  const build = () => {
+    ready = false;
+    void renderer.compileAsync(scene, camera).finally(() => {
+      ready = true;
+      request();
+    });
+  };
   let shown = false;
   let news = false;
   const plain = plainGround(o.ground);
@@ -940,19 +984,20 @@ async function orbit(o) {
     try {
       if (version) {
         const { scene: model, animations } = await loadModel(version.path, [], [], version.files);
-        await renderer.compileAsync(readied(model), camera, scene);
-        next = { model, moves: player(model, animations), surface: surfaceOf(model) };
+        next = { model, drawn: drawing(readied(model)), moves: player(model, animations), surface: surfaceOf(model) };
+        next.drawn.as(told.style);
+        await renderer.compileAsync(next.drawn.whole, camera, scene);
       }
     } catch (e) {
       console.error(message(e));
     }
     // Another was chosen meanwhile
-    if (told.other !== version) return next && letGo(next.model);
-    if (other) letGo(other.model);
+    if (told.other !== version) return next && letGo(next);
+    if (other) letGo(other);
     other = next;
     if (other) {
-      other.model.visible = false;
-      scene.add(other.model);
+      other.drawn.as(told.style);
+      scene.add(other.drawn.whole);
       if (told.play) follow(told.play);
     }
     if (version) say({ type: 'compared', ok: !!other });
@@ -989,15 +1034,14 @@ async function orbit(o) {
     }
     if (told.picture && told.picture !== was.picture) wanted = told.picture;
     if (told.other !== was.other) void compare(told.other);
+    if (!was.look || told.style !== was.style) {
+      for (const each of [drawn, other?.drawn]) each?.as(told.style);
+      build();
+    }
     if (told.point !== was.point) {
       line.around((told.point?.nodes ?? []).flatMap((n) => nodes.shapes(n, line.white)));
       canvas.style.cursor = told.point?.picks ? 'crosshair' : '';
     }
-    // The first shaders are built while the page goes on answering: on a slow GPU they take seconds
-    built ??= renderer.compileAsync(scene, camera).finally(() => {
-      ready = true;
-      request();
-    });
     request();
   };
 
@@ -1020,14 +1064,13 @@ async function orbit(o) {
     const at = Math.round(width * (told.split ?? 0.5));
     const half = (left, right, shows) => {
       renderer.setScissor(left, 0, right - left, height);
-      model.visible = shows === model;
-      other.model.visible = !model.visible;
+      for (const each of [drawn, other.drawn]) each.whole.visible = each === shows;
       renderer.shadowMap.needsUpdate = true;
       renderer.render(scene, camera);
     };
     renderer.setScissorTest(true);
-    half(0, at, other.model);
-    half(at, width, model);
+    half(0, at, other.drawn);
+    half(at, width, drawn);
     if (marked) line.draw(camera);
     renderer.setScissorTest(false);
   };

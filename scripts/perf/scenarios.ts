@@ -229,8 +229,8 @@ export const SCENARIOS: Scenario[] = [
       const pane = probe.page.getByRole('complementary', { name: 'File' });
       const chosen = (tab: string) => `document.querySelector('aside.motion-pane [role="tab"][aria-selected="true"]')?.textContent === '${tab}'`;
       const out: Record<string, Metrics> = {};
-      out.open = await probe.action(() => pane.getByRole('button', { name: 'Open tools' }).locator('visible=true').click(), `${chosen('Light')} && !!document.querySelector('#model-tools [role="slider"]')`);
-      out.tab = await probe.action(() => pane.getByRole('tab', { name: 'Views' }).click(), `!document.querySelector('#model-tools [role="slider"]')`, { selected: chosen('Views') });
+      out.open = await probe.action(() => pane.getByRole('button', { name: 'Open tools' }).locator('visible=true').click(), `${chosen('Style')} && !!document.querySelector('#model-tools button')`);
+      out.tab = await probe.action(() => pane.getByRole('tab', { name: 'Light' }).click(), `!!document.querySelector('#model-tools [role="slider"]')`, { selected: chosen('Light') });
       out.close = await probe.action(() => pane.getByRole('button', { name: 'Close tools' }).click(), `!document.querySelector('#model-tools')`);
       out.heap = { heap: await probe.heap() };
       return out;

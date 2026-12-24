@@ -1535,6 +1535,12 @@ export const modelViewer: Flow = {
     await shot('viewer comparing', { phone: false });
     await a11y('viewer comparing');
     await compare();
+    await tools(pane, 'Style');
+    for (const style of ['See-through', 'Wireframe']) {
+      await pane.getByRole('group', { name: 'Style' }).getByRole('button', { name: style }).click();
+      await shot(`viewer ${style.toLowerCase()}`, { phone: false });
+    }
+    await tools(pane, 'Compare');
     await pane.getByRole('button', { name: 'Go back to this point' }).click();
     await until('the version before the light to be the current one', async () => (await saved(pane)) === BLOCKS);
     await pane.getByRole('button', { name: 'Close', exact: true }).click();
@@ -1564,6 +1570,7 @@ export const modelViewer: Flow = {
     const full = (x: number) => x > 0.75;
     await share('the sheet to take half the screen', half);
     await sheet.getByRole('button', { name: 'Open tools' }).click();
+    await tools(sheet, 'Light');
     await lights(sheet).waitFor();
     await share('the tools to raise the sheet', full);
     await sheet.getByRole('button', { name: 'Close tools' }).click();

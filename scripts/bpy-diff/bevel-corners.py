@@ -5,9 +5,11 @@
 # bound vertex, p steps towards the next bound vertex and q towards the one before, both from 1 to half the segments.
 # - box, by the number of segments: a corner like a box's. In its own axes: its center is 0 and the bound vertices are
 #   at 1 on each.
-# - skew, for 4 and 8 segments: any other corner. A point is a sum of the three bound vertices and the three points
-#   the borders are arcs around, from the beveled vertex: the six weights of each.
-# - pull, for the other numbers up to 8, whose points are read off the next of those: how much more the beveled vertex weighs.
+# - round (profile 0.5) and square (profile 0, whose borders run straight in to a corner and out again): any other corner.
+#   - points, for 4 and 8 segments: a point is a sum of the three bound vertices and the three points the borders are
+#     around, from the beveled vertex: the six weights of each.
+#   - pull, for the other numbers up to 8, whose points are read off the next of those: how much more the beveled vertex
+#     weighs.
 import json
 import math
 import os
@@ -22,14 +24,14 @@ BOX = [(-1, -1, -1), (1, -1, -1), (1, 1, -1), (-1, 1, -1), (-1, -1, 1), (1, -1, 
 BOX_FACES = [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]
 
 
-def thirds(points, faces, n, corner):
+def thirds(points, faces, n, corner, profile=0.5):
     """The points of each third at a corner of the solid after a bevel of n segments, by (p, q)"""
     bm = bmesh.new()
     vs = [bm.verts.new(p) for p in points]
     for f in faces:
         bm.faces.new([vs[i] for i in f])
     bm.normal_update()
-    bmesh.ops.bevel(bm, geom=bm.edges[:], offset=0.4, segments=n, affect="EDGES", profile=0.5)
+    bmesh.ops.bevel(bm, geom=bm.edges[:], offset=0.4, segments=n, affect="EDGES", profile=profile)
     near = {v: min(range(len(points)), key=lambda i: (v.co - Vector(points[i])).length) for v in bm.verts}
     patch = [f for f in bm.faces if all(near[v] == corner for v in f.verts)]
     sides = {(f.verts[i - 1], f.verts[i]) for f in patch for i in range(len(f.verts))}
@@ -86,6 +88,11 @@ def arc(s, m, e, n):
     return [m + (1 - math.sin(t)) * (s - m) + (1 - math.cos(t)) * (e - m) for t in turns]
 
 
+def legs(s, m, e, n):
+    at = lambda j: j / (n // 2 + math.sqrt(0.5)) if n % 2 else j / (n / 2)
+    return [s + at(j) * (e - m) if 2 * j <= n else e + at(n - j) * (s - m) for j in range(n + 1)]
+
+
 def place(border, fine, p):
     """Where the pth point of a border falls among the points of the finer one, by length"""
     a, b = (np.cumsum([0] + [np.linalg.norm(y - x) for x, y in zip(line, line[1:])]) for line in (border, fine))
@@ -95,36 +102,39 @@ def place(border, fine, p):
 FACES = [(0, 1, 2), (0, 2, 3), (0, 3, 1), (3, 2, 1)]
 rng = random.Random(1)
 solids = [skewed(rng) for _ in range(40)]
-table = {"box": {}, "skew": {}, "pull": {}}
+table = {"box": {}}
 for n in range(2, 13):
     third = next(t for t in thirds(BOX, BOX_FACES, n, 6) if t[0, 0][0] > max(t[0, 0][1:]))
     table["box"][n] = [round((float(c) - 0.6) / 0.4, 6) for at in inner(n) for c in third[at]]
-for n in (4, 8):
-    rows, want = [], {at: [] for at in inner(n)}
-    for ps in solids:
-        third = thirds(ps, FACES, n, 0)
-        b, mids = controls(ps, third)
-        for k in range(3):
-            rows.extend(np.array([x - ps[0] for x in b[k:] + b[:k] + mids[k:] + mids[:k]]).T)
-            for at in want:
-                want[at].extend(third[k][at] - ps[0])
-    table["skew"][n] = [round(float(c), 6) + 0.0 for at in want for c in np.linalg.lstsq(np.array(rows), np.array(want[at]), rcond=None)[0]]
+for name, profile, border in (("round", 0.5, arc), ("square", 0.0, legs)):
+    points, pull = {}, {}
+    for n in (4, 8):
+        rows, want = [], {at: [] for at in inner(n)}
+        for ps in solids:
+            third = thirds(ps, FACES, n, 0, profile)
+            b, mids = controls(ps, third)
+            for k in range(3):
+                rows.extend(np.array([x - ps[0] for x in b[k:] + b[:k] + mids[k:] + mids[:k]]).T)
+                for at in want:
+                    want[at].extend(third[k][at] - ps[0])
+        points[n] = [round(float(c), 6) + 0.0 for at in want for c in np.linalg.lstsq(np.array(rows), np.array(want[at]), rcond=None)[0]]
+    # The pulls: read from the point nearest the middle
+    for n in (2, 3, 5, 6, 7):
+        fine, half, pulls = 4 if n < 4 else 8, n // 2, []
+        for ps in solids:
+            third, whole = thirds(ps, FACES, n, 0, profile), thirds(ps, FACES, fine, 0, profile)
+            b, mids = controls(ps, third)
+            k = next(k for k in range(3) if np.linalg.norm(whole[k][0, 0] - b[0]) < 1e-4)
+            x = place(border(b[0], mids[0], b[1], n), border(b[0], mids[0], b[1], fine), half)
+            y = place(border(b[0], mids[2], b[2], n), border(b[0], mids[2], b[2], fine), half)
+            i, j = min(int(x), fine // 2 - 1), min(int(y), fine // 2 - 1)
+            weigh = lambda of: sum((1 - abs(x - p)) * (1 - abs(y - q)) * of(p, q) for p in (i, i + 1) for q in (j, j + 1))
+            at0 = lambda p, q: ((p - 1) * (fine // 2) + q - 1) * 6
+            own = weigh(lambda p, q: 1 - sum(points[fine][at0(p, q):at0(p, q) + 6]) if p and q else 0)
+            lift = np.array(ps[0]) - sum(b) / 3
+            pulls.append(float((third[0][half, half] - weigh(lambda p, q: whole[k][p, q])) @ lift / (lift @ lift) / own))
+        pull[n] = round(sorted(pulls)[len(pulls) // 2], 6) + 0.0
+    table[name] = {"points": points, "pull": pull}
 path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "src", "lib", "bpy", "bevel-corners.json")
-# The pulls: read from the point nearest the middle
-for n in (2, 3, 5, 6, 7):
-    fine, half, pulls = 4 if n < 4 else 8, n // 2, []
-    for ps in solids:
-        third, whole = thirds(ps, FACES, n, 0), thirds(ps, FACES, fine, 0)
-        b, mids = controls(ps, third)
-        k = next(k for k in range(3) if np.linalg.norm(whole[k][0, 0] - b[0]) < 1e-4)
-        x = place(arc(b[0], mids[0], b[1], n), arc(b[0], mids[0], b[1], fine), half)
-        y = place(arc(b[0], mids[2], b[2], n), arc(b[0], mids[2], b[2], fine), half)
-        i, j = min(int(x), fine // 2 - 1), min(int(y), fine // 2 - 1)
-        weigh = lambda of: sum((1 - abs(x - p)) * (1 - abs(y - q)) * of(p, q) for p in (i, i + 1) for q in (j, j + 1))
-        at0 = lambda p, q: ((p - 1) * (fine // 2) + q - 1) * 6
-        own = weigh(lambda p, q: 1 - sum(table["skew"][fine][at0(p, q):at0(p, q) + 6]))
-        lift = np.array(ps[0]) - sum(b) / 3
-        pulls.append(float((third[0][half, half] - weigh(lambda p, q: whole[k][p, q])) @ lift / (lift @ lift) / own))
-    table["pull"][n] = round(sorted(pulls)[len(pulls) // 2], 6)
 with open(path, "w") as f:
     json.dump(table, f, separators=(",", ":"))

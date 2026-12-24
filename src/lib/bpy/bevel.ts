@@ -6,7 +6,7 @@
 // each face (offset_type OFFSET). The shape, normals and UVs are Blender's for faces with up-to-date normals, but for
 // the UVs of the triangle in the middle of a corner, with an odd count and a width under 0.0141, which Blender reads
 // from another face by a rule not found
-import { arc, closestOnLine, roundCorner, type RoundCorner } from './bevel-corner';
+import { arc, boxLike, closestOnLine, legAt, roundCorner, type CornerShape, type RoundCorner } from './bevel-corner';
 import { bevelUvs, facesInOrder, uvJoined, type UvSource } from './bevel-uv';
 import { add, angle, at, cross, dot, f32, length, normalize, scale, sub, type Vec3 } from './math';
 import { edgeEnds, edgeKey, MeshData } from './mesh';
@@ -102,7 +102,7 @@ interface BevVert {
   /** Per beveled edge (by its other vertex): its profile's points at this vertex, from the bound vertex on its first face */
   profiles: Map<number, { pts: number[]; faceA: number }>;
   center?: number;
-  /** The rounded shape, where three beveled edges meet and there is more than one segment */
+  /** The points of the patch, where three beveled edges meet, there is more than one segment and the strips do not meet at one point */
   round?: RoundCorner;
   /** Straight in, at a corner: the points on the leg from each bound vertex (by its index) to the corner point */
   legs: Map<number, number[]>;
@@ -110,7 +110,7 @@ interface BevVert {
 
 /**
  * Bevels the edges. The profile is 0.5 (a quarter circle) or 0 (straight in to the corner's center, with 2 segments
- * at most): there the three strips of a corner meet at one point and the corner needs no patch. slide: where an edge
+ * at most): there the three strips of a corner like a box's meet at one point and the corner needs no patch. slide: where an edge
  * that is not beveled lies between two that are, the strips' borders meet on it, and their widths give way for that.
  * clamp: a width that does not fit is taken down to the widest that does
  */
@@ -118,10 +118,7 @@ export function bevel(me: MeshData, edgeList: number[], asked: number, segments:
   const n = segments;
   if (profile !== 0.5 && profile !== 0) throw unsupported(`Bevel with profile ${profile}`, 'Use profile 0.5 (round) or 0 (straight in to the corner).');
   const squareIn = profile === 0;
-  // Straight in: the profile runs along two legs to the corner opposite the edge, in equal steps; with an odd count
-  // the middle step cuts across that corner. A leg point's place, as a fraction of the leg from its bound vertex
   const half = Math.floor(n / 2);
-  const legAt = (j: number) => (n % 2 ? j / (half + Math.SQRT1_2) : j / half);
   const efaces = edgeFaces(me);
   const bev = new Set(edgeList.map((e) => edgeKey(at(me.edges, e * 2), at(me.edges, e * 2 + 1))));
   const width = clamp ? Math.min(asked, widest(me, bev)) : asked;
@@ -185,9 +182,6 @@ export function bevel(me: MeshData, edgeList: number[], asked: number, segments:
     const { length: count } = beveled;
     const gapped = ring.some((x, k) => !beveled.includes(x) && !beveled.includes(at(ring, (k + 1) % ring.length)));
     if (gapped || count < 2 || count > 3) throw unsupported(`Bevel where ${ring.length} edges meet and ${count} of them are beveled`, 'Bevel two or three edges at a vertex, with at most one other edge between one and the next.');
-    // Blender builds a different corner where two beveled edges run almost straight on (a "pipe"); not made here
-    const pipe = count === 3 && beveled.some((a, i) => dot(dir(v, a), dir(v, at(beveled, (i + 1) % 3))) < Math.cos(Math.PI - 0.1));
-    if (pipe && n > 1) throw unsupported(`Bevel with ${n} segments where two beveled edges run almost straight on (as along a finely rounded outline)`, 'Use 1 segment, or fewer points on the outline so that its edges turn by more than 6 degrees.');
     bvs.set(v, { v, ring, faces, beveled, bounds: [], profiles: new Map(), legs: new Map() });
   }
   // Bound vertices: after each beveled edge, on the face to the next one or at the edge between them
@@ -212,7 +206,7 @@ export function bevel(me: MeshData, edgeList: number[], asked: number, segments:
     if (Math.max(Math.abs(w1 - width), Math.abs(w2 - width)) > 1e-6 * width) uneven.add(p.v);
     p.bound.co = !p.between ? offsetMeet(P(p.v), p.d1, p.d2, p.n1, w1, w2) : p.slides ? add(P(p.v), scale(p.between, w1 / sine(p.between, p.d1))) : offsetAcross(P(p.v), p, p.between, w1, w2);
   }
-  for (const b of n > 1 && !squareIn ? bvs.values() : []) {
+  for (const b of n > 1 ? bvs.values() : []) {
     const { v, beveled, bounds: [b0, b1, b2] } = b;
     const [e0 = -1, e1 = -1, e2 = -1] = beveled;
     if (!b0 || !b1 || !b2) continue;
@@ -220,7 +214,8 @@ export function bevel(me: MeshData, edgeList: number[], asked: number, segments:
       const [n1 = [0, 0, 0], n2 = [0, 0, 0]] = (efaces.get(edgeKey(v, e)) ?? []).map((x) => me.faceNormal(x.f));
       return 180 - angle(n1, n2) * (180 / Math.PI);
     });
-    b.round = roundCorner(P(v), [dir(v, e1), dir(v, e2), dir(v, e0)], angles, [b0.co, b1.co, b2.co], n, !uneven.has(v));
+    const shape: CornerShape = { v: P(v), edges: [dir(v, e1), dir(v, e2), dir(v, e0)], angles, bounds: [b0.co, b1.co, b2.co], even: !uneven.has(v) };
+    if (!squareIn || !boxLike(shape)) b.round = roundCorner(shape, n, squareIn);
   }
   for (const b of bvs.values()) for (const x of b.bounds) x.index = add3(b, x.co);
   // The bound vertex of a vertex on a face (or the one on an unbeveled edge of that face)
@@ -241,13 +236,13 @@ export function bevel(me: MeshData, edgeList: number[], asked: number, segments:
         continue;
       }
       const pts = [s.index];
-      if (squareIn && n > 1) {
+      if (squareIn && n > 1 && !b.round) {
         // At a corner of three beveled edges the corner point is shared, and so are the legs (each runs to a bound
         // vertex two profiles share)
         const corner = b.beveled.length === 3;
         const mco = corner ? scale(sub(b.bounds.reduce<Vec3>((acc, x) => add(acc, x.co), [0, 0, 0]), P(b.v)), 0.5) : sub(add(s.co, e.co), P(b.v));
         const leg = (x: BoundVert): number[] => {
-          const make = () => Array.from({ length: n % 2 ? half : half - 1 }, (_, i) => add3(b, add(x.co, scale(sub(mco, x.co), legAt(i + 1)))));
+          const make = () => Array.from({ length: n % 2 ? half : half - 1 }, (_, i) => add3(b, add(x.co, scale(sub(mco, x.co), legAt(i + 1, n)))));
           if (!corner) return make();
           const have = b.legs.get(x.index);
           if (have) return have;
@@ -323,7 +318,7 @@ export function bevel(me: MeshData, edgeList: number[], asked: number, segments:
       face: at(cf, best),
       onto: n === 1 || k === best || runsOn(at(cf, k), at(cf, best), between(k, best)) ? undefined : between(k, best),
     });
-    if (squareIn && n > 1) {
+    if (squareIn && n > 1 && !b.round) {
       // Straight in with an odd count: the legs' last points make a triangle across the corner, facing out
       if (n % 2 === 0) continue;
       const ks = [0, 1, 2];

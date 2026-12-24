@@ -17,6 +17,16 @@ export function beginRun(convId: string): AbortController | null {
   return ctrl;
 }
 
+/** The files each running answer wrote so far, by conversation id: it may write them again until it ends */
+const written = signal<ReadonlyMap<string, ReadonlySet<string>>>(new Map());
+
+/** A conversation's running answer wrote files */
+export function wrote(convId: string, fileIds: readonly string[]) {
+  if (fileIds.length && runs.peek().has(convId)) written.value = new Map(written.peek()).set(convId, new Set([...(written.peek().get(convId) ?? []), ...fileIds]));
+}
+/** The conversations whose running answer wrote a file */
+export const writersOf = (fileId: string): string[] => [...written.value].flatMap(([id, files]) => (files.has(fileId) ? [id] : []));
+
 /** Called as a run ends; cut: the user stopped it, or its answer failed */
 let ended: ((convId: string, cut: boolean) => void) | undefined;
 /** What may start the conversation's next run as one ends: with no moment between them in which it is not busy */
@@ -29,6 +39,7 @@ export function endRun(convId: string, answer?: Pick<MessageRecord, 'status' | '
     const next = new Map(runs.peek());
     next.delete(convId);
     runs.value = next;
+    written.value = new Map([...written.peek()].filter(([id]) => id !== convId));
     ended?.(convId, !!run?.signal.aborted || answer?.status === 'error');
   });
   const what = answer && attentionOf(answer);

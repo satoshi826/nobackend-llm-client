@@ -100,7 +100,7 @@ export function MaterialPanel({ editor }: { editor: Editor }) {
     <>
       <Section title={t('material.surface')}>
         {materials.length > 1 && (
-          <PropRow label={t('material.which')}>
+          <PropRow label={t('material.which')} edits={false}>
             <Select compact aria-label={t('material.which')} class="w-full" value={id} onChange={(e) => (store.material.value = e.currentTarget.value)}>
               {materials.map((m) => (
                 <option key={m} value={m}>

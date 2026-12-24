@@ -17,6 +17,7 @@ import { ICONS } from '../icons';
 import { t } from '../texts';
 import type { PreviewDrawer } from '../viewport/drawer';
 import { Viewport } from '../viewport/Viewport';
+import { lockGate, Tried, useLock } from './Locked';
 import { changesShown, ModelChanges } from './ModelChanges';
 import { CommandButton, CommandIcon, CommandIconButton, CommandItem, IconBar, tipOf } from './parts';
 
@@ -62,8 +63,11 @@ export function Workspace({ editor, makeDrawer }: { editor: Editor; makeDrawer: 
   const input = useRef<HTMLInputElement>(null);
   const picking = useRef<Pick>('open');
   const named = useTappedName();
+  const gate = lockGate(store);
+  useLock(editor, root);
 
   editor.pick = (what) => {
+    if (!store.may()) return;
     picking.current = what;
     const el = input.current;
     if (!el) return;
@@ -126,7 +130,13 @@ export function Workspace({ editor, makeDrawer }: { editor: Editor; makeDrawer: 
   const head = panel && <PaneHead icon={<CommandIcon icon={panel.icon} />} title={panel.title()} detail={panel.selection ? selectionName(editor) : undefined} />;
 
   return (
-    <div ref={root} class="flex h-full flex-col overflow-hidden bg-canvas text-ink" onPointerDownCapture={named.down} onClickCapture={named.click}>
+    <div
+      ref={root}
+      class={cx('relative flex h-full flex-col overflow-hidden bg-canvas text-ink', store.locked.value && '[&_[data-edits]_*]:cursor-not-allowed')}
+      onPointerDownCapture={(e) => (named.down(e), gate.onPointerDownCapture(e))}
+      onClickCapture={(e) => (named.click(e), gate.onClickCapture(e))}
+      onKeyDownCapture={gate.onKeyDownCapture}
+    >
       <TopBar editor={editor} narrow={narrow} field={side && wide} />
       <Problem editor={editor} />
       <div class="flex min-h-0 flex-1 flex-col">
@@ -159,6 +169,7 @@ export function Workspace({ editor, makeDrawer }: { editor: Editor; makeDrawer: 
         )}
       </div>
       {fine && <StatusBar editor={editor} />}
+      <Tried editor={editor} />
       <input
         ref={input}
         type="file"

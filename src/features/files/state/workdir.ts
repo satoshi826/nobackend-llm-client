@@ -26,6 +26,8 @@ import { checkAccess, type FileOp } from '../../../lib/file-access';
 import { pickedSkills } from '../../../lib/skills/skill';
 import type { ToolProviderContext } from '../../../state/tool-registry';
 import { t } from '../messages';
+import { callChanges } from '../changes';
+import { wrote } from '../../../state/runs';
 import { t as tm } from '../../../lib/messages';
 import { fetchFromWeb } from '../../../state/fetch-page';
 import type { Fetched } from '../../../lib/fetcher/protocol';
@@ -376,7 +378,7 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
     return f;
   }
   const skills = skillsOf(messages);
-  return makeFileTools(
+  const tools = makeFileTools(
     {
       workDir: dir,
       async fetch(url, signal, to) {
@@ -452,6 +454,15 @@ function fileTools(ctx: ToolProviderContext, sees: boolean, messages: MessageRec
     },
     { sees, refetch: SANDBOX_REFETCH, scale, preview3d: fileSettings.value.value.preview3d }
   );
+  // What a call wrote is the running answer's until it ends (a scene open in the editor waits for it)
+  return tools.map((tool) => ({
+    ...tool,
+    async execute(input: unknown, c: Parameters<typeof tool.execute>[1]) {
+      const r = await tool.execute(input, c);
+      wrote(conv.id, callChanges(tool.name, r.details).map((x) => x.fileId));
+      return r;
+    }
+  }));
 }
 
 /**

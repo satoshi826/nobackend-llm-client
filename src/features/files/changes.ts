@@ -2,6 +2,13 @@
 import type { Part } from '../../lib/providers/types';
 import { BASH, FILE_TOOL_NAMES, parseFileToolDetails, parseShellDetails, type FileChange } from './tools';
 
+/** The files of the Files tab a tool's call made or changed, from what it recorded */
+export function callChanges(tool: string, recorded: unknown): readonly FileChange[] {
+  if (tool === BASH) return parseShellDetails(recorded)?.files ?? [];
+  const d = FILE_TOOL_NAMES.includes(tool) ? parseFileToolDetails(recorded) : undefined;
+  return d?.fileId && d.change ? [{ fileId: d.fileId, name: d.name, ...d.change }] : [];
+}
+
 /**
  * The files of the Files tab an answer (its parts) made or changed, each once, in the order first changed: from the version before
  * its first change (none: the answer made it) to the one after its last
@@ -13,14 +20,7 @@ export function answerChanges(parts: readonly Part[]): FileChange[] {
     const last = { fileId: c.fileId, name: c.name, after: c.after };
     byFile.set(c.fileId, !had ? c : had.before === undefined ? last : { ...last, before: had.before });
   };
-  for (const p of parts) {
-    if (p.type !== 'tool') continue;
-    if (p.name === BASH) parseShellDetails(p.uiDetails)?.files?.forEach(add);
-    else if (FILE_TOOL_NAMES.includes(p.name)) {
-      const d = parseFileToolDetails(p.uiDetails);
-      if (d?.fileId && d.change) add({ fileId: d.fileId, name: d.name, ...d.change });
-    }
-  }
+  for (const p of parts) if (p.type === 'tool') callChanges(p.name, p.uiDetails).forEach(add);
   return [...byFile.values()];
 }
 

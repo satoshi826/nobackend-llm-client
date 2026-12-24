@@ -4,11 +4,13 @@
 // the files it names): the first change after the file was read, or after a message was sent, makes a version, the
 // next ones amend it. A version written by someone else (a model) is merged with the user's changes as one step of
 // undo.
+import { computed } from '@preact/signals';
 import { catalogFile, type FileEntry } from '../../../lib/db/catalog';
 import * as fdb from '../../../lib/db/files';
 import { baseName } from '../../../lib/paths';
 import { changesNote } from '../../../lib/scene/merge';
 import type { SceneState } from '../../../lib/scene/model';
+import { stopGeneration, writersOf } from '../../../state/runs';
 import { sends, setSceneNote } from '../../../state/scene-notes';
 import { EditorStore } from '../../scene-editor';
 import { keepPicture, modelFilesOf, saveGltf } from './models.on-use';
@@ -23,7 +25,7 @@ async function filesOf(f: FileEntry): Promise<File[]> {
 }
 
 export class SceneSession {
-  readonly store = new EditorStore();
+  readonly store: EditorStore;
   private readonly id: string;
   /** The version last read or written here (0: none yet), the scene as it then was, and whether the next write amends it */
   private at = 0;
@@ -37,6 +39,7 @@ export class SceneSession {
 
   constructor(id: string) {
     this.id = id;
+    this.store = new EditorStore({ writing: computed(() => writersOf(id).length > 0), stop: () => writersOf(id).forEach(stopGeneration) });
   }
 
   /** Whether the file was read */
@@ -84,7 +87,7 @@ export class SceneSession {
     return this.queued(async () => {
       if (!this.ready) return;
       const f = catalogFile(this.id);
-      // A merge waits for a drag's end (the editor reads the file then, and what comes of it is written)
+      // A merge waits for the end of an edit under way (the editor reads the file then, and what comes of it is written)
       if (f?.current.at !== this.at && this.store.editing.peek()) return;
       await this.catchUp();
       const scene = this.store.base.peek();

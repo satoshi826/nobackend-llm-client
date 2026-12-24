@@ -55,9 +55,10 @@ export function Section({ title, defaultOpen = true, openWhen, children }: { tit
  * search, which takes the user to it. A wide control (`below`) takes the whole row under the name; one that needs
  * about 14 rem (three numbers) goes under it only where the section is narrower than the name and that would take
  * (`below="narrow"`). `mark` stands at the label column's far edge, next to the control, so that the control keeps its
- * width.
+ * width. Its control is marked `data-edits`, by which a workspace that takes no edits for a while stops it, unless it
+ * only chooses what is shown (`edits={false}`).
  */
-export function PropRow({ label, field, help, below, mark, children }: { label: string; field?: string; help?: string; below?: boolean | 'narrow'; mark?: ComponentChildren; children: ComponentChildren }) {
+export function PropRow({ label, field, help, below, mark, edits = true, children }: { label: string; field?: string; help?: string; below?: boolean | 'narrow'; mark?: ComponentChildren; edits?: boolean; children: ComponentChildren }) {
   return (
     <div
       data-field={field}
@@ -68,7 +69,9 @@ export function PropRow({ label, field, help, below, mark, children }: { label: 
         {help && <HelpTip label={label} text={help} />}
         {mark && <span class="ml-auto flex shrink-0">{mark}</span>}
       </span>
-      <div class="min-w-0">{children}</div>
+      <div class="min-w-0" data-edits={edits || undefined}>
+        {children}
+      </div>
     </div>
   );
 }

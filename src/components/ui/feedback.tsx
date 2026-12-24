@@ -54,3 +54,16 @@ export function EmptyState({ icon, compact, class: className, children }: { icon
     </div>
   );
 }
+
+/** What goes on: an approval waits for the user, an answer is being written, a task runs */
+export type Live = 'approval' | 'answer' | 'task';
+
+/** The small mark of what goes on; label: what it says where no text beside it does */
+export function Mark({ kind, label, class: className }: { kind: Live; label?: string; class?: string }) {
+  return (
+    <span
+      class={cx('shrink-0 rounded-full', kind === 'task' ? 'size-2 border-2 border-accent motion-safe:animate-pulse' : kind === 'approval' ? 'size-1.5 bg-warn' : 'size-1.5 bg-accent motion-safe:animate-pulse', className)}
+      {...(label ? { role: 'img', 'aria-label': label } : { 'aria-hidden': true })}
+    />
+  );
+}

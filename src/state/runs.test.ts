@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it } from 'vitest';
-import { beginRun, endRun, onRunEnd, runs, stopAll, stopGeneration, whenIdle } from './runs';
+import { beginRun, endRun, onRunEnd, runs, stopAll, stopGeneration, whenIdle, writersOf, wrote } from './runs';
 
 afterEach(() => {
   for (const id of runs.value.keys()) endRun(id);
@@ -23,6 +23,20 @@ describe('runs per conversation', () => {
     expect(runs.value.get('a')).toBe(first);
     endRun('a');
     expect(beginRun('a')).not.toBeNull();
+  });
+
+  it('knows which running answers wrote a file, until each ends', () => {
+    beginRun('a');
+    beginRun('b');
+    wrote('a', ['f', 'g']);
+    wrote('b', ['f']);
+    // Nothing is running there: a write told late is no one's
+    wrote('c', ['f']);
+    expect([writersOf('f'), writersOf('g'), writersOf('h')]).toEqual([['a', 'b'], ['a'], []]);
+    endRun('a');
+    expect([writersOf('f'), writersOf('g')]).toEqual([['b'], []]);
+    beginRun('a');
+    expect(writersOf('f')).toEqual(['b']);
   });
 
   it("stops a conversation's run, or all of them", () => {

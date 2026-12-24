@@ -5,14 +5,19 @@ import { NodeIO } from '@gltf-transform/core';
 import { KHRLightsPunctual } from '@gltf-transform/extensions';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { catalogFile, folderAt, resetCatalog } from '../../lib/db/catalog';
-import { createBytes, readBytes, setContent } from '../../lib/db/files';
+import { createBytes, createFile, newFile, readBytes, setContent } from '../../lib/db/files';
 import { db, type Conversation, type MessageRecord } from '../../lib/db/schema';
 import { readModel, makeShape } from '../../lib/scene/gltf';
 import { conversations } from '../../state/conversations';
 import { currentConv, currentId } from '../../state/screen/open';
 import { draftOf, takeDraft } from '../../state/drafts';
+import { beginRun, endRun, runs } from '../../state/runs';
 import { messageSent, sceneNotesFor } from '../../state/scene-notes';
+import { contributedTools } from '../../state/tool-registry';
+import type { ModelInfo, Transport } from '../../lib/providers/types';
+import { fake } from '../../test-fakes';
 import { EditorStore } from '../scene-editor';
+import './state';
 import { pointedOf } from './state/pointed';
 import { pointAt } from './state/screen/attach';
 import { sceneSession } from './state/scene-session.on-use';
@@ -107,6 +112,28 @@ describe('a scene edited with a model', () => {
     await session.write();
     expect(await inFile(id)).toMatchObject({ Box: 2 });
     expect(Object.keys(await inFile(id)).sort()).toEqual(['Box', 'Sphere']);
+  });
+
+  it("is locked from a running answer's write of its file until that answer ends, and its lock stops that answer", async () => {
+    const { id } = await createFile(newFile({ id: 'f10', path: 'Room/ten.gltf', origin: { kind: 'made' }, text: '{}', by: 'model' }), '{}');
+    const conv: Conversation = { id: 'c10', title: 'c10', createdAt: 1, updatedAt: 1, currentLeafId: null, providerId: 'p', modelId: 'm', pinned: 0, tags: [], workDirId: folderAt('Room/')?.id };
+    conversations.value = [conv];
+    const { store } = sceneSession(id);
+    const call = async (name: string, input: unknown) => {
+      const tool = contributedTools({ conv, history: [], model: fake<ModelInfo>({ capabilities: { tools: true } }), messageId: 'm' }).find((x) => x.name === name) ?? fail();
+      return tool.execute(tool.prepare(input), { signal: new AbortController().signal, toolCallId: 't', transport: fake<Transport>({}), authFor: () => undefined });
+    };
+    beginRun('c10');
+    // Reading it, or writing another file, locks nothing
+    await call('read_file', { path: '/user/Room/ten.gltf' });
+    await call('write_file', { path: '/user/Room/notes.md', content: 'hi' });
+    expect(store.locked.value).toBe(false);
+    await call('write_file', { path: '/user/Room/ten.gltf', content: '{"asset":{}}' });
+    expect(store.locked.value).toBe(true);
+    store.writer?.stop();
+    expect(runs.value.get('c10')?.signal.aborted).toBe(true);
+    endRun('c10');
+    expect(store.locked.value).toBe(false);
   });
 
   it('is no turn of a model when the user put an earlier version back', async () => {

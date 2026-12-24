@@ -150,15 +150,13 @@ class Timeline {
   deleteSelected(): void {
     const refs = this.selected.value;
     if (refs.length === 0) return;
-    this.store.update((s) => ({ ...s, animation: withoutKeys(s.animation, refs) }));
-    this.selected.value = [];
+    if (this.store.update((s) => ({ ...s, animation: withoutKeys(s.animation, refs) }))) this.selected.value = [];
   }
 
   /** The selected keys moved by whole frames from where `from` had them: one step of undo with the moves before it under `key` */
   moveSelected(from: SceneState['animation'], refs: readonly KeyRef[], frames: number, key: string): KeyRef[] {
     const { animation, refs: moved } = movedKeys(from, refs, frames / this.fps);
-    this.store.update((s) => ({ ...s, animation }), key);
-    return moved;
+    return this.store.update((s) => ({ ...s, animation }), key) ? moved : [...refs];
   }
 }
 
@@ -505,14 +503,14 @@ function TimelineDock({ editor }: { editor: Editor }) {
         <CommandIconButton editor={editor} id="anim.toEnd" />
         <FrameField timeline={timeline} class="ml-1 w-16 shrink-0" />
         <span class="text-xs text-faint">/</span>
-        <div class="w-16 shrink-0">
+        <div class="w-16 shrink-0" data-edits>
           <NumberField label={t('anim.end')} value={lastFrame} min={1} step={0.25} digits={0} format={(v) => formatNumber(v)} onChange={(v) => setAnimation((a) => withClip(a, (c) => ({ ...c, length: Math.max(1, Math.round(v)) / a.fps }), LENGTH), 'anim:length')} />
         </div>
-        <div class="w-20 shrink-0">
+        <div class="w-20 shrink-0" data-edits>
           <NumberField label={t('anim.fps')} value={animation.fps} min={1} max={240} step={0.25} digits={0} unit="fps" format={(v) => formatNumber(v)} onChange={(v) => setAnimation((a) => ({ ...a, fps: Math.round(v) }), 'anim:fps')} />
         </div>
         {animation.clips.length > 1 && (
-          <Select compact class="w-32 shrink-0" aria-label={t('anim.clip')} value={String(animation.active)} onChange={(e) => setAnimation((a) => ({ ...a, active: e.currentTarget.value === 'all' ? 'all' : Number(e.currentTarget.value) }), 'anim:clip')}>
+          <Select compact data-edits class="w-32 shrink-0" aria-label={t('anim.clip')} value={String(animation.active)} onChange={(e) => setAnimation((a) => ({ ...a, active: e.currentTarget.value === 'all' ? 'all' : Number(e.currentTarget.value) }), 'anim:clip')}>
             {together && <option value="all">{t('anim.all')}</option>}
             {animation.clips.map((c, i) => (
               <option key={i} value={String(i)}>

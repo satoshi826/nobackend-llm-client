@@ -6,7 +6,7 @@
 // that draws or shows values reads the scene posed at the current time (`scene`, `state`), and an edit made to that
 // is put back into the stored scene as keys where the values are animated (lib/scene/animation.ts, loaded with the
 // first scene that has animation, or when the animation mode opens).
-import { computed, signal } from '@preact/signals';
+import { computed, signal, type ReadonlySignal } from '@preact/signals';
 import { Box3, Vector3 } from 'three';
 import { withMore } from '../../lib/scene/clips';
 import { readModel, writeScene, writeSceneFiles, makeShape, type PickedFile, type ReadModel } from '../../lib/scene/gltf';
@@ -41,14 +41,29 @@ interface Present {
   turn: Turn | null;
 }
 
+/** The model that writes the scene's file too */
+export interface Writer {
+  /** Whether an answer under way wrote it, and so may again */
+  writing: ReadonlySignal<boolean>;
+  /** Ends that answer; what it wrote stays */
+  stop(): void;
+}
+
 type Animator = typeof import('../../lib/scene/animation');
 
 const picked = async (files: readonly File[]): Promise<PickedFile[]> => Promise.all(files.map(async (f) => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) })));
 
 export class EditorStore {
+  readonly writer: Writer | undefined;
   readonly history = signal<History<Present>>(startHistory({ scene: EMPTY_SCENE, selection: NOTHING, turn: null }));
-  /** Whether an edit is under way (a drag), which a change from elsewhere waits for */
-  readonly editing = computed(() => this.history.value.step !== null);
+  /** A number is being typed in a field (the workspace says so) */
+  readonly typing = signal(false);
+  /** Whether an edit is under way (a drag, a number typed), which a change from elsewhere waits for */
+  readonly editing = computed(() => this.typing.value || this.history.value.step !== null);
+  /** Whether the scene takes no edits: the model works on it. An edit already under way is let end first */
+  readonly locked = computed(() => !!this.writer?.writing.value && !this.editing.value);
+  /** An edit was tried while locked, and the user is told so (the workspace, where they tried) */
+  readonly tried = signal(false);
   /** The scene as stored: what undo steps through and what is saved */
   readonly base = computed(() => this.history.value.present.scene);
   /** Where the animation is, in seconds (not part of the scene, nor of undo) */
@@ -107,7 +122,8 @@ export class EditorStore {
   private readonly asRead = new Map<string, SceneState>();
   private nextAsset = 1;
 
-  constructor() {
+  constructor(writer?: Writer) {
+    this.writer = writer;
     // A drag of a slider or a field is one step of undo: it ends when the pointer or the key is let go
     if (typeof window !== 'undefined') {
       window.addEventListener('pointerup', () => this.commit(), true);
@@ -130,12 +146,24 @@ export class EditorStore {
     return animator;
   }
 
+  /** Whether an edit can be made now; if not, the user is told why. What every edit of the user's asks first */
+  may(): boolean {
+    if (this.locked.peek()) this.tried.value = true;
+    return !this.locked.peek();
+  }
+
   /**
-   * An edit of the scene as it is at the time. One with a key begins an edit under way (a drag), which further edits
-   * with that key join, until commit ends it or cancel takes it back. The selection keeps only the objects still in
-   * the scene.
+   * An edit of the scene as it is at the time; false: not made, as the scene is locked. One with a key begins an edit
+   * under way (a drag), which further edits with that key join, until commit ends it or cancel takes it back. The
+   * selection keeps only the objects still in the scene.
    */
-  update(change: (s: SceneState) => SceneState, key: string | null = null): void {
+  update(change: (s: SceneState) => SceneState, key: string | null = null): boolean {
+    if (!this.may()) return false;
+    this.edit(change, key);
+    return true;
+  }
+
+  private edit(change: (s: SceneState) => SceneState, key: string | null = null): void {
     const base = this.base.value;
     const animator = this.animator.value;
     const next = animator ? animator.edited(base, this.time.value, change, this.autoKey.value) : change(base);
@@ -173,11 +201,13 @@ export class EditorStore {
   }
 
   undo(): void {
+    if (!this.may()) return;
     this.history.value = undo(this.history.value);
     this.models.sync(this.state);
   }
 
   redo(): void {
+    if (!this.may()) return;
     this.history.value = redo(this.history.value);
     this.models.sync(this.state);
   }
@@ -198,6 +228,7 @@ export class EditorStore {
 
   /** A new scene from a model file (and what it names), or from a scene this editor saved */
   async open(files: readonly File[]): Promise<void> {
+    if (!this.may()) return;
     await this.loading(async () => {
       const asset = `a${this.nextAsset++}`;
       const model = await readModel(await picked(files), asset);
@@ -279,6 +310,7 @@ export class EditorStore {
 
   /** The model's declined changes made after all, one step of undo */
   takeDeclined(): void {
+    if (!this.may()) return;
     const declined = this.declined.value;
     this.declined.value = [];
     this.update((s) => withDeclined(s, declined));
@@ -287,7 +319,7 @@ export class EditorStore {
   /** What the model changed in its last turn taken back as one step of undo; what the user changed since stays */
   takeBack(): void {
     const turn = this.turn.value;
-    if (!turn || turn.takenBack) return;
+    if (!turn || turn.takenBack || !this.may()) return;
     const back = takeBack(turn, this.base.value);
     this.declined.value = [];
     this.take(back.takenBack.scene, back);
@@ -302,6 +334,7 @@ export class EditorStore {
 
   /** A model added to the scene beside what is there (its file's camera, sun and settings are not taken) */
   async add(files: readonly File[]): Promise<void> {
+    if (!this.may()) return;
     await this.loading(async () => {
       const asset = `a${this.nextAsset++}`;
       await this.place(asset, await readModel(await picked(files), asset));
@@ -310,6 +343,7 @@ export class EditorStore {
 
   /** A simple shape added to the scene, sized to it: a floor under it, or a box or ball beside its middle */
   async addShape(kind: Shape): Promise<void> {
+    if (!this.may()) return;
     await this.loading(async () => {
       const asset = `a${this.nextAsset++}`;
       const model = await readModel([{ name: `${kind}.glb`, bytes: await makeShape(kind) }], asset);
@@ -355,7 +389,8 @@ export class EditorStore {
     await this.models.add(asset, model.asset);
     this.assets.set(asset, model.asset);
     const empty = this.state.roots.length === 0;
-    this.update((s) => ({
+    // Asked for before it was read: it is made, also if the scene was locked meanwhile
+    this.edit((s) => ({
       ...s,
       assets: [...s.assets, asset],
       objects: { ...s.objects, ...model.objects },
@@ -435,6 +470,7 @@ export class EditorStore {
 
   /** A press on the view sets the focus while on; blur is turned on with it, as a focus means nothing without */
   pickFocus(on: boolean): void {
+    if (on && !this.may()) return;
     if (on && this.state.camera.fStop === 0) this.update((s) => ({ ...s, camera: { ...s.camera, fStop: 2.8 } }));
     this.pickingFocus.value = on;
   }
@@ -488,12 +524,13 @@ export class EditorStore {
   }
 
   async loadEnvironment(file: File): Promise<void> {
+    if (!this.may()) return;
     await this.loading(async () => {
       const image = readHdr(file.name, new Uint8Array(await file.arrayBuffer()));
       const images = new Map(this.images.value);
       images.get(file.name)?.texture.dispose();
       this.images.value = images.set(file.name, image);
-      this.update((s) => ({ ...s, environment: { ...s.environment, type: 'image', image: file.name } }));
+      this.edit((s) => ({ ...s, environment: { ...s.environment, type: 'image', image: file.name } }));
     });
   }
 

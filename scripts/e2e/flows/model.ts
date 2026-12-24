@@ -548,6 +548,135 @@ export const sceneTogether: Flow = {
   }
 };
 
+export const sceneLocked: Flow = {
+  name: 'scene-locked',
+  draws3d: true,
+  label:
+    'a scene is edited while a model answers: a number being typed as the model writes the scene is not lost, and once it is typed the scene is locked, which its view says → dragging a number, a key on one, Undo and Delete change nothing: a dialog where each was tried says why, and Esc gives the focus back; choosing an object goes on → "Stop the AI and edit" in it stops the answer, and the number can be dragged → the next answer locks the scene again, the lock goes as it ends, and undo takes back what it changed',
+  async run({ page, url, a11y, shot }) {
+    await page.goto(url);
+    await addVenice(page);
+    const write = (content: string) => send(page, `#call write_file ${JSON.stringify({ path: '/user/room/scene.gltf', content })}`);
+    await write(ROOM);
+    await settled(page);
+    await unfoldChanges(page);
+    await latest(page).getByRole('button', { name: 'Open room/scene.gltf' }).click();
+    const pane = page.getByRole('complementary', { name: 'File' });
+    await pane.getByRole('button', { name: 'Edit', exact: true }).click();
+    const editor = pane.getByRole('region', { name: '3D scene editor' });
+    const view = editor.getByRole('application');
+    await view.waitFor({ timeout: 60_000 });
+    const objects = editor.getByRole('list', { name: 'Objects' });
+    const choose = async (name: string) => {
+      if (!(await objects.isVisible())) await editor.getByRole('button', { name: 'Scene', exact: true }).click();
+      await objects.getByRole('button', { name }).click();
+      if (!(await x.isVisible())) await editor.getByRole('button', { name: 'Object', exact: true }).click();
+    };
+    const x = editor.getByRole('slider', { name: 'Position X', exact: true });
+    const at = async () => Number(await x.getAttribute('aria-valuenow'));
+    const locked = editor.getByRole('status').getByText('Editing waits until the AI is done');
+    const answer = page.getByRole('dialog', { name: 'Editing waits until the AI is done' });
+    await choose('Table');
+
+    // Each request of the answers from here on waits until it is let go, or stopped (in the key vault, which
+    // makes them: WebKit gives Playwright no request of a page with a Service Worker)
+    const keyVault = found(page.frames().find((f) => new URL(f.url()).pathname.endsWith('/vault/')), 'the key vault');
+    const held = await keyVault.evaluateHandle(() => {
+      const real = window.fetch;
+      const requests: { sent: number; go: (() => void)[] } = { sent: 0, go: [] };
+      window.fetch = async (input, init) => {
+        if (String(input instanceof Request ? input.url : input).endsWith('/chat/completions')) {
+          requests.sent++;
+          await new Promise<void>((go) => {
+            requests.go.push(go);
+            init?.signal?.addEventListener('abort', () => go());
+          });
+        }
+        return real(input, init);
+      };
+      return requests;
+    });
+    const sent = () => held.evaluate((h) => h.sent);
+    const letGo = () => held.evaluate((h) => h.go.shift()?.());
+
+    // Typed as the model writes: kept, and then the lock
+    await write(ROOM_CHANGED);
+    await until('the first request', async () => (await sent()) === 1);
+    await x.click();
+    const typed = editor.getByRole('textbox', { name: 'Position X' });
+    await typed.fill('0.5');
+    await letGo();
+    await until("the request with the write's result", async () => (await sent()) === 2);
+    if (await locked.count()) throw new Error('The scene is locked while a number is typed');
+    if ((await typed.inputValue()) !== '0.5') throw new Error('What was typed is gone');
+    await typed.press('Enter');
+    await locked.waitFor();
+    await until("the model's lamp", async () => {
+      await choose('Lamp');
+      return true;
+    });
+    await choose('Table');
+    await until('the number typed', async () => (await at()) === 0.5);
+    await a11y('locked');
+    await shot('locked');
+    // At a phone's size the pane is another, which opens with nothing selected
+    await choose('Table');
+
+    // Tried: told where, nothing changed
+    const box = found(await x.boundingBox(), 'the field');
+    await page.mouse.move(box.x + 20, box.y + 8);
+    await page.mouse.down();
+    await answer.waitFor();
+    await page.mouse.move(box.x + 60, box.y + 8);
+    await page.mouse.up();
+    await shot('an edit tried while locked', { phone: false });
+    await a11y('an edit tried while locked');
+    await choose('Table');
+    await x.focus();
+    await page.keyboard.press('ArrowRight');
+    await answer.waitFor();
+    await page.keyboard.press('Escape');
+    await until('the focus back on the number', () => x.evaluate((el) => el === document.activeElement));
+    await page.keyboard.press('Delete');
+    await answer.waitFor();
+    await page.keyboard.press('Escape');
+    await answer.waitFor({ state: 'detached' });
+    await editor.getByRole('button', { name: 'Undo' }).click();
+    await answer.waitFor();
+    if ((await at()) !== 0.5) throw new Error('An edit was made while the scene was locked');
+
+    // The one way in
+    await answer.getByRole('button', { name: 'Stop the AI and edit' }).click();
+    await locked.waitFor({ state: 'detached' });
+    await settled(page);
+    await letGo();
+    await editor.getByRole('button', { name: /^AI changes: / }).waitFor();
+    await page.mouse.move(box.x + 20, box.y + 8);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 60, box.y + 8);
+    await page.mouse.up();
+    if ((await at()) === 0.5) throw new Error('The number was not dragged once the model was stopped');
+    const mine = await at();
+    await shot('edited after stopping the model');
+    await choose('Table');
+
+    // The next answer: locked until it ends by itself, then undone
+    await write(ROOM);
+    await until('the next answer', async () => (await sent()) === 3);
+    await letGo();
+    await locked.waitFor();
+    await until("the request with the next write's result", async () => (await sent()) === 4);
+    await letGo();
+    await locked.waitFor({ state: 'detached' });
+    await settled(page);
+    await until("the user's own number undone with what the model wrote", async () => {
+      await editor.getByRole('button', { name: 'Undo' }).click();
+      return (await at()) === mine;
+    });
+    await shot('undone once it ended');
+  }
+};
+
 /** A post turned a quarter, a sign fixed to it two meters along its own X, and a stone apart from both */
 const POST = boxScene([['Post', [0, 0.5, 0], [1, 1, 1], 0], ['Sign', [2, 0, 0], [1, 1, 1], 1], ['Stone', [2, 0.5, 0], [1, 1, 1], 0]], [WOOD, CLOTH])
   .replace('"nodes":[0,1,2]', '"nodes":[0,2]')

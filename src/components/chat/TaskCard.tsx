@@ -15,8 +15,7 @@ import { settings } from '../../state/settings';
 import { activeTasks, stopTask, taskProgress, tasksLoaded } from '../../state/tasks';
 import { taskViewFor, toolViewFor } from '../extensions';
 import { Popover } from '../menu';
-import { Button, Chevron, Collapse, Icon, cx } from '../ui';
-import { Mark } from '../LiveMark';
+import { Button, Chevron, Collapse, Icon, Mark, cx } from '../ui';
 import { sentences } from '../messages';
 import { t } from './messages';
 

@@ -32,11 +32,11 @@ export function SceneEdit({ f }: { f: FileEntry }) {
   const [ready, setReady] = useState(session.ready);
   const [failed, setFailed] = useState<string | null>(null);
 
-  // Read when shown, and again as another writes a version, once a drag under way ends
+  // Read when shown, and again as another writes a version, once an edit under way (a drag, a number typed) ends
   const version = f.current.at;
-  const dragging = store.editing.value;
+  const editing = store.editing.value;
   useEffect(() => {
-    if (dragging) return;
+    if (editing) return;
     session.read().then(
       () => setReady(true),
       (e: unknown) => {
@@ -44,7 +44,7 @@ export function SceneEdit({ f }: { f: FileEntry }) {
         setFailed(e instanceof Error ? e.message : String(e));
       }
     );
-  }, [version, dragging, session, f.id]);
+  }, [version, editing, session, f.id]);
 
   // Written once the scene rests, and at once when the editor closes
   const scene = store.base.value;
@@ -84,7 +84,7 @@ export function SceneEdit({ f }: { f: FileEntry }) {
         }
       />
       <section aria-label={t('model.editLabel')} class="flex min-h-0 flex-1 flex-col overflow-hidden rounded-b-[22px] border-t border-line">
-        <Collapse open={ready && !!viewed} class="flex items-center gap-2 border-b border-line px-3 py-1 text-xs text-muted">
+        <Collapse open={ready && !!viewed && !store.locked.value} class="flex items-center gap-2 border-b border-line px-3 py-1 text-xs text-muted">
           <p role="status" class="min-w-0 flex-1">
             {t('model.viewedLight')}
           </p>

@@ -1,4 +1,5 @@
 import { Document, NodeIO } from '@gltf-transform/core';
+import { signal } from '@preact/signals';
 import { describe, expect, it } from 'vitest';
 import { readFileLight } from '../../lib/scene/gltf';
 import { EMPTY_SCENE } from '../../lib/scene/model';
@@ -34,6 +35,39 @@ describe('EditorStore', () => {
     store.cancel();
     expect(store.history.value).toBe(before);
     expect(store.models.object(id)?.position.x).toBe(before.present.scene.objects[id]?.translation[0]);
+  });
+
+  it('takes no edit while a model works on the scene, says that one was tried, and lets one under way end first', async () => {
+    const writing = signal(false);
+    const store = new EditorStore({ writing, stop: () => {} });
+    await store.addShape('box');
+    const id = store.selected.value ?? fail();
+    const move = (x: number, key?: string) => store.update((s) => ({ ...s, objects: { ...s.objects, [id]: { ...(s.objects[id] ?? fail()), translation: [x, 0, 0] } } }), key);
+    move(1, 'drag');
+    writing.value = true;
+    expect(store.locked.value).toBe(false);
+    expect(move(2, 'drag')).toBe(true);
+    store.commit();
+    expect(store.locked.value).toBe(true);
+    const { scene } = store.history.value.present;
+    expect(store.tried.value).toBe(false);
+    expect(move(3)).toBe(false);
+    expect(store.tried.value).toBe(true);
+    store.undo();
+    await store.addShape('sphere');
+    expect(store.history.value.present.scene).toBe(scene);
+    // What is selected and seen is not the scene
+    store.select(null);
+    store.orbit([1, 2, 3], [0, 0, 0]);
+    expect(store.selected.value).toBeNull();
+    expect(store.view.value.position).toEqual([1, 2, 3]);
+    // A number being typed is an edit under way too
+    store.typing.value = true;
+    expect(store.locked.value).toBe(false);
+    store.typing.value = false;
+    writing.value = false;
+    store.undo();
+    expect(store.state.objects[id]?.translation[0]).toBe(0);
   });
 
   it('brings back with undo the selection a step was made with; selecting alone is no step', async () => {

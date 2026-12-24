@@ -1,10 +1,11 @@
-// What the model changed in its last turn, over the view's foot: how much, a way to take it all back, and, opened, each
+// What the model does, over the view's foot. While it works on the scene, that editing waits for it (Locked.tsx). After
+// that, what it changed in its last turn: how much, a way to take it all back, and, opened, each
 // thing that changed (a press shows it) and the changes not made because the user changed the same values. The marks
 // on the objects are the view's (viewport/marks.tsx).
 import type { ComponentChildren } from 'preact';
 import { useRef, useState } from 'preact/hooks';
 import { Popover } from '../../../components/menu';
-import { Button, CautionDot, Chevron, Icon, IconButton } from '../../../components/ui';
+import { Button, CautionDot, Chevron, Icon, IconButton, Mark } from '../../../components/ui';
 import { formatNumber } from '../../../lib/i18n';
 import { hexOf } from '../../../lib/scene/color';
 import { displayed, namesOf, type Declined, type Owner } from '../../../lib/scene/merge';
@@ -22,7 +23,7 @@ const justTaken = (store: EditorStore) => store.turn.value?.takenBack?.scene ===
 
 /** Whether the bar is over the view's foot now */
 export const changesShown = (store: EditorStore) =>
-  store.showing.value !== 'none' && !store.pickingFocus.value && (justTaken(store) || store.changed.value.length > 0 || store.declined.value.length > 0);
+  store.locked.value || (store.showing.value !== 'none' && !store.pickingFocus.value && (justTaken(store) || store.changed.value.length > 0 || store.declined.value.length > 0));
 
 export function ModelChanges({ editor }: { editor: Editor }) {
   const { store } = editor;
@@ -32,6 +33,13 @@ export function ModelChanges({ editor }: { editor: Editor }) {
   const [open, setOpen] = useState(false);
   const bar = useRef<HTMLDivElement>(null);
   if (!changesShown(store)) return null;
+  if (store.locked.value)
+    return (
+      <Bar key="locked">
+        <Mark kind="answer" class="ml-2" />
+        <p class="min-w-0 py-1 pr-2 pl-1 font-medium text-ink-strong">{t('locked')}</p>
+      </Bar>
+    );
   const close = (
     <IconButton size="dense" label={t('close')} class="text-muted hover:text-ink" onClick={() => (store.showing.value = 'none')}>
       <Icon name="x" />

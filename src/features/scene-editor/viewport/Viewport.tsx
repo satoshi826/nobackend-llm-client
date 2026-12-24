@@ -99,7 +99,11 @@ export function Viewport({ editor, makeDrawer, children }: { editor: Editor; mak
       if (!pending) pending = requestAnimationFrame(draw);
     };
     const overlay = new Overlay({
-      cameraMoved: (position: Vec3, target: Vec3) => store.orbit(position, target),
+      cameraMoved: (position: Vec3, target: Vec3) => {
+        store.orbit(position, target);
+        // Drawn again also when the shot's camera may not move: the overlay's own goes back to it
+        request();
+      },
       picked: (object: Object3D | null, point: Vec3 | null, { deep, extend }: { deep: boolean; extend: boolean }) => {
         const state = store.state;
         const found = store.models.idOf(object);

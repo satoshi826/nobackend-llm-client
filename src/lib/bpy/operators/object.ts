@@ -276,7 +276,7 @@ export const OBJECT_OPS: Record<string, OpFn> = {
     const want = toggle && mode === o.mode ? 'OBJECT' : mode === 'EDIT' || mode === 'POSE' ? mode : 'OBJECT';
     if (want === 'EDIT' && !(o.data instanceof Armature)) {
       if (!(o.data instanceof Mesh)) throw unsupported(`Edit mode on a ${o.type.toLowerCase()} object`, 'Edit mode works on meshes and armatures here.');
-      if (o.mode !== 'EDIT') flushSelect(o.data.data);
+      if (o.mode !== 'EDIT') flushSelect(o.data.data, s.blend.selectMode);
     }
     if (want === 'POSE' && !(o.data instanceof Armature)) throw new BpyError('TypeError', `Converting py args to operator properties: enum "POSE" not found in ('OBJECT', 'EDIT'): the active object, ${o.name}, is no armature`);
     setMode(s.blend, o, want);

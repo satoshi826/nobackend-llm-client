@@ -1,6 +1,7 @@
 // Blender's data: the ID blocks (objects, meshes, materials, cameras, lights, worlds, collections), the scene with its
 // view layer (which holds what is selected and the active object) and the mode. Values are stored as Blender stores
 // them (32-bit floats), so what a script reads back is what Blender would give it
+import type { SelectMode } from './bmesh';
 import { hangsFrom, type Bone, type PoseBone } from './bones';
 import { f32, f32v, identity, invert, mul, translation, type Mat4, type Quat, type Vec3 } from './math';
 import { MeshData } from './mesh';
@@ -662,6 +663,8 @@ export class Blend {
   node_groups: NodeGroup[] = [];
   collections: Collection[] = [];
   scenes: Scene[] = [];
+  /** What edit mode selects on its own: vertices, edges or faces */
+  selectMode: SelectMode[] = ['VERT'];
   scene: Scene;
   viewLayer = new ViewLayer();
   /** The frame was set, or a curve changed, since the objects were last put where their curves have them */

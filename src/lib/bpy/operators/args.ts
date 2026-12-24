@@ -3,7 +3,11 @@ import type { Session } from '../api';
 import { BMEdge, BMFace, BMVert, type BMElem } from '../bmesh';
 import { at, identity, type Mat4, type Vec3 } from '../math';
 import { BpyError, unsupported } from '../scene';
-import { bool, enumOf, int, matrix, num, str, vec3 } from '../values';
+import OP_ARGS from '../op-args.json';
+import { bool, enumOf, int, isRecord, matrix, num, str, vec3 } from '../values';
+
+/** Blender's argument names (written by scripts/bpy-diff/op-args.py) */
+export const ARGS: { ops: Record<string, string[] | undefined>; bmesh: Record<string, string[] | undefined> } = OP_ARGS;
 
 /** The arguments a script gave: not the BMesh a bmesh operator works on, nor what the Python side adds */
 const given = (k: string): boolean => k !== 'bm' && !k.startsWith('_');
@@ -97,6 +101,14 @@ export class OpArgs {
     const v = this.take(name);
     if (!Array.isArray(v)) return [];
     return v.filter((x): x is BMElem => x instanceof BMVert || x instanceof BMEdge || x instanceof BMFace);
+  }
+  /** The arguments of an operator this one is made of, given to it as a dictionary: TRANSFORM_OT_translate={'value': …} */
+  part(op: string): OpArgs {
+    const [module = '', name = ''] = op.split('.');
+    const v = this.take(`${module.toUpperCase()}_OT_${name}`);
+    const kw = isRecord(v) ? v : {};
+    checkArgs(op, kw, ARGS.ops[op]);
+    return new OpArgs(op, kw, this.s);
   }
   /** An argument of Blender's that is not read is one this does not do */
   done(): void {

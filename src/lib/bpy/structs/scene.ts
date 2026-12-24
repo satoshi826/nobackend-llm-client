@@ -1,10 +1,11 @@
 // The scene and what lights and frames it, collections, and bpy.data itself
 import type { Session } from '../api';
 import { readImage } from '../image-file';
+import { SELECT_MODES } from '../bmesh';
 import { f32 } from '../math';
 import { titled } from '../rna';
 import { Blend, BpyError, Camera, Collection, ID, ID_TYPES, isIdKind, isObjectData, Obj, unsupported, World, type IdKind, type Light, type LightType, type Scene, type ViewLayer } from '../scene';
-import { argument, ASSIGN, bool, enumOf, fromBase64, int, num, pointer, pyType, str, vec3 } from '../values';
+import { argument, ASSIGN, bool, enumOf, fromBase64, int, num, pointer, pyType, sequence, str, vec3 } from '../values';
 import { animated } from './animation';
 import { textureType } from './material';
 import { fillMesh, meshed } from './object';
@@ -187,6 +188,7 @@ export const sceneStructs = {
       render: { get: (o, p) => p.s.ref(o, 'RenderSettings') },
       cursor: { get: (o, p) => p.s.ref(o, 'View3DCursor') },
       unit_settings: { get: (o, p) => p.s.ref(o, 'UnitSettings') },
+      tool_settings: { get: (o, p) => p.s.ref(o, 'ToolSettings') },
       frame_current: animated({
         get: (o) => o.frameCurrent,
         set: (o, v, p) => {
@@ -232,6 +234,21 @@ export const sceneStructs = {
   } satisfies Struct<Scene>,
 
   // Kept for scripts that set them; Blender's glTF export does not read them
+  ToolSettings: {
+    props: {
+      mesh_select_mode: {
+        get: (_o, p) => p.bound('Array', SELECT_MODES.map((m) => p.s.blend.selectMode.includes(m))),
+        set: (_o, v, p) => {
+          const on = sequence(v, 3, ASSIGN);
+          const wrong = on.find((x) => typeof x !== 'boolean');
+          if (wrong !== undefined) throw new BpyError('TypeError', `${ASSIGN} expected sequence items of type boolean, not ${pyType(wrong)}`);
+          // One is always on
+          if (on.includes(true)) p.s.blend.selectMode = SELECT_MODES.filter((_, i) => on[i]);
+        }
+      }
+    }
+  } satisfies Struct<Scene>,
+
   UnitSettings: {
     props: {
       system: choice('unitSystem', ['NONE', 'METRIC', 'IMPERIAL']),

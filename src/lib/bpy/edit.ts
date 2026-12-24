@@ -1,15 +1,14 @@
-// Edit mode, with the vertex select mode: the mesh as a BMesh while an operator works on it, and what is selected
-import { BMesh, type BMEdge, type BMFace, type BMVert } from './bmesh';
+// Edit mode: the mesh as a BMesh while an operator works on it, and what is selected
+import { BMesh, type BMEdge, type BMFace, type BMVert, type SelectMode } from './bmesh';
 import { add, cross, dot, length, normalize, scale, sub, type Vec3 } from './math';
 import type { MeshData } from './mesh';
-import { flushMode } from './select';
+import { flushMode, setSelect } from './select';
 import { openedAt, settleShapes } from './shapes';
 
-/** Entering edit mode: a selected edge or face selects its vertices, then an edge is selected when both its vertices are, a face when all of its are */
-export function flushSelect(me: MeshData): void {
-  const bm = loaded(me);
-  for (const e of bm.edges.all) if (e.select) e.v1.select = e.v2.select = true;
-  for (const f of bm.faces.all) if (f.select) for (const v of f.verts) v.select = true;
+/** Entering edit mode: a selected edge or face selects what it is made of, and then what all of that makes is selected */
+export function flushSelect(me: MeshData, mode: SelectMode[]): void {
+  const bm = loaded(me, mode);
+  for (const x of [...bm.edges.all, ...bm.faces.all]) if (x.select) setSelect(x, true);
   flushMode(bm);
   write(me, bm);
 }
@@ -25,8 +24,9 @@ export function write(me: MeshData, bm: BMesh): void {
 }
 
 /** The mesh to edit, at the shape key that is the active one */
-export function loaded(me: MeshData, active = 0): BMesh {
+export function loaded(me: MeshData, mode: SelectMode[], active = 0): BMesh {
   const bm = new BMesh();
+  bm.selectMode = mode;
   const key = me.shapes[active];
   bm.openedAt = key?.name;
   bm.fromMesh(openedAt(me, key));

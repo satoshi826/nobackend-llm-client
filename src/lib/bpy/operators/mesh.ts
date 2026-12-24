@@ -1,12 +1,15 @@
 // bpy.ops.mesh and bpy.ops.uv
 import type { Session } from '../api';
-import { BMesh, deleteGeom, removeDoubles } from '../bmesh';
+import { BMesh, BMFace, BMVert, deleteGeom, removeDoubles, SELECT_MODES, type BMElem } from '../bmesh';
 import { closedLoops, copyUvs, fillLoops, fillVerts, joinFaces, loaded, write } from '../edit';
-import { flushMode } from '../select';
-import { identity, type Mat4 } from '../math';
+import { changeMode, flushMode } from '../select';
+import { extrudeEdges, extrudeFaceRegion } from '../extrude';
+import { add, identity, invert, length, normalize, normalMatrix, scale, transformDir, translation, UP, type Mat4, type Vec3 } from '../math';
+import { unsupported } from '../scene';
 import { createCircle, createCone, createCube, createGrid, createIcosphere, createUvSphere, torusMesh, type Fill } from '../primitives';
 import { subdivideEdges } from '../subdivide';
 import { smartProject } from '../uv-smart';
+import { sequence, vec3 } from '../values';
 import { OpArgs } from './args';
 import { addObject, CANCELLED, editedMesh, FINISHED, type OpFn } from './operator';
 
@@ -24,11 +27,53 @@ const edit =
   (run: (bm: BMesh, a: OpArgs, s: Session) => string[] | void): OpFn =>
   (s, a) => {
     const me = editedMesh(s, a.op).data;
-    const bm = loaded(me, s.blend.viewLayer.active?.activeShape);
+    const bm = loaded(me, s.blend.selectMode, s.blend.viewLayer.active?.activeShape);
     const result = run(bm, a, s) ?? FINISHED;
     if (result === FINISHED) write(me, bm);
     return result;
   };
+
+const AXES: Vec3[] = [[1, 0, 0], [0, 1, 0], UP];
+
+/** Extrudes the selected elements, which leaves the copies selected, and gives the vertices of those */
+function extrudeSelected(bm: BMesh, a: OpArgs): BMVert[] {
+  const flip = a.bool('use_normal_flip', false);
+  a.onlyDefault('use_dissolve_ortho_edges', false, 'Leave it off.');
+  a.bool('mirror', false);
+  const all = [...bm.verts.all, ...bm.edges.all, ...bm.faces.all];
+  // The edges come first, and make the copies of their vertices
+  const edges = bm.edges.all.filter((e) => e.select);
+  const alone = bm.verts.all.filter((v) => v.select && !v.edges.some((e) => e.select));
+  const faces = bm.faces.all.filter((f) => f.select);
+  const region = (from: BMElem[]) => extrudeFaceRegion(bm, from, { normalFlip: flip }).geom;
+  const geom = faces.length ? region([...alone, ...edges, ...faces]) : [...region(alone), ...extrudeEdges(bm, edges).filter((x) => !(x instanceof BMFace))];
+  for (const x of all) x.select = false;
+  for (const x of geom) x.select = true;
+  return geom.filter((x) => x instanceof BMVert);
+}
+
+/** How far transform.translate moves the selected vertices of the edited mesh, in the mesh's own space */
+function offsetOf(bm: BMesh, a: OpArgs, world: Mat4): Vec3 {
+  const value = a.vec('value', [0, 0, 0]);
+  const types = ['GLOBAL', 'LOCAL', 'NORMAL', 'GIMBAL', 'VIEW', 'CURSOR', 'PARENT'] as const;
+  const asked = a.kw.orient_type !== undefined;
+  const type = a.enum('orient_type', types, 'GLOBAL', ['GLOBAL', 'LOCAL', 'NORMAL']);
+  const given = a.take('orient_matrix');
+  // The axes given are those of a kind of orientation, and count where it is the one asked for
+  const counts = asked === (a.kw.orient_matrix_type !== undefined);
+  const axes = a.enum('orient_matrix_type', types, 'GLOBAL') === type && counts && given !== undefined ? sequence(given, 3, 'orient_matrix').map((r) => vec3(r, 'orient_matrix')) : undefined;
+  for (const k of ['use_proportional_edit', 'snap', 'cursor_transform', 'texture_space', 'use_automerge_and_split']) a.onlyDefault(k, false, 'Leave it off.');
+  // The rest say how the mouse and the view take part
+  for (const k of a.remaining()) a.any(k);
+  const back = invert(world);
+  const along = ([x = UP, y = UP, z = UP]: Vec3[]): Vec3 => transformDir(back, add(add(scale(x, value[0]), scale(y, value[1])), scale(z, value[2])));
+  if (axes) return along(axes);
+  if (type === 'GLOBAL') return transformDir(back, value);
+  if (type === 'LOCAL') return along(AXES.map((x) => normalize(transformDir(world, x))));
+  const normal = normalize(transformDir(normalMatrix(world), bm.faces.all.filter((f) => f.select).map((f) => f.normal).reduce<Vec3>(add, [0, 0, 0])));
+  if (value[0] || value[1] || !length(normal)) throw unsupported(`${a.op}(orient_type='NORMAL') other than along the normal of selected faces`, "Give the move in global axes: value=(x, y, z) with orient_type='GLOBAL'.");
+  return along([UP, UP, normal]);
+}
 
 export const MESH_OPS: Record<string, OpFn> = {
   'mesh.select_all': edit((bm, a) => {
@@ -36,6 +81,17 @@ export const MESH_OPS: Record<string, OpFn> = {
     const on = action === 'TOGGLE' ? !bm.verts.all.some((v) => v.select) : action === 'SELECT';
     for (const x of [...bm.verts.all, ...bm.edges.all, ...bm.faces.all]) x.select = action === 'INVERT' ? !x.select : on;
     if (action === 'INVERT') flushMode(bm);
+  }),
+  'mesh.select_mode': edit((bm, a, s) => {
+    const type = a.enum('type', SELECT_MODES, 'VERT');
+    a.onlyDefault('use_expand', false, 'Leave it off, and select what is wanted in the new mode.');
+    a.enum('action', ['DISABLE', 'ENABLE', 'TOGGLE'], 'TOGGLE', ['ENABLE', 'TOGGLE']);
+    const now = s.blend.selectMode;
+    const to = a.bool('use_extend', false) ? SELECT_MODES.filter((m) => m === type || now.includes(m)) : [type];
+    if (to.join() === now.join()) return CANCELLED;
+    changeMode(bm, to);
+    s.blend.selectMode = to;
+    return FINISHED;
   }),
   'mesh.delete': edit((bm, a) => {
     const type = a.enum('type', ['VERT', 'EDGE', 'FACE', 'EDGE_FACE', 'ONLY_FACE'], 'VERT');
@@ -75,6 +131,18 @@ export const MESH_OPS: Record<string, OpFn> = {
       copyUvs(bm, f);
     }
     return FINISHED;
+  }),
+  'mesh.extrude_region': edit((bm, a) => {
+    extrudeSelected(bm, a);
+  }),
+  'mesh.extrude_region_move': edit((bm, a, s) => {
+    const region = a.part('mesh.extrude_region');
+    const move = a.part('transform.translate');
+    const copies = extrudeSelected(bm, region);
+    region.done();
+    bm.normalUpdate();
+    bm.transformVerts(translation(offsetOf(bm, move, s.blend.viewLayer.active?.matrixWorld ?? identity())), copies);
+    move.done();
   }),
   'mesh.subdivide': edit((bm, a) => {
     for (const k of ['smoothness', 'fractal']) a.onlyDefault(k, 0, 'Leave it out, and move the vertices afterwards.');

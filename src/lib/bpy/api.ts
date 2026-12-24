@@ -319,6 +319,8 @@ export class Session {
         return this.id(b.activeCollection);
       case 'view_layer':
         return this.ref(b.viewLayer, 'ViewLayer');
+      case 'tool_settings':
+        return this.ref(b.scene, 'ToolSettings');
       case 'preferences':
         return this.ref(this.preferences, 'Preferences');
       case 'mode':

@@ -830,6 +830,30 @@ result = out
     ]);
   });
 
+  test('what is extruded in edit mode is what a script selected, and stays selected for the next move', () => {
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings()
+o = bpy.context.object
+for p in o.data.polygons:
+    p.select = p.normal.z > 0.9
+bpy.context.tool_settings.mesh_select_mode = (False, False, True)
+bpy.ops.object.mode_set(mode="EDIT")
+for _ in range(2):
+    bpy.ops.mesh.extrude_region_move(TRANSFORM_OT_translate={"value": (0, 0, 1)})
+bpy.ops.object.mode_set(mode="OBJECT")
+me = o.data
+result = [len(me.polygons), sorted(round(v.co.z, 4) for v in me.vertices if v.select)]
+for kw in ({"TRANSFORM_OT_translate": {"value": (0, 0, 1), "snap": True}}, {"TRANSFORM_OT_translate": {"values": (0, 0, 1)}}):
+    bpy.ops.object.mode_set(mode="EDIT")
+    try:
+        bpy.ops.mesh.extrude_region_move(**kw)
+    except Exception as e:
+        result.append(f"{type(e).__name__}: {e}")
+    bpy.ops.object.mode_set(mode="OBJECT")
+result.append(len(me.polygons))`);
+    expect(r).toEqual([14, [3, 3, 3, 3], expect.stringMatching(/^NotImplementedError: .*snap/), expect.stringMatching(/^TypeError: .*"values"/), 14]);
+  });
+
   test('Screw closes a cup on its axis and faces it out, and a Boolean brings the cutter\'s material or not', () => {
     const r = run(`import bpy, math
 bpy.ops.wm.read_factory_settings(use_empty=True)

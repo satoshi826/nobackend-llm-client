@@ -50,7 +50,7 @@ export async function runOurs(script: string): Promise<Run> {
   installBpy(p, parts);
   p.runPython(`
 import sys, shutil, os
-for m in [m for m in sys.modules if m.split('.')[0] in ('bpy', 'bmesh', 'mathutils', 'bpy_extras', '_bpy_rt', '_bpy_core')]:
+for m in [m for m in sys.modules if m.split('.')[0] in ('bpy', 'bmesh', 'mathutils', 'bpy_extras', '_bpy_rt', '_bpy_elements', '_bpy_core')]:
     del sys.modules[m]
 if '${BPY_PATH}' not in sys.path:
     sys.path.insert(0, '${BPY_PATH}')

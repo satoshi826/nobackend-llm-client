@@ -16,7 +16,7 @@ beforeAll(async () => {
 function run(script: string): unknown {
   py.runPython(`
 import sys
-for m in [m for m in sys.modules if m.split('.')[0] in ('bpy', 'bmesh', 'mathutils', 'bpy_extras', '_bpy_rt')]:
+for m in [m for m in sys.modules if m.split('.')[0] in ('bpy', 'bmesh', 'mathutils', 'bpy_extras', '_bpy_rt', '_bpy_elements')]:
     del sys.modules[m]
 `);
   const out: unknown = py.runPython(`import json\n${script}\njson.dumps(result)`);
@@ -1700,5 +1700,39 @@ bpy.ops.wm.open_mainfile(filepath="/tmp/plain.glb")
 me = bpy.data.objects["Cube"].data
 result = [sorted(o.name for o in bpy.data.objects), len(me.vertices), len(me.polygons), bpy.data.objects["Cube"].rotation_mode]`);
     expect(r).toEqual([['Cube'], 24, 12, 'QUATERNION']);
+  });
+
+  test('elements read and set in loops stay right when lists outgrow the shared array, the memory grows and vertices move between readings', () => {
+    const r = run(`import bpy, bmesh
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_grid_add(x_subdivisions=50, y_subdivisions=50)
+me = bpy.context.object.data
+bm = bmesh.new()
+bm.from_mesh(me)
+many = [len(list(bm.verts)), len(list(bm.faces)), bm.verts[:][-1].index]
+held = bytearray(80_000_000)
+me.vertices[7].co = (1, 2, 3)
+grown = [list(me.vertices[7].co), [v.index for v in list(bm.faces)[0].verts]]
+before = me.vertices[60].normal
+for v in me.vertices:
+    v.co += v.normal * 0.1
+    v.co.z += 0.05 * v.co.x
+alone = [c for v in me.vertices for c in v.normal]
+me.update()
+whole = [0.0] * len(alone)
+me.vertices.foreach_get("normal", whole)
+gone = me.vertices[3]
+bpy.context.object.data = bpy.data.meshes.new("other")
+bpy.data.meshes.remove(me)
+try:
+    gone.co
+    lost = "nothing"
+except ReferenceError as e:
+    lost = str(e)
+bm.verts.ensure_lookup_table()
+a, b = bm.verts[0].co, bm.verts[60].co
+rare = max(abs(x) for x in a.lerp(b, 0.5) * 2 - a - b) < 1e-6
+result = [rare, many, grown, max(abs(a - b) for a, b in zip(alone, whole)) < 1e-6, lost]`);
+    expect(r).toEqual([true, [2601, 2500, 2600], [[1, 2, 3], [0, 1, 52, 51]], true, 'StructRNA of type MeshVertex has been removed']);
   });
 });

@@ -4,6 +4,8 @@ A value read from a bpy property (obj.location, vert.co) is bound to it: changin
 """
 import math
 from array import array
+from itertools import permutations
+from operator import add, sub
 
 __all__ = ["Vector", "Matrix", "Euler", "Quaternion", "Color"]
 
@@ -130,6 +132,54 @@ class _Bound:
             owner(self)
 
 
+def _vec(vals):
+    v = Vector.__new__(Vector)
+    v._v = array("f", vals)
+    v._owner = None
+    return v
+
+
+def _component(i):
+    """x, y, z or w: where a vector has none, __getattr__ says so"""
+
+    def get(self):
+        try:
+            return self._v[i]
+        except IndexError:
+            raise AttributeError from None
+
+    def set(self, value):
+        if i >= len(self._v):
+            raise AttributeError(f"Vector.{'xyzw'[i]} = x: unavailable on {len(self._v)}d vector")
+        self._v[i] = value
+        owner = self._owner
+        if owner is not None:
+            owner(self)
+
+    return property(get, set)
+
+
+def _components(ks):
+    """Several components that can be set, each named once: v.xy = v.yx"""
+
+    def get(self):
+        if max(ks) >= len(self._v):
+            raise AttributeError("Vector swizzle: specified axis not present")
+        return Vector._new([self._v[k] for k in ks])
+
+    def set(self, value):
+        vals = [float(value)] * len(ks) if isinstance(value, (int, float)) else _seq(value)
+        if max(ks) >= len(self._v):
+            raise AttributeError("Vector swizzle: specified axis not present")
+        if len(vals) != len(ks):
+            raise AttributeError("Vector swizzle: size does not match swizzle")
+        for k, x in zip(ks, vals):
+            self._v[k] = x
+        self._write()
+
+    return property(get, set)
+
+
 class Vector(_Bound):
     __slots__ = ("_v", "_owner")
 
@@ -138,16 +188,15 @@ class Vector(_Bound):
         if not 2 <= len(vals) <= 4 and len(vals) != 0:
             if len(vals) > 4:
                 pass
-        object.__setattr__(self, "_v", array("f", vals))
-        object.__setattr__(self, "_owner", None)
+        self._v = array("f", vals)
+        self._owner = None
 
     @classmethod
     def _new(cls, vals, owner=None):
         v = cls.__new__(cls)
-        object.__setattr__(v, "_v", array("f", vals))
-        object.__setattr__(v, "_owner", owner)
+        v._v = array("f", vals)
+        v._owner = owner
         return v
-
 
     def __len__(self):
         return len(self._v)
@@ -175,34 +224,19 @@ class Vector(_Bound):
             self._v[i] = float(value)
         self._write()
 
-    def __getattr__(self, name):
-        idx = "xyzw"
-        if name and all(c in idx for c in name):
-            ks = [idx.index(c) for c in name]
-            if any(k >= len(self._v) for k in ks):
-                raise AttributeError(f"Vector.{name}: invalid for a vector of size {len(self._v)}")
-            if len(ks) == 1:
-                return self._v[ks[0]]
-            return Vector._new([self._v[k] for k in ks])
-        raise AttributeError(f"'Vector' object has no attribute '{name}'")
+    x = _component(0)
+    y = _component(1)
+    z = _component(2)
+    w = _component(3)
 
-    def __setattr__(self, name, value):
-        idx = "xyzw"
-        if name and all(c in idx for c in name):
-            ks = [idx.index(c) for c in name]
-            if any(k >= len(self._v) for k in ks):
-                raise AttributeError(f"Vector.{name}: invalid for a vector of size {len(self._v)}")
-            if len(ks) == 1:
-                self._v[ks[0]] = float(value)
-            else:
-                vals = _seq(value)
-                if len(vals) != len(ks):
-                    raise AttributeError(f"Vector.{name} = value: size mismatch")
-                for k, x in zip(ks, vals):
-                    self._v[k] = x
-            self._write()
-            return
-        raise AttributeError(f"'Vector' object attribute '{name}' is read-only")
+    def __getattr__(self, name):
+        """What is no name of the class: several components (xy, zyx)"""
+        ks = ["xyzw".find(c) for c in name]
+        if not name or min(ks) < 0:
+            raise AttributeError(f"'Vector' object has no attribute '{name}'")
+        if max(ks) >= len(self._v):
+            raise AttributeError(f"Vector.{name}: unavailable on {len(self._v)}d vector" if len(ks) == 1 else "Vector swizzle: specified axis not present")
+        return Vector._new([self._v[k] for k in ks])
 
     def __repr__(self):
         return "Vector((" + ", ".join(f"{x:.4f}" for x in self._v) + "))"
@@ -214,7 +248,7 @@ class Vector(_Bound):
 
     def _other(self, o, op):
         if isinstance(o, Vector):
-            vals = o._v.tolist()
+            vals = o._v
         elif isinstance(o, (tuple, list)):
             vals = _seq(o)
         else:
@@ -225,9 +259,7 @@ class Vector(_Bound):
 
     def __add__(self, o):
         vals = self._other(o, "+")
-        if vals is None:
-            return NotImplemented
-        return Vector._new([a + b for a, b in zip(self._v, vals)])
+        return NotImplemented if vals is None else _vec(map(add, self._v, vals))
 
     def __radd__(self, o):
         return self.__add__(o)
@@ -236,7 +268,7 @@ class Vector(_Bound):
         vals = self._other(o, "-")
         if vals is None:
             return NotImplemented
-        return Vector._new([a - b for a, b in zip(self._v, vals)])
+        return _vec(map(sub, self._v, vals))
 
     def __rsub__(self, o):
         vals = self._other(o, "-")
@@ -247,7 +279,7 @@ class Vector(_Bound):
     def __mul__(self, o):
         if isinstance(o, (int, float)):
             o = _f32(o)
-            return Vector._new([a * o for a in self._v])
+            return _vec([a * o for a in self._v])
         vals = self._other(o, "*")
         if vals is None:
             return NotImplemented
@@ -403,6 +435,11 @@ class Vector(_Bound):
 
     def freeze(self):
         return self
+
+
+for _n in (2, 3, 4):
+    for _ks in permutations(range(4), _n):
+        setattr(Vector, "".join("xyzw"[_k] for _k in _ks), _components(_ks))
 
 
 class Euler(_Bound):

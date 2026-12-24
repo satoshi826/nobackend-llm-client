@@ -173,6 +173,8 @@ export const bmeshStructs = {
         if (seq === 'verts') return made(o.newVert(a[1] === undefined || a[1] === null ? [0, 0, 0] : vec3(a[1], 'verts.new(co)')));
         const vs = Array.isArray(a[1]) ? a[1] : [];
         if (!vs.every((v): v is BMVert => v instanceof BMVert)) throw new BpyError('TypeError', `${seq}.new(verts): expected a sequence of BMVert`);
+        const stranger = vs.findIndex((v) => v.bm !== o);
+        if (stranger >= 0) throw new BpyError('ValueError', `${seq}.new(...): ${stranger} (BMVert) is from another mesh`);
         // A script's new face has no normal until the normals are updated
         if (seq === 'faces') return made(Object.assign(o.newFace(vs), { normal: [0, 0, 0] }));
         const [v, w] = vs;

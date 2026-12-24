@@ -1,6 +1,6 @@
 """bpy.types: the classes of the data this bpy supports, for isinstance checks"""
 from _bpy_rt import (  # noqa: F401
-    Action, Armature, Bone, Camera, Collection, Curve, EditBone, ID, Image, Key, Light, Material, Mesh, MeshPolygon,
+    Action, Armature, Bone, Camera, Collection, Curve, EditBone, ID, Image, Key, Light, Material, Mesh,
     MeshUVLoopLayer, NodeTree, Object, Pose, PoseBone, Scene, ShaderNode, ShapeKey, Spline, VertexGroup, ViewLayer, World, bpy_prop_collection, bpy_struct, call as _call, unsupported as _unsupported,
 )
 
@@ -12,4 +12,8 @@ def __getattr__(name):
         raise _unsupported(f"bpy.types.{name}", "Scripts here run once: write the steps directly instead of registering classes.")
     if name.startswith("__"):
         raise AttributeError(name)
+    if name.startswith("Mesh"):
+        import _bpy_elements
+        if hasattr(_bpy_elements, name):
+            return getattr(_bpy_elements, name)
     _call("missing_type", name)

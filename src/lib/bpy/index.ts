@@ -3,8 +3,10 @@
 import { Session } from './api';
 import { isManifoldLib, setManifold, type ManifoldLib } from './mod-boolean';
 import { setZlib, type ZlibHost } from './png';
+import type { SharedArray } from './quick';
 import { setFont } from './text';
 import rt from './python/_bpy_rt.py?raw';
+import elements from './python/_bpy_elements.py?raw';
 import mathutils from './python/mathutils/__init__.py?raw';
 import mathutilsVector from './python/mathutils/_vector.py?raw';
 import mathutilsEuler from './python/mathutils/_euler.py?raw';
@@ -43,6 +45,7 @@ export const BPY_PATH = '/lib/bpy';
 
 const FILES: [string, string][] = [
   ['_bpy_rt.py', rt],
+  ['_bpy_elements.py', elements],
   ['mathutils/__init__.py', mathutils],
   ['mathutils/_vector.py', mathutilsVector],
   ['mathutils/_euler.py', mathutilsEuler],
@@ -86,7 +89,11 @@ export function installBpy(py: PyodideLike, { manifold, font }: BpyParts): Sessi
   setFont(font);
   setZlib(py);
   const session = new Session();
-  py.registerJsModule('_bpy_core', { call: (name: string, payload: string) => session.call(name, payload), take_files: () => session.takeFiles() });
+  py.registerJsModule('_bpy_core', {
+    call: (name: string, payload: string) => session.call(name, payload),
+    quick: (floats: SharedArray<Float32Array>, ints: SharedArray<Int32Array>) => session.quick(floats, ints),
+    take_files: () => session.takeFiles()
+  });
   for (const dir of ['bpy', 'bmesh', 'mathutils', 'bpy_extras']) py.FS.mkdirTree(`${BPY_PATH}/${dir}`);
   for (const [path, text] of FILES) py.FS.writeFile(`${BPY_PATH}/${path}`, text);
   return session;

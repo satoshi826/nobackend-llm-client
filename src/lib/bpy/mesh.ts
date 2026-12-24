@@ -2,7 +2,7 @@
 // attributes the survey's scripts touch (sharp_face, material_index) and UV maps on the corners
 import { domainSize, fitted, isOwn, SIZES, type Attribute } from './attributes';
 import type { ColorAttribute } from './colors';
-import { add, at, cornerWeight, det3, f32, f32v, normalize, normalMatrix, newell, polygonCenter, polygonNormal, sub, transformDir, transformPoint, unit32, type Mat4, type Vec3 } from './math';
+import { add, at, cornerWeight, det3, f32, f32v, normalize, normalMatrix, newell, polygonCenter, polygonNormal, scale, sub, transformDir, transformPoint, unit32, type Mat4, type Vec3 } from './math';
 import { customNormals, shadedNormals } from './normals';
 import type { Material } from './scene';
 import type { ShapeKey } from './shapes';
@@ -195,12 +195,13 @@ export class MeshData {
   faceNormal(f: number): Vec3 {
     return polygonNormal(this.facePoints(f));
   }
-  /** The faces' normals that shading goes by: Newell's sum for every face, up for one without area */
+  /** The normal of a face that shading goes by: Newell's sum for every face, up for one without area */
+  private shadedNormal(f: number): Vec3 {
+    const n = unit32(newell(this.facePoints(f)));
+    return n.some(Boolean) ? n : [0, 0, 1];
+  }
   faceNormals(): Vec3[] {
-    return Array.from({ length: this.faceCount }, (_, f): Vec3 => {
-      const n = unit32(newell(this.facePoints(f)));
-      return n.some(Boolean) ? n : [0, 0, 1];
-    });
+    return Array.from({ length: this.faceCount }, (_, f) => this.shadedNormal(f));
   }
   faceCenter(f: number): Vec3 {
     return polygonCenter(this.facePoints(f));
@@ -230,6 +231,19 @@ export class MeshData {
     }
     // A vertex with no face takes its position's direction, as Blender does
     return sum.map((s, v) => normalize(s ?? this.vert(v)));
+  }
+
+  /** The corners at each vertex, two numbers for each: a face and which of its corners */
+  vertexCorners(): number[][] {
+    const found: number[][] = Array.from({ length: this.vertCount }, () => []);
+    for (let f = 0; f < this.faceCount; f++) this.faceVerts(f).forEach((v, i) => found[v]?.push(f, i));
+    return found;
+  }
+  /** One of vertexNormals, by the corners at the vertex, in a mesh without custom normals */
+  vertexNormal(v: number, corners: number[] = []): Vec3 {
+    let sum: Vec3 = [0, 0, 0];
+    for (let k = 0; k < corners.length; k += 2) sum = add(sum, scale(this.shadedNormal(at(corners, k)), this.cornerWeight(at(corners, k), at(corners, k + 1))));
+    return normalize(corners.length ? sum : this.vert(v));
   }
 
   /** The normal of each corner: the custom ones, or those of the shading */

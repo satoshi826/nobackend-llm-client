@@ -26,7 +26,7 @@ class Methods:
     def _resize(self, size):
         if self._owner is not None:
             raise TypeError("Vector.resize(): cannot resize wrapped data - only Python vectors")
-        object.__setattr__(self, "_v", array("f", (self._v.tolist() + [0.0] * size)[:size]))
+        self._v = array("f", (self._v.tolist() + [0.0] * size)[:size])
 
     resize = _resize
 

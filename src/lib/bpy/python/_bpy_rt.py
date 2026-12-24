@@ -65,13 +65,7 @@ def _object(v):
 
 
 def _struct(h, t, i, j, r):
-    key = (h, t, i, j)
-    s = _cache.get(key)
-    if s is None:
-        cls = TYPES.get(t, bpy_struct)
-        s = _cache[key] = cls.__new__(cls)
-        object.__setattr__(s, "_r", r)
-    return s
+    return TYPES.get(t, bpy_struct)._of(h, t, i, j, r)
 
 
 def _math(v):
@@ -174,17 +168,44 @@ class bpy_struct:
     _methods = ()
     _method_props = ()
 
+    @classmethod
+    def _of(cls, h, t, i, j, r):
+        """The one a reference names: the same object each time"""
+        key = (h, t, i, j)
+        s = _cache.get(key)
+        if s is None:
+            s = _cache[key] = cls.__new__(cls)
+            object.__setattr__(s, "_r", r)
+        return s
+
     def __getattr__(self, name):
         if name.startswith("__"):
             raise AttributeError(name)
         cls = type(self)
         if name in cls._colls:
-            return COLLS.get((self._r["t"], name), bpy_prop_collection)(self._r, name)
+            return self._coll(name)
         if name in cls._methods:
             return _Method(self._r, name)
         if name in cls._method_props:
             return call("call", self._r, name, [], {})
         return call("get", self._r, name)
+
+    def _coll(self, name):
+        t = self._r["t"]
+        if t in _WITH_ELEMENTS:
+            import _bpy_elements  # noqa: F401
+        kind = COLLS.get((t, name), bpy_prop_collection)
+        # From now on the class has it as a property: this object stays the one of its reference, and so may its collection
+        made = {}
+
+        def get(s):
+            c = made.get(id(s))
+            if c is None:
+                c = made[id(s)] = kind(s._r, name)
+            return c
+
+        setattr(type(self), name, property(get))
+        return get(self)
 
     def __setattr__(self, name, value):
         if name in type(self)._colls:
@@ -483,11 +504,6 @@ class ShapeKey(bpy_struct):
     _methods = ("keyframe_insert", "keyframe_delete")
 
 
-class MeshVertex(bpy_struct):
-    __slots__ = ()
-    _colls = ("groups",)
-
-
 class Material(ID):
     __slots__ = ()
 
@@ -563,22 +579,6 @@ class MeshUVLoopLayer(bpy_struct):
 class MeshSkinVertexLayer(bpy_struct):
     __slots__ = ()
     _colls = ("data",)
-
-
-class MeshPolygon(bpy_struct):
-    __slots__ = ()
-
-    @property
-    def edge_keys(self):
-        return [tuple(k) for k in call("get", self._r, "edge_keys")]
-
-
-class MeshEdge(bpy_struct):
-    __slots__ = ()
-
-    @property
-    def key(self):
-        return tuple(call("get", self._r, "key"))
 
 
 def _floats(kw):
@@ -809,7 +809,6 @@ TYPES = {
     "VertexGroup": VertexGroup,
     "Key": Key,
     "ShapeKey": ShapeKey,
-    "MeshVertex": MeshVertex,
     "Action": Action,
     "ActionLayer": ActionLayer,
     "ActionKeyframeStrip": ActionKeyframeStrip,
@@ -834,9 +833,9 @@ TYPES = {
     "ColorRamp": ColorRamp,
     "MeshUVLoopLayer": MeshUVLoopLayer,
     "MeshSkinVertexLayer": MeshSkinVertexLayer,
-    "MeshPolygon": MeshPolygon,
-    "MeshEdge": MeshEdge,
 }
+# What has lists of elements: the first one brings in their classes (_bpy_elements.py)
+_WITH_ELEMENTS = ("Mesh", "MeshUVLoopLayer", "ColorAttribute", "ShapeKey")
 COLLS = {("ViewLayer", "objects"): _LayerObjects, ("Mesh", "color_attributes"): _ColorAttributes, ("Mesh", "attributes"): _Attributes, ("BlendData", "images"): _Images, ("ActionChannelbag", "fcurves"): _FCurves, ("Object", "vertex_groups"): _WithActive, ("Armature", "bones"): _WithActive, ("Armature", "edit_bones"): _WithActive}
 KINDS = {"Object": "objects", "Mesh": "meshes", "Curve": "curves", "Armature": "armatures", "Action": "actions", "Image": "images", "Material": "materials", "Camera": "cameras", "Light": "lights", "World": "worlds", "Texture": "textures", "NodeGroup": "node_groups", "Collection": "collections", "Scene": "scenes"}
 

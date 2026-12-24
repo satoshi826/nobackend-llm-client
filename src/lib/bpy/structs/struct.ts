@@ -38,6 +38,8 @@ export class Place {
 export interface Prop<T> {
   get(o: T, p: Place): unknown;
   set?(o: T, v: unknown, p: Place): void;
+  /** Setting it moves a vertex of a mesh and changes nothing else */
+  moves?: boolean;
 }
 export type Props<T> = Record<string, Prop<T>>;
 /** The functions of a type T are given what its references name, so a table of all types can hold them */

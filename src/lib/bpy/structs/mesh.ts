@@ -8,7 +8,7 @@ import { giveNormals } from '../normals';
 import { missing } from '../rna';
 import { BpyError, copyInto, cut, Material, numbered, unsupported, type Mesh } from '../scene';
 import type { ShapeKey } from '../shapes';
-import { ASSIGN, bool, decimal, enumOf, floats, int, mathValue, matrix, num, pyType, refOf, str, vec3 } from '../values';
+import { ASSIGN, bool, decimal, enumOf, floats, int, mathValue, matrix, num, pyType, refOf, sequence, str, vec3 } from '../values';
 import { deleteKeys, insertKeys } from './animation';
 import { attributeList, attributeName, colorAttributes, removeUv } from './attribute';
 import { materials } from './material';
@@ -122,7 +122,7 @@ function indices(v: unknown, fn: string): number[] {
 
 const edgeVerts = (o: Mesh, p: Place): number[] => [at(o.data.edges, p.i * 2), at(o.data.edges, p.i * 2 + 1)];
 
-const vertexNormal: Prop<Mesh> = { get: (o, p) => mathValue('Vector', (p.s.workedOut(o.data, 'vertexNormals')[p.i] ?? [0, 0, 0]).map(f32)) };
+const vertexNormal: Prop<Mesh> = { get: (o, p) => mathValue('Vector', (p.s.vertexNormal(o.data, p.i) ?? [0, 0, 0]).map(f32)) };
 const cornerNormal: Prop<Mesh> = { get: (o, p) => mathValue('Vector', (p.s.workedOut(o.data, 'cornerNormals')[p.i] ?? [0, 0, 0]).map(f32)) };
 /** A face's normal, up for one without area */
 const normalOf = (me: MeshData, f: number): Vec3 => {
@@ -439,7 +439,7 @@ export const meshStructs = {
 
   MeshVertex: {
     props: {
-      co: { get: (o, p) => p.bound('Vector', o.data.vert(p.i)), set: (o, v, p) => o.data.setVert(p.i, vec3(v, ASSIGN)) },
+      co: { get: (o, p) => p.bound('Vector', o.data.vert(p.i)), set: (o, v, p) => o.data.setVert(p.i, vec3(v, ASSIGN)), moves: true },
       index,
       normal: vertexNormal,
       select: selected('vert'),
@@ -501,7 +501,10 @@ export const meshStructs = {
   MeshEdge: {
     props: {
       index,
-      vertices: { get: (o, p) => mathValue('Array', edgeVerts(o, p)) },
+      vertices: {
+        get: (o, p) => p.bound('Array', edgeVerts(o, p)),
+        set: (o, v, p) => sequence(v, 2, p.what).forEach((x, k) => (o.data.edges[p.i * 2 + k] = int(x, p.what)))
+      },
       key: { get: (o, p) => edgeVerts(o, p).sort((a, b) => a - b) },
       use_edge_sharp: {
         get: (o, p) => !!o.data.sharpEdge[p.i],
@@ -515,7 +518,7 @@ export const meshStructs = {
     props: {
       index,
       vertices: {
-        get: (o, p) => mathValue('Array', o.data.faceVerts(p.i)),
+        get: (o, p) => p.bound('Array', o.data.faceVerts(p.i)),
         set: (o, v, p) => {
           const start = at(o.data.loopStart, p.i);
           if (Array.isArray(v)) v.forEach((x, k) => (o.data.loopVert[start + k] = int(x, 'vertices')));

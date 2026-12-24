@@ -9,6 +9,7 @@ import { at } from './math';
 import { edgeKey, type MeshData } from './mesh';
 import { runBmeshOp, runOperator } from './operators/index';
 import { triangulate } from './polyfill';
+import { Quick, type SharedArray } from './quick';
 import { isBlenderType, isFloat, missing, missingOp } from './rna';
 import { sceneSummary } from './roundtrip';
 import { Armature, BpyError, ID, ID_TYPES, isIdKind, Obj, unsupported, type Blend } from './scene';
@@ -19,12 +20,14 @@ import { TriTree } from './tri-tree';
 import { ASSIGN, decimal, isRecord, pointer, refOf, str, type Ref } from './values';
 
 /** Methods scripts look at the result with, which change nothing a file holds */
-const READS = new Set(['evaluated_get', 'Object.to_mesh', 'to_mesh_clear', 'ray_cast', 'free', 'select_get', 'hide_get', 'visible_get', 'calc_loop_triangles', 'calc_volume', 'calc_area', 'calc_length', 'calc_center_median', 'calc_center_median_weighted', 'calc_center_bounds', 'calc_face_angle', 'calc_face_angle_signed', 'calc_edge_angle', 'calc_shell_factor', 'calc_perimeter', 'layer_names', 'layer_get', 'weights', 'skin_get', 'calc_angle', 'link_faces', 'link_edges', 'link_loops', 'edges', 'other_vert', 'evaluate', 'range']);
+const READS = new Set(['evaluated_get', 'Object.to_mesh', 'to_mesh_clear', 'ray_cast', 'select_get', 'hide_get', 'visible_get', 'calc_loop_triangles', 'evaluate', 'range']);
 
 const WORKED_OUT = {
   faceNormals: (me: MeshData): number[][] => me.faceNormals(),
   vertexNormals: (me: MeshData): number[][] => me.vertexNormals(),
   cornerNormals: (me: MeshData): number[][] => me.cornerNormals(),
+  /** The corners at each vertex: a face and which of its corners, two numbers for each */
+  vertexCorners: (me: MeshData): number[][] => me.vertexCorners(),
   /** The triangles the faces are drawn as: the face, then three corners of the mesh */
   triangles: (me: MeshData): number[][] =>
     Array.from({ length: me.faceCount }, (_, f) => {
@@ -111,6 +114,11 @@ export class Session {
     return files;
   }
 
+  /** The short way in, for what is done element by element: the arrays it shares with Python are given anew with its runtime */
+  quick(floats: SharedArray<Float32Array>, ints: SharedArray<Int32Array>): Quick {
+    return new Quick(this, floats, ints);
+  }
+
   private dispatch(name: string, [a0, a1, a2, a3]: unknown[]): unknown {
     switch (name) {
       case 'get':
@@ -163,27 +171,27 @@ export class Session {
     }
   }
 
-  private get(ref: Ref, name: string): unknown {
+  get(ref: Ref, name: string): unknown {
     const target = this.resolve(ref);
     const prop = this.struct(ref).props?.[name];
     if (!prop) throw this.missing(ref, target, name);
     const v = prop.get(target, this.place(ref, target, name));
     return typeof v === 'number' && isFloat(ref.t, name) ? decimal(v) : v;
   }
-  private set(ref: Ref, name: string, v: unknown, float: boolean): void {
+  set(ref: Ref, name: string, v: unknown, float: boolean): void {
     const target = this.resolve(ref);
     const prop = this.struct(ref).props?.[name];
     if (!prop) throw this.missing(ref, target, name);
     if (!prop.set) throw new BpyError('AttributeError', `bpy_struct: attribute "${name}" from "${this.type(ref, target)}" is read-only`);
     prop.set(target, this.arg(v), Object.assign(this.place(ref, target, name), { float, raw: v }));
-    this.touch();
+    if (!ofBmesh(target)) this.touch(prop.moves === true);
   }
-  private method(ref: Ref, name: string, args: unknown[], kw: Record<string, unknown>): unknown {
+  method(ref: Ref, name: string, args: unknown[], kw: Record<string, unknown>): unknown {
     const target = this.resolve(ref);
     const run = this.struct(ref).methods?.[name];
     if (!run) throw this.missing(ref, target, name);
     const out = run(target, args.map((a) => this.arg(a)), Object.fromEntries(Object.entries(kw).map(([k, v]) => [k, this.arg(v)])), Object.assign(this.place(ref, target, name), { raw: args[0] ?? Object.values(kw)[0] }));
-    if (!READS.has(name) && !READS.has(`${ref.t}.${name}`)) this.touch();
+    if (ofBmesh(target) ? name === 'to_mesh' : !READS.has(name) && !READS.has(`${ref.t}.${name}`)) this.touch();
     return out;
   }
   /** The error for a name the type has not here, which may have others */
@@ -255,7 +263,7 @@ export class Session {
   private owner(ref: Ref): object | null {
     return ref.t === 'BlendData' ? null : this.resolve(ref);
   }
-  private list(ref: Ref, name: string): List {
+  list(ref: Ref, name: string): List {
     const make = this.struct(ref).lists?.[name];
     const target = this.owner(ref);
     const list = make?.(target, this.place(ref, target, name));
@@ -281,6 +289,11 @@ export class Session {
     }
     return kept.list;
   }
+  /** A vertex's normal: worked out alone in a mesh whose vertices are moved between the readings */
+  vertexNormal(me: MeshData, v: number): number[] | undefined {
+    const corners = this.worked.get('vertexCorners');
+    return corners?.of === me && !me.hasCustomNormals ? me.vertexNormal(v, corners.list[v]) : this.workedOut(me, 'vertexNormals')[v];
+  }
   /** The mesh an object shows, as triangles to cast rays at: kept in the same way */
   private rays: { of: Obj; tree: TriTree | undefined } | undefined;
   raysAt(o: Obj, mesh: () => MeshData | undefined): TriTree | undefined {
@@ -290,11 +303,14 @@ export class Session {
     }
     return this.rays.tree;
   }
-  /** The data may have changed: the file is not saved, and what was worked out from it no longer holds */
-  touch(): void {
+  /** The data may have changed: the file is not saved, and what was worked out from it no longer holds. moves: only the places of vertices */
+  touch(moves = false): void {
     this.dirty = true;
     this.exported = [];
+    const corners = this.worked.get('vertexCorners');
+    const read = corners ?? this.worked.get('vertexNormals');
     this.worked.clear();
+    if (moves && read) this.worked.set('vertexCorners', corners ?? { of: read.of, list: read.of.vertexCorners() });
     this.rays = undefined;
   }
 
@@ -354,6 +370,9 @@ export class Session {
     this.blend.viewLayer.active = o;
   }
 }
+
+/** What is edited in a bmesh changes no mesh until it is written to one */
+const ofBmesh = (o: object): boolean => o instanceof BMVert || o instanceof BMFace || o instanceof BMEdge || o instanceof BMesh;
 
 /** By name, else by identifier (a node socket's) */
 function find(list: List, key: string): number {

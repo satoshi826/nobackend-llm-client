@@ -1,7 +1,8 @@
 """bmesh.types: the layers of a bmesh, bm.verts.layers and so on, and what an element has in them"""
 from operator import index
 
-from _bpy_rt import TYPES, _struct, bpy_struct, call, unsupported
+from _bpy_elements import _Element, _Quick
+from _bpy_rt import TYPES, call, unsupported
 from mathutils import Vector
 
 from .types import BMEdge, BMFace, BMLoop, BMVert
@@ -10,8 +11,9 @@ from .types import BMEdge, BMFace, BMLoop, BMVert
 def _kind(elem, layer):
     if not isinstance(layer, BMLayerItem):
         raise AttributeError("BMElem[key]: invalid key, must be a BMLayerItem")
-    if _ELEMENTS[layer._seq] != elem._r["t"]:
-        raise ValueError(f"Layer/Element type mismatch, expected ({elem._r['t']}) got layer type ({_ELEMENTS[layer._seq]})")
+    t = type(elem).__name__
+    if _ELEMENTS[layer._seq] != t:
+        raise ValueError(f"Layer/Element type mismatch, expected ({t}) got layer type ({_ELEMENTS[layer._seq]})")
     return layer._kind
 
 
@@ -19,8 +21,7 @@ def read(elem, layer):
     """elem[layer]"""
     kind = _kind(elem, layer)
     if kind == "uv":
-        ref = {"h": elem._r["h"], "t": "BMLoopUV", "i": elem._r["i"], "j": layer._i}
-        return _struct(ref["h"], ref["t"], ref["i"], ref["j"], ref)
+        return BMLoopUV._at_place((*elem._at, layer._i))
     if kind == "deform":
         return BMDeformVert(elem)
     if kind == "skin":
@@ -40,8 +41,9 @@ def write(elem, layer, value):
         call("call", elem._r, "layer_set", [kind, layer.name, _VALUES[kind](value)], {})
 
 
-class BMLoopUV(bpy_struct):
+class BMLoopUV(_Element):
     __slots__ = ()
+    uv = _Quick("vector", sets=True)
 
     def _assign(self, value):
         if not isinstance(value, BMLoopUV):

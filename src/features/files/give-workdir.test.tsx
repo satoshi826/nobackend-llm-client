@@ -29,7 +29,8 @@ const live = (id: string) => conversations.value.find((c) => c.id === id)!;
 
 const box = document.createElement('div');
 document.body.append(box);
-const settle = () => act(async () => new Promise((r) => setTimeout(r, 20)));
+/** Until what a press started has come to what is expected, however busy the machine */
+const until = (expected: () => void) => act(() => vi.waitFor(expected));
 
 class NoObserver {
   observe() {}
@@ -142,8 +143,7 @@ describe('the folder chooser', () => {
     expect(rows()).toEqual(['新しいフォルダ', 'archive/deep']);
     // A folder picked is the chat's, and the chooser closes
     await act(() => [...dialog()!.querySelectorAll<HTMLButtonElement>('li button')][1]!.click());
-    await settle();
-    expect(onClose).toHaveBeenCalled();
+    await until(() => expect(onClose).toHaveBeenCalled());
     expect(shownWorkDir(live('c'))).toEqual({ kind: 'folder', path: 'archive/deep/' });
   });
 
@@ -158,14 +158,12 @@ describe('the folder chooser', () => {
     const name = dialog()!.querySelector<HTMLInputElement>('form input')!;
     expect(name.value).toBe('notes');
     await act(() => name.form!.requestSubmit());
-    await settle();
-    expect(toast.value?.text).toBe('「notes/」はもうあります');
+    await until(() => expect(toast.value?.text).toBe('「notes/」はもうあります'));
     expect(onClose).not.toHaveBeenCalled();
     expect(live('c').workDirId).toBeUndefined();
     await type(name, 'travel');
     await act(() => name.form!.requestSubmit());
-    await settle();
-    expect(onClose).toHaveBeenCalled();
+    await until(() => expect(onClose).toHaveBeenCalled());
     expect(shownWorkDir(live('c'))).toEqual({ kind: 'folder', path: 'travel/' });
   });
 });

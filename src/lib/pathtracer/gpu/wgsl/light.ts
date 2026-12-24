@@ -149,7 +149,7 @@ fn acrossBalls(direction: vec3f, pick: f32, u1: f32, u2: f32) -> vec4f {
     let across = off - direction * dot(off, direction);
     count += u32(i == picked || dot(across, across) <= ${f32('balls.y + i', BALL.radius)} * ${f32('balls.y + i', BALL.radius)});
   }
-  return vec4f(on - direction * (${f32('', HEADER.epsilon)} * 1.0e5 + ball.w), PI * area / f32(count));
+  return vec4f(on - direction * (${f32('', HEADER.extent)} + ball.w), PI * area / f32(count));
 }
 
 // The way from a point to the eye, joined there: to the camera's centre, or with a lens to a point of it (drawn at
@@ -249,7 +249,7 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
   // are covered an emitting triangle (a rectangle of light is two)
   let lightCount = tableWord(${HEADER.lightCount}u);
   let lights = tableWord(${HEADER.lights}u) >> 2u;
-  let extent = ${f32('', HEADER.epsilon)} * 1.0e5;
+  let extent = ${f32('', HEADER.extent)};
   let triangleShare = ${f32('', HEADER.totalPower)} * (1.0 - ${f32('', HEADER.skyChance)});
   let trianglePower = select(0.0, PI * triangleShare, lightCount > 0u && ${has(FEATURE_CAUSTIC_LAMPS)});
   var pointPower = 0.0;
@@ -344,7 +344,7 @@ fn light(@builtin(global_invocation_id) id: vec3u) {
     var sides = 1u;
     if (${has(FEATURE_SIDES)}) { sides = ${u32('material', MATERIAL.emittingSides)}; }
     if ((sides & select(2u, 1u, cosine > 0.0)) == 0u) { return; }
-    origin = on + n * (sign(cosine) * ${f32('', HEADER.epsilon)});
+    origin = on;
     beta = radiance * (abs(cosine) * aimed.solid * triangleShare / luminance(${vec3f('lb', EMITTER.emission)}) * (total / trianglePower));
   }
   if (!(max(beta.x, max(beta.y, beta.z)) > 0.0)) { return; }

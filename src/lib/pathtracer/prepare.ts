@@ -588,7 +588,7 @@ function writeTables(scene: Scene, geometry: Geometry, emitters: Emitter[], sky:
   const skyPower = sky ? (luminance(scene.environment) * sky.picked * Math.PI * extent * extent) / 4 : 0;
   const skyChance = skyPower > 0 ? skyPower / (skyPower + totalPower) : 0;
   put(words, 0, HEADER, { ...where, lightCount: emitters.length, punctualCount: punctual.length, areaCount: rectangles.length });
-  put(floats, 0, HEADER, { totalPower: totalPower + skyPower, epsilon: extent * 1e-5, skyChance, environment: scene.environment });
+  put(floats, 0, HEADER, { totalPower: totalPower + skyPower, extent, skyChance, environment: scene.environment });
 
   geometry.instances.forEach((instance, i) => {
     const b = where.instances + i * INSTANCE_WORDS;
@@ -718,6 +718,21 @@ function texturePixels(textures: Texture[]): TexturePixels {
 
 // ---- Reading the tables back
 
+/**
+ * A ray that starts this near a triangle's plane, as a share of how far the start is from the origin along the axis
+ * it is furthest on, starts on that plane as far as the numbers tell, 32 times what a float keeps of a position: it
+ * leaves the surface the triangle is of, and does not meet it. Beside the triangle a ray starts on, left out by its
+ * number, these are the others of the same flat surface, which the start may lie behind by a rounding. No hit is
+ * left out for being near, so a gap however thin between two surfaces stays a gap in a scene of any size.
+ */
+export const ON_PLANE = 2e-6;
+/**
+ * A hit is held against its triangle's plane (ON_PLANE) only when it is nearer than this many times that distance: a
+ * ray that starts on a plane and meets it further off lies flatter in it than one in a thousand million does, and
+ * the test for every other hit cost 4% of a render.
+ */
+export const ON_PLANE_NEAR = 1024;
+
 /** The tables as the CPU reads them */
 export interface Tables {
   floats: Float32Array;
@@ -742,8 +757,8 @@ export interface Tables {
   areaCount: number;
   /** The emitting triangles' luminance × area, summed, and the sky's power: a triangle is picked by its share of it */
   totalPower: number;
-  /** Hits nearer than this to a ray's start are not hits */
-  epsilon: number;
+  /** The scene's size: the length of its box from corner to corner */
+  extent: number;
   environment: Vec3;
 }
 
@@ -766,7 +781,7 @@ export function readTables(tables: ArrayBuffer): Tables {
     punctualCount: at(words, HEADER.punctualCount),
     areaCount: at(words, HEADER.areaCount),
     totalPower: at(floats, HEADER.totalPower),
-    epsilon: at(floats, HEADER.epsilon),
+    extent: at(floats, HEADER.extent),
     environment: [at(floats, HEADER.environment), at(floats, HEADER.environment + 1), at(floats, HEADER.environment + 2)]
   };
 }

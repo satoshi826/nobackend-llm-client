@@ -70,14 +70,16 @@ function intlZone(name: string | undefined): Zone | undefined {
   };
 }
 
+export const UTC = fixedZone(0, 'UTC');
+
 /** The zone TZ names: UTC, an IANA name, POSIX's NAME[±H[:MM]] (east of UTC is minus there); else the runtime's */
 function zoneOf(tz: string | undefined, utc: boolean): Zone {
-  if (utc) return fixedZone(0, 'UTC');
-  if (tz === undefined || tz === '') return intlZone(undefined) ?? fixedZone(0, 'UTC');
+  if (utc) return UTC;
+  if (tz === undefined || tz === '') return intlZone(undefined) ?? UTC;
   const iana = intlZone(tz.replace(/^:/, ''));
   if (iana) return iana;
   const m = /^([A-Za-z]{3,})(?:([+-]?)(\d{1,2})(?::(\d{2}))?)?/.exec(tz);
-  if (!m) return fixedZone(0, 'UTC');
+  if (!m) return UTC;
   const west = (Number(m[3] ?? 0) * 60 + Number(m[4] ?? 0)) * (m[2] === '-' ? -1 : 1);
   return fixedZone(-west, m[1] ?? 'UTC');
 }
@@ -97,7 +99,7 @@ interface Fields {
   ms: number;
 }
 
-const fieldsOf = (ms: number, zone: Zone): Fields => {
+export const fieldsOf = (ms: number, zone: Zone): Fields => {
   const t = new Date(ms + zone.offset(ms) * 60000);
   return { y: t.getUTCFullYear(), mo: t.getUTCMonth() + 1, d: t.getUTCDate(), h: t.getUTCHours(), mi: t.getUTCMinutes(), s: t.getUTCSeconds(), ms: t.getUTCMilliseconds() };
 };
@@ -249,7 +251,7 @@ const zoneText = (min: number, colons: number) => {
 };
 
 /** A moment in strftime's FORMAT, as GNU date prints it (the flags - _ 0 ^ # and a width; E and O are ignored) */
-function formatDate(format: string, ms: number, zone: Zone): string {
+export function formatDate(format: string, ms: number, zone: Zone): string {
   const f = fieldsOf(ms, zone);
   const off = zone.offset(ms);
   const wday = new Date(Date.UTC(f.y, f.mo - 1, f.d)).getUTCDay();

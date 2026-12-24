@@ -496,6 +496,32 @@ cat out.txt` },
   { line: `jq -r '.[] | .city' people.json | sort -u; jq -r 'map(.city) | unique | .[]' people.json; jq -c 'group_by(.age) | map(map(.name))' people.json`, files: JSONS },
   { line: `jq -c 'getpath(["server", "port"]), getpath(["nope", "x"])' config.json; jq -c '.server | to_entries | map(select(.key | test("o"))) | from_entries' config.json`, files: JSONS },
   { line: `jq -c '[.[] | {name, older: (.age > 28)}] | map(select(.older)) | length, (map(.name) | contains(["Ann"])), (["foobar"] | inside(["foobar", "x"])), ("foobar" | contains("bar"))' people.json`, files: JSONS },
+  // Changing JSON, and the paths that lead to its parts
+  { line: `jq '.server.port = 9090 | .users.cy = {admin: false}' config.json > t && mv t config.json && jq -c . config.json`, files: JSONS },
+  { line: `jq -c '(.[] | select(.name == "Ann") | .age) = 32, (.[] |= (.name |= ascii_upcase)), map(.tags += ["x"]), (.[0:2] |= map(.name))' people.json`, files: JSONS },
+  { line: `jq -c '.version += 1 | .version *= 2 | .version -= 1 | .version /= 5 | .version %= 2, (.empty //= "set" | .empty), (.new[1].x = 1 | .new), (.a.b |= (. // 0) + 1 | .a)' config.json`, files: JSONS },
+  { line: `jq -c '(.. | booleans) |= not, (.. | strings) |= ascii_upcase, (.server | .host, .port) = null, (.version = (1, 2) | .version)' config.json`, files: JSONS },
+  { line: `jq -c 'del(.users), del(.server | .host, .tls), del(.users[] | select(.admin)), del(.nope.x)' config.json; jq -c 'del(.[0, 2]), del(.[] | select(.age > 30)), del(.[1:]), del(.[-1].tags[0], .[0].name)' people.json`, files: JSONS },
+  { line: `jq -c '(.[] | select(.city == "Oslo")) |= empty, ((first(.[] | select(.age == 31)) | .name) |= "Z"), (. as [$a] | .[1] = $a | .[1].name = "Q" | map(.name))' people.json`, files: JSONS },
+  { line: `jq -c '[paths], [paths(type == "number")], [path(.users[] | select(.admin))], path(.a[1:3])' config.json; jq -r 'paths(scalars) as $p | "\\($p | join(".")): \\(getpath($p))"' config.json`, files: JSONS },
+  { line: `jq -c 'setpath(["a", 0]; 1) | .a, (delpaths([["server"], ["users", "ann"]]) | keys), pick(.server.port), (to_entries | length)' config.json; jq -c 'walk(if type == "object" then del(.tags) else . end)' people.json`, files: JSONS },
+  { line: `jq '.version.x = 1' config.json; echo $?; jq '.users[0] = 1' config.json; echo $?; jq -n '[1] | .[-3] = 1'; echo $?; jq -n '{a: 1} | (.a | tostring) = 2'; echo $?; jq -n '[1] | .[0:1] = 2'; echo $?`, files: JSONS, loose: ['stderr'], why: 'jq says the line of the input its error is at' },
+  // Functions, patterns and folds
+  { line: `jq -n -c 'def fac: if . <= 1 then 1 else . * (. - 1 | fac) end; def f(g; $n): [limit($n; .[] | g)]; ([range(6) | fac]), ([1, 2, 3] | f(. * 2; 2)), (def x: 1; def y: x; def x: 2; [x, y])'` },
+  { line: `jq -c '. as [$a, {name: $b, tags: [$t]}] | [$a.name, $b, $t]' people.json; jq -c '.[] as {$name, tags: [$first]} | {$name, $first}' people.json; jq -c 'to_entries[] as {key: $k, value: $v} | $k' config.json`, files: JSONS },
+  { line: `jq -c '[foreach .[].age as $a (0; . + $a)], [foreach .[] as {$age, $name} (0; . + $age; [$name, .])], [label $out | .[] | if .age < 30 then ., break $out else .name end]' people.json`, files: JSONS },
+  { line: `jq -n -c '[foreach (1, 2, 3) as $x ({}; .a["k\\($x)"] = $x)], reduce (1, 2) as $x ({}; . as $s | .n += $x | .s = $s), reduce (1, 2) as $x ({l: [3]}; reduce .l[] as $y (.; .l += [$x, $y])), ([{a: {b: 1}}, {a: {c: 2}}] | add, reduce .[] as $o ({}; . * $o))'` },
+  { line: `printf '%s' '{"n":1.0,"ids":[9007199254740993,9007199254740992,100000000000000000000],"f":[1.50,1e2,1.5E3,0.00001,1e-7,-0.0,1.10e-5]}' > n.json; jq -c '.n += 1' n.json; jq -c '.ids | unique, map(. == 9007199254740992), map(tostring), map(. + 0)' n.json; jq -c '.f | ., sort, map(. * 1), map(-.), join(" "), @csv, (.[0] = 1.0), first(.[] | select(. == 100)), ("2.50" | tonumber)' n.json` },
+  { line: `jq -n -c '[1 | while(. < 20; . * 2)], [1 | until(. > 20; . * 2)], [first(range(5; 9))], [limit(2; range(9))], [1 | recurse(if . < 3 then . + 1 else empty end)], isempty(empty), [nth(1; 5, 6, 7)]'` },
+  // Texts, dates and the rest
+  { line: `jq -n -c '"foo bar foo" | [match("foo"; "g").offset], capture("(?<a>[a-z]+) (?<b>[a-z]+)"), [scan("o+")], [splits(" +")], split(" +"; null), gsub("(?<l>[fb])"; "<\\(.l)>"), index("bar"), rindex("foo")'` },
+  { line: `jq -n -c '("abc" | explode, (explode | implode)), ([[1, 2], [3]] | transpose, [combinations]), (2 | IN(1, 2)), ([{"id": 1}] | INDEX(.id)), ([1, 3] | bsearch(3, 2)), [[1, [2]] | tostream], fromstream([1, [2]] | tostream)'` },
+  { line: `jq -n -c '1700000000 | todate, gmtime, strftime("%A, %B %d, %Y"), (todate | fromdate), ("2023-11-14" | strptime("%Y-%m-%d") | mktime)'` },
+  // Inputs and options
+  { line: `jq -n -c '[inputs.v], input_filename' lines.ndjson; jq -n 'reduce inputs as $l ({}; .[$l.t] += $l.v)' lines.ndjson; jq -c '[., (try input catch "none")]' lines.ndjson; printf 'a 1\\nb 2\\n' | jq -R -n -c '[inputs | split(" ")]'`, files: JSONS },
+  { line: `jq -n -c '$ARGS' --arg a 1 --args x y; jq -n -c --jsonargs '$ARGS.positional' 1 '{"a":2}'; jq -n --rawfile f lines.ndjson '$f'; jq -n -c --slurpfile f lines.ndjson '$f | map(.v)'; echo '.version + 1' > f.jq; jq -f f.jq config.json`, files: JSONS },
+  { line: `jq -n -a '"é😀"'; jq -c --stream . config.json; jq -n '1, halt, 2'; jq -n '"bye\\n" | halt_error'; echo $?; jq -n '{} | halt_error(3)'; echo $?`, files: JSONS },
+  { line: `jq 'break $x' config.json; echo $?; jq '.a = ' config.json; echo $?; jq 'def f(x): x; f' config.json; echo $?; jq '.a = 1 = 2' config.json; echo $?`, files: JSONS, loose: ['stderr'], why: 'the place of an error in the filter is not said' },
 
   // ---- sqlite3 (3.45.1; the app's SQLite is newer, so a database file's bytes differ and cases remove what they make) ----
   { line: `sqlite3 s.db '.import --csv data/sales.csv sales' 'select region, sum(amount) from sales group by 1 order by 2 desc' && rm s.db`, files: SALES },

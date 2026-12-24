@@ -1,7 +1,7 @@
 // bmesh.ops.bisect_plane: the given geometry cut along a plane, new vertices where edges cross it and each face split
 // wherever the plane runs through it; clear_inner / clear_outer remove what lies behind / in front of the plane
 import { BMEdge, BMFace, BMVert, deleteGeom, type BMElem, type BMesh } from './bmesh';
-import { cross, dot, normalize, sub, type Vec3 } from './math';
+import { add, cross, dot, normalize, scale, sub, type Vec3 } from './math';
 
 export interface Bisect {
   /** The vertices and edges on the plane */
@@ -9,7 +9,7 @@ export interface Bisect {
   geom: BMElem[];
 }
 
-export function bisectPlane(bm: BMesh, geom: BMElem[], co: Vec3, no: Vec3, dist: number, clearInner: boolean, clearOuter: boolean): Bisect {
+export function bisectPlane(bm: BMesh, geom: BMElem[], co: Vec3, no: Vec3, dist: number, clearInner: boolean, clearOuter: boolean, snap: boolean): Bisect {
   const side = (v: BMVert): number => {
     const d = dot(sub(v.co, co), no);
     return Math.abs(d) <= dist ? 0 : d;
@@ -82,6 +82,7 @@ export function bisectPlane(bm: BMesh, geom: BMElem[], co: Vec3, no: Vec3, dist:
     bm.newEdge(v1, m, false);
     bm.newEdge(m, v2, false);
   }
+  if (snap) for (const v of onPlane) v.co = add(v.co, scale(no, dot(sub(co, v.co), no)));
   const out: BMElem[] = [...geom.filter((e) => e.alive), ...made, ...mids.values()];
   if (clearInner || clearOuter) {
     const gone = [...new Set(out.filter((e): e is BMVert => e instanceof BMVert).concat(faces.flatMap((f) => f.verts), made.flatMap((f) => f.verts)))].filter((v) => {

@@ -2,7 +2,7 @@
 import type { Session } from '../api';
 import { DEFAULT_EXPORT, LIGHTING_MODES } from '../gltf';
 import { readGltf } from '../gltfread';
-import { importGltf, leftOut } from '../importer';
+import { importGltf, leftOut, SHADINGS } from '../importer';
 import { openMain } from '../mainfile';
 import { exportOp, saveMain } from '../roundtrip';
 import { BpyError } from '../scene';
@@ -58,22 +58,35 @@ export const FILE_OPS: Record<string, OpFn> = {
   },
   'import_scene.gltf': (s, a) => {
     const path = a.str('filepath', '');
-    a.any('files');
     a.any('directory');
+    a.onlyDefault('files', [], 'Call it once for each file: filepath="…".');
     a.any('filter_glob');
     a.onlyDefault('merge_vertices', false, 'Leave merge_vertices out; bmesh.ops.remove_doubles merges vertices afterwards.');
-    for (const k of ['loglevel', 'import_pack_images', 'import_shading', 'bone_heuristic', 'guess_original_bind_pose', 'import_webp_texture', 'import_select_created_objects', 'import_scene_extras', 'import_scene_as_collection', 'import_merge_material_slots', 'disable_bone_shape', 'bone_shape_scale_factor', 'import_unused_materials', 'import_vertex_color', 'import_shading']) a.any(k);
-    const lighting = a.enum('export_import_convert_lighting_mode', LIGHTING_MODES, DEFAULT_EXPORT.lighting);
+    // How it brings textures, bones and points, which it says it leaves out, and what only the user sees
+    for (const k of ['loglevel', 'import_pack_images', 'import_webp_texture', 'import_ktx_texture', 'bone_heuristic', 'guess_original_bind_pose', 'disable_bone_shape', 'bone_shape_scale_factor', 'import_point_as_pointcloud']) a.any(k);
+    // As in Blender, objects that do not come as the scene's are not selected
+    const asScene = a.bool('import_scene_as_collection', true);
+    const opt = {
+      lighting: a.enum('export_import_convert_lighting_mode', LIGHTING_MODES, DEFAULT_EXPORT.lighting),
+      shading: a.enum('import_shading', SHADINGS, 'NORMALS'),
+      unusedMaterials: a.bool('import_unused_materials', false),
+      mergeSlots: a.bool('import_merge_material_slots', true),
+      sceneExtras: a.bool('import_scene_extras', true),
+      select: a.bool('import_select_created_objects', true) && asScene
+    };
     const files = filesArg(a);
     if (!files.has(path)) throw new BpyError('RuntimeError', `Error: ${path} could not be opened: No such file or directory`);
     const file = readGltf(path, files);
     s.messages.push(...leftOut(file));
-    importGltf(s.blend, file, lighting);
+    importGltf(s.blend, file, opt);
     return FINISHED;
   },
   'wm.save_as_mainfile': (s, a) => {
-    a.bool('copy', false);
-    return save(s, a, 'give a filepath');
+    const { mainfile } = s;
+    const copy = a.bool('copy', false);
+    const done = save(s, a, 'give a filepath');
+    if (copy) s.mainfile = mainfile;
+    return done;
   }
 };
 

@@ -9,7 +9,7 @@ import { MeshData } from '../mesh';
 import { addModifier, applyModifier, evalContext, evaluatedMesh, MODIFIER_NAMES, newModifier, removeModifiers, SMOOTH_BY_ANGLE } from '../modifiers';
 import { rotationOf } from '../placed';
 import { titled } from '../rna';
-import { Armature, BpyError, Curve, EMPTY_TYPES, ID_TYPES, Mesh, Obj, TextCurve, unsupported } from '../scene';
+import { Armature, BpyError, Camera, Curve, EMPTY_TYPES, ID_TYPES, Light, Mesh, Obj, TextCurve, unsupported } from '../scene';
 import { addShape, removeShape } from '../shapes';
 import { voxelRemesh } from '../voxel-remesh';
 import { OpArgs } from './args';
@@ -45,6 +45,9 @@ function ownMesh(s: Session, o: Obj, me: Mesh): Mesh {
   o.data = copy;
   return copy;
 }
+
+/** A modifier's operator works on the active object */
+const activeOnly = (a: OpArgs): void => a.onlyDefault('use_selected_objects', false, 'Call it for each object, made active first (view_layer.objects.active = obj).');
 
 export const OBJECT_OPS: Record<string, OpFn> = {
   'object.select_all': (s, a) => {
@@ -94,20 +97,25 @@ export const OBJECT_OPS: Record<string, OpFn> = {
     return FINISHED;
   },
   'object.shade_flat': (s, a) => {
-    a.bool('keep_sharp_edges', true);
-    return selectedMeshes(s, (o, { data }) => shade(o, data, true));
+    const keep = a.bool('keep_sharp_edges', true);
+    return selectedMeshes(s, (o, { data }) => {
+      shade(o, data, true);
+      if (!keep) data.sharpEdge = data.sharpEdge.map(() => false);
+    });
   },
   'object.transform_apply': (s, a) => {
     const loc = a.bool('location', true);
     const rot = a.bool('rotation', true);
     const scl = a.bool('scale', true);
-    a.bool('properties', true);
+    const properties = a.bool('properties', true);
     a.onlyDefault('isolate_users', false, 'Leave isolate_users out.');
-    const objs = s.blend.selectedObjects();
+    // A camera and a light keep their transform, but for the scale of an area light
+    const objs = s.blend.selectedObjects().filter((o) => !(o.data instanceof Camera) && (!(o.data instanceof Light) || o.data.type === 'AREA'));
     // Shared data would be changed for every user: Blender refuses
     for (const o of objs) {
       const { name, data } = o;
       if ((data instanceof Mesh || data instanceof Curve || data instanceof Armature) && s.blend.users(data) > 1) throw new BpyError('RuntimeError', `Error: Cannot apply to a multi user: Object "${name}", ${ID_TYPES[data.kind]} "${data.name}", aborting`);
+      if (data instanceof Light && (loc || rot)) throw new BpyError('RuntimeError', `Error: Area Lights can only have scale applied: "${name}"`);
       if (data instanceof TextCurve && (loc || rot)) throw new BpyError('RuntimeError', `Error: Text objects can only have their scale applied: "${name}"`);
       if (data instanceof Curve && data.dimensions === '2D' && (loc || rot)) throw new BpyError('RuntimeError', `Error: Rotation/Location cannot apply to a 2D curve: Object "${name}", Curve "${data.name}", aborting`);
     }
@@ -122,9 +130,10 @@ export const OBJECT_OPS: Record<string, OpFn> = {
       if (o.data instanceof Mesh) {
         o.data.data.transform(delta);
         if (det3(delta) < 0) o.data.data.flipFaces();
-      } else if (o.data instanceof Curve) scaleCurve(o.data, delta);
+      } else if (o.data instanceof Curve) scaleCurve(o.data, delta, properties);
       else if (o.data instanceof Armature) for (const bone of o.data.bones) moveBone(bone, delta, true, true);
-      // Of a camera, a light or an empty nothing is applied to the data, as in Blender
+      else if (o.data instanceof Light && scl) Object.assign(o.data, { size: f32(o.data.size * o.scale[0]), sizeY: f32(o.data.sizeY * o.scale[1]) });
+      else if (!o.data && scl) o.emptyDisplaySize = f32(o.emptyDisplaySize * Math.max(...o.scale.map(Math.abs)));
       // Children keep their world placement
       for (const c of s.blend.objects) if (c.parent === o && c.parentType === 'OBJECT') c.matrixParentInverse = mul(delta, c.matrixParentInverse).map(f32);
       if (loc) o.location = [0, 0, 0];
@@ -136,7 +145,7 @@ export const OBJECT_OPS: Record<string, OpFn> = {
       if (scl) o.scale = [1, 1, 1];
       for (const { c, world } of onBones) c.matrixParentInverse = mul(mul(invert(c.parentPlace), world), invert(c.matrixBasis)).map(f32);
     }
-    return FINISHED;
+    return objs.length ? FINISHED : CANCELLED;
   },
   'object.join': (s) => {
     const b = s.blend;
@@ -175,7 +184,7 @@ export const OBJECT_OPS: Record<string, OpFn> = {
   },
   'object.modifier_add': (s, a) => {
     const type = a.enum('type', Object.keys(MODIFIER_NAMES), 'SUBSURF');
-    a.bool('use_selected_objects', false);
+    activeOnly(a);
     const o = s.blend.viewLayer.active;
     if (!o || !(o.data instanceof Mesh)) throw pollFailed('object.modifier_add');
     newModifier(o, MODIFIER_NAMES[type] ?? type, type);
@@ -184,7 +193,7 @@ export const OBJECT_OPS: Record<string, OpFn> = {
   'object.modifier_remove': (s, a) => {
     const name = a.str('modifier', '');
     a.bool('report', false);
-    a.bool('use_selected_objects', false);
+    activeOnly(a);
     const o = s.blend.viewLayer.active;
     const m = o?.modifiers.find((x) => x.name === name);
     if (!o || !m) return CANCELLED;
@@ -203,7 +212,7 @@ export const OBJECT_OPS: Record<string, OpFn> = {
     a.bool('merge_customdata', true);
     const single = a.bool('single_user', false);
     a.bool('all_keyframes', false);
-    a.bool('use_selected_objects', false);
+    activeOnly(a);
     const o = s.blend.viewLayer.active;
     const m = o?.modifiers.find((x) => x.name === name);
     if (!o || !m || !(o.data instanceof Mesh)) return CANCELLED;
@@ -363,9 +372,9 @@ function moveModifier(s: Session, a: OpArgs, to: (i: number) => number): unknown
   return FINISHED;
 }
 
-/** Moves a curve's points; what is one number for all directions (a point's radius, a text's size) takes the mean of the scale */
-function scaleCurve(c: Curve, m: Mat4): void {
-  const mean = f32(Math.sqrt([0, 1, 2].reduce((sum, i) => sum + at(m, i) ** 2 + at(m, 4 + i) ** 2 + at(m, 8 + i) ** 2, 0) / 3));
+/** Moves a curve's points; with its properties, what is one number for all directions (a point's radius, a text's size) takes the mean of the scale */
+function scaleCurve(c: Curve, m: Mat4, properties: boolean): void {
+  const mean = !properties ? 1 : f32(Math.sqrt([0, 1, 2].reduce((sum, i) => sum + at(m, i) ** 2 + at(m, 4 + i) ** 2 + at(m, 8 + i) ** 2, 0) / 3));
   const move = (p: Vec3) => f32v(transformPoint(m, p));
   if (c instanceof TextCurve) c.size = f32(c.size * mean);
   for (const s of c.splines) {

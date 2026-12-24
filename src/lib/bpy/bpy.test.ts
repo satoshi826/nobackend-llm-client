@@ -1597,6 +1597,9 @@ result = [printed()]
 bend.rotation_euler.x = 1
 result += [printed(), printed(export_rest_position_armature=False)]
 key()
+bpy.context.scene.frame_set(11)
+posed = dict(export_animations=False, export_rest_position_armature=False)
+result += [printed(export_animations=False), printed(**posed), printed(**posed, export_current_frame=True)]
 tube.keyframe_insert("location", frame=1)
 result.append(printed())
 tube.animation_data_clear()
@@ -1608,6 +1611,9 @@ result.append(printed(use_selection=True))`);
     expect(r).toEqual([
       [],
       [expect.stringContaining('the pose of Rig is not in the file')],
+      [],
+      [expect.stringContaining('pass export_rest_position_armature=False and export_current_frame=True')],
+      [expect.stringContaining('the file has Rig as at frame 0, not as at the current frame 11')],
       [],
       [expect.stringContaining('the animation of Tube is not in the file')],
       [expect.stringContaining('Rig does not move Tube: it has no vertex group with the name of a bone')],

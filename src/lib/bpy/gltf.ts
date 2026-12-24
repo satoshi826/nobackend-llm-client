@@ -27,6 +27,7 @@ export interface ExportOptions {
   cameras: boolean;
   lights: boolean;
   extras: boolean;
+  copyright: string;
   materials: 'EXPORT' | 'PLACEHOLDER' | 'NONE';
   normals: boolean;
   texcoords: boolean;
@@ -63,6 +64,7 @@ export const DEFAULT_EXPORT: ExportOptions = {
   cameras: false,
   lights: false,
   extras: false,
+  copyright: '',
   materials: 'EXPORT',
   normals: true,
   texcoords: true,
@@ -321,7 +323,7 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
 
   const scene: Json = { name: blend.scene.name, nodes: roots };
   addExtras(scene, blend.scene, opt);
-  const gltf: Json = { asset: { generator: 'Khronos glTF Blender I/O v5.3.43', version: '2.0' } };
+  const gltf: Json = { asset: { generator: 'Khronos glTF Blender I/O v5.3.43', version: '2.0', ...(opt.copyright && { copyright: opt.copyright }) } };
   if (used.size) gltf.extensionsUsed = [...used];
   if (used.has('EXT_texture_webp')) gltf.extensionsRequired = ['EXT_texture_webp'];
   if (lights.length) gltf.extensions = { KHR_lights_punctual: { lights } };

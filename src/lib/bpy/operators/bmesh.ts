@@ -29,12 +29,16 @@ const caps = (a: OpArgs): Fill => {
   const [ends, tris] = [a.bool('cap_ends', false), a.bool('cap_tris', false)];
   return ends ? (tris ? 'TRIFAN' : 'NGON') : 'NOTHING';
 };
+/** Shape keys keep their places: those of a bmesh without any would not move either */
+const keysAlone = (bm: BMesh, a: OpArgs): void => {
+  if (a.bool('use_shapekey', false) && bm.carried.shapes.length) throw unsupported(`${a.op}(use_shapekey=True) on a mesh with shape keys`, 'Move their places yourself: v[bm.verts.layers.shape[name]] = ….');
+};
 /** Moves vertices by a transform done in a space: space⁻¹ · m · space */
 const moved =
   (transform: (a: OpArgs) => Mat4): BmOpFn =>
   (_s, bm, a) => {
     const space = a.matrix('space');
-    a.bool('use_shapekey', false);
+    keysAlone(bm, a);
     bm.transformVerts(mul(mul(invert(space), transform(a)), space), a.elems('verts', BMVert));
     return {};
   };
@@ -71,8 +75,7 @@ export const BMESH_OPS: Record<string, BmOpFn> = {
   }),
   transform: moved((a) => a.matrix('matrix')),
   bisect_plane: (s, bm, a) => {
-    const r = bisectPlane(bm, a.geom('geom'), a.vec('plane_co', [0, 0, 0]), normalize(a.vec('plane_no', [0, 0, 0])), a.num('dist', 0), a.bool('clear_inner', false), a.bool('clear_outer', false));
-    a.bool('use_snap_center', false);
+    const r = bisectPlane(bm, a.geom('geom'), a.vec('plane_co', [0, 0, 0]), normalize(a.vec('plane_no', [0, 0, 0])), a.num('dist', 0), a.bool('clear_inner', false), a.bool('clear_outer', false), a.bool('use_snap_center', false));
     return { geom_cut: out(s, r.cut), geom: out(s, r.geom) };
   },
   delete: (_s, bm, a) => {
@@ -83,8 +86,8 @@ export const BMESH_OPS: Record<string, BmOpFn> = {
   },
   spin,
   extrude_face_region: (s, bm, a) => {
+    if (a.elems('edges_exclude', BMEdge).length) throw unsupported('bmesh.ops.extrude_face_region(edges_exclude=…)', 'Delete the faces it makes at those edges afterwards.');
     const x = extrudeFaceRegion(bm, a.geom('geom'), { keepOrig: a.bool('use_keep_orig', false), normalFlip: a.bool('use_normal_flip', false), normalFromAdjacent: a.bool('use_normal_from_adjacent', false), keepSide: a.bool('skip_input_flip', false) });
-    a.any('edges_exclude');
     a.bool('use_select_history', false);
     return { geom: out(s, x.geom) };
   },
@@ -113,8 +116,9 @@ export const BMESH_OPS: Record<string, BmOpFn> = {
   },
   dissolve_edges: (_s, bm, a) => {
     for (const k of ['use_face_split', 'use_preserve_quads']) a.onlyDefault(k, false, 'Leave it out.');
-    a.any('angle_threshold');
-    dissolveEdges(bm, a.elems('edges', BMEdge), a.bool('use_verts', false));
+    const verts = a.bool('use_verts', false);
+    if (a.num('angle_threshold', Math.PI) < 3.1415 && verts) throw unsupported('bmesh.ops.dissolve_edges(angle_threshold=…)', 'Leave it out, or leave use_verts out and dissolve the vertices to go with bmesh.ops.dissolve_verts.');
+    dissolveEdges(bm, a.elems('edges', BMEdge), verts);
     return { region: [] };
   },
   dissolve_faces: (s, bm, a) => ({ region: out(s, dissolveFaces(bm, a.elems('faces', BMFace), a.bool('use_verts', false)).sort(inOrder)) }),
@@ -125,7 +129,7 @@ export const BMESH_OPS: Record<string, BmOpFn> = {
   },
   mirror: (s, bm, a) => {
     a.onlyDefault('mirror_udim', false, 'Leave it out.');
-    a.bool('use_shapekey', false);
+    keysAlone(bm, a);
     const axis = { X: 0, Y: 1, Z: 2 } as const;
     return { geom: out(s, mirrorGeom(bm, a.geom('geom'), a.matrix('matrix'), axis[a.enum('axis', ['X', 'Y', 'Z'], 'X')], a.num('merge_dist', 0), [a.bool('mirror_u', false), a.bool('mirror_v', false)])) };
   },
@@ -198,8 +202,9 @@ export const BMESH_OPS: Record<string, BmOpFn> = {
     return { geom_inner: out(s, r.inner), geom_split: out(s, r.split), geom: out(s, r.geom) };
   },
   duplicate: (s, bm, a) => {
+    const dest = a.take('dest');
+    if (dest !== undefined && dest !== null && dest !== bm) throw unsupported('bmesh.ops.duplicate(dest=…) into another bmesh', 'Put the bmesh in a mesh (bm.to_mesh) and add that to the other one (from_mesh).');
     const d = duplicate(bm, a.geom('geom'));
-    a.any('dest');
     a.bool('use_select_history', false);
     a.bool('use_edge_flip_from_face', true);
     return { geom: [...d.verts.values(), ...d.edges.values(), ...d.faces.values()].map((e) => s.elem(e)) };

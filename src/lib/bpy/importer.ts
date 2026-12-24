@@ -3,7 +3,7 @@
 import { arr, isJson, numOr, obj, type GltfFile, type Json } from './gltfread';
 import { DEFAULT_EXPORT, lightUnit, type LightingMode } from './gltf';
 import { TO_GLTF } from './gltf-skin';
-import { f32, f32v, mul, quatToMat, scaling, translation, type Mat4, type Quat, type Vec3 } from './math';
+import { cross, f32, f32v, length, mul, normalize, quatToMat, scaling, sub, translation, UP, type Mat4, type Quat, type Vec3 } from './math';
 import { MeshData } from './mesh';
 import { BpyError, Camera, Light, Material, Mesh, Obj, type Blend } from './scene';
 
@@ -45,11 +45,29 @@ export function leftOut({ json }: GltfFile): string[] {
   return out.length ? [`Warning: the glTF file was imported without its ${out.join(', ')}; this bpy does not import them yet.`] : [];
 }
 
+export const SHADINGS = ['NORMALS', 'FLAT', 'SMOOTH'] as const;
+
+export interface ImportOptions {
+  lighting: LightingMode;
+  /** Faces as the file's normals have them, or all of them flat or smooth without those */
+  shading: (typeof SHADINGS)[number];
+  /** Whether materials no mesh has are taken too */
+  unusedMaterials: boolean;
+  /** Whether parts of a mesh with one material share a slot */
+  mergeSlots: boolean;
+  /** Whether what the file says beside its scene becomes the scene's custom properties */
+  sceneExtras: boolean;
+  /** Whether the new objects are the selected ones, and one of them the active */
+  select: boolean;
+}
+const WHOLE: ImportOptions = { lighting: DEFAULT_EXPORT.lighting, shading: 'NORMALS', unusedMaterials: true, mergeSlots: true, sceneExtras: false, select: true };
+
 /** Imports a glTF into the blend: the objects it made, roots first */
-export function importGltf(blend: Blend, file: GltfFile, lighting = DEFAULT_EXPORT.lighting): Obj[] {
+export function importGltf(blend: Blend, file: GltfFile, opt: ImportOptions = WHOLE): Obj[] {
   const j = file.json;
   const made: Obj[] = [];
-  const materials = arr(j.materials).map((m, i) => importMaterial(blend, obj(m), i));
+  const used = new Set(arr(j.meshes).flatMap((m) => arr(obj(m).primitives)).map((p) => obj(p).material));
+  const materials = arr(j.materials).map((m, i) => (opt.unusedMaterials || used.has(i) ? importMaterial(blend, obj(m), i) : undefined));
   const meshCache = new Map<number, Mesh>();
   const lights = arr(obj(obj(j.extensions).KHR_lights_punctual).lights);
   const scene = obj(arr(j.scenes)[numOr(j.scene, 0)]);
@@ -61,7 +79,7 @@ export function importGltf(blend: Blend, file: GltfFile, lighting = DEFAULT_EXPO
     if (typeof n.mesh === 'number') {
       let me = meshCache.get(n.mesh);
       if (!me) {
-        me = importMesh(blend, file, obj(arr(j.meshes)[n.mesh]), materials);
+        me = importMesh(blend, file, obj(arr(j.meshes)[n.mesh]), materials, opt);
         meshCache.set(n.mesh, me);
       }
       data = me;
@@ -71,7 +89,7 @@ export function importGltf(blend: Blend, file: GltfFile, lighting = DEFAULT_EXPO
     } else {
       const li = obj(obj(n.extensions).KHR_lights_punctual).light;
       if (typeof li === 'number') {
-        data = importLight(blend, obj(lights[li]), lighting);
+        data = importLight(blend, obj(lights[li]), opt.lighting);
         corrected = true;
       }
     }
@@ -87,13 +105,16 @@ export function importGltf(blend: Blend, file: GltfFile, lighting = DEFAULT_EXPO
     for (const c of arr(n.children)) if (typeof c === 'number') visit(c, o);
   };
   for (const r of arr(scene.nodes)) if (typeof r === 'number') visit(r, null);
-  blend.viewLayer.selected.clear();
-  for (const o of made) blend.viewLayer.selected.add(o);
-  blend.viewLayer.active = made[0] ?? blend.viewLayer.active;
+  if (opt.sceneExtras) for (const [k, v] of Object.entries(obj(scene.extras))) blend.scene.props.set(k, v);
+  if (opt.select) {
+    blend.viewLayer.selected.clear();
+    for (const o of made) blend.viewLayer.selected.add(o);
+    blend.viewLayer.active = made[0] ?? blend.viewLayer.active;
+  }
   return made;
 }
 
-function importMesh(blend: Blend, file: GltfFile, m: Json, materials: Material[]): Mesh {
+function importMesh(blend: Blend, file: GltfFile, m: Json, materials: (Material | undefined)[], opt: ImportOptions): Mesh {
   const me = blend.newMesh(typeof m.name === 'string' ? m.name : 'Mesh');
   const d = new MeshData();
   const uv: number[] = [];
@@ -114,7 +135,7 @@ function importMesh(blend: Blend, file: GltfFile, m: Json, materials: Material[]
     if (typeof prim.material === 'number') {
       const mat = materials[prim.material];
       if (mat) {
-        slot = me.materials.indexOf(mat);
+        slot = opt.mergeSlots ? me.materials.indexOf(mat) : -1;
         if (slot < 0) {
           me.materials.push(mat);
           slot = me.materials.length - 1;
@@ -124,17 +145,22 @@ function importMesh(blend: Blend, file: GltfFile, m: Json, materials: Material[]
     for (let t = 0; t + 2 < idx.length; t += 3) {
       const tri = [idx[t] ?? 0, idx[t + 1] ?? 0, idx[t + 2] ?? 0];
       d.addFaces([tri.map((i) => i + base)]);
-      d.sharpFace[d.faceCount - 1] = true;
       d.materialIndex[d.faceCount - 1] = Math.max(0, slot);
+      const own: Vec3[] = [];
       for (const i of tri) {
         const n = nrm[i];
-        normals.push(n ? [f32(n[0] ?? 0), f32(-(n[2] ?? 0)), f32(n[1] ?? 0)] : [0, 0, 0]);
+        own.push(n ? [f32(n[0] ?? 0), f32(-(n[2] ?? 0)), f32(n[1] ?? 0)] : [0, 0, 0]);
         const u = tex[i];
         uv.push(f32(u?.[0] ?? 0), f32(1 - (u?.[1] ?? 0)));
       }
+      const [p, q, r] = tri.map((i) => d.vert(i + base));
+      const face = p && q && r ? normalize(cross(sub(q, p), sub(r, p))) : UP;
+      // A face whose corners look its own way is a flat one
+      d.sharpFace[d.faceCount - 1] = opt.shading === 'FLAT' || (opt.shading === 'NORMALS' && own.every((n) => !length(n) || length(sub(normalize(n), face)) < 3e-4));
+      normals.push(...own);
     }
   }
-  if (normals.some((n) => n.some(Boolean))) d.setNormals(normals);
+  if (opt.shading === 'NORMALS' && normals.some((n) => n.some(Boolean))) d.setNormals(normals);
   if (hasUv) d.uvLayers = [{ name: 'UVMap', uv }];
   d.calcEdges();
   me.data = d;

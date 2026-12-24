@@ -230,6 +230,13 @@ export function animator(objects: Animated[]): (frame: number) => void {
   };
 }
 
+/** Whether the keys of something give it another place or shape at one frame than at another */
+export const movesBetween = (o: Animated, a: number, b: number): boolean =>
+  curvesOf(o).some((c) => {
+    const value = c.keys.length ? sampler(c) : () => 0;
+    return Math.abs(value(a) - value(b)) > 1e-4;
+  });
+
 /** Keeps what everything animated holds now, and gives what puts it back */
 export function keepValues(all: Animated[]): () => void {
   const moved = all.filter((o) => curvesOf(o).length);

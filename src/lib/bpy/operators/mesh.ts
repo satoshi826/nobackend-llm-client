@@ -1,6 +1,6 @@
 // bpy.ops.mesh and bpy.ops.uv
 import type { Session } from '../api';
-import { BMesh, BMFace, BMVert, deleteGeom, removeDoubles, SELECT_MODES, type BMElem } from '../bmesh';
+import { BMesh, BMFace, BMVert, deleteGeom, removeDoubles, SELECT_MODES, type BMElem, type SelectMode } from '../bmesh';
 import { closedLoops, copyUvs, fillLoops, fillVerts, joinFaces, loaded, write } from '../edit';
 import { changeMode, flushMode } from '../select';
 import { extrudeEdges, extrudeFaceRegion } from '../extrude';
@@ -35,18 +35,18 @@ const edit =
 
 const AXES: Vec3[] = [[1, 0, 0], [0, 1, 0], UP];
 
-/** Extrudes the selected elements, which leaves the copies selected, and gives the vertices of those */
-function extrudeSelected(bm: BMesh, a: OpArgs): BMVert[] {
+/** Extrudes the selected elements, of which the vertices come first where they are what one selects, else the edges, which leaves the copies selected, and gives the vertices of those */
+function extrudeSelected(bm: BMesh, a: OpArgs, modes: SelectMode[]): BMVert[] {
   const flip = a.bool('use_normal_flip', false);
   a.onlyDefault('use_dissolve_ortho_edges', false, 'Leave it off.');
   a.bool('mirror', false);
   const all = [...bm.verts.all, ...bm.edges.all, ...bm.faces.all];
-  // The edges come first, and make the copies of their vertices
   const edges = bm.edges.all.filter((e) => e.select);
-  const alone = bm.verts.all.filter((v) => v.select && !v.edges.some((e) => e.select));
+  const verts = bm.verts.all.filter((v) => v.select);
+  const alone = verts.filter((v) => !v.edges.some((e) => e.select));
   const faces = bm.faces.all.filter((f) => f.select);
   const region = (from: BMElem[]) => extrudeFaceRegion(bm, from, { normalFlip: flip }).geom;
-  const geom = faces.length ? region([...alone, ...edges, ...faces]) : [...region(alone), ...extrudeEdges(bm, edges).filter((x) => !(x instanceof BMFace))];
+  const geom = faces.length ? region([...(modes.includes('VERT') ? verts : alone), ...edges, ...faces]) : [...region(alone), ...extrudeEdges(bm, edges).filter((x) => !(x instanceof BMFace))];
   for (const x of all) x.select = false;
   for (const x of geom) x.select = true;
   return geom.filter((x) => x instanceof BMVert);
@@ -132,13 +132,13 @@ export const MESH_OPS: Record<string, OpFn> = {
     }
     return FINISHED;
   }),
-  'mesh.extrude_region': edit((bm, a) => {
-    extrudeSelected(bm, a);
+  'mesh.extrude_region': edit((bm, a, s) => {
+    extrudeSelected(bm, a, s.blend.selectMode);
   }),
   'mesh.extrude_region_move': edit((bm, a, s) => {
     const region = a.part('mesh.extrude_region');
     const move = a.part('transform.translate');
-    const copies = extrudeSelected(bm, region);
+    const copies = extrudeSelected(bm, region, s.blend.selectMode);
     region.done();
     bm.normalUpdate();
     bm.transformVerts(translation(offsetOf(bm, move, s.blend.viewLayer.active?.matrixWorld ?? identity())), copies);
@@ -153,8 +153,8 @@ export const MESH_OPS: Record<string, OpFn> = {
     flushMode(bm);
   }),
   'mesh.remove_doubles': edit((bm, a, s) => {
-    a.bool('use_unselected', false);
-    a.bool('use_sharp_edge_from_normals', false);
+    a.onlyDefault('use_unselected', false, 'Select the vertices to merge with too.');
+    a.onlyDefault('use_sharp_edge_from_normals', false, 'Leave it out.');
     const before = bm.verts.size;
     removeDoubles(bm, bm.verts.all.filter((v) => v.select), a.num('threshold', 0.0001));
     s.messages.push(`Info: Removed ${before - bm.verts.size} vertice(s)`);
@@ -162,12 +162,16 @@ export const MESH_OPS: Record<string, OpFn> = {
   'uv.smart_project': (s, a) => {
     const me = editedMesh(s, a.op);
     const angleLimit = a.num('angle_limit', (66 * Math.PI) / 180, 0, Math.PI / 2);
-    a.enum('margin_method', ['SCALED', 'ADD', 'FRACTION'], 'SCALED');
-    a.enum('rotate_method', ['AXIS_ALIGNED', 'AXIS_ALIGNED_X', 'AXIS_ALIGNED_Y'], 'AXIS_ALIGNED_Y');
+    const other = [
+      a.enum('margin_method', ['SCALED', 'ADD', 'FRACTION'], 'SCALED') !== 'SCALED' && 'margin_method',
+      a.enum('rotate_method', ['AXIS_ALIGNED', 'AXIS_ALIGNED_X', 'AXIS_ALIGNED_Y'], 'AXIS_ALIGNED_Y') !== 'AXIS_ALIGNED_Y' && 'rotate_method',
+      a.num('area_weight', 0, 0, 1) > 0 && 'area_weight',
+      !a.bool('correct_aspect', true) && 'correct_aspect',
+      a.bool('scale_to_bounds', false) && 'scale_to_bounds'
+    ].filter(Boolean);
+    // Not Blender's: the layout is our own, and has none of these
+    if (other.length) s.messages.push(`Warning: uv.smart_project ignored ${other.join(', ')}: it lays the islands out in its own way.`);
     const margin = a.num('island_margin', 0, 0, 1);
-    a.num('area_weight', 0, 0, 1);
-    a.bool('correct_aspect', true);
-    a.bool('scale_to_bounds', false);
     smartProject(me.data, { angleLimit, margin });
     return FINISHED;
   },
@@ -200,9 +204,10 @@ export const MESH_OPS: Record<string, OpFn> = {
       minor = (absMajor - absMinor) * 0.5;
       major = absMajor - minor;
     }
-    a.bool('generate_uvs', true);
+    const uvs = a.bool('generate_uvs', true);
     const me = s.blend.newMesh('Torus');
     me.data = torusMesh(major, minor, majorSeg, minorSeg);
+    if (!uvs) me.data.uvLayers = [];
     // Blender names the object after its mesh here, whose name may be a numbered one
     return addObject(s, me.name, me, a);
   }

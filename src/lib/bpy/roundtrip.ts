@@ -2,7 +2,7 @@
 // (the evaluated meshes, as every reader of glTF sees them) with what bpy needs to go on in extras
 import type { Session } from './api';
 import type { OpArgs } from './operators/args';
-import { curvesOf, keepValues } from './animation';
+import { curvesOf, keepValues, movesBetween } from './animation';
 import { settled } from './bones';
 import type { AnimationOptions } from './gltf-animation';
 import { DEFAULT_EXPORT, exportGltf, LIGHTING_MODES, type ExportOptions } from './gltf';
@@ -17,12 +17,32 @@ import { placeOf } from './placed';
 import { Armature, Mesh, type Modifier, Obj, unsupported } from './scene';
 import { skinBones } from './skin';
 
-/** Blender's exporter arguments that change nothing this bpy writes (UI state...): taken in silence */
-const SILENT = ['check_existing', 'filter_glob', 'ui_tab', 'will_save_settings', 'gltf_export_id', 'export_loglevel', 'use_active_scene', 'export_keep_originals', 'export_copyright', 'export_texture_dir', 'export_image_format', 'export_image_quality', 'export_jpeg_quality', 'export_image_add_compressed_images', 'export_compressed_images_type', 'export_compressed_images_fallback', 'export_unused_images', 'export_unused_textures', 'export_original_specular', 'export_shared_accessors', 'export_gpu_instances', 'export_gn_mesh', 'export_pointclouds', 'export_hierarchy_flatten_objs', 'export_hierarchy_full_collections', 'export_optimize_disable_viewport', 'collection_center_mode', 'collection_center_object', 'export_morph_tangent', 'export_morph_reset_sk_data', 'export_try_omit_sparse_sk', 'export_nla_strips'];
+/** Blender's exporter arguments that change nothing this bpy writes (UI state, kinds of data it does not have, how fast Blender goes): taken in silence */
+const SILENT = ['check_existing', 'filter_glob', 'ui_tab', 'will_save_settings', 'gltf_export_id', 'export_loglevel', 'use_active_scene', 'export_gn_mesh', 'export_pointclouds', 'export_nla_strips', 'export_optimize_disable_viewport'];
 
 /** Blender's exporter arguments that would change the file but this bpy does not do: taken, with a line saying so when set */
 const NOTED: [name: string, plain: unknown][] = [
   ['use_renderable', false],
+  ['collection_center_mode', 'WORLD_ORIGIN'],
+  ['collection_center_object', ''],
+  ['export_image_format', 'AUTO'],
+  ['export_image_quality', 75],
+  ['export_jpeg_quality', 75],
+  ['export_image_add_compressed_images', false],
+  ['export_compressed_images_type', 'WEBP'],
+  ['export_compressed_images_fallback', false],
+  ['export_texture_dir', ''],
+  ['export_keep_originals', false],
+  ['export_unused_images', false],
+  ['export_unused_textures', false],
+  ['export_original_specular', false],
+  ['export_shared_accessors', false],
+  ['export_gpu_instances', false],
+  ['export_hierarchy_flatten_objs', false],
+  ['export_hierarchy_full_collections', false],
+  ['export_morph_tangent', false],
+  ['export_morph_reset_sk_data', true],
+  ['export_try_omit_sparse_sk', false],
   ['export_attributes', false],
   ['use_active_collection', false],
   ['use_active_collection_with_nested', true],
@@ -101,6 +121,7 @@ export function exportOp(s: Session, a: OpArgs): string[] {
     cameras: a.bool('export_cameras', false),
     lights: a.bool('export_lights', false),
     extras: a.bool('export_extras', false),
+    copyright: a.str('export_copyright', ''),
     materials: materials === 'NONE' ? 'NONE' : 'EXPORT',
     normals: a.bool('export_normals', true),
     texcoords: a.bool('export_texcoords', true),
@@ -165,6 +186,9 @@ function exportWarnings(s: Session, opt: ExportOptions, evaluate: (o: Obj, me: M
     if (left.length) out.push(`Warning: the ${what}${left.length > 1 ? 's' : ''} ${names(left)} ${left.length > 1 ? 'are' : 'is'} not in the file. Pass export_${what}s=True to export ${left.length > 1 ? 'them' : 'it'}.`);
   }
   out.push(...rigWarnings(objects, opt));
+  const now = s.blend.scene.frameCurrent;
+  const elsewhere = opt.currentFrame || (opt.animation && opt.skin.rest) ? [] : objects.filter((o) => (!opt.skin.rest || !(o.data instanceof Armature)) && [o, ...(o.data instanceof Mesh ? [o.data] : [])].some((x) => movesBetween(x, 0, now)));
+  if (elsewhere.length) out.push(`Warning: the file has ${names(elsewhere)} as at frame 0, not as at the current frame ${now}, as in Blender. Pass export_current_frame=True for frame ${now}.`);
   const moving = opt.morph.on ? meshes.filter((o) => o.data instanceof Mesh && o.data.data.shapes.length > 1) : [];
   const flat = opt.applyModifiers ? moving.filter((o) => modified.includes(o)) : [];
   if (flat.length) out.push(`Warning: the shape keys of ${names(flat)} do not move in the file, as in Blender: export_apply=True writes the mesh its modifiers make once. Apply the modifiers before adding shape keys (bpy.ops.object.modifier_apply).`);
@@ -211,7 +235,7 @@ function rigWarnings(objects: Obj[], opt: ExportOptions): string[] {
     const { data } = o;
     if (data instanceof Armature && opt.skin.rest && !(opt.animation && curvesOf(o).length)) {
       const posed = data.bones.filter((b) => o.pose.some((p) => p.bone === b.id && placeOf(p).some((x, i) => Math.abs(x - (i % 5 ? 0 : 1)) > 1e-4)));
-      if (posed.length) return [`Warning: the pose of ${o.name} is not in the file, which has the bones at rest: key it (bone.keyframe_insert), or pass export_rest_position_armature=False.`];
+      if (posed.length) return [`Warning: the pose of ${o.name} is not in the file, which has the bones at rest: key it (bone.keyframe_insert), or pass export_rest_position_armature=False${curvesOf(o).length && !opt.currentFrame ? ' and export_current_frame=True' : ''}.`];
     }
     if (!(data instanceof Mesh)) return [];
     const by = o.modifiers.flatMap((m) => (m.type === 'ARMATURE' ? [m.settings.get('object')] : [])).find((x) => x instanceof Obj);

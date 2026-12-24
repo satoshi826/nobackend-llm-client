@@ -2,10 +2,11 @@
 // Blender's memory pools reuse them, so the order to_mesh writes follows the same rule as Blender's. Each vertex knows
 // the edges and faces that use it, so what meets at an element is found without going through the whole mesh, and is
 // given in the order of the slots
-import { carriedLayers, carriedNames, restoreCarried, type Carried } from './carry';
+import { carriedAttributes, carriedLayers, carriedNames, restoreCarried, type Carried } from './carry';
 import { doubleTargets } from './doubles';
 import { add, at, cornerWeight, cross, dot, f32, length, length32, newell, normalize, polygonNormal, scale, sub, transformPoint, type Mat4, type Vec3 } from './math';
 import { copySkin, MeshData, type SkinVertex } from './mesh';
+import { shadedNormals } from './normals';
 import { BpyError } from './scene';
 
 export class BMVert {
@@ -18,6 +19,8 @@ export class BMVert {
   index = -1;
   alive = true;
   slot = -1;
+  /** Where it was in a mesh with custom normals, which turn from there */
+  from: Vec3 | undefined;
   /** What a Skin modifier on the mesh it came from says of it */
   skin: SkinVertex | undefined;
   /** The edges and faces that use it, in no order */
@@ -62,6 +65,8 @@ export class BMFace {
   /** Per UV layer, two numbers per corner */
   uv = new Map<string, number[]>();
   normal: Vec3 = [0, 0, 0];
+  /** The custom normals of its corners, where the mesh it came from has them */
+  custom: Vec3[] | undefined;
   verts: BMVert[];
   constructor(bm: BMesh, verts: BMVert[]) {
     this.bm = bm;
@@ -129,8 +134,8 @@ export class BMesh {
   readonly edges = new Pool<BMEdge>();
   readonly faces = new Pool<BMFace>();
   uvLayers: string[] = [];
-  /** The color attributes, vertex groups and shape keys; their values go with the corners, beside the UVs */
-  carried: Carried = { colors: [], groups: [], shapes: [] };
+  /** The color attributes, vertex groups, shape keys and a script's attributes; their values go with the corners, beside the UVs */
+  carried: Carried = { colors: [], groups: [], shapes: [], attributes: [] };
   /** The shape key its vertices are at, when that is not the first */
   openedAt: string | undefined;
   freed = false;
@@ -284,6 +289,7 @@ export class BMesh {
     for (const v of f.verts) drop(v.faces, f);
     f.verts = verts;
     f.loopStart = -1;
+    f.custom = undefined;
     for (const v of verts) v.faces.push(f);
   }
   /** Gives an edge other ends */
@@ -311,6 +317,8 @@ export class BMesh {
       f.uv.set(k, r);
     }
     f.normal = [-f.normal[0], -f.normal[1], -f.normal[2]];
+    const [first, ...rest] = f.custom?.map((x) => scale(x, -1)) ?? [];
+    f.custom = first && [first, ...rest.reverse()];
   }
 
   /** bm.to_mesh(me): indices follow the slots */
@@ -335,21 +343,29 @@ export class BMesh {
       m.materialIndex.push(f.materialIndex);
       for (const l of m.uvLayers) l.uv.push(...(f.uv.get(l.name) ?? Array.from({ length: f.verts.length * 2 }, () => 0)));
     }
-    if (this.carried.colors.length || this.carried.groups.length || this.carried.shapes.length) restoreCarried(m, this.carried);
+    if (this.faces.all.some((f) => f.custom)) {
+      m.customCo = vs.flatMap((v) => v.from ?? v.co);
+      const shaded = shadedNormals(Object.assign(m.copy(), { co: m.customCo }));
+      m.customNormals = this.faces.all.flatMap((f) => f.custom ?? shaded.slice(f.loopStart, f.loopStart + f.verts.length)).flat();
+    }
+    if (this.carried.colors.length || this.carried.groups.length || this.carried.shapes.length || this.carried.attributes.length) restoreCarried(m, this.carried);
     return m;
   }
 
   /** bm.from_mesh(me): appends the mesh's elements; its vertices and edges have their index in the mesh */
   fromMesh(m: MeshData): void {
     const vs: BMVert[] = [];
+    const custom = m.hasCustomNormals ? m.cornerNormals() : undefined;
     for (let i = 0; i < m.vertCount; i++) vs.push(this.newVert(m.vert(i)));
     vs.forEach((v, i) => {
       v.index = i;
       v.select = m.select?.vert[i] ?? true;
       v.skin = m.skin?.[i] && copySkin(m.skin[i]);
+      if (custom) v.from = v.co;
     });
     for (const l of m.uvLayers) if (!this.uvLayers.includes(l.name)) this.uvLayers.push(l.name);
-    const { colors, groups, shapes } = this.carried;
+    const { colors, groups, shapes, attributes } = this.carried;
+    for (const { name, type, domain } of carriedAttributes(m)) if (!attributes.some((a) => a.name === name)) attributes.push({ name, type, domain });
     for (const { name, type, domain } of m.colors) if (!colors.some((c) => c.name === name)) colors.push({ name, type, domain });
     for (const { id, name } of m.groups) if (!groups.some((g) => g.name === name)) groups.push({ id: groups.some((g) => g.id === id) ? Math.max(...groups.map((g) => g.id)) + 1 : id, name });
     for (const { co: _co, ...k } of m.shapes) if (!shapes.some((x) => x.name === k.name)) shapes.push(k);
@@ -371,6 +387,7 @@ export class BMesh {
       face.materialIndex = at(m.materialIndex, f);
       const s = at(m.loopStart, f);
       face.loopStart = s;
+      face.custom = custom?.slice(s, s + face.verts.length);
       for (const l of layers) face.uv.set(l.name, l.uv.slice(s * 2, (s + at(m.loopTotal, f)) * 2));
     }
     for (const v of vs) this.vertNormalUpdate(v);
@@ -570,7 +587,9 @@ export function weld(bm: BMesh, target: Map<BMVert, BMVert>): void {
       bm.killFace(f);
       continue;
     }
+    const { custom } = f;
     bm.setFaceVerts(f, vs);
+    f.custom = custom && uvKeep.flatMap((i) => custom.slice(i, i + 1));
     for (const [k, uv] of f.uv) f.uv.set(k, uvKeep.flatMap((i) => [at(uv, i * 2), at(uv, i * 2 + 1)]));
   }
   for (const v of [...target.keys()].sort(bySlot)) bm.killVert(v);

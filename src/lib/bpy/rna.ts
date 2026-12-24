@@ -20,8 +20,8 @@ export function blenderHas(type: string, name: string): boolean {
 }
 const FLOATS = new Set(list(names.floats));
 const INTS = new Set(list(names.ints));
-/** Whether a type's number is a float */
-export const isFloat = (type: string, name: string): boolean => FLOATS.has(name) && !INTS.has(`${type}.${name}`);
+/** Whether a type's number is a float; an attribute says it itself, by its own type */
+export const isFloat = (type: string, name: string): boolean => !type.startsWith('Attribute') && FLOATS.has(name) && !INTS.has(`${type}.${name}`);
 /** A type of Blender's as its classes spell it: POINT, PointLight */
 export const titled = (type: string): string => type.charAt(0) + type.slice(1).toLowerCase();
 export const isBlenderType = (name: string): boolean => list(names.classes).includes(name) || TYPES[name] !== undefined || name.startsWith('ShaderNode');
@@ -44,8 +44,6 @@ const INSTEAD: Record<string, string | undefined> = {
   'Object.instance_collection': 'Link copies of the objects instead: obj.copy().',
   keyframe_insert: 'glTF holds only the movement of objects, bones and shape keys: key their location, rotation and scale, and the value of a shape key.',
   'Mesh.vertex_colors': 'Use mesh.color_attributes.',
-  'Mesh.normals_split_custom_set': 'Use shade_smooth, set_sharp_from_angle or edge.use_edge_sharp.',
-  'Mesh.normals_split_custom_set_from_vertices': 'Use shade_smooth, set_sharp_from_angle or edge.use_edge_sharp.',
   'Context.temp_override': 'Set what the operator reads instead: view_layer.objects.active and select_set.',
   'NodesModifier.properties': 'Set the angle with bpy.ops.object.shade_auto_smooth(angle=…): called again, it changes the modifier that is there.',
   'NodesModifier.node_group': 'Geometry nodes are not evaluated here: build the shape with bmesh.',
@@ -81,7 +79,7 @@ const COLLECTIONS: Record<string, string | undefined> = {
   'Mesh.vertices': 'MeshVertices', 'Mesh.edges': 'MeshEdges', 'Mesh.polygons': 'MeshPolygons', 'Mesh.loops': 'MeshLoops', 'Mesh.uv_layers': 'UVLoopLayers', 'Mesh.materials': 'IDMaterials',
   'Curve.materials': 'IDMaterials', 'Curve.splines': 'CurveSplines', 'Spline.bezier_points': 'SplineBezierPoints', 'Spline.points': 'SplinePoints',
   'Object.modifiers': 'ObjectModifiers', 'Collection.objects': 'CollectionObjects', 'Collection.children': 'CollectionChildren', 'Scene.objects': 'SceneObjects', 'ViewLayer.objects': 'LayerObjects',
-  'NodeTree.nodes': 'Nodes', 'NodeTree.links': 'NodeLinks', 'ColorRamp.elements': 'ColorRampElements', 'Mesh.color_attributes': 'AttributeGroupMesh',
+  'NodeTree.nodes': 'Nodes', 'NodeTree.links': 'NodeLinks', 'ColorRamp.elements': 'ColorRampElements', 'Mesh.color_attributes': 'AttributeGroupMesh', 'Mesh.attributes': 'AttributeGroupMesh',
   'BlendData.node_groups': 'BlendDataNodeTrees', 'Object.vertex_groups': 'VertexGroups', 'Armature.bones': 'ArmatureBones', 'Armature.edit_bones': 'ArmatureEditBones'
 };
 /** The same for a collection, whose own errors Blender words differently */

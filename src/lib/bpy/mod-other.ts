@@ -1,6 +1,6 @@
 // The smaller modifiers: Triangulate, Weld, Displace, Simple Deform, Smooth, Edge Split and Screw, as
 // Blender 5.3 computes them
-import { at, dot, f32, length, sub, transformPoint, type Vec3 } from './math';
+import { at, dot, f32, length, sub, transformPoint, UP, type Vec3 } from './math';
 import { edgeKey, MeshData } from './mesh';
 import type { Settings } from './modifiers';
 import { Texture, unsupported, type Obj } from './scene';
@@ -19,7 +19,10 @@ export function triangulateModifier(me: MeshData, s: Settings): MeshData {
   out.co = [...me.co];
   out.uvLayers = me.uvLayers.map((l) => ({ name: l.name, uv: [] }));
   out.activeUv = me.activeUv;
+  const custom = me.hasCustomNormals ? me.cornerNormals() : undefined;
+  const normals: Vec3[] = [];
   const push = (corners: number[], f: number) => {
+    if (custom) normals.push(...corners.map((l) => custom[l] ?? UP));
     out.loopStart.push(out.loopVert.length);
     out.loopTotal.push(corners.length);
     out.loopVert.push(...corners.map((l) => at(me.loopVert, l)));
@@ -39,6 +42,8 @@ export function triangulateModifier(me: MeshData, s: Settings): MeshData {
     for (let i = 0; i < corners.length; i += 3) push(corners.slice(i, i + 3).map((c) => s0 + c), f);
   }
   out.calcEdges();
+  out.sharpen(me.sharpPairs());
+  if (custom) out.setNormals(normals);
   return out;
 }
 
@@ -235,6 +240,18 @@ export function edgeSplit(me: MeshData, s: Settings): MeshData {
     for (const [l, id] of fan) out.loopVert[l] = at(copies, id);
   }
   out.select = undefined;
+  // The edges are those of the faces, sharp on every copy, and those that had no face
+  const used = new Set(edgeFaces.keys());
+  const loose = me.edges.flatMap((_, i) => (i % 2 === 0 && !used.has(edgeKey(at(me.edges, i), at(me.edges, i + 1))) ? [i / 2] : []));
+  out.edges = loose.flatMap((e) => [at(me.edges, e * 2), at(me.edges, e * 2 + 1)]);
+  out.sharpEdge = loose.map((e) => me.sharpEdge[e] ?? false);
   out.calcEdges();
+  out.sharpen(
+    me.loopTotal.flatMap((n, f) => {
+      const s0 = at(me.loopStart, f);
+      return Array.from({ length: n }, (_, i): [number, number] => [s0 + i, s0 + ((i + 1) % n)]).filter(([a, b]) => sharpKeys.has(edgeKey(at(me.loopVert, a), at(me.loopVert, b)))).map(([a, b]): [number, number] => [at(out.loopVert, a), at(out.loopVert, b)]);
+    })
+  );
+  if (me.hasCustomNormals) out.setNormals(me.cornerNormals());
   return out;
 }

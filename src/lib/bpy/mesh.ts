@@ -1,7 +1,9 @@
 // A mesh as Blender keeps one: vertices, edges, and faces (polygons) as runs of corners (loops), with the face
 // attributes the survey's scripts touch (sharp_face, material_index) and UV maps on the corners
+import { domainSize, fitted, isOwn, SIZES, type Attribute } from './attributes';
 import type { ColorAttribute } from './colors';
-import { add, at, cornerWeight, f32, f32v, normalize, normalMatrix, newell, polygonCenter, polygonNormal, sub, transformDir, transformPoint, unit32, type Mat4, type Vec3 } from './math';
+import { add, at, cornerWeight, det3, f32, f32v, normalize, normalMatrix, newell, polygonCenter, polygonNormal, sub, transformDir, transformPoint, unit32, type Mat4, type Vec3 } from './math';
+import { customNormals, shadedNormals } from './normals';
 import type { Material } from './scene';
 import type { ShapeKey } from './shapes';
 
@@ -56,6 +58,10 @@ export class MeshData {
   colors: ColorAttribute[] = [];
   activeColor = 0;
   renderColor = 0;
+  /** What a script keeps on the elements under a name */
+  attributes: Attribute[] = [];
+  /** The name of the one a script made active */
+  activeAttribute = '';
   groups: VertexGroup[] = [];
   /** The id of the active group */
   activeGroup = 0;
@@ -63,8 +69,9 @@ export class MeshData {
   shapes: ShapeKey[] = [];
   /** How thick the Skin modifier makes the mesh at each vertex, and whether it starts there; none: no such modifier */
   skin: SkinVertex[] | undefined;
-  /** Custom normals, three numbers per corner (an imported mesh has them); empty when there are none */
+  /** Custom normals, three numbers per corner (an imported mesh has them), and where the vertices were when they were given; empty when there are none */
   customNormals: number[] = [];
+  customCo: number[] = [];
   /** The material slots a modifier gave the evaluated mesh, in place of the object's */
   slots: (Material | null)[] | undefined;
   /** What is selected, per vertex, edge and face; none: all of it, as a new primitive has it */
@@ -105,6 +112,8 @@ export class MeshData {
     m.uvLayers = this.uvLayers.map((l) => ({ name: l.name, uv: [...l.uv] }));
     m.activeUv = this.activeUv;
     m.colors = this.colors.map((c) => ({ ...c, v: [...c.v] }));
+    m.attributes = this.attributes.map((a) => ({ ...a, v: [...a.v] }));
+    m.activeAttribute = this.activeAttribute;
     m.activeColor = this.activeColor;
     m.renderColor = this.renderColor;
     m.groups = this.groups.map((g) => ({ ...g, w: [...g.w] }));
@@ -112,6 +121,7 @@ export class MeshData {
     m.shapes = this.shapes.map((k) => ({ ...k, co: [...k.co] }));
     m.skin = this.skin?.map(copySkin);
     m.customNormals = [...this.customNormals];
+    m.customCo = [...this.customCo];
     if (this.select) m.select = { vert: [...this.select.vert], edge: [...this.select.edge], face: [...this.select.face] };
     return m;
   }
@@ -129,12 +139,13 @@ export class MeshData {
     this.fitAttributes();
   }
 
-  /** Gives the vertices and corners added to the mesh a color of zeros in every attribute and one place in every shape key, and puts them in no group, as Blender does */
+  /** Gives the vertices and corners added to the mesh zeros in every attribute and one place in every shape key, and puts them in no group, as Blender does */
   fitAttributes(): void {
     for (const g of this.groups) while (g.w.length < this.vertCount) g.w.push(-1);
     for (const { co } of this.shapes) co.push(...this.co.slice(co.length));
     while (this.skin && this.skin.length < this.vertCount) this.skin.push({ radius: [0, 0], root: false });
     for (const c of this.colors) while (c.v.length < (c.domain === 'POINT' ? this.vertCount : this.loopCount) * 4) c.v.push(0);
+    fitted(this);
   }
 
   /** A new vertex group, with no vertex in it */
@@ -162,6 +173,16 @@ export class MeshData {
       }
     }
     while (this.sharpEdge.length < this.edges.length / 2) this.sharpEdge.push(false);
+  }
+
+  /** The vertex pairs of the edges marked sharp */
+  sharpPairs(): [number, number][] {
+    return this.sharpEdge.flatMap((sharp, e): [number, number][] => (sharp ? [[at(this.edges, e * 2), at(this.edges, e * 2 + 1)]] : []));
+  }
+  /** Marks the edges between these pairs of vertices sharp */
+  sharpen(pairs: [number, number][]): void {
+    const keys = new Set(pairs.map(([a, b]) => edgeKey(a, b)));
+    if (keys.size) this.sharpEdge = this.sharpEdge.map((s, e) => s || keys.has(edgeKey(at(this.edges, e * 2), at(this.edges, e * 2 + 1))));
   }
 
   /** Where a face's corners are */
@@ -192,13 +213,15 @@ export class MeshData {
     return cornerWeight(sub(p, v), sub(q, v));
   }
 
-  /** Each vertex's normal: its faces' normals weighted by their corners' angles */
+  /** Each vertex's normal: its faces' normals, or the custom ones of its corners, weighted by the angles there */
   vertexNormals(): Vec3[] {
     const sum: (Vec3 | undefined)[] = Array.from({ length: this.vertCount }, () => undefined);
-    for (const [f, n] of this.faceNormals().entries()) {
+    const own = this.hasCustomNormals ? customNormals(this) : undefined;
+    for (const [f, faceNormal] of this.faceNormals().entries()) {
       const vs = this.faceVerts(f);
       vs.forEach((v, i) => {
         const w = this.cornerWeight(f, i);
+        const n = own?.[at(this.loopStart, f) + i] ?? faceNormal;
         sum[v] = add(sum[v] ?? [0, 0, 0], [n[0] * w, n[1] * w, n[2] * w]);
       });
     }
@@ -206,77 +229,20 @@ export class MeshData {
     return sum.map((s, v) => normalize(s ?? this.vert(v)));
   }
 
-  /**
-   * The normal of each corner, as Blender 4.1 and later give them: a flat face's normal on its corners; on a smooth
-   * face, the angle-weighted normals of the faces around the vertex up to sharp edges, where an edge is sharp when it
-   * is marked so, borders a flat face, has other than two faces, or its faces disagree on its direction
-   */
+  /** The normal of each corner: the custom ones, or those of the shading */
   cornerNormals(): Vec3[] {
-    if (this.customNormals.length === this.loopCount * 3 && this.loopCount) return Array.from({ length: this.loopCount }, (_, l): Vec3 => [at(this.customNormals, l * 3), at(this.customNormals, l * 3 + 1), at(this.customNormals, l * 3 + 2)]);
-    const faceN = this.faceNormals();
-    const out: Vec3[] = Array.from({ length: this.loopCount }, (): Vec3 => [0, 0, 1]);
-    const anySharp = this.sharpFace.some(Boolean) || this.sharpEdge.some(Boolean);
-    if (!anySharp) {
-      const vn = this.vertexNormals();
-      for (let l = 0; l < this.loopCount; l++) out[l] = vn[at(this.loopVert, l)] ?? [0, 0, 1];
-      return out;
-    }
-    // The faces of each edge, with the direction each runs it
-    const sharpKeys = new Set<number>();
-    for (let e = 0; e < this.edges.length / 2; e++) if (this.sharpEdge[e]) sharpKeys.add(edgeKey(at(this.edges, e * 2), at(this.edges, e * 2 + 1)));
-    const edgeFaces = new Map<number, { f: number; fwd: boolean }[]>();
-    for (let f = 0; f < this.faceCount; f++) {
-      const vs = this.faceVerts(f);
-      vs.forEach((a, i) => {
-        const b = at(vs, (i + 1) % vs.length);
-        const k = edgeKey(a, b);
-        const list = edgeFaces.get(k);
-        if (list) list.push({ f, fwd: a < b });
-        else edgeFaces.set(k, [{ f, fwd: a < b }]);
-      });
-    }
-    const smoothJoin = (k: number): [number, number] | undefined => {
-      const list = edgeFaces.get(k);
-      if (!list || list.length !== 2 || sharpKeys.has(k)) return undefined;
-      const [p, q] = list;
-      if (!p || !q || p.fwd === q.fwd || this.sharpFace[p.f] || this.sharpFace[q.f]) return undefined;
-      return [p.f, q.f];
-    };
-    // Union the corners of each vertex across smooth edges, then sum each group
-    const parent = Array.from({ length: this.loopCount }, (_, i) => i);
-    const find = (i: number): number => {
-      while (parent[i] !== i) i = parent[i] = at(parent, at(parent, i));
-      return i;
-    };
-    const cornerOf = (f: number, v: number) => {
-      const s = at(this.loopStart, f);
-      for (let l = s; l < s + at(this.loopTotal, f); l++) if (this.loopVert[l] === v) return l;
-      return -1;
-    };
-    for (const [k] of edgeFaces) {
-      const join = smoothJoin(k);
-      if (!join) continue;
-      for (const v of edgeEnds(k)) {
-        const la = cornerOf(join[0], v);
-        const lb = cornerOf(join[1], v);
-        if (la >= 0 && lb >= 0) parent[find(la)] = find(lb);
-      }
-    }
-    const sums = new Map<number, Vec3>();
-    for (let f = 0; f < this.faceCount; f++) {
-      const s = at(this.loopStart, f);
-      for (let i = 0; i < at(this.loopTotal, f); i++) {
-        const root = find(s + i);
-        const w = this.cornerWeight(f, i);
-        const n = faceN[f] ?? [0, 0, 1];
-        sums.set(root, add(sums.get(root) ?? [0, 0, 0], [n[0] * w, n[1] * w, n[2] * w]));
-      }
-    }
-    for (let f = 0; f < this.faceCount; f++) {
-      const s = at(this.loopStart, f);
-      for (let l = s; l < s + at(this.loopTotal, f); l++) out[l] = this.sharpFace[f] ? (faceN[f] ?? [0, 0, 1]) : normalize(sums.get(find(l)) ?? [0, 0, 1]);
-    }
-    return out;
+    if (this.hasCustomNormals) return customNormals(this);
+    if (this.sharpFace.some(Boolean) || this.sharpEdge.some(Boolean)) return shadedNormals(this);
+    const vn = this.vertexNormals();
+    return this.loopVert.map((v) => vn[v] ?? [0, 0, 1]);
+  }
+  get hasCustomNormals(): boolean {
+    return this.loopCount > 0 && this.customNormals.length === this.loopCount * 3;
+  }
+  /** Gives the corners normals of their own, where the vertices are now */
+  setNormals(normals: Vec3[]): void {
+    this.customNormals = normals.flatMap((n) => n.map(f32));
+    this.customCo = [...this.co];
   }
 
   /**
@@ -318,12 +284,11 @@ export class MeshData {
 
   /** Every vertex moved by the matrix, and its places in the shape keys unless they are to stay */
   transform(m: Mat4, shapes = true): void {
-    for (const co of [this.co, ...(shapes ? this.shapes.map((k) => k.co) : [])]) for (let i = 0; i < co.length; i += 3) transformPoint(m, [at(co, i), at(co, i + 1), at(co, i + 2)]).forEach((x, k) => (co[i + k] = f32(x)));
+    // A mirrored surface has its custom normals mirrored; any other takes them along
     const turn = normalMatrix(m);
-    for (let l = 0; l * 3 < this.customNormals.length; l++) {
-      const n = normalize(transformDir(turn, [at(this.customNormals, l * 3), at(this.customNormals, l * 3 + 1), at(this.customNormals, l * 3 + 2)]));
-      for (let i = 0; i < 3; i++) this.customNormals[l * 3 + i] = f32(at(n, i));
-    }
+    const mirrored = this.hasCustomNormals && det3(m) < 0 ? customNormals(this).map((n) => normalize(transformDir(turn, n))) : undefined;
+    for (const co of [this.co, ...(shapes ? this.shapes.map((k) => k.co) : [])]) for (let i = 0; i < co.length; i += 3) transformPoint(m, [at(co, i), at(co, i + 1), at(co, i + 2)]).forEach((x, k) => (co[i + k] = f32(x)));
+    if (mirrored) this.setNormals(mirrored);
   }
 
   /** Flips the faces whose winding a transform with a negative determinant turned inside out (as transform_apply does) */
@@ -344,6 +309,12 @@ export class MeshData {
         const old = c.v.slice(s * 4, (s + n) * 4);
         for (let i = 4; i < old.length; i++) c.v[s * 4 + i] = at(old, (n - Math.floor(i / 4)) * 4 + (i % 4));
       }
+      for (const a of this.attributes) {
+        if (a.domain !== 'CORNER') continue;
+        const size = SIZES[a.type];
+        const old = a.v.slice(s * size, (s + n) * size);
+        for (let i = size; i < old.length; i++) a.v[s * size + i] = at(old, (n - Math.floor(i / size)) * size + (i % size));
+      }
       if (this.customNormals.length) {
         const cn: number[] = [];
         for (let i = n - 1; i >= 1; i--) cn.push(...this.customNormals.slice((s + i) * 3, (s + i) * 3 + 3));
@@ -360,6 +331,14 @@ export class MeshData {
     for (const c of this.colors) {
       const src = other.colors.find((x) => x.name === c.name && x.domain === c.domain);
       for (const x of src?.v ?? Array.from({ length: (c.domain === 'POINT' ? other.vertCount : other.loopCount) * 4 }, () => 0)) c.v.push(x);
+    }
+    // Other attributes too, with zeros on the elements of the mesh that lacks one
+    fitted(this);
+    for (const { name, type, domain } of other.attributes) if (!this.attributes.some((a) => a.name === name)) this.attributes.push({ name, type, domain, v: Array.from({ length: domainSize(this, domain) * SIZES[type] }, () => 0) });
+    for (const a of this.attributes) if (isOwn(a)) {
+      const src = other.attributes.find((x) => x.name === a.name && x.type === a.type && x.domain === a.domain);
+      const n = domainSize(other, a.domain) * SIZES[a.type];
+      for (let i = 0; i < n; i++) a.v.push(src?.v[i] ?? 0);
     }
     // Vertex groups too: a vertex is in none that its mesh lacks
     for (const { name } of other.groups) if (!this.groups.some((g) => g.name === name)) this.addGroup(name);
@@ -382,11 +361,11 @@ export class MeshData {
     const base = this.vertCount;
     const loopBase = this.loopCount;
     // Custom normals join too: the mesh without them gives its own
-    if (this.customNormals.length || other.customNormals.length) {
-      if (!this.customNormals.length) this.customNormals = this.cornerNormals().flat();
+    let joined: Vec3[] | undefined;
+    if (this.hasCustomNormals || other.hasCustomNormals) {
       const moved = other.copy();
       moved.transform(m);
-      this.customNormals = this.customNormals.concat(moved.cornerNormals().flat());
+      joined = [...this.cornerNormals(), ...moved.cornerNormals()];
     }
     for (let v = 0; v < other.vertCount; v++) {
       const p = transformPoint(m, other.vert(v));
@@ -407,5 +386,6 @@ export class MeshData {
       const src = other.uvLayers.find((x) => x.name === l.name);
       for (let i = 0; i < other.loopCount * 2; i++) l.uv.push(src ? at(src.uv, i) : 0);
     }
+    if (joined) this.setNormals(joined);
   }
 }

@@ -1339,6 +1339,51 @@ result = [opened, mesh["extras"]["targetNames"], mesh["weights"], most, [c["targ
     expect(r).toEqual([true, ['Wide', 'More', 'On'], [expect.closeTo(0.15625, 4), 0, 0], [1, 1.5, 1], null, false]);
   });
 
+  test('custom normals and attributes come back with the main file, and the modifiers have them', () => {
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings()
+me = bpy.context.object.data
+me.shade_smooth()
+me.normals_split_custom_set_from_vertices([(0, 0, 1)] * 8)
+a = me.attributes.new("height", "FLOAT", "POINT")
+a.data.foreach_set("value", [i * 0.5 for i in range(8)])
+me.attributes.new("kind", "INT", "FACE").data[2].value = 7
+me.attributes.new("wet", "BOOLEAN", "CORNER").data[5].value = True
+bpy.ops.wm.save_as_mainfile(filepath="/tmp/attributes.gltf")
+bpy.ops.wm.open_mainfile(filepath="/tmp/attributes.gltf")
+o = bpy.context.object
+me = o.data
+def state(me):
+    return [me.has_custom_normals, sorted({tuple(round(x, 3) for x in n.vector) for n in me.corner_normals}), [x.value for x in me.attributes["height"].data], [x.value for x in me.attributes["kind"].data], [i for i, x in enumerate(me.attributes["wet"].data) if x.value]]
+opened = state(me)
+o.modifiers.new("Array", "ARRAY").count = 2
+result = [opened, state(o.evaluated_get(bpy.context.evaluated_depsgraph_get()).data)]`);
+    const heights = [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5];
+    expect(r).toEqual([
+      [true, [[0, 0, 1]], heights, [0, 0, 7, 0, 0, 0], [5]],
+      [true, [[0, 0, 1]], [...heights, ...heights], [0, 0, 7, 0, 0, 0, 0, 0, 7, 0, 0, 0], [5, 29]]
+    ]);
+  });
+
+  test('attributes this bpy does not carry are refused by name', () => {
+    const r = run(`import bpy
+A = bpy.context.object.data.attributes
+result = []
+for what in (lambda: A.new("a", "QUATERNION", "POINT"), lambda: A.new("a", "FLOAT_COLOR", "FACE"), lambda: A.new("crease_edge", "FLOAT", "EDGE"), lambda: A.new("a", "FLOAT", "CURVE"), lambda: A.remove(A["position"])):
+    try:
+        what()
+        result.append(None)
+    except Exception as e:
+        result.append(f"{type(e).__name__}: {e}")`);
+    expect(r).toEqual([
+      expect.stringMatching(/^NotImplementedError: .*QUATERNION/),
+      expect.stringMatching(/^NotImplementedError: /),
+      expect.stringMatching(/^NotImplementedError: .*crease_edge/),
+      expect.stringMatching(/^RuntimeError: .*domain not supported/),
+      expect.stringMatching(/^RuntimeError: .*required and cannot be removed/)
+    ]);
+  });
+
   test('export warns of shape keys the file has not as they are', () => {
     const said: string[] = [];
     py.setStdout({ batched: (line) => said.push(line) });

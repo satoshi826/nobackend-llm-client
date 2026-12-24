@@ -2,7 +2,7 @@
 // thickness·(offset+1)/2 and the copy by thickness·(offset−1)/2 (swapped when the normals flip; with even thickness,
 // each scaled by its faces' angle-weighted 1/cos to its normal). The copies make a shell with the faces reversed, and
 // each edge of a single face gets a rim face joining it to its copy
-import { angle, at, dot, f32, sub } from './math';
+import { angle, at, dot, f32, scale, sub, UP } from './math';
 import { edgeKey, MeshData } from './mesh';
 import type { Settings } from './modifiers';
 
@@ -74,6 +74,8 @@ export function solidify(me: MeshData, s: Settings): MeshData {
   out.loopVert = [...me.loopVert];
   out.sharpFace = [...me.sharpFace];
   out.materialIndex = [...me.materialIndex];
+  // The corners of the other side, by those they come from
+  const turned: number[] = [];
   const matOfs = Math.round(s.num('material_offset'));
   const rimOfs = Math.round(s.num('material_offset_rim'));
   for (let f = 0; f < me.faceCount; f++) {
@@ -83,6 +85,7 @@ export function solidify(me: MeshData, s: Settings): MeshData {
     out.loopStart.push(out.loopVert.length);
     out.loopTotal.push(cnt);
     out.loopVert.push(...order.map((i) => at(me.loopVert, st + i) + n));
+    turned.push(...order.map((i) => st + i));
     out.sharpFace.push(me.sharpFace[f] ?? false);
     out.materialIndex.push(at(me.materialIndex, f) + matOfs);
     me.uvLayers.forEach((l, i) => out.uvLayers[i]?.uv.push(...order.flatMap((k) => [at(l.uv, (st + k) * 2), at(l.uv, (st + k) * 2 + 1)])));
@@ -102,7 +105,11 @@ export function solidify(me: MeshData, s: Settings): MeshData {
       out.uvLayers[i]?.uv.push(...ub, ...ua, ...ua, ...ub);
     });
   }
-  if (me.customNormals.length) out.customNormals = [];
+  if (me.hasCustomNormals) {
+    // The other side has them turned round; the rim has those of its faces
+    const own = me.cornerNormals();
+    out.setNormals([...own, ...turned.map((l) => scale(own[l] ?? UP, -1)), ...out.cornerNormals().slice(own.length * 2)]);
+  }
   return out;
 }
 

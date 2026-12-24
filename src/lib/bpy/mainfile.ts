@@ -2,6 +2,7 @@
 // extras.bpy holds all of bpy.data (base meshes, modifier stacks, Blender's settings glTF has no place for) and what
 // the glTF parts were when saved. Opening restores bpy.data, then takes from the glTF parts whatever another tool
 // changed since (a node's transform, a mesh, a material), and imports nodes it added
+import { isDomain, isType } from './attributes';
 import { arr, fingerprint, numOr, obj, readGltf, type GltfFile, type Json } from './gltfread';
 import { TO_GLTF } from './gltf-skin';
 import { importGltf, leftOut, nodeMatrix, toBlender, UNCORRECT } from './importer';
@@ -140,10 +141,11 @@ function encodeMesh(m: MeshData): Json {
     uvLayers: m.uvLayers.map((l) => ({ name: l.name, uv: f32b(l.uv) })),
     activeUv: m.activeUv,
     ...(m.colors.length && { colors: m.colors.map((c) => ({ ...c, v: f32b(c.v) })), activeColor: m.activeColor, renderColor: m.renderColor }),
+    ...(m.attributes.length && { attributes: m.attributes.map((a) => ({ ...a, v: a.type.startsWith('INT') ? i32b(a.v) : packed(a.v) })) }),
     ...(m.groups.length && { groups: m.groups.map((g) => ({ ...g, w: packed(g.w) })), activeGroup: m.activeGroup }),
     ...(m.shapes.length && { shapes: m.shapes.map((k) => ({ ...k, co: f32b(k.co) })) }),
     ...(m.skin && { skin: m.skin }),
-    customNormals: f32b(m.customNormals)
+    customNormals: f32b(m.hasCustomNormals ? m.cornerNormals().flat() : [])
   };
 }
 
@@ -162,6 +164,7 @@ function decodeMesh(j: Json): MeshData {
   m.colors = arr(j.colors).map(obj).map((c) => ({ name: String(c.name), type: c.type === 'BYTE_COLOR' ? 'BYTE_COLOR' : 'FLOAT_COLOR', domain: c.domain === 'CORNER' ? 'CORNER' : 'POINT', v: f32a(c.v) }));
   m.activeColor = numOr(j.activeColor, 0);
   m.renderColor = numOr(j.renderColor, 0);
+  m.attributes = arr(j.attributes).map(obj).flatMap(({ name, type, domain, v }) => (isType(type) && isDomain(domain) ? [{ name: String(name), type, domain, v: type.startsWith('INT') ? i32a(v) : unpacked(v) }] : []));
   m.groups = arr(j.groups).map(obj).map((g) => ({ id: numOr(g.id, 0), name: String(g.name), w: unpacked(g.w) }));
   m.activeGroup = numOr(j.activeGroup, 0);
   m.shapes = arr(j.shapes).map(obj).map((k) => ({
@@ -170,6 +173,7 @@ function decodeMesh(j: Json): MeshData {
   }));
   if (j.skin !== undefined) m.skin = arr(j.skin).map(obj).map((v) => ({ radius: [numOr(arr(v.radius)[0], 0), numOr(arr(v.radius)[1], 0)], root: v.root === true }));
   m.customNormals = f32a(j.customNormals);
+  m.customCo = [...m.co];
   return m;
 }
 

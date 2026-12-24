@@ -18,11 +18,12 @@ import { Armature, Mesh, type Modifier, Obj, unsupported } from './scene';
 import { skinBones } from './skin';
 
 /** Blender's exporter arguments that change nothing this bpy writes (UI state...): taken in silence */
-const SILENT = ['check_existing', 'filter_glob', 'ui_tab', 'will_save_settings', 'gltf_export_id', 'export_loglevel', 'use_active_scene', 'export_keep_originals', 'export_copyright', 'export_texture_dir', 'export_image_format', 'export_image_quality', 'export_jpeg_quality', 'export_image_add_compressed_images', 'export_compressed_images_type', 'export_compressed_images_fallback', 'export_unused_images', 'export_unused_textures', 'export_original_specular', 'export_attributes', 'export_shared_accessors', 'export_gpu_instances', 'export_gn_mesh', 'export_pointclouds', 'export_hierarchy_flatten_objs', 'export_hierarchy_full_collections', 'export_optimize_disable_viewport', 'collection_center_mode', 'collection_center_object', 'export_morph_tangent', 'export_morph_reset_sk_data', 'export_try_omit_sparse_sk', 'export_nla_strips'];
+const SILENT = ['check_existing', 'filter_glob', 'ui_tab', 'will_save_settings', 'gltf_export_id', 'export_loglevel', 'use_active_scene', 'export_keep_originals', 'export_copyright', 'export_texture_dir', 'export_image_format', 'export_image_quality', 'export_jpeg_quality', 'export_image_add_compressed_images', 'export_compressed_images_type', 'export_compressed_images_fallback', 'export_unused_images', 'export_unused_textures', 'export_original_specular', 'export_shared_accessors', 'export_gpu_instances', 'export_gn_mesh', 'export_pointclouds', 'export_hierarchy_flatten_objs', 'export_hierarchy_full_collections', 'export_optimize_disable_viewport', 'collection_center_mode', 'collection_center_object', 'export_morph_tangent', 'export_morph_reset_sk_data', 'export_try_omit_sparse_sk', 'export_nla_strips'];
 
 /** Blender's exporter arguments that would change the file but this bpy does not do: taken, with a line saying so when set */
 const NOTED: [name: string, plain: unknown][] = [
   ['use_renderable', false],
+  ['export_attributes', false],
   ['use_active_collection', false],
   ['use_active_collection_with_nested', true],
   ['collection', ''],

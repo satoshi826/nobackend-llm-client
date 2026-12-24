@@ -17,6 +17,7 @@ import { decimate } from './decimate';
 import { skin } from './mod-skin';
 import { subsurf } from './mod-subsurf';
 import { displace, edgeSplit, simpleDeform, smooth, triangulateModifier, weldModifier } from './mod-other';
+import { weightedNormal } from './mod-weighted';
 import { remesh } from './remesh';
 import { shaped, type ShapeKey } from './shapes';
 import { screw } from './screw';
@@ -100,7 +101,7 @@ export const MODIFIERS = new Map<string, ModifierType>([
   ['SOLIDIFY', { fixed: { solidify_mode: 'Use the EXTRUDE mode.', thickness_clamp: 'Leave it 0.', use_thickness_angle_clamp: 'Leave it off.', use_quality_normals: 'Leave it off.', use_rim_only: 'Leave it off.', use_flat_faces: 'Leave it off.', vertex_group: VG, shell_vertex_group: VG, rim_vertex_group: VG, edge_crease_inner: 'Leave it 0.', edge_crease_outer: 'Leave it 0.', edge_crease_rim: 'Leave it 0.', bevel_convex: 'Leave it 0.' }, apply: solidify }],
   ['BOOLEAN', { fixed: { use_self: 'Leave it off.', use_hole_tolerant: 'Leave it off.', debug_options: 'Leave it empty.' }, colors: 'single', apply: boolean }],
   ['BEVEL', { fixed: { affect: 'Bevel edges.', vertex_group: VG, offset_type: 'Use OFFSET.', profile_type: 'Use SUPERELLIPSE.', profile: 'Leave it 0.5.', material: 'Leave it -1.', mark_seam: 'Leave it off.', mark_sharp: 'Leave it off.', face_strength_mode: 'Leave it FSTR_NONE.', miter_outer: 'Leave it MITER_SHARP.', miter_inner: 'Leave it MITER_SHARP.', vmesh_method: 'Leave it ADJ.' }, colors: 'single', apply: bevelModifier }],
-  ['TRIANGULATE', { fixed: { keep_custom_normals: 'Leave it off.' }, apply: triangulateModifier }],
+  ['TRIANGULATE', { fixed: {}, apply: triangulateModifier }],
   ['WELD', { fixed: { vertex_group: VG, mode: 'Use ALL.', loose_edges: 'Leave it off.' }, apply: weldModifier }],
   ['DISPLACE', { fixed: { vertex_group: VG, texture_coords_object: 'Use LOCAL or GLOBAL texture_coords.' }, apply: displace }],
   ['SIMPLE_DEFORM', { fixed: { origin: 'Place the object at the deform origin.', vertex_group: VG, lock_x: 'Leave it off.', lock_y: 'Leave it off.', lock_z: 'Leave it off.' }, apply: simpleDeform }],
@@ -108,6 +109,7 @@ export const MODIFIERS = new Map<string, ModifierType>([
   ['SUBSURF', { fixed: { use_custom_normals: 'Leave it off.', use_adaptive_subdivision: 'Leave it off.' }, apply: subsurf }],
   ['REMESH', { fixed: { mode: 'Use VOXEL with voxel_size.', adaptivity: 'Leave it 0; a larger voxel_size gives fewer faces.' }, apply: remesh }],
   ['DECIMATE', { fixed: { decimate_type: 'Use COLLAPSE with ratio.', vertex_group: VG, use_symmetry: 'Leave it off, and put a Mirror modifier after it on half of the mesh.' }, apply: decimate }],
+  ['WEIGHTED_NORMAL', { fixed: {}, moves: true, apply: weightedNormal }],
   ['EDGE_SPLIT', { fixed: {}, apply: edgeSplit }],
   [SMOOTH_BY_ANGLE, {
     fixed: {},

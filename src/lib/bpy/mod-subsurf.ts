@@ -48,11 +48,12 @@ function edgesOf(g: Grid): Map<number, { a: number; b: number; faces: number[] }
 }
 
 /** One level: the face's points, then the edges' and the old points moved; each corner of a face becomes a quad */
-function refine(g: Grid, r: Rules): Grid {
+function refine(g: Grid, r: Rules): Grid & { mids: Map<number, number> } {
   const n = g.values.length;
   const edges = edgesOf(g);
   const facePts = g.faces.map((f) => avg(f.map((v) => pt(g.values, v))));
-  const edgeIndex = new Map<number, number>();
+  // The point on each edge
+  const mids = new Map<number, number>();
   const values: number[][] = [];
   const border = (e: { faces: number[] }) => e.faces.length !== 2;
   // Old points
@@ -85,7 +86,7 @@ function refine(g: Grid, r: Rules): Grid {
   for (const fp of facePts) values.push(fp);
   // Edge points
   for (const [k, e] of edges) {
-    edgeIndex.set(k, values.length);
+    mids.set(k, values.length);
     const mid = avg([pt(g.values, e.a), pt(g.values, e.b)]);
     values.push(border(e) || r.linear ? mid : avg([pt(g.values, e.a), pt(g.values, e.b), ...e.faces.map((f) => pt(facePts, f))]));
   }
@@ -96,12 +97,12 @@ function refine(g: Grid, r: Rules): Grid {
       const prev = at(f, (i + f.length - 1) % f.length);
       // A quad's children keep its directions (Blender's grid over the quad): the i-th starts i places on. An n-gon's
       // children each start at their corner, as Blender's grid per corner does
-      const q = [v, edgeIndex.get(edgeKey(v, next)) ?? 0, n + fi, edgeIndex.get(edgeKey(prev, v)) ?? 0];
+      const q = [v, mids.get(edgeKey(v, next)) ?? 0, n + fi, mids.get(edgeKey(prev, v)) ?? 0];
       const k = f.length === 4 ? (4 - i) % 4 : 0;
       faces.push([...q.slice(k), ...q.slice(0, k)]);
     })
   );
-  return { faces, values };
+  return { faces, values, mids };
 }
 
 /** The points moved onto the limit surface of a mesh of quads */
@@ -187,8 +188,14 @@ export function subsurf(me: MeshData, s: Settings): MeshData {
   let uvs = me.uvLayers.map((l) => uvGrid(me, l.uv).grid);
   // Which original face each face comes from
   let origin = Array.from({ length: me.faceCount }, (_, f) => f);
+  // A sharp edge stays sharp in its parts
+  let sharp = me.sharpPairs();
   for (let i = 0; i < levels; i++) {
     const next = refine(g, pos);
+    sharp = sharp.flatMap(([a, b]): [number, number][] => {
+      const mid = next.mids.get(edgeKey(a, b));
+      return mid === undefined ? [] : [[a, mid], [mid, b]];
+    });
     origin = g.faces.flatMap((f, fi) => f.map(() => at(origin, fi)));
     uvs = uvs.map((u, k) => refine(u, uvRules[k] ?? pos));
     g = next;
@@ -208,5 +215,6 @@ export function subsurf(me: MeshData, s: Settings): MeshData {
   out.uvLayers = me.uvLayers.map((l, i) => ({ name: l.name, uv: (uvs[i]?.faces ?? []).flatMap((f) => f.flatMap((p) => (uvValues[i]?.[p] ?? [0, 0]).map(Math.fround))) }));
   out.activeUv = me.activeUv;
   out.calcEdges();
+  out.sharpen(sharp);
   return out;
 }

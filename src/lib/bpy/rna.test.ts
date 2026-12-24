@@ -4,7 +4,7 @@ import { STRUCTS } from './structs/index';
 import { expect, test } from 'vitest';
 
 // References with no type of their own in bpy.types: how Blender calls them
-const NAMED: Record<string, string> = { NodeTree: 'ShaderNodeTree', NodeGroup: 'ShaderNodeTree', NodeTreeInterfaceSocket: 'NodeTreeInterfaceSocketFloat', Curve: 'TextCurve', Light: 'AreaLight', Texture: 'CloudsTexture', BMLoopUV: '', ColorAttribute: 'FloatColorAttribute', ColorAttributeValue: 'FloatColorAttributeValue', MeshVertexNormal: 'MeshNormalValue', MeshCornerNormal: 'MeshNormalValue', MeshPolygonNormal: 'MeshNormalValue', BlendData: '' };
+const NAMED: Record<string, string> = { NodeTree: 'ShaderNodeTree', NodeGroup: 'ShaderNodeTree', NodeTreeInterfaceSocket: 'NodeTreeInterfaceSocketFloat', Curve: 'TextCurve', Light: 'AreaLight', Texture: 'CloudsTexture', BMLoopUV: '', Attribute: 'FloatAttribute', AttributeValue: '', ColorAttribute: 'FloatColorAttribute', ColorAttributeValue: 'FloatColorAttributeValue', MeshVertexNormal: 'MeshNormalValue', MeshCornerNormal: 'MeshNormalValue', MeshPolygonNormal: 'MeshNormalValue', BlendData: '' };
 
 test('every name a type has here is one Blender has, but for its methods of Python', () => {
   const extra = Object.entries(STRUCTS).flatMap(([t, s]) => {

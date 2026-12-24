@@ -2,6 +2,7 @@
 import { MODIFIERS } from '../modifiers';
 import { animationStructs } from './animation';
 import { armatureStructs } from './armature';
+import { attributeStructs } from './attribute';
 import { bmeshStructs } from './bmesh';
 import { curveStructs } from './curve';
 import { materialStructs } from './material';
@@ -15,6 +16,7 @@ export const STRUCTS: Record<string, Struct<unknown> | undefined> = {
   ...sceneStructs,
   ...objectStructs,
   ...meshStructs,
+  ...attributeStructs,
   ...armatureStructs,
   ...curveStructs,
   ...materialStructs,

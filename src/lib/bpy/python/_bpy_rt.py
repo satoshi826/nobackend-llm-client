@@ -305,8 +305,8 @@ class Object(ID):
 
 class Mesh(ID):
     __slots__ = ()
-    _colls = ("vertices", "edges", "polygons", "loops", "materials", "uv_layers", "color_attributes", "skin_vertices", "loop_triangles", "vertex_normals", "polygon_normals", "corner_normals")
-    _methods = ("update", "validate", "transform", "shade_smooth", "shade_flat", "set_sharp_from_angle", "clear_geometry", "copy", "calc_loop_triangles")
+    _colls = ("vertices", "edges", "polygons", "loops", "materials", "uv_layers", "attributes", "color_attributes", "skin_vertices", "loop_triangles", "vertex_normals", "polygon_normals", "corner_normals")
+    _methods = ("update", "validate", "transform", "shade_smooth", "shade_flat", "set_sharp_from_angle", "clear_geometry", "copy", "calc_loop_triangles", "flip_normals", "normals_split_custom_set", "normals_split_custom_set_from_vertices")
 
     def from_pydata(self, vertices, edges, faces, shade_flat=True):
         call("call", self._r, "from_pydata", [vertices, edges, faces, shade_flat], {})
@@ -389,9 +389,13 @@ class Image(ID):
         pixels._set(value)
 
 
-class ColorAttribute(bpy_struct):
+class Attribute(bpy_struct):
     __slots__ = ()
     _colls = ("data",)
+
+
+class ColorAttribute(Attribute):
+    __slots__ = ()
 
 
 class Action(ID):
@@ -597,6 +601,7 @@ _ARGS = {
         "curves": ("name", "type"),
         "images": ("name", "width", "height", "alpha", "float_buffer", "stereo3d", "is_data", "tiled"),
         "color_attributes": ("name", "type", "domain"),
+        "attributes": ("name", "type", "domain"),
         "splines": ("type",),
         "fcurves": ("data_path", "index", "group_name"),
         "slots": ("id_type", "name"),
@@ -669,7 +674,7 @@ class bpy_prop_collection:
         vals = self._op("foreach_get", attr)
         if len(seq) != len(vals):
             raise RuntimeError(f"internal error setting the array, size mismatch: {len(seq)} != {len(vals)}")
-        seq[:] = vals
+        seq[:] = vals if isinstance(seq, list) else type(seq)(seq.typecode, vals) if hasattr(seq, "typecode") else tuple(vals)
 
     def foreach_set(self, attr, seq):
         self._op("foreach_set", attr, seq)
@@ -755,6 +760,11 @@ class _ColorAttributes(_WithActive):
     _OWN = ("active_color", "active_color_index", "active_color_name", "render_color_index", "default_color_name")
 
 
+class _Attributes(_ColorAttributes):
+    __slots__ = ()
+    _OWN = (*_ColorAttributes._OWN, "active", "active_index")
+
+
 class _Images(bpy_prop_collection):
     __slots__ = ()
 
@@ -806,6 +816,7 @@ TYPES = {
     "ActionChannelbag": ActionChannelbag,
     "FCurve": FCurve,
     "Image": Image,
+    "Attribute": Attribute,
     "ColorAttribute": ColorAttribute,
     "Spline": Spline,
     "Material": Material,
@@ -826,7 +837,7 @@ TYPES = {
     "MeshPolygon": MeshPolygon,
     "MeshEdge": MeshEdge,
 }
-COLLS = {("ViewLayer", "objects"): _LayerObjects, ("Mesh", "color_attributes"): _ColorAttributes, ("BlendData", "images"): _Images, ("ActionChannelbag", "fcurves"): _FCurves, ("Object", "vertex_groups"): _WithActive, ("Armature", "bones"): _WithActive, ("Armature", "edit_bones"): _WithActive}
+COLLS = {("ViewLayer", "objects"): _LayerObjects, ("Mesh", "color_attributes"): _ColorAttributes, ("Mesh", "attributes"): _Attributes, ("BlendData", "images"): _Images, ("ActionChannelbag", "fcurves"): _FCurves, ("Object", "vertex_groups"): _WithActive, ("Armature", "bones"): _WithActive, ("Armature", "edit_bones"): _WithActive}
 KINDS = {"Object": "objects", "Mesh": "meshes", "Curve": "curves", "Armature": "armatures", "Action": "actions", "Image": "images", "Material": "materials", "Camera": "cameras", "Light": "lights", "World": "worlds", "Texture": "textures", "NodeGroup": "node_groups", "Collection": "collections", "Scene": "scenes"}
 
 

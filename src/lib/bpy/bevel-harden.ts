@@ -2,7 +2,7 @@
 // turns from one to the next. Blender's own turn is up to 10 degrees off that of a round edge where a beveled edge runs
 // on over a vertex to the next one (the rim of a cylinder with 16 sides; 2 degrees with 64); here it is the round edge's
 import type { BevelResult } from './bevel';
-import { add, at, dot, f32, normalize, type Vec3 } from './math';
+import { add, at, dot, normalize, type Vec3 } from './math';
 import type { MeshData } from './mesh';
 
 const up: Vec3 = [0, 0, 1];
@@ -36,6 +36,6 @@ export function hardenNormals({ mesh, newFaces, strips }: BevelResult): MeshData
     const own = here?.find((x) => across.get(f)?.includes(x.f)) ?? here?.reduce((a, b) => (dot(b.n, n) > dot(a.n, n) ? b : a));
     corners[at(mesh.loopStart, f) + i] = own?.n ?? normalize(turn.get(v) ?? smooth[v] ?? n);
   });
-  mesh.customNormals = corners.flatMap((n) => n.map(f32));
+  mesh.setNormals(corners);
   return mesh;
 }

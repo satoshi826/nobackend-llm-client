@@ -1,6 +1,8 @@
 // Vectors, matrices and rotations as Blender's mathutils has them: a matrix is 4×4, row-major (m[row * 4 + col]),
 // and it multiplies column vectors (m @ v), so a world matrix is parent @ local
 export type Vec3 = [number, number, number];
+/** The normal of what has none of its own */
+export const UP: Vec3 = [0, 0, 1];
 /** w, x, y, z, as mathutils.Quaternion orders them */
 export type Quat = [number, number, number, number];
 export type Mat4 = number[];

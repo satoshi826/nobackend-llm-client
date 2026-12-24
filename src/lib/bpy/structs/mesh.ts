@@ -1,19 +1,18 @@
 // Meshes: their elements, UV maps, color attributes and vertex groups
 import type { Session } from '../api';
 import { curvesOf, partsOf, shapePath } from '../animation';
-import { keptColor, newColors, toSrgb } from '../colors';
-import { at, f32, polygonArea, polygonCenter, polygonNormal, type Vec3 } from '../math';
+import { keptColor, toSrgb } from '../colors';
+import { at, f32, polygonArea, polygonCenter, polygonNormal, type Vec3, scale } from '../math';
 import { MeshData, type VertexGroup } from '../mesh';
+import { giveNormals } from '../normals';
 import { missing } from '../rna';
 import { BpyError, copyInto, cut, Material, numbered, unsupported, type Mesh } from '../scene';
 import type { ShapeKey } from '../shapes';
 import { ASSIGN, bool, decimal, enumOf, floats, int, mathValue, matrix, num, pyType, refOf, str, vec3 } from '../values';
 import { deleteKeys, insertKeys } from './animation';
+import { attributeList, attributeName, colorAttributes, removeUv } from './attribute';
 import { materials } from './material';
 import { always, datablock, fixed, flag, float, index, itemOf, nothing, objects, ofItem, onlyAs, places, text, uv, type List, type Place, type Prop, type Struct } from './struct';
-
-/** A name for a new UV map or color attribute: one is an attribute of the mesh as the other is */
-const attributeName = (data: MeshData, name: string): string => numbered(name || 'Attribute', (n) => [...data.colors, ...data.uvLayers].some((c) => c.name === n));
 
 const skinRadius = (v: number[]): [number, number] => [f32(Math.max(0, at(v, 0))), f32(Math.max(0, at(v, 1)))];
 const attributeColor = (srgb: boolean): Prop<Mesh> => ({
@@ -231,6 +230,20 @@ function fromPydata(me: MeshData, verts: unknown, edges: unknown, faces: unknown
   if (fs.length) me.calcEdges();
 }
 
+/** Mesh.normals_split_custom_set and the one that takes a normal for each vertex */
+function setNormals(me: MeshData, given: unknown, fn: string, of: 'loops' | 'vertices'): void {
+  const what = `Mesh.${fn}(): error with argument 1, "normals" - `;
+  if (!Array.isArray(given)) throw new BpyError('TypeError', what);
+  const normals = given.map((n) => {
+    if (!Array.isArray(n)) throw new BpyError('TypeError', `${what} expected a sequence of float, not ${pyType(n)}`);
+    if (n.length !== 3) throw new BpyError('ValueError', `${what} sequences of dimension 1 should contain 3 items, not ${n.length}`);
+    return vec3(n, what);
+  });
+  const count = of === 'loops' ? me.loopCount : me.vertCount;
+  if (normals.length !== count) throw new BpyError('RuntimeError', `Error: Number of custom normals is not number of ${of} (${normals.length.toFixed(6)} / ${count})`);
+  giveNormals(me, of === 'loops' ? normals : me.loopVert.map((v) => normals[v] ?? [0, 0, 0]));
+}
+
 function validate(me: MeshData): boolean {
   const bad = (v: number) => v < 0 || v >= me.vertCount;
   if (me.loopVert.some(bad) || me.edges.some(bad)) throw unsupported('Mesh.validate() on a mesh with indices out of range', 'Fix the indices given to from_pydata.');
@@ -242,7 +255,8 @@ export const meshStructs = {
     props: {
       is_editmode: always(false),
       shape_keys: { get: (o, p) => (o.data.shapes.length ? p.s.ref(o, 'Key') : null) },
-      has_custom_normals: { get: (o) => o.data.customNormals.length > 0 },
+      has_custom_normals: { get: (o) => o.data.hasCustomNormals },
+      normals_domain: { get: ({ data }) => (data.hasCustomNormals || new Set(data.sharpFace).size > 1 || (!data.sharpFace[0] && data.sharpEdge.some(Boolean)) ? 'CORNER' : data.sharpFace[0] ? 'FACE' : 'POINT') },
       remesh_voxel_size: ofItem((o: Mesh) => o.remesh, float('size', 0)),
       use_remesh_preserve_volume: ofItem((o: Mesh) => o.remesh, flag('volume')),
       use_remesh_preserve_attributes: ofItem((o: Mesh) => o.remesh, flag('attributes')),
@@ -264,6 +278,8 @@ export const meshStructs = {
         p.s.blend.nameKeys(me);
         return p.s.id(me);
       },
+      normals_split_custom_set: (o, a, kw) => setNormals(o.data, a[0] ?? kw.normals, 'normals_split_custom_set', 'loops'),
+      normals_split_custom_set_from_vertices: (o, a, kw) => setNormals(o.data, a[0] ?? kw.normals, 'normals_split_custom_set_from_vertices', 'vertices'),
       transform: (o, a, kw) => o.data.transform(matrix(a[0] ?? kw.matrix, 'matrix'), bool(a[1] ?? kw.shape_keys ?? false, 'shape_keys')),
       shade_smooth: (o) => {
         o.data.sharpFace = o.data.sharpFace.map(() => false);
@@ -278,7 +294,12 @@ export const meshStructs = {
       clear_geometry: (o) => {
         o.data = new MeshData();
       },
-      calc_loop_triangles: nothing
+      calc_loop_triangles: nothing,
+      flip_normals: ({ data }) => {
+        data.flipFaces();
+        // The normals a script gave stay on the side the faces now show
+        if (data.hasCustomNormals) data.setNormals(data.cornerNormals().map((n) => scale(n, -1)));
+      }
     },
     lists: {
       vertices: (o, p) =>
@@ -320,49 +341,14 @@ export const meshStructs = {
             remove: (_a, raw) => {
               const i = itemOf(raw[0], 'MeshUVLoopLayer');
               if (i < 0 || i >= data.uvLayers.length) throw new BpyError('ValueError', 'Unable to remove UV layer');
-              data.uvLayers.splice(i, 1);
-              if (data.activeUv >= i && data.activeUv > 0) data.activeUv--;
+              removeUv(data, i);
             }
           }
         });
       },
       skin_vertices: (o, p) => places(p, o.data.skin ? 1 : 0, o, 'MeshSkinVertexLayer', { key: () => 'skin_modifier_radius' }),
-      color_attributes: (o, p) => {
-        const { data } = o;
-        const ref = (i: number) => (i < data.colors.length ? p.s.ref(o, 'ColorAttribute', i) : null);
-        return places(p, data.colors.length, o, 'ColorAttribute', {
-          key: (i) => data.colors[i]?.name ?? '',
-          ops: {
-            new: (a) => {
-              for (const [i, name] of ['name', 'type', 'domain'].entries()) if (a[i] === undefined || a[i] === null) throw new BpyError('TypeError', `AttributeGroupMesh.new(): required parameter "${name}" not specified`);
-              const type = str(a[1], 'type');
-              const domain = str(a[2], 'domain');
-              if (type !== 'FLOAT_COLOR' && type !== 'BYTE_COLOR') throw unsupported(`color_attributes.new(type='${type}')`, "Use type='FLOAT_COLOR' or 'BYTE_COLOR'.");
-              if (domain !== 'POINT' && domain !== 'CORNER') throw unsupported(`color_attributes.new(domain='${domain}')`, "Use domain='POINT' or 'CORNER'.");
-              data.colors.push(newColors(data, attributeName(data, str(a[0], 'name')), type, domain));
-              return ref(data.colors.length - 1);
-            },
-            remove: (_a, raw) => {
-              const i = itemOf(raw[0], 'ColorAttribute');
-              if (i < 0 || i >= data.colors.length) throw new BpyError('RuntimeError', 'Error: Attribute not found in this group');
-              data.colors.splice(i, 1);
-              for (const k of ['activeColor', 'renderColor'] as const) if (data[k] >= i && data[k] > 0) data[k]--;
-            },
-            active_color: () => ref(data.activeColor),
-            active_color_index: () => (data.colors.length ? data.activeColor : -1),
-            active_color_name: () => data.colors[data.activeColor]?.name ?? '',
-            render_color_index: () => (data.colors.length ? data.renderColor : -1),
-            default_color_name: () => data.colors[data.renderColor]?.name ?? '',
-            set: (a, raw) => {
-              const name = str(a[0], 'name');
-              const i = name === 'active_color' ? itemOf(raw[1], 'ColorAttribute') : name.endsWith('_name') ? data.colors.findIndex((c) => c.name === a[1]) : int(a[1], name);
-              if (i < 0 || i >= data.colors.length) return;
-              if (name.startsWith('active')) data.activeColor = i;
-              else data.renderColor = i;
-            }
-          }
-        });
-      },
+      color_attributes: colorAttributes,
+      attributes: attributeList,
       materials: (o, p) =>
         materials(p, o, {
           pop: (a) => p.s.id(o.materials.splice(a[0] === undefined ? o.materials.length - 1 : int(a[0], 'index'), 1)[0] ?? null),
@@ -674,6 +660,8 @@ export const meshStructs = {
         }
       },
       data_type: { get: (o, p) => o.data.colors[p.i]?.type },
+      is_internal: always(false),
+      is_required: always(false),
       domain: { get: (o, p) => o.data.colors[p.i]?.domain }
     },
     lists: {

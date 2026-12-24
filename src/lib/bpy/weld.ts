@@ -2,7 +2,7 @@
 // mapped to one it merges into (a lower index, mapped to itself) is removed, the rest keep their order; edges that
 // collapse or repeat an earlier one go, faces lose corners that repeat the one before, and a face with fewer than
 // three corners left, or with the same vertices as an earlier face, goes
-import { at } from './math';
+import { at, UP, type Vec3 } from './math';
 import { edgeKey, MeshData } from './mesh';
 
 /**
@@ -54,7 +54,8 @@ export function weld(me: MeshData, map: number[]): MeshData {
   out.uvLayers = me.uvLayers.map((l) => ({ name: l.name, uv: [] }));
   out.activeUv = me.activeUv;
   const faces = new Set<string>();
-  const normals = me.customNormals.length === me.loopCount * 3 && me.loopCount > 0;
+  const own = me.hasCustomNormals ? me.cornerNormals() : undefined;
+  const normals: Vec3[] = [];
   for (let f = 0; f < me.faceCount; f++) {
     const s = at(me.loopStart, f);
     const n = at(me.loopTotal, f);
@@ -77,7 +78,8 @@ export function weld(me: MeshData, map: number[]): MeshData {
     out.sharpFace.push(me.sharpFace[f] ?? false);
     out.materialIndex.push(me.materialIndex[f] ?? 0);
     me.uvLayers.forEach((l, i) => out.uvLayers[i]?.uv.push(...corners.flatMap((c) => [at(l.uv, c * 2), at(l.uv, c * 2 + 1)])));
-    if (normals) out.customNormals.push(...corners.flatMap((c) => me.customNormals.slice(c * 3, c * 3 + 3)));
+    if (own) normals.push(...corners.map((c) => own[c] ?? UP));
   }
+  if (own) out.setNormals(normals);
   return out;
 }

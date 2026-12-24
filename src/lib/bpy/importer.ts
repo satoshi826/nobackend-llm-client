@@ -3,7 +3,7 @@
 import { arr, isJson, numOr, obj, type GltfFile, type Json } from './gltfread';
 import { DEFAULT_EXPORT, lightUnit, type LightingMode } from './gltf';
 import { TO_GLTF } from './gltf-skin';
-import { f32, f32v, mul, quatToMat, scaling, translation, type Mat4, type Quat } from './math';
+import { f32, f32v, mul, quatToMat, scaling, translation, type Mat4, type Quat, type Vec3 } from './math';
 import { MeshData } from './mesh';
 import { BpyError, Camera, Light, Material, Mesh, Obj, type Blend } from './scene';
 
@@ -97,6 +97,7 @@ function importMesh(blend: Blend, file: GltfFile, m: Json, materials: Material[]
   const me = blend.newMesh(typeof m.name === 'string' ? m.name : 'Mesh');
   const d = new MeshData();
   const uv: number[] = [];
+  const normals: Vec3[] = [];
   let hasUv = false;
   for (const p of arr(m.primitives)) {
     const prim = obj(p);
@@ -127,13 +128,13 @@ function importMesh(blend: Blend, file: GltfFile, m: Json, materials: Material[]
       d.materialIndex[d.faceCount - 1] = Math.max(0, slot);
       for (const i of tri) {
         const n = nrm[i];
-        d.customNormals.push(...(n ? [f32(n[0] ?? 0), f32(-(n[2] ?? 0)), f32(n[1] ?? 0)] : [0, 0, 0]));
+        normals.push(n ? [f32(n[0] ?? 0), f32(-(n[2] ?? 0)), f32(n[1] ?? 0)] : [0, 0, 0]);
         const u = tex[i];
         uv.push(f32(u?.[0] ?? 0), f32(1 - (u?.[1] ?? 0)));
       }
     }
   }
-  if (!d.customNormals.some((x) => x !== 0)) d.customNormals = [];
+  if (normals.some((n) => n.some(Boolean))) d.setNormals(normals);
   if (hasUv) d.uvLayers = [{ name: 'UVMap', uv }];
   d.calcEdges();
   me.data = d;

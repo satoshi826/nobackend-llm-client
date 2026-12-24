@@ -239,7 +239,7 @@ export class Session {
         const run = this.listOp(ref, name, op, list);
         this.touch();
         const v = run(a, raw);
-        return op === 'foreach_get' && isFloat('', String(a[0])) ? decimal(v) : v;
+        return op === 'foreach_get' && isFloat(ref.t, String(a[0])) ? decimal(v) : v;
       }
     }
   }

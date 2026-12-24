@@ -110,7 +110,7 @@ const isOwnBuiltin = (name: string): name is (typeof BUILTINS)[number] => BUILTI
 const BASH_BUILTINS = new Set(['echo', 'printf', 'test', '[', 'true', 'false', 'pwd', 'cd', 'export', 'unset', 'set', 'read', 'exit', 'break', 'continue', 'shift', 'let', 'local', 'return', ':', 'type', 'command', 'help']);
 /** Builtins here that are programs of their own in bash's world (which finds them) */
 const EXTERNAL = new Set(['which', 'env', 'sh', 'bash']);
-const KEYWORDS = new Set(['if', 'then', 'else', 'elif', 'fi', 'case', 'esac', 'for', 'while', 'until', 'do', 'done', 'in', '!', '{', '}', '[[', ']]', 'function']);
+const KEYWORDS = new Set(['if', 'then', 'else', 'elif', 'fi', 'case', 'esac', 'for', 'while', 'until', 'do', 'done', 'in', '!', '{', '}', '[[', ']]', 'function', 'time']);
 /** Builtins bash has and this shell does not */
 const UNSUPPORTED = new Set(['eval', 'exec', 'source', '.', 'trap', 'alias', 'unalias', 'declare', 'typeset', 'readonly', 'shopt', 'getopts', 'wait', 'jobs', 'bg', 'fg', 'disown', 'ulimit', 'umask', 'history', 'fc', 'complete', 'compgen', 'mapfile', 'readarray', 'pushd', 'popd', 'dirs', 'hash', 'enable', 'builtin', 'caller', 'suspend', 'logout', 'times', 'bind']);
 const BUILTIN_HELP: Record<string, string> = {
@@ -130,11 +130,34 @@ const BUILTIN_HELP: Record<string, string> = {
   type: 'type NAME... - say what a name is',
   which: 'which NAME... - say where a command is',
   command: 'command [-v] NAME [ARG]... - run a command, or say whether there is one',
+  time: "time [-p] [PIPELINE] - run a pipeline or a compound command, then say on stderr how long it took: real is the clock's time, with what a command loads before it starts; user and sys are not known here and printed as - (-p: in POSIX's form, in seconds; else in the form TIMEFORMAT gives, as '%R')",
   help: 'help [NAME] - list the commands, or say what one does',
   env: 'env [NAME=VALUE]... [COMMAND [ARG]...] - print the environment, or run a command with more of it',
   sh: 'sh [-eu] [-o pipefail] {FILE | -c SCRIPT [NAME]} [ARG]... - run a script file, or a line, in a new shell',
   bash: 'bash [-eu] [-o pipefail] {FILE | -c SCRIPT [NAME]} [ARG]... - run a script file, or a line, in a new shell'
 };
+/**
+ * A time in the form of bash's TIMEFORMAT (%R, with its decimals and l for minutes before it), or the character it
+ * does not know. The CPU's part (%U, %S, %P) is a -: what runs in workers and in WebAssembly tells no one of it, and a
+ * number would be read as measured
+ */
+function timeText(format: string, ms: number): { text: string } | { wrong: string } {
+  let wrong: string | undefined;
+  const text = format.replace(/%(?:(%|$)|(\d?)(l?)([RUS])|(P)|\d?l?([^]?))/g, (_, percent?: string, digits?: string, long?: string, what?: string, share?: string, other?: string) => {
+    if (percent !== undefined) return '%';
+    if (share || (what && what !== 'R')) return '-';
+    if (!what) {
+      wrong ??= other ?? '';
+      return '';
+    }
+    const places = Math.min(digits ? Number(digits) : 3, 3);
+    const s = Math.floor(ms / 1000);
+    const fraction = places ? `.${String(ms % 1000).padStart(3, '0').slice(0, places)}` : '';
+    return long ? `${Math.floor(s / 60)}m${s % 60}${fraction}s` : `${s}${fraction}`;
+  });
+  return wrong === undefined ? { text } : { wrong };
+}
+
 /** Commands that take --help as text */
 const NO_HELP = new Set(['echo', 'printf', 'test', '[', 'true', 'false']);
 const DEFAULT_IFS = ' \t\n';
@@ -263,6 +286,8 @@ class Run {
       }
       case 'pipeline':
         return (st.status = await this.pipeline(n, st, io));
+      case 'time':
+        return (st.status = await this.timed(n, st, io));
       case 'group':
         return this.redirected(n.redirs, st, io, async (rio) => {
           if (!n.subshell) return this.stmt(n.body, st, rio);
@@ -348,7 +373,7 @@ class Run {
   private async stmt(n: Node, st: State, io: Io): Promise<number> {
     const s = await this.exec(n, st, io);
     st.status = s;
-    if (s !== 0 && st.errexit && !st.cond && !(n.t === 'pipeline' && n.bang) && n.t !== 'andor') throw new Jump('exit', s);
+    if (s !== 0 && st.errexit && !st.cond && !(n.t === 'pipeline' && n.bang) && n.t !== 'andor' && n.t !== 'time') throw new Jump('exit', s);
     return s;
   }
 
@@ -373,6 +398,25 @@ class Run {
     } finally {
       st.loops--;
     }
+  }
+
+  /** What time stands before, then how long it took, also where that leaves a loop, a function or the shell */
+  private async timed({ body, posix }: Node & { t: 'time' }, st: State, io: Io): Promise<number> {
+    const from = performance.now();
+    let status = 0;
+    let left: Jump | Fatal | undefined;
+    try {
+      if (body) status = await this.stmt(body, st, io);
+    } catch (e) {
+      if (!(e instanceof Jump || e instanceof Fatal)) throw e;
+      left = e;
+    }
+    const ms = Math.floor(performance.now() - from);
+    const said = timeText(posix ? 'real %2R\nuser %2U\nsys %2S' : (this.getVar(st, 'TIMEFORMAT') ?? '\nreal\t%3lR\nuser\t%3lU\nsys\t%3lS'), ms);
+    if ('wrong' in said) await this.say(io, st, `TIMEFORMAT: \`${said.wrong}': invalid format character`);
+    else if (said.text) await io.stderr.write(`${said.text}\n`);
+    if (left) throw left;
+    return status;
   }
 
   private async pipeline(n: Node & { t: 'pipeline' }, st: State, io: Io): Promise<number> {

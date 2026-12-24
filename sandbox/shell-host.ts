@@ -93,7 +93,7 @@ export async function runJob(job: ShellJob, port: MessagePort, page?: PageLink, 
     let reachesWeb = false;
     const curl = job.curl ? [curlCommand({ mode: job.code, reached: () => (reachesWeb = true), ...(page?.fetch ? { fetch: page.fetch } : {}) })] : [];
     // A line that only looks for the code it would run is run again with it: its waits are for then
-    const again = job.code === 'dry' && [...code, ...curl].some((c) => new RegExp(`(?:^|[\\n;&|(]|\\b(?:do|then|else)\\s)\\s*${c.name}\\b`).test(job.line));
+    const again = job.code === 'dry' && [...code, ...curl].some((c) => new RegExp(`(?:^|[\\n;&|(]|\\b(?:do|then|else|time(?:\\s+-p)?)\\s)\\s*${c.name}\\b`).test(job.line));
     const sleep = sleepCommand({ ...(job.limitMs === undefined ? {} : { ends: started + job.limitMs }), waits: !again });
     const starts: VideoJob[] = [];
     const stops: number[] = [];

@@ -25,6 +25,11 @@ describe('sleep', () => {
     expect((await sh('sleep -1')).err).toMatch(/^sleep: invalid option -- '1'\n/);
   });
 
+  it('is timed by the clock', async () => {
+    expect((await sh('time { sleep 61.25; sleep 1; }')).err).toBe('\nreal\t1m2.250s\nuser\t-\nsys\t-\n');
+    expect((await sh("TIMEFORMAT='%R %1R %1lR %9lR'; time sleep 62.25; time -p sleep 62.25")).err).toBe('62.250 62.2 1m2.2s 1m2.250s\nreal 62.25\nuser -\nsys -\n');
+  });
+
   it('refuses at once a wait longer than the line may still run, and ends when the line is stopped', async () => {
     const ends = () => ({ ends: Date.now() + 10_000 });
     expect(await sh('sleep 4; sleep 7; echo on', ends())).toEqual({ out: 'on\n', err: 'sleep: 7 s is longer than the line may still run (6.0 s)\n', code: 0, ms: 4000 });

@@ -56,6 +56,30 @@ describe('the shell', () => {
     }
   });
 
+  it('times a pipeline or a compound command as bash does, and gives no CPU time it does not know', async () => {
+    const real = String.raw`real\t0m0\.\d{3}s\nuser\t-\nsys\t-\n`;
+    const whole = await sh('time { echo a; echo b; } | wc -l; time');
+    expect(whole).toMatchObject({ out: '2\n', code: 0 });
+    expect(whole.err).toMatch(new RegExp(`^\\n${real}\\n${real}$`));
+    const posix = await sh('time -p -- ls none 2>/dev/null || echo "$?"');
+    expect(posix.out).toBe('2\n');
+    expect(posix.err).toMatch(/^real \d\.\d\d\nuser -\nsys -\n$/);
+    expect(await sh('{ time echo a; } 2>/dev/null; type time')).toMatchObject({ out: 'a\ntime is a shell keyword\n', err: '' });
+    // Once where it is written twice, with !, and where the command leaves what it is in
+    const once = async (line: string) => {
+      const { out, err, code } = await sh(`TIMEFORMAT='%0R s'; ${line}`);
+      return [out, err, code];
+    };
+    expect(await once('time time true; echo $?')).toEqual(['0\n', '0 s\n', 0]);
+    expect(await once('! time true || time ! true; echo $?')).toEqual(['1\n', '0 s\n0 s\n', 0]);
+    expect(await once('f() { time return 4; }; f; echo $?; for i in 1 2; do time break; done; echo $i; time exit 3; echo no')).toEqual(['4\n1\n', '0 s\n0 s\n0 s\n', 3]);
+    expect(await once('set -e; time ! true; if time false; then :; fi; time false; echo no')).toEqual(['', '0 s\n0 s\n0 s\n', 1]);
+    expect(await once("TIMEFORMAT='%U %P %% %'; time true; TIMEFORMAT=; time true; TIMEFORMAT='a%2x'; time true")).toEqual(['', "- - % %\nbash: line 1: TIMEFORMAT: `x': invalid format character\n", 0]);
+    expect((await sh('echo a; ls | time wc')).err).toMatch(/not supported in this shell: time after a \| \(put it before the pipeline/);
+    expect((await sh('time && echo a')).err).toMatch(/syntax error near unexpected token `&&'/);
+    expect((await sh('time=5; echo $time "time" time')).out).toBe('5 time time\n');
+  });
+
   it('stops at what it does not take, before running anything', async () => {
     for (const line of ['sleep 1 &', 'a=(1 2)', 'cat <(ls)', 'eval ls', 'echo ${!x}', 'select x in a; do :; done']) {
       const r = await sh(`touch made; ${line}`);
@@ -236,7 +260,7 @@ describe('the shell', () => {
   });
 
   it('refuses the rest of what bash has and it does not', async () => {
-    for (const line of ['exec ls', 'source x.sh', 'time ls', 'echo > |x', 'echo ${a[0]}', 'echo $!', 'select x in a; do :; done', 'ls >| f', 'echo hi 3>f', 'set -x'])
+    for (const line of ['exec ls', 'source x.sh', 'echo > |x', 'echo ${a[0]}', 'echo $!', 'select x in a; do :; done', 'ls >| f', 'echo hi 3>f', 'set -x'])
       expect((await sh(line)).err, line).toMatch(/not supported in this shell|syntax error/);
   });
 });

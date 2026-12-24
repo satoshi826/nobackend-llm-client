@@ -554,6 +554,13 @@ cat out.txt` },
   { line: `TZ=JST-9 date -d @0; TZ=JST-9 date -d '2026-12-12 10:00' +'%F %T %Z %z %s'; TZ=UTC-9 date -d @0 +%Z%z; TZ=EST5 date -d @0 -R; TZ=EST5 date -u -d @0 +%Z` },
   { line: `date -x; echo $?; date --bogus; echo $?; date a b; echo $?; date -d @0 -Ibad; echo $?; date -d @0 --rfc-3339; echo $?; date -R -d @0 -I; echo $?; date -d; echo $?` },
 
+  // ---- time (the seconds without decimals: the rest differs from run to run, and user and sys are not known here) ----
+  { line: `TIMEFORMAT='%0R %0lR %% took'; time true; time { echo a; echo b; } | wc -l; time ls none 2>/dev/null; echo $?; ! time true; echo $?; time ! true; echo $?; time for i in 1 2; do echo $i; done; time (exit 5); echo $?; time; { time true; } 2>/dev/null; TIMEFORMAT=; time true; type time` },
+  { line: `TIMEFORMAT=%0R; time time true; time -- true; time a=1; echo $a; if time false; then echo y; fi; for i in 1 2; do time break; done; echo $i; TIMEFORMAT='a%2x'; time true; echo $?` },
+  { line: `TIMEFORMAT=%0R; set -e; time ! true; time false || echo b; time false; echo no` },
+  { line: `TIMEFORMAT=%0R; time exit 3; echo no` },
+  { line: 'time && echo a' },
+
   // ---- Syntax ----
   { line: 'echo "unclosed' },
   { line: 'if true; then echo x' },

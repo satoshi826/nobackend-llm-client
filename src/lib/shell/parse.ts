@@ -46,6 +46,8 @@ export type Cond =
 export type Node =
   | { t: 'simple'; assigns: Assign[]; words: Word[]; redirs: Redir[]; line: number }
   | { t: 'pipeline'; cmds: Node[]; bang: boolean }
+  /** time before a pipeline (null: before nothing); posix: -p */
+  | { t: 'time'; body: Node | null; posix: boolean }
   | { t: 'andor'; first: Node; rest: { op: '&&' | '||'; node: Node }[] }
   | { t: 'list'; items: Node[] }
   /** command &, of those that may run in the background (types.ts Command.background) */
@@ -73,7 +75,7 @@ export class ParseError extends Error {
 }
 
 const META = ' \t\n;&|<>()';
-const UNSUPPORTED_KEYWORDS = new Set(['select', 'coproc', 'time']);
+const UNSUPPORTED_KEYWORDS = new Set(['select', 'coproc']);
 /** The commands a function's body may be: compound ones */
 const COMPOUND = new Set<Node['t']>(['group', 'if', 'loop', 'for', 'cfor', 'case', 'arith', 'cond']);
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*/;
@@ -289,8 +291,21 @@ class Parser {
     return rest.length ? { t: 'andor', first, rest } : first;
   }
 
+  /** time [-p] [--] and what it times: a whole pipeline, or nothing */
+  time(): Node {
+    const posix = this.keyword('-p');
+    this.keyword('--');
+    const op = this.op();
+    if (op === ';' || op === '\n' || this.i >= this.s.length) return { t: 'time', body: null, posix };
+    const body = this.pipeline();
+    // (time time x is timed once)
+    return body.t === 'time' ? { ...body, posix: posix || body.posix } : { t: 'time', body, posix };
+  }
+
   pipeline(): Node {
+    if (this.keyword('time')) return this.time();
     const bang = this.keyword('!');
+    if (bang && this.keyword('time')) return { t: 'pipeline', cmds: [this.time()], bang };
     const first = this.command();
     let last = first;
     const cmds = [first];
@@ -321,6 +336,7 @@ class Parser {
     const w = this.peekWord();
     if (w === null) return this.simple();
     if (UNSUPPORTED_KEYWORDS.has(w)) this.unsupported(w);
+    if (w === 'time') this.unsupported('time after a | (put it before the pipeline, which it times whole)');
     switch (w) {
       case 'function': {
         this.keyword('function');

@@ -544,11 +544,13 @@ export class Scene extends ID {
 /** What a copy of an ID does not take from it: its name, its fake user, whether it is hidden in the view layer, and that it is being edited */
 const OWN = new Set(['name', 'useFakeUser', 'hidden', 'mode', 'editBones']);
 
-/** A name that is not taken: the name itself, or its base with the lowest free .001 suffix */
-export function numbered(name: string, taken: (n: string) => boolean): string {
+/** A name without its .001 suffix */
+const baseOf = (name: string): string => /^(.*)\.\d{3,}$/.exec(name)?.[1] ?? name;
+/** A name that is not taken: the name itself, or its base with the lowest free .001 suffix; those below `from` are taken */
+export function numbered(name: string, taken: (n: string) => boolean, from = 1): string {
   if (!taken(name)) return name;
-  const base = /^(.*)\.\d{3,}$/.exec(name)?.[1] ?? name;
-  for (let i = 1; ; i++) {
+  const base = baseOf(name);
+  for (let i = from; ; i++) {
     const n = `${base}.${String(i).padStart(3, '0')}`;
     if (!taken(n)) return n;
   }
@@ -579,6 +581,9 @@ export function copyInto<T extends ID>(from: T, to: T): T {
   const fields = (o: object): object => Object.fromEntries(Object.entries(o).flatMap(([k, x]) => (o === from && OWN.has(k) ? [] : [[k, copy(x)]])));
   return Object.assign(to, fields(from));
 }
+
+/** A name as the order of IDs sees it */
+const orderKey = (name: string): string => name.replace(/[A-Z]/g, (c) => c.toLowerCase());
 
 /** The view layer: which objects are selected and which one is active */
 export class ViewLayer {
@@ -627,9 +632,22 @@ export class Blend {
 
   /** A name free among the IDs of a kind */
   uniqueName(kind: IdKind, name: string, self?: ID): string {
-    const taken = new Set(this.list(kind).filter((i) => i !== self).map((i) => i.name));
-    return numbered(cut(name, 255), (n) => taken.has(n));
+    const list = this.list(kind);
+    const taken = (n: string) => {
+      for (let i = this.position(kind, n) - 1; ; i--) {
+        const x = list[i];
+        if (!x || orderKey(x.name) !== orderKey(n)) return false;
+        if (x.name === n && x !== self) return true;
+      }
+    };
+    const own = cut(name, 255);
+    const counted = `${kind} ${baseOf(own)}`;
+    const free = numbered(own, taken, this.nextNumber.get(counted));
+    if (free !== own) this.nextNumber.set(counted, Number(free.slice(baseOf(own).length + 1)) + 1);
+    return free;
   }
+  /** By the kind of ID and the base of a name, the first number that may be free, until one of them goes */
+  private nextNumber = new Map<string, number>();
 
   add<T extends ID>(id: T, name: string): T {
     id.name = this.uniqueName(id.kind, name);
@@ -638,25 +656,31 @@ export class Blend {
   }
 
   rename(id: ID, name: string): void {
-    id.name = this.uniqueName(id.kind, name, id);
+    this.nextNumber.delete(`${id.kind} ${baseOf(id.name)}`);
+    const free = this.uniqueName(id.kind, name, id);
+    if (free === id.name) return;
     const list = this.list(id.kind);
     list.splice(list.indexOf(id), 1);
+    id.name = free;
     this.place(id);
   }
 
   /** The IDs of a kind are in the order of their names, whatever their case */
   place(id: ID): void {
-    const key = (x: ID) => x.name.replace(/[A-Z]/g, (c) => c.toLowerCase());
-    const own = key(id);
-    const list = this.list(id.kind);
+    this.list(id.kind).splice(this.position(id.kind, id.name), 0, id);
+  }
+  /** Where a name comes in that order, after those that are the same */
+  private position(kind: IdKind, name: string): number {
+    const own = orderKey(name);
+    const list = this.list(kind);
     let [from, to] = [0, list.length];
     while (from < to) {
       const mid = (from + to) >> 1;
       const other = list[mid];
-      if (other && key(other) > own) to = mid;
+      if (other && orderKey(other.name) > own) to = mid;
       else from = mid + 1;
     }
-    list.splice(from, 0, id);
+    return from;
   }
 
   newScene(name: string): Scene {
@@ -762,6 +786,7 @@ export class Blend {
     const i = list.indexOf(id);
     if (i < 0) throw new BpyError('ReferenceError', `${id.name} has been removed`);
     list.splice(i, 1);
+    this.nextNumber.delete(`${id.kind} ${baseOf(id.name)}`);
     id.removed = true;
     // Modifiers that pointed at it point at nothing
     for (const o of this.objects) for (const m of o.modifiers) for (const [k, v] of m.settings) if (v === id) m.settings.set(k, null);

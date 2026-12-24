@@ -92,7 +92,7 @@ response_format: { type: 'json_object' } か { type: 'json_schema', json_schema:
 - ページは GLTFLoader で読み込み、オブジェクトを名前で探す。ユーザーが変えたものが出る。
 
 ## 確かめる
-- preview_3d（必要なら load_tools）: モデルを横から見た図と、大きさ、警告。
+- preview_3d（必要なら load_tools）: モデルを好きな向きから見た図（1 つの物に寄る、図面や写真に線を重ねて比べる、もできる）と、大きさ、警告。
 - bash の \`render scene.gltf --shot <カメラ>[,…]\`: それぞれのカメラから見た仕上がりの絵（PNG）。
 - bash の \`gltf-transform inspect <ファイル>\`: 数値。
 
@@ -187,7 +187,7 @@ The user can change these files in the scene editor beside the chat. Keep to thi
 - A page loads it with GLTFLoader and finds objects by name, so the user's changes show.
 
 ## Checking
-- preview_3d (load_tools if needed): a model from its sides, with size and warnings.
+- preview_3d (load_tools if needed): a model from any side, one object close up, or its lines over a drawing or photo to compare them, with size and warnings.
 - \`render scene.gltf --shot <camera>[,…]\` in bash: the finished picture through each camera, as a PNG.
 - \`gltf-transform inspect <file>\` in bash: the numbers.
 
@@ -281,7 +281,7 @@ response_format：{ type: 'json_object' } 或 { type: 'json_schema', json_schema
 - 页面用 GLTFLoader 加载它，并按名称查找对象，因此用户的修改会显示出来。
 
 ## 检查
-- preview_3d（需要时用 load_tools）：从各个侧面看模型的图，以及尺寸和警告。
+- preview_3d（需要时用 load_tools）：从任意方向看模型的图（也可以靠近看一个物体，或把线条叠在图纸或照片上比较），以及尺寸和警告。
 - bash 中的 \`render scene.gltf --shot <相机>[,…]\`：通过每个相机看到的最终画面（PNG）。
 - bash 中的 \`gltf-transform inspect <文件>\`：数值。
 
@@ -404,6 +404,7 @@ Measure the picture; do not judge it by eye. python3 loads Pillow (PIL) and nump
 - Colours: quantize the subject's pixels only (Image.fromarray(pixels[None]).quantize(6, kmeans=3), pixels an n×3 array; without kmeans it mixes colours) and print each as hex with its share. Near shades are one material in light and shade: take the one with the largest share. glTF and bpy colours are linear: c = ((s + 0.055) / 1.055) ** 2.4 for each channel s from 0 to 1.
 
 ## 3. Compare
+A drawing of straight views (front, side, top): preview_3d with over, and the box of each view in boxes, lays the model's lines on it: no camera or mask is needed. Else:
 - Give the scene a camera that sees it as the picture does: same side, same height, and far away with a narrow angle unless the picture shows strong perspective.
 - A render has no transparency. In a copy of the scene, set the background to a flat colour the model does not have ({"type": "color", "color": [1, 0, 1]}), render that, and mask by the colour.
 - Crop both masks to their boxes, scale them to one height, centre them, and print the IoU (pixels in both / pixels in either) and both width / height ratios.

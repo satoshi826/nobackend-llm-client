@@ -14,7 +14,7 @@ import { attributeList, attributeName, colorAttributes, removeUv } from './attri
 import { materials } from './material';
 import { always, datablock, fixed, flag, float, index, itemOf, nothing, objects, ofItem, onlyAs, places, text, uv, type List, type Place, type Prop, type Struct } from './struct';
 
-const skinRadius = (v: number[]): [number, number] => [f32(Math.max(0, at(v, 0))), f32(Math.max(0, at(v, 1)))];
+export const skinRadius = (v: number[]): [number, number] => [f32(Math.max(0, at(v, 0))), f32(Math.max(0, at(v, 1)))];
 const attributeColor = (srgb: boolean): Prop<Mesh> => ({
   get: (o, p) => p.bound('Floats', (o.data.colors[p.j]?.v.slice(p.i * 4, p.i * 4 + 4) ?? []).map((x, i) => (srgb && i < 3 ? f32(toSrgb(x)) : x))),
   set: (o, v, p) => {
@@ -109,7 +109,7 @@ const shapePoints = (o: Mesh, p: Place): List => {
 };
 
 /** How much a vertex belongs to a group, as Blender keeps it */
-const weightOf = (x: number): number => f32(Math.min(1, Math.max(0, x)));
+export const weightOf = (x: number): number => f32(Math.min(1, Math.max(0, x)));
 /** The vertices a vertex group's function is given */
 function indices(v: unknown, fn: string): number[] {
   if (v === undefined) throw new BpyError('TypeError', `${fn}: required parameter "index" not specified`);

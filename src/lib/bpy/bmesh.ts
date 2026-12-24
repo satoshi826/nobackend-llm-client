@@ -2,7 +2,7 @@
 // Blender's memory pools reuse them, so the order to_mesh writes follows the same rule as Blender's. Each vertex knows
 // the edges and faces that use it, so what meets at an element is found without going through the whole mesh, and is
 // given in the order of the slots
-import { carriedAttributes, carriedLayers, carriedNames, restoreCarried, type Carried } from './carry';
+import { carriedAttributes, carriedLayers, carriedValues, groupLayer, layersOf, restoreCarried, type Carried, type CarriedLayer } from './carry';
 import { doubleTargets } from './doubles';
 import { add, at, cornerWeight, cross, dot, f32, length, length32, newell, normalize, polygonNormal, scale, sub, transformPoint, type Mat4, type Vec3 } from './math';
 import { copySkin, MeshData, type SkinVertex } from './mesh';
@@ -23,6 +23,8 @@ export class BMVert {
   from: Vec3 | undefined;
   /** What a Skin modifier on the mesh it came from says of it */
   skin: SkinVertex | undefined;
+  /** What it has in the layers of the vertices while no face is there whose corners hold it */
+  held: Map<string, number[]> | undefined;
   /** The edges and faces that use it, in no order */
   readonly edges: BMEdge[] = [];
   readonly faces: BMFace[] = [];
@@ -136,6 +138,9 @@ export class BMesh {
   uvLayers: string[] = [];
   /** The color attributes, vertex groups, shape keys and a script's attributes; their values go with the corners, beside the UVs */
   carried: Carried = { colors: [], groups: [], shapes: [], attributes: [] };
+  /** Whether its vertices have a layer of weights, and one of what a Skin modifier reads */
+  weighted = false;
+  skinned = false;
   /** The shape key its vertices are at, when that is not the first */
   openedAt: string | undefined;
   freed = false;
@@ -146,7 +151,33 @@ export class BMesh {
 
   /** What each corner holds two numbers of: the UV maps, and what is carried beside them */
   get cornerLayers(): string[] {
-    return [...this.uvLayers, ...carriedNames(this.carried)];
+    return [...this.uvLayers, ...layersOf(this.carried).map((l) => l.name)];
+  }
+  /** What a vertex has in a layer of the vertices: the mean of its corners */
+  ofVert(v: BMVert, { name, start }: CarriedLayer): number[] {
+    const n = v.faces.length;
+    if (!n) return v.held?.get(name) ?? start(v.co);
+    const corners = v.faces.map((f) => f.uv.get(name)?.slice(f.verts.indexOf(v) * 2) ?? []);
+    return [0, 1].map((k) => corners.reduce((sum, c) => sum + at(c, k), 0) / n);
+  }
+  /** Gives an element what another of its kind has beside its place and corners */
+  copyTo(to: BMElem, from: unknown): void {
+    if (to instanceof BMVert && from instanceof BMVert) {
+      to.normal = [...from.normal];
+      to.skin = from.skin && copySkin(from.skin);
+      for (const l of layersOf(this.carried)) if (l.domain === 'POINT') this.setOfVert(to, l.name, this.ofVert(from, l));
+    } else if (to instanceof BMEdge && from instanceof BMEdge) {
+      to.smooth = from.smooth;
+      to.seam = from.seam;
+    } else if (to instanceof BMFace && from instanceof BMFace) {
+      to.smooth = from.smooth;
+      to.materialIndex = from.materialIndex;
+      for (const l of layersOf(this.carried)) if (l.domain === 'FACE') to.uv.set(l.name, to.verts.flatMap(() => from.uv.get(l.name)?.slice(0, 2) ?? l.start([0, 0, 0])));
+    }
+  }
+  setOfVert(v: BMVert, name: string, two: number[]): void {
+    if (!v.faces.length) (v.held ??= new Map()).set(name, two);
+    for (const f of v.faces) f.uv.get(name)?.splice(f.verts.indexOf(v) * 2, 2, ...two);
   }
 
   check(): void {
@@ -191,8 +222,9 @@ export class BMesh {
       if (a && b) this.newEdge(a, b, false);
     }
     const f = this.faces.add(new BMFace(this, [...verts]));
+    for (const l of this.uvLayers) f.uv.set(l, Array.from({ length: verts.length * 2 }, () => 0));
+    for (const l of layersOf(this.carried)) f.uv.set(l.name, verts.flatMap((v) => (l.domain === 'POINT' ? this.ofVert(v, l) : l.start(v.co))));
     for (const v of verts) v.faces.push(f);
-    for (const l of this.cornerLayers) f.uv.set(l, Array.from({ length: verts.length * 2 }, () => 0));
     f.normal = this.calcNormal(f);
     return f;
   }
@@ -270,6 +302,8 @@ export class BMesh {
   }
 
   killFace(f: BMFace): void {
+    const layers = layersOf(this.carried).filter((l) => l.domain === 'POINT');
+    if (layers.length) for (const v of f.verts) if (v.faces.length === 1) v.held = new Map(layers.map((l) => [l.name, this.ofVert(v, l)]));
     for (const v of f.verts) drop(v.faces, f);
     this.faces.kill(f);
   }
@@ -327,7 +361,7 @@ export class BMesh {
     this.index();
     const vs = this.verts.all;
     for (const v of vs) m.co.push(v.co[0], v.co[1], v.co[2]);
-    if (vs.some((v) => v.skin)) m.skin = vs.map((v) => (v.skin ? copySkin(v.skin) : { radius: [0, 0], root: false }));
+    if (this.skinned) m.skin = vs.map((v) => (v.skin ? copySkin(v.skin) : { radius: [0, 0], root: false }));
     m.select = { vert: vs.map((v) => v.select), edge: this.edges.all.map((e) => e.select), face: this.faces.all.map((f) => f.select) };
     for (const e of this.edges.all) {
       m.edges.push(e.v1.index, e.v2.index);
@@ -348,13 +382,19 @@ export class BMesh {
       const shaded = shadedNormals(Object.assign(m.copy(), { co: m.customCo }));
       m.customNormals = this.faces.all.flatMap((f) => f.custom ?? shaded.slice(f.loopStart, f.loopStart + f.verts.length)).flat();
     }
-    if (this.carried.colors.length || this.carried.groups.length || this.carried.shapes.length || this.carried.attributes.length) restoreCarried(m, this.carried);
+    const points = new Map(layersOf(this.carried).map((l) => [l.name, l]));
+    if (points.size) restoreCarried(m, this.carried, (i, name) => {
+      const [v, l] = [vs[i], points.get(name)];
+      return v && l ? this.ofVert(v, l) : [0, 0];
+    });
     return m;
   }
 
   /** bm.from_mesh(me): appends the mesh's elements; its vertices and edges have their index in the mesh */
   fromMesh(m: MeshData): void {
     const vs: BMVert[] = [];
+    this.skinned ||= m.skin !== undefined;
+    this.weighted ||= m.groups.some((g) => g.w.some((w) => w >= 0));
     const custom = m.hasCustomNormals ? m.cornerNormals() : undefined;
     for (let i = 0; i < m.vertCount; i++) vs.push(this.newVert(m.vert(i)));
     vs.forEach((v, i) => {
@@ -367,9 +407,13 @@ export class BMesh {
     const { colors, groups, shapes, attributes } = this.carried;
     for (const { name, type, domain } of carriedAttributes(m)) if (!attributes.some((a) => a.name === name)) attributes.push({ name, type, domain });
     for (const { name, type, domain } of m.colors) if (!colors.some((c) => c.name === name)) colors.push({ name, type, domain });
-    for (const { id, name } of m.groups) if (!groups.some((g) => g.name === name)) groups.push({ id: groups.some((g) => g.id === id) ? Math.max(...groups.map((g) => g.id)) + 1 : id, name });
+    // Vertex groups are told apart by their order alone
+    const own = new Map(m.groups.map(({ id, name }, i) => {
+      const g = (groups[i] ??= { id: groups.some((x) => x.id === id) ? Math.max(...groups.map((x) => x.id)) + 1 : id, name: groups.some((x) => x.name === name) ? undefined : name });
+      return [groupLayer({ id, name }), groupLayer(g)];
+    }));
     for (const { co: _co, ...k } of m.shapes) if (!shapes.some((x) => x.name === k.name)) shapes.push(k);
-    const layers = [...m.uvLayers, ...carriedLayers(m)];
+    const layers = [...m.uvLayers, ...carriedLayers(m).map(({ name, uv }) => ({ name: own.get(name) ?? name, uv }))];
     for (let e = 0; e < m.edges.length / 2; e++) {
       const a = vs[at(m.edges, e * 2)];
       const b = vs[at(m.edges, e * 2 + 1)];
@@ -390,6 +434,8 @@ export class BMesh {
       face.custom = custom?.slice(s, s + face.verts.length);
       for (const l of layers) face.uv.set(l.name, l.uv.slice(s * 2, (s + at(m.loopTotal, f)) * 2));
     }
+    const loose = vs.filter((v) => !v.faces.length);
+    if (loose.length) for (const { name, domain, v: values } of carriedValues(m)) if (domain === 'POINT') for (const v of loose) this.setOfVert(v, own.get(name) ?? name, values.slice(v.index * 2, v.index * 2 + 2));
     for (const v of vs) this.vertNormalUpdate(v);
   }
 

@@ -71,88 +71,20 @@ class BMLoop(bpy_struct):
     _method_props = ("link_loops",)
     _methods = ("calc_angle",)
 
-    def __getitem__(self, layer):
-        if not isinstance(layer, BMLayerItem):
-            raise TypeError("BMLoop[key]: invalid key, must be a BMLayerItem")
-        return _struct(self._r["h"], "BMLoopUV", self._r["i"], layer._i, {"h": self._r["h"], "t": "BMLoopUV", "i": self._r["i"], "j": layer._i})
 
+def _layers(bm, seq):
+    from .layers import Layers
 
-class BMLayerItem:
-    __slots__ = ("_bm", "_i", "name")
-
-    def __init__(self, bm, i, name):
-        self._bm = bm
-        self._i = i
-        self.name = name
-
-
-class _UVLayers:
-    def __init__(self, bm):
-        self._bm = bm
-
-    def _names(self):
-        return call("call", self._bm._r, "uv_layers", [], {})
-
-    def new(self, name=""):
-        i = call("call", self._bm._r, "uv_layer_new", [name], {})
-        return BMLayerItem(self._bm, i, self._names()[i])
-
-    def verify(self):
-        names = self._names()
-        return BMLayerItem(self._bm, 0, names[0]) if names else self.new()
-
-    @property
-    def active(self):
-        names = self._names()
-        return BMLayerItem(self._bm, 0, names[0]) if names else None
-
-    def __getitem__(self, k):
-        names = self._names()
-        if isinstance(k, str):
-            if k not in names:
-                raise KeyError(f'BMLayerCollection[key]: key "{k}" not found')
-            return BMLayerItem(self._bm, names.index(k), k)
-        return BMLayerItem(self._bm, k, names[k])
-
-    def get(self, k, default=None):
-        names = self._names()
-        return BMLayerItem(self._bm, names.index(k), k) if k in names else default
-
-    def __len__(self):
-        return len(self._names())
-
-    def keys(self):
-        return self._names()
-
-    def values(self):
-        return [BMLayerItem(self._bm, i, n) for i, n in enumerate(self._names())]
-
-    def items(self):
-        return list(zip(self.keys(), self.values()))
-
-    def __iter__(self):
-        return iter(self.values())
-
-
-class _LoopLayers:
-    def __init__(self, bm):
-        self.uv = _UVLayers(bm)
-
-    def __getattr__(self, name):
-        raise unsupported(f"bm.loops.layers.{name}", "Only UV layers are supported (bm.loops.layers.uv).")
+    return Layers(bm, seq)
 
 
 class BMLoopSeq:
     def __init__(self, bm):
         self._bm = bm
-        self.layers = _LoopLayers(bm)
 
-
-class _Layers:
-    def __getattr__(self, name):
-        if name == "shape":
-            raise unsupported("bm.verts.layers.shape", "Shape keys go through bmesh as they are: write a key's places into mesh.shape_keys.key_blocks[name].data[i].co after bm.to_mesh(mesh).")
-        raise unsupported(f"layers.{name} on verts, edges or faces", "Only UV layers on loops are supported (bm.loops.layers.uv).")
+    @property
+    def layers(self):
+        return _layers(self._bm, "loops")
 
 
 class BMElemSeq:
@@ -167,10 +99,10 @@ class BMElemSeq:
 
     def new(self, arg=None, example=None):
         if self._seq == "verts":
-            return self._c("seq_new", arg)
+            return self._c("seq_new", arg, example)
         if arg is None:
             raise TypeError(f"{self._seq}.new(verts): expected a sequence of BMVert")
-        return self._c("seq_new", list(arg))
+        return self._c("seq_new", list(arg), example)
 
     def remove(self, elem):
         self._c("seq_remove", elem)
@@ -200,7 +132,7 @@ class BMElemSeq:
 
     @property
     def layers(self):
-        return _Layers()
+        return _layers(self._bm, self._seq)
 
     def __getattr__(self, name):
         if name.startswith("__"):

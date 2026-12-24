@@ -26,7 +26,7 @@ export function mirror(me: MeshData, s: Settings): MeshData {
   const names = new Set(me.uvLayers.map((l) => l.name));
   const mirrored = (layer: string): string => {
     const name = groupOf(layer);
-    const other = name === undefined ? layer : groupLayer(otherSide(name));
+    const other = name === undefined ? layer : groupLayer({ id: 0, name: otherSide(name) });
     return names.has(other) ? other : layer;
   };
   for (let axis = 0; axis < 3; axis++) {

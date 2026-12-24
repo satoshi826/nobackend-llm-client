@@ -19,7 +19,7 @@ import { TriTree } from './tri-tree';
 import { ASSIGN, decimal, isRecord, pointer, refOf, str, type Ref } from './values';
 
 /** Methods scripts look at the result with, which change nothing a file holds */
-const READS = new Set(['evaluated_get', 'Object.to_mesh', 'to_mesh_clear', 'ray_cast', 'free', 'select_get', 'hide_get', 'visible_get', 'calc_loop_triangles', 'calc_volume', 'calc_area', 'calc_length', 'calc_center_median', 'calc_center_median_weighted', 'calc_center_bounds', 'calc_face_angle', 'calc_face_angle_signed', 'calc_edge_angle', 'calc_shell_factor', 'calc_perimeter', 'calc_angle', 'link_faces', 'link_edges', 'link_loops', 'edges', 'other_vert', 'evaluate', 'range']);
+const READS = new Set(['evaluated_get', 'Object.to_mesh', 'to_mesh_clear', 'ray_cast', 'free', 'select_get', 'hide_get', 'visible_get', 'calc_loop_triangles', 'calc_volume', 'calc_area', 'calc_length', 'calc_center_median', 'calc_center_median_weighted', 'calc_center_bounds', 'calc_face_angle', 'calc_face_angle_signed', 'calc_edge_angle', 'calc_shell_factor', 'calc_perimeter', 'layer_names', 'layer_get', 'weights', 'skin_get', 'calc_angle', 'link_faces', 'link_edges', 'link_loops', 'edges', 'other_vert', 'evaluate', 'range']);
 
 const WORKED_OUT = {
   faceNormals: (me: MeshData): number[][] => me.faceNormals(),

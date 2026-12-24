@@ -28,7 +28,8 @@ export interface UvLayer {
 export interface VertexGroup {
   /** Its own in the mesh for good: what refers to it goes on doing so when it is renamed or another is removed */
   id: number;
-  name: string;
+  /** None while there are only weights for it: a script may give them by index before it makes the group. Those come last */
+  name?: string;
   /** From 0 to 1 per vertex, or -1 for one that is not in it */
   w: number[];
 }
@@ -148,8 +149,10 @@ export class MeshData {
     fitted(this);
   }
 
-  /** A new vertex group, with no vertex in it */
+  /** A new vertex group: with the weights given for it before it was there, or no vertex in it */
   addGroup(name: string): VertexGroup {
+    const given = this.groups.find((x) => x.name === undefined);
+    if (given) return Object.assign(given, { name });
     const g = { id: Math.max(0, ...this.groups.map((x) => x.id)) + 1, name, w: Array.from({ length: this.vertCount }, () => -1) };
     this.groups.push(g);
     return g;
@@ -341,9 +344,9 @@ export class MeshData {
       for (let i = 0; i < n; i++) a.v.push(src?.v[i] ?? 0);
     }
     // Vertex groups too: a vertex is in none that its mesh lacks
-    for (const { name } of other.groups) if (!this.groups.some((g) => g.name === name)) this.addGroup(name);
+    for (const { name } of other.groups) if (name !== undefined && !this.groups.some((g) => g.name === name)) this.addGroup(name);
     for (const g of this.groups) {
-      const src = other.groups.find((x) => x.name === g.name);
+      const src = other.groups.find((x) => x.name !== undefined && x.name === g.name);
       for (let v = 0; v < other.vertCount; v++) g.w.push(src?.w[v] ?? -1);
     }
     // Shape keys too: a mesh without one of them does not move with it

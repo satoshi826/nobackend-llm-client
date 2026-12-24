@@ -1,14 +1,16 @@
 // The bmesh module's mesh, for editing
 import { BMEdge, BMesh, BMFace, BMVert, cornerSides, edgeWeightedCenter, faceArea, faceCenter, SELECT_MODES, type BMElem, type BMLoop, type SelectMode } from '../bmesh';
 import { add, angle, at, cross, dot, f32, length, length32, normalize, sub, sub32, type Vec3 } from '../math';
+import type { MeshData, VertexGroup } from '../mesh';
 import { evaluatedMesh } from '../modifiers';
 import { cutFace } from '../polyfill';
-import { BpyError, Mesh, numbered, Obj, unsupported } from '../scene';
+import { BpyError, Mesh, Obj, unsupported } from '../scene';
 import { flushMode, flushSelect, setSelect } from '../select';
 import { openedAt, settleShapes } from '../shapes';
 import { ASSIGN, bool, decimal, int, mathValue, matrix, str, vec3 } from '../values';
+import { deformMethods, layerMethods, skinMethods, valueMethods } from './bmesh-layers';
 import { checkDepsgraph } from './object';
-import { always, flag, integer, nothing, uv, vector, type Place, type Method, type Prop, type Props, type Struct } from './struct';
+import { always, flag, integer, uv, vector, type Place, type Method, type Prop, type Props, type Struct } from './struct';
 
 const bmSeq = (bm: BMesh, a: unknown[]) => {
   const seq = str(a[0], 'seq');
@@ -26,14 +28,6 @@ const elemMethods = {
   select_set: (o, a, kw) => setSelect(o, bool(a[0] ?? kw.select, 'select'))
 } satisfies Record<string, Method<BMElem>>;
 
-function bmUv(f: BMFace, layer: string): number[] {
-  let uv = f.uv.get(layer);
-  if (!uv) {
-    uv = Array.from({ length: f.verts.length * 2 }, () => 0);
-    f.uv.set(layer, uv);
-  }
-  return uv;
-}
 
 /** Whether the faces around a vertex make one fan, closed or open, and no edge there is without one */
 function isManifold(v: BMVert): boolean {
@@ -110,6 +104,15 @@ function selectMode(v: unknown): SelectMode[] {
   return SELECT_MODES.filter((m) => given.includes(m));
 }
 
+/** The vertex groups of a mesh a bmesh is written to: its own, by their order, and none for the weights of others */
+function settledGroups(made: MeshData, own: VertexGroup[]): VertexGroup[] {
+  const nobody = Array.from({ length: made.vertCount }, () => -1);
+  const known = own.filter((g) => g.name !== undefined).map((g, i) => ({ ...g, w: made.groups[i]?.w ?? nobody.slice() }));
+  const next = Math.max(0, ...known.map((g) => g.id)) + 1;
+  const more = made.groups.slice(known.length).map(({ w }, i) => ({ id: next + i, w }));
+  return [...known, ...more.slice(0, more.findLastIndex(({ w }) => w.some((x) => x >= 0)) + 1)];
+}
+
 export const bmeshStructs = {
   BMesh: {
     props: { is_wrapped: always(false), select_mode: { get: (o) => o.selectMode, set: (o, v) => (o.selectMode = selectMode(v)) } },
@@ -121,8 +124,9 @@ export const bmeshStructs = {
       to_mesh: (o, a, kw) => {
         const me = a[0] ?? kw.mesh;
         if (!(me instanceof Mesh)) throw new BpyError('TypeError', 'to_mesh(mesh): expected a Mesh');
-        const { activeColor, renderColor } = me.data;
-        const data = Object.assign(o.toMesh(), { activeColor, renderColor });
+        const { activeColor, renderColor, activeGroup } = me.data;
+        const data = Object.assign(o.toMesh(), { activeColor, renderColor, activeGroup });
+        data.groups = settledGroups(data, me.data.groups);
         settleShapes(data, me.data.shapes, o.openedAt);
         me.data = data;
       },
@@ -162,14 +166,18 @@ export const bmeshStructs = {
       seq_new: (o, a, _kw, p) => {
         const seq = str(a[0], 'seq');
         o.lookup.delete(seq);
-        if (seq === 'verts') return p.s.elem(o.newVert(a[1] === undefined || a[1] === null ? [0, 0, 0] : vec3(a[1], 'verts.new(co)')));
+        const made = (e: BMElem) => {
+          o.copyTo(e, a[2]);
+          return p.s.elem(e);
+        };
+        if (seq === 'verts') return made(o.newVert(a[1] === undefined || a[1] === null ? [0, 0, 0] : vec3(a[1], 'verts.new(co)')));
         const vs = Array.isArray(a[1]) ? a[1] : [];
         if (!vs.every((v): v is BMVert => v instanceof BMVert)) throw new BpyError('TypeError', `${seq}.new(verts): expected a sequence of BMVert`);
         // A script's new face has no normal until the normals are updated
-        if (seq === 'faces') return p.s.elem(Object.assign(o.newFace(vs), { normal: [0, 0, 0] }));
+        if (seq === 'faces') return made(Object.assign(o.newFace(vs), { normal: [0, 0, 0] }));
         const [v, w] = vs;
         if (vs.length !== 2 || !v || !w) throw new BpyError('ValueError', 'edges.new(): sequence must have 2 vertices');
-        return p.s.elem(o.newEdge(v, w));
+        return made(o.newEdge(v, w));
       },
       seq_len: (o, a) => bmSeq(o, a).size,
       seq_item: (o, a, _kw, p) => {
@@ -196,12 +204,7 @@ export const bmeshStructs = {
         const hit = a[0] === 'faces' ? o.faceWithVerts(vs) : vs.length === 2 && v && w ? o.edgeBetween(v, w) : undefined;
         return hit ? p.s.elem(hit) : a[2];
       },
-      uv_layers: (o) => o.uvLayers,
-      uv_layer_new: (o, a) => {
-        const name = numbered(str(a[0], 'name') || 'Float2', (n) => o.uvLayers.includes(n));
-        for (const f of o.faces.all) bmUv(f, name);
-        return o.uvLayers.push(name) - 1;
-      }
+      ...layerMethods
     }
   } satisfies Struct<BMesh>,
 
@@ -216,6 +219,9 @@ export const bmeshStructs = {
     },
     methods: {
       ...elemMethods,
+      ...valueMethods,
+      ...deformMethods,
+      ...skinMethods,
       link_faces: (o, _a, _kw, p) => elems(p, o.bm.loopsOfVert(o).map((l) => l.face)),
       link_edges: (o, _a, _kw, p) => elems(p, o.bm.edgesOfVert(o)),
       link_loops: (o, _a, _kw, p) => loops(p, o.bm.loopsOfVert(o)),
@@ -230,7 +236,7 @@ export const bmeshStructs = {
         return decimal(total ? f32(parts.reduce((sum, [a = 0, d = 1]) => sum + a * d, 0) / total) : 1);
       },
       normal_update: (o) => o.bm.vertNormalUpdate(o),
-      copy_from: nothing
+      copy_from: (o, a) => o.bm.copyTo(o, a[0])
     }
   } satisfies Struct<BMVert>,
 
@@ -275,6 +281,7 @@ export const bmeshStructs = {
     },
     methods: {
       ...elemMethods,
+      ...valueMethods,
       edges: (o, _a, _kw, p) => elems(p, o.bm.faceEdges(o)),
       calc_center_median: (o) => mathValue('Vector', faceCenter(o).map(f32)),
       calc_center_median_weighted: (o) => mathValue('Vector', edgeWeightedCenter(o).map(f32)),
@@ -297,7 +304,7 @@ export const bmeshStructs = {
         o.normal = o.bm.calcNormal(o);
       },
       normal_flip: (o) => o.bm.reverseFace(o),
-      copy_from: nothing
+      copy_from: (o, a) => o.bm.copyTo(o, a[0])
     }
   } satisfies Struct<BMFace>,
 
@@ -329,6 +336,7 @@ export const bmeshStructs = {
       index: { get: (o, p) => (o.loopStart < 0 ? -1 : o.loopStart + p.i) }
     },
     methods: {
+      ...valueMethods,
       link_loops: (o, _a, _kw, p) => {
         const e = o.bm.faceEdges(o)[p.i];
         const all = e ? o.bm.loopsOfEdge(e) : [];
@@ -339,5 +347,5 @@ export const bmeshStructs = {
     }
   } satisfies Struct<BMFace>,
 
-  BMLoopUV: { props: { uv: uv((o, j) => bmUv(o, o.bm.uvLayers[j] ?? 'UVMap')) } } satisfies Struct<BMFace>
+  BMLoopUV: { props: { uv: uv((o, j) => o.uv.get(o.bm.uvLayers[j] ?? '')) } } satisfies Struct<BMFace>
 };

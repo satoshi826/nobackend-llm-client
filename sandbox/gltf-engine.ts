@@ -335,7 +335,7 @@ export function warningsOf(r: Report): string[] {
   else if (largest < BUDGET.shortest) out.push(`It is ${round(largest * 100)} cm across. If the real thing is larger, its units are likely not meters: scale it to meters (${CONVENTION}).`);
   const bottom: Vec3 = [((min[0] ?? 0) + (max[0] ?? 0)) / 2, min[1] ?? 0, ((min[2] ?? 0) + (max[2] ?? 0)) / 2];
   const off = Math.hypot(bottom[0], bottom[2]);
-  if ((min[1] ?? 0) < -Math.max(foot, 0.001)) out.push(`It goes ${round(-(min[1] ?? 0))} m below the ground (y = 0): the origin should be at its bottom centre (${CONVENTION}); gltf-transform center <in> <out> --pivot below puts it there.`);
+  if ((min[1] ?? 0) < -Math.max(foot, 0.001)) out.push(`It goes ${round(-(min[1] ?? 0))} m below the ground (y = 0). If it is lying on its side, turn it upright where it was made (glTF is +Y up, bpy +Z up). If it stands upright, its origin should be at its bottom centre (${CONVENTION}): gltf-transform center <in> <out> --pivot below puts it there.`);
   else if ((min[1] ?? 0) > Math.max(foot, 0.001)) out.push(`It floats ${round(min[1] ?? 0)} m above the ground (y = 0): the origin should be at its bottom centre (${CONVENTION}); gltf-transform center <in> <out> --pivot below puts it there.`);
   if (off > Math.max(foot * 10, 0.01)) out.push(`Its bottom centre is at ${m3(bottom)}, ${round(off)} m from the origin: the origin should be at its bottom centre (${CONVENTION}); gltf-transform center <in> <out> --pivot below puts it there.`);
   if (height > 0 && (size[2] ?? 0) > 0 && (size[1] ?? 0) < largest / 20 && largest === (size[2] ?? 0) && largest > 0.05)

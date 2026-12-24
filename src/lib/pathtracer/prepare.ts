@@ -763,6 +763,15 @@ export const ON_PLANE = 2e-6;
  */
 export const ON_PLANE_NEAR = 1024;
 
+/**
+ * Two hits along a ray whose distances are this share of each other apart, or less, are at one place: faces of two
+ * things that touch (a liquid's side in its vessel's face). The ray meets the one it comes to from the front: it
+ * enters that thing, and the back of the thing it leaves, which lies in the same plane, is left out then (ON_PLANE).
+ * Only in a scene with glass (FEATURE_TRANSMISSION), where which of the two is met first decides what the ray is in:
+ * the test cost up to 4% of a render.
+ */
+export const SAME_PLACE = 4e-6;
+
 /** The tables as the CPU reads them */
 export interface Tables {
   floats: Float32Array;

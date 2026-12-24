@@ -24,9 +24,11 @@ BlendDataObjects BlendDataMeshes BlendDataCurves BlendDataMaterials BlendDataCam
 BlendDataCollections BlendDataScenes BlendDataImages BlendDataTextures BlendDataActions BlendDataArmatures
 MeshVertices MeshEdges MeshPolygons MeshLoops UVLoopLayers IDMaterials ObjectModifiers AttributeGroupMesh VertexGroups
 CollectionObjects CollectionChildren SceneObjects LayerObjects Nodes NodeLinks ColorRampElements CurveSplines
-SplineBezierPoints SplinePoints""".split()
+SplineBezierPoints SplinePoints ObjectConstraints PoseBoneConstraints Constraint KinematicConstraint CopyLocationConstraint CopyRotationConstraint CopyScaleConstraint
+CopyTransformsConstraint LimitLocationConstraint LimitRotationConstraint LimitScaleConstraint DampedTrackConstraint TrackToConstraint LockedTrackConstraint StretchToConstraint
+ChildOfConstraint""".split()
 # The modules of operators a script that makes things calls: a wrong name in the others is said to be unsupported
-OPS = "armature curve export_scene font import_scene material mball mesh object pose transform uv wm".split()
+OPS = "armature constraint curve export_scene font import_scene material mball mesh nla object pose transform uv wm".split()
 
 
 def own(cls):
@@ -88,6 +90,7 @@ data = {
     "ints": words(f"{name}.{p}" for name, p, kind in numbers if kind == "INT" and p in floats),
     "classes": words(n for n in dir(bpy.types) if not INTERFACE.search(n) and base_of(n) in ("ID", "Modifier", "Constraint", "Light", "Texture", "NodeTree", "Curve")),
     "modifiers": words(m.identifier for m in modifiers if not m.identifier.startswith("GREASE_PENCIL") and m.identifier != "LINEART"),
+    "constraints": words(c.identifier for c in bpy.types.Constraint.bl_rna.properties["type"].enum_items),
     "ops": {m: words(n for n in dir(getattr(bpy.ops, m)) if not n.startswith("_")) for m in OPS},
     "bmesh": words(n for n in dir(bmesh.ops) if not n.startswith("_")),
 }

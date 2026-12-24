@@ -304,7 +304,8 @@ function animations(g: Gltf): Json {
   );
 }
 
-export function compareGltf(blender: Gltf, ours: Gltf): string[] {
+/** `near`: how far apart places may be, where a script says so */
+export function compareGltf(blender: Gltf, ours: Gltf, near?: number): string[] {
   const out: string[] = [];
   const bn = arr(blender.json.nodes);
   const on = arr(ours.json.nodes);
@@ -460,7 +461,7 @@ export function compareGltf(blender: Gltf, ours: Gltf): string[] {
   close(byNameObj(lightsOf(blender)), byNameObj(lightsOf(ours)), 'lights', out);
   const skins = (g: Gltf) => Object.fromEntries(arr(g.json.skins).map(rec).map((s) => [String(s.name), { joints: arr(s.joints).map((j) => nodeNames(g)[Number(j)]), bindings: accessor(g, s.inverseBindMatrices) }]));
   close(skins(blender), skins(ours), 'skins', out, 1e-4);
-  close(animations(blender), animations(ours), 'animation', out, 1e-4);
+  close(animations(blender), animations(ours), 'animation', out, near ?? 1e-4);
   return out;
 }
 

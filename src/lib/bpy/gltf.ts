@@ -10,12 +10,13 @@ import { glb, range, Writer } from './gltf-buffer';
 import { materialJson, namesUvs, Textures, usedColors } from './gltf-material';
 import { DEFAULT_SKIN, influences, Rig, rigOf, TO_GLTF, type SkinOptions } from './gltf-skin';
 import { arr, numOr, obj, type Json } from './gltfread';
-import { at, decompose, det3, f32, identity, invert, mul, normalize, normalizeQuat, normalMatrix, quatToMat, sub, transformDir, type Mat4, type Quat, type Vec3 } from './math';
+import { at, decompose, det3, f32, identity, invert, mul, mulQuat, normalize, normalizeQuat, normalMatrix, quatToMat, sub, transformDir, type Mat4, type Quat, type Vec3 } from './math';
 import type { MeshData } from './mesh';
 import { evaluatedMesh, materialSlots } from './modifiers';
 import { triangulate } from './polyfill';
 import { Armature, Camera, Curve, ID, Light, Mesh, type Blend, type Material, type Obj } from './scene';
 import { openedAt, type ShapeKey } from './shapes';
+import { atOnce } from './stands';
 import { plain, toBase64 } from './values';
 
 export interface ExportOptions {
@@ -219,6 +220,20 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
     return trsOf(parent ? mul(invert(nodeMatrix(parent, own)), worldMatrix(o)) : worldMatrix(o), opt.yUp);
   };
 
+  /** Where a node is as it moves. Blender tells a bone's turn from its rest: another one only where uneven scales above the bone shear it */
+  const moved = (o: Obj, bone?: Bone): Trs => {
+    const own = (parent: Obj) => parent.matrixWorld;
+    const now = trs(o, bone, own);
+    if (!bone) return now;
+    const rig = rigs.get(o);
+    const above = rig?.above(bone);
+    if (!rig || !above) return now;
+    const still = mul(invert(rig.place(above, false)), rig.place(bone, false));
+    const turn = decompose(mul(invert(still), mul(invert(rig.place(above, true)), rig.place(bone, true)))).r;
+    const [w, x, y, z] = normalizeQuat(mulQuat(normalizeQuat(decompose(still).r), normalizeQuat(turn)));
+    return { ...now, rotation: [x, y, z, w] };
+  };
+
   // Blender reads the nodes' places at frame 0, and leaves the objects as they are at the current frame
   const animated = blend.actions.some((a) => a.slots.some((x) => x.curves?.length));
   const now = blend.scene.frameCurrent + blend.scene.subframe;
@@ -277,7 +292,7 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
     addExtras(node, o, opt);
     return addNode(node, skinned.has(o) ? STILL : trs(o), o, () => childrenOf(o));
   };
-  const roots = objects.filter((o) => !exportedParent(o)).sort(byName).map(makeNode);
+  const roots = atOnce(() => objects.filter((o) => !exportedParent(o)).sort(byName).map(makeNode));
 
   const skins: Json[] = [];
   for (const [o, rig] of opt.skin.on ? rigs : []) {
@@ -297,19 +312,19 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
     }
   }
 
-  /** Whether curves move an object's node: its own, or those of what the file has not above it. A skin's node stays */
+  /** Whether curves or constraints move an object's node: its own, or those of what the file has not above it. A skin's node stays */
   const moves = (o: Obj): boolean => {
     if (skinned.has(o)) return false;
     for (let x: Obj | null = o; x; x = x.parent) {
       if (x !== o && exported.has(x) && !skinned.has(x)) return false;
-      if (everyCurve(x).some((c) => partsOf(c.path).bone === undefined)) return true;
+      if (x.constraints.some((c) => c.bone === undefined) || everyCurve(x).some((c) => partsOf(c.path).bone === undefined)) return true;
     }
     return false;
   };
   const animations = animated && opt.animation ? animationsJson(blend, opt.animation, [...objects].sort(byName), {
     node: (o, bone) => nodeOf.get(bone ?? o),
     // Blender's exporter leaves out the turn of a camera or light above an animated node
-    trs: (o, bone) => trs(o, bone, (parent) => parent.matrixWorld),
+    trs: moved,
     joints: (o) => rigs.get(o)?.bones ?? [],
     moves,
     weights: (o) => {

@@ -1,7 +1,7 @@
 // The bones of an armature: where each stands at rest, where a pose puts it, and what editing one does to the others.
 // A bone lies along the Y axis of its own space, its head at the origin
-import { add, at, f32, f32v, identity, invert, length, mul, normalize, scale, sub, transformDir, transformPoint, translation, type Mat4, type Vec3 } from './math';
-import { placeAt, placeOf, type Placed } from './placed';
+import { add, at, f32, f32v, invert, length, mul, normalize, scale, sub, transformDir, transformPoint, translation, type Mat4, type Vec3 } from './math';
+import { placeOf, type Placed } from './placed';
 
 /** A bone at rest, in its armature's space */
 export interface Bone {
@@ -27,6 +27,8 @@ export interface Bone {
 export interface PoseBone extends Placed {
   /** The bone's id */
   bone: number;
+  /** What IK may do with it about each of its axes, once a script says so */
+  ik?: { lock: boolean[]; limit: boolean[]; min: number[]; max: number[]; stiffness: number[] };
 }
 /** An armature's bones as they are out of edit mode */
 interface Skeleton {
@@ -42,7 +44,7 @@ export function poseOf(pose: PoseBone[], bone: number): PoseBone {
   return p;
 }
 /** The pose of a bone that is not moved */
-export const atRest = ({ bone, rotationMode }: Pick<PoseBone, 'bone' | 'rotationMode'>): PoseBone => ({ bone, location: [0, 0, 0], rotationMode, rotationEuler: [0, 0, 0], rotationQuaternion: [1, 0, 0, 0], rotationAxisAngle: [0, 0, 1, 0], scale: [1, 1, 1] });
+export const atRest = ({ bone, rotationMode, ik }: Pick<PoseBone, 'bone' | 'rotationMode' | 'ik'>): PoseBone => ({ bone, ...(ik && { ik }), location: [0, 0, 0], rotationMode, rotationEuler: [0, 0, 0], rotationQuaternion: [1, 0, 0, 0], rotationAxisAngle: [0, 0, 1, 0], scale: [1, 1, 1] });
 
 export const boneLength = (b: Bone): number => length(sub(b.tail, b.head));
 export const childrenOf = (bones: Bone[], b: Bone): Bone[] => bones.filter((x) => x.parent === b.id);
@@ -67,7 +69,7 @@ function basisFrom(a: Skeleton, pose: PoseBone[], b: Bone): Mat4 {
   const parent = parentOf(a.bones, b);
   return parent ? mul(mul(posedMatrix(a, pose, parent), invert(restMatrix(parent))), restMatrix(b)) : restMatrix(b);
 }
-/** Where a pose puts a bone, in the armature's space */
+/** Where a pose alone puts a bone, in the armature's space: stands.ts has it with its constraints */
 export function posedMatrix(a: Skeleton, pose: PoseBone[], b: Bone): Mat4 {
   const p = a.posePosition === 'REST' ? undefined : pose.find((x) => x.bone === b.id);
   const from = basisFrom(a, pose, b);
@@ -75,14 +77,6 @@ export function posedMatrix(a: Skeleton, pose: PoseBone[], b: Bone): Mat4 {
 }
 /** A bone's pose beside its rest: one that is connected does not leave its parent's tail */
 export const poseMatrix = (p: PoseBone, b: Bone): Mat4 => placeOf(b.connect ? { ...p, location: [0, 0, 0] } : p);
-/** Poses a bone so that it stands there, in the armature's space */
-export const poseAt = (a: Skeleton, pose: PoseBone[], b: Bone, m: Mat4): void => placeAt(poseOf(pose, b.id), mul(invert(basisFrom(a, pose, b)), m));
-
-/** What an object that hangs on a bone is placed from: the end of the posed bone */
-export function hangsFrom(a: Skeleton, pose: PoseBone[], bone: string): Mat4 {
-  const b = a.bones.find((x) => x.name === bone);
-  return b ? mul(posedMatrix(a, pose, b), translation([0, boneLength(b), 0])) : identity();
-}
 
 // Editing --------------------------------------------------------------------------------------------------------------
 

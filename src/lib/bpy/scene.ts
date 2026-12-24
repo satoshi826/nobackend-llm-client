@@ -3,11 +3,13 @@
 // them (32-bit floats), so what a script reads back is what Blender would give it
 import type { SelectMode } from './bmesh';
 import { Column } from './columns';
-import { hangsFrom, type Bone, type PoseBone } from './bones';
+import type { Bone, PoseBone } from './bones';
+import type { Constraint } from './constraints';
 import { f32, f32v, identity, invert, mul, translation, type Mat4, type Quat, type Vec3 } from './math';
 import { MeshData } from './mesh';
 import { placeAt, placeOf, type Placed } from './placed';
 import NODES from './shader-nodes.json';
+import { parentMatrix, parentPlace, worldOf } from './stands';
 
 export type PyError = 'TypeError' | 'ValueError' | 'RuntimeError' | 'AttributeError' | 'KeyError' | 'ReferenceError' | 'IndexError' | 'NotImplementedError';
 
@@ -542,6 +544,8 @@ export class Obj extends ID implements Placed {
   pose: PoseBone[] = [];
   matrixParentInverse: Mat4 = identity();
   modifiers: Modifier[] = [];
+  /** Its own, and those of the bones it poses */
+  constraints: Constraint[] = [];
   hideViewport = false;
   hideRender = false;
   /** Hidden in the view layer (hide_set) */
@@ -577,17 +581,6 @@ export class Obj extends ID implements Placed {
     const [x, y, z] = this.deltaLocation;
     placeAt(this, mul(translation([-x, -y, -z]), m));
   }
-  /** Where what it hangs on stands: its parent, or the end of the parent's posed bone */
-  get parentPlace(): Mat4 {
-    const { parent } = this;
-    if (!parent) return identity();
-    const { data } = parent;
-    return this.parentType === 'BONE' && data instanceof Armature ? mul(parent.matrixWorld, hangsFrom(data, parent.pose, this.parentBone)) : parent.matrixWorld;
-  }
-  /** What its place is told from: what it hangs on, and the parent's inverse at the time */
-  private get parentMatrix(): Mat4 {
-    return mul(this.parentPlace, this.matrixParentInverse);
-  }
   setParent(parent: Obj | null): void {
     this.parent = parent;
     if (parent?.data instanceof Armature) return;
@@ -596,13 +589,14 @@ export class Obj extends ID implements Placed {
   }
   /** Its parent's inverse becomes the one of now, so that its place counts from where the parent stands */
   settleParent(): void {
-    this.matrixParentInverse = invert(this.parentPlace).map(f32);
+    this.matrixParentInverse = invert(parentPlace(this)).map(f32);
   }
   get matrixWorld(): Mat4 {
-    return this.parent ? mul(this.parentMatrix, this.matrixBasis) : this.matrixBasis;
+    return worldOf(this);
   }
+  /** Its place before its constraints becomes the one that stands there */
   set matrixWorld(m: Mat4) {
-    this.matrixBasis = this.parent ? mul(invert(this.parentMatrix), m) : m;
+    this.matrixBasis = this.parent ? mul(invert(parentMatrix(this)), m) : m;
   }
   /** The material of a slot, from the data or the object as the slot links */
   slotMaterialAt(i: number): Material | null {
@@ -672,6 +666,8 @@ export function copyInto<T extends ID>(from: T, to: T): T {
   const shared = new Set<unknown>(Object.values(NODE_TYPES));
   const copies = new Map<unknown, unknown>();
   const copy = (v: unknown): unknown => {
+    // What it says of itself, as a constraint may, its copy says of the copy
+    if (v === from) return to;
     if (typeof v !== 'object' || v === null || v instanceof ID || shared.has(v)) return v;
     if (copies.has(v)) return copies.get(v);
     if (v instanceof Uint8Array || v instanceof Float32Array) return v.slice();
@@ -900,8 +896,8 @@ export class Blend {
     list.splice(i, 1);
     this.nextNumber.delete(`${id.kind} ${baseOf(id.name)}`);
     id.removed = true;
-    // Modifiers that pointed at it point at nothing
-    for (const o of this.objects) for (const m of o.modifiers) for (const [k, v] of m.settings) if (v === id) m.settings.set(k, null);
+    // Modifiers and constraints that pointed at it point at nothing
+    for (const o of this.objects) for (const m of [...o.modifiers, ...o.constraints]) for (const [k, v] of m.settings) if (v === id) m.settings.set(k, null);
     if (id instanceof Obj) {
       for (const c of this.everyCollection()) {
         const k = c.objects.indexOf(id);

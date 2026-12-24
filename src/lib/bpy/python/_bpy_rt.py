@@ -342,7 +342,7 @@ class ID(bpy_struct):
 
 class Object(ID):
     __slots__ = ()
-    _colls = ("modifiers", "material_slots", "vertex_groups")
+    _colls = ("modifiers", "constraints", "material_slots", "vertex_groups")
     _methods = ("select_set", "select_get", "hide_set", "hide_get", "visible_get", "copy", "evaluated_get", "to_mesh", "to_mesh_clear", "ray_cast", "animation_data_create", "animation_data_clear", "keyframe_insert", "keyframe_delete", "shape_key_add", "shape_key_remove", "shape_key_clear")
 
     @property
@@ -525,6 +525,12 @@ class Pose(bpy_struct):
 
 class PoseBone(bpy_struct):
     __slots__ = ()
+    _colls = ("constraints",)
+    _methods = ("keyframe_insert", "keyframe_delete")
+
+
+class Constraint(bpy_struct):
+    __slots__ = ()
     _methods = ("keyframe_insert", "keyframe_delete")
 
 
@@ -651,11 +657,12 @@ _ARGS = {
         "strips": ("type",),
         "NlaTrack.strips": ("name", "start", "action"),
         "nla_tracks": ("prev",),
+        "constraints": ("type",),
     },
     "insert": ("frame", "value", "options", "keyframe_type"),
     "ensure": ("data_path", "index", "group_name"),
     "add": ("count",),
-    "remove": {"": ("object", "do_unlink", "do_id_user", "do_ui_user"), "edit_bones": ("bone",), "vertex_groups": ("group",), "nla_tracks": ("track",), "strips": ("strip",)},
+    "remove": {"": ("object", "do_unlink", "do_id_user", "do_ui_user"), "edit_bones": ("bone",), "vertex_groups": ("group",), "nla_tracks": ("track",), "strips": ("strip",), "constraints": ("constraint",)},
     "new_from_object": ("object", "preserve_all_data_layers", "depsgraph"),
     "move": ("from_index", "to_index"),
     "link": ("object",),
@@ -881,6 +888,8 @@ TYPES = {
     "MeshUVLoopLayer": MeshUVLoopLayer,
     "MeshSkinVertexLayer": MeshSkinVertexLayer,
 }
+for _t in ("Kinematic", "CopyLocation", "CopyRotation", "CopyScale", "CopyTransforms", "LimitLocation", "LimitRotation", "LimitScale", "DampedTrack", "TrackTo", "LockedTrack", "StretchTo", "ChildOf"):
+    TYPES[_t + "Constraint"] = Constraint
 # What has lists of elements: the first one brings in their classes (_bpy_elements.py)
 _WITH_ELEMENTS = ("Mesh", "MeshUVLoopLayer", "ColorAttribute", "ShapeKey")
 COLLS = {("ViewLayer", "objects"): _LayerObjects, ("Mesh", "color_attributes"): _ColorAttributes, ("Mesh", "attributes"): _Attributes, ("BlendData", "images"): _Images, ("ActionChannelbag", "fcurves"): _FCurves, ("Object", "vertex_groups"): _WithActive, ("Armature", "bones"): _WithActive, ("Armature", "edit_bones"): _WithActive}

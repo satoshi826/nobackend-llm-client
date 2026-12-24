@@ -3,7 +3,7 @@
 // curve, joined by quads from sample to sample, the ends closed when use_fill_caps is on
 import { UvLayer } from './columns';
 import { fill, type Vec2 } from './fill';
-import { add, cross, dot, scale, sub, type Quat, type Vec3 } from './math';
+import { add, cross, dot, scale, slerp, sub, type Quat, type Vec3 } from './math';
 import { MeshData } from './mesh';
 import { outlineMesh } from './outline';
 import { Curve, TextCurve, unsupported, type FactorMapping } from './scene';
@@ -235,14 +235,6 @@ const axisAngle = (axis: Vec3, a: number): Quat => {
   const s = Math.sin(a / 2);
   return [Math.cos(a / 2), axis[0] * s, axis[1] * s, axis[2] * s];
 };
-/** The rotation a share of the way from one to another; it is the first for 0 and the second for 1 */
-function slerp(a: Quat, b: Quat, t: number): Quat {
-  const cos = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
-  const angle = Math.acos(Math.min(1, Math.abs(cos)));
-  const [wa, wb] = angle < 1e-6 || t === 0 || t === 1 ? [1 - t, t] : [Math.sin((1 - t) * angle) / Math.sin(angle), Math.sin(t * angle) / Math.sin(angle)];
-  const mix = (x: number, y: number) => wa * x + (cos < 0 ? -wb : wb) * y;
-  return [mix(a[0], b[0]), mix(a[1], b[1]), mix(a[2], b[2]), mix(a[3], b[3])];
-}
 /** The rotation taking one direction to another the shortest way */
 function between(a: Vec3, b: Vec3): Quat {
   const axis = cross(a, b);

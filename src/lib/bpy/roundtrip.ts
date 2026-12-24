@@ -3,6 +3,7 @@
 import type { Session } from './api';
 import type { OpArgs } from './operators/args';
 import { everyCurve, keepValues, movesBetween } from './animation';
+import type { Constraint } from './constraints';
 import { settled } from './bones';
 import type { AnimationOptions } from './gltf-animation';
 import { DEFAULT_EXPORT, exportGltf, LIGHTING_MODES, type ExportOptions } from './gltf';
@@ -170,6 +171,15 @@ export function exportOp(s: Session, a: OpArgs): string[] {
   return ['FINISHED'];
 }
 
+/** What a constraint that is on looks at */
+const followed = (c: Constraint): Obj[] => (c.mute || !c.influence ? [] : ['target', 'pole_target'].flatMap((k) => (c.settings.get(k) instanceof Obj ? [c.settings.get(k)] : [])).filter((x) => x instanceof Obj));
+/** Whether keys move an object, or what it hangs on or follows */
+const goes = (o: Obj, seen = new Set<Obj>()): boolean => {
+  if (seen.has(o)) return false;
+  seen.add(o);
+  return everyCurve(o).length > 0 || [...(o.parent ? [o.parent] : []), ...o.constraints.flatMap(followed)].some((x) => goes(x, seen));
+};
+
 /**
  * What a script most likely did not mean, which Blender's exporter passes over in silence: one line each, none when
  * all is well. Not Blender's: it is there so the model sees the mistake in the run's output.
@@ -191,6 +201,9 @@ function exportWarnings(s: Session, opt: ExportOptions, evaluate: (o: Obj, me: M
   const now = s.blend.scene.frameCurrent;
   const elsewhere = opt.currentFrame || (opt.animation && opt.skin.rest) ? [] : objects.filter((o) => (!opt.skin.rest || !(o.data instanceof Armature)) && [o, ...(o.data instanceof Mesh ? [o.data] : [])].some((x) => movesBetween(x, 0, now)));
   if (elsewhere.length) out.push(`Warning: the file has ${names(elsewhere)} as at frame 0, not as at the current frame ${now}, as in Blender. Pass export_current_frame=True for frame ${now}.`);
+  const { mode } = opt.animation ?? {};
+  const led = mode && mode !== 'SCENE' ? objects.filter((o) => !everyCurve(o).length && o.constraints.some((c) => followed(c).some((x) => x !== o && goes(x)))) : [];
+  if (led.length) out.push(`Warning: ${names(led)} ${led.length > 1 ? 'follow' : 'follows'} what moves by constraints, but ${led.length > 1 ? 'have no keys of their own and do' : 'has no key of its own and does'} not move in the file, as in Blender. Pass export_animation_mode='SCENE', or key ${led.length > 1 ? 'them' : 'it'} too.`);
   const moving = opt.morph.on ? meshes.filter((o) => o.data instanceof Mesh && o.data.data.shapes.length > 1) : [];
   const flat = opt.applyModifiers ? moving.filter((o) => modified.includes(o)) : [];
   if (flat.length) out.push(`Warning: the shape keys of ${names(flat)} do not move in the file, as in Blender: export_apply=True writes the mesh its modifiers make once. Apply the modifiers before adding shape keys (bpy.ops.object.modifier_apply).`);

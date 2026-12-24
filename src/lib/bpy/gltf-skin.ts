@@ -1,9 +1,10 @@
 // Skins as Blender's exporter writes them: the bones of an armature as nodes, and which of them move each vertex
-import { parentOf, posedMatrix, restMatrix, type Bone } from './bones';
+import { parentOf, restMatrix, type Bone } from './bones';
 import { at, invert, mul, type Mat4 } from './math';
 import type { MeshData } from './mesh';
 import { Armature, Mesh, type Obj } from './scene';
 import { skinBones } from './skin';
+import { posedAt } from './stands';
 
 export interface SkinOptions {
   /** Whether bones move meshes in the file; else the meshes stand as they are, beside the bones */
@@ -49,7 +50,7 @@ export class Rig {
   above = (b: Bone): Bone | undefined => this.nearest(parentOf(this.armature.bones, b));
   /** Where a bone stands in the world */
   place(b: Bone, posed: boolean): Mat4 {
-    return mul(this.o.matrixWorld, posed ? posedMatrix(this.armature, this.o.pose, b) : restMatrix(b));
+    return mul(this.o.matrixWorld, posed ? posedAt(this.o, this.armature, b) : restMatrix(b));
   }
   /** What takes a vertex from the world at rest to each joint, column by column */
   bindings(axes: Mat4): number[] {

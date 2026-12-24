@@ -46,12 +46,13 @@ test('this bpy against Blender 5.3', async () => {
       const diffs: string[] = [];
       // The stated departure: without a mode ours writes COMPAT, Blender SPEC
       const asCompat = !src.includes('export_import_convert_lighting_mode');
+      const near = /^# Compared within ([\d.]+)/m.exec(src)?.[1];
       const sidecar = (files: Map<string, Uint8Array>, path: string) => files.get(path.replace(/\.gltf$/, '.bin'));
       for (const [path, b] of blender.files) {
         if (path.endsWith('.bin')) continue;
         const o = ours.files.get(path);
         if (!o) diffs.push(`${path}: not written by ours`);
-        else diffs.push(...compareGltf(parseGltf(b, sidecar(blender.files, path), asCompat), parseGltf(o, sidecar(ours.files, path))).map((d) => `${path.replace(/^.*\//, '')}: ${d}`));
+        else diffs.push(...compareGltf(parseGltf(b, sidecar(blender.files, path), asCompat), parseGltf(o, sidecar(ours.files, path)), near ? Number(near) : undefined).map((d) => `${path.replace(/^.*\//, '')}: ${d}`));
       }
       if (!blender.files.size) diffs.push('blender wrote no file');
       result = !diffs.length ? 'match' : diffs.every((d) => d.includes(SAME_SURFACE)) ? 'same surface' : 'differs';

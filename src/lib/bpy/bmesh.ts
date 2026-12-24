@@ -112,10 +112,13 @@ class Pool<T extends { alive: boolean; slot: number }> {
   private slots: (T | null)[] = [];
   private free: number[] = [];
   private listed: readonly T[] | undefined;
+  /** Whether scripts can take elements by their index: since ensure_lookup_table none was made or killed */
+  looked = false;
   add(e: T): T {
     e.slot = this.free.pop() ?? this.slots.length;
     this.slots[e.slot] = e;
     this.listed = undefined;
+    this.looked = false;
     return e;
   }
   kill(e: T): void {
@@ -124,6 +127,7 @@ class Pool<T extends { alive: boolean; slot: number }> {
     e.alive = false;
     this.free.push(e.slot);
     this.listed = undefined;
+    this.looked = false;
   }
   /** The elements there are now: a list that elements made or killed later do not change */
   get all(): readonly T[] {
@@ -137,6 +141,7 @@ class Pool<T extends { alive: boolean; slot: number }> {
     this.slots = [];
     this.free = [];
     this.listed = undefined;
+    this.looked = false;
   }
 }
 
@@ -159,8 +164,6 @@ export class BMesh {
   /** The shape key its vertices are at, when that is not the first */
   openedAt: string | undefined;
   freed = false;
-  /** The sequences whose index table is current (ensure_lookup_table) */
-  lookup = new Set<string>();
   /** What is selected on its own: vertices, edges or faces */
   selectMode: SelectMode[] = ['VERT'];
 

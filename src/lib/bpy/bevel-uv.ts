@@ -65,7 +65,7 @@ export function facesInOrder(me: MeshData, edgeFaces: Map<number, { f: number }[
 }
 
 const uvAt = (me: MeshData, layer: number, f: number, v: number): [number, number] => {
-  const corner = at(me.loopStart, f) + me.faceVerts(f).indexOf(v);
+  const corner = me.cornerAt(f, v);
   const uv = me.uvLayers[layer]?.uv ?? [];
   return [at(uv, corner * 2), at(uv, corner * 2 + 1)];
 };

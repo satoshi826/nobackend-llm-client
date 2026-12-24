@@ -1,7 +1,7 @@
 """The methods of Matrix that scripts seldom use"""
 import math
 
-from . import Matrix, Quaternion, Vector, _f32, _rotation, _Row, _unit
+from . import Matrix, Quaternion, Vector, _column, _f32, _rotation, _row, _unit
 
 
 class Methods:
@@ -40,11 +40,11 @@ class Methods:
 
     @property
     def col(self):
-        return tuple(Vector._new([r[c] for r in self._m]) for c in range(self.col_size_))
+        return _Lines(self, _column, self.col_size_)
 
     @property
     def row(self):
-        return tuple(_Row(self, r) for r in range(len(self._m)))
+        return _Lines(self, _row, len(self._m))
 
     @property
     def is_negative(self):
@@ -61,8 +61,7 @@ class Methods:
         return (abs(s[0]) + abs(s[1]) + abs(s[2])) / 3
 
     def transpose(self):
-        object.__setattr__(self, "_m", self.transposed()._m)
-        self._write()
+        self._become(self.transposed())
 
     def to_2x2(self):
         return Matrix._new([[self._m[r][c] for c in range(2)] for r in range(2)])
@@ -106,16 +105,13 @@ class Methods:
             return Matrix.Identity(len(self._m))
 
     def invert(self, fallback=None):
-        object.__setattr__(self, "_m", self.inverted(fallback)._m)
-        self._write()
+        self._become(self.inverted(fallback))
 
     def invert_safe(self):
-        object.__setattr__(self, "_m", self.inverted_safe()._m)
-        self._write()
+        self._become(self.inverted_safe())
 
     def identity(self):
-        object.__setattr__(self, "_m", Matrix.Identity(len(self._m))._m)
-        self._write()
+        self._become(Matrix.Identity(len(self._m)))
 
     def normalize(self):
         self._become(self.normalized())
@@ -125,10 +121,6 @@ class Methods:
 
     def resize_4x4(self):
         object.__setattr__(self, "_m", self.to_4x4()._m)
-
-    def _become(self, m):
-        object.__setattr__(self, "_m", m._m)
-        self._write()
 
     def to_translation(self):
         return Vector._new([self._m[0][3], self._m[1][3], self._m[2][3]])
@@ -210,6 +202,31 @@ class Methods:
             for c in range(len(r)):
                 r[c] = 0.0
         self._write()
+
+
+class _Lines:
+    """The columns or the rows of a matrix"""
+
+    __slots__ = ("_m", "_line", "_n")
+
+    def __init__(self, m, line, n):
+        self._m = m
+        self._line = line
+        self._n = n
+
+    def __len__(self):
+        return self._n
+
+    def __getitem__(self, i):
+        if isinstance(i, slice):
+            return [self[k] for k in range(self._n)[i]]
+        if not -self._n <= i < self._n:
+            raise IndexError("matrix[index]: out of range")
+        return self._line(self._m, i % self._n)
+
+    def __setitem__(self, i, value):
+        line = self[i]
+        line[:] = value
 
 
 def _polar(m):

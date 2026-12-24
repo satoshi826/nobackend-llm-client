@@ -4,11 +4,12 @@ A script goes through tens of thousands of them, so what each access does is as 
 made of (loans.ts) are read and written where they are; what is worked out, or of a bmesh, goes over with bare numbers.
 """
 from array import array
+from functools import partial
 from operator import index
 
 from _bpy_core import lending, quick
 from _bpy_rt import COLLS, TYPES, bpy_prop_array, bpy_prop_collection, bpy_struct, call
-from mathutils import Vector
+from mathutils import Vector, _held, _hold, _let_go
 
 # The columns of meshes the core has lent, as views by the mesh's handle, for a UV map with its number. The core takes one
 # back when the mesh gets more or fewer elements, or others in their place
@@ -21,7 +22,9 @@ def _forget(name, h, layer=None):
     _rows[name].pop(h if layer is None else (h, layer), None)
 
 
-_lend = lending(_wrote, lambda code, n: array(code, bytes(n if code == "B" else 4 * n)), _forget)
+_loans = lending(_wrote, lambda code, n: array(code, bytes(n if code == "B" else 4 * n)), _forget)
+_lend = _loans.lend
+_give = _loans.give
 
 
 def _borrow(name, h, layer=None):
@@ -37,10 +40,14 @@ def _borrow(name, h, layer=None):
 
 def _moved(_):
     _wrote[0] = 1
+    if _held:
+        _let_go()
 
 
 def _changed(_):
     _wrote[1] = 1
+    if _held:
+        _let_go()
 
 
 # The short way over the boundary (quick.ts), for what scripts do once for every vertex, face or corner: bare numbers are
@@ -136,6 +143,8 @@ def _setter(t, name, kind):
             done = type(value) in takes and put(value, *e._at)
         if not done:
             call("set", e._r, name, value, type(value) is float)
+        elif _held:
+            _let_go()
 
     return set
 
@@ -155,25 +164,43 @@ def _getter(t, name, kind, set, is_call):
         def ask(e):
             return call("get", e._r, name)
 
-    if kind == "vector":
+    if kind in ("vector", "floats", "ints") and not is_call:
         new = Vector.__new__
 
+        if kind == "ints":
+            def numbers(e):
+                v = _ints_of(get, *e._at)
+                return ask(e)._v if v is None else v
+        else:
+            def numbers(e):
+                n = get(*e._at)
+                return ask(e)._v if n is None else _shared_floats[:n]
+
+        def place(e, value=None):
+            if value is None:
+                return numbers(e)
+            if set is None:
+                call("set", e._r, name, value, False)
+            mine = value._v
+            set(e, value)
+            # What it was set to is what it has: no need to ask
+            value._v = mine
+            _hold(value)
+
+        if kind == "vector":
+            def read(e):
+                v = new(Vector)
+                v._v = numbers(e)
+                v._owner = partial(place, e)
+                _hold(v)
+                return v
+        else:
+            def read(e):
+                return bpy_prop_array(numbers(e), partial(place, e))
+    elif kind == "vector":
         def read(e):
             n = get(*e._at)
-            if n is None:
-                return ask(e)
-            v = new(Vector)
-            v._v = _shared_floats[:n]
-            v._owner = set and (lambda value: set(e, value))
-            return v
-    elif kind == "floats":
-        def read(e):
-            n = get(*e._at)
-            return ask(e) if n is None else bpy_prop_array(_shared_floats[:n].tolist(), set and (lambda value: set(e, value)))
-    elif kind == "ints":
-        def read(e):
-            v = _ints_of(get, *e._at)
-            return ask(e) if v is None else bpy_prop_array(v, lambda value: call("set", e._r, name, value, False))
+            return ask(e) if n is None else Vector._new(_shared_floats[:n])
     elif kind in (float, int, bool):
         def read(e):
             v = get(*e._at)
@@ -453,7 +480,57 @@ class MeshEdge(_Element):
         return tuple(call("get", self._r, "key"))
 
 
-class _Elements(bpy_prop_collection):
+class _All(bpy_prop_collection):
+    """A collection of a mesh whose elements' attributes are read and set all at once from memory to memory"""
+
+    __slots__ = ()
+
+    def foreach_get(self, attr, seq):
+        r = self._r
+        column = _LAID.get((self._name, attr), (None,))[0]
+        row = _borrow(column, r["h"], r.get("i")) if column else _give(r["h"], self._name, attr)
+        if not row:
+            return bpy_prop_collection.foreach_get(self, attr, seq)
+        if len(seq) != len(row):
+            raise RuntimeError(f"internal error setting the array, size mismatch: {len(seq)} != {len(row)}")
+        row = memoryview(row)
+        flags = row.format == "B"
+        if column == "sharpFace":
+            row = _flipped(row)
+        if isinstance(seq, list):
+            seq[:] = [x == 1 for x in row] if flags else row.tolist()
+        elif hasattr(seq, "typecode"):
+            try:
+                seq[:] = array(seq.typecode, row if row.format == seq.typecode else row.tolist())
+            except TypeError:
+                raise TypeError(_NOT_READ) from None
+        elif hasattr(seq, "ndim"):
+            seq[:] = row
+        else:
+            raise TypeError(_NOT_READ)
+
+    def foreach_set(self, attr, seq):
+        r = self._r
+        column, wrote = _LAID.get((self._name, attr), (None, None))
+        row = wrote and _borrow(column, r["h"], r.get("i"))
+        if not row:
+            return bpy_prop_collection.foreach_set(self, attr, seq)
+        try:
+            n = len(seq)
+            values = _row_of(row.format, seq)
+        except (TypeError, ValueError, OverflowError):
+            raise TypeError(_NOT_READ) from None
+        if n != len(row):
+            raise RuntimeError(f"internal error setting the array, size mismatch: {n} != {len(row)}")
+        if column == "sharpFace":
+            values = _flipped(values)
+        elif column == "materialIndex" and min(values) < 0:
+            values = array("i", [max(0, x) for x in values])
+        row[:] = values
+        wrote(None)
+
+
+class _Elements(_All):
     """The elements of a mesh or of a list as long as one: they are made here, by their number"""
 
     __slots__ = ("_class", "_size", "_own", "_more", "_row", "_each")
@@ -501,47 +578,6 @@ class _Elements(bpy_prop_collection):
         e = _new(self._class)
         _put_at(e, (self._own, i, *self._more))
         return e
-
-    def foreach_get(self, attr, seq):
-        laid = _LAID.get((self._name, attr))
-        row = laid and _borrow(laid[0], self._own, *self._more)
-        if not row:
-            return bpy_prop_collection.foreach_get(self, attr, seq)
-        if len(seq) != len(row):
-            raise RuntimeError(f"internal error setting the array, size mismatch: {len(seq)} != {len(row)}")
-        flags = row.format == "B"
-        if laid[0] == "sharpFace":
-            row = _flipped(row)
-        if isinstance(seq, list):
-            seq[:] = [x == 1 for x in row] if flags else row.tolist()
-        elif hasattr(seq, "typecode"):
-            try:
-                seq[:] = array(seq.typecode, row if row.format == seq.typecode else row.tolist())
-            except TypeError:
-                raise TypeError(_NOT_READ) from None
-        elif hasattr(seq, "ndim"):
-            seq[:] = row
-        else:
-            raise TypeError(_NOT_READ)
-
-    def foreach_set(self, attr, seq):
-        laid = _LAID.get((self._name, attr))
-        row = laid and laid[1] and _borrow(laid[0], self._own, *self._more)
-        if not row:
-            return bpy_prop_collection.foreach_set(self, attr, seq)
-        try:
-            n = len(seq)
-            values = _row_of(row.format, seq)
-        except (TypeError, ValueError, OverflowError):
-            raise TypeError(_NOT_READ) from None
-        if n != len(row):
-            raise RuntimeError(f"internal error setting the array, size mismatch: {n} != {len(row)}")
-        if laid[0] == "sharpFace":
-            values = _flipped(values)
-        elif laid[0] == "materialIndex" and min(values) < 0:
-            values = array("i", [max(0, x) for x in values])
-        row[:] = values
-        laid[1](None)
 
 
 _NOT_READ = "couldn't access the py sequence"
@@ -598,3 +634,4 @@ _ITEMS = {
 }
 TYPES.update({c.__name__: c for c in (MeshVertex, MeshEdge, MeshPolygon, MeshLoop, MeshLoopTriangle, MeshUVLoop, Float2AttributeValue, ColorAttributeValue, ShapeKeyPoint, VertexGroupElement)})
 COLLS.update(dict.fromkeys(_ITEMS, _Elements))
+COLLS.update(dict.fromkeys([("Mesh", n) for n in ("vertex_normals", "corner_normals", "polygon_normals")], _All))

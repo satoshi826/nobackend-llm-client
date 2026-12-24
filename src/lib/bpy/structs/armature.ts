@@ -4,7 +4,7 @@ import { alignRoll, boneLength, childrenOf, layAlong, moveBone, newBone, parentO
 import { add, at, f32, f32v, identity, invert, mul, normalize, scale, sub, transformPoint, translation, type Mat4, type Vec3 } from '../math';
 import { placeAt } from '../placed';
 import { Armature, BpyError, cut, numbered, type Obj } from '../scene';
-import { ASSIGN, bool, matrix, num, pyType, refOf, sequence, str, vec3 } from '../values';
+import { ASSIGN, bool, mathValue, matrix, num, pyType, refOf, sequence, str, vec3 } from '../values';
 import { bonePath } from '../animation';
 import { deleteKeys, insertKeys } from './animation';
 import { choice, datablock, fixed, flag, float, matrixProp, objects, ofItem, onlyAs, placed, shown, type List, type Place, type Prop, type Props, type Struct } from './struct';
@@ -57,7 +57,7 @@ const boneProps = (t: 'Bone' | 'EditBone'): Props<Armature> => {
     children: refs(childrenOf),
     children_recursive: refs(below),
     parent_recursive: refs(above),
-    vector: ofItem(boneAt, shown((b) => sub(b.tail, b.head))),
+    vector: ofItem(boneAt, { get: (b) => mathValue('Vector', sub(b.tail, b.head).map(f32)) }),
     x_axis: axis(0),
     y_axis: axis(1),
     z_axis: axis(2),

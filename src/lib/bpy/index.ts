@@ -8,6 +8,7 @@ import { setZlib, type ZlibHost } from './png';
 import { setFont } from './text';
 import rt from './python/_bpy_rt.py?raw';
 import elements from './python/_bpy_elements.py?raw';
+import idprop from './python/_bpy_idprop.py?raw';
 import mathutils from './python/mathutils/__init__.py?raw';
 import mathutilsVector from './python/mathutils/_vector.py?raw';
 import mathutilsEuler from './python/mathutils/_euler.py?raw';
@@ -47,6 +48,7 @@ export const BPY_PATH = '/lib/bpy';
 const FILES: [string, string][] = [
   ['_bpy_rt.py', rt],
   ['_bpy_elements.py', elements],
+  ['_bpy_idprop.py', idprop],
   ['mathutils/__init__.py', mathutils],
   ['mathutils/_vector.py', mathutilsVector],
   ['mathutils/_euler.py', mathutilsEuler],

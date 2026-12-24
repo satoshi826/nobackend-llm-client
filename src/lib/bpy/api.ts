@@ -5,18 +5,19 @@
 import { animator } from './animation';
 import { BMEdge, BMesh, BMFace, BMVert, type BMElem } from './bmesh';
 import { runUtil } from './bmesh-utils';
-import type { MakeArray, Row, SharedArray } from './columns';
+import type { MakeArray, SharedArray } from './columns';
 import { at } from './math';
 import { edgeKey, type MeshData } from './mesh';
 import { runBmeshOp, runOperator } from './operators/index';
 import { triangulate } from './polyfill';
-import { Loans, type ColumnName, type Forget } from './loans';
+import { Loans, type Forget, type Lending } from './loans';
 import { Quick } from './quick';
 import { isBlenderType, isFloat, missing, missingOp } from './rna';
 import { sceneSummary } from './roundtrip';
 import { Armature, BpyError, ID, ID_TYPES, isIdKind, Mesh, Obj, unsupported, type Blend } from './scene';
 import { factorySettings } from './startup';
 import { STRUCTS } from './structs/index';
+import { meshColumn } from './structs/mesh';
 import { Place, type List, type Struct } from './structs/struct';
 import { TriTree } from './tri-tree';
 import { ASSIGN, decimal, isRecord, pointer, refOf, str, type Ref } from './values';
@@ -126,12 +127,24 @@ export class Session {
     return new Quick(this, floats, ints);
   }
   /** What the columns of meshes are lent to Python by, given anew in the same way */
-  lending(wrote: SharedArray<Int32Array>, make: MakeArray & { copy(): MakeArray }, forget: Forget & { copy(): Forget }): (h: number, name: ColumnName, layer?: number) => SharedArray<Row> | undefined {
+  lending(wrote: SharedArray<Int32Array>, make: MakeArray & { copy(): MakeArray }, forget: Forget & { copy(): Forget }): Lending {
     const loans = new Loans(wrote.copy(), make.copy(), forget.copy());
     this.loans = loans;
-    return (h, name, layer) => {
-      const mesh = this.handles.get(h);
-      return mesh instanceof Mesh && !mesh.removed ? loans.lend(mesh, name, h, layer) : undefined;
+    const mesh = (h: number): Mesh | undefined => {
+      const o = this.handles.get(h);
+      return o instanceof Mesh && !o.removed ? o : undefined;
+    };
+    return {
+      lend: (h, name, layer) => {
+        const o = mesh(h);
+        return o && loans.lend(o, name, h, layer);
+      },
+      give: (h, kind, attr) => {
+        this.notice();
+        const o = mesh(h);
+        const row = o && meshColumn(o.data, kind, attr, this);
+        return row?.length ? loans.give(row) : undefined;
+      }
     };
   }
 

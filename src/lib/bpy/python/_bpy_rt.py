@@ -6,9 +6,10 @@ import json
 import os
 from array import array
 from base64 import b64decode, b64encode
+from functools import partial
 
 import _bpy_core
-from mathutils import Color, Euler, Matrix, Quaternion, Vector, _Row
+from mathutils import Color, Euler, Matrix, Quaternion, Vector, _held, _hold, _let_go, _Live
 
 COMPATIBLE = "Blender 5.3 compatible"
 
@@ -70,13 +71,7 @@ def _struct(h, t, i, j, r):
 
 def _math(v):
     kind = v["$m"]
-    owner = None
-    if "o" in v:
-        ref, name = v["o"]
-
-        def owner(val, ref=ref, name=name):
-            call("set", ref, name, val)
-
+    owner = partial(_place, *v["o"]) if "o" in v else None
     if kind == "Vector":
         return Vector._new(v["v"], owner)
     if kind == "Euler":
@@ -90,13 +85,31 @@ def _math(v):
     return bpy_prop_array(map(float, v["v"]) if kind == "Floats" else v["v"], owner)
 
 
+def _place(ref, name, value=None):
+    """The owner of a value read from a property"""
+    if value is None:
+        now = call("get", ref, name)
+        if not isinstance(now, _Live):
+            raise ReferenceError
+        return getattr(now, now._slot)
+    call("set", ref, name, value)
+
+
 # What json.dumps and json.loads run on, without what they do around it: a script makes tens of thousands of calls
 _encode = json.encoder.c_make_encoder(None, _plain, json.encoder.encode_basestring_ascii, None, ":", ",", False, False, True)
 _decode = json.scanner.c_make_scanner(json.JSONDecoder(object_hook=_object))
 
 
+# What the core is asked without a change in it, and what of a collection
+_READS = {"get", "context", "coll_has", "take_messages"}
+_READS_OF = {"len", "all", "item", "get", "keys", "find", "contains", "active", "foreach_get"}
+
+
 def call(name, *args):
-    r, _ = _decode(_bpy_core.call(name, "".join(_encode(args, 0))), 0)
+    answer = _bpy_core.call(name, "".join(_encode(args, 0)))
+    if _held and name not in _READS and not (name == "coll" and args[2] in _READS_OF):
+        _let_go()
+    r, _ = _decode(answer, 0)
     if "err" in r:
         t, msg = r["err"]
         raise _EXC.get(t, RuntimeError)(msg)
@@ -114,14 +127,21 @@ def flush():
         print(m)
 
 
-class bpy_prop_array:
+class bpy_prop_array(_Live):
     """An array property (a color with alpha, a socket's value): changes write back"""
 
-    __slots__ = ("_v", "_owner")
+    __slots__ = ("_v", "_owner", "_was")
 
     def __init__(self, vals, owner=None):
         self._v = list(vals)
         self._owner = owner
+        if owner is not None:
+            _hold(self)
+
+    def __getattr__(self, name):
+        if name == "_v":
+            return self._again()
+        raise AttributeError(f"'bpy_prop_array' object has no attribute '{name}'")
 
     def __len__(self):
         return len(self._v)
@@ -142,8 +162,8 @@ class bpy_prop_array:
             self._v[:] = array(self._v.format, vals) if isinstance(self._v, memoryview) else vals
         else:
             self._v[i] = val
-        if self._owner:
-            self._owner(self._v)
+        if self._owner is not None:
+            self._owner(self)
 
     def __eq__(self, o):
         try:
@@ -255,12 +275,18 @@ class _Method:
 
 def _custom(v):
     """A custom property for the core, its floats marked: only strings are keys, and a list with a float has only floats"""
+    if hasattr(v, "to_dict"):
+        v = v.to_dict()
+    elif isinstance(v, Matrix):
+        v = [list(r) for r in v]
+    elif hasattr(v, "__iter__") and not isinstance(v, (str, dict)):
+        v = list(v)
     if isinstance(v, dict):
         for k in v:
             if not isinstance(k, str):
                 raise KeyError(f"invalid id-property key, expected a string, not a {type(k).__name__}")
         return {k: _custom(x) for k, x in v.items()}
-    if isinstance(v, (list, tuple)):
+    if isinstance(v, list):
         return {"$f": v} if any(type(x) is float for x in v) else [_custom(x) for x in v]
     return {"$f": v} if type(v) is float else v
 
@@ -270,7 +296,11 @@ class ID(bpy_struct):
     _methods = ("copy",)
 
     def __getitem__(self, key):
-        return call("call", self._r, "prop_get", [key], {})
+        v = call("call", self._r, "prop_get", [key], {})
+        if type(v) is dict or type(v) is list:
+            from _bpy_idprop import shown
+            return shown(self._r, (key,), v)
+        return v
 
     def __setitem__(self, key, value):
         call("call", self._r, "prop_set", [key, _custom({key: value})[key]], {})

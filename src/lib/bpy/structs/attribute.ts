@@ -5,7 +5,7 @@ import { f32 } from '../math';
 import type { MeshData } from '../mesh';
 import { missing } from '../rna';
 import { BpyError, numbered, unsupported, type Mesh } from '../scene';
-import { ASSIGN, bool, decimal, enumOf, floats, int, mathValue, num, sequence, str } from '../values';
+import { ASSIGN, bool, decimal, enumOf, floats, int, num, sequence, str } from '../values';
 import { itemOf, places, type List, type Place, type Prop, type Struct } from './struct';
 
 /** A name for a new attribute, a UV map and a color attribute among them */
@@ -185,7 +185,7 @@ const value = (name: 'value' | 'vector'): Prop<AttributeView> => ({
     const n = SIZES[type];
     const own = Array.from({ length: n }, (_, k) => v[p.i * n + k] ?? 0);
     if (name === 'vector') return p.bound('Vector', own.map(Number));
-    return n > 1 ? mathValue('Array', own.map(Number)) : type === 'FLOAT' ? decimal(own[0]) : type === 'BOOLEAN' ? Boolean(own[0]) : own[0];
+    return n > 1 ? p.bound('Array', own.map(Number)) : type === 'FLOAT' ? decimal(own[0]) : type === 'BOOLEAN' ? Boolean(own[0]) : own[0];
   },
   set: (o, given, p) => {
     const { held } = o;

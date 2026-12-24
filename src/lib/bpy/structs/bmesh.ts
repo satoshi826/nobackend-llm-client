@@ -165,7 +165,6 @@ export const bmeshStructs = {
       // The sequences bm.verts, bm.edges and bm.faces, named by the first argument
       seq_new: (o, a, _kw, p) => {
         const seq = str(a[0], 'seq');
-        o.lookup.delete(seq);
         const made = (e: BMElem) => {
           o.copyTo(e, a[2]);
           return p.s.elem(e);
@@ -183,22 +182,23 @@ export const bmeshStructs = {
       },
       seq_len: (o, a) => bmSeq(o, a).size,
       seq_item: (o, a, _kw, p) => {
-        const { all } = bmSeq(o, a);
-        if (!o.lookup.has(str(a[0], 'seq'))) throw new BpyError('IndexError', `BMElemSeq[index]: outdated internal index table, run ensure_lookup_table() first`);
+        const { all, looked } = bmSeq(o, a);
+        if (!looked) throw new BpyError('IndexError', `BMElemSeq[index]: outdated internal index table, run ensure_lookup_table() first`);
         const i = int(a[1], 'index');
         const e = all[i < 0 ? all.length + i : i];
         if (!e) throw new BpyError('IndexError', `BMElemSeq[index]: index ${i} out of range`);
         return p.s.elem(e);
       },
       seq_all: (o, a, _kw, p) => elems(p, bmSeq(o, a).all),
-      seq_lookup: (o, a) => void o.lookup.add(str(a[0], 'seq')),
+      seq_lookup: (o, a) => {
+        bmSeq(o, a).looked = true;
+      },
       seq_index_update: (o, a) => bmSeq(o, a).all.forEach((e, i) => (e.index = i)),
       seq_remove: (o, a) => {
         const e = a[1];
         if (e instanceof BMFace) o.killFace(e);
         else if (e instanceof BMEdge) o.killEdge(e);
         else if (e instanceof BMVert) o.killVert(e);
-        o.lookup.clear();
       },
       seq_get: (o, a, _kw, p) => {
         const vs = Array.isArray(a[1]) ? a[1].filter((x): x is BMVert => x instanceof BMVert) : [];

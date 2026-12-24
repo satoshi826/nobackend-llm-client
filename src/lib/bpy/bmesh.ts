@@ -4,7 +4,7 @@
 // given in the order of the slots
 import { carriedAttributes, carriedLayers, carriedValues, groupLayer, layersOf, restoreCarried, type Carried, type CarriedLayer } from './carry';
 import { doubleTargets } from './doubles';
-import { add, at, cornerWeight, cross, dot, f32, length, length32, newell, normalize, polygonNormal, scale, sub, transformPoint, type Mat4, type Vec3 } from './math';
+import { add, angle, at, cornerWeight, cross, dot, f32, length, length32, newell, normalize, polygonNormal, scale, sub, transformPoint, type Mat4, type Vec3 } from './math';
 import { copySkin, MeshData, type SkinVertex } from './mesh';
 import { shadedNormals } from './normals';
 import { BpyError, unsupported } from './scene';
@@ -90,6 +90,16 @@ export function cornerSides({ verts }: BMFace, i: number): [Vec3, Vec3] {
   const before = verts[(i + verts.length - 1) % verts.length];
   const after = verts[(i + 1) % verts.length];
   return v && before && after ? [sub(before.co, v.co), sub(after.co, v.co)] : [[0, 0, 0], [0, 0, 0]];
+}
+
+/**
+ * How far a vertex moves along a normal for the faces at its corners to move by 1: their mean by the angles there. With
+ * no corner it is 1
+ */
+export function shellFactor(corners: BMLoop[], normal: Vec3): number {
+  const parts = corners.map(({ face, i }) => [angle(...cornerSides(face, i)), 1 / Math.max(1e-8, Math.abs(dot(normal, face.normal)))]);
+  const total = parts.reduce((sum, [a = 0]) => sum + a, 0);
+  return total ? f32(parts.reduce((sum, [a = 0, d = 1]) => sum + a * d, 0) / total) : 1;
 }
 
 /** Slots reused last-freed-first; iteration goes by slot */

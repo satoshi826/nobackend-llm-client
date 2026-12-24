@@ -1,5 +1,5 @@
 // The bmesh module's mesh, for editing
-import { BMEdge, BMesh, BMFace, BMVert, cornerSides, edgeWeightedCenter, faceArea, faceCenter, SELECT_MODES, type BMElem, type BMLoop, type SelectMode } from '../bmesh';
+import { BMEdge, BMesh, BMFace, BMVert, cornerSides, edgeWeightedCenter, faceArea, faceCenter, SELECT_MODES, shellFactor, type BMElem, type BMLoop, type SelectMode } from '../bmesh';
 import { add, angle, at, cross, dot, f32, length, length32, normalize, sub, sub32, type Vec3 } from '../math';
 import type { MeshData, VertexGroup } from '../mesh';
 import { evaluatedMesh } from '../modifiers';
@@ -229,12 +229,7 @@ export const bmeshStructs = {
         const [x, y, ...more] = o.edges.map((e) => sub(e.other(o).co, o.co));
         return orFallback(x && y && !more.length ? Math.PI - angle(x, y) : undefined, a, 'BMVert.calc_edge_angle(): vert must connect to exactly 2 edges');
       },
-      // How far a vertex moves along its normal for its faces to move by 1: their mean by the angles there
-      calc_shell_factor: (o) => {
-        const parts = o.bm.loopsOfVert(o).map(({ face, i }) => [angle(...cornerSides(face, i)), 1 / Math.max(1e-8, Math.abs(dot(o.normal, face.normal)))]);
-        const total = parts.reduce((sum, [a = 0]) => sum + a, 0);
-        return decimal(total ? f32(parts.reduce((sum, [a = 0, d = 1]) => sum + a * d, 0) / total) : 1);
-      },
+      calc_shell_factor: (o) => decimal(shellFactor(o.bm.loopsOfVert(o), o.normal)),
       normal_update: (o) => o.bm.vertNormalUpdate(o),
       copy_from: (o, a) => o.bm.copyTo(o, a[0])
     }

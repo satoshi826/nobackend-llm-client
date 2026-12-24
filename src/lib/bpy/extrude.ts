@@ -1,8 +1,8 @@
-// bmesh.ops.duplicate, extrude_face_region, extrude_edge_only and spin, in Blender's order of making elements. Where Blender's own order
+// bmesh.ops.duplicate, extrude_face_region, solidify, extrude_edge_only and spin, in Blender's order of making elements. Where Blender's own order
 // hangs on memory addresses (the side faces of an extrusion come out in a different order from run to run), the
 // order of the input is kept
-import { BMEdge, BMFace, BMVert, deleteGeom, type BMElem, type BMesh } from './bmesh';
-import { at } from './math';
+import { BMEdge, BMFace, BMVert, deleteGeom, shellFactor, type BMElem, type BMesh } from './bmesh';
+import { add, angle, at, f32, length, normalize, scale, type Vec3 } from './math';
 
 export interface Dupe {
   verts: Map<BMVert, BMVert>;
@@ -108,6 +108,33 @@ export function extrudeFaceRegion(bm: BMesh, geom: BMElem[], { keepOrig = false,
   }
   for (const [v, n] of d.isolated) bm.newEdge(v, n, false);
   return { dupe: d, geom: [...d.verts.values(), ...d.edges.values(), ...d.faces.values()] };
+}
+
+/** A vertex's normal by its edges: the mean of the two faces at each, as much as they turn there, and a border's face as for a right angle. A flat surface has none */
+function sharpNormal(v: BMVert, faces: Set<BMFace>): Vec3 | undefined {
+  const sum = v.edges.reduce<Vec3>((all, e) => {
+    const [a, b] = v.bm.facesOfEdge(e).filter((f) => faces.has(f));
+    return a ? add(all, b ? scale(normalize(add(a.normal, b.normal)), angle(a.normal, b.normal)) : scale(a.normal, Math.PI / 2)) : all;
+  }, [0, 0, 0]);
+  return length(sum) > 1e-6 ? sum : undefined;
+}
+
+/**
+ * bmesh.ops.solidify: the faces get copies that face the other way, so much further that way, and sides between where
+ * they end. How far each goes hangs on the faces' normals as they were last worked out
+ */
+export function solidify(bm: BMesh, geom: BMElem[], thickness: number): BMElem[] {
+  for (const g of geom) if (g instanceof BMFace) bm.reverseFace(g);
+  const { dupe, geom: made } = extrudeFaceRegion(bm, geom, { keepOrig: true });
+  const copies = new Set(dupe.faces.values());
+  const moved = [...dupe.verts.values()].map((v): [BMVert, Vec3] => {
+    const corners = v.faces.filter((f) => copies.has(f)).map((face) => ({ face, i: face.verts.indexOf(v) }));
+    const normal = normalize(sharpNormal(v, copies) ?? corners.reduce<Vec3>((sum, { face }) => add(sum, face.normal), [0, 0, 0]));
+    return [v, add(v.co, scale(normal, thickness * shellFactor(corners, normal)))];
+  });
+  for (const [v, co] of moved) v.co = [f32(co[0]), f32(co[1]), f32(co[2])];
+  bm.normalUpdate();
+  return made;
 }
 
 /** The face between an edge and its copy. It looks as the face beside the edge does, or beside the copy, and its texture is drawn out from there */

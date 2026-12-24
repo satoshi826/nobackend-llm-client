@@ -5,7 +5,7 @@ import { bisectPlane } from '../bisect';
 import { BMEdge, BMesh, BMFace, BMVert, deleteGeom, recalcFaceNormals, removeDoubles, weldVerts, type BMElem, type DeleteContext } from '../bmesh';
 import { carry } from '../carry';
 import { closedLoops, fillLoops } from '../edit';
-import { duplicate, extrudeEdges, extrudeFaceRegion } from '../extrude';
+import { duplicate, extrudeEdges, extrudeFaceRegion, solidify } from '../extrude';
 import { fillHoles } from '../holes';
 import { convexHull } from '../hull';
 import { f32, invert, mul, normalize, scaling, translation, type Mat4 } from '../math';
@@ -83,6 +83,7 @@ export const BMESH_OPS: Record<string, BmOpFn> = {
     a.bool('use_select_history', false);
     return { geom: out(s, x.geom) };
   },
+  solidify: (s, bm, a) => ({ geom: out(s, solidify(bm, a.geom('geom'), a.num('thickness', 0))) }),
   extrude_edge_only: (s, bm, a) => {
     const flip = a.bool('use_normal_flip', false);
     a.bool('use_select_history', false);

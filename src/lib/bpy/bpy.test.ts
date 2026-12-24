@@ -1695,11 +1695,12 @@ for packed in (False, True):
   test('a glTF without bpy data is imported', () => {
     const r = run(`import bpy
 bpy.ops.wm.read_factory_settings()
-bpy.ops.export_scene.gltf(filepath="/tmp/plain.glb")
+bpy.context.scene["made by"] = "hand"
+bpy.ops.export_scene.gltf(filepath="/tmp/plain.glb", export_extras=True)
 bpy.ops.wm.open_mainfile(filepath="/tmp/plain.glb")
 me = bpy.data.objects["Cube"].data
-result = [sorted(o.name for o in bpy.data.objects), len(me.vertices), len(me.polygons), bpy.data.objects["Cube"].rotation_mode]`);
-    expect(r).toEqual([['Cube'], 24, 12, 'QUATERNION']);
+result = [sorted(o.name for o in bpy.data.objects), len(me.vertices), len(me.polygons), bpy.data.objects["Cube"].rotation_mode, bpy.context.scene["made by"]]`);
+    expect(r).toEqual([['Cube'], 24, 12, 'QUATERNION', 'hand']);
   });
 
   test('elements read and set in loops stay right when lists outgrow the shared array, the memory grows and vertices move between readings', () => {

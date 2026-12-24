@@ -1,7 +1,7 @@
 // bmesh.utils: single cuts of a face or an edge
 import { meanValue } from './bevel-uv';
 import { BMEdge, BMFace, BMVert } from './bmesh';
-import { add, at, dot, f32, normalize, scale, sub, type Vec3 } from './math';
+import { add, at, dot, f32, scale, sub, type Vec3 } from './math';
 import { BpyError, unsupported } from './scene';
 import { bool, num, vec3 } from './values';
 
@@ -13,7 +13,7 @@ export function edgeSplit(edge: BMEdge, v: BMVert, factor: number): { edge: BMEd
   const end = edge.other(v);
   const faces = bm.facesOfEdge(edge);
   const vert = bm.newVert(add(scale(v.co, 1 - t), scale(end.co, t)));
-  vert.normal = normalize(add(scale(v.normal, 1 - t), scale(end.normal, t)));
+  vert.normal = [...v.normal];
   bm.setEdgeVerts(edge, edge.v1 === v ? vert : edge.v1, edge.v2 === v ? vert : edge.v2);
   const made = bm.newEdge(v, vert);
   copyEdge(edge, made);

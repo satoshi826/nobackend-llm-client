@@ -82,6 +82,8 @@ def _math(v):
         return Color._new(v["v"], owner)
     if kind == "Matrix":
         return Matrix._new(v["v"], owner)
+    if kind == "Rows":
+        return bpy_prop_array((tuple(map(float, r)) for r in v["v"]), owner)
     return bpy_prop_array(map(float, v["v"]) if kind == "Floats" else v["v"], owner)
 
 

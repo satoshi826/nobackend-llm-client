@@ -29,7 +29,7 @@ export function refOf(v: unknown): Ref | undefined {
 
 /** A vector, matrix or array property: Python writes it back through its owner when it changes */
 export interface MathValue {
-  $m: 'Vector' | 'Euler' | 'Color' | 'Quaternion' | 'Matrix' | 'Floats' | 'Array';
+  $m: 'Vector' | 'Euler' | 'Color' | 'Quaternion' | 'Matrix' | 'Floats' | 'Rows' | 'Array';
   /** An Array holds whole numbers or booleans */
   v: number[] | number[][] | boolean[];
   o?: [Ref, string];

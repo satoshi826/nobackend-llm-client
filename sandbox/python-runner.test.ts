@@ -11,9 +11,11 @@ import { withPythonPackages } from '../src/lib/sandbox/python-packages';
 import { fieldsOf } from '../src/lib/parse';
 import { toPyDict } from './pyodide';
 import { importAhead, importedFromPackages, packagesFor, parseLock, runPython } from './python-runner';
-import type { PyRun } from './python-run';
+import { parsePyRun, type PyRun } from './python-run';
 import { PYODIDE_CDN, PYODIDE_VERSION, PYTHON_VERSION } from './shell-protocol';
 import { driver } from './blender-command';
+import { runJob, type PageLink } from './shell-host';
+import type { ShellEntry } from './shell-protocol';
 
 const LOCK_TEXT = readFileSync('node_modules/pyodide/pyodide-lock.json', 'utf8');
 const LOCK = parseLock(LOCK_TEXT);
@@ -222,6 +224,33 @@ describe('bpy in python3 and blender', () => {
     const failing = await run(code(driver([{ kind: 'expr', value: 'raise ValueError("no")' }], 7, ['blender'])));
     expect(failing.code).toBe(7);
     expect(failing.err).toContain('ValueError: no');
+  });
+
+  it('blender loads the packages its scripts import, and those of the modules beside them', async () => {
+    const at = (path: string, text?: string): ShellEntry => ({ id: path, path, kind: text === undefined ? 'dir' : 'file', size: text?.length ?? 0, mtime: 0, mode: 0o755, owner: 'user' });
+    const files: Record<string, string> = { '/user/w/make/x.py': 'import bpy, helper\n', '/user/w/make/helper.py': 'import numpy as np\n' };
+    const ch = new MessageChannel();
+    ch.port1.onmessage = (e: MessageEvent<{ n: number; id?: string }>) => {
+      ch.port1.postMessage({ n: e.data.n, ...(e.data.id ? { data: enc(files[e.data.id] ?? '') } : { pyodide: { worker: '', mjs: new Blob(), asm: new Blob(), wasm: new Blob(), stdlib: new Blob(), lock: '{}' } }) });
+    };
+    const asked: string[][] = [];
+    const page: PageLink = {
+      post(m, transfer) {
+        const port = transfer?.[0];
+        if (!('pythonStart' in m) || !(port instanceof MessagePort)) return;
+        port.onmessage = async (e: MessageEvent<{ run: unknown }>) => {
+          const given = parsePyRun(e.data.run);
+          if (!given) throw new Error('not a run');
+          const result = await runPython(await freshPython(), given, parseLock(LOCK_TEXT), async (names) => (asked.push(names), 'no packages in this test'));
+          port.postMessage({ result });
+        };
+      },
+      onNews() {}
+    };
+    const job = { cwd: '/user/w', env: {}, tty: true, tree: [at('/'), at('/user'), at('/user/w'), at('/user/w/make'), ...Object.entries(files).map(([path, text]) => at(path, text))], scratch: [], missing: {}, limits: { stdout: 8000, stderr: 2000, buffer: 1 << 20 }, code: 'run' as const, languages: ['python' as const], curl: false, sees: false };
+    await runJob({ ...job, line: 'blender -b --python make/x.py --python-expr "import pandas"' }, ch.port2, page);
+    ch.port1.close();
+    expect(asked).toEqual([['numpy', 'pandas']]);
   });
 
   it('blender says what to do with changes not saved: nothing that puts a half-made scene, or another one, over scene.gltf', async () => {

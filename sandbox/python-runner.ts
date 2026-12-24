@@ -104,17 +104,20 @@ function topOf(module: string): string {
 const dec = new TextDecoder();
 
 /**
- * The Python source a run starts with and the modules of its folder it imports (and theirs), as Pyodide's
- * find_imports reads them: the top-level names they import
+ * The Python source a run starts with, what that runs in its turn, and the modules of their folders they import (and
+ * theirs), as Pyodide's find_imports reads them: the top-level names they import
  */
 function importsOf(py: PyodideAPI, run: PyRun): string[] {
   const imports = findImports(py);
-  const home = run.main.kind === 'file' ? parentOf(run.main.path) : run.cwd;
-  const local = (name: string) => [`${home}/${name}.py`, `${home}/${name}/__init__.py`].find((p) => p in run.files);
+  const { paths = [], codes = [] } = run.runs ?? {};
+  // (a script that blender runs puts its own folder on sys.path when it imports from there)
+  const homes = [run.main.kind === 'file' ? parentOf(run.main.path) : run.cwd, ...paths.map(parentOf)];
+  const local = (name: string) => homes.flatMap((home) => [`${home}/${name}.py`, `${home}/${name}/__init__.py`]).find((p) => p in run.files);
   const mainPath = run.main.kind === 'file' ? run.main.path : run.main.kind === 'module' ? local(topOf(run.main.module)) : undefined;
-  const sources = [run.main.kind === 'code' ? run.main.code : mainPath && run.files[mainPath] ? dec.decode(run.files[mainPath]) : ''];
+  const textAt = (path: string) => (run.files[path] ? dec.decode(run.files[path]) : '');
+  const sources = [run.main.kind === 'code' ? run.main.code : mainPath ? textAt(mainPath) : '', ...codes, ...paths.map(textAt)];
   const names = new Set<string>(run.main.kind === 'module' ? [topOf(run.main.module)] : []);
-  const seen = new Set<string>(mainPath ? [mainPath] : []);
+  const seen = new Set<string>([...(mainPath ? [mainPath] : []), ...paths]);
   for (let source = sources.pop(); source !== undefined; source = sources.pop()) {
     let found: string[] = [];
     try {
@@ -130,7 +133,7 @@ function importsOf(py: PyodideAPI, run: PyRun): string[] {
       const path = local(name);
       if (path && !seen.has(path)) {
         seen.add(path);
-        sources.push(dec.decode(run.files[path]));
+        sources.push(textAt(path));
       }
     }
   }

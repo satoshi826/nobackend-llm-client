@@ -76,8 +76,10 @@ async function blender(ctx: CommandContext, host: PythonHost): Promise<number> {
   // With no script it only opens a file, which takes Python as well
   const given = await toRun(ctx, host, scripts.length ? scripts : [{ argv: ctx.argv, kind: 'code', text: '' }]);
   if (typeof given === 'number') return given;
+  const valuesOf = (kind: Action['kind']) => actions.flatMap((a) => (a.kind === kind ? [a.value] : []));
   return runInPython(ctx, host, {
     main: { kind: 'code', code: driver(actions, exitCode, ['blender', ...ctx.argv.slice(1)]), filename: '<string>' },
+    runs: { paths: valuesOf('file'), codes: valuesOf('expr') },
     argv: ['blender', ...rest],
     cwd: ctx.cwd,
     env: { ...PY_ENV, ...Object.fromEntries(ctx.env) },

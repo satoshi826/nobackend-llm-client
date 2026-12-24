@@ -4,10 +4,12 @@ import { bevel } from '../bevel';
 import { bisectPlane } from '../bisect';
 import { BMEdge, BMesh, BMFace, BMVert, deleteGeom, recalcFaceNormals, removeDoubles, weldVerts, type BMElem, type DeleteContext } from '../bmesh';
 import { carry } from '../carry';
+import { dissolveEdges, dissolveFaces, dissolveVerts, splitEdges } from '../dissolve';
 import { closedLoops, fillLoops } from '../edit';
-import { duplicate, extrudeEdges, extrudeFaceRegion, solidify } from '../extrude';
+import { duplicate, extrudeDiscrete, extrudeEdges, extrudeFaceRegion, mirrorGeom, solidify } from '../extrude';
 import { fillHoles } from '../holes';
 import { convexHull } from '../hull';
+import { CENTERS, insetIndividual, insetRegion, poke, type Inset } from '../inset';
 import { f32, invert, mul, normalize, scaling, translation, type Mat4 } from '../math';
 import { createCircle, createCone, createCube, createGrid, createIcosphere, createUvSphere, type Fill } from '../primitives';
 import { BpyError, unsupported } from '../scene';
@@ -19,6 +21,9 @@ import { OpArgs } from './args';
 type BmOpFn = (s: Session, bm: BMesh, a: OpArgs) => unknown;
 const out = (s: Session, es: BMElem[]) => es.map((e) => s.elem(e));
 const vertsOut = (s: Session, vs: BMVert[]) => ({ verts: out(s, vs) });
+/** What an operator gives comes in the order of the mesh */
+const inOrder = (a: { slot: number }, b: { slot: number }) => a.slot - b.slot;
+const insetArgs = (a: OpArgs): Inset => ({ thickness: a.num('thickness', 0), depth: a.num('depth', 0), even: a.bool('use_even_offset', false), relative: a.bool('use_relative_offset', false), interpolate: a.bool('use_interpolate', false) });
 /** How the ends of a circle or cone are filled */
 const caps = (a: OpArgs): Fill => {
   const [ends, tris] = [a.bool('cap_ends', false), a.bool('cap_tris', false)];
@@ -84,6 +89,46 @@ export const BMESH_OPS: Record<string, BmOpFn> = {
     return { geom: out(s, x.geom) };
   },
   solidify: (s, bm, a) => ({ geom: out(s, solidify(bm, a.geom('geom'), a.num('thickness', 0))) }),
+  extrude_discrete_faces: (s, bm, a) => {
+    a.onlyDefault('use_normal_flip', false, 'Turn the new faces with bmesh.ops.reverse_faces.');
+    a.bool('use_select_history', false);
+    return { faces: out(s, extrudeDiscrete(bm, a.elems('faces', BMFace))) };
+  },
+  inset_individual: (s, bm, a) => ({ faces: out(s, insetIndividual(bm, a.elems('faces', BMFace), insetArgs(a)).sort(inOrder)) }),
+  inset_region: (s, bm, a) => {
+    const faces = new Set(a.elems('faces', BMFace));
+    for (const f of a.elems('faces_exclude', BMFace)) faces.delete(f);
+    const outset = a.bool('use_outset', false);
+    const region = outset ? new Set(bm.faces.all.filter((f) => !faces.has(f))) : faces;
+    return { faces: out(s, insetRegion(bm, region, { ...insetArgs(a), boundary: a.bool('use_boundary', false), rail: a.bool('use_edge_rail', false) }).sort(inOrder)) };
+  },
+  poke: (s, bm, a) => {
+    const r = poke(bm, a.elems('faces', BMFace), a.num('offset', 0), a.enum('center_mode', CENTERS, 'MEAN_WEIGHTED'), a.bool('use_relative_offset', false));
+    return { verts: out(s, r.verts.sort(inOrder)), faces: out(s, r.faces.sort(inOrder)) };
+  },
+  dissolve_verts: (_s, bm, a) => {
+    for (const k of ['use_face_split', 'use_boundary_tear']) a.onlyDefault(k, false, 'Leave it out.');
+    dissolveVerts(bm, a.elems('verts', BMVert));
+    return {};
+  },
+  dissolve_edges: (_s, bm, a) => {
+    for (const k of ['use_face_split', 'use_preserve_quads']) a.onlyDefault(k, false, 'Leave it out.');
+    a.any('angle_threshold');
+    dissolveEdges(bm, a.elems('edges', BMEdge), a.bool('use_verts', false));
+    return { region: [] };
+  },
+  dissolve_faces: (s, bm, a) => ({ region: out(s, dissolveFaces(bm, a.elems('faces', BMFace), a.bool('use_verts', false)).sort(inOrder)) }),
+  split_edges: (s, bm, a) => {
+    a.elems('verts', BMVert);
+    a.onlyDefault('use_verts', false, 'Leave it out.');
+    return { edges: out(s, splitEdges(bm, a.elems('edges', BMEdge)).sort(inOrder)) };
+  },
+  mirror: (s, bm, a) => {
+    a.onlyDefault('mirror_udim', false, 'Leave it out.');
+    a.bool('use_shapekey', false);
+    const axis = { X: 0, Y: 1, Z: 2 } as const;
+    return { geom: out(s, mirrorGeom(bm, a.geom('geom'), a.matrix('matrix'), axis[a.enum('axis', ['X', 'Y', 'Z'], 'X')], a.num('merge_dist', 0), [a.bool('mirror_u', false), a.bool('mirror_v', false)])) };
+  },
   extrude_edge_only: (s, bm, a) => {
     const flip = a.bool('use_normal_flip', false);
     a.bool('use_select_history', false);

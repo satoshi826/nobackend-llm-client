@@ -1,8 +1,8 @@
-// bmesh.ops.duplicate, extrude_face_region, solidify, extrude_edge_only and spin, in Blender's order of making elements. Where Blender's own order
-// hangs on memory addresses (the side faces of an extrusion come out in a different order from run to run), the
-// order of the input is kept
-import { BMEdge, BMFace, BMVert, deleteGeom, shellFactor, type BMElem, type BMesh } from './bmesh';
-import { add, angle, at, f32, length, normalize, scale, type Vec3 } from './math';
+// bmesh.ops.duplicate, mirror, extrude_face_region, extrude_discrete_faces, extrude_edge_only and solidify, in Blender's
+// order of making elements. Where Blender's own order hangs on memory addresses (the side faces of an extrusion come
+// out in a different order from run to run), the order of the input is kept
+import { BMEdge, BMFace, BMVert, cornerTurn, deleteGeom, shellFactor, weld, type BMElem, type BMesh } from './bmesh';
+import { add, angle, at, f32, invert, length, mul, normalize, scale, scaling, sub, type Mat4, type Vec3 } from './math';
 
 export interface Dupe {
   verts: Map<BMVert, BMVert>;
@@ -110,13 +110,59 @@ export function extrudeFaceRegion(bm: BMesh, geom: BMElem[], { keepOrig = false,
   return { dupe: d, geom: [...d.verts.values(), ...d.edges.values(), ...d.faces.values()] };
 }
 
-/** A vertex's normal by its edges: the mean of the two faces at each, as much as they turn there, and a border's face as for a right angle. A flat surface has none */
-function sharpNormal(v: BMVert, faces: Set<BMFace>): Vec3 | undefined {
+/** bmesh.ops.extrude_discrete_faces: each face goes to vertices of its own, and walls follow its edges; gives the faces */
+export function extrudeDiscrete(bm: BMesh, faces: BMFace[]): BMFace[] {
+  const made = faces.map((f) => {
+    const n = f.verts.length;
+    const verts = f.verts.map((v) => {
+      const copy = bm.newVert(v.co);
+      bm.copyTo(copy, v);
+      return copy;
+    });
+    verts.forEach((v, i) => {
+      const w = verts[(i + 1) % n];
+      if (w) bm.newEdge(w, v);
+    });
+    const top = bm.newFace(verts, false);
+    bm.copyTo(top, f);
+    for (const [name, uv] of f.uv) top.uv.set(name, [...uv]);
+    f.verts.forEach((v, i) => {
+      const j = (i + 1) % n;
+      const [w, b, a] = [f.verts[j], verts[j], verts[i]];
+      if (!w || !a || !b) return;
+      const wall = bm.newFace([w, b, a, v], false, true);
+      bm.copyTo(wall, f);
+      for (const [name, uv] of f.uv) wall.uv.set(name, [j, j, i, i].flatMap((k) => uv.slice(k * 2, k * 2 + 2)));
+    });
+    return top;
+  });
+  for (const f of faces) bm.killFace(f);
+  return made;
+}
+
+/** bmesh.ops.mirror: copies on the other side of a plane of a space, welded to what they come from where that is no further than the distance. As in Blender, the copied faces keep the way they run, and so look inward */
+export function mirrorGeom(bm: BMesh, geom: BMElem[], space: Mat4, axis: 0 | 1 | 2, dist: number, uv: [boolean, boolean]): BMElem[] {
+  const d = duplicate(bm, geom);
+  const over: Vec3 = [1, 1, 1];
+  over[axis] = -1;
+  bm.transformVerts(mul(mul(invert(space), scaling(over)), space), [...d.verts.values()]);
+  for (const f of d.faces.values()) for (const name of bm.uvLayers) f.uv.set(name, (f.uv.get(name) ?? []).map((x, i) => (uv[i % 2] ? 1 - x : x)));
+  const welded = new Map([...d.verts].flatMap(([v, n]) => (length(sub(v.co, n.co)) <= dist ? [[n, v] as const] : [])));
+  const whole = [...d.faces.values()].filter((f) => !f.verts.some((v) => welded.has(v)));
+  weld(bm, welded);
+  return [...d.verts.values(), ...d.edges.values(), ...whole].filter((e) => e.alive);
+}
+
+/**
+ * The normal of a vertex among some of its faces, by its edges: the mean of the two faces at each, as much as they turn
+ * there, and a border's face as for a right angle; on a flat surface the faces' mean
+ */
+function sharpNormal(v: BMVert, faces: BMFace[]): Vec3 {
   const sum = v.edges.reduce<Vec3>((all, e) => {
-    const [a, b] = v.bm.facesOfEdge(e).filter((f) => faces.has(f));
+    const [a, b] = v.bm.facesOfEdge(e).filter((f) => faces.includes(f));
     return a ? add(all, b ? scale(normalize(add(a.normal, b.normal)), angle(a.normal, b.normal)) : scale(a.normal, Math.PI / 2)) : all;
   }, [0, 0, 0]);
-  return length(sum) > 1e-6 ? sum : undefined;
+  return normalize(length(sum) > 1e-6 ? sum : faces.reduce<Vec3>((mean, f) => add(mean, f.normal), [0, 0, 0]));
 }
 
 /**
@@ -129,8 +175,8 @@ export function solidify(bm: BMesh, geom: BMElem[], thickness: number): BMElem[]
   const copies = new Set(dupe.faces.values());
   const moved = [...dupe.verts.values()].map((v): [BMVert, Vec3] => {
     const corners = v.faces.filter((f) => copies.has(f)).map((face) => ({ face, i: face.verts.indexOf(v) }));
-    const normal = normalize(sharpNormal(v, copies) ?? corners.reduce<Vec3>((sum, { face }) => add(sum, face.normal), [0, 0, 0]));
-    return [v, add(v.co, scale(normal, thickness * shellFactor(corners, normal)))];
+    const normal = sharpNormal(v, corners.map((l) => l.face));
+    return [v, add(v.co, scale(normal, thickness * shellFactor(corners.map(cornerTurn), normal)))];
   });
   for (const [v, co] of moved) v.co = [f32(co[0]), f32(co[1]), f32(co[2])];
   bm.normalUpdate();

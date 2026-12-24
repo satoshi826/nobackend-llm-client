@@ -3,6 +3,7 @@
 // the edges and faces that use it, so what meets at an element is found without going through the whole mesh, and is
 // given in the order of the slots
 import { carriedAttributes, carriedLayers, carriedValues, groupLayer, layersOf, restoreCarried, type Carried, type CarriedLayer } from './carry';
+import { meanValue } from './bevel-uv';
 import { doubleTargets } from './doubles';
 import { add, angle, at, cornerWeight, cross, dot, f32, length, length32, newell, normalize, polygonNormal, scale, sub, transformPoint, type Mat4, type Vec3 } from './math';
 import { copySkin, MeshData, type SkinVertex } from './mesh';
@@ -25,7 +26,7 @@ export class BMVert {
   skin: SkinVertex | undefined;
   /** What it has in the layers of the vertices while no face is there whose corners hold it */
   held: Map<string, number[]> | undefined;
-  /** The edges and faces that use it, in no order */
+  /** The edges that use it, in the order they came to it, and the faces, in no order */
   readonly edges: BMEdge[] = [];
   readonly faces: BMFace[] = [];
   constructor(bm: BMesh, co: Vec3) {
@@ -92,12 +93,15 @@ export function cornerSides({ verts }: BMFace, i: number): [Vec3, Vec3] {
   return v && before && after ? [sub(before.co, v.co), sub(after.co, v.co)] : [[0, 0, 0], [0, 0, 0]];
 }
 
+/** The angle of a face at a corner, and the face's normal */
+export const cornerTurn = ({ face, i }: BMLoop): [number, Vec3] => [angle(...cornerSides(face, i)), face.normal];
+
 /**
  * How far a vertex moves along a normal for the faces at its corners to move by 1: their mean by the angles there. With
  * no corner it is 1
  */
-export function shellFactor(corners: BMLoop[], normal: Vec3): number {
-  const parts = corners.map(({ face, i }) => [angle(...cornerSides(face, i)), 1 / Math.max(1e-8, Math.abs(dot(normal, face.normal)))]);
+export function shellFactor(turns: [number, Vec3][], normal: Vec3): number {
+  const parts = turns.map(([by, face]) => [by, 1 / Math.max(1e-8, Math.abs(dot(normal, face)))]);
   const total = parts.reduce((sum, [a = 0]) => sum + a, 0);
   return total ? f32(parts.reduce((sum, [a = 0, d = 1]) => sum + a * d, 0) / total) : 1;
 }
@@ -184,6 +188,13 @@ export class BMesh {
       to.materialIndex = from.materialIndex;
       for (const l of layersOf(this.carried)) if (l.domain === 'FACE') to.uv.set(l.name, to.verts.flatMap(() => from.uv.get(l.name)?.slice(0, 2) ?? l.start([0, 0, 0])));
     }
+  }
+  /** What a face has in each layer at a point of its plane, by its corners */
+  within(f: BMFace, point: Vec3): Map<string, number[]> {
+    const normal = this.calcNormal(f);
+    const flat = (co: Vec3) => sub(co, scale(normal, dot(co, normal)));
+    const shares = meanValue(Float64Array.from(f.verts.flatMap((v) => flat(v.co))), flat(point), normal);
+    return new Map([...f.uv].map(([name, uv]) => [name, [0, 1].map((k) => shares.reduce((sum, w, i) => sum + w * at(uv, i * 2 + k), 0))]));
   }
   setOfVert(v: BMVert, name: string, two: number[]): void {
     if (!v.faces.length) (v.held ??= new Map()).set(name, two);
@@ -338,12 +349,11 @@ export class BMesh {
   }
   /** Gives an edge other ends */
   setEdgeVerts(e: BMEdge, v1: BMVert, v2: BMVert): void {
-    drop(e.v1.edges, e);
-    drop(e.v2.edges, e);
+    const was = [e.v1, e.v2];
+    for (const v of was) if (v !== v1 && v !== v2) drop(v.edges, e);
     e.v1 = v1;
     e.v2 = v2;
-    v1.edges.push(e);
-    v2.edges.push(e);
+    for (const v of [v1, v2]) if (!was.includes(v)) v.edges.push(e);
   }
   killVert(v: BMVert): void {
     for (const e of this.edgesOfVert(v)) this.killEdge(e);

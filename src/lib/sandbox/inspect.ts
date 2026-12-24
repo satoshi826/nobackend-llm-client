@@ -260,7 +260,7 @@ export async function inspectPage(
         started(heard.at);
         if (forFile) picturing = pictureForFile(port, forFile, done.signal);
       } else if (d.type === 'blocked') cleanHosts([d.host]).forEach((h) => blocked.add(h));
-      else if (d.type === 'refetch') void answerRefetch(port, reach, d, done.signal, clock, conversationId);
+      else if (d.type === 'refetch') void answerRefetch(port, reach, d, done.signal, conversationId, clock);
       else if (d.type === 'library') answerLibrary(port, d.id, d.path);
       else if (d.type === 'log') logs.push(...d.entries);
       else if (d.type === 'evalResult' || d.type === 'shotResult') answers.get(d.id)?.(d);

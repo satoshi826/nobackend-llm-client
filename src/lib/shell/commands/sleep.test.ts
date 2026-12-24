@@ -30,10 +30,9 @@ describe('sleep', () => {
     expect((await sh("TIMEFORMAT='%R %1R %1lR %9lR'; time sleep 62.25; time -p sleep 62.25")).err).toBe('62.250 62.2 1m2.2s 1m2.250s\nreal 62.25\nuser -\nsys -\n');
   });
 
-  it('refuses at once a wait longer than the line may still run, and ends when the line is stopped', async () => {
-    const ends = () => ({ ends: Date.now() + 10_000 });
-    expect(await sh('sleep 4; sleep 7; echo on', ends())).toEqual({ out: 'on\n', err: 'sleep: 7 s is longer than the line may still run (6.0 s)\n', code: 0, ms: 4000 });
-    expect((await sh('sleep infinity', ends())).code).toBe(1);
+  it('refuses at once a wait longer than the line may run, and ends when the line is stopped', async () => {
+    expect(await sh('sleep 4; sleep 11; echo on', { limitMs: 10_000 })).toEqual({ out: 'on\n', err: 'sleep: 11 s is longer than the line may run (10 s)\n', code: 0, ms: 4000 });
+    expect((await sh('sleep infinity', { limitMs: 10_000 })).code).toBe(1);
     const stop = new AbortController();
     setTimeout(() => stop.abort(), 1500);
     expect(await sh('echo a; sleep 60; echo b', {}, stop)).toEqual({ out: 'a\n', err: '', code: 143, ms: 1500 });

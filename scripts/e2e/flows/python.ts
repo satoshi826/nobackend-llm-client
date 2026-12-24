@@ -320,7 +320,7 @@ export const pythonPackages: Flow = {
 
 export const pythonStop: Flow = {
   name: 'python-stop',
-  label: 'a run stopped by the user gives what it printed until then and changes nothing, in python3 and in node',
+  label: 'a run stopped by the user gives what it printed until then and changes nothing, in python3 and in node; one that hangs is stopped at its time limit',
   sandboxReach: [new URL(PYODIDE_CDN).origin],
   async run({ page, url }) {
     let running = 0;
@@ -345,6 +345,9 @@ export const pythonStop: Flow = {
     await page.getByRole('button', { name: 'Stop', exact: true }).click();
     await settled(page);
     await latest(page).getByText('begun', { exact: true }).waitFor();
+    // One that would never end is stopped at the limit it was given
+    await send(page, `#call bash ${JSON.stringify({ command: `node -e "console.log('hung'); for (;;);"`, timeout: 2 })}`);
+    await latest(page).getByText(/hung\s*\[Stopped after 2 s, its time limit/).first().waitFor({ timeout: 30_000 });
   }
 };
 

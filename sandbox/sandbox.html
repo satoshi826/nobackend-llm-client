@@ -77,7 +77,8 @@
                                            the shell's worker), started ahead when one ran before, and stops it; while
                                            Python starts and loads packages the shell's worker holds the time, which
                                            this page tells the app as
-    { type: 'hold', job, on }              (sent) the run's time stops (on) or goes on again
+    { type: 'later', job, ms }             (sent) ms went by that do not count against the run's time limit: it ends
+                                           that much later
     { type: 'stop', id }                   stop the run or shell with that id at once
                                            A worker's run stopped (after timeoutMs, or by stop) is answered with what it
                                            printed until then (logs; a shell's, its shellResult's fields when its worker
@@ -527,7 +528,7 @@ onmessage = async (e) => {
             setTimeout(() => finish({ stopped: why }), STOP_GRACE_MS);
           };
           running.set(d.id, () => stop('user'));
-          const time = deadline(d.timeoutMs, () => stop('time'));
+          const time = deadline(d.timeoutMs, () => stop('time'), (ms) => port.postMessage({ type: 'later', job: d.id, ms }));
           const noteBlocked = (uri) => {
             const host = blockedHost(uri);
             if (host) blocked.add(host);
@@ -635,7 +636,6 @@ onmessage = async (e) => {
               held = !!data.hold;
               if (held) time.hold();
               else time.release();
-              port.postMessage({ type: 'hold', job: d.id, on: held });
               return;
             }
             finish(stopping ? { ...m.data, stopped: stopping } : m.data);
@@ -646,27 +646,30 @@ onmessage = async (e) => {
           };
           worker.postMessage(message, transfer);
         }
-        // A time limit that stops while held: a run's time does not count while a request of it is fetched again
-        function deadline(ms, onEnd) {
+        // A time limit, counted in ticks: neither the time it is held counts (a request of the run is fetched again,
+        // Python starts), nor the time the browser has the app suspended (a phone's screen is off), when no tick comes
+        // (onLater is told how long). The ticks come from a worker: a hidden tab's own timers come as little as once a minute
+        const TICK_MS = 500;
+        function deadline(ms, onEnd, onLater) {
+          const url = URL.createObjectURL(new Blob([`setInterval(() => postMessage(0), ${TICK_MS})`], { type: 'text/javascript' }));
+          const ticker = new Worker(url);
           let left = ms;
-          let since = Date.now();
           let held = 0;
-          let over = false;
-          let timer = setTimeout(onEnd, ms);
+          let last = performance.now();
+          ticker.onmessage = () => {
+            const now = performance.now();
+            const counts = held ? 0 : Math.min(now - last, 2 * TICK_MS);
+            if (now - last > counts) onLater(now - last - counts);
+            last = now;
+            left -= counts;
+            if (left <= 0) onEnd();
+          };
           return {
-            hold() {
-              if (over || held++) return;
-              clearTimeout(timer);
-              left -= Date.now() - since;
-            },
-            release() {
-              if (over || !held || --held) return;
-              since = Date.now();
-              timer = setTimeout(onEnd, left);
-            },
+            hold: () => void held++,
+            release: () => void held--,
             clear() {
-              over = true;
-              clearTimeout(timer);
+              ticker.terminate();
+              URL.revokeObjectURL(url);
             }
           };
         }

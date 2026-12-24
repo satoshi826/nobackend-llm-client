@@ -77,7 +77,7 @@ describe("a line's waits", () => {
     expect(await run('sleep 0.3; echo node')).toEqual({ err: '', scripts: 0, waited: true });
     expect(await run('sleep 30 && node -e "1"')).toEqual({ err: '', scripts: 1, waited: false });
     expect((await run('sleep 0.3; time -p node -e "1"')).waited).toBe(false);
-    expect((await run('sleep 30')).err).toMatch(/^sleep: 30 s is longer than the line may still run \((2\.0|1\.9) s\)\n$/);
+    expect((await run('sleep 30')).err).toBe('sleep: 30 s is longer than the line may run (2 s)\n');
   });
 });
 

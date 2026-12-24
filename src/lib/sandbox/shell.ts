@@ -90,12 +90,12 @@ export async function runShell(
   const ch = new MessageChannel();
   const limitMs = limitOf(job.code, asked);
   // What render draws has the line's time, and stops with the line
-  const ends = Date.now() + limitMs;
+  let ends = Date.now() + limitMs;
   const over = new AbortController();
   const served = serveReads(ch.port1, tree, read, { pyodide: job.code === 'run' ? pyodideFiles : undefined, sqlite: sqliteFiles, gltf: gltfEngine, render: (shots) => drawShots(shots, ends, over.signal), printed });
   if (job.code === 'run') dropSpares(reach ?? 'none');
   try {
-    const r = await sandboxJob({ type: 'shell', source: await workerSource(), job: { ...job, limitMs } }, { signal, transfer: [ch.port2], timeoutMs: limitMs, reach: job.code === 'run' ? reach : 'none', conversationId }, (d) => cleanResult(d, tree));
+    const r = await sandboxJob({ type: 'shell', source: await workerSource(), job: { ...job, limitMs } }, { signal, transfer: [ch.port2], timeoutMs: limitMs, later: (ms) => (ends += ms), reach: job.code === 'run' ? reach : 'none', conversationId }, (d) => cleanResult(d, tree));
     return { ...r, read: [...served], limitMs };
   } finally {
     over.abort();

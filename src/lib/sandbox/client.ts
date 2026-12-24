@@ -150,7 +150,7 @@ export type FromSandbox =
   | { type: 'pythonFile'; id: number; name: string }
   | { type: 'pythonKeep'; name: string; data: Blob }
   | { type: 'library'; id: number; path: string }
-  | { type: 'hold'; job: string; on: boolean }
+  | { type: 'later'; job: string; ms: number }
   | { type: 'evalResult'; id: string; result?: string; error?: string; bytes?: Blob }
   | { type: 'shotResult'; id: string; image: unknown; error?: string }
   | { type: 'result' | 'shellResult'; id: string; fields: Record<string, unknown> };
@@ -184,8 +184,8 @@ export function parseFromSandbox(raw: unknown): FromSandbox | undefined {
       return typeof id === 'number' && typeof raw.path === 'string' ? { type, id, path: raw.path } : undefined;
     case 'pythonKeep':
       return typeof name === 'string' && raw.data instanceof Blob ? { type, name, data: raw.data } : undefined;
-    case 'hold':
-      return typeof job === 'string' && typeof raw.on === 'boolean' ? { type, job, on: raw.on } : undefined;
+    case 'later':
+      return typeof job === 'string' && typeof raw.ms === 'number' && raw.ms > 0 ? { type, job, ms: raw.ms } : undefined;
     case 'evalResult':
       return typeof id === 'string' ? { type, id, ...(typeof raw.result === 'string' && { result: raw.result }), ...(raw.bytes instanceof Blob && { bytes: raw.bytes }), ...errorOf } : undefined;
     case 'shotResult':
@@ -255,8 +255,8 @@ export function callAnswerer(port: MessagePort, api: PageApi, signal: AbortSigna
 }
 
 /**
- * Time that stops while held: a run's or a tried page's time does not count while a request of it waits to be fetched
- * again through the app (the user may be asked)
+ * Time that stops while held: a tried page's time does not count while a request of it waits to be fetched again
+ * through the app (the user may be asked)
  */
 export interface Clock {
   /** Runs fn after ms of time not held; returns what cancels it */
@@ -305,7 +305,7 @@ export const sleepOn = (clock: Clock, ms: number, signal?: AbortSignal) =>
  * an https address the sandbox reaches, and while what asked is there (signal); the clock is held meanwhile.
  * conversationId: the conversation what asked runs for, if any
  */
-export async function answerRefetch(port: MessagePort, reach: SandboxReach, d: { id: number; url: string }, signal: AbortSignal | undefined, clock?: Clock, conversationId?: string) {
+export async function answerRefetch(port: MessagePort, reach: SandboxReach, d: { id: number; url: string }, signal: AbortSignal | undefined, conversationId?: string, clock?: Clock) {
   const u = fetchableUrl(d.url);
   const reaches = !!u && (reach === 'web' || (typeof reach !== 'string' && reach.includes(u.host)));
   let r: Refetched = { error: 'The app does not fetch it again.' };
@@ -615,10 +615,18 @@ interface Hidden {
 const shared = new Map<string, Hidden>();
 const reachKey = (reach: SandboxReach) => (typeof reach === 'string' ? reach : `allowlist:${reach.join(' ')}`);
 /**
- * Jobs waiting for their answer, by id: answer checks the shape of what arrives itself; its requests fetched again
- * hold its clock and end with it (signal)
+ * Jobs waiting for their answer, by id: answer checks the shape of what arrives itself; alive: its page is there (a
+ * pong); later: time went by that does not count; its requests fetched again end with it (signal)
  */
-const pending = new Map<string, { answer(d: Record<string, unknown>): void; clock: Clock; signal: AbortSignal; conversationId?: string }>();
+interface Pending {
+  port: MessagePort;
+  answer(d: Record<string, unknown>): void;
+  alive(): void;
+  later?(ms: number): void;
+  signal: AbortSignal;
+  conversationId?: string;
+}
+const pending = new Map<string, Pending>();
 
 /** Drop a shared frame (stuck past its time limit, not loaded, or of sites no longer the list); the next run makes a fresh one */
 function resetShared(key: string) {
@@ -652,18 +660,16 @@ function hiddenFrame(reach: SandboxReach): Hidden {
       const d = parseFromSandbox(e.data);
       if (d?.type === 'refetch') {
         const job = d.job === undefined ? undefined : pending.get(d.job);
-        void answerRefetch(port, reach, d, job?.signal, job?.clock, job?.conversationId);
+        void answerRefetch(port, reach, d, job?.signal, job?.conversationId);
       }
       // A shell's Python loading a package: its wheel, if kept or shipped; one it fetched from Pyodide's CDN, to keep
       else if (d?.type === 'pythonFile') answerPythonFile(port, d.id, d.name);
       // A node run importing a carried library: its files
       else if (d?.type === 'library') answerLibrary(port, d.id, d.path);
       else if (d?.type === 'pythonKeep') void import('./python').then(({ keepPythonPackage }) => keepPythonPackage(d.name, d.data)).catch(() => {});
-      // A shell's Python starting or loading its packages: its time does not count meanwhile
-      else if (d?.type === 'hold') {
-        const job = pending.get(d.job);
-        if (d.on) job?.clock.hold();
-        else job?.clock.release();
+      else if (d?.type === 'later') pending.get(d.job)?.later?.(d.ms);
+      else if (d?.type === 'pong') {
+        for (const job of pending.values()) if (job.port === port) job.alive();
       } else if (d?.type === 'result' || d?.type === 'shellResult') {
         pending.get(d.id)?.answer(d.fields);
         pending.delete(d.id);
@@ -686,6 +692,9 @@ export const RUN_TIMEOUT_MS = 10_000;
  * that is not is taken as stopped with nothing printed
  */
 const STOP_MS = 1000;
+/** Past its time limit, a run is over when the sandbox leaves this many questions, a second apart, unanswered */
+const UNANSWERED_MAX = 3;
+const LOST = "Stopped: the app's sandbox, which runs this, no longer answered after the time limit. What it printed is lost; the next run gets a fresh sandbox.";
 const NOT_LOADED = `Nothing ran: the app's sandbox page did not load within ${CONNECT_MS / 1000} s. A browser extension that blocks content (an ad blocker) may be blocking it, or the app is offline.`;
 
 /** Why a run did not end by itself: its time limit, or the user */
@@ -699,9 +708,9 @@ export const stoppedOf = (d: Record<string, unknown>): Stopped | undefined => (d
  * Send a job to the sandbox page of what it reaches (none by default: the app's own code needs none) with transfer (ports or
  * buffers it takes over), and wait for its answer, taken by `answer` in its own shape. A worker's job stopped by its
  * time limit (timeoutMs) or the signal is answered by the sandbox with what it printed so far ({ stopped }); a job on
- * the page (dom) is stopped by dropping its frame. The time a request of it waits to be
- * fetched again through the app, and a shell's Python starting, do not count; nor does the page's loading, which has
- * a limit of its own (CONNECT_MS)
+ * the page (dom) is stopped by dropping its frame. The sandbox counts a worker's time, and tells (later) of what does
+ * not count: a request of it waiting to be fetched again through the app, a shell's Python starting, and the app being
+ * suspended by the browser. Nor does the page's loading count, which has a limit of its own (CONNECT_MS)
  */
 export async function sandboxJob<T>(
   message: Record<string, unknown>,
@@ -711,8 +720,9 @@ export async function sandboxJob<T>(
     signal,
     transfer = [],
     timeoutMs = RUN_TIMEOUT_MS,
+    later,
     conversationId
-  }: { dom?: boolean; reach?: SandboxReach; signal?: AbortSignal; transfer?: Transferable[]; timeoutMs?: number; conversationId?: string },
+  }: { dom?: boolean; reach?: SandboxReach; signal?: AbortSignal; transfer?: Transferable[]; timeoutMs?: number; later?(ms: number): void; conversationId?: string },
   answer: (d: Record<string, unknown>) => T
 ): Promise<T> {
   if (signal?.aborted) return answer({ stopped: 'user' });
@@ -734,32 +744,37 @@ export async function sandboxJob<T>(
     return answer(signal?.aborted ? { stopped: 'user' } : { error: NOT_LOADED });
   }
   const id = crypto.randomUUID();
-  const clock = holdableClock();
   const fetching = new AbortController();
   return new Promise((resolve) => {
     const end = (d: Record<string, unknown>) => {
-      cancelGuard();
+      clearTimeout(timer);
       pending.delete(id);
       fetching.abort();
       signal?.removeEventListener('abort', onAbort);
       own?.frame.remove();
       resolve(answer(d));
     };
-    // A worker is stopped by the sandbox itself, so no answer by then means the sandbox failed
-    const limit = dom ? timeoutMs : timeoutMs + 2000;
-    let cancelGuard = clock.after(limit, () => {
-      if (!own) resetShared(key);
-      end(own ? { stopped: 'time' } : { error: `Stopped: no answer within ${limit} ms.` });
-    });
+    // A worker is stopped by the sandbox itself, which knows what time counts: from its limit on, the sandbox is only
+    // asked whether it is still there. Not once only: after the app was suspended, a timer may come before an answer
+    let unanswered = 0;
+    const onLimit = () => {
+      if (own) return end({ stopped: 'time' });
+      if (unanswered++ === UNANSWERED_MAX) {
+        resetShared(key);
+        return end({ error: LOST });
+      }
+      port.postMessage({ type: 'ping', n: 0 });
+      timer = setTimeout(onLimit, 1000);
+    };
+    let timer = setTimeout(onLimit, timeoutMs);
     const onAbort = () => {
       if (own) return end({ stopped: 'user' });
       port.postMessage({ type: 'stop', id });
-      cancelGuard();
-      const stopping = setTimeout(() => end({ stopped: 'user' }), STOP_MS);
-      cancelGuard = () => clearTimeout(stopping);
+      clearTimeout(timer);
+      timer = setTimeout(() => end({ stopped: 'user' }), STOP_MS);
     };
     signal?.addEventListener('abort', onAbort, { once: true });
-    pending.set(id, { answer: end, clock, signal: fetching.signal, conversationId });
+    pending.set(id, { port, answer: end, alive: () => (unanswered = 0), later, signal: fetching.signal, conversationId });
     port.postMessage({ ...message, id, timeoutMs }, transfer);
   });
 }

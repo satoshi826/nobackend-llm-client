@@ -60,7 +60,6 @@ export async function runJob(job: ShellJob, port: MessagePort, page?: PageLink, 
   type Waiting = { data?(d: Uint8Array): void; pyodide?(f: PyodideFiles): void; sqlite?(f: SqliteFiles): void; gltf?(f: Blob): void; drawn?(d: Drawn[]): void; reject(e: Error): void };
   const waiting = new Map<number, Waiting>();
   let last = 0;
-  const started = Date.now();
   port.onmessage = (e: MessageEvent) => {
     const d = parseHostAnswer(e.data);
     const w = d && waiting.get(d.n);
@@ -99,7 +98,7 @@ export async function runJob(job: ShellJob, port: MessagePort, page?: PageLink, 
     const curl = job.curl ? [curlCommand({ mode: job.code, reached: () => (reachesWeb = true), ...(page?.fetch ? { fetch: page.fetch } : {}) })] : [];
     // A line that only looks for the code it would run is run again with it: its waits are for then
     const again = job.code === 'dry' && [...code, ...curl].some((c) => new RegExp(`(?:^|[\\n;&|(]|\\b(?:do|then|else|time(?:\\s+-p)?)\\s)\\s*${c.name}\\b`).test(job.line));
-    const sleep = sleepCommand({ ...(job.limitMs === undefined ? {} : { ends: started + job.limitMs }), waits: !again });
+    const sleep = sleepCommand({ limitMs: job.limitMs, waits: !again });
     const starts: VideoJob[] = [];
     const stops: number[] = [];
     const tasks = job.tasks ? taskCommands(job.tasks, starts, (n) => stops.push(n)) : [];

@@ -478,16 +478,35 @@ describe('running code in the sandbox', () => {
     stop();
   });
 
-  it('stops a job with no answer after its time limit, and gives the next job a fresh sandbox', async () => {
+  it('ends a job past its time limit when the sandbox no longer answers, and gives the next job a fresh one', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const c = await load();
     const p = job(c);
-    await vi.advanceTimersByTimeAsync(c.RUN_TIMEOUT_MS + 2000);
-    expect((await p).error).toBe(`Stopped: no answer within ${c.RUN_TIMEOUT_MS + 2000} ms.`);
+    await vi.advanceTimersByTimeAsync(c.RUN_TIMEOUT_MS + 3000);
+    expect((await p).error).toMatch(/^Stopped: the app's sandbox, which runs this, no longer answered/);
     expect(frames[0]!.removed).toBe(true);
 
     void job(c);
     await vi.waitFor(() => expect(frames).toHaveLength(2));
+  });
+
+  it('leaves the end of a job to a sandbox that answers, which tells of time that does not count', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const c = await load();
+    respond = (m, s) => m.type === 'ping' && s.send({ type: 'pong', n: m.n });
+    let more = 0;
+    const p = job(c, { later: (ms) => (more += ms) });
+    await vi.waitFor(() => expect(sandboxes[0]?.got[0]?.type).toBe('job'));
+    const s = sandboxes[0]!;
+    const { id } = s.got[0]!;
+    for (const m of [{ job: id, ms: 24_000 }, { job: 'another', ms: 5 }, { job: id, ms: -5 }, { job: id }]) s.send({ type: 'later', ...m });
+    for (let i = 0; i < 30; i++) {
+      await vi.advanceTimersByTimeAsync(1000);
+      await flush();
+    }
+    expect(more).toBe(24_000);
+    s.send({ type: 'result', id, logs: ['late'] });
+    expect(await p).toMatchObject({ logs: ['late'] });
   });
 
   it('stops a job when asked, as the sandbox answers the stop', async () => {
@@ -608,24 +627,21 @@ describe('fetching again through the app what a site refused the sandbox', () =>
     stop();
   });
 
-  it('does not count the time a run waits for it, and ends the request with the run', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  it('ends the request with the run', async () => {
     const c = await load();
-    const { refetchThrough, RUN_TIMEOUT_MS } = c;
+    const { refetchThrough } = c;
     let ended: AbortSignal | undefined;
     refetchThrough((url, signal) => {
       ended = signal;
-      return new Promise((resolve) => setTimeout(() => resolve({ url, mime: 'application/json', data: bytes() }), 3 * RUN_TIMEOUT_MS));
+      return Promise.resolve({ url, mime: 'application/json', data: bytes() });
     });
     respond = (m, s) => {
       if (m.type === 'job') {
         s.onMessage = (a) => a.type === 'refetched' && s.send({ type: 'result', id: m.id, logs: ['got it'] });
-        setTimeout(() => s.send({ type: 'refetch', id: 1, job: m.id, url: 'https://a.example/data.json' }), 1000);
+        s.send({ type: 'refetch', id: 1, job: m.id, url: 'https://a.example/data.json' });
       }
     };
-    const p = job(c, { reach: 'web' });
-    await vi.advanceTimersByTimeAsync(3 * RUN_TIMEOUT_MS + 2000);
-    expect(await p).toMatchObject({ logs: ['got it'] });
+    expect(await job(c, { reach: 'web' })).toMatchObject({ logs: ['got it'] });
     expect(ended?.aborted).toBe(true);
   });
 });

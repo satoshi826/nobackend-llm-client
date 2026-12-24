@@ -698,7 +698,8 @@ export class Blend {
   rename(id: ID, name: string): void {
     this.nextNumber.delete(`${id.kind} ${baseOf(id.name)}`);
     const free = this.uniqueName(id.kind, name, id);
-    if (free === id.name) return;
+    // A name that comes out as it was still puts it after those that are the same
+    if (name === id.name) return;
     const list = this.list(id.kind);
     list.splice(list.indexOf(id), 1);
     id.name = free;

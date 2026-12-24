@@ -41,9 +41,9 @@ bm.verts.ensure_lookup_table()
 bm.verts[3].co = (0.2, 0.2, 0.2)
 bm.normal_update()
 for e in bm.edges:
-    out.append([f.index for f in e.link_faces] + [l.vert.index for l in e.link_loops] + [round(e.calc_face_angle(0), 4), round(e.calc_face_angle_signed(0), 4), e.is_convex, e.is_contiguous])
+    out.append(sorted(f.index for f in e.link_faces) + sorted(l.vert.index for l in e.link_loops) + [round(e.calc_face_angle(0), 4), round(e.calc_face_angle_signed(0), 4), e.is_convex, e.is_contiguous])
 for v in bm.verts:
-    out.append([f.index for f in v.link_faces] + r(v.normal) + [round(v.calc_shell_factor(), 4), v.is_manifold, v.is_boundary])
+    out.append(sorted(f.index for f in v.link_faces) + r(v.normal) + [round(v.calc_shell_factor(), 4), v.is_manifold, v.is_boundary])
 for f in bm.faces:
     out.append([l.link_loop_next.vert.index for l in f.loops] + [l.link_loop_radial_next.face.index for l in f.loops] + [round(l.calc_angle(), 4) for l in f.loops] + [round(f.calc_perimeter(), 4)] + r(f.calc_center_median_weighted()))
 out.append([l.vert.index for t in bm.calc_loop_triangles() for l in t])

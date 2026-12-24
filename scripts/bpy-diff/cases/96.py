@@ -26,7 +26,7 @@ for basis in BASES:
 for i in range(4):
     out.append(same([2 * noise.voronoi(p)[0][i] - 1 for p in points], [noise.noise(p, noise_basis=f"VORONOI_F{i + 1}") for p in points]))
 cells = [noise.cell_vector(p) for p in points]
-out.append([min(c[i] for c in cells) >= 0 and round(sum(c[i] for c in cells) / len(cells), 0) for i in range(3)])
+out.append([min(c[i] for c in cells) >= 0 and round(sum(c[i] for c in cells) / len(cells) * 4) for i in range(3)])
 out.append(min(noise.cell(p) for p in points) < -0.9)
 bpy.ops.mesh.primitive_cube_add()
 bpy.context.scene["out"] = [str(o) for o in out]

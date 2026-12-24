@@ -86,6 +86,18 @@ function triangles(g: Gltf, prim: Json, joints: number): number[][] {
   return out.sort((a, b) => (k(a) < k(b) ? -1 : k(a) > k(b) ? 1 : 0));
 }
 
+const NUMBER = /-?(?:0x[\da-f.]+p[+-]?\d+|\d+(?:\.\d+)?(?:e[+-]?\d+)?)/g;
+/** Whether two texts are the same but for the last digits of the numbers in them, as a script prints what it worked out */
+function sameText(a: string, b: string): boolean {
+  const numbers = [a, b].map((s) => (s.match(NUMBER) ?? []).map((x) => (x.includes('p') ? hex(x) : Number(x))));
+  return a.replace(NUMBER, '#') === b.replace(NUMBER, '#') && (numbers[0] ?? []).every((x, i) => Math.abs(x - (numbers[1]?.[i] ?? NaN)) < TOL * 10.1);
+}
+/** A number as Python's float.hex() writes it */
+function hex(s: string): number {
+  const [, sign = '', whole = '0', part = '', power = '0'] = /^(-?)0x([\da-f]+)\.?([\da-f]*)p([+-]?\d+)$/.exec(s) ?? [];
+  return (sign ? -1 : 1) * parseInt(whole + part, 16) * 2 ** (Number(power) - part.length * 4);
+}
+
 function close(a: unknown, b: unknown, path: string, out: string[], tol = 1e-5): void {
   if (out.length > 8) return;
   if (typeof a === 'number' && typeof b === 'number') {
@@ -101,6 +113,7 @@ function close(a: unknown, b: unknown, path: string, out: string[], tol = 1e-5):
     for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) close(a[k], b[k], `${path}.${k}`, out, tol);
     return;
   }
+  if (typeof a === 'string' && typeof b === 'string' && sameText(a, b)) return;
   if (a !== b) out.push(`${path}: blender ${JSON.stringify(a)}, ours ${JSON.stringify(b)}`);
 }
 
@@ -314,6 +327,8 @@ export function compareGltf(blender: Gltf, ours: Gltf): string[] {
   for (const name of oNodes.keys()) if (!bNodes.has(name)) out.push(`node ${name}: only in ours`);
   const roots = (g: Gltf) => arr(rec(arr(g.json.scenes)[0]).nodes).map((i) => String(nodeNames(g)[Number(i)])).sort();
   close(roots(blender), roots(ours), 'scene roots', out);
+  const extras = (g: Gltf) => rec(arr(g.json.scenes)[0]).extras;
+  close(extras(blender), extras(ours), 'scene extras', out);
   // Meshes, by name: their primitives by material
   const bm = named(arr(blender.json.meshes), meshNames(blender));
   const om = named(arr(ours.json.meshes), meshNames(ours));

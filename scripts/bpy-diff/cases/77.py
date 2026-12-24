@@ -33,7 +33,9 @@ def tube(name, points, kind="POLY", cyclic=False, resolution=4, **settings):
     bpy.context.collection.objects.link(o)
     bpy.context.view_layer.update()
     me = o.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh()
-    out[name] = [len(me.vertices), [list(p.vertices) for p in me.polygons if len(p.vertices) == 3]]
+    # The caps by their corners: a round one can be cut into triangles in many ways that are as good
+    caps = [p.vertices for p in me.polygons if len(p.vertices) == 3]
+    out[name] = [len(me.vertices), len(caps), sorted({v for c in caps for v in c})]
 
 
 tube("Twice", [A, B, B, C, D])

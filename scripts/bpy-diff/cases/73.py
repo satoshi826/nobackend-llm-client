@@ -13,7 +13,9 @@ random.seed(3)
 
 def cast(o, start, way, **kw):
     hit, where, normal, face = o.ray_cast(start, way, **kw)
-    return [hit, [round(x, 3) for x in where], [round(x, 3) for x in normal], face]
+    # The face by its middle: a sphere's faces are in another order in Blender
+    center = o.evaluated_get(bpy.context.evaluated_depsgraph_get()).data.polygons[face].center if hit else ()
+    return [hit, [round(x, 3) for x in where], [round(x, 3) for x in normal], [round(x, 3) for x in center]]
 
 
 def point():

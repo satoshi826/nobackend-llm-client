@@ -2,7 +2,8 @@
 import type { Session } from '../api';
 import { DEFAULT_EXPORT, LIGHTING_MODES } from '../gltf';
 import { readGltf } from '../gltfread';
-import { importGltf, leftOut, SHADINGS } from '../importer';
+import { SHADINGS } from '../import-mesh';
+import { importGltf } from '../importer';
 import { openMain } from '../mainfile';
 import { exportOp, saveMain } from '../roundtrip';
 import { BpyError } from '../scene';
@@ -62,7 +63,7 @@ export const FILE_OPS: Record<string, OpFn> = {
     a.onlyDefault('files', [], 'Call it once for each file: filepath="…".');
     a.any('filter_glob');
     a.onlyDefault('merge_vertices', false, 'Leave merge_vertices out; bmesh.ops.remove_doubles merges vertices afterwards.');
-    // How it brings textures, bones and points, which it says it leaves out, and what only the user sees
+    // How it brings bones and points, KTX images, which it says it leaves out, and what only the user sees
     for (const k of ['loglevel', 'import_pack_images', 'import_webp_texture', 'import_ktx_texture', 'bone_heuristic', 'guess_original_bind_pose', 'disable_bone_shape', 'bone_shape_scale_factor', 'import_point_as_pointcloud']) a.any(k);
     // As in Blender, objects that do not come as the scene's are not selected
     const asScene = a.bool('import_scene_as_collection', true);
@@ -76,9 +77,7 @@ export const FILE_OPS: Record<string, OpFn> = {
     };
     const files = filesArg(a);
     if (!files.has(path)) throw new BpyError('RuntimeError', `Error: ${path} could not be opened: No such file or directory`);
-    const file = readGltf(path, files);
-    s.messages.push(...leftOut(file));
-    importGltf(s.blend, file, opt);
+    s.messages.push(...importGltf(s.blend, readGltf(path, files), opt).notes);
     return FINISHED;
   },
   'wm.save_as_mainfile': (s, a) => {

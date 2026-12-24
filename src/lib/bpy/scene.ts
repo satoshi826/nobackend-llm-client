@@ -186,6 +186,10 @@ export class Image extends ID {
   /** The pixels a script gave it; of a file that is as it was, its own count */
   pixels = new Uint8Array();
   colorspace: 'sRGB' | 'Non-Color' = 'sRGB';
+  /** Whether its alpha says how much of the color shows, or is a channel of its own: glTF has the pixels alike */
+  alphaMode: 'STRAIGHT' | 'CHANNEL_PACKED' = 'STRAIGHT';
+  /** Whether its file is in the scene, not beside it */
+  held = false;
   /** The pixels as pack() keeps them */
   packed?: Uint8Array;
   /** Whether they were written after that */

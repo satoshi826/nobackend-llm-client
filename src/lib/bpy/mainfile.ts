@@ -6,12 +6,14 @@ import { isDomain, isType } from './attributes';
 import { UvLayer } from './columns';
 import { arr, fingerprint, numOr, obj, readGltf, type GltfFile, type Json } from './gltfread';
 import { TO_GLTF } from './gltf-skin';
-import { importGltf, leftOut, nodeMatrix, toBlender, UNCORRECT, WHOLE } from './importer';
+import { Materials } from './import-material';
+import { importMesh } from './import-mesh';
+import { importGltf, nodeMatrix, toBlender, UNCORRECT, WHOLE } from './importer';
 import { parentOf as parentBone, poseOf, restMatrix } from './bones';
 import { f32v, invert, mul, type Mat4 } from './math';
 import { MeshData } from './mesh';
 import { placeAt } from './placed';
-import { deflate, inflate } from './png';
+import { crc32, deflate, inflate } from './png';
 import { fromBase64, toBase64 } from './values';
 import { Action, Armature, Blend, BpyError, Camera, Collection, Curve, ID, Image, isObjectData, Light, Material, Mesh, NodeGroup, Obj, Scene, ShaderNode, TextCurve, Texture, World, type IdKind } from './scene';
 
@@ -22,7 +24,7 @@ const KINDS: IdKind[] = ['images', 'meshes', 'curves', 'armatures', 'materials',
 
 /** Adds extras.bpy to an exported main file's JSON: the data, and fingerprints of the glTF parts as written */
 export function addSnapshot(blend: Blend, json: Json, file: GltfFile): void {
-  json.extras = { ...obj(json.extras), bpy: { version: MAINFILE_VERSION, data: snapshot(blend), written: fingerprints(file) } };
+  json.extras = { ...obj(json.extras), bpy: { version: MAINFILE_VERSION, data: snapshot(blend, file), written: fingerprints(file) } };
 }
 
 /** What each glTF part was, by name: node transforms, mesh geometry, materials */
@@ -65,10 +67,21 @@ function meshKey(file: GltfFile, m: Json): string {
   return fingerprint(parts);
 }
 
+/** The pictures a glTF has, by the crc of their bytes */
+function pictures(file: GltfFile): Map<number, Uint8Array> {
+  return new Map(arr(file.json.images).flatMap((x): [number, Uint8Array][] => {
+    const bytes = file.picture(obj(x))?.bytes;
+    return bytes ? [[crc32(bytes), bytes]] : [];
+  }));
+}
+
 /** bpy.data as JSON: every ID's fields, IDs referred to by kind and name */
-function snapshot(blend: Blend): Json {
+function snapshot(blend: Blend, file: GltfFile): Json {
   const out: Json = {};
   for (const kind of KINDS) out[kind] = blend.list(kind).map((id) => ({ name: id.name, ...fieldsOf(blend, id) }));
+  // A picture that a texture of the glTF has is not written again
+  const textures = pictures(file);
+  for (const i of arr(out.images).map(obj)) if (textures.has(numOr(obj(i.file).crc, -1))) delete obj(i.file).bytes;
   out.sceneCollection = fieldsOf(blend, blend.scene.collection);
   out.view = {
     selected: [...blend.viewLayer.selected].map((o) => o.name),
@@ -184,14 +197,21 @@ export function openMain(path: string, files: Map<string, Uint8Array>): { blend:
   const file = readGltf(path, files);
   const bpy = obj(obj(file.json.extras).bpy);
   const blend = new Blend();
-  if (bpy.version === undefined) {
-    const notes = leftOut(file);
-    importGltf(blend, file, { ...WHOLE, sceneExtras: true });
-    return { blend, notes };
-  }
+  if (bpy.version === undefined) return { blend, notes: importGltf(blend, file, { ...WHOLE, sceneExtras: true }).notes };
   if (numOr(bpy.version, 0) > MAINFILE_VERSION) throw new BpyError('RuntimeError', `Error: ${path} was saved by a newer version of this bpy`);
   restore(blend, obj(bpy.data));
-  return { blend, notes: reconcile(blend, file, obj(bpy.written)) };
+  const textures = pictures(file);
+  const notes: string[] = [];
+  for (const i of blend.images.filter((x) => x.file && !x.file.bytes)) {
+    if (!i.file) continue;
+    const bytes = textures.get(i.file.crc);
+    if (bytes) i.file.bytes = bytes;
+    else {
+      blend.remove(i);
+      notes.push(`Image "${i.name}" was taken out of the file outside bpy.`);
+    }
+  }
+  return { blend, notes: [...notes, ...reconcile(blend, file, obj(bpy.written))] };
 }
 
 function restore(blend: Blend, data: Json): void {
@@ -344,6 +364,24 @@ function reconcile(blend: Blend, file: GltfFile, written: Json): string[] {
     if (o.type === 'CAMERA' || o.type === 'LIGHT') m = mul(m, UNCORRECT);
     o.matrixWorld = m;
   }
+  const left = new Set<string>();
+  const materials = new Materials(blend, file, left);
+  materials.useOwn();
+  // Materials another tool changed: their values replace the Principled BSDF's, and all their nodes when they have
+  // others than that one, or get them
+  const shows = new Set(arr(file.json.meshes).flatMap((m) => arr(obj(m).primitives)).map(obj).filter((p) => obj(p.attributes).COLOR_0 !== undefined).map((p) => p.material));
+  arr(file.json.materials).map(obj).forEach((m, i) => {
+    const was = wMaterials[String(m.name)];
+    const mat = blend.materials.find((x) => x.name === m.name);
+    if (!mat || was === undefined || was === JSON.stringify(m)) return;
+    const { nodes, links } = mat;
+    const old = mat.surfaceBsdf();
+    materials.renew(mat, i, shows.has(i));
+    const now = mat.surfaceBsdf();
+    if (!old || !now || links.length > 1 || mat.links.length > 1) return;
+    for (const [k, v] of now.inputs) old.inputs.set(k, v);
+    Object.assign(mat, { nodes, links });
+  });
   // Meshes another tool changed: their triangles replace the mesh, unless modifiers make it (they would be lost)
   const now = meshKeys(file);
   for (const name of Object.keys(now)) {
@@ -360,42 +398,17 @@ function reconcile(blend: Blend, file: GltfFile, written: Json): string[] {
       notes.push(`Mesh "${name}" was changed outside bpy, but modifiers make it: the change is not kept.`);
       continue;
     }
-    const tmp = new Blend();
-    const meshIndex = arr(file.json.meshes).findIndex((x) => obj(x).name === name);
-    const fake = { ...file, json: { ...file.json, scenes: [{ nodes: [0] }], nodes: [{ name: '_', mesh: meshIndex }], scene: 0 } };
-    const [o] = importGltf(tmp, fake);
-    if (o?.data instanceof Mesh) {
-      me.data = o.data.data;
-      me.materials = o.data.materials.map((x) => blend.materials.find((y) => y.name === x?.name) ?? null);
-    }
-  }
-  // Materials another tool changed: their glTF values replace the Principled BSDF's
-  for (const m of arr(file.json.materials).map(obj)) {
-    const name = String(m.name);
-    const was = wMaterials[name];
-    if (was === undefined || was === JSON.stringify(m)) continue;
-    const mat = blend.materials.find((x) => x.name === name);
-    const tmp = new Blend();
-    const fake = { ...file, json: { ...file.json, materials: [m], meshes: [], nodes: [], scenes: [{ nodes: [] }] } };
-    importGltf(tmp, fake);
-    const fresh = tmp.materials[0];
-    const bsdf = mat?.surfaceBsdf();
-    const from = fresh?.surfaceBsdf();
-    if (mat && fresh && bsdf && from) {
-      for (const [k, v] of from.inputs) bsdf.inputs.set(k, v);
-      mat.useBackfaceCulling = fresh.useBackfaceCulling;
-      mat.surfaceRenderMethod = fresh.surfaceRenderMethod;
-    }
+    const index = arr(file.json.meshes).findIndex((x) => obj(x).name === name);
+    const fresh = importMesh(blend, file, index, [], materials, WHOLE, left);
+    me.data = fresh.data;
+    me.materials = fresh.materials;
+    blend.remove(fresh);
   }
   if (added.length) {
     const roots = added.filter((i) => !added.includes(parentOf.get(i) ?? -1));
-    const keepSel = new Set(blend.viewLayer.selected);
-    const keepActive = blend.viewLayer.active;
-    const fake = { ...file, json: { ...file.json, scenes: [{ nodes: roots }], scene: 0 } };
-    importGltf(blend, fake);
-    blend.viewLayer.selected = keepSel;
-    blend.viewLayer.active = keepActive;
+    importGltf(blend, file, { ...WHOLE, select: false, nodes: roots }, left, materials);
   }
+  if (left.size) notes.push(`What was added outside bpy came without its ${[...left].join(', ')}.`);
   return notes;
 }
 

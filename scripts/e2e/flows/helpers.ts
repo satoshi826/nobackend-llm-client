@@ -70,8 +70,15 @@ export async function within<T>(ms: number, what: string, v: Promise<T> | T): Pr
   }
 }
 
+/**
+ * How long a flow waits for anything it does not give a limit of its own: so long that a busy machine (CI's have no GPU
+ * and few cores) meets it, as it only decides how soon a flow that fails says so. What the app must do within a time
+ * is checked as such
+ */
+export const WAIT_MS = 60_000;
+
 /** Waits until check() returns a truthy value; fails with what it waited for */
-export async function until<T>(what: string, check: () => Promise<T> | T, timeout = 10_000): Promise<NonNullable<T>> {
+export async function until<T>(what: string, check: () => Promise<T> | T, timeout = WAIT_MS): Promise<NonNullable<T>> {
   const end = Date.now() + timeout;
   for (;;) {
     const v = await within(Math.max(end - Date.now(), 1000), what, check());
@@ -159,7 +166,7 @@ export async function send(page: Page, text: string) {
 export async function toolResult(page: Page, tool: string, args: unknown): Promise<string> {
   const line = `#call ${tool} ${JSON.stringify(args)}`;
   await send(page, line);
-  const sent = page.waitForRequest((r) => r.method() === 'POST' && /chat\/completions/.test(r.url()) && sentMessages(r).at(-1)?.role === 'tool', { timeout: 30_000 });
+  const sent = page.waitForRequest((r) => r.method() === 'POST' && /chat\/completions/.test(r.url()) && sentMessages(r).at(-1)?.role === 'tool');
   await page.getByRole('button', { name: 'Run', exact: true }).click();
   const result = String(sentMessages(await sent).at(-1)?.content ?? '');
   await settled(page);
@@ -172,16 +179,16 @@ export const settled = (page: Page) => page.getByRole('button', { name: 'Stop', 
 /** The mock's plain answer to a message (scripts/mock/venice-chat.mjs), complete */
 export const answer = (page: Page, message: string) => page.locator('[data-message-id]').filter({ hasText: 'モック応答' }).filter({ hasText: message }).getByText('temperature');
 
+/** Ends the mock's answer to a message with #until, which goes on till then however long the flow's steps take */
+export async function answerEnds(mock: string, message: string) {
+  await until(`the answer to "${message}" to begin`, async () => (await fetch(`${mock}/api/v1/chat/ends?${new URLSearchParams({ message })}`)).ok);
+}
+
 /** Sends a message and waits until the mock's answer to it is complete and saved */
 export async function ask(page: Page, message: string) {
   await send(page, message);
   await answer(page, message).waitFor();
   await settled(page);
-}
-
-/** Ends the mock's answer to a message with #until, which goes on till then however long the flow's steps take */
-export async function answerEnds(mock: string, message: string) {
-  await until(`the answer to "${message}" to begin`, async () => (await fetch(`${mock}/api/v1/chat/ends?${new URLSearchParams({ message })}`)).ok);
 }
 
 /** A provider, and a conversation with one complete answer */

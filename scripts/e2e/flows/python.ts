@@ -129,7 +129,7 @@ async function pythonChat(page: Page, url: string, { installed = true } = {}) {
   if (installed) {
     await send(page, bash("python3 -c 'print(6 * 7)'"));
     await page.getByRole('group', { name: 'Confirm tool run' }).getByRole('button', { name: 'Always allow' }).click();
-    await latest(page).getByText(/^結果: 42$/).waitFor({ timeout: 30_000 });
+    await latest(page).getByText(/^結果: 42$/).waitFor();
     await settled(page);
   }
   return fetched;
@@ -172,7 +172,7 @@ export const python: Flow = {
     await a11y('python approval');
     await shot('python approval');
     await approval.getByRole('button', { name: 'Run', exact: true }).click();
-    await latest(page).getByText(/^結果: 42$/).waitFor({ timeout: 30_000 });
+    await latest(page).getByText(/^結果: 42$/).waitFor();
     await settled(page);
 
     // A file with args, allowed always: the card shows the script; what it writes is saved in the working folder
@@ -184,7 +184,7 @@ export const python: Flow = {
     if (await installs.count()) throw new Error('The second Python line asked to install Python again');
     await shot('python script approval', { phone: false });
     await approval.getByRole('button', { name: 'Always allow' }).click();
-    await latest(page).getByText(/^結果: sum 18\s*\[saved: 1 file made\]$/).waitFor({ timeout: 30_000 });
+    await latest(page).getByText(/^結果: sum 18\s*\[saved: 1 file made\]$/).waitFor();
     await settled(page);
     await send(page, bash('cat summary.txt'));
     await latest(page).getByText(/^結果: total 18$/).waitFor();
@@ -192,7 +192,7 @@ export const python: Flow = {
 
     // A heredoc writes bytes: a PNG
     await send(page, bash(PNG));
-    await latest(page).getByText(/^結果: wrote \d+ bytes\s*\[saved: 1 file made\]$/).waitFor({ timeout: 30_000 });
+    await latest(page).getByText(/^結果: wrote \d+ bytes\s*\[saved: 1 file made\]$/).waitFor();
     await settled(page);
     await send(page, bash("od -An -c -N4 chart.png | tr -d ' '"));
     await latest(page).getByText(/^結果: 211PNG$/).waitFor();
@@ -200,16 +200,16 @@ export const python: Flow = {
 
     // stdin piped in
     await send(page, bash("tail -n +2 data.csv | cut -d, -f2 | python3 -c 'import sys; print(sum(map(int, sys.stdin)))'"));
-    await latest(page).getByText(/^結果: 18$/).waitFor({ timeout: 30_000 });
+    await latest(page).getByText(/^結果: 18$/).waitFor();
     await settled(page);
 
     // An exit code, and a traceback with none of the app's own frames
     await send(page, bash("python3 -c 'import sys; sys.exit(3)'"));
-    await latest(page).getByText(/^結果: \[exit code 3\]$/).waitFor({ timeout: 30_000 });
+    await latest(page).getByText(/^結果: \[exit code 3\]$/).waitFor();
     await settled(page);
     await send(page, bash("python3 -c '1 / 0'"));
     const traceback = latest(page).getByText(/^結果: \[stderr\]\s*Traceback \(most recent call last\):\s*File "<string>", line 1, in <module>\s*ZeroDivisionError: division by zero\s*\[exit code 1\]$/);
-    await traceback.waitFor({ timeout: 30_000 });
+    await traceback.waitFor();
     await settled(page);
 
     // The network off, before any package was loaded: a package fails at once, naming the setting, and nothing is
@@ -220,7 +220,7 @@ export const python: Flow = {
     await setNetwork(page, 'None');
     const before = fetched.length;
     await send(page, bash("python3 -c 'import numpy'"));
-    await latest(page).getByText(/^python3: numpy is not in Python's standard library .* the sandbox's network is off \(Settings → Running code\)/s).waitFor({ timeout: 30_000 });
+    await latest(page).getByText(/^python3: numpy is not in Python's standard library .* the sandbox's network is off \(Settings → Running code\)/s).waitFor();
     await settled(page);
     if (fetched.length !== before) throw new Error(`With the network off, Python fetched ${JSON.stringify(fetched.slice(before))}`);
   }
@@ -343,16 +343,16 @@ export const pythonStop: Flow = {
     await latest(page).getByText(/^結果: .*No such file or directory/).waitFor();
     await settled(page);
     await send(page, bash(`node -e "console.log('begun'); fetch('${RUNNING}'); setInterval(() => {}, 1000)"`));
-    await until('the node code to run', () => running === 2, 30_000);
+    await until('the node code to run', () => running === 2);
     await page.getByRole('button', { name: 'Stop', exact: true }).click();
     await settled(page);
     await latest(page).getByText('begun', { exact: true }).waitFor();
     // One that would never end is stopped at the limit it was given
     await send(page, `#call bash ${JSON.stringify({ command: `node -e "console.log('hung'); for (;;);"`, timeout: 2 })}`);
-    await latest(page).getByText(/hung\s*\[Stopped after 2 s, its time limit/).first().waitFor({ timeout: 30_000 });
+    await latest(page).getByText(/hung\s*\[Stopped after 2 s, its time limit/).first().waitFor();
     // Python says where it was, shortly before that
     await send(page, `#call bash ${JSON.stringify({ command: "python3 -c '\nprint(6 * 7)\nwhile True: pass\n'", timeout: 4 })}`);
-    await latest(page).getByText(/42\s*Traceback[\s\S]*line 3, in <module>\s*KeyboardInterrupt/).first().waitFor({ timeout: 30_000 });
+    await latest(page).getByText(/42\s*Traceback[\s\S]*line 3, in <module>\s*KeyboardInterrupt/).first().waitFor();
   }
 };
 
@@ -370,12 +370,12 @@ export const pythonNetwork: Flow = {
     // next line reaches it
     await send(page, bash(OPEN_URL));
     const ask = latest(page).getByRole('group', { name: 'Allow a site' });
-    await ask.getByText('Blocked a request to api.example: not among the allowed sites.').waitFor({ timeout: 30_000 });
+    await ask.getByText('Blocked a request to api.example: not among the allowed sites.').waitFor();
     await ask.getByRole('button', { name: 'Allow once' }).click();
     await latest(page).getByText(/^結果: failed: .*Failed to load https:\/\/api\.example\/data\.json: api\.example is not among the sites/s).waitFor();
     await settled(page);
     await send(page, bash(OPEN_URL));
-    await latest(page).getByText(/^結果: got \[1, 2\]$/).waitFor({ timeout: 30_000 });
+    await latest(page).getByText(/^結果: got \[1, 2\]$/).waitFor();
     await settled(page);
     await send(page, bash(URLLIB));
     await latest(page).getByRole('group', { name: 'Allow a site' }).getByRole('button', { name: 'Allow once' }).click({ timeout: 90_000 });
@@ -430,12 +430,12 @@ export const codeRun: Flow = {
     // A model's node --check: the write already tells of the syntax error; node --check tells it as Node does, running
     // nothing, so with no card
     await send(page, `#call write_file ${JSON.stringify({ path: 'broken.js', content: 'function total(a, b) {\n  return a +;\n}\n' })}`);
-    await latest(page).getByText(/Syntax error at \/user\/run\/broken\.js:2(:\d+)?: /).first().waitFor({ timeout: 30_000 });
+    await latest(page).getByText(/Syntax error at \/user\/run\/broken\.js:2(:\d+)?: /).first().waitFor();
     await settled(page);
     await send(page, bash('node --check broken.js'));
     // The tool card's output
     const output = (re: RegExp) => page.locator('pre').filter({ hasText: re }).last();
-    await output(/^\/user\/run\/broken\.js:2\s+return a \+;\s+(\^\s+)?SyntaxError: \S/).waitFor({ timeout: 30_000 });
+    await output(/^\/user\/run\/broken\.js:2\s+return a \+;\s+(\^\s+)?SyntaxError: \S/).waitFor();
     await page.getByText('Exit code 1', { exact: true }).last().waitFor();
     if (await page.getByRole('group', { name: 'Confirm tool run' }).count()) throw new Error('node --check asked first');
     await settled(page);
@@ -452,7 +452,7 @@ export const codeRun: Flow = {
     await approval.getByRole('button', { name: 'Run', exact: true }).click();
     await output(
       /^✔ adds( \([\d.]+ms\))?\s+✖ adds wrong( \([\d.]+ms\))?\s+ℹ tests 2\s+ℹ suites 0\s+ℹ pass 1\s+ℹ fail 1[^]*✖ failing tests:\s+test at sum\.test\.js:5:\d+[^]*AssertionError \[ERR_ASSERTION\]: Expected values to be strictly equal:\s+4 !== 5/
-    ).waitFor({ timeout: 30_000 });
+    ).waitFor();
     await shot('node test output');
     await settled(page);
 
@@ -463,14 +463,14 @@ export const codeRun: Flow = {
     await settled(page);
     const runs = answer.getByRole('button', { name: 'Run', exact: true });
     await runs.nth(0).click();
-    await answer.getByText(/358\s+\[ 1, 4, 9 \]/).waitFor({ timeout: 30_000 });
+    await answer.getByText(/358\s+\[ 1, 4, 9 \]/).waitFor();
     if (await page.getByRole('group', { name: 'Confirm tool run' }).count()) throw new Error("The user's own run asked first");
     await runs.nth(1).click();
     await answer.getByText(/^Python is not installed yet\. To run this, Python \(Pyodide 314\.0\.8, [\d.]+ MB\) is installed in this browser\.$/).waitFor();
     await a11y('python install question');
     await shot('python install question');
     await answer.getByRole('button', { name: 'Install and run' }).click();
-    await answer.getByText('[0, 1, 4, 9, 16]', { exact: true }).waitFor({ timeout: 60_000 });
+    await answer.getByText('[0, 1, 4, 9, 16]', { exact: true }).waitFor();
     await answer.getByRole('button', { name: 'Changed files (1)' }).waitFor();
     await answer.getByText('/user/run/squares.txt').waitFor();
     await a11y('code block output');
@@ -487,7 +487,7 @@ export const codeRun: Flow = {
     await page.keyboard.type('print("edited")\n');
     await layer.getByRole('button', { name: 'Run', exact: true }).click();
     const panel = layer.getByRole('region', { name: 'Result' });
-    await panel.getByText(/hello 0 1 4 9 16\s+edited/).waitFor({ timeout: 60_000 });
+    await panel.getByText(/hello 0 1 4 9 16\s+edited/).waitFor();
     await panel.getByRole('button', { name: 'Changed files (1)' }).waitFor();
     await panel.getByText('/user/run/out.txt').waitFor();
     // Run saved the edit first
@@ -501,7 +501,7 @@ export const codeRun: Flow = {
     // A .js file runs with node: what it printed on stderr, and its exit code
     await page.getByRole('main').getByText('fail.js', { exact: true }).click();
     await layer.getByRole('button', { name: 'Run', exact: true }).click();
-    await panel.getByText('no input', { exact: true }).waitFor({ timeout: 30_000 });
+    await panel.getByText('no input', { exact: true }).waitFor();
     await panel.getByText('Exit code 2', { exact: true }).waitFor();
     await page.keyboard.press('Escape');
     await layer.waitFor({ state: 'detached' });
@@ -559,7 +559,7 @@ export const codeRun: Flow = {
     await openFilesTab(page);
     await page.getByRole('main').getByText('hello.py', { exact: true }).click();
     await layer.getByRole('button', { name: 'Run', exact: true }).click();
-    await panel.getByText(/hello 0 1 4 9 16\s+edited/).waitFor({ timeout: 60_000 });
+    await panel.getByText(/hello 0 1 4 9 16\s+edited/).waitFor();
     await panel.getByRole('button', { name: 'Close the result' }).click();
     await page.keyboard.press('Escape');
     await layer.waitFor({ state: 'detached' });

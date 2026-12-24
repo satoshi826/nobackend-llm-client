@@ -368,7 +368,7 @@ export const pageApi: Flow = {
     ];
     await page.getByRole('tab', { name: 'Chats' }).click();
     await send(page, `#call preview_page ${JSON.stringify({ path: '/user/tool/index.html', nbl_replies: replies })}`);
-    const sent = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('What the page did with its stand-in nbl'), { timeout: 30_000 });
+    const sent = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('What the page did with its stand-in nbl'));
     await page.getByRole('button', { name: 'Run', exact: true }).click();
     const messages = sentMessages(await sent);
     const result = String(messages.filter((m) => m.role === 'tool').at(-1)?.content ?? '');

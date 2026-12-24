@@ -62,7 +62,7 @@ export const backgroundCut: Flow = {
     const reply = page.locator('[data-message-id]').last();
     await reply.getByText('途中まで書いた回答の始まり').waitFor();
     await setHidden(page, true);
-    await reply.getByText('Stopped while the app was in the background.').waitFor({ timeout: 15_000 });
+    await reply.getByText('Stopped while the app was in the background.').waitFor();
     await setHidden(page, false);
     await settled(page);
     if (await reply.getByText(/connection was lost/).count()) throw new Error('The answer cut off in the background shows the error of its broken request');

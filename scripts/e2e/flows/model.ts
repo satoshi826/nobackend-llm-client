@@ -88,7 +88,7 @@ export const model3d: Flow = {
     await settled(page);
 
     // What the model is given: the next request to the provider holds the report whole
-    const sent = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('BOUNDS (meters'), { timeout: 30_000 });
+    const sent = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('BOUNDS (meters'));
     await send(page, bash('gltf-transform inspect table.glb'));
     const report = String(sentMessages(await sent).filter((m) => m.role === 'tool').at(-1)?.content ?? '');
     await settled(page);
@@ -149,7 +149,7 @@ export const model3d: Flow = {
     const PAGE = `<!doctype html><meta charset="utf-8"><title>Table</title><h1 id="r">…</h1><script type="module">import * as THREE from 'three';\nimport { OrbitControls } from 'three/addons/controls/OrbitControls.js';\ndocument.getElementById('r').textContent = 'three ' + THREE.REVISION + ' ' + typeof OrbitControls;</script>`;
     await send(page, `#call write_file ${JSON.stringify({ path: 'view.html', content: PAGE })}`);
     await settled(page);
-    const tried = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('Text on the page'), { timeout: 30_000 });
+    const tried = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('Text on the page'));
     await send(page, `#call preview_page ${JSON.stringify({ path: 'view.html' })}`);
     await approval.getByRole('button', { name: 'Run', exact: true }).click();
     const shown = String(sentMessages(await tried).filter((m) => m.role === 'tool').at(-1)?.content ?? '');
@@ -167,16 +167,16 @@ export const model3d: Flow = {
       })}`
     );
     const asking = latest(page).getByRole('group', { name: 'Which one shows the table better?' });
-    await asking.waitFor({ timeout: 30_000 });
+    await asking.waitFor();
     // The model's card gets a picture of its view while the question waits
-    await until('the option to show a picture of the model', async () => (await asking.getByRole('button', { name: /The model/ }).locator('img').count()) > 0, 30_000);
+    await until('the option to show a picture of the model', async () => (await asking.getByRole('button', { name: /The model/ }).locator('img').count()) > 0);
     await a11y('question');
     await shot('question');
     // A file shown with an option opens in the pane beside the chat (on a phone, in a sheet over the input box), and the
     // question stays to be answered
     await asking.getByRole('button', { name: /^Open .*table\.glb$/ }).click();
     const pane = page.getByRole('complementary', { name: 'File' });
-    await pane.getByText('table.glb', { exact: true }).waitFor({ timeout: 30_000 });
+    await pane.getByText('table.glb', { exact: true }).waitFor();
     await a11y('pane');
     await shot('pane');
     // Edited there, the model is written back as the user changes it: the answer then says the user changed it
@@ -193,7 +193,7 @@ export const model3d: Flow = {
     await pane.waitFor({ state: 'detached' });
     await asking.getByRole('button', { name: /The model/ }).click();
     await latest(page).getByRole('textbox', { name: 'Answer "What wood should it be?" in your own words' }).fill('Pale ash');
-    const answered = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('The user answered'), { timeout: 30_000 });
+    const answered = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('The user answered'));
     await latest(page).getByRole('button', { name: 'Send answer' }).click();
     const told = String(sentMessages(await answered).filter((m) => m.role === 'tool').at(-1)?.content ?? '');
     if (!told.includes('1. "Which one shows the table better?" → "The model" (your recommendation)') || !told.includes('2. "What wood should it be?" → in their own words: "Pale ash"'))
@@ -201,7 +201,7 @@ export const model3d: Flow = {
     if (!told.includes('The user changed these files before answering; read them again before going on: table.glb')) throw new Error(`The answer did not say the user changed the model: ${told.slice(0, 400)}`);
     await settled(page);
     // The next message tells the model what the user changed in the editor, as the panels show it
-    const noted = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('The user changed table.glb in the editor'), { timeout: 30_000 });
+    const noted = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('The user changed table.glb in the editor'));
     await send(page, 'Thanks');
     const note = JSON.stringify(sentMessages(await noted).filter((m) => m.role === 'user').at(-1)?.content ?? '');
     if (!/- object \\"Sphere[^"\\]*\\": added/.test(note)) throw new Error(`The message did not say what the user changed: ${note.slice(0, 600)}`);
@@ -213,7 +213,7 @@ export const model3d: Flow = {
     const layer = previewLayer(page);
     const frame = layer.frameLocator('iframe[src*="/sandbox/"]');
     const canvas = frame.getByRole('img', { name: /^3D model\./ });
-    await canvas.waitFor({ timeout: 30_000 });
+    await canvas.waitFor();
     await layer.getByRole('button', { name: 'Front' }).click();
     // A drag turns the model: the camera moves, and the preview stays open
     const camera = () => frame.locator('canvas').evaluate((c: HTMLCanvasElement) => c.toDataURL().length);
@@ -230,7 +230,7 @@ export const model3d: Flow = {
     await shot('model 3D view');
     // Its card, behind the preview, gets a picture of the view a moment after it shows (later in WebKit)
     const card = page.locator('main [data-entry]', { hasText: 'table.glb' });
-    await until('the card to get a picture of the view', async () => (await card.locator('img').count()) > 0, 20_000);
+    await until('the card to get a picture of the view', async () => (await card.locator('img').count()) > 0);
     // The drag put the focus in the frame, whose keys turn the model: the preview closes by its button
     await layer.getByRole('button', { name: 'Close', exact: true }).click();
     await layer.waitFor({ state: 'detached' });
@@ -386,7 +386,7 @@ export const modelPictures: Flow = {
     for (const file of FILES) {
       await main.getByText(file, { exact: true }).click();
       const frame = layer.frameLocator('iframe[src*="/sandbox/"]');
-      await frame.getByRole('img', { name: /^3D model\./ }).waitFor({ timeout: 30_000 });
+      await frame.getByRole('img', { name: /^3D model\./ }).waitFor();
       await layer.getByRole('button', { name: 'Front' }).click();
       await page.waitForTimeout(500);
       await seen(`3D view ${file}`, frame.locator('canvas'));
@@ -563,7 +563,7 @@ export const sceneTogether: Flow = {
     await write(ROOM_CHANGED);
     await settled(page);
     const changes = editor.getByRole('button', { name: 'AI changes: 4' });
-    await changes.waitFor({ timeout: 30_000 });
+    await changes.waitFor();
     await until('the marks in the view', () => editor.locator('[data-marks] p').evaluateAll((l) => l.filter((x) => x instanceof HTMLElement && x.style.visibility === 'visible').length >= 2));
     await a11y('model changed the scene');
     await shot('model changed the scene');
@@ -860,11 +860,11 @@ export const sceneVideo: Flow = {
     if (!(await page.evaluate(async () => typeof VideoEncoder !== 'undefined' && (await VideoEncoder.isConfigSupported({ codec: 'avc1.42e028', width: 160, height: 120 })).supported))) {
       // Said, and nothing is started
       await bash('render scene.gltf --frames 0-7 --size 160x120 -o fly.mp4 &');
-      await latest(page).getByText(/Not started: render scene\.gltf .* This browser cannot make an H\.264 video/).first().waitFor({ timeout: 30_000 });
+      await latest(page).getByText(/Not started: render scene\.gltf .* This browser cannot make an H\.264 video/).first().waitFor();
       return;
     }
     await bash('render scene.gltf --frames 0-11 --samples 2 --size 160x120 -o fly.mp4 &');
-    await latest(page).getByText(/\[Task 1 started: render scene\.gltf/).first().waitFor({ timeout: 30_000 });
+    await latest(page).getByText(/\[Task 1 started: render scene\.gltf/).first().waitFor();
     await idle();
     await card('fly.mp4').getByRole('button', { name: 'Play the video' }).click({ timeout: 120_000 });
     const video = card('fly.mp4').locator('video');
@@ -880,7 +880,7 @@ export const sceneVideo: Flow = {
     // Long and large enough not to end before the reload, also where three.js draws them
     const long = (out: string) => `render scene.gltf --frames 0-2999 --fps 60 --samples 2 --size 1280x720 -o ${out} &`;
     await bash(`${long('long.mp4')} ${long('later.mp4')}`);
-    await line.filter({ hasText: '2 running' }).waitFor({ timeout: 30_000 });
+    await line.filter({ hasText: '2 running' }).waitFor();
     await idle();
     await until('the first to be under way', async () => /[1-9]% · /.test(await card('long.mp4').innerText()), 60_000);
     await shot('one runs and one waits');
@@ -890,7 +890,7 @@ export const sceneVideo: Flow = {
     if ((await list.getByRole('button', { name: /^Stop: / }).count()) !== 2) throw new Error('The list does not show both videos');
     await focus('running videos');
     await page.keyboard.press('Escape');
-    const listed = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('Task 3 stopped'), { timeout: 30_000 });
+    const listed = page.waitForRequest((r) => r.method() === 'POST' && !!r.postData()?.includes('Task 3 stopped'));
     await bash('jobs; kill 3');
     const result = String(sentMessages(await listed).filter((m) => m.role === 'tool').at(-1)?.content ?? '');
     if (!/^\[2\] \d+% after .*long\.mp4 *\n\[3\] waiting .*later\.mp4\n/.test(result)) throw new Error(`jobs does not list the two: ${result}`);
@@ -1250,7 +1250,7 @@ export const keptLibraries: Flow = {
     const shown = page.frameLocator('iframe[src*="/sandbox/"]').getByText('three 187 function');
     const layer = previewLayer(page);
     await entryName(page, 'kept.html').click();
-    await shown.waitFor({ timeout: 30_000 });
+    await shown.waitFor();
     await page.keyboard.press('Escape');
     await layer.waitFor({ state: 'detached' });
     if (reached.length) throw new Error(`Kept files were fetched again: ${reached.join(', ')}`);
@@ -1263,7 +1263,7 @@ export const keptLibraries: Flow = {
     if ((await keptThree(page)).length) throw new Error('three.js is still kept after Remove');
     await settings.getByRole('button', { name: 'Close' }).click();
     await main.getByText('kept.html', { exact: true }).click();
-    await shown.waitFor({ timeout: 30_000 });
+    await shown.waitFor();
     if (!(await keptThree(page)).some((p) => p.endsWith('/build/three.module.js'))) throw new Error('three.js was not kept again once used');
   }
 };
@@ -1331,9 +1331,9 @@ export const modelViewer: Flow = {
     };
     const open = async (name: string) => {
       await entryName(page, name).click();
-      await canvas.waitFor({ timeout: 30_000 });
+      await canvas.waitFor();
       // Until its first picture the canvas is empty
-      await until('the first picture', async () => ((await colours(page, await picture(), [[0.5, 0.05]]))[0] ?? []).some((c) => c > 0), 30_000);
+      await until('the first picture', async () => ((await colours(page, await picture(), [[0.5, 0.05]]))[0] ?? []).some((c) => c > 0));
     };
     const saved = async (on: Locator) => {
       const download = page.waitForEvent('download');

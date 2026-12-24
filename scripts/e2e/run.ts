@@ -38,7 +38,7 @@ import { checkSizes } from '../sizes.ts';
 import { check, describe, failing, parseReport, report, type Finding } from './a11y.ts';
 import { areasOf, changedSince, COVERS, coversFile, flowsFor, parseCovers, readFlows, shardOf, type Engine, type MadeOf } from './covers.ts';
 import { checkFocus } from './focus.ts';
-import { within } from './flows/helpers.ts';
+import { WAIT_MS, within } from './flows/helpers.ts';
 import { FLOWS, type Flow } from './flows/index.ts';
 
 const ROOT = resolve(import.meta.dirname, '../..');
@@ -291,7 +291,7 @@ async function newContext(fresh: () => Promise<BrowserContext>, problems: Set<st
   const context = await fresh();
   // A browser launched with its context opens a page: the flows open their own
   for (const p of context.pages()) await p.close();
-  context.setDefaultTimeout(10_000);
+  context.setDefaultTimeout(WAIT_MS);
   await watch(context, problems, allowed, expected, reach);
   return context;
 }

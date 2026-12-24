@@ -422,7 +422,7 @@ export const triedPage: Flow = {
     await send(page, '長く待つページを試して');
     await page.getByRole('button', { name: 'Run', exact: true }).click();
     const result = page.locator('[data-message-id]').last();
-    await result.getByText('Text on the page:').waitFor({ timeout: 30_000 });
+    await result.getByText('Text on the page:').waitFor();
     await settled(page);
     const text = (await result.textContent()) ?? '';
     const lines = [
@@ -456,7 +456,7 @@ export const triedPage: Flow = {
     await send(page, '壊れたファイルのページを試して');
     await page.getByRole('button', { name: 'Run', exact: true }).click();
     const broken = page.locator('[data-message-id]').last();
-    await broken.getByText('Text on the page:').waitFor({ timeout: 30_000 });
+    await broken.getByText('Text on the page:').waitFor();
     await settled(page);
     const brokenText = (await broken.textContent()) ?? '';
     const told = (name: string, why: string) => `[resource] Did not load: /user/broken-files/${name} (${why}`;

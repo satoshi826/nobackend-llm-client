@@ -20,7 +20,7 @@ import * as repo from '../lib/db/repo';
 import type { RunOptions } from '../lib/chat/runner';
 import { db, type Conversation, type Draft, type MessageRecord } from '../lib/db/schema';
 import { draftOf, setDraftText } from './drafts';
-import { takeBack, turnOf, waitingIn } from './waiting';
+import { sentAs, takeBack, turnOf, waitingIn } from './waiting';
 
 /** Holds the next answer (or summary) until it is let go */
 let held: Promise<void> | undefined;
@@ -167,7 +167,7 @@ describe('a message sent while an answer is being written', () => {
     expect(followed?.()).toBe(false);
     await sendMessage(conv, said('second'));
     expect(followed?.()).toBe(true);
-    await takeBack('c', waitingIn('c')[0]!);
+    await takeBack('c', sentAs(waitingIn('c')[0]!).id);
     expect(followed?.()).toBe(false);
     go();
     await whenIdle('c');
@@ -229,7 +229,7 @@ describe('a message sent while an answer is being written', () => {
   it('comes back into the input box, before what was typed since', async () => {
     await during('second', 'third');
     setDraftText('c', 'typed');
-    await takeBack('c', waitingIn('c')[0]!);
+    await takeBack('c', sentAs(waitingIn('c')[0]!).id);
     expect([draftOf('c').text, waiting()]).toEqual(['second\n\ntyped', ['third']]);
     go();
     await vi.waitFor(() => expect(asked).toHaveLength(2));

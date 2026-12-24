@@ -300,8 +300,8 @@ export const leftRunning: Flow = {
   }
 };
 
-/** The messages waiting in the input box, by what each shows */
-const waiting = (page: Page) => page.locator('[data-composer-box] li');
+/** The messages of the conversation that still wait: only those can go back to the input box */
+const waiting = (page: Page) => page.locator('[data-message-id]').filter({ has: page.getByRole('button', { name: /^Back to the input box/ }) });
 
 /** Types a message and sends it while an answer is being written */
 async function sendMeanwhile(page: Page, text: string) {
@@ -313,7 +313,7 @@ async function sendMeanwhile(page: Page, text: string) {
 export const sentMeanwhile: Flow = {
   name: 'sent-meanwhile',
   label:
-    'a message sent while a tool call waits for approval waits in the input box → the call run, the answer is closed there and the message goes to the model as the user\'s own, after the result → two sent while an answer is written, one with a file: one taken back, changed and sent again, both go when the answer ends → "Stop and send" sends one at once → Stop leaves one unsent, also after a reload, until Send is pressed',
+    'a message sent while a tool call waits for approval shows below the call, and not as its answer → the call run, the answer is closed there and the message goes to the model as the user\'s own, after the result, the same element on screen → two sent while an answer is written, one with a file: one taken back, changed and sent again, both go when the answer ends → "Stop and send" sends one at once → Stop leaves one unsent, also after a reload, until Send is pressed',
   async run({ page, url, a11y, focus, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -325,8 +325,12 @@ export const sentMeanwhile: Flow = {
     await send(page, `#call bash ${JSON.stringify({ command: "node -e \"console.log('from ' + 'the shell')\"" })}`);
     await page.getByRole('button', { name: 'Run', exact: true }).waitFor();
     await sendMeanwhile(page, 'Only the top folder, please');
-    await box.getByText('Sends after you answer the request above').waitFor();
-    if ((await bubbles.count()) !== 2) throw new Error('The message shows in the conversation before its turn');
+    await waiting(page).getByText('Sends after you answer the request above').waitFor();
+    if ((await bubbles.count()) !== 3) throw new Error('The message does not show in the conversation at once');
+    const runButton = await page.getByRole('button', { name: 'Run', exact: true }).boundingBox();
+    const inputBox = await box.boundingBox();
+    if (!runButton || !inputBox || runButton.y + runButton.height > inputBox.y) throw new Error('The message pushed the approval away');
+    const standing = await bubbles.last().elementHandle();
     await a11y('a message waiting for an approval');
     await focus('a message waiting for an approval');
     await shot('waiting for an approval');
@@ -342,6 +346,7 @@ export const sentMeanwhile: Flow = {
     await answer(page, 'Only the top folder, please').waitFor();
     await settled(page);
     if (await waiting(page).count()) throw new Error('The message still waits after it was sent');
+    if (!(await standing?.evaluate((e) => e.isConnected))) throw new Error('The message was drawn anew as it was taken in');
     await shot('sent at the pause');
 
     // An answer with no calls: they go when it ends
@@ -350,8 +355,8 @@ export const sentMeanwhile: Flow = {
     await box.locator('input[type="file"]').setInputFiles({ name: 'shore.md', mimeType: 'text/markdown', buffer: Buffer.from('# Shore\n\nTwo hours of walking.\n') });
     await page.getByRole('button', { name: 'Remove shore.md' }).waitFor();
     await sendMeanwhile(page, 'And read this');
-    await box.getByText('shore.md').waitFor();
-    await box.getByText('Sends when the answer pauses').waitFor();
+    await waiting(page).getByText('shore.md').waitFor();
+    await waiting(page).getByText('Sends when the answer pauses').first().waitFor();
     await composer(page).fill('Something else');
     await a11y('two messages waiting');
     await shot('two messages waiting');
@@ -372,7 +377,7 @@ export const sentMeanwhile: Flow = {
     // Now, not when it ends
     await send(page, 'One more list 長文 #slow');
     await sendMeanwhile(page, 'No, a short one');
-    await box.getByRole('button', { name: 'Stop and send' }).click();
+    await waiting(page).getByRole('button', { name: 'Stop and send' }).click();
     await answer(page, 'No, a short one').waitFor();
     await settled(page);
     await page.getByText('(Stopped)').waitFor();
@@ -381,15 +386,14 @@ export const sentMeanwhile: Flow = {
     await send(page, 'The last list 長文 #slow');
     await sendMeanwhile(page, 'Keep this for me');
     await page.getByRole('button', { name: 'Stop', exact: true }).click();
-    await box.getByText('Not sent yet').waitFor();
+    await waiting(page).getByText('Not sent yet').waitFor();
     await settled(page);
     await a11y('a message not sent');
     await shot('not sent after Stop');
     await page.reload();
-    await box.getByText('Not sent yet').waitFor();
-    await waiting(page).filter({ hasText: 'Keep this for me' }).waitFor();
+    await waiting(page).filter({ hasText: 'Keep this for me' }).getByText('Not sent yet').waitFor();
     if (await answer(page, 'Keep this for me').count()) throw new Error('The message was sent by itself');
-    await page.getByRole('button', { name: 'Send' }).click();
+    await waiting(page).getByRole('button', { name: 'Send', exact: true }).click();
     await answer(page, 'Keep this for me').waitFor();
     await settled(page);
     if (await waiting(page).count()) throw new Error('The message still waits after it was sent');

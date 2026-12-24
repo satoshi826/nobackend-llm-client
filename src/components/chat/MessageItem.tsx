@@ -21,6 +21,7 @@ import { setDraftText } from '../../state/drafts';
 import { Markdown } from '../Markdown';
 import { WentOn } from './TaskCard';
 import { ToolCallCard } from './ToolCallCard';
+import { SendNow, TakeBack, WhenItGoes, whenItGoes } from './WaitingMessages';
 import { assistantExtras, toolViewFor, userMessageExtras } from '../extensions';
 import { pendingApprovals } from '../../state/approvals';
 import { Button, Chevron, Collapse, Dots, Icon, IconButton, Shimmer, Spinner, TextArea, WebLink, cx, useInPlace } from '../ui';
@@ -176,7 +177,8 @@ function Sources({ parts }: { parts: Extract<Part, { type: 'source' }>[] }) {
   );
 }
 
-function UserMessage({ m }: { m: MessageRecord }) {
+/** waits: it is not one of the conversation's yet (state/waiting.ts) */
+function UserMessage({ m, waits }: { m: MessageRecord; waits?: boolean }) {
   // Edited in place of the message; the keyboard comes back to its Edit button
   const edit = useInPlace<HTMLButtonElement>();
   const [draft, setDraft] = useState(textOf(m));
@@ -190,6 +192,7 @@ function UserMessage({ m }: { m: MessageRecord }) {
   }, [held, edit]);
   // A request a feature answers (images, videos) can be edited only when its text means something and it can run now
   const handler = requestHandlerFor(m);
+  const goes = waits ? whenItGoes(m.conversationId) : undefined;
   const editable = !handler || (handler.ready(m) && !!handler.edit?.(m, textOf(m)));
   if (edit.open) {
     return (
@@ -223,29 +226,40 @@ function UserMessage({ m }: { m: MessageRecord }) {
   }
   return (
     <div class="group flex flex-col items-end">
-      {userMessageExtras.map((X, i) => (
-        <X key={i} m={m} />
-      ))}
-      {textOf(m) && <UserText text={textOf(m)} />}
-      <div class="mt-1 flex items-center gap-0.5 opacity-60 transition group-hover:opacity-100 focus-within:opacity-100">
-        <SiblingNav m={m} />
-        {textOf(m) && (
-          <IconButton label={t('msg.copy')} onClick={() => copyText(textOf(m))}>
-            <Icon name="copy" class="size-3.5" />
-          </IconButton>
-        )}
-        {editable && (
-          <IdleIconButton
-            ref={edit.control}
-            label={t('msg.edit')}
-            onClick={() => {
-              setDraft(textOf(m));
-              edit.show();
-            }}
-          >
-            <Icon name="edit" class="size-3.5" />
-          </IdleIconButton>
-        )}
+      {/* Not read by the model yet: a little fainter until it is */}
+      <div class={cx('flex w-full flex-col items-end transition-opacity duration-300', goes && goes !== 'held' && 'opacity-80')}>
+        {userMessageExtras.map((X, i) => (
+          <X key={i} m={m} />
+        ))}
+        {textOf(m) && <UserText text={textOf(m)} held={goes === 'held'} />}
+      </div>
+      <div class="mt-1 flex items-center justify-end gap-2">
+        {goes && <WhenItGoes goes={goes} />}
+        <div class={cx('flex shrink-0 items-center gap-0.5 transition group-hover:opacity-100 focus-within:opacity-100', goes !== 'held' && 'opacity-60')}>
+          {goes && <SendNow m={m} goes={goes} />}
+          <SiblingNav m={m} />
+          {textOf(m) && (
+            <IconButton label={t('msg.copy')} onClick={() => copyText(textOf(m))}>
+              <Icon name="copy" class="size-3.5" />
+            </IconButton>
+          )}
+          {goes ? (
+            <TakeBack m={m} text={textOf(m)} />
+          ) : (
+            editable && (
+              <IdleIconButton
+                ref={edit.control}
+                label={t('msg.edit')}
+                onClick={() => {
+                  setDraft(textOf(m));
+                  edit.show();
+                }}
+              >
+                <Icon name="edit" class="size-3.5" />
+              </IdleIconButton>
+            )
+          )}
+        </div>
       </div>
     </div>
   );
@@ -256,12 +270,12 @@ const LONG_CHARS = 1500;
 const LONG_LINES = 20;
 
 /** The user's text: long lines wrap anywhere (no horizontal overflow); very long text is folded with a toggle */
-function UserText({ text }: { text: string }) {
+function UserText({ text, held }: { text: string; held?: boolean }) {
   const lines = text.split('\n').length;
   const long = text.length > LONG_CHARS || lines > LONG_LINES;
   const [open, setOpen] = useState(false);
   return (
-    <div class="max-w-[85%] min-w-0 rounded-2xl bg-glass-strong px-4 py-2.5 font-body text-[15px] leading-7">
+    <div class={cx('max-w-[85%] min-w-0 rounded-2xl bg-glass-strong px-4 py-2.5 font-body text-[15px] leading-7', held && 'ring-1 ring-warn/60')}>
       <div
         class={cx('whitespace-pre-wrap [overflow-wrap:anywhere]', long && !open && 'max-h-64 overflow-hidden [mask-image:linear-gradient(to_bottom,#000_65%,transparent)]')}
       >
@@ -532,13 +546,15 @@ function Suggestions({ m }: { m: MessageRecord }) {
 }
 
 /** One message. Memoized: while a reply streams, only that reply's object changes, so the others are skipped */
-export const MessageItem = memo(function MessageItem({ m: stored, isLast }: { m: MessageRecord; isLast?: boolean }) {
+export const MessageItem = memo(function MessageItem({ m: stored, isLast, waits }: { m: MessageRecord; isLast?: boolean; waits?: boolean }) {
+  // Once, as it comes: a message that waited is taken in where it is
+  const [comes] = useState(() => Date.now() - stored.createdAt < 4000);
   // While it is written, its latest copy (only this message draws again as it grows)
   const m = writingOf(stored.id)?.value ?? stored;
   if (m.compaction) return <CompactionDivider m={m} c={m.compaction} />;
   return (
-    <div class={cx('py-3', Date.now() - m.createdAt < 4000 && 'rise')} data-message-id={m.id}>
-      {m.wake ? <WentOn m={m} /> : m.role === 'user' ? <UserMessage m={m} /> : <AssistantMessage m={m} last={isLast} />}
+    <div class={cx('py-3', comes && 'rise')} data-message-id={m.id} data-reflow>
+      {m.wake ? <WentOn m={m} /> : m.role === 'user' ? <UserMessage m={m} waits={waits} /> : <AssistantMessage m={m} last={isLast} />}
       {isLast && m.role === 'assistant' && m.status !== 'streaming' && <Suggestions m={m} />}
     </div>
   );

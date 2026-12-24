@@ -3,7 +3,9 @@
 // so opening a long conversation costs the same as a short one. A long one's older messages are read after its
 // latest ones show: they join the path above what is rendered, and nothing on screen moves.
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { shownPath } from '../../state/screen/open';
+import { shownId, shownPath, shownWaiting } from '../../state/screen/open';
+import { runs } from '../../state/runs';
+import { turnOf } from '../../state/waiting';
 import { messageToSee } from '../../state/screen/ui';
 import { isSuggesting } from '../../state/suggestions';
 import { GoOnAsk } from './TaskCard';
@@ -17,6 +19,8 @@ const PAGE = 8;
 /** inert: what it shows is no longer the open conversation's (the one chosen is being read) */
 export function MessageList({ inert }: { inert?: boolean }) {
   const path = shownPath.value;
+  // Sent while an answer is being written: at the end already, and the same elements once they are taken in
+  const waiting = shownWaiting.value;
   const scroller = useRef<HTMLDivElement>(null);
   const top = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -49,14 +53,25 @@ export function MessageList({ inert }: { inert?: boolean }) {
   useLayoutEffect(() => {
     if (scroller.current) toEnd(scroller.current);
   }, []);
+  // A message sent just now shows, wherever the user was reading
+  const newest = waiting.at(-1);
+  const sentAt = useRef(newest?.createdAt ?? 0);
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el || !newest || newest.createdAt <= sentAt.current) return;
+    sentAt.current = newest.createdAt;
+    stick.current = true;
+    toEnd(el);
+  }, [newest]);
   // The path changes when a message starts or ends (a message being written grows in its own view, followed below), and
   // when reply suggestions are asked for or arrive
   useEffect(() => {
     const el = scroller.current;
     if (el && stick.current) toEnd(el);
   }, [path.length, last, suggesting]);
-  // Content can grow after rendering (images loading, code highlighting): keep following the bottom. Not while a
-  // message is edited in the list: its box grows where it is, and following the bottom would push it under the header
+  // Content can grow after rendering (images loading, code highlighting), and so can the input box over its end (its
+  // padding, so the border box): keep following the bottom. Not while a message is edited in the list: its box grows
+  // where it is, and following the bottom would push it under the header
   useEffect(() => {
     const el = scroller.current;
     const inner = el?.firstElementChild;
@@ -65,7 +80,7 @@ export function MessageList({ inert }: { inert?: boolean }) {
       const editing = document.activeElement instanceof HTMLTextAreaElement && el.contains(document.activeElement);
       if (stick.current && !editing) toEnd(el);
     });
-    ro.observe(inner);
+    ro.observe(inner, { box: 'border-box' });
     return () => ro.disconnect();
   }, []);
 
@@ -114,6 +129,7 @@ export function MessageList({ inert }: { inert?: boolean }) {
       ref={scroller}
       inert={inert}
       class="chat-scroll scroll-thin flex-1 overflow-y-auto [overflow-anchor:none]"
+      data-reflow-frame
       onScroll={(e) => {
         const el = e.currentTarget;
         // Following the end stops only when the list moved up, away from it: content that grew a lot at once (an
@@ -126,9 +142,11 @@ export function MessageList({ inert }: { inert?: boolean }) {
       <ScrollArea.Provider value={scroller}>
       <div class="mx-auto max-w-3xl px-4" style={{ paddingTop: 'calc(var(--chat-top, 0px) + 1rem)', paddingBottom: 'calc(var(--chat-bottom, 0px) + 1rem)' }}>
         <div ref={top} aria-hidden="true" />
-        {path.slice(from).map((m, i, shown) => (
-          <MessageItem key={m.id} m={m} isLast={i === shown.length - 1} />
+        {[...path.slice(from), ...waiting].map((m, i) => (
+          <MessageItem key={m.id} m={m} isLast={m === last && !(newest && turnOf(shownId.value))} waits={i >= path.length - from} />
         ))}
+        {/* Where the answer to come starts: as it does, nothing above moves */}
+        {(newest ?? last)?.role === 'user' && runs.value.has(shownId.value) && <div class="h-11" />}
         <GoOnAsk />
       </div>
       </ScrollArea.Provider>

@@ -15,12 +15,10 @@ import { sendMessage } from '../../state/generation';
 import { needsSetup } from '../../state/screen/setup';
 import { keyboardUp, sendPressed } from '../../state/screen/pane';
 import { messageSent } from '../../state/scene-notes';
-import { turnOf } from '../../state/waiting';
 import { activeComposerMode, visibleComposerAddons, type ComposerApi } from '../extensions';
 import { Icon, IconButton, cx } from '../ui';
 import { touchDevice } from '../device';
 import { t } from './messages';
-import { WaitingMessages } from './WaitingMessages';
 
 /** The chat model, bottom right of the input box. Only "private" is marked (lock); the rest is in the tooltip */
 function ModelButton() {
@@ -88,8 +86,8 @@ export function Composer() {
   const addons = visibleComposerAddons(conv);
   const api: ComposerApi = { text, setText, focus: () => ref.current?.focus(), box: boxRef.current };
   // A mode sends only when it can (e.g. its model is ready) and nothing runs. A chat message needs a chosen model, and
-  // waits for its turn while an answer is being written; one whose turn did not come is sent with what is typed
-  const canSend = active ? !!text.trim() && active.mode.ready && !streaming : !!conv.modelId && (sendable(currentDraft.value) || (!!conv.waiting?.length && !turnOf(conv.id)));
+  // waits for its turn while an answer is being written
+  const canSend = active ? !!text.trim() && active.mode.ready && !streaming : !!conv.modelId && sendable(currentDraft.value);
   // Stop's place, kept while what is typed as an answer ends is still there, so that its lines do not break anew
   const stopPlace = useRef(false);
   stopPlace.current = streaming || (stopPlace.current && !!text);
@@ -154,7 +152,6 @@ export function Composer() {
           takeFiles([...e.dataTransfer.files]);
         }}
       >
-        <WaitingMessages />
         {addons.map((a) => a.Above && <a.Above key={a.id} conv={conv} api={api} />)}
         {/* One line by default: attach | text | send; the text grows upward and the buttons stay at the bottom */}
         <div class="flex items-end gap-0.5 p-1.5">

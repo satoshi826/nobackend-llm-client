@@ -26,7 +26,7 @@ import { cancelSuggestions, suggestReplies } from './suggestions';
 import { compactIfDue } from './compaction';
 import { extrasOf, namesIn, sendable } from './drafts';
 import { messageSent } from './scene-notes';
-import { setTurn, turnOf, waitingIn, waitingPatch } from './waiting';
+import { sentAs, setTurn, turnOf, waitingIn, waitingPatch } from './waiting';
 import { dueNotices, withNotices } from './notices';
 import { t } from './messages';
 import { saveReplyImage } from './media';
@@ -71,6 +71,7 @@ export async function sendMessage(chat: Conversation, d: Draft): Promise<boolean
       return false;
     }
   }
+  if (message) sentAs(d, Date.now());
   // Kept with the conversation until it is one of its messages. Not waited for: its turn is settled first
   const kept = message ? updateConversation(waitingPatch([...waitingIn(chat.id), d]), chat.id).catch(notSaved) : undefined;
   if (run) await sendWaiting(chat.id, run);
@@ -134,7 +135,7 @@ async function saveWaiting(convId: string): Promise<string | undefined> {
     // Only a file that was deleted since
     if (!d.text.trim() && !extras.skills && !extras.attachments) continue;
     const user: MessageRecord = {
-      id: repo.newId(),
+      id: sentAs(d).id,
       conversationId: convId,
       parentId: last ?? conv.currentLeafId,
       role: 'user',

@@ -13,6 +13,7 @@ import { t } from '../messages';
 import { registerRoute, setHash } from './router';
 import { runs, stopGeneration } from '../runs';
 import { dropTasks } from '../tasks';
+import { shownAs } from '../waiting';
 import { mainView, sidebarOpen, sidebarTab } from './ui';
 import { showToast, toast } from '../toast';
 
@@ -48,6 +49,10 @@ const shownLeaf = computed(() => conversations.value.find((c) => c.id === shownI
 
 /** The path on screen: the shown conversation's (the latest part of it while the rest is read) */
 export const shownPath = computed<MessageRecord[]>(() => pathToLeaf(messagesById.value, shownLeaf.value));
+
+const shownDrafts = computed(() => conversations.value.find((c) => c.id === shownId.value)?.waiting);
+/** The messages that wait in the shown conversation (state/waiting.ts), as they show after its path */
+export const shownWaiting = computed<MessageRecord[]>(() => (shownDrafts.value ?? []).map((d) => shownAs(shownId.value, d)));
 
 /** The open conversation's path, once all its messages are read (empty until then) */
 export const currentPath = computed<MessageRecord[]>(() => (messagesLoaded.value ? shownPath.value : []));

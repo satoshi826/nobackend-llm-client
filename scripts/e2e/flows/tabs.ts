@@ -8,7 +8,7 @@ export const takenOver: Flow = {
     await page.goto(url);
     await addVenice(page);
     const cut = page.waitForEvent('requestfailed', { predicate: (r) => r.url().endsWith('/chat/completions') });
-    await send(page, '長文 #slow');
+    await send(page, '長文 #until');
     await page.getByText('これは長い出力の 3 行目です').waitFor();
     const second = await page.context().newPage();
     await second.goto(page.url());

@@ -179,6 +179,11 @@ export async function ask(page: Page, message: string) {
   await settled(page);
 }
 
+/** Ends the mock's answer to a message with #until, which goes on till then however long the flow's steps take */
+export async function answerEnds(mock: string, message: string) {
+  await until(`the answer to "${message}" to begin`, async () => (await fetch(`${mock}/api/v1/chat/ends?${new URLSearchParams({ message })}`)).ok);
+}
+
 /** A provider, and a conversation with one complete answer */
 export async function conversation(page: Page, url: string, message: string) {
   await page.goto(url);

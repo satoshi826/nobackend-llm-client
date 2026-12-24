@@ -1,6 +1,6 @@
 // Flows of how a model uses tools: the limit per answer, tools sent only by name, the app's own tools
 import type { Page } from 'playwright';
-import { addVenice, type Flow, openSettings, send, sentMessages, settled, until } from './helpers.ts';
+import { addVenice, answerEnds, type Flow, openSettings, send, sentMessages, settled, until } from './helpers.ts';
 
 export const stepLimit: Flow = {
   name: 'step-limit',
@@ -106,7 +106,7 @@ export const keepAnswering: Flow = {
   name: 'keep-answering',
   label:
     'on a touch screen, Settings → Chat turns on keeping answers going in the background → while an answer is written, a sound plays on a loop and the media session says "Writing an answer…" with the chat\'s title → it stops when the answer ends, and when the user stops one → turned off, nothing plays',
-  async run({ page, url, a11y, shot }) {
+  async run({ page, url, mock, a11y, shot }) {
     // A phone's screen (the setting is offered where the main pointer is a finger), and the app's audio element watched
     await page.addInitScript(() => {
       const media = window.matchMedia.bind(window);
@@ -131,19 +131,20 @@ export const keepAnswering: Flow = {
     await shot('keep answering in settings');
     await page.keyboard.press('Escape');
 
-    await send(page, 'ゆっくり答えて #slow');
+    await send(page, 'ゆっくり答えて #until');
     const on = await until('the sound to play while the answer is written', async () => {
       const a = await audioState(page);
       return a.playing ? a : null;
     });
     if (on.title !== 'Writing an answer…' || !on.artist?.includes('ゆっくり答えて') || on.state !== 'playing') throw new Error(`The media session says ${JSON.stringify(on)}`);
+    await answerEnds(mock, 'ゆっくり答えて #until');
     await settled(page);
     await until('the sound to stop once the answer ended', async () => {
       const a = await audioState(page);
       return !a.playing && a.state === 'none' && !a.title;
     });
 
-    await send(page, 'もう一度ゆっくり #slow');
+    await send(page, 'もう一度ゆっくり #until');
     await until('the sound to play again', async () => (await audioState(page)).playing);
     await page.getByRole('button', { name: 'Stop', exact: true }).click();
     await settled(page);

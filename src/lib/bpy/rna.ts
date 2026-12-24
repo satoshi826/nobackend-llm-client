@@ -60,7 +60,6 @@ const INSTEAD: Record<string, string | undefined> = {
   'Bone.color': "Leave it out: it only shows in Blender's window.",
   'EditBone.color': "Leave it out: it only shows in Blender's window.",
   'Armature.collections': "Leave them out: they only sort the bones in Blender's window.",
-  'BlendData.node_groups': 'Build the shape with bmesh or modifiers, and put the nodes in the material itself.',
   'BlendData.fonts': 'Leave out loading a font: text is drawn in the one font here, Inter.',
   'TextCurve.font': 'Leave it out: text is drawn in the one font here, Inter.',
   'TextCurve.text_boxes': 'Break the lines with \\n in curve.body.',
@@ -79,17 +78,17 @@ export function missing(type: string, name: string, supported: string[] = []): B
   return unsupported(`${type}.${name}`, INSTEAD[`${type}.${name}`] ?? INSTEAD[name] ?? (supported.length ? `${type} has here: ${[...supported].sort().join(', ')}.` : 'Reach the same result another way.'));
 }
 
-/** Blender's type of a collection, by what holds it */
+/** Blender's type of a collection, by what holds it, where it does not go by both names */
 const COLLECTIONS: Record<string, string | undefined> = {
   'Mesh.vertices': 'MeshVertices', 'Mesh.edges': 'MeshEdges', 'Mesh.polygons': 'MeshPolygons', 'Mesh.loops': 'MeshLoops', 'Mesh.uv_layers': 'UVLoopLayers', 'Mesh.materials': 'IDMaterials',
   'Curve.materials': 'IDMaterials', 'Curve.splines': 'CurveSplines', 'Spline.bezier_points': 'SplineBezierPoints', 'Spline.points': 'SplinePoints',
   'Object.modifiers': 'ObjectModifiers', 'Collection.objects': 'CollectionObjects', 'Collection.children': 'CollectionChildren', 'Scene.objects': 'SceneObjects', 'ViewLayer.objects': 'LayerObjects',
   'NodeTree.nodes': 'Nodes', 'NodeTree.links': 'NodeLinks', 'ColorRamp.elements': 'ColorRampElements', 'Mesh.color_attributes': 'AttributeGroupMesh',
-  'Object.vertex_groups': 'VertexGroups', 'Armature.bones': 'ArmatureBones', 'Armature.edit_bones': 'ArmatureEditBones'
+  'BlendData.node_groups': 'BlendDataNodeTrees', 'Object.vertex_groups': 'VertexGroups', 'Armature.bones': 'ArmatureBones', 'Armature.edit_bones': 'ArmatureEditBones'
 };
 /** The same for a collection, whose own errors Blender words differently */
 export function missingOp(owner: string, name: string, op: string, supported: string[]): BpyError {
-  const type = owner === 'BlendData' ? `BlendData${name.charAt(0).toUpperCase()}${name.slice(1)}` : (COLLECTIONS[`${owner}.${name}`] ?? '');
+  const type = COLLECTIONS[`${owner}.${name}`] ?? (owner === 'BlendData' ? `BlendData${name.charAt(0).toUpperCase()}${name.slice(1)}` : '');
   if (!blenderHas(type, op)) return new BpyError('AttributeError', `bpy_prop_collection: attribute "${op}" not found`);
   return unsupported(`${type}.${op}`, INSTEAD[`${type}.${op}`] ?? `${type} has here: ${supported.length ? supported.join(', ') : 'only its items'}.`);
 }

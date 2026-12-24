@@ -530,6 +530,30 @@ result = [min(before) > 0.88, max(before) < 1.12, max(before) - min(before) > 0.
     expect(r).toEqual([true, true, true, true, 1, expect.stringMatching(/WOOD.*CLOUDS.*mathutils\.noise/)]);
   });
 
+  test("a group's thickness makes glass solid in the file, the same one again from a saved file; nodes in a group are refused", () => {
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+g = bpy.data.node_groups.new("glTF Material Output", "ShaderNodeTree")
+g.interface.new_socket("Thickness", in_out="INPUT", socket_type="NodeSocketFloat")
+n = bpy.data.materials.new("Glass").node_tree.nodes.new("ShaderNodeGroup")
+n.node_tree = g
+n.inputs["Thickness"].default_value = 0.25
+bpy.data.materials["Glass"].use_fake_user = g.use_fake_user = True
+bpy.ops.wm.save_as_mainfile(filepath="/tmp/glass.blend")
+bpy.ops.wm.open_mainfile(filepath="/tmp/glass.blend")
+g = bpy.data.node_groups["glTF Material Output"]
+n = bpy.data.materials["Glass"].node_tree.nodes["Group"]
+def error(f):
+    try:
+        f()
+    except NotImplementedError as e:
+        return str(e)
+result = [n.node_tree == g, g.users, n.inputs["Thickness"].default_value, repr(g), isinstance(g, bpy.types.ShaderNodeTree), error(lambda: g.nodes.new("NodeGroupInput")), error(lambda: bpy.data.node_groups.new("G", "GeometryNodeTree"))]
+bpy.data.node_groups.remove(g)
+result.append([n.node_tree, len(n.inputs)])`);
+    expect(r).toEqual([true, 2, 0.25, "bpy.data.node_groups['glTF Material Output']", true, expect.stringMatching(/in the material itself/), expect.stringMatching(/bmesh/), [null, 0]]);
+  });
+
   test('holes_fill closes each hole of up to so many sides, as the faces beside it run and look', () => {
     const r = run(`import bpy, bmesh
 bm = bmesh.new()

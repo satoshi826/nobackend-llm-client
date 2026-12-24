@@ -21,10 +21,10 @@ export class BpyError extends Error {
 /** What is not supported: it fails at once, naming what and what to use instead */
 export const unsupported = (what: string, instead: string): BpyError => new BpyError('NotImplementedError', `${what} is not supported by this bpy (Blender 5.3 compatible). ${instead}`);
 
-export type IdKind = 'objects' | 'actions' | 'images' | 'meshes' | 'curves' | 'armatures' | 'materials' | 'cameras' | 'lights' | 'worlds' | 'textures' | 'collections' | 'scenes';
+export type IdKind = 'objects' | 'actions' | 'images' | 'meshes' | 'curves' | 'armatures' | 'materials' | 'cameras' | 'lights' | 'worlds' | 'textures' | 'node_groups' | 'collections' | 'scenes';
 
 /** Blender's name for each kind */
-export const ID_TYPES: Record<IdKind, string> = { objects: 'Object', actions: 'Action', images: 'Image', meshes: 'Mesh', curves: 'Curve', armatures: 'Armature', materials: 'Material', cameras: 'Camera', lights: 'Light', worlds: 'World', textures: 'Texture', collections: 'Collection', scenes: 'Scene' };
+export const ID_TYPES: Record<IdKind, string> = { objects: 'Object', actions: 'Action', images: 'Image', meshes: 'Mesh', curves: 'Curve', armatures: 'Armature', materials: 'Material', cameras: 'Camera', lights: 'Light', worlds: 'World', textures: 'Texture', node_groups: 'NodeGroup', collections: 'Collection', scenes: 'Scene' };
 export const isIdKind = (k: string): k is IdKind => Object.hasOwn(ID_TYPES, k);
 
 export abstract class ID {
@@ -228,20 +228,41 @@ export class ShaderNode {
   label = '';
   name: string;
   readonly idname: string;
-  readonly kind: ShaderNodeType;
+  private readonly made: ShaderNodeType;
   constructor(name: string, idname: string) {
     this.name = name;
     this.idname = idname;
     const kind = NODE_TYPES[idname];
     if (!kind) throw new BpyError('RuntimeError', `Node type ${idname} undefined`);
-    this.kind = kind;
-    for (const s of kind.inputs) if (s.d !== undefined) this.inputs.set(s.id, typeof s.d === 'number' ? f32(s.d) : Array.isArray(s.d) ? f32v(s.d) : s.d);
+    this.made = kind;
+    if (idname === 'ShaderNodeGroup') this.props.set('node_tree', null);
+    this.fillInputs();
     for (const [k, p] of Object.entries(kind.props)) this.props.set(k, typeof p.d === 'number' && p.t === 'float' ? f32(p.d) : p.d);
     if (idname === 'ShaderNodeValToRGB') this.ramp = { stops: [{ position: 0, color: [0, 0, 0, 1] }, { position: 1, color: [1, 1, 1, 1] }], interpolation: 'LINEAR', colorMode: 'RGB' };
+  }
+  /** Its type; a Group node has the inputs of its group */
+  get kind(): ShaderNodeType {
+    const group = this.props.get('node_tree');
+    return group instanceof NodeGroup ? { ...this.made, inputs: group.sockets } : this.made;
+  }
+  /** Gives the inputs that have no value yet the one they start with */
+  fillInputs(): void {
+    for (const s of this.kind.inputs) if (s.d !== undefined && !this.inputs.has(s.id)) this.inputs.set(s.id, typeof s.d === 'number' ? f32(s.d) : Array.isArray(s.d) ? f32v(s.d) : s.d);
   }
   outputValue(id: string): SocketValue | undefined {
     return this.outputs.get(id) ?? this.kind.outputs.find((o) => o.id === id)?.d;
   }
+}
+
+/**
+ * A group of shader nodes, empty but for its inputs: the glTF exporter reads those of one named glTF Material Output,
+ * which a Group node in a material gives values
+ */
+export class NodeGroup extends ID {
+  readonly kind = 'node_groups';
+  sockets: SocketType[] = [];
+  /** The number of the next input's identifier */
+  next = 0;
 }
 
 /** A tree's nodes and links, as materials and worlds have them */
@@ -623,6 +644,7 @@ export class Blend {
   lights: Light[] = [];
   worlds: World[] = [];
   textures: Texture[] = [];
+  node_groups: NodeGroup[] = [];
   collections: Collection[] = [];
   scenes: Scene[] = [];
   scene: Scene;
@@ -738,6 +760,9 @@ export class Blend {
   newTexture(name: string): Texture {
     return this.add(new Texture(), name);
   }
+  newNodeGroup(name: string): NodeGroup {
+    return this.add(new NodeGroup(), name);
+  }
   newCollection(name: string): Collection {
     return this.add(new Collection(), name);
   }
@@ -824,6 +849,8 @@ export class Blend {
       for (const o of this.objects) o.slotMaterial = o.slotMaterial.map((x) => (x === id ? null : x));
     } else if (id instanceof Image) {
       for (const n of this.shaderNodes()) if (n.props.get('image') === id) n.props.set('image', null);
+    } else if (id instanceof NodeGroup) {
+      for (const n of this.shaderNodes()) if (n.props.get('node_tree') === id) n.props.set('node_tree', null);
     } else if (id instanceof Action) {
       for (const o of this.objects) if (o.animation?.action === id) o.animation = { ...o.animation, action: null, slot: 0 };
     } else if (id instanceof World) {
@@ -844,6 +871,7 @@ export class Blend {
     if (id instanceof Material) return [...this.meshes, ...this.curves].reduce((n, m) => n + m.materials.filter((x) => x === id).length, 0) + this.objects.reduce((n, o) => n + o.slotMaterial.filter((x) => x === id).length, 0) + (id.useFakeUser ? 1 : 0);
     if (id instanceof Obj) return this.everyCollection().filter((c) => c.objects.includes(id)).length;
     if (id instanceof Image) return this.shaderNodes().filter((n) => n.props.get('image') === id).length + (id.useFakeUser ? 1 : 0);
+    if (id instanceof NodeGroup) return this.shaderNodes().filter((n) => n.props.get('node_tree') === id).length + (id.useFakeUser ? 1 : 0);
     if (id instanceof Action) return this.objects.filter((o) => o.animation?.action === id).length + (id.useFakeUser ? 1 : 0);
     if (id instanceof World) return this.scene.world === id ? 1 : 0;
     if (id instanceof Texture) return this.objects.flatMap((o) => o.modifiers).filter((m) => m.settings.get('texture') === id).length + (id.useFakeUser ? 1 : 0);

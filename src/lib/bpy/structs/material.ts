@@ -2,7 +2,7 @@
 import { pixelsOf } from '../image-file';
 import { at, f32 } from '../math';
 import { missing, titled } from '../rna';
-import { BpyError, copyInto, ID, Image, linkedInput, Material, NODE_TYPES, numbered, ShaderNode, unsupported, type Curve, type Mesh, type NodeLink, type RampStop, type SocketType, type Texture, type World } from '../scene';
+import { BpyError, copyInto, ID, Image, linkedInput, Material, NODE_TYPES, NodeGroup, numbered, ShaderNode, unsupported, type Curve, type Mesh, type NodeLink, type RampStop, type SocketType, type SocketValue, type Texture, type World } from '../scene';
 import { textureAt } from '../texture';
 import { argument, ASSIGN, bool, decimal, enumOf, floats, fromBase64, int, mathValue, num, pointer, refOf, str, toBase64, vec3, type Ref } from '../values';
 import { always, choice, color, datablock, fixed, flag, float, ids, integer, itemOf, nothing, objects, ofKind, onlyAs, places, text, type List, type Place, type Prop, type Props, type Struct } from './struct';
@@ -44,6 +44,10 @@ const isLinked = (p: Place, n: ShaderNode, id: string, output: boolean): boolean
 const SOCKETS: Record<string, string | undefined> = { RGBA: 'Color', VALUE: 'Float', INT: 'Int', BOOLEAN: 'Bool', VECTOR: 'Vector', STRING: 'String', SHADER: 'Shader' };
 const socketType = (k: SocketType | undefined): string => `NodeSocket${SOCKETS[k?.t ?? ''] ?? ''}`;
 
+/** A value given to a socket, as the one it had is */
+const socketValue = (k: SocketType, old: SocketValue, v: unknown, p: Place): SocketValue =>
+  Array.isArray(old) ? floats(v, old.length, ASSIGN) : typeof old === 'boolean' ? bool(v, p.what, p.float) : typeof old === 'string' ? str(v, p.what) : k.t === 'INT' ? int(v, p.what, p.float) : f32(num(v, p.what));
+
 /** The settings of every node type (shader-nodes.json): each node answers those of its own type */
 const nodeSettings: Props<ShaderNode> = Object.fromEntries(
   [...new Set(Object.values(NODE_TYPES).flatMap((k) => Object.keys(k?.props ?? {})))].map((k): [string, Prop<ShaderNode>] => [
@@ -76,6 +80,28 @@ function rampColor(stops: RampStop[], p: number): number[] {
   const t = (p - a.position) / (b.position - a.position);
   return a.color.map((c, k) => f32(c + ((b.color[k] ?? 0) - c) * t));
 }
+
+/** The inputs a node group can have, by the class of their socket */
+const GROUP_SOCKETS: Record<string, Omit<SocketType, 'n' | 'id'> | undefined> = {
+  NodeSocketFloat: { t: 'VALUE', d: 0 },
+  NodeSocketInt: { t: 'INT', d: 0 },
+  NodeSocketBool: { t: 'BOOLEAN', d: false },
+  NodeSocketVector: { t: 'VECTOR', d: [0, 0, 0] },
+  NodeSocketColor: { t: 'RGBA', d: [0, 0, 0, 1] },
+  NodeSocketString: { t: 'STRING', d: '' },
+  NodeSocketShader: { t: 'SHADER' }
+};
+const IN_GROUP = "Put the nodes in the material itself. A node group here has inputs only, for the exporter's 'glTF Material Output'.";
+const inGroup = (what: string) => (): List => ({
+  size: 0,
+  item: () => null,
+  ops: {
+    new: () => {
+      throw unsupported(`Making ${what} in a node group`, IN_GROUP);
+    },
+    clear: nothing
+  }
+});
 
 export const materialStructs = {
   Material: datablock<Material>((b, name) => b.newMaterial(name), {
@@ -146,6 +172,62 @@ export const materialStructs = {
     }
   } satisfies Struct<Material | World>,
 
+  NodeGroup: datablock<NodeGroup>((b, name) => b.newNodeGroup(name), {
+    type: () => 'ShaderNodeTree',
+    props: {
+      type: always('SHADER'),
+      bl_idname: always('ShaderNodeTree'),
+      interface: { get: (o, p) => p.s.ref(o, 'NodeTreeInterface') }
+    },
+    lists: { nodes: inGroup('nodes'), links: inGroup('links') }
+  }),
+
+  NodeTreeInterface: {
+    methods: {
+      new_socket: (o, a, kw, p) => {
+        const asked = a[0] ?? kw.name;
+        if (asked === undefined) throw new BpyError('TypeError', 'NodeTreeInterface.new_socket(): required parameter "name" not specified');
+        const type = enumOf(kw.socket_type ?? 'NodeSocketFloat', [...Object.keys(GROUP_SOCKETS), 'NodeSocketMenu', 'NodeSocketBundle', 'NodeSocketClosure'], 'socket_type');
+        const made = GROUP_SOCKETS[type];
+        if (enumOf(kw.in_out ?? 'INPUT', ['INPUT', 'OUTPUT'], 'in_out') === 'OUTPUT' || !made) throw unsupported(made ? 'An output of a node group' : `A group input of the type ${type}`, IN_GROUP);
+        o.sockets = [...o.sockets, { n: str(asked, 'name'), id: `Socket_${o.next++}`, ...made }];
+        // The Group nodes that show this group have the new input at its value
+        for (const m of [...p.s.blend.materials, ...p.s.blend.worlds]) for (const n of m.nodes) if (n.props.get('node_tree') === o) n.fillInputs();
+        return p.s.ref(o, 'NodeTreeInterfaceSocket', o.sockets.length - 1);
+      },
+      clear: (o) => {
+        o.sockets = [];
+      }
+    },
+    lists: { items_tree: (o, p) => places(p, o.sockets.length, o, 'NodeTreeInterfaceSocket', { key: (i) => o.sockets[i]?.n ?? '' }) }
+  } satisfies Struct<NodeGroup>,
+
+  NodeTreeInterfaceSocket: {
+    type: (o, { i = 0 }) => `NodeTreeInterfaceSocket${SOCKETS[o.sockets[i]?.t ?? ''] ?? ''}`,
+    props: {
+      name: { get: (o, p) => o.sockets[p.i]?.n ?? '', set: (o, v, p) => (o.sockets = o.sockets.map((s, i) => (i === p.i ? { ...s, n: str(v, p.what) } : s))) },
+      identifier: { get: (o, p) => o.sockets[p.i]?.id ?? '' },
+      item_type: always('SOCKET'),
+      in_out: always('INPUT'),
+      socket_type: { get: (o, p) => socketType(o.sockets[p.i]) },
+      default_value: {
+        get: (o, p) => {
+          const v = o.sockets[p.i]?.d;
+          return Array.isArray(v) ? p.bound('Floats', v) : o.sockets[p.i]?.t === 'INT' ? v : typeof v === 'number' ? decimal(v) : v;
+        },
+        set: (o, v, p) => {
+          const old = o.sockets[p.i];
+          if (old?.d === undefined) throw missing('NodeTreeInterfaceSocketShader', p.name);
+          o.sockets = o.sockets.map((s) => (s === old ? { ...s, d: socketValue(s, old.d ?? 0, v, p) } : s));
+        }
+      },
+      // Limits of a slider in Blender's window: a script's own value may pass them
+      min_value: fixed(-3.4028234663852886e38, num),
+      max_value: fixed(3.4028234663852886e38, num),
+      description: fixed('', str)
+    }
+  } satisfies Struct<NodeGroup>,
+
   ShaderNode: {
     type: (o) => o.idname,
     props: {
@@ -164,6 +246,18 @@ export const materialStructs = {
         get: (o, p) => {
           if (!o.ramp) throw missing(o.idname, 'color_ramp');
           return p.s.ref(o, 'ColorRamp');
+        }
+      },
+      node_tree: {
+        get: (o, p) => {
+          const group = o.props.get('node_tree');
+          if (group === undefined) throw missing(o.idname, 'node_tree');
+          return p.s.id(group instanceof NodeGroup ? group : null);
+        },
+        set: (o, v, p) => {
+          if (!o.props.has('node_tree')) throw missing(o.idname, 'node_tree');
+          o.props.set('node_tree', pointer(v, NodeGroup, 'NodeTree', p.what));
+          o.fillInputs();
         }
       },
       ...nodeSettings
@@ -194,7 +288,7 @@ export const materialStructs = {
           if (!k) return;
           const old = p.j === 1 ? o.outputValue(k.id) : o.inputs.get(k.id);
           if (old === undefined) throw missing(socketType(k), p.name);
-          (p.j === 1 ? o.outputs : o.inputs).set(k.id, Array.isArray(old) ? floats(v, old.length, ASSIGN) : typeof old === 'boolean' ? bool(v, p.what, p.float) : typeof old === 'string' ? str(v, p.what) : k.t === 'INT' ? int(v, p.what, p.float) : f32(num(v, p.what)));
+          (p.j === 1 ? o.outputs : o.inputs).set(k.id, socketValue(k, old, v, p));
         }
       }
     }

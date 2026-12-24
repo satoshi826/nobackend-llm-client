@@ -11,10 +11,10 @@ import { MeshData } from './mesh';
 import { placeAt } from './placed';
 import { deflate, inflate } from './png';
 import { fromBase64, toBase64 } from './values';
-import { Action, Armature, Blend, BpyError, Camera, Collection, Curve, ID, Image, isObjectData, Light, Material, Mesh, Obj, Scene, ShaderNode, TextCurve, Texture, World, type IdKind } from './scene';
+import { Action, Armature, Blend, BpyError, Camera, Collection, Curve, ID, Image, isObjectData, Light, Material, Mesh, NodeGroup, Obj, Scene, ShaderNode, TextCurve, Texture, World, type IdKind } from './scene';
 
 export const MAINFILE_VERSION = 1;
-const KINDS: IdKind[] = ['images', 'meshes', 'curves', 'armatures', 'materials', 'cameras', 'lights', 'worlds', 'textures', 'actions', 'collections', 'objects', 'scenes'];
+const KINDS: IdKind[] = ['images', 'meshes', 'curves', 'armatures', 'materials', 'cameras', 'lights', 'worlds', 'textures', 'node_groups', 'actions', 'collections', 'objects', 'scenes'];
 
 // Writing -------------------------------------------------------------------------------------------------------
 
@@ -208,6 +208,7 @@ function restore(blend: Blend, data: Json): void {
       else if (kind === 'lights') id = new Light(j.type === 'SUN' ? 'SUN' : j.type === 'SPOT' ? 'SPOT' : j.type === 'AREA' ? 'AREA' : 'POINT');
       else if (kind === 'worlds') id = new World();
       else if (kind === 'textures') id = new Texture();
+      else if (kind === 'node_groups') id = new NodeGroup();
       else if (kind === 'actions') id = new Action();
       else if (kind === 'collections') id = new Collection();
       else if (kind === 'scenes') id = new Scene();

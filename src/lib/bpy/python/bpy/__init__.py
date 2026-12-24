@@ -8,7 +8,7 @@ from _bpy_rt import call as _call
 
 from . import app, ops, types, utils, props  # noqa: F401
 
-_BLEND_DATA = ("objects", "meshes", "curves", "armatures", "images", "actions", "materials", "cameras", "lights", "worlds", "textures", "collections", "scenes")
+_BLEND_DATA = ("objects", "meshes", "curves", "armatures", "images", "actions", "materials", "cameras", "lights", "worlds", "textures", "node_groups", "collections", "scenes")
 
 
 _CONTEXT = ("active_object", "object", "selected_objects", "scene", "collection", "view_layer", "mode", "visible_objects", "preferences", "edit_object", "pose_object", "active_bone", "active_pose_bone")

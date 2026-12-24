@@ -55,6 +55,11 @@ const newData = (b: Blend, kind: IdKind, a: unknown[]): ID => {
       const type = textureType(a[1], 'type');
       return Object.assign(b.newTexture(name), { type });
     }
+    case 'node_groups': {
+      const type = enumOf(a[1], ['ShaderNodeTree', 'GeometryNodeTree', 'CompositorNodeTree', 'TextureNodeTree'], 'type');
+      if (type !== 'ShaderNodeTree') throw unsupported(`bpy.data.node_groups.new(type='${type}')`, type === 'GeometryNodeTree' ? 'Geometry nodes are not evaluated here: build the shape with bmesh.' : 'glTF holds nothing of it.');
+      return b.newNodeGroup(name);
+    }
     case 'collections':
       return b.newCollection(name);
     case 'scenes':

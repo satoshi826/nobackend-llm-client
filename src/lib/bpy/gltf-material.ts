@@ -4,7 +4,7 @@ import type { Json } from './gltfread';
 import { pixelsOf } from './image-file';
 import { at, f32 } from './math';
 import { png } from './png';
-import { Image, linkedInput, type Material, type NodeLink, type ShaderNode, unsupported } from './scene';
+import { Image, linkedInput, NodeGroup, type Material, type NodeLink, type ShaderNode, unsupported } from './scene';
 
 
 
@@ -185,6 +185,30 @@ function mapped([loc = [], rot = [], size = []]: number[][], type: string): Json
   };
 }
 
+const nameOf = (x: unknown): string => (x instanceof NodeGroup ? x.name : '');
+
+/**
+ * An input of the group glTF Material Output, which holds what glTF has and the Principled BSDF has not: how thick a
+ * solid is, and where light does not come in. Nothing when it is 0
+ */
+function fromGroup(m: Material, name: string): { image?: Found; linked: boolean; value: unknown } | undefined {
+  const group = m.nodes.find((n) => /^gltf (material output|settings)/i.test(nameOf(n.props.get('node_tree'))));
+  const id = group?.kind.inputs.find((s) => s.n === name)?.id;
+  if (!group || id === undefined) return undefined;
+  const linked = linkedInput(m, group, id);
+  const value = group.inputs.get(id);
+  return linked || value !== 0 ? { image: imageAt(m, group, id), linked, value } : undefined;
+}
+
+/** How light fades in a solid, by the Volume Absorption at the output: the color left after a distance. Its own values count, not what is linked to them */
+function absorption(m: Material): Json {
+  const out = m.nodes.find((n) => n.idname === 'ShaderNodeOutputMaterial');
+  const node = out && linkTo(m, out, 'Volume')?.from;
+  if (node?.idname !== 'ShaderNodeVolumeAbsorption') return {};
+  const [color, density] = [node.inputs.get('Color'), node.inputs.get('Density')];
+  return { attenuationColor: Array.isArray(color) ? color.slice(0, 3) : [1, 1, 1], ...(typeof density === 'number' && density !== 0 && { attenuationDistance: 1 / density }) };
+}
+
 /** Inputs of the Principled BSDF whose images Blender's exporter writes, and this does not */
 const NO_IMAGE = ['Coat Roughness', 'Coat Normal', 'Sheen Weight', 'Sheen Tint', 'Sheen Roughness', 'Specular Tint', 'IOR'];
 
@@ -219,9 +243,12 @@ export function materialJson(m: Material, used: Set<string>, textures: Textures,
 
   const bsdf = m.surfaceBsdf();
   const emitter = m.surfaceNode('ShaderNodeEmission');
+  const thickness = fromGroup(m, 'Thickness');
+  // A solid shows its outside only
+  const sides = thickness ? false : !m.useBackfaceCulling || undefined;
   if (!bsdf && emitter) {
     // An Emission shader as the surface: emissive only, on black
-    if (!m.useBackfaceCulling) json.doubleSided = true;
+    if (sides !== undefined) json.doubleSided = sides;
     emission(json, ext, constant(m, emitter, 'Color') ?? factor(m, emitter, 'Color') ?? [1, 1, 1], (constant(m, emitter, 'Strength') ?? factor(m, emitter, 'Strength') ?? [1])[0] ?? 1);
     const image = imageAt(m, emitter, 'Color');
     if (image) json.emissiveTexture = whole(image);
@@ -239,7 +266,7 @@ export function materialJson(m: Material, used: Set<string>, textures: Textures,
   const base = value('Base Color') ?? [1, 1, 1];
   const alpha = number('Alpha', 1);
   if (alpha < 1 || !constant(m, bsdf, 'Alpha')) json.alphaMode = 'BLEND';
-  if (!m.useBackfaceCulling) json.doubleSided = true;
+  if (sides !== undefined) json.doubleSided = sides;
 
   const glow = number('Emission Strength', 1);
   emission(json, ext, value('Emission Color') ?? [1, 1, 1], glow);
@@ -260,6 +287,9 @@ export function materialJson(m: Material, used: Set<string>, textures: Textures,
   }
   const trans = weight('Transmission Weight');
   if (trans) ext.KHR_materials_transmission = { transmissionFactor: trans.factor, ...(trans.image && { transmissionTexture: whole(trans.image) }) };
+  if (trans && thickness) ext.KHR_materials_volume = { ...(thickness.image ? { thicknessFactor: 1, thicknessTexture: whole(thickness.image) } : !thickness.linked && { thicknessFactor: thickness.value }), ...absorption(m) };
+  const occlusion = fromGroup(m, 'Occlusion')?.image;
+  if (occlusion) json.occlusionTexture = whole(occlusion);
   const specImage = imageAt(m, bsdf, 'Specular IOR Level');
   const spec = (constant(m, bsdf, 'Specular IOR Level')?.[0] ?? 0.5) * 2;
   const tint = (constant(m, bsdf, 'Specular Tint') ?? [1, 1, 1]).slice(0, 3).map((x) => x * spec);
@@ -268,8 +298,8 @@ export function materialJson(m: Material, used: Set<string>, textures: Textures,
     ext.KHR_materials_sheen = { sheenColorFactor: (constant(m, bsdf, 'Sheen Tint') ?? [1, 1, 1]).slice(0, 3), sheenRoughnessFactor: constant(m, bsdf, 'Sheen Roughness')?.[0] ?? 0.5 };
   }
   const ior = constant(m, bsdf, 'IOR')?.[0] ?? 1.5;
-  // The exporter writes the IOR only beside an extension that uses it
-  if ((ext.KHR_materials_transmission !== undefined || ext.KHR_materials_specular !== undefined) && f32(ior) !== 1.5) ext.KHR_materials_ior = { ior };
+  // The exporter writes the IOR only beside an extension that uses it, and for a solid
+  if ((thickness || ext.KHR_materials_transmission !== undefined || ext.KHR_materials_specular !== undefined) && f32(ior) !== 1.5) ext.KHR_materials_ior = { ior };
 
   const normal = imageAt(m, bsdf, 'Normal');
   if (normal) {

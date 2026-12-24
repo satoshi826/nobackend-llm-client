@@ -517,6 +517,16 @@ class NodeTree(bpy_struct):
     _colls = ("nodes", "links")
 
 
+class NodeGroup(ID, NodeTree):
+    __slots__ = ()
+
+
+class NodeTreeInterface(bpy_struct):
+    __slots__ = ()
+    _colls = ("items_tree",)
+    _methods = ("new_socket", "clear")
+
+
 class ShaderNode(bpy_struct):
     __slots__ = ()
     _colls = ("inputs", "outputs")
@@ -567,6 +577,7 @@ _ARGS = {
         "objects": ("name", "object_data"),
         "lights": ("name", "type"),
         "textures": ("name", "type"),
+        "node_groups": ("name", "type"),
         "modifiers": ("name", "type"),
         "uv_layers": ("name", "do_init"),
         "curves": ("name", "type"),
@@ -790,6 +801,8 @@ TYPES = {
     "Scene": Scene,
     "ViewLayer": ViewLayer,
     "NodeTree": NodeTree,
+    "NodeGroup": NodeGroup,
+    "NodeTreeInterface": NodeTreeInterface,
     "ShaderNode": ShaderNode,
     "ColorRamp": ColorRamp,
     "MeshUVLoopLayer": MeshUVLoopLayer,
@@ -798,7 +811,7 @@ TYPES = {
     "MeshEdge": MeshEdge,
 }
 COLLS = {("ViewLayer", "objects"): _LayerObjects, ("Mesh", "color_attributes"): _ColorAttributes, ("BlendData", "images"): _Images, ("ActionChannelbag", "fcurves"): _FCurves, ("Object", "vertex_groups"): _WithActive, ("Armature", "bones"): _WithActive, ("Armature", "edit_bones"): _WithActive}
-KINDS = {"Object": "objects", "Mesh": "meshes", "Curve": "curves", "Armature": "armatures", "Action": "actions", "Image": "images", "Material": "materials", "Camera": "cameras", "Light": "lights", "World": "worlds", "Texture": "textures", "Collection": "collections", "Scene": "scenes"}
+KINDS = {"Object": "objects", "Mesh": "meshes", "Curve": "curves", "Armature": "armatures", "Action": "actions", "Image": "images", "Material": "materials", "Camera": "cameras", "Light": "lights", "World": "worlds", "Texture": "textures", "NodeGroup": "node_groups", "Collection": "collections", "Scene": "scenes"}
 
 
 def ensure_dir_of(path):

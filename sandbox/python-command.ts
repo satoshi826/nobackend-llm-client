@@ -6,7 +6,7 @@ import type { Command, CommandContext } from '../src/lib/shell/types';
 import { resolvePath } from '../src/lib/shell/args';
 import { applyEdits, printedSoFar, shownText, stdinOf, toRun, type CodeHost, type Given } from './code-command';
 import { parsePythonArgs, PYTHON_USAGE, type PythonArgs } from './python-args';
-import { parsePyResult, type PyResult, type PyRun } from './python-run';
+import { parsePyResult, type PyResult, type PyRun, type UntilNear } from './python-run';
 import { isRecord, isStrings } from '../src/lib/parse';
 import { PY_ENV, PYTHON_VERSION, type PyodideFiles } from './shell-protocol';
 
@@ -26,8 +26,10 @@ export interface PythonHost extends CodeHost {
   pyodide(): Promise<PyodideFiles>;
   /** Have the page start a Python worker with these files, talking over `port` */
   start(files: PyodideFiles, port: MessagePort): PythonWorker;
-  /** Stop the line's time (on) and start it again (off) */
-  hold(on: boolean): void;
+  /** Stop the line's time: how long until it is nearly up */
+  hold(): Promise<UntilNear | undefined>;
+  /** Start it again */
+  release(): void;
 }
 
 export function pythonCommands(host: PythonHost): Command[] {
@@ -84,9 +86,11 @@ async function runIt(ctx: CommandContext, host: PythonHost, a: Extract<PythonArg
 /** Runs a PyRun in a Python worker and gives the shell what it printed and changed; its exit code */
 export async function runInPython(ctx: CommandContext, host: PythonHost, run: PyRun): Promise<number> {
   const printed = printedSoFar(host);
-  const r = await inWorker(host, run, ctx.signal, printed.add);
-  // Stopped (the line's time is up, or the user stopped it): what it printed until then
+  let at: string | undefined;
+  const r = await inWorker(host, run, ctx.signal, printed.add, (what) => (at = what));
+  // Stopped (the line's time is up, or the user stopped it): what it printed until then, and what bpy was at
   if (r === undefined) {
+    if (at !== undefined) printed.add('stderr', `python3: stopped in ${at}\n`);
     await printed.writeTo(ctx);
     return 143;
   }
@@ -101,32 +105,33 @@ export async function runInPython(ctx: CommandContext, host: PythonHost, run: Py
 
 /**
  * What the Python worker tells the command over its port: started, loading packages, running, each write it makes,
- * then its result or why there is none
+ * what of bpy's it is at that may take long, then its result or why there is none
  */
-type FromPython = { started: true } | { packages: string[] } | { running: true } | { out: { stream: 'stdout' | 'stderr'; bytes: Uint8Array } } | { result: PyResult } | { failed: string };
+type FromPython = { started: true } | { packages: string[] } | { running: true } | { out: { stream: 'stdout' | 'stderr'; bytes: Uint8Array } } | { doing: string | undefined } | { result: PyResult } | { failed: string };
 
 function parseFromPython(v: unknown): FromPython | undefined {
   if (!isRecord(v)) return undefined;
-  const { started, packages, running, failed, out } = v;
+  const { started, packages, running, failed, out, doing } = v;
   if (started === true) return { started };
   if (isRecord(out)) return (out.stream === 'stdout' || out.stream === 'stderr') && out.bytes instanceof Uint8Array ? { out: { stream: out.stream, bytes: out.bytes } } : undefined;
   if (isStrings(packages)) return { packages };
   if (running === true) return { running };
   if (typeof failed === 'string') return { failed };
+  if ('doing' in v) return doing === undefined || typeof doing === 'string' ? { doing } : undefined;
   const result = parsePyResult(v.result);
   return result && { result };
 }
 
 /**
  * Run it in a Python worker the page starts: its result, why there is none (a line for stderr), or undefined when the
- * line is stopped first (signal); out is told each write it makes
+ * line is stopped first (signal); out is told each write it makes, at what of bpy's it is at
  */
-async function inWorker(host: PythonHost, run: PyRun, signal: AbortSignal, out: (stream: 'stdout' | 'stderr', b: Uint8Array) => void): Promise<PyResult | string | undefined> {
+async function inWorker(host: PythonHost, run: PyRun, signal: AbortSignal, out: (stream: 'stdout' | 'stderr', b: Uint8Array) => void, at: (what: string | undefined) => void): Promise<PyResult | string | undefined> {
   const ch = new MessageChannel();
   let worker: PythonWorker | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let held = true;
-  host.hold(true);
+  const left = host.hold();
   try {
     return await new Promise<PyResult | string | undefined>((resolve) => {
       let done = false;
@@ -147,20 +152,22 @@ async function inWorker(host: PythonHost, run: PyRun, signal: AbortSignal, out: 
         const d = parseFromPython(e.data);
         if (!d) return;
         if ('out' in d) out(d.out.stream, d.out.bytes);
+        else if ('doing' in d) at(d.doing);
         else if ('started' in d) clearTimeout(timer);
         else if ('packages' in d) limit(PACKAGES_MS, `Pyodide's packages (${d.packages.join(', ')}) did not load within ${PACKAGES_MS / 1000} s`);
         else if ('running' in d) {
           clearTimeout(timer);
-          host.hold((held = false));
+          held = false;
+          host.release();
         } else if ('result' in d) end(d.result);
         else end(d.failed);
       };
-      host.pyodide().then(
-        (files) => {
+      Promise.all([host.pyodide(), left]).then(
+        ([files, left]) => {
           if (done) return;
           worker = host.start(files, ch.port2);
           void worker.failed.then((why) => end(`python3: ${why}`));
-          ch.port1.postMessage({ run });
+          ch.port1.postMessage({ run: { ...run, left } });
         },
         (err: unknown) => end(`python3: Python did not start: ${err instanceof Error ? err.message : String(err)}`)
       );
@@ -169,6 +176,6 @@ async function inWorker(host: PythonHost, run: PyRun, signal: AbortSignal, out: 
     clearTimeout(timer);
     worker?.stop();
     ch.port1.close();
-    if (held) host.hold(false);
+    if (held) host.release();
   }
 }

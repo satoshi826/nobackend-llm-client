@@ -17,6 +17,7 @@ import { taskCommands } from './task-commands';
 import { rsvgCommand } from './rsvg-command';
 import { nodeCommand } from './node-command';
 import { pythonCommands, type PythonHost } from './python-command';
+import type { UntilNear } from './python-run';
 import { blenderCommand } from './blender-command';
 import { loadSqlite } from './sqlite-engine';
 import {
@@ -127,14 +128,15 @@ function codeCommands(languages: CodeLanguage[], code: CodeHost, page: PageLink 
   const nodeEnded = new Map<number, (r: NodeResult) => void>();
   const nodeOut = new Map<number, (stream: 'stdout' | 'stderr', text: string) => void>();
   const parsed = new Map<number, (r: Parsed[] | undefined) => void>();
+  const toldLeft: ((left: UntilNear | undefined) => void)[] = [];
   page?.onNews((m) => {
     if ('pythonEnded' in m) pythonEnded.get(m.pythonEnded)?.(m.why);
     else if ('nodeOut' in m) nodeOut.get(m.nodeOut)?.(m.stream, m.text);
     else if ('parsed' in m) parsed.get(m.parsed)?.(m.result);
+    else if ('left' in m) for (const f of toldLeft.splice(0)) f(m.left);
     else nodeEnded.get(m.nodeEnded)?.(m.result);
   });
   let started = 0;
-  let held = false;
   const python: PythonHost = {
     ...code,
     pyodide,
@@ -147,11 +149,13 @@ function codeCommands(languages: CodeLanguage[], code: CodeHost, page: PageLink 
         failed: new Promise((resolve) => pythonEnded.set(n, resolve))
       };
     },
-    hold(on) {
-      if (on === held) return;
-      held = on;
-      page?.post({ hold: on });
-    }
+    hold: () =>
+      new Promise((resolve) => {
+        if (!page) return resolve(undefined);
+        toldLeft.push(resolve);
+        page.post({ hold: true });
+      }),
+    release: () => page?.post({ hold: false })
   };
   const run = (job: NodeJob, out: (stream: 'stdout' | 'stderr', text: string) => void): Promise<NodeResult> => {
     if (!page) return Promise.resolve({ error: 'JavaScript cannot run here' });

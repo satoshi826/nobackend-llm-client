@@ -96,6 +96,7 @@ function codePage(): PageLink {
         queueMicrotask(() => news({ parsed: n, result: scripts.map(parseHere) }));
         return;
       }
+      if ('hold' in m && m.hold) return news({ left: { ms: 60_000, url: 'blob:near' } });
       if (!('pythonStart' in m)) return;
       const port = transfer?.[0];
       if (!(port instanceof MessagePort)) throw new Error('no port');

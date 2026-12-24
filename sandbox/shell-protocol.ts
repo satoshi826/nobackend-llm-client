@@ -3,6 +3,7 @@
 // content when a command reads it, and answers with what the line printed and what it changed.
 import { isOneOf, isRecord, isStringMap, isStrings, listOf, stringsOf } from '../src/lib/parse';
 import type { Errno, Gap, ShellLimits, ShellStat } from '../src/lib/shell/types';
+import { parseUntilNear, type UntilNear } from './python-run';
 
 export type { Gap };
 
@@ -448,7 +449,8 @@ export function parseParsed(v: unknown): Parsed[] | undefined {
  * Shell worker → sandbox page, while python3 runs: { pythonStart: { n, source, files }, port } gives the command a
  * Python worker (python-worker.ts, the script `source`) started with Pyodide's files and what the page's network
  * reaches (ahead, when one ran before), on the port the command talks to it over; { pythonStop: n } stops it;
- * { hold: boolean } stops the line's time while Python starts and loads packages, and starts it again. While node runs:
+ * { hold: boolean } stops the line's time while Python starts and loads packages, which { left } answers with how
+ * long until it is nearly up (UntilNear), and starts it again. While node runs:
  * { nodeStart: { n, job } } runs the job in a worker of its own (node.js's nodeScript, with the page's network).
  * Page → shell worker: { pythonEnded: n, why } when a Python worker failed by itself; { nodeOut: n, out: [stream,
  * text] } for each write a node run makes as it makes it; { nodeEnded: n, result } when a node run ended (NodeResult).
@@ -480,7 +482,7 @@ function parseRefetchAnswer(v: unknown): RefetchAnswer | undefined {
 }
 
 /** What the page tells the shell's worker of the workers it started for the job, and of the scripts it parsed */
-export type PageNews = { pythonEnded: number; why: string } | { nodeOut: number; stream: 'stdout' | 'stderr'; text: string } | { nodeEnded: number; result: NodeResult } | { parsed: number; result: Parsed[] | undefined };
+export type PageNews = { pythonEnded: number; why: string } | { nodeOut: number; stream: 'stdout' | 'stderr'; text: string } | { nodeEnded: number; result: NodeResult } | { parsed: number; result: Parsed[] | undefined } | { left: UntilNear };
 
 /**
  * Sandbox page → shell worker: the job and its port, then what became of the workers it started for it, and { stop }
@@ -490,7 +492,7 @@ export type ToShellWorker = { job: ShellJob; port: MessagePort } | PageNews | { 
 
 export function parseToShellWorker(v: unknown): ToShellWorker | undefined {
   if (!isRecord(v)) return undefined;
-  const { pythonEnded, why, nodeOut, out, nodeEnded, parsed, port } = v;
+  const { pythonEnded, why, nodeOut, out, nodeEnded, parsed, left, port } = v;
   if (v.stop === true) return { stop: true };
   if (typeof pythonEnded === 'number') return typeof why === 'string' ? { pythonEnded, why } : undefined;
   if (typeof nodeOut === 'number') {
@@ -500,6 +502,8 @@ export function parseToShellWorker(v: unknown): ToShellWorker | undefined {
   }
   if (typeof nodeEnded === 'number') return { nodeEnded, result: parseNodeResult(v.result) ?? { error: 'the sandbox sent an unexpected result' } };
   if (typeof parsed === 'number') return { parsed, result: parseParsed(v.result) };
+  const near = parseUntilNear(left);
+  if (near) return { left: near };
   if ('refetched' in v) {
     const refetched = parseRefetchAnswer(v.refetched);
     return refetched && { refetched };

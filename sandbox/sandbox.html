@@ -632,10 +632,13 @@ onmessage = async (e) => {
             }
             if (data && 'svg' in data) return void serveSvg(m.ports[0]);
             if (data && 'hold' in data) {
-              if (!!data.hold === held || done) return;
-              held = !!data.hold;
-              if (held) time.hold();
-              else time.release();
+              if (done) return;
+              if (!!data.hold !== held) {
+                held = !!data.hold;
+                if (held) time.hold();
+                else time.release();
+              }
+              if (held) worker.postMessage({ left: time.untilNear() });
               return;
             }
             finish(stopping ? { ...m.data, stopped: stopping } : m.data);
@@ -650,11 +653,16 @@ onmessage = async (e) => {
         // Python starts), nor the time the browser has the app suspended (a phone's screen is off), when no tick comes
         // (onLater is told how long). The ticks come from a worker: a hidden tab's own timers come as little as once a minute
         const TICK_MS = 500;
+        // Shortly before the end python3 interrupts its script, to say where it was and give back its files. A worker busy
+        // in a script gets no message, and its own clock does not know what counts here: untilNear gives it how long
+        // that is from now at the earliest, and an empty script's URL, which loads (importScripts) until then and no longer
+        const NEAR_MS = 2000;
         function deadline(ms, onEnd, onLater) {
           const url = URL.createObjectURL(new Blob([`setInterval(() => postMessage(0), ${TICK_MS})`], { type: 'text/javascript' }));
           const ticker = new Worker(url);
           let left = ms;
           let held = 0;
+          const near = [];
           let last = performance.now();
           ticker.onmessage = () => {
             const now = performance.now();
@@ -662,14 +670,21 @@ onmessage = async (e) => {
             if (now - last > counts) onLater(now - last - counts);
             last = now;
             left -= counts;
+            for (const n of near) if (left <= n.left) URL.revokeObjectURL(n.url);
             if (left <= 0) onEnd();
           };
           return {
             hold: () => void held++,
             release: () => void held--,
             clear() {
+              for (const n of near.splice(0)) URL.revokeObjectURL(n.url);
               ticker.terminate();
               URL.revokeObjectURL(url);
+            },
+            untilNear() {
+              const n = { left: Math.min(NEAR_MS, left / 2), url: URL.createObjectURL(new Blob([], { type: 'text/javascript' })) };
+              near.push(n);
+              return { ms: left - n.left, url: n.url };
             }
           };
         }

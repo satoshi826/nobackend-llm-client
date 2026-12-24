@@ -103,7 +103,7 @@ _decode = json.scanner.c_make_scanner(json.JSONDecoder(object_hook=_object))
 
 
 # What the core is asked without a change in it, and what of a collection
-_READS = {"get", "context", "coll_has", "take_messages"}
+_READS = {"get", "context", "coll_has", "take_messages", "bvh_new", "bvh_drop"}
 _READS_OF = {"len", "all", "item", "get", "keys", "find", "contains", "active", "foreach_get"}
 
 

@@ -1,13 +1,14 @@
 // The triangles of a mesh in a tree of boxes, to find the one nearest a point or first hit by a ray. What runs for
 // every triangle looked at uses `?? 0` and not at(), which reads every kind of array and so is slow here
-import { at, cross, dot, normalize, sub, type Vec3 } from './math';
+import { add, at, cross, dot, normalize, scale, sub, type Vec3 } from './math';
 import type { MeshData } from './mesh';
 import { triangulate } from './polyfill';
 
-/** A point on a triangle: which triangle, and how much of it is each corner's */
+/** A point on a triangle: which triangle, how much of it is each corner's, and how far it is */
 export interface Spot {
   tri: number;
   parts: Vec3;
+  far: number;
 }
 
 export class TriTree {
@@ -86,8 +87,8 @@ export class TriTree {
   }
 
   /** Runs over the triangles in the boxes nearer than what is found: far says how far a box is, take a triangle's distance */
-  private search(far: (box: number) => number, take: (tri: number) => number): void {
-    let best = Infinity;
+  private search(far: (box: number) => number, take: (tri: number) => number, reach = Infinity): void {
+    let best = reach;
     const visit = (box: number, from: number, to: number): void => {
       if (to - from <= LEAF) {
         for (let i = from; i < to; i++) best = Math.min(best, take(this.order[i] ?? 0));
@@ -104,10 +105,9 @@ export class TriTree {
     if (this.order.length) visit(0, 0, this.order.length);
   }
 
-  /** The nearest point of the triangles; of some as near, on the first */
-  nearest(p: Vec3): Spot {
-    let found: Spot = { tri: -1, parts: [0, 0, 0] };
-    let least = Infinity;
+  /** The nearest point of the triangles, up to so far; of some as near, on the first. The triangle is -1 when there is none */
+  nearest(p: Vec3, reach = Infinity): Spot {
+    let found: Spot = { tri: -1, parts: [0, 0, 0], far: reach };
     this.search(
       (box) => {
         let d = 0;
@@ -120,15 +120,20 @@ export class TriTree {
       },
       (tri) => {
         const { parts, far } = this.nearestOn(tri, p);
-        const tie = Math.abs(far - least) <= TIE;
-        if (tie ? tri < found.tri : far < least) found = { tri, parts };
-        least = Math.min(least, far);
+        const tie = Math.abs(far - found.far) <= TIE;
+        if (tie ? tri < found.tri : far < found.far) found = { tri, parts, far: Math.min(far, found.far) };
         return far;
-      }
+      },
+      reach
     );
     return found;
   }
 
+  /** Where a point on a triangle is */
+  point(tri: number, parts: Vec3): Vec3 {
+    const [a, b, c] = this.corners(tri);
+    return add(add(scale(a, parts[0]), scale(b, parts[1])), scale(c, parts[2]));
+  }
   private corners(tri: number): [Vec3, Vec3, Vec3] {
     const { co } = this;
     const c = (i: number): Vec3 => [co[tri * 9 + i] ?? 0, co[tri * 9 + i + 1] ?? 0, co[tri * 9 + i + 2] ?? 0];

@@ -1634,6 +1634,21 @@ result += [[x for x in after if not x[0].startswith("New")] == before, json.load
     expect(r).toEqual([true, true, true, true]);
   });
 
+  test('a tree of a mesh is as the mesh was when it was made, and answers for thousands of points', () => {
+    const r = run(`import bpy
+from mathutils.bvhtree import BVHTree
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_uv_sphere_add(segments=96, ring_count=48)
+me = bpy.context.object.data
+tree = BVHTree.FromObject(bpy.context.object, bpy.context.evaluated_depsgraph_get())
+for v in me.vertices:
+    v.co = tree.find_nearest(v.co * 2)[0] * 3
+far = [round(v.co.length, 4) for v in me.vertices]
+at, normal, face, distance = tree.ray_cast((0.1, 0.05, 5), (0, 0, -1))
+result = [min(far), max(far), round(distance, 2), normal.z > 0.99, face >= 0, tree.find_nearest((0, 0, 3), 1), BVHTree.FromPolygons([], []).ray_cast((0, 0, 0), (0, 0, 1))]`);
+    expect(r).toEqual([3, 3, 4.01, true, true, [null, null, null, null], [null, null, null, null]]);
+  });
+
   test('the clips of a glTF are opened, saved and written again, each with what it moves', () => {
     const r = run(`${RIG}
 key()

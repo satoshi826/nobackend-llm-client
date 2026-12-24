@@ -4,6 +4,7 @@ import { animationStructs } from './animation';
 import { armatureStructs } from './armature';
 import { attributeStructs } from './attribute';
 import { bmeshStructs } from './bmesh';
+import { bvhStructs } from './bvhtree';
 import { curveStructs } from './curve';
 import { materialStructs } from './material';
 import { meshStructs } from './mesh';
@@ -22,5 +23,6 @@ export const STRUCTS: Record<string, Struct<unknown> | undefined> = {
   ...materialStructs,
   ...animationStructs,
   ...bmeshStructs,
+  ...bvhStructs,
   ...Object.fromEntries([...MODIFIERS.keys()].map((type) => [modifierClass(type), { props: modifierProps(type) }]))
 };

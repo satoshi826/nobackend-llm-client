@@ -1,4 +1,4 @@
-import { FEATURE_CAUSTICS, FEATURE_SIDES } from '../../prepare.ts';
+import { FEATURE_CAUSTICS, FEATURE_SIDES, FEATURE_WITHIN } from '../../prepare.ts';
 import { declared, EYE_GROUP } from './bindings.ts';
 import { CACHE_KERNEL } from './cache.ts';
 import { BLOCK, GROUP, MAX_GROUPS, RENDER, has, renders } from './storage.ts';
@@ -112,7 +112,17 @@ fn trace(@builtin(global_invocation_id) id: vec3u) {
   let key = pixelKey(params.seed, params.frame, pixel);
   if (path.status == 0u) {
     let ray = cameraRay(pixel, key, index);
-    path = Path(ray.origin, 0u, ray.direction, -1.0, vec3f(1.0), NONE, vec3f(0.0), NONE);
+    var instance = NONE;
+    if (${has(FEATURE_WITHIN)}) {
+      // Within no solid, but where the camera may be in one (params.submerged): then the one a ray upwards finds
+      var solid = 0u;
+      if (params.submerged != 0u) {
+        rayKey = hash32(key ^ 0x77697468u) & 0xfffffffcu;
+        solid = solidAround(ray.origin);
+      }
+      instance = leavingWithin(NONE, solid);
+    }
+    path = Path(ray.origin, 0u, ray.direction, -1.0, vec3f(1.0), instance, vec3f(0.0), NONE);
     state.paths[slot] = path;
   }
   cutoffs = 0u;

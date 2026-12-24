@@ -5,10 +5,11 @@
 import { isDomain, isType } from './attributes';
 import { UvLayer } from './columns';
 import { arr, fingerprint, numOr, obj, readGltf, type GltfFile, type Json } from './gltfread';
-import { TO_GLTF } from './gltf-skin';
+import { TO_GLTF, toBlender } from './gltf-skin';
 import { Materials } from './import-material';
 import { importMesh } from './import-mesh';
-import { importGltf, nodeMatrix, toBlender, UNCORRECT, WHOLE } from './importer';
+import { nodeMatrix } from './gltf-node';
+import { importGltf, UNCORRECT, WHOLE } from './importer';
 import { parentOf as parentBone, poseOf, restMatrix } from './bones';
 import { f32v, invert, mul, type Mat4 } from './math';
 import { MeshData } from './mesh';

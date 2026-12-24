@@ -51,7 +51,6 @@ const INSTEAD: Record<string, string | undefined> = {
   'AnimData.drivers': 'Work out the values in the script and key them.',
   driver_add: 'Work out the values in the script and key them.',
   'PoseBone.constraints': "Work the pose out in the script and key it: bone.rotation_euler, then bone.keyframe_insert('rotation_euler', frame=…).",
-  'PoseBone.custom_shape': "Leave it out: it only shows in Blender's window.",
   'PoseBone.color': "Leave it out: it only shows in Blender's window.",
   'Bone.color': "Leave it out: it only shows in Blender's window.",
   'EditBone.color': "Leave it out: it only shows in Blender's window.",

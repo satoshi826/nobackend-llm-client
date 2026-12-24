@@ -1585,6 +1585,55 @@ result.append([o.data.materials[0].name for o in bpy.data.objects])
     expect(r).toEqual([false, wood([1, 0.5, 0.25, 1]), wood([0, 1, 0, 1]), wood([0, 1, 0, 1]), ['Wood', 'Wood']]);
   });
 
+  test('the rig of an imported glTF moves its mesh as before, comes back with the main file, and one that another tool adds is imported', () => {
+    const r = run(`${RIG}
+def state():
+    bpy.context.view_layer.update()
+    deps = bpy.context.evaluated_depsgraph_get()
+    out = []
+    for o in sorted(bpy.data.objects, key=lambda o: o.name):
+        if o.type == "ARMATURE":
+            out.append([o.name, [[b.name, b.parent.name if b.parent else None, *(round(x, 3) + 0.0 for x in b.tail)] for b in o.pose.bones]])
+        elif o.type == "MESH":
+            me = o.evaluated_get(deps).to_mesh()
+            out.append([o.name, o.parent.name, [g.name for g in o.vertex_groups], sorted({tuple(round(x, 2) + 0.0 for x in o.matrix_world @ v.co) for v in me.vertices})])
+    return out
+rig.pose.bones["Up"].rotation_mode = "XYZ"
+rig.pose.bones["Up"].rotation_euler = (0, 0, 0.5)
+before = state()
+bpy.ops.export_scene.gltf(filepath="/tmp/rig.gltf", export_format="GLTF_EMBEDDED", export_rest_position_armature=False)
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.import_scene.gltf(filepath="/tmp/rig.gltf")
+result = [state() == before]
+bpy.ops.wm.save_as_mainfile(filepath="/tmp/rig_scene.gltf")
+bpy.ops.wm.open_mainfile(filepath="/tmp/rig_scene.gltf")
+result.append(state() == before)
+g, more = json.load(open("/tmp/rig_scene.gltf")), json.load(open("/tmp/rig.gltf"))
+first = {k: len(g[k]) for k in ("nodes", "meshes", "accessors", "bufferViews", "buffers")}
+for n in more["nodes"]:
+    n["name"] = "New" + n["name"]
+    n.update({"children": [c + first["nodes"] for c in n["children"]]} if "children" in n else {}, **({"mesh": n["mesh"] + first["meshes"], "skin": 1} if "mesh" in n else {}))
+for m in more["meshes"]:
+    m["name"] = "New" + m["name"]
+    for p in m["primitives"]:
+        p.pop("material", None)
+        p.update(indices=p["indices"] + first["accessors"], attributes={k: a + first["accessors"] for k, a in p["attributes"].items()})
+for s in more["skins"]:
+    s.update(name="NewSkin", joints=[j + first["nodes"] for j in s["joints"]], inverseBindMatrices=s["inverseBindMatrices"] + first["accessors"])
+for a in more["accessors"]:
+    a["bufferView"] += first["bufferViews"]
+for v in more["bufferViews"]:
+    v["buffer"] += first["buffers"]
+g["scenes"][0]["nodes"] += [i + first["nodes"] for i in more["scenes"][0]["nodes"]]
+for k in (*first, "skins"):
+    g[k] += more[k]
+json.dump(g, open("/tmp/rig_scene.gltf", "w"))
+bpy.ops.wm.open_mainfile(filepath="/tmp/rig_scene.gltf")
+after = state()
+result += [[x for x in after if not x[0].startswith("New")] == before, json.loads(json.dumps([x for x in after if x[0].startswith("New")]).replace("New", "")) == json.loads(json.dumps(before))]`);
+    expect(r).toEqual([true, true, true, true]);
+  });
+
   test('a bone another tool moved in the plain glTF is posed there', () => {
     const r = run(`${RIG}
 bpy.ops.wm.save_as_mainfile(filepath="/tmp/bones.gltf")

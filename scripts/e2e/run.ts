@@ -38,6 +38,7 @@ import { checkSizes } from '../sizes.ts';
 import { check, describe, failing, parseReport, report, type Finding } from './a11y.ts';
 import { areasOf, changedSince, COVERS, coversFile, flowsFor, parseCovers, readFlows, shardOf, type Engine, type MadeOf } from './covers.ts';
 import { checkFocus } from './focus.ts';
+import { within } from './flows/helpers.ts';
 import { FLOWS, type Flow } from './flows/index.ts';
 
 const ROOT = resolve(import.meta.dirname, '../..');
@@ -45,6 +46,8 @@ const TMP = join(ROOT, 'tmp/e2e');
 
 /** The longest any mock wait lasts (scripts/mock/http.mjs): the flows wait for what they check, not for the pace */
 const MOCK_MAX_WAIT_MS = '2';
+/** The longest a flow may take, over twice what the longest does on CI: one that waits for ever fails by its name, and the others go on */
+const FLOW_MAX_MS = 10 * 60_000;
 
 function args() {
   const a = process.argv.slice(2);
@@ -443,7 +446,7 @@ async function main() {
       // Printed at once when the flow ends, not mixed with the lines of the flows running beside it
       const lines: string[] = [];
       try {
-        await flow.run({ page, url, mock, newContext: open, tmp, deploy, a11y, focus, shot });
+        await within(FLOW_MAX_MS, 'the flow to end', flow.run({ page, url, mock, newContext: open, tmp, deploy, a11y, focus, shot }));
         // Off any tooltip
         await page.mouse.move(0, 0);
         await page.screenshot({ path: join(screens, `${flow.name}.png`), animations: 'disabled' });
@@ -462,8 +465,9 @@ async function main() {
         }
         return false;
       } finally {
-        for (const c of contexts) await c.close();
         console.error(lines.join('\n'));
+        // A page that hangs may keep its browser from closing: it is left, and ends with the run
+        for (const c of contexts) await within(30_000, 'a browser to close', c.close()).catch((e: unknown) => console.error(`  ${flow.name}: ${messageOf(e)}`));
       }
     };
     /** Runs the flows, as many at once as workers; the names of those that failed */
@@ -513,4 +517,8 @@ async function main() {
 }
 
 if (o.report) reportParts(resolve(o.report));
-else await main();
+else {
+  await main();
+  // A browser that did not close would keep the run from ending; with none, it has ended before this
+  setTimeout(() => process.exit(), 1000).unref();
+}

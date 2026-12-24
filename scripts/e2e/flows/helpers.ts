@@ -59,11 +59,22 @@ export const moved = (page: Page) =>
     await Promise.all(moving.map((a) => a.finished.catch(() => {})));
   });
 
+/** What a promise gives, or a failure that names it when it is not there within ms: Playwright puts no limit on what a page evaluates */
+export async function within<T>(ms: number, what: string, v: Promise<T> | T): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, fail) => (timer = setTimeout(() => fail(new Error(`Timed out waiting for ${what}`)), ms)));
+  try {
+    return await Promise.race([v, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Waits until check() returns a truthy value; fails with what it waited for */
 export async function until<T>(what: string, check: () => Promise<T> | T, timeout = 10_000): Promise<NonNullable<T>> {
   const end = Date.now() + timeout;
   for (;;) {
-    const v = await check();
+    const v = await within(Math.max(end - Date.now(), 1000), what, check());
     if (v) return v;
     if (Date.now() > end) throw new Error(`Timed out waiting for ${what}`);
     await new Promise((r) => setTimeout(r, 25));

@@ -681,6 +681,16 @@ What draws them (`RenderOptions.caustics`; `false` leaves everything to the path
   walk the same boxes and triangles ("Where the time goes"). A path's place in its cell moves round by round along
   a sequence that fills the cell evenly; the lamp, the point on it and everything after the first link come from
   the sequence all the paths of all rounds share.
+- **Which link a path is aimed at**: among the balls around the links, by the solid angle each fills from the lamp
+  times its share. The shares come from what the picture got through each ball in the samples so far (both kernels
+  count it, one path in 8; set after samples 1, 2, 4, 8, 16 and 32; a quarter stays dealt by solid angle alone).
+  Without them a large mirror beside a small glass ball took nearly all the paths: the grain of the ball's caustic
+  at 256 samples was 0.278, with them 0.0330 (0.0354 with no mirror in the scene); the picture's mean is the same.
+  A scene whose links are in one ball keeps its bits. The shares are used only where the counts promise half the
+  noise or less (`AIM_WORTH`): aimed anew the paths meet more links and a sample takes up to 24% more time. At equal
+  time (three rounds, error against 8192 samples): the ball beside the mirror 0.04 times the error; `caustic_small`,
+  where the counts promise 1.3 times less noise, 1.11 to 1.15 times the error with the shares always used, so there
+  they are not; `caustic_sun` 1.01.
 - **The lamps it covers**: lights without a size (point, spot, the sun), emitting surfaces that fill no more than
   0.25 sr from the middle of the links, and the sky's picture where it has a texel 100× its mean. Larger lamps and
   an even sky are left to the paths from the eye.

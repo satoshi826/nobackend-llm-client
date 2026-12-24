@@ -101,6 +101,11 @@ export const FEATURE_CAUSTIC_LAMPS = 131072;
 export const FEATURE_WITHIN = 262144;
 /** A material that emits is not there everywhere (an alpha cutoff, or partly there) */
 export const FEATURE_LIGHT_HOLES = 524288;
+/**
+ * The links are in more than one ball (FEATURE_CAUSTICS): the light's kernel aims at each by what its paths brought
+ * the picture (gpu/aims.ts). Not among ALL_FEATURES, as FEATURE_CAUSTICS.
+ */
+export const FEATURE_AIMS = 8388608;
 /** A texture is read with the second set of uvs */
 export const FEATURE_UV2 = 1048576;
 /** A mesh has colours at its vertices */
@@ -174,7 +179,7 @@ function sceneFeatures(scene: Scene, instances: Placed[], links: Links): number 
   if (instances.some((instance) => instance.mesh.colored)) features |= FEATURE_COLORS;
   if (textures.some((texture) => texture.set === 1)) features |= FEATURE_UV2;
   // The links, where the light's kernel covers a lamp (findLinks)
-  if (links.balls.length > 0) features |= FEATURE_CAUSTICS | (links.lamps ? FEATURE_CAUSTIC_LAMPS : 0);
+  if (links.balls.length > 0) features |= FEATURE_CAUSTICS | (links.lamps ? FEATURE_CAUSTIC_LAMPS : 0) | (links.balls.length > 1 ? FEATURE_AIMS : 0);
   return features;
 }
 

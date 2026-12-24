@@ -8,6 +8,7 @@ import { Tracer } from './cpu/trace.ts';
 import { EMITTER, LIGHT_WORDS, MATERIAL, MATERIAL_WORDS, PUNCTUAL, TRIANGLE_WORDS } from './layout.ts';
 import { chooseLight, halfMean, judgedAt, judgedLight, judgedRows, LIGHT_CHOSEN_AT, LIGHT_HALF } from './gpu/light.ts';
 import { EYE_GROUP, layoutEntries, LIGHT_GROUP, SCENE_GROUP } from './gpu/wgsl/bindings.ts';
+import { aimShares } from './gpu/aims.ts';
 import { ballsAround, CAUSTIC_BALLS, FEATURE_AREA, FEATURE_CAUSTIC_LAMPS, FEATURE_CAUSTICS, FEATURE_COAT, FEATURE_PANES, FEATURE_PUNCTUAL, FEATURE_SIDES, FEATURE_TINT, prepareScene, readTables, SKY_LAMP_PEAK } from './prepare.ts';
 import { punctualAt, spotShare } from './punctual.ts';
 import { hash32, independent as random, pixelKey, sobol } from './rng.ts';
@@ -791,6 +792,35 @@ describe('caustics', () => {
     for (let c = 0; c < many.length; c += 3) {
       expect(balls.some(([cx, cy, cz, r]) => Math.hypot((many[c] ?? 0) - cx, (many[c + 1] ?? 0) - cy, (many[c + 2] ?? 0) - cz) <= r)).toBe(true);
     }
+  });
+});
+
+describe("where the light's kernel aims among the links' balls", () => {
+  const counted = (brought: number[], fell: number[]): Uint32Array => {
+    const words = new Uint32Array(2 * CAUSTIC_BALLS);
+    words.set(brought);
+    words.set(fell, CAUSTIC_BALLS);
+    return words;
+  };
+
+  it('aims at each ball by its own share until something is counted', () => {
+    expect([...aimShares(counted([], []))]).toEqual(Array.from({ length: CAUSTIC_BALLS }, () => 1));
+    expect([...aimShares(counted([], [900, 100]))]).toEqual(Array.from({ length: CAUSTIC_BALLS }, () => 1));
+  });
+
+  it('gives a ball the paths of the light it brought, and keeps a quarter as at the start', () => {
+    // A large ball that takes 99 paths in 100 and brings nothing, and a small one that brings all
+    const shares = aimShares(counted([0, 5000], [9900, 100]));
+    const paths = [9900 * (shares[0] ?? 0), 100 * (shares[1] ?? 0)];
+    expect(shares[0]).toBeCloseTo(0.25, 6);
+    expect((paths[1] ?? 0) / ((paths[0] ?? 0) + (paths[1] ?? 0))).toBeCloseTo(0.75 + 0.25 * 0.01, 6);
+    // A ball none of the first round's paths fell to keeps a share
+    expect(aimShares(counted([10, 0, 0], [10, 90, 0]))[2]).toBeCloseTo(0.25, 6);
+  });
+
+  it('aims as at the start where aiming anew promises less than half the noise', () => {
+    // caustic_small's counts: the glass ball brings 1.8 times the ring's light with half its paths
+    expect([...aimShares(counted([286136, 165815], [161646, 299154]))]).toEqual(Array.from({ length: CAUSTIC_BALLS }, () => 1));
   });
 });
 

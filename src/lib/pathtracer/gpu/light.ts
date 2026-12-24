@@ -1,11 +1,13 @@
 // The light's kernel (RenderOptions.caustics) in the renderer: how many paths leave the lamps, the stretches its
 // rounds go in, the radius its photons are gathered in, its buffers in a render (LightWork), how its sums join the
 // image, and how a render chooses whether it stays. The shader's part is wgsl/light.ts and wgsl/photons.ts.
-import { luminance, type PreparedScene } from '../prepare.ts';
+import { CAUSTIC_BALLS, FEATURE_AIMS, luminance, type PreparedScene } from '../prepare.ts';
 import { cameraBasis, type Camera, type RenderOptions } from '../scene.ts';
 import { at } from '../vec.ts';
+import { AIM_LEARNED, aimShares, aimsRead } from './aims.ts';
 import { COPY_DST, readBuffer, readRows, storageBuffer, UNIFORM } from './buffers.ts';
 import type { Built, Kernels } from './kernels.ts';
+import type { Pool } from './pool.ts';
 import { SPLAT_UNIT, SUM, SUM_WORDS } from './wgsl/light.ts';
 import { GATHER_PHOTONS, GATHER_SLOTS, PHOTON_WORDS, SLOT_WORDS } from './wgsl/photons.ts';
 import { PARAMS } from './wgsl/storage.ts';
@@ -192,6 +194,8 @@ export interface LightSaved {
   sums: Uint32Array;
   rounds: number;
   photons: Uint8Array;
+  /** How many times its share each of the links' balls is aimed at (aims.ts) */
+  shares: Float32Array;
 }
 
 /**
@@ -213,8 +217,11 @@ export class LightWork {
   private readonly paths: number;
   private readonly stretch: number;
   private readonly start: number;
+  /** Whether the links are in several balls (FEATURE_AIMS), and how many times its share each is aimed at */
+  private readonly aims: boolean;
+  private shares: Float32Array;
 
-  private constructor(kernels: Kernels, pipeline: GPUComputePipeline, buffers: { sums: GPUBuffer; aim: GPUBuffer; photons: GPUBuffer }, numbers: { pixels: number; paths: number; stretch: number; start: number; rounds: number }) {
+  private constructor(kernels: Kernels, pipeline: GPUComputePipeline, buffers: { sums: GPUBuffer; aim: GPUBuffer; photons: GPUBuffer }, numbers: { pixels: number; paths: number; stretch: number; start: number; rounds: number; aims: boolean; shares: Float32Array }) {
     this.kernels = kernels;
     this.pipeline = pipeline;
     this.sums = buffers.sums;
@@ -226,6 +233,8 @@ export class LightWork {
     this.stretch = numbers.stretch;
     this.start = numbers.start;
     this.rounds = numbers.rounds;
+    this.aims = numbers.aims;
+    this.shares = numbers.shares;
   }
 
   /** For a new render: its buffers, empty or as the checkpoint has them. `start`: the radius of its first stretch */
@@ -239,17 +248,18 @@ export class LightWork {
     const photons = storageBuffer(device, 'the photons', photonBytes(stretch, paths), from?.photons);
     const aim = device.createBuffer({ size: 16, usage: UNIFORM | COPY_DST });
     device.queue.writeBuffer(aim, 0, new Uint32Array([paths, 0, 0, 0]));
-    return new LightWork(kernels, await pipeline, { sums, aim, photons }, { pixels, paths, stretch, start, rounds: from?.rounds ?? 0 });
+    return new LightWork(kernels, await pipeline, { sums, aim, photons }, { pixels, paths, stretch, start, rounds: from?.rounds ?? 0, aims: (built.features & FEATURE_AIMS) !== 0, shares: from?.shares ?? aimShares(new Uint32Array(2 * CAUSTIC_BALLS)) });
   }
 
   /**
    * Before a step's passes: a stretch of the kernel's rounds goes before the samples with their numbers, which
    * gather its photons. Where every pixel has the samples of the rounds done (`fresh`), the next stretch is done: its
    * paths join the surfaces they light to the eye, and leave their photons (a step that was stopped is of the last
-   * stretch). What the step's samples gather by goes into the uniform block. `scene`: what every kernel is bound to
-   * (group 0); `slice`: the paths of a dispatch. The dispatches it took.
+   * stretch). What the step's samples gather by goes into the uniform block, and how the stretch is aimed: both
+   * kernels weigh by it, so it changes only before a stretch, by what the pool has counted until then. `slice`: the
+   * paths of a dispatch. The dispatches it took.
    */
-  async before(fresh: boolean, scene: GPUBindGroup, block: ArrayBuffer, slice: number): Promise<number> {
+  async before(fresh: boolean, pool: Pool, block: ArrayBuffer, slice: number): Promise<number> {
     const { device } = this.kernels;
     const first = fresh ? this.rounds : this.rounds - this.stretch;
     const { radius, span, scale } = gathering({ start: this.start, stretch: this.stretch, paths: this.paths }, first);
@@ -258,13 +268,16 @@ export class LightWork {
     floats[PARAMS.radius] = radius;
     words[PARAMS.span] = span;
     floats[PARAMS.gatherScale] = scale;
+    if (fresh && this.aims && aimsRead(first, this.stretch)) this.shares = aimShares(await pool.aims());
+    floats.set(this.shares, PARAMS.shares);
+    words[PARAMS.learns] = this.aims && first < AIM_LEARNED ? 1 : 0;
     if (!fresh) return 0;
     // The grid is emptied; the photons' own words are written over
     const clear = device.createCommandEncoder();
     clear.clearBuffer(this.photons, 0, GRID_BYTES);
     device.queue.submit([clear.finish()]);
     words[PARAMS.firstRound] = first;
-    const dispatches = await this.kernels.inSlices(this.pipeline, [scene, this.bindings], block, this.stretch * this.paths, slice);
+    const dispatches = await this.kernels.inSlices(this.pipeline, [pool.bindings, this.bindings], block, this.stretch * this.paths, slice);
     this.rounds = first + this.stretch;
     return dispatches;
   }
@@ -286,7 +299,7 @@ export class LightWork {
 
   async save(): Promise<LightSaved> {
     const { device } = this.kernels;
-    return { sums: new Uint32Array(await readBuffer(device, this.sums)), rounds: this.rounds, photons: new Uint8Array(await readBuffer(device, this.photons)) };
+    return { sums: new Uint32Array(await readBuffer(device, this.sums)), rounds: this.rounds, photons: new Uint8Array(await readBuffer(device, this.photons)), shares: this.shares };
   }
 
   release(): void {

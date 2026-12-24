@@ -224,8 +224,13 @@ function carriedPlugin(base: string, minify: boolean): Plugin {
   const PARTS = 'virtual:carried-parts';
   let own: Promise<OwnFiles> | undefined;
   const ownOnce = () => (own ??= ownFiles(minify));
+  // Bundled again after a change to what they are made of
   return {
     name: 'carried',
+    async watchChange(id) {
+      const files = await own?.catch(() => undefined);
+      if (!files || [...files.files.values()].some((f) => f.madeOf.includes(id))) own = undefined;
+    },
     resolveId: (id) => (id === ID || id === PARTS ? `\0${id}` : undefined),
     async load(id) {
       if (id !== `\0${ID}` && id !== `\0${PARTS}`) return;

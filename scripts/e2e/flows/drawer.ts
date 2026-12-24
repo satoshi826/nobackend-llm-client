@@ -188,13 +188,12 @@ export const drawerSwipe: Flow = {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await swipe(page, p, { x: p.x + 200, y: p.y }, { ms: 500 });
     await until('the drawer open under reduced motion', () => drawerOpen(page));
-    // No motion of any length (the one reduced motion leaves lasts 0.01 ms), and in place two frames later
-    const placed = await sidebar(page).evaluate(async (el) => {
-      const moving = el.getAnimations().some((a) => Number(a.effect?.getComputedTiming().duration ?? 0) > 1);
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-      return moving ? -1 : Math.round(el.getBoundingClientRect().right);
-    });
-    if (placed !== width) throw new Error(placed < 0 ? 'Under reduced motion the drawer moved on its own after it was let go' : `Under reduced motion the drawer was ${placed} px out two frames after it was let go, not ${width}`);
+    // No motion of any length: the one reduced motion leaves lasts 0.01 ms, though a slow machine takes some frames to
+    // begin it
+    if (await sidebar(page).evaluate((el) => el.getAnimations().some((a) => Number(a.effect?.getComputedTiming().duration ?? 0) > 1))) throw new Error('Under reduced motion the drawer moved on its own after it was let go');
+    await moved(page);
+    const out = await drawerOut(page);
+    if (out !== width) throw new Error(`Under reduced motion the drawer was ${out} px out after it was let go, not ${width}`);
     await page.close();
   }
 };

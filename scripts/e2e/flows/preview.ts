@@ -4,7 +4,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Locator, Page } from 'playwright';
 import { back } from './back.ts';
-import { addVenice, entryName, type Flow, found, openFilesTab, previewLayer, samplePdf, send, settled, until } from './helpers.ts';
+import { addVenice, entryName, type Flow, found, moved, openFilesTab, previewLayer, samplePdf, send, settled, until } from './helpers.ts';
 
 const MD = '# Trip notes\n\nA plan for the **weekend**.\n\n- Train at 9:00\n- Museum\n- Dinner by the river\n';
 const HTML = '<!doctype html><html><head><title>Hello</title></head><body style="font-family:sans-serif"><h1>Hello page</h1><p>A page in the sandbox.</p></body></html>';
@@ -66,7 +66,7 @@ export const filePreview: Flow = {
     await layer.getByRole('heading', { name: 'Trip notes' }).waitFor();
     if ((await switcher.getByRole('tab', { selected: true }).textContent())?.trim() !== 'View') throw new Error('Markdown does not open in its view');
     // Measured once the preview has risen into place
-    await layer.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
+    await moved(page);
     const stripAt = found(await switcher.boundingBox(), "View/Code switch's box");
     await a11y('markdown in the preview');
     await shot('markdown-view');
@@ -173,7 +173,7 @@ export const filePreview: Flow = {
     await page.getByRole('button', { name: /^Other files/ }).click();
     await main.getByText('guide.pdf').click();
     await layer.getByRole('img', { name: 'Page 1' }).waitFor();
-    await layer.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
+    await moved(page);
     const pdfAt = found(await switcher.boundingBox(), "PDF switch's box");
     if (Math.abs(pdfAt.x - stripAt.x) > 1 || Math.abs(pdfAt.y - stripAt.y) > 1) throw new Error('The PDF switch is not where a text file has its');
     await page.waitForTimeout(500);

@@ -54,7 +54,7 @@ export const shortcuts: Flow = {
           addEventListener('e2e-launch', (e) => e instanceof CustomEvent && typeof e.detail === 'string' && consumer({ targetURL: e.detail }));
         }
       };
-      Object.defineProperty(window, 'launchQueue', { value: launchQueue });
+      Object.defineProperty(window, 'launchQueue', { value: launchQueue, configurable: true });
     });
     const launch = (hash: string) => page.evaluate((h) => dispatchEvent(new CustomEvent('e2e-launch', { detail: new URL(h, location.href).href })), hash);
     const filesShown = () => page.getByRole('main').getByRole('tablist', { name: 'Layout' }).waitFor();

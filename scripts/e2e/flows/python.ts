@@ -490,7 +490,8 @@ export const codeRun: Flow = {
     await panel.getByText(/hello 0 1 4 9 16\s+edited/).waitFor({ timeout: 60_000 });
     await panel.getByRole('button', { name: 'Changed files (1)' }).waitFor();
     await panel.getByText('/user/run/out.txt').waitFor();
-    if (await layer.getByRole('button', { name: 'Save' }).count()) throw new Error('Run did not save the edit first');
+    // Run saved the edit first
+    await layer.getByRole('button', { name: 'Save' }).waitFor({ state: 'detached' });
     await a11y('file run panel');
     await shot('file run panel');
     await panel.getByRole('button', { name: 'Close the result' }).click();

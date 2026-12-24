@@ -293,6 +293,9 @@ export const modelPictures: Flow = {
   name: 'model-pictures',
   draws3d: true,
   label: "a wall painted with a picture, red above and blue below, that a .glb holds, a .gltf names beside itself and another has as a data: URI: the scene editor, preview_3d, render and the 3D view of the Files tab each draw it, right way up; an editor whose WebGL the browser takes away says so, and draws again",
+  // It makes 27 WebGL contexts in half a minute, each view and picture its own. WebKit counts one until its memory is
+  // collected (scene-editor/viewport/renderers.ts) and allows 16: on a busy machine it takes the oldest away, a closed view's
+  expected: ['There are too many active WebGL contexts on this page', 'WebGL: INVALID_OPERATION: loseContext: context already lost'],
   async run({ page, url, shot }) {
     await page.goto(url);
     await addVenice(page);

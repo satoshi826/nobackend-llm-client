@@ -101,9 +101,11 @@ const webkitNoise = (m: ConsoleMessage) => {
  * What WebKit logs, as an error, of a Blob's bytes being read (arrayBuffer, stream) when their page goes away: the app
  * copies a changed conversation as its page is hidden, and a reload cuts that off (what is not copied yet is, at the
  * next start). Bytes that cannot be read, a blob: URL that is gone and a fetch refused are each told in other words.
- * Playwright takes "Cannot load blob:http://…" apart at its first colon
+ * So is the look for a new release (version.json), which the next start makes again. Playwright takes what WebKit says,
+ * "Cannot load blob:http://…", apart at its first colon
  */
-const webkitCutRead = (e: Error) => e.name === 'Cannot load blob' && e.message.endsWith(' due to access control checks.');
+const webkitCutRead = (e: Error) =>
+  e.message.endsWith(' due to access control checks.') && (e.name === 'Cannot load blob' || (e.name === 'Fetch API cannot load http' && /^\/localhost:\d+\/version\.json /.test(e.message)));
 function markScreenshots(page: Page) {
   const s = { taking: 0, ended: 0 };
   shooting.set(page, s);

@@ -116,7 +116,6 @@ export function SandboxSettings() {
         <ToggleRow checked={s.codeRunButtons} onChange={(v) => saveSettings({ codeRunButtons: v })} label={t('settings.runButtons')} help={t('settings.runButtonsHelp')} />
         <ToggleRow checked={s.htmlFilePreview} onChange={(v) => saveSettings({ htmlFilePreview: v })} label={t('settings.htmlPreview')} help={t('settings.htmlPreviewHelp')} />
       </Group>
-      <KeptParts />
       <Group title={t('settings.network')} footer={sentences(t(`settings.network.${s.sandboxNetwork}Desc`), s.sandboxNetwork !== 'none' && t('settings.network.models'))}>
         <Row
           below={
@@ -134,6 +133,8 @@ export function SandboxSettings() {
       <Group title={t('settings.developer')}>
         <ToggleRow checked={s.pageApi} onChange={(v) => saveSettings({ pageApi: v })} label={t('settings.pageApi')} hint={t('settings.pageApiDesc')} help={t('settings.pageApiHelp')} />
       </Group>
+      {/* Last, as it comes a moment after the rest: above other groups it moved their controls as one was pressed */}
+      <KeptParts />
     </div>
   );
 }

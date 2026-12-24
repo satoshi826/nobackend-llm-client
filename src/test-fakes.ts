@@ -8,6 +8,21 @@ export function fake<T>(parts: Partial<T>): T {
   return parts as T;
 }
 
+/** localStorage as a browser has it, empty (Node has none) */
+export function fakeStorage(): Storage {
+  const m = new Map<string, string>();
+  return {
+    get length() {
+      return m.size;
+    },
+    key: (i) => [...m.keys()][i] ?? null,
+    getItem: (k) => m.get(k) ?? null,
+    setItem: (k, v) => void m.set(k, String(v)),
+    removeItem: (k) => void m.delete(k),
+    clear: () => m.clear()
+  };
+}
+
 // vitest's asymmetric matchers are typed any; typed unknown, they sit inside an expected value without it
 export const containing = (s: string): unknown => expect.stringContaining(s);
 export const matching = (re: RegExp): unknown => expect.stringMatching(re);

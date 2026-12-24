@@ -4,12 +4,12 @@
 // one; where the folder is a backup (state/folder-backup.ts), they wait for the next backup. Brought back from the
 // screen shown when the browser deleted the data while the app was open, the notice of a database found empty,
 // Settings → Privacy and data, and when the user picks a folder holding a copy for the files or for backups.
-import { messageOf, stringsOf } from '../lib/parse';
+import { messageOf } from '../lib/parse';
 import { signal } from '@preact/signals';
 import { onTableWrite } from '../lib/db/changes';
 import { folderChoice } from '../lib/db/files';
 import { groupOf, readCopy, readCopyInfo, removeCopy, restoreCopy, writeCopy } from '../lib/db/folder-copy';
-import { readStored, writeStored } from '../lib/db/mirror';
+import { writeStored } from '../lib/db/mirror';
 import { askLeave, folderLeaveForgotten } from '../lib/db/picked-folder';
 import { placeDatabase } from '../lib/db/place';
 import { databaseName, db } from '../lib/db/schema';
@@ -17,6 +17,7 @@ import { noteError } from '../lib/error-log';
 import { TranslatedError } from '../lib/i18n';
 import { registerDataLoader } from './lifecycle';
 import { tabState } from './tab';
+import { unwrittenNames } from './unwritten';
 import { t } from './messages';
 
 /** How the copy stands, for Settings: when it was last written, or that another browser writes it */
@@ -24,21 +25,13 @@ export type CopyState = { at: number } | 'other' | null;
 export const copyState = signal<CopyState>(null);
 
 const WAIT_MS = 2000;
-const PENDING = 'copyPending';
-const pending = new Set(stringsOf(readStored(PENDING)));
+/** The groups not written yet */
+const pending = unwrittenNames('copyPending');
 let all = false;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let writing: Promise<void> = Promise.resolve();
 let loaded = false;
 let stopped = false;
-
-function keepPending() {
-  try {
-    writeStored(PENDING, pending.size ? [...pending] : null);
-  } catch {
-    /* no localStorage: kept in memory only */
-  }
-}
 
 function later() {
   timer ??= setTimeout(() => void flush(), WAIT_MS);
@@ -50,15 +43,7 @@ export function watchFolderCopy() {
   onTableWrite((table, rows) => {
     if (stopped) return;
     if (rows === null) all = true;
-    else {
-      const before = pending.size;
-      for (const row of rows) {
-        const g = groupOf(table, row);
-        if (g) pending.add(g);
-      }
-      // Kept only when a group is added: a reply streaming into one message adds none
-      if (pending.size !== before) keepPending();
-    }
+    else pending.add(rows.flatMap((row) => groupOf(table, row) ?? []));
     later();
   });
   folderChoice.onAccess((a) => {
@@ -75,18 +60,14 @@ function flush(): Promise<void> {
   writing = writing.then(async () => {
     const root = folderChoice?.picked();
     if (stopped || !loaded || !root || folderChoice?.access() !== 'allowed' || tabState.peek() !== 'active') return;
-    const groups = [...pending];
+    const groups = pending.waiting();
     const whole = all;
     // Nothing to write, once the copy was found (or written whole) at start
     if (!whole && !groups.length && copyState.value) return;
-    pending.clear();
     all = false;
     try {
-      const r = await writeCopy(root, whole ? 'all' : groups);
-      copyState.value = r;
-      keepPending();
+      copyState.value = await pending.write(groups, () => writeCopy(root, whole ? 'all' : groups));
     } catch (e) {
-      for (const g of groups) pending.add(g);
       all ||= whole;
       noteError({ source: 'folder-copy', message: messageOf(e) });
     }
@@ -105,15 +86,12 @@ registerDataLoader(
 
 /** A backup writes the copy into its folder: the groups changed since the last one, or all of them (whole) */
 export async function backUpCopy(root: FileSystemDirectoryHandle, whole: boolean) {
-  const groups = [...pending];
+  const groups = pending.waiting();
   const wasAll = all;
-  pending.clear();
   all = false;
   try {
-    await writeCopy(root, whole || wasAll ? 'all' : groups, true);
-    keepPending();
+    await pending.write(groups, () => writeCopy(root, whole || wasAll ? 'all' : groups, true));
   } catch (e) {
-    for (const g of groups) pending.add(g);
     all ||= wasAll;
     throw e;
   }
@@ -136,7 +114,6 @@ export function stopFolderCopy() {
 export async function forgetFolderCopy() {
   stopFolderCopy();
   pending.clear();
-  keepPending();
   const root = folderChoice?.picked();
   if (root && folderChoice?.access() === 'allowed') await removeCopy(root).catch(() => {});
 }
@@ -169,7 +146,6 @@ export async function restoreFolderCopy(root: FileSystemDirectoryHandle, o: { he
   // were kept in leaves that folder set as their place, to be brought into the app (state/folder-backup.ts)
   await restoreCopy(root, copy, folderLeaveForgotten && copy.backup ? 'backup' : 'files');
   pending.clear();
-  keepPending();
   try {
     writeStored('lost', null);
   } catch {

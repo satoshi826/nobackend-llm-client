@@ -4,21 +4,7 @@ import { db, type Skill } from './schema';
 import * as repo from './repo';
 import { listSkillFiles, listSkills, putSkill, readSkillFileData } from './skills';
 import { markerOf, MIRROR_LIMIT, mirrorSummary, openedAnew, restoreMirror, storedCounts, writeMarker, writeMirror, readStored } from './mirror';
-
-/** localStorage as a browser has it (Node has none) */
-function fakeStorage(): Storage {
-  const m = new Map<string, string>();
-  return {
-    get length() {
-      return m.size;
-    },
-    key: (i) => [...m.keys()][i] ?? null,
-    getItem: (k) => m.get(k) ?? null,
-    setItem: (k, v) => void m.set(k, String(v)),
-    removeItem: (k) => void m.delete(k),
-    clear: () => m.clear()
-  };
-}
+import { fakeStorage } from '../../test-fakes';
 
 const ALL = ['settings', 'skills'] as const;
 /** A setting's value as it is stored */

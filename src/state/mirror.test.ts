@@ -5,28 +5,17 @@ import { databaseName, db } from '../lib/db/schema';
 import { readStored, writeStored } from '../lib/db/mirror';
 import { leaveMarks } from '../lib/db/storage-marks';
 import * as repo from '../lib/db/repo';
-import { copiedConversations, writeConversationCopy } from '../lib/db/conversation-copy';
+import * as conversationCopy from '../lib/db/conversation-copy';
+import { fakeStorage } from '../test-fakes';
 import { tabState } from './tab';
 import { checkStoredData, closeLoss, flushStoredData, forgetStoredData, loss, storedDataInfo, surveyStart, watchStoredData } from './mirror';
+
+const { copiedConversations, writeConversationCopy } = conversationCopy;
 
 const start = async () => {
   const survey = await surveyStart();
   await checkStoredData(survey, await placeDatabase(databaseName()));
 };
-
-function fakeStorage(): Storage {
-  const m = new Map<string, string>();
-  return {
-    get length() {
-      return m.size;
-    },
-    key: (i) => [...m.keys()][i] ?? null,
-    getItem: (k) => m.get(k) ?? null,
-    setItem: (k, v) => void m.set(k, String(v)),
-    removeItem: (k) => void m.delete(k),
-    clear: () => m.clear()
-  };
-}
 
 beforeEach(() => vi.stubGlobal('localStorage', fakeStorage()));
 
@@ -178,5 +167,29 @@ describe('writing the copy of conversations', () => {
     await forgetStoredData();
     expect(copied()).toEqual([]);
     expect(readStored('marker')).toBeNull();
+  });
+
+  it('keeps the conversation it is writing for the next start until it is written, also when another changes meanwhile', async () => {
+    vi.stubGlobal('document', { visibilityState: 'visible' });
+    vi.stubGlobal('addEventListener', () => undefined);
+    vi.resetModules();
+    const copy = await import('../lib/db/conversation-copy');
+    const mirror = await import('./mirror');
+    const again = await import('../lib/db/repo');
+    (await import('./tab')).tabState.value = 'active';
+    mirror.watchStoredData();
+    const conversation = { title: 'Trip', createdAt: 1, updatedAt: 1, currentLeafId: null, providerId: 'venice', modelId: 'm', pinned: 0 as const, tags: [] };
+    let during: unknown;
+    vi.spyOn(copy, 'writeConversationCopy').mockImplementationOnce(async (changed) => {
+      expect([...changed]).toEqual(['c1']);
+      await again.putConversation({ ...conversation, id: 'c2' });
+      during = readStored('conversationCopyPending');
+    });
+    await again.putConversation({ ...conversation, id: 'c1' });
+    await mirror.flushStoredData();
+    // A reload at that moment finds both
+    expect(during).toEqual(['c1', 'c2']);
+    expect(readStored('conversationCopyPending')).toEqual(['c2']);
+    await mirror.forgetStoredData();
   });
 });

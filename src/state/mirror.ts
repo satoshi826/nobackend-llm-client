@@ -4,7 +4,7 @@
 // when its rows changed, and not while it is being answered (the ones not written yet are kept for the next start).
 // At start, an empty database that the marker says held data is a loss: it is told to the user, with the copy to
 // restore, until restored or declined, and the copy is not written over meanwhile.
-import { fieldsOf, finiteOf, listOf, messageOf, stringOf, stringsOf } from '../lib/parse';
+import { fieldsOf, finiteOf, listOf, messageOf, stringOf } from '../lib/parse';
 import { signal } from '@preact/signals';
 import { onTableWrite } from '../lib/db/changes';
 import { clearMirror, countsOf, countsTotal, markerOf, MIRRORED_TABLES, mirrorSummary, mirrorSummaryOf, readStored, restoreMirror, restoreResultOf, storedCounts, writeMarker, writeMirror, writeStored, type Counts, type Marker, type MirrorPart, type MirrorSummary, type RestoreResult } from '../lib/db/mirror';
@@ -17,6 +17,7 @@ import { noteError } from '../lib/error-log';
 import { registerDataLoader } from './lifecycle';
 import { tabState } from './tab';
 import { APP_BUILD } from './version';
+import { unwrittenNames } from './unwritten';
 import { onlyTab } from './worker-update';
 
 setLogBuild(APP_BUILD.commit);
@@ -175,9 +176,8 @@ const WAIT_MS = 2000;
 const ALL_PARTS: MirrorPart[] = ['settings', 'skills'];
 const dirty = new Set<MirrorPart>();
 let markerDirty = false;
-/** Conversations whose copy is not written yet: kept in localStorage, so a reload does not lose one */
-const PENDING = 'conversationCopyPending';
-const pending = new Set(stringsOf(readStored(PENDING)));
+/** Conversations whose copy is not written yet */
+const pending = unwrittenNames('conversationCopyPending');
 /** The copy of conversations is checked against the database (at start, after an import or a whole table changed) */
 let matchAll = false;
 /** Conversations being answered: copied once the answer is there, so the copy never works beside it */
@@ -277,15 +277,14 @@ export function watchStoredData() {
     if (table === 'conversations' || table === 'messages') {
       if (rows === null) matchAll = true;
       else {
-        const before = pending.size;
+        const ids = new Set<string>();
         for (const row of rows) {
           const id = conversationOf(table, row);
           if (!id) continue;
-          pending.add(id);
+          ids.add(id);
           if (table === 'messages') answering[fieldsOf(row).status === 'streaming' ? 'add' : 'delete'](id);
         }
-        // Kept only when a conversation is added: a reply streaming into one message adds none
-        if (pending.size !== before) keepPending();
+        pending.add(ids);
       }
     }
     markerDirty = true;
@@ -293,16 +292,8 @@ export function watchStoredData() {
   });
   // A tab closed right after a change still writes it
   addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden' && (timer !== undefined || pending.size)) void flush(true);
+    if (document.visibilityState === 'hidden' && (timer !== undefined || pending.waiting().length)) void flush(true);
   });
-}
-
-function keepPending() {
-  try {
-    writeStored(PENDING, pending.size ? [...pending] : null);
-  } catch {
-    /* no localStorage: kept in memory only */
-  }
 }
 
 /** all: conversations being answered too (the page may be going away) */
@@ -330,14 +321,10 @@ function flush(all = false): Promise<void> {
     matchAll = false;
     const ids = new Set<string>();
     // One being answered waits, unless it was deleted meanwhile: it leaves the copy at once
-    for (const id of pending) if (all || !answering.has(id) || !(await db().conversations.get(id))) ids.add(id);
-    // Taken out before writing: a change made meanwhile is written next time
-    for (const id of ids) pending.delete(id);
+    for (const id of pending.waiting()) if (all || !answering.has(id) || !(await db().conversations.get(id))) ids.add(id);
     try {
-      if (whole || ids.size) await writeConversationCopy(ids);
-      if (ids.size) keepPending();
+      if (whole || ids.size) await pending.write(ids, () => writeConversationCopy(ids));
     } catch (e) {
-      for (const id of ids) pending.add(id);
       matchAll ||= whole;
       noteError({ source: 'mirror', message: messageOf(e) });
     }
@@ -346,7 +333,7 @@ function flush(all = false): Promise<void> {
 }
 
 /** Writes what is waiting to be written now (before a reload) */
-export const flushStoredData = () => (timer === undefined && !pending.size ? writing : flush(true));
+export const flushStoredData = () => (timer === undefined && !pending.waiting().length ? writing : flush(true));
 
 /** How many conversations are stored, and how many of them have a copy (Settings), once what waits is written */
 export async function conversationCoverage(): Promise<{ total: number; copied: number }> {
@@ -416,7 +403,6 @@ export async function forgetStoredData() {
   await writing;
   clearMirror();
   pending.clear();
-  keepPending();
   clearConversationCopy();
   await removeMarks();
 }

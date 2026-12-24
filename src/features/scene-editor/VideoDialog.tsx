@@ -5,15 +5,13 @@ import { useEffect, useState } from 'preact/hooks';
 import { Button, Icon, Modal, Segmented, Spinner } from '../../components/ui';
 import { NumberField } from '../../components/ui/dense';
 import { formatList, formatNumber } from '../../lib/i18n';
-import type { AnimationState, SceneState } from '../../lib/scene/model';
+import { activeClip } from '../../lib/scene/clips';
+import type { SceneState } from '../../lib/scene/model';
 import type { Editor, EditorHost, SceneVideo } from './core/editor';
 import { pictureOf } from './three/environment';
 import { t } from './texts';
 
 type Video = NonNullable<EditorHost['video']>;
-
-/** As lib/scene/animation.ts has it, which loads with the animation mode */
-const activeClip = ({ clips, active }: AnimationState) => clips[active];
 
 /** The sizes to choose from, by their shorter side in px */
 const SIDES = ['480', '720', '1080'] as const;

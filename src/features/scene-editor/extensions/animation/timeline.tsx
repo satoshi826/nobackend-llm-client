@@ -13,7 +13,8 @@ import { Button, Chevron, cx, Icon, IconButton, Select } from '../../../../compo
 import { NumberField } from '../../../../components/ui/dense';
 import { Switch } from '../../../../components/settings/settings-ui';
 import { formatList, formatNumber } from '../../../../lib/i18n';
-import { activeClip, easedKeys, isObjectTarget, keyed, keysAt, keyTimes, movedKeys, targetKey, withClip, withoutKeys, type KeyRef } from '../../../../lib/scene/animation';
+import { easedKeys, keyed, keysAt, keyTimes, movedKeys, withClip, withoutKeys, type KeyRef } from '../../../../lib/scene/animation';
+import { activeClip, areTogether, isObjectTarget, targetKey } from '../../../../lib/scene/clips';
 import { EASES, easesOf, materialsUnder, morphAt, reachable, type Clip, type Ease, type OtherTrack, type SceneState, type Track, type TrackTarget } from '../../../../lib/scene/model';
 import { bonesIn } from '../../../../lib/scene/skeleton';
 import type { Editor, IconSpec, ModeView } from '../../core/editor';
@@ -468,6 +469,7 @@ function TimelineDock({ editor }: { editor: Editor }) {
   const scene = store.base.value;
   const { animation } = scene;
   const clip = activeClip(animation);
+  const together = useMemo(() => areTogether(animation.clips), [animation.clips]);
   const groups = useMemo(() => groupsOf(scene, clip), [scene, clip]);
   const [folds, setFolds] = useState<ReadonlyMap<string, boolean>>(new Map());
   const { ids } = store.selection.value;
@@ -510,7 +512,8 @@ function TimelineDock({ editor }: { editor: Editor }) {
           <NumberField label={t('anim.fps')} value={animation.fps} min={1} max={240} step={0.25} digits={0} unit="fps" format={(v) => formatNumber(v)} onChange={(v) => setAnimation((a) => ({ ...a, fps: Math.round(v) }), 'anim:fps')} />
         </div>
         {animation.clips.length > 1 && (
-          <Select compact class="w-32 shrink-0" aria-label={t('anim.clip')} value={String(animation.active)} onChange={(e) => setAnimation((a) => ({ ...a, active: Number(e.currentTarget.value) }), 'anim:clip')}>
+          <Select compact class="w-32 shrink-0" aria-label={t('anim.clip')} value={String(animation.active)} onChange={(e) => setAnimation((a) => ({ ...a, active: e.currentTarget.value === 'all' ? 'all' : Number(e.currentTarget.value) }), 'anim:clip')}>
+            {together && <option value="all">{t('anim.all')}</option>}
             {animation.clips.map((c, i) => (
               <option key={i} value={String(i)}>
                 {c.name}

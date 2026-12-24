@@ -328,6 +328,9 @@ export interface OtherTrack {
   times: readonly number[];
 }
 
+/** One of the clips, by its place, or all of them as one */
+export type Shown = number | 'all';
+
 /** One animation (a glTF animation): its tracks over its length */
 export interface Clip {
   name: string;
@@ -341,8 +344,8 @@ export interface AnimationState {
   /** Frames a second: keys made in the editor sit on frames */
   fps: number;
   clips: readonly Clip[];
-  /** The clip shown and edited (an index into clips) */
-  active: number;
+  /** The clip shown and edited (an index into clips), or all as one (clips.ts) */
+  active: Shown;
 }
 
 export const EMPTY_ANIMATION: AnimationState = { fps: 24, clips: [], active: 0 };

@@ -84,7 +84,7 @@ function LightDial({ value: { azimuth, elevation }, disabled, onChange }: { valu
 
 const GROUP = 'panel shrink-0 pointer-events-auto flex items-center gap-1 rounded-xl p-1 text-ink';
 
-export function ModelControls({ viewing, onChange, own, clips }: { viewing: ReadonlySignal<Viewing>; onChange(next: Partial<Viewing>): void; /** The light the file says */ own: LightSettings; clips: readonly string[] }) {
+export function ModelControls({ viewing, onChange, own, clips, together }: { viewing: ReadonlySignal<Viewing>; onChange(next: Partial<Viewing>): void; /** The light the file says */ own: LightSettings; clips: readonly string[]; /** Whether the clips can play as one */ together: boolean }) {
   const v = viewing.value;
   const lit = litBy(v, own);
   const { clip, playing } = v.play;
@@ -112,7 +112,8 @@ export function ModelControls({ viewing, onChange, own, clips }: { viewing: Read
             {playing ? <IconPath d={PAUSE} /> : <Icon name="play" />}
           </IconButton>
           {clips.length > 1 && (
-            <Select compact aria-label={t('clip.label')} class="h-8 max-w-32 pointer-coarse:h-9" value={String(clip)} onChange={(e) => onChange({ play: { clip: Number(e.currentTarget.value), playing } })}>
+            <Select compact aria-label={t('clip.label')} class="h-8 max-w-32 pointer-coarse:h-9" value={String(clip)} onChange={(e) => onChange({ play: { clip: e.currentTarget.value === 'all' ? 'all' : Number(e.currentTarget.value), playing } })}>
+              {together && <option value="all">{t('clip.all')}</option>}
               {clips.map((name, i) => (
                 <option key={i} value={String(i)}>
                   {name || t('clip.unnamed', { n: i + 1 })}

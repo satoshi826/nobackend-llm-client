@@ -32,7 +32,7 @@ export function ModelFile({ f }: { f: FileEntry }) {
   // In the pane beside the chat it can be edited there
   const inPane = useContext(InPane);
   const viewing = useSignal<Viewing>({ play: { clip: 0, playing: false } });
-  const [shown, setShown] = useState<{ html: string; page: SandboxPage; own: LightSettings; clips: string[]; parts: Parts } | null>(null);
+  const [shown, setShown] = useState<{ html: string; page: SandboxPage; own: LightSettings; clips: string[]; together: boolean; parts: Parts } | null>(null);
   const [failed, setFailed] = useState(false);
   // Loaded again when the model changes, seen as the user chose; its clips may be others
   const version = f.current.at;
@@ -44,7 +44,11 @@ export function ModelFile({ f }: { f: FileEntry }) {
     void loadParts()
       .then(async (parts) => ({ ...(await parts.modelView(f, { view: t('model.view'), failed: t('model.failed') }, viewing)), parts }))
       .then(
-        (x) => alive && setShown(x),
+        (x) => {
+          if (!alive) return;
+          if (x.together) viewing.value = { ...viewing.peek(), play: { clip: 'all', playing: false } };
+          setShown(x);
+        },
         () => alive && setFailed(true)
       );
     return () => {
@@ -83,7 +87,7 @@ export function ModelFile({ f }: { f: FileEntry }) {
         {shown ? (
           <div class="relative h-full [container-type:size]">
             <SandboxFrame html={shown.html} page={shown.page} reach="none" title={t('model.view')} class="h-full bg-sunken!" />
-            <shown.parts.ModelControls viewing={viewing} onChange={(next) => (viewing.value = { ...viewing.peek(), ...next })} own={shown.own} clips={shown.clips} />
+            <shown.parts.ModelControls viewing={viewing} onChange={(next) => (viewing.value = { ...viewing.peek(), ...next })} own={shown.own} clips={shown.clips} together={shown.together} />
           </div>
         ) : (
           <div class="grid h-full place-items-center rounded-xl border border-line text-sm text-muted">{failed ? t('model.failed') : <Spinner class="size-5 text-faint" />}</div>

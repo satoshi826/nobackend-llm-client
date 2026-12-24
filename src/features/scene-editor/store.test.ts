@@ -1,5 +1,6 @@
 import { Document, NodeIO } from '@gltf-transform/core';
 import { describe, expect, it } from 'vitest';
+import { readFileLight } from '../../lib/scene/gltf';
 import { EMPTY_SCENE } from '../../lib/scene/model';
 import { EditorStore } from './store';
 
@@ -63,6 +64,33 @@ describe('EditorStore', () => {
     store.dropToFloor([id]);
     // Ten metres down in the world is a hundred in the parent's terms
     expect(store.state.objects[id]?.translation[1]).toBeCloseTo(-100, 4);
+  });
+
+  it('opens clips that move different things as one, and keeps the choice of one in the file', async () => {
+    const doc = new Document();
+    const buffer = doc.createBuffer();
+    const root = doc.createScene();
+    for (const name of ['Ball', 'Door']) {
+      const node = doc.createNode(name);
+      root.addChild(node);
+      const [input, output] = [doc.createAccessor().setBuffer(buffer).setArray(new Float32Array([0, 1])), doc.createAccessor().setBuffer(buffer).setType('VEC3').setArray(new Float32Array(6))];
+      const sampler = doc.createAnimationSampler().setInput(input).setOutput(output);
+      doc.createAnimation(name).addSampler(sampler).addChannel(doc.createAnimationChannel().setSampler(sampler).setTargetNode(node).setTargetPath('translation'));
+    }
+    const bytes = await new NodeIO().writeBinary(doc);
+    expect((await readFileLight(bytes)).together).toBe(true);
+    const store = new EditorStore();
+    const open = async (file: Uint8Array) => (await store.open([new File([file.slice()], 'm.glb')]), store.state.animation.active);
+    const saved = async () => new Uint8Array(await ((await store.save()) ?? new Blob()).arrayBuffer());
+    expect(await open(bytes)).toBe('all');
+    // The file does not say so, and is not made to
+    expect((await new NodeIO().readBinary(await saved())).getRoot().listScenes()[0]?.getExtras()).toEqual({});
+    store.update((s) => ({ ...s, animation: { ...s.animation, active: 1 } }));
+    expect(await open(await saved())).toBe(1);
+    store.update((s) => ({ ...s, animation: { ...s.animation, active: 'all' } }));
+    expect(await open(await saved())).toBe('all');
+    const video = new Uint8Array(await ((await store.saveClip()) ?? new Blob()).arrayBuffer());
+    expect((await new NodeIO().readBinary(video)).getRoot().listAnimations().length).toBe(2);
   });
 
   it('writes the clip shown alone for a video, with the camera the file does not have', async () => {

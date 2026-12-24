@@ -25,14 +25,16 @@
 // the sampler's extras `parts: { baseColor | opacity | (a morph target's place): { times?, easing? } }` say which keys
 // are whose (times: at every one where missing; easing: linear where missing). A file without them has a key of each
 // at each, but for those that stay what they are without the clip. A light that several nodes hold is animated for all of them.
-// The scene's extras `animation: { fps, active }` give the frame rate (24 where missing) and the clip shown.
+// The scene's extras `animation: { fps, active }` give the frame rate (24 where missing) and the clip shown:
+// its place, or 'all' (where missing: all, if none moves what another does, else the first).
 // glTF has no animation without a channel, which a clip of nothing but a sun that is off would be: the scene's extras
 // `animation.unplayed: [{ at, name, extras }]` hold it, at its place among the clips, extras as the animation's would be.
 // What else a file animates (what else a pointer names, the sun's place) is a clip's `others`: when its keys are, for the timeline to show. It is kept on its channels as it is.
 import { Material, Node, type Accessor, type Animation, type AnimationSampler, type Document, type GLTF, type Property } from '@gltf-transform/core';
 import { Light } from '@gltf-transform/extensions';
 import { fieldsOf, finiteOf, isOneOf, listOf } from '../parse';
-import { activeClip, cubicOf, isObjectTarget, pose, samplerOf, targetKey, valueAt, valueOf } from './animation';
+import { cubicOf, pose, samplerOf, valueAt, valueOf } from './animation';
+import { firstShown, isObjectTarget, targetKey } from './clips';
 import { pointAt, pointed } from './gltf-keep';
 import { BASE_COLOR, inDegrees, lightPathAt, lightPointer, materialPathAt, materialPointer } from './gltf-pointer';
 import {
@@ -54,6 +56,7 @@ import {
   type NodePath,
   type OtherTrack,
   type SceneState,
+  type Shown,
   type SunState,
   type Track,
   type TrackTarget,
@@ -486,7 +489,7 @@ export function readAnimation(doc: Document, sceneExtras: unknown, reading: Anim
   return {
     fps: fps && fps > 0 && fps <= 240 ? fps : EMPTY_ANIMATION.fps,
     clips,
-    active: active !== undefined && Number.isInteger(active) && active >= 0 && active < clips.length ? active : 0
+    active: active !== undefined && Number.isInteger(active) && active >= 0 && active < clips.length ? active : firstShown(clips)
   };
 }
 
@@ -551,7 +554,7 @@ export interface Unplayed {
 }
 
 /** The state's clips as the document's animations, with what the scene's extras keep of them */
-export function writeAnimation(doc: Document, state: SceneState, writing: AnimationWriting): { fps: number; active: number; unplayed: Unplayed[] } {
+export function writeAnimation(doc: Document, state: SceneState, writing: AnimationWriting): { fps: number; active: Shown; unplayed: Unplayed[] } {
   const { fps } = state.animation;
   const buffer = doc.getRoot().listBuffers()[0] ?? doc.createBuffer();
   const accessor = (array: number[], type: GLTF.AccessorType) => doc.createAccessor().setBuffer(buffer).setType(type).setArray(new Float32Array(array));
@@ -664,8 +667,9 @@ export function writeAnimation(doc: Document, state: SceneState, writing: Animat
       animation.clone();
       animation.dispose();
     }
-  const shown = activeClip(state.animation);
-  return { fps, active: Math.max(0, shown ? written.indexOf(shown) : 0), unplayed };
+  const { active, clips } = state.animation;
+  const shown = active === 'all' ? undefined : clips[active];
+  return { fps, active: active === 'all' ? active : Math.max(0, shown ? written.indexOf(shown) : 0), unplayed };
 }
 
 /** Gives the nodes that hold one light a light each where the clips do not animate it alike for all of them */

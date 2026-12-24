@@ -283,7 +283,7 @@ function withoutGpu(renderer) {
  * 'app-told': sandbox.html), each part where it changes:
  *   sky: { width, height, data } the environment's picture, or null
  *   look: preview-look.ts's, with soft (how wide its sun looks, in degrees) and ground (whether a ground takes the shadow)
- *   play: { clip (an index), playing }
+ *   play: { clip (an index, or 'all': all as one), playing }
  *   side: { name } of 'front', 'right', 'back', 'top', 'reset': turned to it once
  * It draws only when something changes
  */
@@ -435,14 +435,23 @@ async function orbit(o) {
     ground.material.opacity = shade;
   };
   /** The clip at its start when it is another; the pose it was loaded in is no clip's */
-  let action = null;
-  const play = ({ clip }) => {
-    const next = clips[clip];
-    if (!next || action?.getClip() === next) return;
-    mixer.stopAllAction();
-    action = mixer.clipAction(next).play();
-    mixer.setTime(0);
+  let actions = [];
+  let time = 0;
+  let length = 0;
+  const pose = () => {
+    // One that ends before the others stands at its end until all start again
+    for (const action of actions) action.time = Math.min(time, action.getClip().duration);
+    mixer.update(0);
     renderer.shadowMap.needsUpdate = true;
+  };
+  const play = ({ clip }) => {
+    const next = clip === 'all' ? clips : clips.slice(clip, clip + 1);
+    if (!next.length || (next.length === actions.length && actions[0].getClip() === next[0])) return;
+    mixer.stopAllAction();
+    actions = next.map((c) => mixer.clipAction(c).play());
+    length = Math.max(...next.map((c) => c.duration));
+    time = 0;
+    pose();
   };
   const take = () => {
     news = false;
@@ -495,11 +504,12 @@ async function orbit(o) {
     if (news) take();
     if (!ready) return;
     measure(now);
-    const moving = mixer && action && told.play.playing;
+    const moving = actions.length && told.play.playing;
     if (moving) {
       // From where it stood when it was paused, or after a hidden tab
-      mixer.update(last ? Math.min((now - last) / 1000, 0.1) : 0);
-      renderer.shadowMap.needsUpdate = true;
+      time += last ? Math.min((now - last) / 1000, 0.1) : 0;
+      if (time > length) time = length ? time % length : 0;
+      pose();
       request();
     }
     controls.update();

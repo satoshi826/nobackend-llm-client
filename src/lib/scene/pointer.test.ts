@@ -3,7 +3,8 @@
 import { describe, expect, it } from 'vitest';
 import { everything } from '../../../scripts/e2e/everything';
 import { fieldsOf, listOf } from '../parse';
-import { edited, pose, targetKey, valueAt, valueOf, withKey } from './animation';
+import { edited, pose, valueAt, valueOf, withKey } from './animation';
+import { targetKey } from './clips';
 import { readModel, writeScene, writeSceneFiles } from './gltf';
 import { mergeScenes, sceneChanges } from './merge';
 import { EMPTY_SCENE, MATERIAL_PATHS, sunDirection, type Ease, type Key, type SceneState, type Track, type TrackTarget } from './model';

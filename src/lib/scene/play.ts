@@ -4,7 +4,8 @@
 // blurs, with the scene as gltf.ts read it.
 import { AnimationMixer, Bone, Light, Material, Mesh, PerspectiveCamera, Vector3, type MeshPhysicalMaterial, type Object3D } from 'three';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
-import { isObjectTarget, pose, valueOf } from './animation';
+import { pose, valueOf } from './animation';
+import { isObjectTarget } from './clips';
 import type { ReadModel } from './gltf';
 import { lensRadius, sunDirection, type CameraState, type SceneState } from './model';
 import { previewLook, type PreviewLook } from './preview-look';

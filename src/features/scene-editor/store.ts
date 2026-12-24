@@ -8,6 +8,7 @@
 // first scene that has animation, or when the animation mode opens).
 import { computed, signal } from '@preact/signals';
 import { Box3, Vector3 } from 'three';
+import { withMore } from '../../lib/scene/clips';
 import { readModel, writeScene, writeSceneFiles, makeShape, type PickedFile, type ReadModel } from '../../lib/scene/gltf';
 import { focusedOn } from '../../lib/scene/three-values';
 import { cancel, commit, record, redo, replace, startHistory, undo, type History } from '../../lib/scene/history';
@@ -360,7 +361,7 @@ export class EditorStore {
       objects: { ...s.objects, ...model.objects },
       roots: [...s.roots, ...roots],
       materials: { ...s.materials, ...model.materials },
-      animation: clips.length > 0 ? { ...s.animation, clips: [...s.animation.clips, ...clips] } : s.animation,
+      animation: clips.length > 0 ? withMore(s.animation, clips) : s.animation,
       // The first thing in an empty scene is framed
       camera: empty ? this.frameModel(model) : s.camera
     }));
@@ -468,15 +469,15 @@ export class EditorStore {
   }
 
   /**
-   * The scene as save() gives it, for a video of the clip shown: that clip alone, as a clip without a name cannot be
-   * asked for, and always with the shot's camera, which a file that says none is not given while it is as the editor
-   * read it (no lens has the angle it is compared with here)
+   * The scene as save() gives it, for a video of the clip shown: that clip alone (or all, shown as one), as a clip
+   * without a name cannot be asked for, and always with the shot's camera, which a file that says none is not given
+   * while it is as the editor read it (no lens has the angle it is compared with here)
    */
   async saveClip(): Promise<Blob | undefined> {
     const scene = this.base.value;
     const { animation } = scene;
     return this.loading(async () => {
-      const bytes = await writeScene({ ...scene, animation: { ...animation, clips: animation.clips.slice(animation.active, animation.active + 1), active: 0 } }, this.assets, { ...this.read, camera: { ...this.read.camera, fovY: 0 } });
+      const bytes = await writeScene({ ...scene, animation: { ...animation, clips: animation.active === 'all' ? animation.clips : animation.clips.slice(animation.active, animation.active + 1) } }, this.assets, { ...this.read, camera: { ...this.read.camera, fovY: 0 } });
       return new Blob([bytes.slice().buffer], { type: 'model/gltf-binary' });
     }, 'save');
   }

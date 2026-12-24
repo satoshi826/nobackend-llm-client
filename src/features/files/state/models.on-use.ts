@@ -16,11 +16,11 @@ const RESTS_MS = 150;
 
 /**
  * A model's 3D view in the preview, which shows it as `viewing` says and gives its file's card a picture of it; with
- * the light the file says and its clips' names
+ * the light the file says, its clips' names and whether they can play together
  */
 export async function modelView(f: FileEntry, labels: OrbitLabels, viewing: ReadonlySignal<Viewing>) {
   const files = await modelFilesOf(f);
-  const { own, clips } = await lightAndClips(files);
+  const { own, ...clips } = await lightAndClips(files);
   const shown = await orbitPage(files, labels, {
     sunInFile: !!own.sun?.on,
     picture: () => modelPicture(f.id),
@@ -40,7 +40,7 @@ export async function modelView(f: FileEntry, labels: OrbitLabels, viewing: Read
       return () => (clearTimeout(resting), end());
     }
   });
-  return { ...shown, own, clips };
+  return { ...shown, own, ...clips };
 }
 
 /** A model seen from `views` (none: only its numbers), for preview_3d */

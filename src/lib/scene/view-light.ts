@@ -3,7 +3,7 @@
 // become the scene's own there, and looks the same.
 import { daylight } from './atmosphere';
 import type { LightSettings } from './gltf';
-import { DEFAULT_SUN, EMPTY_SCENE, type SceneState, type SunState, type Vec3 } from './model';
+import { DEFAULT_SUN, EMPTY_SCENE, type SceneState, type Shown, type SunState, type Vec3 } from './model';
 
 /** The lights to choose from; own: the file's */
 export const VIEW_LIGHTS = ['own', 'studio', 'sky', 'evening', 'room'] as const;
@@ -22,9 +22,9 @@ export interface ViewChoice {
 export const TURNS = ['front', 'right', 'back', 'top', 'reset'] as const;
 export type Turn = (typeof TURNS)[number];
 
-/** How the user looks at a model: the light they chose, the clip that plays, and the view they turned to last */
+/** How the user looks at a model: the light they chose, the clip that plays (or all as one), and the view they turned to last */
 export interface Viewing extends ViewChoice {
-  play: { clip: number; playing: boolean };
+  play: { clip: Shown; playing: boolean };
   side?: { name: Turn };
 }
 

@@ -1,6 +1,7 @@
 // Animation over a SceneState: the scene at a time (pose), an edit made to that pose put back as keys (edited), and
 // what the timeline does to keys. Plain values in, new values out, as everywhere in the scene. Loaded with the first
 // scene that has animation, or when the animation mode opens; the layout alone does not need it.
+import { activeClip, isObjectTarget, targetKey } from './clips';
 import {
   CAMERA_PATHS,
   LIGHT_PATHS,
@@ -28,17 +29,6 @@ import {
 const SAME_TIME = 1e-4;
 /** A key this little ahead, in seconds, is reached: a file's times are 32-bit, so a key on a frame may come back just after it */
 const REACHED = 1e-5;
-
-export const isObjectTarget = (t: TrackTarget): t is Extract<TrackTarget, { object: string }> => 'object' in t;
-
-/** A name for a target, the same for the same target: tracks and keys are found by it */
-export function targetKey(t: TrackTarget): string {
-  if (isObjectTarget(t)) return `${t.object}:${t.path}`;
-  if ('material' in t) return `${t.material}:${t.path}`;
-  return 'camera' in t ? `camera:${t.camera}` : `sun:${t.sun}`;
-}
-
-export const activeClip = (a: AnimationState): Clip | undefined => a.clips[a.active];
 
 // ---- values ----
 
@@ -244,7 +234,30 @@ export function withClip(a: AnimationState, change: (clip: Clip) => Clip, length
   const clip = activeClip(a) ?? { name: 'Animation', length, tracks: [], others: [] };
   const next = change(clip);
   if (next === clip && a.clips.length > 0) return a;
-  return a.clips.length === 0 ? { ...a, clips: [next], active: 0 } : { ...a, clips: a.clips.map((c, i) => (i === a.active ? next : c)) };
+  if (a.clips.length === 0) return { ...a, clips: [next], active: 0 };
+  return { ...a, clips: a.active === 'all' ? eachOf(a.clips, clip, next) : a.clips.map((c, i) => (i === a.active ? next : c)) };
+}
+
+const thingOf = (t: TrackTarget): string => (isObjectTarget(t) ? t.object : 'material' in t ? t.material : 'camera' in t ? 'camera' : 'sun');
+
+/**
+ * The clips after a change to them as one: each keeps its tracks. A new track goes to the clip that moves something else
+ * of the same thing, else to the first
+ */
+function eachOf(clips: readonly Clip[], was: Clip, now: Clip): Clip[] {
+  const placeOf = (target: TrackTarget) => {
+    const own = clips.findIndex((c) => c.tracks.some((t) => targetKey(t.target) === targetKey(target)));
+    return own >= 0 ? own : Math.max(0, clips.findIndex((c) => c.tracks.some((t) => thingOf(t.target) === thingOf(target))));
+  };
+  const tracksOf = clips.map((): Track[] => []);
+  for (const track of now.tracks) tracksOf[placeOf(track.target)]?.push(track);
+  return clips.map((c, i) => {
+    const tracks = tracksOf[i] ?? [];
+    const changed = tracks.length !== c.tracks.length || tracks.some((t, k) => t !== c.tracks[k]);
+    // The longest are as long as all together, and one that ends before takes in a key put after its end
+    if (changed) return { ...c, tracks, length: Math.max(c.length, ...tracks.flatMap((t) => t.keys.map((k) => k.time))) };
+    return now.length === was.length ? c : { ...c, length: c.length === was.length ? now.length : Math.min(c.length, now.length) };
+  });
 }
 
 /**

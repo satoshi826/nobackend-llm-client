@@ -94,15 +94,15 @@ const shareOf = (sun: number, around: number) => Math.max(0, sun) / Math.max(1e-
 /** How dark that is laid over the finished picture, whose numbers go up by about the 2.2nd root of the light */
 const shadeOf = (sun: number, around: number) => 1 - (1 - shareOf(sun, around)) ** (1 / 2.2);
 
-/** A model's own light and its clips' names; nothing of a file that cannot be read (the view then says so) */
-export async function lightAndClips(model: ModelFiles): Promise<{ own: LightSettings; clips: string[] }> {
+/** A model's own light, its clips' names and whether they can play together; nothing of a file that cannot be read (the view then says so) */
+export async function lightAndClips(model: ModelFiles): Promise<{ own: LightSettings; clips: string[]; together: boolean }> {
   const { readFileLight } = await import('../scene/gltf');
   const file = model.files[model.path];
   try {
-    const { settings, clips } = await readFileLight(typeof file === 'string' ? new TextEncoder().encode(file) : new Uint8Array((await file?.arrayBuffer()) ?? []));
-    return { own: settings, clips };
+    const { settings, ...clips } = await readFileLight(typeof file === 'string' ? new TextEncoder().encode(file) : new Uint8Array((await file?.arrayBuffer()) ?? []));
+    return { own: settings, ...clips };
   } catch {
-    return { own: {}, clips: [] };
+    return { own: {}, clips: [], together: false };
   }
 }
 

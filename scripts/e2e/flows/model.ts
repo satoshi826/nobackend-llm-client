@@ -1041,7 +1041,7 @@ export const modelViewer: Flow = {
   name: 'model-viewer',
   draws3d: true,
   label:
-    "a model without a light is seen in the studio's, drawn only when something changes; another light, the light turned by the keys and by a drag, and a plain background each change the picture → one with a light and a background of its own is seen in those → one with two clips plays, pauses and shows the other → none of it is written to a file → beside the chat, a light chosen is offered in the editor, which writes it only once the user takes it",
+    "a model without a light is seen in the studio's, drawn only when something changes; another light, the light turned by the keys and by a drag, and a plain background each change the picture → one with a light and a background of its own is seen in those → one with two clips that move different things plays both at once, pauses and shows one alone → none of it is written to a file → beside the chat, a light chosen is offered in the editor, which writes it only once the user takes it",
   async run({ page, url, a11y, focus, shot }) {
     await page.goto(url);
     await addVenice(page);
@@ -1143,13 +1143,15 @@ export const modelViewer: Flow = {
     await close();
 
     await open('moving.gltf');
+    const clips = layer.getByRole('combobox', { name: 'Animation' });
+    if ((await clips.locator('option').allTextContents()).join() !== 'All,Slide,Rise' || (await clips.inputValue()) !== 'all') throw new Error('Clips that move different things do not start as one');
     const first = await still();
     await layer.getByRole('button', { name: 'Play' }).click();
     await until('the clip to move', async () => (await picture()) !== first);
     await layer.getByRole('button', { name: 'Pause' }).click();
     await still();
     await shot('viewer clips');
-    await changes('the other clip', () => layer.getByRole('combobox', { name: 'Animation' }).selectOption({ label: 'Rise' }));
+    await changes('one clip alone', () => clips.selectOption({ label: 'Rise' }));
     await unchanged(layer, 'moving.gltf', MOVING);
     await close();
 

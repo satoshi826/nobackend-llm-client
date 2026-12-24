@@ -120,7 +120,7 @@ fn lampPower(lb: u32, extent: f32) -> f32 {
 // through a point, going 'along': the sun's chance among the lamps, the direction's over solid angle, and the point's
 // over the plane across it (sunDensity)
 fn sizedSunDensity(lb: u32, at: vec3f, along: vec3f) -> f32 {
-  return lampPower(lb, ${f32('', HEADER.epsilon)} * 1.0e5) / ${f32(`tableWord(${HEADER.balls}u) >> 2u`, BALLS.power)} * 0.5 / (PI * ${f32('lb', PUNCTUAL.disc)}) * sunDensity(at, along);
+  return lampPower(lb, ${f32('', HEADER.extent)}) / ${f32(`tableWord(${HEADER.balls}u) >> 2u`, BALLS.power)} * 0.5 / (PI * ${f32('lb', PUNCTUAL.disc)}) * sunDensity(at, along);
 }
 
 // Whether the light's kernel finds a path too, by the path's status: after a link, two scatterings or more from the

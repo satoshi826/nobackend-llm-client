@@ -140,7 +140,7 @@ fn normalMapped(texture: u32, scale: f32, n: vec3f, e1: vec3f, e2: vec3f, hit: H
 fn nearest(path: Path, key: u32, index: u32) -> Hit {
   rayKey = hash32(key ^ hash32(index + scatterings(path.status) * 0x9e3779b9u)) & 0xfffffffcu;
   // A path that crossed a pane goes on beyond it, from where it came
-  if (${has(FEATURE_PANES)} && path.instance == PANE) { rayStart = bitcast<f32>(path.triangle) + ${f32('', HEADER.epsilon)}; }
+  if (${has(FEATURE_PANES)} && path.instance == PANE) { rayStart = bitcast<f32>(path.triangle) * 1.00001; }
   let hit = closest(path.origin, path.direction, INF, path.instance, path.triangle);
   rayStart = 0.0;
   return hit;

@@ -106,7 +106,7 @@ describe('traversal', () => {
         const q = [s[1] * e1[2] - s[2] * e1[1], s[2] * e1[0] - s[0] * e1[2], s[0] * e1[1] - s[1] * e1[0]] as const;
         const bv = (d[0] * q[0] + d[1] * q[1] + d[2] * q[2]) / det;
         const dist = (e2[0] * q[0] + e2[1] * q[1] + e2[2] * q[2]) / det;
-        if (bu >= 0 && bv >= 0 && bu + bv <= 1 && dist > readTables(prepared.tables).epsilon && dist < best) best = dist;
+        if (bu >= 0 && bv >= 0 && bu + bv <= 1 && dist > 0 && dist < best) best = dist;
       }
     }
     return best;

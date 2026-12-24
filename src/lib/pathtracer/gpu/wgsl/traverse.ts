@@ -1,7 +1,7 @@
 // The walk through the trees (cpu/trace.ts)
 import { MAX_DEPTH } from '../../bvh.ts';
-import { HEADER, INSTANCE, MATERIAL, TRIANGLE, TRIANGLE_WORDS } from '../../layout.ts';
-import { FEATURE_BLEND, FEATURE_PANES, FEATURE_SIDES } from '../../prepare.ts';
+import { INSTANCE, MATERIAL, TRIANGLE, TRIANGLE_WORDS } from '../../layout.ts';
+import { FEATURE_BLEND, FEATURE_PANES, FEATURE_SIDES, ON_PLANE, ON_PLANE_NEAR } from '../../prepare.ts';
 import { f32, has, u32, vec3f, vec4f } from './storage.ts';
 
 /** The most nodes a ray visits before it is given up (and counted): a broken tree must not hang the GPU */
@@ -47,8 +47,12 @@ fn traverseMesh(instance: u32, o: vec3f, d: vec3f, hit: ptr<function, Hit>, skip
   let om = vec3f(dot(${vec4f('ib', INSTANCE.toObject[0])}.xyz, o) + ${vec4f('ib', INSTANCE.toObject[0])}.w, dot(${vec4f('ib', INSTANCE.toObject[1])}.xyz, o) + ${vec4f('ib', INSTANCE.toObject[1])}.w, dot(${vec4f('ib', INSTANCE.toObject[2])}.xyz, o) + ${vec4f('ib', INSTANCE.toObject[2])}.w);
   let dm = vec3f(dot(${vec4f('ib', INSTANCE.toObject[0])}.xyz, d), dot(${vec4f('ib', INSTANCE.toObject[1])}.xyz, d), dot(${vec4f('ib', INSTANCE.toObject[2])}.xyz, d));
   let inv = inverse(dm);
-  var epsilon = ${f32('', HEADER.epsilon)};
-  if (${has(FEATURE_PANES)}) { epsilon = max(epsilon, rayStart); }
+  // Nearer to a triangle's plane than this, the ray starts on it (ON_PLANE)
+  let onPlane = ${ON_PLANE} * max(max(abs(om.x), abs(om.y)), abs(om.z));
+  // Only a hit this near can be of that plane (ON_PLANE_NEAR)
+  let nearPlane = ${ON_PLANE_NEAR}.0 * onPlane;
+  var least = 0.0;
+  if (${has(FEATURE_PANES)}) { least = rayStart; }
   // Two directions across the ray, for the triangles' test: each has a 1 and a 0, and what makes it lie across the
   // ray on the axis the ray runs along most. With the ray they turn the way x, y, z do.
   let size = abs(dm);
@@ -106,7 +110,13 @@ fn traverseMesh(instance: u32, o: vec3f, d: vec3f, hit: ptr<function, Hit>, skip
         if (det == 0.0) { continue; }
         let invDet = 1.0 / det;
         let t = dot(w, vec3f(dot(along, a), dot(along, b), dot(along, c))) * invDet;
-        if (!(t > epsilon && t < (*hit).t)) { continue; }
+        if (!(t > least && t < (*hit).t)) { continue; }
+        // A ray that starts on the triangle's plane leaves its surface (ON_PLANE)
+        if (t < nearPlane) {
+          let face = cross(b - a, c - a);
+          let off = dot(face, a);
+          if (off * off < onPlane * onPlane * dot(face, face)) { continue; }
+        }
         let u = w.y * invDet;
         let v = w.z * invDet;
         // Where the material's alpha is below its cutoff the surface is not there

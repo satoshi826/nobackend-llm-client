@@ -159,6 +159,20 @@ textarea,
   box-shadow: var(--shadow-float);
 }
 
+/* Behind a 3D model while its view is on its way: the plain ground the view then draws (sandbox/view-3d.js plainGround) */
+@utility view-ground {
+  background: radial-gradient(82% 82% at 50% 42%, var(--ground-1), var(--ground-2), var(--ground-3));
+}
+
+/* A control over a 3D view: frosted, so it is read on a bright model as on a dark ground; --tint: how much of the page's
+   ground is in it, more where there is text to read */
+@utility view-tool {
+  background-color: color-mix(in srgb, var(--bg) var(--tint, 62%), transparent);
+  border: 1px solid var(--line);
+  -webkit-backdrop-filter: blur(24px) saturate(140%);
+  backdrop-filter: blur(24px) saturate(140%);
+}
+
 /* Nearly opaque panels for surfaces that sit over content (menus, toasts); what shows through is strongly blurred */
 @utility panel {
   background-color: color-mix(in srgb, var(--bg) 82%, var(--glass-strong));

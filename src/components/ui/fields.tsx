@@ -208,8 +208,16 @@ export function Checkbox({
 }
 
 /**
- * Slider: a label with the current value on one line, the track below. The filled part of the track follows
- * the value (`--fill`); the knob grows on hover and while dragged. onChange fires while dragging.
+ * A slider's track alone, for where its value is told beside it another way (a clip's time line): the filled part
+ * follows the value (`--fill`). onInput fires while dragging
+ */
+export function SliderTrack({ value, min, max, class: className, ...rest }: { value: number; min: number; max: number; class?: string } & Omit<InputHTMLAttributes<HTMLInputElement>, 'type' | 'role' | 'style' | 'value' | 'min' | 'max' | 'class'>) {
+  const fill = max > min ? ((Math.min(max, Math.max(min, value)) - min) / (max - min)) * 100 : 0;
+  return <input type="range" class={cx('slider', className)} min={min} max={max} value={value} style={{ '--fill': `${fill}%` }} {...rest} />;
+}
+
+/**
+ * Slider: a label with the current value on one line, the track below; the knob grows on hover and while dragged. onChange fires while dragging.
  * format: how the value is shown (default: the number itself).
  */
 export function Slider({
@@ -238,7 +246,6 @@ export function Slider({
   disabled?: boolean;
   class?: string;
 }) {
-  const fill = max > min ? ((Math.min(max, Math.max(min, value)) - min) / (max - min)) * 100 : 0;
   const shown = format ? format(value) : String(value);
   const id = useId();
   return (
@@ -250,18 +257,16 @@ export function Slider({
         </span>
         <span class="text-xs tabular-nums text-muted">{shown}</span>
       </span>
-      <input
+      <SliderTrack
         id={id}
-        type="range"
         aria-describedby={desc ? `${id}-desc` : undefined}
-        class="slider mt-2"
+        class="mt-2"
         min={min}
         max={max}
         step={step}
         value={value}
         disabled={disabled}
         aria-valuetext={shown}
-        style={{ '--fill': `${fill}%` }}
         onInput={(e) => onChange(Number(e.currentTarget.value))}
       />
       {desc && (

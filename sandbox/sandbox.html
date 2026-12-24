@@ -12,7 +12,7 @@
   <meta> CSP; it does nothing without them), and
   everything after goes over that port, which the HTML shown here cannot reach (so a page that replaced this one
   cannot talk to the app):
-    { type: 'render', html, path?, files?, root?, storage?, api?, keepDrawings?, tried? }
+    { type: 'render', html, path?, files?, root?, storage?, api?, keepDrawings?, hears?, tried? }
                                            replace this page with the html (its scripts run under the same CSP; in the
                                            mode its doctype asks for, standards without one: pageToWrite); with
                                            files ({ path: text or Blob } of its site) and path (the page's own), its
@@ -24,12 +24,14 @@
                                            go back as { type: 'storage', items }, at most every 0.5 s; with api
                                            (names of calls the app answers) the page gets them, see installApi;
                                            with keepDrawings (a page that will be pictured: shot) its
-                                           WebGL canvases keep what they drew; with tried (a page a model tries) its
+                                           WebGL canvases keep what they drew; with hears (a page of the app's
+                                           own) it may tell the app things (said); with tried (a page a model tries) its
                                            log also tells of its sound (watchSound)
     { type: 'started' }                    (sent) the page given by render starts: its document is about to be
                                            written, so its scripts and files are what runs from now on
     { type: 'tell', told }                 what the app tells the shown page: put into window.appTold beside what it
                                            was told before (by name), and told by the event 'app-told'
+    { type: 'said', said }                 (sent) what the shown page tells the app with window.tellApp(said)
     { type: 'call', id, name, args }       (sent) a call of the shown page's api, answered with
                                            { type: 'callResult', id, value?, error?, errorName?, errorFields? }
                                            (errorName: 'TypeError' or 'AbortError'; errorFields: { name: string or
@@ -986,6 +988,7 @@ onmessage = async (e) => {
           const api = Array.isArray(d.api) ? d.api.filter((n) => typeof n === 'string') : [];
           if (api.length) installApi(api);
           if (d.keepDrawings) keepDrawings();
+          if (d.hears) window.tellApp = (said) => port.postMessage({ type: 'said', said });
           document.open();
           const notLoaded = watchPage(names, site, inline, d.tried === true);
           site?.serve(window, notLoaded);

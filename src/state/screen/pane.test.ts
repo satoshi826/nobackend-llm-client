@@ -1,6 +1,6 @@
 import { afterEach, expect, it } from 'vitest';
 import { showToast, toast } from '../toast';
-import { fileShown, openPane } from './pane';
+import { fileShown, keyboardUp, moveSheet, openPane, sheetCovers, toolsOpen } from './pane';
 import { preview } from './preview';
 import { layoutWidth, mainView, pane, sheetStop } from './ui';
 
@@ -38,4 +38,27 @@ it("a toast says what a file's view says only where that is not on screen", () =
   expect(toast.value).toBeNull();
   showToast('made', 'info', { shownIn: 'a' });
   expect(toast.value).toBeNull();
+});
+
+it('on a phone, tools opened in the half sheet raise it over the chat, and closed lower it, unless the user moved it since', () => {
+  toolsOpen(true, null);
+  expect(sheetStop.value).toBe('half');
+  layoutWidth.value = 'phone';
+  pane.value = { fileId: 'a' };
+  toolsOpen(true, null);
+  expect(sheetStop.value).toBe('full');
+  expect(sheetCovers.value).toBe(true);
+  toolsOpen(false, null);
+  expect(sheetStop.value).toBe('half');
+  expect(sheetCovers.value).toBe(false);
+  toolsOpen(true, null);
+  keyboardUp();
+  expect(sheetStop.value).toBe('bar');
+  moveSheet('half');
+  toolsOpen(true, null);
+  moveSheet('half');
+  moveSheet('full');
+  toolsOpen(false, null);
+  keyboardUp();
+  expect(sheetStop.value).toBe('full');
 });

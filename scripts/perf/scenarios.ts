@@ -220,6 +220,23 @@ export const SCENARIOS: Scenario[] = [
     }
   },
   {
+    name: 'model-tools',
+    label: "The tools of a 3D model in the pane beside the chat opened over its view, another tab of them chosen, and the tools closed",
+    async run(probe, base, cpu) {
+      await prepare(probe, base, cpu, { changes: CHANGES });
+      await probe.load(`${base}/#/c/perf-changes`, `!!document.querySelector('[data-message-id="perf-changes-a${CHANGES - 1}"]')`);
+      await tool(probe.page, 'openPane', 'perf-model');
+      const pane = probe.page.getByRole('complementary', { name: 'File' });
+      const chosen = (tab: string) => `document.querySelector('aside.motion-pane [role="tab"][aria-selected="true"]')?.textContent === '${tab}'`;
+      const out: Record<string, Metrics> = {};
+      out.open = await probe.action(() => pane.getByRole('button', { name: 'Open tools' }).locator('visible=true').click(), `${chosen('Light')} && !!document.querySelector('#model-tools [role="slider"]')`);
+      out.tab = await probe.action(() => pane.getByRole('tab', { name: 'Views' }).click(), `!document.querySelector('#model-tools [role="slider"]')`, { selected: chosen('Views') });
+      out.close = await probe.action(() => pane.getByRole('button', { name: 'Close tools' }).click(), `!document.querySelector('#model-tools')`);
+      out.heap = { heap: await probe.heap() };
+      return out;
+    }
+  },
+  {
     name: 'ask',
     label: "A model's four questions of four options each, shown on the call's card while the answer waits, and an option chosen",
     async run(probe, base, cpu) {

@@ -4,8 +4,9 @@
 // the page's site files; it reaches no address (a resource at one is refused) and loads nothing until a model is shown.
 //   start(o): o = { model: the model's path in the site ('table.glb'), mode: 'orbit' | 'views', labels? }
 //   - 'orbit' (the file preview): the model to turn by drag or touch, zoom by wheel or pinch and by the keyboard (arrows
-//     turn, + and - zoom, 0 resets), in the light and from the side the app's controls tell it (orbit(); labels:
-//     { view, failed }, in the user's language; sunInFile: whether the file has a sun of its own).
+//     turn, + and - zoom, 0 resets), in the light and from the side the app's controls tell it (orbit(); label: its
+//     name, in the user's language; ground: the colours of its plain ground, from its middle out; sunInFile: whether
+//     the file has a sun of its own).
 //   - 'views' (preview_3d): the model as each of views sees it (a side: 'front', 'right', 'back', 'left', 'top',
 //     'bottom'; '45,30': degrees round from the front to the right, and up; or a camera of the file, by name; none: only
 //     its numbers), framed on object where one is named, drawn in style ('shaded', 'wireframe' or 'points'), each size
@@ -428,6 +429,70 @@ function shadowGround() {
   return { ground, spread };
 }
 
+/** The app's plain ground, as it paints it (styles.css view-ground): its colours from a little above the middle out */
+function plainGround(colors) {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 512;
+  const g = canvas.getContext('2d');
+  const light = g.createRadialGradient(256, 215, 0, 256, 215, 420);
+  colors.forEach((c, i) => light.addColorStop(i / (colors.length - 1), c));
+  g.fillStyle = light;
+  g.fillRect(0, 0, 512, 512);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+/**
+ * What gives points of the model's surface in the world, in the pose it stands in: of each mesh the vertices farthest
+ * out in directions all around, which hold its outline, and some between, which a pose may bring out
+ */
+function surfaceOf(model) {
+  const meshes = [];
+  model.traverse((x) => x.isMesh && x.geometry.attributes.position?.count && meshes.push(x));
+  const all = meshes.reduce((n, x) => n + x.geometry.attributes.position.count, 0);
+  // Directions spread evenly over a sphere
+  const around = Array.from({ length: 48 }, (_, i) => new THREE.Vector3().setFromSphericalCoords(1, Math.acos(1 - (2 * i + 1) / 48), i * Math.PI * (3 - Math.sqrt(5))));
+  const p = new THREE.Vector3();
+  const chosen = meshes.map((mesh) => {
+    const { position } = mesh.geometry.attributes;
+    const far = around.map(() => -Infinity);
+    const at = around.map(() => 0);
+    for (let i = 0; i < position.count; i += Math.ceil(all / 50000)) {
+      p.fromBufferAttribute(position, i);
+      around.forEach((dir, k) => {
+        const d = p.dot(dir);
+        if (d > far[k]) [far[k], at[k]] = [d, i];
+      });
+    }
+    for (let i = 0; i < position.count; i += Math.ceil(all / 400)) at.push(i);
+    return { mesh, at: [...new Set(at)] };
+  });
+  return () => {
+    model.updateMatrixWorld(true);
+    const points = chosen.flatMap(({ mesh, at }) => at.map((i) => mesh.getVertexPosition(i, new THREE.Vector3()).applyMatrix4(mesh.matrixWorld)));
+    if (points.length) return points;
+    // Lines or points alone: the corners of what holds them
+    const { min, max } = new THREE.Box3().setFromObject(model);
+    return [min.x, max.x].flatMap((x) => [min.y, max.y].flatMap((y) => [min.z, max.z].map((z) => new THREE.Vector3(x, y, z)))).filter((q) => q.toArray().every(Number.isFinite));
+  };
+}
+
+/** The model's numbers, for the app to show */
+function factsOf(model, box, clips) {
+  const materials = new Set();
+  let triangles = 0;
+  let vertices = 0;
+  model.traverse((x) => {
+    if (!x.isMesh) return;
+    const { index, attributes } = x.geometry;
+    triangles += (index ?? attributes.position).count / 3;
+    vertices += attributes.position.count;
+    for (const m of [x.material].flat()) materials.add(m);
+  });
+  return { size: box.getSize(new THREE.Vector3()).toArray(), triangles: Math.round(triangles), vertices, materials: materials.size, lengths: clips.map((c) => c.duration) };
+}
+
 /** The shadow of a clear material, thinner than a solid one's: every fourth texel of it, which the blur evens out */
 function thinShadow() {
   const material = new THREE.MeshDepthMaterial();
@@ -436,6 +501,9 @@ function thinShadow() {
   };
   return material;
 }
+
+/** Where the user's view looks from at first: the front, a little from the right and above */
+const HOME = [1, 0.45, 1.6];
 
 /** The most the sun's disc shines, where white is about 1 */
 const BRIGHTEST = 60;
@@ -451,13 +519,21 @@ function withoutGpu(renderer) {
  * The view for the user. The app's controls over it tell it how to show the model (window.appTold, and the event
  * 'app-told': sandbox.html), each part where it changes:
  *   sky: { width, height, data } the environment's picture, or null
- *   look: preview-look.ts's, with soft (how wide its sun looks, in degrees) and ground (whether a ground takes the shadow)
- *   play: { clip (an index, or 'all': all as one), playing }
- *   side: { name } of 'front', 'right', 'back', 'top', 'reset': turned to it once
- * It draws only when something changes
+ *   look: preview-look.ts's, with soft (how wide its sun looks, in degrees), ground (whether a ground takes the shadow)
+ *     and plain (its colour behind is no one's choice: the app's plain ground is drawn)
+ *   play: { clip (an index, or 'all': all as one), playing, time (s), since }: at time, and from there on since `since`
+ *     (Date.now()) while playing
+ *   side: { name } of 'front', 'right', 'back', 'left', 'top', 'bottom', 'reset': turned to it once
+ *   covered: { top, right, bottom, left } what lies over the view's edges, in CSS pixels: the model is framed in the rest
+ *   picture: { width, height }: a picture of it that large, made once
+ * It draws only when something changes, and tells the app (window.tellApp) { type }:
+ *   'shown': its first frame is drawn; size (m), triangles, vertices, materials, lengths (each clip's, in s)
+ *   'failed': the model cannot be shown
+ *   'turned': the user turned it away from the side it was told
+ *   'picture': picture (a PNG, or null when there is none)
  */
 async function orbit(o) {
-  const L = o.labels || {};
+  const say = (said) => window.tellApp?.(said);
   document.documentElement.style.cssText = 'height:100%;margin:0';
   document.body.style.cssText = 'height:100%;margin:0;overflow:hidden;font:13px system-ui,sans-serif';
   let renderer;
@@ -470,18 +546,14 @@ async function orbit(o) {
     ({ scene: model, animations: clips } = await loadModel(o.model, []));
   } catch (e) {
     console.error(message(e));
-    const p = document.createElement('p');
-    p.setAttribute('role', 'alert');
-    p.textContent = L.failed || 'The model could not be shown.';
-    p.style.cssText = 'position:fixed;inset:0;display:grid;place-items:center;margin:0;padding:16px;text-align:center;color:#1f2329;background:#' + BACKGROUND.toString(16);
-    document.body.append(p);
-    return;
+    return say({ type: 'failed' });
   }
   const canvas = renderer.domElement;
   canvas.tabIndex = 0;
   canvas.setAttribute('role', 'img');
-  canvas.setAttribute('aria-label', L.view || '3D');
-  canvas.style.cssText = 'display:block;width:100%;height:100%;touch-action:none;outline:none';
+  canvas.setAttribute('aria-label', o.label || '3D');
+  // Not seen until its first frame: the app's ground is behind it
+  canvas.style.cssText = 'display:block;width:100%;height:100%;touch-action:none;outline:none;opacity:0;transition:opacity 200ms';
   document.body.append(canvas);
   const scene = new THREE.Scene();
   scene.add(model);
@@ -525,50 +597,110 @@ async function orbit(o) {
   disc.frustumCulled = false;
   scene.add(disc);
 
-  const camera = new THREE.PerspectiveCamera(40, 1, 0.01, 1e5);
+  const camera = new THREE.PerspectiveCamera(30, 1, 0.01, 1e5);
   const controls = new OrbitControls(camera, canvas);
   controls.enableDamping = true;
-  /** The camera looking at the model from a direction, far enough to see all of it */
-  const look = (dir, up = [0, 1, 0]) => {
-    const dist = (radius / Math.sin((camera.fov * Math.PI) / 360) / Math.min(1, camera.aspect)) * 1.1;
-    camera.up.set(...up);
-    camera.position.copy(center).addScaledVector(new THREE.Vector3(...dir).normalize(), dist);
-    camera.near = dist / 100;
-    camera.far = dist * 100;
+  const mixer = clips.length ? new THREE.AnimationMixer(model) : null;
+  let told = {};
+  const surface = surfaceOf(model);
+  /** Points of the model as it is framed, from its middle: of the pose it stands in, and those its clips take it to */
+  let points = [];
+  /**
+   * Seen from a direction, what the camera looks at and from how far, for all of the model to just fit in the middle of
+   * what is not covered: what is nearer looks larger, so that is not the model's middle
+   */
+  const frame = (dir) => {
+    const right = new THREE.Vector3().crossVectors(camera.up, dir).normalize();
+    const up = new THREE.Vector3().crossVectors(dir, right);
+    const half = Math.tan((camera.fov * Math.PI) / 360);
+    const at = center.clone();
+    let far = radius * 0.1;
+    for (const [axis, slope] of [[right, half * camera.aspect], [up, half]]) {
+      // The distance at which each edge of the view just holds the model, looking at its middle
+      const edge = (sign) => points.reduce((most, p) => Math.max(most, p.dot(dir) + (sign * p.dot(axis)) / slope), 0);
+      const [one, other] = [edge(1), edge(-1)];
+      at.addScaledVector(axis, ((one - other) * slope) / 2);
+      far = Math.max(far, (one + other) / 2);
+    }
+    return { at, far: far * 1.06 };
+  };
+  /** Where the camera stands: from where it looks, how far from that distance (share), and how far beside that middle */
+  const stand = () => {
+    const off = camera.position.clone().sub(controls.target);
+    const { theta, phi, radius: away } = new THREE.Spherical().setFromVector3(off);
+    const { at, far } = frame(off.normalize());
+    return { theta, phi, share: away / far, beside: controls.target.clone().sub(at) };
+  };
+  const put = ({ theta, phi, share, beside }) => {
+    const dir = new THREE.Vector3().setFromSphericalCoords(1, phi, theta);
+    const { at, far: whole } = frame(dir);
+    const far = whole * share;
+    controls.target.copy(at).add(beside);
+    camera.position.copy(controls.target).addScaledVector(dir, far);
+    camera.near = far / 100;
+    camera.far = far * 100;
     camera.updateProjectionMatrix();
-    controls.target.copy(center);
     controls.update();
     request();
   };
-  // Framed again when the view changes size, until the user turns or zooms it
-  let turned = false;
-  controls.addEventListener('start', () => (turned = true));
-  const home = () => {
-    turned = false;
-    look([1, 0.45, 1.6]);
+  /** What changes the frame leaves the model as large in it as it was */
+  const reframe = (change) => {
+    const was = points.length ? stand() : null;
+    change();
+    if (was) put(was);
   };
-  const VIEWS = { front: () => look(SIDES.front.from), right: () => look(SIDES.right.from), back: () => look(SIDES.back.from), top: () => look([0, 1, 0.0001], [0, 0, -1]), reset: home };
+  let glide = null;
+  /** Turned to a side, all of it in sight: over a moment, the shorter way round, or at once */
+  const face = (name, ms = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 300) => {
+    const dir = new THREE.Vector3(...(SIDES[name]?.from ?? HOME));
+    const { theta, phi } = new THREE.Spherical().setFromVector3(dir).makeSafe();
+    const from = stand();
+    const to = { beside: new THREE.Vector3(), theta: from.theta + Math.atan2(Math.sin(theta - from.theta), Math.cos(theta - from.theta)), phi, share: 1 };
+    glide = ms ? { from, to, ms, since: performance.now() } : null;
+    if (!glide) put(to);
+    request();
+  };
+  const gliding = (now) => {
+    const { from, to, ms, since } = glide;
+    const t = Math.min(1, Math.max(0, (now - since) / ms));
+    const k = 1 - (1 - t) ** 3;
+    const mix = (a, b) => a + (b - a) * k;
+    put({ beside: from.beside.clone().lerp(to.beside, k), theta: mix(from.theta, to.theta), phi: mix(from.phi, to.phi), share: mix(from.share, to.share) });
+    if (t === 1) glide = null;
+  };
+  // The side it was told, until the user turns it away
+  let side = null;
+  const turned = () => {
+    if (!side || glide) return;
+    const dir = camera.position.clone().sub(controls.target).normalize();
+    if (dir.dot(new THREE.Vector3(...(SIDES[side]?.from ?? HOME)).normalize()) > 0.9995) return;
+    side = null;
+    say({ type: 'turned' });
+  };
+  controls.addEventListener('start', () => (glide = null));
 
   // Without a GPU the first frame alone could take so long that the app closes the view as stuck
   let step = withoutGpu(renderer) ? STEPS.length - 1 : 0;
   const resize = () => {
+    // A view folded away has no size
+    if (!innerWidth || !innerHeight) return;
     renderer.setPixelRatio(Math.min(STEPS[step].pixels, devicePixelRatio || 1));
     renderer.transmissionResolutionScale = STEPS[step].through;
     renderer.setSize(innerWidth, innerHeight, false);
-    camera.aspect = innerWidth / innerHeight;
-    camera.updateProjectionMatrix();
-    if (!turned) home();
+    const { top = 0, right = 0, bottom = 0, left = 0 } = told.covered ?? {};
+    const [width, height] = [Math.max(40, innerWidth - left - right), Math.max(40, innerHeight - top - bottom)];
+    reframe(() => camera.setViewOffset(width, height, -left, -top, innerWidth, innerHeight));
     request();
   };
 
-  const mixer = clips.length ? new THREE.AnimationMixer(model) : null;
-  let told = {};
   let sky = null;
   let backdrop = null;
   const pictureOf = (told) => (told ? skyTexture(told.data, told.width, told.height, true) : null);
   let built;
   let ready = false;
+  let shown = false;
   let news = false;
+  const plain = plainGround(o.ground);
   /** The look's sun, with its shadow */
   const shine = () => {
     const { sun: light, soft, shade, disc: angle, ground: grounded } = told.look;
@@ -603,24 +735,49 @@ async function orbit(o) {
     spread.value = Math.max(0.004, Math.tan((Math.min(soft, 40) * Math.PI) / 360) * (radius / reach) * 0.3);
     ground.material.opacity = shade;
   };
-  /** The clip at its start when it is another; the pose it was loaded in is no clip's */
+  /** What plays; the pose the model was loaded in is no clip's */
   let actions = [];
-  let time = 0;
   let length = 0;
-  const pose = () => {
+  const pose = (time) => {
     // One that ends before the others stands at its end until all start again
     for (const action of actions) action.time = Math.min(time, action.getClip().duration);
     mixer.update(0);
     renderer.shadowMap.needsUpdate = true;
   };
+  const timeOf = ({ playing, time, since }) => (playing && length ? (time + (Date.now() - since) / 1000) % length : time);
   const play = ({ clip }) => {
     const next = clip === 'all' ? clips : clips.slice(clip, clip + 1);
     if (!next.length || (next.length === actions.length && actions[0].getClip() === next[0])) return;
     mixer.stopAllAction();
     actions = next.map((c) => mixer.clipAction(c).play());
     length = Math.max(...next.map((c) => c.duration));
-    time = 0;
-    pose();
+    reframe(measurePoints);
+  };
+  /** The model's points in the poses it takes as it plays, a few of each: what moves stays in sight */
+  function measurePoints() {
+    const poses = length ? [0, 0.2, 0.4, 0.6, 0.8] : [null];
+    points = [];
+    for (const share of poses) {
+      if (share !== null) pose(share * length);
+      points.push(...surface().map((p) => p.sub(center)));
+    }
+  }
+  /** A picture of it as it is seen, all of the view in it */
+  const picture = ({ width, height }) => {
+    const seen = stand();
+    const lens = camera.clone();
+    const target = controls.target.clone();
+    camera.clearViewOffset();
+    camera.aspect = width / height;
+    put(seen);
+    renderer.setPixelRatio(1);
+    renderer.transmissionResolutionScale = 1;
+    renderer.setSize(width, height, false);
+    render();
+    renderer.domElement.toBlob((blob) => say({ type: 'picture', picture: blob }), 'image/png');
+    camera.copy(lens);
+    controls.target.copy(target);
+    resize();
   };
   const take = () => {
     news = false;
@@ -636,13 +793,19 @@ async function orbit(o) {
     if (told.look !== was.look || told.sky !== was.sky) {
       finish(renderer, scene, told.look, sky);
       if (backdrop && scene.background === sky) scene.background = backdrop;
+      if (told.look.plain) scene.background = plain;
       shine();
     }
-    if (mixer && told.play && told.play !== was.play) play(told.play);
-    if (told.side && told.side !== was.side) {
-      VIEWS[told.side.name]?.();
-      turned = told.side.name !== 'reset';
+    if (told.covered !== was.covered) resize();
+    if (mixer && told.play && told.play !== was.play) {
+      play(told.play);
+      pose(timeOf(told.play));
     }
+    if (told.side && told.side !== was.side) {
+      side = told.side.name;
+      face(side);
+    }
+    if (told.picture && told.picture !== was.picture) wanted = told.picture;
     // The first shaders are built while the page goes on answering: on a slow GPU they take seconds
     built ??= renderer.compileAsync(scene, camera).finally(() => {
       ready = true;
@@ -651,6 +814,16 @@ async function orbit(o) {
     request();
   };
 
+  let wanted = null;
+  const render = () => {
+    if (disc.visible) {
+      const far = camera.far * 0.9;
+      disc.position.copy(camera.position).addScaledVector(disc.userData.toward, far);
+      disc.scale.setScalar(disc.userData.size * far);
+      disc.lookAt(camera.position);
+    }
+    renderer.render(scene, camera);
+  };
   // Frames asked for right after one another tell how long one takes; one after a pause does not
   let pending = 0;
   let last = 0;
@@ -673,23 +846,21 @@ async function orbit(o) {
     if (news) take();
     if (!ready) return;
     measure(now);
-    const moving = actions.length && told.play.playing;
-    if (moving) {
-      // From where it stood when it was paused, or after a hidden tab
-      time += last ? Math.min((now - last) / 1000, 0.1) : 0;
-      if (time > length) time = length ? time % length : 0;
-      pose();
+    if (glide) gliding(now);
+    if (actions.length && told.play.playing) {
+      pose(timeOf(told.play));
       request();
     }
     controls.update();
-    if (disc.visible) {
-      const far = camera.far * 0.9;
-      disc.position.copy(camera.position).addScaledVector(disc.userData.toward, far);
-      disc.scale.setScalar(disc.userData.size * far);
-      disc.lookAt(camera.position);
-    }
-    renderer.render(scene, camera);
+    turned();
+    if (wanted) picture(wanted);
+    wanted = null;
+    render();
     last = pending ? now : 0;
+    if (shown) return;
+    shown = true;
+    canvas.style.opacity = '1';
+    say({ type: 'shown', ...factsOf(model, box, clips) });
   }
   controls.addEventListener('change', request);
   canvas.addEventListener('webglcontextrestored', () => {
@@ -710,14 +881,18 @@ async function orbit(o) {
       camera.position.copy(controls.target).add(camera.position.clone().sub(controls.target).multiplyScalar(k));
       controls.update();
     };
-    const keys = { ArrowLeft: () => turn(-0.26, 0), ArrowRight: () => turn(0.26, 0), ArrowUp: () => turn(0, -0.2), ArrowDown: () => turn(0, 0.2), '+': () => zoom(0.85), '=': () => zoom(0.85), '-': () => zoom(1 / 0.85), 0: home, Home: home };
+    const keys = { ArrowLeft: () => turn(-0.26, 0), ArrowRight: () => turn(0.26, 0), ArrowUp: () => turn(0, -0.2), ArrowDown: () => turn(0, 0.2), '+': () => zoom(0.85), '=': () => zoom(0.85), '-': () => zoom(1 / 0.85), 0: () => face('reset'), Home: () => face('reset') };
     const act = keys[e.key];
     if (!act) return;
     e.preventDefault();
-    turned = true;
+    glide = null;
     act();
   });
+  measurePoints();
+  controls.target.copy(center);
+  camera.position.copy(center).add(new THREE.Vector3(...HOME));
   resize();
+  face('reset', 0);
   // Taken with the next frame: a light being turned may be told faster than a slow GPU draws
   addEventListener('app-told', () => {
     news = true;

@@ -3,11 +3,11 @@
 // checked
 import { effect, type ReadonlySignal } from '@preact/signals';
 import * as fdb from '../../../lib/db/files';
-import { atPath, catalogFile, ensureCatalog, type FileEntry } from '../../../lib/db/catalog';
+import { atPath, catalogFile, ensureCatalog, isTemporary, type FileEntry } from '../../../lib/db/catalog';
 import { newId } from '../../../lib/db/repo';
-import { folderOf, isInside } from '../../../lib/paths';
+import { baseName, folderOf, isInside } from '../../../lib/paths';
 import { isRecord } from '../../../lib/parse';
-import { lightAndClips, orbitPage, teller, viewModel, type ModelFiles, type ModelViews, type OrbitLabels } from '../../../lib/sandbox/view-3d.on-use';
+import { lightAndClips, orbitPage, parseViewSaid, teller, viewModel, type ModelFiles, type ModelViews, type OrbitLook, type ViewSaid } from '../../../lib/sandbox/view-3d.on-use';
 import type { Viewing } from '../../../lib/scene/view-light';
 import { isModel, type Over, type ViewsAsked } from '../../../lib/sandbox/view-3d-options';
 
@@ -15,15 +15,13 @@ import { isModel, type Over, type ViewsAsked } from '../../../lib/sandbox/view-3
 const RESTS_MS = 150;
 
 /**
- * A model's 3D view in the preview, which shows it as `viewing` says and gives its file's card a picture of it; with
- * the light the file says, its clips' names and whether they can play together
+ * A model's 3D view in the preview, which shows it as `viewing` says and tells `heard` what it says; with the light the
+ * file says, its clips' names and whether they can play together
  */
-export async function modelView(f: FileEntry, labels: OrbitLabels, viewing: ReadonlySignal<Viewing>) {
+export async function modelView(f: FileEntry, look: OrbitLook, viewing: ReadonlySignal<Viewing>, heard: (said: ViewSaid) => void) {
   const files = await modelFilesOf(f);
   const { own, ...clips } = await lightAndClips(files);
-  const shown = await orbitPage(files, labels, {
-    sunInFile: !!own.sun?.on,
-    picture: () => modelPicture(f.id),
+  const shown = await orbitPage(files, look, !!own.sun?.on, {
     tell: (send) => {
       const told = teller(own);
       let shown: Viewing['direction'];
@@ -37,10 +35,25 @@ export async function modelView(f: FileEntry, labels: OrbitLabels, viewing: Read
         send(told(now, turning));
         if (turning) resting = setTimeout(() => send(told(now)), RESTS_MS);
       });
-      return () => (clearTimeout(resting), end());
+      return () => {
+        clearTimeout(resting);
+        end();
+        // Who waits for a picture of a view that is gone gets none
+        heard({ type: 'picture', picture: null });
+      };
+    },
+    hear: (raw) => {
+      const said = parseViewSaid(raw);
+      if (said) heard(said);
     }
   });
   return { ...shown, own, ...clips };
+}
+
+/** A picture the user made of a model's view, saved beside it under its name */
+export function savePicture(f: FileEntry, picture: Blob): Promise<FileEntry> {
+  const name = `${baseName(f.path).replace(/\.[^.]*$/, '')}.png`;
+  return fdb.storeBytes({ id: newId(), mime: 'image/png', origin: { kind: 'made' }, folder: folderOf(f.path), name, ...(f.conversationId ? { conversationId: f.conversationId } : {}) }, picture, isTemporary(f.id));
 }
 
 /** A model as its views see it, or its lines over a picture (none of either: only its numbers), for preview_3d */
@@ -149,10 +162,9 @@ export async function keepPicture(id: string): Promise<void> {
   if (r.image) await fdb.setPageThumb(id, version, await createImageBitmap(r.image));
 }
 
-/** Where a picture of a model's view goes, for its file's card, while it has none of its current version */
-function modelPicture(id: string): ((view: ImageBitmap) => void) | undefined {
-  const f = catalogFile(id);
-  if (!f || !isModel(f.path) || fdb.hasPageThumb(f)) return undefined;
-  const version = f.current.at;
-  return (view) => void fdb.setPageThumb(id, version, view).catch(() => {});
+/** A model's file as it is shown is given a picture of its view, for its card, if it has none of that version */
+export async function pictureShown(f: FileEntry, take: (size: { width: number; height: number }) => Promise<Blob | null>): Promise<void> {
+  if (fdb.hasPageThumb(f)) return;
+  const picture = await take({ width: 640, height: 480 });
+  if (picture) await fdb.setPageThumb(f.id, f.current.at, await createImageBitmap(picture));
 }

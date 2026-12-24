@@ -1,134 +1,142 @@
-// The controls over a 3D model's view (ModelFile.tsx): the light it is seen in, where that light comes from, what is
-// behind it, its animation, and the side it is seen from. They change how it looks here only, never its file
-import type { ReadonlySignal } from '@preact/signals';
-import { useRef } from 'preact/hooks';
-import { Button, cx, Icon, IconButton, IconPath, Select } from '../../../components/ui';
-import type { LightSettings } from '../../../lib/scene/gltf';
-import type { SunState } from '../../../lib/scene/model';
-import { firstLight, hasOwnLight, litBy, TURNS, VIEW_LIGHTS, type Viewing } from '../../../lib/scene/view-light';
-import { isOneOf } from '../../../lib/parse';
+// The controls over a 3D model's view (ModelFile.tsx): its sides on a small cube, its time line, and a drawer at its foot with
+// the rest, a tab each (ModelTabs.tsx). They change how it looks here only, never its file. What stands over the view's
+// edges is told to it, so that the model stays in sight in the rest of it
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { InPane } from '../../../components/preview/Preview';
+import { Collapse, cx, Icon, IconButton, IconPath, LineTabs } from '../../../components/ui';
+import { toolsOpen } from '../../../state/screen/pane';
+import { layoutWidth, sheetStop } from '../../../state/screen/ui';
 import { t } from './model-view-messages';
+import { TABS, type ModelTools, type TabId } from './ModelTabs';
+import { ModelTimeline } from './ModelTimeline';
+import { SideCube } from './SideCube';
 
-const PAUSE = 'M8 5v14M16 5v14';
-/** The least height the light is turned to: lower, its shadows have no end */
-const LOWEST = 2;
-/** How far a drag goes from overhead to the horizon, in CSS pixels: longer than the dial, to turn it finely */
-const REACH = 70;
+const PANEL = 'model-tools';
+/** What stands at the view's top corners in the pane (its bar), in CSS pixels */
+const BAR = 60;
+const MARGIN = 10;
 
-type Direction = Pick<SunState, 'azimuth' | 'elevation'>;
-
-/**
- * Where the light comes from, on a dial that is the sky seen from above: the middle is overhead, the rim the horizon,
- * the lower side the model's front. Dragged it turns, a press puts the light there, the arrow keys move it
- */
-function LightDial({ value: { azimuth, elevation }, disabled, onChange }: { value: Direction; disabled: boolean; onChange(d: Direction): void }) {
-  const from = useRef<{ x: number; y: number; at: [number, number]; moved: boolean } | null>(null);
-  const out = 1 - Math.min(90, Math.max(0, elevation)) / 90;
-  const turn = (azimuth * Math.PI) / 180;
-  const at: [number, number] = [out * Math.sin(turn), out * Math.cos(turn)];
-  /** The light at a point of the dial (1 from its middle to its rim) */
-  const put = (x: number, y: number) => {
-    const r = Math.min(1, Math.hypot(x, y));
-    onChange({ azimuth: r < 0.02 ? azimuth : (Math.atan2(x, y) * 180) / Math.PI, elevation: Math.max(LOWEST, 90 * (1 - r)) });
+/** clips: their names; together: whether they can play as one */
+export function ModelControls({ clips, together, ...tools }: ModelTools & { clips: readonly string[]; together: boolean }) {
+  const { viewing, onChange, facts } = tools;
+  const inPane = useContext(InPane);
+  const [tab, setTab] = useState<TabId>(TABS[0].id);
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const foot = useRef<HTMLDivElement>(null);
+  /** Where the focus goes as the drawer opens or closes: its tab, or what opened it */
+  const focus = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const el = foot.current;
+    if (!el) return;
+    const cover = () => onChange({ covered: { top: inPane ? BAR : MARGIN, right: MARGIN, bottom: el.offsetHeight + MARGIN, left: MARGIN } });
+    cover();
+    // In the next frame: what it changes may resize what is observed around it
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(cover);
+    });
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    };
+    // oxlint-disable-next-line react/exhaustive-deps -- onChange only writes
+  }, [inPane]);
+  useLayoutEffect(() => {
+    const to = focus.current;
+    focus.current = null;
+    if (to) root.current?.querySelector<HTMLElement>(to)?.focus({ preventScroll: true });
+  }, [open]);
+  const show = (on: boolean, from: Element | null, to?: TabId) => {
+    if (inPane) toolsOpen(on, from);
+    focus.current = on ? '[role="tab"][aria-selected="true"]' : `[data-opens="${opener.current}"]`;
+    if (to) setTab(to);
+    setOpen(on);
   };
-  const keys: Record<string, Direction> = {
-    ArrowLeft: { azimuth: azimuth - 10, elevation },
-    ArrowRight: { azimuth: azimuth + 10, elevation },
-    ArrowUp: { azimuth, elevation: Math.min(90, elevation + 5) },
-    ArrowDown: { azimuth, elevation: Math.max(LOWEST, elevation - 5) }
+  const opener = useRef('all');
+  // The user put the sheet back at half: no room for the drawer there
+  const half = inPane && layoutWidth.value === 'phone' && sheetStop.value !== 'full';
+  useEffect(() => {
+    if (half) setOpen(false);
+  }, [half]);
+  // Esc in the drawer closes it, before the preview around it closes, whose own Esc runs on the way down too
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || !(e.target instanceof Element) || !root.current?.contains(e.target)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      show(false, e.target);
+    };
+    addEventListener('keydown', onKey, true);
+    return () => removeEventListener('keydown', onKey, true);
+    // oxlint-disable-next-line react/exhaustive-deps -- show only writes
+  }, [open]);
+  const openFrom = (id: TabId, from: string) => (e: MouseEvent) => {
+    opener.current = from;
+    show(true, e.currentTarget instanceof Element ? e.currentTarget : null, id);
   };
-  return (
-    <div
-      role="slider"
-      tabIndex={disabled ? -1 : 0}
-      aria-label={t('light.direction')}
-      aria-disabled={disabled}
-      aria-valuemin={-180}
-      aria-valuemax={180}
-      aria-valuenow={Math.round(azimuth)}
-      aria-valuetext={t('light.directionValue', { azimuth: Math.round(azimuth), elevation: Math.round(elevation) })}
-      data-tip={t('light.direction')}
-      class={cx('relative size-8 shrink-0 touch-none rounded-full border border-line-strong bg-sunken transition-colors duration-200 select-none pointer-coarse:size-9', disabled ? 'cursor-not-allowed opacity-40' : 'cursor-grab hover:border-ink/50 active:cursor-grabbing')}
-      onPointerDown={(e) => {
-        if (disabled) return;
-        e.currentTarget.setPointerCapture(e.pointerId);
-        from.current = { x: e.clientX, y: e.clientY, at, moved: false };
-      }}
-      onPointerMove={(e) => {
-        const f = from.current;
-        if (!f) return;
-        const [dx, dy] = [e.clientX - f.x, e.clientY - f.y];
-        if (!f.moved && Math.hypot(dx, dy) < 3) return;
-        f.moved = true;
-        put(f.at[0] + dx / REACH, f.at[1] + dy / REACH);
-      }}
-      onPointerUp={(e) => {
-        const f = from.current;
-        from.current = null;
-        if (!f || f.moved) return;
-        const box = e.currentTarget.getBoundingClientRect();
-        put(((e.clientX - box.left) / box.width) * 2 - 1, ((e.clientY - box.top) / box.height) * 2 - 1);
-      }}
-      onPointerCancel={() => (from.current = null)}
-      onKeyDown={(e) => {
-        const next = keys[e.key];
-        if (!next || disabled) return;
-        e.preventDefault();
-        onChange({ ...next, azimuth: ((((next.azimuth + 180) % 360) + 360) % 360) - 180 });
-      }}
-    >
-      <span aria-hidden="true" class="absolute top-1/2 left-1/2 size-2.5 rounded-full bg-accent" style={{ transform: `translate(calc(-50% + ${at[0] * 10}px), calc(-50% + ${at[1] * 10}px))` }} />
-    </div>
+  const Body = TABS.find((x) => x.id === tab)?.Body ?? TABS[0].Body;
+  /** All the tools, where there is no room for a row of them */
+  const all = (
+    <IconButton label={t('tools.open')} data-opens="all" class={cx('size-11 shrink-0 rounded-full! [@container_(min-height:30rem)]:hidden', open && 'hidden!')} onClick={openFrom(tab, 'all')}>
+      <Icon name="sliders" class="size-5" />
+    </IconButton>
   );
-}
-
-const GROUP = 'panel shrink-0 pointer-events-auto flex items-center gap-1 rounded-xl p-1 text-ink';
-
-export function ModelControls({ viewing, onChange, own, clips, together }: { viewing: ReadonlySignal<Viewing>; onChange(next: Partial<Viewing>): void; /** The light the file says */ own: LightSettings; clips: readonly string[]; /** Whether the clips can play as one */ together: boolean }) {
-  const v = viewing.value;
-  const lit = litBy(v, own);
-  const { clip, playing } = v.play;
-  const plain = lit.background.type === 'color';
   return (
-    // In a short view (a phone's half-height sheet) one row that scrolls sideways, to leave the model in sight
-    <div class="pointer-events-none absolute inset-x-2 bottom-2 flex flex-wrap items-center gap-1.5 [@container_(max-height:24rem)]:flex-nowrap [@container_(max-height:24rem)]:overflow-x-auto [@container_(max-height:24rem)]:[scrollbar-width:none]">
-      <div class={GROUP}>
-        {/* Another light comes from where it does, on the background chosen */}
-        <Select compact aria-label={t('light.label')} class="h-8 pointer-coarse:h-9" value={v.light ?? firstLight(own)} onChange={(e) => isOneOf(VIEW_LIGHTS, e.currentTarget.value) && onChange({ light: e.currentTarget.value, direction: undefined })}>
-          {VIEW_LIGHTS.filter((l) => l !== 'own' || hasOwnLight(own)).map((l) => (
-            <option key={l} value={l}>
-              {t(`light.${l}`)}
-            </option>
-          ))}
-        </Select>
-        <LightDial value={lit.sun} disabled={!lit.sun.on} onChange={(direction) => onChange({ direction })} />
-        <IconButton label={t('background.plain')} aria-pressed={plain} class={cx('size-8 pointer-coarse:size-9', plain && 'bg-glass-strong text-ink-strong')} onClick={() => onChange({ plain: !plain })}>
-          <Icon name="image" />
-        </IconButton>
-      </div>
-      {clips.length > 0 && (
-        <div class={GROUP}>
-          <IconButton label={t(playing ? 'clip.pause' : 'clip.play')} class="size-8 pointer-coarse:size-9" onClick={() => onChange({ play: { clip, playing: !playing } })}>
-            {playing ? <IconPath d={PAUSE} /> : <Icon name="play" />}
-          </IconButton>
-          {clips.length > 1 && (
-            <Select compact aria-label={t('clip.label')} class="h-8 max-w-32 pointer-coarse:h-9" value={String(clip)} onChange={(e) => onChange({ play: { clip: e.currentTarget.value === 'all' ? 'all' : Number(e.currentTarget.value), playing } })}>
-              {together && <option value="all">{t('clip.all')}</option>}
-              {clips.map((name, i) => (
-                <option key={i} value={String(i)}>
-                  {name || t('clip.unnamed', { n: i + 1 })}
-                </option>
-              ))}
-            </Select>
-          )}
+    <div ref={root} class="pointer-events-none absolute inset-0 text-ink [container-type:size]">
+      <SideCube side={viewing.side?.name} onTurn={(name) => onChange({ side: { name } })} class={cx('right-3 [@container_(max-height:20rem)]:hidden', inPane ? 'top-17' : 'top-3', open && 'invisible')} />
+      <div ref={foot} class="absolute inset-x-2 bottom-2 md:inset-x-3 md:bottom-3">
+        {clips.length > 0 ? (
+          <ModelTimeline play={viewing.play} onPlay={(play) => onChange({ play })} clips={clips} lengths={facts?.lengths} together={together}>
+            {all}
+          </ModelTimeline>
+        ) : (
+          <div class="flex justify-end">
+            <div class={cx('view-tool pointer-events-auto rounded-full [@container_(min-height:30rem)]:hidden', open && 'hidden!')}>{all}</div>
+          </div>
+        )}
+        <div class="hidden [@container_(min-height:30rem)]:block">
+          <Collapse open={!open}>
+            <div class="flex pt-2">
+              <div class="view-tool pointer-events-auto flex items-center rounded-full p-px">
+                {TABS.map(
+                  (x) =>
+                    'icon' in x && (
+                      <button key={x.id} type="button" data-opens={x.id} class="flex h-11 items-center gap-2 rounded-full px-4 text-sm font-medium transition duration-200 hover:bg-glass-strong active:scale-[.97]" onClick={openFrom(x.id, x.id)}>
+                        <IconPath d={x.icon} class="size-4.5" />
+                        {t(`tab.${x.id}`)}
+                      </button>
+                    )
+                )}
+                <IconButton label={t('tools.open')} data-opens="row" class="size-11 rounded-full!" onClick={openFrom(tab, 'row')}>
+                  <Icon name="sliders" class="size-4.5" />
+                </IconButton>
+              </div>
+            </div>
+          </Collapse>
         </div>
-      )}
-      <div role="group" aria-label={t('turn.label')} class={cx(GROUP, 'gap-0! sm:ml-auto')}>
-        {TURNS.map((name) => (
-          <Button key={name} class="h-8 text-xs! pointer-coarse:h-9" onClick={() => onChange({ side: { name } })}>
-            {t(`turn.${name}`)}
-          </Button>
-        ))}
+        <Collapse open={open}>
+          <section
+            aria-label={t('tools.label')}
+            class="view-tool pointer-events-auto mt-2 flex max-h-[max(11rem,100cqh-18rem)] flex-col rounded-[22px] [--tint:82%]"
+          >
+            <div class="flex shrink-0 items-center border-b border-line pr-1 pl-2">
+              <LineTabs class="min-w-0 flex-1" label={t('tools.label')} panel={PANEL} tabs={TABS.map(({ id }) => ({ id, label: t(`tab.${id}`) }))} value={tab} onChange={setTab} />
+              <IconButton label={t('tools.close')} class="size-11 shrink-0 rounded-full!" onClick={(e) => show(false, e.currentTarget)}>
+                <Icon name="chevron-down" class="size-5" />
+              </IconButton>
+            </div>
+            {/* As high for every tab: another chosen moves neither the drawer nor the model over it */}
+            <div id={PANEL} role="tabpanel" aria-labelledby={`${PANEL}-tab`} tabIndex={0} class="scroll-thin @container h-58 min-h-0 overflow-y-auto rounded-b-[21px] @xl:h-40">
+              <div key={tab} class="fade-in p-3 sm:p-4">
+                <Body {...tools} />
+              </div>
+            </div>
+          </section>
+        </Collapse>
       </div>
     </div>
   );

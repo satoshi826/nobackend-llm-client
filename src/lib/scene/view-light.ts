@@ -3,7 +3,7 @@
 // become the scene's own there, and looks the same.
 import { daylight } from './atmosphere';
 import type { LightSettings } from './gltf';
-import { DEFAULT_SUN, EMPTY_SCENE, type SceneState, type Shown, type SunState, type Vec3 } from './model';
+import { DEFAULT_SUN, EMPTY_SCENE, type BackgroundState, type SceneState, type Shown, type SunState } from './model';
 
 /** The lights to choose from; own: the file's */
 export const VIEW_LIGHTS = ['own', 'studio', 'sky', 'evening', 'room'] as const;
@@ -18,22 +18,41 @@ export interface ViewChoice {
   plain?: boolean;
 }
 
-/** The views the user turns to in one press */
-export const TURNS = ['front', 'right', 'back', 'top', 'reset'] as const;
+/** The views the user turns to in one press; reset: the one a model is first seen from */
+export const TURNS = ['reset', 'front', 'right', 'top', 'back', 'left', 'bottom'] as const;
 export type Turn = (typeof TURNS)[number];
 
-/** How the user looks at a model: the light they chose, the clip that plays (or all as one), and the view they turned to last */
+/** The clip that plays (or all as one): it stood at `time` seconds at `since` (Date.now()), and goes on from there while playing */
+export interface Play {
+  clip: Shown;
+  playing: boolean;
+  time: number;
+  since: number;
+}
+/** Where a clip of a length stands now */
+export const timeOf = ({ playing, time, since }: Play, length: number, now: number): number => (playing && length > 0 ? (time + (now - since) / 1000) % length : time);
+
+/** How the user looks at a model */
 export interface Viewing extends ViewChoice {
-  play: { clip: Shown; playing: boolean };
+  play: Play;
+  /** The side they turned to last, until they turn the model away from it */
   side?: { name: Turn };
+  /** What lies over the view's edges, in CSS pixels: the model is framed in the rest */
+  covered?: { top: number; right: number; bottom: number; left: number };
+  /** The picture of it asked for last, in pixels */
+  picture?: { width: number; height: number };
 }
 
 export type Lit = Pick<SceneState, 'sun' | 'environment' | 'background'>;
 
+/** The colour of the plain ground behind a model whose file names none (linear): that of --ground-* halfway out, dark, which the view draws */
+const PLAIN: BackgroundState = { type: 'color', color: [0.034, 0.042, 0.07] };
+
+/** A sky is seen behind the model; a studio lights it from out of sight */
 const lit = (sun: Partial<SunState>, type: 'sky' | 'studio', intensity: number): Lit => ({
   sun: { ...DEFAULT_SUN, ...sun },
   environment: { type, intensity, rotation: 0 },
-  background: { type: 'environment' }
+  background: type === 'sky' ? { type: 'environment' } : PLAIN
 });
 
 /** A wide lamp gives a soft shadow (angularDiameter); a sun, a sharp one */
@@ -45,9 +64,6 @@ const LIGHTS: Record<Exclude<ViewLight, 'own'>, Lit> = {
   evening: lit({ azimuth: -92, elevation: 5, intensity: 3.2, color: [1, 1, 1] }, 'sky', 1),
   room: lit({ azimuth: -50, elevation: 40, angularDiameter: 10, intensity: 3.5, color: [1, 0.86, 0.7] }, 'studio', 0.14)
 };
-
-/** The plain colour behind a model whose file names none (linear) */
-const PLAIN: Vec3 = [0.55, 0.57, 0.61];
 
 /** Whether the file sets a light the view can show: not a picture it names, which the file does not hold */
 export const hasOwnLight = ({ sun, environment, background }: LightSettings): boolean => (sun !== undefined || environment !== undefined || background !== undefined) && environment?.type !== 'image';
@@ -74,7 +90,7 @@ export function sceneLit(choice: ViewChoice, own: LightSettings): Lit {
 export function litBy(choice: ViewChoice, own: LightSettings): Lit {
   const light = choice.light ?? firstLight(own);
   const { sun, environment, background } = light === 'own' ? { ...EMPTY_SCENE, ...own } : LIGHTS[light];
-  const plain = own.background?.type === 'color' ? own.background : { type: 'color' as const, color: PLAIN };
+  const plain = own.background?.type === 'color' ? own.background : PLAIN;
   const turned = { ...sun, ...choice.direction };
   return {
     sun: underSky(choice, own) ? { ...turned, intensity: turned.intensity * exposed(turned.elevation) } : turned,

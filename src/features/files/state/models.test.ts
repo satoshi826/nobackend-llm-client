@@ -1,7 +1,16 @@
 import 'fake-indexeddb/auto';
-import { describe, expect, it } from 'vitest';
-import { resourcesOf } from './models.on-use';
+import { signal } from '@preact/signals';
+import { describe, expect, it, vi } from 'vitest';
+import * as fdb from '../../../lib/db/files';
+import { modelView, resourcesOf } from './models.on-use';
+import type { Viewing } from '../../../lib/scene/view-light';
 import { isModel } from '../../../lib/sandbox/view-3d-options';
+
+// The page itself is the sandbox's: here only what goes to it and comes back
+vi.mock('../../../lib/sandbox/view-3d.on-use', async (original) => ({
+  ...(await original<typeof import('../../../lib/sandbox/view-3d.on-use')>()),
+  orbitPage: (_model: unknown, _look: unknown, _sunInFile: boolean, page: object) => Promise.resolve({ html: '', page })
+}));
 
 describe('3D models', () => {
   it('are .glb and .gltf files', () => {
@@ -16,5 +25,16 @@ describe('3D models', () => {
     };
     expect(resourcesOf(JSON.stringify(gltf))).toEqual(['table.bin', 'tex/wood grain.png']);
     expect(resourcesOf('not json')).toEqual([]);
+  });
+
+  it('answer a picture still asked of a view that is gone, with none', async () => {
+    const gltf = new Blob([JSON.stringify({ asset: { version: '2.0' }, scenes: [{ nodes: [] }] })], { type: 'model/gltf+json' });
+    const f = await fdb.storeBytes({ id: 'm1', mime: gltf.type, origin: { kind: 'made' }, folder: '', name: 'a.gltf' }, gltf, false);
+    const heard = vi.fn();
+    const { page } = await modelView(f, { label: '', ground: ['', ''] }, signal<Viewing>({ play: { clip: 0, playing: false, time: 0, since: 0 } }), heard);
+    const gone = page.tell?.(() => {});
+    expect(heard).not.toHaveBeenCalled();
+    gone?.();
+    expect(heard).toHaveBeenCalledWith({ type: 'picture', picture: null });
   });
 });

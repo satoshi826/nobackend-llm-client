@@ -1294,9 +1294,11 @@ const MOVING = withMore(BLOCKS, (json) => {
 export const modelViewer: Flow = {
   name: 'model-viewer',
   draws3d: true,
+  // What is not a model, as Chromium and WebKit say it
+  expected: ['is not valid JSON', 'JSON Parse error'],
   label:
-    "a model without a light is seen in the studio's, drawn only when something changes; another light, the light turned by the keys and by a drag, and a plain background each change the picture → one with a light and a background of its own is seen in those → one with two clips that move different things plays both at once, pauses and shows one alone → none of it is written to a file → beside the chat, a light chosen is offered in the editor, which writes it only once the user takes it",
-  async run({ page, url, a11y, focus, shot }) {
+    "a model without a light is seen in the studio's, drawn only when something changes; another light, the light turned by the keys and by a drag, and its scenery each change the picture; the cube turns to a side, then to the one behind it; a picture of it is saved beside it; its numbers are told; Esc closes the tools and gives the focus back → one with a light and a background of its own is seen in those → one with two clips that move different things plays both at once, pauses, is put at a time and shows one alone → none of it is written to a file → beside the chat, a light chosen is offered in the editor, which writes it only once the user takes it → a file that is no model says so → on a phone, the half sheet's tools raise it over the chat's header and closing them lowers it, the handle does the same by the keyboard, and its name's menu folds it",
+  async run({ page, url, a11y, focus, shot, newContext }) {
     await page.goto(url);
     await addVenice(page);
     await openFilesTab(page);
@@ -1332,7 +1334,10 @@ export const modelViewer: Flow = {
     };
     const saved = async (on: Locator) => {
       const download = page.waitForEvent('download');
-      await on.getByRole('button', { name: 'Download', exact: true }).click();
+      // Beside the chat, in the menu of the file's name
+      const menu = on.getByRole('button', { name: 'blocks.gltf', exact: true, expanded: false });
+      if (on !== layer) await menu.click();
+      await (on === layer ? on.getByRole('button', { name: 'Download', exact: true }) : page.getByRole('menuitem', { name: 'Download' })).click();
       return readFileSync(await (await download).path(), 'utf8');
     };
     const unchanged = async (on: Locator, name: string, text: string) => {
@@ -1342,12 +1347,14 @@ export const modelViewer: Flow = {
       await layer.getByRole('button', { name: 'Close', exact: true }).click();
       await layer.waitFor({ state: 'detached' });
     };
-    const light = layer.getByRole('combobox', { name: 'Light', exact: true });
+    const tools = (on: Locator, tab: string) => on.getByRole('tab', { name: tab, exact: true }).click();
+    const lights = (on: Locator) => on.getByRole('group', { name: 'Light', exact: true });
+    const chosen = (on: Locator) => lights(on).locator('[aria-current]').textContent();
+    const choose = (on: Locator, name: string) => lights(on).getByRole('button', { name, exact: true }).click();
     const direction = layer.getByRole('slider', { name: 'Light direction' });
-    const plain = layer.getByRole('button', { name: 'Plain background' });
+    const views = layer.getByRole('group', { name: 'Views' });
 
     await open('blocks.gltf');
-    if ((await light.inputValue()) !== 'studio' || (await light.locator('option').count()) !== 4) throw new Error('A model without a light is not seen in the studio, or offers a light of its own');
     if (await layer.getByRole('button', { name: 'Play' }).count()) throw new Error('A model that does not move offers to play');
     await still();
     const drawn = await canvas.evaluate(async () => {
@@ -1362,11 +1369,16 @@ export const modelViewer: Flow = {
       return count;
     });
     if (drawn) throw new Error(`The view at rest drew ${drawn} times in half a second`);
+    await shot('viewer');
+    await layer.getByRole('button', { name: 'Light', exact: true }).click();
+    if ((await chosen(layer)) !== 'Studio' || (await lights(layer).getByRole('button').count()) !== 4) throw new Error('A model without a light is not seen in the studio, or offers a light of its own');
     await a11y('viewer');
+    // What says the files were added goes by itself
+    await page.getByText('Imported 3 files').waitFor({ state: 'detached' });
     await focus('viewer');
     await shot('viewer studio');
-    for (const name of ['sky', 'evening', 'room']) {
-      await changes(`the light ${name}`, () => light.selectOption(name));
+    for (const name of ['Sky', 'Evening', 'Dark room']) {
+      await changes(`the light ${name}`, () => choose(layer, name));
       await shot(`viewer ${name}`);
     }
     const from = await direction.getAttribute('aria-valuetext');
@@ -1379,33 +1391,60 @@ export const modelViewer: Flow = {
       await page.mouse.up();
     });
     if ((await direction.getAttribute('aria-valuetext')) === from) throw new Error('The dial does not tell where the light is');
-    await changes('a plain background', () => plain.click());
-    if ((await plain.getAttribute('aria-pressed')) !== 'true') throw new Error('The plain background is not marked as chosen');
-    await changes('the view from the back', () => layer.getByRole('button', { name: 'Back', exact: true }).click());
+    await changes("the light's scenery", () => layer.getByRole('tab', { name: 'Scenery' }).click());
+    await tools(layer, 'Info');
+    await layer.getByText('0.95 × 1.00 × 0.50 m').waitFor();
+    await a11y('viewer info');
+    await tools(layer, 'Views');
+    await changes('the view from the left', () => layer.getByRole('button', { name: 'Left', exact: true }).click());
+    await a11y('viewer views');
+    await tools(layer, 'Picture');
+    await layer.getByRole('tab', { name: 'Wide' }).click();
+    await layer.getByRole('button', { name: 'Make picture' }).click();
+    await layer.getByText('Saved in the same folder').waitFor({ timeout: 30_000 });
+    await a11y('viewer picture');
+    await shot('viewer picture');
+    await page.keyboard.press('Escape');
+    const opener = layer.getByRole('button', { name: 'Light', exact: true });
+    await until('the focus to go back to what opened the tools', () => opener.evaluate((el) => el === document.activeElement));
+    await changes('the front', () => views.getByRole('button', { name: 'Front', exact: true }).click());
+    await changes('the side behind it', () => views.getByRole('button', { name: 'Back', exact: true }).click());
     await unchanged(layer, 'blocks.gltf', BLOCKS);
+    await close();
+    await entryName(page, 'blocks.png').click();
+    const made = layer.getByRole('img', { name: 'Image' });
+    await made.waitFor();
+    const [wide, high] = await made.evaluate((img: HTMLImageElement) => [img.naturalWidth, img.naturalHeight]);
+    if (wide !== 2048 || high !== 1152) throw new Error(`The picture is ${wide}×${high} px`);
     await close();
 
     await open('lit.gltf');
-    if ((await light.inputValue()) !== 'own') throw new Error('A model with a light of its own is not seen in it');
+    await layer.getByRole('button', { name: 'Light', exact: true }).click();
+    if ((await chosen(layer)) !== 'File') throw new Error('A model with a light of its own is not seen in it');
     await still();
     const [behind = []] = await colours(page, await picture(), [[0.5, 0.05]]);
     const [r = 0, , b = 0] = behind;
     if (b < r + 60) throw new Error(`The background is not the file's blue: ${behind.join(',')}`);
-    await changes('the studio', () => light.selectOption('studio'));
-    await changes("the file's light", () => light.selectOption('own'));
+    await changes('the studio', () => choose(layer, 'Studio'));
+    await changes("the file's light", () => choose(layer, 'File'));
     await unchanged(layer, 'lit.gltf', LIT);
     await close();
 
     await open('moving.gltf');
-    const clips = layer.getByRole('combobox', { name: 'Animation' });
-    if ((await clips.locator('option').allTextContents()).join() !== 'All,Slide,Rise' || (await clips.inputValue()) !== 'all') throw new Error('Clips that move different things do not start as one');
+    const clips = layer.getByRole('button', { name: /^Choose a motion/ });
+    const menu = page.getByRole('menu', { name: 'Choose a motion' });
+    if ((await clips.textContent()) !== 'All motions') throw new Error('Clips that move different things do not start as one');
     const first = await still();
     await layer.getByRole('button', { name: 'Play' }).click();
     await until('the clip to move', async () => (await picture()) !== first);
     await layer.getByRole('button', { name: 'Pause' }).click();
     await still();
+    await changes('another time', () => layer.getByRole('slider', { name: 'Playback position' }).fill('0.5'));
+    await clips.click();
+    if ((await menu.getByRole('menuitemcheckbox').allTextContents()).join() !== 'All motions,Slide,Rise') throw new Error('The clips are not offered by their names');
+    await a11y('viewer clips');
     await shot('viewer clips');
-    await changes('one clip alone', () => clips.selectOption({ label: 'Rise' }));
+    await changes('one clip alone', () => menu.getByText('Rise').click());
     await unchanged(layer, 'moving.gltf', MOVING);
     await close();
 
@@ -1417,7 +1456,12 @@ export const modelViewer: Flow = {
     await latest(page).getByRole('button', { name: 'Open room/blocks.gltf' }).click();
     const pane = page.getByRole('complementary', { name: 'File' });
     const editor = pane.getByRole('region', { name: '3D scene editor' });
-    const seenIn = pane.getByRole('combobox', { name: 'Light', exact: true });
+    const seenIn = pane.getByRole('button', { name: 'Light', exact: true });
+    /** The tools opened at the light, once its view shows */
+    const openLight = async () => {
+      await seenIn.click();
+      await lights(pane).waitFor();
+    };
     const edit = async () => {
       await pane.getByRole('button', { name: 'Edit', exact: true }).click();
       await editor.getByRole('application').waitFor({ timeout: 60_000 });
@@ -1431,7 +1475,8 @@ export const modelViewer: Flow = {
     await edit();
     if (await offer.count()) throw new Error('The editor offers a light nobody chose');
     await done();
-    await seenIn.selectOption('evening');
+    await openLight();
+    await choose(pane, 'Evening');
     await edit();
     await offer.waitFor();
     await a11y('editor offers the light');
@@ -1440,17 +1485,58 @@ export const modelViewer: Flow = {
     await page.waitForTimeout(1500);
     await done();
     await unchanged(pane, 'room/blocks.gltf', BLOCKS);
-    await seenIn.selectOption('evening');
+    await openLight();
+    await choose(pane, 'Evening');
     await edit();
     await offer.click();
     await offer.waitFor({ state: 'detached' });
     await done();
-    await until("the file's own light to be the one shown", async () => (await seenIn.inputValue()) === 'own');
+    await openLight();
+    await until("the file's own light to be the one shown", async () => (await chosen(pane)) === 'File');
     const text = await saved(pane);
     // The sun as it arrives, orange (its sky is a new scene's own, which goes without saying)
     const [sun] = listOf(fieldsOf(fieldsOf(fieldsOf(JSON.parse(text)).extensions).KHR_lights_punctual).lights).map(fieldsOf);
     const [red = 0, , blue = 0] = listOf(sun?.color).map(Number);
     if (sun?.type !== 'directional' || !(blue < red / 2)) throw new Error(`The evening's light was not written: ${JSON.stringify(sun)}`);
     await shot('viewer with the light written');
+    await pane.getByRole('button', { name: 'Close', exact: true }).click();
+
+    await openFilesTab(page);
+    await main.locator('input[type="file"]').setInputFiles([{ name: 'broken.glb', mimeType: 'model/gltf-binary', buffer: Buffer.from('not a model') }]);
+    await entryName(page, 'broken.glb').click();
+    await layer.getByRole('alert').getByText("This model can't be shown.").waitFor({ timeout: 30_000 });
+    await close();
+
+    // In the sheet of a phone
+    const phone = await (await newContext({ phone: true })).newPage();
+    await phone.goto(url);
+    await addVenice(phone);
+    await send(phone, `#call write_file ${JSON.stringify({ path: '/user/room/moving.gltf', content: MOVING })}`);
+    await settled(phone);
+    await latest(phone).getByRole('button', { name: 'Files changed: 1' }).click();
+    await latest(phone).getByRole('button', { name: 'Open room/moving.gltf' }).click();
+    const sheet = phone.getByRole('region', { name: 'File' });
+    await sheet.getByRole('button', { name: 'Play', exact: true }).and(phone.locator(':enabled')).waitFor({ timeout: 30_000 });
+    /** The share of the screen the sheet takes, once it holds still */
+    const share = async (what: string, fits: (share: number) => boolean) => {
+      const { height } = found(phone.viewportSize(), 'the size of the screen');
+      await until(what, async () => fits(((await sheet.boundingBox())?.height ?? 0) / height));
+    };
+    const half = (x: number) => x > 0.4 && x < 0.6;
+    const full = (x: number) => x > 0.75;
+    await share('the sheet to take half the screen', half);
+    await sheet.getByRole('button', { name: 'Open tools' }).click();
+    await lights(sheet).waitFor();
+    await share('the tools to raise the sheet', full);
+    await sheet.getByRole('button', { name: 'Close tools' }).click();
+    await share('the sheet to go back', half);
+    await sheet.getByRole('button', { name: 'Full screen' }).press('Enter');
+    await share('the handle to raise the sheet', full);
+    await sheet.getByRole('button', { name: 'Back to half' }).press('Enter');
+    await share('the handle to lower the sheet', half);
+    await sheet.getByRole('button', { name: 'moving.gltf', exact: true }).click();
+    await phone.getByRole('menuitem', { name: 'Fold', exact: true }).click();
+    await share('the sheet to fold', (x) => x < 0.2);
+    await phone.close();
   }
 };

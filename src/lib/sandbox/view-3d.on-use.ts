@@ -23,10 +23,35 @@ export interface ModelFiles {
   files: Record<string, string | Blob>;
 }
 
-/** The words of the user's view, in their language: its name, and what it says when the model cannot be shown */
-export interface OrbitLabels {
-  view: string;
-  failed: string;
+/** How the user's view of a model is made: its name in their language, and the colours of its plain ground, from its middle out */
+export interface OrbitLook {
+  label: string;
+  ground: string[];
+}
+
+/** A model's numbers as it is shown: its size in meters, and the length of each clip in seconds */
+export interface ModelFacts {
+  size: Vec3;
+  triangles: number;
+  vertices: number;
+  materials: number;
+  lengths: number[];
+}
+
+/** What the user's view tells (sandbox/view-3d.js orbit()) */
+export type ViewSaid = { type: 'shown'; facts: ModelFacts } | { type: 'failed' | 'turned' } | { type: 'picture'; picture: Blob | null };
+
+const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+
+export function parseViewSaid(raw: unknown): ViewSaid | undefined {
+  if (!isRecord(raw)) return undefined;
+  const { type, triangles, vertices, materials, picture } = raw;
+  if (type === 'failed' || type === 'turned') return { type };
+  if (type === 'picture') return { type, picture: picture instanceof Blob ? picture : null };
+  if (type !== 'shown' || !isCount(triangles) || !isCount(vertices) || !isCount(materials)) return undefined;
+  const [x, y, z] = listOf(raw.size).filter(isCount);
+  if (x === undefined || y === undefined || z === undefined) return undefined;
+  return { type, facts: { size: [x, y, z], triangles, vertices, materials, lengths: listOf(raw.lengths).filter(isCount) } };
 }
 
 const VIEW_FILE = 'view-3d.js';
@@ -44,10 +69,9 @@ const pageHtml = (o: Record<string, unknown>) =>
 const siteFiles = (model: ModelFiles, own: Record<string, string>) => ({ ...model.files, ...own });
 
 /** The user's view of a model, to turn, which `tell` tells how to show it: the page and its files, for SandboxFrame */
-export async function orbitPage(model: ModelFiles, labels: OrbitLabels, o: { sunInFile: boolean } & Required<Pick<SandboxPage, 'picture' | 'tell'>>): Promise<{ html: string; page: SandboxPage }> {
+export async function orbitPage(model: ModelFiles, look: OrbitLook, sunInFile: boolean, on: Required<Pick<SandboxPage, 'tell' | 'hear'>>): Promise<{ html: string; page: SandboxPage }> {
   const view = await view3dSource();
-  const { sunInFile, picture, tell } = o;
-  return { html: pageHtml({ mode: 'orbit', model: model.path, labels, sunInFile }), page: { path: 'index.html', files: siteFiles(model, { [VIEW_FILE]: view }), picture, tell } };
+  return { html: pageHtml({ mode: 'orbit', model: model.path, ...look, sunInFile }), page: { path: 'index.html', files: siteFiles(model, { [VIEW_FILE]: view }), ...on } };
 }
 
 /**
@@ -57,8 +81,9 @@ export async function orbitPage(model: ModelFiles, labels: OrbitLabels, o: { sun
 export function teller(own: LightSettings): (viewing: Viewing, draft?: boolean) => Record<string, unknown> {
   let sky = '';
   let look = '';
+  let choice = '';
   let last: Partial<Viewing> = {};
-  return (viewing, draft = false) => {
+  const light = (viewing: Viewing, draft: boolean): Record<string, unknown> => {
     const lit = litBy(viewing, own);
     const told: Record<string, unknown> = {};
     const { type, intensity } = lit.environment;
@@ -79,11 +104,23 @@ export function teller(own: LightSettings): (viewing: Viewing, draft?: boolean) 
       soft: lit.sun.angularDiameter,
       shade: seen.sun ? (day ? shadeOf(luminance(day.sun.irradiance) * seen.sun.direction[1], luminance(day.sky)) : 0.8 * shareOf(seen.sun.intensity * Math.max(...seen.sun.color) * seen.sun.direction[1], 1.6 * intensity)) : 0,
       // The file's own light shows what the file holds, and no ground it does not
-      ground: !ofFile
+      ground: !ofFile,
+      plain: lit.background.type === 'color' && own.background?.type !== 'color'
     };
     if (look !== (look = JSON.stringify(now))) told.look = now;
-    if (viewing.play !== last.play) told.play = viewing.play;
-    if (viewing.side && viewing.side !== last.side) told.side = viewing.side;
+    return told;
+  };
+  return (viewing, draft = false) => {
+    const { play, side, covered, picture } = viewing;
+    // The light takes work to tell, and most of what changes is not it
+    const chosen = JSON.stringify([viewing.light, viewing.direction, viewing.plain, draft]);
+    const told = {
+      ...(choice !== (choice = chosen) ? light(viewing, draft) : {}),
+      ...(play !== last.play ? { play } : {}),
+      ...(side && side !== last.side ? { side } : {}),
+      ...(covered && covered !== last.covered ? { covered } : {}),
+      ...(picture && picture !== last.picture ? { picture } : {})
+    };
     last = viewing;
     return told;
   };

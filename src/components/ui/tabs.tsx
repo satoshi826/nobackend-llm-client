@@ -81,6 +81,34 @@ export function Segmented<T extends string>({
   );
 }
 
+/**
+ * Tabs on a line at the head of a panel of tools, of which there may be more than fit (they scroll sideways): a bar under
+ * them slides to the selected one. panel: the id of the element that holds what the tab shows (role="tabpanel",
+ * aria-labelledby={`${panel}-tab`})
+ */
+export function LineTabs<T extends string>({ tabs, value, onChange, label, panel, class: className }: { tabs: { id: NoInfer<T>; label: string }[]; value: T; onChange(id: NoInfer<T>): void; label: string; panel: string; class?: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const box = useSelectedBox(ref, '[aria-selected="true"]');
+  return (
+    <div ref={ref} role="tablist" aria-label={label} class={cx('relative flex overflow-x-auto [scrollbar-width:none]', className)}>
+      {box && <span aria-hidden="true" class="absolute bottom-0 left-0 h-0.5 rounded-full bg-accent transition-[translate,width] duration-300 ease-(--ease-out)" style={{ width: `${box.w - 20}px`, translate: `${box.x + 10}px 0` }} />}
+      {tabs.map((x) => (
+        <button
+          key={x.id}
+          type="button"
+          role="tab"
+          id={x.id === value ? `${panel}-tab` : undefined}
+          aria-controls={x.id === value ? panel : undefined}
+          {...tabProps(ref, tabs, x.id, value, onChange, 'ArrowLeft', 'ArrowRight')}
+          class={cx('h-11 shrink-0 px-2.5 text-sm whitespace-nowrap', x.id === value ? 'text-ink-strong' : 'text-muted hover:text-ink')}
+        >
+          {x.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 type Box = { x: number; y: number; w: number; h: number };
 
 /** The box of the item matching `selector` inside `list`, kept as prev when unchanged (so it renders no more) */

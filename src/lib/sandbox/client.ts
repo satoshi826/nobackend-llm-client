@@ -91,6 +91,8 @@ export interface SandboxPage {
    * what ends it. The page finds what it was told so far in window.appTold, and hears of more by the event 'app-told'
    */
   tell?(send: (told: Record<string, unknown>) => void): () => void;
+  /** What the page tells the app while it is shown (window.tellApp), for the taker to check */
+  hear?(said: unknown): void;
 }
 
 /**
@@ -148,6 +150,7 @@ export type FromSandbox =
   | { type: 'callAbort'; id: number }
   | { type: 'log'; entries: PageLog[] }
   | { type: 'storage'; items: Record<string, string> }
+  | { type: 'said'; said: unknown }
   | { type: 'pythonFile'; id: number; name: string }
   | { type: 'pythonKeep'; name: string; data: Blob }
   | { type: 'library'; id: number; path: string }
@@ -179,6 +182,8 @@ export function parseFromSandbox(raw: unknown): FromSandbox | undefined {
       const items = cleanStorage(raw.items);
       return items ? { type, items } : undefined;
     }
+    case 'said':
+      return { type, said: raw.said };
     case 'pythonFile':
       return typeof id === 'number' && typeof name === 'string' ? { type, id, name } : undefined;
     case 'library':
@@ -407,6 +412,7 @@ export function renderInFrame(
       else if (d.type === 'log') onLog?.(d.entries);
       // What the shown page sent: kept only in the shape storage has
       else if (d.type === 'storage') page?.storage?.save(d.items);
+      else if (d.type === 'said') page?.hear?.(d.said);
     };
     // With page: path and files (Blobs go across without copying their bytes), the localStorage it starts with, and
     // the calls it may make
@@ -414,7 +420,8 @@ export function renderInFrame(
       type: 'render',
       html,
       ...(page ? { path: page.path, files: page.files, root: page.root, storage: page.storage?.items(), api: page.api && apiNames(page.api) } : {}),
-      ...(picture ? { keepDrawings: true } : {})
+      ...(picture ? { keepDrawings: true } : {}),
+      ...(page?.hear ? { hears: true } : {})
     });
     const untold = page?.tell?.((told) => {
       port.postMessage({ type: 'tell', told });

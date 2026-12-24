@@ -4,18 +4,20 @@
 // (ModelControls.on-use.tsx) are the app's own, which tell the view what is chosen: how it looks here, never the file.
 // In the pane beside the chat it can be edited (SceneEdit.on-use.tsx)
 import { useSignal } from '@preact/signals';
-import { useContext, useEffect, useState } from 'preact/hooks';
+import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 import type { FileEntry } from '../../../lib/db/catalog';
 import type { SandboxPage } from '../../../lib/sandbox/client';
+import type { ModelFacts, ViewSaid } from '../../../lib/sandbox/view-3d.on-use';
 import type { LightSettings } from '../../../lib/scene/gltf';
-import type { Viewing } from '../../../lib/scene/view-light';
-import { Button, Icon, IconButton, Spinner } from '../../../components/ui';
+import type { Play, Viewing } from '../../../lib/scene/view-light';
+import { Bone, Button, cx, Icon, IconButton, Later, Placeholder } from '../../../components/ui';
 import { InPane, PreviewBar } from '../../../components/preview/Preview';
-import { editInPane } from '../../../state/screen/pane';
+import { editInPane, moveSheet } from '../../../state/screen/pane';
+import { layoutWidth } from '../../../state/screen/ui';
 import { SandboxFrame } from '../../../components/SandboxFrame';
 import { downloadFile } from '../state';
 import { viewedLight } from '../state/viewed-light';
-import { DeleteFileButton, FileName, FilePlace, UseInChat, WebSource } from './common';
+import { DeleteFileButton, FileName, FileNameMenu, FilePlace, UseInChat } from './common';
 import { t } from '../messages';
 
 /** Whether the scene editor can edit the model: a .glb, which it writes back whole, or a .gltf, with the files it names */
@@ -23,74 +25,127 @@ export const editable = (f: FileEntry) => /\.gl(b|tf)$/i.test(f.path);
 
 /** What a model's view needs, loaded when one is first shown */
 const loadParts = async () => {
-  const [{ modelView }, { ModelControls }, { choseLight, sceneLit }] = await Promise.all([import('../state/models.on-use'), import('./ModelControls.on-use'), import('../../../lib/scene/view-light')]);
-  return { modelView, ModelControls, choseLight, sceneLit };
+  const [{ modelView, pictureShown }, { ModelControls }, { choseLight, sceneLit }] = await Promise.all([import('../state/models.on-use'), import('./ModelControls.on-use'), import('../../../lib/scene/view-light')]);
+  return { modelView, pictureShown, ModelControls, choseLight, sceneLit };
 };
 type Parts = Awaited<ReturnType<typeof loadParts>>;
+type Loaded = { html: string; page: SandboxPage; own: LightSettings; clips: string[]; together: boolean; parts: Parts };
+
+/** The colours of the plain ground, as the view-ground class paints it */
+const groundColors = () => {
+  const style = getComputedStyle(document.documentElement);
+  return ['--ground-1', '--ground-2', '--ground-3'].map((name) => style.getPropertyValue(name).trim());
+};
+
+const still = (clip: Play['clip']): Play => ({ clip, playing: false, time: 0, since: 0 });
 
 export function ModelFile({ f }: { f: FileEntry }) {
   // In the pane beside the chat it can be edited there
   const inPane = useContext(InPane);
-  const viewing = useSignal<Viewing>({ play: { clip: 0, playing: false } });
-  const [shown, setShown] = useState<{ html: string; page: SandboxPage; own: LightSettings; clips: string[]; together: boolean; parts: Parts } | null>(null);
-  const [failed, setFailed] = useState(false);
-  // Loaded again when the model changes, seen as the user chose; its clips may be others
+  const viewing = useSignal<Viewing>({ play: still(0) });
+  const [loaded, setLoaded] = useState<Loaded | null>(null);
+  // What the view says once its first frame is drawn, or that it cannot show the model
+  const [facts, setFacts] = useState<ModelFacts | 'failed' | null>(null);
+  const change = (next: Partial<Viewing>) => (viewing.value = { ...viewing.peek(), ...next });
+  const frame = useRef<HTMLDivElement>(null);
+  // Who waits for a picture of the view
+  const taker = useRef<((picture: Blob | null) => void) | null>(null);
+  const taken = (picture: Blob | null) => {
+    taker.current?.(picture);
+    taker.current = null;
+  };
+  const picture = (size: { width: number; height: number }) =>
+    new Promise<Blob | null>((resolve) => {
+      taken(null);
+      taker.current = resolve;
+      change({ picture: size });
+    });
+  // Loaded again when the model changes, seen as the user chose, its tools as they were; its clips may be others
   const version = f.current.at;
   useEffect(() => {
     let alive = true;
-    setShown(null);
-    setFailed(false);
-    viewing.value = { ...viewing.peek(), play: { clip: 0, playing: false }, side: undefined };
+    const heard = ({ pictureShown }: Parts) => (said: ViewSaid) => {
+      if (!alive) return;
+      if (said.type === 'shown') {
+        setFacts(said.facts);
+        void pictureShown(f, picture).catch(() => {});
+      } else if (said.type === 'picture') taken(said.picture);
+      else if (said.type === 'failed') setFacts('failed');
+      else change({ side: undefined });
+    };
     void loadParts()
-      .then(async (parts) => ({ ...(await parts.modelView(f, { view: t('model.view'), failed: t('model.failed') }, viewing)), parts }))
+      .then(async (parts) => ({ ...(await parts.modelView(f, { label: t('model.view'), ground: groundColors() }, viewing, heard(parts))), parts }))
       .then(
         (x) => {
           if (!alive) return;
-          if (x.together) viewing.value = { ...viewing.peek(), play: { clip: 'all', playing: false } };
-          setShown(x);
+          change({ play: still(x.together ? 'all' : 0), side: undefined, picture: undefined });
+          setFacts(null);
+          setLoaded(x);
         },
-        () => alive && setFailed(true)
+        () => alive && setFacts('failed')
       );
     return () => {
       alive = false;
+      taken(null);
     };
     // oxlint-disable-next-line react/exhaustive-deps -- the model by its id, path and version
   }, [f.id, f.path, version]);
   const edit = () => {
-    const { own, parts } = shown ?? {};
+    const { own, parts } = loaded ?? {};
     viewedLight.value = own && parts?.choseLight(viewing.peek(), own) ? { fileId: f.id, lit: parts.sceneLit(viewing.peek(), own) } : null;
     editInPane(true);
   };
+  const Controls = loaded?.parts.ModelControls;
+  const failed = facts === 'failed';
   return (
     <>
-      <PreviewBar
-        title={<FileName f={f} />}
-        place={<FilePlace f={f} />}
-        actions={
-          <>
-            {inPane && editable(f) && (
-              <Button class="text-sm" onClick={edit}>
+      {inPane ? (
+        <PreviewBar
+          over
+          title={<FileNameMenu f={f} more={layoutWidth.value === 'phone' ? [{ icon: 'chevron-down', label: t('model.fold'), run: () => moveSheet('bar', frame.current) }] : undefined} />}
+          actions={
+            editable(f) && !failed && (
+              <Button class="px-3! text-sm" onClick={edit}>
                 <Icon name="edit" />
                 {t('model.edit')}
               </Button>
-            )}
-            <UseInChat files={[f]} />
-            <IconButton label={t('download')} onClick={() => void downloadFile(f)}>
-              <Icon name="download" />
-            </IconButton>
-            <DeleteFileButton f={f} />
-          </>
-        }
-      />
-      <WebSource f={f} />
-      <div class="min-h-0 flex-1 px-2 pb-2 sm:px-3 sm:pb-3">
-        {shown ? (
-          <div class="relative h-full [container-type:size]">
-            <SandboxFrame html={shown.html} page={shown.page} reach="none" title={t('model.view')} class="h-full bg-sunken!" />
-            <shown.parts.ModelControls viewing={viewing} onChange={(next) => (viewing.value = { ...viewing.peek(), ...next })} own={shown.own} clips={shown.clips} together={shown.together} />
-          </div>
+            )
+          }
+        />
+      ) : (
+        <PreviewBar
+          title={<FileName f={f} />}
+          place={<FilePlace f={f} />}
+          actions={
+            <>
+              <UseInChat files={[f]} />
+              <IconButton label={t('download')} onClick={() => void downloadFile(f)}>
+                <Icon name="download" />
+              </IconButton>
+              <DeleteFileButton f={f} />
+            </>
+          }
+        />
+      )}
+      <div ref={frame} class={cx('view-ground group/view relative min-h-0 flex-1 overflow-hidden', !inPane && 'md:rounded-b-[21px]')}>
+        {failed ? (
+          <p role="alert" class="grid h-full place-items-center px-6 text-center text-sm text-ink">
+            {t('model.failed')}
+          </p>
         ) : (
-          <div class="grid h-full place-items-center rounded-xl border border-line text-sm text-muted">{failed ? t('model.failed') : <Spinner class="size-5 text-faint" />}</div>
+          <>
+            {/* Not beside a view that was stopped, which says so in the frame's place */}
+            {!facts && (
+              <Later>
+                <Placeholder class={cx('absolute inset-0 place-items-center', loaded ? 'hidden group-has-[iframe]/view:grid' : 'grid')}>
+                  <Bone class="aspect-square h-1/3 rounded-full opacity-40" />
+                </Placeholder>
+              </Later>
+            )}
+            {/* The frame's own ground is clear only in the scheme its page has */}
+            {loaded && <SandboxFrame html={loaded.html} page={loaded.page} reach="none" title={t('model.view')} class="absolute! inset-0 rounded-none! border-0! bg-transparent! [&_iframe]:[color-scheme:light]" />}
+            {loaded && Controls && <Controls f={f} viewing={viewing.value} onChange={change} own={loaded.own} clips={loaded.clips} together={loaded.together} facts={facts} picture={picture} />}
+          </>
         )}
       </div>
     </>

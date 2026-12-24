@@ -7,7 +7,7 @@
 // holds changes not saved (unsaved.ts)
 import { createContext, type ComponentChildren } from 'preact';
 import { createPortal } from 'preact/compat';
-import { useContext, useEffect, useRef, useState } from 'preact/hooks';
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { formatNumber } from '../../lib/i18n';
 import { preview, previewAddress, type HeldImage } from '../../state/screen/preview';
 import { useDialog } from '../dialog';
@@ -21,12 +21,24 @@ import { leavePreview, stepFromPreview } from './unsaved';
 /** Whether the item is shown in the pane beside the chat (Pane.tsx), where it can be edited, not in the preview */
 export const InPane = createContext(false);
 
-/** Where in the bar an item's own parts go (the preview's, or the pane's: Pane.tsx) */
-export const Slots = createContext<{ title: HTMLElement; actions: HTMLElement; place: HTMLElement } | null>(null);
+/**
+ * Where in the bar an item's own parts go (the preview's, or the pane's: Pane.tsx). float: whether the bar lies over the
+ * item, which then takes the whole pane; the preview's own never does
+ */
+export const Slots = createContext<{ title: HTMLElement; actions: HTMLElement; place: HTMLElement; float?(on: boolean): void } | null>(null);
 
-/** What an item puts in the preview's bar: its name, what can be done with it, and where it is (under its name) */
-export function PreviewBar({ title, actions, place }: { title: ComponentChildren; actions?: ComponentChildren; place?: ComponentChildren }) {
+/**
+ * What an item puts in the preview's bar: its name, what can be done with it, and where it is (under its name). over: in
+ * the pane the bar lies over the item (a view that fills it)
+ */
+export function PreviewBar({ title, actions, place, over = false }: { title: ComponentChildren; actions?: ComponentChildren; place?: ComponentChildren; over?: boolean }) {
   const slots = useContext(Slots);
+  const float = slots?.float;
+  useLayoutEffect(() => {
+    if (!over) return;
+    float?.(true);
+    return () => float?.(false);
+  }, [over, float]);
   if (!slots) return null;
   return (
     <>

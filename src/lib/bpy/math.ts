@@ -158,6 +158,13 @@ export function quatToMat(q: Quat): Mat4 {
   ]);
 }
 
+/** The turn of b, then that of a */
+export const mulQuat = (a: Quat, b: Quat): Quat => [
+  a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3],
+  a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
+  a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1],
+  a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0]
+];
 export const normalizeQuat = (q: Quat): Quat => {
   const l = Math.hypot(...q);
   return l > 1e-35 ? [q[0] / l, q[1] / l, q[2] / l, q[3] / l] : [1, 0, 0, 0];

@@ -2,7 +2,7 @@
 // (the evaluated meshes, as every reader of glTF sees them) with what bpy needs to go on in extras
 import type { Session } from './api';
 import type { OpArgs } from './operators/args';
-import { curvesOf, keepValues, movesBetween } from './animation';
+import { everyCurve, keepValues, movesBetween } from './animation';
 import { settled } from './bones';
 import type { AnimationOptions } from './gltf-animation';
 import { DEFAULT_EXPORT, exportGltf, LIGHTING_MODES, type ExportOptions } from './gltf';
@@ -50,7 +50,6 @@ const NOTED: [name: string, plain: unknown][] = [
   ['export_force_sampling', true],
   ['export_sampling_interpolation_fallback', 'LINEAR'],
   ['export_optimize_animation_keep_anim_object', false],
-  ['export_merge_animation', 'ACTION'],
   ['export_bake_animation', false],
   ['export_action_filter', false],
   ['export_extra_animations', false],
@@ -81,7 +80,9 @@ const NOTED: [name: string, plain: unknown][] = [
 
 function animationOptions(a: OpArgs): AnimationOptions | null {
   const mode = a.enum('export_animation_mode', ['ACTIONS', 'ACTIVE_ACTIONS', 'BROADCAST', 'NLA_TRACKS', 'SCENE'], 'ACTIONS');
-  if (mode === 'BROADCAST' || mode === 'NLA_TRACKS') throw unsupported(`export_animation_mode='${mode}'`, "Use 'ACTIONS' or 'SCENE'.");
+  if (mode === 'BROADCAST') throw unsupported(`export_animation_mode='${mode}'`, "Use 'ACTIONS', 'NLA_TRACKS' or 'SCENE'.");
+  const merge = a.enum('export_merge_animation', ['NLA_TRACK', 'ACTION', 'NONE'], 'ACTION');
+  if (merge === 'NONE') throw unsupported("export_merge_animation='NONE'", "Use 'ACTION' or 'NLA_TRACK'.");
   const options: AnimationOptions = {
     mode,
     split: a.bool('export_anim_scene_split_object', true),
@@ -90,6 +91,7 @@ function animationOptions(a: OpArgs): AnimationOptions | null {
     negative: a.enum('export_negative_frame', ['SLIDE', 'CROP'], 'SLIDE'),
     fromZero: a.bool('export_anim_slide_to_zero', false),
     optimize: a.bool('export_optimize_animation_size', true),
+    byTrack: merge === 'NLA_TRACK',
     merged: a.str('export_nla_strips_merged_animation_name', 'Animation'),
     morph: a.bool('export_morph_animation', true)
   };
@@ -233,16 +235,16 @@ function rigWarnings(objects: Obj[], opt: ExportOptions): string[] {
   if (!opt.skin.on) return [];
   return objects.flatMap((o) => {
     const { data } = o;
-    if (data instanceof Armature && opt.skin.rest && !(opt.animation && curvesOf(o).length)) {
+    if (data instanceof Armature && opt.skin.rest && !(opt.animation && everyCurve(o).length)) {
       const posed = data.bones.filter((b) => o.pose.some((p) => p.bone === b.id && placeOf(p).some((x, i) => Math.abs(x - (i % 5 ? 0 : 1)) > 1e-4)));
-      if (posed.length) return [`Warning: the pose of ${o.name} is not in the file, which has the bones at rest: key it (bone.keyframe_insert), or pass export_rest_position_armature=False${curvesOf(o).length && !opt.currentFrame ? ' and export_current_frame=True' : ''}.`];
+      if (posed.length) return [`Warning: the pose of ${o.name} is not in the file, which has the bones at rest: key it (bone.keyframe_insert), or pass export_rest_position_armature=False${everyCurve(o).length && !opt.currentFrame ? ' and export_current_frame=True' : ''}.`];
     }
     if (!(data instanceof Mesh)) return [];
     const by = o.modifiers.flatMap((m) => (m.type === 'ARMATURE' ? [m.settings.get('object')] : [])).find((x) => x instanceof Obj);
     if (!by) return [];
     if (!objects.includes(by)) return [`Warning: ${o.name} is in the file without ${by.name}, which moves it: select both.`];
     if (by.data instanceof Armature && !skinBones(data.data, by.data).length) return [`Warning: ${by.name} does not move ${o.name}: it has no vertex group with the name of a bone. bpy.ops.object.parent_set(type='ARMATURE_AUTO') makes them.`];
-    return curvesOf(o).length ? [`Warning: the animation of ${o.name} is not in the file: its bones move it. Key ${by.name} instead.`] : [];
+    return everyCurve(o).length ? [`Warning: the animation of ${o.name} is not in the file: its bones move it. Key ${by.name} instead.`] : [];
   });
 }
 
@@ -312,7 +314,7 @@ export function saveMain(s: Session, path: string): void {
   // Bones being edited are saved as they are now, and go on being edited
   for (const a of s.blend.armatures) if (a.editBones) a.bones = settled(a.editBones);
   // Saving leaves the objects as the script has them
-  const restore = keepValues(s.blend.animated);
+  const restore = keepValues(s.blend.animated.filter((o) => everyCurve(o).length));
   const out = exportGltf(s.blend, { ...DEFAULT_EXPORT, format: glb ? 'GLB' : 'GLTF_SEPARATE', applyModifiers: true, cameras: true, lights: true, extras: true, currentFrame: true, skin: { ...DEFAULT_EXPORT.skin, rest: false }, morph: { ...DEFAULT_EXPORT.morph, whole: true } }, `${base}.bin`, (o, me, posed) => {
     const data = evaluatedShapes(o, me, posed);
     if (!data) s.messages.push(`Warning: the shape keys of ${o.name} do not move in the saved file: its modifiers make another number of faces from some of them. Apply the modifiers before adding shape keys.`);

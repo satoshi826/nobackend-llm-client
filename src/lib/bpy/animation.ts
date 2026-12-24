@@ -2,6 +2,7 @@
 // have automatic handles, which make each piece between two keys a cubic with a slope at each end
 import { poseOf } from './bones';
 import { at, f32 } from './math';
+import { playing, slotOfStrip, stripAt, tracksOf } from './nla';
 import type { Placed } from './placed';
 import { Armature, BpyError, Mesh, Obj, unsupported, type Action, type ActionSlot, type Animated, type Blend, type FCurve, type Interpolation, type Key } from './scene';
 import { blenderHas } from './rna';
@@ -87,6 +88,8 @@ export function keyedPath(o: Animated, path: string, index: number, fn: string, 
 /** The slot the animation runs from */
 export const slotOf = (o: Animated): ActionSlot | undefined => o.animation?.action?.slots.find((s) => s.handle === o.animation?.slot);
 export const curvesOf = (o: Animated): FCurve[] => slotOf(o)?.curves ?? [];
+/** Those of its NLA tracks too, playing or not */
+export const everyCurve = (o: Animated): FCurve[] => [...new Set([...curvesOf(o), ...tracksOf(o).flatMap((t) => t.strips.flatMap((s) => slotOfStrip(s)?.curves ?? []))])];
 
 /** Whether a slot is for things of this kind */
 export const suits = (slot: ActionSlot, o: Animated): boolean => !!slot.shapes === o instanceof Mesh;
@@ -95,7 +98,7 @@ const slotName = (o: Animated): string => (o instanceof Mesh ? o.keyName : o.nam
 /** Gives something an action: it runs the slot it ran before, or the one of its name, as in Blender */
 export function assignAction(o: Animated, action: Action | null): void {
   const { last = slotName(o) } = o.animation ?? {};
-  o.animation = { action, slot: action?.slots.find((s) => s.name === last && suits(s, o))?.handle ?? 0, last };
+  o.animation = { ...o.animation, action, slot: action?.slots.find((s) => s.name === last && suits(s, o))?.handle ?? 0, last };
 }
 
 export function newSlot(action: Action, name: string, shapes = false): ActionSlot {
@@ -121,7 +124,7 @@ export function ensureCurves(blend: Blend, o: Animated): FCurve[] {
   const action = o.animation?.action ?? other?.animation?.action ?? blend.newAction(`${o.name}Action`);
   if (o.animation?.action !== action) assignAction(o, action);
   const slot = slotOf(o) ?? newSlot(action, slotName(o), o instanceof Mesh);
-  o.animation = { action, slot: slot.handle, last: slot.name };
+  o.animation = { ...o.animation, action, slot: slot.handle, last: slot.name };
   return bagOf(action, slot);
 }
 
@@ -151,8 +154,8 @@ export function settle(curve: FCurve): void {
 }
 
 /**
- * The slope at each key with Blender's automatic clamped handles: level at the ends and where the values turn, else
- * the one that makes the curve's bend continuous, held so that no piece runs past its keys. In a loop the last key
+ * The slope at each key with Blender's automatic handles: level at the ends, else the one that makes the curve's bend
+ * continuous. A clamped one is level where the values turn too, and held so that no piece runs past its keys. In a loop the last key
  * comes before the first
  */
 function slopes(keys: Key[], loop: boolean): number[] {
@@ -165,7 +168,7 @@ function slopes(keys: Key[], loop: boolean): number[] {
   // The key and the piece before each; the first key's slope is the last's too
   const before = keys.map((_, i) => i - 1);
   if (loop) before[0] = n - 2;
-  const free = keys.flatMap((_, i) => (i < n - 1 && (i > 0 || (loop && n > 1)) && at(d, at(before, i)) * at(d, i) > 0 ? [i] : []));
+  const free = keys.flatMap((_, i) => (i < n - 1 && (i > 0 || (loop && n > 1)) && (keys[i]?.free || at(d, at(before, i)) * at(d, i) > 0) ? [i] : []));
   // Each slope from its neighbors', over and over until none changes
   for (let round = 0, moved = Infinity; round < 400 && moved > 1e-9; round++) {
     moved = 0;
@@ -173,7 +176,7 @@ function slopes(keys: Key[], loop: boolean): number[] {
       const [h0, h1, d0, d1] = [at(h, at(before, i)), at(h, i), at(d, at(before, i)), at(d, i)];
       const v = (3 * (d0 / h0 + d1 / h1) - at(m, at(before, i)) / h0 - at(m, i + 1) / h1) / (2 * (1 / h0 + 1 / h1));
       const s = Math.sign(d1);
-      const next = s * Math.max(0, Math.min(3 * Math.min(Math.abs(d0), Math.abs(d1)), v * s));
+      const next = keys[i]?.free ? v : s * Math.max(0, Math.min(3 * Math.min(Math.abs(d0), Math.abs(d1)), v * s));
       moved = Math.max(moved, Math.abs(next - at(m, i)));
       m[i] = next;
       if (i === 0) m[n - 1] = next;
@@ -222,9 +225,49 @@ function keysSampler(curve: FCurve): (frame: number) => number {
   };
 }
 
+/** A number of something over time */
+interface Move {
+  path: string;
+  index: number;
+  value: (frame: number) => number;
+}
+/** What moves something: its action, over what its NLA tracks give, over what a property is by itself */
+function movesOf(o: Animated): Move[] {
+  const own = curvesOf(o).filter((c) => c.keys.length);
+  const { alone, tracks } = playing(o.animation ?? { action: null, slot: 0 });
+  if (!tracks.length) return own.map((c) => ({ path: c.path, index: c.index, value: sampler(c) }));
+  const layers = [
+    ...tracks.map((track) => {
+      const values = new Map(track.strips.map((s) => [s, new Map((slotOfStrip(s)?.curves ?? []).filter((c) => c.keys.length).map((c) => [`${c.path} ${c.index}`, { c, value: sampler(c) }]))]));
+      return { curves: [...values.values()].flatMap((v) => [...v.values()].map((x) => x.c)), at: (key: string, frame: number) => {
+        const now = stripAt(track, frame);
+        return now && values.get(now.strip)?.get(key)?.value(now.frame);
+      } };
+    }),
+    ...(alone ? [] : own.map((c) => ({ c, value: sampler(c) })).map(({ c, value }) => ({ curves: [c], at: (key: string, frame: number) => (key === `${c.path} ${c.index}` ? value(frame) : undefined) })))
+  ].reverse();
+  const all = new Map(layers.flatMap((l) => l.curves.map((c) => [`${c.path} ${c.index}`, c])));
+  return [...all].map(([key, { path, index }]) => {
+    const { prop } = partsOf(path);
+    const still = prop === 'scale' || (prop === 'rotation_quaternion' && index === 0) || (prop === 'rotation_axis_angle' && index === 2) ? 1 : 0;
+    const by = layers.filter((l) => l.curves.some((c) => c.path === path && c.index === index));
+    return {
+      path,
+      index,
+      value: (frame) => {
+        for (const l of by) {
+          const v = l.at(key, frame);
+          if (v !== undefined) return v;
+        }
+        return still;
+      }
+    };
+  });
+}
+
 /** What sets everything animated to a frame */
 export function animator(objects: Animated[]): (frame: number) => void {
-  const runs = objects.flatMap((o) => curvesOf(o).filter((c) => c.keys.length).map((c) => ({ i: c.index, of: held(o, c.path), value: sampler(c) })));
+  const runs = objects.flatMap((o) => movesOf(o).map(({ path, index, value }) => ({ i: index, of: held(o, path), value })));
   return (frame) => {
     for (const { i, of, value } of runs) of?.set(i, f32(value(frame)));
   };
@@ -232,14 +275,10 @@ export function animator(objects: Animated[]): (frame: number) => void {
 
 /** Whether the keys of something give it another place or shape at one frame than at another */
 export const movesBetween = (o: Animated, a: number, b: number): boolean =>
-  curvesOf(o).some((c) => {
-    const value = c.keys.length ? sampler(c) : () => 0;
-    return Math.abs(value(a) - value(b)) > 1e-4;
-  });
+  movesOf(o).some(({ value }) => Math.abs(value(a) - value(b)) > 1e-4);
 
-/** Keeps what everything animated holds now, and gives what puts it back */
-export function keepValues(all: Animated[]): () => void {
-  const moved = all.filter((o) => curvesOf(o).length);
+/** Keeps what these hold now of what takes keys, and gives what puts it back */
+export function keepValues(moved: Animated[]): () => void {
   const animated = moved.filter((o) => o instanceof Obj);
   const values = moved.flatMap((o) => (o instanceof Mesh ? o.data.shapes : [])).map((key) => ({ key, value: key.value }));
   const kept = animated.flatMap((o) => Object.values(KEYED).map((p) => ({ o, p, v: [...(p?.get(o) ?? [])] })));

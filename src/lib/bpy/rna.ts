@@ -47,7 +47,6 @@ const INSTEAD: Record<string, string | undefined> = {
   'Context.temp_override': 'Set what the operator reads instead: view_layer.objects.active and select_set.',
   'NodesModifier.properties': 'Set the angle with bpy.ops.object.shade_auto_smooth(angle=…): called again, it changes the modifier that is there.',
   'NodesModifier.node_group': 'Geometry nodes are not evaluated here: build the shape with bmesh.',
-  'AnimData.nla_tracks': 'Give each object one action.',
   'AnimData.drivers': 'Work out the values in the script and key them.',
   driver_add: 'Work out the values in the script and key them.',
   'PoseBone.constraints': "Work the pose out in the script and key it: bone.rotation_euler, then bone.keyframe_insert('rotation_euler', frame=…).",

@@ -103,7 +103,7 @@ export const curveStructs = {
       },
       offset: float('offset'),
       twist_smooth: onlyAs('twist_smooth', 0, 'Leave twist_smooth at 0.'),
-      use_radius: fixed(true, bool),
+      use_radius: { get: (o) => o.useRadius ?? true, set: (o, v, p) => (o.useRadius = bool(v, p.what)) },
       bevel_object: curveObject('bevelObject'),
       taper_object: curveObject('taperObject'),
       taper_radius_mode: choice('taperRadiusMode', ['OVERRIDE', 'MULTIPLY', 'ADD']),
@@ -120,6 +120,8 @@ export const curveStructs = {
           o.body = body;
         }
       }),
+      use_stretch: { get: (o) => o.useStretch ?? false, set: (o, v, p) => (o.useStretch = bool(v, p.what)) },
+      use_deform_bounds: { get: (o) => o.useDeformBounds ?? false, set: (o, v, p) => (o.useDeformBounds = bool(v, p.what)) },
       size: ofText(float('size', 1e-4, 10000)),
       align_x: ofText(choice('alignX', ALIGN_X)),
       align_y: ofText(choice('alignY', ALIGN_Y)),

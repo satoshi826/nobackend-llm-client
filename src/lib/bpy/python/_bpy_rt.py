@@ -590,6 +590,11 @@ class Constraint(bpy_struct):
     _methods = ("keyframe_insert", "keyframe_delete")
 
 
+class HookModifier(bpy_struct):
+    __slots__ = ()
+    _methods = ("vertex_indices_set",)
+
+
 class VertexGroup(bpy_struct):
     __slots__ = ()
     _methods = ("add", "remove", "weight")
@@ -927,6 +932,7 @@ TYPES = {
     "EditBone": EditBone,
     "Pose": Pose,
     "PoseBone": PoseBone,
+    "HookModifier": HookModifier,
     "VertexGroup": VertexGroup,
     "Key": Key,
     "ShapeKey": ShapeKey,

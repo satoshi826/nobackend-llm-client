@@ -3,6 +3,7 @@
 // type has is in structs/, the operators are in operators/. Everything not there fails with the error Blender would
 // give for a name it lacks, or with "not supported" for a name Blender has and this does not
 import { animator } from './animation';
+import { clock } from './clock';
 import { BMEdge, BMesh, BMFace, BMVert, type BMElem } from './bmesh';
 import { runUtil } from './bmesh-utils';
 import type { MakeArray, SharedArray } from './columns';
@@ -90,6 +91,7 @@ export class Session {
   constructor(writeMax = Infinity, blendPart?: BlendPart) {
     this.writeMax = writeMax;
     this.blendPart = blendPart;
+    clock.frame = () => this.blend.scene.frameCurrent + this.blend.scene.subframe;
   }
 
   // References -------------------------------------------------------------------------------------------------

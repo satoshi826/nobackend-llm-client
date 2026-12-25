@@ -10,7 +10,14 @@ import { evalNotes } from './eval-notes';
 import { det3, invert, mul } from './math';
 import { BpyError, ID, Mesh as MeshID, numbered, unsupported, type Material, type Mesh, type Modifier, type Obj } from './scene';
 import { isBlenderModifier } from './rna';
+import { mask } from './mod-mask';
 import { mirror } from './mod-mirror';
+import { curveModifier } from './mod-curve';
+import { cast } from './mod-cast';
+import { hook } from './mod-hook';
+import { warp } from './mod-warp';
+import { wave } from './mod-wave';
+import { laplacianSmooth } from './mod-laplacian';
 import { array } from './mod-array';
 import { solidify } from './mod-solidify';
 import { boolean } from './mod-boolean';
@@ -21,6 +28,7 @@ import { shrinkwrap } from './mod-shrinkwrap';
 import { subsurf } from './mod-subsurf';
 import { displace, edgeSplit, simpleDeform, smooth, triangulateModifier, weldModifier } from './mod-other';
 import { weightedNormal } from './mod-weighted';
+import { wireframe } from './mod-wireframe';
 import { remesh } from './remesh';
 import { shaped, type ShapeKey } from './shapes';
 import { screw } from './screw';
@@ -86,8 +94,8 @@ export class Settings {
 export const SMOOTH_BY_ANGLE = 'NODES';
 
 export const MODIFIERS = new Map<string, ModifierType>([
-  ['MIRROR', { fixed: { use_bisect_axis: 'Cut the mesh with bmesh.ops.bisect_plane first.', use_bisect_flip_axis: 'Cut the mesh with bmesh.ops.bisect_plane first.', mirror_object: 'Mirror about the object\'s own origin: place the object there.', use_mirror_u: 'Leave UVs as they are.', use_mirror_v: 'Leave UVs as they are.', use_mirror_udim: 'Leave UVs as they are.', mirror_offset_u: 'Leave UVs as they are.', mirror_offset_v: 'Leave UVs as they are.', offset_u: 'Leave UVs as they are.', offset_v: 'Leave UVs as they are.' }, apply: mirror }],
-  ['ARRAY', { fixed: { fit_type: 'Set count instead.', use_object_offset: 'Use constant or relative offsets.', offset_object: 'Use constant or relative offsets.', start_cap: 'Join the cap objects with bpy.ops.object.join after applying.', end_cap: 'Join the cap objects with bpy.ops.object.join after applying.', use_merge_vertices_cap: 'Merge the ends with a Weld modifier.', offset_u: 'Leave UVs as they are.', offset_v: 'Leave UVs as they are.', curve: 'Set count instead.' }, apply: array }],
+  ['MIRROR', { fixed: { use_mirror_udim: 'Leave it off; flip the UVs with use_mirror_u or use_mirror_v.' }, apply: mirror }],
+  ['ARRAY', { fixed: {}, apply: array }],
   ['SOLIDIFY', { fixed: { solidify_mode: 'Use the EXTRUDE mode.', thickness_clamp: 'Leave it 0.', use_thickness_angle_clamp: 'Leave it off.', use_quality_normals: 'Leave it off.', use_rim_only: 'Leave it off.', use_flat_faces: 'Leave it off.', bevel_convex: 'Leave it 0.' }, apply: solidify }],
   ['BOOLEAN', { fixed: { use_self: 'Leave it off.', use_hole_tolerant: 'Leave it off.', debug_options: 'Leave it empty.' }, colors: 'single', apply: boolean }],
   ['BEVEL', { fixed: { affect: 'Bevel edges.', offset_type: 'Use OFFSET.', profile_type: 'Use SUPERELLIPSE.', profile: 'Leave it 0.5.', mark_seam: 'Leave it off.', mark_sharp: 'Leave it off.', face_strength_mode: 'Leave it FSTR_NONE.', miter_outer: 'Leave it MITER_SHARP.', miter_inner: 'Leave it MITER_SHARP.', vmesh_method: 'Leave it ADJ.' }, colors: 'single', apply: bevelModifier }],
@@ -111,7 +119,15 @@ export const MODIFIERS = new Map<string, ModifierType>([
   }],
   ['SKIN', { fixed: { branch_smoothing: 'Leave it 0; a Subdivision Surface modifier after the skin rounds the branches.' }, groups: 'none', apply: skin }],
   ['ARMATURE', { fixed: { use_bone_envelopes: 'Give the vertices to groups named after the bones.', use_deform_preserve_volume: 'Leave it off: glTF has no such skinning.', use_multi_modifier: 'Use one Armature modifier.' }, whole: true, apply: deform }],
-  ['SCREW', { fixed: { object: 'Turn about the object\'s own axis.', use_object_screw_offset: 'Leave it off.', use_stretch_u: 'Leave it off.', use_stretch_v: 'Leave it off.' }, colors: 'none', groups: 'none', apply: screw }]
+  ['WIREFRAME', { fixed: {}, apply: wireframe }],
+  ['MASK', { fixed: { mode: 'Use VERTEX_GROUP with a group of the vertices to keep.', armature: 'Use VERTEX_GROUP with a group of the vertices to keep.' }, whole: true, apply: mask }],
+  ['SCREW', { fixed: { object: 'Turn about the object\'s own axis.', use_object_screw_offset: 'Leave it off.', use_stretch_u: 'Leave it off.', use_stretch_v: 'Leave it off.' }, colors: 'none', groups: 'none', apply: screw }],
+  ['CURVE', { fixed: {}, whole: true, apply: curveModifier }],
+  ['CAST', { fixed: {}, whole: true, apply: cast }],
+  ['HOOK', { fixed: {}, whole: true, apply: hook }],
+  ['WARP', { fixed: { texture: 'Leave it None, and fade with falloff_type or a vertex group.' }, whole: true, apply: warp }],
+  ['WAVE', { fixed: { texture: 'Leave it None, and shape the waves with a vertex group.' }, whole: true, apply: wave }],
+  ['LAPLACIANSMOOTH', { fixed: {}, whole: true, apply: laplacianSmooth }]
 ]);
 
 /** Blender's names for a new modifier of a type */

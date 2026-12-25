@@ -3,6 +3,7 @@
 import type { Session } from './api';
 import type { OpArgs } from './operators/args';
 import { everyCurve, keepValues, movesBetween } from './animation';
+import { atFrame } from './clock';
 import type { Constraint } from './constraints';
 import { settled } from './bones';
 import type { AnimationOptions } from './gltf-animation';
@@ -159,7 +160,8 @@ export function exportOp(s: Session, a: OpArgs): string[] {
   // Each object's modifiers are evaluated once, for the file and for the warnings
   const evaluated = new Map<Obj, MeshData>();
   const evaluate = (o: Obj, me: Mesh, posed = !opt.skin.on): MeshData => {
-    const data = evaluated.get(o) ?? evaluatedMesh(o, me, posed);
+    // Without export_current_frame Blender evaluates the modifiers at frame 0
+    const data = evaluated.get(o) ?? (opt.currentFrame ? evaluatedMesh(o, me, posed) : atFrame(0, () => evaluatedMesh(o, me, posed)));
     evaluated.set(o, data);
     return data;
   };

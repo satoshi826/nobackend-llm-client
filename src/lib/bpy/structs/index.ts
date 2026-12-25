@@ -10,7 +10,7 @@ import { curveStructs } from './curve';
 import { materialStructs } from './material';
 import { meshStructs } from './mesh';
 import { metaballStructs } from './metaball';
-import { modifierClass, modifierProps } from './modifier';
+import { modifierClass, modifierMethods, modifierProps } from './modifier';
 import { objectStructs } from './object';
 import { sceneStructs } from './scene';
 import type { Struct } from './struct';
@@ -28,5 +28,5 @@ export const STRUCTS: Record<string, Struct<unknown> | undefined> = {
   ...bmeshStructs,
   ...bvhStructs,
   ...constraintStructs,
-  ...Object.fromEntries([...Object.keys(MODIFIER_RNA), SMOOTH_BY_ANGLE].map((type) => [modifierClass(type), { props: modifierProps(type) }]))
+  ...Object.fromEntries([...Object.keys(MODIFIER_RNA), SMOOTH_BY_ANGLE].map((type) => [modifierClass(type), { props: modifierProps(type), methods: modifierMethods(type) }]))
 };

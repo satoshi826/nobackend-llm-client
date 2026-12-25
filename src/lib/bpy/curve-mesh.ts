@@ -3,12 +3,14 @@
 // curve, joined by quads from sample to sample, the ends closed when use_fill_caps is on
 import { UvLayer } from './columns';
 import { fill, type Vec2 } from './fill';
-import { add, cross, dot, scale, slerp, sub, type Quat, type Vec3 } from './math';
+import { add, scale, slerp, sub } from './math';
 import { MeshData } from './mesh';
 import { outlineMesh } from './outline';
 import { Curve, TextCurve, unsupported, type FactorMapping } from './scene';
-import { distinct, samples, type Sample } from './spline';
+import { distinct, frames, len, rotate, samples, tangents, type Sample } from './spline';
 import { letters } from './text';
+
+export { frames, rotate, tangents };
 
 /** What is drawn along the splines: points to the side and up from the curve, and how an end is closed */
 interface Profile {
@@ -45,31 +47,7 @@ export function curveToMesh(c: Curve): MeshData {
       continue;
     }
     const n = pts.length;
-    // The tangent at each sample: the ends along their handles, unless the curve is one step, the rest halfway between
-    // the two segments
-    const [start, end] = n > 2 ? [first, last] : [];
-    const dirs = pts.map((p, i) => {
-      const prev = pts[i - 1] ?? (cyclic ? pts[n - 1] : undefined);
-      const next = pts[i + 1] ?? (cyclic ? pts[0] : undefined);
-      if (!prev) return norm(start && len(start) > 0 ? start : sub(at2(pts, 1).co, p.co));
-      if (!next) return norm(end && len(end) > 0 ? end : sub(p.co, prev.co));
-      return norm(add(norm(sub(p.co, prev.co)), norm(sub(next.co, p.co))));
-    });
-    // A closed tube's frame starts at its last sample
-    const from = at2(dirs, cyclic ? n - 1 : 0);
-    const qs: Quat[] = [qmul(between(from, at2(dirs, 0)), vecToQuat(from))];
-    for (let i = 1; i < n; i++) qs.push(qmul(between(at2(dirs, i - 1), at2(dirs, i)), at2(qs, i - 1)));
-    if (cyclic) {
-      // Carried on to the start, the frame comes back turned: every ring takes its share of that,
-      // counted, as in Blender, from two samples before the first
-      const back = rotate(qmul(between(at2(dirs, n - 1), at2(dirs, 0)), at2(qs, n - 1)), [0, 0, 1]);
-      const start = rotate(at2(qs, 0), [0, 0, 1]);
-      const turn = Math.atan2(dot(cross(back, start), at2(dirs, 0)), dot(back, start));
-      qs.forEach((q, i) => {
-        qs[i] = qmul(axisAngle(at2(dirs, i), (turn * (i + 2)) / n), q);
-      });
-    }
-    pts.forEach((p, i) => (qs[i] = qmul(at2(qs, i), axisAngle([0, 1, 0], p.tilt))));
+    const qs = frames(tangents(pts, cyclic, first, last), pts, cyclic);
     // The samples between the factors, and the places of the factors themselves, as far along the samples
     const places = cyclic ? pts.map((_, i) => i) : beveled(c, pts);
     const [from0, to0] = [places[0] ?? 0, places.at(-1) ?? 0];
@@ -208,7 +186,7 @@ function capTriangles(n: number): [number, number, number][] {
   return tris;
 }
 
-// Vectors and rotations -----------------------------------------------------------------------------------------
+// Vectors -----------------------------------------------------------------------------------------------------
 
 const at2 = <T>(a: readonly T[], i: number): T => {
   const x = a[i];
@@ -216,41 +194,3 @@ const at2 = <T>(a: readonly T[], i: number): T => {
   return x;
 };
 const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
-const len = (a: Vec3): number => Math.hypot(a[0], a[1], a[2]);
-const norm = (a: Vec3): Vec3 => {
-  const l = len(a);
-  return l > 0 ? scale(a, 1 / l) : a;
-};
-const qmul = (a: Quat, b: Quat): Quat => [
-  a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3],
-  a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
-  a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1],
-  a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0]
-];
-function rotate(q: Quat, v: Vec3): Vec3 {
-  const r = qmul(qmul(q, [0, v[0], v[1], v[2]]), [q[0], -q[1], -q[2], -q[3]]);
-  return [r[1], r[2], r[3]];
-}
-const axisAngle = (axis: Vec3, a: number): Quat => {
-  const s = Math.sin(a / 2);
-  return [Math.cos(a / 2), axis[0] * s, axis[1] * s, axis[2] * s];
-};
-/** The rotation taking one direction to another the shortest way */
-function between(a: Vec3, b: Vec3): Quat {
-  const axis = cross(a, b);
-  const l = len(axis);
-  return l < 1e-12 ? [1, 0, 0, 0] : axisAngle(scale(axis, 1 / l), Math.acos(Math.max(-1, Math.min(1, dot(a, b)))));
-}
-/** The first sample's frame: Y along the tangent, then turned about it to bring X up, as Blender starts the twist */
-function vecToQuat(dir: Vec3): Quat {
-  const way = norm(dir);
-  // Straight up or down nothing but rounding turns it: down, Blender's comes out as if leaning to -Y
-  const t: Vec3 = Math.hypot(way[0], way[1]) < 1e-7 ? [0, way[2] < 0 ? -1e-9 : 0, way[2]] : way;
-  const nor0: Vec3 = [t[2], 0, -t[0]];
-  const nor: Vec3 = Math.abs(t[0]) + Math.abs(t[2]) < 1e-4 ? [nor0[0], nor0[1], 1] : nor0;
-  let q = axisAngle(norm(nor), Math.acos(Math.max(-1, Math.min(1, t[1]))));
-  const z = rotate(q, [0, 0, 1]);
-  const angle = -0.5 * Math.atan2(z[2], z[0]);
-  q = qmul([Math.cos(angle), t[0] * Math.sin(angle), t[1] * Math.sin(angle), t[2] * Math.sin(angle)], q);
-  return q;
-}

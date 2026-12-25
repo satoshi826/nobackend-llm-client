@@ -1,11 +1,12 @@
 // Modifiers: the switches all have, and the settings of each type (modifier-rna.json)
 import { f32 } from '../math';
+import { hookMatrix, hookVertices, resetHook } from '../mod-hook';
 import { MODIFIER_RNA, MODIFIERS, SMOOTH_BY_ANGLE } from '../modifiers';
 import { titled } from '../rna';
 import { BpyError, Collection, ID, numbered, Obj, Texture, unsupported, type Modifier } from '../scene';
 import type { PropRna } from '../settings';
 import { ASSIGN, bool, decimal, enumOf, floats, int, num, pyType, sequence, str } from '../values';
-import { flag, onlyAs, type Prop, type Props } from './struct';
+import { flag, matrixProp, onlyAs, type Prop, type Props, type Struct } from './struct';
 
 /** Blender's class of a modifier type */
 export const modifierClass = (type: string): string => `${{ SUBSURF: 'Subsurf', LAPLACIANSMOOTH: 'LaplacianSmooth', UV_WARP: 'UVWarp' }[type] ?? type.split('_').map(titled).join('')}Modifier`;
@@ -33,11 +34,47 @@ export function modifierProps(type: string): Props<Modifier> {
         prop.set?.(o, v, p);
         // Simple Deform keeps one value for its angle (twist, bend) and its factor (taper, stretch)
         if (type === 'SIMPLE_DEFORM' && (k === 'angle' || k === 'factor')) o.settings.set(k === 'angle' ? 'factor' : 'angle', o.settings.get(k));
+        // And Bevel one for its width and its percentage
+        if (type === 'BEVEL' && (k === 'width' || k === 'width_pct')) o.settings.set(k === 'width' ? 'width_pct' : 'width', o.settings.get(k));
+        // A hook's new target holds the mesh where it is
+        if (type === 'HOOK' && (k === 'object' || k === 'subtarget')) {
+          const owner = p.s.blend.objects.find((x) => x.modifiers.includes(o));
+          if (owner) resetHook(owner, o.settings);
+        }
       }
     };
   }
+  if (type === 'HOOK') Object.assign(props, HOOK_PROPS);
   return props;
 }
+
+/** What a hook has beside its settings in modifier-rna.json: the target's place when it was given, and the vertices */
+const HOOK_PROPS: Props<Modifier> = {
+  matrix_inverse: matrixProp((o) => hookMatrix(o.settings.get('matrix_inverse')), (o, m) => void o.settings.set('matrix_inverse', m.map(f32))),
+  vertex_indices: { get: (o, p) => p.bound('Array', hookVertices(o.settings.get('vertex_indices'))) }
+};
+
+/** A modifier's methods */
+export const modifierMethods = (type: string): Struct<Modifier>['methods'] =>
+  type === 'HOOK'
+    ? {
+        vertex_indices_set: (o, a, kw) => {
+          const given = a[0] ?? kw.indices;
+          const fn = 'HookModifier.vertex_indices_set(): error with argument 1, "indices" - ';
+          if (!Array.isArray(given)) throw new BpyError('TypeError', `${fn} expected a sequence`);
+          const indices = given.map((x) => {
+            if (typeof x !== 'number' && typeof x !== 'boolean') throw new BpyError('TypeError', `${fn} expected sequence items of type int, not ${pyType(x)}`);
+            if (!Number.isInteger(Number(x))) throw new BpyError('TypeError', `${fn} expected sequence items of type int, not float`);
+            return Number(x);
+          });
+          indices.sort((x, y) => x - y);
+          if ((indices[0] ?? 0) < 0) throw new BpyError('RuntimeError', 'Error: Negative vertex index in vertex_indices_set');
+          const twice = indices.find((x, i) => x === indices[i + 1]);
+          if (twice !== undefined) throw new BpyError('RuntimeError', `Error: Duplicate index ${twice} in vertex_indices_set`);
+          o.settings.set('vertex_indices', indices);
+        }
+      }
+    : undefined;
 
 /** A setting of a modifier or a constraint. One that must keep Blender's default says what to do instead */
 export const settingProp = <T extends { settings: Map<string, unknown> }>(k: string, rna: PropRna, t: string, only?: string): Prop<T> => ({

@@ -4,7 +4,7 @@ import { defineMessages } from '../i18n';
 export const t = defineMessages(
   {
     'connectFailed': 'キー金庫に接続できませんでした。ページを読み込み直してください。',
-    'versionMismatch': 'キー金庫の版がアプリと合いません。キー金庫とアプリを同じ版にそろえてから、ページを読み込み直してください。',
+    'versionMismatch': 'キー金庫のバージョンがアプリと合いません。キー金庫とアプリを同じバージョンにそろえてから、ページを読み込み直してください。',
     'vaultFailed': 'キー金庫での処理に失敗しました。',
     'methodNotAllowed': '許可されていないメソッドです。',
     'bodyMustBeString': '本文は文字列のみ送れます。'

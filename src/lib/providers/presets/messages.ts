@@ -108,7 +108,7 @@ export const t = defineMessages(
     'anthropic.keyGuide':
       'Anthropic Console（console.anthropic.com）の API Keys でキーを作り、Limits でワークスペースの利用上限（spend limit）を設定してください。キーが万一漏れても被害額が上限で止まります。',
     'openrouter.searchNote': '検索は OpenRouter が行います（既定は Exa。モデルの提供元が検索を持つ場合はそれを使用）。1 回あたり約 0.7 セントが追加でかかります。',
-    'openrouter.noLowBits': '4 ビットに軽量化した版を使わない',
+    'openrouter.noLowBits': '4 ビットに軽量化したバージョンを使わない',
     'openrouter.noLowBitsDesc': '安い提供元は、モデルを 4 ビットに軽量化（量子化）して動かしていることがあり、答えの質が落ちることがあります。オン（既定）なら、6 ビット以上の提供元と、軽量化の程度を公表していない提供元だけを使います。',
     'openrouter.cheapest': 'いちばん安い提供元から使う',
     'openrouter.cheapestDesc': 'オフ（既定）でも、OpenRouter は安い提供元を多めに使います。オンなら、毎回いちばん安い提供元から順に試します。速さは劣ることがあります。',

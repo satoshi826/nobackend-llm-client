@@ -3,7 +3,7 @@
 import { UvLayer } from './columns';
 import { add, at, f32, f32v, scale, sub, transformPoint, type Mat4, type Vec3 } from './math';
 import { doubleTargets } from './doubles';
-import { BMesh, BMVert, type BMFace } from './bmesh';
+import { BMesh, BMVert, weld, type BMFace } from './bmesh';
 import { MeshData } from './mesh';
 
 /** A face's UVs, in the mesh's UV map: a mesh without one gets none, as in Blender (the operators make it first) */
@@ -232,33 +232,40 @@ export function createUvSphere(bm: BMesh, m: Mat4, u: number, v: number, radius:
     points.push(...arc);
     arc = arc.map(([x, y, z]): Vec3 => [f32(f32(c * x) + f32(s * y)), f32(f32(-s * x) + f32(c * y)), f32(f32(zz * z) + drop)]);
   }
-  const into = doubleTargets(points, MERGE * radius);
-  const made = points.map((p) => vert(bm, m, p));
-  const corner = (j: number, r: number): BMVert[] => {
-    const i = j * (v + 1) + r;
-    const x = made[into.get(i) ?? i];
-    return x ? [x] : [];
-  };
+  // Made and merged apart, then given to the mesh in the order that leaves
+  const own = new BMesh();
+  if (calcUvs) own.uvLayers = [''];
+  let last = arc.map((_, r) => own.newVert(point(points, r)));
+  const made = [...last];
+  last.slice(1).forEach((x, r) => own.newEdge(last[r] ?? x, x));
   const k = Math.floor((3 * u) / 4);
   for (let j = 0; j < u; j++) {
+    const next = last.map((_, r) => own.newVert(point(points, (j + 1) * (v + 1) + r)));
+    next.slice(1).forEach((x, r) => own.newEdge(next[r] ?? x, x));
     const a = (((k - j) % u) + u) % u || u;
-    const uL = a / u;
-    const uR = (a - 1) / u;
-    const vv = (r: number) => 1 - r / v;
-    for (let r = 1; r < v - 1; r++) {
-      const f = bm.newFace([...corner(j, r + 1), ...corner(j, r), ...corner(j + 1, r), ...corner(j + 1, r + 1)], false);
-      if (calcUvs) setUv(bm, f, [uL, vv(r + 1), uL, vv(r), uR, vv(r), uR, vv(r + 1)]);
+    const uv = (side: number, r: number) => [r % v ? (a - side) / u : (2 * a - 1) / u / 2, 1 - r / v];
+    // From the lower pole up
+    for (let r = v - 1; r >= 0; r--) {
+      const f = own.newFace([...last.slice(r, r + 2).reverse(), ...next.slice(r, r + 2)], false);
+      if (calcUvs) setUv(own, f, [...uv(0, r + 1), ...uv(0, r), ...uv(1, r), ...uv(1, r + 1)]);
     }
-    const ft = bm.newFace([...corner(j, 1), ...corner(j, 0), ...corner(j + 1, 1)], false);
-    if (calcUvs) setUv(bm, ft, [uL, vv(1), (uL + uR) / 2, 1, uR, vv(1)]);
-    const fb = bm.newFace([...corner(j, v), ...corner(j, v - 1), ...corner(j + 1, v - 1)], false);
-    if (calcUvs) setUv(bm, fb, [(uL + uR) / 2, 0, uL, vv(v - 1), uR, vv(v - 1)]);
+    made.push(...next);
+    last = next;
   }
-  for (const i of [...into.keys()].sort((a, b) => a - b)) {
-    const x = made[i];
-    if (x) bm.verts.kill(x);
+  const into = new Map<BMVert, BMVert>();
+  for (const [i, t] of doubleTargets(points, MERGE * radius)) {
+    const [x, y] = [made[i], made[t]];
+    if (x && y) into.set(x, y);
   }
-  return made.filter((x) => x.alive);
+  weld(own, into);
+  const verts = new Map(own.verts.all.map((x) => [x, vert(bm, m, x.co)]));
+  const to = (x: BMVert): BMVert => verts.get(x) ?? x;
+  for (const e of own.edges.all) bm.newEdge(to(e.v1), to(e.v2), false);
+  for (const f of own.faces.all) {
+    const copy = bm.newFace(f.verts.map(to), false);
+    if (calcUvs) setUv(bm, copy, f.uv.get('') ?? []);
+  }
+  return [...verts.values()];
 }
 
 /** The place of a point round the unit circle, from the top towards the right, exact where a whole one is and alike in each eighth */

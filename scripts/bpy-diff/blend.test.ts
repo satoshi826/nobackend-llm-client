@@ -10,7 +10,7 @@ import { readBlend, writeBlend } from '../../src/lib/bpy/blend/file';
 import { saveOver } from '../../src/lib/bpy/blend/keep';
 import { readBlendFile } from '../../src/lib/bpy/blend/read';
 import { writeBlendFile } from '../../src/lib/bpy/blend/write';
-import { SMOOTH_BY_ANGLE } from '../../src/lib/bpy/modifiers';
+import { NODES } from '../../src/lib/bpy/modifiers';
 import { Mesh, Obj, ShaderNode, type Blend } from '../../src/lib/bpy/scene';
 import { messageOf } from '../../src/lib/parse';
 import { faults, neverEmpty } from './blend-check';
@@ -141,7 +141,7 @@ const EDITS: Record<string, { edit: (b: Blend) => void; changes: string[] }> = {
       b.place(added);
       const newcomer = new Obj(added);
       newcomer.name = 'Newcomer';
-      newcomer.modifiers.push({ name: 'Smooth', type: SMOOTH_BY_ANGLE, showViewport: true, showRender: true, settings: new Map([['angle', 0.4]]) });
+      newcomer.modifiers.push({ name: 'Smooth', type: NODES, showViewport: true, showRender: true, settings: new Map([['angle', 0.4]]) });
       b.place(newcomer);
       b.scene.collection.objects.push(newcomer);
     },

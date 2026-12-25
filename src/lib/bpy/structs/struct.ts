@@ -65,6 +65,8 @@ export interface Struct<T> {
   /** The type's name in Blender, when it depends on the object */
   type?: { run(o: T, ref: Pick<Ref, 'i' | 'j'>): string }['run'];
   props?: Props<T>;
+  /** A property whose name the object says: an input of a modifier's group, by its identifier */
+  other?: { run(o: T, name: string): Prop<T> | undefined }['run'];
   methods?: Record<string, Method<T>>;
   lists?: Record<string, MakeList<T>>;
 }

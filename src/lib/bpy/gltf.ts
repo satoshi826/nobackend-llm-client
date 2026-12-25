@@ -14,6 +14,7 @@ import { at, decompose, det3, f32, identity, invert, mul, mulQuat, normalize, no
 import { spots, spotted } from './instances';
 import type { MeshData } from './mesh';
 import { metaMesh } from './metaball';
+import { instancedBeside, type Instanced } from './mod-nodes';
 import { evaluatedMesh, materialSlots } from './modifiers';
 import { triangulate } from './polyfill';
 import { Rows } from './rows';
@@ -149,6 +150,8 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
   const materialIndex = new Map<string, number>();
   const textures = new Textures((file) => w.bytes(file), used, drawn, opt.images.format === 'JPEG' ? opt.images : undefined);
   const meshCache = new Map<string, number>();
+  /** What the geometry nodes of an object left beside its mesh */
+  const instanced = new Map<Obj, Instanced>();
   /** The ids of the shape keys a mesh of the file has as morph targets, by its index */
   const morphs = new Map<number, number[]>();
   const axes = opt.yUp ? TO_GLTF : identity();
@@ -196,6 +199,8 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
     const have = meshCache.get(key);
     if (have !== undefined) return have;
     const data = mods || (opt.morph.whole && me.data.shapes.length) ? evaluate(o, me, !opt.skin.on) : me.data;
+    const beside = mods ? instancedBeside(data) : undefined;
+    if (beside && !rig) instanced.set(o, beside);
     const slots = materialSlots(o, data);
     /** The mesh at one of its shape keys. A skin moves its vertices from where they stand in the world */
     const placed = (key?: ShapeKey): MeshData => {
@@ -273,14 +278,17 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
   if (animated) animator(blend.animated)(opt.currentFrame ? now : 0);
 
   /** A node with its place, whose children come before it */
-  const addNode = (node: Json, { translation, rotation, scale }: Trs, of: Obj | Bone, children: () => number[]): number => {
+  const placed = (node: Json, { translation, rotation, scale }: Trs): Json => {
     const T = translation.map((x) => near(x, 0));
     const R = rotation.map((x, i) => near(x, i === 3 ? 1 : 0));
     const S = scale.map((x) => near(x, 1));
     if (R.some((x, i) => x !== (i === 3 ? 1 : 0))) node.rotation = R;
     if (S.some((x) => x !== 1)) node.scale = S;
     if (T.some((x) => x !== 0)) node.translation = T;
-    nodes.push(node);
+    return node;
+  };
+  const addNode = (node: Json, trs: Trs, of: Obj | Bone, children: () => number[]): number => {
+    nodes.push(placed(node, trs));
     const index = nodes.length - 1;
     scope.nodes.set(of, index);
     const kids = children();
@@ -325,6 +333,19 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
     made.set(o, index);
     return index;
   };
+  /** Not Blender's exporter, which leaves them out: the instances geometry nodes make, each a node under the object's, and those that show the same thing share its mesh */
+  const instanceNodes = (o: Obj): number[] => {
+    const shown = instanced.get(o);
+    if (!shown) return [];
+    const made = shown.meshes.map((me, k) => {
+      const prims = primitives(me, me.slots ?? [], opt, w, material);
+      return prims.length ? meshes.push({ name: `${o.name} instance ${k}`, primitives: prims }) - 1 : undefined;
+    });
+    return Array.from(shown.index, (k, i) => {
+      const mi = made[k];
+      return mi === undefined ? [] : [nodes.push(placed({ mesh: mi, ...(opt.copies && { extras: { [COPY]: true } }) }, trsOf(Array.from({ length: 16 }, (_, j) => shown.transforms[i * 16 + j] ?? 0), opt.yUp))) - 1];
+    }).flat();
+  };
   /** place: where it is from the node above, when it is not where the scene has it */
   const makeNode = (o: Obj, place?: Trs): number => {
     const node: Json = { name: o.name };
@@ -355,7 +376,7 @@ export function exportGltf(blend: Blend, opt: ExportOptions, binName: string, ev
     }
     addExtras(node, o, opt);
     if (opt.copies && scope !== main) node.extras = { ...obj(node.extras), [COPY]: true };
-    return addNode(node, place ?? (skinned.has(o) ? STILL : trs(o)), o, () => [...(place ? [] : childrenOf(o)), ...shownBy(o)]);
+    return addNode(node, place ?? (skinned.has(o) ? STILL : trs(o)), o, () => [...(place ? [] : childrenOf(o)), ...shownBy(o), ...instanceNodes(o)]);
   };
   const roots = atOnce(() => objects.filter((o) => !exportedParent(o)).sort(byName).map((o) => makeNode(o)));
 

@@ -1,0 +1,49 @@
+// What a geometry node is given and what it gives
+import type { Collection, Image, Material, Obj } from '../scene';
+import type { Field } from './field';
+import type { Geo, InstanceRef, Kind } from './set';
+import type { ShaderNode } from '../scene';
+import type { Env } from './tree';
+
+/** A value that is neither a geometry nor a field: a text, a material, an object, a collection, an image, or nothing */
+export class Thing {
+  readonly v: string | Material | Obj | Collection | Image | null;
+  constructor(v: string | Material | Obj | Collection | Image | null) {
+    this.v = v;
+  }
+}
+export type Value = Geo | Field | Thing;
+/** What a node gives for an output: the value, or a function that works it out when a link asks for it */
+export type Out = Value | (() => Value);
+export type NodeFn = (c: NodeCall) => Record<string, Out>;
+
+/** One node being worked out: its inputs as the kind asked for, its settings, and the scene. An input is named by its
+ * identifier, or by its name where several of a name differ by which is on */
+export interface NodeCall {
+  readonly node: ShaderNode;
+  readonly env: Env;
+  has(id: string): boolean;
+  linked(id: string): boolean;
+  /** A setting of the node that is a word */
+  prop(name: string): string;
+  /** A setting that is a switch */
+  on(name: string): boolean;
+  raw(id: string): Value;
+  geo(id: string): Geo;
+  /** Every geometry linked to an input that takes several */
+  geos(id: string): Geo[];
+  /** An input as a field of its socket's kind, or of the kind asked for */
+  field(id: string, as?: Kind): Field;
+  /** An input that takes no field: its numbers */
+  values(id: string, as?: Kind): number[];
+  num(id: string): number;
+  int(id: string): number;
+  bool(id: string): boolean;
+  vec(id: string): [number, number, number];
+  thing(id: string): Thing['v'];
+  text(id: string): string;
+  /** A name for an attribute only this evaluation sees */
+  anonymous(): string;
+  /** What an instance shows, as geometry in the instance's space */
+  shown(ref: InstanceRef): Geo;
+}

@@ -19,6 +19,7 @@ import { showToast } from '../../../state/toast';
 import type { FileChange } from '../tools';
 import type { FileLinkProps } from '../../../components/extensions';
 import { conversations } from '../../../state/conversations';
+import { writersOf } from '../../../state/runs';
 import { messages, messagesById } from '../../../state/screen/open';
 import { namedFile } from '../state';
 import { shownVersion } from '../changes';
@@ -153,8 +154,8 @@ function ChangeRow({ c }: { c: FileChange }) {
         ) : (
           what.line && <span class="text-muted">{line}</span>
         )}
-        <span class="ml-auto flex shrink-0 items-center gap-2">
-          {isCurrent ? <Badge>{t('change.current')}</Badge> : now && after && <Restore fileId={c.fileId} at={c.after} name={name} mime={after.mime} />}
+        <span class="ml-auto flex max-w-full items-center gap-2 text-right">
+          {isCurrent ? <Badge>{t('change.current')}</Badge> : now && after && <CardRestore class="flex-row-reverse" fileId={c.fileId} at={c.after} name={name} mime={after.mime} />}
         </span>
       </div>
       {now && !after && <p class="text-muted">{t('change.gone')}</p>}
@@ -199,7 +200,7 @@ export function FileShown({ fileId, at, label }: { fileId: string; at: number | 
         <span class="max-w-full truncate text-xs text-muted" data-tip={name}>
           {name}
         </span>
-        {!isCurrent && (version ? <Restore fileId={fileId} at={version.at} name={name} mime={version.mime} /> : <p class="text-xs text-muted">{t('change.gone')}</p>)}
+        {!isCurrent && (version ? <CardRestore fileId={fileId} at={version.at} name={name} mime={version.mime} /> : <p class="text-xs text-muted">{t('change.gone')}</p>)}
       </div>
     </div>
   );
@@ -310,8 +311,26 @@ function Shot({ label, blob }: { label: string; blob: Blob }) {
   );
 }
 
-/** Make that version the file's current one again: a new version, so this too can be gone back from */
-export function Restore({ fileId, at, name, mime }: { fileId: string; at: number; name: string; mime: string }) {
+type Point = { fileId: string; at: number; name: string; mime: string };
+
+/** Whether an answer that wrote the file goes on: it may write it again */
+const isWaiting = (fileId: string) => writersOf(fileId).length > 0;
+
+/** Going back, in the chat: why it waits stands beside it (a view of the file says so itself) */
+function CardRestore({ class: className, ...p }: Point & { class?: string }) {
+  return (
+    <span class={cx('flex flex-wrap items-center gap-x-3 gap-y-1', className)}>
+      <Restore {...p} />
+      {isWaiting(p.fileId) && <span class="fade-in text-xs text-muted">{t('change.waits')}</span>}
+    </span>
+  );
+}
+
+/**
+ * Make that version the file's current one again: a new version, so this too can be gone back from. It waits for an
+ * answer at work on the file, which would go on from what it wrote
+ */
+export function Restore({ fileId, at, name, mime }: Point) {
   const [busy, setBusy] = useState(false);
   const run = async () => {
     setBusy(true);
@@ -326,7 +345,7 @@ export function Restore({ fileId, at, name, mime }: { fileId: string; at: number
     }
   };
   return (
-    <Button variant="outline" class="px-2.5 py-1 text-xs" aria-label={t('change.restoreName', { name })} disabled={busy} onClick={() => void run()}>
+    <Button variant="outline" class="px-2.5 py-1 text-xs" aria-label={t('change.restoreName', { name })} disabled={busy || isWaiting(fileId)} onClick={() => void run()}>
       {busy ? <Spinner /> : <Icon name="history" class="size-3.5" />}
       {t('change.restore')}
     </Button>

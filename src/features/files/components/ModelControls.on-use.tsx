@@ -3,7 +3,7 @@
 // edges is told to it, so that the model stays in sight in the rest of it
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { InPane } from '../../../components/preview/Preview';
-import { Collapse, cx, Icon, IconButton, IconPath, LineTabs } from '../../../components/ui';
+import { Collapse, cx, Icon, IconButton, IconPath, LineTabs, Mark } from '../../../components/ui';
 import type { ModelPart } from '../../../lib/scene/named-parts';
 import { toolsOpen } from '../../../state/screen/pane';
 import { layoutWidth, sheetStop } from '../../../state/screen/ui';
@@ -23,7 +23,7 @@ const MARGIN = 10;
 const ROW_BUTTON = 'flex h-11 items-center gap-2 rounded-full px-3 @min-[24rem]:px-4 text-sm font-medium whitespace-nowrap transition duration-200 hover:bg-glass-strong active:scale-[.97]';
 
 /** clips: their names; together: whether they can play as one; parts: what a press can point at */
-export function ModelControls({ clips, together, parts, ...tools }: ModelTools & { clips: readonly string[]; together: boolean; parts: readonly ModelPart[] }) {
+export function ModelControls({ clips, together, parts, working, ...tools }: ModelTools & { clips: readonly string[]; together: boolean; parts: readonly ModelPart[]; working: boolean }) {
   const { f, viewing, onChange, facts } = tools;
   const tabs = TABS.filter((x) => !('when' in x) || x.when(f));
   const inPane = useContext(InPane);
@@ -106,6 +106,14 @@ export function ModelControls({ clips, together, parts, ...tools }: ModelTools &
       <SideCube side={viewing.side?.name} onTurn={(name) => onChange({ side: { name } })} class={cx('right-3 [@container_(max-height:20rem)]:hidden', inPane ? 'top-17' : 'top-3', open && 'invisible')} />
       {facts && viewing.compare && <CompareLine split={viewing.compare.split} above={viewing.covered?.bottom ?? 0} top={inPane ? BAR : MARGIN} onSplit={(split) => viewing.compare && onChange({ compare: { ...viewing.compare, split } })} />}
       <div ref={foot} class="absolute inset-x-2 bottom-2 md:inset-x-3 md:bottom-3">
+        <div role="status">
+          <Collapse open={working}>
+            <p class="view-tool mb-2 flex min-h-9 w-fit items-center gap-2.5 rounded-[18px] px-4 py-1.5 text-[13px] font-medium text-ink-strong">
+              <Mark kind="answer" />
+              {t('working')}
+            </p>
+          </Collapse>
+        </div>
         {pointing && (
           <Collapse open={pointing.on}>
             <PointBar pointing={pointing} />

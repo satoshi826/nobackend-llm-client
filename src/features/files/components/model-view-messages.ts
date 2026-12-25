@@ -4,6 +4,7 @@ import { defineMessages } from '../../../lib/i18n';
 
 export const t = defineMessages(
   {
+    'working': 'AI の作業が終わるまで編集できません',
     'tools.label': '道具',
     'tools.open': '道具を開く',
     'tools.close': '道具を閉じる',
@@ -72,6 +73,7 @@ export const t = defineMessages(
   },
   {
     en: {
+      'working': 'Editing waits until the AI is done',
       'tools.label': 'Tools',
       'tools.open': 'Open tools',
       'tools.close': 'Close tools',
@@ -139,6 +141,7 @@ export const t = defineMessages(
       'facts.file': 'File'
     },
     zh: {
+      'working': 'AI 工作结束前无法编辑',
       'tools.label': '工具',
       'tools.open': '打开工具',
       'tools.close': '关闭工具',

@@ -3,7 +3,8 @@
 // It is built with Vite's defaults plus the plugins that change what the code is (Preact, Tailwind), not with
 // vite.config.ts, whose plugins make the app's pages, its Service Worker and its CSP. What is left out: the UI text
 // of each language (virtual:language/* becomes an empty module, as does anything else virtual:), which the app's
-// numbers count per language, and the carried libraries and the Service Worker, which the editor does not use.
+// numbers count per language, and the carried libraries, the Service Worker and what a Python run loads for .blend
+// files (?sandbox-part), which the editor does not use.
 import tailwindcss from '@tailwindcss/vite';
 import preact from '@preact/preset-vite';
 import { resolve } from 'node:path';
@@ -17,11 +18,11 @@ const MODES = { animation: 'src/features/scene-editor/extensions/animation/timel
 
 export type EditorSizes = { opened: number; withPathTracer: number; modes: Record<keyof typeof MODES, number> };
 
-const emptyVirtual: Plugin = {
-  name: 'empty-virtual',
+const leftOut: Plugin = {
+  name: 'left-out',
   enforce: 'pre',
-  resolveId: (id) => (id.startsWith('virtual:') ? `\0${id}` : undefined),
-  load: (id) => (id.startsWith('\0virtual:') ? 'export default {}' : undefined)
+  resolveId: (id) => (/^virtual:|\?sandbox-part$/.test(id) ? `\0left-out:${id}` : undefined),
+  load: (id) => (id.startsWith('\0left-out:') ? 'export default {}' : undefined)
 };
 
 /**
@@ -33,7 +34,7 @@ export async function editorSizes(): Promise<EditorSizes> {
     root: ROOT,
     configFile: false,
     logLevel: 'silent',
-    plugins: [emptyVirtual, preact(), tailwindcss()],
+    plugins: [leftOut, preact(), tailwindcss()],
     build: { write: false, rollupOptions: { input: ENTRY } }
   });
   const outputs = (Array.isArray(result) ? result : [result]).flatMap((r) => ('output' in r ? r.output : []));

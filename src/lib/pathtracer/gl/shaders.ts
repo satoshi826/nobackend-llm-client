@@ -27,8 +27,16 @@ uniform ivec2 uSize;
 vec3 colourAt(ivec2 p) { return max(texelFetch(uAlbedo, p, 0).rgb / uSamples, vec3(0.02)); }
 `;
 
-/** The light over the first surface's colour (rgb), and how far the pixel's mean may be from the truth (a: its luminance's variance) */
+/**
+ * The light over the first surface's colour (rgb), and how far the pixel's mean may be from the truth (a: its
+ * luminance's variance). A pixel far brighter than every pixel around it is held to the brightest of those, less
+ * so as its samples add up: one sample that found a small bright thing by chance is a speck, not the picture.
+ * With uWorth, the picture carried while the camera moved (uHistory, a: its frames) counts beside the samples,
+ * each of its frames as uWorth samples: the picture goes over from the one into the other when the camera stops.
+ */
 export const MOMENTS = /* glsl */ `${HEAD}${GUIDES}
+uniform sampler2D uHistory;
+uniform float uWorth;
 out vec4 oLight;
 
 float luminance(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
@@ -38,18 +46,131 @@ void main() {
   // The samples of the pixels around count as this pixel's: one pixel's few samples say little of how they vary
   float first = 0.0;
   float second = 0.0;
+  float most = 0.0;
   for (int y = -1; y <= 1; y++) {
     for (int x = -1; x <= 1; x++) {
-      vec4 sum = texelFetch(uLight, clamp(here + ivec2(x, y), ivec2(0), uSize - 1), 0);
+      ivec2 p = clamp(here + ivec2(x, y), ivec2(0), uSize - 1);
+      vec4 sum = texelFetch(uLight, p, 0);
       first += luminance(sum.rgb);
       second += sum.a;
+      if (x != 0 || y != 0) most = max(most, luminance(sum.rgb / uSamples / colourAt(p)));
     }
   }
   float count = 9.0 * uSamples;
   float variance = max(second / count - (first / count) * (first / count), 0.0) / uSamples;
   vec3 colour = colourAt(here);
   float scale = luminance(colour);
-  oLight = vec4(texelFetch(uLight, here, 0).rgb / uSamples / colour, variance / (scale * scale));
+  vec3 light = texelFetch(uLight, here, 0).rgb / uSamples / colour;
+  float bright = luminance(light);
+  float limit = 4.0 * most * (1.0 + uSamples / 8.0) + 1e-3;
+  if (bright > limit) light *= limit / bright;
+  variance /= scale * scale;
+  if (uWorth > 0.0) {
+    vec4 carried = texelFetch(uHistory, here, 0);
+    float share = uSamples / (carried.a * uWorth + uSamples);
+    light = mix(carried.rgb, light, share);
+    variance *= share * share;
+  }
+  oLight = vec4(light, variance);
+}
+`;
+
+/**
+ * A frame of a picture that moves, joined to the frames before (uHistory, uHistoryMoments, the guides they had in
+ * uWas): the frame's light (uFrom: a smaller picture's, over the first surface's colour; uLowNormal: its normals'
+ * sums) is lifted to the picture's size by the surfaces the guides found (uNormal), and each pixel takes what the
+ * picture had where its surface was seen from the camera before, if the same surface is there. Out: the light and
+ * the frames it is the mean of; the mean of its luminance and of that squared; and the light with its variance, for
+ * the filter.
+ */
+export const TEMPORAL = /* glsl */ `${HEAD}${GUIDES}
+uniform sampler2D uFrom;
+uniform sampler2D uLowNormal;
+uniform float uLowSamples;
+uniform ivec2 uLowSize;
+uniform sampler2D uHistory;
+uniform sampler2D uHistoryMoments;
+uniform sampler2D uWas;
+// Whether there are frames before, and the most of them a pixel's light is the mean of
+uniform float uCap;
+// The camera now and of the frame before: its place, and the three of cameraBasis
+uniform vec3 uCamera[4];
+uniform vec3 uCameraWas[4];
+layout(location = 0) out vec4 oLight;
+layout(location = 1) out vec4 oMoments;
+layout(location = 2) out vec4 oFilter;
+
+float luminance(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+
+void main() {
+  ivec2 here = ivec2(gl_FragCoord.xy);
+  vec4 guide = texelFetch(uNormal, here, 0);
+  vec3 normal = guide.xyz;
+  float reach = guide.w;
+
+  // The frame's light here: from the smaller picture's pixels around, each by how like this surface its own is
+  vec2 q = (vec2(here) + 0.5) * vec2(uLowSize) / vec2(uSize) - 0.5;
+  ivec2 corner = ivec2(floor(q));
+  vec2 f = q - floor(q);
+  vec4 now = vec4(0.0);
+  float weights = 0.0;
+  for (int k = 0; k < 4; k++) {
+    ivec2 p = clamp(corner + ivec2(k & 1, k >> 1), ivec2(0), uLowSize - 1);
+    vec4 low = texelFetch(uLowNormal, p, 0) / uLowSamples;
+    float byNormal = pow(max(dot(normalize(normal + 1e-6), normalize(low.xyz + 1e-6)), 0.0), 16.0);
+    float byReach = exp(-abs(reach - low.w) / (0.05 * reach + 1e-4));
+    float weight = ((k & 1) == 0 ? 1.0 - f.x : f.x) * ((k >> 1) == 0 ? 1.0 - f.y : f.y) * byNormal * byReach;
+    now += weight * texelFetch(uFrom, p, 0);
+    weights += weight;
+  }
+  if (weights > 1e-4) now /= weights;
+  else now = texelFetch(uFrom, clamp(ivec2(floor(q + 0.5)), ivec2(0), uLowSize - 1), 0);
+  float bright = luminance(now.rgb);
+
+  // Where the surface was in the picture before
+  vec4 before = vec4(0.0);
+  vec4 momentsBefore = vec4(0.0);
+  if (uCap > 0.0) {
+    vec2 film = vec2(float(here.x) + 0.5, float(uSize.y - 1 - here.y) + 0.5) / vec2(uSize);
+    vec3 direction = normalize(uCamera[1] + uCamera[2] * (2.0 * film.x - 1.0) + uCamera[3] * (1.0 - 2.0 * film.y));
+    // (a ray that met nothing: as far as counts as endlessly far)
+    vec3 from = uCamera[0] + direction * min(reach, 1.0e18) - uCameraWas[0];
+    float far = length(from);
+    float along = dot(from, uCameraWas[1]) / dot(uCameraWas[1], uCameraWas[1]);
+    if (along > 0.0) {
+      vec2 was = vec2(dot(from, uCameraWas[2]) / dot(uCameraWas[2], uCameraWas[2]), dot(from, uCameraWas[3]) / dot(uCameraWas[3], uCameraWas[3])) / along;
+      vec2 at = vec2((was.x + 1.0) * 0.5 * float(uSize.x), float(uSize.y) - (1.0 - was.y) * 0.5 * float(uSize.y)) - 0.5;
+      ivec2 first = ivec2(floor(at));
+      vec2 g = at - floor(at);
+      float sum = 0.0;
+      for (int k = 0; k < 4; k++) {
+        ivec2 p = first + ivec2(k & 1, k >> 1);
+        if (p.x < 0 || p.y < 0 || p.x >= uSize.x || p.y >= uSize.y) continue;
+        vec4 old = texelFetch(uWas, p, 0);
+        bool same = abs(min(old.w, 1.0e18) - far) < 0.05 * far + 1e-4 && (dot(normal, old.xyz) > 0.8 || (dot(normal, normal) < 0.01 && dot(old.xyz, old.xyz) < 0.01));
+        if (!same) continue;
+        float weight = ((k & 1) == 0 ? 1.0 - g.x : g.x) * ((k >> 1) == 0 ? 1.0 - g.y : g.y);
+        before += weight * texelFetch(uHistory, p, 0);
+        momentsBefore += weight * texelFetch(uHistoryMoments, p, 0);
+        sum += weight;
+      }
+      if (sum > 0.05) {
+        before /= sum;
+        momentsBefore /= sum;
+      } else {
+        before = vec4(0.0);
+      }
+    }
+  }
+  float kept = min(before.a, uCap);
+  float frames = kept + 1.0;
+  vec3 light = (before.rgb * kept + now.rgb) / frames;
+  vec2 moments = (momentsBefore.xy * kept + vec2(bright, bright * bright)) / frames;
+  // How far the mean may be from the truth: from the frames once there are a few, before that from the frame's own pixels
+  float variance = frames < 4.0 ? now.a / frames : max(moments.y - moments.x * moments.x, 0.0) / frames;
+  oLight = vec4(light, frames);
+  oMoments = vec4(moments, 0.0, 0.0);
+  oFilter = vec4(light, variance);
 }
 `;
 
@@ -68,7 +189,11 @@ void main() {
   float lamp = texelFetch(uAlbedo, here, 0).a / uSamples;
   float bright = luminance(centre.rgb);
   // How much the reach changes from pixel to pixel on this surface
-  float slope = max(abs(dFdx(normal.a)), abs(dFdy(normal.a)));
+  // (from the pixels beside: the derivative the device offers is one for each block of 2 × 2 pixels, which shows as stripes)
+  float slope = max(
+    min(abs(texelFetch(uNormal, min(here + ivec2(1, 0), uSize - 1), 0).a / uSamples - normal.a), abs(texelFetch(uNormal, max(here - ivec2(1, 0), ivec2(0)), 0).a / uSamples - normal.a)),
+    min(abs(texelFetch(uNormal, min(here + ivec2(0, 1), uSize - 1), 0).a / uSamples - normal.a), abs(texelFetch(uNormal, max(here - ivec2(0, 1), ivec2(0)), 0).a / uSamples - normal.a))
+  );
   float spread = 4.0 * sqrt(max(centre.a, 0.0)) + 1e-4;
   vec4 sum = vec4(0.0);
   float weights = 0.0;

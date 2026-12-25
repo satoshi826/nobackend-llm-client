@@ -1,6 +1,6 @@
 // The picture that follows the camera, on WebGL2 (live.ts is WebGPU's). A frame whose scene or camera is not the
-// frame before's is drawn anew, with fewer pixels and as many samples as its time allows, the noise filtered out
-// and the picture stretched over the canvas. Once nothing changes, the picture is begun at its own size and every
+// frame before's takes its samples of a smaller picture, as many as its time allows, and is joined at the picture's
+// own size to the frames before, each pixel with what its surface had there (GlRenderer.carry), the noise filtered out. Once nothing changes, the picture is begun at its own size and every
 // frame adds samples to it: the filter fades as they add up, and the picture ends as the samples' own mean.
 import type { PreparedScene } from '../prepare.ts';
 import type { Camera } from '../scene.ts';
@@ -50,6 +50,7 @@ export function live(renderer: GlRenderer, picture: Picture, look: GlLook, movin
         const step = moving.steps[at] ?? 1;
         renderer.begin(scene, camera, { ...options, width: Math.ceil(width / step), height: Math.ceil(height / step), frame: moves });
         renderer.add(each.moving, moving.bands);
+        renderer.carry(width, height);
         renderer.show(look);
         await renderer.done();
         const took = performance.now() - began;

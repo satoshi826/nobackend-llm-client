@@ -50,7 +50,7 @@ export class Surface {
   /** A normal of the world in the object's own space */
   localNormal([x, y, z]: Vec3): Vec3 {
     const { world: m } = this;
-    return normalize([0, 1, 2].map((k) => at(m, k) * x + at(m, k + 4) * y + at(m, k + 8) * z).reduce<Vec3>((v, c, k) => ((v[k] = c), v), [0, 0, 0]));
+    return normalize([(m[0] ?? 0) * x + (m[4] ?? 0) * y + (m[8] ?? 0) * z, (m[1] ?? 0) * x + (m[5] ?? 0) * y + (m[9] ?? 0) * z, (m[2] ?? 0) * x + (m[6] ?? 0) * y + (m[10] ?? 0) * z]);
   }
 
   /** Numbers worked out once in a bake and kept under a name: of the mesh's corners, so many for each, or of an image */
@@ -145,7 +145,11 @@ export class Points {
 
   /** Some of the points, by their numbers */
   pick(which: Int32Array): Points {
-    const of = (v: Column): Column => Float32Array.from(which, (i) => v[i] ?? 0);
+    const of = (v: Column): Column => {
+      const out = new Float32Array(which.length);
+      for (let k = 0; k < which.length; k++) out[k] = v[which[k] ?? 0] ?? 0;
+      return out;
+    };
     const { bx, cx, by, cy } = this.step;
     return new Points(this.on, which.map((i) => this.tri[i] ?? 0), of(this.b), of(this.c), { bx: of(bx), cx: of(cx), by: of(by), cy: of(cy) });
   }

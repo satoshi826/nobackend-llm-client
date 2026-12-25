@@ -133,7 +133,8 @@ export function FolderBrowser({ title, start = '', recent = [], without = [], no
         )}
       </div>
       <div class="border-t border-line p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
-        <Button variant="primary" class="w-full justify-center" disabled={!label || !!query} onClick={() => onPick(at)}>
+        {/* Not while a folder is named or made: the open one is still the folder around it */}
+        <Button variant="primary" class="w-full justify-center" disabled={!label || !!query || !!name?.trim()} onClick={() => onPick(at)}>
           <span class="truncate">{label ?? none}</span>
         </Button>
       </div>

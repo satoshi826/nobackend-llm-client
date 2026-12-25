@@ -174,6 +174,9 @@ describe('the folder chooser', () => {
     await act(() => button('新しいフォルダ').click());
     const name = dialog()!.querySelector<HTMLInputElement>('form input')!;
     await type(name, 'notes');
+    // Not the folder around the one being named, however soon the button is pressed after Enter
+    const take = [...dialog()!.querySelectorAll('button')].at(-1)!;
+    expect(take.disabled).toBe(true);
     await act(() => name.form!.requestSubmit());
     await until(() => expect(toast.value?.text).toBe('「notes/」はもうあります'));
     expect(tiles()).toEqual(['notes', 'notes']);

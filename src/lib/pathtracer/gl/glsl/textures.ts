@@ -91,6 +91,14 @@ vec2 uvFor(uint map, uint triangle, float u, float v) {
 // What a material emits at a point of a triangle
 vec3 emissionAt(uint material, uint triangle, float u, float v) {
   vec3 emission = ${vec3f('material', MATERIAL.emission)};
+  if (${has(FEATURE_COLORS)}) {
+    // An unlit surface's colour times its corners' (no extras: as baseColorAt)
+    uint extras = tableWord(${HEADER.extras}u) >> 2u;
+    if (extras != 0u && (${u32('material', MATERIAL.emittingSides)} & 4u) != 0u) {
+      uint eb = extras + triangle * ${EXTRA_WORDS / 4}u;
+      emission *= (${vec4f('eb', EXTRA.colors[0])} * (1.0 - u - v) + ${vec4f('eb', EXTRA.colors[1])} * u + ${vec4f('eb', EXTRA.colors[2])} * v).rgb;
+    }
+  }
   if (${has(FEATURE_MAPS)}) {
     uint map = ${u32('material', MATERIAL.emissiveTexture)};
     if (map != 0u) { return emission * sampleTexture(map - 1u, uvFor(map - 1u, triangle, u, v), false).rgb; }

@@ -89,13 +89,15 @@ struct PunctualPick {
   Arriving light;
   float scale;
   float disc;
+  // Of a point or spot light with a size: its ball's radius (0: none)
+  float radius;
 };
 PunctualPick punctualPick(vec3 pos, vec3 ng, bool farSide, float pick0) {
   uint first = (tableWord(${HEADER.lights}u) >> 2u) + tableWord(${HEADER.lightCount}u) * ${LIGHT_WORDS / 4}u;
   float pick = pick0;
   float total = 0.0;
   // scale: what the light picked sends, until the last line
-  PunctualPick picked = PunctualPick(Arriving(vec3(0.0), 0.0, vec3(0.0)), 0.0, 0.0);
+  PunctualPick picked = PunctualPick(Arriving(vec3(0.0), 0.0, vec3(0.0)), 0.0, 0.0, 0.0);
   for (uint i = 0u; i < tableWord(${HEADER.punctualCount}u); i++) {
     uint lb = first + i * ${LIGHT_WORDS / 4}u;
     Arriving one = punctualAt(lb, pos);
@@ -107,7 +109,7 @@ PunctualPick punctualPick(vec3 pos, vec3 ng, bool farSide, float pick0) {
     total += weight;
     float share = weight / total;
     if (pick < share) {
-      picked = PunctualPick(one, weight, w);
+      picked = PunctualPick(one, weight, w, one.dist == INF ? 0.0 : ${f32('lb', PUNCTUAL.radius)});
       pick /= share;
     } else {
       pick = (pick - share) / (1.0 - share);
@@ -115,6 +117,20 @@ PunctualPick punctualPick(vec3 pos, vec3 ng, bool farSide, float pick0) {
   }
   if (picked.scale > 0.0) { picked.scale = total / picked.scale; }
   return picked;
+}
+
+// From the middle of a lamp with a size to a point of it, every one alike on the disc of its ball that faces 'facing'
+vec3 lampDisc(vec3 facing, float radius, float u1, float u2) {
+  float r = radius * sqrt(u1);
+  float phi = 2.0 * PI * u2;
+  return around(facing, vec3(r * cos(phi), r * sin(phi), 0.0));
+}
+
+// The direction and the distance (w) to a point of the lamp picked, where it has a size: else to its middle
+vec4 lampSeen(PunctualPick picked, float u1, float u2) {
+  if (!(picked.radius > 0.0)) { return vec4(picked.light.wi, picked.light.dist); }
+  vec3 to = picked.light.wi * picked.light.dist + lampDisc(picked.light.wi, picked.radius, u1, u2);
+  return vec4(normalize(to), length(to));
 }
 
 // A direction to a sun with a size, every one in its disc alike: 'towards' its middle, w 1 − the cosine of its half

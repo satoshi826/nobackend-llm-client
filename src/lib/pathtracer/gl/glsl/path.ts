@@ -137,14 +137,15 @@ bool advance(inout Path path, uint key, uint index, Hit hit, inout Shadow[2] lam
     if (${has(FEATURE_PUNCTUAL)}) {
       PunctualPick picked = punctualPick(pos, vec3(0.0), true, random(key, index, dim + ${rng.DIM_LIGHT_V}u));
       if (picked.scale > 0.0) {
-        vec3 wi = picked.light.wi;
+        vec4 seen = lampSeen(picked, random(key, index, dim + ${rng.DIM_LIGHT}u), random(key, index, dim + ${rng.DIM_LIGHT_U}u));
+        vec3 wi = seen.xyz;
         float amount = picked.scale;
         if (picked.disc > 0.0) {
           // A sun with a size: a direction in its disc, weighed against finding it by the next direction (sunsSeen)
           wi = sunPoint(wi, picked.disc, random(key, index, dim + ${rng.DIM_LIGHT}u), random(key, index, dim + ${rng.DIM_LIGHT_U}u));
           amount *= 2.0 / (2.0 - picked.disc) * powerHeuristic(0.5 / (PI * picked.disc), phase);
         }
-        lamps[1] = Shadow(wi, picked.light.dist * (1.0 - 1e-4), path.throughput * phase * picked.light.irradiance * amount, segmentKey + 3u);
+        lamps[1] = Shadow(wi, seen.w * (1.0 - 1e-4), path.throughput * phase * picked.light.irradiance * amount, segmentKey + 3u);
       }
     }
     path.direction = everyWay(random(key, index, dim + ${rng.DIM_BSDF_U}u), random(key, index, dim + ${rng.DIM_BSDF_V}u));
@@ -344,11 +345,12 @@ bool advance(inout Path path, uint key, uint index, Hit hit, inout Shadow[2] lam
   // sun with a size shares it with the path's next direction (sunsSeen).
   if (${has(FEATURE_PUNCTUAL)}) {
     PunctualPick picked = punctualPick(pos, ng, farSide, random(key, index, dim + ${rng.DIM_LIGHT_V}u));
-    vec3 wi = picked.light.wi;
-    if (picked.disc > 0.0) {
-      wi = sunPoint(wi, picked.disc, random(key, index, dim + ${rng.DIM_LIGHT}u), random(key, index, dim + ${rng.DIM_LIGHT_U}u));
-      if (!farSide && !(dot(wi, ng) > 0.0)) { picked.scale = 0.0; }
-    }
+    // (a lamp with a size: towards a point of it)
+    vec4 seen = lampSeen(picked, random(key, index, dim + ${rng.DIM_LIGHT}u), random(key, index, dim + ${rng.DIM_LIGHT_U}u));
+    vec3 wi = seen.xyz;
+    picked.light.dist = seen.w;
+    if (picked.disc > 0.0) { wi = sunPoint(wi, picked.disc, random(key, index, dim + ${rng.DIM_LIGHT}u), random(key, index, dim + ${rng.DIM_LIGHT_U}u)); }
+    if ((picked.disc > 0.0 || picked.radius > 0.0) && !farSide && !(dot(wi, ng) > 0.0)) { picked.scale = 0.0; }
     if (picked.scale > 0.0) {
       Bsdf bsdf = scatter(shading, wi);
       float amount = picked.scale;

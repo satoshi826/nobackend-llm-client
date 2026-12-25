@@ -13,7 +13,7 @@ import { TRIANGLE_WORDS } from '../../../src/lib/pathtracer/layout.ts';
 import { RR_START, SEED } from '../../../src/lib/pathtracer/shot.ts';
 import { testScene } from '../scenes.ts';
 
-const TEST_SCENES = ['cornell', 'textured', 'materials', 'conductor_lit', 'glass_lit', 'sky_lit', 'lamps_lit', 'fog_room', 'pane_room'];
+const TEST_SCENES = ['cornell', 'textured', 'materials', 'conductor_lit', 'glass_lit', 'sky_lit', 'lamps_lit', 'fog_room', 'pane_room', 'lamps_sized', 'emission_colored'];
 
 /** What a showcase scene's file gives (serve.ts --showcase=folder): a three.js scene, its cameras, and what the path tracer needs beside */
 interface Showcase {
@@ -74,12 +74,33 @@ interface Made {
   camera: Camera;
   look: GlLook;
 }
+/**
+ * A test scene by its name, or one made of one: lamps_sized, the lamps of lamps_lit as balls; emission_colored, the
+ * Cornell box with a colour at each vertex that its lamp's light is multiplied by
+ */
+function variant(name: string): { scene: Scene; camera: Camera } {
+  if (name === 'lamps_sized') {
+    const { scene, camera } = testScene('lamps_lit');
+    return { scene: { ...scene, lights: (scene.lights ?? []).map((light) => (light.kind === 'directional' ? light : { ...light, radius: 0.25 })) }, camera };
+  }
+  if (name === 'emission_colored') {
+    const { scene, camera } = testScene('cornell');
+    const meshes = scene.meshes.map((mesh) => {
+      const colors = new Float32Array((mesh.positions.length / 3) * 4);
+      for (let i = 0; i < colors.length; i++) colors[i] = i % 4 === 3 ? 1 : 0.35 + 0.65 * Math.abs(Math.sin(i * 12.9898));
+      return { ...mesh, colors };
+    });
+    return { scene: { ...scene, meshes, materials: scene.materials.map((material) => ({ ...material, emissionColored: true })) }, camera };
+  }
+  return testScene(name);
+}
+
 const made = new Map<string, Made>();
 function sceneOf(name: string): Made {
   let one = made.get(name);
   if (!one) {
     if (showcaseOf(name)) throw new Error(`The scene ${name} is not loaded yet`);
-    const { scene, camera } = testScene(name);
+    const { scene, camera } = variant(name);
     const parts = sceneParts(scene);
     one = { scene, parts, prepared: prepareScene(scene, parts), camera, look: { exposure: 1, neutral: true } };
     made.set(name, one);

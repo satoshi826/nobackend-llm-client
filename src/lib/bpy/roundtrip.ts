@@ -14,7 +14,8 @@ import { addSnapshot } from './mainfile';
 import { jpegQuality } from './image-file';
 import { evalNotes } from './eval-notes';
 import { at, cross, dot, transformPoint } from './math';
-import { edgeKey, type MeshData } from './mesh';
+import type { MeshData } from './mesh';
+import { Edges } from './rows';
 import { evaluatedMesh, evaluatedShapes, materialSlots } from './modifiers';
 import { placeOf } from './placed';
 import { Armature, type Image, Mesh, type Modifier, Obj, unsupported } from './scene';
@@ -280,26 +281,25 @@ function rigWarnings(objects: Obj[], opt: ExportOptions): string[] {
 
 /** How a mesh's faces meet: neighbours facing opposite ways, a closed mesh facing inward, edges of three faces or more */
 function shapeOf(me: MeshData): { flipped: boolean; inward: boolean; fan: boolean } {
-  const uses = new Map<number, number[]>();
-  for (let f = 0; f < me.faceCount; f++) {
-    const vs = me.faceVerts(f);
-    vs.forEach((a, i) => {
-      const b = at(vs, (i + 1) % vs.length);
-      const k = edgeKey(a, b);
-      const l = uses.get(k);
-      const dir = a < b ? 1 : -1;
-      if (l) l.push(dir);
-      else uses.set(k, [dir]);
-    });
+  const { loopVert, loopStart, loopTotal } = me;
+  // Of each edge, how many faces have it, and how many of them go along it from its lower vertex
+  const numbers = new Edges(loopVert.length / 2);
+  const uses = new Int32Array(loopVert.length);
+  const up = new Int32Array(loopVert.length);
+  for (let f = 0; f < loopStart.length; f++) {
+    const s = loopStart[f] ?? 0;
+    const end = s + (loopTotal[f] ?? 0);
+    for (let l = s; l < end; l++) {
+      const [a, b] = [loopVert[l] ?? 0, loopVert[l + 1 === end ? s : l + 1] ?? 0];
+      const e = numbers.of(a, b);
+      uses[e] = (uses[e] ?? 0) + 1;
+      if (a < b) up[e] = (up[e] ?? 0) + 1;
+    }
   }
-  let flipped = false;
-  let fan = false;
-  let closed = me.faceCount > 0;
-  for (const l of uses.values()) {
-    if (l.length > 2) fan = true;
-    if (l.length !== 2) closed = false;
-    else if (l[0] === l[1]) flipped = true;
-  }
+  const each = uses.subarray(0, numbers.count);
+  const fan = each.some((n) => n > 2);
+  const closed = me.faceCount > 0 && each.every((n) => n === 2);
+  const flipped = each.some((n, e) => n === 2 && up[e] !== 1);
   let volume = 0;
   if (closed && !flipped) for (let f = 0; f < me.faceCount; f++) {
     const vs = me.facePoints(f);

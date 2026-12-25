@@ -13,6 +13,6 @@ export interface Env {
   matrixOf(o: Obj): Mat4;
   /** The objects of a collection and of those in it */
   objectsOf(c: Collection): Obj[];
-  frame: number;
-  fps: number;
+  /** The frame the scene is at, where the evaluation knows it */
+  time?: { frame: number; fps: number };
 }

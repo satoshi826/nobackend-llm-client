@@ -23,7 +23,7 @@ import { factorySettings } from './startup';
 import { makeBvh } from './structs/bvhtree';
 import { STRUCTS } from './structs/index';
 import { meshColumn } from './structs/mesh';
-import { Place, type List, type Struct } from './structs/struct';
+import { Place, type List, type Prop, type Struct } from './structs/struct';
 import { settleConstraints } from './stands';
 import { TriTree } from './tri-tree';
 import { ASSIGN, decimal, isRecord, pointer, refOf, str, type Ref } from './values';
@@ -251,15 +251,13 @@ export class Session {
 
   get(ref: Ref, name: string): unknown {
     const target = this.resolve(ref);
-    const prop = this.struct(ref).props?.[name];
-    if (!prop) throw this.missing(ref, target, name);
+    const prop = this.prop(ref, target, name);
     const v = prop.get(target, this.place(ref, target, name));
     return typeof v === 'number' && isFloat(ref.t, name) ? decimal(v) : v;
   }
   set(ref: Ref, name: string, v: unknown, float: boolean): void {
     const target = this.resolve(ref);
-    const prop = this.struct(ref).props?.[name];
-    if (!prop) throw this.missing(ref, target, name);
+    const prop = this.prop(ref, target, name);
     if (!prop.set) throw new BpyError('AttributeError', `bpy_struct: attribute "${name}" from "${this.type(ref, target)}" is read-only`);
     prop.set(target, this.arg(v), Object.assign(this.place(ref, target, name), { float, raw: v }));
     if (!ofBmesh(target)) this.touch(prop.moves === true);
@@ -271,6 +269,12 @@ export class Session {
     const out = run(target, args.map((a) => this.arg(a)), Object.fromEntries(Object.entries(kw).map(([k, v]) => [k, this.arg(v)])), Object.assign(this.place(ref, target, name), { raw: args[0] ?? Object.values(kw)[0] }));
     if (ofBmesh(target) ? name === 'to_mesh' : !READS.has(name) && !READS.has(`${ref.t}.${name}`)) this.touch();
     return out;
+  }
+  private prop(ref: Ref, target: unknown, name: string): Prop<unknown> {
+    const { props, other } = this.struct(ref);
+    const prop = props?.[name] ?? other?.(target, name);
+    if (!prop) throw this.missing(ref, target, name);
+    return prop;
   }
   /** The error for a name the type has not here, which may have others */
   private missing(ref: Ref, target: unknown, name: string): BpyError {

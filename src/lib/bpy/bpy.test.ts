@@ -578,10 +578,10 @@ def error(f):
         f()
     except NotImplementedError as e:
         return str(e)
-result = [n.node_tree == g, g.users, n.inputs["Thickness"].default_value, repr(g), isinstance(g, bpy.types.ShaderNodeTree), error(lambda: bpy.data.node_groups.new("G", "GeometryNodeTree"))]
+result = [n.node_tree == g, g.users, n.inputs["Thickness"].default_value, repr(g), isinstance(g, bpy.types.ShaderNodeTree), error(lambda: bpy.data.node_groups.new("G", "CompositorNodeTree"))]
 bpy.data.node_groups.remove(g)
 result.append([n.node_tree, len(n.inputs)])`);
-    expect(r).toEqual([true, 2, 0.25, "bpy.data.node_groups['glTF Material Output']", true, expect.stringMatching(/bmesh/), [null, 0]]);
+    expect(r).toEqual([true, 2, 0.25, "bpy.data.node_groups['glTF Material Output']", true, expect.stringMatching(/glTF holds nothing of it/), [null, 0]]);
   });
 
   test('a group of nodes has nodes, links and sockets that go out, which what shows it has, and a saved file too', () => {
@@ -882,7 +882,7 @@ bpy.ops.object.shade_auto_smooth(angle=0.1)
 bpy.ops.wm.save_as_mainfile(filepath="/tmp/auto.blend")
 bpy.ops.wm.open_mainfile(filepath="/tmp/auto.blend")
 m = bpy.data.objects["Cylinder"].modifiers[1]
-result = [first, sharp(), error(lambda: m.properties), error(lambda: bpy.data.objects["Cylinder"].modifiers.new("G", "NODES")), bpy.ops.object.shade_flat() and sharp()]
+result = [first, sharp(), error(lambda: m.properties), (lambda ms: [ms.new("G", "NODES").node_group, [x.name for x in ms], ms.remove(ms["G"])])(bpy.data.objects["Cylinder"].modifiers), bpy.ops.object.shade_flat() and sharp()]
 bpy.ops.object.mode_set(mode="EDIT")
 result.append(error(bpy.ops.object.shade_smooth))
 bpy.ops.wm.read_factory_settings()`);
@@ -890,9 +890,76 @@ bpy.ops.wm.read_factory_settings()`);
       [['Array', 'Smooth by Angle'], 96, true],
       [['Array', 'Smooth by Angle'], 144, true],
       expect.stringMatching(/shade_auto_smooth\(angle/),
-      expect.stringMatching(/Modifier 'NODES'.*Supported: MIRROR/),
+      [null, ['Array', 'G', 'Smooth by Angle'], null],
       [['Array'], 0, false],
       'Operator bpy.ops.object.shade_smooth.poll() failed, context is incorrect'
+    ]);
+  });
+
+  test('geometry nodes on a modifier scatter instances, which the glTF file has as nodes that share a mesh', () => {
+    const r = run(`import bpy, json
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_plane_add(size=10)
+ob = bpy.context.object
+g = bpy.data.node_groups.new("Scatter", "GeometryNodeTree")
+g.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+g.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+density = g.interface.new_socket("Density", in_out="INPUT", socket_type="NodeSocketFloat")
+density.default_value = 1.0
+gin, gout = g.nodes.new("NodeGroupInput"), g.nodes.new("NodeGroupOutput")
+scatter = g.nodes.new("GeometryNodeDistributePointsOnFaces")
+cone = g.nodes.new("GeometryNodeMeshCone")
+cone.inputs["Vertices"].default_value = 8
+size = g.nodes.new("FunctionNodeRandomValue")
+size.data_type = "FLOAT_VECTOR"
+inst = g.nodes.new("GeometryNodeInstanceOnPoints")
+join = g.nodes.new("GeometryNodeJoinGeometry")
+link = g.links.new
+link(gin.outputs["Geometry"], scatter.inputs["Mesh"])
+link(gin.outputs["Density"], scatter.inputs["Density"])
+link(scatter.outputs["Points"], inst.inputs["Points"])
+link(cone.outputs["Mesh"], inst.inputs["Instance"])
+link(size.outputs["Value"], inst.inputs["Scale"])
+link(gin.outputs["Geometry"], join.inputs[0])
+link(inst.outputs["Instances"], join.inputs[0])
+link(join.outputs[0], gout.inputs[0])
+mod = ob.modifiers.new("Scatter", "NODES")
+mod.node_group = g
+def shown():
+    bpy.ops.export_scene.gltf(filepath="a.gltf", export_format="GLTF_SEPARATE", export_apply=True)
+    d = json.load(open("a.gltf"))
+    return [len(d["nodes"]), len(d["meshes"]), len(d["nodes"][0].get("children", [])), sorted(set(n["mesh"] for n in d["nodes"]))]
+result = [mod.type, mod.node_group.name, size.outputs["Value"].type, len(ob.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh().vertices), shown()]
+value = mod.properties.inputs.Socket_2
+result.append([value.value, value.type, value.name])
+value.value = 0.5
+result.append(shown())
+for what in ('mod["Socket_2"] = 2.0', 'mod["Socket_2"]', 'mod.properties.inputs.Socket_9', 'value.value = "a"'):
+    try:
+        exec(what)
+    except Exception as e:
+        result.append([type(e).__name__, str(e)])
+realize = g.nodes.new("GeometryNodeRealizeInstances")
+link(join.outputs[0], realize.inputs[0])
+link(realize.outputs[0], gout.inputs[0])
+result.append(shown())
+size.inputs["Max"].default_value = (2, 2, 2)
+size.data_type = "FLOAT"
+result.append(size.inputs["Max"].default_value)
+bpy.ops.node.new_geometry_nodes_modifier()
+new = ob.modifiers[-1]
+result.append([new.name, new.node_group.name, new.node_group.is_modifier, [n.name for n in new.node_group.nodes], [s.identifier for s in new.node_group.interface.items_tree], len(ob.modifiers)])`);
+    expect(r).toEqual([
+      'NODES', 'Scatter', 'VECTOR', 4, [101, 2, 100, [0, 1]],
+      [1, 'VALUE', 'Density'],
+      [51, 2, 50, [0, 1]],
+      ['TypeError', 'bpy_struct[key] = val: id properties not supported for this type: the inputs of a Geometry Nodes modifier are modifier.properties.inputs.Socket_2.value'],
+      ['TypeError', "this type doesn't support IDProperties: the inputs of a Geometry Nodes modifier are modifier.properties.inputs.Socket_2.value"],
+      ['AttributeError', "'GeometryNodesInterfaceInputs' object has no attribute 'Socket_9'"],
+      ['TypeError', 'bpy_struct: item.attr = val: Socket_2.value expected a float type, not str'],
+      [1, 1, 0, [0]],
+      1,
+      ['GeometryNodes', 'Geometry Nodes', true, ['Group Input', 'Group Output'], ['Socket_1', 'Socket_0'], 2]
     ]);
   });
 

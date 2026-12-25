@@ -204,7 +204,7 @@ export function evaluateDump(dump: unknown): Map<string, Geo> {
     const o = scene.objects.get(name);
     if (!o) continue;
     let g = own(o);
-    const env: Env = { self: o, geometryOf, matrixOf: (x) => x.matrixWorld, objectsOf: (c) => c.allObjects(), frame: numberOf(d.frame) ?? 1, fps: numberOf(d.fps) ?? 24 };
+    const env: Env = { self: o, geometryOf, matrixOf: (x) => x.matrixWorld, objectsOf: (c) => c.allObjects(), time: { frame: numberOf(d.frame) ?? 1, fps: numberOf(d.fps) ?? 24 } };
     const mods = listOf(fieldsOf(v).modifiers);
     for (const m of mods) {
       const tree = trees.get(stringOf(fieldsOf(m).group) ?? '');

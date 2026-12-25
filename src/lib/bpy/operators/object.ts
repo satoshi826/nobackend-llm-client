@@ -7,10 +7,10 @@ import { flushSelect } from '../edit';
 import { at, det3, f32, f32v, identity, invert, mul, scaling, transformPoint, translation, type Mat4, type Vec3 } from '../math';
 import { MeshData } from '../mesh';
 import { transformMeta } from '../metaball';
-import { addModifier, applyModifier, evalContext, evaluatedMesh, MODIFIER_NAMES, newModifier, removeModifiers, SMOOTH_BY_ANGLE } from '../modifiers';
+import { addModifier, applyModifier, evalContext, evaluatedMesh, MODIFIER_NAMES, newModifier, removeModifiers, NODES, isSmoothByAngle } from '../modifiers';
 import { rotationOf } from '../placed';
 import { titled } from '../rna';
-import { Armature, BpyError, Camera, Curve, dataType, EMPTY_TYPES, Light, Mesh, MetaBall, Obj, TextCurve, unsupported } from '../scene';
+import { Armature, BpyError, Camera, Curve, dataType, EMPTY_TYPES, Light, Mesh, MetaBall, Obj, ShaderNode, TextCurve, unsupported } from '../scene';
 import { addShape, removeShape } from '../shapes';
 import { parentPlace } from '../stands';
 import { voxelRemesh } from '../voxel-remesh';
@@ -28,7 +28,7 @@ function selectedMeshes(s: Session, run: (o: Obj, me: Mesh) => void): string[] {
 /** Shades an object's mesh flat or smooth, which takes its Smooth by Angle modifier away */
 function shade(o: Obj, me: MeshData, flat: boolean): void {
   me.sharpFace.fill(Number(flat));
-  o.modifiers = o.modifiers.filter((m) => m.type !== SMOOTH_BY_ANGLE);
+  o.modifiers = o.modifiers.filter((m) => !isSmoothByAngle(m));
 }
 
 /** The active object that has shape keys, or may */
@@ -96,7 +96,7 @@ export const OBJECT_OPS: Record<string, OpFn> = {
       shade(o, data, false);
       if (!on) return;
       o.modifiers = had;
-      (had.find((m) => m.type === SMOOTH_BY_ANGLE) ?? addModifier(o, 'Smooth by Angle', SMOOTH_BY_ANGLE)).settings.set('angle', angle);
+      (had.find(isSmoothByAngle) ?? addModifier(o, 'Smooth by Angle', NODES)).settings.set('angle', angle);
     });
     return FINISHED;
   },
@@ -193,6 +193,22 @@ export const OBJECT_OPS: Record<string, OpFn> = {
     const o = s.blend.viewLayer.active;
     if (!o || !(o.data instanceof Mesh)) throw pollFailed('object.modifier_add');
     newModifier(o, MODIFIER_NAMES[type] ?? type, type);
+    return FINISHED;
+  },
+  'node.new_geometry_nodes_modifier': (s, a) => {
+    a.done();
+    const o = s.blend.viewLayer.active;
+    if (!o || !(o.data instanceof Mesh)) throw pollFailed('node.new_geometry_nodes_modifier');
+    // A group that passes the geometry on, as Blender's window starts one
+    const g = Object.assign(s.blend.newNodeGroup('Geometry Nodes'), { idname: 'GeometryNodeTree', isModifier: true, next: 2 });
+    g.sockets = [{ n: 'Geometry', id: 'Socket_1', t: 'GEOMETRY', out: true, props: new Map() }, { n: 'Geometry', id: 'Socket_0', t: 'GEOMETRY', out: false, props: new Map() }];
+    const [from, to] = [new ShaderNode('Group Input', 'NodeGroupInput'), new ShaderNode('Group Output', 'NodeGroupOutput')];
+    from.location = [-340, 0];
+    to.location = [200, 0];
+    from.group = to.group = g;
+    g.nodes = [from, to];
+    g.links = [{ from, fromSocket: 'Socket_0', to, toSocket: 'Socket_1' }];
+    newModifier(o, MODIFIER_NAMES.NODES ?? '', NODES).settings.set('node_group', g);
     return FINISHED;
   },
   'object.modifier_remove': (s, a) => {

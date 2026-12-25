@@ -51,7 +51,10 @@ export const INPUT_NODES: Record<string, NodeFn> = {
   GeometryNodeInputPosition: () => ({ Position: POSITION }),
   GeometryNodeInputIndex: () => ({ Index: INDEX }),
   GeometryNodeInputID: () => ({ ID }),
-  GeometryNodeInputNormal: () => ({ Normal: normals(true), 'True Normal': normals(false) }),
+  GeometryNodeInputNormal: (c) => {
+    if (c.on('legacy_corner_normals')) throw unsupported('The geometry node Normal with legacy_corner_normals', 'Leave it off.');
+    return { Normal: normals(true), 'True Normal': normals(false) };
+  },
   GeometryNodeInputRadius: () => ({
     Radius: new Field('VALUE', (ctx) => {
       const a = attrOn(ctx, 'radius');
@@ -72,7 +75,11 @@ export const INPUT_NODES: Record<string, NodeFn> = {
     })
   }),
   GeometryNodeInputMaterialIndex: () => ({ 'Material Index': attributeField('material_index', 'INT') }),
-  GeometryNodeInputSceneTime: (c) => ({ Seconds: number(c.env.frame / c.env.fps), Frame: number(c.env.frame) }),
+  GeometryNodeInputSceneTime: (c) => {
+    const { time } = c.env;
+    if (!time) throw unsupported('The geometry node Scene Time', 'A glTF file holds no geometry that changes by the frame: give the group an input for the time and set it on the modifier.');
+    return { Seconds: number(time.frame / time.fps), Frame: number(time.frame) };
+  },
   GeometryNodeIsViewport: () => ({ 'Is Viewport': flag(true) }),
   FunctionNodeInputVector: settingField('VECTOR', 'vector', 'Vector'),
   FunctionNodeInputInt: settingField('INT', 'integer', 'Integer'),

@@ -1,11 +1,13 @@
 // Modifiers: the switches all have, and the settings of each type (modifier-rna.json)
 import { f32 } from '../math';
-import { MODIFIER_RNA, MODIFIERS, SMOOTH_BY_ANGLE } from '../modifiers';
-import { titled } from '../rna';
-import { BpyError, Collection, ID, numbered, Obj, Texture, unsupported, type Modifier } from '../scene';
+import { inputsOf } from '../mod-nodes';
+import { isSmoothByAngle, MODIFIER_RNA, MODIFIERS, NODES } from '../modifiers';
+import { missing, titled } from '../rna';
+import { BpyError, Collection, ID, Mesh, NodeGroup, numbered, Obj, Texture, unsupported, type GroupSocket, type Modifier } from '../scene';
 import type { PropRna } from '../settings';
 import { ASSIGN, bool, decimal, enumOf, floats, int, num, pyType, sequence, str } from '../values';
-import { flag, onlyAs, type Prop, type Props } from './struct';
+import { shownValue, socketValue } from './material';
+import { flag, type Prop, type Props, type Struct } from './struct';
 
 /** Blender's class of a modifier type */
 export const modifierClass = (type: string): string => `${{ SUBSURF: 'Subsurf', SIMPLE_DEFORM: 'SimpleDeform', EDGE_SPLIT: 'EdgeSplit' }[type] ?? titled(type)}Modifier`;
@@ -22,8 +24,14 @@ export function modifierProps(type: string): Props<Modifier> {
     show_in_editmode: kept(true),
     show_on_cage: kept(false),
     show_expanded: kept(true),
-    use_pin_to_last: onlyAs(`${t}.use_pin_to_last`, type === SMOOTH_BY_ANGLE, 'Leave it as it is; order the modifiers with obj.modifiers.move(from, to).')
+    use_pin_to_last: {
+      get: isSmoothByAngle,
+      set: (o, v, p) => {
+        if (bool(v, p.what) !== isSmoothByAngle(o)) throw unsupported(`${t}.use_pin_to_last = ${String(v)}`, 'Leave it as it is; order the modifiers with obj.modifiers.move(from, to).');
+      }
+    }
   };
+  if (type === NODES) Object.assign(props, nodesProps);
   for (const [k, rna] of Object.entries(MODIFIER_RNA[type] ?? {})) {
     const prop = settingProp<Modifier>(k, rna, t, MODIFIERS.get(type)?.fixed[k]);
     props[k] = {
@@ -82,3 +90,86 @@ function settingValue(p: PropRna, v: unknown, what: string, isFloat = false): un
       throw new BpyError('TypeError', `${what} expected a ${p.fixed ?? 'ID'} type, not ${pyType(v)}`);
   }
 }
+
+// Geometry nodes --------------------------------------------------------------------------------------------------
+
+const groupOf = (o: Modifier): NodeGroup | undefined => {
+  const g = o.settings.get('node_group');
+  return g instanceof NodeGroup ? g : undefined;
+};
+const nodesProps: Props<Modifier> = {
+  node_group: {
+    get: (o, p) => p.s.id(groupOf(o) ?? null),
+    set: (o, v, p) => {
+      if (v !== null && !(v instanceof NodeGroup)) throw new BpyError('TypeError', `${p.what} expected a NodeTree type, not ${pyType(v)}`);
+      if (v && v.idname !== 'GeometryNodeTree') throw new BpyError('TypeError', `${p.what} expected a GeometryNodeTree, not a ${v.idname}`);
+      const on = p.s.blend.objects.find(({ modifiers }) => modifiers.includes(o));
+      if (v && on && !(on.data instanceof Mesh)) throw unsupported(`Geometry nodes on "${on.name}", which is no mesh`, 'Put the modifier on a mesh object and bring the other object in with an Object Info node.');
+      // Smooth by Angle given a group is that modifier no more
+      o.settings.delete('angle');
+      o.settings.set('node_group', v);
+    }
+  },
+  properties: {
+    get: (o, p) => {
+      if (isSmoothByAngle(o)) throw unsupported('NodesModifier.properties of Smooth by Angle', 'Set the angle with bpy.ops.object.shade_auto_smooth(angle=…): called again, it changes the modifier that is there.');
+      return p.s.ref(o, 'GeometryNodesModifierInterface');
+    }
+  },
+  show_group_selector: { get: () => true, set: () => undefined }
+};
+/** The sockets of a modifier's group on one side, each a property named by its identifier */
+const sockets = (out: boolean, t: string): Struct<Modifier> => ({
+  other: (o, name) => {
+    const i = groupOf(o)?.sockets.findIndex((s) => s.out === out && s.id === name) ?? -1;
+    return i < 0 ? undefined : { get: (_o, p) => p.s.ref(o, t, i) };
+  }
+});
+const socketAt = (o: Modifier, i: number): GroupSocket => {
+  const s = groupOf(o)?.sockets[i];
+  if (!s) throw new BpyError('ReferenceError', 'StructRNA of type GeometryNodesModifierInterface has been removed');
+  return s;
+};
+/** One that takes its value from an attribute, which is not done here */
+const attributeName: Prop<Modifier> = {
+  get: () => '',
+  set: (_o, v, p) => {
+    if (str(v, p.what) !== '') throw unsupported(`${p.what.replace(ASSIGN, '').trim()} = ${JSON.stringify(v)}`, 'Read the attribute with a Named Attribute node in the group, or write it with a Store Named Attribute node.');
+  }
+};
+export const nodesModifierStructs: Record<string, Struct<Modifier>> = {
+  GeometryNodesModifierInterface: {
+    props: { inputs: { get: (o, p) => p.s.ref(o, 'GeometryNodesInterfaceInputs') }, outputs: { get: (o, p) => p.s.ref(o, 'GeometryNodesInterfaceOutputs') } }
+  },
+  GeometryNodesInterfaceInputs: sockets(false, 'GeometryNodesInterfaceInput'),
+  GeometryNodesInterfaceOutputs: sockets(true, 'GeometryNodesInterfaceOutput'),
+  GeometryNodesInterfaceInput: {
+    type: (o, { i = 0 }) => socketAt(o, i).id,
+    props: {
+      name: { get: (o, p) => socketAt(o, p.i).n },
+      type: {
+        get: (o, p) => (socketAt(o, p.i).t === 'GEOMETRY' ? 'FALLBACK' : 'VALUE'),
+        set: (o, v, p) => {
+          if (v !== 'VALUE') throw unsupported(`${socketAt(o, p.i).id}.type = ${JSON.stringify(v)}`, 'Read the attribute with a Named Attribute node in the group.');
+        }
+      },
+      value: {
+        get: (o, p) => {
+          const s = socketAt(o, p.i);
+          const v = inputsOf(o.settings).get(s.id) ?? s.d;
+          if (v === undefined) throw missing(s.id, 'value');
+          return shownValue(s, v, p);
+        },
+        set: (o, v, p) => {
+          const s = socketAt(o, p.i);
+          const inputs = inputsOf(o.settings);
+          const old = inputs.get(s.id) ?? s.d;
+          if (old === undefined) throw missing(s.id, 'value');
+          o.settings.set('inputs', inputs.set(s.id, socketValue(s, old, v, p)));
+        }
+      },
+      attribute_name: attributeName
+    }
+  },
+  GeometryNodesInterfaceOutput: { type: (o, { i = 0 }) => socketAt(o, i).id, props: { name: { get: (o, p) => socketAt(o, p.i).n }, attribute_name: attributeName } }
+};

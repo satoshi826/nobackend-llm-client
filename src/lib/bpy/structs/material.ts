@@ -49,7 +49,7 @@ const plainType = (k: Pick<SocketType, 't'>): string => socketClass({ t: k.t });
 /** What a socket of an ID takes */
 const POINTED = { OBJECT: Obj, MATERIAL: Material, IMAGE: Image, COLLECTION: Collection };
 /** A value given to a socket, as the one it had is */
-const socketValue = (k: SocketType, old: SocketValue, v: unknown, p: Place): SocketValue => {
+export const socketValue = (k: SocketType, old: SocketValue, v: unknown, p: Place): SocketValue => {
   if (old === null || old instanceof ID) {
     const [, kind] = Object.entries(POINTED).find(([t]) => t === k.t) ?? [];
     if (!kind) throw unsupported(`A value of a socket of the type ${plainType(k)}`, 'Leave it as it is.');
@@ -59,7 +59,7 @@ const socketValue = (k: SocketType, old: SocketValue, v: unknown, p: Place): Soc
   return Array.isArray(old) ? floats(v, old.length, ASSIGN).map((x) => (k.t === 'RGBA' ? Math.max(0, x) : x)) : typeof old === 'boolean' ? bool(v, p.what, p.float) : typeof old === 'string' ? str(v, p.what) : k.t === 'INT' ? int(v, p.what, p.float) : f32(num(v, p.what));
 };
 /** A socket's value as Python has it */
-const shownValue = (k: SocketType, v: SocketValue, p: Place): unknown =>
+export const shownValue = (k: SocketType, v: SocketValue, p: Place): unknown =>
   v === null || v instanceof ID ? p.s.id(v) : Array.isArray(v) ? p.bound(k.t === 'ROTATION' ? 'Euler' : v.length === 3 && k.t !== 'RGBA' ? 'Vector' : 'Floats', v) : k.t === 'INT' ? v : k.t === 'MENU' ? '' : typeof v === 'number' ? decimal(v) : v;
 
 /** A number kept between the least and the most a setting takes */
@@ -78,7 +78,14 @@ const nodeSettings: Props<ShaderNode> = Object.fromEntries(
       set: (o, v, { what }) => {
         const p = o.kind.props[k];
         if (!p) throw missing(o.idname, k);
-        o.props.set(k, p.t === 'enum' ? enumOf(v, p.items ?? [], ASSIGN) : p.t === 'string' ? str(v, what) : p.t === 'image' ? pointer(v, Image, 'Image', what) : p.t === 'boolean' ? bool(v, what) : p.t === 'int' ? within(p, int(v, what)) : within(p, f32(num(v, what))));
+        const before = o.kind.inputs;
+        const kind = { image: Image, material: Material, object: Obj, collection: Collection }[p.t];
+        o.props.set(k, p.t === 'enum' ? enumOf(v, p.items ?? [], ASSIGN) : p.t === 'string' ? str(v, what) : kind ? pointer<ID>(v, kind, titled(p.t), what) : p.t === 'boolean' ? bool(v, what) : p.t === 'int' ? within(p, int(v, what)) : within(p, f32(num(v, what))));
+        // A setting that gives the node other sockets: those that are new start from their own values, as in Blender
+        if (o.kind.forms) {
+          for (const s of o.kind.inputs) if (!before.some((b) => b.id === s.id && b.t === s.t)) o.inputs.delete(s.id);
+          o.fit();
+        }
       }
     }
   ])

@@ -1,7 +1,7 @@
 // The nodes that join, move and change geometry as a whole, and keep values on it as attributes
 import { at, eulerToMat, f32, mul, quatToMat, scaling, translation, type Mat4, type Quat, type Vec3 } from '../../math';
 import { MeshData } from '../../mesh';
-import { Material, type SocketType } from '../../scene';
+import { Material, unsupported, type SocketType } from '../../scene';
 import { autoHandles } from '../curve-eval';
 import { attributeField, constant, ctxOf, each, full, INDEX, pick, POSITION, selected } from '../field';
 import type { NodeCall, NodeFn, Out } from '../node';
@@ -163,6 +163,8 @@ export const GEOMETRY_NODES: Record<string, NodeFn> = {
   GeometryNodeSetPosition: (c) => ({ Geometry: () => setPosition(c) }),
   GeometryNodeRealizeInstances: (c) => ({
     Geometry: () => {
+      if (c.on('realize_to_point_domain')) throw unsupported('The geometry node Realize Instances with realize_to_point_domain', 'Leave it off.');
+      if (c.linked('Preserve Normals') || c.bool('Preserve Normals')) throw unsupported('The geometry node Realize Instances with Preserve Normals', 'Leave it off.');
       const g = c.geo('Geometry');
       if (!g.instances) return g;
       const ctx = ctxOf({ k: 'INSTANCES', instances: g.instances }, 'INSTANCE');

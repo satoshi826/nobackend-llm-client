@@ -13,10 +13,14 @@ import { toPyDict } from './pyodide';
 import { importAhead, importedFromPackages, packagesFor, parseLock, runPython } from './python-runner';
 import { parsePyRun, type PyRun } from './python-run';
 import { PYODIDE_CDN, PYODIDE_VERSION, PYTHON_VERSION } from './shell-protocol';
+import * as core from '../src/lib/bpy/blend/core';
+import { isBlendPart } from '../src/lib/bpy/index';
 import { driver } from './blender-command';
+import { BPY_CORE } from './shell-protocol';
 import { runJob, type PageLink } from './shell-host';
 import type { PageNews, ShellEntry } from './shell-protocol';
 
+const blendPart = (await import('./bpy-blend.ts?sandbox-part')).default;
 const LOCK_TEXT = readFileSync('node_modules/pyodide/pyodide-lock.json', 'utf8');
 const LOCK = parseLock(LOCK_TEXT);
 const enc = (s: string) => new TextEncoder().encode(s);
@@ -26,11 +30,11 @@ const dec = (b: Uint8Array) => new TextDecoder().decode(b);
  * A run in /user/w with these files there, in a Pyodide started for it: with `shipped`, the Python packages the app
  * ships load (from their wheels on disk) and nothing else does
  */
-async function run(main: PyRun['main'], o: { files?: Record<string, string>; argv?: string[]; stdin?: string; asked?: string[][]; shipped?: boolean; web?: boolean; left?: { ms: number; loads(): boolean } } = {}) {
+async function run(main: PyRun['main'], o: { files?: Record<string, string | Uint8Array>; argv?: string[]; stdin?: string; asked?: string[][]; shipped?: boolean; web?: boolean; bpyParts?: Parameters<typeof runPython>[6]; left?: { ms: number; loads(): boolean } } = {}) {
   const lockText = o.shipped ? (await pythonWheels(), withPythonPackages(LOCK_TEXT, `${resolve(PYTHON_PACKAGES_DIR)}/`)) : LOCK_TEXT;
   const lock = parseLock(lockText);
   const py = await freshPython(o.shipped ? lockText : undefined);
-  const files = Object.fromEntries(Object.entries(o.files ?? {}).map(([n, s]) => [`/user/w/${n}`, enc(s)]));
+  const files = Object.fromEntries(Object.entries(o.files ?? {}).map(([n, s]) => [`/user/w/${n}`, typeof s === 'string' ? enc(s) : s]));
   const r = await runPython(
     py,
     { main, argv: o.argv ?? ['-c'], cwd: '/user/w', env: { HOME: '/home/pyodide' }, isolated: false, stdin: enc(o.stdin ?? ''), files, dirs: ['/user', '/user/w'], roots: ['/user'], max: 1 << 20, ...(o.left && { left: { ms: o.left.ms, url: 'blob:near' } }) },
@@ -42,7 +46,7 @@ async function run(main: PyRun['main'], o: { files?: Record<string, string>; arg
     },
     undefined,
     o.web,
-    undefined,
+    o.bpyParts,
     o.left?.loads
   );
   return { ...r, out: dec(r.stdout), err: dec(r.stderr) };
@@ -244,6 +248,32 @@ describe('bpy in python3 and blender', () => {
     const refused = async (then: string) => (await said(`import bpy\nm = bpy.context.object.modifiers.new("D", "DISPLACE")\nm.space = "GLOBAL"\nm.direction = "X"\n${then}`)).match(/Traceback|DisplaceModifier.space/g);
     expect(await refused('')).toEqual(['DisplaceModifier.space']);
     expect(await refused('bpy.ops.object.modifier_apply(modifier="D")')).toEqual(['Traceback', 'DisplaceModifier.space']);
+  });
+
+  it('a run that names a .blend file gets what reads and writes them, and only that', async () => {
+    const asked: boolean[] = [];
+    const bpyParts = async (blend: boolean) => {
+      asked.push(blend);
+      Object.assign(globalThis, { [BPY_CORE]: core });
+      const part: unknown = blend && (await import(/* @vite-ignore */ `data:text/javascript;base64,${Buffer.from(blendPart).toString('base64')}`));
+      return isBlendPart(part) ? { blend: part } : {};
+    };
+    const save = 'import bpy\nbpy.data.objects["Cube"].location.x = 2\nbpy.ops.wm.save_as_mainfile(filepath="s.blend")';
+    const made = await run(code(driver([{ kind: 'expr', value: save }], 7, ['blender'])), { bpyParts });
+    expect(made).toMatchObject({ code: 0, err: '' });
+    const [edit] = made.edits;
+    if (edit?.op !== 'write') throw new Error('nothing written');
+    expect(edit).toMatchObject({ path: '/user/w/s.blend' });
+    expect(edit.data.slice(0, 4)).toEqual(Uint8Array.of(0x28, 0xb5, 0x2f, 0xfd));
+    const files = { 's.blend': edit.data };
+    const again = await run(code(driver([{ kind: 'open', value: '/user/w/s.blend' }, { kind: 'expr', value: 'import bpy\nprint(bpy.data.objects["Cube"].location.x)\nbpy.ops.wm.save_mainfile(compress=False)' }], 7, ['blender'])), { bpyParts, files });
+    expect(again).toMatchObject({ code: 0, err: '' });
+    expect(again.out).toContain("Read blend: '/user/w/s.blend'\n2.0\n");
+    const [saved] = again.edits;
+    expect(saved?.op === 'write' && dec(saved.data.slice(0, 7))).toBe('BLENDER');
+    const hidden = await run(code('import bpy, os\nbpy.ops.wm.open_mainfile(filepath=os.listdir()[0])'), { bpyParts, files });
+    expect(hidden.err).toMatch(/Write the file's name in the script/);
+    expect(asked).toEqual([true, true, false]);
   });
 
   it('blender loads the packages its scripts import, and those of the modules beside them', async () => {

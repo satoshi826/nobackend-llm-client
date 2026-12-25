@@ -7,6 +7,7 @@ import { execSync } from 'node:child_process';
 import { appHeadersFile, appPagePolicies, cspMetaTag, SANDBOX_NETWORKS, sandboxPage, sandboxPageCsp, separateOrigins, type SandboxNetwork } from './csp.config';
 import { PYTHON_PACKAGES_DIR, pythonLicenses, pythonWheels } from './scripts/python-packages';
 import { carriedLicenses, carriedParts, carriedPath, LIBRARIES, libraryFile, libraryFiles, ownFiles, sandboxLibraries, type OwnFiles } from './scripts/carried';
+import { BPY_CORE } from './sandbox/shell-protocol';
 import { onUseFiles, serviceWorkerLists } from './scripts/sw-lists';
 import PAGE_CODE from './scripts/lint/page-code.json' with { type: 'json' };
 import { isOneOf, isRecord } from './src/lib/parse';
@@ -88,27 +89,32 @@ function sandboxPagePlugin(base: string): Plugin {
 /**
  * A sandbox worker's script imported with ?sandbox-worker: as its text, with all it imports bundled into one classic
  * script (the sandbox page has no origin to load modules from, so the app hands it the text to start the worker from).
- * Minified in a build; the app loads it in a chunk of its own when it first needs it
+ * Minified in a build; the app loads it in a chunk of its own when it first needs it. With ?sandbox-part, a part that
+ * a worker loads by itself: a module without the code it shares with the worker's bpy, which it takes from a global, as
+ * the classes of both have to be the same ones
  */
 function sandboxWorkerPlugin(minify: boolean): Plugin {
-  const QUERY = '?sandbox-worker';
+  const QUERY = /\?sandbox-(worker|part)$/;
+  const PART = { preserveEntrySignatures: 'strict', external: (id: string) => /(^|\/)core(\.ts)?$/.test(id), output: { format: 'iife', name: 'part', globals: () => BPY_CORE } } as const;
   return {
     name: 'sandbox-worker',
     // Vitest keeps what it transformed by the file's own text: a change of what the script imports would not show
-    configureVitest: ({ defineCacheKeyGenerator }) => defineCacheKeyGenerator(({ id }) => (id.endsWith(QUERY) ? false : undefined)),
+    configureVitest: ({ defineCacheKeyGenerator }) => defineCacheKeyGenerator(({ id }) => (QUERY.test(id) ? false : undefined)),
     async load(id) {
-      if (!id.endsWith(QUERY)) return;
-      const entry = id.slice(0, -QUERY.length);
+      const [query, kind] = QUERY.exec(id) ?? [];
+      if (!query) return;
+      const entry = id.slice(0, -query.length);
       const out = await build({
         configFile: false,
         logLevel: 'warn',
-        build: { write: false, minify, target: 'es2022', copyPublicDir: false, modulePreload: false, rollupOptions: { input: entry, output: { format: 'iife' } } }
+        build: { write: false, minify, target: 'es2022', copyPublicDir: false, modulePreload: false, rollupOptions: { input: entry, ...(kind === 'part' ? PART : { output: { format: 'iife' } }) } }
       });
       const chunks = (Array.isArray(out) ? out : [out]).flatMap((o) => ('output' in o ? o.output : [])).filter((c) => c.type === 'chunk');
       const [chunk, ...more] = chunks;
       if (!chunk || more.length) throw new Error(`${entry}: bundled into ${chunks.length} scripts, not one`);
       for (const m of chunk.moduleIds) this.addWatchFile(m);
-      return { code: `export default ${JSON.stringify(chunk.code)};`, meta: { madeOf: chunk.moduleIds } };
+      const module = kind === 'part' ? `\nexport const { ${chunk.exports.join(', ')} } = part;` : '';
+      return { code: `export default ${JSON.stringify(chunk.code + module)};`, meta: { madeOf: chunk.moduleIds } };
     }
   };
 }

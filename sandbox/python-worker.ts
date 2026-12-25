@@ -14,9 +14,9 @@
 import type { PyodideAPI } from 'pyodide';
 import { importPyodide } from './pyodide';
 import { parsePyRun, type PyResult } from './python-run';
-import { bpyPartsFrom, fromCdn, importAhead, importedFromPackages, parseLock, runPython } from './python-runner';
+import { bpyPartsFrom, fromCdn, importAhead, importedFromPackages, loadBlend, parseLock, runPython } from './python-runner';
 import { isOneOf, isRecord, isStrings } from '../src/lib/parse';
-import { parsePyodideFiles, PYODIDE_CDN, PYODIDE_FILES as INDEX, WRITE_MAX, type PyodideFiles } from './shell-protocol';
+import { BPY_FILES, parsePyodideFiles, PYODIDE_CDN, PYODIDE_FILES as INDEX, WRITE_MAX, type PyodideFiles } from './shell-protocol';
 
 const CDN_HOST = new URL(PYODIDE_CDN).host;
 
@@ -197,7 +197,7 @@ function serve(port: MessagePort, { files, started }: NonNullable<typeof begun>)
         }
         say({ running: true });
         return undefined;
-      }, (stream, bytes) => say({ out: { stream, bytes } }, [bytes.buffer]), network !== 'none', async () => ({ ...(await bpyPartsFrom(askPage)), doing: (doing) => say({ doing }), writeMax: WRITE_MAX }), loads);
+      }, (stream, bytes) => say({ out: { stream, bytes } }, [bytes.buffer]), network !== 'none', async (blend) => ({ ...(await bpyPartsFrom(askPage)), ...(blend && { blend: await loadBlend(await askPage(BPY_FILES.blend)) }), doing: (doing) => say({ doing }), writeMax: WRITE_MAX }), loads);
     } catch (err) {
       return say({ failed: `python3: ${err instanceof Error ? err.message : String(err)}` });
     }

@@ -24,9 +24,16 @@ Rules for bpy, bmesh and mathutils in the sandbox's Python (`python3` and `blend
 ## Files
 
 - The main file is glTF. `wm.save_mainfile` writes the evaluated meshes, which every glTF reader can open, and keeps all of `bpy.data` in the root's extras, so that opening the file again continues where the script left off.
+- A `.blend` file is for the user's own Blender, both ways: `open_mainfile` (and `blender -b x.blend`) takes files saved by Blender 5.0 and later, and a save to a name ending in `.blend` writes one that Blender 5.3 opens.
+- What a `.blend` has that bpy does not is named in the script's output, and stays in the file when it is saved to a `.blend` again. Only what the script changed is written over.
+- A `.blend` holds the pictures of its images, also those Blender would lose or leave beside it. Pictures that lay beside the file that was opened stay there.
+- A broken `.blend` gives an error that says what is wrong with it.
 
 ## Checks
 
 - `npm run bpy-diff` runs the scripts in `scripts/bpy-diff/cases` in Blender 5.3 and in bpy, and compares the glTF files they write. A departure listed above may differ; every other difference is a bug.
+- It also has Blender open bpy's `.blend` files: those of the cases, Blender's own read and written again, and those saved over Blender's. The differences that are known are in `scripts/bpy-diff/blend-known.ts`; any other is a bug.
+- `scripts/bpy-diff/blend-check.ts` looks over every `.blend` file a test writes: Blender may crash on one with a fault.
+- `src/lib/bpy/blend/dna.json` holds what `.blend` files are made of, as Blender 5.3 has it (`scripts/bpy-diff/dna.py` writes it). It comes from files Blender saves and from what its interface says, never from Blender's source, which is under the GPL.
 - `src/lib/bpy/op-args.json` holds the argument names of each supported operator, as Blender 5.3 has them (`scripts/bpy-diff/op-args.py` writes them).
 - `src/lib/bpy/rna.json` holds the names Blender 5.3 has, so that one missing here is told apart from a mistake (`scripts/bpy-diff/rna.py` writes it).

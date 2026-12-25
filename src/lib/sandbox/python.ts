@@ -166,6 +166,7 @@ const BPY = new Map<string, [url: string, type: string]>([
 export async function pythonFile(name: string): Promise<Blob | null> {
   const bpy = BPY.get(name);
   if (bpy) return fetchBlob(...bpy);
+  if (name === BPY_FILES.blend) return new Blob([(await import('./bpy-blend.on-use')).default], { type: 'text/javascript' });
   const kept = await db().python.get(name);
   if (kept?.package) return kept.data;
   const shipped = PYTHON_PACKAGES.find((p) => p.file === name);

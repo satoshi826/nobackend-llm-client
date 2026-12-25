@@ -141,7 +141,10 @@ fn settle(slot: u32, pixel: u32, path: Path) {
     } else {
       atomicAdd(&state.dropped, 1u);
     }
-    if (${renders(RENDER.cache)}) { cacheSample(slot, pixel, index, path.radiance, sum); }
+    if (${renders(RENDER.cache)}) {
+      cacheTurn = cacheTurnOf(pixel);
+      cacheSample(slot, pixel, index, path.radiance, sum);
+    }
     sum.w += 1.0;
     accum[pixel] = sum;
   } else {
@@ -162,7 +165,10 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
   let key = pixelKey(params.seed, params.frame, pixel);
   var lamps = array<Shadow, 2>();
   var kept = Kept();
-  if (${renders(RENDER.cache)}) { kept = cacheCarried(slot, index, path.status); }
+  if (${renders(RENDER.cache)}) {
+    cacheTurn = cacheTurnOf(pixel);
+    kept = cacheCarried(slot, index, path.status);
+  }
   let segments = scatterings(path.status) + 1u;
   if (${has(FEATURE_CAUSTICS)} && ${has(FEATURE_SIDES)}) { sideAt = work[slot].between.x; }
   let ended = !advance(&path, key, index, work[slot].hit, &lamps, &kept);

@@ -40,6 +40,8 @@ export interface ShellFs {
   read(path: string): Promise<Uint8Array>;
   /** Makes the file or replaces its content (append: adds to it); its folder must be there */
   write(path: string, data: Uint8Array, o?: { append?: boolean }): Promise<void>;
+  /** Whether there is room for files of these sizes at these paths, all together, in place of what is there */
+  fits(sizes: ReadonlyMap<string, number>): Promise<boolean>;
   /** Makes one folder; its parent must be there (EEXIST when something is at the path) */
   mkdir(path: string): Promise<void>;
   /** Renames or moves a file or folder; a file at `to` is replaced, a folder at `to` is EISDIR */

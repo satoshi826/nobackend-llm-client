@@ -165,7 +165,7 @@ export function exportOp(s: Session, a: OpArgs): string[] {
   const base = path.replace(/^.*\//, '').replace(/\.[^.]*$/, '');
   const files = exportGltf(s.blend, opt, `${base}.bin`, evaluate);
   s.messages.push(...exportWarnings(s, opt, evaluate), ...evalNotes);
-  for (const f of files) s.written.push({ path: f.suffix ? path.replace(/\.[^./]*$/, '') + f.suffix : path, bytes: f.bytes });
+  s.write(files.map((f) => ({ path: f.suffix ? path.replace(/\.[^./]*$/, '') + f.suffix : path, bytes: f.bytes })));
   evalNotes.clear();
   s.exported.push(path);
   return ['FINISHED'];
@@ -340,7 +340,7 @@ export function saveMain(s: Session, path: string): void {
   const bin = files.get(`/${base}.bin`) ?? binChunk(out[0]?.bytes);
   const json = new TextEncoder().encode(JSON.stringify(file.json));
   const written = glb ? [{ suffix: '', bytes: packGlb(json, bin) }] : [{ suffix: '', bytes: json }, ...(bin ? [{ suffix: '.bin', bytes: bin }] : [])];
-  for (const f of written) s.written.push({ path: f.suffix ? path.replace(/\.[^./]*$/, '') + f.suffix : path, bytes: f.bytes });
+  s.write(written.map((f) => ({ path: f.suffix ? path.replace(/\.[^./]*$/, '') + f.suffix : path, bytes: f.bytes })));
   s.mainfile = path;
   s.dirty = false;
 }

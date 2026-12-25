@@ -175,6 +175,15 @@ export class OverlayFs implements ShellFs {
     this.setData(this.add(dir, name, 'file'), data);
   }
 
+  async fits(sizes: ReadonlyMap<string, number>) {
+    let { held } = this;
+    for (const [path, size] of sizes) {
+      const n = this.walk(path);
+      held += size - (n && !n.children ? this.owned(n) : 0);
+    }
+    return held <= WRITE_MAX;
+  }
+
   async mkdir(path: string) {
     if (this.walk(path)) throw new FsError('EEXIST');
     const { dir, name } = this.place(path);

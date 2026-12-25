@@ -2,7 +2,7 @@
 // Pyodide; installBpy puts the Python modules in its filesystem and the core where they reach it (_bpy_core)
 import { Session } from './api';
 import type { MakeArray, SharedArray } from './columns';
-import { setTell } from './doing';
+import { setTell, setWhere } from './doing';
 import type { Forget } from './loans';
 import { isManifoldLib, setManifold, type ManifoldLib } from './mod-boolean';
 import { setZlib, type ZlibHost } from './png';
@@ -87,20 +87,24 @@ export interface BpyParts {
   font?: string;
   /** Told what the core begins that may take long, and what it is back at after it: nothing can stop it within */
   doing?: (what: string | undefined) => void;
+  /** The most bytes the files a script has bpy write may hold together (none: any) */
+  writeMax?: number;
 }
 
 /** Installs the modules and a fresh session (Blender's startup scene); returns the session */
-export function installBpy(py: PyodideLike, { manifold, font, doing }: BpyParts): Session {
+export function installBpy(py: PyodideLike, { manifold, font, doing, writeMax }: BpyParts): Session {
   if (manifold) setManifold(manifold);
   setFont(font);
   setTell(doing);
   setZlib(py);
-  const session = new Session();
+  const session = new Session(writeMax);
   py.registerJsModule('_bpy_core', {
     call: (name: string, payload: string) => session.call(name, payload),
     quick: (floats: SharedArray<Float32Array>, ints: SharedArray<Int32Array>) => session.quick(floats, ints),
     lending: (wrote: SharedArray<Int32Array>, make: MakeArray & { copy(): MakeArray }, forget: Forget & { copy(): Forget }) => session.lending(wrote, make, forget),
-    take_files: () => session.takeFiles()
+    take_files: () => session.takeFiles(),
+    settle_files: (written: boolean) => session.settleFiles(written),
+    where: (f: (() => string) & { copy(): () => string }) => setWhere(f.copy())
   });
   for (const dir of ['bpy', 'bmesh', 'mathutils', 'bpy_extras']) py.FS.mkdirTree(`${BPY_PATH}/${dir}`);
   for (const [path, text] of FILES) py.FS.writeFile(`${BPY_PATH}/${path}`, text);

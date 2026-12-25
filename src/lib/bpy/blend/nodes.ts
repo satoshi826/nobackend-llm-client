@@ -1,6 +1,5 @@
 // The trees of shader nodes that materials, worlds and lights have, and groups of nodes
-import { NODE_TYPES, NodeGroup, ShaderNode, type ID, type NodeLink, type NodeTree, type SocketType, type SocketValue } from '../scene';
-import { Image } from '../scene';
+import { Image, NODE_TYPES, NodeGroup, ShaderNode, type ID, type NodeLink, type NodeTree, type SocketType, type SocketValue } from './core';
 import type { Fields, Rec } from './rec';
 import { getProps, nodeKind, rnaPlaces, setProps, socketKind } from './tables';
 import type { BlendWriter } from './writer';
@@ -98,7 +97,7 @@ export function readTree(tree: Rec, idOf: (r: Rec | undefined) => ID | null, lef
   all.forEach((r, i) => {
     const idname = r.text('idname');
     if (!NODE_TYPES[idname]) {
-      left.add(idname);
+      left.add(`nodes of the type ${idname}`);
       return;
     }
     const n = new ShaderNode(r.text('name'), idname);

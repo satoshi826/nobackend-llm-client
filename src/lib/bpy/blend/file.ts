@@ -1,6 +1,6 @@
 // A .blend file as a row of blocks: each some structs of one kind, or bare numbers, under the address other blocks point
 // to it by. Blender 5 writes a header of 17 bytes and blocks with 64-bit lengths; files before it are read too
-import { Reader } from './bytes';
+import { BrokenFile, Reader } from './bytes';
 import { Sdna } from './sdna';
 
 export interface Block {
@@ -24,13 +24,14 @@ export interface BlendFile {
 }
 
 const LARGE = 'BLENDER17-01v';
+const MOST_BLOCKS = 2 ** 22;
 const codeOf = (four: string): string => four.replace(/\0+$/, '');
 
 export function readBlend(bytes: Uint8Array): BlendFile {
   const r = new Reader(bytes);
   const head = r.text(12);
   const large = head === LARGE.slice(0, 12);
-  if (!large && !/^BLENDER-v\d{3}$/.test(head)) throw new Error('Not an uncompressed .blend file of 64 bits, little-endian');
+  if (!large && !/^BLENDER-v\d{3}$/.test(head)) throw new BrokenFile('it is not a .blend file, or one of a machine unlike those of today');
   if (large) r.text(1);
   const version = Number(large ? r.text(4) : head.slice(9));
   const blocks: Block[] = [];
@@ -49,8 +50,9 @@ export function readBlend(bytes: Uint8Array): BlendFile {
       block = { code, address, struct: r.u32(), count: r.u32() };
     }
     const data = r.take(length);
+    if (blocks.length > MOST_BLOCKS) throw new BrokenFile('it has too many parts');
     if (code === 'DNA1') return { version, sdna: Sdna.parse(data), blocks, dna: data };
-    if (code === 'ENDB' || r.at >= bytes.length) throw new Error('The .blend file has no SDNA');
+    if (code === 'ENDB' || r.at >= bytes.length) throw new BrokenFile('it ends early');
     blocks.push({ ...block, data });
   }
 }

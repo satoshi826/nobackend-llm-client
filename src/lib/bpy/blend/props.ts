@@ -1,5 +1,5 @@
 // Custom properties, and those a script sets by name: a group of values of any kind
-import { decimal, isRecord, plain } from '../values';
+import { decimal, isRecord, plain } from './core';
 import type { Fields, Rec } from './rec';
 import type { BlendWriter } from './writer';
 

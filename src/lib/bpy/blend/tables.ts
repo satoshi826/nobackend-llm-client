@@ -1,9 +1,8 @@
 // What was measured in Blender (dna.json, which scripts/bpy-diff/dna.py writes): its structs, what a new one of each
 // holds, and the field each property of its interface is kept in
-import { ID } from '../scene';
-import { isRecord } from '../values';
+import { ID, isRecord } from './core';
 import DNA from './dna.json';
-import type { Fields, Rec, Value } from './rec';
+import { isFields, Rec, type Fields, type Value } from './rec';
 import { Sdna } from './sdna';
 
 const fieldsOf = (v: unknown): Record<string, unknown> => (isRecord(v) ? v : {});
@@ -41,6 +40,16 @@ export const blenderDna = (): Sdna => (dna ??= Sdna.of(DNA.structs));
 const NEW = fieldsOf(DNA.new);
 /** What a new one of a struct holds in Blender */
 export const newOne = (struct: string): Fields => fields(NEW[struct]);
+
+const ones = new Map<string, Rec>();
+/** The same as a struct, without what hangs on it */
+export function freshOne(name: string): Rec | undefined {
+  const struct = blenderDna().byName.get(name);
+  if (!struct) return undefined;
+  const made = ones.get(name) ?? new Rec(blenderDna(), struct, new Uint8Array(struct.size)).set(Object.fromEntries(Object.entries(newOne(name)).filter(([, v]) => !JSON.stringify(v).includes('"$"') && !(Array.isArray(v) && v.some(isFields)))));
+  ones.set(name, made);
+  return made;
+}
 
 const cache = new Map<string, Places>();
 const once = (key: string, table: () => unknown): Places => {

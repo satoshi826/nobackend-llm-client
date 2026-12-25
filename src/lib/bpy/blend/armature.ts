@@ -1,7 +1,5 @@
 // Armatures: their bones, one inside the other as they hang together, and how an object poses them
-import { boneLength, childrenOf, newBone, parentOf, posedMatrix, restMatrix, type Bone, type PoseBone } from '../bones';
-import { at, invert, mul, transformPoint, type Mat4, type Vec3 } from '../math';
-import type { Armature, Obj } from '../scene';
+import { at, boneLength, childrenOf, invert, mul, newBone, parentOf, posedMatrix, restMatrix, transformPoint, type Armature, type Bone, type Mat4, type Obj, type PoseBone, type Vec3 } from './core';
 import type { Fields, Rec } from './rec';
 import { getProps, rnaPlaces, setProps } from './tables';
 import type { BlendWriter } from './writer';

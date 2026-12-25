@@ -1,5 +1,5 @@
 // Curves and texts
-import { ALIGN_X, ALIGN_Y, Curve, newSpline, Obj, TextCurve, type BezierPoint, type ID, type Spline } from '../scene';
+import { ALIGN_X, ALIGN_Y, Curve, newSpline, Obj, TextCurve, type BezierPoint, type ID, type Spline } from './core';
 import type { Fields, Rec } from './rec';
 import { getProps, rnaPlaces, setProps } from './tables';
 import type { BlendWriter } from './writer';

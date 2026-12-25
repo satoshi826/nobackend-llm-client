@@ -1,7 +1,6 @@
 // Smooth by Angle: the one modifier of geometry nodes that bpy has, which shade_auto_smooth adds. Its group of nodes goes
 // into the file with it: dna.py put it together, with the names that the sockets of Blender's own group have
-import type { Modifier } from '../scene';
-import { isRecord, plain } from '../values';
+import { isRecord, plain, type Modifier } from './core';
 import { groupOf, readProps, stringOf, T } from './props';
 import type { Fields, Rec } from './rec';
 import { smooth } from './tables';
@@ -32,12 +31,14 @@ export const smoothGroup = (w: BlendWriter): Rec => w.copied(smooth.group).set({
 
 /** The kinds of nodes in Blender's group, whichever version made it */
 const NODES = new Set([...smooth.nodes, 'NodeReroute', 'NodeFrame']);
-const nameOf = (id: Rec | undefined): string => (id?.has('id') ? id.inner('id') : id)?.text('name').slice(2).replace(/\.\d{3}$/, '') ?? '';
+/** An ID's name; of one of another file, only that is there */
+export const nameOf = (id: Rec): string => (id.has('id') ? id.inner('id') : id).text('name').slice(2);
+export const isSmoothGroup = (id: Rec): boolean => nameOf(id).replace(/\.\d{3}$/, '') === NAME && !(id.has('nodes') && id.list('nodes').some((n) => !NODES.has(n.text('idname'))));
 /** The angle of a modifier of geometry nodes, if it is this one: what bpy makes of it is what Blender does */
 export function readSmooth(m: Rec): number | undefined {
   const group = m.id('node_group');
-  if (nameOf(group) !== NAME || (group?.has('nodes') && group.list('nodes').some((n) => !NODES.has(n.text('idname'))))) return undefined;
-  const now = readProps(m.inner('modifier').has('system_properties') ? m.inner('modifier').to('system_properties') : undefined).get('inputs');
+  if (!group || !isSmoothGroup(group)) return undefined;
+  const now = readProps(m.inner('modifier').to('system_properties')).get('inputs');
   const before = Object.fromEntries(readProps(m.inner('settings').to('properties')));
   const values = [ANGLE, IGNORE].map((name) => {
     const input = isRecord(now) ? now[name] : undefined;

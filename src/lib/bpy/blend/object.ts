@@ -1,9 +1,5 @@
 // Objects with their modifiers and constraints
-import type { Constraint } from '../constraints';
-import { MODIFIER_RNA, SMOOTH_BY_ANGLE } from '../modifiers';
-import { Armature, Curve, isObjectData, Material, Mesh, Obj, type ID, type Modifier, type ObjectType } from '../scene';
-import { CONSTRAINT_RNA } from '../constraints';
-import { defaultSettings } from '../settings';
+import { Armature, CONSTRAINT_RNA, Curve, defaultSettings, isObjectData, Material, Mesh, MODIFIER_RNA, Obj, SMOOTH_BY_ANGLE, type Constraint, type ID, type Modifier, type ObjectType, type PropRna } from './core';
 import { writeAnimation, readAnimation } from './action';
 import { columns, fromColumns, readPose, three, writePose } from './armature';
 import type { Fields, Rec } from './rec';
@@ -115,10 +111,16 @@ export function readObject(r: Rec, o: Obj, idOf: (r: Rec | undefined) => ID | nu
 export const materialOf = (id: ID | null): Material | null => (id instanceof Material ? id : null);
 
 const isKnown = (type: string, all: Record<string, object | undefined>): boolean => all[type] !== undefined;
+/** A number as Blender lets one be set: what works with it relies on that */
+function within(v: unknown, { t, d, min = -Infinity, max = Infinity }: PropRna): unknown {
+  if (Array.isArray(v)) return v.map((x: unknown, i) => within(x, { t, d: Array.isArray(d) ? d[i] : d, min, max }));
+  if (typeof v !== 'number') return v;
+  return Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : d;
+}
 /** The settings a new one has, with those of the file over them */
-function settingsOf(rna: Parameters<typeof defaultSettings>[0], read: Map<string, unknown>): Map<string, unknown> {
+function settingsOf(rna: Record<string, PropRna> = {}, read: Map<string, unknown>): Map<string, unknown> {
   const all = defaultSettings(rna);
-  for (const [k, v] of read) if (all.has(k) && v !== undefined) all.set(k, v);
+  for (const [k, v] of read) if (rna[k] && v !== undefined) all.set(k, within(v, rna[k]));
   return all;
 }
 function readModifier(m: Rec, idOf: (r: Rec | undefined) => ID | null, left: Set<string>, o: Obj): Modifier[] {

@@ -1,8 +1,5 @@
 // Actions with their slots and F-curves, and which of them something runs
-import { slopes } from '../animation';
-import { at } from '../math';
-import { stripEnd } from '../nla';
-import { Action, CYCLE_MODES, type ActionSlot, type Animation, type Cycles, type FCurve, type ID, type Interpolation, type Key, type NlaStrip } from '../scene';
+import { Action, at, CYCLE_MODES, slopes, stripEnd, type ActionSlot, type Animation, type Cycles, type FCurve, type ID, type Interpolation, type Key, type NlaStrip } from './core';
 import type { Fields, Rec } from './rec';
 import { getProps, rnaPlaces, setProps } from './tables';
 import type { BlendWriter } from './writer';

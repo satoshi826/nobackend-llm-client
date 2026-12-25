@@ -1,7 +1,5 @@
 // Pictures, whose files a .blend file holds
-import { readImage } from '../image-file';
-import { png } from '../png';
-import type { Image } from '../scene';
+import { png, readImage, type Image } from './core';
 import type { Fields, Rec } from './rec';
 import { getProps, rnaPlaces, setProps } from './tables';
 import type { BlendWriter } from './writer';
@@ -15,9 +13,12 @@ const MOST_PIXELS = 2 ** 26;
 const FIRST_TILE = 1001;
 
 export function writeImage(w: BlendWriter, i: Image, id: Fields): Rec {
-  const file = i.unchanged?.bytes ?? (i.width ? made(i) : undefined);
+  // One that lies beside the file is named alone, as when it was read
+  const away = i.unchanged !== undefined && w.beside.get(i) === i.unchanged;
+  const file = away ? undefined : (i.unchanged?.bytes ?? (i.width ? made(i) : undefined));
+  const [gen_x, gen_y] = away ? [0, 0] : [i.width, i.height];
   const rec = w.one('Image', {
-    id, source: FROM_FILE, type: 0, colorspace_settings: { name: i.colorspace, interop_id: '' }, stereo3d_format: w.data('Stereo3dFormat'), tiles: w.listed('ImageTile', [{ tile_number: FIRST_TILE, gen_x: i.width, gen_y: i.height }]), gen_x: i.width, gen_y: i.height,
+    id, source: FROM_FILE, type: 0, colorspace_settings: { name: i.colorspace, interop_id: '' }, stereo3d_format: w.data('Stereo3dFormat'), tiles: w.listed('ImageTile', [{ tile_number: FIRST_TILE, gen_x, gen_y }]), gen_x, gen_y,
     packedfiles: w.listed('ImagePackedFile', file ? [{ packedfile: w.data('PackedFile', { size: file.length, data: w.raw(file) }), tile_number: FIRST_TILE, filepath: i.path }] : [])
   });
   setProps([rec], rnaPlaces('Image'), [['alpha_mode', i.alphaMode], ['filepath_raw', i.path]]);
@@ -31,18 +32,25 @@ function made(i: Image): Uint8Array {
   return png(i.width, i.height, 4, rows);
 }
 
+/** Takes a picture's file. held: it is in the .blend; false where bpy cannot read it */
+export function setPicture(i: Image, bytes: Uint8Array | undefined, held: boolean): boolean {
+  let got: ReturnType<typeof readImage>;
+  try {
+    got = bytes && readImage(bytes.slice());
+  } catch {
+    // A picture that is broken is one that is not there: the rest of the file does without it
+  }
+  if (got) Object.assign(i, { file: got.file, width: got.width, height: got.height, alpha: got.alpha, held });
+  return got !== undefined;
+}
 /** Gives false where the file does not hold the picture, or one bpy cannot read */
 export function readPicture(r: Rec, i: Image): boolean {
   const packed = r.list('packedfiles')[0];
-  const bytes = packed?.to('packedfile')?.raw('data');
-  const got = bytes && readImage(bytes.slice());
   const props = getProps([r], rnaPlaces('Image'));
   i.path = r.text('name');
   i.colorspace = r.inner('colorspace_settings').text('name') === 'sRGB' ? 'sRGB' : 'Non-Color';
   i.alphaMode = props.get('alpha_mode') === 'CHANNEL_PACKED' ? 'CHANNEL_PACKED' : 'STRAIGHT';
-  if (!got) return generate(r, i);
-  Object.assign(i, { file: got.file, width: got.width, height: got.height, alpha: got.alpha, held: true });
-  return true;
+  return setPicture(i, packed?.to('packedfile')?.raw('data'), true) || generate(r, i);
 }
 /** The color an image is filled with that Blender made and holds no pixels of */
 function generate(r: Rec, i: Image): boolean {

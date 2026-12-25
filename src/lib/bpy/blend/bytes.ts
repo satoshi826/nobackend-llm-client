@@ -1,5 +1,8 @@
 // Reading and writing little-endian bytes one after another
 
+/** What is wrong with a file, in words for the person whose it is */
+export class BrokenFile extends Error {}
+
 export class Reader {
   at = 0;
   readonly bytes: Uint8Array;
@@ -18,6 +21,7 @@ export class Reader {
     return this.view.getBigUint64((this.at += 8) - 8, true);
   }
   take(n: number): Uint8Array {
+    if (this.at + n > this.bytes.length) throw new BrokenFile('it ends early');
     return this.bytes.subarray(this.at, (this.at += n));
   }
   text(n: number): string {
@@ -26,6 +30,7 @@ export class Reader {
   /** Text up to a zero byte */
   line(): string {
     const end = this.bytes.indexOf(0, this.at);
+    if (end < 0) throw new BrokenFile('it ends early');
     const s = new TextDecoder().decode(this.bytes.subarray(this.at, end));
     this.at = end + 1;
     return s;

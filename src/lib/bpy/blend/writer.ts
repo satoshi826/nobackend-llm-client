@@ -1,6 +1,6 @@
 // Making the blocks of a file: each ID, then the data that hangs on it
-import type { ID } from '../scene';
-import { writeBlend, type Block } from './file';
+import type { ID, ImageFile } from './core';
+import type { Block, BlendFile } from './file';
 import { isFields, Rec, type Fields, type Value } from './rec';
 import type { Sdna } from './sdna';
 import { newOne, type Copied } from './tables';
@@ -22,6 +22,8 @@ export interface Known {
   keys: Map<ID, bigint>;
   font?: bigint;
   taken: ReadonlySet<bigint>;
+  /** The pictures that were read from files beside it: they stay there */
+  beside?: ReadonlyMap<ID, ImageFile>;
 }
 
 export class BlendWriter {
@@ -36,7 +38,12 @@ export class BlendWriter {
   private readonly taken: ReadonlySet<bigint>;
   /** The font of all texts */
   readonly font: bigint;
-  constructor(dna: Sdna, { ids, keys, font, taken }: Known = { ids: new Map(), keys: new Map(), taken: new Set() }) {
+  readonly beside: ReadonlyMap<ID, ImageFile>;
+  /** What has a block of its own, among all that is pointed at */
+  private readonly heads: Set<bigint>;
+  constructor(dna: Sdna, { ids, keys, font, taken, beside }: Known = { ids: new Map(), keys: new Map(), taken: new Set() }) {
+    this.beside = beside ?? new Map();
+    this.heads = new Set([...ids.values(), ...(font ? [font] : [])]);
     this.dna = dna;
     this.known = new Map(ids);
     this.keys = new Map(keys);
@@ -152,10 +159,15 @@ export class BlendWriter {
   /** An ID, with the data made since the last one */
   id(code: string, rec: Rec, address = this.address()): void {
     this.push(this.blocks, code, [rec], address);
+    this.heads.add(address);
     this.blocks.push(...this.waiting);
     this.waiting = [];
   }
-  file(version: number): Uint8Array {
-    return writeBlend({ version, blocks: this.blocks, dna: this.dna.encode() });
+  file(version: number): BlendFile {
+    return { version, sdna: this.dna, blocks: this.blocks, dna: this.dna.encode() };
+  }
+  /** Where everything is, for the next time these are saved over this file */
+  now(): Omit<Known, 'taken'> {
+    return { ids: new Map([...this.known].filter(([, at]) => this.heads.has(at))), keys: this.keys, ...(this.heads.has(this.font) && { font: this.font }), beside: this.beside };
   }
 }

@@ -1,6 +1,6 @@
 // SDNA: the description of Blender's structs that every .blend file holds (its DNA1 block). A file is read by the names
 // in its own description, so a field that moved, or is not there, is told by it and not by the version
-import { Reader, Writer } from './bytes';
+import { BrokenFile, Reader, Writer } from './bytes';
 
 export interface Field {
   /** Its name alone: `loc` of `loc[3]`, `data` of `*data` */
@@ -23,6 +23,9 @@ export interface Struct {
 }
 
 const POINTER = 8;
+/** The bytes a struct may have, and so the most a field can hold */
+const LONGEST = 65535;
+const BROKEN = 'the description of its own parts is broken';
 /** The bytes of the numbers fields are made of, in the order Blender names them */
 const SIZES: Record<string, number | undefined> = { char: 1, uchar: 1, short: 2, ushort: 2, int: 4, long: 4, ulong: 4, float: 4, double: 8, int64_t: 8, uint64_t: 8, void: 0, int8_t: 1 };
 
@@ -88,15 +91,14 @@ export class Sdna {
     const r = new Reader(bytes);
     const part = (code: string): number => {
       r.align(4);
-      const found = r.text(4);
-      if (found !== code) throw new Error(`SDNA: ${code} expected, not ${found}`);
+      if (r.text(4) !== code) throw new BrokenFile(BROKEN);
       return r.u32();
     };
-    if (r.text(4) !== 'SDNA' || r.text(4) !== 'NAME') throw new Error('SDNA: not the description of a .blend file');
+    if (r.text(4) !== 'SDNA' || r.text(4) !== 'NAME') throw new BrokenFile(BROKEN);
     const names = Array.from({ length: r.u32() }, () => r.line());
     const types = Array.from({ length: part('TYPE') }, () => r.line());
     r.align(4);
-    if (r.text(4) !== 'TLEN') throw new Error('SDNA: no lengths');
+    if (r.text(4) !== 'TLEN') throw new BrokenFile(BROKEN);
     const sizes = types.map(() => r.u16());
     return new Sdna(Array.from({ length: part('STRC') }, () => {
       const type = r.u16();
@@ -106,11 +108,13 @@ export class Sdna {
         const of = r.u16();
         const text = names[r.u16()] ?? '';
         const d = declared(text);
+        if (d.count > LONGEST) throw new BrokenFile(BROKEN);
         const size = d.pointer ? POINTER : (sizes[of] ?? 0);
         fields.set(d.name, { ...d, type: types[of] ?? '', offset, size, text });
         offset += size * d.count;
       }
-      return { name: types[type] ?? '', size: sizes[type] ?? 0, fields };
+      if (offset !== sizes[type]) throw new BrokenFile(BROKEN);
+      return { name: types[type] ?? '', size: offset, fields };
     }));
   }
 }

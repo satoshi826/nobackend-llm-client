@@ -4,14 +4,17 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
+import { zstdDecompressSync } from 'node:zlib';
 import { loadPyodide, type PyodideAPI } from 'pyodide';
 import type { PyProxy } from 'pyodide/ffi';
 
 const isPyProxy = (v: unknown): v is PyProxy & { set(k: string, v: unknown): void } => typeof v === 'object' && v !== null && 'destroy' in v;
 import Manifold from 'manifold-3d';
 import { fieldsOf } from '../../src/lib/parse';
+import { openBlend, saveBlend } from '../../src/lib/bpy/blend/index';
 import type { Blend } from '../../src/lib/bpy/scene';
 import inter from '../../src/lib/sandbox/bpy-letters.json?raw';
+import { faults } from './blend-check';
 import { BPY_PATH, installBpy, isManifoldLib, type BpyParts, type ManifoldLib } from '../../src/lib/bpy/index';
 
 /** manifold-3d's module, set up */
@@ -22,9 +25,19 @@ async function loadManifold(): Promise<ManifoldLib> {
   return m;
 }
 
+/** Saves a .blend file, and fails where there is a fault in it that was not in the file it came from: Blender may crash on one */
+const saveChecked: typeof saveBlend = (blend, o) => {
+  const saved = saveBlend(blend, o);
+  const raw = o.compress ? new Uint8Array(zstdDecompressSync(saved.bytes)) : saved.bytes;
+  const had = o.origin ? faults(o.origin.bytes, o.origin.bytes, new Set()) : [];
+  const wrong = faults(raw, o.origin?.bytes ?? raw, new Set()).filter((f) => !had.includes(f));
+  if (wrong.length) throw new Error(`Faults in the .blend file: ${wrong.join('; ')}`);
+  return saved;
+};
+
 /** What the app gives bpy (src/lib/sandbox/python.ts) */
 export async function loadParts(): Promise<BpyParts> {
-  return { manifold: await loadManifold(), font: inter };
+  return { manifold: await loadManifold(), font: inter, blend: { openBlend, saveBlend: saveChecked } };
 }
 
 export const BLENDER = process.env.BLENDER ?? join(homedir(), 'Applications/Blender-5.3.0.app/Contents/MacOS/Blender');
@@ -63,7 +76,7 @@ export async function runOurs(script: string): Promise<OurRun> {
   const session = installBpy(p, parts);
   p.runPython(`
 import sys, shutil, os
-for m in [m for m in sys.modules if m.split('.')[0] in ('bpy', 'bmesh', 'mathutils', 'bpy_extras', '_bpy_rt', '_bpy_elements', '_bpy_idprop', '_bpy_core')]:
+for m in [m for m in sys.modules if m.split('.')[0] in ('bpy', 'bmesh', 'mathutils', 'bpy_extras', '_bpy_rt', '_bpy_elements', '_bpy_idprop', '_bpy_pack', '_bpy_core')]:
     del sys.modules[m]
 if '${BPY_PATH}' not in sys.path:
     sys.path.insert(0, '${BPY_PATH}')

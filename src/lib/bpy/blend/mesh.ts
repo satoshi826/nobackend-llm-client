@@ -1,12 +1,7 @@
 // A mesh as a .blend file has it: attributes by name, with the weights and the Skin modifier's radii beside them, and
 // its shape keys as an ID of their own
-import { isDomain, isOwn, isType, SIZES, type Domain } from '../attributes';
-import { keptColor, toSrgb } from '../colors';
-import { UvLayer } from '../columns';
-import { at } from '../math';
-import { edgeKey, MeshData, type VertexGroup } from '../mesh';
-import { fromShares, toShares } from '../normals';
-import type { Mesh } from '../scene';
+import { at, edgeKey, fromShares, isDomain, isOwn, isType, keptColor, MeshData, SIZES, toShares, toSrgb, UvLayer, type Domain, type Mesh, type VertexGroup } from './core';
+import { BrokenFile } from './bytes';
 import type { Fields, Rec } from './rec';
 import { getProps, rnaPlaces, setProps } from './tables';
 import type { BlendWriter } from './writer';
@@ -112,6 +107,9 @@ export function writeKeys(w: BlendWriter, m: Mesh, id: Fields, adt: bigint): Rec
 
 // Reading ----------------------------------------------------------------------------------------------------------
 
+/** How many numbers that a file only counts, or has once for all, weigh as much as reading a struct (Records.spend) */
+const NUMBERS_A_READ = 16;
+
 const numbers = (bytes: Uint8Array, type: FileType): ArrayLike<number> => {
   if (type === 'BOOLEAN' || type === 'BYTE_COLOR') return bytes;
   // A block may start anywhere in the file: numbers of more bytes need one that starts evenly
@@ -131,6 +129,7 @@ export function readMesh(r: Rec, m: Mesh): string[] {
   const left: string[] = [];
   const count: Record<Domain, number> = { POINT: r.num('totvert'), EDGE: r.num('totedge'), FACE: r.num('totpoly'), CORNER: r.num('totloop') };
   const storage = r.inner('attribute_storage');
+  for (const n of Object.values(count)) r.spend(n / NUMBERS_A_READ);
   const select = { vert: allOf(count.POINT, false), edge: allOf(count.EDGE, false), face: allOf(count.FACE, false) };
   let encoded: ArrayLike<number> | undefined;
   for (const a of storage.many('dna_attributes')) {
@@ -143,7 +142,11 @@ export function readMesh(r: Rec, m: Mesh): string[] {
     }
     const one = numbers(a.to('data')?.raw('data') ?? new Uint8Array(), type);
     // One value for all of them is kept once
-    const v = a.num('storage_type') === MULTI.single ? Array.from({ length: count[domain] * WIDTH[type] }, (_, i) => at(one, i % WIDTH[type])) : one;
+    const length = count[domain] * WIDTH[type];
+    const single = a.num('storage_type') === MULTI.single;
+    if (one.length !== (single ? WIDTH[type] : length)) throw new BrokenFile(`the ${name} of its mesh ${m.name} is not one for each`);
+    if (single) r.spend(length / NUMBERS_A_READ);
+    const v = single ? Array.from({ length }, (_, i) => at(one, i % WIDTH[type])) : one;
     if (name === 'position') me.co = v;
     else if (name === '.edge_verts') me.edges = v;
     else if (name === '.corner_vert') me.loopVert = v;
@@ -167,15 +170,20 @@ export function readMesh(r: Rec, m: Mesh): string[] {
   const starts = numbers(r.raw('poly_offset_indices'), 'INT');
   me.loopStart = Array.from({ length: count.FACE }, (_, i) => at(starts, i));
   me.loopTotal = Array.from({ length: count.FACE }, (_, i) => at(starts, i + 1) - at(starts, i));
+  if (!sound(me, count)) throw new BrokenFile(`its mesh ${m.name} leads to points it does not have`);
   me.columns.sharpFace.fit(count.FACE);
   me.columns.materialIndex.fit(count.FACE);
   me.columns.sharpEdge.fit(count.EDGE);
   if (![select.vert, select.edge, select.face].every((x) => x.every(Boolean))) me.select = select;
   if (encoded) me.customNormals = fromShares(me, encoded).flat();
   if (me.customNormals.length) me.customCo = [...me.co];
+  const onePer = (all: Rec[]): Rec[] => {
+    if (all.length !== count.POINT) throw new BrokenFile(`its mesh ${m.name} has weights that are not one for each point`);
+    return all;
+  };
   for (const layer of r.inner('vdata').many('layers')) {
-    if (layer.num('type') === LAYERS.weights) readWeights(layer.many('data'), me, r);
-    else if (layer.num('type') === LAYERS.skin) me.skin = layer.many('data').map((v) => ({ radius: [v.num('radius'), v.num('radius', 1)], root: v.num('flag') !== 0 }));
+    if (layer.num('type') === LAYERS.weights) readWeights(onePer(layer.many('data')), me, r);
+    else if (layer.num('type') === LAYERS.skin) me.skin = onePer(layer.many('data')).map((v) => ({ radius: [v.num('radius'), v.num('radius', 1)], root: v.num('flag') !== 0 }));
   }
   const place = (field: string, list: { name: string }[]) => Math.max(0, list.findIndex((x) => x.name === r.line(field)));
   me.activeUv = place('active_uv_map_attribute', me.uvLayers);
@@ -186,17 +194,26 @@ export function readMesh(r: Rec, m: Mesh): string[] {
   m.data = me;
   return left;
 }
+/** Whether faces follow one another, and what they and the edges are made of is there */
+function sound(me: MeshData, count: Record<Domain, number>): boolean {
+  let corner = 0;
+  for (let f = 0; f < count.FACE; f++) {
+    if (at(me.loopStart, f) !== corner || at(me.loopTotal, f) < 3) return false;
+    corner += at(me.loopTotal, f);
+  }
+  const there = (v: number) => v >= 0 && v < count.POINT;
+  return corner === count.CORNER && me.co.length === count.POINT * 3 && me.edges.length === count.EDGE * 2 && me.loopVert.length === count.CORNER && me.edges.every(there) && me.loopVert.every(there);
+}
 const allOf = <T>(length: number, v: T): T[] => Array.from({ length }, () => v);
 const quads = (v: number[], f: (q: number[]) => number[]): number[] => Array.from({ length: v.length / 4 }, (_, i) => f(v.slice(i * 4, i * 4 + 4))).flat();
 
 function readWeights(verts: Rec[], me: MeshData, r: Rec): void {
   const names = r.list('vertex_group_names').map((g) => g.text('name'));
+  r.spend((names.length * verts.length) / NUMBERS_A_READ);
   const groups: VertexGroup[] = names.map((name, i) => ({ id: i + 1, name, w: allOf(verts.length, -1) }));
   verts.forEach((v, i) => {
     for (const d of v.many('dw')) {
-      const n = d.num('def_nr');
-      while (groups.length <= n) groups.push({ id: groups.length + 1, w: allOf(verts.length, -1) });
-      const g = groups[n];
+      const g = groups[d.num('def_nr')];
       if (g) g.w[i] = d.num('weight');
     }
   });
@@ -209,6 +226,7 @@ export function readKeys(key: Rec, m: Mesh): void {
   m.keyName = key.inner('id').text('name').slice(2);
   const blocks = key.list('block');
   m.data.shapes = blocks.map((k, i) => {
+    if (k.raw('data').length !== m.data.co.length * 4) throw new BrokenFile(`the shape key ${k.text('name')} of its mesh ${m.name} is not one point for each`);
     const props = getProps([k], rnaPlaces('ShapeKey'));
     return {
       id: i + 1, name: k.text('name'), co: Float32Array.from(numbers(k.raw('data'), 'FLOAT_VECTOR')), value: k.num('curval'), sliderMin: k.num('slidermin'), sliderMax: k.num('slidermax'),

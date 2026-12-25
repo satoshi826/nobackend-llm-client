@@ -1,9 +1,8 @@
 // A .blend file as bpy.data: the IDs bpy has kinds for, in the order of their names
-import { SELECT_MODES } from '../bmesh';
-import { f32v } from '../math';
-import { Action, Armature, Blend, BpyError, Camera, Collection, Curve, Image, Light, Material, Mesh, NodeGroup, Obj, Scene, TextCurve, Texture, World, type ID } from '../scene';
+import { Action, Armature, Blend, Camera, Collection, Curve, f32v, Image, Light, Material, Mesh, NodeGroup, Obj, Scene, SELECT_MODES, TextCurve, Texture, World, type ID } from './core';
 import { readAction, readAnimation } from './action';
 import { readArmature } from './armature';
+import { BrokenFile } from './bytes';
 import { isText, readCurve } from './curve';
 import { readBlend } from './file';
 import { readPicture } from './image';
@@ -12,8 +11,8 @@ import { readGroup, readTree } from './nodes';
 import { materialOf, readObject } from './object';
 import { readProps } from './props';
 import { Records, type Rec } from './rec';
-import { readSmooth } from './smooth';
-import { getProps, rnaPlaces, smooth } from './tables';
+import { isSmoothGroup, nameOf, readSmooth } from './smooth';
+import { freshOne, getProps, rnaPlaces, smooth } from './tables';
 import type { Known } from './writer';
 import { BASE, CAMERA, LIGHT, LIGHT_PARTS, MATERIAL, SCENE, TEXTURE, UNIT_SYSTEMS } from './write';
 
@@ -23,6 +22,8 @@ const FAKE_USER = 512;
 /** The source of the images Blender renders to, which every session has */
 const RENDERED = 5;
 
+/** What bpy has no kind for and a person made: the rest of a file is Blender's window, its brushes and the like */
+const UNKNOWN: Record<string, string | undefined> = { NT: 'the group of nodes', ID: 'from another file,', LT: 'the lattice', MB: 'the metaball', GD: 'the drawing', GP: 'the drawing', CV: 'the hair', PT: 'the point cloud', VO: 'the volume', PA: 'the particles', SK: 'the speaker', LP: 'the light probe', TX: 'the text', SO: 'the sound', MC: 'the movie clip', MS: 'the mask' };
 const newOf = (code: string, r: Rec): ID | undefined => {
   switch (code) {
     case 'OB': return new Obj(null);
@@ -46,20 +47,25 @@ const assign = <T extends object>(o: T, table: readonly (readonly [keyof T, stri
   for (const [k, name] of table) if (props.get(name) !== undefined) Reflect.set(o, k, props.get(name));
 };
 
-/** known: where each ID is in the file. left: what of the file bpy does not have */
-export function readBlendFile(bytes: Uint8Array): { blend: Blend; known: Known; left: string[] } {
+/** known: where each ID is in the file. left: what of the file bpy does not have. pictures: the images that hold none */
+export function readBlendFile(bytes: Uint8Array): { blend: Blend; known: Known; left: string[]; pictures: Image[] } {
   const file = readBlend(bytes);
-  if (file.version < OLDEST) throw new BpyError('RuntimeError', `Error: the file was saved by Blender ${Math.floor(file.version / 100)}.${file.version % 100}. Save it again in Blender 5 to open it here.`);
-  const records = new Records(file);
+  if (file.version < OLDEST) throw new BrokenFile(`Blender ${Math.floor(file.version / 100)}.${file.version % 100} saved it, and only files of Blender 5.0 and later can be opened here; saved again in Blender 5, it opens`);
+  const records = new Records(file, freshOne);
   const b = new Blend();
   b.scenes.length = 0;
   const left = new Set<string>();
+  const pictures: Image[] = [];
   const ids = new Map<bigint, ID>();
   const of = new Map<ID, Rec>();
   const known: Known = { ids: new Map(), keys: new Map(), taken: new Set(file.blocks.map((r) => r.address)) };
   for (const r of records.ids) {
     const id = newOf(records.codeOf(r), r);
-    if (!id) continue;
+    if (!id) {
+      const what = UNKNOWN[records.codeOf(r)];
+      if (what && !isSmoothGroup(r)) left.add(`${what} ${nameOf(r)}`);
+      continue;
+    }
     const head = r.inner('id');
     id.name = head.text('name').slice(2);
     id.useFakeUser = (head.num('flag') & FAKE_USER) !== 0;
@@ -104,7 +110,7 @@ export function readBlendFile(bytes: Uint8Array): { blend: Blend; known: Known; 
       for (const [part, table] of LIGHT_PARTS) assign<Light>(id, table, getProps([r], rnaPlaces(part)));
       id.color = [r.num('r'), r.num('g'), r.num('b')];
     } else if (id instanceof Image) {
-      if (!readPicture(r, id)) left.add(`the picture of the image ${id.name}`);
+      if (!readPicture(r, id)) pictures.push(id);
     } else if (id instanceof Texture) {
       const props = getProps([r], rnaPlaces('Voronoi'));
       assign(id, TEXTURE, new Map([...props, ...getProps([r], rnaPlaces('Clouds'))]));
@@ -114,6 +120,7 @@ export function readBlendFile(bytes: Uint8Array): { blend: Blend; known: Known; 
     else if (id instanceof Armature) readArmature(r, id);
     else if (id instanceof Collection) readCollection(r, id, idOf);
   }
+  if (round(b.objects, (o) => (o.parent ? [o.parent] : [])) || round(b.collections, (c) => c.children)) throw new BrokenFile('its objects or collections hang on one another in a circle');
   for (const s of b.scenes) {
     const r = of.get(s);
     if (r) readScene(r, s, idOf, objectOf);
@@ -125,9 +132,24 @@ export function readBlendFile(bytes: Uint8Array): { blend: Blend; known: Known; 
   b.scene = current instanceof Scene ? current : (b.scenes[0] ?? b.newScene('Scene'));
   readView(of.get(b.scene), b, idOf, objectOf);
   const font = records.ids.find((r) => records.codeOf(r) === 'VF');
-  return { blend: b, known: { ...known, ...(font && { font: font.home }) }, left: [...left] };
+  return { blend: b, known: { ...known, ...(font && { font: font.home }) }, left: [...left], pictures };
 }
 
+/** Whether one of them leads back to itself */
+function round<T>(all: T[], next: (x: T) => T[]): boolean {
+  const done = new Set<T>();
+  const within = new Set<T>();
+  const go = (x: T): boolean => {
+    if (within.has(x)) return true;
+    if (done.has(x)) return false;
+    within.add(x);
+    const found = next(x).some(go);
+    within.delete(x);
+    done.add(x);
+    return found;
+  };
+  return all.some(go);
+}
 function readCollection(r: Rec, c: Collection, idOf: (r: Rec | undefined) => ID | null): void {
   c.objects = r.list('gobject').flatMap((x) => {
     const o = idOf(x.id('ob'));

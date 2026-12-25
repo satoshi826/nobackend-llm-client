@@ -1,12 +1,12 @@
 // Saving over a file Blender made without losing what bpy has no place for: geometry nodes, simulations, sculpted
 // detail, the windows. The file is written by our writer twice, as it was read and as it is now; only where these two
 // differ is the file's own data changed, and the rest stays in the bytes Blender wrote
-import type { Blend } from '../scene';
-import { readBlend, writeBlend, type Block } from './file';
+import type { Blend } from './core';
+import { readBlend, type Block } from './file';
 import { readBlendFile } from './read';
 import { Rec, Records } from './rec';
 import type { Field, Sdna, Struct } from './sdna';
-import { writeBlendFile } from './write';
+import { takenIn, writeBlendFile, type Written } from './write';
 import type { Known } from './writer';
 
 /** Arrays of which the file may have more than bpy knows: what tells their elements apart, and the fields that count them */
@@ -27,12 +27,12 @@ const MESH_COUNTS = ['totvert', 'totedge', 'totpoly', 'totloop'];
  * A blend read from a file, as that file with what has changed since. known: the address each ID had in it. What bpy
  * does not know of a mesh goes when the mesh has more or fewer elements than it had: it is one value for each
  */
-export function saveOver(bytes: Uint8Array, blend: Blend, known: Known): { bytes: Uint8Array; left: string[] } {
+export function saveOver(bytes: Uint8Array, blend: Blend, known: Known): Written {
   const file = readBlend(bytes.slice());
   const was = readBlendFile(bytes);
-  const before = readBlend(writeBlendFile(was.blend, was.known).bytes);
   const now = writeBlendFile(blend, known);
-  return { bytes: writeBlend({ ...file, blocks: new Merge(file, before, readBlend(now.bytes)).blocks }), left: now.left };
+  const merge = new Merge(file, writeBlendFile(was.blend, was.known).file, now.file);
+  return { file: { ...file, blocks: merge.blocks }, known: { ...now.known, taken: takenIn(merge.blocks) }, left: [...now.left, ...merge.lacks] };
 }
 
 type Data = { blocks: Block[]; sdna: Sdna };
@@ -69,6 +69,8 @@ function eachPointer(dna: Sdna, blocks: Iterable<Block>, see: (view: DataView, a
 
 class Merge {
   blocks: Block[];
+  /** What the file has no struct for, being of an earlier Blender: it is left out */
+  readonly lacks = new Set<string>();
   private readonly dna: Sdna;
   private readonly ourDna: Sdna;
   private readonly ours: Map<bigint, Block>;
@@ -181,7 +183,10 @@ class Merge {
     const struct = this.ourDna.structs[from.struct];
     const n = this.dna.structs.findIndex((s) => s.name === struct?.name);
     const to = this.dna.structs[n];
-    if (!struct || !to) throw new Error(`The file has no ${struct?.name}`);
+    if (!struct || !to) {
+      this.lacks.add(`${struct?.name}, which the Blender that saved the file does not have`);
+      return undefined;
+    }
     const block = { ...from, struct: n, data: from.struct ? new Uint8Array(to.size * from.count) : from.data.slice() };
     this.added.set(address, block);
     if (from.struct) for (let i = 0; i < from.count; i++) new Rec(this.dna, to, block.data, i * to.size).copy(new Rec(this.ourDna, struct, from.data, i * struct.size));
@@ -231,7 +236,8 @@ class Merge {
   }
   private point(o: Rec, name: string, address: bigint, array = false): void {
     this.take(address, array);
-    o.setPointer(name, address);
+    // An address of nothing in the file leads nowhere
+    o.setPointer(name, this.added.has(address) || !this.ours.has(address) || this.now.has(address) ? address : 0n);
   }
 
   /** What bpy does not know stays before what it does, unless it is one value for each element of a mesh that has others now */
@@ -254,7 +260,7 @@ class Merge {
       kept.forEach((r, i) => data.set(r.whole(), i * r.struct.size));
       data.set(mine.data, data.length - mine.data.length);
       this.added.set(address, { ...mine, count: all, data });
-    } else if (!mine && kept.length) return;
+    } else if (!mine && (kept.length || (address && !this.now.has(address)))) return;
     o.setPointer(name, address);
     for (const c of counts) o.set({ [c]: all });
   }
@@ -272,7 +278,7 @@ class Merge {
       if (y && this.same(y, r)) return [];
       const block = this.take(r.home);
       const struct = block && this.dna.structs[block.struct];
-      if (!struct) throw new Error(`${name}: a member that is no struct`);
+      if (!struct) return [];
       return [new Rec(this.dna, struct, block.data, 0, undefined, r.home)];
     });
     // In the order the file has, which may be another than ours

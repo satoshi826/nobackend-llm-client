@@ -101,14 +101,14 @@ test('a script leaves the same in our file as in Blender’s', async () => {
   const sources = new Map(cases.map((c) => [c.name, readFileSync(c.file, 'utf8')]));
   const found = await compared(
     'ours',
-    async (name) => writeBlendFile((await runOurs(sources.get(name) ?? '')).blend).bytes,
+    async (name) => writeBlend(writeBlendFile((await runOurs(sources.get(name) ?? '')).blend).file),
     (name) => exported(name, 'ours')
   );
   expect(judge('ours', OURS, found)).toEqual([]);
 });
 
 test('a file of Blender’s is the same once we have read and written it', async () => {
-  const found = await compared('round', (name) => writeBlendFile(readBlendFile(fromBlender(name)).blend).bytes, (name) => [...compareStates(stateOf('blender', name), stateOf('round', name)), ...exported(name, 'round')]);
+  const found = await compared('round', (name) => writeBlend(writeBlendFile(readBlendFile(fromBlender(name)).blend).file), (name) => [...compareStates(stateOf('blender', name), stateOf('round', name)), ...exported(name, 'round')]);
   const evaluated = [...found.values()].filter((all) => !all.some((d) => /^(evaluated|fault|stopped):/.test(d)));
   console.log(`round: the evaluated objects equal in ${evaluated.length}`);
   expect(judge('round', ROUND, found)).toEqual([]);
@@ -185,7 +185,7 @@ test('a save over a file of Blender’s changes only what was changed', () => {
   const altered = [...asked, RICH].filter((name) => {
     const own = fromBlender(name);
     const { blend, known } = readBlendFile(own);
-    return !Buffer.from(saveOver(own, blend, known).bytes).equals(writeBlend(readBlend(own)));
+    return !Buffer.from(writeBlend(saveOver(own, blend, known).file)).equals(writeBlend(readBlend(own)));
   });
   console.log(`kept: every block of ${asked.length + 1 - altered.length} files, of ${asked.length + 1}`);
   expect(altered).toEqual([]);
@@ -200,7 +200,7 @@ test('a save over a file of Blender’s changes only what was changed', () => {
   for (const [name, { edit }] of Object.entries(EDITS)) {
     const { blend, known } = readBlendFile(own);
     edit(blend);
-    const { bytes } = saveOver(own, blend, known);
+    const bytes = writeBlend(saveOver(own, blend, known).file);
     const wrong = faults(bytes, own, full).filter((f) => !had.has(f));
     if (wrong.length) found.set(name, wrong.map((f) => `fault: ${f}`));
     else sound.set(name, bytes);

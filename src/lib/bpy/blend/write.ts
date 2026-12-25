@@ -1,8 +1,8 @@
 // bpy.data as a .blend file, as Blender 5.3 writes one: the IDs, and the scene with its collections and view layer. It
 // holds no windows: Blender keeps those it has open
-import { SELECT_MODES, type SelectMode } from '../bmesh';
-import { Camera, Curve, Light, Material, ShaderNode, TextCurve, type Blend, type Collection, type ID, type IdKind, type Mesh, type Scene, type Texture, type World } from '../scene';
+import { Camera, Curve, Light, Material, SELECT_MODES, ShaderNode, TextCurve, type Blend, type Collection, type ID, type IdKind, type Mesh, type Scene, type SelectMode, type Texture, type World } from './core';
 import { writeAction, writeAnimation } from './action';
+import type { Block, BlendFile } from './file';
 import { writeArmature } from './armature';
 import { writeCurve, writeFont } from './curve';
 import { writeImage } from './image';
@@ -38,8 +38,14 @@ export const SCENE: ['Scene' | 'RenderSettings' | 'UnitSettings', [keyof Scene, 
 export const UNIT_SYSTEMS = ['NONE', 'METRIC', 'IMPERIAL'];
 const propsOf = <T extends object>(o: T, table: readonly (readonly [keyof T, string])[]): [string, unknown][] => table.map(([k, name]) => [name, o[k]]);
 
-/** known: where the IDs were in the file they came from (keep.ts). left: what the file does not have, for the script's output */
-export function writeBlendFile(b: Blend, known?: Known): { bytes: Uint8Array; left: string[] } {
+/** What was made of bpy.data. left: what the file does not have, for the script's output */
+export interface Written {
+  file: BlendFile;
+  known: Known;
+  left: string[];
+}
+/** known: where the IDs were in the file they came from (keep.ts) */
+export function writeBlendFile(b: Blend, known?: Known): Written {
   const w = new BlendWriter(blenderDna(), known);
   const left = new Set<string>();
   const head = (id: ID, code: string): Fields => ({ name: code + id.name, flag: id.useFakeUser ? FAKE_USER : 0, properties: writeProps(w, id.props) });
@@ -83,8 +89,10 @@ export function writeBlendFile(b: Blend, known?: Known): { bytes: Uint8Array; le
   put(b.node_groups, (g, id) => writeGroup(w, g, id));
   if (w.has(smooth) && !known?.ids.has(smooth)) w.id('NT', smoothGroup(w), w.of(smooth));
   put(b.actions, (a, id) => writeAction(w, a, id));
-  return { bytes: w.file(VERSION), left: [...left] };
+  const file = w.file(VERSION);
+  return { file, known: { ...w.now(), taken: takenIn(file.blocks) }, left: [...left] };
 }
+export const takenIn = (blocks: Block[]): Set<bigint> => new Set(blocks.map((b) => b.address));
 const slots = (w: BlendWriter, { materials }: Mesh | Curve): Fields => ({ mat: w.pointers(materials.map(w.of)), totcol: materials.length });
 
 function writeWorld(w: BlendWriter, o: World, id: Fields): Rec {

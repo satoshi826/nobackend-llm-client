@@ -9,6 +9,9 @@ import type { MakeArray, SharedArray } from './columns';
 import { doing } from './doing';
 import { at } from './math';
 import { edgeKey, type MeshData } from './mesh';
+import type { BlendPart } from './blend/index';
+import { givePictures, picturesBeside, type OpenBlend } from './operators/blend-file';
+import { filesOf } from './operators/file';
 import { runBmeshOp, runOperator } from './operators/index';
 import { triangulate } from './polyfill';
 import { Loans, type Forget, type Lending } from './loans';
@@ -80,8 +83,13 @@ export class Session {
 
   private loans: Loans | undefined;
 
-  constructor(writeMax = Infinity) {
+  /** What reads and writes .blend files, when the run names one; and the one that is open */
+  readonly blendPart: BlendPart | undefined;
+  openBlend: OpenBlend | undefined;
+
+  constructor(writeMax = Infinity, blendPart?: BlendPart) {
     this.writeMax = writeMax;
+    this.blendPart = blendPart;
   }
 
   // References -------------------------------------------------------------------------------------------------
@@ -224,6 +232,9 @@ export class Session {
         const type = str(a0, 'name');
         throw isBlenderType(type) ? unsupported(`bpy.types.${type}`, 'Nothing here is of this type.') : new BpyError('AttributeError', `module 'bpy.types' has no attribute '${type}'`);
       }
+      // The pictures beside a .blend just opened: their names, then those that were there
+      case 'pictures':
+        return a0 === undefined || a0 === null ? picturesBeside(this) : givePictures(this, filesOf(a0));
       case 'exported':
         return this.exported;
       case 'scene_summary':

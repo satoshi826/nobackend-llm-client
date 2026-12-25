@@ -1,4 +1,5 @@
 // One struct in the bytes of a block, read and written by the names of its fields, and what its pointers lead to
+import { BrokenFile } from './bytes';
 import type { Block, BlendFile } from './file';
 import { Sdna, type Field, type Struct } from './sdna';
 
@@ -9,14 +10,23 @@ export interface Fields {
 }
 export const isFields = (v: unknown): v is Fields => typeof v === 'object' && v !== null && !Array.isArray(v) && !ArrayBuffer.isView(v);
 
+/** How much is read of a file before it is taken for a broken one: a sound one has each part read a few times */
+const LEAST_READS = 2 ** 21;
+const BYTES_A_READ = 4;
+
 /** Finds blocks by what pointers to them hold. An ID's data comes before that of others: files before Blender 5 use an address again */
 export class Records {
   readonly ids: Rec[] = [];
   readonly dna: Sdna;
   private readonly idAt = new Map<bigint, Rec>();
+  /** What a struct of Blender 5.3 holds when new: for a field that the file, of another version, lacks */
+  readonly fresh: (struct: string) => Rec | undefined;
+  private left: number;
   private readonly codes = new Map<Rec, string>();
-  constructor({ blocks, sdna }: Pick<BlendFile, 'blocks' | 'sdna'>) {
+  constructor({ blocks, sdna }: Pick<BlendFile, 'blocks' | 'sdna'>, fresh: (struct: string) => Rec | undefined = () => undefined) {
     this.dna = sdna;
+    this.fresh = fresh;
+    this.left = LEAST_READS + blocks.reduce((n, b) => n + b.data.length, 0) / BYTES_A_READ;
     let own = new Map<bigint, Block>();
     for (const b of blocks) {
       if (b.code === 'DATA') {
@@ -38,6 +48,11 @@ export class Records {
   }
   id(address: bigint): Rec | undefined {
     return this.idAt.get(address);
+  }
+  /** Counts what is read: lists that lead back into themselves, or counts of things that are not there, would never end */
+  spend(n: number): void {
+    this.left -= n;
+    if (!(this.left > 0 && n >= 0)) throw new BrokenFile('its parts lead round in a circle, or say they hold more than they do');
   }
   /** An ID by its address, or what there is one of in a file by its code */
   of(code: string, address: bigint): Rec | undefined {
@@ -69,6 +84,12 @@ export class Rec {
     this.view = new DataView(data.buffer, data.byteOffset, data.byteLength);
   }
 
+  /** This struct when new, for a field the file does not have */
+  private fresh(name: string): Rec {
+    const r = this.near?.all.fresh(this.struct.name);
+    if (!r?.has(name)) this.find(name);
+    return r ?? this;
+  }
   private find(name: string): Field {
     const f = this.struct.fields.get(name);
     if (!f) throw new Error(`${this.struct.name} has no field ${name}`);
@@ -79,6 +100,7 @@ export class Rec {
   }
   /** The struct a field is, or the i-th of several */
   inner(name: string, i = 0): Rec {
+    if (this.near && !this.has(name)) return this.fresh(name).inner(name, i);
     const f = this.find(name);
     const struct = f.pointer ? undefined : this.dna.byName.get(f.type);
     if (!struct) throw new Error(`${this.struct.name}.${name} is no struct`);
@@ -93,7 +115,8 @@ export class Rec {
 
   // Reading ------------------------------------------------------------------------------------------------------
   num(name: string, i = 0): number {
-    const f = this.find(name);
+    const f = this.struct.fields.get(name);
+    if (!f) return this.fresh(name).num(name, i);
     const at = this.at + f.offset + i * f.size;
     switch (f.type) {
       case 'float':
@@ -116,15 +139,18 @@ export class Rec {
     }
   }
   nums(name: string): number[] {
-    return Array.from({ length: this.find(name).count }, (_, i) => this.num(name, i));
+    const f = this.struct.fields.get(name);
+    return f ? Array.from({ length: f.count }, (_, i) => this.num(name, i)) : this.fresh(name).nums(name);
   }
   text(name: string): string {
-    const f = this.find(name);
+    const f = this.struct.fields.get(name);
+    if (!f) return this.fresh(name).text(name);
     const bytes = this.data.subarray(this.at + f.offset, this.at + f.offset + f.count);
     const end = bytes.indexOf(0);
     return new TextDecoder().decode(end < 0 ? bytes : bytes.subarray(0, end));
   }
   pointer(name: string, i = 0): bigint {
+    if (!this.has(name)) return this.fresh(name).pointer(name, i);
     return this.view.getBigUint64(this.at + this.find(name).offset + i * 8, true);
   }
   /** The block of this ID's data at an address */
@@ -136,7 +162,9 @@ export class Rec {
     const b = this.block(address);
     const struct = b && this.dna.structs[b.struct];
     if (!b || !struct?.size) return [];
-    return Array.from({ length: b.count }, (_, i) => new Rec(this.dna, struct, b.data, i * struct.size, this.near, b.count === 1 ? address : 0n));
+    const count = Math.min(b.count, Math.floor(b.data.length / struct.size));
+    this.near?.all.spend(count);
+    return Array.from({ length: count }, (_, i) => new Rec(this.dna, struct, b.data, i * struct.size, this.near, b.count === 1 ? address : 0n));
   }
   many(name: string): Rec[] {
     return this.records(this.pointer(name));
@@ -147,7 +175,12 @@ export class Rec {
   /** What the pointers in the array a field leads to lead to */
   each(name: string): Rec[] {
     const b = this.block(this.pointer(name));
+    this.near?.all.spend((b?.data.length ?? 0) / 8);
     return b ? Array.from(new BigUint64Array(b.data.slice().buffer), (p) => this.records(p)[0]).flatMap((r) => r ?? []) : [];
+  }
+  /** See Records */
+  spend(n: number): void {
+    this.near?.all.spend(n);
   }
   /** The IDs that the pointers in the array a field leads to lead to; undefined for one that leads to none */
   ids(name: string): (Rec | undefined)[] {

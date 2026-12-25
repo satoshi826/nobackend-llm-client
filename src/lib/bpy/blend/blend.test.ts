@@ -3,12 +3,17 @@ import { loadPyodide, type PyodideAPI } from 'pyodide';
 import { beforeAll, describe, expect, test } from 'vitest';
 import { faults } from '../../../../scripts/bpy-diff/blend-check';
 import { loadParts } from '../../../../scripts/bpy-diff/run';
+import { fsOf } from '../../../../sandbox/pyodide';
+import { messageOf } from '../../parse';
 import { BPY_PATH, installBpy } from '../index';
+import { addModifier } from '../modifiers';
+import { png } from '../png';
 import { Armature, Mesh, TextCurve, type Blend, type Obj } from '../scene';
 import { readBlend, writeBlend } from './file';
 import { saveOver } from './keep';
+import { openBlend } from './index';
 import { readBlendFile } from './read';
-import { Records } from './rec';
+import { Rec, Records } from './rec';
 import { Sdna } from './sdna';
 import { blenderDna } from './tables';
 import { writeBlendFile } from './write';
@@ -40,16 +45,17 @@ bpy.context.object.data.body = "né"
 bpy.ops.object.armature_add()
 `;
 let py: PyodideAPI;
+let session: ReturnType<typeof installBpy>;
 let blend: Blend;
 let bytes: Uint8Array;
 
 beforeAll(async () => {
   py = await loadPyodide();
-  const session = installBpy(py, await loadParts());
+  session = installBpy(py, await loadParts());
   py.runPython(`import sys\nsys.path.insert(0, '${BPY_PATH}')`);
   py.runPython(SCRIPT);
   blend = session.blend;
-  bytes = writeBlendFile(blend).bytes;
+  bytes = writeBlend(writeBlendFile(blend).file);
 }, 60_000);
 
 const named = (b: Blend, name: string): Obj => {
@@ -112,7 +118,7 @@ describe('saving over a file', () => {
 
   test('changes nothing when nothing changed', () => {
     const { blend: b, known } = readBlendFile(strange());
-    expect(changed(strange(), saveOver(strange(), b, known).bytes)).toEqual([]);
+    expect(changed(strange(), writeBlend(saveOver(strange(), b, known).file))).toEqual([]);
   });
 
   test('changes only what changed, and keeps what bpy does not know in its place', () => {
@@ -121,7 +127,7 @@ describe('saving over a file', () => {
     const cube = named(b, 'Cube');
     cube.scale = [2, 2, 2];
     cube.modifiers.reverse();
-    const out = saveOver(strange(), b, known).bytes;
+    const out = writeBlend(saveOver(strange(), b, known).file);
     expect(new Set(changed(strange(), out))).toEqual(new Set(['Object', 'BevelModifierData', 'SubsurfModifierData', 'MirrorModifierData']));
     const r = new Records(readBlend(out)).ids.find((x) => x.has('modifiers') && x.list('modifiers').length === 3);
     expect(r?.list('modifiers').map((m) => m.link().text('name'))).toEqual(['Mirrored', 'Round', 'Fine']);
@@ -135,8 +141,142 @@ describe('saving over a file', () => {
     for (const c of [b.scene.collection, ...b.collections]) c.objects = c.objects.filter((o) => o !== camera);
     b.scene.camera = null;
     named(b, 'Cube').constraints[0]?.settings.set('target', null);
-    const out = saveOver(bytes, b, known).bytes;
+    const out = writeBlend(saveOver(bytes, b, known).file);
     expect(faults(out, bytes, new Set())).toEqual([]);
     expect(readBlendFile(out).blend.objects.map((o) => o.name)).not.toContain('Camera');
+  });
+});
+
+/** The file with a change to one of its records: the first that has these fields */
+function altered(fields: string[], change: (r: Rec) => void): Uint8Array {
+  const file = readBlend(bytes.slice());
+  const all = file.blocks.flatMap((b) => {
+    const struct = file.sdna.structs[b.struct];
+    return struct?.size && fields.every((f) => struct.fields.has(f)) ? [new Rec(file.sdna, struct, b.data, 0, undefined, b.address)] : [];
+  });
+  if (!all[0]) throw new Error(`nothing has ${fields.join()}`);
+  change(all[0]);
+  return writeBlend(file);
+}
+const opening = (b: Uint8Array): string => {
+  try {
+    return `opened, without ${openBlend('a.blend', b).left.join()}`;
+  } catch (e) {
+    return messageOf(e);
+  }
+};
+
+describe('a file that is broken', () => {
+  test('says what is wrong with it', () => {
+    const cannot = 'Error: Cannot read file "a.blend": ';
+    expect(opening(bytes)).toBe('opened, without ');
+    expect(opening(bytes.slice(0, 9000))).toBe(`${cannot}it ends early`);
+    expect(opening(new TextEncoder().encode('BLENDER_v279 of 32 bits'))).toMatch(`${cannot}it is not a .blend file`);
+    expect(opening(Uint8Array.of(0x28, 0xb5, 0x2f, 0xfd, 1, 2, 3))).toBe(`${cannot}it is packed, but not whole`);
+    expect(opening(altered(['totvert', 'totloop'], (r) => r.set({ totvert: 5 })))).toMatch(/ of its mesh \w+ is not one for each$/);
+    expect(opening(altered(['totvert', 'totloop'], (r) => r.set({ totvert: 2 ** 31 - 1 })))).toMatch(/say they hold more than they do$/);
+    const old = writeBlend({ ...readBlend(bytes), version: 405 });
+    expect(opening(old)).toBe(`${cannot}Blender 4.5 saved it, and only files of Blender 5.0 and later can be opened here; saved again in Blender 5, it opens`);
+  });
+
+  test('is not read round and round', () => {
+    const file = readBlend(bytes.slice());
+    const cube = new Records(file).ids.find((r) => r.has('modifiers') && r.list('modifiers').length === 3);
+    const all = cube?.list('modifiers') ?? [];
+    all.at(-1)?.link().set({ next: all[0]?.home ?? 0n });
+    expect(opening(writeBlend(file))).toMatch(/lead round in a circle/);
+  });
+
+  test('ends in an error or opens, wherever its bytes are wrong', () => {
+    let seed = 7;
+    const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+    const blocks = readBlend(bytes).blocks.filter((b) => b.data.length > 8);
+    const start = performance.now();
+    for (let i = 0; i < 150; i++) {
+      const own = bytes.slice();
+      for (let k = random(20); k >= 0; k--) {
+        const { data } = blocks[random(blocks.length)] ?? { data: bytes };
+        const place = data.byteOffset + (random(data.length - 7) & ~7);
+        new DataView(own.buffer).setBigUint64(place, i % 2 ? BigInt(random(2 ** 31)) << BigInt(random(33)) : (blocks[random(blocks.length)]?.address ?? 0n), true);
+      }
+      expect(opening(own)).toMatch(/^(opened|Error: Cannot read file "a\.blend": )/);
+    }
+    // Each takes a few hundredths of a second: one that went on for long would be over this by itself
+    expect(performance.now() - start).toBeLessThan(60_000);
+  });
+});
+
+describe('a file of another version', () => {
+  /** The file as a Blender would have saved it whose structs lack these fields */
+  const without = (gone: Record<string, string[] | 'all'>): Uint8Array => {
+    const file = readBlend(bytes);
+    const older = Sdna.of(Object.fromEntries(file.sdna.structs.slice(1).map((s) => [gone[s.name] === 'all' ? `Not${s.name}` : s.name, [...s.fields.values()].flatMap((f) => (gone[s.name]?.includes(f.name) ? [] : [`${f.type} ${f.text}`])).join(';')])));
+    const blocks = file.blocks.map((b) => {
+      const [from, to] = [file.sdna.structs[b.struct], older.structs[b.struct]];
+      if (!from?.size || !to) return b;
+      const data = new Uint8Array(to.size * b.count);
+      for (let i = 0; i < b.count; i++) new Rec(older, to, data, i * to.size).copy(new Rec(file.sdna, from, b.data, i * from.size));
+      return { ...b, data };
+    });
+    return writeBlend({ version: 500, blocks, dna: older.encode() });
+  };
+
+  test('has what a new one has where it lacks a field', () => {
+    const file = without({ Object: ['empty_drawsize'], Camera: ['lens'], ModifierData: ['system_properties'], BevelModifierData: ['segments'] });
+    const { blend: b } = readBlendFile(file);
+    expect(b.cameras[0]?.lens).toBe(50);
+    expect(named(b, 'Camera').emptyDisplaySize).toBe(1);
+    expect(named(b, 'Cube').modifiers[0]?.settings.get('segments')).toBe(1);
+    // As Blender before 5.3 keeps it
+    expect(named(b, 'Cylinder').modifiers).toEqual(named(blend, 'Cylinder').modifiers);
+  });
+
+  test('is saved over without what it has no place for, which it says', () => {
+    const file = without({ BevelModifierData: ['width'], SmoothModifierData: 'all' });
+    const { blend: b, known } = readBlendFile(file);
+    const cube = named(b, 'Cube');
+    cube.modifiers[0]?.settings.set('segments', 4);
+    addModifier(cube, 'Soft', 'SMOOTH');
+    const { file: out, left } = saveOver(file, b, known);
+    expect([out.version, left]).toEqual([500, ['SmoothModifierData, which the Blender that saved the file does not have']]);
+    expect(faults(writeBlend(out), file, new Set())).toEqual([]);
+    expect(readBlendFile(writeBlend(out)).blend.objects.find((o) => o.name === 'Cube')?.modifiers[0]?.settings.get('segments')).toBe(4);
+  });
+});
+
+describe('a script', () => {
+  const said = (code: string): string => {
+    let out = '';
+    py.setStdout({ batched: (x) => (out += `${x}\n`) });
+    py.runPython(code);
+    return out;
+  };
+
+  test('is told what bpy did not take, and keeps it through one save after another', () => {
+    const file = readBlend(bytes.slice());
+    const cube = new Records(file).ids.find((r) => r.has('modifiers') && r.list('modifiers').length === 3);
+    cube?.list('modifiers')[1]?.link().set({ type: 99 });
+    fsOf(py).mkdirTree('/tmp/b/textures');
+    fsOf(py).writeFile('/tmp/b/strange.blend', writeBlend(file));
+    expect(said('import bpy\nbpy.ops.wm.open_mainfile(filepath="/tmp/b/strange.blend")')).toBe('Warning: this bpy does not have, and so did not take from "strange.blend": the modifier Fine of Cube. Saving to a .blend keeps them in the file.\n');
+    said('bpy.data.objects["Cube"].location.x = 9\nbpy.ops.wm.save_mainfile()\nbpy.data.objects.new("More", None)\nbpy.context.collection.objects.link(bpy.data.objects["More"])\nbpy.ops.wm.save_as_mainfile(filepath="/tmp/b/again.blend")');
+    expect(said('bpy.ops.wm.open_mainfile(filepath="/tmp/b/again.blend")\nprint(bpy.data.objects["Cube"].location.x, "More" in bpy.data.objects)')).toMatch(/the modifier Fine of Cube.*\n9\.0 True\n$/);
+    expect(said('bpy.ops.wm.save_as_mainfile(filepath="/tmp/b/x.gltf")')).toBe('Warning: "x.gltf" is without what this bpy did not take from "again.blend": the modifier Fine of Cube.\n');
+  });
+
+  test('has the pictures beside the file, which stay beside it', () => {
+    fsOf(py).writeFile('/tmp/b/textures/wood.png', png(1, 1, 4, Uint8Array.of(255, 0, 0, 255)));
+    said(`import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.data.images.load("/tmp/b/textures/wood.png").use_fake_user = True
+bpy.ops.wm.save_as_mainfile(filepath="/tmp/b/wood.blend", compress=False)`);
+    const file = readBlend(fsOf(py).readFile('/tmp/b/wood.blend'));
+    const image = new Records(file).ids.find((r) => r.has('packedfiles'));
+    image?.set({ name: '//textures/wood.png' }).inner('packedfiles').set({ first: 0n, last: 0n });
+    fsOf(py).writeFile('/tmp/b/wood.blend', writeBlend(file));
+    expect(said(`bpy.ops.wm.open_mainfile(filepath="/tmp/b/wood.blend")\nprint(list(bpy.data.images["wood.png"].pixels[:4]))\nbpy.ops.wm.save_mainfile(compress=False)`)).toBe('[1.0, 0.0, 0.0, 1.0]\n');
+    const holds = () => new Records(readBlend(fsOf(py).readFile('/tmp/b/wood.blend'))).ids.find((r) => r.has('packedfiles'))?.list('packedfiles').length;
+    expect(holds()).toBe(0);
+    expect(said('import os\nos.remove("/tmp/b/textures/wood.png")\nbpy.ops.wm.open_mainfile(filepath="/tmp/b/wood.blend")')).toMatch(/the picture of the image wood\.png \(\/\/textures\/wood\.png\)/);
   });
 });

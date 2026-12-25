@@ -1,10 +1,13 @@
 // The Decimate modifier: fewer triangles for the same shape. Edges are collapsed one after another, the one that moves
-// the surface least first (the squared distance to the planes of the faces that were there: Garland and Heckbert, 1997)
+// the surface least first (the squared distance to the planes of the faces that were there: Garland and Heckbert, 1997).
+// With a vertex group, an edge goes later the less its ends belong to it, and one with an end outside it never
 import { UvLayer } from './columns';
+import { groupNamed, influence } from './influence';
 import { add, at, cross, dot, length, scale, sub, type Vec3 } from './math';
-import { MeshData } from './mesh';
-import type { Settings } from './modifiers';
+import { MeshData, type VertexGroup } from './mesh';
+import type { EvalContext, Settings } from './modifiers';
 import { triangulate } from './polyfill';
+import type { Obj } from './scene';
 
 interface Triangle {
   verts: [number, number, number];
@@ -25,7 +28,13 @@ interface Collapse {
   age: number;
 }
 
-export function decimate(me: MeshData, s: Settings): MeshData {
+/** How much each vertex is in the group whose vertices go first, and how much that counts */
+interface Wanted {
+  w: number[];
+  factor: number;
+}
+
+export function decimate(me: MeshData, s: Settings, _ctx: EvalContext, _o: Obj, groups: VertexGroup[]): MeshData {
   const triangles: Triangle[] = [];
   for (let f = 0; f < me.faceCount; f++) {
     const corners = triangulate(me, f);
@@ -37,7 +46,9 @@ export function decimate(me: MeshData, s: Settings): MeshData {
   const ratio = s.num('ratio');
   if (ratio >= 1) return me;
   const co = Array.from({ length: me.vertCount }, (_, v) => me.vert(v));
-  const left = collapsed(co, triangles, Math.floor(triangles.length * ratio), me);
+  const factor = s.num('vertex_group_factor');
+  const share = influence(groups, s);
+  const left = collapsed(co, triangles, Math.floor(triangles.length * ratio), me, factor && groupNamed(groups, s) ? { w: co.map((_, v) => share(v)), factor } : undefined);
   const faces = s.bool('use_collapse_triangulate') ? left.map((t) => ({ verts: [...t.verts], uv: t.uv, face: t.face })) : joined(left);
 
   const out = new MeshData();
@@ -55,7 +66,7 @@ export function decimate(me: MeshData, s: Settings): MeshData {
 }
 
 /** The triangles left when there are no more than wanted; moves the vertices that stay */
-function collapsed(co: Vec3[], triangles: Triangle[], want: number, me: MeshData): Triangle[] {
+function collapsed(co: Vec3[], triangles: Triangle[], want: number, me: MeshData, wanted?: Wanted): Triangle[] {
   const around = co.map((): Set<Triangle> => new Set());
   for (const t of triangles) for (const v of t.verts) around[v]?.add(t);
   const of = (v: number): Set<Triangle> => around[v] ?? new Set();
@@ -72,6 +83,8 @@ function collapsed(co: Vec3[], triangles: Triangle[], want: number, me: MeshData
     let k = 0;
     if (q) for (let i = 0; i < 4; i++) for (let j = i; j < 4; j++) q[k] = (q[k++] ?? 0) + weight * at(r, i) * at(r, j);
   };
+  // The mean size of the faces at each vertex, which their planes count by
+  const sizes = !wanted ? [] : co.map((_, v) => [...of(v)].reduce((sum, t) => sum + length(normal(t.verts)), 0) / (of(v).size || 1));
   const sides = new Map<string, Triangle[]>();
   for (const t of triangles) {
     const n = normal(t.verts);
@@ -98,6 +111,8 @@ function collapsed(co: Vec3[], triangles: Triangle[], want: number, me: MeshData
   const ages = co.map(() => 0);
   const heap = new Heap();
   const offer = (a: number, b: number): void => {
+    const [wa, wb] = wanted ? [at(wanted.w, a), at(wanted.w, b)] : [1, 1];
+    if (wa <= 0 || wb <= 0) return;
     const q = new Float64Array(10);
     for (const v of [a, b]) for (let i = 0; i < 10; i++) q[i] = (q[i] ?? 0) + (quadrics[v]?.[i] ?? 0);
     const [from, to] = [p(a), p(b)];
@@ -107,7 +122,14 @@ function collapsed(co: Vec3[], triangles: Triangle[], want: number, me: MeshData
     const places = near ? [near] : [scale(add(from, to), 0.5), from, to];
     const found = places.map((x) => ({ x, cost: costAt(q, x) })).reduce((x, y) => (y.cost < x.cost - 1e-15 ? y : x));
     // Of edges that cost nothing (on a plane), the short ones go first
-    heap.push({ cost: Math.max(0, found.cost) + 1e-9 * dot(sub(to, from), sub(to, from)) ** 2, a, b, to: found.x, age: at(ages, a) + at(ages, b) });
+    let [cost, long] = [Math.max(0, found.cost), dot(sub(to, from), sub(to, from))];
+    if (wanted) {
+      // As if every face counted alike, which is what Blender's factor is for
+      cost /= (at(sizes, a) + at(sizes, b)) / 2 || 1;
+      if (cost > 1e-12) cost += wanted.factor * (2 - wa - wb) * Math.sqrt(long);
+      else long /= (1 + wanted.factor * (wa + wb)) ** 2;
+    }
+    heap.push({ cost: cost + 1e-9 * long ** 2, a, b, to: found.x, age: at(ages, a) + at(ages, b) });
   };
   for (const key of sides.keys()) {
     const [a = 0, b = 0] = key.split(' ').map(Number);
@@ -130,7 +152,12 @@ function collapsed(co: Vec3[], triangles: Triangle[], want: number, me: MeshData
     }));
     if (turned) continue;
 
-    slideCorners(gone, of(a), of(b), a, b, share(p(a), p(b), to));
+    const along = share(p(a), p(b), to);
+    slideCorners(gone, of(a), of(b), a, b, along);
+    if (wanted) {
+      wanted.w[a] = at(wanted.w, a) * (1 - along) + at(wanted.w, b) * along;
+      sizes[a] = (at(sizes, a) + at(sizes, b)) / 2;
+    }
     for (const t of gone) for (const v of t.verts) around[v]?.delete(t);
     for (const t of of(b)) {
       t.verts = [t.verts[0] === b ? a : t.verts[0], t.verts[1] === b ? a : t.verts[1], t.verts[2] === b ? a : t.verts[2]];

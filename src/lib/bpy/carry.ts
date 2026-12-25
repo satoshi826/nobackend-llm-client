@@ -68,7 +68,7 @@ export function carriedLayers(me: MeshData): UvLayer[] {
 }
 
 /** A mixed number as an attribute of a type keeps it */
-const kept = (type: Attribute['type'], x: number): number => (type === 'BOOLEAN' ? Number(x > 0.5) : type.startsWith('INT') ? Math.round(x) : f32(x));
+export const kept = (type: Attribute['type'], x: number): number => (type === 'BOOLEAN' ? Number(x > 0.5) : type.startsWith('INT') ? Math.round(x) : f32(x));
 
 /** Makes what was carried again from its layers, which go; a vertex takes the mean of its corners, or what loose says where it has none */
 export function restoreCarried(out: MeshData, { colors, groups, shapes, attributes }: Carried, loose: (v: number, layer: string) => number[] = none): void {
@@ -100,6 +100,13 @@ export function restoreCarried(out: MeshData, { colors, groups, shapes, attribut
   out.uvLayers = out.uvLayers.filter((l) => !isCarried(l.name));
 }
 
+/** The vertices on no face */
+export function faceless(me: MeshData): number[] {
+  const on = new Uint8Array(me.vertCount);
+  for (const v of me.loopVert) on[v] = 1;
+  return Array.from(on.keys()).filter((v) => !on[v]);
+}
+
 /**
  * The mesh with what it carries as layers beside its UV maps, so whatever makes a mesh from it takes them along as it
  * takes UVs, and what puts them back on that mesh
@@ -108,6 +115,8 @@ export function carry(me: MeshData): { me: MeshData; restore: (out: MeshData) =>
   const { colors, groups, shapes, activeColor, renderColor, activeGroup } = me;
   const attributes = carriedAttributes(me);
   if (!colors.length && !groups.length && !shapes.length && !me.attributes.length) return { me, restore: (out) => out };
+  const alone = groups.length ? faceless(me) : [];
+  const weighted = new Set(groups.filter((g) => alone.some((v) => at(g.w, v) > 0)).map((g) => g.id));
   const carried = me.copy();
   carried.colors = [];
   carried.groups = [];
@@ -118,6 +127,7 @@ export function carry(me: MeshData): { me: MeshData; restore: (out: MeshData) =>
     me: carried,
     restore(out) {
       restoreCarried(out, { colors, groups, shapes, attributes });
+      if (weighted.size && faceless(out).length) for (const g of out.groups) if (weighted.has(g.id)) g.partial = true;
       return Object.assign(out, { activeColor, renderColor, activeGroup });
     }
   };

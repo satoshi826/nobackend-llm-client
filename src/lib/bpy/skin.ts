@@ -1,7 +1,8 @@
 // The Armature modifier: each vertex moves with the bones whose names its vertex groups have, as much with each as it
-// belongs to its group
+// belongs to its group, and all of it as much as the modifier's own group says
 import { restMatrix, type Bone } from './bones';
-import { at, invert, mul, transformPoint, type Vec3 } from './math';
+import { influence } from './influence';
+import { add, at, invert, mul, scale, sub, transformPoint, type Vec3 } from './math';
 import type { MeshData, VertexGroup } from './mesh';
 import type { EvalContext, Settings } from './modifiers';
 import { Armature, Obj } from './scene';
@@ -19,6 +20,7 @@ export function deform(me: MeshData, s: Settings, _ctx: EvalContext, o: Obj): Me
   const into = mul(invert(by.matrixWorld), o.matrixWorld);
   const back = invert(into);
   const moves = atOnce(() => skinBones(me, armature).map(({ bone, group }) => ({ w: group.w, m: mul(mul(back, mul(posedAt(by, armature, bone), invert(restMatrix(bone)))), into) })));
+  const share = influence(me.groups, s);
   for (let v = 0; v < me.vertCount; v++) {
     const here = moves.filter(({ w }) => at(w, v) > 0);
     const total = here.reduce((n, { w }) => n + at(w, v), 0);
@@ -26,7 +28,8 @@ export function deform(me: MeshData, s: Settings, _ctx: EvalContext, o: Obj): Me
     const p = me.vert(v);
     const to: Vec3 = [0, 0, 0];
     for (const { w, m } of here) transformPoint(m, p).forEach((x, i) => (to[i] = at(to, i) + (x * at(w, v)) / total));
-    me.setVert(v, to);
+    const w = share(v);
+    me.setVert(v, w === 1 ? to : add(p, scale(sub(to, p), w)));
   }
   return me;
 }

@@ -1,7 +1,8 @@
 // Merging vertices as Blender's weld does (the Mirror and Array modifiers' merge, the Weld modifier): each vertex
 // mapped to one it merges into (a lower index, mapped to itself) is removed, the rest keep their order; edges that
-// collapse or repeat an earlier one go, faces lose corners that repeat the one before, and a face with fewer than
-// three corners left, or with the same vertices as an earlier face, goes
+// collapse or repeat an earlier one go, corners of a face that come together become one with the mean of their UVs, and a
+// face with fewer than three corners left, or with the same vertices as an earlier face, goes
+import { groupOf } from './carry';
 import { UvLayer } from './columns';
 import { at, UP, type Vec3 } from './math';
 import { edgeKey, MeshData } from './mesh';
@@ -56,26 +57,35 @@ export function weld(me: MeshData, map: number[]): MeshData {
   out.renderUv = me.renderUv;
   const faces = new Set<string>();
   const own = me.hasCustomNormals ? me.cornerNormals() : undefined;
+  // A vertex that others merge into keeps its weights
+  const weights = me.uvLayers.map((l) => groupOf(l.name) !== undefined);
+  const cornerOf = new Int32Array(weights.includes(true) ? me.vertCount : 0).fill(-1);
+  if (cornerOf.length) me.loopVert.forEach((v, l) => (cornerOf[v] = l));
+  const corner = (l: number) => {
+    const kept = at(cornerOf, root(at(me.loopVert, l)));
+    return kept < 0 ? l : kept;
+  };
   const normals: Vec3[] = [];
   for (let f = 0; f < me.faceCount; f++) {
     const s = at(me.loopStart, f);
     const n = at(me.loopTotal, f);
-    const corners: number[] = [];
+    // The corners that become one, by where they end up
+    const corners: { v: number; from: number[] }[] = [];
     for (let i = 0; i < n; i++) {
       const v = idx(at(me.loopVert, s + i));
-      const prev = corners.length ? at(me.loopVert, at(corners, corners.length - 1)) : -1;
-      if (corners.length && idx(prev) === v) continue;
-      corners.push(s + i);
+      const last = corners.at(-1);
+      if (last?.v === v) last.from.push(s + i);
+      else corners.push({ v, from: [s + i] });
     }
-    while (corners.length > 1 && idx(at(me.loopVert, at(corners, 0))) === idx(at(me.loopVert, at(corners, corners.length - 1)))) corners.pop();
+    while (corners.length > 1 && corners[0]?.v === corners.at(-1)?.v) corners[0]?.from.push(...(corners.pop()?.from ?? []));
     if (corners.length < 3) continue;
-    const vs = corners.map((l) => idx(at(me.loopVert, l)));
+    const vs = corners.map((c) => c.v);
     const k = [...vs].sort((x, y) => x - y).join(',');
     if (faces.has(k)) continue;
     faces.add(k);
     out.addFace(vs, me.sharpFace[f], me.materialIndex[f]);
-    me.uvLayers.forEach((l, i) => out.uvLayers[i]?.add(...corners.flatMap((c) => [at(l.uv, c * 2), at(l.uv, c * 2 + 1)])));
-    if (own) normals.push(...corners.map((c) => own[c] ?? UP));
+    me.uvLayers.forEach((l, i) => out.uvLayers[i]?.add(...corners.flatMap(({ from }) => [0, 1].map((axis) => from.reduce((sum, c) => sum + at(l.uv, (weights[i] ? corner(c) : c) * 2 + axis), 0) / from.length))));
+    if (own) normals.push(...corners.map(({ from: [c = 0] }) => own[c] ?? UP));
   }
   if (own) out.setNormals(normals);
   return out;

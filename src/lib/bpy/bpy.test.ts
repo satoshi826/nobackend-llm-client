@@ -663,6 +663,51 @@ except NotImplementedError as e:
     expect(r).toEqual([[960, true, 4.1], [480, true, 4.1], [96, true, 3.9], expect.stringMatching(/decimate_type.*COLLAPSE with ratio/)]);
   });
 
+  test('a vertex group says how much a modifier moves each vertex, and a name no group has leaves it whole', () => {
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_plane_add()
+o = bpy.context.object
+o.vertex_groups.new(name="G").add([1], 0.25, "REPLACE")
+o.vertex_groups["G"].add([2], 1, "REPLACE")
+result = []
+for kind, settings in (("DISPLACE", {"strength": 2}), ("SOLIDIFY", {"thickness": 1, "offset": 1, "thickness_vertex_group": 0.5})):
+    for group, invert in (("G", False), ("G", True), ("None", True)):
+        m = o.modifiers.new("M", kind)
+        for k, v in {**settings, "vertex_group": group, "invert_vertex_group": invert}.items():
+            setattr(m, k, v)
+        me = o.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+        result.append([round(v.co.z, 3) for v in me.vertices][:4])
+        o.modifiers.remove(m)`);
+    expect(r).toEqual([[0, 0.25, 1, 0], [1, 0.75, 0, 1], [1, 1, 1, 1], [0.5, 0.625, 1, 0.5], [1, 0.875, 0.5, 1], [1, 1, 1, 1]]);
+  });
+
+  test('a vertex group says which vertices weld, which edges bevel and which part a Decimate leaves alone', () => {
+    const r = run(`import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+def made(kind, weights, **settings):
+    o = bpy.context.object
+    o.vertex_groups.clear()
+    g = o.vertex_groups.new(name="G")
+    for i, w in weights.items():
+        g.add([i], w, "REPLACE")
+    o.modifiers.clear()
+    m = o.modifiers.new("M", kind)
+    for k, v in {"vertex_group": "G", **settings}.items():
+        setattr(m, k, v)
+    return o.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+bpy.ops.mesh.primitive_plane_add()
+me = made("WELD", {0: 1, 1: 0.5}, merge_threshold=2.5)
+result = [[(v.co[:], [g.weight for g in v.groups]) for v in me.vertices]]
+bpy.ops.mesh.primitive_cube_add()
+result += [len(made("BEVEL", {0: 1, 1: w}, limit_method="VGROUP").polygons) for w in (0.5, 0.49)]
+bpy.ops.mesh.primitive_grid_add(x_subdivisions=8, y_subdivisions=8)
+left = {v.index: 1 for v in bpy.context.object.data.vertices if v.co.x < 0}
+me = made("DECIMATE", left, ratio=0.6)
+result.append(sum(v.co.x >= 0 for v in me.vertices))`);
+    expect(r).toEqual([[[[0, -1, 0], [0.75]], [[-1, 1, 0], []], [[1, 1, 0], []]], 7, 6, 45]);
+  });
+
   test('shade_auto_smooth leaves a modifier that marks the edges, last on the stack, saved with the file and changed by the next call', () => {
     const r = run(`import bpy
 bpy.ops.wm.read_factory_settings(use_empty=True)

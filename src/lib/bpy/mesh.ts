@@ -19,7 +19,7 @@ export const edgeKey = (a: number, b: number): number => (a < b ? a * 0x4000000 
 /** The two vertices of an edge key, the lower first */
 export const edgeEnds = (k: number): [number, number] => [Math.floor(k / 0x4000000), k % 0x4000000];
 
-/** How much each vertex belongs to a group, which moves it with the bone of its name */
+/** How much each vertex belongs to a group: the bone of its name moves it, and a modifier that names it acts on it, as much */
 export interface VertexGroup {
   /** Its own in the mesh for good: what refers to it goes on doing so when it is renamed or another is removed */
   id: number;
@@ -27,6 +27,8 @@ export interface VertexGroup {
   name?: string;
   /** From 0 to 1 per vertex, or -1 for one that is not in it */
   w: number[];
+  /** A modifier left vertices on no face, whose weights are not kept, so nothing may go by them */
+  partial?: true;
 }
 
 export interface SkinVertex {

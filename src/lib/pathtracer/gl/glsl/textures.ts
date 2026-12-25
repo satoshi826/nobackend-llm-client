@@ -41,7 +41,7 @@ vec4 pixelAt(uint map, int x, int y, bool numbers) {
 vec4 sampleTexture(uint map, vec2 uv, bool numbers) {
   uint rb = (tableWord(${HEADER.textures}u) + map * ${TEXTURE_WORDS}u) >> 2u;
   uvec4 record = ${vec4u('rb', TEXTURE.width)};
-  ivec2 size = ivec2(record.xy);
+  ivec2 size = max(ivec2(record.xy) >> uShrink, ivec2(1));
   vec2 placed = uv;
   if (${has(FEATURE_UV_TRANSFORM)}) {
     vec4 m = ${vec4f('rb', TEXTURE.transform)};

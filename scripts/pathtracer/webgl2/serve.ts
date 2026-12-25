@@ -24,6 +24,8 @@ export function settings(showcase?: string): InlineConfig {
         { find: '@showcase', replacement: showcase ?? join(import.meta.dirname, 'no-showcase') }
       ]
     },
+    // (three.js is read as the files it is: bundling it apart when a scene first asks for an addon fails that load)
+    optimizeDeps: { noDiscovery: true, include: [] },
     worker: { format: 'es' }
   };
 }

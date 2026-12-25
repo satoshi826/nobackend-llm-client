@@ -103,6 +103,8 @@ uniform usampler2D uAttributes;
 uniform usampler2D uTables;
 // The textures' pixels, a layer each
 uniform sampler2DArray uPixels;
+// How many times the sides of the textures' pixels were halved for this device (gl/scene.ts): a texture's record has its size before
+uniform int uShrink;
 
 ivec2 texelAt(uint texel) { return ivec2(int(texel & ${DATA_WIDTH - 1}u), int(texel >> ${Math.log2(DATA_WIDTH)}u)); }
 #define W(from, texel) texelFetch(from, texelAt(texel), 0)

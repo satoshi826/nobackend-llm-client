@@ -8,7 +8,7 @@
 // the device is then made again from the prepared scene, and the picture starts over.
 import type { PlacedScene, PreparedScene } from '../prepare.ts';
 import { cameraBasis, type Camera } from '../scene.ts';
-import { uploadScene, type GlScene } from './scene.ts';
+import { shrinkFor, TooLarge, uploadScene, type GlScene } from './scene.ts';
 import { guides } from './glsl/guides.ts';
 import { path, segment } from './glsl/index.ts';
 import { MAX_BOUNCES } from './glsl/path.ts';
@@ -117,6 +117,16 @@ const FIRST_DRAWS = 2;
 /** With paths a segment at a time: the rays through each pixel that find its first surface, one more with each time samples are added */
 const FOUND = 16;
 
+/**
+ * The bytes a scene and its picture may take on this device: an eighth of its memory as far as the browser tells it
+ * (Chrome does, in steps and up to a most), or of 4 GB where it tells nothing. A page that takes more than the device
+ * gives is ended by the browser, with all the person has in it.
+ */
+export function deviceBytes(): number {
+  const told: unknown = typeof navigator === 'undefined' ? undefined : Reflect.get(navigator, 'deviceMemory');
+  return ((typeof told === 'number' && told > 0 ? told : 4) * 2 ** 30) / 8;
+}
+
 const nothing = (): Held => ({ programs: new Map(), sums: undefined, paths: undefined, probe: undefined, filtered: undefined, guides: undefined, history: undefined, width: 0, height: 0, scene: undefined });
 
 const given = <T>(value: T | null, what: string): T => {
@@ -158,6 +168,13 @@ export class GlRenderer {
   private carried: { width: number; height: number; camera: Camera; at: number; shown: boolean } | undefined;
   /** With whole paths: pixels in blocks of 2^block a side take the same path (0: each its own), only to measure what a device loses when neighbours go different ways */
   block = 0;
+  /**
+   * The bytes the scene and the targets may take on the device. A scene that takes more has its textures' pixels made
+   * fewer, and one that still takes more is refused (TooLarge), as is a picture too large for what is left.
+   */
+  memory = deviceBytes();
+  /** The size of the largest picture to come: the targets are made for it (room) */
+  private largest = { width: 0, height: 0 };
   /** How often the context was lost */
   losses = 0;
   private gone = false;
@@ -211,9 +228,27 @@ export class GlRenderer {
     return this.whole ? this.taken : this.found;
   }
 
+  /** The bytes the targets for pictures up to a size take: the sums, the paths, the filter's, the guides and the picture carried, two of each */
+  private targetBytes(width: number, height: number): number {
+    return width * height * (2 * 3 * 16 + (this.whole ? 0 : 2 * 6 * 16) + 2 * 8 + 2 * (8 + 16) + 2 * 2 * 8);
+  }
+
   /** The bytes the scene and the targets hold on the device */
   get bytes(): number {
-    return (this.held.scene?.on.bytes ?? 0) + this.held.width * this.held.height * (2 * 3 * 16 + (this.held.paths ? 2 * 6 * 16 : 0) + 2 * 8 + 2 * (8 + 16) + 2 * 2 * 8);
+    return (this.held.scene?.on.bytes ?? 0) + this.targetBytes(this.held.width, this.held.height);
+  }
+
+  /** The textures of the scene on the device have their sides halved so many times, for its memory */
+  get shrunk(): number {
+    return this.held.scene?.on.shrink ?? 0;
+  }
+
+  /**
+   * Pictures up to this size are to come: a picture that moves is carried at its own size, which is larger than the
+   * frames begun for it
+   */
+  room(width: number, height: number): void {
+    this.largest = { width, height };
   }
 
   private program(name: string, fragment: () => string): Program {
@@ -329,7 +364,7 @@ export class GlRenderer {
     };
     held.history = [carried(), carried()];
     [held.width, held.height] = [w, h];
-    if (gl.getError() === gl.OUT_OF_MEMORY) throw new Error('Too large for this device: it has no memory left for a picture of this size');
+    if (gl.getError() === gl.OUT_OF_MEMORY) throw new TooLarge('Too large for this device: it has no memory left for a picture of this size');
     return held.sums;
   }
 
@@ -372,12 +407,17 @@ export class GlRenderer {
     if (this.carried) this.carried.shown = false;
     if (this.lost) return;
     const { gl, held } = this;
-    if (held.scene?.of !== scene) {
+    const [width, height] = [Math.max(options.width, this.largest.width, held.width), Math.max(options.height, this.largest.height, held.height)];
+    const free = this.memory - this.targetBytes(width, height);
+    if (free <= 0) throw new TooLarge(`Too large for this device: a picture of ${width} × ${height} takes ${Math.ceil(this.targetBytes(width, height) / 2 ** 20)} MB, and ${Math.floor(this.memory / 2 ** 20)} MB are taken as what it has`);
+    // (a scene that is on the device with smaller textures than it needs now stays as it is)
+    const shrink = shrinkFor(scene, free);
+    if (held.scene?.of !== scene || held.scene.on.shrink < shrink) {
       held.scene?.on.destroy();
       held.scene = undefined;
-      held.scene = { of: scene, on: uploadScene(gl, scene) };
+      held.scene = { of: scene, on: uploadScene(gl, scene, shrink) };
     }
-    const sums = this.targets(Math.max(options.width, this.carried?.width ?? 0), Math.max(options.height, this.carried?.height ?? 0));
+    const sums = this.targets(width, height);
     gl.bindFramebuffer(gl.FRAMEBUFFER, sums[this.current]?.frame ?? null);
     gl.viewport(0, 0, options.width, options.height);
     gl.clearColor(0, 0, 0, 0);
@@ -457,6 +497,7 @@ export class GlRenderer {
     gl.uniform1i(uniform('uAttributes'), this.bind(2, on.attributes));
     gl.uniform1i(uniform('uTables'), this.bind(3, on.tables));
     gl.uniform1i(uniform('uPixels'), this.bind(4, on.pixels, gl.TEXTURE_2D_ARRAY));
+    gl.uniform1i(uniform('uShrink'), on.shrink);
     const basis = cameraBasis(camera, options.width, options.height);
     gl.uniform3f(uniform('params.camPos'), ...basis.position);
     gl.uniform3f(uniform('params.camForward'), ...basis.forward);

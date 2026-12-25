@@ -42,6 +42,12 @@ samples (as the checks do, for the same bits as the other renderers). A draw tha
 and what the other is timed against: the GPUs measured run neighbouring pixels in step, so there every pixel waits for
 the longest path near it.
 
+The scene and the picture's targets take no more than an eighth of the device's memory, as far as the browser tells it
+(`GlRenderer.memory`, the page's `?memory=` in MB): a scene that takes more has its textures' sides halved until it
+fits, and one that still does not fit, or a picture too large for the rest, is refused with `TooLarge` before anything
+is sent to the device. The page then draws the scene with three.js's own renderer and says why. The page's size
+"device" is the size the picture is shown at on the screen, with at most 640 × 360 pixels where a finger points.
+
 | Path | What it is |
 |---|---|
 | `webgl2/serve.ts` | Serves `webgl2/index.html` on this machine, the page that tries it by hand: a scene turned by dragging, WebGL2 beside WebGPU with the same view, and a table of what each takes. `--showcase=folder` offers the showcase scenes beside the test scenes. |

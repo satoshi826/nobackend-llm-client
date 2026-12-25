@@ -16,6 +16,15 @@ export interface GlLive {
   state(): { step: number; each: number };
 }
 
+/**
+ * The size of the picture for a canvas shown so many CSS pixels wide and high, on a screen with `ratio` pixels to a
+ * CSS pixel: the screen's own pixels, or fewer in the same shape where those are more than `most`
+ */
+export function pictureSize(width: number, height: number, ratio: number, most: number): { width: number; height: number } {
+  const scale = Math.min(ratio, Math.sqrt(most / (width * height)));
+  return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
+}
+
 /** The time a frame may take, in ms: 30 frames a second */
 export const FRAME_MS = 33;
 /** The pixels of the picture, each way, that one pixel of a frame that moves stands for: from the first to the last, as the scene is heavier */
@@ -29,6 +38,7 @@ const MOST = 16;
  */
 export function live(renderer: GlRenderer, picture: Picture, look: GlLook, moving: { target: number; steps: number[]; bands?: number } = { target: FRAME_MS, steps: MOVING_STEPS }): GlLive {
   const { width, height } = picture;
+  renderer.room(width, height);
   const options = { width, height, maxBounces: picture.bounces, rrStart: RR_START, seed: SEED, frame: 0 };
   let of: { scene: PreparedScene; camera: string } | undefined;
   // The frames seen otherwise than the one before, so far (each has random numbers of its own), and those since
@@ -56,6 +66,8 @@ export function live(renderer: GlRenderer, picture: Picture, look: GlLook, movin
         renderer.show(look);
         await renderer.done();
         const took = performance.now() - began;
+        // (the first frame's time is the shaders' building)
+        if (moves === 1) return 0;
         // Larger pixels where one sample takes longer than a frame may, smaller ones where those would be in time
         const finer = moving.steps[at - 1];
         if (each.moving === 1 && took > 1.15 * moving.target && at + 1 < moving.steps.length) at++;

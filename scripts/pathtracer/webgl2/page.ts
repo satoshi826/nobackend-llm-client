@@ -4,9 +4,9 @@
 import * as THREE from 'three';
 import { renderCpu } from '../../../src/lib/pathtracer/cpu/render.ts';
 import { extractCamera, extractScene } from '../../../src/lib/pathtracer/extract.ts';
-import { live as liveGl, type GlLive } from '../../../src/lib/pathtracer/gl/live.ts';
+import { live as liveGl, pictureSize, type GlLive } from '../../../src/lib/pathtracer/gl/live.ts';
 import { GlRenderer, type GlLook } from '../../../src/lib/pathtracer/gl/renderer.ts';
-import { missing } from '../../../src/lib/pathtracer/gl/scene.ts';
+import { missing, TooLarge } from '../../../src/lib/pathtracer/gl/scene.ts';
 import { FEATURE_AIMS, FEATURE_CAUSTICS, FEATURE_CAUSTIC_LAMPS, FEATURE_DISPERSION, placeScene, prepareScene, sceneParts, type PlacedScene, type PreparedScene, type SceneParts } from '../../../src/lib/pathtracer/prepare.ts';
 import type { Camera, Scene } from '../../../src/lib/pathtracer/scene.ts';
 import { TRIANGLE_WORDS } from '../../../src/lib/pathtracer/layout.ts';
@@ -73,6 +73,8 @@ interface Made {
   prepared: PreparedScene;
   camera: Camera;
   look: GlLook;
+  /** A showcase scene as three.js draws it: what is shown where the device cannot hold the scene */
+  three?: THREE.Scene;
 }
 /**
  * A test scene by its name, or one made of one: lamps_sized, the lamps of lamps_lit as balls; emission_colored, the
@@ -154,7 +156,7 @@ async function load(name: string, lens = ''): Promise<Made> {
   const far = sharp ?? 3;
   camera.target = [camera.position[0] + towards.x * far, camera.position[1] + towards.y * far, camera.position[2] + towards.z * far];
   const parts = sceneParts(taken);
-  const one = { scene: taken, parts, prepared: prepareScene(taken, parts), camera, look: { exposure: (built.exposure ?? 1) * (numberOf(through.userData.light) ?? 1), neutral: true } };
+  const one = { scene: taken, parts, prepared: prepareScene(taken, parts), camera, look: { exposure: (built.exposure ?? 1) * (numberOf(through.userData.light) ?? 1), neutral: true }, three: scene };
   made.set(name, one);
   return one;
 }
@@ -178,6 +180,8 @@ function drawnByGl(name: string, width: number, height: number, bands = 1, id = 
   gl = renderer;
   const asked = new URLSearchParams(location.search);
   renderer.block = Number(asked.get('block') ?? 0);
+  // (?memory=: the megabytes taken as what the device has for the scene and the picture)
+  if (asked.has('memory')) renderer.memory = Number(asked.get('memory')) * 2 ** 20;
   if (renderer.block > 0 || asked.has('whole')) renderer.whole = true;
   const built = renderer.build(prepared, first);
   const live = liveGl(renderer, { width, height, samples: 1, bounces: BOUNCES }, look, { target: 33, steps: [2, 3, 4], bands });
@@ -192,8 +196,47 @@ function drawnByGl(name: string, width: number, height: number, bands = 1, id = 
       return pixelsOf(canvas);
     },
     note: () =>
-      `renders to float targets; shaders built in ${built.toFixed(0)} ms (the device may go on in the first frame); ${(renderer.bytes / 2 ** 20).toFixed(0)} MB on the device; moving at 1/${live.state().step} size, ${live.state().each} samples a frame; context lost ${renderer.losses} times${lacks ? `; drawn without ${[lacks & (FEATURE_CAUSTICS | FEATURE_CAUSTIC_LAMPS | FEATURE_AIMS) ? "the lights' own paths (what glass and mirrors throw)" : '', lacks & FEATURE_DISPERSION ? 'the colours glass bends apart' : ''].filter(Boolean).join(' and ')}` : ''}`,
+      `renders to float targets; shaders built in ${built.toFixed(0)} ms (the device may go on in the first frame); ${(renderer.bytes / 2 ** 20).toFixed(0)} MB on the device of ${(renderer.memory / 2 ** 20).toFixed(0)} MB${renderer.shrunk > 0 ? `, textures at 1/${2 ** renderer.shrunk} size` : ''}; moving at 1/${live.state().step} size, ${live.state().each} samples a frame; context lost ${renderer.losses} times${lacks ? `; drawn without ${[lacks & (FEATURE_CAUSTICS | FEATURE_CAUSTIC_LAMPS | FEATURE_AIMS) ? "the lights' own paths (what glass and mirrors throw)" : '', lacks & FEATURE_DISPERSION ? 'the colours glass bends apart' : ''].filter(Boolean).join(' and ')}` : ''}`,
     close: () => renderer.close()
+  };
+}
+
+/**
+ * A scene the device cannot hold (TooLarge), drawn by three.js's own renderer in the other's place, with the reason.
+ * A test scene has no three.js scene: only the reason is shown.
+ */
+function orThree(name: string, drawn: Drawn, width: number, height: number, id: string): Drawn {
+  let three: { renderer: THREE.WebGLRenderer; camera: THREE.PerspectiveCamera; canvas: HTMLCanvasElement } | undefined;
+  let why = '';
+  return {
+    async frame(camera) {
+      if (!why) {
+        try {
+          return await drawn.frame(camera);
+        } catch (error) {
+          if (!(error instanceof TooLarge)) throw error;
+          why = error.message;
+          drawn.close();
+          const canvas = canvasOf(width, height, id);
+          three = { renderer: new THREE.WebGLRenderer({ canvas, antialias: true }), camera: new THREE.PerspectiveCamera(camera.fovY, width / height, 0.01, 1000), canvas };
+          three.renderer.setSize(width, height, false);
+        }
+      }
+      const scene = sceneOf(name).three;
+      if (three && scene) {
+        three.camera.position.set(...camera.position);
+        three.camera.up.set(...camera.up);
+        three.camera.lookAt(...camera.target);
+        three.renderer.render(scene, three.camera);
+      }
+      return 0;
+    },
+    shown: () => (three ? pixelsOf(three.canvas) : drawn.shown()),
+    note: () => (why ? `${why}: drawn by three.js` : drawn.note()),
+    changed: (placed) => {
+      if (!why) drawn.changed?.(placed);
+    },
+    close: () => (three ? three.renderer.dispose() : drawn.close())
   };
 }
 
@@ -442,7 +485,8 @@ function choice(label: string, options: string[], chosen: string): HTMLSelectEle
 
 async function byHand(): Promise<void> {
   const scene = choice('Scene', SCENES, query.get('scene') ?? SCENES[0] ?? 'cornell');
-  const size = choice('Size', SIZES.map(([w, h]) => `${w}x${h}`), query.get('size') ?? '640x360');
+  // (device: the size the picture is shown at on this screen, with fewer pixels where a finger points than where a mouse does)
+  const size = choice('Size', ['device', ...SIZES.map(([w, h]) => `${w}x${h}`)], query.get('size') ?? '640x360');
   const by = choice('Renderer', ['both', 'webgl2', 'webgpu'], query.get('by') ?? ('gpu' in navigator ? 'both' : 'webgl2'));
   const bands = choice('Draws a frame (WebGL2)', ['1', '4', '16'], query.get('bands') ?? '1');
   const turning = document.createElement('button');
@@ -457,7 +501,9 @@ async function byHand(): Promise<void> {
       location.search = new URLSearchParams({ scene: scene.value, size: size.value, by: by.value, bands: bands.value }).toString();
     });
   }
-  const [width, height] = size.value.split('x').map(Number);
+  const wide = Math.min(960, document.documentElement.clientWidth - 24);
+  const fit = pictureSize(wide, Math.round((wide * 9) / 16), devicePixelRatio, matchMedia('(pointer: coarse)').matches ? 640 * 360 : 1280 * 720);
+  const [width, height] = size.value === 'device' ? [fit.width, fit.height] : size.value.split('x').map(Number);
   if (!width || !height) throw new Error('No such size');
   if (report) report.textContent = 'Making the scene ready…';
   await frameShown();
@@ -468,7 +514,7 @@ async function byHand(): Promise<void> {
   // done, so each one's time is its own.
   const drawns: { name: string; drawn: Drawn; times: number[]; first: number; samples: number; stoodAt: number; each: number[] }[] = [];
   const add = (name: string, drawn: Drawn): number => drawns.push({ name, drawn, times: [], first: 0, samples: 0, stoodAt: performance.now(), each: [] });
-  if (by.value !== 'webgpu') add('WebGL2', drawnByGl(scene.value, width, height, Number(bands.value), 'picture'));
+  if (by.value !== 'webgpu') add('WebGL2', orThree(scene.value, drawnByGl(scene.value, width, height, Number(bands.value), 'picture'), width, height, 'picture'));
   if (by.value !== 'webgl2') add('WebGPU', await drawnByGpu(scene.value, width, height, by.value === 'both' ? 'beside' : 'picture'));
   if (by.value !== 'both') document.querySelector('#beside')?.remove();
   // The view: turned by dragging, nearer and further by the wheel or two fingers
